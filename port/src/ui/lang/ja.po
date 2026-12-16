@@ -10346,17 +10346,19 @@ msgstr ""
 
 #: port/src/ui/sections.cpp
 msgid ""
-"Opening the main menu from the field or the world map and closing it, and "
-"going from room to room on the field, at 4x: the fades, the loads and the "
-"menu's own animation pass in a quarter of the time (with Speedup as well, "
-"about half a second for the menu each way and a quarter of a second for a "
-"room change). The menu itself, the field and every other screen keep their "
-"speed; music keeps its tempo. Off: the original transitions."
+"Opening the main menu from the field or the world map and closing it, going "
+"from room to room on the field, and the way into a battle (the wait after "
+"an encounter, the shatter and the battle's loading), at 4x: the fades, the "
+"loads and the animations pass in a quarter of the time (with Speedup as "
+"well, about half a second for the menu each way, a quarter of a second for "
+"a room change and under a second into a battle). The menu itself, the "
+"field, the battle and every other screen keep their speed; music keeps its "
+"tempo. Off: the original transitions."
 msgstr ""
-"フィールドやワールドマップからメインメニューを開くときと閉じるとき、フィールドで部屋から部屋へ移るときを 4 "
-"倍で進めます。フェード、読み込み、メニュー自身の動きが 4 分の 1 の時間で終わります(高速化も使えば、メニューは開くのも閉じるのもおよそ 0.5 "
-"秒、部屋の移動はおよそ 0.25 "
-"秒です)。メニューの中、フィールド、ほかの画面は自分の速さのままで、音楽のテンポも変わりません。オフで原作どおりの切り替えになります。"
+"フィールドやワールドマップからメインメニューを開くときと閉じるとき、フィールドで部屋から部屋へ移るとき、バトルに入るとき(エンカウント後の待ち、画面が砕ける演出、バトルの読み込み)を "
+"4 倍で進めます。フェード、読み込み、動きが 4 分の 1 の時間で終わります(高速化も使えば、メニューは開くのも閉じるのもおよそ 0.5 "
+"秒、部屋の移動はおよそ 0.25 秒、バトルに入るまで 1 "
+"秒足らずです)。メニューの中、フィールド、バトル、ほかの画面は自分の速さのままで、音楽のテンポも変わりません。オフで原作どおりの切り替えになります。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -12197,6 +12199,10 @@ msgid ""
 "on."
 msgstr "「今すぐ確認」は最後の確認がいつでも、すぐに確認します。確認がオンのときだけ使えます。"
 
+#: port/src/ui/options.cpp port/src/ui/shaders.cpp
+msgid "Shader folder"
+msgstr "シェーダーのフォルダ"
+
 #~ msgid ""
 #~ "Player 2 brings no saved party: that side is the enemies added below, one "
 #~ "to five of them."
@@ -12212,10 +12218,6 @@ msgstr "「今すぐ確認」は最後の確認がいつでも、すぐに確認
 #~ "Choose Player 1 vs Player 2 in Battling. Both players can rematch or leave "
 #~ "after a bout."
 #~ msgstr "バトリングで Player 1 vs Player 2 を選びます。試合後は再戦するか抜けるかを選べます。"
-
-#: port/src/ui/options.cpp port/src/ui/shaders.cpp
-msgid "Shader folder"
-msgstr "シェーダーのフォルダ"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -13643,3 +13645,25 @@ msgstr "グループ・用語"
 #: port/src/ui/options.cpp
 msgid "Closes the gap in Fei's arm when he runs away from the camera."
 msgstr "フェイが画面の奥に向かって走るとき、右うでが途切れる表示を修正します。"
+
+#: port/src/ui/options.cpp
+msgid "Game speed toggle"
+msgstr "ゲーム速度の切り替え"
+
+#: port/src/ui/options.cpp
+msgid "Space toggles Battle speed and Field speed together. Set speed_key in settings.ini to change the key or use none to disable it."
+msgstr "スペースキーでバトル速度とフィールド速度をまとめて切り替えます。キーを変更するには settings.ini の speed_key を設定し、無効にするには none を指定してください。"
+
+#: port/src/system/battlespeed.c
+#, c-format
+msgid "Game speed %dx"
+msgstr "ゲーム速度 %d倍"
+
+#: port/src/system/battlespeed.c
+msgid "Game speed off"
+msgstr "ゲーム速度アップ：オフ"
+
+#: port/src/system/battlespeed.c
+#, c-format
+msgid "Battle speed %dx / Field speed %dx"
+msgstr "バトル速度 %d倍 / フィールド速度 %d倍"

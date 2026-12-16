@@ -59,7 +59,35 @@ file = "test_splice.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_spv_header.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_split_c.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_boundaries.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_m2c_func.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_tidy_decls.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_build_redux.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_widecheck.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_darwin_plans.py"
 run = "tool-tests"
 
 [[test]]
@@ -112,7 +140,19 @@ file = "test_gates_sh.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_stubcheck.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_tailcheck.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_uninit.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_xmodcheck.py"
 run = "tool-tests"
 
 [[test]]
@@ -164,6 +204,10 @@ file = "test_xgrun.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_start_state.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_l10n.py"
 run = "tool-tests"
 
@@ -186,6 +230,10 @@ run = "tool-tests"
 ci = true
 
 [[test]]
+file = "test_busywait.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_pc_link.py"
 run = "tool-tests"
 ci = true
@@ -197,6 +245,10 @@ ci = true
 
 [[test]]
 file = "test_modsig.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_pwsig.py"
 run = "tool-tests"
 
 [[test]]
@@ -214,6 +266,10 @@ run = "tool-tests"
 
 [[test]]
 file = "test_pc_link_ps1_metadata.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_pc_macho.py"
 run = "tool-tests"
 
 [[test]]

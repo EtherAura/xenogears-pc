@@ -5,6 +5,7 @@
 // so what is packed is what was listed, whatever the game writes later.
 
 #include "arena_saves.h"
+#include "arena_members.h"
 #include "arena_save_label.h"
 
 #include <stdio.h>
@@ -83,24 +84,6 @@ struct Browser {
 Browser browsers[7];      // local players 1 and 2, online, gauntlet, two roster item lists, host items
 Browser* B = &browsers[0]; // the one being drawn
 
-int pickedCount() {
-    int n = 0;
-    while (n < 3 && B->picked[n] != 255) n++;
-    return n;
-}
-
-// The save's own party, as far as its members have joined.
-void pickSaveParty(const CardGameSave& s) {
-    int n = 0;
-    for (int i = 0; i < 3; i++) B->picked[i] = 255;
-    for (int i = 0; i < 3; i++) {
-        int id = s.party[i];
-        bool again = false;
-        for (int j = 0; j < n; j++) again |= B->picked[j] == id;
-        if (id < CARD_SAVE_MEMBERS && (s.joined & 1 << id) && !again) B->picked[n++] = id;
-    }
-}
-
 void readCards(bool partyRecord = true) {
     cardImagesInit();
     int card = -1, block = -1;
@@ -133,14 +116,14 @@ void readCards(bool partyRecord = true) {
 void pack() {
     B->dirty = false;
     B->reasonMember = -1;
-    if (B->selected < 0 || B->selected >= (int)B->saves.size() || pickedCount() == 0) {
+    if (B->selected < 0 || B->selected >= (int)B->saves.size() || arena_members::pickedCount(B->picked) == 0) {
         B->reason = XG_PARTY_BAD_MEMBERS;
         return;
     }
     XgPartyWhy why;
     B->reason = xgPartyPack(&B->record, B->saves[B->selected].block.data(), B->picked, B->haveCodes ? B->codes : nullptr, &why);
     if (B->reason != XG_PARTY_OK) {
-        B->reasonMember = why.member >= 0 && why.member < 3 ? B->picked[why.member] : -1;
+        B->reasonMember = arenaPartyReasonMember(B->picked, why.member);
         pcArenaLog("party vs party: the save's party cannot be used: %s", why.text);
     }
 }
@@ -177,7 +160,7 @@ void saveList(bool* chosenByNav) {
                 if (B->selected != i) {
                     sfx::play(sfx::CHOOSE);
                     B->selected = i;
-                    pickSaveParty(s);
+                    arena_members::pickSaveParty(B->picked, s);
                     B->dirty = true;
                 }
                 *chosenByNav = ImGui::GetCurrentContext()->NavActivateId != 0;
@@ -191,13 +174,10 @@ void saveList(bool* chosenByNav) {
 }
 
 void memberPicker(const CardGameSave& s, bool focus) {
-    int count = pickedCount();
+    int count = arena_members::pickedCount(B->picked);
     for (int c = 0; c < CARD_SAVE_MEMBERS; c++) {
-        bool joined = (s.joined & (1 << c)) != 0;
-        int at = -1;
-        for (int i = 0; i < 3; i++) {
-            if (B->picked[i] == c) at = i;
-        }
+        bool joined = arena_members::memberJoined(s, c);
+        int at = arena_members::pickedSlot(B->picked, c);
         bool on = at >= 0;
         const CardSaveMember& m = s.members[c];
         opt::row(memberNames[c]);
@@ -206,20 +186,11 @@ void memberPicker(const CardGameSave& s, bool focus) {
             ImGui::SetKeyboardFocusHere(); // the list's choice moves the cursor on to its members
             focus = false;
         }
-        ImGui::BeginDisabled(!joined || (!on && count >= 3));
+        ImGui::BeginDisabled(!arena_members::checkboxEnabled(joined, on, count));
         if (skin::checkbox("##member", &on)) {
             sfx::play(sfx::CHOOSE);
-            if (on) {
-                for (int i = 0; i < 3; i++) {
-                    if (B->picked[i] == 255) {
-                        B->picked[i] = c;
-                        break;
-                    }
-                }
-            } else {
-                for (int i = at; i < 2; i++) B->picked[i] = B->picked[i + 1]; // the others move up
-                B->picked[2] = 255;
-            }
+            if (on) arena_members::appendPick(B->picked, c);
+            else arena_members::removePick(B->picked, at);
             B->dirty = true;
         }
         ImGui::EndDisabled();
@@ -227,7 +198,7 @@ void memberPicker(const CardGameSave& s, bool focus) {
         if (joined) hint("%s: level %d, HP %d/%d", tr(memberNames[c]), m.level, m.hp, m.maxHp);
         else hint("%s has not joined in this save.", tr(memberNames[c]));
     }
-    count = pickedCount();
+    count = arena_members::pickedCount(B->picked);
     if (count == 0) {
         hint("Choose one to three of its members; the first leads.");
         return;
@@ -295,6 +266,15 @@ const uint8_t* arenaHostItemSavePicker(bool show) {
     return b.selected < 0 ? nullptr : b.saves[b.selected].block.data();
 }
 
+int arenaPartyReasonMember(const int (&picked)[XG_PARTY_MEMBERS], int slot) {
+    return slot >= 0 && slot < XG_PARTY_MEMBERS ? picked[slot] : -1;
+}
+
+void arenaPartyPanelReason(int reason, int characterId, char* out, size_t size) {
+    const char* who = characterId >= 0 && characterId < CARD_SAVE_MEMBERS ? tr(memberNames[characterId]) : "";
+    snprintf(out, size, tr(reasons[reason]), who);
+}
+
 void arenaPartyReason(int reason, int characterId, char* out, size_t size) {
     const char* who = characterId >= 0 && characterId < CARD_SAVE_MEMBERS ? tr(memberNames[characterId]) : tr("A member");
     if (reason <= 0 || reason >= XG_PARTY_REASONS) {
@@ -332,12 +312,10 @@ bool arenaSavesPanel(int player, XgPartyRecord* out, bool com) {
         memberPicker(s, chosenByNav);
         if (B->dirty) pack();
         ok = B->reason == XG_PARTY_OK;
-        if (!ok && pickedCount() > 0) {
+        if (!ok && arena_members::pickedCount(B->picked) > 0) {
             opt::plain();
             char line[512];
-            const char* who = B->reasonMember >= 0 && B->reasonMember < CARD_SAVE_MEMBERS ? tr(memberNames[B->reasonMember])
-                                                                                       : "";
-            snprintf(line, sizeof line, tr(reasons[B->reason]), who);
+            arenaPartyPanelReason(B->reason, B->reasonMember, line, sizeof line);
             ImGui::PushStyleColor(ImGuiCol_Text, skin::textWarning);
             ImGui::TextWrapped("%s", line);
             ImGui::PopStyleColor();

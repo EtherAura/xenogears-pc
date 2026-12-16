@@ -115,6 +115,7 @@
 #include "outdoor_fields.h"
 #include "pc_scene.h"
 #include "pc_wide.h"
+#include "scene_env.h"
 #include "system/engine.h"
 #include "system/env.h"
 #include "system/hw.h"
@@ -410,18 +411,19 @@ static void load(void) {
     long debug = envLevel("XG_DOF_DEBUG");
     sc.debug = debug == 1 || debug == 2 ? (int)debug : 0;
     sc.log = envFlag("XG_DOF_LOG");
-    double band = envNumber("XG_DOF_BAND", -1.0);
+    /* sceneEnvNumber: NaN, an infinity or a negative value is the default. */
+    double band = sceneEnvNumber(envNumber("XG_DOF_BAND", -1.0), -1.0);
     if (band != -1.0) {
         sc.bandOverride = (float)band;
         sc.haveBand = 1;
     }
-    sc.radiusOverride = (float)envNumber("XG_DOF_RADIUS", -1.0);
-    sc.gainOverride = (float)envNumber("XG_DOF_GAIN", -1.0);
+    sc.radiusOverride = (float)sceneEnvNumber(envNumber("XG_DOF_RADIUS", -1.0), -1.0);
+    sc.gainOverride = (float)sceneEnvNumber(envNumber("XG_DOF_GAIN", -1.0), -1.0);
     sc.lookAtOnly = envFlag("XG_DOF_LOOKAT");
-    sc.tiltOverride = (float)envNumber("XG_TILT_RADIUS", -1.0);
-    sc.lightingTimes = (float)envNumber("XG_LIGHTING_GAIN", 1.0);
-    sc.glowTimes = (float)envNumber("XG_GLOW_GAIN", 1.0);
-    sc.shaftsTimes = (float)envNumber("XG_SHAFTS_GAIN", 1.0);
+    sc.tiltOverride = sceneEnvTilt(envNumber("XG_TILT_RADIUS", -1.0)); /* fits DofConstants' 16 bits */
+    sc.lightingTimes = (float)sceneEnvNumber(envNumber("XG_LIGHTING_GAIN", 1.0), 1.0);
+    sc.glowTimes = (float)sceneEnvNumber(envNumber("XG_GLOW_GAIN", 1.0), 1.0);
+    sc.shaftsTimes = (float)sceneEnvNumber(envNumber("XG_SHAFTS_GAIN", 1.0), 1.0);
 
     settingsDescribe("lighting", "lighting: off (default), subtle, medium or strong: light from above, shade in "
                                  "corners and light from bright spots on the scenery in fields (the Enhanced engine)");
@@ -506,7 +508,7 @@ static void load(void) {
     s = settingsGet("lighting_characters");
     sc.characterPart = !(s != NULL && (strcmp(s, "off") == 0 || strcmp(s, "0") == 0));
     sc.lightDebug = envFlag("XG_LIGHT_DEBUG");
-    double gain = envNumber("XG_LIGHT_GAIN", -1.0);
+    double gain = sceneEnvNumber(envNumber("XG_LIGHT_GAIN", -1.0), -1.0); /* NaN, inf, negative: unset */
     if (gain != -1.0) {
         sc.lightGain = (float)gain;
         sc.haveLightGain = 1;

@@ -101,6 +101,11 @@ void StCdInterrupt(void) {
     if (CdReady(1, result) == 5 || (result[0] & CDS_SEEKERROR)) {
         return;
     }
+    if (writeSlot >= (int)ringSize) {
+        /* A frame that never ended ran to the ring's end: drop it, the sector is lost. */
+        dropFrame();
+        return;
+    }
     StSlot* slot = &ring[writeSlot];
     if (slot->m0_status != 0) {
         return; /* the ring is full: the sector is lost */
@@ -125,8 +130,10 @@ void StCdInterrupt(void) {
         slot->m0_status = 0;
         return; /* not a video sector */
     }
-    if (expectSector != slot->m4_secCount || (frameNumber != 0 && frameNumber != (u16)slot->m8_frameCount)) {
-        /* A sector was missed: start over with the next frame. */
+    if (expectSector != slot->m4_secCount || (frameNumber != 0 && frameNumber != (u16)slot->m8_frameCount) ||
+        (expectSector != 0 && slot->m6_nSectors != ring[frameStart].m6_nSectors)) {
+        /* A sector was missed, or claims another length than the frame's first
+         * (whose room was checked): start over with the next frame. */
         dropFrame();
         slot->m0_status = 0;
         return;

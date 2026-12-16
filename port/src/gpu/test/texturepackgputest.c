@@ -22,6 +22,41 @@ static void quad(POLY_FT4* p,int x,int y,int tp,int clut,int uv) {
     p->tpage=tp; p->clut=clut;
 }
 
+/* Compare all resident levels, including the final one-pixel image.
+ * Cover odd edges, a single row/column and both sides of the transition
+ * to a single workgroup. */
+static int checkResidentMips(void) {
+    static const int sizes[][2] = {{1, 3}, {15, 1}, {16, 16}, {17, 9}, {35, 67}};
+    uint8_t rgba[35 * 67 * 4];
+    for (size_t i = 0; i < sizeof(rgba); ++i) rgba[i] = (uint8_t)(i * 37 + i / 7);
+    for (size_t i = 0; i < sizeof(rgba); i += 12) rgba[i + 3] = 0;
+    for (size_t i = 0; i < SDL_arraysize(sizes); ++i) {
+        TextureSample base = {.rgba = rgba, .revision = UINT64_MAX - i, .keep = 1, .scale = 1,
+                              .w = sizes[i][0], .h = sizes[i][1]};
+        TexturePackMip mip;
+        TextureSample ref;
+        CHECK(texturePackMipRequest(&base, (TextureRequest){.w = base.w, .h = base.h}, NULL, &mip));
+        CHECK(texturePackMipSample(&base, &mip, &ref));
+        HiVertex face[3] = {{.w = 1}, {.w = 1, .x = 1}, {.w = 1, .y = 1}};
+        uint32_t before = vk.resTopWords;
+        gvkHiDrawFace(face, 3, 0, &base, TEXTURE_FILTER_ANISOTROPIC | TEXTURE_FILTER_ANISOTROPIC_PACK | 2, &mip);
+        gvkBarrier();
+        CHECK(vk.resTopWords == before + base.w * base.h + mip.pixels);
+        HostBuffer read = {0};
+        size_t bytes = mip.pixels * 4;
+        createHostBuffer(&read, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1);
+        VkCommandBuffer cmd = recording();
+        fullBarrier(cmd);
+        VkBufferCopy copy = {.srcOffset = (vk.resTopWords - mip.pixels) * 4, .size = bytes};
+        vkCmdCopyBuffer(cmd, vk.resBuf, read.buffer, 1, &copy);
+        deviceIdle(DEVICE_IDLE_FLUSH);
+        int same = !memcmp(read.map, ref.rgba, bytes);
+        destroyHostBuffer(&read);
+        CHECK(same);
+    }
+    return 0;
+}
+
 static int testPackMipmaps(const char* root) {
     RECT image = {768, 256, 4, 32}, paletteRect = {976, 450, 16, 1};
     uint16_t data[4 * 32], palette[16] = {0, 0x001f, 0x801f, 0x03e0, 0x7c00};
@@ -254,7 +289,7 @@ int main(int argc,char** argv) {
     quad(&p,180,20,dtp,0,4);pcTextureClass(&p,PC_TEX_SPRITE);DrawPrim(&p);
     CHECK(pixel(640,80)==0xff00 && pixel(680,80)==0xff0000 && pixel(720,80)==0xff00);
     one=(RECT){170,20,1,1};StoreImage(&one,&exact);CHECK((exact&65535)==31<<5);
-    if (testPackMipmaps(argv[1])) return 1;
+    if (testPackMipmaps(argv[1]) || checkResidentMips()) return 1;
     textureDumpSetRoot(argv[1]); CHECK(textureDumpEnabled()); textureDumpSetRoot(""); CHECK(!textureDumpEnabled());
     printf("GPU texture packs: %d checks passed\n",checks);
     gpuShutdown(); SDL_Quit(); return 0;

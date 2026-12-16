@@ -9,6 +9,16 @@
  * extras' bestiary, can belong to one game and follow it from save to
  * save. A game the kernel starts has none until it saves; a loaded save
  * gives its own, or none when it was written without one. */
+
+/* The tail's layout, the one place both of its readers take it from
+ * (gameid.c, which writes and loads it, and card/saves.c, which reads it
+ * from saves on the cards): the magic, then the id, 4 bytes little-endian. */
+#define PC_GAMEID_TAIL_BLOCK 0x1F00                            /* in the 8 KB save block */
+#define PC_GAMEID_TAIL_DATA (PC_GAMEID_TAIL_BLOCK - 0x100)     /* in the save's data (block +0x100) */
+#define PC_GAMEID_MAGIC "XGID"
+#define PC_GAMEID_MAGIC_BYTES 4
+#define PC_GAMEID_ID_AT PC_GAMEID_MAGIC_BYTES                  /* the id, after the magic */
+
 void pcGameIdNewGame(void);              /* kernel boot: a fresh game, no id yet */
 void pcGameIdLoadTail(const u8* data);   /* a save's data (block +0x100) is loaded */
 void pcGameIdSaveTail(u8* data);         /* a save's data is about to be summed and written */

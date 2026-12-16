@@ -71,7 +71,7 @@ XG_CD_SPEED                       developer number the CD's data load time multi
 XG_CLOCK                          developer text   step: the stepped clock (every safe point costs virtual time; headless runs, replays)
 XG_CONVERT_PAIRS                  tool      path   test_stateconvert_c.py: the folder of state pairs
 XG_CORPUS_WORK                    tool      path   state_corpus.py: its scratch folder
-XG_CPU_OWNED                      developer flag   VRAM the CPU writes kept CPU-side (default: as the device suits)
+XG_CPU_OWNED                      developer flag   keep recently read tiles on the CPU (device default, including GPU drawing at 4x battle speed on RADV RX 580)
 XG_CPU_TIMING                     developer text   1: a CPU time line per vblank; summary: only the summary at exit
 XG_DARWIN_CC                      tool      path   darwin_link.py: a clang that targets AArch64 macOS
 XG_DARWIN_LD                      tool      path   darwin_link.py: the ld64 linker
@@ -189,6 +189,7 @@ XG_PRECISE_CAMERA                 developer flag   the field camera's precise lo
 XG_PRESENT_LOG                    developer flag   a line per vblank and every stall recovery of the presentation
 XG_PRESENT_STALL                  developer int    vblanks without a presented picture before the stall guard acts (default 120, 0 none)
 XG_PRESENT_TEST                   test      text   leak@<vblank>[/<every>]: the presentation's acquires time out from that vblank
+XG_PRESENT_TIMING_DISPLAY_ONLY    developer flag   omit picture hashes and, when display feedback is available, queue timestamps from the timing log
 XG_PRESENT_TIMING_LOG             developer path   the presentation's timing written to this file
 XG_PRESENT_TIMING_NO_HASH         developer flag   presentation timing without the samples of the swapchain's picture (its readback and hash)
 XG_PRESET                         developer text   named presets at a development start (disc2)
@@ -296,11 +297,12 @@ XG_VK_CRASH_IN_SETUP              test      flag   a crash (SIGSEGV) inside GPU 
 XG_VK_DEVICE                      player    text   the Vulkan device: its number, or part of its name (intel)
 XG_VK_DIRECT_COARSE               developer flag   overrides direct coarse scene draws (on by default on Radeon)
 XG_VK_DIRECT_PRIORITY             developer flag   overrides primitive-depth rejection in direct passes (on by default on Radeon)
-XG_VK_EARLY_CAPTURE               developer flag   prepare the wide capture at startup when it fits (on for proprietary NVIDIA on Linux, Mesa UHD 770 device 0x4680 on Linux and Mesa Intel integrated graphics under Wine. Both Intel paths also prepare the first field's depth and effect images from 2x)
+XG_VK_EARLY_CAPTURE               developer flag   prepare the wide capture at startup when it fits (on for proprietary NVIDIA on Linux, Mesa UHD 770 device 0x4680 on Linux and Mesa Intel integrated graphics under Wine. Both Intel paths also prepare the first field's depth and effect images from 2x. Linux UHD 770 also prepares the first canvas and StoreImage slots at 2x to 4x Auto or 2x to 8x fixed)
 XG_VK_EARLY_STASH                 developer flag   prepare both StoreImage slots during setup for fixed 10x to 12x (on for proprietary NVIDIA on Linux at normal start)
-XG_VK_FAIL                        test      text   setup steps that act as though the driver refused them, comma separated: device, interlock, attachment, tile, ordered, hires, scene, draw, present, frameblock (shared mapping), unsuited (no suitable device), lost (device lost after the second picture)
+XG_VK_FAIL                        test      text   setup steps that act as though the driver refused them, comma separated: device, interlock, attachment, tile, ordered, hires, scene, draw, present, frameblock (shared native targets and frame buffers), unsuited (no suitable device), lost (device lost after the second picture)
 XG_VK_FIFO                        developer flag   FIFO presentation (netplay sets it on Android)
-XG_VK_FRAME_BLOCK                 developer flag   share one allocation for frame buffers (default on for Mesa UHD 770 device 0x4680 on Linux, off at safe starts and on the tile image path)
+XG_VK_FIFO_WINDOW                 developer flag   allow buffered presentation after repeated slow FIFO acquires in visible windows on Windows Radeon (on by default, off restores fullscreen only)
+XG_VK_FRAME_BLOCK                 developer flag   group native targets in one allocation and frame buffers and readback in another (default on for Mesa UHD 770 device 0x4680 on Linux, off at safe starts and on the tile image path)
 XG_VK_HIRES_O0                    developer flag   the hi-res copy's four plain fragment shaders unoptimised from the start (taken by themselves where a driver refuses the optimised ones, xg-10frl)
 XG_VK_HI_SHARED                   developer flag   share eligible hi-res draws and specialize native true-colour draws (with fragment interlock, Intel defaults to both and NVIDIA to specialization only)
 XG_VK_MAILBOX_SPARE               developer flag   request a fourth SDR Wayland mailbox image when supported (on for proprietary NVIDIA on Linux at normal start)
@@ -315,7 +317,7 @@ XG_VK_NO_TILE_IMAGE               developer flag   no tile image extension
 XG_VK_PIPELINE_CACHE              developer path   the Vulkan pipelines' cache file (none: no cache and no file; unset: cache/vulkan-pipelines.bin in the save folder, no file in a headless run); the safe start's marker and record lie beside it
 XG_VK_PRESENT_O0                  developer flag   start with the unoptimised presentation shader to test the driver fallback
 XG_VK_RECYCLE_WIDE                developer flag   reuse the retired widescreen canvas allocation for scene images (on for proprietary NVIDIA on Linux at normal start)
-XG_VK_RETAIN_COMMANDS             developer flag   retain one completed command buffer to keep driver storage available (on for Linux Mesa UHD 770 device 0x4680, off on safe starts and the tile image path)
+XG_VK_RETAIN_COMMANDS             developer flag   retain one completed command buffer to keep driver storage available (on for Linux Mesa UHD 770 device 0x4680, also prepares recording storage at startup for Auto and upscaling there, off on safe starts and the tile image path)
 XG_VK_ROBUST                      developer text   robust buffer and image access: 1 both on any GPU, 0 neither, buffer or image that one alone (unset: buffer access on ARM's Mali driver, xg-6av1o)
 XG_VK_ROTATE                      developer int    pre-rotation forced, in degrees clockwise (its test)
 XG_VK_SAFE_START                  developer int    the safe start's level for this start whatever its marker and record say (0 the normal path, 1 safe, 2 safest); the record is left as it is

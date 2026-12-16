@@ -1073,6 +1073,42 @@ static void testReadbackPages(void) {
     restoreScale();
 }
 
+/* This test executable supplies the clock that the game normally links. */
+static int clockFactor = 1, inBattle;
+int battleSpeedFactor(void) { return clockFactor; }
+int battleSpeedInBattle(void) { return inBattle; }
+
+static void checkOwned(const char* name, int speed, int battle, int cpu) {
+    clockFactor = speed;
+    inBattle = battle;
+    vramOwnedVBlank();
+    checks++;
+    if (vramCpuOwned((VRect){80,80,87,87}) != cpu) {
+        failures++;
+        printf("FAIL owned: %s\n", name);
+    }
+}
+
+static void testBattleOwnership(void) {
+    const char* value = getenv("XG_CPU_OWNED");
+    char* saved = SDL_strdup(value ? value : "");
+    testSetEnv("XG_CPU_OWNED", "");
+    vramOwnedDeviceDefault(1, 1);
+    checkOwned("fast field stays on CPU", 4, 0, 1);
+    checkOwned("4x battle uses device", 4, 1, 0);
+    checkOwned("battle input restores read hint", 1, 1, 1);
+    checkOwned("2x battle keeps read hint", 2, 1, 1);
+    testSetEnv("XG_CPU_OWNED", "1");
+    vramOwnedDeviceDefault(1, 1);
+    checkOwned("explicit CPU wins at 4x", 4, 1, 1);
+    testSetEnv("XG_CPU_OWNED", "0");
+    vramOwnedDeviceDefault(1, 1);
+    checkOwned("explicit device wins in field", 1, 0, 0);
+    testSetEnv("XG_CPU_OWNED", saved);
+    SDL_free(saved);
+    vramOwnedDeviceDefault(1, 0);
+}
+
 /* A tile the CPU read after the frame drew it is drawn by the CPU while the
  * frames that follow draw it again (vram.c vramCpuOwned): the same pixels,
  * and a read needs no device download. */
@@ -1083,6 +1119,7 @@ static void testCpuOwned(void) {
     gp0Write(rect,3);
     checks++; if(!vramIsDrawn((VRect){80,80,87,87})) { failures++; puts("FAIL owned: the first draw is the device's"); }
     expect("owned: device draw",82,82,0x001f); /* read back: the tile is now read after a draw */
+    testBattleOwnership();
     /* A hitch delivers empty vblanks between the read and the redraw. */
     for (int i = 0; i < 12; i++) vramOwnedVBlank();
     rect[0]=0x60f80000; /* blue, the same place */
@@ -2118,6 +2155,59 @@ static void testAnisotropy(void) {
     restoreScale();
 }
 
+/* Changing upscale factor N (> 1) -> M (> 1) must resample existing hi-res
+ * VRAM detail tiles rather than wiping static HD screens back to 1x pixels. */
+static void testHiRescalePreservesDetail(void) {
+    useScale(4);
+    hiresSetColor(HIRES_COLOR_RAW);
+    gvkHiConfigure(4, HIRES_COLOR_RAW);
+    uint16_t black[16 * 16] = {0};
+    uint16_t blue = (uint16_t)(31 << 10);
+    RECT clr = {64, 64, 16, 16}, px = {96, 64, 1, 1};
+    LoadImage(&clr, (u_long*)black);
+    LoadImage(&px, (u_long*)&blue);
+    DrawSync(0);
+    HiVertex tri[3] = {
+        {.x = 64, .y = 64, .w = 1, .r = 240, .g = 0, .b = 0, .mode = DRAW_PRECISE | DRAW_RAW, .clipMax = 1023u | (511u << 16)},
+        {.x = 79, .y = 64, .w = 1, .r = 0, .g = 240, .b = 0, .mode = DRAW_PRECISE | DRAW_RAW, .clipMax = 1023u | (511u << 16)},
+        {.x = 64, .y = 79, .w = 1, .r = 0, .g = 0, .b = 240, .mode = DRAW_PRECISE | DRAW_RAW, .clipMax = 1023u | (511u << 16)},
+    };
+    gvkHiDraw(tri, 3);
+    gvkHiDrawWide(tri, 3);
+    hiresMarkDetail((VRect){64, 64, 79, 79});
+    uint32_t before[4] = {0};
+    checks++;
+    if (!gvkHiRead(0, before, 66 * 4, 65 * 4, 4, 1) || (before[0] & 0xFFFFFFu) == 0 ||
+        before[0] == before[3]) {
+        failures++;
+        printf("FAIL hi-res rescale setup: %08x %08x\n", before[0], before[3]);
+    }
+    checks++;
+    if (gvkHiConfigure(2, HIRES_COLOR_RAW) != 2 || !gvkHiVramPreserved()) {
+        failures++;
+        printf("FAIL hi-res rescale did not preserve hiVram (preserved=%d)\n", gvkHiVramPreserved());
+    }
+    uint32_t after[2] = {0}, wideAfter[2] = {0}, untouched = 0;
+    checks++;
+    if (!gvkHiRead(0, after, 66 * 2, 65 * 2, 2, 1) || (after[0] & 0xFFFFFFu) == 0 ||
+        after[0] == after[1]) {
+        failures++;
+        printf("FAIL hi-res rescale lost subpixel detail: %08x %08x\n", after[0], after[1]);
+    }
+    checks++;
+    if (!gvkHiRead(1, wideAfter, 66 * 2, 65 * 2, 2, 1) || (wideAfter[0] & 0xFFFFFFu) == 0 ||
+        wideAfter[0] == wideAfter[1]) {
+        failures++;
+        printf("FAIL hi-res rescale lost wide subpixel detail: %08x %08x\n", wideAfter[0], wideAfter[1]);
+    }
+    checks++;
+    if (!gvkHiRead(0, &untouched, 96 * 2, 64 * 2, 1, 1) || (untouched & 0xFFFFFFu) != 0xFF0000u) {
+        failures++;
+        printf("FAIL hi-res rescale corrupted non-detail tile: %08x\n", untouched);
+    }
+    restoreScale();
+}
+
 int main(int argc, char** argv) {
     SDL_setenv_unsafe("XG_SPEEDUP", "1", 1);
     /* The folder for gputest_vram.*: the first argument unless it is --frames, else the executable's. */
@@ -2173,6 +2263,7 @@ int main(int argc, char** argv) {
     testSceneMsaa();
     testNegativeTexel();
     testAnisotropy();
+    testHiRescalePreservesDetail();
 
     DISPENV disp;
     SetDefDispEnv(&disp, 0, 0, 320, 240);

@@ -10,8 +10,10 @@
 #include "pc_gameid.h"
 #include "savestate.h"
 
-#define TAIL_OFFSET 0x1E00 /* in the save's data (block +0x1F00) */
-static const char MAGIC[4] = {'X', 'G', 'I', 'D'};
+#define TAIL_OFFSET PC_GAMEID_TAIL_DATA /* in the save's data (block +PC_GAMEID_TAIL_BLOCK) */
+#define MAGIC PC_GAMEID_MAGIC
+_Static_assert(TAIL_OFFSET == 0x1E00, "the tail's place in the save data");
+_Static_assert(sizeof(MAGIC) - 1 == PC_GAMEID_MAGIC_BYTES && PC_GAMEID_ID_AT == 4, "the magic, then the id");
 
 static unsigned gameId;    /* 0: not saved yet, or a save without one */
 static int gameFresh = 1;  /* the kernel's new game, nothing loaded */
@@ -43,7 +45,10 @@ void pcGameIdNewGame(void) {
 
 void pcGameIdLoadTail(const u8* data) {
     const u8* t = data + TAIL_OFFSET;
-    gameId = memcmp(t, MAGIC, 4) == 0 ? (unsigned)t[4] | (unsigned)t[5] << 8 | (unsigned)t[6] << 16 | (unsigned)t[7] << 24 : 0;
+    const u8* i = t + PC_GAMEID_ID_AT;
+    gameId = memcmp(t, MAGIC, PC_GAMEID_MAGIC_BYTES) == 0
+                 ? (unsigned)i[0] | (unsigned)i[1] << 8 | (unsigned)i[2] << 16 | (unsigned)i[3] << 24
+                 : 0;
     gameFresh = 0;
     changed(0);
 }
@@ -55,11 +60,12 @@ void pcGameIdSaveTail(u8* data) {
         changed(1);
         gameFresh = 0;
     }
-    memcpy(t, MAGIC, 4);
-    t[4] = (u8)gameId;
-    t[5] = (u8)(gameId >> 8);
-    t[6] = (u8)(gameId >> 16);
-    t[7] = (u8)(gameId >> 24);
+    memcpy(t, MAGIC, PC_GAMEID_MAGIC_BYTES);
+    u8* i = t + PC_GAMEID_ID_AT;
+    i[0] = (u8)gameId;
+    i[1] = (u8)(gameId >> 8);
+    i[2] = (u8)(gameId >> 16);
+    i[3] = (u8)(gameId >> 24);
 }
 
 void gameIdStateIo(XgState* s) {

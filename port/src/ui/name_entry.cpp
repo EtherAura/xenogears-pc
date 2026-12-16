@@ -142,6 +142,7 @@ int fieldCallback(ImGuiInputTextCallbackData* d) {
         return ok ? 0 : 1;
     }
     if (d->EventFlag == ImGuiInputTextFlags_CallbackAlways) {
+        const int initialCursor = d->CursorPos;
         for (; ne.erase > 0; ne.erase--) {
             if (d->CursorPos == 0) break;
             int at = d->CursorPos - 1;
@@ -165,7 +166,9 @@ int fieldCallback(ImGuiInputTextCallbackData* d) {
             d->CursorPos += utf8Length((unsigned char)d->Buf[d->CursorPos]);
         }
         ne.move = 0;
-        d->SelectionStart = d->SelectionEnd = d->CursorPos;
+        // Focus selects the entire name in ImGui. Start editing at the caret instead.
+        if (d->EventActivated || d->BufDirty || d->CursorPos != initialCursor)
+            d->SelectionStart = d->SelectionEnd = d->CursorPos;
         ne.cursor = d->CursorPos;
     }
     return 0;

@@ -39,7 +39,9 @@ typedef struct HwWorld HwWorld;
 typedef void (*HwWorldSink)(void* user, const int16_t* frames, uint32_t count);
 
 /* A fresh world: time 0, nothing queued, the SPU as SpuInit leaves it (RAM
- * clear, voices parked, no sink). NULL if out of memory. */
+ * clear, voices parked, no sink). NULL if out of memory. A world created while
+ * another is entered is returned without the SPU's power-on (its SPU state is
+ * left zeroed, not set up). */
 HwWorld* hwWorldCreate(void);
 void hwWorldDestroy(HwWorld* w);
 

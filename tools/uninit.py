@@ -92,6 +92,8 @@ def run(job: tuple) -> dict:
                 warns.append((f, int(m["line"]), var_of(m["msg"]), tool, m["flag"], context))
     # Function ranges, from the preprocessed text (the PLATFORM_PC branches).
     p = subprocess.run([cc_clang, "-E", *COMMON, vflag, path], cwd=ROOT, capture_output=True, text=True)
+    if p.returncode != 0:
+        errors.append("clang -E: " + (p.stderr.strip().splitlines() or ["failed"])[-1])
     funcs = function_ranges(p.stdout)
     return {"path": path, "ver": ver, "warns": warns, "funcs": funcs, "errors": errors}
 

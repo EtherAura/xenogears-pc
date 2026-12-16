@@ -82,7 +82,6 @@ int cardListBackups(int slot, CardBackup* out, int max);
 int cardRestoreBackup(int slot, const char* name, char* err, size_t errSize);
 
 /* Directory helpers on an image (fs.c). */
-uint8_t* cardDirFrame(uint8_t* data, int block);  /* block 1..15 */
 int cardFindFile(const uint8_t* data, const char* name); /* first block, or 0 */
 int cardFileBlocks(const uint8_t* data, int first, int* blocks, int max); /* the chain; count or -1 */
 int cardFreeBlocks(const uint8_t* data);

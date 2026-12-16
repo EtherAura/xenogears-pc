@@ -254,6 +254,10 @@ def encode(width: int, height: int, pixels, kind: int = RGBA, bits: int = 8, lev
     """A PNG of the picture. pixels: every row in turn as one bytes-like, or a sequence of rows. Each row
     is stored with filter 0, the image data in one IDAT compressed at zlib's level (-1: zlib's default,
     6)."""
+    if width <= 0:
+        raise ValueError(f"width must be positive, got {width}")
+    if height <= 0:
+        raise ValueError(f"height must be positive, got {height}")
     stride = Header(width, height, bits, kind, 0).stride
     if isinstance(pixels, (bytes, bytearray, memoryview)):
         data = bytes(pixels)

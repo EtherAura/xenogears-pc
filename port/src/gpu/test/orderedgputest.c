@@ -194,6 +194,16 @@ static int rectLayers(void) {
     }
     CHECK(hiRectLayers(v,90,ends) == 5 && ends[4] == 90);
     CHECK(rectPixels(v,90,r) == 0);
+    /* Culling can remove one half of the next layer's left panel.
+     * Keep the neighbouring panels together, but never overlap the base. */
+    HiVertex clipped[33];
+    memcpy(clipped, v, 18 * sizeof(*v));
+    memcpy(clipped + 18, v + 21, 15 * sizeof(*v));
+    for (int i = 18; i < 21; ++i) clipped[i].mode |= DRAW_TEXTURED;
+    CHECK(hiRectLayers(clipped, 33, ends) == 2 && ends[0] == 18 && ends[1] == 33);
+    CHECK(rectPixels(clipped, 33, r) == 0);
+    clipped[19].x = NAN;
+    CHECK(!hiRectLayers(clipped, 33, ends));
     /* An invalid last rectangle rejects the entire plan. */
     for (int k = 84; k < 90; ++k) if (v[k].y < 0) v[k].y = -WIDE_H - 1;
     CHECK(!hiRectLayers(v,90,ends));
@@ -519,11 +529,14 @@ static int pressure(void) {
     }
     CHECK(testSetEnv("XG_VK_RETAIN_COMMANDS","0")==0);
     CHECK(testSetEnv("XG_ORDERED_TEST_CAPACITY","0")==0);
-    if (vk.frameBlock) {
-        /* Refuse the mapping after all buffers were bound. The retry needs
-         * complete, individually owned buffers and the same output. */
+    if (vk.frameBlock || vk.targetBlock) {
+        if (vk.frameBlock) CHECK(vk.readback.map && !vk.readback.memory);
+        if (vk.targetBlock) CHECK(!vk.vramMemory && !vk.wideMemory && !vk.scratchMemory && !vk.dummy32Memory);
+        /* Refuse each block after binding. The retry needs individually
+         * owned images and buffers, a mapped readback and the same output. */
         CHECK(restart("XG_VK_FAIL","frameblock")==0);
-        CHECK(!vk.frameBlock);
+        CHECK(!vk.frameBlock && !vk.targetBlock && vk.readback.memory && vk.readback.map);
+        CHECK(vk.vramMemory && vk.wideMemory && vk.scratchMemory && vk.dummy32Memory);
         for (int i=0; i<FRAMES; i++) {
             FrameCtx* f=&vk.frames[i];
             CHECK(f->vertices.memory && f->staging.memory && f->spans.memory);

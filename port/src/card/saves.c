@@ -10,6 +10,7 @@
 #include "common.h"
 #include "main/game_state.h"
 #include "menu/menu.h"
+#include "pc_gameid.h"
 #include "savecheck.h"
 
 /* The offsets saves.h names, from the game's own layouts. */
@@ -20,7 +21,8 @@ _Static_assert(CARD_SAVE_ABILITIES == CARD_SAVE_DATA + offsetof(MenuSaveGame, mE
 _Static_assert(CARD_SAVE_STATE == CARD_SAVE_DATA + offsetof(MenuSaveGame, m1124_gameStateTail), "the state's tail");
 _Static_assert(sizeof(((MenuSaveGame*)0)->m1124_gameStateTail) == CARD_SAVE_STATE_BYTES, "the tail's size");
 _Static_assert(CARD_SAVE_STATE_FROM + CARD_SAVE_STATE_BYTES == sizeof(GameState), "the tail runs to the state's end");
-_Static_assert(CARD_SAVE_DATA + sizeof(MenuSaveGame) <= 0x1F00, "the save data ends before the free tail");
+_Static_assert(CARD_SAVE_DATA + sizeof(MenuSaveGame) <= PC_GAMEID_TAIL_BLOCK, "the save data ends before the free tail");
+_Static_assert(PC_GAMEID_TAIL_BLOCK == CARD_SAVE_DATA + PC_GAMEID_TAIL_DATA, "the game id's tail, block and data");
 _Static_assert(sizeof(GameStateCharacter) == 0xA4 && sizeof(GameStateSize20) == 0x20, "the PS1's record sizes");
 
 static unsigned rd16(const uint8_t* p) { return p[0] | p[1] << 8; }
@@ -57,7 +59,9 @@ int cardGameSaveRead(const uint8_t* b, CardGameSave* s) {
     s->progress = (int)rd16(b + CARD_SAVE_AT(offsetof(GameState, m1930_fieldVarsBackup)));
     s->disc = rd16(b + CARD_SAVE_AT(offsetof(GameState, m1930_fieldVarsBackup) + 2 * 82)) ? 2 : 1;
     s->playTime = rd32(b + CARD_SAVE_DATA + offsetof(MenuSaveSummary, m0_playTime));
-    s->id = memcmp(b + 0x1F00, "XGID", 4) == 0 ? rd32(b + 0x1F04) : 0;
+    s->id = memcmp(b + PC_GAMEID_TAIL_BLOCK, PC_GAMEID_MAGIC, PC_GAMEID_MAGIC_BYTES) == 0
+                ? rd32(b + PC_GAMEID_TAIL_BLOCK + PC_GAMEID_ID_AT)
+                : 0;
     s->joined = (int)rd16(b + CARD_SAVE_AT(offsetof(GameState, m1D30_partyMemberBitField))) & 0x7FF;
     for (int i = 0; i < 3; i++) s->party[i] = b[CARD_SAVE_AT(offsetof(GameState, m1D34_currentParty)) + i];
     for (int c = 0; c < CARD_SAVE_MEMBERS; c++) {

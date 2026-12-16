@@ -36,15 +36,6 @@ int cdDiscIsJapanese(void) { return discIsJapanese(running); }
 int cdReadRawSector(int lba, uint8_t out[2352]) { return discRead(running, lba, out); }
 const char* cdSwapPath(int which) { return which == 0 ? runningPath : NULL; }
 int regionalSubtitlesEnabled(void) { return 0; }
-void cdSwapBytes(void* a, void* b, size_t n) {
-    uint8_t* x = a;
-    uint8_t* y = b;
-    while (n--) {
-        uint8_t t = *x;
-        *x++ = *y;
-        *y++ = t;
-    }
-}
 
 static uint32_t le32(const uint8_t* p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 

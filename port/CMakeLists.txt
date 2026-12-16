@@ -457,12 +457,50 @@ xg_port_test(disc_setuptest src/cd/test/setuptest.c
 # Regional voice bundles and XA routing, using the player's original discs (regional.c's US build in every
 # build).
 xg_port_test(regional_audiotest src/cd/test/regionaltest.c src/cd/regional.c VERSION US
-    PORT ${XG_DISC_PORT} src/cd/verify.c src/cd/xa.c src/system/settings.c LIBS SDL3::SDL3 m)
+    PORT ${XG_DISC_PORT} src/cd/verify.c src/cd/xa.c src/cd/swapbytes.c src/system/settings.c LIBS SDL3::SDL3 m)
 
 # The movies' video from another image (xg-ga3x.1), using the player's discs
 # and a translation's patched copies: movievideotest <running> <source>.
 xg_port_test(movievideotest src/cd/test/movievideotest.c VERSION US
-    PORT src/cd/movievideo.c ${XG_DISC_PORT} src/cd/verify.c src/system/settings.c LIBS SDL3::SDL3)
+    PORT src/cd/movievideo.c ${XG_DISC_PORT} src/cd/verify.c src/cd/swapbytes.c src/system/settings.c
+    LIBS SDL3::SDL3)
+# Its STR frame search, fallback, seek and resume, disc-free (xg-skstn): movievideo.c included whole, the
+# running and source movies' sectors built in memory and served by stubs of the disc reads.
+xg_port_test(cd_moviestrtest src/cd/test/moviestrtest.c VERSION US PORT src/cd/swapbytes.c src/system/settings.c
+    LIBS SDL3::SDL3)
+# Its movie directory's bounds in the file table and a source's last frame number of 0x7FFFFFFF, disc-free
+# (xg-jxba5): synthetic tables and sectors, signed overflow trapped where the sanitizer is available.
+if(NOT WIN32 AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    set(XG_MOVIEDIR_UBSAN -fsanitize=signed-integer-overflow -fno-sanitize-recover=signed-integer-overflow)
+endif()
+xg_port_test(cd_moviedirtest src/cd/test/moviedirtest.c VERSION US PORT src/cd/swapbytes.c src/system/settings.c
+    LIBS SDL3::SDL3 OPTIONS ${XG_MOVIEDIR_UBSAN} LINK_OPTIONS ${XG_MOVIEDIR_UBSAN})
+# Japanese cutscene audio's movie directories (cd/regional.c, xg-1cj4g), disc-free: the running and source
+# directories' bounds in their file tables and an INT32_MIN header size, on synthetic tables (the same sanitizer).
+xg_port_test(cd_regionalboundstest src/cd/test/regionalboundstest.c VERSION US PORT src/cd/swapbytes.c
+    src/system/settings.c
+    LIBS SDL3::SDL3 OPTIONS ${XG_MOVIEDIR_UBSAN} LINK_OPTIONS ${XG_MOVIEDIR_UBSAN})
+# Its XA routing (regionalMovieBegin, regionalMovieSector; xg-g8rm7), disc-free: the clip search, the Japanese
+# payload of each 8-sector group, silence, Disc 2's clips 6 and 8-11, on synthetic directories and sectors.
+xg_port_test(cd_regionalroutetest src/cd/test/regionalroutetest.c VERSION US PORT src/cd/swapbytes.c
+    src/system/settings.c
+    LIBS SDL3::SDL3)
+# Its battle-voice bundles (pcRegionalFile; xg-b3tnx), disc-free: merge, refusals, cache, netplay fallback.
+xg_port_test(cd_regionalbanktest src/cd/test/regionalbanktest.c VERSION US PORT src/cd/swapbytes.c
+    src/system/settings.c LIBS SDL3::SDL3)
+# Its batch loads (pcRegionalBatch; xg-ewd7k), disc-free: no regional file, a mixed batch's copies, the 1024 cap,
+# a failed read, on synthetic tables and sectors.
+xg_port_test(cd_regionalbatchload src/cd/test/regionalbatchload.c VERSION US PORT src/cd/swapbytes.c
+    src/system/settings.c
+    LIBS SDL3::SDL3)
+# Its captions (regionalSubtitle; xg-9t2ts), disc-free: the text pack's reader, clipOwnPictures and pwSubsMovie
+# suppression, the subtitle settings' migration, on a synthetic movie directory and sectors.
+xg_port_test(cd_regionalcaptiontest src/cd/test/regionalcaptiontest.c VERSION US PORT src/cd/swapbytes.c
+    src/system/settings.c
+    LIBS SDL3::SDL3)
+# A translation patch's movie subtitles (cd/pwsubs.c, xg-jti2c), disc-free: the pair list, descriptor and event
+# bounds, the file's reads and the picture's decode, on synthetic tables and sectors.
+xg_port_test(cd_pwsubstest src/cd/test/pwsubstest.c VERSION US PORT src/cd/pwsubs.c)
 
 # The .chd and .pbp readers (cd/container.c, xg-6cb5) on synthetic images and chdman's fixtures of one
 # (src/cd/test/fixtures/README.md); with an image and a reference cue sheet, every sector of the image.
@@ -474,11 +512,36 @@ xg_port_test(cd_boottest src/cd/test/boottest.c PORT src/cd/boot.c)
 
 # The CD drive's timing model on a synthetic disc and a stepped clock.
 xg_port_test(cd_drivetest src/cd/test/drivetest.c
-    PORT src/cd/drive.c ${XG_DISC_PORT} src/system/settings.c src/system/speedup.c LIBS m SDL3::SDL3)
+    PORT src/cd/drive.c src/cd/swapbytes.c ${XG_DISC_PORT} src/system/settings.c src/system/speedup.c LIBS m SDL3::SDL3)
 
 # The XA decoder's fill of the sound groups a cooked image lacks, and a world's own decoder history, on
 # synthetic sectors.
-xg_port_test(cd_xatest src/cd/test/xatest.c PORT src/cd/xa.c LIBS m)
+xg_port_test(cd_xatest src/cd/test/xatest.c PORT src/cd/xa.c src/cd/swapbytes.c LIBS m)
+
+# The movie stream's ring (cd/stream.c): frames in order, dropped, wrapped and lost, and sectors that would write
+# past the ring, on synthetic sectors.
+xg_port_test(cd_streamtest src/cd/test/streamtest.c PORT src/cd/stream.c src/cd/swapbytes.c)
+# The stream in a world of its own (cd/stream.c streamPartInit/streamPartSwap) and its save-state statics
+# (streamStateIo), saved mid-frame and put back.
+xg_port_test(cd_streamworldtest src/cd/test/streamworldtest.c PORT src/cd/stream.c src/cd/swapbytes.c)
+# A world of its own (cd/world.c: cdWorldCreate, cdWorldSwap, cdWorldDestroy) on stubbed parts: the order of
+# create, swap and destroy, a disc that fails to open, a part that fails to allocate.
+xg_port_test(cd_cdworldparts src/cd/test/cdworldparts.c PORT src/cd/world.c src/cd/swapbytes.c)
+# The stream's filters (cd/stream.c): start and end frames, the type, the end-of-ring marker and StClearRing.
+xg_port_test(cd_streamfiltertest src/cd/test/streamfiltertest.c PORT src/cd/stream.c src/cd/swapbytes.c)
+# Header-ful stream sectors (cd/stream.c, CdRead2 0x120): the sector's position into the frame's header, and
+# StGetBackloc's frame and next position (LIBCD C_004), -1 with 800h-byte sectors.
+xg_port_test(cd_streambackloctest src/cd/test/streambackloctest.c PORT src/cd/stream.c src/cd/swapbytes.c)
+# LIBCD's BCD positions (cd/libcd.c: CdIntToPos, CdPosToInt, CdLastPos), on a stubbed drive.
+xg_port_test(cd_libcdpostest src/cd/test/libcdpostest.c PORT src/cd/libcd.c src/cd/swapbytes.c)
+# LIBCD's command protocol (cd/libcd.c: retries, Setloc first, the open-shell Nop, the sync callback,
+# CdSync), on a stubbed drive that answers each command with INT3 and queues the INT2 of the commands
+# that have one.
+xg_port_test(cd_libcdcommandtest src/cd/test/libcdcommandtest.c PORT src/cd/libcd.c src/cd/swapbytes.c)
+# LIBCD's ready side (cd/libcd.c: cdInterrupt's DataReady/DataEnd/DiskError, CdReady, CdGetSector's
+# deferred data callback inside and outside the handler, the slowdown count and a world's swap),
+# interrupts delivered by calling cdInterrupt on a stubbed drive and event queue.
+xg_port_test(cd_libcdreadytest src/cd/test/libcdreadytest.c PORT src/cd/libcd.c src/cd/swapbytes.c)
 
 # Disposable files and SDL virtual devices; no game data or GPU needed.
 xg_port_test(card_historytest src/card/test/historytest.c PORT src/card/image.c src/system/settings.c
@@ -489,23 +552,30 @@ xg_port_test(card_speeduptest src/card/test/speeduptest.c
     PORT src/card/bu.c src/card/fs.c src/card/image.c src/system/settings.c src/system/speedup.c LIBS SDL3::SDL3)
 # The save reader and the party record (card/saves.c, party.c, xg-htn.35.143) on synthetic saves.
 xg_port_test(card_savestest src/card/test/savestest.c PORT src/card/saves.c src/card/party.c src/card/fs.c
-    src/card/mcs.c src/card/image.c src/card/savecheck.c src/system/settings.c LIBS SDL3::SDL3)
+    src/card/mcs.c src/card/image.c src/card/savecheck.c src/system/settings.c src/system/gameid.c LIBS SDL3::SDL3)
 # The whole-save range check (card/savecheck.c, xg-89ft.8) on a synthetic save, and the imports it refuses.
 xg_port_test(card_savechecktest src/card/test/savechecktest.c PORT src/card/savecheck.c src/card/saves.c
     src/card/fs.c src/card/mcs.c src/card/image.c src/system/settings.c
     OPTIONS -Wall -Wextra -Wno-unused-parameter LIBS SDL3::SDL3)
-xg_port_test(pad_profiletest src/system/test/padtest.c PORT src/system/pad.c src/system/mouse.c src/system/touch.c
-    src/system/rumble.c src/system/settings.c LIBS SDL3::SDL3)
+xg_port_test(pad_profiletest src/system/test/padtest.c PORT src/system/pad.c src/system/mouse.c
+    src/system/mouse_camera.c src/system/touch.c src/system/rumble.c src/system/settings.c src/system/selectchord.c
+    LIBS SDL3::SDL3)
 xg_port_test(mousemenutest src/system/test/mousemenutest.c PORT src/system/mouse_menu.c)
 xg_port_test(shaderpresettest src/system/test/shaderpresettest.c PORT src/system/settings.c LIBS SDL3::SDL3)
 # A described key's comment across unset and set: one copy in the file, a user's own comment kept (xg-qxfak).
 xg_port_test(settingstest src/system/test/settingstest.c PORT src/system/settings.c LIBS SDL3::SDL3)
 xg_port_test(touchtest src/system/test/touchtest.c PORT src/system/touch.c src/system/settings.c
     LIBS SDL3::SDL3 m)
+# Touch pad settings survive an INI save and restart (xg-ccfjy).
+xg_port_test(touchsettings_test src/system/test/touchsettings_test.c PORT src/system/touch.c src/system/settings.c
+    LIBS SDL3::SDL3 m)
 xg_port_test(rumbletest src/system/test/rumbletest.c PORT src/system/rumble.c src/system/settings.c LIBS SDL3::SDL3)
 # Quitting (system/quit.c): the shutdown's order, quitShutdown without the GPU, the start-after handoff and a
 # quitNow made during the shutdown; its hooks recorded, no thread (quitInit is never called).
 xg_port_test(quittest src/system/test/quittest.c PORT src/system/quit.c LIBS SDL3::SDL3)
+# The soft reset (system/reset.c): main's BSS cleared offline, its data and BSS restored online, and the
+# order of the reset's hooks; reset.c alone, every call it makes recorded.
+xg_port_test(resettest src/system/test/resettest.c PORT src/system/reset.c)
 # The free camera's test switches (system/freecam.c whole, xg-xil4q): wrap() always returns, non-finite and
 # out-of-range XG_FREECAM/XG_WORLDCAM fields refused or held to the ranges, bad XG_FREECAM_SWEEP refused.
 xg_port_test(freecamtest src/system/test/freecamtest.c PORT src/system/settings.c LIBS SDL3::SDL3 m)
@@ -513,22 +583,49 @@ xg_port_test(spu_outputtest src/spu/test/outputtest.c PORT src/system/settings.c
 # The arena's match rules for custom teams (system/arena_rules.c): the disc's catalog, each side's
 # cap, the teams a review needs, confirming on one machine and the online lobby's outcome.
 xg_port_test(arenarulestest src/system/test/arenarulestest.c PORT src/system/arena_rules.c LIBS SDL3::SDL3)
+# The arena's loadout codes and roster packets (system/arena_roster.c).
+xg_port_test(arenaloadouttest src/system/test/arenaloadouttest.c PORT src/system/arena_roster.c LIBS SDL3::SDL3)
 xg_port_test(arena_introtest src/system/test/arena_introtest.c GC PORT src/system/arena.c LIBS SDL3::SDL3)
 # Which runs ask for the player's priority (cores.h; the decision alone: no thread is touched).
 xg_port_test(corestest src/system/test/corestest.c LIBS SDL3::SDL3)
 # The save states' captures copied by several threads at once (parcopy.c).
 xg_port_test(parcopytest src/system/test/parcopytest.c PORT src/system/parcopy.c LIBS SDL3::SDL3)
+# An XG_* int switch's long brought into an int's range (env.h's envIntClamp).
+xg_port_test(envparsetest src/system/test/envparsetest.c)
 # The worker pool's size from XG_WORKERS (workers.c), one child run per value.
 xg_port_test(workerstest src/system/test/workerstest.c PORT src/system/workers.c LIBS SDL3::SDL3)
+# The content sweeps' state log (system/sweeplog.c, xg-jip7f): the line format, XG_SWEEP_STOP's count ("V" lines
+# not counted) and an unwritable XG_SWEEP_LOG, each in a child run of this program (the switches are read once).
+xg_port_test(sweeplogtest src/system/test/sweeplogtest.c PORT src/system/sweeplog.c LIBS SDL3::SDL3)
 # Netplay's protocol and lockstep over a loopback pair (system/netplay_core.c).
 xg_port_test(netplaytest src/system/test/netplaytest.c PORT src/system/netplay_core.c src/system/net.c
     src/system/settings.c LIBS SDL3::SDL3 $<$<BOOL:${WIN32}>:ws2_32>)
+# Netplay's SETTINGS and WELCOME decoders against bad peer bytes, no socket (system/netplay_core.c).
+xg_port_test(netplay_packettest src/system/test/netplay_packettest.c PORT src/system/netplay_core.c src/system/net.c
+    src/system/settings.c LIBS SDL3::SDL3 $<$<BOOL:${WIN32}>:ws2_32>)
+# The netplay menu's saved port and input delay clamped at load (system/netplay_settings.c).
+xg_port_test(netplay_settingstest src/system/test/netplay_settingstest.c PORT src/system/netplay_settings.c)
 # MDEC decoder: measured vectors; given the four disc images, retail movie frames.
 xg_port_test(mdectest src/mdec/test/mdectest.c PORT src/mdec/mdec.c src/mdec/vlc.c)
+# The MDEC and VLC decoders' world parts: a fresh part is power-on, a swap undoes itself.
+xg_port_test(partswaptest src/mdec/test/partswaptest.c PORT src/mdec/mdec.c src/mdec/vlc.c)
+# LIBPRESS's world of its own: fresh, no ResetCallback inside, callbacks and staging kept apart.
+xg_port_test(mdec_pressworldtest src/mdec/test/pressworldtest.c PORT src/mdec/libpress.c src/mdec/mdec.c
+    src/mdec/vlc.c)
 # Save states (port/src/system/savestate.h): the codec on memory-like data and damaged input.
 xg_port_test(state_codectest src/system/test/statecodectest.c PORT src/system/statecodec.c)
 xg_port_test(stateharnesstest src/system/test/stateharnesstest.c)
 xg_port_test(staterequesttest src/system/test/staterequesttest.c GC PORT src/system/savestate.c LIBS SDL3::SDL3)
+# The interrupt side's and SPU's world (system/world.c) against stub parts: create, destroy, allocation failures.
+xg_port_test(system_hwworldparts src/system/test/hwworldparts.c PORT src/system/world.c)
+# LIBAPI's BIOS events (system/libapi.c, included) against stub hw calls: descriptors, delivery, TestEvent, pending.
+xg_port_test(system_apievents src/system/test/apievents.c)
+# LIBAPI's root counters (system/libapi.c, included) against stub hw calls: mode, rate, wrap, generation guard.
+xg_port_test(system_apircnt src/system/test/apircnt.c)
+# LIBAPI's world part (system/libapi.c, included): fresh is power-on, a swap undoes itself, one-flag critical section.
+xg_port_test(system_apiparts src/system/test/apiparts.c)
+# The same world's order and guards: power-on between the swaps, the SPU's bytes exchanged, enter/leave guards.
+xg_port_test(system_hwworldorder src/system/test/hwworldorder.c PORT src/system/world.c)
 xg_port_test(stateschematest src/system/test/stateschematest.c
     PORT src/system/stateschema.c src/system/json.c src/system/statecodec.c)
 # statecanon.py convert in C (system/stateconvert.c): two small layouts of one program; with a state pair,
@@ -590,7 +687,11 @@ xg_port_test(battlepacingtest_boot src/system/test/battlepacingtest.c src/system
 # hw.c's host presentation budget on the real clock (includes hw.c whole).
 xg_port_test(hostpolltest src/system/test/hostpolltest.c LIBS SDL3::SDL3 m)
 xg_port_test(cputimetest src/system/test/cputimetest.c LIBS SDL3::SDL3 m)
+# ps1time.c's model tables as gpuCycles and init use them (xg-ezb88; includes ps1time.c whole).
+xg_port_test(ps1timetest src/system/test/ps1timetest.c LIBS m)
 xg_port_test(imagejobtest src/gpu/test/imagejobtest.c LIBS SDL3::SDL3 Vulkan::Headers)
+# XG_TILT_RADIUS's clamp to DofConstants' 16-bit field (scene_env.h, xg-i7nb4).
+xg_port_test(scene_envtest src/gpu/test/scene_envtest.c LIBS m)
 # The game's own stack: a function run on the thread's stack from the game's (gamestack.c gameStackOnHost).
 xg_port_test(gamestacktest src/system/test/gamestacktest.c PORT src/system/gamestack.c LIBS SDL3::SDL3)
 # The game's identity in a save's free tail (gameid.c).
@@ -615,7 +716,7 @@ xg_port_test(safeaudittest src/system/test/safeaudittest.c PORT src/system/safea
 # The dialogue backlog's capture (backlog.c, xg-htn.57): the printer's calls
 # as dialog.c makes them, the screens, captions, its controls.
 xg_port_test(backlogtest src/system/test/backlogtest.c PORT src/system/backlog.c src/system/settings.c
-    LIBS SDL3::SDL3 m)
+    src/system/selectchord.c LIBS SDL3::SDL3 m)
 # Save states from the gamepad (statepad.c, xg-dv76): Select+R1 and Select+L1 with the setting on,
 # and Select kept from the game as a chord's (includes statepad.c and selectchord.c whole).
 xg_port_test(statepadtest src/system/test/statepadtest.c PORT src/system/settings.c LIBS SDL3::SDL3 m)
@@ -648,6 +749,12 @@ xg_port_test(statetypestest src/game/main/test/statetypestest.c)
 xg_port_test(palettetest src/game/main/test/palettetest.c src/game/main/palette.c
     PORT src/gte/gte.c src/gte/precision.c LIBS m)
 xg_port_test(gallery_mediatest src/extras/test/mediatest.c PORT src/extras/gallery_refs.c)
+# The offset bundle reader (files.c): xgBundleParse's bounds and xgBundleMember, the sandbox stubbed.
+xg_port_test(extras_bundletest src/extras/test/bundletest.c PORT src/extras/files.c)
+# The LZSS stream check (files.c): xgLzssCheck's walk and refusals, the sandbox stubbed.
+xg_port_test(extras_lzsschecktest src/extras/test/lzsschecktest.c PORT src/extras/files.c)
+# The sound file readers (files.c): xgWdsPresets' count overflow, xgSedsEffects, xgSmdsName.
+xg_port_test(extras_soundfiletest src/extras/test/soundfiletest.c PORT src/extras/files.c)
 xg_port_test(gallery_battletest src/extras/test/battletest.c PORT src/extras/gallery_battle.c)
 xg_port_test(gallery_scenetest src/extras/test/scenetest.c PORT src/extras/gallery_scene.c src/system/options.c
     LIBS SDL3::SDL3)
@@ -852,6 +959,9 @@ xg_gameplay_test(gameplay_deathblowtest SOURCES src/system/test/deathblowtest.c 
 # Perfect Works Build's battle rules: the arithmetic alone, and the battle's C with them, each feature on and off
 # (the test switches the features itself).
 xg_port_test(pwbrulestest src/game/battle/test/pwbrulestest.c src/game/battle/pwb_rules.c)
+
+# A mixed match's item lists (port/src/game/battle/mixeditems.c): an item used, and the per-id inventory.
+xg_port_test(mixeditemstest src/game/battle/test/mixeditemstest.c src/game/battle/mixeditems.c)
 xg_gameplay_test(gameplay_pwbattletest SOURCES src/game/battle/test/pwbattletest.c
     GAME gameplay_deathblow_code gameplay_pwb_code)
 
@@ -1141,6 +1251,13 @@ xg_port_test(ui_backlog_layouttest src/ui/test/backlog_layouttest.cpp ${XG_IMGUI
 xg_port_test(ui_backlog_closetest src/ui/test/backlog_closetest.cpp ${XG_IMGUI_TEST_SOURCES} CXX
     INCLUDES "${XG_IMGUI_DIR}")
 xg_port_test(ui_state_slot_actionstest src/ui/test/state_slot_actionstest.cpp CXX)
+xg_port_test(ui_arena_memberpicktest src/ui/test/arena_memberpicktest.cpp CXX)
+xg_port_test(ui_arena_partyoutputtest src/ui/test/arena_partyoutputtest.cpp src/ui/arena_saves.cpp
+    ${XG_IMGUI_TEST_SOURCES} CXX INCLUDES "${XG_IMGUI_DIR}" LIBS SDL3::SDL3)
+xg_port_test(ui_arena_saverefreshtest src/ui/test/arena_saverefreshtest.cpp src/ui/arena_saves.cpp ${XG_IMGUI_TEST_SOURCES} CXX INCLUDES "${XG_IMGUI_DIR}" LIBS SDL3::SDL3)
+# Keep the formatters and discard the picker and its UI dependencies at link time.
+xg_port_test(ui_arena_partyreasontest src/ui/test/arena_partyreasontest.cpp src/ui/arena_saves.cpp CXX GC
+    INCLUDES "${XG_IMGUI_DIR}" LIBS SDL3::SDL3)
 xg_port_test(ui_shader_presettest src/ui/test/shader_presettest.cpp CXX
     PORT src/system/settings.c LIBS SDL3::SDL3)
 

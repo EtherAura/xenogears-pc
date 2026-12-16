@@ -362,6 +362,54 @@ static char* insertAfter(char* text, const char* at, const char* what) {
     return out;
 }
 
+/* Both bodies have already converted with their complete schemas. Reuse them for each omission. */
+static void heapMetadataChecks(StateConvertSide writer, StateConvertSide reader) {
+    static const struct {
+        int layoutB;
+        const char* entry;
+        char end;
+        const char* diagnostic;
+        const char* label;
+    } cases[] = {
+        {0, "\"heapArena\":", ']', "the writer's schema has no heapArena or heapFirstBlockData",
+         "writer without heapArena"},
+        {0, "{\"name\": \"heapFirstBlockData\",", '}', "the writer's schema has no heapArena or heapFirstBlockData",
+         "writer without heapFirstBlockData"},
+        {1, "\"heapArena\":", ']', "the reader's schema has no heapArena", "reader without heapArena"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        int layoutB = cases[i].layoutB;
+        char* json = schemaText(layoutB ? SHIFT : 0, layoutB);
+        char* entry = strstr(json, cases[i].entry);
+        char* end = entry ? strchr(entry, cases[i].end) : NULL;
+        int found = end && strncmp(end + 1, ", ", 2) == 0;
+        check(found, cases[i].label);
+        if (found) memmove(entry, end + 3, strlen(end + 3) + 1);
+        char err[300] = {0};
+        StateSchema* schema = found ? stateSchemaParseAt(json, strlen(json), 0, err, sizeof err) : NULL;
+        free(json);
+        if (!found) continue;
+        check(schema != NULL, cases[i].label);
+        if (!schema) {
+            printf("  schema parse: %s\n", err);
+            continue;
+        }
+        StateConvertSide ws = writer, rs = reader;
+        if (layoutB) rs.schema = schema;
+        else ws.schema = schema;
+        StateConvertResult r;
+        int ok = stateConvert(&ws, &rs, 0, &r, err, sizeof err);
+        int diagnosed = strstr(err, cases[i].diagnostic) != NULL;
+        int empty = r.body == NULL && r.size == 0;
+        check(!ok && diagnosed && empty, cases[i].label);
+        if (ok || !diagnosed || !empty)
+            printf("  expected refusal with no body and diagnostic \"%s\"; got %s, body %p, size %zu, diagnostic \"%s\"\n",
+                   cases[i].diagnostic, ok ? "success" : "refusal", (void*)r.body, r.size, err);
+        stateConvertResultFree(&r);
+        stateSchemaFree(schema);
+    }
+}
+
 /* A union member picked by its selector (PC_STATE_UNION): the variable "tagged" (main.data + 0xA0), a struct
  * Tagged of a selector "kind" and a member "u", a union TagU of the views x (an s32) and y (a TagY: lo, hi).
  * The two layouts differ: A has kind at 0, u at 8, TagY's lo at 0 and hi at 4; B has u at 0, kind at 8, TagY's
@@ -663,6 +711,96 @@ static void convertChecks(void) {
         free(want.p);
     }
 
+    /* Memory and a chunk filled by its schema type keep the reader's bytes across moment changes. */
+    {
+        Bytes reader = {0}, writer = {0}, want = {0};
+        const uint8_t memory[] = {1, 2, 3, 4, 5, 6};
+        const uint8_t thing[] = {7, 8, 9, 10}; /* hw.thing is a four-byte s32 in sb */
+        const uint8_t raw[] = {11, 12};
+        const uint8_t writerData[] = {13, 14, 15, 16, 17};
+        const uint8_t zeros[5] = {0};
+        chunk(&reader, "mem.main.data", memory, sizeof memory);
+        chunk(&reader, "hw.thing", thing, sizeof thing);
+        chunk(&reader, "zz.raw", raw, sizeof raw);
+        chunk(&writer, "zz.raw", writerData, 5);
+        chunk(&writer, "hw.thing", writerData, 3);
+        chunk(&writer, "mem.main.data", writerData, 2);
+        chunk(&want, "mem.main.data", memory, sizeof memory);
+        chunk(&want, "hw.thing", thing, sizeof thing);
+        chunk(&want, "zz.raw", zeros, 5);
+
+        uint8_t* tp = NULL;
+        size_t tn = 0;
+        int ok = stateConvertTemplate(reader.p, reader.n, sb, writer.p, writer.n, &tp, &tn, err, sizeof err);
+        check(ok == 1, "adjust a template with memory, typed and raw chunks of different sizes");
+        check(ok == 1 && tn == want.n && memcmp(tp, want.p, want.n) == 0,
+              "adjusted template keeps reader order and memory and typed sizes and bytes, and zero-fills resized raw");
+        free(tp);
+
+        /* The same tag is resized when its reader payload does not fill the schema type. */
+        reader.n = want.n = 0;
+        chunk(&reader, "hw.thing", thing, sizeof thing - 2);
+        chunk(&want, "hw.thing", zeros, 3);
+        ok = stateConvertTemplate(reader.p, reader.n, sb, writer.p, writer.n, &tp, &tn, err, sizeof err);
+        check(ok == 1 && tn == want.n && memcmp(tp, want.p, want.n) == 0,
+              "hw.thing with a reader size different from its type is resized and zero-filled");
+        free(tp);
+        free(reader.p);
+        free(writer.p);
+        free(want.p);
+    }
+
+    {
+        Bytes reader = {0}, writer = {0};
+        const uint8_t raw[] = {1, 2, 3};
+        chunk(&reader, "zz.raw", raw, sizeof raw);
+        chunk(&writer, "zz.raw", raw, sizeof raw);
+        chunk(&writer, "zz.extra", raw, sizeof raw);
+
+        uint8_t* tp = NULL;
+        size_t tn = 0;
+        int ok = stateConvertTemplate(reader.p, reader.n, sb, writer.p, writer.n, &tp, &tn, err, sizeof err);
+        check(ok == 1 && tp != NULL, "build a template with an intact reader and writer");
+        free(tp);
+
+        uint8_t sentinel;
+        tp = &sentinel;
+        tn = 1;
+        err[0] = '\0';
+        /* Cut one byte from the final payload, leaving both headers and the first chunk intact. */
+        ok = stateConvertTemplate(reader.p, reader.n, sb, writer.p, writer.n - 1, &tp, &tn, err, sizeof err);
+        check(ok == 0, "reject a template with a truncated writer payload");
+        check(strcmp(err, "a damaged state body") == 0, "report a damaged state body for the truncated writer");
+        check(tp == NULL && tn == 0, "clear the template pointer and size when the writer is truncated");
+        if (tp != &sentinel) free(tp);
+        free(reader.p);
+        free(writer.p);
+    }
+
+    /* a writer whose queue points at a zero-sized struct: the chunk is carried raw */
+    {
+        char* tq = schemaText(0, 0);
+        char* to = strstr(tq, "\"to\": \"90\"");
+        if (to) memcpy(to + 7, "36", 2); /* a pointer to the zero-sized HwEventArg */
+        StateSchema* sq = to ? stateSchemaParse(tq, strlen(tq), err, sizeof err) : NULL;
+        free(tq);
+        Bytes a = {0}, t = {0};
+        uint8_t payload[16] = {3}, template[16] = {0}; /* one reader element, larger than the 8-byte pointer */
+        put64(payload + 8, 0x1000);
+        chunk(&a, "hw.queue", payload, sizeof payload);
+        chunk(&t, "hw.queue", template, sizeof template);
+        StateConvertSide wa = {a.p, a.n, sq, stateRoStrings(stra)};
+        StateConvertSide wb = {t.p, t.n, sb, stateRoStrings(strb)};
+        StateConvertResult r;
+        int ok = sq && stateConvert(&wa, &wb, 0, &r, err, sizeof err);
+        check(ok && r.size == a.n && memcmp(r.body, a.p, a.n) == 0,
+              "a pointed-at array with zero-sized writer elements: the whole raw chunk is preserved");
+        if (ok) stateConvertResultFree(&r);
+        free(a.p);
+        free(t.p);
+        stateSchemaFree(sq);
+    }
+
     /* a reader whose queue points at no struct: the array left empty, warned */
     {
         char* tq = schemaText(SHIFT, 1);
@@ -812,8 +950,10 @@ static void convertChecks(void) {
     stateConvertResultFree(&r);
 
     wa.size = a.n;
-    check(stateConvert(&wa, &wb, 0, &r, err, sizeof err), "conversion succeeds with both bodies intact");
+    int intact = stateConvert(&wa, &wb, 0, &r, err, sizeof err);
+    check(intact, "conversion succeeds with both bodies intact");
     stateConvertResultFree(&r);
+    if (intact) heapMetadataChecks(wa, wb);
     wb.size = t.n - 2; /* the last reader chunk runs past the template's end */
     check(stateConvert(&wa, &wb, 0, &r, err, sizeof err) == 0, "a truncated reader template is refused");
     check(strstr(err, "damaged") != NULL, "a truncated reader template is reported as damaged");

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise build freshness checks on disposable builds."""
 
+import json
 import os
 import re
 import shutil
@@ -346,6 +347,149 @@ print("payload ok")
         # A distinctive status: a swallowed failure (0) or a generic one (1) fails.
         result = self.run_tool(sys.executable, "-c", "raise SystemExit(7)")
         self.assertEqual(result.returncode, 7, result.stdout)
+
+    def test_gpu_lock_requires_a_command(self):
+        flock = self.write("probe-bin/flock", "#!/bin/bash\n: > flock-called\nexit 1\n")
+        flock.chmod(0o755)
+        env = {**os.environ, "PATH": f"{flock.parent}{os.pathsep}{os.defpath}"}
+        result = subprocess.run(
+            [str(ROOT / "tools/gpu_lock.sh")], cwd=self.tree, env=env,
+            capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stderr, "usage: tools/gpu_lock.sh <command...>\n")
+        self.assertFalse((self.tree / "flock-called").exists())
+
+    def run_yield_probe(self, child, limit, args=None, *, absolute=False):
+        # Use NUL delimiters for argv checks so embedded newlines stay intact.
+        delimiter = r"\n" if args is None else r"\0"
+        probe = self.write(f"probe-bin/{child}", f"""\
+#!/bin/bash
+printf '%s{delimiter}' "$XG_YIELD_JOBS" "$CMAKE_BUILD_PARALLEL_LEVEL" "$MAKEFLAGS" "$@" > budget
+""")
+        probe.chmod(0o755)
+        record = self.tree / "budget"
+        record.unlink(missing_ok=True)
+        env = {**os.environ, "PATH": f"{probe.parent}{os.pathsep}{os.defpath}"}
+        if limit is None:
+            env.pop("XG_YIELD_JOBS", None)
+        else:
+            env["XG_YIELD_JOBS"] = limit
+        command = str(probe) if absolute else child
+        result = subprocess.run(
+            [str(ROOT / "tools/yield.sh"), command, *(("a target",) if args is None else args)],
+            cwd=self.tree,
+            env=env, capture_output=True, text=True, timeout=60,
+        )
+        return result, record
+
+    def test_yield_rejects_invalid_job_limits_before_running_child(self):
+        for limit in ("0", "-1", "abc", "2x", " "):
+            with self.subTest(limit=limit):
+                result, record = self.run_yield_probe("ninja", limit)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("XG_YIELD_JOBS", result.stderr)
+                self.assertIn(limit, result.stderr)
+                self.assertFalse(record.exists())
+
+    def test_yield_uses_cpu_default_for_unset_and_empty_job_limits(self):
+        cpus = subprocess.check_output([shutil.which("nproc", path=os.defpath)],
+                                       text=True)
+        jobs = str(max(int(cpus) // 4, 2))
+        for limit in (None, ""):
+            with self.subTest(limit=limit):
+                result, record = self.run_yield_probe("record-budget", limit)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(record.read_text().splitlines(),
+                                 [jobs, jobs, f"-j{jobs}", "a target"])
+
+    def test_yield_exports_valid_job_limit_and_injects_it_into_ninja(self):
+        result, record = self.run_yield_probe("ninja", "3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(record.read_text().splitlines(),
+                         ["3", "3", "-j3", "-j", "3", "a target"])
+
+    def test_yield_finds_only_top_level_ninja_job_options(self):
+        cases = (
+            (("-f", "-jbuild"), True),
+            (("-C", "-jdir"), True),
+            (("-fj.ninja",), True),
+            (("--", "-jtarget"), True),
+            (("-t", "targets", "-j2"), True),
+            (("-vttargets", "-j2"), True),
+            (("--jobs=2",), True),
+            (("--verbose", "-j", "2"), False),
+            (("-j", "2"), False),
+            (("-j2",), False),
+            (("-vj2",), False),
+            (("-nj4",), False),
+            (("target", "-j2"), False),
+            (("-j2", "-t", "targets", "-j4"), False),
+        )
+        targets = ("one target", "", "two\nlines")
+        for absolute in (False, True):
+            for options, inject in cases:
+                with self.subTest(absolute=absolute, options=options):
+                    args = (*options, *targets)
+                    result, record = self.run_yield_probe("ninja", "3", args, absolute=absolute)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    budget = ("-j", "3") if inject else ()
+                    expected = ("3", "3", "-j3", *budget, *args)
+                    self.assertEqual(record.read_bytes(),
+                                     b"\0".join(os.fsencode(arg) for arg in expected) + b"\0")
+
+    def run_yield_scheduler_probe(self, with_ionice, *args):
+        probe_bin = self.tree / "scheduler-bin"
+        probe_bin.mkdir()
+        # Keep host scheduler commands off PATH, even when they are installed.
+        for tool in ("bash", "basename", "nproc"):
+            executable = shutil.which(tool)
+            self.assertIsNotNone(executable, f"scheduler probe needs {tool}")
+            (probe_bin / tool).symlink_to(Path(executable).resolve())
+
+        probe = self.write("scheduler-bin/nice", f"#!{sys.executable}\n" + """\
+import json
+import os
+import sys
+
+command = os.path.basename(sys.argv[0])
+args = sys.argv[1:]
+with open("scheduler-calls.jsonl", "a") as record:
+    print(json.dumps([command, *args]), file=record)
+if command == "nice" and not args:
+    print(5)
+elif command in ("nice", "ionice"):
+    os.execvp(args[2], args[2:])
+""")
+        probe.chmod(0o755)
+        (probe_bin / "record-child").symlink_to(probe.name)
+        if with_ionice:
+            (probe_bin / "ionice").symlink_to(probe.name)
+
+        result = self.run_tool("record-child", *args,
+                               env={"PATH": str(probe_bin), "XG_YIELD_JOBS": "3"})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        record = self.tree / "scheduler-calls.jsonl"
+        return [json.loads(line) for line in record.read_text().splitlines()]
+
+    def test_yield_uses_idle_io_class_when_ionice_is_available(self):
+        args = ["a target", "", "two\nlines"]
+        calls = self.run_yield_scheduler_probe(True, *args)
+        self.assertEqual(calls, [
+            ["nice"],
+            ["nice", "-n", "14", "ionice", "-c", "3", "record-child", *args],
+            ["ionice", "-c", "3", "record-child", *args],
+            ["record-child", *args],
+        ])
+
+    def test_yield_runs_child_directly_through_nice_without_ionice(self):
+        args = ["a target", "", "two\nlines"]
+        calls = self.run_yield_scheduler_probe(False, *args)
+        self.assertEqual(calls, [
+            ["nice"],
+            ["nice", "-n", "14", "record-child", *args],
+            ["record-child", *args],
+        ])
 
     def test_gcc_link_uses_the_current_yield_budget_only_for_auto_lto(self):
         env = os.environ.copy()

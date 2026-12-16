@@ -1,8 +1,10 @@
 /* Memory copied by several threads at once (system/parcopy.c): every byte
  * of every job arrives, nothing beside a destination is touched, whoever
- * copies which piece; a small call stays on the caller alone; the helpers
- * come back after a shutdown. */
+ * copies which piece; a small call stays on the caller alone, before the
+ * helpers start and while they run; a shutdown before any call, or twice in
+ * a row, does nothing more; the helpers come back after a shutdown. */
 #include <SDL3/SDL.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -63,6 +65,12 @@ static int copyAndCheck(const size_t* sizes, int count, int* pieces) {
 int main(void) {
     int cores = SDL_GetNumLogicalCPUCores();
     int pieces, byCaller, byHelpers;
+    int spare = cores - 1 > 0 ? cores - 1 : 0;
+#define WANT(n) ((n) < spare ? (n) : spare)
+
+    /* A shutdown before any call (quit.c may shut a pool never started): nothing to join, nothing started. */
+    parCopyShutdown();
+    CHECK(parCopyHelpers() == 0);
 
     /* Small: the caller alone, and no helper is started for it. */
     const size_t small[] = {0, 1, 4095, 70000, 0, 300000};
@@ -81,6 +89,7 @@ int main(void) {
     parCopyLast(&byCaller, &byHelpers);
     CHECK(byCaller >= 1 || helpers > 0);
     if (helpers > 0) CHECK(byCaller + byHelpers == pieces); /* every piece once */
+    CHECK(helpers == WANT(PARCOPY_HELPERS)); /* (the early shutdown kept nothing from starting) */
 
     /* Many calls one after another, of any shape: a helper that wakes late finds the next call or nothing. */
     for (int round = 0; round < 200; round++) {
@@ -98,14 +107,27 @@ int main(void) {
     CHECK(parCopyHelpers() == 0);
     CHECK(copyAndCheck(large, 10, &pieces) == 0);
     CHECK(parCopyHelpers() == helpers);
+
+    /* Small with the helpers running: still the caller alone, one per job, and the helpers left as they are. */
+    CHECK(copyAndCheck(small, 6, &pieces) == 0);
+    parCopyLast(&byCaller, &byHelpers);
+    CHECK(byHelpers == 0);
+    CHECK(byCaller == 6);
+    CHECK(parCopyHelpers() == helpers);
+    parCopyShutdown();
+    CHECK(parCopyHelpers() == 0);
+
+    /* A second shutdown right after one: nothing left to join, and the next large call starts them all again. */
+    parCopyShutdown();
+    CHECK(parCopyHelpers() == 0);
+    CHECK(copyAndCheck(large, 10, &pieces) == 0);
+    CHECK(parCopyHelpers() == WANT(PARCOPY_HELPERS));
     parCopyShutdown();
 
     /* parCopyLimit: clamped to 0..PARCOPY_HELPERS, and taken from the next
      * start of the helpers on. Every start and shutdown here is on this
      * thread (parCopy starts them, parCopyShutdown joins them), so no helper
      * runs when a limit is expected to take effect. */
-    int spare = cores - 1 > 0 ? cores - 1 : 0;
-#define WANT(n) ((n) < spare ? (n) : spare)
     CHECK(helpers == WANT(PARCOPY_HELPERS));
 
     /* 0: the caller alone, on every large call. */
@@ -131,6 +153,29 @@ int main(void) {
     parCopyLimit(99);
     CHECK(copyAndCheck(large, 10, &pieces) == 0);
     CHECK(parCopyHelpers() == WANT(PARCOPY_HELPERS));
+
+#if LONG_MAX > INT_MAX
+    /* Past int's range (XG_STATE_COPY_HELPERS read as a long): clamped, not
+     * wrapped (INT_MAX + 2 would wrap to a small number, LONG_MAX to -1). */
+    parCopyShutdown();
+    parCopyLimit((long)INT_MAX + 2);
+    CHECK(copyAndCheck(large, 10, &pieces) == 0);
+    CHECK(parCopyHelpers() == WANT(PARCOPY_HELPERS));
+    parCopyShutdown();
+    parCopyLimit(LONG_MAX);
+    CHECK(copyAndCheck(large, 10, &pieces) == 0);
+    CHECK(parCopyHelpers() == WANT(PARCOPY_HELPERS));
+    parCopyShutdown();
+    parCopyLimit(LONG_MIN);
+    CHECK(copyAndCheck(large, 10, &pieces) == 0);
+    CHECK(parCopyHelpers() == 0);
+    parCopyLast(&byCaller, &byHelpers);
+    CHECK(byHelpers == 0);
+    parCopyShutdown();
+    parCopyLimit(99);
+    CHECK(copyAndCheck(large, 10, &pieces) == 0);
+    CHECK(parCopyHelpers() == WANT(PARCOPY_HELPERS));
+#endif
 
     /* A new limit leaves the helpers already running until the next shutdown. */
     parCopyLimit(1);

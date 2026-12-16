@@ -39,9 +39,10 @@ enum { CDL_NOINTR = 0, CDL_DATAREADY = 1, CDL_COMPLETE = 2, CDL_ACKNOWLEDGE = 3,
 #define CD_TIMEOUT 16.0
 
 /* Per command, from the library's tables: the acknowledge does not complete
- * it (a second response follows); it clears the ready state; its
- * acknowledge carries the status; its parameter bytes; and whether a
- * position parameter is sent with Setloc first. */
+ * it (a second response follows); it clears the ready state; its parameter
+ * bytes; and whether a position parameter is sent with Setloc first. The
+ * library's status trait (a GetlocL/GetlocP acknowledge leaves the saved
+ * status alone) is a test in cdInterrupt, not a table. */
 static const uint8_t ackOnly[32] = {
     [CDC_MOTORON] = 1, [CDC_STOP] = 1, [CDC_PAUSE] = 1, [CDC_INIT] = 1,
     [CDC_SETSESSION] = 1, [CDC_SEEKL] = 1, [CDC_SEEKP] = 1, [CDC_GETID] = 1,

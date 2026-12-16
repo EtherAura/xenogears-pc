@@ -718,6 +718,7 @@ def cmd_embed(args) -> int:
              "#define XG_L10N_TABLE static const L10nBuiltin l10nBuiltins",
              "#endif"]
     catalogs = []
+    used_idents = set()
     for p in args.po:
         path = Path(p)
         entries = read_po(path)
@@ -725,11 +726,19 @@ def cmd_embed(args) -> int:
         code = head.get("Language", path.stem)
         name = head.get("X-Language-Name", code)
         pairs = [(e.key, e.msgstr) for e in entries if e.msgid and usable(e) is None]
-        ident = "l10n_" + re.sub(r"\W", "_", code)
-        lines.append(f"static const L10nPair {ident}[] = {{")
-        for k, v in pairs:
-            lines.append(f"    {{{c_string(k)},\n     {c_string(v)}}},")
-        lines.append("};")
+        ident = "nullptr"
+        if pairs:
+            base = "l10n_" + re.sub(r"\W", "_", code, flags=re.ASCII)
+            ident = base
+            suffix = 2
+            while ident in used_idents:
+                ident = f"{base}_{suffix}"
+                suffix += 1
+            used_idents.add(ident)
+            lines.append(f"static const L10nPair {ident}[] = {{")
+            for k, v in pairs:
+                lines.append(f"    {{{c_string(k)},\n     {c_string(v)}}},")
+            lines.append("};")
         catalogs.append((code, name, ident, len(pairs)))
     lines.append(f"XG_L10N_TABLE[{len(catalogs) + 1}] = {{")
     for code, name, ident, n in catalogs:

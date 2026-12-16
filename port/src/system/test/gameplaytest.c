@@ -23,12 +23,14 @@ u8 fieldTransitionCompleted, requestedBattleConfig, battleInitVar1;
 u8 encounterProbabilityWeight[16];
 s16 worldmapEncounterCountdowns[16];
 s32 worldmapEncounterTimer, worldmapEncounterPeriod, worldmapEncounterTimerCount, worldmapEncounterTriggered;
-static int draws, battles, refills, checks;
+static int draws, battles, battleWays, refills, checks;
 
 int rand(void) { draws++; return 32767; }
 /* The Enhanced engine's encounter code asks whether this is a 60 Hz field's frame between: never here. */
 __attribute__((weak)) s32 pcFieldOffTick(void) { return 0; }
 void loadGameModeOverlay(s32 mode) { if (mode == 2) battles++; }
+/* Speedup transitions (fieldspeed.c): the field's roll marks the battle's way in. */
+void pcTransitionBattle(int on) { if (on) battleWays++; }
 void logFieldDebugEncounter(s32 encounter) { (void)encounter; }
 #ifndef _WIN32
 void __real_setInitialEncounterData(void);
@@ -115,7 +117,7 @@ static void field(void) {
     memset(&op9DVar1, 0, sizeof(op9DVar1));
     playMusicAuthorized = fieldExecuteVar3 = fieldChangePrevented = fieldTransitionCompleted = 1;
     fieldMusicLoadPending = fieldRandomBattleVar = loadCompleted = mechaOverlayLoadingMode = 0;
-    bBattleSequenceInitialized = battles = refills = draws = 0;
+    bBattleSequenceInitialized = battles = battleWays = refills = draws = 0;
     fieldDebugDisable = 1;
     op9DVar1.m114_encounterTimer = 1000;
     op9DVar1.m110_encounterDataCountdown = 1000;
@@ -315,6 +317,7 @@ int main(int argc, char** argv) {
                 CHECK((worldmapEncounterTriggered != 0) == (i == calls));
             }
             CHECK(battles == 1 && draws == 1 && bBattleSequenceInitialized == 1);
+            CHECK(battleWays == 1); /* the field's roll marked the way in (the world map's caller marks its own) */
             CHECK(op9DVar1.m110_encounterDataCountdown == 900 && worldmapEncounterTimer == 900);
             CHECK(requestedBattleConfig == 0 && playMusicAuthorized == 0);
             /* The field's roll makes the battle loading its config random. */
@@ -327,7 +330,7 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 100; i++) checkForRandomEncounter();
         CHECK(battles == 0 && op9DVar1.m110_encounterDataCountdown == 1000);
         field(); playMusicAuthorized = 0; checkForRandomEncounter();
-        CHECK(draws == 0 && battles == 0);
+        CHECK(draws == 0 && battles == 0 && battleWays == 0);
         rate(100); world(); worldmapEncounterTimer = 1;
         updateWorldmapEncounterTimers();
         CHECK(draws == 1 && worldmapEncounterTimer == 384 && worldmapEncounterCountdowns[0] == 32767 % 384);
@@ -366,7 +369,7 @@ int main(int argc, char** argv) {
         checkForRandomEncounter();
         CHECK(op9DVar1.m11C_encounterTriggerTimes[0] == 0xFFFF);
         CHECK(op9DVar1.m11C_encounterTriggerTimes[1] == 0);
-        CHECK(draws == 1 && refills == 0 && battles == 1);
+        CHECK(draws == 1 && refills == 0 && battles == 1 && battleWays == 1);
         CHECK(requestedBattleConfig == 9 && op9DVar1.m10C_battleMusicId == 91);
         CHECK(playMusicAuthorized == 0 && bBattleSequenceInitialized == 1);
 #endif

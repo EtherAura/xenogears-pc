@@ -645,6 +645,36 @@ class ReleaseTests(unittest.TestCase):
             (tree / "ab").write_text("")  # a name and its bytes do not run together
             self.assertNotIn(release.release_inputs.tree_digest(tree), (first, second))
 
+    def test_tree_digest_distinguishes_symlinks_from_regular_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            links = Path(temp) / "links"
+            files = Path(temp) / "files"
+            links.mkdir()
+            files.mkdir()
+            link = links / "entry"
+            link.symlink_to("target")
+            (files / "entry").write_bytes(b"link target")
+
+            link_digest = release.release_inputs.tree_digest(links)
+            self.assertNotEqual(link_digest, release.release_inputs.tree_digest(files))
+            link.unlink()
+            link.symlink_to("other-target")
+            self.assertNotEqual(link_digest, release.release_inputs.tree_digest(links))
+
+    def test_tree_digest_preserves_regular_file_encoding(self):
+        with tempfile.TemporaryDirectory() as temp:
+            tree = Path(temp)
+            (tree / "subdir").mkdir()
+            files = {"subdir/data": b"\x00\xff", "empty": b"", "subdir.txt": b"text"}
+            for name, data in files.items():
+                (tree / name).write_bytes(data)
+
+            encoded = bytearray()
+            for name in sorted(files):
+                entry = name.encode() + b"\0" + hashlib.sha256(files[name]).digest()
+                encoded.extend(len(entry).to_bytes(4, "big") + entry)
+            self.assertEqual(release.release_inputs.tree_digest(tree), hashlib.sha256(encoded).hexdigest())
+
     def stage(self, root: Path, digest: str, record=True):
         """A Linux stage and a region's tables: each engine's set records the one executable."""
         stage, tables = self.installed(root / "stage"), root / "tables"
@@ -932,6 +962,94 @@ class ReleaseTests(unittest.TestCase):
             found["enhanced"] = (found["enhanced"][0], other)
             with self.assertRaisesRegex(release.ReleaseError, "name two executables .* both engines are in the one"):
                 release.windows_tables(found, "us", "d1", made, "x.zip")
+
+    def test_linux_package_late_checksum_collision(self):
+        linux = release.linux_release
+        tag = "v2026.11.0"
+        names = linux.release_names(tag)
+        competing = b"competing checksum\n"
+        publish = linux.publish
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            stage = self.installed(root / "stage")
+            out = root / "out"
+            out.mkdir()
+            tarball = out / names["tarball"]
+            checksum = out / names["sha256"]
+            files = [{"rel": rel, "data": (stage / rel).read_bytes(), "sha256": release.sha256(stage / rel),
+                      "mode": linux.EXE_MODE if rel == linux.EXECUTABLE else linux.FILE_MODE}
+                     for rel in (linux.EXECUTABLE, *linux.SCHEMAS)]
+
+            def publish_with_competitor(tmp, dest, written):
+                if dest == checksum:
+                    self.assertTrue(tarball.is_file())
+                    with dest.open("xb") as other:
+                        other.write(competing)
+                publish(tmp, dest, written)
+
+            with patch.object(linux, "read_stage", return_value=files), \
+                 patch.object(linux, "audit_build", return_value=root / "build"), \
+                 patch.object(linux, "audit", return_value=[]), \
+                 patch.object(linux, "check_schemas", return_value=[]), \
+                 patch.object(linux, "publish", side_effect=publish_with_competitor), \
+                 contextlib.redirect_stderr(io.StringIO()) as stderr, contextlib.redirect_stdout(io.StringIO()):
+                status = linux.main([
+                    "package", "--tag", tag, "--stage", str(stage), "--out-dir", str(out),
+                    "--ver", "us", "--build", str(root / "build"),
+                ])
+
+            diagnostic = stderr.getvalue()
+            self.assertEqual(status, 1, diagnostic)
+            self.assertIn(f"linux_release: {checksum} appeared while packaging; it is not overwritten", diagnostic)
+            self.assertIn(f"wrote and then removed {tarball.name}", diagnostic)
+            self.assertEqual(checksum.read_bytes(), competing)
+            self.assertEqual(list(out.iterdir()), [checksum])
+
+    def test_linux_schema_cleanup_failure(self):
+        linux = release.linux_release
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            stage = self.installed(root / "stage")
+            out, tag = root / "out", "v2026.11.0"
+            names = linux.release_names(tag)
+            files = [{"rel": rel, "data": (stage / rel).read_bytes(), "sha256": release.sha256(stage / rel),
+                      "mode": linux.EXE_MODE if rel == linux.EXECUTABLE else linux.FILE_MODE}
+                     for rel in (linux.EXECUTABLE, *linux.SCHEMAS)]
+            verifier = root / "state_schema.py"
+            verifier.write_text("print('verified')\n")
+            remaining = []
+            rmtree = shutil.rmtree
+
+            def fail_schema_cleanup(path, *args, **kwargs):
+                if Path(path).name.startswith("xenogears-pc-schema-"):
+                    remaining.append(Path(path))
+                    return
+                rmtree(path, *args, **kwargs)
+
+            try:
+                with patch.object(linux, "read_stage", return_value=files), \
+                     patch.object(linux, "audit_build", return_value=root / "build"), \
+                     patch.object(linux, "audit", return_value=["payload ok"]), \
+                     patch.object(linux, "SCHEMA_TOOL", verifier), patch.object(linux, "SCHEMA_TOOL_FILES", (verifier,)), \
+                     patch.object(linux, "CHECKOUT", root), \
+                     patch.object(linux.shutil, "rmtree", side_effect=fail_schema_cleanup), \
+                     contextlib.redirect_stderr(io.StringIO()) as stderr, contextlib.redirect_stdout(io.StringIO()):
+                    status = linux.main([
+                        "package", "--tag", tag, "--stage", str(stage), "--out-dir", str(out),
+                        "--ver", "us", "--build", str(root / "build"),
+                    ])
+                diagnostic = stderr.getvalue()
+                self.assertEqual(len(remaining), 2)
+                self.assertEqual(status, 1, diagnostic)
+                for scratch in remaining:
+                    self.assertTrue(scratch.is_dir())
+                    self.assertIn(f"the temporary folder {scratch} could not be removed", diagnostic)
+                self.assertFalse(out.exists())
+                self.assertFalse(list(root.rglob(names["tarball"])))
+                self.assertFalse(list(root.rglob(names["sha256"])))
+            finally:
+                for scratch in remaining:
+                    rmtree(scratch)
 
     def test_linux_release_records_only_the_executable_shared_by_both_packages(self):
         """The Ubuntu builder supplies both packages and both link-table configurations in one build."""

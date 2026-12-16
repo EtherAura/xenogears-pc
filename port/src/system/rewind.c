@@ -48,6 +48,8 @@
 #include "rewind.h"
 
 #include <SDL3/SDL.h>
+#include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1228,9 +1230,10 @@ static void capture(void) {
         }
         return;
     }
-    /* A busy GPU can still owe the previous capture its pixels. Leave that
-     * capture intact and retry at the next park, just as with a busy pack
-     * worker. Scripted runs keep their deterministic capture cadence. */
+    /* A busy GPU can still owe the previous capture, or the anchor's body,
+     * its pixels (stateLateReady checks both). Leave them intact and retry
+     * at the next park, just as with a busy pack worker. Scripted runs keep
+     * their deterministic capture cadence. */
     if (!hwSteppedClock() && !stateLateReady()) return;
     settlePixels(1);
 #if XG_TEST_HOOKS
@@ -1360,6 +1363,27 @@ static SDL_Scancode rewindKey(void) {
     return SDL_SCANCODE_R;
 }
 
+/* Both script forms require an unsigned vblank followed immediately by ':'. */
+static const char* scriptVblank(const char* e, uint32_t* at) {
+    if (e == NULL) {
+        return NULL;
+    }
+    while (isspace((unsigned char)*e)) {
+        e++;
+    }
+    if (*e == '-') {
+        return NULL;
+    }
+    errno = 0;
+    char* end;
+    unsigned long v = strtoul(e, &end, 10);
+    if (end == e || *end != ':' || errno == ERANGE || v > UINT32_MAX) {
+        return NULL;
+    }
+    *at = (uint32_t)v;
+    return end + 1;
+}
+
 static struct {
     uint32_t at;
     int frames, read;
@@ -1368,10 +1392,10 @@ static struct {
 static int held(void) {
     if (!hold.read) {
         hold.read = 1;
-        const char* e = envText("XG_REWIND_HOLD");
-        unsigned long v;
-        if (e != NULL && sscanf(e, "%lu:%d", &v, &hold.frames) == 2) {
-            hold.at = (uint32_t)v;
+        const char* frames = scriptVblank(envText("XG_REWIND_HOLD"), &hold.at);
+        hold.frames = 0;
+        if (frames != NULL) {
+            sscanf(frames, "%d", &hold.frames);
         }
     }
     if (hold.frames > 0 && (run.active || hwVSyncCount() >= hold.at)) {
@@ -1397,15 +1421,16 @@ static void harnessParse(void) {
     harness.parsed = 1;
     const char* e = envText("XG_REWIND_AT");
     while (e != NULL && *e != '\0' && harness.count < 16) {
-        unsigned long v;
+        uint32_t v;
+        const char* steps = scriptVblank(e, &v);
         int k, n = 0;
-        if (sscanf(e, "%lu:%d%n", &v, &k, &n) < 2) {
+        if (steps == NULL || sscanf(steps, "%d%n", &k, &n) < 1) {
             break;
         }
-        harness.at[harness.count] = (uint32_t)v;
+        harness.at[harness.count] = v;
         harness.steps[harness.count] = k;
         harness.count++;
-        e += n;
+        e = steps + n;
         e = *e == ',' ? e + 1 : NULL;
     }
 }

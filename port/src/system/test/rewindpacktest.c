@@ -25,6 +25,10 @@ uint8_t* stateCaptureBeside(size_t* size, uint32_t flags) { (void)size; (void)fl
 static const StateChunkRef* captureChunks;
 static int captureCount;
 static uint32_t captureVblank;
+static int captureDisc = 1;
+static uint64_t captureDumpFrames;
+static int restoreCalls, restoredDisc;
+static uint64_t restoredDumpFrames;
 static int dueCaptureEnabled;
 static int durationRestoreEnabled, durationRestoreCalls;
 static const uint8_t durationPayload[] = {1, 129, 3, 4};
@@ -50,8 +54,8 @@ static void notReached(const char* name) {
 int cpuTimingOn;
 void cpuTimeBegin(int kind) { (void)kind; notReached("cpuTimeBegin"); }
 void cpuTimeEnd(int kind) { (void)kind; notReached("cpuTimeEnd"); }
-int cdBootDiscNumber(void) { if (!captureChunks) notReached("cdBootDiscNumber"); return 1; }
-uint64_t spuOutputDumpFrames(void) { if (!captureChunks) notReached("spuOutputDumpFrames"); return 0; }
+int cdBootDiscNumber(void) { if (!captureChunks) notReached("cdBootDiscNumber"); return captureDisc; }
+uint64_t spuOutputDumpFrames(void) { if (!captureChunks) notReached("spuOutputDumpFrames"); return captureDumpFrames; }
 void spuOutputPause(int on) {
     if (!heldRewind.enabled) notReached("spuOutputPause");
     if (on) {
@@ -112,7 +116,10 @@ int stateListChunks(const StateChunkRef** chunks, int* count, int late) {
 }
 int stateRestoreChunks(const StateChunkRef* chunks, int count, int disc, uint64_t dumpFrames, char* why,
                        size_t whySize) {
-    (void)disc; (void)dumpFrames; (void)why; (void)whySize;
+    (void)why; (void)whySize;
+    restoreCalls++;
+    restoredDisc = disc;
+    restoredDumpFrames = dumpFrames;
     if (heldRewind.enabled) {
         if (count != 2 || chunks[0].size != sizeof(heldRewind.livePayload) || chunks[1].size != sizeof(uint32_t)) {
             notReached("unexpected held rewind chunks");
@@ -135,6 +142,59 @@ int stateRestoreChunks(const StateChunkRef* chunks, int count, int disc, uint64_
     }
     captureVblank = get32(chunks[1].data);
     return 1;
+}
+
+static int checkInterleavedStableCapture(void) {
+    static const uint8_t before[][4] = {{1, 2, 3, 4}, {5, 6, 7, 8}, {9, 10, 11, 12}};
+    static const uint8_t after[][4] = {{13, 14, 15, 16}, {17, 18, 19, 20}, {21, 22, 23, 24}};
+    StateChunkRef chunks[] = {
+        {.tag = "test.live0", .tagLen = sizeof("test.live0") - 1, .size = sizeof(before[0])},
+        {.tag = "test.stable", .tagLen = sizeof("test.stable") - 1, .size = sizeof(before[1]), .stable = 1},
+        {.tag = "test.live2", .tagLen = sizeof("test.live2") - 1, .size = sizeof(before[2])},
+    };
+    rewindReset();
+    imageFree();
+    rewindSetLanes(1);
+    captureChunks = chunks;
+    captureCount = 3;
+    for (int i = 0; i < 3; i++) chunks[i].data = before[i];
+    captureVblank = 20;
+    capture();
+    rewindSettle();
+    CHECK(img.valid && img.count == 3 && ring.count == 0);
+    const Meta prior = img.meta;
+
+    for (int i = 0; i < 3; i++) chunks[i].data = after[i];
+    captureVblank = 22;
+    capture();
+    rewindSettle(); /* Wait for assembly and collect the packed step. */
+    CHECK((packing.thread != NULL) == !envTestFlag("XG_REWIND_PACK_SYNC"));
+    CHECK(!packing.active && ring.count == 1 && img.meta.vblank == 22);
+
+    /* Walk the XOR records as in checkThreadedLanes. Each chunk fits one run. */
+    const Step* step = &ring.s[ring.head];
+    enum { recordSize = 13 + sizeof(before[0]) };
+    uint8_t raw[3 * recordSize];
+    CHECK(step->rawSize == sizeof(raw));
+    CHECK(stateUnpack(step->packed, step->packedSize, raw, sizeof(raw)));
+    for (uint32_t i = 0; i < 3; i++) {
+        const uint8_t* record = raw + i * recordSize;
+        CHECK(record[0] == REC_XOR && get32(record + 1) == i);
+        CHECK(get32(record + 5) == 0 && get32(record + 9) == sizeof(before[i]));
+    }
+
+    CHECK(stepBack() == 1);
+    CHECK(img.valid && img.count == 3);
+    CHECK(img.meta.vblank == prior.vblank && img.meta.disc == prior.disc && img.meta.dumpFrames == prior.dumpFrames);
+    for (int i = 0; i < 3; i++) {
+        CHECK(img.c[i].size == sizeof(before[i]) && !memcmp(img.c[i].data, before[i], sizeof(before[i])));
+    }
+    rewindReset();
+    imageFree();
+    captureChunks = NULL;
+    captureCount = 0;
+    captureVblank = 0;
+    return 0;
 }
 
 static int checkUnchangedCapture(void) {
@@ -174,6 +234,198 @@ static int checkUnchangedCapture(void) {
     }
     CHECK(ring.count == 0 && ring.bytes == 0);
     CHECK(!stepBack());
+    return 0;
+}
+
+/* The threaded compare (the default rewind_lanes = 4): a chunk of 3.5 MiB cut
+ * into four pieces at PIECE_MAX, one small chunk of the same size and one whose
+ * size changes (compared before the lanes, by this thread, as a pre piece).
+ * This thread runs lane 0 and waits on lanes.done[1..3]; the lane workers run
+ * lanes 1..3, each into its own delta. Every read of lanes.start, the pieces,
+ * the image and the deltas comes after compareChunks has taken every lane's
+ * done (and packFinish the pack worker's), so the workers are idle then. */
+static int checkThreadedLanes(void) {
+    enum { bigSize = 3 * PIECE_MAX + PIECE_MAX / 2, sameSize = 300, oldSize = 200, newSize = 260 };
+    uint8_t* bigBefore = malloc(bigSize);
+    uint8_t* bigAfter = malloc(bigSize);
+    CHECK(bigBefore && bigAfter);
+    for (size_t i = 0; i < bigSize; i++) bigBefore[i] = (uint8_t)(i * 7 + (i >> 12));
+    memcpy(bigAfter, bigBefore, bigSize);
+    /* a run of changed blocks across the first cut, and a change in each piece */
+    for (size_t i = PIECE_MAX - 200; i < PIECE_MAX + 200; i++) bigAfter[i] ^= 0x5A;
+    static const size_t touched[] = {100, PIECE_MAX + 70000, 2 * PIECE_MAX + 12345, 3 * PIECE_MAX + 999,
+                                     bigSize - 1};
+    for (size_t t = 0; t < sizeof(touched) / sizeof(touched[0]); t++) bigAfter[touched[t]] ^= 0xFF;
+    uint8_t sameBefore[sameSize], sameAfter[sameSize], resizeBefore[oldSize], resizeAfter[newSize];
+    for (int i = 0; i < sameSize; i++) sameBefore[i] = sameAfter[i] = (uint8_t)(i * 3);
+    sameAfter[5] ^= 0x11;
+    sameAfter[sameSize - 1] ^= 0x22;
+    for (int i = 0; i < oldSize; i++) resizeBefore[i] = (uint8_t)(i + 40);
+    for (int i = 0; i < newSize; i++) resizeAfter[i] = (uint8_t)(i * 5 + 1);
+    StateChunkRef chunks[] = {
+        {.tag = "test.big", .tagLen = sizeof("test.big") - 1, .data = bigBefore, .size = bigSize},
+        {.tag = "test.same", .tagLen = sizeof("test.same") - 1, .data = sameBefore, .size = sameSize},
+        {.tag = "test.resize", .tagLen = sizeof("test.resize") - 1, .data = resizeBefore, .size = oldSize},
+    };
+    const uint8_t* before[] = {bigBefore, sameBefore, resizeBefore};
+    const uint8_t* after[] = {bigAfter, sameAfter, resizeAfter};
+    const size_t beforeSizes[] = {bigSize, sameSize, oldSize};
+    const size_t afterSizes[] = {bigSize, sameSize, newSize};
+
+    rewindReset();
+    imageFree();
+    lanesShutdown(); /* lanes start anew with cfg.lanes, whatever ran before */
+    cfg.lanes = 4;
+    CHECK(packing.thread);
+    imageFrom(chunks, 3);
+    img.meta = (Meta){10, 0, 1};
+    CHECK(img.valid && img.count == 3);
+
+    chunks[0].data = bigAfter;
+    chunks[1].data = sameAfter;
+    chunks[2].data = resizeAfter;
+    chunks[2].size = newSize;
+    compareChunks(chunks, 3); /* returns once lanes 1..3 have signalled done */
+    CHECK(lanes.count == 4);
+    for (int l = 1; l < 4; l++) CHECK(lanes.thread[l] != NULL);
+    /* the big chunk's four pieces, the same-size chunk whole, the resized one pre */
+    CHECK(lanes.pieceCount == 6);
+    for (int k = 0; k < 4; k++) {
+        const Piece* pc = &lanes.piece[k];
+        CHECK(pc->i == 0 && !pc->whole && !pc->pre);
+        CHECK(pc->from == (size_t)k * PIECE_MAX && pc->to == (k < 3 ? (size_t)(k + 1) * PIECE_MAX : bigSize));
+    }
+    CHECK(lanes.piece[4].i == 1 && lanes.piece[4].whole && !lanes.piece[4].pre);
+    CHECK(lanes.piece[5].i == 2 && lanes.piece[5].whole && lanes.piece[5].pre && lanes.piece[5].lane == -1);
+    CHECK(lanes.start[0] == 0 && lanes.start[4] == lanes.pieceCount);
+    for (int l = 0; l < 4; l++) {
+        int own = 0;
+        for (int k = lanes.start[l]; k < lanes.start[l + 1]; k++) {
+            if (lanes.piece[k].pre) continue;
+            CHECK(lanes.piece[k].lane == l);
+            own++;
+        }
+        CHECK(own >= 1);
+    }
+    for (int i = 0; i < 3; i++) {
+        CHECK(img.c[i].size == afterSizes[i] && !memcmp(img.c[i].data, after[i], afterSizes[i]));
+    }
+
+    packFinish(); /* the pack worker assembles the lanes' deltas into buf */
+    packStart(img.meta);
+    packFinish(); /* the step pushed */
+    img.meta = (Meta){12, 0, 1};
+    CHECK(ring.count == 1);
+
+    /* The run across the cut is two records, one each side of it. */
+    const Step* step = &ring.s[ring.head];
+    uint8_t* raw = malloc(step->rawSize);
+    CHECK(raw && stateUnpack(step->packed, step->packedSize, raw, step->rawSize));
+    int endsAtCut = 0, startsAtCut = 0, resizes = 0;
+    for (size_t at = 0; at + 13 <= step->rawSize;) {
+        uint32_t chunk = get32(raw + at + 1), off = get32(raw + at + 5), len = get32(raw + at + 9);
+        if (raw[at] == REC_XOR) {
+            if (chunk == 0 && off < PIECE_MAX && off + len == PIECE_MAX) endsAtCut++;
+            if (chunk == 0 && off == PIECE_MAX) startsAtCut++;
+            at += 13 + len;
+        } else {
+            CHECK(raw[at] == REC_RESIZE && chunk == 2 && off == (uint32_t)oldSize && len == 0);
+            resizes++;
+            at += 13;
+        }
+    }
+    CHECK(endsAtCut == 1 && startsAtCut == 1 && resizes == 1);
+    free(raw);
+
+    CHECK(stepBack());
+    CHECK(img.valid && img.count == 3 && img.meta.vblank == 10);
+    for (int i = 0; i < 3; i++) {
+        CHECK(img.c[i].tagLen == chunks[i].tagLen && !memcmp(img.c[i].tag, chunks[i].tag, chunks[i].tagLen));
+        CHECK(img.c[i].size == beforeSizes[i] && !memcmp(img.c[i].data, before[i], beforeSizes[i]));
+    }
+    CHECK(ring.count == 0 && ring.bytes == 0);
+    CHECK(!stepBack());
+
+    /* Lanes 1..3 joined; the checks after this one start with one lane. */
+    lanesShutdown();
+    cfg.lanes = 1;
+    imageFree();
+    free(bigBefore);
+    free(bigAfter);
+    return 0;
+}
+
+/* One capture against a fresh image of four 300-byte chunks with want lanes,
+ * then its step restored: the last chunk's piece is the last lane's, run by a
+ * lane thread (lane 0 is this thread). */
+static int lanesRestartCapture(int want) {
+    enum { n = 4, size = 300 };
+    static uint8_t before[n][size], after[n][size];
+    for (int i = 0; i < n; i++) {
+        for (int j = 0; j < size; j++) before[i][j] = after[i][j] = (uint8_t)(i * 50 + j * 3 + want);
+        after[i][7] ^= 0x31;
+        after[i][size - 2] ^= 0x4C;
+    }
+    StateChunkRef chunks[n];
+    static const char* tags[n] = {"test.l0", "test.l1", "test.l2", "test.l3"};
+    for (int i = 0; i < n; i++) {
+        chunks[i] = (StateChunkRef){.tag = tags[i], .tagLen = (int)strlen(tags[i]), .data = before[i], .size = size};
+    }
+    rewindReset();
+    imageFree();
+    imageFrom(chunks, n);
+    img.meta = (Meta){20, 0, 1};
+    CHECK(img.valid && img.count == n);
+    for (int i = 0; i < n; i++) chunks[i].data = after[i];
+    compareChunks(chunks, n); /* lanesInit starts the lanes when lanes.count is 0 */
+    CHECK(lanes.count == want);
+    CHECK(!SDL_GetAtomicInt(&lanes.stop));
+    for (int l = 1; l < want; l++) CHECK(lanes.thread[l] != NULL);
+    for (int l = want; l < REWIND_LANES_MAX; l++) CHECK(lanes.thread[l] == NULL);
+    CHECK(lanes.pieceCount == n && lanes.piece[n - 1].lane == want - 1);
+    packFinish();
+    packStart(img.meta);
+    packFinish(); /* packKick starts the pack worker if packShutdown stopped it */
+    CHECK(packing.thread);
+    img.meta = (Meta){22, 0, 1};
+    CHECK(ring.count == 1);
+    CHECK(stepBack());
+    CHECK(img.valid && img.count == n && img.meta.vblank == 20);
+    for (int i = 0; i < n; i++) CHECK(img.c[i].size == size && !memcmp(img.c[i].data, before[i], size));
+    CHECK(ring.count == 0 && ring.bytes == 0);
+    return 0;
+}
+
+/* Threaded only: rewindSetLanes and rewindShutdown join the lane threads (and
+ * rewindShutdown the pack worker) and clear their state, and the next capture
+ * starts them anew. This thread signals each lane's go with lanes.stop set and
+ * waits in SDL_WaitThread until the lane has returned, before lanesShutdown
+ * clears the struct; so the reads below race with no thread. A missing join
+ * or a stop flag left set hangs or fails the capture after it. */
+static int checkLanesRestart(void) {
+    lanesShutdown();
+    cfg.lanes = 4;
+    CHECK(packing.thread);
+    if (lanesRestartCapture(4)) return 1;
+
+    rewindSetLanes(2);
+    CHECK(cfg.lanes == 2 && lanes.count == 0 && !SDL_GetAtomicInt(&lanes.stop));
+    for (int l = 0; l < REWIND_LANES_MAX; l++) CHECK(lanes.thread[l] == NULL);
+    CHECK(packing.thread); /* the pack worker stays */
+    if (lanesRestartCapture(2)) return 1;
+
+    rewindShutdown();
+    CHECK(packing.thread == NULL && !packing.checked && !SDL_GetAtomicInt(&packing.stop));
+    CHECK(lanes.count == 0 && !SDL_GetAtomicInt(&lanes.stop));
+    for (int l = 0; l < REWIND_LANES_MAX; l++) CHECK(lanes.thread[l] == NULL);
+    if (lanesRestartCapture(2)) return 1; /* the pack worker and both lanes back */
+    if (lanesRestartCapture(2)) return 1; /* and a second capture on them */
+
+    /* as checkThreadedLanes leaves it: one lane, the pack worker running */
+    lanesShutdown();
+    cfg.lanes = 1;
+    rewindReset();
+    imageFree();
     return 0;
 }
 
@@ -357,6 +609,50 @@ static int checkChangedChunkSet(void) {
             CHECK(!memcmp(img.c[j].tag, chunks[j].tag, chunks[j].tagLen));
             CHECK(img.c[j].size == chunks[j].size);
             CHECK(!memcmp(img.c[j].data, j == 0 ? live[i] : extra[i], chunks[j].size));
+        }
+    }
+    CHECK(!stepBack());
+    return 0;
+}
+
+static int checkSceneChangeDelta(void) {
+    static const uint8_t sceneA[] = {1, 2, 3, 4};
+    static const uint8_t sceneB[] = {9, 10, 11, 12};
+    const uint8_t* scenes[] = {sceneA, sceneB, sceneB};
+    static const uint8_t clocks[][2] = {{10, 20}, {12, 21}, {14, 22}};
+    static const uint32_t vblanks[] = {10, 12, 14};
+    StateChunkRef chunks[] = {
+        {.tag = "test.scene", .tagLen = sizeof("test.scene") - 1, .size = sizeof(sceneA)},
+        {.tag = "test.clock", .tagLen = sizeof("test.clock") - 1, .size = sizeof(clocks[0])},
+    };
+    rewindReset();
+    captureChunks = chunks;
+    captureCount = 2;
+    for (int i = 0; i < 3; i++) {
+        chunks[0].data = scenes[i];
+        chunks[1].data = clocks[i];
+        captureVblank = vblanks[i];
+        rewindServe(REWIND_CAPTURE);
+        if (i > 0) {
+            CHECK(pend.active && !pend.whole);
+        }
+        rewindSettle();
+        CHECK(ring.count == i);
+    }
+    captureChunks = NULL;
+    captureCount = 0;
+
+    for (int i = 2; i >= 0; i--) {
+        if (i < 2) {
+            CHECK(stepBack());
+        }
+        CHECK(img.valid && img.count == 2);
+        CHECK(img.meta.vblank == vblanks[i]);
+        for (int j = 0; j < 2; j++) {
+            CHECK(img.c[j].tagLen == chunks[j].tagLen);
+            CHECK(!memcmp(img.c[j].tag, chunks[j].tag, chunks[j].tagLen));
+            CHECK(img.c[j].size == chunks[j].size);
+            CHECK(!memcmp(img.c[j].data, j == 0 ? scenes[i] : clocks[i], chunks[j].size));
         }
     }
     CHECK(!stepBack());
@@ -755,6 +1051,131 @@ static int checkDurationShrinkRestore(void) {
     return 0;
 }
 
+static int checkScriptedRestoreMetadata(void) {
+    static const uint64_t olderDumpFrames = 0x100000005ULL;
+    static const uint8_t payloads[][4] = {{1, 2, 3, 4}, {5, 6, 7, 8}};
+    static const uint8_t clocks[][4] = {{100, 0, 0, 0}, {110, 0, 0, 0}};
+    StateChunkRef chunks[] = {
+        {.tag = "test.live", .tagLen = sizeof("test.live") - 1, .size = sizeof(payloads[0])},
+        {.tag = "test.clock", .tagLen = sizeof("test.clock") - 1, .size = sizeof(clocks[0])},
+    };
+    rewindReset();
+    rewindSetOn(1);
+    captureChunks = chunks;
+    captureCount = 2;
+    for (int i = 0; i < 2; i++) {
+        chunks[0].data = payloads[i];
+        chunks[1].data = clocks[i];
+        captureVblank = get32(clocks[i]);
+        captureDisc = i == 0 ? 2 : 1;
+        captureDumpFrames = i == 0 ? olderDumpFrames : olderDumpFrames + 10;
+        rewindServe(REWIND_CAPTURE);
+        rewindSettle();
+    }
+    CHECK(ring.count == 1);
+
+    harness.parsed = 1;
+    harness.count = 1;
+    harness.next = 0;
+    harness.at[0] = captureVblank;
+    harness.steps[0] = 1;
+    restoreCalls = 0;
+    heldRewind.enabled = 1;
+    rewindServe(REWIND_BACK);
+    CHECK(restoreCalls == 1);
+    CHECK(restoredDisc == 2);
+    CHECK(restoredDumpFrames == olderDumpFrames);
+
+    memset(&heldRewind, 0, sizeof(heldRewind));
+    memset(&harness, 0, sizeof(harness));
+    captureDisc = 1;
+    captureDumpFrames = 0;
+    captureChunks = NULL;
+    captureCount = 0;
+    return 0;
+}
+
+static int checkScriptVblankRange(void) {
+    static const char* const keys[] = {"XG_REWIND_HOLD", "XG_REWIND_AT"};
+    char* savedEnv[2] = {NULL, NULL};
+    for (int i = 0; i < 2; i++) {
+        const char* value = getenv(keys[i]);
+        if (value != NULL) {
+            savedEnv[i] = SDL_strdup(value);
+            CHECK(savedEnv[i] != NULL);
+        }
+    }
+    unsigned char savedHold[sizeof(hold)], savedHarness[sizeof(harness)];
+    memcpy(savedHold, &hold, sizeof(hold));
+    memcpy(savedHarness, &harness, sizeof(harness));
+
+    static const uint8_t payloads[][4] = {{1, 2, 3, 4}, {5, 6, 7, 8}};
+    StateChunkRef chunk = {
+        .tag = "test.live", .tagLen = sizeof("test.live") - 1, .size = sizeof(payloads[0]),
+    };
+    rewindReset();
+    rewindSetOn(1);
+    captureChunks = &chunk;
+    captureCount = 1;
+    dueCaptureEnabled = 1;
+    for (int i = 0; i < 2; i++) {
+        chunk.data = payloads[i];
+        captureVblank = i;
+        rewindServe(REWIND_CAPTURE);
+        rewindSettle();
+    }
+    CHECK(img.valid && ring.count == 1);
+
+    static const struct {
+        const char* holdScript;
+        const char* atScript;
+    } rejected[] = {
+        {"4294967296:1", ""},
+        {"", "4294967296:1,1:1"},
+        {" -0:1", ""},
+        {"", " -0:1,1:1"},
+    };
+    for (size_t i = 0; i < sizeof(rejected) / sizeof(rejected[0]); i++) {
+        CHECK(SDL_setenv_unsafe(keys[0], rejected[i].holdScript, 1) == 0);
+        CHECK(SDL_setenv_unsafe(keys[1], rejected[i].atScript, 1) == 0);
+        memset(&hold, 0, sizeof(hold));
+        memset(&harness, 0, sizeof(harness));
+        CHECK(rewindWanted(hwVSyncCount()) == 0);
+        CHECK(hold.read && hold.frames == 0);
+        CHECK(harness.parsed && harness.count == 0);
+    }
+
+    for (int i = 0; i < 2; i++) {
+        CHECK(SDL_setenv_unsafe(keys[0], i == 0 ? "4294967295:1" : "", 1) == 0);
+        CHECK(SDL_setenv_unsafe(keys[1], i == 1 ? "4294967295:1" : "", 1) == 0);
+        memset(&hold, 0, sizeof(hold));
+        memset(&harness, 0, sizeof(harness));
+        captureVblank = UINT32_MAX - 1;
+        CHECK(rewindWanted(hwVSyncCount()) == REWIND_CAPTURE);
+        if (i == 0) {
+            CHECK(hold.read && hold.at == UINT32_MAX && hold.frames == 1);
+        } else {
+            CHECK(harness.parsed && harness.count == 1 && harness.at[0] == UINT32_MAX && harness.steps[0] == 1);
+        }
+        captureVblank = UINT32_MAX;
+        CHECK(rewindWanted(hwVSyncCount()) == REWIND_BACK);
+    }
+
+    for (int i = 0; i < 2; i++) {
+        int status = savedEnv[i] != NULL ? SDL_setenv_unsafe(keys[i], savedEnv[i], 1) : SDL_unsetenv_unsafe(keys[i]);
+        SDL_free(savedEnv[i]);
+        CHECK(status == 0);
+    }
+    memcpy(&hold, savedHold, sizeof(hold));
+    memcpy(&harness, savedHarness, sizeof(harness));
+    dueCaptureEnabled = 0;
+    captureChunks = NULL;
+    captureCount = 0;
+    captureVblank = 0;
+    rewindReset();
+    return 0;
+}
+
 static int checkHeldRewindAtOldest(void) {
     static const uint8_t payloads[][4] = {{1, 2, 3, 4}, {5, 6, 7, 8}};
     static const uint8_t clocks[][4] = {{100, 0, 0, 0}, {110, 0, 0, 0}};
@@ -1028,10 +1449,70 @@ static int checkCadenceAfterHeldRelease(void) {
     return 0;
 }
 
+static void pushGrowthStep(int index) {
+    buf.size = 0;
+    put32((uint32_t)index);
+    packStart((Meta){100 + index, 735 * index, 1 + index % 2});
+    packFinish();
+}
+
+static int checkWrappedRingGrowth(void) {
+    const int seconds = cfg.seconds;
+    const int interval = cfg.interval;
+    rewindReset();
+    rewindSetSeconds(5);
+    rewindSetInterval(10);
+
+    const int retained = maxSteps();
+    /* The first eviction leaves the tail at the end of the allocation.
+     * The second places the newest step at slot zero. */
+    const int newest = retained + 2;
+    for (int i = 0; i < newest; i++) {
+        pushGrowthStep(i);
+    }
+    const int oldCap = ring.cap;
+    const int oldHead = ring.head;
+    CHECK(ring.count == retained && oldHead + ring.count > oldCap);
+    size_t retainedBytes = 0;
+    for (int i = 0; i < retained; i++) {
+        retainedBytes += ring.s[(oldHead + i) % oldCap].packedSize;
+    }
+
+    rewindSetSeconds(10);
+    CHECK(ring.cap == oldCap && ring.head == oldHead && ring.count == retained);
+    pushGrowthStep(newest);
+    CHECK(ring.cap > oldCap && ring.head == 0 && ring.count == retained + 1);
+    CHECK(ring.bytes == retainedBytes + ring.s[retained].packedSize);
+    printf("Rewind ring growth (cap/head/count): %d/%d/%d -> %d/%d/%d\n",
+           oldCap, oldHead, retained, ring.cap, ring.head, ring.count);
+
+    for (int i = newest; i >= 2; i--) {
+        const uint8_t expected[] = {(uint8_t)i, 0, 0, 0};
+        uint8_t raw[sizeof(expected)];
+        Step step;
+        CHECK(popNewest(&step));
+        CHECK(step.meta.vblank == (uint32_t)(100 + i));
+        CHECK(step.meta.dumpFrames == (uint64_t)(735 * i));
+        CHECK(step.meta.disc == 1 + i % 2);
+        CHECK(step.rawSize == sizeof(raw));
+        CHECK(stateUnpack(step.packed, step.packedSize, raw, sizeof(raw)));
+        CHECK(!memcmp(raw, expected, sizeof(raw)));
+        free(step.packed);
+    }
+    CHECK(ring.count == 0 && ring.bytes == 0);
+    rewindReset();
+    free(ring.s);
+    memset(&ring, 0, sizeof(ring));
+    cfg.seconds = seconds;
+    cfg.interval = interval;
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && !strcmp(argv[1], "sync")) SDL_setenv_unsafe("XG_REWIND_PACK_SYNC", "1", 1);
     CHECK(SDL_Init(0));
-    cfg.loaded = 1; cfg.seconds = 5; cfg.interval = 2; cfg.budget = 32;
+    cfg.loaded = 1; cfg.seconds = 5; cfg.interval = 2; cfg.budget = 32; cfg.lanes = 1;
+    if (checkWrappedRingGrowth()) return 1;
     for (unsigned k = 0; k < 400; k++) {
         buf.size = 0;
         for (unsigned i = 0; i < 20000 + k * 10; i++) put32(i * 31 + k);
@@ -1102,10 +1583,14 @@ int main(int argc, char** argv) {
         CHECK(!packBusy() && ring.count == 1); /* synchronous: never busy */
     }
     rewindReset();
+    if (!envTestFlag("XG_REWIND_PACK_SYNC") && checkThreadedLanes()) return 1;
+    if (!envTestFlag("XG_REWIND_PACK_SYNC") && checkLanesRestart()) return 1;
+    if (checkInterleavedStableCapture()) return 1;
     if (checkUnchangedCapture()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkBudgetEviction()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkBranchCapture()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkChangedChunkSet()) return 1;
+    if (checkSceneChangeDelta()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkGrowingChunk()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkShrinkingChunk()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkCaptureAfterReset()) return 1;
@@ -1113,6 +1598,8 @@ int main(int argc, char** argv) {
     if (checkIntervalResetAndDisable()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkDurationCapRestore()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkDurationShrinkRestore()) return 1;
+    if (checkScriptedRestoreMetadata()) return 1;
+    if (checkScriptVblankRange()) return 1;
     if (envTestFlag("XG_REWIND_PACK_SYNC") && checkHeldRewindAtOldest()) return 1;
     if (checkHeldRewindPendingLateChunk()) return 1;
     if (checkHeldRewindDamagedStep()) return 1;

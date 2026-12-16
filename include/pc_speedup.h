@@ -27,5 +27,13 @@ void pcTransitionMenuIdle(int idle);
  * a room that opens on a scene never runs it fast; the fade-in after that
  * keeps 1x. */
 void pcTransitionRoom(int on);
+/* ... and a battle's way in: pcTransitionBattle(1) where a random encounter
+ * is rolled on the field or the world map (the field then runs on while the
+ * battle's module and music load, and hands over) and, for every battle,
+ * where battleMain starts startBattleLoader (the shatter, with the battle's
+ * files loading behind it, and the setup after it); (0) just before the
+ * battle's first frame, from where Battle speed's rules hold. Not the debug
+ * selector (before the mark) and not an extras preview. */
+void pcTransitionBattle(int on);
 #endif
 #endif

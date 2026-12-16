@@ -22,11 +22,24 @@ def tidy(path):
     def initialized(it):
         code = splice.strip_comments(it).strip()
         return '=' in code.split('{')[0] and not code.startswith(('typedef', 'extern', '#'))
-    def conditional(it):
-        return re.match(r'#\s*(if|ifdef|ifndef|elif|else|endif)\b', splice.strip_comments(it).strip()) is not None
-    body = [it for it in items if splice.function_name(it) or initialized(it) or conditional(it)
-            or it.lstrip().startswith(('INCLUDE_ASM', 'INCLUDE_RODATA'))]
-    decls = [it for it in items if it not in body and not splice.strip_comments(it).strip().startswith('#include')]
+    body, decls = [], []
+    conditional_depth = 0
+    for it in items:
+        code = splice.strip_comments(it).strip()
+        directive = re.match(r'#\s*(if|ifdef|ifndef|elif|else|endif)\b', code)
+        if directive:
+            body.append(it)
+            if directive[1] in ('if', 'ifdef', 'ifndef'):
+                conditional_depth += 1
+            elif directive[1] == 'endif':
+                conditional_depth -= 1
+        elif code.startswith('#include'):
+            continue
+        elif (conditional_depth > 0 or splice.function_name(it) or initialized(it)
+              or it.lstrip().startswith(('INCLUDE_ASM', 'INCLUDE_RODATA'))):
+            body.append(it)
+        else:
+            decls.append(it)
     m = re.match(r'\s*(/\*.*?\*/)', text, re.S)
     header_comment = m.group(1) if m else ''
     used_text = '\n'.join(body)

@@ -39,6 +39,7 @@
 #include "../system/savestate.h"
 
 #include <SDL3/SDL.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -138,7 +139,9 @@ static int readMovies(Movies* m, char* why, size_t size) {
     m->first = dir - 1;
     if (m->first < 0 || m->first >= CD_FILE_TABLE_BYTES / 7) return 0;
     m->count = -(int32_t)le32(m->table + 7 * m->first + 3);
-    return m->count >= 1 && m->count <= 32;
+    /* The header and its clips all before the table's terminator (an image's
+     * directory can name its last entry). */
+    return m->count >= 1 && m->count <= 32 && m->first + 1 + m->count <= m->info.entries;
 }
 
 static int clipOf(const Movies* m, int clip, int* lba, int* sectors) {
@@ -291,7 +294,8 @@ void movieVideoBegin(int disc, int clip, int lba, int sectors, int clips) {
     mv.srcSectors = count;
     /* Past the source's last frame: the running disc's next frame on. */
     int last = lastFrame(readSource, s->movies.image, begin, begin + count);
-    int next = last > 0 ? frameStart(readRunning, NULL, lba, lba + sectors, last + 1) : -1;
+    /* (an image's frame number can be INT_MAX: no frame after it) */
+    int next = last > 0 && last < INT_MAX ? frameStart(readRunning, NULL, lba, lba + sectors, last + 1) : -1;
     mv.fallback = next >= 0 ? next : lba + sectors;
     fprintf(stderr, "movievideo: Disc %d movie %d from %s (last frame %d)\n", disc, clip, s->path, last);
 }

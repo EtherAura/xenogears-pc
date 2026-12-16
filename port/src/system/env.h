@@ -24,6 +24,9 @@
  *   number  envNumber(name, def)  the decimal fraction it starts with; def
  *                                 when unset, empty or none
  *
+ *   envIntClamp(v, lo, hi)        an envInt's long brought into [lo, hi]
+ *                                 before it goes into an int (reads nothing)
+ *
  * Each has an ...Of(value) form for a value already read, for the readers
  * that take SDL's thread-safe copy of the environment (SDL_getenv) rather
  * than the C library's: envFlagOf(SDL_getenv("XG_HEADLESS")).
@@ -34,6 +37,7 @@
  * out) reads them as unset without looking, and the code behind them goes.
  */
 
+#include <limits.h>
 #include <stdlib.h>
 
 #ifndef XG_TEST_HOOKS
@@ -81,6 +85,14 @@ static inline int envLeadingInt(const char* value, long* out) {
 static inline long envIntOf(const char* value, long def) {
     long v;
     return value != NULL && value[0] != '\0' && envLeadingInt(value, &v) ? v : def;
+}
+
+/* v within [lo, hi] (lo <= hi), so a long wider than int never wraps when
+ * it is narrowed: lo below, hi above, else v itself. */
+static inline int envIntClamp(long v, int lo, int hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return (int)v;
 }
 
 static inline long envLevelOf(const char* value) {

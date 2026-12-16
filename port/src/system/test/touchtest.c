@@ -33,6 +33,7 @@ static char context[160];
 #define B_RIGHT 0x2000
 #define B_DOWN 0x4000
 #define B_LEFT 0x8000
+#define B_CIRCLE 0x0020
 #define B_CROSS 0x0040
 
 static SDL_Window* window;
@@ -143,8 +144,60 @@ static void layoutChecks(float w, float h) {
     }
 }
 
+static void settingChecks(void) {
+    snprintf(context, sizeof context, "touch settings defaults");
+#ifndef __ANDROID__
+    EXPECT(touchMode() == 0);
+#endif
+    EXPECT(touchLayout() == 0);
+    EXPECT(touchSizePercent() == 100);
+    EXPECT(touchOpacityPercent() == 50);
+    EXPECT(fabsf(touchOpacity() - 0.5f) < 0.0001f);
+
+    snprintf(context, sizeof context, "invalid touch settings");
+    settingsSet("touch_pad", "bogus");
+    settingsSet("touch_pad_layout", "bogus");
+    settingsSet("touch_pad_size", "bogus");
+    settingsSet("touch_pad_opacity", "bogus");
+#ifndef __ANDROID__
+    EXPECT(touchMode() == 0);
+#endif
+    EXPECT(touchLayout() == 0);
+    EXPECT(touchSizePercent() == 100);
+    EXPECT(touchOpacityPercent() == 50);
+    EXPECT(fabsf(touchOpacity() - 0.5f) < 0.0001f);
+
+    static const int sizeCases[][2] = {{59, 60}, {60, 60}, {140, 140}, {141, 140}, {10000, 140}, {-1, 60}};
+    for (unsigned i = 0; i < sizeof sizeCases / sizeof sizeCases[0]; i++) {
+        int input = sizeCases[i][0], expected = sizeCases[i][1];
+        snprintf(context, sizeof context, "touch size %d, expected %d", input, expected);
+        touchSetSizePercent(input);
+        EXPECT(touchSizePercent() == expected);
+    }
+
+    static const int opacityCases[][2] = {{9, 10}, {10, 10}, {100, 100}, {101, 100}, {-1, 10}};
+    for (unsigned i = 0; i < sizeof opacityCases / sizeof opacityCases[0]; i++) {
+        int input = opacityCases[i][0], expected = opacityCases[i][1];
+        snprintf(context, sizeof context, "touch opacity %d, expected %d", input, expected);
+        touchSetOpacityPercent(input);
+        EXPECT(touchOpacityPercent() == expected);
+    }
+
+    snprintf(context, sizeof context, "opacity from stored touch settings");
+    settingsSet("touch_pad_opacity", "5");
+    EXPECT(fabsf(touchOpacity() - 0.10f) < 0.0001f);
+    settingsSet("touch_pad_opacity", "150");
+    EXPECT(fabsf(touchOpacity() - 1.0f) < 0.0001f);
+    context[0] = '\0';
+}
+
 int main(void) {
-    testSetEnv("XG_SETTINGS", "none");
+    CHECK(testSetEnv("XG_SETTINGS", "none") == 0);
+    /* settingsGet ignores empty overrides. Update SDL's environment as well as the CRT's. */
+    CHECK(testSetEnv("XG_TOUCH_PAD", "") == 0);
+    CHECK(testSetEnv("XG_TOUCH_PAD_LAYOUT", "") == 0);
+    CHECK(testSetEnv("XG_TOUCH_PAD_SIZE", "") == 0);
+    CHECK(testSetEnv("XG_TOUCH_PAD_OPACITY", "") == 0);
     testSetEnv("SDL_VIDEO_DRIVER", "dummy");
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
@@ -155,7 +208,11 @@ int main(void) {
         fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError());
         return 1;
     }
+    settingChecks();
     touchSetMode(1);
+    touchSetLayout(0);
+    touchSetSizePercent(100);
+    touchSetOpacityPercent(50);
     EXPECT(touchMode() == 1 && touchShown());
     EXPECT(touchLayout() == 0);
 
@@ -272,6 +329,31 @@ int main(void) {
     finger(SDL_EVENT_FINGER_UP, 1, cross->x, cross->y);
     EXPECT(touchVBlank() == 0);
 
+    /* On either side of the midpoint, both faces are in reach but only the nearer one wins. */
+    n = touchControls(cs, 32, W, H);
+    cross = find(cs, n, TOUCH_CROSS);
+    const TouchControl* circle = find(cs, n, TOUCH_CIRCLE);
+    left = find(cs, n, TOUCH_STICK_LEFT);
+    right = find(cs, n, TOUCH_STICK_RIGHT);
+    CHECK(cross != NULL && circle != NULL && left != NULL && right != NULL);
+    const float fractions[] = {0.4f, 0.6f};
+    const int expectedBits[] = {B_CROSS, B_CIRCLE};
+    for (int i = 0; i < 2; i++) {
+        float x = cross->x + fractions[i] * (circle->x - cross->x);
+        float y = cross->y + fractions[i] * (circle->y - cross->y);
+        snprintf(context, sizeof context, "Cross-Circle overlap at (%.2f, %.2f), expected bit 0x%04x",
+                 x, y, (unsigned)expectedBits[i]);
+        EXPECT(hypotf(x - cross->x, y - cross->y) < cross->w * 0.75f);
+        EXPECT(hypotf(x - circle->x, y - circle->y) < circle->w * 0.75f);
+        EXPECT(hypotf(x - left->x, y - left->y) > left->w / 2 * 1.12f);
+        EXPECT(hypotf(x - right->x, y - right->y) > right->w / 2 * 1.12f);
+        finger(SDL_EVENT_FINGER_DOWN, 0, x, y);
+        EXPECT(touchVBlank() == expectedBits[i]);
+        finger(SDL_EVENT_FINGER_UP, 0, x, y);
+        EXPECT(touchVBlank() == 0);
+    }
+    context[0] = '\0';
+
     /* ---- the right stick: the camera's, no button of the game's ---- */
     finger(SDL_EVENT_FINGER_DOWN, 0, rx + reach * 0.5f, ry);
     EXPECT(touchVBlank() == 0);
@@ -285,6 +367,34 @@ int main(void) {
     finger(SDL_EVENT_FINGER_UP, 0, rx, ry - reach * 3);
     finger(SDL_EVENT_FINGER_UP, 1, lx, ly + reach);
     EXPECT(!touchCamera(&cx, &cy, &back) && cx == 0 && cy == 0);
+
+    /* Switching Off releases Cross and the camera stick, including after a settings reload. */
+    for (int direct = 0; direct < 2; direct++) {
+        snprintf(context, sizeof context, "touch Off via %s", direct ? "settings" : "touchSetMode");
+        finger(SDL_EVENT_FINGER_DOWN, 0, cross->x, cross->y);
+        finger(SDL_EVENT_FINGER_DOWN, 1, rx + reach * 0.5f, ry);
+        EXPECT(touchVBlank() == B_CROSS);
+        EXPECT(touchButtonHeld("cross") == 1);
+        EXPECT(touchCamera(&cx, &cy, &back) && fabsf(cx - 0.5f) < 0.001f);
+
+        if (direct) settingsSet("touch_pad", "off");
+        else touchSetMode(0);
+        EXPECT(touchVBlank() == 0);
+        EXPECT(touchButtonHeld("cross") == 0);
+        EXPECT(!touchCamera(&cx, &cy, &back) && cx == 0 && cy == 0 && !back);
+        finger(SDL_EVENT_FINGER_UP, 0, cross->x, cross->y);
+        finger(SDL_EVENT_FINGER_UP, 1, rx + reach * 0.5f, ry);
+
+        touchSetMode(1);
+        EXPECT(touchVBlank() == 0);
+        EXPECT(touchButtonHeld("cross") == 0);
+        EXPECT(!touchCamera(&cx, &cy, &back) && cx == 0 && cy == 0 && !back);
+        finger(SDL_EVENT_FINGER_DOWN, 0, cross->x, cross->y);
+        EXPECT(touchVBlank() == B_CROSS);
+        finger(SDL_EVENT_FINGER_UP, 0, cross->x, cross->y);
+        EXPECT(touchVBlank() == 0);
+    }
+    context[0] = '\0';
 
     /* ---- the camera's buttons ---- */
     n = touchControls(cs, 32, W, H);
@@ -507,6 +617,54 @@ int main(void) {
             EXPECT(toggles == before);
         }
         menuOpen = 0;
+        context[0] = '\0';
+    }
+
+    {
+        snprintf(context, sizeof context, "automatic pad input visibility");
+        n = touchControls(cs, 32, W, H);
+        cross = find(cs, n, TOUCH_CROSS);
+        CHECK(cross != NULL);
+        static const struct {
+            SDL_Event event;
+            const char* name;
+            int hides;
+        } inputs[] = {
+            {{.key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_AC_BACK}}, "Back", 0},
+            {{.gaxis = {.type = SDL_EVENT_GAMEPAD_AXIS_MOTION, .value = 16000}}, "axis +16000", 0},
+            {{.gaxis = {.type = SDL_EVENT_GAMEPAD_AXIS_MOTION, .value = -16000}}, "axis -16000", 0},
+            {{.gaxis = {.type = SDL_EVENT_GAMEPAD_AXIS_MOTION, .value = 16001}}, "axis +16001", 1},
+            {{.gaxis = {.type = SDL_EVENT_GAMEPAD_AXIS_MOTION, .value = -16001}}, "axis -16001", 1},
+            {{.gbutton = {.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN, .button = SDL_GAMEPAD_BUTTON_SOUTH}}, "button down", 1},
+        };
+        const SDL_Event key = {.key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_A}};
+
+        touchSetMode(2);
+        touchInputSeen(&key);
+        EXPECT(!touchShown());
+        finger(SDL_EVENT_FINGER_DOWN, 0, cross->x, cross->y);
+        finger(SDL_EVENT_FINGER_UP, 0, cross->x, cross->y);
+        EXPECT(touchShown());
+        for (unsigned i = 0; i < sizeof inputs / sizeof inputs[0]; i++) {
+            touchInputSeen(&inputs[i].event);
+            EXPECTF(touchShown() == !inputs[i].hides, "after %s", inputs[i].name);
+            if (inputs[i].hides) {
+                finger(SDL_EVENT_FINGER_DOWN, 0, cross->x, cross->y);
+                finger(SDL_EVENT_FINGER_UP, 0, cross->x, cross->y);
+                EXPECTF(touchShown(), "after gameplay touch following %s", inputs[i].name);
+            }
+        }
+        EXPECT(touchButtonHeld("cross") == 0);
+
+        snprintf(context, sizeof context, "forced On pad input visibility");
+        touchSetMode(1);
+        EXPECT(touchShown());
+        for (unsigned i = 0; i < sizeof inputs / sizeof inputs[0]; i++) {
+            touchInputSeen(&inputs[i].event);
+            EXPECTF(touchShown(), "after %s", inputs[i].name);
+        }
+        touchInputSeen(&key);
+        EXPECT(touchShown());
         context[0] = '\0';
     }
 

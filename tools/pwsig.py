@@ -94,6 +94,10 @@ def main() -> int:
         e = entries[module]
         off = offset(e, addr)
         base = module_bytes(retail, e, copy)[off:off + WINDOW]
+        if len(base) != WINDOW:
+            print(f"pwsig: {part}: {module} +0x{off:X}: incomplete retail window "
+                  f"({len(base)} of {WINDOW} bytes)", file=sys.stderr)
+            return 1
         seen = {}
         for path, im in images:
             try:

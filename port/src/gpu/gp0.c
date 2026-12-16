@@ -915,8 +915,8 @@ static int readsThisFrame(uint32_t tex, uint32_t uvMin, uint32_t uvMax) {
      * (default 8; 0: the exact test only, for comparing). */
     static int margin = -1;
     if (margin < 0) {
-        margin = (int)envInt("XG_DOF_OWN_MARGIN", 8);
-        if (margin < 0) margin = 0;
+        /* Clamped before narrowing, so clipX0 - margin cannot overflow. */
+        margin = envIntClamp(envInt("XG_DOF_OWN_MARGIN", 8), 0, INT_MAX / 2);
     }
     if (margin == 0 || x0 < gp.clipX0 - margin || x1 > gp.clipX1 + margin || y0 < gp.clipY0 - margin ||
         y1 > gp.clipY1 + margin) {
@@ -2278,6 +2278,22 @@ static int cacheRow(const SelfDraw* s, const int32_t* row, int clutClean, int32_
     const uint16_t* palette = vramShadow[(clut >> 6) & 511];
     unsigned cx = (clut & 63) * 16;
     int stale = 0;
+    /* Most battle spans use a plain 8-bit page. Fetch the same words in
+     * order (even for a reversed or wrapping U). With an unchanged CLUT,
+     * only a stale index can lead to a different colour. */
+    if (depth == 1 && !mx && !my && clutClean) {
+        for (int x = row[0]; x <= row[1]; ++x, ua += du, va += dv) {
+            unsigned ax = (tx + ((ua >> 17) & 127)) & (VRAM_W - 1);
+            unsigned ay = ty | ((va >> 16) & 255);
+            unsigned sh = (ua >> 13) & 8;
+            uint16_t word = cacheWord(1, ax, ay);
+            uint16_t texel = gp.clut[(word >> sh) & 255];
+            *out++ = texel;
+            uint16_t current = vramShadow[ay][ax];
+            if (word != current) stale |= texel != gp.clut[(current >> sh) & 255];
+        }
+        return stale;
+    }
     /* Horizontal framebuffer samples (wave strips) stay on one VRAM
      * row. No palette or per-pixel V step, but U can wrap or run backwards. */
     if (depth >= 2 && !dv) {

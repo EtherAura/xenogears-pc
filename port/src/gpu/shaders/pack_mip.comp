@@ -1,0 +1,96 @@
+#version 450
+// Premultiplied-alpha 2x2 box-filter mipmap tail generator for resident
+// texture pack samples (vk.c resFlush / resPlaceSample). Matches mipTail()
+// in texture.c bit-for-bit: level 1 reads either 8-bit palette indices or
+// RGBA8 texels from a sub-rectangle of the resident base image; subsequent
+// levels downsample the previous RGBA8 mip level in-place in vk.resBuf.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(std430, set = 0, binding = 0) buffer ResBuf {
+    uint res[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer PalBuf {
+    uint pal[];
+};
+
+layout(push_constant) uniform PackMipPush {
+    uint srcOffset;
+    uint dstOffset;
+    uint palOffset;
+    int srcPitch;
+    int srcX;
+    int srcY;
+    int srcW;
+    int srcH;
+    int flags; // bit 0: levelZero (alpha 255 for non-clear), bit 1: indexed
+} pc;
+
+// Once a level fits one workgroup, finish the tail without another
+// dispatch or device-wide barrier. Alternate banks so a lane never
+// overwrites a texel that a neighbour can still read.
+shared uint tile[2][64];
+
+uvec4 channels(uint c, bool levelZero) {
+    uint a = c >> 24u;
+    if (a == 0u) return uvec4(0u);
+    return uvec4(c & 255u, (c >> 8u) & 255u, (c >> 16u) & 255u, levelZero ? 255u : a);
+}
+
+uint average(uvec4 sum) {
+    uvec4 c = (sum + 2u) >> 2u;
+    return c.x | (c.y << 8u) | (c.z << 16u) | (c.w << 24u);
+}
+
+uint firstLevel(int x, int y) {
+    bool levelZero = (pc.flags & 1) != 0;
+    bool indexed = (pc.flags & 2) != 0;
+    uvec4 sum = uvec4(0u);
+    for (int dy = 0; dy < 2; ++dy) {
+        int sy = min(2 * y + dy, pc.srcH - 1);
+        for (int dx = 0; dx < 2; ++dx) {
+            int sx = min(2 * x + dx, pc.srcW - 1);
+            uint at = uint((sy + pc.srcY) * pc.srcPitch + (sx + pc.srcX));
+            uint c;
+            if (indexed) {
+                uint idx = (res[pc.srcOffset + (at >> 2u)] >> ((at & 3u) * 8u)) & 0xFFu;
+                c = pal[pc.palOffset + idx];
+            } else {
+                c = res[pc.srcOffset + at];
+            }
+            sum += channels(c, levelZero);
+        }
+    }
+    return average(sum);
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = (ivec2(pc.srcW, pc.srcH) + 1) / 2;
+    uint dst = pc.dstOffset;
+    if (all(lessThan(p, size))) {
+        uint word = firstLevel(p.x, p.y);
+        res[dst + uint(p.y * size.x + p.x)] = word;
+        if (all(lessThanEqual(size, ivec2(8)))) tile[0][p.y * 8 + p.x] = word;
+    }
+    if (any(greaterThan(size, ivec2(8)))) return;
+
+    int bank = 0;
+    while (any(greaterThan(size, ivec2(1)))) {
+        barrier();
+        dst += uint(size.x * size.y);
+        ivec2 next = (size + 1) / 2;
+        if (all(lessThan(p, next))) {
+            ivec2 a = 2 * p, b = min(a + 1, size - 1);
+            uvec4 sum = channels(tile[bank][a.y * 8 + a.x], false)
+                      + channels(tile[bank][a.y * 8 + b.x], false)
+                      + channels(tile[bank][b.y * 8 + a.x], false)
+                      + channels(tile[bank][b.y * 8 + b.x], false);
+            uint word = average(sum);
+            res[dst + uint(p.y * next.x + p.x)] = word;
+            tile[1 - bank][p.y * 8 + p.x] = word;
+        }
+        bank = 1 - bank;
+        size = next;
+    }
+}

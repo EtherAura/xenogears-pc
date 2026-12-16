@@ -11186,20 +11186,24 @@ msgstr ""
 
 #: port/src/ui/sections.cpp
 msgid ""
-"Opening the main menu from the field or the world map and closing it, and "
-"going from room to room on the field, at 4x: the fades, the loads and the "
-"menu's own animation pass in a quarter of the time (with Speedup as well, "
-"about half a second for the menu each way and a quarter of a second for a "
-"room change). The menu itself, the field and every other screen keep their "
-"speed; music keeps its tempo. Off: the original transitions."
+"Opening the main menu from the field or the world map and closing it, going "
+"from room to room on the field, and the way into a battle (the wait after "
+"an encounter, the shatter and the battle's loading), at 4x: the fades, the "
+"loads and the animations pass in a quarter of the time (with Speedup as "
+"well, about half a second for the menu each way, a quarter of a second for "
+"a room change and under a second into a battle). The menu itself, the "
+"field, the battle and every other screen keep their speed; music keeps its "
+"tempo. Off: the original transitions."
 msgstr ""
 "L'ouverture du menu principal depuis une zone ou la carte du monde et sa "
-"fermeture, ainsi que le passage d'une salle à l'autre dans une zone, en 4x "
-": les fondus, les chargements et l'animation propre au menu passent en un "
-"quart du temps (avec Accélération en plus, environ une demi-seconde pour le "
-"menu dans chaque sens et un quart de seconde pour un changement de salle). "
-"Le menu lui-même, les zones et tous les autres écrans gardent leur vitesse "
-"; la musique garde son tempo. Désactivé : les transitions d'origine."
+"fermeture, le passage d'une salle à l'autre dans une zone et l'entrée en "
+"combat (l'attente après une rencontre, l'écran qui se brise et le "
+"chargement du combat), en 4x : les fondus, les chargements et les "
+"animations passent en un quart du temps (avec Accélération en plus, environ "
+"une demi-seconde pour le menu dans chaque sens, un quart de seconde pour un "
+"changement de salle et moins d'une seconde jusqu'au combat). Le menu "
+"lui-même, les zones, les combats et tous les autres écrans gardent leur "
+"vitesse ; la musique garde son tempo. Désactivé : les transitions d'origine."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -13313,6 +13317,10 @@ msgstr ""
 "Vérifier maintenant lance une vérification immédiate, quelle que soit la "
 "date de la dernière. Uniquement quand les vérifications sont activées."
 
+#: port/src/ui/options.cpp port/src/ui/shaders.cpp
+msgid "Shader folder"
+msgstr "Dossier de shaders"
+
 #~ msgid ""
 #~ "Player 2 brings no saved party: that side is the enemies added below, one "
 #~ "to five of them."
@@ -13332,10 +13340,6 @@ msgstr ""
 
 #~ msgid "Two-player Gear Battling on this device."
 #~ msgstr "Battling de Gears à deux joueurs sur cet appareil."
-
-#: port/src/ui/options.cpp port/src/ui/shaders.cpp
-msgid "Shader folder"
-msgstr "Dossier de shaders"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -14208,8 +14212,9 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid ""
 "Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "
-"Off shows the last four digits."
-msgstr "Affiche le coût total en carburant de la réparation des PV du châssis, y compris à partir de 10 000. Désactivé, seuls les quatre derniers chiffres sont affichés."
+"Off shows the last four digits. With fixes on, Hob-Jerky, Hob-Meat and Hob-Steak "
+"restore 50, 150 and 500 HP, and the item menu and shop show these amounts in Japanese too."
+msgstr "Affiche le coût total en carburant de la réparation des PV du châssis, y compris à partir de 10 000. Désactivé, seuls les quatre derniers chiffres sont affichés. Lorsque les correctifs sont activés, Hob-Jerky, Hob-Meat et Hob-Steak rendent respectivement 50, 150 et 500 PV. Le menu des objets et la boutique affichent aussi ces valeurs en japonais."
 
 msgid "page up/down"
 msgstr "page précédente/suivante"
@@ -14864,3 +14869,25 @@ msgstr "Gears et monstres"
 #: port/src/ui/options.cpp
 msgid "Closes the gap in Fei's arm when he runs away from the camera."
 msgstr "Corrige le trou dans le bras de Fei lorsqu'il court en s'éloignant de la caméra."
+
+#: port/src/ui/options.cpp
+msgid "Game speed toggle"
+msgstr "Basculer la vitesse du jeu"
+
+#: port/src/ui/options.cpp
+msgid "Space toggles Battle speed and Field speed together. Set speed_key in settings.ini to change the key or use none to disable it."
+msgstr "La barre d'espace active ou désactive ensemble les vitesses de combat et d'exploration. Modifiez la touche avec speed_key dans settings.ini ou utilisez none pour la désactiver."
+
+#: port/src/system/battlespeed.c
+#, c-format
+msgid "Game speed %dx"
+msgstr "Vitesse du jeu %dx"
+
+#: port/src/system/battlespeed.c
+msgid "Game speed off"
+msgstr "Vitesse du jeu désactivée"
+
+#: port/src/system/battlespeed.c
+#, c-format
+msgid "Battle speed %dx / Field speed %dx"
+msgstr "Combat %dx / Exploration %dx"

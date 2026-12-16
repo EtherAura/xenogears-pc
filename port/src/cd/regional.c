@@ -25,6 +25,8 @@ extern int pwSubsMovie(void) __attribute__((weak));
 #include <string.h>
 
 #define MAX_FILE (8*1024*1024)
+/* Every battle-voice file pcRegionalFile can cache: dir 0x2d's files 0x12-0x5c (75) and dir 0x2c's file 7, 76 a
+ * disc, keyed by disc: 152 for both, so 160 never fills. */
 #define CACHE_FILES 160
 
 typedef struct {
@@ -387,14 +389,21 @@ static int clipOwnPictures(int japanese, int disc, int clip, int lba, int sector
                      "no captions over it\n",disc,clip);
     return own;
 }
+/* A movie directory's clips (its header's size is minus their count), at most `most`; 0 when the header or a clip
+ * is outside the file table, or the size is no such count (INT32_MIN never negated). */
+static int movieClips(const uint8_t* table, int first, int most) {
+    if (first<0 || first>=32768/7) return 0;
+    int size=entrySize(table,first);
+    if (size>=0 || size<-most) return 0;
+    return first+1-size<=32768/7 ? -size : 0;
+}
 void regionalMovieBegin(int lba) {
     regionalMovieEnd();
     uint8_t table[32768]; uint16_t dirs[61];
     if (!tables(NULL,table,dirs)) return;
     int first=(int)dirs[0x19]-1;
-    if (first<0 || first>=32768/7) return;
-    int count=-entrySize(table,first);
-    if (count<1 || count>32) return;
+    int count=movieClips(table,first,32);
+    if (count<1) return;
     for (int clip=0;clip<count;clip++) {
         int index=first+1+clip, begin=entryLba(table,index), sectors=entrySize(table,index)/2336;
         if (lba<begin || lba>=begin+sectors) continue;
@@ -406,7 +415,7 @@ void regionalMovieBegin(int lba) {
             Source* s=source(movie.disc);
             if (s) {
                 int group=(int)s->dirs[0x19]-1;
-                if (group>=0 && movie.sourceClip < -entrySize(s->table,group)) {
+                if (movie.sourceClip < movieClips(s->table,group,32768/7)) {
                     int src=group+1+movie.sourceClip;
                     movie.sourceLba=entryLba(s->table,src);
                     movie.sourceSectors=entrySize(s->table,src)/2336;

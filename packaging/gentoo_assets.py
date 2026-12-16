@@ -203,6 +203,21 @@ def _read_word(text: str, i: int) -> tuple[str, int | None, int]:
     return "".join(out), quoted, i
 
 
+def _without_inline_comment(line: str) -> str:
+    """Keep the raw text before an unquoted hash at the start of a word."""
+    i = 0
+    while i < len(line):
+        if line[i] == "#" and (i == 0 or line[i - 1].isspace()):
+            return line[:i]
+        try:
+            _, _, end = _read_word(line, i)
+        except AssetError:
+            # A word can span lines. The full-template scan validates it.
+            return line
+        i = max(i + 1, end)
+    return line
+
+
 def _shell_words(text: str):
     """Each word of the template, read statically (comments and operators dropped, never run), as
     (text without quotes, index of its first quote or None, first word of its command, first on its line)."""
@@ -293,7 +308,7 @@ def check_template(template: str) -> None:
     if sum(1 for line in lines if re.match(r"\s*EAPI=", line)) != 1:
         raise AssetError("template: more than one EAPI= line")
     inherits = [line for line in lines if re.match(r"\s*inherit\b", line)]
-    if len(inherits) != 1 or "cmake" not in inherits[0].split()[1:]:
+    if len(inherits) != 1 or "cmake" not in _without_inline_comment(inherits[0]).split()[1:]:
         raise AssetError(f"template: {len(inherits)} inherit lines, or none that inherits cmake")
     check_other_assignments(template)
     for name, want in REQUIRED.items():

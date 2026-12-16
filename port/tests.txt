@@ -13,6 +13,7 @@
 #     extras     declared only in a build with the extras (XG_EXTRAS)
 
 arena_introtest              plain
+arenaloadouttest            plain
 arenarulestest              plain
 autoresolutiontest          plain
 backlogtest                 plain
@@ -28,7 +29,23 @@ card_savechecktest          planned
 card_savestest              plain
 card_speeduptest            planned
 cd_boottest                 plain
+cd_cdworldparts             plain
 cd_drivetest                plain
+cd_libcdcommandtest         plain
+cd_libcdpostest             plain
+cd_libcdreadytest           plain
+cd_moviedirtest            plain
+cd_moviestrtest             plain
+cd_pwsubstest               plain
+cd_regionalbanktest         plain
+cd_regionalbatchload        plain
+cd_regionalboundstest       plain
+cd_regionalcaptiontest      plain
+cd_regionalroutetest        plain
+cd_streambackloctest        plain
+cd_streamfiltertest         plain
+cd_streamtest               plain
+cd_streamworldtest          plain
 cd_xatest                   plain
 celgputest                  planned
 celpacktest                 planned
@@ -41,19 +58,23 @@ disc_verifytest             plain
 distortiontest              plain
 driverfiltergputest         planned
 driverfiltertest            plain
+envparsetest                plain
 extras_battlefxtest         plain extras
 extras_battlemovestest      plain extras
 extras_bookmarktest         plain extras
+extras_bundletest           plain
 extras_enemyspritestest     plain extras
 extras_field_assetstest     plain extras
 extras_field_scriptstest    plain extras
 extras_fieldlocationstest   plain extras
 extras_gauntletbossestest   plain extras
 extras_jukeboxbankstest     plain extras
+extras_lzsschecktest        plain
 extras_manifesttest         plain extras
 extras_navigationtest       plain extras
 extras_observetest          plain extras
 extras_ratestest            plain extras
+extras_soundfiletest        plain
 extras_spritecataloguetest  plain extras
 extras_versuslisttest       plain extras
 extras_modelpackettest      plain extras
@@ -123,11 +144,16 @@ interpolationtest           plain
 jpegtest                    plain
 lzsstest                    plain
 mdectest                    plain
+mdec_pressworldtest         plain
+partswaptest                plain
+mixeditemstest              plain
 model_geometrytest          plain
 modelconverttest            plain
 mousemenutest               plain
 moviepacktest               planned
 movievideotest              planned
+netplay_packettest          plain
+netplay_settingstest        plain
 netplaytest                 plain
 orderedgputest              plain
 orderedtest                 plain
@@ -142,15 +168,18 @@ presentfiltertest           planned
 presenttest                 planned
 promptgputest               planned
 provenancetest              plain
+ps1timetest                 plain
 pwbrulestest                plain
 quittest                    plain
 regional_audiotest          planned
 releasetest                 plain
+resettest                   plain
 retailheaptest              plain
 rewindpacktest              plain
 rumbletest                  plain
 safeaudittest               plain
 safestarttest               plain
+scene_envtest               plain
 scenepairgputest            plain
 seamreusetest               plain
 settingstest                settings
@@ -172,6 +201,12 @@ statepadtest                plain
 stateanchortest             plain
 stateschematest             plain
 statetypestest              plain
+sweeplogtest                plain
+system_apievents            plain
+system_apiparts             plain
+system_apircnt              plain
+system_hwworldorder         plain
+system_hwworldparts         plain
 texturecachetest            plain
 textureedgetest             plain
 texturefiltertest           plain
@@ -179,6 +214,7 @@ texturepackgputest          planned
 texturepacktest             planned
 texturetest                 plain
 thin_geometrytest           plain
+touchsettings_test          settings
 touchtest                   plain
 transitiontest              planned
 trigtest                    plain
@@ -201,6 +237,10 @@ ui_backlog_scrolltest       plain
 ui_backlog_layouttest       plain
 ui_backlog_closetest        plain
 ui_state_slot_actionstest   plain
+ui_arena_memberpicktest     plain
+ui_arena_partyoutputtest  plain
+ui_arena_saverefreshtest   plain
+ui_arena_partyreasontest    plain
 ui_shader_presettest        plain
 updatechecktest             plain
 updateinstalltest           plain

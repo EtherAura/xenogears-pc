@@ -115,6 +115,37 @@ void pointer(ImDrawList*, ImVec2) {}
 
 int main() {
     {
+        Fixture f("Aé");
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddKeyEvent(ImGuiMod_Shift, true);
+        io.AddKeyEvent(ImGuiKey_LeftArrow, true);
+        check(f.frame(), "Shift+Left closed the editor");
+        io.AddKeyEvent(ImGuiKey_LeftArrow, false);
+        io.AddKeyEvent(ImGuiMod_Shift, false);
+        check(f.frame(), "key release closed the editor");
+        const ImGuiInputTextState* input = ImGui::GetInputTextState(ImGui::GetActiveID());
+        check(input, "name text field lost focus");
+        const int start = input->GetSelectionStart();
+        const int end = input->GetSelectionEnd();
+        check((start == 1 && end == 3) || (start == 3 && end == 1),
+              "keyboard selection did not span UTF-8 bytes 1 through 3 after key release");
+        io.AddInputCharactersUTF8("B");
+        check(f.frame(), "typing over the selection closed the editor");
+        f.save("AB", "typing did not replace the selected character");
+    }
+    {
+        Fixture f("A");
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddInputCharactersUTF8("Ω");
+        check(f.frame(), "typing an unsupported glyph closed the editor");
+        check(f.cursor() == 1, "typing an unsupported glyph moved the cursor");
+        check(buzzes == 1, "typing an unsupported glyph did not buzz exactly once");
+        io.AddInputCharactersUTF8("B");
+        check(f.frame(), "typing a supported glyph closed the editor");
+        f.save("AB", "the rejected glyph changed the saved name");
+        check(buzzes == 1, "typing a supported glyph or saving changed the buzz count");
+    }
+    {
         Fixture f("ABCDEFGHIJKLMNO");
         ImGui::GetIO().AddInputCharactersUTF8("éñ");
         const bool open = f.frame();
@@ -148,5 +179,5 @@ int main() {
         check(f.cursor() == 1, "controller backspace did not move across the whole character");
         f.save("Añ", "controller backspace did not remove exactly one multibyte character");
     }
-    std::puts("ui_nameentry_edit_test: keyboard batch limit and controller UTF-8 editing passed");
+    std::puts("ui_nameentry_edit_test: keyboard selection, batch limit and controller UTF-8 editing passed");
 }

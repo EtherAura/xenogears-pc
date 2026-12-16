@@ -41,6 +41,7 @@ import subprocess
 import sys
 import time
 import tomllib
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from itertools import groupby
@@ -81,10 +82,15 @@ def load(path: Path | None = None) -> list[dict]:
 
 # ---- the check ------------------------------------------------------------------------------------------------
 
-def ci_list(text: str) -> set[str] | None:
+def ci_list(text: str) -> list[str] | None:
     """The names in the CI's tool-test loop (`for t in a b \\ c; do ... tools/test_$t.py`)."""
-    m = re.search(r"for t in ((?:[\w ]|\\\n)+?); do\s*\n(?:.*\n){0,3}?.*tools/test_\$t\.py", text)
-    return set(m.group(1).replace("\\\n", " ").split()) if m else None
+    m = re.search(
+        r"for t in ((?:[\w ]|\\\n)+?); do[ \t]*\n"
+        r"(?:[ \t]*(?!done\b).*\n){0,3}?"
+        r"""[ \t]*python3?[ \t]+(['"]?)tools/test_\$t\.py\2(?=[ \t\n;&|<>]|$)""",
+        text,
+    )
+    return m.group(1).replace("\\\n", " ").split() if m else None
 
 
 def check(entries: list[dict], tools: Path | None = None) -> list[str]:
@@ -93,7 +99,7 @@ def check(entries: list[dict], tools: Path | None = None) -> list[str]:
     problems = []
     gates = (tools / GATES.name).read_text() if (tools / GATES.name).exists() else ""
     port_tests = (tools / PORT_TESTS.name).read_text() if (tools / PORT_TESTS.name).exists() else ""
-    names, listed = set(), set()
+    names, listed, marked = set(), set(), set()
     # The publisher's lists (development repository only): an entry is private exactly when its file is
     # listed private there, so the public trees' manifest check skips just what they leave out.
     private_list = tools / "publish" / "paths-private.txt"
@@ -112,6 +118,14 @@ def check(entries: list[dict], tools: Path | None = None) -> list[str]:
             problems.append(f"{where}: file is not a tools/{'|'.join(PATTERNS)} name")
         elif not (tools / f).is_file() and not e.get("private"):
             problems.append(f"{where}: no tools/{f} (an entry of a file that is gone, or one to mark private)")
+        if "ci" in e and not isinstance(e["ci"], bool):
+            problems.append(f"{where}: ci is {e['ci']!r}, not true or false")
+        elif e.get("ci") is True:
+            if "/" not in f and Path(f).match("test_*.py"):
+                marked.add(f)
+            else:
+                problems.append(f"{where}: the public CI loop only runs tools/test_<name>.py, "
+                                "so the ci marker cannot apply")
         if private_files is not None and f and bool(e.get("private")) != (f in private_files):
             problems.append(f"{where}: private is {bool(e.get('private'))}, but tools/publish/paths-private.txt "
                             f"{'lists' if f in private_files else 'does not list'} it")
@@ -149,17 +163,24 @@ def check(entries: list[dict], tools: Path | None = None) -> list[str]:
         for p in sorted(tools.glob(pattern)):
             if p.name not in listed:
                 problems.append(f"tools/{p.name}: in no entry of {MANIFEST.name} (say what runs it, or waive it with why)")
-    ci = next((tools / p for p in CI if (tools / p).is_file()), None)
+    ci_paths = CI[:1] if private_files is not None else CI
+    ci = next((tools / p for p in ci_paths if (tools / p).is_file()), None)
+    if ci is None and private_files is not None:
+        problems.append(f"tools/{CI[0]}: missing template; cannot compare the public CI tool-test loop without it")
     if ci is not None:
         loop = ci_list(ci.read_text())
         if loop is None:
             problems.append(f"{display(ci.resolve())}: no tool-test loop found (for t in ...; tools/test_$t.py)")
         else:
-            marked = {Path(e["file"]).stem.removeprefix("test_") for e in entries if e.get("ci") and e.get("file")}
-            for t in sorted(loop - marked):
-                problems.append(f"test_{t}.py: the public CI runs it, but its entry is not marked ci")
-            for t in sorted(marked - loop):
-                problems.append(f"test_{t}.py: marked ci, but the public CI does not run it")
+            counts = Counter(loop)
+            for token, count in counts.items():
+                if count > 1:
+                    problems.append(f"{display(ci.resolve())}: duplicate token {token!r} in the public CI tool-test loop")
+            invoked = {f"test_{token}.py" for token in counts}
+            for filename in sorted(invoked - marked):
+                problems.append(f"{filename}: the public CI runs it, but its entry is not marked ci")
+            for filename in sorted(marked - invoked):
+                problems.append(f"{filename}: marked ci, but the public CI does not run it")
     return problems
 
 

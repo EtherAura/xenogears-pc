@@ -66,7 +66,7 @@ def module_count(tree, region):
 
 
 def tree_digest(tree):
-    """One SHA-256 naming a private copy's sources: every file's name and bytes, the link tables left out.
+    """Hash source paths and contents, with symlink targets tagged and link tables excluded.
 
     A disc-backed build records it beside the tables it writes, with its executables' sums; a build from
     those tables whose copy has the same digest must give the same executables (build_release.py)."""
@@ -79,12 +79,13 @@ def tree_digest(tree):
             if rel.startswith(TABLES + "/"):
                 continue
             if path.is_symlink():
-                data = b"link " + os.readlink(path).encode()
+                # Regular entries end at the fixed-width content hash.
+                content = hashlib.sha256(os.readlink(path).encode()).digest() + b"L"
             elif path.is_file():
-                data = path.read_bytes()
+                content = hashlib.sha256(path.read_bytes()).digest()
             else:
                 raise InputError(f"{rel}: not a regular file")
-            entries.append(rel.encode() + b"\0" + hashlib.sha256(data).digest())
+            entries.append(rel.encode() + b"\0" + content)
     digest = hashlib.sha256()
     for entry in sorted(entries):
         digest.update(len(entry).to_bytes(4, "big") + entry)

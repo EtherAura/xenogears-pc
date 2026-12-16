@@ -55,7 +55,7 @@ _Static_assert(offsetof(XgPartyRecord, m10_characters) == 0x10 && offsetof(XgPar
  *     m56 loadout: battleCommandsSetups[19], m26C_party[11], m16C0_abilities[11]
  *       (b_800941A4.c:1358-1403, bld_801E4048.c:401): == the id (and forced so);
  *     mA0 Gear number: m978_gears[20], reloc[gear + 17] (bld_801E4048.c:491):
- *       < 20 or 0xFF (forced 0xFF on foot);
+ *       < 20 or 0xFF (forced 0xFF when the match allows no Gears);
  *     Billy's m6F_equipment[0], [3], the rounds loaded: gameState + 0x2286 + id,
  *       read and decremented (spendBillyAmmo, b_800941A4.c:2474-2499), the
  *       ammo shown (b_8008B478.c:2229), the weapon names' bank (99 entries on

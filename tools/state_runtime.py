@@ -17,6 +17,7 @@ import functools
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import subprocess
@@ -24,6 +25,7 @@ import tarfile
 import tempfile
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path, PureWindowsPath
 
 import android_start_check as asc
@@ -42,12 +44,59 @@ def unread_options(log: str) -> bool:
     return re.search(r"(?m)^loader: \S+\.so at ", log) is not None and "loader: options from " not in log
 
 
-def wine_runner(exe: Path, config: dict):
+def wine_env(config: dict) -> dict[str, str]:
     prefix = Path(config["prefix"]).expanduser().resolve()
     prefix.mkdir(parents=True, exist_ok=True)
-    return functools.partial(cs.run_game, exe, launcher=tuple(config["command"]),
-                             host_env={"WINEPREFIX": str(prefix), "WINEDEBUG": "-all",
-                                       "WINEDLLOVERRIDES": "mscoree,mshtml="})
+    # Preserve Wine's desktop startup errors behind SDL's generic "File not found".
+    return {"WINEPREFIX": str(prefix), "WINEDEBUG": "-all,err+win,err+winediag",
+            "WINEDLLOVERRIDES": "mscoree,mshtml="}
+
+
+@contextmanager
+def wine_session(config: dict):
+    """Keep the Wine desktop alive between games, including across the capture and replay steps."""
+    if config["backend"] != "wine":
+        yield
+        return
+    # A persistent wineserver alone still lets Explorer exit with the last client. A quiet cmd
+    # waiting on our private pipe keeps a client attached. /d disables AutoRun. EOF releases it
+    # without shutting down other users of the prefix. Only the game gets the relocation helper.
+    marker = "XG_WINE_READY"
+    command = [*config["command"], "cmd.exe", "/d", "/q", "/k", "echo", marker]
+    with subprocess.Popen(command, env={**os.environ, **wine_env(config)},
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as client:
+        try:
+            deadline = time.monotonic() + 120
+            banner = b""
+            while marker.encode() not in banner:
+                remaining = max(0, deadline - time.monotonic())
+                if not remaining or not select.select([client.stdout], [], [], remaining)[0]:
+                    raise cs.CorpusError("Wine desktop client timed out starting")
+                chunk = client.stdout.read1(1024)
+                if not chunk:
+                    raise cs.CorpusError(f"Wine desktop client exited before readiness ({client.wait(timeout=5)})")
+                banner = banner[-len(marker):] + chunk
+            yield
+            if client.poll() is not None:
+                raise cs.CorpusError(f"Wine desktop client exited early ({client.returncode})")
+        finally:
+            client.stdin.close()
+            try:
+                code = client.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                client.kill()
+                code = client.wait()
+        if code:
+            raise cs.CorpusError(f"Wine desktop client exited {code}")
+
+
+def wine_runner(exe: Path, config: dict, *, relocation_preload: Path | None = None):
+    launcher = tuple(config["command"])
+    if relocation_preload is not None:
+        # Reserve the first MiB at the Windows image's preferred base. Set these after
+        # run_game's nice, ionice and timeout so only the Wine launch gets the helper.
+        launcher = ("env", f"LD_PRELOAD={relocation_preload}", "XG_HOLD=140000000:100000", *launcher)
+    return functools.partial(cs.run_game, exe, launcher=launcher, host_env=wine_env(config))
 
 
 def external_runner(command: list[str], artifact: Path, exe: Path, runtime: str, region: str, engine: str):

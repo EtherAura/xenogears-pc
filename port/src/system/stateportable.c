@@ -317,10 +317,11 @@ static StateRoStrings* liveStrings(const StateSchema* s, StateRoSegment** segmen
         seg[i].bytes = (const uint8_t*)(uintptr_t)lo; /* (describesThis: in this image) */
         seg[i].size = (size_t)(hi - lo);
     }
-    *segments = seg;
     StateRoStrings* r = stateRoStringsNew(seg, n);
     if (r == NULL) {
         free(seg);
+    } else {
+        *segments = seg;
     }
     return r;
 }

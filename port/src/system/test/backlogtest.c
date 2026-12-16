@@ -14,7 +14,8 @@
  *   - captions: each new one once;
  *   - the newest BACKLOG_ENTRIES kept; off forgets them;
  *   - the controls: Select+Square (not with Start), H, and Select held as
- *     the port's chord button where text is kept.
+ *     the port's chord button where text is kept, including when ownership
+ *     overlaps with save-state shortcuts.
  */
 #include <SDL3/SDL.h>
 #include <stdint.h>
@@ -25,7 +26,9 @@
 #include "pc_backlog.h"
 #include "pc_wide.h"
 #include "system/backlog.h"
+#include "system/selectchord.h"
 #include "system/settings.h"
+#include "system/statepad.h"
 
 static int checks;
 #include "test/check.h"
@@ -37,6 +40,9 @@ int pcWideGetMode(void) { return kind; }
 int hwInWorld(void) { return world; }
 static int requests;
 void uiRequestBacklog(void) { requests++; }
+
+static int statePadOwnsSelect;
+int statePadHoldsSelect(void) { return statePadOwnsSelect; }
 
 #define STRIDE 16 /* halfwords a row: 64 pixels */
 typedef struct {
@@ -242,6 +248,21 @@ int main(void) {
     text(&a, 1, 2, 1);
     CHECK(backlogCount() == 0);
     CHECK(backlogKey(SDL_SCANCODE_H, 0) == 0 && requests == 2);
+
+    /* Turning off the backlog mid-press leaves Select buffered by the
+     * save-state shortcuts. Each call supplies one vblank's live mask. */
+    const unsigned select = 0x0100u;
+    backlogSetChosen(1);
+    CHECK(backlogHoldsSelect() == 1);
+    statePadOwnsSelect = 1;
+    for (int poll = 0; poll < 3; poll++) CHECK(selectChordFilter(select) == 0);
+    backlogSetChosen(0);
+    CHECK(backlogHoldsSelect() == 0);
+    for (int poll = 0; poll < 3; poll++) CHECK(selectChordFilter(select) == 0);
+    for (int poll = 0; poll < 6; poll++) CHECK(selectChordFilter(0) == select);
+    CHECK(selectChordFilter(0) == 0);
+    statePadOwnsSelect = 0;
+    CHECK(selectChordFilter(select) == select);
 
     printf("backlogtest: %d checks passed\n", checks);
     return 0;

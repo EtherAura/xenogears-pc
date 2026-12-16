@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """tools/deps.py on fixtures: no network, no real tarball."""
 from contextlib import redirect_stderr, redirect_stdout
+import errno
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -67,6 +69,48 @@ class FetchTests(Fixture):
         self.assertIn(f"gave SHA-256 {digest} ({len(payload)} bytes); the pin is {PIN['sha256']}", err.getvalue())
         self.assertEqual(list(self.cache.iterdir()), [])
 
+    def test_fetch_command_reports_an_unusable_cache(self):
+        manifest = self.manifest()
+        parent = self.base / "regular-file"
+        parent.write_bytes(b"")
+        cache = parent / "cache"
+        err = io.StringIO()
+        with (
+            patch.object(D, "MANIFEST", manifest),
+            patch.object(D.urllib.request, "urlopen") as urlopen,
+            redirect_stderr(err),
+        ):
+            self.assertEqual(D.main(["fetch", "thing", "--cache", str(cache)]), 1)
+
+        self.assertIn(f"deps: thing: cannot use the cache {cache}: ", err.getvalue())
+        self.assertIn(os.strerror(errno.ENOTDIR), err.getvalue())
+        self.assertNotIn("Traceback", err.getvalue())
+        urlopen.assert_not_called()
+
+    def test_fetch_command_reports_staging_file_creation_failure(self):
+        manifest = self.manifest()
+        err = io.StringIO()
+        message = os.strerror(errno.ENOSPC)
+
+        def full_cache(*, dir, prefix, suffix):
+            self.assertEqual(dir, self.cache)
+            self.assertTrue(self.cache.is_dir())
+            raise OSError(errno.ENOSPC, message)
+
+        with (
+            patch.object(D, "MANIFEST", manifest),
+            patch.object(D.tempfile, "mkstemp", side_effect=full_cache),
+            patch.object(D.urllib.request, "urlopen") as urlopen,
+            redirect_stderr(err),
+        ):
+            self.assertEqual(D.main(["fetch", "thing", "--cache", str(self.cache)]), 1)
+
+        self.assertIn(f"deps: thing: cannot create a staging file in the cache {self.cache}: ", err.getvalue())
+        self.assertIn(message, err.getvalue())
+        self.assertNotIn("Traceback", err.getvalue())
+        urlopen.assert_not_called()
+        self.assertEqual(list(self.cache.iterdir()), [])
+
     def test_cut_off_download_is_refused(self):
         with self.assertRaisesRegex(D.DepsError, "Not kept"):
             D.fetch_one("thing", PIN, self.cache, giving(GOOD[:1000]))
@@ -79,6 +123,20 @@ class FetchTests(Fixture):
         with self.assertRaisesRegex(D.DepsError, "connection reset"):
             D.fetch_one("thing", PIN, self.cache, broken)
         self.assertEqual(list(self.cache.iterdir()), [])
+
+    def test_overlapping_failed_fetch_leaves_the_first_download_intact(self):
+        def broken(url, out):
+            out.write_bytes(GOOD[:10])
+            raise OSError("connection reset")
+
+        def first(url, out):
+            out.write_bytes(GOOD)
+            with self.assertRaisesRegex(D.DepsError, "connection reset"):
+                D.fetch_one("thing", PIN, self.cache, broken)
+
+        self.assertEqual(D.fetch_one("thing", PIN, self.cache, first), "fetched")
+        self.assertEqual((self.cache / PIN["file"]).read_bytes(), GOOD)
+        self.assertEqual([p.name for p in self.cache.iterdir()], [PIN["file"]])
 
     def test_a_checked_file_is_not_downloaded_again(self):
         calls = []
@@ -97,6 +155,32 @@ class FetchTests(Fixture):
 
 
 class ManifestTests(Fixture):
+    def test_want_rejects_unusable_manifests_without_metadata(self):
+        missing = self.base / "missing.json"
+        invalid = self.base / "invalid.json"
+        invalid.write_text("{")
+        incomplete = self.base / "incomplete.json"
+        pin = PIN.copy()
+        del pin["file"]
+        incomplete.write_text(json.dumps({"thing": pin}))
+
+        for manifest, problem in (
+            (missing, f"[Errno {errno.ENOENT}] {os.strerror(errno.ENOENT)}"),
+            (invalid, "Expecting property name enclosed in double quotes"),
+            (incomplete, "thing has no file"),
+        ):
+            with self.subTest(manifest=manifest.name):
+                with (
+                    patch.object(D, "MANIFEST", manifest),
+                    redirect_stdout(io.StringIO()) as out,
+                    redirect_stderr(io.StringIO()) as err,
+                ):
+                    status = D.main(["want", "thing"])
+
+                self.assertEqual(status, 1)
+                self.assertEqual(out.getvalue(), "")
+                self.assertIn(f"deps: {manifest}: {problem}", err.getvalue())
+
     def test_names_outside_the_cache_are_refused(self):
         for name in ("../thing.tar.gz", "sub/thing.tar.gz", "/tmp/thing.tar.gz", "..", ".hidden", ""):
             with self.subTest(name=name), self.assertRaises(D.DepsError):
@@ -111,6 +195,14 @@ class ManifestTests(Fixture):
         for value in ("abc", PIN["sha256"].upper(), PIN["sha256"][:-1] + "g"):
             with self.subTest(value=value), self.assertRaisesRegex(D.DepsError, "sha256"):
                 D.load(self.manifest(sha256=value))
+
+    def test_file_name_with_trailing_newline_is_refused(self):
+        with self.assertRaisesRegex(D.DepsError, "is not a plain name"):
+            D.load(self.manifest(file=PIN["file"] + "\n"))
+
+    def test_sha256_with_trailing_newline_is_refused(self):
+        with self.assertRaisesRegex(D.DepsError, "sha256 is not 64 lower-case hex digits"):
+            D.load(self.manifest(sha256=PIN["sha256"] + "\n"))
 
     def test_the_real_manifest_loads(self):
         pins = D.load()
@@ -153,12 +245,47 @@ class FindTests(Fixture):
         (self.cache / PIN["file"]).write_bytes(GOOD)
         self.assertEqual(D.find("thing", PIN, self.cache, (other,)), self.cache / PIN["file"])
 
+    def test_a_wrong_cached_file_is_passed_over_for_a_verified_fallback(self):
+        other = self.base / "distfiles"
+        other.mkdir()
+        fallback = other / PIN["file"]
+        fallback.write_bytes(GOOD)
+        self.cache.mkdir()
+        primary = self.cache / PIN["file"]
+        wrong = b"not it"
+        primary.write_bytes(wrong)
+
+        self.assertEqual(D.find("thing", PIN, self.cache, (other,)), fallback)
+        self.assertEqual(primary.read_bytes(), wrong)
+
     def test_a_wrong_file_is_passed_over_and_named(self):
         other = self.base / "distfiles"
         other.mkdir()
         (other / PIN["file"]).write_bytes(b"not it")
         with self.assertRaisesRegex(D.DepsError, r"another SHA-256.*deps\.py fetch thing"):
             D.find("thing", PIN, self.cache, (other,))
+
+    def test_path_cache_precedence(self):
+        explicit_cache = self.base / "explicit"
+        environment_cache = self.base / "environment"
+        default_cache = self.base / "default"
+        for cache in (explicit_cache, environment_cache, default_cache):
+            cache.mkdir()
+            (cache / PIN["file"]).write_bytes(GOOD)
+
+        with patch.object(D, "MANIFEST", self.manifest()), patch.object(D, "DEFAULT_CACHE", default_cache):
+            for expected, options, environment in (
+                (explicit_cache, ["--cache", str(explicit_cache)], str(environment_cache)),
+                (environment_cache, [], str(environment_cache)),
+                (default_cache, [], None),
+            ):
+                with self.subTest(cache=expected.name), patch.dict(os.environ), redirect_stdout(io.StringIO()) as out:
+                    if environment is None:
+                        os.environ.pop("XG_DEPS_CACHE", None)
+                    else:
+                        os.environ["XG_DEPS_CACHE"] = environment
+                    self.assertEqual(D.main(["path", "thing", *options]), 0)
+                    self.assertEqual(out.getvalue(), f"{expected / PIN['file']}\n")
 
     def test_commands(self):
         manifest = self.manifest()
@@ -202,6 +329,28 @@ class FindTests(Fixture):
             self.assertEqual(D.main(["path", "nothing"]), 1)
             self.assertEqual(D.main(["check", "--cache", str(self.base / "empty")]), 1)
         self.assertIn("not pinned: nothing", err.getvalue())
+
+    def test_check_rejects_a_corrupt_archive_in_the_selected_cache(self):
+        self.cache.mkdir()
+        archive = self.cache / PIN["file"]
+        corrupt = GOOD + b"!"
+        archive.write_bytes(corrupt)
+
+        with (
+            patch.object(D, "MANIFEST", self.manifest()),
+            redirect_stdout(io.StringIO()) as out,
+            redirect_stderr(io.StringIO()) as err,
+        ):
+            status = D.main(["check", "--cache", str(self.cache)])
+
+        self.assertEqual(status, 1)
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn(
+            f"deps: thing: no {PIN['file']} with the pinned SHA-256 in {self.cache}: "
+            f"{archive} (another SHA-256)",
+            err.getvalue(),
+        )
+        self.assertEqual(archive.read_bytes(), corrupt)
 
 
 if __name__ == "__main__":

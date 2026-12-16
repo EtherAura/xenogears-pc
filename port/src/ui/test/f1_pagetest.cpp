@@ -42,7 +42,7 @@ struct Fixture {
 
     ~Fixture() { ImGui::DestroyContext(); }
 
-    bool frame() {
+    bool frame(bool cancelGroup = false, bool checkPagePriority = false) {
         menu::setFrameTiming(ImGui::GetIO(), 1.0f / 60.0f);
         paging.reserve(pane);
         ImGui::NewFrame();
@@ -51,6 +51,17 @@ struct Fixture {
         ImGui::Begin("settings", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar);
         pane = ImGui::GetCurrentWindow();
         paging.begin(pane);
+        if (checkPagePriority) {
+            check(ImGui::IsKeyPressed(ImGuiKey_PageDown, false) && ImGui::IsKeyPressed(ImGuiKey_GamepadR2, false),
+                  "PageDown and R2 did not arrive in the same frame");
+            check(paging.groupStep() == 0, "PageDown and R2 exposed a category shortcut");
+        }
+        if (cancelGroup) {
+            // The category takes the shortcut before drawing its rows.
+            check(paging.groupStep() == 1, "category did not receive the forward group step");
+            paging.cancel();
+            check(paging.groupStep() == 0, "group step remained available after cancellation");
+        }
         if (grouped) {
             drawRow(0, false);
             paging.block(); // shared layout block for the whole table
@@ -170,6 +181,41 @@ void checkGroups() {
         none.select(2);
         none.press(ImGuiKey_GamepadR2, 2, false); // a page without groups: the cursor stays
     }
+}
+
+void checkGroupCancellation() {
+    Fixture f(100);
+    f.headings = (1u << 0) | (1u << 4) | (1u << 9);
+    ImGuiIO& io = ImGui::GetIO();
+    io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+    f.select(0);
+    io.AddKeyEvent(ImGuiKey_GamepadR2, true);
+    check(!f.frame(true), "cancelled group step reported a row move");
+    check(GImGui->NavId == f.ids[0], "cancelled group step changed the selected row");
+
+    io.AddKeyEvent(ImGuiKey_GamepadR2, false);
+    check(!f.frame(), "releasing the cancelled shortcut reported a row move");
+    check(GImGui->NavId == f.ids[0], "releasing the cancelled shortcut changed the selected row");
+    f.press(ImGuiKey_GamepadR2, 4);
+}
+
+void checkPageDownPriority() {
+    Fixture f(100);
+    f.headings = (1u << 0) | (1u << 4) | (1u << 9);
+    ImGuiIO& io = ImGui::GetIO();
+    io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+    f.select(0);
+    io.AddKeyEvent(ImGuiKey_PageDown, true);
+    io.AddKeyEvent(ImGuiKey_GamepadR2, true);
+    check(f.frame(false, true), "PageDown and R2 did not report a row move");
+    // PageDown lands on row 5, while the next group starts at row 4.
+    check(GImGui->NavId == f.ids[5], "PageDown and R2 did not land on viewport row 5");
+    check(!f.paging.movedByGroup(), "PageDown and R2 reported a group move");
+
+    io.AddKeyEvent(ImGuiKey_PageDown, false);
+    io.AddKeyEvent(ImGuiKey_GamepadR2, false);
+    check(!f.frame(), "releasing PageDown and R2 reported a row move");
+    check(GImGui->NavId == f.ids[5], "releasing PageDown and R2 changed the selected row");
 }
 
 void checkHeldDpadDown() {
@@ -322,6 +368,8 @@ int main() {
     }
     checkLegendAndHelp();
     checkGroups();
+    checkGroupCancellation();
+    checkPageDownPriority();
     checkHeldDpadDown();
     std::puts("ui_f1_pagetest: settings paging, groups, footer, Help and held D-pad Down passed");
 }

@@ -33,5 +33,8 @@ int pcVersusHudSide(void);      /* zero-based side this screen shows */
  * slot's name in currentBattleSpecificStrings */
 int pcVersusInfoFirst(void);
 int pcVersusInfoName(int slot);
+/* mixeditems.c: a side's item lists (ARENA_ROSTER_ITEMS counts and ids, the battle's layout) as plain data */
+void pcVersusMixedListItems(const u8* counts, const u8* ids, u8* inventory); /* per-id totals, capped at 99 */
+void pcVersusMixedListUse(u8* counts, u8* ids, int item); /* one used; the id cleared at count 0 */
 
 #endif

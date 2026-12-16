@@ -26,7 +26,8 @@ only under other names.
 tools/xmodcheck_allow.txt lists references whose PS1 names differ on purpose
 (PLATFORM_PC maps them), each with a reason; stale entries fail. Prints one
 line per difference and a summary starting with 'xmodcheck'. Exit status:
-the number of differences plus stale entries.
+the number of differences plus stale entries, or 1 if a module ELF cannot
+be checked.
 """
 
 from __future__ import annotations
@@ -50,9 +51,10 @@ HOST = pc_link.SUB_MODULES
 
 
 def nm(elf: Path) -> list[tuple[int, str, str]]:
-    out = subprocess.run([NM, str(elf)], capture_output=True, text=True).stdout
+    result = subprocess.run([NM, str(elf)], capture_output=True, text=True)
+    result.check_returncode()
     rows = []
-    for line in out.splitlines():
+    for line in result.stdout.splitlines():
         p = line.split()
         if len(p) == 3:
             rows.append((int(p[0], 16), p[1], p[2]))
@@ -94,7 +96,14 @@ def main() -> int:
         if not elf.exists():
             print(f"xmodcheck {ver}: no {elf.relative_to(ROOT)} (run ninja)")
             return 1
-        for addr, t, name in nm(elf):
+        try:
+            symbols = nm(elf)
+        except (subprocess.CalledProcessError, OSError) as exc:
+            error = (exc.stderr or "").strip() if isinstance(exc, subprocess.CalledProcessError) else ""
+            detail = " ".join((error or str(exc)).splitlines())
+            print(f"xmodcheck {ver}: nm failed for {elf.relative_to(ROOT)}: {detail}")
+            return 1
+        for addr, t, name in symbols:
             if t in DATA_TYPES and not name.endswith(".NON_MATCHING"):
                 labels.setdefault(mod, {}).setdefault(addr, set()).add(name)  # data the C defines
             elif t in "Aa" and name not in funcs and not name.startswith("func_"):

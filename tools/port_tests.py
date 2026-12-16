@@ -757,6 +757,11 @@ class Runner:
                 self.skip(name, "a build without the extras (XG_EXTRAS=OFF)")
             else:
                 self.run(name, b / t)
+        self.run("ui_skintest-unit", b / "ui_skintest", "unit", target="ui_skintest")
+        self.run("ui_skintest-toggle-settings", b / "ui_skintest", "toggle-settings",
+                 self.scratch("ui_skintest-toggle-settings"), target="ui_skintest")
+        self.run("ui_skintest-scale-settings", b / "ui_skintest", "scale-settings",
+                 self.scratch("ui_skintest-scale-settings"), target="ui_skintest")
         self.run("gamedatatest", b / "gamedatatest", self.scratch("gamedata", "gamedatatest"))
         self.run("shaderpresettest", b / "shaderpresettest", self.scratch("shaderpresettest"))
         self.run("card_savechecktest", b / "card_savechecktest", self.scratch("card_savecheck", "card_savechecktest"))
@@ -814,11 +819,18 @@ class Runner:
         self.run("pad_profiletest-ini", b / "pad_profiletest", d, "ini", target="pad_profiletest")
         d = self.scratch("pad_camera", "pad_profiletest-camera")
         self.run("pad_profiletest-camera", b / "pad_profiletest", d, "camera", target="pad_profiletest")
+        d = self.scratch("pad_field_camera", "pad_profiletest-field-camera")
+        self.run("pad_profiletest-field-camera", b / "pad_profiletest", d, "field-camera", target="pad_profiletest")
         # Pad 1 follows the controller played last, outside two-player play (xenogears-pc #17).
         d = self.scratch("pad_follow", "pad_profiletest-follow")
         self.run("pad_profiletest-follow", b / "pad_profiletest", d, "follow", target="pad_profiletest")
         d = self.scratch("pad_keyboard", "pad_profiletest-keyboard")
         self.run("pad_profiletest-keyboard", b / "pad_profiletest", d, "keyboard", target="pad_profiletest")
+        for case in ("single", "pair"):
+            modes = ("keyboard-persist-write", "keyboard-persist-read")
+            d = self.scratch(f"pad_keyboard_persist_{case}", *(f"pad_profiletest-{mode}-{case}" for mode in modes))
+            for mode in modes:
+                self.run(f"pad_profiletest-{mode}-{case}", b / "pad_profiletest", d, mode, case, target="pad_profiletest")
 
         for t in ("texturepacktest", "glyphtest", "portraitpacktest", "celgputest"):
             d = self.scratch(t, t, f"{t}-reload")
@@ -877,6 +889,18 @@ class Runner:
         self.run("card_speeduptest", b / "card_speeduptest", d, "write")
         self.run("card_speeduptest-read", b / "card_speeduptest", d, "read", target="card_speeduptest")
         self.run("card_speeduptest-off", b / "card_speeduptest", d, "off", target="card_speeduptest")
+
+        for mode, saved in (("pin", "2"), ("override", "0")):
+            prefix = f"field-speed-store-choice-{mode}"
+            seed, select, read = (f"{prefix}-{step}" for step in ("seed", "select", "read"))
+            ini = self.scratch(prefix, seed, select, read) / "settings.ini"
+            env = dict(self.env, XG_SETTINGS=str(ini))
+            env.pop("XG_FIELD_SPEED", None)
+            env.pop("XG_FIELD_SPEED_LAST_FAST", None)
+            select_env = dict(env, XG_FIELD_SPEED="4") if mode == "override" else env
+            self.run(seed, b / "fieldspeedtest", "--seed-field-choice", env=env, target="fieldspeedtest")
+            self.run(select, b / "fieldspeedtest", "--select-field-off", mode, env=select_env, target="fieldspeedtest")
+            self.run(read, b / "fieldspeedtest", "--expect-field", saved, "2", env=env, target="fieldspeedtest")
 
         # The game's text from other sources (xg-htn.35.22); with disc 1 images, a pack's round trip
         # (the JP one after the US one: every JP glyph has its character).

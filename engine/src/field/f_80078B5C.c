@@ -454,6 +454,7 @@ found_entry:
         op9DVar1.m10C_battleMusicId = op9DVar1.mEC_encounterMusicIds[i];
         requestedBattleConfig = i;
         PC_ONLY(pcGameplayRandomBattle(i)); /* a random battle, for the reward settings */
+        PC_ONLY(pcTransitionBattle(1)); /* Speedup transitions: the battle's way in */
         battleInitVar1 = 0;
         if (mechaOverlayLoadingMode == 0) {
             loadGameModeOverlay(2);

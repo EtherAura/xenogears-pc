@@ -8,8 +8,10 @@ what fails. The repository's own sources are the gate's (tools/gates.sh envcheck
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import envcheck  # noqa: E402
@@ -42,9 +44,9 @@ def scan_of(files: dict[str, str], tools: dict[str, str] | None = None) -> envch
     return scan
 
 
-def problems(files, tools=None, registry=REGISTRY, raw=None):
+def problems(files, tools=None, registry=REGISTRY, raw=None, *, full=False):
     rows, errors = envcheck.parse_registry(registry)
-    return errors + envcheck.check(rows, scan_of(files, tools), full=False, raw_allowed=raw or {})
+    return errors + envcheck.check(rows, scan_of(files, tools), full=full, raw_allowed=raw or {})
 
 
 ENV = '#include "env.h"\n'
@@ -108,12 +110,36 @@ class Reads(unittest.TestCase):
         self.assertEqual(self.uses('static int envFlag(const char* n);\nint a = envFlag("XG_FLAGGED");\n'),
                          [("XG_FLAGGED", "getenv")])
 
+    def test_commented_env_include(self):
+        path = "port/src/a.c"
+        call = 'int a = envFlag("XG_FLAGGED");\n'
+        text = "/*\n" + ENV + "*/\n" + call
+        self.assertEqual(self.uses(text, path), [("XG_FLAGGED", "getenv")])
+        self.assertEqual(problems({path: text}, registry="XG_FLAGGED developer flag a flag\n"), [
+            "port/src/a.c:4: XG_FLAGGED read with getenv: read it through env.h's accessor for a flag"])
+        for header in ("env.h", "../env.h", "system/env.h", "../../system/env.h"):
+            with self.subTest(header=header):
+                self.assertEqual(self.uses(f'#include "{header}"\n' + text, path),
+                                 [("XG_FLAGGED", "envFlag")])
+
     def test_python(self):
         scan = envcheck.Scan()
         envcheck.scan_python("tools/t.py", 'env = dict(os.environ, XG_WORDS="a")\nos.environ.get("XG_TOOLISH")\n'
                              'x = f"XG_ANDROID_NAME_{fd}"\nXG_MODULE = 1\n', scan)
         self.assertEqual([(u.name, u.prefix) for u in scan.uses],
                          [("XG_WORDS", False), ("XG_TOOLISH", False), ("XG_ANDROID_NAME_", True)])
+
+    def test_lua_inline_comment(self):
+        with tempfile.TemporaryDirectory(dir=envcheck.ROOT) as directory:
+            root = Path(directory)
+            tools = root / "tools"
+            tools.mkdir()
+            (tools / "a.lua").write_text(
+                'local n = 1--XG_GHOST\nlocal flag = "-- XG_FLAGGED"; print("XG_WORDS")\n')
+            (tools / "a.sh").write_text('echo foo#XG_TOOLISH # XG_SHELL_GHOST\n')
+            with patch.object(envcheck, "ROOT", root):
+                scan = envcheck.scan_tree()
+        self.assertEqual([u.name for u in scan.uses], ["XG_FLAGGED", "XG_WORDS", "XG_TOOLISH"])
 
 
 class Checks(unittest.TestCase):
@@ -124,9 +150,34 @@ class Checks(unittest.TestCase):
     def test_clean(self):
         self.assertEqual(problems(self.every), [])
 
+    def test_full_tool_row_requires_tools_use(self):
+        registry = "XG_TOOLISH tool path a tool's path\n"
+        files = {"port/src/a.c": 'puts("XG_TOOLISH");\n'}
+        self.assertEqual(problems(files, registry=registry, full=True), [
+            "port/src/system/env_switches.txt:1: XG_TOOLISH (tool): nothing in tools/ names it"])
+        self.assertEqual(problems(files, tools={"tools/t.py": 'os.environ.get("XG_TOOLISH")\n'},
+                                  registry=registry, full=True), [])
+        self.assertEqual(problems(files, registry=registry, full=False), [])
+
     def test_unregistered(self):
         files = dict(self.every, **{"port/src/b.c": ENV + 'int b = envFlag("XG_NOWHERE");\n'})
         self.assertEqual(problems(files), ["port/src/b.c:2: XG_NOWHERE is not in port/src/system/env_switches.txt"])
+
+    def test_wildcard_names_family(self):
+        registry = "XG_ANDROID_NAME_<fd> handoff text a descriptor's name\n"
+        path = "port/src/a.c"
+        files = {path: 'puts("XG_ANDROID_*");\nputs("XG_ANDROID_NAME_");\n'}
+        self.assertEqual(problems(files, registry=registry), [])
+
+        families, errors = envcheck.parse_registry(registry)
+        self.assertEqual(errors, [])
+        scan = scan_of(files)
+        wildcard, exact = scan.uses
+        self.assertEqual(envcheck.resolve(wildcard, {}, families, scan), "named")
+        self.assertIs(envcheck.resolve(exact, {}, families, scan), families[0])
+
+        self.assertEqual(problems({path: 'puts("XG_NOSUCH_*");\n'}, registry=registry),
+                         ["port/src/a.c:1: XG_NOSUCH_... is not in port/src/system/env_switches.txt"])
 
     def test_types_and_hooks(self):
         files = dict(self.every, **{"port/src/b.c": ENV + 'int b = envFlag("XG_NUMBERED") + envFlag("XG_HOOK")'
@@ -143,6 +194,12 @@ class Checks(unittest.TestCase):
         self.assertEqual(problems(files, raw={"port/src/raw/": "why", "port/src/gone.c": "why"}), [
             "port/src/b.c:1: XG_WORDS read with getenv: read it through env.h's accessor for a text",
             "tools/envcheck.py RAW: port/src/gone.c reads no switch directly any more: take it off the list"])
+
+    def test_raw_file_requires_exact_path(self):
+        files = dict(self.every, **{"port/src/raw.cpp": 'const char* r = getenv("XG_WORDS");\n'})
+        self.assertEqual(problems(files, raw={"port/src/raw.c": "why"}), [
+            "port/src/raw.cpp:1: XG_WORDS read with getenv: read it through env.h's accessor for a text",
+            "tools/envcheck.py RAW: port/src/raw.c reads no switch directly any more: take it off the list"])
 
     def test_settings(self):
         """XG_<KEY> covers a settings key's override; reading one as a switch, or listing one, fails."""

@@ -11,11 +11,14 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <initializer_list>
+#include <string>
 
 extern "C" {
 #include "cd/cd.h"
 #include "system/pad.h"
+#include "system/settings.h"
 
 int cdDiscSectorCount(void) { return 0; }
 int padActionGlyph(const char*) { return PAD_GLYPH_NONE; }
@@ -157,8 +160,224 @@ static int checkMouseSlider(bool mouseEnabled, skin::MenuPointer pointerMode, bo
     return 0;
 }
 
-int main() {
-    SDL_setenv_unsafe("XG_SETTINGS", "none", 1);
+static int checkMenuUnit() {
+    skin::setScalePercent(200);
+    CHECK(skin::scalePercent() == 200);
+
+    const float width = 320.0f * skin::menuUnitFor(639, 600);
+    EXPECTF(width <= 639.0f, "menu width %.3f exceeds 639 pixels", width);
+    const float height = 216.0f * skin::menuUnitFor(960, 431);
+    EXPECTF(height <= 431.0f, "menu height %.3f exceeds 431 pixels", height);
+    EXPECT(skin::menuUnitFor(640, 432) == 2.0f);
+    EXPECT(skin::menuUnitFor(300, 200) == 1.0f);
+
+    std::printf("skintest unit: %d checks, %d failed\n", checks, failures);
+    return failures != 0;
+}
+
+struct ScaleSettingsCase {
+    const char* name;
+    const char* ini;
+    int scale;
+    int font;
+    bool overrides = false;
+};
+
+static constexpr ScaleSettingsCase scaleSettingsCases[] = {
+    {"missing keys", "# Empty settings fixture\n", 100, 85},
+    {"malformed values", "menu_scale=large\nmenu_font_scale=90px\n", 100, 85},
+    {"below minimum", "menu_scale=-1\nmenu_font_scale=74\n", 50, 75},
+    {"above maximum", "menu_scale=201\nmenu_font_scale=151\n", 200, 150},
+    {"saved values", "menu_scale=120\nmenu_font_scale=95\n", 120, 95},
+    {"overrides and setters", "menu_scale=120\nmenu_font_scale=95\n", 130, 110, true},
+    {"reload saved values", nullptr, 200, 75},
+};
+
+static void expectScaleSettings(const char* step, int scale, int font) {
+    const int actualScale = skin::scalePercent();
+    const int actualFont = skin::fontScalePercent();
+    EXPECTF(actualScale == scale, "%s: menu_scale was %d, expected %d", step, actualScale, scale);
+    EXPECTF(actualFont == font, "%s: menu_font_scale was %d, expected %d", step, actualFont, font);
+}
+
+static void expectSavedSettings(const char* path, const char* step, const char* expected) {
+    size_t size = 0;
+    char* contents = static_cast<char*>(SDL_LoadFile(path, &size));
+    EXPECTF(contents != nullptr && size == std::strlen(expected) && std::memcmp(contents, expected, size) == 0,
+            "%s: expected settings.ini to contain\n%sactual contents:\n%s",
+            step, expected, contents ? contents : "(could not read settings.ini)");
+    SDL_free(contents);
+}
+
+static int checkScaleSettingsCase(const char* path, const ScaleSettingsCase& test) {
+    CHECK(SDL_setenv_unsafe("XG_SETTINGS", path, 1) == 0);
+    CHECK(SDL_setenv_unsafe("XG_MENU_SCALE", test.overrides ? "130" : "", 1) == 0);
+    CHECK(SDL_setenv_unsafe("XG_MENU_FONT_SCALE", test.overrides ? "110" : "", 1) == 0);
+    const char* loadedPath = settingsPath();
+    CHECK(loadedPath != nullptr && std::strcmp(loadedPath, path) == 0);
+    expectScaleSettings(test.name, test.scale, test.font);
+
+    if (test.overrides) {
+        skin::setScalePercent(-1);
+        expectSavedSettings(path, "set menu scale below minimum", "menu_scale=50\nmenu_font_scale=95\n");
+        expectScaleSettings("set menu scale below minimum", 50, 110);
+        EXPECT(settingsOverride("menu_scale") == nullptr);
+        EXPECT(settingsOverride("menu_font_scale") != nullptr);
+
+        skin::setFontScalePercent(151);
+        expectSavedSettings(path, "set font scale above maximum", "menu_scale=50\nmenu_font_scale=150\n");
+        expectScaleSettings("set font scale above maximum", 50, 150);
+        EXPECT(settingsOverride("menu_font_scale") == nullptr);
+
+        skin::setScalePercent(201);
+        expectSavedSettings(path, "set menu scale above maximum", "menu_scale=200\nmenu_font_scale=150\n");
+        expectScaleSettings("set menu scale above maximum", 200, 150);
+
+        skin::setFontScalePercent(74);
+        expectSavedSettings(path, "set font scale below minimum", "menu_scale=200\nmenu_font_scale=75\n");
+        expectScaleSettings("set font scale below minimum", 200, 75);
+    }
+    return failures != 0;
+}
+
+static int checkScaleSettings(const char* exe, const char* scratch) {
+    CHECK(scratch[0] != '\0');
+    const std::string path = std::string(scratch) + "/settings.ini";
+    // Settings loads once per process. The final child reloads the previous child's save.
+    for (const auto& test : scaleSettingsCases) {
+        std::fprintf(stderr, "skintest scale-settings: %s\n", test.name);
+        if (test.ini) {
+            CHECK(SDL_SaveFile(path.c_str(), test.ini, std::strlen(test.ini)));
+        }
+        const char* args[] = {exe, "scale-settings-case", path.c_str(), test.name, nullptr};
+        SDL_Process* child = SDL_CreateProcess(args, false);
+        CHECK(child != nullptr);
+        int code = 1;
+        const bool exited = SDL_WaitProcess(child, true, &code);
+        SDL_DestroyProcess(child);
+        EXPECTF(exited && code == 0, "%s failed (exit %d)", test.name, code);
+    }
+    return failures != 0;
+}
+
+static int checkToggleSettingsCase(const char* path, bool defaults) {
+    CHECK(SDL_setenv_unsafe("XG_SETTINGS", path, 1) == 0);
+    CHECK(SDL_setenv_unsafe("XG_MENU_DARK", "", 1) == 0);
+    CHECK(SDL_setenv_unsafe("XG_MENU_DESC_AUTOSCROLL", "", 1) == 0);
+    CHECK(SDL_setenv_unsafe("XG_MENU_MOUSE", "", 1) == 0);
+    CHECK(SDL_setenv_unsafe("XG_MENU_POINTER", "", 1) == 0);
+    const char* loadedPath = settingsPath();
+    CHECK(loadedPath != nullptr && std::strcmp(loadedPath, path) == 0);
+
+    if (defaults) {
+        EXPECT(!skin::darkWindows());
+        EXPECT(skin::descAutoScroll());
+        EXPECT(!skin::menuMouse());
+        EXPECT(skin::menuPointer() == skin::MENU_POINTER_AUTO);
+        EXPECT(!skin::menuPointerVisible(false));
+        EXPECT(skin::menuPointerVisible(true));
+        return failures != 0;
+    }
+
+    EXPECT(skin::darkWindows());
+    EXPECT(!skin::descAutoScroll());
+    EXPECT(skin::menuMouse());
+    EXPECT(skin::menuPointer() == skin::MENU_POINTER_SHOW);
+    EXPECT(skin::menuPointerVisible(false));
+    EXPECT(skin::menuPointerVisible(true));
+
+    CHECK(SDL_setenv_unsafe("XG_MENU_DARK", "0", 1) == 0);
+    CHECK(SDL_setenv_unsafe("XG_MENU_DESC_AUTOSCROLL", "1", 1) == 0);
+    CHECK(SDL_setenv_unsafe("XG_MENU_MOUSE", "0", 1) == 0);
+    for (const int invalid : {-1, static_cast<int>(skin::MENU_POINTER_COUNT), 1000000}) {
+        const std::string value = std::to_string(invalid);
+        CHECK(SDL_setenv_unsafe("XG_MENU_POINTER", value.c_str(), 1) == 0);
+        EXPECTF(skin::menuPointer() == skin::MENU_POINTER_AUTO,
+                "menu_pointer=%d should fall back to AUTO", invalid);
+    }
+    CHECK(SDL_setenv_unsafe("XG_MENU_POINTER", "2", 1) == 0);
+    EXPECT(!skin::darkWindows());
+    EXPECT(skin::descAutoScroll());
+    EXPECT(!skin::menuMouse());
+    EXPECT(skin::menuPointer() == skin::MENU_POINTER_HIDE);
+    EXPECT(!skin::menuPointerVisible(false));
+    EXPECT(!skin::menuPointerVisible(true));
+
+    // Save numeric values over the textual booleans so each write changes the file.
+    skin::setDarkWindows(true);
+    expectSavedSettings(path, "set dark windows",
+                        "menu_dark=1\nmenu_desc_autoscroll=off\nmenu_mouse=on\nmenu_pointer=1\n");
+    EXPECT(settingsOverride("menu_dark") == nullptr);
+    EXPECT(skin::darkWindows());
+
+    EXPECT(settingsOverride("menu_desc_autoscroll") != nullptr);
+    skin::setDescAutoScroll(false);
+    expectSavedSettings(path, "set description auto-scroll",
+                        "menu_dark=1\nmenu_desc_autoscroll=0\nmenu_mouse=on\nmenu_pointer=1\n");
+    EXPECT(settingsOverride("menu_desc_autoscroll") == nullptr);
+    EXPECT(!skin::descAutoScroll());
+
+    EXPECT(settingsOverride("menu_mouse") != nullptr);
+    skin::setMenuMouse(true);
+    expectSavedSettings(path, "set menu mouse",
+                        "menu_dark=1\nmenu_desc_autoscroll=0\nmenu_mouse=1\nmenu_pointer=1\n");
+    EXPECT(settingsOverride("menu_mouse") == nullptr);
+    EXPECT(skin::menuMouse());
+
+    EXPECT(settingsOverride("menu_pointer") != nullptr);
+    skin::setMenuPointer(skin::MENU_POINTER_AUTO);
+    expectSavedSettings(path, "set menu pointer",
+                        "menu_dark=1\nmenu_desc_autoscroll=0\nmenu_mouse=1\nmenu_pointer=0\n");
+    EXPECT(settingsOverride("menu_pointer") == nullptr);
+    EXPECT(skin::menuPointer() == skin::MENU_POINTER_AUTO);
+    EXPECT(!skin::menuPointerVisible(false));
+    EXPECT(skin::menuPointerVisible(true));
+    return failures != 0;
+}
+
+static int checkToggleSettings(const char* exe, const char* scratch) {
+    CHECK(scratch[0] != '\0');
+    const std::string path = std::string(scratch) + "/settings.ini";
+    // Each child loads its own fixture before any accessor reads settings.
+    for (const bool defaults : {true, false}) {
+        const char* ini = defaults ? "# Empty settings fixture\n"
+                                   : "menu_dark=on\nmenu_desc_autoscroll=off\nmenu_mouse=on\nmenu_pointer=1\n";
+        CHECK(SDL_SaveFile(path.c_str(), ini, std::strlen(ini)));
+        const char* name = defaults ? "defaults" : "reads and setters";
+        const char* args[] = {exe, "toggle-settings-case", path.c_str(), name, nullptr};
+        SDL_Process* child = SDL_CreateProcess(args, false);
+        CHECK(child != nullptr);
+        int code = 1;
+        const bool exited = SDL_WaitProcess(child, true, &code);
+        SDL_DestroyProcess(child);
+        EXPECTF(exited && code == 0, "toggle-settings %s failed (exit %d)", name, code);
+    }
+    return failures != 0;
+}
+
+int main(int argc, char** argv) {
+    if (argc >= 2 && std::strcmp(argv[1], "toggle-settings") == 0) {
+        CHECK(argc == 3);
+        return checkToggleSettings(argv[0], argv[2]);
+    }
+    if (argc >= 2 && std::strcmp(argv[1], "toggle-settings-case") == 0) {
+        CHECK(argc == 4);
+        return checkToggleSettingsCase(argv[2], std::strcmp(argv[3], "defaults") == 0);
+    }
+    if (argc >= 2 && std::strcmp(argv[1], "scale-settings") == 0) {
+        CHECK(argc == 3);
+        return checkScaleSettings(argv[0], argv[2]);
+    }
+    if (argc >= 2 && std::strcmp(argv[1], "scale-settings-case") == 0) {
+        CHECK(argc == 4);
+        for (const auto& test : scaleSettingsCases) {
+            if (std::strcmp(argv[3], test.name) == 0) return checkScaleSettingsCase(argv[2], test);
+        }
+        std::fprintf(stderr, "unknown scale settings case: %s\n", argv[3]);
+        return 1;
+    }
+    CHECK(SDL_setenv_unsafe("XG_SETTINGS", "none", 1) == 0);
+    if (argc == 2 && std::strcmp(argv[1], "unit") == 0) return checkMenuUnit();
 
     // Keep the event pump's mouse motion and filter adjacent backend mouse events.
     {

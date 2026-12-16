@@ -1,21 +1,5 @@
 {
- "drift_allow": [
-  {
-   "hunk": "29573a8967",
-   "path": "src/battle_result/br_801DE5C4.c",
-   "reason": "The XG_REWARD_WALLET_TEST declaration belongs to the Original gameplay_rewardtest build, which exercises the wallet cap."
-  },
-  {
-   "hunk": "7457ddc510",
-   "path": "src/battle_result/br_801DE5C4.c",
-   "reason": "The Original wallet-cap test build stubs the result screen so it can link and exercise processBattleRewards in isolation. Enhanced uses the normal result screen call."
-  },
-  {
-   "hunk": "8fa032d057",
-   "path": "src/worldmap/w_800834D0.c",
-   "reason": "Original passes zero to pcWideWorldmapClouds. Enhanced passes the active precision flag to preserve precision-dependent cloud rendering."
-  }
- ],
+ "drift_allow": [],
  "files": {
   "include/battle/battle.h": "5515604febdd8fe88729aed596462a3be2e15fc1",
   "include/battle/pc_wide_fx.h": "a18abc6f8130616cbf60be15a2343e3449f3e8c7",
@@ -236,5 +220,5 @@
  "resolves": [
   "PLATFORM_PC"
  ],
- "synced_through": "e5349818ac2d904c9ee81e9cc1eaf22b5763352a"
+ "synced_through": "fc60f9fa1c63a02003c6b6e1926d4c00b5e96686"
 }

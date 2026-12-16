@@ -25,6 +25,7 @@ the pokes, for use right after loading a save state taken in that window.
 from __future__ import annotations
 
 import os
+import re
 import sys
 
 # Per version: gameState, bootMode, debugFontRam, and kernelMain's
@@ -36,6 +37,8 @@ ADDR = {
            "setMode6": 0x800199B4},
 }
 GAMESTATE_SIZE = 0x2358
+START_FIELD_MAX = 729
+START_PARTY_MAX = 10
 PRESETS = {
     # field variable 82, the current disc (0 or 1): what a disc-2 save holds
     "disc2": [(0x1930 + 82 * 2, 2, 1)],
@@ -45,6 +48,44 @@ OPTIONS = ("XG_BOOT_MODE", "XG_FIELD", "XG_PRESET", "XG_PARTY", "XG_GAMESTATE")
 
 def _num(text: str) -> int:
     return int(text.strip(), 0)
+
+
+def _start_id(text: str) -> int | None:
+    """Parse a whole ID token using the PC's strtol base-0 syntax."""
+    token = re.fullmatch(r"[ \t\n\r\v\f]*([+-]?)(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)", text)
+    if token is None:
+        return None
+    sign, digits = token.groups()
+    base = 8 if digits.startswith("0") and not digits.lower().startswith("0x") else 0
+    try:
+        return int(sign + digits, base)
+    except ValueError:
+        return None
+
+
+def _field_id(text: str) -> int | None:
+    value = _start_id(text)
+    return value if value is not None and 0 <= value <= START_FIELD_MAX else None
+
+
+def _party_ids(text: str) -> list[int] | None:
+    slots = text.split(",", 3)
+    if len(slots) > 3:
+        return None
+    party = []
+    members = set()
+    for slot in slots:
+        value = _start_id(slot) if slot else 0xFF
+        if value is None or (value != 0xFF and not 0 <= value <= START_PARTY_MAX):
+            return None
+        if value != 0xFF:
+            if value in members:
+                return None
+            members.add(value)
+        party.append(value)
+    if party[0] == 0xFF:
+        return None
+    return party + [0xFF] * (3 - len(party))
 
 
 def boot_mode(env: dict) -> int:
@@ -66,22 +107,41 @@ def pokes(env: dict) -> tuple[list[tuple[int, int, int]], list[int] | None, list
     out: list[tuple[int, int, int]] = []
     for name in filter(None, env.get("XG_PRESET", "").split(",")):
         if name not in PRESETS:
-            raise SystemExit(f"unknown XG_PRESET {name!r}")
+            print(f"options: unknown XG_PRESET '{name}'", file=sys.stderr)
+            continue
         out += PRESETS[name]
     party = None
-    if env.get("XG_PARTY"):
-        ids = [_num(x) if x.strip() else 0xFF for x in env["XG_PARTY"].split(",")[:3]]
-        party = (ids + [0xFF, 0xFF, 0xFF])[:3]
+    party_text = env.get("XG_PARTY")
+    if party_text:
+        party = _party_ids(party_text)
+        if party is None:
+            print(f"options: XG_PARTY: invalid party {party_text!r}", file=sys.stderr)
     poke_list = []
     for item in filter(None, env.get("XG_GAMESTATE", "").split(",")):
-        where, value = item.split("=")
-        off, _, size = where.partition(":")
-        poke_list.append((_num(off), _num(size) if size else 2, _num(value)))
-    for off, size, _ in poke_list:
-        if size not in (1, 2, 4) or off + size > GAMESTATE_SIZE:
-            raise SystemExit(f"bad XG_GAMESTATE item at 0x{off:X}:{size}")
-    if env.get("XG_FIELD"):
-        poke_list.append((0x231A, 2, _num(env["XG_FIELD"]) & 0xFFFF))
+        where, equals, value_text = item.partition("=")
+        off_text, colon, size_text = where.partition(":")
+        off = _start_id(off_text)
+        size = _start_id(size_text) if colon else 2
+        if not equals or off is None or size not in (1, 2, 4):
+            print(f"options: XG_GAMESTATE: expected OFF[:SIZE]=VALUE at {item!r}", file=sys.stderr)
+            break
+        try:
+            value = _num(value_text)
+        except ValueError:
+            print(f"options: XG_GAMESTATE: expected OFF[:SIZE]=VALUE at {item!r}", file=sys.stderr)
+            break
+        if off < 0 or off + size > GAMESTATE_SIZE:
+            print(f"options: XG_GAMESTATE: gameState offset {off:#X} ({size} bytes) "
+                  f"is past its end at {item!r}", file=sys.stderr)
+            continue
+        poke_list.append((off, size, value))
+    field = env.get("XG_FIELD")
+    if field:
+        field_id = _field_id(field)
+        if field_id is None:
+            print(f"options: XG_FIELD: expected a field id 0-{START_FIELD_MAX}, not '{field}'", file=sys.stderr)
+        else:
+            poke_list.append((0x231A, 2, field_id))
     return out, party, poke_list
 
 

@@ -1,13 +1,15 @@
 /*
  * A world of its own for the drive (cd.h cdWorldCreate): a drive with a disc
- * of its own, LIBCD's state, the streaming ring and the XA decoder, each
- * file's part (cd_internal.h) kept here and swapped with the file's state.
+ * of its own, LIBCD's state, the streaming ring, the XA decoder, the regional
+ * movie (regional.c: the movie playing and its frame, which pick its
+ * captions) and the movie video (movievideo.c: the movie whose video comes from
+ * another image), each file's part (cd_internal.h) kept here and swapped with
+ * the file's state.
  */
 
 #include "cd/cd.h"
 #include "cd_internal.h"
 
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -19,21 +21,6 @@ struct CdWorld {
     void* regional;
     void* movievideo;
 };
-
-void cdSwapBytes(void* a, void* b, size_t n) {
-    unsigned char tmp[512];
-    unsigned char* x = a;
-    unsigned char* y = b;
-    while (n > 0) {
-        size_t k = n < sizeof(tmp) ? n : sizeof(tmp);
-        memcpy(tmp, x, k);
-        memcpy(x, y, k);
-        memcpy(y, tmp, k);
-        x += k;
-        y += k;
-        n -= k;
-    }
-}
 
 CdWorld* cdWorldCreate(const char* discPath) {
     CdDisc* d = discOpen(discPath);

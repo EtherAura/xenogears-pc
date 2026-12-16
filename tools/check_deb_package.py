@@ -192,8 +192,32 @@ def cmake_flag_enabled(value: str) -> bool:
 
 
 def expected_files(build: Path) -> tuple[str, set[str]]:
-    """The executable's path and the files the package must hold (and nothing else): the one executable of a
-    build of both engines, its desktop entry and icon, each part's state schema and the licences."""
+    r"""The executable's path and the files the package must hold (and nothing else): the one executable of a
+    build of both engines, its desktop entry and icon, each part's state schema and the licences.
+
+    A library-only dav1d cache accepts a payload without its licence. When the
+    header is also found, that payload fails for the missing licence.
+
+    >>> from contextlib import redirect_stdout
+    >>> from unittest.mock import patch
+    >>> licence = f"{DOC}/LICENSE-dav1d.txt"
+    >>> payload = {EXE, ICON, DESKTOP, *SCHEMAS} | {f"{DOC}/{name}" for name in LICENCES}
+    >>> library = "XG_DAV1D:BOOL=ON\nXG_DAV1D_LIBRARY:FILEPATH=/usr/lib/libdav1d.so\n"
+    >>> with tempfile.TemporaryDirectory() as tmp:
+    ...     build = Path(tmp)
+    ...     for header, linked in (("", False),
+    ...                            ("XG_DAV1D_INCLUDE:PATH=XG_DAV1D_INCLUDE-NOTFOUND\n", False),
+    ...                            ("XG_DAV1D_INCLUDE:PATH=/usr/include\n", True)):
+    ...         _ = (build / "CMakeCache.txt").write_text(library + header)
+    ...         _, need = expected_files(build)
+    ...         checks = Checks()
+    ...         with patch.dict(plan_check.__globals__, check=checks), redirect_stdout(io.StringIO()):
+    ...             plan_check(payload, need, need, "synthetic payload")
+    ...         if linked:
+    ...             assert len(checks.failures) == 1 and licence in checks.failures[0]
+    ...         else:
+    ...             assert not checks.failures
+    """
     cache = cmake_sets(build / "CMakeCache.txt")
     exe = EXE
     need = {exe, ICON, DESKTOP} | {f"{DOC}/{name}" for name in LICENCES}
@@ -204,10 +228,13 @@ def expected_files(build: Path) -> tuple[str, set[str]]:
             need.update(JP_SCHEMAS)
     if release_version.valid(cache.get("XG_PACKAGE_VERSION", "")):
         need.add(RELEASE)  # a release's version: what the in-app updater reads (port/cmake/deb.cmake)
+    dav1d_linked = cache.get("XG_DAV1D", "ON") == "ON" and all(
+        value and not value.endswith("NOTFOUND")
+        for value in (cache.get("XG_DAV1D_LIBRARY"), cache.get("XG_DAV1D_INCLUDE"))
+    )
     linked = {"glslang": not cache.get("glslang_DIR", "NOTFOUND").endswith("NOTFOUND")
               and cache.get("XG_GLSLANG", "ON") == "ON",
-              "dav1d": not cache.get("XG_DAV1D_LIBRARY", "NOTFOUND").endswith("NOTFOUND")
-              and cache.get("XG_DAV1D", "ON") == "ON"}
+              "dav1d": dav1d_linked}
     for name, lib in OPTIONAL_LICENCES.items():
         if linked[lib]:
             need.add(f"{DOC}/{name}")

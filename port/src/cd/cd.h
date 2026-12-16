@@ -95,7 +95,9 @@ int cdReadRawSector(int lba, uint8_t out[CD_RAW_SECTOR]);
 /* world.c: a drive of a world of its own, for the extras (the gallery plays
  * movies from a disc image of its own with the game's own video player). It
  * has its own disc, LIBCD state (callbacks, interrupts, the CD audio mix),
- * streaming ring and XA decoder history; its commands are not seen by the
+ * streaming ring, XA decoder history, regional movie state (the movie playing
+ * and its frame, which the gallery reads its captions by) and movie video
+ * state (a movie streamed from another image); its commands are not seen by the
  * automatic disc swap or the slowdown replay. Swap it in only inside a world
  * of its own (port/src/system/world.h): its events wait on that world's queue
  * and its XA audio goes to that world's SPU (cdWorldSpuInput turns the SPU's

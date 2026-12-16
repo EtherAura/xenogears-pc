@@ -27,19 +27,30 @@ class Section:
 
 class Object:
     def __init__(self, data, executable=False):
-        self.data = bytearray(data)
-        magic, cpu, _, kind, count = struct.unpack_from("<5I", data)
+        if len(data) < 32:
+            raise ValueError("truncated Mach-O header")
+        magic, cpu, _, kind, count, sizeofcmds = struct.unpack_from("<6I", data)
         if (magic, cpu, kind) != (0xfeedfacf, 0x100000c, 2 if executable else 1):
             raise ValueError("expected a thin arm64 Mach-O " + ("executable" if executable else "relocatable object"))
+        commands_end = 32 + sizeofcmds
+        if commands_end > len(data):
+            raise ValueError("Mach-O load commands extend beyond the file")
+        self.data = bytearray(data)
         self.sections = []
         self.symtab = self.dysymtab = None
         pos = 32
         for _ in range(count):
+            if pos + 8 > commands_end:
+                raise ValueError("invalid Mach-O load command header")
             cmd, size = struct.unpack_from("<II", data, pos)
-            if size < 8 or pos + size > len(data):
+            if size < 8 or pos + size > commands_end:
                 raise ValueError("invalid Mach-O load command")
             if cmd == 0x19:  # LC_SEGMENT_64
+                if size < 72:
+                    raise ValueError("invalid Mach-O LC_SEGMENT_64 size")
                 nsects, = struct.unpack_from("<I", data, pos + 64)
+                if 72 + 80 * nsects > size:
+                    raise ValueError("Mach-O sections extend beyond LC_SEGMENT_64")
                 for i in range(nsects):
                     h = pos + 72 + 80 * i
                     sn, sg, addr, length, offset, _, rel, nr, flags = struct.unpack_from("<16s16sQQ5I", data, h)
@@ -56,6 +67,9 @@ class Object:
         referenced or is a tentative definition (common). With sections (indices), only the
         symbols defined in those: modules linked together repeat each other's private names."""
         sym, count, strings, size = struct.unpack_from("<4I", self.data, self.symtab)
+        strings_end = strings + size
+        if strings_end > len(self.data):
+            raise ValueError("Mach-O string table extends beyond the file")
         out = {}
         for i in range(count):
             strx, kind, sect, _, value = struct.unpack_from("<IBBHQ", self.data, sym + 16 * i)
@@ -64,20 +78,34 @@ class Object:
             defined = (kind & 0x0e) == 0x0e
             if sections is not None and not (defined and sect in sections):
                 continue
-            end = self.data.index(b"\0", strings + strx)
-            name = self.data[strings + strx:end].decode()
+            if strx >= size:
+                raise ValueError(f"Mach-O symbol {i} string index {strx} is outside the string table")
+            start = strings + strx
+            end = self.data.find(b"\0", start, strings_end)
+            if end == -1:
+                raise ValueError(f"Mach-O symbol {i} name has no NUL terminator in the string table")
+            name = self.data[start:end].decode()
             out[name] = (sect, value) if defined else out.get(name)
         return out
 
     def data_sections(self):
         # C initializers, strings, literals and switch tables. Exclude code and linker metadata.
-        return [(s.key, s.size, s.offset) for s in self.sections if s.size and
-                (s.segment in ("__DATA", "__DATA_CONST") or
-                 (s.segment == "__TEXT" and s.name in ("__const", "__cstring", "__literal4", "__literal8",
-                                                       "__literal16"))) and s.flags & 255 not in (1, 12, 18)]
+        sections = []
+        for s in self.sections:
+            if not s.size or s.flags & 255 in (1, 12, 18):
+                continue
+            if s.segment in ("__DATA", "__DATA_CONST") or (
+                s.segment == "__TEXT" and s.name in ("__const", "__cstring", "__literal4", "__literal8", "__literal16")
+            ):
+                if s.offset + s.size > len(self.data):
+                    raise ValueError(f"section {s.key} extends beyond the file")
+                sections.append((s.key, s.size, s.offset))
+        return sections
 
     def relocated(self, name):
         s = next(sec for sec in self.sections if sec.key == name)
+        if s.count and s.relocations + 8 * s.count > len(self.data):
+            raise ValueError(f"Mach-O relocation table for {s.key} extends beyond the file")
         keep = set()
         for i in range(s.count):
             at, info = struct.unpack_from("<iI", self.data, s.relocations + 8 * i)

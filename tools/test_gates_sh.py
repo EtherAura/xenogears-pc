@@ -148,7 +148,7 @@ class GatesVerdicts(unittest.TestCase):
     def test_stubcheck_missing_jp_then_valid_us(self):
         status, rows, log = self.run_stubcheck("# xenogears-pc-link-stubs region=us engine=fixture\n")
         self.assertEqual((status, rows), (0, [
-            ["ok", "stubcheck", "stubcheck: 0 stub(s) not reviewed in tools/allow.txt; checked us fixture 0"],
+            ["ok", "stubcheck", f"stubcheck: 0 stub(s) not reviewed in {self.dir / 'allow.txt'}; checked us fixture 0"],
         ]))
         self.assertTrue(any(f"skipped {self.dir / 'build-jp'}: no gen/stubs.txt" in line for line in log), log)
 

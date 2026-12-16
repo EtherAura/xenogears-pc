@@ -64,7 +64,7 @@ The port can also load compatible community packs, including Beetle PSX HW textu
 
 Use the Original engine with the default display settings for the PS1 look. In the Enhanced engine you can control effects such as **Depth of field** and **Glow** individually under **Display**. [Display defaults](display.md#defaults-and-keys)
 
-Under **F1 → Gameplay**, **Disable battle flashes** removes the full-screen flashes at battle entry and during attacks. **Speedup transitions** shortens waits when opening and closing the game menu or moving between rooms. Field speed and battle speed each have their own setting. [Gameplay options](gameplay.md#other-settings)
+Under **F1 → Gameplay**, **Disable battle flashes** removes the full-screen flashes at battle entry and during attacks. **Speedup transitions** shortens waits when opening and closing the game menu, moving between rooms or entering a battle. Field speed and battle speed each have their own setting. [Gameplay options](gameplay.md#other-settings)
 
 ## What did AI assist with, and how do you check accuracy?
 

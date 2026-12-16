@@ -92,11 +92,13 @@
  * Party vs party (xg-htn.35.143, ARENA_MATCH_PARTY): a mirror match whose
  * two sides each come from a party record (port/src/card/party.h: a memory
  * card save's members, packed and checked), player 1's in slots 0-2 and
- * player 2's in 3-5, on foot. The two records are the match's only input
- * from the saves (online they will be what each machine sends): player 1's
- * is applied here at each canonical start (partyFromRecord: its members'
- * records, abilities and names, HP and EP full, no Gear, its items and
- * rounds; nothing else of the save), player 2's by the battle
+ * player 2's in 3-5. The two records are the match's only input from the
+ * saves (online, the two the session exchanged: below): player 1's is
+ * applied here at each canonical start (partyFromRecord: its members'
+ * records, abilities and names, HP and EP full, its items and rounds; its
+ * Gear numbers and their saved parts when Gears are allowed (call Gear or
+ * versus Gears: pcVersusApplySavedGears), else on foot (Gear 0xFF); nothing
+ * else of the save), player 2's by the battle the same way
  * (port/src/game/battle/mirror.c, pcVersusPartyRecord). A rematch applies
  * both again from the same bytes: the same parties, fresh.
  *
@@ -912,7 +914,7 @@ static int matchStartParty(const XgPartyRecord* p1, const XgPartyRecord* p2, int
             return 0;
         }
     }
-    for (int i = 0; i < 3; i++) party[i] = i < p1->m3_count ? p1->m4_members[i] : 255;
+    recordMembers(p1, party);
     M.records[0] = *p1;
     M.records[1] = *p2;
     pcArenaLog("party vs party: player 1's record fnv1a %08x, player 2's %08x", (unsigned)recordHash(p1),

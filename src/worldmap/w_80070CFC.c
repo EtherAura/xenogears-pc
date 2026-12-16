@@ -518,6 +518,7 @@ void worldmapMainLoop(void) {
             continueWorldmapLoop != 0 && worldmapEncounterTriggered != 0) {
             i = rollWorldmapRandomEncounter(&worldmapRadarPosition, gameState.m1930_fieldVarsBackup[0]);
             if (i == 1) {
+                PC_ONLY(pcTransitionBattle(1)); /* Speedup transitions: the battle's way in */
                 continueWorldmapLoop = 0;
                 exitWorldMapMode = i;
                 battleTransitionEffect = 0;

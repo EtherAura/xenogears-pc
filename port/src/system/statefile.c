@@ -1376,7 +1376,12 @@ int stateFileImageRead(const char* path, StateFileImage* f, char* why, size_t wh
         return 0;
     }
     long size = fseek(in, 0, SEEK_END) == 0 ? ftell(in) : -1;
-    uint8_t* bytes = size >= HEADER_SIZE && size < 0x7fffffffL ? malloc((size_t)size) : NULL;
+    if (size >= 0x7fffffffL) {
+        fclose(in);
+        snprintf(why, whySize, "the file is too large");
+        return 0;
+    }
+    uint8_t* bytes = size >= HEADER_SIZE ? malloc((size_t)size) : NULL;
     int ok = bytes != NULL && fseek(in, 0, SEEK_SET) == 0 && fread(bytes, 1, (size_t)size, in) == (size_t)size;
     fclose(in);
     f->parts = ok ? calloc(1, sizeof(*f->parts)) : NULL;

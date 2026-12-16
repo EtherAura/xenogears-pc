@@ -150,9 +150,11 @@ static const char* SCHEMA =
     "  {\"name\": \"hw\", \"addr\": 16384, \"size\": 16, \"module\": null, \"section\": null, \"retail\": null, \"platform\": \"system/hw.c\", \"tid\": \"30\"},"
     "  {\"name\": \"untyped\", \"addr\": 20480, \"size\": 4, \"module\": null, \"section\": null, \"retail\": null, \"platform\": \"x.c\", \"tid\": null}],"
     " \"functions\": [{\"name\": \"tick\", \"addr\": 65536, \"side\": \"game\", \"retail\": 2147491840, \"sig\": \"v(ps:Pair;)\"},"
-    "  {\"name\": \"helper\", \"addr\": 65600, \"side\": \"port\", \"retail\": null}],"
+    "  {\"name\": \"helper\", \"addr\": 65600, \"side\": \"port\", \"retail\": null},"
+    "  {\"name\": \"zero_fn\", \"addr\": 0, \"side\": \"port\", \"retail\": null}],"
     " \"symbols\": [[\"tick\", 65536, 32, \"T\"], [\"tick_alias\", 65536, 32, \"t\"], [\"folded_b\", 65700, 8, \"t\"],"
-    "  [\"folded_a\", 65700, 8, \"t\"], [\"table\", 131072, 64, \"R\"], [\".LC1\", 131200, 4, \"r\"], [\"xgsrc_main_0\", 131300, 8, \"r\"]],"
+    "  [\"folded_a\", 65700, 8, \"t\"], [\"table\", 131072, 64, \"R\"], [\".LC1\", 131200, 4, \"r\"], [\"xgsrc_main_0\", 131300, 8, \"r\"],"
+    "  [\"zero_symbol\", 0, 4, \"D\"]],"
     " \"symbol_sigs\": {\"folded_b\": \"i4(i2)\", \"tick_alias\": \"v()\"},"
     " \"ro\": [[131072, 135168, 4096]],"
     " \"sections\": {\"main.data\": [8192, 9000]}, \"regions\": {\"heapArena\": [1048576, 2097152]},"
@@ -164,6 +166,49 @@ static const char* SCHEMA =
     "  \"00000005\": {\"name\": \"OTag\", \"spec\": null}, \"00000006\": {\"name\": \"u64\", \"spec\": null}},"
     " \"counted\": {\"10\": {\"name\": \"Pair\", \"array\": \"m4_b\", \"count\": \"m0_a\", \"extra\": 1}},"
     " \"unions\": {\"10\": {\"name\": \"Pair\", \"member\": \"m4_b\", \"selector\": \"m0_a\", \"views\": [\"x\", \"y\"]}}}";
+
+static void heapKeyChecks(void) {
+    const char* valid = "{\"heap_types\": {\"00000002\": {\"name\": \"PC_PRIMS\", \"spec\": \"prims\"}}}";
+    char err[200];
+    StateSchema* s = stateSchemaParse(valid, strlen(valid), err, sizeof err);
+    const StHeapType* h = s ? stateSchemaHeapType(s, 2) : NULL;
+    check(h && h->name && strcmp(h->name, "PC_PRIMS") == 0 && h->spec == ST_SPEC_PRIMS,
+          "a zero-padded heap key resolves its entry");
+    stateSchemaFree(s);
+
+    static const char* const badKeys[] = {"100000002", "00000002junk", "", "+2", "-2", "0x2", " 2", "2 "};
+    for (size_t i = 0; i < sizeof badKeys / sizeof badKeys[0]; i++) {
+        char variant[200];
+        snprintf(variant, sizeof variant, "%.*s, \"%s\": {\"spec\": \"ptrs\"}}}",
+                 (int)strlen(valid) - 2, valid, badKeys[i]);
+        s = stateSchemaParse(variant, strlen(variant), err, sizeof err);
+        char diagnostic[80];
+        snprintf(diagnostic, sizeof diagnostic, "heap_types key '%s'", badKeys[i]);
+        check(s == NULL && strstr(err, diagnostic), diagnostic);
+        stateSchemaFree(s);
+    }
+}
+
+static void unnamedTypeNameChecks(void) {
+    static const char schema[] =
+        "{\"types\": {\"10\": {\"k\": \"int\", \"size\": 4}},"
+        " \"type_names\": {\"ZAlias\": \"10\", \"AAlias\": \"10\"}}";
+    char err[200];
+    StateSchema* s = stateSchemaParse(schema, sizeof schema - 1, err, sizeof err);
+    check(s != NULL, "a schema with an unnamed type and two aliases parses");
+    if (!s) {
+        printf("  %s\n", err);
+        return;
+    }
+    int32_t z = stateSchemaTypeNamed(s, "ZAlias");
+    int32_t a = stateSchemaTypeNamed(s, "AAlias");
+    check(z == a && stateSchemaTypeAt(s, a) != NULL, "both aliases resolve to the same valid type");
+    const char* name = stateSchemaTidName(s, a);
+    check(name && strcmp(name, "AAlias") == 0, "an unnamed type uses the alphabetically first alias as its stable name");
+    if (!name || strcmp(name, "AAlias") != 0)
+        printf("  stable name: %s\n", name ? name : "(none)");
+    stateSchemaFree(s);
+}
 
 static void schemaChecks(void) {
     char err[200];
@@ -262,6 +307,10 @@ static void schemaChecks(void) {
           "a symbol found, or not");
     check(stateSchemaFnFind(s, "fn:12345678:helper", &at) && at == 65600 && !stateSchemaFnFind(s, "fn:nothing", &at),
           "an identity's address found, or not");
+    at = UINT64_MAX;
+    check(stateSchemaSymbolFind(s, "zero_symbol", &at) && at == 0, "a symbol at address zero is found");
+    at = UINT64_MAX;
+    check(stateSchemaFnFind(s, "fn:zero_fn", &at) && at == 0, "a function identity at address zero is found");
     check(strcmp(stateSchemaExe(s), "x") == 0, "the schema's executable");
     check(stateSchemaSection(s, "main.data").hi == 9000 && stateSchemaRegion(s, "heapArena").lo == 1048576, "sections, regions");
     check(strcmp(stateSchemaPartFile(s, "hw"), "system/hw.c") == 0 && !stateSchemaPartFile(s, "x"), "host parts");
@@ -315,6 +364,21 @@ static void schemaChecks(void) {
         stateSchemaFree(s);
     }
 
+    {
+        const uint64_t bias = UINT64_C(0x7fffffffffffffee);
+        const char* text =
+            "{\"types\": {\"20\": {\"k\": \"int\", \"size\": 4}},"
+            " \"variables\": [{\"name\": \"crossing\", \"addr\": 16, \"size\": 4, \"tid\": \"20\"}]}";
+        s = stateSchemaParseAt(text, strlen(text), bias, err, sizeof err);
+        check(s != NULL, "a schema with a variable spanning the signed address boundary parses");
+        if (s) {
+            check(stateSchemaVarHolding(s, 16 + bias) == 0 && stateSchemaVarHolding(s, 19 + bias) == 0 &&
+                      stateSchemaVarHolding(s, 20 + bias) == ST_NONE,
+                  "a rebased variable holds its first and last bytes across the signed address boundary");
+        }
+        stateSchemaFree(s);
+    }
+
     /* the save folder's form: "XGSCHEMA", the JSON's size, the JSON packed by statePack */
     size_t len = strlen(SCHEMA);
     uint8_t* packed = malloc(statePackBound(len) + 16);
@@ -343,6 +407,17 @@ static void schemaChecks(void) {
     }
     stateSchemaFree(s);
 
+    const uint64_t lengthLimit = (uint64_t)1 << 32;
+    memcpy(packed + 8, &lengthLimit, sizeof lengthLimit);
+    f = fopen(path, "wb");
+    check(f && fwrite(packed, 1, size + 16, f) == size + 16, "a packed schema declaring 2^32 bytes is written");
+    if (f) fclose(f);
+    err[0] = '\0';
+    s = stateSchemaLoad(path, err, sizeof err);
+    check(s == NULL && strstr(err, "damaged packed schema"), "a packed schema declaring 2^32 bytes is refused as damaged");
+    stateSchemaFree(s);
+
+    memcpy(packed + 8, &raw, sizeof raw);
     packed[20] ^= 0xFF;
     f = fopen(path, "wb");
     if (f) {
@@ -566,6 +641,22 @@ static void typeRangeChecks(void) {
     stateSchemaFree(s);
 }
 
+static void readOnlyRecordChecks(void) {
+    const char* shortRow = "{\"ro\": [[4096,4100]]}";
+    char err[200] = "";
+    StateSchema* s = stateSchemaParse(shortRow, strlen(shortRow), err, sizeof err);
+    check(s == NULL && strstr(err, "read-only (ro) record") != NULL,
+          "a read-only record without a file offset is refused with a diagnostic");
+    stateSchemaFree(s);
+
+    const char* fullRow = "{\"ro\": [[4096,4100,64]]}";
+    s = stateSchemaParse(fullRow, strlen(fullRow), err, sizeof err);
+    uint64_t offset = 0;
+    check(s != NULL && stateSchemaReadOnly(s, 4097, &offset) && offset == 65,
+          "a complete read-only record maps address 4097 to file offset 65");
+    stateSchemaFree(s);
+}
+
 /* ---- the indexes of a real schema, for tools/test_stateschema_c.py ---------------------------------- */
 
 static void dump(const char* path, uint64_t bias) {
@@ -688,10 +779,13 @@ int main(int argc, char** argv) {
     }
     jsonChecks();
     schemaChecks();
+    unnamedTypeNameChecks();
+    heapKeyChecks();
     ruleChecks();
     functionAliasChecks();
     typeCycleChecks();
     typeRangeChecks();
+    readOnlyRecordChecks();
     if (failures == 0) {
         printf("stateschematest: all checks passed\n");
     }

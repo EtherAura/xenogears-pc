@@ -23,6 +23,7 @@ struct HwWorld {
     void* cdin;
     SpuState* spu; /* the core's state (RAM, voices, reverb) */
     SpuRegs regs;  /* the register block the driver writes */
+    int hwInited;  /* hwWorldPartInit ran on hw: only then has it a queue to free */
 };
 
 static HwWorld* current;
@@ -67,6 +68,7 @@ HwWorld* hwWorldCreate(void) {
         return NULL;
     }
     hwWorldPartInit(w->hw);
+    w->hwInited = 1;
     apiWorldPartInit(w->api);
     spuWorldPartInit(w->libspu);
     if (current != NULL) {
@@ -86,7 +88,7 @@ void hwWorldDestroy(HwWorld* w) {
     if (current == w) {
         hwWorldLeave(w);
     }
-    if (w->hw != NULL) {
+    if (w->hwInited) {
         hwWorldPartFree(w->hw);
     }
     free(w->hw);

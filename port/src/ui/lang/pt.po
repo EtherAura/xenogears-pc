@@ -11111,20 +11111,24 @@ msgstr ""
 
 #: port/src/ui/sections.cpp
 msgid ""
-"Opening the main menu from the field or the world map and closing it, and "
-"going from room to room on the field, at 4x: the fades, the loads and the "
-"menu's own animation pass in a quarter of the time (with Speedup as well, "
-"about half a second for the menu each way and a quarter of a second for a "
-"room change). The menu itself, the field and every other screen keep their "
-"speed; music keeps its tempo. Off: the original transitions."
+"Opening the main menu from the field or the world map and closing it, going "
+"from room to room on the field, and the way into a battle (the wait after "
+"an encounter, the shatter and the battle's loading), at 4x: the fades, the "
+"loads and the animations pass in a quarter of the time (with Speedup as "
+"well, about half a second for the menu each way, a quarter of a second for "
+"a room change and under a second into a battle). The menu itself, the "
+"field, the battle and every other screen keep their speed; music keeps its "
+"tempo. Off: the original transitions."
 msgstr ""
-"Abrir o menu principal a partir do campo ou do mapa do mundo e fechá-lo, e "
-"passar de sala em sala no campo, a 4x: os fades, os carregamentos e a "
-"animação do próprio menu passam num quarto do tempo (se Aceleração também "
-"estiver ativada, cerca de meio segundo para o menu em cada sentido e um "
-"quarto de segundo para uma mudança de sala). O menu em si, o campo e todos "
-"os outros ecrãs mantêm a sua velocidade; a música mantém o andamento. "
-"Desativado: as transições originais."
+"Abrir o menu principal a partir do campo ou do mapa do mundo e fechá-lo, "
+"passar de sala em sala no campo e a entrada numa batalha (a espera depois "
+"de um encontro, o ecrã que se estilhaça e o carregamento da batalha), a 4x: "
+"os fades, os carregamentos e as animações passam num quarto do tempo (se "
+"Aceleração também estiver ativada, cerca de meio segundo para o menu em "
+"cada sentido, um quarto de segundo para uma mudança de sala e menos de um "
+"segundo até à batalha). O menu em si, o campo, a batalha e todos os outros "
+"ecrãs mantêm a sua velocidade; a música mantém o andamento. Desativado: as "
+"transições originais."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -13212,6 +13216,10 @@ msgstr ""
 "Verificar agora procura de imediato, seja qual for a data da última "
 "verificação. Só enquanto as verificações estiverem ativadas."
 
+#: port/src/ui/options.cpp port/src/ui/shaders.cpp
+msgid "Shader folder"
+msgstr "Pasta de shaders"
+
 #~ msgid ""
 #~ "Player 2 brings no saved party: that side is the enemies added below, one "
 #~ "to five of them."
@@ -13231,10 +13239,6 @@ msgstr ""
 
 #~ msgid "Two-player Gear Battling on this device."
 #~ msgstr "Battling de Gears para dois jogadores neste dispositivo."
-
-#: port/src/ui/options.cpp port/src/ui/shaders.cpp
-msgid "Shader folder"
-msgstr "Pasta de shaders"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -14098,8 +14102,9 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid ""
 "Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "
-"Off shows the last four digits."
-msgstr "Mostra o custo total em combustível da reparação dos PV da estrutura, mesmo a partir de 10 000. Desativado, mostra os últimos quatro algarismos."
+"Off shows the last four digits. With fixes on, Hob-Jerky, Hob-Meat and Hob-Steak "
+"restore 50, 150 and 500 HP, and the item menu and shop show these amounts in Japanese too."
+msgstr "Mostra o custo total em combustível da reparação dos PV da estrutura, mesmo a partir de 10 000. Desativado, mostra os últimos quatro algarismos. Com as correções ativadas, Hob-Jerky, Hob-Meat e Hob-Steak recuperam 50, 150 e 500 PV, respetivamente. O menu de itens e a loja mostram estes valores também em japonês."
 
 msgid "page up/down"
 msgstr "subir/descer uma página"
@@ -14755,3 +14760,25 @@ msgstr "Gears e monstros"
 #: port/src/ui/options.cpp
 msgid "Closes the gap in Fei's arm when he runs away from the camera."
 msgstr "Corrige a falha no braço de Fei quando corre para longe da câmara."
+
+#: port/src/ui/options.cpp
+msgid "Game speed toggle"
+msgstr "Alternar a velocidade do jogo"
+
+#: port/src/ui/options.cpp
+msgid "Space toggles Battle speed and Field speed together. Set speed_key in settings.ini to change the key or use none to disable it."
+msgstr "A barra de espaços alterna em conjunto as velocidades de combate e de exploração. Use speed_key no settings.ini para mudar a tecla ou none para a desativar."
+
+#: port/src/system/battlespeed.c
+#, c-format
+msgid "Game speed %dx"
+msgstr "Velocidade do jogo %dx"
+
+#: port/src/system/battlespeed.c
+msgid "Game speed off"
+msgstr "Velocidade do jogo desativada"
+
+#: port/src/system/battlespeed.c
+#, c-format
+msgid "Battle speed %dx / Field speed %dx"
+msgstr "Combate %dx / Exploração %dx"

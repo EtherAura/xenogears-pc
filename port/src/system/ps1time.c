@@ -213,7 +213,7 @@ static double fnCost(const char* fn) {
             return costs[i].cycles;
         }
     }
-    return modelOther;
+    return costByName(fn); /* every slot taken: still the function's own cost, uncached */
 }
 
 void gteCountSite(const char* site) {

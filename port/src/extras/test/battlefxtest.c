@@ -21,6 +21,8 @@ int main(void) {
     data[64] = 1;
     CHECK(xgBattleFxBundle(data, 100));
     CHECK(!xgBattleFxBundle(data, 99)); /* incomplete palette */
+    data[16] = 0; CHECK(!xgBattleFxBundle(data, 100)); /* zero animations */
+    data[16] = 1;
     data[64] = 0;
     CHECK(xgBattleFxBundle(data, 68)); /* pre-baked bank's external CLUT */
     data[64] = 1;
@@ -39,6 +41,50 @@ int main(void) {
     data[32] = 511 & 255;
     data[33] = 1;
     CHECK(!xgBattleFxBundle(data, 100));
+    /* Palette-free bank with a fourth member: the frame table at f is
+     * bounded by the nearest member past f. */
+    memset(data, 0, sizeof(data));
+    u32(data, 4);
+    u32(data + 4, 20);
+    u32(data + 8, 32);
+    u32(data + 12, 0);
+    data[20] = 1;
+    data[32] = 0; data[33] = 0x80;
+    u32(data + 16, 34);
+    CHECK(!xgBattleFxBundle(data, 68)); /* member at 34 cuts the frame word */
+    u32(data + 16, 36);
+    CHECK(xgBattleFxBundle(data, 68)); /* member right after the frame word */
+    u32(data + 16, 0);
+    CHECK(xgBattleFxBundle(data, 68)); /* offset 0 is not past f: ignored */
+    u32(data + 16, 32);
+    CHECK(xgBattleFxBundle(data, 68)); /* offset f itself: ignored */
+    CHECK(xgBattleFxBundle(data, 36)); /* bounded by the size alone */
+    {
+        /* Member-count and colour limits need more room than the fixture. */
+        static uint8_t big[4096];
+        memset(big, 0, sizeof(big));
+        u32(big, 64);
+        u32(big + 4, 272);
+        u32(big + 8, 288);
+        u32(big + 12, 320);
+        big[272] = 1;
+        big[288] = 1;
+        CHECK(xgBattleFxBundle(big, 400)); /* 64 members: the most allowed */
+        u32(big, 65);
+        CHECK(!xgBattleFxBundle(big, 400)); /* 65 members */
+        memset(big, 0, sizeof(big));
+        u32(big, 3);
+        u32(big + 4, 16);
+        u32(big + 8, 32);
+        u32(big + 12, 64);
+        big[16] = 1;
+        big[32] = 1;
+        big[64] = 64; /* 1024 colours, one palette: 2048 bytes after the header */
+        CHECK(xgBattleFxBundle(big, 2116));
+        CHECK(!xgBattleFxBundle(big, 2115)); /* palette one byte short */
+        big[64] = 65; /* 1040 colours: one palette fits, the limit rejects */
+        CHECK(!xgBattleFxBundle(big, 2148));
+    }
     memset(data, 0, sizeof(data));
     data[0] = 0xC3;
     data[1] = 5;
@@ -85,6 +131,28 @@ int main(void) {
     CHECK(!xgBattleFxCommandSafe(data, 14, -1));
     CHECK(!xgBattleFxCommandSafe(data, 14, 14));
     CHECK(!xgBattleFxCommandSafe(data, INT_MIN, 0));
+    /* Relative jumps: 16-bit little-endian offset at data[1..2]. */
+    data[0] = 0xCA; data[1] = 4; data[2] = 0;
+    CHECK(xgBattleFxCommandSafe(data, 10, 0)); /* target 5 leaves the five bytes CA reads */
+    data[1] = 5;
+    CHECK(!xgBattleFxCommandSafe(data, 10, 0)); /* target 6 is short */
+    data[1] = data[2] = 0xFF;
+    CHECK(xgBattleFxCommandSafe(data, 10, 0)); /* -1: target at zero */
+    data[1] = 0xFE;
+    CHECK(!xgBattleFxCommandSafe(data, 10, 0)); /* -2: before the script */
+    CHECK(!xgBattleFxCommandSafe(data, 2, 0)); /* no room for the offset */
+    data[0] = 0xCB; data[1] = 5; data[2] = 0;
+    CHECK(xgBattleFxCommandSafe(data, 10, 0)); /* target 6 leaves four bytes */
+    data[1] = 6;
+    CHECK(!xgBattleFxCommandSafe(data, 10, 0));
+    data[0] = 0xFB; data[1] = 9;
+    CHECK(xgBattleFxCommandSafe(data, 10, 0)); /* target relative to the opcode */
+    data[1] = 10;
+    CHECK(!xgBattleFxCommandSafe(data, 10, 0)); /* past the end */
+    data[1] = data[2] = 0xFF;
+    CHECK(!xgBattleFxCommandSafe(data, 10, 0)); /* before the script */
+    data[1] = 1; data[2] = 0;
+    CHECK(!xgBattleFxCommandSafe(data, 3, 0)); /* FB needs four bytes */
     memset(data, 0, sizeof(data));
     data[0] = 0xF3; data[1] = 3; /* model starts at 4 */
     u32(data + 12, 1); /* one sub-buffer, starting at 16 */
@@ -97,7 +165,20 @@ int main(void) {
     data[56] = 3; CHECK(!xgBattleFxModelSafe(data, 84, 0)); /* invalid index */
     data[56] = 2; data[45] = 0; CHECK(!xgBattleFxModelSafe(data, 84, 0)); /* truncated packet */
     data[45] = 3; data[44] = 12; CHECK(!xgBattleFxModelSafe(data, 84, 0)); /* packet/primitive mismatch */
-    data[44] = 4; u32(data + 4 + 4, 1); CHECK(!xgBattleFxModelSafe(data, 84, 0)); /* host pointers unsupported */
+    data[44] = 4;
+    /* Lit triangle: vertex indices at packet 10,12,14, normal index at 8;
+     * normals start at 84, eight bytes each. */
+    data[46] = 0; data[54] = 0; data[56] = 1; data[58] = 2;
+    data[52] = 0; data[53] = 0;
+    CHECK(xgBattleFxModelSafe(data, 92, 0)); /* normal 0 ends at 92 */
+    CHECK(!xgBattleFxModelSafe(data, 91, 0)); /* normal 0 one byte short */
+    data[52] = 1;
+    CHECK(!xgBattleFxModelSafe(data, 92, 0)); /* normal 1 past the end */
+    CHECK(!xgBattleFxModelSafe(data, 99, 0)); /* normal 1 one byte short */
+    CHECK(xgBattleFxModelSafe(data, 100, 0)); /* normal 1 ends at 100 */
+    data[52] = 0; data[46] = 1; data[54] = 1; data[56] = 2; data[58] = 0;
+    CHECK(xgBattleFxModelSafe(data, 84, 0)); /* back to the unlit fixture */
+    u32(data + 4 + 4, 1); CHECK(!xgBattleFxModelSafe(data, 84, 0)); /* host pointers unsupported */
     data[1] = data[2] = data[3] = 0; CHECK(xgBattleFxModelSafe(data, 4, 0)); /* release */
     CHECK(!xgBattleFxModelSafe(NULL, 4, 0));
     CHECK(!xgBattleFxModelSafe(data, 4, -1));

@@ -949,7 +949,7 @@ void gpuLoad(int x, int y, int w, int h, const uint16_t* src) {
             if (rendered) vramMarkCopied(pc->r, 1);
             else vramMarkUploaded(pc->r, checkMask);
         }
-        gvkUpload(pc->r, &vramShadow[pc->r.y0][pc->r.x0], VRAM_W);
+        gvkUploadShadow(pc->r, hi == HI_LOAD_REPLICATE);
         if (!checkMask) vramResolveCpuWrite(pc->r);
         if (!moving && !loadNoWide) {
             wideLoad(pc->r);

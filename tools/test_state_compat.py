@@ -14,6 +14,7 @@ import json
 import os
 import runpy
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -762,11 +763,60 @@ class CacheTest(TestCase):
             # Cached: the source going away changes nothing.
             name = cs.tarball_name(self.TAG)
             (root / "assets" / self.TAG / name).unlink()
+            sentinel = folder / "keep-me"
+            sentinel.write_text("cached")
             self.assertEqual(cache.unpacked(self.TAG), folder)
             self.assertEqual(cache.unpacked(self.TAG, expect=rec["sha256"]), folder)
+            self.assertEqual(sentinel.read_text(), "cached")
             # A manifest that names other bytes: refetched and refused.
             with self.assertRaisesRegex(cs.CorpusError, "has no"):
                 cache.unpacked(self.TAG, expect="2" * 64)
+
+    def test_invalid_unpack_marker_rebuilds_stale_executable(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            cache = cs.ReleaseCache(root / "cache", assets_from=self.assets(root))
+            tarball = cache.tarball(self.TAG)
+            digest = cs.sha256(tarball)
+            folder = cache.unpack(self.TAG, tarball, digest)
+            marker = folder.parent / ".complete"
+            exe = folder / "bin/xenogears"
+            wrong_digest = digest[:-1] + ("0" if digest[-1] != "0" else "1")
+            for invalid in (None, wrong_digest.encode() + b"\n", b"\xff"):
+                with self.subTest(marker=invalid):
+                    exe.write_bytes(b"stale executable")
+                    if invalid is None:
+                        marker.unlink()
+                    else:
+                        marker.write_bytes(invalid)
+                    self.assertEqual(cache.unpack(self.TAG, tarball, digest), folder)
+                    self.assertEqual(exe.read_bytes(), b"\x7fELF original")
+                    self.assertEqual(marker.read_text(), digest + "\n")
+
+    def test_invalid_verification_record_is_repaired(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            cache = cs.ReleaseCache(root / "cache", assets_from=self.assets(root))
+            tarball = cache.tarball(self.TAG)
+            record = tarball.with_name("verified.json")
+            checked = json.loads(record.read_text())["checked"]
+            for invalid in (b'{"sha256": "ab', b'[]', b'42', b'{}', b'{"sha256": 42}', b'\xff'):
+                with self.subTest(record=invalid):
+                    record.write_bytes(invalid)
+                    self.assertEqual(cache.tarball(self.TAG), tarball)
+                    repaired = json.loads(record.read_text())
+                    self.assertEqual(repaired["sha256"], hashlib.sha256(tarball.read_bytes()).hexdigest())
+                    self.assertEqual(repaired["checked"], checked)
+
+    def test_malformed_verification_record_is_an_offline_miss(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            cache = cs.ReleaseCache(root / "cache", assets_from=self.assets(root))
+            tarball = cache.tarball(self.TAG)
+            tarball.with_name("verified.json").write_text('{"sha256": "ab')
+            offline = cs.ReleaseCache(root / "cache", offline=True)
+            with self.assertRaisesRegex(cs.CorpusError, "offline"):
+                offline.tarball(self.TAG)
 
     def test_published_sum_mismatch(self):
         with TemporaryDirectory() as t:
@@ -776,12 +826,50 @@ class CacheTest(TestCase):
                 cache.tarball(self.TAG)
             self.assertFalse((root / "cache" / self.TAG / cs.tarball_name(self.TAG)).exists())
 
+    def test_local_sum_mismatch_names_input_paths(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            local = root / "renamed.tar.gz"
+            make_tarball(local, cs.tarball_name(self.TAG).removesuffix(".tar.gz"), {"fixture": b"data"})
+            sidecar = local.with_name(local.name + ".sha256")
+            sidecar.write_text("malformed checksum\n")
+            cache = cs.ReleaseCache(root / "cache", offline=True)
+            with self.assertRaises(cs.CorpusError) as raised:
+                cache.tarball(self.TAG, local=local)
+            message = str(raised.exception)
+            self.assertIn(f"{local} does not match", message)
+            self.assertIn(str(sidecar), message)
+            self.assertNotIn("published", message)
+
     def test_github_digest_mismatch(self):
         with TemporaryDirectory() as t:
             root = Path(t)
             cache = cs.ReleaseCache(root / "cache", assets_from=self.assets(root, digest="bad"))
             with self.assertRaisesRegex(cs.CorpusError, "not the asset GitHub has"):
                 cache.tarball(self.TAG)
+
+    def test_malformed_fixture_digest_leaves_no_cached_archive(self):
+        name = cs.tarball_name(self.TAG)
+        invalid_digests = (
+            b'{"digest":',
+            b'[]',
+            json.dumps({name: 42}).encode("utf-8"),
+            b'\xff',
+        )
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            assets = self.assets(root)
+            cache = cs.ReleaseCache(root / "cache", assets_from=assets)
+            folder = root / "cache" / self.TAG
+            for invalid in invalid_digests:
+                with self.subTest(digests=invalid):
+                    (assets / self.TAG / "digests.json").write_bytes(invalid)
+                    with self.assertRaisesRegex(cs.CorpusError, "digests[.]json") as raised:
+                        cache.tarball(self.TAG)
+                    self.assertIn(self.TAG, str(raised.exception))
+                    self.assertFalse((folder / name).exists())
+                    self.assertFalse((folder / "verified.json").exists())
+                    self.assertEqual(list(folder.glob(".fetch-*")), [])
 
     def test_manifest_mismatch(self):
         with TemporaryDirectory() as t:
@@ -826,6 +914,40 @@ class CacheTest(TestCase):
                 cache.unpacked(self.TAG, local=local)
             local.with_name(name + ".sha256").write_text(f"{cs.sha256(local)}  {name}\n")
             self.assertEqual((cache.unpacked(self.TAG, local=local) / "bin/xenogears").read_bytes(), b"\x7fELF rebuilt")
+
+    def test_unpack_requires_root_directory(self):
+        name = cs.tarball_name(self.TAG)
+        top = name.removesuffix(".tar.gz")
+        for root_file in (False, True):
+            with self.subTest(root_file=root_file), TemporaryDirectory() as t:
+                root = Path(t)
+                path = root / name
+                with tarfile.open(path, "w:gz") as archive:
+                    if root_file:
+                        archive.addfile(tarfile.TarInfo(top))
+                digest = cs.sha256(path)
+                cache = cs.ReleaseCache(root / "cache")
+                with self.assertRaisesRegex(cs.CorpusError, "missing root directory"):
+                    cache.unpack(self.TAG, path, digest)
+                cache_tag = root / "cache" / self.TAG
+                self.assertFalse((cache_tag / f"unpacked-{digest[:16]}").exists())
+                self.assertEqual(list(cache_tag.glob(".unpack-*")), [])
+
+    def test_unpack_allows_implicit_directories(self):
+        name = cs.tarball_name(self.TAG)
+        top = name.removesuffix(".tar.gz")
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            path = root / name
+            content = b"nested file"
+            with tarfile.open(path, "w:gz") as archive:
+                member = tarfile.TarInfo(f"{top}/a/b.txt")
+                member.size = len(content)
+                archive.addfile(member, io.BytesIO(content))
+            cache = cs.ReleaseCache(root / "cache")
+            folder = cache.unpack(self.TAG, path, cs.sha256(path))
+            self.assertTrue(folder.is_dir())
+            self.assertEqual((folder / "a/b.txt").read_bytes(), content)
 
     def test_unsafe_tarballs(self):
         top = cs.tarball_name(self.TAG).removesuffix(".tar.gz")
@@ -883,7 +1005,8 @@ class CheckLoadTest(TestCase):
 
     def run_load(self, log: str, code: int = 0, inv: str | None = None, reader_id: str = "bb" * 16,
                  writer_image_id: str | None = None, runs: list[tuple[str, int, str | None]] | None = None,
-                 same_install: bool = False, writer_sweep: str | None = None, reader_invariants: bool = True):
+                 same_install: bool = False, writer_sweep: str | None = None, reader_invariants: bool = True,
+                 require_relocation: bool = False):
         """runs: the game's (port log, exit code, sweep log) for each run in turn, instead of log and code.
         A sweep log of None means the reader never creates the file; reader_invariants False, the same of
         its invariants.log.
@@ -927,7 +1050,8 @@ class CheckLoadTest(TestCase):
 
             with patch.object(cs, "run_game", side_effect=fake), patch.object(cs, "image_id", return_value=reader_id):
                 reader = cs.Build("us", "original", Path("/x/xenogears"), None)
-                return cs.check_load(reader, corpus, rec, root / "w", same_install=same_install)
+                return cs.check_load(reader, corpus, rec, root / "w", same_install=same_install,
+                                     require_relocation=require_relocation)
 
     LOADED = "state: converting ...\nstate: Loaded slot 1 (Field 8), converted from another build of the port\n"
     # the quit watchdog's forced exit after XG_QUIT_AT (port/src/system/quit.c), as a starved run on a busy host
@@ -939,6 +1063,22 @@ class CheckLoadTest(TestCase):
         got = self.run_load(self.LOADED)
         self.assertTrue(got.ok, got.problems)
         self.assertEqual((got.how, got.lines), ("converted", (2, 1)))
+
+    def test_relocation_requires_the_same_image_a_nonzero_bias_and_conversion(self):
+        image = "bb" * 16
+        schema = f"state: schema 0123 (game.xgschema, image {image}, load bias ffffffffc0000000)\n"
+        for log, error in (
+            (schema + self.LOADED, None),
+            (self.LOADED, "no schema line"),
+            (schema.replace("ffffffffc0000000", "0000") + self.LOADED, "preferred base"),
+            (schema.replace(image, "cc" * 16) + self.LOADED, "different image"),
+            (schema + "state: Loaded slot 1 (Field 8)\n", "without converting"),
+        ):
+            with self.subTest(error=error):
+                got = self.run_load(log, writer_image_id=image, require_relocation=True)
+                self.assertEqual(got.ok, error is None, got.problems)
+                if error:
+                    self.assertIn(error, got.problems[0])
 
     def test_nonzero_exit_after_matching_load(self):
         control = self.run_load(self.LOADED, code=0)
@@ -1044,6 +1184,28 @@ class CheckLoadTest(TestCase):
         got = self.run_load(self.LOADED, code=-11, inv="v 1001 m 1 gs 1\n")
         self.assertIn("exit -11", got.problems)
         self.assertTrue(any(p.startswith("invariants: 2 lines in the writer's, 1") for p in got.problems))
+
+    def test_startup_failures_keep_the_exit_and_never_retry(self):
+        window = "SDL_CreateWindow: Couldn't create window: File not found."
+        explorer = "0228:0200:err:win:get_desktop_window failed to start explorer 1\n"
+        driver = ("0228:0200:err:winediag:nodrv_CreateWindow Application tried to create a window, "
+                  "but no driver could be loaded.\n")
+        cases = [
+            ("release: test\n" + window + "\n", 1, window),
+            (driver + window, 1, window + " (Wine could not load a display driver)"),
+            (explorer + driver + window, 1, window + " (Wine could not start Explorer for the desktop)"),
+            ("xenogears: entering kernelMain\n", 1, "game startup logged, no state messages"),
+            ("hold: reservation none\n", -9876, "no game startup marker in log"),
+        ]
+        if os.name == "posix" and hasattr(signal, "SIGSYS"):
+            cases.append(("hold: reservation none\ntimeout: the monitored command dumped core\n",
+                          -signal.SIGSYS, "SIGSYS, no game startup marker in log"))
+        for log, code, detail in cases:
+            with self.subTest(code=code, detail=detail):
+                got = self.run_load(log, code=code, require_relocation=True)
+                self.assertFalse(got.ok)
+                self.assertEqual(self.runs, 1)
+                self.assertEqual(got.problems, [f"no load ({detail})", f"exit {code}"])
 
     def test_timeout(self):
         self.assertTrue(any("timed out" in p for p in self.run_load(self.LOADED, code=124).problems))
@@ -1193,6 +1355,132 @@ class CheckLoadTest(TestCase):
 
 
 class PlatformGateTest(TestCase):
+    def test_check_asset_requires_matching_sha256_sidecar(self):
+        payload = b"synthetic platform artifact"
+        digest = hashlib.sha256(payload).hexdigest()
+        required = r"the artifact and its \.sha256 are required"
+        with TemporaryDirectory() as t:
+            artifact = Path(t) / "release.zip"
+            sidecar = artifact.with_suffix(".zip.sha256")
+            valid = f"{digest}  {artifact.name}\n"
+
+            put(sidecar, valid)
+            with self.subTest(case="missing artifact"):
+                with self.assertRaisesRegex(cs.CorpusError, required):
+                    sp.check_asset(artifact)
+
+            put(artifact, payload)
+            with self.subTest(case="valid sidecar"):
+                self.assertEqual(sp.check_asset(artifact), digest)
+
+            sidecar.unlink()
+            with self.subTest(case="missing sidecar"):
+                with self.assertRaisesRegex(cs.CorpusError, required):
+                    sp.check_asset(artifact)
+
+            wrong_digest = hashlib.sha256(b"different artifact").hexdigest()
+            for case, contents in (
+                ("wrong filename", f"{digest}  other.zip\n"),
+                ("wrong digest", f"{wrong_digest}  {artifact.name}\n"),
+            ):
+                with self.subTest(case=case):
+                    put(sidecar, contents)
+                    with self.assertRaisesRegex(cs.CorpusError, "SHA-256 mismatch"):
+                        sp.check_asset(artifact)
+
+    def test_background_spellings_launch_worker(self):
+        fingerprint = "ab" * 32
+        tag = "v2026.12.0"
+        for spelling in (["--background", fingerprint], [f"--background={fingerprint}"],
+                         ["--back", fingerprint], [f"--backg={fingerprint}"]):
+            with self.subTest(spelling=spelling), TemporaryDirectory() as t:
+                before = ["--runners", "runners.json", "--work", t]
+                after = ["--draft-assets=draft.json"]
+                tail = []
+                if spelling[0].startswith("--backg="):
+                    tail = ["--", tag]
+                else:
+                    before.insert(0, tag)
+                argv = [sp.__file__, *before, *spelling, *after, *tail]
+                output = io.StringIO()
+                with (patch.object(sys, "argv", argv),
+                      patch.object(sp.subprocess, "run", side_effect=[
+                          subprocess.CompletedProcess([], 0, "inactive\n"),
+                          subprocess.CompletedProcess([], 0),
+                      ]) as run, contextlib.redirect_stdout(output)):
+                    self.assertEqual(sp.main(), 75)
+
+                self.assertIn(f"{tag} runtime tests are running", output.getvalue())
+                self.assertEqual([c.args[0][0] for c in run.call_args_list],
+                                 ["systemctl", "systemd-run"])
+                command = run.call_args_list[1].args[0]
+                receipt = Path(t).resolve() / "jobs" / tag / fingerprint / "result.json"
+                self.assertEqual(command[command.index(sys.executable) + 1:],
+                                 [str(Path(sp.__file__).resolve()), *before, *after,
+                                  "--result-file", str(receipt), *tail])
+
+    def test_background_rejects_malformed_fingerprint_before_subprocess(self):
+        for option in ("--background=malformed", "--background="):
+            with self.subTest(option=option):
+                argv = [sp.__file__, "v2026.12.0", "--runners", "runners.json", option]
+                error = io.StringIO()
+                with (patch.object(sys, "argv", argv), patch.object(sp.subprocess, "run") as run,
+                      contextlib.redirect_stderr(error)):
+                    self.assertEqual(sp.main(), 1)
+                self.assertIn("expected the draft artifact fingerprint", error.getvalue())
+                run.assert_not_called()
+
+    def test_wine_session_keeps_a_single_client_until_the_batch_ends(self):
+        with TemporaryDirectory() as t:
+            prefix = Path(t) / "prefix"
+            client = put(Path(t) / "client.py", """\
+import os, sys
+from pathlib import Path
+p = Path(os.environ["WINEPREFIX"])
+assert sys.argv[1:-1] == ["cmd.exe", "/d", "/q", "/k", "echo"]
+assert "helper.so" not in os.environ.get("LD_PRELOAD", "")
+(p / "started").touch()
+print(sys.argv[-1], flush=True)
+assert sys.stdin.read() == ""
+(p / "done").touch()
+""")
+            config = {"backend": "wine", "prefix": str(prefix), "command": [sys.executable, str(client)],
+                      "relocation_preload": str(Path(t) / "helper.so")}
+            with self.assertRaisesRegex(cs.CorpusError, "failed case"):
+                with sr.wine_session(config):
+                    self.assertTrue((prefix / "started").is_file())
+                    self.assertFalse((prefix / "done").exists())
+                    raise cs.CorpusError("failed case")
+            self.assertTrue((prefix / "done").is_file())
+
+    def test_wine_client_errors_fail_the_batch_and_other_backends_skip_the_client(self):
+        with patch.object(sr.subprocess, "Popen") as popen:
+            with sr.wine_session({"backend": "ssh-windows"}):
+                popen.assert_not_called()
+        with TemporaryDirectory() as t:
+            config = {"backend": "wine", "prefix": t, "command": [sys.executable, "-c", "raise SystemExit(9)"]}
+            with self.assertRaisesRegex(cs.CorpusError, r"before readiness \(9\)"):
+                with sr.wine_session(config):
+                    self.fail("a failed client must stop the run before capture")
+            config["command"] = [sys.executable, "-c",
+                                 "import sys; print(sys.argv[-1], flush=True); sys.stdin.read(); sys.exit(7)"]
+            with self.assertRaisesRegex(cs.CorpusError, "client exited 7"):
+                with sr.wine_session(config):
+                    pass
+
+    def test_wine_client_startup_timeout_reaps_only_its_client(self):
+        with (TemporaryDirectory() as t, patch.object(sr.subprocess, "Popen") as popen,
+              patch.object(sr.select, "select", return_value=([], [], []))):
+            client = popen.return_value.__enter__.return_value
+            client.wait.side_effect = [subprocess.TimeoutExpired("wine", 15), -9]
+            with self.assertRaisesRegex(cs.CorpusError, "timed out starting"):
+                with sr.wine_session({"backend": "wine", "prefix": t, "command": ["wine"]}):
+                    self.fail("no client signalled readiness")
+            popen.assert_called_once()
+            client.stdin.close.assert_called_once()
+            client.kill.assert_called_once()
+            self.assertEqual(client.wait.call_args_list, [call(timeout=15), call()])
+
     def test_missing_runtime_case_rejects_historical_corpus(self):
         with TemporaryDirectory() as t:
             root = Path(t)
@@ -1206,6 +1494,38 @@ class PlatformGateTest(TestCase):
             with self.assertRaisesRegex(cs.CorpusError, "incomplete runtime corpus"):
                 sp.validate_corpus(corpus, "windows-x64", ["field"])
 
+    def test_retained_android_corpus_requires_the_target_release_asset(self):
+        with TemporaryDirectory() as t:
+            tag = "v2026.12.0"
+            arm = "android-arm64"
+            x86 = "android-x86_64"
+            configs = {config: ("aa" * 16, ["field"]) for config in cs.RELEASE_CONFIGS}
+            corpus = write_corpus(Path(t), tag, configs)
+            kept = Path(cs.KEPT) / sp.asset_name(tag, arm)
+            apk = put(corpus / kept, b"synthetic ARM64 APK")
+            manifest = cs.read_manifest(corpus)
+            for info in manifest["configs"].values():
+                info["executable"] = {"kind": "runtime", "kept": kept.as_posix(),
+                                      "sha256": cs.sha256(apk), "tag": tag}
+            cs.write_json(corpus / "manifest.json", manifest)
+
+            self.assertEqual(sp.validate_corpus(corpus, arm, ["field"]), manifest)
+            with self.assertRaises(cs.CorpusError) as wrong_abi:
+                sp.validate_corpus(corpus, x86, ["field"])
+            self.assertIn(sp.asset_name(tag, x86), str(wrong_abi.exception))
+
+            record = manifest["configs"]["us-enhanced"]["executable"]
+            del record["tag"]
+            cs.write_json(corpus / "manifest.json", manifest)
+            self.assertEqual(sp.validate_corpus(corpus, arm, ["field"]), manifest)
+
+            record["tag"] = "v2026.11.0"
+            cs.write_json(corpus / "manifest.json", manifest)
+            with self.assertRaises(cs.CorpusError) as wrong_tag:
+                sp.validate_corpus(corpus, arm, ["field"])
+            self.assertIn(f"{corpus}: us-enhanced", str(wrong_tag.exception))
+            self.assertIn(sp.asset_name(tag, arm), str(wrong_tag.exception))
+
     def test_current_matrix_checks_each_platform_and_shared_region(self):
         with TemporaryDirectory() as t:
             root = Path(t)
@@ -1215,7 +1535,7 @@ class PlatformGateTest(TestCase):
             windows = write_corpus(root / "win", candidate, {"us-original": configs["us-original"]})
             builds = {c: cs.Build(*c.split("-"), Path("linux"), None) for c in configs}
             win = {"us-original": cs.Build("us", "original", Path("wine"), None)}
-            platform = type("Windows", (), {"jobs": 1})()
+            platform = SimpleNamespace(jobs=1, relocation_preload=None)
             with patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [])) as check:
                 result = sp.replay_matrix(candidate, {
                     "linux-x86_64": (None, linux, builds), "windows-x64": (platform, windows, win),
@@ -1234,7 +1554,64 @@ class PlatformGateTest(TestCase):
             self.assertEqual(check.call_count, 2)
             report = json.loads((root / "failed" / "matrix-failures.json").read_text())
             self.assertTrue(report["windows-x64 to linux-x86_64"]["failures"])
+            self.assertEqual(report["windows-x64 to linux-x86_64"]["current_problems"],
+                             {"us-original/field": ["different continuation"]})
             self.assertEqual(report["linux-x86_64 to windows-x64"]["current"], 1)
+
+    def test_wine_replays_its_own_slots_relocated_without_changing_other_readers(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            target, tag = "windows-x64", "v2026.12.0"
+            exe, helper = put(root / "xenogears.exe"), put(root / "hold.so")
+            cfg = {"backend": "wine", "command": ["wine"], "prefix": str(root / "prefix"),
+                   "relocation_preload": str(helper)}
+            cases = {"us-" + engine: ("aa" * 16, ["field"]) for engine in BOTH}
+            corpus = write_corpus(root, tag, cases)
+            # make_case records the image ID separately from the slot's build ID on Wine.
+            manifest = cs.read_manifest(corpus)
+            for rec in manifest["cases"]:
+                rec["image_id"] = "bb" * 16
+            cs.write_json(corpus / "manifest.json", manifest)
+            readers = {f"us-{e}": cs.Build("us", e, exe, None, runner=sr.wine_runner(exe, cfg), both=True)
+                       for e in BOTH}
+            with patch.object(sp.shutil, "which", return_value="wine"):
+                platform = sp.Platform(target, cfg, root)
+            runs = []
+
+            def game(command, env, cwd, stdout, **_):
+                runs.append((command, env["XG_ENGINE"]))
+                stdout.write(f"state: schema 0123 (game.xgschema, image {'bb' * 16}, load bias 1000)\n")
+                if env["XG_ENGINE"] == "enhanced":
+                    stdout.write("state: converting x in 3 ms: 2 encode and 1 decode warnings\n"
+                                 "state:   decode 1 pointer to nothing known (not carried)\n"
+                                 "state: 1 values not carried\n")
+                stdout.write(CheckLoadTest.LOADED)
+                put(cwd / "invariants.log", "v 1001 m 1 gs 1\nv 1002 m 1 gs 2\n")
+                put(cwd / "sweep.log", "F 1001 0\n")
+                return subprocess.CompletedProcess(command, 0)
+
+            with (patch.object(cs.subprocess, "run", side_effect=game),
+                  patch.object(cs, "image_id", return_value="bb" * 16)):
+                totals = sp.replay_matrix(tag, {target: (platform, corpus, readers)}, root / "runs", None)
+                readers["us-original"].play(root / "ordinary", Path("disc.cue"), 10, {})
+            pair = totals["windows-x64 to windows-x64"]
+            self.assertEqual(pair["current"], 2)
+            self.assertTrue(pair["relocated"])
+            self.assertEqual(pair["failures"], [])
+            self.assertEqual(pair["current_notes"], {"us-enhanced/field": [
+                "1 decode warning", "decode 1 pointer to nothing known (not carried)", "1 value not carried"]})
+            self.assertEqual([e for _, e in runs], [*BOTH, "original"])
+            for command, _ in runs[:2]:
+                self.assertEqual(command[-6:-2], ["env", f"LD_PRELOAD={helper}", "XG_HOLD=140000000:100000", "wine"])
+            self.assertNotIn(f"LD_PRELOAD={helper}", runs[-1][0])
+
+    def test_configured_wine_relocation_needs_its_helper(self):
+        with TemporaryDirectory() as t, patch.object(sp.shutil, "which", return_value="wine"):
+            root = Path(t)
+            cfg = {"backend": "wine", "command": ["wine"], "prefix": str(root / "prefix")}
+            self.assertIsNone(sp.Platform("windows-x64", cfg, root).relocation_preload)
+            with self.assertRaisesRegex(cs.CorpusError, "relocation_preload"):
+                sp.Platform("windows-x64", dict(cfg, relocation_preload=str(root / "missing.so")), root)
 
     def test_draft_digest_must_match_the_tested_artifact(self):
         manifest = {"draft.apk": "sha256:" + "aa" * 32}
@@ -1279,6 +1656,26 @@ class PlatformGateTest(TestCase):
         with self.assertRaisesRegex(cs.CorpusError, "both directions"):
             sp.require_result(outcome)
 
+    def test_runtime_history_uncovered_policy(self):
+        for allowed_uncovered in (False, True):
+            with self.subTest(allowed_uncovered=allowed_uncovered):
+                outcome = state_compat.Result(
+                    Path("corpus"),
+                    earlier=["prior"],
+                    loads=[{"ok": True, "direction": "forward"}, {"ok": True, "direction": "backward"}],
+                    uncovered=["jp-original: no new build of it (forward and backward not run)"],
+                )
+                if allowed_uncovered:
+                    stdout = io.StringIO()
+                    with contextlib.redirect_stdout(stdout):
+                        sp.require_result(outcome, allowed_uncovered=True)
+                    self.assertEqual(stdout.getvalue(), "state-compat: 1 earlier canonical release (prior): "
+                                     "1 forward and 1 backward loads, all pass (0 s)\n")
+                    self.assertEqual(outcome.errors, [])
+                else:
+                    with self.assertRaisesRegex(cs.CorpusError, r"FAILED: .*jp-original"):
+                        sp.require_result(outcome)
+
 
 class PlatformPackagesTest(TestCase):
     """What the platform gate takes out of a desktop package: one executable with both engines and each engine's
@@ -1292,16 +1689,18 @@ class PlatformPackagesTest(TestCase):
     def platform(target: str, work: Path) -> sp.Platform:
         return sp.Platform(target, {"backend": "command", "command": ["true"]}, work)
 
-    def windows(self, root: Path, names: tuple) -> Path:
+    def windows(self, root: Path, names: tuple, extra_members: tuple[tuple[str, bytes], ...] = ()) -> Path:
         path = root / sp.asset_name(self.TAG, "windows-x64")
         with zipfile.ZipFile(path, "w") as archive:
             for name in ("SDL3.dll", "release.txt", *names):
                 name += "" if "." in name else ".exe"
                 archive.writestr(f"{path.name.removesuffix('.zip')}/{name}",
                                  schema_of("us") if name.endswith(".xgschema") else f"MZ {name}")
+            for name, data in extra_members:
+                archive.writestr(name, data)
         return path
 
-    def freebsd(self, root: Path, names: tuple) -> Path:
+    def freebsd(self, root: Path, names: tuple, extra_members: tuple[tuple[str, bytes], ...] = ()) -> Path:
         path = root / sp.asset_name(self.TAG, "freebsd-amd64")
         with tarfile.open(path, "w") as package:
             for region in ("us", "jp"):
@@ -1310,7 +1709,27 @@ class PlatformPackagesTest(TestCase):
                     info = tarfile.TarInfo(f"/usr/local/libexec/xenogears-pc/{region}/{name}")
                     info.size = len(data)
                     package.addfile(info, io.BytesIO(data))
+            for name, data in extra_members:
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                package.addfile(info, io.BytesIO(data))
         return path
+
+    @staticmethod
+    def path_members(root: Path, prefix: str) -> tuple[tuple[str, bytes], ...]:
+        return ((f"{prefix}/../parent-member.txt", b"parent-relative fixture payload"),
+                (str(root / "absolute-member.txt"), b"absolute fixture payload"))
+
+    def assert_path_members_absent(self, root: Path, artifact: Path, members: tuple[tuple[str, bytes], ...]):
+        artifact.unlink()  # The input archive itself holds both payloads.
+        for name, payload in members:
+            member = Path(name)
+            if member.is_absolute():
+                self.assertFalse(member.exists())
+            for path in root.rglob("*"):
+                self.assertNotEqual(path.name, member.name, str(path))
+                if path.is_file():
+                    self.assertNotIn(payload, path.read_bytes(), str(path))
 
     @staticmethod
     def read(builds: list) -> list[tuple]:
@@ -1333,9 +1752,14 @@ class PlatformPackagesTest(TestCase):
 
     def test_windows_zip_of_a_release_with_two_executables(self):
         with TemporaryDirectory() as t:
-            root = Path(t)
+            temp = Path(t).resolve()
+            root = temp / "fixture"
+            root.mkdir()
+            stem = sp.asset_name(self.TAG, "windows-x64").removesuffix(".zip")
+            members = self.path_members(temp, stem)
+            artifact = self.windows(root, self.TWO, members)
             platform = self.platform("windows-x64", root / "work")
-            builds = platform.builds(self.TAG, self.windows(root, self.TWO), "d" * 64)
+            builds = platform.builds(self.TAG, artifact, "d" * 64)
             self.assertEqual(self.read(builds), [
                 ("us-original", "xenogears.exe", "xenogears.xgschema", False, None),
                 ("us-enhanced", "xenogears-enhanced.exe", "xenogears-enhanced.xgschema", False, None)])
@@ -1343,6 +1767,7 @@ class PlatformPackagesTest(TestCase):
                 b.play(root / "run" / b.engine, Path("disc.cue"), 10, {"XG_PAD_SCRIPT": "pad"})
                 case = json.loads((root / "run" / b.engine / "runtime.json").read_text())
                 self.assertEqual((case["executable"], case["env"]), (str(b.exe), {"XG_PAD_SCRIPT": "pad"}))
+            self.assert_path_members_absent(temp, artifact, members)
 
     def test_a_package_without_the_enhanced_engine_is_refused(self):
         own, other = "xenogears.xgschema", "xenogears-enhanced.xgschema"
@@ -1370,14 +1795,19 @@ class PlatformPackagesTest(TestCase):
     @skipUnless(shutil.which("bsdtar"), "the gate reads a FreeBSD package with bsdtar")
     def test_freebsd_package_of_a_release_with_two_executables(self):
         with TemporaryDirectory() as t:
-            root = Path(t)
+            temp = Path(t).resolve()
+            root = temp / "fixture"
+            root.mkdir()
+            members = self.path_members(temp, "/usr/local/libexec/xenogears-pc/us")
+            artifact = self.freebsd(root, self.TWO, members)
             platform = self.platform("freebsd-amd64", root / "work")
-            builds = platform.builds(self.TAG, self.freebsd(root, self.TWO), "d" * 64)
+            builds = platform.builds(self.TAG, artifact, "d" * 64)
             self.assertEqual(self.read(builds), [
                 (f"{region}-{engine}", cs.ENGINES[engine], f"{cs.ENGINES[engine]}.xgschema", False, None)
                 for region in ("us", "jp") for engine in BOTH])
             self.assertTrue(all(os.access(b.exe, os.X_OK) for b in builds))
             self.assertEqual([b.engine_env() for b in builds], [{}] * 4)
+            self.assert_path_members_absent(temp, artifact, members)
             lacking = self.freebsd(root, ("xenogears", "xenogears.xgschema"))
             with self.assertRaisesRegex(cs.CorpusError, "/xenogears-pc/us/: no xenogears-enhanced.xgschema"):
                 self.platform("freebsd-amd64", root / "other").builds(self.TAG, lacking, "e" * 64)
@@ -1386,6 +1816,8 @@ class PlatformPackagesTest(TestCase):
         seen = []
 
         def wine(command, env, **_):
+            self.assertIn("err+winediag", env["WINEDEBUG"])
+            self.assertIn("err+win", env["WINEDEBUG"])
             seen.append((command[-3:-1], env.get("XG_ENGINE"), env["WINEPREFIX"]))
             return subprocess.CompletedProcess(command, 0)
 
@@ -2019,6 +2451,17 @@ class AslrTest(TestCase):
             rec = cs.make_case(build, case, work, None, verify=False)
             self.assertEqual((rec["asked"], rec["vblank"]), (1000, 1010))
             self.assertEqual((work / "out" / "sweep.log").read_text().splitlines(), ["F 1011 1"])
+
+    def test_writer_reports_wine_desktop_failure_before_saving(self):
+        def game(out, image, quit_at, env):
+            put(out / "port.log", "0228:0200:err:win:get_desktop_window failed to start explorer 1\n"
+                                  "SDL_CreateWindow: Couldn't create window: File not found.\n")
+            return 1
+
+        with TemporaryDirectory() as t:
+            build = cs.Build("us", "original", Path(t) / "game.exe", None, runner=game)
+            with self.assertRaisesRegex(cs.CorpusError, "writer exited 1 .*SDL_CreateWindow.*Wine could not start"):
+                cs.make_case(build, cs.find_cases(["f2"], "us")[0], Path(t) / "work", None, verify=False)
 
     def test_writer_nonzero_exit_fails_case(self):
         """A writer that exits non-zero fails the case even when its slot, schema and logs all look usable: only

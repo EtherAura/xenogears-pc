@@ -18,8 +18,9 @@
  * When it applies: while battle frames come (battleRender calls
  * battleSpeedBattleFrame each frame, port/src/game/battle/speed.c), so the
  * field's transition into a battle, the battle's loading before its first
- * frame and the way back run at 1x, and Battling (the arena, a fighting game
- * of its own) is never touched. Inside a battle it runs at 1x while the
+ * frame and the way back run at 1x (the way in is Speedup transitions',
+ * fieldspeed.c), and Battling (the arena, a fighting game of its own) is
+ * never touched. Inside a battle it runs at 1x while the
  * battle waits for the player (menus, target arrows, a page waiting for the
  * confirm button, event dialogue: the D-pad's auto-repeat, the cursors and
  * the menus' animation are per frame) and for the first TEXT_HOLD frames of
@@ -67,6 +68,7 @@ void presentNoticeWhy(const char* why, const char* fmt, ...) __attribute__((weak
 /* fieldspeed.c: the field's and the world map's factor, and its part of a
  * state (weak: battlespeedtest links this file without it). */
 extern int fieldSpeedChosen(void) __attribute__((weak));
+extern void fieldSpeedStoreChosen(int speed) __attribute__((weak));
 extern int fieldSpeedWanted(void) __attribute__((weak));
 extern int fieldSpeedOnScreen(void) __attribute__((weak));
 extern int fieldSpeedStep(void) __attribute__((weak));
@@ -151,11 +153,21 @@ void battleSpeedBattleStart(void) {
     story.noted = 0;
 }
 
-void battleSpeedSetChosen(int speed) {
+static void battleSpeedStoreChosen(int speed) {
     describe();
-    settingsSetInt("battle_speed", clampChosen(speed));
-    settingsSave();
+    speed = clampChosen(speed);
+    if (settingsPinned("battle_speed")) return;
+    int previous = settingsOverride("battle_speed") == NULL ? battleSpeedChosen() : 0;
+    if (speed > 1 || previous > 1) {
+        settingsSetInt("battle_speed_last_fast", speed > 1 ? speed : previous);
+    }
+    settingsSetInt("battle_speed", speed);
     cachedValid = 0;
+}
+
+void battleSpeedSetChosen(int speed) {
+    battleSpeedStoreChosen(speed);
+    settingsSave();
 }
 
 /* ---- the game's side (state) ---- */
@@ -315,12 +327,13 @@ static struct {
     int valid;
     SpeedControl battle; /* battle_speed_key, battle_speed_button: in a battle */
     SpeedControl field;  /* field_speed_key, field_speed_button: on the field and the world map (fieldspeed.c) */
+    SpeedControl toggle; /* speed_key: both saved speeds */
 } control;
 
 /* "Tab", "Shift+Tab", "none" (as port/src/ui/diagnostics.cpp's hotkeys). */
-static void parseKey(SpeedControl* c, const char* s) {
+static void parseKey(SpeedControl* c, const char* s, const char* fallback) {
     char buf[64];
-    SDL_strlcpy(buf, s != NULL && s[0] != '\0' ? s : "Tab", sizeof buf);
+    SDL_strlcpy(buf, s != NULL && s[0] != '\0' ? s : fallback, sizeof buf);
     char* name = buf;
     c->mods = 0;
     for (;;) {
@@ -334,7 +347,7 @@ static void parseKey(SpeedControl* c, const char* s) {
     }
     c->key = SDL_strcasecmp(name, "none") == 0 ? SDL_SCANCODE_UNKNOWN : SDL_GetScancodeFromName(name);
     if (c->key == SDL_SCANCODE_UNKNOWN && SDL_strcasecmp(name, "none") != 0) {
-        c->key = SDL_SCANCODE_TAB; /* not a key name: the default */
+        c->key = SDL_GetScancodeFromName(fallback);
         c->mods = 0;
     }
 }
@@ -380,9 +393,12 @@ static void loadControl(void) {
         settingsDescribe("field_speed_button", "field_speed_button: the field speed control on the pad, as battle_speed_button "
                                                "(default select+r2; there the game does not see a Select pressed with a "
                                                "shoulder button)");
-        parseKey(&control.battle, settingsGet("battle_speed_key"));
+        settingsDescribe("speed_key", "speed_key: toggle Battle speed and Field speed (default Space; "
+                                      "Shift+, Ctrl+, Alt+ or none)");
+        parseKey(&control.toggle, settingsGet("speed_key"), "Space");
+        parseKey(&control.battle, settingsGet("battle_speed_key"), "Tab");
         control.battle.button = parseButton(settingsGet("battle_speed_button"));
-        parseKey(&control.field, settingsGet("field_speed_key"));
+        parseKey(&control.field, settingsGet("field_speed_key"), "Tab");
         control.field.button = parseButton(settingsGet("field_speed_button"));
         control.revision = settingsRevision();
         control.valid = 1;
@@ -393,10 +409,66 @@ static int keyIs(const SpeedControl* c, int scancode, int mods) {
     return c->key != SDL_SCANCODE_UNKNOWN && scancode == (int)c->key && mods == c->mods;
 }
 
+static int keyMods(int mod) {
+    return (mod & SDL_KMOD_SHIFT ? MOD_SHIFT : 0) | (mod & SDL_KMOD_CTRL ? MOD_CTRL : 0) |
+           (mod & SDL_KMOD_ALT ? MOD_ALT : 0);
+}
+
+static int enabledFactor(const char* key) {
+    return settingsInt(key, 2) == 4 ? 4 : 2;
+}
+
+int gameSpeedToggleKey(int scancode, int mod) {
+    loadControl();
+    if ((mod & SDL_KMOD_GUI) || !keyIs(&control.toggle, scancode, keyMods(mod)) ||
+        fieldSpeedStoreChosen == NULL) {
+        return 0;
+    }
+    if (netplayActive()) {
+        if (presentNoticeWhy) presentNoticeWhy(N_("Online play stays at 1x"), N_("Game speed %dx"), 1);
+        return 1;
+    }
+
+    int battle = battleSpeedChosen(), field = fieldSpeedChosen();
+    int battleHeld = settingsPinned("battle_speed") || settingsOverride("battle_speed") != NULL;
+    int fieldHeld = settingsPinned("field_speed") || settingsOverride("field_speed") != NULL;
+    int off = (!battleHeld && battle > 1) || (!fieldHeld && field > 1);
+    if (!fieldHeld) {
+        field = off ? 0 : enabledFactor("field_speed_last_fast");
+        fieldSpeedStoreChosen(field);
+    }
+    if (!battleHeld) {
+        battle = off ? 0 : enabledFactor("battle_speed_last_fast");
+        battleSpeedStoreChosen(battle);
+        if (battleSpeedInBattle()) {
+            if (storyBattle() || off) {
+                story.speed = battle > 1 ? battle : 1;
+                story.noted = 1;
+            }
+            // Input can arrive after battleSpeedVBlank chose this frame's factor.
+            hwSetGameSpeed(wanted());
+            if (hwGameSpeed() == 1) {
+                hidden = 0;
+                sinceShown = 0;
+            }
+        }
+    }
+    if (!battleHeld || !fieldHeld) settingsSave();
+    if (presentNotice) {
+        if (battle <= 1 && field <= 1) {
+            presentNotice(N_("Game speed off"));
+        } else if (battle == field) {
+            presentNotice(N_("Game speed %dx"), battle);
+        } else {
+            presentNotice(N_("Battle speed %dx / Field speed %dx"), battle > 1 ? battle : 1, field > 1 ? field : 1);
+        }
+    }
+    return 1;
+}
+
 int battleSpeedKey(int scancode, int mod) {
     loadControl();
-    int mods = (mod & SDL_KMOD_SHIFT ? MOD_SHIFT : 0) | (mod & SDL_KMOD_CTRL ? MOD_CTRL : 0) |
-               (mod & SDL_KMOD_ALT ? MOD_ALT : 0);
+    int mods = keyMods(mod);
     if (keyIs(&control.battle, scancode, mods) && battleSpeedStep()) {
         return 1;
     }

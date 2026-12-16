@@ -17,7 +17,6 @@ int mouseTargetEnabled(void);            /* mouse_target (default 0) */
 int mouseCameraEnabled(void);            /* mouse_camera (default 0) */
 void mouseEvent(const union SDL_Event* e); /* pad.c's pump: what the settings menu did not take */
 unsigned short mouseVBlank(void);        /* pad.c, each vblank of live input: the buttons held now */
-void mouseReset(void);                   /* forget what waits */
 void mouseLog(const char* fmt, ...);     /* with XG_MOUSE_LOG=1 */
 
 /* A click's plan: D-pad presses, then (confirm) the confirm button, which

@@ -692,7 +692,7 @@ void pcGauntletPoll(void) {
     static int picks[PC_GAUNTLET_MAX];
     int preset = pcGauntletPreset();
     int n = pcGauntletSelect(preset, bosses, count, picks, PC_GAUNTLET_MAX);
-    int max = (int)envInt("XG_GAUNTLET_MAX", 0);
+    int max = envIntClamp(envInt("XG_GAUNTLET_MAX", 0), 0, PC_GAUNTLET_MAX); /* 0: no cap */
     if (max > 0 && n > max) n = max;
     PcGauntletRoster roster;
     pcGauntletRoster(&roster);

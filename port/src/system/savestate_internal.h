@@ -52,6 +52,8 @@ uint8_t* stateCapture(size_t* size, uint32_t flags);
 int stateCaptureLate(uint8_t** body, size_t* cap, size_t* size, int wideFull, char* why, size_t whySize);
 int stateLateBodyOwed(void);
 void stateLateBodyFinish(void);
+/* 1 when neither set (a rewind capture's, the anchor body's) still has device copies in flight, so
+ * stateLateFinish would not wait for the device; 0 while either does. */
 int stateLateReady(void);
 /* stateCapture, leaving the captures still owed their device pixels (the anchor, a rewind capture)
  * as they are: the checks' second capture at the same park (XG_TEST_STATE_ANCHOR_CHECK,

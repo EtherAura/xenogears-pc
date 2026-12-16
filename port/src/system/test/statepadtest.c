@@ -71,6 +71,29 @@ static void checkSelectRepress(unsigned shoulder, const int* requests, const int
     lastSlot = initialLastSlot;
 }
 
+static void checkStartRelease(unsigned shoulder, const int* requests, const int* otherRequests) {
+    const unsigned chord = SEL | shoulder;
+    const int initialOtherRequests = *otherRequests;
+
+    feed(0, 1);
+    feed(START | chord, 1);
+    const int requestsWithStart = *requests;
+    CHECK(*otherRequests == initialOtherRequests);
+
+    const unsigned samples[] = {chord, chord, SEL};
+    for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); i++) {
+        feed(samples[i], 1);
+        CHECK(*requests == requestsWithStart);
+        CHECK(*otherRequests == initialOtherRequests);
+    }
+
+    lastSlot = -1;
+    feed(chord, 1);
+    CHECK(*requests == requestsWithStart + 1);
+    CHECK(*otherRequests == initialOtherRequests);
+    CHECK(lastSlot == selectedSlot);
+}
+
 static void checkShoulderHandoff(unsigned firstShoulder, unsigned secondShoulder) {
     const unsigned samples[] = {SEL | firstShoulder, SEL | secondShoulder, SEL | secondShoulder, 0};
 
@@ -335,6 +358,14 @@ int main(int argc, char** argv) {
     CHECK(selectChordFilter(0) == 0);
     CHECK(selectChordFilter(SEL) == 0 && selectChordFilter(SEL | R1) == 0 && selectChordFilter(R1) == 0);
     CHECK(selectChordFilter(0) == 0 && selectChordFilter(0) == 0);
+    /* Start overrides an already suppressed chord, even when released first. */
+    CHECK(selectChordFilter(0) == 0);
+    CHECK(selectChordFilter(SEL) == 0);
+    CHECK(selectChordFilter(SEL | R1) == 0);
+    CHECK(selectChordFilter(START | SEL | R1) == (START | SEL | R1));
+    CHECK(selectChordFilter(SEL | R1) == (SEL | R1));
+    CHECK(selectChordFilter(0) == 0);
+    for (int i = 0; i < SELECT_TAP; i++) CHECK(selectChordFilter(0) == 0);
     /* R1 held first is the game's; Select joining it is not. */
     CHECK(selectChordFilter(R1) == R1 && selectChordFilter(R1 | SEL) == R1 && selectChordFilter(0) == 0);
     /* Square is a partner too (the dialogue backlog): Select+Square is a chord, Square kept
@@ -382,6 +413,10 @@ int main(int argc, char** argv) {
     /* Releasing only Select, shoulder held, lets the same chord fire again. */
     checkSelectRepress(R1, &saves, &loads);
     checkSelectRepress(L1, &loads, &saves);
+
+    /* Releasing Start with the chord held queues nothing until the shoulder is re-pressed. */
+    checkStartRelease(R1, &saves, &loads);
+    checkStartRelease(L1, &loads, &saves);
 
     /* Changing shoulders with Select held fires the new chord immediately. */
     checkShoulderHandoff(R1, L1);

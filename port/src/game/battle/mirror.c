@@ -896,29 +896,13 @@ static u8* mixedItemList(int side, int ids) {
     return ids ? battleEffectBF.m42_ids : battleEffectBF.m12_counts;
 }
 
+/* The lists' logic is mixeditems.c's. */
 void pcVersusMixedItems(int side, u8* inventory) {
-    const u8* counts = mixedItemList(side, 0);
-    const u8* ids = mixedItemList(side, 1);
-    int i;
-    __builtin_memset(inventory, 0, ARENA_ROSTER_ITEMS);
-    for (i = 0; i < ARENA_ROSTER_ITEMS; i++) {
-        if (ids[i] > 0 && ids[i] <= ARENA_ROSTER_ITEMS) {
-            int count = inventory[ids[i] - 1] + counts[i];
-            inventory[ids[i] - 1] = count < 99 ? count : 99;
-        }
-    }
+    pcVersusMixedListItems(mixedItemList(side, 0), mixedItemList(side, 1), inventory);
 }
 
 void pcVersusMixedUseItem(int side, int item) {
-    u8* counts = mixedItemList(side, 0);
-    const u8* ids = mixedItemList(side, 1);
-    int i;
-    for (i = 0; i < ARENA_ROSTER_ITEMS; i++) {
-        if (ids[i] == item && counts[i] != 0) {
-            --counts[i];
-            return;
-        }
-    }
+    pcVersusMixedListUse(mixedItemList(side, 0), mixedItemList(side, 1), item);
 }
 
 /* ---- the sprites (createBattlePlayerSpriteActors) ---- */

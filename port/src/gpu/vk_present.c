@@ -11,6 +11,11 @@
 #include "vk_internal.h"
 #include "system/env.h"
 
+#if defined(__linux__) && !defined(__ANDROID__) && __has_include(<wayland-client.h>)
+#include <dlfcn.h>
+#include <wayland-client.h>
+#endif
+
 #include "present.vert.spv.h"
 #define presentVertSpv xgSpv_present_vert
 #include "present.frag.spv.h"
@@ -144,7 +149,8 @@ extern int pcArenaBattleIntroHidden(void) __attribute__((weak));
 /* Optional presentation diagnostics. Queue acceptance alone does not
  * prove display progress. Record supported presentation-stage feedback and
  * sampled output hashes only when XG_PRESENT_TIMING_LOG names a file.
- * XG_PRESENT_TIMING_NO_HASH omits pixel readback when measuring pacing. */
+ * NO_HASH omits pixel readback. DISPLAY_ONLY also skips queue timing
+ * when the display can report first-pixel times. */
 int timingEnabled;
 static int timingSamples;
 #if defined(VK_EXT_present_timing) && defined(VK_KHR_present_id2)
@@ -476,7 +482,8 @@ static int presentCopyAvailable(void) {
 static int radeonFifoWindow(void) {
     if (!vk.radeonFifoCopy || !vk.window || (displayLockFifo != NULL && displayLockFifo())) return 0;
     SDL_WindowFlags flags = SDL_GetWindowFlags(vk.window);
-    return (flags & SDL_WINDOW_FULLSCREEN) && !(flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED));
+    if (flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED)) return 0;
+    return (flags & SDL_WINDOW_FULLSCREEN) || vk.radeonFifoWindowed;
 }
 static void resetFifoFallback(void) {
     copyPresent.slowAcquireNs = 0;
@@ -807,7 +814,65 @@ void presentCopyShutdown(void) {
     memset(&copyPresent,0,sizeof(copyPresent));
 }
 
+#if defined(WL_MARSHAL_FLAG_DESTROY) && defined(RTLD_NOLOAD)
+/* A Wayland compositor that stops dispatching also stops releasing images.
+ * Recreating the swapchain then blocks in Mesa's Wayland roundtrip, taking
+ * the game clock and audio with it. Ask for a reply on SDL's normal event
+ * queue first. SDL pumps that queue on this same thread. Leave dispatch
+ * to SDL and keep trying to acquire an image every frame. */
+static struct {
+    void* library;
+    struct wl_proxy* callback;
+    __typeof__(&wl_proxy_destroy) destroy;
+    uint64_t started;
+    int replied;
+} ping;
+
+static void cancelPing(void) {
+    if (!ping.library) return;
+    if (ping.callback) ping.destroy(ping.callback);
+    dlclose(ping.library);
+    memset(&ping, 0, sizeof ping);
+}
+
+static void pingDone(void* data, struct wl_callback* callback, uint32_t serial) {
+    (void)data; (void)callback; (void)serial;
+    ping.replied = 1;
+}
+
+static int compositorBusy(void) {
+    if (!vk.mesaUhd770 || vk.lastAcquire != VK_TIMEOUT || !vk.swapchain || vk.swapchainStale) return 0;
+    if (ping.callback) {
+        /* A busy compositor took almost 19 s to resume. Still allow a
+         * recovery if the client event queue itself stops dispatching. */
+        return !ping.replied && SDL_GetTicksNS() - ping.started < 30 * SDL_NS_PER_SECOND;
+    }
+    struct wl_proxy* display = SDL_GetPointerProperty(SDL_GetWindowProperties(vk.window),
+                                                     SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, NULL);
+    if (!display) return 0;
+    /* Reuse the client SDL loaded. No new runtime dependency for X11. */
+    ping.library = dlopen("libwayland-client.so.0", RTLD_LAZY | RTLD_NOLOAD);
+    if (!ping.library) return 0;
+    __typeof__(&wl_proxy_marshal_flags) send = dlsym(ping.library, "wl_proxy_marshal_flags");
+    __typeof__(&wl_proxy_add_listener) listen = dlsym(ping.library, "wl_proxy_add_listener");
+    __typeof__(&wl_proxy_get_version) version = dlsym(ping.library, "wl_proxy_get_version");
+    ping.destroy = dlsym(ping.library, "wl_proxy_destroy");
+    const struct wl_interface* iface = dlsym(ping.library, "wl_callback_interface");
+    if (!send || !listen || !version || !ping.destroy || !iface) return 0;
+    static const struct wl_callback_listener listener = {pingDone};
+    ping.callback = send(display, WL_DISPLAY_SYNC, iface, version(display), 0, NULL);
+    if (!ping.callback || listen(ping.callback, (void (**)(void))&listener, NULL)) return 0;
+    ping.started = SDL_GetTicksNS();
+    if (presentLogging()) gpuLog("vulkan: checking compositor before swapchain recovery");
+    return 1;
+}
+#else
+static void cancelPing(void) {}
+static int compositorBusy(void) { return 0; }
+#endif
+
 void destroySwapchain(void) {
+    cancelPing();
     resetFifoFallback();
     destroySwapchainViews();
     if (vk.swapchain != VK_NULL_HANDLE) {
@@ -1031,6 +1096,7 @@ int createSwapchain(void) {
     }
     VkSwapchainCreateInfoKHR si = {.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     si.surface = vk.surface;
+    int displayOnly = timingEnabled && envFlag("XG_PRESENT_TIMING_DISPLAY_ONLY");
 #if defined(VK_EXT_present_timing) && defined(VK_KHR_present_id2)
     if(timingEnabled) {
         VkSurfaceCapabilitiesPresentId2KHR idCaps={.sType=VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_PRESENT_ID_2_KHR};
@@ -1039,6 +1105,10 @@ int createSwapchain(void) {
         VkPhysicalDeviceSurfaceInfo2KHR surface={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR,.surface=vk.surface};
         if(timingCapabilities(vk.physical,&surface,&caps2)==VK_SUCCESS && tc.presentTimingSupported && idCaps.presentId2Supported) {
             timingStages=tc.presentStageQueries&(VK_PRESENT_STAGE_QUEUE_OPERATIONS_END_BIT_EXT|VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT);
+            /* On Mesa, asking for the queue timestamp can add a command
+             * buffer and a second Xe submission to every presentation. */
+            if (displayOnly && (timingStages & VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT))
+                timingStages = VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT;
             si.flags|=VK_SWAPCHAIN_CREATE_PRESENT_TIMING_BIT_EXT|VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR;
         } else timingEnabled=0;
     }
@@ -1051,7 +1121,7 @@ int createSwapchain(void) {
     si.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     vk.copyPresent=vk.copyQueue && (caps.supportedUsageFlags&VK_IMAGE_USAGE_TRANSFER_DST_BIT) && !vk.rotate;
     if(vk.copyPresent)si.imageUsage|=VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    timingSamples = timingEnabled && !envFlag("XG_PRESENT_TIMING_NO_HASH");
+    timingSamples = timingEnabled && !displayOnly && !envFlag("XG_PRESENT_TIMING_NO_HASH");
     vk.timingSwapchainReadback = timingSamples && (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     if (vk.timingSwapchainReadback) si.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     si.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
@@ -1299,18 +1369,20 @@ static int acquireImage(VkSemaphore acquired, uint32_t* index, uint32_t vblank, 
  * in a row a new surface as well. Said once; XG_PRESENT_LOG says each. */
 static void watchPresent(int presented, uint32_t vblank) {
     if (presented || vk.stallBase <= 0) {
+        if (vk.noPicture) cancelPing();
         vk.noPicture = 0;
         vk.stallLimit = vk.stallBase;
         return;
     }
     if (vk.window == NULL || (vk.surface == VK_NULL_HANDLE && !vk.surfaceLost) ||
         (SDL_GetWindowFlags(vk.window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED))) {
+        cancelPing();
         vk.noPicture = 0; /* nobody can see it: nothing is wrong */
         return;
     }
-    if (++vk.noPicture < vk.stallLimit) {
-        return;
-    }
+    vk.noPicture++;
+    if (vk.noPicture < vk.stallLimit || compositorBusy()) return;
+    cancelPing();
     vk.stallRecoveries++;
     int surface = vk.stallRecoveries % 3 == 0 && vk.surface != VK_NULL_HANDLE;
     if (vk.stallRecoveries == 1 || presentLogging()) {
@@ -2184,8 +2256,16 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
         }
     }
     vk.held.valid=0;
-    VkCommandBuffer cmd = recording();
     FrameCtx* f = frame();
+    /* During a compositor stall on Xe, starting an empty recording just
+     * to retry the acquire sends another EXEC on every idle vblank.
+     * Wait for the previous use of the slot's acquire semaphore before
+     * retrying. Existing draws must still be submitted on a timeout. */
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    if (vk.mesaUhd770 && vk.lastAcquire == VK_TIMEOUT && !f->recording && !copy && !kind)
+        waitFrame(f);
+    else
+        cmd = recording();
     uint32_t index = early?earlyImage:0;
     int shown = kind==2?0:copy?1:early?1:acquireImage(f->acquired,&index,vblank,observeFifo);
     int w, h;
@@ -2212,6 +2292,8 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
         if (!kind) watchPresent(0, vblank);
         return;
     }
+
+    if (!cmd) cmd = recording();
 
     /* The note's bitmap rides in this frame's span buffer, after the spans. */
     PresentConstants pc;

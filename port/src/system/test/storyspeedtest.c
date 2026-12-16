@@ -25,6 +25,7 @@
 #include "../hw.c"
 #include "../libapi.c"
 #include "../battlespeed.c"
+#include "../fieldspeed.c"
 #include "../gameplay.h"
 #include "pc_gameplay.h"
 
@@ -47,6 +48,7 @@ static int replaying;
 int slowdownLogVBlank(int64_t* vblank) { (void)vblank; return replaying; }
 static int online;
 int netplayActive(void) { return online; }
+int pcWideGetMode(void) { return PC_WIDE_BATTLE; }
 static uint32_t cdQueued;
 uint32_t spuCdQueued(void) { return cdQueued; }
 void spuSync(double now) { (void)now; }
@@ -362,6 +364,25 @@ static int overridden(void) {
     return 0;
 }
 
+static int toggleStory(void) {
+    section = "story toggle";
+    CHECK(scriptedStart(7, 0) && run(1, 0, 0) == 1);
+    fieldSpeedSetChosen(4);
+    fieldSpeedSetChosen(0);
+    CHECK(gameSpeedToggleKey(SDL_SCANCODE_SPACE, 0) == 1);
+    CHECK(hwGameSpeed() == 2 && noteIs("Battle speed 2x / Field speed 4x", ""));
+    CHECK(run(1, 0, 0) == 2);
+    CHECK(gameSpeedToggleKey(SDL_SCANCODE_SPACE, 0) == 1);
+    CHECK(hwGameSpeed() == 1 && !battleSpeedHidden() && noteIs("Game speed off", ""));
+    CHECK(battleSpeedChosen() == 0 && fieldSpeedChosen() == 0);
+    online = 1;
+    CHECK(gameSpeedToggleKey(SDL_SCANCODE_SPACE, 0) == 1);
+    CHECK(run(1, 0, 0) == 1 && noteIs("Game speed 1x", "Online play stays at 1x"));
+    CHECK(battleSpeedChosen() == 0 && fieldSpeedChosen() == 0);
+    online = 0;
+    return 0;
+}
+
 int main(int argc, char** argv) {
     int override = argc > 1 && strcmp(argv[1], "--override") == 0;
     setEnv("XG_CLOCK", "step");
@@ -380,6 +401,7 @@ int main(int argc, char** argv) {
         }
         if (sequences()) return 1;
         if (choice(0, 0)) return 1; /* off again */
+        if (toggleStory()) return 1;
     }
     SDL_Quit();
     printf("Story battle speed: %d checks passed%s\n", checks, override ? " (override)" : "");

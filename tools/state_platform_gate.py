@@ -8,6 +8,11 @@ packages of the releases before the one executable have xenogears-enhanced as we
 and are read as that: run_target captures a release's history from the earlier Windows zips, and
 replay_matrix runs an earlier corpus' loads in the package kept with that corpus, whichever platform's. The
 APK has a library per region and engine.
+
+The Wine runner keeps a client in its prefix for the batch so the desktop survives between games.
+On a windows-x64 Wine runner, set "relocation_preload" in its runner configuration to the absolute path
+of the XG_HOLD preload library (hold.so) to replay the current zip's own slots again away from its
+preferred base. The ordinary capture, verification, card and cross-release runs use the normal launcher.
 """
 from __future__ import annotations
 
@@ -23,11 +28,12 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
 import state_compat as compat
 import state_corpus as cs
-from state_runtime import Android, FreeBSD, Windows, external_runner, wine_runner
+from state_runtime import Android, FreeBSD, Windows, external_runner, wine_runner, wine_session
 
 ABIS = {"android-arm64": "arm64-v8a", "android-x86_64": "x86_64"}
 TARGETS = ("windows-x64", "freebsd-amd64", *ABIS)
@@ -110,6 +116,16 @@ class Platform:
                 raise cs.CorpusError(f"{target}: runtime command is unavailable")
         else:
             raise cs.CorpusError(f"{target}: unsupported runtime backend {self.backend}")
+        self.relocation_preload = None
+        if "relocation_preload" in config:
+            if self.backend != "wine":
+                raise cs.CorpusError(f"{target}: relocation_preload requires the Wine backend")
+            # LD_PRELOAD treats spaces and colons as library separators.
+            path = config["relocation_preload"]
+            if (not isinstance(path, str) or re.search(r"[:\s]", path)
+                    or not Path(path).is_absolute() or not Path(path).is_file()):
+                raise cs.CorpusError(f"{target}: relocation_preload must name one existing library by absolute path")
+            self.relocation_preload = Path(path)
         self.jobs = 1 if self.backend in ("adb", "ssh-freebsd", "ssh-windows") else int(config.get("jobs", 1))
         self.extracted: dict[str, list[cs.Build]] = {}
 
@@ -253,6 +269,17 @@ def validate_corpus(corpus: Path, target: str, cases: list[str]):
     problems = cs.check_corpus(corpus)
     if problems:
         raise cs.CorpusError(f"{corpus}: {problems[0]}")
+    if target in ABIS:
+        release = manifest["release"]
+        name = asset_name(release, target)
+        for config, info in manifest["configs"].items():
+            record = info.get("executable")
+            if isinstance(record, dict) and record.get("kind") == "runtime":
+                if Path(record.get("kept", "")).name != name or record.get("tag", release) != release:
+                    raise cs.CorpusError(
+                        f"{corpus}: {config}: retained runtime artifact must carry the release asset name "
+                        f"{name} and use release tag {release} if a tag is recorded"
+                    )
     return manifest
 
 
@@ -304,25 +331,30 @@ def run_target(platform: Platform, tag: str, artifact: Path, archive: Path,
     return platform, corpus, {b.config: b for b in builds}
 
 
-def replay_current(writer: Path, readers: dict[str, cs.Build], work: Path, jobs: int, discs: Path | None):
+def replay_current(writer: Path, readers: dict[str, cs.Build], work: Path, jobs: int, discs: Path | None,
+                   *, relocated: bool = False):
     records = [rec for rec in cs.read_manifest(writer)["cases"] if rec["config"] in readers]
     if not records:
         raise cs.CorpusError(f"{writer}: no compatible region and engine")
 
     def one(rec):
         try:
-            result = cs.check_load(readers[rec["config"]], writer, rec, work / rec["id"], discs)
-            return rec["id"], result.problems if not result.ok else []
+            return cs.check_load(readers[rec["config"]], writer, rec, work / rec["id"], discs,
+                                 require_relocation=relocated)
         except (cs.CorpusError, OSError, subprocess.SubprocessError) as error:
-            return rec["id"], [str(error)]
+            return cs.Loaded(False, [str(error)], [])
 
-    failures = []
+    failures, notes = {}, {}
     with concurrent.futures.ThreadPoolExecutor(jobs) as workers:
-        for case, problems in workers.map(one, records):
-            if problems:
-                failures.append(case)
-                print(f"FAIL  {writer}: {case}: {'; '.join(problems)}", flush=True)
-    return len(records), failures
+        for rec, result in zip(records, workers.map(one, records)):
+            case = rec["id"]
+            if result.notes:
+                notes[case] = result.notes
+                print(f"NOTE  {writer}: {case}: {'; '.join(result.notes)}", flush=True)
+            if not result.ok:
+                failures[case] = result.problems
+                print(f"FAIL  {writer}: {case}: {'; '.join(result.problems)}", flush=True)
+    return len(records), failures, notes
 
 
 def replay_matrix(tag: str, runtimes: dict, work: Path, discs: Path | None):
@@ -339,10 +371,23 @@ def replay_matrix(tag: str, runtimes: dict, work: Path, discs: Path | None):
             at = work / "matrix" / reader / writer
             pair_failures = []
             new_loads = 0
-            if writer != reader:
-                new_loads, current_failures = replay_current(corpus, readers, at / "current", jobs, discs)
+            current_failures, current_notes = {}, {}
+            relocated = writer == reader == "windows-x64" and platform.relocation_preload is not None
+            mode = "relocated" if relocated else "current"
+            if writer != reader or relocated:
+                current_readers = readers
+                if relocated:
+                    # Use the zip's own slots even on a resumed gate. The history below still needs
+                    # the unmodified runners, including for older releases with two executables.
+                    current_readers = {
+                        key: replace(b, runner=wine_runner(b.exe, platform.config,
+                                                           relocation_preload=platform.relocation_preload))
+                        for key, b in readers.items()
+                    }
+                new_loads, current_failures, current_notes = replay_current(
+                    corpus, current_readers, at / "current", jobs, discs, relocated=relocated)
                 if current_failures:
-                    pair_failures.append(f"{len(current_failures)} of {new_loads} current loads failed: "
+                    pair_failures.append(f"{len(current_failures)} of {new_loads} {mode} loads failed: "
                                          f"{', '.join(current_failures)} (logs in {at / 'current'})")
             history = corpus.parent
             previous = [(d, m) for d, m in cs.corpora(history) if m["order"] < cs.release_order(tag)]
@@ -360,11 +405,17 @@ def replay_matrix(tag: str, runtimes: dict, work: Path, discs: Path | None):
             else:
                 counts = {"loads": 0, "earlier": []}
             totals[pair] = {"current": new_loads, **counts, "failures": pair_failures}
+            if current_failures:
+                totals[pair]["current_problems"] = current_failures
+            if current_notes:
+                totals[pair]["current_notes"] = current_notes
+            if relocated:
+                totals[pair]["relocated"] = True
             if pair_failures:
                 failures.append(pair)
                 print(f"FAIL  {pair}: {'; '.join(pair_failures)}", flush=True)
             else:
-                print(f"state-platform: {pair}: {new_loads} current and {counts['loads']} historical loads", flush=True)
+                print(f"state-platform: {pair}: {new_loads} {mode} and {counts['loads']} historical loads", flush=True)
     if failures:
         work.mkdir(parents=True, exist_ok=True)
         cs.write_json(work / "matrix-failures.json", totals)
@@ -428,9 +479,21 @@ def background(args) -> int:
         print(f"state-platform: {args.tag} runtime worker exited without a verdict, log {log}")
         return 1
     if status not in ("active", "activating", "deactivating"):
-        forwarded = sys.argv[1:]
-        start = forwarded.index("--background")
-        worker = [*forwarded[:start], *forwarded[start + 2:], "--result-file", str(receipt)]
+        forwarded = iter(sys.argv[1:])
+        worker = []
+        for token in forwarded:
+            if token == "--":
+                worker.extend(("--result-file", str(receipt), token, *forwarded))
+                break
+            option, equals, _ = token.partition("=")
+            if option.startswith("--") and "--background".startswith(option):
+                # argparse has already accepted this option and its value.
+                if not equals:
+                    next(forwarded)
+            else:
+                worker.append(token)
+        else:
+            worker.extend(("--result-file", str(receipt)))
         metadata = [f"--setenv={key}={os.environ[key]}" for key in
                     ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK", "PATH") if key in os.environ]
         subprocess.run(["systemd-run", "--user", "--quiet", f"--unit={unit}",
@@ -495,26 +558,27 @@ def gate(args) -> int:
                 raise cs.CorpusError(f"{args.tag}: wrong Linux executable for {key}")
             readers[key] = cs.record_build(info, exe)
         runtimes = {"linux-x86_64": (None, linux / args.tag, readers)}
-        capture_failures = []
-        for target in TARGETS:
+        with wine_session(config["windows-x64"]):
+            capture_failures = []
+            for target in TARGETS:
+                try:
+                    runtimes[target] = run_target(platforms[target], args.tag, dest / asset_name(args.tag, target),
+                                                  args.archive.resolve(), releases, work, args.assets_from, args.discs,
+                                                  replace_draft=draft is not None and args.tag not in published)
+                except cs.CorpusError as error:
+                    capture_failures.append(target)
+                    print(f"FAIL  {target}: {error}", flush=True)
+            failures = [f"could not capture the complete corpus on {', '.join(capture_failures)}"] if capture_failures else []
             try:
-                runtimes[target] = run_target(platforms[target], args.tag, dest / asset_name(args.tag, target),
-                                              args.archive.resolve(), releases, work, args.assets_from, args.discs,
-                                              replace_draft=draft is not None and args.tag not in published)
+                card_results = replay_memory_cards(runtimes, config["memory_cards"], work, args.discs)
             except cs.CorpusError as error:
-                capture_failures.append(target)
-                print(f"FAIL  {target}: {error}", flush=True)
-        failures = [f"could not capture the complete corpus on {', '.join(capture_failures)}"] if capture_failures else []
-        try:
-            card_results = replay_memory_cards(runtimes, config["memory_cards"], work, args.discs)
-        except cs.CorpusError as error:
-            failures.append(str(error))
-        try:
-            results = replay_matrix(args.tag, runtimes, work, args.discs)
-        except cs.CorpusError as error:
-            failures.append(str(error))
-        if failures:
-            raise cs.CorpusError("; ".join(failures))
+                failures.append(str(error))
+            try:
+                results = replay_matrix(args.tag, runtimes, work, args.discs)
+            except cs.CorpusError as error:
+                failures.append(str(error))
+            if failures:
+                raise cs.CorpusError("; ".join(failures))
         for target in TARGETS:
             _, corpus, _ = runtimes[target]
             manifest = cs.read_manifest(corpus)
@@ -549,7 +613,7 @@ def main() -> int:
     try:
         if not cs.TAG.fullmatch(args.tag):
             raise cs.CorpusError(f"invalid release tag: {args.tag}")
-        if args.background:
+        if args.background is not None:
             result = background(args)
         else:
             args.work.mkdir(parents=True, exist_ok=True)

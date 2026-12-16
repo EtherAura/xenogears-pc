@@ -32,8 +32,14 @@ const uint8_t* gauntletSavePicker();
 const uint8_t* arenaItemSavePicker(int side);
 const uint8_t* arenaHostItemSavePicker(bool show);
 
-// What a refused party shows (card/party.h XG_PARTY_*, translated), with the
-// member's name where the reason names one (character id 0-10, else none).
+// Resolve XgPartyWhy::member to a picked character ID, or -1 for an invalid slot.
+int arenaPartyReasonMember(const int (&picked)[XG_PARTY_MEMBERS], int slot);
+
+// Format a known refusal for the save panel, using an empty name for invalid IDs.
+void arenaPartyPanelReason(int reason, int characterId, char* out, size_t size);
+
+// Format a refusal with the member's name where applicable, or "A member"
+// for an invalid character ID. Unknown reasons include the numeric value.
 void arenaPartyReason(int reason, int characterId, char* out, size_t size);
 
 } // namespace menu

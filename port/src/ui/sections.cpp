@@ -3509,7 +3509,6 @@ void aboutRows() {
             ImGui::PopTextWrapPos();
         }
         markBlock();
-#ifdef XG_LICENSE_GLSLANG
         if (ImGui::CollapsingHeader(tr("libchdr, Zstandard, miniz, LZMA SDK and dr_flac (BSD, MIT and public domain; "
                                        ".chd discs)"))) {
             static char chdText[sizeof(xgLicenseChd)];
@@ -3521,6 +3520,7 @@ void aboutRows() {
             ImGui::PopTextWrapPos();
         }
         markBlock();
+#ifdef XG_LICENSE_GLSLANG
         if (ImGui::CollapsingHeader(tr("Khronos glslang (BSD, MIT, Apache 2.0; shader presets)"))) {
             static char glslangText[sizeof(xgLicenseGlslang)];
             if (glslangText[0] == '\0') {
@@ -4685,6 +4685,10 @@ bool folderPicker(const char* id, char* buf, size_t size, int tag, const char* u
 }
 
 #ifdef XG_UI_SEARCH_TEST
+void startSearchTestGamepadCapture(int button) {
+    startCapture(true, button, 0);
+}
+
 void queueSearchTestImport() {
     dialog.lock = SDL_CreateMutex();
     if (dialog.lock == nullptr) abort();

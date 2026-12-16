@@ -430,6 +430,7 @@ system/fieldspeed.c fieldChosen host the field_speed setting
 system/fieldspeed.c fieldChosenRevision host the field_speed setting
 system/fieldspeed.c fieldChosenValid host the field_speed setting
 system/fieldspeed.c fieldMovie state a field movie plays (fieldSpeedStateIo, called by battleSpeedStateIo)
+system/fieldspeed.c transitionBattle state a battle's way in is marked (pcTransitionBattle; fieldSpeedStateIo)
 system/fieldspeed.c transitionChosen host the speedup_transitions setting
 system/fieldspeed.c transitionChosenRevision host the speedup_transitions setting
 system/fieldspeed.c transitionChosenValid host the speedup_transitions setting

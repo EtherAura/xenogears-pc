@@ -1,12 +1,14 @@
 /* Real SDL virtual devices exercise profile persistence and input boundaries.
  * Run write, read, script and script2 in separate processes, with the same
  * directory; script-delayed, script-hotkeys, script-replay, replay-missed, ini, camera,
- * follow and keyboard each use their own directory. */
+ * field-camera, follow and keyboard each use their own directory. Each keyboard persistence
+ * case shares a directory across its write and read processes. */
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "common.h"
+#include "field/field.h"
 #include "system/pad.h"
 #include "system/savestate.h"
 #include "system/mouse.h"
@@ -17,6 +19,7 @@
 #include "gpu/shaders/prompt.glsl"
 #include "pc_perfectworks.h"
 #include "pc_pad.h"
+#include "pc_wide.h"
 
 static uint32_t testVSyncCount;
 void hwSafePoint(void) {}
@@ -34,6 +37,14 @@ static int lastSaveSlot, lastLoadSlot = -1;
 int stateSelectedSlot(void) { return FIXTURE_STATE_SLOT; }
 void stateRequestSave(int slot) { saveRequests++; lastSaveSlot = slot; }
 void stateRequestLoad(int slot) { loadRequests++; lastLoadSlot = slot; }
+
+/* The follow mode enables a Select shortcut owner for its cross-device case. */
+static bool testSelectChord;
+static unsigned shortcutButtons;
+int statePadHoldsSelect(void) { return testSelectChord; }
+void statePad(unsigned buttons) {
+    if (testSelectChord) shortcutButtons = buttons;
+}
 
 /* slowdown.c's replay, fixture-controlled: off (no log vblank, nothing missed)
  * unless the replay-missed or script-replay mode turns it on; the log's clock
@@ -78,12 +89,13 @@ void presentToggleFullscreen(void) {}
 void presentWindowEvent(const SDL_Event* e) {}
 /* mouse.c's pointing: nothing to point at here */
 int presentWindowToDisplay(float x, float y, float* dx, float* dy) { return 0; }
-int pcWideGetMode(void) { return 0; }
+static int testWideMode;
+int pcWideGetMode(void) { return testWideMode; }
 int mouseMenuPoint(float x, float y, MousePlan* plan) { return 0; }
 int mouseMenuCheck(int kind, int arg) { return 1; }
 int mouseBattlePoint(float x, float y, MousePlan* plan) { return 0; }
 int mouseBattleCheck(int target) { return 1; }
-int mouseFieldTurnReady(void) { return 1; }
+FieldBss_800AF880 fieldSceneState;
 void rumbleGamePoll(float* large, float* small) { *large = *small = 0; } /* rumble.c's enhanced sources */
 /* netplay.c: no session here */
 int netplayActive(void) { return 0; }
@@ -95,7 +107,7 @@ void StartPAD(void);
 void StopPAD(void);
 /* SDL's keyboard state, owned by the test: pad.c reads the keys through this
  * definition, which the link takes before the SDL library's. Nothing is held
- * unless the keyboard mode's live samples hold it (fixtureKeys). */
+ * unless a live sample holds it (fixtureKeys). */
 static const bool noKeys[SDL_SCANCODE_COUNT];
 static const bool* fixtureKeys;
 const bool* SDLCALL SDL_GetKeyboardState(int* numkeys) {
@@ -138,6 +150,51 @@ static int setting(const char* key, const char* value) {
     return v != NULL && strcmp(v, value) == 0;
 }
 
+static bool savedBackgroundInput(const char* path, const char* expected) {
+    FILE* ini = fopen(path, "r");
+    if (ini == NULL) return false;
+
+    bool matches = false;
+    char line[256];
+    while (fgets(line, sizeof(line), ini) != NULL) {
+        char value[16], extra;
+        if (sscanf(line, " pad_background = %15s %c", value, &extra) == 1) {
+            matches = strcmp(value, expected) == 0;
+            break;
+        }
+    }
+    fclose(ini);
+    return matches;
+}
+
+static int keyboardPersist(bool write, bool pair) {
+    if (write) {
+        settingsSet("key_select", "Backspace, Left Shift");
+        padSetKey(5, 0, SDL_SCANCODE_UNKNOWN);
+        padSetKey(4, 0, pair ? SDL_SCANCODE_V : SDL_SCANCODE_COMMA);
+        if (pair) padSetKey(4, 1, SDL_SCANCODE_COMMA);
+        CHECK(setting("key_cross", pair ? "V,Comma" : "Comma"));
+        CHECK(setting("key_circle", "none"));
+    } else {
+        CHECK(padKey(4, 0) == (pair ? SDL_SCANCODE_V : SDL_SCANCODE_COMMA));
+        CHECK(padKey(4, 1) == (pair ? SDL_SCANCODE_COMMA : SDL_SCANCODE_UNKNOWN));
+        CHECK(setting("key_cross", pair ? "V,Comma" : "Comma"));
+        CHECK(padKey(13, 0) == SDL_SCANCODE_BACKSPACE);
+        CHECK(padKey(13, 1) == SDL_SCANCODE_LSHIFT);
+        CHECK(padKey(5, 0) == SDL_SCANCODE_UNKNOWN);
+        CHECK(padKey(5, 1) == SDL_SCANCODE_UNKNOWN);
+
+        bool keys[SDL_SCANCODE_COUNT] = {0};
+        keys[SDL_SCANCODE_COMMA] = true;
+        CHECK(padKeyboardButtons(keys) == 0x0040);
+        keys[SDL_SCANCODE_COMMA] = false;
+        keys[SDL_SCANCODE_V] = true;
+        CHECK(padKeyboardButtons(keys) == (pair ? 0x0040 : 0));
+    }
+    printf("pad keyboard persistence: %d checks passed\n", checks);
+    return 0;
+}
+
 static void neutral(SDL_Joystick* j) {
     for (int a = 0; a < SDL_GAMEPAD_AXIS_COUNT; a++) {
         SDL_SetJoystickVirtualAxis(j, a, a >= SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? SDL_JOYSTICK_AXIS_MIN : 0);
@@ -146,12 +203,74 @@ static void neutral(SDL_Joystick* j) {
     SDL_UpdateJoysticks();
 }
 
+static int fieldCamera(void) {
+    enum { R1 = 0x0008 };
+    CHECK(SDL_Init(SDL_INIT_EVENTS));
+    settingsSet("mouse_game", "1");
+    settingsSet("mouse_camera", "1");
+    testWideMode = PC_WIDE_FIELD;
+
+    SDL_Event button = { .button = { .type = SDL_EVENT_MOUSE_BUTTON_DOWN,
+        .timestamp = SDL_GetTicksNS(), .button = SDL_BUTTON_RIGHT } };
+    mouseEvent(&button);
+    /* With no window, 320 units span two turns at the fallback width of 960. */
+    SDL_Event motion = { .motion = { .type = SDL_EVENT_MOUSE_MOTION,
+        .timestamp = SDL_GetTicksNS(), .state = SDL_BUTTON_RMASK, .x = 320.0f, .xrel = 320.0f } };
+    mouseEvent(&motion);
+    button.button.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    button.button.timestamp = SDL_GetTicksNS();
+    button.button.x = motion.motion.x;
+    mouseEvent(&button);
+
+    CHECK(mouseVBlank() == R1);
+    /* The first turn starts the dolly. Its second held vblank still emits R1. */
+    fieldSceneState.m176_cameraDollyVar0 = 8;
+    CHECK(mouseVBlank() == R1);
+    /* The first two releases are the gap. The rest must wait for the dolly. */
+    for (int remaining = 7; remaining > 0; remaining--) {
+        fieldSceneState.m176_cameraDollyVar0 = remaining;
+        CHECK(mouseVBlank() == 0);
+    }
+    fieldSceneState.m176_cameraDollyVar0 = 0;
+    CHECK(mouseVBlank() == R1);
+    CHECK(mouseVBlank() == R1);
+    for (int frame = 0; frame < 3; frame++) CHECK(mouseVBlank() == 0);
+
+    SDL_Quit();
+    printf("pad field camera: %d checks passed\n", checks);
+    return 0;
+}
+
 int main(int argc, char** argv) {
-    if (argc != 3) return 2;
+    if (argc != 3 && argc != 4) return 2;
     char path[1200];
     snprintf(path, sizeof(path), "%s/settings.ini", argv[1]);
     testSetEnv("XG_SETTINGS", path);
+    if (argc == 4) {
+        const bool write = strcmp(argv[2], "keyboard-persist-write") == 0;
+        if (!write && strcmp(argv[2], "keyboard-persist-read") != 0) return 2;
+        const bool pair = strcmp(argv[3], "pair") == 0;
+        if (!pair && strcmp(argv[3], "single") != 0) return 2;
+        return keyboardPersist(write, pair);
+    }
+    if (strcmp(argv[2], "field-camera") == 0) return fieldCamera();
     if (strcmp(argv[2], "keyboard") == 0) {
+        CHECK(SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "XG_PAD_BACKGROUND"));
+        CHECK(settingsGet("pad_background") == NULL);
+        CHECK(padBackgroundInput() == 0);
+
+        padSetBackgroundInput(2);
+        CHECK(padBackgroundInput() == 1);
+        const char* backgroundHint = SDL_GetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS);
+        CHECK(backgroundHint != NULL && strcmp(backgroundHint, "1") == 0);
+        CHECK(savedBackgroundInput(path, "1"));
+
+        padSetBackgroundInput(0);
+        CHECK(padBackgroundInput() == 0);
+        backgroundHint = SDL_GetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS);
+        CHECK(backgroundHint != NULL && strcmp(backgroundHint, "0") == 0);
+        CHECK(savedBackgroundInput(path, "0"));
+
         const struct {
             bool backspace;
             bool rightShift;
@@ -556,6 +675,42 @@ int main(int argc, char** argv) {
         SAMPLE(xj, SDL_GAMEPAD_BUTTON_SOUTH, true);
         CHECK(padProfileDevice(0) == xbox && padProfileDevice(1) == 0);
         CHECK(first[0] == 0x00 && first[3] == LOW(0x40) && second[0] == 0xff);
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_SOUTH, false);
+
+        /* Backspace starts the chord, then the controller adds R1. The game
+         * sees a neutral packet even while R1 outlasts the Select hold. */
+        enum { SELECT = 0x0100, R1 = 0x0008 };
+        const struct {
+            bool backspace, shoulder;
+            unsigned buttons;
+        } chord[] = {
+            {true,  false, SELECT},
+            {true,  true,  SELECT | R1},
+            {false, true,  R1},
+            {false, false, 0},
+        };
+        bool chordKeys[SDL_SCANCODE_COUNT] = {0};
+        fixtureKeys = chordKeys;
+        testSelectChord = true;
+        for (size_t i = 0; i < SDL_arraysize(chord); i++) {
+            chordKeys[SDL_SCANCODE_BACKSPACE] = chord[i].backspace;
+            CHECK(SDL_SetJoystickVirtualButton(xj, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, chord[i].shoulder));
+            SDL_UpdateJoysticks();
+            shortcutButtons = ~0u;
+            memset(first, 0, sizeof(first));
+            padVBlank();
+            CHECK(shortcutButtons == chord[i].buttons);
+            CHECK(first[0] == 0x00 && first[2] == 0xff && first[3] == 0xff);
+        }
+        /* A lone Select tap would last six vblanks. Keep the owner active
+         * beyond that window to catch a delayed pulse. */
+        for (int i = 0; i < 8; i++) {
+            first[2] = 0;
+            padVBlank();
+            CHECK(first[2] == 0xff);
+        }
+        testSelectChord = false;
+        fixtureKeys = NULL;
 #undef SAMPLE
 #undef LOW
         StopPAD();
@@ -1212,6 +1367,10 @@ int main(int argc, char** argv) {
     CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_EAST)==PAD_GLYPH_NINTENDO_A);
     CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_WEST)==PAD_GLYPH_NINTENDO_Y);
     CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_NORTH)==PAD_GLYPH_NINTENDO_X);
+    CHECK(strcmp(padInputLabel(SDL_GAMEPAD_BUTTON_SOUTH), "B") == 0);
+    CHECK(strcmp(padInputLabel(SDL_GAMEPAD_BUTTON_EAST), "A") == 0);
+    CHECK(strcmp(padInputLabel(SDL_GAMEPAD_BUTTON_WEST), "Y") == 0);
+    CHECK(strcmp(padInputLabel(SDL_GAMEPAD_BUTTON_NORTH), "X") == 0);
     CHECK(padInputGlyph(PAD_INPUT_LEFT_TRIGGER)==PAD_GLYPH_ZL);
     CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)==PAD_GLYPH_L);
     CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_MISC1)==PAD_GLYPH_CAPTURE);
@@ -1222,14 +1381,17 @@ int main(int argc, char** argv) {
     CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_SOUTH)==PAD_GLYPH_CROSS && padInputGlyph(SDL_GAMEPAD_BUTTON_EAST)==PAD_GLYPH_CIRCLE);
     CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_WEST)==PAD_GLYPH_SQUARE && padInputGlyph(SDL_GAMEPAD_BUTTON_NORTH)==PAD_GLYPH_TRIANGLE);
     CHECK(padInputGlyph(PAD_INPUT_LEFT_TRIGGER)==PAD_GLYPH_L2 && padInputGlyph(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)==PAD_GLYPH_R1);
+    CHECK(strcmp(padInputLabel(PAD_INPUT_RIGHT_TRIGGER), "R2") == 0);
     CHECK(strcmp(padInputLabel(SDL_GAMEPAD_BUTTON_BACK),"Select")==0 && strcmp(padActionLabel("cross"),"Cross")==0);
     CHECK(pcPadPromptGlyph(1)==PAD_GLYPH_CROSS && pcPadPromptGlyph(0)==PAD_GLYPH_CIRCLE && pcPadDialogSlot(1)==1);
     padSetButtonSymbols(PAD_SYMBOLS_XBOX);
     CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_SOUTH)==PAD_GLYPH_A && padInputGlyph(SDL_GAMEPAD_BUTTON_EAST)==PAD_GLYPH_B);
     CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_WEST)==PAD_GLYPH_X && padInputGlyph(SDL_GAMEPAD_BUTTON_NORTH)==PAD_GLYPH_Y);
     CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)==PAD_GLYPH_LB && pcPadPromptGlyph(1)==PAD_GLYPH_A);
+    CHECK(strcmp(padInputLabel(PAD_INPUT_RIGHT_TRIGGER), "RT") == 0);
     padSetButtonSymbols(PAD_SYMBOLS_NINTENDO);
     CHECK(padInputGlyph(SDL_GAMEPAD_BUTTON_SOUTH)==PAD_GLYPH_NINTENDO_B && padInputGlyph(SDL_GAMEPAD_BUTTON_MISC1)==PAD_GLYPH_CAPTURE);
+    CHECK(strcmp(padInputLabel(PAD_INPUT_RIGHT_TRIGGER), "ZR") == 0);
     settingsSet("button_symbols", "7"); /* out of range: Automatic */
     CHECK(padButtonSymbols()==PAD_SYMBOLS_AUTO && padInputGlyph(SDL_GAMEPAD_BUTTON_EAST)==PAD_GLYPH_NINTENDO_A);
     notify(SDL_EVENT_GAMEPAD_REMOVED,nintendo); CHECK(SDL_DetachVirtualJoystick(nintendo));
@@ -1242,6 +1404,7 @@ int main(int argc, char** argv) {
     CHECK(pcPadPromptGlyph(1)==PAD_GLYPH_NINTENDO_B && pcPadPromptGlyph(0)==PAD_GLYPH_NINTENDO_A);
     padSetButtonSymbols(PAD_SYMBOLS_AUTO);
     CHECK(pcPadPromptGlyph(1)==PAD_GLYPH_CROSS && setting("button_symbols","0"));
+    CHECK(strcmp(padInputLabel(PAD_INPUT_RIGHT_TRIGGER), "Right trigger") == 0);
     SDL_CloseJoystick(xj);
     {
         /* The Battle arena's player 2 on the keyboard: with no second

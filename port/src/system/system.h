@@ -105,7 +105,6 @@ void spuSync(double now);     /* run the SPU to `now`, then take the register wr
 #define EV_SPEC_ERROR 0x8000
 
 void DeliverEvent(uint32_t ev, int32_t spec);
-void rcntVBlank(void);
 
 /* world.c's parts (world.h): what each file keeps for a world of its own, in
  * a blob of *Size bytes: *Init makes a fresh one, *Swap exchanges it with the

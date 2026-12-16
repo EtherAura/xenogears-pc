@@ -372,16 +372,6 @@ unsigned short mouseVBlank(void) {
     return held;
 }
 
-void mouseReset(void) {
-    m.count = 0;
-    m.left = m.after = 0;
-    m.now = 0;
-    m.wheelX = m.wheelY = 0;
-    m.rightDown = m.dragging = 0;
-    m.worldHold = 0;
-    m.checkWait = 0;
-}
-
 /* Save states (savestate.h): presses and drags under way belong to the
  * moment before a load. */
 void mouseStateLoaded(void) {

@@ -468,10 +468,12 @@ uint anisotropicPixel(vec2 at, vec2 dx, vec2 dy, ivec2 lo, ivec2 hi, uint sampli
     float uu = dot(u, u), vv = dot(v, v), uv = dot(u, v);
     float major2 = 0.5 * (uu + vv + length(vec2(uu - vv, 2.0 * uv)));
     float major = sqrt(major2);
-    if (isnan(major) || isinf(major) || (major <= 1.0 && (pack || (sampling & 32u) == 0u)))
+    float majorFloor = (pack && imageScale >= 4) ? 1.25 : 1.0;
+    if (isnan(major) || isinf(major) || (major <= majorFloor && (pack || (sampling & 32u) == 0u)))
         return original;
     float minor = abs(dx.x * dy.y - dx.y * dy.x) / max(major, 1e-6);
     int limit = int(sampling & 15u);
+    if (pack && imageScale >= 4) limit = min(limit, 4);
     float width = max(1.0, max(minor, major / float(limit)));
     int count = int(clamp(ceil(major / (baseOnly ? 1.0 : width)), 1.0, float(limit)));
     vec2 direction = uu >= vv ? vec2(major2 - vv, uv) : vec2(uv, major2 - uu);
@@ -494,7 +496,8 @@ uint anisotropicPixel(vec2 at, vec2 dx, vec2 dy, ivec2 lo, ivec2 hi, uint sampli
     ivec2 patchStart = max(ivec2(0), lo * imageScale - origin);
     ivec2 patchEnd = min(size, (hi + 1) * imageScale - origin);
     ivec2 firstTap = ivec2(0), lastTap = size - 1;
-    int lod = baseOnly ? 0 : int(clamp(floor(log2(width) + 0.5), 0.0, 11.0));
+    float lodBias = (pack && imageScale >= 4) ? 0.75 : 0.5;
+    int lod = baseOnly ? 0 : int(clamp(floor(log2(width) + lodBias), 0.0, 11.0));
     int level = 0;
     uint levelOffset = 0u;
     for (; level < lod && any(greaterThan(size, ivec2(1))); level++) {
@@ -520,8 +523,13 @@ uint anisotropicPixel(vec2 at, vec2 dx, vec2 dy, ivec2 lo, ivec2 hi, uint sampli
     for (int i = 0; i < count; ++i, tap += step) {
         vec2 pos = clamp(tap, vec2(0), vec2(size));
         if ((pack || owned) && level == 0) {
-            vec4 value = linearTexels(pos + vec2(origin), lo, hi, imageScale);
-            sum += vec4(value.rgb, value.a * 255.0);
+            if (pack && imageScale >= 4 && (sampling & 32u) == 0u) {
+                uint c = samplePixel(ivec2(floor(pos + vec2(origin) + boundaryNudge(imageScale))), lo, hi, imageScale);
+                if ((c >> 24) != 0u) sum += vec4(rgb8(c), 255.0);
+            } else {
+                vec4 value = linearTexels(pos + vec2(origin), lo, hi, imageScale);
+                sum += vec4(value.rgb, value.a * 255.0);
+            }
         } else {
             sum += mipLinear(base, levelOffset, size, pos, firstTap, lastTap, level == 0, resident, owned);
         }

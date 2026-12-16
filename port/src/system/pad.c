@@ -258,7 +258,8 @@ static void loadBindings(void) {
     }
     bind.loaded = 1;
     settingsDescribe("key_up", "key_<button>, pad_<button>: the keys (SDL key names, two at most, separated by a "
-                               "comma, or none) and the gamepad input (an SDL gamepad button name, lefttrigger, "
+                               "comma, or none; use Comma for the comma key) and the gamepad input "
+                               "(an SDL gamepad button name, lefttrigger, "
                                "righttrigger or none) for each PS1 button");
     settingsDescribe("pad_stick_dpad", "pad_stick_dpad: 1 if the left stick also drives the D-pad");
     for (int i = 0; i < PAD_BUTTONS; i++) {
@@ -277,11 +278,13 @@ static void loadBindings(void) {
                 while (*t == ' ') {
                     t++;
                 }
-                SDL_Scancode code = SDL_strcasecmp(t, "none") == 0 ? SDL_SCANCODE_UNKNOWN : SDL_GetScancodeFromName(t);
-                if (code == SDL_SCANCODE_UNKNOWN && SDL_strcasecmp(t, "none") != 0) {
-                    fprintf(stderr, "pad: %s: unknown key '%s'\n", key, t);
+                if (SDL_strcasecmp(t, "none") == 0) {
+                    continue;
                 }
-                if (code != SDL_SCANCODE_UNKNOWN) {
+                SDL_Scancode code = SDL_strcasecmp(t, "Comma") == 0 ? SDL_SCANCODE_COMMA : SDL_GetScancodeFromName(t);
+                if (code == SDL_SCANCODE_UNKNOWN) {
+                    fprintf(stderr, "pad: %s: unknown key '%s'\n", key, t);
+                } else {
                     bind.keys[i][n++] = code;
                 }
             }
@@ -358,9 +361,11 @@ static void saveKeys(int button) {
     char key[32], value[96] = "";
     snprintf(key, sizeof(key), "key_%s", buttonInfo[button].name);
     for (int k = 0; k < PAD_KEYS; k++) {
-        if (bind.keys[button][k] != SDL_SCANCODE_UNKNOWN) {
+        SDL_Scancode code = bind.keys[button][k];
+        if (code != SDL_SCANCODE_UNKNOWN) {
+            const char* name = code == SDL_SCANCODE_COMMA ? "Comma" : SDL_GetScancodeName(code);
             size_t n = strlen(value);
-            snprintf(value + n, sizeof(value) - n, "%s%s", n > 0 ? "," : "", SDL_GetScancodeName(bind.keys[button][k]));
+            snprintf(value + n, sizeof(value) - n, "%s%s", n > 0 ? "," : "", name);
         }
     }
     settingsSet(key, value[0] != '\0' ? value : "none");
@@ -943,6 +948,7 @@ int padDeviceEvent(const SDL_Event* event) {
 /* battlespeed.c: the in-battle battle speed control, its key and its pad
  * button (weak: pad tests link this file without it). */
 extern int battleSpeedKey(int scancode, int mod) __attribute__((weak));
+extern int gameSpeedToggleKey(int scancode, int mod) __attribute__((weak));
 extern void battleSpeedPad(unsigned buttons) __attribute__((weak));
 /* selectchord.c: a live Select chord of the port's is kept from the game
  * (weak, as battlespeed.c's). */
@@ -964,6 +970,12 @@ static void keyDown(SDL_Scancode key, SDL_Keymod mod) {
 #endif
     /* the menu's sections' keys (uihooks.h: diagnostics.cpp's, shaders.cpp's), ahead of these */
     if (diagnosticsHotkey((int)key, (int)mod) || shaderPresetHotkey((int)key, (int)mod)) {
+        return;
+    }
+    /* uiEvent takes binding capture before live keys get here. The open
+     * check also covers keys passed through by the menu and scripted keys. */
+    if (gameSpeedToggleKey != NULL && key != SDL_SCANCODE_F1 && key != SDL_SCANCODE_AC_BACK &&
+        !uiIsOpen() && !keyBound(key) && gameSpeedToggleKey((int)key, (int)mod)) {
         return;
     }
     if (battleSpeedKey != NULL && battleSpeedKey((int)key, (int)mod)) {

@@ -106,6 +106,14 @@ static struct {
 static int autoShown, rowOpen;
 static float winW, winH;
 
+/* The settings menu: the touch's mouse pressed on a control, its events the pad's until it lifts. */
+static int menuMouseHeld;
+
+static void releaseAll(void) {
+    for (int f = 0; f < FINGERS; f++) fingers[f].used = 0;
+    menuMouseHeld = 0;
+}
+
 /* The display cutouts, x0 y0 x1 y1 in fractions of the window (cutouts above). */
 #define MAX_CUTOUTS 8
 static float cutouts[MAX_CUTOUTS][4];
@@ -130,6 +138,14 @@ int touchMode(void) {
 
 void touchSetMode(int mode) {
     settingsSet("touch_pad", mode == 1 ? "on" : mode == 0 ? "off" : "auto");
+    if (mode == 0 && touchMode() == 0) releaseAll();
+}
+
+/* The setting can also change without touchSetMode. */
+static int touchDisabled(void) {
+    if (touchMode() != 0) return 0;
+    releaseAll();
+    return 1;
 }
 
 int touchLayout(void) {
@@ -562,20 +578,13 @@ static void fingerUp(SDL_FingerID id, float x, float y, int cancelled) {
     }
 }
 
-static void releaseAll(void) {
-    for (int f = 0; f < FINGERS; f++) fingers[f].used = 0;
-}
-
-/* The settings menu: the touch's mouse pressed on a control, its events the pad's until it lifts. */
-static int menuMouseHeld;
-
 int touchEvent(const SDL_Event* e) {
     switch (e->type) {
     case SDL_EVENT_FINGER_DOWN:
     case SDL_EVENT_FINGER_MOTION:
     case SDL_EVENT_FINGER_UP:
     case SDL_EVENT_FINGER_CANCELED:
-        if (touchMode() == 0) return 0;
+        if (touchDisabled()) return 0;
         windowSize(e->tfinger.windowID);
         if (e->type == SDL_EVENT_FINGER_DOWN) {
             fingerDown(e->tfinger.fingerID, e->tfinger.x * winW, e->tfinger.y * winH);
@@ -599,7 +608,6 @@ int touchEvent(const SDL_Event* e) {
     case SDL_EVENT_WILL_ENTER_BACKGROUND:
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         releaseAll(); /* no finger lifts while the app is away */
-        menuMouseHeld = 0;
         return 0;
     default:
         return 0;
@@ -631,7 +639,7 @@ static int fingerTracked(SDL_FingerID id) {
 }
 
 int touchMenuEvent(const SDL_Event* e) {
-    if (touchMode() == 0) return 0;
+    if (touchDisabled()) return 0;
     switch (e->type) {
     case SDL_EVENT_FINGER_DOWN: {
         int shown = touchShown();
@@ -761,10 +769,12 @@ static unsigned short heldBits(void) {
 
 unsigned short touchVBlank(void) {
     runScript();
+    if (touchDisabled()) return 0;
     return heldBits();
 }
 
 int touchButtonHeld(const char* name) {
+    if (touchDisabled()) return 0;
     static const struct {
         const char* name;
         unsigned short bit;
@@ -785,6 +795,7 @@ int touchButtonHeld(const char* name) {
 int touchCamera(float* x, float* y, int* recentre) {
     *x = *y = 0;
     *recentre = 0;
+    if (touchDisabled()) return 0;
     int any = 0;
     for (int f = 0; f < FINGERS; f++)
         any |= fingers[f].used && (fingers[f].kind == TOUCH_STICK_RIGHT || fingers[f].kind == TOUCH_RECENTRE);

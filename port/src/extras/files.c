@@ -293,6 +293,9 @@ int xgBundleParse(const uint8_t* d, int size, XgBundle* b) {
     if (first != 4 * count + 4 && !hasEnd) {
         return 0;
     }
+    if (hasEnd && 8 + 4 * (uint64_t)count > (uint64_t)size) {
+        return 0; /* the end offset would lie past the data */
+    }
     uint32_t prev = first;
     for (uint32_t i = 1; i < count; i++) {
         uint32_t o = rd32(d + 4 + 4 * i);
@@ -531,8 +534,9 @@ int xgWdsPresets(const uint8_t* d, int size) {
     if (size < 0x30 || memcmp(d, "wds ", 4) != 0) {
         return 0;
     }
-    int n = (int)rd32(d + 0x1C) + 1;
-    return n > 0 && 0x30 + n * 16 <= size ? n : 0;
+    /* In 64 bits: a last index near 2^28 or 2^31 must not wrap the count or its size. */
+    uint64_t n = (uint64_t)rd32(d + 0x1C) + 1;
+    return 0x30 + n * 16 <= (uint64_t)size ? (int)n : 0;
 }
 
 int xgWdsBank(const uint8_t* d, int size) {

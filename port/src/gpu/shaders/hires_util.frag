@@ -16,6 +16,8 @@
 //              (or its scratch), checking and setting the mask per pixel
 //   MOVE_UP    an overlapping vertical scroll, one invocation per row chain
 //   FILL, SUBTRACT  large flat true-colour rectangles (vk.c hiFlatPrefix)
+//   RESCALE    resample hi-res VRAM detail from an earlier scale (oldN in src0.x)
+//              so static HD screens survive scale changes instead of snapping to 1x
 
 const int OP_REPLICATE = 0;
 const int OP_LOAD = 1;
@@ -25,6 +27,7 @@ const int OP_BLUR = 4;
 const int OP_FILL = 5;
 const int OP_SUBTRACT = 6;
 const int OP_MOVE_UP = 7;
+const int OP_RESCALE = 8;
 
 const uint MASK = 0x1000000u;
 
@@ -112,6 +115,29 @@ void main() {
         ivec3 front = ivec3(pc.flags, pc.flags >> 8, pc.flags >> 16) & 255;
         ivec3 c = max(back - front, ivec3(0));
         store(p, (dst & 0x02000000u) | uint(c.r | (c.g << 8) | (c.b << 16)));
+        return;
+    }
+    if (pc.op == OP_RESCALE) {
+        int oldN = pc.src0.x;
+        ivec2 maxS = pc.ref0 - 1;
+        vec2 pos = (vec2(p) + 0.5) * (float(oldN) / float(pc.n)) - 0.5;
+        vec2 clamped = clamp(pos, vec2(0.0), vec2(maxS));
+        ivec2 s0 = ivec2(floor(clamped));
+        ivec2 s1 = min(s0 + 1, maxS);
+        vec2 f = clamped - vec2(s0);
+        uint w00 = imageLoad(privatePicture, s0).r;
+        uint w10 = imageLoad(privatePicture, ivec2(s1.x, s0.y)).r;
+        uint w01 = imageLoad(privatePicture, ivec2(s0.x, s1.y)).r;
+        uint w11 = imageLoad(privatePicture, s1).r;
+        vec3 c00 = vec3(w00 & 255u, (w00 >> 8) & 255u, (w00 >> 16) & 255u);
+        vec3 c10 = vec3(w10 & 255u, (w10 >> 8) & 255u, (w10 >> 16) & 255u);
+        vec3 c01 = vec3(w01 & 255u, (w01 >> 8) & 255u, (w01 >> 16) & 255u);
+        vec3 c11 = vec3(w11 & 255u, (w11 >> 8) & 255u, (w11 >> 16) & 255u);
+        vec3 c = mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+        uvec3 rgb = uvec3(clamp(round(c), vec3(0.0), vec3(255.0)));
+        ivec2 sn = clamp(ivec2(floor((vec2(p) + 0.5) * (float(oldN) / float(pc.n)))), ivec2(0), maxS);
+        uint upper = imageLoad(privatePicture, sn).r & 0xFF000000u;
+        store(p, rgb.r | (rgb.g << 8) | (rgb.b << 16) | upper);
         return;
     }
     ivec2 q = p / pc.n;

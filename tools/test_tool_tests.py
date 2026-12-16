@@ -154,7 +154,109 @@ name = "test_ok_variant"
         text = ("      - name: Tool tests\n        run: |\n          rc=0\n"
                 "          for t in beetle build_release \\\n                   pc_link; do\n"
                 "            echo \"::group::tools/test_$t.py\"\n            python3 \"tools/test_$t.py\" || rc=1\n")
-        self.assertEqual(T.ci_list(text), {"beetle", "build_release", "pc_link"})
+        self.assertEqual(T.ci_list(text), ["beetle", "build_release", "pc_link"])
+
+    def test_ci_loop_requires_python(self):
+        text = ('for t in a b \\\n'
+                '         c; do\n'
+                '  echo "::group::tools/test_$t.py"\n'
+                '  echo "::endgroup::"\n'
+                'done\n')
+        self.assertIsNone(T.ci_list(text))
+        self.assertIsNone(T.ci_list(text + 'python3 "tools/test_$t.py"\n'))
+
+    def test_ci_loop_accepts_python_invocation(self):
+        for command in ('python3 "tools/test_$t.py"', 'python3 tools/test_$t.py', 'python tools/test_$t.py'):
+            with self.subTest(command=command):
+                text = ('for t in a b \\\n'
+                        '         c; do\n'
+                        '  echo "::group::tools/test_$t.py"\n'
+                        f'  {command} || rc=1\n'
+                        '  echo "::endgroup::"\n'
+                        'done\n')
+                self.assertEqual(T.ci_list(text), ["a", "b", "c"])
+
+    def test_repeated_tokens_in_continued_ci_loop(self):
+        workflow = self.tools / T.CI[0]
+        workflow.parent.mkdir(parents=True)
+        entries = T.load(self.manifest)
+        for entry in entries:
+            if entry["file"] in {"test_ok.py", "test_fail.py"}:
+                entry["ci"] = True
+
+        loop = ('for t in ok \\\n'
+                '  {tokens}; do\n'
+                '  python3 "tools/test_$t.py"\n'
+                'done\n')
+        workflow.write_text(loop.format(tokens="ok fail"))
+        self.assertEqual(T.check(entries, self.tools), [
+            f"{T.display(workflow.resolve())}: duplicate token 'ok' in the public CI tool-test loop",
+        ])
+
+        workflow.write_text(loop.format(tokens="fail"))
+        self.assertEqual(T.check(entries, self.tools), [])
+
+    def test_ci_markers_must_be_booleans(self):
+        workflow = self.tools / T.CI[0]
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text('for t in ok; do\n  python3 "tools/test_$t.py"\ndone\n')
+        manifest = MANIFEST.replace('file = "test_fail.py"', 'file = "test_fail.py"\nci = false')
+        self.manifest.write_text(manifest.replace('file = "test_ok.py"', 'file = "test_ok.py"\nci = "false"'))
+        self.assertEqual(T.check(T.load(self.manifest), self.tools), [
+            "test_ok (test_ok.py): ci is 'false', not true or false",
+            "test_ok.py: the public CI runs it, but its entry is not marked ci",
+        ])
+
+        self.manifest.write_text(manifest.replace('file = "test_ok.py"', 'file = "test_ok.py"\nci = true'))
+        self.assertEqual(T.check(T.load(self.manifest), self.tools), [])
+
+    def test_development_layout_requires_port_ci_template(self):
+        private_list = self.tools / "publish" / "paths-private.txt"
+        private_list.parent.mkdir()
+        private_list.write_text("tools/test_fail.py\n")
+        entries = T.load(self.manifest)
+        for entry in entries:
+            if entry["file"] == "test_fail.py":
+                entry["private"] = True
+            if entry["file"] == "test_ok.py":
+                entry["ci"] = True
+
+        workflow_text = 'for t in ok; do\n  python3 "tools/test_$t.py"\ndone\n'
+        diagnostic = ("tools/publish/repo-port/.github/workflows/ci.yml: missing template; "
+                      "cannot compare the public CI tool-test loop without it")
+        self.assertEqual(T.check(entries, self.tools), [diagnostic])
+
+        public_workflow = self.tools.parent / ".github" / "workflows" / "ci.yml"
+        public_workflow.parent.mkdir(parents=True)
+        public_workflow.write_text(workflow_text)
+        self.assertEqual(T.check(entries, self.tools), [diagnostic])
+        public_workflow.unlink()
+
+        template = self.tools / "publish/repo-port/.github/workflows/ci.yml"
+        template.parent.mkdir(parents=True)
+        template.write_text(workflow_text)
+        self.assertEqual(T.check(entries, self.tools), [])
+
+    def test_standalone_layout_does_not_require_ci_workflow(self):
+        entries = T.load(self.manifest)
+        next(entry for entry in entries if entry["file"] == "test_ok.py")["ci"] = True
+        self.assertEqual(T.check(entries, self.tools), [])
+
+    def test_ci_marker_requires_the_python_filename(self):
+        workflow = self.tools / T.CI[0]
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text('for t in ok; do\n  python3 "tools/test_$t.py"\ndone\n')
+
+        self.manifest.write_text(MANIFEST.replace('file = "test_ok.py"', 'file = "test_ok.py"\nci = true'))
+        self.assertEqual(T.check(T.load(self.manifest), self.tools), [])
+
+        (self.tools / "test_ok.py").rename(self.tools / "test_ok.sh")
+        self.manifest.write_text(MANIFEST.replace('file = "test_ok.py"', 'file = "test_ok.sh"\nci = true'))
+        self.assertEqual(T.check(T.load(self.manifest), self.tools), [
+            "test_ok (test_ok.sh): the public CI loop only runs tools/test_<name>.py, "
+            "so the ci marker cannot apply",
+            "test_ok.py: the public CI runs it, but its entry is not marked ci",
+        ])
 
     def test_ci_entry_without_file(self):
         workflow = self.tools / T.CI[0]
@@ -168,6 +270,7 @@ name = "test_ok_variant"
         diagnostic = "missing_file (): file is not a tools/test_*.py|test_*.sh|check_*.py name"
         expected = [
             diagnostic,
+            "missing_file (): the public CI loop only runs tools/test_<name>.py, so the ci marker cannot apply",
             "missing_file (): tools/gates.sh runs it too: give it that run, not tool-tests",
             "missing_file (): tools/port_tests.py runs it too: give it that run, not tool-tests",
         ]

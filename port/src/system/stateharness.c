@@ -37,12 +37,12 @@ static struct {
 
 static void harnessParseSaves(const char* e, int safe) {
     while (e != NULL && *e != '\0' && harness.saveCount < 16) {
-        unsigned long v;
-        int n = 0;
-        if (sscanf(e, "%lu:%n", &v, &n) < 1 || n == 0) {
+        char* vblankEnd;
+        long long v = strtoll(e, &vblankEnd, 10);
+        if (vblankEnd == e || *vblankEnd != ':' || v < 0 || v > UINT32_MAX) {
             break;
         }
-        const char* path = e + n;
+        const char* path = vblankEnd + 1;
         const char* end = strchr(path, ',');
         size_t len = end != NULL ? (size_t)(end - path) : strlen(path);
         harness.saves[harness.saveCount].vblank = (uint32_t)v;
@@ -62,34 +62,44 @@ static void harnessParse(void) {
         snprintf(harness.load, sizeof harness.load, "%s", e);
     }
     for (e = envText("XG_STATE_SLOT_SAVE"); e != NULL && *e != '\0' && harness.slotSaveCount < 16;) {
-        unsigned long v, slot;
-        int n = 0;
-        if (sscanf(e, "%lu:%lu%n", &v, &slot, &n) < 2 || n == 0) {
+        char* end;
+        long long v = strtoll(e, &end, 10);
+        if (end == e || *end != ':' || v < 0 || v > UINT32_MAX) {
+            break;
+        }
+        e = end + 1;
+        long long slot = strtoll(e, &end, 10);
+        if (end == e || (*end != ',' && *end != '\0') || slot < 1 || slot > STATE_SLOTS) {
             break;
         }
         harness.slotSaves[harness.slotSaveCount].vblank = (uint32_t)v;
         harness.slotSaves[harness.slotSaveCount].slot = (int)slot;
         harness.slotSaveCount++;
-        e = e[n] == ',' ? e + n + 1 : NULL;
+        e = *end == ',' ? end + 1 : NULL;
     }
     e = envText("XG_STATE_SLOT_LOAD");
     if (e != NULL) {
-        unsigned long v, slot;
-        int n = 0;
-        if (sscanf(e, "%lu:%lu%n", &v, &slot, &n) == 2 && e[n] == '\0') {
+        char* end;
+        long long v = 0;
+        long long slot = strtoll(e, &end, 10);
+        if (end != e && *end == ':') {
+            v = slot;
+            e = end + 1;
+            slot = strtoll(e, &end, 10);
+        }
+        if (end != e && *end == '\0' && v >= 0 && v <= UINT32_MAX &&
+            slot >= 1 && slot <= STATE_SLOTS) {
             harness.slotLoadAt = (uint32_t)v;
-            harness.slotLoad = (int)slot;
-        } else if (sscanf(e, "%lu%n", &slot, &n) == 1 && e[n] == '\0') {
             harness.slotLoad = (int)slot;
         }
     }
     e = envText("XG_STATE_EVERY");
-    if (e != NULL) {
-        unsigned long v;
-        int n = 0;
-        if (sscanf(e, "%lu:%n", &v, &n) >= 1 && n > 0 && v > 0) {
+    if (e != NULL && *e >= '0' && *e <= '9') {
+        char* end;
+        long long v = strtoll(e, &end, 10);
+        if (*end == ':' && v > 0 && v <= UINT32_MAX) {
             harness.every = (uint32_t)v;
-            snprintf(harness.everyPath, sizeof harness.everyPath, "%s", e + n);
+            snprintf(harness.everyPath, sizeof harness.everyPath, "%s", end + 1);
         }
     }
 }

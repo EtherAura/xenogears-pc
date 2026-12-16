@@ -32,6 +32,24 @@ void expect(std::initializer_list<sfx::Sound> sounds, const char* message) {
     requests.clear();
 }
 
+void checkHeldDirection() {
+    State state;
+    require(state.quietUntil == 0, "a fresh state should have no active quiet window");
+    state.frame(10, 2, false, {false, true});
+    expect({}, "a held direction without a step should suppress MOVE on a visible focus change");
+    require(state.lastNav == 2, "a held non-step frame should track the new focus");
+
+    state.frame(11, 3, false, {true, true});
+    expect({sfx::MOVE}, "a held repeat step with a focus change should request exactly one MOVE");
+    require(state.quietUntil == 15, "a repeat MOVE should set the quiet deadline four frames later");
+
+    state.frame(14, 4, false, {});
+    expect({}, "a focus change after release should stay quiet on the last quiet frame");
+    require(state.quietUntil == 15, "a quiet frame after release should keep the repeat deadline");
+    state.frame(15, 5, false, {});
+    expect({sfx::MOVE}, "a focus change after release should request exactly one MOVE at the deadline");
+}
+
 void checkExplicitSound(sfx::Sound sound, const char* message) {
     State state;
     sfx::play(sound);
@@ -73,5 +91,6 @@ int main() {
 
     checkExplicitSound(sfx::BUZZ, "BUZZ should suppress both automatic requests");
     checkExplicitSound(sfx::BACK, "BACK should suppress both automatic requests");
+    checkHeldDirection();
     return 0;
 }

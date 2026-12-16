@@ -22,13 +22,16 @@ u8 battleConfigs[0x220];
 u8 requestedBattleConfig, battleTransitionEffect, battleInitVar0, battleInitVar1, victoryFanfarePlayed;
 s32 pcRetryAvailable(void);
 void pcRetryArm(void);
-int pcGauntletState(void) { return 0; } /* no gauntlet (port/src/system/gauntlet.c) */
+static int gauntletState;
+int pcGauntletState(void) { return gauntletState; }
 
 static void fill(int seed) {
     memset(&gameState, seed, sizeof(gameState));
     memset(overlayStateSaveBlock, seed + 1, sizeof(overlayStateSaveBlock));
 #if !VERSION_JP
-    savedPartyIsOnGear[0] = savedPartyIsOnGear[1] = savedPartyIsOnGear[2] = seed + 2;
+    savedPartyIsOnGear[0] = seed + 2;
+    savedPartyIsOnGear[1] = seed + 6;
+    savedPartyIsOnGear[2] = seed + 8;
 #endif
     memset(battleConfigs, seed + 3, sizeof(battleConfigs));
     requestedBattleConfig = seed + 4;
@@ -45,7 +48,9 @@ static int same(int seed) {
     memset(configs, seed + 3, sizeof(configs));
     return !memcmp(&g, &gameState, sizeof(g)) && !memcmp(block, overlayStateSaveBlock, sizeof(block)) &&
 #if !VERSION_JP
-           savedPartyIsOnGear[2] == seed + 2 &&
+           savedPartyIsOnGear[0] == seed + 2 &&
+           savedPartyIsOnGear[1] == seed + 6 &&
+           savedPartyIsOnGear[2] == seed + 8 &&
 #endif
            !memcmp(configs, battleConfigs, sizeof(configs)) && requestedBattleConfig == (u8)(seed + 4) &&
            battleTransitionEffect == (u8)(seed + 5) && battleInitVar1 == (seed & 1);
@@ -93,6 +98,28 @@ static int native(void) {
     testSetEnv("XG_BATTLE_RETRY", "0");
     CHECK(!pcRetryAvailable());
 
+    /* Starting a battle with Retry off discards the previous checkpoint. */
+    testSetEnv("XG_BATTLE_RETRY", "1");
+    fill(0x91);
+    pcRetryCheckpoint();
+    CHECK(pcRetryAvailable());
+    pcRetryArm();
+    CHECK(pcRetryArmed());
+    battleInitVar0 = 0;
+
+    testSetEnv("XG_BATTLE_RETRY", "0");
+    fill(0x92);
+    pcRetryCheckpoint();
+
+    testSetEnv("XG_BATTLE_RETRY", "1");
+    CHECK(!pcRetryAvailable());
+    battleInitVar0 = 0x5a;
+    pcRetryArm();
+    CHECK(!pcRetryArmed() && battleInitVar0 == 0x5a);
+    fill(0x93);
+    CHECK(!pcRetryRestore() && same(0x93));
+    battleInitVar0 = 0;
+
     /* The retried battle keeps its reward class though it starts as a chain. */
     testSetEnv("XG_BATTLE_RETRY", "1");
     pcGameplayRandomBattle(3);
@@ -102,10 +129,43 @@ static int native(void) {
     pcRetryCheckpoint();
     pcRetryArm();
     CHECK(pcRetryRestore());
+
+    /* battleMain captures the restarted battle before setting up rewards. */
+    battleInitVar0 = 0;
+    fill(0x62);
+    pcRetryCheckpoint();
+    CHECK(pcRetryAvailable());
+    pcGameplayBattleStart(requestedBattleConfig, 1);
+    CHECK(pcGameplayBattleClass() == GAMEPLAY_BATTLE_RANDOM);
+
+    /* The second loss needs a fresh choice and restores the new checkpoint. */
+    fill(0x75);
+    CHECK(!pcRetryRestore() && same(0x75) && battleInitVar0 == 0);
+    pcRetryArm();
+    CHECK(battleInitVar0 == (u8)(0x62 + 4 + 1));
+    CHECK(pcRetryRestore());
+    CHECK(same(0x62));
+    battleInitVar0 = 0;
     pcGameplayBattleStart(requestedBattleConfig, 1);
     CHECK(pcGameplayBattleClass() == GAMEPLAY_BATTLE_RANDOM);
     pcGameplayBattleStart(requestedBattleConfig, 1); /* a real chain after it */
     CHECK(pcGameplayBattleClass() == GAMEPLAY_BATTLE_SCRIPTED);
+
+    /* An active gauntlet fight offers Retry with the setting off. */
+    testSetEnv("XG_BATTLE_RETRY", "0");
+    CHECK(!pcGameplayBattleRetry());
+    gauntletState = 2;
+    fill(0x73);
+    pcRetryCheckpoint();
+    CHECK(pcRetryAvailable());
+    CHECK(!pcRetryArmed());
+    pcRetryArm();
+    CHECK(pcRetryArmed());
+    fill(0x84);
+    CHECK(pcRetryRestore());
+    CHECK(same(0x73));
+    CHECK(!pcRetryArmed());
+    gauntletState = 0;
     return 0;
 }
 #endif

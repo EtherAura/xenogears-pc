@@ -32,8 +32,13 @@
  *   --show            "field_speed=<n> battle_speed=<n>"
  *   --set-field N     fieldSpeedSetChosen(N), then --show
  *   --set-battle N    battleSpeedSetChosen(N), then --show
+ *   --seed-field-choice              save 2x for both field speed keys
+ *   --select-field-off pin|override   select Off while 4x is active
+ *   --expect-field N LAST_FAST       check the saved choice and last fast speed
  */
 #include <math.h>
+#include <stdarg.h>
+#include <string.h>
 
 #include "../hw.c"
 #include "../battlespeed.c"
@@ -66,6 +71,43 @@ int netplayActive(void) { return online; }
 static uint32_t cdQueued;
 uint32_t spuCdQueued(void) { return cdQueued; }
 void spuSync(double now) { (void)now; }
+
+/* The notice (gpu/present.c presentNotice; fieldspeed.c and battlespeed.c
+ * declare it weak, so these are the ones both call): how many, and the last
+ * one's format, reason and first argument. Every caller in those two files
+ * passes one int. */
+static int notes;
+static const char* noteFmt;
+static const char* noteWhy;
+static int noteArg;
+static void noteClear(void) {
+    notes = 0;
+    noteFmt = noteWhy = NULL;
+    noteArg = -1;
+}
+void presentNotice(const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    notes++;
+    noteFmt = fmt;
+    noteWhy = NULL;
+    noteArg = va_arg(ap, int);
+    va_end(ap);
+}
+void presentNoticeWhy(const char* why, const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    notes++;
+    noteFmt = fmt;
+    noteWhy = why;
+    noteArg = va_arg(ap, int);
+    va_end(ap);
+}
+/* Exactly one notice since noteClear: fmt with arg, and why (NULL: none). */
+static int noteIs(const char* fmt, const char* why, int arg) {
+    return notes == 1 && noteFmt != NULL && strcmp(noteFmt, fmt) == 0 &&
+           (why == NULL ? noteWhy == NULL : noteWhy != NULL && strcmp(noteWhy, why) == 0) && noteArg == arg;
+}
 
 /* What the game shows (gpu/wide.c's pcWideSetMode and pcWideBlock). */
 static int kind = PC_WIDE_KERNEL;
@@ -164,6 +206,21 @@ static int show(void) {
     return 0;
 }
 
+static int expectSetting(const char* key, int expected) {
+    int actual = settingsInt(key, -1);
+    if (actual == expected) return 1;
+    fprintf(stderr, "%s: expected %d, got %d (-1 means missing or invalid)\n", key, expected, actual);
+    return 0;
+}
+
+static int selectFieldOff(int pin) {
+    /* Distinguish the held 4x from the remembered 2x. */
+    if (pin) settingsPin("field_speed", "4");
+    if (!expectSetting("field_speed", 4)) return 1;
+    fieldSpeedSetChosen(0);
+    return expectSetting("field_speed", pin ? 4 : 0) ? 0 : 1;
+}
+
 static const int others[] = {PC_WIDE_KERNEL, PC_WIDE_BATTLE, PC_WIDE_BATTLING, PC_WIDE_MENU, PC_WIDE_MOVIE};
 static const int places[] = {PC_WIDE_FIELD, PC_WIDE_WORLDMAP};
 static const int fast[] = {2, 4};
@@ -180,7 +237,24 @@ int main(int argc, char** argv) {
             battleSpeedSetChosen(atoi(argv[2]));
             return show();
         }
-        fprintf(stderr, "usage: fieldspeedtest [--show | --set-field N | --set-battle N]\n");
+        if (argc == 2 && strcmp(argv[1], "--seed-field-choice") == 0) {
+            settingsSetInt("field_speed", 2);
+            settingsSetInt("field_speed_last_fast", 2);
+            if (settingsSave()) return 0;
+            fprintf(stderr, "could not save the field speed fixture\n");
+            return 1;
+        }
+        if (argc == 3 && strcmp(argv[1], "--select-field-off") == 0) {
+            if (strcmp(argv[2], "pin") == 0) return selectFieldOff(1);
+            if (strcmp(argv[2], "override") == 0) return selectFieldOff(0);
+        }
+        if (argc == 4 && strcmp(argv[1], "--expect-field") == 0) {
+            int choice = expectSetting("field_speed", atoi(argv[2]));
+            int lastFast = expectSetting("field_speed_last_fast", atoi(argv[3]));
+            return choice && lastFast ? 0 : 1;
+        }
+        fprintf(stderr, "usage: fieldspeedtest [--show | --set-field N | --set-battle N | "
+                        "--seed-field-choice | --select-field-off pin|override | --expect-field N LAST_FAST]\n");
         return 2;
     }
     setEnv("XG_CLOCK", "step");
@@ -577,6 +651,18 @@ int main(int argc, char** argv) {
             pcTransitionMenu(0);
         }
 
+        /* A way in that starts while the last stretch was left idle (after a
+         * state load, say, with no way out between): the new way in clears
+         * the idle mark and runs at T. */
+        transitionSpeedSetChosen(1);
+        pcTransitionMenu(1);
+        pcTransitionMenuIdle(1);
+        CHECK(vblank() == 1);
+        pcTransitionMenu(1);
+        CHECK(vblank() == T && steady(8, T));
+        pcTransitionMenu(0);
+        transitionSpeedSetChosen(0);
+
         /* A room change (transitionFields): its stretch at T; the new room's
          * fade-in after it, the player in control, at the field's own speed. */
         pcWideSetMode(PC_WIDE_FIELD);
@@ -611,6 +697,57 @@ int main(int argc, char** argv) {
         pcTransitionRoom(1); /* an exit to the world map: the field mode ends without transitionFields */
         CHECK(vblank() == T);
         pcFieldWideExit();
+        CHECK(vblank() == 1 && steady(6, 1));
+
+        /* A battle's way in (xg-g87xt): from the encounter's roll on the field
+         * or the world map, across the field's mode end and the loader (the
+         * shatter, no battle frames yet), at T; from the battle's first frame
+         * on, Battle speed's: 1x with it off, its own speed with it on. */
+        section = "battle transitions";
+        for (int p = 0; p < 2; p++) {
+            pcWideSetMode(places[p]);
+            transitionSpeedSetChosen(0);
+            pcTransitionBattle(1); /* off: the mark changes nothing */
+            CHECK(steady(6, 1));
+            pcTransitionBattle(0);
+            transitionSpeedSetChosen(1);
+            CHECK(steady(4, 1)); /* the field or the world map itself */
+            pcTransitionBattle(1); /* the encounter: the field waits for the battle's module and music */
+            CHECK(vblank() == T);
+            double g0 = hwNow(), a0 = hwAudioTime(g0);
+            CHECK(steady(12, T));
+            double g1 = hwNow(), a1 = hwAudioTime(g1);
+            CHECK(fabs((a1 - a0) - (g1 - g0) / T) < 1e-9); /* the music at its tempo */
+            pcFieldWideExit(); /* the mode's end: the room's mark goes, the battle's stays */
+            pcWideSetMode(PC_WIDE_BATTLE);
+            CHECK(steady(30, T)); /* the shatter and the loads */
+            stateSave(&before); /* in a state */
+            pcTransitionBattle(0); /* the battle's first frame */
+            CHECK(battle(20, 0, 1)); /* Battle speed off: 1x */
+            stateLoad(&before);
+            CHECK(vblank() == T && steady(8, T));
+            pcTransitionBattle(0);
+            battleSpeedSetChosen(2);
+            CHECK(battle(20, 0, 2) && battle(10, 1, 1) && battle(5, 0, 2)); /* its own speed; the player's turn at 1x */
+            pcTransitionBattle(1); /* a chained battle's loader: the battle's speed until its frames are BATTLE_GAP old */
+            CHECK(steady(BATTLE_GAP - 1, 2) && vblank() == T && steady(8, T));
+            pcTransitionBattle(0);
+            CHECK(battle(10, 0, 2));
+            battleSpeedSetChosen(0);
+            for (int i = 0; i < BATTLE_GAP + 1; i++) hwWaitVSync();
+            pcWideSetMode(places[p]);
+            CHECK(steady(6, 1));
+        }
+        pcTransitionBattle(1); /* the rules hold */
+        CHECK(vblank() == T);
+        online = 1;
+        CHECK(steady(10, 1));
+        online = 0;
+        replaying = 1;
+        CHECK(steady(10, 1));
+        replaying = 0;
+        CHECK(vblank() == T);
+        transitionSpeedReset(); /* a soft reset */
         CHECK(vblank() == 1 && steady(6, 1));
         transitionSpeedSetChosen(0);
         CHECK(transitionSpeedChosen() == 0 && hwGameSpeed() == 1);
@@ -656,9 +793,31 @@ int main(int argc, char** argv) {
         online = 1; /* online: a note, and 1x stays */
         CHECK(fieldSpeedStep() == 1 && fieldSpeedChosen() == 1);
         online = 0;
+        /* The notices: the new speed, or online the reason and 1x with the
+         * chosen speed kept; off, none. */
+        fieldSpeedSetChosen(0);
+        noteClear();
+        CHECK(fieldSpeedStep() == 0 && notes == 0);
+        fieldSpeedSetChosen(1);
+        noteClear();
+        CHECK(fieldSpeedStep() == 1 && fieldSpeedChosen() == 2 && noteIs("Field speed %dx", NULL, 2));
+        fieldSpeedSetChosen(4);
+        noteClear();
+        CHECK(fieldSpeedStep() == 1 && fieldSpeedChosen() == 1 && noteIs("Field speed %dx", NULL, 1));
+        online = 1;
+        for (int s = 2; s <= 4; s += 2) {
+            fieldSpeedSetChosen(s);
+            noteClear();
+            CHECK(fieldSpeedStep() == 1 && fieldSpeedChosen() == s &&
+                  noteIs("Field speed %dx", "Online play stays at 1x", 1));
+        }
+        online = 0;
+        fieldSpeedSetChosen(1);
     }
     for (int o = 0; o < 5; o++) { /* the menus over them, a battle's loading, the kernel's screens, the movie mode */
         pcWideSetMode(others[o]);
+        noteClear();
+        CHECK(fieldSpeedStep() == 0 && notes == 0); /* off the screen: no notice */
         CHECK(fieldSpeedStep() == 0 && battleSpeedKey(SDL_SCANCODE_TAB, 0) == 0);
         battleSpeedPad(SEL | R2);
         battleSpeedPad(0);
@@ -743,6 +902,27 @@ int main(int argc, char** argv) {
     }
     fieldSpeedSetChosen(0);
     CHECK(fieldSpeedChosen() == 0 && battleSpeedChosen() == 0);
+
+    section = "toggle";
+    pcWideSetMode(PC_WIDE_FIELD);
+    settingsUnset("field_speed_last_fast");
+    settingsUnset("battle_speed_last_fast");
+    fieldSpeedSetChosen(1);
+    CHECK(gameSpeedToggleKey(SDL_SCANCODE_SPACE, 0) == 1);
+    CHECK(fieldSpeedChosen() == 2 && battleSpeedChosen() == 2 && vblank() == 2);
+    fieldSpeedSetChosen(4);
+    CHECK(gameSpeedToggleKey(SDL_SCANCODE_SPACE, 0) == 1);
+    CHECK(fieldSpeedChosen() == 0 && battleSpeedChosen() == 0 && vblank() == 1);
+    CHECK(gameSpeedToggleKey(SDL_SCANCODE_SPACE, 0) == 1);
+    CHECK(fieldSpeedChosen() == 4 && battleSpeedChosen() == 2 && vblank() == 4);
+    CHECK(battleSpeedKey(SDL_SCANCODE_TAB, 0) == 1 && fieldSpeedChosen() == 1);
+    CHECK(gameSpeedToggleKey(SDL_SCANCODE_SPACE, 0) == 1 && fieldSpeedChosen() == 0);
+    CHECK(gameSpeedToggleKey(SDL_SCANCODE_SPACE, 0) == 1 && fieldSpeedChosen() == 4);
+    settingsPin("field_speed", "2");
+    CHECK(gameSpeedToggleKey(SDL_SCANCODE_SPACE, 0) == 1 && fieldSpeedChosen() == 2 && battleSpeedChosen() == 0);
+    settingsUnpinAll();
+    CHECK(fieldSpeedChosen() == 4 && settingsInt("field_speed_last_fast", 0) == 4);
+    fieldSpeedSetChosen(0);
 
     SDL_Quit();
     printf("Field speed: %d checks passed\n", checks);

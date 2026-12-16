@@ -35,12 +35,14 @@ void parCopy(const ParCopyJob* jobs, int count);
 void parCopyShutdown(void);
 
 /* At most this many helpers from the next start of them on (0: the caller
- * alone, every call; PARCOPY_HELPERS is the most and the default). */
-void parCopyLimit(int helpers);
+ * alone, every call; PARCOPY_HELPERS is the most and the default). Any long
+ * is taken: below 0 acts as 0, above PARCOPY_HELPERS as PARCOPY_HELPERS. */
+void parCopyLimit(long helpers);
 
-/* For the test: the helpers parCopy has (0 before its first large call, or
- * where they could not be started), and all of them told apart from the
- * caller by how many pieces each kind copied in the last call. */
+/* For XG_STATE_LOG's capture line (savestate.c) and the test: the helpers
+ * parCopy has (0 before its first large call, after parCopyShutdown, or where
+ * they could not be started), and all of them told apart from the caller by
+ * how many pieces each kind copied in the last call. */
 int parCopyHelpers(void);
 void parCopyLast(int* byCaller, int* byHelpers);
 

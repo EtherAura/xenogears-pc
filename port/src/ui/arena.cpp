@@ -35,6 +35,7 @@ extern "C" {
 #include "system/arena.h"
 #include "system/gamedata.h"
 #include "system/netplay.h"
+#include "system/netplay_settings.h"
 #include "system/pad.h"
 #include "system/settings.h"
 }
@@ -1335,8 +1336,9 @@ bool onlineStatus() {
 void onlineBlock(OnlineMatch mode) {
     if (!O.loaded) {
         O.loaded = true;
-        O.port = settingsInt("netplay_port", 7461);
-        O.delay = settingsInt("netplay_delay", 3);
+        // Clamped as the widgets below clamp an edit: a value edited by hand in settings.ini never reaches a session.
+        O.port = netplaySavedPort(settingsGet("netplay_port"));
+        O.delay = netplaySavedDelay(settingsGet("netplay_delay"));
         const char* a = settingsGet("netplay_address");
         if (a != nullptr) snprintf(O.address, sizeof O.address, "%s", a);
     }

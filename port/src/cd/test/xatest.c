@@ -38,16 +38,6 @@ void spuCdSubmit(const int16_t* lr, int frames, int rate) {
     submittedRate = rate;
 }
 
-void cdSwapBytes(void* a, void* b, size_t n) {
-    unsigned char* x = a;
-    unsigned char* y = b;
-    for (size_t i = 0; i < n; i++) {
-        unsigned char t = x[i];
-        x[i] = y[i];
-        y[i] = t;
-    }
-}
-
 /* ---- synthetic sectors ---- */
 
 enum {

@@ -47,26 +47,37 @@ void presentNoticeWhy(const char* why, const char* fmt, ...) __attribute__((weak
 static int fieldChosen, fieldChosenValid;
 static unsigned fieldChosenRevision;
 
-static int clampChosen(int v) {
+static int clampFieldChosen(int v) {
     return v <= 0 ? 0 : v == 1 ? 1 : v <= 3 ? 2 : 4;
 }
 
 int fieldSpeedChosen(void) {
     if (!fieldChosenValid || fieldChosenRevision != settingsRevision()) {
-        fieldChosen = clampChosen(settingsInt("field_speed", 0));
+        fieldChosen = clampFieldChosen(settingsInt("field_speed", 0));
         fieldChosenRevision = settingsRevision(); /* after the read: the first one loads the file */
         fieldChosenValid = 1;
     }
     return fieldChosen;
 }
 
-void fieldSpeedSetChosen(int speed) {
+/* The shared toggle writes both choices with a single settingsSave. */
+void fieldSpeedStoreChosen(int speed) {
     settingsDescribe("field_speed", "field_speed: 0 off (default); 1, 2 or 4: the field and the world map at that speed "
                                     "(music at its tempo), stepped there with field_speed_key or the gamepad's Select+R2; "
                                     "menus, movies and battles keep their own");
-    settingsSetInt("field_speed", clampChosen(speed));
-    settingsSave();
+    speed = clampFieldChosen(speed);
+    if (settingsPinned("field_speed")) return;
+    int previous = settingsOverride("field_speed") == NULL ? fieldSpeedChosen() : 0;
+    if (speed > 1 || previous > 1) {
+        settingsSetInt("field_speed_last_fast", speed > 1 ? speed : previous);
+    }
+    settingsSetInt("field_speed", speed);
     fieldChosenValid = 0;
+}
+
+void fieldSpeedSetChosen(int speed) {
+    fieldSpeedStoreChosen(speed);
+    settingsSave();
 }
 
 int fieldSpeedOnScreen(void) {
@@ -132,10 +143,12 @@ int transitionSpeedChosen(void) {
 
 void transitionSpeedSetChosen(int on) {
     settingsDescribe("speedup_transitions", "speedup_transitions: 1 runs the main menu's way in from the field and the "
-                                            "world map (their fade, the load, the menu's opening), its way out and a "
+                                            "world map (their fade, the load, the menu's opening), its way out, a "
                                             "room change the player walks into on the field (the fade or strips, the "
-                                            "new room's load) at 4x; a scene's own room changes, the menu itself, the "
-                                            "field and every other screen keep their speed. "
+                                            "new room's load) and a battle's way in (a random encounter's wait on "
+                                            "the field or the world map, the shatter and the battle's load) at 4x; a "
+                                            "scene's own room changes, the menu itself, the field, the battle and "
+                                            "every other screen keep their speed. "
                                             "0 (default): the original transitions");
     settingsSetInt("speedup_transitions", on != 0);
     settingsSave();
@@ -145,11 +158,15 @@ void transitionSpeedSetChosen(int on) {
 /* The game's side (pc_speedup.h): the field or the world map is between
  * asking for the main menu and having the screen back (transitionMenu), and
  * inside that the menu's loop waits for the player (transitionIdle); or the
- * field is changing rooms (transitionRoom). Kept whatever the setting says,
- * so turning it on in the middle of one finds them. */
+ * field is changing rooms (transitionRoom); or a battle is on its way in,
+ * from the encounter or the loader's start to its first frame
+ * (transitionBattle: the field's mode end, which clears transitionRoom,
+ * leaves it). Kept whatever the setting says, so turning it on in the middle
+ * of one finds them. */
 static int transitionMenu;
 static int transitionIdle;
 static int transitionRoom;
+static int transitionBattle;
 
 void pcTransitionMenu(int on) {
     transitionMenu = on != 0;
@@ -164,12 +181,16 @@ void pcTransitionRoom(int on) {
     transitionRoom = on != 0;
 }
 
+void pcTransitionBattle(int on) {
+    transitionBattle = on != 0;
+}
+
 void transitionSpeedReset(void) {
-    transitionMenu = transitionIdle = transitionRoom = 0;
+    transitionMenu = transitionIdle = transitionRoom = transitionBattle = 0;
 }
 
 int transitionSpeedWanted(void) {
-    if (!transitionSpeedChosen() || !((transitionMenu && !transitionIdle) || transitionRoom)) {
+    if (!transitionSpeedChosen() || !((transitionMenu && !transitionIdle) || transitionRoom || transitionBattle)) {
         return 1;
     }
     return HW_GAME_SPEED_MAX;
@@ -182,4 +203,5 @@ void fieldSpeedStateIo(XgState* s) {
     XG_STATE_VAR(s, transitionMenu); /* absent in an older state: 0, no transition */
     XG_STATE_VAR(s, transitionIdle);
     XG_STATE_VAR(s, transitionRoom);
+    XG_STATE_VAR(s, transitionBattle); /* absent in an older state: 0 */
 }

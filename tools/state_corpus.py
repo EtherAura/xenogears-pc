@@ -93,6 +93,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -677,6 +678,28 @@ def state_lines(log: str) -> list[str]:
     return [line for line in log.splitlines() if line.startswith("state:")]
 
 
+def state_failure_detail(log: str, code: int) -> str:
+    """Keep the game's last state messages, or the startup failure that preceded them."""
+    lines = state_lines(log)
+    if lines:
+        return "; ".join(lines[-3:])
+    error = re.search(r"(?m)^SDL_(?:Init|CreateWindow): .+", log)
+    if error:
+        if ":err:win:get_desktop_window failed to start explorer" in log:
+            return f"{error[0]} (Wine could not start Explorer for the desktop)"
+        if ":err:winediag:nodrv_CreateWindow " in log:
+            return f"{error[0]} (Wine could not load a display driver)"
+        return error[0]
+    started = re.search(r"(?m)^(?:release|present|vulkan|xenogears): ", log)
+    detail = "game startup logged, no state messages" if started else "no game startup marker in log"
+    if os.name == "posix" and code < 0:
+        try:
+            return f"{signal.Signals(-code).name}, {detail}"
+        except ValueError:
+            pass  # An unfamiliar runner status still gets its numeric exit below.
+    return detail
+
+
 @dataclass
 class Loaded:
     """What a reader made of a corpus case (check_load)."""
@@ -719,7 +742,7 @@ def file_schema_mac(key_file: Path, schema: Path) -> Path:
 
 def check_load(reader: Build, corpus: Path, rec: dict, work: Path, discs: Path | None = None,
                tolerate: int = 0, logs: tuple = ("invariants", "sweep"), keep: bool = False,
-               same_install: bool = False) -> Loaded:
+               same_install: bool = False, *, require_relocation: bool = False) -> Loaded:
     """Load one corpus case in a reader and hold it to the writer's continuation. The definition of "the
     invariants hold for 600 vblanks" (docs/CANONICAL_STATES.md 9.3) used by the corpus' own verification
     and by the state-compat gate:
@@ -749,6 +772,9 @@ def check_load(reader: Build, corpus: Path, rec: dict, work: Path, discs: Path |
     backward direction) is only ever that: no release lists a later build's schema (stateschemas_released.h),
     so a release that checks schemas takes one only by its installation's MAC. Without it (the forward
     direction, another platform's slot) the reader has only its list of published releases' schemas.
+
+    require_relocation: replay the same image at a different address. Require its own schema line to
+    confirm a nonzero load bias and a converted load, even when the launcher exits successfully.
 
     corpus and work may be relative (gates.sh passes --corpora work/state-corpus): they are made absolute
     before the game, which runs in its own folder, is handed paths in them (its pad script above all: one it
@@ -790,20 +816,35 @@ def check_load(reader: Build, corpus: Path, rec: dict, work: Path, discs: Path |
     if refused:
         problems.append("refused: " + refused.group(0)[len("state: "):])
     elif not loaded:
-        problems.append("no load (" + ("; ".join(state_lines(log)[-3:]) or "the log says nothing of slot 1") + ")")
+        problems.append(f"no load ({state_failure_detail(log, code)})")
     else:
         how = "converted" if ", converted from " in loaded.group(0) else "raw"
-        same = reader.image_id() == rec.get("image_id", rec["build"])
+        image_id = reader.image_id()
+        same = image_id == rec.get("image_id", rec["build"])
         if same and how != "raw" and "image_id" not in rec:
             problems.append("the writer's own build converted its slot instead of loading it raw")
         elif not same and how != "converted":
             problems.append("another build loaded the slot without converting it")
+        if require_relocation:
+            match = sc.LOAD_BIAS.search(log)
+            if not match:
+                problems.append("no schema line confirms the reader's load bias")
+            elif not same or match[1] != image_id:
+                problems.append("relocation replay ran a different image")
+            elif not int(match[2], 16):
+                problems.append("relocation replay ran at the preferred base")
+            elif how != "converted":
+                problems.append("relocation replay loaded the slot without converting it")
         warn = re.search(r"in \d+ ms: (\d+) encode and (\d+) decode warnings", log)
         if warn and int(warn.group(2)):
-            notes.append(f"{warn.group(2)} decode warnings")
+            count = int(warn.group(2))
+            notes.append(f"{count} decode warning{'s' if count != 1 else ''}")
+            # A passing load normally discards port.log. Keep the converter's reasons with the counts.
+            notes.extend(re.findall(r"(?m)^state: +(decode \d+ .+)", log))
         carried = re.search(r"(\d+) values? not carried", log)
         if carried:
-            notes.append(f"{carried.group(1)} values not carried")
+            count = int(carried.group(1))
+            notes.append(f"{count} value{'s' if count != 1 else ''} not carried")
     if code != 0:
         problems.append(f"exit {code}" + (" (timed out)" if code in (124, 137) else ""))
     counts = []
@@ -849,7 +890,7 @@ def make_case(build: Build, case: Case, work: Path, discs: Path | None, verify: 
     log = (work / "w" / "port.log").read_text(errors="replace")
     where = f"{build.config}/{case.id}"
     if code != 0:
-        raise CorpusError(f"{where}: the writer exited {code} ({'; '.join(state_lines(log)[-2:]) or 'no state line'})")
+        raise CorpusError(f"{where}: the writer exited {code} ({state_failure_detail(log, code)})")
     saved = re.search(r"state: saving \S*slot1\.xgs at vblank (\d+)", log)
     slot = states / "slot1.xgs"
     if not saved or not slot.is_file() or "State saved (slot 1)" not in log:
@@ -1268,7 +1309,16 @@ class ReleaseCache:
         if self.assets_from is not None:
             d = self.assets_from / tag / "digests.json"
             if d.is_file():
-                return json.loads(d.read_text()).get(name, "").removeprefix("sha256:") or None
+                try:
+                    digests = json.loads(d.read_text(encoding="utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                    raise CorpusError(f"{tag}: {d.name} is not valid UTF-8 JSON") from error
+                if not isinstance(digests, dict):
+                    raise CorpusError(f"{tag}: {d.name} must contain a JSON object")
+                digest = digests.get(name, "")
+                if not isinstance(digest, str):
+                    raise CorpusError(f"{tag}: {d.name} digest for {name} must be a string")
+                return digest.removeprefix("sha256:") or None
             return None
         if self.offline:
             return None
@@ -1292,9 +1342,13 @@ class ReleaseCache:
         path = folder / name
         with self.lock:
             record = folder / "verified.json"
-            if local is None and path.is_file() and record.is_file():
-                done = json.loads(record.read_text())
-                if done.get("sha256") == sha256(path) and (expect is None or done["sha256"] == expect):
+            if local is None and path.is_file():
+                try:
+                    done = json.loads(record.read_text()) if record.is_file() else None
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                    done = None
+                digest = done.get("sha256") if isinstance(done, dict) else None
+                if isinstance(digest, str) and digest == sha256(path) and (expect is None or digest == expect):
                     return path
             folder.mkdir(parents=True, exist_ok=True)
             tmp = Path(tempfile.mkdtemp(prefix=".fetch-", dir=folder))
@@ -1316,6 +1370,8 @@ class ReleaseCache:
                 if has_sum:
                     text = (tmp / f"{name}.sha256").read_text()
                     if text != f"{got}  {name}\n":
+                        if local is not None:
+                            raise CorpusError(f"{tag}: {local} does not match {side}")
                         raise CorpusError(f"{tag}: {name} does not match its published {name}.sha256")
                     checks.append("sha256 asset")
                 if api is not None:
@@ -1348,8 +1404,12 @@ class ReleaseCache:
         top = self.root / tag / f"unpacked-{digest[:16]}"
         folder = top / tarball_name(tag).removesuffix(".tar.gz")
         with self.lock:
-            if (top / ".complete").is_file() and folder.is_dir():
-                return folder
+            marker = top / ".complete"
+            try:
+                if folder.is_dir() and marker.is_file() and marker.read_text().strip() == digest:
+                    return folder
+            except (OSError, UnicodeDecodeError):
+                pass
             shutil.rmtree(top, ignore_errors=True)
             (self.root / tag).mkdir(parents=True, exist_ok=True)
             tmp = Path(tempfile.mkdtemp(prefix=".unpack-", dir=self.root / tag))
@@ -1403,6 +1463,8 @@ def safe_extract(tarball: Path, dest: Path, top: str) -> None:
             archive.extractall(dest, members=members, filter="data")
     except (tarfile.TarError, EOFError) as error:
         raise CorpusError(f"{tarball.name}: not a release tarball ({error})") from error
+    if not (dest / top).is_dir():
+        raise CorpusError(f"{tarball.name}: missing root directory {top}/")
 
 
 # ---- commands -------------------------------------------------------------------------------------------

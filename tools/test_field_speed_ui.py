@@ -107,6 +107,7 @@ COMMON = r"""
 @INCLUDES@
 #include <string>
 extern "C" {
+int gameSpeedToggleKey(int scancode, int mod);
 static const char* stubNames[2048];
 static int stubCount;
 long fixtureStub(const char* name) {
@@ -132,12 +133,13 @@ ROW_FX = COMMON + r"""
 static struct {
     int click, selects, rows;
     bool opening; // the first frame: the page lists its groups, Speed is chosen
-    std::string id, preview, labels, keys, notes, before, last, hints, groups;
+    std::string id, preview, battlePreview, labels, keys, notes, before, last, hints, groups;
 } fx;
 // The row the page is in (options.cpp's own record of it): Field speed's dropdown, lines and note are kept.
 static bool fieldRow() { return menu::opt::pg.rowLabel == "Field speed"; }
 namespace skin {
 bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
+    if (strcmp(id, "##battle_speed") == 0) fx.battlePreview = preview;
     if (!fieldRow()) return false; // every other row's dropdown stays closed
     fx.id = id;
     fx.preview = preview ? preview : "(null)";
@@ -207,15 +209,17 @@ int main(int argc, char** argv) {
     for (int a = 1; a < argc; a++) {
         fx = {};
         menu::opt::rowsNow.clear();
-        fx.click = atoi(argv[a]);
+        const bool toggle = strcmp(argv[a], "toggle") == 0;
+        fx.click = toggle ? -1 : atoi(argv[a]);
+        if (toggle && !gameSpeedToggleKey(SDL_SCANCODE_SPACE, 0)) return 2;
         fieldSets = battleSets = 0;
         fieldLast = -1;
         menu::gameplaySection();
         printf("frame\tclick=%d\trows=%d\tid=%s\tpreview=%s\tlabels=%s\tkeys=%s\tnotes=%s\tbefore=%s\tfieldSets=%d\t"
-               "fieldLast=%d\tbattleSets=%d\tfield=%d\tbattle=%d\thint=%s\n",
+               "fieldLast=%d\tbattleSets=%d\tfield=%d\tbattle=%d\tbattlePreview=%s\thint=%s\n",
                fx.click, fx.rows, fx.id.c_str(), fx.preview.c_str(), fx.labels.c_str(), fx.keys.c_str(),
                fx.notes.c_str(), fx.before.c_str(), fieldSets, fieldLast, battleSets, fieldSpeedChosen(),
-               battleSpeedChosen(), fx.hints.c_str());
+               battleSpeedChosen(), fx.battlePreview.c_str(), fx.hints.c_str());
     }
     stubsOut();
     return 0;
@@ -414,6 +418,47 @@ int main(int argc, char** argv) {
 """
 
 CAPTURE_FX = COMMON + INI_READER + r"""
+static bool menuOpen;
+extern "C" int uiIsOpen() { return menuOpen; }
+// Route the prompt as uiEvent does in the menu. Let all other keys reach pad.c
+// so the guard is exercised even for keys the settings screen passes through.
+extern "C" int uiEvent(const SDL_Event* event) {
+    return menuOpen && menu::capturing() && menu::captureEvent(event);
+}
+
+static void speedKeyGuards(int cross) {
+    if (!SDL_Init(SDL_INIT_EVENTS)) abort();
+    SDL_Event press = {};
+    press.type = SDL_EVENT_KEY_DOWN;
+    press.key.scancode = SDL_SCANCODE_SPACE;
+    auto send = [&] {
+        if (!SDL_PushEvent(&press)) abort();
+        padPumpEvents();
+    };
+    send();
+    const int enabled = fieldSpeedChosen();
+    menuOpen = true;
+    send();
+    const int whileOpen = fieldSpeedChosen();
+    menu::startCapture(false, cross, 1);
+    send();
+    const int captured = padKey(cross, 1) == SDL_SCANCODE_SPACE && !menu::capturing();
+    const int whileCapturing = fieldSpeedChosen();
+    menuOpen = false;
+    send();
+    const int whileBound = fieldSpeedChosen();
+    padSetKey(cross, 1, SDL_SCANCODE_UNKNOWN);
+    settingsSet("speed_key", "none");
+    send();
+    const int whileDisabled = fieldSpeedChosen();
+    settingsSet("speed_key", "B");
+    press.key.scancode = SDL_SCANCODE_B;
+    send();
+    printf("op\tenabled=%d\topen=%d\tcaptured=%d\tcapture=%d\tbound=%d\tdisabled=%d\trebound=%d\n",
+           enabled, whileOpen, captured, whileCapturing, whileBound, whileDisabled, fieldSpeedChosen());
+    SDL_Quit();
+}
+
 namespace menu::opt {
 bool beginSubmenu(const char* id, const char* label, const char*, const char*) {
     return strcmp(id, "bindings") == 0 && strcmp(label, "Button bindings") == 0;
@@ -693,6 +738,11 @@ int main(int argc, char** argv) {
         for (int k = 0; k < PAD_KEYS; k++) original[b][k] = padKey(b, k);
     }
     if (cross < 0 || circle < 0) return 2;
+    if (argc == 2 && strcmp(argv[1], "speed-key-guards") == 0) {
+        speedKeyGuards(cross);
+        stubsOut();
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "default-keys") == 0) {
         controlsDefaultKeys(cross);
         stubsOut();
@@ -910,9 +960,8 @@ def row_checks(exe: Path, work: Path, check, kind: str | None) -> str:
     ini = work / "row.ini"
     ini.unlink(missing_ok=True)
     f = play(exe, ini, ["-1"], kind)[0]
-    check(f["rows"] == "1" and f["keys"] == "field_speed field_speed_key" and f["before"] == "Battle speed",
-          "row: Field speed is drawn once, right after Battle speed, with the keys field_speed and field_speed_key "
-          "(its control's binding)", str(f))
+    check(f["rows"] == "1" and f["keys"] == "field_speed field_speed_key speed_key" and f["before"] == "Battle speed",
+          "row: Field speed follows Battle speed and lists both key bindings", str(f))
     check(f["id"] == "##field_speed" and f["labels"] == "Off,1x,2x,4x", "row: the dropdown ##field_speed lists Off, 1x, 2x, 4x",
           f"{f['id']} {f['labels']}")
     check(f["preview"] == "Off" and num(f, "fieldSets", "battleSets", "field") == (0, 0, 0) and "field_speed" not in keys(ini),
@@ -957,6 +1006,26 @@ def row_checks(exe: Path, work: Path, check, kind: str | None) -> str:
     check(f["preview"] == "4x" and num(f, "fieldSets", "battleSets") == (0, 0) and ini.read_text() == saved,
           "row: XG_FIELD_SPEED=4 shows 4x for the run, calls no setter and leaves field_speed=0 in the file", f["preview"])
     return f["keys"]
+
+
+def toggle_checks(exe: Path, work: Path, check) -> None:
+    ini = work / "toggle.ini"
+    enabled, = play(exe, ini, ["toggle"], "row")
+    check((enabled["battlePreview"], enabled["preview"]) == ("2x", "2x"),
+          "toggle: default Space immediately shows 2x in both F1 rows", str(enabled))
+    ini.write_text("battle_speed=4\nfield_speed=2\nspeedup=1\n")
+    disabled, = play(exe, ini, ["toggle"], "row")
+    check((disabled["battlePreview"], disabled["preview"]) == ("Off", "Off")
+          and keys(ini).get("speedup") == "1",
+          "toggle: both F1 rows show Off and the separate Speedup setting stays on", str(disabled))
+    reloaded, restored = play(exe, ini, ["-1", "toggle"], "row")
+    check((reloaded["battlePreview"], reloaded["preview"]) == ("Off", "Off")
+          and (restored["battlePreview"], restored["preview"]) == ("4x", "2x"),
+          "toggle: a fresh process starts Off and restores the independent factors", str(restored))
+    pinned, = play(exe, ini, ["toggle"], "row", XG_BATTLE_SPEED="2", XG_FIELD_SPEED="4")
+    check((pinned["battlePreview"], pinned["preview"]) == ("2x", "4x")
+          and (keys(ini).get("battle_speed"), keys(ini).get("field_speed")) == ("4", "2"),
+          "toggle: session overrides stay in effect and the saved factors stay intact", str(pinned))
 
 
 def registry_checks(exe: Path, work: Path, check, kind: str | None, row_keys: str) -> None:
@@ -1172,6 +1241,11 @@ def registry_checks(exe: Path, work: Path, check, kind: str | None, row_keys: st
 
 
 def capture_checks(exe: Path, work: Path, check) -> None:
+    speed_ini = work / "speed-key.ini"
+    guarded, = play(exe, speed_ini, ["speed-key-guards"], "capture")
+    check(num(guarded, "enabled", "open", "captured", "capture", "bound", "disabled", "rebound")
+          == (2, 2, 1, 2, 2, 2, 0),
+          "toggle: menu, capture, game-button binding and none suppress the toggle; rebinding works", str(guarded))
     ini = work / "capture.ini"
     original = b"# keyboard capture fixture\nkey_cross=X,V\nkey_circle=C\n"
     ini.write_bytes(original)
@@ -1348,6 +1422,7 @@ def main() -> int:
         print(f"      row fixture: production options.cpp and sections.cpp, {n} generated stubs; by hand: "
               f"{HAND_STUBS['row']}")
         row_keys = row_checks(row, work, check, "row")
+        toggle_checks(row, work, check)
         registry, n = fixtures.build("registry", "registry")
         print(f"      registry fixture: production options.cpp, {n} generated stubs; by hand: {HAND_STUBS['registry']}")
         registry_checks(registry, work, check, "registry", row_keys)

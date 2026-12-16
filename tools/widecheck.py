@@ -165,9 +165,19 @@ def run(args) -> int:
         d.mkdir(parents=True)
         (out / "cards").mkdir(exist_ok=True)
         env = dict(env_base, XG_DUMP_FRAMES=str(d), XG_ASPECT=aspect)
-        with open(out / f"{name}.log", "w") as log:
-            subprocess.run(["timeout", "-s", "KILL", str(args.timeout), binary], env=env, stdout=log,
-                           stderr=subprocess.STDOUT, check=False)
+        log_path = out / f"{name}.log"
+        with log_path.open("w") as log:
+            try:
+                result = subprocess.run(["timeout", "-s", "KILL", str(args.timeout), binary],
+                                        env=env, stdout=log, stderr=subprocess.STDOUT, check=False)
+            except OSError as exc:
+                print(f"widecheck: {name} capture failed to launch (no exit status): {exc} "
+                      f"(log: {log_path})", file=sys.stderr)
+                return 1
+        if result.returncode != 0:
+            print(f"widecheck: {name} capture failed with exit status {result.returncode} "
+                  f"(log: {log_path})", file=sys.stderr)
+            return 1
         dirs[name] = d
     return compare(dirs["4x3"], dirs["wide"])
 

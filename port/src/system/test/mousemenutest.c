@@ -59,6 +59,30 @@ static int checkMiss(float x, float y) {
     return 0;
 }
 
+static int checkMainMenuEdges(void) {
+    static const struct {
+        const char* name;
+        int hitX, hitY;
+        int missX, missY;
+    } edges[] = {
+        {"left", -9, 0, -10, 0},
+        {"right", 66, 0, 67, 0},
+        {"top", 0, -13, 0, -14},
+        {"bottom", 0, 10, 0, 11},
+    };
+    const int target = 3;
+    const float x = cursorPosXTable[target], y = cursorPosYTable[target];
+
+    for (size_t i = 0; i < sizeof edges / sizeof edges[0]; i++) {
+        if (checkHit(x + edges[i].hitX, y + edges[i].hitY, target, 3) ||
+            checkMiss(x + edges[i].missX, y + edges[i].missY)) {
+            fprintf(stderr, "main-menu %s edge at entry %d\n", edges[i].name, target);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void placeItemCursor(int row, int column) {
     /* The pointer glyph vertices are stored relative to (0xA0, 0x70). */
     pointerGlyph.m50_vertex[0].vx = 0x1C + ITEM_WIDTH * column - 0xA0;
@@ -225,6 +249,10 @@ int main(void) {
     }
 
     menu.m336_menuSelectedEntry = 0;
+    if (checkMainMenuEdges()) {
+        return 1;
+    }
+
     pcWideView = 80;
     if (checkHit(cursorPosXTable[1] - pcWideView, cursorPosYTable[1], 1, 1) ||
         checkMiss(cursorPosXTable[1], cursorPosYTable[1])) {

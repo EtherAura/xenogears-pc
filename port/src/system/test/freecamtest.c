@@ -5,12 +5,18 @@
  * with a negative first or gap, or a gap the period cannot hold, is refused, and a valid sweep keeps
  * its timing; XG_WORLDCAM=nan,0 gives a tilt and zoom inside the clamps on a first-person frame.
  *
- * freecam.c is included whole (its statics are checked directly); settings.c runs with
- * XG_SETTINGS=none. `freecamtest wrap|field|sweep|world` runs one part. */
+ * The public setters used by F1 also save to a scratch INI and clear launch overrides.
+ * freecam.c is included whole (its statics are checked directly).
+ * `freecamtest settings|wrap|field|sweep|world|first-person` runs one part. */
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#endif
 
 #include <SDL3/SDL.h>
 
@@ -30,13 +36,115 @@ u8 renderCharsDisabled;
 
 static uint32_t vblank = 1;
 static float stickTurn;
+static int wideMode = PC_WIDE_FIELD;
 uint32_t hwVSyncCount(void) { return vblank; }
 void padCameraInput(float* turn, float* tilt, float* zoom, int* recenter) {
     *turn = stickTurn; *tilt = 0; *zoom = 0; *recenter = 0;
 }
 void padCameraMouse(float* dx, float* dy) { (void)dx; (void)dy; }
-int pcWideGetMode(void) { return PC_WIDE_FIELD; }
+int pcWideGetMode(void) { return wideMode; }
 void presentNoticeWhy(const char* why, const char* fmt, ...) { (void)why; (void)fmt; }
+
+static const struct {
+    const char* key;
+    const char* env;
+    void (*set)(int);
+    int (*get)(void);
+} cameraSettings[] = {
+    {"free_camera", "XG_FREE_CAMERA", pcFreeCameraSet, pcFreeCameraEnabled},
+    {"free_camera_wall_transparency", "XG_FREE_CAMERA_WALL_TRANSPARENCY",
+     pcFreeCameraSetWallTransparency, pcFreeCameraWallTransparency},
+    {"first_person_look", "XG_FIRST_PERSON_LOOK", pcFirstPersonSet, pcFirstPersonEnabled},
+    {"first_person_navigation", "XG_FIRST_PERSON_NAVIGATION",
+     pcFirstPersonNavigationSet, pcFirstPersonNavigation},
+};
+
+static void checkSavedEntry(const char* saved, const char* key, int value) {
+    char entry[80];
+    snprintf(entry, sizeof(entry), "%s=%d\n", key, value);
+    size_t keyLength = strlen(key);
+    int count = 0, matches = 0;
+    for (const char* line = saved; line; ) {
+        if (strncmp(line, key, keyLength) == 0 && line[keyLength] == '=') {
+            count++;
+            matches += strncmp(line, entry, strlen(entry)) == 0;
+        }
+        const char* end = strchr(line, '\n');
+        line = end ? end + 1 : NULL;
+    }
+    if (count != 1 || matches != 1) printf("Expected one settings.ini entry: %s", entry);
+    CHECK(count == 1 && matches == 1);
+}
+
+static void checkSettingsFile(const char* path, const int* expected) {
+    char* saved = SDL_LoadFile(path, NULL);
+    CHECK(saved != NULL);
+    if (!saved) return;
+
+    checkSavedEntry(saved, "window_width", 1024);
+    checkSavedEntry(saved, "window_height", 768);
+    for (size_t i = 0; i < SDL_arraysize(cameraSettings); i++) {
+        checkSavedEntry(saved, cameraSettings[i].key, expected[i]);
+    }
+    SDL_free(saved);
+}
+
+static void testSettings(void) {
+    const char* temp = envText("TMPDIR");
+#ifdef _WIN32
+    if (!temp) temp = envText("TEMP");
+    if (!temp) temp = ".";
+#else
+    if (!temp) temp = "/tmp";
+#endif
+    SDL_Time now = 0;
+    CHECK(SDL_GetCurrentTime(&now));
+    char path[1024], dir[sizeof(path) - sizeof("/settings.ini") + 1];
+    int length = snprintf(dir, sizeof(dir), "%s/xg-freecamtest-%lld", temp, (long long)now);
+    CHECK(length > 0 && (size_t)length < sizeof(dir));
+    if (length <= 0 || (size_t)length >= sizeof(dir)) return;
+#ifdef _WIN32
+    int created = _mkdir(dir) == 0;
+#else
+    int created = mkdir(dir, 0700) == 0;
+#endif
+    CHECK(created);
+    if (!created) return;
+    snprintf(path, sizeof(path), "%s/settings.ini", dir);
+
+    static const char seeded[] =
+        "window_width=1024\nwindow_height=768\n"
+        "free_camera=1\nfree_camera_wall_transparency=1\n"
+        "first_person_look=1\nfirst_person_navigation=1\n";
+    int before = failures;
+    int seededFile = SDL_SaveFile(path, seeded, sizeof(seeded) - 1);
+    CHECK(seededFile);
+    CHECK(testSetEnv("XG_FREECAM", "") == 0);
+    CHECK(testSetEnv("XG_FREECAM_SWEEP", "") == 0);
+    int expected[SDL_arraysize(cameraSettings)];
+    for (size_t i = 0; i < SDL_arraysize(cameraSettings); i++) {
+        CHECK(testSetEnv(cameraSettings[i].env, "0") == 0);
+        expected[i] = 1;
+    }
+    if (failures == before) {
+        CHECK(testSetEnv("XG_SETTINGS", path) == 0);
+        if (failures == before) {
+            for (size_t i = 0; i < SDL_arraysize(cameraSettings); i++) {
+                /* The first 1 equals the saved value. The second changes it on disk. */
+                CHECK(cameraSettings[i].get() == 0);
+                for (int step = 0; step < 4; step++) {
+                    int value = step % 2 == 0;
+                    cameraSettings[i].set(value);
+                    expected[i] = value;
+                    checkSettingsFile(path, expected);
+                    CHECK(cameraSettings[i].get() == value);
+                }
+            }
+        }
+    }
+    if (seededFile) CHECK(SDL_RemovePath(path));
+    CHECK(SDL_RemovePath(dir));
+}
 
 static int inRange(double a) { return isnan(a) || (a >= -M_PI && a <= M_PI); }
 
@@ -170,14 +278,92 @@ static void testWorld(void) {
     CHECK(p >= 300 - lround(WORLD_TILT_MAX * 4096 / (2 * M_PI)) && p <= 300 - lround(WORLD_TILT_MIN * 4096 / (2 * M_PI)));
 }
 
+static void checkFirstPersonCleared(s16 gameHeading) {
+    CHECK(pcFirstPersonWanted() == 0);
+    CHECK(pcFirstPersonActive() == 0);
+    CHECK(look.mouseX == 0);
+    CHECK(look.mouseY == 0);
+    CHECK(pcFirstPersonMovementHeading(gameHeading) == gameHeading);
+}
+
+static void bufferFirstPersonMouse(void) {
+    pcFirstPersonMouse(12, -7);
+    CHECK(look.mouseX == 12);
+    CHECK(look.mouseY == -7);
+}
+
+static void requestFirstPerson(void) {
+    CHECK(pcFirstPersonToggle() == 1);
+    CHECK(pcFirstPersonWanted() == 1);
+    CHECK(look.toggle == 1);
+    CHECK(pcFirstPersonActive() == 0);
+}
+
+static void testFirstPerson(void) {
+    const s16 gameHeading = -345;
+    const s16 facing = 768;
+    int savedEnabled = pcFirstPersonEnabled();
+    int savedNavigation = pcFirstPersonNavigation();
+    int savedMode = wideMode;
+
+    wideMode = PC_WIDE_FIELD;
+    pcFirstPersonSet(0);
+    CHECK(pcFirstPersonToggle() == 0);
+    CHECK(pcFirstPersonWanted() == 0);
+
+    pcFirstPersonSet(1);
+    wideMode = PC_WIDE_BATTLE;
+    CHECK(pcFirstPersonToggle() == 0);
+    CHECK(pcFirstPersonWanted() == 0);
+
+    wideMode = PC_WIDE_FIELD;
+    requestFirstPerson();
+    bufferFirstPersonMouse();
+    pcFirstPersonSet(0);
+    checkFirstPersonCleared(gameHeading);
+
+    pcFirstPersonSet(1);
+    pcFirstPersonNavigationSet(0);
+    wideMode = PC_WIDE_WORLDMAP;
+    requestFirstPerson();
+    bufferFirstPersonMouse();
+    pcFirstPersonNavigationSet(1);
+    checkFirstPersonCleared(gameHeading);
+
+    requestFirstPerson();
+    pcFirstPersonWorldFrame(0, facing, 0, 0);
+    CHECK(pcFirstPersonActive() == 1 && look.toggle == 0);
+    CHECK(pcFirstPersonMovementHeading(gameHeading) == facing);
+    bufferFirstPersonMouse();
+    pcFirstPersonSet(0);
+    checkFirstPersonCleared(gameHeading);
+
+    pcFirstPersonSet(1);
+    pcFirstPersonNavigationSet(0);
+    requestFirstPerson();
+    pcFirstPersonWorldFrame(0, facing, 0, 0);
+    CHECK(pcFirstPersonActive() == 1 && look.toggle == 0);
+    CHECK(pcFirstPersonMovementHeading(gameHeading) == gameHeading);
+    bufferFirstPersonMouse();
+    pcFirstPersonNavigationSet(1);
+    checkFirstPersonCleared(gameHeading);
+
+    pcFirstPersonNavigationSet(savedNavigation);
+    pcFirstPersonSet(savedEnabled);
+    wideMode = savedMode;
+}
+
 int main(int argc, char** argv) {
-    testSetEnv("XG_SETTINGS", "none");
+    CHECK(testSetEnv("XG_SETTINGS", "none") == 0);
+    if (failures) return 1;
     const char* part = argc > 1 ? argv[1] : "";
     int all = !*part;
+    if (all || !strcmp(part, "settings")) testSettings();
     if (all || !strcmp(part, "wrap")) testWrap();
     if (all || !strcmp(part, "sweep")) testSweep();
     if (all || !strcmp(part, "field")) testField();
     if (all || !strcmp(part, "world")) testWorld();
+    if (all || !strcmp(part, "first-person")) testFirstPerson();
     if (failures) {
         printf("free camera: %d of %d checks failed\n", failures, checks);
         return 1;

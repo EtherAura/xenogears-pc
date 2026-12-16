@@ -93,6 +93,8 @@ static void hiWideArea(int columns, int rows);
 #define hiresWideCoarseInterlockFragSpv xgSpv_hires_wide_coarse_interlock_frag
 #include "capture.frag.spv.h"
 #define captureFragSpv xgSpv_capture_frag
+#include "pack_mip.comp.spv.h"
+#define packMipCompSpv xgSpv_pack_mip_comp
 #include "hires_util.frag.spv.h"
 #define hiresUtilFragSpv xgSpv_hires_util_frag
 
@@ -469,13 +471,10 @@ void destroyHostBuffer(HostBuffer* b) {
     memset(b, 0, sizeof(*b));
 }
 
-/* A 16-bit image and its memory; nothing left made when the driver refuses either (its VkResult). */
-static VkResult tryImage16(VkImage* image, VkDeviceMemory* memory, VkImageUsageFlags usage, int w, int h) {
-    *image = VK_NULL_HANDLE;
-    *memory = VK_NULL_HANDLE;
+static VkResult makeStorageImage(VkImage* image, VkFormat format, VkImageUsageFlags usage, int w, int h) {
     VkImageCreateInfo ii = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ii.imageType = VK_IMAGE_TYPE_2D;
-    ii.format = VK_FORMAT_R16_UINT;
+    ii.format = format;
     ii.extent.width = (uint32_t)w;
     ii.extent.height = (uint32_t)h;
     ii.extent.depth = 1;
@@ -486,7 +485,14 @@ static VkResult tryImage16(VkImage* image, VkDeviceMemory* memory, VkImageUsageF
     ii.usage = usage;
     ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    VkResult r = vkCreateImage(vk.device, &ii, NULL, image);
+    return vkCreateImage(vk.device, &ii, NULL, image);
+}
+
+/* A 16-bit image and its memory; nothing left made when the driver refuses either (its VkResult). */
+static VkResult tryImage16(VkImage* image, VkDeviceMemory* memory, VkImageUsageFlags usage, int w, int h) {
+    *image = VK_NULL_HANDLE;
+    *memory = VK_NULL_HANDLE;
+    VkResult r = makeStorageImage(image, VK_FORMAT_R16_UINT, usage, w, h);
     if (r != VK_SUCCESS) {
         *image = VK_NULL_HANDLE;
         return r;
@@ -1683,6 +1689,7 @@ static int createDevice(int headless) {
     vkGetPhysicalDeviceProperties(vk.physical, &props);
 #ifdef _WIN32
     vk.radeonFifoCopy = props.vendorID == 0x1002 && transferPresent;
+    vk.radeonFifoWindowed = vk.radeonFifoCopy && envFlagOr("XG_VK_FIFO_WINDOW", 1);
 #endif
     /* On NVIDIA 620.85.02, repeated scene dispatches triggered driver work
      * that could block a copy or queue submit for 100 ms (xg-rcrqw).
@@ -1741,7 +1748,9 @@ static int createDevice(int headless) {
      * with them, 0 and 0 without; the New Game intro (its screen effect
      * included) 2 and 0; field 13 0-2 and 0; the Gear battle 0 either way
      * (xg-mrj.3.10.4). */
-    vramOwnedDeviceDefault(!powerVrCpuTilesOff);
+    /* On the RX 580 at 4x battle speed, shading overlapping effects on the
+     * CPU takes longer than reading the native tiles back from RADV. */
+    vramOwnedDeviceDefault(!powerVrCpuTilesOff, vk.env.polaris && props.deviceID == 0x67df);
     if (powerVrCpuTilesOff) gpuLog("vulkan: CPU-owned tiles off on this GPU by default (XG_CPU_OWNED=1 keeps them)");
     gpuLog("vulkan: using %s, %s", props.deviceName,
            vk.interlock ? "fragment shader interlock"
@@ -2504,6 +2513,8 @@ VkCommandBuffer recording(void) {
         f->movieHiUsed = 0;
         f->resStageUsed = 0;
         f->resCopyCount = 0;
+        f->mipJobCount = 0;
+        f->mipPalUsed = 0;
         f->spanUsed = 0;
         f->sampleCount = 0;
         f->recording = 1;
@@ -3012,12 +3023,17 @@ static uint32_t resHash(const TextureSample* s, uint64_t palette) {
 
 static void resWriteSet(FrameCtx* f) {
     VkDescriptorBufferInfo bi = {vk.resBuf != VK_NULL_HANDLE ? vk.resBuf : vk.resDummy, 0, VK_WHOLE_SIZE};
-    VkWriteDescriptorSet writes[2 + INTERP_SETS] = {{.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+    VkWriteDescriptorSet writes[3 + INTERP_SETS] = {{.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
         .dstSet = f->set, .dstBinding = RESIDENT_BINDING, .descriptorCount = 1,
         .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bi}};
     writes[1] = writes[0];
     writes[1].dstSet = f->wideTailSet;
     unsigned n = 2;
+    if (f->packMipSet != VK_NULL_HANDLE) {
+        writes[n] = writes[0];
+        writes[n].dstSet = f->packMipSet;
+        writes[n++].dstBinding = 0;
+    }
     for (int s = 0; s < INTERP_SETS; ++s) {
         if (!f->interpolationSet[s]) continue;
         writes[n] = writes[0];
@@ -4016,29 +4032,165 @@ int gvkCompactPackCache(void) {
     return 1;
 }
 
+#define MIP_PAL_WORDS 131072u /* 512 KiB per frame: 512 256-entry CLUTs */
+
+typedef struct {
+    uint32_t srcOffset, dstOffset, palOffset;
+    int32_t srcPitch, srcX, srcY, srcW, srcH, flags;
+} PackMipConstants;
+
+static int packMipReady(void) {
+    if (vk.packMipState != 0) return vk.packMipState > 0;
+    vk.packMipState = -1;
+    VkDescriptorSetLayoutBinding bindings[2] = {
+        {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
+        {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
+    };
+    VkDescriptorSetLayoutCreateInfo di = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .bindingCount = 2, .pBindings = bindings};
+    if (vkCreateDescriptorSetLayout(vk.device, &di, NULL, &vk.packMipSetLayout) != VK_SUCCESS) return 0;
+    VkPushConstantRange pc = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(PackMipConstants)};
+    VkPipelineLayoutCreateInfo li = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount = 1, .pSetLayouts = &vk.packMipSetLayout,
+        .pushConstantRangeCount = 1, .pPushConstantRanges = &pc};
+    if (vkCreatePipelineLayout(vk.device, &li, NULL, &vk.packMipLayout) != VK_SUCCESS) return 0;
+    VkShaderModule module = shaderModule(packMipCompSpv, sizeof(packMipCompSpv));
+    if (module == VK_NULL_HANDLE) return 0;
+    VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .layout = vk.packMipLayout};
+    ci.stage = (VkPipelineShaderStageCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+        .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = module, .pName = "main"};
+    VkResult res = vkCreateComputePipelines(vk.device, pipelineCacheUse(), 1, &ci, NULL, &vk.packMipPipeline);
+    vkDestroyShaderModule(vk.device, module, NULL);
+    if (res != VK_SUCCESS) {
+        vk.packMipPipeline = VK_NULL_HANDLE;
+        return 0;
+    }
+    VkDescriptorPoolSize poolSize = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * FRAMES};
+    VkDescriptorPoolCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        .maxSets = FRAMES, .poolSizeCount = 1, .pPoolSizes = &poolSize};
+    if (vkCreateDescriptorPool(vk.device, &pi, NULL, &vk.packMipPool) != VK_SUCCESS) return 0;
+    VkDescriptorSetLayout layouts[FRAMES];
+    for (int i = 0; i < FRAMES; i++) layouts[i] = vk.packMipSetLayout;
+    VkDescriptorSet sets[FRAMES];
+    VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool = vk.packMipPool, .descriptorSetCount = FRAMES, .pSetLayouts = layouts};
+    if (vkAllocateDescriptorSets(vk.device, &ai, sets) != VK_SUCCESS) return 0;
+    for (int i = 0; i < FRAMES; i++) {
+        FrameCtx* f = &vk.frames[i];
+        if (!tryHostBufferMemory(&f->mipPal, (VkDeviceSize)MIP_PAL_WORDS * 4,
+                                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0, 0)) {
+            return 0;
+        }
+        f->packMipSet = sets[i];
+        VkDescriptorBufferInfo resBi = {vk.resBuf != VK_NULL_HANDLE ? vk.resBuf : vk.resDummy, 0, VK_WHOLE_SIZE};
+        VkDescriptorBufferInfo palBi = {f->mipPal.buffer, 0, VK_WHOLE_SIZE};
+        VkWriteDescriptorSet writes[2] = {
+            {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = f->packMipSet, .dstBinding = 0,
+             .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &resBi},
+            {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = f->packMipSet, .dstBinding = 1,
+             .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &palBi},
+        };
+        vkUpdateDescriptorSets(vk.device, 2, writes, 0, NULL);
+    }
+    vk.packMipState = 1;
+    return 1;
+}
+
 /* The pending uploads of this context, before the draws that read them. */
 void resFlush(FrameCtx* f) {
-    if (f->resCopyCount == 0) {
+    if (f->resCopyCount == 0 && f->mipJobCount == 0) {
         return;
     }
-    vkCmdCopyBuffer(f->cmd, f->resStage.buffer, vk.resBuf, (uint32_t)f->resCopyCount, f->resCopies);
+    if (f->resCopyCount > 0) {
+        vkCmdCopyBuffer(f->cmd, f->resStage.buffer, vk.resBuf, (uint32_t)f->resCopyCount, f->resCopies);
+    }
+    if (f->mipJobCount > 0) {
+        if (f->resCopyCount > 0) {
+            VkMemoryBarrier2 mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+                .srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                .dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT};
+            VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+                .memoryBarrierCount = 1, .pMemoryBarriers = &mb};
+            vkCmdPipelineBarrier2(f->cmd, &di);
+        }
+        vkCmdBindPipeline(f->cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.packMipPipeline);
+        vkCmdBindDescriptorSets(f->cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.packMipLayout,
+                                0, 1, &f->packMipSet, 0, NULL);
+        int level = 0;
+        for (;;) {
+            int more = 0;
+            for (int j = 0; j < f->mipJobCount; ++j) {
+                if (f->mipJobs[j].w <= 1 && f->mipJobs[j].h <= 1) continue;
+                int nextW = (f->mipJobs[j].w + 1) / 2;
+                int nextH = (f->mipJobs[j].h + 1) / 2;
+                PackMipConstants pc = {
+                    .srcOffset = f->mipJobs[j].srcOffset,
+                    .dstOffset = f->mipJobs[j].dstOffset,
+                    .palOffset = f->mipJobs[j].palOffset,
+                    .srcPitch = f->mipJobs[j].srcPitch,
+                    .srcX = f->mipJobs[j].srcX,
+                    .srcY = f->mipJobs[j].srcY,
+                    .srcW = f->mipJobs[j].w,
+                    .srcH = f->mipJobs[j].h,
+                    .flags = level == 0 ? (1 | (f->mipJobs[j].indexed ? 2 : 0)) : 0,
+                };
+                vkCmdPushConstants(f->cmd, vk.packMipLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+                vkCmdDispatch(f->cmd, (uint32_t)(nextW + 7) / 8, (uint32_t)(nextH + 7) / 8, 1);
+                /* One 8x8 workgroup can finish the remaining levels in
+                 * shared memory. This job no longer needs host dispatches. */
+                if (nextW <= 8 && nextH <= 8) {
+                    f->mipJobs[j].w = f->mipJobs[j].h = 1;
+                    continue;
+                }
+                f->mipJobs[j].srcOffset = f->mipJobs[j].dstOffset;
+                f->mipJobs[j].dstOffset += (uint32_t)(nextW * nextH);
+                f->mipJobs[j].srcPitch = nextW;
+                f->mipJobs[j].srcX = 0;
+                f->mipJobs[j].srcY = 0;
+                f->mipJobs[j].w = nextW;
+                f->mipJobs[j].h = nextH;
+                f->mipJobs[j].indexed = 0;
+                more = 1;
+            }
+            if (!more) break;
+            VkMemoryBarrier2 mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+                .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                .srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                .dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT};
+            VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+                .memoryBarrierCount = 1, .pMemoryBarriers = &mb};
+            vkCmdPipelineBarrier2(f->cmd, &di);
+            ++level;
+        }
+    }
     VkMemoryBarrier2 mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-    mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-    mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-    mb.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+    if (f->resCopyCount > 0) {
+        mb.srcStageMask |= VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+        mb.srcAccessMask |= VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    }
+    if (f->mipJobCount > 0) {
+        mb.srcStageMask |= VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        mb.srcAccessMask |= VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    }
+    mb.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     mb.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
     VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.memoryBarrierCount = 1;
     di.pMemoryBarriers = &mb;
     vkCmdPipelineBarrier2(f->cmd, &di);
     f->resCopyCount = 0;
+    f->mipJobCount = 0;
 }
 
 /* A kept sample's place in the buffer (words), uploading it the first
  * time; -1 when it goes the span way. May hand over the context (vertex
  * reservations follow). */
 static int64_t resPlaceSample(const TextureSample* s, size_t pixels, int kind,
-                             const TextureSample* base, const TexturePackMip* packMip) {
+                             const TextureSample* base, const TexturePackMip* packMip, int64_t baseOffset) {
     int replay = kind == RES_REPLAY_IMAGE;
     int mip = kind == RES_NATIVE_MIPS || kind == RES_PACK_MIPS;
     if ((replay && vk.presentAcquired && vk.resState <= 0) || !resMake()) {
@@ -4056,7 +4208,8 @@ static int64_t resPlaceSample(const TextureSample* s, size_t pixels, int kind,
     }
     size_t bytes = indexed ? (pixels + 3) & ~(size_t)3 : pixels * 4;
     uint32_t words = (uint32_t)(bytes / 4);
-    if (bytes > RES_STAGE_BYTES) {
+    int gpuMip = kind == RES_PACK_MIPS && packMip != NULL && base != NULL && baseOffset >= 0 && packMipReady();
+    if (!gpuMip && bytes > RES_STAGE_BYTES) {
         return -1;
     }
     // Frequently changing scene patches spill to the frame, leaving the
@@ -4080,45 +4233,89 @@ static int64_t resPlaceSample(const TextureSample* s, size_t pixels, int kind,
     }
     recording(); /* begun now: a context begun later would drop its pending copies */
     FrameCtx* f = frame();
-    if (f->resStageUsed + bytes > RES_STAGE_BYTES) {
-        if (replay && vk.presentAcquired) return -1;
-        endBatch();
-        submitFrame(NULL, NULL);
-        recording();
-        f = frame();
-    }
-    if (f->resStage.buffer == VK_NULL_HANDLE) {
-        createHostBuffer(&f->resStage, RES_STAGE_BYTES, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 0);
-    }
-    if (f->resCopyCount == f->resCopyCap) {
-        int cap = f->resCopyCap ? f->resCopyCap * 2 : 64;
-        VkBufferCopy* n = realloc(f->resCopies, (size_t)cap * sizeof(VkBufferCopy));
-        if (n == NULL) {
-            return -1;
-        }
-        f->resCopies = n;
-        f->resCopyCap = cap;
-    }
-    /* A replacement tail may be several MiB. Only generate it on a
-     * resident miss with room. The resident key follows the source
-     * image, crop and CLUT even if the CPU-side variant is evicted. */
-    TextureSample generated;
-    if (packMip && !texturePackMipSample(base, packMip, &generated)) return -1;
-    uint8_t* dst = f->resStage.map + f->resStageUsed;
-    if (indexed) {
-        memcpy(dst, s->indices, pixels); /* little-endian: index i is byte i of the words */
-        memset(dst + pixels, 0, bytes - pixels);
-    } else {
-        const uint8_t* rgba = packMip ? generated.rgba : s->rgba;
-        uint32_t* d = (uint32_t*)dst;
-        for (size_t j = 0; j < pixels; j++) {
-            const uint8_t* p = rgba + j * 4;
-            d[j] = p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-        }
-    }
     uint32_t offset = vk.resTopWords;
-    f->resCopies[f->resCopyCount++] = (VkBufferCopy){f->resStageUsed, (VkDeviceSize)offset * 4, bytes};
-    f->resStageUsed += (bytes + 15) & ~(size_t)15;
+    if (gpuMip) {
+        uint32_t palOffset = 0;
+        if (base->indices != NULL) {
+            if (f->mipPalUsed + 256u > MIP_PAL_WORDS) {
+                endBatch();
+                submitFrame(NULL, NULL);
+                recording();
+                f = frame();
+            }
+            palOffset = f->mipPalUsed;
+            uint32_t* palDst = (uint32_t*)f->mipPal.map + palOffset;
+            for (int i = 0; i < 256; ++i) {
+                uint16_t c = packMip->palette->palette[i];
+                uint32_t r = (c & 31u);
+                uint32_t g = (c >> 5) & 31u;
+                uint32_t b = (c >> 10) & 31u;
+                r = (r << 3) | (r >> 2);
+                g = (g << 3) | (g >> 2);
+                b = (b << 3) | (b >> 2);
+                uint32_t a = c == 0 ? 0u : (c & 0x8000u) ? 128u : 255u;
+                palDst[i] = r | (g << 8) | (b << 16) | (a << 24);
+            }
+            f->mipPalUsed += 256u;
+        }
+        if (f->mipJobCount == f->mipJobCap) {
+            int cap = f->mipJobCap ? f->mipJobCap * 2 : 64;
+            void* n = realloc(f->mipJobs, (size_t)cap * sizeof(*f->mipJobs));
+            if (n == NULL) return -1;
+            f->mipJobs = n;
+            f->mipJobCap = cap;
+        }
+        f->mipJobs[f->mipJobCount++] = (typeof(f->mipJobs[0])){
+            .srcOffset = (uint32_t)baseOffset,
+            .dstOffset = offset,
+            .palOffset = palOffset,
+            .srcPitch = base->w * base->scale,
+            .srcX = s->u * s->scale,
+            .srcY = s->v * s->scale,
+            .w = s->w * s->scale,
+            .h = s->h * s->scale,
+            .indexed = base->indices != NULL,
+        };
+    } else {
+        if (f->resStageUsed + bytes > RES_STAGE_BYTES) {
+            if (replay && vk.presentAcquired) return -1;
+            endBatch();
+            submitFrame(NULL, NULL);
+            recording();
+            f = frame();
+        }
+        if (f->resStage.buffer == VK_NULL_HANDLE) {
+            createHostBuffer(&f->resStage, RES_STAGE_BYTES, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 0);
+        }
+        if (f->resCopyCount == f->resCopyCap) {
+            int cap = f->resCopyCap ? f->resCopyCap * 2 : 64;
+            VkBufferCopy* n = realloc(f->resCopies, (size_t)cap * sizeof(VkBufferCopy));
+            if (n == NULL) {
+                return -1;
+            }
+            f->resCopies = n;
+            f->resCopyCap = cap;
+        }
+        /* A replacement tail may be several MiB. Only generate it on a
+         * resident miss with room. The resident key follows the source
+         * image, crop and CLUT even if the CPU-side variant is evicted. */
+        TextureSample generated;
+        if (packMip && !texturePackMipSample(base, packMip, &generated)) return -1;
+        uint8_t* dst = f->resStage.map + f->resStageUsed;
+        if (indexed) {
+            memcpy(dst, s->indices, pixels); /* little-endian: index i is byte i of the words */
+            memset(dst + pixels, 0, bytes - pixels);
+        } else {
+            const uint8_t* rgba = packMip ? generated.rgba : s->rgba;
+            uint32_t* d = (uint32_t*)dst;
+            for (size_t j = 0; j < pixels; j++) {
+                const uint8_t* p = rgba + j * 4;
+                d[j] = p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+            }
+        }
+        f->resCopies[f->resCopyCount++] = (VkBufferCopy){f->resStageUsed, (VkDeviceSize)offset * 4, bytes};
+        f->resStageUsed += (bytes + 15) & ~(size_t)15;
+    }
     vk.resTopWords += words;
     if (mip) {
         resMipCount++;
@@ -4134,12 +4331,12 @@ static int64_t resPlaceSample(const TextureSample* s, size_t pixels, int kind,
     resChain[resCount] = resBucket[h];
     resBucket[h] = ++resCount;
     vk.resUploads++;
-    vk.resUploadBytes += bytes;
+    vk.resUploadBytes += gpuMip ? (base->indices ? 256u * 4u : 0u) : bytes;
     return offset;
 }
 
 int64_t resPlace(const TextureSample* s, size_t pixels, int kind) {
-    return resPlaceSample(s, pixels, kind, NULL, NULL);
+    return resPlaceSample(s, pixels, kind, NULL, NULL, -1);
 }
 
 /* The pack images' GPU cache and every frame's upload room, made before the game starts (main.c)
@@ -4859,24 +5056,11 @@ static int makeImage32(VkImage* image, int w, int h) {
     if (w <= 0 || h <= 0 || (uint32_t)w > vk.limits.maxImageDimension2D || (uint32_t)h > vk.limits.maxImageDimension2D) {
         return 0;
     }
-    VkImageCreateInfo ii = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-    ii.imageType = VK_IMAGE_TYPE_2D;
-    ii.format = VK_FORMAT_R32_UINT;
-    ii.extent.width = (uint32_t)w;
-    ii.extent.height = (uint32_t)h;
-    ii.extent.depth = 1;
-    ii.mipLevels = 1;
-    ii.arrayLayers = 1;
-    ii.samples = VK_SAMPLE_COUNT_1_BIT;
-    ii.tiling = VK_IMAGE_TILING_OPTIMAL;
     /* The hi-res copies are tileHiPass's attachments where the device reads
-     * tile memory; they move between these images (growth, retirement), so
-     * every one can be. */
-    ii.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-               (vk.tileImage ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0);
-    ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    if (vkCreateImage(vk.device, &ii, NULL, image) != VK_SUCCESS) {
+     * tile memory, including after growth or retirement. */
+    VkImageUsageFlags usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                              VK_IMAGE_USAGE_TRANSFER_DST_BIT | (vk.tileImage ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0);
+    if (makeStorageImage(image, VK_FORMAT_R32_UINT, usage, w, h) != VK_SUCCESS) {
         *image = VK_NULL_HANDLE;
         return 0;
     }
@@ -5372,6 +5556,31 @@ static int recycleHeapLimit(void) {
     return vk.splitCapture && vk.hiN >= 10 ? 92 : HI_TRIM_HEAP_PERCENT;
 }
 
+/* One block holds only optimal images or only buffers. Keep aligned,
+ * disjoint ranges and intersect the permitted memory types as we go. */
+typedef struct {
+    VkDeviceSize size;
+    uint32_t types;
+} BlockLayout;
+
+static int blockRange(BlockLayout* block, VkMemoryRequirements req, VkDeviceSize* offset) {
+    block->types &= req.memoryTypeBits;
+    if (!block->types || block->size > UINT64_MAX - (req.alignment - 1)) return 0;
+    *offset = (block->size + req.alignment - 1) & ~(req.alignment - 1);
+    if (req.size > UINT64_MAX - *offset) return 0;
+    block->size = *offset + req.size;
+    return 1;
+}
+
+static int blockImage(BlockLayout* block, VkImage image, VkDeviceSize* offset) {
+    VkImageMemoryRequirementsInfo2 info = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2,
+                                           .image = image};
+    VkMemoryDedicatedRequirements dedicated = {.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
+    VkMemoryRequirements2 out = {.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, .pNext = &dedicated};
+    vkGetImageMemoryRequirements2(vk.device, &info, &out);
+    return !dedicated.requiresDedicatedAllocation && blockRange(block, out.memoryRequirements, offset);
+}
+
 /* The old wide image is no longer in flight. Its device-local allocation
  * came from createImage32, so its size and type follow the same requirements.
  * Reuse it for disjoint images instead of making several driver allocations
@@ -5385,23 +5594,14 @@ static int recycleCapture(VkImage* image, VkDeviceMemory* memory, VkImageView* v
     VkMemoryRequirements block;
     vkGetImageMemoryRequirements(vk.device, *image, &block);
     uint32_t type = findMemory(block.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
-    VkDeviceSize used = 0, offsets[MAX_CANVASES];
+    BlockLayout layout = {.types = 1u << type};
+    VkDeviceSize offsets[MAX_CANVASES];
     for (int i = 0; i < ahead.remaining; i++) {
         PendingImage* p = &ahead.images[i];
-        if (!makeImage32(&p->image, p->w, p->h)) goto fallback;
-        VkImageMemoryRequirementsInfo2 info = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2,
-                                               .image = p->image};
-        VkMemoryDedicatedRequirements dedicated = {.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
-        VkMemoryRequirements2 out = {.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, .pNext = &dedicated};
-        vkGetImageMemoryRequirements2(vk.device, &info, &out);
-        VkMemoryRequirements r = out.memoryRequirements;
-        VkDeviceSize at = (used + r.alignment - 1) & ~(r.alignment - 1);
-        if (dedicated.requiresDedicatedAllocation || !(r.memoryTypeBits & (1u << type)) ||
-            at > block.size || r.size > block.size - at) goto fallback;
-        offsets[i] = at;
-        used = at + r.size;
+        if (!makeImage32(&p->image, p->w, p->h) || !blockImage(&layout, p->image, &offsets[i]) ||
+            layout.size > block.size) goto fallback;
     }
-    if (block.size - used > block.size / 4) goto fallback;
+    if (block.size - layout.size > block.size / 4) goto fallback;
     vk.sceneBlock = *memory;
     vk.sceneBlockUsers = ahead.remaining;
     *memory = VK_NULL_HANDLE;
@@ -5780,7 +5980,57 @@ static void hiColdSpare(void) {
 /* Prepare the first spare while the rows are quiet under heap pressure.
  * The StoreImage slots are separate: both are needed at the same scale,
  * before the first stash copy, regardless of any wide canvas resize. */
-static ImageJob spareAhead, stashAhead;
+static ImageJob spareAhead, stashAhead, vramAhead;
+
+/* Auto selects a scale only once the first picture arrives. On the UHD
+ * 770 even small allocations can stall the thread in Xe for a refresh or more.
+ * Predict only the usual small Auto canvases. At a fixed scale we
+ * already know the size, so we can also start the larger 5x-8x copies
+ * here. Neither path changes the scale chosen by hiresVBlank. */
+static void prepareFirstCanvas(void) {
+    if (!vk.mesaUhd770 || !vk.earlyCapture || !vk.window || envTestFlag("XG_TEST_NATIVE_IMAGE_SYSTEM")) return;
+    int n = hiresStartupScale();
+    if (!n) {
+        int w, h;
+        if (!SDL_GetWindowSizeInPixels(vk.window, &w, &h)) return;
+        n = SDL_min(w / 320, h / 240);
+        if (n > 4) return;
+    }
+    if (n < 2 || n > 8 || n > hiMaxDimension() / VRAM_W) return;
+    int fill = deviceHeapPercent((VkDeviceSize)n * n * 4 *
+        (VRAM_W * VRAM_H + HI_STASH_W * HI_STASH_SLOTS * HI_STASH_H));
+    if (fill < 0 || fill >= captureHeapLimit()) return;
+    imageJobStart(&vramAhead, "hires canvas", VRAM_W * n, VRAM_H * n);
+    imageJobStart(&stashAhead, "hires stash", HI_STASH_W * n, HI_STASH_SLOTS * HI_STASH_H * n);
+}
+
+/* Mesa Xe grows its recording storage in 2 MiB steps. On the UHD 770 the
+ * first busy frames hit three of those steps in draw/end commands, each
+ * capable of blocking the game for hundreds of ms (xg-jwndy). Record and
+ * discard small copies while the first canvas is being prepared. On this
+ * driver 64 copies left one late allocation and 256 reserved an extra slab.
+ * No copies reach the queue. The regular frame buffers stay untouched. */
+static void prepareCommandStorage(void) {
+    if (!vk.mesaUhd770 || !vk.retained || hiresStartupScale() == 1) return;
+    VkCommandBuffer cmd = vk.retained;
+    VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                  .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    uint64_t start = SDL_GetTicksNS();
+    if (vkBeginCommandBuffer(cmd, &bi) == VK_SUCCESS) {
+        VkBufferImageCopy pixel = {.imageSubresource = colorLayers, .imageExtent = {1, 1, 1}};
+        for (int x = 0; x < 128; x++) {
+            pixel.imageOffset.x = x;
+            vkCmdCopyBufferToImage(cmd, vk.frames[0].staging.buffer, vk.scratch, VK_IMAGE_LAYOUT_GENERAL, 1, &pixel);
+        }
+        if (vkEndCommandBuffer(cmd) == VK_SUCCESS && vkResetCommandBuffer(cmd, 0) == VK_SUCCESS) {
+            gpuLog("vulkan: prepared command storage in %.1f ms", (double)(SDL_GetTicksNS() - start) / 1e6);
+            return;
+        }
+    }
+    /* The optional spare is still owned by the pool. Never swap a failed
+     * recording into the frame rotation. */
+    vk.retained = VK_NULL_HANDLE;
+}
 
 void hiSpareAhead(int w, int h) {
     if (spareAhead.thread || vk.hiWideSpare || vk.hiWideCold) return;
@@ -6463,6 +6713,10 @@ int gvkHiEffectBlur(int target,VRect dst,int narrowCentre) {
     return 1;
 }
 
+int gvkHiVramPreserved(void) {
+    return vk.hiVramPreserved;
+}
+
 int gvkHiConfigure(int n, int color) {
     /* An explicit switch to the exact picture (Shift+F4, a 1x choice, a
      * smaller window) retries every scale; anything else stays below one
@@ -6471,14 +6725,30 @@ int gvkHiConfigure(int n, int color) {
     return hiConfigure(hiScaleAllowed(n), color);
 }
 
+static void bindEffectSourceView(VkImageView view) {
+    VkDescriptorImageInfo image = {VK_NULL_HANDLE, view ? view : vk.dummy32View, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    w.dstSet = vk.effectSet;
+    w.descriptorCount = 1;
+    w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    w.pImageInfo = &image;
+    vkUpdateDescriptorSets(vk.device, 1, &w, 0, NULL);
+}
+
 static int hiConfigure(int n, int color) {
     cpuResolveFlush();
+    int oldColor = vk.hiColor;
     if (vk.hiColor != color) gvkHiEffectReset();
     vk.hiColor = color;
-    if (stashAhead.thread && stashAhead.w != HI_STASH_W * n) imageJobCancel(&stashAhead);
     if (vk.device == VK_NULL_HANDLE || n == vk.hiN) {
         return vk.hiN;
     }
+    /* Auto remains at zero during blank startup frames. Only a real
+     * scale choice can invalidate the prepared images. */
+    if (vramAhead.thread && vramAhead.w != VRAM_W * n) imageJobCancel(&vramAhead);
+    if (stashAhead.thread && stashAhead.w != HI_STASH_W * n) imageJobCancel(&stashAhead);
+    int oldN = vk.hiN;
+    vk.hiVramPreserved = 0;
     vramFlushCpuWrites((VRect){0,0,VRAM_W-1,VRAM_H-1});
     gvkGpuTimeReset();
     gvkHiEffectReset();
@@ -6487,10 +6757,41 @@ static int hiConfigure(int n, int color) {
     vk.direct.priorityW = vk.direct.priorityH = vk.direct.priorityRefused = 0;
     destroyImage(&vk.hiEffect,&vk.hiEffectMemory,&vk.hiEffectView);
     vk.hiEffectW=vk.hiEffectH=0;
-    destroyImage(&vk.hiVram, &vk.hiVramMemory, &vk.hiVramView);
+    /* Keep the previous hi-res VRAM (and non-sparse wide target) while changing
+     * between scales > 1 when it has drawn detail, so static HD screens (e.g.
+     * boot logo during Auto's initial scale settle or window resize) resample
+     * smoothly instead of snapping back to 1x replicated pixels. On tight VRAM,
+     * drop them and retry. */
+    VkImage oldHiVram = VK_NULL_HANDLE, oldHiWide = VK_NULL_HANDLE;
+    VkDeviceMemory oldHiVramMemory = VK_NULL_HANDLE, oldHiWideMemory = VK_NULL_HANDLE;
+    VkImageView oldHiVramView = VK_NULL_HANDLE, oldHiWideView = VK_NULL_HANDLE;
+    int oldWideW = 0, oldWideH = 0;
+    int keepHi = oldN > 1 && n > 1 && oldColor == color && vk.hiVram != VK_NULL_HANDLE &&
+                 hiresHasDetail((VRect){0, 0, VRAM_W - 1, VRAM_H - 1});
+    if (keepHi) {
+        oldHiVram = vk.hiVram;
+        oldHiVramMemory = vk.hiVramMemory;
+        oldHiVramView = vk.hiVramView;
+        vk.hiVram = VK_NULL_HANDLE;
+        vk.hiVramMemory = VK_NULL_HANDLE;
+        vk.hiVramView = VK_NULL_HANDLE;
+    } else {
+        destroyImage(&vk.hiVram, &vk.hiVramMemory, &vk.hiVramView);
+    }
     destroyImage(&vk.widePicture, &vk.widePictureMemory, &vk.widePictureView);
     gvkWidePictureReset();
-    destroyHiWide();
+    if (keepHi && vk.hiWide != VK_NULL_HANDLE && !widePages.image && vk.hiWideW > 0 && vk.hiWideH > 0) {
+        oldHiWide = vk.hiWide;
+        oldHiWideMemory = vk.hiWideMemory;
+        oldHiWideView = vk.hiWideView;
+        oldWideW = vk.hiWideW;
+        oldWideH = vk.hiWideH;
+        vk.hiWide = VK_NULL_HANDLE;
+        vk.hiWideMemory = VK_NULL_HANDLE;
+        vk.hiWideView = VK_NULL_HANDLE;
+    } else {
+        destroyHiWide();
+    }
     destroyImage(&vk.hiWideTail, &vk.hiWideTailMemory, &vk.hiWideTailView);
     vk.hiWideTailW = vk.hiWideTailH = vk.hiWideTailDraw = 0;
     vk.hiCaptureWidth = 0;
@@ -6515,39 +6816,55 @@ static int hiConfigure(int n, int color) {
         vk.hiWideSplit = rows >= WIDE_H ? WIDE_H : rows / WIDE_SLOT_H * WIDE_SLOT_H;
         int ww = (vk.wideExtent + 63) & ~63;
         ww = ww > WIDE_W ? WIDE_W : ww;
-        int narrow = 0;
-        if (n == 8 && sparseWideSupported && !envTestFlag("XG_TEST_NATIVE_IMAGE_SYSTEM")) {
-            /* The enhanced framebuffer is read and written by the scene
-             * passes every frame. Give it a chance to allocate locally
-             * before keeping display buffers or spare texture-cache space. */
-            do {
-                if (createImage32(&vk.hiVram, &vk.hiVramMemory, &vk.hiVramView, VRAM_W * n, VRAM_H * n)) {
-                    narrow = 1;
-                    break;
+        int ok = 0;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            int narrow = imageJobTake(&vramAhead, VRAM_W * n, VRAM_H * n,
+                                      &vk.hiVram, &vk.hiVramMemory, &vk.hiVramView);
+            if (narrow) {
+                gpuLog("hires: first canvas made ahead (%dx%d)", VRAM_W * n, VRAM_H * n);
+            } else if (attempt == 0 && oldHiVram != VK_NULL_HANDLE) {
+                if (!envTestFlag("XG_TEST_NATIVE_IMAGE_SYSTEM"))
+                    narrow = createImage32(&vk.hiVram, &vk.hiVramMemory, &vk.hiVramView, VRAM_W * n, VRAM_H * n);
+            } else {
+                if (n == 8 && sparseWideSupported && !envTestFlag("XG_TEST_NATIVE_IMAGE_SYSTEM")) {
+                    /* The enhanced framebuffer is read and written by the scene
+                     * passes every frame. Give it a chance to allocate locally
+                     * before keeping display buffers or spare texture-cache space. */
+                    do {
+                        if (createImage32(&vk.hiVram, &vk.hiVramMemory, &vk.hiVramView, VRAM_W * n, VRAM_H * n)) {
+                            narrow = 1;
+                            break;
+                        }
+                    } while (gvkCompactPackCache() || presentReleaseSpare());
                 }
-            } while (gvkCompactPackCache() || presentReleaseSpare());
-        }
-        if (!narrow)
-            narrow = createNativeImage32(&vk.hiVram, &vk.hiVramMemory, &vk.hiVramView, VRAM_W * n, VRAM_H * n);
-        /* The native canvas has priority. Relinquish the reservation and
-         * retry in the original order if even the system fallback failed. */
-        if (!narrow && stashAhead.thread) {
-            imageJobCancel(&stashAhead);
-            narrow = createNativeImage32(&vk.hiVram, &vk.hiVramMemory, &vk.hiVramView, VRAM_W * n, VRAM_H * n);
-        }
-        vk.hiVramSystem = narrow == 2;
-        int sw = HI_STASH_W * n, sh = HI_STASH_SLOTS * HI_STASH_H * n;
-        int ready = imageJobTake(&stashAhead, sw, sh, &vk.hiStash, &vk.hiStashMemory, &vk.hiStashView);
-        if (ready) gpuLog("hires: both StoreImage slots made ahead (%dx%d)", sw, sh);
-        int ok = narrow && (ready || createImage32Memory(&vk.hiStash, &vk.hiStashMemory, &vk.hiStashView, sw, sh, 1));
-        int made = !ww ? 1 : ok ? createNativeImage32(&vk.hiWide,&vk.hiWideMemory,&vk.hiWideView,ww*n,VRAM_H*n) : 0;
-        ok = ok && made;
-        vk.hiWideSystem = made == 2;
-        if (!ok) {
-            gpuLog("hires: no room for the copy at %dx; upscaling off", n);
+                if (!narrow)
+                    narrow = createNativeImage32(&vk.hiVram, &vk.hiVramMemory, &vk.hiVramView, VRAM_W * n, VRAM_H * n);
+                /* The native canvas has priority. Relinquish the reservation and
+                 * retry in the original order if even the system fallback failed. */
+                if (!narrow && stashAhead.thread) {
+                    imageJobCancel(&stashAhead);
+                    narrow = createNativeImage32(&vk.hiVram, &vk.hiVramMemory, &vk.hiVramView, VRAM_W * n, VRAM_H * n);
+                }
+            }
+            vk.hiVramSystem = narrow == 2;
+            int made = !ww ? 1 : narrow ? createNativeImage32(&vk.hiWide,&vk.hiWideMemory,&vk.hiWideView,ww*n,VRAM_H*n) : 0;
+            vk.hiWideSystem = made == 2;
+            int sw = HI_STASH_W * n, sh = HI_STASH_SLOTS * HI_STASH_H * n;
+            int ready = (narrow && made) ? imageJobTake(&stashAhead, sw, sh, &vk.hiStash, &vk.hiStashMemory, &vk.hiStashView) : 0;
+            if (ready) gpuLog("hires: both StoreImage slots made ahead (%dx%d)", sw, sh);
+            ok = narrow && made && (ready || createImage32Memory(&vk.hiStash, &vk.hiStashMemory, &vk.hiStashView, sw, sh, 1));
+            if (ok) break;
             destroyImage(&vk.hiVram, &vk.hiVramMemory, &vk.hiVramView);
             destroyHiWide();
             destroyImage(&vk.hiStash, &vk.hiStashMemory, &vk.hiStashView);
+            if (oldHiVram == VK_NULL_HANDLE && oldHiWide == VK_NULL_HANDLE) break;
+            destroyImage(&oldHiVram, &oldHiVramMemory, &oldHiVramView);
+            destroyImage(&oldHiWide, &oldHiWideMemory, &oldHiWideView);
+        }
+        if (!ok) {
+            gpuLog("hires: no room for the copy at %dx; upscaling off", n);
+            destroyImage(&oldHiVram, &oldHiVramMemory, &oldHiVramView);
+            destroyImage(&oldHiWide, &oldHiWideMemory, &oldHiWideView);
             n = 0;
         } else {
             vk.hiWideW = vk.hiWide != VK_NULL_HANDLE ? ww : 0;
@@ -6565,15 +6882,68 @@ static int hiConfigure(int n, int color) {
     }
     writeHiSets();
     if (n > 0) {
+        if (oldHiVram != VK_NULL_HANDLE) {
+            bindEffectSourceView(oldHiVramView);
+        }
         VkCommandBuffer cmd = recording();
         toGeneral(cmd, vk.hiVram);
         toGeneral(cmd, vk.hiStash);
         toGeneral(cmd, vk.hiWide);
         vk.needBarrier = 1;
         hiReplicate(0, 0, (VRect){0, 0, VRAM_W - 1, VRAM_H - 1}, 0, 0);
+        if (oldHiVram != VK_NULL_HANDLE) {
+            HiUtilConstants u = {0};
+            u.n = n;
+            u.op = HI_OP_RESCALE;
+            u.target = 0;
+            u.src0[0] = oldN;
+            u.ref0[0] = VRAM_W * oldN;
+            u.ref0[1] = VRAM_H * oldN;
+            for (int ty = 0; ty < VRAM_H / 16; ty++) {
+                int tx = 0;
+                while (tx < VRAM_W / 16) {
+                    VRect tile = {tx * 16, ty * 16, tx * 16 + 15, ty * 16 + 15};
+                    if (!hiresHasDetail(tile)) { tx++; continue; }
+                    int tx0 = tx;
+                    while (tx < VRAM_W / 16 &&
+                           hiresHasDetail((VRect){tx * 16, ty * 16, tx * 16 + 15, ty * 16 + 15})) {
+                        tx++;
+                    }
+                    hiUtil(&u, tx0 * 16 * n, ty * 16 * n, (tx - tx0) * 16 * n, 16 * n);
+                }
+            }
+        }
         if (vk.hiWideW > 0) {
             hiReplicate(1, 1, (VRect){0, 0, vk.hiWideW - 1, vk.hiWideH - 1}, 0, 0);
         }
+        if (oldHiVram != VK_NULL_HANDLE) {
+            deviceIdle(DEVICE_IDLE_FLUSH);
+            destroyImage(&oldHiVram, &oldHiVramMemory, &oldHiVramView);
+            vk.hiVramPreserved = 1;
+        }
+        if (oldHiWide != VK_NULL_HANDLE) {
+            if (vk.hiWide != VK_NULL_HANDLE && vk.hiWideW > 0 && vk.hiWideH > 0) {
+                int rw = oldWideW < vk.hiWideW ? oldWideW : vk.hiWideW;
+                int rh = oldWideH < vk.hiWideH ? oldWideH : vk.hiWideH;
+                bindEffectSourceView(oldHiWideView);
+                HiUtilConstants u = {0};
+                u.n = n;
+                u.op = HI_OP_RESCALE;
+                u.target = 1;
+                u.src0[0] = oldN;
+                u.ref0[0] = oldWideW * oldN;
+                u.ref0[1] = oldWideH * oldN;
+                hiUtil(&u, 0, 0, rw * n, rh * n);
+                deviceIdle(DEVICE_IDLE_FLUSH);
+            }
+            destroyImage(&oldHiWide, &oldHiWideMemory, &oldHiWideView);
+        }
+        if (vk.hiVramPreserved) {
+            writeEffectSet();
+        }
+    } else {
+        destroyImage(&oldHiVram, &oldHiVramMemory, &oldHiVramView);
+        destroyImage(&oldHiWide, &oldHiWideMemory, &oldHiWideView);
     }
     double mb = ((double)VRAM_W * VRAM_H + (double)HI_STASH_W * HI_STASH_SLOTS * HI_STASH_H +
                  (double)vk.hiWideW * vk.hiWideH) * n * n * 4 / 1048576.0;
@@ -6758,7 +7128,7 @@ static void hiQueueTexture(const HiVertex* v, int n, int wide, const TextureSamp
             const TextureRequest* p = &packMip->patch;
             TextureSample key = {.revision = sample->revision, .scale = sample->scale,
                                  .u = p->u - sample->u, .v = p->v - sample->v, .w = p->w, .h = p->h};
-            mipKept = resPlaceSample(&key, packMip->pixels, RES_PACK_MIPS, sample, packMip);
+            mipKept = resPlaceSample(&key, packMip->pixels, RES_PACK_MIPS, sample, packMip, kept);
         }
         if (frame() != before || !vk.rendering) hiReserve(n, wide);
 
@@ -7975,16 +8345,19 @@ static int hiDirectSegment(FrameCtx* f, VkDescriptorSet target, VkDescriptorSet 
  * most 32 rectangles and bound the number of draws before emitting any. */
 uint32_t hiRectLayers(const HiVertex* v, uint32_t count, uint32_t ends[HI_RECT_LAYERS]) {
     OrderedBox boxes[ORDERED_TRIANGLES / 2];
-    if (count <= 6 || count > 3 * ORDERED_TRIANGLES || count % 6) return 0;
-    uint32_t first = 0, layers = 0;
-    for (uint32_t i = 0; i < count / 6; ++i) {
-        const HiVertex* t = v + 6 * i;
-        if (t->w != 1 || !orderedIndependent(t, sizeof(*t), 6, offsetof(HiVertex, w))) return 0;
+    if (count <= 6 || count > 3 * ORDERED_TRIANGLES || count % 3) return 0;
+    uint32_t first = 0, layers = 0, used = 0;
+    for (uint32_t i = 0; i < count;) {
+        if (used == SDL_arraysize(boxes)) return 0;
+        const HiVertex* t = v + i;
+        int pair = i + 6 <= count && orderedIndependent(t, sizeof(*t), 6, offsetof(HiVertex, w));
+        int vertices = pair ? 6 : 3;
         OrderedBox box = {INT_MAX, INT_MAX, INT_MIN, INT_MIN};
-        for (int k = 0; k < 6; ++k) {
+        for (int k = 0; k < vertices; ++k) {
             /* A panel can start offscreen. Test the original boxes since
              * clipping to the target can only remove covered samples. */
-            if (t[k].rasterShift || fabsf(t[k].x) > WIDE_FRAME_W || fabsf(t[k].y) > WIDE_H ||
+            if (t[k].w != 1 || t[k].rasterShift || !isfinite(t[k].x) || !isfinite(t[k].y) ||
+                fabsf(t[k].x) > WIDE_FRAME_W || fabsf(t[k].y) > WIDE_H ||
                 t[k].x != (int)t[k].x || t[k].y != (int)t[k].y) return 0;
             int x = (int)t[k].x, y = (int)t[k].y;
             if (x < box.x0) box.x0 = x;
@@ -7992,15 +8365,26 @@ uint32_t hiRectLayers(const HiVertex* v, uint32_t count, uint32_t ends[HI_RECT_L
             if (y < box.y0) box.y0 = y;
             if (y > box.y1) box.y1 = y;
         }
-        for (uint32_t j = first; j < i; ++j) {
+        /* A panel crossing the narrow view's clip can lose one triangle
+         * to culling. Reserve its entire box for the surviving triangle
+         * so the other panels still draw together. */
+        if (!pair) {
+            if (!(t->mode & DRAW_TEXTURED) || box.x0 == box.x1 || box.y0 == box.y1 ||
+                (box.x0 >= (int)(t->clipMin & 65535) && box.y0 >= (int)(t->clipMin >> 16) &&
+                 box.x1 <= (int)(t->clipMax & 65535) + 1 && box.y1 <= (int)(t->clipMax >> 16) + 1)) return 0;
+            for (int k = 0; k < 3; ++k)
+                if ((t[k].x != box.x0 && t[k].x != box.x1) || (t[k].y != box.y0 && t[k].y != box.y1)) return 0;
+        }
+        for (uint32_t j = first; j < used; ++j) {
             OrderedBox b = boxes[j];
             if (box.x0 >= b.x1 || box.x1 <= b.x0 || box.y0 >= b.y1 || box.y1 <= b.y0) continue;
             if (layers + 1 == HI_RECT_LAYERS) return 0;
-            ends[layers++] = i * 6;
-            first = i;
+            ends[layers++] = i;
+            first = used;
             break;
         }
-        boxes[i] = box;
+        boxes[used++] = box;
+        i += vertices;
     }
     ends[layers++] = count;
     return layers;
@@ -8635,6 +9019,25 @@ void gvkHiResolveCpu(VRect r,const uint16_t* data,int pitch) {
     }
 }
 
+/* LoadImage has just finished the CPU copy, masks included. When the
+ * enhanced image needs a plain replica, read the same native upload as
+ * the next draw. No second staging copy or scratch-image transfer. */
+void gvkUploadShadow(VRect r, int replicate) {
+    const uint16_t* src = &vramShadow[r.y0][r.x0];
+    if (replicate && vk.hiN == 1 && vk.tileImage) {
+        /* The tile renderer has a direct 32-bit upload at 1x. */
+        gvkHiLoad(r, src, VRAM_W, HI_LOAD_REPLICATE, 0, NULL, 0);
+        replicate = 0;
+    }
+    if (replicate) {
+        vramFlushCpuWrites(r);
+        cpuResolveFlush();
+        endBatch();
+    }
+    gvkUpload(r, src, VRAM_W);
+    if (replicate) hiReplicate(0, 0, r, r.x0, r.y0);
+}
+
 void gvkHiLoad(VRect r, const uint16_t* data, int pitch, int how, int slot, const uint16_t* ref, int refPitch) {
     vramFlushCpuWrites(r);
     int n = vk.hiN;
@@ -9064,6 +9467,47 @@ int gvkRescueRead(int wide, uint16_t* dst, int x, int y, int w, int h) {
 
 /* ---- setup -------------------------------------------------------------------------- */
 
+/* Even small Xe allocations can stall startup under pressure. These
+ * images live until shutdown. Publish them only after all four binds
+ * succeed, so any refusal can retry with the usual separate allocations. */
+static int createTargetBlock(void) {
+    if (!vkGetImageMemoryRequirements2) return 0;
+    const struct { VkImage* target; VkFormat format; int w, h; } spec[] = {
+        {&vk.vram, VK_FORMAT_R16_UINT, VRAM_W, VRAM_H},
+        {&vk.scratch, VK_FORMAT_R16_UINT, VRAM_W, VRAM_H},
+        {&vk.wide, VK_FORMAT_R16_UINT, WIDE_W, WIDE_H},
+        {&vk.dummy32, VK_FORMAT_R32_UINT, 1, 1}
+    };
+    VkImage images[SDL_arraysize(spec)];
+    VkDeviceSize offsets[SDL_arraysize(spec)];
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    BlockLayout layout = {.types = UINT32_MAX};
+    int made = 0;
+    VkImageUsageFlags usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    for (size_t i = 0; i < SDL_arraysize(spec); i++) {
+        if (makeStorageImage(&images[i], spec[i].format, usage, spec[i].w, spec[i].h) != VK_SUCCESS) goto fail;
+        made++;
+        if (!blockImage(&layout, images[i], &offsets[i])) goto fail;
+    }
+    VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = layout.size,
+                               .memoryTypeIndex = findMemory(layout.types, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0)};
+    if (vkAllocateMemory(vk.device, &ai, NULL, &memory) != VK_SUCCESS) {
+        memory = VK_NULL_HANDLE;
+        goto fail;
+    }
+    for (int i = 0; i < made; ++i)
+        if (vkBindImageMemory(vk.device, images[i], memory, offsets[i]) != VK_SUCCESS) goto fail;
+    if (vk.failTest & VK_FAIL_FRAME_BLOCK) goto fail;
+    for (int i = 0; i < made; ++i) *spec[i].target = images[i];
+    vk.targetBlock = memory;
+    gpuLog("vulkan: shared native targets (%llu KiB)", (unsigned long long)(layout.size / 1024));
+    return 1;
+fail:
+    for (int i = 0; i < made; ++i) vkDestroyImage(vk.device, images[i], NULL);
+    if (memory) vkFreeMemory(vk.device, memory, NULL);
+    return 0;
+}
+
 /* VRAM and the wide target, each a colour attachment as well where the tile image passes read them. A driver
  * that refuses them so: both without, and no tile image passes. */
 static void createTargets16(void) {
@@ -9230,19 +9674,21 @@ static int createFrameBlock(void) {
         {VERTEX_BYTES, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT},
         {STAGING_BYTES, VK_BUFFER_USAGE_TRANSFER_SRC_BIT},
         {SPAN_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT},
+        {READBACK_BYTES, VK_BUFFER_USAGE_TRANSFER_DST_BIT}
     };
-    enum { COUNT = FRAMES * SDL_arraysize(spec) };
+    enum { COUNT = FRAMES * (SDL_arraysize(spec) - 1) + 1 };
     HostBuffer* target[COUNT];
     VkBuffer buffers[COUNT];
-    VkDeviceSize offsets[COUNT], size = 0;
+    VkDeviceSize offsets[COUNT];
     VkDeviceMemory memory = VK_NULL_HANDLE;
-    uint32_t types = UINT32_MAX;
+    BlockLayout layout = {.types = UINT32_MAX};
     int made = 0;
     for (int i = 0; i < FRAMES; i++) {
         FrameCtx* f = &vk.frames[i];
-        HostBuffer* group[] = {&f->vertices, &f->staging, &f->spans};
+        HostBuffer* group[] = {&f->vertices, &f->staging, &f->spans, i == 0 ? &vk.readback : NULL};
         _Static_assert(SDL_arraysize(group) == SDL_arraysize(spec), "one buffer per frame binding");
         for (size_t j = 0; j < SDL_arraysize(group); j++) {
+            if (!group[j]) continue;
             VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = spec[j].bytes,
                                      .usage = spec[j].usage, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
             int k = made;
@@ -9254,19 +9700,17 @@ static int createFrameBlock(void) {
             VkMemoryDedicatedRequirements dedicated = {.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
             VkMemoryRequirements2 out = {.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, .pNext = &dedicated};
             vkGetBufferMemoryRequirements2(vk.device, &info, &out);
-            VkMemoryRequirements req = out.memoryRequirements;
-            types &= req.memoryTypeBits;
-            if (dedicated.requiresDedicatedAllocation || !types) goto fail;
-            offsets[k] = (size + req.alignment - 1) & ~(req.alignment - 1);
-            size = offsets[k] + req.size;
+            if (dedicated.requiresDedicatedAllocation || !blockRange(&layout, out.memoryRequirements, &offsets[k]))
+                goto fail;
         }
     }
-    VkMemoryPropertyFlags flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    VkMemoryPropertyFlags flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+                                  VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
     uint32_t type = 0;
     while (type < vk.memProps.memoryTypeCount &&
-           (!(types & (1u << type)) || (vk.memProps.memoryTypes[type].propertyFlags & flags) != flags)) type++;
+           (!(layout.types & (1u << type)) || (vk.memProps.memoryTypes[type].propertyFlags & flags) != flags)) type++;
     if (type == vk.memProps.memoryTypeCount) goto fail;
-    VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = size,
+    VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = layout.size,
                                .memoryTypeIndex = type};
     if (vkAllocateMemory(vk.device, &ai, NULL, &memory) != VK_SUCCESS) {
         memory = VK_NULL_HANDLE;
@@ -9287,13 +9731,13 @@ fail:
     return 0;
 }
 
-static void createFrames(void) {
+static void createFrames(int share) {
     uint64_t started = SDL_GetTicksNS();
     /* Four Gears can exhaust an 8 MiB vertex buffer before one picture is
      * complete. Keep their tile passes together when the heap has room. All
      * contexts have the same limit, including after a mid-frame handoff. */
     frameVertexBytes = VERTEX_BYTES;
-    if (!vk.tileImage && !vk.safeLevel && envFlagOr("XG_VK_FRAME_BLOCK", vk.mesaUhd770)) {
+    if (share) {
         if (!createFrameBlock()) gpuLog("vulkan: frame buffers need separate allocations");
     } else if (vk.tileImage) {
         const size_t large = 3 * VERTEX_BYTES;
@@ -9320,8 +9764,12 @@ static void createFrames(void) {
         VK_CHECK(vkCreateFence(vk.device, &fi, NULL, &f->fence));
         VkSemaphoreCreateInfo si = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         VK_CHECK(vkCreateSemaphore(vk.device, &si, NULL, &f->acquired));
-        if (!f->vertices.buffer)
-            createHostBuffer(&f->vertices, frameVertexBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, 0);
+        if (!f->vertices.buffer) {
+            /* On Polaris the ordered path reads back native vertices for
+             * bounds and opacity. Prefer coherent cached memory for those
+             * reads, falling back to the usual host-visible type. */
+            createHostBuffer(&f->vertices, frameVertexBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, vk.env.polaris);
+        }
         if (!vk.frameBlock) {
             createHostBuffer(&f->staging, STAGING_BYTES, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 0);
             createHostBuffer(&f->spans, SPAN_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
@@ -9358,7 +9806,7 @@ static void createFrames(void) {
     if (vk.mesaUhd770 || vk.frameBlock)
         gpuLog("vulkan: frame contexts in %.1f ms (%s)", (double)(SDL_GetTicksNS() - started) / 1e6,
                vk.frameBlock ? "shared memory" : "separate allocations");
-    createHostBuffer(&vk.readback, READBACK_BYTES, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1);
+    if (!vk.frameBlock) createHostBuffer(&vk.readback, READBACK_BYTES, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1);
 }
 
 /* The shader chain's one-off work (its LUT uploads): this frame context's
@@ -9432,9 +9880,12 @@ int gvkInit(void* sdlWindow) {
     if (!headless && pipelineCacheTaken() == 0) preparingShow(1); /* a first start compiles everything (bg) */
     safeStartCrashTest();
 
-    createTargets16();
-    createVramImage(&vk.scratch, &vk.scratchMemory,
-                    VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    int share = !vk.tileImage && !vk.safeLevel && envFlagOr("XG_VK_FRAME_BLOCK", vk.mesaUhd770);
+    if (!share || !createTargetBlock()) {
+        createTargets16();
+        createVramImage(&vk.scratch, &vk.scratchMemory,
+                        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    }
     VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = vk.vram;
     vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
@@ -9443,7 +9894,13 @@ int gvkInit(void* sdlWindow) {
     VK_CHECK(vkCreateImageView(vk.device, &vi, NULL, &vk.vramView));
     vi.image = vk.scratch;
     VK_CHECK(vkCreateImageView(vk.device, &vi, NULL, &vk.scratchView));
-    if (!createImage32(&vk.dummy32, &vk.dummy32Memory, &vk.dummy32View, 1, 1) ||
+    if (vk.targetBlock) {
+        vi.image = vk.dummy32;
+        vi.format = VK_FORMAT_R32_UINT;
+        VK_CHECK(vkCreateImageView(vk.device, &vi, NULL, &vk.dummy32View));
+        vi.format = VK_FORMAT_R16_UINT;
+    }
+    if ((!vk.targetBlock && !createImage32(&vk.dummy32, &vk.dummy32Memory, &vk.dummy32View, 1, 1)) ||
         !deviceBuffer(&vk.resDummy, &vk.resDummyMem, 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) {
         gpuLog("vulkan: no memory for a 1x1 image");
         failSay(GPU_FAIL_REFUSED, "", 0, "vkAllocateMemory");
@@ -9459,7 +9916,9 @@ int gvkInit(void* sdlWindow) {
     if (vk.interlock) hiMsaaPrepare(0, 0); /* this backend is already known (its thread, beside the copy's) */
     backgroundStart(headless); /* the copy's pipelines, beside the start or now */
     hiSharedInit();
-    createFrames();
+    createFrames(share);
+    prepareFirstCanvas();
+    if (!headless) prepareCommandStorage();
     /* Fixed large copies only. Overlap the cold allocation with scene
      * setup. A failed thread or allocation leaves the normal path intact. */
     int scale = hiresUpscale();
@@ -9482,7 +9941,9 @@ int gvkInit(void* sdlWindow) {
     }
     vk.needBarrier = 1;
     vk.lastAcquire = vk.lastPresent = PRESENT_NOT_TRIED;
-    vk.stallBase = (int)envInt("XG_PRESENT_STALL", 120);
+    /* [0, INT_MAX / 32]: watchPresent's stallBase * 16 and the doubling of a
+     * stallLimit below it stay within int (a negative value is no guard). */
+    vk.stallBase = envIntClamp(envInt("XG_PRESENT_STALL", 120), 0, INT_MAX / 32);
     vk.stallLimit = vk.stallBase;
     const char* test = envTestText("XG_PRESENT_TEST");
     if (test != NULL && strncmp(test, "leak@", 5) == 0) {
@@ -9523,6 +9984,7 @@ void gvkShutdown(void) {
         memset(&vk, 0, sizeof(vk));
         return;
     }
+    imageJobCancel(&vramAhead);
     imageJobCancel(&stashAhead);
     if (msaaBuild.thread) hiMsaaBuildFinish();
     presentShutdown();
@@ -9565,13 +10027,14 @@ void gvkShutdown(void) {
         destroyHostBuffer(&f->movieStaging);
         destroyHostBuffer(&f->movieHiStaging);
         destroyHostBuffer(&f->resStage);
+        destroyHostBuffer(&f->mipPal);
         destroyHostBuffer(&f->focusRead);
         free(f->resCopies);
+        free(f->mipJobs);
         destroyImage(&f->movieImage, &f->movieMemory, &f->movieView);
         vkDestroyFence(vk.device, f->fence, NULL);
         vkDestroySemaphore(vk.device, f->acquired, NULL);
     }
-    if (vk.frameBlock) vkFreeMemory(vk.device, vk.frameBlock, NULL);
     if(vk.orderedPasses)gpuLog("vulkan: ordered fallback %llu bounded passes",(unsigned long long)vk.orderedPasses);
     if(vk.tilePasses)gpuLog("vulkan: %llu tile image passes",(unsigned long long)vk.tilePasses);
     if (vk.direct.priorityPasses) gpuLog("vulkan: %llu primitive-depth passes", (unsigned long long)vk.direct.priorityPasses);
@@ -9596,6 +10059,7 @@ void gvkShutdown(void) {
     memset(&autoTime, 0, sizeof(autoTime));
     hiresSummary();
     destroyHostBuffer(&vk.readback);
+    if (vk.frameBlock) vkFreeMemory(vk.device, vk.frameBlock, NULL);
     for (int set = 0; set < GVK_LATE_SETS; set++) {
         destroyHostBuffer(&lateSets[set].bufs[0]);
         destroyHostBuffer(&lateSets[set].bufs[1]);
@@ -9625,6 +10089,10 @@ void gvkShutdown(void) {
         vkDestroyBuffer(vk.device, vk.resBuf, NULL);
         vkFreeMemory(vk.device, vk.resMem, NULL);
     }
+    if (vk.packMipPipeline != VK_NULL_HANDLE) vkDestroyPipeline(vk.device, vk.packMipPipeline, NULL);
+    if (vk.packMipLayout != VK_NULL_HANDLE) vkDestroyPipelineLayout(vk.device, vk.packMipLayout, NULL);
+    if (vk.packMipSetLayout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(vk.device, vk.packMipSetLayout, NULL);
+    if (vk.packMipPool != VK_NULL_HANDLE) vkDestroyDescriptorPool(vk.device, vk.packMipPool, NULL);
     vkDestroyBuffer(vk.device, vk.resDummy, NULL);
     vkFreeMemory(vk.device, vk.resDummyMem, NULL);
     freeTransferImage(&vk.movieHiSrc, &vk.movieHiSrcMemory);
@@ -9696,6 +10164,7 @@ void gvkShutdown(void) {
     vkDestroyImageView(vk.device, vk.wideView, NULL);
     vkDestroyImage(vk.device, vk.wide, NULL);
     vkFreeMemory(vk.device, vk.wideMemory, NULL);
+    if (vk.targetBlock) vkFreeMemory(vk.device, vk.targetBlock, NULL);
     pipelineCacheClose(vk.lost); /* (every thread that makes pipelines has ended) */
     gvkCompatEnd();
     vkDestroyDevice(vk.device, NULL);

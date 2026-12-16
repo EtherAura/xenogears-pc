@@ -12,6 +12,7 @@
 #include "battle/battle.h"
 #include "battle_loader/battle_loader.h"
 #include "pc_gameplay.h"
+#include "pc_pwrules.h"
 #include "system/gameplay.h"
 #include "test/env.h"
 
@@ -571,6 +572,40 @@ static int testFieldItemHealing(int enabled) {
            enabled ? "on" : "off", expectedHealing[0], expectedHealing[1], expectedHealing[2]);
     return 0;
 }
+
+#ifdef PLATFORM_PC
+static int testStatItemCaps(void) {
+    GameStateCharacter character = { .m58_attack = 190 };
+    pcPwStatItem(&character, 70, 0x8000); /* The sum exceeds the 8-bit stat's range. */
+    CHECK(character.m58_attack == 200);
+
+    character = (GameStateCharacter){ .m58_attack = 50 };
+    pcPwStatItem(&character, 5, 0x8000);
+    CHECK(character.m58_attack == 55);
+
+    character = (GameStateCharacter){ .m4E_MaxHP = 990 };
+    pcPwStatItem(&character, 25, 0x800);
+    CHECK(character.m4E_MaxHP == 999);
+
+    character = (GameStateCharacter){ .m52_MaxMP = 95 };
+    pcPwStatItem(&character, 10, 0x400);
+    CHECK(character.m52_MaxMP == 99);
+
+    character = (GameStateCharacter){ .m5A_agility = 15 };
+    pcPwStatItem(&character, 2, 0x200);
+    CHECK(character.m5A_agility == 16);
+
+    character = (GameStateCharacter){ .m55_deathblowLearnRate = 11 };
+    pcPwStatItem(&character, 2, 0x100);
+    CHECK(character.m55_deathblowLearnRate == 12);
+
+    character = (GameStateCharacter){ .m58_attack = 50, .m52_MaxMP = 110 };
+    pcPwStatItem(&character, 5, 0x8000);
+    CHECK(character.m58_attack == 55);
+    CHECK(character.m52_MaxMP == 99);
+    return 0;
+}
+#endif
 
 /* Called with the option off, before the equipment cases populate gameState. */
 static int testFrameRepairFuelCost(void) {
@@ -2047,6 +2082,69 @@ static int testEllyTheme(void) {
 int testHobDescriptions(const char* scratch);
 #endif
 
+#ifdef PLATFORM_PC
+static int testGearAccessoryDefence(void) {
+    MenuGearAccessory acc = {0};
+    unsigned char* bytes = (unsigned char*)&acc;
+    bytes[0x0C] = 0x34;
+    bytes[0x0D] = 0x12;
+    bytes[0x0E] = 0x78;
+    bytes[0x0F] = 0x56;
+
+    CHECK(pcPwGearArmour(&acc, 0) == 0x1234);
+    CHECK(pcPwGearArmour(&acc, 1) == 0x5678);
+    return 0;
+}
+
+static int testDeathblowerPart(void) {
+    static const struct {
+        u16 flag;
+        u16 firstPrerequisite;
+        u16 secondPrerequisite;
+        u16 combo;
+    } cases[] = {
+        {1, 0x1000, 0x800, 0x400},
+        {2, 0x200, 0x100, 0x80},
+        {4, 0x40, 0x20, 0x10},
+    };
+    const u16 allPrerequisites = 0x1B60;
+    const u16 gearSeed = 0x8001;
+    const u8 attackSeed = 7;
+    const u8 attackBonus = 0x24;
+    MenuGearAccessory acc = {0};
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        GameStateGear gear = {0};
+        gear.m48 = gearSeed;
+        gear.m55_accessoryBonuses[1] = attackSeed;
+        acc.m16_value = (cases[i].flag << 8) | attackBonus;
+
+        u16 abilities = allPrerequisites;
+        pcPwDeathblowerPart(&gear, &abilities, &acc);
+        CHECK(abilities == (allPrerequisites | cases[i].combo));
+        CHECK(gear.m48 == (gearSeed | acc.m16_value));
+        CHECK(gear.m55_accessoryBonuses[1] == attackSeed + (u8)acc.m16_value);
+
+        const u16 missingFirst = allPrerequisites & ~cases[i].firstPrerequisite;
+        abilities = missingFirst;
+        pcPwDeathblowerPart(&gear, &abilities, &acc);
+        CHECK(abilities == missingFirst);
+
+        const u16 missingSecond = allPrerequisites & ~cases[i].secondPrerequisite;
+        abilities = missingSecond;
+        pcPwDeathblowerPart(&gear, &abilities, &acc);
+        CHECK(abilities == missingSecond);
+    }
+
+    GameStateGear gear = {0};
+    u16 abilities = allPrerequisites;
+    acc.m16_value = attackBonus;
+    pcPwDeathblowerPart(&gear, &abilities, &acc);
+    CHECK(abilities == allPrerequisites);
+    return 0;
+}
+#endif
+
 int main(int argc, char** argv) {
     if (argc != 3) return 2;
     char path[1200]; snprintf(path, sizeof(path), "%s/bugfixes.ini", argv[1]);
@@ -2071,6 +2169,9 @@ int main(int argc, char** argv) {
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "true"); CHECK(pcGameplayOriginalBugFixes());
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "yes"); CHECK(pcGameplayOriginalBugFixes());
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "off"); CHECK(!pcGameplayOriginalBugFixes());
+#ifdef PLATFORM_PC
+        CHECK(testStatItemCaps() == 0);
+#endif
 #ifndef _WIN32
         CHECK(testFieldItemHealing(0) == 0);
         CHECK(testSetEnv("XG_ORIGINAL_BUG_FIXES", "on") == 0);
@@ -2087,6 +2188,10 @@ int main(int argc, char** argv) {
         CHECK(testFrameRepairFuelCost() == 0);
 #endif
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "invalid"); CHECK(!pcGameplayOriginalBugFixes());
+#ifdef PLATFORM_PC
+        CHECK(testGearAccessoryDefence() == 0);
+        CHECK(testDeathblowerPart() == 0);
+#endif
 #ifndef _WIN32
         context.m8_gearFrames = &frame; context.mC_gearEngines = engines;
         context.m10_gearArmors = &armor; context.m14_gearAccessories = accessories;

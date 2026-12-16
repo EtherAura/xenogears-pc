@@ -10260,15 +10260,17 @@ msgstr ""
 
 #: port/src/ui/sections.cpp
 msgid ""
-"Opening the main menu from the field or the world map and closing it, and "
-"going from room to room on the field, at 4x: the fades, the loads and the "
-"menu's own animation pass in a quarter of the time (with Speedup as well, "
-"about half a second for the menu each way and a quarter of a second for a "
-"room change). The menu itself, the field and every other screen keep their "
-"speed; music keeps its tempo. Off: the original transitions."
+"Opening the main menu from the field or the world map and closing it, going "
+"from room to room on the field, and the way into a battle (the wait after "
+"an encounter, the shatter and the battle's loading), at 4x: the fades, the "
+"loads and the animations pass in a quarter of the time (with Speedup as "
+"well, about half a second for the menu each way, a quarter of a second for "
+"a room change and under a second into a battle). The menu itself, the "
+"field, the battle and every other screen keep their speed; music keeps its "
+"tempo. Off: the original transitions."
 msgstr ""
-"從場景或世界地圖開啟與關閉主選單，以及在場景中從一個房間移動到另一個房間時，以 4x "
-"進行：淡入淡出、載入與選單本身的動畫只需四分之一的時間（若同時開啟「加速」，選單開或關各約半秒，切換房間約四分之一秒）。選單本身、場景與其他所有畫面維持原本的速度；音樂維持原速。關閉：原版的轉場。"
+"從場景或世界地圖開啟與關閉主選單、在場景中從一個房間移動到另一個房間，以及進入戰鬥時（遇敵後的等待、畫面碎裂的演出與戰鬥的載入），以 4x "
+"進行：淡入淡出、載入與動畫只需四分之一的時間（若同時開啟「加速」，選單開或關各約半秒，切換房間約四分之一秒，進入戰鬥不到一秒）。選單本身、場景、戰鬥與其他所有畫面維持原本的速度；音樂維持原速。關閉：原版的轉場。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -12063,6 +12065,10 @@ msgid ""
 "on."
 msgstr "「立即檢查」會馬上檢查，不論上次檢查是何時。僅在已開啟檢查時可用。"
 
+#: port/src/ui/options.cpp port/src/ui/shaders.cpp
+msgid "Shader folder"
+msgstr "著色器資料夾"
+
 #~ msgid ""
 #~ "Player 2 brings no saved party: that side is the enemies added below, one "
 #~ "to five of them."
@@ -12078,10 +12084,6 @@ msgstr "「立即檢查」會馬上檢查，不論上次檢查是何時。僅在
 
 #~ msgid "Two-player Gear Battling on this device."
 #~ msgstr "在這台裝置上進行雙人機甲格鬥。"
-
-#: port/src/ui/options.cpp port/src/ui/shaders.cpp
-msgid "Shader folder"
-msgstr "著色器資料夾"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -12840,8 +12842,9 @@ msgstr "選擇美版光碟會啟動美版：設定會為它重新開啟，並提
 #: port/src/ui/sections.cpp
 msgid ""
 "Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "
-"Off shows the last four digits."
-msgstr "機體 HP 修復消耗的燃料達到 10,000 時也會完整顯示。關閉後僅顯示後四位。"
+"Off shows the last four digits. With fixes on, Hob-Jerky, Hob-Meat and Hob-Steak "
+"restore 50, 150 and 500 HP, and the item menu and shop show these amounts in Japanese too."
+msgstr "機體 HP 修復消耗的燃料達到 10,000 時也會完整顯示。關閉後僅顯示後四位。開啟修正後，Hob-Jerky、Hob-Meat 和 Hob-Steak 分別恢復 50、150 和 500 HP。道具選單和商店的日文說明也會顯示這些數值。"
 
 msgid "page up/down"
 msgstr "向上/向下翻頁"
@@ -13477,3 +13480,25 @@ msgstr "機甲與怪物"
 #: port/src/ui/options.cpp
 msgid "Closes the gap in Fei's arm when he runs away from the camera."
 msgstr "修正飛背對鏡頭奔跑時右手與身體之間的缺口。"
+
+#: port/src/ui/options.cpp
+msgid "Game speed toggle"
+msgstr "切換遊戲速度"
+
+#: port/src/ui/options.cpp
+msgid "Space toggles Battle speed and Field speed together. Set speed_key in settings.ini to change the key or use none to disable it."
+msgstr "按空白鍵可同時切換戰鬥速度和地圖速度。可透過 settings.ini 中的 speed_key 變更按鍵，設為 none 即可停用。"
+
+#: port/src/system/battlespeed.c
+#, c-format
+msgid "Game speed %dx"
+msgstr "遊戲速度 %d 倍"
+
+#: port/src/system/battlespeed.c
+msgid "Game speed off"
+msgstr "遊戲加速已關閉"
+
+#: port/src/system/battlespeed.c
+#, c-format
+msgid "Battle speed %dx / Field speed %dx"
+msgstr "戰鬥速度 %d 倍 / 地圖速度 %d 倍"

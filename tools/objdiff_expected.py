@@ -61,6 +61,7 @@ MAP_LINE = re.compile(r" (\.\w+)\s+0x([0-9a-f]+)\s+0x([0-9a-f]+) (build/\S+\.c\.
 SECTION = re.compile(r"\s*\.section\s+(\.\w+)")
 ADDRESS = re.compile(r"/\* (?:([0-9A-F]+) )?([0-9A-F]{8})(?: [0-9A-F]{8})? \*/ +\S")  # rom, vram
 LABEL = re.compile(r"(\s*)(glabel|dlabel|alabel|jlabel|ehlabel|enddlabel) ([^\s,]+)")
+SYMBOL_DIRECTIVE = re.compile(r"\s*(?:endlabel|enddlabel|\.(?:type|size|end))\s+([^\s,]+)")
 SYMBOL_LINE = re.compile(r"\s*([A-Za-z_][\w.]*)\s*=\s*(0x[0-9A-Fa-f]+)\s*;")
 # A relocated operand: %op(sym +- off), a jump to a symbol, a .word of a symbol or an address.
 OPERAND = re.compile(
@@ -72,10 +73,15 @@ R_MIPS_32, R_MIPS_26, R_MIPS_HI16, R_MIPS_LO16, R_MIPS_GPREL16 = 2, 4, 5, 6, 7
 STT_OBJECT, STT_SECTION = 1, 3
 
 
-def modules(ver: str) -> list[str]:
-    """The version's modules (as tools/configure.py lists them) that have been linked."""
+def configured_modules(ver: str) -> list[str]:
+    """The version's modules as tools/configure.py lists them."""
     files = yaml.safe_load((ROOT / "config" / ver / "disc.yaml").read_text())["files"]
-    names = [f["name"] for f in files if (ROOT / "config" / ver / f"{f['name']}.yaml").is_file()]
+    return [f["name"] for f in files if (ROOT / "config" / ver / f"{f['name']}.yaml").is_file()]
+
+
+def modules(ver: str) -> list[str]:
+    """The version's modules that have been linked."""
+    names = configured_modules(ver)
     for name in names:
         if not (ROOT / "build" / ver / f"{name}.map").is_file():
             print(f"{ver} {name}: not linked yet (no build/{ver}/{name}.map), skipped", file=sys.stderr)
@@ -213,7 +219,13 @@ def label_addresses(parts) -> dict[str, int]:
             if (m := LABEL.match(line)) and m[2] != "enddlabel":
                 pending.append(m[3])
             elif pending and (m := ADDRESS.search(line)):
-                out.update((n, int(m[2], 16)) for n in pending)
+                address = int(m[2], 16)
+                for name in pending:
+                    first_address = out.setdefault(name, address)
+                    if first_address != address:
+                        raise SystemExit(
+                            f"Conflicting retail addresses for label {name}: {first_address:#x} and {address:#x}"
+                        )
                 pending = []
     return out
 
@@ -226,7 +238,8 @@ class Module:
                        cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
         options = yaml.safe_load((ROOT / f"build/{ver}/splat/{name}.paths.yaml").read_text())["options"]
         self.image = (ROOT / options["target_path"]).read_bytes()
-        self.parts = asm_parts(asm / "asm")
+        self.asm_dir = asm / "asm"
+        self.parts = asm_parts(self.asm_dir)
         # retail addresses of splat's names, linked addresses of the C objects' names
         self.retail = label_addresses(self.parts)
         for path in [ROOT / p for p in options["symbol_addrs_path"]] + [asm / "undefined_syms.txt", asm / "undefined_funcs.txt"]:
@@ -241,9 +254,32 @@ class Module:
     def section_lines(self, section: str, vram: int, size: int, fix_end: bool) -> list[str]:
         """The retail assembly of [vram, vram + size), ending where the C object's section does."""
         end = vram + size
-        lines = [l for p in self.parts if p[0] == section and vram <= p[1] < end for l in p[2]
-                 if not ((m := ADDRESS.search(l)) and int(m[2], 16) >= end)]
-        items = [i for i, l in enumerate(lines) if ADDRESS.search(l)]
+        lines = []
+        dropped = set()
+        for part_section, start, part_lines in self.parts:
+            if part_section != section or not vram <= start < end:
+                continue
+            pending = len(lines)
+            for line in part_lines:
+                if m := ADDRESS.search(line):
+                    if int(m[2], 16) < end:
+                        lines.append(line)
+                    else:
+                        # Colon labels can still be targets of retained branches or jump tables.
+                        kept = []
+                        for prefix in lines[pending:]:
+                            if (label := LABEL.match(prefix)) and label[2] != "enddlabel":
+                                dropped.add(label[3])
+                            else:
+                                kept.append(prefix)
+                        lines[pending:] = kept
+                    pending = len(lines)
+                else:
+                    lines.append(line)
+        if dropped:
+            lines = [line for line in lines if not (
+                (directive := SYMBOL_DIRECTIVE.match(line)) and directive[1] in dropped)]
+        items = [i for i, line in enumerate(lines) if ADDRESS.search(line)]
         if not items:
             return lines
         last = items[-1]
@@ -311,6 +347,8 @@ class Module:
 
     def build(self, obj: str, placed) -> str | None:
         """Assemble obj's expected object; returns a problem, if any."""
+        if any(section == ".text" and size > 0 for section, _, size in placed) and not self.asm_dir.is_dir():
+            return f"{obj}: missing fullasm output directory {self.asm_dir}"
         target = self.out / Path(obj).relative_to(f"build/{self.ver}")
         target.parent.mkdir(parents=True, exist_ok=True)
         c = CObject(ROOT / obj, placed, self.linked)
@@ -340,6 +378,13 @@ def main() -> None:
     ap.add_argument("--out", type=Path, help="default: build/<ver>/expected")
     ap.add_argument("-j", "--jobs", type=int, default=8)
     args = ap.parse_args()
+    if not (ROOT / "config" / args.version / "disc.yaml").is_file():
+        sys.exit(f"unknown version {args.version!r}")
+    if args.modules:
+        configured = configured_modules(args.version)
+        for name in args.modules:
+            if name not in configured:
+                sys.exit(f"unknown module {name!r} for version {args.version!r}")
     out = (args.out or ROOT / "build" / args.version / "expected").resolve()
     bad = 0
     for name in args.modules or modules(args.version):

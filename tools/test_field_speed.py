@@ -27,6 +27,8 @@ the field and the world map with Select as the port's chord button there
      select-to-game   a Select kept for a chord reaches the game anyway
      no-tap           a lone Select never reaches the game
      start-kept       Select is kept with Start held (the soft reset's buttons)
+     battle-unmarked  Speedup transitions ignores a battle's way in (xg-g87xt)
+     battle-exit-ends the field's mode end ends a battle's way in (it is mid-stretch)
 
 No disc, GPU, emulator or wall clock. Exit 0 when everything held.
 """
@@ -75,6 +77,13 @@ MUTANTS = [
     ("no-tap", CHORD, [("            hold.tap = hold.chord ? 0 : SELECT_TAP;\n", "            hold.tap = 0;\n")],
      "select chord"),
     ("start-kept", CHORD, [("    if ((live & PAD_START) || !holding()) {\n", "    if (!holding()) {\n")], "select chord"),
+    ("battle-unmarked", CONTROLLER,
+     [("((transitionMenu && !transitionIdle) || transitionRoom || transitionBattle)) {\n",
+       "((transitionMenu && !transitionIdle) || transitionRoom)) {\n")], "battle transitions"),
+    ("battle-exit-ends", WIDE,
+     [("    pcTransitionRoom(0); /* nor a room change: an exit to the world map leaves the field without one */\n",
+       "    pcTransitionRoom(0); /* nor a room change: an exit to the world map leaves the field without one */\n"
+       "    pcTransitionBattle(0);\n")], "battle transitions"),
 ]
 
 check = Checks()

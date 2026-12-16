@@ -38,6 +38,8 @@ int battleSpeedStep(void);
  * hotkeys: "Tab", "Shift+Tab", "none"): 1 when this key press was one of
  * them and it acted. */
 int battleSpeedKey(int scancode, int mod);
+/* The shared toggle (speed_key, Space by default). pad.c checks input ownership. */
+int gameSpeedToggleKey(int scancode, int mod);
 /* pad.c, each vblank: port 1's buttons (pad.c's active-high bits, before the
  * game's remapping); a control acts when its chord (battle_speed_button,
  * field_speed_button) completes (all of it held, one of it down this

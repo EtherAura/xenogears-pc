@@ -3,11 +3,39 @@
  * back; a tail without one is no id. The record keeper's hook sees each
  * change. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "common.h"
 #include "pc_gameid.h"
 #include "system/gameid.h"
+#include "system/savestate.h"
+
+/* A state of gameid.c's part: each chunk's tag, place and size kept
+ * (savestate.c's format aside). Strong over savestate.h's weak declarations. */
+struct XgState {
+    int loading;
+    size_t at;
+    unsigned char bytes[256];
+    struct {
+        char tag[32];
+        size_t at, n;
+    } chunks[8];
+    int count;
+};
+int xgStateLoading(const XgState* s) { return s->loading; }
+void xgStateIo(XgState* s, const char* tag, void* p, size_t n) {
+    if (s->at + n > sizeof s->bytes || s->count == 8) abort();
+    if (s->loading) {
+        memcpy(p, s->bytes + s->at, n);
+    } else {
+        snprintf(s->chunks[s->count].tag, sizeof s->chunks[0].tag, "%s", tag);
+        s->chunks[s->count].at = s->at;
+        s->chunks[s->count++].n = n;
+        memcpy(s->bytes + s->at, p, n);
+    }
+    s->at += n;
+}
 
 static int changes, assigned;
 static unsigned lastId;
@@ -78,6 +106,27 @@ int main(void) {
     pcGameIdLoadTail(data);
     CHECK(portGameId() == 0x12345678u && portGameFresh() == 0 && lastId == 0x12345678u && lastFresh == 0);
     CHECK(assigned == 2);
+
+    /* a saving pass records the id, then the fresh flag, and calls no hook */
+    static XgState st;
+    memset(data, 0, sizeof(data));
+    memcpy(data + 0x1E00, "XGID", 4);
+    data[0x1E04] = 0xD4; data[0x1E05] = 0xC3; data[0x1E06] = 0xB2; data[0x1E07] = 0xA1;
+    pcGameIdLoadTail(data);
+    CHECK(portGameId() == 0xA1B2C3D4u && portGameFresh() == 0);
+    int changesBefore = changes;
+    memset(&st, 0, sizeof st);
+    gameIdStateIo(&st);
+    CHECK(st.count == 2);
+    CHECK(strcmp(st.chunks[0].tag, "gameId") == 0 && st.chunks[0].n == sizeof(unsigned));
+    CHECK(strcmp(st.chunks[1].tag, "gameFresh") == 0 && st.chunks[1].n == sizeof(int));
+    unsigned savedId;
+    int savedFresh;
+    memcpy(&savedId, st.bytes + st.chunks[0].at, sizeof savedId);
+    memcpy(&savedFresh, st.bytes + st.chunks[1].at, sizeof savedFresh);
+    CHECK(savedId == 0xA1B2C3D4u && savedFresh == 0);
+    CHECK(changes == changesBefore);
+    CHECK(portGameId() == 0xA1B2C3D4u && portGameFresh() == 0);
 
     printf(failures ? "gameidtest: %d failure(s)\n" : "gameidtest: ok\n", failures);
     return failures != 0;

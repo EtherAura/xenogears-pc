@@ -70,10 +70,12 @@ static int SDLCALL helper(void* unused) {
     return 0;
 }
 
-/* The helpers, once: as many as the machine has cores to spare, on the game
- * thread's cores (hostThreadCreateFast: the game thread waits for their
- * pieces). None where a lock or a thread cannot be made: the caller copies
- * alone, as before. */
+/* The helpers, at the first large call (again at the first after
+ * parCopyShutdown, which clears the pool): as many as the machine has cores
+ * to spare, on the game thread's cores (hostThreadCreateFast: the game thread
+ * waits for their pieces). None where a lock or a thread cannot be made: the
+ * caller copies alone, as before, and no start is tried again until the next
+ * parCopyShutdown. */
 static void start(void) {
     pool.tried = 1;
     int want = SDL_GetNumLogicalCPUCores() - 1;
@@ -144,8 +146,9 @@ void parCopyShutdown(void) {
     memset(&pool, 0, sizeof pool);
 }
 
-void parCopyLimit(int helpers) {
-    limit = helpers < 0 ? 0 : helpers > PARCOPY_HELPERS ? PARCOPY_HELPERS : helpers;
+void parCopyLimit(long helpers) {
+    /* Clamped while still long, so a value past int's range clamps instead of wrapping. */
+    limit = helpers < 0 ? 0 : helpers > PARCOPY_HELPERS ? PARCOPY_HELPERS : (int)helpers;
 }
 
 int parCopyHelpers(void) {

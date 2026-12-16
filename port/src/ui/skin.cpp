@@ -648,7 +648,8 @@ float menuUnitFor(int w, int h) {
     float u = (float)unitFor(w, h) * (float)scalePercent() / 100.0f;
     float most = std::min((float)w / 320.0f, (float)h / 216.0f);
     u = std::min(u, most);
-    if (fabsf(u - roundf(u)) < 0.01f) u = roundf(u);
+    const float rounded = roundf(u);
+    if (rounded <= most && fabsf(u - rounded) < 0.01f) u = rounded;
     return u < 1.0f ? 1.0f : u;
 }
 

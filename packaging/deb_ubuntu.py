@@ -2,7 +2,7 @@
 """Configure and package the release .deb inside an Ubuntu 26.04 amd64 builder.
 
     python packaging/deb_ubuntu.py --source <tree> --build-dir <new folder> \\
-        --tag v<YYYY>.<MM>.<N> --out-dir <dir>
+        --tag v<YYYY>.<MM>.<DD>.<R> --out-dir <dir>
 
 Run it inside a builder the caller has already provisioned: an Ubuntu 26.04
 amd64 system (a container, for instance) with cmake, ninja, cpack, dpkg,
@@ -21,9 +21,9 @@ tables from the objects used to make the package.
 The steps, each named in the failure message when it fails:
 
   inputs        the tag, by packaging/deb_assets.py's rule (vYYYY.MM.N or vYYYY.MM.DD.R);
-                deb_build.py and deb_assets.py beside this file; the source
-                tree's port/CMakeLists.txt, port/cmake/deb.cmake,
-                tools/pc_link.py and build/pc/sources.cmake; the paths:
+                deb_build.py, deb_assets.py and release_version.py beside
+                this file; the source tree's port/CMakeLists.txt,
+                port/cmake/deb.cmake, tools/pc_link.py and build/pc/sources.cmake; the paths:
                 --build-dir must be a new or an empty folder (not even hidden
                 files; never a symbolic link): an existing build is never
                 reused, cleaned or deleted, so no earlier option or flag can
@@ -132,7 +132,7 @@ class StepError(Exception):
 
 def load_assets():
     """packaging/deb_assets.py, for its tag rule and package names (by path: python -I adds no folder)."""
-    for helper in (BUILD_HELPER, ASSETS):
+    for helper in (BUILD_HELPER, ASSETS, HERE / "release_version.py"):
         if not helper.is_file():
             raise StepError("inputs", f"{helper.name} is not beside {Path(__file__).name}")
     sys.dont_write_bytecode = True  # no __pycache__ beside the helpers (often inside the source tree)
@@ -202,7 +202,7 @@ def check_os() -> None:
 def run(step: str, argv: list, env: dict[str, str]) -> subprocess.CompletedProcess:
     print("$", " ".join(str(a) for a in argv), flush=True)
     try:
-        return subprocess.run([str(a) for a in argv], env=env, capture_output=True, text=True)
+        return subprocess.run([str(a) for a in argv], env=env, capture_output=True, text=True, errors="replace")
     except OSError as error:
         raise StepError(step, f"{Path(str(argv[0])).name} could not run ({error})") from error
 

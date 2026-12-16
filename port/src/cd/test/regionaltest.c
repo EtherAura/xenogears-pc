@@ -17,7 +17,6 @@ int cdDiscIsJapanese(void) { return discIsJapanese(current); }
 int cdReadRawSector(int lba, uint8_t out[2352]) { return discRead(current,lba,out); }
 int cdSetupPath(const char* p, char* out, size_t n) { return snprintf(out,n,"%s",p)>0; }
 const char* cdSwapPath(int which) { (void)which; return NULL; } /* the Japanese discs come from the settings */
-void cdSwapBytes(void* a, void* b, size_t n) { uint8_t* x=a; uint8_t* y=b; while(n--) { uint8_t t=*x; *x++=*y; *y++=t; } }
 void spuCdSubmit(const int16_t* lr, int frames, int rate) { (void)lr; (void)frames; (void)rate; } /* xa.c's output */
 /* the settings menu (system/uihooks.h): none here, the interface in English */
 int l10nLanguage(void) { return 0; }

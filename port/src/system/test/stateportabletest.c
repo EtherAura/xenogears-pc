@@ -1,5 +1,15 @@
 /* Exercise schema filing without a running game or a generated schema. */
+#include "../stateconvert.h"
+
+static int failRoStringsNew;
+
+static StateRoStrings* testRoStringsNew(const StateRoSegment* segments, int32_t count) {
+    return failRoStringsNew ? NULL : stateRoStringsNew(segments, count);
+}
+
+#define stateRoStringsNew testRoStringsNew
 #include "../stateportable.c"
+#undef stateRoStringsNew
 
 /* These game symbols are referenced by the unused runtime paths. */
 PortModule portModules[1];
@@ -119,6 +129,35 @@ int main(void) {
     own.known = 1;
 
     if (ok) {
+        stage = "refuse a same-region reader schema from another image";
+        const char* image = stateImageIdText();
+        char fixtureId[33], fixture[128];
+        /* Change the first hex digit. An empty measured identity still lets the fixture parse. */
+        snprintf(fixtureId, sizeof fixtureId, "%c%s", image[0] == '0' ? '1' : '0',
+                 image + (image[0] != '\0'));
+        snprintf(fixture, sizeof fixture, "{\"version\":\"%s\",\"image\":{\"id\":\"%s\"},\"regions\":[]}",
+                 SCHEMA_VERSION, fixtureId);
+        why[0] = '\0';
+        StateSchema* reader = stateSchemaParse(fixture, strlen(fixture), why, sizeof why);
+        if (reader == NULL) {
+            ok = 0;
+        } else if (image[0] == '\0') {
+            snprintf(why, sizeof why, "cannot read the native test executable's identity");
+            ok = 0;
+        } else if (strcmp(stateSchemaImageId(reader), fixtureId) != 0 ||
+                   strcmp(stateSchemaImageId(reader), image) == 0) {
+            snprintf(why, sizeof why, "parsed reader schema did not preserve the distinct fixture identity");
+            ok = 0;
+        } else if (describesThis(reader, why, sizeof why) != 0) {
+            snprintf(why, sizeof why, "describesThis accepted a reader schema from another image");
+            ok = 0;
+        } else if (strstr(why, "it was read from another image") == NULL) {
+            ok = 0;
+        }
+        stateSchemaFree(reader);
+    }
+
+    if (ok) {
         stage = "prepare schema fixtures";
         ok = SDL_setenv_unsafe("XG_STATE_DIR", dir, 1) == 0 && SDL_setenv_unsafe("XG_STATE_KEY", key, 1) == 0 &&
              SDL_SaveFile(ownPath(), schema, sizeof schema - 1) && stateSchemaFilePath(own.hash, path, sizeof path) &&
@@ -233,10 +272,38 @@ int main(void) {
         }
     }
 
+    if (ok) {
+        stage = "parse a schema for live string lookup";
+        StateSchema* liveSchema = stateSchemaParse((const char*)schema, sizeof schema - 1, why, sizeof why);
+        ok = liveSchema != NULL;
+        if (ok) {
+            stage = "keep the segment output null when live string lookup allocation fails";
+            StateRoSegment* segments = NULL;
+            failRoStringsNew = 1;
+            StateRoStrings* live = liveStrings(liveSchema, &segments);
+            failRoStringsNew = 0;
+            ok = live == NULL && segments == NULL;
+            why[0] = '\0';
+            if (live != NULL) {
+                stateRoStringsFree(live);
+                free(segments);
+            }
+        }
+        if (ok) {
+            stage = "return the live string lookup and its segments on success";
+            StateRoSegment* segments = NULL;
+            StateRoStrings* live = liveStrings(liveSchema, &segments);
+            ok = live != NULL && segments != NULL;
+            stateRoStringsFree(live);
+            free(segments);
+        }
+        stateSchemaFree(liveSchema);
+    }
+
     /* The slot menu's reasons (statePortableCanLoad) for a state of another build. */
     static const uint64_t foreign = 0x0123456789abcdefull;
     static uint8_t body[64];
-    StateHeader h;
+    StateHeader h, filedHeader;
     memset(&h, 0, sizeof h);
     memcpy(h.region, "US", 3);
     h.bodySize = sizeof body;
@@ -306,19 +373,98 @@ int main(void) {
         }
     }
     if (ok) {
-        stage = "take a state whose schema is filed in the save folder";
+        stage = "refuse a readable portable state when this build has no schema";
         StateHeader read;
+        snprintf(why, sizeof why, "the fixture has no readable portable header");
+        ok = stateFileReadHeader(portable, &read, NULL) && (read.flags & STATE_FLAG_PORTABLE);
+        if (ok) {
+            StatePortable port;
+            why[0] = '\0';
+            ok = stateFileReadPortable(portable, &port, why, sizeof why);
+            if (ok && port.schemaHash != foreign) {
+                snprintf(why, sizeof why, "the portable trailer names the wrong schema");
+                ok = 0;
+            }
+            statePortableFree(&port);
+        }
+        if (ok) {
+            own.known = 0;
+            own.path[0] = own.looked[0] = '\0';
+            why[0] = '\0';
+            if (SDL_setenv_unsafe("XG_STATE_SCHEMA", "none", 1) != 0) {
+                ok = 0;
+            } else if (statePortableOn() != 0) {
+                snprintf(why, sizeof why, "statePortableOn is on with XG_STATE_SCHEMA=none");
+                ok = 0;
+            } else if (statePortableCanLoad(&read, portable, why, sizeof why) != 0) {
+                snprintf(why, sizeof why, "statePortableCanLoad took a state with no reader schema");
+                ok = 0;
+            } else if (strstr(why, "this build has no state schema") == NULL ||
+                       strstr(why, "missing from the save folder") != NULL) {
+                ok = 0;
+            }
+            SDL_unsetenv_unsafe("XG_STATE_SCHEMA");
+            snprintf(own.path, sizeof own.path, "%s/own.json", dir);
+            own.looked[0] = '\0';
+            own.known = 1;
+        }
+    }
+    if (ok) {
+        stage = "take a state whose schema is filed in the save folder";
         why[0] = '\0';
         ok = stateSchemaFileWrite(foreignPath, other, sizeof other - 1, why, sizeof why) &&
-             stateFileReadHeader(portable, &read, NULL);
+             stateFileReadHeader(portable, &filedHeader, NULL);
         if (ok) {
             why[0] = '\0';
-            if (statePortableCanLoad(&read, portable, why, sizeof why) != 1) {
+            if (statePortableCanLoad(&filedHeader, portable, why, sizeof why) != 1) {
                 if (why[0] == '\0') {
                     snprintf(why, sizeof why, "statePortableCanLoad refused a state whose schema is filed");
                 }
                 ok = 0;
             }
+        }
+    }
+    if (ok) {
+        stage = "refuse to convert a schema filed under the wrong hash";
+        const uint64_t otherHash = stateHash(other, sizeof other - 1, 0);
+        why[0] = '\0';
+        if (otherHash == foreign) {
+            snprintf(why, sizeof why, "the filed schema matches the trailer hash");
+            ok = 0;
+        } else {
+            ok = filedHashIs(foreignPath, otherHash, why, sizeof why);
+        }
+        if (ok) {
+            StateSchema* reader = stateSchemaParse((const char*)schema, sizeof schema - 1, why, sizeof why);
+            ok = reader != NULL;
+            if (ok) {
+                SDL_InitState savedInit = own.init;
+                StateSchema* savedSchema = own.schema;
+                own.schema = reader;
+                SDL_SetInitialized(&own.init, true);
+
+                uint8_t now[sizeof body] = {0};
+                StateConvertResult result;
+                const unsigned char empty[sizeof result] = {0};
+                memset(&result, 0xff, sizeof result);
+                why[0] = '\0';
+                int converted = statePortableConvert(&filedHeader, body, portable, now, sizeof now,
+                                                     &result, why, sizeof why);
+                own.init = savedInit;
+                own.schema = savedSchema;
+
+                if (converted != 0) {
+                    snprintf(why, sizeof why, "statePortableConvert took a schema filed under the wrong hash");
+                    stateConvertResultFree(&result);
+                    ok = 0;
+                } else if (strstr(why, "is damaged") == NULL) {
+                    ok = 0;
+                } else if (memcmp(&result, empty, sizeof result) != 0) {
+                    snprintf(why, sizeof why, "statePortableConvert left a result after refusing the schema");
+                    ok = 0;
+                }
+            }
+            stateSchemaFree(reader);
         }
     }
 
@@ -456,12 +602,15 @@ int main(void) {
     }
     if (ok)
         puts("stateportabletest: ok (XG_STATE_SCHEMA=none and a missing file gave no path and slots off, an "
-             "existing file gave its path and slots on; correct schema reused; trusted schema with the wrong hash replaced; "
+             "existing file gave its path and slots on; same-region reader schema from another image refused; "
+             "correct schema reused; trusted schema with the wrong hash replaced; "
              "filed schema trusted; released hash with another digest and unknown hash refused; "
              "schema with a removed .mac rewritten and trusted; altered or missing own schema refused, "
              "nothing filed; unversioned writer named another build; CanLoad refused a state without the "
              "portable flag, a portable header with no readable trailer and a state whose schema is missing "
-             "from schemas/, and took it once that schema was filed; readSchema read raw and packed JSON "
+             "from schemas/, and took it once that schema was filed; conversion refused the filed schema's wrong "
+             "hash and left an empty result; CanLoad reported this build has no state "
+             "schema for a readable trailer with the reader schema disabled; readSchema read raw and packed JSON "
              "NUL-terminated and refused a truncated stream, a size of 2^31 and a missing file)");
     return ok ? 0 : 1;
 }

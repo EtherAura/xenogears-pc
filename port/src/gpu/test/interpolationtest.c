@@ -90,6 +90,23 @@ static int diagnostics(void) {
     interpFrameReject(&a, "texture-feedback"); interpFrameReject(&a, "later-failure");
     CHECK(!a.valid && !strcmp(a.rejection, "texture-feedback"));
     interpFrameClear(&a); CHECK(a.valid && !a.rejection);
+    /* A face with no partner, or an index past the draws, is missing; a
+     * collapsed wave edge on one side only holds the face. */
+    frame(&a, 0); frame(&b, 0);
+    CHECK(!strcmp(interpDrawMismatch(&a, &b, a.drawCount), "missing-face"));
+    CHECK(!strcmp(interpDrawMismatch(NULL, &b, 0), "missing-face"));
+    a.draws[0].collapse = 1; b.draws[0].collapse = 0;
+    CHECK(!strcmp(interpDrawMismatch(&a, &b, 0), "wave-edge-change"));
+    a.draws[0].collapse = 0;
+    interpFrameClear(&b); b.scene = 1; b.w = 320; b.h = 224; b.cleared = 1;
+    CHECK(interpFrameDraw(&b, triangle, 3, 124, 17, 42));
+    CHECK(!strcmp(interpDrawMismatch(&a, &b, 0), "missing-face"));
+    /* Draws outside whole triangles are refused as a capacity failure. */
+    frame(&b, 0);
+    CHECK(!interpFrameDraw(&b, triangle, 0, 456, 1, 42) && !b.valid && !strcmp(b.rejection, "snapshot-capacity"));
+    frame(&b, 0);
+    CHECK(!interpFrameDraw(&b, output, 4, 456, 1, 42) && !b.valid && !strcmp(b.rejection, "snapshot-capacity"));
+    CHECK(b.drawCount == 1 && b.vertexCount == 3);
     frame(&a, 0); frame(&b, 0);
     a.frozen = b.frozen = 1;
     a.frozenRect = b.frozenRect = (VRect){704,256,1023,511};
@@ -102,6 +119,41 @@ static int diagnostics(void) {
     a.draws[0].kind = b.draws[0].kind = PC_INTERP_MODEL;
     CHECK(!interpFramesMotionKinds(&a, &b));
     CHECK(interpFrameVertices(&a, &b, .5, output, 12) == 3 && output[0].r == 100);
+    /* Copy operations pair in order; a missing one or a changed size is a
+     * capture order change. A source row on the display (data bit 0) is
+     * compared relative to each frame's framebuffer slot (viewY). */
+    frame(&a, 0); frame(&b, 10);
+    CHECK(interpFrameOp(&a, (InterpOp){.kind = INTERP_OP_COPY, .w = 16, .h = 16}));
+    CHECK(!strcmp(interpFramesMismatch(&a, &b), "capture-order-change"));
+    frame(&a, 0); frame(&b, 10);
+    CHECK(interpFrameOp(&a, (InterpOp){.kind = INTERP_OP_COPY, .w = 16, .h = 16}));
+    CHECK(interpFrameOp(&b, (InterpOp){.kind = INTERP_OP_COPY, .w = 17, .h = 16}));
+    CHECK(!strcmp(interpFramesMismatch(&a, &b), "capture-order-change"));
+    frame(&a, 0); frame(&b, 10);
+    a.viewY = 0; b.viewY = 258;
+    CHECK(interpFrameOp(&a, (InterpOp){.kind = INTERP_OP_COPY, .data = 1, .sy = 10, .w = 16, .h = 16}));
+    CHECK(interpFrameOp(&b, (InterpOp){.kind = INTERP_OP_COPY, .data = 1, .sy = 268, .w = 16, .h = 16}));
+    CHECK(interpFramesMismatch(&a, &b) == NULL);
+    b.ops[0].sy++; CHECK(!strcmp(interpFramesMismatch(&a, &b), "capture-order-change")); b.ops[0].sy--;
+    /* Each frozen rectangle keeps its size (the count itself is a capture change). */
+    frame(&a, 0); frame(&b, 10);
+    a.frozenCount = b.frozenCount = 1;
+    a.frozenRects[0] = (VRect){0, 0, 63, 31};
+    b.frozenRects[0] = (VRect){0, 0, 64, 31};
+    CHECK(!strcmp(interpFramesMismatch(&a, &b), "capture-size"));
+    b.frozenRects[0] = (VRect){10, 20, 73, 51};
+    CHECK(interpFramesMismatch(&a, &b) == NULL);
+    frame(&a, 0); frame(&b, 10);
+    b.valid = 0; CHECK(!strcmp(interpFramesMismatch(&a, &b), "invalid-snapshot")); b.valid = 1;
+    b.cleared = 0; CHECK(!strcmp(interpFramesMismatch(&a, &b), "missing-clear")); b.cleared = 1;
+    /* Cleared frames with nothing drawn, or only authored layers (object 0),
+     * carry no geometry to follow. */
+    interpFrameClear(&a); a.cleared = 1;
+    interpFrameClear(&b); b.cleared = 1;
+    CHECK(!strcmp(interpFramesMismatch(&a, &b), "empty-snapshot"));
+    CHECK(interpFrameDraw(&a, triangle, 3, 0, 0, 0));
+    CHECK(interpFrameDraw(&b, triangle, 3, 0, 0, 0));
+    CHECK(!strcmp(interpFramesMismatch(&a, &b), "no-identified-geometry"));
     return 0;
 }
 static int feedback(void) {
@@ -177,6 +229,53 @@ static int gearProjection(void) {
     return 0;
 }
 
+/* A gear draw with no usable rig, bone or vertices is held: it keeps the
+ * earlier endpoint's pose (no lerp toward the later one) and is not motion.
+ * Every case but the first has a valid, moving rig, so only the named
+ * argument holds the draw. */
+static int gearHold(void) {
+    InterpGearVertex local[3] = {
+        {.local={0, 0, 0}, .screen=64, .center={0, 40}, .perspective=1},
+        {.local={40, 0, 0}, .screen=64, .center={0, 40}, .perspective=1},
+        {.local={0, 40, 0}, .screen=64, .center={0, 40}, .perspective=1}
+    };
+    const struct { unsigned rigs, gear, bone; const InterpGearVertex* vertices; } cases[] = {
+        {0, 1, 1, local},                 /* gear above gearCount (no rig) */
+        {1, 2, 1, local},                 /* gear above gearCount (one rig) */
+        {1, 0, 1, local},                 /* gear 0 */
+        {1, 1, 0, local},                 /* bone 0 */
+        {1, 1, INTERP_GEAR_BONES, local}, /* bone past the skeleton */
+        {1, 1, 1, NULL},                  /* no vertices */
+    };
+    int* near = malloc(sizeof(*near));
+    int* far = malloc(sizeof(*far));
+    CHECK(near && far);
+    *near = 128;
+    *far = 256;
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        frame(&a, 0);
+        frame(&b, 10);
+        a.gears[0] = (InterpGearRig){.identity=1, .pose=near, .size=sizeof(*near), .evaluate=testGearMatrix};
+        b.gears[0] = (InterpGearRig){.identity=1, .pose=far, .size=sizeof(*far), .evaluate=testGearMatrix};
+        a.gearCount = b.gearCount = cases[c].rigs;
+        interpFrameGearDraw(&a, cases[c].gear, cases[c].bone, cases[c].vertices);
+        CHECK(a.draws[0].gear == INTERP_GEAR_HOLD && a.gearVertexCount == 0);
+        CHECK(interpFrameVertices(&a, &b, .5, output, 12) == 3 && output[0].x == 40);
+        CHECK(interpFramesMotionKinds(&a, &b) == 0);
+    }
+    /* The same rig and draw with a valid bone does move (control). */
+    frame(&a, 0);
+    frame(&b, 10);
+    a.gearCount = b.gearCount = 1;
+    interpFrameGearDraw(&a, 1, 1, local);
+    CHECK(a.draws[0].gear == 1 && a.gearVertexCount == 3);
+    CHECK(interpFrameVertices(&a, &b, .5, output, 12) == 3 && output[0].x != 40);
+    CHECK(interpFramesMotionKinds(&a, &b) == (1u << PC_INTERP_MECHA));
+    interpFrameFree(&a);
+    interpFrameFree(&b);
+    return 0;
+}
+
 /* The mip arena (mipWords) is separate from the frame's base pixels: mips
  * neither grow pixelCount nor reject the frame when the arena is full. */
 static int mipArena(void) {
@@ -227,6 +326,7 @@ int main(void) {
     CHECK(!mipArena());
     CHECK(!feedback());
     CHECK(!gearProjection());
+    CHECK(!gearHold());
     /* Odd-length packed samples, all palette sizes and the 257-colour
      * RGBA fallback preserve transparent/STP/opaque bytes exactly. */
     uint8_t rgba[1003 * 4];
@@ -311,6 +411,7 @@ int main(void) {
     CHECK(interpFramesCompatible(&a, &b) && interpDrawMismatch(&a, &b, 0));
     frame(&b, 10);
     CHECK(!interpFrameDraw(&b, triangle, 3, 123, 17, 42) && !b.valid);
+    CHECK(!strcmp(b.rejection, "duplicate-face") && b.drawCount == 1);
     frame(&b, 10);
     /* PS1 OT sorting can reorder stable faces between native frames.
      * Match identities while retaining the earlier authored draw order. */

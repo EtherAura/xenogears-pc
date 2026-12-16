@@ -195,7 +195,7 @@ int vramWasRendered(const TileSet* tiles) {
 static int loadMatches(int x, int y, int w, int h, const uint16_t* src,
                        const uint16_t* captured, int setMask, int checkMask) {
     int total = w * h, need = (total * 90 + 99) / 100;
-    int matches = 0, misses = 0;
+    int matches = 0, misses = 0, nonzero = 0;
     for (int row = 0; row < h; ++row) {
         const uint16_t* old = vramShadow[(y + row) & (VRAM_H - 1)];
         for (int col = 0; col < w; ++col) {
@@ -203,12 +203,14 @@ static int loadMatches(int x, int y, int w, int h, const uint16_t* src,
             uint16_t before = old[(x + col) & (VRAM_W - 1)];
             uint16_t after = checkMask && (before & 0x8000) ? before : src[i] | (setMask ? 0x8000 : 0);
             uint16_t target = captured ? captured[i] : before;
-            if ((after & 0x7fff) == (target & 0x7fff)) {
-                if (++matches >= need) return 1;
+            uint16_t color = target & 0x7fff;
+            if ((after & 0x7fff) == color) {
+                if (color != 0) nonzero = 1;
+                if (++matches >= need && (nonzero || checkMask)) return 1;
             } else if (++misses > total - need) return 0;
         }
     }
-    return 0;
+    return matches >= need && (nonzero || checkMask);
 }
 
 int vramLoadRendered(int x, int y, int w, int h, const uint16_t* src, int setMask, int checkMask) {
@@ -250,6 +252,16 @@ void vramStoreCapture(int x, int y, int w, int h, const uint16_t* pixels) {
     memcpy(capturePixels[slot], pixels, captureSize[slot] * sizeof(uint16_t));
 }
 
+static int tileStamped(int tx, int ty) {
+    int x0 = tx << TILE_SHIFT, y0 = ty << TILE_SHIFT;
+    for (int y = y0; y < y0 + (1 << TILE_SHIFT); ++y) {
+        const uint32_t* row = &stamps[y][x0];
+        for (int x = 0; x < (1 << TILE_SHIFT); ++x)
+            if (!row[x]) return 0;
+    }
+    return 1;
+}
+
 void vramMarkUploaded(VRect r, int checkMask) {
     changed(r);
     if (checkMask) { unstamp(r); return; } /* rejected pixels can retain drawn contents */
@@ -257,9 +269,17 @@ void vramMarkUploaded(VRect r, int checkMask) {
     uploads[uploadNext].r = r;
     uploads[uploadNext].generation = generation;
     uploadNext = (uploadNext + 1) % 64;
-    for (int y = (r.y0 + 15) >> TILE_SHIFT; y < (r.y1 + 1) >> TILE_SHIFT; ++y)
-        for (int x = (r.x0 + 15) >> TILE_SHIFT; x < (r.x1 + 1) >> TILE_SHIFT; ++x)
-            renderedTiles.rows[y] &= ~(1ull << x);
+    for (int y = r.y0 >> TILE_SHIFT; y <= r.y1 >> TILE_SHIFT; ++y) {
+        uint64_t row = renderedTiles.rows[y];
+        if (!row) continue;
+        int fullY = (y << TILE_SHIFT) >= r.y0 && ((y + 1) << TILE_SHIFT) - 1 <= r.y1;
+        for (int x = r.x0 >> TILE_SHIFT; x <= r.x1 >> TILE_SHIFT; ++x) {
+            if (!(row & (1ull << x))) continue;
+            int fullX = (x << TILE_SHIFT) >= r.x0 && ((x + 1) << TILE_SHIFT) - 1 <= r.x1;
+            if ((fullX && fullY) || tileStamped(x, y))
+                renderedTiles.rows[y] &= ~(1ull << x);
+        }
+    }
 }
 
 uint32_t vramLayoutSerial = 1;
@@ -654,18 +674,21 @@ void vramResolveCpuWrite(VRect r) {
  */
 #define OWNED_FRAMES 8
 static struct {
-    int on;          /* -1 not read yet */
-    int deviceOff;   /* vramOwnedDeviceDefault: off unless XG_CPU_OWNED says */
+    int on;
+    int gpuAt4x;     /* device preference during accelerated battles */
+    int fastBattle;  /* this frame bypasses the hint, still tracks reads */
     uint32_t now;    /* vertical blanks with native drawing */
     TileSet written; /* drawn since the last vertical blank */
     uint32_t read[TILES_Y][TILES_X]; /* when the CPU last read the tile after drawing it, now + 1 (0: never) */
-} owned = {.on = -1};
+} owned = {.on = 1};
 
 /* vk.c, once it has chosen the device: whether its tiles are the CPU's by
  * default (XG_CPU_OWNED decides when set). */
-void vramOwnedDeviceDefault(int on) {
-    owned.deviceOff = !on;
-    owned.on = -1;
+void vramOwnedDeviceDefault(int on, int gpuAt4x) {
+    int choice = envFlagOr("XG_CPU_OWNED", -1);
+    owned.on = choice < 0 ? on : choice;
+    owned.gpuAt4x = choice < 0 && gpuAt4x;
+    owned.fastBattle = 0;
 }
 
 void vramOwnedDraw(VRect r) {
@@ -673,10 +696,7 @@ void vramOwnedDraw(VRect r) {
 }
 
 int vramCpuOwned(VRect r) {
-    if (owned.on < 0) {
-        owned.on = envFlagOr("XG_CPU_OWNED", !owned.deviceOff);
-    }
-    if (!owned.on) return 0;
+    if (!owned.on || owned.fastBattle) return 0;
     for (int y = r.y0 >> TILE_SHIFT; y <= r.y1 >> TILE_SHIFT; y++)
         for (int x = r.x0 >> TILE_SHIFT; x <= r.x1 >> TILE_SHIFT; x++)
             if (owned.read[y][x] && owned.now + 1 - owned.read[y][x] <= OWNED_FRAMES) return 1;
@@ -684,11 +704,20 @@ int vramCpuOwned(VRect r) {
 }
 
 void vramOwnedReset(void) {
+    owned.fastBattle = 0;
     memset(owned.read, 0, sizeof(owned.read));
     tilesClear(&owned.written);
 }
 
+/* GPU-only tools can run without the game clock. */
+extern int battleSpeedFactor(void) __attribute__((weak));
+extern int battleSpeedInBattle(void) __attribute__((weak));
+
 void vramOwnedVBlank(void) {
+    /* The clock has already chosen this frame's speed. A field can also
+     * run at 4x, and a battle can slow down for text or input. */
+    owned.fastBattle = owned.gpuAt4x && battleSpeedFactor && battleSpeedInBattle &&
+                       battleSpeedFactor() == 4 && battleSpeedInBattle();
     /* After a stall, catch-up vblanks can pass without any drawing.
      * Aging the hints then makes the next distortion mesh download its
      * framebuffer again, just when the device is already behind. */

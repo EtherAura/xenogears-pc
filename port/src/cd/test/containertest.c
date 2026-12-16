@@ -325,6 +325,24 @@ static int pbpChecks(const char* dir) {
 
 /* ---- .chd fixtures ---- */
 
+static int copyChdWithMetadataEdit(const char* src, const char* dst, const char* oldText, const char* newText) {
+    size_t length = strlen(oldText);
+    if (strlen(newText) != length) return 0;
+    size_t size;
+    uint8_t* bytes = SDL_LoadFile(src, &size);
+    if (bytes == NULL) return 0;
+    int saved = 0;
+    for (size_t i = 0; i + length <= size; i++) {
+        if (memcmp(bytes + i, oldText, length) == 0) {
+            memcpy(bytes + i, newText, length);
+            saved = SDL_SaveFile(dst, bytes, size);
+            break;
+        }
+    }
+    SDL_free(bytes);
+    return saved;
+}
+
 static int chdChecks(const char* dir) {
     char cue[1024];
     CHECK(writeSynthetic(dir, 0, FILE_SECTORS, "synthetic"));
@@ -345,6 +363,13 @@ static int chdChecks(const char* dir) {
     CHECK(d != NULL && discTrackCount(d) == 3 && discTrackStart(d, 1) == DATA + PREGAP2 &&
           discTrackStart(d, 2) == DATA + PREGAP2 + AUDIO2 + PREGAP3);
     discClose(d);
+    char bad[1024];
+    snprintf(bad, sizeof bad, "%s/bad-type.chd", dir);
+    CHECK(copyChdWithMetadataEdit(path, bad, "TYPE:MODE2_RAW", "TYPE:MODE2_RAX"));
+    CHECK(refused(bad, "which the port does not read"));
+    snprintf(bad, sizeof bad, "%s/bad-frames.chd", dir);
+    CHECK(copyChdWithMetadataEdit(path, bad, "FRAMES:", "FRAMEZ:"));
+    CHECK(refused(bad, "says nothing usable"));
     /* A .chd cut short: refused when opened, or its reads fail; never a crash. */
     char cut[1024];
     snprintf(cut, sizeof cut, "%s/cut.chd", dir);

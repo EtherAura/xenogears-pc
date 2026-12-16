@@ -6,6 +6,7 @@
 #include "pc_arena.h"
 #include "pc_perfectworks.h"
 #include "pc_pwbattle.h"
+#include "pc_speedup.h"
 #include "common.h"
 #include "psyq.h"
 #include "main/filesystem.h"
@@ -314,6 +315,9 @@ void battleMain(void) {
         pcRetryCheckpoint(); /* the retry setting's checkpoint (off by default); never an extras preview */
     }
     pcGameplayBattleStart(requestedBattleConfig, pcChained); /* random or scripted, for rewards */
+    if (!battlePreviewLoading()) {
+        pcTransitionBattle(1); /* Speedup transitions: the shatter, the loads and the setup */
+    }
     memmove(currentBattleConfig, battleConfigs[requestedBattleConfig], 0x20);
     startBattleLoader(battleTransitionEffect);
     pcVersusBattleLoaded(); /* a mirror match: player 2's copy of the party into entities 3-5 (mirror.c) */
@@ -336,6 +340,7 @@ void battleMain(void) {
     init8920();
     makeBattleTimeProgress = 1;
     setCameraVisibleEntities(allPlayerCharacterBitmask);
+    PC_ONLY(pcTransitionBattle(0)); /* the battle's first frame: Battle speed's from here */
     battleRenderDebugAndMain();
     setupStringsForMonsterNames();
     while (battleTimeEnabled == 0) {

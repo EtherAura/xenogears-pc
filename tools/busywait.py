@@ -800,22 +800,26 @@ def walk(n: dict):
         stack.extend(c for c in reversed(x.get("inner", ())) if isinstance(c, dict))
 
 
+class SourceReadError(Exception):
+    """Source text needed by the AST analysis could not be read."""
+
+
 class Unit:
     def __init__(self, path: str):
         self.path = path
         self.formulas = Formulas()
-        self.texts: dict[str, str] = {}
+        self.texts: dict[str, bytes] = {}
         self.current = path
 
     def text_of(self, n: dict) -> str:
         f = n.get("_f") or self.current
         if f not in self.texts:
             try:
-                self.texts[f] = (ROOT / f).read_text(errors="replace")
-            except OSError:
-                self.texts[f] = ""
+                self.texts[f] = (ROOT / f).read_bytes()
+            except OSError as exc:
+                raise SourceReadError(f"cannot read source text from {f}: {exc.strerror or exc}") from exc
         o, e = n.get("_o", -1), n.get("_e", -1)
-        t = self.texts[f][o:e] if 0 <= o < e else "?"
+        t = self.texts[f][o:e].decode(errors="replace") if 0 <= o < e else "?"
         t = re.sub(r"/\*.*?\*/|//[^\n]*", " ", t, flags=re.S)
         return re.sub(r"\s+", " ", t).strip()
 
@@ -837,7 +841,10 @@ def game_unit(job: tuple) -> dict:
         if fd.get("kind") != "FunctionDecl" or not any(c.get("kind") == "CompoundStmt" for c in fd.get("inner", ())):
             continue
         unit.current = fd.get("_f") or path
-        f = Function(fd, unit)
+        try:
+            f = Function(fd, unit)
+        except SourceReadError as exc:
+            return {"path": path, "module": module, "error": str(exc)}
         a = f.acc
         funcs[f.name] = {"calls": a.calls, "indirect": a.indirect, "reads": a.reads, "writes": a.writes, "must": f.must,
                          "mem": a.mem, "regs": a.regs, "bufs": a.bufs, "file": fd.get("_f")}
@@ -872,6 +879,8 @@ def platform_unit(job: tuple) -> dict:
             Path(stubdir, header).write_text("{0}\n")
     if p.returncode != 0:
         return {"path": path, "error": p.stderr[-2000:]}
+    if not p.stdout.strip():
+        return {"path": path, "error": f"clang produced empty LLVM IR for {path}"}
     funcs: dict[str, dict] = {}
     cur = None
     for line in p.stdout.splitlines():
@@ -1190,20 +1199,26 @@ def keyed(items: list) -> list:
     return items
 
 
-def load_allow() -> dict:
+def load_allow() -> tuple[dict[tuple[str, str, str], str], list[str]]:
     allow = {}
+    errors = []
+    first_lines = {}
     if ALLOW.exists():
         for n, line in enumerate(ALLOW.read_text().splitlines(), 1):
             if not line.strip() or line.lstrip().startswith("#"):
                 continue
             parts = [p.strip() for p in line.split(" | ")]
             if len(parts) < 4 or not parts[-1]:
-                print(f"{ALLOW.relative_to(ROOT)}:{n}: expected '<file> | <function> | <loop> | <reason>'")
-                allow[("?", str(n), "")] = ""
+                errors.append(f"{ALLOW.relative_to(ROOT)}:{n}: expected '<file> | <function> | <loop> | <reason>'")
                 continue
             # the loop's condition may hold " | " itself; the reason may not
-            allow[(parts[0], parts[1], " | ".join(parts[2:-1]))] = parts[-1]
-    return allow
+            key = (parts[0], parts[1], " | ".join(parts[2:-1]))
+            if key in allow:
+                errors.append(f"{ALLOW.relative_to(ROOT)}:{n}: duplicate entry (first listed on line {first_lines[key]})")
+                continue
+            allow[key] = parts[-1]
+            first_lines[key] = n
+    return allow, errors
 
 
 def jobs_for(ver: str, files: list[str] | None, clang: str) -> list:
@@ -1253,7 +1268,7 @@ def main() -> int:
             for name in args.why:
                 for line in v.why(name):
                     print(f"{ver.upper()} {name}: {line}")
-        return 0
+        return 1 if errors else 0
     if args.stubs:
         for ver, v in results.items():
             ext = collections.Counter()
@@ -1264,7 +1279,7 @@ def main() -> int:
             print(f"{ver.upper()} called but defined nowhere (pc_link stubs): " + ", ".join(sorted(ext)))
             np = sorted(n for n, r in v.plat.items() if not r)
             print(f"{ver.upper()} platform functions without a safe point: {len(np)}")
-        return 0
+        return 1 if errors else 0
     if args.irq:
         for ver, v in results.items():
             print(f"{ver.upper()} interrupt roots: " + ", ".join(sorted(f"{m}:{n}" for m, n in v.irq_roots)))
@@ -1272,7 +1287,7 @@ def main() -> int:
             for k in sorted(v.irq_funcs):
                 print(f"  {k[0]}:{k[1]}  writes " + ", ".join(sorted(v.defs[k]["writes"])))
             print(f"{ver.upper()} interrupt-written: " + ", ".join(sorted(v.irq_writes)))
-        return 0
+        return 1 if errors else 0
 
     # Merge the versions: one entry per loop, with the versions it is found in.
     merged: dict[tuple, dict] = {}
@@ -1288,7 +1303,10 @@ def main() -> int:
                 else:
                     target[k] = dict(it, vers=[ver])
 
-    allow = load_allow()
+    allow, row_errors = load_allow()
+    for error in row_errors:
+        print(f"error: {error}")
+    errors += row_errors
     new = [m for k, m in merged.items() if k not in allow]
     stale = [k for k in allow if k not in merged] if not args.files and set(vers) == set(VERSIONS) else []
 

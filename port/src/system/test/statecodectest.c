@@ -82,6 +82,28 @@ static void backReferences(void) {
           "back-reference: distance beyond the decoded prefix is refused");
 }
 
+static void distanceEightTail(void) {
+    static const uint8_t packed[] = {
+        22, 0, 0, 0, /* raw size */
+        13, 0, 0, 0, /* packed size */
+        0x89,        /* eight literals, then 9 + MIN_MATCH (4) match bytes */
+        'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H',
+        8, 0,       /* distance eight, little-endian u16 */
+        0x10, 'Z',  /* final literal-only sequence */
+    };
+    static const char want[] = "ABCDEFGHABCDEFGHABCDEZ";
+    const size_t rawSize = sizeof want - 1;
+    const uint8_t guard[8] = {0xEE, 0xEE, 0xEE, 0xEE, 0xEE, 0xEE, 0xEE, 0xEE};
+    uint8_t out[sizeof want - 1 + sizeof guard];
+
+    /* The five-byte tail reads from the eight bytes just copied. */
+    memset(out, 0xEE, sizeof out);
+    check(stateUnpack(packed, sizeof packed, out, rawSize) == 1 && memcmp(out, want, rawSize) == 0,
+          "back-reference: distance eight copies a full group and an overlapping tail");
+    check(memcmp(out + rawSize, guard, sizeof guard) == 0,
+          "back-reference: distance eight leaves the output guard intact");
+}
+
 /* This stream pins the on-disk packed format: it is built here by hand, not
  * by statePack, so changing the encoder and decoder together still fails.
  * One block: 272 literals (token nibble 15, extension bytes 255 and 2), a
@@ -97,6 +119,101 @@ static void putLe32(uint8_t* p, uint32_t v) {
     p[1] = (uint8_t)(v >> 8);
     p[2] = (uint8_t)(v >> 16);
     p[3] = (uint8_t)(v >> 24);
+}
+
+static uint32_t getLe32(const uint8_t* p) {
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static void malformedFraming(void) {
+    uint8_t emptyBlock[8] = {0};
+    uint8_t out[2];
+    check(stateUnpack(emptyBlock, 4, out, 0) == 0, "framing: a partial block header is refused");
+    check(stateUnpack(emptyBlock, sizeof emptyBlock, out, 0) == 1,
+          "framing: completing the empty block header is accepted");
+
+    uint8_t stream[8 + 2] = {0};
+    putLe32(stream, sizeof out);
+    putLe32(stream + 4, sizeof out);
+    check(stateUnpack(stream, sizeof stream - 1, out, sizeof out) == 0,
+          "framing: a stored payload missing one byte is refused");
+    check(stateUnpack(stream, sizeof stream, out, sizeof out) == 1,
+          "framing: restoring the missing payload byte is accepted");
+
+    const uint8_t literal = 'L';
+    uint8_t packedLiteral[8 + 2];
+    putLe32(packedLiteral, 1);
+    putLe32(packedLiteral + 4, 2);
+    packedLiteral[8] = 0x10; /* final sequence with one literal */
+    packedLiteral[9] = literal;
+    check(stateUnpack(packedLiteral, sizeof packedLiteral, out, 1) == 0,
+          "framing: a complete packed block larger than its raw size is refused");
+
+    uint8_t storedLiteral[8 + 1];
+    putLe32(storedLiteral, 1);
+    putLe32(storedLiteral + 4, 1);
+    storedLiteral[8] = literal;
+    out[0] = 0;
+    check(stateUnpack(storedLiteral, sizeof storedLiteral, out, 1) == 1 && out[0] == literal,
+          "framing: an equal-size stored block decodes to the literal");
+
+    const size_t oversized = STATE_PACK_BLOCK + 1;
+    uint8_t* largeStream = calloc(8 + oversized, 1);
+    uint8_t* largeOut = malloc(oversized);
+    int allocated = largeStream && largeOut;
+    check(allocated, "framing: oversized block buffers allocated");
+    if (allocated) {
+        putLe32(largeStream, oversized);
+        putLe32(largeStream + 4, oversized);
+        check(stateUnpack(largeStream, 8 + oversized, largeOut, oversized) == 0,
+              "framing: a stored block one byte over the raw size limit is refused");
+
+        putLe32(largeStream, STATE_PACK_BLOCK);
+        putLe32(largeStream + 4, STATE_PACK_BLOCK);
+        check(stateUnpack(largeStream, 8 + STATE_PACK_BLOCK, largeOut, STATE_PACK_BLOCK) == 1,
+              "framing: a stored block at the raw size limit is accepted");
+    }
+    free(largeStream);
+    free(largeOut);
+}
+
+static void blockBoundary(void) {
+    const size_t n = STATE_PACK_BLOCK;
+    const uint8_t last = 0xA5;
+    const size_t bound = statePackBound(n + 1);
+    uint8_t* data = calloc(n + 1, 1);
+    uint8_t* single = malloc(statePackBound(n));
+    uint8_t* split = malloc(bound);
+    uint8_t* back = malloc(n + 1);
+    int allocated = data && single && split && back;
+    check(allocated, "block boundary: buffers allocated");
+    if (!allocated) {
+        goto cleanup;
+    }
+
+    data[n] = last;
+    size_t singleSize = statePack(data, n, single);
+    size_t splitSize = statePack(data, n + 1, split);
+    size_t packedSize = singleSize >= 8 ? getLe32(single + 4) : 0;
+    int singleBlock = singleSize >= 8 && getLe32(single) == n && packedSize > 0 && packedSize < n &&
+                      singleSize == 8 + packedSize;
+    check(singleBlock, "block boundary: one full block is compressed with no trailing bytes");
+
+    int splitBlocks = singleBlock && splitSize == singleSize + 9;
+    check(splitBlocks && memcmp(split, single, singleSize) == 0,
+          "block boundary: the longer stream begins with the identical compressed block and has nine more bytes");
+    check(splitBlocks && getLe32(split + singleSize) == 1 && getLe32(split + singleSize + 4) == 1 &&
+              split[singleSize + 8] == last,
+          "block boundary: the second block stores the final byte");
+    check(splitSize <= bound && stateUnpack(split, splitSize, back, n + 1) == 1 &&
+              memcmp(back, data, n + 1) == 0,
+          "block boundary: the full split stream decodes to the original bytes");
+
+cleanup:
+    free(data);
+    free(single);
+    free(split);
+    free(back);
 }
 
 static void pinnedStream(void) {
@@ -274,7 +391,10 @@ static void chunks(void) {
 int main(void) {
     chunks();
     backReferences();
+    distanceEightTail();
     pinnedStream();
+    blockBoundary();
+    malformedFraming();
     roundTrip("empty", (const uint8_t*)"", 0, 0);
     roundTrip("one", (const uint8_t*)"x", 1, 0);
     roundTrip("short", (const uint8_t*)"abcabcabcabcabcabcabc", 21, 0);

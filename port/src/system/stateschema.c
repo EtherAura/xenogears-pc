@@ -242,10 +242,6 @@ struct StateSchema {
 
 #define FN_AMBIGUOUS (-2)
 
-static uint32_t tidOf(const char* hex) {
-    return (uint32_t)strtoul(hex, NULL, 16);
-}
-
 static int kindOf(const char* k) {
     static const char* const names[] = {"struct", "union", "int", "float", "ptr", "arr", "otag", "addr", "scratch"};
     for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++) {
@@ -739,14 +735,25 @@ static int loadRanges(StateSchema* s, const JsonDoc* d, JsonRef obj, StRange** o
     return 1;
 }
 
-static int loadHeapTypes(StateSchema* s, const JsonDoc* d, JsonRef obj) {
+static int loadHeapTypes(StateSchema* s, const JsonDoc* d, JsonRef obj, int* bad, char* err, size_t errSize) {
     int32_t n = jsonCount(d, obj);
     s->heapTypes = arenaAlloc(&s->arena, (size_t)n * sizeof *s->heapTypes + 1);
     if (!s->heapTypes) return 0;
     int32_t i = 0;
     for (JsonRef r = jsonFirst(d, obj); r != JSON_NONE; r = jsonNext(d, r), i++) {
         StHeapType* h = &s->heapTypes[i];
-        h->hash = tidOf(jsonKey(d, r));
+        const char* key = jsonKey(d, r);
+        const char* digits = key;
+        while (*digits == '0') digits++;
+        size_t len = strspn(digits, "0123456789abcdefABCDEF");
+        if (!*key || digits[len] || len > 8) {
+            *bad = 1;
+            if (err && errSize) {
+                snprintf(err, errSize, "heap_types key '%s' is not a 32-bit hex hash", key);
+            }
+            return 0;
+        }
+        h->hash = (uint32_t)strtoul(key, NULL, 16);
         h->name = stringOr(&s->arena, d, r, "name");
         h->type = ST_NONE;
         JsonRef spec = jsonGet(d, r, "spec");
@@ -994,7 +1001,8 @@ StateSchema* stateSchemaParseAt(const char* json, size_t n, uint64_t bias, char*
              loadSymbols(s, d, jsonGet(d, root, "symbols")) &&
              loadRanges(s, d, jsonGet(d, root, "sections"), &s->sections, &s->sectionCount) &&
              loadRanges(s, d, jsonGet(d, root, "regions"), &s->regions, &s->regionCount) &&
-             loadHeapTypes(s, d, jsonGet(d, root, "heap_types")) && loadCounted(s, d, jsonGet(d, root, "counted")) &&
+             loadHeapTypes(s, d, jsonGet(d, root, "heap_types"), &refused, err, errSize) &&
+             loadCounted(s, d, jsonGet(d, root, "counted")) &&
              loadUnions(s, d, jsonGet(d, root, "unions")) && loadRules(s, d, jsonGet(d, root, "rules")) &&
              loadSymbolSigs(s, d, jsonGet(d, root, "symbol_sigs"));
     }
@@ -1019,10 +1027,19 @@ StateSchema* stateSchemaParseAt(const char* json, size_t n, uint64_t bias, char*
         ok = s->ro != NULL;
         int32_t i = 0;
         for (JsonRef r = jsonFirst(d, ro); ok && r != JSON_NONE; r = jsonNext(d, r), i++) {
-            JsonRef e = jsonFirst(d, r);
-            for (int k = 0; k < 3; k++, e = jsonNext(d, e)) {
-                s->ro[i][k] = (uint64_t)jsonInt(d, e) + (k < 2 ? s->bias : 0); /* (the file offset as it is) */
+            JsonRef lo = jsonFirst(d, r);
+            JsonRef hi = jsonNext(d, lo);
+            JsonRef offset = jsonNext(d, hi);
+            if (!isType(d, r, JSON_ARRAY) || !isType(d, lo, JSON_INT) || !isType(d, hi, JSON_INT) ||
+                !isType(d, offset, JSON_INT)) {
+                ok = 0;
+                refused = 1;
+                if (err && errSize) snprintf(err, errSize, "invalid read-only (ro) record: expected at least three integers");
+                break;
             }
+            s->ro[i][0] = (uint64_t)jsonInt(d, lo) + s->bias;
+            s->ro[i][1] = (uint64_t)jsonInt(d, hi) + s->bias;
+            s->ro[i][2] = (uint64_t)jsonInt(d, offset);
         }
         JsonRef parts = jsonGet(d, root, "parts");
         s->partCount = jsonCount(d, parts);
@@ -1048,7 +1065,7 @@ StateSchema* stateSchemaParseAt(const char* json, size_t n, uint64_t bias, char*
             }
             if (ok) s->partMore[i][k] = NULL;
         }
-        if (!ok && err && errSize) snprintf(err, errSize, "out of memory");
+        if (!ok && !refused && err && errSize) snprintf(err, errSize, "out of memory");
     } else if (s && !refused && err && errSize) {
         snprintf(err, errSize, "not a state schema, or out of memory");
     }
@@ -1160,18 +1177,18 @@ int32_t stateSchemaVarHolding(const StateSchema* s, uint64_t addr) {
         if (s->vars[mid].addr <= addr) lo = mid + 1;
         else hi = mid;
     }
-    int64_t a = (int64_t)addr;
+    /* Every variable before lo starts at or below addr. */
     for (int32_t i = lo - 1; i >= 0;) {
-        int64_t vlo = (int64_t)s->vars[i].addr;
-        int64_t vhi = vlo + (s->vars[i].size > 1 ? s->vars[i].size : 1);
-        if (vlo <= a && a < vhi) {
+        uint64_t distance = addr - s->vars[i].addr;
+        uint64_t span = s->vars[i].size > 1 ? s->vars[i].size : 1;
+        if (distance < span) {
             return i;
         }
-        if (vhi <= a && i < s->varCount - 1 && vlo < a - (1 << 24)) {
+        if (i < s->varCount - 1 && distance > (UINT64_C(1) << 24)) {
             break;
         }
         i--;
-        if (i >= 0 && a - (int64_t)s->vars[i].addr > (1 << 22)) {
+        if (i >= 0 && addr - s->vars[i].addr > (UINT64_C(1) << 22)) {
             break;
         }
     }

@@ -24,6 +24,7 @@
 /* The setting: 0 off (the default), else the chosen speed, 1, 2 or 4. */
 int fieldSpeedChosen(void);
 void fieldSpeedSetChosen(int speed); /* saved; 0 turns it off */
+void fieldSpeedStoreChosen(int speed); /* shared toggle saves both choices together */
 
 /* The screens field_speed is for: the field (its movies too) and the world
  * map, without their menus. */
@@ -48,14 +49,17 @@ int fieldSpeedWanted(void);
  * (0 off, the default; 1 on; XG_SPEEDUP_TRANSITIONS for one run). The main
  * menu's way in from the field and the world map (their fade, the load, the
  * menu's opening animation), its way out (the menu's closing, the reload,
- * the fade back) and a room change the player walks into on the field
+ * the fade back), a room change the player walks into on the field
  * (transitionFields: the old room's fade or strips, the new room's load; not
- * a scene's own change) run at HW_GAME_SPEED_MAX on the
+ * a scene's own change) and a battle's way in (xg-g87xt: a random
+ * encounter's wait on the field or the world map, the shatter, the battle's
+ * load and setup) run at HW_GAME_SPEED_MAX on the
  * same clock: the game's own frames, its pictures withheld between, the music
  * at its tempo. The game marks the stretches (include/pc_speedup.h
- * pcTransitionMenu, pcTransitionMenuIdle, pcTransitionRoom); the menu's loop,
- * waiting for the player, and the new room's fade-in, with the player in
- * control, are at 1x.
+ * pcTransitionMenu, pcTransitionMenuIdle, pcTransitionRoom,
+ * pcTransitionBattle); the menu's loop, waiting for the player, the new
+ * room's fade-in, with the player in control, and the battle from its first
+ * frame (Battle speed's) are at 1x.
  * battlespeed.c's rules hold it at 1x as they hold the others (online, the
  * slowdown replay, CD audio). */
 int transitionSpeedChosen(void);

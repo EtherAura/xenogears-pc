@@ -566,6 +566,8 @@ def check_schemas(files: list[dict]) -> list[str]:
                 passed.append(f"{schema}: {said.splitlines()[-1] if said else 'verified'}")
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
+            if os.path.lexists(scratch):
+                failed.append(f"state schema {schema}: the temporary folder {scratch} could not be removed")
     if failed or len(passed) != len(SCHEMAS):
         raise ReleaseError("\n".join(failed + ["the state schemas did not all pass; nothing written"]))
     return passed

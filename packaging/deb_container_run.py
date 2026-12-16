@@ -88,7 +88,8 @@ HERE = Path(__file__).resolve().parent
 PRIVATE_MARKERS = (".beads", ".claude", "CLAUDE.md", "AGENTS.md", "tools/publish_decomp.py", "tools/publish",
                    "docs/PLAN.md", "disc", "bin", "work")
 DISC_SUFFIXES = (".bin", ".cue", ".iso", ".img", ".chd", ".ecm", ".mdf", ".mds", ".pbp", ".ccd", ".sub")
-SOURCE_HELPERS = ("packaging/deb_ubuntu.py", "packaging/deb_build.py", "packaging/deb_assets.py")
+SOURCE_HELPERS = ("packaging/deb_ubuntu.py", "packaging/deb_build.py", "packaging/deb_assets.py",
+                  "packaging/release_version.py")
 IMAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@-]*")
 UNSAFE = re.compile(r"[,\"\x00-\x1f\x7f]")
 REFUSED, NOT_STARTED = 3, 4

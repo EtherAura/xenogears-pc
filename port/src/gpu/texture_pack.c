@@ -400,6 +400,7 @@ static void poseInstall(PoseSlot* s, PoseRead* r) {
 }
 static int SDLCALL poseLoaderMain(void* unused) {
     (void)unused;
+    SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
     SDL_LockMutex(poseLock);
     for (;;) {
         while (!poseTodo && !poseQuit) SDL_WaitCondition(poseWake,poseLock);
@@ -900,6 +901,7 @@ static int lookupDraw; /* texturePackSample's look-ups: a page drawn now (pageDr
 uint32_t hwVSyncCount(void) __attribute__((weak)); /* port/src/system/hw.c; standalone tests have none */
 static int loaderMain(void* unused) {
     (void)unused;
+    SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
     SDL_LockMutex(jobLock);
     for (;;) {
         while (!pagesTodo && !celsTodo && !loaderQuit) SDL_WaitCondition(jobWake,jobLock);

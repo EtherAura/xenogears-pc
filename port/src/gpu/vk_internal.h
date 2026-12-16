@@ -340,6 +340,15 @@ typedef struct {
     size_t resStageUsed;
     VkBufferCopy* resCopies;
     int resCopyCount, resCopyCap;
+    /* GPU-computed mipmap tails for resident pack samples (pack_mip.comp). */
+    VkDescriptorSet packMipSet;
+    HostBuffer mipPal;
+    uint32_t mipPalUsed;
+    struct {
+        uint32_t srcOffset, dstOffset, palOffset;
+        int srcPitch, srcX, srcY, w, h, indexed;
+    }* mipJobs;
+    int mipJobCount, mipJobCap;
     /* The scene's depth and blur (scene.c): this context's sets for each
      * target (SCENE_*), and the views last written into them. */
     VkDescriptorSet sceneDepthSet[3], sceneDofSet[3];
@@ -400,6 +409,7 @@ typedef struct {
     VkDeviceMemory hiVramMemory;
     VkImageView hiVramView;
     int hiVramSystem;
+    int hiVramPreserved;
     VkImage hiWide;
     VkDeviceMemory hiWideMemory;
     VkImageView hiWideView;
@@ -544,7 +554,8 @@ typedef struct {
     VkDeviceMemory sceneBlock; /* the retired canvas backing the first depth and scratch images */
     unsigned sceneBlockUsers;
     int mesaUhd770;
-    VkDeviceMemory frameBlock; /* owns the frame buffers' shared mapping, if any */
+    VkDeviceMemory targetBlock; /* VRAM, scratch, wide and dummy32, when shared */
+    VkDeviceMemory frameBlock; /* frame buffers and readback, when shared */
     FrameCtx frames[FRAMES];
     int cur;
     int rendering;
@@ -610,6 +621,7 @@ typedef struct {
     int timingSwapchainReadback;
     int graphicsPresentQueue; /* the presentation worker can record graphics on its queue */
     int radeonFifoCopy; /* Windows Radeon with a separate present-capable transfer family. */
+    int radeonFifoWindowed; /* Also watch for slow acquires in visible, windowed FIFO. */
     int mailboxSpare; /* Allow one extra image for Wayland Mailbox. */
     int radvWayland;
     uint64_t slowReuse[3]; /* Last burst, then the two latest long frame waits, in ns. */
@@ -678,6 +690,12 @@ typedef struct {
     VkBuffer resBuf, resDummy;
     VkDeviceMemory resMem, resDummyMem;
     uint32_t resCapWords, resTopWords, resLimitWords;
+    /* Compute pipeline for resident pack mipmap tails (shaders/pack_mip.comp). */
+    int packMipState; /* 0 not tried, 1 ready, -1 unavailable */
+    VkDescriptorSetLayout packMipSetLayout;
+    VkPipelineLayout packMipLayout;
+    VkDescriptorPool packMipPool;
+    VkPipeline packMipPipeline;
     /* Ordered fallback resources are transient host rendering state. Queued
      * fills/updates reuse them in queue order, never by a host write. */
     int orderedEnabled, orderedState;
@@ -871,7 +889,7 @@ typedef struct {
     int32_t flags;
 } HiUtilConstants;
 
-enum { HI_OP_REPLICATE, HI_OP_LOAD, HI_OP_MASK, HI_OP_BLIT, HI_OP_BLUR, HI_OP_FILL, HI_OP_SUBTRACT, HI_OP_MOVE_UP };
+enum { HI_OP_REPLICATE, HI_OP_LOAD, HI_OP_MASK, HI_OP_BLIT, HI_OP_BLUR, HI_OP_FILL, HI_OP_SUBTRACT, HI_OP_MOVE_UP, HI_OP_RESCALE };
 
 /* What is waited for before something the device may use is replaced (vk.c deviceIdle). */
 enum { DEVICE_IDLE_SUBMITTED, DEVICE_IDLE_FLUSH };

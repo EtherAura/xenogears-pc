@@ -69,9 +69,10 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--build", action="append", type=Path, required=True,
                     help="a configured PC build (its gen/stubs.txt), or a stubs.txt itself; repeatable")
-    ap.add_argument("--allow", type=Path, default=ALLOW)
+    ap.add_argument("--allow", default=str(ALLOW))
     args = ap.parse_args()
-    allow = load_allow(args.allow)
+    allow_path = Path(args.allow)
+    allow = load_allow(allow_path)
 
     seen: set[str] = set()
     new: list[str] = []
@@ -97,7 +98,9 @@ def main() -> int:
     if stale:
         print(f"note: {len(stale)} reviewed stub(s) no build checked here has: " + ", ".join(stale[:8])
               + (" ..." if len(stale) > 8 else ""))
-    print(f"stubcheck: {len(new)} stub(s) not reviewed in tools/{args.allow.name}; checked "
+    resolved_allow = allow_path.resolve()
+    allow_name = resolved_allow.relative_to(ROOT) if resolved_allow.is_relative_to(ROOT) else args.allow
+    print(f"stubcheck: {len(new)} stub(s) not reviewed in {allow_name}; checked "
           + "; ".join(checked))
     return 1 if new else 0
 

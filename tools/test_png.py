@@ -5,15 +5,20 @@ no disc; Pillow, where installed, reads what it writes."""
 
 from __future__ import annotations
 
+import os
 import random
+import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import make_icon  # noqa: E402
 import png  # noqa: E402
 
 
@@ -162,6 +167,18 @@ class WriteTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             png.encode(2, 2, [bytes(8), bytes(7)], png.RGBA)
 
+    def test_zero_width_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "width"):
+            png.encode(0, 2, b"", png.RGBA)
+
+    def test_zero_height_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "height"):
+            png.encode(2, 0, b"", png.RGBA)
+
+    def test_zero_height_with_empty_rows_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "height"):
+            png.encode(2, 0, [], png.RGBA)
+
     def test_round_trip_and_pillow(self):
         rng = random.Random(13)
         w, h = 9, 6
@@ -178,6 +195,122 @@ class WriteTests(unittest.TestCase):
                 self.assertEqual((im.size, im.mode, im.tobytes()), ((w, h), "RGBA", px))
             Image.frombytes("RGB", (w, h), px[:w * h * 3]).save(Path(t) / "pil.png", optimize=True)
             self.assertEqual(png.rgb(Path(t) / "pil.png"), (w, h, px[:w * h * 3]))
+
+
+class IconTests(unittest.TestCase):
+    def test_check_cli(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            tools_dir = root / "tools"
+            tools_dir.mkdir()
+            source_dir = Path(__file__).resolve().parent
+            for name in ("make_icon.py", "png.py"):
+                shutil.copyfile(source_dir / name, tools_dir / name)
+
+            cmake_dir = root / "port" / "cmake"
+            cmake_dir.mkdir(parents=True)
+            svg = cmake_dir / "xenogears.svg"
+            ico = cmake_dir / "xenogears.ico"
+            command = [sys.executable, "-B", str(tools_dir / "make_icon.py")]
+            result = subprocess.run(command, cwd=root, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            current = {path: path.read_bytes() for path in (svg, ico)}
+            fixed_mtime_ns = 1_000_000_000_000_000_000
+
+            for case, stale, missing in (("current", None, False), ("stale SVG", svg, False),
+                                         ("stale ICO", ico, False), ("missing SVG", svg, True)):
+                with self.subTest(case=case):
+                    expected = current.copy()
+                    if missing:
+                        stale.unlink()
+                        del expected[stale]
+                    elif stale is not None:
+                        expected[stale] += b"stale"
+                        stale.write_bytes(expected[stale])
+
+                    for path in expected:
+                        os.utime(path, ns=(fixed_mtime_ns, fixed_mtime_ns))
+                    result = subprocess.run([*command, "--check"], cwd=root, capture_output=True, text=True)
+                    if stale is None:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn("make_icon: ok", result.stdout)
+                    else:
+                        self.assertEqual(result.returncode, 1, result.stderr)
+                        self.assertIn(str(stale.relative_to(root)), result.stderr)
+                        other = ico if stale == svg else svg
+                        self.assertNotIn(str(other.relative_to(root)), result.stderr)
+
+                    for path, data in expected.items():
+                        self.assertEqual(path.read_bytes(), data, path.name)
+                        self.assertEqual(path.stat().st_mtime_ns, fixed_mtime_ns, path.name)
+                    if missing:
+                        self.assertFalse(stale.exists())
+
+                if stale is not None and not missing:
+                    stale.write_bytes(current[stale])
+
+    @staticmethod
+    def synthetic_rgba(size: int) -> bytes:
+        pixels = bytearray()
+        nonzero_alphas = (1, 128, 255)
+        for y in range(size):
+            # Vary the transparent bits by row, including in the last occupied byte.
+            transparent = (1 + y % 7, size - 1 - y % 7)
+            for x in range(size):
+                alpha = 0 if x in transparent else nonzero_alphas[(x + y) % 3]
+                pixels.extend(((size + x + 3 * y) % 256,
+                               (17 + 5 * x + y) % 256,
+                               (91 + 3 * x + 7 * y) % 256, alpha))
+        return bytes(pixels)
+
+    def test_ico_directory_and_payloads(self):
+        sizes = make_icon.ICO_SIZES
+        fixture = {size: self.synthetic_rgba(size) for size in sizes}
+        with patch.object(make_icon, "render_rgba", side_effect=fixture.__getitem__):
+            ico = make_icon.build_ico()
+
+        reserved, kind, count = struct.unpack_from("<HHH", ico)
+        self.assertEqual((reserved, kind, count), (0, 1, len(sizes)))
+        self.assertIn(256, sizes)
+        self.assertTrue(any(size < 256 and size % 32 for size in sizes))
+        next_offset = 6 + 16 * count
+        for index, size in enumerate(sizes):
+            with self.subTest(size=size):
+                width, height, colours, reserved, planes, bpp, length, offset = struct.unpack_from(
+                    "<BBBBHHII", ico, 6 + 16 * index)
+                dimension = 0 if size == 256 else size
+                self.assertEqual((width, height, colours, reserved, planes, bpp),
+                                 (dimension, dimension, 0, 0, 1, 32))
+                self.assertEqual(offset, next_offset)
+                next_offset = offset + length
+                payload = ico[offset:next_offset]
+                self.assertEqual(len(payload), length)
+                if size == 256:
+                    self.assertTrue(payload.startswith(png.SIGNATURE))
+                    self.assertEqual(png.header(payload).kind, png.RGBA)
+                    self.assertEqual(png.rgba(payload), (256, 256, fixture[size]))
+                else:
+                    self.check_dib(payload, size, fixture[size])
+        self.assertEqual(next_offset, len(ico))
+
+    def check_dib(self, payload: bytes, size: int, rgba: bytes):
+        xor_stride = size * 4
+        mask_stride = ((size + 31) // 32) * 4
+        mask_start = 40 + size * xor_stride
+        self.assertEqual(len(payload), mask_start + size * mask_stride)
+        self.assertEqual(struct.unpack_from("<IiiHHIIiiII", payload),
+                         (40, size, 2 * size, 1, 32, 0, size * (xor_stride + mask_stride), 0, 0, 0, 0))
+
+        for stored_row, y in enumerate(reversed(range(size))):
+            source = rgba[y * xor_stride:(y + 1) * xor_stride]
+            bgra = b"".join(bytes((b, g, r, a)) for r, g, b, a in struct.iter_unpack("4B", source))
+            xor_offset = 40 + stored_row * xor_stride
+            self.assertEqual(payload[xor_offset:xor_offset + xor_stride], bgra, f"XOR row {y}")
+
+            mask_bits = "".join("1" if alpha == 0 else "0" for alpha in source[3::4])
+            mask = int(mask_bits.ljust(8 * mask_stride, "0"), 2).to_bytes(mask_stride, "big")
+            mask_offset = mask_start + stored_row * mask_stride
+            self.assertEqual(payload[mask_offset:mask_offset + mask_stride], mask, f"AND row {y}")
 
 
 if __name__ == "__main__":

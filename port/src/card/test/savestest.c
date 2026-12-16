@@ -7,9 +7,17 @@
  *       code table, 01/07's member at printDialogTextVar[27]) each save's
  *       current party packed and checked too
  */
+#include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <process.h>
+#define XG_PID() _getpid()
+#else
+#include <unistd.h>
+#define XG_PID() getpid()
+#endif
 
 #include "card/card.h"
 #include "card/party.h"
@@ -18,8 +26,17 @@
 #include "common.h"
 #include "main/game_state.h"
 #include "menu/menu.h"
+#include "pc_gameid.h"
+#include "system/gameid.h"
 
 int cardBusy(int slot) { return 0; } /* image.c's: no game here */
+/* gameid.c's record keeper's hook (the extras' bestiary): none here, the last id seen. */
+static unsigned bestiaryId;
+void pcBestiaryGameChanged(unsigned id, int fresh, int assigned) {
+    (void)fresh;
+    (void)assigned;
+    bestiaryId = id;
+}
 /* mcs.c's import check asks for the disc's tables (card/savecheck.h): none here. */
 int cardSaveGameTables(CardSaveTables* out) {
     memset(out, 0, sizeof(*out));
@@ -173,7 +190,36 @@ static uint32_t fnv(const void* p, size_t n) {
     return h;
 }
 
+/* The game id's tail as gameid.c writes it (pcGameIdSaveTail, on the save's
+ * data at block +0x100) is what the card reader (cardGameSaveRead, the
+ * browser's and the bestiary's save list) reads back: the two take the
+ * tail's place and magic from include/pc_gameid.h, and this sees them agree. */
+static void testGameIdRoundTrip(void) {
+    static uint8_t block[CARD_BLOCK];
+    baseSave(block);
+    pcGameIdNewGame();
+    CHECK(portGameId() == 0);
+    pcGameIdSaveTail(block + CARD_SAVE_DATA); /* the id assigned now, as at a first save */
+    unsigned id = portGameId();
+    CHECK(id != 0 && bestiaryId == id);
+    seal(block); /* the game sums the data after the tail is written */
+    CardGameSave s;
+    memset(&s, 0, sizeof(s));
+    CHECK(cardGameSaveRead(block, &s) == 1);
+    CHECK(s.id == id);
+    CHECK(s.progress == 149 && s.playTime == 3723 * 60); /* the rest of the save untouched */
+    /* and back: the block's data loads the same id */
+    pcGameIdNewGame();
+    pcGameIdLoadTail(block + CARD_SAVE_DATA);
+    CHECK(portGameId() == id);
+    /* the shared names are still the layout saves already hold (testReader's hand-built tail) */
+    CHECK(PC_GAMEID_TAIL_BLOCK == 0x1F00 && PC_GAMEID_ID_AT == 4);
+    CHECK(PC_GAMEID_MAGIC_BYTES == 4 && memcmp(PC_GAMEID_MAGIC, "XGID", 4) == 0);
+    pcGameIdNewGame();
+}
+
 static void testReader(void) {
+    testGameIdRoundTrip();
     static uint8_t save[CARD_BLOCK], bad[CARD_BLOCK], other[CARD_BLOCK];
     baseSave(save);
     memcpy(bad, save, CARD_BLOCK);
@@ -1075,6 +1121,371 @@ static void testMcsExportRefused(void) {
     remove(valid);
 }
 
+/* ---- the directory (card/fs.c) on cardFormatImage images (xg-csdkl) ---- */
+
+static int dirState(const uint8_t* d, int b) { return d[b * CARD_FRAME]; }
+static int dirNext(const uint8_t* d, int b) { return d[b * CARD_FRAME + 8] | d[b * CARD_FRAME + 9] << 8; }
+static uint32_t dirSize(const uint8_t* d, int b) {
+    const uint8_t* f = d + b * CARD_FRAME;
+    return f[4] | f[5] << 8 | (uint32_t)f[6] << 16 | (uint32_t)f[7] << 24;
+}
+static void dirSetNext(uint8_t* d, int b, int next) {
+    d[b * CARD_FRAME + 8] = (uint8_t)next;
+    d[b * CARD_FRAME + 9] = (uint8_t)(next >> 8);
+    cardSetFrameChecksum(d + b * CARD_FRAME);
+}
+/* Frame b of d equals frame b of e. */
+static int sameFrame(const uint8_t* d, const uint8_t* e, int b) {
+    return memcmp(d + b * CARD_FRAME, e + b * CARD_FRAME, CARD_FRAME) == 0;
+}
+static void fillInts(int* a, int n, int v) {
+    for (int i = 0; i < n; i++) a[i] = v;
+}
+
+static void testFsNames(void) {
+    /* the empty pattern lists every file */
+    CHECK(cardNameMatch("", "BASLUS-00664SAVE"));
+    CHECK(cardNameMatch("", ""));
+    /* '*' takes the rest of the name, also an empty rest */
+    CHECK(cardNameMatch("*", "BASLUS-00664"));
+    CHECK(cardNameMatch("BASLUS*", "BASLUS-00664SAVE"));
+    CHECK(cardNameMatch("BASLUS*", "BASLUS"));
+    CHECK(!cardNameMatch("BISLPS*", "BASLUS-00664SAVE"));
+    CHECK(!cardNameMatch("BASLUS*", "BASL"));
+    /* '?' takes one character; at the end of the name the match succeeds */
+    CHECK(cardNameMatch("B?SLUS", "BASLUS"));
+    CHECK(cardNameMatch("BASLUS-0066?", "BASLUS-00664"));
+    CHECK(!cardNameMatch("B?SLPS", "BASLUS"));
+    CHECK(!cardNameMatch("BASLUS-0066?", "BASLUS-006640")); /* one character, not the rest */
+    CHECK(cardNameMatch("BASLUS?", "BASLUS"));
+    CHECK(cardNameMatch("BASLUS?X", "BASLUS")); /* comparing stops there */
+    CHECK(cardNameMatch("?", ""));
+    /* exact names */
+    CHECK(cardNameMatch("BASLUS-00664", "BASLUS-00664"));
+    CHECK(!cardNameMatch("BASLUS-00665", "BASLUS-00664"));
+    CHECK(!cardNameMatch("BASLUS-006640", "BASLUS-00664")); /* longer */
+    CHECK(!cardNameMatch("BASLUS-0066", "BASLUS-00664")); /* shorter */
+    CHECK(!cardNameMatch("basLUS-00664", "BASLUS-00664")); /* case counts */
+}
+
+static void testFsCreate(void) {
+    static uint8_t card[CARD_SIZE], before[CARD_SIZE];
+    static const char* const name = "BASLUS-00999FS3";
+    int ch[CARD_BLOCKS], chain[CARD_BLOCKS];
+
+    /* three blocks on an empty card: 1, 2, 3 */
+    cardFormatImage(card);
+    memcpy(before, card, CARD_SIZE);
+    fillInts(ch, CARD_BLOCKS, -1);
+    CHECK(cardCreateFile(card, name, 3, ch) == 1);
+    CHECK(dirState(card, 1) == DIR_FIRST && dirState(card, 2) == DIR_MIDDLE && dirState(card, 3) == DIR_LAST);
+    CHECK(dirNext(card, 1) == 2 - 1 && dirNext(card, 2) == 3 - 1 && dirNext(card, 3) == 0xFFFF);
+    CHECK(dirSize(card, 1) == 3 * CARD_BLOCK);
+    CHECK(dirSize(card, 2) == 0 && dirSize(card, 3) == 0); /* the first block only */
+    CHECK(memcmp(card + CARD_FRAME + 0x0A, name, strlen(name) + 1) == 0);
+    CHECK(card[2 * CARD_FRAME + 0x0A] == 0 && card[3 * CARD_FRAME + 0x0A] == 0);
+    CHECK(ch[0] == 1 && ch[1] == 2 && ch[2] == 3 && ch[3] == -1);
+    for (int i = 0; i < 3; i++) CHECK(ch[i] >= 1 && ch[i] < CARD_BLOCKS && cardFrameChecksumOk(card + ch[i] * CARD_FRAME));
+    CHECK(sameFrame(card, before, 0));
+    for (int b = 4; b < CARD_BLOCKS; b++) CHECK(sameFrame(card, before, b));
+    CHECK(memcmp(card + CARD_BLOCK, before + CARD_BLOCK, CARD_SIZE - CARD_BLOCK) == 0); /* the directory only */
+    CHECK(cardFindFile(card, name) == 1);
+    CHECK(cardFreeBlocks(card) == CARD_BLOCKS - 1 - 3);
+    CHECK(cardFileBlocks(card, 1, chain, CARD_BLOCKS) == 3 && chain[0] == 1 && chain[1] == 2 && chain[2] == 3);
+
+    /* one block: a first block that is also the last */
+    fillInts(ch, CARD_BLOCKS, -1);
+    CHECK(cardCreateFile(card, "BASLUS-00999FS1", 1, ch) == 4);
+    CHECK(dirState(card, 4) == DIR_FIRST && dirNext(card, 4) == 0xFFFF && dirSize(card, 4) == CARD_BLOCK);
+    CHECK(ch[0] == 4 && ch[1] == -1 && cardFrameChecksumOk(card + 4 * CARD_FRAME));
+    CHECK(cardFileBlocks(card, 4, chain, CARD_BLOCKS) == 1 && chain[0] == 4);
+
+    /* the lowest free blocks, past the ones in use: 2 and 4 taken, 3 deleted (free again) */
+    cardFormatImage(card);
+    CHECK(cardCreateFile(card, "BASLUS-00999PADA", 1, NULL) == 1);
+    CHECK(cardCreateFile(card, "BASLUS-00999PADB", 1, NULL) == 2);
+    CHECK(cardCreateFile(card, "BASLUS-00999PADC", 1, NULL) == 3);
+    CHECK(cardCreateFile(card, "BASLUS-00999PADD", 1, NULL) == 4);
+    card[1 * CARD_FRAME] = DIR_FREE;
+    cardSetFrameChecksum(card + 1 * CARD_FRAME);
+    card[3 * CARD_FRAME] = DIR_DELETED_LAST;
+    cardSetFrameChecksum(card + 3 * CARD_FRAME);
+    memcpy(before, card, CARD_SIZE);
+    fillInts(ch, CARD_BLOCKS, -1);
+    CHECK(cardCreateFile(card, name, 3, ch) == 1); /* blocks 1, 3, 5 */
+    CHECK(ch[0] == 1 && ch[1] == 3 && ch[2] == 5 && ch[3] == -1);
+    CHECK(dirState(card, 1) == DIR_FIRST && dirState(card, 3) == DIR_MIDDLE && dirState(card, 5) == DIR_LAST);
+    CHECK(dirNext(card, 1) == 3 - 1 && dirNext(card, 3) == 5 - 1 && dirNext(card, 5) == 0xFFFF);
+    CHECK(dirSize(card, 1) == 3 * CARD_BLOCK && memcmp(card + CARD_FRAME + 0x0A, name, strlen(name) + 1) == 0);
+    for (int i = 0; i < 3; i++) CHECK(cardFrameChecksumOk(card + ch[i] * CARD_FRAME));
+    CHECK(sameFrame(card, before, 2) && sameFrame(card, before, 4)); /* the files in use untouched */
+    CHECK(cardFindFile(card, "BASLUS-00999PADB") == 2 && cardFindFile(card, "BASLUS-00999PADD") == 4);
+    CHECK(cardFileBlocks(card, 1, chain, CARD_BLOCKS) == 3 && chain[0] == 1 && chain[1] == 3 && chain[2] == 5);
+
+    /* refusals leave the card and changedFrames as they were */
+    memcpy(before, card, CARD_SIZE);
+    fillInts(ch, CARD_BLOCKS, -1);
+    CHECK(cardCreateFile(card, "BASLUS-00999NONE", 0, ch) == 0);
+    CHECK(cardCreateFile(card, "BASLUS-00999NONE", -1, ch) == 0);
+    CHECK(cardCreateFile(card, "BASLUS-00999NONE", cardFreeBlocks(card) + 1, ch) == 0);
+    CHECK(memcmp(card, before, CARD_SIZE) == 0 && ch[0] == -1);
+
+    /* every block: 15 fit, a 16th does not */
+    cardFormatImage(card);
+    CHECK(cardCreateFile(card, "BASLUS-00999ALL", CARD_BLOCKS, NULL) == 0);
+    fillInts(ch, CARD_BLOCKS, -1);
+    CHECK(cardCreateFile(card, "BASLUS-00999ALL", CARD_BLOCKS - 1, ch) == 1);
+    CHECK(ch[CARD_BLOCKS - 2] == CARD_BLOCKS - 1 && ch[CARD_BLOCKS - 1] == -1);
+    CHECK(cardFileBlocks(card, 1, chain, CARD_BLOCKS) == CARD_BLOCKS - 1 && chain[CARD_BLOCKS - 2] == CARD_BLOCKS - 1);
+    CHECK(dirSize(card, 1) == (CARD_BLOCKS - 1) * CARD_BLOCK && cardFreeBlocks(card) == 0);
+    for (int b = 1; b < CARD_BLOCKS; b++) CHECK(cardFrameChecksumOk(card + b * CARD_FRAME));
+    memcpy(before, card, CARD_SIZE);
+    CHECK(cardCreateFile(card, "BASLUS-00999MORE", 1, NULL) == 0);
+    CHECK(memcmp(card, before, CARD_SIZE) == 0);
+}
+
+static void testFsChains(void) {
+    static uint8_t card[CARD_SIZE];
+    int chain[CARD_BLOCKS];
+    cardFormatImage(card);
+    CHECK(cardCreateFile(card, "BASLUS-00999CHAIN", 3, NULL) == 1);
+    CHECK(cardFileBlocks(card, 1, chain, CARD_BLOCKS) == 3);
+    CHECK(cardFileBlocks(card, 2, chain, CARD_BLOCKS) == 2 && chain[0] == 2 && chain[1] == 3); /* from the middle */
+    CHECK(cardFileBlocks(card, 0, chain, CARD_BLOCKS) == -1); /* block 0 is the directory */
+    CHECK(cardFileBlocks(card, CARD_BLOCKS, chain, CARD_BLOCKS) == -1);
+    /* a next out of range */
+    dirSetNext(card, 2, CARD_BLOCKS - 1); /* block 16 */
+    CHECK(cardFileBlocks(card, 1, chain, CARD_BLOCKS) == -1);
+    dirSetNext(card, 2, 0x20);
+    CHECK(cardFileBlocks(card, 1, chain, CARD_BLOCKS) == -1);
+    dirSetNext(card, 2, 0xFFFE); /* block FFFFh, one short of the end mark */
+    CHECK(cardFileBlocks(card, 1, chain, CARD_BLOCKS) == -1);
+    /* a loop: 1 -> 2 -> 3 -> 1, and a block naming itself */
+    dirSetNext(card, 2, 3 - 1);
+    dirSetNext(card, 3, 1 - 1);
+    CHECK(cardFileBlocks(card, 1, chain, CARD_BLOCKS) == -1);
+    dirSetNext(card, 1, 1 - 1);
+    CHECK(cardFileBlocks(card, 1, chain, CARD_BLOCKS) == -1);
+    /* mended, it reads again */
+    dirSetNext(card, 1, 2 - 1);
+    dirSetNext(card, 3, 0xFFFF);
+    CHECK(cardFileBlocks(card, 1, chain, CARD_BLOCKS) == 3 && chain[2] == 3);
+}
+
+static void testFsDelete(void) {
+    static uint8_t card[CARD_SIZE], before[CARD_SIZE];
+    static const char* const name = "BASLUS-00999DEL";
+    int ch[CARD_BLOCKS];
+    cardFormatImage(card);
+    CHECK(cardCreateFile(card, "BASLUS-00999PADA", 1, NULL) == 1);
+    CHECK(cardCreateFile(card, name, 3, NULL) == 2); /* 2, 3, 4 */
+    CHECK(cardCreateFile(card, "BASLUS-00999PADB", 1, NULL) == 5);
+    memcpy(before, card, CARD_SIZE);
+    fillInts(ch, CARD_BLOCKS, -1);
+    CHECK(cardDeleteFile(card, 2, ch) == 3);
+    CHECK(ch[0] == 2 && ch[1] == 3 && ch[2] == 4 && ch[3] == -1);
+    CHECK(dirState(card, 2) == DIR_DELETED_FIRST && dirState(card, 3) == DIR_DELETED_MIDDLE &&
+          dirState(card, 4) == DIR_DELETED_LAST);
+    for (int b = 2; b <= 4; b++) {
+        CHECK(cardFrameChecksumOk(card + b * CARD_FRAME));
+        /* only the state (and so the checksum) changed: name, size and links stay */
+        CHECK(memcmp(card + b * CARD_FRAME + 1, before + b * CARD_FRAME + 1, 0x7E) == 0);
+    }
+    CHECK(memcmp(card + 2 * CARD_FRAME + 0x0A, name, strlen(name) + 1) == 0);
+    for (int b = 0; b < CARD_BLOCKS; b++) {
+        if (b < 2 || b > 4) CHECK(sameFrame(card, before, b));
+    }
+    CHECK(memcmp(card + CARD_BLOCK, before + CARD_BLOCK, CARD_SIZE - CARD_BLOCK) == 0);
+    CHECK(cardFindFile(card, name) == 0);
+    CHECK(cardFindFile(card, "BASLUS-00999PADA") == 1 && cardFindFile(card, "BASLUS-00999PADB") == 5);
+    CHECK(cardFreeBlocks(card) == CARD_BLOCKS - 1 - 2);
+    /* a one-block file */
+    fillInts(ch, CARD_BLOCKS, -1);
+    CHECK(cardDeleteFile(card, 1, ch) == 1 && ch[0] == 1 && ch[1] == -1);
+    CHECK(dirState(card, 1) == DIR_DELETED_FIRST && cardFrameChecksumOk(card + CARD_FRAME));
+
+    /* a broken chain: only the first block goes */
+    cardFormatImage(card);
+    CHECK(cardCreateFile(card, name, 3, NULL) == 1);
+    dirSetNext(card, 1, 0x30);
+    memcpy(before, card, CARD_SIZE);
+    fillInts(ch, CARD_BLOCKS, -1);
+    CHECK(cardDeleteFile(card, 1, ch) == 1);
+    CHECK(ch[0] == 1 && ch[1] == -1);
+    CHECK(dirState(card, 1) == DIR_DELETED_FIRST && cardFrameChecksumOk(card + CARD_FRAME));
+    CHECK(memcmp(card + CARD_FRAME + 1, before + CARD_FRAME + 1, 0x7E) == 0);
+    CHECK(sameFrame(card, before, 2) && sameFrame(card, before, 3));
+    CHECK(dirState(card, 2) == DIR_MIDDLE && dirState(card, 3) == DIR_LAST);
+    /* a looping chain too */
+    cardFormatImage(card);
+    CHECK(cardCreateFile(card, name, 2, NULL) == 1);
+    dirSetNext(card, 2, 1 - 1);
+    memcpy(before, card, CARD_SIZE);
+    CHECK(cardDeleteFile(card, 1, NULL) == 1);
+    CHECK(dirState(card, 1) == DIR_DELETED_FIRST && sameFrame(card, before, 2));
+}
+
+/* ---- the --card command line (mcs.c cardCommand) on an image file
+ * (xg-onbwa): a path as CARD never touches the slots. The files go to the
+ * current directory under names holding the process id, and are removed
+ * with the image's .backups directory afterwards. ---------------------- */
+
+static int cardRun(const char* a0, const char* a1, const char* a2, const char* a3) {
+    char* argv[4] = {(char*)a0, (char*)a1, (char*)a2, (char*)a3};
+    int argc = 0;
+    while (argc < 4 && argv[argc] != NULL) argc++;
+    return cardCommand(argc, argv);
+}
+
+/* The file at path is exactly size bytes and holds want. */
+static int fileHolds(const char* path, const uint8_t* want, size_t size) {
+    static uint8_t got[CARD_SIZE + 1];
+    FILE* f = fopen(path, "rb");
+    if (f == NULL) return 0;
+    size_t n = fread(got, 1, sizeof(got), f);
+    fclose(f);
+    return n == size && memcmp(got, want, size) == 0;
+}
+
+typedef struct {
+    char names[64][64];
+    int count;
+} DirNames;
+
+static SDL_EnumerationResult SDLCALL collectName(void* user, const char* dir, const char* name) {
+    DirNames* d = user;
+    if (d->count < 64 && strlen(name) < sizeof(d->names[0])) {
+        snprintf(d->names[d->count++], sizeof(d->names[0]), "%s", name);
+    }
+    return SDL_ENUM_CONTINUE;
+}
+
+/* Removes dir and the files in it (a .backups directory holds no others). */
+static void removeBackups(const char* dir) {
+    static DirNames d;
+    char path[1200];
+    SDL_PathInfo info;
+    if (!SDL_GetPathInfo(dir, &info)) return;
+    d.count = 0;
+    CHECK(info.type == SDL_PATHTYPE_DIRECTORY && SDL_EnumerateDirectory(dir, collectName, &d));
+    for (int i = 0; i < d.count; i++) {
+        snprintf(path, sizeof(path), "%s/%s", dir, d.names[i]);
+        CHECK(SDL_RemovePath(path));
+    }
+    CHECK(SDL_RemovePath(dir));
+}
+
+static void testCardCommand(void) {
+    static uint8_t want[CARD_SIZE], disk[CARD_SIZE], before[CARD_SIZE], junk[1000];
+    static const char* const name = "BASLUS-00999CMD";
+    char img[256], backups[300], out[256], in[256], bad[256], badBackups[300];
+    unsigned long pid = (unsigned long)XG_PID();
+    snprintf(img, sizeof(img), "card_savestest-cmd-%lu.mcd", pid);
+    snprintf(backups, sizeof(backups), "%s.backups", img);
+    snprintf(out, sizeof(out), "card_savestest-cmd-%lu-out.mcs", pid);
+    snprintf(in, sizeof(in), "card_savestest-cmd-%lu-in.mcs", pid);
+    snprintf(bad, sizeof(bad), "card_savestest-cmd-%lu-bad.mcd", pid);
+    snprintf(badBackups, sizeof(badBackups), "%s.backups", bad);
+    CHECK(absent(img) && absent(out) && absent(in) && absent(bad));
+
+    /* bad usage: 2, before or after the image is opened, nothing written */
+    CHECK(cardRun("list", NULL, NULL, NULL) == 2);
+    CHECK(cardRun(NULL, NULL, NULL, NULL) == 2);
+    CHECK(cardRun("frobnicate", img, NULL, NULL) == 2);
+    CHECK(cardRun("format", img, "extra", NULL) == 2);
+    CHECK(absent(img)); /* a new image is written only by a command that changes it */
+
+    /* format on a new path: a formatted 128 KB card */
+    CHECK(cardRun("format", img, NULL, NULL) == 0);
+    cardFormatImage(want);
+    CHECK(fileHolds(img, want, CARD_SIZE));
+    CHECK(cardRun("list", img, NULL, NULL) == 0);
+    CHECK(fileHolds(img, want, CARD_SIZE));
+
+    /* more bad usage on the image: 2 and the image unchanged */
+    CHECK(cardRun("list", img, "extra", NULL) == 2);
+    CHECK(cardRun("delete", img, NULL, NULL) == 2);
+    CHECK(cardRun("delete", img, name, "extra") == 2);
+    CHECK(cardRun("export", img, name, NULL) == 2);
+    CHECK(cardRun("import", img, NULL, NULL) == 2);
+    CHECK(cardRun("import", img, in, "--force") == 2);
+    CHECK(fileHolds(img, want, CARD_SIZE));
+
+    /* import a single save */
+    size_t size;
+    makeMcs(name, 1, 1, 7, &size);
+    writeBytes(in, mcsFile, size);
+    CHECK(cardRun("import", img, in, NULL) == 0);
+    CHECK(cardLoadFile(img, disk, CARD_SIZE) && holdsPattern(disk, name, 1, 7));
+    CHECK(cardFreeBlocks(disk) == CARD_BLOCKS - 1 - 1);
+    CHECK(cardRun("list", img, NULL, NULL) == 0);
+    memcpy(before, disk, CARD_SIZE);
+
+    /* the same name again: refused without --replace, taken with it */
+    makeMcs(name, 1, 1, 8, &size);
+    writeBytes(in, mcsFile, size);
+    CHECK(cardRun("import", img, in, NULL) == 1);
+    CHECK(fileHolds(img, before, CARD_SIZE));
+    CHECK(cardRun("import", img, in, "--replace") == 0);
+    CHECK(cardLoadFile(img, disk, CARD_SIZE) && holdsPattern(disk, name, 1, 8));
+    CHECK(cardFreeBlocks(disk) == CARD_BLOCKS - 1 - 1);
+    memcpy(before, disk, CARD_SIZE);
+
+    /* export: the save's directory frame, then its block */
+    int first = cardFindFile(before, name);
+    CHECK(first != 0);
+    CHECK(cardRun("export", img, name, out) == 0);
+    if (first != 0) {
+        static uint8_t mcs[CARD_FRAME + CARD_BLOCK];
+        memcpy(mcs, before + first * CARD_FRAME, CARD_FRAME);
+        memcpy(mcs + CARD_FRAME, before + first * CARD_BLOCK, CARD_BLOCK);
+        CHECK(fileHolds(out, mcs, sizeof(mcs)));
+        CHECK(memcmp(mcs + CARD_FRAME, mcsFile + CARD_FRAME, CARD_BLOCK) == 0); /* the block imported */
+    }
+    CHECK(fileHolds(img, before, CARD_SIZE));
+
+    /* delete of a missing name, or a pattern (one that does match the save) */
+    CHECK(cardRun("delete", img, "BASLUS-00999NONE", NULL) == 1);
+    CHECK(cardRun("delete", img, "BASLUS-00999*", NULL) == 1);
+    CHECK(cardRun("delete", img, "BASLUS-00999CM?", NULL) == 1);
+    CHECK(cardRun("export", img, "BASLUS-00999*", out) == 1);
+    CHECK(fileHolds(img, before, CARD_SIZE));
+
+    /* delete */
+    CHECK(cardRun("delete", img, name, NULL) == 0);
+    CHECK(cardLoadFile(img, disk, CARD_SIZE) && cardFindFile(disk, name) == 0);
+    CHECK(cardFreeBlocks(disk) == CARD_BLOCKS - 1);
+    CHECK(cardRun("delete", img, name, NULL) == 1); /* gone */
+    memcpy(before, disk, CARD_SIZE);
+    CHECK(cardRun("export", img, name, out) == 1);
+    CHECK(fileHolds(img, before, CARD_SIZE));
+
+    /* a file that is not a 128 KB image: 1 for every command, its bytes kept */
+    for (size_t i = 0; i < sizeof(junk); i++) junk[i] = (uint8_t)(i * 13 + 5);
+    writeBytes(bad, junk, sizeof(junk));
+    CHECK(cardRun("list", bad, NULL, NULL) == 1);
+    CHECK(cardRun("format", bad, NULL, NULL) == 1);
+    CHECK(cardRun("import", bad, in, NULL) == 1);
+    CHECK(cardRun("delete", bad, name, NULL) == 1);
+    CHECK(fileHolds(bad, junk, sizeof(junk)));
+    SDL_PathInfo info;
+    CHECK(!SDL_GetPathInfo(badBackups, &info));
+    cardQuiet = 0; /* cardCommand's */
+
+    /* the changes kept the earlier images */
+    CHECK(SDL_GetPathInfo(backups, &info) && info.type == SDL_PATHTYPE_DIRECTORY);
+    CHECK(SDL_RemovePath(img) && SDL_RemovePath(out) && SDL_RemovePath(in) && SDL_RemovePath(bad));
+    removeBackups(backups);
+    CHECK(absent(img) && absent(out) && absent(in) && absent(bad) && !SDL_GetPathInfo(backups, &info));
+}
+
+static void testFs(void) {
+    testFsNames();
+    testFsCreate();
+    testFsChains();
+    testFsDelete();
+}
+
 int main(int argc, char** argv) {
     makeCodes();
     if (argc > 1) return show(argc, argv);
@@ -1086,6 +1497,8 @@ int main(int argc, char** argv) {
     testMcsMalformed();
     testMcsRoom();
     testMcsExportRefused();
+    testFs();
+    testCardCommand();
     printf(failures ? "card_savestest: %d failure(s)\n" : "card_savestest: ok\n", failures);
     return failures != 0;
 }

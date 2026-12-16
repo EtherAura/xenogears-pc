@@ -12,7 +12,8 @@ typedef struct {
 } CdlLOC;
 
 /* One 32-byte slot of the ring header area (LIBCD StHEADER layout); the
- * library keeps the slot state in m0 (1: reading, 2: ready, 4: in use). */
+ * library keeps the slot state in m0 (1: end-of-ring/wrap marker, 2: frame
+ * ready, 3: sector filled, 4: handed out). */
 typedef struct {
     /* 0x00 */ s16 m0_status;
     /* 0x02 */ u16 m2_type;

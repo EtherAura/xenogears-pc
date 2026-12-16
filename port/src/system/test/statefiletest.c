@@ -32,11 +32,16 @@ static int failures;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
 
 enum { THUMB_W = 16, THUMB_H = 12, BODY_SIZE = 70000 };
+enum { H_LABEL = 84, H_THUMBW = 192, H_THUMBH = 196, H_BODY = 200 }; /* statefile.c header offsets */
 
 static void put(const char* path, const void* data, size_t n) {
     SDL_IOStream* io = SDL_IOFromFile(path, "wb");
     CHECK(io != NULL && SDL_WriteIO(io, data, n) == n);
     if (io != NULL) SDL_CloseIO(io);
+}
+
+static void put64(uint8_t* out, uint64_t value) {
+    for (int i = 0; i < 8; i++) out[i] = (uint8_t)(value >> (i * 8));
 }
 
 static size_t appendChunk(uint8_t* out, const char* tag, const void* bytes, size_t size) {
@@ -179,6 +184,57 @@ static void heldImageCheck(const char* base, const StateHeader* h, const uint8_t
     CHECK(SDL_RemovePath(path));
 }
 
+static void heldPortableImageCheck(const char* base, const StateHeader* h, const uint8_t* thumb,
+                                   const uint8_t* body) {
+    char path[1100], why[256];
+    snprintf(path, sizeof path, "%s-held-portable.xgs", base);
+
+    const uint64_t address = 0x1000;
+    static const uint8_t textA[] = "slot A", textB[] = "slot B";
+    StatePortable a = {.schemaHash = 0x1234, .safePoint = 1};
+    StatePortable b = {.schemaHash = 0x5678, .safePoint = 2};
+    CHECK(statePortableString(&a, address, textA, sizeof textA - 1));
+    CHECK(statePortableString(&b, address, textB, sizeof textB - 1));
+
+    int written = stateFileWritePortable(path, h, thumb, body, &a, why, sizeof why);
+    CHECK(written);
+    if (written) {
+        StateFileImage held;
+        int read = stateFileImageRead(path, &held, why, sizeof why);
+        CHECK(read);
+        if (read) {
+            CHECK(stateFileWritePortable(path, h, thumb, body, &b, why, sizeof why));
+
+            StatePortable back = {0};
+            const uint8_t* text;
+            size_t len;
+            read = stateFileImagePortable(&held, &back, why, sizeof why);
+            CHECK(read);
+            if (read) {
+                CHECK(back.schemaHash == a.schemaHash);
+                CHECK(back.safePoint == a.safePoint);
+                CHECK(statePortableStringAt(&back, address, &text, &len) && len == sizeof textA - 1 &&
+                      memcmp(text, textA, len) == 0);
+            }
+            statePortableFree(&back);
+
+            read = stateFileReadPortable(path, &back, why, sizeof why);
+            CHECK(read);
+            if (read) {
+                CHECK(back.schemaHash == b.schemaHash);
+                CHECK(back.safePoint == b.safePoint);
+                CHECK(statePortableStringAt(&back, address, &text, &len) && len == sizeof textB - 1 &&
+                      memcmp(text, textB, len) == 0);
+            }
+            statePortableFree(&back);
+            stateFileImageFree(&held);
+        }
+        CHECK(SDL_RemovePath(path));
+    }
+    statePortableFree(&a);
+    statePortableFree(&b);
+}
+
 #ifndef _WIN32
 /* A save that cannot be written leaves the slot's previous save as it was: stateFileWriteExact
  * writes <path>.tmp and renames it over the slot only after a full write. With the .tmp a
@@ -256,6 +312,31 @@ static void wideSnapshotChecks(const char* path, const StateHeader* h, const Sta
     CHECK(stateFileRead(path, &read, &loaded, why, sizeof why));
     CHECK(loaded && read.bodySize == before + payload + after && !memcmp(loaded, expected, (size_t)read.bodySize));
     free(loaded);
+
+    StateFileImage image;
+    int imageRead = stateFileImageRead(path, &image, why, sizeof why);
+    CHECK(imageRead);
+    if (imageRead) {
+        StateHeader stored = { 0 }, decoded = { 0 };
+        uint8_t* storedBody = NULL;
+        uint8_t* decodedBody = NULL;
+        size_t decodedSize = before + payload + after;
+
+        CHECK(stateFileImageStored(&image, &stored, &storedBody, why, sizeof why));
+        CHECK(stored.bodySize == header.bodySize);
+        CHECK(stored.bodyHash == header.bodyHash);
+        CHECK(storedBody != NULL && stored.bodySize == header.bodySize &&
+              memcmp(storedBody, body, (size_t)header.bodySize) == 0);
+
+        CHECK(stateFileImageBody(&image, 0, &decoded, &decodedBody, why, sizeof why));
+        CHECK(decoded.bodySize == decodedSize && decoded.bodySize != stored.bodySize);
+        CHECK(decoded.bodyHash == stateHash(expected, decodedSize, 0) && decoded.bodyHash != stored.bodyHash);
+        CHECK(decodedBody != NULL && decoded.bodySize == decodedSize && memcmp(decodedBody, expected, decodedSize) == 0);
+
+        free(storedBody);
+        free(decodedBody);
+        stateFileImageFree(&image);
+    }
 
     /* End inside the full chunk, but with an intact file checksum and trailer. */
     header.bodySize = size - 1;
@@ -445,6 +526,66 @@ static void storedBodyCheck(const char* path, const char* base, const StateHeade
     SDL_free(file);
 }
 
+static void previewDecodeFailureCheck(const char* path, const char* base, const StateHeader* h,
+                                      const uint8_t* thumb) {
+    uint8_t body[64];
+    size_t bodySize = appendChunk(body, "test.slot", "intact slot body", sizeof "intact slot body" - 1);
+    StateHeader header = *h, read;
+    snprintf(header.label, sizeof header.label, "Damaged preview");
+    header.bodySize = bodySize;
+    header.bodyHash = stateHash(body, bodySize, 0);
+    char why[256];
+    int written = stateFileWrite(path, &header, thumb, body, why, sizeof why);
+    CHECK(written);
+    if (!written) return;
+
+    /* The preview follows the file header. Each block begins with a little-endian
+     * raw length followed by a little-endian packed length, both 32-bit. */
+    enum { HEADER_SIZE = 256, LENGTH_SIZE = 4, PACKED_AT = HEADER_SIZE + LENGTH_SIZE,
+           DAMAGED_AT = PACKED_AT + LENGTH_SIZE - 1 };
+    size_t fileSize = 0;
+    uint8_t* file = SDL_LoadFile(path, &fileSize);
+    CHECK(file != NULL && fileSize > DAMAGED_AT);
+    if (file != NULL && fileSize > DAMAGED_AT) {
+        size_t rawSize = le32(file + HEADER_SIZE);
+        CHECK(rawSize == (size_t)header.thumbW * header.thumbH * 3 && rawSize > 0 &&
+              le32(file + PACKED_AT) > 0 && le32(file + PACKED_AT) <= rawSize);
+
+        char damagedPath[1100];
+        snprintf(damagedPath, sizeof damagedPath, "%s-damaged-preview.xgs", base);
+        /* Make packed > raw for stateUnpack. layoutRead uses the file header's
+         * total thumbnail length and section footers to find the body. */
+        uint8_t originalByte = file[DAMAGED_AT];
+        file[DAMAGED_AT] = 0xFF;
+        put(damagedPath, file, fileSize);
+        file[DAMAGED_AT] = originalByte;
+
+        size_t damagedSize = 0;
+        uint8_t* damaged = SDL_LoadFile(damagedPath, &damagedSize);
+        CHECK(damaged != NULL && damagedSize == fileSize);
+        if (damaged != NULL && damagedSize == fileSize) {
+            CHECK(memcmp(damaged, file, DAMAGED_AT) == 0 && damaged[DAMAGED_AT] != originalByte &&
+                  memcmp(damaged + DAMAGED_AT + 1, file + DAMAGED_AT + 1, fileSize - DAMAGED_AT - 1) == 0);
+            CHECK(le32(damaged + PACKED_AT) > rawSize);
+        }
+        SDL_free(damaged);
+
+        uint8_t sentinel;
+        uint8_t* preview = &sentinel;
+        CHECK(stateFileReadHeader(damagedPath, &read, &preview) == 1 &&
+              strcmp(read.label, header.label) == 0 && read.thumbW == header.thumbW && read.thumbH == header.thumbH &&
+              preview == NULL);
+        if (preview != &sentinel) free(preview);
+
+        uint8_t* back = NULL;
+        CHECK(stateFileRead(damagedPath, &read, &back, why, sizeof why) == 1 &&
+              back != NULL && read.bodySize == bodySize && memcmp(back, body, bodySize) == 0);
+        free(back);
+        CHECK(SDL_RemovePath(damagedPath));
+    }
+    SDL_free(file);
+}
+
 /* A slot saved between safe points: h, thumb, body and portable are the safe point's state, as
  * the portable slot before; the moment of the save is another body under another header. */
 static void exactChecks(const char* path, const StateHeader* h, const uint8_t* thumb, const uint8_t* body,
@@ -594,28 +735,56 @@ static void exactChecks(const char* path, const StateHeader* h, const uint8_t* t
     CHECK(stateFileWritePortable(path, h, thumb, body, portable, why, sizeof why));
     CHECK(stateFileReadHeader(path, &r, NULL) && !(r.flags & STATE_FLAG_EXACT));
     CHECK(!stateFileReadExactHeader(path, &e));
+    read = stateFileImageRead(path, &image, why, sizeof why);
+    CHECK(read);
+    if (read) {
+        CHECK(!image.hasExact);
+        uint8_t sentinel;
+        back = &sentinel;
+        why[0] = '\0';
+        CHECK(!stateFileImageBody(&image, 1, &e, &back, why, sizeof why));
+        CHECK(back == NULL);
+        CHECK(strcmp(why, "it has no exact moment") == 0);
+        if (back != NULL && back != &sentinel) free(back);
+        back = NULL;
+        CHECK(stateFileImageBody(&image, 0, &r, &back, why, sizeof why) && back != NULL &&
+              r.bodySize == h->bodySize && memcmp(back, body, (size_t)h->bodySize) == 0);
+        free(back);
+        stateFileImageFree(&image);
+    }
 }
 
-/* A copy of the good file with 4 bytes at `at` replaced: refused by both readers. */
-static void refused(const char* name, const char* path, const uint8_t* file, size_t size, size_t at, const char* with) {
+/* Replace one field in a fresh copy of the good file. */
+static void refused(const char* name, const char* path, const uint8_t* file, size_t size, size_t at,
+                    const void* with, size_t width) {
     uint8_t* bad = malloc(size);
     CHECK(bad != NULL);
     if (bad == NULL) return;
     memcpy(bad, file, size);
-    memcpy(bad + at, with, 4);
+    memcpy(bad + at, with, width);
     put(path, bad, size);
     free(bad);
 
     StateHeader h;
     uint8_t* thumb = (uint8_t*)1;
-    uint8_t* body = (uint8_t*)1;
+    StateFileImage image;
     char why[256] = "";
     int header = stateFileReadHeader(path, &h, &thumb);
-    int whole = stateFileRead(path, &h, &body, why, sizeof why);
-    if (header || whole) printf("FAIL %s: a file with %s read (header %d, state %d)\n", name, name, header, whole);
-    if (header || whole) failures++;
-    CHECK(body == NULL);
+    int held = stateFileImageRead(path, &image, why, sizeof why);
+    if (header || held) printf("FAIL %s: malformed file read (header %d, held image %d)\n", name, header, held);
+    CHECK(!header && !held);
     CHECK(strcmp(why, "it is no save state of this format") == 0);
+    if (thumb != (uint8_t*)1) free(thumb);
+    stateFileImageFree(&image);
+
+    /* Check the whole reader only after rejection, so a missed size limit cannot trigger body allocation. */
+    if (!held) {
+        uint8_t* body = (uint8_t*)1;
+        why[0] = '\0';
+        CHECK(!stateFileRead(path, &h, &body, why, sizeof why));
+        CHECK(body == NULL);
+        CHECK(strcmp(why, "it is no save state of this format") == 0);
+    }
     CHECK(SDL_RemovePath(path));
 }
 
@@ -873,6 +1042,28 @@ int main(int argc, char** argv) {
     }
 #endif
 
+#ifdef __linux__
+    {
+        char oversized[1100], why[256] = "image not read";
+        snprintf(oversized, sizeof oversized, "%s-oversized.xgs", base);
+        FILE* file = fopen(oversized, "wb");
+        CHECK(file != NULL);
+        if (file != NULL) {
+            int resized = ftruncate(fileno(file), 0x7fffffffL);
+            CHECK(resized == 0);
+            CHECK(fclose(file) == 0);
+            if (resized == 0) {
+                StateFileImage image;
+                CHECK(stateFileImageRead(oversized, &image, why, sizeof why) == 0);
+                CHECK(strcmp(why, "the file is too large") == 0);
+                CHECK(image.parts == NULL && image.bytes == NULL && image.size == 0);
+                stateFileImageFree(&image);
+            }
+            CHECK(SDL_RemovePath(oversized));
+        }
+    }
+#endif
+
     static uint8_t thumb[THUMB_W * THUMB_H * 3], body[BODY_SIZE];
     for (size_t i = 0; i < sizeof thumb; i++) thumb[i] = (uint8_t)(i * 29 + 3);
     for (size_t i = 0; i < sizeof body; i++) body[i] = (uint8_t)(i < 20000 ? i * 7 ^ (i >> 8) : (i / 97) & 3);
@@ -1025,6 +1216,39 @@ int main(int argc, char** argv) {
         SDL_RemovePath(older);
     }
 
+    /* A legacy label can occupy the disc record's bytes, including its marker. */
+    {
+        char legacyPath[1100];
+        snprintf(legacyPath, sizeof legacyPath, "%s-legacy-label.xgs", base);
+        const char suffix[] = "XGD1 legacy text";
+        char label[sizeof h.label] = {0};
+        memset(label, 'a', STATE_LABEL_SHOWN + 1);
+        memcpy(label + STATE_LABEL_SHOWN + 1, suffix, sizeof suffix);
+        const size_t labelSize = STATE_LABEL_SHOWN + 1 + sizeof suffix;
+
+        /* Patch the synthetic file because the current writer clears the label tail. */
+        uint8_t* legacy = malloc(size);
+        CHECK(legacy != NULL);
+        if (legacy != NULL) {
+            memcpy(legacy, file, size);
+            memcpy(legacy + H_LABEL, label, sizeof label);
+            put(legacyPath, legacy, size);
+            free(legacy);
+
+            StateHeader header;
+            CHECK(stateFileReadHeader(legacyPath, &header, NULL) &&
+                  memcmp(header.label, label, labelSize) == 0 &&
+                  header.discId == 0 && header.discName[0] == '\0');
+
+            StateFileImage held;
+            CHECK(stateFileImageRead(legacyPath, &held, why, sizeof why) &&
+                  memcmp(held.header.label, label, labelSize) == 0 &&
+                  held.header.discId == 0 && held.header.discName[0] == '\0');
+            stateFileImageFree(&held);
+            CHECK(SDL_RemovePath(legacyPath));
+        }
+    }
+
     /* The whole state: the same header, the body intact. */
     uint8_t* bodyBack = NULL;
     memset(&r, 0x5A, sizeof r);
@@ -1126,9 +1350,22 @@ int main(int argc, char** argv) {
     }
 
     /* Another magic; another format version (STATE_FORMAT + 1). */
-    refused("bad magic", badMagic, file, size, 0, "XGSX"); /* "XGSXATE" */
+    refused("bad magic", badMagic, file, size, 0, "XGSX", 4); /* "XGSXATE" */
     char format[4] = {(char)(STATE_FORMAT + 1), 0, 0, 0};
-    refused("bad format", badFormat, file, size, 8, format);
+    refused("bad format", badFormat, file, size, 8, format, sizeof format);
+
+    StateFileImage original;
+    CHECK(stateFileImageRead(path, &original, why, sizeof why));
+    stateFileImageFree(&original);
+
+    char badLimits[1100];
+    snprintf(badLimits, sizeof badLimits, "%s-header-limits.xgs", base);
+    uint8_t field[8];
+    put64(field, 1025);
+    refused("preview width 1025", badLimits, file, size, H_THUMBW, field, 4);
+    refused("preview height 1025", badLimits, file, size, H_THUMBH, field, 4);
+    put64(field, (1ull << 31) + 1);
+    refused("decoded body size 2 GiB plus one", badLimits, file, size, H_BODY, field, sizeof field);
 
     /* A portable slot: the same state with a trailer. */
     StatePortable port;
@@ -1178,6 +1415,19 @@ int main(int argc, char** argv) {
     CHECK(statePortableStringAt(&back, 0x92D000, &text, &len) && len == 5 && memcmp(text, "first", 5) == 0);
     CHECK(statePortableStringAt(&back, 0xF00000, &text, &len) && len == 0);
     statePortableFree(&back);
+    StateFileImage portImage;
+    int imageRead = stateFileImageRead(portPath, &portImage, why, sizeof why);
+    CHECK(imageRead);
+    if (imageRead) {
+        CHECK(stateFileImagePortable(&portImage, &back, why, sizeof why));
+        CHECK(back.schemaHash == port.schemaHash && back.safePoint == 0x10E && back.stringCount == 3);
+        CHECK(statePortableStringAt(&back, 0x92D000, &text, &len) && len == 5 && memcmp(text, "first", 5) == 0);
+        CHECK(statePortableStringAt(&back, 0x9A0010, &text, &len) && len == 6 && memcmp(text, "second", 6) == 0);
+        CHECK(statePortableStringAt(&back, 0xF00000, &text, &len) && len == 0);
+        statePortableFree(&back);
+    }
+    stateFileImageFree(&portImage);
+    heldPortableImageCheck(base, &h, thumb, body);
     /* a byte of the trailer changed, the trailer cut, a byte past it: refused; the body still reads */
     if (portFile != NULL) {
         for (int k = 0; k < 3; k++) {
@@ -1197,12 +1447,86 @@ int main(int argc, char** argv) {
             CHECK(stateFileRead(portPath, &r, &bodyBack, why, sizeof why));
             free(bodyBack);
         }
+        /* Duplicate the first address and keep the trailer checksum valid. */
+        const size_t first = 40, second = first + 12 + sizeof "first" - 1;
+        CHECK(portSize >= size && portSize - size >= second + 12 + 8);
+        if (portSize >= size && portSize - size >= second + 12 + 8) {
+            uint8_t* bad = malloc(portSize);
+            CHECK(bad != NULL);
+            if (bad != NULL) {
+                memcpy(bad, portFile, portSize);
+                uint8_t* trailer = bad + size;
+                size_t checksum = portSize - size - 8;
+                memcpy(trailer + second, trailer + first, 8);
+                put64(trailer + checksum, stateHash(trailer, checksum, 0));
+                put(portPath, bad, portSize);
+                free(bad);
+
+                imageRead = stateFileImageRead(portPath, &portImage, why, sizeof why);
+                CHECK(imageRead);
+                if (imageRead) {
+                    CHECK(!stateFileImagePortable(&portImage, &back, why, sizeof why) &&
+                          strstr(why, "its trailer is damaged") != NULL);
+                    CHECK(back.strings == NULL && back.stringCount == 0);
+                    statePortableFree(&back);
+                    bodyBack = NULL;
+                    CHECK(stateFileImageBody(&portImage, 0, &r, &bodyBack, why, sizeof why));
+                    CHECK(bodyBack != NULL && r.bodySize == BODY_SIZE && memcmp(bodyBack, body, BODY_SIZE) == 0);
+                    free(bodyBack);
+                }
+                stateFileImageFree(&portImage);
+                CHECK(!stateFileReadPortable(portPath, &back, why, sizeof why) && strstr(why, "damaged") != NULL);
+                CHECK(back.strings == NULL && back.stringCount == 0);
+                statePortableFree(&back);
+            }
+        }
         SDL_free(portFile);
     }
     exactChecks(portPath, &h, thumb, body, &port);
     wideSnapshotChecks(portPath, &h, &port);
     CHECK(SDL_RemovePath(portPath));
     statePortableFree(&port);
+
+    /* Cross both initial allocations, then look up every string in both tables. */
+    {
+        enum { STRING_COUNT = 80 };
+        const uint64_t firstAddr = 0x1000000;
+        const uint64_t stride = 0x2000;
+        StatePortable grown = {0};
+        StatePortable decoded = {0};
+        uint8_t expected[STATE_STRING_MAX];
+        size_t lengths[STRING_COUNT];
+        size_t poolSize = 0;
+        for (size_t i = 0; i < STRING_COUNT; i++) {
+            /* 37 is coprime with 80, so each index is visited once. */
+            size_t index = (37 * i + 11) % STRING_COUNT;
+            size_t length = index == 40 ? STATE_STRING_MAX : 16 + index;
+            lengths[index] = length;
+            poolSize += length + 1;
+            memset(expected, '!' + (int)index, length);
+            CHECK(statePortableString(&grown, firstAddr + stride * index, expected, length));
+        }
+        statePortableSortStrings(&grown);
+
+        int wrote = stateFileWritePortable(portPath, &h, thumb, body, &grown, why, sizeof why);
+        CHECK(wrote);
+        CHECK(wrote && stateFileReadPortable(portPath, &decoded, why, sizeof why));
+        StatePortable* tables[] = {&grown, &decoded};
+        for (size_t table = 0; table < sizeof tables / sizeof tables[0]; table++) {
+            CHECK(tables[table]->stringCount == STRING_COUNT);
+            CHECK(tables[table]->poolSize == poolSize);
+            for (size_t index = 0; index < STRING_COUNT; index++) {
+                size_t length = lengths[index];
+                memset(expected, '!' + (int)index, length);
+                const uint8_t* actual = NULL;
+                size_t actualLength = 0;
+                CHECK(statePortableStringAt(tables[table], firstAddr + stride * index, &actual, &actualLength) &&
+                      actualLength == length && memcmp(actual, expected, length) == 0 && actual[length] == 0);
+            }
+            statePortableFree(tables[table]);
+        }
+        CHECK(SDL_RemovePath(portPath) || !wrote);
+    }
 
     /* A schema filed in a folder of its own, as the save folder's schemas/ holds them. */
     char schemaPath[1200];
@@ -1259,6 +1583,7 @@ int main(int argc, char** argv) {
     macChecks(path, base, argv[0], &h, thumb, body);
     compressedBodyCheck(path, &h, thumb);
     storedBodyCheck(path, base, &h, thumb);
+    previewDecodeFailureCheck(path, base, &h, thumb);
     multiblockBodyCheck(path, &h, thumb);
     previewOverwriteCheck(base, &h, thumb);
     heldImageCheck(base, &h, thumb);
@@ -1274,7 +1599,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     printf("statefiletest: ok (header fields, engine byte 220, the load bias, thumbnail, body; bad magic and format "
-           "refused; the image id; a portable trailer and its strings, unseen by the plain reader, damaged ones "
+           "and out-of-range header fields refused; the image id; a portable trailer and its strings, unseen by the plain reader, damaged ones "
            "refused; a slot saved between safe points; a filed schema)\n");
     return 0;
 }

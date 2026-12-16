@@ -143,6 +143,17 @@ static int teams(void) {
     pcArenaTeamRemove(&t, 0);
     CHECK(t.count == 0 && t.gearSlots == 0 && t.items[4] == 0); /* an empty team has no items */
 
+    /* A cap above the roster's eight slots: the slots bound the team on their own. */
+    memset(&t, 0, sizeof t);
+    CHECK(!pcArenaTeamAdd(&t, id(1, 0), 9, 9) && t.count == 0);
+    CHECK(pcArenaTeamAdd(&t, id(1, 0), 6, 9) && t.count == 6);
+    CHECK(pcArenaTeamAdd(&t, id(2, 1), 2, 9) && t.count == ARENA_ROSTER_SLOTS);
+    for (int i = 6; i < 8; i++) {
+        CHECK(t.enemy[i].bank == 2 && t.enemy[i].type == 1);
+        for (int s = 0; s < ARENA_ROSTER_STATS; s++) CHECK(t.multiplier[i][s] == 100);
+    }
+    CHECK(!pcArenaTeamAdd(&t, id(3, 0), 1, 9) && t.count == ARENA_ROSTER_SLOTS);
+
     /* What a draft needs before its review. */
     const int none[2] = {0, 0};
     ArenaLoadout l;
@@ -221,6 +232,15 @@ static int confirm(void) {
     CHECK(r.ready == 3 && pcArenaLoadoutReady(&r));
 
     /* A change takes both back; the review's approvals are of the choice as it was. */
+    r.current.loadout.side[1].count = 2;
+    CHECK(!pcArenaLoadoutReady(&r));
+    /* Both bits set is not enough: each approval must be of the loadout as it stands. Player 1
+     * approving the change leaves player 2's of the earlier one, and the other way round. */
+    CHECK(pcArenaLoadoutApprove(&r, 0, 1) == 0 && r.ready == 3 && !pcArenaLoadoutReady(&r));
+    CHECK(pcArenaLoadoutApprove(&r, 1, 1) == 1 && r.ready == 3 && pcArenaLoadoutReady(&r));
+    r.current.loadout.side[1].count = 3;
+    CHECK(pcArenaLoadoutApprove(&r, 1, 1) == 0 && r.ready == 3 && !pcArenaLoadoutReady(&r));
+    CHECK(pcArenaLoadoutApprove(&r, 0, 1) == 1 && r.ready == 3 && pcArenaLoadoutReady(&r));
     r.current.loadout.side[1].count = 2;
     CHECK(!pcArenaLoadoutReady(&r));
     pcArenaLoadoutChanged(&r);

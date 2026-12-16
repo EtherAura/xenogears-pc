@@ -1,8 +1,16 @@
 // Exercise the production Search page without a GPU.
 #include "../options.cpp"
+#include "../legend_input.h"
 #include "imgui_impl_sdl3.h"
+#include "system/fieldspeed.h"
 #include "system/speedup.h"
+#include <array>
 #include <optional>
+
+extern "C" {
+#include "system/system.h"
+#include "system/uihooks.h"
+}
 
 extern "C" void startKernel() { abort(); } // The fixture never starts the game.
 
@@ -16,7 +24,11 @@ void movieShaderRows();
 void resetSearchTestMenu();
 int searchTestMenuFrame(SDL_Window* window);
 int searchTestToggleFrame(SDL_Window* window);
+void searchTestSetReady(bool ready);
+bool searchTestTogglePending();
 ImGuiID searchTestQueryId();
+LegendFamily searchTestLegendFamily();
+void startSearchTestGamepadCapture(int button);
 }
 
 namespace {
@@ -29,7 +41,7 @@ void expect(bool ok, const char* description) {
 }
 
 void pushKey(SDL_Window* window, SDL_Scancode scancode, SDL_Keycode key,
-             bool down, SDL_Keymod mod = SDL_KMOD_NONE) {
+             bool down, SDL_Keymod mod = SDL_KMOD_NONE, bool repeat = false) {
     SDL_Event event{};
     event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
     event.key.windowID = SDL_GetWindowID(window);
@@ -37,7 +49,39 @@ void pushKey(SDL_Window* window, SDL_Scancode scancode, SDL_Keycode key,
     event.key.key = key;
     event.key.mod = mod;
     event.key.down = down;
+    event.key.repeat = repeat;
     expect(SDL_PushEvent(&event), "queue SDL keyboard event");
+}
+
+template <typename Draw>
+void clickAt(SDL_Window* window, ImVec2 center, Draw draw) {
+    SDL_Event motion{};
+    motion.type = SDL_EVENT_MOUSE_MOTION;
+    motion.motion.windowID = SDL_GetWindowID(window);
+    motion.motion.x = center.x;
+    motion.motion.y = center.y;
+    expect(SDL_PushEvent(&motion), "queue SDL mouse motion");
+    draw();
+    for (bool down : {true, false}) {
+        SDL_Event button{};
+        button.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        button.button.windowID = motion.motion.windowID;
+        button.button.button = SDL_BUTTON_LEFT;
+        button.button.down = down;
+        button.button.x = center.x;
+        button.button.y = center.y;
+        expect(SDL_PushEvent(&button), "queue SDL mouse button");
+        draw();
+    }
+}
+
+void pushGamepadButton(SDL_JoystickID device, SDL_GamepadButton button, bool down) {
+    SDL_Event event{};
+    event.type = down ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP;
+    event.gbutton.which = device;
+    event.gbutton.button = button;
+    event.gbutton.down = down;
+    expect(SDL_PushEvent(&event), "queue SDL gamepad button event");
 }
 
 template <typename Check>
@@ -74,10 +118,28 @@ void checkSearchShortcuts() {
         using namespace menu;
         const ImGuiIO& io = ImGui::GetIO();
         searchTestMenuFrame(window);
+        // Hold B before switching to the pad so the later repeat has a preceding keydown.
+        pushKey(window, SDL_SCANCODE_B, SDLK_B, true);
+        searchTestMenuFrame(window);
+        expect(searchTestLegendFamily() == LegendFamily::KeyboardMouse, "fresh B starts with the keyboard legend");
+        constexpr SDL_JoystickID syntheticPad = 1;
+        pushGamepadButton(syntheticPad, SDL_GAMEPAD_BUTTON_WEST, true);
+        pushGamepadButton(syntheticPad, SDL_GAMEPAD_BUTTON_WEST, false);
+        searchTestMenuFrame(window);
+        expect(searchTestLegendFamily() == LegendFamily::Controller, "gamepad button selects the controller legend");
+
         pushKey(window, SDL_SCANCODE_LCTRL, SDLK_LCTRL, true, SDL_KMOD_LCTRL);
+        searchTestMenuFrame(window);
+        expect(searchTestLegendFamily() == LegendFamily::Controller, "Ctrl alone keeps the controller legend");
+        pushKey(window, SDL_SCANCODE_B, SDLK_B, true, SDL_KMOD_LCTRL, true);
+        searchTestMenuFrame(window);
+        expect(searchTestLegendFamily() == LegendFamily::Controller, "a repeated keydown keeps the controller legend");
+
         pushKey(window, SDL_SCANCODE_F, SDLK_F, true, SDL_KMOD_LCTRL);
         expect(searchTestMenuFrame(window) == SEARCH, "Ctrl+F selects Search");
+        expect(searchTestLegendFamily() == LegendFamily::KeyboardMouse, "fresh Ctrl+F selects the keyboard legend");
         pushKey(window, SDL_SCANCODE_F, SDLK_F, false, SDL_KMOD_LCTRL);
+        pushKey(window, SDL_SCANCODE_B, SDLK_B, false, SDL_KMOD_LCTRL);
         pushKey(window, SDL_SCANCODE_LCTRL, SDLK_LCTRL, false);
         searchTestMenuFrame(window); // Apply the input's focus request.
         expect(searchTestMenuFrame(window) == SEARCH, "Search stays selected as capture settles");
@@ -127,35 +189,719 @@ void checkMenuReopen() {
             if (const char* value = settingsGet(keys[i])) previous[i] = value;
         }
         settingsSet("menu_mode", "full");
-        settingsSetInt("menu_reopen", 1);
-        resetSearchTestMenu();
-        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
-        expect(searchTestToggleFrame(window) == STATES, "fresh menu starts at States");
-        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
-        searchTestToggleFrame(window);
-
-        // Two fresh R1 presses step through Cards to Display on the full arc.
-        for (int section : {CARDS, DISPLAY}) {
-            pushKey(window, SDL_SCANCODE_E, SDLK_E, true);
+        for (int reopen : {1, 0}) {
+            settingsSetInt("menu_reopen", reopen);
+            resetSearchTestMenu();
+            pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+            expect(searchTestToggleFrame(window) == STATES, "fresh menu starts at States");
+            pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
             searchTestToggleFrame(window);
-            pushKey(window, SDL_SCANCODE_E, SDLK_E, false);
-            expect(searchTestToggleFrame(window) == section,
-                   section == CARDS ? "R1 selects Cards" : "Display is selected before closing");
-        }
 
-        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
-        expect(searchTestToggleFrame(window) == -1, "F1 closes the menu");
-        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
-        expect(searchTestToggleFrame(window) == -1, "menu stays closed after F1 release");
-        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
-        expect(searchTestToggleFrame(window) == DISPLAY, "F1 reopens at Display with menu_reopen=1");
-        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
-        searchTestToggleFrame(window);
+            // Two fresh R1 presses step through Cards to Display on the full arc.
+            for (int section : {CARDS, DISPLAY}) {
+                pushKey(window, SDL_SCANCODE_E, SDLK_E, true);
+                searchTestToggleFrame(window);
+                pushKey(window, SDL_SCANCODE_E, SDLK_E, false);
+                expect(searchTestToggleFrame(window) == section,
+                       section == CARDS ? "R1 selects Cards" : "Display is selected before closing");
+            }
+
+            pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+            expect(searchTestToggleFrame(window) == -1, "F1 closes the menu");
+            pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+            expect(searchTestToggleFrame(window) == -1, "menu stays closed after F1 release");
+            pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+            if (reopen) {
+                expect(searchTestToggleFrame(window) == DISPLAY, "F1 reopens at Display with menu_reopen=1");
+            } else {
+                expect(searchTestToggleFrame(window) == STATES, "F1 reopens at States with menu_reopen=0");
+            }
+            pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+            searchTestToggleFrame(window);
+        }
         resetSearchTestMenu();
         for (int i = 0; i < 2; ++i) {
             if (previous[i]) settingsSet(keys[i], previous[i]->c_str());
             else settingsUnset(keys[i]);
         }
+    });
+}
+
+void checkCategorySectionShortcut() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const char* mode = settingsGet("menu_mode");
+        const auto previousMode = mode ? std::optional<std::string>(mode) : std::nullopt;
+        settingsSet("menu_mode", "full");
+        resetSearchTestMenu();
+        auto draw = [&] { return searchTestToggleFrame(window); };
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+        expect(draw() != -1, "F1 opens settings for the category shortcut test");
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+        showSetupSection(DISPLAY);
+        expect(draw() == DISPLAY, "enter Display in the F1 pane");
+        opt::openCategory(DISPLAY, "Quality");
+        draw();
+        auto qualityOpen = [] {
+            const char* title = opt::submenuTitle(DISPLAY);
+            return opt::inSubmenu(DISPLAY) && title && strcmp(title, tr("Quality")) == 0;
+        };
+        expect(qualityOpen(), "Display Quality is open before pressing E");
+
+        pushKey(window, SDL_SCANCODE_E, SDLK_E, true);
+        const int categorySection = draw();
+        expect(ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false), "E synthesizes R1 inside Display Quality");
+        expect(categorySection == DISPLAY && qualityOpen(), "R1 keeps Display Quality open");
+        pushKey(window, SDL_SCANCODE_E, SDLK_E, false);
+        draw();
+
+        pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, true);
+        draw();
+        pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, false);
+        expect(draw() == DISPLAY && !opt::inSubmenu(DISPLAY), "Escape returns to the Display section root");
+        pushKey(window, SDL_SCANCODE_E, SDLK_E, true);
+        expect(draw() == EFFECTS && ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false),
+               "fresh E synthesizes R1 and advances from Display to Effects");
+        pushKey(window, SDL_SCANCODE_E, SDLK_E, false);
+        draw();
+
+        opt::opened(false);
+        resetSearchTestMenu();
+        if (previousMode) settingsSet("menu_mode", previousMode->c_str());
+        else settingsUnset("menu_mode");
+    });
+}
+
+void checkCategoryEscapeRestoresTile() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const char* mode = settingsGet("menu_mode");
+        const auto previousMode = mode ? std::optional<std::string>(mode) : std::nullopt;
+        const char* scale = settingsGet("menu_font_scale");
+        const auto previousScale = scale ? std::optional<std::string>(scale) : std::nullopt;
+        settingsSet("menu_mode", "full");
+        settingsSetInt("menu_font_scale", 150);
+        expect(SDL_SetWindowSize(window, 480, 180), "size the dummy window for a scrolling category grid");
+        resetSearchTestMenu();
+        auto draw = [&] { return searchTestToggleFrame(window); };
+        auto press = [&](SDL_Scancode scancode, SDL_Keycode key) {
+            pushKey(window, scancode, key, true);
+            draw();
+            pushKey(window, scancode, key, false);
+            draw();
+        };
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+        expect(draw() != -1, "F1 opens settings for the category Escape test");
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+        showSetupSection(DISPLAY);
+        expect(draw() == DISPLAY, "enter the Display category grid");
+        draw();
+
+        ImGuiContext& g = *GImGui;
+        ImGuiWindow* pane = g.NavWindow;
+        expect(pane != nullptr, "the Display category grid has a navigation pane");
+        if (pane) {
+            for (int i = 0; i < 3; ++i) press(SDL_SCANCODE_DOWN, SDLK_DOWN);
+            for (int i = 0; i < 40; ++i) draw();
+            const ImGuiID tileId = g.NavId;
+            const auto category = opt::focusedCategory[DISPLAY];
+            const ImRect tile = ImGui::WindowRectRelToAbs(pane, pane->NavRectRel[ImGuiNavLayer_Main]);
+            expect(!category.empty() && g.NavWindow == pane && tileId && g.NavIdIsAlive,
+                   "Down focuses a live Display category tile");
+            expect(tile.Max.y + pane->Scroll.y > pane->InnerClipRect.Max.y,
+                   "the lower category tile cannot fit in the pane at zero scroll");
+
+            press(SDL_SCANCODE_RETURN, SDLK_RETURN);
+            for (int i = 0; i < 40; ++i) draw();
+            const char* title = opt::submenuTitle(DISPLAY);
+            expect(opt::inSubmenu(DISPLAY) && title && strcmp(title, tr(category.c_str())) == 0,
+                   "Enter opens the focused category from the grid");
+            expect(g.NavWindow == pane && g.NavId && g.NavId != tileId && g.NavIdIsAlive,
+                   "navigation settles on a live row inside the category");
+
+            press(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE);
+            for (int i = 0; i < 40; ++i) draw();
+            expect(!opt::inSubmenu(DISPLAY), "one Escape closes the category");
+            expect(draw() == DISPLAY, "one Escape leaves the Display section open");
+            expect(g.NavWindow == pane, "Escape returns navigation to the same pane");
+            expect(g.NavId == tileId, "Escape restores the recorded category tile ID");
+            expect(g.NavIdIsAlive, "the restored navigation ID is alive");
+            const ImRect restored = ImGui::WindowRectRelToAbs(pane, pane->NavRectRel[ImGuiNavLayer_Main]);
+            expect(pane->InnerClipRect.Contains(restored), "the restored category tile is fully visible");
+            expect(pane->Scroll.y > 0.0f, "the pane scrolls down to reveal the restored tile");
+        }
+        opt::opened(false);
+        resetSearchTestMenu();
+        if (previousScale) settingsSet("menu_font_scale", previousScale->c_str());
+        else settingsUnset("menu_font_scale");
+        if (previousMode) settingsSet("menu_mode", previousMode->c_str());
+        else settingsUnset("menu_mode");
+    });
+}
+
+void checkCategoryHeaderBackRestoresTile() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const char* keys[] = {"menu_mouse", "menu_mode"};
+        std::optional<std::string> previous[2];
+        for (int i = 0; i < 2; ++i) {
+            if (const char* value = settingsGet(keys[i])) previous[i] = value;
+        }
+        settingsSetInt("menu_mouse", 1);
+        settingsSet("menu_mode", "full");
+        resetSearchTestMenu();
+        auto draw = [&] { return searchTestToggleFrame(window); };
+        auto press = [&](SDL_Scancode scancode, SDL_Keycode key) {
+            pushKey(window, scancode, key, true);
+            draw();
+            pushKey(window, scancode, key, false);
+            draw();
+        };
+
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+        expect(draw() != -1, "F1 opens settings for the header Back test");
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+        showSetupSection(DISPLAY);
+        expect(draw() == DISPLAY, "enter Display for the header Back test");
+        draw();
+
+        ImGuiContext& g = *GImGui;
+        ImGuiWindow* pane = g.NavWindow;
+        const ImGuiID firstTileId = g.NavId;
+        const auto firstCategory = opt::focusedCategory[DISPLAY];
+        expect(pane && firstTileId && g.NavIdIsAlive && !firstCategory.empty(),
+               "the Display grid starts on a live category tile");
+        if (pane) {
+            press(SDL_SCANCODE_DOWN, SDLK_DOWN);
+            const ImGuiID tileId = g.NavId;
+            const auto category = opt::focusedCategory[DISPLAY];
+            expect(g.NavWindow == pane && tileId && tileId != firstTileId && g.NavIdIsAlive &&
+                       !category.empty() && category != firstCategory,
+                   "Down focuses a live non-first Display category tile");
+            press(SDL_SCANCODE_RETURN, SDLK_RETURN);
+            draw();
+            const char* title = opt::submenuTitle(DISPLAY);
+            expect(opt::inCategory(DISPLAY) && title && strcmp(title, tr(category.c_str())) == 0,
+                   "Enter opens the recorded Display category");
+            const ImGuiID firstRowId = g.NavId;
+            expect(g.NavWindow == pane && firstRowId && firstRowId != tileId && g.NavIdIsAlive,
+                   "the opened category starts on a live row");
+            press(SDL_SCANCODE_DOWN, SDLK_DOWN);
+            expect(g.NavWindow == pane && g.NavId && g.NavId != firstRowId && g.NavIdIsAlive,
+                   "Down moves to another live row inside the category");
+
+            // Back is drawn directly, so it has no LastItemData. In a category,
+            // Back is the only hint-colored text drawn above the content child.
+            ImRect back(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
+            const ImU32 color = ImGui::GetColorU32(skin::textHint);
+            for (const ImDrawVert& vertex : pane->DrawList->VtxBuffer) {
+                if (vertex.pos.y < pane->Pos.y && vertex.col == color) back.Add(vertex.pos);
+            }
+            const bool foundBack = back.GetWidth() > 0 && back.GetHeight() > 0;
+            expect(foundBack, "locate the rendered header Back label");
+            if (foundBack) {
+                clickAt(window, back.GetCenter(), draw);
+                expect(draw() == DISPLAY && !opt::inSubmenu(DISPLAY),
+                       "header Back returns to the Display category grid");
+                expect(g.NavWindow == pane && g.NavId == tileId && g.NavIdIsAlive,
+                       "header Back restores the live navigation ID of the closed category tile");
+            }
+        }
+        opt::opened(false);
+        resetSearchTestMenu();
+        for (int i = 0; i < 2; ++i) {
+            if (previous[i]) settingsSet(keys[i], previous[i]->c_str());
+            else settingsUnset(keys[i]);
+        }
+    });
+}
+
+void checkCategorySwitchResetsPane() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const char* fontScale = settingsGet("menu_font_scale");
+        const auto previousScale = fontScale ? std::optional<std::string>(fontScale) : std::nullopt;
+        settingsSetInt("menu_font_scale", 150); // Keep both categories scrollable in the dummy window.
+        expect(SDL_SetWindowSize(window, 480, 240), "size the dummy window for scrolling categories");
+        resetSearchTestMenu();
+        auto draw = [&] { return searchTestToggleFrame(window); };
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+        expect(draw() != -1, "F1 opens settings for category switching");
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+        showSetupSection(DISPLAY);
+        opt::openCategory(DISPLAY, "Quality");
+        expect(draw() == DISPLAY, "open Display Quality in the F1 pane");
+        draw();
+
+        ImGuiContext& g = *GImGui;
+        ImGuiWindow* pane = g.NavWindow;
+        expect(pane != nullptr, "Display has a focused settings pane");
+        if (pane) {
+            const ImGuiID tableId = ImHashStr("##rows0", 0, pane->GetID("display"));
+            const ImGuiID geometryId = ImHashStr("##geometry_precision", 0, tableId);
+            const int textureKind = PC_TEX_3D;
+            const ImGuiID textureScope = ImHashData(&textureKind, sizeof(textureKind), tableId);
+            const ImGuiID textureId = ImHashStr("##appearance", 0, textureScope);
+            ImGui::SetNavID(geometryId, ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
+            draw();
+            const ImRect rect = ImGui::WindowRectRelToAbs(pane, pane->NavRectRel[ImGuiNavLayer_Main]);
+            ImGui::ScrollToRectEx(pane, rect, ImGuiScrollFlags_AlwaysCenterY | ImGuiScrollFlags_NoScrollParent);
+            for (int i = 0; i < 40 && pane->Scroll.y == 0.0f; ++i) {
+                draw();
+            }
+            expect(pane->Scroll.y > 0.0f && g.NavWindow == pane && g.NavId == geometryId && g.NavIdIsAlive,
+                   "Display starts scrolled with Subpixel geometry focused");
+
+            pushKey(window, SDL_SCANCODE_LCTRL, SDLK_LCTRL, true, SDL_KMOD_LCTRL);
+            draw();
+            pushKey(window, SDL_SCANCODE_DOWN, SDLK_DOWN, true, SDL_KMOD_LCTRL);
+            draw();
+            pushKey(window, SDL_SCANCODE_DOWN, SDLK_DOWN, false, SDL_KMOD_LCTRL);
+            pushKey(window, SDL_SCANCODE_LCTRL, SDLK_LCTRL, false);
+            // Let the shared pane apply the scroll target and ImGui's deferred navigation result.
+            for (int i = 0; i < 40; ++i) draw();
+            const char* category = opt::submenuTitle(DISPLAY);
+            expect(category && strcmp(category, tr("Textures and art")) == 0, "Ctrl+Down opens Textures and art");
+            expect(pane->ScrollMax.y > 0.0f && pane->Scroll.y == 0.0f,
+                   "category switch returns the scrollable shared pane to its top");
+            expect(g.NavWindow == pane && g.NavId == textureId && g.NavIdIsAlive,
+                   "category switch focuses 3D textures, the first enabled control");
+        }
+        opt::opened(false);
+        resetSearchTestMenu();
+        if (previousScale) settingsSet("menu_font_scale", previousScale->c_str());
+        else settingsUnset("menu_font_scale");
+    });
+}
+
+void checkGuideKeepsGamepadCapture() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "0");
+        SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, "0xc0de/0x0007");
+        const bool gamepads = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+        expect(gamepads, "initialize SDL gamepads for Guide capture");
+        if (gamepads) {
+            SDL_VirtualJoystickDesc desc;
+            SDL_INIT_INTERFACE(&desc);
+            desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+            desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+            desc.vendor_id = 0xc0de;
+            desc.product_id = 0x0007;
+            desc.name = "Guide capture fixture";
+            const SDL_JoystickID device = SDL_AttachVirtualJoystick(&desc);
+            expect(device != 0, "attach virtual gamepad for Guide capture");
+            if (device) {
+                resetSearchTestMenu();
+                const int previousProfile = padProfilePort();
+                pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+                expect(searchTestToggleFrame(window) != -1, "F1 opens settings for Guide capture");
+                pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+                showSetupSection(CONTROLS);
+                expect(searchTestToggleFrame(window) == CONTROLS, "show Controls for Guide capture");
+
+                const int port = padProfileDevice(0) == device ? 0 : 1;
+                const bool registered = padProfileDevice(port) == device;
+                expect(registered, "pad event pump registers the virtual controller");
+                if (registered) {
+                    padSelectProfile(port);
+                    constexpr int cross = 4; // PS1 Cross in pad.h's button order.
+                    const int before = padGamepadInput(cross);
+                    const auto replacement = before == SDL_GAMEPAD_BUTTON_SOUTH
+                        ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH;
+
+                    // A bind saves the entire device profile, including any displaced binding.
+                    char guid[33];
+                    SDL_GUIDToString(SDL_GetGamepadGUIDForID(device), guid, sizeof(guid));
+                    std::vector<std::pair<std::string, std::optional<std::string>>> saved;
+                    auto saveSetting = [&](const char* suffix) {
+                        std::string key = std::string("pad_") + guid + "_" + suffix;
+                        const char* value = settingsGet(key.c_str());
+                        saved.emplace_back(key, value ? std::optional<std::string>(value) : std::nullopt);
+                    };
+                    for (int button = 0; button < PAD_BUTTONS; ++button) saveSetting(padButtonName(button));
+                    saveSetting("stick_dpad");
+                    saveSetting("stick_deadzone");
+
+                    startSearchTestGamepadCapture(cross);
+                    searchTestToggleFrame(window);
+                    constexpr auto anyPopup = ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel;
+                    expect(capturing() && ImGui::IsPopupOpen(nullptr, anyPopup),
+                           "gamepad Bind prompt starts capture");
+
+                    // Queue the controller events directly so Guide release is independent of SDL's hold delay.
+                    pushGamepadButton(device, SDL_GAMEPAD_BUTTON_GUIDE, true);
+                    expect(searchTestToggleFrame(window) != -1, "Guide down keeps the F1 menu open");
+                    expect(capturing(), "Guide down keeps gamepad capture active");
+                    expect(ImGui::IsPopupOpen(nullptr, anyPopup), "Guide down keeps the Bind prompt open");
+                    expect(padGamepadInput(cross) == before, "Guide down preserves the selected binding");
+
+                    pushGamepadButton(device, SDL_GAMEPAD_BUTTON_GUIDE, false);
+                    searchTestToggleFrame(window);
+                    expect(capturing(), "Guide up keeps gamepad capture active");
+                    pushGamepadButton(device, replacement, true);
+                    searchTestToggleFrame(window);
+                    pushGamepadButton(device, replacement, false);
+                    searchTestToggleFrame(window);
+                    expect(!capturing(), "a valid button completes gamepad capture after Guide");
+                    expect(padGamepadInput(cross) == replacement, "capture binds the valid button after Guide");
+
+                    pushGamepadButton(device, SDL_GAMEPAD_BUTTON_GUIDE, true);
+                    expect(searchTestToggleFrame(window) == -1, "Guide closes the F1 menu after capture ends");
+                    pushGamepadButton(device, SDL_GAMEPAD_BUTTON_GUIDE, false);
+                    if (capturing()) {
+                        SDL_Event cancel{};
+                        cancel.type = SDL_EVENT_KEY_DOWN;
+                        cancel.key.scancode = SDL_SCANCODE_ESCAPE;
+                        captureEvent(&cancel);
+                    }
+                    for (const auto& [key, value] : saved) {
+                        if (value) settingsSet(key.c_str(), value->c_str());
+                        else settingsUnset(key.c_str());
+                    }
+                }
+                expect(SDL_DetachVirtualJoystick(device), "detach virtual gamepad after Guide capture");
+                padPumpEvents();
+                padSelectProfile(previousProfile);
+                resetSearchTestMenu();
+            }
+            SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+        }
+        SDL_ResetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT);
+        SDL_ResetHint(SDL_HINT_JOYSTICK_HIDAPI);
+    });
+}
+
+void checkStickChordWithMenuUnavailable(SDL_Window* window, SDL_Joystick* joystick) {
+    using namespace menu;
+    resetSearchTestMenu();
+    searchTestSetReady(false);
+    auto click = [&](SDL_GamepadButton stick, bool down) {
+        expect(SDL_SetJoystickVirtualButton(joystick, stick, down),
+               "set virtual stick button state for unavailable menu");
+        SDL_UpdateJoysticks();
+        padPumpEvents();
+    };
+
+    constexpr auto left = SDL_GAMEPAD_BUTTON_LEFT_STICK;
+    constexpr auto right = SDL_GAMEPAD_BUTTON_RIGHT_STICK;
+    click(left, true);
+    expect(!searchTestTogglePending(), "L3 alone queues no toggle while the menu is unavailable");
+    click(right, true);
+    expect(searchTestTogglePending(), "L3+R3 queues a toggle while the menu is unavailable");
+    expect(uiVBlank() == 0, "vblank declines to open the unavailable menu");
+    expect(!uiIsOpen(), "unavailable menu stays closed");
+    expect(!searchTestTogglePending(), "vblank consumes the unavailable menu toggle");
+
+    searchTestSetReady(true);
+    for (int i = 0; i < 3; ++i) {
+        expect(searchTestToggleFrame(window) == -1, "held chord leaves the now-ready menu closed");
+    }
+    click(right, false);
+    expect(searchTestToggleFrame(window) == -1, "releasing R3 leaves the now-ready menu closed");
+    click(right, true);
+    expect(searchTestToggleFrame(window) != -1, "fresh R3 opens the now-ready menu while L3 is held");
+    click(right, false);
+    click(left, false);
+}
+
+void checkStickChordTogglesMenu() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "0");
+        SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, "0xc0de/0x0007");
+        // The hidden dummy window cannot take focus.
+        SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+        const bool gamepads = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+        expect(gamepads, "initialize SDL gamepads for stick chord");
+        if (gamepads) {
+            SDL_VirtualJoystickDesc desc;
+            SDL_INIT_INTERFACE(&desc);
+            desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+            desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+            desc.vendor_id = 0xc0de;
+            desc.product_id = 0x0007;
+            desc.name = "Stick chord fixture";
+            const SDL_JoystickID device = SDL_AttachVirtualJoystick(&desc);
+            expect(device != 0, "attach virtual gamepad for stick chord");
+            if (device) {
+                const int previousProfile = padProfilePort();
+                resetSearchTestMenu();
+                SDL_Joystick* joystick = SDL_OpenJoystick(device);
+                expect(joystick != nullptr, "open virtual joystick for stick clicks");
+                if (joystick) {
+                    auto click = [&](SDL_GamepadButton stick, bool down) {
+                        expect(SDL_SetJoystickVirtualButton(joystick, stick, down),
+                               "set virtual stick button state");
+                        SDL_UpdateJoysticks();
+                        return searchTestToggleFrame(window) != -1;
+                    };
+
+                    constexpr auto left = SDL_GAMEPAD_BUTTON_LEFT_STICK;
+                    constexpr auto right = SDL_GAMEPAD_BUTTON_RIGHT_STICK;
+                    expect(searchTestToggleFrame(window) == -1, "menu starts closed before stick clicks");
+                    for (auto first : {left, right}) {
+                        const auto second = first == left ? right : left;
+                        expect(!click(first, true), first == left ? "L3 alone leaves the menu closed"
+                                                                  : "R3 alone leaves the menu closed");
+                        expect(click(second, true), second == right ? "R3 opens the menu while L3 is held"
+                                                                    : "L3 opens the menu while R3 is held");
+                        for (int i = 0; i < 3; ++i)
+                            expect(searchTestToggleFrame(window) != -1, "both sticks held leave the menu open");
+
+                        expect(click(second, false), "releasing one stick leaves the menu open");
+                        expect(!click(second, true), second == right ? "fresh R3 closes the menu while L3 is held"
+                                                                     : "fresh L3 closes the menu while R3 is held");
+                        for (int i = 0; i < 3; ++i)
+                            expect(searchTestToggleFrame(window) == -1, "both sticks held leave the menu closed");
+                        expect(!click(second, false), "releasing one stick leaves the menu closed");
+                        expect(!click(first, false), "releasing the other stick leaves the menu closed");
+                    }
+                    checkStickChordWithMenuUnavailable(window, joystick);
+                    SDL_CloseJoystick(joystick);
+                }
+                expect(SDL_DetachVirtualJoystick(device), "detach virtual gamepad after stick chord");
+                padPumpEvents();
+                padSelectProfile(previousProfile);
+                resetSearchTestMenu();
+            }
+            SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+        }
+        SDL_ResetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS);
+        SDL_ResetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT);
+        SDL_ResetHint(SDL_HINT_JOYSTICK_HIDAPI);
+    });
+}
+
+void checkStickChordCompletesGamepadCapture() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "0");
+        SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, "0xc0de/0x0007");
+        SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+        const bool gamepads = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+        expect(gamepads, "initialize SDL gamepads for stick chord capture");
+        if (gamepads) {
+            SDL_VirtualJoystickDesc desc;
+            SDL_INIT_INTERFACE(&desc);
+            desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+            desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+            desc.vendor_id = 0xc0de;
+            desc.product_id = 0x0007;
+            desc.name = "Stick chord capture fixture";
+            const SDL_JoystickID device = SDL_AttachVirtualJoystick(&desc);
+            expect(device != 0, "attach virtual gamepad for stick chord capture");
+            if (device) {
+                const int previousProfile = padProfilePort();
+                resetSearchTestMenu();
+                SDL_Joystick* joystick = SDL_OpenJoystick(device);
+                expect(joystick != nullptr, "open virtual joystick for stick chord capture");
+                if (joystick) {
+                    auto click = [&](SDL_GamepadButton stick, bool down) {
+                        expect(SDL_SetJoystickVirtualButton(joystick, stick, down),
+                               "set virtual stick button state during capture test");
+                        SDL_UpdateJoysticks();
+                        return searchTestToggleFrame(window) != -1;
+                    };
+
+                    pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+                    expect(searchTestToggleFrame(window) != -1, "F1 opens settings for stick chord capture");
+                    pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+                    showSetupSection(CONTROLS);
+                    expect(searchTestToggleFrame(window) == CONTROLS, "show Controls for stick chord capture");
+
+                    const int port = padProfileDevice(0) == device ? 0 : 1;
+                    const bool registered = padProfileDevice(port) == device;
+                    expect(registered, "pad event pump registers the stick chord capture device");
+                    if (registered) {
+                        padSelectProfile(port);
+                        constexpr int cross = 4; // PS1 Cross in pad.h's button order.
+                        constexpr auto left = SDL_GAMEPAD_BUTTON_LEFT_STICK;
+                        constexpr auto right = SDL_GAMEPAD_BUTTON_RIGHT_STICK;
+                        expect(padGamepadInput(cross) != right, "Cross starts with a different binding");
+
+                        // Binding R3 can also displace its previous PS1 binding.
+                        char guid[33];
+                        SDL_GUIDToString(SDL_GetGamepadGUIDForID(device), guid, sizeof(guid));
+                        std::vector<std::pair<std::string, std::optional<std::string>>> saved;
+                        auto saveSetting = [&](const char* suffix) {
+                            std::string key = std::string("pad_") + guid + "_" + suffix;
+                            const char* value = settingsGet(key.c_str());
+                            saved.emplace_back(key, value ? std::optional<std::string>(value) : std::nullopt);
+                        };
+                        for (int button = 0; button < PAD_BUTTONS; ++button) saveSetting(padButtonName(button));
+                        saveSetting("stick_dpad");
+                        saveSetting("stick_deadzone");
+
+                        // Pump L3 before capture so only the chord-completing R3 is captured.
+                        expect(click(left, true), "holding L3 alone keeps the F1 menu open");
+                        startSearchTestGamepadCapture(cross);
+                        searchTestToggleFrame(window);
+                        expect(capturing(), "Cross gamepad capture starts while L3 is held");
+
+                        expect(click(right, true), "R3 with L3 held keeps the F1 menu open during capture");
+                        expect(!capturing(), "the chord-completing R3 ends gamepad capture");
+                        expect(padGamepadInput(cross) == right, "the chord-completing R3 binds to Cross");
+
+                        expect(click(right, false), "releasing R3 leaves the F1 menu open");
+                        expect(!click(right, true), "fresh R3 with L3 held closes the F1 menu after capture");
+                        click(right, false);
+                        click(left, false);
+                        if (capturing()) {
+                            SDL_Event cancel{};
+                            cancel.type = SDL_EVENT_KEY_DOWN;
+                            cancel.key.scancode = SDL_SCANCODE_ESCAPE;
+                            captureEvent(&cancel);
+                        }
+                        for (const auto& [key, value] : saved) {
+                            if (value) settingsSet(key.c_str(), value->c_str());
+                            else settingsUnset(key.c_str());
+                        }
+                    }
+                    SDL_CloseJoystick(joystick);
+                }
+                expect(SDL_DetachVirtualJoystick(device), "detach virtual gamepad after stick chord capture");
+                padPumpEvents();
+                padSelectProfile(previousProfile);
+                resetSearchTestMenu();
+            }
+            SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+        }
+        SDL_ResetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS);
+        SDL_ResetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT);
+        SDL_ResetHint(SDL_HINT_JOYSTICK_HIDAPI);
+    });
+}
+
+void checkDefaultGamepadCaptureFromSecondPort() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "0");
+        SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, "0xc0de/0x0008,0xc0df/0x0009");
+        SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+        const bool gamepads = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+        expect(gamepads, "initialize SDL gamepads for Default mapping capture");
+        if (gamepads) {
+            const int previousProfile = padProfilePort();
+            SDL_VirtualJoystickDesc desc;
+            SDL_INIT_INTERFACE(&desc);
+            desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+            desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+            desc.vendor_id = 0xc0de;
+            desc.product_id = 0x0008;
+            desc.name = "Default mapping first fixture";
+            const SDL_JoystickID first = SDL_AttachVirtualJoystick(&desc);
+            desc.vendor_id = 0xc0df;
+            desc.product_id = 0x0009;
+            desc.name = "Default mapping second fixture";
+            const SDL_JoystickID second = SDL_AttachVirtualJoystick(&desc);
+            expect(first != 0 && second != 0, "attach both virtual gamepads for Default mapping capture");
+
+            if (first && second) {
+                constexpr int cross = 4; // PS1 Cross in pad.h's button order.
+                constexpr auto firstOverride = SDL_GAMEPAD_BUTTON_WEST;
+                constexpr auto secondOverride = SDL_GAMEPAD_BUTTON_NORTH;
+                std::vector<std::pair<std::string, std::optional<std::string>>> saved;
+                auto saveSetting = [&](const std::string& key) {
+                    const char* value = settingsGet(key.c_str());
+                    saved.emplace_back(key, value ? std::optional<std::string>(value) : std::nullopt);
+                };
+                auto deviceKey = [&](SDL_JoystickID device) {
+                    char guid[33];
+                    SDL_GUIDToString(SDL_GetGamepadGUIDForID(device), guid, sizeof(guid));
+                    return std::string("pad_") + guid + "_" + padButtonName(cross);
+                };
+                const auto firstKey = deviceKey(first);
+                const auto secondKey = deviceKey(second);
+                expect(firstKey != secondKey, "the virtual gamepads have distinct profile keys");
+                saveSetting(firstKey);
+                saveSetting(secondKey);
+                settingsSet(firstKey.c_str(), padInputName(firstOverride));
+                settingsSet(secondKey.c_str(), padInputName(secondOverride));
+                // Capture saves the entire shared profile and can displace another binding.
+                for (int button = 0; button < PAD_BUTTONS; ++button)
+                    saveSetting(std::string("pad_") + padButtonName(button));
+                saveSetting("pad_stick_dpad");
+                saveSetting("pad_stick_deadzone");
+
+                resetSearchTestMenu();
+                pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+                expect(searchTestToggleFrame(window) != -1, "F1 opens settings for Default mapping capture");
+                pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+                showSetupSection(CONTROLS);
+                expect(searchTestToggleFrame(window) == CONTROLS, "show Controls for Default mapping capture");
+
+                const SDL_JoystickID port2 = padProfileDevice(1);
+                const SDL_JoystickID port1 = padProfileDevice(0);
+                const bool registered = (port1 == first && port2 == second) ||
+                                        (port1 == second && port2 == first);
+                expect(registered, "pad event pump registers both virtual controllers");
+                if (registered) {
+                    padSelectProfile(-1);
+                    int original[PAD_BUTTONS];
+                    for (int button = 0; button < PAD_BUTTONS; ++button)
+                        original[button] = padGamepadInput(button);
+                    const auto replacement = original[cross] == SDL_GAMEPAD_BUTTON_SOUTH
+                        ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH;
+                    startSearchTestGamepadCapture(cross);
+                    searchTestToggleFrame(window);
+                    constexpr auto anyPopup = ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel;
+                    expect(capturing() && ImGui::IsPopupOpen(nullptr, anyPopup),
+                           "Default mapping Bind prompt starts capture");
+
+                    SDL_Joystick* joystick = SDL_GetJoystickFromID(port2);
+                    expect(joystick && SDL_SetJoystickVirtualButton(joystick, replacement, true),
+                           "press the replacement button on the virtual pad in port 2");
+                    SDL_UpdateJoysticks();
+                    expect(searchTestToggleFrame(window) == CONTROLS, "port 2 capture keeps Controls open");
+                    expect(joystick && SDL_SetJoystickVirtualButton(joystick, replacement, false),
+                           "release the replacement button on the virtual pad in port 2");
+                    SDL_UpdateJoysticks();
+                    searchTestToggleFrame(window);
+                    expect(!capturing(), "port 2 button completes Default mapping capture");
+                    expect(!ImGui::IsPopupOpen(nullptr, anyPopup), "Default mapping Bind popup closes");
+                    expect(padProfilePort() == -1 && padGamepadInput(cross) == replacement,
+                           "port 2 button changes the shared Cross binding");
+
+                    padSelectProfile(port1 == first ? 0 : 1);
+                    const char* firstValue = settingsGet(firstKey.c_str());
+                    expect(padGamepadInput(cross) == firstOverride && firstValue &&
+                               strcmp(firstValue, padInputName(firstOverride)) == 0,
+                           "Default mapping capture preserves the first device override");
+                    padSelectProfile(port2 == second ? 1 : 0);
+                    const char* secondValue = settingsGet(secondKey.c_str());
+                    expect(padGamepadInput(cross) == secondOverride && secondValue &&
+                               strcmp(secondValue, padInputName(secondOverride)) == 0,
+                           "Default mapping capture preserves the second device override");
+                    if (capturing()) {
+                        SDL_Event cancel{};
+                        cancel.type = SDL_EVENT_KEY_DOWN;
+                        cancel.key.scancode = SDL_SCANCODE_ESCAPE;
+                        captureEvent(&cancel);
+                    }
+                    // Restore the live mapping before restoring the original settings entries.
+                    padSelectProfile(-1);
+                    padSetGamepadInput(cross, original[cross]);
+                    for (int button = 0; button < PAD_BUTTONS; ++button) {
+                        if (padGamepadInput(button) != original[button])
+                            padSetGamepadInput(button, original[button]);
+                    }
+                }
+                for (const auto& [key, value] : saved) {
+                    if (value) settingsSet(key.c_str(), value->c_str());
+                    else settingsUnset(key.c_str());
+                }
+            }
+            if (second) expect(SDL_DetachVirtualJoystick(second), "detach second Default mapping fixture");
+            if (first) expect(SDL_DetachVirtualJoystick(first), "detach first Default mapping fixture");
+            padPumpEvents();
+            padSelectProfile(previousProfile);
+            resetSearchTestMenu();
+            SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+        }
+        SDL_ResetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS);
+        SDL_ResetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT);
+        SDL_ResetHint(SDL_HINT_JOYSTICK_HIDAPI);
     });
 }
 
@@ -173,6 +919,379 @@ struct MovieCombo {
 };
 
 MovieCombo* movieCombo;
+
+struct ProfileCombo {
+    std::string preview;
+    ImVec2 center{};
+    bool open = false;
+    std::vector<std::pair<std::string, ImVec2>> items;
+};
+
+ProfileCombo* profileCombo;
+bool observingProfileItems;
+
+void frame(int section, const char* query, bool clipped);
+
+void checkControllerProfileCombo() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const char* hints[] = {SDL_HINT_JOYSTICK_HIDAPI, SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT,
+                               SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS};
+        const char* values[] = {"0", "0xc0de/0x000a,0xc0df/0x000b", "1"};
+        std::optional<std::string> previousHints[3];
+        for (int i = 0; i < 3; ++i) {
+            if (const char* value = SDL_GetHint(hints[i])) previousHints[i] = value;
+            SDL_SetHint(hints[i], values[i]);
+        }
+        const bool gamepads = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+        expect(gamepads, "initialize SDL gamepads for Controller profile");
+        if (gamepads) {
+            constexpr char firstName[] = "Profile fixture one";
+            constexpr char secondName[] = "Profile fixture two";
+            constexpr char defaultName[] = "Default mapping";
+            const int previousProfile = padProfilePort();
+            const char* keys[] = {"menu_mouse", "menu_mode"};
+            std::optional<std::string> previous[2];
+            for (int i = 0; i < 2; ++i) {
+                if (const char* value = settingsGet(keys[i])) previous[i] = value;
+            }
+            settingsSetInt("menu_mouse", 1);
+            settingsSet("menu_mode", "full");
+
+            resetSearchTestMenu();
+            pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+            expect(searchTestToggleFrame(window) != -1, "F1 opens settings for Controller profile");
+            pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+            showSetupSection(CONTROLS);
+            expect(searchTestToggleFrame(window) == CONTROLS, "show Controls for Controller profile");
+            opt::openCategory(CONTROLS, "Controller");
+
+            auto draw = [&]() {
+                ProfileCombo combo;
+                profileCombo = &combo;
+                searchTestToggleFrame(window);
+                profileCombo = nullptr;
+                return combo;
+            };
+            auto click = [&](ImVec2 center) {
+                clickAt(window, center, draw);
+            };
+            auto pick = [&](const ProfileCombo& combo, const std::string& label) {
+                for (const auto& [item, center] : combo.items) {
+                    if (item == label) {
+                        click(center);
+                        return;
+                    }
+                }
+                expect(false, "Controller profile option to click is present");
+            };
+            auto labels = [](const ProfileCombo& combo) {
+                std::vector<std::string> result;
+                for (const auto& item : combo.items) result.push_back(item.first);
+                return result;
+            };
+            auto profileIndexText = []() -> std::string {
+                const std::string previousQuery = opt::query;
+                opt::indexReady = false;
+                frame(SEARCH, "Controller profile", false);
+                snprintf(opt::query, sizeof opt::query, "%s", previousQuery.c_str());
+                expect(opt::indexReady, "Controller profile Search index was rebuilt");
+                for (const auto& entry : opt::entries) {
+                    if (entry.section == CONTROLS && entry.group == "Controller" &&
+                        entry.label == "Controller profile") return entry.text;
+                }
+                expect(false, "Search index contains the Controls Controller profile entry");
+                return {};
+            };
+            auto padHint = [](int port, const char* name) {
+                char text[256];
+                snprintf(text, sizeof(text), tr("Pad %d: %s"), port, name);
+                return std::string(text);
+            };
+            const auto noDeviceHint = opt::hintText(tr(
+                "No gamepad connected. The first one is pad 1 (with the keyboard), the second pad 2."));
+            const auto twoPlayerHint = opt::hintText(tr(
+                "The controller you last pressed a button on is pad 1 (with the keyboard). While player 2 plays "
+                "(Battling, versus battles), each pad keeps its controller."));
+
+            expect(padProfileDevice(0) == 0 && padProfileDevice(1) == 0,
+                   "Controller profile starts with no pads registered");
+            const auto initial = draw();
+            expect(initial.preview == defaultName, "Controller profile previews Default mapping with no pads");
+            click(initial.center);
+            // The popup takes a frame to size and position itself before its rows can be clicked.
+            const auto empty = draw();
+            expect(empty.open && labels(empty) == std::vector<std::string>{defaultName},
+                   "Controller profile offers only Default mapping with no pads");
+            pick(empty, defaultName);
+            expect(!draw().open, "selecting Default mapping closes the no-pad dropdown");
+            const auto noPads = profileIndexText();
+            expect(noPads.find(noDeviceHint) != std::string::npos,
+                   "Controller profile index has the no-device hint with zero pads");
+            expect(noPads.find(padHint(1, "")) == std::string::npos &&
+                   noPads.find(padHint(2, "")) == std::string::npos,
+                   "Controller profile index omits numbered pad hints with zero pads");
+            expect(noPads.find(twoPlayerHint) == std::string::npos,
+                   "Controller profile index omits last-button and two-player guidance with zero pads");
+
+            SDL_VirtualJoystickDesc desc;
+            SDL_INIT_INTERFACE(&desc);
+            desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+            desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+            desc.vendor_id = 0xc0de;
+            desc.product_id = 0x000a;
+            desc.name = firstName;
+            const SDL_JoystickID first = SDL_AttachVirtualJoystick(&desc);
+            padPumpEvents();
+            desc.vendor_id = 0xc0df;
+            desc.product_id = 0x000b;
+            desc.name = secondName;
+            const SDL_JoystickID second = SDL_AttachVirtualJoystick(&desc);
+            expect(first != 0 && second != 0, "attach both Controller profile fixtures");
+            const auto connected = draw();
+            expect(first && second && padProfileDevice(0) == first && padProfileDevice(1) == second,
+                   "pad event pump registers each fixture in its expected port");
+            const std::string pad1 = std::string("Pad 1: ") + firstName;
+            const std::string pad2 = std::string("Pad 2: ") + secondName;
+            click(connected.center);
+            const auto options = draw();
+            expect(options.open && labels(options) == std::vector<std::string>{defaultName, pad1, pad2},
+                   "Controller profile offers Default mapping and both named pads");
+            pick(options, pad2);
+            const auto selected = draw();
+            expect(!selected.open && selected.preview == secondName,
+                   "Controller profile previews the second pad name on the next frame");
+            expect(second && padProfilePort() == 1 && padProfileDevice(1) == second,
+                   "selecting Pad 2 selects the second fixture's device");
+
+            click(selected.center);
+            pick(draw(), defaultName);
+            const auto restored = draw();
+            expect(!restored.open && restored.preview == defaultName,
+                   "Controller profile previews Default mapping again on the next frame");
+            expect(padProfilePort() < 0, "selecting Default mapping clears the device profile");
+
+            const auto twoPads = profileIndexText();
+            expect(twoPads.find(padHint(1, firstName)) != std::string::npos,
+                   "Controller profile index names Pad 1 with two pads");
+            expect(twoPads.find(padHint(2, secondName)) != std::string::npos,
+                   "Controller profile index names Pad 2 with two pads");
+            expect(twoPads.find(twoPlayerHint) != std::string::npos,
+                   "Controller profile index has last-button and two-player guidance with two pads");
+            expect(twoPads.find(noDeviceHint) == std::string::npos,
+                   "Controller profile index omits the no-device hint with two pads");
+
+            if (first && second && padProfileDevice(0) == first && padProfileDevice(1) == second) {
+                std::vector<std::pair<std::string, std::optional<std::string>>> saved;
+                auto saveSetting = [&](const std::string& key) {
+                    const char* value = settingsGet(key.c_str());
+                    saved.emplace_back(key, value ? std::optional<std::string>(value) : std::nullopt);
+                };
+                auto saveProfile = [&](const std::string& prefix) {
+                    for (int button = 0; button < PAD_BUTTONS; ++button)
+                        saveSetting(prefix + padButtonName(button));
+                    saveSetting(prefix + "stick_dpad");
+                    saveSetting(prefix + "stick_deadzone");
+                };
+                for (const SDL_JoystickID device : {first, second}) {
+                    char guid[33];
+                    SDL_GUIDToString(SDL_GetGamepadGUIDForID(device), guid, sizeof(guid));
+                    saveProfile(std::string("pad_") + guid + "_");
+                }
+
+                constexpr char deadzoneLabel[] = "Stick dead zone";
+                auto showsDeadzone = [&](int value) {
+                    ImGuiContextHook logHook{};
+                    logHook.Type = ImGuiContextHookType_NewFramePost;
+                    logHook.Callback = [](ImGuiContext* context, ImGuiContextHook*) {
+                        ImGui::LogToBuffer();
+                        context->LogWindow = nullptr; // Keep the buffer through the end of the frame.
+                    };
+                    const ImGuiID hookId = ImGui::AddContextHook(GImGui, &logHook);
+                    draw();
+                    ImGui::RemoveContextHook(GImGui, hookId);
+                    const std::string log = GImGui->LogBuffer.c_str();
+                    ImGui::LogFinish();
+                    const auto row = log.find(deadzoneLabel);
+                    const auto start = row == std::string::npos ? row :
+                        log.find_first_not_of(" |\t\r\n", row + strlen(deadzoneLabel));
+                    const std::string renderedValue = "{ " + std::to_string(value) + "% }";
+                    if (start != std::string::npos && log.compare(start, renderedValue.size(), renderedValue) == 0)
+                        return true;
+                    printf("Expected %s after %s in the Controls text log:\n%s\n",
+                           renderedValue.c_str(), deadzoneLabel, log.c_str());
+                    return false;
+                };
+
+                padSelectProfile(0);
+                padSetStickDpad(1);
+                padSetStickDeadzone(30);
+                padSelectProfile(1);
+                padSetStickDpad(0);
+                padSetStickDeadzone(70);
+                padSelectProfile(0);
+                expect(showsDeadzone(30), "Controls renders 30% for the first pad's stick dead zone");
+                padSelectProfile(1);
+                expect(showsDeadzone(70), "Controls renders 70% for the second pad's stick dead zone");
+
+                // Use the menu's row focus to locate the real slider without fixed screen coordinates.
+                padSelectProfile(0);
+                opt::jump.section = CONTROLS;
+                opt::jump.label = deadzoneLabel;
+                opt::jump.scroll = true;
+                draw();
+                draw();
+                const ImGuiContext& g = *GImGui;
+                if (g.NavWindow && !opt::jump.scroll) {
+                    const ImRect slider = ImGui::WindowRectRelToAbs(g.NavWindow, g.NavWindow->NavRectRel[g.NavLayer]);
+                    const ImVec2 target(slider.Min.x + slider.GetWidth() * 0.2f, slider.GetCenter().y);
+                    const ImGuiID sliderId = g.NavId;
+                    ImGui::ClearActiveID(); // Row focus can open ImGui's temporary numerical input.
+                    padSelectProfile(1);
+                    click(target);
+                    expect(g.HoveredId == sliderId && g.HoveredIdIsDisabled,
+                           "mouse edit targets the disabled stick dead zone slider");
+                    expect(padStickDeadzone() == 70, "disabled slider leaves the selected pad at 70%");
+                    padSelectProfile(0);
+                    expect(padStickDeadzone() == 30, "disabled slider leaves the other pad at 30%");
+
+                    padSelectProfile(1);
+                    padSetStickDpad(1);
+                    click(target);
+                    expect(g.HoveredId == sliderId && padStickDeadzone() < 30,
+                           "enabled slider changes the selected pad towards the clicked end");
+                    padSelectProfile(0);
+                    expect(padStickDeadzone() == 30, "enabled slider leaves the other pad at 30%");
+                } else {
+                    expect(false, "focus the Controls stick dead zone slider");
+                }
+                opt::jump = {};
+
+                struct Mapping {
+                    std::array<int, PAD_BUTTONS> buttons;
+                    int stickDpad;
+                    int deadzone;
+                    bool operator==(const Mapping& other) const {
+                        return buttons == other.buttons && stickDpad == other.stickDpad && deadzone == other.deadzone;
+                    }
+                };
+                auto mapping = [] {
+                    Mapping result;
+                    for (int button = 0; button < PAD_BUTTONS; ++button)
+                        result.buttons[button] = padGamepadInput(button);
+                    result.stickDpad = padStickDpad();
+                    result.deadzone = padStickDeadzone();
+                    return result;
+                };
+                constexpr int cross = 4; // PS1 Cross in pad.h's button order.
+                saveProfile("pad_");
+                saveSetting(std::string("key_") + padButtonName(cross));
+                padSelectProfile(-1);
+                const auto original = mapping();
+                const auto originalKey = padKey(cross, 0);
+                constexpr auto testKey = SDL_SCANCODE_F24;
+                bool keyUnused = true;
+                for (int button = 0; button < PAD_BUTTONS; ++button) {
+                    for (int slot = 0; slot < PAD_KEYS; ++slot)
+                        keyUnused &= padKey(button, slot) != testKey;
+                }
+                expect(keyUnused, "Reset controller profile fixture has an unused keyboard key");
+                if (keyUnused) padSetKey(cross, 0, testKey);
+                padSetGamepadInput(cross, PAD_INPUT_NONE);
+                padSetStickDpad(0);
+                padSetStickDeadzone(42);
+                const auto customizedDefault = mapping();
+                expect(customizedDefault.buttons != original.buttons,
+                       "Reset controller profile fixture customizes the default buttons");
+
+                padSelectProfile(0);
+                padSetGamepadInput(cross, SDL_GAMEPAD_BUTTON_WEST);
+                padSetStickDpad(0);
+                padSetStickDeadzone(25);
+                const auto firstOverride = mapping();
+
+                padSelectProfile(1);
+                padSetGamepadInput(cross, SDL_GAMEPAD_BUTTON_NORTH);
+                padSetStickDpad(1);
+                padSetStickDeadzone(75);
+                const auto secondOverride = mapping();
+                expect(secondOverride.buttons != customizedDefault.buttons &&
+                           secondOverride.stickDpad != customizedDefault.stickDpad &&
+                           secondOverride.deadzone != customizedDefault.deadzone &&
+                           secondOverride.buttons != firstOverride.buttons &&
+                           secondOverride.stickDpad != firstOverride.stickDpad &&
+                           secondOverride.deadzone != firstOverride.deadzone,
+                       "Reset controller profile starts with distinct device overrides");
+
+                // Read the button's rectangle from ImGui's navigation data, then click it with SDL events.
+                ImGuiWindow* pane = GImGui->NavWindow;
+                opt::openCategory(CONTROLS, "Button bindings");
+                draw();
+                if (pane) {
+                    const ImGuiID pageId = pane->GetID("controls");
+                    const ImGuiID resetId = ImHashStr(tr("Reset controller profile"), 0, pageId);
+                    ImGui::FocusWindow(pane);
+                    ImGui::SetNavID(resetId, ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
+                    draw();
+                    const bool found = GImGui->NavId == resetId && GImGui->NavIdIsAlive;
+                    expect(found, "Controls renders Reset controller profile for the second device");
+                    if (found) {
+                        auto buttonRect = [&] {
+                            return ImGui::WindowRectRelToAbs(pane, pane->NavRectRel[ImGuiNavLayer_Main]);
+                        };
+                        const float target = pane->Scroll.y + ImGui::ScrollToRectEx(
+                            pane, buttonRect(), ImGuiScrollFlags_AlwaysCenterY | ImGuiScrollFlags_NoScrollParent).y;
+                        // The menu eases toward ImGui's scroll target over several frames.
+                        for (int i = 0; i < 40 && fabsf(pane->Scroll.y - target) > 1.0f; ++i) {
+                            SDL_Delay(16);
+                            draw();
+                        }
+                        click(buttonRect().GetCenter());
+                        expect(GImGui->HoveredId == resetId, "SDL click targets the Reset controller profile button");
+                    }
+                } else {
+                    expect(false, "find the Controls pane for Reset controller profile");
+                }
+                expect(padProfilePort() == 1 && padProfileDevice(1) == second && mapping() == customizedDefault,
+                       "Reset controller profile gives the second device the customized default buttons and stick settings");
+                padSelectProfile(0);
+                expect(mapping() == firstOverride, "Reset controller profile preserves the first device overrides");
+                padSelectProfile(-1);
+                expect(mapping() == customizedDefault, "Reset controller profile preserves the customized default mapping");
+                expect(padKey(cross, 0) == testKey, "Reset controller profile preserves the customized keyboard binding");
+
+                for (int button = 0; button < PAD_BUTTONS; ++button) {
+                    if (padGamepadInput(button) != original.buttons[button])
+                        padSetGamepadInput(button, original.buttons[button]);
+                }
+                padSetStickDpad(original.stickDpad);
+                padSetStickDeadzone(original.deadzone);
+                if (keyUnused) padSetKey(cross, 0, originalKey);
+                for (const auto& [key, value] : saved) {
+                    if (value) settingsSet(key.c_str(), value->c_str());
+                    else settingsUnset(key.c_str());
+                }
+            }
+
+            if (second) expect(SDL_DetachVirtualJoystick(second), "detach second Controller profile fixture");
+            if (first) expect(SDL_DetachVirtualJoystick(first), "detach first Controller profile fixture");
+            padPumpEvents();
+            opt::indexReady = false;
+            padSelectProfile(previousProfile);
+            for (int i = 0; i < 2; ++i) {
+                if (previous[i]) settingsSet(keys[i], previous[i]->c_str());
+                else settingsUnset(keys[i]);
+            }
+            opt::clearSubmenu(CONTROLS);
+            resetSearchTestMenu();
+            SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+        }
+        for (int i = 0; i < 3; ++i) {
+            if (previousHints[i]) SDL_SetHint(hints[i], previousHints[i]->c_str());
+            else SDL_ResetHint(hints[i]);
+        }
+    });
+}
 
 void drawShaderRows() {
     using namespace menu;
@@ -233,6 +1352,80 @@ void checkMovieShader() {
 }
 #endif
 
+void checkCategoryStepping() {
+    using namespace menu;
+    constexpr int section = -1; // A fixture page outside the real menu sections.
+    auto drawCategories = []() -> char {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize(ImVec2(800, 650));
+        ImGui::Begin("Category stepping");
+        opt::beginPage("category-step-test", section);
+        opt::categories();
+        opt::group("A");
+        const bool aVisible = opt::row("A row", nullptr, opt::SIMPLE);
+        opt::group("B");
+        const bool bVisible = opt::row("B row"); // Simple settings filter out B's only row.
+        opt::group("C");
+        const bool cVisible = opt::row("C row", nullptr, opt::SIMPLE);
+        opt::endPage();
+        ImGui::End();
+        ImGui::EndFrame();
+        if (aVisible) return 'A';
+        if (bVisible) return 'B';
+        if (cVisible) return 'C';
+        return '\0';
+    };
+
+    opt::filterSimple(true);
+    drawCategories();
+    opt::openCategory(section, "A");
+    expect(drawCategories() == 'A' && opt::inCategory(section), "category fixture starts in A");
+
+    expect(opt::stepCategory(section, +1), "A can step forward");
+    expect(opt::takeSubmenuEnter(), "forward step requests submenu entry");
+    expect(!opt::takeSubmenuEnter(), "forward step entry request is consumed");
+    expect(drawCategories() == 'C', "forward step skips filtered B and opens C");
+
+    expect(!opt::stepCategory(section, +1), "C cannot step forward");
+    expect(!opt::takeSubmenuEnter(), "step past C requests no submenu entry");
+    expect(drawCategories() == 'C', "step past C preserves C");
+
+    expect(opt::stepCategory(section, -1), "C can step backward");
+    expect(opt::takeSubmenuEnter(), "backward step requests submenu entry");
+    expect(!opt::takeSubmenuEnter(), "backward step entry request is consumed");
+    expect(drawCategories() == 'A', "backward step skips filtered B and opens A");
+
+    expect(!opt::stepCategory(section, -1), "A cannot step backward");
+    expect(!opt::takeSubmenuEnter(), "step past A requests no submenu entry");
+    expect(drawCategories() == 'A', "step past A preserves A");
+
+    opt::filterSimple(false);
+    opt::openCategory(section, "B");
+    expect(drawCategories() == 'B' && opt::inCategory(section), "Advanced opens B and shows its row");
+    const char* title = opt::submenuTitle(section);
+    expect(title && strcmp(title, tr("B")) == 0, "B has a submenu title before filtering");
+
+    opt::filterSimple(true);
+    expect(drawCategories() == '\0', "Simple hides the open category's row");
+    expect(!opt::inCategory(section), "hiding B clears the open category");
+    expect(opt::submenuTitle(section) == nullptr, "hiding B clears the submenu title");
+
+    const auto rowsBeforeGrid = opt::rowsNow.size();
+    expect(drawCategories() == '\0', "the next frame draws the grid instead of category rows");
+    std::vector<std::string> visibleCategories;
+    for (const auto& category : opt::lastCategories.at(section)) {
+        if (category.rows > 0) visibleCategories.push_back(category.id);
+    }
+    expect(visibleCategories == std::vector<std::string>{"A", "C"}, "the recovered grid lists A and C only");
+    expect(opt::rowsNow.size() == rowsBeforeGrid + 2, "the recovered grid draws two tiles");
+
+    opt::openCategory(section, "A");
+    expect(drawCategories() == 'A' && opt::inCategory(section), "opening A from the recovered grid shows its row");
+
+    opt::filterSimple(false);
+    opt::opened(false);
+}
+
 void frame(int section, const char* query = nullptr, bool clipped = false) {
     if (query) snprintf(menu::opt::query, sizeof menu::opt::query, "%s", query);
     ImGui::NewFrame();
@@ -276,10 +1469,19 @@ extern "C" char* __wrap_enginePackDir(const char*, char* out, unsigned long size
 }
 
 // Wrap the C++ skin entry points by their Linux linker symbols. Only the
-// scripted Movie shader combo bypasses the real widgets.
+// scripted Movie shader combo bypasses the real widgets. The profile probe
+// records labels and positions so it can click the real widgets.
 extern "C" bool __real__ZN4skin10beginComboEPKcS1_if(const char*, const char*, ImGuiComboFlags, float);
 extern "C" bool __wrap__ZN4skin10beginComboEPKcS1_if(const char* id, const char* preview,
                                                    ImGuiComboFlags flags, float width) {
+    if (profileCombo && strcmp(id, "##profile") == 0) {
+        const bool open = __real__ZN4skin10beginComboEPKcS1_if(id, preview, flags, width);
+        profileCombo->preview = preview;
+        profileCombo->open = open;
+        observingProfileItems = open;
+        if (!open) profileCombo->center = GImGui->LastItemData.Rect.GetCenter();
+        return open;
+    }
     if (!movieCombo || strcmp(id, "##movie_shader") != 0)
         return __real__ZN4skin10beginComboEPKcS1_if(id, preview, flags, width);
     ++movieCombo->rows;
@@ -290,6 +1492,11 @@ extern "C" bool __wrap__ZN4skin10beginComboEPKcS1_if(const char* id, const char*
 
 extern "C" bool __real__ZN4skin9comboItemEPKcb(const char*, bool);
 extern "C" bool __wrap__ZN4skin9comboItemEPKcb(const char* label, bool selected) {
+    if (observingProfileItems) {
+        const bool pressed = __real__ZN4skin9comboItemEPKcb(label, selected);
+        profileCombo->items.emplace_back(label, GImGui->LastItemData.Rect.GetCenter());
+        return pressed;
+    }
     if (!movieCombo || !movieCombo->open) return __real__ZN4skin9comboItemEPKcb(label, selected);
     if (selected) {
         ++movieCombo->selectedItems;
@@ -300,6 +1507,7 @@ extern "C" bool __wrap__ZN4skin9comboItemEPKcb(const char* label, bool selected)
 
 extern "C" void __real__ZN4skin8endComboEv();
 extern "C" void __wrap__ZN4skin8endComboEv() {
+    observingProfileItems = false;
     if (movieCombo && movieCombo->open) movieCombo->open = false;
     else __real__ZN4skin8endComboEv();
 }
@@ -377,6 +1585,29 @@ void checkSearch() {
         expect(speedup->showNow() == "Off", "Speedup spec reads Off after reset");
         expect(speedupEnabled() == 0, "Speedup reset disables gameplay speedup");
         settingsUnset(speedupKey); // Restore the fixture's unset setting after checking reset.
+    }
+
+    constexpr char transitionSpeedKey[] = "speedup_transitions";
+    frame(SEARCH, transitionSpeedKey);
+    const auto* transitionSpeedRow = opt::entryFor(GAMEPLAY, "", "Speed", "Speedup transitions");
+    expect(transitionSpeedRow && transitionSpeedRow->keys == transitionSpeedKey &&
+               matched(GAMEPLAY, "Speed", "Speedup transitions"),
+           "ui-transition-speed-row: speedup_transitions finds Gameplay > Speed > Speedup transitions");
+    const auto* transitionSpeed = opt::findSpec(transitionSpeedKey);
+    expect(transitionSpeed && transitionSpeed->get && transitionSpeed->set,
+           "ui-transition-speed-row: spec has get and set callbacks");
+    if (transitionSpeed && transitionSpeed->get && transitionSpeed->set) {
+        expect(transitionSpeed->count == 2 && transitionSpeed->show(0) == "Off" && transitionSpeed->show(1) == "On",
+               "ui-transition-speed-row: spec offers exactly Off and On");
+        expect(transitionSpeed->showNow() == "Off", "ui-transition-speed-row: spec starts Off");
+        expect(transitionSpeed->showDefault() == "Off", "ui-transition-speed-row: spec defaults to Off");
+        transitionSpeed->set(transitionSpeed->arg, 1);
+        expect(transitionSpeed->showNow() == "On", "ui-transition-speed-row: spec reads On after enabling");
+        expect(transitionSpeedChosen() != 0, "ui-transition-speed-row: spec setter enables transition speedup");
+        opt::reset(transitionSpeedKey);
+        expect(transitionSpeed->showNow() == "Off", "ui-transition-speed-row: spec reads Off after reset");
+        expect(transitionSpeedChosen() == 0, "ui-transition-speed-row: reset disables transition speedup");
+        settingsUnset(transitionSpeedKey);
     }
 
 #ifdef XG_UI_SEARCH_SHADER_PROBE
@@ -472,6 +1703,16 @@ int main(int argc, char** argv) {
 #ifdef XG_UI_SEARCH_SHADER_PROBE
     const bool movieOnly = argc == 2 && strcmp(argv[1], "--movie-shader") == 0;
     if (!movieOnly) {
+        checkGuideKeepsGamepadCapture();
+        checkStickChordTogglesMenu();
+        checkStickChordCompletesGamepadCapture();
+        checkDefaultGamepadCaptureFromSecondPort();
+        checkControllerProfileCombo();
+        checkCategoryStepping();
+        checkCategorySectionShortcut();
+        checkCategoryEscapeRestoresTile();
+        checkCategoryHeaderBackRestoresTile();
+        checkCategorySwitchResetsPane();
         checkSearchShortcuts();
         checkSearch();
     }
@@ -481,6 +1722,15 @@ int main(int argc, char** argv) {
 #else
     (void)argc;
     (void)argv;
+    checkGuideKeepsGamepadCapture();
+    checkStickChordTogglesMenu();
+    checkStickChordCompletesGamepadCapture();
+    checkDefaultGamepadCaptureFromSecondPort();
+    checkCategoryStepping();
+    checkCategorySectionShortcut();
+    checkCategoryEscapeRestoresTile();
+    checkCategoryHeaderBackRestoresTile();
+    checkCategorySwitchResetsPane();
     checkSearchShortcuts();
     checkSearch();
     checkMenuReopen();

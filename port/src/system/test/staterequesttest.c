@@ -1,4 +1,5 @@
 /* Portable slot requests, safe-point parking, and schema and replay refusal. */
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -22,15 +23,23 @@ static int notices;
 static char notice[80], reason[80];
 static int portableOn = 1;
 static int busyCard[2];
+static int savedModuleOnHeap;
 static int expectedSaveSlot;
 static int parkedSaveOwned;
 static int stackActive = 1;
+static unsigned char* stackBase;
 static int anchorDue;
+static int anchorBetween;
+static int safePointCalls;
+static int harnessLoadArmed;
+static int rewindDue;
+static int rewindPolls;
+static HwWorld* currentWorld;
 
-/* The busy-card cases probe save ownership at park time. Other cases leave
- * the request queued for checks after parking. */
+/* The deferral cases with an expected slot probe save ownership at park time.
+ * Other cases leave the request queued for checks after parking. */
 int gameStackActive(void) { return stackActive; }
-unsigned char* gameStackBase(void) { return NULL; }
+unsigned char* gameStackBase(void) { return stackBase; }
 void gameStackPark(void) {
     parks++;
     if (expectedSaveSlot > 0) {
@@ -41,7 +50,7 @@ void gameStackPark(void) {
     }
 }
 uint32_t hwVSyncCount(void) { return vblank; }
-HwWorld* hwWorldCurrent(void) { return NULL; }
+HwWorld* hwWorldCurrent(void) { return currentWorld; }
 
 int statePortableOn(void) { return portableOn; }
 /* The slot path is only stored by the dispatcher. noFolder makes it fail, as with
@@ -58,15 +67,26 @@ void stateSlotsRecover(void) {}
 void stateWriteFinish(int wait) { (void)wait; }
 
 /* Automatic work is disabled by default. */
-void stateHarnessCheck(uint32_t count) { (void)count; }
+void stateHarnessCheck(uint32_t count) {
+    (void)count;
+    if (harnessLoadArmed && !stateBusy()) {
+        harnessLoadArmed = 0;
+        stateRequestFile(1, "harness-load.state", 0);
+    }
+}
 void safeAuditVBlank(void) {}
-void safeAuditSafePoint(void) {}
-int stateAnchorBetween(void) { return 0; }
+void safeAuditSafePoint(void) { safePointCalls++; }
+int stateAnchorBetween(void) { return anchorBetween; }
 int stateAnchorSafePoint(void) { return anchorDue; }
-int rewindWanted(uint32_t count) { (void)count; return 0; }
+int rewindWanted(uint32_t count) {
+    (void)count;
+    rewindPolls++;
+    return rewindDue;
+}
 int cardBusy(int slot) { return busyCard[slot]; }
-int portSavedModuleOnHeap(void) { return 0; }
-int32_t portOverlayCd(void) { return 0; }
+int portSavedModuleOnHeap(void) { return savedModuleOnHeap; }
+static int32_t overlayCd;
+int32_t portOverlayCd(void) { return overlayCd; }
 static int bookkeepingHeld; /* battling's picture between drawn and put back (xg-9mlq) */
 int vramBookkeepingHeld(void) { return bookkeepingHeld; }
 
@@ -108,6 +128,97 @@ static void checkBusyCardDefersSave(int card, int saveSlot) {
     if (failures != priorFailures) {
         fprintf(stderr, "Busy memory card %d, save slot %d\n", card, saveSlot);
     }
+}
+
+static void checkSavedModuleDefersSave(int saveSlot) {
+    notices = 0;
+    parks = 0;
+    parkedSaveOwned = 0;
+    expectedSaveSlot = saveSlot;
+    CHECK(!busyCard[0] && !busyCard[1]);
+    CHECK(!bookkeepingHeld);
+    CHECK(currentWorld == NULL);
+    CHECK(stackActive);
+    CHECK(!stateBusy());
+    savedModuleOnHeap = 1;
+    stateRequestSave(saveSlot);
+
+    stateSafePark();
+    CHECK(parks == 0);
+    CHECK(notices == 0);
+    CHECK(stateBusy());
+
+    savedModuleOnHeap = 0;
+    stateSafePark();
+    CHECK(parks == 1);
+    CHECK(notices == 0);
+    CHECK(parkedSaveOwned);
+    CHECK(!stateBusy());
+
+    stateRequestDropSave(saveSlot);
+    expectedSaveSlot = 0;
+}
+
+static void checkBetweenAnchorsParksSave(int saveSlot) {
+    notices = 0;
+    parks = 0;
+    parkedSaveOwned = 0;
+    expectedSaveSlot = saveSlot;
+    anchorBetween = 0;
+    safePointCalls = 0;
+    CHECK(stateSlotsPortable());
+    CHECK(!stateBusy());
+    stateRequestSave(saveSlot);
+    CHECK(stateBusy());
+    CHECK(parks == 0);
+
+    vblank++;
+    stateVBlankPoint();
+    CHECK(stateBusy());
+    CHECK(parks == 0);
+    CHECK(notices == 0);
+
+    /* The second VBlank is still well before the 120-VBlank wait notice. */
+    anchorBetween = 1;
+    vblank++;
+    stateVBlankPoint();
+    CHECK(parks == 1);
+    CHECK(notices == 0);
+    CHECK(safePointCalls == 0);
+    CHECK(parkedSaveOwned);
+    CHECK(!stateBusy());
+
+    stateRequestDropSave(saveSlot);
+    expectedSaveSlot = 0;
+    anchorBetween = 0;
+}
+
+static void checkSeparateWorldDefersSave(int saveSlot) {
+    max_align_t worldMarker;
+    notices = 0;
+    parks = 0;
+    parkedSaveOwned = 0;
+    expectedSaveSlot = saveSlot;
+    stackActive = 1;
+    CHECK(!stateBusy());
+    stateRequestSave(saveSlot);
+    CHECK(stateBusy());
+
+    currentWorld = (HwWorld*)&worldMarker; /* Only the pointer is checked. */
+    stateSafePark();
+    CHECK(stateBusy());
+    CHECK(parks == 0);
+    CHECK(notices == 0);
+
+    currentWorld = NULL;
+    stateSafePark();
+    CHECK(parks == 1);
+    CHECK(notices == 0);
+    CHECK(parkedSaveOwned);
+    CHECK(!stateBusy());
+
+    stateRequestDropSave(saveSlot);
+    expectedSaveSlot = 0;
 }
 
 static void restartEntry(void) {}
@@ -174,6 +285,96 @@ static void dropPendingBySlowdown(void) {
     stateVBlankPoint();
     CHECK(SDL_unsetenv_unsafe("XG_SLOWDOWN") == 0);
     CHECK(!stateBusy());
+}
+
+/* A harness load owns its VSync before rewind can capture or step back. */
+static void checkHarnessLoadPrecedesRewind(int due) {
+    const int beforeParks = parks;
+    const int beforePolls = rewindPolls;
+    const int beforeNotices = notices;
+    CHECK(!stateBusy());
+    stackActive = 1;
+    rewindDue = due;
+    harnessLoadArmed = 1;
+
+    vblank++;
+    stateVBlankPoint();
+    CHECK(parks == beforeParks + 1);
+    CHECK(rewindPolls == beforePolls);
+    CHECK(stateBusy());
+    CHECK(notices == beforeNotices);
+
+    harnessLoadArmed = 0;
+    rewindDue = 0;
+    dropPendingBySlowdown();
+}
+
+static void checkSlowdownDropsRewind(void) {
+    const int beforeParks = parks;
+    const int beforeNotices = notices;
+    CHECK(!stateBusy());
+
+    rewindDue = REWIND_CAPTURE;
+    dropPendingBySlowdown();
+    CHECK(parks == beforeParks);
+    CHECK(notices == beforeNotices);
+
+    rewindDue = REWIND_BACK;
+    dropPendingBySlowdown();
+    CHECK(parks == beforeParks);
+    CHECK(notices == beforeNotices);
+
+    /* The helper clears slowdown. A new request can now reach the park. */
+    rewindDue = REWIND_CAPTURE;
+    vblank++;
+    stateVBlankPoint();
+    CHECK(parks == beforeParks + 1);
+    CHECK(stateBusy());
+
+    rewindDue = 0;
+    dropPendingBySlowdown();
+    CHECK(parks == beforeParks + 1);
+    CHECK(notices == beforeNotices);
+}
+
+static void checkVramHoldDropsRewind(int due) {
+    const int priorFailures = failures;
+    const int beforeParks = parks;
+    const int beforePolls = rewindPolls;
+    const int beforeNotices = notices;
+    CHECK(!stateBusy());
+    stackActive = 1;
+
+    bookkeepingHeld = 1;
+    rewindDue = due;
+    vblank++;
+    stateVBlankPoint();
+    CHECK(rewindPolls == beforePolls + 1);
+    CHECK(parks == beforeParks);
+    CHECK(notices == beforeNotices);
+    CHECK(!stateBusy());
+
+    bookkeepingHeld = 0;
+    rewindDue = 0;
+    vblank++;
+    stateVBlankPoint();
+    CHECK(rewindPolls == beforePolls + 2);
+    CHECK(parks == beforeParks);
+    CHECK(notices == beforeNotices);
+    CHECK(!stateBusy());
+
+    rewindDue = due;
+    vblank++;
+    stateVBlankPoint();
+    CHECK(rewindPolls == beforePolls + 3);
+    CHECK(parks == beforeParks + 1);
+    CHECK(stateBusy());
+
+    rewindDue = 0;
+    dropPendingBySlowdown();
+    if (failures != priorFailures) {
+        fprintf(stderr, "VRAM bookkeeping hold with rewind %d\n", due);
+    }
 }
 
 static void checkPendingLoadRefusesLoad(int first, int second) {
@@ -286,6 +487,43 @@ static void checkRestartReplacesPendingLoad(int slot) {
     if (failures != priorFailures) {
         fprintf(stderr, "Load of slot %d pending, restart asked\n", slot);
     }
+}
+
+static void checkRestartReplacesPendingSave(int slot) {
+    const uint32_t noticeDelay = 120; /* SAFE_WAIT in savestate.c */
+    const uint32_t queuedAt = vblank;
+    notices = 0;
+    parks = 0;
+    pathSlot = 0;
+    stackActive = 1;
+    anchorDue = 0;
+    CHECK(!stateBusy());
+    stateRequestSave(slot);
+    CHECK(stateBusy());
+    CHECK(pathSlot == slot);
+    CHECK(notices == 0);
+    CHECK(parks == 0);
+
+    stateRequestRestart(0, restartEntry);
+    CHECK(notices == 1);
+    CHECK(strcmp(notice, "Not saved") == 0);
+    CHECK(strcmp(reason, "The game is changing mode") == 0);
+    CHECK(stateBusy());
+
+    stateRequestDropSave(slot);
+    CHECK(stateBusy());
+    stateSafePark();
+    CHECK(stateBusy());
+    CHECK(parks == 0);
+    CHECK(notices == 1);
+
+    vblank = queuedAt + noticeDelay;
+    stateVBlankPoint();
+    CHECK(stateBusy());
+    CHECK(parks == 1);
+    CHECK(notices == 1);
+
+    dropPendingBySlowdown();
 }
 
 /* A slot number outside the request's range is ignored: nothing queued, no notice. */
@@ -553,6 +791,131 @@ static void checkOnlineDropsAnchorQuietly(void) {
     }
 }
 
+static void checkSeparateWorldDropsAnchorQuietly(void) {
+    const int priorFailures = failures;
+    max_align_t worldMarker;
+    stackActive = 1;
+    parks = notices = 0;
+    CHECK(!stateBusy());
+
+    anchorDue = 1;
+    currentWorld = (HwWorld*)&worldMarker; /* Only the pointer is checked. */
+    stateSafePark();
+    CHECK(parks == 0);
+    CHECK(notices == 0);
+    CHECK(!stateBusy());
+
+    currentWorld = NULL;
+    anchorDue = 0;
+    stateSafePark();
+    CHECK(parks == 0);
+    CHECK(notices == 0);
+    CHECK(!stateBusy());
+
+    anchorDue = 1;
+    stateSafePark();
+    CHECK(parks == 1);
+    CHECK(notices == 0);
+    CHECK(!stateBusy());
+
+    anchorDue = 0;
+    currentWorld = NULL;
+    if (failures != priorFailures) {
+        fprintf(stderr, "Anchor due at a safe point, separate hardware world\n");
+    }
+}
+
+#if defined(__x86_64__) || defined(__aarch64__)
+static void checkInactiveStackRequests(int slot) {
+    static unsigned char stackMarker;
+    static const char slotRefusal[] = "Save states need the game on its own stack (not in this build)";
+    const char* why = NULL;
+    notices = 0;
+    pathSlot = -2;
+    stackActive = 0;
+    stackBase = NULL;
+    CHECK(!stateBusy());
+
+    stateRequestSave(slot);
+    CHECK(notices == 1);
+    CHECK(strcmp(notice, slotRefusal) == 0);
+    CHECK(strcmp(reason, "") == 0);
+    CHECK(pathSlot == -2);
+    CHECK(!stateBusy());
+
+    stateRequestLoad(slot);
+    CHECK(notices == 2);
+    CHECK(strcmp(notice, slotRefusal) == 0);
+    CHECK(strcmp(reason, "") == 0);
+    CHECK(pathSlot == -2);
+    CHECK(!stateBusy());
+
+    CHECK(!stateRestartAvailable(&why));
+    CHECK(why != NULL && strcmp(why, "Needs the game on its own stack (not in this build)") == 0);
+
+    stackBase = &stackMarker; /* Availability only checks whether the base exists. */
+    why = "prefilled reason";
+    CHECK(stateRestartAvailable(&why));
+    CHECK(why == NULL);
+    stateRequestSave(slot);
+    CHECK(stateBusy());
+    CHECK(pathSlot == slot);
+    CHECK(notices == 2);
+    stateRequestDropSave(slot);
+    CHECK(!stateBusy());
+
+    stackActive = 1;
+    stackBase = NULL;
+}
+#endif
+
+static void checkSafeFileSaveParksAtSafePoint(void) {
+    stackActive = 1;
+    parks = 0;
+    notices = 0;
+    CHECK(!stateBusy());
+    CHECK(stateRequestFile(0, "safe-replay.state", 1));
+    CHECK(stateBusy());
+
+    /* Slot saves report a wait after 120 VBlanks. File saves wait quietly. */
+    for (int i = 0; i < 120; i++) {
+        vblank++;
+        stateVBlankPoint();
+        CHECK(stateBusy());
+        CHECK(parks == 0);
+        CHECK(notices == 0);
+    }
+
+    stateSafePark();
+    CHECK(parks == 1);
+    CHECK(notices == 0);
+    CHECK(stateBusy());
+    stateRequestDropSave(-1); /* File requests use slot -1. */
+    CHECK(!stateBusy());
+}
+
+static void checkRegularFileSaveParksAtVBlank(void) {
+    stackActive = 1;
+    parks = 0;
+    notices = 0;
+    CHECK(!stateBusy());
+    CHECK(stateRequestFile(0, "regular-replay.state", 0));
+    CHECK(stateBusy());
+
+    stateSafePark();
+    CHECK(stateBusy());
+    CHECK(parks == 0);
+    CHECK(notices == 0);
+
+    vblank++;
+    stateVBlankPoint();
+    CHECK(parks == 1);
+    CHECK(notices == 0);
+    CHECK(stateBusy());
+    stateRequestDropSave(-1);
+    CHECK(!stateBusy());
+}
+
 int main(void) {
     const int saveSlot = 2, loadSlot = 3;
     CHECK(SDL_unsetenv_unsafe("XG_SLOWDOWN") == 0);
@@ -561,6 +924,24 @@ int main(void) {
     const char* restartWhy = "prefilled reason";
     CHECK(stateRestartAvailable(&restartWhy));
     CHECK(restartWhy == NULL);
+
+    const int priorParks = parks;
+    const int priorNotices = notices;
+    overlayCd = 1;
+    CHECK(!stateRestartAvailable(&restartWhy));
+    CHECK(restartWhy != NULL &&
+          strcmp(restartWhy, "Not during the slowdown replay or with XG_OVERLAY_CD") == 0);
+    CHECK(!stateBusy());
+    CHECK(parks == priorParks);
+    CHECK(notices == priorNotices);
+
+    overlayCd = 0;
+    restartWhy = "prefilled reason";
+    CHECK(stateRestartAvailable(&restartWhy));
+    CHECK(restartWhy == NULL);
+    CHECK(!stateBusy());
+    CHECK(parks == priorParks);
+    CHECK(notices == priorNotices);
 
     stateRequestSave(saveSlot);
     CHECK(stateBusy());
@@ -653,8 +1034,36 @@ int main(void) {
     stateRequestDropSave(saveSlot);
     CHECK(!stateBusy());
 
+    /* The wait notice is due at VBlank zero when the counter wraps. */
+    notices = 0;
+    vblank = UINT32_MAX - 119;
+    stateRequestSave(saveSlot);
+    CHECK(stateBusy());
+
+    vblank += 119;
+    stateVBlankPoint();
+    CHECK(notices == 0);
+
+    vblank++;
+    CHECK(vblank == 0);
+    stateVBlankPoint();
+    CHECK(notices == 1);
+    CHECK(strcmp(notice, "Saving to slot %d") == 0);
+    CHECK(strcmp(reason, "Waiting for a safe point") == 0);
+
+    vblank++;
+    stateVBlankPoint();
+    CHECK(notices == 1);
+
+    stateRequestDropSave(saveSlot);
+    CHECK(!stateBusy());
+
     checkBusyCardDefersSave(0, saveSlot);
     checkBusyCardDefersSave(1, loadSlot);
+    checkSeparateWorldDefersSave(saveSlot);
+    checkSavedModuleDefersSave(saveSlot);
+    checkSavedModuleDefersSave(loadSlot);
+    checkBetweenAnchorsParksSave(saveSlot);
 
     notices = 0;
     parks = 0;
@@ -680,11 +1089,15 @@ int main(void) {
     CHECK(parks == 0);
     CHECK(notices == 1);
 
+    checkSlowdownDropsRewind();
+    checkHarnessLoadPrecedesRewind(REWIND_CAPTURE);
+    checkHarnessLoadPrecedesRewind(REWIND_BACK);
     checkReturnWithoutKeptGamePreservesSave(saveSlot);
 
     checkPendingLoadRefusesLoad(loadSlot, saveSlot);
     checkPendingRestartRefusesLoad(loadSlot);
     checkRestartReplacesPendingLoad(loadSlot);
+    checkRestartReplacesPendingSave(saveSlot);
 
     checkSlotIgnored(1, -1);
     checkSlotIgnored(1, STATE_SLOTS + 1);
@@ -696,6 +1109,8 @@ int main(void) {
     checkHoldDefersLoad(0, loadSlot);
     checkHoldDefersLoad(1, loadSlot);
     checkHoldDefersLoad(-1, loadSlot);
+    checkVramHoldDropsRewind(REWIND_BACK);
+    checkVramHoldDropsRewind(REWIND_CAPTURE);
 
     checkNoFolderRefusesSlots(saveSlot);
 
@@ -703,6 +1118,14 @@ int main(void) {
     checkOnlineRefusesRequests(saveSlot);
     checkOnlineDropsPendingLoad(loadSlot);
     checkOnlineDropsAnchorQuietly();
+    checkSeparateWorldDropsAnchorQuietly();
+
+    checkSafeFileSaveParksAtSafePoint();
+    checkRegularFileSaveParksAtVBlank();
+
+#if defined(__x86_64__) || defined(__aarch64__)
+    checkInactiveStackRequests(saveSlot);
+#endif
 
     /* Run last because the park stub leaves the restart queued. */
     checkRestartWaitsForActiveVBlank();

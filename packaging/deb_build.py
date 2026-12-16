@@ -34,8 +34,9 @@ The steps, each named in the failure message when it fails:
              (/usr/share/applications/xenogears.desktop) and icon, the
              licences in /usr/share/doc/xenogears-pc (COPYING,
              LICENSE-Jukebox-font.txt, LICENSE-imgui.txt, LICENSE-libchdr.txt,
-             and LICENSE-glslang.txt and LICENSE-dav1d.txt when the cache
-             links them),
+             LICENSE-glslang.txt when glslang is linked, and
+             LICENSE-dav1d.txt when dav1d is enabled and both its header
+             and library are found),
              /usr/share/xenogears-pc/release.txt, exactly "version=<version>"
              and "kind=deb" (what the in-app updater reads), and the
              executable's two state schemas, one per engine,
@@ -165,13 +166,22 @@ def check_build(build: Path, version: str, package: str, arch: str) -> tuple[dic
     return cache, deb
 
 
+def cmake_bool(value: str) -> bool:
+    """Test a defined cache value as CMake does in if(OPTION)."""
+    return (value.upper() not in {"", "0", "OFF", "NO", "FALSE", "N", "IGNORE"}
+            and value != "NOTFOUND" and not value.endswith("-NOTFOUND"))
+
+
 def expected_files(cache: dict[str, str]) -> set[str]:
     """Every file the package must hold (port/cmake/deb.cmake's install rules for a build of both engines): the one
     executable, its desktop entry and icon, the release file, both engines' state schemas and the licences."""
     need = {EXE, ICON, DESKTOP, RELEASE, *SCHEMAS} | {f"{DOC}/{name}" for name in LICENCES}
-    if not cache.get("glslang_DIR", "NOTFOUND").endswith("NOTFOUND") and cache.get("XG_GLSLANG", "ON") == "ON":
+    if cmake_bool(cache.get("XG_GLSLANG", "ON")) and not cache.get("glslang_DIR", "NOTFOUND").endswith("NOTFOUND"):
         need.add(f"{DOC}/LICENSE-glslang.txt")
-    if not cache.get("XG_DAV1D_LIBRARY", "NOTFOUND").endswith("NOTFOUND") and cache.get("XG_DAV1D", "ON") == "ON":
+    if cmake_bool(cache.get("XG_DAV1D", "ON")) and all(
+        value and not value.endswith("NOTFOUND")
+        for value in (cache.get("XG_DAV1D_LIBRARY"), cache.get("XG_DAV1D_INCLUDE"))
+    ):
         need.add(f"{DOC}/LICENSE-dav1d.txt")
     return need
 
@@ -184,7 +194,8 @@ def run(step: str, argv: list, cwd: Path | None = None, name: str | None = None)
     except OSError as error:
         raise StepError(step, f"{name} could not run ({error})") from error
     if result.returncode != 0:
-        tail = (result.stdout[-3000:] + result.stderr[-3000:]).strip()
+        tails = (result.stdout[-3000:].strip(), result.stderr[-3000:].strip())
+        tail = "\n".join(part for part in tails if part)
         raise StepError(step, f"{name} exit status {result.returncode}" + (f":\n{tail}" if tail else ""))
 
 
@@ -320,25 +331,31 @@ def companions(work: Path, deb: Path, tag: str, build: Path) -> list[Path]:
 
 
 def stage(files: list[Path], out_dir: Path) -> None:
-    """Move the set into out_dir, the .deb last; on any error take back what was moved."""
-    created = not out_dir.exists()
-    moved: list[Path] = []
+    """Publish the set into out_dir, the .deb last; roll back published entries on error."""
+    created = False
+    published: list[Path] = []
     try:
-        out_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            out_dir.mkdir(parents=True)
+            created = True
+        except FileExistsError:
+            if not out_dir.is_dir():
+                raise
         holding = Path(tempfile.mkdtemp(prefix=".deb_build-", dir=out_dir))
         try:
-            for path in files:  # same file system as out_dir, so the final moves are renames
+            for path in files:  # the holding directory shares the output file system
                 shutil.copy2(path, holding / path.name)
             for path in files:
                 target = out_dir / path.name
-                if target.exists():
-                    raise StepError("stage", f"{target} appeared during the run")
-                os.replace(holding / path.name, target)
-                moved.append(target)
+                try:
+                    os.link(holding / path.name, target)
+                except FileExistsError as error:
+                    raise StepError("stage", f"{target} already exists") from error
+                published.append(target)
         finally:
             shutil.rmtree(holding, ignore_errors=True)
     except (OSError, StepError) as error:
-        for target in moved:
+        for target in published:
             target.unlink(missing_ok=True)
         if created and out_dir.is_dir() and not any(out_dir.iterdir()):
             out_dir.rmdir()

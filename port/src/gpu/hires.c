@@ -671,8 +671,10 @@ void hiresVBlank(const GpuDisplay* d, int W, int H) {
     hr.pendingFor = 0;
     int got = gvkHiConfigure(want, hr.color);
     if (got != now) {
-        /* A new copy, refilled from 1x: nothing in it is more than 1x yet. */
-        tilesClear(&hr.detail);
+        if (!gvkHiVramPreserved()) {
+            /* A new copy, refilled from 1x: nothing in it is more than 1x yet. */
+            tilesClear(&hr.detail);
+        }
         memset(hr.stash, 0, sizeof(hr.stash));
         if (want != 0 && got == 0) {
             hr.failedAt = want;
@@ -810,10 +812,12 @@ void hiresLoadApply(VRect r, int plan) {
     }
     hr.keeps += plan == HI_LOAD_KEEP;
     hr.replicates += plan == HI_LOAD_REPLICATE;
-    gvkHiLoad(r, &vramShadow[r.y0][r.x0], VRAM_W, plan, hr.planSlot, ref, refPitch);
     if (plan == HI_LOAD_REPLICATE) {
+        /* gvkUploadShadow replicates the new 1x pixels after upload. */
         clearDetail(r);
     } else {
+        /* KEEP and STASH need the previous contents before the upload. */
+        gvkHiLoad(r, &vramShadow[r.y0][r.x0], VRAM_W, plan, hr.planSlot, ref, refPitch);
         tilesAdd(&hr.detail, r);
     }
 }

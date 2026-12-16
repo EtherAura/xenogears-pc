@@ -193,10 +193,8 @@ void wideReset(void) {
     wideSlotsLive = 0;
     const char* e = envText("XG_WIDE_MODES");
     parseModes(e != NULL ? e : wideReadyDefault);
-    wd.guard = (int)envInt("XG_WIDE_GUARD", 128);
-    if (wd.guard < 0) {
-        wd.guard = 0;
-    }
+    /* Clamped before narrowing, so M + guard (pcWideCull) cannot overflow. */
+    wd.guard = envIntClamp(envInt("XG_WIDE_GUARD", 128), 0, INT_MAX / 2);
     wd.log = envFlag("XG_WIDE_LOG");
     wd.noShift = envFlag("XG_WIDE_NOSHIFT");
     wd.kind = PC_WIDE_KERNEL;

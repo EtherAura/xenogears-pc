@@ -13,8 +13,8 @@
 # weight, and a game thread waiting for a CPU loses its vblank and drains
 # the sound's queue. cmake --build and make read the cap from the environment
 # (CMAKE_BUILD_PARALLEL_LEVEL, MAKEFLAGS); ninja gets -j here unless the
-# command names one. The port's GCC link and the test runners also read
-# XG_YIELD_JOBS.
+# command names one in its top-level options. The port's GCC link and the test
+# runners also read XG_YIELD_JOBS.
 set -euo pipefail
 [ $# -gt 0 ] || { sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2; }
 
@@ -36,11 +36,42 @@ fi
 
 cpus=$(nproc 2>/dev/null || echo 4)
 jobs=${XG_YIELD_JOBS:-$(( cpus / 4 > 2 ? cpus / 4 : 2 ))}
+if [[ ! $jobs =~ ^[1-9][0-9]*$ ]]; then
+    printf 'yield.sh: XG_YIELD_JOBS must be a positive integer, got %q\n' "$jobs" >&2
+    exit 2
+fi
 export XG_YIELD_JOBS=$jobs CMAKE_BUILD_PARALLEL_LEVEL=$jobs MAKEFLAGS="-j$jobs"
+
+ninja_has_job_option() {
+    local group
+    while (( $# )); do
+        case $1 in
+            --) return 1 ;;
+            --*) shift; continue ;;
+            -?*) ;;
+            *) shift; continue ;;
+        esac
+        group=${1:1}
+        shift
+        while [[ -n $group ]]; do
+            case $group in
+                j*) return 0 ;;
+                t*) return 1 ;;
+                [dfklwC]*)
+                    # A value consumes the rest of the group or the next word.
+                    if [[ ${#group} == 1 ]] && (( $# )); then shift; fi
+                    break
+                    ;;
+                [nvh]*) group=${group:1} ;;
+                *) break ;;
+            esac
+        done
+    done
+    return 1
+}
+
 if [ "$(basename "$1")" = ninja ]; then
-    named=0
-    for a in "$@"; do case "$a" in -j*) named=1 ;; esac; done
-    [ "$named" = 1 ] || set -- "$1" -j "$jobs" "${@:2}"
+    ninja_has_job_option "${@:2}" || set -- "$1" -j "$jobs" "${@:2}"
 fi
 # nice 19 itself, not 19 more: an agent's shell may start below 0 (an Electron
 # host app raises its own main thread to -8, and every build it starts inherits it).

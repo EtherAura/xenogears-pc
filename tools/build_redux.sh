@@ -105,8 +105,8 @@ if ! stamp_ok redux-capstone "$CAPSTONE_VER-$CAPSTONE_SHA256"; then
         cmake -S "$SRC/capstone-$CAPSTONE_VER" -B "$SRC/capstone-build" "${GENERATOR[@]}" \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$DEPS" -DCMAKE_INSTALL_LIBDIR=lib \
             -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-            -DCAPSTONE_BUILD_TESTS=OFF -DCAPSTONE_BUILD_CSTOOL=OFF
-        cmake --build "$SRC/capstone-build" -j "$JOBS"
+            -DCAPSTONE_BUILD_TESTS=OFF -DCAPSTONE_BUILD_CSTOOL=OFF &&
+        cmake --build "$SRC/capstone-build" -j "$JOBS" &&
         cmake --install "$SRC/capstone-build"
     ) > "$SRC/capstone-build.log" 2>&1 || die "capstone build failed; see $SRC/capstone-build.log"
     stamp_set redux-capstone "$CAPSTONE_VER-$CAPSTONE_SHA256"

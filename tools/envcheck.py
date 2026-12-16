@@ -88,6 +88,7 @@ IGNORE = {
     "XG_FIXTURE_INHERITED": "test_arch_package.py: the start of its fixture's compiler flag markers",
     "XG_KEYWORDS": "test_gentoo_package.py: unrelated assignment in an ebuild fixture",
     "XG_TEST_LOCK_SENTINEL": "test_tool_tests.py: marker for environment inheritance in a fixture subprocess",
+    "XG_WINE_READY": "state_runtime.py: output marker echoed by the Wine session helper",
 }
 
 NAME = re.compile(r"(?<![A-Za-z0-9_])XG_[A-Z0-9_]*")
@@ -100,7 +101,7 @@ SETTINGS_KEY_ARG = re.compile(SETTINGS_FUNCTIONS + r'\s*"([^"]+)"')
 CALL_BEFORE = re.compile(r"([A-Za-z_]\w*)\s*\(\s*$")
 # A compiler's message (#error "XG_CD_FIXTURES: ..."): its names are the build's, never a read.
 DIRECTIVE_MESSAGE = re.compile(r"^[ \t]*#[ \t]*(?:error|warning|pragma[ \t]+message)\b[^\n]*$", re.M)
-INCLUDES_ENV = re.compile(r'^\s*#\s*include\s*"(?:\.\./)*(?:system/)?env\.h"', re.M)
+INCLUDES_ENV = re.compile(r'^\s*(?P<hash>#)\s*include\s*"(?:\.\./)*(?:system/)?env\.h"', re.M)
 
 
 @dataclass
@@ -217,7 +218,8 @@ def scan_c(path: str, text: str, scan: Scan, program: bool) -> None:
     code, literals = c_tokens(text)
     scan.build_names.update(m.group(0) for m in NAME.finditer(code) if m.group(0) != "XG_")
     # An accessor's name in a file without env.h is a function of the file's own.
-    own = INCLUDES_ENV.search(text) is None
+    # Match the quoted header in the source, then check that the directive's # survived tokenizing.
+    own = not any(code[m.start("hash")] == "#" for m in INCLUDES_ENV.finditer(text))
     messages = [m.span() for m in DIRECTIVE_MESSAGE.finditer(text)]
     for start, lit in literals:
         if any(a <= start < b for a, b in messages):
@@ -269,8 +271,8 @@ def scan_python(path: str, text: str, scan: Scan) -> None:
                 scan.uses.append(Use(tok.string, False, path, tok.start[0]))
 
 
-def strip_comments(text: str, marker: str) -> str:
-    """Each line up to a comment (marker at its start or after white space, outside quotes)."""
+def strip_comments(text: str, marker: str, *, requires_space: bool = True) -> str:
+    """Cut each line at a marker outside quotes, optionally requiring line start or whitespace."""
     out = []
     for line in text.splitlines():
         quote, cut = "", len(line)
@@ -280,7 +282,7 @@ def strip_comments(text: str, marker: str) -> str:
                     quote = ""
             elif c in "\"'":
                 quote = c
-            elif line.startswith(marker, i) and (i == 0 or line[i - 1].isspace()):
+            elif line.startswith(marker, i) and (not requires_space or i == 0 or line[i - 1].isspace()):
                 cut = i
                 break
         out.append(line[:cut])
@@ -332,8 +334,10 @@ def scan_tree() -> Scan:
             scan_c(rel, text, scan, program=False)
         elif p.suffix == ".py":
             scan_python(rel, text, scan)
+        elif p.suffix == ".lua":
+            scan_text(rel, strip_comments(text, "--", requires_space=False), scan)
         else:
-            scan_text(rel, strip_comments(text, "--" if p.suffix == ".lua" else "#"), scan)
+            scan_text(rel, strip_comments(text, "#"), scan)
     return scan
 
 
@@ -362,7 +366,8 @@ def resolve(use: Use, rows: dict[str, Row], families: list[Row], scan: Scan) -> 
     if settings is not None and (use.name == "XG_" or key in scan.key_prefixes
                                  or any(k.startswith(key) for k in scan.keys)):
         return settings
-    if any(name.startswith(use.name) for name in rows):
+    if (any(name.startswith(use.name) for name in rows)
+            or any(not row.settings and row.prefix.startswith(use.name) for row in families)):
         return "named"
     return None
 
@@ -394,7 +399,8 @@ def check(rows: list[Row], scan: Scan, full: bool, raw_allowed: dict[str, str] =
         if not use.accessor:
             continue
         if use.accessor in GETTERS:
-            raw = [f for f in raw_allowed if use.path.startswith(f)]
+            raw = [f for f in raw_allowed
+                   if (use.path.startswith(f) if f.endswith("/") else use.path == f)]
             raw_files.update(raw)
             if not raw and "/test/" not in use.path and use.program:
                 errors.append(f"{where}: {use.name} read with {use.accessor}: read it through env.h's "
@@ -423,7 +429,7 @@ def check(rows: list[Row], scan: Scan, full: bool, raw_allowed: dict[str, str] =
         uses = used.get(r.name, [])
         if r.cls != "tool" and not any(u.program for u in uses):
             errors.append(f"{REGISTRY}:{r.line}: {r.name} ({r.cls}): no program source names it")
-        elif r.cls == "tool" and full and not uses:
+        elif r.cls == "tool" and full and not any(u.path.startswith("tools/") for u in uses):
             errors.append(f"{REGISTRY}:{r.line}: {r.name} (tool): nothing in tools/ names it")
     return errors
 

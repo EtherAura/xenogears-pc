@@ -1090,9 +1090,302 @@ static void testZigzag(void) {
         spuCdNext(s);
     }
     EXPECTF(s[0] == 0 && s[1] > 0x3000, "CdMix L->R: %d %d", s[0], s[1]);
+    /* CdMix: R->L only (ATV3); a right-only input is heard on the left only. */
+    static int16_t right[600 * 2];
+    for (int i = 0; i < 600; i++) {
+        right[2 * i] = 0;
+        right[2 * i + 1] = 0x4000;
+    }
+    mix[0] = 0;
+    mix[1] = 0;
+    mix[2] = 0;
+    mix[3] = 0x80;
+    reset();
+    spuCdQueue(right, 600, 37800);
+    for (int i = 0; i < 200; i++) {
+        spuCdNext(s);
+    }
+    EXPECTF(s[1] == 0 && s[0] > 0x3000, "CdMix R->L: %d %d", s[0], s[1]);
+    /* All four ATV at 0xFF: each channel is both inputs at nearly twice
+     * full volume, so full-scale DC saturates (psx-spx ATV0..ATV3). */
+    static int16_t full[600 * 2];
+    mix[0] = mix[1] = mix[2] = mix[3] = 0xFF;
+    for (int i = 0; i < 600 * 2; i++) {
+        full[i] = 0x7FFF;
+    }
+    reset();
+    spuCdQueue(full, 600, 37800);
+    for (int i = 0; i < 200; i++) {
+        spuCdNext(s);
+    }
+    EXPECTF(s[0] == 32767 && s[1] == 32767, "CdMix 0xFF saturates high: %d %d", s[0], s[1]);
+    for (int i = 0; i < 600 * 2; i++) {
+        full[i] = -32768;
+    }
+    reset();
+    spuCdQueue(full, 600, 37800);
+    for (int i = 0; i < 200; i++) {
+        spuCdNext(s);
+    }
+    EXPECTF(s[0] == -32768 && s[1] == -32768, "CdMix 0xFF saturates low: %d %d", s[0], s[1]);
     mix[0] = 0x80;
     mix[1] = 0;
     mix[2] = 0x80;
+    mix[3] = 0;
+    /* A rate change in the queue, no spuCdReset between streams: 3000 inputs
+     * at 37.8 kHz give 3500 outputs (7 per 6), then 3000 at 18.9 kHz give
+     * 7000 (7 per 3). The 10-short margin is the one the 7000 check above
+     * allows: outputs whose taps still straddle the silent ring at the start
+     * can round to zero; the junction itself must not lose or add any. */
+    reset();
+    spuCdQueue(dc, 3000, 37800);
+    spuCdQueue(dc, 3000, 18900);
+    sounding = 0;
+    int inner = 0;
+    for (int i = 0; i < 15000; i++) {
+        spuCdNext(s);
+        sounding += s[0] != 0;
+        inner += i >= 100 && i < 10400 && s[0] != 0;
+    }
+    EXPECTF(sounding >= 10490 && sounding <= 10500, "37.8 then 18.9 kHz: 3500 + 7000 out: %d", sounding);
+    /* The shortfall is all at the ends (the first outputs read the silent
+     * ring; the last wait for inputs past the queue's end): every output
+     * well inside, the junction near output 3500 included, sounds. */
+    EXPECTF(inner == 10300, "37.8 then 18.9 kHz: outputs 100..10399 sounding: %d of 10300", inner);
+}
+
+/* CD input overrun (cdin.c spuCdQueue): a full queue (16384 frames) drops its
+ * oldest frame for each new one. So 16384 + 1000 distinct frames queued from
+ * reset leave 16384 queued, and play exactly as the newest 16384 queued alone. */
+#define OVERRUN_QUEUE 16384 /* cdin.c QUEUE_FRAMES */
+#define OVERRUN_EXTRA 1000
+#define OVERRUN_FRAMES (OVERRUN_QUEUE + OVERRUN_EXTRA)
+#define OVERRUN_OUTPUTS 2000
+
+static void testCdOverrun(void) {
+    static int16_t ramp[OVERRUN_FRAMES * 2];
+    static int32_t got[OVERRUN_OUTPUTS][2];
+    int32_t s[2];
+
+    /* Distinct per frame and per channel, inside int16. */
+    for (int i = 0; i < OVERRUN_FRAMES; i++) {
+        ramp[2 * i] = (int16_t)(-17000 + 2 * i);
+        ramp[2 * i + 1] = (int16_t)(20000 - 2 * i);
+    }
+    /* Straight CdMix, both channels heard. */
+    mix[0] = 0x80;
+    mix[1] = 0;
+    mix[2] = 0x80;
+    mix[3] = 0;
+
+    /* Overrun: queued in two calls, the second past the queue's end. */
+    reset();
+    spuCdQueue(ramp, OVERRUN_QUEUE - 100, 37800);
+    spuCdQueue(ramp + (OVERRUN_QUEUE - 100) * 2, OVERRUN_EXTRA + 100, 37800);
+    EXPECTF(spuCdQueued() == OVERRUN_QUEUE, "overrun queue holds %u, want %d", (unsigned)spuCdQueued(), OVERRUN_QUEUE);
+    int sounding = 0;
+    for (int i = 0; i < OVERRUN_OUTPUTS; i++) {
+        spuCdNext(s);
+        got[i][0] = s[0];
+        got[i][1] = s[1];
+        sounding += s[0] != 0 && s[1] != 0;
+    }
+    EXPECTF(sounding > OVERRUN_OUTPUTS - 10, "overrun outputs sound: %d of %d", sounding, OVERRUN_OUTPUTS);
+
+    /* Reference: only the newest 16384 frames. */
+    reset();
+    spuCdQueue(ramp + OVERRUN_EXTRA * 2, OVERRUN_QUEUE, 37800);
+    int first = -1;
+    int32_t want[2] = {0, 0};
+    for (int i = 0; i < OVERRUN_OUTPUTS; i++) {
+        spuCdNext(s);
+        if (first < 0 && (s[0] != got[i][0] || s[1] != got[i][1])) {
+            first = i;
+            want[0] = s[0];
+            want[1] = s[1];
+        }
+    }
+    EXPECTF(first < 0, "overrun plays as the newest %d frames: first difference at output %d: %d,%d, want %d,%d",
+            OVERRUN_QUEUE, first, first < 0 ? 0 : got[first][0], first < 0 ? 0 : got[first][1], want[0], want[1]);
+
+    reset();
+    mix[0] = 0x80;
+    mix[1] = 0;
+    mix[2] = 0x80;
+    mix[3] = 0;
+}
+
+/* A world's own CD input (spuCdStateSwap, port/src/system/world.c): a zeroed
+ * blob swapped in is an empty input; what the world queues and pulls stays in
+ * the world; swapped back, the game's input resumes exactly where it was. So
+ * 500 pulls, a world, then 1000 pulls give the outputs of 1500 pulls with no
+ * world in between. Distinct values per frame make a lost or leaked frame show. */
+#define SWAP_FRAMES 2016 /* one 37.8 kHz stereo sector burst; 2352 outputs */
+#define SWAP_BEFORE 500
+#define SWAP_AFTER 1000
+#define SWAP_WORLD_FRAMES 600
+#define SWAP_WORLD_PULLS 300
+
+static void testCdWorldSwap(void) {
+    static int16_t game[SWAP_FRAMES * 2];
+    static int16_t world[SWAP_WORLD_FRAMES * 2];
+    static int32_t ref[SWAP_BEFORE + SWAP_AFTER][2];
+    int32_t s[2];
+
+    for (int i = 0; i < SWAP_FRAMES; i++) {
+        game[2 * i] = (int16_t)(5000 + 3 * i);
+        game[2 * i + 1] = (int16_t)(-4000 - 5 * i);
+    }
+    for (int i = 0; i < SWAP_WORLD_FRAMES; i++) {
+        world[2 * i] = (int16_t)(-20000 + 7 * i);
+        world[2 * i + 1] = (int16_t)(15000 - 11 * i);
+    }
+
+    /* Reference: no world. */
+    reset();
+    spuCdQueue(game, SWAP_FRAMES, 37800);
+    for (int i = 0; i < SWAP_BEFORE + SWAP_AFTER; i++) {
+        spuCdNext(s);
+        ref[i][0] = s[0];
+        ref[i][1] = s[1];
+    }
+
+    reset();
+    spuCdQueue(game, SWAP_FRAMES, 37800);
+    for (int i = 0; i < SWAP_BEFORE; i++) {
+        spuCdNext(s);
+        EXPECTF(s[0] == ref[i][0] && s[1] == ref[i][1], "pre-world output %d: %d,%d, want %d,%d", i, s[0], s[1],
+                ref[i][0], ref[i][1]);
+    }
+    uint32_t queued = spuCdQueued();
+    EXPECTF(queued > 0 && queued < SWAP_FRAMES, "game input partly drawn before the world: %u queued", (unsigned)queued);
+
+    void* blob = calloc(1, spuCdStateSize());
+    EXPECTF(blob != NULL, "world CD state allocated (%zu bytes)", spuCdStateSize());
+    if (blob == NULL) {
+        return;
+    }
+    spuCdStateSwap(blob);
+
+    /* The world's input is empty: none of the game's audio leaks in. */
+    EXPECTF(spuCdQueued() == 0, "world input empty: %u queued", (unsigned)spuCdQueued());
+    for (int i = 0; i < 10; i++) {
+        spuCdNext(s);
+        EXPECTF(s[0] == 0 && s[1] == 0, "world output %d before queueing: %d,%d", i, s[0], s[1]);
+    }
+
+    /* The world plays audio of its own. */
+    spuCdQueue(world, SWAP_WORLD_FRAMES, 37800);
+    int sounding = 0;
+    for (int i = 0; i < SWAP_WORLD_PULLS; i++) {
+        spuCdNext(s);
+        sounding += s[0] != 0 || s[1] != 0;
+    }
+    EXPECTF(sounding > SWAP_WORLD_PULLS - 10, "world input sounds: %d of %d", sounding, SWAP_WORLD_PULLS);
+    uint32_t worldQueued = spuCdQueued();
+    EXPECTF(worldQueued > 0 && worldQueued < SWAP_WORLD_FRAMES, "world input partly drawn: %u queued",
+            (unsigned)worldQueued);
+
+    /* Back to the game: its queue as it was, and the world's kept in the blob. */
+    spuCdStateSwap(blob);
+    EXPECTF(spuCdQueued() == queued, "game input after the world: %u queued, was %u", (unsigned)spuCdQueued(),
+            (unsigned)queued);
+    for (int i = SWAP_BEFORE; i < SWAP_BEFORE + SWAP_AFTER; i++) {
+        spuCdNext(s);
+        EXPECTF(s[0] == ref[i][0] && s[1] == ref[i][1], "post-world output %d: %d,%d, want %d,%d", i, s[0], s[1],
+                ref[i][0], ref[i][1]);
+    }
+    /* The world's state went back into the blob, untouched by the game. */
+    spuCdStateSwap(blob);
+    EXPECTF(spuCdQueued() == worldQueued, "world input kept in its blob: %u queued, was %u", (unsigned)spuCdQueued(),
+            (unsigned)worldQueued);
+    spuCdStateSwap(blob);
+    free(blob);
+}
+
+/* CD input starvation (cdin.c): sectors come one at a time (xa.c), so the
+ * input can run dry between them. While the next input sample is missing the
+ * output is silence and the output time does not move; when the sample comes
+ * the output goes on where it stopped. So a 4032-frame ramp queued in two
+ * halves, with 50 extra pulls in between, gives the same outputs as the
+ * ramp queued whole, with only the starved zero frames inserted. */
+#define STARVE_FRAMES 4032
+#define STARVE_HALF 2016
+#define STARVE_EXTRA 50
+#define STARVE_OUTPUTS 4800 /* 4032 inputs make 4704 outputs; then silence */
+
+static void testCdStarve(void) {
+    static int16_t ramp[STARVE_FRAMES * 2];
+    static int32_t ref[STARVE_OUTPUTS][2];
+    static int32_t got[STARVE_OUTPUTS + STARVE_EXTRA + 1][2];
+    int32_t s[2];
+
+    /* Well clear of zero and of saturation, so no real output is 0. */
+    for (int i = 0; i < STARVE_FRAMES; i++) {
+        ramp[2 * i] = (int16_t)(6000 + i);
+        ramp[2 * i + 1] = (int16_t)(-6000 - 2 * i);
+    }
+
+    /* Reference: everything queued at once. */
+    reset();
+    spuCdQueue(ramp, STARVE_FRAMES, 37800);
+    for (int i = 0; i < STARVE_OUTPUTS; i++) {
+        spuCdNext(s);
+        ref[i][0] = s[0];
+        ref[i][1] = s[1];
+    }
+
+    /* Starved: the first half, pulled until the first silence after sound. */
+    reset();
+    spuCdQueue(ramp, STARVE_HALF, 37800);
+    int at = -1;
+    int sound = 0;
+    for (int i = 0; i < 3000; i++) {
+        spuCdNext(s);
+        got[i][0] = s[0];
+        got[i][1] = s[1];
+        if (s[0] != 0 || s[1] != 0) {
+            sound = 1;
+        } else if (sound) {
+            at = i;
+            break;
+        }
+    }
+    EXPECTF(at > 0, "CD input starves on the first half (stopped at %d)", at);
+    if (at <= 0) {
+        return;
+    }
+    /* The output where it starved is sound in the reference. */
+    EXPECTF(ref[at][0] != 0 && ref[at][1] != 0, "reference output %d is sound: %d,%d", at, ref[at][0], ref[at][1]);
+    uint32_t queued = spuCdQueued();
+    EXPECTF(queued < STARVE_HALF, "starved with %u frames queued", (unsigned)queued);
+    /* 50 more starved pulls: silence, nothing taken. */
+    for (int k = 1; k <= STARVE_EXTRA; k++) {
+        spuCdNext(s);
+        got[at + k][0] = s[0];
+        got[at + k][1] = s[1];
+        EXPECTF(s[0] == 0 && s[1] == 0, "starved pull %d: %d,%d", k, s[0], s[1]);
+        EXPECTF(spuCdQueued() == queued, "starved pull %d: queued %u, was %u", k, (unsigned)spuCdQueued(),
+                (unsigned)queued);
+    }
+    /* The second half, then on to the end. */
+    spuCdQueue(ramp + STARVE_HALF * 2, STARVE_FRAMES - STARVE_HALF, 37800);
+    int gap = STARVE_EXTRA + 1;
+    for (int i = at + gap; i < STARVE_OUTPUTS + gap; i++) {
+        spuCdNext(s);
+        got[i][0] = s[0];
+        got[i][1] = s[1];
+    }
+
+    /* Without the starved frames, the reference frame for frame. */
+    for (int i = 0; i < STARVE_OUTPUTS; i++) {
+        int j = i < at ? i : i + gap;
+        EXPECTF(got[j][0] == ref[i][0] && got[j][1] == ref[i][1], "starved run output %d (reference %d): %d,%d, want %d,%d",
+                j, i, got[j][0], got[j][1], ref[i][0], ref[i][1]);
+    }
+    /* The reference outputs every input: sound through 4704 outputs. */
+    EXPECTF(ref[4703][0] != 0 && ref[STARVE_OUTPUTS - 1][0] == 0, "reference sounds 4704 outputs: %d, then %d",
+            ref[4703][0], ref[STARVE_OUTPUTS - 1][0]);
 }
 
 /* Measured impulse peaks (MIT KEMAR, horizontal 0 and 60 degrees).
@@ -1417,6 +1710,9 @@ int main(void) {
     testXaFormat();
     testXaPrediction();
     testZigzag();
+    testCdOverrun();
+    testCdWorldSwap();
+    testCdStarve();
     testCdImpulse();
     testHeadphoneDirections();
     testHeadphoneSwitch();

@@ -141,7 +141,8 @@ def depends_entries(depends: str) -> list[dict]:
     entries = []
     for group, text in enumerate(part.strip() for part in depends.split(",") if part.strip()):
         for position, alternative in enumerate(text.split("|")):
-            m = re.fullmatch(r"\s*([a-z0-9][a-z0-9+.-]+)(?::\S+)?\s*(?:\((.+)\))?\s*", alternative)
+            normalized = " ".join(alternative.split())
+            m = re.fullmatch(r"([a-z0-9][a-z0-9+.-]+)(?::\S+)?\s*(?:\((.+)\))?", normalized)
             if not m:
                 raise AssetError(f"Depends entry {alternative.strip()!r} is not a Debian dependency")
             entries.append({"name": m[1], "constraint": (m[2] or "").strip(),
@@ -191,19 +192,26 @@ def dependency_problems(depends: str) -> list[str]:
     return problems
 
 
+def read_cmake_record(path: Path) -> str:
+    try:
+        return path.read_text()
+    except UnicodeDecodeError as error:
+        raise AssetError(f"{path}: {error}") from error
+
+
 def build_metadata(build: Path, version: str) -> list[tuple[str, str]]:
     """The build's CMake records: build type, the port's options, the compilers."""
     cache_file = build / "CMakeCache.txt"
     if not cache_file.is_file():
         raise AssetError(f"--build-dir {build}: no CMakeCache.txt")
-    cache = dict(re.findall(r"^([\w-]+):\w+=(.*)$", cache_file.read_text(), re.M))
+    cache = dict(re.findall(r"^([\w-]+):\w+=(.*)$", read_cmake_record(cache_file), re.M))
     if cache.get("XG_PACKAGE_VERSION") != version:
         raise AssetError(f"--build-dir {build}: XG_PACKAGE_VERSION is {cache.get('XG_PACKAGE_VERSION')!r}, "
                          f"not the tag's {version!r}")
     props = [(f"xenogears:build:{key}", cache[key]) for key in BUILD_KEYS if key in cache]
     for lang, name in (("C", "CMakeCCompiler.cmake"), ("CXX", "CMakeCXXCompiler.cmake")):
         for record in sorted(build.glob(f"CMakeFiles/*/{name}"))[-1:]:
-            sets = dict(re.findall(r'^set\((\w+) "(.*)"\)$', record.read_text(), re.M))
+            sets = dict(re.findall(r'^set\((\w+) "(.*)"\)$', read_cmake_record(record), re.M))
             for field in ("COMPILER_ID", "COMPILER_VERSION"):
                 if sets.get(f"CMAKE_{lang}_{field}"):
                     props.append((f"xenogears:build:CMAKE_{lang}_{field}", sets[f"CMAKE_{lang}_{field}"]))
@@ -212,6 +220,28 @@ def build_metadata(build: Path, version: str) -> list[tuple[str, str]]:
 
 def sbom(deb: Path, digest: str, control: dict[str, str], files: list[dict],
          build: list[tuple[str, str]] | None) -> dict:
+    r"""Build a CycloneDX SBOM from the package's control fields and files.
+
+    Folded Depends values keep their original text in the package metadata.
+
+    >>> depends = "libsdl3-0 (>=\n3.2), libc6 (>=  2.34), libvulkan1, libgl1 |\nlibegl1"
+    >>> entries = depends_entries(depends)
+    >>> entries[0]["constraint"]
+    '>= 3.2'
+    >>> [(d["group"], d["alternative"], d["name"]) for d in entries]
+    [(0, 0, 'libsdl3-0'), (1, 0, 'libc6'), (2, 0, 'libvulkan1'), (3, 0, 'libgl1'), (3, 1, 'libegl1')]
+    >>> control = {"Version": "1", "Depends": depends}
+    >>> bom = sbom(Path("example.deb"), "0" * 64, control, [], None)
+    >>> library = next(c for c in bom["components"] if c["type"] == "library" and c["name"] == "libsdl3-0")
+    >>> library_props = {p["name"]: p["value"] for p in library["properties"]}
+    >>> library_props["debian:depends-constraint"]
+    '>= 3.2'
+    >>> package_props = {p["name"]: p["value"] for p in bom["metadata"]["component"]["properties"]}
+    >>> package_props["debian:control:Depends"] == depends
+    True
+    >>> dependency_problems(depends)
+    []
+    """
     version = control["Version"]
     root = f"{PACKAGE}@{version}"
     dpkg_version = dpkg_deb("--version").decode().splitlines()[0].strip()

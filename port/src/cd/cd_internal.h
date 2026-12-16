@@ -174,6 +174,7 @@ int xaDecodeSector(const uint8_t* raw, int16_t* lr, int* rate);
 /* Each file's part of a world: *PartSize bytes, made by *PartInit, exchanged
  * with the file's state by *PartSwap (entering and leaving are the same swap). */
 #include <stddef.h>
+/* (swapbytes.c, a file of its own that a part's test links) */
 void cdSwapBytes(void* a, void* b, size_t n);
 #define CD_SWAP(mine, theirs) cdSwapBytes(&(mine), &(theirs), sizeof(mine))
 size_t drivePartSize(void);

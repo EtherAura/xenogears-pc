@@ -155,8 +155,16 @@ static int replayPacing(void) {
     count = 100;
     fraction = 0;
     ResetCallback();
-    slowdownModeEntry(1);
     int64_t logged;
+    int beforeWaits = waits;
+    /* Replay can start only at the first mode marker, even with mode 0 later. */
+    fraction = 0.5;
+    slowdownModeEntry(0);
+    CHECK(!slowdownLogVBlank(&logged));
+    CHECK(count == 100 && fraction == 0.5 && waits == beforeWaits);
+
+    fraction = 0;
+    slowdownModeEntry(1);
     CHECK(slowdownLogVBlank(&logged) && logged == 100);
 
     /* Consecutive commands with the same opcode have different durations. */
@@ -167,7 +175,7 @@ static int replayPacing(void) {
     fraction = 0.375;
     CHECK(fabs(slowdownCdCommand(1) - 0.250 / 60.0) < 1e-9);
 
-    int beforeWaits = waits;
+    beforeWaits = waits;
     /* Three quarters of 263 lines have elapsed since ResetCallback. */
     CHECK(VSync(1) == 197);
     CHECK(slowdownMatched() && fabs(hwVBlankNow() - 100.75) < 1e-9);
@@ -210,6 +218,7 @@ static int replayPacing(void) {
     beforeWaits = waits;
     pcFieldVSync();
     CHECK(slowdownMatched() && count == 107 && waits == beforeWaits + 1 && catchups == beforeCatchups);
+    CHECK(slowdownLogVBlank(&logged) && logged == 107);
     printf("Replay field flip: matched %u, wait delta %d, catch-up delta %d\n",
            (unsigned)count, waits - beforeWaits, catchups - beforeCatchups);
     if (replayDuplicateSectors() != 0) return 1;
@@ -261,6 +270,9 @@ static int replayPacing(void) {
     CHECK(slowdownCdCommand(9) == -1);
     /* No VSync span in the completion's frame, so use the logged duration. */
     CHECK(slowdownCdCommand(9) == 0.5 * hwVSyncPeriod());
+    double boundaryDuration = slowdownCdCommand(9);
+    CHECK(boundaryDuration == 60 * hwVSyncPeriod());
+    printf("Replay CD command at 60 vblanks: %.3f s\n", boundaryDuration);
 
     if (replayShortRead() != 0) return 1;
     /* Restore the baseline the following checks expect. */
@@ -623,19 +635,21 @@ static int loadReplayFixture(int bootAlignment) {
     int written = bootAlignment ? fputs("b 5.250\nm 1 11\np 14\np 12\np 12\n", log)
                                : fprintf(log, "#%254sm 0 90\nm 0 inf\n"
                                "m 1 100\nk 1 100.125\ns 3 100.250\nk 1 100.375\ns 3 100.625\n"
-                               "v 1 100.75\nv -1 101.0\nv 0 103.0\nv 0 106.0\n"
+                               "v 1 100.75\nv -1 101.0\nv 0 103.0\nv 0 103.75\nv 0 106.0\n"
                                "k 1 106.250\ns 3 106.750\n"
                                "m 1 109\nc 6 500 109.5\n"
                                "r 1 110.000\nr 1 110.000\nr 1 110.000\nr 1 110.000\nr 1 110.000\n"
                                "r 1 110.250\nr 1 110.750\nr 1 111.000\n"
                                "m 0 120\nk 1 120.125\ns 3 120.500\nv 0 122.0\n"
+                               "v 2 123 124\n"
                                "v 2 125.25\n"
                                /* A read from sector 500 with one data sector at 820.0; its
                                 * opcode differs from the last k, so it adds no record or command. */
                                "c 6 500 125.5\n"
-                               /* Missing completion, backwards, 61 vblanks (> MAX_COMMAND), valid. */
+                               /* Missing completion, backwards, 61 (> MAX_COMMAND), 0.5, and 60 vblanks. */
                                "k 9 127.0\nk 9 128.0\ns 3 127.75\n"
                                "k 9 129.0\ns 3 190.0\nk 9 190.25\ns 3 190.75\n"
+                               "k 9 191.0\ns 3 251.0\n"
                                "r 1 820.0\n"
                                /* The final ready row has no terminating newline. */
                                "m 1 830\nc 6 600 830.5\nr 1 1431.000\nr 1 1431.000\n"

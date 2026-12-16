@@ -60,9 +60,12 @@ enum { NP_MODE_BATTLING, NP_MODE_VERSUS, NP_MODE_PARTY, NP_MODE_ROSTER };
 typedef struct {
     int delay;    /* input delay in vblanks, 1..15 */
     int progress; /* the story progress the Gear list follows, 0..1000 */
-    int mode;     /* NP_MODE_*: Battling's PLAYER1 VS PLAYER2, a versus battle, or party vs party */
-    int table, config; /* versus: the formation (table 0..252, config 0..15) */
-    int party[3];      /* versus: the party's character ids (0..10, 255 none; the first one someone) */
+    int mode;     /* NP_MODE_*: Battling's PLAYER1 VS PLAYER2, a versus battle, party vs party, or an approved
+                   * enemy loadout (roster) */
+    int table, config; /* versus and roster: the formation (table 0..252, config 0..15; roster: netplay.c
+                        * sets table 2, config 13) */
+    int party[3];      /* versus and roster: the party's character ids (0..10, 255 none; the first one
+                        * someone; roster: netplay.c sets the approved party) */
     int pick;          /* host, versus: the formation is player 2's choice (its HELLO's); not sent */
     /* the settings that change the game (netplay.c's list, the same build on
      * both sides): the host's values, each within settingsLo..Hi */

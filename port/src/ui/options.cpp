@@ -1166,8 +1166,9 @@ std::vector<Spec>& table() {
                       "turns, damage and every random roll come as at 1x, only sooner. Music keeps its tempo; sound "
                       "effects keep their pitch. Menus, target selection, dialogue and the first moments of each attack "
                       "name run at 1x. In a battle, Tab (or Select + R2 together on a gamepad) steps 1x, 2x, 4x. Off: "
-                      "the original speed, and the control does nothing.")})
-        .alsoKeys("battle_speed_key");
+                      "the original speed, and the control does nothing."),
+                   N_("Space toggles Battle speed and Field speed together. Set speed_key in settings.ini to change the key or use none to disable it.")})
+        .alsoKeys("battle_speed_key speed_key");
     add("field_speed", N_("Field speed"), [](int) { return fieldSpeedChosen(); },
         [](int, int v) { fieldSpeedSetChosen(v); }, 0, battleSpeedNames, 4, battleSpeedValues).inSimple()
         .describe({N_("The field and the world map at 2x or 4x, their scenes and dialogue included: the game runs that "
@@ -1175,18 +1176,21 @@ std::vector<Spec>& table() {
                       "above is the battles'). On the field and the world map, Tab (or Select + R2 together on a "
                       "gamepad) steps 1x, 2x, 4x; while this is on, Select there does its own job (the area map, the "
                       "minimap) as you let it go, and nothing when pressed with L1, R1, L2, R2 or Square. Off and 1x: "
-                      "the original speed; off, the control does nothing.")})
-        .alsoKeys("field_speed_key");
-    // The speed controls' hotkeys (battlespeed.c reads them as the game starts): not reset here.
+                      "the original speed; off, the control does nothing."),
+                   N_("Space toggles Battle speed and Field speed together. Set speed_key in settings.ini to change the key or use none to disable it.")})
+        .alsoKeys("field_speed_key speed_key");
+    // The speed controls' hotkeys are read by battlespeed.c.
     known("battle_speed_key", N_("Battle speed"));
     known("field_speed_key", N_("Field speed"));
+    known("speed_key", N_("Game speed toggle"));
     add("speedup_transitions", N_("Speedup transitions"), [](int) { return transitionSpeedChosen() != 0 ? 1 : 0; },
         [](int, int v) { transitionSpeedSetChosen(v); }, 0)
-        .describe({N_("Opening the main menu from the field or the world map and closing it, and going from room to room "
-                      "on the field, at 4x: the fades, the loads and the menu's own animation pass in a quarter of the "
-                      "time (with Speedup as well, about half a second for the menu each way and a quarter of a second "
-                      "for a room change). The menu itself, the field and every other screen keep their speed; music "
-                      "keeps its tempo. Off: the original transitions.")});
+        .describe({N_("Opening the main menu from the field or the world map and closing it, going from room to room on "
+                      "the field, and the way into a battle (the wait after an encounter, the shatter and the battle's "
+                      "loading), at 4x: the fades, the loads and the animations pass in a quarter of the time (with "
+                      "Speedup as well, about half a second for the menu each way, a quarter of a second for a room "
+                      "change and under a second into a battle). The menu itself, the field, the battle and every "
+                      "other screen keep their speed; music keeps its tempo. Off: the original transitions.")});
     add("dialogue_backlog", N_("Dialogue backlog"), [](int) { return backlogChosen() != 0 ? 1 : 0; },
         [](int, int v) { backlogSetChosen(v); }, 0).inSimple()
         .describe({N_("Keeps the text the game shows (the field's and the world map's windows, a battle's story lines and "

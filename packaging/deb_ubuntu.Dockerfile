@@ -17,7 +17,7 @@
 #       --mount type=bind,src=<public port tree>,dst=/work/source,readonly \
 #       --mount type=bind,src=<new empty folder>,dst=/work/build \
 #       --mount type=bind,src=<output folder>,dst=/work/out \
-#       xenogears-pc-deb --tag v<YYYY>.<MM>.<N>
+#       xenogears-pc-deb --tag v<YYYY>.<MM>.<DD>.<R>
 #
 # /work/source: the already generated public port tree (the one holding
 # packaging/ and port/), mounted read-only. It must already hold

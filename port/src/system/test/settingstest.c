@@ -21,7 +21,8 @@ static const char userKey[] = "fixture_user";
 static const char userComment[] = "fixture_user: a described fixture key";
 static const char userLine[] = "# fixture_user: a described fixture key";
 static const char ownLine[] = "# my own note about fixture_user";
-static const char seeded[] = "# my own note about fixture_user\nfixture_user=1\n";
+static const char deadzoneKey[] = "pad_stick_deadzone";
+static const char seeded[] = "# my own note about fixture_user\nfixture_user=1\npad_stick_deadzone=50\n";
 
 /* How many lines of the file are exactly `line` (-1: no file); with a key, lines starting "key=". */
 static int countLines(const char* path, const char* line, int isKey) {
@@ -83,6 +84,17 @@ static int checkOneRun(const char* path) {
     CHECK(countLines(path, userLine, 0) == 1);
     CHECK(countLines(path, userKey, 1) == 1);
     CHECK(countLines(path, docLine, 0) == 1);
+
+    /* Saving the stored value should clear the active environment override. */
+    CHECK(settingsInt(deadzoneKey, 0) == 75);
+    const char* override = settingsOverride(deadzoneKey);
+    CHECK(override != NULL && strcmp(override, "75") == 0);
+    settingsSetInt(deadzoneKey, 50);
+    CHECK(settingsInt(deadzoneKey, 0) == 50);
+    CHECK(settingsOverride(deadzoneKey) == NULL);
+    CHECK(settingsSave());
+    CHECK(countLines(path, deadzoneKey, 1) == 1);
+    CHECK(countLines(path, "pad_stick_deadzone=50", 0) == 1);
     return 0;
 }
 
@@ -118,6 +130,7 @@ int main(int argc, char** argv) {
     CHECK(SDL_unsetenv_unsafe("XG_FIXTURE_USER") == 0);
     int failed;
     if (strcmp(argv[2], "check") == 0) {
+        CHECK(SDL_setenv_unsafe("XG_PAD_STICK_DEADZONE", "75", 1) == 0);
         failed = checkOneRun(path);
     } else if (strcmp(argv[2], "write") == 0) {
         failed = checkWrite(path);

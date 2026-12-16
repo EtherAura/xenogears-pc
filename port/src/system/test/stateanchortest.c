@@ -14,19 +14,25 @@ static int failures;
 static const uint8_t readyBody[] = {0xa1, 0xa2, 0xa3};
 static const uint8_t pendingBody[] = {0xb1, 0, 0};
 static const uint8_t completedBody[] = {0xb1, 0xb2, 0xb3};
+static const uint8_t postWrapBody[] = {0xd1, 0xd2, 0xd3};
 static uint8_t storedBody[] = {0xc1, 0xc2};
 static uint32_t vblank;
 static int storedReads;
 static uint8_t* owedBody;
 static int captureFails; /* checkFailedCapture makes stateCaptureLate fail */
+static int wideFallback;
+static int capturedWideFull;
+static int overwriteWrittenBody;
 static struct {
     int calls;
     StateHeader header;
     size_t size;
     uint8_t bytes[sizeof readyBody];
+    uint8_t* body;
 } written;
 
 int stateCaptureLate(uint8_t** body, size_t* cap, size_t* size, int wideFull, char* why, size_t whySize) {
+    capturedWideFull = wideFull;
     if (captureFails) { /* (before the vblank 200 branch: no body is left owed) */
         snprintf(why, whySize, "forced failure");
         return 0;
@@ -41,7 +47,10 @@ int stateCaptureLate(uint8_t** body, size_t* cap, size_t* size, int wideFull, ch
         *cap = sizeof readyBody;
     }
     *size = sizeof readyBody;
-    memcpy(*body, vblank == 200 ? pendingBody : readyBody, *size);
+    const uint8_t* captured = readyBody;
+    if (vblank == 200) captured = pendingBody;
+    if (vblank == 2) captured = postWrapBody;
+    memcpy(*body, captured, *size);
     owedBody = vblank == 200 ? *body : NULL;
     return 1;
 }
@@ -67,7 +76,17 @@ void stateWriteExact(const char* path, int slot, int sync, const StateHeader* sa
     written.header = *safe;
     written.size = size;
     CHECK(body != NULL);
+    if (overwriteWrittenBody) {
+        written.body = body;
+        CHECK(written.body != anchor.ready.body);
+        if (body == anchor.ready.body) return;
+    }
     if (body != NULL && size <= sizeof written.bytes) memcpy(written.bytes, body, size);
+    if (overwriteWrittenBody && body != NULL) {
+        /* Keep the overwrite observable even when the compiler sees the free. */
+        volatile uint8_t* bytes = body;
+        for (size_t i = 0; i < size; i++) bytes[i] = 0xEE;
+    }
     free(body);
 }
 
@@ -76,7 +95,7 @@ static double idleSeconds = 1.0; /* the cadence checks advance it between safe p
 double hwIdleSeconds(void) { return idleSeconds; }
 int hwSteppedClock(void) { return 1; }
 int stateAvailable(const char** why) { return 1; }
-int wideStateNeedsFallback(void) { return 0; }
+int wideStateNeedsFallback(void) { return wideFallback; }
 static int portableOn = 1; /* checkPortableOff turns it off */
 int statePortableOn(void) { return portableOn; }
 int stateLogOn(void) { return 0; }
@@ -105,21 +124,115 @@ uint8_t* stateCaptureBeside(size_t* size, uint32_t flags) {
 }
 #endif
 
-static void rewindTo(uint32_t destination) {
+static void takeRewindAnchors(uint32_t first, uint32_t second, int bodyOwed) {
     stateAnchorDrop();
     owedBody = NULL;
     memset(&written, 0, sizeof written);
 
-    vblank = 100;
+    vblank = first;
     stateAnchorTake();
     CHECK(!stateLateBodyOwed());
-    vblank = 200;
-    /* Taking B promotes A to ready and leaves B's body owed. */
+    vblank = second;
+    /* Taking B promotes A to ready. B can still owe its body. */
     stateAnchorTake();
-    CHECK(stateLateBodyOwed());
+    CHECK(stateLateBodyOwed() == bodyOwed);
+}
 
+static void rewindTo(uint32_t destination) {
+    takeRewindAnchors(100, 200, 1);
     vblank = destination;
     stateAnchorRewound(vblank);
+}
+
+static void checkWraparoundRewinds(void) {
+    const uint32_t preWrap = UINT32_MAX - 2;
+    const uint32_t postWrap = 2;
+
+    takeRewindAnchors(preWrap, postWrap, 0);
+    vblank = UINT32_MAX - 1;
+    stateAnchorRewound(vblank);
+    CHECK(anchor.ready.valid);
+    CHECK(!anchor.next.valid);
+    CHECK(stateAnchorSaveExact("unused", 0, 1) == 1);
+    CHECK(written.calls == 1);
+    CHECK(written.header.vblank == preWrap);
+    CHECK(written.header.bodySize == sizeof readyBody);
+    CHECK(written.size == sizeof readyBody);
+    CHECK(memcmp(written.bytes, readyBody, sizeof readyBody) == 0);
+
+    takeRewindAnchors(preWrap, postWrap, 0);
+    vblank = 3;
+    stateAnchorRewound(vblank);
+    CHECK(anchor.ready.valid);
+    CHECK(anchor.next.valid);
+    CHECK(stateAnchorSaveExact("unused", 0, 1) == 1);
+    CHECK(written.calls == 1);
+    CHECK(written.header.vblank == postWrap);
+    CHECK(written.header.bodySize == sizeof postWrapBody);
+    CHECK(written.size == sizeof postWrapBody);
+    CHECK(memcmp(written.bytes, postWrapBody, sizeof postWrapBody) == 0);
+}
+
+static void checkWideFallback(void) {
+    const uint32_t captureVblank = 100;
+
+    for (int fallback = 0; fallback <= 1; fallback++) {
+        stateAnchorDrop();
+        memset(&written, 0, sizeof written);
+        wideFallback = fallback;
+        capturedWideFull = -1;
+        vblank = captureVblank;
+        stateAnchorTake();
+        CHECK(capturedWideFull == fallback);
+
+        /* An exact save must use the fallback value from the capture. */
+        wideFallback = !fallback;
+        vblank++;
+        CHECK(stateAnchorSaveExact("unused", 0, 1) == 1);
+        CHECK(written.calls == 1);
+        CHECK(written.header.flags == (STATE_FLAG_PORTABLE | (fallback ? STATE_FLAG_WIDE_FULL : 0)));
+        CHECK(written.header.vblank == captureVblank);
+        CHECK(written.header.bodySize == sizeof readyBody);
+        CHECK(written.size == sizeof readyBody);
+        CHECK(memcmp(written.bytes, readyBody, sizeof readyBody) == 0);
+    }
+
+    stateAnchorDrop();
+    wideFallback = 0;
+    capturedWideFull = 0;
+    memset(&written, 0, sizeof written);
+}
+
+static void checkConsecutiveExactSaves(void) {
+    const uint32_t captureVblank = 100;
+    const uint32_t previousVblank = vblank;
+
+    stateAnchorDrop();
+    owedBody = NULL;
+    memset(&written, 0, sizeof written);
+
+    vblank = captureVblank;
+    stateAnchorTake();
+    CHECK(!stateLateBodyOwed());
+    vblank++;
+    overwriteWrittenBody = 1;
+    for (int save = 1; save <= 2; save++) {
+        CHECK(stateAnchorSaveExact("unused", 0, 1) == 1);
+        CHECK(written.calls == save);
+        CHECK(written.size == sizeof readyBody);
+        CHECK(memcmp(written.bytes, readyBody, sizeof readyBody) == 0);
+        CHECK(written.header.vblank == captureVblank);
+        CHECK(written.header.bodySize == sizeof readyBody);
+        CHECK(anchor.ready.valid);
+        CHECK(anchor.ready.body != NULL && anchor.ready.size == sizeof readyBody &&
+              memcmp(anchor.ready.body, readyBody, sizeof readyBody) == 0);
+    }
+
+    overwriteWrittenBody = 0;
+    stateAnchorDrop();
+    owedBody = NULL;
+    memset(&written, 0, sizeof written);
+    vblank = previousVblank;
 }
 
 static void checkRawLoads(void) {
@@ -325,6 +438,8 @@ static void checkFailedCapture(void) {
 }
 
 int main(void) {
+    checkWideFallback();
+    checkConsecutiveExactSaves();
     checkCadence();
     checkFailedCapture();
 
@@ -348,6 +463,7 @@ int main(void) {
     CHECK(stateAnchorSaveExact("unused", 0, 1) == 0);
     CHECK(written.calls == 0);
 
+    checkWraparoundRewinds();
     checkRawLoads();
     checkPortableOff();
 

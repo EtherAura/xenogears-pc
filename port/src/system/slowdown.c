@@ -418,7 +418,7 @@ static void loadLog(const char* path) {
             long calls = 1;
             if (kind == 'v') {
                 int fields = sscanf(line, " %c %ld %lf %lf %ld", &kind, &arg, &at, &last, &calls);
-                if (fields >= 4 && !isfinite(last)) {
+                if (fields == 4 || (fields == 5 && !isfinite(last))) {
                     continue;
                 }
                 if (fields != 5) {

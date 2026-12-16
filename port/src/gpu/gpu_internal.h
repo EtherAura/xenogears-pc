@@ -37,7 +37,7 @@ int tilesHit(const TileSet* t, VRect r);
  * whether r is such, and the vertical blank that carries them over. */
 void vramOwnedDraw(VRect r);
 int vramCpuOwned(VRect r);
-void vramOwnedDeviceDefault(int on); /* vk.c: the chosen device's default (XG_CPU_OWNED wins) */
+void vramOwnedDeviceDefault(int on, int gpuAt4x); /* vk.c: XG_CPU_OWNED wins over both defaults */
 void vramOwnedVBlank(void);
 void vramOwnedReset(void); /* none (a GPU reset) */
 
@@ -219,6 +219,7 @@ void gvkBarrier(void);
 int gvkNativeBarrier(void);
 /* Write a rectangle inside VRAM from rows of `pitch` halfwords. */
 void gvkUpload(VRect r, const uint16_t* src, int pitch);
+void gvkUploadShadow(VRect r, int replicate);
 /* The same into the wide target (wide.c). */
 void gvkUploadWide(VRect r, const uint16_t* src, int pitch);
 /* Save-state storage includes hidden columns. Restore those native pixels
@@ -363,10 +364,12 @@ int gp0SealTriangle(const HiVertex src[3], HiVertex out[21], unsigned perimeter,
 
 /* vk.c. The copy's N now (0: none). */
 int gvkHiScale(void);
-/* Make the copy N times (0: none), refilled from the 1x images, with colour
- * mode `color`; between frames. Returns the N made (0 when the device could
- * not hold it). */
+/* Make the copy N times (0: none), refilled from the 1x images (rescaling
+ * existing hi-res VRAM detail tiles when changing between scales > 1), with
+ * colour mode `color`; between frames. Returns the N made (0 when the device
+ * could not hold it). */
 int gvkHiConfigure(int n, int color);
+int gvkHiVramPreserved(void);
 /* What the device allows: the largest image side; its device-local memory. */
 void gvkHiLimits(int* maxDim, uint64_t* heapBytes);
 /* Optional whole-submission GPU timing, read at existing fence waits. Old

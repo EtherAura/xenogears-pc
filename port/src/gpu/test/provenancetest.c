@@ -177,7 +177,26 @@ int main(void) {
     pass(&s,0); CHECK(!s.errors);
     CHECK(s.chunk[chunk(&s,"capture0Pixels")].size == VRAM_W*VRAM_H*2 ||
           s.chunk[chunk(&s,"capture1Pixels")].size == VRAM_W*VRAM_H*2);
-    freeState(&s); free(full); textureCacheReset();
+    freeState(&s); free(full);
+
+    /* Streamed uploads narrower than a 16x16 tile (such as the title screen's
+     * 320x3 strips over cleared VRAM) clear rendered provenance once every pixel
+     * of a tile has been cleanly uploaded, and uniform-colour strips matching a
+     * uniform cleared region are not misclassified as rendered frame captures. */
+    reset();
+    uint16_t black[256] = {0};
+    draw(512, 0, 16, 16, black);
+    TextureRequest stripTex = {8 | (2 << 7), 0, 0, 0, 0, 16, 16, 0, 0};
+    CHECK(!textureCacheGet(stripTex));
+    CHECK(!vramLoadRendered(512, 0, 16, 3, black, 0, 0));
+    for (int y = 0; y < 16; y += 3) {
+        int h = y + 3 <= 16 ? 3 : 16 - y;
+        upload(512, y, 16, h, y == 0 ? black : p);
+        if (y + h < 16) CHECK(!textureCacheGet(stripTex));
+    }
+    CHECK(textureCacheGet(stripTex));
+
+    textureCacheReset();
     printf("Native capture provenance: %d checks passed\n",checks);
     return 0;
 }

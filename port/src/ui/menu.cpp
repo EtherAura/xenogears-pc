@@ -2668,8 +2668,20 @@ int searchTestToggleFrame(SDL_Window* window) {
     return st.section;
 }
 
+void searchTestSetReady(bool ready) {
+    st.ready = ready;
+}
+
+bool searchTestTogglePending() {
+    return st.want;
+}
+
 ImGuiID searchTestQueryId() {
     return st.section == SEARCH && smooth.w ? smooth.w->GetID("##query") : 0;
+}
+
+LegendFamily searchTestLegendFamily() {
+    return inputUse.family();
 }
 #endif
 

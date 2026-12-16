@@ -50,17 +50,23 @@ def darwin_clang() -> str | None:
     if not cc:
         return None
     try:
-        targets = subprocess.run([cc, "-print-targets"], capture_output=True, text=True, timeout=60).stdout
+        probe = subprocess.run([cc, "-print-targets"], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return cc if "aarch64" in targets else None
+    return cc if probe.returncode == 0 and "aarch64" in probe.stdout else None
 
 
 def run_logged(cmd: list[str], log: Path, what: str) -> None:
     with log.open("a") as f:
         f.write("$ " + " ".join(cmd) + "\n")
         f.flush()
-        st = subprocess.run(cmd, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT).returncode
+        try:
+            st = subprocess.run(cmd, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT).returncode
+        except OSError as error:
+            detail = f"could not start {' '.join(cmd)}: {error}"
+            f.write(detail + "\n")
+            log_path = log.relative_to(ROOT) if log.is_relative_to(ROOT) else log
+            sys.exit(f"{NAME}: {what} failed ({log_path}): {detail}")
     if st:
         tail = log.read_text().splitlines()[-15:]
         sys.exit(f"{NAME}: {what} failed ({log.relative_to(ROOT) if log.is_relative_to(ROOT) else log}):\n"
@@ -83,7 +89,22 @@ def build_objects(cc: str, out: Path) -> dict[str, list[Path]]:
                    log, "configuring the arm64 macOS build")
     run_logged(["cmake", "--build", str(out), "--target", "darwin_module_inputs"], log,
                "building the field and battle objects")
-    rows = json.loads((out / "compile_commands.json").read_text())
+    database = out / "compile_commands.json"
+    try:
+        rows = json.loads(database.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError) as error:
+        sys.exit(f"{NAME}: could not read {database}: {error}")
+    except json.JSONDecodeError as error:
+        sys.exit(f"{NAME}: malformed JSON in {database}: {error}")
+    if not isinstance(rows, list):
+        sys.exit(f"{NAME}: {database}: expected a list of compile command rows")
+    for index, row in enumerate(rows, start=1):
+        if not isinstance(row, dict):
+            sys.exit(f"{NAME}: {database}: row {index} must be an object")
+        for key in ("output", "directory"):
+            value = row.get(key)
+            if not isinstance(value, str) or not value.strip() or "\0" in value:
+                sys.exit(f"{NAME}: {database}: row {index} needs a usable {key!r} path")
     # The compile database lists each object library's sources in their order,
     # which is $<TARGET_OBJECTS:game_<module>>'s; the plan's own order check
     # (pc_srcdata parse_plan) catches any difference.
@@ -91,7 +112,7 @@ def build_objects(cc: str, out: Path) -> dict[str, list[Path]]:
                for m in MODULES}
     for m, objs in objects.items():
         if not objs:
-            sys.exit(f"{NAME}: no game_{m} objects in {out / 'compile_commands.json'}")
+            sys.exit(f"{NAME}: no game_{m} objects in {database}")
     return objects
 
 
@@ -109,17 +130,24 @@ def srcdata(module: str, objs: list[Path], out: Path, route: list[str]) -> subpr
 
 def check(objects: dict[str, list[Path]], out: Path) -> int:
     lines, stale = [], []
+    failed = False
     for m in MODULES:
         r = srcdata(m, objects[m], out, ["--plan", str(META / f"{m}.json")])
         if r.returncode == 0:
             lines.append(f"{m} {len(objects[m])} objects")
         else:
-            msg = (r.stderr or r.stdout).strip().splitlines()
-            stale.append(m)
-            print(f"{m}: " + "\n  ".join(msg[:3]))
+            failed = True
+            diagnostic = (r.stderr or r.stdout or "").strip()
+            if "(stale plan)" in diagnostic:
+                stale.append(m)
+                print(f"{m}: " + "\n  ".join(diagnostic.splitlines()[:3]))
+            else:
+                detail = diagnostic or f"pc_srcdata exited with status {r.returncode}"
+                print(f"{m}: plan check error: " + "\n  ".join(detail.splitlines()))
     if stale:
         print(f"{NAME}: {', '.join(stale)} plan stale for this tree's arm64 objects; "
               f"rewrite it from the disc: python tools/darwin_plans.py write")
+    if failed:
         return 1
     print(f"{NAME}: the macOS module plans fit this tree ({', '.join(lines)}, {TARGET})")
     return 0

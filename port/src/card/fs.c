@@ -17,10 +17,6 @@
 
 #include "card.h"
 
-uint8_t* cardDirFrame(uint8_t* data, int block) {
-    return data + block * CARD_FRAME;
-}
-
 static int stateOf(const uint8_t* data, int block) {
     return data[block * CARD_FRAME];
 }

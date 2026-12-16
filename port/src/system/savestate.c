@@ -209,7 +209,7 @@ static void copiesFinish(XgState* s) {
     static int limited;
     if (!limited) {
         limited = 1;
-        parCopyLimit((int)envInt("XG_STATE_COPY_HELPERS", PARCOPY_HELPERS));
+        parCopyLimit(envInt("XG_STATE_COPY_HELPERS", PARCOPY_HELPERS));
     }
     if (s->copyCount > 0 && !s->failed) {
         uint64_t t0 = stateLogOn() ? SDL_GetTicksNS() : 0;
@@ -1249,7 +1249,8 @@ static struct {
     int rewind;          /* REQ_REWIND: REWIND_CAPTURE or REWIND_BACK */
     int safe;            /* REQ_SAVE: only at a safe point (stateSafePark: a canonical state's) */
     int exact;           /* ... a slot's, taken now between safe points with the anchor (stateVBlankPoint) */
-    uint32_t notifyAt;   /* tell the player if a slot is still waiting at this vblank; 0: no note */
+    uint32_t notifyAt;   /* tell the player if a slot is still waiting at this vblank */
+    int notifyPending;
     int keep;            /* REQ_RESTART: the game kept in memory first (stateimage.h) */
     void (*entry)(void); /* REQ_RESTART: where the game starts again */
 } req;
@@ -1458,7 +1459,7 @@ static int request(int kind, int slot, const char* path) {
     req.sync = 0;
     req.safe = 0;
     req.exact = 0;
-    req.notifyAt = 0;
+    req.notifyPending = 0;
     if (path != NULL) {
         snprintf(req.path, sizeof req.path, "%s", path);
     } else if (!stateSlotPath(slot, req.path, sizeof req.path)) {
@@ -1487,7 +1488,7 @@ void stateRequestSave(int slot) {
         }
         req.safe = 1;
         req.notifyAt = hwVSyncCount() + SAFE_WAIT;
-        if (req.notifyAt == 0) req.notifyAt = 1;
+        req.notifyPending = 1;
     }
 #endif
 }
@@ -1568,10 +1569,10 @@ void stateVBlankPoint(void) {
             }
             return;
         }
-        if (req.notifyAt != 0 && (int32_t)(hwVSyncCount() - req.notifyAt) >= 0) {
+        if (req.notifyPending && (int32_t)(hwVSyncCount() - req.notifyAt) >= 0) {
             stateLog("Slot %d is waiting for a safe point to save", req.slot);
             presentNoticeWhy(N_("Waiting for a safe point"), N_("Saving to slot %d"), req.slot);
-            req.notifyAt = 0;
+            req.notifyPending = 0;
         }
         return;
     }

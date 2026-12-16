@@ -45,6 +45,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -74,11 +75,11 @@ def load(manifest: Path | None = None) -> dict[str, dict]:
         for key in ("version", "file", "url", "sha256"):
             if not isinstance(pin.get(key), str) or not pin[key]:
                 raise DepsError(f"{manifest}: {name} has no {key}")
-        if not PLAIN_NAME.match(pin["file"]) or pin["file"] in (".", ".."):
+        if not PLAIN_NAME.fullmatch(pin["file"]) or pin["file"] in (".", ".."):
             raise DepsError(f"{manifest}: {name}: the file name {pin['file']!r} is not a plain name")
         if not pin["url"].startswith("https://"):
             raise DepsError(f"{manifest}: {name}: only https URLs are fetched, not {pin['url']!r}")
-        if not SHA256.match(pin["sha256"]):
+        if not SHA256.fullmatch(pin["sha256"]):
             raise DepsError(f"{manifest}: {name}: sha256 is not 64 lower-case hex digits")
         if not isinstance(pin.get("on_demand", False), bool):
             raise DepsError(f"{manifest}: {name}: on_demand is true or false")
@@ -120,9 +121,17 @@ def fetch_one(name: str, pin: dict, cache: Path, get=download) -> str:
             return "kept"
         raise DepsError(f"{name}: {out} is there with another SHA-256 ({sha256_of(out) if out.is_file() else 'not a file'}); "
                         f"the pin is {pin['sha256']}. Nothing was replaced: look at it, then remove it and fetch again")
-    cache.mkdir(parents=True, exist_ok=True)
-    part = cache / (pin["file"] + ".part")
     try:
+        cache.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise DepsError(f"{name}: cannot use the cache {cache}: {error}") from error
+    try:
+        fd, part_name = tempfile.mkstemp(dir=cache, prefix="deps-", suffix=".part")
+    except OSError as error:
+        raise DepsError(f"{name}: cannot create a staging file in the cache {cache}: {error}") from error
+    part = Path(part_name)
+    try:
+        os.close(fd)
         try:
             get(pin["url"], part)
         except DepsError:
