@@ -21,9 +21,13 @@ static int checks;
 #include "test/check.h"
 
 /* The interface's translations (ui/l10n.cpp) are not linked here: the search's
- * line for an image it left out (cd/verify.h cdExplainRefusedImage) in English. */
+ * line for an image it left out (cd/verify.h cdExplainRefusedImage) in English,
+ * but for the not-Xenogears reason: a stand-in translation, so the setup
+ * screen's line (cdSetupSkipLine) is seen to take the interface's text. */
+#define FOREIGN_TRANSLATED "%s [translated: not Xenogears]"
 const char* l10nText(const char* english);
 const char* l10nText(const char* english) {
+    if (strstr(english, "it is not Xenogears")) return FOREIGN_TRANSLATED;
     return english;
 }
 
@@ -163,6 +167,29 @@ int main(int argc, char** argv) {
     CHECK(iso == 1 && img == 1 && bin == 0); /* each once, with its kind */
     CHECK(cdRefusedImageText(CD_REFUSED_COOKED) && strstr(cdRefusedImageText(CD_REFUSED_COOKED), "2048-byte"));
     CHECK(cdRefusedImageText(CD_REFUSED_OTHER) == NULL);
+    /* The setup screen's line for each: the file's name (not its folder) in the interface's text; a .chd/.pbp's
+     * as "NAME: why"; a Windows path's name after its last backslash; cut short, still NUL-terminated. */
+    char line[512];
+    for (int i = 0; skip && i < skips; i++) {
+        if (!strstr(skip[i].path, "foreign.img")) continue;
+        memset(line, 'x', sizeof line);
+        cdSetupSkipLine(skip[i].path, skip[i].kind, skip[i].why, line, sizeof line);
+        CHECK(!strcmp(line, "foreign.img [translated: not Xenogears]"));
+        CHECK(!strstr(line, "leftout"));
+    }
+    cdSetupSkipLine("/games/xg/disc.chd", CD_REFUSED_OTHER, "unsupported codec", line, sizeof line);
+    CHECK(!strcmp(line, "disc.chd: unsupported codec"));
+    cdSetupSkipLine("C:\\Games\\xg/sub\\Disc 1.pbp", CD_REFUSED_OTHER, "not a PS1 disc", line, sizeof line);
+    CHECK(!strcmp(line, "Disc 1.pbp: not a PS1 disc"));
+    cdSetupSkipLine("D:\\iso\\cooked.iso", CD_REFUSED_FOREIGN, "", line, sizeof line);
+    CHECK(!strcmp(line, "cooked.iso [translated: not Xenogears]"));
+    char tiny[6];
+    memset(tiny, 'x', sizeof tiny);
+    cdSetupSkipLine("/games/xg/disc.chd", CD_REFUSED_OTHER, "unsupported codec", tiny, sizeof tiny);
+    CHECK(!strcmp(tiny, "disc."));
+    memset(tiny, 'x', sizeof tiny);
+    cdSetupSkipLine("/a/b.chd", CD_REFUSED_OTHER, "why", tiny, 1);
+    CHECK(tiny[0] == '\0' && tiny[1] == 'x');
     /* The search for text images leaves the list as it is; a search of a clean folder empties it. */
     cdSetupFindTextImages(dir, found, 8);
     CHECK(cdSetupSkipped(&skip, &more) == 2);

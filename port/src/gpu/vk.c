@@ -31,6 +31,7 @@
 #include "vk_internal.h"
 #include "vk_image_job.h"
 #include "driverfilter.h"
+#include "devicefault.h"
 #include "system/env.h"
 #ifdef __ANDROID__
 /* The app's Preparing screen (system/android.c), weak: the GPU tests built for a phone run without the app. */
@@ -260,9 +261,21 @@ void quitShutdown(int gpu) __attribute__((weak));
  * worker, a pipeline build, a stalled game's readback) only marks it and goes on: the game
  * thread ends the game at its next check (each vblank, gvkPresent), or at the next failure it
  * meets itself. */
+#ifdef VK_EXT_device_fault
+static void deviceFaultSay(void* user, const char* line) {
+    (void)user;
+    gpuLog("%s", line);
+}
+#endif
+
 void deviceLost(void) {
     if (!__atomic_exchange_n(&vk.lost, 1, __ATOMIC_ACQ_REL)) {
         gpuLog("vulkan: the graphics device was lost (a driver reset or a GPU fault); the game ends");
+#ifdef VK_EXT_device_fault
+        /* The driver's own report (VK_EXT_device_fault, where createDevice enabled it), once, by this thread:
+         * only the device handle, its query and the report's own memory; nothing here comes back to deviceLost. */
+        if (vk.deviceFault) deviceFaultReport(vk.device, vk.getDeviceFault, deviceFaultSay, NULL);
+#endif
         safeStartLost(); /* lost in a start's first pictures: the next start a safe one (xg-c4lww) */
     }
     if (closingDevice() || SDL_GetCurrentThreadID() != vk.thread) {
@@ -1528,6 +1541,25 @@ static int createDevice(int headless) {
         if(timingEnabled){tf.pNext=f13.pNext;f13.pNext=&idf;}
     }
 #endif
+    /* The driver's report of a lost device (VK_EXT_device_fault, xg-08inj; deviceLost writes it): only where the
+     * device lists the extension and offers deviceFault; its vendor binary is not asked for. A safe start takes it
+     * too: a start after a lost one is where a report is wanted. */
+    vk.deviceFault = 0;
+#ifdef VK_EXT_device_fault
+    vk.getDeviceFault = NULL;
+    VkPhysicalDeviceFaultFeaturesEXT fault = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
+    if (hasDeviceExtension(vk.physical, VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) {
+        VkPhysicalDeviceFeatures2 query = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &fault};
+        vkGetPhysicalDeviceFeatures2(vk.physical, &query);
+        vk.deviceFault = fault.deviceFault == VK_TRUE;
+        fault.pNext = NULL;
+        fault.deviceFaultVendorBinary = VK_FALSE;
+        if (vk.deviceFault) { /* (at the optional chain's head: below 1.3 it is the tail, compatFeatures) */
+            fault.pNext = (void*)f13.pNext;
+            f13.pNext = &fault;
+        }
+    }
+#endif
     const char* exts[16];
     uint32_t extCount = 0;
     if (presentsToWindow()) {
@@ -1548,6 +1580,11 @@ static int createDevice(int headless) {
         exts[extCount++]=VK_EXT_PRESENT_TIMING_EXTENSION_NAME;
         exts[extCount++]=VK_KHR_PRESENT_ID_2_EXTENSION_NAME;
         exts[extCount++]=VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME;
+    }
+#endif
+#ifdef VK_EXT_device_fault
+    if (vk.deviceFault) {
+        exts[extCount++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME;
     }
 #endif
     vk.copyFamily=vk.queueFamily;
@@ -1625,11 +1662,12 @@ static int createDevice(int headless) {
 #if defined(VK_EXT_present_timing) && defined(VK_KHR_present_id2)
         DEVICE_OPTIONAL(timingEnabled, "present timing");
 #endif
+        DEVICE_OPTIONAL(vk.deviceFault, "device fault reports");
         DEVICE_OPTIONAL(qi.queueCount > 1 || di.queueCreateInfoCount > 1, "the extra queues");
 #undef DEVICE_OPTIONAL
         gpuLog("vulkan: vkCreateDevice failed (VkResult %d): %s off; asking again without them", (int)r,
                n ? optional : "nothing optional to leave");
-        vk.interlock = vk.tileImage = vk.memoryBudget = 0;
+        vk.interlock = vk.tileImage = vk.memoryBudget = vk.deviceFault = 0;
         sparseWideSupported = 0;
 #if defined(VK_EXT_present_timing) && defined(VK_KHR_present_id2)
         timingEnabled = 0;
@@ -1673,6 +1711,12 @@ static int createDevice(int headless) {
     VK_DEVICE_FUNCS(VK_LOAD_DEVICE)
 #if defined(VK_EXT_present_timing) && defined(VK_KHR_present_id2)
     presentTimingLoad();
+#endif
+#ifdef VK_EXT_device_fault
+    if (vk.deviceFault) {
+        vk.getDeviceFault = (PFN_vkGetDeviceFaultInfoEXT)gvkCompatDeviceProcAddr(vk.device, "vkGetDeviceFaultInfoEXT");
+        vk.deviceFault = vk.getDeviceFault != NULL;
+    }
 #endif
     vkGetDeviceQueue(vk.device, vk.queueFamily, 0, &vk.queue);
     if (qi.queueCount >= 3) vkGetDeviceQueue(vk.device, vk.queueFamily, 2, &vk.presentQueue);
@@ -2071,10 +2115,12 @@ enum { HI_PIPELINE_SHARED = 7 };
 
 typedef struct {
     int32_t scale, color;
-    int32_t viewport[2], wideArea[2], ditherOrigin[2], rasterScale, pad;
+    int32_t viewport[2], wideArea[2], ditherOrigin[2], rasterScale, wideSplit;
     int32_t nativeDepthOrigin[2], nativeDepthSize[2];
     int32_t wideDepthOrigin[2], wideDepthSize[2], nativeArea[2];
 } HiSharedConstants;
+_Static_assert(offsetof(HiSharedConstants, wideSplit) == 36 && offsetof(HiDrawConstants, wideSplit) == 36 &&
+               offsetof(HiDrawConstants, depthX) == 40, "hires.frag push constants: wideSplit, depthOrigin");
 _Static_assert(offsetof(HiSharedConstants, nativeDepthOrigin) == 40 &&
                offsetof(HiSharedConstants, wideDepthOrigin) == 56 &&
                offsetof(HiSharedConstants, nativeArea) == 72 &&
@@ -8139,8 +8185,10 @@ static void hiDirectNote(HiDirectBounds* b, const HiVertex* t) {
         const HiVertex* v = &t[k];
         if (!isfinite(v->x) || !isfinite(v->y) || !isfinite(v->w) || v->w <= 0) b->whole = 1;
         else {
-            b->lo[0] = fminf(b->lo[0], v->x); b->hi[0] = fmaxf(b->hi[0], v->x);
-            b->lo[1] = fminf(b->lo[1], v->y); b->hi[1] = fmaxf(b->hi[1], v->y);
+            if (v->x < b->lo[0]) b->lo[0] = v->x;
+            if (v->x > b->hi[0]) b->hi[0] = v->x;
+            if (v->y < b->lo[1]) b->lo[1] = v->y;
+            if (v->y > b->hi[1]) b->hi[1] = v->y;
         }
         if (v->w < 0.000244140625f) b->tinyW = 1;
         if (v->mode & (DRAW_FILL | DRAW_RESOLVED)) { b->unclipped = 1; continue; }
@@ -8616,7 +8664,7 @@ static int drawHiSharedBatch(FrameCtx* f) {
     hiSharedCopy(&dst, hiWideBuf + wi, wc - wi, HI_SHARED_WIDE);
 
     HiSharedConstants c = {.scale = n, .color = vk.hiColor, .viewport = {vw, vh}, .wideArea = {ww, vk.hiWideH * n},
-                           .rasterScale = n, .nativeArea = {nw, nh}};
+                           .wideSplit = vk.hiWideH * n, .rasterScale = n, .nativeArea = {nw, nh}};
     if (depth) {
         sceneSets(f, SCENE_NARROW);
         sceneSets(f, SCENE_WIDE);
@@ -8794,7 +8842,7 @@ static void drawHiBatch(FrameCtx* f, int wide) {
         for (uint32_t i = 0; i < count; i++) ((HiVertex*)src)[i].rasterShift = 0; /* the ordered list rasterises in place */
         memcpy(f->vertices.map+offset,src,(size_t)count*sizeof(HiVertex));
         HiDrawConstants c = {.n = n, .color = vk.hiColor, .targetW = tw, .targetH = th,
-                             .wideW = vk.hiWideW * n, .wideH = textureH, .rasterScale = n};
+                             .wideW = vk.hiWideW * n, .wideH = textureH, .wideSplit = vk.hiWideH * n, .rasterScale = n};
         /* A registered scene's batches take the tile pass with its depth
          * plane (tileHiDepthPass) or the lists, which carry its depth; a wide
          * copy grown past its plane since the scene began ends the planes.
@@ -8926,7 +8974,7 @@ static void drawHiBatch(FrameCtx* f, int wide) {
             hiMsaaScissor(src + first, run, runScale, (rw / n) * runScale, (rh / n) * runScale) :
             hiBatchScissor(src + first, run, runScale, (rw / n) * runScale, (rh / n) * runScale);
         HiDrawConstants c = {.n = n, .color = vk.hiColor, .targetW = vw, .targetH = vh,
-                             .wideW = vk.hiWideW * n, .wideH = textureH, .rasterScale = runScale};
+                             .wideW = vk.hiWideW * n, .wideH = textureH, .wideSplit = vk.hiWideH * n, .rasterScale = runScale};
         if (sceneDepth) {
             VRect r = vk.scene.rect[wide];
             c.depthX = r.x0 * n; c.depthY = r.y0 * n;
@@ -9966,6 +10014,7 @@ int gvkInit(void* sdlWindow) {
 
 void gvkShutdown(void) {
     __atomic_store_n(&vk.closing, 1, __ATOMIC_RELEASE);
+    gpuShutdownMark("pipeline worker join");
     backgroundJoin(); /* a build beside the start finished before anything it made goes */
     bg.orderedPending = 0;
     preparingShow(0);
@@ -9975,25 +10024,32 @@ void gvkShutdown(void) {
     /* A start that ends cleanly before its setup was behind did not die in it; one whose device was lost may
      * have, and keeps the marker (vk_safestart.c). */
     if (!__atomic_load_n(&vk.lost, __ATOMIC_ACQUIRE)) safeStartEnd();
+    gpuShutdownMark("CPU resolve");
     cpuResolveFlush();
     gpuHostInvalidate();
     if (vk.device == VK_NULL_HANDLE) {
         if (vk.instance != VK_NULL_HANDLE) {
+            gpuShutdownMark("instance destruction");
             vkDestroyInstance(vk.instance, NULL);
         }
         memset(&vk, 0, sizeof(vk));
         return;
     }
+    gpuShutdownMark("image worker join");
     imageJobCancel(&vramAhead);
     imageJobCancel(&stashAhead);
     if (msaaBuild.thread) hiMsaaBuildFinish();
+    gpuShutdownMark("presentation cleanup");
     presentShutdown();
     timingClose();
+    gpuShutdownMark("waiting for submitted work");
     deviceIdle(DEVICE_IDLE_SUBMITTED); /* the open recording is never submitted: nothing of it runs */
+    gpuShutdownMark("presentation copies");
     presentCopyShutdown();
     if(!vk.lost && gvkOrderedOverflow()!=0) {
         gpuLog("vulkan: ordered fallback exceeded its proven operation bound");abort();
     }
+    gpuShutdownMark("shader and overlay cleanup");
     shaderChainVulkanShutdown();
     moviePackShutdown();
     if (vk.chainPicturePipeline != VK_NULL_HANDLE) {
@@ -10006,7 +10062,9 @@ void gvkShutdown(void) {
             gpuLog("vulkan: %u present stalls recovered (swapchain made again)", vk.stallRecoveries);
         }
     }
+    gpuShutdownMark("swapchain destruction");
     destroySwapchain();
+    gpuShutdownMark("graphics resources");
     if (vk.rescuePool != VK_NULL_HANDLE) {
         vkDestroyFence(vk.device, vk.rescueFence, NULL);
         vkDestroyCommandPool(vk.device, vk.rescuePool, NULL);
@@ -10165,15 +10223,19 @@ void gvkShutdown(void) {
     vkDestroyImage(vk.device, vk.wide, NULL);
     vkFreeMemory(vk.device, vk.wideMemory, NULL);
     if (vk.targetBlock) vkFreeMemory(vk.device, vk.targetBlock, NULL);
+    gpuShutdownMark("pipeline cache");
     pipelineCacheClose(vk.lost); /* (every thread that makes pipelines has ended) */
     gvkCompatEnd();
+    gpuShutdownMark("device destruction");
     vkDestroyDevice(vk.device, NULL);
+    gpuShutdownMark("surface destruction");
     if (vk.surface != VK_NULL_HANDLE) {
         vkDestroySurfaceKHR(vk.instance, vk.surface, NULL);
     }
     if (vk.messenger != VK_NULL_HANDLE) {
         vkDestroyDebugUtilsMessengerEXT(vk.instance, vk.messenger, NULL);
     }
+    gpuShutdownMark("instance destruction");
     vkDestroyInstance(vk.instance, NULL);
     free(cpuResolve);cpuResolve=NULL;
     memset(&vk, 0, sizeof(vk));

@@ -330,6 +330,20 @@ class FindTests(Fixture):
             self.assertEqual(D.main(["check", "--cache", str(self.base / "empty")]), 1)
         self.assertIn("not pinned: nothing", err.getvalue())
 
+    def test_want_without_a_name_is_a_usage_error(self):
+        with (
+            patch.object(D, "MANIFEST", self.manifest()),
+            redirect_stdout(io.StringIO()) as out,
+            redirect_stderr(io.StringIO()) as err,
+            self.assertRaises(SystemExit) as raised,
+        ):
+            D.main(["want"])
+
+        self.assertEqual(raised.exception.code, 2)
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn("usage:", err.getvalue())
+        self.assertIn("the following arguments are required: NAME", err.getvalue())
+
     def test_check_rejects_a_corrupt_archive_in_the_selected_cache(self):
         self.cache.mkdir()
         archive = self.cache / PIN["file"]

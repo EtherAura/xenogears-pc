@@ -575,7 +575,8 @@ int pcGameplayTextHold(void) {
 
 void pcGameplaySetTextHold(int enabled) {
     settingsDescribe("text_hold_fast", "Dialogue text while holding confirm: 0=off, 1=instant, 2..8=steps per frame");
-    settingsSetInt("text_hold_fast", enabled != 0);
+    /* 0 off, 1 instant, 2..8 steps per frame; out-of-range values clamp. */
+    settingsSetInt("text_hold_fast", enabled <= 0 ? 0 : enabled > 8 ? 8 : enabled);
     settingsSave();
 }
 

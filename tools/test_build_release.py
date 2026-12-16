@@ -1156,9 +1156,10 @@ class ReleaseTests(unittest.TestCase):
                     shutil.rmtree(build / "enhanced")
                 return self.installed(work / "windows-stage", "windows")
 
-            def gather(work, tree, py, builds, region):
+            def gather(work, tree, py, builds, region, four_part=False):
                 seen["builds"] = [str(b.relative_to(work)) for b in builds]
                 seen["region"] = region
+                seen["four_part"] = four_part
                 seen["records"] = {str(p.parent.parent.relative_to(tree / "build/pc")): json.loads(p.read_text())
                                    for p in sorted((tree / "build/pc").rglob(release.RECORD))}
                 return work / "link-tables"
@@ -1184,6 +1185,7 @@ class ReleaseTests(unittest.TestCase):
                         install.assert_not_called()
                         continue
                 self.assertEqual((seen["linux"], seen["windows"], seen["region"]), ("jp", ("jp", True, True), "jp"))
+                self.assertIs(seen["four_part"], False)  # one region, as before
                 self.assertEqual(seen["builds"], ["tables/jp-both", "tree/build/pc/win-jp-dist"])
                 record = {"version": 1, "file": "xenogears.exe", "sources": "d1",
                           "sha256": hashlib.sha256(b"one executable").hexdigest()}
@@ -1352,9 +1354,10 @@ class ReleaseTests(unittest.TestCase):
                 seen["digest"] = digest
                 return work / "linux/both"
 
-            def gather(work, tree, py, builds, region):
+            def gather(work, tree, py, builds, region, four_part=False):
                 seen["builds"] = [str(b.relative_to(work)) for b in builds]
                 seen["region"] = region
+                seen["four_part"] = four_part
                 seen["records"] = {b.name: json.loads((b / "link-tables" / release.RECORD).read_text())
                                    for b in builds if (b / "link-tables" / release.RECORD).exists()}
                 (work / "link-tables/us").mkdir(parents=True)
@@ -1382,6 +1385,7 @@ class ReleaseTests(unittest.TestCase):
             # the Linux build of both engines as one folder, the Windows tables as the two the .zip's script wrote
             self.assertEqual(seen["builds"], ["linux/both", "windows-tables/original", "windows-tables/enhanced"])
             self.assertEqual(seen["region"], "us")
+            self.assertIs(seen["four_part"], False)  # one region, as before
             record = {"version": 1, "file": "xenogears.exe", "sources": "d1",
                       "sha256": hashlib.sha256(b"xenogears.exe").hexdigest()}
             self.assertEqual(seen["records"], {"original": record, "enhanced": record})  # the one executable, twice
@@ -1413,6 +1417,189 @@ class ReleaseTests(unittest.TestCase):
                         release.build(args, root / "cache", python, ubuntu, mingw, tag)
                     promote.assert_not_called()
                     self.assertNotIn("builds", seen)  # nothing gathered, nothing packed
+
+    FOUR_PART_CACHE = "XG_ENGINE:STRING=both\nXG_BOTH_RELEASES:BOOL=ON\n"
+    US_SETS = (("original", "us", "original"), ("enhanced", "us", "enhanced"))
+    JP_SETS = (("jp-original", "jp", "original"), ("jp-enhanced", "jp", "enhanced"))
+
+    @staticmethod
+    def link_tables_stand_in(*argv, **kwargs):
+        """tools/link_tables.py as run() stands in for it (any other command does nothing): each build's sets, a
+        four-part build's four, a build of both engines its two and a plain folder its one, under their region and
+        configuration as config.txt names them, each with the record written beside it."""
+        argv = [str(a) for a in argv]
+        start = next((i for i, a in enumerate(argv) if a.endswith("tools/link_tables.py")), None)
+        if start is None:
+            return
+        dest = Path(argv[-1])
+        for build in map(Path, argv[start + 1:-2]):
+            if release.four_part_build(build):
+                folders = release.engine_folders(build, four_part=True).values()
+            elif (build / release.ENHANCED / "link-tables").is_dir():
+                folders = release.engine_folders(build).values()
+            else:
+                folders = [build]
+            for folder in folders:
+                region, config = (folder / "link-tables/config.txt").read_text().split()
+                (dest / region / config).mkdir(parents=True, exist_ok=True)
+                (dest / region / "asm-layout.json").write_text(f"{region} layout")
+                (dest / region / config / "facts.json").write_text(f"{region} {config}")
+                if (folder / "link-tables" / release.RECORD).is_file():
+                    shutil.copy(folder / "link-tables" / release.RECORD, dest / region / config / release.RECORD)
+
+    def release_with_tables(self, root: Path, windows_sets, linux_four_part: bool) -> dict:
+        """build() with the Windows builder's --tables-out holding windows_sets ((folder, region, engine), as
+        packaging/build-windows-zip.sh writes them) and a Linux build of four parts or of one region; the real
+        windows_table_sets, windows_tables and gather_tables (run() standing in for tools/link_tables.py). The link
+        tables asset's files, or the ReleaseError raised."""
+        import zipfile
+        python, ubuntu, mingw = root / "python", root / "ubuntu", root / "mingw"
+        self.tools(python, ubuntu, mingw)
+        tag, top, exe = "v2026.11.0", "xenogears-pc-2026.11.0-windows-x64", release.EXECUTABLE["windows"]
+        made = hashlib.sha256(exe.encode()).hexdigest()
+        asset = {}
+
+        def windows(work, tree, cache, py, builder, mingw_, discs, tag_, pending, compiler, tables):
+            with zipfile.ZipFile(pending / f"{top}.zip", "w") as packed:
+                for name in (exe, *release.SCHEMAS["windows"]):
+                    packed.writestr(f"{top}/{name}", name)
+            for key, region, engine in windows_sets:
+                self.tables_of(tables / key, region, "windows", engine)
+                (tables / key / "installed.sha256").write_text(made + "\n")
+
+        def linux(work, tree, python_, ubuntu_, image, tag_, deb, pending, digest):
+            folder = work / "linux/both"
+            if linux_four_part:
+                self.four_part_build(folder, "linux")
+                (folder / "CMakeCache.txt").write_text(self.FOUR_PART_CACHE)
+            else:
+                self.both_build(folder, "us", "linux")
+            for part in release.engine_folders(folder, linux_four_part).values():
+                release.record(part, release.EXECUTABLE["linux"], "linux bytes", digest)
+            return folder
+
+        def promote(pending, out, names):
+            asset.update(self.archived(pending / release.tables_asset(tag)))
+
+        args = argparse.Namespace(discs=root / "discs", out=root / "out", scratch=root, makensis=None)
+        with patch.object(release.release_inputs, "disc_image", return_value=root / "d"), \
+             patch.object(release.release_inputs, "copy_tree"), \
+             patch.object(release.release_inputs, "tree_digest", return_value="d1"), \
+             patch.object(release.shutil, "which", return_value="tool"), \
+             patch.object(release, "run", side_effect=self.link_tables_stand_in), \
+             patch.object(release, "build_windows", side_effect=windows), \
+             patch.object(release, "build_linux", side_effect=linux), \
+             patch.object(release, "linux_tables", side_effect=AssertionError("second Linux build")), \
+             patch.object(release, "promote", side_effect=promote), contextlib.redirect_stdout(io.StringIO()):
+            release.build(args, root / "cache", python, ubuntu, mingw, tag)
+        return asset
+
+    def test_four_part_release_takes_the_japanese_windows_sets(self):
+        """build(): a --tables-out of four sets (the US pair and jp-original/, jp-enhanced/, keyed as engine_folders
+        keys them) from the Windows build around the four parts, with a Linux build of four parts, is recorded and
+        gathered with four_part: the asset holds us/ and jp/, each with both engines of both platforms."""
+        configs = {release.TABLES_CONFIG[p].format(engine=e) for p in release.PLATFORMS for e in release.ENGINES}
+        with tempfile.TemporaryDirectory() as temp:
+            files = self.release_with_tables(Path(temp), self.US_SETS + self.JP_SETS, linux_four_part=True)
+        for region in ("us", "jp"):
+            self.assertEqual({name.split("/")[2] for name in files if name.count("/") == 3
+                              and name.startswith(f"link-tables/{region}/")}, configs)
+            for config in configs:
+                self.assertEqual(files[f"link-tables/{region}/{config}/facts.json"], f"{region} {config}")
+                self.assertIn(f"link-tables/{region}/{config}/{release.RECORD}", files)
+            for engine in release.ENGINES:  # the Windows sets recorded with the one executable, the .zip's bytes
+                record = json.loads(files[f"link-tables/{region}/{engine}-windows-x86_64/{release.RECORD}"])
+                self.assertEqual(record["sha256"], hashlib.sha256(b"xenogears.exe").hexdigest())
+        self.assertEqual({name.split("/")[1] for name in files}, {"us", "jp"})
+
+    def test_one_region_release_reads_its_two_windows_sets_as_before(self):
+        """build(): a --tables-out of the two US sets with a one-region Linux build is gathered for us alone, as
+        before; windows_table_sets reads exactly those two."""
+        configs = {release.TABLES_CONFIG[p].format(engine=e) for p in release.PLATFORMS for e in release.ENGINES}
+        with tempfile.TemporaryDirectory() as temp:
+            files = self.release_with_tables(Path(temp), self.US_SETS, linux_four_part=False)
+        self.assertEqual(set(files), {"link-tables/us/asm-layout.json",
+                                      *(f"link-tables/us/{c}/{n}" for c in configs for n in ("facts.json", release.RECORD))})
+        with tempfile.TemporaryDirectory() as temp:
+            tables = Path(temp)
+            for key, region, engine in self.US_SETS:
+                self.tables_of(tables / key, region, "windows", engine)
+                (tables / key / "installed.sha256").write_text("ab\n")
+            self.assertEqual(release.windows_table_sets(tables),
+                             ({"original": (tables / "original", "ab"), "enhanced": (tables / "enhanced", "ab")}, False))
+
+    def test_four_part_tables_out_missing_a_japanese_set_is_refused(self):
+        """build(): a --tables-out holding one Japanese set but not the other is refused, naming both, before
+        anything is gathered or promoted; so is a Windows build of four parts beside a Linux build of one region,
+        and a Linux build of four parts beside a Windows build of one."""
+        for sets, linux_four, message in (
+                (self.US_SETS + self.JP_SETS[:1], True, "hold jp-original but no jp-enhanced: an executable of both "
+                                                        "releases links from all four sets"),
+                (self.US_SETS + self.JP_SETS[1:], True, "hold jp-enhanced but no jp-original"),
+                (self.US_SETS + self.JP_SETS, False, "only the Windows build holds both releases"),
+                (self.US_SETS, True, "only the Linux build holds both releases")):
+            with self.subTest(sets=[key for key, *_ in sets], linux=linux_four), tempfile.TemporaryDirectory() as temp:
+                with patch.object(release, "gather_tables", side_effect=AssertionError("gathered")), \
+                     self.assertRaisesRegex(release.ReleaseError, message):
+                    self.release_with_tables(Path(temp), sets, linux_four_part=linux_four)
+        with tempfile.TemporaryDirectory() as temp:  # a set without its executable's SHA-256
+            tables = Path(temp)
+            for key, region, engine in self.US_SETS + self.JP_SETS:
+                self.tables_of(tables / key, region, "windows", engine)
+                if key != "jp-enhanced":
+                    (tables / key / "installed.sha256").write_text("ab\n")
+            with self.assertRaisesRegex(release.ReleaseError, "no SHA-256 of its executable with the link tables of "
+                                                              "the jp enhanced engine"):
+                release.windows_table_sets(tables)
+
+    def script_python(self) -> str:
+        """The Python of packaging/build-windows-zip.sh (its PYLIB), as the script runs it."""
+        text = (packaging / "build-windows-zip.sh").read_text()
+        start = text.index("read -r -d '' PYLIB <<'PYEOF' || true\n")
+        body = text[text.index("\n", start) + 1:]
+        return body[:body.index("\nPYEOF\n")]
+
+    def test_windows_zip_hands_on_the_sets_build_release_reads(self):
+        """packaging/build-windows-zip.sh --tables-out: its table-sets (run here as the script runs it) gives the
+        folders and the builds' folders build_release.py keys and reads, the US pair alone for a one-region build
+        and the Japanese pair besides for the build around the four parts, read from the cache as four_part_build
+        reads it; the copy step writes each set under that folder."""
+        script = (packaging / "build-windows-zip.sh").read_text()
+        self.assertIn('mapfile -t sets < <(py table-sets "$BUILD" "$REGION")', script)
+        self.assertIn('cp -R "$from" "$TABLES_OUT/$key/link-tables"', script)
+        self.assertIn('> "$TABLES_OUT/$key/installed.sha256"', script)
+        code = self.script_python()
+        for cache, four in ((None, False), ("XG_ENGINE:STRING=both\n", False),
+                            ("XG_ENGINE:STRING=both\nXG_BOTH_RELEASES:BOOL=OFF\n", False),
+                            ("XG_ENGINE:STRING=both\nXG_BOTH_RELEASES:BOOL=XG_BOTH_RELEASES-NOTFOUND\n", False),
+                            ("XG_ENGINE:STRING=original\nXG_BOTH_RELEASES:BOOL=ON\n", False),
+                            ("XG_ENGINE:STRING=both\nXG_BOTH_RELEASES:BOOL=ON\n", True),
+                            ("XG_ENGINE:STRING=both\nXG_BOTH_RELEASES:BOOL=yes\n", True)):
+            with self.subTest(cache=cache), tempfile.TemporaryDirectory() as temp:
+                build = Path(temp)
+                if cache is not None:
+                    (build / "CMakeCache.txt").write_text(cache)
+                self.assertIs(release.four_part_build(build), four)
+                got = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(packaging), "table-sets", str(build),
+                                      "us"], capture_output=True, text=True, check=True).stdout.split("\n")[:-1]
+                sets = [line.split(" ") for line in got]
+                folders = release.engine_folders(build, four)
+                self.assertEqual([key for key, *_ in sets], list(folders))
+                self.assertEqual([key for key, *_ in sets], [key for key, *_ in release.table_parts("us", four)])
+                for (key, inside, region, engine), (part, part_region, part_engine, _) in zip(
+                        sets, release.table_parts("us", four)):
+                    self.assertEqual((build / inside).resolve(), folders[key].resolve())
+                    self.assertEqual((region, engine), (part_region, part_engine))
+        with tempfile.TemporaryDirectory() as temp:  # one-region JP: its own pair; four parts are the US build's
+            build = Path(temp)
+            got = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(packaging), "table-sets", str(build), "jp"],
+                                 capture_output=True, text=True, check=True).stdout
+            self.assertEqual(got, "original . jp original\nenhanced enhanced jp enhanced\n")
+            (build / "CMakeCache.txt").write_text(self.FOUR_PART_CACHE)
+            refused = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(packaging), "table-sets", str(build),
+                                      "jp"], capture_output=True, text=True)
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn("the build around the four parts is the US build", refused.stderr)
 
     def packed(self, root: Path, files: dict) -> Path:
         staged, pending = root / "staged", root / "pending"

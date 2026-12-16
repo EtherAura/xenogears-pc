@@ -16,6 +16,14 @@ extern "C" {
 
 namespace menu {
 
+// moviepack.c's format names (MoviePackStats.format) and the word shown before the pack has named one, for
+// the catalogs, shown with trc("movie pack format", ...). "PNG" is the same in every language: no entry.
+[[maybe_unused]] static const char* const formatNames[] = {
+    NC_("movie pack format", "AV1 video"),
+    NC_("movie pack format", "AV1 video (no decoder in this build)"),
+    NC_("movie pack format", "pictures"),
+};
+
 // The Packs section's rows (options.h): the two settings' rows from the options table, what the
 // last movie found after them.
 void moviePackRows() {
@@ -38,13 +46,13 @@ void moviePackRows() {
             if (s.active && s.w > 0) {
                 hint("%s, %dx%d: %llu shown, %llu frames without one, %llu read late (the original or the last picture "
                      "showed); %.1f ms a picture to read, worst %.1f",
-                     s.format[0] != '\0' ? s.format : "pictures", s.w, s.h, (unsigned long long)s.shown,
+                     trc("movie pack format", s.format[0] != '\0' ? s.format : "pictures"), s.w, s.h, (unsigned long long)s.shown,
                      (unsigned long long)s.missing, (unsigned long long)s.late, s.decodeMs, s.decodeMsMax);
                 if (s.invalid > 0) {
                     hint("%llu unusable pictures.", (unsigned long long)s.invalid);
                 }
             } else if (s.format[0] != '\0') {
-                hint("%s.", s.format);
+                hint("%s.", trc("movie pack format", s.format));
             }
         }
         hint("In the pack's %s/movies: d<disc>s<stream>/<frame>.png (PNG frames; uncompressed ones read fastest) or "

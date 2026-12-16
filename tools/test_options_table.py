@@ -1723,6 +1723,12 @@ int main(int argc, char** argv) {
     draw("first", 1, 2, 12, 0, "PNG");
     draw("first-noformat", 1, 2, 12, 0, "");
     draw("missing", 0, 1, 3, 0, "");
+    draw("fmt-av1-stats", 1, 1, 7, 320, "AV1 video");
+    draw("fmt-av1-first", 1, 2, 12, 0, "AV1 video");
+    draw("fmt-nodec-first", 1, 2, 12, 0, "AV1 video (no decoder in this build)");
+    draw("fmt-nodec-stats", 1, 1, 7, 320, "AV1 video (no decoder in this build)");
+    draw("fmt-none-stats", 1, 1, 7, 320, "");
+    draw("fmt-unknown-first", 1, 2, 12, 0, "WEBP");
     return 0;
 }
 """
@@ -1746,7 +1752,20 @@ MOVIE_ENGLISH = {
 # The other hints each case draws after the row: none (the pack's folder), frame (stats, folder),
 # first (format, folder), first-noformat (folder), missing (folder).
 MOVIE_COUNTS = {"none": 1, "frame": 3, "first": 3, "first-noformat": 2, "missing": 2}
-MOVIE_OLD_ROW = '            hint(s.active && s.w > 0 ? "Last movie: %s" : "Last movie: %s.", s.message);\n'
+# The format name each case draws: case -> (english name as moviepack.c writes it, "stats" row "<name>, 320x240: "
+# or "first" row "<name>."); the hint after the last-movie row is at index 1.
+MOVIE_FORMAT_CASES = {
+    "frame": ("PNG", "stats"),
+    "first": ("PNG", "first"),
+    "fmt-av1-stats": ("AV1 video", "stats"),
+    "fmt-av1-first": ("AV1 video", "first"),
+    "fmt-nodec-first": ("AV1 video (no decoder in this build)", "first"),
+    "fmt-nodec-stats": ("AV1 video (no decoder in this build)", "stats"),
+    "fmt-none-stats": ("pictures", "stats"),
+    "fmt-unknown-first": ("WEBP", "first"),
+}
+MOVIE_FORMAT_CONTEXT = "movie pack format"
+MOVIE_OLD_ROW ='            hint(s.active && s.w > 0 ? "Last movie: %s" : "Last movie: %s.", s.message);\n'
 
 
 def movie_catalog(work: Path, lang: str, drop_new: bool = False) -> Path:
@@ -1754,7 +1773,7 @@ def movie_catalog(work: Path, lang: str, drop_new: bool = False) -> Path:
     out = work / f"movies-{lang}{'-without-rows' if drop_new else ''}.tsv"
     lines = []
     for e in l10n.read_po(l10n.LANG_DIR / f"{lang}.po"):
-        if not e.msgid or l10n.usable(e) is not None or (drop_new and e.msgctxt == MOVIE_CONTEXT):
+        if not e.msgid or l10n.usable(e) is not None or (drop_new and e.msgctxt in (MOVIE_CONTEXT, MOVIE_FORMAT_CONTEXT)):
             continue
         if any(c in s for s in (e.msgctxt or "", e.msgid, e.msgstr) for c in "\t\n"):
             continue
@@ -1784,12 +1803,38 @@ def movie_case_checks(rows: dict[str, list[str]], expected: dict[str, str], name
               f"Movie status {name} {case}: the last-movie row and the rows after it", f"{got!r} vs {want!r}")
 
 
+def movie_format_checks(rows: dict[str, list[str]], names: dict[str, str], name: str, check) -> None:
+    """The format name in the statistics row and the "%s." row, each shown as names maps it (English: itself)."""
+    for case, (english, kind) in MOVIE_FORMAT_CASES.items():
+        shown = names.get(english, english)
+        got = rows.get(case)
+        # The statistics row's own sentence is a catalog entry too ("PNG、320x240: ..." in ja): the name opens it
+        # and the size follows; the "%s." row is the name and a full stop.
+        want = f"{shown}" if kind == "stats" else f"{shown}."
+        ok = got is not None and len(got) >= 2 and (
+            got[1].startswith(shown) and "320x240" in got[1][len(shown):len(shown) + 10]
+            if kind == "stats" else got[1] == want)
+        check(ok, f"Movie format {name} {case}: the {kind} row shows {shown!r}", f"{got!r} vs {want!r}")
+
+
 def movie_row_checks(fixtures: fx.Fixtures, exe: Path, work: Path, check) -> None:
     english = {case: fmt % (disc, stream) for case, (fmt, disc, stream) in MOVIE_ROWS.items()}
     check(english == MOVIE_ENGLISH, "Movie status: the English formats print the previous English rows",
           repr(english))
     movie_case_checks(movie_rows(exe, None), MOVIE_ENGLISH, "English", check)
+    movie_format_checks(movie_rows(exe, None), {}, "English", check)
     translated: dict[str, dict[str, str]] = {}
+    for lang in ("ja", "de", "es"):
+        names = {e.msgid: e.msgstr for e in l10n.read_po(l10n.LANG_DIR / f"{lang}.po")
+                 if e.msgctxt == MOVIE_FORMAT_CONTEXT and l10n.usable(e) is None}
+        check(sorted(names) == ["AV1 video", "AV1 video (no decoder in this build)", "pictures"],
+              f"Movie format {lang}: the catalog names the three AV1/fallback names under {MOVIE_FORMAT_CONTEXT!r}",
+              repr(names))
+        check(all(names[n] != n for n in names), f"Movie format {lang}: every name differs from the English",
+              repr(names))
+        movie_format_checks(movie_rows(exe, movie_catalog(work, lang)), names, lang, check)
+        movie_format_checks(movie_rows(exe, movie_catalog(work, lang, drop_new=True)), {},
+                            f"{lang} without the entries (English)", check)
     for lang in ("ja", "de"):
         table = {e.msgid: e.msgstr for e in l10n.read_po(l10n.LANG_DIR / f"{lang}.po")
                  if e.msgctxt == MOVIE_CONTEXT and l10n.usable(e) is None}
@@ -1821,6 +1866,27 @@ def movie_row_checks(fixtures: fx.Fixtures, exe: Path, work: Path, check) -> Non
               "; ".join(missed))
     except fx.Broken as e:
         check(False, "control raw-english-row: the changed copy builds and runs to the end", str(e))
+    # Control: showing s.format raw fails the translated format rows (and only those whose name has an entry).
+    raw = text.replace('trc("movie pack format", s.format[0] != \'\\0\' ? s.format : "pictures")',
+                       's.format[0] != \'\\0\' ? s.format : "pictures"')
+    raw = raw.replace('trc("movie pack format", s.format)', "s.format")
+    if raw.count('trc("movie pack format", s.format') or raw == text:
+        check(False, "control raw-format: the format names' trc() calls are in movies.cpp")
+        return
+    copy = work / "raw-format-movies.cpp"
+    copy.write_text(raw, encoding="utf-8")
+    try:
+        old_exe, _ = fixtures.build("movies", "raw-format", {MOVIES: copy})
+        ja = {e.msgid: e.msgstr for e in l10n.read_po(l10n.LANG_DIR / "ja.po")
+              if e.msgctxt == MOVIE_FORMAT_CONTEXT and l10n.usable(e) is None}
+        missed = []
+        movie_format_checks(movie_rows(old_exe, movie_catalog(work, "ja")), ja, "ja",
+                            lambda ok, what, detail="": None if ok else missed.append(what))
+        check(len(missed) == 5 and all(m.startswith("Movie format ja ") for m in missed),
+              "control raw-format: the raw s.format fails every translated name (five rows) and no other",
+              "; ".join(missed))
+    except fx.Broken as e:
+        check(False, "control raw-format: the changed copy builds and runs to the end", str(e))
 
 MUTANTS = [
     ("missing-key", OPTIONS, 'add("dialogue_backlog", N_("Dialogue backlog")',

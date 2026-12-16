@@ -1,14 +1,16 @@
 /* Real SDL virtual devices exercise profile persistence and input boundaries.
  * Run write, read, script and script2 in separate processes, with the same
- * directory; script-delayed, script-hotkeys, script-replay, replay-missed, ini, camera,
- * field-camera, follow and keyboard each use their own directory. Each keyboard persistence
- * case shares a directory across its write and read processes. */
+ * directory; script-delayed, script-hotkeys, script-replay, replay-missed, replay-live, state-restore, ini, camera,
+ * field-camera, mouse-drag-threshold, mouse-battle-confirm, follow and keyboard each use their own directory.
+ * Each keyboard persistence case shares a directory across its write and read processes. */
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "common.h"
 #include "field/field.h"
+#include "system/env.h" /* XG_TEST_HOOKS */
+#include "system/gamestack.h"
 #include "system/pad.h"
 #include "system/savestate.h"
 #include "system/mouse.h"
@@ -25,11 +27,13 @@ static uint32_t testVSyncCount;
 void hwSafePoint(void) {}
 uint32_t hwVSyncCount(void) { return testVSyncCount; }
 
-/* The registered buffers, lengths, actuators and started flag are already
- * the same as at the earlier tick. Only the load side effects are needed. */
-struct XgState { int loading; };
+struct XgState {
+    int loading;
+    uint8_t* bytes;
+    size_t capacity;
+    size_t cursor;
+};
 int xgStateLoading(const XgState* s) { return s->loading; }
-void xgStateIo(XgState* s, const char* tag, void* p, size_t n) {}
 
 enum { FIXTURE_STATE_SLOT = 4 };
 static int saveRequests, loadRequests;
@@ -47,8 +51,8 @@ void statePad(unsigned buttons) {
 }
 
 /* slowdown.c's replay, fixture-controlled: off (no log vblank, nothing missed)
- * unless the replay-missed or script-replay mode turns it on; the log's clock
- * is this run's vblank plus fixtureReplayOffset (0 unless script-replay). */
+ * unless a replay mode turns it on; the log's clock is this run's vblank
+ * plus fixtureReplayOffset. */
 /* Perfect Works on the disc (perfectworks.c is not linked here; pad.c's declarations are weak): its JPN
  * controls while set. */
 static int testPwJpControls;
@@ -66,7 +70,33 @@ int slowdownBiosMissed(void) { return fixtureMissed; }
 /* the settings menu (system/uihooks.h): none here, unless the follow mode closes it for one vblank */
 static int testMenuClosed;
 void uiRequestToggle(void) {}
-int uiEvent(const SDL_Event* e) { return 0; }
+/* Where the event poll runs (xg-loou; the follow mode's last part): pad.c's test hook calls pollProbe just
+ * before each SDL_PollEvent, and the menu's uiEvent here sees each event pad.c hands on. */
+static int pollWatch, pollRuns, pollOnGame, pollOffMain, pollPresses, pollPressesOffGame;
+static volatile int pollMarker; /* a local's address taken in each function */
+static int onGameStack(const void* p) {
+    uintptr_t a = (uintptr_t)p, base = (uintptr_t)gameStackBase();
+    return a >= base && a < base + gameStackSize();
+}
+#if XG_TEST_HOOKS
+void padTestPollProbe(void (*fn)(void)); /* pad.c */
+static void pollProbe(void) {
+    volatile int here = 0;
+    pollRuns++;
+    pollOnGame += onGameStack((const void*)&here);
+    pollOffMain += !SDL_IsMainThread();
+    pollMarker = here;
+}
+#endif
+int uiEvent(const SDL_Event* e) {
+    volatile int here = 0;
+    if (pollWatch && e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+        pollPresses++;
+        pollPressesOffGame += !onGameStack((const void*)&here);
+        pollMarker = here;
+    }
+    return 0;
+}
 int uiVBlank(void) { int closed = testMenuClosed; testMenuClosed = 0; return closed; }
 /* arena.c's pad 2 player (Battling's PLAYER1 VS PLAYER2, a versus battle): pad.c then keeps each pad's
  * controller; otherwise the controller played last is pad 1 */
@@ -87,14 +117,26 @@ void presentCycleFilter(void) {}
 void presentCycleFill(void) {}
 void presentToggleFullscreen(void) {}
 void presentWindowEvent(const SDL_Event* e) {}
-/* mouse.c's pointing: nothing to point at here */
-int presentWindowToDisplay(float x, float y, float* dx, float* dy) { return 0; }
+/* Pointing is enabled only by the battle confirm fixture. */
+static bool fixtureBattlePoint;
+static MousePlan fixtureBattlePlan;
+static int fixtureSelectedTarget;
+int presentWindowToDisplay(float x, float y, float* dx, float* dy) {
+    if (!fixtureBattlePoint) return 0;
+    *dx = x;
+    *dy = y;
+    return 1;
+}
 static int testWideMode;
 int pcWideGetMode(void) { return testWideMode; }
 int mouseMenuPoint(float x, float y, MousePlan* plan) { return 0; }
 int mouseMenuCheck(int kind, int arg) { return 1; }
-int mouseBattlePoint(float x, float y, MousePlan* plan) { return 0; }
-int mouseBattleCheck(int target) { return 1; }
+int mouseBattlePoint(float x, float y, MousePlan* plan) {
+    if (!fixtureBattlePoint) return 0;
+    *plan = fixtureBattlePlan;
+    return 1;
+}
+int mouseBattleCheck(int target) { return !fixtureBattlePoint || fixtureSelectedTarget == target; }
 FieldBss_800AF880 fieldSceneState;
 void rumbleGamePoll(float* large, float* small) { *large = *small = 0; } /* rumble.c's enhanced sources */
 /* netplay.c: no session here */
@@ -117,6 +159,21 @@ const bool* SDLCALL SDL_GetKeyboardState(int* numkeys) {
 static int checks;
 #define CHECK_DETAIL SDL_GetError()
 #include "test/check.h"
+
+void xgStateIo(XgState* s, const char* tag, void* p, size_t n) {
+    /* Existing load-only tests exercise the side effects without copying state. */
+    if (s->bytes == NULL)
+        return;
+    if (n > s->capacity - s->cursor) {
+        fprintf(stderr, "pad state fixture ran out of bytes at %s\n", tag);
+        exit(1);
+    }
+    if (s->loading)
+        memcpy(p, s->bytes + s->cursor, n);
+    else
+        memcpy(s->bytes + s->cursor, p, n);
+    s->cursor += n;
+}
 
 static SDL_JoystickID device(const char* name, Uint16 vendor, Uint16 product, const char* type) {
     SDL_VirtualJoystickDesc desc;
@@ -241,6 +298,128 @@ static int fieldCamera(void) {
     return 0;
 }
 
+#if XG_TEST_HOOKS
+/* The game's side of a vblank, on the game's stack as kernelMain runs (main.c gameStackRun), on SDL's main
+ * thread: padVBlank's event poll runs off that stack, on the thread's own (xg-loou: SDL's pump runs Java on
+ * Android, which CheckJNI refuses from the game's stack), and the input is the same. No SDL_UpdateJoysticks
+ * here: the controller's new state and its event come through SDL's pump inside the poll alone, and pad.c
+ * still handles each event on the game's stack. */
+static SDL_Joystick* pollPad;
+static const uint8_t* pollFirst;
+static int pollFailed;
+
+static int pollGame(void) {
+    volatile int here = 0;
+    CHECK(gameStackActive() && onGameStack((const void*)&here) && SDL_IsMainThread());
+    padTestPollProbe(pollProbe);
+    CHECK(SDL_SetJoystickVirtualButton(pollPad, SDL_GAMEPAD_BUTTON_SOUTH, false));
+    padVBlank();
+    CHECK(pollFirst[3] == 0xff);
+    CHECK(pollRuns > 0); /* the poll ran, */
+    CHECK(pollOnGame == 0); /* never on the game's stack, */
+    CHECK(pollOffMain == 0); /* on SDL's main thread */
+    int runs = pollRuns;
+    pollWatch = 1;
+    CHECK(SDL_SetJoystickVirtualButton(pollPad, SDL_GAMEPAD_BUTTON_EAST, true));
+    padVBlank();
+    pollWatch = 0;
+    CHECK(pollFirst[3] == (uint8_t)~pcPadRegionalButtons(0x20)); /* the press, in the vblank that polled it */
+    CHECK(pollRuns >= runs + 2 && pollOnGame == 0 && pollOffMain == 0); /* its event's poll and the empty one */
+    CHECK(pollPresses == 1 && pollPressesOffGame == 0); /* its event handled once, on the game's stack */
+    CHECK(gameStackActive() && onGameStack((const void*)&here)); /* and the game goes on, on its own */
+    CHECK(SDL_SetJoystickVirtualButton(pollPad, SDL_GAMEPAD_BUTTON_EAST, false));
+    padVBlank();
+    CHECK(pollFirst[3] == 0xff && pollOnGame == 0);
+    padTestPollProbe(NULL);
+    pollMarker = here;
+    return 0;
+}
+
+static void pollEntry(void) {
+    pollFailed = pollGame();
+}
+#endif
+
+static int mouseDragThreshold(void) {
+    CHECK(SDL_Init(SDL_INIT_EVENTS));
+    settingsSet("mouse_game", "1");
+    settingsSet("mouse_camera", "1");
+    testWideMode = PC_WIDE_FIELD;
+    const unsigned short cancel = strcmp(padCancelButton(), "cross") == 0 ? 0x0040 : 0x0020;
+
+    /* As in fieldCamera, no focus event precedes these synthetic presses. */
+    SDL_Event button = { .button = { .type = SDL_EVENT_MOUSE_BUTTON_DOWN,
+        .timestamp = SDL_GetTicksNS(), .button = SDL_BUTTON_RIGHT } };
+    mouseEvent(&button);
+    CHECK(mouseVBlank() == 0);
+    SDL_Event motion = { .motion = { .type = SDL_EVENT_MOUSE_MOTION,
+        .timestamp = SDL_GetTicksNS(), .state = SDL_BUTTON_RMASK, .x = 5.0f, .xrel = 5.0f } };
+    mouseEvent(&motion);
+    CHECK(mouseVBlank() == 0);
+    button.button.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    button.button.timestamp = SDL_GetTicksNS();
+    button.button.x = motion.motion.x;
+    mouseEvent(&button);
+
+    /* Check the cancel hold and drain its four-frame gap plus one idle frame. */
+    for (int frame = 0; frame < 4; frame++) CHECK(mouseVBlank() == cancel);
+    for (int frame = 0; frame < 5; frame++) CHECK(mouseVBlank() == 0);
+
+    button.button.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    button.button.timestamp = SDL_GetTicksNS();
+    button.button.x = 0.0f;
+    mouseEvent(&button);
+    CHECK(mouseVBlank() == 0);
+    motion.motion.timestamp = SDL_GetTicksNS();
+    motion.motion.x = motion.motion.xrel = 3.0f;
+    mouseEvent(&motion);
+    CHECK(mouseVBlank() == 0);
+    /* Six units of travel with zero net displacement. */
+    motion.motion.timestamp = SDL_GetTicksNS();
+    motion.motion.x = 0.0f;
+    motion.motion.xrel = -3.0f;
+    mouseEvent(&motion);
+    CHECK(mouseVBlank() == 0);
+    button.button.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    button.button.timestamp = SDL_GetTicksNS();
+    mouseEvent(&button);
+    for (int frame = 0; frame < 9; frame++) CHECK(mouseVBlank() == 0);
+
+    SDL_Quit();
+    printf("pad mouse drag threshold: %d checks passed\n", checks);
+    return 0;
+}
+
+static int mouseBattleConfirm(void) {
+    CHECK(SDL_Init(SDL_INIT_EVENTS));
+    settingsSet("mouse_game", "1");
+    settingsSet("mouse_point", "0");
+    settingsSet("mouse_target", "1");
+    const unsigned short right = 0x2000;
+    const unsigned short confirm = strcmp(padConfirmButton(), "cross") == 0 ? 0x0040 : 0x0020;
+    fixtureBattlePoint = true;
+    fixtureBattlePlan = (MousePlan){ .bits = { right }, .count = 1, .confirm = 1,
+        .check = MOUSE_CHECK_TARGET, .checkArg = 3 };
+    fixtureSelectedTarget = 2;
+
+    SDL_Event button = { .button = { .type = SDL_EVENT_MOUSE_BUTTON_DOWN,
+        .timestamp = SDL_GetTicksNS(), .button = SDL_BUTTON_LEFT } };
+    mouseEvent(&button);
+    for (int frame = 0; frame < 2; frame++) CHECK(mouseVBlank() == right);
+    for (int frame = 0; frame < 2; frame++) CHECK(mouseVBlank() == 0);
+
+    /* The move's release gap has elapsed, but the selected target still differs. */
+    for (int frame = 0; frame < 3; frame++) CHECK(mouseVBlank() == 0);
+    fixtureSelectedTarget = fixtureBattlePlan.checkArg;
+    for (int frame = 0; frame < 4; frame++) CHECK(mouseVBlank() == confirm);
+    /* Drain the confirm gap and watch past the end of another full pulse. */
+    for (int frame = 0; frame < 12; frame++) CHECK(mouseVBlank() == 0);
+
+    SDL_Quit();
+    printf("pad mouse battle confirm: %d checks passed\n", checks);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc != 3 && argc != 4) return 2;
     char path[1200];
@@ -254,6 +433,8 @@ int main(int argc, char** argv) {
         return keyboardPersist(write, pair);
     }
     if (strcmp(argv[2], "field-camera") == 0) return fieldCamera();
+    if (strcmp(argv[2], "mouse-drag-threshold") == 0) return mouseDragThreshold();
+    if (strcmp(argv[2], "mouse-battle-confirm") == 0) return mouseBattleConfirm();
     if (strcmp(argv[2], "keyboard") == 0) {
         CHECK(SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "XG_PAD_BACKGROUND"));
         CHECK(settingsGet("pad_background") == NULL);
@@ -382,14 +563,17 @@ int main(int argc, char** argv) {
     const bool scriptReplay = strcmp(argv[2], "script-replay") == 0;
     const bool scriptHotkeys = strcmp(argv[2], "script-hotkeys") == 0;
     const bool scriptComment = strcmp(argv[2], "script-comment") == 0;
-    if (strncmp(argv[2], "script", 6) == 0) {
+    const bool stateRestore = strcmp(argv[2], "state-restore") == 0;
+    if (strncmp(argv[2], "script", 6) == 0 || stateRestore) {
         snprintf(path, sizeof(path), "%s/input.pad", argv[1]);
         FILE* f = fopen(path, "w");
         const char* rows = "0 0080\n2 0000\n3 0040\n4 1020\n8 2000\n";
         if (script2)
             rows = "0 0080\n3 0040\n7 0080\n8 0040\n10 0010\n11 0020\n12 0001\n15 0004\n";
-        if (scriptDelayed || scriptReplay)
+        if (scriptDelayed || stateRestore)
             rows = "0 0080\n";
+        if (scriptReplay)
+            rows = "0 0080\n2 0100\n5 1020\n8 2000\n";
         if (scriptHotkeys)
             rows = "3 key F7\n5 key Shift+F8\n";
         CHECK(f != NULL);
@@ -402,12 +586,16 @@ int main(int argc, char** argv) {
         CHECK(fclose(f) == 0);
         testSetEnv("XG_PAD_SCRIPT", path);
     }
-    if (script2 || scriptDelayed) {
+    if (script2 || scriptDelayed || scriptReplay || stateRestore) {
         /* port 2 from its own script (the Battle arena's player 2) */
         snprintf(path, sizeof(path), "%s/input2.pad", argv[1]);
         FILE* f = fopen(path, "w");
         const char* rows = scriptDelayed ? "5 1020\n"
                                        : "0 1020\n6 0800\n8 0000\n9 0100\n13 0008\n14 0002\n";
+        if (scriptReplay)
+            rows = "0 0800\n5 0200\n";
+        if (stateRestore)
+            rows = "0 1020\n";
         CHECK(f != NULL && fputs(rows, f) >= 0 && fclose(f) == 0);
         testSetEnv("XG_PAD_SCRIPT2", path);
     }
@@ -425,6 +613,45 @@ int main(int argc, char** argv) {
     SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT,
                             "0xc0de/0x0001,0xc0de/0x0002", SDL_HINT_OVERRIDE);
     CHECK(SDL_Init(SDL_INIT_GAMEPAD));
+    if (strcmp(argv[2], "replay-live") == 0) {
+        snprintf(path, sizeof(path), "%s/replay.pad", argv[1]);
+        FILE* f = fopen(path, "w");
+        CHECK(f != NULL && fputs("10 0040\n", f) >= 0 && fclose(f) == 0);
+        CHECK(testSetEnv("XG_SLOWDOWN_PAD", path) == 0);
+        CHECK(!SDL_HasGamepad());
+        padInit();
+
+        const bool keys[SDL_SCANCODE_COUNT] = { [SDL_SCANCODE_UP] = true };
+        const struct {
+            int replay;
+            uint8_t packet[4];
+        } samples[] = {
+            {0, {0x00, 0x41, 0xef, 0xff}},
+            {1, {0x00, 0x41, 0xff, 0xbf}},
+            {0, {0x00, 0x41, 0xef, 0xff}},
+        };
+        uint8_t first[8];
+        fixtureKeys = keys;
+        fixtureReplayOffset = 8; /* local tick 2 reads log row 10 */
+        InitPAD(first, sizeof(first), NULL, 0);
+        StartPAD();
+        for (size_t i = 0; i < SDL_arraysize(samples); i++) {
+            testVSyncCount = (uint32_t)i + 1;
+            fixtureReplay = samples[i].replay;
+            memset(first, 0x5a, sizeof(first));
+            padVBlank();
+            printf("replay %d sample %zu: port 1 %02x %02x %02x %02x\n",
+                   fixtureReplay, i + 1, first[0], first[1], first[2], first[3]);
+            CHECK(memcmp(first, samples[i].packet, sizeof(samples[i].packet)) == 0);
+        }
+        fixtureReplay = 0;
+        fixtureReplayOffset = 0;
+        fixtureKeys = NULL;
+        StopPAD();
+        InitPAD(NULL, 0, NULL, 0);
+        printf("pad replay live (%s): %d checks passed\n", argv[2], checks);
+        SDL_Quit(); return 0;
+    }
     SDL_JoystickID ps = device("Polish PlayStation", 0xc0de, 0x0001, "ps4");
     SDL_JoystickID xbox = device("Polish Xbox", 0xc0de, 0x0002, "xboxone");
     CHECK(ps != 0 && xbox != 0);
@@ -444,6 +671,45 @@ int main(int argc, char** argv) {
                                       "pad_%s_stick_deadzone=-5\n", guid) > 0 && fclose(f) == 0);
     }
     padInit();
+    if (stateRestore) {
+        enum { SAVED_TICK = 5, FIRST_SENTINEL = 0xa5, SECOND_SENTINEL = 0x5a };
+        uint8_t first[8], second[8], replacement1[8], replacement2[8];
+        uint8_t saved[64];
+        XgState state = {.bytes = saved, .capacity = sizeof(saved)};
+
+        StartPAD();
+        InitPAD(first, sizeof(first), second, sizeof(second));
+        testVSyncCount = SAVED_TICK;
+        padStateIo(&state);
+
+        ++testVSyncCount;
+        StopPAD();
+        /* A digital packet needs four bytes, so both saved lengths matter. */
+        InitPAD(replacement1, 1, replacement2, 1);
+        memset(first, 0xcc, sizeof(first));
+        memset(second, 0xdd, sizeof(second));
+        memset(replacement1, FIRST_SENTINEL, sizeof(replacement1));
+        memset(replacement2, SECOND_SENTINEL, sizeof(replacement2));
+
+        testVSyncCount = SAVED_TICK;
+        state.loading = 1;
+        state.capacity = state.cursor;
+        state.cursor = 0;
+        padStateIo(&state);
+        CHECK(state.cursor == state.capacity);
+        padVBlank();
+
+        const uint8_t expected1[] = {0x00, 0x41, 0xff, 0x7f};
+        const uint8_t expected2[] = {0x00, 0x41, 0xef, 0xdf};
+        CHECK(memcmp(first, expected1, sizeof(expected1)) == 0);
+        CHECK(memcmp(second, expected2, sizeof(expected2)) == 0);
+        for (size_t i = 0; i < sizeof(replacement1); i++)
+            CHECK(replacement1[i] == FIRST_SENTINEL);
+        for (size_t i = 0; i < sizeof(replacement2); i++)
+            CHECK(replacement2[i] == SECOND_SENTINEL);
+        printf("pad state restore (%s): %d checks passed\n", argv[2], checks);
+        SDL_Quit(); return 0;
+    }
     if (scriptHotkeys) {
         for (testVSyncCount = 0; testVSyncCount < 3; ++testVSyncCount) {
             padVBlank();
@@ -711,6 +977,14 @@ int main(int argc, char** argv) {
         }
         testSelectChord = false;
         fixtureKeys = NULL;
+#if XG_TEST_HOOKS
+        /* The same from the game's stack: the poll off it (pollGame). */
+        pollPad = xj;
+        pollFirst = first;
+        pollFailed = 1;
+        gameStackRun(pollEntry);
+        CHECK(!pollFailed && !gameStackActive());
+#endif
 #undef SAMPLE
 #undef LOW
         StopPAD();
@@ -769,11 +1043,6 @@ int main(int argc, char** argv) {
         InitPAD(first, sizeof(first), second, sizeof(second));
         if (scriptDelayed)
             testVSyncCount = 4;
-        if (scriptReplay) {
-            /* the replay lined up with its log, 7 vblanks ahead of this run */
-            fixtureReplay = 1;
-            fixtureReplayOffset = 7;
-        }
         StartPAD(); padVBlank();
         unsigned buttons = ((unsigned)(uint8_t)~first[2] << 8) | (uint8_t)~first[3];
         unsigned buttons2 = ((unsigned)(uint8_t)~second[2] << 8) | (uint8_t)~second[3];
@@ -785,36 +1054,37 @@ int main(int argc, char** argv) {
             CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xff && first[3] == 0x7f);
             CHECK(second[0] == 0x00 && second[1] == 0x41 && second[2] == 0xef && second[3] == 0xdf);
         } else if (scriptReplay) {
-            /* XG_SLOWDOWN_PAD wins over XG_PAD_SCRIPT while the replay is active, and
-             * its rows are read on the log's clock (vblank + 7): nothing before
-             * log 10, each row from its own log vblank on, never early. */
+            /* Only port 1 follows the log clock while replay is active.
+             * On handoff back, both overdue local rows are due and row 8 is still future. */
             const struct {
-                uint32_t tick;
                 uint8_t port1[4];
+                uint8_t port2[4];
             } samples[] = {
-                {0, {0x00, 0x41, 0xff, 0xff}}, /* log 7: the StartPAD poll above */
-                {2, {0x00, 0x41, 0xff, 0xff}}, /* log 9: row 10 not yet due */
-                {3, {0x00, 0x41, 0xff, 0xbf}}, /* log 10: 0040 */
-                {5, {0x00, 0x41, 0xff, 0xbf}}, /* log 12: row 13 not yet due */
-                {6, {0x00, 0x41, 0xff, 0xef}}, /* log 13: 0010 */
+                {{0x00, 0x41, 0xff, 0x7f}, {0x00, 0x41, 0xf7, 0xff}}, /* tick 0: local rows */
+                {{0x00, 0x41, 0xff, 0xff}, {0x00, 0x41, 0xf7, 0xff}}, /* tick 1: log 8 */
+                {{0x00, 0x41, 0xff, 0xff}, {0x00, 0x41, 0xf7, 0xff}}, /* tick 2: log 9 */
+                {{0x00, 0x41, 0xff, 0xbf}, {0x00, 0x41, 0xf7, 0xff}}, /* tick 3: log row 10 */
+                {{0x00, 0x41, 0xff, 0xbf}, {0x00, 0x41, 0xf7, 0xff}}, /* tick 4: log 11 */
+                {{0x00, 0x41, 0xff, 0xbf}, {0x00, 0x41, 0xfd, 0xff}}, /* tick 5: port 2 row 5 */
+                {{0x00, 0x41, 0xff, 0xef}, {0x00, 0x41, 0xfd, 0xff}}, /* tick 6: log row 13 */
+                {{0x00, 0x41, 0xef, 0xdf}, {0x00, 0x41, 0xfd, 0xff}}, /* tick 7: local row 5 */
+                {{0x00, 0x41, 0xdf, 0xff}, {0x00, 0x41, 0xfd, 0xff}}, /* tick 8: local row 8 */
             };
-            for (size_t i = 0; i < SDL_arraysize(samples); i++) {
-                if (i > 0) {
-                    testVSyncCount = samples[i].tick;
+            fixtureReplayOffset = 7;
+            for (uint32_t tick = 0; tick < SDL_arraysize(samples); tick++) {
+                if (tick > 0) {
+                    testVSyncCount = tick;
+                    fixtureReplay = tick < 7;
+                    memset(first, 0x5a, sizeof(first));
+                    memset(second, 0x5a, sizeof(second));
                     padVBlank();
                 }
-                printf("tick %u (log %lld): port 1 %02x %02x %02x %02x, port 2 %02x\n",
-                       (unsigned)samples[i].tick, (long long)samples[i].tick + fixtureReplayOffset,
-                       first[0], first[1], first[2], first[3], second[0]);
-                CHECK(memcmp(first, samples[i].port1, 4) == 0);
-                CHECK(second[0] == 0xff); /* port 2 disconnected */
+                printf("tick %u (replay %d): port 1 %02x %02x %02x %02x, port 2 %02x %02x %02x %02x\n",
+                       (unsigned)tick, fixtureReplay, first[0], first[1], first[2], first[3],
+                       second[0], second[1], second[2], second[3]);
+                CHECK(memcmp(first, samples[tick].port1, sizeof(samples[tick].port1)) == 0);
+                CHECK(memcmp(second, samples[tick].port2, sizeof(samples[tick].port2)) == 0);
             }
-            /* The replay off: port 1 falls back to XG_PAD_SCRIPT's 0080. */
-            fixtureReplay = 0;
-            testVSyncCount = 7;
-            padVBlank();
-            CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xff && first[3] == 0x7f);
-            CHECK(second[0] == 0xff);
             fixtureReplayOffset = 0;
         } else if (script2) {
             CHECK(buttons == 0x0080 && second[0] == 0x00 && buttons2 == 0x1020);

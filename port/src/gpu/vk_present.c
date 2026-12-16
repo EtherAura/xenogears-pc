@@ -479,18 +479,22 @@ static int presentCopyAvailable(void) {
     return vk.copyPresent && vk.presentQueue && !asyncPresent.disabled && vk.swapchain && vk.surface && !vk.surfaceLost &&
         hostPresent.realtime && !copyPresent.disabled;
 }
-static int radeonFifoWindow(void) {
+static uint64_t radeonFifoLimitNs(void) {
     if (!vk.radeonFifoCopy || !vk.window || (displayLockFifo != NULL && displayLockFifo())) return 0;
     SDL_WindowFlags flags = SDL_GetWindowFlags(vk.window);
     if (flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED)) return 0;
-    return (flags & SDL_WINDOW_FULLSCREEN) || vk.radeonFifoWindowed;
+    if (flags & SDL_WINDOW_FULLSCREEN) return UINT64_C(50000000);
+    /* In a composited window the RX 550 can block a 1 ms acquire for
+     * 20-49 ms repeatedly before the first 50 ms stall. Allow a full
+     * 50 Hz refresh, then count these misses too (xg-438gj). */
+    return vk.radeonFifoWindowed ? UINT64_C(20000000) : 0;
 }
 static void resetFifoFallback(void) {
     copyPresent.slowAcquireNs = 0;
     copyPresent.fifoFallback = 0;
 }
-static void observeFifoAcquire(uint64_t start, uint64_t end, VkResult result, uint32_t vblank) {
-    if (copyPresent.fifoFallback || end - start <= UINT64_C(50000000) ||
+static void observeFifoAcquire(uint64_t start, uint64_t end, uint64_t limitNs, VkResult result, uint32_t vblank) {
+    if (copyPresent.fifoFallback || end - start <= limitNs ||
         (result != VK_SUCCESS && result != VK_TIMEOUT)) return;
     if (copyPresent.slowAcquireNs && end - copyPresent.slowAcquireNs <= UINT64_C(2500000000)) {
         copyPresent.fifoFallback = 1;
@@ -1304,7 +1308,7 @@ static void testLeakImages(uint32_t vblank) {
 }
 
 /* A swapchain image for this vblank, or 0 (none free, minimised, no window). */
-static int acquireImage(VkSemaphore acquired, uint32_t* index, uint32_t vblank, int observeFifo) {
+static int acquireImage(VkSemaphore acquired, uint32_t* index, uint32_t vblank, uint64_t fifoLimitNs) {
     /* The swapchain needs host synchronisation: a copy job still on the
      * present worker (copy slots busy, Speedup just turned off) owns it
      * until done. This picture's present then also stays on this thread. */
@@ -1332,8 +1336,8 @@ static int acquireImage(VkSemaphore acquired, uint32_t* index, uint32_t vblank, 
     VkResult r = vkAcquireNextImageKHR(vk.device, vk.swapchain, acquireTimeout(), acquired, VK_NULL_HANDLE, index);
     uint64_t acquiredAt = SDL_GetTicksNS();
     vk.acquireMs = (double)(acquiredAt - t0) * 1e-6;
-    if (observeFifo && vk.presentMode == VK_PRESENT_MODE_FIFO_KHR && vk.copyPresent)
-        observeFifoAcquire(t0, acquiredAt, r, vblank);
+    if (fifoLimitNs && vk.presentMode == VK_PRESENT_MODE_FIFO_KHR && vk.copyPresent)
+        observeFifoAcquire(t0, acquiredAt, fifoLimitNs, r, vblank);
     vk.lastAcquire = r;
     switch (r) {
     case VK_SUCCESS:
@@ -2173,18 +2177,18 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
     if (vk.hdrPropertiesDirty && vk.surface != VK_NULL_HANDLE) checkHdrOutput();
     if(vk.swapchain && bufferedPresentation()!=vk.bufferedMode)vk.swapchainStale=1;
     int speedup = speedupEnabled();
-    int radeonWindow = !speedup && radeonFifoWindow();
-    if(vk.copyQueue && hostPresent.realtime && (speedup || (radeonWindow && copyPresent.fifoFallback))) {
+    uint64_t fifoLimitNs = speedup ? 0 : radeonFifoLimitNs();
+    if(vk.copyQueue && hostPresent.realtime && (speedup || (fifoLimitNs && copyPresent.fifoFallback))) {
         checkWindowSize();
         if(vk.swapchainStale || (vk.swapchain==VK_NULL_HANDLE && SDL_GetTicksNS()>=vk.swapchainRetryNs))recreateSwapchain();
     }
     int copyAvailable = presentCopyAvailable();
-    int observeFifo = radeonWindow && copyAvailable && vk.presentMode == VK_PRESENT_MODE_FIFO_KHR;
-    if (!observeFifo) resetFifoFallback();
+    if (!copyAvailable || vk.presentMode != VK_PRESENT_MODE_FIFO_KHR) fifoLimitNs = 0;
+    if (!fifoLimitNs) resetFifoFallback();
     /* A driver can hold the game thread in a FIFO acquire far beyond its
      * timeout. Use two final-picture slots after repeated stalls and keep
      * the direct path for a healthy swapchain. Recreating it starts fresh. */
-    int fifoFallback = observeFifo && copyPresent.fifoFallback;
+    int fifoFallback = fifoLimitNs && copyPresent.fifoFallback;
     int copyWanted = copyAvailable && (speedup || fifoFallback);
     if(vk.testLeakAt != 0 && vblank >= vk.testLeakAt && copyWanted) {
         /* XG_PRESENT_TEST on the copy path: the worker's acquires time out. */
@@ -2216,7 +2220,7 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
          * replay's capacity guard preserves this acquire semaphore. */
         if(frame()->recording)submitFrame(NULL,NULL);
         FrameCtx* target=frame();recording();
-        if(!acquireImage(target->acquired,&earlyImage,vblank,observeFifo)) { submitFrame(NULL,NULL);return; }
+        if(!acquireImage(target->acquired,&earlyImage,vblank,fifoLimitNs)) { submitFrame(NULL,NULL);return; }
         early=1;vk.presentAcquired=1;
     }
     /* Prepare before acquiring: snapshot replay may roll command buffers
@@ -2267,7 +2271,7 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
     else
         cmd = recording();
     uint32_t index = early?earlyImage:0;
-    int shown = kind==2?0:copy?1:early?1:acquireImage(f->acquired,&index,vblank,observeFifo);
+    int shown = kind==2?0:copy?1:early?1:acquireImage(f->acquired,&index,vblank,fifoLimitNs);
     int w, h;
     if (shown) {
         w = (int)vk.swapchainExtent.width;

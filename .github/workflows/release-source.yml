@@ -12,7 +12,8 @@ name: Release source
 # legacy, attach the files to the release as they always have (replacing
 # same-named files). Only a dispatch that selects upload_mode draft takes the
 # draft route: it needs an existing draft release for the tag (made, with its
-# notes, by the release integrator), adds this job's four files to it without
+# notes, by the release integrator), looks it up before anything is archived or
+# attested (no draft for the tag stops the job there), adds this job's four files to it without
 # replacing any file, then downloads exactly those four and checks their names
 # and bytes and the checksum against the tarball. It never creates, edits or
 # publishes a release and leaves the notes and every other file as they are.
@@ -100,6 +101,35 @@ jobs:
             exit 1
           fi
           echo "route=$route" >> "$GITHUB_OUTPUT"
+
+      # The draft route looks the draft up first: no release for the tag, a
+      # release that is not a draft, or another tag stops the job here, before
+      # anything is archived or an attestation is requested. The draft step
+      # below looks again (the draft can change in between).
+      - name: Look up the draft release for the tag
+        id: draft-release
+        if: steps.route.outputs.route == 'draft'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          state="$RUNNER_TEMP/draft-lookup"
+          mkdir "$state"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft > "$state/release.json"; then
+            echo "::error::no release found for $TAG: the draft route needs an existing draft"
+            exit 1
+          fi
+          python3 -I -c '
+          import json, sys
+          tag, path = sys.argv[1:]
+          try:
+              rel = json.load(open(path))
+          except ValueError:
+              rel = None
+          if not isinstance(rel, dict) or rel.get("tagName") != tag or rel.get("isDraft") is not True:
+              print("::error::" + tag + ": not a draft release for this tag; nothing was archived or attested")
+              sys.exit(1)
+          ' "$TAG" "$state/release.json"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

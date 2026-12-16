@@ -115,6 +115,111 @@ static int run(void) {
     polls(1, &reports, &recoveries);
     CHECK(recoveries == 1);
 
+    /* From here the platform tells the pause and the return itself
+     * (stallAway, Android's activity pause and resume: xg-083gy), and SDL's
+     * events can come late: the game thread delivers them from its pump, and
+     * it may be blocked before it gets there. */
+
+    /* (a) Away and back between two polls, told directly: no report, and the
+     * first safe point after it is no recovery. */
+    reports = recoveries = 0;
+    heartbeat++;
+    polls(1, &reports, &recoveries);
+    polls(limit / 2, &reports, &recoveries);
+    stallAway(1);
+    stallAway(0);
+    polls(limit - 1, &reports, &recoveries);
+    CHECK(reports == 0);
+    heartbeat++;
+    polls(1, &reports, &recoveries);
+    CHECK(reports == 0 && recoveries == 0);
+
+    /* (b) A stall already reported before the pause was known: the pause and
+     * the return, then the game moves on, is no recovery for the time away. */
+    polls(limit, &reports, &recoveries);
+    CHECK(reports == 1);
+    stallAway(1);
+    polls(3 * limit, &reports, &recoveries);
+    CHECK(reports == 1);
+    stallAway(0);
+    polls(limit / 2, &reports, &recoveries);
+    heartbeat++;
+    polls(1, &reports, &recoveries);
+    CHECK(reports == 1 && recoveries == 0);
+    /* The same with the pause and the return both told between two polls. */
+    polls(limit, &reports, &recoveries);
+    CHECK(reports == 2);
+    stallAway(1);
+    stallAway(0);
+    heartbeat++;
+    polls(1, &reports, &recoveries);
+    CHECK(reports == 2 && recoveries == 0);
+    /* And the count starts again from the return: a stall after it is
+     * reported a full limit after the return, and recovered. */
+    polls(limit, &reports, &recoveries);
+    CHECK(reports == 3);
+    stallAway(1);
+    polls(limit, &reports, &recoveries);
+    stallAway(0);
+    polls(1, &reports, &recoveries); /* the poll that sees the return */
+    polls(limit - 1, &reports, &recoveries);
+    CHECK(reports == 3);
+    polls(1, &reports, &recoveries);
+    CHECK(reports == 4 && recoveries == 0);
+    heartbeat++;
+    polls(1, &reports, &recoveries);
+    CHECK(recoveries == 1);
+
+    /* (c) Delayed delivery: the direct notices come at the pause and the
+     * return, with the game thread blocked across both; SDL's events come
+     * only after the return, once the game thread pumps. */
+    reports = recoveries = 0;
+    heartbeat++;
+    polls(1, &reports, &recoveries);
+    polls(limit / 2, &reports, &recoveries); /* blocked before the pump */
+    stallAway(1);
+    polls(3 * limit, &reports, &recoveries);
+    CHECK(reports == 0);
+    stallAway(0);
+    polls(limit - 1, &reports, &recoveries);
+    CHECK(reports == 0);
+    heartbeat++;
+    polls(1, &reports, &recoveries);
+    CHECK(reports == 0 && recoveries == 0);
+    CHECK(app(SDL_EVENT_WILL_ENTER_BACKGROUND));
+    CHECK(app(SDL_EVENT_DID_ENTER_BACKGROUND));
+    heartbeat++;
+    polls(1, &reports, &recoveries);
+    CHECK(app(SDL_EVENT_WILL_ENTER_FOREGROUND));
+    CHECK(app(SDL_EVENT_DID_ENTER_FOREGROUND));
+    heartbeat++;
+    polls(1, &reports, &recoveries);
+    CHECK(reports == 0 && recoveries == 0);
+    /* A late "to the background" hides no stall in the foreground, and a late
+     * "back" takes no recovery away from one. */
+    CHECK(app(SDL_EVENT_WILL_ENTER_BACKGROUND));
+    polls(limit, &reports, &recoveries);
+    CHECK(reports == 1);
+    CHECK(app(SDL_EVENT_DID_ENTER_FOREGROUND));
+    heartbeat++;
+    polls(1, &reports, &recoveries);
+    CHECK(reports == 1 && recoveries == 1);
+
+    /* (d) A stall in the foreground with no pause: reported at the limit,
+     * once, then recovered, as before. */
+    reports = recoveries = 0;
+    heartbeat++;
+    polls(1, &reports, &recoveries);
+    polls(limit - 1, &reports, &recoveries);
+    CHECK(reports == 0);
+    polls(1, &reports, &recoveries);
+    CHECK(reports == 1);
+    polls(limit, &reports, &recoveries);
+    CHECK(reports == 1 && recoveries == 0);
+    heartbeat++;
+    polls(1, &reports, &recoveries);
+    CHECK(reports == 1 && recoveries == 1);
+
     /* The off values: no limit, so no watch. These leave the poll interval
      * alone (they are not under 300 ms and above 0). */
     CHECK(stallSetup("0") == 0);

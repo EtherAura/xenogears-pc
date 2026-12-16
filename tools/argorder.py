@@ -45,6 +45,10 @@ MOD = re.compile(rf"(?:\+\+|--)\s*(?P<pre>{IDENT})|(?P<post>{IDENT})\s*(?:\+\+|-
 IMPURE = re.compile(r"\b(rand|\w*[Rr]andom\w*)\s*\(")
 NOT_CALLS = {"if", "while", "for", "switch", "return", "sizeof", "ANIM_WORD_ARG", "defined"}
 
+# Match quoted tokens and line comments first so their contents cannot open
+# a block comment. Only block comments need masking for directive recognition.
+COMMENT_TOKENS = re.compile(r'''"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|//[^\n]*|(/\*.*?\*/)''', re.S)
+
 
 def resolve(text: str, ver: str) -> str:
     """Blank the lines of #if branches the PC build of `ver` doesn't compile."""
@@ -58,17 +62,21 @@ def resolve(text: str, ver: str) -> str:
         if "?" in cond or names - set(known):
             return None
         expr = re.sub(r"[A-Za-z_]\w*", lambda m: str(known[m.group(0)]), cond)
-        expr = expr.replace("&&", " and ").replace("||", " or ").replace("!", " not ")
+        expr = expr.replace("&&", " and ").replace("||", " or ")
+        expr = re.sub(r"!(?!=)", " not ", expr)
         try:
             return bool(eval(expr, {"__builtins__": {}}))  # noqa: S307 (digits and operators only)
         except Exception:  # noqa: BLE001
             return None
 
+    directive_text = COMMENT_TOKENS.sub(
+        lambda m: re.sub(r"[^\n]", " ", m[0]) if m[1] else m[0], text
+    )
     out, stack = [], []   # stack: (parent emits, this branch emits, a branch was taken, known)
-    for line in text.split("\n"):
+    for line, directive_line in zip(text.split("\n"), directive_text.split("\n")):
         m = re.match(r"\s*#\s*(ifdef|ifndef|if|elif|else|endif)\b(.*)", line)
         emit = all(s[1] for s in stack)
-        if m:
+        if m and directive_line.lstrip().startswith("#"):
             kind, rest = m.group(1), m.group(2)
             if kind in ("if", "ifdef", "ifndef"):
                 if kind == "if":
@@ -81,12 +89,14 @@ def resolve(text: str, ver: str) -> str:
                 stack.append([emit, True if v is None else v, bool(v), v is not None])
             elif kind == "elif" and stack:
                 s = stack[-1]
-                v = value(rest)
-                if not s[3] or v is None:
-                    s[1], s[3] = True, False
+                if s[2]:
+                    s[1] = False
                 else:
-                    s[1] = v and not s[2]
-                    s[2] = s[2] or v
+                    v = value(rest)
+                    if not s[3] or v is None:
+                        s[1], s[3] = True, False
+                    else:
+                        s[1] = s[2] = v
             elif kind == "else" and stack:
                 s = stack[-1]
                 s[1] = (not s[2]) if s[3] else True
@@ -99,12 +109,15 @@ def resolve(text: str, ver: str) -> str:
 
 
 def strip(text: str) -> str:
-    """Comments and string contents become spaces; line breaks stay."""
-    text = re.sub(r"/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
-    text = re.sub(r"//[^\n]*", "", text)
-    text = re.sub(r"\"(\\.|[^\"\\\n])*\"", '""', text)
-    text = re.sub(r"'(\\.|[^'\\\n])*'", "0", text)
-    return text
+    """Blank comments and replace literals with placeholders, preserving line breaks."""
+    def replace(match: re.Match[str]) -> str:
+        token = match[0]
+        if token[0] == "/":
+            return re.sub(r"[^\n]", " ", token)
+        placeholder = '""' if token[0] == '"' else "0"
+        return placeholder + "\n" * token.count("\n")
+
+    return COMMENT_TOKENS.sub(replace, text)
 
 
 def split_args(s: str) -> list[str]:

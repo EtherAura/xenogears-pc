@@ -104,6 +104,8 @@ class SaveCaseTest(TestCase):
         for first, second, expected_attempts in (
             ("watchdog", "ok", 2), ("watchdog", "watchdog", 2), ("crash", "ok", 1),
             ("wrong-vblank", "ok", 1), ("watchdog", "missing-slot", 2),
+            ("gpu-stage", "ok", 2), ("gpu-stage", "gpu-stage", 2),
+            ("failed-save", "ok", 1), ("other-stage", "ok", 1), ("stage-only", "ok", 1),
         ):
             with self.subTest(first=first, second=second), TemporaryDirectory() as tmp:
                 work = Path(tmp) / "save"
@@ -118,13 +120,17 @@ class SaveCaseTest(TestCase):
                     states.mkdir()
                     run.mkdir()
                     slot = states / "slot1.xgs"
-                    if outcome != "missing-slot":
+                    if outcome not in ("missing-slot", "failed-save"):
                         slot.write_text(outcome)
                     log = f"state: saving {slot} at vblank 700\n"
-                    if outcome in ("watchdog", "wrong-vblank"):
-                        vblank = end if outcome == "watchdog" else end - 1
-                        log += (f"quit at: vblank {vblank} (XG_QUIT_AT)\n"
-                                "xenogears: quit did not finish in time (stuck in: GPU shutdown), exiting now\n")
+                    if outcome in ("watchdog", "wrong-vblank", "gpu-stage", "failed-save", "other-stage", "stage-only"):
+                        vblank = end - 1 if outcome == "wrong-vblank" else end
+                        log += f"quit at: vblank {vblank} (XG_QUIT_AT)\n"
+                        if outcome != "watchdog":
+                            log += "xenogears: GPU shutdown stage: waiting for submitted work\n"
+                        if outcome != "stage-only":
+                            step = "SDL_Quit" if outcome == "other-stage" else "GPU shutdown"
+                            log += f"xenogears: quit did not finish in time (stuck in: {step}), exiting now\n"
                     (run / "port.log").write_text(log)
                     return int(outcome not in ("ok", "missing-slot"))
 
@@ -133,7 +139,7 @@ class SaveCaseTest(TestCase):
                 with (patch.object(su.corpus, "disc_path", return_value=Path("disc.cue")),
                       patch.object(su.corpus, "write_pad"),
                       patch.object(su.sc, "read_trailer", return_value={"safePoint": 0x100})):
-                    if first == "watchdog" and second == "ok":
+                    if first in ("watchdog", "gpu-stage") and second == "ok":
                         slot, saved, safe_point = su.save_case(build, case, work)
                         self.assertEqual((slot.read_text(), saved, safe_point), ("ok", 700, 0x100))
                     else:

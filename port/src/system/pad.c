@@ -102,6 +102,7 @@
 
 #include "cd/cd.h"
 #include "common.h"
+#include "gamestack.h"
 #include "gpu/gpu.h"
 #include "l10n.h" /* N_: the notices (gpu.h presentNotice) */
 #include "mouse.h"
@@ -1072,12 +1073,46 @@ static void menuButton(const SDL_GamepadButtonEvent* b) {
     }
 }
 
+/* SDL_PollEvent on the thread's own stack (gamestack.h gameStackOnHost): the game runs on SDL's main thread
+ * (main.c), so the poll is on the thread SDL asks for, but on the game's stack; SDL's pump runs Java on
+ * Android (its input-device poll every few seconds: a binder call on the calling thread once a controller
+ * came or went), which CheckJNI refuses from a stack other than the thread's (xg-loou). Only the poll moves:
+ * each event is still handled on the game's stack, in the same order, at the same point of the vblank.
+ * The call's arguments are the calling thread's (as rumble.c's): only the game thread polls. */
+static _Thread_local struct {
+    SDL_Event* event;
+    bool got;
+#if XG_TEST_HOOKS
+    void (*probe)(void);
+#endif
+} pollCall;
+
+static void pollNow(void) {
+#if XG_TEST_HOOKS
+    if (pollCall.probe != NULL) pollCall.probe(); /* the pad test: where the poll runs */
+#endif
+    pollCall.got = SDL_PollEvent(pollCall.event);
+}
+
+static bool pollEvent(SDL_Event* e) {
+    pollCall.event = e;
+    gameStackOnHost(pollNow);
+    return pollCall.got;
+}
+
+#if XG_TEST_HOOKS
+/* The pad test's: fn() runs just before each SDL_PollEvent, on the stack and thread that polls. */
+void padTestPollProbe(void (*fn)(void)) {
+    pollCall.probe = fn;
+}
+#endif
+
 /* The window's events; the settings menu takes its input first while open. */
 void padPumpEvents(void) {
     SDL_Event e;
 
     netplayIdle(); /* a netplay session: kept alive through the menu and pauses (netplay.c) */
-    while (SDL_PollEvent(&e)) {
+    while (pollEvent(&e)) {
         if (padLog != NULL && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP)) {
             fprintf(padLog, "key %u %s %s%s\n", hwVSyncCount(), SDL_GetScancodeName(e.key.scancode),
                     e.key.down ? "down" : "up", e.key.repeat ? " repeat" : "");

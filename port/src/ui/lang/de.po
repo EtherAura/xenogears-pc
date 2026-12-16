@@ -7207,6 +7207,21 @@ msgid "Last movie: disc %d stream %d: pictures from the pack."
 msgstr "Letztes Video: Disc %d, Stream %d: Bilder aus dem Paket."
 
 #: port/src/ui/movies.cpp
+msgctxt "movie pack format"
+msgid "AV1 video"
+msgstr "AV1-Video"
+
+#: port/src/ui/movies.cpp
+msgctxt "movie pack format"
+msgid "AV1 video (no decoder in this build)"
+msgstr "AV1-Video (kein Decoder in dieser Version)"
+
+#: port/src/ui/movies.cpp
+msgctxt "movie pack format"
+msgid "pictures"
+msgstr "Bilder"
+
+#: port/src/ui/movies.cpp
 #, c-format
 msgid ""
 "%s, %dx%d: %llu shown, %llu frames without one, %llu read late (the "
@@ -14115,6 +14130,7 @@ msgid ""
 msgstr ""
 "Eine US-Disc startet die US-Fassung: Die Einrichtung öffnet sich dafür neu, "
 "mit deren Sprachen."
+
 #: port/src/ui/sections.cpp
 msgid ""
 "Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "

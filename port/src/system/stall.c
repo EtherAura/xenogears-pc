@@ -15,8 +15,9 @@
  * While a stall lasts it serves SIGUSR1's VRAM dump itself
  * (gpuServeStalledDump), since no vblank comes to do it. XG_STALL_MS under
  * 10 (0, negative or not a number too): off.
- * In the background (SDL's app lifecycle events) it says nothing: SDL holds
- * the game thread there on purpose (xg-mrj.3.19).
+ * In the background (SDL's app lifecycle events, or the platform's own pause
+ * and resume through stallAway) it says nothing: SDL holds the game thread
+ * there on purpose (xg-mrj.3.19, xg-083gy).
  *
  * A short XG_STALL_MS (under a second) finds the host's hitches instead: a
  * game thread blocked for longer than the sound's queue (60 for the 60 ms
@@ -237,8 +238,25 @@ void stallNameOf(void* p, char* out, size_t size) {
  * return: the watch takes it from an event watch, called as the event is
  * sent, on whichever thread sends it. It writes only the two counters. */
 
-static SDL_AtomicInt away;        /* 1 from "to the background" until "back" */
-static SDL_AtomicInt awayChanges; /* changes of `away` (a stay shorter than a poll too) */
+static SDL_AtomicInt away;        /* SDL's events: 1 from "to the background" until "back" */
+static SDL_AtomicInt awayDirect;  /* stallAway's: the same, told by the platform itself */
+static SDL_AtomicInt direct;      /* 1 once stallAway has been called: awayDirect says it */
+static SDL_AtomicInt awayChanges; /* changes of the one that says it (a stay shorter than a poll too) */
+
+/* On Android SDL's lifecycle events come from the game thread's pump, which
+ * can be blocked before it gets to them: the watch would see no pause at all
+ * (a stall reported in the background, a "recovery" for the time away on the
+ * return: xg-083gy). The platform's own pause and resume tell it here, on
+ * their own thread, at once. From the first such notice on, SDL's events
+ * (late ones too) change nothing the watch reads. Each writer stores only its
+ * own atomics, the poll only reads: no half-written state between threads. */
+void stallAway(int to) {
+    to = to != 0;
+    SDL_SetAtomicInt(&direct, 1);
+    if (SDL_SetAtomicInt(&awayDirect, to) != to) {
+        SDL_AddAtomicInt(&awayChanges, 1);
+    }
+}
 
 static bool SDLCALL onLifecycle(void* user, SDL_Event* e) {
     int to;
@@ -255,7 +273,7 @@ static bool SDLCALL onLifecycle(void* user, SDL_Event* e) {
     default:
         return true;
     }
-    if (SDL_SetAtomicInt(&away, to) != to) {
+    if (SDL_SetAtomicInt(&away, to) != to && !SDL_GetAtomicInt(&direct)) {
         SDL_AddAtomicInt(&awayChanges, 1);
     }
     return true;
@@ -305,7 +323,7 @@ static void report(int polls, int dumped) {
 
 int stallPoll(void) {
     int changes = SDL_GetAtomicInt(&awayChanges);
-    int isAway = SDL_GetAtomicInt(&away);
+    int isAway = SDL_GetAtomicInt(SDL_GetAtomicInt(&direct) ? &awayDirect : &away);
     uint32_t now = hwHeartbeat();
 
     if (isAway || changes != seenChanges) {

@@ -616,6 +616,13 @@ static void* loadGame(const char* name) {
     info.flags = ANDROID_DLEXT_RESERVED_ADDRESS;
     info.reserved_addr = base + LIBRARY_AT;
     info.reserved_size = LOAD_RESERVE - LIBRARY_AT;
+    /* One game library per process, loaded once and never unloaded: nothing here calls dlclose
+     * (tools/test_android_loader_dlclose.py fails if anything under port/android/loader does).
+     * Android's linker documentation warns that unloading and reloading a native library in one
+     * process can crash when thread-local destructors run or worker threads are still alive, and
+     * Android offers no public way to keep two libraries' duplicate symbols apart. So the region
+     * (US or Japanese) is picked before this first load, and changing region restarts the app's
+     * process; it never unloads one game library to open the other. */
     void* h = android_dlopen_ext(name, RTLD_NOW | RTLD_LOCAL, &info);
     if (h == NULL) {
         fprintf(stderr, "loader: %s: %s\n", name, dlerror());

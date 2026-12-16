@@ -56,6 +56,11 @@ uint32_t hwHeartbeat(void);   /* hw.c: safe points so far (any thread) */
 enum { STALL_QUIET, STALL_REPORTED, STALL_RECOVERED };
 int stallSetup(const char* ms);
 int stallPoll(void);
+/* The app goes to the background (1) or comes back (0), told by the
+ * platform's own pause and resume (any thread, not the game thread's event
+ * pump, which can be late: xg-083gy). Once told this way, SDL's lifecycle
+ * events no longer say where the app is. */
+void stallAway(int away);
 
 /* slowdown.c: the PS1's frame timing replayed from a Redux log (XG_SLOWDOWN). */
 void slowdownVSync(int32_t arg);     /* each VSync call, before it does anything */

@@ -111,6 +111,29 @@ vec3 filterBicubic(ivec2 f, ivec2 size, ivec2 dest) {
 vec4 xbrPixel(ivec2 s) { return vec4(filterPixel(s), 255.0); }
 #include "edge.glsl"
 
+bool xbrLoad(ivec2 e, ivec2 size) {
+    ivec2 last = size - 1;
+    for (int d = -1; d <= 1; d++) {
+        xbrYuv[12 + d] = xbrMetric(xbrPixel(clamp(e + ivec2(d, 0), ivec2(0), last)));
+    }
+    for (int d = -1; d <= 1; d += 2) {
+        xbrYuv[12 + 5 * d] = xbrMetric(xbrPixel(clamp(e + ivec2(0, d), ivec2(0), last)));
+    }
+    if (xbrFlat()) {
+        return false;
+    }
+    for (int dy = -2; dy <= 2; dy++) {
+        for (int dx = -2; dx <= 2; dx++) {
+            if ((abs(dx) != 2 || abs(dy) != 2) &&
+                !(dy == 0 && abs(dx) <= 1) && !(dx == 0 && abs(dy) <= 1)) {
+                vec4 c = xbrPixel(clamp(e + ivec2(dx, dy), ivec2(0), last));
+                xbrYuv[(dy + 2) * 5 + dx + 2] = xbrMetric(c);
+            }
+        }
+    }
+    return true;
+}
+
 // codes: the first word of the picture's codes (row after row) through
 // filterWord, or -1 to find them here.
 vec3 filterXbr(ivec2 f, ivec2 size, ivec2 dest, int codes) {

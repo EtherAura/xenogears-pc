@@ -4,7 +4,10 @@ battle starts at 1x and keeps a speed of its own; a random one runs at the
 saved speed. The production controller, battle class (gameplay.c) and settings
 on the stepped clock, CPU only.
 
-    python tools/test_story_battle_speed.py --ver us|jp [--build DIR]
+    python tools/test_story_battle_speed.py --ver us|jp [--build DIR] [--scratch DIR2]
+
+(--scratch: the test's own builds and settings files elsewhere than
+DIR/storyspeed, e.g. when DIR's disk is full.)
 
 1. Builds port/src/system/test/storyspeedtest.c with the commands ninja has
    for battlespeedtest (the same sources beside the test: settings.c and
@@ -20,6 +23,17 @@ on the stepped clock, CPU only.
      no-load-reset       a state's load leaves it
      step-writes         the control writes the setting in a scripted battle
      override-dropped    XG_BATTLE_SPEED no longer holds a scripted battle
+     no-story-note       a scripted battle's first frame asks for no corner note
+     note-on-random      ... or a random battle's does too
+     off-acts            the policy acts with Battle speed off
+     key-skips-story     the key does not step a scripted battle
+     chord-skips-story   the pad's chord does not step a scripted battle
+3. Both engines: the game C that feeds the class and the frames (the field's
+   and the world map's encounter roll, battleMain's chain flag and start,
+   battleRender's frame) calls the same hooks in the same functions in src/
+   (the Original engine) and engine/ (the Enhanced); everything after the
+   hooks (port/src/system, port/src/game) is one source for both. Negative
+   controls: an engine/ copy without any one of those lines must fail.
 
 No disc, GPU, emulator or wall clock. Exit 0 when everything held.
 """
@@ -61,7 +75,74 @@ MUTANTS = [
     ("step-writes", CONTROLLER, [(STEP, STEP + "        battleSpeedSetChosen(story.speed);\n")], "plain", "scripted"),
     ("override-dropped", CONTROLLER, [("        story.exempt = env != NULL && env[0] != '\\0';\n",
                                        "        story.exempt = 0;\n")], "override", "override"),
+    ("no-story-note", CONTROLLER,
+     [("        story.noted = 1; /* a scripted battle's first frame: 1x, whatever the saved speed */\n        storyNote();\n",
+       "        story.noted = 1;\n")], "plain", "scripted"),
+    ("note-on-random", CONTROLLER, [("    if (!story.noted && storyBattle() && !netplayActive()) {\n",
+                                     "    if (!story.noted && battleSpeedChosen() > 0 && !netplayActive()) {\n")],
+     "plain", "random"),
+    ("off-acts", CONTROLLER,
+     [("    return battleSpeedChosen() > 0 && !story.exempt && pcGameplayBattleClass != NULL &&\n",
+       "    return !story.exempt && pcGameplayBattleClass != NULL &&\n")], "plain", "scripted"),
+    ("key-skips-story", CONTROLLER, [("    if (keyIs(&control.battle, scancode, mods) && battleSpeedStep()) {\n",
+                                      "    if (keyIs(&control.battle, scancode, mods) && !storyBattle() && battleSpeedStep()) {\n")],
+     "plain", "scripted"),
+    ("chord-skips-story", CONTROLLER,
+     [("    if (chordDown(control.battle.button, buttons, down) && battleSpeedStep()) {\n",
+       "    if (chordDown(control.battle.button, buttons, down) && !storyBattle() && battleSpeedStep()) {\n")],
+     "plain", "scripted"),
 ]
+
+# The game C's hooks (part 3): a file under src/ and engine/src/, the function, and the call, in order.
+HOOKS = [
+    ("field/f_80078B5C.c", "checkForRandomEncounterTick", ["PC_ONLY(pcGameplayRandomBattle(i));"]),
+    ("worldmap/w_800736DC.c", "rollWorldmapRandomEncounter", ["PC_ONLY(pcGameplayRandomBattle(k));"]),
+    ("battle/b_80070E2C.c", "battleMain",
+     ["pcChained = battleInitVar0 != 0;", "pcGameplayBattleStart(requestedBattleConfig, pcChained);"]),
+    ("battle/b_800BD1FC.c", "battleRender", ["pcBattleSpeedFrame();"]),
+]
+TREES = {"Original": ROOT / "src", "Enhanced": ROOT / "engine/src"}
+
+
+def body(text: str, func: str) -> list[str] | None:
+    """The code lines of func's definition (comments cut), or None."""
+    lines = text.splitlines()
+    head = re.compile(rf"^[A-Za-z].*\b{re.escape(func)}\([^;]*\) \{{$")
+    for i, line in enumerate(lines):
+        if head.match(line):
+            out = []
+            for code in lines[i + 1:]:
+                if code == "}":
+                    return out
+                out.append(re.sub(r"/\*.*?\*/|//.*$", "", code).strip())
+            return None
+    return None
+
+
+def hooks_missing(text: str, func: str, calls: list[str]) -> str | None:
+    """None when func calls each of calls once, in that order; else what is wrong."""
+    code = body(text, func)
+    if code is None:
+        return f"no {func}"
+    at = []
+    for call in calls:
+        n = code.count(call)
+        if n != 1:
+            return f"{func} has `{call}` {n} times"
+        at.append(code.index(call))
+    return None if at == sorted(at) else f"{func}'s calls out of order"
+
+
+def engines() -> None:
+    for rel, func, calls in HOOKS:
+        for tree, top in TREES.items():
+            wrong = hooks_missing((top / rel).read_text(), func, calls)
+            check(wrong is None, f"{tree} engine: {rel} {func} calls {', '.join(calls)}", wrong or "")
+        enhanced = (TREES["Enhanced"] / rel).read_text()
+        for call in calls:
+            dropped = "\n".join(line for line in enhanced.splitlines() if call not in line)
+            check(dropped != enhanced and hooks_missing(dropped, func, calls) is not None,
+                  f"control engine-{func}: engine/src/{rel} without `{call}` fails")
 
 check = Checks()
 
@@ -91,10 +172,11 @@ def commands(build_dir: Path) -> list[str] | None:
     return compiles + links
 
 
-def build(build_dir: Path, cmds: list[str], name: str, path: Path | None, edits: list[tuple[str, str]]) -> Path | None:
-    """The test in build_dir/storyspeed/<name>, over a changed copy of `path` (None: the files as they are)."""
-    rel = f"storyspeed/{name}"
-    top = build_dir / rel
+def build(build_dir: Path, scratch: Path, cmds: list[str], name: str, path: Path | None,
+          edits: list[tuple[str, str]]) -> Path | None:
+    """The test in scratch/<name>, over a changed copy of `path` (None: the files as they are)."""
+    top = scratch / name
+    rel = str(top)  # (absolute: the commands run in build_dir)
     shutil.rmtree(top, ignore_errors=True)
     (top / "system/test").mkdir(parents=True)
     swap = {str(HOST): str(TEST)}
@@ -133,11 +215,11 @@ def build(build_dir: Path, cmds: list[str], name: str, path: Path | None, edits:
     for used in (copy, CONTROLLER if path != CONTROLLER else None, GAMEPLAY if path != GAMEPLAY else None,
                  SYSTEM / "settings.c"):
         if used is not None and not check(str(used) in read, f"{name}: the build read {used.relative_to(ROOT)}"
-                                          if used.is_relative_to(ROOT) and not used.is_relative_to(build_dir)
-                                          else f"{name}: the build read the copy {used.relative_to(build_dir)}"):
+                                          if not used.is_relative_to(top)
+                                          else f"{name}: the build read the copy {used.relative_to(scratch)}"):
             return None
     exes = [e for e in (top / EXE, top / f"{EXE}.exe") if e.is_file()]
-    return exes[0] if check(bool(exes), f"{name}: built {rel}/{EXE}") else None
+    return exes[0] if check(bool(exes), f"{name}: built {top}/{EXE}") else None
 
 
 def launch(exe: Path, work: Path, mode: str) -> tuple[subprocess.CompletedProcess, Path]:
@@ -165,6 +247,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ver", choices=("us", "jp"), default="us")
     ap.add_argument("--build", help="a configured build of that version (default build/pc/gates[-jp])")
+    ap.add_argument("--scratch", help="where the test's builds and settings files go (default DIR/storyspeed)")
     args = ap.parse_args()
     build_dir = Path(args.build).resolve() if args.build else ROOT / "build/pc" / ("gates" if args.ver == "us" else "gates-jp")
 
@@ -178,10 +261,11 @@ def main() -> int:
         return 1
     check(all(f"-DVERSION_{args.ver.upper()}" in c for c in cmds[:3]), f"they compile for VERSION_{args.ver.upper()}")
 
-    exe = build(build_dir, cmds, "production", None, [])
+    scratch = Path(args.scratch).resolve() if args.scratch else build_dir / "storyspeed"
+    exe = build(build_dir, scratch, cmds, "production", None, [])
     if exe is None:
         return 1
-    work = build_dir / "storyspeed/settings"
+    work = scratch / "settings"
     shutil.rmtree(work, ignore_errors=True)
     for mode, said in (("plain", r"Story battle speed: \d+ checks passed$"),
                        ("override", r"Story battle speed: \d+ checks passed \(override\)$")):
@@ -194,8 +278,10 @@ def main() -> int:
         check(got.get("battle_speed") == ("0" if mode == "plain" else "1") and not any("story" in k for k in got),
               f"{mode}: the file holds battle_speed and no story speed", str(got))
 
+    engines()
+
     for name, path, edits, mode, section in MUTANTS:
-        exe = build(build_dir, cmds, name, path, edits)
+        exe = build(build_dir, scratch, cmds, name, path, edits)
         if exe is None:
             continue
         p, _ = launch(exe, work / name, mode)

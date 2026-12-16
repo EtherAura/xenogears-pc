@@ -6,6 +6,7 @@
 #include "common.h"
 #ifdef PLATFORM_PC
 #include "pc_observe.h"
+#include "pc_backlog.h"
 #include "pc_gameplay.h"
 #include "pc_wide.h"
 #endif
@@ -522,6 +523,12 @@ s32 createDialogWindow(s16 x, s16 y, s32 dialogIndex, s32 windowIndex, s32 width
     }
 #ifdef PLATFORM_PC
     if (pcObserveWindow) pcObserveWindow(&gDialogWindows[windowIndex].m18_text, fieldMapNumber, fieldActorId, dialogIndex);
+    if (pcBacklogPortrait) {
+        POLY_FT4* face = &gDialogWindows[windowIndex].m444_portraitPoly[0];
+        pcBacklogPortrait(&gDialogWindows[windowIndex].m18_text,
+                          gDialogWindows[windowIndex].m494_hasPortrait == 1 ? gDialogWindows[windowIndex].m495_portrait : -1,
+                          face->u0, face->v0, face->clut, face->tpage, (gDialogWindows[windowIndex].m40C_flags & 0x20) != 0);
+    }
 #endif
     gDialogWindows[windowIndex].mA8_dialogPointer = getDialogParamPointer(rawFieldDialogBundle, dialogIndex);
     gDialogWindows[windowIndex].m40E_state = 0;

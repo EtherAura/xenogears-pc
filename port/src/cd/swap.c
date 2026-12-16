@@ -11,7 +11,9 @@
  * The other disc: disc2 (settings.ini, XG_DISC2 overrides; when the run did
  * not start on it), else the image beside the first one with "Disc 1" and
  * "Disc 2" exchanged in its path (bin/Xenogears (USA) (Disc 2)/Xenogears
- * (USA) (Disc 2).cue), else any image of the same release and the other disc
+ * (USA) (Disc 2).cue) or its file name's disc suffix ("-cd1" and "-cd2",
+ * "_disc1" and "_disc2": a patched image's preset kept, verify.h
+ * cdImageSibling), else any image of the same release and the other disc
  * number near it, whatever its name (verify.h cdFindImageBeside: its folder,
  * the folder above and the folders in that). Each candidate must verify as
  * the pair of the disc in the drive (verify.h cdVerifyPair). Not on Android,

@@ -43,7 +43,8 @@
 #    Enhanced alone in build/pc/win-<ver>-enhanced ($XG_WIN_BUILD_ENHANCED if
 #    set). Release, or with --debug Debug and unstripped. A build of both
 #    engines builds the Enhanced's part in a build inside it, <build>/enhanced;
-# 4. cmake --install of it into OUTDIR (default build/pc/dist/xenogears-<ver>-windows-x86_64):
+# 4. after the build and any required payload audit pass, clear OUTDIR
+#    (default build/pc/dist/xenogears-<ver>-windows-x86_64) and install with cmake:
 #    xenogears.exe (xenogears-enhanced.exe for the Enhanced alone), the state
 #    schema of each engine in it (xenogears.xgschema, xenogears-enhanced.xgschema),
 #    SDL3.dll, COPYING.txt (the port's licence), the libraries' licences (SDL3,
@@ -74,7 +75,7 @@ TYPE=Release
 OUT=
 DIST=0
 AUDIT=1
-TABLES=()
+TABLES=OFF
 ENGINE=both
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -82,7 +83,7 @@ while [ $# -gt 0 ]; do
         --debug) TYPE=Debug ;;
         --dist) DIST=1 ;;
         --no-audit) AUDIT=0 ;;
-        --write-tables) TABLES=(-DXG_WRITE_LINK_TABLES=ON) ;;
+        --write-tables) TABLES=ON ;;
         --engine) shift; case "${1:-}" in
                       original|enhanced|both) ENGINE="$1" ;;
                       *) echo "--engine takes original, enhanced or both" >&2; exit 1 ;;
@@ -122,21 +123,32 @@ log "Source lists"
 
 strip=()
 [ "$TYPE" = Release ] && strip=(--strip)
-rm -rf "$OUT"
 what="$ENGINE engine"
 [ "$ENGINE" = both ] && what="both engines"
 log "Building $VER, $what ($TYPE) in $BUILD"
 cmake -S "$ROOT/port" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE="$TYPE" -DXG_VERSION="$VER" -DXG_ENGINE="$ENGINE" \
-    -DXG_DIST="$dist" "${TABLES[@]}" -DPython3_EXECUTABLE="$PY" \
+    -DXG_DIST="$dist" -DXG_WRITE_LINK_TABLES="$TABLES" -DPython3_EXECUTABLE="$PY" \
     --toolchain "$ROOT/port/cmake/mingw-w64-x86_64.cmake" >/dev/null
 cmake --build "$BUILD"
 if [ "$DIST" = 1 ] && [ "$AUDIT" = 1 ]; then
     log "Checking $BUILD/$EXE (no retail data, no path of this machine)"
     "$PY" "$ROOT/tools/payloadcheck.py" --dist --build "$BUILD" --exe "$BUILD/$EXE"
 fi
+# CMake installs the runtime from the SDL3 package it resolved for this build.
+sdl3_dir="$(sed -n 's/^SDL3_DIR:[^=]*=//p' "$BUILD/CMakeCache.txt")"
+if [ -z "$sdl3_dir" ]; then
+    echo "SDL3_DIR not found in $BUILD/CMakeCache.txt" >&2
+    exit 1
+fi
+sdl3_license="$sdl3_dir/../../../share/licenses/SDL3/LICENSE.txt"
+if [ ! -f "$sdl3_license" ]; then
+    echo "SDL3 licence not found: $sdl3_license" >&2
+    exit 1
+fi
 log "Installing $EXE into $OUT"
+rm -rf "$OUT"
 cmake --install "$BUILD" --prefix "$OUT" "${strip[@]}" >/dev/null
-cp "$ROOT/tools/toolchain/mingw64/share/licenses/SDL3/LICENSE.txt" "$OUT/LICENSE-SDL3.txt"
+cp "$sdl3_license" "$OUT/LICENSE-SDL3.txt"
 cp "$ROOT/port/third_party/imgui/LICENSE.txt" "$OUT/LICENSE-imgui.txt"
 
 if [ "$VER" = JP ]; then disc="Xenogears (Japan) (Disc 1)"; else disc="Xenogears (USA) (Disc 1)"; fi
@@ -187,11 +199,20 @@ EOF
 
 log "Done: $OUT"
 ls -l "$OUT"
-# Each engine's netplay compatibility id: its build's, and a build of both has the Enhanced's inside it.
-compat() { printf '%s netplay compat: %s\n' "$1" "$(grep -o '0x[0-9a-f]*ull' "$2/gen/netplay_compat.h" | head -1)"; }
+# BEGIN netplay compatibility summary
+compat() {
+    local header="$2/gen/netplay_compat.h" id
+    [[ "$header" = /* ]] || header="$PWD/$header"
+    if id=$(grep -Eom1 '0x[0-9a-f]+ull' "$header" 2>/dev/null); then
+        printf '%s netplay compat: %s\n' "$1" "${id%%$'\n'*}"
+    else
+        printf 'warning: %s netplay compat: no ID in %s\n' "$1" "$header" >&2
+    fi
+}
 if [ "$ENGINE" = both ]; then
     compat original "$BUILD"
     compat enhanced "$BUILD/enhanced"
 else
     compat "$ENGINE" "$BUILD"
 fi
+# END netplay compatibility summary

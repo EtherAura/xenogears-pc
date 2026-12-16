@@ -813,14 +813,24 @@ class Runner:
         self.run("pad_profiletest-script-comment", b / "pad_profiletest", d, "script-comment", target="pad_profiletest")
         d = self.scratch("pad_replay_missed", "pad_profiletest-replay-missed")
         self.run("pad_profiletest-replay-missed", b / "pad_profiletest", d, "replay-missed", target="pad_profiletest")
+        d = self.scratch("pad_replay_live", "pad_profiletest-replay-live")
+        self.run("pad_profiletest-replay-live", b / "pad_profiletest", d, "replay-live", target="pad_profiletest")
         d = self.scratch("pad_script_replay", "pad_profiletest-script-replay")
         self.run("pad_profiletest-script-replay", b / "pad_profiletest", d, "script-replay", target="pad_profiletest")
+        d = self.scratch("pad_state_restore", "pad_profiletest-state-restore")
+        self.run("pad_profiletest-state-restore", b / "pad_profiletest", d, "state-restore", target="pad_profiletest")
         d = self.scratch("pad_ini", "pad_profiletest-ini")
         self.run("pad_profiletest-ini", b / "pad_profiletest", d, "ini", target="pad_profiletest")
         d = self.scratch("pad_camera", "pad_profiletest-camera")
         self.run("pad_profiletest-camera", b / "pad_profiletest", d, "camera", target="pad_profiletest")
         d = self.scratch("pad_field_camera", "pad_profiletest-field-camera")
         self.run("pad_profiletest-field-camera", b / "pad_profiletest", d, "field-camera", target="pad_profiletest")
+        d = self.scratch("pad_mouse_drag_threshold", "pad_profiletest-mouse-drag-threshold")
+        self.run("pad_profiletest-mouse-drag-threshold", b / "pad_profiletest", d, "mouse-drag-threshold",
+                 target="pad_profiletest")
+        d = self.scratch("pad_mouse_battle_confirm", "pad_profiletest-mouse-battle-confirm")
+        self.run("pad_profiletest-mouse-battle-confirm", b / "pad_profiletest", d, "mouse-battle-confirm",
+                 target="pad_profiletest")
         # Pad 1 follows the controller played last, outside two-player play (xenogears-pc #17).
         d = self.scratch("pad_follow", "pad_profiletest-follow")
         self.run("pad_profiletest-follow", b / "pad_profiletest", d, "follow", target="pad_profiletest")
@@ -865,6 +875,8 @@ class Runner:
             # Portrait registration (Perfect Works art to the sprite's framing) and the
             # faithfulness gate for redrawn portraits (synthetic sprites, no disc).
             self.run("portrait-tools", Path(sys.executable), ROOT / "tools" / "test_portrait_tools.py")
+            # The NB3 glyph stroke helper's masks, outline and reset option (synthetic masks, no art).
+            self.run("glyph-stroke-nb3", Path(sys.executable), ROOT / "tools" / "test_glyph_stroke_nb3.py")
 
         for t in ("glyphgputest", "texturepackgputest", "portraitgputest", "gputest", "card_biostest", "slangtest", "moviepacktest",
                   "presentfiltertest", "pipelinecachegputest", "driverfiltergputest"):
@@ -901,6 +913,12 @@ class Runner:
             self.run(seed, b / "fieldspeedtest", "--seed-field-choice", env=env, target="fieldspeedtest")
             self.run(select, b / "fieldspeedtest", "--select-field-off", mode, env=select_env, target="fieldspeedtest")
             self.run(read, b / "fieldspeedtest", "--expect-field", saved, "2", env=env, target="fieldspeedtest")
+
+        name = "transition-speed-settings-cache"
+        ini = self.scratch(name) / "settings.ini"
+        env = dict(self.env, XG_SETTINGS=str(ini))
+        env.pop("XG_SPEEDUP_TRANSITIONS", None)
+        self.run(name, b / "fieldspeedtest", "--transition-settings-cache", env=env, target="fieldspeedtest")
 
         # The game's text from other sources (xg-htn.35.22); with disc 1 images, a pack's round trip
         # (the JP one after the US one: every JP glyph has its character).

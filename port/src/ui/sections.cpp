@@ -2979,11 +2979,61 @@ const char* translationOnly() {
     return nullptr;
 }
 
+#ifndef __ANDROID__
+// The images the setup screen's own folder search left out (cd/setup.h cdSetupSkipped), kept short (each path's
+// last 255 bytes: its file name) so a later search for another purpose leaves what the screen shows as it is, and
+// shown in the interface's language of the moment (cdSetupSkipLine).
+struct SetupSkipped {
+    struct {
+        char path[256];
+        int kind;
+        char why[256];
+    } entry[CD_SETUP_SKIP_MAX];
+    int count, more;
+} setupSkipped;
+
+void setupKeepSkipped() {
+    const CdSetupSkip* skip = nullptr;
+    int more = 0;
+    int count = cdSetupSkipped(&skip, &more);
+    setupSkipped.count = 0;
+    for (int i = 0; skip != nullptr && i < count && i < (int)IM_COUNTOF(setupSkipped.entry); i++) {
+        auto& e = setupSkipped.entry[setupSkipped.count++];
+        size_t n = strlen(skip[i].path), keep = n < sizeof e.path ? n : sizeof e.path - 1;
+        memcpy(e.path, skip[i].path + n - keep, keep);
+        e.path[keep] = '\0';
+        e.kind = skip[i].kind;
+        snprintf(e.why, sizeof e.why, "%s", skip[i].why);
+    }
+    setupSkipped.more = more + (count - setupSkipped.count);
+}
+
+// Each image left out, its name and why, in the screen's error colour; "(+N)" when more were.
+void setupDrawSkipped() {
+    if (setupSkipped.count == 0) return;
+    char line[1024];
+    ImGui::PushStyleColor(ImGuiCol_Text, skin::textError);
+    for (int i = 0; i < setupSkipped.count; i++) {
+        const auto& e = setupSkipped.entry[i];
+        cdSetupSkipLine(e.path, e.kind, e.why, line, sizeof line);
+        wrappedText("%s", line);
+    }
+    if (setupSkipped.more > 0) {
+        snprintf(line, sizeof line, "(+%d)", setupSkipped.more);
+        wrappedText("%s", line);
+    }
+    ImGui::PopStyleColor();
+}
+#endif
+
 void searchImages() {
     char dir[4096];
     if (!cdSetupPath(setup.imageDir, dir, sizeof dir)) dir[0] = '\0';
     snprintf(setup.imageDir, sizeof setup.imageDir, "%s", dir);
     setup.foundCount = cdSetupFindImages(dir, setup.found, (int)IM_COUNTOF(setup.found));
+#ifndef __ANDROID__
+    setupKeepSkipped();
+#endif
     setup.searched = true;
     searchTextImages();
     int first, other;
@@ -4026,6 +4076,9 @@ void setupWizardStep1() {
     // starting disc's choices (the pick stays the one it started with), and those to read text from.
     if (!setup.searched && setup.imageDir[0]) {
         setup.foundCount = cdSetupFindImages(setup.imageDir, setup.found, (int)IM_COUNTOF(setup.found));
+#ifndef __ANDROID__
+        setupKeepSkipped();
+#endif
         setup.searched = true;
     }
     if (strcmp(setup.textsDir, setup.imageDir) != 0) {
@@ -4047,6 +4100,9 @@ void setupWizardStep1() {
             hint("Your unpatched Japanese discs. A translation's discs can go here as well.");
         if (setup.message.error && setup.message.text[0]) hint("%s", setup.message.text);
         else hint("Browse or type a folder path and press Enter.");
+#ifndef __ANDROID__
+        setupDrawSkipped();
+#endif
     }
     if (row("Starting disc")) {
         setupStartingDisc();
@@ -4380,6 +4436,9 @@ void setupDiscs() {
             }
             ImGui::EndDisabled();
         }
+#ifndef __ANDROID__
+        setupDrawSkipped();
+#endif
         hint("Choose the disc to start on; the other disc of the same release goes with it.%s",
              setup.region[0] ? tr(" This build plays its own release's images only.") : "");
     }

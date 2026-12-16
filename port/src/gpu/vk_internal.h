@@ -787,6 +787,12 @@ typedef struct {
      * begun, so a loss it meets changes nothing more. */
     int lost, closing;
     SDL_ThreadID thread;
+    /* VK_EXT_device_fault where the device offers it (createDevice): deviceLost writes the driver's report
+     * (devicefault.h) before the game ends. Off and NULL without it. */
+    int deviceFault;
+#ifdef VK_EXT_device_fault
+    PFN_vkGetDeviceFaultInfoEXT getDeviceFault;
+#endif
     /* The safe start's level for this start (vk_safestart.c, safestart.h): 0 the normal path; and whether
      * the pipelines' cache is left out (its file removed): at the start after one that died in setup, and at
      * the safest level. */
@@ -873,9 +879,9 @@ typedef struct {
     int32_t wideW, wideH;
     int32_t ditherX, ditherY; /* owned replay origin, in 1x target pixels */
     int32_t rasterScale; /* samples per native pixel in the COARSE shaders */
+    int32_t wideSplit; /* height of the first wide image, in hi-res pixels */
     /* Read by the DEPTH builds only (hires.frag): the scene depth image's
      * pixel (0, 0) in the target and its size, hi-res pixels. */
-    int32_t pad;
     int32_t depthX, depthY, depthW, depthH;
     int32_t sampleX, sampleY, sampleStride;
     uint32_t sampleEpoch;

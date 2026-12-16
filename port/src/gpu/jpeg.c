@@ -810,13 +810,11 @@ uint8_t* jpegDecode(const uint8_t* data, size_t size, int* w, int* h, int maxSid
             break;
         case 0xC9:
         case 0xCA:
+        case 0xCC:
             fail(d, "arithmetic-coded JPEG is not supported");
             break;
         case 0xC4:
             huffmanTables(d, s, n);
-            break;
-        case 0xCC:
-            fail(d, "arithmetic-coded JPEG is not supported");
             break;
         case 0xDB:
             quantTables(d, s, n);

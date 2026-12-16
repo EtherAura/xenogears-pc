@@ -17,6 +17,7 @@ constexpr int GAP = 8;
 struct Item {
     BacklogEntry e;
     int top, height; // in the content, game pixels
+    int textX;       // the text's left: BACKLOG_FACE_TEXT right of a portrait's face (at 0), else 0
 };
 
 inline int captionHeight(ImFont* font, const char* text, int width) {
@@ -35,6 +36,11 @@ int layout(std::vector<Item>& items, ImFont* font, int width, int count, GetEntr
         if (!get(i, &it.e)) continue;
         it.height = it.e.text != nullptr ? captionHeight(font, it.e.text, width) : it.e.rows * LINE;
         if (it.height <= 0) continue;
+        if (it.e.face != nullptr && it.e.text == nullptr) {
+            // The face left of the text, as the game's window places them.
+            it.textX = BACKLOG_FACE_TEXT;
+            it.height = std::max(it.height, BACKLOG_FACE);
+        }
         if (!items.empty()) y += GAP;
         it.top = y;
         y += it.height;

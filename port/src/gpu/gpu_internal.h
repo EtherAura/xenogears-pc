@@ -192,6 +192,8 @@ typedef struct {
 
 int gvkInit(void* sdlWindow);
 void gvkShutdown(void);
+/* libgpu.c: report the next operation to the quit watchdog. String literals only. */
+void gpuShutdownMark(const char* stage);
 int gvkHasInterlock(void);
 int gvkMsaaSupported(int samples);
 /* 1: the chosen device is an integrated GPU, -1 a discrete or other one, 0 none chosen yet. */

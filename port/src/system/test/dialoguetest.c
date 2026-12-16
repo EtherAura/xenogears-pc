@@ -13,6 +13,16 @@
 static int checks;
 #include "test/check.h"
 
+/* Remove a variable from the CRT and SDL's snapshot, as testSetEnv sets it. */
+static int testUnsetEnv(const char* name) {
+#ifdef _WIN32
+    if (_putenv_s(name, "")) return -1;
+#else
+    if (SDL_unsetenv_unsafe(name)) return -1;
+#endif
+    return SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), name) ? 0 : -1;
+}
+
 static int timed(const char* bytes, int n, int lead) {
     unsigned char text[64];
     memset(text, 0, sizeof(text));
@@ -64,7 +74,16 @@ int main(int argc, char** argv) {
         CHECK(pcGameplayTextAutoAdvance() == 3);
         CHECK(settingsInt("dialogue_test_overflow", 7) == 7);
         pcGameplaySetTextSpeed(0);
+        /* The setter stores the hold rate itself, clamped to 0..8. */
+        static const int holdSet[] = {0, 1, 2, 4, 8, 12, -3, 5};
+        static const int holdGot[] = {0, 1, 2, 4, 8, 8, 0, 5};
+        for (unsigned i = 0; i < sizeof holdSet / sizeof holdSet[0]; i++) {
+            pcGameplaySetTextHold(holdSet[i]);
+            CHECK(pcGameplayTextHold() == holdGot[i]);
+        }
         pcGameplaySetTextHold(1);
+        CHECK(pcGameplayTextHold() == 1);
+        CHECK(settingsGet("text_hold_fast") && !strcmp(settingsGet("text_hold_fast"), "1"));
         pcGameplaySetTextAutoAdvance(4);
         CHECK(pcGameplayTextSpeed() == 0 && pcGameplayTextHold() == 1 && pcGameplayTextAutoAdvance() == 4);
 
@@ -189,6 +208,11 @@ int main(int argc, char** argv) {
 
         /* A host term also takes precedence over an active environment override. */
         testSetEnv("XG_TEXT_SPEED", "1");
+        const char* priorHold = SDL_getenv("XG_TEXT_HOLD_FAST");
+        char savedHold[64] = "";
+        int hadHold = priorHold != NULL;
+        if (hadHold) snprintf(savedHold, sizeof savedHold, "%s", priorHold);
+        CHECK(!hadHold || strlen(priorHold) < sizeof savedHold);
         CHECK(testSetEnv("XG_TEXT_HOLD_FAST", "3") == 0);
         CHECK(pcGameplayTextHold() == 3);
         CHECK(pcGameplayDialogueSteps(&windowA, 1) == 2);
@@ -199,7 +223,12 @@ int main(int argc, char** argv) {
         settingsUnpinAll();
         CHECK(pcGameplayTextHold() == 3);
         CHECK(pcGameplayDialogueSteps(&windowA, 1) == 2);
-        CHECK(testSetEnv("XG_TEXT_HOLD_FAST", "on") == 0);
+        CHECK((hadHold ? testSetEnv("XG_TEXT_HOLD_FAST", savedHold) : testUnsetEnv("XG_TEXT_HOLD_FAST")) == 0);
+        if (hadHold) {
+            CHECK(SDL_getenv("XG_TEXT_HOLD_FAST") && !strcmp(SDL_getenv("XG_TEXT_HOLD_FAST"), savedHold));
+        } else {
+            CHECK(SDL_getenv("XG_TEXT_HOLD_FAST") == NULL);
+        }
 
         /* Session terms pin the host's numeric value over a local setting. */
         settingsSetInt("text_hold_fast", 4);

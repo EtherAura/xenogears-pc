@@ -3012,6 +3012,113 @@ class KeptExecutablesTest(TestCase):
             self.assertEqual(seen, [earlier])
 
 
+class FourPartGateTest(TestCase):
+    """state_compat.py --new on a four-part build (XG_ENGINE=both, XG_BOTH_RELEASES=ON): every one of its four
+    configurations is on the new side, and every run of it, and of an earlier four-part release, has its part
+    picked (XG_RELEASE_PICK, XG_ENGINE_PICK). A one-region earlier release is asked only for its own region.
+    Discovery, the corpus maker, the manifests' executable records and Build.play are the real ones; the game
+    (run_game), a case's writer (make_case) and a load's comparison (check_load) are faked."""
+    NEW = "bb" * 16
+    FOUR = "aa" * 16  # the earlier four-part executable: one file, so one image for its four configurations
+    ONE = "cc" * 16   # the earlier US-only executable with both engines
+    CONFIGS = ["us-original", "us-enhanced", "jp-original", "jp-enhanced"]
+
+    @staticmethod
+    def picks(config: str) -> dict:
+        region, engine = config.split("-")
+        return {"XG_ENGINE": engine, "XG_RELEASE_PICK": region, "XG_ENGINE_PICK": engine}
+
+    def test_new_four_part_build_covers_every_part_both_ways(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            build = root / "build"
+            put(build / "CMakeCache.txt", "XG_VERSION:STRING=US\nXG_ENGINE:STRING=both\nXG_BOTH_RELEASES:BOOL=ON\n")
+            exe = put(build / "xenogears", b"\x7fELF synthetic four-part build")
+            for region, suffix in (("us", ""), ("jp", "-jp")):
+                for name in cs.ENGINES.values():
+                    put(build / f"{name}{suffix}.xgschema", schema_of(region))
+
+            corpora = root / "corpora"
+            one_exe, four_exe = Path("/earlier/us-only/bin/xenogears"), Path("/earlier/four-part/bin/xenogears")
+            one = write_corpus(corpora, "v2099.01.0", {c: (self.ONE, ["field"]) for c in self.CONFIGS[:2]})
+            four = write_corpus(corpora, "v2099.02.0", {c: (self.FOUR, ["field"]) for c in self.CONFIGS})
+            for d, path, extra in ((one, one_exe, {}), (four, four_exe, {"both_releases": True})):
+                m = json.loads((d / "manifest.json").read_text())
+                for info in m["configs"].values():
+                    info["executable"] = {"kind": "local", "path": str(path), "engines": BOTH, **extra}
+                (d / "manifest.json").write_text(json.dumps(m))
+
+            runs = []  # (executable, environment) of every game run
+
+            def run_game(exe, out, image, quit_at, env, *a, **k):
+                runs.append((exe, env))
+                return 0
+
+            writers, loads = [], []
+
+            def check_load(reader, corpus, rec, work, *a, same_install=False, **k):
+                reader.play(work, root / "disc.cue", 1, {})  # (as check_load runs the reader)
+                loads.append((corpus.name, same_install, reader.config, reader.exe, rec["id"], runs[-1][1]))
+                return cs.Loaded(True, [], [], "converted")
+
+            def make_case(b, case, work, discs, verify):
+                """The writer's run and its self-check with the Build the corpus maker hands it (make_case's
+                steps), and the files a case leaves."""
+                work = Path(work)
+                b.play(work / "w", root / "disc.cue", 1, {})
+                writers.append((b.config, case.id, b.exe, runs[-1][1]))
+                out = put(work / "out" / "slot1.xgs", b"slot").parent
+                put(out / "pad.txt", "0 0000\n")
+                put(out / "invariants.log", "v 1001 m 1 gs 1\n")
+                put(out / "sweep.log", "F 1001 0\n")
+                rec = {**case_rec(b.config, case.id, build=self.NEW), "label": "", "asked": 1000,
+                       "safe_point_hex": "0x100", "slot_bytes": 4, "seconds": 0.0,
+                       "slot_sha256": cs.sha256(out / "slot1.xgs"),
+                       "invariants": {"lines": 1, "sha256": cs.sha256(out / "invariants.log")},
+                       "sweep": {"lines": 1, "sha256": cs.sha256(out / "sweep.log")}}
+                put(work / "schema" / f"{rec['schema']}.xgschema", b"XGSCHEMA")
+                self.assertTrue(verify)
+                got = cs.check_load(b, work / "corpus", rec, work / "v", discs)
+                rec["verified"] = {"how": got.how, "seconds": 0.0}
+                return rec
+
+            images = {str(exe): self.NEW, str(one_exe): self.ONE, str(four_exe): self.FOUR}
+            with patch.dict(os.environ, {"XG_CORPUS_WORK": str(root)}), \
+                    patch.object(cs, "run_game", side_effect=run_game), \
+                    patch.object(cs, "make_case", side_effect=make_case), \
+                    patch.object(cs, "check_load", side_effect=check_load), \
+                    patch.object(cs.ReleaseCache, "executable", side_effect=lambda rel, e, *a: Path(e["path"])), \
+                    patch.object(cs, "image_id", side_effect=lambda path: images[str(path)]), \
+                    patch.object(sys, "argv", ["state_compat.py", "--new", str(build), "--corpora", str(corpora),
+                                               "--work", str(root / "w"), "--cache", str(root / "cache"),
+                                               "--offline", "--case", "field", "--jobs", "1",
+                                               "--report", str(root / "report.json")]), \
+                    patch("sys.stdout", new_callable=io.StringIO) as said:
+                code = state_compat.main()
+            said = said.getvalue()
+            self.assertEqual(code, 0, said)
+
+            # 1. The new corpus: written by, and checked in, each of the four parts, that part picked.
+            self.assertCountEqual(writers, [(c, "field", exe, self.picks(c)) for c in self.CONFIGS])
+            self.assertCountEqual([x for x in loads if x[0] == "corpus"],
+                                  [("corpus", False, c, exe, f"{c}/field", self.picks(c)) for c in self.CONFIGS])
+            # 2. Forward: each earlier configuration loaded in the new build's same part, picked.
+            self.assertCountEqual([x for x in loads if x[0].startswith("v") and not x[1]], [
+                *[("v2099.01.0", False, c, exe, f"{c}/field", self.picks(c)) for c in self.CONFIGS[:2]],
+                *[("v2099.02.0", False, c, exe, f"{c}/field", self.picks(c)) for c in self.CONFIGS]])
+            # 3. Backward: the new states in the earlier four-part executable with their part picked, and in the
+            # US-only one (run with its engine named, no release picked) only for US; JP listed as not covered.
+            self.assertCountEqual([x for x in loads if x[1]], [
+                *[("new-corpus", True, c, one_exe, f"{c}/field", {"XG_ENGINE": c.split("-")[1]})
+                  for c in self.CONFIGS[:2]],
+                *[("new-corpus", True, c, four_exe, f"{c}/field", self.picks(c)) for c in self.CONFIGS]])
+            report = json.loads((root / "report.json").read_text())
+            self.assertEqual(sorted(report["uncovered"]), [
+                f"{c}: v2099.01.0 has no executable of it (backward not run)" for c in sorted(self.CONFIGS[2:])])
+            self.assertIn("state-compat: 2 earlier canonical releases (v2099.01.0, v2099.02.0): "
+                          "6 forward and 6 backward loads, all pass", said)
+
+
 class ReleaseTest(TestCase):
     def test_raw_only_releases_are_allowed_before_the_canonical_baseline(self):
         for tag, expected in (("v2026.11.28", 0), (cs.FIRST_CANONICAL_RELEASE, 1), ("v2099.01.0", 1)):

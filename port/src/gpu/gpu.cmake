@@ -30,6 +30,10 @@ xg_port_test(driverfiltertest src/gpu/test/driverfiltertest.c PORT src/gpu/drive
 xg_port_test(pipelinecachetest src/gpu/test/pipelinecachetest.c PORT src/gpu/pipelinecache.c)
 # The safe start's marker and record (safestart.c, xg-m4i71) on synthetic text: no device needed.
 xg_port_test(safestarttest src/gpu/test/safestarttest.c PORT src/gpu/safestart.c)
+# The driver's report of a lost device (devicefault.c, xg-08inj) on a faked driver: no device needed.
+# (its file, compiled in port_test_code, takes the Vulkan headers as the renderer does)
+target_link_libraries(port_test_code PRIVATE Vulkan::Headers)
+xg_port_test(devicefaulttest src/gpu/test/devicefaulttest.c PORT src/gpu/devicefault.c LIBS Vulkan::Headers)
 set(XG_GPU_SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/gpu_shaders")
 set(XG_GPU_SHADER_INCS)
 # Pieces the shaders #include (filters.glsl): every shader is rebuilt when one changes.

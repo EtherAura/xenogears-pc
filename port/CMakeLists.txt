@@ -559,7 +559,7 @@ xg_port_test(card_savechecktest src/card/test/savechecktest.c PORT src/card/save
     OPTIONS -Wall -Wextra -Wno-unused-parameter LIBS SDL3::SDL3)
 xg_port_test(pad_profiletest src/system/test/padtest.c PORT src/system/pad.c src/system/mouse.c
     src/system/mouse_camera.c src/system/touch.c src/system/rumble.c src/system/settings.c src/system/selectchord.c
-    LIBS SDL3::SDL3)
+    src/system/gamestack.c LIBS SDL3::SDL3)
 xg_port_test(mousemenutest src/system/test/mousemenutest.c PORT src/system/mouse_menu.c)
 xg_port_test(shaderpresettest src/system/test/shaderpresettest.c PORT src/system/settings.c LIBS SDL3::SDL3)
 # A described key's comment across unset and set: one copy in the file, a user's own comment kept (xg-qxfak).
@@ -799,8 +799,9 @@ xg_port_test(fieldcompasstest src/game/field/test/fieldcompasstest.c ${fieldcomp
 # The field selector and the port GTE it calls, with a synthetic walkmesh.
 xg_gameplay_code(fieldwalkmesh_code "${XG_GAME_ROOT}/src/field/f_80078B5C.c")
 xg_port_test(fieldwalkmeshtest src/game/field/test/fieldwalkmeshtest.c
-    $<TARGET_OBJECTS:fieldwalkmesh_code>
+    $<TARGET_OBJECTS:fieldwalkmesh_code> $<TARGET_OBJECTS:fieldaction_code>
     src/gte/libgte.c src/gte/gte.c src/gte/precision.c
+    DEFINES XG_FIELDWALKMESH_MOVE_CHECK
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS m)
 
 # Field talk dispatch with synthetic actors and script slots.
@@ -809,6 +810,22 @@ xg_port_test(fieldactiontest src/game/field/test/fieldactiontest.c
     $<TARGET_OBJECTS:fieldaction_code>
     src/gte/libgte.c src/gte/gte.c src/gte/precision.c
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS m)
+xg_port_test(fieldinteractionrangetest src/game/field/test/fieldinteractionrangetest.c
+    $<TARGET_OBJECTS:fieldaction_code>
+    src/gte/libgte.c src/gte/gte.c src/gte/precision.c
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS m)
+xg_port_test(fieldinteractionboxtest src/game/field/test/fieldinteractionboxtest.c
+    $<TARGET_OBJECTS:fieldaction_code>
+    src/gte/libgte.c src/gte/gte.c src/gte/precision.c
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS m)
+# Link the real effect dispatcher while recording sequence lifecycle calls.
+xg_gameplay_code(fieldmoviesound_code "${XG_GAME_ROOT}/src/main/sound.c")
+target_compile_definitions(fieldmoviesound_code PRIVATE
+    stopAllSounds=unusedStopAllSounds loadSequence=unusedLoadSequence
+    unloadSequence=unusedUnloadSequence)
+xg_port_test(fieldmoviesoundcursortest src/game/field/test/fieldmoviesoundcursortest.c
+    $<TARGET_OBJECTS:fieldaction_code> $<TARGET_OBJECTS:fieldmoviesound_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
 # Field-script opcode checks with the real interpreter and operand readers.
 xg_gameplay_code(fieldflagbranch_code "${XG_GAME_ROOT}/src/field/f_800A19B0.c"
@@ -821,6 +838,164 @@ xg_gameplay_code(fieldflagbranch_code "${XG_GAME_ROOT}/src/field/f_800A19B0.c"
     "${XG_GAME_ROOT}/src/field/f_80099AC0.c")
 xg_port_test(fieldflagbranchtest src/game/field/test/fieldflagbranchtest.c
     $<TARGET_OBJECTS:fieldflagbranch_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Touch-script redispatch with the real collision scan and STOP opcode.
+xg_port_test(fieldtouchrearmtest src/game/field/test/fieldtouchrearmtest.c
+    $<TARGET_OBJECTS:fieldaction_code> $<TARGET_OBJECTS:fieldflagbranch_code>
+    src/gte/libgte.c src/gte/gte.c src/gte/precision.c
+    GC OPTIONS -fno-pie
+    LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> -Wl,--wrap=getScriptEntryPoint LIBS m)
+
+# Mesh touch latch and vertical step reset across contact loss.
+xg_port_test(fieldmeshtouchlatchtest src/game/field/test/fieldmeshtouchlatchtest.c
+    $<TARGET_OBJECTS:fieldaction_code>
+    src/gte/libgte.c src/gte/gte.c src/gte/precision.c
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS m)
+
+# Predicted radial platform contact, step carry and release.
+xg_port_test(fieldplatformcarrytest src/game/field/test/fieldplatformcarrytest.c
+    $<TARGET_OBJECTS:fieldaction_code>
+    src/gte/libgte.c src/gte/gte.c src/gte/precision.c
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS m)
+
+# Run the stationary push decay fixture against each engine's field code.
+function(xg_fieldpushdecay_test name XG_GAME_ROOT enhanced)
+    xg_gameplay_code(${name}_code "${XG_GAME_ROOT}/src/field/f_8008083C.c")
+    xg_port_test(${name} src/game/field/test/fieldpushdecaytest.c
+        $<TARGET_OBJECTS:${name}_code>
+        src/gte/libgte.c src/gte/gte.c src/gte/precision.c
+        DEFINES FIELD_PUSH_DECAY_ENHANCED=${enhanced}
+        GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS m)
+endfunction()
+xg_fieldpushdecay_test(fieldpushdecaytest "${XG_ROOT}" 0)
+xg_fieldpushdecay_test(fieldpushdecaytest_enhanced "${XG_ROOT}/engine" 1)
+
+# Radial side-push buildup and quarter-step transfer.
+xg_port_test(fieldsidepushtest src/game/field/test/fieldsidepushtest.c
+    $<TARGET_OBJECTS:fieldaction_code>
+    src/gte/libgte.c src/gte/gte.c src/gte/precision.c
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS m)
+
+# Enhanced side-push buildup and transfer between native ticks.
+xg_port_test(fieldpushoffticktest src/game/field/test/fieldpushoffticktest.c
+    $<TARGET_OBJECTS:fieldpushdecaytest_enhanced_code>
+    src/gte/libgte.c src/gte/gte.c src/gte/precision.c
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS m)
+target_include_directories(fieldpushoffticktest BEFORE PRIVATE "${XG_ROOT}/engine/include")
+
+# Contact selection across overlapping radial platforms.
+xg_port_test(fieldcontactselectiontest src/game/field/test/fieldcontactselectiontest.c
+    $<TARGET_OBJECTS:fieldaction_code>
+    src/gte/libgte.c src/gte/gte.c src/gte/precision.c
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS m)
+
+# Actor sound slots with synthetic projection and recorded channel calls.
+xg_port_test(fieldactorsoundslotstest src/game/field/test/fieldactorsoundslotstest.c
+    $<TARGET_OBJECTS:fieldaction_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Field music polling budget and stream completion with a synthetic sector.
+xg_port_test(fieldmusicpolltest src/game/field/test/fieldmusicpolltest.c
+    $<TARGET_OBJECTS:fieldaction_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+xg_port_test(fieldmusicstatetest src/game/field/test/fieldmusicstatetest.c
+    $<TARGET_OBJECTS:fieldaction_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+xg_port_test(fieldsoundchannelstest src/game/field/test/fieldsoundchannelstest.c
+    $<TARGET_OBJECTS:fieldaction_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Pad-mask opcodes with the real handlers and operand reader.
+xg_gameplay_code(gameplay_fieldpadmask_code "${XG_GAME_ROOT}/src/field/f_80096078.c"
+    "${XG_GAME_ROOT}/src/field/f_800AA9DC.c")
+xg_port_test(gameplay_fieldpadmasktest src/game/field/test/fieldpadmasktest.c
+    $<TARGET_OBJECTS:gameplay_fieldpadmask_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Party HP/MP opcodes with the real field overlay and operand readers.
+xg_gameplay_code(gameplay_fieldpartyadjust_code "${XG_GAME_ROOT}/src/field/f_80096844.c"
+    "${XG_GAME_ROOT}/src/field/f_8009CF70.c"
+    "${XG_GAME_ROOT}/src/field/f_800AA9DC.c"
+    "${XG_GAME_ROOT}/src/field/f_800A19B0.c")
+xg_port_test(gameplay_fieldpartyadjusttest src/game/field/test/fieldpartyadjusttest.c
+    $<TARGET_OBJECTS:gameplay_fieldpartyadjust_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+xg_port_test(gameplay_fieldpartyscripttest src/game/field/test/fieldpartyscripttest.c
+    $<TARGET_OBJECTS:gameplay_fieldpartyadjust_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+xg_port_test(gameplay_fieldvarbitopstest src/game/field/test/fieldvarbitopstest.c
+    $<TARGET_OBJECTS:gameplay_fieldpartyadjust_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+xg_port_test(gameplay_fieldvarmathopstest src/game/field/test/fieldvarmathopstest.c
+    $<TARGET_OBJECTS:gameplay_fieldpartyadjust_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Field CD wait, movie lifecycle, and white faders use the same field overlay object.
+xg_gameplay_code(gameplay_fieldmovie_code "${XG_GAME_ROOT}/src/field/f_800A55B8.c")
+xg_port_test(gameplay_fieldcdwaittest src/game/field/test/fieldcdwaittest.c
+    $<TARGET_OBJECTS:gameplay_fieldmovie_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+xg_port_test(gameplay_fieldmovielifecycletest src/game/field/test/fieldmovielifecycletest.c
+    $<TARGET_OBJECTS:gameplay_fieldmovie_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+xg_port_test(gameplay_fieldwhitefadetest src/system/test/fieldwhitefadetest.c
+    $<TARGET_OBJECTS:gameplay_fieldmovie_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Field movie opcode with the real script operand reader.
+xg_gameplay_code(gameplay_fieldmovieop_code "${XG_GAME_ROOT}/src/field/f_80086D8C.c"
+    "${XG_GAME_ROOT}/src/field/f_800AA9DC.c"
+    "${XG_GAME_ROOT}/src/field/f_800A19B0.c")
+xg_port_test(gameplay_fieldmovieoptest src/game/field/test/fieldmovieoptest.c
+    $<TARGET_OBJECTS:gameplay_fieldmovieop_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Actor-owned particle stops with the real field code.
+xg_gameplay_code(gameplay_fieldparticlestop_code "${XG_GAME_ROOT}/src/field/f_800A9274.c")
+xg_port_test(gameplay_fieldparticlestoptest src/system/test/fieldparticlestoptest.c
+    $<TARGET_OBJECTS:gameplay_fieldparticlestop_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Distortion parameter steps with the real setter and fixture-owned state.
+xg_gameplay_code(gameplay_fielddistortionparams_code "${XG_GAME_ROOT}/src/field/f_800A47D4.c")
+xg_port_test(gameplay_fielddistortionparamstest src/system/test/fielddistortionparamstest.c
+    $<TARGET_OBJECTS:gameplay_fielddistortionparams_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Progress and gold opcodes with the real operand readers and variable access.
+xg_gameplay_code(gameplay_fieldprogressgold_code "${XG_GAME_ROOT}/src/field/f_80096644.c"
+    "${XG_GAME_ROOT}/src/field/f_80095F24.c"
+    "${XG_GAME_ROOT}/src/field/f_800AA9DC.c"
+    "${XG_GAME_ROOT}/src/field/f_800A19B0.c")
+xg_port_test(gameplay_fieldprogressgoldtest src/game/field/test/fieldprogressgoldtest.c
+    $<TARGET_OBJECTS:gameplay_fieldprogressgold_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Restore mounted Gear script flags after field resume.
+xg_gameplay_code(gameplay_fieldgearscriptflags_code "${XG_GAME_ROOT}/src/field/f_800ACE24.c")
+xg_port_test(gameplay_fieldgearscriptflagstest src/game/field/test/fieldgearscriptflagstest.c
+    $<TARGET_OBJECTS:gameplay_fieldgearscriptflags_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Field Gear animation track allocation with a fixture-owned pool.
+xg_gameplay_code(gameplay_fieldmechatrackpool_code "${XG_GAME_ROOT}/src/field_mecha/field_mecha.c")
+xg_port_test(gameplay_fieldmechatrackpooltest src/game/field/test/fieldmechatrackpooltest.c
+    $<TARGET_OBJECTS:gameplay_fieldmechatrackpool_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Field Gear keyframe poses with fixture-owned bones and animation tracks.
+xg_gameplay_code(gameplay_fieldmechaposecheck_code "${XG_GAME_ROOT}/src/field_mecha/field_mecha.c")
+xg_port_test(gameplay_fieldmechaposechecktest src/game/field/test/fieldmechaposechecktest.c
+    $<TARGET_OBJECTS:gameplay_fieldmechaposecheck_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Field Gear animation target lookup with fixture-owned selector state.
+xg_gameplay_code(gameplay_fieldmechatarget_code "${XG_GAME_ROOT}/src/field_mecha/fm_801E34BC.c")
+xg_port_test(gameplay_fieldmechatargettest src/game/field/test/fieldmechatargettest.c
+    $<TARGET_OBJECTS:gameplay_fieldmechatarget_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
 # The field/world-map encounter countdowns.
@@ -852,6 +1027,11 @@ xg_port_test(gameplay_fieldchoicewraptest src/system/test/fieldchoicewraptest.c
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>
         -Wl,--wrap=addDialogWindowsToOTSub2 -Wl,--wrap=updateAndRenderTextForDialogWindow)
 
+# Release a dialog by its script owner and reuse the slot for a new owner.
+xg_port_test(gameplay_fielddialogreusetest src/system/test/fielddialogreusetest.c
+    $<TARGET_OBJECTS:gameplay_fieldchoicereset_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
 # Native name-entry buffers with synthetic save data.
 xg_gameplay_code(gameplay_nameentrybuffers_code "${XG_GAME_ROOT}/src/menu_name_entry/ne_801C5040.c")
 xg_port_test(gameplay_nameentrybufferstest src/system/test/nameentrybufferstest.c
@@ -861,6 +1041,36 @@ xg_port_test(gameplay_nameentrybufferstest src/system/test/nameentrybufferstest.
 # Native name-entry button routing with synthetic pad frames.
 xg_port_test(gameplay_nameentryinputtest src/system/test/nameentryinputtest.c
     $<TARGET_OBJECTS:gameplay_nameentrybuffers_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Memory-card cursor setup with synthetic coordinates.
+xg_gameplay_code(gameplay_menucardcursor_code "${XG_GAME_ROOT}/src/menu/m_801D1EB0.c")
+xg_port_test(gameplay_menucardcursortest src/system/test/menucardcursortest.c
+    $<TARGET_OBJECTS:gameplay_menucardcursor_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Save-slot eligibility and cursor selection with synthetic card state.
+xg_gameplay_code(gameplay_menusaveeligibility_code "${XG_GAME_ROOT}/src/menu/m_801C8D78.c")
+xg_port_test(gameplay_menusaveeligibilitytest src/system/test/menusaveeligibilitytest.c
+    $<TARGET_OBJECTS:gameplay_menusaveeligibility_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+xg_port_test(gameplay_menupartylayouttest src/system/test/menupartylayouttest.c
+    $<TARGET_OBJECTS:gameplay_menusaveeligibility_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+xg_port_test(gameplay_menusavegridtest src/system/test/menusavegridtest.c
+    $<TARGET_OBJECTS:gameplay_menusaveeligibility_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Main-menu party-card digits with synthetic character and gear stats.
+xg_gameplay_code(gameplay_menupartydigits_code "${XG_GAME_ROOT}/src/menu/m_801C65F4.c")
+xg_port_test(gameplay_menupartydigitstest src/system/test/menupartydigitstest.c
+    $<TARGET_OBJECTS:gameplay_menusaveeligibility_code>
+    $<TARGET_OBJECTS:gameplay_menupartydigits_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Status submenu label placement and visibility with synthetic menu state.
+xg_port_test(gameplay_statussublabeltest src/system/test/statussublabeltest.c
+    $<TARGET_OBJECTS:gameplay_menucardcursor_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
 # Consumable recipient selection with synthetic party slots.
@@ -884,10 +1094,47 @@ xg_port_test(gameplay_menuitempickertest src/system/test/menuitempickertest.c
     -Wl,--wrap=runSkillMenu -Wl,--wrap=runEtherListMenu -Wl,--wrap=freeEtherListMenu
     -Wl,--wrap=setupStatusMenuForCharacter3Sub2 -Wl,--wrap=setupStatusScreenEquipNames)
 
+# Info card slide transitions with a sparse synthetic party.
+xg_gameplay_code(gameplay_menuinfocard_code "${XG_GAME_ROOT}/src/menu/m_801D29A8.c")
+xg_port_test(gameplay_menuinfocardstatetest src/system/test/menuinfocardstatetest.c
+    $<TARGET_OBJECTS:gameplay_menuinfocard_code> $<TARGET_OBJECTS:gameplay_menuitempicker_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>
+    -Wl,--wrap=menuDraw -Wl,--wrap=updateCharacterInfoCard -Wl,--wrap=j_setupMenuContext4E0
+    -Wl,--wrap=countField33C_C -Wl,--wrap=playMenuSoundEffect -Wl,--wrap=updateGoldDisplay)
+
+# Field Item scrollbar arithmetic with sparse synthetic inventory IDs.
+xg_port_test(gameplay_itemscrolltest src/system/test/itemscrolltest.c
+    $<TARGET_OBJECTS:gameplay_menuitempicker_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
 # Party Change second confirmation with synthetic active and reserve rosters.
 xg_gameplay_code(gameplay_menupartyswap_code "${XG_GAME_ROOT}/src/menu_party/pt_801C5018.c")
 xg_port_test(gameplay_menupartyswaptest src/system/test/menupartyswaptest.c
     $<TARGET_OBJECTS:gameplay_menupartyswap_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Party Change reserve roster with synthetic character availability.
+xg_port_test(gameplay_partyreservebuildtest src/system/test/partyreservebuildtest.c
+    $<TARGET_OBJECTS:gameplay_menupartyswap_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Shop owned counts with duplicate and missing inventory IDs.
+xg_gameplay_code(gameplay_shopinventorycount_code "${XG_GAME_ROOT}/src/menu_shop/sh_801CC720.c")
+xg_port_test(gameplay_shopinventorycounttest src/system/test/shopinventorycounttest.c
+    $<TARGET_OBJECTS:gameplay_shopinventorycount_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Ordinary shop equipped-item masks with synthetic character availability.
+xg_gameplay_code(gameplay_shopequippedmask_code "${XG_GAME_ROOT}/src/menu_shop/sh_801CC720.c"
+    "${XG_GAME_ROOT}/src/menu_shop/sh_801C5040.c")
+xg_port_test(gameplay_shopequippedmasktest src/system/test/shopequippedmasktest.c
+    $<TARGET_OBJECTS:gameplay_shopequippedmask_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Gear submenu board and leave decisions with scripted input.
+xg_gameplay_code(gameplay_menugearswitch_code "${XG_GAME_ROOT}/src/menu/m_801E23CC.c")
+xg_port_test(gameplay_menugearswitchtest src/system/test/menugearswitchtest.c
+    $<TARGET_OBJECTS:gameplay_menugearswitch_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
 # On-foot weapon candidate eligibility with synthetic inventory and equipment.
@@ -979,6 +1226,77 @@ xg_port_test(gameplay_battlecuetest src/system/test/battlecuetest.c
     $<TARGET_OBJECTS:gameplay_battlecue_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
+# Battling Gear gauge admission, overheat cost and action accounting.
+xg_gameplay_code(gameplay_battlinggauge_code "${XG_GAME_ROOT}/src/battling/bl_800732CC.c")
+xg_port_test(gameplay_battlinggaugetest src/system/test/battlinggaugetest.c
+    $<TARGET_OBJECTS:gameplay_battlinggauge_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Battling Gear input FIFO capacity, cursor wraparound and reset.
+xg_gameplay_code(gameplay_battlinginputqueue_code "${XG_GAME_ROOT}/src/battling/bl_80075060.c")
+xg_port_test(gameplay_battlinginputqueuetest src/system/test/battlinginputqueuetest.c
+    $<TARGET_OBJECTS:gameplay_battlinginputqueue_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Gear HUD marker movement with scripted RNG.
+xg_gameplay_code(gameplay_gearhudmarkerpath_code "${XG_GAME_ROOT}/src/battle/b_8008860C.c")
+xg_port_test(gameplay_gearhudmarkerpathtest src/system/test/gearhudmarkerpathtest.c
+    $<TARGET_OBJECTS:gameplay_gearhudmarkerpath_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Battle status sprite lookup, deletion and spawn with synthetic tasks.
+xg_gameplay_code(gameplay_battlestatussprite_code "${XG_GAME_ROOT}/src/battle/b_800BFC80.c")
+xg_port_test(gameplay_battlestatusspritetest src/system/test/gameplay_battlestatusspritetest.c
+    $<TARGET_OBJECTS:gameplay_battlestatussprite_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Sound submenu navigation and audio-mode selection.
+xg_gameplay_code(gameplay_soundmenu_code "${XG_GAME_ROOT}/src/menu/m_801D9808.c")
+xg_port_test(gameplay_soundmenutest src/system/test/gameplay_soundmenutest.c
+    $<TARGET_OBJECTS:gameplay_soundmenu_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Save submenu label configuration selection.
+xg_port_test(gameplay_savelabelconfigtest src/system/test/gameplay_savelabelconfigtest.c
+    $<TARGET_OBJECTS:gameplay_soundmenu_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Memory card event registration and handle order.
+xg_port_test(gameplay_cardeventtest src/system/test/gameplay_cardeventtest.c
+    $<TARGET_OBJECTS:gameplay_soundmenu_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Memory card session callback ownership and teardown state.
+xg_port_test(gameplay_cardsessiontest src/system/test/gameplay_cardsessiontest.c
+    $<TARGET_OBJECTS:gameplay_soundmenu_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Polygon shade modes and menu box packet parity.
+xg_gameplay_code(gameplay_menupolyshade_code "${XG_GAME_ROOT}/src/menu/m_801E8018.c")
+xg_port_test(gameplay_menupolyshadetest src/system/test/gameplay_menupolyshadetest.c
+    $<TARGET_OBJECTS:gameplay_menupolyshade_code> PORT src/gpu/prim.c
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Polygon geometry, UV wrapping and shade modes on a local FT4 packet.
+xg_port_test(gameplay_menupolysetuptest src/system/test/menupolysetuptest.c
+    $<TARGET_OBJECTS:gameplay_menupolyshade_code> PORT src/gpu/prim.c
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Label placement and selection flags across menu modes.
+xg_port_test(gameplay_menulabelselectiontest src/system/test/gameplay_menulabelselectiontest.c
+    $<TARGET_OBJECTS:gameplay_menupolyshade_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Main menu glyph placement and selection across polygon buffers.
+xg_port_test(gameplay_mainmenuglyphtest src/system/test/gameplay_mainmenuglyphtest.c
+    $<TARGET_OBJECTS:gameplay_menupolyshade_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Save submenu glyph staging and selection redraw.
+xg_port_test(gameplay_savesubmenuglyphtest src/system/test/gameplay_savesubmenuglyphtest.c
+    $<TARGET_OBJECTS:gameplay_menupolyshade_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
 xg_port_test(gameplay_battledigitstest src/game/battle/test/battledigitstest.c
     $<TARGET_OBJECTS:gameplay_battlecue_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
@@ -995,10 +1313,68 @@ xg_port_test(gameplay_battlehudticktest src/system/test/battlehudticktest.c
     $<TARGET_OBJECTS:gameplay_battlecue_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
+# Battle geometry and trail sampling with synthetic curve weights.
+xg_gameplay_code(gameplay_battlegeometry_code "${XG_GAME_ROOT}/src/battle/b_800BFC80.c")
+xg_port_test(gameplay_battlegeometrytest src/system/test/battlegeometrytest.c
+    $<TARGET_OBJECTS:gameplay_battlegeometry_code>
+    src/gte/libgte.c src/gte/gte.c src/gte/precision.c
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS m)
+
 # Disable battle flashes: additive battle fader suppression and glass-shatter brightness.
 xg_gameplay_code(gameplay_battleflashes_code "${XG_GAME_ROOT}/src/battle/b_800B15D8.c" "${XG_GAME_ROOT}/src/battle/b_800B6F0C.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/wide_shatter.c")
 xg_gameplay_test(gameplay_battleflashestest SOURCES src/system/test/battleflashestest.c GAME gameplay_battleflashes_code)
+
+# Battle mecha slot swaps, idle override and draw gate with synthetic mechas.
+xg_gameplay_code(gameplay_mechaslots_code "${XG_GAME_ROOT}/src/battle/b_800A8B0C.c")
+xg_port_test(gameplay_mechaslotstest src/system/test/mechaslotstest.c
+    $<TARGET_OBJECTS:gameplay_mechaslots_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Billy Gear ammo lookup, loading and battle copies.
+xg_gameplay_code(gameplay_billygearload_code "${XG_GAME_ROOT}/src/battle/b_8009E268.c")
+xg_port_test(gameplay_billygearloadtest src/system/test/billygearloadtest.c
+    $<TARGET_OBJECTS:gameplay_billygearload_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Gear status message indices, aliases and exact-bit lookup.
+xg_port_test(gameplay_gearstatusmessagetest src/system/test/gearstatusmessagetest.c
+    $<TARGET_OBJECTS:gameplay_billygearload_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Billy Gear attack dispatch and ammo depletion in the engine mirror.
+xg_gameplay_code(gameplay_billygearspend_code "${XG_ROOT}/engine/src/battle/b_8009E268.c")
+target_include_directories(gameplay_billygearspend_code BEFORE PRIVATE "${XG_ROOT}/engine/include")
+xg_port_test(gameplay_billygearspendtest src/system/test/billygearspendtest.c
+    $<TARGET_OBJECTS:gameplay_billygearspend_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+target_include_directories(gameplay_billygearspendtest BEFORE PRIVATE "${XG_ROOT}/engine/include")
+
+# Gear attack effect writes on a synthetic battle target.
+xg_port_test(gameplay_gearattackeffectstest src/system/test/gearattackeffectstest.c
+    $<TARGET_OBJECTS:gameplay_billygearload_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Battle mecha collider dimensions and root scaling.
+xg_port_test(gameplay_mechacollidertest src/system/test/mechacollidertest.c
+    $<TARGET_OBJECTS:gameplay_mechaslots_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Battle mecha animation lookahead on synthetic damage entries.
+xg_port_test(gameplay_mechaanimpeektest src/system/test/mechaanimpeektest.c
+    $<TARGET_OBJECTS:gameplay_mechaslots_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Battle mecha animation selectors return a slot and a separate target mask.
+xg_port_test(gameplay_mechatargetmasktest src/system/test/mechatargetmasktest.c
+    src/game/battle/mirror.c $<TARGET_OBJECTS:gameplay_mechaslots_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Battle mecha subtree visibility, track release and enabled flag transfer.
+xg_gameplay_code(gameplay_mechatracks_code "${XG_GAME_ROOT}/src/battle/b_8009EBA8.c")
+xg_port_test(gameplay_mechabonestest src/system/test/mechabonestest.c
+    $<TARGET_OBJECTS:gameplay_mechaslots_code> $<TARGET_OBJECTS:gameplay_mechatracks_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
 # Auto-run: the field's run button read the other way round, where the game listens to it.
 xg_gameplay_code(gameplay_autorun_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/field/autorun.c")
@@ -1012,7 +1388,7 @@ xg_gameplay_test(gameplay_battlejumptest SOURCES src/system/test/battlejumptest.
 xg_gameplay_test(gameplay_dialoguetest SOURCES src/system/test/dialoguetest.c src/system/netplay.c
     src/system/netplay_core.c src/system/arena.c src/system/perfectworks.c src/system/speedup.c)
 target_compile_definitions(gameplay_dialoguetest PRIVATE XG_DIALOGUE_TERMS_TEST)
-if(WIN32)
+if(MINGW)
     # Drop unused game and transport dependencies before the PE linker resolves them.
     target_compile_options(gameplay_dialoguetest PRIVATE -flto)
     target_link_options(gameplay_dialoguetest PRIVATE -flto)

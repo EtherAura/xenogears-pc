@@ -180,6 +180,11 @@ run = "tool-tests"
 needs = ["git"]
 
 [[test]]
+file = "test_python_3153_policy.py"
+run = "tool-tests"
+needs = ["git"]
+
+[[test]]
 file = "test_variant_diff.py"
 run = "tool-tests"
 
@@ -222,6 +227,34 @@ run = "tool-tests"
 
 [[test]]
 file = "test_check_link_tables.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_build_ld64.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_glslang_mingw.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_mingw_archive_paths.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_sdl3_mingw.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_netplay_compat.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_build_windows.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_build_windows_compat.py"
 run = "tool-tests"
 
 [[test]]
@@ -329,6 +362,10 @@ needs = ["cc"]
 file = "test_android_run_log.py"
 run = "tool-tests"
 needs = ["cc"]
+
+[[test]]
+file = "test_android_loader_dlclose.py"
+run = "tool-tests"
 
 [[test]]
 file = "test_pngfast_fuzz.py"
@@ -757,6 +794,11 @@ run = "port-tests:high-refresh"
 [[test]]
 file = "test_portrait_tools.py"
 run = "port-tests:portrait-tools"
+private = true
+
+[[test]]
+file = "test_glyph_stroke_nb3.py"
+run = "port-tests:glyph-stroke-nb3"
 private = true
 
 [[test]]

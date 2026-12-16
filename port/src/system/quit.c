@@ -26,6 +26,7 @@
 
 #include <SDL3/SDL.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -39,6 +40,7 @@
 #endif
 
 #include "cores.h"
+#include "gamestack.h"
 #include "gpu/gpu.h"
 #include "rumble.h"
 #include "system.h"
@@ -46,7 +48,6 @@
 #include <sys/ioctl.h>
 
 #include "android.h"
-#include "gamestack.h"
 
 /* The exit handlers and static destructors this library registered (bionic keys
  * each atexit() to its caller's library), and only those. */
@@ -65,12 +66,15 @@ void stateWriteQuit(void) __attribute__((weak)); /* stateslots.c: a save's file 
 void workersShutdown(void) __attribute__((weak)); /* workers.c: the helper threads, before SDL_Quit */
 void updateShutdown(void) __attribute__((weak));  /* update/update_check.c (XG_UPDATER): its check's thread */
 
+const char* gpuShutdownStage(void) __attribute__((weak)); /* libgpu.c, absent from standalone tests */
+
 int engineStartAfter(const char* exe); /* engine.c */
 static volatile sig_atomic_t requested; /* 0, or the signal number (-1: the window) */
 static char startAfter[2048];           /* quitAndStart, quitRequestStart: started once the rest has shut down */
 static volatile sig_atomic_t quitting;
 static uint64_t lastPump;
-static const char* volatile step = "the game thread reaching a safe point"; /* for the watchdog's message */
+static const char gpuStep[] = "GPU shutdown";
+static _Atomic(const char*) step = "the game thread reaching a safe point"; /* for the watchdog's message */
 
 static void say(const char* msg) {
     /* async-signal-safe: no stdio */
@@ -126,8 +130,18 @@ static int watchdog(void* arg) {
             since = now; /* the request seen, or the shutdown started: its own grace */
             shutdownSeen = quitting;
         } else if (now - since > QUIT_GRACE_MS) {
+            const char* stuck = step;
+            /* Keep the existing watchdog line intact for save-state tools. */
+            if (stuck == gpuStep && gpuShutdownStage) {
+                const char* stage = gpuShutdownStage();
+                if (stage) {
+                    say("xenogears: GPU shutdown stage: ");
+                    say(stage);
+                    say("\n");
+                }
+            }
             say("xenogears: quit did not finish in time (stuck in: ");
-            say(step);
+            say(stuck);
             say("), exiting now\n");
             _exit(requested > 0 ? 128 + requested : 1);
         }
@@ -240,12 +254,15 @@ static void shutdownAll(int gpu, int ending) {
     if (workersShutdown) workersShutdown();
     step = "update check shutdown";
     if (updateShutdown) updateShutdown();
-    step = "GPU shutdown";
     if (ending) {
         quitting = 1;
         fprintf(stderr, "xenogears: quit\n");
     }
-    if (gpu) gpuShutdown();
+    if (gpu) {
+        step = gpuStep;
+        gpuShutdown();
+    }
+    step = "stopping rumble";
     rumbleStopAll(); /* no pad left vibrating */
 #ifdef __ANDROID__
     /* While SDL can still reach the activity: it finishes and takes its task out of the
@@ -311,7 +328,8 @@ void quitPoll(int pump) {
         return;
     }
     lastPump = now;
-    SDL_PumpEvents();
+    /* (on the thread's own stack where SDL's pump runs Java, as pad.c's poll: gamestack.h, xg-loou) */
+    gameStackForJava(SDL_PumpEvents);
     if (SDL_PeepEvents(NULL, 0, SDL_PEEKEVENT, SDL_EVENT_QUIT, SDL_EVENT_QUIT) > 0) {
         quitNow();
     }

@@ -35,7 +35,10 @@ if [ -n "$TARBALL" ]; then
         log "no dav1d source tarball at $TARBALL: the Windows build has no AV1 movie videos"
         exit 0
     fi
-    WANT="$(basename "$TARBALL") $(sha256sum "$TARBALL" | cut -d' ' -f1)"
+    if [[ "$TARBALL" == -* ]]; then
+        TARBALL="./$TARBALL"
+    fi
+    WANT="$(basename -- "$TARBALL") $(sha256sum -- "$TARBALL" | cut -d' ' -f1)"
 else
     WANT="$("$PY" "$ROOT/tools/deps.py" want dav1d)"
 fi
@@ -51,7 +54,7 @@ if [ -z "$TARBALL" ] && ! TARBALL="$("$PY" "$ROOT/tools/deps.py" path dav1d)"; t
     exit 0
 fi
 
-log "Extracting $(basename "$TARBALL")"
+log "Extracting $(basename -- "$TARBALL")"
 rm -rf "$WORK"
 mkdir -p "$WORK"
 tar -xJf "$TARBALL" -C "$WORK"

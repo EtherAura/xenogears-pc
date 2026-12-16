@@ -263,6 +263,8 @@ int main(void) {
      * skipped, the oldest first (the batch not yet in the stream), and what
      * is kept fades in from the silence. */
     SDL_SetAudioStreamGetCallback(stream, onDeviceGet, NULL);
+    logStats = 1;
+    uint64_t produced = producedFrames, requested = requestedFrames, missing = shortFrames;
     spuOutputStateLoaded(600);
     spuOutputPush(steady, 512); spuOutputPush(steady, 512);
     CHECK(!SDL_GetAtomicInt(&prefilling) && SDL_GetAudioStreamQueued(stream) == 1024 * 4 && !SDL_GetAtomicInt(&owed));
@@ -277,6 +279,8 @@ int main(void) {
     CHECK(!SDL_GetAtomicInt(&owed) && pendingFrames == 6 && SDL_GetAudioStreamQueued(stream) == 256 * 4);
     CHECK(SDL_GetAudioStreamData(stream, played, 256 * 4) == 256 * 4);
     CHECK(played[0] == 0 && played[1] == 0);
+    CHECK(producedFrames - produced == 1024 + 50 + 512);
+    CHECK(requestedFrames - requested == 1324 + 256 && shortFrames - missing == 300);
     for (int i = 1; i < 256; i++) {
         float g = 1.0f - (float)(FADE_IN_FRAMES - i) / FADE_IN_FRAMES;
         CHECK(played[i * 2] == (int16_t)((int16_t)(251 + i) * g)); /* frames 251.. of the ramp */
@@ -286,6 +290,8 @@ int main(void) {
     CHECK(SDL_GetAudioStreamData(stream, played, 100 * 4) == 0 && SDL_GetAtomicInt(&owed) == 100);
     spuOutputPause(1);
     CHECK(!SDL_GetAtomicInt(&owed));
+    requested = requestedFrames;
+    missing = shortFrames;
 
     /* The unbound stream calls onDeviceGet synchronously for each short read.
      * Pause flushes the six pending frames. Resume then starts an empty prefill. */
@@ -302,6 +308,8 @@ int main(void) {
     CHECK(SDL_GetAudioStreamData(stream, played, 100 * 4) == 0);
     CHECK(SDL_GetAtomicInt(&starved) == starvedBefore && SDL_GetAtomicInt(&owed) == owedBefore);
 
+    CHECK(requestedFrames == requested && shortFrames == missing);
+    logStats = 0;
     spuOutputStateLoaded(600);
 
     /* A stall hw.c took out of the clock: nothing comes late, and the queue
@@ -317,6 +325,30 @@ int main(void) {
     CHECK(SDL_GetAudioStreamData(stream, played, 1152 * 4) == 1152 * 4);
     for (int i = 0; i < 1024; i++) CHECK(played[i * 2] == 0);
     CHECK(played[1025 * 2] > 0 && played[1151 * 2] < 10000);
+
+    /* If the empty device keeps asking one block ahead, skipping every
+     * arrival to repay it would leave the stream silent indefinitely. */
+    for (int i = 0; i < 24 && !SDL_GetAtomicInt(&prefilling); i++) {
+        CHECK(SDL_GetAudioStreamData(stream, played, 512 * 4) == 0);
+        spuOutputPush(steady, 512);
+        if (i < 20) CHECK(!SDL_GetAtomicInt(&prefilling));
+    }
+    CHECK(SDL_GetAtomicInt(&prefilling) && !SDL_GetAtomicInt(&owed));
+    CHECK(SDL_GetAudioStreamData(stream, played, 512 * 4) == 0 && !SDL_GetAtomicInt(&owed));
+    spuOutputPush(steady, 512);
+    spuOutputPush(steady, 512);
+    CHECK(!SDL_GetAtomicInt(&prefilling));
+    CHECK(SDL_GetAudioStreamData(stream, played, 1024 * 4) == 1024 * 4);
+    CHECK(played[0] == 0 && played[511 * 2] == 10000);
+
+    /* A small batch between short reads still cannot fill one request.
+     * It must not reset the recovery threshold on every push. */
+    spuOutputPush(steady, 128);
+    for (int i = 0; i < 32 && !SDL_GetAtomicInt(&prefilling); i++) {
+        CHECK(SDL_GetAudioStreamData(stream, played, 512 * 4) == 128 * 4);
+        spuOutputPush(steady, 512);
+    }
+    CHECK(SDL_GetAtomicInt(&prefilling) && !SDL_GetAtomicInt(&owed));
 
     /* The stream plays at the virtual clock's rate (the display lock's), the
      * drift correction on top: at the target it adds nothing. */

@@ -27,6 +27,9 @@
 #include <string.h>
 
 #include "common.h"
+#include "gpu/gpu.h" /* gpuReadVram: a portrait's face */
+#include "gpu/portrait_pack.h" /* a portrait set's picture for it */
+#include "gpu/texture.h"       /* its keys */
 #include "main/dialog.h"
 #include "pc_backlog.h"
 #include "pc_wide.h"
@@ -90,6 +93,7 @@ static Entry* newEntry(int kind) {
     release(e); /* the oldest, once the ring is full */
     e->info.serial = ++serial;
     e->info.kind = kind;
+    e->info.portrait = -1;
     if (count < BACKLOG_ENTRIES) {
         count++;
     }
@@ -97,7 +101,8 @@ static Entry* newEntry(int kind) {
 }
 
 static int same(const Entry* a, const Entry* b) {
-    if (a->info.kind != b->info.kind || a->info.rows != b->info.rows || a->info.width != b->info.width) {
+    if (a->info.kind != b->info.kind || a->info.rows != b->info.rows || a->info.width != b->info.width ||
+        a->info.portrait != b->info.portrait || a->info.face != b->info.face) {
         return 0;
     }
     if ((a->text != NULL) != (b->text != NULL) || (a->text != NULL && strcmp(a->text, b->text) != 0)) {
@@ -149,11 +154,19 @@ int backlogGet(int index, BacklogEntry* out) {
 #define TRACKS 8 /* the field's four, the battle's, the world map's two, one spare */
 
 typedef struct {
+    int id;          /* the game's portrait id, or -1: none */
+    int u, v;        /* the quad's top left texel */
+    unsigned clut, tpage;
+    int mirrored;
+} Portrait;
+
+typedef struct {
     const void* window;
     int ignored;     /* the port's own prompt (pcBacklogIgnore) */
     int kind;        /* this text's, or -1: not kept */
     uint32_t entry;  /* its entry once a glyph came, else 0 */
     int line, x;     /* the last glyph's */
+    Portrait portrait; /* the window's (pcBacklogPortrait) */
 } Track;
 static Track tracks[TRACKS];
 
@@ -175,13 +188,131 @@ static Track* track(const void* window, int add) {
     memset(free_, 0, sizeof *free_);
     free_->window = window;
     free_->kind = -1;
+    free_->portrait.id = -1;
     return free_;
+}
+
+/* ---- the faces ---- */
+
+/* One per portrait id, the CLUT half it was drawn with (the field's two per
+ * slot) and mirrored or not: a portrait id names the same picture wherever
+ * the game loads it. */
+#define FACE_KEYS (256 * 2 * 2)
+static uint32_t* faces[FACE_KEYS];
+static int faceCount;
+
+int backlogFaceCount(void) {
+    return faceCount;
+}
+
+static void clearFaces(void) {
+    for (int i = 0; i < FACE_KEYS; i++) {
+        free(faces[i]);
+        faces[i] = NULL;
+    }
+    faceCount = 0;
+}
+
+/* 15-bit to RGBA (bytes R, G, B, A), 0 clear: as the menu's pictures
+ * (port/src/ui/assets.cpp rgba). */
+static uint32_t faceRgba(uint16_t c) {
+    if (c == 0) return 0;
+    uint32_t r = c & 31, g = (c >> 5) & 31, b = (c >> 10) & 31;
+    r = r << 3 | r >> 2;
+    g = g << 3 | g >> 2;
+    b = b << 3 | b >> 2;
+    return r | g << 8 | b << 16 | 0xFF000000u;
+}
+
+#define VRAM_W 1024
+#define VRAM_H 512
+
+/* A portrait set's picture for this face (port/src/gpu/portrait_pack.c): the
+ * pack swaps the dialogue portrait only as the quad draws (gp0.c,
+ * portraitPackClassSample, by the 64x64 8-bit face's texel and palette keys),
+ * never in VRAM, so the face read above is the original. Looked up the same
+ * way, by the same keys from the same VRAM, when the window's draw would have
+ * shown it (no texture pack appearance for portraits, replacements shown),
+ * and brought to 64x64 (each scale x scale block's top left texel), mirrored
+ * as the quad was. Alpha as the pack's (0, 128, 255): nonzero is drawn. */
+static void packFace(const uint16_t* vram, const Portrait* p, uint32_t* out) {
+    if (textureUsePack(PC_TEX_PORTRAIT) || !textureReplacementsShown()) return;
+    TextureRequest r;
+    memset(&r, 0, sizeof r);
+    r.tpage = (uint16_t)p->tpage;
+    r.clut = (uint16_t)p->clut;
+    r.u = p->u;
+    r.v = p->v;
+    r.w = r.h = BACKLOG_FACE;
+    PortraitImage image;
+    if (!portraitPackImage(textureTexelKeyIn(vram, r), texturePaletteKeyIn(vram, r.clut, 256), &image)) return;
+    if (image.rgba == NULL || image.scale < 1 || image.size != BACKLOG_FACE * image.scale) return;
+    for (int y = 0; y < BACKLOG_FACE; y++) {
+        for (int x = 0; x < BACKLOG_FACE; x++) {
+            const uint8_t* s = image.rgba + ((size_t)y * image.scale * image.size + (size_t)x * image.scale) * 4;
+            uint32_t c = s[3] ? (uint32_t)s[0] | (uint32_t)s[1] << 8 | (uint32_t)s[2] << 16 | (uint32_t)s[3] << 24 : 0;
+            out[y * BACKLOG_FACE + (p->mirrored ? BACKLOG_FACE - 1 - x : x)] = c;
+        }
+    }
+}
+
+/* The face as the window's quad samples it (its texture page's depth, its
+ * CLUT), copied the first time that portrait is shown. */
+static const uint32_t* face(const Portrait* p) {
+    if (p->id < 0 || p->id > 255) return NULL;
+    int key = (p->id * 2 + (int)((p->clut >> 6) & 1)) * 2 + (p->mirrored != 0);
+    if (faces[key] != NULL) return faces[key];
+    int depth = (int)(p->tpage >> 7) & 3;
+    if (depth == 3) return NULL;
+    uint16_t* vram = malloc((size_t)VRAM_W * VRAM_H * sizeof *vram);
+    uint32_t* out = malloc((size_t)BACKLOG_FACE * BACKLOG_FACE * sizeof *out);
+    if (vram == NULL || out == NULL) {
+        free(vram);
+        free(out);
+        return NULL;
+    }
+    gpuReadVram(vram);
+    int tx = (int)(p->tpage & 15) * 64, ty = (int)((p->tpage >> 4) & 1) * 256;
+    int cx = (int)(p->clut & 63) * 16, cy = (int)(p->clut >> 6) & (VRAM_H - 1);
+    for (int y = 0; y < BACKLOG_FACE; y++) {
+        int v = (p->v + y) & 255;
+        const uint16_t* line = vram + (size_t)(ty + v) * VRAM_W;
+        for (int x = 0; x < BACKLOG_FACE; x++) {
+            int u = (p->u + x) & 255;
+            uint16_t c;
+            if (depth == 2) {
+                c = line[(tx + u) & (VRAM_W - 1)];
+            } else {
+                unsigned index = depth == 1 ? (line[(tx + u / 2) & (VRAM_W - 1)] >> ((u & 1) * 8)) & 0xFF
+                                            : (line[(tx + u / 4) & (VRAM_W - 1)] >> ((u & 3) * 4)) & 0xF;
+                c = vram[(size_t)cy * VRAM_W + ((cx + (int)index) & (VRAM_W - 1))];
+            }
+            out[y * BACKLOG_FACE + (p->mirrored ? BACKLOG_FACE - 1 - x : x)] = faceRgba(c);
+        }
+    }
+    if (depth == 1) packFace(vram, p, out);
+    free(vram);
+    faces[key] = out; /* whole before any entry names it */
+    faceCount++;
+    return out;
+}
+
+void pcBacklogPortrait(const void* window, int portrait, int u, int v, unsigned clut, unsigned tpage, int mirrored) {
+    Track* t = track(window, backlogChosen());
+    if (t == NULL) return;
+    t->portrait.id = portrait >= 0 && portrait <= 255 ? portrait : -1;
+    t->portrait.u = u;
+    t->portrait.v = v;
+    t->portrait.clut = clut;
+    t->portrait.tpage = tpage;
+    t->portrait.mirrored = mirrored != 0;
 }
 
 void backlogClear(void) {
     for (int i = 0; i < BACKLOG_ENTRIES; i++) release(&entries[i]);
     count = 0; /* (serial goes on: an old serial never names a new entry) */
     for (int i = 0; i < TRACKS; i++) tracks[i].entry = 0;
+    clearFaces(); /* (no entry is left to name one) */
 }
 
 void pcBacklogIgnore(const void* window) {
@@ -238,6 +369,11 @@ void pcBacklogLine(const void* window, const void* image, int stride, int x, int
         e->info.stride = stride * 4;
         e->info.body = fontPalettes[1];
         e->info.outline = fontPalettes[2];
+        /* The window's portrait at its text's start: its face, copied now. */
+        if (t->kind == BACKLOG_FIELD && t->portrait.id >= 0) {
+            e->info.face = face(&t->portrait);
+            if (e->info.face != NULL) e->info.portrait = t->portrait.id;
+        }
         t->entry = e->info.serial;
         t->line = t->x = -1;
     }

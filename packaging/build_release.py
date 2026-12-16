@@ -315,7 +315,8 @@ def build_linux(work: Path, tree: Path, python: Path, ubuntu: Path, image: Path,
     if sha256(staged_executable(build / "stage/usr")) != installed or packaged_executable(tarball) != installed:
         raise ReleaseError(f"the Linux build's {EXECUTABLE['linux']} differs from the bytes packaged in "
                            f"{deb} or {tarball.name}")
-    record_tables(engine_folders(folder), "linux", "us", installed, digest)
+    four_part = four_part_build(folder)
+    record_tables(engine_folders(folder, four_part), "linux", "us", installed, digest, four_part)
     print(f"Link tables: us linux {installed} ({count} module images; the audited package executable)", flush=True)
     return folder
 
@@ -406,6 +407,61 @@ def engine_folders(build: Path, four_part: bool = False) -> dict[str, Path]:
     return folders
 
 
+def cmake_true(value: str) -> bool:
+    """A cache value as a variable in a CMake if() condition (tools/payloadcheck.py cmake_flag_enabled)."""
+    if value == "NOTFOUND" or value.endswith("-NOTFOUND"):
+        return False
+    return not (value.isascii() and value.upper() in {"", "0", "OFF", "NO", "FALSE", "N", "IGNORE"})
+
+
+def four_part_build(build: Path) -> bool:
+    """Whether a build is the one around the four parts: both engines (XG_ENGINE=both) of both releases
+    (XG_BOTH_RELEASES true) in its CMakeCache.txt. A folder with no cache, or a cache without the option, is not;
+    packaging/build-windows-zip.sh table_sets reads a build the same way."""
+    try:
+        text = (build / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    values = {}
+    for key in ("XG_ENGINE", "XG_BOTH_RELEASES"):
+        found = re.search(rf"^{key}:\w+=(.*?)\s*$", text, re.M)
+        values[key] = found.group(1) if found else None
+    return values["XG_ENGINE"] == "both" and cmake_true(values["XG_BOTH_RELEASES"] or "OFF")
+
+
+def windows_table_sets(tables: Path) -> tuple[dict[str, tuple[Path, str]], bool]:
+    """What packaging/build-windows-zip.sh --tables-out wrote: a folder per set of tables, each with its
+    link-tables/ and installed.sha256 (the SHA-256 of the one executable's installed bytes), keyed as
+    engine_folders() keys them: original/ and enhanced/, and from the build around the four parts the Japanese
+    release's jp-original/ and jp-enhanced/ besides. (found as windows_tables() takes it, four_part): four parts
+    when a Japanese set is there, and then both must be."""
+    japanese = [jp_part(engine) for engine in ENGINES]
+    present = [key for key in japanese if (tables / key).exists()]
+    four_part = bool(present)
+    if four_part and len(present) != len(japanese):
+        missing = [key for key in japanese if key not in present]
+        raise ReleaseError(f"the Windows build's link tables hold {', '.join(present)} but no {', '.join(missing)}: "
+                           "an executable of both releases links from all four sets, us and jp")
+    found = {}
+    for key, _, _, what in table_parts("us", four_part):
+        try:
+            found[key] = (tables / key, (tables / key / "installed.sha256").read_text().strip())
+        except OSError:
+            raise ReleaseError(f"the Windows build gave no SHA-256 of its executable with the link tables of the "
+                               f"{what} engine") from None
+    return found, four_part
+
+
+def same_parts(linux: bool, windows: bool) -> bool:
+    """Whether a release's builds hold four parts (both releases): the Linux build and the Windows build must agree,
+    the release's link tables being both platforms' of the same regions."""
+    if linux != windows:
+        which = "Windows" if windows else "Linux"
+        raise ReleaseError(f"only the {which} build holds both releases (four parts): a release's Linux and Windows "
+                           "executables hold the same parts")
+    return linux
+
+
 def table_parts(region: str, four_part: bool) -> list[tuple[str, str, str, str]]:
     """(key among the folders, region, engine, how a message names it) of each set of tables an executable links
     from: the region's two engines, and with four_part the Japanese release's two besides."""
@@ -451,7 +507,8 @@ def linux_tables(work: Path, tree: Path, ubuntu: Path, tag: str, digest: str, re
     verdict = audit(ubuntu, tree, build, region, count)
     made = sha256(exe)
     print(f"Link tables: {region} linux {made} ({count} module images; {verdict})", flush=True)
-    record_tables(engine_folders(folder), "linux", region, made, digest)
+    four_part = four_part_build(folder)
+    record_tables(engine_folders(folder, four_part), "linux", region, made, digest, four_part)
     return [folder]
 
 
@@ -806,9 +863,11 @@ def build_tables(args, cache: Path, python: Path, ubuntu: Path, mingw: Path, tag
         stage = windows_executable(work, mingw, cache, args.region, audit=True, tables=True)
         folder = tree / "build/pc" / WINDOWS_BUILD.format(region=args.region)
         made = sha256(stage / EXECUTABLE["windows"])
-        windows_tables({engine: (part, made) for engine, part in engine_folders(folder).items()}, args.region, digest)
+        four_part = same_parts(four_part_build(builds[0]), four_part_build(folder))
+        windows_tables({key: (part, made) for key, part in engine_folders(folder, four_part).items()}, args.region,
+                       digest, four_part=four_part)
         builds.append(folder)  # the build of both engines: tools/link_tables.py takes both of its sets
-        install_tables(gather_tables(work, tree, python, builds, args.region), dest)
+        install_tables(gather_tables(work, tree, python, builds, args.region, four_part=four_part), dest)
 
 
 def build_linux_tarball(args, cache: Path, python: Path, ubuntu: Path, tag: str) -> None:
@@ -885,12 +944,13 @@ def build(args, cache: Path, python: Path, ubuntu: Path, mingw: Path, tag: str) 
         builds = [build_linux(work, tree, python, ubuntu, image, tag, deb, pending, digest)]
         archive = windows_release.release_names(tag)["zip"]
         # packaging/build-windows-zip.sh --tables-out: each engine's tables in a folder of its own, each with the
-        # SHA-256 of the one executable's installed bytes
-        found = {engine: (windows / engine, (windows / engine / "installed.sha256").read_text().strip())
-                 for engine in ENGINES}
-        windows_tables(found, "us", digest, packaged_windows(pending / archive, tag), archive)
+        # SHA-256 of the one executable's installed bytes; from a build of both releases the Japanese pair besides
+        found, four_part = windows_table_sets(windows)
+        packaged = packaged_windows(pending / archive, tag)
+        four_part = same_parts(four_part_build(builds[0]), four_part)
+        windows_tables(found, "us", digest, packaged, archive, four_part=four_part)
         builds += [folder for folder, _ in found.values()]
-        pack_tables(gather_tables(work, tree, python, builds, "us"), pending, tag)
+        pack_tables(gather_tables(work, tree, python, builds, "us", four_part=four_part), pending, tag)
         promote(pending, out, names)
 
 

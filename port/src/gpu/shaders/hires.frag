@@ -138,6 +138,7 @@ layout(push_constant) uniform Hi {
     ivec2 wideSize;
     ivec2 ditherOrigin;
     int rasterScale; // samples per native pixel in the COARSE build
+    int wideSplit;   // the first wide image's height (hi-res pixels)
 #if defined(DEPTH) || defined(MSAA) || defined(FUSED)
     ivec2 depthOrigin; // the depth image's pixel (0, 0) in the target (hi-res pixels)
     ivec2 depthSize;   // its size
@@ -382,14 +383,43 @@ uint samplePixel(ivec2 t, ivec2 lo, ivec2 hi, int scale) {
     uvec3 c8 = (c5 << 3) | (c5 >> 2);
     return c8.r | c8.g << 8 | c8.b << 16 | ((c & 0x8000u) != 0u ? 128u : 255u) << 24;
 }
-// Patch-relative taps, clamped again by samplePixel to the actual snapshot.
-// Alpha is coverage here; STP is kept separately from the nearest texel.
-ivec2 edgeLo, edgeHi;
-vec4 xbrPixel(ivec2 p) {
-    uint c = samplePixel(p + edgeLo, edgeLo, edgeHi, 1);
+
+// HI_SCALE is positive. A uniform loop bound keeps the driver from
+// unrolling a copy of the whole samplePixel decoder per tap. The 4x4 text
+// filter alone once took minutes to compile on Mesa. The RX 550 on Windows
+// exceeded the quit watchdog in a single compile, even with DontUnroll
+// hints on the edge and bilinear loops (xg-xuz6w).
+int filterLimit(int limit) { return limit + min(HI_SCALE, 0); }
+
+// Scale2x and xBR both use the centre and its four immediate neighbours.
+// xbrBlend only asks for these same pixels, clamped to the patch. Keep
+// their words so coverage and the nearest STP need no further fetch.
+uint edgeCross[5]; // up, left, centre, right, down
+ivec2 edgeCenter;
+vec4 edgeColor(uint c) {
     return (c >> 24) != 0u ? vec4(rgb8(c), 255.0) : vec4(0.0);
 }
+vec4 xbrPixel(ivec2 p) {
+    ivec2 d = p - edgeCenter;
+    return edgeColor(edgeCross[2 + d.x + 2 * d.y]);
+}
 #include "edge.glsl"
+
+// Load the cross first, then the rest of xBR's 5x5 neighbourhood without
+// its four corners. samplePixel clamps each tap to this face and snapshot.
+// Only a non-flat xBR neighbourhood needs all 21 taps and the corner tests.
+bool loadEdge(ivec2 e, ivec2 lo, ivec2 hi) {
+    const int taps[21] = int[](7, 11, 12, 13, 17,  // cross, in edgeCross order
+                               1, 2, 3, 5, 6, 8, 9, 10, 14, 15, 16, 18, 19, 21, 22, 23);
+    for (int i = 0; i < 21; ++i) {
+        if (i == 5 && (HI_SCALE <= 2 || xbrFlat())) return false;
+        int t = taps[i];
+        uint c = samplePixel(e + ivec2(t % 5, t / 5) - 2, lo, hi, 1);
+        if (i < 5) edgeCross[i] = c;
+        if (HI_SCALE > 2) xbrYuv[t] = xbrMetric(edgeColor(c));
+    }
+    return true;
+}
 
 // Enhanced text with smooth edges (TEXTURE_FILTER_TEXT_SMOOTH): the fraction
 // of the copy's pixel the overlay covers, 1 for everything else. The write
@@ -405,7 +435,8 @@ vec4 linearTexels(vec2 pos, ivec2 lo, ivec2 hi, int scale) {
     vec2 f = fract(pos);
     vec3 rgb = vec3(0);
     float coverage = 0;
-    for (int y = 0; y < 2; ++y) for (int x = 0; x < 2; ++x) {
+    for (int i = 0; i < filterLimit(4); ++i) {
+        int x = i & 1, y = i >> 1;
         uint tap = samplePixel(base + ivec2(x, y), lo, hi, scale);
         float weight = (x == 0 ? 1.0 - f.x : f.x) * (y == 0 ? 1.0 - f.y : f.y);
         if ((tap >> 24) != 0u) { rgb += vec3(rgb8(tap)) * weight; coverage += weight; }
@@ -540,36 +571,34 @@ uint anisotropicPixel(vec2 at, vec2 dx, vec2 dy, ivec2 lo, ivec2 hi, uint sampli
 
 uint filteredPixel(vec2 at, ivec2 lo, ivec2 hi, out bool clear) {
     int scale = int((vSample.w >> 8) & 255u);
-    if ((vSample.w & 255u) == 3u && scale == 1 && HI_SCALE <= 2) {
-        // Exact textureSampleGet Scale2x rule, clamped to this face's patch.
-        // RGB follows the selected corner; STP follows the nearest centre.
-        ivec2 e=ivec2(floor(at)),sub=ivec2(floor(fract(at)*2.0));
-        uint c=samplePixel(e,lo,hi,1),b=samplePixel(e+ivec2(0,-1),lo,hi,1);
-        uint h=samplePixel(e+ivec2(0,1),lo,hi,1),l=samplePixel(e+ivec2(-1,0),lo,hi,1);
-        uint r=samplePixel(e+ivec2(1,0),lo,hi,1),chosen=c;
-        if(b!=h&&l!=r) {
-            if(sub.y==0) { if(sub.x==0&&l==b)chosen=l;else if(sub.x!=0&&b==r)chosen=r; }
-            else { if(sub.x==0&&l==h)chosen=l;else if(sub.x!=0&&h==r)chosen=r; }
-        }
-        clear=(chosen>>24)==0u;
-        return (chosen&0xffffffu)|((c>>24)==128u?MASK:0u);
-    }
-    if ((vSample.w & 255u) == 3u && scale == 1 && HI_SCALE > 2) {
-        edgeLo = lo; edgeHi = hi;
+    if ((vSample.w & 255u) == 3u && scale == 1) {
         ivec2 size = hi - lo + 1;
         vec2 pos = clamp(at - vec2(lo), vec2(0.0), vec2(size) - 0.00001);
-        ivec2 e = ivec2(floor(pos));
-        uint nearest = samplePixel(e + lo, lo, hi, 1);
-        uint code = xbrLoad(e, size) ? xbrCode() : 0u;
+        edgeCenter = min(ivec2(floor(pos)), size - 1);
+        bool corners = loadEdge(HI_SCALE <= 2 ? ivec2(floor(at)) : edgeCenter + lo, lo, hi);
+        uint nearest = edgeCross[2];
+        if (HI_SCALE <= 2) {
+            // Exact textureSampleGet Scale2x rule. STP follows the nearest centre.
+            ivec2 sub = ivec2(floor(fract(at) * 2.0));
+            uint b = edgeCross[0], l = edgeCross[1], r = edgeCross[3], h = edgeCross[4], chosen = nearest;
+            if (b != h && l != r) {
+                uint side = sub.x == 0 ? l : r;
+                if (side == (sub.y == 0 ? b : h)) chosen = side;
+            }
+            clear = (chosen >> 24) == 0u;
+            return (chosen & 0xffffffu) | ((nearest >> 24) == 128u ? MASK : 0u);
+        }
+        uint code = corners ? xbrCode() : 0u;
         if (code == 0u) {
             clear = (nearest >> 24) == 0u;
             return (nearest & 0xffffffu) | ((nearest >> 24) == 128u ? MASK : 0u);
         }
-        vec4 c = xbrBlend(e, size, code, fract(pos), vec2(HI_SCALE));
+        vec4 c = xbrBlend(edgeCenter, size, code, fract(pos), vec2(HI_SCALE));
         clear = c.a < 127.5;
         ivec3 rgb = c.a > 0.0 ? ivec3(floor(c.rgb * (255.0 / c.a) + 0.5)) : ivec3(0);
         return pack8(clamp(rgb, ivec3(0), ivec3(255))) | ((nearest >> 24) == 128u ? MASK : 0u);
     }
+    uint nearest = samplePixel(ivec2(floor(at * float(scale) + boundaryNudge(scale))), lo, hi, scale);
     if ((vSample.w & 255u) == 4u) {
         // The overlay's opaque fraction over this pixel and the mean colour of
         // its opaque part, from 4x4 taps over a box a pixel and a half of the
@@ -579,13 +608,9 @@ uint filteredPixel(vec2 at, ivec2 lo, ivec2 hi, out bool clear) {
         // an axis inside one overlay pixel: the nearest result.) The face and
         // outline mix where they meet; the outer edge fades into the picture.
         // STP follows the nearest pixel.
-        uint nearest = samplePixel(ivec2(floor(at*float(scale) + boundaryNudge(scale))),lo,hi,scale);
         float box = max(1.5 * float(scale) / float(HI_SCALE), 1.0);
         vec2 origin = at*float(scale) - 0.5*box;
-        // The tap count comes from the push constants (always 4) so the loop
-        // stays a loop: unrolled, its 16 samplePixel copies in every variant
-        // made Mesa's pipeline compile take minutes.
-        int taps = 4 + min(HI_SCALE, 0);
+        int taps = filterLimit(4);
         vec3 rgb = vec3(0); float cover = 0.0, total = float(taps * taps);
         for (int y = 0; y < taps; ++y) for (int x = 0; x < taps; ++x) {
             uint tap = samplePixel(ivec2(floor(origin + (vec2(x, y) + 0.5) * (box / float(taps)))),lo,hi,scale);
@@ -610,11 +635,9 @@ uint filteredPixel(vec2 at, ivec2 lo, ivec2 hi, out bool clear) {
         // art: a 1x sample (an unmatched cel sprite keeps its native
         // pixels) must pick the texel the native path below does
         // (celgputest's unmatched check).
-        uint edge = samplePixel(ivec2(floor(at*float(scale) + boundaryNudge(scale))),lo,hi,scale);
-        clear = (edge >> 24) == 0u;
-        return (edge & 0xffffffu) | ((edge >> 24) == 128u ? MASK : 0u);
+        clear = (nearest >> 24) == 0u;
+        return (nearest & 0xffffffu) | ((nearest >> 24) == 128u ? MASK : 0u);
     }
-    uint nearest = samplePixel(ivec2(floor(at*float(scale) + boundaryNudge(scale))),lo,hi,scale); // the boundary nudge above
     vec4 bilinear = linearTexels(at * float(scale), lo, hi, scale);
     float coverage = bilinear.a;
     clear = coverage < 0.5;
@@ -948,7 +971,9 @@ void main() {
                     word = 0u;
                     if (all(lessThan(w, abs(pc.wideSize)))) {
                         bool second = pc.wideSize.y < 0;
-                        int split = second ? imageSize(otherWide).y : imageSize(hiWide).y;
+                        // The CPU knows the first image's height even when
+                        // drawing into the second: no coherent image query.
+                        int split = pc.wideSplit;
                         bool below = w.y >= split;
                         if (below) w.y -= split;
                         word = below == second ? imageLoad(hiWide, w).r : imageLoad(otherWide, w).r;

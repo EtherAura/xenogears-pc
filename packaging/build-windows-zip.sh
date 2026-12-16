@@ -245,6 +245,30 @@ def cache_value(text, key):
     m = re.search(rf"^{key}:\w+=(.*?)\s*$", text, re.M)
     return m.group(1) if m else None
 
+def cmake_true(value):
+    """A cache value as a variable in a CMake if() condition (tools/payloadcheck.py cmake_flag_enabled)."""
+    if value == "NOTFOUND" or value.endswith("-NOTFOUND"):
+        return False
+    return not (value.isascii() and value.upper() in {"", "0", "OFF", "NO", "FALSE", "N", "IGNORE"})
+
+def table_sets(build, region):
+    """The sets of link tables a build of both engines writes, one line each: the folder --tables-out hands it on
+    in (packaging/build_release.py windows_table_sets, keyed as its engine_folders), the folder inside the build
+    holding its link-tables/, the region and the engine it must name (config.txt). The region's pair, and from the
+    build around the four parts (XG_ENGINE=both, XG_BOTH_RELEASES true: port/CMakeLists.txt) the Japanese
+    release's pair besides, from its builds jp/ and jp-enhanced/ inside it."""
+    try:
+        text = (Path(build) / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    sets = [("original", ".", region, "original"), ("enhanced", "enhanced", region, "enhanced")]
+    if cache_value(text, "XG_ENGINE") == "both" and cmake_true(cache_value(text, "XG_BOTH_RELEASES") or "OFF"):
+        if region != "us":
+            fail(f"a build of both releases for {region}: the build around the four parts is the US build")
+        sets += [("jp-original", "jp", "jp", "original"), ("jp-enhanced", "jp-enhanced", "jp", "enhanced")]
+    for one in sets:
+        print(" ".join(one))
+
 def configured(folder, what, expected):
     try:
         text = (folder / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
@@ -486,7 +510,7 @@ try:
      "copy-tree": copy_tree, "image": image,
      "modules": modules, "linked": linked, "strip-argv": strip_argv, "audit": audit, "same-seal": same_seal,
      "map-is": map_is, "stage": stage, "zipcheck": zipcheck, "schema": schema, "installercheck": installercheck,
-     "only": only, "promote": promote}[cmd](*args)
+     "only": only, "promote": promote, "table-sets": table_sets}[cmd](*args)
 except release_inputs.InputError as e:
     fail(str(e))
 PYEOF
@@ -610,26 +634,28 @@ for target in game sdl3; do
 done
 
 if [ -n "$TABLES_OUT" ]; then
-    # One set of tables for each engine: the build writes the Original's, the build inside it the Enhanced's.
-    # Each names its region and engine (config.txt); both are checked before either is copied.
-    tables_of() {
-        if [ "$1" = enhanced ]; then printf '%s' "$BUILD/enhanced/link-tables"; else printf '%s' "$BUILD/link-tables"; fi
-    }
-    for engine in original enhanced; do
-        from="$(tables_of "$engine")"
-        [ -f "$from/config.txt" ] || die "$engine: the build wrote no link tables for it"
+    # One set of tables for each engine: the build writes the Original's, the build inside it the Enhanced's; a
+    # build of both releases the Japanese release's two besides, in its builds jp/ and jp-enhanced/ (table_sets).
+    # Each names its region and engine (config.txt); all are checked before any is copied.
+    mapfile -t sets < <(py table-sets "$BUILD" "$REGION")
+    [ "${#sets[@]}" -ge 2 ] || die "the build's sets of link tables could not be read"
+    for one in "${sets[@]}"; do
+        read -r key inside region engine <<< "$one"
+        from="$BUILD/$inside/link-tables"
+        [ -f "$from/config.txt" ] || die "$key: the build wrote no link tables for it"
         case "$(cat "$from/config.txt")" in
-            "$REGION $engine-"*) ;;
-            *) die "$engine: its link tables are for $(cat "$from/config.txt"), not $REGION $engine" ;;
+            "$region $engine-"*) ;;
+            *) die "$key: its link tables are for $(cat "$from/config.txt"), not $region $engine" ;;
         esac
     done
-    for engine in original enhanced; do
-        from="$(tables_of "$engine")"
-        mkdir "$TABLES_OUT/$engine"
-        cp -R "$from" "$TABLES_OUT/$engine/link-tables"
+    for one in "${sets[@]}"; do
+        read -r key inside region engine <<< "$one"
+        from="$BUILD/$inside/link-tables"
+        mkdir "$TABLES_OUT/$key"
+        cp -R "$from" "$TABLES_OUT/$key/link-tables"
         "$PY" -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' \
-            "$AUDIT/all/xenogears.exe" > "$TABLES_OUT/$engine/installed.sha256"
-        log "$engine: link tables for $(cat "$from/config.txt")"
+            "$AUDIT/all/xenogears.exe" > "$TABLES_OUT/$key/installed.sha256"
+        log "$key: link tables for $(cat "$from/config.txt")"
     done
 fi
 

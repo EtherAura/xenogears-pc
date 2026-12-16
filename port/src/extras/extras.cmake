@@ -130,3 +130,11 @@ xg_port_test(extras_battlemovestest src/extras/test/battlemovestest.c PORT src/e
 # The gauntlets' boss list with realloc failing on a chosen call and the disc
 # readers stubbed; the test includes gauntlet_bosses.c itself (xg-ijoea).
 xg_port_test(extras_gauntletbossestest src/extras/test/gauntletbossestest.c INCLUDES "${XG_EXTRAS_DIR}")
+
+# The world map's battle places on a made-up world archive, zone offsets past
+# its end or near INT32_MAX refused; the test includes bestiary_data.c itself,
+# its disc readers stubbed (xg-p2zyg).
+xg_port_test(extras_bestiary_datatest src/extras/test/bestiary_datatest.c INCLUDES "${XG_EXTRAS_DIR}")
+
+xg_port_test(extras_bestiary_recordtest src/extras/test/bestiary_recordtest.c PORT src/extras/bestiary_record.c
+    INCLUDES "${XG_EXTRAS_DIR}" LIBS SDL3::SDL3)

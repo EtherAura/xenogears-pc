@@ -370,12 +370,35 @@ static int filters(void) {
     for (int i = 0; i < 256; i++) pixels[i] = 31;
     LoadImage(&rect, (u32*)pixels);
     for (int n = 2; n <= 4; n += 2) for (int filter = 1; filter <= TEXTURE_FILTER_EDGE; filter++) {
+        int diamond = n == 4 && filter == TEXTURE_FILTER_EDGE;
+        if (diamond) {
+            /* Exercise all four xBR corners in a moving snapshot. A solid
+             * patch takes the five-tap early return throughout (xg-xuz6w). */
+            for (int y = 0; y < 16; ++y) for (int x = 0; x < 16; ++x)
+                pixels[16 * y + x] = abs(2 * x - 15) + abs(2 * y - 15) <= 12 ? 31 : 31 << 5;
+            LoadImage(&rect, (u32*)pixels);
+        }
         hiresSetUpscale(n); CHECK(gvkHiConfigure(n, HIRES_COLOR_DITHER_1X) == n);
         textureSetFilter(PC_TEX_3D, filter); interpolationSetEnabled(1);
         texturedDraw(40); texturedDraw(40); CHECK(shot(100)); texturedDraw(50); CHECK(shot(102)); CHECK(shot(103));
         CHECK(red(50) && !red(35));
         int before, after; double alpha;
         CHECK(interpolationPicture(&display, base + 103, &before, &after, &alpha) && alpha == 0.5);
+        if (diamond) {
+            /* The 20x20 quad is halfway from x=40 to x=50. Each diagonal
+             * must mix the red centre with the green outside the diamond. */
+            enum { side = 20 * 4 };
+            uint32_t replay[side * side];
+            CHECK(gvkInterpolationRead(replay, 45 * n, 40 * n, side, side));
+            CHECK((replay[0] & 0xffffff) == 0xff00);
+            CHECK((replay[side / 2 * side + side / 2] & 0xffffff) == 0xff);
+            int mixed[4] = {0};
+            for (int y = 0; y < side; ++y) for (int x = 0; x < side; ++x) {
+                uint32_t c = replay[y * side + x];
+                if ((c & 255) && (c & 0xff00)) ++mixed[(y >= side / 2) * 2 + (x >= side / 2)];
+            }
+            for (int i = 0; i < 4; ++i) CHECK(mixed[i] > 0);
+        }
         interpolationSetEnabled(0); base += 100;
     }
     textureSetFilter(PC_TEX_3D, TEXTURE_FILTER_NEAREST);

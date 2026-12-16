@@ -115,9 +115,23 @@ static SDL_AtomicInt starved;
 /* ... and the frames of silence it padded them with (SDL's shortfall, in our
  * frames): the frames still to come are that late, owed back (payOwed). */
 static SDL_AtomicInt owed;
+static uint32_t skippedWhileDry; /* game thread: frames skipped since the queue held a device block */
+
+/* XG_SPU_LOG: the device's clock can run fast (especially SDL's dummy
+ * backend). Count its requests even when nothing reaches the queue.
+ * SDL holds the stream lock in the callback. Only the game thread logs. */
+static uint64_t requestedFrames, shortFrames;
+static uint64_t producedFrames, nextDeviceReport;
+
 static void SDLCALL onDeviceGet(void* user, SDL_AudioStream* s, int additional, int total) {
-    (void)user; (void)s; (void)total;
-    if (additional > 0 && !SDL_GetAtomicInt(&prefilling) && !SDL_GetAtomicInt(&paused)) {
+    (void)user; (void)s;
+    if (additional <= 0 && !logStats) return;
+    if (SDL_GetAtomicInt(&prefilling) || SDL_GetAtomicInt(&paused)) return;
+    if (logStats) {
+        if (total > 0) requestedFrames += total / (int)(sizeof(int16_t) * 2);
+        if (additional > 0) shortFrames += additional / (int)(sizeof(int16_t) * 2);
+    }
+    if (additional > 0) {
         SDL_AddAtomicInt(&starved, 1);
         SDL_AddAtomicInt(&owed, additional / (int)(sizeof(int16_t) * 2));
     }
@@ -133,6 +147,7 @@ static void prefillOutput(void) {
     SDL_PauseAudioStreamDevice(stream);
     SDL_SetAtomicInt(&prefilling, 1);
     smoothed = targetFrames;
+    skippedWhileDry = 0;
     SDL_SetAtomicInt(&owed, 0); /* the reserve starts the sound's time again */
 }
 
@@ -221,6 +236,7 @@ void spuOutputPause(int on) {
     }
     if (on) flushPending();
     SDL_SetAtomicInt(&paused, on);
+    skippedWhileDry = 0;
     SDL_SetAtomicInt(&owed, 0); /* the pause's fades replace any skip */
     if (stream == NULL) {
         return;
@@ -360,6 +376,7 @@ static void flushPending(void) {
         SDL_SetAtomicInt(&prefilling, 0);
         SDL_ResumeAudioStreamDevice(stream);
     }
+    if (queued + (int)count >= deviceFrames) skippedWhileDry = 0;
     pushed += count;
     if (logStats && pushed >= nextReport) {
         nextReport = pushed + 5 * SPU_RATE;
@@ -384,6 +401,15 @@ static void payOwed(const int16_t** frames, uint32_t* count) {
     *count -= fromArrival;
     SDL_AddAtomicInt(&owed, -(int)(fromPending + fromArrival));
     fadeIn = FADE_IN_FRAMES;
+    /* A fast device can ask again before we catch up. Skipping every new
+     * arrival then creates the next underrun. If a quarter second of game
+     * audio (hw.c's catch-up window) was skipped without the queue holding
+     * even one device block, start with a fresh reserve. */
+    skippedWhileDry += fromPending + fromArrival;
+    if (skippedWhileDry >= SPU_RATE / 4) {
+        prefillOutput();
+        if (logStats) fprintf(stderr, "spu: refilling after sustained underruns\n");
+    }
 }
 
 /* hw.c took a stall out of the clock: the game does not catch it up, so
@@ -391,6 +417,7 @@ static void payOwed(const int16_t** frames, uint32_t* count) {
  * (then silence): it is put back in silence, the sound fading in behind it,
  * as far behind the picture as before (the file's comment). */
 void spuOutputClockGap(void) {
+    skippedWhileDry = 0;
     SDL_SetAtomicInt(&owed, 0);
     if (stream == NULL || SDL_GetAtomicInt(&paused) || SDL_GetAtomicInt(&prefilling)) {
         return;
@@ -424,6 +451,17 @@ void spuOutputPush(const int16_t* frames, uint32_t count) {
         }
     }
     if (stream == NULL || count == 0) return;
+    if (logStats) {
+        producedFrames += count;
+        if (producedFrames >= nextDeviceReport && SDL_LockAudioStream(stream)) {
+            nextDeviceReport = producedFrames + 5 * SPU_RATE;
+            uint64_t requested = requestedFrames, missing = shortFrames;
+            SDL_UnlockAudioStream(stream);
+            fprintf(stderr, "spu: out at %llu ms, %llu frames produced, %llu requested, %llu short\n",
+                    (unsigned long long)SDL_GetTicks(), (unsigned long long)producedFrames,
+                    (unsigned long long)requested, (unsigned long long)missing);
+        }
+    }
     payOwed(&frames, &count);
     if (count > (uint32_t)targetFrames * OVERFLOW_FACTOR) {
         /* Lossy for the host only (the file's comment): the dump above has

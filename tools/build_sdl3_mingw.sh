@@ -26,6 +26,9 @@ PREFIX="$ROOT/tools/toolchain/mingw64"
 WORK="$ROOT/tools/toolchain-src/sdl3-mingw"
 TOOLCHAIN="$ROOT/port/cmake/mingw-w64-x86_64.cmake"
 VULKAN_HEADERS="${VULKAN_HEADERS:-/usr/include}"
+if [[ "$VULKAN_HEADERS" != /* ]]; then
+    VULKAN_HEADERS="$PWD/$VULKAN_HEADERS"
+fi
 JOBS="$(nproc 2>/dev/null || echo 4)"
 
 log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -36,7 +39,10 @@ command -v x86_64-w64-mingw32-gcc >/dev/null || { echo "x86_64-w64-mingw32-gcc n
 STAMP="$PREFIX/.stamp-sdl3"
 if [ -n "$TARBALL" ]; then
     [ -f "$TARBALL" ] || { echo "no SDL3 source tarball at $TARBALL" >&2; exit 1; }
-    WANT="$(basename "$TARBALL") $(sha256sum "$TARBALL" | cut -d' ' -f1)"
+    if [[ "$TARBALL" == -* ]]; then
+        TARBALL="./$TARBALL"
+    fi
+    WANT="$(basename -- "$TARBALL") $(sha256sum -- "$TARBALL" | cut -d' ' -f1)"
 else
     WANT="$("$PY" "$ROOT/tools/deps.py" want sdl3)"
 fi
@@ -44,7 +50,7 @@ if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$WANT" ] && [ -f "$PREFIX/bin/SDL3.
     log "SDL3 for MinGW is up to date ($PREFIX)"
 else
     [ -n "$TARBALL" ] || TARBALL="$("$PY" "$ROOT/tools/deps.py" path sdl3)"
-    log "Extracting $(basename "$TARBALL")"
+    log "Extracting $(basename -- "$TARBALL")"
     rm -rf "$WORK"
     mkdir -p "$WORK"
     tar -xzf "$TARBALL" -C "$WORK"

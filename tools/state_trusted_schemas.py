@@ -4,6 +4,7 @@
     tools/state_trusted_schemas.py add SOURCE [SOURCE ...] [--what TEXT]
     tools/state_trusted_schemas.py release TAG [TAG ...] [--cache DIR] [--repo OWNER/NAME]
     tools/state_trusted_schemas.py admit TAG [--cache DIR]
+    tools/state_trusted_schemas.py stage-draft TAG
     tools/state_trusted_schemas.py list
     tools/state_trusted_schemas.py check
 
@@ -24,6 +25,8 @@ release  each TAG's packages downloaded from the port's GitHub releases (gh rele
          platform's schemas, both engines.
 admit    register a public release's checksum-verified packages and gated corpus, commit the
          registry, then admit the corpus to history. Called by the release integrator on main.
+stage-draft  move a still-draft release's canonical corpus (work/state-corpus/TAG) to
+         work/state-corpus/.TAG.pending, out of source verification until admit.
 list     the entries, one a line.
 check    the file is as this tool writes it (the gate tool-tests runs test_state_trusted_schemas.py).
 

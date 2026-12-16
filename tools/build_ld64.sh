@@ -32,10 +32,7 @@ CCTOOLS_COMMIT=f37c14eb36dd28c4bbaf114f183486b9822de080      # cctools-port 1024
 LIBDISPATCH_COMMIT=75d416fbffb9ef05e94559d193917ffb007c6f0d  # apple-libdispatch main
 
 DIR="${XG_DARWIN_LD_DIR:-$HOME/.cache/xg-darwin-ld}"
-PREFIX="$DIR/prefix"
 JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
-LD="$PREFIX/bin/aarch64-apple-darwin-ld"
-STAMP="$PREFIX/.xg-pins"
 PINS="libtapi $LIBTAPI_COMMIT cctools $CCTOOLS_COMMIT libdispatch $LIBDISPATCH_COMMIT"
 
 log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -61,6 +58,10 @@ fetch() {
 }
 
 mkdir -p "$DIR"
+DIR="$(CDPATH= cd -- "$DIR" && pwd)"
+PREFIX="$DIR/prefix"
+LD="$PREFIX/bin/aarch64-apple-darwin-ld"
+STAMP="$PREFIX/.xg-pins"
 cd "$DIR"
 fetch apple-libtapi https://github.com/tpoechtrager/apple-libtapi "$LIBTAPI_COMMIT"
 fetch cctools-port https://github.com/tpoechtrager/cctools-port "$CCTOOLS_COMMIT"

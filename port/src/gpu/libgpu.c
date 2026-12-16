@@ -14,6 +14,7 @@
 #include <SDL3/SDL.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -423,7 +424,20 @@ void gpuFailureMessage(char* out, size_t size, const char* (*translate)(const ch
     }
 }
 
+/* The watchdog may read this while a driver call stalls. The strings remain
+ * valid even after Vulkan and SDL have been torn down. */
+static _Atomic(const char*) shutdownStage;
+
+void gpuShutdownMark(const char* stage) {
+    shutdownStage = stage;
+}
+
+const char* gpuShutdownStage(void) {
+    return shutdownStage;
+}
+
 void gpuShutdown(void) {
+    gpuShutdownMark("texture workers");
     textureDumpShutdown();
     texturePackShutdown();
     portraitPackShutdown();
@@ -433,8 +447,10 @@ void gpuShutdown(void) {
     if (g.ready) {
         gvkShutdown();
     }
+    gpuShutdownMark("interpolation cleanup");
     interpolationShutdown();
     g.ready = 0;
+    gpuShutdownMark(NULL);
 }
 
 /* ---- draw synchronisation ---------------------------------------------------------------- */

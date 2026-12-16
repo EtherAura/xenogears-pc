@@ -34,7 +34,10 @@ if [ -n "$TARBALL" ]; then
         log "no glslang source tarball at $TARBALL: the Windows build has no shader presets"
         exit 0
     fi
-    WANT="$(basename "$TARBALL") $(sha256sum "$TARBALL" | cut -d' ' -f1)"
+    if [[ "$TARBALL" == -* ]]; then
+        TARBALL="./$TARBALL"
+    fi
+    WANT="$(basename -- "$TARBALL") $(sha256sum -- "$TARBALL" | cut -d' ' -f1)"
 else
     WANT="$("$PY" "$ROOT/tools/deps.py" want glslang)"
 fi
@@ -49,7 +52,7 @@ if [ -z "$TARBALL" ] && ! TARBALL="$("$PY" "$ROOT/tools/deps.py" path glslang)";
     exit 0
 fi
 
-log "Extracting $(basename "$TARBALL")"
+log "Extracting $(basename -- "$TARBALL")"
 rm -rf "$WORK"
 mkdir -p "$WORK"
 tar -xzf "$TARBALL" -C "$WORK"

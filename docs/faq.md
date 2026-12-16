@@ -48,7 +48,7 @@ Everything the game writes is in one save folder: `%APPDATA%\xenogears\` on Wind
 
 ## Can I play with Perfect Works Build?
 
-Yes. Start from your own discs patched with Perfect Works Build `0.11.4` or `0.12.1` to use supported features such as its battle rules and Basic arena. To use the revised English script with the retail rules, start from your original discs and choose a tested `story_mode_script` pair as the text source. Names it spells differently from the original release can be set one by one. [Perfect Works Build setup](translations.md#perfect-works-build) · [Names](translations.md#names)
+Yes. Patch your own discs with Perfect Works Build `0.11.4` or `0.12.1` and choose the patched disc images in disc setup as the game discs; nothing else is installed. They play its supported features, such as its battle rules and Basic arena. A later Perfect Works release that keeps the same disc layout starts too, without its name shown. To use the revised English script with the retail rules, start from your original discs and choose a tested `story_mode_script` pair as the text source. Names it spells differently from the original release can be set one by one. [Perfect Works Build setup](translations.md#perfect-works-build) · [Names](translations.md#names)
 
 ## Can I use a fan translation or hear the Japanese voices?
 

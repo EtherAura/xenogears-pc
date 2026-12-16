@@ -3,6 +3,7 @@
 
     python tools/netplay_compat.py OUT.h VERSION [ENGINE]   # the build: gen/netplay_compat.h (written when it changes)
     python tools/netplay_compat.py --list VERSION [ENGINE]  # the files it covers
+VERSION is US or JP (case-insensitive).
 ENGINE is original (default: the game C in src/ and include/) or enhanced (the fork in engine/,
 docs/ENGINE_PLAN.md): the two engines never play together.
 
@@ -12,8 +13,9 @@ differs must not. The id is a hash of the sources that decide the game, as text 
 ends: the game C (src/, include/), the symbols and splits that lay out its data (config/), the
 platform layer that runs it (port/src/: the virtual PS1, the game-side port code, netplay's
 protocol), the port's CMakeLists and the tools that generate code into the build (pc_link.py,
-pc_sources.py), with the region. Left out: what cannot change the game: the menu (port/src/ui),
-the extras (port/src/extras: their game-changing starts are refused in a session), tests.
+pc_sources.py, pc_srcdata.py, pc_macho.py), with the region. Left out: what cannot change the
+game: the menu (port/src/ui), the extras (port/src/extras: their game-changing starts are refused
+in a session), tests.
 """
 import hashlib
 import sys
@@ -21,7 +23,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TREES = ["src", "include", "config", "port/src"]
-FILES = ["port/CMakeLists.txt", "tools/pc_link.py", "tools/pc_sources.py"]
+FILES = ["port/CMakeLists.txt", "tools/pc_link.py", "tools/pc_sources.py",
+         "tools/pc_srcdata.py", "tools/pc_macho.py"]
 LEFT_OUT = ["port/src/ui", "port/src/extras"]
 
 
@@ -49,16 +52,25 @@ def compat(version: str, engine: str = "original") -> tuple[int, int]:
     return int.from_bytes(h.digest()[:8], "little"), len(files)
 
 
+def usage_error(message: str) -> int:
+    print(message, "Usage:", __doc__.split("\n\n")[1], sep="\n", file=sys.stderr)
+    return 2
+
+
 def main() -> int:
+    if len(sys.argv) not in (3, 4):
+        return usage_error(f"Expected 2 or 3 arguments, got {len(sys.argv) - 1}.")
+    target, version = sys.argv[1:3]
     engine = sys.argv[3] if len(sys.argv) == 4 else "original"
-    if len(sys.argv) in (3, 4) and sys.argv[1] == "--list":
+    if version.upper() not in ("US", "JP"):
+        return usage_error(f"Invalid region {version!r}: expected US or JP.")
+    if engine not in ("original", "enhanced"):
+        return usage_error(f"Invalid engine {engine!r}: expected original or enhanced.")
+    if target == "--list":
         for p in covered(engine):
             print(p.relative_to(ROOT).as_posix())
         return 0
-    if len(sys.argv) not in (3, 4):
-        print(__doc__.split("\n\n")[1], file=sys.stderr)
-        return 2
-    out, version = Path(sys.argv[1]), sys.argv[2]
+    out = Path(target)
     value, count = compat(version, engine)
     text = ("/* tools/netplay_compat.py: the netplay compatibility id, a hash of the game's sources */\n"
             f"#define XG_NETPLAY_COMPAT 0x{value:016x}ull\n"

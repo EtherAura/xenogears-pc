@@ -15,9 +15,20 @@
  * nor are the extras' sandboxes. A text the same as the one before it (the
  * world map's place names, a line said again) is kept once.
  *
+ * A field text whose window showed a portrait keeps that face too: copied
+ * from VRAM (gpuReadVram, as the window's quad samples it: its CLUT, mirrored
+ * when the window put it on the right) when the text's first glyph makes its
+ * entry, once per portrait (backlogFaceCount), so the bug fixes' portrait
+ * (pcGameplayPortraitTim, applied before the upload) is as shown. A portrait
+ * set's picture, which replaces the face only as the quad draws, is looked
+ * up by the same keys (portraitPackImage) and kept in its place.
+ * The battle's story lines (battleDialogLoadPortrait) do not report theirs
+ * yet: they would call pcBacklogPortrait the same way with their quad's.
+ *
  * Host state: what the player saw, never in a save state. The game thread
  * only (the printer, the movie's frames, and the menu that shows it, which
- * runs inside the vblank).
+ * runs inside the vblank): the faces are written and read on it, so a face
+ * is whole before any entry points at it.
  */
 
 #include <stdint.h>
@@ -40,7 +51,18 @@ typedef struct {
     const uint8_t* pixels;  /* rows * BACKLOG_LINE pixel lines: 0 clear, odd the letters, even the outline */
     uint16_t body, outline; /* the printer's colours then (fontPalettes, 15-bit) */
     const char* text;       /* a caption (BACKLOG_MOVIE: UTF-8; no pixels) */
+    int portrait;           /* the speaker's portrait id the window showed, or -1 for none */
+    const uint32_t* face;   /* its face: BACKLOG_FACE x BACKLOG_FACE RGBA (alpha 0 clear), NULL for none */
 } BacklogEntry;
+
+/* A field window's portrait (src/field createDialogWindow): 64x64 at the
+ * window's left, its text 0x44 pixels right of it (the game's own offset). */
+#define BACKLOG_FACE 64
+#define BACKLOG_FACE_TEXT 0x44
+
+/* The faces copied so far (one per portrait id and the way it was shown):
+ * how many, for the tests. Emptied with the backlog (backlogClear). */
+int backlogFaceCount(void);
 
 /* The setting: 1 on, 0 off (the default; nothing is kept). */
 int backlogChosen(void);

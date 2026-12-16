@@ -30,6 +30,11 @@ double hwNow(void) {
     return 0.0;
 }
 
+/* The test clock never ticks. MinGW cannot resolve the weak fallback in texture.c from other objects. */
+uint32_t hwVSyncCount(void) {
+    return 0;
+}
+
 void hwScheduleAt(double at, HwEvent fn, void* arg) {
     if (eventCount < 256) {
         events[eventCount++] = (Event){at, fn, arg};

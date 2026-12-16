@@ -501,6 +501,31 @@ int main(int argc, char** argv) {
     CHECK(cdImageSibling("/Disc 1/x Disc 1.cue", bad, sizeof bad) && !strcmp(bad, "/Disc 2/x Disc 2.cue"));
     CHECK(!cdImageSibling("x.cue", bad, sizeof bad));
     CHECK(!cdImageSibling("Disc 1.cue", bad, 2));
+    /* A patched image's delimited disc suffix, both ways; the rest of the name (its preset's digits) kept. */
+    {
+        static const char* const pairs[][2] = {
+            {"p/pw-all_50_exp_gold_fast_text-cd1.cue", "p/pw-all_50_exp_gold_fast_text-cd2.cue"},
+            {"p/pw-all_100_exp_gold_fast_text-cd2.cue", "p/pw-all_100_exp_gold_fast_text-cd1.cue"},
+            {"x_cd1.bin", "x_cd2.bin"},     {"x CD2.bin", "x CD1.bin"},   {"x-Cd1", "x-Cd2"},
+            {"x-disc1.cue", "x-disc2.cue"}, {"x_DISC2.pbp", "x_DISC1.pbp"}, {"v100 Disc1 (fix).cue", "v100 Disc2 (fix).cue"},
+            {"a-cd1/b_cd2.cue", "a-cd1/b_cd1.cue"},     /* the file name's, not its folder's */
+            {"x-cd1-cd1.cue", "x-cd1-cd2.cue"},         /* its last */
+            {"/Disc 1/x-cd1.cue", "/Disc 2/x-cd2.cue"}, /* with "Disc N" */
+        };
+        for (size_t i = 0; i < sizeof pairs / sizeof pairs[0]; i++)
+            CHECK(cdImageSibling(pairs[i][0], bad, sizeof bad) && !strcmp(bad, pairs[i][1]));
+        /* Undelimited or other digits: no disc number (pw-all_50, v100, cd12, xcd1, -cd3, -cd1a, -cdrom1). */
+        static const char* const none[] = {"pw-all_50_exp_gold_fast_text.cue", "v100.cue", "x-cd12.cue", "xcd1.cue",
+                                           "x-cd3.cue", "x-cd1a.cue", "x-cdrom1.cue", "x-disc 1.cue", "cd1.cue",
+                                           "x-cd.cue", "x-cd1/y.cue", "x.d-cd"};
+        for (size_t i = 0; i < sizeof none / sizeof none[0]; i++) CHECK(!cdImageSibling(none[i], bad, sizeof bad));
+        /* A buffer one byte short is refused (no partial name), one that just fits is enough. */
+        char tiny[12];
+        memset(tiny, 'z', sizeof tiny);
+        CHECK(!cdImageSibling("abc-cd1.cue", tiny, 11) && tiny[11] == 'z' && tiny[10] == 'z');
+        CHECK(!cdImageSibling("abc-cd1.cue", tiny, 0) && tiny[0] == 'z');
+        CHECK(cdImageSibling("abc-cd1.cue", tiny, 12) && !strcmp(tiny, "abc-cd2.cue"));
+    }
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_SETTINGS", "none", true);
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_DISC2", paths[1], true);
     cdSwapInit(paths[0]);
@@ -676,6 +701,69 @@ int main(int argc, char** argv) {
     /* An image picked as an open file (Android: /proc/self/fd/N) has no folder to search: walking
      * /proc/self (its root is /) never ended (xg-upqh). */
     CHECK(!cdFindImageBeside("/proc/self/fd/0", "JP", 1, found, sizeof found));
+    /* Patched images of several presets in one folder (findOther): the other disc of the same preset, both ways,
+     * though another preset's comes first in name order; no such image, the folder's search as before; an explicit
+     * disc2 still first; the same preset's image of another release or disc number is not it. Each case in a
+     * folder of its own under one this test makes and removes. */
+    {
+        static const struct {
+            const char* name;
+            int disc, jp;
+        } files[] = {
+            {"presets/a/pw-all_100_exp_gold_fast_text-cd1.bin", 1, 0},
+            {"presets/a/pw-all_100_exp_gold_fast_text-cd2.bin", 2, 0},
+            {"presets/a/pw-all_50_exp_gold_fast_text-cd1.bin", 1, 0},
+            {"presets/a/pw-all_50_exp_gold_fast_text-cd2.bin", 2, 0},
+            {"presets/missing/x/pw-all_75_exp-cd1.bin", 1, 0},
+            {"presets/missing/x/pw-all_100_exp-cd2.bin", 2, 0},
+            {"presets/region/x/pw-all_50_exp-cd1.bin", 1, 0},
+            {"presets/region/x/pw-all_50_exp-cd2.bin", 2, 1},
+            {"presets/number/x/pw-all_50_exp_disc1.bin", 1, 0},
+            {"presets/number/x/pw-all_50_exp_disc2.bin", 1, 0},
+        };
+        enum { N = sizeof files / sizeof files[0] };
+        static const char* const folders[] = {"presets", "presets/a", "presets/missing", "presets/missing/x",
+                                              "presets/region", "presets/region/x", "presets/number",
+                                              "presets/number/x"};
+        char at[N][1200];
+        for (size_t i = 0; i < sizeof folders / sizeof folders[0]; i++) {
+            snprintf(found, sizeof found, "%s/%s", dir, folders[i]);
+            CHECK(SDL_CreateDirectory(found));
+        }
+        for (int i = 0; i < N; i++) {
+            snprintf(at[i], sizeof at[i], "%s/%s", dir, files[i].name);
+            fixture(files[i].disc, files[i].jp);
+            CHECK(save(at[i]));
+        }
+        settingsSet("disc2", ""); /* no disc2 (the menu set one above) */
+        SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_DISC2", "", true);
+        cdSwapInit(at[2]); /* 50's disc 1: 50's disc 2, not 100's first in the folder */
+        CHECK(cdSwapPath(1) != NULL && !strcmp(cdSwapPath(1), at[3]) && cdSwapOtherNumber() == 2);
+        cdSwapInit(at[3]); /* and back */
+        CHECK(cdSwapPath(1) != NULL && !strcmp(cdSwapPath(1), at[2]) && cdSwapOtherNumber() == 1);
+        cdSwapInit(at[1]);
+        CHECK(cdSwapPath(1) != NULL && !strcmp(cdSwapPath(1), at[0]));
+        CHECK(cdSwapSetOther("") && cdSwapPath(1) != NULL && !strcmp(cdSwapPath(1), at[0])); /* the menu's default */
+        settingsSet("disc2", "");
+        cdSwapInit(at[4]); /* no 75 disc 2: the folder's disc 2 */
+        CHECK(cdSwapPath(1) != NULL && !strcmp(cdSwapPath(1), at[5]));
+        cdSwapInit(at[6]); /* its pair by name is Japanese: none */
+        CHECK(cdSwapPath(1) == NULL);
+        cdSwapInit(at[8]); /* its pair by name is disc 1 too: none */
+        CHECK(cdSwapPath(1) == NULL);
+        settingsSet("disc2", at[1]); /* (the menu's set: XG_DISC2 no longer counts after it) */
+        cdSwapInit(at[2]); /* disc2 given: 100's disc 2 */
+        CHECK(cdSwapPath(1) != NULL && !strcmp(cdSwapPath(1), at[1]));
+        settingsSet("disc2", at[7]);
+        cdSwapInit(at[2]); /* a disc2 of the other release is refused: the preset's own */
+        CHECK(cdSwapPath(1) != NULL && !strcmp(cdSwapPath(1), at[3]));
+        settingsSet("disc2", "");
+        for (int i = 0; i < N; i++) CHECK(SDL_RemovePath(at[i]));
+        for (int i = (int)(sizeof folders / sizeof folders[0]) - 1; i >= 0; i--) {
+            snprintf(found, sizeof found, "%s/%s", dir, folders[i]);
+            CHECK(SDL_RemovePath(found));
+        }
+    }
     /* Optional compatibility check with player-provided Atelier 1.1 images, Perfect Works 0.11.4 full presets
      * given as pw:<path> (xg-g0ra.7), 737's Chinese J2C 1.21 images as j2c:<path>, Megera's Russian discs as
      * ru:<path> and Atelier's undub of the US discs as undub:<path>: read as text sources and named, and game discs

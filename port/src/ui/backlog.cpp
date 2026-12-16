@@ -57,15 +57,28 @@ void paint(int w, int h) {
     memset(px, 0, (size_t)TEX_W * TEX_H * 4);
     for (const Item& it : B.items) {
         if (it.e.pixels == nullptr || it.top + it.height <= B.scroll.offset || it.top >= B.scroll.offset + h) continue;
+        if (it.e.face != nullptr) {
+            // The speaker's face at the entry's left (system/backlog.c copied it as the window showed it).
+            int fw = std::min(BACKLOG_FACE, w);
+            for (int y = 0; y < BACKLOG_FACE; y++) {
+                int dy = it.top + y - B.scroll.offset;
+                if (dy < 0 || dy >= h) continue;
+                const uint32_t* src = it.e.face + (size_t)y * BACKLOG_FACE;
+                uint32_t* dst = px + (size_t)dy * TEX_W;
+                for (int x = 0; x < fw; x++) {
+                    if (src[x] >> 24) dst[x] = src[x];
+                }
+            }
+        }
         uint32_t body = assets::rgba(it.e.body, false) | 0xFF000000u;
         uint32_t outline = assets::rgba(it.e.outline, false) | 0xFF000000u;
-        int cols = std::min(it.e.width, w);
+        int cols = std::min(it.e.width, w - it.textX);
         for (int r = 0; r < it.e.rows; r++) {
             for (int y = 0; y < BACKLOG_LINE; y++) {
                 int dy = it.top + r * LINE + y - B.scroll.offset;
                 if (dy < 0 || dy >= h) continue;
                 const uint8_t* src = it.e.pixels + (size_t)(r * BACKLOG_LINE + y) * it.e.stride;
-                uint32_t* dst = px + (size_t)dy * TEX_W;
+                uint32_t* dst = px + (size_t)dy * TEX_W + it.textX;
                 for (int x = 0; x < cols; x++) {
                     uint8_t v = src[x];
                     if (v != 0) dst[x] = v & 1 ? body : outline;

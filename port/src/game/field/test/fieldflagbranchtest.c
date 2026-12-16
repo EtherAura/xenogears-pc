@@ -6,12 +6,20 @@
 #include "../../../test/check.h"
 #include <string.h>
 
+void OP_STOP(void);
 void OP_JUMP_IF(void);
 void OP_JUMP(void);
 void OP_CALL(void);
 void OP_RETURN(void);
 void OP_WAIT(void);
+void OP_8B(void);
 void OP_8C(void);
+void OP_8D(void);
+void OP_IF_CHARACTER_IN_PARTY(void);
+void OP_IF_CHARACTER_IN_AVAILABLE_PARTY(void);
+void OP_ADD_TO_AVAILABLE_PARTY(void);
+void OP_REMOVE_FROM_AVAILABLE_PARTY(void);
+s32 addItem(s32 item);
 void OP_34(void);
 void OP_SET_VARBIT_TRUE(void);
 void OP_SET_CURRENT_ACTOR_ROTATION(void);
@@ -46,8 +54,10 @@ s32 fieldExectuteMaxCycles;
 s32 fieldDebugDisable;
 s32 fieldMapNumber;
 GameState* pKernelGameState;
+s32 currentParty[3];
 u32 pcSlideEdgeStack[4];
 void (*fieldScriptOpcodes[256])(void) = {
+    [0x00] = OP_STOP,
     [0x01] = OP_JUMP,
     [0x05] = OP_CALL,
     [0x0D] = OP_RETURN,
@@ -55,7 +65,13 @@ void (*fieldScriptOpcodes[256])(void) = {
     [0x34] = OP_34,
     [0x3A] = OP_SET_VARBIT_TRUE,
     [0x69] = OP_SET_CURRENT_ACTOR_ROTATION,
+    [0x8B] = OP_8B,
     [0x8C] = OP_8C,
+    [0x8D] = OP_8D,
+    [0x91] = OP_IF_CHARACTER_IN_PARTY,
+    [0xB9] = OP_IF_CHARACTER_IN_AVAILABLE_PARTY,
+    [0xBA] = OP_ADD_TO_AVAILABLE_PARTY,
+    [0xBB] = OP_REMOVE_FROM_AVAILABLE_PARTY,
 };
 
 static int checks;
@@ -310,6 +326,290 @@ static void testWaitTicks(void) {
     }
 }
 
+static void testStopPriorityResume(void) {
+    static const struct {
+        u8 selected;
+        u8 delay;
+        u16 pc;
+    } expected[] = {
+        { 3, 2, 4 }, { 5, 2, 4 }, { 2, 2, 4 }, { 3, 1, 4 }, { 3, 0, 7 },
+    };
+    u8 script[] = {
+        [4] = 0x26, 2, 0x80, /* WAIT immediate 2 */
+        [16] = 0x00,         /* STOP */
+        [24] = 0x00,         /* STOP */
+    };
+    sFieldScriptEntity actor = { 0 };
+    sFieldEntity entity = { .m4C_scriptEntity = &actor, .m58_flags = 0x100 };
+    sFieldScriptEntityScriptSlot* slot2 = &actor.m8C_scriptSlots[2];
+    sFieldScriptEntityScriptSlot* waiting = &actor.m8C_scriptSlots[3];
+    sFieldScriptEntityScriptSlot* slot5 = &actor.m8C_scriptSlots[5];
+    sFieldEntity* savedActors = D_800AFA54.mBC_actorArray;
+    sFieldEntity* savedEntity = pCurrentFieldEntity;
+    sFieldScriptEntity* savedActor = pCurrentFieldScriptActor;
+    u8* savedScript = pCurrentFieldScriptFile;
+    s32 savedTotalActors = g_totalActors;
+    s32 savedExecuteVar1 = fieldExecuteVar1;
+    u8 savedPartyUpdate = noUpdatesToPartyMembers;
+    s32 savedPlayerCanRun = playerCanRun;
+    s32 savedDialogCount = numDialogWindowsCreatedThisFrame;
+    s32 savedActorId = currentFieldActorId;
+    s32 savedFinished = currentScriptFinished;
+    s32 savedBreak = g_breakCurrentScript;
+    s32 savedMaxCycles = fieldExectuteMaxCycles;
+    u32 savedSlideEdgeStack[4];
+
+    memcpy(savedSlideEdgeStack, pcSlideEdgeStack, sizeof(savedSlideEdgeStack));
+    for (size_t i = 0; i < sizeof(actor.m8C_scriptSlots) / sizeof(actor.m8C_scriptSlots[0]); i++) {
+        actor.m8C_scriptSlots[i].m4_x12_priority = 15;
+        actor.m8C_scriptSlots[i].m3_scriptIndex = 0xFF;
+    }
+    waiting->m4_x12_priority = 7;
+    waiting->m3_scriptIndex = 3;
+    waiting->m0_scriptPC = 4;
+
+    D_800AFA54.mBC_actorArray = &entity;
+    g_totalActors = 1;
+    fieldExecuteVar1 = 0;
+    noUpdatesToPartyMembers = 0;
+    pCurrentFieldScriptFile = script;
+
+    for (size_t tick = 0; tick < sizeof(expected) / sizeof(expected[0]); tick++) {
+        exectueEntitiesUpdateFunction();
+        EXPECTF(actor.mCE_currentScriptSlot == expected[tick].selected &&
+                    waiting->m2_delay == expected[tick].delay && waiting->m0_scriptPC == expected[tick].pc,
+                "tick %zu: expected selected slot %u and slot 3 delay %u, PC %u; "
+                "got selected slot %u and slot 3 delay %u, PC %u",
+                tick + 1, (unsigned)expected[tick].selected, (unsigned)expected[tick].delay,
+                (unsigned)expected[tick].pc, (unsigned)actor.mCE_currentScriptSlot,
+                (unsigned)waiting->m2_delay, (unsigned)waiting->m0_scriptPC);
+        if (tick == 0) {
+            *slot2 = (sFieldScriptEntityScriptSlot){
+                .m0_scriptPC = 16, .m3_scriptIndex = 2, .m4_x12_priority = 2,
+            };
+            *slot5 = (sFieldScriptEntityScriptSlot){
+                .m0_scriptPC = 24, .m2_delay = 9, .m3_scriptIndex = 5,
+                .m4_x10_status = 2, .m4_x12_priority = 2, .m4_x16 = 1,
+            };
+        }
+        if (tick == 1) {
+            EXPECTF(slot5->m4_x12_priority == 15 && slot5->m3_scriptIndex == 255 &&
+                        slot5->m0_scriptPC == 24 && slot5->m2_delay == 9 &&
+                        slot5->m4_x10_status == 2 && slot5->m4_x16 == 1,
+                    "tick %zu: expected slot 5 priority 15, index 255, PC 24, delay 9, status 2, reservation 1; "
+                    "got priority %u, index %u, PC %u, delay %u, status %u, reservation %u",
+                    tick + 1, (unsigned)slot5->m4_x12_priority, (unsigned)slot5->m3_scriptIndex,
+                    (unsigned)slot5->m0_scriptPC, (unsigned)slot5->m2_delay,
+                    (unsigned)slot5->m4_x10_status, (unsigned)slot5->m4_x16);
+        }
+        if (tick == 1 || tick == 2) {
+            unsigned priority = tick == 1 ? 2 : 15;
+            unsigned index = tick == 1 ? 2 : 255;
+
+            EXPECTF(slot2->m4_x12_priority == priority && slot2->m3_scriptIndex == index &&
+                        slot2->m0_scriptPC == 16,
+                    "tick %zu: expected slot 2 priority %u, index %u, PC 16; got priority %u, index %u, PC %u",
+                    tick + 1, priority, index, (unsigned)slot2->m4_x12_priority,
+                    (unsigned)slot2->m3_scriptIndex, (unsigned)slot2->m0_scriptPC);
+            EXPECTF(currentScriptFinished == 1 && g_breakCurrentScript == 1,
+                    "tick %zu: expected finished 1 and break 1, got finished %d and break %d",
+                    tick + 1, currentScriptFinished, g_breakCurrentScript);
+        }
+    }
+
+    D_800AFA54.mBC_actorArray = savedActors;
+    pCurrentFieldEntity = savedEntity;
+    pCurrentFieldScriptActor = savedActor;
+    pCurrentFieldScriptFile = savedScript;
+    g_totalActors = savedTotalActors;
+    fieldExecuteVar1 = savedExecuteVar1;
+    noUpdatesToPartyMembers = savedPartyUpdate;
+    playerCanRun = savedPlayerCanRun;
+    numDialogWindowsCreatedThisFrame = savedDialogCount;
+    currentFieldActorId = savedActorId;
+    currentScriptFinished = savedFinished;
+    g_breakCurrentScript = savedBreak;
+    fieldExectuteMaxCycles = savedMaxCycles;
+    memcpy(pcSlideEdgeStack, savedSlideEdgeStack, sizeof(savedSlideEdgeStack));
+}
+
+static unsigned waitSentinelCalls;
+
+static void recordWaitSentinel(void) {
+    waitSentinelCalls++;
+    g_breakCurrentScript = 1;
+}
+
+static void testStopIdleFallback(void) {
+    enum { stopPC = 4, idlePC = 20, sentinelPC = 23, sentinelOpcode = 0xFE };
+    static const struct {
+        u8 priority;
+        u8 delay;
+        u16 pc;
+    } expected[] = {
+        { 15, 2, stopPC }, { 7, 1, idlePC }, { 7, 0, sentinelPC },
+    };
+    u8 script[] = {
+        [stopPC] = 0x00,           /* STOP */
+        [idlePC] = 0x26, 9, 0x80, /* WAIT immediate 9 */
+        [sentinelPC] = sentinelOpcode,
+    };
+    FieldScriptData header = { .m80_numActors = 1 };
+    const u16 idleEntry = idlePC;
+    sFieldScriptEntity actor = { 0 };
+    sFieldEntity entity = { .m4C_scriptEntity = &actor, .m58_flags = 0x100 };
+    sFieldScriptEntityScriptSlot* slot = &actor.m8C_scriptSlots[0];
+    sFieldScriptEntityScriptSlot initialSlots[8];
+    sFieldEntity* savedActors = D_800AFA54.mBC_actorArray;
+    sFieldEntity* savedEntity = pCurrentFieldEntity;
+    sFieldScriptEntity* savedActor = pCurrentFieldScriptActor;
+    u8* savedScript = pCurrentFieldScriptFile;
+    FieldScriptData* savedHeader = rawFieldScriptData;
+    s32 savedTotalActors = g_totalActors;
+    s32 savedExecuteVar1 = fieldExecuteVar1;
+    u8 savedPartyUpdate = noUpdatesToPartyMembers;
+    s32 savedPlayerCanRun = playerCanRun;
+    s32 savedDialogCount = numDialogWindowsCreatedThisFrame;
+    s32 savedActorId = currentFieldActorId;
+    s32 savedFinished = currentScriptFinished;
+    s32 savedBreak = g_breakCurrentScript;
+    s32 savedMaxCycles = fieldExectuteMaxCycles;
+    u32 savedSlideEdgeStack[4];
+    void (*savedOpcode)(void) = fieldScriptOpcodes[sentinelOpcode];
+
+    memcpy(savedSlideEdgeStack, pcSlideEdgeStack, sizeof(savedSlideEdgeStack));
+    /* Actor 0's entry 1 is the second u16 in its entry table. */
+    memcpy(header.m84_actors[0].m0 + sizeof(idleEntry), &idleEntry, sizeof(idleEntry));
+    for (size_t i = 1; i < sizeof(initialSlots) / sizeof(initialSlots[0]); i++) {
+        actor.m8C_scriptSlots[i].m4_x12_priority = 15;
+        actor.m8C_scriptSlots[i].m3_scriptIndex = 0xFF;
+        actor.m8C_scriptSlots[i].m0_scriptPC = (u16)(0x0100 + i);
+        actor.m8C_scriptSlots[i].m2_delay = (u8)(i + 1);
+    }
+    *slot = (sFieldScriptEntityScriptSlot){
+        .m0_scriptPC = stopPC, .m2_delay = 2, .m3_scriptIndex = 5, .m4_x12_priority = 2,
+    };
+    memcpy(initialSlots, actor.m8C_scriptSlots, sizeof(initialSlots));
+
+    D_800AFA54.mBC_actorArray = &entity;
+    g_totalActors = 1;
+    fieldExecuteVar1 = 0;
+    noUpdatesToPartyMembers = 0;
+    pCurrentFieldScriptFile = script;
+    rawFieldScriptData = &header;
+    fieldScriptOpcodes[sentinelOpcode] = recordWaitSentinel;
+    waitSentinelCalls = 0;
+
+    for (size_t tick = 0; tick < sizeof(expected) / sizeof(expected[0]); tick++) {
+        exectueEntitiesUpdateFunction();
+        EXPECTF(actor.mCE_currentScriptSlot == 0 && slot->m3_scriptIndex == 255 &&
+                    slot->m4_x12_priority == expected[tick].priority &&
+                    slot->m2_delay == expected[tick].delay && slot->m0_scriptPC == expected[tick].pc,
+                "idle fallback tick %zu: expected slot 0, priority %u, script 255, delay %u, PC %u; "
+                "got slot %u, priority %u, script %u, delay %u, PC %u",
+                tick + 1, (unsigned)expected[tick].priority, (unsigned)expected[tick].delay,
+                (unsigned)expected[tick].pc, (unsigned)actor.mCE_currentScriptSlot,
+                (unsigned)slot->m4_x12_priority, (unsigned)slot->m3_scriptIndex,
+                (unsigned)slot->m2_delay, (unsigned)slot->m0_scriptPC);
+        for (size_t i = 1; i < sizeof(initialSlots) / sizeof(initialSlots[0]); i++) {
+            EXPECTF(memcmp(&actor.m8C_scriptSlots[i], &initialSlots[i], sizeof(initialSlots[i])) == 0,
+                    "idle fallback tick %zu: sibling slot %zu changed", tick + 1, i);
+        }
+        EXPECTF(waitSentinelCalls == 0, "idle fallback tick %zu: sentinel ran %u times",
+                tick + 1, waitSentinelCalls);
+    }
+
+    D_800AFA54.mBC_actorArray = savedActors;
+    pCurrentFieldEntity = savedEntity;
+    pCurrentFieldScriptActor = savedActor;
+    pCurrentFieldScriptFile = savedScript;
+    rawFieldScriptData = savedHeader;
+    g_totalActors = savedTotalActors;
+    fieldExecuteVar1 = savedExecuteVar1;
+    noUpdatesToPartyMembers = savedPartyUpdate;
+    playerCanRun = savedPlayerCanRun;
+    numDialogWindowsCreatedThisFrame = savedDialogCount;
+    currentFieldActorId = savedActorId;
+    currentScriptFinished = savedFinished;
+    g_breakCurrentScript = savedBreak;
+    fieldExectuteMaxCycles = savedMaxCycles;
+    memcpy(pcSlideEdgeStack, savedSlideEdgeStack, sizeof(savedSlideEdgeStack));
+    fieldScriptOpcodes[sentinelOpcode] = savedOpcode;
+}
+
+static void testWaitVariableLatch(void) {
+    enum { slotIndex = 3, scriptIndex = 5, varOffset = 6, sentinelOpcode = 0x00 };
+    static const struct {
+        u8 delay;
+        u16 pc;
+    } expected[] = {
+        { 2, 4 }, { 1, 4 }, { 0, 7 }, { 0, 10 },
+    };
+    u8 script[] = {
+        [4] = 0x26, varOffset, 0,
+        [7] = 0x26, varOffset, 0,
+        [10] = sentinelOpcode,
+    };
+    sFieldScriptEntity actor = { 0 };
+    sFieldEntity entity = { .m4C_scriptEntity = &actor, .m58_flags = 0x100 };
+    sFieldScriptEntityScriptSlot* slot = &actor.m8C_scriptSlots[slotIndex];
+    sFieldScriptEntityScriptSlot initialSlots[8];
+    void (*savedOpcode)(void) = fieldScriptOpcodes[sentinelOpcode];
+    s16 savedVar = fieldVars[varOffset / 2];
+
+    for (size_t i = 0; i < sizeof(initialSlots) / sizeof(initialSlots[0]); i++) {
+        actor.m8C_scriptSlots[i].m4_x12_priority = 15;
+        actor.m8C_scriptSlots[i].m3_scriptIndex = 0xFF;
+    }
+    actor.m8C_scriptSlots[0].m0_scriptPC = 12;
+    actor.m8C_scriptSlots[0].m2_delay = 9;
+    slot->m4_x12_priority = 7;
+    slot->m3_scriptIndex = scriptIndex;
+    slot->m0_scriptPC = 4;
+    memcpy(initialSlots, actor.m8C_scriptSlots, sizeof(initialSlots));
+
+    D_800AFA54.mBC_actorArray = &entity;
+    g_totalActors = 1;
+    fieldExecuteVar1 = 1;
+    fieldExecuteVar2 = 1;
+    fieldExecuteVar3 = 1;
+    fieldChangePrevented = 1;
+    pCurrentFieldScriptFile = script;
+    fieldScriptOpcodes[sentinelOpcode] = recordWaitSentinel;
+    waitSentinelCalls = 0;
+    fieldVars[varOffset / 2] = 2;
+
+    for (size_t tick = 0; tick < sizeof(expected) / sizeof(expected[0]); tick++) {
+        exectueEntitiesUpdateFunction();
+        EXPECTF(actor.mCE_currentScriptSlot == slotIndex &&
+                    slot->m3_scriptIndex == scriptIndex && slot->m4_x12_priority == 7 &&
+                    slot->m2_delay == expected[tick].delay && slot->m0_scriptPC == expected[tick].pc,
+                "variable WAIT tick %zu: expected slot %d, script %d, priority 7, delay %u, PC %u; "
+                "got slot %u, script %u, priority %u, delay %u, PC %u",
+                tick + 1, slotIndex, scriptIndex, (unsigned)expected[tick].delay,
+                (unsigned)expected[tick].pc, (unsigned)actor.mCE_currentScriptSlot,
+                (unsigned)slot->m3_scriptIndex, (unsigned)slot->m4_x12_priority,
+                (unsigned)slot->m2_delay, (unsigned)slot->m0_scriptPC);
+        EXPECTF(g_breakCurrentScript == 1 && currentScriptFinished == 1,
+                "variable WAIT tick %zu: expected break and finished to be 1, got %d and %d",
+                tick + 1, g_breakCurrentScript, currentScriptFinished);
+        EXPECTF(waitSentinelCalls == 0, "variable WAIT tick %zu: sentinel ran %u times",
+                tick + 1, waitSentinelCalls);
+        for (size_t i = 0; i < sizeof(initialSlots) / sizeof(initialSlots[0]); i++) {
+            if (i != slotIndex) {
+                EXPECTF(memcmp(&actor.m8C_scriptSlots[i], &initialSlots[i], sizeof(initialSlots[i])) == 0,
+                        "variable WAIT tick %zu: sibling slot %zu changed", tick + 1, i);
+            }
+        }
+        if (tick == 0) {
+            fieldVars[varOffset / 2] = 0;
+        }
+    }
+
+    fieldScriptOpcodes[sentinelOpcode] = savedOpcode;
+    fieldVars[varOffset / 2] = savedVar;
+}
+
 static void testItemAwardAtCapacity(int lastSlotFree) {
     enum { startPC = 4, countPC = startPC + 3, outputOffset = 6, item = 151 };
     u8 script[] = {
@@ -364,6 +664,108 @@ static void testItemAwardAtCapacity(int lastSlotFree) {
                 scenario, lastSlotFree, fieldVars[outputOffset / 2]);
         EXPECTF(actor.mCC_scriptPC == countPC + 5,
                 "%s: OP_34 expected PC %d, got %u", scenario, countPC + 5, (unsigned)actor.mCC_scriptPC);
+    }
+}
+
+static void testItemRemovalAndStackCap(void) {
+    enum { startPC = 8, jumpPC = 0x0120, item = 151 };
+    u8 script[jumpPC + 1] = { [startPC] = 0x8B, item, 0x80, jumpPC & 0xFF, jumpPC >> 8 };
+    sFieldScriptEntity actor = { .mCC_scriptPC = startPC };
+    FieldScriptData header = { 0 };
+    GameState inventory = { 0 };
+    u8* id = &inventory.m2026_inventory0Ids[0];
+    u8* count = &inventory.m1F90_inventory0Counts[0];
+    static const s32 addReturns[] = { 99, 0 };
+    static const struct {
+        u8 count;
+        u8 id;
+    } afterRemoval[] = { { 1, item }, { 0, 0xFF }, { 0, 0xFF } };
+
+    memset(inventory.m2026_inventory0Ids, 0xFF, sizeof(inventory.m2026_inventory0Ids));
+    *id = item;
+    *count = 98;
+    pKernelGameState = &inventory;
+    pCurrentFieldScriptActor = &actor;
+    pCurrentFieldScriptFile = script;
+    rawFieldScriptData = &header;
+    fieldExecuteVar1 = 0;
+    currentScriptFinished = 1; /* Keep the one-opcode cycle budget. */
+
+    for (size_t i = 0; i < sizeof(addReturns) / sizeof(addReturns[0]); i++) {
+        s32 result = addItem(item);
+        EXPECTF(result == addReturns[i] && *count == 99 && *id == item,
+                "addItem call %zu: expected return %d, count 99, ID %d; got %d, %u, %u",
+                i + 1, addReturns[i], item, result, (unsigned)*count, (unsigned)*id);
+    }
+
+    *count = 2;
+    executeFieldScript(1);
+    EXPECTF(actor.mCC_scriptPC == 13,
+            "OP_8B with item: expected PC 13, got %u", (unsigned)actor.mCC_scriptPC);
+
+    script[startPC] = 0x8D;
+    for (size_t i = 0; i < sizeof(afterRemoval) / sizeof(afterRemoval[0]); i++) {
+        actor.mCC_scriptPC = startPC;
+        executeFieldScript(1);
+        EXPECTF(*count == afterRemoval[i].count && *id == afterRemoval[i].id && actor.mCC_scriptPC == 11,
+                "OP_8D call %zu: expected count %u, ID 0x%02X, PC 11; got %u, 0x%02X, %u",
+                i + 1, (unsigned)afterRemoval[i].count, (unsigned)afterRemoval[i].id,
+                (unsigned)*count, (unsigned)*id, (unsigned)actor.mCC_scriptPC);
+    }
+
+    script[startPC] = 0x8B;
+    actor.mCC_scriptPC = startPC;
+    executeFieldScript(1);
+    EXPECTF(actor.mCC_scriptPC == jumpPC,
+            "OP_8B after removal: expected PC 0x%04X, got 0x%04X",
+            (unsigned)jumpPC, (unsigned)actor.mCC_scriptPC);
+}
+
+static void testPartyMembership(void) {
+    enum { startPC = 8, jumpPC = 0x0120 };
+    static const s32 activeSlots[] = { 4, 0xFF, 1 };
+    static const struct {
+        u8 opcode;
+        u8 id;
+        u16 expectedPC;
+        u16 expectedMask;
+    } cases[] = {
+        { 0x91, 1,    12,     0x4010 },
+        { 0x91, 0xFF, 12,     0x4010 }, /* The literal operand matches the raw empty slot. */
+        { 0x91, 8,    jumpPC, 0x4010 },
+        { 0xB9, 4,    12,     0x4010 },
+        { 0xB9, 8,    jumpPC, 0x4010 },
+        { 0xBA, 8,    10,     0x4110 },
+        { 0xBB, 4,    10,     0x4100 },
+        { 0xB9, 8,    12,     0x4100 },
+        { 0xB9, 4,    jumpPC, 0x4100 },
+    };
+    u8 script[jumpPC + 1] = { [startPC + 2] = jumpPC & 0xFF, jumpPC >> 8 };
+    sFieldScriptEntity actor = { 0 };
+    FieldScriptData header = { 0 };
+    GameState game = { .m1D30_partyMemberBitField = 0x4010 };
+
+    memcpy(currentParty, activeSlots, sizeof(currentParty));
+    pKernelGameState = &game;
+    pCurrentFieldScriptActor = &actor;
+    pCurrentFieldScriptFile = script;
+    rawFieldScriptData = &header;
+    fieldExecuteVar1 = 0;
+    currentScriptFinished = 1; /* Keep the one-opcode cycle budget. */
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        script[startPC] = cases[i].opcode;
+        script[startPC + 1] = cases[i].id;
+        actor.mCC_scriptPC = startPC;
+        executeFieldScript(1);
+        EXPECTF(actor.mCC_scriptPC == cases[i].expectedPC &&
+                    game.m1D30_partyMemberBitField == cases[i].expectedMask,
+                "OP_%02X ID %u: expected PC 0x%04X and mask 0x%04X, got PC 0x%04X and mask 0x%04X",
+                (unsigned)cases[i].opcode, (unsigned)cases[i].id,
+                (unsigned)cases[i].expectedPC, (unsigned)cases[i].expectedMask,
+                (unsigned)actor.mCC_scriptPC, (unsigned)game.m1D30_partyMemberBitField);
+        EXPECTF(memcmp(currentParty, activeSlots, sizeof(currentParty)) == 0,
+                "OP_%02X ID %u: active slots changed", (unsigned)cases[i].opcode, (unsigned)cases[i].id);
     }
 }
 
@@ -594,8 +996,13 @@ int main(void) {
     pCurrentFieldScriptFile = script;
 
     testWaitTicks();
+    testStopPriorityResume();
+    testStopIdleFallback();
+    testWaitVariableLatch();
     testItemAwardAtCapacity(0);
     testItemAwardAtCapacity(1);
+    testItemRemovalAndStackCap();
+    testPartyMembership();
     testVariableBackedBitWrite();
     testCurrentActorRotation(0, 0, 0x825A);
     testCurrentActorRotation(0, 1, 0x825A);
@@ -609,8 +1016,8 @@ int main(void) {
     if (failures) {
         return 1;
     }
-    printf("fieldflagbranchtest: predicates, variable-vs-variable and immediate-vs-variable sign width, immediate-vs-immediate, WAIT ticks, item awards, variable-backed bit write, "
-           "actor rotation, call/return continuation, nested call/return unwind, full-depth call "
+    printf("fieldflagbranchtest: predicates, variable-vs-variable and immediate-vs-variable sign width, immediate-vs-immediate, WAIT ticks, variable WAIT latching, inventory and party membership, variable-backed bit write, "
+           "STOP idle fallback, actor rotation, call/return continuation, nested call/return unwind, full-depth call "
            "refusal, and empty-stack return passed (%d checks)\n",
            checks);
     return 0;

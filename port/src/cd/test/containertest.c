@@ -1,5 +1,7 @@
 /*
  * The disc images in a container (cd/container.c) as disc.c presents them, on synthetic images (no game data):
+ *   - a path's "<file>#N" read apart (cdImagePathDisc): a number out of range, three digits, no file before '#',
+ *     no path, a file buffer too short;
  *   - .pbp files written here: one disc and two ("<file>#2"), blocks stored whole and as deflate's stored blocks
  *     (as a converter writes a block that does not compress), a short last block; the refusals (a table of contents
  *     that does not read, as a PlayStation Store copy's encrypted one; a block that does not unpack; a disc number
@@ -323,6 +325,24 @@ static int pbpChecks(const char* dir) {
     return 0;
 }
 
+/* ---- "<file>#N" (cdImagePathDisc, as cd_internal.h has it) ---- */
+
+static int pathDiscChecks(void) {
+    char file[64];
+    CHECK(cdImagePathDisc("a.pbp#0", file, sizeof file) == 0 && strcmp(file, "a.pbp") == 0);
+    CHECK(cdImagePathDisc("a.pbp#6", file, sizeof file) == 0 && strcmp(file, "a.pbp") == 0);
+    CHECK(cdImagePathDisc("a.pbp#05", file, sizeof file) == 5 && strcmp(file, "a.pbp") == 0);
+    CHECK(cdImagePathDisc("a.pbp#123", file, sizeof file) == 1 && strcmp(file, "a.pbp#123") == 0);
+    CHECK(cdImagePathDisc("disc2", file, sizeof file) == 1 && strcmp(file, "disc2") == 0);
+    CHECK(cdImagePathDisc("#2", file, sizeof file) == 1 && strcmp(file, "#2") == 0);
+    memset(file, 'x', sizeof file);
+    CHECK(cdImagePathDisc(NULL, file, sizeof file) == 1 && file[0] == '\0');
+    /* A buffer of 4: the file's first 3 bytes and a NUL, nothing written past it. */
+    memset(file, 'x', sizeof file);
+    CHECK(cdImagePathDisc("a.pbp#2", file, 4) == 2 && memcmp(file, "a.p", 4) == 0 && file[4] == 'x');
+    return 0;
+}
+
 /* ---- .chd fixtures ---- */
 
 static int copyChdWithMetadataEdit(const char* src, const char* dst, const char* oldText, const char* newText) {
@@ -403,7 +423,7 @@ int main(int argc, char** argv) {
     }
     const char* dir = "build/pc/container-fixtures";
     SDL_CreateDirectory(dir);
-    if (pbpChecks(dir) != 0 || chdChecks(dir) != 0) return 1;
+    if (pathDiscChecks() != 0 || pbpChecks(dir) != 0 || chdChecks(dir) != 0) return 1;
     printf("Disc containers: %d checks passed\n", checks);
     return 0;
 }

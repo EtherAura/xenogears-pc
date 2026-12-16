@@ -27,6 +27,12 @@
 void pcBacklogText(const void* window) PC_BACKLOG_WEAK;
 void pcBacklogLine(const void* window, const void* image, int stride, int x, int width, int line, int odd)
     PC_BACKLOG_WEAK;
+/* The field's createDialogWindow: the portrait the window shows with its texts
+ * (portrait -1: none), and where it is in VRAM as its quad draws it (u0, v0,
+ * clut and tpage of the POLY_FT4; mirrored: drawn flipped, on the window's
+ * right). The battle's story windows will report theirs the same way. */
+void pcBacklogPortrait(const void* window, int portrait, int u, int v, unsigned clut, unsigned tpage, int mirrored)
+    PC_BACKLOG_WEAK;
 /* A window of the port's own (the battle's Retry prompt, a versus battle's
  * prompt) whose text is not the game's: never kept. */
 void pcBacklogIgnore(const void* window) PC_BACKLOG_WEAK;

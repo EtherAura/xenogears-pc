@@ -17,6 +17,7 @@ extern void battleRenderDebugAndMain(void);
 #include "pc_gameplay.h"
 #include "pc_pwbattle.h"
 #include "pc_pad.h"
+#include "battle/pc_gear_cost.h"
 extern s32 battleSetupStringInPolyFT4Small(s32 character, POLY_FT4 (*polys)[2], s16 x, s16 y);
 #endif
 extern void freeBattleVar0_A230(void);
@@ -2137,21 +2138,29 @@ void setupGearSpecialMenu(u8 entity, u8* ids, u16* costs) {
         loadImageSync(&rectClearCost, blankTextImage);
         started = 0;
 #ifdef PLATFORM_PC
-        if (i == 0 && ids[0] != 0xFF && costs[0] >= 10000) {
-            if (wideRepairCost) {
+        {
+            /* A cost of 10000 or more keeps its four low digits (slot 0 may
+             * also draw its fifth); no glyph index reaches 10. */
+            s8 glyph[5];
+
+            costs[i] = pcGearCostGlyphs(costs[i], i, ids[i] != 0xFF, wideRepairCost, glyph);
+            if (glyph[0] != PC_GEAR_COST_BLANK) {
                 RECT leading = {0x3C0, 0x102, 6, 13};
-                loadImageSync(&leading, itemLabelsIds[costs[0] / 10000].m0_image);
+                loadImageSync(&leading, itemLabelsIds[glyph[0]].m0_image);
             }
-            /* Keep all four low digits, even if the leading digit is hidden. */
-            started = 1;
-            costs[0] %= 10000;
+            for (j = 0; j < 4; j++) {
+                rectDigit.x = j * 2 + 0x3C0 + wideRepairCost * 2;
+                rectDigit.y = i * 16 + 0x102;
+                rectDigit.w = 6;
+                rectDigit.h = 0xD;
+                loadImageSync(&rectDigit, glyph[j + 1] != PC_GEAR_COST_BLANK
+                                              ? itemLabelsIds[glyph[j + 1]].m0_image
+                                              : blankTextImage);
+            }
         }
-#endif
+#else
         for (j = 0; j < 3; j++) {
             rectDigit.x = j * 2 + 0x3C0;
-#ifdef PLATFORM_PC
-            rectDigit.x += wideRepairCost * 2;
-#endif
             rectDigit.y = i * 16 + 0x102;
             rectDigit.w = 6;
             rectDigit.h = 0xD;
@@ -2165,9 +2174,6 @@ void setupGearSpecialMenu(u8 entity, u8* ids, u16* costs) {
             }
         }
         rectLast.x = 0x3C6;
-#ifdef PLATFORM_PC
-        rectLast.x += wideRepairCost * 2;
-#endif
         rectLast.y = i * 16 + 0x102;
         rectLast.w = 6;
         rectLast.h = 0xD;
@@ -2176,6 +2182,7 @@ void setupGearSpecialMenu(u8 entity, u8* ids, u16* costs) {
         } else {
             loadImageSync(&rectLast, blankTextImage);
         }
+#endif
     }
     p = images;
     for (i = 0; i < 4; i++) {

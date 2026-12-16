@@ -52,6 +52,7 @@ celpacktest                 planned
 corestest                   plain
 cpueffecttest               plain
 cputimetest                 plain
+devicefaulttest             plain
 disc_containertest          plain
 disc_setuptest              plain
 disc_verifytest             plain
@@ -61,6 +62,8 @@ driverfiltertest            plain
 envparsetest                plain
 extras_battlefxtest         plain extras
 extras_battlemovestest      plain extras
+extras_bestiary_datatest    plain extras
+extras_bestiary_recordtest  plain extras
 extras_bookmarktest         plain extras
 extras_bundletest           plain
 extras_enemyspritestest     plain extras
@@ -80,9 +83,40 @@ extras_versuslisttest       plain extras
 extras_modelpackettest      plain extras
 extras_writertest           plain extras
 fieldactiontest             plain
+fieldinteractionrangetest  plain
+fieldinteractionboxtest    plain
+fieldtouchrearmtest         plain
+fieldmeshtouchlatchtest     plain
+fieldplatformcarrytest     plain
+fieldpushdecaytest         plain
+fieldpushdecaytest_enhanced plain
+fieldsidepushtest           plain
+fieldpushoffticktest plain
+fieldcontactselectiontest  plain
+fieldmoviesoundcursortest   plain
 fieldcompasstest            plain
 fieldflagbranchtest         plain
-fieldspeedtest              elsewhere         # tools/test_field_speed.py (tools/tool_tests.toml)
+gameplay_fieldpadmasktest   plain
+gameplay_fieldpartyadjusttest plain
+gameplay_fieldpartyscripttest plain
+gameplay_fieldprogressgoldtest plain
+gameplay_fieldgearscriptflagstest plain
+gameplay_fieldvarbitopstest plain
+gameplay_fieldvarmathopstest plain
+gameplay_fieldcdwaittest    plain
+gameplay_fieldmovielifecycletest plain
+gameplay_fieldmovieoptest plain
+gameplay_fieldparticlestoptest plain
+gameplay_fielddistortionparamstest plain
+gameplay_fieldwhitefadetest plain
+fieldactorsoundslotstest   plain
+fieldmusicpolltest         plain
+fieldmusicstatetest        plain
+fieldsoundchannelstest     plain
+gameplay_fieldmechatrackpooltest plain
+gameplay_fieldmechaposechecktest plain
+gameplay_fieldmechatargettest plain
+fieldspeedtest              planned           # Also run by tools/test_field_speed.py
 fieldwalkmeshtest           plain
 freecamtest                 plain
 gallery_battletest          plain
@@ -92,11 +126,34 @@ gamedatatest                planned
 gameidtest                  plain
 gameplay_autoruntest        settings
 gameplay_battlecuetest      plain
+gameplay_battlinggaugetest  plain
+gameplay_battlinginputqueuetest plain
+gameplay_gearhudmarkerpathtest plain
+gameplay_battlestatusspritetest plain
+gameplay_soundmenutest      plain
+gameplay_savelabelconfigtest plain
+gameplay_cardeventtest      plain
+gameplay_cardsessiontest    plain
+gameplay_menupolyshadetest   plain
+gameplay_menupolysetuptest   plain
+gameplay_menulabelselectiontest      plain
+gameplay_mainmenuglyphtest      plain
+gameplay_savesubmenuglyphtest plain
 gameplay_battledigitstest   plain
 gameplay_battleeventwaittest plain
 gameplay_battleexpticktest plain
 gameplay_battleflashestest  settings
+gameplay_mechaslotstest    plain
+gameplay_billygearloadtest plain
+gameplay_gearstatusmessagetest plain
+gameplay_billygearspendtest plain
+gameplay_mechacollidertest plain
+gameplay_mechaanimpeektest plain
+gameplay_gearattackeffectstest plain
+gameplay_mechatargetmasktest plain
+gameplay_mechabonestest plain
 gameplay_battlehudticktest  plain
+gameplay_battlegeometrytest plain
 gameplay_battlejumptest     settings
 gameplay_bugfixtest         settings
 gameplay_cheatstest         settings
@@ -111,10 +168,23 @@ gameplay_field60slowtest    settings
 gameplay_fieldchoiceconfirmtest plain
 gameplay_fieldchoiceresettest plain
 gameplay_fieldchoicewraptest plain
+gameplay_fielddialogreusetest plain
 gameplay_gauntlettest       settings
+gameplay_menucardcursortest plain
+gameplay_menusaveeligibilitytest plain
+gameplay_menupartylayouttest plain
+gameplay_menupartydigitstest plain
+gameplay_menusavegridtest plain
+gameplay_statussublabeltest plain
 gameplay_menuitempickertest plain
+gameplay_menuinfocardstatetest plain
+gameplay_itemscrolltest plain
 gameplay_menuitemrecipienttest plain
 gameplay_menupartyswaptest  plain
+gameplay_partyreservebuildtest plain
+gameplay_shopinventorycounttest plain
+gameplay_shopequippedmasktest plain
+gameplay_menugearswitchtest plain
 gameplay_nameentrybufferstest plain
 gameplay_nameentryinputtest plain
 gameplay_portraittest       planned

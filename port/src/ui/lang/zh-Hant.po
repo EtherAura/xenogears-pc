@@ -6749,6 +6749,21 @@ msgid "Last movie: disc %d stream %d: pictures from the pack."
 msgstr "上一部影片：光碟 %d，串流 %d：資源包中的影格。"
 
 #: port/src/ui/movies.cpp
+msgctxt "movie pack format"
+msgid "AV1 video"
+msgstr "AV1 影片"
+
+#: port/src/ui/movies.cpp
+msgctxt "movie pack format"
+msgid "AV1 video (no decoder in this build)"
+msgstr "AV1 影片（此版本沒有解碼器）"
+
+#: port/src/ui/movies.cpp
+msgctxt "movie pack format"
+msgid "pictures"
+msgstr "影格"
+
+#: port/src/ui/movies.cpp
 #, c-format
 msgid ""
 "%s, %dx%d: %llu shown, %llu frames without one, %llu read late (the "
@@ -12839,6 +12854,7 @@ msgid ""
 "A US disc starts the US release: the setup opens again for it, with its "
 "languages."
 msgstr "選擇美版光碟會啟動美版：設定會為它重新開啟，並提供美版的語言選項。"
+
 #: port/src/ui/sections.cpp
 msgid ""
 "Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "

@@ -12,6 +12,11 @@
  *   - the screens: field, world map and battle kept, the menus, Battling and
  *     the extras' worlds not; the port's own prompts never;
  *   - captions: each new one once;
+ *   - portraits: a field window's face kept with its text, pixel for pixel
+ *     from a synthetic VRAM page and CLUT (mirrored when drawn on the right),
+ *     copied once per portrait and reused, none without one, cleared with
+ *     the backlog; a portrait set's picture in VRAM's place (not with the
+ *     texture pack appearance or replacements withheld);
  *   - the newest BACKLOG_ENTRIES kept; off forgets them;
  *   - the controls: Select+Square (not with Start), H, and Select held as
  *     the port's chord button where text is kept, including when ownership
@@ -24,6 +29,8 @@
 #include <string.h>
 
 #include "pc_backlog.h"
+#include "gpu/portrait_pack.h"
+#include "gpu/texture.h"
 #include "pc_wide.h"
 #include "system/backlog.h"
 #include "system/selectchord.h"
@@ -43,6 +50,94 @@ void uiRequestBacklog(void) { requests++; }
 
 static int statePadOwnsSelect;
 int statePadHoldsSelect(void) { return statePadOwnsSelect; }
+
+/* VRAM as gpuReadVram gives it: a synthetic portrait page and CLUT rows. */
+static uint16_t vram[512 * 1024];
+static int vramReads;
+void gpuReadVram(uint16_t* dst) {
+    vramReads++;
+    if (dst != NULL) memcpy(dst, vram, sizeof vram);
+}
+
+/* A portrait set (port/src/gpu/portrait_pack.c) as the backlog asks it: the
+ * keys stand in as the request's place and CLUT (the real ones hash the same
+ * VRAM), one picture at 2x for portrait (u 0x80, v 0x80, CLUT row 0xE2),
+ * none for the rest; the texture pack appearance and the A/B comparison as
+ * set here. */
+static int packOn, usePack, shown = 1, packAsks;
+static uint8_t packRgba[128 * 128 * 4];
+int textureUsePack(int k) { return k == PC_TEX_PORTRAIT && usePack; }
+int textureReplacementsShown(void) { return shown; }
+uint64_t textureTexelKeyIn(const uint16_t* v, TextureRequest r) {
+    return v == NULL || r.w != 64 || r.h != 64 || (r.tpage & 0x180) != 0x80 ? 0 : (uint64_t)r.u << 8 | (uint64_t)r.v;
+}
+uint64_t texturePaletteKeyIn(const uint16_t* v, uint16_t clut, int size) {
+    return v == NULL || size != 256 ? 0 : clut;
+}
+int portraitPackImage(uint64_t texel, uint64_t palette, PortraitImage* out) {
+    packAsks++;
+    memset(out, 0, sizeof *out);
+    if (!packOn || texel != (0x80u << 8 | 0x80u) || palette != (0xE2u << 6)) return 0;
+    *out = (PortraitImage){packRgba, 128, 2, 1};
+    return 1;
+}
+/* The picture: texel (x, y) of the 128 px image, alpha 0 on the top row. */
+static void fillPack(void) {
+    for (int y = 0; y < 128; y++) {
+        for (int x = 0; x < 128; x++) {
+            uint8_t* p = packRgba + ((size_t)y * 128 + x) * 4;
+            p[0] = (uint8_t)x;
+            p[1] = (uint8_t)y;
+            p[2] = (uint8_t)(x ^ y);
+            p[3] = y == 0 ? 0 : (x & 1) ? 128 : 255;
+        }
+    }
+}
+/* The face the backlog keeps from it: each 2x2 block's top left. */
+static int packMatches(const uint32_t* face, int mirrored) {
+    for (int y = 0; y < BACKLOG_FACE; y++) {
+        for (int x = 0; x < BACKLOG_FACE; x++) {
+            const uint8_t* s = packRgba + ((size_t)y * 2 * 128 + (size_t)x * 2) * 4;
+            uint32_t want = s[3] ? (uint32_t)s[0] | (uint32_t)s[1] << 8 | (uint32_t)s[2] << 16 | (uint32_t)s[3] << 24 : 0;
+            if (face[y * BACKLOG_FACE + (mirrored ? BACKLOG_FACE - 1 - x : x)] != want) return 0;
+        }
+    }
+    return 1;
+}
+
+/* The field's portrait page (0x2C0, 0x100, 8-bit) and CLUT rows 0xE0 + n, as
+ * f_8007DCF8.c sets the quad: GetTPage(1, 0, 0x2C0, 0x100), GetClut(0, row). */
+#define FACE_TPAGE ((1u << 7) | (0x100u / 256) << 4 | (0x2C0u / 64))
+#define FACE_CLUT(row) ((unsigned)(row) << 6)
+static unsigned texel(int u, int v) { return (unsigned)(u * 3 + v * 7) & 0xFF; }
+static uint16_t clutColour(int row, unsigned index) {
+    return index == 0 ? 0 : (uint16_t)(((index * 5 + (unsigned)row) & 0x7FFF) | 1);
+}
+static void fillVram(void) {
+    for (int v = 0; v < 256; v++) {
+        for (int u = 0; u < 256; u += 2) {
+            vram[(0x100 + v) * 1024 + 0x2C0 + u / 2] = (uint16_t)(texel(u, v) | texel(u + 1, v) << 8);
+        }
+    }
+    for (int row = 0xE0; row < 0xE6; row++) {
+        for (unsigned i = 0; i < 256; i++) vram[row * 1024 + i] = clutColour(row, i);
+    }
+}
+static uint32_t expectRgba(uint16_t c) {
+    if (c == 0) return 0;
+    uint32_t r = c & 31, g = (c >> 5) & 31, b = (c >> 10) & 31;
+    return (r << 3 | r >> 2) | (g << 3 | g >> 2) << 8 | (b << 3 | b >> 2) << 16 | 0xFF000000u;
+}
+/* The face at (u0, v0) through CLUT row `row`, mirrored or not, pixel for pixel. */
+static int faceMatches(const uint32_t* face, int u0, int v0, int row, int mirrored) {
+    for (int y = 0; y < BACKLOG_FACE; y++) {
+        for (int x = 0; x < BACKLOG_FACE; x++) {
+            uint32_t want = expectRgba(clutColour(row, texel((u0 + x) & 255, (v0 + y) & 255)));
+            if (face[y * BACKLOG_FACE + (mirrored ? BACKLOG_FACE - 1 - x : x)] != want) return 0;
+        }
+    }
+    return 1;
+}
 
 #define STRIDE 16 /* halfwords a row: 64 pixels */
 typedef struct {
@@ -227,6 +322,92 @@ int main(void) {
         CHECK(e.text != NULL && strcmp(e.text, caption) == 0);
         CHECK(e.serial == firstSerial + (uint32_t)i + 1);
     }
+
+    /* Portraits: a field window's face kept with its text, copied once per
+     * portrait, none for a window without one; cleared with the backlog. */
+    backlogClear();
+    fillVram();
+    kind = PC_WIDE_FIELD;
+    static Window fa, fb;
+    CHECK(backlogFaceCount() == 0);
+    pcBacklogPortrait(&fa, 0x12, 0x40, 0x00, FACE_CLUT(0xE1), FACE_TPAGE, 0);
+    pcBacklogText(&fa);
+    CHECK(vramReads == 0); /* not before the text prints */
+    glyph(&fa, 0, 2, 0, 0, 1);
+    CHECK(backlogCount() == 1 && newest(&e) && e.portrait == 0x12 && e.face != NULL);
+    CHECK(vramReads == 1 && backlogFaceCount() == 1);
+    CHECK(faceMatches(e.face, 0x40, 0x00, 0xE1, 0));
+    const uint32_t* first12 = e.face;
+    /* A window without one: none, and its text as before. */
+    pcBacklogPortrait(&fb, -1, 0, 0, FACE_CLUT(0xE0), FACE_TPAGE, 0);
+    text(&fb, 1, 3, 2);
+    CHECK(backlogCount() == 2 && newest(&e) && e.portrait == -1 && e.face == NULL && e.rows == 1);
+    CHECK(vramReads == 1 && backlogFaceCount() == 1);
+    /* The same portrait again, another text: the face copied before, reused. */
+    text(&fa, 2, 2, 1);
+    CHECK(backlogCount() == 3 && newest(&e) && e.portrait == 0x12 && e.face == first12);
+    CHECK(vramReads == 1 && backlogFaceCount() == 1);
+    /* The same portrait drawn on the window's right (mirrored, the other CLUT half): its own copy. */
+    pcBacklogPortrait(&fb, 0x12, 0x00, 0x40, FACE_CLUT(0xE4), FACE_TPAGE, 1);
+    text(&fb, 1, 2, 2);
+    CHECK(newest(&e) && e.portrait == 0x12 && e.face != first12 && faceMatches(e.face, 0x00, 0x40, 0xE4, 1));
+    CHECK(vramReads == 2 && backlogFaceCount() == 2);
+    /* The same words with and without the face are two texts. */
+    pcBacklogPortrait(&fa, -1, 0, 0, 0, FACE_TPAGE, 0);
+    text(&fa, 1, 2, 2);
+    CHECK(newest(&e) && e.face == NULL && backlogCount() == 5);
+    /* Not on the world map (only the field's windows report one). */
+    kind = PC_WIDE_WORLDMAP;
+    pcBacklogPortrait(&fa, 0x30, 0x40, 0x40, FACE_CLUT(0xE3), FACE_TPAGE, 0);
+    text(&fa, 1, 4, 1);
+    CHECK(newest(&e) && e.kind == BACKLOG_WORLDMAP && e.face == NULL && e.portrait == -1 && vramReads == 2);
+    CHECK(backlogCount() == 6); /* the face-less one stayed beside its twin with a face */
+    kind = PC_WIDE_FIELD;
+    /* Cleared with the backlog: copied afresh after. */
+    backlogClear();
+    CHECK(backlogCount() == 0 && backlogFaceCount() == 0);
+    pcBacklogPortrait(&fa, 0x12, 0x40, 0x00, FACE_CLUT(0xE1), FACE_TPAGE, 0);
+    text(&fa, 1, 1, 1);
+    CHECK(newest(&e) && e.portrait == 0x12 && vramReads == 3 && backlogFaceCount() == 1);
+    CHECK(faceMatches(e.face, 0x40, 0x00, 0xE1, 0));
+    /* Captions have none. */
+    backlogCaption("A face-less line.");
+    CHECK(newest(&e) && e.portrait == -1 && e.face == NULL);
+
+    /* A portrait set's picture: the pack swaps the face only as the quad
+     * draws, so the backlog asks it by the face's keys and keeps its picture
+     * (64x64 from the 2x one, mirrored as the quad) in place of VRAM's. */
+    backlogClear();
+    fillPack();
+    packOn = 1;
+    packAsks = 0;
+    pcBacklogPortrait(&fa, 0x21, 0x80, 0x80, FACE_CLUT(0xE2), FACE_TPAGE, 0);
+    text(&fa, 1, 1, 2);
+    CHECK(newest(&e) && e.portrait == 0x21 && packAsks == 1 && packMatches(e.face, 0));
+    CHECK(e.face[0] == 0 && (e.face[BACKLOG_FACE] >> 24) == 255); /* the pack's clear texels stay clear */
+    pcBacklogPortrait(&fb, 0x21, 0x80, 0x80, FACE_CLUT(0xE2), FACE_TPAGE, 1);
+    text(&fb, 1, 2, 2);
+    CHECK(newest(&e) && e.portrait == 0x21 && packAsks == 2 && packMatches(e.face, 1));
+    /* A face the set lacks: VRAM's, as before. */
+    pcBacklogPortrait(&fa, 0x22, 0x40, 0x00, FACE_CLUT(0xE1), FACE_TPAGE, 0);
+    text(&fa, 1, 3, 2);
+    CHECK(newest(&e) && packAsks == 3 && faceMatches(e.face, 0x40, 0x00, 0xE1, 0));
+    /* Portraits from the texture pack appearance, or replacements withheld
+     * (the A/B comparison): the window showed VRAM's face, and so does this. */
+    backlogClear();
+    usePack = 1;
+    pcBacklogPortrait(&fa, 0x21, 0x80, 0x80, FACE_CLUT(0xE2), FACE_TPAGE, 0);
+    text(&fa, 1, 1, 2);
+    CHECK(newest(&e) && packAsks == 3 && faceMatches(e.face, 0x80, 0x80, 0xE2, 0));
+    usePack = 0;
+    backlogClear();
+    shown = 0;
+    pcBacklogPortrait(&fa, 0x21, 0x80, 0x80, FACE_CLUT(0xE2), FACE_TPAGE, 0);
+    text(&fa, 1, 1, 2);
+    CHECK(newest(&e) && packAsks == 3 && faceMatches(e.face, 0x80, 0x80, 0xE2, 0));
+    shown = 1;
+    packOn = 0;
+    backlogClear();
 
     /* The controls. */
     backlogPad(0);

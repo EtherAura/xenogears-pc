@@ -35,6 +35,7 @@
  *   --seed-field-choice              save 2x for both field speed keys
  *   --select-field-off pin|override   select Off while 4x is active
  *   --expect-field N LAST_FAST       check the saved choice and last fast speed
+ *   --transition-settings-cache     check direct settings changes during a room transition
  */
 #include <math.h>
 #include <stdarg.h>
@@ -221,6 +222,29 @@ static int selectFieldOff(int pin) {
     return expectSetting("field_speed", pin ? 4 : 0) ? 0 : 1;
 }
 
+static int expectTransitionSpeed(const char* step, int expectedChoice) {
+    int chosen = transitionSpeedChosen();
+    int wanted = transitionSpeedWanted();
+    int expectedFactor = expectedChoice ? HW_GAME_SPEED_MAX : 1;
+    if (chosen == expectedChoice && wanted == expectedFactor) return 1;
+    fprintf(stderr, "%s: expected transition choice %d and factor %dx, got %d and %dx\n",
+            step, expectedChoice, expectedFactor, chosen, wanted);
+    return 0;
+}
+
+static int testTransitionSettingsCache(void) {
+    pcTransitionRoom(1);
+    if (!expectTransitionSpeed("prime cache", 0)) return 1;
+    settingsSetInt("speedup_transitions", 1);
+    if (!expectTransitionSpeed("settingsSetInt", 1)) return 1;
+    settingsPin("speedup_transitions", "0");
+    if (!expectTransitionSpeed("settingsPin", 0)) return 1;
+    settingsUnpinAll();
+    if (!expectTransitionSpeed("settingsUnpinAll", 1)) return 1;
+    settingsUnset("speedup_transitions");
+    return expectTransitionSpeed("settingsUnset", 0) ? 0 : 1;
+}
+
 static const int others[] = {PC_WIDE_KERNEL, PC_WIDE_BATTLE, PC_WIDE_BATTLING, PC_WIDE_MENU, PC_WIDE_MOVIE};
 static const int places[] = {PC_WIDE_FIELD, PC_WIDE_WORLDMAP};
 static const int fast[] = {2, 4};
@@ -229,6 +253,11 @@ int main(int argc, char** argv) {
     if (argc > 1) {
         if (!SDL_Init(0)) return 2;
         if (argc == 2 && strcmp(argv[1], "--show") == 0) return show();
+        if (argc == 2 && strcmp(argv[1], "--transition-settings-cache") == 0) {
+            int result = testTransitionSettingsCache();
+            SDL_Quit();
+            return result;
+        }
         if (argc == 3 && strcmp(argv[1], "--set-field") == 0) {
             fieldSpeedSetChosen(atoi(argv[2]));
             return show();
@@ -254,7 +283,8 @@ int main(int argc, char** argv) {
             return choice && lastFast ? 0 : 1;
         }
         fprintf(stderr, "usage: fieldspeedtest [--show | --set-field N | --set-battle N | "
-                        "--seed-field-choice | --select-field-off pin|override | --expect-field N LAST_FAST]\n");
+                        "--seed-field-choice | --select-field-off pin|override | --expect-field N LAST_FAST | "
+                        "--transition-settings-cache]\n");
         return 2;
     }
     setEnv("XG_CLOCK", "step");

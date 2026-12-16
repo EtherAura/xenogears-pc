@@ -67,6 +67,11 @@ int cdSetupSkipped(const CdSetupSkip** out, int* more);
 /* The interface-language text, with one %s for the file, for a kind other
  * than CD_REFUSED_OTHER (cdRefusedImageKind); NULL for CD_REFUSED_OTHER. */
 const char* cdRefusedImageText(int kind);
+/* One of those as the setup screen shows it, in `out` (always NUL-terminated,
+ * cut to `size`): the file's name alone (after the last '/' or '\\') in
+ * cdRefusedImageText(kind), or "NAME: why" for CD_REFUSED_OTHER. Called with a
+ * CdSetupSkip's path, kind and why, or a shorter copy of them. */
+void cdSetupSkipLine(const char* path, int kind, const char* why, char* out, size_t size);
 int cdIsPlaylist(const char* path);
 /* Resolve and verify in playlist order. A NULL region accepts either release. */
 int cdResolvePlaylist(const char* path, const char* region, CdPlaylist* pair);

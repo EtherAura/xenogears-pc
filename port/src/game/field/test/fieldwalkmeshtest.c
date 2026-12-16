@@ -1,6 +1,9 @@
+#include <stdlib.h>
+
 #include "common.h"
 #include "psyq.h"
 #include "field/field.h"
+#include "main/debug_font.h"
 #include "../../../test/check.h"
 
 s32 EntityMoveCheck1Sub1(sFieldScriptEntity* entity, s32 walkmeshId, s32* altitude,
@@ -14,6 +17,30 @@ FieldBss_800AF880 fieldSceneState;
 FieldBss_800B2184 op9DVar1;
 static s32 materialFlags[] = { 0, 0x100 };
 s32* walkMeshVar1 = materialFlags;
+
+/* The standalone selector sanitizer harness links only f_80078B5C.c. */
+#ifdef XG_FIELDWALKMESH_MOVE_CHECK
+sWalkMeshTriangle* walkMeshTriangle[4];
+sFieldEntity* D_800AFB10;
+s32 updateEntityEventCode3Var1;
+s32 updateEntityEventCode3Var2;
+s32 fieldDebugDisable;
+char strErrorId0Act[] = "ERROR ID0 ACT=%d\n";
+
+/* The fixture uses a non-player actor, so party-follow history is inactive. */
+s32 g_playerControlledActor = -1;
+u8 g_PartyFollowDisabled;
+u8 noUpdatesToPartyMembers;
+u16 inputAllowedMask;
+s32 entityUpdateVar0;
+s32 partyToFollowStructMapping[3];
+_Alignas(VECTOR) unsigned char followDataTable[32 * 0x48];
+
+void sprintf_screen(const char* format, ...) {
+    (void)format;
+    abort();
+}
+#endif
 
 static int checks;
 enum { triangleSentinel = -5 };
@@ -265,6 +292,44 @@ static int checkProbeSlope(s32 mode, s16 expectedY) {
     return 0;
 }
 
+#ifdef XG_FIELDWALKMESH_MOVE_CHECK
+static int checkLayerSelection(u32 flags, s16 expectedLayer, s32 expectedY) {
+    sFieldScriptEntity script = {
+        .m4_flags = flags,
+        .m8_currentWalkMeshTriangle = { 0, 0, 0, -1 },
+        .m10_walkmeshId = 0,
+        .m20_position = { 2 << 16, 12 << 16, 2 << 16 },
+        .m30_stepVector = { 4 << 16, 0, 3 << 16 },
+        .m72_elevation = 6,
+    };
+    SpriteActorCore sprite = {
+        .m0_position = { 2 << 16, 12 << 16, 2 << 16 },
+        .m84_maxY = 6,
+    };
+    sFieldEntity actor = {
+        .m4_pVramSpriteSheet = &sprite,
+        .mC_matrix = { .t = { 2, 12, 2 } },
+        .m4C_scriptEntity = &script,
+    };
+    D_800AFB10 = &actor;
+    fieldSceneState.m290_actorArray = &actor;
+    s32 status = EntityMoveCheck1(0, 12, &actor, &script, 0);
+    D_800AFB10 = NULL;
+    fieldSceneState.m290_actorArray = NULL;
+
+    CHECK(status == 0);
+    CHECK(script.m10_walkmeshId == expectedLayer);
+    CHECK(sprite.m84_maxY == expectedY);
+    CHECK(script.m20_position.vx == (6 << 16) && script.m20_position.vy == (expectedY << 16) &&
+          script.m20_position.vz == (5 << 16));
+    CHECK(sprite.m0_position.vx == (6 << 16) && sprite.m0_position.vy == (expectedY << 16) &&
+          sprite.m0_position.vz == (5 << 16));
+    CHECK(script.m8_currentWalkMeshTriangle[0] == 1 && script.m8_currentWalkMeshTriangle[1] == 1 &&
+          script.m8_currentWalkMeshTriangle[2] == 1);
+    return 0;
+}
+#endif
+
 int main(void) {
     _Alignas(s32) SVECTOR vertices[] = {
         { 0, 7, 0, 0 }, { 0, 7, 8, 0 }, { 8, 7, 0, 0 }, { 8, 7, 8, 0 },
@@ -415,6 +480,29 @@ int main(void) {
         CHECK(checkCornerProbe(-5, -3, &v0, &v1) == 0);
     }
 
-    printf("fieldwalkmeshtest: selector and blocked/linked movement probe outputs passed (%d checks)\n", checks);
+#ifdef XG_FIELDWALKMESH_MOVE_CHECK
+    {
+        _Alignas(s32) SVECTOR layerVertices[3][4] = {
+            { { 0, 6, 0, 0 }, { 0, 6, 8, 0 }, { 8, 6, 0, 0 }, { 8, 6, 8, 0 } },
+            { { 0, 12, 0, 0 }, { 0, 12, 8, 0 }, { 8, 12, 0, 0 }, { 8, 12, 8, 0 } },
+            { { 0, 20, 0, 0 }, { 0, 20, 8, 0 }, { 8, 20, 0, 0 }, { 8, 20, 8, 0 } },
+        };
+        /* The three floors share topology. The final count slot is for the camera mesh. */
+        triangles[1].mC_indexInWalkmeshData1 = 0;
+        fieldSceneState.m2D4_numWalkMesh = 4;
+        for (int layer = 0; layer < 3; layer++) {
+            walkMeshTriangle[layer] = triangles;
+            fieldSceneState.m2A4_walkMeshTriangle[layer] = (s32*)triangles;
+            fieldSceneState.m2B4_walkMeshVertices[layer] = (s32*)layerVertices[layer];
+            fieldSceneState.m2C4_walkMeshNumTrianglePerBlock[layer] = 2;
+        }
+
+        /* Masking layer 0 leaves layer 1 eligible at exactly the actor's Y. */
+        CHECK(checkLayerSelection(0, 0, 6) == 0);
+        CHECK(checkLayerSelection(1, 1, 12) == 0);
+    }
+#endif
+
+    printf("fieldwalkmeshtest: walkmesh movement checks passed (%d checks)\n", checks);
     return 0;
 }

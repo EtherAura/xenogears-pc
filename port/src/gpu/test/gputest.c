@@ -1689,7 +1689,8 @@ static void testSplitCapture(int texture) {
     gvkCopy(1, 487, 0, 1, 0, SPLIT - 1, 1, 1);
     gvkPrepareWideCapture(WIDE_STRIP_W, SPLIT + WIDE_SLOT_H, 0, WIDE_STRIP_H);
     checks++;
-    if (vk.hiWide != first || !vk.hiWideTail || vk.hiWideTailW != WIDE_STRIP_W ||
+    if (vk.hiWide != first || !vk.hiWideTail || vk.hiWideH != vk.hiWideSplit ||
+        vk.hiWideTailW != WIDE_STRIP_W ||
         gvkHiWideHeight() != WIDE_VIEW_Y || gvkWideUsedWidth() != 488) {
         failures++; puts("FAIL split capture replaced the main image");
     }
@@ -1758,6 +1759,11 @@ static void testSplitWideRows(void) {
         failures++; puts("FAIL wide scale used the full virtual height");
     }
     gvkRestoreWideState(64, WIDE_VIEW_Y);
+    /* The shader samples the second image starting just past the first. */
+    checks++;
+    if (!vk.hiWideTail || vk.hiWideH != vk.hiWideSplit) {
+        failures++; puts("FAIL restored wide image does not end at the split");
+    }
     uint16_t words[H * W];
     uint32_t original[H * W * N * N], result[H * W * N * N];
     for (int i = 0; i < H * W; ++i) words[i] = (uint16_t)(i * 139 + 71);
@@ -2164,8 +2170,8 @@ static void testHiRescalePreservesDetail(void) {
     uint16_t black[16 * 16] = {0};
     uint16_t blue = (uint16_t)(31 << 10);
     RECT clr = {64, 64, 16, 16}, px = {96, 64, 1, 1};
-    LoadImage(&clr, (u_long*)black);
-    LoadImage(&px, (u_long*)&blue);
+    LoadImage(&clr, black);
+    LoadImage(&px, &blue);
     DrawSync(0);
     HiVertex tri[3] = {
         {.x = 64, .y = 64, .w = 1, .r = 240, .g = 0, .b = 0, .mode = DRAW_PRECISE | DRAW_RAW, .clipMax = 1023u | (511u << 16)},

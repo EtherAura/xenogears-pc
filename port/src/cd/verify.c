@@ -547,6 +547,16 @@ int cdVerifyPair(const char* first, const char* other, const char* region, CdIma
         return error(why, size, "Both images are the same disc number. Choose Disc 1 and Disc 2.");
     return 1;
 }
+/* The disc digit of a delimited "cd1"/"disc2" (either case) at `p` in a file name, after a '-', '_' or ' ' and
+ * followed by no letter or digit ("pw-all_50_exp-cd1.cue", "game_Disc2.bin", "x CD1 (fix).cue"); NULL if not one. */
+static char* delimitedDiscDigit(const char* name, char* p) {
+    if (p == name || (p[-1] != '-' && p[-1] != '_' && p[-1] != ' ')) return NULL;
+    size_t word = SDL_strncasecmp(p, "cd", 2) == 0 ? 2 : SDL_strncasecmp(p, "disc", 4) == 0 ? 4 : 0;
+    if (word == 0 || (p[word] != '1' && p[word] != '2')) return NULL;
+    char after = p[word + 1];
+    if ((after >= '0' && after <= '9') || (after >= 'a' && after <= 'z') || (after >= 'A' && after <= 'Z')) return NULL;
+    return p + word;
+}
 int cdImageSibling(const char* path, char* out, size_t size) {
     size_t n = strlen(path);
     if (n + 1 > size)
@@ -558,6 +568,23 @@ int cdImageSibling(const char* path, char* out, size_t size) {
             p[5] = p[5] == '1' ? '2' : '1';
             changed = 1;
         }
+    }
+    /* The file name's last delimited disc suffix ("-cd1", "_disc2", " CD1"), the rest of the name (a patched
+     * image's preset, digits and all) kept as it is. */
+    char* name = strrchr(out, '/');
+#ifdef _WIN32
+    char* name2 = strrchr(out, '\\');
+    if (name2 > name) name = name2;
+#endif
+    name = name != NULL ? name + 1 : out;
+    char* digit = NULL;
+    for (char* p = name; *p != '\0'; p++) {
+        char* d = delimitedDiscDigit(name, p);
+        if (d != NULL) digit = d;
+    }
+    if (digit != NULL) {
+        *digit = *digit == '1' ? '2' : '1';
+        changed = 1;
     }
     return changed;
 }

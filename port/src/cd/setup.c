@@ -160,6 +160,16 @@ int cdSetupSkipped(const CdSetupSkip** out, int* more) {
     if (more) *more = skippedMore;
     return skippedCount;
 }
+
+void cdSetupSkipLine(const char* path, int kind, const char* why, char* out, size_t size) {
+    if (out == NULL || size == 0) return;
+    const char* name = path ? path : "";
+    for (const char* p = name; *p; p++)
+        if (*p == '/' || *p == '\\') name = p + 1;
+    const char* text = cdRefusedImageText(kind);
+    if (text != NULL) snprintf(out, size, text, name);
+    else snprintf(out, size, "%s: %s", name, why ? why : "");
+}
 #endif
 
 /* The images of one folder (no deeper). A folder with cue sheets is taken by them alone (their tracks are raw

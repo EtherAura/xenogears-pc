@@ -7,6 +7,10 @@ readers and SDL3's SDL_LoadPNG_IO). CPU only, headless.
     python tools/test_texture_png_fuzz.py --ver us|jp [--seed N] [--iterations N]
     python tools/test_texture_png_fuzz.py --ver us --control KIND        (one negative control)
     python tools/test_texture_png_fuzz.py --ver us --replay FILE [--size WxH]
+    python tools/test_texture_png_fuzz.py --ver us --pack-ini-directed   (pack.ini reader only, xg-pj28)
+
+--pack-ini-directed is the one mode that keeps detect_leaks from an inherited ASAN_OPTIONS (where
+LeakSanitizer cannot run: ASAN_OPTIONS=detect_leaks=0); every other option is still replaced.
 
 1. Compiles port/src/gpu/test/texturepngfuzz.c, which includes the real
    texture_pack.c, and links it with the real texture.c, vram.c,
@@ -77,9 +81,26 @@ CONTROLS = {
 HIDING = ("-fno-strict-overflow", "-fwrapv", "-fno-sanitize=", "-fsanitize-recover", "-ftrapv")
 
 
-def env() -> dict[str, str]:
+def inherited_detect_leaks() -> str | None:
+    """detect_leaks from the inherited ASAN_OPTIONS (its last value; the runtime splits on ':', ',' and
+    whitespace), or None when it is not set there."""
+    value = None
+    for item in os.environ.get("ASAN_OPTIONS", "").replace(",", ":").replace(" ", ":").split(":"):
+        key, eq, val = item.strip().partition("=")
+        if eq and key == "detect_leaks" and val in ("0", "1", "false", "true"):
+            value = val
+    return value
+
+
+def env(leaks_from_env: bool = False) -> dict[str, str]:
+    """The sanitizer environment. Inherited options are replaced (pngfast.sanitizer_env), except that
+    leaks_from_env (--pack-ini-directed only) keeps the inherited ASAN_OPTIONS' detect_leaks: LeakSanitizer
+    needs ptrace, which some sandboxes refuse. Every PNG mode and its controls keep detect_leaks=1."""
     e = pngfast.sanitizer_env()
     e["ASAN_OPTIONS"] += ":" + MEMORY
+    leaks = inherited_detect_leaks() if leaks_from_env else None
+    if leaks is not None:
+        e["ASAN_OPTIONS"] += ":detect_leaks=" + leaks  # the runtime takes a flag's last value
     return e
 
 
@@ -127,11 +148,11 @@ def link(cc: str, objs: list[Path], out: Path, ver: str, control: int = 0) -> tu
     return ok, msg, cmd
 
 
-def run(binary: Path, args: list[str], timeout: int) -> tuple[str | None, str, str]:
+def run(binary: Path, args: list[str], timeout: int, leaks_from_env: bool = False) -> tuple[str | None, str, str]:
     """(None when it held, else why; stdout; stderr)."""
     try:
-        r = subprocess.run([str(binary), *args], capture_output=True, text=True, timeout=timeout, env=env(),
-                           stdin=subprocess.DEVNULL)
+        r = subprocess.run([str(binary), *args], capture_output=True, text=True, timeout=timeout,
+                           env=env(leaks_from_env), stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired as e:
         out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
         err = e.stderr.decode(errors="replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
@@ -181,7 +202,13 @@ def main() -> int:
     ap.add_argument("--control", choices=sorted(CONTROLS), help="build and run one negative control only")
     ap.add_argument("--replay", type=Path, help="one file through the three entry points")
     ap.add_argument("--size", default="4x4", help="the texture size for --replay (WxH)")
+    ap.add_argument("--pack-ini-directed", action="store_true",
+                    help="only the directed pack.ini test (xg-pj28): texture_pack.c's metadata reader in an empty "
+                         "directory, absent file then a fixed fixture; keeps an inherited ASAN_OPTIONS detect_leaks")
     args = ap.parse_args()
+    if args.pack_ini_directed and (args.control or args.replay):
+        print("FAIL  --pack-ini-directed runs alone (no --control or --replay)")
+        return 2
     if not (ROOT / "config" / args.ver).is_dir():
         print(f"FAIL  no config/{args.ver}: not a version of this repository")
         return 2
@@ -232,6 +259,24 @@ def main() -> int:
         print("linked: " + rel(" ".join(cmd), tmp))
         if msg.strip():
             print("compiler warnings:\n" + rel(pngfast.tail(msg, 20), tmp))
+        if args.pack_ini_directed:
+            scratch = tmp / "packini"
+            scratch.mkdir()
+            leaks = inherited_detect_leaks()
+            print("pack.ini directed: ASAN_OPTIONS detect_leaks="
+                  + (f"{leaks} (inherited)" if leaks is not None else "1 (default)")
+                  + ("; leaks are NOT checked by this run" if leaks in ("0", "false") else ""))
+            why, out, err = run(binary, ["pack-ini", str(scratch)], CONTROL_TIMEOUT, leaks_from_env=True)
+            print(out.strip())
+            marker = f"texturepngfuzz: pack.ini directed PASS ({args.ver.upper()})"
+            if why is None and marker not in out.splitlines():
+                why = f"no '{marker}' line"
+            if why:
+                print(rel(pngfast.tail(err, 40), tmp))
+                print(f"FAIL  pack.ini directed ({args.ver}): {why}")
+                return 1
+            print(f"ok    pack.ini directed ({args.ver}): ASan+UBSan clean, success marker, exit 0")
+            return 0
         print(f"limits: ASAN_OPTIONS {MEMORY}; run {TIMEOUT} s, controls {CONTROL_TIMEOUT} s (hang {HANG_TIMEOUT} s); "
               f"campaign inputs at most 65536 bytes")
         if args.replay:

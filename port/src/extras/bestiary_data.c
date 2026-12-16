@@ -429,7 +429,9 @@ int xgBeastWorldPlaces(XgDisc* d, int world, XgBeastPlace* out, int max) {
     }
     for (int zone = 0; zone < 16; zone++) {
         int32_t at = (int32_t)rd32(a + 0x2C + 4 * zone);
-        if (at <= 0 || at + 0x240 > asize) continue;
+        /* asize >= 0x6C here, so asize - 0x240 cannot overflow; at + 0x240 could
+         * (an offset near INT32_MAX in a damaged archive). */
+        if (at <= 0 || at > asize - 0x240) continue;
         const uint8_t* t = a + at;
         for (int range = 0; range < 4; range++) {
             int total = 0;

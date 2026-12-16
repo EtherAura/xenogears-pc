@@ -1,0 +1,250 @@
+/* The world map's random battle places (bestiary_data.c xgBeastWorldPlaces),
+ * included here with the disc readers stubbed: xgDiscReadFile hands out a
+ * made-up world archive and xgLzssDecompress copies it. A zone offset past
+ * the archive, near INT32_MAX or negative gives no places and reads nothing
+ * outside it (xg-p2zyg). Every byte of the archive is invented here. */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../bestiary_data.c"
+
+static int checks;
+static uint32_t badOffset; /* the zone offset under test, 0 none */
+#define CHECK_CONTEXT (badOffset ? fprintf(stderr, "offset 0x%08X: ", (unsigned)badOffset) : 0)
+#include "test/check.h"
+
+#define ARCHIVE 0x2C0 /* the zone table at 0x80 ends exactly at the end */
+#define TABLE 0x80
+#define WORLD 2
+
+static uint8_t archive[ARCHIVE];
+static int archiveSize = ARCHIVE, archiveMissing;
+static int readDir = -1, readFile = -1, reads;
+static char testDisc; /* the disc's handle: its address */
+
+static void put32(uint8_t* p, uint32_t v) {
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+/* ---- the file's callees -------------------------------------------------------------------- */
+
+uint8_t* xgDiscReadFile(XgDisc* d, int dir, int file, int cap, int* size) {
+    (void)d;
+    (void)cap;
+    reads++;
+    readDir = dir;
+    readFile = file;
+    if (size) *size = 0;
+    if (archiveMissing) return NULL;
+    uint8_t* b = malloc((size_t)archiveSize);
+    if (b == NULL) return NULL;
+    memcpy(b, archive, (size_t)archiveSize);
+    if (size) *size = archiveSize;
+    return b;
+}
+uint8_t* xgLzssDecompress(const uint8_t* data, int size, int* outSize) {
+    if (outSize) *outSize = 0;
+    if (data == NULL || size <= 0) return NULL;
+    uint8_t* b = malloc((size_t)size);
+    if (b == NULL) return NULL;
+    memcpy(b, data, (size_t)size);
+    if (outSize) *outSize = size;
+    return b;
+}
+int xgDiscNumber(const XgDisc* d) {
+    return (const char*)d == &testDisc ? 2 : 0;
+}
+int xgDiscDirFiles(const XgDisc* d, int dir) {
+    (void)d;
+    (void)dir;
+    return 0;
+}
+int tablesRegionOf(XgDisc* d) {
+    (void)d;
+    return 0;
+}
+int tablesGameText(const uint8_t* text, int max, int region, char* out, int outSize) {
+    (void)text;
+    (void)max;
+    (void)region;
+    if (out && outSize > 0) out[0] = 0;
+    return 0;
+}
+int xgEnemySpriteCount(const uint8_t* data, int size) {
+    (void)data;
+    (void)size;
+    return 0;
+}
+int xgEnemySpriteGet(const uint8_t* data, int size, int slot, XgEnemySprite* out) {
+    (void)data;
+    (void)size;
+    (void)slot;
+    (void)out;
+    return 0;
+}
+int xgFieldScriptRead(XgDisc* disc, int field, XgFieldScript* out) {
+    (void)disc;
+    (void)field;
+    (void)out;
+    return 0;
+}
+void xgFieldScriptFree(XgFieldScript* s) {
+    (void)s;
+}
+uint8_t* xgFieldScriptWalk(const XgFieldScript* s) {
+    (void)s;
+    return NULL;
+}
+void pcGameplayEnemyStatsForType(void* entity, int set, int type) {
+    (void)entity;
+    (void)set;
+    (void)type;
+}
+unsigned int pcGameplayExperience(unsigned int amount) {
+    return amount;
+}
+unsigned int pcGameplayGold(unsigned int amount) {
+    return amount;
+}
+
+/* ---- the archive --------------------------------------------------------------------------- */
+
+/* Zone offsets all 0 (no table) and one zone table at TABLE: 16 configs of
+ * 0x20 bytes (every enemy slot empty but those set below), then weights[4][16]. */
+static void build(void) {
+    memset(archive, 0, sizeof archive);
+    archiveSize = ARCHIVE;
+    archiveMissing = 0;
+    uint8_t* t = archive + TABLE;
+    for (int k = 0; k < 16; k++) memset(t + 0x20 * k + 8, 0x7F, 8);
+    /* config 0: set 5, its battle event, arena 2, event 7, types 1 and 2 */
+    t[0x00] = 5;
+    t[0x01] = 0x20;
+    t[0x02] = 2;
+    t[0x03] = 7;
+    t[0x08] = 1;
+    t[0x09] = 2;
+    /* config 1: set 6, no Gears, arena 3, a Gear of type 3 */
+    t[0x20] = 6;
+    t[0x21] = 0x40;
+    t[0x22] = 3;
+    t[0x28] = 0x83;
+    /* config 2: no enemies (weighted, but never listed) */
+    t[0x40] = 9;
+    uint8_t* w = t + 0x200;
+    w[16 * 0 + 0] = 10; /* range 0: total 35 */
+    w[16 * 0 + 1] = 20;
+    w[16 * 0 + 2] = 5;
+    /* range 1: nothing */
+    w[16 * 2 + 1] = 7; /* range 2: total 7 */
+    w[16 * 3 + 0] = 1; /* range 3: total 4 */
+    w[16 * 3 + 2] = 3;
+}
+
+static void zone(int z, uint32_t at) {
+    put32(archive + 0x2C + 4 * z, at);
+}
+
+static int places(XgBeastPlace* out, int max) {
+    memset(out, 0xCD, sizeof(XgBeastPlace) * (size_t)max);
+    return xgBeastWorldPlaces((XgDisc*)&testDisc, WORLD, out, max);
+}
+
+static int checkPlace(const XgBeastPlace* p, int z, int range, int config, int weight, int total) {
+    CHECK(p->disc == 2 && p->kind == XG_PLACE_WORLD && p->world == WORLD && p->field == 0);
+    CHECK(p->zone == z && p->range == range && p->config == config);
+    CHECK(p->weight == weight && p->total == total && p->randomMaybe == 0);
+    if (config == 0) {
+        CHECK(p->set == 5 && p->flags == 0x20 && p->arena == 2 && p->event == 7);
+        CHECK(p->types[0] == 1 && p->types[1] == 2);
+        for (int i = 2; i < 8; i++) CHECK(p->types[i] == 0x7F);
+    } else {
+        CHECK(p->set == 6 && p->flags == 0x40 && p->arena == 3 && p->event == 0);
+        CHECK(p->types[0] == 0x83);
+        for (int i = 1; i < 8; i++) CHECK(p->types[i] == 0x7F);
+    }
+    return 0;
+}
+
+/* The valid zone's four places, in order. */
+static int checkValidZone(const XgBeastPlace* p, int z) {
+    CHECK(checkPlace(&p[0], z, 0, 0, 10, 35) == 0);
+    CHECK(checkPlace(&p[1], z, 0, 1, 20, 35) == 0);
+    CHECK(checkPlace(&p[2], z, 2, 1, 7, 7) == 0);
+    CHECK(checkPlace(&p[3], z, 3, 0, 1, 4) == 0);
+    return 0;
+}
+
+static int checkValid(void) {
+    XgBeastPlace p[16];
+    build();
+    zone(3, TABLE); /* its table ends exactly at the archive's end: accepted */
+    reads = 0;
+    CHECK(places(p, 16) == 4);
+    CHECK(reads == 1 && readDir == 0x24 && readFile == 0x2B + 0x0B * WORLD + 1);
+    CHECK(checkValidZone(p, 3) == 0);
+    /* at most max */
+    CHECK(places(p, 2) == 2);
+    CHECK(checkPlace(&p[0], 3, 0, 0, 10, 35) == 0);
+    CHECK(checkPlace(&p[1], 3, 0, 1, 20, 35) == 0);
+    CHECK(places(p, 0) == 0);
+    return 0;
+}
+
+static const uint32_t badOffsets[] = {
+    0x7FFFFFF0u,             /* at + 0x240 overflows int */
+    0x7FFFFFFFu,             /* INT32_MAX */
+    0x7FFFFDC0u,             /* INT32_MAX - 0x23F: at + 0x240 is exactly 2^31 */
+    TABLE + 1,               /* one byte too far: the table ends past the archive */
+    ARCHIVE - 0x240 + 1,     /* the same, said as the archive's last start + 1 */
+    ARCHIVE,                 /* at the end */
+    0x10000u,                /* past the end */
+    0x80000000u,             /* negative */
+    0xFFFFFFF0u,             /* negative */
+};
+
+static int checkBadOffsets(void) {
+    XgBeastPlace p[16];
+    for (size_t i = 0; i < sizeof badOffsets / sizeof badOffsets[0]; i++) {
+        badOffset = badOffsets[i];
+        /* alone */
+        build();
+        zone(3, badOffsets[i]);
+        CHECK(places(p, 16) == 0);
+        /* next to a valid zone (before and after it): only the valid one's places */
+        build();
+        zone(0, badOffsets[i]);
+        zone(5, TABLE);
+        zone(15, badOffsets[i]);
+        CHECK(places(p, 16) == 4);
+        CHECK(checkValidZone(p, 5) == 0);
+    }
+    badOffset = 0;
+    return 0;
+}
+
+static int checkShortAndMissing(void) {
+    XgBeastPlace p[4];
+    build();
+    zone(3, TABLE);
+    archiveSize = 0x6B; /* shorter than the zone offsets */
+    CHECK(places(p, 4) == 0);
+    archiveSize = 0x6C; /* the offsets, but no room for a table at 0x80 */
+    CHECK(places(p, 4) == 0);
+    build();
+    zone(3, TABLE);
+    archiveMissing = 1;
+    CHECK(places(p, 4) == 0);
+    return 0;
+}
+
+int main(void) {
+    if (checkValid() || checkBadOffsets() || checkShortAndMissing()) return 1;
+    printf("bestiary_datatest: %d checks passed\n", checks);
+    return 0;
+}

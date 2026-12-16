@@ -23,6 +23,9 @@ int cdVerifyImage(const char* path, CdImageInfo* info, char* why, size_t size);
  * the game too, so both accept the same images. */
 int cdVerifyTextImage(const char* path, CdImageInfo* info, char* why, size_t size);
 int cdVerifyPair(const char* first, const char* other, const char* region, CdImageInfo info[2], char* why, size_t size);
+/* `path` with its disc number exchanged (1 and 2) into `out`: every "Disc N" in it, and the file name's last
+ * delimited "cdN"/"discN" (either case, after '-', '_' or ' ', no letter or digit after it). 0 when there is none,
+ * or `out`'s `size` cannot hold it. */
 int cdImageSibling(const char* path, char* out, size_t size);
 /* An image of `region`'s Disc `disc` beside `image`, whatever its name: its
  * folder, the folder above and the folders in that (a folder per disc); in

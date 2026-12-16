@@ -67,27 +67,8 @@ vec4 xbrMetric(vec4 c) {
 // Each corner immediately rejects E equal to either of its two neighbours.
 // If both horizontal or both vertical neighbours equal E, all four reject:
 // five taps suffice, with exactly the same corner decisions as the full set.
-bool xbrLoad(ivec2 e, ivec2 size) {
-    ivec2 last = size - 1;
-    for (int d = -1; d <= 1; d++) {
-        xbrYuv[12 + d] = xbrMetric(xbrPixel(clamp(e + ivec2(d, 0), ivec2(0), last)));
-    }
-    for (int d = -1; d <= 1; d += 2) {
-        xbrYuv[12 + 5 * d] = xbrMetric(xbrPixel(clamp(e + ivec2(0, d), ivec2(0), last)));
-    }
-    if ((xbrSame(12, 11) && xbrSame(12, 13)) || (xbrSame(12, 7) && xbrSame(12, 17))) {
-        return false;
-    }
-    for (int dy = -2; dy <= 2; dy++) {
-        for (int dx = -2; dx <= 2; dx++) {
-            if ((abs(dx) != 2 || abs(dy) != 2) &&
-                !(dy == 0 && abs(dx) <= 1) && !(dx == 0 && abs(dy) <= 1)) {
-                vec4 c = xbrPixel(clamp(e + ivec2(dx, dy), ivec2(0), last));
-                xbrYuv[(dy + 2) * 5 + dx + 2] = xbrMetric(c);
-            }
-        }
-    }
-    return true;
+bool xbrFlat() {
+    return (xbrSame(12, 11) && xbrSame(12, 13)) || (xbrSame(12, 7) && xbrSame(12, 17));
 }
 
 // The corner toward (sx, sy): XBR_* bits, 0 when no edge passes it.
@@ -133,7 +114,7 @@ uint xbrCorner(int sx, int sy) {
     return c;
 }
 
-// E's four corners (xbrLoad first).
+// E's four corners, after loading the neighbourhood into xbrYuv.
 uint xbrCode() {
     return xbrCorner(-1, -1) | xbrCorner(1, -1) << 4 | xbrCorner(-1, 1) << 8 | xbrCorner(1, 1) << 12;
 }

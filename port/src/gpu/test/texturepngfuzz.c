@@ -20,6 +20,7 @@
  *
  *     texturepngfuzz SEED ITERATIONS DIR REPRO    directed cases, then the campaign
  *     texturepngfuzz replay FILE DIR W H          one file through the three entry points
+ *     texturepngfuzz pack-ini DIR                 the pack.ini reader (metadata) in an empty DIR
  *
  * Every PNG is made here (PNG specification, W3C third edition; zlib RFC 1950; deflate RFC 1951:
  * stored blocks and one fixed-Huffman block, the latter for files SDL must inflate). Inputs are
@@ -1338,6 +1339,66 @@ static void control(void) {
 #endif
 }
 
+/* ---- pack.ini (xg-pj28): the texture pack's metadata reader, directed ----------------------------- */
+
+/* metadata() as texturePackReload calls it: stats cleared and the options at their defaults first */
+static Counts packIniRead(const char* scratch) {
+    memset(&stats, 0, sizeof(stats));
+    rectKeys = 1;
+    packBytes = PACK_BYTES;
+    cropLimit = CROP_BYTES;
+    if (snprintf(dir, sizeof(dir), "%s", scratch) >= (int)sizeof(dir)) die("pack.ini directory path too long");
+    Counts a = snap();
+    metadata();
+    return since(a);
+}
+
+/* SCRATCH is a fresh empty directory: first no pack.ini, then one fixed fixture */
+static int packIniDirected(const char* scratch) {
+    char path[sizeof(dir) + 32];
+    if (snprintf(path, sizeof(path), "%s/pack.ini", scratch) >= (int)sizeof(path)) die("pack.ini path too long");
+
+    snprintf(label, sizeof(label), "pack.ini absent");
+    FILE* probeFile = fopen(path, "rb");
+    EXPECT(probeFile == NULL);
+    if (probeFile != NULL) fclose(probeFile);
+    Counts d = packIniRead(scratch);
+    EXPECT(d.open == 0 && d.close == 0);
+    EXPECT(stats.name[0] == 0 && stats.author[0] == 0 && stats.message[0] == 0);
+    EXPECT(rectKeys == 1 && packBytes == PACK_BYTES && cropLimit == CROP_BYTES);
+
+    /* spaces and tabs around keys and values, a blank line, both comment styles (one holding an '='),
+     * an unknown key, a line with no '=', and a last line with no newline */
+    static const char fixture[] = "\n"
+                                  "  # name = commented out\n"
+                                  "; author = commented out\n"
+                                  "name =  Directed Test Pack \t\n"
+                                  "unknown_key = 7\n"
+                                  "a line without an equals sign\n"
+                                  "   \t \n"
+                                  "\tauthor\t=\tA. Tester  ";
+    FILE* f = fopen(path, "wb");
+    if (f == NULL || fwrite(fixture, 1, sizeof(fixture) - 1, f) != sizeof(fixture) - 1 || fclose(f) != 0)
+        die("cannot write pack.ini");
+    snprintf(label, sizeof(label), "pack.ini fixture");
+    d = packIniRead(scratch);
+    EXPECT(d.open == 1 && d.close == 1);
+    EXPECT(strcmp(stats.name, "Directed Test Pack") == 0);
+    EXPECT(strcmp(stats.author, "A. Tester") == 0);
+    EXPECT(stats.message[0] == 0);
+    EXPECT(rectKeys == 1 && packBytes == PACK_BYTES && cropLimit == CROP_BYTES);
+    if (remove(path) != 0) die("cannot remove pack.ini");
+
+    printf("texturepngfuzz: pack.ini directed: absent file and fixture checked, %d failure(s)\n", failures);
+    if (failures) {
+        printf("texturepngfuzz: FAIL, %d expectation(s)\n", failures);
+        return 1;
+    }
+    printf("texturepngfuzz: pack.ini directed PASS (%s)\n", FUZZ_VERSION);
+    printf("texturepngfuzz: PASS\n");
+    return 0;
+}
+
 /* ---- main ---------------------------------------------------------------------------------------- */
 
 static void setDir(const char* dir) {
@@ -1374,6 +1435,7 @@ int main(int argc, char** argv) {
     __sanitizer_set_death_callback(onDeath);
     setvbuf(stdout, NULL, _IOLBF, 0); /* what ran is still printed when a sanitizer stops the run */
     crcInit();
+    if (argc == 3 && strcmp(argv[1], "pack-ini") == 0) return packIniDirected(argv[2]); /* before any PNG setup */
     if (argc == 6 && strcmp(argv[1], "replay") == 0) {
         setDir(argv[3]);
         int w = atoi(argv[4]), h = atoi(argv[5]);

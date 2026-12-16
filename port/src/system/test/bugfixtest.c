@@ -11,6 +11,7 @@
 #include "main/sound.h"
 #include "battle/battle.h"
 #include "battle_loader/battle_loader.h"
+#include "battle/pc_gear_cost.h"
 #include "pc_gameplay.h"
 #include "pc_pwrules.h"
 #include "system/gameplay.h"
@@ -648,6 +649,89 @@ static int testFrameRepairFuelCost(void) {
     puts("Frame HP fuel cost: 21600 with original bug fixes off and on");
     return 0;
 }
+
+#ifdef PLATFORM_PC
+/* The digits setupGearSpecialMenu drew before the rows 1-3 guard: the game's
+ * loop, with slot 0's earlier handling of 10000 or more. */
+static u16 gearCostGlyphsBefore(u16 cost, int row, int used, int wide, int glyph[5]) {
+    static const u16 div[3] = {1000, 100, 10};
+    int started = 0;
+
+    glyph[0] = PC_GEAR_COST_BLANK;
+    if (row == 0 && used && cost >= 10000) {
+        if (wide) {
+            glyph[0] = cost / 10000;
+        }
+        started = 1;
+        cost %= 10000;
+    }
+    for (int j = 0; j < 3; j++) {
+        u8 d = cost / div[j];
+        if (d != 0 || started) {
+            glyph[j + 1] = d;
+            started = 1;
+            cost -= d * div[j];
+        } else {
+            glyph[j + 1] = PC_GEAR_COST_BLANK;
+        }
+    }
+    glyph[4] = used ? cost % 10 : PC_GEAR_COST_BLANK;
+    return cost;
+}
+
+/* Gear special-device rows 1-3 with a fuel cost of 10000 or more draw its
+ * four low digits and never index a digit glyph of 10 or more; every other
+ * cost, and slot 0, draws what it drew before. */
+static int testGearCostRowDigits(void) {
+    static const struct {
+        u16 cost;
+        s8 glyph[5];
+    } wideRows[] = {
+        {10000, {PC_GEAR_COST_BLANK, 0, 0, 0, 0}},
+        {10005, {PC_GEAR_COST_BLANK, 0, 0, 0, 5}},
+        {12345, {PC_GEAR_COST_BLANK, 2, 3, 4, 5}},
+        {21600, {PC_GEAR_COST_BLANK, 1, 6, 0, 0}},
+        {65535, {PC_GEAR_COST_BLANK, 5, 5, 3, 5}},
+    };
+    s8 glyph[5];
+    int before[5];
+
+    for (int row = 1; row < 4; ++row) {
+        for (int wide = 0; wide < 2; ++wide) {
+            for (size_t k = 0; k < sizeof(wideRows) / sizeof(wideRows[0]); ++k) {
+                u16 left = pcGearCostGlyphs(wideRows[k].cost, row, 1, wide, glyph);
+                CHECK(memcmp(glyph, wideRows[k].glyph, sizeof(glyph)) == 0);
+                CHECK(left == wideRows[k].cost % 10);
+            }
+        }
+    }
+    for (u32 cost = 0; cost <= 0xFFFF; ++cost) {
+        for (int row = 0; row < 4; ++row) {
+            for (int used = 0; used < 2; ++used) {
+                for (int wide = 0; wide < 2; ++wide) {
+                    u16 left = pcGearCostGlyphs((u16)cost, row, used, wide, glyph);
+                    if (row != 0 || used) {
+                        for (int j = 0; j < 5; ++j) {
+                            CHECK(glyph[j] == PC_GEAR_COST_BLANK || (glyph[j] >= 0 && glyph[j] <= 9));
+                        }
+                    }
+                    if (cost >= 10000 && row != 0) {
+                        continue;
+                    }
+                    u16 leftBefore = gearCostGlyphsBefore((u16)cost, row, used, wide, before);
+                    for (int j = 0; j < 5; ++j) {
+                        CHECK(glyph[j] == before[j]);
+                    }
+                    CHECK(left == leftBefore);
+                }
+            }
+        }
+    }
+    puts("Gear special-device costs: rows 1-3 at 10000 or more draw the four low digits (12345 as 2345), "
+         "no digit glyph past 9; below 10000 and slot 0 unchanged");
+    return 0;
+}
+#endif
 
 static int testShopAttackPreview(void) {
     MenuContext_330 shop = {0}, status = {0};
@@ -2186,6 +2270,9 @@ int main(int argc, char** argv) {
 #endif
 #endif
         CHECK(testFrameRepairFuelCost() == 0);
+#endif
+#ifdef PLATFORM_PC
+        CHECK(testGearCostRowDigits() == 0);
 #endif
         testSetEnv("XG_ORIGINAL_BUG_FIXES", "invalid"); CHECK(!pcGameplayOriginalBugFixes());
 #ifdef PLATFORM_PC
