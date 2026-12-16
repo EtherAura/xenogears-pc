@@ -117,6 +117,7 @@ static void checkSlotLoad(const char* value, int64_t firstLoadAt) {
 }
 
 static void checkBlockedSave(const char* label, int blockedByBusy, int blockedByOnline) {
+    const char* initialSaveValue = saveValue;
     memset(&harness, 0, sizeof harness);
     slotLoadValue = NULL;
     saveValue = "20:scheduled.state";
@@ -128,6 +129,7 @@ static void checkBlockedSave(const char* label, int blockedByBusy, int blockedBy
     fileCount = 0;
     filePath = NULL;
 
+    const int initialSlotSaveRequests = slotSaveRequests;
     const uint32_t parks[] = {19, 20, 21, 22, 23, UINT32_MAX};
     for (size_t i = 0; i < sizeof parks / sizeof parks[0]; i++) {
         int expectedCount = parks[i] >= 22;
@@ -135,13 +137,26 @@ static void checkBlockedSave(const char* label, int blockedByBusy, int blockedBy
             busy = 0;
             online = 0;
         }
+        const unsigned readsBefore = envTextReads;
         stateHarnessCheck(parks[i]);
-        if (fileCount != expectedCount || loadCount || unexpectedRequests) {
-            fprintf(stderr, "%s at vblank %u: expected %d total file request(s) and no other requests, "
-                    "got %d file request(s), %d slot load(s), and %d other request(s)\n",
-                    label, (unsigned)parks[i], expectedCount, fileCount, loadCount, unexpectedRequests);
+        if (i == 0 && envTextReads <= readsBefore) {
+            fprintf(stderr, "%s at vblank %u: expected environment text reads on the first blocked check\n",
+                    label, (unsigned)parks[i]);
             failures++;
-            return;
+        }
+        if (i != 0 && envTextReads != readsBefore) {
+            fprintf(stderr, "%s at vblank %u: expected zero additional environment text reads, got %u\n",
+                    label, (unsigned)parks[i], envTextReads - readsBefore);
+            failures++;
+        }
+        const int slotSaves = slotSaveRequests - initialSlotSaveRequests;
+        if (fileCount != expectedCount || loadCount || slotSaves || unexpectedRequests) {
+            fprintf(stderr, "%s at vblank %u: expected %d total file request(s) and no other requests, "
+                    "got %d file request(s), %d slot load(s), %d slot save(s), and %d unexpected request(s)\n",
+                    label, (unsigned)parks[i], expectedCount, fileCount, loadCount, slotSaves,
+                    unexpectedRequests);
+            failures++;
+            break;
         }
         if (expectedCount && (fileLoad != 0 || filePath == NULL ||
                               strcmp(filePath, "scheduled.state") != 0 || fileSafe != 0)) {
@@ -149,9 +164,15 @@ static void checkBlockedSave(const char* label, int blockedByBusy, int blockedBy
                     "got %s with load=%d and safe=%d\n",
                     label, (unsigned)parks[i], filePath != NULL ? filePath : "(null)", fileLoad, fileSafe);
             failures++;
-            return;
+            break;
+        }
+        if (i == 0) {
+            saveValue = "20:replacement.state";
         }
     }
+    saveValue = initialSaveValue;
+    busy = 0;
+    online = 0;
 }
 
 static void checkBlockedStartupLoad(const char* label, int blockedByBusy, int blockedByOnline) {
@@ -574,8 +595,8 @@ static void checkPeriodicSaveRange(const char* value, int firesAtMax) {
     slotSaveRequests = 0;
     unexpectedRequests = 0;
 
-    for (uint32_t i = firesAtMax ? 1 : 0; i <= 17; i++) {
-        uint32_t vblank = i == 17 ? UINT32_MAX : i;
+    for (uint32_t i = firesAtMax ? 1 : 0; i <= 21; i++) {
+        uint32_t vblank = i == 21 ? UINT32_MAX : i;
         int expectedCount = firesAtMax && vblank == UINT32_MAX;
         stateHarnessCheck(vblank);
         if (fileCount != expectedCount || loadCount || slotSaveRequests || unexpectedRequests ||
@@ -652,6 +673,8 @@ int main(void) {
         checkFileSaveRange("-1:save.xgs", safe, -1);
         checkFileSaveRange("4294967316:save.xgs", safe, -1);
         checkFileSaveRange("0:save.xgs,4294967316:invalid.xgs,1:later.xgs", safe, 0);
+        checkFileSaveRange("19:save.xgs,20:,21:later.xgs", safe, 19);
+        checkFileSaveRange("20:", safe, -1);
         checkFileSaveRange("4294967295:save.xgs", safe, UINT32_MAX);
     }
     checkSlotSaves("12:7junk", 0, 0);
@@ -668,6 +691,7 @@ int main(void) {
     checkRequestOrder();
     checkRefusedFileRequests();
     checkPeriodicSaves();
+    checkPeriodicSaveRange("5:", 0);
     checkPeriodicSaveRange("0:periodic.xgs", 0);
     checkPeriodicSaveRange("-5:periodic.xgs", 0);
     checkPeriodicSaveRange("4294967301:periodic.xgs", 0);

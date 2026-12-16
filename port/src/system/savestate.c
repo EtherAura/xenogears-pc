@@ -1444,6 +1444,13 @@ static int requestFree(int kind, int slot) {
 
 /* 1 when the request is taken (req holds it), 0 when refused (with a note). */
 static int request(int kind, int slot, const char* path) {
+    if (path != NULL && strlen(path) >= sizeof req.path) {
+        const char* what = kind == REQ_SAVE ? "Not saved" : "Not loaded";
+        const char* shown = kind == REQ_SAVE ? N_("Not saved") : N_("Not loaded");
+        stateLog("%s: file path is too long", what);
+        presentNoticeText(shown, N_("The file's path is too long"));
+        return 0;
+    }
     const char* why;
     if (!stateAvailable(&why)) {
         stateLog("%s", why);

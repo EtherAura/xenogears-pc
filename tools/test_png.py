@@ -5,6 +5,7 @@ no disc; Pillow, where installed, reads what it writes."""
 
 from __future__ import annotations
 
+import io
 import os
 import random
 import shutil
@@ -14,10 +15,12 @@ import sys
 import tempfile
 import unittest
 import zlib
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hirescheck  # noqa: E402
 import make_icon  # noqa: E402
 import png  # noqa: E402
 
@@ -195,6 +198,78 @@ class WriteTests(unittest.TestCase):
                 self.assertEqual((im.size, im.mode, im.tobytes()), ((w, h), "RGBA", px))
             Image.frombytes("RGB", (w, h), px[:w * h * 3]).save(Path(t) / "pil.png", optimize=True)
             self.assertEqual(png.rgb(Path(t) / "pil.png"), (w, h, px[:w * h * 3]))
+
+
+class HiresFramesTests(unittest.TestCase):
+    def test_exit_status_for_256_differences(self):
+        tools_dir = Path(__file__).resolve().parent
+        command = [sys.executable, "-B", str(tools_dir / "hirescheck.py"), "frames"]
+        with tempfile.TemporaryDirectory() as t:
+            before = Path(t) / "1x"
+            after = Path(t) / "hires"
+            before.mkdir()
+            after.mkdir()
+            for index in range(256):
+                name = f"frame_{index}.png"
+                png.write(before / name, 1, 1, b"\x00\x00\x00", png.RGB)
+                png.write(after / name, 1, 1, b"\xff\x00\x00", png.RGB)
+
+            result = subprocess.run([*command, str(before), str(after)], cwd=tools_dir.parent,
+                                    capture_output=True, text=True)
+            self.assertIn("hirescheck: 256 errors", result.stdout, result.stderr)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+
+            matching = Path(t) / "matching"
+            matching.mkdir()
+            shutil.copyfile(before / "frame_0.png", matching / "frame_0.png")
+            result = subprocess.run([*command, str(before), str(matching)], cwd=tools_dir.parent,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("hirescheck: pass", result.stdout)
+
+
+class HiresAlignTests(unittest.TestCase):
+    def test_block_centers_and_mismatch_classes(self):
+        width, height = 5, 3
+        background = bytes((10, 20, 30))
+        lo_pixels = [background] * (width * height)
+        lo_pixels[0] = bytes((40, 50, 60))
+
+        centers = lo_pixels.copy()
+        # (0, 1) touches the different color at (0, 0). For (1, 1), it is only diagonal.
+        centers[width] = centers[width + 1] = bytes((10, 20, 31))
+
+        top_left = bytes((70, 80, 90))
+        top_right = bytes((100, 110, 120))
+        bottom_left = bytes((130, 140, 150))
+        hi_rows = []
+        for y in range(height):
+            row = centers[y * width:(y + 1) * width]
+            hi_rows.append((top_left + top_right) * width)
+            hi_rows.append(b"".join(bottom_left + center for center in row))
+
+        with tempfile.TemporaryDirectory() as t:
+            lo_path = Path(t) / "frame_0.png"
+            hi_path = Path(t) / "hires_0.png"
+            png.write(lo_path, width, height, b"".join(lo_pixels), png.RGB)
+            png.write(hi_path, width * 2, height * 2, hi_rows, png.RGB)
+            self.assertEqual(hirescheck.align_one(hi_path, lo_path, 0), (15, 1, 1, 2))
+
+    def test_tolerance_summary(self):
+        with tempfile.TemporaryDirectory() as t:
+            directory = Path(t)
+            png.write(directory / "frame_0.png", 3, 3, bytes(3 * 3 * 3), png.RGB)
+            hires = bytearray(6 * 6 * 3)
+            hires[(3 * 6 + 3) * 3] = 1  # Sample of the center pixel's 2x2 block.
+            png.write(directory / "hires_0.png", 6, 6, hires, png.RGB)
+
+            for tol, label, inside in ((1, "1 within tolerance", 0), (0, "0 exact", 1)):
+                with self.subTest(tol=tol):
+                    with redirect_stdout(io.StringIO()) as output:
+                        hirescheck.align(directory, tol=tol, worst=0)
+                    summary = output.getvalue().splitlines()[0]
+                    self.assertIn(label, summary)
+                    self.assertIn(f"inside {inside} (", summary)
 
 
 class IconTests(unittest.TestCase):

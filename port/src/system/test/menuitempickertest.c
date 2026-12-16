@@ -86,6 +86,13 @@ static const u8 swapScript[] = {
     UP,
     CONFIRM, CANCEL,
 };
+static const u8 swapCancelScript[] = {
+    CONFIRM, RIGHT, CANCEL, CONFIRM, RIGHT, CONFIRM, CANCEL,
+};
+static struct {
+    u8 ids[sizeof(gameState.m2026_inventory0Ids)];
+    u8 counts[sizeof(gameState.m1F90_inventory0Counts)];
+} swapCancelInventoryAtDraw[sizeof(swapCancelScript)];
 /* m50_draw444[1] (the swap pointer) as each menuDraw finds it: the previous frame's glyph update. */
 static u8 swapGlyphAtDraw[sizeof(swapScript)];
 /* useItemOnParty's recipient path: its window (index 2) and party cards. */
@@ -131,6 +138,12 @@ void __wrap_menuDraw(void) {
     }
     if (inputs == swapScript) {
         swapGlyphAtDraw[nextInput] = drawFlags.m50_draw444[1];
+    }
+    if (inputs == swapCancelScript) {
+        memcpy(swapCancelInventoryAtDraw[nextInput].ids, gameState.m2026_inventory0Ids,
+               sizeof(gameState.m2026_inventory0Ids));
+        memcpy(swapCancelInventoryAtDraw[nextInput].counts, gameState.m1F90_inventory0Counts,
+               sizeof(gameState.m1F90_inventory0Counts));
     }
     menu.m325_menuButton = inputs[nextInput++];
 }
@@ -273,13 +286,16 @@ void pcMenuTake(s32 sub, s32 count, ...) { abort(); }
 void pcResumeDone(void) { abort(); }
 
 /* The synthetic HP item has no stat-drive effect. */
-int pcPerfectWorks(int feature) { abort(); }
+static int drivesEnabled;
+int pcPerfectWorks(int feature) {
+    if (feature != PW_DRIVES) abort();
+    return drivesEnabled;
+}
 /* Cheats (F1 > Battles > Cheats): Items not used up, for the scenario that turns it on. */
 static int keepItems;
 int pcGameplayCheat(int cheat) { return cheat == PC_CHEAT_KEEP_ITEMS && keepItems; }
 
-static int runPicker(const char* name, const u8* script, size_t frames, u16 startHP,
-                     u16 expectedHP, u8 expectedMask, u8 expectedId, u8 expectedCount) {
+static void setupPicker(const char* name, const u8* script, size_t frames, u16 startHP) {
     scenario = name;
     inputs = script;
     inputCount = frames;
@@ -305,7 +321,11 @@ static int runPicker(const char* name, const u8* script, size_t frames, u16 star
     gameState.m26C_party[CONTROL_ID] = (GameStateCharacter){ .m4C_HP = CONTROL_HP, .m4E_MaxHP = MAX_HP };
     gameState.m2026_inventory0Ids[INVENTORY_SLOT] = ITEM_ID;
     gameState.m1F90_inventory0Counts[INVENTORY_SLOT] = 1;
+}
 
+static int runPicker(const char* name, const u8* script, size_t frames, u16 startHP,
+                     u16 expectedHP, u8 expectedMask, u8 expectedId, u8 expectedCount) {
+    setupPicker(name, script, frames, startHP);
     u8 mask = useItemOnParty(0, INVENTORY_SLOT);
     CHECK(nextInput == inputCount);
     CHECK(mask == expectedMask);
@@ -317,6 +337,31 @@ static int runPicker(const char* name, const u8* script, size_t frames, u16 star
         CHECK(idAfterConfirm == expectedId);
         CHECK(countAfterConfirm == expectedCount);
     }
+    return 0;
+}
+
+static int runPartyHeal(const char* name, u16 firstHP, u16 expectedFirstHP) {
+    enum { NONPARTY_ID = 4, NONPARTY_HP = 11 };
+    static const u8 confirm[] = { IDLE, CONFIRM, IDLE, IDLE };
+
+    setupPicker(name, confirm, sizeof(confirm), WOUNDED_HP);
+    items[ITEM_ID].m4_target = 1;
+    gameState.m26C_party[CONTROL_ID].m4C_HP = firstHP;
+    gameState.m26C_party[NONPARTY_ID] = (GameStateCharacter){ .m4C_HP = NONPARTY_HP, .m4E_MaxHP = MAX_HP };
+
+    u8 mask = useItemOnParty(0, INVENTORY_SLOT);
+    CHECK(nextInput == inputCount);
+    CHECK(mask == 5);
+    CHECK(gameState.m26C_party[CONTROL_ID].m4C_HP == expectedFirstHP);
+    CHECK(gameState.m26C_party[TARGET_ID].m4C_HP == 90);
+    CHECK(gameState.m26C_party[NONPARTY_ID].m4C_HP == NONPARTY_HP);
+    CHECK(idAfterConfirm == 0);
+    CHECK(countAfterConfirm == 0);
+    CHECK(gameState.m2026_inventory0Ids[INVENTORY_SLOT] == 0);
+    CHECK(gameState.m1F90_inventory0Counts[INVENTORY_SLOT] == 0);
+
+    items[ITEM_ID].m4_target = 0;
+    memset(&gameState.m26C_party[NONPARTY_ID], 0, sizeof(gameState.m26C_party[NONPARTY_ID]));
     return 0;
 }
 
@@ -449,6 +494,50 @@ static int runStatusSwitch(void) {
     return checkStatusSnapshot(expected, 2);
 }
 
+static int runStatusCaps(void) {
+    static const struct {
+        const char* name;
+        u8 agilityBonus;
+        int drives;
+        u16 expected[7];
+    } cases[] = {
+        { "Status caps, agility total 20", 2, 0, { 250, 99, 250, 99, 250, 250, 20 } },
+        { "Status caps, agility total 21 with drives off", 3, 0, { 250, 99, 250, 99, 250, 250, 16 } },
+        { "Status caps, agility total 21 with drives on", 3, 1, { 250, 99, 250, 99, 250, 250, 20 } },
+    };
+    GameStateCharacter character = {
+        .m56_battleCommandLoadout = 0,
+        .m4_weaponSlots = { { .m0_weaponPower = 100 } },
+        .m58_attack = 180, .m59_defence = 180, .m5B_ether = 180, .m5C_etherDefence = 180,
+        .m28_attackBonus = 0, .m29_defenceBonus = 80, .m2B_etherBonus = 80, .m2C_etherDefenceBonus = 80,
+        .m2D_accessoryDefence = 4,
+        .m5E_hitPercentage = 90, .m5F_evadePercentage = 90, .m2E_hitBonus = 12, .m2F_evadeBonus = 12,
+        .m5A_agility = 18,
+    };
+    GameStateCharacter savedCharacter = gameState.m26C_party[TARGET_ID];
+    int savedDrives = drivesEnabled;
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        MenuContext_330 statusData = { 0 };
+        char statDetail[80];
+
+        character.m2A_agilityBonus = cases[i].agilityBonus;
+        gameState.m26C_party[TARGET_ID] = character;
+        drivesEnabled = cases[i].drives;
+        setupStatusMenuForCharacter2(&statusData, TARGET_ID);
+        gameState.m26C_party[TARGET_ID] = savedCharacter;
+        drivesEnabled = savedDrives;
+
+        for (size_t stat = 0; stat < sizeof(cases[i].expected) / sizeof(cases[i].expected[0]); stat++) {
+            snprintf(statDetail, sizeof(statDetail), "%s, stat %zu", cases[i].name, stat);
+            scenario = statDetail;
+            CHECK(statusData.mB8_computedStats[stat] == cases[i].expected[stat]);
+        }
+    }
+    scenario = "Status caps";
+    return 0;
+}
+
 typedef struct {
     s32 cursor, offset, id;
 } ListExpect;
@@ -562,6 +651,29 @@ static int runItemListPageJumps(void) {
 }
 
 /* openItemMenu's Confirm pair on two slots: swapInventorySlots, then the redrawn first page. */
+static void setupItemListSwap(const char* name, const u8* script, size_t frames,
+                              const u8* ids, const u8* counts) {
+    static MenuUsableItem swapItems[FIRST_LIST_ID + LIST_ITEMS];
+    static MenuContext_330 swapData = { .m1C_usableItems = swapItems };
+    static MenuContext_42C swapMenu;
+
+    scenario = name;
+    inputs = script;
+    inputCount = frames;
+    nextInput = selectionCount = 0;
+    recipientWindowHits = partyCardHits = 0;
+    for (int id = FIRST_LIST_ID; id < FIRST_LIST_ID + LIST_ITEMS; id++) {
+        /* Field-usable, so a same-slot Confirm would open useItemOnParty's recipient window. */
+        swapItems[id] = (MenuUsableItem){ .m6_flags = 0x80, .m8_amount = 1, .mA_flags = 0x8000 };
+    }
+    gameState = (GameState){ 0 };
+    memcpy(gameState.m2026_inventory0Ids, ids, sizeof(gameState.m2026_inventory0Ids));
+    memcpy(gameState.m1F90_inventory0Counts, counts, sizeof(gameState.m1F90_inventory0Counts));
+    drawFlags = (MenuContext_33C){ 0 };
+    swapMenu = (MenuContext_42C){ 0 };
+    menu = (MenuContext){ .m330_itemData = &swapData, .m33C_drawFlags = &drawFlags, .m42C_itemMenu = &swapMenu };
+}
+
 static int runItemListSwap(void) {
     enum { SWAP_SLOT = 16, SWAP_CONFIRM_FRAME = 10, CROSS_FRAME = 18 };
     /* Frame N shows the state after N-1 buttons. The first Confirm keeps prevCursor, so frame 11 has none. */
@@ -578,32 +690,17 @@ static int runItemListSwap(void) {
         /* After the swap: slot 0 now holds ID 36, not the stale 20. */
         { 20, { 0, 0, 36 } },
     };
-    static MenuUsableItem swapItems[FIRST_LIST_ID + LIST_ITEMS];
-    static MenuContext_330 swapData = { .m1C_usableItems = swapItems };
-    static MenuContext_42C swapMenu;
     u8 initialIds[sizeof(gameState.m2026_inventory0Ids)] = { 0 };
     u8 initialCounts[sizeof(gameState.m1F90_inventory0Counts)] = { 0 };
     char frameDetail[96];
     const char* name = "Item list swap across pages";
 
-    scenario = name;
-    inputs = swapScript;
-    inputCount = sizeof(swapScript);
-    nextInput = selectionCount = 0;
-    recipientWindowHits = partyCardHits = 0;
     memset(swapGlyphAtDraw, 0xFF, sizeof(swapGlyphAtDraw));
     for (int slot = 0; slot < LIST_ITEMS; slot++) {
         initialIds[slot] = FIRST_LIST_ID + slot;
         initialCounts[slot] = slot + 1;
-        /* Field-usable, so a same-slot Confirm would open useItemOnParty's recipient window. */
-        swapItems[FIRST_LIST_ID + slot] = (MenuUsableItem){ .m6_flags = 0x80, .m8_amount = 1, .mA_flags = 0x8000 };
     }
-    gameState = (GameState){ 0 };
-    memcpy(gameState.m2026_inventory0Ids, initialIds, sizeof(initialIds));
-    memcpy(gameState.m1F90_inventory0Counts, initialCounts, sizeof(initialCounts));
-    drawFlags = (MenuContext_33C){ 0 };
-    swapMenu = (MenuContext_42C){ 0 };
-    menu = (MenuContext){ .m330_itemData = &swapData, .m33C_drawFlags = &drawFlags, .m42C_itemMenu = &swapMenu };
+    setupItemListSwap(name, swapScript, sizeof(swapScript), initialIds, initialCounts);
 
     CHECK(openItemMenu() == 1);
     CHECK(nextInput == inputCount);
@@ -644,6 +741,36 @@ static int runItemListSwap(void) {
 
     /* useItemOnParty never ran: no recipient window, no party cards (pcMenuChild aborts if reached). */
     scenario = name;
+    CHECK(recipientWindowHits == 0);
+    CHECK(partyCardHits == 0);
+    return 0;
+}
+
+static int runItemListSwapCancel(void) {
+    static const u8 initialIds[sizeof(gameState.m2026_inventory0Ids)] = { 20, 21, 22 };
+    static const u8 initialCounts[sizeof(gameState.m1F90_inventory0Counts)] = { 2, 4, 7 };
+    static const u8 finalIds[sizeof(initialIds)] = { 20, 22, 21 };
+    static const u8 finalCounts[sizeof(initialCounts)] = { 2, 7, 4 };
+    const char* name = "Item list cancel and restart swap";
+    char frameDetail[96];
+
+    setupItemListSwap(name, swapCancelScript, sizeof(swapCancelScript), initialIds, initialCounts);
+    CHECK(openItemMenu() == 1);
+    CHECK(nextInput == inputCount);
+
+    /* Draw runs before processing the button. The inventory changes only after input 6. */
+    for (size_t frame = 0; frame < sizeof(swapCancelScript); frame++) {
+        snprintf(frameDetail, sizeof(frameDetail), "%s, before input %zu", name, frame + 1);
+        scenario = frameDetail;
+        const u8* ids = frame == 6 ? finalIds : initialIds;
+        const u8* counts = frame == 6 ? finalCounts : initialCounts;
+        CHECK(memcmp(swapCancelInventoryAtDraw[frame].ids, ids, sizeof(initialIds)) == 0);
+        CHECK(memcmp(swapCancelInventoryAtDraw[frame].counts, counts, sizeof(initialCounts)) == 0);
+    }
+
+    scenario = name;
+    CHECK(memcmp(gameState.m2026_inventory0Ids, finalIds, sizeof(finalIds)) == 0);
+    CHECK(memcmp(gameState.m1F90_inventory0Counts, finalCounts, sizeof(finalCounts)) == 0);
     CHECK(recipientWindowHits == 0);
     CHECK(partyCardHits == 0);
     return 0;
@@ -751,13 +878,15 @@ int main(void) {
         (keepItems = 1, runPicker("last item confirm, Items not used up", fullHP, sizeof(fullHP), WOUNDED_HP, 90, 0,
                                   ITEM_ID, 1)) || (keepItems = 0) ||
         runPicker("full HP confirm then cancel", fullHP, sizeof(fullHP), MAX_HP, MAX_HP, 0, ITEM_ID, 1) ||
+        runPartyHeal("party heal, both wounded", CONTROL_HP, 120) ||
+        runPartyHeal("party heal, first member full", MAX_HP, MAX_HP) ||
         runSkillsSwitch() || runSkillsThreshold() || runItemList() || runItemListBackward() ||
-        runItemListPageJumps() || runItemListSwap() ||
+        runItemListPageJumps() || runItemListSwap() || runItemListSwapCancel() ||
         runItemQuantities("Item quantities in adjacent cells", (const u8[]){ 29, 20, 0 },
                           (const u8[]){ 7, 42, 0 }, (const u8[]){ 1, 1, 0 }) ||
         runItemQuantities("Item quantities across a hole", (const u8[]){ 29, 0, 20 },
                           (const u8[]){ 7, 0, 42 }, (const u8[]){ 1, 0, 1 }) ||
-        runStatusSwitch() || runStatusGauges("Status compare gauges", 1) ||
+        runStatusSwitch() || runStatusCaps() || runStatusGauges("Status compare gauges", 1) ||
         runStatusGauges("Status base gauges", 0)) {
         return 1;
     }

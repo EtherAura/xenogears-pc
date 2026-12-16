@@ -1,5 +1,7 @@
-"""Regression tests for argorder's regional preprocessor branch selection."""
+"""Regression tests for argorder's scanner and CLI."""
 
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -104,6 +106,42 @@ class CommentsAndLiteralsTest(unittest.TestCase):
             self.assertEqual(
                 scan(path, "us"),
                 [f"{path.relative_to(ROOT)}:5: f(...) [p]"],
+            )
+
+
+class CommandLineTest(unittest.TestCase):
+    def run_argorder(self, *paths):
+        return subprocess.run(
+            [sys.executable, "-B", str(ROOT / "tools" / "argorder.py"), *map(str, paths)],
+            capture_output=True,
+            text=True,
+        )
+
+    def test_missing_input(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+            path = Path(directory) / "calls.c"
+            path.write_text("f(rand(), rand());\n", encoding="utf-8")
+            missing = Path(directory) / "missing.c"
+            result = self.run_argorder(path, missing)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(str(missing), result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertEqual(len(result.stderr.splitlines()), 1)
+            self.assertEqual(result.stdout, "")
+
+    def test_order_dependent_call(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+            path = Path(directory) / "calls.c"
+            path.write_text("f(rand(), rand());\n", encoding="utf-8")
+            result = self.run_argorder(path)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stderr, "")
+            self.assertEqual(
+                result.stdout.splitlines(),
+                [
+                    f"{path.relative_to(ROOT)}:1: f(...) [rand()]",
+                    "argorder US: 1 files, 1 order-dependent calls",
+                ],
             )
 
 

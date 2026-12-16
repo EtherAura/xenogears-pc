@@ -77,7 +77,9 @@ def inventory(discs: list[str]) -> dict:
 def evidence(run: dict, directory: Path) -> dict:
     counts, reasons, changed = Counter(), Counter(), Counter()
     snapshots, anchors = Counter(), {}
-    files = sorted((int(p.stem.split("_")[-1]), p) for p in (directory / "present").glob("present_*.png"))
+    lo, hi = run["dump_range"]
+    dumps = ((int(p.stem.split("_")[-1]), p) for p in (directory / "present").glob("present_*.png"))
+    files = sorted((tick, path) for tick, path in dumps if lo <= tick <= hi)
     ticks = [tick for tick, _ in files]
     signatures, decoded = {}, {}
 
@@ -123,7 +125,6 @@ def evidence(run: dict, directory: Path) -> dict:
             start = anchors[field]
             # Dumps retain unchanged pixels. Both samples must lie inside
             # the requested dump window; pre-window pictures are not proof.
-            lo, hi = run["dump_range"]
             if lo <= start < tick <= hi and tick - start <= 4:
                 before, middle = picture(start), picture(tick)
                 if before is not None and middle is not None and differs(before, middle):

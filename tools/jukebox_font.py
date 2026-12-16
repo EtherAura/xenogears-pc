@@ -73,9 +73,9 @@ def main():
         def cell(c):
             code = ord(c)
             if 0x0400 <= code <= 0x052F:
-                # Cyrillic, a size smaller: its baseline one row up where the accent and descender fit.
-                _, top, _, bottom = fonts[10].getbbox(c, anchor='ls')
-                return ink(c, 10, max(-top, min(9, 11 - bottom)))
+                # Cyrillic stands on the game baseline at size 12. Keep accents in the
+                # top row and fold the descenders into the last row of the cell.
+                return {(x, max(0, min(y, 10))) for x, y in ink(c, 12, 10)}
             if code >= 0x2E80:
                 # CJK (kana, ideographs, their punctuation, full-width forms): the font's own square,
                 # which at this size is the cell's 11 rows. Every glyph keeps its place in it, so a

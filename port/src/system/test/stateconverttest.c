@@ -12,6 +12,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#define close _close
+#define dup _dup
+#define dup2 _dup2
+#define fdopen _fdopen
+#define fileno _fileno
+#else
+#include <unistd.h>
+#endif
 #if defined(__unix__) || defined(__APPLE__)
 #include <sys/resource.h>
 #endif
@@ -684,6 +695,25 @@ static void convertChecks(void) {
         free(a.p);
     }
 
+    /* Cut the final chunk's payload by one byte. */
+    {
+        Bytes a = {0};
+        stateBody(&a, 0, 5);
+        Asked asked = {stateRoStrings(stra), 0, 0};
+        StateConvertSide wa = {a.p, a.n - 1, sa, {&asked, askedAt, NULL}};
+        StateConvertResult r;
+        memset(&r, 0xAA, sizeof r);
+        int ok = stateConvertEncode(&wa, &r, err, sizeof err);
+        check(ok == 0, "the encoding refuses a truncated writer body");
+        check(strcmp(err, "a damaged state body") == 0, "the encoding reports a damaged state body");
+        check(r.body == NULL && r.size == 0 && r.safePoint == 0, "the encoding clears the body and safe point");
+        check(r.encodeWarnings == NULL && r.encodeWarningCount == 0, "the encoding clears the encode warnings");
+        check(r.decodeWarnings == NULL && r.decodeWarningCount == 0, "the encoding clears the decode warnings");
+        check(r.ruleNotes == NULL && r.ruleNoteCount == 0, "the encoding clears the rule notes");
+        check(asked.count == 0, "the encoding asks for no strings from a truncated writer body");
+        free(a.p);
+    }
+
     /* a template of another moment: its raw chunk at the writer's size, the others as they are */
     {
         Bytes a = {0}, t = {0}, want = {0};
@@ -1350,16 +1380,24 @@ static void printWarnings(const char* side, const StateConvertWarning* w, int32_
     for (int32_t i = 0; i < n; i++) printf("%s %lld %s\n", side, (long long)w[i].count, w[i].text);
 }
 
+static int convertUsage(void) {
+    fprintf(stderr, "usage: stateconverttest convert A.xgs SCHEMA_A T.xgs SCHEMA_B OUT.xgs [--stackless] "
+                    "[--moment]\n");
+    return 2;
+}
+
 static int convertFiles(int argc, char** argv) {
-    if (argc < 7) {
-        fprintf(stderr, "usage: stateconverttest convert A.xgs SCHEMA_A T.xgs SCHEMA_B OUT.xgs [--stackless] "
-                        "[--moment]\n");
-        return 2;
-    }
+    if (argc < 7) return convertUsage();
     int stackless = 0, moment = 0;
     for (int i = 7; i < argc; i++) {
-        stackless |= strcmp(argv[i], "--stackless") == 0;
-        moment |= strcmp(argv[i], "--moment") == 0;
+        if (strcmp(argv[i], "--stackless") == 0) {
+            stackless = 1;
+        } else if (strcmp(argv[i], "--moment") == 0) {
+            moment = 1;
+        } else {
+            fprintf(stderr, "stateconverttest: unknown option %s\n", argv[i]);
+            return convertUsage();
+        }
     }
     char err[400];
     clock_t t0 = clock();
@@ -1443,11 +1481,73 @@ static int convertFiles(int argc, char** argv) {
     return 0;
 }
 
+static void convertOptionChecks(void) {
+#ifdef _WIN32
+#define MISSING_PATH "stateconverttest-missing/"
+#else
+#define MISSING_PATH "/dev/null/"
+#endif
+    char* argv[] = {"stateconverttest", "convert", MISSING_PATH "A.xgs", MISSING_PATH "schema-a",
+                    MISSING_PATH "T.xgs", MISSING_PATH "schema-b", MISSING_PATH "out.xgs",
+                    "--stackles", NULL, NULL};
+#undef MISSING_PATH
+    int previousFailures = failures;
+    int capture[2];
+#ifdef _WIN32
+    int pipeResult = _pipe(capture, 4096, _O_TEXT);
+#else
+    int pipeResult = pipe(capture);
+#endif
+    if (pipeResult < 0) {
+        check(0, "create pipe for convert option diagnostics");
+        return;
+    }
+    int stderrFd = fileno(stderr);
+    fflush(stderr);
+    int savedStderr = dup(stderrFd);
+    int redirected = savedStderr >= 0 && dup2(capture[1], stderrFd) >= 0;
+    close(capture[1]);
+    if (!redirected) {
+        check(0, "capture convert option diagnostics");
+        if (savedStderr >= 0) close(savedStderr);
+        close(capture[0]);
+        return;
+    }
+
+    int unknown = convertFiles(8, argv);
+    fflush(stderr);
+    argv[7] = "--stackless";
+    argv[8] = "--moment";
+    int stacklessFirst = convertFiles(9, argv);
+    argv[7] = "--moment";
+    argv[8] = "--stackless";
+    int momentFirst = convertFiles(9, argv);
+    fflush(stderr);
+    int restored = dup2(savedStderr, stderrFd) >= 0;
+    close(savedStderr);
+
+    FILE* diagnostic = restored ? fdopen(capture[0], "r") : NULL;
+    char line[128];
+    check(restored, "restore stderr after convert option checks");
+    check(diagnostic && fgets(line, sizeof line, diagnostic) &&
+              strcmp(line, "stateconverttest: unknown option --stackles\n") == 0,
+          "convert diagnostic names unknown option --stackles");
+    if (diagnostic) fclose(diagnostic);
+    else close(capture[0]);
+    check(unknown == 2, "convert rejects --stackles with usage status 2");
+    check(stacklessFirst == 1, "convert accepts --stackless --moment and reaches the input error");
+    check(momentFirst == 1, "convert accepts --moment --stackless and reaches the input error");
+    if (failures == previousFailures) {
+        printf("stateconverttest: --stackles named and rejected (status 2); valid options accepted in both orders (status 1)\n");
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && strcmp(argv[1], "convert") == 0) {
         return convertFiles(argc, argv);
     }
     convertChecks();
+    convertOptionChecks();
     noMemberUnionChecks();
     selectedUnionChecks();
     stringChecks();

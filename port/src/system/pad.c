@@ -96,6 +96,7 @@
  */
 
 #include <SDL3/SDL.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1198,7 +1199,7 @@ static void loadScript(Script* sc, const char* path, int keys) {
     }
     while (fgets(line, sizeof(line), f) != NULL) {
         unsigned long vsync;
-        unsigned int buttons;
+        int maskOffset;
         if (strchr(line, '\n') == NULL) {
             int next = fgetc(f);
             if (next != EOF) {
@@ -1209,7 +1210,19 @@ static void loadScript(Script* sc, const char* path, int keys) {
                 continue;
             }
         }
-        if (line[0] == '#' || (keys && scriptKey(line)) || sscanf(line, "%lu %x", &vsync, &buttons) != 2) {
+        if (line[0] == '#' || (keys && scriptKey(line)) || sscanf(line, "%lu %n", &vsync, &maskOffset) != 1) {
+            continue;
+        }
+        const char* mask = line + maskOffset;
+        char* end;
+        unsigned long buttons = strtoul(mask, &end, 16);
+        if (end == mask) {
+            continue;
+        }
+        while (isspace((unsigned char)*end)) {
+            end++;
+        }
+        if (*end != '\0' && *end != '#') {
             continue;
         }
         if (sc->count == cap) {

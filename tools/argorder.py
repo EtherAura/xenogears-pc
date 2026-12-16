@@ -205,7 +205,15 @@ def main() -> int:
     args = ap.parse_args()
     files = args.files or sorted(p for p in (ROOT / "src").rglob("*.c")
                                  if not str(p.relative_to(ROOT)).startswith(EXCLUDE))
-    found = [f for p in files for f in scan(p, args.ver)]
+    found = []
+    for path in files:
+        try:
+            found.extend(scan(path, args.ver))
+        except OSError as error:
+            if not args.files:
+                raise
+            print(f"argorder: {path}: {error.strerror}", file=sys.stderr)
+            return 2
     for f in found:
         print(f)
     print(f"argorder {args.ver.upper()}: {len(files)} files, {len(found)} order-dependent calls")

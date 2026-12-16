@@ -27,7 +27,8 @@ The copy is drawn beside the exact 1x VRAM, which the game keeps reading, so:
 `run` plays the pad script twice, headless with XG_CLOCK=step: upscale=1
 and upscale=--scale (with XG_DUMP_HIRES), then checks both.
 
-Exit status: the number of errors (frames that differ).
+The exit status is 1 when any frame comparison errors are found and 0 otherwise.
+The error count is printed when there are errors.
 """
 
 from __future__ import annotations
@@ -126,7 +127,8 @@ def align(dn: Path, tol: int, worst: int) -> None:
         edge = sum(r[2] for r in results)
         inside = sum(r[3] for r in results)
         clean = sum(1 for r in results if r[2] == 0 and r[3] == 0)
-        print(f"{prefix}: {len(results)} pictures at {results[0][4]}x, {clean} exact; differing pixels "
+        label = "within tolerance" if tol > 0 else "exact"
+        print(f"{prefix}: {len(results)} pictures at {results[0][4]}x, {clean} {label}; differing pixels "
               f"(tolerance {tol}): edge {edge} ({100.0 * edge / px:.3f}%), inside {inside} ({100.0 * inside / px:.3f}%)")
         for r in sorted(results, key=lambda r: -r[3])[:worst]:
             if r[3] > 0:
@@ -187,11 +189,11 @@ def main() -> int:
     if args.cmd == "frames":
         errors = frames(Path(args.dir1x), Path(args.dirn))
         print(f"hirescheck: {'pass' if errors == 0 else f'{errors} errors'}")
-        return errors
+        return int(errors > 0)
     if args.cmd == "align":
         align(Path(args.dirn), args.tol, args.worst)
         return 0
-    return run(args)
+    return int(run(args) > 0)
 
 
 if __name__ == "__main__":

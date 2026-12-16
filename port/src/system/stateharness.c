@@ -45,6 +45,9 @@ static void harnessParseSaves(const char* e, int safe) {
         const char* path = vblankEnd + 1;
         const char* end = strchr(path, ',');
         size_t len = end != NULL ? (size_t)(end - path) : strlen(path);
+        if (len == 0) {
+            break;
+        }
         harness.saves[harness.saveCount].vblank = (uint32_t)v;
         harness.saves[harness.saveCount].safe = safe;
         snprintf(harness.saves[harness.saveCount].path, sizeof harness.saves[0].path, "%.*s", (int)len, path);
@@ -97,7 +100,7 @@ static void harnessParse(void) {
     if (e != NULL && *e >= '0' && *e <= '9') {
         char* end;
         long long v = strtoll(e, &end, 10);
-        if (*end == ':' && v > 0 && v <= UINT32_MAX) {
+        if (*end == ':' && end[1] != '\0' && v > 0 && v <= UINT32_MAX) {
             harness.every = (uint32_t)v;
             snprintf(harness.everyPath, sizeof harness.everyPath, "%s", end + 1);
         }

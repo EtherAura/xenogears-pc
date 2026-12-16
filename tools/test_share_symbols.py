@@ -295,6 +295,37 @@ class MapVersionsTests(unittest.TestCase):
             self.assertEqual(output.read_text(), "SourceThree = 0x80002040; // type:func\n")
             self.assertEqual(jp_symbols.read_bytes(), original)
 
+    def test_only_destination_symbol_metadata_is_loaded(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp).resolve()
+            write_asm(
+                root / "work" / "fullasm" / "us" / "main" / "asm",
+                0x80001000,
+                ("SourceOne", "SourceTwo"),
+            )
+            write_asm(
+                root / "work" / "fullasm" / "jp" / "main" / "asm",
+                0x80002000,
+                ("DestinationOne", "NativeTwo"),
+            )
+            jp_symbols = root / "config" / "jp" / "symbols" / "main.txt"
+            jp_symbols.parent.mkdir(parents=True)
+            jp_symbols.write_text("DestinationOne = 0x80002000; // type:func\n")
+
+            output = root / "shared.txt"
+            argv = ["map_versions.py", "us", "jp", "main", "--symbols", str(output)]
+            with (
+                patch.object(map_versions, "ROOT", root),
+                patch.object(map_versions, "load_names", wraps=map_versions.load_names) as load_names,
+                patch.object(sys, "argv", argv),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(io.StringIO()),
+            ):
+                map_versions.main()
+
+            self.assertEqual(output.read_text(), "SourceTwo = 0x80002020; // type:func\n")
+            load_names.assert_called_once_with("jp", "main")
+
     def test_ambiguous_interior_hits_are_omitted(self):
         with tempfile.TemporaryDirectory(dir=".") as temp:
             root = Path(temp).resolve()
@@ -416,6 +447,36 @@ class MapVersionsTests(unittest.TestCase):
 
 
 class ShareSymbolsTests(unittest.TestCase):
+    def test_first_mapper_failure_preserves_destination(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp).resolve()
+            jp_symbols = root / "config" / "jp" / "symbols" / "main.txt"
+            jp_symbols.parent.mkdir(parents=True)
+            original = (
+                "NativeRoutine = 0x80002000; // type:func\n\n"
+                f"{share_symbols.GEN.format(a='US')}\n"
+                "SharedRoutine = 0x80002020; // type:func\n\n"
+                f"{share_symbols.OTHER}\n"
+                "OtherModuleData_jp = 0x80003000;\n"
+            ).encode()
+            jp_symbols.write_bytes(original)
+
+            def run(*cmd):
+                if cmd[0] == "tools/map_versions.py":
+                    sys.exit("tools/map_versions.py failed:\nfixture mapper error")
+                self.assertEqual(cmd[0], "tools/fullasm.py")
+                return ""
+
+            with (
+                patch.object(share_symbols, "ROOT", root),
+                patch.object(share_symbols, "run", run),
+                patch.object(sys, "argv", ["share_symbols.py", "us", "jp", "main"]),
+            ):
+                with self.assertRaisesRegex(SystemExit, "fixture mapper error"):
+                    share_symbols.main()
+
+            self.assertEqual(jp_symbols.read_bytes(), original)
+
     def test_mapped_function_tag_at_interior_address(self):
         with tempfile.TemporaryDirectory(dir=".") as temp:
             root = Path(temp).resolve()
@@ -475,6 +536,108 @@ class ShareSymbolsTests(unittest.TestCase):
                     "CounterState = 0x80002010;",
                 ],
             )
+
+    def test_regeneration_keeps_attributes_only_at_same_address(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp).resolve()
+            jp_symbols = root / "config" / "jp" / "symbols" / "main.txt"
+            jp_symbols.parent.mkdir(parents=True)
+            header = share_symbols.GEN.format(a="US")
+            jp_symbols.write_text(
+                "NativeRoutine = 0x80002000; // type:func\n\n"
+                f"{header}\n"
+                "StableRoutine = 0x80002020; // type:func force_not_migration\n"
+                "MovedRoutine = 0x80002040; // type:func force_not_migration\n\n"
+                f"{share_symbols.OTHER}\n"
+                "OtherModuleData_jp = 0x80003000;\n"
+            )
+
+            def run(*cmd):
+                if cmd[0] == "tools/map_versions.py":
+                    Path(cmd[cmd.index("--symbols") + 1]).write_text(
+                        "StableRoutine = 0x80002020; // type:func\n"
+                        "MovedRoutine = 0x80002060; // type:func\n"
+                    )
+                else:
+                    self.assertIn(cmd[0], ("tools/fullasm.py", "tools/configure.py"))
+                return ""
+
+            argv = ["share_symbols.py", "us", "jp", "main", "--iterations", "1"]
+            with (
+                patch.object(share_symbols, "ROOT", root),
+                patch.object(share_symbols, "run", run),
+                patch.object(sys, "argv", argv),
+                redirect_stdout(io.StringIO()),
+            ):
+                share_symbols.main()
+
+            generated = jp_symbols.read_text().split(header + "\n", 1)[1]
+            self.assertCountEqual(
+                generated.split(share_symbols.OTHER, 1)[0].strip().splitlines(),
+                [
+                    "StableRoutine = 0x80002020; // type:func force_not_migration",
+                    "MovedRoutine = 0x80002060; // type:func",
+                ],
+            )
+
+    def test_main_renames_only_automatic_overlay_collision(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp).resolve()
+            us_asm = root / "work" / "fullasm" / "us" / "main" / "asm"
+            jp_asm = root / "work" / "fullasm" / "jp" / "main_native" / "asm"
+            automatic = "func_80001000"
+            explicit = "func_80001008"
+            for directory, address, names in (
+                (us_asm, 0x80001000, (automatic, explicit)),
+                (jp_asm, 0x80002000, ("NativeFirst", "NativeSecond")),
+            ):
+                directory.mkdir(parents=True)
+                (directory / "fixture.s").write_text(
+                    f"glabel {names[0]}\n"
+                    f"/* 000000 {address:08X} 00000000 */ jr $ra\n"
+                    f"/* 000000 {address + 4:08X} 00000000 */ nop\n"
+                    f"endlabel {names[0]}\n"
+                    f"glabel {names[1]}\n"
+                    f"/* 000000 {address + 8:08X} 00000000 */ jr $ra\n"
+                    f"/* 000000 {address + 12:08X} 00000000 */ move $v0, $zero\n"
+                    f"endlabel {names[1]}\n"
+                )
+
+            jp_config = root / "config" / "jp"
+            jp_symbols = jp_config / "symbols" / "main.txt"
+            jp_symbols.parent.mkdir(parents=True)
+            jp_symbols.write_text("")
+            (jp_config / "fixture_overlay.yaml").write_text("{}\n")
+            (jp_symbols.parent / "fixture_overlay.txt").write_text(
+                f"{explicit} = 0x80003000; // type:func\n"
+            )
+            overlay_asm = jp_asm.parent.parent / "fixture_overlay_native" / "asm"
+            overlay_asm.mkdir(parents=True)
+            (overlay_asm / "fixture.s").write_text(f"jal {automatic}\nnop\njal {explicit}\nnop\n")
+
+            def run(*cmd):
+                if cmd[0] == "tools/map_versions.py":
+                    with patch.object(sys, "argv", list(cmd)):
+                        map_versions.main()
+                else:
+                    self.assertIn(cmd[0], ("tools/fullasm.py", "tools/configure.py"))
+                return ""
+
+            argv = ["share_symbols.py", "us", "jp", "main", "--iterations", "1"]
+            with (
+                patch.object(share_symbols, "ROOT", root),
+                patch.object(map_versions, "ROOT", root),
+                patch.object(share_symbols, "run", run),
+                patch.object(sys, "argv", argv),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(io.StringIO()),
+            ):
+                share_symbols.main()
+
+            main, _, other = jp_symbols.read_text().partition(share_symbols.OTHER + "\n")
+            self.assertIn(f"{automatic} = 0x80002000; // type:func\n", main)
+            self.assertIn(f"{explicit} = 0x80002008; // type:func\n", main)
+            self.assertEqual(other, f"{automatic}_jp = 0x80001000; // type:func\n")
 
     def test_overlay_keeps_main_name_binding(self):
         with tempfile.TemporaryDirectory(dir=".") as temp:

@@ -98,13 +98,13 @@ engine in its enhanced/ folder. The auditor reads the objects of both to say
 where a run of the game's bytes comes from. Its CMakeCache.txt must name --ver
 and XG_ENGINE both, and enhanced/CMakeCache.txt in it --ver and XG_ENGINE
 enhanced; a build of one engine is refused. The executable passes only when
-the auditor exits 0 and prints exactly its two lines: the heading, naming this
-copy, the version, that it holds both engines and the number of module images
-it read, and one "payload ok" line with no run in a failing category, no path
-of the build machine and no "not a build to hand out". Any other exit, output,
-a time-out or a launch error is a refusal. The auditor's own lines are relayed
-without the bytes it found, the build machine's paths it found, the build
-folder or the checkout's folder.
+the auditor exits 0, leaves stderr empty and prints exactly two lines to stdout:
+the heading, naming this copy, the version, that it holds both engines and the
+number of module images it read, and one "payload ok" line with no run in a
+failing category, no path of the build machine and no "not a build to hand out".
+Any other exit, output, a time-out or a launch error is a refusal. The auditor's
+own lines are relayed without the bytes it found, the build machine's paths it
+found, the build folder or the checkout's folder.
 
 The module images are the player's own, extracted by tools/extract.py into the
 checkout's disc folder for <ver>; only the auditor reads them. The auditor
@@ -169,7 +169,6 @@ from pathlib import Path, PurePosixPath
 
 PACKAGE = "xenogears-pc"
 ARCH = "x86_64"
-NAME_MAX = 255  # bytes in one file name
 
 DOC = "share/doc/xenogears-pc"
 ICON = "share/icons/hicolor/scalable/apps/xenogears.svg"
@@ -262,8 +261,6 @@ def release_names(tag: str) -> dict[str, str]:
     version = version_of(tag)
     folder = f"{PACKAGE}-{version}-linux-{ARCH}"
     tarball = f"{folder}.tar.gz"
-    if len(f"{tarball}.sha256".encode()) > NAME_MAX:
-        raise ReleaseError(f"release tag {tag!r}: its asset names are longer than {NAME_MAX} bytes")
     return {"version": version, "folder": folder, "tarball": tarball, "sha256": f"{tarball}.sha256"}
 
 
@@ -523,6 +520,8 @@ def audit_executable(f: dict, build: Path, ver: str, images: int, scratch: Path)
         why = f"the auditor looked for runs of {int(heading.group(5))} bytes, not {AUDIT_MIN_RUN}"
     elif len(lines) != 2 or not AUDIT_OK.fullmatch(lines[1]):
         why = "the auditor's output is not its heading and one clean \"payload ok\" line"
+    elif err:
+        why = "the auditor wrote to stderr"
     else:
         return f"{rel} ({ver.upper()}, sha256 {f['sha256']}): all {images} module images read; {lines[1]}"
     said = [redact(line, copy, rel, build) for line in lines[-30:] + err.decode("utf-8", "replace").splitlines()[-5:]]

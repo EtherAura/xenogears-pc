@@ -8053,7 +8053,7 @@ msgstr "Скорость текста"
 
 #: port/src/ui/options.cpp
 msgid "Text speed while holding confirm"
-msgstr "Скорость текста при удержании"
+msgstr "Темп текста при удержании"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Auto-advance text"

@@ -1,10 +1,15 @@
 /* Exercise the native equipment menu's on-foot candidate builder and weapon confirmation. */
 #ifdef PLATFORM_PC
+#include <stdlib.h>
 #include <string.h>
 #include "main/dialog.h"
 #include "main/game_state.h"
 #include "main/memory.h"
 #include "menu/menu.h"
+#include "pc_perfectworks.h"
+#include "pc_pwrules.h"
+#include "pc_retail_heap.h"
+#include "pc_state.h"
 
 enum {
     PARTY_SLOT = 1, BILLY = 4, OTHER_CHARACTER = 1,
@@ -76,11 +81,163 @@ void decodeCharacterCodes(u16* codes, u8* out, u32 count) { out[0] = 0; }
 s32 renderString(u8* text, u16* image, s16 width, s32 odd) { return 0; }
 void LoadImage(RECT* rect, void* data) {}
 s32 DrawSync(s32 mode) { return 0; }
-void initMenuContext_1DE0(MenuContext_4E0* label, s32 index, s32 startY, u8 mode) {}
+void __wrap_initMenuContext_1DE0(MenuContext_4E0* label, s32 index, s32 startY, u8 mode) {}
 void setupCharacterNameLabel(MenuContext_4E0* label, u8 slot, u8 isGear, u8 pos) {}
 
 static int checks;
 #include "test/check.h"
+
+enum { NO_INPUT = 0xFF, DOWN = 1, UP = 3, ENTER = 4, CANCEL = 5 };
+
+static const u8 previewButtons[] = {
+    NO_INPUT, ENTER, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN,
+    UP, NO_INPUT, CANCEL, NO_INPUT, CANCEL,
+};
+static struct EquipPreview {
+    s32 row, page;
+    u16 attack;
+    u8 weapon, pointerVisible, slotCursorEnabled;
+    int idsUnchanged, countsUnchanged;
+} previewFrames[sizeof(previewButtons)];
+static size_t previewFrame;
+static s32 pointerRow, pointerPage;
+static u8 previewInventoryIds[sizeof(gameState.m1D9C_inventory1Ids)];
+static u8 previewInventoryCounts[sizeof(gameState.m1D38_inventory1Counts)];
+static MenuContext_428 previewCursors;
+static MenuContext_35C previewStats;
+
+void __wrap_menuDraw(void) {
+    if (previewFrame >= sizeof(previewButtons)) {
+        fprintf(stderr, "Equip menu continued past the last scripted input\n");
+        abort();
+    }
+    previewFrames[previewFrame] = (struct EquipPreview){
+        .row = pointerRow,
+        .page = pointerPage,
+        .weapon = gameState.m26C_party[OTHER_CHARACTER].m6A_weaponModifier[0],
+        .attack = itemData.mB8_computedStats[0],
+        .pointerVisible = drawFlags.m50_draw444[0],
+        .slotCursorEnabled = previewCursors.m140_enabled[0],
+        .idsUnchanged = memcmp(gameState.m1D9C_inventory1Ids, previewInventoryIds, sizeof(previewInventoryIds)) == 0,
+        .countsUnchanged = memcmp(gameState.m1D38_inventory1Counts, previewInventoryCounts, sizeof(previewInventoryCounts)) == 0,
+    };
+    menuContext.m325_menuButton = previewButtons[previewFrame++];
+}
+
+/* Equip init, labels and descriptions live with the loop. Stub their external
+ * presentation dependencies and give init a real work area to clear. */
+u8 equipMenuLabelConfig[6];
+s32 equipMenuCursorY[8];
+s32 saveGameMainMenuConfig5[6];
+s32 pcHeapRequest(s32 nativeSize, s32 retailSize) { return nativeSize; }
+s32 pcHeapRequestType(const char* name, s32 size) { return size; }
+void* allocateHeap(s32 size, s32 flags) {
+    if (size != sizeof(equipMenu)) {
+        abort();
+    }
+    return &equipMenu;
+}
+void j_setupMenuContext4E0(u8 count, MenuContext_4E0* p, void* config, u8* flags) {}
+void __wrap_loadSharedMenuData2(u8 mode) {}
+void setupDraw428(u8 mode) {}
+void disableDraw428(void) {}
+void allocMenuPointerGlyph(u8 slot) {}
+void freeMenuPointerGlyph(u8 slot) {}
+void initStatusMenuSub1(u8 which, u8 mode) {}
+void updateMenuSelection2(s32 count, MenuContext_4E0* labels, void* config, s32* xOffsets,
+                          u8* flags, u8 sel, u8 base, u8 mode) {}
+void processLoadSaveMenuSub7Sub0(u8 index) {}
+void processLoadSaveMenuSub1(void) {}
+void processLoadSaveMenuSub2(u8 show, u8 hideGold) {}
+void iniMenuContext364And380(u8 index, u16 x, u16 y, u16 width, u16 height, u8 animate,
+                            u8 transformDisabled, s32 arg7, u8 arg8) {}
+void setupStatusScreenEquipNames(u8 slot, u8 mode, u8 compare, u8 isGear) {}
+void setupStatusMenuForCharacter3Sub2(u8 slot, u8 alt, u8 compare, u8 hidden) {}
+void setupScrollBarThumb(s32 x, s32 y, s32 h) {}
+u8* getDialogParamPointer(u8* buf, s32 idx) { return emptyName; }
+void updateMenuPointerGlyph(s32 row, s32 page, u8 mode, u8 slot) {
+    pointerRow = row;
+    pointerPage = page;
+}
+
+s32 findNextPartySlot(s32 slot, u8 direction, u8 mode) { abort(); }
+/* Link dependencies of the gear branch, which this on-foot script never enters. */
+u8 gearPilotIds[20];
+s32 pcPwGearArmour(MenuGearAccessory* acc, s32 ether) { abort(); }
+void pcPwDeathblowerPart(GameStateGear* gear, u16* abilities, MenuGearAccessory* acc) { abort(); }
+
+int pcPerfectWorks(int feature) { return 0; }
+s32 pcResumeMenu(void) { return 0; }
+s32 pcMenuChildNow(void) { return PC_SAFE_SUB_EQUIP; }
+s32 pcMenuSafeId(s32 sub) { return sub; }
+void pcMenuKeep(s32 sub, s32 count, ...) {}
+void pcMenuTake(s32 sub, s32 count, ...) { abort(); }
+void pcResumeDone(void) { abort(); }
+void pcSafePoint(s32 where) {}
+
+static int checkWeaponPreviewScroll(void) {
+    static const struct {
+        size_t frame;
+        u8 row, page, weapon, attack, listOpen;
+    } expected[] = {
+        { 1,  0, 0, 13, 23, 0 }, /* baseline */
+        { 3,  0, 0, 20, 24, 1 }, /* Enter */
+        { 4,  1, 0, 21, 25, 1 },
+        { 5,  2, 0, 22, 26, 1 },
+        { 6,  3, 0, 23, 27, 1 },
+        { 7,  4, 0, 24, 28, 1 },
+        { 8,  5, 0, 25, 29, 1 },
+        { 9,  6, 0, 26, 30, 1 },
+        { 10, 7, 0, 27, 31, 1 }, /* seventh Down */
+        { 11, 7, 1, 28, 32, 1 }, /* eighth Down */
+        { 12, 6, 1, 27, 31, 1 }, /* Up */
+        { 14, 0, 0, 13, 23, 0 }, /* list cancel */
+    };
+    GameStateCharacter* character = &gameState.m26C_party[OTHER_CHARACTER];
+
+    *character = (GameStateCharacter){ .m58_attack = 20, .m6A_weaponModifier = { 13 } };
+    weapons[13].mC_power = 3;
+    memset(gameState.m1D9C_inventory1Ids, 0, sizeof(gameState.m1D9C_inventory1Ids));
+    memset(gameState.m1D38_inventory1Counts, 0, sizeof(gameState.m1D38_inventory1Counts));
+    for (u8 i = 0; i < 9; i++) {
+        weapons[20 + i] = (MenuWeaponStats){
+            .m0_equipMask = OTHER_MASK, .m6_slotType = { MATCHING_TYPE }, .mC_power = 4 + i,
+        };
+        gameState.m1D9C_inventory1Ids[i] = 20 + i;
+        gameState.m1D38_inventory1Counts[i] = 1;
+    }
+    memcpy(previewInventoryIds, gameState.m1D9C_inventory1Ids, sizeof(previewInventoryIds));
+    memcpy(previewInventoryCounts, gameState.m1D38_inventory1Counts, sizeof(previewInventoryCounts));
+    drawFlags = (MenuContext_33C){ .m30_partyMemberId = { [PARTY_SLOT] = OTHER_CHARACTER } };
+    menuContext.m428_cardCursors = &previewCursors;
+    menuContext.m35C_selectedStats = &previewStats;
+
+    /* Draw runs before recomputation and input handling. The idle frame before
+     * list cancel lets us capture Up before cancel restores the weapon. The
+     * idle frame after list cancel lets us capture the recomputed attack. */
+    runEquipMenu(PARTY_SLOT, 0, 0);
+    CHECK(previewFrame == sizeof(previewButtons));
+    for (size_t i = 0; i < previewFrame; i++) {
+        CHECK(previewFrames[i].idsUnchanged);
+        CHECK(previewFrames[i].countsUnchanged);
+    }
+    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
+        const struct EquipPreview* frame = &previewFrames[expected[i].frame];
+        CHECK(frame->weapon == expected[i].weapon);
+        CHECK(frame->attack == expected[i].attack);
+        CHECK(frame->pointerVisible == expected[i].listOpen);
+        CHECK(frame->slotCursorEnabled == !expected[i].listOpen);
+        if (expected[i].listOpen) {
+            CHECK(frame->row == expected[i].row);
+            CHECK(frame->page == expected[i].page);
+        }
+    }
+    CHECK(character->m6A_weaponModifier[0] == 13);
+    CHECK(itemData.mB8_computedStats[0] == 23);
+    CHECK(memcmp(gameState.m1D9C_inventory1Ids, previewInventoryIds, sizeof(previewInventoryIds)) == 0);
+    CHECK(memcmp(gameState.m1D38_inventory1Counts, previewInventoryCounts, sizeof(previewInventoryCounts)) == 0);
+    return 0;
+}
 
 static void previewBillySubslotItem(u8 ammo) {
     static const u8 ids[sizeof(gameState.m1D9C_inventory1Ids)] = { 51, 50 };
@@ -214,6 +371,9 @@ int main(void) {
     CHECK(memcmp(gameState.m1D38_inventory1Counts, partialAmmoCounts, sizeof(partialAmmoCounts)) == 0);
     CHECK(gameStateAmmoByWeaponItem[51] == 100);
 
+    if (checkWeaponPreviewScroll() != 0) {
+        return 1;
+    }
     printf("equip candidates: %d checks passed\n", checks);
     return 0;
 }

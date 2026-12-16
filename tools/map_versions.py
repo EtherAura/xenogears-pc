@@ -98,7 +98,6 @@ def main() -> None:
 
     fa = parse(ROOT / "work" / "fullasm" / args.a / args.module / "asm")
     fb = parse(args.b_asm or ROOT / "work" / "fullasm" / args.b / args.module / "asm")
-    names_a = {**load_names(args.a, args.module)[0], **load_names(args.a, args.module)[1]}
     names_b, generated_b = load_names(args.b, args.module)
     # a native disassembly of b knows only the hand-written names
     all_b = dict(names_b) if args.b_asm else {**generated_b, **names_b}

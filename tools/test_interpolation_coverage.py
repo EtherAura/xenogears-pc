@@ -123,6 +123,17 @@ class EvidenceTests(unittest.TestCase):
         self.motion(); self.run["dump_range"] = [101, 110]
         self.assertEqual(C.evidence(self.run, self.directory)["8"]["changed_intermediates"], 0)
 
+    def test_dump_before_capture_window_is_not_motion_proof(self):
+        self.event("snapshot", "valid", -1, -1)
+        self.event("endpoint", "compatible", 100, 0)
+        self.event("intermediate", "compatible", 101, .5)
+        png(self.directory / "present/present_000099.png", [10, 20, 30])
+        png(self.directory / "present/present_000101.png", [30, 20, 10])
+        self.write()
+        row = C.report(self.catalogue, [self.root])["fields"][0]
+        self.assertEqual(row["status"], "intermediate-unverified")
+        self.assertEqual(row["changed_intermediates"], 0)
+
     def test_overlapping_input_directories_do_not_duplicate_motion(self):
         self.motion()
         result = C.report(self.catalogue, [self.root, self.directory])

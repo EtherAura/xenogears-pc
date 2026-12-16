@@ -46,6 +46,7 @@ static SDL_AtomicInt serial; /* stateSerial */
 static SDL_Thread* worker;
 static Job* job;
 static SDL_AtomicInt jobDone;
+static SDL_AtomicInt undone; /* undo direction when the two saves' timestamps are equal */
 static SDL_AtomicInt jobGivenUp; /* the quit stopped waiting for the job (stateWriteQuit): it writes no file */
 static char jobNote[400];
 static int jobSaved, jobOutOfMemory; /* how the last write ended: its notice (finishJob) */
@@ -132,9 +133,13 @@ static int workerMain(void* arg) {
     int ok = (!j->portable || carried) && !givenUp &&
              stateFileWriteExact(over ? fresh : j->path, &j->header, j->thumb, j->body, carried ? &portable : NULL,
                                  j->exact != NULL ? &j->exactHeader : NULL, j->exact, why, sizeof why);
-    if (ok && over && !keepReplaced(j, fresh, why, sizeof why)) {
-        SDL_RemovePath(fresh);
-        ok = 0;
+    if (ok && over) {
+        if (keepReplaced(j, fresh, why, sizeof why)) {
+            SDL_SetAtomicInt(&undone, 0);
+        } else {
+            SDL_RemovePath(fresh);
+            ok = 0;
+        }
     }
     if (ok) {
         if (j->exact != NULL) {
@@ -595,7 +600,6 @@ bool stateSlotsTestRename(const char* from, const char* to);
 #endif
 
 int stateUndoSave(void) {
-    static int undone; /* this run's presses: which of the two is in the slot, when their times do not say */
     char kept[1100], path[1100], aside[1108];
     finishJob(1);
     stateSlotsRecover();
@@ -629,15 +633,14 @@ int stateUndoSave(void) {
         return 0;
     }
     StateHeader now, other;
-    undone = !undone;
-    int older = undone;
+    int older = !SDL_GetAtomicInt(&undone);
     if (!both) {
         older = 1;
     } else if (stateFileReadHeader(path, &now, NULL) && stateFileReadHeader(kept, &other, NULL) &&
                now.savedAt != other.savedAt) {
         older = now.savedAt < other.savedAt;
     }
-    undone = older && both;
+    SDL_SetAtomicInt(&undone, older && both);
     if (!older) {
         stateLog("Slot %d has its newer state again (Shift+F7 again: the one before)", slot);
         presentNotice(N_("Save to slot %d redone"), slot);

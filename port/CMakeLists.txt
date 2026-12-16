@@ -1094,6 +1094,20 @@ xg_port_test(gameplay_menuitempickertest src/system/test/menuitempickertest.c
     -Wl,--wrap=runSkillMenu -Wl,--wrap=runEtherListMenu -Wl,--wrap=freeEtherListMenu
     -Wl,--wrap=setupStatusMenuForCharacter3Sub2 -Wl,--wrap=setupStatusScreenEquipNames)
 
+# On-foot party Ether casts with synthetic HP, MP and ability records.
+xg_port_test(gameplay_menuethercasttest src/system/test/menuethercasttest.c
+    $<TARGET_OBJECTS:gameplay_menuitempicker_code> $<TARGET_OBJECTS:gameplay_menuitemrecipient_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>
+    -Wl,--wrap=menuDraw -Wl,--wrap=iniMenuContext364And380 -Wl,--wrap=processLoadSaveMenuSub7Sub0
+    -Wl,--wrap=playMenuSoundEffect)
+
+# Single-target Ether selection and cleanup with a sparse synthetic party.
+xg_port_test(gameplay_menuethertargettest src/system/test/menuethertargettest.c
+    $<TARGET_OBJECTS:gameplay_menuitempicker_code> $<TARGET_OBJECTS:gameplay_menuitemrecipient_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>
+    -Wl,--wrap=menuDraw -Wl,--wrap=iniMenuContext364And380 -Wl,--wrap=processLoadSaveMenuSub7Sub0
+    -Wl,--wrap=playMenuSoundEffect)
+
 # Info card slide transitions with a sparse synthetic party.
 xg_gameplay_code(gameplay_menuinfocard_code "${XG_GAME_ROOT}/src/menu/m_801D29A8.c")
 xg_port_test(gameplay_menuinfocardstatetest src/system/test/menuinfocardstatetest.c
@@ -1139,9 +1153,13 @@ xg_port_test(gameplay_menugearswitchtest src/system/test/menugearswitchtest.c
 
 # On-foot weapon candidate eligibility with synthetic inventory and equipment.
 xg_gameplay_code(gameplay_equipcandidates_code "${XG_GAME_ROOT}/src/menu/m_801DE29C.c"
-    "${XG_GAME_ROOT}/src/menu/m_801C65F4.c")
+    "${XG_GAME_ROOT}/src/menu/m_801C65F4.c"
+    "${XG_GAME_ROOT}/src/menu/m_801E3088.c")
 xg_gameplay_test(gameplay_equipcandidatestest SOURCES src/system/test/equipcandidatestest.c
     GAME gameplay_equipcandidates_code)
+# The objects with the bitmask and stat routines also contain presentation code.
+target_link_options(gameplay_equipcandidatestest PRIVATE
+    -Wl,--wrap=menuDraw -Wl,--wrap=loadSharedMenuData2 -Wl,--wrap=initMenuContext_1DE0)
 
 # Ground location-entry decisions with synthetic exit rows and input edges.
 xg_gameplay_code(gameplay_worldmapentryinput_code "${XG_GAME_ROOT}/src/worldmap/w_800907F4.c")

@@ -1,6 +1,7 @@
 /* Portable slot requests, safe-point parking, and schema and replay refusal. */
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <SDL3/SDL_stdinc.h>
@@ -57,13 +58,18 @@ int statePortableOn(void) { return portableOn; }
  * XG_SETTINGS=none and no XG_STATE_DIR. */
 static int pathSlot;
 static int noFolder;
+static const char* requestPath;
+static size_t requestPathSize;
+static int recoveries;
 int stateSlotPath(int slot, char* out, size_t size) {
     pathSlot = slot; /* only a request taken asks for its path */
     if (noFolder) return 0;
+    requestPath = out; /* The request buffer has static storage. */
+    requestPathSize = size;
     int len = snprintf(out, size, "slot%d.state", slot);
     return len >= 0 && (size_t)len < size;
 }
-void stateSlotsRecover(void) {}
+void stateSlotsRecover(void) { recoveries++; }
 void stateWriteFinish(int wait) { (void)wait; }
 
 /* Automatic work is disabled by default. */
@@ -410,6 +416,42 @@ static void checkPendingLoadRefusesLoad(int first, int second) {
     dropPendingBySlowdown();
     if (failures != priorFailures) {
         fprintf(stderr, "Load of slot %d pending, load of slot %d asked\n", first, second);
+    }
+}
+
+static void checkPendingLoadRefusesSave(int loadSlot, int saveSlot) {
+    const int priorFailures = failures;
+    notices = 0;
+    parks = 0;
+    pathSlot = 0;
+    stackActive = 1;
+    CHECK(!stateBusy());
+    stateRequestLoad(loadSlot);
+    CHECK(stateBusy());
+    CHECK(pathSlot == loadSlot);
+    CHECK(notices == 0);
+
+    stateRequestSave(saveSlot);
+    CHECK(notices == 1);
+    CHECK(strcmp(notice, "Not saved") == 0);
+    CHECK(strcmp(reason, "Another save or load is under way") == 0);
+    CHECK(stateBusy());
+    CHECK(pathSlot == loadSlot);
+    CHECK(parks == 0);
+
+    stateRequestDropSave(loadSlot);
+    CHECK(stateBusy());
+    stateRequestDropSave(saveSlot);
+    CHECK(stateBusy());
+    vblank++;
+    stateVBlankPoint();
+    CHECK(parks == 1);
+    CHECK(stateBusy());
+    CHECK(notices == 1);
+
+    dropPendingBySlowdown();
+    if (failures != priorFailures) {
+        fprintf(stderr, "Load of slot %d pending, save of slot %d asked\n", loadSlot, saveSlot);
     }
 }
 
@@ -916,6 +958,89 @@ static void checkRegularFileSaveParksAtVBlank(void) {
     CHECK(!stateBusy());
 }
 
+static void checkLongFileRequests(int slot) {
+    stackActive = 1;
+    parks = notices = 0;
+    CHECK(!stateBusy());
+    stateRequestSave(slot);
+    CHECK(stateBusy());
+    CHECK(requestPathSize > sizeof "/tmp/");
+    if (requestPathSize <= sizeof "/tmp/") {
+        stateRequestDropSave(slot);
+        return;
+    }
+
+    char* path = malloc(requestPathSize + 1);
+    CHECK(path != NULL);
+    if (path == NULL) {
+        stateRequestDropSave(slot);
+        return;
+    }
+    memset(path, 'a', requestPathSize);
+    memcpy(path, "/tmp/", sizeof "/tmp/" - 1);
+    path[requestPathSize] = '\0';
+
+    /* A refused named load leaves the slot save's path and ownership intact. */
+    char slotPath[32];
+    snprintf(slotPath, sizeof slotPath, "slot%d.state", slot);
+    const int beforeRecovery = recoveries;
+    CHECK(!stateRequestFile(1, path, 0));
+    CHECK(notices == 1);
+    CHECK(strcmp(notice, "Not loaded") == 0);
+    CHECK(strcmp(reason, "The file's path is too long") == 0);
+    CHECK(recoveries == beforeRecovery);
+    CHECK(strcmp(requestPath, slotPath) == 0);
+    stateRequestDropSave(-1);
+    CHECK(stateBusy());
+    stateRequestDropSave(slot);
+    CHECK(!stateBusy());
+
+    /* Try both file entry points with one byte too many. */
+    notices = 0;
+    CHECK(!stateRequestFile(0, path, 1));
+    CHECK(notices == 1);
+    CHECK(strcmp(notice, "Not saved") == 0);
+    CHECK(strcmp(reason, "The file's path is too long") == 0);
+    CHECK(!stateBusy());
+    stateSafePark();
+    vblank++;
+    stateVBlankPoint();
+    CHECK(parks == 0);
+    CHECK(notices == 1);
+    CHECK(!stateBusy());
+    stateRequestDropSave(-1);
+
+    notices = 0;
+    stateRequestLoadFile(path);
+    CHECK(notices == 1);
+    CHECK(strcmp(notice, "Not loaded") == 0);
+    CHECK(strcmp(reason, "The file's path is too long") == 0);
+    CHECK(!stateBusy());
+    vblank++;
+    stateVBlankPoint();
+    stateSafePark();
+    CHECK(parks == 0);
+    CHECK(notices == 1);
+    CHECK(!stateBusy());
+    CHECK(recoveries == beforeRecovery);
+    if (stateBusy()) dropPendingBySlowdown();
+
+    path[requestPathSize - 1] = '\0';
+    notices = 0;
+    CHECK(stateRequestFile(0, path, 1));
+    CHECK(stateBusy());
+    CHECK(strcmp(requestPath, path) == 0);
+    stateRequestDropSave(-1);
+    CHECK(!stateBusy());
+
+    stateRequestLoadFile(path);
+    CHECK(stateBusy());
+    CHECK(strcmp(requestPath, path) == 0);
+    CHECK(notices == 0);
+    dropPendingBySlowdown();
+    free(path);
+}
+
 int main(void) {
     const int saveSlot = 2, loadSlot = 3;
     CHECK(SDL_unsetenv_unsafe("XG_SLOWDOWN") == 0);
@@ -1095,6 +1220,8 @@ int main(void) {
     checkReturnWithoutKeptGamePreservesSave(saveSlot);
 
     checkPendingLoadRefusesLoad(loadSlot, saveSlot);
+    checkPendingLoadRefusesSave(loadSlot, saveSlot);
+    checkPendingLoadRefusesSave(loadSlot, loadSlot);
     checkPendingRestartRefusesLoad(loadSlot);
     checkRestartReplacesPendingLoad(loadSlot);
     checkRestartReplacesPendingSave(saveSlot);
@@ -1122,6 +1249,7 @@ int main(void) {
 
     checkSafeFileSaveParksAtSafePoint();
     checkRegularFileSaveParksAtVBlank();
+    checkLongFileRequests(saveSlot);
 
 #if defined(__x86_64__) || defined(__aarch64__)
     checkInactiveStackRequests(saveSlot);

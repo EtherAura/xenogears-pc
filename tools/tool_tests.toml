@@ -193,6 +193,26 @@ file = "test_share_symbols.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_jp_layout_segment_start.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_jp_layout_end.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_jp_layout_overlay.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_jp_layout_bss.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_jp_layout_args.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_progress.py"
 run = "tool-tests"
 
@@ -210,6 +230,10 @@ run = "tool-tests"
 
 [[test]]
 file = "test_start_state.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_jukebox_font.py"
 run = "tool-tests"
 
 [[test]]

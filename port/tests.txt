@@ -177,6 +177,8 @@ gameplay_menupartydigitstest plain
 gameplay_menusavegridtest plain
 gameplay_statussublabeltest plain
 gameplay_menuitempickertest plain
+gameplay_menuethercasttest plain
+gameplay_menuethertargettest plain
 gameplay_menuinfocardstatetest plain
 gameplay_itemscrolltest plain
 gameplay_menuitemrecipienttest plain

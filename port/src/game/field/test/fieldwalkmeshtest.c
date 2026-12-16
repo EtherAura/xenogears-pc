@@ -15,7 +15,7 @@ s32 updateEntityEventCode3Sub4Sub1(VECTOR* delta, VECTOR* position, sFieldScript
 
 FieldBss_800AF880 fieldSceneState;
 FieldBss_800B2184 op9DVar1;
-static s32 materialFlags[] = { 0, 0x100 };
+static s32 materialFlags[] = { 0, 0x100, 0x200 };
 s32* walkMeshVar1 = materialFlags;
 
 /* The standalone selector sanitizer harness links only f_80078B5C.c. */
@@ -293,39 +293,82 @@ static int checkProbeSlope(s32 mode, s16 expectedY) {
 }
 
 #ifdef XG_FIELDWALKMESH_MOVE_CHECK
-static int checkLayerSelection(u32 flags, s16 expectedLayer, s32 expectedY) {
+static int checkLayerSelection(u32 flags, s32 startY, s32 elevation,
+                               s16 expectedLayer, s32 expectedY, u32 expectedMaterial) {
     sFieldScriptEntity script = {
         .m4_flags = flags,
         .m8_currentWalkMeshTriangle = { 0, 0, 0, -1 },
         .m10_walkmeshId = 0,
-        .m20_position = { 2 << 16, 12 << 16, 2 << 16 },
+        .m20_position = { 2 << 16, startY << 16, 2 << 16 },
         .m30_stepVector = { 4 << 16, 0, 3 << 16 },
-        .m72_elevation = 6,
+        .m72_elevation = elevation,
     };
     SpriteActorCore sprite = {
-        .m0_position = { 2 << 16, 12 << 16, 2 << 16 },
-        .m84_maxY = 6,
+        .m0_position = { 2 << 16, startY << 16, 2 << 16 },
+        .m84_maxY = elevation,
     };
     sFieldEntity actor = {
         .m4_pVramSpriteSheet = &sprite,
-        .mC_matrix = { .t = { 2, 12, 2 } },
+        .mC_matrix = { .t = { 2, startY, 2 } },
         .m4C_scriptEntity = &script,
     };
     D_800AFB10 = &actor;
     fieldSceneState.m290_actorArray = &actor;
-    s32 status = EntityMoveCheck1(0, 12, &actor, &script, 0);
+    s32 status = EntityMoveCheck1(0, startY, &actor, &script, 0);
     D_800AFB10 = NULL;
     fieldSceneState.m290_actorArray = NULL;
 
     CHECK(status == 0);
     CHECK(script.m10_walkmeshId == expectedLayer);
     CHECK(sprite.m84_maxY == expectedY);
+    CHECK(script.m14_currentTriangleFlag == expectedMaterial);
+    CHECK(actor.mC_matrix.t[0] == 6 && actor.mC_matrix.t[1] == expectedY &&
+          actor.mC_matrix.t[2] == 5);
     CHECK(script.m20_position.vx == (6 << 16) && script.m20_position.vy == (expectedY << 16) &&
           script.m20_position.vz == (5 << 16));
     CHECK(sprite.m0_position.vx == (6 << 16) && sprite.m0_position.vy == (expectedY << 16) &&
           sprite.m0_position.vz == (5 << 16));
     CHECK(script.m8_currentWalkMeshTriangle[0] == 1 && script.m8_currentWalkMeshTriangle[1] == 1 &&
           script.m8_currentWalkMeshTriangle[2] == 1);
+    return 0;
+}
+
+static int checkLayerOverlap(s16 height, s32 expectedX, s32 expectedZ, s16 expectedTriangle) {
+    sFieldScriptEntity script = {
+        .m8_currentWalkMeshTriangle = { 0, 0, 0, -1 },
+        .m10_walkmeshId = 0,
+        .m18_boundingVolume = { 0, height, 0 },
+        .m20_position = { 2 << 16, 20 << 16, 2 << 16 },
+        .m30_stepVector = { 4 << 16, 0, 3 << 16 },
+        .m72_elevation = 20,
+    };
+    SpriteActorCore sprite = {
+        .m0_position = { 2 << 16, 20 << 16, 2 << 16 },
+        .m84_maxY = 20,
+    };
+    sFieldEntity actor = {
+        .m4_pVramSpriteSheet = &sprite,
+        .mC_matrix = { .t = { 2, 20, 2 } },
+        .m4C_scriptEntity = &script,
+    };
+    D_800AFB10 = &actor;
+    fieldSceneState.m290_actorArray = &actor;
+    s32 status = EntityMoveCheck1(0, 20, &actor, &script, 0);
+    D_800AFB10 = NULL;
+    fieldSceneState.m290_actorArray = NULL;
+
+    CHECK(status == 0);
+    CHECK(script.m10_walkmeshId == 0);
+    CHECK(sprite.m84_maxY == 20);
+    CHECK(actor.mC_matrix.t[0] == expectedX && actor.mC_matrix.t[1] == 20 &&
+          actor.mC_matrix.t[2] == expectedZ);
+    CHECK(script.m20_position.vx == (expectedX << 16) && script.m20_position.vy == (20 << 16) &&
+          script.m20_position.vz == (expectedZ << 16));
+    CHECK(sprite.m0_position.vx == (expectedX << 16) && sprite.m0_position.vy == (20 << 16) &&
+          sprite.m0_position.vz == (expectedZ << 16));
+    CHECK(script.m8_currentWalkMeshTriangle[0] == expectedTriangle &&
+          script.m8_currentWalkMeshTriangle[1] == expectedTriangle &&
+          script.m8_currentWalkMeshTriangle[2] == expectedTriangle);
     return 0;
 }
 #endif
@@ -487,19 +530,46 @@ int main(void) {
             { { 0, 12, 0, 0 }, { 0, 12, 8, 0 }, { 8, 12, 0, 0 }, { 8, 12, 8, 0 } },
             { { 0, 20, 0, 0 }, { 0, 20, 8, 0 }, { 8, 20, 0, 0 }, { 8, 20, 8, 0 } },
         };
+        _Alignas(s32) sWalkMeshTriangle layerTriangles[3][2];
         /* The three floors share topology. The final count slot is for the camera mesh. */
         triangles[1].mC_indexInWalkmeshData1 = 0;
         fieldSceneState.m2D4_numWalkMesh = 4;
         for (int layer = 0; layer < 3; layer++) {
-            walkMeshTriangle[layer] = triangles;
-            fieldSceneState.m2A4_walkMeshTriangle[layer] = (s32*)triangles;
+            layerTriangles[layer][0] = triangles[0];
+            layerTriangles[layer][1] = triangles[1];
+            walkMeshTriangle[layer] = layerTriangles[layer];
+            fieldSceneState.m2A4_walkMeshTriangle[layer] = (s32*)layerTriangles[layer];
             fieldSceneState.m2B4_walkMeshVertices[layer] = (s32*)layerVertices[layer];
             fieldSceneState.m2C4_walkMeshNumTrianglePerBlock[layer] = 2;
         }
 
         /* Masking layer 0 leaves layer 1 eligible at exactly the actor's Y. */
-        CHECK(checkLayerSelection(0, 0, 6) == 0);
-        CHECK(checkLayerSelection(1, 1, 12) == 0);
+        CHECK(checkLayerSelection(0, 12, 6, 0, 6, 0) == 0);
+        CHECK(checkLayerSelection(1, 12, 6, 1, 12, 0) == 0);
+
+        /* Equal candidate heights keep layer 1 ahead of layer 2. Their destination
+         * materials identify the winner even though both land at Y=8. */
+        const s16 floorY[] = { 20, 8, 8 };
+        for (int layer = 0; layer < 3; layer++) {
+            for (int vertex = 0; vertex < 4; vertex++) {
+                layerVertices[layer][vertex].vy = floorY[layer];
+            }
+            layerTriangles[layer][1].mC_indexInWalkmeshData1 = layer;
+        }
+        CHECK(checkLayerSelection(0, 8, 20, 1, 8, 0x100) == 0);
+
+        /* Sorting puts layer 2's (12,16) pair between (4,4) and (20,20).
+         * At Y=20, height 4 clears its upper bound exactly, while height 5 overlaps. */
+        const s16 overlapFloorY[] = { 20, 4, 12 };
+        for (int layer = 0; layer < 3; layer++) {
+            for (int vertex = 0; vertex < 4; vertex++) {
+                layerVertices[layer][vertex].vy = overlapFloorY[layer];
+            }
+            layerTriangles[layer][1].mC_indexInWalkmeshData1 = 0;
+            layerTriangles[layer][1].mD_thicknessDiv4 = (layer == 2);
+        }
+        CHECK(checkLayerOverlap(4, 6, 5, 1) == 0);
+        CHECK(checkLayerOverlap(5, 2, 2, 0) == 0);
     }
 #endif
 

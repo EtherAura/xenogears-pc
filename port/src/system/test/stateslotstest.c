@@ -10,9 +10,22 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* These file operations do not need the live game, UI, or save worker. */
-void presentNotice(const char* fmt, ...) {}
-void presentNoticeWhy(const char* why, const char* fmt, ...) {}
+/* Capture notices without the live game or UI. */
+static char lastNotice[256];
+static char lastNoticeWhy[256];
+void presentNotice(const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(lastNotice, sizeof lastNotice, fmt, args);
+    va_end(args);
+}
+void presentNoticeWhy(const char* why, const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(lastNotice, sizeof lastNotice, fmt, args);
+    va_end(args);
+    snprintf(lastNoticeWhy, sizeof lastNoticeWhy, "%s", why);
+}
 static char lastLog[256];
 void stateLog(const char* fmt, ...) {
     va_list args;
@@ -39,11 +52,28 @@ uint8_t* stateCapture(size_t* size, uint32_t flags) {
     abort();
 }
 int statePortableMake(const uint8_t* body, size_t size, StatePortable* out, char* why, size_t whySize) { abort(); }
+static const char* usablePath;
 int stateUsable(const StateHeader* h, const uint8_t* body, const char* path, int trusted, char* why, size_t size) {
-    abort();
+    if (usablePath == NULL || strcmp(path, usablePath) != 0) {
+        abort();
+    }
+    return LOADS_RAW;
 }
 const char* stateUsableRefusal(void) { abort(); }
-void stateRequestDropSave(int slot) { abort(); }
+static const char* dropSavePath;
+static int dropSaveCalls;
+static int droppedSlot;
+static bool dropSaveFileExisted;
+
+void stateRequestDropSave(int slot) {
+    if (dropSavePath == NULL) {
+        fprintf(stderr, "stateslotstest: unexpected drop-save request for slot %d\n", slot);
+        abort();
+    }
+    ++dropSaveCalls;
+    droppedSlot = slot;
+    dropSaveFileExisted = SDL_GetPathInfo(dropSavePath, NULL);
+}
 
 static int failures;
 #define CHECK(expr) do { \
@@ -55,11 +85,9 @@ static int failures;
 
 enum { BODY_SIZE = 512 };
 
-static int writeSave(const char* path, const uint8_t* body, const char* label) {
-    StateHeader h = {0};
+static int writeSaveWithMetadata(const char* path, const uint8_t* body, StateHeader h) {
     char why[256];
     memcpy(h.region, "US", 3);
-    snprintf(h.label, sizeof h.label, "%s", label);
     h.bodySize = BODY_SIZE;
     h.bodyHash = stateHash(body, BODY_SIZE, 0);
     if (!stateFileWrite(path, &h, NULL, body, why, sizeof why)) {
@@ -67,6 +95,12 @@ static int writeSave(const char* path, const uint8_t* body, const char* label) {
         return 0;
     }
     return 1;
+}
+
+static int writeSave(const char* path, const uint8_t* body, const char* label) {
+    StateHeader h = {0};
+    snprintf(h.label, sizeof h.label, "%s", label);
+    return writeSaveWithMetadata(path, body, h);
 }
 
 static int bodyIs(const char* path, const uint8_t* expected) {
@@ -110,8 +144,77 @@ static void checkSlotSelection(void) {
     stateSelectSlot(previous);
 }
 
-/* injectUndoFailure: which of stateUndoSave's renames fails (2: kept->slot, 3: .aside->kept), 0 for
- * none. The rollback's renames after it clear the error, so the message must be the failing one's. */
+static void checkSlotInfoCleared(int slot) {
+    uint8_t dummyThumb;
+    XgStateInfo info = {
+        .exists = 1,
+        .usable = 1,
+        .label = "stale label",
+        .thumb = &dummyThumb,
+        .thumbW = 8,
+        .thumbH = 4,
+    };
+
+    CHECK(stateSlotInfo(slot, &info) == 0);
+    CHECK(info.exists == 0);
+    CHECK(info.usable == 0);
+    CHECK(info.label[0] == '\0');
+    CHECK(info.thumb == NULL);
+    CHECK(info.thumbW == 0);
+    CHECK(info.thumbH == 0);
+}
+
+static void checkMissingAndEmptySlotInfo(int slot, const char* path) {
+    CHECK(!SDL_GetPathInfo(path, NULL));
+    checkSlotInfoCleared(slot);
+
+    if (!SDL_SaveFile(path, "", 0)) {
+        CHECK(0 && "create zero-byte slot file");
+        return;
+    }
+    SDL_PathInfo file;
+    CHECK(SDL_GetPathInfo(path, &file) && file.type == SDL_PATHTYPE_FILE && file.size == 0);
+    checkSlotInfoCleared(slot);
+    CHECK(SDL_RemovePath(path));
+}
+
+static void checkSlotMetadata(const char* slotA, const char* slotB, const char* keptB) {
+    const uint8_t body[BODY_SIZE] = {1};
+    const struct {
+        int slot;
+        const char* path;
+        StateHeader header;
+    } saves[] = {
+        {1, slotA, {.label = "First save", .savedAt = 100, .disc = 1,
+                    .vblank = 600, .playTime = 10, .appVersion = "1.2.3"}},
+        {2, slotB, {.label = "Second save", .savedAt = 300, .disc = 2,
+                    .vblank = 1800, .playTime = 30, .appVersion = "2.3.4"}},
+        {STATE_REPLACED, keptB, {.label = "Kept save", .savedAt = 200, .disc = 0,
+                                .vblank = 1200, .playTime = 20, .appVersion = "3.4.5"}},
+    };
+
+    for (size_t i = 0; i < sizeof saves / sizeof saves[0]; i++) {
+        CHECK(writeSaveWithMetadata(saves[i].path, body, saves[i].header));
+    }
+    for (size_t i = 0; i < sizeof saves / sizeof saves[0]; i++) {
+        const StateHeader* expected = &saves[i].header;
+        XgStateInfo info;
+        usablePath = saves[i].path;
+        CHECK(stateSlotInfo(saves[i].slot, &info) == 1);
+        usablePath = NULL;
+        CHECK(info.usable == 1);
+        CHECK(strcmp(info.label, expected->label) == 0);
+        CHECK(info.savedAt == expected->savedAt);
+        CHECK(info.disc == (int)expected->disc);
+        CHECK(info.vblank == expected->vblank);
+        CHECK(info.playTime == expected->playTime);
+        CHECK(strcmp(info.appVersion, expected->appVersion) == 0);
+    }
+    CHECK(stateReplacedSlot() == 2);
+}
+
+/* injectUndoFailure selects the failing rename (1: slot->.aside, 2: kept->slot, 3: .aside->kept),
+ * or 0 for none. Successful rollback renames clear the error, so the log must retain the failure. */
 bool stateSlotsTestRename(const char* from, const char* to) {
     ++undoRenames;
     if (injectUndoFailure && undoRenames == injectUndoFailure) {
@@ -124,8 +227,9 @@ bool stateSlotsTestRename(const char* from, const char* to) {
     return ok;
 }
 
-/* failAt 2: one rollback rename (.aside->slot); failAt 3: two (slot->kept, .aside->slot). */
+/* Rollback renames by failure point: none at 1, .aside->slot at 2, slot->kept and .aside->slot at 3. */
 static void checkUndoRollback(const char* slot, const char* kept, const char* aside, int failAt) {
+    const int expectedRenames[] = {0, 1, 3, 5};
     size_t slotSize, keptSize;
     void* slotBytes = SDL_LoadFile(slot, &slotSize);
     void* keptBytes = SDL_LoadFile(kept, &keptSize);
@@ -135,7 +239,7 @@ static void checkUndoRollback(const char* slot, const char* kept, const char* as
         injectUndoFailure = failAt;
         CHECK(stateUndoSave() == 0);
         injectUndoFailure = 0;
-        CHECK(undoRenames == (failAt == 2 ? 3 : 5));
+        CHECK(undoRenames == expectedRenames[failAt]);
         CHECK(strcmp(lastLog, "Cannot undo the save to slot 1: injected undo rename failure") == 0);
         CHECK(fileIs(slot, slotBytes, slotSize));
         CHECK(fileIs(kept, keptBytes, keptSize));
@@ -155,14 +259,10 @@ static void checkUndoRollback(const char* slot, const char* kept, const char* as
     SDL_free(slotBytes);
 }
 
-/* The slot's file gone, only the kept state left: undo moves the kept state into the slot, and a
- * second press finds nothing to undo. Every other slot's kept state is removed first, so the lowest
- * kept slot stateUndoSave picks is this one, and nothing is left for the second press. */
-static void checkUndoKeptOnly(const char* slot, const char* kept, const char* aside, const char* otherKept,
-                              const uint8_t* keptBody) {
-    if (SDL_GetPathInfo(slot, NULL)) {
-        CHECK(SDL_RemovePath(slot));
-    }
+/* Deleting slot 1 leaves its kept state for undo. Clear the other kept state so a second undo
+ * finds nothing. */
+static void checkDeleteAndUndoKeptOnly(const char* slot, const char* kept, const char* aside,
+                                       const char* otherKept, const uint8_t* keptBody) {
     if (SDL_GetPathInfo(otherKept, NULL)) {
         CHECK(SDL_RemovePath(otherKept));
     }
@@ -170,9 +270,19 @@ static void checkUndoKeptOnly(const char* slot, const char* kept, const char* as
     size_t keptSize;
     void* keptBytes = SDL_LoadFile(kept, &keptSize);
     CHECK(keptBytes != NULL);
+
+    int serial = stateSerial();
+    dropSavePath = slot;
+    CHECK(stateDeleteSlot(1) == 1);
+    dropSavePath = NULL;
+    CHECK(dropSaveCalls == 1);
+    CHECK(droppedSlot == 1);
+    CHECK(dropSaveFileExisted);
+    CHECK(stateSerial() == serial + 1);
     CHECK(!SDL_GetPathInfo(slot, NULL));
     CHECK(!SDL_GetPathInfo(aside, NULL));
     if (keptBytes != NULL) {
+        CHECK(fileIs(kept, keptBytes, keptSize));
         lastLog[0] = '\0';
         CHECK(stateUndoSave() == 1);
         CHECK(fileIs(slot, keptBytes, keptSize));
@@ -232,6 +342,66 @@ static void checkSaveOverSlot(const char* dir, const char* slot, const char* fre
     CHECK(!SDL_GetPathInfo(otherKept, NULL));
     CHECK(!SDL_GetPathInfo(fresh, NULL));
     CHECK(keptSlots(dir) == 1u << 2);
+}
+
+/* Block the staged write after checkSaveOverSlot has populated both slot 2 and its kept save. */
+static void checkSaveOverSlotWriteFailure(const char* dir, const char* slot, const char* fresh, const char* kept,
+                                         const char* temp, const uint8_t* slotBody, const uint8_t* keptBody,
+                                         const uint8_t* newBody) {
+    char blocker[160];
+    snprintf(blocker, sizeof blocker, "%s/blocker", temp);
+    if (!SDL_CreateDirectory(temp)) {
+        CHECK(0 && "create staged write blocker directory");
+        return;
+    }
+    if (SDL_SaveFile(blocker, "x", 1)) {
+        size_t slotSize, keptSize;
+        void* slotBytes = SDL_LoadFile(slot, &slotSize);
+        void* keptBytes = SDL_LoadFile(kept, &keptSize);
+        unsigned before = keptSlots(dir);
+        CHECK(slotBytes != NULL && keptBytes != NULL);
+        CHECK(!SDL_GetPathInfo(fresh, NULL));
+        lastNotice[0] = '\0';
+        lastNoticeWhy[0] = '\0';
+
+        stateWrite(slot, "slot 2", bodyCopy(newBody), BODY_SIZE, 1, 0, 2);
+
+        CHECK(strcmp(lastNotice, "Cannot save to slot 2") == 0);
+        CHECK(strcmp(lastNoticeWhy, "The file cannot be written") == 0);
+        CHECK(bodyIs(slot, slotBody));
+        CHECK(bodyIs(kept, keptBody));
+        CHECK(slotBytes != NULL && fileIs(slot, slotBytes, slotSize));
+        CHECK(keptBytes != NULL && fileIs(kept, keptBytes, keptSize));
+        CHECK(!SDL_GetPathInfo(fresh, NULL));
+        CHECK(stateWritePending() == NULL);
+        CHECK(keptSlots(dir) == before);
+        SDL_free(keptBytes);
+        SDL_free(slotBytes);
+    } else {
+        CHECK(0 && "write staged write blocker file");
+    }
+    if (SDL_GetPathInfo(blocker, NULL)) {
+        CHECK(SDL_RemovePath(blocker));
+    }
+    CHECK(SDL_RemovePath(temp));
+}
+
+/* Continue after checkSaveOverSlot installed B over A. The fixture gives A, B and C savedAt=0. */
+static void checkUndoAfterOverwrite(const char* slot, const char* kept, const uint8_t* oldBody,
+                                    const uint8_t* replacement) {
+    CHECK(stateUndoSave() == 2);
+    CHECK(bodyIs(slot, oldBody));
+
+    stateWrite(slot, "slot 2", bodyCopy(replacement), BODY_SIZE, 0, 0, 2);
+    CHECK(stateUndoSave() == 2);
+    CHECK(strcmp(lastNotice, "Save to slot 2 undone") == 0);
+    CHECK(bodyIs(slot, oldBody));
+    CHECK(bodyIs(kept, replacement));
+
+    CHECK(stateUndoSave() == -2);
+    CHECK(strcmp(lastNotice, "Save to slot 2 redone") == 0);
+    CHECK(bodyIs(slot, replacement));
+    CHECK(bodyIs(kept, oldBody));
 }
 
 /* A save to an empty slot keeps nothing: the slot holds the new state, and no kept state is made or
@@ -401,13 +571,18 @@ int main(void) {
         CHECK(SDL_RemovePath(recovered[i]));
     }
 
+    checkUndoRollback(slotA, keptA, asideA, 1);
     checkUndoRollback(slotA, keptA, asideA, 2);
     checkUndoRollback(slotA, keptA, asideA, 3);
-    checkUndoKeptOnly(slotA, keptA, asideA, keptC, oldA);
+    checkDeleteAndUndoKeptOnly(slotA, keptA, asideA, keptC, oldA);
     checkSaveOverSlot(dir, slotB, newB, keptB, keptA, oldB, nextB);
+    checkSaveOverSlotWriteFailure(dir, slotB, newB, keptB, partB, nextB, oldB, nextD);
+    checkMissingAndEmptySlotInfo(4, slotD);
     checkSaveToEmptySlot(dir, slotD, newD, keptD, nextD);
     CHECK(bodyIs(keptB, oldB));
+    checkUndoAfterOverwrite(slotB, keptB, oldB, nextD);
     checkWriteExactOutOfMemory(exactNoBody, exactNoCapture, nextD);
+    checkSlotMetadata(slotA, slotB, keptB);
 
 cleanup:
     SDL_free(junkSlotE);

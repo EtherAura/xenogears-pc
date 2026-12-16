@@ -123,6 +123,45 @@ def matches_build_profile(build: Path, ver: str, version: str) -> bool:
     ...     assert matches_build_profile(build, "us", "0~dev")
     ...     _ = (build / "CMakeCache.txt").write_text("XG_PACKAGE_VERSION:STRING=2026.11.0\n")
     ...     assert not matches_build_profile(build, "us", "0~dev")
+
+    >>> development_cache = (
+    ...     f"CMAKE_HOME_DIRECTORY:INTERNAL={str((ROOT / 'port').resolve())}\n"
+    ...     "CMAKE_GENERATOR:INTERNAL=Ninja\n"
+    ...     "CMAKE_BUILD_TYPE:STRING=Release\n"
+    ...     "XG_VERSION:STRING=US\n"
+    ...     "XG_ENGINE:STRING=both\n"
+    ...     "XG_ENGINE_PART:BOOL=OFF\n"
+    ...     "XG_EXTRAS:BOOL=ON\n"
+    ...     "XG_BOTH_RELEASES:BOOL=OFF\n"
+    ...     "XG_INSTALL_KIND:STRING=deb\n"
+    ...     "XG_PACKAGE_VERSION:STRING=0~dev\n"
+    ...     "XG_DIST:BOOL=OFF\n"
+    ...     "XG_UPDATER:BOOL=OFF\n"
+    ...     "XG_STATE_SCHEMA:BOOL=ON\n"
+    ...     "XG_PORTABLE_SLOTS:BOOL=ON\n"
+    ...     "XG_PIE:BOOL=OFF\n"
+    ...     "XG_SHARED:BOOL=OFF\n"
+    ...     "XG_TEST_HOOKS:BOOL=ON\n"
+    ...     "XG_GLSLANG:BOOL=ON\n"
+    ...     "XG_DAV1D:BOOL=ON\n"
+    ...     "XG_LTO:BOOL=ON\n"
+    ...     "XG_MARCH:STRING=\n"
+    ...     "XG_HARDEN:BOOL=ON\n"
+    ...     "XG_LINK_FROM:STRING=auto\n"
+    ...     "XG_WRITE_LINK_TABLES:BOOL=OFF\n"
+    ... )
+    >>> with tempfile.TemporaryDirectory() as tmp:
+    ...     build = Path(tmp)
+    ...     cache_file = build / "CMakeCache.txt"
+    ...     _ = cache_file.write_text(development_cache)
+    ...     assert matches_build_profile(build, "us", "0~dev")
+    ...     assert not matches_build_profile(build, "jp", "0~dev")
+    ...     _ = cache_file.write_text(
+    ...         development_cache.replace("XG_VERSION:STRING=US\n", "XG_VERSION:STRING=JP\n")
+    ...     )
+    ...     assert not matches_build_profile(build, "us", "0~dev")
+    ...     _ = cache_file.write_text(development_cache + "CMAKE_TOOLCHAIN_FILE:FILEPATH=toolchain.cmake\n")
+    ...     assert not matches_build_profile(build, "us", "0~dev")
     """
     cache_file = build / "CMakeCache.txt"
     if not cache_file.is_file():
@@ -217,6 +256,29 @@ def expected_files(build: Path) -> tuple[str, set[str]]:
     ...             assert len(checks.failures) == 1 and licence in checks.failures[0]
     ...         else:
     ...             assert not checks.failures
+
+    With both dependencies found, the optional licences follow the switches
+    even when disabled switches leave discovery records in the cache.
+
+    >>> discovery = (
+    ...     "XG_DAV1D_LIBRARY:FILEPATH=/usr/lib/libdav1d.so\n"
+    ...     "XG_DAV1D_INCLUDE:PATH=/usr/include\n"
+    ...     "glslang_DIR:PATH=/usr/lib/cmake/glslang\n"
+    ... )
+    >>> optional = {licence, f"{DOC}/LICENSE-glslang.txt"}
+    >>> with tempfile.TemporaryDirectory() as tmp:
+    ...     build = Path(tmp)
+    ...     cache_file = build / "CMakeCache.txt"
+    ...     _ = cache_file.write_text(discovery)
+    ...     assert optional <= expected_files(build)[1]
+    ...     for spelling in ("ON", "TRUE", "1", "on", "true"):
+    ...         switches = f"XG_DAV1D:BOOL={spelling}\nXG_GLSLANG:BOOL={spelling}\n"
+    ...         _ = cache_file.write_text(discovery + switches)
+    ...         assert optional <= expected_files(build)[1], spelling
+    ...     for spelling in ("OFF", "FALSE", "0", "NO"):
+    ...         switches = f"XG_DAV1D:BOOL={spelling}\nXG_GLSLANG:BOOL={spelling}\n"
+    ...         _ = cache_file.write_text(discovery + switches)
+    ...         assert optional.isdisjoint(expected_files(build)[1]), spelling
     """
     cache = cmake_sets(build / "CMakeCache.txt")
     exe = EXE
@@ -228,12 +290,12 @@ def expected_files(build: Path) -> tuple[str, set[str]]:
             need.update(JP_SCHEMAS)
     if release_version.valid(cache.get("XG_PACKAGE_VERSION", "")):
         need.add(RELEASE)  # a release's version: what the in-app updater reads (port/cmake/deb.cmake)
-    dav1d_linked = cache.get("XG_DAV1D", "ON") == "ON" and all(
+    dav1d_linked = cmake_flag_enabled(cache.get("XG_DAV1D", "ON")) and all(
         value and not value.endswith("NOTFOUND")
         for value in (cache.get("XG_DAV1D_LIBRARY"), cache.get("XG_DAV1D_INCLUDE"))
     )
     linked = {"glslang": not cache.get("glslang_DIR", "NOTFOUND").endswith("NOTFOUND")
-              and cache.get("XG_GLSLANG", "ON") == "ON",
+              and cmake_flag_enabled(cache.get("XG_GLSLANG", "ON")),
               "dav1d": dav1d_linked}
     for name, lib in OPTIONAL_LICENCES.items():
         if linked[lib]:
@@ -403,6 +465,103 @@ def main() -> int:
 
 
 def check_package(build: Path, output: Path, args: argparse.Namespace, package_version: str | None) -> int:
+    r"""Check a configured release and probe invalid versions in a disposable directory.
+
+    >>> from contextlib import redirect_stdout
+    >>> from unittest.mock import patch
+    >>> args = argparse.Namespace(ver="us", settings_only=True)
+    >>> success = subprocess.CompletedProcess([], 0, "", "")
+    >>> message = "a version with the tag's v is refused at configure time"
+    >>> def fake_configure(folder, ver, version, quiet=False):
+    ...     if version == "0~dev":
+    ...         assert folder == output
+    ...         return success
+    ...     assert ver == args.ver and version == "v2026.11.0" and quiet
+    ...     assert folder != sibling and folder.is_dir() and not list(folder.iterdir())
+    ...     probes.append(folder)
+    ...     _ = (folder / "CMakeCache.txt").write_text("probe output")
+    ...     return subprocess.CompletedProcess([], returncode, "", diagnostic)
+    >>> with tempfile.TemporaryDirectory() as tmp:
+    ...     output = Path(tmp) / "build"
+    ...     output.mkdir()
+    ...     sibling = output.with_name(output.name + "-badversion")
+    ...     sibling.mkdir()
+    ...     sentinel = sibling / "sentinel"
+    ...     _ = sentinel.write_text("keep this build")
+    ...     _ = (output / "CMakeCache.txt").write_text("XG_PACKAGE_VERSION:STRING=0~dev")
+    ...     for returncode, diagnostic, expected in (
+    ...         (1, "is not a Debian version", 0),
+    ...         (0, "is not a Debian version", 1),
+    ...         (1, "unrelated configure error", 1),
+    ...     ):
+    ...         probes = []
+    ...         checks = Checks()
+    ...         with patch.dict(check_package.__globals__, check=checks, configure=fake_configure,
+    ...                         run=lambda *args, **kwargs: success, settings=lambda *_: ({}, "")), \
+    ...              redirect_stdout(io.StringIO()) as log:
+    ...             result = check_package(output, output, args, "0~dev")
+    ...         assert result == expected
+    ...         assert checks.failures == ([message] if expected else [])
+    ...         assert ("FAIL  " if expected else "ok    ") + message in log.getvalue()
+    ...         probe, = probes
+    ...         assert not probe.exists()
+    ...         assert sentinel.read_text() == "keep this build"
+
+    Even complete inspection output is unusable when dpkg-deb fails.
+
+    >>> args = argparse.Namespace(ver="us", settings_only=False, require_deps=True)
+    >>> exe_rel = "usr/bin/example"
+    >>> deb = "example.deb"
+    >>> inspection = {
+    ...     "-c": f"-rwxr-xr-x root/root 1 00:00 ./{exe_rel}\n",
+    ...     "-I": (f" Package: {PACKAGE}\n Version: 0~dev\n"
+    ...            " Architecture: amd64\n Depends: libvulkan1\n"),
+    ... }
+    >>> def mock_run(argv, **kwargs):
+    ...     match argv:
+    ...         case [tool, script] if tool == sys.executable and script.name == "pc_sources.py":
+    ...             return success
+    ...         case ["cmake", "--build", _]:
+    ...             return success
+    ...         case ["cmake", "--install", _, "--prefix", prefix]:
+    ...             exe = prefix.parent / exe_rel
+    ...             exe.parent.mkdir(parents=True)
+    ...             exe.touch()
+    ...             return success
+    ...         case ["cpack", "-G", "DEB"]:
+    ...             (output / deb).touch()
+    ...             return success
+    ...         case ["dpkg-deb", option, _] if option in inspection:
+    ...             return subprocess.CompletedProcess(argv, int(option == failed), inspection[option], "")
+    ...     raise AssertionError(argv)
+    >>> with tempfile.TemporaryDirectory() as tmp:
+    ...     output = Path(tmp)
+    ...     _ = (output / "CMakeCache.txt").write_text("XG_PACKAGE_VERSION:STRING=0~dev")
+    ...     archive = io.BytesIO()
+    ...     with tarfile.open(fileobj=archive, mode="w"):
+    ...         pass
+    ...     for failed in (None, "-c", "-I"):
+    ...         checks = Checks()
+    ...         with patch.dict(check_package.__globals__, check=checks, run=mock_run,
+    ...                         configure=lambda folder, ver, version, quiet=False:
+    ...                             subprocess.CompletedProcess([], 1, "", "is not a Debian version")
+    ...                             if quiet else success,
+    ...                         settings=lambda *_: ({"CPACK_DEBIAN_PACKAGE_ARCHITECTURE": "amd64"}, deb),
+    ...                         expected_files=lambda _: (exe_rel, {exe_rel}),
+    ...                         verify_schema=lambda *args, **kwargs: None,
+    ...                         debian_host=lambda: True,
+    ...                         needed_libraries=lambda _: ["libvulkan.so.1"],
+    ...                         owners=lambda *_: {"libvulkan.so.1": "libvulkan1"}), \
+    ...              patch.object(shutil, "which", return_value="dpkg-deb"), \
+    ...              patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
+    ...                  [], 0, archive.getvalue(), b"")), \
+    ...              redirect_stdout(io.StringIO()) as log:
+    ...             result = check_package(output, output, args, "0~dev")
+    ...         assert result == int(failed is not None)
+    ...         assert checks.failures == ([f"dpkg-deb {failed}"] if failed else [])
+    ...         if failed:
+    ...             assert f"FAIL  dpkg-deb {failed}" in log.getvalue()
+    """
     if run([sys.executable, ROOT / "tools/pc_sources.py"], quiet=False).returncode != 0:
         return check(False, "tools/pc_sources.py") or 1
     if not check(configure(build, args.ver, package_version).returncode == 0, f"Release configure in {build}"):
@@ -411,11 +570,10 @@ def check_package(build: Path, output: Path, args: argparse.Namespace, package_v
     print(f"package version {version!r}")
     cpack, deb = settings(build, version)
 
-    bad = output.with_name(output.name + "-badversion")
-    refused = configure(bad, args.ver, "v2026.11.0", quiet=True)
-    check(refused.returncode != 0 and "is not a Debian version" in refused.stdout + refused.stderr,
-          "a version with the tag's v is refused at configure time")
-    shutil.rmtree(bad, ignore_errors=True)
+    with tempfile.TemporaryDirectory(prefix="deb-version-probe-", dir=output.parent) as bad:
+        refused = configure(Path(bad), args.ver, "v2026.11.0", quiet=True)
+        check(refused.returncode != 0 and "is not a Debian version" in refused.stdout + refused.stderr,
+              "a version with the tag's v is refused at configure time")
 
     if args.settings_only:
         print("settings only: no build, install plan or package checked")
@@ -456,6 +614,10 @@ def check_package(build: Path, output: Path, args: argparse.Namespace, package_v
         listing = run(["dpkg-deb", "-c", package])
         info = run(["dpkg-deb", "-I", package])
         print(listing.stdout, info.stdout, sep="\n")
+        listing_ok = check(listing.returncode == 0, "dpkg-deb -c")
+        info_ok = check(info.returncode == 0, "dpkg-deb -I")
+        if not (listing_ok and info_ok):
+            return report(dependencies_proven=None)
         entries = {}
         for line in listing.stdout.splitlines():
             fields = line.split(None, 5)

@@ -102,12 +102,11 @@ def main() -> None:
             text += "\n" + OTHER + "\n" + other + "\n"
         symfile.write_text(text)
 
-    # start from the current generated names, minus stale renames
+    # Read the current generated names to preserve their hand-added attributes.
     text = symfile.read_text()
     current = []
     if header in text:
         current = [l for l in text.split(header)[1].split(OTHER)[0].splitlines() if l.strip()]
-    write(current)
 
     # Attributes added by hand to generated lines (force_not_migration, a
     # type:func tag the mapping lacks, notes) survive regeneration as long as
@@ -142,8 +141,12 @@ def main() -> None:
 
     previous = None
     native_asm = ROOT / "work" / "fullasm" / args.b / f"{args.module}_native" / "asm"
+    if args.iterations <= 0:
+        write(current)
     for i in range(args.iterations):
         out = tmp / "shared_syms.txt"
+        # With --b-asm the mapper only uses b's hand-written names, so the
+        # old generated sections can stay on disk until mapping succeeds.
         run("tools/map_versions.py", args.a, args.b, args.module, "--symbols", str(out),
             "--b-asm", str(native_asm))
         lines = [keep_attrs(l) for l in out.read_text().splitlines() if l.strip()]

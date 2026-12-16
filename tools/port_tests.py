@@ -766,7 +766,7 @@ class Runner:
         self.run("shaderpresettest", b / "shaderpresettest", self.scratch("shaderpresettest"))
         self.run("card_savechecktest", b / "card_savechecktest", self.scratch("card_savecheck", "card_savechecktest"))
 
-        self.run("rewindpack-sync", b / "rewindpacktest", "sync", target="rewindpacktest")
+        self.run("rewindpacktest-sync", b / "rewindpacktest", "sync", target="rewindpacktest")
 
         self.run("transitiontest", b / "transitiontest", self.scratch("transition-replay", "transitiontest"))
         self.run("transitiontest-reported", b / "transitiontest", self.scratch("transition-reported", "transitiontest-reported"), "--reported")
@@ -811,6 +811,9 @@ class Runner:
         self.run("pad_profiletest-script-hotkeys", b / "pad_profiletest", d, "script-hotkeys", target="pad_profiletest")
         d = self.scratch("pad_script_comment", "pad_profiletest-script-comment")
         self.run("pad_profiletest-script-comment", b / "pad_profiletest", d, "script-comment", target="pad_profiletest")
+        d = self.scratch("pad_script_malformed_mask", "padtest-script-malformed-mask")
+        self.run("padtest-script-malformed-mask", b / "pad_profiletest", d, "script-malformed-mask",
+                 target="pad_profiletest")
         d = self.scratch("pad_replay_missed", "pad_profiletest-replay-missed")
         self.run("pad_profiletest-replay-missed", b / "pad_profiletest", d, "replay-missed", target="pad_profiletest")
         d = self.scratch("pad_replay_live", "pad_profiletest-replay-live")

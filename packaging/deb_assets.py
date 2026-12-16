@@ -107,9 +107,24 @@ def dpkg_deb(*args: str) -> bytes:
 
 
 def control_fields(deb: Path) -> dict[str, str]:
+    r"""Read the package's UTF-8 control fields, including continuation lines.
+
+    >>> from unittest.mock import patch
+    >>> with patch.dict(control_fields.__globals__, dpkg_deb=lambda *args: b'Package: xg\nDescription: \xff\n'):
+    ...     control_fields(Path('example.deb'))
+    Traceback (most recent call last):
+    ...
+    deb_assets.AssetError: example.deb: its control fields cannot be decoded as UTF-8
+    """
+    raw_fields = dpkg_deb("-f", str(deb))
+    try:
+        control = raw_fields.decode()
+    except UnicodeDecodeError as error:
+        raise AssetError(f"{deb.name}: its control fields cannot be decoded as UTF-8") from error
+
     fields: dict[str, str] = {}
     name = None
-    for line in dpkg_deb("-f", str(deb)).decode().splitlines():
+    for line in control.splitlines():
         if line[:1] in (" ", "\t") and name:
             fields[name] += "\n" + line.strip()
         elif ":" in line:
