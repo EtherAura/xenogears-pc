@@ -56,7 +56,7 @@ You can select a supported patched disc pair as the text source. The translation
 
 ## How do I get the look from the videos? Can I download Cel 8x?
 
-The current download can use the original art with widescreen and higher resolutions. Switch to **F1 → System → Engine → Enhanced** for optional HD-2D scene effects such as lighting, shadows and depth of field. The Cel 8x redraws are an unreleased optional art pack. You can preview them with the **Art packs** toggle on the comparisons page. [Display settings](display.md) · [Comparisons](https://exodus.agartha.digital/compare/)
+The current download can use the original art with widescreen and higher resolutions. Switch to **F1 → System → Engine → Enhanced** for optional HD-2D scene effects such as lighting, shadows and depth of field. The Cel 8x redraws are an unreleased optional art pack. [Display settings](display.md) · [Comparisons](https://exodus.agartha.digital/compare/)
 
 The port can also load compatible community packs, including Beetle PSX HW texture packs. The Packs guide explains how to install them and which kinds of artwork they can replace. [Packs](packs.md)
 
@@ -68,7 +68,7 @@ Under **F1 → Gameplay**, **Disable battle flashes** removes the full-screen fl
 
 ## What did AI assist with, and how do you check accuracy?
 
-The port’s code was written with AI assistance (Claude). The decompilation is checked by comparing the rebuilt PlayStation code with the retail code byte for byte. Port tests also check behaviour in play, including frames, audio and replays. The optional Cel 8x preview artwork was made with AI assistance. The port uses the PlayStation artwork by default. [Port README](../README.md#original-work)
+The port’s code was written with AI assistance (Claude). The decompilation is checked by comparing the rebuilt PlayStation code with the retail code byte for byte. Port tests also check behaviour in play, including frames, audio and replays. The artwork for the optional Cel 8x pack was made with AI assistance. The port uses the PlayStation artwork by default. [Port README](../README.md#original-work)
 
 ## What can I play with a friend?
 

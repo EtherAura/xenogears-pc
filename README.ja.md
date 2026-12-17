@@ -29,7 +29,7 @@
 
 | [画面](docs/display-ja.md) | [パック](docs/packs-ja.md) |
 |---|---|
-| ![高い内部解像度のワイド画面で見るラハン村](docs/img/display.png) | ![テクスチャ、スプライト、テキスト、顔グラフィックの差し替え設定](docs/img/packs.png) |
+| ![高い内部解像度のワイド画面で見るラハン村](docs/img/display.png) | ![移植版のメニューにある画面設定](docs/img/display-menu.png) |
 | [**ゲームプレイ**](docs/gameplay-ja.md) | [**おまけ**](docs/extras-ja.md) |
 | ![速度設定を変えられる、森でのバトル](docs/img/gameplay.png) | ![自由カメラで見て回れるマップビューアー](docs/img/extras.png) |
 

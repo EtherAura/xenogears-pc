@@ -2,45 +2,21 @@
 
 # パック
 
-パックは、画面に出るゲームの絵を差し替えます。ゲームのデータには手を加えません。移植版には絵が一切同梱されていないので、パックはご自身で導入してください。パックが描かれるのは、解像度が 1x より上のときです（**F1 → 画面（Display） → 解像度（Resolution）**）。このページの画像は移植版向けに作られたパックを使っていますが、それらのパックはこのリポジトリには含まれていません。
-
-![F1 → Packs](img/packs.png)
+パックは、画面に出るゲームの絵を差し替えます。ゲームのデータには手を加えません。移植版には絵が一切同梱されていないので、パックはご自身で導入してください。パックが描かれるのは、解像度が 1x より上のときです（**F1 → 画面（Display） → 解像度（Resolution）**）。
 
 **F1 → Packs**: ライブラリごとにフォルダーを 1 つ指定します。それぞれに Browse、使う（Use）、再読込（Reload）があります。
 
-![オリジナルの絵とパック](img/packs-scene.webp)
-
-同じ場面を、オリジナルの絵とパックで比べたものです。
-
 ## パックを使う対象を選ぶ
-
-![F1 → 画面 → Textures and art](img/packs-textures-menu.png)
 
 絵の種類ごとに個別に選べます。3D テクスチャ（3D textures）、スプライト（Sprites）、HUD、Battle HUD、文字（Text）、Battle icons、Dialogue portraits、Menu portraits、Battle portraits です。初期値はすべてオリジナル（Original）です。**F1 → 画面 → Textures and art**。
 
-![3D テクスチャ オリジナルと Cel 8x](img/packs-3d.png)
-
 3D テクスチャ: オリジナルと Cel 8x（フィールドのテクスチャライブラリ）。
 
-![スプライト オリジナル、リニア、エッジ、Cel 8x](img/packs-sprites.png)
-
-スプライト: オリジナル、リニア（Linear）、エッジ（Edge）、Cel 8x（フィールドのスプライトライブラリ）。Cel 8x の絵は強化エンジンのものです。強化エンジンは、ライブラリの各ポーズを 1 枚の全身の絵として描きます。
-
-![Battle HUD オリジナル、エッジ、Upscaled 4x、Cel 4x](img/packs-hud.png)
+スプライト: オリジナル、リニア（Linear）、エッジ（Edge）、Cel 8x（フィールドのスプライトライブラリ）。強化エンジンは、ライブラリの各ポーズを 1 枚の全身の絵として描きます。
 
 Battle HUD: オリジナル、エッジ、Upscaled 4x（ゲーム本来の絵を拡大したもの）、Cel 4x（HUD のライブラリ）。
 
-![文字 オリジナル、Upscaled 4x、くっきり文字](img/packs-text.png)
-
-文字: オリジナル、Upscaled 4x、くっきり文字（Enhanced text。グリフのライブラリ）。ここでは、顔グラフィックセットのメニュー用の顔グラフィックも使っています。
-
-![オリジナルの絵とパックで見たゲームのメニュー](img/packs-menu.webp)
-
-![オリジナルの絵とパックで見たバトル](img/packs-battle.png)
-
-ゲームのメニューとバトルを、オリジナルの絵とパックで比べたものです。
-
-![顔グラフィックセットとオリジナルの比較](img/packs-portraits.png)
+文字: オリジナル、Upscaled 4x、くっきり文字（Enhanced text。グリフのライブラリ）。
 
 顔グラフィックセットは、種類（会話、メニュー、バトル）ごとに選びます。ギャラリーでは、セットとオリジナルを比べられます。**おまけ（Extras） → ビジュアル（Visuals） → ギャラリー（Gallery） → 絵（Pictures）**。
 

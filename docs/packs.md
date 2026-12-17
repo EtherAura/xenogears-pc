@@ -4,52 +4,25 @@ English | [日本語](packs-ja.md)
 
 Packs replace the game's pictures on screen. The game's data is not touched,
 and the port ships no artwork: you install packs yourself. They are drawn
-above 1x (F1 > Display > Resolution). The pictures on this page use packs
-made for the port; they are not part of this repository.
-
-![F1 > Packs](img/packs.png)
+above 1x (F1 > Display > Resolution).
 
 F1 > Packs: one folder for each library, with Browse, Use and Reload.
 
-![Original art and packs](img/packs-scene.webp)
-
-The same moment with the original art and with packs.
-
 ## Choosing what uses a pack
-
-![F1 > Display > Textures and art](img/packs-textures-menu.png)
 
 Each kind of picture has its own choice: 3D textures, Sprites, HUD, Battle
 HUD, Text, Battle icons, Dialogue portraits, Menu portraits, Battle portraits.
 All start at Original. F1 > Display > Textures and art.
 
-![3D textures Original and Cel 8x](img/packs-3d.png)
-
 3D textures: Original and Cel 8x (the field texture library).
 
-![Sprites Original, Linear, Edge and Cel 8x](img/packs-sprites.png)
-
 Sprites: Original, Linear, Edge and Cel 8x (the field sprite library). The
-Cel 8x figure is the Enhanced engine's, which draws each pose from the
-library as one whole figure.
-
-![Battle HUD Original, Edge, Upscaled 4x and Cel 4x](img/packs-hud.png)
+Enhanced engine draws each pose from the library as one whole figure.
 
 Battle HUD: Original, Edge, Upscaled 4x (the game's own art, enlarged) and
 Cel 4x (the HUD library).
 
-![Text Original, Upscaled 4x and Enhanced text](img/packs-text.png)
-
-Text: Original, Upscaled 4x and Enhanced text (the glyph library), here with a
-menu portrait from a portrait set.
-
-![The game's menu with original art and packs](img/packs-menu.webp)
-
-![A battle with original art and packs](img/packs-battle.png)
-
-The game's menu and a battle, original art and packs.
-
-![A portrait set compared with the original](img/packs-portraits.png)
+Text: Original, Upscaled 4x and Enhanced text (the glyph library).
 
 Portrait sets are chosen per kind (dialogue, menu, battle). The gallery
 compares a set with the original. Extras > Visuals > Gallery > Pictures.

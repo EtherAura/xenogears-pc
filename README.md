@@ -31,7 +31,7 @@ Use images from your own PlayStation discs: US, Japanese, or patched ones such a
 
 | [Display](docs/display.md) | [Packs](docs/packs.md) |
 |---|---|
-| ![Lahan in widescreen at a higher internal resolution](docs/img/display.png) | ![Settings for replacement textures, sprites, text and portraits](docs/img/packs.png) |
+| ![Lahan in widescreen at a higher internal resolution](docs/img/display.png) | ![Display settings in the port menu](docs/img/display-menu.png) |
 | [**Gameplay**](docs/gameplay.md) | [**Extras**](docs/extras.md) |
 | ![A forest battle with optional speed settings](docs/img/gameplay.png) | ![Map viewer with a free camera](docs/img/extras.png) |
 
