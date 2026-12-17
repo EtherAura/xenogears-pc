@@ -2348,11 +2348,9 @@ def link() -> int:
     out_stub_list = [stub_line(n, func_users.get(n, set()), syms_all) for n in stubbed]
 
     overlays = list(modules)  # main first: its BSS is cleared by the soft reset
-    try:  # the header from where modules.c is (game_generated compiles it with no include folders of its own)
-        header = Path(os.path.relpath(PORT_MODULES_HEADER, args.outdir.resolve())).as_posix()
-    except ValueError:  # (another drive)
-        header = PORT_MODULES_HEADER.as_posix()
-    out_modules = module_bounds(overlays, args.darwin, header)
+    # GCC can retain the `..` components of a relative include in DWARF. Use the absolute header path
+    # so the release's existing prefix maps remove the source directory even in an out-of-tree build.
+    out_modules = module_bounds(overlays, args.darwin, PORT_MODULES_HEADER.as_posix())
     # What port/src/system/gamedata.c reads from the player's disc (the same structs there).
     out_modules += ["/* Each module's file on the disc and the copies that fill its data from it",
                     " * (port/src/system/gamedata.c): the boot executable (dir -1) or file `file` of",

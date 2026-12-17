@@ -70,17 +70,18 @@ static const IMAGE_NT_HEADERS* peHeaders(const unsigned char** base) {
     return (const IMAGE_NT_HEADERS*)(*base + dos->e_lfanew);
 }
 
-/* The executable's section table, whole (peTableInit): -1 when it could not be had. */
+/* The executable's complete section table, and its preferred base from disk. */
 static const IMAGE_SECTION_HEADER* peTable;
-static int peCount = -1;
+static int peCount = -1; /* unknown */
+static uintptr_t pePreferredBase;
+static int pePreferredKnown;
 
-/* The table as loaded where the headers' pages hold it all, else read from the executable's file: the loader
- * maps the headers only up to the first section, and an unstripped executable of many sections (both engines
- * with their debug sections: 97) has a table running past it, the end of it then the code's bytes (the image
- * id wrong: "read from another image", and the build id and stateImageReadable read garbage). The file's COFF
- * header and the entries the pages do hold must be the loaded ones (the same file; not the optional header,
- * whose ImageBase a loader may set to where it put the image). Before main, on one thread. */
-static void peTableInit(void) {
+/* The loader can overwrite ImageBase with the actual address. Read the preferred base from disk before
+ * main, so the same bias is available even when the game is parked on its own stacks. A large section
+ * table can also extend past the mapped headers (for example, with debug sections for both engines).
+ * In that case use the file's table, after checking the PE header through the fields preceding ImageBase
+ * and all the complete section entries that are mapped. */
+__attribute__((constructor)) static void imageBiasInit(void) {
     const unsigned char* base;
     const IMAGE_NT_HEADERS* nt = peHeaders(&base);
     const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
@@ -90,10 +91,10 @@ static void peTableInit(void) {
     if (n > 0 && sec[0].VirtualAddress < mapped) {
         mapped = sec[0].VirtualAddress; /* (the table is in address order: the first section is the lowest) */
     }
-    if (at + size <= mapped) {
+    int tableMapped = at + size <= mapped;
+    if (tableMapped) {
         peTable = sec;
         peCount = n;
-        return;
     }
     wchar_t path[1024];
     DWORD len = GetModuleFileNameW(NULL, path, (DWORD)(sizeof path / sizeof path[0]));
@@ -103,15 +104,21 @@ static void peTableInit(void) {
                    : INVALID_HANDLE_VALUE;
     unsigned char* bytes = f != INVALID_HANDLE_VALUE ? malloc(at + size) : NULL;
     DWORD got = 0;
-    size_t coff = (size_t)((const unsigned char*)&nt->FileHeader - base);
-    size_t held = mapped > at ? (mapped - at) / sizeof *sec : 0; /* (the entries the pages do hold) */
+    size_t header = (size_t)((const unsigned char*)nt - base);
+    size_t preferred = (size_t)((const unsigned char*)&nt->OptionalHeader.ImageBase - base);
+    size_t held = mapped > at ? (mapped - at) / sizeof *sec : 0; /* complete entries in memory */
     int ok = bytes != NULL && at + size <= 0xFFFFFFFFu && ReadFile(f, bytes, (DWORD)(at + size), &got, NULL) &&
-             got == at + size && memcmp(bytes + coff, &nt->FileHeader, sizeof nt->FileHeader) == 0 &&
-             memcmp(bytes + at, sec, held * sizeof *sec) == 0;
+             got == at + size && memcmp(bytes + header, nt, preferred - header) == 0 &&
+             memcmp(bytes + at, sec, tableMapped ? size : held * sizeof *sec) == 0;
     if (f != INVALID_HANDLE_VALUE) {
         CloseHandle(f);
     }
     if (ok) {
+        memcpy(&pePreferredBase, bytes + preferred, sizeof pePreferredBase);
+        pePreferredKnown = 1;
+        imageBias = (uintptr_t)base - pePreferredBase;
+    }
+    if (ok && !tableMapped) {
         peTable = (const IMAGE_SECTION_HEADER*)(bytes + at);
         peCount = n;
     } else {
@@ -145,12 +152,12 @@ static int computeId(uint64_t* a, uint64_t* b) {
  * with the debug information. */
 static int computeImageId(uint64_t* a, uint64_t* b) {
     const unsigned char* base;
-    const IMAGE_NT_HEADERS* nt = peHeaders(&base);
+    peHeaders(&base);
     const IMAGE_SECTION_HEADER* sec = peTable;
-    if (peCount < 0) {
+    if (peCount < 0 || !pePreferredKnown) {
         return 0;
     }
-    uint64_t preferred = (uint64_t)nt->OptionalHeader.ImageBase;
+    uint64_t preferred = (uint64_t)pePreferredBase;
     idMix(a, b, &preferred, sizeof(preferred));
     for (int i = 0; i < peCount; i++) {
         if (sec[i].Characteristics & IMAGE_SCN_MEM_DISCARDABLE) {
@@ -163,15 +170,6 @@ static int computeImageId(uint64_t* a, uint64_t* b) {
         }
     }
     return 1;
-}
-
-/* The bias, before main as on ELF (states record it while the game is parked on its own stacks): where
- * the executable sits against its preferred base (0: linked with --disable-dynamicbase, never moved). */
-__attribute__((constructor)) static void imageBiasInit(void) {
-    const unsigned char* base;
-    const IMAGE_NT_HEADERS* nt = peHeaders(&base);
-    imageBias = (uintptr_t)base - (uintptr_t)nt->OptionalHeader.ImageBase;
-    peTableInit();
 }
 
 /* Whether [lo, hi) lies in one readable section of this executable as loaded. */
