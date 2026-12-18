@@ -68,7 +68,7 @@ int pcWideGetMode(void); /* include/pc_wide.h */
 #define CHECK_WAIT 8      /* vblanks a plan's confirm waits for the game's cursor to get there */
 #define DRAG_START 6.0f   /* window units a right press may move and still be a click */
 #define FIELD_TURNS 6.0f  /* a field's 45-degree turns for a drag across the window */
-#define WORLD_HOLDS 90.0f /* vblanks of the world map's turn for a drag across the window */
+#define WORLD_HOLDS 90    /* vblanks of the world map's turn for a drag across the window */
 #define TURN_WAIT 40      /* vblanks a field's turn waits for the one before it */
 
 /* The game's bits (active high, as pad.c's). */
@@ -97,7 +97,9 @@ static struct {
     Uint64 focusAt;
     float wheelX, wheelY; /* partial notches (smooth wheels and touchpads) */
     int rightDown, dragging;
-    float dragX, dragMoved, dragTurn, dragWidth;
+    float dragX, dragMoved, dragTurn;
+    int dragWidth;
+    double worldDragTurn; /* window units scaled by WORLD_HOLDS */
     int worldHold; /* vblanks of the world map's L1 (<0) or R1 (>0) still to hold */
     int checkWait; /* vblanks a plan's confirm has waited for the game's cursor */
 } m;
@@ -232,8 +234,10 @@ void mouseEvent(const SDL_Event* e) {
                 m.rightDown = 1; /* a drag, or a click when it is let go */
                 m.dragging = 0;
                 m.dragX = e->button.x;
-                m.dragMoved = m.dragTurn = 0;
-                m.dragWidth = (float)ww;
+                m.dragMoved = 0;
+                m.dragTurn = 0;
+                m.worldDragTurn = 0;
+                m.dragWidth = ww;
             } else {
                 push(bitOf(padCancelButton()), 4, 4, 0, 0, at);
             }
@@ -256,20 +260,23 @@ void mouseEvent(const SDL_Event* e) {
                 break;
             }
             /* Dragging the scene right turns the camera as R1 does. */
-            m.dragTurn += dx;
-            if (cameraMode() == PC_WIDE_WORLDMAP) {
-                float unit = m.dragWidth / WORLD_HOLDS;
-                while (m.dragTurn >= unit) {
+            int mode = cameraMode();
+            if (mode == PC_WIDE_WORLDMAP) {
+                /* Each world hold consumes a whole window width in scaled units. */
+                m.worldDragTurn += (double)dx * WORLD_HOLDS;
+                int unit = m.dragWidth;
+                while (m.worldDragTurn >= unit) {
                     m.worldHold = m.worldHold < 0 ? 1 : m.worldHold + 1;
-                    m.dragTurn -= unit;
+                    m.worldDragTurn -= unit;
                 }
-                while (m.dragTurn <= -unit) {
+                while (m.worldDragTurn <= -unit) {
                     m.worldHold = m.worldHold > 0 ? -1 : m.worldHold - 1;
-                    m.dragTurn += unit;
+                    m.worldDragTurn += unit;
                 }
-                if (m.worldHold > 90) m.worldHold = 90;
-                if (m.worldHold < -90) m.worldHold = -90;
-            } else if (cameraMode() == PC_WIDE_FIELD) {
+                if (m.worldHold > WORLD_HOLDS) m.worldHold = WORLD_HOLDS;
+                if (m.worldHold < -WORLD_HOLDS) m.worldHold = -WORLD_HOLDS;
+            } else if (mode == PC_WIDE_FIELD) {
+                m.dragTurn += dx;
                 float unit = m.dragWidth / FIELD_TURNS;
                 while (m.dragTurn >= unit) {
                     push(bitOf("r1"), 2, 2, MOUSE_CHECK_FIELD_TURN, 0, e->motion.timestamp);

@@ -1,0 +1,8 @@
+/* Game entry and activity lifecycle callback used by the Android loader. */
+{
+    global:
+        xenogearsMain;
+        stallAway;
+    local:
+        *;
+};

@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -29,6 +30,13 @@ static double fraction;
 static int waits, catchups, resumes, online, presents, checks;
 static const void* lastSite;
 #include "test/check.h"
+static int observeGpuReset, gpuResetCalls, gpuResetSpeedup;
+void gpuHostReset(void) {
+    if (observeGpuReset) {
+        gpuResetCalls++;
+        gpuResetSpeedup = speedupEnabled();
+    }
+}
 void hwSafePoint(void) { slowdownSafePoint(); }
 uint32_t hwVSyncCount(void) { return count; }
 double hwVBlankNow(void) { return count + fraction; }
@@ -680,7 +688,25 @@ static int loadReplayFixture(int bootAlignment) {
     return 0;
 }
 
-int main(void) {
+static int speedupResetOrder(void) {
+    CHECK(testSetEnv("XG_SETTINGS", "none") == 0);
+    CHECK(testSetEnv("XG_SPEEDUP", "") == 0);
+    CHECK(speedupEnabled() == 0);
+
+    observeGpuReset = 1;
+    speedupSetEnabled(1);
+    CHECK(gpuResetCalls == 1);
+    CHECK(gpuResetSpeedup == 1);
+
+    speedupSetEnabled(0);
+    CHECK(gpuResetCalls == 2);
+    CHECK(gpuResetSpeedup == 0);
+    printf("Speedup reset order: %d checks passed\n", checks);
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    if (argc == 2 && strcmp(argv[1], "speedup-reset-order") == 0) return speedupResetOrder();
     testSetEnv("XG_SETTINGS","none"); testSetEnv("XG_SPEEDUP","0");
 #ifdef XG_TEST_BOOT_ALIGNMENT
     const int bootAlignment = 1;

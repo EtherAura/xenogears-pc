@@ -236,7 +236,8 @@ void stallNameOf(void* p, char* out, size_t size) {
  * The pump sends "to the background" just before it blocks, so the game's
  * own reading of the queue (ui/menu.cpp's lifecycle) sees it only after the
  * return: the watch takes it from an event watch, called as the event is
- * sent, on whichever thread sends it. It writes only the two counters. */
+ * sent, on whichever thread sends it. Android's activity can notify us
+ * directly, even before the game thread pumps its first event. */
 
 static SDL_AtomicInt away;        /* SDL's events: 1 from "to the background" until "back" */
 static SDL_AtomicInt awayDirect;  /* stallAway's: the same, told by the platform itself */
@@ -250,6 +251,9 @@ static SDL_AtomicInt awayChanges; /* changes of the one that says it (a stay sho
  * their own thread, at once. From the first such notice on, SDL's events
  * (late ones too) change nothing the watch reads. Each writer stores only its
  * own atomics, the poll only reads: no half-written state between threads. */
+#ifdef __ANDROID__
+__attribute__((visibility("default")))
+#endif
 void stallAway(int to) {
     to = to != 0;
     SDL_SetAtomicInt(&direct, 1);

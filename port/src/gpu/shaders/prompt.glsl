@@ -15,89 +15,50 @@
 #endif
 #endif
 
+/* Older PowerVR DXT compilers refuse the native draw pipeline with the
+ * glyph switches inlined. Keep the same lookup data in C, C++ and GLSL. */
+#if defined(__STDC_VERSION__) || defined(__cplusplus)
+#define P_TABLE(name, size) static const P_UINT name[size] = {
+#define P_END }
+#else
+#define P_TABLE(name, size) const uint name[size] = uint[size](
+#define P_END )
+#endif
+
+/* Pack two 16-bit entries per word in the larger tables. */
+#define P_PAIR(lo, hi) ((lo) | ((hi) << 16u))
+
 P_INLINE P_UINT promptLetter(P_UINT c) {
-    switch (c) {
-    case 65u: return 0x5beau;
-    case 66u: return 0x3aebu;
-    case 67u: return 0x624eu;
-    case 68u: return 0x3b6bu;
-    case 69u: return 0x72cfu;
-    case 70u: return 0x12cfu;
-    case 71u: return 0x6b4eu;
-    case 72u: return 0x5bedu;
-    case 73u: return 0x7497u;
-    case 74u: return 0x2b24u;
-    case 75u: return 0x5aedu;
-    case 76u: return 0x7249u;
-    case 77u: return 0x5bfdu;
-    case 78u: return 0x5ffdu;
-    case 79u: return 0x2b6au;
-    case 80u: return 0x12ebu;
-    case 81u: return 0x6b6au;
-    case 82u: return 0x5aebu;
-    case 83u: return 0x388eu;
-    case 84u: return 0x2497u;
-    case 85u: return 0x7b6du;
-    case 86u: return 0x2b6du;
-    case 87u: return 0x5fedu;
-    case 88u: return 0x5aadu;
-    case 89u: return 0x24adu;
-    case 90u: return 0x72a7u;
-    case 48u: return 0x7b6fu;
-    case 49u: return 0x749au;
-    case 50u: return 0x72a3u;
-    case 51u: return 0x38a3u;
-    case 52u: return 0x49edu;
-    case 53u: return 0x79cfu;
-    case 54u: return 0x7bceu;
-    case 55u: return 0x2527u;
-    case 56u: return 0x7befu;
-    case 57u: return 0x79efu;
-    case 61u: return 0x0e38u;
-    case 91u: return 0x324bu;
-    case 93u: return 0x6926u;
-    case 59u: return 0x1410u;
-    case 39u: return 0x0012u;
-    case 44u: return 0x1400u;
-    case 46u: return 0x2000u;
-    case 47u: return 0x12a4u;
-    case 92u: return 0x4889u;
-    case 96u: return 0x0011u;
-    case 43u: return 0x05d0u;
-    case 45u: return 0x01c0u;
-    case 60u: return 0x4454u;
-    case 62u: return 0x1511u;
-    case 94u: return 0x002au;
-    case 118u: return 0x2a00u;
-    default: return 0x2083u;
-    }
+    if (c == 118u) return 0x2a00u; /* down arrow */
+    P_TABLE(letters, 29)
+        P_PAIR(0x0012u, 0x2083u), P_PAIR(0x2083u, 0x2083u), P_PAIR(0x05d0u, 0x1400u), P_PAIR(0x01c0u, 0x2000u),
+        P_PAIR(0x12a4u, 0x7b6fu), P_PAIR(0x749au, 0x72a3u), P_PAIR(0x38a3u, 0x49edu), P_PAIR(0x79cfu, 0x7bceu),
+        P_PAIR(0x2527u, 0x7befu), P_PAIR(0x79efu, 0x2083u), P_PAIR(0x1410u, 0x4454u), P_PAIR(0x0e38u, 0x1511u),
+        P_PAIR(0x2083u, 0x2083u), P_PAIR(0x5beau, 0x3aebu), P_PAIR(0x624eu, 0x3b6bu), P_PAIR(0x72cfu, 0x12cfu),
+        P_PAIR(0x6b4eu, 0x5bedu), P_PAIR(0x7497u, 0x2b24u), P_PAIR(0x5aedu, 0x7249u), P_PAIR(0x5bfdu, 0x5ffdu),
+        P_PAIR(0x2b6au, 0x12ebu), P_PAIR(0x6b6au, 0x5aebu), P_PAIR(0x388eu, 0x2497u), P_PAIR(0x7b6du, 0x2b6du),
+        P_PAIR(0x5fedu, 0x5aadu), P_PAIR(0x24adu, 0x72a7u), P_PAIR(0x324bu, 0x4889u), P_PAIR(0x6926u, 0x002au),
+        P_PAIR(0x2083u, 0x0011u)
+    P_END;
+    P_UINT index = c - 39u;
+    if (index >= 58u) return 0x2083u;
+    return (letters[index >> 1u] >> ((index & 1u) * 16u)) & 0xffffu;
 }
 
 /* Must stay in system/prompt.h's enum order, beginning at PAD_GLYPH_A. */
 P_INLINE P_UINT promptLabel(P_UINT id) {
-    switch (id) {
-    case 4u: return 65u; case 5u: return 66u; case 6u: return 88u; case 7u: return 89u;
-    case 8u: return 0x314cu; case 9u: return 0x3152u;
-    case 10u: return 0x324cu; case 11u: return 0x3252u;
-    case 12u: return 0x424cu; case 13u: return 0x4252u;
-    case 14u: return 0x544cu; case 15u: return 0x5452u;
-    case 16u: return 76u; case 17u: return 82u;
-    case 18u: return 0x4c5au; case 19u: return 0x525au;
-    case 20u: return 0x334cu; case 21u: return 0x3352u;
-    case 22u: return 0x5453u; case 23u: return 0x4553u;
-    case 24u: return 0x4b42u; case 25u: return 0x4e4du;
-    case 26u: return 0x504fu; case 27u: return 0x4853u;
-    case 28u: return 0x5243u; case 29u: return 43u; case 30u: return 45u;
-    case 31u: return 94u; case 32u: return 118u; case 33u: return 60u; case 34u: return 62u;
-    case 35u: return 83u; case 36u: return 69u; case 37u: return 87u; case 38u: return 78u;
-    case 39u: return 0x2d2du;
-    case 41u: return 0x5756u; case 42u: return 0x4447u; case 43u: return 0x5054u;
-    case 44u: return 0x3150u; case 45u: return 0x3250u; case 46u: return 0x3350u; case 47u: return 0x3450u;
-    case 48u: return 0x314du; case 49u: return 0x324du; case 50u: return 0x334du;
-    case 51u: return 0x344du; case 52u: return 0x354du; case 53u: return 0x364du;
-    case 54u: return 0x494du; case 55u: return 0x4143u;
-    default: return 63u;
-    }
+    P_TABLE(labels, 26)
+        P_PAIR(65u, 66u), P_PAIR(88u, 89u), P_PAIR(0x314cu, 0x3152u), P_PAIR(0x324cu, 0x3252u),
+        P_PAIR(0x424cu, 0x4252u), P_PAIR(0x544cu, 0x5452u), P_PAIR(76u, 82u), P_PAIR(0x4c5au, 0x525au),
+        P_PAIR(0x334cu, 0x3352u), P_PAIR(0x5453u, 0x4553u), P_PAIR(0x4b42u, 0x4e4du), P_PAIR(0x504fu, 0x4853u),
+        P_PAIR(0x5243u, 43u), P_PAIR(45u, 94u), P_PAIR(118u, 60u), P_PAIR(62u, 83u),
+        P_PAIR(69u, 87u), P_PAIR(78u, 0x2d2du), P_PAIR(63u, 0x5756u), P_PAIR(0x4447u, 0x5054u),
+        P_PAIR(0x3150u, 0x3250u), P_PAIR(0x3350u, 0x3450u), P_PAIR(0x314du, 0x324du), P_PAIR(0x334du, 0x344du),
+        P_PAIR(0x354du, 0x364du), P_PAIR(0x494du, 0x4143u)
+    P_END;
+    P_UINT index = id - 4u;
+    if (index >= 52u) return 63u;
+    return (labels[index >> 1u] >> ((index & 1u) * 16u)) & 0xffffu;
 }
 
 /* The face letters A, B, X and Y: Xbox's (PAD_GLYPH_A...) and Nintendo's (PAD_GLYPH_NINTENDO_A...), 0-3;
@@ -112,17 +73,14 @@ P_INLINE P_UINT promptFace(P_UINT id) {
 /* A face letter's rows, six pixels wide with two-pixel strokes as the game's own symbols have (bit 0 the
  * left). */
 P_INLINE P_UINT promptBoldRow(P_UINT face, P_UINT row) {
-    switch (face * 8u + row) {
-    case 0u: return 0x0cu; case 1u: return 0x1eu; case 2u: return 0x33u; case 3u: return 0x33u;
-    case 4u: return 0x3fu; case 5u: return 0x33u; case 6u: return 0x33u;
-    case 8u: return 0x1fu; case 9u: return 0x33u; case 10u: return 0x33u; case 11u: return 0x1fu;
-    case 12u: return 0x33u; case 13u: return 0x33u; case 14u: return 0x1fu;
-    case 16u: return 0x33u; case 17u: return 0x33u; case 18u: return 0x1eu; case 19u: return 0x0cu;
-    case 20u: return 0x1eu; case 21u: return 0x33u; case 22u: return 0x33u;
-    case 24u: return 0x33u; case 25u: return 0x33u; case 26u: return 0x1eu;
-    case 27u: case 28u: case 29u: case 30u: return 0x0cu;
-    default: return 0u;
-    }
+    P_TABLE(rows, 32)
+        0x0cu, 0x1eu, 0x33u, 0x33u, 0x3fu, 0x33u, 0x33u, 0u,
+        0x1fu, 0x33u, 0x33u, 0x1fu, 0x33u, 0x33u, 0x1fu, 0u,
+        0x33u, 0x33u, 0x1eu, 0x0cu, 0x1eu, 0x33u, 0x33u, 0u,
+        0x33u, 0x33u, 0x1eu, 0x0cu, 0x0cu, 0x0cu, 0x0cu, 0u
+    P_END;
+    P_UINT index = face * 8u + row;
+    return index < 32u ? rows[index] : 0u;
 }
 
 /* The glyph's mark at (x, y) of its 12x12 picture, 1 or 0: a face letter's bold strokes (x 3-8, y 2-8),
@@ -163,11 +121,14 @@ P_INLINE P_UINT promptIndex(P_UINT id, P_UINT x, P_UINT y) {
 /* A face letter's colour (15-bit): Xbox's A green, B red, X blue, Y yellow; Nintendo's as the Super
  * Famicom's, A red, B yellow, X blue, Y green. Any other glyph: 0. */
 P_INLINE P_UINT promptFaceColour(P_UINT id) {
-    switch (id & 255u) {
-    case 4u: return 0x1accu; case 5u: return 0x14dau; case 6u: return 0x6da6u; case 7u: return 0x12fdu;
-    case 56u: return 0x18b9u; case 57u: return 0x16fdu; case 58u: return 0x6545u; case 59u: return 0x2a65u;
-    default: return 0u;
-    }
+    id &= 255u;
+    P_TABLE(colours, 8)
+        0x1accu, 0x14dau, 0x6da6u, 0x12fdu,
+        0x18b9u, 0x16fdu, 0x6545u, 0x2a65u
+    P_END;
+    if (id >= 4u && id < 8u) return colours[id - 4u];
+    if (id >= 56u && id < 60u) return colours[id - 52u];
+    return 0u;
 }
 
 /* Each channel of a 15-bit colour times mul/16, plus add, at most 31. */
@@ -260,3 +221,6 @@ P_INLINE P_UINT promptTexel(P_UINT id, P_UINT x, P_UINT y) {
 }
 #undef P_UINT
 #undef P_INLINE
+#undef P_TABLE
+#undef P_END
+#undef P_PAIR

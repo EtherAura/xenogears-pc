@@ -6055,9 +6055,10 @@ static void prepareFirstCanvas(void) {
  * capable of blocking the game for hundreds of ms (xg-jwndy). Record and
  * discard small copies while the first canvas is being prepared. On this
  * driver 64 copies left one late allocation and 256 reserved an extra slab.
+ * The 1x and offscreen paths record native uploads too (xg-mxsgz).
  * No copies reach the queue. The regular frame buffers stay untouched. */
 static void prepareCommandStorage(void) {
-    if (!vk.mesaUhd770 || !vk.retained || hiresStartupScale() == 1) return;
+    if (!vk.mesaUhd770 || !vk.retained) return;
     VkCommandBuffer cmd = vk.retained;
     VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                   .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
@@ -9966,7 +9967,7 @@ int gvkInit(void* sdlWindow) {
     hiSharedInit();
     createFrames(share);
     prepareFirstCanvas();
-    if (!headless) prepareCommandStorage();
+    prepareCommandStorage();
     /* Fixed large copies only. Overlap the cold allocation with scene
      * setup. A failed thread or allocation leaves the normal path intact. */
     int scale = hiresUpscale();

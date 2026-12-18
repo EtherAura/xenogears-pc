@@ -2,7 +2,8 @@
  * Run write, read, script and script2 in separate processes, with the same
  * directory; script-delayed, script-hotkeys, script-malformed-mask, script-replay, replay-missed,
  * replay-live, state-restore, ini, camera,
- * field-camera, mouse-drag-threshold, mouse-battle-confirm, follow and keyboard each use their own directory.
+ * field-camera, mouse-drag-threshold, mouse-world-drag, mouse-battle-confirm, follow
+ * and keyboard each use their own directory.
  * Each keyboard persistence case shares a directory across its write and read processes. */
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -294,6 +295,30 @@ static int fieldCamera(void) {
     CHECK(mouseVBlank() == R1);
     for (int frame = 0; frame < 3; frame++) CHECK(mouseVBlank() == 0);
 
+    SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
+    CHECK(SDL_InitSubSystem(SDL_INIT_VIDEO));
+    SDL_Window* window = SDL_CreateWindow("field drag threshold", 962, 64, SDL_WINDOW_HIDDEN);
+    CHECK(window != NULL);
+    int width = 0, height = 0;
+    CHECK(SDL_GetWindowSize(window, &width, &height) && width == 962);
+    button.button.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    button.button.timestamp = SDL_GetTicksNS();
+    button.button.windowID = SDL_GetWindowID(window);
+    button.button.x = 0.0f;
+    mouseEvent(&button);
+    /* This displacement equals 962 / 6 in float. */
+    motion.motion.timestamp = SDL_GetTicksNS();
+    motion.motion.x = motion.motion.xrel = 160.333328f;
+    mouseEvent(&motion);
+    button.button.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    button.button.timestamp = SDL_GetTicksNS();
+    button.button.x = motion.motion.x;
+    mouseEvent(&button);
+    CHECK(mouseVBlank() == R1);
+    CHECK(mouseVBlank() == R1);
+    for (int frame = 0; frame < 3; frame++) CHECK(mouseVBlank() == 0);
+    SDL_DestroyWindow(window);
+
     SDL_Quit();
     printf("pad field camera: %d checks passed\n", checks);
     return 0;
@@ -391,6 +416,45 @@ static int mouseDragThreshold(void) {
     return 0;
 }
 
+static int mouseWorldDrag(void) {
+    CHECK(SDL_Init(SDL_INIT_EVENTS));
+    settingsSet("mouse_game", "1");
+    settingsSet("mouse_camera", "1");
+    testWideMode = PC_WIDE_WORLDMAP;
+
+    const struct {
+        float distance;
+        unsigned short bits;
+        int holds;
+    } cases[] = {
+        {32.0f, 0x0008, 3},   /* R1 */
+        {-32.0f, 0x0004, 3},  /* L1 */
+        {1920.0f, 0x0008, 90}
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        /* No window ID, so each press uses the 960-unit fallback width. */
+        SDL_Event button = { .button = { .type = SDL_EVENT_MOUSE_BUTTON_DOWN,
+            .timestamp = SDL_GetTicksNS(), .button = SDL_BUTTON_RIGHT } };
+        mouseEvent(&button);
+        CHECK(mouseVBlank() == 0);
+        SDL_Event motion = { .motion = { .type = SDL_EVENT_MOUSE_MOTION,
+            .timestamp = SDL_GetTicksNS(), .state = SDL_BUTTON_RMASK,
+            .x = cases[i].distance, .xrel = cases[i].distance } };
+        mouseEvent(&motion);
+        button.button.type = SDL_EVENT_MOUSE_BUTTON_UP;
+        button.button.timestamp = SDL_GetTicksNS();
+        button.button.x = motion.motion.x;
+        mouseEvent(&button);
+
+        for (int frame = 0; frame < cases[i].holds; frame++) CHECK(mouseVBlank() == cases[i].bits);
+        CHECK(mouseVBlank() == 0);
+    }
+
+    SDL_Quit();
+    printf("pad mouse world drag: %d checks passed\n", checks);
+    return 0;
+}
+
 static int mouseBattleConfirm(void) {
     CHECK(SDL_Init(SDL_INIT_EVENTS));
     settingsSet("mouse_game", "1");
@@ -435,6 +499,7 @@ int main(int argc, char** argv) {
     }
     if (strcmp(argv[2], "field-camera") == 0) return fieldCamera();
     if (strcmp(argv[2], "mouse-drag-threshold") == 0) return mouseDragThreshold();
+    if (strcmp(argv[2], "mouse-world-drag") == 0) return mouseWorldDrag();
     if (strcmp(argv[2], "mouse-battle-confirm") == 0) return mouseBattleConfirm();
     if (strcmp(argv[2], "keyboard") == 0) {
         CHECK(SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "XG_PAD_BACKGROUND"));

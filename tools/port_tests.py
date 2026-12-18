@@ -757,6 +757,7 @@ class Runner:
                 self.skip(name, "a build without the extras (XG_EXTRAS=OFF)")
             else:
                 self.run(name, b / t)
+        self.run("speedup-reset-order", b / "battlepacingtest", "speedup-reset-order", target="battlepacingtest")
         self.run("ui_skintest-unit", b / "ui_skintest", "unit", target="ui_skintest")
         self.run("ui_skintest-toggle-settings", b / "ui_skintest", "toggle-settings",
                  self.scratch("ui_skintest-toggle-settings"), target="ui_skintest")
@@ -830,6 +831,9 @@ class Runner:
         self.run("pad_profiletest-field-camera", b / "pad_profiletest", d, "field-camera", target="pad_profiletest")
         d = self.scratch("pad_mouse_drag_threshold", "pad_profiletest-mouse-drag-threshold")
         self.run("pad_profiletest-mouse-drag-threshold", b / "pad_profiletest", d, "mouse-drag-threshold",
+                 target="pad_profiletest")
+        d = self.scratch("pad_mouse_world_drag", "pad_profiletest-mouse-world-drag")
+        self.run("pad_profiletest-mouse-world-drag", b / "pad_profiletest", d, "mouse-world-drag",
                  target="pad_profiletest")
         d = self.scratch("pad_mouse_battle_confirm", "pad_profiletest-mouse-battle-confirm")
         self.run("pad_profiletest-mouse-battle-confirm", b / "pad_profiletest", d, "mouse-battle-confirm",

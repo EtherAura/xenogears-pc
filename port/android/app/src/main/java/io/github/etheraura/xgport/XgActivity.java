@@ -908,8 +908,20 @@ public class XgActivity extends SDLActivity {
         awayForNetplay = false;
     }
 
+    // SDL can still receive lifecycle events after a library failed to load.
+    private static native void gameAway(boolean away);
+    private boolean loaderReady;
+
+    @Override
+    public void loadLibraries() {
+        super.loadLibraries();
+        loaderReady = true;
+    }
+
     @Override
     protected void onPause() {
+        // Notify the watchdog before SDL can wait on the game thread.
+        if (loaderReady) gameAway(true);
         if (netplayStatus != null) awayForNetplay = true;
         super.onPause();
     }
@@ -1009,6 +1021,7 @@ public class XgActivity extends SDLActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (loaderReady) gameAway(false);
         if (awayForNetplay) {
             stopNetplay();
             netplayReturned();

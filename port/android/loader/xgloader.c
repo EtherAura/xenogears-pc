@@ -73,6 +73,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <jni.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -688,6 +689,22 @@ static int runGame(int (*entry)(int, char**), int argc, char** argv) {
     return run.status;
 }
 
+/* The activity can pause before the game library loads. Deliver the latest
+ * state when it does. The game library lives for this process's lifetime. */
+static pthread_mutex_t pauseLock = PTHREAD_MUTEX_INITIALIZER;
+static int paused;
+static void (*notifyPause)(int);
+
+JNIEXPORT void JNICALL Java_io_github_etheraura_xgport_XgActivity_gameAway(
+    JNIEnv* env, jclass type, jboolean away) {
+    (void)env;
+    (void)type;
+    pthread_mutex_lock(&pauseLock);
+    paused = away == JNI_TRUE;
+    if (notifyPause) notifyPause(paused);
+    pthread_mutex_unlock(&pauseLock);
+}
+
 int SDL_main(int argc, char* argv[]) {
     const char* files = SDL_GetAndroidExternalStoragePath();
     logToLogcat(files != NULL ? files : SDL_GetAndroidInternalStoragePath());
@@ -766,6 +783,13 @@ int SDL_main(int argc, char* argv[]) {
     if (entry == NULL) {
         fprintf(stderr, "loader: %s has no xenogearsMain\n", name);
         return ended(1);
+    }
+    void (*notify)(int) = (void (*)(int))dlsym(game, "stallAway");
+    if (notify) {
+        pthread_mutex_lock(&pauseLock);
+        notifyPause = notify;
+        notifyPause(paused);
+        pthread_mutex_unlock(&pauseLock);
     }
     int status = runGame(entry, argc, argv);
     fprintf(stderr, "loader: the game returned %d\n", status);

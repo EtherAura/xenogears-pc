@@ -245,8 +245,8 @@ endif()
 # frames, logs and sound unchanged), it links the executable relocatable at a
 # high-entropy random base (the Windows link below).
 option(XG_PIE "position-independent code, a PIE executable (the Android layout)" OFF)
-# XG_SHARED: the game as a shared library (libxenogears.so, -Bsymbolic, only
-# its entry exported) and a small launcher executable that calls it
+# XG_SHARED: the game as a shared library (libxenogears.so, -Bsymbolic)
+# and a small launcher executable that calls it
 # (port/src/launcher), the shape of an Android app's native code; implies
 # XG_PIE. Linux only.
 option(XG_SHARED "the game as libxenogears.so plus a launcher (the Android app's shape)" OFF)
@@ -1949,11 +1949,15 @@ if(XG_SHARED)
         $<TARGET_OBJECTS:game_generated>
     )
     target_compile_definitions(platform PRIVATE XG_SHARED_LIBRARY=1)
-    # Its own definitions bind inside it (as an executable's do), and only the
-    # entry is exported (port/cmake/libxenogears.map); nothing left undefined.
+    # Bind definitions inside the library. Only Android's loader also needs
+    # the pause callback, including when the game thread is blocked in SDL.
+    set(game_exports "${CMAKE_CURRENT_SOURCE_DIR}/cmake/libxenogears.map")
+    if(ANDROID)
+        set(game_exports "${CMAKE_CURRENT_SOURCE_DIR}/cmake/libxenogears-android.map")
+    endif()
     target_link_options(xenogears_game PRIVATE -Wl,-Bsymbolic -Wl,--no-undefined
-        "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/cmake/libxenogears.map")
-    set_property(TARGET xenogears_game APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/libxenogears.map")
+        "-Wl,--version-script=${game_exports}")
+    set_property(TARGET xenogears_game APPEND PROPERTY LINK_DEPENDS "${game_exports}")
     if(ANDROID)
         # The app (port/android): SDL's activity runs libxgloader.so's SDL_main,
         # which loads the region's game library, libxenogears-us.so or -jp.so,
