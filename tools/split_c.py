@@ -24,6 +24,20 @@ offsets), configure, and check with ninja.
 import re, sys, json
 from pathlib import Path
 
+block_or_literal=r"/\*.*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'"
+
+def rewrite_kr(body, kr):
+    # Consume whole comments and literals so their contents cannot match a call.
+    pattern = (block_or_literal + r'|//(?:\\\n|[^\n])*'
+               r'|\b(?P<np>\w+)_np\('
+               r'|\(\((?:s32|void|u16|u8|u32) \(\*\)\(\)\)(?P<cast>\w+)\)\(')
+
+    def replace(match):
+        name = match['np'] or match['cast']
+        return name + '(' if name in kr else match[0]
+
+    return re.sub(pattern, replace, body, flags=re.DOTALL)
+
 spec=json.load(open(sys.argv[1]))
 p=Path(spec['path'])
 old=p.stem
@@ -63,9 +77,34 @@ for part in spec['parts']:
     c=next(i for i,l in enumerate(s) if re.match(r'^[A-Za-z_][\w \*]*\b%s\(.*\)\s*\{\s*$'%part['at'],l) or re.match(r'^INCLUDE_ASM\("[^"]+", %s\);'%part['at'],l))
     while s[c-1].startswith('/*') or s[c-1].startswith(' *'): c-=1
     cuts.append(c)
+previous=first
+for part,cut in zip(spec['parts'],cuts):
+    if cut<=previous:
+        sys.exit(f"Invalid split boundary at {part['at']}: split boundaries must be "
+                 "in increasing source order and not repeated. "
+                 "The original file must keep its first function.")
+    previous=cut
+
+# Check each boundary before its attached comments, starting at the top of the file.
+guards=[]
+start=0
+for part,cut in zip(spec['parts'],cuts):
+    for i in range(start,cut):
+        directive=re.match(r'^\s*#\s*(if|ifdef|ifndef|endif)\b',s[i])
+        if not directive: continue
+        if directive[1]=='endif':
+            if guards: guards.pop()
+        else:
+            guards.append(i)
+    if guards:
+        opener=guards[-1]
+        sys.exit(f"Invalid split boundary at {part['at']}: inside an open preprocessor "
+                 f"conditional ({s[opener].strip()} at line {opener+1})")
+    start=cut
+
 bounds=[0]+cuts+[len(s)]
 decl_re=re.compile(r'^(extern |#include|#define|[A-Za-z_][A-Za-z0-9_ \*]*\(.*\);)')
-strip=lambda l: re.sub(r"/\*.*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'","",l)
+strip=lambda l: re.sub(block_or_literal,"",l)
 # top-level declarations and definitions by line
 mid=[]; defs={}; depth=0; cond=0
 for i in range(first,len(s)):
@@ -89,9 +128,7 @@ for k,part in enumerate(spec['parts']):
     kr=part.get('kr',{})
     if kr:
         decls=[l for l in decls if not any(re.match(r'^(extern )?[A-Za-z_][\w \*]*\b%s\(.*\);'%f,l) or re.match(r'^#define %s_np\b'%f,l) for f in kr)]
-        for f in kr:
-            body=body.replace(f+'_np(',f+'(')
-            body=re.sub(r'\(\((?:s32|void|u16|u8|u32) \(\*\)\(\)\)%s\)\('%f,f+'(',body)
+        body=rewrite_kr(body,kr)
     declared='\n'.join(decls)
     protos=[d for f,(i,d) in defs.items() if i<a and f not in kr and re.search(r'\b%s\b'%f,body) and not re.search(r'\b%s\s*\('%f,declared)]
     text=part['header']+'\n'.join(decls).rstrip('\n')+'\n'

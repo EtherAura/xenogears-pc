@@ -35,6 +35,160 @@ static int filedHashIs(const char* path, uint64_t hash, char* why, size_t size) 
     return ok;
 }
 
+static int checkMake(const char* dir, int32_t safePoint, char* why, size_t size) {
+    static const char schema[] =
+        "{\"types\":{\"1\":{\"k\":\"int\",\"size\":4,\"signed\":true}},"
+        "\"sections\":{\"test.data\":[4096,4100]},"
+        "\"variables\":[{\"name\":\"safePointId\",\"addr\":4096,\"size\":4,\"module\":\"test\","
+        "\"section\":\"data\",\"retail\":null,\"tid\":\"1\"}]}";
+    static const uint8_t tag[] = "mem.test.data";
+    uint32_t value = SDL_Swap32LE((uint32_t)safePoint);
+    uint8_t body[STATE_CHUNK_HEAD(sizeof tag - 1) + sizeof value];
+    size_t head = stateChunkHead(body, tag, sizeof tag - 1, sizeof value);
+    memcpy(body + head, &value, sizeof value);
+
+    char path[1100], mac[1120];
+    why[0] = '\0';
+    snprintf(own.path, sizeof own.path, "%s/own.json", dir);
+    own.known = 1;
+    own.hash = stateHash(schema, sizeof schema - 1, 0);
+    own.filed = 0;
+    if (!SDL_SaveFile(ownPath(), schema, sizeof schema - 1) || !stateSchemaFilePath(own.hash, path, sizeof path)) {
+        return 0;
+    }
+    snprintf(mac, sizeof mac, "%s.mac", path);
+    if ((SDL_GetPathInfo(path, NULL) && !SDL_RemovePath(path)) ||
+        (SDL_GetPathInfo(mac, NULL) && !SDL_RemovePath(mac))) {
+        return 0;
+    }
+
+    /* Cache the synthetic schema as if this image had already checked it. */
+    StateSchema* writer = stateSchemaParse(schema, sizeof schema - 1, why, size);
+    if (writer == NULL) return 0;
+    SDL_InitState savedInit = own.init;
+    StateSchema* savedSchema = own.schema;
+    own.schema = writer;
+    SDL_SetInitialized(&own.init, true);
+    StatePortable out;
+    memset(&out, 0xff, sizeof out);
+    int made = statePortableMake(body, sizeof body, &out, why, size);
+    own.init = savedInit;
+    own.schema = savedSchema;
+    stateSchemaFree(writer);
+
+    int ok = 0;
+    if (safePoint == 0) {
+        const unsigned char empty[sizeof out] = {0};
+        if (made != 0) {
+            snprintf(why, size, "statePortableMake accepted a zero safe point");
+        } else if (memcmp(&out, empty, sizeof out) != 0) {
+            snprintf(why, size, "statePortableMake left a trailer after refusal");
+        } else if (own.filed || SDL_GetPathInfo(path, NULL) || SDL_GetPathInfo(mac, NULL)) {
+            snprintf(why, size, "statePortableMake filed a schema after refusal");
+        } else {
+            ok = strstr(why, "safe point") != NULL;
+        }
+    } else if (made == 1) {
+        if (out.safePoint != safePoint || out.schemaHash != own.hash) {
+            snprintf(why, size, "the trailer has the wrong safe point or schema hash");
+        } else {
+            ok = filedHashIs(path, own.hash, why, size);
+        }
+    }
+    if (made) statePortableFree(&out);
+    SDL_RemovePath(mac);
+    SDL_RemovePath(path);
+    return ok;
+}
+
+static size_t putChunk(uint8_t* out, const char* tag, const void* data, size_t size) {
+    size_t head = stateChunkHead(out, (const uint8_t*)tag, (int)strlen(tag), size);
+    memcpy(out + head, data, size);
+    return head + size;
+}
+
+static int checkOwnConvert(const char* path, char* why, size_t size) {
+    static const char schema[] =
+        "{\"version\":\"" SCHEMA_VERSION "\",\"types\":{\"1\":{\"k\":\"int\",\"size\":4,\"signed\":true}},"
+        "\"sections\":{\"test.data\":[4096,4100]},"
+        "\"variables\":[{\"name\":\"safePointId\",\"addr\":4096,\"size\":4,\"module\":\"test\","
+        "\"section\":\"data\",\"retail\":null,\"tid\":\"1\"}]}";
+    StatePortable trailer = {.schemaHash = stateHash(schema, sizeof schema - 1, 0), .safePoint = 7};
+    uint32_t point = SDL_Swap32LE((uint32_t)trailer.safePoint);
+    uint8_t sp[8] = {1, 2, 3, 4, 5, 6, 7, 8}, frames[16] = {9, 10, 11, 12};
+    uint8_t now[128];
+    size_t n = putChunk(now, "mem.test.data", &point, sizeof point);
+    n += putChunk(now + n, "mem.stack.sp", sp, sizeof sp);
+    n += putChunk(now + n, "mem.stack", frames, sizeof frames);
+    StateHeader h = {0};
+#ifdef VERSION_JP
+    memcpy(h.region, "JP", 3);
+#else
+    memcpy(h.region, "US", 3);
+#endif
+    h.bodySize = n;
+    h.bodyHash = stateHash(now, n, 0);
+    char filed[1100];
+    why[0] = '\0';
+    if (!SDL_SaveFile(ownPath(), schema, sizeof schema - 1) ||
+        !stateFileWritePortable(path, &h, NULL, now, &trailer, why, size) ||
+        !stateSchemaFilePath(trailer.schemaHash, filed, sizeof filed)) {
+        return 0;
+    }
+    if (SDL_GetPathInfo(filed, NULL)) {
+        snprintf(why, size, "the save folder already has this build's schema");
+        return 0;
+    }
+
+    /* Cache the reader as in checkMake. The converter reads the writer anew from ownPath(). */
+    StateSchema* reader = stateSchemaParseAt(schema, sizeof schema - 1, stateImageBias(), why, size);
+    if (reader == NULL) return 0;
+    SDL_InitState savedInit = own.init;
+    StateSchema* savedSchema = own.schema;
+    own.schema = reader;
+    own.hash = trailer.schemaHash;
+    own.filed = 0;
+    SDL_SetInitialized(&own.init, true);
+
+    /* The live reader has moved on to another point. Both inputs still have frames. */
+    uint32_t current = SDL_Swap32LE(3);
+    putChunk(now, "mem.test.data", &current, sizeof current);
+    uint8_t* body = NULL;
+    StateConvertResult result = {0};
+    int ok = stateFileRead(path, &h, &body, why, size) && statePortableCanLoad(&h, path, why, size) == 1 &&
+             statePortableConvert(&h, body, path, now, n, &result, why, size) == 1;
+    own.init = savedInit;
+    own.schema = savedSchema;
+    stateSchemaFree(reader);
+    free(body);
+
+    if (ok) {
+        StateChunkIter it;
+        StateChunk chunk;
+        const uint64_t zero = 0;
+        stateChunkBegin(&it, result.body, result.size);
+        if (result.safePoint != trailer.safePoint || result.body == NULL || !stateChunkNext(&it, &chunk) ||
+            !stateChunkIs(&chunk, "mem.test.data") || chunk.size != sizeof point ||
+            memcmp(chunk.data, &point, sizeof point) != 0) {
+            snprintf(why, size, "conversion lost the writer's safe point");
+            ok = 0;
+        } else if (!stateChunkNext(&it, &chunk) || !stateChunkIs(&chunk, "mem.stack.sp") ||
+                   chunk.size != sizeof zero || memcmp(chunk.data, &zero, sizeof zero) != 0) {
+            snprintf(why, size, "conversion did not write a zero stack pointer");
+            ok = 0;
+        } else if (!stateChunkNext(&it, &chunk) || !stateChunkIs(&chunk, "mem.stack") ||
+                   chunk.size != 0 || it.pos != result.size) {
+            snprintf(why, size, "conversion did not end with an empty stack");
+            ok = 0;
+        } else if (SDL_GetPathInfo(filed, NULL)) {
+            snprintf(why, size, "conversion filed a copy of this build's schema");
+            ok = 0;
+        }
+    }
+    stateConvertResultFree(&result);
+    return ok;
+}
+
 int main(void) {
     static const uint8_t schema[] = "{\"regions\":[]}";
     static const uint8_t other[] = "{\"regions\":[],\"other\":true}";
@@ -96,6 +250,25 @@ int main(void) {
                 ok = 0;
             } else if (statePortableOn() != 0) {
                 snprintf(why, sizeof why, "statePortableOn is on with XG_STATE_SCHEMA naming a missing file");
+                ok = 0;
+            }
+        }
+    }
+    if (ok) {
+        stage = "XG_STATE_SCHEMA naming a directory";
+        own.known = 0;
+        own.path[0] = own.looked[0] = '\0';
+        ok = SDL_setenv_unsafe("XG_STATE_SCHEMA", dir, 1) == 0;
+        if (ok) {
+            const char* p = ownPath();
+            if (p[0] != '\0') {
+                snprintf(why, sizeof why, "ownPath returned \"%s\" for a directory", p);
+                ok = 0;
+            } else if (strcmp(own.looked, dir) != 0) {
+                snprintf(why, sizeof why, "own.looked is \"%s\", not \"%s\"", own.looked, dir);
+                ok = 0;
+            } else if (statePortableOn() != 0) {
+                snprintf(why, sizeof why, "statePortableOn is on with XG_STATE_SCHEMA naming a directory");
                 ok = 0;
             }
         }
@@ -371,6 +544,21 @@ int main(void) {
                 ok = 0;
             }
         }
+        if (ok) {
+            stage = "refuse a directory at the writer's schema path";
+            why[0] = '\0';
+            if (!SDL_CreateDirectory(foreignPath)) {
+                ok = 0;
+            } else if (statePortableCanLoad(&read, portable, why, sizeof why)) {
+                snprintf(why, sizeof why, "statePortableCanLoad took a directory as the writer's schema");
+                ok = 0;
+            } else if (strstr(why, "the schema of that version is missing from the save folder") == NULL) {
+                ok = 0;
+            } else {
+                why[0] = '\0';
+                ok = SDL_RemovePath(foreignPath);
+            }
+        }
     }
     if (ok) {
         stage = "refuse a readable portable state when this build has no schema";
@@ -466,6 +654,11 @@ int main(void) {
             }
             stateSchemaFree(reader);
         }
+    }
+
+    if (ok) {
+        stage = "convert with this build's schema and no copy in the save folder";
+        ok = checkOwnConvert(portable, why, sizeof why);
     }
 
     /* readSchema: this build's schema, raw JSON or packed under the XGSCHEMA header. */
@@ -572,6 +765,14 @@ int main(void) {
         }
     }
     free(packed);
+    if (ok) {
+        stage = "refuse a zero safe point without leaving a trailer or filing a schema";
+        ok = checkMake(dir, 0, why, sizeof why);
+    }
+    if (ok) {
+        stage = "make a trailer at safe point 7 and file its trusted schema";
+        ok = checkMake(dir, 7, why, sizeof why);
+    }
     if (!ok) {
         fprintf(stderr, "stateportabletest: %s: %s\n", stage, why[0] ? why : SDL_GetError());
     }
@@ -600,17 +801,20 @@ int main(void) {
         fprintf(stderr, "stateportabletest: removing scratch directory: %s\n", SDL_GetError());
         return 1;
     }
-    if (ok)
-        puts("stateportabletest: ok (XG_STATE_SCHEMA=none and a missing file gave no path and slots off, an "
+    if (ok) {
+        puts("stateportabletest: ok (XG_STATE_SCHEMA=none, a missing file and a directory gave no path and slots off, an "
              "existing file gave its path and slots on; same-region reader schema from another image refused; "
              "correct schema reused; trusted schema with the wrong hash replaced; "
              "filed schema trusted; released hash with another digest and unknown hash refused; "
              "schema with a removed .mac rewritten and trusted; altered or missing own schema refused, "
              "nothing filed; unversioned writer named another build; CanLoad refused a state without the "
-             "portable flag, a portable header with no readable trailer and a state whose schema is missing "
-             "from schemas/, and took it once that schema was filed; conversion refused the filed schema's wrong "
+             "portable flag, a portable header with no readable trailer and a state whose schema path was missing "
+             "or a directory, and took it once that schema was filed; conversion refused the filed schema's wrong "
              "hash and left an empty result; CanLoad reported this build has no state "
              "schema for a readable trailer with the reader schema disabled; readSchema read raw and packed JSON "
              "NUL-terminated and refused a truncated stream, a size of 2^31 and a missing file)");
+        puts("Safe point 0 refused, no file. Trailer has point 7 and the trusted filed schema's hash.");
+        puts("Converted with own schema, no filed copy. Safe point 7, zero stack pointer, no frames.");
+    }
     return ok ? 0 : 1;
 }

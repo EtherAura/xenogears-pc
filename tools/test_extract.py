@@ -73,6 +73,67 @@ class DiscReadTests(IsoDiscTestCase):
                     with self.subTest(metadata=name), self.assertRaises(ValueError):
                         getattr(disc, name)
 
+    def test_last_sector_bounds(self):
+        payloads = (b"A" * 2048, b"B" * 2048, b"X" * 2048)
+        sector_count = len(payloads)
+        last = sector_count - 1
+        raw = bytearray(sector_count * RAW_SECTOR)
+        raw[15::RAW_SECTOR] = b"\x02" * sector_count  # Mode 2 headers.
+        for lba, payload in enumerate(payloads):
+            start = lba * RAW_SECTOR + USER_OFFSET
+            raw[start:start + len(payload)] = payload
+
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "three-sectors.bin"
+            image.write_bytes(raw)
+            with Disc(image) as disc:
+                self.assertEqual(disc.sector(last), payloads[-1])
+                self.assertEqual(disc.read(last, 2048), payloads[-1])
+                self.assertEqual(disc.read(last - 1, 4096), payloads[-2] + payloads[-1])
+                self.assertEqual(disc.read(0, 0), b"")
+
+                for lba in (-1, sector_count):
+                    with self.subTest(lba=lba), self.assertRaises(ValueError):
+                        disc.sector(lba)
+                for lba, size in [(-1, 1), (-1, 0), (0, -1), (sector_count, 1), (last, 2049)]:
+                    with self.subTest(lba=lba, size=size):
+                        with patch.object(disc, "sector", wraps=disc.sector) as sector:
+                            with self.assertRaises(ValueError):
+                                disc.read(lba, size)
+                            sector.assert_not_called()
+
+    def test_truncated_table_on_25_sector_image(self):
+        raw = bytearray(25 * RAW_SECTOR)
+        raw[15::RAW_SECTOR] = b"\x02" * 25  # Mode 2 headers.
+        # The image ends after the first sector of the file table.
+        payload = b"sector24" * 256
+        start = TABLE_LBA * RAW_SECTOR + USER_OFFSET
+        raw[start:start + len(payload)] = payload
+
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "truncated-table.bin"
+            image.write_bytes(raw)
+            with Disc(image) as disc:
+                for attempt in (1, 2):
+                    with self.subTest(attempt=attempt):
+                        with self.assertRaises(ValueError):
+                            _ = disc.table
+                        self.assertIsNone(disc._table)
+                with self.assertRaises(ValueError):
+                    _ = disc.dir_index
+                self.assertIsNone(disc._dir_index)
+
+                for lba in (-1, 25):
+                    with self.subTest(lba=lba), self.assertRaises(ValueError):
+                        disc.sector(lba)
+                for lba, size in [(-1, 1), (0, -1), (24, 2049)]:
+                    with self.subTest(lba=lba, size=size), self.assertRaises(ValueError):
+                        disc.read(lba, size)
+
+                self.assertEqual(disc.read(0, 0), b"")
+                self.assertEqual(disc.sector(24), payload)
+                self.assertEqual(disc.read(24, 2048), payload)
+
     def iso_disc(self, directory):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -92,6 +153,17 @@ class DiscReadTests(IsoDiscTestCase):
         record[0] = len(record)
         with self.iso_disc(record) as disc, self.assertRaises(ValueError):
             disc.iso_find("boot.exe")
+
+    def test_iso_find_truncated_header(self):
+        record = self.iso_record(b"B.EXE", 20, 99)
+        with self.iso_disc(record[:32]) as disc, self.assertRaises(ValueError):
+            disc.iso_find("B.EXE")
+
+    def test_iso_find_fabricated_name(self):
+        record = self.iso_record(b"B.EXE", 20, 99)
+        record[0] = 34  # Only the B belongs to this record.
+        with self.iso_disc(record.ljust(2048, b"\0")) as disc, self.assertRaises(ValueError):
+            disc.iso_find("B.EXE")
 
     def test_iso_find_name_past_record(self):
         boot = self.iso_record(b"BOOT.EXE;1", 20, 2049)
@@ -129,6 +201,46 @@ class DiscReadTests(IsoDiscTestCase):
             with self.subTest(directory=directory, file=file), self.assertRaises(ValueError):
                 disc.entry_index(directory, file)
 
+    def test_entry_index_directory_slots(self):
+        disc = Disc.__new__(Disc)
+        disc._dir_index = [0xFFFF] * 59 + [2, 1, 1]  # Slot 60 holds the disc number.
+        # Even the unused base would land in range without an explicit check.
+        disc._table = [(41, 10)] * 0xFFFF
+
+        self.assertEqual(disc.entry_index(59, 1), 1)
+        for directory in (0, 60, 61):
+            with self.subTest(directory=directory), self.assertRaises(ValueError):
+                disc.entry_index(directory, 1)
+
+    def test_directory_slots_on_raw_image(self):
+        raw = bytearray((DIR_INDEX_LBA + 1) * RAW_SECTOR)
+        entry_count = (DIR_INDEX_LBA - TABLE_LBA) * 2048 // 7
+        dirs = DIR_INDEX_LBA * RAW_SECTOR + USER_OFFSET
+        # Directory 1 stays empty. Word 60 holds the disc number.
+        for slot, base in [(0, 1), (2, 65535), (59, entry_count), (60, 1)]:
+            offset = dirs + 2 * slot
+            raw[offset:offset + 2] = base.to_bytes(2, "little")
+
+        for index, lba, size in [(0, 8, 12), (entry_count - 1, 9, 34)]:
+            sector, offset = divmod(index * 7, 2048)
+            start = (TABLE_LBA + sector) * RAW_SECTOR + USER_OFFSET + offset
+            raw[start:start + 7] = lba.to_bytes(3, "little") + size.to_bytes(4, "little")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "directory-slots.bin"
+            image.write_bytes(raw)
+            with Disc(image) as disc:
+                self.assertEqual(disc.entry_index(0, 1), 0)
+                self.assertEqual(disc.entry(0, 1), (8, 12))
+                self.assertEqual(disc.entry_index(59, 1), entry_count - 1)
+                self.assertEqual(disc.entry(59, 1), (9, 34))
+                for directory, file in [
+                    (-1, 1), (60, 1), (1, 1), (2, 1), (0, 0), (0, entry_count + 1),
+                ]:
+                    lookup = rf"directory {directory}\b.*file {file}\b"
+                    with self.subTest(directory=directory, file=file), self.assertRaisesRegex(ValueError, lookup):
+                        disc.entry_index(directory, file)
+
     def test_nonregular_entry_across_table_sectors(self):
         raw = bytearray((DIR_INDEX_LBA + 1) * RAW_SECTOR)
         # Entry 292 starts at 292 * 7 = 2044, splitting its signed size across payloads.
@@ -158,14 +270,26 @@ class LzssDecompressTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"offset 6\b"):
             lzss_decompress(bytes.fromhex("04000000 02 41 0200"))
 
+    def test_distance_three_after_two_literals(self):
+        with self.assertRaises(ValueError):
+            lzss_decompress(bytes.fromhex("05000000 04 4142 0300"))
+
     def test_zero_distance(self):
         with self.assertRaisesRegex(ValueError, r"offset 6\b"):
             lzss_decompress(bytes.fromhex("04000000 02 41 0000"))
+
+    def test_zero_distance_before_any_output(self):
+        with self.assertRaises(ValueError):
+            lzss_decompress(bytes.fromhex("03000000 01 0000"))
 
     def test_truncated_back_reference(self):
         for ref in (b"", b"\x01"):
             with self.subTest(ref=ref), self.assertRaisesRegex(ValueError, r"offset 6\b"):
                 lzss_decompress(bytes.fromhex("04000000 02 41") + ref)
+
+    def test_first_back_reference_truncated_after_one_byte(self):
+        with self.assertRaises(ValueError):
+            lzss_decompress(bytes.fromhex("03000000 01 01"))
 
     def test_overlapping_copy(self):
         stream = bytes.fromhex("08000000 04 4142 0230")

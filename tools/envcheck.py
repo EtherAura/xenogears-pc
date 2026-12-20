@@ -166,8 +166,11 @@ def parse_registry(text: str) -> tuple[list[Row], list[str]]:
     return rows, errors
 
 
-def c_tokens(text: str) -> tuple[str, list[tuple[int, str]]]:
-    """C, C++ or Java: (the code with comments and literals blanked, [(offset, string literal)])."""
+def c_tokens(text: str, *, keep_literals: bool = False) -> tuple[str, list[tuple[int, str]]]:
+    """Return code with comments blanked and a list of (offset, string literal).
+
+    Blank literals in the code too unless the caller needs their quoted text.
+    """
     code = list(text)
     literals = []
     i, n = 0, len(text)
@@ -186,6 +189,9 @@ def c_tokens(text: str) -> tuple[str, list[tuple[int, str]]]:
             if c == '"':
                 literals.append((i, text[i + 1:j]))
             j += 1
+            if keep_literals:
+                i = j
+                continue
         else:
             i += 1
             continue
@@ -261,9 +267,12 @@ def scan_python(path: str, text: str, scan: Scan) -> None:
         if tok.type == tokenize.STRING or (middle is not None and tok.type == middle):
             s = tok.string
             scan.build_names.update(BUILD_NAME.findall(s))
+            if tok.type == middle:
+                # A { in literal text is escaped ({{). Only a separate { token starts a field.
+                s = s.replace("{", " ")
+                if tokens[i + 1].exact_type == tokenize.LBRACE:
+                    s += "{"  # Let names_in see the placeholder in f"XG_TEXT_IMAGE{disc}".
             for offset, name, prefix in names_in(s):
-                if tok.type == middle and offset + len(name) == len(s):
-                    prefix = True  # f"XG_TEXT_IMAGE{disc}": the f-string's next part follows
                 scan.uses.append(Use(name, prefix, path, tok.start[0] + s.count("\n", 0, offset)))
         elif tok.type == tokenize.NAME and tok.string.startswith("XG_") and depth > 0:
             nxt = tokens[i + 1] if i + 1 < len(tokens) else None
@@ -311,11 +320,14 @@ def scan_tree() -> Scan:
         rel = p.relative_to(ROOT).as_posix()
         text = p.read_text(errors="replace")
         scan_c(rel, text, scan, program=True)
-        if not rel.startswith(("port/src/", "engine/")) or not SETTINGS_CALL.search(text):
+        if not rel.startswith(("port/src/", "engine/")) or "settings" not in text:
+            continue
+        code, literals = c_tokens(text, keep_literals=True)
+        if not SETTINGS_CALL.search(code):
             continue
         if "/test/" not in rel:
-            scan.called_keys.update(SETTINGS_KEY_ARG.findall(text))
-        for _, lit in c_tokens(text)[1]:
+            scan.called_keys.update(SETTINGS_KEY_ARG.findall(code))
+        for _, lit in literals:
             if KEY.fullmatch(lit):
                 scan.keys.add(lit)
             elif KEY_TEMPLATE.fullmatch(lit):

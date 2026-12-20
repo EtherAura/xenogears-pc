@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
 """tools/deps.py on fixtures: no network, no real tarball."""
 from contextlib import redirect_stderr, redirect_stdout
+from email.message import Message
 import errno
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.response import addinfourl
+
+TOOLS_DIR = str(Path(__file__).resolve().parent)
+if TOOLS_DIR not in sys.path:
+    sys.path.insert(0, TOOLS_DIR)
 
 import deps as D
 
@@ -26,6 +33,25 @@ def giving(data, calls=None):
     return get
 
 
+def redirecting(chain, calls):
+    """Let urllib handle redirects, replacing only the HTTP and HTTPS transport."""
+    redirects = dict(zip(chain, chain[1:]))
+
+    def do_open(connection, request, **kwargs):
+        url = request.full_url
+        calls.append(url)
+        headers = Message()
+        if url in redirects:
+            headers["Location"] = redirects[url]
+            response = addinfourl(io.BytesIO(), headers, url, 302)
+            response.msg = "Found"
+        else:
+            response = addinfourl(io.BytesIO(GOOD), headers, url, 200)
+            response.msg = "OK"
+        return response
+    return patch.object(D.urllib.request.AbstractHTTPHandler, "do_open", side_effect=do_open)
+
+
 class Fixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="deps-")
@@ -38,6 +64,34 @@ class Fixture(unittest.TestCase):
         path = self.base / "deps.json"
         path.write_text(json.dumps({"thing": {**PIN, **change}}))
         return path
+
+
+class DownloadTests(Fixture):
+    def test_http_redirect_is_refused_before_opening_it(self):
+        insecure = "http://example.invalid/mirror"
+        final = "https://example.invalid/archive"
+        out = self.base / PIN["file"]
+        for allowed in ([PIN["url"]], [PIN["url"], "https://example.invalid/next"]):
+            with self.subTest(allowed=allowed):
+                calls = []
+                chain = allowed + [insecure, final]
+                with redirecting(chain, calls), self.assertRaises(D.DepsError) as error:
+                    D.download(PIN["url"], out)
+
+                self.assertIn(PIN["url"], str(error.exception))
+                self.assertIn(insecure, str(error.exception))
+                self.assertEqual(calls, allowed)
+                self.assertFalse(out.exists())
+
+    def test_https_redirect_delivers_the_download(self):
+        final = "https://example.invalid/archive"
+        out = self.base / PIN["file"]
+        calls = []
+        with redirecting([PIN["url"], final], calls):
+            D.download(PIN["url"], out)
+
+        self.assertEqual(calls, [PIN["url"], final])
+        self.assertEqual(out.read_bytes(), GOOD)
 
 
 class FetchTests(Fixture):
@@ -59,7 +113,7 @@ class FetchTests(Fixture):
         err = io.StringIO()
         with (
             patch.object(D, "MANIFEST", manifest),
-            patch.object(D.urllib.request, "urlopen", return_value=response) as urlopen,
+            patch.object(D.urllib.request.OpenerDirector, "open", return_value=response) as urlopen,
             patch.object(response, "geturl", return_value=PIN["url"], create=True),
             redirect_stderr(err),
         ):
@@ -77,7 +131,7 @@ class FetchTests(Fixture):
         err = io.StringIO()
         with (
             patch.object(D, "MANIFEST", manifest),
-            patch.object(D.urllib.request, "urlopen") as urlopen,
+            patch.object(D.urllib.request.OpenerDirector, "open") as urlopen,
             redirect_stderr(err),
         ):
             self.assertEqual(D.main(["fetch", "thing", "--cache", str(cache)]), 1)
@@ -100,7 +154,7 @@ class FetchTests(Fixture):
         with (
             patch.object(D, "MANIFEST", manifest),
             patch.object(D.tempfile, "mkstemp", side_effect=full_cache),
-            patch.object(D.urllib.request, "urlopen") as urlopen,
+            patch.object(D.urllib.request.OpenerDirector, "open") as urlopen,
             redirect_stderr(err),
         ):
             self.assertEqual(D.main(["fetch", "thing", "--cache", str(self.cache)]), 1)

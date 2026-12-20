@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import mmap
 import struct
+from collections.abc import Iterator
 from pathlib import Path
 
 RAW_SECTOR = 2352
@@ -23,6 +24,7 @@ USER_SIZE = 2048
 TABLE_LBA = 0x18
 TABLE_SECTORS = 16
 DIR_INDEX_LBA = 0x28
+DIR_COUNT = 60  # getCurrentDiscNumber() in src/main/filesystem.c reads slot 0x3C.
 ENTRY_SIZE = 7
 
 
@@ -62,10 +64,8 @@ class Disc:
 
     # --- ISO9660 root directory ------------------------------------------
 
-    def iso_find(self, name: str) -> tuple[int, int]:
-        pvd = self.sector(16)
-        if pvd[1:6] != b"CD001":
-            raise ValueError("no ISO9660 primary volume descriptor")
+    def _iso_root_records(self, pvd: bytes) -> Iterator[tuple[str, tuple[int, int]]]:
+        """Yield each validated root record's unversioned name and (LBA, size)."""
         root_lba, root_size = struct.unpack_from("<I", pvd, 158)[0], struct.unpack_from("<I", pvd, 166)[0]
         data = self.read(root_lba, root_size)
         pos = 0
@@ -86,11 +86,18 @@ class Disc:
             if name_end > record_end:
                 raise ValueError(f"ISO9660 name exceeds directory record at offset {pos}")
             rec_name = data[pos + 33:name_end].decode("ascii", "replace")
-            if rec_name.split(";")[0].upper() == name.upper():
-                lba = struct.unpack_from("<I", data, pos + 2)[0]
-                size = struct.unpack_from("<I", data, pos + 10)[0]
-                return lba, size
+            lba = struct.unpack_from("<I", data, pos + 2)[0]
+            size = struct.unpack_from("<I", data, pos + 10)[0]
+            yield rec_name.split(";")[0], (lba, size)
             pos = record_end
+
+    def iso_find(self, name: str) -> tuple[int, int]:
+        pvd = self.sector(16)
+        if pvd[1:6] != b"CD001":
+            raise ValueError("no ISO9660 primary volume descriptor")
+        for rec_name, extent in self._iso_root_records(pvd):
+            if rec_name.upper() == name.upper():
+                return extent
         raise FileNotFoundError(name)
 
     def iso_read(self, name: str) -> bytes:
@@ -118,16 +125,17 @@ class Disc:
 
     def entry_index(self, directory: int, file: int) -> int:
         """Zero-based global table index of file `file` in `directory`."""
-        if not 0 <= directory < len(self.dir_index):
-            raise ValueError(f"directory {directory:#x} out of range")
+        lookup = f"directory {directory}, file {file}"
+        if not 0 <= directory < DIR_COUNT or directory >= len(self.dir_index):
+            raise ValueError(f"{lookup}: directory out of range")
         base = self.dir_index[directory]
-        if base <= 0:
-            raise ValueError(f"dir {directory:#x} has invalid base {base}")
-        if file <= 0:
-            raise ValueError(f"dir {directory:#x} has invalid file number {file}")
+        if base <= 0 or base == 0xFFFF:  # 0xFFFF marks an unused slot.
+            raise ValueError(f"{lookup}: invalid base {base}")
+        if file < 1:
+            raise ValueError(f"{lookup}: file number must be positive")
         index = (base - 1) + (file - 1)
-        if index >= len(self.table):
-            raise ValueError(f"dir {directory:#x} file {file:#x} exceeds the file table")
+        if not 0 <= index < len(self.table):
+            raise ValueError(f"{lookup}: index {index} outside the file table")
         return index
 
     def entry(self, directory: int, file: int) -> tuple[int, int]:

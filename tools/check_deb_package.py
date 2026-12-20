@@ -215,7 +215,7 @@ def settings(build: Path, version: str) -> tuple[dict[str, str], str]:
     check("libvulkan1" in re.split(r"[,\s]+", cpack.get("CPACK_DEBIAN_PACKAGE_DEPENDS", "")),
           "libvulkan1 in the extra Depends (the Vulkan loader, opened at run time)")
     cache = cmake_sets(build / "CMakeCache.txt")
-    if cache.get("XG_UPDATER") == "ON":
+    if cmake_flag_enabled(cache.get("XG_UPDATER", "OFF")):
         check("libcurl4t64" in re.split(r"[,\s|]+", cpack.get("CPACK_DEBIAN_PACKAGE_RECOMMENDS", "")),
               "libcurl4t64 in Recommends (the update check's fetcher, opened at run time)")
     check(cache.get("XG_ENGINE") == "both",
@@ -351,12 +351,17 @@ def verify_schema(folder: Path, exe_rel: str, files: set[str], where: str, strip
 
 def needed_libraries(exe: Path) -> list[str]:
     result = run(["readelf", "-d", exe], quiet=True)
+    if result.returncode != 0:
+        check(False, f"readelf -d failed with exit code {result.returncode}")
     return re.findall(r"\(NEEDED\)\s+Shared library: \[(.+?)\]", result.stdout)
 
 
 def owners(exe: Path, libs: list[str]) -> dict[str, str | None]:
     """Each needed library's package by dpkg's records (None: dpkg does not know it)."""
-    paths = dict(re.findall(r"^\s*(\S+) => (/\S+)", run(["ldd", exe], quiet=True).stdout, re.M))
+    result = run(["ldd", exe], quiet=True)
+    if result.returncode != 0:
+        check(False, f"ldd failed with exit code {result.returncode}")
+    paths = dict(re.findall(r"^\s*(\S+) => (/\S+)", result.stdout, re.M))
     return {lib: dpkg_owner(paths[lib]) if lib in paths else None for lib in libs}
 
 
@@ -411,7 +416,9 @@ def matches_architecture(parsed: str | None, configured: str | None) -> bool:
 
 
 def depends_names(field: str) -> list[str]:
-    r"""The package names of a control Depends field, each without its parenthesised version.
+    r"""Return unconditional package names from a control Depends field.
+
+    Skip groups with alternatives and strip versions and architecture qualifiers.
 
     >>> names = depends_names(control_fields(" Depends: libc6 (>= 2.38), libvulkan1, libsdl3-0\n").get("Depends", ""))
     >>> names
@@ -428,7 +435,8 @@ def depends_names(field: str) -> list[str]:
     >>> names, depends_on_vulkan(names)
     (['libvulkan1-dev', 'libvulkan10'], False)
     """
-    return [d.split("(")[0].strip() for d in field.split(",") if d.strip()]
+    return [re.split(r"[:(]", group, maxsplit=1)[0].strip()
+            for group in field.split(",") if group.strip() and "|" not in group]
 
 
 def depends_on_vulkan(names: list[str]) -> bool:
@@ -567,6 +575,9 @@ def check_package(build: Path, output: Path, args: argparse.Namespace, package_v
     if not check(configure(build, args.ver, package_version).returncode == 0, f"Release configure in {build}"):
         return 1
     version = cmake_sets(build / "CMakeCache.txt").get("XG_PACKAGE_VERSION", "")
+    if package_version is not None and version != package_version:
+        check(False, f"package version mismatch (requested {package_version!r}, configured {version!r})")
+        return report(dependencies_proven=None)
     print(f"package version {version!r}")
     cpack, deb = settings(build, version)
 
@@ -638,7 +649,8 @@ def check_package(build: Path, output: Path, args: argparse.Namespace, package_v
               f"Architecture: {control.get('Architecture')}")
         depends = depends_names(control.get("Depends", ""))
         check(depends_on_vulkan(depends), f"Depends: {control.get('Depends')}")
-        if cmake_sets(build / "CMakeCache.txt").get("XG_UPDATER") == "ON":
+        cache = cmake_sets(build / "CMakeCache.txt")
+        if cmake_flag_enabled(cache.get("XG_UPDATER", "OFF")):
             check("libcurl4t64" in re.split(r"[,\s|]+", control.get("Recommends", "")),
                   f"Recommends: {control.get('Recommends')}")
     else:

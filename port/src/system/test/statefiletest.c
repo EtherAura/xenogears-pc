@@ -754,17 +754,7 @@ static void exactChecks(const char* path, const StateHeader* h, const uint8_t* t
     }
 }
 
-/* Replace one field in a fresh copy of the good file. */
-static void refused(const char* name, const char* path, const uint8_t* file, size_t size, size_t at,
-                    const void* with, size_t width) {
-    uint8_t* bad = malloc(size);
-    CHECK(bad != NULL);
-    if (bad == NULL) return;
-    memcpy(bad, file, size);
-    memcpy(bad + at, with, width);
-    put(path, bad, size);
-    free(bad);
-
+static void checkRefusedFile(const char* name, const char* path) {
     StateHeader h;
     uint8_t* thumb = (uint8_t*)1;
     StateFileImage image;
@@ -786,6 +776,19 @@ static void refused(const char* name, const char* path, const uint8_t* file, siz
         CHECK(strcmp(why, "it is no save state of this format") == 0);
     }
     CHECK(SDL_RemovePath(path));
+}
+
+/* Replace one field in a fresh copy of the good file. */
+static void refused(const char* name, const char* path, const uint8_t* file, size_t size, size_t at,
+                    const void* with, size_t width) {
+    uint8_t* bad = malloc(size);
+    CHECK(bad != NULL);
+    if (bad == NULL) return;
+    memcpy(bad, file, size);
+    memcpy(bad + at, with, width);
+    put(path, bad, size);
+    free(bad);
+    checkRefusedFile(name, path);
 }
 
 /* The MAC (xg-89ft.5): what a load trusts of a state this process's key wrote, and of others. */
@@ -1354,18 +1357,32 @@ int main(int argc, char** argv) {
     char format[4] = {(char)(STATE_FORMAT + 1), 0, 0, 0};
     refused("bad format", badFormat, file, size, 8, format, sizeof format);
 
-    StateFileImage original;
-    CHECK(stateFileImageRead(path, &original, why, sizeof why));
-    stateFileImageFree(&original);
-
     char badLimits[1100];
     snprintf(badLimits, sizeof badLimits, "%s-header-limits.xgs", base);
     uint8_t field[8];
+    /* The fixed header must declare 256 bytes and all 256 must be present. */
+    put64(field, 255);
+    refused("declared header size 255", badLimits, file, size, 12, field, 4);
+    put64(field, 257);
+    refused("declared header size 257", badLimits, file, size, 12, field, 4);
+    put(badLimits, file, 255);
+    checkRefusedFile("header cut at 255 bytes", badLimits);
+
     put64(field, 1025);
     refused("preview width 1025", badLimits, file, size, H_THUMBW, field, 4);
     refused("preview height 1025", badLimits, file, size, H_THUMBH, field, 4);
     put64(field, (1ull << 31) + 1);
     refused("decoded body size 2 GiB plus one", badLimits, file, size, H_BODY, field, sizeof field);
+
+    /* All three readers still accept the original file. */
+    CHECK(stateFileReadHeader(path, &r, NULL) && r.bodySize == BODY_SIZE && r.bodyHash == h.bodyHash);
+    StateFileImage original;
+    CHECK(stateFileImageRead(path, &original, why, sizeof why));
+    stateFileImageFree(&original);
+    bodyBack = NULL;
+    CHECK(stateFileRead(path, &r, &bodyBack, why, sizeof why) && bodyBack != NULL &&
+          r.bodySize == BODY_SIZE && memcmp(bodyBack, body, BODY_SIZE) == 0);
+    free(bodyBack);
 
     /* A portable slot: the same state with a trailer. */
     StatePortable port;

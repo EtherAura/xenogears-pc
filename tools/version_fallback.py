@@ -67,17 +67,33 @@ def main() -> None:
         diff, missing = not_ok(args.version, args.module, src)
         text = src.read_text()
         done = 0
-        for item in splice.top_level_items(text):
+        items = splice.top_level_items(text)
+        parts = []
+        pos = 0
+        for i, item in enumerate(items):
+            # Items are stripped. Keep the whitespace between them and advance
+            # past every item so a copy inside an earlier one can't be wrapped.
+            start = text.index(item, pos)
+            parts.extend((text[pos:start], item))
+            pos = start + len(item)
             name = splice.function_name(item)
             if name not in diff:
+                continue
+            # The C branch of either version's fallback is still a top-level item.
+            if (i >= 3 and i + 1 < len(items)
+                    and splice.normalized(items[i - 1]) == "#else"
+                    and splice.normalized(items[i - 3]) in ("#if VERSION_JP", "#if VERSION_US")
+                    and re.fullmatch(rf'INCLUDE_ASM\("[^"]+", {name}\);', splice.normalized(items[i - 2]))
+                    and splice.normalized(items[i + 1]) == "#endif"):
                 continue
             head, body = split_comment(item)
             wrapped = (f"{head}#if {macro}\n"
                        f'INCLUDE_ASM("{args.module}/nonmatchings/{src.stem}", {name});\n'
                        f"#else\n{body.rstrip()}\n#endif")
-            text = text.replace(item, wrapped, 1)
+            parts[-1] = wrapped
             done += 1
-        src.write_text(text)
+        parts.append(text[pos:])
+        src.write_text("".join(parts))
         note = f"; no {args.version} address: {', '.join(missing)}" if missing else ""
         print(f"{src}: {done} function(s) fall back to {args.version} assembly{note}")
 

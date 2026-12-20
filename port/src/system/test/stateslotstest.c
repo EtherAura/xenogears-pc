@@ -1,4 +1,5 @@
 #include "gpu/gpu.h"
+#include "system/l10n.h"
 #include "system/savestate.h"
 #include "system/savestate_internal.h"
 #include "system/statecodec.h"
@@ -53,13 +54,22 @@ uint8_t* stateCapture(size_t* size, uint32_t flags) {
 }
 int statePortableMake(const uint8_t* body, size_t size, StatePortable* out, char* why, size_t whySize) { abort(); }
 static const char* usablePath;
+static const char* refusedPath;
+static const char refusalReason[] = "sentinel refusal reason";
+static const char missingDisc[] = "It needs the other disc";
+static int lastTrusted;
 int stateUsable(const StateHeader* h, const uint8_t* body, const char* path, int trusted, char* why, size_t size) {
+    lastTrusted = trusted;
+    if (refusedPath != NULL && strcmp(path, refusedPath) == 0) {
+        snprintf(why, size, "%s", h->disc == 2 ? missingDisc : refusalReason);
+        return LOADS_NOT;
+    }
     if (usablePath == NULL || strcmp(path, usablePath) != 0) {
         abort();
     }
     return LOADS_RAW;
 }
-const char* stateUsableRefusal(void) { abort(); }
+const char* stateUsableRefusal(void) { return missingDisc; }
 static const char* dropSavePath;
 static int dropSaveCalls;
 static int droppedSlot;
@@ -175,6 +185,73 @@ static void checkMissingAndEmptySlotInfo(int slot, const char* path) {
     SDL_PathInfo file;
     CHECK(SDL_GetPathInfo(path, &file) && file.type == SDL_PATHTYPE_FILE && file.size == 0);
     checkSlotInfoCleared(slot);
+    CHECK(SDL_RemovePath(path));
+}
+
+static void checkRefusedSlotInfo(int slot, const char* path) {
+    const uint8_t body[BODY_SIZE] = {1};
+    const StateHeader header = {.label = "Refused save", .savedAt = 400};
+    XgStateInfo info;
+
+    CHECK(writeSaveWithMetadata(path, body, header));
+    refusedPath = path;
+    CHECK(stateSlotInfo(slot, &info) == 1);
+    refusedPath = NULL;
+    CHECK(info.exists == 1);
+    CHECK(info.usable == 0);
+    CHECK(strcmp(info.why, refusalReason) == 0);
+    CHECK(strcmp(info.label, header.label) == 0);
+    CHECK(info.savedAt == header.savedAt);
+    stateInfoFree(&info);
+
+    CHECK(SDL_RemovePath(path));
+    CHECK(!SDL_GetPathInfo(path, NULL));
+    CHECK(stateSlotInfo(slot, &info) == 0);
+    CHECK(info.exists == 0);
+    CHECK(info.usable == 0);
+    CHECK(info.why[0] == '\0');
+    CHECK(info.label[0] == '\0');
+}
+
+/* Slot 6 has had no trust lookup. Keep the file unchanged while Disc 2 becomes available. */
+static void checkTrustedSlotNotice(const char* path) {
+    const uint8_t body[BODY_SIZE] = {1};
+    StateHeader header = {.label = "Disc two save", .disc = 2, .savedAt = 86400};
+    XgStateInfo info;
+    int previous = stateSelectedSlot();
+
+    memcpy(header.buildId, stateBuildId(), sizeof header.buildId);
+    CHECK(writeSaveWithMetadata(path, body, header));
+    CHECK(stateFileTrusted(path));
+    stateSelectSlot(6);
+    refusedPath = path;
+    lastTrusted = 0;
+    CHECK(stateSlotInfo(6, &info) == 1);
+    CHECK(lastTrusted == 1);
+    CHECK(info.otherBuild == 0);
+    CHECK(info.usable == 0);
+    CHECK(strcmp(info.why, missingDisc) == 0);
+
+    lastNotice[0] = lastNoticeWhy[0] = '\0';
+    lastTrusted = 0;
+    stateNoteSlot();
+    CHECK(lastTrusted == 1);
+    CHECK(strcmp(lastNotice, NC_("save state", "Slot 6: Disc two save")) == 0);
+    CHECK(strcmp(lastNoticeWhy, info.why) == 0);
+    refusedPath = NULL;
+    stateInfoFree(&info);
+
+    usablePath = path;
+    lastNotice[0] = lastNoticeWhy[0] = '\0';
+    lastTrusted = 0;
+    stateNoteSlot();
+    CHECK(lastTrusted == 1);
+    static const char prefix[] = "Slot 6: Disc two save\n";
+    CHECK(strncmp(lastNotice, prefix, sizeof prefix - 1) == 0);
+    CHECK(strlen(lastNotice) > sizeof prefix - 1);
+    CHECK(lastNoticeWhy[0] == '\0');
+    usablePath = NULL;
+    stateSelectSlot(previous);
     CHECK(SDL_RemovePath(path));
 }
 
@@ -578,6 +655,8 @@ int main(void) {
     checkSaveOverSlot(dir, slotB, newB, keptB, keptA, oldB, nextB);
     checkSaveOverSlotWriteFailure(dir, slotB, newB, keptB, partB, nextB, oldB, nextD);
     checkMissingAndEmptySlotInfo(4, slotD);
+    checkRefusedSlotInfo(5, slotE);
+    checkTrustedSlotNotice(slotF);
     checkSaveToEmptySlot(dir, slotD, newD, keptD, nextD);
     CHECK(bodyIs(keptB, oldB));
     checkUndoAfterOverwrite(slotB, keptB, oldB, nextD);

@@ -612,8 +612,9 @@ xg_port_test(partswaptest src/mdec/test/partswaptest.c PORT src/mdec/mdec.c src/
 # LIBPRESS's world of its own: fresh, no ResetCallback inside, callbacks and staging kept apart.
 xg_port_test(mdec_pressworldtest src/mdec/test/pressworldtest.c PORT src/mdec/libpress.c src/mdec/mdec.c
     src/mdec/vlc.c)
-# Save states (port/src/system/savestate.h): the codec on memory-like data and damaged input.
-xg_port_test(state_codectest src/system/test/statecodectest.c PORT src/system/statecodec.c)
+# Save states: the codec on memory-like data and damaged input, and libc's seed through savestate.c (included).
+xg_port_test(state_codectest src/system/test/statecodectest.c GC
+    PORT src/system/statecodec.c src/system/libc.c LIBS SDL3::SDL3)
 xg_port_test(stateharnesstest src/system/test/stateharnesstest.c)
 xg_port_test(staterequesttest src/system/test/staterequesttest.c GC PORT src/system/savestate.c LIBS SDL3::SDL3)
 # The interrupt side's and SPU's world (system/world.c) against stub parts: create, destroy, allocation failures.

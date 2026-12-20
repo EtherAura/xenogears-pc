@@ -181,19 +181,16 @@ std::string details(int i, bool newest) {
 
 // One slot's cell in the grid: its picture, its number under it. A frame when it is the selected
 // slot (F7 and F8's), a brighter one under the cursor; a gold corner on the newest.
-bool slotCell(int i, bool selected, bool newest, float w, float h, int* cursor) {
+bool slotCell(int i, bool selected, bool newest, float w, float h, StateSlotPreview& preview) {
     float u = scale();
     const Slot& s = S.slot[i];
     ImGui::PushID(i);
     bool pressed = ImGui::Selectable("##slot", selected, 0, ImVec2(w, h + 14 * u));
     ImGuiContext& g = *ImGui::GetCurrentContext();
-    bool nav = ImGui::IsItemFocused() && g.NavCursorVisible;
+    bool focused = ImGui::IsItemFocused();
     bool hovered = ImGui::IsItemHovered();
-    if (hovered && (g.IO.MouseDelta.x != 0 || g.IO.MouseDelta.y != 0)) {
-        cursor[1] = i;
-    } else if (nav) {
-        cursor[0] = i;
-    }
+    bool mouseMoved = g.IO.MouseDelta.x != 0 || g.IO.MouseDelta.y != 0;
+    bool nav = preview.recordCell(i, focused, g.NavCursorVisible, hovered, mouseMoved);
     if (S.focus > 0 && selected) {
         ImGui::FocusItem(); // the cursor starts on the selected slot, not on the page's first control
     }
@@ -307,7 +304,10 @@ void statesSection() {
     int newest = newestSlot();
     char label[96], date[32];
 
-    if (opt::row("New save")) {
+    const char* const newSaveHint =
+        N_("F7 saves to the selected slot and F8 loads it; F9 and Shift+F9 choose the slot. Shift+F7 undoes the "
+           "last save over a slot, Shift+F8 the last load.");
+    if (opt::row("New save", nullptr, 0, newSaveHint)) {
         const NewStateSave newSave(STATE_SLOTS, filled, [](int slot) { return S.slot[slot].info.savedAt; });
         const int next = newSave.destination();
         snprintf(label, sizeof label, tr("Save to slot %d"), next);
@@ -322,8 +322,7 @@ void statesSection() {
         } else {
             hint("Saves to the first empty slot, slot %d, and makes it the selected slot.", next);
         }
-        hint("F7 saves to the selected slot and F8 loads it; F9 and Shift+F9 choose the slot. Shift+F7 undoes the "
-             "last save over a slot, Shift+F8 the last load.");
+        hint(newSaveHint);
     }
 
     if (opt::plain()) {
@@ -332,14 +331,14 @@ void statesSection() {
         float room = ImGui::GetContentRegionAvail().x - left - gap * (GRID_COLUMNS - 1);
         float w = floorf(fminf(64 * u, room / GRID_COLUMNS));
         float h = floorf(w * 3 / 4);
-        int cursor[2] = {0, 0}; // the slot under the keyboard's or gamepad's cursor, and under a moving mouse
+        StateSlotPreview preview(S.cursor);
         for (int i = 1; i <= STATE_SLOTS; i++) {
             int column = (i - 1) % GRID_COLUMNS;
             if (column == 0) {
                 markBlock();
                 // The description: the slot the cursor is on in this row (as it was last frame).
                 int row = (i - 1) / GRID_COLUMNS;
-                int shown = S.cursor >= 1 && (S.cursor - 1) / GRID_COLUMNS == row ? S.cursor : i;
+                int shown = preview.shownInRow(row, GRID_COLUMNS);
                 hint("%s", details(shown, shown == newest).c_str());
                 hint("Choose a slot to load it, save to it or delete it. The framed slot is the selected one, which "
                      "F7 saves to and F8 loads; the gold corner marks the newest state.");
@@ -382,22 +381,23 @@ void statesSection() {
             } else {
                 ImGui::SameLine(0, gap);
             }
-            if (slotCell(i, i == slotActions.selected(), i == newest, w, h, cursor)) {
+            if (slotCell(i, i == slotActions.selected(), i == newest, w, h, preview)) {
                 sfx::play(sfx::CHOOSE);
                 slotActions.select(i, stateSelectSlot);
                 S.message[0] = '\0';
                 S.actions = true;
             }
         }
-        if (cursor[1] != 0) S.cursor = cursor[1];
-        else if (cursor[0] != 0) S.cursor = cursor[0];
+        S.cursor = preview.nextCursor();
         if (S.focus > 0) S.focus--;
         if (S.message[0] != '\0') {
             textLines(S.message);
         }
     }
 
-    if (opt::row("Last load")) {
+    const char* const lastLoadHint =
+        N_("Loading a state keeps the game as it was just before; this goes back to it. Shift+F8.");
+    if (opt::row("Last load", nullptr, 0, lastLoadHint)) {
         const Slot& undo = S.slot[STATE_UNDO];
         const UndoLastStateLoad lastLoad(undo.known, undo.info.exists != 0, undo.info.usable != 0);
         const bool canUndo = lastLoad.available();
@@ -413,10 +413,13 @@ void statesSection() {
             hint("Back to the game as it was when a state was last loaded (%s, %s). Shift+F8.", date,
                  undo.info.label);
         } else {
-            hint("Loading a state keeps the game as it was just before; this goes back to it. Shift+F8.");
+            hint(lastLoadHint);
         }
     }
-    if (opt::row("Last save")) {
+    const char* const lastSaveHint =
+        N_("A save over a slot keeps the state it replaces, until the next such save. This puts that "
+           "state back in its slot. Shift+F7.");
+    if (opt::row("Last save", nullptr, 0, lastSaveHint)) {
         const Slot& kept = S.slot[STATE_REPLACED];
         const UndoLastStateSave undo(S.replacedSlot, kept.known, kept.info.exists != 0);
         const bool canUndo = undo.available();
@@ -437,8 +440,7 @@ void statesSection() {
             hint("Puts back the state that the last save over slot %d replaced (%s, %s). The same again brings "
                  "the newer state back. Shift+F7.", S.replacedSlot, date, kept.info.label);
         } else {
-            hint("A save over a slot keeps the state it replaces, until the next such save. This puts that "
-                 "state back in its slot. Shift+F7.");
+            hint(lastSaveHint);
         }
     }
     opt::specRow("state_buttons");
@@ -534,9 +536,10 @@ void statesSection() {
         }
         textLines(q);
         auto deleteSlot = [](int slot) {
-            stateDeleteSlot(slot);
-            snprintf(S.message, sizeof S.message, tr("Slot %d deleted."), slot);
-            readSlots();
+            S.message[0] = '\0';
+            deleteConfirmedSlot(slot, stateDeleteSlot, readSlots, [](int deletedSlot) {
+                snprintf(S.message, sizeof S.message, tr("Slot %d deleted."), deletedSlot);
+            });
         };
         if (ImGui::Button(tr("Yes"))) {
             sfx::play(sfx::CHOOSE);

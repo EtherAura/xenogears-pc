@@ -125,6 +125,38 @@ class Judgement(unittest.TestCase):
         self.assertAlmostEqual(lab.under_picker(log), 2.94, places=2)
         self.assertEqual(lab.judge(log, PKG, LIT), [])
 
+    def test_menu_reopens_after_back(self):
+        for pid in (11773, 14991):
+            with self.subTest(pid=pid):
+                log = "\n".join([
+                    line(11773, "xenogears", lab.WINDOW, at="07:53:21.646"),
+                    line(11773, "xenogears", lab.SETUP_SHOWN, at="07:53:21.811"),
+                    line(11773, "xenogears", lab.PICKER_CLOSED, at="07:54:14.435"),
+                    line(pid, "xenogears", lab.SETUP_SHOWN, at="07:55:53.856"),
+                ])
+                self.assertIsNone(lab.first_picture(log))
+                self.assertAlmostEqual(lab.under_picker(log), 0.165, places=3)
+                self.assertEqual(lab.judge(log, PKG, LIT), [])
+
+    def test_second_process_cannot_complete_first_start(self):
+        log = "\n".join([
+            line(10, "xgport", lab.PICKER_CLOSED),
+            line(10, "xenogears", lab.WINDOW),
+            line(11, "xenogears", lab.SETUP_SHOWN),
+        ])
+        self.assertIsNone(lab.first_picture(log))
+        self.assertIsNone(lab.under_picker(log))
+        self.assertEqual(lab.judge(log, PKG, LIT), ["the setup screen never drew"])
+
+    def test_under_picker_across_midnight(self):
+        log = "\n".join([
+            line(10, "xenogears", lab.WINDOW, at="23:59:59.850"),
+            line(10, "xenogears", lab.SETUP_SHOWN, at="00:00:00.050"),
+            line(10, "xgport", lab.PICKER_CLOSED, at="00:00:10.100"),
+        ])
+        self.assertAlmostEqual(lab.under_picker(log), 0.2, places=3)
+        self.assertIsNone(lab.first_picture(log))
+
     def test_setup_screen_never_drew(self):
         log = "\n".join(l for l in GOOD.splitlines() if lab.SETUP_SHOWN not in l)
         self.assertEqual(lab.judge(log, PKG, LIT), ["the setup screen never drew"])

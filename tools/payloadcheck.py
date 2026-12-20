@@ -97,6 +97,7 @@ import payload_pe
 
 ROOT = Path(__file__).resolve().parent.parent
 ALLOW = ROOT / "tools" / "payload_allow.txt"
+MIN_INFORMATIVE_BYTES = 4
 BATTLING_LABEL = b"PLAYER1 VS PLAYER2"
 BATTLING_SOURCE = ("port", "port/src/ui/l10n.cpp")
 
@@ -212,7 +213,7 @@ def retail_images(ver: str, complete: bool = False) -> dict[str, bytes]:
 
 
 def informative(w: bytes) -> bool:
-    return len(set(w)) >= 4 and len(w) - w.count(0) >= 4
+    return len(set(w)) >= MIN_INFORMATIVE_BYTES and len(w) - w.count(0) >= MIN_INFORMATIVE_BYTES
 
 
 def windows(images: dict[str, bytes], n: int) -> set[bytes]:
@@ -320,9 +321,12 @@ def tool(name: str, exe: Path) -> str:
 def sections(exe: Path, objdump: str | None = None) -> list[tuple[int, int, int, str, bool]]:
     """(file offset, size, address, name, loaded) of the executable's sections with contents in the file."""
     out = []
-    text = subprocess.run([objdump or tool("objdump", exe), "-h", str(exe)], capture_output=True, text=True).stdout
+    objdump = objdump or tool("objdump", exe)
+    result = subprocess.run([objdump, "-h", str(exe)], capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError(f"{objdump} -h failed for {exe} (exit {result.returncode})")
     for m in re.finditer(r"^\s*\d+\s+(\S+)\s+([0-9a-f]+)\s+([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)[^\n]*\n\s*([^\n]*)",
-                         text, re.M):
+                         result.stdout, re.M):
         flags = m.group(5)
         if "CONTENTS" in flags:
             out.append((int(m.group(4), 16), int(m.group(2), 16), int(m.group(3), 16), m.group(1), "ALLOC" in flags))
@@ -375,6 +379,8 @@ def audit() -> int:
                          "executable is then also checked for paths of the build machine, with or without this)")
     ap.add_argument("--sdl3", action="store_true", help="audit a Release SDL3.dll with the SDL3 MinGW build's map and objects")
     a = ap.parse_args()
+    if a.min < MIN_INFORMATIVE_BYTES:
+        ap.error(f"--min must be at least {MIN_INFORMATIVE_BYTES} bytes")
     if a.sdl3 and (not a.exe or not a.ver or not a.dist):
         ap.error("--sdl3 requires --exe, --ver and --dist")
 
@@ -387,9 +393,17 @@ def audit() -> int:
     if exe is not None and not a.exe:
         # A shared-library build (XG_SHARED): the executable is a launcher, the game is the library.
         lib = exe.parent / "libxenogears.so"
-        needed = subprocess.run(["objdump", "-p", str(exe)], capture_output=True, text=True).stdout if lib.exists() else ""
-        if re.search(r"^\s*NEEDED\s+libxenogears\.so\s*$", needed, re.M):
-            exe = lib
+        if lib.exists():
+            try:
+                probe = subprocess.run(["objdump", "-p", str(exe)], capture_output=True, text=True)
+            except OSError as e:
+                print(f"payload: objdump -p failed to inspect dependencies of {exe}: {e}")
+                return 2
+            if probe.returncode:
+                print(f"payload: objdump -p failed to inspect dependencies of {exe} (exit {probe.returncode})")
+                return 2
+            if re.search(r"^\s*NEEDED\s+libxenogears\.so\s*$", probe.stdout, re.M):
+                exe = lib
     if exe is None or not exe.exists():
         print(f"payload: no executable in {build}")
         return 2
@@ -465,6 +479,12 @@ def audit() -> int:
     objs = sdl3_objects(build) if a.sdl3 else objects(build)
     if a.sdl3 and not objs:
         raise ValueError("missing objects from the SDL3 shared build")
+    # Without loaded file contents, attribute() could exempt every run as symbol names.
+    secs = sections(exe, objdump)
+    if not any(is_loaded and size > 0 and offset + size <= len(data) for offset, size, _, _, is_loaded in secs):
+        if a.sdl3:
+            raise ValueError("SDL3.dll has no readable PE sections")
+        raise ValueError(f"{objdump} -h found no readable loaded sections in {exe}")
     # Whose objects explain a run: the build's. An executable with both engines has two halves, each explained by
     # its own engine's objects (scopes: the engine's name, the address ranges of its part in the image, its
     # evidence); a run in neither half is explained by none (NONE).
@@ -480,7 +500,7 @@ def audit() -> int:
         if not image_map.is_file():
             raise ValueError(f"no link map of the executable with both engines: {image_map}")
         map_text = image_map.read_text(errors="replace")
-        loaded = sorted((vma, vma + size) for _, size, vma, _, is_loaded in sections(exe, objdump) if is_loaded and vma)
+        loaded = sorted((vma, vma + size) for _, size, vma, _, is_loaded in secs if is_loaded and vma)
         for part, release, folder, engine in engine_parts(build):
             ranges = engine_part.part_ranges(map_text, part, loaded)
             its = objs if folder == build else objects(folder)
@@ -504,9 +524,6 @@ def audit() -> int:
     else:
         # SDL3 allowances require mapped bytes. Do not infer origins from symbols or windows.
         scopes.append(("", None, NONE if a.sdl3 else evidence(build, objs)))
-    secs = sections(exe, objdump)
-    if a.sdl3 and not secs:
-        raise ValueError("SDL3.dll has no readable PE sections")
     ordinals = payload_pe.export_ordinals(data, secs) if a.sdl3 else None
     if pe:
         origins = payload_pe.Origins(build, payload_pe.verified_map(exe), objs, part_texts or None)
@@ -551,17 +568,29 @@ def audit() -> int:
                         return index
         return -1
 
-    def attribute(start: int, end: int) -> Iterator[tuple[int, int, tuple[str, str, str]]]:
-        """(start, end, attribution) spans of an executable run: the whole run to the
+    def section_runs() -> Iterator[tuple[int, int, tuple | None]]:
+        """Split before choosing a scope or applying allowances so names cover only their section or gap."""
+        for start, end in found:
+            while start < end:
+                sec = next((x for x in secs if x[0] <= start < x[0] + x[1]), None)
+                if a.sdl3:
+                    stop = end  # SDL3 uses mapped origins and never exempts names.
+                elif sec is None:
+                    stop = min((off for off, size, *_ in secs if size and start < off < end), default=end)
+                else:
+                    stop = min(end, sec[0] + sec[1])
+                yield start, stop, sec
+                start = stop
+
+    def attribute(start: int, end: int, sec, which: int) -> Iterator[tuple[int, int, tuple[str, str, str]]]:
+        """(start, end, attribution) spans within one section or gap: the whole span to the
         object that defines the symbol covering most of it; else each byte to the best object
         holding a window over it, or the aligned pool constant it lies in ('other' when none does).
         Each attribution is (category, source, symbol or '-')."""
         if a.sdl3:
             yield start, end, ("other", "no object holds these bytes", "-")
             return
-        which = scope_at(start)
         defined, holder, pooled = scopes[which][2] if which >= 0 else NONE
-        sec = next((x for x in secs if x[0] <= start < x[0] + x[1]), None)
         if sec is None:
             # Outside every section with contents: the symbol and string tables, which objdump -h
             # leaves out (identifiers of our own source, the SDK's function names).
@@ -664,19 +693,15 @@ def audit() -> int:
             out.append((at, hi, key))
         return out
 
-    for start, end in found:
-        sec = next((x for x in secs if x[0] <= start < x[0] + x[1]), None)
+    for start, end, sec in section_runs():
         pieces = [(0, end - start, None)]
         if ordinals and ordinals[0] <= start < end <= ordinals[1]:
             pieces = [(0, end - start, ("library", "library/SDL3/PE-exports", "ordinals"))]
         elif origins and sec and sec[4]:
             offset, size, address, name, _ = sec
             if mapped_elf:
-                stop = min(end, offset + size)
-                pieces = list(origins.pieces(address + start - offset, data[start:stop], name, address,
+                pieces = list(origins.pieces(address + start - offset, data[start:end], name, address,
                                              image[offset:offset + size]))
-                if stop < end:
-                    pieces.append((stop - start, end - start, None))
             else:
                 pieces = origins.pieces(address + start - offset, data[start:end])
         if shared_scope is not None and sec and sec[4]:
@@ -684,7 +709,7 @@ def audit() -> int:
         for lo, hi, key in pieces:
             first, stop = start + lo, start + hi
             which = scope_at(first)
-            spans = [(first, stop, key)] if key else attribute(first, stop)
+            spans = [(first, stop, key)] if key else attribute(first, stop, sec, which)
             attrs: dict[tuple[str, str, str], int] = {}
             for left, right, k in spans:
                 nbytes = right - left

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import sys
 import tempfile
+import tokenize
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -129,6 +130,16 @@ class Reads(unittest.TestCase):
         self.assertEqual([(u.name, u.prefix) for u in scan.uses],
                          [("XG_WORDS", False), ("XG_TOOLISH", False), ("XG_ANDROID_NAME_", True)])
 
+    def test_python_fstring_families(self):
+        scan = scan_of({}, {"tools/t.py": 'x = f"XG_ANDROID_NAME_{fd}"\ny = f"XG_TEXT_IMAGE{disc}"\n'})
+        self.assertEqual([(u.name, u.prefix) for u in scan.uses],
+                         [("XG_ANDROID_NAME_", True), ("XG_TEXT_IMAGE", True)])
+
+    @unittest.skipUnless(hasattr(tokenize, "FSTRING_MIDDLE"), "requires separate f-string literal tokens")
+    def test_python_fstring_escaped_brace(self):
+        scan = scan_of({}, {"tools/t.py": 'x = f"XG_TOOLISH{{literal}}"\n'})
+        self.assertEqual([(u.name, u.prefix) for u in scan.uses], [("XG_TOOLISH", False)])
+
     def test_lua_inline_comment(self):
         with tempfile.TemporaryDirectory(dir=envcheck.ROOT) as directory:
             root = Path(directory)
@@ -158,6 +169,13 @@ class Checks(unittest.TestCase):
         self.assertEqual(problems(files, tools={"tools/t.py": 'os.environ.get("XG_TOOLISH")\n'},
                                   registry=registry, full=True), [])
         self.assertEqual(problems(files, registry=registry, full=False), [])
+
+    def test_full_tool_row_at_fstring_end(self):
+        registry = "XG_TOOLISH tool path a tool's path\n"
+        tools = {"tools/t.py": 'x = f"{v} XG_TOOLISH"\n'}
+        scan = scan_of({}, tools)
+        self.assertEqual([(u.name, u.prefix) for u in scan.uses], [("XG_TOOLISH", False)])
+        self.assertEqual(problems({}, tools, registry=registry, full=True), [])
 
     def test_unregistered(self):
         files = dict(self.every, **{"port/src/b.c": ENV + 'int b = envFlag("XG_NOWHERE");\n'})
@@ -209,6 +227,38 @@ class Checks(unittest.TestCase):
         self.assertIn("port/src/s.c:3: XG_WINDOW_WIDTH is setting window_width's override", text)
         self.assertIn("XG_WORDS is also setting words's override", text)
         self.assertNotIn("tools/t.py", text)
+
+    def scan_settings(self, source):
+        with tempfile.TemporaryDirectory(dir=envcheck.ROOT) as directory:
+            root = Path(directory)
+            path = root / "port/src/a.c"
+            path.parent.mkdir(parents=True)
+            path.write_text(ENV + 'void f(void) {\n    envText("XG_WORDS");\n    ' + source + '\n}\n')
+            with patch.object(envcheck, "ROOT", root):
+                scan = envcheck.scan_tree()
+        rows, errors = envcheck.parse_registry("XG_WORDS developer text some text\n")
+        self.assertEqual(errors, [])
+        return scan, envcheck.check(rows, scan, full=False, raw_allowed={})
+
+    def test_commented_settings_calls(self):
+        for comment in ('// settingsGet("words");', '/* settingsGet("words"); */'):
+            with self.subTest(comment=comment):
+                scan, errors = self.scan_settings('puts("label"); ' + comment)
+                self.assertEqual(scan.called_keys, set())
+                self.assertEqual(scan.keys, set())  # No call to make "label" a candidate key.
+                self.assertEqual(errors, [])
+
+                scan, errors = self.scan_settings('settingsGet("other"); ' + comment)
+                self.assertEqual(scan.called_keys, {"other"})
+                self.assertEqual(errors, [])
+
+    def test_real_settings_calls(self):
+        for prefix in ('', 'puts("//"); ', 'puts("/*"); '):
+            with self.subTest(prefix=prefix):
+                scan, errors = self.scan_settings(prefix + 'settingsGet("words");')
+                self.assertEqual(scan.called_keys, {"words"})
+                self.assertEqual(errors, [
+                    "port/src/system/env_switches.txt:1: XG_WORDS is also setting words's override: one name, two readers"])
 
     def test_stale(self):
         registry = REGISTRY.replace("XG_WORDS ", "XG_UNREAD         developer text   nothing reads it\nXG_WORDS ")

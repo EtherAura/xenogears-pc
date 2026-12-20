@@ -1427,6 +1427,7 @@ void checkCategoryStepping() {
 }
 
 void frame(int section, const char* query = nullptr, bool clipped = false) {
+    menu::opt::searchTestMatches.clear();
     if (query) snprintf(menu::opt::query, sizeof menu::opt::query, "%s", query);
     ImGui::NewFrame();
     ImGui::SetNextWindowSize(ImVec2(800, 650));
@@ -1439,11 +1440,92 @@ void frame(int section, const char* query = nullptr, bool clipped = false) {
 }
 
 bool matched(int section, const char* group, const char* label) {
-    for (const auto& entry : menu::opt::entries) {
-        if (entry.section == section && entry.group == group && entry.label == label &&
-            menu::opt::matchesQuery(&entry, entry.label.c_str())) return menu::opt::matches > 0;
+    for (const auto& result : menu::opt::searchTestMatches) {
+        if (result.section == section && result.group == group && result.label == label) return true;
     }
     return false;
+}
+
+// Query the cached index on visible frames, even when the frame that built it was clipped.
+void checkSaveStateShortcuts(bool clipped) {
+    using namespace menu;
+    frame(SEARCH, "Shift+F9");
+    expect(matched(STATES, "Save states", "New save"),
+           clipped ? "clipped index: Shift+F9 -> New save" : "ordinary index: Shift+F9 -> New save");
+    frame(SEARCH, "Shift+F8");
+    expect(matched(STATES, "Save states", "Last load"),
+           clipped ? "clipped index: Shift+F8 includes Last load" : "ordinary index: Shift+F8 includes Last load");
+    frame(SEARCH, "Shift+F7");
+    expect(matched(STATES, "Save states", "Last save"),
+           clipped ? "clipped index: Shift+F7 includes Last save" : "ordinary index: Shift+F7 includes Last save");
+}
+
+void checkSaveStateSearch() {
+    using namespace menu;
+    const std::string previousQuery = opt::query;
+    const bool previousChangedOnly = opt::changedOnly;
+    const char* buttons = settingsGet("state_buttons");
+    const auto previousButtons = buttons ? std::optional<std::string>(buttons) : std::nullopt;
+
+    settingsSetInt("state_buttons", 1);
+    expect(opt::changed("state_buttons") && !opt::changed("rewind"),
+           "Save state buttons is changed and Rewind is at its default");
+    opt::changedOnly = true;
+    frame(SEARCH, "save states");
+    expect(opt::entryFor(STATES, "", "Save states", "Save state buttons") &&
+               opt::entryFor(STATES, "", "Save states", "Rewind"),
+           "Only changed keeps Save state buttons and Rewind indexed");
+    expect(matched(STATES, "Save states", "Save state buttons"), "Only changed finds Save state buttons");
+    expect(!matched(STATES, "Save states", "Rewind"), "Only changed excludes Rewind");
+
+    opt::changedOnly = false;
+    frame(SEARCH);
+    expect(matched(STATES, "Save states", "Save state buttons"), "Every setting finds Save state buttons");
+    expect(matched(STATES, "Save states", "Rewind"), "Every setting finds Rewind");
+
+    if (previousButtons) settingsSet("state_buttons", previousButtons->c_str());
+    else settingsUnset("state_buttons");
+    opt::changedOnly = previousChangedOnly;
+    frame(SEARCH, previousQuery.c_str());
+}
+
+void checkStateButtons() {
+    using namespace menu;
+    constexpr char key[] = "state_buttons";
+    auto findsButtons = [&](const char* query) {
+        frame(SEARCH, query);
+        const auto* row = opt::entryFor(STATES, "", "Save states", "Save state buttons");
+        if (!row || row->keys != key) return false;
+        for (const auto& result : opt::searchTestMatches) {
+            if (result.section == row->section && result.submenu.empty() &&
+                result.group == row->group && result.label == row->label) return true;
+        }
+        return false;
+    };
+    expect(findsButtons(key), "state_buttons finds States > Save states > Save state buttons");
+    expect(findsButtons("Select+R1"), "Select+R1 finds States > Save states > Save state buttons");
+
+    const auto* buttons = opt::findSpec(key);
+    expect(buttons && buttons->get && buttons->set, "Save state buttons has spec callbacks");
+    if (!buttons || !buttons->get || !buttons->set) return;
+    const bool inMemory = settingsPath() == nullptr; // The input setter calls settingsSave().
+    expect(inMemory, "Save state buttons uses in-memory settings");
+    if (!inMemory) return;
+
+    const char* value = settingsGet(key);
+    const auto previous = value ? std::optional<std::string>(value) : std::nullopt;
+    if (previous) settingsUnset(key);
+    expect(buttons->showNow() == "Off" && buttons->showDefault() == "Off" && !stateButtonsOn(),
+           "Save state buttons starts at its Off default");
+    buttons->set(buttons->arg, 1);
+    expect(buttons->showNow() == "On" && opt::changed(key), "Save state buttons reads On and is changed");
+    expect(stateButtonsOn() != 0, "Save state buttons spec setter enables the gamepad shortcuts");
+    opt::reset(key);
+    expect(buttons->showNow() == "Off" && !opt::changed(key), "Save state buttons resets to Off and is unchanged");
+    expect(stateButtonsOn() == 0, "Save state buttons reset disables the gamepad shortcuts");
+
+    if (previous) settingsSet(key, previous->c_str());
+    else settingsUnset(key);
 }
 
 void printEntry(int section, const char* label) {
@@ -1520,7 +1602,9 @@ void checkSearch() {
     shaderChainSetPath("builtin:movie-smooth.slangp"); // No device, so this only updates the in-memory selection.
 
     queueSearchTestImport();
+    opt::indexReady = false;
     frame(SEARCH, "threshold");
+    expect(opt::indexReady, "ordinary frame rebuilt the index");
     expect(baseline ? !searchTestImportReady() && searchTestImportCount() == 1
                     : searchTestImportReady() && searchTestImportCount() == 0,
            baseline ? "lane tip consumes unmatched import during first search"
@@ -1547,6 +1631,9 @@ void checkSearch() {
     expect(matched(PACKS, "Pack folders", "Texture pack"), "ordinary index: replacement draws -> Texture pack");
     frame(SEARCH, "gives way");
     expect(matched(DISPLAY, "Movies", "Movie shader"), "ordinary index: gives way -> Movie shader");
+    checkSaveStateSearch();
+    checkSaveStateShortcuts(false);
+    checkStateButtons();
 
     constexpr char bugFixKey[] = "original_bug_fixes";
     frame(SEARCH, bugFixKey);
@@ -1647,6 +1734,7 @@ void checkSearch() {
         frame(SEARCH, "shimmer"); // only in Anisotropic filtering's description
         expect(matched(DISPLAY, "Quality", "Anisotropic filtering"), "clipped index: shimmer -> Anisotropic filtering");
     }
+    checkSaveStateShortcuts(true);
     frame(SEARCH, "threshold");
     expect(matched(CONTROLS, "Controller", "Stick dead zone") != baseline,
            baseline ? "clipped lane tip: threshold misses Stick dead zone" : "clipped index: threshold -> Stick dead zone");
@@ -1682,7 +1770,12 @@ void checkSearch() {
 
 int main(int argc, char** argv) {
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_SETTINGS", "none", true);
+    // Earlier menu frames can read and cache the input setting before the callback test.
+    std::optional<std::string> previousStateButtonsEnv;
+    if (const char* value = SDL_getenv("XG_STATE_BUTTONS")) previousStateButtonsEnv = value;
+    SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "XG_STATE_BUTTONS");
     SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "XG_ORIGINAL_BUG_FIXES");
+    SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "XG_REWIND");
     SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "XG_SPEEDUP");
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_PACK_DIR", "none", true);
     ImGui::CreateContext();
@@ -1737,5 +1830,10 @@ int main(int argc, char** argv) {
 #endif
 
     ImGui::DestroyContext();
+    if (previousStateButtonsEnv) {
+        expect(SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_STATE_BUTTONS",
+                                          previousStateButtonsEnv->c_str(), true),
+               "restore XG_STATE_BUTTONS");
+    }
     return failures != 0;
 }

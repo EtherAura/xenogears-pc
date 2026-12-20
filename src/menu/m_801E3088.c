@@ -826,6 +826,12 @@ void restoreSaveGameData(MenuSaveGame* save, MenuContext_330* ctx) {
         *(MenuSaveGearEquip*)dst = src->m0_equip;
         *(MenuSaveGearWeapons*)&dst->m10_weaponStatusMask = src->m10_weapons;
         *(s32*)&dst->m5C_extraFileIndex = src->m28_weaponStats;
+#ifdef PLATFORM_PC
+        /* Accessory bonuses cache the agility penalty before retail restores the allowance. */
+        if (pcGameplayOriginalBugFixes()) {
+            dst->m75_weightAllowance = src->m3A_weightAllowance;
+        }
+#endif
         applyGearFrameStats(ctx, i);
         applyGearArmorStats(ctx, i);
         applyGearEngineStats(ctx, i);

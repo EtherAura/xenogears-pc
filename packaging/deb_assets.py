@@ -157,7 +157,7 @@ def depends_entries(depends: str) -> list[dict]:
     for group, text in enumerate(part.strip() for part in depends.split(",") if part.strip()):
         for position, alternative in enumerate(text.split("|")):
             normalized = " ".join(alternative.split())
-            m = re.fullmatch(r"([a-z0-9][a-z0-9+.-]+)(?::\S+)?\s*(?:\((.+)\))?", normalized)
+            m = re.fullmatch(r"([a-z0-9][a-z0-9+.-]+)(?::[a-z0-9-]+)?\s*(?:\((.+)\))?", normalized)
             if not m:
                 raise AssetError(f"Depends entry {alternative.strip()!r} is not a Debian dependency")
             entries.append({"name": m[1], "constraint": (m[2] or "").strip(),

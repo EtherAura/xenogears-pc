@@ -138,36 +138,50 @@ def stamp(line: str) -> float | None:
     return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else None
 
 
-def first_picture(log: str) -> float | None:
-    """Seconds from the picker's close to the setup screen's first frame, None without both."""
-    closed = shown = None
+def setup_markers(log: str) -> dict[str, float]:
+    """First occurrence of each startup marker in the first game process, in log order.
+    Robo can relaunch the app during a single test, or reopen a menu it already drew."""
+    pid = None
+    markers = {}
     for line in log.splitlines():
-        if closed is None and PICKER_CLOSED in line:
-            closed = stamp(line)
-        elif closed is not None and SETUP_SHOWN in line:
-            shown = stamp(line)
-            break
-    if closed is None or shown is None:
+        for marker in (PICKER_CLOSED, WINDOW, SETUP_SHOWN):
+            if marker in markers or marker not in line:
+                continue
+            match = asc.LINE.match(line)
+            if not match or match[4] not in ("xenogears", "xgport") or marker not in match[5]:
+                continue
+            at = stamp(line)
+            if at is None:
+                continue
+            if pid is None:
+                pid = match[1]
+            if match[1] == pid:
+                markers[marker] = at
+                if len(markers) == 3:
+                    return markers
+    return markers
+
+
+def first_picture(log: str) -> float | None:
+    """Seconds from picker close to the first setup frame, only if it came after close."""
+    times = setup_markers(log)
+    order = list(times)
+    if PICKER_CLOSED not in times or SETUP_SHOWN not in times or order.index(SETUP_SHOWN) < order.index(PICKER_CLOSED):
         return None
-    return (shown - closed) % 86400  # (across midnight)
+    return (times[SETUP_SHOWN] - times[PICKER_CLOSED]) % 86400  # across midnight
 
 
 def under_picker(log: str) -> float | None:
-    """Seconds from the game's window to the setup screen's first frame when that frame came before the
-    picker closed (Android 13 on the Pixel 7 opens the picker late, and the game draws beneath it), else
-    None."""
-    window = shown = None
-    for line in log.splitlines():
-        if PICKER_CLOSED in line:
+    """Seconds from window to first setup frame if the picker was still open."""
+    order = []
+    times = setup_markers(log)
+    for marker in times:
+        if marker == PICKER_CLOSED:
             break
-        if window is None and WINDOW in line:
-            window = stamp(line)
-        elif window is not None and SETUP_SHOWN in line:
-            shown = stamp(line)
-            break
-    if window is None or shown is None:
+        order.append(marker)
+    if order != [WINDOW, SETUP_SHOWN]:
         return None
-    return (shown - window) % 86400
+    return (times[SETUP_SHOWN] - times[WINDOW]) % 86400
 
 
 def judge(log: str, package: str, lit: float | None) -> list[str]:
@@ -179,11 +193,12 @@ def judge(log: str, package: str, lit: float | None) -> list[str]:
         problems.append("the app showed its crash report")
     if LOST in log:
         problems.append("the graphics device was lost")
-    if PICKER_CLOSED not in log:
+    times = setup_markers(log)
+    if PICKER_CLOSED not in times:
         problems.append("the app never saw the folder picker close (Back did not reach it, or the app was gone)")
-    if WINDOW not in log:
+    if WINDOW not in times:
         problems.append("the game did not open its window")
-    elif SETUP_SHOWN not in log:
+    elif SETUP_SHOWN not in times:
         problems.append("the setup screen never drew")
     if lit is None:
         problems.append("no screenshot")

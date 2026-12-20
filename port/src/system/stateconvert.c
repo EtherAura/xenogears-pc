@@ -1730,22 +1730,26 @@ static const char* fnTarget(const CRules* R, const char* ident, char* buf, size_
     return buf;
 }
 
-/* Rules.history: the values and reset rules of the newer build's member (type, key) or variable, in the
- * order they apply (forward: by revision; backward: the other way). */
-static int32_t history(Ctx* c, const CRules* R, int32_t tid, const char* key, const char* var, const StRule** out,
-                       int32_t max) {
+/* Rules.history: count every values or reset rule of the newer build's member (type, key) or variable.
+ * When they fit, return them in application order (forward: by revision; backward: the other way). */
+static int32_t history(const CRules* R, int32_t tid, const char* key, const char* var, const StRule** out, int32_t cap) {
     int32_t n = 0;
     if (var) {
-        for (int32_t i = 0; i < R->varHist.n && n < max; i++) {
-            if (strcmp(R->varHist.e[i].cur, var) == 0) out[n++] = R->varHist.e[i].r;
+        for (int32_t i = 0; i < R->varHist.n; i++) {
+            const NameEntry* e = &R->varHist.e[i];
+            if (strcmp(e->cur, var) != 0) continue;
+            if (n < cap) out[n] = e->r;
+            n++;
         }
     } else if (tid >= 0 && (R->forward ? R->ruledB : R->ruledA)[tid]) {
-        for (int32_t i = 0; i < R->fieldHist.n && n < max; i++) {
-            if (R->fieldHist.e[i].tid == tid && strcmp(R->fieldHist.e[i].key, key) == 0) out[n++] = R->fieldHist.e[i].r;
+        for (int32_t i = 0; i < R->fieldHist.n; i++) {
+            const FieldEntry* e = &R->fieldHist.e[i];
+            if (e->tid != tid || strcmp(e->key, key) != 0) continue;
+            if (n < cap) out[n] = e->r;
+            n++;
         }
     }
-    (void)c;
-    if (R->backward) {
+    if (R->backward && n <= cap) {
         for (int32_t i = 0; i < n / 2; i++) {
             const StRule* t = out[i];
             out[i] = out[n - 1 - i];
@@ -2198,7 +2202,30 @@ static void varLost(Ctx* c, const StVar* v, Buf* buf, int64_t off, int why) {
     }
 }
 
-#define MAX_RULES 64 /* values and reset rules of one member, more are not applied (never so many) */
+/* Apply a complete history and report whether it resets the value. Short histories need no allocation. */
+static int applyHistory(Ctx* c, int32_t tid, const char* key, const char* var, AVal* val, int32_t wt) {
+    const StRule* small[64];
+    const StRule** rs = small;
+    int32_t cap = sizeof small / sizeof *small;
+    int32_t n = history(&c->R, tid, key, var, rs, cap);
+    if (!n) return 0;
+    if (n > cap) {
+        rs = calloc((size_t)n, sizeof *rs);
+        if (!rs) {
+            fail(c, "out of memory");
+            return 0;
+        }
+        history(&c->R, tid, key, var, rs, n);
+    }
+    AVal mapped;
+    int reset = ruleValues(c, rs, n, val, wt, &mapped);
+    if (rs != small) free(rs);
+    if (!reset && !c->failed) {
+        *val = mapped;
+        warn(c, &c->notes, "values mapped by a state rule");
+    }
+    return reset;
+}
 
 static void putStruct(Ctx* c, int32_t tid, const StType* t, const AVal* val, Buf* buf, int64_t off, int32_t wt) {
     if (val->kind == AV_INT) {
@@ -2254,22 +2281,11 @@ static void putStruct(Ctx* c, int32_t tid, const StType* t, const AVal* val, Buf
         if (src != key && strcmp(src, key) != 0) warn(c, &c->notes, "renamed by a state rule");
         int32_t cwt = wtt ? writerFieldType(c, wt, src) : ST_NONE;
         if (R) {
-            const StRule* rs[MAX_RULES];
-            int32_t nr = history(c, R, R->forward ? tid : wt, R->forward ? key : src, NULL, rs, MAX_RULES);
-            if (nr) {
-                AVal mapped;
-                if (ruleValues(c, rs, nr, &child, cwt, &mapped)) {
-                    fieldLost(c, tid, wt, key, i, buf, off, LOST_RESET);
-                    continue;
-                }
-                child = mapped;
-                for (int32_t k = 0; k < nr; k++) {
-                    if (rs[k]->kind == ST_RULE_VALUES) {
-                        warn(c, &c->notes, "values mapped by a state rule");
-                        break;
-                    }
-                }
+            if (applyHistory(c, R->forward ? tid : wt, R->forward ? key : src, NULL, &child, cwt)) {
+                fieldLost(c, tid, wt, key, i, buf, off, LOST_RESET);
+                continue;
             }
+            if (c->failed) return;
             if (R->ruledB[tid] && child.kind == AV_INT && !child.num.neg && child.num.v <= 0xFFFFFFFFu &&
                 fieldFirst(&R->hashes, tid, key)) {
                 child.num = pyUint(remapHash(c, (uint32_t)child.num.v));
@@ -3116,14 +3132,22 @@ static void elementVal(Ctx* c, const APart* p, int32_t j, AVal* v, AVal* ov) {
     v->nov = 1;
 }
 
-/* encode_part's evaluation of a part, for its warnings. */
+/* encode_part's evaluation of a part, for its warnings and the strings its pointers reach. */
 static void walkPart(Ctx* c, const APart* p) {
     AVal v, ov;
+    if (p->spec == PS_PTRS) {
+        CPtr ptr;
+        for (int64_t k = 0; k < p->size && !c->failed; k += 8) {
+            uint64_t word = memU(p->mem, p->moff + k, 8);
+            if (word) encPointer(c, word, 1, &ptr); /* quiet, as in movePointer */
+        }
+        return;
+    }
     if (p->spec == PS_OTAGS) {
         for (int64_t k = 0; k < p->size; k += 8) makeVal(c, c->a.otag, p->mem, p->moff + k, 1, &v);
         return;
     }
-    if (p->spec != PS_TYPE) return; /* bytes; pointers and primitives' links encode quietly */
+    if (p->spec != PS_TYPE) return; /* bytes and primitives */
     if (!p->name) warn(c, &c->enc, "heap part of an unnamed type (same build only)");
     for (int32_t j = 0; j < p->neo && !c->failed; j++) {
         if (p->partial) {
@@ -3881,24 +3905,11 @@ static void putVariable(Ctx* c, const StVar* v, const ARec* r, const char* wid, 
     makeVal(c, wt, &c->acMem[r->chunk], r->off, 0, &val);
     CRules* R = rulesOn(c);
     if (strcmp(wid, v->id) != 0) warn(c, &c->notes, "renamed by a state rule");
-    if (R) {
-        const StRule* rs[MAX_RULES];
-        int32_t nr = history(c, R, ST_NONE, NULL, R->forward ? v->id : wid, rs, MAX_RULES);
-        if (nr) {
-            AVal mapped;
-            if (ruleValues(c, rs, nr, &val, wt, &mapped)) {
-                varLost(c, v, buf, off, LOST_RESET);
-                return;
-            }
-            val = mapped;
-            for (int32_t k = 0; k < nr; k++) {
-                if (rs[k]->kind == ST_RULE_VALUES) {
-                    warn(c, &c->notes, "values mapped by a state rule");
-                    break;
-                }
-            }
-        }
+    if (R && applyHistory(c, ST_NONE, NULL, R->forward ? v->id : wid, &val, wt)) {
+        varLost(c, v, buf, off, LOST_RESET);
+        return;
     }
+    if (c->failed) return;
     if (wt != ST_NONE && v->module && v->retail != ST_NO_RETAIL && bytesDiffer(c, wt, v->type) &&
         plainType(c, &c->a, wt) && plainType(c, &c->b, v->type)) {
         carryBytes(c, v->type, &val, buf, off, wt); /* a game variable's PS1 bytes */

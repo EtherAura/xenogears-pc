@@ -11,8 +11,11 @@ using menu::StateDeletePrompt;
 using menu::StateSlotAction;
 using menu::StateSlotActions;
 using menu::StateSlotAvailability;
+using menu::StateSlotPreview;
 using menu::UndoLastStateLoad;
 using menu::UndoLastStateSave;
+
+constexpr int slotCount = 10;
 
 static void expect(bool condition, const char* step) {
     if (!condition) {
@@ -24,16 +27,32 @@ static void expect(bool condition, const char* step) {
 struct Fixture {
     int selected = 2;
     StateSlotActions frame{selected};
+    int selectCalls = 0;
+    int cursor = 0;
     StateDeletePrompt prompt = StateDeletePrompt::None;
-    StateSlotAvailability slots[8]{};
+    StateSlotAvailability slots[slotCount + 1]{};
     std::vector<std::pair<StateSlotAction, int>> requests;
+    int refreshes = 0;
+    std::vector<int> deleteAnnouncements;
     int originalSlot = 4;
     bool keptKnown = true;
     StateSlotAvailability kept{true, false};
     int undoRequests = 0;
 
     void choose(int slot) {
-        frame.select(slot, [&](int id) { selected = id; });
+        frame.select(slot, [&](int id) {
+            ++selectCalls;
+            selected = id;
+        });
+    }
+
+    void previewGrid(int focused, bool navVisible, int hovered, bool mouseMoved) {
+        StateSlotPreview preview(cursor);
+        for (int slot = 1; slot <= slotCount; ++slot) {
+            const bool nav = preview.recordCell(slot, slot == focused, navVisible, slot == hovered, mouseMoved);
+            expect(nav == (slot == focused && navVisible), "only visible focus should draw the navigation pointer");
+        }
+        cursor = preview.nextCursor();
     }
 
     StateSlotAvailability availability() const {
@@ -46,8 +65,16 @@ struct Fixture {
                               [&](int slot) { requests.emplace_back(StateSlotAction::Save, slot); });
     }
 
-    void answerDelete(bool yes) {
-        frame.resolveDelete(yes, prompt, [&](int slot) { requests.emplace_back(StateSlotAction::Delete, slot); });
+    void answerDelete(bool yes, int removeResult = 1) {
+        frame.resolveDelete(yes, prompt, [&](int slot) {
+            menu::deleteConfirmedSlot(
+                slot,
+                [&](int id) {
+                    requests.emplace_back(StateSlotAction::Delete, id);
+                    return removeResult;
+                },
+                [&] { ++refreshes; }, [&](int id) { deleteAnnouncements.push_back(id); });
+        });
     }
 
     UndoLastStateSave undoLastSave() const {
@@ -73,6 +100,42 @@ struct Fixture {
         return undoLastLoad().activate([&]() { ++undoLoadRequests; });
     }
 };
+
+static void checkPreviewCursor() {
+    Fixture fixture;
+    fixture.previewGrid(3, true, 8, true);
+    expect(fixture.cursor == 8, "moving hover should beat earlier navigation");
+    fixture.previewGrid(8, true, 3, true);
+    expect(fixture.cursor == 3, "moving hover should beat later navigation");
+    fixture.previewGrid(7, true, 9, false);
+    expect(fixture.cursor == 7, "stationary hover should yield to visible navigation");
+    fixture.previewGrid(4, false, 4, false);
+    expect(fixture.cursor == 7, "stationary hover with hidden navigation should keep the cursor");
+    fixture.previewGrid(0, false, 0, false);
+    expect(fixture.cursor == 7, "a frame without input should keep the cursor");
+    fixture.previewGrid(5, true, 5, true);
+    expect(fixture.cursor == 5, "moving over the focused cell should preview it and keep its pointer");
+    expect(fixture.frame.selected() == 2 && fixture.selected == 2 && fixture.selectCalls == 0,
+           "previewing slots should leave the F7/F8 selection alone without calling selectSlot");
+    fixture.choose(5);
+    expect(fixture.frame.selected() == 5 && fixture.selectCalls == 1,
+           "choosing the previewed slot should select it once");
+}
+
+static void checkPreviewRows() {
+    constexpr int columns = 5;
+    StateSlotPreview endOfRow(5);
+    endOfRow.recordCell(3, false, false, true, true);
+    expect(endOfRow.shownInRow(0, columns) == 5 && endOfRow.shownInRow(1, columns) == 6,
+           "both rows should use the previous cursor while collecting this frame's input");
+    expect(endOfRow.shownInRow(1, 3) == 5, "the supplied column count should determine which row contains slot 5");
+    const StateSlotPreview startOfRow(6);
+    expect(startOfRow.shownInRow(0, columns) == 1 && startOfRow.shownInRow(1, columns) == 6,
+           "slot 6 should belong to the second row");
+    const StateSlotPreview initial(0);
+    expect(initial.shownInRow(0, columns) == 1 && initial.shownInRow(1, columns) == 6,
+           "without a cursor each row should describe its first slot");
+}
 
 static void checkAvailability() {
     Fixture fixture;
@@ -116,6 +179,39 @@ static void checkDispatch(StateSlotAction action, const char* step) {
     expect(fixture.requests.size() == 1 && fixture.requests.front() == std::make_pair(action, 7), step);
 }
 
+static void checkManualSave(int chosen, StateSlotAvailability availability, const char* step) {
+    Fixture fixture;
+    for (int slot = 1; slot <= slotCount; ++slot) {
+        fixture.slots[slot] = {true, true};
+    }
+    fixture.slots[3] = {false, false}; // New save would pick this first empty slot.
+    fixture.slots[chosen] = availability;
+    fixture.choose(chosen);
+    expect(fixture.activate(StateSlotAction::Save), "manual Save should be available for the chosen slot");
+    expect(fixture.requests.size() == 1 && fixture.requests.front() == std::make_pair(StateSlotAction::Save, chosen),
+           step);
+    expect(fixture.selected == chosen && fixture.frame.selected() == chosen,
+           "manual Save should keep the chosen slot selected");
+    expect(fixture.prompt == StateDeletePrompt::None, "manual Save should open no prompt");
+}
+
+static void checkDeleteResult(int removeResult) {
+    Fixture fixture;
+    fixture.slots[5] = {true, true};
+    fixture.choose(5);
+    expect(fixture.activate(StateSlotAction::Delete), "Delete should be available for slot 5");
+    fixture.answerDelete(true, removeResult);
+    expect(fixture.prompt == StateDeletePrompt::None, "confirming Delete should clear the prompt");
+    expect(fixture.requests.size() == 1 && fixture.requests.front() == std::make_pair(StateSlotAction::Delete, 5),
+           "confirming Delete should attempt removal of slot 5 exactly once");
+    expect(fixture.refreshes == 1, "confirming Delete should refresh once even if removal fails");
+    if (removeResult) {
+        expect(fixture.deleteAnnouncements == std::vector<int>{5}, "successful Delete should announce slot 5 once");
+    } else {
+        expect(fixture.deleteAnnouncements.empty(), "failed Delete should not announce deletion");
+    }
+}
+
 static void checkDecline() {
     Fixture fixture;
     fixture.slots[7] = {true, false};
@@ -126,6 +222,8 @@ static void checkDecline() {
     fixture.answerDelete(false);
     expect(fixture.requests.empty() && fixture.prompt == StateDeletePrompt::None,
            "declining Delete should clear the pending confirmation without a request");
+    expect(fixture.refreshes == 0 && fixture.deleteAnnouncements.empty(),
+           "declining Delete should neither refresh nor announce deletion");
 
     fixture.choose(2);
     fixture.frame = StateSlotActions(fixture.selected);
@@ -139,7 +237,6 @@ static void checkNewSave(bool slot8Filled, int expectedSlot, const char* step, i
     Fixture fixture;
     expect(fixture.selected == 2 && fixture.requests.empty(), "New save should start at slot 2 without requests");
     fixture.selected = startSelected;
-    constexpr int slotCount = 10;
     struct {
         bool filled;
         int savedAt;
@@ -233,10 +330,16 @@ static void checkUndoLastLoad() {
 }
 
 int main() {
+    checkPreviewCursor();
+    checkPreviewRows();
     checkAvailability();
     checkDispatch(StateSlotAction::Load, "Load should request slot 7 exactly once");
     checkDispatch(StateSlotAction::Save, "Save should request slot 7 exactly once");
     checkDispatch(StateSlotAction::Delete, "confirming Delete should request slot 7 exactly once");
+    checkManualSave(10, {false, false}, "manual Save should request empty slot 10 exactly once");
+    checkManualSave(1, {true, false}, "manual Save should request occupied unusable slot 1 exactly once");
+    checkDeleteResult(1);
+    checkDeleteResult(0);
     checkDecline();
     checkNewSave(false, 8, "New save should request the empty slot 8 exactly once");
     checkNewSave(true, 4, "New save should request the oldest slot 4 exactly once");

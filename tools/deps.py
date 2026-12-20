@@ -104,8 +104,16 @@ def matches(path: Path, pin: dict) -> bool:
 
 def download(url: str, out: Path) -> None:
     """The URL's bytes into out. Redirects are followed only to https."""
+    class HTTPSRedirectHandler(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            if not newurl.startswith("https://"):
+                fp.close()
+                raise DepsError(f"{url} was redirected away from https ({newurl})")
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    opener = urllib.request.build_opener(HTTPSRedirectHandler())
     request = urllib.request.Request(url, headers={"User-Agent": "xenogears-pc-deps"})
-    with urllib.request.urlopen(request, timeout=120) as response:
+    with opener.open(request, timeout=120) as response:
         if not response.geturl().startswith("https://"):
             raise DepsError(f"{url} was redirected away from https ({response.geturl()})")
         with open(out, "wb") as f:

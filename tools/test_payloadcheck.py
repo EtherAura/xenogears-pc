@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Payload gate regressions on synthetic COFF/ELF files, not retail assets."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import io
 from pathlib import Path
@@ -21,6 +21,38 @@ MINGW = shutil.which("x86_64-w64-mingw32-gcc")
 
 
 class MapTests(unittest.TestCase):
+    def recorded_map(self):
+        scratch = ROOT / 'work/payload-tests'
+        scratch.mkdir(parents=True, exist_ok=True)
+        tmp = tempfile.TemporaryDirectory(dir=scratch)
+        self.addCleanup(tmp.cleanup)
+        exe = Path(tmp.name) / 'fixture.exe'
+        exe.write_bytes(b'fixture')
+        mapping = exe.with_suffix('.exe.map')
+        mapping.write_bytes(b' .data 0x4000 0x20 first.o\r\n')
+        PE.record(exe)
+        return exe, mapping
+
+    def test_verified_map_returns_sealed_bytes_as_text(self):
+        exe, mapping = self.recorded_map()
+        read_bytes = Path.read_bytes
+
+        def replace_after_read(path):
+            data = read_bytes(path)
+            if path == mapping:
+                mapping.write_bytes(b' .data 0x4000 0x20 second.o\r\n')
+            return data
+
+        with patch.object(Path, 'read_bytes', replace_after_read):
+            self.assertEqual(PE.verified_map(exe), ' .data 0x4000 0x20 first.o\n')
+        self.assertIn('second.o', mapping.read_text())
+
+    def test_verified_map_rejects_stale_first_read(self):
+        exe, mapping = self.recorded_map()
+        mapping.write_bytes(b' .data 0x4000 0x20 second.o\r\n')
+        with self.assertRaisesRegex(ValueError, 'no verified PE linker map .*stale executable/map hashes'):
+            PE.verified_map(exe)
+
     def test_wrapped_input_name_and_archive(self):
         text = """ .rdata$long_name
                 0x00004000 0x20 CMakeFiles/ui.dir/src/ui/name with spaces.cpp.obj
@@ -38,6 +70,22 @@ class MapTests(unittest.TestCase):
     def test_empty_map_refused(self):
         with self.assertRaisesRegex(ValueError,"no input"):
             PE.Origins(Path('.'), '', [])
+
+    def test_archive_long_names_and_duplicates(self):
+        def member(name, data):
+            header = name.ljust(16) + b' ' * 32 + str(len(data)).encode().ljust(10) + b'`\n'
+            return header + data + (b'\n' if len(data) % 2 else b'')
+
+        first, second = b'first long name.obj', b'second long name.obj'
+        for terminator in (b'\0', b'/\n'):
+            with self.subTest(terminator=terminator):
+                table = first + terminator + second + terminator
+                offset = len(first) + len(terminator)
+                archive = (b'!<arch>\n' + member(b'//', table) + member(b'/0', b'A')
+                           + member(b'/%d' % offset, b'BB') + member(b'/0', b'CCC'))
+                self.assertEqual(PE.archive_members(archive), {
+                    first.decode(): [b'A', b'CCC'], second.decode(): [b'BB'],
+                })
 
     def test_damaged_archive_refused(self):
         for data in (b'', b'!<arch>\ncut', b'!<arch>\n' + b' ' * 60):
@@ -69,7 +117,7 @@ class AuditTests(unittest.TestCase):
         subprocess.run([cc,'-c','-O0',str(source),'-o',str(obj)],check=True,capture_output=True)
         return obj
 
-    def fixture(self, extra=None, native=False, second=False, elf_map=False):
+    def fixture(self, extra=None, native=False, second=False, elf_map=False, table_name=None):
         if elf_map and (platform.system(), platform.machine()) != ('Linux', 'x86_64'):
             self.skipTest("ELF map fixtures require a native x86-64 Linux toolchain")
         cc = 'cc' if native else MINGW
@@ -77,7 +125,7 @@ class AuditTests(unittest.TestCase):
         entry = self.compile(f'CMakeFiles/platform.dir/src/entry.c.{extension}',
             'extern const unsigned char knownTable[]; void entry(void) { volatile unsigned char v=knownTable[0]; (void)v; }',cc)
         body = ','.join(map(str,PAYLOAD))
-        table = self.compile(f'tables.{extension}',f'const unsigned char knownTable[]={{ {body} }};' +
+        table = self.compile(table_name or f'tables.{extension}',f'const unsigned char knownTable[]={{ {body} }};' +
             (f'const unsigned char otherTable[]={{ {body} }};' if second else ''),cc)
         archive = self.build/'libfixture.a'
         subprocess.run(['ar' if native else 'x86_64-w64-mingw32-ar','rcs',str(archive),str(table)],check=True,capture_output=True)
@@ -107,6 +155,132 @@ class AuditTests(unittest.TestCase):
              patch('sys.argv',['payloadcheck','--build',str(self.build),'--exe',str(exe),'--ver','us',*options]), redirect_stdout(log):
             code = P.main()
         return code, log.getvalue()
+
+    def test_min_below_four_refused_before_loading(self):
+        for minimum in (-1, 0, 1, 2, 3):
+            with self.subTest(minimum=minimum):
+                err = io.StringIO()
+                with patch('sys.argv', ['payloadcheck', '--min', str(minimum)]), \
+                     patch.object(P, 'build_version', return_value=None) as version, \
+                     patch.object(P, 'retail_images') as images, redirect_stderr(err), \
+                     self.assertRaises(SystemExit) as caught:
+                    P.main()
+                self.assertEqual(caught.exception.code, 2)
+                self.assertIn('usage:', err.getvalue())
+                self.assertIn('--min must be at least 4', err.getvalue())
+                version.assert_not_called()
+                images.assert_not_called()
+
+    LOADED_SECTION = ('  0 .rodata 00000014 00000000 00000000 00000000 2**0\n'
+                      '            CONTENTS, ALLOC, LOAD, READONLY, DATA\n')
+
+    def audit_sections(self, returncode, stdout, *options):
+        data = b'ABCDEFGHIJKLMNOPQRST'
+        exe = self.build / 'fixture'
+        exe.write_bytes(data)
+        cmd = ['objdump', '-h', str(exe)]
+        result = subprocess.CompletedProcess(cmd, returncode, stdout, '')
+        with patch.object(P, 'symbols', return_value=[]), patch.object(subprocess, 'run', return_value=result) as run:
+            code, log = self.run_audit(exe, *options, retail=data)
+        run.assert_called_once_with(cmd, capture_output=True, text=True)
+        return code, log
+
+    def test_objdump_failure_refused(self):
+        for stdout in ('', self.LOADED_SECTION):
+            with self.subTest(stdout=stdout):
+                code, log = self.audit_sections(1, stdout)
+                self.assertEqual(code, 2, log)
+                self.assertIn('payload: attribution error:', log)
+
+    def test_objdump_unreadable_sections_refused(self):
+        for stdout in ('unparseable output\n', self.LOADED_SECTION.replace('ALLOC, LOAD, ', ''),
+                       self.LOADED_SECTION.replace('00000014', '00000000'),
+                       self.LOADED_SECTION.replace('00000014', '00000015')):
+            with self.subTest(stdout=stdout):
+                code, log = self.audit_sections(0, stdout)
+                self.assertEqual(code, 2, log)
+                self.assertIn('payload: attribution error:', log)
+
+    def test_objdump_loaded_section_counts_unallowed_bytes(self):
+        for minimum, options in ((4, ('--min', '4')), (16, ())):
+            with self.subTest(minimum=minimum):
+                code, log = self.audit_sections(0, self.LOADED_SECTION, *options)
+                self.assertEqual(code, 1, log)
+                self.assertIn(f'runs of >= {minimum} bytes', log)
+                self.assertIn('other 1/20', log)
+                self.assertIn('symbol names 0/0', log)
+
+    def audit_launcher(self, returncode=0, stdout='', error=None):
+        data = b'ABCDEFGHIJKLMNOPQRST'
+        launcher = self.build / 'xenogears'
+        launcher.write_bytes(bytes(len(data)))
+        (self.build / 'libxenogears.so').write_bytes(data)
+        cmd = ['objdump', '-p', str(launcher)]
+        result = subprocess.CompletedProcess(cmd, returncode, stdout, '')
+        log = io.StringIO()
+        with patch.object(P, 'ALLOW', self.allow), patch.object(P, 'retail_images', return_value={'synthetic': data}), \
+             patch.object(P, 'sections', return_value=[(0, len(data), 0, '.rodata', True)]), \
+             patch.object(P, 'symbols', return_value=[]), \
+             patch.object(subprocess, 'run', return_value=result, side_effect=error) as run, \
+             patch('sys.argv', ['payloadcheck', '--build', str(self.build), '--ver', 'us']), redirect_stdout(log):
+            code = P.audit()
+        run.assert_called_once_with(cmd, capture_output=True, text=True)
+        return code, log.getvalue()
+
+    def test_launcher_probe_failure_refused(self):
+        for stdout in ('', '  NEEDED  libxenogears.so\n'):
+            with self.subTest(stdout=stdout):
+                code, log = self.audit_launcher(1, stdout)
+                self.assertEqual(code, 2, log)
+                self.assertIn('payload: objdump -p failed', log)
+                self.assertIn(str(self.build / 'xenogears'), log)
+                self.assertIn('exit 1', log)
+
+    def test_launcher_probe_missing_objdump_refused(self):
+        code, log = self.audit_launcher(error=FileNotFoundError('objdump missing'))
+        self.assertEqual(code, 2, log)
+        self.assertIn('payload: objdump -p failed', log)
+        self.assertIn(str(self.build / 'xenogears'), log)
+        self.assertIn('objdump missing', log)
+
+    def test_launcher_needs_library(self):
+        code, log = self.audit_launcher(stdout='  NEEDED  libxenogears.so\n')
+        self.assertEqual(code, 1, log)
+        self.assertIn(str(self.build / 'libxenogears.so'), log)
+        self.assertIn('other 1/20', log)
+        self.assertIn(b'ABCDEFGHIJKLMNOPQRST'.hex(), log)
+
+    def test_launcher_without_library_dependency(self):
+        code, log = self.audit_launcher(stdout='  NEEDED  libc.so.6\n')
+        self.assertEqual(code, 0, log)
+        self.assertIn(str(self.build / 'xenogears'), log)
+        self.assertIn('payload ok', log)
+
+    def audit_section_run(self, sections, match_size=20):
+        data = b'ABCDEFGHIJKLMNOPQRST'
+        exe = self.build / 'fixture'
+        exe.write_bytes(data)
+        with patch.object(P, 'sections', return_value=sections), patch.object(P, 'symbols', return_value=[]):
+            return self.run_audit(exe, retail=data[:match_size])
+
+    def test_unmapped_prefix_does_not_exempt_loaded_bytes(self):
+        code, log = self.audit_section_run([(4, 16, 0x401000, '.rodata', True)])
+        self.assertEqual(code, 1, log)
+        self.assertIn('other 1/16', log)
+        self.assertIn('symbol names 1/4', log)
+
+    def test_unloaded_prefix_does_not_exempt_loaded_bytes(self):
+        code, log = self.audit_section_run([(0, 4, 0, '.debug_str', False), (4, 16, 0x401000, '.rodata', True)])
+        self.assertEqual(code, 1, log)
+        self.assertIn('other 1/16', log)
+        self.assertIn('symbol names 1/4', log)
+
+    def test_run_wholly_in_unloaded_section_counts_as_names(self):
+        sections = [(0, 16, 0, '.debug_str', False), (16, 4, 0x401000, '.rodata', True)]
+        code, log = self.audit_section_run(sections, match_size=16)
+        self.assertEqual(code, 0, log)
+        self.assertIn('other 0/0', log)
+        self.assertIn('symbol names 1/16', log)
 
     def test_battling_label_requires_exact_bytes_and_source(self):
         label = b'PLAYER1 VS PLAYER2'
@@ -270,6 +444,28 @@ class AuditTests(unittest.TestCase):
         self.assertIn('over budget: library/libfixture.a/tables.o', log)
         self.assertIn('port/src/injected.c', log)
 
+    def test_elf_archive_member_names(self):
+        fingerprint = hashlib.sha256(PAYLOAD).hexdigest()
+        for name in ('table one.o', 'table (one).o', 'long table (part.a(one)).o'):
+            with self.subTest(member=name):
+                # ar would otherwise keep the previous member defining knownTable.
+                (self.build / 'libfixture.a').unlink(missing_ok=True)
+                exe, _, _ = self.fixture(native=True, elf_map=True, table_name=name)
+                origins = ELF.Origins(self.build, ELF.verified_map(exe, exe), [])
+                offset, size, address, section, _ = next(s for s in P.sections(exe) if s[3] == '.rodata')
+                data = exe.read_bytes()[offset:offset + size]
+                self.assertEqual(data, PAYLOAD)
+                expected = ('library', f'library/libfixture.a/{name}', f'.rodata@{fingerprint}')
+                self.assertEqual(list(origins.pieces(address, data, section, address, memoryview(data))),
+                                 [(0, len(data), expected)])
+                changed = bytes([data[0] ^ 1]) + data[1:]
+                piece = next(origins.pieces(address, changed, section, address, memoryview(changed)))
+                self.assertEqual(piece[2][0], 'other')
+
+    def test_elf_archive_input_requires_archive_and_member(self):
+        for name in ('table (one).o', 'lib.o(table.o)', 'lib.a()', 'lib.a(table.o', 'lib.a(table).o'):
+            self.assertIsNone(ELF.ARCHIVE_INPUT.fullmatch(name), name)
+
     def test_elf_jump_table_requires_every_relocation_to_match(self):
         if (platform.system(), platform.machine()) != ('Linux', 'x86_64'):
             self.skipTest('ELF map fixtures require a native x86-64 Linux toolchain')
@@ -373,6 +569,57 @@ table:
         self.assertEqual(len(members),2)
         for blob, expected in zip(members, ('one','two')):
             self.assertTrue(any(expected==name for labels in PE.Coff(blob).labels.values() for _,name in labels))
+
+    MEMBER_DATA = b'ABCDEFGHIJKLMNOPQRST'
+
+    def audit_duplicate_members(self, first, second):
+        members = [self.compile('one/same.obj', first), self.compile('two/same.obj', second)]
+        archive = self.build / 'duplicate.a'
+        archive.unlink(missing_ok=True)
+        subprocess.run(['x86_64-w64-mingw32-ar', 'q', archive, *members], check=True, capture_output=True)
+        entry = self.compile('entry.obj', 'void entry(void) {}')
+        exe = self.build / 'fixture.exe'
+        # Pull in approved in either archive order. The map names only duplicate.a(same.obj).
+        subprocess.run([MINGW, '-nostdlib', '-Wl,-e,entry,-u,approved', f'-Wl,-Map,{exe}.map',
+                        entry, archive, '-o', exe], check=True, capture_output=True)
+        PE.record(exe)
+        self.allow.write_text('pe library/duplicate.a/same.obj:approved 20 # synthetic library constant\n')
+        return self.run_audit(exe, '-v', retail=self.MEMBER_DATA)
+
+    def test_conflicting_archive_member_labels_refused(self):
+        for first, second in (('approved', 'rejected'), ('rejected', 'approved')):
+            with self.subTest(first=first):
+                code, log = self.audit_duplicate_members(c_array(first, self.MEMBER_DATA),
+                                                         c_array(second, self.MEMBER_DATA))
+                self.assertEqual(code, 1, log)
+                self.assertIn('ambiguous archive members disagree: library/duplicate.a/same.obj', log)
+                self.assertIn('other 1/20', log)
+                self.assertIn('allowed 0/0', log)
+
+    def test_conflicting_archive_member_spans_refused(self):
+        def split(at):
+            return (c_array('approved', self.MEMBER_DATA[:at]) +
+                    '__attribute__((aligned(1))) ' + c_array('tail', self.MEMBER_DATA[at:]))
+
+        code, log = self.audit_duplicate_members(split(8), split(12))
+        self.assertEqual(code, 1, log)
+        self.assertIn('ambiguous archive members disagree: library/duplicate.a/same.obj', log)
+        self.assertIn('other 1/20', log)
+        self.assertIn('allowed 0/0', log)
+
+    def test_unique_matching_archive_member(self):
+        code, log = self.audit_duplicate_members(c_array('rejected', self.MEMBER_DATA[::-1]),
+                                                 c_array('approved', self.MEMBER_DATA))
+        self.assertEqual(code, 0, log)
+        self.assertIn('library/duplicate.a/same.obj (approved)', log)
+        self.assertIn('allowed 1/20', log)
+
+    def test_agreeing_archive_members(self):
+        approved = c_array('approved', self.MEMBER_DATA)
+        code, log = self.audit_duplicate_members(approved, approved)
+        self.assertEqual(code, 0, log)
+        self.assertIn('library/duplicate.a/same.obj (approved)', log)
+        self.assertIn('allowed 1/20', log)
 
     def test_pe_allowance_does_not_apply_to_elf(self):
         exe,_,_ = self.fixture(extra='port',native=True)

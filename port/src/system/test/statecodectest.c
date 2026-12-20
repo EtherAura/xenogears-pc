@@ -1,11 +1,12 @@
 /* The save states' codec (statecodec.h): round trips of memory-like data,
- * worst cases and damaged streams; a body's chunks, walked and written. */
+ * worst cases and damaged streams; a body's chunks, stack bounds and the game's random seed. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
 #include "../statecodec.h"
+#include "../savestate.c" /* XgState and the pass modes are private to this file. */
 
 static int failures;
 
@@ -388,8 +389,178 @@ static void chunks(void) {
     check(memcmp(wide, want, w) == 0, "chunks: refusing a truncated wide.full leaves the body unchanged");
 }
 
+/* VERIFY needs the saved length to walk the payload, but must leave its bytes alone. */
+static void savedLength(void) {
+    uint8_t payload[] = {1, 2, 3};
+    const uint8_t sentinel[] = {0xAA, 0xBB, 0xCC};
+    uint8_t dest[sizeof sentinel];
+    XgState save = {.mode = MODE_SAVE, .part = "probe"};
+    check(xgStateLen(&save, "length", sizeof payload) == sizeof payload, "length: SAVE returns the live length");
+    xgStateIo(&save, "payload", payload, sizeof payload);
+    check(!save.failed, "length: SAVE writes the length and payload");
+
+    XgState verify = {.mode = MODE_VERIFY, .part = save.part};
+    stateChunkBegin(&verify.in, save.out, save.size);
+    memcpy(dest, sentinel, sizeof dest);
+    size_t n = xgStateLen(&verify, "length", 1);
+    check(n == sizeof payload, "length: VERIFY returns the saved length");
+    check(verify.mode == MODE_VERIFY && !xgStateLoading(&verify), "length: VERIFY resumes after reading the length");
+    if (n == sizeof dest) xgStateIo(&verify, "payload", dest, n);
+    check(!verify.failed && verify.in.pos == save.size, "length: VERIFY consumes the body");
+    check(memcmp(dest, sentinel, sizeof dest) == 0, "length: VERIFY leaves the destination unchanged");
+
+    XgState load = {.mode = MODE_LOAD, .part = save.part};
+    stateChunkBegin(&load.in, save.out, save.size);
+    memcpy(dest, sentinel, sizeof dest);
+    n = xgStateLen(&load, "length", 1);
+    check(n == sizeof payload, "length: LOAD returns the saved length");
+    if (n == sizeof dest) xgStateIo(&load, "payload", dest, n);
+    check(!load.failed && load.in.pos == save.size, "length: LOAD consumes the body");
+    check(memcmp(dest, payload, sizeof dest) == 0, "length: LOAD restores the payload");
+    free(save.out);
+}
+
+static void wrongLengthSize(void) {
+    const char expected[] = "probe.length: 4 bytes in the state, 8 in this build";
+    uint8_t body[64], dest[3] = {0};
+    size_t size = 0;
+    uint32_t length = 3;
+    put(body, &size, "probe.length", &length, sizeof length);
+
+    XgState verify = {.mode = MODE_VERIFY, .part = "probe"};
+    stateChunkBegin(&verify.in, body, size);
+    check(xgStateLen(&verify, "length", 1) == 0, "length: VERIFY returns zero for a four-byte length");
+    check(verify.mode == MODE_VERIFY && !xgStateLoading(&verify), "length: VERIFY resumes even on failure");
+    check(verify.failed && !verify.in.damaged && strcmp(verify.why, expected) == 0,
+          "length: VERIFY reports the size mismatch in a complete chunk");
+    xgStateIo(&verify, "payload", dest, sizeof dest);
+    check(verify.failed && strcmp(verify.why, expected) == 0, "length: subsequent I/O preserves the first failure");
+    /* I/O skips failed states, so also exercise the first-error guard in fail itself. */
+    fail(&verify, "second failure");
+    check(strcmp(verify.why, expected) == 0, "length: a second failure cannot replace the first diagnostic");
+}
+
+/* Run walk()'s memoryRegions alone, with an empty module table and a parked game stack. */
+PortModule portModules[1];
+const int portModuleCount = 0;
+unsigned char pcScratchpad[SCRATCHPAD_SIZE];
+static unsigned char testHeap[32], testStack[64];
+static unsigned char* testLow;
+static int lowWaterCalls, parkedSpCalls;
+
+unsigned char* portHeapStart(void) { return testHeap; }
+unsigned char* portHeapEnd(void) { return testHeap + sizeof testHeap; }
+unsigned char* gameStackBase(void) { return testStack; }
+size_t gameStackSize(void) { return sizeof testStack; }
+unsigned char* gameStackLowWater(void) { return testLow; }
+void* gameStackParkedSp(void) { return testLow; }
+void gameStackSetLowWater(unsigned char* low) { (void)low; lowWaterCalls++; }
+void gameStackSetParkedSp(void* sp) { (void)sp; parkedSpCalls++; }
+
+static void verifyStackBody(const XgState* save, int valid, const char* what) {
+    unsigned char stack[sizeof testStack], heap[sizeof testHeap], scratch[sizeof pcScratchpad];
+    memcpy(stack, testStack, sizeof stack);
+    memcpy(heap, testHeap, sizeof heap);
+    memcpy(scratch, pcScratchpad, sizeof scratch);
+    lowWaterCalls = parkedSpCalls = 0;
+
+    XgState verify = {.mode = MODE_VERIFY};
+    stateChunkBegin(&verify.in, save->out, save->size);
+    memoryRegions(&verify);
+    if (valid) {
+        check(!verify.failed && verify.in.pos == save->size, what);
+    } else {
+        check(verify.failed && strcmp(verify.why, "the state's stack is not on this build's game stack") == 0, what);
+    }
+    check(lowWaterCalls == 0 && parkedSpCalls == 0, "stack: VERIFY calls neither stack setter");
+    check(memcmp(testStack, stack, sizeof stack) == 0, "stack: VERIFY leaves the entire stack unchanged");
+    check(memcmp(testHeap, heap, sizeof heap) == 0, "stack: VERIFY leaves the heap unchanged");
+    check(memcmp(pcScratchpad, scratch, sizeof scratch) == 0, "stack: VERIFY leaves the scratchpad unchanged");
+}
+
+static void savedStackBounds(void) {
+    unsigned char* low = testStack + 16;
+    testLow = low;
+    XgState save = {.mode = MODE_SAVE};
+    memoryRegions(&save);
+
+    /* Check both saved addresses without assuming a chunk offset or alignment. */
+    StateChunkIter it;
+    StateChunk c;
+    uint64_t sp = (uintptr_t)low;
+    uint8_t* savedSp = NULL;
+    const uint8_t* savedLow = NULL;
+    stateChunkBegin(&it, save.out, save.size);
+    while (stateChunkNext(&it, &c)) {
+        if (c.size != sizeof sp) continue;
+        if (stateChunkIs(&c, "mem.stack.sp")) savedSp = save.out + (it.pos - c.size);
+        if (stateChunkIs(&c, "mem.stack.low")) savedLow = c.data;
+    }
+    int ready = !save.failed && savedSp && savedLow && memcmp(savedSp, &sp, sizeof sp) == 0 &&
+                memcmp(savedLow, &sp, sizeof sp) == 0;
+    check(ready, "stack: SAVE records both the parked pointer and low-water mark at the same in-range byte");
+    if (ready) {
+        /* Distinguish live bytes and bounds from those in the saved body. */
+        memset(testStack, 0xA5, sizeof testStack);
+        memset(testHeap, 0xB6, sizeof testHeap);
+        memset(pcScratchpad, 0xC7, sizeof pcScratchpad);
+        testLow = testStack + 8;
+        verifyStackBody(&save, 1, "stack: VERIFY accepts the pointer at the saved low-water mark");
+
+        sp = (uintptr_t)(testStack + sizeof testStack);
+        memcpy(savedSp, &sp, sizeof sp);
+        verifyStackBody(&save, 0, "stack: VERIFY refuses the exclusive stack top");
+
+        sp = (uintptr_t)(low - 1);
+        memcpy(savedSp, &sp, sizeof sp);
+        verifyStackBody(&save, 0, "stack: VERIFY refuses one byte below the saved low-water mark");
+    }
+    free(save.out);
+}
+
+/* Run the libc part alone, with the name walk() gives it from parts[]. */
+static void libcSeedRoundTrip(void) {
+    const uint32_t saved = 0x92345678u;
+    const uint32_t live = 0x13579BDFu;
+    const uint32_t advanced = saved * 0x41C64E6Du + 12345u;
+    XgState save = {.mode = MODE_SAVE, .part = "libc"};
+    srand(saved);
+    libcStateIo(&save);
+    check(!save.failed && portRandSeed() == saved, "libc: SAVE preserves the seed");
+
+    StateChunkIter it;
+    StateChunk c;
+    stateChunkBegin(&it, save.out, save.size);
+    check(stateChunkNext(&it, &c) && stateChunkIs(&c, "libc.seed") && c.size == sizeof saved &&
+              memcmp(c.data, &saved, sizeof saved) == 0 && it.pos == save.size,
+          "libc: the entire body is one libc.seed chunk holding the saved u32");
+
+    int result = rand();
+    check(portRandSeed() == advanced && result == (int)((advanced >> 16) & 0x7FFF),
+          "libc: rand advances the PsyQ generator and returns bits 16..30");
+
+    srand(live);
+    XgState verify = {.mode = MODE_VERIFY, .part = save.part};
+    stateChunkBegin(&verify.in, save.out, save.size);
+    libcStateIo(&verify);
+    check(!verify.failed && verify.in.pos == save.size, "libc: VERIFY consumes the body");
+    check(portRandSeed() == live, "libc: VERIFY leaves the live seed unchanged");
+
+    XgState load = {.mode = MODE_LOAD, .part = save.part};
+    stateChunkBegin(&load.in, save.out, save.size);
+    libcStateIo(&load);
+    check(!load.failed && load.in.pos == save.size, "libc: LOAD consumes the body");
+    check(portRandSeed() == saved, "libc: LOAD restores the saved seed");
+    check(rand() == result && portRandSeed() == advanced, "libc: the next result and seed repeat after LOAD");
+    free(save.out);
+}
+
 int main(void) {
     chunks();
+    savedLength();
+    wrongLengthSize();
+    savedStackBounds();
+    libcSeedRoundTrip();
     backReferences();
     distanceEightTail();
     pinnedStream();

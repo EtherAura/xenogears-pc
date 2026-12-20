@@ -90,7 +90,8 @@ def folder_lock(folder: Path | str, who: str = "build_lock"):
 def run_locked(folder: Path | str, argv: list[str], **kw) -> subprocess.CompletedProcess:
     """subprocess.run(argv, **kw) holding the folder's lock; the command's own children see it held."""
     folder = Path(folder).resolve()
-    env = dict(kw.pop("env", None) or os.environ)
+    supplied_env = kw.pop("env", None)
+    env = dict(os.environ if supplied_env is None else supplied_env)
     env[HELD] = os.pathsep.join([*held(), str(folder)])
     with folder_lock(folder):
         return subprocess.run(argv, env=env, **kw)

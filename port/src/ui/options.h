@@ -89,6 +89,9 @@ void group(const char* heading, int flags = 0);
 // A row of no setting, or of several under a label of its own (above): false when it is not shown
 // (skip its controls).
 bool row(const char* label, const char* keys = nullptr, int flags = 0);
+// For row and settingRow, clippedHint is an N_() hint format without arguments
+// for the search index when the row registers but its table cannot open.
+bool row(const char* label, const char* keys, int flags, const char* clippedHint);
 // A setting's row from the table (options.cpp): its label and badges, a drop-down of its values'
 // names (Off and On for a yes/no one) set through the table's setter, then its description (and
 // the one of the value it has); the environment's override note at the row's end. disabled: the
@@ -99,8 +102,6 @@ bool specRow(const char* key, bool disabled = false, bool keyed = true);
 // A row whose control is the caller's own, for a setting the table knows: the table's label and
 // badges, the row naming the setting (and `more`, further keys it shows, separated by spaces).
 bool settingRow(const char* key, const char* more = nullptr, bool keyed = true);
-// clippedHint is an optional N_() hint format without arguments for the search
-// index when the row registers but its table cannot open.
 bool settingRow(const char* key, const char* more, bool keyed, const char* clippedHint);
 // A setting's value names in the table (N_() text; *count of them), for a control of its own.
 const char* const* namesOf(const char* key, int* count);

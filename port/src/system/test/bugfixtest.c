@@ -13,6 +13,7 @@
 #include "battle_loader/battle_loader.h"
 #include "battle/pc_gear_cost.h"
 #include "pc_gameplay.h"
+#include "pc_perfectworks.h"
 #include "pc_pwrules.h"
 #include "system/gameplay.h"
 #include "test/env.h"
@@ -42,6 +43,7 @@ void restoreEquipment(u8, u8);
 void setEquipmentSlotItem(u8, s32, s32, s32, u8, u8);
 void applyAllGearPartStats(MenuContext_330*, u8);
 void computeGearStatusStats(MenuContext_330*, u8);
+void save_computeGearStatusStats(MenuContext_330*, u8);
 static MenuContext_330 context;
 static MenuGearAccessory accessories[4];
 static MenuGearFrame frame;
@@ -370,6 +372,225 @@ static int testGearShopNewerPart(void) {
     }
     return 0;
 }
+
+#ifdef PLATFORM_PC
+void applyGearPartStats(MenuContext_330*, u8);
+
+static int testMenuGearPartStats(void) {
+    enum { GEAR_ID = 1, FRAME = 2, SMALL_ENGINE = 3, ARMOR = 4, LARGE_ENGINE = 5, ROWS = 7 };
+    const u8 swaps[] = { SMALL_ENGINE, LARGE_ENGINE };
+    MenuGearFrame frames[ROWS];
+    MenuGearEngine engineTable[ROWS];
+    MenuGearArmor armors[ROWS];
+    MenuContext_330 itemData = {
+        .m8_gearFrames = frames, .mC_gearEngines = engineTable, .m10_gearArmors = armors,
+    };
+    GameStateGear* gear = &gameState.m978_gears[GEAR_ID];
+    GameStateGear savedGear = *gear;
+
+    /* Each part index and its neighbours select distinct values in all three tables. */
+    for (int i = 0; i < ROWS; ++i) {
+        frames[i] = (MenuGearFrame){ .m4_hp = 1000 + i, .m14_agility = 10 + i,
+                                     .m15_etherAmp = 20 + i, .m16 = 30 + i, .m17_response = 40 + i };
+        engineTable[i] = (MenuGearEngine){ .m6_fuel = 500 + i, .mC_output = 70 + i,
+                                           .mD = 50 + i, .mE_attackMultiplier = 2 + i };
+        armors[i] = (MenuGearArmor){ .m8_defence = 300 + i, .mA_etherDefence = 400 + i };
+    }
+    frames[FRAME].m4_hp = 5000;
+    engineTable[SMALL_ENGINE].m6_fuel = 700;
+    engineTable[LARGE_ENGINE].m6_fuel = 1200;
+    *gear = (GameStateGear){ .m2_frame = FRAME, .m8_armor = ARMOR, .m60_hp = 4500,
+                             .m64_maxHp = 4800, .m38_fuel = 900, .m3A_maxFuel = 1000 };
+
+    for (size_t i = 0; i < sizeof(swaps) / sizeof(swaps[0]); ++i) {
+        const MenuGearEngine* engine = &engineTable[swaps[i]];
+        gear->m3_engine = swaps[i];
+        applyGearPartStats(&itemData, GEAR_ID);
+
+        CHECK(gear->m60_hp == 5000);
+        CHECK(gear->m64_maxHp == 5000);
+        CHECK(gear->m98_agility == frames[FRAME].m14_agility);
+        CHECK(gear->m9E_etherAmp == frames[FRAME].m15_etherAmp);
+        CHECK(gear->m9D == frames[FRAME].m16);
+        CHECK(gear->m9F_response == frames[FRAME].m17_response);
+        CHECK(gear->m38_fuel == 700);
+        CHECK(gear->m3A_maxFuel == engine->m6_fuel);
+        CHECK(gear->m3C_engineOutput == engine->mC_output);
+        CHECK(gear->m3D[0] == engine->mD);
+        CHECK(gear->m3D[1] == engine->mE_attackMultiplier);
+        CHECK(gear->m3F_attackMultiplier == engine->mE_attackMultiplier);
+        CHECK(gear->m70_defence == armors[ARMOR].m8_defence);
+        CHECK(gear->m72_etherDefence == armors[ARMOR].mA_etherDefence);
+    }
+    *gear = savedGear;
+    return 0;
+}
+
+static int testRefreshGearEquipment(void) {
+    enum { GEAR_COUNT = sizeof(gameState.m978_gears) / sizeof(GameStateGear), NO_PARTNER = -1 };
+    const struct {
+        int source, partner;
+        u8 etherAmp;
+    } cases[] = {
+        {0,  1,   7},
+        {1, 15,  19},
+        {2, 10,  31},
+        {3, 11,  43},
+        {4, 12,  55},
+        {5, 13,  67},
+        {6, 14,  79},
+        {8, NO_PARTNER, 103},
+    };
+    MenuGearAccessory parts[1 + 11 * GEAR_COUNT] = {0};
+    MenuGearWeapon weapons[1 + 11 * GEAR_COUNT] = {0};
+    MenuContext_330 itemData = { .m14_gearAccessories = parts, .m18_gearWeapons = weapons };
+    GameState savedState = gameState;
+    GameStateGear before[GEAR_COUNT], after[GEAR_COUNT];
+
+    /* Each Gear has three accessory IDs, four weapon IDs and four distinct slot items.
+     * Even the unused weapon and slot item indices lead to different powers. */
+    for (int id = 0; id < GEAR_COUNT; ++id) {
+        int base = 1 + 11 * id;
+        GameStateGear* gear = &before[id];
+        memset(gear, 230 + id, sizeof(*gear));
+        for (int slot = 0; slot < 3; ++slot) {
+            gear->m9_accessorySlots[slot] = base + slot;
+            parts[base + slot].m1B_etherAmp = 4 * id + (1 << slot);
+        }
+        for (int slot = 0; slot < 4; ++slot) {
+            gear->mC_weapon[slot] = base + 3 + slot;
+            gear->m4_slotItem[slot] = base + 7 + slot;
+        }
+    }
+    for (size_t item = 0; item < sizeof(weapons) / sizeof(weapons[0]); ++item) {
+        weapons[item].mE_power = 5 + item;
+    }
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        int source = cases[i].source, partner = cases[i].partner;
+        const GameStateGear* from = &before[source];
+        memcpy(gameState.m978_gears, before, sizeof(before));
+        refreshGearEquipment(&itemData, source);
+        memcpy(after, gameState.m978_gears, sizeof(after));
+        gameState = savedState;
+
+        for (int id = 0; id < GEAR_COUNT; ++id) {
+            const GameStateGear* gear = &after[id];
+            if (id != source && id != partner) {
+                CHECK(!memcmp(gear, &before[id], sizeof(*gear)));
+                continue;
+            }
+            CHECK(!memcmp(gear->m9_accessorySlots, from->m9_accessorySlots, sizeof(gear->m9_accessorySlots)));
+            CHECK(gear->m54_accessoryEtherAmp == cases[i].etherAmp);
+
+            GameStateGear expected = before[id];
+            if (id == partner && (source == 4 || source == 5)) {
+                expected.mC_weapon[0] = from->mC_weapon[0];
+            }
+            if (id == partner && source == 5) {
+                expected.mC_weapon[3] = from->mC_weapon[3];
+                expected.m4_slotItem[0] = from->m4_slotItem[0];
+                expected.m4_slotItem[3] = from->m4_slotItem[3];
+            }
+            CHECK(!memcmp(gear->mC_weapon, expected.mC_weapon, sizeof(gear->mC_weapon)));
+            CHECK(!memcmp(gear->m4_slotItem, expected.m4_slotItem, sizeof(gear->m4_slotItem)));
+
+            if (source == 5) {
+                /* Gear 13 keeps its own middle weapon. The third power uses item 3. */
+                CHECK(gear->m12_slots[0].m0_weaponPower == weapons[from->m4_slotItem[0]].mE_power);
+                CHECK(gear->m12_slots[1].m0_weaponPower == weapons[before[id].m4_slotItem[1]].mE_power);
+                CHECK(gear->m12_slots[2].m0_weaponPower == weapons[from->m4_slotItem[3]].mE_power);
+            } else if (id == source || source == 4) {
+                CHECK(gear->m12_slots[0].m0_weaponPower == weapons[from->mC_weapon[0]].mE_power);
+            } else {
+                CHECK(!memcmp(gear->m12_slots, before[id].m12_slots, sizeof(gear->m12_slots)));
+            }
+        }
+    }
+    return 0;
+}
+
+static int testGearAccessoryResistances(void) {
+    enum { GEAR_ID = 8 };
+    MenuGearAccessory parts[3] = {
+        [1] = { .m15_type = 4, .m16_value = 0x8001, .m1A_resistanceAmount = 3 },
+        [2] = { .m15_type = 4, .m16_value = 0x0081, .m1A_resistanceAmount = 5 },
+    };
+    MenuGearWeapon noWeapon = {0};
+    MenuContext_330 itemData = { .m14_gearAccessories = parts, .m18_gearWeapons = &noWeapon };
+    const u8 combined[16] = { [0] = 3, [8] = 5, [15] = 8 };
+    const u8 remaining[16] = { [8] = 5, [15] = 5 };
+    GameState savedState = gameState;
+    GameStateGear* gear = &gameState.m978_gears[GEAR_ID];
+
+    memset(&gameState, 0, sizeof(gameState));
+    gear->m9_accessorySlots[0] = 1;
+    gear->m9_accessorySlots[1] = 2;
+    refreshGearEquipment(&itemData, GEAR_ID);
+    GameStateGear both = *gear;
+    refreshGearEquipment(&itemData, GEAR_ID);
+    GameStateGear repeated = *gear;
+    gear->m9_accessorySlots[0] = 0;
+    refreshGearEquipment(&itemData, GEAR_ID);
+    GameStateGear secondOnly = *gear;
+    gear->m9_accessorySlots[1] = 0;
+    refreshGearEquipment(&itemData, GEAR_ID);
+    GameStateGear empty = *gear;
+    gameState = savedState;
+
+    CHECK(both.m6E_elementResistanceMask == 0x8081);
+    CHECK(repeated.m6E_elementResistanceMask == 0x8081);
+    CHECK(secondOnly.m6E_elementResistanceMask == 0x0081);
+    CHECK(empty.m6E_elementResistanceMask == 0);
+    for (int i = 0; i < 16; ++i) {
+        CHECK(both.m88_elementResistances[i] == combined[i]);
+        CHECK(repeated.m88_elementResistances[i] == combined[i]);
+        CHECK(secondOnly.m88_elementResistances[i] == remaining[i]);
+        CHECK(empty.m88_elementResistances[i] == 0);
+    }
+    return 0;
+}
+
+static int testGearAccessoryAttackBonuses(void) {
+    enum { GEAR_ID = 8 };
+    MenuGearAccessory parts[4] = {
+        [1] = { .m15_type = 9, .m16_value = 0x1203 },
+        [2] = { .m15_type = 10, .m16_value = 0x3404 },
+        [3] = { .m15_type = 11, .m16_value = 0x5605 },
+    };
+    MenuGearWeapon gearWeapon = { .mE_power = 11 };
+    MenuContext_330 itemData = { .m14_gearAccessories = parts, .m18_gearWeapons = &gearWeapon };
+    const struct {
+        u8 slots[3];
+        u16 mask;
+        u8 bonuses[3];
+        u16 attack;
+    } cases[] = {
+        /* Type 9 sets the full mask and falls through to type 10's low-byte addition. */
+        {{1, 2, 3}, 0x1203, {0, 7, 5}, 101},
+        {{0, 2, 3},      0, {0, 4, 5},  71},
+        {{0, 0, 0},      0, {0, 0, 0},  31},
+    };
+    GameState savedState = gameState;
+    GameStateGear* gear = &gameState.m978_gears[GEAR_ID];
+
+    CHECK(!pcPerfectWorks(PW_GEAR_PARTS));
+    memset(&gameState, 0, sizeof(gameState));
+    gear->m3C_engineOutput = 10;
+    gear->m74_baseAttackMultiplier = 2;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        memcpy(gear->m9_accessorySlots, cases[i].slots, sizeof(cases[i].slots));
+        refreshGearEquipment(&itemData, GEAR_ID);
+        save_computeGearStatusStats(&itemData, GEAR_ID);
+
+        CHECK(gear->m48 == cases[i].mask);
+        CHECK(!memcmp(gear->m55_accessoryBonuses, cases[i].bonuses, sizeof(cases[i].bonuses)));
+        CHECK(itemData.m9C_gearStats.m14_attack == cases[i].attack);
+    }
+    gameState = savedState;
+    return 0;
+}
+#endif
 
 static int testAccessoryPreview(void) {
     enum { CURRENT = 1, OTHER = 2, CANDIDATE = 3, ACCESSORY_KIND = 2 };
@@ -752,6 +973,38 @@ static int testGearCostRowDigits(void) {
     return 0;
 }
 #endif
+
+static int testLoadGearWeightAllowance(void) {
+    const struct {
+        const char* fixes;
+        u8 priorAllowance, penalty, agility;
+    } cases[] = {
+        {"off", 0, 3, 7},
+        {"off", 6, 0, 10},
+        {"on",  0, 2, 8},
+        {"on",  6, 2, 8},
+    };
+    const u8 gearId = 2;
+    GameStateGear* gear = &gameState.m978_gears[gearId];
+    memset(&gameState, 0, sizeof(gameState));
+    *gear = (GameStateGear){ .m9_accessorySlots = {1, 2, 3}, .m75_weightAllowance = 2 };
+    buildSaveGameData(&fixedSave);
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        CHECK(testSetEnv("XG_ORIGINAL_BUG_FIXES", cases[i].fixes) == 0);
+        *gear = (GameStateGear){ .m75_weightAllowance = cases[i].priorAllowance };
+        restoreSaveGameData(&fixedSave, &context);
+        CHECK(gear->m44_accessoryWeight == 720);
+        CHECK(gear->m75_weightAllowance == 2);
+        CHECK(gear->m98_agility == 10);
+        CHECK(gear->m4A_agilityPenalty == cases[i].penalty);
+        save_computeGearStatusStats(&context, gearId);
+        CHECK(context.m9C_gearStats.m17_agility == cases[i].agility);
+        buildSaveGameData(&loadedSave);
+        CHECK(!memcmp(&fixedSave, &loadedSave, sizeof(loadedSave)));
+    }
+    return 0;
+}
 
 static int testShopAttackPreview(void) {
     MenuContext_330 shop = {0}, status = {0};
@@ -2316,6 +2569,7 @@ int main(int argc, char** argv) {
         }
         accessories[2].m15_type = 4; accessories[2].m16_value = 0x8000;
         accessories[2].m1A_resistanceAmount = 3;
+        CHECK(testLoadGearWeightAllowance() == 0);
         for (int id = 0; id < 20; ++id) {
             for (int empty = 0; empty < 2; ++empty) {
                 memset(&gameState, 0, sizeof(gameState));
@@ -2427,6 +2681,10 @@ int main(int argc, char** argv) {
         CHECK(testGearShopPurchaseParts() == 0);
         CHECK(testGearShopNewerPart() == 0);
 #ifdef PLATFORM_PC
+        CHECK(testMenuGearPartStats() == 0);
+        CHECK(testRefreshGearEquipment() == 0);
+        CHECK(testGearAccessoryResistances() == 0);
+        CHECK(testGearAccessoryAttackBonuses() == 0);
         CHECK(testConsumableQuote() == 0);
         CHECK(testConsumablePurchase() == 0);
         CHECK(testConsumableSales() == 0);

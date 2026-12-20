@@ -7,6 +7,7 @@
 
 #include "stateschema.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -445,6 +446,26 @@ static int byAddrVar(const void* a, const void* b) {
     return (x->addr > y->addr) - (x->addr < y->addr);
 }
 
+/* The schema owns stored keys. With no arena, the caller frees the lookup key. */
+static char* formatVarKey(Chunk** arena, const char* format, ...) {
+    va_list args;
+    va_start(args, format);
+    int n = vsnprintf(NULL, 0, format, args);
+    va_end(args);
+    if (n < 0) return NULL;
+    size_t size = (size_t)n + 1;
+    char* key = arena ? arenaAlloc(arena, size) : malloc(size);
+    if (!key) return NULL;
+    va_start(args, format);
+    int written = vsnprintf(key, size, format, args);
+    va_end(args);
+    if (written != n) {
+        if (!arena) free(key);
+        return NULL;
+    }
+    return key;
+}
+
 static int loadVars(StateSchema* s, const JsonDoc* d, JsonRef vars) {
     int32_t n = jsonCount(d, vars);
     StVar* all = calloc((size_t)(n ? n : 1), sizeof *all);
@@ -491,31 +512,27 @@ static int loadVars(StateSchema* s, const JsonDoc* d, JsonRef vars) {
     free(all);
     s->varCount = m;
     Map taken = {0};
-    char buf[512];
     for (int32_t i = 0; i < m; i++) {
         StVar* v = &s->vars[i];
         if (v->module) {
             if (v->retail != ST_NO_RETAIL) {
-                snprintf(buf, sizeof buf, "%s:%08llx", v->module, (unsigned long long)v->retail);
+                v->id = formatVarKey(&s->arena, "%s:%08llx", v->module, (unsigned long long)v->retail);
             } else {
-                snprintf(buf, sizeof buf, "%s:pc:%s", v->module, v->name);
+                v->id = formatVarKey(&s->arena, "%s:pc:%s", v->module, v->name);
             }
         } else {
-            snprintf(buf, sizeof buf, "pc:%s:%s", v->platform ? v->platform : "None", v->name);
+            v->id = formatVarKey(&s->arena, "pc:%s:%s", v->platform ? v->platform : "None", v->name);
         }
-        if (getName(&taken, buf) != ST_NONE) {
-            size_t len = strlen(buf);
-            snprintf(buf + len, sizeof buf - len, ":%s", v->name); /* an alias at one retail address */
+        if (v->id && getName(&taken, v->id) != ST_NONE) { /* an alias at one retail address */
+            v->id = formatVarKey(&s->arena, "%s:%s", v->id, v->name);
         }
-        v->id = arenaString(&s->arena, buf);
         if (!v->id || !putName(&taken, v->id, i, 1) || !putName(&s->varById, v->id, i, 1) ||
             !putName(&s->varByName, v->name, i, 0)) {
             mapFree(&taken);
             return 0;
         }
         if (v->platform) {
-            snprintf(buf, sizeof buf, "%s\n%s", v->platform, v->name);
-            const char* key = arenaString(&s->arena, buf);
+            const char* key = formatVarKey(&s->arena, "%s\n%s", v->platform, v->name);
             if (!key || !putName(&s->varPlatform, key, i, 1)) {
                 mapFree(&taken);
                 return 0;
@@ -1164,9 +1181,11 @@ const StVar* stateSchemaVarAt(const StateSchema* s, int32_t i) {
 int32_t stateSchemaVarById(const StateSchema* s, const char* id) { return getName(&s->varById, id); }
 int32_t stateSchemaVarNamed(const StateSchema* s, const char* name) { return getName(&s->varByName, name); }
 int32_t stateSchemaPlatformVar(const StateSchema* s, const char* file, const char* name) {
-    char buf[512];
-    snprintf(buf, sizeof buf, "%s\n%s", file, name);
-    return getName(&s->varPlatform, buf);
+    char* key = formatVarKey(NULL, "%s\n%s", file, name);
+    if (!key) return ST_NONE;
+    int32_t i = getName(&s->varPlatform, key);
+    free(key);
+    return i;
 }
 
 /* statecanon Schema.var_at: the spans are the variables' (address, address + max(size, 1)) */

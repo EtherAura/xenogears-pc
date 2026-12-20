@@ -1605,6 +1605,10 @@ struct Target {
 };
 Target firstMatch;
 Target firstNameMatch; // the first whose name (or group) has every word: Enter goes there before firstMatch
+#ifdef XG_UI_SEARCH_TEST
+// rowsNow has no labels and omits clipped results. The fixture clears this before each frame.
+std::vector<Target> searchTestMatches;
+#endif
 struct {
     bool pending, scroll;
     int section;
@@ -2179,6 +2183,9 @@ static bool rowWithHint(const char* label, const char* keys, int flags, const ch
                 (query[0] == '\0' || matchesQuery(entryFor(pg.section, pg.submenu, pg.group, label), label));
         if (shown) {
             matches++;
+#ifdef XG_UI_SEARCH_TEST
+            searchTestMatches.push_back({true, pg.section, pg.submenu, pg.submenuLabel, pg.group, label});
+#endif
             if (!firstMatch.set) firstMatch = {true, pg.section, pg.submenu, pg.submenuLabel, pg.group, label};
             if (!firstNameMatch.set && matchesQuery(entryFor(pg.section, pg.submenu, pg.group, label), label, true))
                 firstNameMatch = {true, pg.section, pg.submenu, pg.submenuLabel, pg.group, label};
@@ -2268,6 +2275,10 @@ static bool rowWithHint(const char* label, const char* keys, int flags, const ch
 
 bool row(const char* label, const char* keys, int flags) {
     return rowWithHint(label, keys, flags, nullptr);
+}
+
+bool row(const char* label, const char* keys, int flags, const char* clippedHint) {
+    return rowWithHint(label, keys, flags, clippedHint);
 }
 
 void nameLabelsRefresh() {

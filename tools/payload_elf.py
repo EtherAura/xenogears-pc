@@ -120,7 +120,7 @@ def matches_jump_table(blob: bytes, span, text_span, linked: memoryview) -> bool
     return True
 
 
-ARCHIVE_INPUT = re.compile(r"(.+\.a)\(([^()]+)\)")
+ARCHIVE_INPUT = re.compile(r"(.+?\.a)\((.+)\)")
 
 
 class Origins:

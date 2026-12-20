@@ -21,6 +21,7 @@ enum {
     SKILL_ROWS = 13, COMBO_WIDTH = 5, LEARNED_ENTRY_BASE = 7,
 };
 
+u32 computeSkillLearnPercent(u8 slot, u8 index);
 void setupSkillMenuPage(u8 slot);
 void setupStatusMenuForCharacter3Sub2Sub1(s32 max, s32 x, s32 y, u8 compare, u8 hidden);
 
@@ -458,6 +459,49 @@ static int runSkillsThreshold(void) {
     return 0;
 }
 
+static int runSkillsPercent(void) {
+    static const u16 progress[] = { 9, 0, 0xFFFF, 11, 0, 1, 2 };
+    static const u16 mixed[] = { 0, 10, 0xFFFF, 10, 0, 3, 3 };
+    static MenuStatTable requirements[11];
+    static MenuContext_438 skills;
+    char rowDetail[64];
+
+    memset(&gameState, 0, sizeof(gameState));
+    memset(requirements, 0, sizeof(requirements));
+    memset(&skills, 0, sizeof(skills));
+    skills.m2578_skillRequirements = requirements;
+    drawFlags = (MenuContext_33C){ .m30_partyMemberId = { CONTROL_ID, 0xFF, TARGET_ID } };
+    menu = (MenuContext){ .m33C_drawFlags = &drawFlags, .m438_skillMenu = &skills };
+
+    scenario = "Skills percentage with mixed requirements";
+    memcpy(gameState.m26C_party[TARGET_ID].m90_deathblowProgress, progress, sizeof(progress));
+    memcpy(requirements[TARGET_ID].m0_requirements[0], mixed, sizeof(mixed));
+    /* Zero requirements drop out. The 0xFFFF marker counts for zero, giving (0 + 0 + 100 + 33 + 66) / 5. */
+    CHECK(computeSkillLearnPercent(TARGET_SLOT, 0) == 39);
+
+    scenario = "Skills percentage with no requirements";
+    memset(requirements, 0, sizeof(requirements));
+    CHECK(computeSkillLearnPercent(TARGET_SLOT, 0) == 0);
+
+    memset(&gameState, 0, sizeof(gameState));
+    gameState.m26C_party[TARGET_ID].m90_deathblowProgress[0] = 3;
+    for (int row = 6; row < SKILL_ROWS; row++) {
+        u32 withoutFlag = row == 6 ? 75 : 0;
+        snprintf(rowDetail, sizeof(rowDetail), "Skills percentage, row %d", row);
+        scenario = rowDetail;
+        memset(requirements, 0, sizeof(requirements));
+        requirements[TARGET_ID].m0_requirements[row][0] = 4;
+        gameState.m22B6_gameFlags = 0;
+        CHECK(computeSkillLearnPercent(TARGET_SLOT, row) == withoutFlag);
+        gameState.m22B6_gameFlags = 0x2000;
+        CHECK(computeSkillLearnPercent(TARGET_SLOT, row) == withoutFlag);
+        gameState.m22B6_gameFlags = 0x4000;
+        CHECK(computeSkillLearnPercent(TARGET_SLOT, row) == 75);
+    }
+    scenario = "Skills percentage";
+    return 0;
+}
+
 static int runStatusSwitch(void) {
     static MenuWeaponStats weapons[] = { [1] = { .mC_power = 9 }, [2] = { .mC_power = 2 } };
     static MenuAccessoryStats accessories[1];
@@ -880,7 +924,8 @@ int main(void) {
         runPicker("full HP confirm then cancel", fullHP, sizeof(fullHP), MAX_HP, MAX_HP, 0, ITEM_ID, 1) ||
         runPartyHeal("party heal, both wounded", CONTROL_HP, 120) ||
         runPartyHeal("party heal, first member full", MAX_HP, MAX_HP) ||
-        runSkillsSwitch() || runSkillsThreshold() || runItemList() || runItemListBackward() ||
+        runSkillsSwitch() || runSkillsThreshold() || runSkillsPercent() ||
+        runItemList() || runItemListBackward() ||
         runItemListPageJumps() || runItemListSwap() || runItemListSwapCancel() ||
         runItemQuantities("Item quantities in adjacent cells", (const u8[]){ 29, 20, 0 },
                           (const u8[]){ 7, 42, 0 }, (const u8[]){ 1, 1, 0 }) ||

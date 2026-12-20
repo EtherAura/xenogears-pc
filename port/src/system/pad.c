@@ -56,9 +56,10 @@
  * XG_PAD_SCRIPT=file: scripted input for headless runs, replacing live input
  * on port 1 and disconnecting port 2. Each line is "<vsync> <buttons>": from that vblank on,
  * port 1 holds those buttons (hex, the game's active-high bit order:
- * 0x0800 Start, 0x0040 Cross, 0x1000 Up...). '#' starts a comment. A line
+ * 0x0800 Start, 0x0040 Cross, 0x1000 Up...). A line
  * "<vsync> key <name>" presses a hotkey at that vblank (an SDL key name,
  * "Alt+" or "Shift+" allowed: "900 key F3", "1200 key Alt+Return").
+ * '#' starts a comment even immediately after a button mask or key name.
  *
  * XG_PAD_SCRIPT2=file: the same for port 2 (the second player: Battling's
  * PLAYER1 VS PLAYER2, the Battle arena, port/src/system/arena.h); with it
@@ -1166,6 +1167,8 @@ static int scriptKey(const char* line) {
     if (sscanf(line, "%lu key %39s", &vsync, name) != 2) {
         return 0;
     }
+    char* hash = strchr(name, '#');
+    if (hash != NULL) *hash = '\0';
     SDL_Keymod mod = SDL_KMOD_NONE;
     const char* n = name;
     if (SDL_strncasecmp(n, "Alt+", 4) == 0) {
@@ -1197,19 +1200,27 @@ static void loadScript(Script* sc, const char* path, int keys) {
         fprintf(stderr, "pad: cannot open %s\n", path);
         return;
     }
-    while (fgets(line, sizeof(line), f) != NULL) {
+    for (;;) {
         unsigned long vsync;
         int maskOffset;
-        if (strchr(line, '\n') == NULL) {
-            int next = fgetc(f);
-            if (next != EOF) {
-                /* Discard the whole overlong line before parsing another row. */
-                while (next != '\n' && next != EOF) {
-                    next = fgetc(f);
-                }
-                continue;
+        size_t len = 0;
+        int c;
+        /* Count the newline toward the limit and consume the whole row even after a NUL or overflow. */
+        while ((c = fgetc(f)) != EOF) {
+            if (len < sizeof(line)) {
+                line[len++] = (char)c;
+            }
+            if (c == '\n') {
+                break;
             }
         }
+        if (len == 0 || ferror(f)) {
+            break;
+        }
+        if (len == sizeof(line) || memchr(line, '\0', len) != NULL) {
+            continue;
+        }
+        line[len] = '\0';
         if (line[0] == '#' || (keys && scriptKey(line)) || sscanf(line, "%lu %n", &vsync, &maskOffset) != 1) {
             continue;
         }
@@ -1588,6 +1599,10 @@ void padFirstPerson(void) {
 }
 
 static u16 readScript(Script* sc, int64_t now) {
+    /* A replay offset correction can move the log clock behind the current row. */
+    while (sc->pos > 0 && sc->steps[sc->pos].vsync > now) {
+        sc->pos--;
+    }
     while (sc->pos + 1 < sc->count && sc->steps[sc->pos + 1].vsync <= now) {
         sc->pos++;
     }
@@ -1696,6 +1711,7 @@ static void updateRumble(int port) {
 }
 
 void padVBlank(void) {
+    padLogOpen();
     padPumpEvents();
     while (scriptKeyPos < scriptKeyCount && scriptKeys[scriptKeyPos].vsync <= hwVSyncCount()) {
         keyDown(scriptKeys[scriptKeyPos].key, scriptKeys[scriptKeyPos].mod);
@@ -1737,7 +1753,6 @@ void padVBlank(void) {
         logPad = gamepadHeld[0];
         live1 |= logPad;
     }
-    padLogOpen();
     if (padLog != NULL && (u16)(port1 | live1) != padLogLast) {
         padLogLast = (u16)(port1 | live1);
         fprintf(padLog, "vb %u %04x kbd=%04x pad=%04x mouse=%04x\n", hwVSyncCount(), padLogLast, logKbd, logPad,

@@ -23,13 +23,13 @@ class SplitC(unittest.TestCase):
         self.source = self.root / "sample.c"
         self.source.write_bytes(SOURCE)
 
-    def run_cli(self, names, *, bare=False):
+    def run_cli(self, names, *, functions=("middle", "final"), bare=False, **part_options):
         spec = self.root / "split.json"
         spec.write_text(json.dumps({
             "path": self.source.name if bare else str(self.source),
             "parts": [
-                {"at": function, "name": name, "header": ""}
-                for function, name in zip(("middle", "final"), names)
+                {"at": function, "name": name, "header": "", **part_options}
+                for function, name in zip(functions, names)
             ],
         }))
         return subprocess.run(
@@ -37,12 +37,13 @@ class SplitC(unittest.TestCase):
             cwd=self.root, capture_output=True, text=True,
         )
 
-    def assert_rejected(self, names, diagnostic):
-        result = self.run_cli(names)
+    def assert_rejected(self, names, diagnostic, **cli_options):
+        original = self.source.read_bytes()
+        result = self.run_cli(names, **cli_options)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(diagnostic, result.stderr)
         self.assertEqual(result.stdout, "")
-        self.assertEqual(self.source.read_bytes(), SOURCE)
+        self.assertEqual(self.source.read_bytes(), original)
         self.assertCountEqual(self.root.iterdir(), [self.source, self.root / "split.json"])
 
     def test_duplicate_part_names(self):
@@ -55,6 +56,67 @@ class SplitC(unittest.TestCase):
         for name in ("", "missing/piece", "../piece", r"missing\piece", ".."):
             with self.subTest(name=name):
                 self.assert_rejected(("piece", name), "Invalid split destination name")
+
+    def test_reversed_boundaries(self):
+        self.assert_rejected(
+            ("one", "two"), "Invalid split boundary at middle", functions=("final", "middle"),
+        )
+
+    def test_repeated_boundary(self):
+        self.assert_rejected(
+            ("one", "two"), "Invalid split boundary at middle", functions=("middle", "middle"),
+        )
+
+    def test_boundary_at_first_function(self):
+        self.assert_rejected(
+            ("one",), "Invalid split boundary at leading", functions=("leading",),
+        )
+
+    def test_boundary_inside_conditional(self):
+        for guard in (b"#if VERSION_JP", b"#ifdef PLATFORM_PC"):
+            with self.subTest(guard=guard):
+                self.source.write_bytes(b"\n".join((
+                    INCLUDE, LEADING, guard, b"/* Guarded function. */", MIDDLE + b"#endif\n",
+                )))
+                self.assert_rejected(
+                    ("one",), "Invalid split boundary at middle", functions=("middle",),
+                )
+
+    def test_later_boundary_inside_outer_conditional(self):
+        self.source.write_bytes(b"\n".join((
+            INCLUDE, LEADING, MIDDLE, b"#ifndef PLATFORM_PC", b"#if VERSION_JP",
+            b"#elif VERSION_US", b"#endif", b"#else", FINAL + b"#endif\n",
+        )))
+        self.assert_rejected(("one", "two"), "Invalid split boundary at final")
+
+    def test_boundary_after_conditional(self):
+        original = b"\n".join((INCLUDE, LEADING, b"#if VERSION_JP", MIDDLE + b"#endif\n"))
+        final = b"void final(void) {\n}\n"
+        self.source.write_bytes(original + b"\n" + final)
+        result = self.run_cli(("one",), functions=("final",))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.source.read_bytes(), original)
+        self.assertEqual((self.root / "one.c").read_bytes(), INCLUDE + b"\n" + final)
+
+    def test_kr_rewrites_only_named_calls_in_code(self):
+        unchanged = (
+            b"    redraw_np(2);\n"
+            b"    ((void (*)())redraw)(2);\n"
+            b'    puts("draw_np(");\n'
+            b'    puts("\\"((void (*)())draw)(");\n'
+            b"    (void)'draw_np(';\n"
+            b"    /* draw_np(\n"
+            b"     * draw_np( ((void (*)())draw)( */\n"
+            b"    // draw_np( ((void (*)())draw)(\n"
+        )
+        middle = (b"void middle(void) {\n    draw_np(1);\n" + unchanged
+                  + b"    ((void (*)())draw)(3);\n}\n")
+        self.source.write_bytes(b"\n".join((INCLUDE + b"void redraw_np(int);\n", LEADING, middle)))
+        result = self.run_cli(("one",), functions=("middle",), kr={"draw": "void"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = (self.root / "one.c").read_bytes()
+        self.assertIn(b"void draw();\n", output)
+        self.assertIn(b"    draw(1);\n" + unchanged + b"    draw(3);\n", output)
 
     def test_bare_input_filename_in_spaced_directory(self):
         result = self.run_cli(("one", "two"), bare=True)

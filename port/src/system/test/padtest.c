@@ -2,7 +2,7 @@
  * Run write, read, script and script2 in separate processes, with the same
  * directory; script-delayed, script-port2-only, script-hotkeys, script-malformed-mask, script-empty,
  * script-eof-complete, script-eof-incomplete, script-replay, replay-missed,
- * replay-live, state-restore, log-state-restore, ini, camera,
+ * replay-live, state-restore, log-state-restore, log-first-poll, ini, camera,
  * field-camera, mouse-wheel, mouse-drag-threshold, mouse-world-drag, mouse-battle-confirm, follow
  * and keyboard each use their own directory.
  * Each keyboard persistence case shares a directory across its write and read processes. */
@@ -685,9 +685,11 @@ int main(int argc, char** argv) {
     const bool scriptEofIncomplete = strcmp(argv[2], "script-eof-incomplete") == 0;
     const bool stateRestore = strcmp(argv[2], "state-restore") == 0;
     const bool logStateRestore = strcmp(argv[2], "log-state-restore") == 0;
-    if (scriptPort2Only) {
+    const bool logFirstPoll = strcmp(argv[2], "log-first-poll") == 0;
+    if (scriptPort2Only || logFirstPoll) {
         CHECK(SDL_unsetenv_unsafe("XG_PAD_SCRIPT") == 0);
         CHECK(SDL_unsetenv_unsafe("XG_SLOWDOWN_PAD") == 0);
+        if (logFirstPoll) CHECK(SDL_unsetenv_unsafe("XG_PAD_SCRIPT2") == 0);
     } else if (strncmp(argv[2], "script", 6) == 0 || stateRestore || logStateRestore) {
         snprintf(path, sizeof(path), "%s/input.pad", argv[1]);
         FILE* f = fopen(path, "w");
@@ -701,7 +703,7 @@ int main(int argc, char** argv) {
         if (scriptReplay)
             rows = "0 0080\n2 0100\n5 1020\n8 2000\n";
         if (scriptHotkeys)
-            rows = "3 key F7\n5 key Shift+F8\n";
+            rows = "3 key F7\n5 key Shift+F8\n7 key F7#save\n9 key Shift+F8#undo\n";
         if (scriptMalformedMask)
             rows = "0 0080\n2 0040junk\n3 0020 # comment\n";
         if (scriptEmpty) {
@@ -715,10 +717,14 @@ int main(int argc, char** argv) {
             rows = "0 0080\n3";
         CHECK(f != NULL);
         if (scriptComment) {
-            /* The apparent row starts just beyond fgets' 255-byte payload. */
+            /* The apparent row starts just beyond the 255-byte row limit. */
             CHECK(fprintf(f, "0 0080\n2 0000\n#%254s 3 0040\n4 1020\n8 2000\n", "") > 0);
         } else {
             CHECK(fputs(rows, f) >= 0);
+        }
+        if (scriptMalformedMask) {
+            const char extra[] = "4 0040\0junk\n5 0080\n6 0010\0junk";
+            CHECK(fwrite(extra, 1, sizeof(extra) - 1, f) == sizeof(extra) - 1);
         }
         CHECK(fclose(f) == 0);
         CHECK(testSetEnv("XG_PAD_SCRIPT", path) == 0);
@@ -752,10 +758,50 @@ int main(int argc, char** argv) {
     SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT,
                             "0xc0de/0x0001,0xc0de/0x0002", SDL_HINT_OVERRIDE);
     CHECK(SDL_Init(SDL_INIT_GAMEPAD));
-    if (logStateRestore) {
+    if (logStateRestore || logFirstPoll) {
         snprintf(path, sizeof(path), "%s/pad.log", argv[1]);
         CHECK(testSetEnv("XG_PAD_LOG", path) == 0);
         padInit();
+    }
+    if (logFirstPoll) {
+        uint8_t first[8];
+        InitPAD(first, sizeof(first), NULL, 0);
+        StartPAD();
+        testVSyncCount = 7;
+        /* A whole press and release between samples leaves the pad neutral. */
+        SDL_Event event = { .key = { .type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_X, .down = true } };
+        CHECK(SDL_PushEvent(&event));
+        event.key.repeat = true;
+        CHECK(SDL_PushEvent(&event));
+        event.key.type = SDL_EVENT_KEY_UP;
+        event.key.down = false;
+        event.key.repeat = false;
+        CHECK(SDL_PushEvent(&event));
+
+        const char expected[] =
+            "# xenogears pad log: key <vblank> <scancode> down|up[ repeat]; vb <vblank> <port1> kbd= pad= mouse=\n"
+            "key 7 X down\n"
+            "key 7 X down repeat\n"
+            "key 7 X up\n"
+            "vb 7 0000 kbd=0000 pad=0000 mouse=0000\n";
+        for (; testVSyncCount <= 8; ++testVSyncCount) {
+            padVBlank();
+            CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xff && first[3] == 0xff);
+            /* The first poll flushes the whole log. The second adds nothing. */
+            FILE* log = fopen(path, "r");
+            CHECK(log != NULL);
+            char actual[sizeof(expected)];
+            CHECK(fread(actual, 1, sizeof(actual), log) == sizeof(expected) - 1);
+            CHECK(feof(log) && !ferror(log));
+            CHECK(memcmp(actual, expected, sizeof(expected) - 1) == 0);
+            CHECK(fclose(log) == 0);
+        }
+        StopPAD();
+        InitPAD(NULL, 0, NULL, 0);
+        printf("pad log first poll: %d checks passed\n", checks);
+        SDL_Quit(); return 0;
+    }
+    if (logStateRestore) {
         uint8_t first[8];
         InitPAD(first, sizeof(first), NULL, 0);
         StartPAD();
@@ -792,7 +838,7 @@ int main(int argc, char** argv) {
         /* Port 1 stays live before and during port 2's first scripted press. */
         CHECK(!SDL_HasGamepad());
         padInit();
-        const bool keys[SDL_SCANCODE_COUNT] = { [SDL_SCANCODE_UP] = true };
+        bool keys[SDL_SCANCODE_COUNT] = { [SDL_SCANCODE_UP] = true };
         fixtureKeys = keys;
         uint8_t first[8], second[8];
         InitPAD(first, sizeof(first), second, sizeof(second));
@@ -804,6 +850,21 @@ int main(int argc, char** argv) {
             CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xef && first[3] == 0xff);
             CHECK(second[0] == 0x00 && second[1] == 0x41 && second[2] == 0xff);
             CHECK(second[3] == (testVSyncCount == 2 ? 0xff : 0xdf)); /* neutral, then Circle */
+        }
+
+        /* Load with Up held. Only live input waits for release, so Circle is still due at tick 3. */
+        testVSyncCount = 2;
+        XgState state = {.loading = 1};
+        padStateIo(&state);
+        for (; testVSyncCount <= 5; ++testVSyncCount) {
+            keys[SDL_SCANCODE_UP] = testVSyncCount != 4;
+            memset(first, 0x5a, sizeof(first));
+            memset(second, 0x5a, sizeof(second));
+            padVBlank();
+            CHECK(first[0] == 0x00 && first[1] == 0x41);
+            CHECK(first[2] == (testVSyncCount == 5 ? 0xef : 0xff) && first[3] == 0xff);
+            CHECK(second[0] == 0x00 && second[1] == 0x41 && second[2] == 0xff);
+            CHECK(second[3] == (testVSyncCount == 2 ? 0xff : 0xdf));
         }
         fixtureKeys = NULL;
         StopPAD();
@@ -969,6 +1030,18 @@ int main(int argc, char** argv) {
             padVBlank();
             CHECK(saveRequests == 1);
             CHECK(loadRequests == 2 && lastLoadSlot == STATE_UNDO);
+        }
+
+        /* A comment can start immediately after the key name. */
+        lastSaveSlot = lastLoadSlot = -1;
+        for (testVSyncCount = 6; testVSyncCount <= 9; ++testVSyncCount) {
+            for (int poll = 0; poll < 2; ++poll) {
+                padVBlank();
+                CHECK(saveRequests == (testVSyncCount < 7 ? 1 : 2));
+                CHECK(loadRequests == (testVSyncCount < 9 ? 2 : 3));
+                if (testVSyncCount >= 7) CHECK(lastSaveSlot == FIXTURE_STATE_SLOT);
+                if (testVSyncCount == 9) CHECK(lastLoadSlot == STATE_UNDO);
+            }
         }
         printf("pad script hotkeys (%s): %d checks passed\n", argv[2], checks);
         return 0;
@@ -1277,6 +1350,12 @@ int main(int argc, char** argv) {
                 printf("pad script tick %u: mask %04x\n", (unsigned)testVSyncCount, buttons);
                 CHECK(buttons == (testVSyncCount < 3 ? 0x0080 : 0x0020));
             }
+            for (testVSyncCount = 4; testVSyncCount <= 6; ++testVSyncCount) {
+                padVBlank();
+                buttons = ((unsigned)(uint8_t)~first[2] << 8) | (uint8_t)~first[3];
+                printf("pad script tick %u: mask %04x\n", (unsigned)testVSyncCount, buttons);
+                CHECK(buttons == (testVSyncCount == 4 ? 0x0020 : 0x0080));
+            }
         } else if (scriptEofComplete || scriptEofIncomplete) {
             enum { SQUARE = 0x0080, CROSS = 0x0040 };
             CHECK(buttons == SQUARE); /* tick 0 */
@@ -1431,7 +1510,7 @@ int main(int argc, char** argv) {
         SDL_Quit(); return 0;
     }
     if (replayMissed) {
-        /* One continuous replay (offset 0), no reset or rewind between ticks: a log
+        /* One continuous replay (initial offset 0), no reset or rewind between ticks: a log
          * vblank the PS1's BIOS pad handler skipped leaves both buffers unwritten,
          * and the next one writes the row now due. */
         uint8_t first[8] = {0}, second[8] = {0};
@@ -1455,9 +1534,36 @@ int main(int argc, char** argv) {
         padVBlank();
         CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xff && first[3] == 0xef);
         CHECK(second[0] == 0xff);
+
+        /* A late offset correction takes the log back across row 4. Hold row 0
+         * until row 4 is due again, then cross back before the first row. */
+        const struct {
+            uint32_t tick;
+            int64_t offset;
+            unsigned buttons;
+        } samples[] = {
+            {6, -4, 0x0040},  /* log 2 */
+            {7, -4, 0x0040},  /* log 3 */
+            {8, -4, 0x0010},  /* log 4 */
+            {9, -10, 0x0000}, /* log -1 */
+        };
+        int failures = 0;
+        for (size_t i = 0; i < SDL_arraysize(samples); i++) {
+            testVSyncCount = samples[i].tick;
+            fixtureReplayOffset = samples[i].offset;
+            memset(first, 0x5a, sizeof(first));
+            memset(second, 0x5a, sizeof(second));
+            padVBlank();
+            CHECK(first[0] == 0x00 && first[1] == 0x41);
+            unsigned buttons = ((unsigned)(uint8_t)~first[2] << 8) | (uint8_t)~first[3];
+            EXPECTF(buttons == samples[i].buttons, "tick %u: got %04x, expected %04x",
+                    (unsigned)testVSyncCount, buttons, samples[i].buttons);
+        }
+        fixtureReplayOffset = 0;
         fixtureReplay = 0;
         StopPAD();
         InitPAD(NULL, 0, NULL, 0);
+        if (failures) return 1;
         printf("pad replay missed vblank (%s): %d checks passed\n", argv[2], checks);
         SDL_Quit(); return 0;
     }

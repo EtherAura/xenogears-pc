@@ -8,9 +8,10 @@ PC port reads the disc. Code changes in the executable and the overlays do
 not apply, because the port runs our C: this report lists them per function
 (build/<ver>/<module>.elf and .map from `ninja`) so each can be studied and
 rewritten. With a PC build's gen/ folder the report also flags changes to
-the initialised data the port copies from the disc. For these modules, the
-port refuses the image on size grounds only if the loaded module is smaller
-than the build expects (port/src/system/gamedata.c).
+the initialised data the port copies from the disc. The port refuses a
+module smaller than expected. With a code signature, it also refuses
+changed copied data if it cannot compare the code or more than half its
+blocks changed (port/src/system/gamedata.c).
 
     python tools/variant_diff.py us --image path/to/mod.cue
     python tools/variant_diff.py us --image mod.cue --asm --json out.json
@@ -39,6 +40,7 @@ from pathlib import Path
 
 import yaml
 
+import modsig
 from xenofs import RAW_SECTOR, USER_OFFSET, USER_SIZE, Disc, lzss_decompress
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -123,27 +125,16 @@ class Image(Disc):
                 "disc": int(ident[3]) if ident[:3] == "DS0" and ident[3:4].isdigit() else 0}
         try:
             cnf = self.iso_read("SYSTEM.CNF").decode("ascii", "replace")
-            m = re.search(r"cdrom:\\?([^;\r\n]+)", cnf)
-            info["boot"] = m.group(1) if m else None
+            m = re.search(r"cdrom:([^;\r\n]+)", cnf)
+            if m:
+                info["boot"] = m.group(1).lstrip("/\\") or None
         except (FileNotFoundError, ValueError):
             pass
         return info
 
     def iso_files(self) -> dict[str, tuple[int, int]]:
         pvd = self.sector(16)
-        root_lba, root_size = struct.unpack_from("<I", pvd, 158)[0], struct.unpack_from("<I", pvd, 166)[0]
-        data = self.read(root_lba, root_size)
-        out, pos = {}, 0
-        while pos < len(data):
-            n = data[pos]
-            if n == 0:
-                pos = (pos // USER_SIZE + 1) * USER_SIZE
-                continue
-            name = data[pos + 33:pos + 33 + data[pos + 32]].decode("ascii", "replace").split(";")[0]
-            if name not in ("\0", "\1"):
-                out[name] = (struct.unpack_from("<I", data, pos + 2)[0], struct.unpack_from("<I", data, pos + 10)[0])
-            pos += n
-        return out
+        return {name: extent for name, extent in self._iso_root_records(pvd) if name not in ("\0", "\1")}
 
 
 def port_identity(info: dict, version: str) -> str:
@@ -287,6 +278,7 @@ class Layout:
     SKIP = re.compile(r"^(gcc2_compiled\.|__gnu_compiled_c|_MACRO_INC_GUARD|\.|\$)|_(VRAM|START|END)$")
 
     def __init__(self, version: str, module: str):
+        self.version = version
         build = ROOT / "build" / version
         self.ok = (build / f"{module}.elf").is_file() and (build / f"{module}.map").is_file()
         self.sections: list[tuple[int, int, str, str]] = []
@@ -399,6 +391,10 @@ class PortCopies:
 
     def known(self) -> bool:
         return bool(self.modules)
+
+    def requires(self, module: str) -> bool:
+        info = self.modules.get(module)
+        return bool(info and (info["copies"] or info["src"]))
 
     def where(self, module: str, offset: int) -> tuple[str, str] | None:
         """('hashed'|'disc-specific', the PC object) when the port copies this file offset."""
@@ -514,8 +510,9 @@ def compare_module(name: str, entry: dict, old: bytes, new: bytes, layout: Layou
     addr_of = lambda off: vram + off - header  # noqa: E731
     rec = {"module": name, "retail_size": len(old), "variant_size": len(new), "status": "same",
            "functions": [], "data": [], "appended": None, "port": None, "layout": layout.ok}
+    copied_data: set[str] = set()
     if old == new:
-        rec["port"] = port_verdict(name, rec, port)
+        rec["port"] = port_verdict(rec, port, layout.version, old, new, copied_data)
         return rec
     rec["status"] = "changed" if len(old) == len(new) else "resized"
     runs = diff_runs(old, new)
@@ -550,6 +547,8 @@ def compare_module(name: str, entry: dict, old: bytes, new: bytes, layout: Layou
             item["words"].add(addr & ~3)
             where = port.where(name, off) if port.known() else None
             item["port"][where[0] if where else ("not copied" if port.known() else "unknown")] += 1
+            if where and where[0] == "hashed":
+                copied_data.add(where[1])
             if where and where[1] not in item["pc_objects"]:
                 item["pc_objects"].append(where[1])
     for bucket, target in ((funcs, rec["functions"]), (data, rec["data"])):
@@ -561,7 +560,7 @@ def compare_module(name: str, entry: dict, old: bytes, new: bytes, layout: Layou
         rec["appended"] = {"addr": addr_of(len(old)), "bytes": len(new) - len(old)}
     if want_asm:
         rec["asm"] = asm_listing(old, new, layout, rec, addr_of)
-    rec["port"] = port_verdict(name, rec, port)
+    rec["port"] = port_verdict(rec, port, layout.version, old, new, copied_data)
     return rec
 
 
@@ -608,25 +607,43 @@ def asm_listing(old: bytes, new: bytes, layout: Layout, rec: dict, addr_of) -> l
     return out
 
 
-def port_verdict(name: str, rec: dict, port: PortCopies) -> dict:
+def changed_code(version: str, name: str, old: bytes, new: bytes) -> tuple[int, int]:
+    """Changed and total code blocks, with -1 for an unusable signature as in gamedata.c's changedCode."""
+    changed = total = 0
+    for start, end in modsig.code_ranges(version, name, len(old)):
+        if end > len(new):
+            return -1, 0
+        for off in range(start, end, modsig.BLOCK):
+            stop = min(off + modsig.BLOCK, end)
+            if modsig.fnv32(old[off:stop]) != modsig.fnv32(new[off:stop]):
+                changed += 1
+            total += 1
+    return (changed, total) if total else (-1, 0)
+
+
+def port_verdict(rec: dict, port: PortCopies, version: str, old: bytes, new: bytes, copied_data: set[str]) -> dict:
     """What port/src/system/gamedata.c does with this module of the image."""
     if not port.known():
         return {"verdict": "unknown (no PC build gen/: pass --pc-gen)"}
-    info = port.modules.get(name)
-    if info is None or (not info["copies"] and not info["src"]):
+    name = rec["module"]
+    if not port.requires(name):
         return {"verdict": "not read (the port copies no data from this module)"}
+    info = port.modules[name]
     if rec["variant_size"] < info["size"]:
         return {"verdict": "refuses the image",
                 "why": f"size {rec['variant_size']} as loaded, this build's is {info['size']}"}
-    hashed = [i["name"] + (f" ({', '.join(i['pc_objects'][:3])})" if i.get("pc_objects") else "")
-              for i in rec["functions"] + rec["data"] if i["port"].get("hashed")]
-    if hashed:
-        return {"verdict": "refuses the image", "why": "copied data differs: " + ", ".join(hashed[:12])}
+    if copied_data and any(m["name"] == name for m in modsig.modules(version)):
+        changed, total = changed_code(version, name, old, new)
+        if changed < 0 or changed * 2 > total:
+            why = "cannot compare code blocks" if changed < 0 else f"{changed} of {total} code blocks changed"
+            return {"verdict": "refuses the image", "why": why, "copied_data": sorted(copied_data)}
     specific = [i["name"] for i in rec["data"] if i["port"].get("disc-specific")]
     ignored = sum(1 for i in rec["functions"]) + sum(1 for i in rec["data"] if i["port"].get("not copied"))
     if rec["status"] == "same":
         return {"verdict": "reads it (unchanged)"}
     out = {"verdict": "reads it", "ignored_changes": ignored}
+    if copied_data:
+        out["copied_data"] = sorted(copied_data)
     if specific:
         out["disc_specific"] = specific
     return out
@@ -694,6 +711,8 @@ def text_report(rep: dict, all_files: bool) -> str:
             p = m["port"]
             lines.append(f"    port today: {p['verdict']}" + (f": {p['why']}" if p.get("why") else "")
                          + (f"; {p['ignored_changes']} code/data changes it does not apply" if p.get("ignored_changes") else ""))
+            if p.get("copied_data"):
+                lines.append("    copied data differs: " + ", ".join(p["copied_data"]))
         if not m["layout"] and m["status"] not in ("same", "missing"):
             lines.append("    (no build/<ver> ELF/map: run ninja for function names)")
         for f in m["functions"]:
@@ -712,7 +731,9 @@ def text_report(rep: dict, all_files: bool) -> str:
             lines.append("    " + line)
     verdicts = [m for m in rep["modules"] if m.get("port") and m["port"]["verdict"] == "refuses the image"]
     lines.append("")
-    if any(m.get("port") and not m["port"]["verdict"].startswith("unknown") for m in rep["modules"]):
+    if "identity" in rep and rep["identity"]["port_check"] != "pass":
+        lines.append(f"port today: refuses the image (identity check: {rep['identity']['port_check']})")
+    elif any(m.get("port") and not m["port"]["verdict"].startswith("unknown") for m in rep["modules"]):
         if verdicts:
             lines.append("port today: refuses the image (" + ", ".join(m["module"] for m in verdicts) + ")")
         else:
@@ -733,6 +754,43 @@ def same_copy(copy: bytes, module: bytes) -> bool:
     """A copy equals its module, allowing the few bytes shorter that JP's raw menu copies are (the LZSS
     output's size padding)."""
     return copy == module or (0 < len(module) - len(copy) <= 16 and module.startswith(copy))
+
+
+def compare_image_module(version: str, entry: dict, retail: Image, variant: Image, disc: int,
+                         port: PortCopies, want_asm: bool) -> dict:
+    name = entry["name"]
+    where = entry.get("iso") or f"{entry['dir']:02X}/{entry['file']:02X}" + (" LZSS" if entry.get("lzss") else "")
+
+    def missing(error: Exception) -> dict:
+        return {"module": name, "where": where, "status": "missing", "error": str(error),
+                "functions": [], "data": [], "layout": False, "port": None}
+
+    try:
+        old = retail_module(version, entry, retail, disc)
+    except (ValueError, FileNotFoundError, IndexError, struct.error) as e:
+        return missing(e)
+    try:
+        new = read_module(variant, entry, disc)
+    except (ValueError, FileNotFoundError, IndexError, struct.error) as e:
+        m = missing(e)
+        if port.requires(name):
+            m["port"] = {"verdict": "refuses the image", "why": "variant module is unreadable"}
+        return m
+
+    m = compare_module(name, entry, old, new, Layout(version, name), port, want_asm)
+    m["where"] = where
+    m["copies"] = []
+    for c in entry.get("copies", []):
+        d, f = (int(x, 16) for x in c.split("/"))
+        try:
+            data = read_table_file(variant, d, f, False, expect=len(new))
+            rdata = read_table_file(retail, d, f, False, expect=len(old))
+            status = ("same as the module" if same_copy(data, new) else "differs from the module") + \
+                     ("" if data == rdata else ", changed from retail")
+        except (ValueError, IndexError, struct.error) as e:
+            status = f"unreadable ({e})"
+        m["copies"].append({"where": c, "status": status})
+    return m
 
 
 def default_retail(manifest: dict, disc: int) -> Path:
@@ -791,28 +849,7 @@ def main() -> int:
         for name, entry in entries.items():
             if only and name not in only:
                 continue
-            where = entry.get("iso") or f"{entry['dir']:02X}/{entry['file']:02X}" + (" LZSS" if entry.get("lzss") else "")
-            try:
-                old = retail_module(args.version, entry, retail, disc)
-                new = read_module(variant, entry, disc)
-            except (ValueError, FileNotFoundError, IndexError, struct.error) as e:
-                rep["modules"].append({"module": name, "where": where, "status": "missing", "error": str(e),
-                                       "functions": [], "data": [], "layout": False, "port": None})
-                continue
-            m = compare_module(name, entry, old, new, Layout(args.version, name), port, args.asm)
-            m["where"] = where
-            m["copies"] = []
-            for c in entry.get("copies", []):
-                d, f = (int(x, 16) for x in c.split("/"))
-                try:
-                    data = read_table_file(variant, d, f, False, expect=len(new))
-                    rdata = read_table_file(retail, d, f, False, expect=len(old))
-                    status = ("same as the module" if same_copy(data, new) else "differs from the module") + \
-                             ("" if data == rdata else ", changed from retail")
-                except (ValueError, IndexError, struct.error) as e:
-                    status = f"unreadable ({e})"
-                m["copies"].append({"where": c, "status": status})
-            rep["modules"].append(m)
+            rep["modules"].append(compare_image_module(args.version, entry, retail, variant, disc, port, args.asm))
 
     print(text_report(rep, args.all_files))
     if args.json:

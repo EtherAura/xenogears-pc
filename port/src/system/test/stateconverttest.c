@@ -76,10 +76,13 @@ static void put32(uint8_t* p, uint32_t v) {
     for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i));
 }
 
+static uint64_t get64(const uint8_t* p);
+
 /* ---- two layouts of one small program ------------------------------------------------------------ */
 
 #define SHIFT 0x1000000ull /* B is linked 16 MiB above A, as build/pc/schema2 is */
 #define PAIR_HASH 0x1234abcdu
+#define PTRS_HASH 0x1234abceu
 
 /* The schema's "unions" object (none but in noMemberUnionChecks and selectedUnionChecks). */
 static const char* schemaUnions = "{}";
@@ -138,7 +141,8 @@ static char* schemaText(uint64_t shift, int layoutB) {
         " \"sections\": {\"main.data\": [%llu, %llu]},"
         " \"regions\": {\"heapArena\": [%llu, %llu], \"gameStack\": [%llu, %llu], \"pcScratchpad\": [%llu, %llu]},"
         " \"parts\": {\"hw\": \"system/hw.c\"},"
-        " \"heap_types\": {\"%08x\": {\"name\": \"Pair\", \"spec\": {\"tid\": \"10\"}}},"
+        " \"heap_types\": {\"%08x\": {\"name\": \"Pair\", \"spec\": {\"tid\": \"10\"}},"
+        "                \"%08x\": {\"name\": \"uptr\", \"spec\": \"ptrs\"}},"
         " \"counted\": {}, \"unions\": %s}",
         layoutB ? "fresh" : "gone", (unsigned long long)(0x1048 + shift), layoutB ? "2147549296" : "2147549256",
         (unsigned long long)(0x1058 + shift), (unsigned long long)(0x1060 + shift),
@@ -146,7 +150,7 @@ static char* schemaText(uint64_t shift, int layoutB) {
         (unsigned long long)(0x2000 + shift), (unsigned long long)(0x2000 + shift), (unsigned long long)(0x2100 + shift),
         (unsigned long long)(0x1000 + shift), (unsigned long long)(0x1100 + shift), (unsigned long long)(0x10000 + shift),
         (unsigned long long)(0x10100 + shift), (unsigned long long)(0x20000 + shift), (unsigned long long)(0x21000 + shift),
-        (unsigned long long)(0x30000 + shift), (unsigned long long)(0x30400 + shift), PAIR_HASH, schemaUnions);
+        (unsigned long long)(0x30000 + shift), (unsigned long long)(0x30400 + shift), PAIR_HASH, PTRS_HASH, schemaUnions);
     return out;
 }
 
@@ -264,18 +268,31 @@ static int64_t warningCount(const StateConvertWarning* w, int32_t n, const char*
     return 0;
 }
 
-/* A writer's strings that count what the encoding asks for. */
+/* Count every lookup and keep the one string these fixtures reach for conversion. */
 typedef struct {
     StateStrings inner;
     int count;
     uint64_t addr;
+    const uint8_t* text;
+    size_t len;
 } Asked;
 
 static int askedAt(void* user, uint64_t addr, const uint8_t** text, size_t* len) {
     Asked* a = user;
     a->count++;
     a->addr = addr;
-    return a->inner.at(a->inner.user, addr, text, len);
+    if (!a->inner.at(a->inner.user, addr, text, len)) return 0;
+    a->text = *text;
+    a->len = *len;
+    return 1;
+}
+
+static int recordedAt(void* user, uint64_t addr, const uint8_t** text, size_t* len) {
+    const Asked* a = user;
+    if (!a->text || addr != a->addr) return 0;
+    *text = a->text;
+    *len = a->len;
+    return 1;
 }
 
 static void stringChecks(void) {
@@ -419,6 +436,54 @@ static void heapMetadataChecks(StateConvertSide writer, StateConvertSide reader)
         stateConvertResultFree(&r);
         stateSchemaFree(schema);
     }
+}
+
+/* Keep "wild" as the only non-null pointer so both unknown-pointer warnings belong to it. */
+static void scratchpadPointerChecks(const StateSchema* sa, const StateSchema* sb) {
+    uint8_t data[0x100] = {0};
+    Bytes a = {0}, t = {0};
+    chunk(&a, "mem.main.data", data, sizeof data);
+    memset(data, 0xEE, sizeof data);
+    chunk(&t, "mem.main.data", data, sizeof data);
+    const size_t wild = a.n - sizeof data + 80;
+    StateConvertSide wa = {a.p, a.n, sa, {0}};
+    StateConvertSide wb = {t.p, t.n, sb, {0}};
+    StateConvertResult r;
+    char err[300] = {0};
+    for (int past = 0; past <= 1; past++) {
+        put64(a.p + wild, past ? 0x30401 : 0x30400);
+        int ok = stateConvert(&wa, &wb, 0, &r, err, sizeof err);
+        check(ok && r.body && r.size == t.n && get64(r.body + wild) == (past ? 0 : 0x30400 + SHIFT),
+              past ? "one byte past pcScratchpad becomes null" : "the upper endpoint of pcScratchpad relocates");
+        check(ok && warningCount(r.encodeWarnings, r.encodeWarningCount,
+                                 "pointer to nothing known (kept as a number: same build only)") == past &&
+                  warningCount(r.decodeWarnings, r.decodeWarningCount, "pointer to nothing known (not carried)") == past,
+              past ? "one byte past pcScratchpad warns once on encode and decode"
+                   : "the pcScratchpad endpoint gives no unknown-pointer warnings");
+        if (!ok) printf("  %s\n", err);
+        stateConvertResultFree(&r);
+    }
+
+    char* json = schemaText(SHIFT, 1);
+    char* region = strstr(json, ", \"pcScratchpad\": [");
+    char* end = region ? strchr(region, ']') : NULL;
+    if (end) memmove(region, end + 1, strlen(end + 1) + 1);
+    StateSchema* missing = end ? stateSchemaParse(json, strlen(json), err, sizeof err) : NULL;
+    free(json);
+    check(missing != NULL, "parse the reader schema without pcScratchpad");
+    if (missing) {
+        wb.schema = missing;
+        put64(a.p + wild, 0x30200);
+        int ok = stateConvert(&wa, &wb, 0, &r, err, sizeof err);
+        check(!ok, "a scratchpad pointer requires pcScratchpad in the reader");
+        check(strcmp(err, "the reader's schema has no region pcScratchpad") == 0,
+              "the refusal names the missing pcScratchpad region");
+        check(r.body == NULL && r.size == 0, "a missing pcScratchpad leaves no converted body");
+        stateConvertResultFree(&r);
+        stateSchemaFree(missing);
+    }
+    free(a.p);
+    free(t.p);
 }
 
 /* A union member picked by its selector (PC_STATE_UNION): the variable "tagged" (main.data + 0xA0), a struct
@@ -567,6 +632,8 @@ static void convertChecks(void) {
     check(s.find(s.user, (const uint8_t*)"hello", 5, &at) && at == 0x2000 + SHIFT, "a string's address");
     check(!s.find(s.user, (const uint8_t*)"ello", 4, &at), "only strings that start after a NUL");
 
+    scratchpadPointerChecks(sa, sb);
+
     for (int stackless = 1; stackless >= 0; stackless--) {
         Bytes a = {0}, t = {0}, want = {0};
         stateBody(&a, 0, 5);
@@ -682,7 +749,7 @@ static void convertChecks(void) {
     {
         Bytes a = {0};
         stateBody(&a, 0, 5);
-        Asked asked = {stateRoStrings(stra), 0, 0};
+        Asked asked = {.inner = stateRoStrings(stra)};
         StateConvertSide wa = {a.p, a.n, sa, {&asked, askedAt, NULL}};
         StateConvertResult r;
         int ok = stateConvertEncode(&wa, &r, err, sizeof err);
@@ -695,11 +762,49 @@ static void convertChecks(void) {
         free(a.p);
     }
 
+    /* Only the heap pointer array reaches "hello". The global str stays null. */
+    {
+        Bytes a = {0}, t = {0};
+        uint8_t data[0x100] = {0}, heap[0x100] = {0};
+        put32(data + 48, 5);
+        put64(data + 56, 0x10010);        /* heapFirstBlockData */
+        put64(heap, 0x10040);             /* next block's data */
+        put32(heap + 8, 2u << 21);
+        put32(heap + 12, PTRS_HASH);
+        put64(heap + 16, 0xDEAD0000);     /* unknown pointers encode quietly */
+        put64(heap + 32, 0x2000);         /* after a null word at 24 */
+        put32(heap + 56, 1u << 21);       /* end marker */
+        chunk(&a, "mem.main.data", data, sizeof data);
+        chunk(&a, "mem.heap", heap, sizeof heap);
+        memset(heap, 0xEE, sizeof heap);
+        chunk(&t, "mem.main.data", data, sizeof data);
+        chunk(&t, "mem.heap", heap, sizeof heap);
+        size_t heapOff = t.n - sizeof heap;
+
+        Asked asked = {.inner = stateRoStrings(stra)};
+        StateConvertSide wa = {a.p, a.n, sa, {&asked, askedAt, NULL}};
+        StateConvertSide wb = {t.p, t.n, sb, stateRoStrings(strb)};
+        StateConvertResult r;
+        int ok = stateConvertEncode(&wa, &r, err, sizeof err);
+        check(ok && r.encodeWarningCount == 0, "a heap pointer array encodes quietly");
+        check(asked.count == 1 && asked.addr == 0x2000, "a heap-only string is requested exactly once");
+        stateConvertResultFree(&r);
+
+        wa.strings = (StateStrings){&asked, recordedAt, NULL};
+        ok = stateConvert(&wa, &wb, 1, &r, err, sizeof err);
+        check(ok && r.size == t.n && get64(r.body + heapOff + 32) == 0x2000 + SHIFT,
+              "the recorded string alone relocates the heap pointer");
+        check(ok && r.size == t.n && get64(r.body + heapOff + 24) == 0, "the null heap pointer stays null");
+        stateConvertResultFree(&r);
+        free(a.p);
+        free(t.p);
+    }
+
     /* Cut the final chunk's payload by one byte. */
     {
         Bytes a = {0};
         stateBody(&a, 0, 5);
-        Asked asked = {stateRoStrings(stra), 0, 0};
+        Asked asked = {.inner = stateRoStrings(stra)};
         StateConvertSide wa = {a.p, a.n - 1, sa, {&asked, askedAt, NULL}};
         StateConvertResult r;
         memset(&r, 0xAA, sizeof r);
@@ -999,7 +1104,6 @@ static void convertChecks(void) {
 
 /* ---- the state rules (docs/CANONICAL_STATES.md 17.2): one layout before and after a set of changes ---- */
 
-static uint64_t get64(const uint8_t* p);
 static uint32_t get32(const uint8_t* p);
 
 static uint32_t nameHash(const char* s) { /* pcStateTypeId */
@@ -1015,8 +1119,7 @@ static uint32_t nameHash(const char* s) { /* pcStateTypeId */
  * reset (pcMood), one added with a default (pcLevel: 3); a variable renamed; a function renamed; a game member
  * retyped (u8[4] -> s32: its PS1 bytes); a heap type renamed (its blocks' type hash too); a host part's tag
  * renamed; and a rule of a kind no converter knows yet. */
-static char* rulesSchema(int after) {
-    char* out = malloc(16384);
+static char* rulesSchema(int after, const char* customRules) {
     const char* keep = after
         ? "{\"name\": \"pcNew\", \"off\": 0, \"type\": \"20\", \"retail\": null}, {\"name\": \"pcMode\", \"off\": 4, \"type\": \"20\", \"retail\": null},"
           " {\"name\": \"pcMood\", \"off\": 8, \"type\": \"20\", \"retail\": null}, {\"name\": \"pcLevel\", \"off\": 12, \"type\": \"20\", \"retail\": null}"
@@ -1045,7 +1148,10 @@ static char* rulesSchema(int after) {
           " {\"kind\": \"removed\", \"rev\": 2, \"vars\": [\"main:pc:pcDropped\"], \"value\": 21},"
           " {\"kind\": \"someday\", \"rev\": 2, \"var\": \"main:pc:pcNewVar\"}]}"
         : "{\"language\": 1, \"revision\": 1, \"list\": []}";
-    snprintf(out, 16384,
+    if (customRules) rules = customRules;
+    size_t size = 16384 + strlen(rules);
+    char* out = malloc(size);
+    snprintf(out, size,
         "{\"version\": \"us\", \"exe\": \"\","
         " \"types\": {\"10\": {\"k\": \"struct\", \"size\": 16, \"name\": \"Keep\", \"owner\": \"port\", \"fields\": [%s]},"
         "  \"11\": {\"k\": \"struct\", \"size\": 8, \"name\": \"Game\", \"owner\": \"game\", \"fields\": [%s,"
@@ -1116,8 +1222,8 @@ static void rulesBody(Bytes* b, int after, int mode, int mood, int level) {
 
 static void rulesChecks(void) {
     char err[300];
-    char* tb = rulesSchema(0);
-    char* ta = rulesSchema(1);
+    char* tb = rulesSchema(0, NULL);
+    char* ta = rulesSchema(1, NULL);
     StateSchema* before = stateSchemaParse(tb, strlen(tb), err, sizeof err);
     StateSchema* after = stateSchemaParse(ta, strlen(ta), err, sizeof err);
     free(tb);
@@ -1200,6 +1306,133 @@ static void rulesChecks(void) {
     free(t.p);
     stateSchemaFree(before);
     stateSchemaFree(after);
+}
+
+/* The same layout at every revision. Each mapping needs the previous mapping's result. */
+static StateSchema* historySchema(int revision) {
+    Bytes rules = {0};
+    char text[256], err[300];
+    snprintf(text, sizeof text, "{\"language\": 1, \"revision\": %d, \"list\": [", revision);
+    bytesAdd(&rules, text, strlen(text));
+    for (int i = 1; i <= revision; i++) {
+        snprintf(text, sizeof text,
+            "%s{\"kind\": \"values\", \"rev\": %d, \"var\": \"main:pc:pcModeVar\", \"map\": [[%d, %d]]},"
+            " {\"kind\": \"values\", \"rev\": %d, \"type\": \"Keep\", \"tids\": [\"10\"], \"field\": \"pc:pcMode\", \"map\": [[%d, %d]]}",
+            i == 1 ? "" : ",", i, i - 1, i, i, i - 1, i);
+        bytesAdd(&rules, text, strlen(text));
+    }
+    bytesAdd(&rules, "]}", sizeof "]}");
+    char* json = rulesSchema(0, (const char*)rules.p);
+    free(rules.p);
+    StateSchema* schema = stateSchemaParse(json, strlen(json), err, sizeof err);
+    free(json);
+    check(schema && stateSchemaRevision(schema) == revision, "history schema parses at the requested revision");
+    if (!schema) printf("  revision %d: %s\n", revision, err);
+    return schema;
+}
+
+static void historyChecks(void) {
+    StateSchema* before = historySchema(0);
+    if (!before) return;
+    const size_t data = 1 + strlen("mem.main.data") + 4;
+    StateStrings none = {0};
+    for (int revision = 64; revision <= 65; revision++) {
+        StateSchema* after = historySchema(revision);
+        if (!after) continue;
+        for (int backward = 0; backward < 2; backward++) {
+            int from = backward ? revision : 0, to = backward ? 0 : revision;
+            Bytes w = {0}, t = {0};
+            rulesBody(&w, 0, from, 0, 0);
+            put32(w.p + data + 64, (uint32_t)from); /* pcModeVar starts at the same value as Keep.pcMode */
+            rulesBody(&t, 0, -1, 0, 0);
+            StateConvertSide ws = {w.p, w.n, backward ? after : before, none};
+            StateConvertSide rs = {t.p, t.n, backward ? before : after, none};
+            StateConvertResult r;
+            char err[300], label[100];
+            int ok = stateConvert(&ws, &rs, 1, &r, err, sizeof err);
+            check(ok && r.size == t.n, "history converts with the expected body size");
+            if (ok && r.size == t.n) {
+                const uint8_t* d = r.body + data;
+                snprintf(label, sizeof label, "Keep.pcMode history %d -> %d (got %u)", from, to, get32(d + 4));
+                check(get32(d + 4) == (uint32_t)to, label);
+                snprintf(label, sizeof label, "pcModeVar history %d -> %d (got %u)", from, to, get32(d + 64));
+                check(get32(d + 64) == (uint32_t)to, label);
+                check(warningCount(r.ruleNotes, r.ruleNoteCount, "values mapped by a state rule") == 2,
+                      "history gives one mapping note per target");
+            } else {
+                printf("  history %d -> %d: %s\n", from, to, err);
+            }
+            stateConvertResultFree(&r);
+            free(w.p);
+            free(t.p);
+        }
+        stateSchemaFree(after);
+    }
+    stateSchemaFree(before);
+}
+
+/* The same PC variable changes from u32[4] to a struct. Only the first member's kind
+ * differs between the two readers, so both go through reshape at the same size. */
+static void reshapeChecks(void) {
+    static const char layout[] =
+        "{\"version\": \"us\", \"sections\": {\"main.data\": [0, 16]},"
+        " \"variables\": [{\"name\": \"pcValue\", \"addr\": 0, \"size\": 16, \"module\": \"main\","
+        "                 \"section\": \"data\", \"retail\": null, \"tid\": \"10\"}],"
+        " \"types\": {\"20\": {\"k\": \"int\", \"size\": 4, \"name\": \"u32\"},";
+    char json[1024], err[300];
+    snprintf(json, sizeof json, "%s \"10\": {\"k\": \"arr\", \"of\": \"20\", \"n\": 4, \"size\": 16}}}", layout);
+    StateSchema* writer = stateSchemaParse(json, strlen(json), err, sizeof err);
+    check(writer != NULL, "parse the array writer's schema");
+    if (!writer) return;
+
+    const uint8_t data[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    uint8_t template[16];
+    memset(template, 0xEE, sizeof template);
+    Bytes w = {0}, t = {0};
+    chunk(&w, "mem.main.data", data, sizeof data);
+    chunk(&t, "mem.main.data", template, sizeof template);
+    StateStrings none = {0};
+    StateConvertSide ws = {w.p, w.n, writer, none};
+    for (int plain = 0; plain < 2; plain++) {
+        snprintf(json, sizeof json,
+            "%s \"30\": {\"k\": \"%s\", \"size\": 8},"
+            " \"10\": {\"k\": \"struct\", \"size\": 16, \"name\": \"Settings\", \"owner\": \"port\", \"fields\": ["
+            "    {\"name\": \"pcHead\", \"off\": 0, \"type\": \"30\", \"retail\": null},"
+            "    {\"name\": \"pcLevel\", \"off\": 8, \"type\": \"20\", \"retail\": null},"
+            "    {\"name\": \"pcCount\", \"off\": 12, \"type\": \"20\", \"retail\": null}]}},"
+            " \"rules\": {\"language\": 1, \"revision\": 1, \"list\": ["
+            "    {\"kind\": \"default\", \"type\": \"Settings\", \"tids\": [\"10\"], \"field\": \"pc:pcLevel\", \"value\": 7}]}}",
+            layout, plain ? "int" : "ptr");
+        StateSchema* reader = stateSchemaParse(json, strlen(json), err, sizeof err);
+        StateConvertSide rs = {t.p, t.n, reader, none};
+        StateConvertResult r;
+        int ok = reader && stateConvert(&ws, &rs, 0, &r, err, sizeof err);
+        check(ok, plain ? "convert the array to a plain struct" : "convert the array to a struct with a pointer");
+        if (!ok) {
+            printf("  %s\n", err);
+        } else {
+            const uint8_t* d = r.size == t.n ? r.body + (t.n - sizeof data) : NULL;
+            if (plain) {
+                check(d && memcmp(d, data, sizeof data) == 0, "a plain struct keeps all 16 bytes despite the default");
+                check(r.decodeWarningCount == 0 && r.ruleNoteCount == 1 &&
+                          warningCount(r.ruleNotes, r.ruleNoteCount, "value of another type carried as its bytes") == 1,
+                      "carrying the array bytes gives one rule note");
+            } else {
+                check(d && get64(d) == 0, "the array bytes cannot become a pointer");
+                check(d && get32(d + 8) == 7, "the reader applies the member's default");
+                check(d && get32(d + 12) == 0, "the member without a default stays zero");
+                check(r.ruleNoteCount == 0 && r.decodeWarningCount == 1 &&
+                          warningCount(r.decodeWarnings, r.decodeWarningCount,
+                                       "value of another type in the state (not carried)") == 1,
+                      "dropping the array gives one decode warning");
+            }
+            stateConvertResultFree(&r);
+        }
+        stateSchemaFree(reader);
+    }
+    stateSchemaFree(writer);
+    free(w.p);
+    free(t.p);
 }
 
 static void repeatedChunkChecks(void) {
@@ -1552,6 +1785,8 @@ int main(int argc, char** argv) {
     selectedUnionChecks();
     stringChecks();
     rulesChecks();
+    historyChecks();
+    reshapeChecks();
     repeatedChunkChecks();
     if (failures) {
         printf("stateconverttest: %d checks failed\n", failures);

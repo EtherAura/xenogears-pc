@@ -501,7 +501,7 @@ static void describe(int slot) {
     int other = memcmp(h.buildId, stateBuildId(), 16) != 0;
     int trusted = !other && trustedFile(path);
     char why[300] = "";
-    int how = trusted ? LOADS_RAW : stateUsable(&h, NULL, path, 0, why, sizeof why);
+    int how = stateUsable(&h, NULL, path, trusted, why, sizeof why);
     fprintf(stderr, "state: slot %d: %s, Disc %u, %s%s%s\n", slot, when, h.disc, h.label,
             how == LOADS_NOT ? ": cannot load: " : how == LOADS_CONVERTED ? ": it converts" : "", why);
     if (how == LOADS_NOT) {

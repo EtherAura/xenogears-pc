@@ -3339,10 +3339,34 @@ static void hiDirectVariants(int background) {
     vk.direct.coarseState = envFlagOr("XG_VK_DIRECT_COARSE", radeon) ? 0 : -1;
 }
 
+/* The Adreno 619 Vulkan 1.1 driver can accept the direct pipelines but
+ * leave stale pixels in mixed batches. Keep the exact ordered lists for
+ * both background preparation and drawing. XG_VK_NO_DIRECT=0 opts back in. */
+#ifdef __ANDROID__
+static int adreno619Lists(const VkPhysicalDeviceProperties* p) {
+    return p->vendorID == 0x5143 && strcmp(p->deviceName, "Adreno (TM) 619") == 0 &&
+           VK_API_VERSION_MAJOR(p->apiVersion) == 1 && VK_API_VERSION_MINOR(p->apiVersion) == 1;
+}
+#endif
+
+static int directPassesOff(void) {
+    int requested = envFlagOr("XG_VK_NO_DIRECT", -1);
+    if (requested >= 0) return requested;
+#ifdef __ANDROID__
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(vk.physical, &props);
+    if (adreno619Lists(&props)) {
+        gpuLog("vulkan: using ordered lists on Adreno 619 Vulkan 1.1 by default (XG_VK_NO_DIRECT=0 for direct passes)");
+        return 1;
+    }
+#endif
+    return 0;
+}
+
 static void hiDirectMake(void) {
     if (vk.direct.state) return;
     vk.direct.state = -1;
-    if (envFlag("XG_VK_NO_DIRECT")) return;
+    if (directPassesOff()) return;
     int prepared = vk.direct.copyLayout != VK_NULL_HANDLE;
     if (!prepared) hiDirectLayout();
     uint64_t t0 = SDL_GetTicksNS(), t1 = t0, t2 = t0, t3 = t0; /* its groups' times, in its line below (xg-kdpyg) */
@@ -3584,7 +3608,7 @@ static void orderedWarm(void) {
     }
     makingEnd(before);
     t2 = SDL_GetTicksNS();
-    if (hi && !others && !envFlag("XG_VK_NO_DIRECT")) { /* hiDirectMake's draws, in its order (directRefused) */
+    if (hi && !others && !directPassesOff()) { /* hiDirectMake's draws, in its order (directRefused) */
         int first = n;
         before = makingBegin(VK_FAIL_ORDERED, 1);
         made[n++] = createHiPipelineDepth(hiresVertSpv, sizeof(hiresVertSpv), hiresDirectFragSpv,

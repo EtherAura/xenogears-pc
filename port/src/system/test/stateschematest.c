@@ -210,6 +210,41 @@ static void unnamedTypeNameChecks(void) {
     stateSchemaFree(s);
 }
 
+static void longVarKeyChecks(void) {
+    static const char schema[] =
+        "{\"types\": {\"20\": {\"k\": \"int\", \"size\": 4}}, \"variables\": ["
+        " {\"name\": \"%s\", \"addr\": 4096, \"size\": 4, \"platform\": \"hw.c\", \"tid\": \"20\"},"
+        " {\"name\": \"%s\", \"addr\": 8192, \"size\": 4, \"platform\": \"hw.c\", \"tid\": \"20\"}]}";
+    enum { PREFIX = 512 };
+    char names[3][PREFIX + 2], ids[3][sizeof "pc:hw.c:" + PREFIX + 1];
+    for (int i = 0; i < 3; i++) {
+        memset(names[i], 'x', PREFIX);
+        names[i][PREFIX] = "abc"[i];
+        names[i][PREFIX + 1] = '\0';
+        snprintf(ids[i], sizeof ids[i], "pc:hw.c:%s", names[i]);
+    }
+    char json[sizeof schema + 2 * sizeof names[0]], err[200];
+    snprintf(json, sizeof json, schema, names[0], names[1]);
+    StateSchema* s = stateSchemaParse(json, strlen(json), err, sizeof err);
+    check(s != NULL, "a schema with long platform variable names parses");
+    if (!s) {
+        printf("  %s\n", err);
+        return;
+    }
+    const StVar* a = stateSchemaVarAt(s, 0);
+    const StVar* b = stateSchemaVarAt(s, 1);
+    check(a && b && strcmp(a->id, b->id) != 0, "long platform variable identities are distinct");
+    check(a && b && strcmp(a->id, ids[0]) == 0 && strcmp(b->id, ids[1]) == 0,
+          "both platform variable identities include the complete name");
+    check(stateSchemaVarById(s, ids[0]) == 0 && stateSchemaVarById(s, ids[1]) == 1,
+          "both long platform variables resolve by identity");
+    check(stateSchemaPlatformVar(s, "hw.c", names[0]) == 0 && stateSchemaPlatformVar(s, "hw.c", names[1]) == 1,
+          "both long platform variables resolve by file and name");
+    check(stateSchemaVarById(s, ids[2]) == ST_NONE && stateSchemaPlatformVar(s, "hw.c", names[2]) == ST_NONE,
+          "a third suffix with the same long prefix is absent");
+    stateSchemaFree(s);
+}
+
 static void schemaChecks(void) {
     char err[200];
     StateSchema* s = stateSchemaParse(SCHEMA, strlen(SCHEMA), err, sizeof err);
@@ -779,6 +814,7 @@ int main(int argc, char** argv) {
     }
     jsonChecks();
     schemaChecks();
+    longVarKeyChecks();
     unnamedTypeNameChecks();
     heapKeyChecks();
     ruleChecks();

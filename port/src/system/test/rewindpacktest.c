@@ -3,12 +3,107 @@
 #include "../rewind.c"
 static int checks;
 #include "test/check.h"
-/* UI settings are isolated; these fixtures exercise history transitions. */
-void settingsDescribe(const char* key, const char* comment) { (void)key; (void)comment; }
-int settingsInt(const char* key, int def) { (void)key; return def; }
-int settingsBool(const char* key, int def) { (void)key; return def; }
-void settingsSetInt(const char* key, int value) { (void)key; (void)value; }
-int settingsSave(void) { return 1; }
+
+/* Describing a key doesn't give it a value. Keep the five settings in memory. */
+typedef struct {
+    const char* key;
+    int present, value;
+} TestSetting;
+static struct {
+    TestSetting entries[5];
+    int writes, saves;
+} store;
+
+static TestSetting* settingFor(const char* key, int create) {
+    for (size_t i = 0; i < SDL_arraysize(store.entries); i++) {
+        TestSetting* entry = &store.entries[i];
+        if (create && !entry->key) entry->key = key;
+        if (entry->key && !strcmp(entry->key, key)) return entry;
+    }
+    if (!create) return NULL;
+    fprintf(stderr, "rewindpacktest: unexpected setting %s\n", key);
+    abort();
+}
+
+void settingsDescribe(const char* key, const char* comment) {
+    (void)comment;
+    settingFor(key, 1);
+}
+int settingsInt(const char* key, int def) {
+    const TestSetting* entry = settingFor(key, 0);
+    return entry && entry->present ? entry->value : def;
+}
+int settingsBool(const char* key, int def) {
+    int value = settingsInt(key, def);
+    return value == 0 || value == 1 ? value : def;
+}
+void settingsSetInt(const char* key, int value) {
+    TestSetting* entry = settingFor(key, 1);
+    entry->present = 1;
+    entry->value = value;
+    store.writes++;
+}
+int settingsSave(void) {
+    store.saves++;
+    return 1;
+}
+
+static int checkSettingWrite(const char* key, const int* field, void (*set)(int), int input, int expected) {
+    const int writes = store.writes, saves = store.saves;
+    /* The target changes with each call, so one write leaves every other key alone. */
+    CHECK(*field != expected && settingsInt(key, -1) != expected);
+    set(input);
+    CHECK(*field == expected);
+    CHECK(settingsInt(key, -1) == expected);
+    CHECK(store.writes == writes + 1);
+    CHECK(store.saves == saves + 1);
+    return 0;
+}
+
+static int checkSettingRange(const char* key, const int* field, void (*set)(int), int low, int sample, int high) {
+    settingsSetInt(key, low - 1);
+    cfg.loaded = 0;
+    loadSettings();
+    CHECK(*field == low);
+    settingsSetInt(key, high + 1);
+    cfg.loaded = 0;
+    loadSettings();
+    CHECK(*field == high);
+
+    CHECK(!checkSettingWrite(key, field, set, sample, sample));
+    CHECK(!checkSettingWrite(key, field, set, low - 1, low));
+    CHECK(!checkSettingWrite(key, field, set, high + 1, high));
+    return 0;
+}
+
+static int checkRewindSettings(void) {
+    cfg.loaded = 0;
+    loadSettings();
+    CHECK(cfg.on == 0 && cfg.seconds == 30 && cfg.interval == 2);
+    CHECK(cfg.budget == 256 && cfg.lanes == 4);
+
+    CHECK(!checkSettingWrite("rewind", &cfg.on, rewindSetOn, 1, 1));
+    cfg.on = 0;
+    cfg.loaded = 0;
+    loadSettings();
+    CHECK(cfg.on == 1);
+    /* Both negative and positive nonzero inputs turn rewind on. */
+    CHECK(!checkSettingWrite("rewind", &cfg.on, rewindSetOn, 0, 0));
+    CHECK(!checkSettingWrite("rewind", &cfg.on, rewindSetOn, -1, 1));
+    CHECK(!checkSettingWrite("rewind", &cfg.on, rewindSetOn, 0, 0));
+    CHECK(!checkSettingWrite("rewind", &cfg.on, rewindSetOn, 2, 1));
+    CHECK(!checkSettingRange("rewind_seconds", &cfg.seconds, rewindSetSeconds, 5, 60, 600));
+    CHECK(!checkSettingRange("rewind_interval", &cfg.interval, rewindSetInterval, 1, 4, 10));
+    CHECK(!checkSettingRange("rewind_budget", &cfg.budget, rewindSetBudget, 32, 512, 4096));
+    CHECK(!checkSettingRange("rewind_lanes", &cfg.lanes, rewindSetLanes, 1, 2, 8));
+
+    rewindReset();
+    imageFree();
+    memset(&store, 0, sizeof(store));
+    memset(&cfg, 0, sizeof(cfg));
+    return 0;
+}
+
 static uint8_t latePayload[4];
 static const uint8_t* pendingLatePayload;
 static int lateReady = 1;
@@ -1511,6 +1606,7 @@ static int checkWrappedRingGrowth(void) {
 int main(int argc, char** argv) {
     if (argc > 1 && !strcmp(argv[1], "sync")) SDL_setenv_unsafe("XG_REWIND_PACK_SYNC", "1", 1);
     CHECK(SDL_Init(0));
+    if (checkRewindSettings()) return 1;
     cfg.loaded = 1; cfg.seconds = 5; cfg.interval = 2; cfg.budget = 32; cfg.lanes = 1;
     if (checkWrappedRingGrowth()) return 1;
     for (unsigned k = 0; k < 400; k++) {

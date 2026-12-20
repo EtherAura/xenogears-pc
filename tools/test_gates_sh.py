@@ -701,6 +701,27 @@ class BuildLockCli(unittest.TestCase):
         return subprocess.run([sys.executable, str(LOCK), str(self.folder), *argv], env=self.env,
                               capture_output=True, text=True, timeout=60, **kw)
 
+    def test_run_locked_child_environment(self):
+        with patch.object(sys, "path", [str(LOCK.parent), *sys.path]):
+            import build_lock
+
+        folder = self.folder / ".." / "child"
+        inherited = os.pathsep.join([str(self.folder.parent), str(self.folder)])
+        parent = {"PARENT_ONLY": "yes", "XG_BUILD_LOCKS": inherited}
+        locks = os.pathsep.join([inherited, str(folder.resolve())])
+        cases = (
+            ({}, {"XG_BUILD_LOCKS": locks}),
+            (None, {"PARENT_ONLY": "yes", "XG_BUILD_LOCKS": locks}),
+            ({"CHILD_ONLY": "yes"}, {"CHILD_ONLY": "yes", "XG_BUILD_LOCKS": locks}),
+        )
+        with patch.dict(os.environ, parent, clear=True):
+            for env, expected in cases:
+                with self.subTest(env=env), patch.object(subprocess, "run") as run:
+                    supplied = None if env is None else env.copy()
+                    build_lock.run_locked(folder, ["cmd"], env=supplied)
+                    run.assert_called_once_with(["cmd"], env=expected)
+                    self.assertEqual(supplied, env)
+
     def test_status_passes_on_and_the_folder_is_made(self):
         self.assertEqual(self.cli(sys.executable, "-c", "raise SystemExit(3)").returncode, 3)
         self.assertTrue((self.folder / ".build.lock").is_file())

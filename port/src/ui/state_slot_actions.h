@@ -83,6 +83,42 @@ private:
     bool available_;
 };
 
+template <typename Remove, typename Refresh, typename Announce>
+void deleteConfirmedSlot(int slot, Remove remove, Refresh refresh, Announce announce) {
+    if (remove(slot)) announce(slot);
+    refresh();
+}
+
+// Draw each row's details from the previous frame while collecting this
+// frame's cursor candidates independently of the F7/F8 selection.
+class StateSlotPreview {
+public:
+    explicit StateSlotPreview(int cursor) : previous_(cursor) {}
+
+    // Return whether to draw the navigation pointer, even when the mouse wins.
+    bool recordCell(int slot, bool focused, bool navVisible, bool hovered, bool mouseMoved) {
+        const bool nav = focused && navVisible;
+        if (hovered && mouseMoved) mouse_ = slot;
+        else if (nav) nav_ = slot;
+        return nav;
+    }
+
+    int nextCursor() const {
+        if (mouse_ != 0) return mouse_;
+        if (nav_ != 0) return nav_;
+        return previous_;
+    }
+
+    int shownInRow(int row, int columns) const {
+        return previous_ >= 1 && (previous_ - 1) / columns == row ? previous_ : row * columns + 1;
+    }
+
+private:
+    int previous_;
+    int mouse_ = 0;
+    int nav_ = 0;
+};
+
 // The selection is read at the start of each page frame. Choosing a cell
 // also updates it for the popup drawn later in that same frame.
 class StateSlotActions {

@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import bisect
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
@@ -81,9 +82,10 @@ def part_maps(exe: Path) -> dict[str, Path]:
     return {name: exe.parent / rel for name, rel in PART_MAPS.items() if (exe.parent / rel).is_file()}
 
 
-def seal(exe: Path) -> dict:
+def seal(exe: Path, *, map_bytes: bytes | None = None) -> dict:
     """What binds an executable to the maps it is audited by: its own, and its parts' when it has parts."""
-    out = {"version": 1, "exe": digest(exe), "map": digest(Path(str(exe) + ".map"))}
+    out = {"version": 1, "exe": digest(exe),
+           "map": digest(Path(str(exe) + ".map")) if map_bytes is None else hashlib.sha256(map_bytes).hexdigest()}
     parts = part_maps(exe)
     if parts:
         out["parts"] = {name: digest(path) for name, path in sorted(parts.items())}
@@ -97,9 +99,12 @@ def record(exe: Path) -> None:
 def verified_map(exe: Path) -> str:
     mapping = Path(str(exe) + ".map")
     try:
-        if json.loads(Path(str(exe) + ".payload.json").read_text()) != seal(exe):
+        recorded = json.loads(Path(str(exe) + ".payload.json").read_text())
+        data = mapping.read_bytes()
+        if recorded != seal(exe, map_bytes=data):
             raise ValueError("stale executable/map hashes")
-        return mapping.read_text()
+        with io.TextIOWrapper(io.BytesIO(data)) as text:
+            return text.read()
     except (OSError, ValueError) as e:
         raise ValueError(f"no verified PE linker map for {exe}: {e}; rebuild with the current port CMake") from e
 
@@ -228,7 +233,7 @@ def archive_members(blob: bytes) -> dict[str, list[bytes]]:
             offset = int(name[1:])
             if offset >= len(strings):
                 raise ValueError("invalid archive long name")
-            name = strings[offset:].split(b"\n", 1)[0].rstrip(b"/\0").decode()
+            name = re.split(rb"[\0\n]", strings[offset:], maxsplit=1)[0].rstrip(b"/").decode()
             out.setdefault(name, []).append(data)
         elif not name.startswith("/"):
             out.setdefault(name.rstrip("/"), []).append(data)
@@ -346,10 +351,18 @@ class Origins:
             key = path, ""
             if key not in self.coff:
                 self.coff[key] = [Coff(path.read_bytes())]
+        # The map cannot distinguish same-named archive members. Every byte
+        # match must agree on both the span boundaries and their labels.
+        labels = None
         for coff in self.coff[key]:
-            labels = coff.identify(span.section, offset, data)
-            if labels is not None:
-                return [(lo, hi, (category, source, label)) for lo, hi, label in labels]
+            match = coff.identify(span.section, offset, data)
+            if match is None:
+                continue
+            if labels is not None and match != labels:
+                return [(0, len(data), ("other", f"ambiguous archive members disagree: {source}", "-"))]
+            labels = match
+        if labels is not None:
+            return [(lo, hi, (category, source, label)) for lo, hi, label in labels]
         # A mapped input that no longer agrees must not borrow another
         # object's allowance (including when a build's objects are stale).
         return [(0, len(data), ("other", f"mapped input bytes disagree: {source}", "-"))]

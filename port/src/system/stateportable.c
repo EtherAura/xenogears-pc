@@ -49,6 +49,11 @@ static struct {
     char why[300];
 } own;
 
+static int isRegularFile(const char* path) {
+    SDL_PathInfo info;
+    return SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE;
+}
+
 /* Where this build's schema is: XG_STATE_SCHEMA (a file, or "none"), else the first of these that is there
  *   <base>NAME                         beside the executable: local builds and Windows packages
  *   <base>../share/xenogears-pc/NAME   an install's: <prefix>/bin's executable (the Linux packages)
@@ -63,7 +68,7 @@ static const char* ownPath(void) {
         if (env != NULL) {
             int none = strcmp(env, "none") == 0;
             snprintf(own.looked, sizeof own.looked, "%s", none ? "XG_STATE_SCHEMA=none" : env);
-            if (!none && SDL_GetPathInfo(env, NULL)) {
+            if (!none && isRegularFile(env)) {
                 snprintf(own.path, sizeof own.path, "%s", env);
             }
             return own.path;
@@ -84,7 +89,7 @@ static const char* ownPath(void) {
 #endif
         snprintf(own.looked, sizeof own.looked, "%s", n ? where[n - 1] : "no folder for this executable");
         for (int i = 0; i < n && own.path[0] == '\0'; i++) {
-            if (SDL_GetPathInfo(where[i], NULL)) {
+            if (isRegularFile(where[i])) {
                 snprintf(own.path, sizeof own.path, "%s", where[i]);
             }
         }
@@ -473,7 +478,7 @@ int statePortableCanLoad(const StateHeader* h, const char* path, char* why, size
     if (ownHashIs(hash)) {
         return 1; /* this build's schema: its own copy, not the folder's */
     }
-    if (!stateSchemaFilePath(hash, schema, sizeof schema) || !SDL_GetPathInfo(schema, NULL)) {
+    if (!stateSchemaFilePath(hash, schema, sizeof schema) || !isRegularFile(schema)) {
         snprintf(why, whySize, "saved by %s: the schema of that version is missing from the save folder "
                  "(schemas/%016llx.xgschema)", writer, (unsigned long long)hash);
         return 0;

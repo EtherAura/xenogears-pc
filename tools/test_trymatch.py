@@ -247,6 +247,62 @@ class FallbackTests(unittest.TestCase):
             self.assertEqual(version_fallback.not_ok("jp", "main", self.source),
                              (["candidate"], ["unnamed"]))
 
+    def run_fallback(self, src, version, rows):
+        result = subprocess.CompletedProcess([], 1, rows, "")
+        stdout = io.StringIO()
+        with (patch.object(subprocess, "run", return_value=result),
+              patch.object(sys, "argv", ["version_fallback.py", version, "main", str(src)]),
+              redirect_stdout(stdout)):
+            version_fallback.main()
+        return stdout.getvalue()
+
+    def assert_fallback_after(self, prefix):
+        definition = b"int f(void) { return 1; }\n"
+        with tempfile.TemporaryDirectory(dir=trymatch.ROOT) as tmp:
+            src = Path(tmp) / "sample.c"
+            src.write_bytes(prefix + definition)
+            output = self.run_fallback(src, "jp", "DIFF f\n")
+            self.assertEqual(src.read_bytes(), prefix + b'#if VERSION_JP\n'
+                             b'INCLUDE_ASM("main/nonmatchings/sample", f);\n'
+                             b'#else\n' + definition + b'#endif\n')
+            self.assertEqual(output, f"{src}: 1 function(s) fall back to jp assembly\n")
+
+    def test_definition_text_in_earlier_string(self):
+        self.assert_fallback_after(b'const char *s = "int f(void) { return 1; }";\n\n')
+
+    def test_definition_text_in_earlier_block_comment(self):
+        self.assert_fallback_after(b"int x; /* int f(void) { return 1; } */\n\n")
+
+    def test_repeated_diff_preserves_existing_fallback(self):
+        with tempfile.TemporaryDirectory(dir=trymatch.ROOT) as tmp:
+            src = Path(tmp) / "sample.c"
+            for first, second in (("jp", "jp"), ("jp", "us"), ("us", "us"), ("us", "jp")):
+                with self.subTest(first=first, second=second):
+                    src.write_text("int f(void) { return 1; }\n")
+                    self.run_fallback(src, first, "DIFF f\n")
+                    wrapped = src.read_bytes()
+                    self.assertIn(f"#if VERSION_{first.upper()}\n".encode(), wrapped)
+                    self.assertIn(b'INCLUDE_ASM("main/nonmatchings/sample", f);', wrapped)
+
+                    output = self.run_fallback(src, second, "DIFF f\n")
+                    self.assertEqual(src.read_bytes(), wrapped)
+                    self.assertEqual(output, f"{src}: 0 function(s) fall back to {second} assembly\n")
+
+    def test_only_fresh_diff_gets_a_fallback(self):
+        existing = ('/* Shared function. */\n#if VERSION_JP\n'
+                    'INCLUDE_ASM("main/nonmatchings/sample", f);\n'
+                    '#else\nint f(void) { return 1; }\n#endif\n')
+        fresh = "int g(void) { return 2; }\n"
+        missing = "int h(void) { return 3; }\n"
+        with tempfile.TemporaryDirectory(dir=trymatch.ROOT) as tmp:
+            src = Path(tmp) / "sample.c"
+            src.write_text(existing + fresh + missing)
+            output = self.run_fallback(src, "us", "DIFF f\nDIFF g\n??   h: no address\n")
+            self.assertEqual(src.read_text(), existing + '#if VERSION_US\n'
+                             'INCLUDE_ASM("main/nonmatchings/sample", g);\n'
+                             '#else\n' + fresh + '#endif\n' + missing)
+            self.assertEqual(output, f"{src}: 1 function(s) fall back to us assembly; no us address: h\n")
+
 
 if __name__ == "__main__":
     unittest.main()
