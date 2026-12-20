@@ -59,6 +59,10 @@ file = "test_splice.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_transition_fixture.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_spv_header.py"
 run = "tool-tests"
 
@@ -222,6 +226,14 @@ run = "tool-tests"
 
 [[test]]
 file = "test_png.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_texturecheck_dump.py"
+run = "tool-tests"
+
+[[test]]
+file = "test_texturecheck_glyph_dump.py"
 run = "tool-tests"
 
 [[test]]

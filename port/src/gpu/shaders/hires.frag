@@ -416,7 +416,12 @@ bool loadEdge(ivec2 e, ivec2 lo, ivec2 hi) {
         int t = taps[i];
         uint c = samplePixel(e + ivec2(t % 5, t / 5) - 2, lo, hi, 1);
         if (i < 5) edgeCross[i] = c;
+#ifdef XG_ANDROID_HIRES
+        // Adreno 830 can leave 3x and larger edges unfiltered with conditional stores.
+        xbrYuv[t] = xbrMetric(edgeColor(c));
+#else
         if (HI_SCALE > 2) xbrYuv[t] = xbrMetric(edgeColor(c));
+#endif
     }
     return true;
 }
@@ -860,7 +865,12 @@ void main() {
     bool raw = colorMode == 3; // 8-bit fronts everywhere
     uint maskOut = (mode & DRAW_SET_MASK) != 0u ? MASK : 0u;
     ivec3 c8 = clamp(ivec3(floor(colorAt + 0.5)), ivec3(0), ivec3(255));
+#ifdef XG_ANDROID_HIRES
+    // On Adreno 830, defer the 8-bit product past the branch to keep raw and dithered RGB.
+    ivec3 factor8 = ivec3(0), shade8 = ivec3(128);
+#else
     ivec3 front8 = ivec3(0);  // the dithered paths: 8-bit (may exceed 255)
+#endif
     ivec3 front5 = ivec3(0);  // the others: 5-bit (may exceed 31), as the PS1 has it
     uint fill = 0u;
 
@@ -995,19 +1005,32 @@ void main() {
             ivec3 t8 = rgb8(word);
             ivec3 t5 = t8 >> 3;
             if (dithered || raw) {
+#ifdef XG_ANDROID_HIRES
+                factor8 = colorMode == 0 || raw ? t8 : t5 << 3;
+                shade8 = m;
+#else
                 front8 = colorMode == 0 || raw ? (t8 * m) >> 7 : (t5 * m) >> 4;
+#endif
             } else {
                 front5 = (t5 * m) >> 7;
             }
         } else if (dithered || raw) {
+#ifdef XG_ANDROID_HIRES
+            factor8 = c8;
+#else
             front8 = c8;
+#endif
         } else {
             front5 = c8 >> 3;
         }
     }
 
     front5 = clamp(front5, 0, 31);
+#ifdef XG_ANDROID_HIRES
+    ivec3 front8 = clamp((factor8 * shade8) >> 7, 0, 255);
+#else
     front8 = clamp(front8, 0, 255);
+#endif
     uint emission = 0u;
     if ((mode & DRAW_HDR_EMISSION) != 0u && semi && (semiMode == 1u || semiMode == 3u)) {
         float peak = hdrPeak(vec3(front8)) / 255.0;

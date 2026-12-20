@@ -13022,6 +13022,12 @@ msgstr ""
 "オンでは、つちのこ料理3種の HP 回復量が順に 50、150、500 になり、"
 "アイテムメニューとショップの日本語の説明にも回復量が表示されます。"
 
+#: port/src/ui/sections.cpp
+msgid ""
+"Like his status screen, the item shop shows Billy's attack as 60%% of his combined handgun and "
+"shotgun power. Battle damage is unchanged."
+msgstr "アイテムショップでは、ステータス画面と同じく、ビリーのハンドガンとショットガンの威力の合計の 60%% を攻撃力として表示します。戦闘中のダメージは変わりません。"
+
 msgid "page up/down"
 msgstr "前ページ/次ページ"
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Host coverage for extractor CLI validation."""
+"""Host coverage for extractor CLI validation and disc reads."""
 
 import hashlib
 import io
@@ -13,6 +13,27 @@ from unittest.mock import call, patch
 import yaml
 
 import extract
+from xenofs import RAW_SECTOR, USER_OFFSET, Disc
+
+
+class DiscReadTests(unittest.TestCase):
+    def test_one_sector_extent(self):
+        payload = bytes(range(256)) * 8
+        raw = bytearray(RAW_SECTOR)
+        raw[USER_OFFSET:USER_OFFSET + len(payload)] = payload
+
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "one-sector.bin"
+            image.write_bytes(raw)
+            with Disc(image) as disc:
+                self.assertEqual(disc.read(0, 2048), payload)
+                self.assertEqual(disc.read(0, 0), b"")
+                with patch.object(disc, "sector", wraps=disc.sector) as sector:
+                    with self.assertRaises(ValueError):
+                        disc.read(0, 2049)
+                    with self.assertRaises(ValueError):
+                        disc.read(1, 1)
+                    sector.assert_not_called()
 
 
 class ExtractCliTests(unittest.TestCase):

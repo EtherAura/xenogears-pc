@@ -41,6 +41,9 @@ file(GLOB XG_GPU_SHADER_HEADERS CONFIGURE_DEPENDS "${XG_GPU_DIR}/shaders/*.glsl"
 
 # xg_gpu_shader(<source> <output name> [glslc options...])
 function(xg_gpu_shader source name)
+    if(ANDROID AND source STREQUAL "hires.frag")
+        list(APPEND ARGN -DXG_ANDROID_HIRES)
+    endif()
     set(out "${XG_GPU_SHADER_OUT}/${name}.spv.inc")
     string(REPLACE "." "_" ident "${name}")
     add_custom_command(

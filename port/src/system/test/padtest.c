@@ -1,8 +1,9 @@
 /* Real SDL virtual devices exercise profile persistence and input boundaries.
  * Run write, read, script and script2 in separate processes, with the same
- * directory; script-delayed, script-hotkeys, script-malformed-mask, script-replay, replay-missed,
+ * directory; script-delayed, script-hotkeys, script-malformed-mask, script-eof-complete,
+ * script-eof-incomplete, script-replay, replay-missed,
  * replay-live, state-restore, ini, camera,
- * field-camera, mouse-drag-threshold, mouse-world-drag, mouse-battle-confirm, follow
+ * field-camera, mouse-wheel, mouse-drag-threshold, mouse-world-drag, mouse-battle-confirm, follow
  * and keyboard each use their own directory.
  * Each keyboard persistence case shares a directory across its write and read processes. */
 #include <SDL3/SDL.h>
@@ -366,6 +367,53 @@ static void pollEntry(void) {
 }
 #endif
 
+static int mouseWheel(void) {
+    CHECK(SDL_Init(SDL_INIT_EVENTS));
+    settingsSet("mouse_game", "1");
+    uint8_t first[8] = {0};
+    InitPAD(first, sizeof(first), NULL, 0);
+    StartPAD();
+    padVBlank(); /* clear the startup input latch with the pad released */
+
+    const struct {
+        SDL_MouseWheelDirection direction;
+        unsigned horizontal, vertical;
+    } cases[] = {
+        {SDL_MOUSEWHEEL_NORMAL, 0x2000, 0x1000}, /* right, up */
+        {SDL_MOUSEWHEEL_FLIPPED, 0x8000, 0x4000} /* left, down */
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        /* Interleave the halves so the two axes must retain separate remainders. */
+        const struct {
+            float x, y;
+            unsigned buttons;
+        } steps[] = {
+            {0.5f, 0.0f, 0},
+            {0.0f, 0.5f, 0},
+            {0.5f, 0.0f, cases[i].horizontal},
+            {0.0f, 0.5f, cases[i].vertical}
+        };
+        for (size_t j = 0; j < sizeof(steps) / sizeof(steps[0]); j++) {
+            SDL_Event wheel = { .wheel = { .type = SDL_EVENT_MOUSE_WHEEL,
+                .x = steps[j].x, .y = steps[j].y, .direction = cases[i].direction } };
+            CHECK(SDL_PushEvent(&wheel));
+            /* Sample the four-frame hold, then watch through the gap and
+             * one more frame so a duplicate queued pulse would be visible. */
+            for (int frame = 0; frame < 9; frame++) {
+                ++testVSyncCount;
+                padVBlank();
+                unsigned buttons = ((unsigned)(uint8_t)~first[2] << 8) | (uint8_t)~first[3];
+                CHECK(buttons == (frame < 4 ? steps[j].buttons : 0));
+            }
+        }
+    }
+
+    StopPAD();
+    SDL_Quit();
+    printf("pad mouse wheel: %d checks passed\n", checks);
+    return 0;
+}
+
 static int mouseDragThreshold(void) {
     CHECK(SDL_Init(SDL_INIT_EVENTS));
     settingsSet("mouse_game", "1");
@@ -498,6 +546,7 @@ int main(int argc, char** argv) {
         return keyboardPersist(write, pair);
     }
     if (strcmp(argv[2], "field-camera") == 0) return fieldCamera();
+    if (strcmp(argv[2], "mouse-wheel") == 0) return mouseWheel();
     if (strcmp(argv[2], "mouse-drag-threshold") == 0) return mouseDragThreshold();
     if (strcmp(argv[2], "mouse-world-drag") == 0) return mouseWorldDrag();
     if (strcmp(argv[2], "mouse-battle-confirm") == 0) return mouseBattleConfirm();
@@ -630,6 +679,8 @@ int main(int argc, char** argv) {
     const bool scriptHotkeys = strcmp(argv[2], "script-hotkeys") == 0;
     const bool scriptComment = strcmp(argv[2], "script-comment") == 0;
     const bool scriptMalformedMask = strcmp(argv[2], "script-malformed-mask") == 0;
+    const bool scriptEofComplete = strcmp(argv[2], "script-eof-complete") == 0;
+    const bool scriptEofIncomplete = strcmp(argv[2], "script-eof-incomplete") == 0;
     const bool stateRestore = strcmp(argv[2], "state-restore") == 0;
     if (strncmp(argv[2], "script", 6) == 0 || stateRestore) {
         snprintf(path, sizeof(path), "%s/input.pad", argv[1]);
@@ -645,6 +696,10 @@ int main(int argc, char** argv) {
             rows = "3 key F7\n5 key Shift+F8\n";
         if (scriptMalformedMask)
             rows = "0 0080\n2 0040junk\n3 0020 # comment\n";
+        if (scriptEofComplete)
+            rows = "0 0080\n3 0040";
+        if (scriptEofIncomplete)
+            rows = "0 0080\n3";
         CHECK(f != NULL);
         if (scriptComment) {
             /* The apparent row starts just beyond fgets' 255-byte payload. */
@@ -1122,6 +1177,14 @@ int main(int argc, char** argv) {
                 buttons = ((unsigned)(uint8_t)~first[2] << 8) | (uint8_t)~first[3];
                 printf("pad script tick %u: mask %04x\n", (unsigned)testVSyncCount, buttons);
                 CHECK(buttons == (testVSyncCount < 3 ? 0x0080 : 0x0020));
+            }
+        } else if (scriptEofComplete || scriptEofIncomplete) {
+            enum { SQUARE = 0x0080, CROSS = 0x0040 };
+            CHECK(buttons == SQUARE); /* tick 0 */
+            for (testVSyncCount = 1; testVSyncCount <= 3; ++testVSyncCount) {
+                padVBlank();
+                buttons = ((unsigned)(uint8_t)~first[2] << 8) | (uint8_t)~first[3];
+                CHECK(buttons == (testVSyncCount == 3 && scriptEofComplete ? CROSS : SQUARE));
             }
         } else if (scriptDelayed) {
             CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xff && first[3] == 0x7f);

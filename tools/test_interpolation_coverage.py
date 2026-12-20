@@ -44,9 +44,12 @@ class EvidenceTests(unittest.TestCase):
         C.save(self.directory / "run.json", self.run)
         (self.directory / "port.log").write_text("".join(self.lines))
 
-    def motion(self, changed=True):
+    def motion(self, changed=True, interruption=None):
         self.event("snapshot", "valid", -1, -1)
         self.event("endpoint", "compatible", 100, 0)
+        if interruption is not None:
+            event, reason = interruption
+            self.event(event, reason, 100.5, -1)
         self.event("intermediate", "compatible", 101, .5)
         png(self.directory / "present/present_000100.png", [10, 20, 30])
         if changed:
@@ -92,9 +95,16 @@ class EvidenceTests(unittest.TestCase):
         self.motion(); self.run["exit_code"] = -11; self.write()
         self.assertEqual(C.report(self.catalogue, [self.root])["fields"][0]["status"], "failed-run")
 
-    def test_reset_and_fallback_clear_the_endpoint_anchor(self):
-        self.motion(); self.lines.insert(2, self.lines[0].replace("event=snapshot reason=valid", "event=reset reason=framebuffer-transfer"))
-        self.write()
+    def test_reset_clears_the_endpoint_anchor(self):
+        self.motion(interruption=("reset", "framebuffer-transfer"))
+        self.assertEqual(C.evidence(self.run, self.directory)["8"]["changed_intermediates"], 0)
+
+    def test_native_fallback_clears_the_endpoint_anchor(self):
+        self.motion(interruption=("native", "missing-snapshot"))
+        self.assertEqual(C.evidence(self.run, self.directory)["8"]["changed_intermediates"], 0)
+
+    def test_invalid_snapshot_clears_the_endpoint_anchor(self):
+        self.motion(interruption=("snapshot", "unidentified-geometry"))
         self.assertEqual(C.evidence(self.run, self.directory)["8"]["changed_intermediates"], 0)
 
     def test_per_field_reasons_do_not_leak_to_other_fields(self):

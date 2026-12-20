@@ -1065,6 +1065,20 @@ static int compatForced(void) {
     return 1;
 }
 
+#ifdef __ANDROID__
+/* On the Android DXT-48-1536, dynamic rendering loses MSAA samples and large
+ * passes can fail at command end. Use render passes with core barriers and
+ * shaders. An explicit compatibility choice (including 0) or a requested
+ * tile path keeps its usual meaning. */
+static int dxtRenderPassDefault(const VkPhysicalDeviceProperties* p, int compat, int interlock,
+                                const char* requested, int tile, int nativeOnly) {
+    unsigned minor = VK_API_VERSION_MINOR(p->apiVersion);
+    return !compat && !interlock && !requested && !tile && !nativeOnly &&
+           p->vendorID == 0x1010 && p->deviceID == 0x71061212 &&
+           VK_API_VERSION_MAJOR(p->apiVersion) == 1 && (minor == 3 || minor == 4);
+}
+#endif
+
 static void lacking(DeviceChoice* c, const char* what) {
     size_t n = strlen(c->lacks);
     snprintf(c->lacks + n, sizeof c->lacks - n, "%s%s", n ? ", " : "", what);
@@ -1446,6 +1460,14 @@ static int createDevice(int headless) {
     /* The device is known: a start that dies from here to its second picture leaves the safe start's marker
      * (vk_safestart.c), and this start takes the level the last one's left it. */
     safeStartBegin(headless);
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(vk.physical, &props);
+    int dxtPass = 0;
+#ifdef __ANDROID__
+    dxtPass = dxtRenderPassDefault(&props, bestChoice.compat, bestChoice.interlock,
+                                   envText("XG_VK_COMPAT"), envFlag("XG_VK_TILE_IMAGE"),
+                                   envFlag("XG_VK_TILE_NATIVE_ONLY"));
+#endif
     vk.queueFamily = bestChoice.family;
     vk.interlock = bestChoice.interlock && !envFlag("XG_VK_NO_INTERLOCK") && vk.safeLevel < 2;
     vkGetPhysicalDeviceMemoryProperties(vk.physical, &vk.memProps);
@@ -1482,7 +1504,8 @@ static int createDevice(int headless) {
     VkPhysicalDeviceShaderTileImageFeaturesEXT tile = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_TILE_IMAGE_FEATURES_EXT};
     vk.tileImage = 0;
-    if (!vk.interlock && !bestChoice.compat && !bestChoice.paths.terminate && !envFlag("XG_VK_NO_TILE_IMAGE") &&
+    if (!dxtPass && !vk.interlock && !bestChoice.compat && !bestChoice.paths.terminate &&
+        !envFlag("XG_VK_NO_TILE_IMAGE") &&
         vk.safeLevel < 1 &&
         vkGetPhysicalDeviceProperties2 != NULL && hasDeviceExtension(vk.physical, VK_EXT_SHADER_TILE_IMAGE_EXTENSION_NAME)) {
         VkPhysicalDeviceVulkan13Features have13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
@@ -1698,6 +1721,10 @@ static int createDevice(int headless) {
     GvkCompatPaths paths = bestChoice.compat ? bestChoice.paths
                                              : (GvkCompatPaths){GVK_COMPAT_CORE, GVK_COMPAT_CORE, 0,
                                                                 bestChoice.paths.terminate};
+    if (dxtPass) {
+        paths.rendering = GVK_COMPAT_EMULATED;
+        gpuLog("vulkan: render passes on PowerVR DXT-48-1536 by default (XG_VK_COMPAT=0 for dynamic rendering)");
+    }
     if (!gvkCompatBegin(vk.device, vk.physical, &paths)) {
         VkPhysicalDeviceProperties props;
         vkGetPhysicalDeviceProperties(vk.physical, &props);
@@ -1729,8 +1756,6 @@ static int createDevice(int headless) {
     if (qi.queueCount >= 2) {
         vkGetDeviceQueue(vk.device, vk.queueFamily, 1, &vk.rescueQueue);
     }
-    VkPhysicalDeviceProperties props;
-    vkGetPhysicalDeviceProperties(vk.physical, &props);
 #ifdef _WIN32
     vk.radeonFifoCopy = props.vendorID == 0x1002 && transferPresent;
     vk.radeonFifoWindowed = vk.radeonFifoCopy && envFlagOr("XG_VK_FIFO_WINDOW", 1);

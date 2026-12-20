@@ -14232,6 +14232,12 @@ msgid ""
 "restore 50, 150 and 500 HP, and the item menu and shop show these amounts in Japanese too."
 msgstr "Affiche le coût total en carburant de la réparation des PV du châssis, y compris à partir de 10 000. Désactivé, seuls les quatre derniers chiffres sont affichés. Lorsque les correctifs sont activés, Hob-Jerky, Hob-Meat et Hob-Steak rendent respectivement 50, 150 et 500 PV. Le menu des objets et la boutique affichent aussi ces valeurs en japonais."
 
+#: port/src/ui/sections.cpp
+msgid ""
+"Like his status screen, the item shop shows Billy's attack as 60%% of his combined handgun and "
+"shotgun power. Battle damage is unchanged."
+msgstr "Comme sur l'écran de statut, la boutique d'objets affiche pour l'attaque de Billy 60%% de la puissance cumulée de son pistolet et de son fusil à pompe. Les dégâts en combat restent inchangés."
+
 msgid "page up/down"
 msgstr "page précédente/suivante"
 

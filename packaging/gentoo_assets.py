@@ -97,11 +97,14 @@ DECLARATIONS = {"export", "declare", "typeset", "readonly", "local"}
 # Reserved words after which the next word starts a command again.
 COMMAND_STARTERS = {"{", "}", "!", "if", "then", "else", "elif", "do", "while", "until", "time"}
 ASSIGNMENT_WORD = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(\[[^]]*\])?(\+?)=")
+MAX_SCANNER_NESTING = 128
 
 
-def _skip_group(text: str, i: int, close: str) -> int:
+def _skip_group(text: str, i: int, close: str, nesting: int = 1) -> int:
     """The index just past the `close` that ends a $( ), ${ } or array group whose body starts at i,
     stepping over quotes, escapes and nested groups. A static scan: nothing is run."""
+    if nesting > MAX_SCANNER_NESTING:
+        raise AssetError(f"template: scanner nesting exceeds {MAX_SCANNER_NESTING} levels")
     opener = {")": "(", "}": "{"}[close]
     depth = 1
     while i < len(text):
@@ -114,9 +117,9 @@ def _skip_group(text: str, i: int, close: str) -> int:
                 break
             i = end + 1
         elif c == '"':
-            i = _skip_double(text, i + 1)
+            i = _skip_double(text, i + 1, nesting + 1)
         elif c == "$" and text[i + 1:i + 2] in ("(", "{"):
-            i = _skip_group(text, i + 2, ")" if text[i + 1] == "(" else "}")
+            i = _skip_group(text, i + 2, ")" if text[i + 1] == "(" else "}", nesting + 1)
         elif c == "`":
             end = text.find("`", i + 1)
             if end < 0:
@@ -130,8 +133,10 @@ def _skip_group(text: str, i: int, close: str) -> int:
     raise AssetError("template: an unterminated quote or expansion")
 
 
-def _skip_double(text: str, i: int) -> int:
+def _skip_double(text: str, i: int, nesting: int = 1) -> int:
     """The index just past the " that ends a double-quoted string whose body starts at i."""
+    if nesting > MAX_SCANNER_NESTING:
+        raise AssetError(f"template: scanner nesting exceeds {MAX_SCANNER_NESTING} levels")
     while i < len(text):
         c = text[i]
         if c == '"':
@@ -139,7 +144,7 @@ def _skip_double(text: str, i: int) -> int:
         if c == "\\":
             i += 2
         elif c == "$" and text[i + 1:i + 2] in ("(", "{"):
-            i = _skip_group(text, i + 2, ")" if text[i + 1] == "(" else "}")
+            i = _skip_group(text, i + 2, ")" if text[i + 1] == "(" else "}", nesting + 1)
         elif c == "`":
             end = text.find("`", i + 1)
             if end < 0:

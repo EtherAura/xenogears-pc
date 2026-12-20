@@ -66,8 +66,10 @@ bug of the US release only.
 - **Names ending in "s"** (US). A character's or Gear's name ending in "s"
   keeps it; the original dropped it ("Feis" became "Fei").
 - **The item shop's arrow** (US). It no longer covers Buy, Sell and Exit.
-- **Billy's attack in the item shop.** The preview uses the same handgun and
-  shotgun calculation as his status screen. This is a display correction.
+- **Billy's attack in the item shop.** Like his status screen, the shop shows
+  60% of the combined power of his handgun and shotgun, rounded down. With
+  the fix off, it adds his handgun power, attack and attack bonus. This
+  changes only the preview. His defence and battle damage stay the same.
 - **EP in the party member menu.** It says EP, as every other menu does,
   not MP.
 

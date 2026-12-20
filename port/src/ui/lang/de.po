@@ -14138,6 +14138,12 @@ msgid ""
 "restore 50, 150 and 500 HP, and the item menu and shop show these amounts in Japanese too."
 msgstr "Zeigt die vollen Treibstoffkosten der Frame-HP-Reparatur auch ab 10.000 an. Aus zeigt die letzten vier Stellen. Bei aktivierten Korrekturen stellen Hob-Jerky, Hob-Meat und Hob-Steak 50, 150 bzw. 500 HP wieder her. Das Gegenstandsmenü und der Laden zeigen diese Werte auch auf Japanisch an."
 
+#: port/src/ui/sections.cpp
+msgid ""
+"Like his status screen, the item shop shows Billy's attack as 60%% of his combined handgun and "
+"shotgun power. Battle damage is unchanged."
+msgstr "Wie im Statusbildschirm zeigt der Laden für Billys Angriff 60%% der Gesamtstärke von Pistole und Schrotflinte an. Der Schaden im Kampf bleibt gleich."
+
 msgid "page up/down"
 msgstr "seite auf/ab"
 

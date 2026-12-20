@@ -2617,6 +2617,8 @@ void gameplaySection() {
     // ---- the original game's and the mods' fixes
     opt::group(N_("Fixes"));
     if (opt::specRow("original_bug_fixes")) {
+        hint("Like his status screen, the item shop shows Billy's attack as 60%% of his combined handgun and "
+             "shotgun power. Battle damage is unchanged.");
         hint("Shows the full Frame HP repair fuel cost, including costs of 10,000 or more. "
              "Off shows the last four digits. With fixes on, Hob-Jerky, Hob-Meat and Hob-Steak "
              "restore 50, 150 and 500 HP, and the item menu and shop show these amounts in Japanese too.");

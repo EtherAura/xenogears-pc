@@ -815,6 +815,9 @@ class Runner:
         d = self.scratch("pad_script_malformed_mask", "padtest-script-malformed-mask")
         self.run("padtest-script-malformed-mask", b / "pad_profiletest", d, "script-malformed-mask",
                  target="pad_profiletest")
+        for mode in ("script-eof-complete", "script-eof-incomplete"):
+            name = f"padtest-{mode}"
+            self.run(name, b / "pad_profiletest", self.scratch(name, name), mode, target="pad_profiletest")
         d = self.scratch("pad_replay_missed", "pad_profiletest-replay-missed")
         self.run("pad_profiletest-replay-missed", b / "pad_profiletest", d, "replay-missed", target="pad_profiletest")
         d = self.scratch("pad_replay_live", "pad_profiletest-replay-live")
@@ -829,6 +832,8 @@ class Runner:
         self.run("pad_profiletest-camera", b / "pad_profiletest", d, "camera", target="pad_profiletest")
         d = self.scratch("pad_field_camera", "pad_profiletest-field-camera")
         self.run("pad_profiletest-field-camera", b / "pad_profiletest", d, "field-camera", target="pad_profiletest")
+        d = self.scratch("pad_mouse_wheel", "pad_profiletest-mouse-wheel")
+        self.run("pad_profiletest-mouse-wheel", b / "pad_profiletest", d, "mouse-wheel", target="pad_profiletest")
         d = self.scratch("pad_mouse_drag_threshold", "pad_profiletest-mouse-drag-threshold")
         self.run("pad_profiletest-mouse-drag-threshold", b / "pad_profiletest", d, "mouse-drag-threshold",
                  target="pad_profiletest")

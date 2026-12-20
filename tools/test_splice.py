@@ -131,6 +131,12 @@ def pathological(count: int, brace: bool = False) -> str:
     return "int func_80012345(a)\n" + "\t\t;" * count + ("\n{\n}" if brace else "")
 
 
+class TopLevelItemsTests(unittest.TestCase):
+    def test_keeps_unfinished_tail(self):
+        tail = "void step(void) { if (ready) { return; }"
+        self.assertEqual(splice.top_level_items(f"int ready;\n{tail}\n"), ["int ready;", tail])
+
+
 class FunctionNameTests(unittest.TestCase):
     def check(self, cases):
         for item, name in cases:

@@ -12852,6 +12852,12 @@ msgid ""
 "restore 50, 150 and 500 HP, and the item menu and shop show these amounts in Japanese too."
 msgstr "机体 HP 修复消耗的燃料达到 10,000 时也会完整显示。关闭后仅显示后四位。开启修正后，Hob-Jerky、Hob-Meat 和 Hob-Steak 分别恢复 50、150 和 500 HP。道具菜单和商店的日文说明也会显示这些数值。"
 
+#: port/src/ui/sections.cpp
+msgid ""
+"Like his status screen, the item shop shows Billy's attack as 60%% of his combined handgun and "
+"shotgun power. Battle damage is unchanged."
+msgstr "道具商店和状态画面一样，将 Billy 的手枪和散弹枪威力之和的 60%% 显示为攻击力。战斗伤害不变。"
+
 msgid "page up/down"
 msgstr "向上/向下翻页"
 

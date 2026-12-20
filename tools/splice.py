@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 
@@ -27,8 +28,13 @@ KR_HEADER = re.compile(r"\s*(?:static\s+)?[\w\s*]+?\b\w+\s*\(\s*(?!void\b)\w+(?:
 def top_level_items(text: str) -> list[str]:
     """Split C source into top-level items: each is a declaration ending in
     ';' at brace depth 0, a function definition (through its closing brace),
-    or a preprocessor line. Leading comments stay with their item."""
-    items, start, i, depth, n = [], 0, 0, 0, len(text)
+    or a preprocessor line. Keep leading comments and any trailing fragment."""
+    return [item for item, _ in iter_top_level_items(text)]
+
+
+def iter_top_level_items(text: str) -> Iterator[tuple[str, int]]:
+    """Yield each item and its ending brace depth, nonzero only for an unbalanced tail."""
+    start, i, depth, n = 0, 0, 0, len(text)
     while i < n:
         c = text[i]
         if text.startswith("/*", i):
@@ -48,7 +54,7 @@ def top_level_items(text: str) -> list[str]:
             while j > 0 and text[j - 1] == "\\":   # backslash-continued line
                 j = text.find("\n", j + 1)
             j = n if j < 0 else j
-            items.append(text[start:j].strip())
+            yield text[start:j].strip(), depth
             start = i = j
             continue
         if c == "{":
@@ -60,7 +66,7 @@ def top_level_items(text: str) -> list[str]:
                 # on the same line ("} Name;", "};"); a function body doesn't.
                 line_rest = text[i + 1:].split("\n", 1)[0]
                 if not re.match(r"\s*[\w\s*,\[\]]*;", line_rest):
-                    items.append(text[start:i + 1].strip())
+                    yield text[start:i + 1].strip(), depth
                     start = i + 1
         elif c == ";" and depth == 0 and KR_HEADER.match(strip_comments(text[start:i])):
             pass  # a K&R parameter declaration: the item runs on to the body
@@ -69,12 +75,11 @@ def top_level_items(text: str) -> list[str]:
             m = re.match(r"[ \t]*(/\*.*?\*/|//[^\n]*)[ \t]*(?=\n|$)", text[i + 1:])
             if m:
                 i += len(m.group(0))
-            items.append(text[start:i + 1].strip())
+            yield text[start:i + 1].strip(), depth
             start = i + 1
         i += 1
-    if text[start:].strip():
-        items.append(text[start:].strip())
-    return [it for it in items if it]
+    if tail := text[start:].strip():
+        yield tail, depth
 
 
 def strip_comments(s: str) -> str:

@@ -52,6 +52,8 @@ class Disc:
 
     def read(self, lba: int, size: int) -> bytes:
         count = (size + USER_SIZE - 1) // USER_SIZE
+        if size > 0 and lba + count > len(self._mm) // RAW_SECTOR:
+            raise ValueError(f"{self.path}: read of {size} bytes at LBA {lba} exceeds disc image")
         return b"".join(self.sector(lba + i) for i in range(count))[:size]
 
     # --- ISO9660 root directory ------------------------------------------

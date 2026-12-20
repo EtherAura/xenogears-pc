@@ -383,13 +383,19 @@ static int testAccessoryPreview(void) {
         .m0_weaponStats = weapons,
         .m4_accessoryData = characterAccessories,
     };
+    MenuContext_360 equipment = {0};
     MenuContext_33C drawFlags = { .m30_partyMemberId = {0, 0xFF, 0xFF} };
-    MenuContext fixture = { .m330_itemData = &itemData, .m33C_drawFlags = &drawFlags };
+    MenuContext fixture = {
+        .m330_itemData = &itemData,
+        .m360_equipment = &equipment,
+        .m33C_drawFlags = &drawFlags,
+    };
     MenuContext* savedMenu = gMenuContext;
     GameState savedState = gameState;
     u8 savedCandidate = equipCandidateIds[0];
     GameStateCharacter* character = &gameState.m26C_party[0];
     const u8 expectedAccessories[] = {OTHER, CANDIDATE, 0};
+    const u8 restoredAccessories[] = {OTHER, CURRENT, 0};
     const size_t inventoryStart = offsetof(GameState, m1D38_inventory1Counts);
     const size_t inventorySize = offsetof(GameState, m22B0) - inventoryStart;
 
@@ -411,6 +417,7 @@ static int testAccessoryPreview(void) {
     CHECK(itemData.mB8_computedStats[2] == 25);
     GameState beforePreview = gameState;
 
+    backupEquipment(0, 0);
     equipCandidateIds[0] = CANDIDATE;
     setEquipmentSlotItem(0, ACCESSORY_KIND, 0, 0, 0, 0);
     setupStatusMenuForCharacter1(&itemData, 0);
@@ -424,10 +431,23 @@ static int testAccessoryPreview(void) {
     CHECK(!memcmp((const u8*)&gameState + inventoryStart,
                   (const u8*)&beforePreview + inventoryStart, inventorySize));
 
+    restoreEquipment(0, 0);
+    setupStatusMenuForCharacter1(&itemData, 0);
+    setupStatusMenuForCharacter2(&itemData, 0);
+    CHECK(!memcmp(character->m74_accessorySlots, restoredAccessories, sizeof(restoredAccessories)));
+    CHECK(character->m2D_accessoryDefence == 5);
+    CHECK(itemData.mB8_computedStats[2] == 25);
+    CHECK(gameState.m1EC8_inventory2Ids[0] == CANDIDATE);
+    CHECK(gameState.m1E00_inventory2Counts[0] == 2);
+    CHECK(gameState.m1EC8_inventory2Ids[1] == OTHER);
+    CHECK(gameState.m1E00_inventory2Counts[1] == 4);
+    CHECK(!memcmp((const u8*)&gameState + inventoryStart,
+                  (const u8*)&beforePreview + inventoryStart, inventorySize));
+
     equipCandidateIds[0] = savedCandidate;
     gameState = savedState;
     gMenuContext = savedMenu;
-    puts("Ordinary accessory preview: defence 25 to 30, only selected equipment slot changed, inventory unchanged");
+    puts("Ordinary accessory preview raised defence from 25 to 30, cancel restored 25, inventory unchanged");
     return 0;
 }
 

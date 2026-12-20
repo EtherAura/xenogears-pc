@@ -107,18 +107,17 @@ own lines are relayed without the bytes it found, the build machine's paths it
 found, the build folder or the checkout's folder.
 
 The module images are the player's own, extracted by tools/extract.py into the
-checkout's disc folder for <ver>; only the auditor reads them. The auditor
-reads a module's image when its file is there and passes over it silently when
-it is not, so a partial extraction would pass an executable against fewer
-modules. Therefore this helper reads config/<ver>/disc.yaml the way the
-auditor does (its one-line {name: ...} entries; main is the .exe, the others
-.bin), requires each of those files before the audit, and requires the
-auditor's heading to report that same number: a missing image, an empty list,
-a list with entries of another form (which the auditor would not read), or a
-count that differs is a refusal. The list is thus read twice, here and in the
-auditor, and the two must agree on every run. The auditor, its modules, its
-allowance file, the list and the images must be the same bytes after the
-audit as before it.
+checkout's disc folder for <ver>. To detect changes, the packaging helper
+fingerprints the raw module image files before the audit and again after a
+successful audit. It reads each image in full both times and compares the
+SHA-256 digests. If any differ, it refuses to package the executable. It checks
+the auditor, its modules, its allowance file and the module list the same way.
+The auditor scans the executable for matching module payload bytes.
+To catch a partial extraction, the helper reads the same one-line {name: ...}
+entries in config/<ver>/disc.yaml as the auditor (main is the .exe, the others
+.bin). It rejects an empty list, malformed or duplicate entries, and missing
+or empty images before the audit. The auditor's heading must report the same
+number of images as the helper counted.
 
 What the audit is not. It finds runs of 16 bytes or more of the module images
 (as the game loads them) in the executable: not shorter or transformed

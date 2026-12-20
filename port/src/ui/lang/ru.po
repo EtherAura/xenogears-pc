@@ -13992,6 +13992,12 @@ msgid ""
 "restore 50, 150 and 500 HP, and the item menu and shop show these amounts in Japanese too."
 msgstr "Показывает полную стоимость восстановления ОЗ корпуса в топливе, даже от 10 000. Если выключено, видны последние четыре цифры. При включённых исправлениях Hob-Jerky, Hob-Meat и Hob-Steak восстанавливают 50, 150 и 500 ОЗ соответственно. Эти значения отображаются в меню предметов и в магазине также на японском языке."
 
+#: port/src/ui/sections.cpp
+msgid ""
+"Like his status screen, the item shop shows Billy's attack as 60%% of his combined handgun and "
+"shotgun power. Battle damage is unchanged."
+msgstr "Как и на экране статуса, в магазине предметов атака Billy равна 60%% суммарной мощности пистолета и дробовика. Урон в бою не меняется."
+
 msgid "page up/down"
 msgstr "на страницу вверх/вниз"
 
