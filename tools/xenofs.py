@@ -156,19 +156,25 @@ def lzss_decompress(data: bytes) -> bytes:
         flags = data[pos]
         pos += 1
         for _ in range(8):
-            if len(out) >= out_size or pos >= end:
+            if len(out) >= out_size:
                 break
             if flags & 1:
+                if pos + 2 > end:
+                    raise ValueError(f"Truncated LZSS back-reference at input offset {pos}")
                 ref = data[pos] | data[pos + 1] << 8
-                pos += 2
                 dist = ref & 0xFFF
                 if dist == 0 or dist > len(out):
-                    raise ValueError(f"Invalid LZSS distance {dist} after {len(out)} decoded bytes")
+                    raise ValueError(
+                        f"Invalid LZSS distance {dist} at input offset {pos} (decoded size {len(out)})"
+                    )
+                pos += 2
                 length = (ref >> 12) + 3
                 start = len(out) - dist
                 for i in range(length):  # may overlap the bytes being written
                     out.append(out[start + i])
             else:
+                if pos >= end:
+                    break
                 out.append(data[pos])
                 pos += 1
             flags >>= 1

@@ -151,13 +151,21 @@ class DiscReadTests(IsoDiscTestCase):
 
 
 class LzssDecompressTests(unittest.TestCase):
+    def test_distance_one_repeats_literal(self):
+        self.assertEqual(lzss_decompress(bytes.fromhex("04000000 02 41 0100")), b"AAAA")
+
     def test_distance_exceeds_decoded_size(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, r"offset 6\b"):
             lzss_decompress(bytes.fromhex("04000000 02 41 0200"))
 
     def test_zero_distance(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, r"offset 6\b"):
             lzss_decompress(bytes.fromhex("04000000 02 41 0000"))
+
+    def test_truncated_back_reference(self):
+        for ref in (b"", b"\x01"):
+            with self.subTest(ref=ref), self.assertRaisesRegex(ValueError, r"offset 6\b"):
+                lzss_decompress(bytes.fromhex("04000000 02 41") + ref)
 
     def test_overlapping_copy(self):
         stream = bytes.fromhex("08000000 04 4142 0230")

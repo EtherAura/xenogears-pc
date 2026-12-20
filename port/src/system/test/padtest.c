@@ -2,7 +2,7 @@
  * Run write, read, script and script2 in separate processes, with the same
  * directory; script-delayed, script-port2-only, script-hotkeys, script-malformed-mask, script-empty,
  * script-eof-complete, script-eof-incomplete, script-replay, replay-missed,
- * replay-live, state-restore, ini, camera,
+ * replay-live, state-restore, log-state-restore, ini, camera,
  * field-camera, mouse-wheel, mouse-drag-threshold, mouse-world-drag, mouse-battle-confirm, follow
  * and keyboard each use their own directory.
  * Each keyboard persistence case shares a directory across its write and read processes. */
@@ -684,10 +684,11 @@ int main(int argc, char** argv) {
     const bool scriptEofComplete = strcmp(argv[2], "script-eof-complete") == 0;
     const bool scriptEofIncomplete = strcmp(argv[2], "script-eof-incomplete") == 0;
     const bool stateRestore = strcmp(argv[2], "state-restore") == 0;
+    const bool logStateRestore = strcmp(argv[2], "log-state-restore") == 0;
     if (scriptPort2Only) {
         CHECK(SDL_unsetenv_unsafe("XG_PAD_SCRIPT") == 0);
         CHECK(SDL_unsetenv_unsafe("XG_SLOWDOWN_PAD") == 0);
-    } else if (strncmp(argv[2], "script", 6) == 0 || stateRestore) {
+    } else if (strncmp(argv[2], "script", 6) == 0 || stateRestore || logStateRestore) {
         snprintf(path, sizeof(path), "%s/input.pad", argv[1]);
         FILE* f = fopen(path, "w");
         const char* rows = "0 0080\n2 0000\n3 0040\n4 1020\n8 2000\n";
@@ -695,6 +696,8 @@ int main(int argc, char** argv) {
             rows = "0 0080\n3 0040\n7 0080\n8 0040\n10 0010\n11 0020\n12 0001\n15 0004\n";
         if (scriptDelayed || stateRestore)
             rows = "0 0080\n";
+        if (logStateRestore)
+            rows = "0 0080\n5 0040\n";
         if (scriptReplay)
             rows = "0 0080\n2 0100\n5 1020\n8 2000\n";
         if (scriptHotkeys)
@@ -749,6 +752,42 @@ int main(int argc, char** argv) {
     SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT,
                             "0xc0de/0x0001,0xc0de/0x0002", SDL_HINT_OVERRIDE);
     CHECK(SDL_Init(SDL_INIT_GAMEPAD));
+    if (logStateRestore) {
+        snprintf(path, sizeof(path), "%s/pad.log", argv[1]);
+        CHECK(testSetEnv("XG_PAD_LOG", path) == 0);
+        padInit();
+        uint8_t first[8];
+        InitPAD(first, sizeof(first), NULL, 0);
+        StartPAD();
+        testVSyncCount = 0;
+        padVBlank();
+        testVSyncCount = 5;
+        padVBlank();
+
+        /* Restore the clock before pad state. Only the first poll changes Cross back to Square. */
+        testVSyncCount = 2;
+        XgState state = {.loading = 1};
+        padStateIo(&state);
+        padVBlank();
+        padVBlank();
+
+        /* Read the flushed log in write order while the writer is still open. */
+        FILE* log = fopen(path, "r");
+        CHECK(log != NULL);
+        const char* const prefixes[] = {"# xenogears pad log: ", "vb 0 0080 ", "vb 5 0040 ", "vb 2 0080 "};
+        char line[256];
+        for (size_t i = 0; i < SDL_arraysize(prefixes); i++) {
+            CHECK(fgets(line, sizeof(line), log) != NULL);
+            CHECK(strncmp(line, prefixes[i], strlen(prefixes[i])) == 0);
+            CHECK(strchr(line, '\n') != NULL);
+        }
+        CHECK(fgetc(log) == EOF && !ferror(log));
+        CHECK(fclose(log) == 0);
+        StopPAD();
+        InitPAD(NULL, 0, NULL, 0);
+        printf("pad log state restore: %d checks passed\n", checks);
+        SDL_Quit(); return 0;
+    }
     if (scriptPort2Only) {
         /* Port 1 stays live before and during port 2's first scripted press. */
         CHECK(!SDL_HasGamepad());

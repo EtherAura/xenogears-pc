@@ -125,6 +125,12 @@ class ImageTests(unittest.TestCase):
 
 
 class SyntheticModuleTests(unittest.TestCase):
+    def test_module_file_rejects_invalid_back_reference(self):
+        valid = bytes.fromhex("04000000 02 41 0100")
+        invalid = bytes.fromhex("04000000 02 41 0200")
+        self.assertEqual(V.module_file(valid, retail_size=4), (b"AAAA", True))
+        self.assertEqual(V.module_file(invalid, retail_size=4), (invalid, False))
+
     def test_adjacent_named_functions_split_one_run(self):
         layout = V.Layout("synthetic", "fixture")
         layout.ok = True
@@ -244,14 +250,14 @@ class ModuleTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def patched(self, hashed=False, grow=0):
+    def patched(self, hashed=False):
         d = bytearray(self.retail)
         d[0x27C28] ^= 0x01
         d[0x2BAC0] ^= 0x04
         struct.pack_into("<I", d, 0x539A4, 0x8006FAF0 + 0x27B20)
         if hashed:
             d[0x53578] ^= 0x01
-        return bytes(d) + bytes(grow)
+        return bytes(d)
 
     def compare(self, data, asm=False):
         return V.compare_module("battle", self.entry, self.retail, data, self.layout, self.port, asm)
@@ -274,11 +280,17 @@ class ModuleTests(unittest.TestCase):
         self.assertEqual(rec["port"]["verdict"], "refuses the image")
         self.assertIn("HP_positionTable", rec["port"]["why"])
 
-    def test_size_refuses(self):
-        rec = self.compare(self.patched(grow=16))
+    def test_appended_bytes_load(self):
+        rec = self.compare(self.retail + bytes(16))
         self.assertEqual(rec["status"], "resized")
         self.assertEqual(rec["appended"]["bytes"], 16)
+        self.assertEqual(rec["port"]["verdict"], "reads it")
+
+    def test_truncated_module_refuses(self):
+        rec = self.compare(self.retail[:-4])
+        self.assertEqual(rec["status"], "resized")
         self.assertEqual(rec["port"]["verdict"], "refuses the image")
+        self.assertIn("size", rec["port"]["why"])
 
     def test_lzss_module_file(self):
         data = self.patched()

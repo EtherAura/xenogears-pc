@@ -7,10 +7,10 @@ hack) changes two kinds of things. Data files load as they are, because the
 PC port reads the disc. Code changes in the executable and the overlays do
 not apply, because the port runs our C: this report lists them per function
 (build/<ver>/<module>.elf and .map from `ninja`) so each can be studied and
-rewritten. With a PC build's gen/ folder it also says what the port does
-today with the image: the port copies each module's initialised data from
-the disc and refuses an image whose copied bytes or file sizes differ
-(port/src/system/gamedata.c).
+rewritten. With a PC build's gen/ folder the report also flags changes to
+the initialised data the port copies from the disc. For these modules, the
+port refuses the image on size grounds only if the loaded module is smaller
+than the build expects (port/src/system/gamedata.c).
 
     python tools/variant_diff.py us --image path/to/mod.cue
     python tools/variant_diff.py us --image mod.cue --asm --json out.json
@@ -615,7 +615,7 @@ def port_verdict(name: str, rec: dict, port: PortCopies) -> dict:
     info = port.modules.get(name)
     if info is None or (not info["copies"] and not info["src"]):
         return {"verdict": "not read (the port copies no data from this module)"}
-    if rec["variant_size"] != info["size"]:
+    if rec["variant_size"] < info["size"]:
         return {"verdict": "refuses the image",
                 "why": f"size {rec['variant_size']} as loaded, this build's is {info['size']}"}
     hashed = [i["name"] + (f" ({', '.join(i['pc_objects'][:3])})" if i.get("pc_objects") else "")
