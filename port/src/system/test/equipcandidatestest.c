@@ -43,6 +43,8 @@ static MenuAccessoryStats accessories[] = {
     [8] = { .mE_exclusiveGroup = 1 },
     [9] = { .m0_equipMask = OTHER_MASK, .mE_exclusiveGroup = 1 },
     [10] = { .m0_equipMask = OTHER_MASK, .mE_exclusiveGroup = 2 },
+    [11] = { .m0_equipMask = OTHER_MASK, .mE_exclusiveGroup = 0 },
+    [12] = { .m0_equipMask = OTHER_MASK, .mE_exclusiveGroup = 4 },
 };
 static MenuContext_330 itemData = { .m0_weaponStats = weapons, .m4_accessoryData = accessories };
 static MenuContext_33C drawFlags = { .m30_partyMemberId = { 0, BILLY, 0 } };
@@ -263,9 +265,11 @@ int main(void) {
     static const u8 subslotPage0Enabled[] = { 1, 1, 1, 1, 1, 1, 1, 1 };
     static const u8 subslotPage2Enabled[] = { 1, 1, 1, 1, 1, 1, 1, 0 };
     static const u8 empty[CANDIDATE_CAPACITY];
-    static const u8 accessoryIds[CANDIDATE_CAPACITY] = { 0, 9 };
-    static const u8 accessoryCounts[CANDIDATE_CAPACITY] = { 0, 2 };
-    static const u8 accessoryPage0Enabled[] = { 0, 1, 0, 0, 0, 0, 0, 0 };
+    static const u8 accessoryInventoryIds[sizeof(gameState.m1EC8_inventory2Ids)] = { 10, 11, 12, 9 };
+    static const u8 accessoryInventoryCounts[sizeof(gameState.m1E00_inventory2Counts)] = { 4, 3, 5, 2 };
+    static const u8 accessoryIds[CANDIDATE_CAPACITY] = { 0, 11, 12, 9 };
+    static const u8 accessoryCounts[CANDIDATE_CAPACITY] = { 0, 3, 5, 2 };
+    static const u8 accessoryPage0Enabled[] = { 0, 1, 1, 1, 0, 0, 0, 0 };
     static const u8 confirmedIds[sizeof(gameState.m1D9C_inventory1Ids)] = { 0, 13 };
     static const u8 confirmedCounts[sizeof(gameState.m1D38_inventory1Counts)] = { 0, 99 };
 
@@ -295,16 +299,38 @@ int main(void) {
     equipment.m2A6_backup74[0] = 7;
     equipment.m2A6_backup74[1] = 8;
     equipment.m2A6_backup74[2] = 0;
-    gameState.m1EC8_inventory2Ids[0] = 10;
-    gameState.m1E00_inventory2Counts[0] = 4;
-    gameState.m1EC8_inventory2Ids[2] = 9;
-    gameState.m1E00_inventory2Counts[2] = 2;
+    memcpy(gameState.m1EC8_inventory2Ids, accessoryInventoryIds, sizeof(accessoryInventoryIds));
+    memcpy(gameState.m1E00_inventory2Counts, accessoryInventoryCounts, sizeof(accessoryInventoryCounts));
 
-    /* The middle slot can replace its own group while the neighboring group is blocked. */
+    /* The neighboring slot blocks item 10. Item 11 has no group, 12 uses a
+     * free group, and 9 can replace the middle slot's own group. */
     CHECK(buildEquipCandidateList(PARTY_SLOT, 0, MIDDLE_ACCESSORY_KIND, 0, 0) == 0);
     CHECK(memcmp(equipCandidateIds, accessoryIds, sizeof(accessoryIds)) == 0);
     CHECK(memcmp(equipCandidateCounts, accessoryCounts, sizeof(accessoryCounts)) == 0);
     CHECK(memcmp(equipMenu.mA10_enabled, accessoryPage0Enabled, sizeof(accessoryPage0Enabled)) == 0);
+
+    /* Confirming an empty weapon row restores the backup without moving either stack. */
+    static const u8 unchangedIds[sizeof(gameState.m1D9C_inventory1Ids)] = { 12, 13 };
+    static const u8 unchangedCounts[sizeof(gameState.m1D38_inventory1Counts)] = { 2, 3 };
+    memcpy(gameState.m1D9C_inventory1Ids, unchangedIds, sizeof(unchangedIds));
+    memcpy(gameState.m1D38_inventory1Counts, unchangedCounts, sizeof(unchangedCounts));
+
+    drawFlags.m30_partyMemberId[PARTY_SLOT] = OTHER_CHARACTER;
+    GameStateCharacter* character = &gameState.m26C_party[OTHER_CHARACTER];
+    character->m6A_weaponModifier[0] = 13;
+    weapons[13].m0_equipMask = BILLY_MASK;
+    backupEquipment(PARTY_SLOT, 0);
+    CHECK(buildEquipCandidateList(PARTY_SLOT, 0, 0, 0, 0) == 0);
+    CHECK(equipCandidateIds[0] == 12 && equipCandidateIds[1] == 0);
+    CHECK(equipCandidateCounts[0] == 2 && equipCandidateCounts[1] == 0);
+    setEquipmentSlotItem(PARTY_SLOT, 0, 0, 1, 0, 0);
+    CHECK(character->m6A_weaponModifier[0] == 0);
+
+    CHECK(swapEquippedItem(PARTY_SLOT, 0, 0, 0) == 0);
+    CHECK(character->m6A_weaponModifier[0] == 13);
+    CHECK(memcmp(gameState.m1D9C_inventory1Ids, unchangedIds, sizeof(unchangedIds)) == 0);
+    CHECK(memcmp(gameState.m1D38_inventory1Counts, unchangedCounts, sizeof(unchangedCounts)) == 0);
+    weapons[13].m0_equipMask = OTHER_MASK;
 
     /* Confirming the last copy clears its row and returns the displaced weapon to a full stack. */
     memset(gameState.m1D9C_inventory1Ids, 0, sizeof(gameState.m1D9C_inventory1Ids));
@@ -315,7 +341,6 @@ int main(void) {
     gameState.m1D38_inventory1Counts[1] = 99;
 
     drawFlags.m30_partyMemberId[PARTY_SLOT] = OTHER_CHARACTER;
-    GameStateCharacter* character = &gameState.m26C_party[OTHER_CHARACTER];
     character->m6A_weaponModifier[0] = 13;
     backupEquipment(PARTY_SLOT, 0);
     equipCandidateIds[0] = 12;

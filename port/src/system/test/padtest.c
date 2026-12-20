@@ -1,7 +1,7 @@
 /* Real SDL virtual devices exercise profile persistence and input boundaries.
  * Run write, read, script and script2 in separate processes, with the same
- * directory; script-delayed, script-hotkeys, script-malformed-mask, script-eof-complete,
- * script-eof-incomplete, script-replay, replay-missed,
+ * directory; script-delayed, script-port2-only, script-hotkeys, script-malformed-mask, script-empty,
+ * script-eof-complete, script-eof-incomplete, script-replay, replay-missed,
  * replay-live, state-restore, ini, camera,
  * field-camera, mouse-wheel, mouse-drag-threshold, mouse-world-drag, mouse-battle-confirm, follow
  * and keyboard each use their own directory.
@@ -674,15 +674,20 @@ int main(int argc, char** argv) {
         return 0;
     }
     const bool script2 = strcmp(argv[2], "script2") == 0;
+    const bool scriptPort2Only = strcmp(argv[2], "script-port2-only") == 0;
     const bool scriptDelayed = strcmp(argv[2], "script-delayed") == 0;
     const bool scriptReplay = strcmp(argv[2], "script-replay") == 0;
     const bool scriptHotkeys = strcmp(argv[2], "script-hotkeys") == 0;
     const bool scriptComment = strcmp(argv[2], "script-comment") == 0;
     const bool scriptMalformedMask = strcmp(argv[2], "script-malformed-mask") == 0;
+    const bool scriptEmpty = strcmp(argv[2], "script-empty") == 0;
     const bool scriptEofComplete = strcmp(argv[2], "script-eof-complete") == 0;
     const bool scriptEofIncomplete = strcmp(argv[2], "script-eof-incomplete") == 0;
     const bool stateRestore = strcmp(argv[2], "state-restore") == 0;
-    if (strncmp(argv[2], "script", 6) == 0 || stateRestore) {
+    if (scriptPort2Only) {
+        CHECK(SDL_unsetenv_unsafe("XG_PAD_SCRIPT") == 0);
+        CHECK(SDL_unsetenv_unsafe("XG_SLOWDOWN_PAD") == 0);
+    } else if (strncmp(argv[2], "script", 6) == 0 || stateRestore) {
         snprintf(path, sizeof(path), "%s/input.pad", argv[1]);
         FILE* f = fopen(path, "w");
         const char* rows = "0 0080\n2 0000\n3 0040\n4 1020\n8 2000\n";
@@ -696,6 +701,11 @@ int main(int argc, char** argv) {
             rows = "3 key F7\n5 key Shift+F8\n";
         if (scriptMalformedMask)
             rows = "0 0080\n2 0040junk\n3 0020 # comment\n";
+        if (scriptEmpty) {
+            rows = "";
+            CHECK(SDL_unsetenv_unsafe("XG_PAD_SCRIPT2") == 0);
+            CHECK(SDL_unsetenv_unsafe("XG_SLOWDOWN_PAD") == 0);
+        }
         if (scriptEofComplete)
             rows = "0 0080\n3 0040";
         if (scriptEofIncomplete)
@@ -708,20 +718,22 @@ int main(int argc, char** argv) {
             CHECK(fputs(rows, f) >= 0);
         }
         CHECK(fclose(f) == 0);
-        testSetEnv("XG_PAD_SCRIPT", path);
+        CHECK(testSetEnv("XG_PAD_SCRIPT", path) == 0);
     }
-    if (script2 || scriptDelayed || scriptReplay || stateRestore) {
+    if (script2 || scriptPort2Only || scriptDelayed || scriptReplay || stateRestore) {
         /* port 2 from its own script (the Battle arena's player 2) */
         snprintf(path, sizeof(path), "%s/input2.pad", argv[1]);
         FILE* f = fopen(path, "w");
         const char* rows = scriptDelayed ? "5 1020\n"
                                        : "0 1020\n6 0800\n8 0000\n9 0100\n13 0008\n14 0002\n";
+        if (scriptPort2Only)
+            rows = "3 0020\n";
         if (scriptReplay)
             rows = "0 0800\n5 0200\n";
         if (stateRestore)
             rows = "0 1020\n";
         CHECK(f != NULL && fputs(rows, f) >= 0 && fclose(f) == 0);
-        testSetEnv("XG_PAD_SCRIPT2", path);
+        CHECK(testSetEnv("XG_PAD_SCRIPT2", path) == 0);
     }
     const bool replayMissed = strcmp(argv[2], "replay-missed") == 0;
     if (replayMissed || scriptReplay) {
@@ -737,6 +749,54 @@ int main(int argc, char** argv) {
     SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT,
                             "0xc0de/0x0001,0xc0de/0x0002", SDL_HINT_OVERRIDE);
     CHECK(SDL_Init(SDL_INIT_GAMEPAD));
+    if (scriptPort2Only) {
+        /* Port 1 stays live before and during port 2's first scripted press. */
+        CHECK(!SDL_HasGamepad());
+        padInit();
+        const bool keys[SDL_SCANCODE_COUNT] = { [SDL_SCANCODE_UP] = true };
+        fixtureKeys = keys;
+        uint8_t first[8], second[8];
+        InitPAD(first, sizeof(first), second, sizeof(second));
+        StartPAD();
+        for (testVSyncCount = 2; testVSyncCount <= 3; ++testVSyncCount) {
+            memset(first, 0x5a, sizeof(first));
+            memset(second, 0x5a, sizeof(second));
+            padVBlank();
+            CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xef && first[3] == 0xff);
+            CHECK(second[0] == 0x00 && second[1] == 0x41 && second[2] == 0xff);
+            CHECK(second[3] == (testVSyncCount == 2 ? 0xff : 0xdf)); /* neutral, then Circle */
+        }
+        fixtureKeys = NULL;
+        StopPAD();
+        InitPAD(NULL, 0, NULL, 0);
+        printf("pad port 2 script (%s): %d checks passed\n", argv[2], checks);
+        SDL_Quit(); return 0;
+    }
+    if (scriptEmpty) {
+        /* An open script with no rows leaves the keyboard in control. */
+        CHECK(!SDL_HasGamepad());
+        padInit();
+        bool keys[SDL_SCANCODE_COUNT] = {0};
+        fixtureKeys = keys;
+        uint8_t first[8], second[8];
+        InitPAD(first, sizeof(first), second, sizeof(second));
+        StartPAD();
+        for (testVSyncCount = 0; testVSyncCount < 2; ++testVSyncCount) {
+            bool up = testVSyncCount == 0;
+            keys[SDL_SCANCODE_UP] = up;
+            memset(first, 0x5a, sizeof(first));
+            memset(second, 0x5a, sizeof(second));
+            padVBlank();
+            CHECK(first[0] == 0x00 && first[1] == 0x41);
+            CHECK(first[2] == (up ? 0xef : 0xff) && first[3] == 0xff);
+            CHECK(second[0] == 0xff);
+        }
+        fixtureKeys = NULL;
+        StopPAD();
+        InitPAD(NULL, 0, NULL, 0);
+        printf("pad empty script (%s): %d checks passed\n", argv[2], checks);
+        SDL_Quit(); return 0;
+    }
     if (strcmp(argv[2], "replay-live") == 0) {
         snprintf(path, sizeof(path), "%s/replay.pad", argv[1]);
         FILE* f = fopen(path, "w");

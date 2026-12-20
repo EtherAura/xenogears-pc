@@ -26,7 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 INSN = re.compile(r"^\s*/\* \w+ ([0-9A-F]{8}) [0-9A-F]{8} \*/\s+(\w+(?:\.\w+)?)\s*(.*)$")
-SYMREF = re.compile(r"%(?:hi|lo|gp_rel)\(([A-Za-z_]\w*)(?:\s*\+\s*(0x[0-9A-Fa-f]+|\d+))?\)")
+SYMREF = re.compile(r"%(?:hi|lo|gp_rel)\(([A-Za-z_]\w*)(?:\s*([+-])\s*(0x[0-9A-Fa-f]+|\d+))?\)")
 
 
 def parse(asm_dir: Path):
@@ -43,7 +43,8 @@ def parse(asm_dir: Path):
                 if addr is None:
                     addr = int(i.group(1), 16)
                 op, args = i.group(2), i.group(3)
-                here = [(s, int(off, 0) if off else 0) for s, off in SYMREF.findall(args)]
+                here = [(s, int(sign + off, 0) if off else 0)
+                        for s, sign, off in SYMREF.findall(args)]
                 a = SYMREF.sub("%sym", args)
                 if op in ("jal", "j") and not a.startswith("$"):
                     here.append((a.strip(), 0))
@@ -96,8 +97,17 @@ def main() -> None:
                     "(default work/fullasm/<b>/<module>/asm)")
     args = ap.parse_args()
 
-    fa = parse(ROOT / "work" / "fullasm" / args.a / args.module / "asm")
-    fb = parse(args.b_asm or ROOT / "work" / "fullasm" / args.b / args.module / "asm")
+    def read_asm(version: str, override: Path | None = None):
+        directory = override or ROOT / "work" / "fullasm" / version / args.module / "asm"
+        if not directory.is_dir():
+            ap.error(f"{version} disassembly directory not found: {directory}")
+        funcs = parse(directory)
+        if not funcs:
+            ap.error(f"no functions found in {version} disassembly: {directory}")
+        return funcs
+
+    fa = read_asm(args.a)
+    fb = read_asm(args.b, args.b_asm)
     names_b, generated_b = load_names(args.b, args.module)
     # a native disassembly of b knows only the hand-written names
     all_b = dict(names_b) if args.b_asm else {**generated_b, **names_b}
@@ -124,6 +134,7 @@ def main() -> None:
     # the other version (splat merged them there): find their code as an
     # exact run inside some function of b.
     exact = {p[0][0] for p in pairs if p[2]}
+    paired_starts = {y[0]: x[0] for x, y, _ in pairs}
     index = defaultdict(list)
     for y in fb:
         for k in range(len(y[2])):
@@ -135,7 +146,12 @@ def main() -> None:
         hits = [(y, k) for y, k in index.get(x[2][:3], []) if y[2][k:k + len(x[2])] == x[2]]
         if len(hits) == 1:
             y, k = hits[0]
-            located[x[0]] = (x, y[0] + 4 * k)
+            addr = y[0] + 4 * k
+            # A paired start belongs to its original function, but a merged
+            # function can still contain a unique run at an interior address.
+            if addr in paired_starts and paired_starts[addr] != x[0]:
+                continue
+            located[x[0]] = (x, addr)
     pairs = [p for p in pairs if p[0][0] not in located or p[2]]
 
     # Still unplaced: if the function before it is identical in both
@@ -232,6 +248,9 @@ def main() -> None:
     if args.report:
         for x, y, s in pairs:
             print(f"{x[0]:08X} {x[1]:36} -> {y[0]:08X} {y[1]:36} {'=' if s else '~'}")
+        for a in sorted(located):
+            x, addr = located[a]
+            print(f"{a:08X} {x[1]:36} -> {addr:08X} (located)")
         for a in sorted(unpaired_a):
             print(f"{a:08X} unpaired")
 
@@ -241,7 +260,8 @@ def main() -> None:
             by_addr_b.setdefault(a, n)
         func_names = {p[0][1] for p in pairs} | {x[1] for x, _ in located.values()}
         lines, seen_addr, disagree = [], {}, []
-        for s, addr in sorted(sym_map.items(), key=lambda kv: kv[1]):
+        # At the same address, try a mapped function before a name inferred from operands.
+        for s, addr in sorted(sym_map.items(), key=lambda kv: (kv[1], kv[0] not in func_names)):
             if re.fullmatch(r"\.L\w+|L", s):
                 continue
             if addr in by_addr_b:          # b's own name for that address wins

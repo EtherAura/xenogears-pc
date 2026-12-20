@@ -815,7 +815,7 @@ class Runner:
         d = self.scratch("pad_script_malformed_mask", "padtest-script-malformed-mask")
         self.run("padtest-script-malformed-mask", b / "pad_profiletest", d, "script-malformed-mask",
                  target="pad_profiletest")
-        for mode in ("script-eof-complete", "script-eof-incomplete"):
+        for mode in ("script-port2-only", "script-empty", "script-eof-complete", "script-eof-incomplete"):
             name = f"padtest-{mode}"
             self.run(name, b / "pad_profiletest", self.scratch(name, name), mode, target="pad_profiletest")
         d = self.scratch("pad_replay_missed", "pad_profiletest-replay-missed")

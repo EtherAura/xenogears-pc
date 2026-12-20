@@ -47,10 +47,14 @@ class Disc:
         self.close()
 
     def sector(self, lba: int) -> bytes:
+        if not 0 <= lba < len(self._mm) // RAW_SECTOR:
+            raise ValueError(f"{self.path}: LBA {lba} outside disc image")
         off = lba * RAW_SECTOR + USER_OFFSET
         return self._mm[off:off + USER_SIZE]
 
     def read(self, lba: int, size: int) -> bytes:
+        if lba < 0 or size < 0:
+            raise ValueError(f"{self.path}: invalid read of {size} bytes at LBA {lba}")
         count = (size + USER_SIZE - 1) // USER_SIZE
         if size > 0 and lba + count > len(self._mm) // RAW_SECTOR:
             raise ValueError(f"{self.path}: read of {size} bytes at LBA {lba} exceeds disc image")
@@ -70,13 +74,23 @@ class Disc:
             if length == 0:  # records never straddle sectors
                 pos = (pos // USER_SIZE + 1) * USER_SIZE
                 continue
+            if length < 33:
+                raise ValueError(f"short ISO9660 directory record header at offset {pos}")
+            if pos % USER_SIZE + length > USER_SIZE:
+                raise ValueError(f"ISO9660 directory record at offset {pos} crosses a sector boundary")
+            record_end = pos + length
+            if record_end > len(data):
+                raise ValueError(f"ISO9660 directory record at offset {pos} exceeds the root extent")
             name_len = data[pos + 32]
-            rec_name = data[pos + 33:pos + 33 + name_len].decode("ascii", "replace")
+            name_end = pos + 33 + name_len
+            if name_end > record_end:
+                raise ValueError(f"ISO9660 name exceeds directory record at offset {pos}")
+            rec_name = data[pos + 33:name_end].decode("ascii", "replace")
             if rec_name.split(";")[0].upper() == name.upper():
                 lba = struct.unpack_from("<I", data, pos + 2)[0]
                 size = struct.unpack_from("<I", data, pos + 10)[0]
                 return lba, size
-            pos += length
+            pos = record_end
         raise FileNotFoundError(name)
 
     def iso_read(self, name: str) -> bytes:
@@ -104,7 +118,17 @@ class Disc:
 
     def entry_index(self, directory: int, file: int) -> int:
         """Zero-based global table index of file `file` in `directory`."""
-        return self.dir_index[directory] - 1 + file - 1
+        if not 0 <= directory < len(self.dir_index):
+            raise ValueError(f"directory {directory:#x} out of range")
+        base = self.dir_index[directory]
+        if base <= 0:
+            raise ValueError(f"dir {directory:#x} has invalid base {base}")
+        if file <= 0:
+            raise ValueError(f"dir {directory:#x} has invalid file number {file}")
+        index = (base - 1) + (file - 1)
+        if index >= len(self.table):
+            raise ValueError(f"dir {directory:#x} file {file:#x} exceeds the file table")
+        return index
 
     def entry(self, directory: int, file: int) -> tuple[int, int]:
         return self.table[self.entry_index(directory, file)]
@@ -138,6 +162,8 @@ def lzss_decompress(data: bytes) -> bytes:
                 ref = data[pos] | data[pos + 1] << 8
                 pos += 2
                 dist = ref & 0xFFF
+                if dist == 0 or dist > len(out):
+                    raise ValueError(f"Invalid LZSS distance {dist} after {len(out)} decoded bytes")
                 length = (ref >> 12) + 3
                 start = len(out) - dist
                 for i in range(length):  # may overlap the bytes being written

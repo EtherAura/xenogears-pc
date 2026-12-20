@@ -258,6 +258,51 @@ class ApplyNamesTests(unittest.TestCase):
 
 
 class MapVersionsTests(unittest.TestCase):
+    def assert_rejected_asm(self, root, bad_path, reason, *extra_args):
+        output = root / "shared.txt"
+        original = b"ExistingRoutine = 0x80002000; // type:func\r\n"
+        output.write_bytes(original)
+        argv = ["map_versions.py", "us", "jp", "main", "--symbols", str(output), *extra_args]
+        stderr = io.StringIO()
+        with (
+            patch.object(map_versions, "ROOT", root),
+            patch.object(sys, "argv", argv),
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(stderr),
+            self.assertRaises(SystemExit) as error,
+        ):
+            map_versions.main()
+
+        self.assertNotIn(error.exception.code, (0, None))
+        self.assertIn(str(bad_path), stderr.getvalue())
+        self.assertIn(reason, stderr.getvalue())
+        self.assertEqual(output.read_bytes(), original)
+
+    def test_missing_us_asm_preserves_symbols(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp).resolve()
+            fullasm = root / "work" / "fullasm"
+            write_asm(fullasm / "jp" / "main" / "asm", 0x80002000, ("NativeOne",))
+            self.assert_rejected_asm(root, fullasm / "us" / "main" / "asm", "not found")
+
+    def test_missing_b_asm_override_preserves_symbols(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp).resolve()
+            fullasm = root / "work" / "fullasm"
+            write_asm(fullasm / "us" / "main" / "asm", 0x80001000, ("SourceOne",))
+            write_asm(fullasm / "jp" / "main" / "asm", 0x80002000, ("NativeOne",))
+            missing = root / "native-jp"
+            self.assert_rejected_asm(root, missing, "not found", "--b-asm", str(missing))
+
+    def test_empty_jp_asm_preserves_symbols(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp).resolve()
+            fullasm = root / "work" / "fullasm"
+            write_asm(fullasm / "us" / "main" / "asm", 0x80001000, ("SourceOne",))
+            empty = fullasm / "jp" / "main" / "asm"
+            empty.mkdir(parents=True)
+            self.assert_rejected_asm(root, empty, "no functions")
+
     def test_handwritten_destination_names_win(self):
         with tempfile.TemporaryDirectory(dir=".") as temp:
             root = Path(temp).resolve()
@@ -382,31 +427,12 @@ class MapVersionsTests(unittest.TestCase):
 
             self.assertEqual(output.read_text(), "UniqueAction = 0x80002094; // type:func\n")
 
-    def test_positional_fallback_keeps_claimed_start(self):
+    def map_with_native_helper(self, us_functions, jp_functions, *extra_args):
         with tempfile.TemporaryDirectory(dir=".") as temp:
             root = Path(temp).resolve()
             us_asm = root / "work" / "fullasm" / "us" / "main" / "asm"
             jp_asm = root / "native-jp"
-            stub = ("jr $ra", "nop")
-            tail = ("addiu $v0, $zero, 1", "jr $ra", "nop")
-            # US StubThree has no JP copy; the stub before it is placed exactly,
-            # so position alone would put StubThree on JP Tail's start.
-            fixtures = (
-                (us_asm, (
-                    (0x80001000, "CallerAction", ("jal StubThree", "nop", "jr $ra", "nop")),
-                    (0x80001010, "StubOne", stub),
-                    (0x80001018, "StubTwo", stub),
-                    (0x80001020, "StubThree", stub),
-                    (0x80001028, "TailAction", tail),
-                )),
-                (jp_asm, (
-                    (0x80002000, "NativeCaller", ("jal NativeHelper", "nop", "jr $ra", "nop")),
-                    (0x80002010, "NativeStubOne", stub),
-                    (0x80002018, "NativeStubTwo", stub),
-                    (0x80002020, "NativeTail", tail),
-                )),
-            )
-            for directory, functions in fixtures:
+            for directory, functions in ((us_asm, us_functions), (jp_asm, jp_functions)):
                 directory.mkdir(parents=True)
                 lines = []
                 for address, name, body in functions:
@@ -418,32 +444,139 @@ class MapVersionsTests(unittest.TestCase):
                     lines.append(f"endlabel {name}")
                 (directory / "fixture.s").write_text("\n".join(lines) + "\n")
 
-            # The Caller's call votes StubThree in first, at a JP-named address
-            # that the symbols output then leaves to JP's own name.
+            # JP's handwritten name reserves this address in the export.
             jp_symbols = root / "config" / "jp" / "symbols" / "main.txt"
             jp_symbols.parent.mkdir(parents=True)
             jp_symbols.write_text("NativeHelper = 0x80003000; // type:func\n")
 
             output = root / "shared.txt"
+            stdout = io.StringIO()
             argv = [
                 "map_versions.py", "us", "jp", "main",
-                "--symbols", str(output), "--b-asm", str(jp_asm),
+                "--symbols", str(output), "--b-asm", str(jp_asm), *extra_args,
             ]
             with (
                 patch.object(map_versions, "ROOT", root),
                 patch.object(sys, "argv", argv),
-                redirect_stdout(io.StringIO()),
+                redirect_stdout(stdout),
                 redirect_stderr(io.StringIO()),
             ):
                 map_versions.main()
+            return stdout.getvalue(), output.read_bytes()
 
-            self.assertEqual(
-                output.read_text(),
-                "CallerAction = 0x80002000; // type:func\n"
-                "StubOne = 0x80002010; // type:func\n"
-                "StubTwo = 0x80002018; // type:func\n"
-                "TailAction = 0x80002020; // type:func\n",
-            )
+    def test_report_interior_function_after_leading_nop(self):
+        us = ((0x80001000, "ReadTable", ("lw $v0, %gp_rel(Table)($gp)", "jr $ra", "nop")),)
+        jp = ((0x80002000, "NativeRead", (
+            "nop", "lw $v0, %gp_rel(D_80004000)($gp)", "jr $ra", "nop",
+        )),)
+        _, baseline = self.map_with_native_helper(us, jp)
+        stdout, symbols = self.map_with_native_helper(us, jp, "--report")
+
+        self.assertEqual(
+            baseline,
+            b"ReadTable = 0x80002004; // type:func\n"
+            b"Table = 0x80004000;\n",
+        )
+        self.assertEqual(symbols, baseline)
+        lines = stdout.splitlines()
+        rows = [line.split()[:4] for line in lines if "ReadTable" in line]
+        self.assertEqual(rows, [["80001000", "ReadTable", "->", "80002004"]])
+        self.assertIn("unpaired us functions: 0", lines)
+
+    def test_signed_relocation_offsets(self):
+        for instruction in (
+            "lui $v0, %hi({})",
+            "lw $v0, %lo({})($a0)",
+            "lw $v0, %gp_rel({})($gp)",
+        ):
+            jp_body = (instruction.format("D_80003000 + 0x8"), "jr $ra", "nop")
+            for operand, expected in (
+                ("Table - 0x4", "0x8000300C"),
+                ("Table + 0x4", "0x80003004"),
+            ):
+                with self.subTest(instruction=instruction, operand=operand):
+                    us_body = (instruction.format(operand), "jr $ra", "nop")
+                    _, symbols = self.map_with_native_helper(
+                        ((0x80001000, "ReadTable", us_body),),
+                        ((0x80002000, "NativeRead", jp_body),),
+                    )
+                    self.assertEqual(
+                        symbols.decode(),
+                        "ReadTable = 0x80002000; // type:func\n"
+                        f"Table = {expected};\n",
+                    )
+
+    def test_paired_function_wins_over_call_target_vote(self):
+        tail = ("addiu $v0, $zero, 1", "jr $ra", "nop")
+        helper = ("jr $ra", "nop")
+        # The call votes for OtherAction at Tail's paired address. The
+        # third pair must still yield to JP's handwritten NativeHelper.
+        _, symbols = self.map_with_native_helper(
+            (
+                (0x80001000, "Caller", ("jal OtherAction", "nop", "jr $ra", "nop")),
+                (0x80001010, "Tail", tail),
+                (0x8000101C, "SourceHelper", helper),
+            ),
+            (
+                (0x80002000, "NativeCaller", ("jal func_80002010", "nop", "jr $ra", "nop")),
+                (0x80002010, "func_80002010", tail),
+                (0x80003000, "NativeHelper", helper),
+            ),
+        )
+        self.assertEqual(
+            symbols.decode(),
+            "Caller = 0x80002000; // type:func\n"
+            "Tail = 0x80002010; // type:func\n",
+        )
+
+    def test_exact_search_keeps_claimed_start(self):
+        stub = ("addiu $v0, $zero, 1", "jr $ra", "nop")
+        # The only JP copy of this three-instruction body already pairs with Kept.
+        stdout, symbols = self.map_with_native_helper(
+            (
+                (0x80001000, "Caller", ("jal Deleted", "nop", "jr $ra", "nop")),
+                (0x80001010, "Kept", stub),
+                (0x8000101C, "Deleted", stub),
+            ),
+            (
+                (0x80002000, "NativeCaller", ("jal NativeHelper", "nop", "jr $ra", "nop")),
+                (0x80002010, "NativeKept", stub),
+            ),
+        )
+        self.assertIn("unpaired us functions: 1", stdout.splitlines())
+        self.assertEqual(
+            symbols.decode(),
+            "Caller = 0x80002000; // type:func\n"
+            "Kept = 0x80002010; // type:func\n",
+        )
+
+    def test_positional_fallback_keeps_claimed_start(self):
+        stub = ("jr $ra", "nop")
+        tail = ("addiu $v0, $zero, 1", "jr $ra", "nop")
+        # US StubThree has no JP copy; the stub before it is placed exactly,
+        # so position alone would put StubThree on JP Tail's start.
+        _, symbols = self.map_with_native_helper(
+            (
+                (0x80001000, "CallerAction", ("jal StubThree", "nop", "jr $ra", "nop")),
+                (0x80001010, "StubOne", stub),
+                (0x80001018, "StubTwo", stub),
+                (0x80001020, "StubThree", stub),
+                (0x80001028, "TailAction", tail),
+            ),
+            (
+                (0x80002000, "NativeCaller", ("jal NativeHelper", "nop", "jr $ra", "nop")),
+                (0x80002010, "NativeStubOne", stub),
+                (0x80002018, "NativeStubTwo", stub),
+                (0x80002020, "NativeTail", tail),
+            ),
+        )
+        self.assertEqual(
+            symbols.decode(),
+            "CallerAction = 0x80002000; // type:func\n"
+            "StubOne = 0x80002010; // type:func\n"
+            "StubTwo = 0x80002018; // type:func\n"
+            "TailAction = 0x80002020; // type:func\n",
+        )
 
 
 class ShareSymbolsTests(unittest.TestCase):

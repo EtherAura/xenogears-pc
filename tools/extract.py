@@ -47,7 +47,14 @@ def extract_version(version: str, image: Path | None, check_image: bool) -> bool
     with Disc(image) as disc:
         for entry in manifest["files"]:
             if "iso" in entry:
-                data = disc.iso_read(entry["iso"])
+                try:
+                    data = disc.iso_read(entry["iso"])
+                except FileNotFoundError:
+                    print(f"[{version}] ISO file not found: {entry['iso']}", file=sys.stderr)
+                    return False
+                except ValueError as exc:
+                    print(f"[{version}] cannot read ISO file {entry['iso']}: {exc}", file=sys.stderr)
+                    return False
             else:
                 data = disc.read_file(entry["dir"], entry["file"], whole_sectors=entry.get("lzss", False))
                 if entry.get("lzss"):
