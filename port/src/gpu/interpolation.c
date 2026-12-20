@@ -949,7 +949,7 @@ sampled:
         v[i].sample[0] = t->offset;
         v[i].sample[1] = ((uint32_t)t->request.u & 65535) | (uint32_t)t->request.v << 16;
         v[i].sample[2] = (uint32_t)t->request.w | (uint32_t)t->request.h << 16;
-        v[i].sample[3] = t->format | (uint32_t)(filter + 1) | (uint32_t)t->scale << 8;
+        v[i].sample[3] = t->format | (uint32_t)(filter + 1) | (uint32_t)t->scale << 8 | (sample.window ? 0x8000u : 0u);
     }
     if (aniso) textureAnisotropic(f, v, count, &sample, packPalette, filter, pack, footprints);
     return 1;

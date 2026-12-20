@@ -103,6 +103,24 @@ int main(int argc,char** argv) {
     d=texture(texels,26,0,0,4,4,1); CHECK(textureCelSample(&d,d.request,2,&s) && s.indices[0]==2);  /* English */
     d=texture(texels,26,0,0,4,4,3); CHECK(textureCelSample(&d,d.request,2,&s) && s.indices[0]==4);  /* French */
     d=texture(texels,26,0,0,4,4,5); CHECK(!textureCelSample(&d,d.request,2,&s));                    /* neither */
+    /* Texture-windowed sprites (field dialog borders and cursors): tiled
+     * 8x16 border drawn across 256px and 12x8 cursor in a 16x8 window. */
+    char wdir[3200]; snprintf(wdir,sizeof(wdir),"%s/windowed",argv[1]);
+    CHECK(set(wdir,2,dir,sizeof(dir)));
+    CHECK(writeFile(dir,"4 2560 496 8 16 border\n4 2656 448 12 8 wait\n"));
+    CHECK(grey(dir,"border.native.png",8,16,5) && grey(dir,"border.indices.png",16,32,6));
+    CHECK(grey(dir,"wait.native.png",12,8,7) && grey(dir,"wait.indices.png",24,16,8));
+    textureCelSetRoot(wdir);
+    /* Border: tpage=26 (x=2560,y=256), tw=(0,240,8,16) -> mx=31,my=30,ox=0,oy=30 */
+    uint32_t borderTw = (30u << 15) | (0u << 10) | (30u << 5) | 31u;
+    d=texture(texels,26,0,192,256,16,5); d.request.window=borderTw;
+    CHECK(textureCelSample(&d,d.request,2,&s) && s.window && s.u==0 && s.v==240 && s.w==8 && s.h==16 && s.indices[0]==6);
+    /* Wait cursor: tpage=26 (x=2560,y=256), tw=(96,192,12,8) -> mx=30,my=31,ox=12,oy=24 */
+    uint32_t waitTw = (24u << 15) | (12u << 10) | (31u << 5) | 30u;
+    d=texture(texels,26,128,192,12,8,7); d.request.window=waitTw;
+    CHECK(textureCelSample(&d,d.request,2,&s) && s.window && s.u==96 && s.v==192 && s.w==12 && s.h==8 && s.indices[0]==8);
+    d=texture(texels,26,128,192,12,8,9); d.request.window=waitTw;
+    CHECK(!textureCelSample(&d,d.request,2,&s)); /* changed pixels rejected */
     textureCelShutdown(); texturePackShutdown(); SDL_Quit();
     printf("celpacktest: %d checks\n",checks); return 0;
 }

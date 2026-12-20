@@ -454,6 +454,21 @@ int main(void) {
     CHECK(hiPixel(240, 200) == 255);
     CHECK(hiPixel(243, 200) == 0xff0000);
 
+    /* Unprojected 2D backdrops (e.g. sky panoramas) do not mark 3D surface
+     * coverage: a foreground mesh crossing the backdrop's top edge must keep
+     * uniform seam sealing instead of splitting its fringe along that row. */
+    POLY_F4 backdrop;
+    SetPolyF4(&backdrop); setRGB0(&backdrop, 0, 128, 0);
+    backdrop.x0 = backdrop.x2 = 0; backdrop.x1 = backdrop.x3 = 128;
+    backdrop.y0 = backdrop.y1 = 50; backdrop.y2 = backdrop.y3 = 128;
+    quad(&neighbours[0], 20, 20, 60, 100, .25, .25);
+    quad(&neighbours[1], 60, 40, 100, 80, .9, .25);
+    tag(&neighbours[1].x0, .9, .25, 1100); tag(&neighbours[1].x1, .9, .25, 1100);
+    tag(&neighbours[1].x2, .9, .25, 1100); tag(&neighbours[1].x3, .9, .25, 1100);
+    clear(); DrawPrim(&backdrop); DrawPrim(&neighbours[0]); DrawPrim(&neighbours[1]); DrawSync(0);
+    CHECK(hiPixel(242, 240) == 0xffffff); /* T-junction sealed over backdrop */
+    CHECK(hiPixel(78, 180) == 0xffffff && hiPixel(78, 220) == 0xffffff); /* uniform above & below y=50 */
+
     /* Projected menu text has adjacent packed lines in its atlas. An
      * opaque surface fringe must not reach that next line or widen glyphs. */
     uint16_t lines[16 * 16];

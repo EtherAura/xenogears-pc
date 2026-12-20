@@ -25,11 +25,11 @@ import re, sys, json
 from pathlib import Path
 
 block_or_literal=r"/\*.*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'"
+comment_or_literal=block_or_literal + r'|//(?:\\\n|[^\n])*'
 
 def rewrite_kr(body, kr):
     # Consume whole comments and literals so their contents cannot match a call.
-    pattern = (block_or_literal + r'|//(?:\\\n|[^\n])*'
-               r'|\b(?P<np>\w+)_np\('
+    pattern = (comment_or_literal + r'|\b(?P<np>\w+)_np\('
                r'|\(\((?:s32|void|u16|u8|u32) \(\*\)\(\)\)(?P<cast>\w+)\)\(')
 
     def replace(match):
@@ -129,7 +129,7 @@ for k,part in enumerate(spec['parts']):
     if kr:
         decls=[l for l in decls if not any(re.match(r'^(extern )?[A-Za-z_][\w \*]*\b%s\(.*\);'%f,l) or re.match(r'^#define %s_np\b'%f,l) for f in kr)]
         body=rewrite_kr(body,kr)
-    declared='\n'.join(decls)
+    declared=re.sub(comment_or_literal,' ','\n'.join(decls),flags=re.DOTALL)
     protos=[d for f,(i,d) in defs.items() if i<a and f not in kr and re.search(r'\b%s\b'%f,body) and not re.search(r'\b%s\s*\('%f,declared)]
     text=part['header']+'\n'.join(decls).rstrip('\n')+'\n'
     if kr:

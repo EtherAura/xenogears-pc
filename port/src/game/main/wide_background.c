@@ -99,6 +99,18 @@ void pcWideTitleZoom(void* panorama, POLY_FT4* source, s32 zoom, OTag* ot) {
     addPrim(ot, p);
     pcWideOnly(p);
     pcWidePrim(source, 0, PC_WIDE_NATIVE_ONLY);
+    /* The zoomed artwork already reaches past the 240-line display's top and
+     * bottom edges; keep the native above/below-horizon fill quads out of the
+     * expanded display copy so they do not write depth behind the extra rows. */
+    if (source->x0 == 0 && pano->m344_hasFills > 0) {
+        s32 i;
+        for (i = 0; i < 4; i++) {
+            pcWidePrim(&pano->m280_f4[i], 0, PC_WIDE_NATIVE_ONLY);
+        }
+        for (i = 0; i < 2; i++) {
+            pcWidePrim(&pano->m2E0_g4[i], 0, PC_WIDE_NATIVE_ONLY);
+        }
+    }
 }
 
 /*

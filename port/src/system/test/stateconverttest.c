@@ -1435,6 +1435,50 @@ static void reshapeChecks(void) {
     free(t.p);
 }
 
+/* The writer's gap at +4 becomes a variable in the reader. Both layouts leave +8 unused. */
+static void bssGapChecks(void) {
+    static const char layout[] =
+        "{\"version\": \"us\", \"sections\": {\"main.bss\": [0, 12]},"
+        " \"types\": {\"20\": {\"k\": \"int\", \"size\": 4, \"name\": \"u32\"}},"
+        " \"variables\": [{\"name\": \"shared\", \"addr\": 0, \"size\": 4, \"module\": \"main\","
+        "                 \"section\": \"bss\", \"retail\": null, \"tid\": \"20\"}";
+    char json[1024], err[300];
+    snprintf(json, sizeof json, "%s]}", layout);
+    StateSchema* writer = stateSchemaParse(json, strlen(json), err, sizeof err);
+    snprintf(json, sizeof json,
+        "%s, {\"name\": \"fresh\", \"addr\": 4, \"size\": 4, \"module\": \"main\","
+        "     \"section\": \"bss\", \"retail\": null, \"tid\": \"20\"}]}", layout);
+    StateSchema* reader = stateSchemaParse(json, strlen(json), err, sizeof err);
+
+    uint8_t bss[12], template[12];
+    put32(bss, 0x11223344);
+    put32(bss + 4, 0x55667788);
+    put32(bss + 8, 0x99AABBCC);
+    memset(template, 0xEE, sizeof template);
+    Bytes w = {0}, t = {0};
+    chunk(&w, "mem.main.bss", bss, sizeof bss);
+    chunk(&t, "mem.main.bss", template, sizeof template);
+    StateConvertSide ws = {w.p, w.n, writer, {0}}, rs = {t.p, t.n, reader, {0}};
+    StateConvertResult r = {0};
+    int ok = writer && reader && stateConvert(&ws, &rs, 0, &r, err, sizeof err);
+    check(ok && r.size == t.n, "convert a BSS chunk with a new variable in a writer's gap");
+    if (!ok) printf("  %s\n", err);
+    if (ok && r.size == t.n) {
+        const uint8_t* d = r.body + (t.n - sizeof bss);
+        check(get32(d) == 0x11223344, "BSS keeps the shared word at +0");
+        check(get32(d + 4) == 0, "the new BSS word at +4 starts at zero");
+        check(get32(d + 8) == 0x99AABBCC, "BSS keeps the writer's gap at +8");
+        check(r.decodeWarningCount == 1 &&
+                  warningCount(r.decodeWarnings, r.decodeWarningCount, "variable not in the state (left zero)") == 1,
+              "the new BSS word gives one left-zero warning");
+    }
+    stateConvertResultFree(&r);
+    stateSchemaFree(writer);
+    stateSchemaFree(reader);
+    free(w.p);
+    free(t.p);
+}
+
 static void repeatedChunkChecks(void) {
     char err[300];
     char* json = schemaText(0, 0);
@@ -1787,6 +1831,7 @@ int main(int argc, char** argv) {
     rulesChecks();
     historyChecks();
     reshapeChecks();
+    bssGapChecks();
     repeatedChunkChecks();
     if (failures) {
         printf("stateconverttest: %d checks failed\n", failures);

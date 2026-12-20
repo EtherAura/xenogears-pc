@@ -98,6 +98,26 @@ class SplitC(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), original)
         self.assertEqual((self.root / "one.c").read_bytes(), INCLUDE + b"\n" + final)
 
+    def test_pointer_prototype_in_new_part(self):
+        prototype = b"const char *leading(void);"
+        leading = b'const char *leading(void) {\n    return "default";\n}\n'
+        middle = b"const char *middle(void) {\n    return leading();\n}\n"
+        for header in (
+            b"/* leading() returns the default. */",
+            b"/* Default value:\n * leading() */",
+            b"// leading() returns the default.",
+            b'#define DEFAULT_NAME "leading()"',
+            prototype,
+        ):
+            with self.subTest(header=header):
+                self.source.write_bytes(INCLUDE + header + b"\n\n" + leading + b"\n" + middle)
+                result = self.run_cli(("one",), functions=("middle",))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                output = (self.root / "one.c").read_bytes()
+                self.assertIn(INCLUDE + header + b"\n", output)
+                self.assertEqual(output.count(prototype), 1)
+                self.assertIn(middle, output)
+
     def test_kr_rewrites_only_named_calls_in_code(self):
         unchanged = (
             b"    redraw_np(2);\n"

@@ -198,23 +198,45 @@ static CelFrame* frame(void) {
     return &celNow;
 }
 int textureCelSample(const DecodedTexture* d,TextureRequest p,int scale,TextureSample* out) {
-    load();if(!d || !d->texels || (d->depth!=4 && d->depth!=8) || p.window || p.w<1 || p.h<1 || p.w>256 || p.h>256 ||
+    load();if(!d || !d->texels || (d->depth!=4 && d->depth!=8) || p.w<1 || p.h<1 || p.w>256 || p.h>256 ||
         p.u<d->request.u || p.v<d->request.v || p.u+p.w>d->request.u+d->request.w ||
         p.v+p.h>d->request.v+d->request.h){++frame()->uncovered;return 0;}
     int ppw=16/d->depth,tx=(p.tpage&15)*64*ppw,ty=((p.tpage>>4)&1)*256;
-    int x=tx+p.u,y=ty+p.v;
+    int ru=p.u,rv=p.v,rw=p.w,rh=p.h,mx=0,my=0,ox=0,oy=0;
+    if(p.window) {
+        mx=(int)(p.window&31)*8; my=(int)((p.window>>5)&31)*8;
+        ox=(int)((p.window>>10)&31)*8&mx; oy=(int)((p.window>>15)&31)*8&my;
+        int tww=256-mx,twh=256-my;
+        if((tww&(tww-1))!=0 || (twh&(twh-1))!=0){++frame()->uncovered;return 0;}
+        int u0=p.u&(tww-1),v0=p.v&(twh-1);
+        ru=p.w<tww && u0+p.w<=tww ? ox+u0 : ox; rw=p.w<tww && u0+p.w<=tww ? p.w : tww;
+        rv=p.h<twh && v0+p.h<=twh ? oy+v0 : oy; rh=p.h<twh && v0+p.h<=twh ? p.h : twh;
+    }
+    int x=tx+ru,y=ty+rv;
     const CelSprite* differs=NULL;int missing=0;
     for(int i=0;i<count;i++) {
         CelSprite* s=&sprites[i];
-        if(s->scale!=scale || s->depth!=d->depth || x<s->x || y<s->y || x+p.w>s->x+s->w || y+p.h>s->y+s->h)continue;
+        if(s->scale!=scale || s->depth!=d->depth || x<s->x || y<s->y || x+rw>s->x+s->w || y+rh>s->y+s->h)continue;
         if(!readSprite(s)){missing=1;continue;}
         int same=1;
-        for(int yy=0;same && yy<p.h;yy++)if(memcmp(s->native+(size_t)(y-s->y+yy)*s->w+x-s->x,
-            d->texels+(size_t)(p.v-d->request.v+yy)*d->request.w+p.u-d->request.u,(size_t)p.w))same=0;
+        if(!p.window) {
+            for(int yy=0;same && yy<p.h;yy++)if(memcmp(s->native+(size_t)(y-s->y+yy)*s->w+x-s->x,
+                d->texels+(size_t)(p.v-d->request.v+yy)*d->request.w+p.u-d->request.u,(size_t)p.w))same=0;
+        } else {
+            for(int yy=0;same && yy<p.h;yy++) {
+                int mv=(((p.v+yy)&~my)|oy)+ty-s->y;
+                const uint8_t* src=d->texels+(size_t)(p.v-d->request.v+yy)*d->request.w+p.u-d->request.u;
+                const uint8_t* nat=s->native+(size_t)mv*s->w;
+                for(int xx=0;xx<p.w;xx++) {
+                    int mu=(((p.u+xx)&~mx)|ox)+tx-s->x;
+                    if(nat[mu]!=src[xx]){same=0;break;}
+                }
+            }
+        }
         if(!same){differs=s;continue;}
         if(!textureReplacementsShown())return 0; /* the A/B comparison: found, not shown */
         ++frame()->matched;
-        *out=(TextureSample){NULL,s->revision,s->x-tx,s->y-ty,s->w,s->h,scale,s->art,1};return 1;
+        *out=(TextureSample){NULL,s->revision,s->x-tx,s->y-ty,s->w,s->h,scale,s->art,1,p.window!=0};return 1;
     }
     CelFrame* f=frame();
     if(differs){++f->changed;kept(p,x,y,differs,"native indices differ from ");}

@@ -73,8 +73,15 @@ Checks:
                  Pause when minimised reads back as On across both switches and is hidden in Simple.
                  Both modes draw the same retained panes in synthetic game and restricted contexts.
                  Memory cards exercises cancel and confirm for an older backup in Slot 2.
+                 Restore shows its result once on the full pane and in a Backups-only Search.
                  A backup picked on Slot 2 does not carry over a switch to Slot 1 and back.
+                 Single save rolls back Slot 2 on a failed write and keeps the import on retry.
+                 Search finds and focuses Image only by the current slot's key across both switches.
                  A narrowed Search heading focuses the surviving camera setting in its section.
+                 In both modes, Discs and BIOS has four Search rows. Only changed finds both
+                 manual swap rows until resetting Other disc, which keeps the two saved paths.
+                 Other disc and BIOS keep separate picker answers while Search hides a row,
+                 rebuilds the index and opens another file or folder picker.
   No-disc Hotkeys  Configured pad labels use the pad translation context and keep their action
                    pairings. English fallback, native glyphs and keyboard-only prompts still work.
   Movie status  A separate fixture over production movies.cpp draws moviePackRows() with synthetic
@@ -170,6 +177,15 @@ static const char* searchShowClick;
 static const char* searchInput;
 static bool searchShowCombo;
 static float searchRowY;
+struct DiscSearch {
+    const char* phase;
+    float otherY;
+    const char* drive = nullptr;
+};
+static DiscSearch* discSearch;
+static const char* browserClick;
+static SDL_DialogFileCallback fileCallback;
+static void* fileUser;
 static bool clickCameraHeading, recordRowFocus;
 static int cameraHeadingOffers;
 static int modeClick = -1, modeItem;
@@ -203,6 +219,11 @@ static std::vector<RestoreCall> restoreCalls;
 // What the synthetic cardRestoreBackup answers, and how many times the menu listed backups.
 static bool restoreSucceeds = true;
 static int backupListCalls;
+struct ImportStub {
+    int importResult, writeResult;
+    bool failNextWrite;
+};
+static ImportStub* importStub;
 // The Default image probe: cardSetSlot succeeds and the card lists two synthetic saves,
 // named OLD-... before a successful insert and NEW-... after it.
 static bool cardDefaultProbe;
@@ -387,6 +408,16 @@ bool InputTextWithHint(const char* id, const char*, char* buffer, size_t size, I
 }
 void TextUnformatted(const char* text, const char*) {
     if (reportPanes) printf("pane_text\t%s\n", text);
+    // rowWithHint registers the row just before drawing its label. Keep even keyless results.
+    using namespace menu::opt;
+    if (discSearch && filtering() && !rowsNow.empty() && entryFor(pg.section, pg.submenu, pg.group, text)) {
+        const auto& row = rowsNow.back();
+        printf("disc_row\t%s\t%s\t%s\t%s", discSearch->phase, menu::sectionNames[pg.section], pg.group.c_str(), text);
+        for (const auto* spec : row.specs) printf("\t%s", spec->key.c_str());
+        printf("\n");
+        if (pg.section == menu::SYSTEM && pg.group == searchInput && !strcmp(text, "Other disc"))
+            discSearch->otherY = row.y;
+    }
 }
 void BeginDisabled(bool disabled) {
     if (reportPanes || cardProbe)
@@ -396,6 +427,11 @@ void EndDisabled() {
     if (reportPanes || cardProbe) paneDisabled.pop_back();
 }
 bool Button(const char* label, const ImVec2&) {
+    if (browserClick && menu::opt::filtering() && !strcmp(label, "Browse...")) return true;
+    if (browserClick && !strcmp(label, browserClick)) {
+        browserClick = nullptr;
+        return true;
+    }
     if (reportPanes && !strcmp(label, "Default image"))
         printf("pane_text\tDefault image disabled=%d\n", !paneDisabled.empty() && paneDisabled.back());
     return clickCardControl(label);
@@ -406,6 +442,7 @@ bool OpenPopup(const char* id, ImGuiPopupFlags) {
     return true;
 }
 bool BeginPopupModal(const char* id, bool*, ImGuiWindowFlags) {
+    if (browserClick && !strcmp(id, "Browse")) return true;
     return restorePopup && strcmp(id, "Restore card") == 0;
 }
 void CloseCurrentPopup() {
@@ -425,7 +462,8 @@ ImGuiIO& GetIO() { static ImGuiIO* io = (ImGuiIO*)calloc(1, sizeof(ImGuiIO)); re
 }
 #ifdef MODE_PROBE
 void wrappedText(const char* fmt, ...) {
-    if (!hotkeysTable && !recordCardText) return;
+    const bool discText = discSearch && menu::opt::filtering();
+    if (!hotkeysTable && !recordCardText && !discText) return;
     char text[256];
     va_list args;
     va_start(args, fmt);
@@ -433,6 +471,7 @@ void wrappedText(const char* fmt, ...) {
     va_end(args);
     if (hotkeysTable) hotkeyCells.emplace_back(text);
     if (recordCardText) cardText.emplace_back(text);
+    if (discText) printf("disc_text\t%s\t%s\n", discSearch->phase, text);
 }
 #endif
 namespace menu {
@@ -471,6 +510,39 @@ void hwSetSpinWait(int on) {
     settingsSet("vsync_wait", on ? "spin" : "sleep");
 }
 #ifdef MODE_PROBE
+void SDLCALL SDL_ShowOpenFileDialog(SDL_DialogFileCallback callback, void* user, SDL_Window*,
+                                    const SDL_DialogFileFilter*, int, const char*, bool) {
+    fileCallback = callback;
+    fileUser = user;
+}
+const char* kromPath(void) { return discSearch ? settingsGet("bios") : nullptr; }
+const char* cdSwapPath(int which) {
+    if (!discSearch) return nullptr;
+    return which == 1 ? settingsGet("disc2") : discSearch->drive;
+}
+int kromSetBios(const char* path) {
+    if (!discSearch) return 0;
+    printf("picker_set\t%s\tbios\t%s\n", discSearch->phase, path);
+    settingsSet("bios", path);
+    return 1;
+}
+int cdSwapSetOther(const char* path) {
+    if (!discSearch) return 0;
+    printf("picker_set\t%s\tdisc2\t%s\n", discSearch->phase, path);
+    if (!strcmp(path, "missing.cue")) return 0;
+    settingsSet("disc2", path);
+    return 1;
+}
+int cdVerifyPair(const char* first, const char* other, const char*, CdImageInfo*, char* why, size_t size) {
+    if (discSearch) snprintf(why, size, "Synthetic pair error for %s and %s", first, other);
+    return 0;
+}
+int cdSwapAutomatic(void) { return discSearch && !strcmp(menu::setting("disc_swap"), "auto"); }
+void cdSwapSetAutomatic(int on) {
+    if (!discSearch) return;
+    printf("disc_set\t%s\t%d\n", discSearch->phase, on);
+    settingsSet("disc_swap", on ? "auto" : "manual");
+}
 SDL_Window* presentWindow(void) { return displayFullscreenProbe ? displayWindow : nullptr; }
 SDL_WindowFlags SDLCALL SDL_GetWindowFlags(SDL_Window* window) {
     return window == displayWindow ? displayWindowFlags : 0;
@@ -546,8 +618,28 @@ int cardListSaves(const uint8_t*, CardSave* out, int max) {
     return count;
 }
 int cardFreeBlocks(const uint8_t*) { return 15; }
-int cardImportSave(uint8_t*, const char*, int, char*, size_t) { return 0; }
-int cardChangedByMenu(int) { return 0; }
+int cardImportSave(uint8_t* data, const char* path, int replace, char* msg, size_t size) {
+    if (!importStub) return 0;
+    const int slot = data == cards[0].data ? 0 : data == cards[1].data ? 1 : -1;
+    printf("card_import\tsave\t%d\t%s\t%d\n", slot, path, replace);
+    if (importStub->importResult > 0) {
+        data[CARD_FRAME] = 41;
+        data[CARD_BLOCK] = 73;
+    }
+    snprintf(msg, size, "%s", importStub->importResult > 0 ? "Synthetic import" : "Synthetic import failed");
+    return importStub->importResult;
+}
+int cardChangedByMenu(int slot) {
+    if (!importStub) return 0;
+    Card& card = cards[slot];
+    const int result = importStub->failNextWrite ? 0 : importStub->writeResult;
+    importStub->failNextWrite = false;
+    // A failed flush leaves both flags set. Record the bytes before the menu can roll back.
+    card.flagNew = 1;
+    card.dirty = !result;
+    printf("card_import\twrite\t%d\t%d\t%d\t%d\n", slot, card.data[CARD_FRAME], card.data[CARD_BLOCK], result);
+    return result;
+}
 int cardExportSave(const uint8_t*, const char* name, const char* path, char* msg, size_t msgSize) {
     if (!cardDefaultProbe) return 0;
     const char* base = strrchr(path, '/');
@@ -689,11 +781,23 @@ static void search(const char* words) {
     pressEnter = false;
 }
 
+// finishPage's inline GetCurrentWindow needs a context for the row pointer.
+struct SearchWindow {
+    ImGuiContext* previous = GImGui;
+    SearchWindow() {
+        GImGui = (ImGuiContext*)calloc(1, sizeof(ImGuiContext));
+        GImGui->CurrentWindow = (ImGuiWindow*)calloc(1, sizeof(ImGuiWindow));
+    }
+    ~SearchWindow() {
+        free(GImGui->CurrentWindow);
+        free(GImGui);
+        GImGui = previous;
+    }
+};
+
 static int searchResetProbe() {
     using namespace menu::opt;
-    // finishPage's inline GetCurrentWindow needs a context for the row pointer.
-    GImGui = (ImGuiContext*)calloc(1, sizeof(ImGuiContext));
-    GImGui->CurrentWindow = (ImGuiWindow*)calloc(1, sizeof(ImGuiWindow));
+    SearchWindow window;
     auto draw = [](int section) {
         beginPage("search reset fixture", section, true);
         specRow("text_hold_fast");
@@ -728,9 +832,104 @@ static int searchResetProbe() {
     }
     frame("after reset", nullptr, "", false);
     frame("targeted query", "Every setting", "Text speed while holding confirm", false);
-    free(GImGui->CurrentWindow);
-    free(GImGui);
-    GImGui = nullptr;
+    return 0;
+}
+
+static int discSearchProbe() {
+    using namespace menu;
+    using namespace menu::opt;
+    SearchWindow window;
+    DiscSearch probe{};
+    discSearch = &probe;
+    searchInput = "Discs and BIOS";
+    auto frame = [&](const char* phase, const char* show, bool reset) {
+        probe = {phase, -FLT_MAX};
+        searchRowY = 0;
+        searchShowClick = show;
+        drawSection(SEARCH);
+        const size_t drawn = rowsNow.size();
+        const bool done = finishPage(reset ? probe.otherY : -FLT_MAX, reset);
+        printf("disc_frame\t%s\t%d\t%zu\t%d\t%d\t%d\t%s\n", phase, matches, drawn, changedOnly,
+               done, rowsNow.empty() && !searchShowClick, setting("disc_swap"));
+    };
+    auto snapshot = [](const char* phase) {
+        std::ifstream ini(getenv("XG_SETTINGS"));
+        for (std::string line; std::getline(ini, line);)
+            printf("disc_ini\t%s\t%s\n", phase, line.c_str());
+    };
+    opened(false);
+    printf("disc_mode\t%d\n", simpleSettings());
+    frame("all", "Every setting", false);
+    frame("auto", "Only changed", false);
+    settingsSet("disc_swap", "manual");
+    settingsSave();
+    snapshot("manual");
+    frame("manual", nullptr, true);
+    snapshot("reset"); // Before the next draw can save anything.
+    frame("after", nullptr, false);
+    discSearch = nullptr;
+    searchInput = searchShowClick = nullptr;
+    searchRowY = 0;
+    return 0;
+}
+
+static int pickerProbe(int first, const char* outcome) {
+    using namespace menu;
+    using namespace menu::opt;
+    DiscSearch probe{"start", -FLT_MAX, "drive.cue"};
+    discSearch = &probe;
+    // Keep the real browser in the fixture directory, even on the first click.
+    const std::string dir = parentDir(getenv("XG_SETTINGS"));
+    snprintf(biosPath, sizeof biosPath, "%s", dir.c_str());
+    snprintf(disc2Path, sizeof disc2Path, "%s", dir.c_str());
+    auto frame = [&](const char* phase, const char* words, const char* click = nullptr) {
+        probe.phase = phase;
+        searchInput = words;
+        browserClick = click;
+        drawSection(SEARCH);
+        printf("picker_frame\t%s\t%d\t%d\t%d\t%d\t%d\n", phase, indexReady, matches,
+               browserClick == nullptr, dialogOpen(), browser.tag);
+        finishPage(-FLT_MAX, false);
+    };
+    auto answer = [](const char* path) {
+        if (!fileCallback) return false;
+        const char* const paths[] = {path, nullptr}; // a null first entry is Cancel
+        fileCallback(fileUser, paths, 0);
+        fileCallback = nullptr;
+        return true;
+    };
+    const int other = first == 30 ? 31 : 30;
+    auto words = [](int tag) { return tag == 30 ? "kanji" : "disc2 disc_swap"; };
+    auto path = [](int tag) { return tag == 30 ? "chosen.bin" : "chosen.cue"; };
+    opened(false);
+    frame("open", words(first), "System dialog...");
+    // Bypass the disabled buttons to challenge both start functions while SDL owns the picker.
+    browse(other, false, other == 30 ? biosFilters : discFilters, 2, dir.c_str());
+    browseFolder(DISC_ASK_FOLDER, dir.c_str());
+    frame("pending", words(other));
+    if (!answer(!strcmp(outcome, "refused") ? "missing.cue" : path(first))) return 2;
+
+    invalidateSearchIndex();
+    frame("index", "\x01");
+    const bool back = !strcmp(outcome, "back");
+    const bool pick = !strcmp(outcome, "pick");
+    frame("open other", words(other), back ? "Cancel" : "System dialog...");
+    if (!back && !answer(pick ? path(other) : nullptr)) return 2;
+    if (pick) {
+        // Both files are waiting. Take a folder through the in-menu browser as well.
+        browseFolder(DISC_ASK_FOLDER, dir.c_str());
+        browserClick = "Use this folder";
+        drawBrowser();
+        char folder[4096];
+        bool taken = browsed(DISC_ASK_FOLDER, folder, sizeof folder) && dir == folder;
+        printf("picker_folder\t%d\t%d\n", taken, browsed(DISC_ASK_FOLDER, folder, sizeof folder));
+    }
+    frame("other", words(other));
+    frame("other again", words(other));
+    frame("return", words(first));
+    frame("again", words(first));
+    printf("picker_state\t%s\t%s\t%d\n", kromPath(), cdSwapPath(1), discMsg.error);
+    discSearch = nullptr;
     return 0;
 }
 
@@ -850,6 +1049,21 @@ static int cardImagePathProbe() {
     return 0;
 }
 
+static int cardImageSearchProbe(char** words) {
+    using namespace menu;
+    seedCardProbe();
+    // Build the index on Slot 1, then change slots through Card in with the menu still open.
+    sectionSearchProbe(CARDS, "", "initial", 2, words);
+    for (const char* slot : {"Slot 2", "Slot 1"}) {
+        cardClick = slot;
+        opt::rowsNow.clear();
+        drawSection(CARDS);
+        printf("card_switch\t%s\t%d\t%d\n", slot, cardClick == nullptr, cardSlot);
+        sectionSearchProbe(CARDS, "", slot, 2, words);
+    }
+    return 0;
+}
+
 enum CardRestoreCase { RESTORE_PLAIN, RESTORE_BUSY, RESTORE_IMAGE };
 
 static void cardRestoreProbe(CardRestoreCase kind) {
@@ -926,7 +1140,7 @@ static void cardRestoreSwitchProbe() {
 
 // A confirmed restore that succeeds or fails, then the frames after it. The list count is taken
 // after the pick, so the first listing of Slot 2's backups cannot count as a refresh.
-static void cardRestoreOutcomeProbe(bool succeeds) {
+static void cardRestoreOutcomeProbe(bool succeeds, bool inSearch = false) {
     using namespace menu;
     seedCardProbe();
     restoreSucceeds = succeeds;
@@ -936,33 +1150,87 @@ static void cardRestoreOutcomeProbe(bool succeeds) {
         cardClick = click;
         cardText.clear();
         opt::rowsNow.clear();
-        drawSection(CARDS);
-        bool okShown = false, failShown = false;
+        drawSection(searchInput ? SEARCH : CARDS);
+        int okShown = 0, failShown = 0;
         for (const auto& text : cardText) {
-            okShown |= text == "Synthetic restore";
-            failShown |= text == "Synthetic restore failed";
+            okShown += text == "Synthetic restore";
+            failShown += text == "Synthetic restore failed";
         }
-        printf("card_outcome_frame\t%s\t%d\t%d\t%zu\t%d\t%d\t%d\t%d\n", phase, cardClick == nullptr,
+        printf("card_outcome_frame\t%s\t%d\t%d\t%zu\t%d\t%d\t%d\t%d", phase, cardClick == nullptr,
                restorePopup, restoreCalls.size(), backupListCalls - listsAtPick, okShown, failShown,
                cardMsg.error);
+        if (searchInput) printf("\t%d\t%s", opt::matches, opt::firstMatch.label.c_str());
+        printf("\n");
         cardClick = nullptr;
     };
     frame("slot", "Slot 2");
+    if (inSearch) {
+        searchInput = "Backups";
+        frame("search", nullptr); // Build the index before clicking a filtered result.
+    }
     frame("backup", "1 earlier");
     listsAtPick = backupListCalls;
     frame("opener", "Restore selected backup");
     frame("confirm", "Restore whole card");
     frame("after confirm", nullptr);
-    frame("next opener", "Restore selected backup");
-    if (!succeeds) {
-        // The retained pick restores the same backup again.
-        frame("retry confirm", "Restore whole card");
-        frame("after retry", nullptr);
+    if (inSearch) {
+        searchInput = "Single save";
+        frame("single save", nullptr);
+        searchInput = "card2";
+        frame("image", nullptr);
+        opt::invalidateSearchIndex();
+        frame("reindex", nullptr);
+    } else {
+        frame("next opener", "Restore selected backup");
+        if (!succeeds) {
+            // The retained pick restores the same backup again.
+            frame("retry confirm", "Restore whole card");
+            frame("after retry", nullptr);
+        }
     }
     cardProbe = false;
     recordCardText = false;
     for (const auto& call : restoreCalls)
         printf("card_outcome_restore\t%d\t%s\n", call.slot, call.basename.c_str());
+}
+
+static int cardImportProbe() {
+    using namespace menu;
+    seedCardProbe();
+    memset(cards[0].data, 11, CARD_SIZE);
+    memset(cards[1].data, 22, CARD_SIZE);
+    const Card before[] = {cards[0], cards[1]};
+    auto unchanged = [&](int slot) {
+        const Card& a = before[slot];
+        const Card& b = cards[slot];
+        return memcmp(a.data, b.data, CARD_SIZE) == 0 && a.present == b.present &&
+               a.flagNew == b.flagNew && a.dirty == b.dirty && strcmp(a.path, b.path) == 0;
+    };
+    ImportStub stub{1, 1, true};
+    importStub = &stub;
+    recordCardText = true;
+    auto click = [](const char* label) {
+        cardClick = label;
+        cardText.clear();
+        opt::rowsNow.clear();
+        drawSection(CARDS);
+        printf("card_import\tclick\t%s\t%d\t%d\n", label, cardClick == nullptr, cardSlot);
+        cardClick = nullptr;
+    };
+    click("Slot 2");
+    snprintf(savePaths[1], sizeof(savePaths[1]), "fixture-import.mcs");
+    for (const char* phase : {"failure", "retry"}) {
+        click("Import");
+        printf("card_import_state\t%s\t%d\t%d\t%d\t%d\n", phase, unchanged(0), unchanged(1),
+               cards[1].data[CARD_FRAME], cards[1].data[CARD_BLOCK]);
+        for (const auto& text : cardText)
+            if (text == cardMsg.text)
+                printf("card_import_message\t%s\t%d\t%s\n", phase, cardMsg.error, text.c_str());
+    }
+    importStub = nullptr;
+    recordCardText = cardProbe = false;
+    cardText.clear();
+    return 0;
 }
 
 static int cardDefaultPickProbe() {
@@ -989,6 +1257,32 @@ static int cardDefaultPickProbe() {
     cardProbe = false;
     for (const auto& call : cardSetCalls) printf("card_default_set\t%s\n", call.c_str());
     for (const auto& call : cardExportCalls) printf("card_default_export\t%s\n", call.c_str());
+    return 0;
+}
+
+static int cardSlotExportProbe() {
+    using namespace menu;
+    seedCardProbe();
+    cardDefaultProbe = true;
+    auto frame = [](const char* phase, const char* click) {
+        cardClick = click;
+        opt::rowsNow.clear();
+        drawSection(CARDS);
+        printf("card_slot_export_frame\t%s\t%d\t%d\t%zu\n", phase, cardClick == nullptr,
+               cardSlot, cardExportCalls.size());
+        cardClick = nullptr;
+    };
+    frame("slot 1", "Slot 1");
+    frame("pick 1", "OLD-SAVE-1");
+    frame("slot 2", "Slot 2");
+    frame("pick 2", "OLD-SAVE-2");
+    frame("back to slot 1", "Slot 1");
+    frame("export 1", "Export to this file");
+    frame("back to slot 2", "Slot 2");
+    frame("export 2", "Export to this file");
+    cardDefaultProbe = false;
+    cardProbe = false;
+    for (const auto& call : cardExportCalls) printf("card_slot_export\t%s\n", call.c_str());
     return 0;
 }
 
@@ -1094,6 +1388,8 @@ int main(int argc, char** argv) {
         return displayFullscreenReadbackProbe(strcmp(argv[2], "On") == 0);
     if (argc == 2 && strcmp(argv[1], "--pause-mode-readback") == 0) return pauseModeReadbackProbe();
     if (argc == 2 && strcmp(argv[1], "--search-reset") == 0) return searchResetProbe();
+    if (argc == 2 && strcmp(argv[1], "--disc-search") == 0) return discSearchProbe();
+    if (argc == 4 && strcmp(argv[1], "--picker") == 0) return pickerProbe(atoi(argv[2]), argv[3]);
     if (argc == 2 && strcmp(argv[1], "--search-recovery") == 0) return searchRecoveryProbe();
     if (argc > 2 && strcmp(argv[1], "--tv-colour") == 0)
         return sectionSearchProbe(menu::DISPLAY, "performance", "tv", argc - 2, argv + 2);
@@ -1101,7 +1397,10 @@ int main(int argc, char** argv) {
         return sectionSearchProbe(menu::BATTLES, "multipliers", "battle", argc - 2, argv + 2);
     if (argc == 2 && strcmp(argv[1], "--no-disc-hotkeys") == 0) return hotkeysProbe();
     if (argc == 2 && strcmp(argv[1], "--card-image-path") == 0) return cardImagePathProbe();
+    if (argc == 4 && strcmp(argv[1], "--card-image-search") == 0) return cardImageSearchProbe(argv + 2);
+    if (argc == 2 && strcmp(argv[1], "--card-import") == 0) return cardImportProbe();
     if (argc == 2 && strcmp(argv[1], "--card-default-pick") == 0) return cardDefaultPickProbe();
+    if (argc == 2 && strcmp(argv[1], "--card-slot-export") == 0) return cardSlotExportProbe();
     if (argc == 2 && strcmp(argv[1], "--card-restore") == 0) {
         cardRestoreProbe(RESTORE_PLAIN);
         return 0;
@@ -1124,6 +1423,10 @@ int main(int argc, char** argv) {
     }
     if (argc == 2 && strcmp(argv[1], "--card-restore-fail") == 0) {
         cardRestoreOutcomeProbe(false);
+        return 0;
+    }
+    if (argc == 3 && strcmp(argv[1], "--card-restore-search") == 0) {
+        cardRestoreOutcomeProbe(strcmp(argv[2], "ok") == 0, true);
         return 0;
     }
     if (argc == 1) return subtitleProbe();
@@ -2535,6 +2838,62 @@ def card_image_path_checks(exe: Path, work: Path, check) -> None:
           repr(frames))
 
 
+def card_image_search_checks(exe: Path, work: Path, check) -> None:
+    ini = work / "card-image-search.ini"
+    ini.write_text("menu_mode=advanced\n", encoding="utf-8")
+    env = {"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"}
+    p = fx.run([exe, "--card-image-search", "card1", "card2"], 120, env=env)
+    if p.returncode != 0:
+        raise fx.Broken(f"{exe.parent.name} (card-image-search): exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+    lines = [line.split("\t") for line in p.stdout.splitlines()]
+    switches = [line[1:] for line in lines if line[0] == "card_switch"]
+    check(switches == [["Slot 2", "1", "1"], ["Slot 1", "1", "0"]],
+          "Image Search: Card in switches to Slot 2 and back", repr(switches))
+    for phase, active, idle in (
+        ("initial", "card1", "card2"),
+        ("Slot 2", "card2", "card1"),
+        ("Slot 1", "card1", "card2"),
+    ):
+        images = [line[1:] for line in lines if line[0] == f"{phase}-index" and line[3] == "Image"]
+        jumps = [line[1:] for line in lines if line[0] == f"{phase}-search"]
+        check(images == [["", "Memory cards", "Image", active]],
+              f"Image Search {phase}: only {active} is indexed", repr(images))
+        check([row for row in jumps if row[0] == active] == [[active, "1", "1", "1", "0", "", "Memory cards", "Image"]],
+              f"Image Search {phase}: {active} finds one row and Enter opens Cards > Memory cards > Image", repr(jumps))
+        check([row[:3] for row in jumps if row[0] == idle] == [[idle, "0", "0"]],
+              f"Image Search {phase}: {idle} gives no match or jump", repr(jumps))
+    focus = [line[1:] for line in lines if line[0] == "row_focus"]
+    check(focus == [["0", "card1"], ["0", "card2"], ["0", "card1"]],
+          "Image Search: Enter focuses the active slot's control after each switch", repr(focus))
+
+
+def card_import_checks(exe: Path, work: Path, check) -> None:
+    env = {"XG_SETTINGS": str(work / "card-import.ini"), "PATH": "/usr/bin:/bin"}
+    p = fx.run([exe, "--card-import"], 120, env=env)
+    if p.returncode != 0:
+        raise fx.Broken(f"{exe.parent.name} (card-import): exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+    lines = [line.split("\t") for line in p.stdout.splitlines()]
+    events = [line[1:] for line in lines if line[0] == "card_import"]
+    states = [line[1:] for line in lines if line[0] == "card_import_state"]
+    messages = [line[1:] for line in lines if line[0] == "card_import_message"]
+    # Each click reports consumption and the selected slot after any calls it made.
+    save = ["save", "1", "fixture-import.mcs", "0"]
+    click = ["click", "Import", "1", "1"]
+    check(events == [
+        ["click", "Slot 2", "1", "1"],
+        save, ["write", "1", "41", "73", "0"], click,
+        save, ["write", "1", "41", "73", "1"], click,
+    ], "Single save: each Import sends Slot 2's changed bytes to the writer once", repr(events))
+    # Each state reports whole-card equality for slots 1 and 2, then the two imported bytes.
+    check(states[:1] == [["failure", "1", "1", "22", "22"]],
+          "Single save: a failed write restores Slot 2 data and metadata and leaves Slot 1 untouched", repr(states))
+    check(states[1:] == [["retry", "1", "0", "41", "73"]],
+          "Single save: a successful retry keeps the imported bytes in Slot 2 only", repr(states))
+    check(len(messages) == 2 and messages[0][:2] == ["failure", "1"] and "write" in messages[0][2]
+          and messages[0][2].endswith("nothing imported.") and messages[1] == ["retry", "0", "Slot 2: Synthetic import"],
+          "Single save: the pane shows the write error, then the successful retry", repr(messages))
+
+
 def card_default_pick_checks(exe: Path, work: Path, check) -> None:
     env = {"XG_SETTINGS": str(work / "card-default-pick.ini"), "XDG_DATA_HOME": str(work / "card-default-data"),
            "PATH": "/usr/bin:/bin"}
@@ -2560,6 +2919,30 @@ def card_default_pick_checks(exe: Path, work: Path, check) -> None:
     ] and sets == [["1:"]] and exports == [],
           "Memory cards: a successful Default image clears the selected save, so Export to this file "
           "cannot write the new card's save under the old save's name", repr((frames, sets, exports)))
+
+
+def card_slot_export_checks(exe: Path, work: Path, check) -> None:
+    env = {"XG_SETTINGS": str(work / "card-slot-export.ini"), "XDG_DATA_HOME": str(work / "card-slot-data"),
+           "PATH": "/usr/bin:/bin"}
+    p = fx.run([exe, "--card-slot-export"], 120, env=env)
+    if p.returncode != 0:
+        raise fx.Broken(f"{exe.parent.name} (card-slot-export): exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+    lines = [line.split("\t") for line in p.stdout.splitlines()]
+    frames = [line[1:] for line in lines if line[0] == "card_slot_export_frame"]
+    exports = [line[1:] for line in lines if line[0] == "card_slot_export"]
+    # Each frame: click consumed, active slot (zero-based), cumulative export calls.
+    check(frames == [
+        ["slot 1", "1", "0", "0"],
+        ["pick 1", "1", "0", "0"],
+        ["slot 2", "1", "1", "0"],
+        ["pick 2", "1", "1", "0"],
+        ["back to slot 1", "1", "0", "0"],
+        ["export 1", "1", "0", "1"],
+        ["back to slot 2", "1", "1", "1"],
+        ["export 2", "1", "1", "2"],
+    ], "Memory cards: returning to each slot and clicking Export to this file exports once", repr(frames))
+    check(exports == [["OLD-SAVE-1:OLD-SAVE-1.mcs"], ["OLD-SAVE-2:OLD-SAVE-2.mcs"]],
+          "Memory cards: each slot keeps its selected save's suggested export filename", repr(exports))
 
 
 def card_restore_checks(exe: Path, work: Path, check) -> None:
@@ -2637,9 +3020,12 @@ def card_restore_checks(exe: Path, work: Path, check) -> None:
           "Restore selected backup opens nothing until one is picked again, then asks for Slot 2",
           repr((frames, calls)))
 
-    def outcome(probe: str):
-        env = {"XG_SETTINGS": str(work / f"{probe}.ini"), "PATH": "/usr/bin:/bin"}
-        p = fx.run([exe, f"--{probe}"], 120, env=env)
+    def outcome(probe: str, *args: str):
+        ini = work / f"{probe}.ini"
+        if probe == "card-restore-search":
+            ini.write_text("menu_mode=advanced\n", encoding="utf-8")
+        env = {"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"}
+        p = fx.run([exe, f"--{probe}", *args], 120, env=env)
         if p.returncode != 0:
             raise fx.Broken(f"{exe.parent.name} ({probe}): exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
         lines = [line.split("\t") for line in p.stdout.splitlines()]
@@ -2647,7 +3033,7 @@ def card_restore_checks(exe: Path, work: Path, check) -> None:
                 [line[1:] for line in lines if line[0] == "card_outcome_restore"])
 
     # Each frame: phase, click consumed, popup open, cumulative restore calls, backup lists since the
-    # pick, the success text shown, the failure text shown, the card message is an error.
+    # pick, counts of success and failure lines, the error flag. Search adds match count and first label.
     frames, calls = outcome("card-restore-ok")
     check([f[:4] for f in frames[:2]] == [["slot", "1", "0", "0"], ["backup", "1", "0", "0"]]
           and frames[2:] == [
@@ -2674,6 +3060,28 @@ def card_restore_checks(exe: Path, work: Path, check) -> None:
           "pick, so Restore selected backup reopens the confirmation for the same backup",
           repr((frames, calls)))
 
+    for result, success, failure in (("ok", "1", "0"), ("fail", "0", "1")):
+        frames, calls = outcome("card-restore-search", result)
+        check([f[:4] for f in frames[:6]] == [
+            ["slot", "1", "0", "0"],
+            ["search", "1", "0", "0"],
+            ["backup", "1", "0", "0"],
+            ["opener", "1", "1", "0"],
+            ["confirm", "1", "0", "1"],
+            ["after confirm", "1", "0", "1"],
+        ] and all(f[8:] == ["1", "Backups"] for f in frames[1:6]) and calls == [["1", "slot2-older.mcd"]],
+              f"Memory cards Search ({result}): Backups alone stays visible through restore and the next frame",
+              repr((frames, calls)))
+        check([f[5:8] for f in frames if f[0] == "after confirm"] == [[success, failure, failure]],
+              f"Memory cards Search ({result}): Backups shows exactly one restore result with the right error flag",
+              repr(frames))
+        check([f[:1] + f[5:] for f in frames[6:]] == [
+            ["single save", success, failure, failure, "1", "Single save"],
+            ["image", "0", "0", failure, "1", "Image"],
+            ["reindex", "0", "0", failure, "1", "Image"],
+        ], f"Memory cards Search ({result}): Single save shows the result once, Image and indexing show none",
+              repr(frames))
+
 
 def search_reset_checks(exe: Path, work: Path, check) -> None:
     ini = work / "search-reset.ini"
@@ -2695,6 +3103,96 @@ def search_reset_checks(exe: Path, work: Path, check) -> None:
           repr(finishes))
     check(sorted(saved) == ["pause_minimized=1", "text_hold_fast=0"],
           "Search: the row reset immediately saves text_hold_fast=0 and preserves pause_minimized=1", repr(saved))
+
+
+def disc_search_checks(exe: Path, work: Path, check) -> None:
+    swap_rows = [["Other disc", "disc2", "disc_swap"], ["Automatic disc swap", "disc_swap"]]
+    all_rows = [["BIOS (kanji)", "bios"], ["Current disc"], *swap_rows]
+    for mode in ("advanced", "simple"):
+        ini = work / f"disc-search-{mode}.ini"
+        # Only the path strings exist. Each mode has a fresh process and its own scratch INI.
+        paths = [f"bios={work / 'missing-bios.bin'}", f"disc2={work / 'missing-other.cue'}"]
+        seed = [f"menu_mode={mode}", *paths, "disc_swap=auto"]
+        ini.write_text("\n".join(seed) + "\n", encoding="utf-8")
+        env = {"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"}
+        p = fx.run([exe, "--disc-search"], 120, env=env)
+        if p.returncode != 0:
+            raise fx.Broken(f"{exe.parent.name}: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        lines = [line.split("\t") for line in p.stdout.splitlines()]
+        frames = [line[1:] for line in lines if line[0] == "disc_frame"]
+        calls = [line[1:] for line in lines if line[0] == "disc_set"]
+        name = f"Discs and BIOS Search ({mode})"
+        modes = [line[1:] for line in lines if line[0] == "disc_mode"]
+        check(modes == [["1" if mode == "simple" else "0"]], f"{name} loads the requested mode", repr(modes))
+        # Search also matches descriptions outside this group, including Startup menu in Advanced.
+        group = ["System", "Discs and BIOS"]
+        outside = [line[2:] for line in lines if line[:2] == ["disc_row", "all"] and line[2:4] != group]
+        if outside:
+            print(f"      {name} also matched outside the group: {outside}")
+        total = str(len(all_rows) + len(outside))
+        check(frames == [
+            # Matches, drawn rows, Only changed, reset, frame cleared, swap setting after finishPage.
+            ["all", total, total, "0", "0", "1", "auto"],
+            ["auto", "0", "0", "1", "0", "1", "auto"],
+            ["manual", "2", "2", "1", "1", "1", "auto"],
+            ["after", "0", "0", "1", "0", "1", "auto"],
+        ], f"{name} filters both swap rows and clears them on the next frame", repr(frames))
+        for phase, expected in (("all", all_rows), ("auto", []), ("manual", swap_rows), ("after", [])):
+            rows = [line[4:] for line in lines if line[:4] == ["disc_row", phase, *group]]
+            check(sorted(rows) == sorted(expected), f"{name} {phase} shows the exact labels and keys", repr(rows))
+        check(calls == [["manual", "1"]], f"{name} resetting Other disc enables automatic swap once", repr(calls))
+        for phase, swap in (("manual", "manual"), ("reset", "auto")):
+            saved = [line[2] for line in lines if line[:2] == ["disc_ini", phase]]
+            check(sorted(saved) == sorted([f"menu_mode={mode}", *paths, f"disc_swap={swap}"]),
+                  f"{name} {phase} saves {swap} with both paths intact", repr(saved))
+
+
+def picker_checks(exe: Path, work: Path, check) -> None:
+    keys = {30: "bios", 31: "disc2"}
+    paths = {30: "chosen.bin", 31: "chosen.cue"}
+    cases = [(tag, result) for tag in (30, 31) for result in ("cancel", "back", "pick")]
+    for first, outcome in [*cases, (31, "refused")]:
+        other = 31 if first == 30 else 30
+        name = f"Picker {keys[first]} then {keys[other]} ({outcome})"
+        ini = work / f"picker-{first}-{outcome}.ini"
+        ini.write_text("bios=prior.bin\ndisc2=prior.cue\n", encoding="utf-8")
+        env = {"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"}
+        p = fx.run([exe, "--picker", str(first), outcome], 120, env=env)
+        if p.returncode != 0:
+            raise fx.Broken(f"{name}: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        lines = [line.split("\t") for line in p.stdout.splitlines()]
+        frames = [line[1:] for line in lines if line[0] == "picker_frame"]
+        # Index ready, matches, requested click taken, pending, browser tag.
+        check(frames[:4] == [
+            ["open", "1", "1", "1", "1", str(first)],
+            ["pending", "1", "1", "1", "1", str(first)],
+            ["index", "1", "0", "1", "0", str(first)],
+            ["open other", "1", "1", "1", "0" if outcome == "back" else "1", str(other)],
+        ], f"{name} keeps one pending picker, reindexes with no matches and opens the other row", repr(frames))
+        rows = [(line[1], line[5]) for line in lines if line[0] == "disc_row"]
+        check(rows == [(phase, keys[tag]) for phase, tag in (
+            ("open", first), ("pending", other), ("open other", other), ("other", other),
+            ("other again", other), ("return", first), ("again", first),
+        )], f"{name} draws only the queried row on each Search frame", repr(rows))
+        calls = [line[1:] for line in lines if line[0] == "picker_set"]
+        expected = []
+        saved = {30: "prior.bin", 31: "prior.cue"}
+        if outcome == "pick":
+            folder = [line[1:] for line in lines if line[0] == "picker_folder"]
+            check(folder == [["1", "0"]], f"{name} delivers the intervening folder once", repr(folder))
+            expected.append(["other", keys[other], paths[other]])
+            saved[other] = paths[other]
+        expected.append(["return", keys[first], "missing.cue" if outcome == "refused" else paths[first]])
+        if outcome != "refused":
+            saved[first] = paths[first]
+        check(calls == expected, f"{name} calls only the matching setter once per answer across two draws", repr(calls))
+        state = [line[1:] for line in lines if line[0] == "picker_state"]
+        check(state == [[saved[30], saved[31], "1" if outcome == "refused" else "0"]],
+              f"{name} keeps the active paths on cancellation or refusal", repr(state))
+        if outcome == "refused":
+            shown = [line[2] for line in lines if line[:2] == ["disc_text", "return"]]
+            check("Synthetic pair error for drive.cue and missing.cue" in shown,
+                  f"{name} shows the pair verification error in the row", repr(shown))
 
 
 def search_recovery_checks(exe: Path, work: Path, check) -> None:
@@ -2879,7 +3377,8 @@ SIMPLE_REQUIRED = {
     ("", "Game text language", "text_dialogue text_battle text_menus text_names"),
     ("", "Preset", ""), ("", "Settings mode", ""), ("", "Current disc", ""), ("", "Other disc", "disc2 disc_swap"),
     ("", "Horizontal speed", "camera_turn_speed"), ("", "Vertical speed", "camera_tilt_speed"),
-    ("", "Battle speed", "battle_speed battle_speed_key"), ("", "Field speed", "field_speed field_speed_key"),
+    ("", "Battle speed", "battle_speed battle_speed_key speed_key"),
+    ("", "Field speed", "field_speed field_speed_key speed_key"),
     ("", "Invincible party", "cheat_invincible"), ("", "Infinite EP", "cheat_infinite_ep"),
     ("", "Infinite Gear fuel", "cheat_infinite_fuel"), ("", "Items not used up", "cheat_keep_items"),
     ("", "One-hit kills", "cheat_one_hit_kills"), ("", "Turn cheats off", ""),
@@ -3159,10 +3658,15 @@ def main() -> int:
         pause_mode_readback_checks(mode_exe, work, check)
         display_fullscreen_checks(mode_exe, work, check)
         search_reset_checks(mode_exe, work, check)
+        disc_search_checks(mode_exe, work, check)
+        picker_checks(mode_exe, work, check)
         search_recovery_checks(mode_exe, work, check)
         card_image_path_checks(mode_exe, work, check)
+        card_image_search_checks(mode_exe, work, check)
         card_restore_checks(mode_exe, work, check)
+        card_import_checks(mode_exe, work, check)
         card_default_pick_checks(mode_exe, work, check)
+        card_slot_export_checks(mode_exe, work, check)
         subtitle_checks(mode_exe, work, check)
         movies_exe, n = fixtures.build("movies", "movies")
         print(f"      movies fixture: production movies.cpp, {n} generated stubs")

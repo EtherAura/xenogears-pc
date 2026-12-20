@@ -633,7 +633,11 @@ def check_package(build: Path, output: Path, args: argparse.Namespace, package_v
         for line in listing.stdout.splitlines():
             fields = line.split(None, 5)
             if len(fields) == 6 and not fields[0].startswith("d"):
-                entries[fields[5].removeprefix("./")] = (fields[0], fields[1])
+                path = fields[5].removeprefix("./")
+                if path in entries:
+                    check(False, f"dpkg-deb -c: duplicate path {path}")
+                    continue
+                entries[path] = (fields[0], fields[1])
         plan_check(set(entries), need, allowed, "dpkg-deb -c")
         check(entries.get(exe_rel) == ("-rwxr-xr-x", "root/root"), f"/{exe_rel} rwxr-xr-x root/root")
         tree = subprocess.run(["dpkg-deb", "--fsys-tarfile", str(package)], capture_output=True)

@@ -226,23 +226,43 @@ void pathText(const char* path, const char* none) {
 struct Dialog {
     SDL_Mutex* lock;
     bool pending;
-    bool ready;
-    int tag;
-    char path[1024];
+    int tag; // the one pending picker
+    struct Answer { char path[1024]; };
+    std::map<int, Answer> ready; // a row can be hidden by Search when its answer arrives
 };
 Dialog dialog;
+
+bool beginDialog(int tag) {
+    // Only the menu starts a picker, before SDL can call back. The lock then stays put.
+    if (dialog.lock == nullptr) {
+        dialog.lock = SDL_CreateMutex();
+        if (dialog.lock == nullptr) return false;
+    }
+    SDL_LockMutex(dialog.lock);
+    bool start = !dialog.pending && !dialog.ready.count(tag);
+    if (start) {
+        dialog.pending = true;
+        dialog.tag = tag;
+    }
+    SDL_UnlockMutex(dialog.lock);
+    return start;
+}
+
+// Called with dialog.lock held. Cancelling releases the picker without changing any answer.
+void finishDialog(const char* path) {
+    if (path != nullptr) {
+        auto& answer = dialog.ready[dialog.tag];
+        snprintf(answer.path, sizeof answer.path, "%s", path);
+    }
+    dialog.pending = false;
+}
 
 void SDLCALL dialogDone(void* user, const char* const* list, int filter) {
     (void)user;
     (void)filter;
+    if (list == nullptr) fprintf(stderr, "ui: file dialog: %s\n", SDL_GetError());
     SDL_LockMutex(dialog.lock);
-    dialog.pending = false;
-    if (list != NULL && list[0] != NULL) {
-        snprintf(dialog.path, sizeof(dialog.path), "%s", list[0]);
-        dialog.ready = true;
-    } else if (list == NULL) {
-        fprintf(stderr, "ui: file dialog: %s\n", SDL_GetError());
-    }
+    finishDialog(list ? list[0] : nullptr);
     SDL_UnlockMutex(dialog.lock);
 }
 
@@ -373,33 +393,15 @@ void openBrowser(int tag, bool files, const SDL_DialogFileFilter* filters, int c
 }
 
 void browserDone(const char* path) {
-    if (dialog.lock == NULL) dialog.lock = SDL_CreateMutex();
     SDL_LockMutex(dialog.lock);
-    dialog.pending = false;
-    if (path != nullptr) {
-        snprintf(dialog.path, sizeof(dialog.path), "%s", path);
-        dialog.ready = true;
-    }
+    if (dialog.pending && dialog.tag == browser.tag) finishDialog(path);
     SDL_UnlockMutex(dialog.lock);
 }
 
 // Ask for a file for the field `tag`; browsed() hands it over when chosen.
 // Open: the menu's browser; save (a name to give): the desktop's dialog.
 void browse(int tag, bool save, const SDL_DialogFileFilter* filters, int count, const char* start) {
-    if (dialog.lock == NULL) {
-        dialog.lock = SDL_CreateMutex();
-    }
-    SDL_LockMutex(dialog.lock);
-    bool busy = dialog.pending;
-    if (!busy) {
-        dialog.pending = true;
-        dialog.ready = false;
-        dialog.tag = tag;
-    }
-    SDL_UnlockMutex(dialog.lock);
-    if (busy) {
-        return;
-    }
+    if (!beginDialog(tag)) return;
     if (save) {
         SDL_ShowSaveFileDialog(dialogDone, NULL, window(), filters, count, start);
     } else {
@@ -408,12 +410,7 @@ void browse(int tag, bool save, const SDL_DialogFileFilter* filters, int count, 
 }
 
 void browseFolder(int tag, const char* start) {
-    if (dialog.lock == NULL) dialog.lock=SDL_CreateMutex();
-    SDL_LockMutex(dialog.lock);
-    bool busy=dialog.pending;
-    if (!busy) { dialog.pending=true; dialog.ready=false; dialog.tag=tag; }
-    SDL_UnlockMutex(dialog.lock);
-    if (!busy) openBrowser(tag, false, nullptr, 0, start);
+    if (beginDialog(tag)) openBrowser(tag, false, nullptr, 0, start);
 }
 
 // Each frame, in the pane (sections.cpp's drawSection and the setup's).
@@ -436,7 +433,7 @@ void drawBrowser() {
     ImGui::PopStyleVar();
     if (!open) {
         browser.open = false;
-        if (dialog.pending && dialog.tag == browser.tag) browserDone(nullptr); // closed some other way
+        browserDone(nullptr); // closed some other way
         return;
     }
     skin::frameWindow(true);
@@ -526,17 +523,22 @@ bool browsed(int tag, char* out, size_t size) {
         return false;
     }
     SDL_LockMutex(dialog.lock);
-    bool got = dialog.ready && dialog.tag == tag;
+    auto answer = dialog.ready.find(tag);
+    bool got = answer != dialog.ready.end();
     if (got) {
-        snprintf(out, size, "%s", dialog.path);
-        dialog.ready = false;
+        snprintf(out, size, "%s", answer->second.path);
+        dialog.ready.erase(answer);
     }
     SDL_UnlockMutex(dialog.lock);
     return got;
 }
 
 bool dialogOpen() {
-    return dialog.pending;
+    if (dialog.lock == nullptr) return false;
+    SDL_LockMutex(dialog.lock);
+    bool pending = dialog.pending;
+    SDL_UnlockMutex(dialog.lock);
+    return pending;
 }
 
 struct PathScroll {
@@ -2261,7 +2263,7 @@ const SDL_DialogFileFilter saveFilters[] = {{"Single saves", "mcs"}, {"All files
 int cardSlot;
 int cardPick[2] = {-1, -1};
 char imagePath[2][1024];
-char savePath[1024];
+char savePaths[2][1024];
 Message cardMsg;
 char replaceFrom[1024]; // an import waiting for "replace?"
 bool replaceAsk;        // ... its popup is still to be opened (outside the table)
@@ -2317,11 +2319,13 @@ void cardsSection() {
         int s = choice("slot", slots, 2, cardSlot);
         if (s != cardSlot) {
             cardSlot = s;
+            opt::invalidateSearchIndex(); // Image keeps its label but now names the other slot's key.
             cardMsg.text[0] = '\0';
         }
         hint("The memory card slot the rows below show.");
     }
     Card* c = &cards[cardSlot];
+    auto& savePath = savePaths[cardSlot];
     bool busy = cardBusy(cardSlot);
     char msg[1200];
 
@@ -2363,7 +2367,8 @@ void cardsSection() {
     overrideNote(cardSlot == 0 ? "card1" : "card2");
     } // Image
 
-    if (row("Backups")) {
+    const bool backupsShown = row("Backups");
+    if (backupsShown) {
     if (backupSlot != cardSlot || strcmp(backupImage, c->path) != 0) {
         backupSlot = cardSlot;
         snprintf(backupImage, sizeof(backupImage), "%s", c->path);
@@ -2462,7 +2467,8 @@ void cardsSection() {
     } // Saves
 
     bool pick = n > 0 && cardPick[cardSlot] >= 0;
-    if (row("Single save")) {
+    const bool singleSaveShown = row("Single save");
+    if (singleSaveShown) {
     ImGui::BeginDisabled(busy || !c->present || n < 0);
     // The field's own button imports from it; Export writes to it (or asks for a file).
     if (pathField("mcs", savePath, sizeof(savePath), 20, false, saveFilters, 1, "Import", false)) {
@@ -2486,10 +2492,11 @@ void cardsSection() {
     if (busy) {
         warning("The game is using this card right now: go back to the game and try again in a moment.");
     }
-    cardMsg.draw();
     } // Single save
-    // An export chosen in the desktop's dialog (its answer may come later).
     if (opt::indexing()) return;
+    if (backupsShown || singleSaveShown) cardMsg.draw();
+
+    // An export chosen in the desktop's dialog (its answer may come later).
     if (browsed(21, savePath, sizeof(savePath)) && pick) {
         if (cardExportSave(c->data, saves[cardPick[cardSlot]].name, savePath, msg, sizeof(msg))) {
             cardMsg.set(false, "%s", msg);
@@ -3304,7 +3311,10 @@ void systemSection() {
              "a 512 KB .bin in the disc folder. It is read where it is and never copied.");
     }
 #else
-    if (opt::settingRow("bios")) {
+    const char* const biosHint =
+        N_("Only the font in the BIOS image is used (save titles, some text over movies). The image is read where it "
+           "is and never copied.");
+    if (opt::settingRow("bios", nullptr, true, biosHint)) {
         pathText(kromPath(), "None read: the save titles on the memory card screens and the text that scrolls over some "
                              "scenes are blank");
         if (pathField("bios", biosPath, sizeof(biosPath), 30, false, biosFilters, 2, "Use")) {
@@ -3327,8 +3337,7 @@ void systemSection() {
             biosMsg.set(false, "No BIOS: the kanji glyphs are blank");
         }
         biosMsg.draw();
-        hint("Only the font in the BIOS image is used (save titles, some text over movies). The image is read where it "
-             "is and never copied.");
+        hint(biosHint);
         overrideNote("bios");
     }
 #endif
@@ -3357,7 +3366,11 @@ void systemSection() {
             warning("%s", line);
         }
     }
-    if (opt::settingRow("disc2", "disc_swap")) {
+    const char* const otherDiscHint =
+        N_("Swapping works while the game asks for a disc (\"insert disc\"); F2 does the same. The game asks for disc 2 "
+           "at the end of disc 1, and for the other disc when a save from it is loaded. A swap at any other time would "
+           "break the game, as opening the lid mid-game does on a PS1.");
+    if (opt::settingRow("disc2", "disc_swap", true, otherDiscHint)) {
         pathText(cdSwapPath(1), "None found: set the other disc's image");
 #ifdef __ANDROID__
         // The activity opens the file (the folder's images come from the loader; there is no
@@ -3394,9 +3407,7 @@ void systemSection() {
         }
         ImGui::EndDisabled();
         discMsg.draw();
-        hint("Swapping works while the game asks for a disc (\"insert disc\"); F2 does the same. The game asks for disc 2 "
-             "at the end of disc 1, and for the other disc when a save from it is loaded. A swap at any other time would "
-             "break the game, as opening the lid mid-game does on a PS1.");
+        hint(otherDiscHint);
 #ifdef __ANDROID__
         hint("A file chosen here is read where it is and used again at the next starts; one in the disc folder "
              "comes first.");
@@ -4751,17 +4762,14 @@ void startSearchTestGamepadCapture(int button) {
 }
 
 void queueSearchTestImport() {
-    dialog.lock = SDL_CreateMutex();
-    if (dialog.lock == nullptr) abort();
-    dialog.pending = true;
-    dialog.tag = 20; // Single save import
+    if (!beginDialog(20)) abort(); // Single save import
     const char* const paths[] = {"ui-search-fixture.mcs", nullptr};
     dialogDone(nullptr, paths, 0);
 }
 
 bool searchTestImportReady() {
     SDL_LockMutex(dialog.lock);
-    bool ready = dialog.ready;
+    bool ready = dialog.ready.count(20) != 0;
     SDL_UnlockMutex(dialog.lock);
     return ready;
 }
@@ -4772,7 +4780,7 @@ int searchTestImportCount() {
 
 void finishSearchTestImport() {
     SDL_DestroyMutex(dialog.lock);
-    dialog = {};
+    dialog.lock = nullptr;
 }
 #endif
 

@@ -2463,8 +2463,10 @@ bool takeJump(int* section) {
 
 void focusSearch() { searchFocus = true; }
 
+void invalidateSearchIndex() { indexReady = false; }
+
 void opened(bool keepSubmenus) {
-    indexReady = false;
+    invalidateSearchIndex();
     rowsNow.clear();
     if (!keepSubmenus) {
         sectionSubmenu.clear();
@@ -2524,8 +2526,7 @@ void searchPage(void (*drawPage)(int section), int sections) {
         hint("Type in the box (a keyboard), or choose Only changed.");
         return;
     }
-    // The index of every row's words, made invisibly (once per opening, and
-    // again when the language changes).
+    // Build the index invisibly on first use and after a language or row key change.
     if (query[0] != '\0' && (!indexReady || indexLanguage != l10nLanguage())) {
         float width = ImGui::GetContentRegionAvail().x;
         ImGui::SetNextWindowPos(ImVec2(-30000.0f, -30000.0f), ImGuiCond_Always);

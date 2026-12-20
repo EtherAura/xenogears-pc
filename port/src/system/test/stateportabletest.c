@@ -189,8 +189,41 @@ static int checkOwnConvert(const char* path, char* why, size_t size) {
     return ok;
 }
 
+/* The reader schema and saved body for the foreign-writer fixtures. */
+static const uint8_t schema[] = "{\"regions\":[]}";
+static const uint8_t body[64] = {0};
+
+static int checkConvertRefusal(const StateHeader* h, const char* path, char* why, size_t size) {
+    StateSchema* reader = stateSchemaParse((const char*)schema, sizeof schema - 1, why, size);
+    if (reader == NULL) return 0;
+    SDL_InitState savedInit = own.init;
+    StateSchema* savedSchema = own.schema;
+    own.schema = reader;
+    SDL_SetInitialized(&own.init, true);
+
+    uint8_t now[sizeof body] = {0};
+    StateConvertResult result;
+    const unsigned char empty[sizeof result] = {0};
+    memset(&result, 0xff, sizeof result);
+    why[0] = '\0';
+    int converted = statePortableConvert(h, body, path, now, sizeof now, &result, why, size);
+    own.init = savedInit;
+    own.schema = savedSchema;
+    stateSchemaFree(reader);
+
+    if (converted != 0) {
+        snprintf(why, size, "statePortableConvert accepted the writer's schema");
+        stateConvertResultFree(&result);
+        return 0;
+    }
+    if (memcmp(&result, empty, sizeof result) != 0) {
+        snprintf(why, size, "statePortableConvert left a result after refusing the schema");
+        return 0;
+    }
+    return 1;
+}
+
 int main(void) {
-    static const uint8_t schema[] = "{\"regions\":[]}";
     static const uint8_t other[] = "{\"regions\":[],\"other\":true}";
     char dir[64], key[80], hidden[80], schemas[80];
     char path[1100] = "", mac[1120], why[300] = "";
@@ -475,7 +508,6 @@ int main(void) {
 
     /* The slot menu's reasons (statePortableCanLoad) for a state of another build. */
     static const uint64_t foreign = 0x0123456789abcdefull;
-    static uint8_t body[64];
     StateHeader h, filedHeader;
     memset(&h, 0, sizeof h);
     memcpy(h.region, "US", 3);
@@ -623,36 +655,44 @@ int main(void) {
             ok = filedHashIs(foreignPath, otherHash, why, sizeof why);
         }
         if (ok) {
-            StateSchema* reader = stateSchemaParse((const char*)schema, sizeof schema - 1, why, sizeof why);
-            ok = reader != NULL;
-            if (ok) {
-                SDL_InitState savedInit = own.init;
-                StateSchema* savedSchema = own.schema;
-                own.schema = reader;
-                SDL_SetInitialized(&own.init, true);
-
-                uint8_t now[sizeof body] = {0};
-                StateConvertResult result;
-                const unsigned char empty[sizeof result] = {0};
-                memset(&result, 0xff, sizeof result);
-                why[0] = '\0';
-                int converted = statePortableConvert(&filedHeader, body, portable, now, sizeof now,
-                                                     &result, why, sizeof why);
-                own.init = savedInit;
-                own.schema = savedSchema;
-
-                if (converted != 0) {
-                    snprintf(why, sizeof why, "statePortableConvert took a schema filed under the wrong hash");
-                    stateConvertResultFree(&result);
-                    ok = 0;
-                } else if (strstr(why, "is damaged") == NULL) {
-                    ok = 0;
-                } else if (memcmp(&result, empty, sizeof result) != 0) {
-                    snprintf(why, sizeof why, "statePortableConvert left a result after refusing the schema");
-                    ok = 0;
-                }
+            ok = checkConvertRefusal(&filedHeader, portable, why, sizeof why) && strstr(why, "is damaged") != NULL;
+        }
+    }
+    if (ok) {
+        stage = "refuse to convert a correctly hashed but untrusted writer schema";
+        StatePortable trailer = {.schemaHash = stateHash(other, sizeof other - 1, 0)};
+        char untrustedPath[1100] = "";
+        why[0] = '\0';
+        if (trailer.schemaHash == own.hash) {
+            snprintf(why, sizeof why, "the fixture's hash names this build's schema");
+            ok = 0;
+        }
+        for (const ReleasedSchema* r = released; ok && r->digest != NULL; r++) {
+            if (r->hash == trailer.schemaHash) {
+                snprintf(why, sizeof why, "the fixture's hash names a published release");
+                ok = 0;
             }
-            stateSchemaFree(reader);
+        }
+        if (ok) {
+            ok = stateSchemaFilePath(trailer.schemaHash, untrustedPath, sizeof untrustedPath) &&
+                 stateSchemaFileWrite(untrustedPath, other, sizeof other - 1, why, sizeof why) &&
+                 filedHashIs(untrustedPath, trailer.schemaHash, why, sizeof why);
+        }
+        if (ok) {
+            snprintf(mac, sizeof mac, "%s.mac", untrustedPath);
+            ok = SDL_RemovePath(mac) && !SDL_GetPathInfo(mac, NULL) &&
+                 stateFileWritePortable(portable, &h, NULL, body, &trailer, why, sizeof why) &&
+                 stateFileReadHeader(portable, &filedHeader, NULL) &&
+                 statePortableCanLoad(&filedHeader, portable, why, sizeof why) == 1;
+        }
+        if (ok) {
+            ok = checkConvertRefusal(&filedHeader, portable, why, sizeof why) &&
+                 strstr(why, "not one this installation trusts") != NULL && strstr(why, "is damaged") == NULL;
+        }
+        if (untrustedPath[0]) {
+            snprintf(mac, sizeof mac, "%s.mac", untrustedPath);
+            SDL_RemovePath(mac);
+            SDL_RemovePath(untrustedPath);
         }
     }
 
@@ -813,6 +853,8 @@ int main(void) {
              "hash and left an empty result; CanLoad reported this build has no state "
              "schema for a readable trailer with the reader schema disabled; readSchema read raw and packed JSON "
              "NUL-terminated and refused a truncated stream, a size of 2^31 and a missing file)");
+        puts("CanLoad found the correctly hashed writer schema without its .mac. Conversion refused it as untrusted "
+             "and left an empty result.");
         puts("Safe point 0 refused, no file. Trailer has point 7 and the trusted filed schema's hash.");
         puts("Converted with own schema, no filed copy. Safe point 7, zero stack pointer, no frames.");
     }

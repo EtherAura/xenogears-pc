@@ -7259,6 +7259,7 @@ static void hiQueueTexture(const HiVertex* v, int n, int wide, const TextureSamp
             info[1] = ((uint32_t)sample->u & 0xffffu) | ((uint32_t)sample->v & 0xffffu) << 16;
             info[2] = (uint32_t)sample->w | (uint32_t)sample->h << 16;
             info[3] = (uint32_t)(filter + 1) | (uint32_t)sample->scale << 8 |
+                      (sample->window ? 1u << 15 : 0u) |
                       (kept >= 0 ? 1u << 16 : 0u) | (sample->indices ? 1u << 17 : 0u);
         } else {
             packMip = NULL; /* unavailable resident space for an oversized base image */

@@ -1082,7 +1082,7 @@ static void recordCapturedTriangle(const PVertex* a,const PVertex* b,const PVert
     const PVertex* points[3]={a,b,c};HiVertex owned[3];
     int precise=enhanced&&a->precise&&b->precise&&c->precise;
     int kind=gp.pkt&&gp.pkt->classified?gp.pkt->texClass:PC_TEX_3D;
-    if(enhanced&&projectedSurface(kind))mode|=DRAW_SURFACE|(precise?DRAW_PRECISE:0);
+    if(enhanced&&projectedSurface(kind)&&precise)mode|=DRAW_SURFACE|DRAW_PRECISE;
     if(enhanced)mode=nativeTexelMode(mode,kind,a->precise||b->precise||c->precise);
     for(int k=0;k<3;k++) {
         const PVertex* p=points[k];
@@ -1175,9 +1175,11 @@ static void recordPolygon(const PVertex* v, int count, uint32_t mode, uint32_t t
     if (gvkHiScale() && surface) {
         int precise = 1;
         for (int k = 0; k < count; k++) if (!v[k].precise) precise = 0;
-        /* Match hiTriangle's sampling phase. Losing DRAW_PRECISE makes
-         * stationary textures jump half a native pixel on replay frames. */
-        mode |= DRAW_SURFACE | (precise ? DRAW_PRECISE : 0);
+        /* Match hiTriangle's sampling phase and surface coverage: only
+         * GTE-projected geometry marks DRAW_SURFACE, so a 2D sky panorama
+         * behind a 3D model neither blocks seam sealing nor splits the
+         * model's fringe at the panorama's top edge. */
+        if (precise) mode |= DRAW_SURFACE | DRAW_PRECISE;
     }
     if (gvkHiScale()) {
         int anyPrecise = precision;
@@ -1436,9 +1438,8 @@ static void hiTriangle(const PVertex* a, const PVertex* b, const PVertex* c, uin
     int preciseSurface = surface && a->precise && b->precise && c->precise;
     int seal = preciseSurface && hiresSeamGuard() && !(mode & DRAW_SEMI);
     if (probeSolid) mode = DRAW_FILL;
-    if (surface) mode |= DRAW_SURFACE;
+    if (preciseSurface) mode |= DRAW_SURFACE | DRAW_PRECISE;
     if (projectedSceneTriangle(a, b, c, kind)) mode |= DRAW_SCENE_RASTER;
-    if (preciseSurface) mode |= DRAW_PRECISE;
     mode = nativeTexelMode(mode, kind, a->precise || b->precise || c->precise);
     for (int i = 0; i < 3; i++) {
         hiVertex(&o[i], p[i]->precise ? p[i]->preciseX : (float)p[i]->x,

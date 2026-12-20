@@ -22,6 +22,7 @@ enum {
 };
 
 u32 computeSkillLearnPercent(u8 slot, u8 index);
+void setupSkillEntryProgress(u8 index, u8 state, u16* image, u32 pct);
 void setupSkillMenuPage(u8 slot);
 void setupStatusMenuForCharacter3Sub2Sub1(s32 max, s32 x, s32 y, u8 compare, u8 hidden);
 
@@ -172,6 +173,7 @@ void* pcAllocTextImage(s32 size) { return allocateHeap(size, 0); }
 /* Presentation and audio endpoints. */
 static u8 emptyText[2];
 static u8 taggedItemName[2];
+static u8 skillPercentCodes[3][2];
 u8* getUsableItemName(s32 id) {
     if (inputs == quantityScript) {
         taggedItemName[0] = id;
@@ -193,6 +195,9 @@ u8* pcGameTextItemDescription(u8* data, s32 id, s32 member) {
 }
 void decodeCharacterCodes(u16* codes, u8* out, u32 count) {
     out[0] = 0;
+    if (count == 3) {
+        memcpy(skillPercentCodes, codes, sizeof(skillPercentCodes));
+    }
     if (inputs == quantityScript && count == 2) {
         const u8* bytes = (const u8*)codes;
         int tens = bytes[0] == 0xC3 ? 0 : bytes[0] - 0x10;
@@ -499,6 +504,50 @@ static int runSkillsPercent(void) {
         CHECK(computeSkillLearnPercent(TARGET_SLOT, row) == 75);
     }
     scenario = "Skills percentage";
+    return 0;
+}
+
+/* Call state 2 directly so the page's 50% threshold doesn't hide the smaller values. */
+static int runSkillsProgress(void) {
+    enum { ROW = 2, BAR_X = 0xD4 };
+    static const struct {
+        u8 percent;
+        u8 codes[3];
+        s16 width;
+    } cases[] = {
+        {   0, { 0xC3, 0x10, 0x10 },  0 },
+        {   5, { 0xC3, 0x10, 0x15 },  2 },
+        {  42, { 0xC3, 0x14, 0x12 }, 22 },
+        /* The hundreds digit consumes 100 before the bar width is calculated. */
+        { 100, { 0x11, 0x10, 0x10 },  0 },
+    };
+    static MenuContext_438 skills;
+    u16 image[0x28 * 13];
+    char detail[64];
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        u8 buffer = i & 1;
+        const POLY_G4* bar = &skills.m21D0_bars[ROW][buffer];
+        snprintf(detail, sizeof(detail), "Skills progress, %d%% (buffer %d)", cases[i].percent, buffer);
+        scenario = detail;
+        memset(&skills, 0, sizeof(skills));
+        skills.m25B0_barOddOrEven[ROW] = 0xFF;
+        memset(skillPercentCodes, 0xFF, sizeof(skillPercentCodes));
+        menu = (MenuContext){ .m308_oddOrEven = buffer, .m438_skillMenu = &skills };
+
+        setupSkillEntryProgress(ROW, 2, image, cases[i].percent);
+        for (int digit = 0; digit < 3; digit++) {
+            CHECK(skillPercentCodes[digit][0] == cases[i].codes[digit]);
+            CHECK(skillPercentCodes[digit][1] == 0);
+        }
+        CHECK(skills.m25B0_barOddOrEven[ROW] == buffer);
+        CHECK(skills.m25A3_showBar[ROW] == 1);
+        CHECK(bar->x0 == BAR_X);
+        CHECK(bar->x2 == BAR_X);
+        CHECK(bar->x1 - bar->x0 == cases[i].width);
+        CHECK(bar->x3 - bar->x2 == cases[i].width);
+    }
+    scenario = "Skills progress";
     return 0;
 }
 
@@ -924,7 +973,7 @@ int main(void) {
         runPicker("full HP confirm then cancel", fullHP, sizeof(fullHP), MAX_HP, MAX_HP, 0, ITEM_ID, 1) ||
         runPartyHeal("party heal, both wounded", CONTROL_HP, 120) ||
         runPartyHeal("party heal, first member full", MAX_HP, MAX_HP) ||
-        runSkillsSwitch() || runSkillsThreshold() || runSkillsPercent() ||
+        runSkillsSwitch() || runSkillsThreshold() || runSkillsPercent() || runSkillsProgress() ||
         runItemList() || runItemListBackward() ||
         runItemListPageJumps() || runItemListSwap() || runItemListSwapCancel() ||
         runItemQuantities("Item quantities in adjacent cells", (const u8[]){ 29, 20, 0 },

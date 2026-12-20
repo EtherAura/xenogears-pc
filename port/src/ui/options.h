@@ -167,6 +167,8 @@ bool takeJump(int* section);
 
 // The Search page (sections.cpp passes how to draw a section's page).
 void searchPage(void (*drawPage)(int section), int sections);
+// A row's keys changed. Rebuild the index when the next search needs it.
+void invalidateSearchIndex();
 // The Search page's box takes the keyboard when it is opened from a key
 // (Ctrl+F, /): menu.cpp asks for it.
 void focusSearch();

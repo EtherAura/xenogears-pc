@@ -310,6 +310,7 @@ void dialogWindowSetupForRendering(OTag* ot, s32 odd, s32 index) {
                 gDialogWindows[index].m3C4_waitIcon.m1C_sprt[odd].x0 = sx;
                 gDialogWindows[index].m3C4_waitIcon.m1C_sprt[odd].y0 = sy + 4;
                 if (!(pcDialogPreview[index] & PC_DIALOG_NO_ICON)) { /* Enhanced: the confirm's preview */
+                    PC_ONLY(pcTextureClass(&gDialogWindows[index].m3C4_waitIcon.m1C_sprt[odd], PC_TEX_HUD));
                     addPrim(ot, &gDialogWindows[index].m3C4_waitIcon.m1C_sprt[odd]);
                     addPrim(ot, &gDialogWindows[index].m3C4_waitIcon.m4_drawMode[odd]);
                 }
@@ -349,6 +350,7 @@ void dialogWindowSetupForRendering(OTag* ot, s32 odd, s32 index) {
             gDialogWindows[index].mAC_frame.m140_borders[odd][7].w = width - 0x10;
             if (!(gDialogWindows[index].m40C_flags & 0x40)) {
                 for (i = 0; i < 8; i++) {
+                    PC_ONLY(pcTextureClass(&gDialogWindows[index].mAC_frame.m140_borders[odd][i], PC_TEX_HUD));
                     addPrim(ot, &gDialogWindows[index].mAC_frame.m140_borders[odd][i]);
                     addPrim(ot, &gDialogWindows[index].mAC_frame.m50_borderDrawModes[odd][i]);
                 }
@@ -395,6 +397,7 @@ void dialogWindowSetupForRendering(OTag* ot, s32 odd, s32 index) {
             rect.h = dialogWindowVramRects[(dialogWindowsFrameCount2 + 8) * 4 + 3];
             SetDrawMode(&gDialogWindows[index].m37C_cursor.m8_drawMode[odd], 0, 0, GetTPage(0, 0, 0x288, 0x1C0), &rect);
             if (!(pcDialogPreview[index] & PC_DIALOG_NO_CURSOR)) { /* Enhanced: the confirm's preview */
+                PC_ONLY(pcTextureClass(&gDialogWindows[index].m37C_cursor.m20_sprt[odd], PC_TEX_HUD));
                 addPrim(ot, &gDialogWindows[index].m37C_cursor.m20_sprt[odd]);
                 addPrim(ot, &gDialogWindows[index].m37C_cursor.m8_drawMode[odd]);
             }

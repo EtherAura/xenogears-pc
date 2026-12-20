@@ -351,7 +351,14 @@ ivec3 ditherAverage(ivec3 v) {
 uint samplePixel(ivec2 t, ivec2 lo, ivec2 hi, int scale) {
     ivec2 origin = ivec2(int(vSample.y << 16) >> 16, int(vSample.y) >> 16);
     ivec2 size = ivec2(vSample.z & 65535u, vSample.z >> 16);
-    t = clamp(t, lo*scale, hi*scale + (scale-1)) - origin*scale;
+    if ((vSample.w & 0x8000u) != 0u && vTexWindow != 0u) {
+        ivec2 twMask = ivec2(int(vTexWindow & 31u) * 8, int((vTexWindow >> 5) & 31u) * 8);
+        ivec2 twSize = (256 - twMask) * scale;
+        ivec2 twOff = (ivec2(int((vTexWindow >> 10) & 31u) * 8, int((vTexWindow >> 15) & 31u) * 8) & twMask) * scale;
+        t = twOff + (t & (twSize - 1)) - origin*scale;
+    } else {
+        t = clamp(t, lo*scale, hi*scale + (scale-1)) - origin*scale;
+    }
     t = clamp(t, ivec2(0), size*scale-1);
     uint i = uint(t.y*size.x*scale + t.x);
     bool fromKept = (vSample.w & 0x10000u) != 0u;
@@ -481,7 +488,7 @@ uint anisotropicPixel(vec2 at, vec2 dx, vec2 dy, ivec2 lo, ivec2 hi, uint sampli
     bool pack = (sampling & 64u) != 0u;
     bool owned = (vSample.w & 0x200000u) != 0u;
     bool baseOnly = (pack || owned) && (vWideEdge & 0x40000000u) != 0u;
-    int imageScale = int((vSample.w >> 8) & 255u);
+    int imageScale = int((vSample.w >> 8) & 127u);
     at *= float(imageScale);
     dx *= float(imageScale);
     dy *= float(imageScale);
@@ -575,7 +582,7 @@ uint anisotropicPixel(vec2 at, vec2 dx, vec2 dy, ivec2 lo, ivec2 hi, uint sampli
 }
 
 uint filteredPixel(vec2 at, ivec2 lo, ivec2 hi, out bool clear) {
-    int scale = int((vSample.w >> 8) & 255u);
+    int scale = int((vSample.w >> 8) & 127u);
     if ((vSample.w & 255u) == 3u && scale == 1) {
         ivec2 size = hi - lo + 1;
         vec2 pos = clamp(at - vec2(lo), vec2(0.0), vec2(size) - 0.00001);

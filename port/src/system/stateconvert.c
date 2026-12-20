@@ -2196,6 +2196,11 @@ static void varLost(Ctx* c, const StVar* v, Buf* buf, int64_t off, int why) {
         n = putDefaults(c, v->type, buf, off);
     }
     if (why == LOST_MISSING) {
+        /* A gap restored from the writer's BSS can overlap this new variable. */
+        if (!n && off >= 0 && off < buf->n && v->size > 0) {
+            int64_t size = v->size < buf->n - off ? v->size : buf->n - off;
+            bufSet(c, buf, off, off + size, NULL, size);
+        }
         warn(c, &c->dec, n ? "variable not in the state (given its default)" : "variable not in the state (left zero)");
     } else if (why == LOST_RESET) {
         warn(c, &c->dec, "variable reset by a state rule (not carried)");

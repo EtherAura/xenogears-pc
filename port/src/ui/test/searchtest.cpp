@@ -5,6 +5,7 @@
 #include "system/fieldspeed.h"
 #include "system/speedup.h"
 #include <array>
+#include <map>
 #include <optional>
 
 extern "C" {
@@ -1426,7 +1427,8 @@ void checkCategoryStepping() {
     opt::opened(false);
 }
 
-void frame(int section, const char* query = nullptr, bool clipped = false) {
+template <typename AfterDraw>
+void withFrame(int section, const char* query, bool clipped, AfterDraw afterDraw) {
     menu::opt::searchTestMatches.clear();
     if (query) snprintf(menu::opt::query, sizeof menu::opt::query, "%s", query);
     ImGui::NewFrame();
@@ -1435,8 +1437,13 @@ void frame(int section, const char* query = nullptr, bool clipped = false) {
     if (clipped) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.0f);
     menu::drawSection(section);
     if (clipped) ImGui::PopStyleVar();
+    afterDraw();
     ImGui::End();
     ImGui::EndFrame();
+}
+
+void frame(int section, const char* query = nullptr, bool clipped = false) {
+    withFrame(section, query, clipped, [] {});
 }
 
 bool matched(int section, const char* group, const char* label) {
@@ -1458,6 +1465,109 @@ void checkSaveStateShortcuts(bool clipped) {
     frame(SEARCH, "Shift+F7");
     expect(matched(STATES, "Save states", "Last save"),
            clipped ? "clipped index: Shift+F7 includes Last save" : "ordinary index: Shift+F7 includes Last save");
+}
+
+void checkDiscHints(bool clipped) {
+    using namespace menu;
+    const std::string mode = simpleSettings() ? "Simple " : "Advanced ";
+    const std::string index = mode + (clipped ? "clipped index: " : "ordinary index: ");
+    frame(SEARCH, "save titles");
+    expect(matched(SYSTEM, "Discs and BIOS", "BIOS (kanji)"),
+           (index + "save titles -> System > Discs and BIOS > BIOS (kanji)").c_str());
+    frame(SEARCH, "opening the lid");
+    expect(matched(SYSTEM, "Discs and BIOS", "Other disc"),
+           (index + "opening the lid -> System > Discs and BIOS > Other disc").c_str());
+}
+
+void checkRewindSearch(bool clipped) {
+    using namespace menu;
+    const std::string previousQuery = opt::query;
+    const bool previousChangedOnly = opt::changedOnly;
+    opt::changedOnly = false;
+    const std::string index = clipped ? "clipped index: " : "ordinary index: ";
+    RewindStats stats;
+    rewindStats(&stats);
+    expect(!simpleSettings() && !stats.on, (index + "Advanced settings with Rewind off").c_str());
+
+    // Count keys across all States groups and submenus, including rows with several keys.
+    std::map<std::string, int> counts;
+    for (const auto& entry : opt::entries) {
+        if (entry.section != STATES) continue;
+        for (const auto* spec : opt::specsOf(entry.keys.c_str())) ++counts[spec->key];
+    }
+    auto check = [&](const char* key, const char* group, const char* label, const char* shortcut = nullptr) {
+        const std::string destination = std::string(" -> States > ") + group + " > " + label;
+        const auto* row = opt::entryFor(STATES, "", group, label);
+        expect(counts[key] == 1 && row && row->keys == key, (index + "one " + key + destination).c_str());
+
+        const char* query = shortcut ? shortcut : key;
+        frame(SEARCH, query);
+        const auto& result = opt::firstMatch;
+        expect(result.set && result.section == STATES && result.submenu.empty() &&
+                   result.group == group && result.label == label,
+               (index + query + destination).c_str());
+    };
+    check("rewind", "Save states", "Rewind", "Select+L2");
+    check("rewind_seconds", "Advanced", "How far back");
+    check("rewind_interval", "Advanced", "Capture every N frames");
+    check("rewind_budget", "Advanced", "Rewind memory");
+    check("rewind_lanes", "Advanced", "Compare threads");
+
+    opt::changedOnly = previousChangedOnly;
+    frame(SEARCH, previousQuery.c_str());
+}
+
+void checkRewindRowReset() {
+    using namespace menu;
+    const auto* interval = opt::findSpec("rewind_interval");
+    const auto* lanes = opt::findSpec("rewind_lanes");
+    const bool ready = interval && interval->get && interval->set && lanes && lanes->get && lanes->set;
+    expect(ready, "Capture every N frames and Compare threads have spec callbacks");
+    if (!ready) return;
+
+    const std::string previousQuery = opt::query;
+    const bool previousChangedOnly = opt::changedOnly;
+    RewindStats previous;
+    rewindStats(&previous);
+    const char* keys[] = {interval->key.c_str(), lanes->key.c_str()};
+    std::optional<std::string> previousSettings[2];
+    for (int i = 0; i < 2; ++i) {
+        if (const char* value = settingsGet(keys[i])) previousSettings[i] = value;
+    }
+
+    interval->set(interval->arg, 1);
+    lanes->set(lanes->arg, 2);
+    expect(interval->value() == 1 && lanes->value() == 2, "The two rewind rows keep distinct choices");
+    opt::changedOnly = true;
+    opt::rowsNow.clear(); // Earlier search frames did not call finishPage.
+    withFrame(SEARCH, "rewind_", false, [&] {
+        expect(matched(STATES, "Advanced", "Capture every N frames") && matched(STATES, "Advanced", "Compare threads"),
+               "Only changed shows both rewind choices before reset");
+        float lanesY = -FLT_MAX;
+        for (const auto& row : opt::rowsNow) {
+            if (row.specs.size() == 1 && row.specs.front() == lanes) lanesY = row.y;
+        }
+        expect(lanesY != -FLT_MAX, "Compare threads has a recorded row");
+        expect(opt::finishPage(lanesY, true), "Reset succeeds at the Compare threads row");
+        expect(opt::rowsNow.empty(), "Reset clears the frame's row records");
+    });
+    withFrame(SEARCH, nullptr, false, [&] {
+        expect(!matched(STATES, "Advanced", "Compare threads") && !lanes->isChanged(),
+               "Only changed drops Compare threads after reset");
+        expect(matched(STATES, "Advanced", "Capture every N frames") && interval->value() == 1,
+               "Only changed keeps Capture every N frames at its chosen interval");
+        opt::finishPage(-FLT_MAX, false);
+    });
+
+    // The setters update both the live rewind configuration and the in-memory settings.
+    rewindSetInterval(previous.interval);
+    rewindSetLanes(previous.lanes);
+    for (int i = 0; i < 2; ++i) {
+        if (previousSettings[i]) settingsSet(keys[i], previousSettings[i]->c_str());
+        else settingsUnset(keys[i]);
+    }
+    opt::changedOnly = previousChangedOnly;
+    frame(SEARCH, previousQuery.c_str());
 }
 
 void checkSaveStateSearch() {
@@ -1598,6 +1708,9 @@ extern "C" void __wrap__ZN4skin8endComboEv() {
 void checkSearch() {
     using namespace menu;
     const bool baseline = SDL_getenv("XG_SEARCH_TEST_BASELINE") != nullptr;
+    const char* mode = settingsGet("menu_mode");
+    const auto previousMode = mode ? std::optional<std::string>(mode) : std::nullopt;
+    settingsSet("menu_mode", "advanced");
     shaderChainEdit(1);
     shaderChainSetPath("builtin:movie-smooth.slangp"); // No device, so this only updates the in-memory selection.
 
@@ -1633,6 +1746,9 @@ void checkSearch() {
     expect(matched(DISPLAY, "Movies", "Movie shader"), "ordinary index: gives way -> Movie shader");
     checkSaveStateSearch();
     checkSaveStateShortcuts(false);
+    checkDiscHints(false);
+    checkRewindSearch(false);
+    checkRewindRowReset();
     checkStateButtons();
 
     constexpr char bugFixKey[] = "original_bug_fixes";
@@ -1735,6 +1851,8 @@ void checkSearch() {
         expect(matched(DISPLAY, "Quality", "Anisotropic filtering"), "clipped index: shimmer -> Anisotropic filtering");
     }
     checkSaveStateShortcuts(true);
+    checkDiscHints(true);
+    checkRewindSearch(true);
     frame(SEARCH, "threshold");
     expect(matched(CONTROLS, "Controller", "Stick dead zone") != baseline,
            baseline ? "clipped lane tip: threshold misses Stick dead zone" : "clipped index: threshold -> Stick dead zone");
@@ -1766,6 +1884,18 @@ void checkSearch() {
     expect(!matched(CAMERA, "Camera stick", "Invert vertical"), "Camera_Invert_X excludes Invert vertical");
     frame(SEARCH, "qzxv-no-such-setting");
     expect(opt::matches == 0, "nonsense query has no matches");
+
+    settingsSet("menu_mode", "simple");
+    for (bool clipped : {false, true}) {
+        opt::indexReady = false;
+        frame(SEARCH, "disc", clipped);
+        expect(simpleSettings() && opt::indexReady,
+               clipped ? "Simple rebuilt the clipped index" : "Simple rebuilt the ordinary index");
+        checkDiscHints(clipped);
+    }
+    if (previousMode) settingsSet("menu_mode", previousMode->c_str());
+    else settingsUnset("menu_mode");
+    opt::invalidateSearchIndex();
 }
 
 int main(int argc, char** argv) {

@@ -106,6 +106,7 @@ typedef struct TextureSample {
     int u, v, w, h, scale;
     const uint8_t* indices;
     int keep;
+    int window;
 } TextureSample;
 int textureSampleGet(const DecodedTexture* texture, TextureRequest patch, int filter, TextureSample* out);
 /* Internal sample encoding passed to the display-copy draw. The low four
