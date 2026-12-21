@@ -14669,3 +14669,70 @@ msgstr "Ускорение игры выключено"
 #, c-format
 msgid "Battle speed %dx / Field speed %dx"
 msgstr "Скорость боя %dx / перемещения %dx"
+
+#: port/src/extras/modes.cpp
+msgid "Minigames"
+msgstr "Мини-игры"
+
+#: port/src/extras/modes.cpp
+msgid "Play the game's minigames from anywhere."
+msgstr "Играйте в мини-игры Xenogears откуда угодно."
+
+#: port/src/ui/arena.cpp
+msgid "Card game"
+msgstr "Карточная игра"
+
+#: port/src/ui/arena.cpp
+msgid "Boy at the supply entrance"
+msgstr "Мальчик у грузового входа"
+
+#: port/src/ui/arena.cpp
+msgid "Man in the beer hall"
+msgstr "Мужчина в пивном зале"
+
+#: port/src/ui/arena.cpp
+msgid "Big Joe"
+msgstr "Big Joe"
+
+#: port/src/ui/arena.cpp
+msgid "Queenie"
+msgstr "Queenie"
+
+#: port/src/ui/arena.cpp
+msgid "Kanna"
+msgstr "Kanna"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "Minigame"
+msgstr "Мини-игра"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The Thames' card game. Walk to one of your cards: L1 plays it on the left "
+"pile, R1 on the right, if it is one above or below the pile's card. On an "
+"empty place, either button draws your next card. The first to play every "
+"card wins. Select quits."
+msgstr ""
+"Карточная игра корабля Thames. Подойдите к одной из своих карт: L1 кладёт "
+"её на левую стопку, R1 — на правую, если она на единицу старше или младше "
+"верхней карты стопки. На пустом месте любая из этих кнопок берёт вашу "
+"следующую карту. Побеждает тот, кто первым выложит все карты. Select "
+"прерывает партию."
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "Opponent"
+msgstr "Противник"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The COM plays as one of the game's own card players, from the easiest to "
+"the hardest."
+msgstr ""
+"COM играет за одного из игроков в карты из самой игры, от самого лёгкого до "
+"самого сложного."
+
+#: port/src/ui/arena.cpp
+msgid "Nothing won or lost is kept. After a game, choose Rematch or Leave."
+msgstr ""
+"Ни выигранное, ни проигранное не сохраняется. После партии выберите Rematch "
+"или Leave."

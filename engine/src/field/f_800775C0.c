@@ -16,6 +16,7 @@
 #include "field/field.h"
 #include "field/screen_effects.h"
 #include "pc_arena.h"
+#include "pc_minigame.h"
 #include "pc_game.h"
 #include "pc_gameplay.h"
 #include "pc_host.h"
@@ -478,6 +479,9 @@ void fieldEntryPoint(void) {
         }
         checkSoftReboot();
         fieldPerFrameReset();
+        if (!midNative) { /* Enhanced: once a native frame */
+            PC_ONLY(pcMinigameFieldTick()); /* F1 > Extras > Minigames: a match's end (minigame_field.c) */
+        }
         updateAndRenderField();
         if (pcFieldNativeFrameGoesOn()) {
             /* Enhanced (xg-hbc.19.3): the rest of the loop runs once a native frame, at its end (the

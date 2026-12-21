@@ -8,6 +8,21 @@ unsigned u16(const uint8_t* p) { return p[0] | unsigned(p[1]) << 8; }
 unsigned u32(const uint8_t* p) { return u16(p) | u16(p + 2) << 16; }
 }
 
+// The look of a sprite bundle: count 3-6, animations, frames and palettes
+// inside it, a container count and a frame table that read sensibly.
+bool spriteBundle(const uint8_t* b, int size) {
+    if (size < 32) {
+        return false;
+    }
+    uint32_t n = u32(b), a = u32(b + 4), f = u32(b + 8), c = u32(b + 12);
+    if (n < 3 || n > 6 || a < 16 || f <= a || c <= f || c > (uint32_t)size - 4) {
+        return false;
+    }
+    int anims = (b[a] | b[a + 1] << 8) & 0x3F;
+    int frames = (b[f] | b[f + 1] << 8) & 0x1FF;
+    return anims > 0 && frames > 0;
+}
+
 std::vector<uint8_t> npcIdentity(const uint8_t* b, int size, const uint16_t* vram, int slotX, int slotY) {
     if (!b || size < 32) return {};
     unsigned frames = u32(b + 8), palettes = u32(b + 12);

@@ -16,7 +16,8 @@
  *     from a synthetic VRAM page and CLUT (mirrored when drawn on the right),
  *     copied once per portrait and reused, none without one, cleared with
  *     the backlog; a portrait set's picture in VRAM's place (not with the
- *     texture pack appearance or replacements withheld);
+ *     texture pack appearance or replacements withheld); after the player
+ *     switches the set, the face made again from the new one, in place;
  *   - the newest BACKLOG_ENTRIES kept; off forgets them;
  *   - the controls: Select+Square (not with Start), H, and Select held as
  *     the port's chord button where text is kept, including when ownership
@@ -66,6 +67,12 @@ void gpuReadVram(uint16_t* dst) {
  * set here. */
 static int packOn, usePack, shown = 1, packAsks;
 static uint8_t packRgba[128 * 128 * 4];
+/* The sets' generation, moved by a switch or reload (portraitPackReload). */
+static uint64_t packGeneration = 1;
+void portraitPackStats(PortraitPackStats* out) {
+    memset(out, 0, sizeof *out);
+    out->generation = packGeneration;
+}
 int textureUsePack(int k) { return k == PC_TEX_PORTRAIT && usePack; }
 int textureReplacementsShown(void) { return shown; }
 uint64_t textureTexelKeyIn(const uint16_t* v, TextureRequest r) {
@@ -81,14 +88,15 @@ int portraitPackImage(uint64_t texel, uint64_t palette, PortraitImage* out) {
     *out = (PortraitImage){packRgba, 128, 2, 1};
     return 1;
 }
-/* The picture: texel (x, y) of the 128 px image, alpha 0 on the top row. */
-static void fillPack(void) {
+/* The picture: texel (x, y) of the 128 px image, alpha 0 on the top row;
+ * `set` tells one set's picture from another's. */
+static void fillPack(unsigned set) {
     for (int y = 0; y < 128; y++) {
         for (int x = 0; x < 128; x++) {
             uint8_t* p = packRgba + ((size_t)y * 128 + x) * 4;
             p[0] = (uint8_t)x;
             p[1] = (uint8_t)y;
-            p[2] = (uint8_t)(x ^ y);
+            p[2] = (uint8_t)((unsigned)(x ^ y) + set);
             p[3] = y == 0 ? 0 : (x & 1) ? 128 : 255;
         }
     }
@@ -271,6 +279,15 @@ int main(void) {
     CHECK(backlogCount() == n);
     text(&c, 1, 6, 2);
     CHECK(backlogCount() == n + 1);
+    /* one of the field's windows borrowed for a prompt: the game's again once the field creates it anew */
+    n = backlogCount();
+    pcBacklogPortrait(&c, -1, 0, 0, 0, 0, 0);
+    pcBacklogIgnore(&c);
+    text(&c, 1, 7, 2);
+    CHECK(backlogCount() == n);
+    pcBacklogPortrait(&c, -1, 0, 0, 0, 0, 0);
+    text(&c, 1, 8, 2);
+    CHECK(backlogCount() == n + 1);
 
     /* Captions: each new one once. */
     n = backlogCount();
@@ -378,7 +395,7 @@ int main(void) {
      * draws, so the backlog asks it by the face's keys and keeps its picture
      * (64x64 from the 2x one, mirrored as the quad) in place of VRAM's. */
     backlogClear();
-    fillPack();
+    fillPack(0);
     packOn = 1;
     packAsks = 0;
     pcBacklogPortrait(&fa, 0x21, 0x80, 0x80, FACE_CLUT(0xE2), FACE_TPAGE, 0);
@@ -406,6 +423,43 @@ int main(void) {
     text(&fa, 1, 1, 2);
     CHECK(newest(&e) && packAsks == 3 && faceMatches(e.face, 0x80, 0x80, 0xE2, 0));
     shown = 1;
+    /* The player switches the portrait set (portraitPackSelect, or a reload:
+     * the sets' generation moves): a face made under the old set is made
+     * again from the new one at its next text, in its own memory, so the
+     * entries made before still name good memory; while the set stays, the
+     * face is reused, VRAM not read again. */
+    backlogClear();
+    fillPack(0);
+    int reads = vramReads, asks = packAsks;
+    pcBacklogPortrait(&fa, 0x21, 0x80, 0x80, FACE_CLUT(0xE2), FACE_TPAGE, 0);
+    text(&fa, 1, 1, 2);
+    CHECK(newest(&e) && e.portrait == 0x21 && packMatches(e.face, 0) && vramReads == reads + 1);
+    const uint32_t* setA = e.face;
+    uint32_t setATexel = e.face[BACKLOG_FACE + 1]; /* the picture's (2, 2): opaque */
+    int madeUnderA = backlogCount() - 1;
+    text(&fa, 1, 2, 2); /* no switch: the same face */
+    CHECK(newest(&e) && e.face == setA && vramReads == reads + 1 && packAsks == asks + 1 && backlogFaceCount() == 1);
+    packGeneration++; /* switched: another set's picture for the same keys */
+    fillPack(0x40);
+    text(&fa, 1, 3, 2);
+    CHECK(newest(&e) && e.portrait == 0x21 && vramReads == reads + 2 && packAsks == asks + 2);
+    CHECK(packMatches(e.face, 0) && e.face[BACKLOG_FACE + 1] != setATexel && (setATexel >> 24) == 255);
+    CHECK(e.face == setA && backlogFaceCount() == 1); /* made again where it was */
+    BacklogEntry old;
+    CHECK(backlogGet(madeUnderA, &old) && old.portrait == 0x21 && old.face == e.face && packMatches(old.face, 0));
+    text(&fa, 1, 4, 2); /* the new set stays: reused */
+    CHECK(newest(&e) && e.face == setA && vramReads == reads + 2 && packAsks == asks + 2);
+    /* Switched to a set without that picture (the originals): VRAM's face. */
+    packGeneration++;
+    packOn = 0;
+    text(&fa, 1, 5, 2);
+    CHECK(newest(&e) && vramReads == reads + 3 && faceMatches(e.face, 0x80, 0x80, 0xE2, 0));
+    CHECK(backlogGet(madeUnderA, &old) && old.face == e.face && backlogFaceCount() == 1);
+    /* A switch alone reads nothing: a face is made again when its portrait
+     * next shows. */
+    packOn = 1;
+    packGeneration++;
+    CHECK(backlogCount() == 5 && vramReads == reads + 3 && packAsks == asks + 3); /* (the last made asked the originals) */
     packOn = 0;
     backlogClear();
 

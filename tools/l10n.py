@@ -41,14 +41,26 @@ fallback (port/third_party/jukebox-font/glyphs.bin)). Its last line is the
 summary ("l10n: ..."); it exits 1 when any catalog has a new, stale or
 untranslated string or an error (the gate l10n: tools/gates.sh), else 0.
 
+check also holds each catalog's layout to its committed copy (git show
+HEAD:<path>): an entry whose key, msgstr, fuzzy and obsolete marks are the
+same in both must keep its place among the other such entries and its
+msgctxt/msgid/msgstr lines as they were (wrapping included), so a diff shows
+only the entries it changes. New entries may go anywhere (the catalogs keep
+no order a tool could follow), removed ones may go, and an edited entry may
+be rewrapped; comment lines are not compared. A moved or rewrapped entry is
+an error. Without a committed copy (no git history, or a new catalog) the
+layout is not compared.
+
 Standard library only (the build runs embed).
 """
 
 from __future__ import annotations
 
 import argparse
+import bisect
 import re
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -428,6 +440,7 @@ class Entry:
         self.fuzzy = False
         self.obsolete = False
         self.line = 0
+        self.fields: list[str] = []  # its msgctxt/msgid/msgstr lines as the file has them (layout_problem)
 
     @property
     def key(self) -> str:
@@ -443,6 +456,11 @@ class Entry:
 
 
 def read_po(path: Path) -> list[Entry]:
+    return parse_po(path.read_text(encoding="utf-8"), path)
+
+
+def parse_po(text: str, path: Path | str = "<po>") -> list[Entry]:
+    """The entries of a catalog's text (path names it in errors): a file's, or its committed copy's."""
     entries: list[Entry] = []
     cur = Entry()
     field = None
@@ -454,7 +472,7 @@ def read_po(path: Path) -> list[Entry]:
             entries.append(cur)
         cur, started, field = Entry(), False, None
 
-    for no, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for no, raw in enumerate(text.splitlines(), 1):
         line = raw.rstrip("\n")
         obsolete = line.startswith("#~")
         if obsolete:
@@ -479,8 +497,10 @@ def read_po(path: Path) -> list[Entry]:
             cur.obsolete = cur.obsolete or obsolete
             field = m.group(1)
             setattr(cur, field, po_unquote(m.group(2)))
+            cur.fields.append(raw)
         elif line.startswith('"') and field:
             setattr(cur, field, getattr(cur, field) + po_unquote(line))
+            cur.fields.append(raw)
         else:
             raise ValueError(f"{path}:{no}: cannot read: {raw}")
     flush()
@@ -543,6 +563,84 @@ def usable(e: Entry) -> str | None:
     return None
 
 
+# ---- layout ------------------------------------------------------------------------------------
+
+def committed(path: Path) -> str | None:
+    """The catalog's text at HEAD (git show, run at the repository root), or None: no git, no HEAD, the
+    file not in HEAD, or a path outside the repository."""
+    try:
+        rel = Path(path).resolve().relative_to(Path(ROOT).resolve()).as_posix()
+    except ValueError:
+        return None
+    try:
+        run = subprocess.run(["git", "show", f"HEAD:{rel}"], cwd=ROOT, capture_output=True, check=False)
+    except OSError:
+        return None
+    if run.returncode != 0:
+        return None
+    try:
+        return run.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def longest_run(seq: list[int]) -> set[int]:
+    """The positions in seq of one longest increasing subsequence (the entries still in the base's order)."""
+    tails: list[int] = []  # the smallest last value of a run of each length
+    tails_at: list[int] = []  # where that value is in seq
+    prev = [-1] * len(seq)
+    for i, v in enumerate(seq):
+        k = bisect.bisect_left(tails, v)
+        if k == len(tails):
+            tails.append(v)
+            tails_at.append(i)
+        else:
+            tails[k], tails_at[k] = v, i
+        prev[i] = tails_at[k - 1] if k else -1
+    out = set()
+    i = tails_at[-1] if tails_at else -1
+    while i >= 0:
+        out.add(i)
+        i = prev[i]
+    return out
+
+
+def layout_problem(base_text: str, new_text: str) -> str | None:
+    """None when new_text keeps base_text's layout, else one line saying what moved or was rewrapped.
+
+    An entry is unchanged when its key and obsolete mark are in both texts once each, with the same msgstr
+    and fuzzy mark. Unchanged entries must stay in the base's order among themselves (the longest run
+    already in that order stays; any other counts as moved) and keep their msgctxt/msgid/msgstr lines as
+    written. New, removed and edited entries are not held to either rule; comment lines are not compared."""
+    def index(text: str) -> dict[tuple[bool, str], Entry]:
+        out: dict[tuple[bool, str], Entry] = {}
+        twice = set()
+        for e in parse_po(text):
+            k = (e.obsolete, e.key)
+            if k in out:
+                twice.add(k)
+            out[k] = e
+        for k in twice:  # a duplicate is the duplicate check's to report
+            del out[k]
+        return out
+
+    base, new = index(base_text), index(new_text)
+    base_pos = {k: n for n, k in enumerate(base)}
+    kept = [k for k in new
+            if k in base and new[k].msgstr == base[k].msgstr and new[k].fuzzy == base[k].fuzzy]
+    in_order = longest_run([base_pos[k] for k in kept])
+    moved = {k for n, k in enumerate(kept) if n not in in_order}
+    rewrapped = {k for k in kept if new[k].fields != base[k].fields}
+    if not moved and not rewrapped:
+        return None
+    first = min(moved | rewrapped, key=lambda k: new[k].line)
+    what = " and ".join(w for w, s in (("moved", moved), ("rewrapped", rewrapped)) if first in s)
+    msgid = first[1].replace(CONTEXT_END, " | ")
+    msgid = msgid if len(msgid) <= 50 else msgid[:47] + "..."
+    return (f"{len(moved)} unchanged entries moved and {len(rewrapped)} rewrapped; the first, "
+            f"line {new[first].line}, {what}: {msgid!r}")
+
+
 # ---- glyphs ------------------------------------------------------------------------------------
 
 def known_glyphs() -> set[int]:
@@ -590,13 +688,26 @@ def cmd_check(args) -> int:
     have = known_glyphs() if args.glyphs else set()
     failed = []  # the catalogs with something to fix
     for path in paths:
-        entries = read_po(path)
+        text = path.read_text(encoding="utf-8")
+        entries = parse_po(text, path)
         head = header_fields(entries)
         stale = untranslated = used = errors = 0
         seen = set()
         missing_glyphs: dict[str, list[str]] = {}
         if not head.get("Language"):
             print(f"{path}: no Language in the header")
+            errors += 1
+        base = committed(path)
+        problem = None
+        if base is not None:
+            try:
+                problem = layout_problem(base, text)
+            except ValueError as e:  # HEAD's copy cannot be read: the working tree's may mend it
+                print(f"{path}: the committed catalog cannot be read ({e}): layout not compared")
+        else:
+            print(f"{path}: no committed catalog (no git history, or new in the working tree): layout not compared")
+        if problem:
+            print(f"{path}: layout against HEAD: {problem} (edit entries in place; move or rewrap no others)")
             errors += 1
         for e in entries:
             if e.msgid == "" or e.obsolete:

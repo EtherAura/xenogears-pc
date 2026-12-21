@@ -300,6 +300,15 @@ int pcArenaPromptStep(int* sound); /* each frame: PC_PROMPT_*, once; the sound t
  * The game draws it (versus.c in the battle's dialogue window, battling/
  * arena.c in Battling's own text). */
 int pcArenaPromptState(int* pick, int* ready, int* players);
+/* The same as the game's text, for a window that prints it (the narrow
+ * font's codes): a word, and the prompt's lines, one for each player who
+ * chooses, each after a new line. Both end the text with 0 and return its
+ * length. pcArenaPromptChars: the widest line this release prints (a ready
+ * player's), never more than PC_PROMPT_CHARS. */
+#define PC_PROMPT_CHARS 31
+int pcArenaPromptWord(unsigned char* out, int size, const char* s);
+int pcArenaPromptLines(unsigned char* out, int size);
+int pcArenaPromptChars(void);
 /*   battling (port/src/game/battling/arena.c): updateBattlingVictoryScreen */
 int pcArenaBattlingVictory(void); /* 1: the prompt holds the screen (its confirm ends nothing) */
 /*   battling: pad 2 has a player in Battling (PLAYER1 VS PLAYER2, or a

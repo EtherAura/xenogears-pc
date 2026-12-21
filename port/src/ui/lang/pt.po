@@ -14804,3 +14804,70 @@ msgstr "Velocidade do jogo desativada"
 #, c-format
 msgid "Battle speed %dx / Field speed %dx"
 msgstr "Combate %dx / Exploração %dx"
+
+#: port/src/extras/modes.cpp
+msgid "Minigames"
+msgstr "Minijogos"
+
+#: port/src/extras/modes.cpp
+msgid "Play the game's minigames from anywhere."
+msgstr "Jogue os minijogos do jogo a partir de qualquer lado."
+
+#: port/src/ui/arena.cpp
+msgid "Card game"
+msgstr "Jogo de cartas"
+
+#: port/src/ui/arena.cpp
+msgid "Boy at the supply entrance"
+msgstr "Rapaz da entrada de carga"
+
+#: port/src/ui/arena.cpp
+msgid "Man in the beer hall"
+msgstr "Homem da cervejaria"
+
+#: port/src/ui/arena.cpp
+msgid "Big Joe"
+msgstr "Big Joe"
+
+#: port/src/ui/arena.cpp
+msgid "Queenie"
+msgstr "Queenie"
+
+#: port/src/ui/arena.cpp
+msgid "Kanna"
+msgstr "Kanna"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "Minigame"
+msgstr "Minijogo"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The Thames' card game. Walk to one of your cards: L1 plays it on the left "
+"pile, R1 on the right, if it is one above or below the pile's card. On an "
+"empty place, either button draws your next card. The first to play every "
+"card wins. Select quits."
+msgstr ""
+"O jogo de cartas do Thames. Caminhe até uma das suas cartas: L1 joga-a no "
+"monte da esquerda, R1 no da direita, se estiver um valor acima ou abaixo da "
+"carta do monte. Num lugar vazio, qualquer um dos botões tira a sua carta "
+"seguinte. Ganha o primeiro a jogar todas as cartas. Select abandona a "
+"partida."
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "Opponent"
+msgstr "Adversário"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The COM plays as one of the game's own card players, from the easiest to "
+"the hardest."
+msgstr ""
+"O COM joga como um dos jogadores de cartas do próprio jogo, do mais fácil "
+"ao mais difícil."
+
+#: port/src/ui/arena.cpp
+msgid "Nothing won or lost is kept. After a game, choose Rematch or Leave."
+msgstr ""
+"Nada do que se ganha ou perde fica guardado. Depois de uma partida, escolha "
+"Rematch ou Leave."

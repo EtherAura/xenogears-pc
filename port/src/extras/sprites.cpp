@@ -300,20 +300,7 @@ bool member(const std::vector<uint8_t>& b, int size, int i, int* at, int* msize)
     return *at >= 0 && *msize > 0;
 }
 
-// The look of a sprite bundle: count 3-5, animations, frames and palettes
-// inside it, a container count and a frame table that read sensibly.
-bool spriteBundle(const uint8_t* b, int size) {
-    if (size < 32) {
-        return false;
-    }
-    uint32_t n = rd32(b), a = rd32(b + 4), f = rd32(b + 8), c = rd32(b + 12);
-    if (n < 3 || n > 6 || a < 16 || f <= a || c <= f || c + 4 > (uint32_t)size) {
-        return false;
-    }
-    int anims = (b[a] | b[a + 1] << 8) & 0x3F;
-    int frames = (b[f] | b[f + 1] << 8) & 0x1FF;
-    return anims > 0 && frames > 0;
-}
+// spriteBundle (the look of a sprite bundle) is in sprites_catalogue.cpp.
 
 // ---- the sources ------------------------------------------------------------------------------------
 

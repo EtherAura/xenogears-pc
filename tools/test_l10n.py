@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import l10n
 
@@ -96,6 +97,140 @@ class Tree(unittest.TestCase):
         status, out = self.check(catalog(entries))
         self.assertEqual(status, 1, out)
         self.assertIn("1 untranslated", out)
+
+    def test_layout_refused_by_check(self):
+        # check compares each catalog with its committed copy (stubbed here): a reorder is an error.
+        base = catalog({m: "x " + m for m in IN_SOURCES})
+        reordered = catalog({m: "x " + m for m in reversed(IN_SOURCES)})
+        with mock.patch.object(l10n, "committed", lambda path: base):
+            status, out = self.check(reordered)
+            self.assertEqual(status, 1, out)
+            self.assertIn("xx.po: layout against HEAD: 5 unchanged entries moved and 0 rewrapped", out)
+            self.assertIn("1 errors", out)
+            status, out = self.check(base)
+            self.assertEqual(status, 0, out)
+            self.assertNotIn("layout", out)
+
+    def test_layout_without_history(self):
+        # The synthetic tree is no git repository (as a tree without history): the layout is not compared.
+        with mock.patch.dict(os.environ):
+            for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+                os.environ.pop(name, None)
+            os.environ["GIT_CEILING_DIRECTORIES"] = str(self.root.parent)
+            status, out = self.check(catalog({m: "x " + m for m in reversed(IN_SOURCES)}))
+            self.assertIsNone(l10n.committed(self.lang / "xx.po"))
+        self.assertEqual(status, 0, out)
+        self.assertIn("xx.po: no committed catalog (no git history, or new in the working tree): "
+                      "layout not compared", out)
+        self.assertNotIn("layout against HEAD", out)
+
+
+# A catalog as blocks (one entry each) to reorder, rewrap, add to and edit: comments, a context, a wrapped
+# entry, a fuzzy one and an obsolete one.
+LAYOUT = [
+    HEADER.rstrip("\n"),
+    '#: port/src/ui/a.cpp\nmsgid "One"\nmsgstr "Un"',
+    'msgid "Two"\nmsgstr "Deux"',
+    'msgctxt "verb"\nmsgid "Three"\nmsgstr "Trois"',
+    'msgid ""\n"A long string that the catalog wraps over two lines, "\n"as msgcat does"\n'
+    'msgstr ""\n"Une longue chaîne que le catalogue coupe sur deux lignes, "\n"comme le fait msgcat"',
+    '#, fuzzy\nmsgid "Five"\nmsgstr "Cinq"',
+    '#~ msgid "Gone"\n#~ msgstr "Parti"',
+]
+LONG = 4  # the wrapped entry's block
+
+
+def layout(blocks: list[str]) -> str:
+    return "\n\n".join(blocks) + "\n"
+
+
+class Layout(unittest.TestCase):
+    """layout_problem: an unchanged entry moved or rewrapped is refused; a catalog that only adds, edits
+    or removes entries passes."""
+
+    def assert_refused(self, blocks: list[str], *words: str) -> str:
+        problem = l10n.layout_problem(layout(LAYOUT), layout(blocks))
+        self.assertIsNotNone(problem)
+        for word in words:
+            self.assertIn(word, problem)
+        return problem
+
+    def assert_passes(self, blocks: list[str]) -> None:
+        self.assertIsNone(l10n.layout_problem(layout(LAYOUT), layout(blocks)))
+
+    def test_identical(self):
+        self.assert_passes(LAYOUT)
+
+    def test_reordered(self):
+        blocks = list(LAYOUT)
+        blocks[1], blocks[2] = blocks[2], blocks[1]
+        self.assert_refused(blocks, "1 unchanged entries moved and 0 rewrapped", "moved")
+        self.assert_refused(LAYOUT[:1] + LAYOUT[:0:-1], "5 unchanged entries moved")
+
+    def test_one_moved(self):
+        blocks = [LAYOUT[0], LAYOUT[5]] + LAYOUT[1:5] + LAYOUT[6:]
+        problem = self.assert_refused(blocks, "1 unchanged entries moved and 0 rewrapped")
+        self.assertIn("line 7, moved: 'Five'", problem)
+
+    def test_rewrapped(self):
+        blocks = list(LAYOUT)
+        blocks[LONG] = ('msgid ""\n"A long string that the catalog wraps over two lines, "\n"as msgcat does"\n'
+                        'msgstr "Une longue chaîne que le catalogue coupe sur deux lignes, comme le fait msgcat"')
+        self.assert_refused(blocks, "0 unchanged entries moved and 1 rewrapped", "rewrapped: 'A long string")
+
+    def test_rewrapped_msgid(self):
+        blocks = list(LAYOUT)
+        blocks[LONG] = blocks[LONG].replace('lines, "\n"as', 'lines, as', 1)
+        self.assert_refused(blocks, "1 rewrapped")
+        blocks = list(LAYOUT)
+        blocks[2] = 'msgid ""\n"Two"\nmsgstr "Deux"'
+        self.assert_refused(blocks, "1 rewrapped", "'Two'")
+
+    def test_added(self):
+        new = 'msgid "New"\nmsgstr "Nouveau"'
+        for at in range(1, len(LAYOUT) + 1):
+            with self.subTest(at=at):
+                self.assert_passes(LAYOUT[:at] + [new] + LAYOUT[at:])
+
+    def test_edited(self):
+        # one msgstr changed, and wrapped as po_quote wraps it: passes
+        blocks = list(LAYOUT)
+        text = "Deux, et une traduction assez longue pour que po_quote la coupe sur plusieurs lignes"
+        blocks[2] = 'msgid "Two"\nmsgstr ' + l10n.po_quote(text)
+        self.assertIn("\n", blocks[2].split("msgstr ", 1)[1])
+        self.assert_passes(blocks)
+        # the wrapped entry edited onto one line, and an edited entry moved: still passes
+        edited = ('msgid ""\n"A long string that the catalog wraps over two lines, "\n"as msgcat does"\n'
+                  'msgstr "Une chaîne modifiée"')
+        self.assert_passes([LAYOUT[0], edited] + LAYOUT[1:LONG] + LAYOUT[LONG + 1:])
+        # a fuzzy mark dropped is an edit too
+        blocks = list(LAYOUT)
+        blocks[5] = 'msgid ""\n"Five"\nmsgstr "Cinq"'
+        self.assert_passes(blocks)
+
+    def test_removed(self):
+        self.assert_passes(LAYOUT[:3] + LAYOUT[4:])
+
+    def test_comments_not_compared(self):
+        blocks = list(LAYOUT)
+        blocks[1] = '#: port/src/ui/b.cpp\n#. a note\nmsgid "One"\nmsgstr "Un"'
+        self.assert_passes(blocks)
+
+    def test_added_and_edited_with_a_move(self):
+        blocks = list(LAYOUT)
+        blocks[2] = 'msgid "Two"\nmsgstr "Deux (modifié)"'
+        blocks.insert(3, 'msgid "New"\nmsgstr "Nouveau"')
+        blocks = blocks[:1] + blocks[2:6] + blocks[1:2] + blocks[6:]
+        self.assert_refused(blocks, "1 unchanged entries moved and 0 rewrapped", "moved: 'One'")
+
+    def test_outside_the_repository(self):
+        self.assertIsNone(l10n.committed(l10n.ROOT.parent / "outside.po"))
+
+    def test_this_tree_against_itself(self):
+        for path in sorted(l10n.LANG_DIR.glob("*.po")):
+            with self.subTest(catalog=path.name):
+                text = path.read_text(encoding="utf-8")
+                self.assertIsNone(l10n.layout_problem(text, text))
 
 
 class Embed(unittest.TestCase):

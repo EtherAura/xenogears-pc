@@ -668,13 +668,7 @@ static int storePackTexture(InterpFrame* f, Texture* t, const TextureSample* sam
     for (int i = 0; i < palette->paletteSize; ++i) {
         uint16_t c = palette->palette[i];
         if (ip.pages[slot].used[i]) used[i] = c;
-        if (!c) continue;
-        uint32_t rgba = (c & 0x8000 ? 128u : 255u) << 24;
-        for (int k = 0; k < 3; ++k) {
-            unsigned channel = (c >> (k * 5)) & 31;
-            rgba |= ((channel << 3) | (channel >> 2)) << (k * 8);
-        }
-        words[1 + i] = rgba;
+        words[1 + i] = interpColor15(c);
     }
     t->material ^= hashContent((const uint8_t*)used, (size_t)palette->paletteSize * sizeof(*used));
     t->format |= INTERP_SAMPLE_INDEXED | INTERP_SAMPLE_PALETTE | (uint32_t)(palette->paletteSize - 1) << 24;
@@ -755,16 +749,11 @@ static void textureAnisotropic(InterpFrame* f, HiVertex* v, int count, const Tex
             v[k].uvMax = fp->uvMax;
         }
         if (fp->footprint2 * sample->scale * sample->scale < 1.0f || fp->uvMin == fp->uvMax) continue;
-        int left = (int16_t)fp->uvMin, top = (int16_t)(fp->uvMin >> 16);
-        int right = (int16_t)fp->uvMax + 1, bottom = (int16_t)(fp->uvMax >> 16) + 1;
-        if (left < sample->u) left = sample->u;
-        if (top < sample->v) top = sample->v;
-        if (right > sample->u + sample->w) right = sample->u + sample->w;
-        if (bottom > sample->v + sample->h) bottom = sample->v + sample->h;
-        if (left >= right || top >= bottom) continue;
+        int box[4]; /* left, top, right, bottom; right and bottom exclusive */
+        if (!interpFootprintPatch(fp->uvMin, fp->uvMax, sample->u, sample->v, sample->w, sample->h, box)) continue;
         TextureRequest patch = {.tpage = (uint16_t)v[first].tex, .clut = (uint16_t)(v[first].tex >> 16),
-                                .window = v[first].texWindow, .u = left, .v = top,
-                                .w = right - left, .h = bottom - top};
+                                .window = v[first].texWindow, .u = box[0], .v = box[1],
+                                .w = box[2] - box[0], .h = box[3] - box[1]};
         const MipTexture* mip = pack ? packMip(f, sample, patch, decoded) : nativeMip(f, patch);
         unsigned sampling = TEXTURE_FILTER_ANISOTROPIC | taps |
             (filter == TEXTURE_FILTER_LINEAR ? TEXTURE_FILTER_ANISOTROPIC_LINEAR : 0) |
@@ -902,9 +891,8 @@ sampled:
             for (size_t i = 0; i < pixels; i++) {
                 unsigned index = sample.indices[i];
                 if (index >= (unsigned)d->paletteSize) { interpolationReject("replacement-index"); return 0; }
-                uint16_t c = d->palette[index];
-                for (int k = 0; k < 3; k++) { int channel = (c >> (5 * k)) & 31; ip.rgba[i * 4 + k] = (uint8_t)((channel << 3) | (channel >> 2)); }
-                ip.rgba[i * 4 + 3] = c == 0 ? 0 : c & 0x8000 ? 128 : 255;
+                uint32_t w = interpColor15(d->palette[index]);
+                for (int k = 0; k < 4; k++) ip.rgba[i * 4 + k] = (uint8_t)(w >> (8 * k));
             }
             sample.rgba = ip.rgba;
         }

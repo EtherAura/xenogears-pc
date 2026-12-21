@@ -311,6 +311,43 @@ def check_admit(tmp: Path):
     check(error is not None and ts.LIST.read_bytes() == before and staged.is_dir() and canonical.is_dir(),
           "admit refuses a staged corpus beside a canonical one")
 
+    # admit refuses, naming the tag, when it has no corpus to read: none at all, or one whose manifest cannot be
+    # read. Anything but a SystemExit (state_corpus.CorpusError, say) would be a traceback for its caller.
+    def refusal(fake):
+        """admitting(fake), with whatever else admit raised returned like its refusals."""
+        try:
+            return admitting(fake)
+        except Exception as error:
+            return error
+
+    def names_tag(error) -> bool:
+        return isinstance(error, SystemExit) and str(error.code).startswith(f"{TAG}: ")
+
+    shutil.rmtree(corpora)
+    corpora.mkdir()
+    fake = Published(assets())
+    error = refusal(fake)
+    check(names_tag(error) and "no staged or canonical corpus" in str(error.code),
+          f"admit refuses a tag with no corpus with a SystemExit naming it ({error!r})")
+    check(fake.views == 0 and fake.downloads == [] and fake.commits == [] and ts.LIST.read_bytes() == before
+          and not any(corpora.iterdir()), "admit without a corpus asks gh nothing and changes nothing")
+    for what, place, text in (
+        ("a staged corpus without a manifest", staged, None),
+        ("a staged manifest that is not JSON", staged, "not json"),
+        ("a canonical manifest that is not a corpus's", canonical, "{}"),
+    ):
+        fresh(place)
+        if text is None:
+            (place / "manifest.json").unlink()
+        else:
+            (place / "manifest.json").write_text(text)
+        fake = Published(assets())
+        error = refusal(fake)
+        check(names_tag(error), f"admit refuses {what} with a SystemExit naming the tag ({error!r})")
+        check(fake.views == 0 and fake.commits == [] and ts.LIST.read_bytes() == before and place.is_dir()
+              and staged.exists() == (place == staged) and canonical.exists() == (place == canonical),
+              f"admit asks gh nothing and changes nothing after refusing {what}")
+
     # A failed commit restores the registry's previous bytes and leaves the corpus staged.
     fresh(staged)
     fake = Published(assets(), commit_code=1)

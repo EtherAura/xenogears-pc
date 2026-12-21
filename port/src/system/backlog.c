@@ -196,9 +196,11 @@ static Track* track(const void* window, int add) {
 
 /* One per portrait id, the CLUT half it was drawn with (the field's two per
  * slot) and mirrored or not: a portrait id names the same picture wherever
- * the game loads it. */
+ * the game loads it. Each with the portrait sets' generation it was made
+ * under (PortraitPackStats.generation, moved by every switch or reload). */
 #define FACE_KEYS (256 * 2 * 2)
 static uint32_t* faces[FACE_KEYS];
+static uint64_t faceSets[FACE_KEYS];
 static int faceCount;
 
 int backlogFaceCount(void) {
@@ -209,6 +211,7 @@ static void clearFaces(void) {
     for (int i = 0; i < FACE_KEYS; i++) {
         free(faces[i]);
         faces[i] = NULL;
+        faceSets[i] = 0;
     }
     faceCount = 0;
 }
@@ -257,18 +260,26 @@ static void packFace(const uint16_t* vram, const Portrait* p, uint32_t* out) {
 }
 
 /* The face as the window's quad samples it (its texture page's depth, its
- * CLUT), copied the first time that portrait is shown. */
+ * CLUT), copied the first time that portrait is shown, and again the first
+ * time after the player switched or reloaded the portrait sets (a set's
+ * picture, packFace, is the new set's or none). Made again in its own
+ * memory: the entries that name it keep a good pointer, and show the
+ * portrait as the current set draws it. */
 static const uint32_t* face(const Portrait* p) {
     if (p->id < 0 || p->id > 255) return NULL;
     int key = (p->id * 2 + (int)((p->clut >> 6) & 1)) * 2 + (p->mirrored != 0);
-    if (faces[key] != NULL) return faces[key];
+    PortraitPackStats sets;
+    portraitPackStats(&sets);
+    uint32_t* out = faces[key];
+    if (out != NULL && faceSets[key] == sets.generation) return out;
     int depth = (int)(p->tpage >> 7) & 3;
     if (depth == 3) return NULL;
     uint16_t* vram = malloc((size_t)VRAM_W * VRAM_H * sizeof *vram);
-    uint32_t* out = malloc((size_t)BACKLOG_FACE * BACKLOG_FACE * sizeof *out);
+    int made = out == NULL;
+    if (made) out = malloc((size_t)BACKLOG_FACE * BACKLOG_FACE * sizeof *out);
     if (vram == NULL || out == NULL) {
         free(vram);
-        free(out);
+        if (made) free(out);
         return NULL;
     }
     gpuReadVram(vram);
@@ -292,14 +303,19 @@ static const uint32_t* face(const Portrait* p) {
     }
     if (depth == 1) packFace(vram, p, out);
     free(vram);
-    faces[key] = out; /* whole before any entry names it */
-    faceCount++;
+    /* Whole before a new entry names it; one made again is rewritten on the
+     * game thread, which alone reads it (backlog.h), so no draw sees it half
+     * made. */
+    faces[key] = out;
+    faceSets[key] = sets.generation;
+    if (made) faceCount++;
     return out;
 }
 
 void pcBacklogPortrait(const void* window, int portrait, int u, int v, unsigned clut, unsigned tpage, int mirrored) {
     Track* t = track(window, backlogChosen());
     if (t == NULL) return;
+    t->ignored = 0; /* a window opened anew is the game's again (a prompt in one of the field's says so after) */
     t->portrait.id = portrait >= 0 && portrait <= 255 ? portrait : -1;
     t->portrait.u = u;
     t->portrait.v = v;

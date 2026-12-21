@@ -364,11 +364,15 @@ def staged_executable(stage: Path, platform: str = "linux") -> Path:
     return stage / EXECUTABLE[platform]
 
 
-def audit(ubuntu: Path, tree: Path, build: Path, region: str, count: int) -> str:
+def audit(ubuntu: Path, tree: Path, build: Path, region: str, count: int, four_part: bool = False) -> str:
     """tools/payloadcheck.py --dist on the installed executable, in the builder (the auditor reads the
     libraries the link took, and both engines' objects from the build of both): its "payload ok" line, or
     ReleaseError. The auditor's heading must say it audited an executable with both engines, each engine's half
-    against that engine's own objects: audited as an executable of one engine, it has not passed."""
+    against that engine's own objects: audited as an executable of one engine, it has not passed. With four_part
+    (the US build around the four parts) it must say both engines of both releases, read against both discs'
+    module images (count: the US disc's and the JP's)."""
+    if four_part and region != "us":
+        raise ReleaseError(f"an executable of four parts for {region}: the build around the four parts is the US build")
     rel = EXECUTABLE["linux"]
     exe = build / f"{region}-stage" / rel
     before = sha256(exe)
@@ -377,7 +381,8 @@ def audit(ubuntu: Path, tree: Path, build: Path, region: str, count: int) -> str
             "--ver", region, "--dist"]
     result = subprocess.run([str(part) for part in argv], stdin=subprocess.DEVNULL, capture_output=True, text=True)
     lines = result.stdout.splitlines()
-    heading = f"({region.upper()}, both engines): {count} module images"
+    held = "US and JP, both engines of both releases" if four_part else f"{region.upper()}, both engines"
+    heading = f"({held}): {count} module images"
     if (result.returncode != 0 or len(lines) != 2 or heading not in lines[0]
             or not lines[1].startswith(AUDIT_OK) or sha256(exe) != before):
         said = "".join(f"\n    | {line[:200]}" for line in lines[-20:] + result.stderr.splitlines()[-5:])
@@ -504,10 +509,14 @@ def linux_tables(work: Path, tree: Path, ubuntu: Path, tag: str, digest: str, re
             "--write-tables")
     exe = staged_executable(build / f"{region}-stage")
     folder = build / LINUX_BUILD.format(region=region)
-    verdict = audit(ubuntu, tree, build, region, count)
+    # The build around the four parts (its cache says XG_BOTH_RELEASES) holds the Japanese release's engines too: it
+    # is audited against both discs' images, and its tables are all four sets.
+    four_part = four_part_build(folder)
+    if four_part:
+        count = sum(release_inputs.module_count(tree, part) for part in REGIONS)
+    verdict = audit(ubuntu, tree, build, region, count, four_part)
     made = sha256(exe)
     print(f"Link tables: {region} linux {made} ({count} module images; {verdict})", flush=True)
-    four_part = four_part_build(folder)
     record_tables(engine_folders(folder, four_part), "linux", region, made, digest, four_part)
     return [folder]
 

@@ -405,8 +405,8 @@ static int walkAnimations(XgSprite* s) {
         w->r[1].size = s->effectsSize;
         w->r[1].seen = malloc((size_t)s->effectsSize / 8 + 1);
         w->r[1].patch = s->patch[1];
-        int at = (int)rd32(s->effects + 4);
-        w->effectsAnims = at >= 0 && at + 2 <= s->effectsSize ? rd16(s->effects + at) & 0x3F : 0;
+        /* Entries bounded by the file (battlefx_decode.c), not its padding. */
+        w->effectsAnims = xgSpriteAnimTableCount(s->effects, s->effectsSize, (int)rd32(s->effects + 4));
     }
     if (s->fragments != NULL) {
         s->patch[2] = calloc((size_t)s->fragmentsSize / 8 + 1, 1);
@@ -911,15 +911,16 @@ XgSprite* xgSpriteCreate(const XgSpriteSetup* setup, char* why, int whySize) {
         free(s);
         return NULL;
     }
-    s->animsAt = (int)rd32(b + 4);
-    s->framesAt = (int)rd32(b + 8);
-    s->clutAt = (int)rd32(b + 12);
-    if (s->animsAt < 16 || s->animsAt + 4 > size || s->framesAt < 16 || s->framesAt + 4 > size || (s->clutAt != 0 && s->clutAt < 16) ||
-        s->clutAt + 4 > size) {
+    /* Offsets, counts and palettes, bounded (battlefx_decode.c). */
+    XgSpriteHeader header;
+    if (!xgSpriteHeaderRead(b, size, setup->nativeEffects, setup->enemySheet != NULL ? setup->enemyPalette : -1, &header)) {
         snprintf(why, (size_t)whySize, "not a sprite bundle (its offsets run out of it)");
         free(s);
         return NULL;
     }
+    s->animsAt = header.animsAt;
+    s->framesAt = header.framesAt;
+    s->clutAt = header.clutAt;
     /* Copies, padded: readers run a little past the end. */
     s->bundle = calloc((size_t)size + 64, 1);
     if (s->bundle == NULL) {
@@ -993,11 +994,12 @@ XgSprite* xgSpriteCreate(const XgSpriteSetup* setup, char* why, int whySize) {
     /* The container's count (low 6 bits), the frame table's count (9 bits)
      * and pre-baked bit (isVramPreBacked), the palettes' header: 16-colour
      * rows per palette, palettes - 1 (initFieldEntitySub4Sub5Sub0,
-     * uploadCharacterSprite). */
-    s->anims = rd16(s->bundle + s->animsAt) & 0x3F;
-    int fh = rd16(s->bundle + s->framesAt);
-    s->frames = fh & 0x1FF;
-    s->prebaked = (fh >> 15) & 1;
+     * uploadCharacterSprite). The native loader keeps all control bytes
+     * together: an enemy slot may select CLUT words past the declared table
+     * (xgSpriteHeaderRead keeps them when bounded). */
+    s->anims = header.anims;
+    s->frames = header.frames;
+    s->prebaked = header.prebaked;
     if (!s->clutAt) {
         /* Native root has no palette. Point the owned copy at its padded
          * zero header; child bundles retain their original offsets. */
@@ -1005,21 +1007,8 @@ XgSprite* xgSpriteCreate(const XgSpriteSetup* setup, char* why, int whySize) {
         s->bundle[12] = size; s->bundle[13] = size >> 8;
         s->bundle[14] = size >> 16; s->bundle[15] = size >> 24;
     }
-    s->colours = rd16(s->bundle + s->clutAt) * 16;
-    s->palettes = rd16(s->bundle + s->clutAt + 2) + 1;
-    if (setup->enemySheet != NULL && setup->enemyPalette >= s->palettes && setup->enemyPalette < 16) {
-        /* The native loader keeps all control bytes together. Some slots
-         * select CLUT words in the following control data, beyond the
-         * bundle's declared table; retain those exact words when bounded. */
-        int wanted = setup->enemyPalette + 1;
-        if (s->colours > 0 && wanted <= (size - s->clutAt - 4) / (s->colours * 2)) s->palettes = wanted;
-    }
-    if (s->colours > 0 && s->clutAt + 4 + s->palettes * s->colours * 2 > size) {
-        s->palettes = (size - s->clutAt - 4) / (s->colours * 2);
-        if (s->palettes < 1) {
-            s->palettes = 1;
-        }
-    }
+    s->colours = header.colours;
+    s->palettes = header.palettes;
     const char* const mods[] = {"battle", NULL};
     const char* const fxMods[] = {"battle", "field_mecha", "battle_fx_sprite_wobble", "battle_fx_model_shatter",
                                  "battle_fx_tiled_sprite", "battle_fx_sprite_band", "battle_fx_screen_ripple", NULL};

@@ -54,6 +54,11 @@ const Viewer versus = {
     openArenaMode, closeArena, drawArenaMode<menu::ArenaPart::Versus>, backArenaMode, {},
     nullptr, nullptr, nullptr, nullptr, nullptr, true, true,
 };
+const Viewer minigames = {
+    "minigames", N_("Minigames"), N_("Play the game's minigames from anywhere."), 3,
+    openArenaMode, closeArena, drawArenaMode<menu::ArenaPart::Minigames>, backArenaMode, {},
+    nullptr, nullptr, nullptr, nullptr, nullptr, true, true,
+};
 const Viewer gauntlet = {
     "boss-gauntlet", N_("Boss gauntlet"), N_("Fight story bosses back to back."), 4,
     nullptr, nullptr, drawGauntlet, nullptr, {},
@@ -62,6 +67,7 @@ const Viewer gauntlet = {
 
 XG_EXTRAS_VIEWER(arena);
 XG_EXTRAS_VIEWER(versus);
+XG_EXTRAS_VIEWER(minigames);
 XG_EXTRAS_VIEWER(gauntlet);
 
 } // namespace

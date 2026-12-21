@@ -21,7 +21,11 @@
  * entry, once per portrait (backlogFaceCount), so the bug fixes' portrait
  * (pcGameplayPortraitTim, applied before the upload) is as shown. A portrait
  * set's picture, which replaces the face only as the quad draws, is looked
- * up by the same keys (portraitPackImage) and kept in its place.
+ * up by the same keys (portraitPackImage) and kept in its place. After the
+ * player switches or reloads the portrait sets (PortraitPackStats.generation
+ * moves), each face is made again from the new set the next time its
+ * portrait shows, in the same memory: entries keep a good pointer, and show
+ * it as the current set draws it.
  * The battle's story lines (battleDialogLoadPortrait) do not report theirs
  * yet: they would call pcBacklogPortrait the same way with their quad's.
  *

@@ -5,10 +5,17 @@
  * 4:4:4, restart markers sequential and progressive, one scan per
  * component), with djpeg's decodes beside them (-nosmooth -dct float: the
  * nearest chroma sample and a float inverse DCT, as ours); every pixel must
- * be within 3 of djpeg's. An arithmetic-coded file is refused. Then damaged
+ * be within 3 of djpeg's. An arithmetic-coded file is refused. A DQT between
+ * scans leaves the components already scanned as they were (T.81 B.2.2, Tqi;
+ * a file of our own bytes), and a component scanned before its table is
+ * installed, or with none at all, is refused. Three components are shown as
+ * RGB or converted from YCbCr as an Adobe marker, or failing that their ids,
+ * say (exact pixels, our own bytes). Tiny streams written by the
+ * test, segment by segment, give each of the decoder's refusals with its
+ * reason, and an 8x8 grey picture of 128s. Then damaged
  * data: every fixture cut at every length, bytes changed at random, absurd
- * sizes: the decoder must return (a picture or an error), never crash (an
- * address-sanitizer build makes this a memory check too).
+ * sizes: the decoder must return (a picture, or an error with its reason),
+ * never crash (an address-sanitizer build makes this a memory check too).
  *
  *   jpegtest                          (JPEGTEST_ROUNDS: random changes a file, 3000)
  *   jpegtest <file.jpg> <file.ppm>... a JPEG against a reference decode, and its time
@@ -102,7 +109,8 @@ static uint32_t next(void) {
     return rng >> 8;
 }
 
-/* Damaged data: decoded or refused, never a crash; any picture has its size. */
+/* Damaged data: decoded or refused with a reason, never a crash; any picture
+ * has its size. */
 static void damaged(const char* jpg) {
     size_t n = 0;
     uint8_t* data = readFile(jpg, &n);
@@ -116,6 +124,10 @@ static void damaged(const char* jpg) {
         uint8_t* copy = malloc(cut ? cut : 1);
         memcpy(copy, data, cut);
         uint8_t* px = jpegDecode(copy, cut, &w, &h, 8192, 1u << 26, err, sizeof(err));
+        EXPECTF(px != NULL || err[0] != '\0', "%s cut to %zu bytes: refused without a reason", jpg, cut);
+        if (px != NULL) {
+            EXPECT(w > 0 && h > 0 && w <= 8192 && h <= 8192);
+        }
         pictures += px != NULL;
         errors += px == NULL && err[0] != '\0';
         free(px);
@@ -131,6 +143,7 @@ static void damaged(const char* jpg) {
             copy[next() % n] = (uint8_t)next();
         }
         uint8_t* px = jpegDecode(copy, n, &w, &h, 8192, 1u << 26, err, sizeof(err));
+        EXPECTF(px != NULL || err[0] != '\0', "%s, round %d: refused without a reason", jpg, round);
         if (px != NULL) {
             EXPECT(w > 0 && h > 0 && w <= 8192 && h <= 8192);
             pictures++;
@@ -143,6 +156,433 @@ static void damaged(const char* jpg) {
     free(data);
     EXPECT(errors > 0);
     printf("jpegtest: %-14s damaged: %d pictures, %d refused, no crash\n", jpg, pictures, errors);
+}
+
+/* T.81 B.2.2 (Tqi): a component's quantization table is installed by the time
+ * its scans are decoded, and its destination may take a new table once they
+ * are done. Our own bytes: 8x8, components 'R', 'G', 'B' (shown directly),
+ * each 1x1 with table 0; DC table 0 has one code, '0', for category 4, and AC
+ * table 0 one code, '0', for EOB, so a scan's byte 7B (0 1111 0 11) is a DC of
+ * 15 and nothing else, every sample 15 * q / 8 + 128 (A.3.3: S00 / 8, then the
+ * level shift). */
+static size_t requantHead(uint8_t* o) {
+    static const uint8_t head[] = {
+        /* SOI */
+        0xFF, 0xD8,
+        /* DHT: DC 0, one code of length 1 for category 4; AC 0, one for EOB */
+        0xFF, 0xC4, 0x00, 0x26, //
+        0x00, 1, 0, 0, 0, 0, /* 5 */ 0, 0, 0, 0, 0, /* 10 */ 0, 0, 0, 0, 0, /* 15 */ 0, 0x04, //
+        0x10, 1, 0, 0, 0, 0, /* 5 */ 0, 0, 0, 0, 0, /* 10 */ 0, 0, 0, 0, 0, /* 15 */ 0, 0x00, //
+        /* SOF0: 8-bit samples, 8 lines of 8, three components 1x1 with table 0 */
+        0xFF, 0xC0, 0x00, 0x11, 8, 0x00, 8, 0x00, 8, 3, //
+        'R', 0x11, 0, 'G', 0x11, 0, 'B', 0x11, 0,
+    };
+    memcpy(o, head, sizeof(head));
+    return sizeof(head);
+}
+
+static size_t requantDqt(uint8_t* o, size_t n, uint8_t q) {
+    static const uint8_t seg[] = {0xFF, 0xDB, 0x00, 0x43, 0x00}; /* 8-bit, destination 0 */
+    memcpy(o + n, seg, sizeof(seg));
+    memset(o + n + sizeof(seg), q, 64);
+    return n + sizeof(seg) + 64;
+}
+
+static size_t requantScan(uint8_t* o, size_t n, uint8_t id) {
+    const uint8_t seg[] = {0xFF, 0xDA, 0x00, 0x08, 1, id, 0x00, 0, 63, 0x00, 0x7B}; /* one component, its data */
+    memcpy(o + n, seg, sizeof(seg));
+    return n + sizeof(seg);
+}
+
+static size_t requantEnd(uint8_t* o, size_t n) {
+    o[n] = 0xFF;
+    o[n + 1] = 0xD9;
+    return n + 2;
+}
+
+static void requantized(void) {
+    uint8_t f[512];
+    char err[256];
+    int w = 0, h = 0;
+    /* q = 8 for R's scan, then q = 16 into the same destination for G's and
+     * B's: R 15 * 8 / 8 + 128 = 143, G and B 15 * 16 / 8 + 128 = 158 */
+    size_t n = requantHead(f);
+    n = requantDqt(f, n, 8);
+    n = requantScan(f, n, 'R');
+    n = requantDqt(f, n, 16);
+    n = requantScan(f, n, 'G');
+    n = requantScan(f, n, 'B');
+    n = requantEnd(f, n);
+    uint8_t* px = jpegDecode(f, n, &w, &h, 8192, 1u << 26, err, sizeof(err));
+    int same = px != NULL && w == 8 && h == 8;
+    for (int i = 0; same && i < 64; i++) {
+        same = px[i * 4] == 143 && px[i * 4 + 1] == 158 && px[i * 4 + 2] == 158 && px[i * 4 + 3] == 255;
+    }
+    EXPECTF(same, "a DQT between scans: %s (%d,%d,%d), want (143,158,158) everywhere", px != NULL ? "got" : err,
+            px != NULL ? px[0] : -1, px != NULL ? px[1] : -1, px != NULL ? px[2] : -1);
+    printf("jpegtest: a DQT between scans: %s (%d,%d,%d)\n", px != NULL ? "decoded" : err, px != NULL ? px[0] : -1,
+           px != NULL ? px[1] : -1, px != NULL ? px[2] : -1);
+    free(px);
+    /* no table at all: refused, as before */
+    n = requantHead(f);
+    n = requantScan(f, n, 'R');
+    n = requantScan(f, n, 'G');
+    n = requantScan(f, n, 'B');
+    n = requantEnd(f, n);
+    px = jpegDecode(f, n, &w, &h, 8192, 1u << 26, err, sizeof(err));
+    EXPECTF(px == NULL && strstr(err, "quantization table is not defined") != NULL, "no DQT: %s",
+            px != NULL ? "decoded" : err);
+    free(px);
+    /* R scanned before its table is installed: refused, though a DQT follows */
+    n = requantHead(f);
+    n = requantScan(f, n, 'R');
+    n = requantDqt(f, n, 16);
+    n = requantScan(f, n, 'G');
+    n = requantScan(f, n, 'B');
+    n = requantEnd(f, n);
+    px = jpegDecode(f, n, &w, &h, 8192, 1u << 26, err, sizeof(err));
+    EXPECTF(px == NULL && strstr(err, "quantization table is not defined") != NULL, "a DQT after R's scan: %s",
+            px != NULL ? "decoded" : err);
+    free(px);
+}
+
+/* Streams written here, segment by segment (T.81 B.1.1: FF and a marker code,
+ * then, for all but SOI, EOI and RSTn, a two-byte length that counts itself
+ * and the body). */
+typedef struct {
+    uint8_t b[256];
+    size_t n;
+} Stream;
+
+static void put(Stream* s, const uint8_t* p, size_t k) {
+    if (s->n + k > sizeof(s->b)) {
+        failures++;
+        fprintf(stderr, "jpegtest: a test stream longer than its buffer\n");
+        return;
+    }
+    if (k > 0) {
+        memcpy(s->b + s->n, p, k);
+        s->n += k;
+    }
+}
+
+/* raw bytes; a segment with its length */
+#define RAW(s, ...) put((s), (const uint8_t[]){__VA_ARGS__}, sizeof((const uint8_t[]){__VA_ARGS__}))
+#define SEG(s, marker, ...)                                                                                            \
+    segment((s), (marker), (const uint8_t[]){__VA_ARGS__}, sizeof((const uint8_t[]){__VA_ARGS__}))
+
+static void segment(Stream* s, uint8_t marker, const uint8_t* body, size_t k) {
+    RAW(s, 0xFF, marker, (uint8_t)((k + 2) >> 8), (uint8_t)(k + 2));
+    put(s, body, k);
+}
+
+/* SOI, starting the stream over */
+static void soi(Stream* s) {
+    s->n = 0;
+    RAW(s, 0xFF, 0xD8);
+}
+
+static void eoi(Stream* s) {
+    RAW(s, 0xFF, 0xD9);
+}
+
+/* DQT: Pq << 4 | Tq, then 64 entries of 1 */
+static void dqt(Stream* s, uint8_t pqtq) {
+    uint8_t body[65];
+    body[0] = pqtq;
+    memset(body + 1, 1, 64);
+    segment(s, 0xDB, body, sizeof(body));
+}
+
+/* DHT: one table, Tc << 4 | Th, of `codes` (at most 4) codes of length 1, for
+ * the symbols first, first + 1, ... */
+static void dht(Stream* s, uint8_t tcth, int codes, uint8_t first) {
+    uint8_t body[17 + 4] = {tcth, (uint8_t)codes};
+    for (int i = 0; i < codes; i++) {
+        body[17 + i] = (uint8_t)(first + i);
+    }
+    segment(s, 0xC4, body, 17 + (size_t)codes);
+}
+
+/* SOFn: 8-bit samples, `lines` lines of 8, nf (at most 4) components, each
+ * id, H << 4 | V, Tq */
+static void sof(Stream* s, uint8_t marker, uint16_t lines, uint8_t nf, const uint8_t* comps) {
+    uint8_t body[6 + 3 * 4] = {8, (uint8_t)(lines >> 8), (uint8_t)lines, 0, 8, nf};
+    memcpy(body + 6, comps, 3u * nf);
+    segment(s, marker, body, 6 + 3u * nf);
+}
+
+/* SOS: ns (1 to 4) components, each id, Td << 4 | Ta; then Ss, Se, Ah << 4 | Al */
+static void sos(Stream* s, uint8_t ns, const uint8_t* comps, uint8_t ss, uint8_t se, uint8_t ahal) {
+    uint8_t body[1 + 2 * 4 + 3] = {ns};
+    memcpy(body + 1, comps, 2u * ns);
+    body[1 + 2 * ns] = ss;
+    body[2 + 2 * ns] = se;
+    body[3 + 2 * ns] = ahal;
+    segment(s, 0xDA, body, 4 + 2u * ns);
+}
+
+/* component 1: 1x1, table 0; scanned with DC and AC table 0 */
+static const uint8_t grey[] = {1, 0x11, 0};
+static const uint8_t greyScan[] = {1, 0x00};
+
+/* SOI, table 0 of 1s, DC table 0 of one code ('0': category 0, a difference of
+ * 0), AC table 0 of one ('0': EOB), then an 8x8 frame of nf components */
+static void head(Stream* s, uint8_t marker, uint8_t nf, const uint8_t* comps) {
+    soi(s);
+    dqt(s, 0x00);
+    dht(s, 0x00, 1, 0x00);
+    dht(s, 0x10, 1, 0x00);
+    sof(s, marker, 8, nf, comps);
+}
+
+static void refused(const Stream* s, const char* what, const char* reason) {
+    char err[256];
+    int w = 0, h = 0;
+    uint8_t* px = jpegDecode(s->b, s->n, &w, &h, 8192, 1u << 26, err, sizeof(err));
+    EXPECTF(px == NULL && strstr(err, reason) != NULL, "%s: %s, want \"%s\"", what, px != NULL ? "decoded" : err,
+            reason);
+    free(px);
+}
+
+/* Three components shown as they are (RGB) or converted from YCbCr: an Adobe
+ * APP14 marker decides (Adobe Technical Note 5116: "Adobe", a 2-byte version,
+ * 2-byte flags0 and flags1, then the transform, 0 for none, 1 for YCbCr), and
+ * without one, ids 'R', 'G', 'B' are RGB (a common convention) and any others
+ * YCbCr (JFIF). Our own bytes: 8x8, three 1x1 components with table 0, all 8s;
+ * DC table 0 has one code, '0', for category 4, and AC table 0 one, '0', for
+ * EOB. One interleaved scan, its one MCU's data 79 03 BF:
+ *   0 1111 0   the first component: category 4, bits 1111, a DC of 15; EOB
+ *   0 1000 0   the second: bits 1000, 8; EOB
+ *   0 0111 0   the third: bits 0111, a leading 0, so 7 - 15 = -8 (F.2.2.1); EOB
+ *   11111      fill
+ * so the planes are 15 * 8 / 8 + 128 = 143, 136 and 120 (A.3.3: S00 / 8, then
+ * the level shift). As Y, Cb, Cr (JFIF): R = 143 + 1.402 * -8 = 131.8, G =
+ * 143 - 0.344136 * 8 - 0.714136 * -8 = 146.0, B = 143 + 1.772 * 8 = 157.2. */
+static void colourSpace(void) {
+    static const struct {
+        const char* what;
+        uint8_t id[3];
+        int adobe; /* the APP14 transform, or -1 for no marker */
+        uint8_t want[3];
+    } cases[] = {
+        {"ids R, G, B, no Adobe marker", {'R', 'G', 'B'}, -1, {143, 136, 120}},
+        {"ids 1, 2, 3, Adobe transform 0", {1, 2, 3}, 0, {143, 136, 120}},
+        {"ids 1, 2, 3, no Adobe marker", {1, 2, 3}, -1, {132, 146, 157}},
+        {"ids R, G, B, Adobe transform 1", {'R', 'G', 'B'}, 1, {132, 146, 157}},
+    };
+    for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+        const uint8_t* id = cases[k].id;
+        const uint8_t* want = cases[k].want;
+        Stream s = {{0}, 0};
+        soi(&s);
+        if (cases[k].adobe >= 0) {
+            /* version 100, no flags, the transform */
+            SEG(&s, 0xEE, 'A', 'd', 'o', 'b', 'e', 0x00, 0x64, 0x00, 0x00, 0x00, 0x00, (uint8_t)cases[k].adobe);
+        }
+        uint8_t q[65] = {0x00}; /* 8-bit, destination 0 */
+        memset(q + 1, 8, 64);
+        segment(&s, 0xDB, q, sizeof(q));
+        dht(&s, 0x00, 1, 0x04);
+        dht(&s, 0x10, 1, 0x00);
+        sof(&s, 0xC0, 8, 3, (const uint8_t[]){id[0], 0x11, 0, id[1], 0x11, 0, id[2], 0x11, 0});
+        sos(&s, 3, (const uint8_t[]){id[0], 0x00, id[1], 0x00, id[2], 0x00}, 0, 63, 0x00);
+        RAW(&s, 0x79, 0x03, 0xBF);
+        eoi(&s);
+        char err[256];
+        int w = 0, h = 0;
+        uint8_t* px = jpegDecode(s.b, s.n, &w, &h, 8192, 1u << 26, err, sizeof(err));
+        int same = px != NULL && w == 8 && h == 8;
+        for (int i = 0; same && i < 64; i++) {
+            same = px[i * 4] == want[0] && px[i * 4 + 1] == want[1] && px[i * 4 + 2] == want[2] && px[i * 4 + 3] == 255;
+        }
+        EXPECTF(same, "%s: %s (%d,%d,%d,%d), want (%d,%d,%d,255) everywhere", cases[k].what, px != NULL ? "got" : err,
+                px != NULL ? px[0] : -1, px != NULL ? px[1] : -1, px != NULL ? px[2] : -1, px != NULL ? px[3] : -1,
+                want[0], want[1], want[2]);
+        printf("jpegtest: %s: %s (%d,%d,%d)\n", cases[k].what, px != NULL ? "decoded" : err, px != NULL ? px[0] : -1,
+               px != NULL ? px[1] : -1, px != NULL ? px[2] : -1);
+        free(px);
+    }
+}
+
+/* Every refusal the segments and the coded data can give (not out of memory,
+ * nor "too large", checked in main), each on its own stream; and the same
+ * builder's valid 8x8 grey picture. */
+static void refusals(void) {
+    static const uint8_t three[] = {1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0};
+    Stream s = {{0}, 0};
+
+    /* a valid picture: one block, the data byte 00 a DC of 0 and EOB, so every
+     * sample is the level shift, 128 */
+    head(&s, 0xC0, 1, grey);
+    sos(&s, 1, greyScan, 0, 63, 0x00);
+    RAW(&s, 0x00);
+    eoi(&s);
+    char err[256];
+    int w = 0, h = 0;
+    uint8_t* px = jpegDecode(s.b, s.n, &w, &h, 8192, 1u << 26, err, sizeof(err));
+    int flat = px != NULL && w == 8 && h == 8;
+    for (int i = 0; flat && i < 64; i++) {
+        flat = px[i * 4] == 128 && px[i * 4 + 1] == 128 && px[i * 4 + 2] == 128 && px[i * 4 + 3] == 255;
+    }
+    EXPECTF(flat, "an 8x8 grey stream: %s %dx%d (%d), want 8x8 of 128", px != NULL ? "got" : err, w, h,
+            px != NULL ? px[0] : -1);
+    free(px);
+
+    /* the file */
+    s.n = 0;
+    RAW(&s, 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A);
+    refused(&s, "PNG bytes", "not a JPEG file");
+    soi(&s);
+    RAW(&s, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F');
+    refused(&s, "a segment longer than the data", "a marker segment runs past the end");
+    soi(&s);
+    RAW(&s, 0xFF, 0xFE, 0x00, 0x01, 0x00);
+    refused(&s, "a segment length of 1", "a marker segment runs past the end");
+    soi(&s);
+    eoi(&s);
+    refused(&s, "SOI, EOI", "no frame");
+    head(&s, 0xC0, 1, grey);
+    eoi(&s);
+    refused(&s, "a frame and no scan", "no scan");
+
+    /* frame headers */
+    head(&s, 0xC0, 1, grey);
+    sof(&s, 0xC0, 8, 1, grey);
+    refused(&s, "two SOFs", "more than one frame");
+    soi(&s);
+    SEG(&s, 0xC0, 8, 0, 8, 0, 8);
+    refused(&s, "a SOF of 5 bytes", "a frame header cut short");
+    soi(&s);
+    SEG(&s, 0xC0, 8, 0, 8, 0, 8, 3, 1, 0x11, 0);
+    refused(&s, "a SOF of 3 components with 1 given", "a frame header cut short");
+    soi(&s);
+    SEG(&s, 0xC0, 12, 0, 8, 0, 8, 1, 1, 0x11, 0);
+    refused(&s, "12-bit samples", "12-bit samples are not supported");
+    soi(&s);
+    sof(&s, 0xC0, 8, 4, (const uint8_t[]){1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0, 4, 0x11, 0});
+    refused(&s, "4 components", "four components (CMYK) are not supported");
+    soi(&s);
+    sof(&s, 0xC0, 8, 2, three);
+    refused(&s, "2 components", "2 components");
+    soi(&s);
+    sof(&s, 0xC0, 0, 1, grey);
+    refused(&s, "height 0", "no size");
+    soi(&s);
+    sof(&s, 0xC0, 8, 1, (const uint8_t[]){1, 0x51, 0});
+    refused(&s, "sampling 5x1", "a component with sampling 5x1 or table 0");
+    soi(&s);
+    sof(&s, 0xC0, 8, 1, (const uint8_t[]){1, 0x11, 4});
+    refused(&s, "Tq 4", "a component with sampling 1x1 or table 4");
+    soi(&s);
+    sof(&s, 0xC0, 8, 3, (const uint8_t[]){1, 0x11, 0, 2, 0x11, 0, 1, 0x11, 0});
+    refused(&s, "component id 1 twice", "two components with id 1");
+    soi(&s);
+    sof(&s, 0xC3, 8, 1, grey);
+    refused(&s, "SOF3", "lossless or hierarchical JPEG (SOF3) is not supported");
+    soi(&s);
+    sof(&s, 0xC9, 8, 1, grey);
+    refused(&s, "SOF9", "arithmetic-coded JPEG is not supported");
+
+    /* tables, restart interval, DNL */
+    soi(&s);
+    dht(&s, 0x00, 3, 0);
+    refused(&s, "3 codes of length 1", "a Huffman table with more codes than its lengths allow");
+    soi(&s);
+    SEG(&s, 0xC4, 0x00, 1, 0, 0);
+    refused(&s, "a DHT of 4 bytes", "a Huffman table cut short");
+    soi(&s);
+    dht(&s, 0x20, 1, 0);
+    refused(&s, "DHT class 2", "a bad Huffman table");
+    soi(&s);
+    dqt(&s, 0x20);
+    refused(&s, "DQT precision 2", "a bad quantization table");
+    soi(&s);
+    SEG(&s, 0xDB, 0x00, 1, 1, 1);
+    refused(&s, "a DQT of 3 entries", "a bad quantization table");
+    head(&s, 0xC0, 1, grey);
+    segment(&s, 0xDD, NULL, 0);
+    refused(&s, "DRI with no body", "a restart interval cut short");
+    head(&s, 0xC0, 1, grey);
+    SEG(&s, 0xDC, 0x00, 0x08);
+    refused(&s, "DNL", "a height given later (DNL) is not supported");
+
+    /* scan headers */
+    soi(&s);
+    dqt(&s, 0x00);
+    dht(&s, 0x00, 1, 0x00);
+    dht(&s, 0x10, 1, 0x00);
+    sos(&s, 1, greyScan, 0, 63, 0x00);
+    refused(&s, "SOS before SOF", "a scan before the frame header");
+    head(&s, 0xC0, 1, grey);
+    segment(&s, 0xDA, NULL, 0);
+    refused(&s, "SOS with no body", "a scan header cut short");
+    head(&s, 0xC0, 1, grey);
+    SEG(&s, 0xDA, 0, 0, 63, 0x00);
+    refused(&s, "SOS Ns 0", "a bad scan header");
+    head(&s, 0xC0, 1, grey);
+    sos(&s, 1, (const uint8_t[]){9, 0x00}, 0, 63, 0x00);
+    refused(&s, "SOS of component 9", "a scan of an unknown or repeated component 9");
+    head(&s, 0xC0, 3, three);
+    sos(&s, 2, (const uint8_t[]){1, 0x00, 1, 0x00}, 0, 63, 0x00);
+    refused(&s, "SOS of component 1 twice", "a scan of an unknown or repeated component 1");
+    head(&s, 0xC0, 1, grey);
+    sos(&s, 1, (const uint8_t[]){1, 0x40}, 0, 63, 0x00);
+    refused(&s, "SOS table selector 4", "a scan with Huffman table 4/0");
+    head(&s, 0xC2, 1, grey);
+    sos(&s, 1, greyScan, 0, 5, 0x00);
+    refused(&s, "progressive Ss 0, Se 5", "a bad progressive scan (0-5, 0/0)");
+    head(&s, 0xC0, 3, (const uint8_t[]){1, 0x22, 0, 2, 0x22, 0, 3, 0x22, 0});
+    sos(&s, 3, (const uint8_t[]){1, 0x00, 2, 0x00, 3, 0x00}, 0, 63, 0x00);
+    refused(&s, "three 2x2 components in one scan", "an MCU of 12 blocks (at most 10)");
+    soi(&s);
+    dqt(&s, 0x00);
+    dht(&s, 0x00, 1, 0x00);
+    sof(&s, 0xC0, 8, 1, grey);
+    sos(&s, 1, greyScan, 0, 63, 0x00);
+    refused(&s, "no AC table 0", "a scan with a Huffman table not defined");
+    soi(&s);
+    dht(&s, 0x00, 1, 0x00);
+    dht(&s, 0x10, 1, 0x00);
+    sof(&s, 0xC0, 8, 1, grey);
+    sos(&s, 1, greyScan, 0, 63, 0x00);
+    RAW(&s, 0x00);
+    eoi(&s);
+    refused(&s, "no DQT, at the scan", "a component's quantization table is not defined");
+    /* components 2 and 3 take table 1, never defined, and are never scanned:
+     * refused when the picture is built */
+    head(&s, 0xC0, 3, (const uint8_t[]){1, 0x11, 0, 2, 0x11, 1, 3, 0x11, 1});
+    sos(&s, 1, greyScan, 0, 63, 0x00);
+    RAW(&s, 0x00);
+    eoi(&s);
+    refused(&s, "no DQT, at the picture", "a component's quantization table is not defined");
+
+    /* coded data */
+    head(&s, 0xC0, 1, grey);
+    sos(&s, 1, greyScan, 0, 63, 0x00);
+    RAW(&s, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00); /* all ones, stuffed */
+    eoi(&s);
+    refused(&s, "all-ones data", "damaged coded data (a code no table has)");
+    /* AC table 0's one code is for 0xF1 (15 zeros, then a 1-bit value): from
+     * all-zero data, the fourth lands at 64 */
+    soi(&s);
+    dqt(&s, 0x00);
+    dht(&s, 0x00, 1, 0x00);
+    dht(&s, 0x10, 1, 0xF1);
+    sof(&s, 0xC0, 8, 1, grey);
+    sos(&s, 1, greyScan, 0, 63, 0x00);
+    RAW(&s, 0x00, 0x00, 0x00, 0x00);
+    eoi(&s);
+    refused(&s, "a run past the block", "damaged coded data (past the block's end)");
+    /* the same code in a progressive band 1-5: the first lands at 16 */
+    soi(&s);
+    dqt(&s, 0x00);
+    dht(&s, 0x10, 1, 0xF1);
+    sof(&s, 0xC2, 8, 1, grey);
+    sos(&s, 1, greyScan, 1, 5, 0x00);
+    RAW(&s, 0x00, 0x00, 0x00, 0x00);
+    eoi(&s);
+    refused(&s, "a run past the band", "damaged coded data (past the band's end)");
 }
 
 #include <time.h>
@@ -217,6 +657,9 @@ int main(int argc, char** argv) {
                                    0x11, 0,    2,    0x11, 0,    3,    0x11, 0,    0xFF, 0xD9};
     EXPECT(jpegDecode(huge, sizeof(huge), &w, &h, 8192, 1u << 26, err, sizeof(err)) == NULL &&
            strstr(err, "too large") != NULL);
+    requantized();
+    colourSpace();
+    refusals();
     for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
         damaged(kinds[i][0]);
     }

@@ -34,7 +34,10 @@ void pcBacklogLine(const void* window, const void* image, int stride, int x, int
 void pcBacklogPortrait(const void* window, int portrait, int u, int v, unsigned clut, unsigned tpage, int mirrored)
     PC_BACKLOG_WEAK;
 /* A window of the port's own (the battle's Retry prompt, a versus battle's
- * prompt) whose text is not the game's: never kept. */
+ * prompt) whose text is not the game's: never kept. One of the field's
+ * windows borrowed for a prompt (a minigame match's end) says so after it is
+ * created, and is the game's again the next time the field creates it
+ * (pcBacklogPortrait). */
 void pcBacklogIgnore(const void* window) PC_BACKLOG_WEAK;
 #endif
 #endif

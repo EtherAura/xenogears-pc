@@ -6,6 +6,7 @@
 // Online: a session with a player elsewhere (port/src/system/netplay_launch.c),
 // in a window of its own. A match's end (Rematch or Leave) is the game's own,
 // in its own windows (port/src/game/main/arena.c, versus.c, battling/arena.c).
+// Minigames (port/src/system/minigame.h): the game's field minigames as matches.
 
 #include <ctype.h>
 #include <math.h>
@@ -34,6 +35,7 @@ extern "C" {
 #include "system/arena_rules.h"
 #include "system/arena.h"
 #include "system/gamedata.h"
+#include "system/minigame.h"
 #include "system/netplay.h"
 #include "system/netplay_settings.h"
 #include "system/pad.h"
@@ -1575,7 +1577,7 @@ void battlingBlock(void (*resumeGame)()) {
         if (kind == ARENA_MATCH_BATTLING) {
             matchState(match, resumeGame);
         } else {
-            ImGui::TextUnformatted(tr("In a versus battle."));
+            ImGui::TextUnformatted(tr(kind == ARENA_MATCH_MINIGAME ? "A match is on." : "In a versus battle."));
         }
         break;
     case ARENA_PHASE_IDLE: {
@@ -1638,6 +1640,67 @@ void battleArena(void (*resumeGame)()) {
     else battlingBlock(resumeGame);
 }
 
+// Minigames (system/minigame.h; xg-4zrl): one of the game's field minigames
+// as a match, against the COM: which, and against whom.
+void minigamesMenu(void (*resumeGame)()) {
+    static const char* const games[MINIGAME_COUNT] = {N_("Card game")};
+    static const char* const opponents[MINIGAME_CARD_OPPONENTS] = {
+        N_("Boy at the supply entrance"), N_("Man in the beer hall"), N_("Big Joe"), N_("Queenie"), N_("Kanna")};
+    int game = MINIGAME_CARDS;
+    opt::row(N_("Minigame"));
+    if (skin::beginCombo("##minigame", tr(games[game]))) {
+        for (int i = 0; i < MINIGAME_COUNT; i++) {
+            skin::comboItem(tr(games[i]), game == i);
+            if (game == i) ImGui::SetItemDefaultFocus();
+        }
+        skin::endCombo();
+    }
+    hint("The Thames' card game. Walk to one of your cards: L1 plays it on the left pile, R1 on the right, if it "
+         "is one above or below the pile's card. On an empty place, either button draws your next card. The first "
+         "to play every card wins. Select quits.");
+    int opponent = pcMinigameCardsOpponentSetting();
+    opt::row(N_("Opponent"));
+    if (skin::beginCombo("##minigame-opponent", tr(opponents[opponent]))) {
+        for (int i = 0; i < MINIGAME_CARD_OPPONENTS; i++) {
+            if (skin::comboItem(tr(opponents[i]), opponent == i) && opponent != i) {
+                pcMinigameSetCardsOpponent(i);
+                sfx::play(sfx::CHOOSE);
+            }
+            if (opponent == i) ImGui::SetItemDefaultFocus();
+        }
+        skin::endCombo();
+    }
+    hint("The COM plays as one of the game's own card players, from the easiest to the hardest.");
+    opponent = pcMinigameCardsOpponentSetting();
+    opt::plain();
+    markBlock();
+    int kind = 0;
+    int match = pcArenaMatchPhase(&kind);
+    if (match != ARENA_PHASE_IDLE) {
+        if (kind == ARENA_MATCH_MINIGAME) {
+            matchState(match, resumeGame);
+        } else {
+            ImGui::TextUnformatted(tr("A match is on."));
+        }
+        return;
+    }
+    const char* why = nullptr;
+    bool available = pcArenaMatchAvailable(&why) != 0;
+    ImGui::BeginDisabled(!available);
+    if (ImGui::Button(tr("Start"))) {
+        // the kept game's party plays (Fei before a game is loaded)
+        if (pcArenaMatchStart(ARENA_MATCH_MINIGAME, game, pcMinigameTerms(game, opponent), nullptr, 1)) {
+            sfx::play(sfx::CHOOSE);
+            resumeGame();
+        } else {
+            sfx::play(sfx::BUZZ);
+        }
+    }
+    ImGui::EndDisabled();
+    availability(available, why);
+    if (available) hint("Nothing won or lost is kept. After a game, choose Rematch or Leave.");
+}
+
 } // namespace
 
 void arenaFinishMenuFrame() {
@@ -1661,6 +1724,9 @@ void arenaSection(ArenaPart part, void (*resumeGame)()) {
     case ArenaPart::Battling: battleArena(resumeGame); break;
     case ArenaPart::Versus:
         if (!onlineStatus()) versusMenu(resumeGame);
+        break;
+    case ArenaPart::Minigames:
+        if (!onlineStatus()) minigamesMenu(resumeGame);
         break;
     }
     opt::endPage();

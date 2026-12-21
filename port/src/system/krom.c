@@ -108,10 +108,19 @@ static int findIn(const char* dir) {
     return 0;
 }
 
-/* `path` cut after its last separator, `up` more folders removed ("" for the
- * current folder); 0 if there is no such folder. */
+/* The folder `up` levels above the one holding `path`, as a prefix for a file
+ * name (ending in a separator, or "" for the current folder): `path` cut after
+ * its last separator, then one more folder name cut off per level. Once no
+ * separator is left the folder is the current one, "", and each level above
+ * it adds "../". Returns 1 with the folder in `out` ("a/b/disc.bin": "a/b/",
+ * then "a/", "", "../"; "disc.bin": "", then "../", "../../"), or 0 with `out`
+ * empty when the levels go past the root of an absolute path ("/disc.bin":
+ * "/", then 0) or `path` or the folder does not fit in `size` bytes. */
 static int folderOf(const char* path, int up, char* out, size_t size) {
-    snprintf(out, size, "%s", path);
+    if ((size_t)snprintf(out, size, "%s", path) >= size) {
+        out[0] = '\0';
+        return 0;
+    }
     for (int i = 0; i <= up; i++) {
         char* sep = NULL;
         for (char* p = out; *p != '\0'; p++) {
@@ -121,7 +130,18 @@ static int folderOf(const char* path, int up, char* out, size_t size) {
         }
         if (sep == NULL) {
             out[0] = '\0';
-            return i == 0;
+            for (size_t n = 0; i < up; i++, n += 3) {
+                if (n + 3 >= size) {
+                    out[0] = '\0';
+                    return 0;
+                }
+                memcpy(out + n, "../", 4);
+            }
+            return 1;
+        }
+        if (i < up && sep == out) {
+            out[0] = '\0'; /* nothing above the root */
+            return 0;
         }
         if (i < up) {
             *sep = '\0';

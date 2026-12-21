@@ -150,7 +150,9 @@ int pcVersusPhase(int* table, int* config);
  * unused) or a versus
  * battle (the formation; the party's character ids 0..10, 255 none, the
  * first someone; fromSave: the members as the save has them, else as a new
- * game makes them; ignored before a game is loaded). pcArenaMatchPhase:
+ * game makes them; ignored before a game is loaded) or a minigame (table:
+ * minigame.h's MINIGAME_*; config: its terms, pcMinigameTerms; party unused;
+ * fromSave: the kept game's party plays). pcArenaMatchPhase:
  * ARENA_PHASE_IDLE, PENDING (asked: at the next vblank), IN (the match runs)
  * or LEAVING (the kept game comes back), and the match's kind. */
 enum {
@@ -159,6 +161,7 @@ enum {
     ARENA_MATCH_MIRROR = 3, /* a versus battle against a copy of the party */
     ARENA_MATCH_ROSTER = 5, /* a player-built enemy roster */
     ARENA_MATCH_PARTY = 4,  /* party vs party: each player's party from a save (pcArenaMatchStartParty) */
+    ARENA_MATCH_MINIGAME = 6, /* a field minigame (minigame.h): table the minigame, config its terms */
 };
 int pcArenaMatchAvailable(const char** why); /* 0 with why (a sentence) where a match cannot start now */
 int pcArenaMatchStart(int kind, int table, int config, const int party[3], int fromSave); /* not ARENA_MATCH_PARTY */

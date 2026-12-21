@@ -245,6 +245,44 @@ static uint8_t* readAll(const char* path, size_t* size, int* tooLarge) {
     return buf;
 }
 
+/* The save at first owns the n blocks of its chain: first DIR_FIRST, the rest
+ * DIR_MIDDLE then a DIR_LAST, and no other file's chain (as far as it goes,
+ * broken or not) reaches one of them. cardFileBlocks checks only that the
+ * links stay on the card, and cardDeleteFile marks whatever the chain
+ * reaches, so a replace may count and free only a chain that passes this. */
+static int ownChain(const uint8_t* data, int first, const int* blocks, int n) {
+    if (n < 1) {
+        return 0; /* a broken chain */
+    }
+    uint8_t mine[CARD_BLOCKS] = {0};
+    for (int i = 0; i < n; i++) {
+        int want = i == 0 ? DIR_FIRST : i == n - 1 ? DIR_LAST : DIR_MIDDLE;
+        if (data[blocks[i] * CARD_FRAME] != want) {
+            return 0;
+        }
+        mine[blocks[i]] = 1;
+    }
+    for (int b = 1; b < CARD_BLOCKS; b++) {
+        if (b == first || data[b * CARD_FRAME] != DIR_FIRST) {
+            continue;
+        }
+        uint8_t seen[CARD_BLOCKS] = {0};
+        for (int c = b; c >= 1 && c < CARD_BLOCKS && !seen[c];) {
+            if (mine[c]) {
+                return 0;
+            }
+            seen[c] = 1;
+            const uint8_t* f = data + c * CARD_FRAME;
+            int next = f[8] | f[9] << 8;
+            if (next == 0xFFFF) {
+                break;
+            }
+            c = next + 1;
+        }
+    }
+    return 1;
+}
+
 int cardImportSave(uint8_t* data, const char* path, int replace, char* err, size_t errSize) {
     size_t size;
     int tooLarge;
@@ -303,11 +341,19 @@ int cardImportSave(uint8_t* data, const char* path, int replace, char* err, size
         free(buf);
         return -1;
     }
-    /* Room first, so a failed replace leaves the old save. */
+    /* Room first, so a failed replace leaves the old save; the old save's
+     * blocks count only when its chain is its own (ownChain), as export
+     * refuses a broken chain: a damaged one would count a free block twice,
+     * or delete (and then overwrite) another save's block. */
     int oldBlocks[CARD_BLOCKS];
     int have = old != 0 ? cardFileBlocks(data, old, oldBlocks, CARD_BLOCKS) : 0;
-    if (cardFreeBlocks(data) + (have > 0 ? have : 0) < nblocks) {
-        say(err, errSize, "%d free blocks, %s needs %d", cardFreeBlocks(data) + (have > 0 ? have : 0), name, nblocks);
+    if (old != 0 && !ownChain(data, old, oldBlocks, have)) {
+        say(err, errSize, "%s: refused, %s on the card has a damaged block chain", path, name);
+        free(buf);
+        return 0;
+    }
+    if (cardFreeBlocks(data) + have < nblocks) {
+        say(err, errSize, "%d free blocks, %s needs %d", cardFreeBlocks(data) + have, name, nblocks);
         free(buf);
         return 0;
     }

@@ -13689,3 +13689,63 @@ msgstr "ゲーム速度アップ：オフ"
 #, c-format
 msgid "Battle speed %dx / Field speed %dx"
 msgstr "バトル速度 %d倍 / フィールド速度 %d倍"
+
+#: port/src/extras/modes.cpp
+msgid "Minigames"
+msgstr "ミニゲーム"
+
+#: port/src/extras/modes.cpp
+msgid "Play the game's minigames from anywhere."
+msgstr "ゲーム内のミニゲームをどこからでも遊べます。"
+
+#: port/src/ui/arena.cpp
+msgid "Card game"
+msgstr "カードゲーム"
+
+#: port/src/ui/arena.cpp
+msgid "Man in the beer hall"
+msgstr "ビアホールの男"
+
+#: port/src/ui/arena.cpp
+msgid "Big Joe"
+msgstr "ビッグジョー"
+
+#: port/src/ui/arena.cpp
+msgid "Queenie"
+msgstr "アネゴ"
+
+#: port/src/ui/arena.cpp
+msgid "Kanna"
+msgstr "カンナ"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "Minigame"
+msgstr "ミニゲーム"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The Thames' card game. Walk to one of your cards: L1 plays it on the left "
+"pile, R1 on the right, if it is one above or below the pile's card. On an "
+"empty place, either button draws your next card. The first to play every "
+"card wins. Select quits."
+msgstr ""
+"タムズのカードゲームです。自分のカードの上まで歩きます: 場のカードより 1 つ上か下なら、L1 で左の場に、R1 "
+"で右の場に出せます。手元の空いた所では、どちらのボタンでも次のカードを引きます。先にカードをすべて出したほうの勝ちです。Select でやめます。"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "Opponent"
+msgstr "対戦相手"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The COM plays as one of the game's own card players, from the easiest to "
+"the hardest."
+msgstr "COM がゲーム本来のカードゲームの相手の 1 人になります。弱い相手から強い相手の順です。"
+
+#: port/src/ui/arena.cpp
+msgid "Nothing won or lost is kept. After a game, choose Rematch or Leave."
+msgstr "勝って得たものも、負けて失ったものも残りません。試合後は再戦するか抜けるかを選びます。"
+
+#: port/src/ui/arena.cpp
+msgid "Boy at the supply entrance"
+msgstr "物資入口の少年"

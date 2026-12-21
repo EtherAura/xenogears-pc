@@ -14874,3 +14874,70 @@ msgstr "Velocità di gioco disattivata"
 #, c-format
 msgid "Battle speed %dx / Field speed %dx"
 msgstr "Battaglia %dx / Campo %dx"
+
+#: port/src/extras/modes.cpp
+msgid "Minigames"
+msgstr "Minigiochi"
+
+#: port/src/extras/modes.cpp
+msgid "Play the game's minigames from anywhere."
+msgstr "Gioca ai minigiochi del gioco da qualsiasi punto."
+
+#: port/src/ui/arena.cpp
+msgid "Card game"
+msgstr "Gioco di carte"
+
+#: port/src/ui/arena.cpp
+msgid "Boy at the supply entrance"
+msgstr "Ragazzo all'ingresso merci"
+
+#: port/src/ui/arena.cpp
+msgid "Man in the beer hall"
+msgstr "Uomo nella birreria"
+
+#: port/src/ui/arena.cpp
+msgid "Big Joe"
+msgstr "Big Joe"
+
+#: port/src/ui/arena.cpp
+msgid "Queenie"
+msgstr "Queenie"
+
+#: port/src/ui/arena.cpp
+msgid "Kanna"
+msgstr "Kanna"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "Minigame"
+msgstr "Minigioco"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The Thames' card game. Walk to one of your cards: L1 plays it on the left "
+"pile, R1 on the right, if it is one above or below the pile's card. On an "
+"empty place, either button draws your next card. The first to play every "
+"card wins. Select quits."
+msgstr ""
+"Il gioco di carte della Thames. Cammina fino a una delle tue carte: L1 la "
+"gioca sulla pila di sinistra, R1 su quella di destra, se vale uno in più o "
+"uno in meno della carta della pila. Su un posto vuoto, l'uno o l'altro "
+"tasto pesca la tua prossima carta. Vince chi gioca per primo tutte le sue "
+"carte. Select abbandona la partita."
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "Opponent"
+msgstr "Avversario"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The COM plays as one of the game's own card players, from the easiest to "
+"the hardest."
+msgstr ""
+"Il COM gioca nei panni di uno dei giocatori di carte del gioco, dal più "
+"facile al più difficile."
+
+#: port/src/ui/arena.cpp
+msgid "Nothing won or lost is kept. After a game, choose Rematch or Leave."
+msgstr ""
+"Niente di ciò che vinci o perdi viene conservato. Dopo una partita, scegli "
+"Rematch o Leave."

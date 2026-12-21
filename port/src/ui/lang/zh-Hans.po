@@ -13514,3 +13514,63 @@ msgstr "游戏加速已关闭"
 #, c-format
 msgid "Battle speed %dx / Field speed %dx"
 msgstr "战斗速度 %d 倍 / 地图速度 %d 倍"
+
+#: port/src/extras/modes.cpp
+msgid "Minigames"
+msgstr "小游戏"
+
+#: port/src/extras/modes.cpp
+msgid "Play the game's minigames from anywhere."
+msgstr "从任何地方都能玩游戏中的小游戏。"
+
+#: port/src/ui/arena.cpp
+msgid "Card game"
+msgstr "纸牌游戏"
+
+#: port/src/ui/arena.cpp
+msgid "Boy at the supply entrance"
+msgstr "补给入口的男孩"
+
+#: port/src/ui/arena.cpp
+msgid "Man in the beer hall"
+msgstr "啤酒馆里的男人"
+
+#: port/src/ui/arena.cpp
+msgid "Big Joe"
+msgstr "Big Joe"
+
+#: port/src/ui/arena.cpp
+msgid "Queenie"
+msgstr "Queenie"
+
+#: port/src/ui/arena.cpp
+msgid "Kanna"
+msgstr "Kanna"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "Minigame"
+msgstr "小游戏"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The Thames' card game. Walk to one of your cards: L1 plays it on the left "
+"pile, R1 on the right, if it is one above or below the pile's card. On an "
+"empty place, either button draws your next card. The first to play every "
+"card wins. Select quits."
+msgstr ""
+"Thames 上的纸牌游戏。走到你的一张牌上：按 L1 将它打到左边的牌堆，按 R1 打到右边的牌堆，前提是它的点数比该牌堆上的牌大 1 或小 "
+"1。在空位上，按任一按键都会抽出你的下一张牌。先打完所有牌的一方获胜。按 Select 退出。"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "Opponent"
+msgstr "对手"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The COM plays as one of the game's own card players, from the easiest to "
+"the hardest."
+msgstr "COM 扮演游戏原有的纸牌对手之一，由易到难排列。"
+
+#: port/src/ui/arena.cpp
+msgid "Nothing won or lost is kept. After a game, choose Rematch or Leave."
+msgstr "赢得或输掉的东西都不会保留。每局结束后，选择 Rematch 或 Leave。"

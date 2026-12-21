@@ -57,7 +57,11 @@
 #    schema of each engine in it, SDL3.dll, the licences of every library,
 #    glslang's and dav1d's included), and no other executable. A stage holding
 #    xenogears-enhanced.exe, the second executable of releases that had one for
-#    each engine, is refused;
+#    each engine, is refused. A build around the four parts (the US build with
+#    XG_BOTH_RELEASES, its CMakeCache.txt says) also holds the Japanese
+#    release's two engines: its stage has their schemas too, the linked check
+#    reads its jp/ and jp-enhanced/ builds, its audit both discs' images, and
+#    each of the four schemas is checked;
 # 6. for the executable and SDL3: its Release CMake build (the executable's is
 #    the build of both engines, with the Enhanced engine's build inside it) and
 #    the linked executable against the seal of its link map (<exe>.payload.json:
@@ -172,6 +176,14 @@ STAGE_FILES = {"xenogears.exe", "SDL3.dll", "COPYING.txt", "README.txt",
 # The second executable of releases that had one for each engine: never in a stage.
 FORMER = "xenogears-enhanced.exe"
 EXECUTABLES = set(AUDIT_TARGETS.values())
+# The build around the four parts (XG_ENGINE=both, XG_BOTH_RELEASES true: port/CMakeLists.txt), the US build: the
+# Japanese release's two engines are parts of its executable too, from the builds inside it (folder: engine), and it
+# installs their two state schemas besides, under the names those parts look for. The auditor reads it against both
+# releases' module images and says so in its heading (tools/payloadcheck.py), with the groups of HEADING.
+JP_BUILDS = {"jp": "original", "jp-enhanced": "enhanced"}
+JP_SCHEMAS = ("xenogears-jp.xgschema", "xenogears-enhanced-jp.xgschema")
+HEADING_FOUR = re.compile(r"retail module data in (.+) \((US) and JP(, both engines) of both releases\): ([0-9]+) "
+                          r"module images, runs of >= ([0-9]+) bytes")
 
 def names(root, tag, installer):
     try:
@@ -251,6 +263,28 @@ def cmake_true(value):
         return False
     return not (value.isascii() and value.upper() in {"", "0", "OFF", "NO", "FALSE", "N", "IGNORE"})
 
+def cache_text(folder):
+    try:
+        return (Path(folder) / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+def four_part(build):
+    """Whether a build is the one around the four parts: XG_ENGINE=both and XG_BOTH_RELEASES true in its cache
+    (packaging/build_release.py four_part_build reads it the same way). No cache, or none of the option, is not."""
+    text = cache_text(build)
+    return cache_value(text, "XG_ENGINE") == "both" and cmake_true(cache_value(text, "XG_BOTH_RELEASES") or "OFF")
+
+def parts(build, region):
+    """"four" for the build around the four parts, which is the US build, else "one" (a build of one release)."""
+    if four_part(build) and region != "us":
+        fail(f"a build of both releases for {region}: the build around the four parts is the US build")
+    print("four" if four_part(build) else "one")
+
+def modules_both(tree):
+    """The module images the auditor reads an executable of both releases against: the US disc's and the JP's."""
+    print(sum(release_inputs.module_count(tree, region) for region in ("us", "jp")))
+
 def table_sets(build, region):
     """The sets of link tables a build of both engines writes, one line each: the folder --tables-out hands it on
     in (packaging/build_release.py windows_table_sets, keyed as its engine_folders), the folder inside the build
@@ -304,6 +338,16 @@ def linked(build, target, region):
         configured(build, target, dict(game, XG_ENGINE="both"))
         configured(build / "enhanced", f"{target}, the Enhanced engine",
                    dict(game, XG_ENGINE="enhanced", XG_ENGINE_PART="ON"))
+        if four_part(build):
+            # The build around the four parts: the Japanese release's two engines from the builds inside it, each a
+            # JP part of an executable of both releases.
+            if region != "us":
+                fail(f"{target}: a build of both releases for {region}: the build around the four parts is the US build")
+            for inside, engine in JP_BUILDS.items():
+                what = f"{target}, the Japanese release's {engine} engine ({inside}/)"
+                configured(build / inside, what, dict(game, XG_VERSION="JP", XG_ENGINE=engine, XG_ENGINE_PART="ON"))
+                if not cmake_true(cache_value(cache_text(build / inside), "XG_BOTH_RELEASES") or "OFF"):
+                    fail(f"{what}: its build is not a part of an executable of both releases (XG_BOTH_RELEASES)")
     want = sealed_by(build, target)
     if seal.is_symlink() or not seal.is_file():
         fail(f"{target}: no {seal.name} in its build")
@@ -344,8 +388,10 @@ def audit(tree, exe, build, region, count):
     except (OSError, subprocess.TimeoutExpired) as e:
         fail(f"payload audit of {exe}: {e}")
     lines = proc.stdout.splitlines()
-    head = HEADING.fullmatch(lines[0]) if lines else None
     both = exe.name == AUDIT_TARGETS["game"]  # the game's executable: audited as both engines, each with its own objects
+    # The game's executable from the build around the four parts: read as both engines of both releases (count: both
+    # discs' module images, modules-both); any other by the heading of one release.
+    head = (HEADING_FOUR if both and four_part(build) else HEADING).fullmatch(lines[0]) if lines else None
     if sha(exe) != before:
         why = "the executable changed during its audit"
     elif proc.returncode != 0:
@@ -391,8 +437,11 @@ def map_is(path, want):
     if sha(path) != json.loads(want)["map"]:
         fail(f"{path}: not the sealed map")
 
-def stage(stage):
+def stage(stage, build=None):
+    """The stage cmake --install filled: exactly STAGE_FILES, and with build the build around the four parts the
+    Japanese release's two state schemas besides (JP_SCHEMAS)."""
     stage = Path(stage)
+    wanted = STAGE_FILES | (set(JP_SCHEMAS) if build is not None and four_part(build) else set())
     seen = set()
     for here, dirs, files in os.walk(stage):
         if dirs:
@@ -404,13 +453,13 @@ def stage(stage):
             if n.lower() == FORMER:
                 fail(f"stage: {n} is the second executable of releases that had one for each engine; "
                      "a release holds one executable, xenogears.exe, with both engines")
-            if n not in STAGE_FILES:
+            if n not in wanted:
                 fail(f"stage: unexpected file {n}")
             with p.open("rb") as f:
                 if f.read(2) == b"MZ" and n not in EXECUTABLES:
                     fail(f"stage: unexpected executable {n}")
             seen.add(n)
-    missing = sorted(STAGE_FILES - seen)
+    missing = sorted(wanted - seen)
     if missing:
         fail(f"stage: no {', '.join(missing)} (the executable, each engine's state schema and every library "
              "are required)")
@@ -510,7 +559,8 @@ try:
      "copy-tree": copy_tree, "image": image,
      "modules": modules, "linked": linked, "strip-argv": strip_argv, "audit": audit, "same-seal": same_seal,
      "map-is": map_is, "stage": stage, "zipcheck": zipcheck, "schema": schema, "installercheck": installercheck,
-     "only": only, "promote": promote, "table-sets": table_sets}[cmd](*args)
+     "only": only, "promote": promote, "table-sets": table_sets, "parts": parts,
+     "modules-both": modules_both}[cmd](*args)
 except release_inputs.InputError as e:
     fail(str(e))
 PYEOF
@@ -593,17 +643,27 @@ log "Windows dist build of the executable with both engines (SOURCE_DATE_EPOCH=0
 inbuilder env XG_WIN_BUILD="$(inpath "$BUILD")" XG_DEPS_CACHE="$(inpath "$CACHE")" SOURCE_DATE_EPOCH=0 \
     bash "$(inpath "$TREE/tools/build_windows.sh")" "${regionflag[@]}" --dist "${tables[@]}" --engine both \
     "$(inpath "$STAGE")" || die "tools/build_windows.sh --dist failed"
-py stage "$STAGE"
+# A build of one release, or the US build around the four parts (XG_BOTH_RELEASES): its executable holds the
+# Japanese release's two engines too, its stage their two state schemas, and its audit reads both discs' images.
+PARTS="$(py parts "$BUILD" "$REGION")"
+schemas=(xenogears.xgschema xenogears-enhanced.xgschema)
+GAME_COUNT="$COUNT"
+if [ "$PARTS" = four ]; then
+    schemas+=(xenogears-jp.xgschema xenogears-enhanced-jp.xgschema)
+    GAME_COUNT="$(py modules-both "$TREE")"
+    log "The build around the four parts: both engines of both releases ($GAME_COUNT module images, us and jp)"
+fi
+py stage "$STAGE" "$BUILD"
 
 mkdir -p "$AUDIT/all"
 for target in game sdl3; do
     case "$target" in
-        game) build="$BUILD"; name=xenogears.exe ;;
-        sdl3) build="$TREE/tools/toolchain-src/sdl3-mingw/build"; name=SDL3.dll ;;
+        game) build="$BUILD"; name=xenogears.exe; count="$GAME_COUNT" ;;
+        sdl3) build="$TREE/tools/toolchain-src/sdl3-mingw/build"; name=SDL3.dll; count="$COUNT" ;;
     esac
     log "$target: the linked $name against its sealed map"
     sealed="$(py linked "$build" "$target" "$REGION")"
-    bpy audit "$(inpath "$TREE")" "$(inpath "$build/$name")" "$(inpath "$build")" "$REGION" "$COUNT"
+    bpy audit "$(inpath "$TREE")" "$(inpath "$build/$name")" "$(inpath "$build")" "$REGION" "$count"
     strip_cmd=()
     while IFS= read -r a; do strip_cmd+=("$a"); done < <(py strip-argv "$sealed")
     copy="$AUDIT/all/$name"
@@ -620,13 +680,14 @@ for target in game sdl3; do
         || die "$target: sealing the audit copy failed"
     chmod a-w "$copy"
     log "$target: the installed bytes"
-    bpy audit "$(inpath "$TREE")" "$(inpath "$copy")" "$(inpath "$build")" "$REGION" "$COUNT"
+    bpy audit "$(inpath "$TREE")" "$(inpath "$copy")" "$(inpath "$build")" "$REGION" "$count"
     # That audit read the build too (for the game's executable, its map and each engine's part map): still as sealed.
     py same-seal "$build" "$target" "$sealed"
     cmp "$copy" "$STAGE/$name" || die "$target: the staged $name changed after its audit"
     if [ "$target" = game ]; then
-        # Two schemas of the one executable: the Original engine's, then the Enhanced engine's.
-        for schema in xenogears.xgschema xenogears-enhanced.xgschema; do
+        # The schemas of the one executable: the Original engine's, then the Enhanced engine's (and from the build
+        # around the four parts the Japanese release's Original's and Enhanced's).
+        for schema in "${schemas[@]}"; do
             log "$target: $schema against the installed bytes"
             py schema "$TREE" "$STAGE/$schema" "$copy"
         done

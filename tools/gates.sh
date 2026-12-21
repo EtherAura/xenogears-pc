@@ -214,7 +214,8 @@
 #               gate whose tool is private
 #   l10n        the interface catalogs (port/src/ui/lang) against every source that
 #               uses ui/l10n.h: none new, stale or untranslated, a glyph for every
-#               character (tools/l10n.py check --glyphs)
+#               character, no unchanged entry moved or rewrapped against HEAD
+#               (tools/l10n.py check --glyphs)
 #   tool-manifest every tools/test_*.py, test_*.sh and check_*.py is in tools/tool_tests.toml,
 #               which says what runs it (a gate, a port test, the runner below) or why
 #               nothing does (tools/tool_tests.py --check)

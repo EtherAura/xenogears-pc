@@ -1055,6 +1055,84 @@ static void testMcsRoom(void) {
     remove(path);
 }
 
+/* Block b's next link to block to (the frame keeps a valid checksum). */
+static void linkTo(uint8_t* card, int b, int to) {
+    int next = to - 1;
+    card[b * CARD_FRAME + 8] = (uint8_t)next;
+    card[b * CARD_FRAME + 9] = (uint8_t)(next >> 8);
+    cardSetFrameChecksum(card + b * CARD_FRAME);
+}
+
+/* A replace whose old save's chain is not its own is refused, the card
+ * unchanged (xg-ynfde): a chain into a free frame would count that block
+ * twice and leave the old save deleted when the new one does not fit; one
+ * into another save's block would delete that save and overwrite its block;
+ * a broken chain is refused as export refuses it. */
+static void testMcsReplaceDamaged(void) {
+    static uint8_t card[CARD_SIZE], before[CARD_SIZE];
+    static const char* const path = "card_savestest-damaged.mcs";
+    static const char* const name = "BASLUS-00999TWO";
+    static const char* const damaged = "BASLUS-00999TWO on the card has a damaged block chain";
+    char err[1200];
+    size_t size;
+    int chain[CARD_BLOCKS];
+
+    /* (a) a one-block save at block 1 linked to block 15, a free frame: 1 free block + 2 looked like room for 3 */
+    cardFormatImage(card);
+    CHECK(cardCreateFile(card, name, 1, NULL) == 1);
+    patternBlock(card + 1 * CARD_BLOCK, 5, 0);
+    fillCard(card, 1);
+    CHECK(cardFreeBlocks(card) == 1 && card[15 * CARD_FRAME] == DIR_FREE);
+    linkTo(card, 1, 15);
+    CHECK(cardFileBlocks(card, 1, chain, CARD_BLOCKS) == 2 && chain[1] == 15);
+    makeMcs(name, 3, 3, 7, &size);
+    writeBytes(path, mcsFile, size);
+    refused(card, path, 1, damaged);
+
+    /* (b) a one-block save at block 1 linked into BASLUS-00999F00's block, a 2-block replace */
+    cardFormatImage(card);
+    CHECK(cardCreateFile(card, name, 1, NULL) == 1);
+    patternBlock(card + 1 * CARD_BLOCK, 5, 0);
+    fillCard(card, 2);
+    int f00 = cardFindFile(card, "BASLUS-00999F00");
+    CHECK(f00 == 2 && holdsPattern(card, "BASLUS-00999F00", 1, 100));
+    linkTo(card, 1, f00);
+    CHECK(cardFileBlocks(card, 1, chain, CARD_BLOCKS) == 2 && chain[1] == f00);
+    makeMcs(name, 2, 2, 7, &size);
+    writeBytes(path, mcsFile, size);
+    refused(card, path, 1, damaged);
+    memcpy(before, card, CARD_SIZE);
+    err[0] = '\0';
+    CHECK(cardImportSave(card, path, 1, err, sizeof(err)) == 0);
+    CHECK(memcmp(before, card, CARD_SIZE) == 0);
+    CHECK(cardFindFile(card, "BASLUS-00999F00") == f00 && holdsPattern(card, "BASLUS-00999F00", 1, 100));
+
+    /* (c) a 2-block save whose first block links to another 2-block save's last
+     * block: first, then last, as an own chain reads, but the other save's too */
+    cardFormatImage(card);
+    CHECK(cardCreateFile(card, name, 2, NULL) == 1);              /* blocks 1, 2 */
+    CHECK(cardCreateFile(card, "BASLUS-00999OTHER", 2, NULL) == 3); /* blocks 3, 4 */
+    for (int i = 0; i < 2; i++) patternBlock(card + (3 + i) * CARD_BLOCK, 11, i);
+    linkTo(card, 1, 4);
+    CHECK(cardFileBlocks(card, 1, chain, CARD_BLOCKS) == 2 && chain[1] == 4 && card[4 * CARD_FRAME] == DIR_LAST);
+    makeMcs(name, 2, 2, 7, &size);
+    writeBytes(path, mcsFile, size);
+    refused(card, path, 1, damaged);
+    CHECK(holdsPattern(card, "BASLUS-00999OTHER", 2, 11));
+
+    /* (d) a broken chain: the first block links past the directory */
+    cardFormatImage(card);
+    CHECK(cardCreateFile(card, name, 2, NULL) == 1);
+    card[1 * CARD_FRAME + 8] = CARD_BLOCKS + 4;
+    card[1 * CARD_FRAME + 9] = 0;
+    cardSetFrameChecksum(card + 1 * CARD_FRAME);
+    CHECK(cardFileBlocks(card, 1, chain, CARD_BLOCKS) < 0);
+    makeMcs(name, 1, 1, 7, &size);
+    writeBytes(path, mcsFile, size);
+    refused(card, path, 1, damaged);
+    remove(path);
+}
+
 /* No file at path. */
 static int absent(const char* path) {
     FILE* f = fopen(path, "rb");
@@ -1496,6 +1574,7 @@ int main(int argc, char** argv) {
     testMcs54();
     testMcsMalformed();
     testMcsRoom();
+    testMcsReplaceDamaged();
     testMcsExportRefused();
     testFs();
     testCardCommand();

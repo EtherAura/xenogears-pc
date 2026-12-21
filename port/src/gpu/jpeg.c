@@ -5,7 +5,8 @@
  * the inverse DCT of A.3.3, and the JFIF YCbCr to RGB equations.
  *
  * Every block's coefficients are kept until the last scan, then each block
- * is dequantized and transformed into its component's plane, and the planes
+ * is dequantized (by the table its component had at its first scan) and
+ * transformed into its component's plane, and the planes
  * (scaled up by their sampling factors, nearest sample) are converted to
  * RGBA. The entropy-coded data is read through a bit reader that drops the
  * stuffed zero after each 0xFF and stops at a marker, giving zeros after it
@@ -44,6 +45,8 @@ typedef struct {
     int16_t* coef;
     int pred;
     int td, ta;
+    int qset;       /* q holds the component's table (latchQuant) */
+    uint16_t q[64]; /* natural order */
 } Comp;
 
 typedef struct {
@@ -542,6 +545,23 @@ static int quantTables(Dec* d, const uint8_t* s, unsigned len) {
     return 1;
 }
 
+/* A component's quantization table, copied at its first scan: T.81 B.2.2
+ * (Tqi) has it installed by the time the component's scans are decoded, and
+ * lets its destination take a new table once they are done, so a later DQT
+ * leaves it as it is. A component never scanned takes the table there is when
+ * the picture is built. */
+static int latchQuant(Dec* d, Comp* c) {
+    if (c->qset) {
+        return 1;
+    }
+    if (!d->qdef[c->tq]) {
+        return fail(d, "a component's quantization table is not defined");
+    }
+    memcpy(c->q, d->q[c->tq], sizeof(c->q));
+    c->qset = 1;
+    return 1;
+}
+
 static int startOfScan(Dec* d, const uint8_t* s, unsigned len, size_t* pos) {
     if (!d->frame) {
         return fail(d, "a scan before the frame header");
@@ -601,6 +621,11 @@ static int startOfScan(Dec* d, const uint8_t* s, unsigned len, size_t* pos) {
             return fail(d, "a scan with a Huffman table not defined");
         }
     }
+    for (int i = 0; i < ns; i++) {
+        if (!latchQuant(d, sc[i])) {
+            return 0;
+        }
+    }
     scan(d, sc, ns, ss, se, ah, al, pos);
     return !d->failed;
 }
@@ -626,10 +651,10 @@ static uint8_t sample(float v) {
     return (uint8_t)(i < 0 ? 0 : i > 255 ? 255 : i);
 }
 
-/* A component's blocks, dequantized and transformed, into its plane (bw x
- * bh blocks of 8 x 8 samples). */
-static void plane(Dec* d, const Comp* c, uint8_t* out) {
-    const uint16_t* q = d->q[c->tq];
+/* A component's blocks, dequantized (by its latched table) and transformed,
+ * into its plane (bw x bh blocks of 8 x 8 samples). */
+static void plane(const Comp* c, uint8_t* out) {
+    const uint16_t* q = c->q;
     size_t stride = (size_t)c->bw * 8;
     for (int by = 0; by < c->bh; by++) {
         for (int bx = 0; bx < c->bw; bx++) {
@@ -678,9 +703,8 @@ static uint8_t clamp8(int v) {
 static uint8_t* picture(Dec* d) {
     idctInit();
     for (int i = 0; i < d->ncomp; i++) {
-        if (!d->qdef[d->comp[i].tq]) {
-            fail(d, "a component's quantization table is not defined");
-            return NULL;
+        if (!latchQuant(d, &d->comp[i])) {
+            return NULL; /* never scanned, and no table */
         }
     }
     uint8_t* planes[4] = {NULL};
@@ -693,7 +717,7 @@ static uint8_t* picture(Dec* d) {
         cols[i] = malloc(sizeof(int) * (size_t)d->width);
         ok = planes[i] != NULL && cols[i] != NULL;
         if (ok) {
-            plane(d, c, planes[i]);
+            plane(c, planes[i]);
             for (int x = 0; x < d->width; x++) {
                 cols[i][x] = x * c->h / d->hmax;
             }

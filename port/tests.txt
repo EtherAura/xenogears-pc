@@ -14,6 +14,8 @@
 
 arena_introtest              plain
 arenaloadouttest            plain
+arenaprompttest             plain
+arenaprompttest_jp          plain
 arenarulestest              plain
 autoresolutiontest          plain
 backlogtest                 plain
@@ -214,10 +216,12 @@ imagejobtest                plain
 interpolationgputest        planned
 interpolationtest           plain
 jpegtest                    plain
+kromtest                    plain
 lzsstest                    plain
 mdectest                    plain
 mdec_pressworldtest         plain
 partswaptest                plain
+minigametest                plain
 mixeditemstest              plain
 model_geometrytest          plain
 modelconverttest            plain
@@ -226,7 +230,9 @@ moviepacktest               planned
 movievideotest              planned
 netplay_packettest          plain
 netplay_settingstest        plain
+netplaylaunchtest           plain
 netplaytest                 plain
+nettest                     plain
 orderedgputest              plain
 orderedtest                 plain
 pad_profiletest             planned
@@ -286,6 +292,7 @@ texturepackgputest          planned
 texturepacktest             planned
 texturetest                 plain
 thin_geometrytest           plain
+todotest                    plain
 touchsettings_test          settings
 touchtest                   plain
 transitiontest              planned
@@ -314,6 +321,7 @@ ui_arena_partyoutputtest  plain
 ui_arena_saverefreshtest   plain
 ui_arena_partyreasontest    plain
 ui_shader_presettest        plain
+uidatatest                  plain
 updatechecktest             plain
 updateinstalltest           plain
 updatemanifesttest          plain

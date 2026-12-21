@@ -6,7 +6,9 @@
  * written and read back must give every text's bytes exactly; with both
  * releases' images, which tables they number alike. A translation's images,
  * when given (never in bin/): Atelier's French battle words, Helsionium's
- * German status labels on the US and the JP menu tables.
+ * German status labels on the US and the JP menu tables. A pack's picture
+ * PNGs (gametext_picture.c drawPng, the file included whole): a valid one
+ * drawn, a damaged one refused before SDL's loader sees it.
  *
  *   gametexttest DIR [US-DISC1 [JP-DISC1 [ATELIER-DISC1|- [HELSIONIUM-DISC1]]]]
  */
@@ -36,6 +38,25 @@ int gameTextPictures(int category) { (void)category; return 0; }
 GtImage* gtCategoryImage(int category, int disc) { (void)category; (void)disc; return NULL; }
 GtPack* gtCategoryPack(int category) { (void)category; return NULL; }
 void* allocateHeap(int size, int flags) { (void)flags; return malloc((size_t)size); }
+
+/* gametext_picture.c whole (drawPng is static), its calls of SDL's PNG
+ * loaders counted: a refused PNG must never reach them. */
+static int pngLoads;
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+static SDL_Surface* countedLoadPNG_IO(SDL_IOStream* io, bool closeio) {
+    pngLoads++;
+    return SDL_LoadPNG_IO(io, closeio);
+}
+static SDL_Surface* countedLoadPNG(const char* path) {
+    pngLoads++;
+    return SDL_LoadPNG(path);
+}
+#define SDL_LoadPNG_IO countedLoadPNG_IO
+#define SDL_LoadPNG countedLoadPNG
+#endif
+#include "system/gametext_picture.c"
+#undef SDL_LoadPNG_IO
+#undef SDL_LoadPNG
 
 static int checks, failed;
 #define CHECK(c)                                                              \
@@ -619,6 +640,61 @@ static void pictureSnapshots(void) {
     CHECK(!gtPictureSnapshot(texture, sizeof(texture), texture, sizeof(texture), GT_PICTURE_TEXTURES, &size));
 }
 
+/* A pack's PNG over a 4-bit picture (drawPng): the PNG the pack export writes
+ * is drawn, its indices; the same file with its IDAT declaring more bytes
+ * than the file holds is refused (0, the picture as it was) before SDL's
+ * loader is called (it would allocate the declared length first; xg-pj28). */
+static void picturePngs(const char* dir) {
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    enum { W = 8, H = 4, ROW = W / 2 };
+    uint8_t disc[ROW * H], given[ROW * H], before[ROW * H];
+    for (int i = 0; i < ROW * H; i++) {
+        disc[i] = (uint8_t)(i * 0x11);         /* both nibbles i & 15 */
+        given[i] = (uint8_t)(0xF0 - i * 0x13); /* other indices */
+    }
+    Picture p = {0}, pack = {0};
+    p.bpp = 4, p.w = W, p.h = H, p.colors = 16;
+    for (int k = 0; k < 16; k++) p.pal[k] = (uint16_t)(k ? 0x8000 | k * 0x0421 : 0);
+    pack = p;
+    p.pixels = disc;
+    pack.pixels = given;
+    char path[4096], longChunk[4096];
+    snprintf(path, sizeof(path), "%s/picture-png.png", dir);
+    snprintf(longChunk, sizeof(longChunk), "%s/picture-png-long-chunk.png", dir);
+    CHECK(writePng(path, &pack));
+    int loads = pngLoads;
+    CHECK(drawPng(path, &p) == 1 && pngLoads == loads + 1);
+    CHECK(!memcmp(disc, given, sizeof(disc)));
+
+    /* the same PNG, its IDAT's length raised past the end of the file */
+    size_t n = 0;
+    uint8_t* file = SDL_LoadFile(path, &n);
+    size_t at = 8, idat = 0;
+    while (file != NULL && at + 12 <= n && !idat) {
+        uint32_t len = (uint32_t)file[at] << 24 | file[at + 1] << 16 | file[at + 2] << 8 | file[at + 3];
+        if (!memcmp(file + at + 4, "IDAT", 4)) idat = at;
+        else at += 12 + (size_t)len;
+    }
+    CHECK(idat > 0);
+    if (idat > 0) {
+        uint32_t len = (uint32_t)(n - idat); /* 8 bytes past the end with no CRC counted */
+        file[idat] = (uint8_t)(len >> 24), file[idat + 1] = (uint8_t)(len >> 16);
+        file[idat + 2] = (uint8_t)(len >> 8), file[idat + 3] = (uint8_t)len;
+        CHECK(SDL_SaveFile(longChunk, file, n));
+        for (int i = 0; i < ROW * H; i++) disc[i] = before[i] = (uint8_t)(i * 0x11);
+        loads = pngLoads;
+        CHECK(drawPng(longChunk, &p) == 0);
+        CHECK(pngLoads == loads); /* SDL never saw it */
+        CHECK(!memcmp(disc, before, sizeof(disc)));
+        /* the valid file is still drawn after the refusal */
+        CHECK(drawPng(path, &p) == 1 && !memcmp(disc, given, sizeof(disc)));
+    }
+    SDL_free(file);
+#else
+    (void)dir;
+#endif
+}
+
 static void statusLabels(void) {
     enum { OFFSETS_END = 4 + 2 * 385, MAP_START = OFFSETS_END + 8,
            FIRST_SPRITE = MAP_START + 2 * PC_STATUS_LABEL_COUNT };
@@ -736,6 +812,7 @@ int main(int argc, char** argv) {
     ownFont(argv[1]);
     proportionalPrint();
     pictureSnapshots();
+    picturePngs(argv[1]);
     statusLabels();
     for (int i = 2; i < argc && i <= 3; i++) roundTrip(argv[1], argv[i]); /* US disc 1, JP disc 1 */
     if (argc > 3) releaseTables(argv[2], argv[3]);

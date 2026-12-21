@@ -159,18 +159,19 @@ size_t statePack(const uint8_t* in, size_t n, uint8_t* out) {
     return op;
 }
 
-/* An extra length; -1 past the end of the input. */
-static long getLength(const uint8_t* in, size_t size, size_t* ip) {
-    long n = 0;
+/* An extra length (a count past 15) added to *n; 0 past the end of the input. */
+static int getLength(const uint8_t* in, size_t size, size_t* ip, size_t* n) {
+    long more = 0;
     uint8_t b;
     do {
         if (*ip >= size) {
-            return -1;
+            return 0;
         }
         b = in[(*ip)++];
-        n += b;
-    } while (b == 255 && n < (1L << 30));
-    return n;
+        more += b;
+    } while (b == 255 && more < (1L << 30));
+    *n += (size_t)more;
+    return 1;
 }
 
 static int unpackBlock(const uint8_t* in, size_t size, uint8_t* out, size_t raw) {
@@ -178,12 +179,8 @@ static int unpackBlock(const uint8_t* in, size_t size, uint8_t* out, size_t raw)
     while (ip < size) {
         uint8_t token = in[ip++];
         size_t nlit = token >> 4;
-        if (nlit == 15) {
-            long more = getLength(in, size, &ip);
-            if (more < 0) {
-                return 0;
-            }
-            nlit += (size_t)more;
+        if (nlit == 15 && !getLength(in, size, &ip, &nlit)) {
+            return 0;
         }
         if (nlit > size - ip || nlit > raw - op) {
             return 0;
@@ -200,12 +197,8 @@ static int unpackBlock(const uint8_t* in, size_t size, uint8_t* out, size_t raw)
         size_t distance = (size_t)in[ip] | (size_t)in[ip + 1] << 8;
         ip += 2;
         size_t len = (size_t)(token & 15) + MIN_MATCH;
-        if ((token & 15) == 15) {
-            long more = getLength(in, size, &ip);
-            if (more < 0) {
-                return 0;
-            }
-            len += (size_t)more;
+        if ((token & 15) == 15 && !getLength(in, size, &ip, &len)) {
+            return 0;
         }
         if (distance == 0 || distance > op || len > raw - op) {
             return 0;

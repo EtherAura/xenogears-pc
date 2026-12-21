@@ -852,6 +852,61 @@ class ReleaseTests(unittest.TestCase):
                     release.linux_tables(work, root / "tree", root / "ubuntu", "v2026.11.0", "d1")
                 self.assertFalse(list(work.rglob(release.RECORD)))
 
+    def test_four_part_linux_tables_are_audited_as_both_releases_and_record_all_four_sets(self):
+        """linux_tables() of the US build around the four parts (its cache says XG_BOTH_RELEASES): the one executable
+        audited once as both engines of both releases, against both discs' module images, then recorded with all
+        four sets (engine_folders(folder, four_part=True)). Audited as an executable of one release, or against one
+        disc's images, it has not passed and nothing is recorded."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            counts = {"us": 25, "jp": 24}
+
+            def builder(rootfs, tree, build, *command, out=None, writable=False):
+                self.installed(build / "us-stage")
+                self.four_part_build(build / "us-both", "linux")
+                (build / "us-both/CMakeCache.txt").write_text(self.FOUR_PART_CACHE)
+
+            def tables(name, auditor):
+                work = root / name
+                work.mkdir()
+                with patch.object(release.release_inputs, "module_count",
+                                  side_effect=lambda tree, region: counts[region]), \
+                     patch.object(release, "builder", side_effect=builder), \
+                     patch.object(release.subprocess, "run", side_effect=auditor), \
+                     contextlib.redirect_stdout(io.StringIO()) as said:
+                    return work, release.linux_tables(work, root / "tree", root / "ubuntu", "v2026.11.0", "d1"), \
+                        said.getvalue()
+
+            both = "US and JP, both engines of both releases"
+            audits = []
+            work, builds, said = tables("four", self.audited(audits, count=49, what=both))
+            folder = work / "tables/us-both"
+            self.assertEqual(builds, [folder])
+            self.assertEqual(len(audits), 1)  # one executable, one audit
+            self.assertEqual(audits[0][audits[0].index("python3"):], [
+                "python3", "-E", "-s", "-B", "/work/source/tools/payloadcheck.py", "--exe", "/work/build/us-stage/bin/xenogears",
+                "--build", "/work/build/us-both", "--ver", "us", "--dist"])
+            made = hashlib.sha256(b"one executable").hexdigest()
+            record = {"version": 1, "file": "bin/xenogears", "sha256": made, "sources": "d1"}
+            folders = release.engine_folders(folder, four_part=True)
+            self.assertEqual(list(folders), ["original", "enhanced", "jp-original", "jp-enhanced"])
+            for key, part in folders.items():
+                self.assertEqual(json.loads((part / "link-tables" / release.RECORD).read_text()), record, key)
+            self.assertEqual(len(list(work.rglob(release.RECORD))), 4)
+            self.assertIn(f"Link tables: us linux {made} (49 module images; payload ok: ", said)
+            for n, (what, auditor) in enumerate((
+                    ("audited as one release's executable", self.audited(audits, count=49)),
+                    ("one disc's images, as one release", self.audited(audits, count=25)),
+                    ("one disc's images", self.audited(audits, count=25, what=both)),
+                    ("another region's images", self.audited(audits, count=49, what="JP, both engines")))):
+                with self.subTest(what=what), \
+                     self.assertRaisesRegex(release.ReleaseError, "payload audit of the us xenogears FAILED"):
+                    tables(f"failed{n}", auditor)
+                self.assertFalse(list((root / f"failed{n}").rglob(release.RECORD)))
+            # the audit of four parts is the US build's
+            with self.assertRaisesRegex(release.ReleaseError, "the build around the four parts is the US build"):
+                release.audit(root / "ubuntu", root / "tree", root / "tables", "jp", 49, four_part=True)
+
     def four_part_build(self, build: Path, platform: str) -> Path:
         """The US build around the four parts (XG_BOTH_RELEASES) with its tables written: the US pair in it and in
         enhanced/, the Japanese release's in jp/ and jp-enhanced/ (port/CMakeLists.txt)."""
@@ -1600,6 +1655,176 @@ class ReleaseTests(unittest.TestCase):
                                       "jp"], capture_output=True, text=True)
             self.assertEqual(refused.returncode, 1)
             self.assertIn("the build around the four parts is the US build", refused.stderr)
+
+    def zip_lib(self, *args) -> subprocess.CompletedProcess:
+        """One command of packaging/build-windows-zip.sh's Python, run as the script runs it."""
+        return subprocess.run([sys.executable, "-I", "-B", "-c", self.script_python(), str(packaging),
+                               *map(str, args)], capture_output=True, text=True)
+
+    ONE_STAGE = ("xenogears.exe", "SDL3.dll", "COPYING.txt", "README.txt", "LICENSE-SDL3.txt", "LICENSE-imgui.txt",
+                 "LICENSE-libchdr.txt", "LICENSE-Jukebox-font.txt", "LICENSE-glslang.txt", "LICENSE-dav1d.txt",
+                 "xenogears.xgschema", "xenogears-enhanced.xgschema")
+    JP_SCHEMAS = ("xenogears-jp.xgschema", "xenogears-enhanced-jp.xgschema")
+
+    def test_windows_zip_stage_takes_the_japanese_schemas_from_a_four_part_build_only(self):
+        """build-windows-zip.sh: parts says four for the US build around the four parts (and refuses one for jp),
+        one otherwise; the stage check wants the Japanese release's two schemas from that build, and from any other
+        build (or none named) exactly the files it always wanted; the script checks all four schemas then, and audits
+        the game's executable against both discs' images (modules-both)."""
+        script = (packaging / "build-windows-zip.sh").read_text()
+        for line in ('PARTS="$(py parts "$BUILD" "$REGION")"', 'py stage "$STAGE" "$BUILD"',
+                     'schemas+=(xenogears-jp.xgschema xenogears-enhanced-jp.xgschema)',
+                     'GAME_COUNT="$(py modules-both "$TREE")"', 'for schema in "${schemas[@]}"; do',
+                     'game) build="$BUILD"; name=xenogears.exe; count="$GAME_COUNT" ;;',
+                     'sdl3) build="$TREE/tools/toolchain-src/sdl3-mingw/build"; name=SDL3.dll; count="$COUNT" ;;'):
+            self.assertIn(line, script)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            one, four = root / "one", root / "four"
+            one.mkdir()
+            four.mkdir()
+            (one / "CMakeCache.txt").write_text("XG_ENGINE:STRING=both\n")
+            (four / "CMakeCache.txt").write_text(self.FOUR_PART_CACHE)
+            self.assertEqual(self.zip_lib("parts", one, "us").stdout, "one\n")
+            self.assertEqual(self.zip_lib("parts", one, "jp").stdout, "one\n")
+            self.assertEqual(self.zip_lib("parts", four, "us").stdout, "four\n")
+            refused = self.zip_lib("parts", four, "jp")
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn("the build around the four parts is the US build", refused.stderr)
+            for n, (build, files, error) in enumerate((
+                    (one, self.ONE_STAGE, None),
+                    (None, self.ONE_STAGE, None),
+                    (four, self.ONE_STAGE + self.JP_SCHEMAS, None),
+                    (one, self.ONE_STAGE + self.JP_SCHEMAS[:1], "stage: unexpected file xenogears-jp.xgschema"),
+                    (None, self.ONE_STAGE + self.JP_SCHEMAS[1:], "stage: unexpected file xenogears-enhanced-jp.xgschema"),
+                    (four, self.ONE_STAGE, "stage: no xenogears-enhanced-jp.xgschema, xenogears-jp.xgschema"),
+                    (four, self.ONE_STAGE + self.JP_SCHEMAS[:1], "stage: no xenogears-enhanced-jp.xgschema "),
+                    (four, self.ONE_STAGE[1:] + self.JP_SCHEMAS, "stage: no xenogears.exe "),
+                    (four, self.ONE_STAGE + self.JP_SCHEMAS + ("xenogears-enhanced.exe",), "second executable"))):
+                stage = root / f"stage{n}"
+                stage.mkdir()
+                for name in files:
+                    (stage / name).write_text(name)
+                with self.subTest(build=build and build.name, files=len(files), error=error):
+                    got = self.zip_lib("stage", stage, *([build] if build else []))
+                    if error is None:
+                        self.assertEqual(got.returncode, 0, got.stderr)
+                        self.assertEqual(sorted(line.split(" ")[1] for line in got.stdout.splitlines()), sorted(files))
+                    else:
+                        self.assertEqual(got.returncode, 1)
+                        self.assertIn(error, got.stderr)
+
+    def linked_build(self, build: Path, four: bool) -> Path:
+        """A linked Windows build of both engines as build-windows-zip.sh's linked check reads it: caches, the
+        executable, its map and part maps under their seal, the install's strip; with four the build around the
+        four parts, the Japanese release's two builds inside it."""
+        game = "CMAKE_BUILD_TYPE:STRING=Release\nXG_DIST:BOOL=ON\n"
+        caches = {".": game + "XG_VERSION:STRING=US\nXG_ENGINE:STRING=both\n" + ("XG_BOTH_RELEASES:BOOL=ON\n" if four else ""),
+                  "enhanced": game + "XG_VERSION:STRING=US\nXG_ENGINE:STRING=enhanced\nXG_ENGINE_PART:BOOL=ON\n"}
+        if four:
+            for inside, engine in (("jp", "original"), ("jp-enhanced", "enhanced")):
+                caches[inside] = (game + f"XG_VERSION:STRING=JP\nXG_ENGINE:STRING={engine}\nXG_ENGINE_PART:BOOL=ON\n"
+                                  "XG_BOTH_RELEASES:BOOL=ON\n")
+        for inside, text in caches.items():
+            (build / inside).mkdir(parents=True, exist_ok=True)
+            (build / inside / "CMakeCache.txt").write_text(text)
+        files = {"exe": "xenogears.exe", "map": "xenogears.exe.map"}
+        parts = {"engine-original.o": "engine-original.o.map", "engine-enhanced.o": "enhanced/engine-enhanced.o.map"}
+        for rel in (*files.values(), *parts.values()):
+            (build / rel).write_text(rel)
+        digest = {rel: hashlib.sha256((build / rel).read_bytes()).hexdigest() for rel in (*files.values(), *parts.values())}
+        (build / "xenogears.exe.payload.json").write_text(json.dumps(
+            {"version": 1, **{key: digest[rel] for key, rel in files.items()},
+             "parts": {key: digest[rel] for key, rel in parts.items()}}))
+        (build / "cmake_install.cmake").write_text(
+            'execute_process(COMMAND "/usr/bin/strip" "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/./xenogears.exe")\n')
+        return build
+
+    def test_windows_zip_linked_check_reads_the_japanese_builds_of_a_four_part_build(self):
+        """build-windows-zip.sh linked: a build of one release is checked as before (its own build and enhanced/,
+        and nothing else read); the build around the four parts besides needs jp/ and jp-enhanced/ to be the
+        Japanese release's Original and Enhanced parts (XG_VERSION=JP, their engine, XG_ENGINE_PART, the same
+        Release dist, XG_BOTH_RELEASES), and is the US build."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for four in (False, True):
+                with self.subTest(four=four):
+                    got = self.zip_lib("linked", self.linked_build(root / f"good{four}", four), "game", "us")
+                    self.assertEqual(got.returncode, 0, got.stderr)
+                    self.assertEqual(json.loads(got.stdout)["strip"], ["/usr/bin/strip"])
+            # one release: a jp/ folder in it is not read, as before
+            build = self.linked_build(root / "one-with-jp", False)
+            (build / "jp").mkdir()
+            (build / "jp/CMakeCache.txt").write_text("XG_VERSION:STRING=US\n")
+            self.assertEqual(self.zip_lib("linked", build, "game", "us").returncode, 0)
+
+            def no_cache(build):
+                (build / "jp-enhanced/CMakeCache.txt").unlink()
+
+            def spoil(inside, old, new):
+                def change(build):
+                    text = (build / inside / "CMakeCache.txt").read_text()
+                    (build / inside / "CMakeCache.txt").write_text(text.replace(old, new))
+                return change
+
+            for n, (change, region, error) in enumerate((
+                    (no_cache, "us", "the Japanese release's enhanced engine (jp-enhanced/): no CMakeCache.txt"),
+                    (spoil("jp", "XG_VERSION:STRING=JP", "XG_VERSION:STRING=US"), "us",
+                     "the Japanese release's original engine (jp/): its build has XG_VERSION=US, not JP"),
+                    (spoil("jp-enhanced", "XG_ENGINE:STRING=enhanced", "XG_ENGINE:STRING=original"), "us",
+                     "(jp-enhanced/): its build has XG_ENGINE=original, not enhanced"),
+                    (spoil("jp", "XG_ENGINE_PART:BOOL=ON", "XG_ENGINE_PART:BOOL=OFF"), "us",
+                     "(jp/): its build has XG_ENGINE_PART=OFF, not ON"),
+                    (spoil("jp", "XG_DIST:BOOL=ON", "XG_DIST:BOOL=OFF"), "us", "(jp/): its build has XG_DIST=OFF"),
+                    (spoil("jp-enhanced", "XG_BOTH_RELEASES:BOOL=ON", "XG_BOTH_RELEASES:BOOL=OFF"), "us",
+                     "(jp-enhanced/): its build is not a part of an executable of both releases"),
+                    (None, "jp", "XG_VERSION=US, not JP"))):
+                build = self.linked_build(root / f"bad{n}", True)
+                if change:
+                    change(build)
+                with self.subTest(error=error):
+                    got = self.zip_lib("linked", build, "game", region)
+                    self.assertEqual(got.returncode, 1)
+                    self.assertIn(error, got.stderr)
+
+    def test_windows_zip_audit_reads_a_four_part_executable_as_both_releases(self):
+        """build-windows-zip.sh audit: the game's executable of a build of one release must be read as both engines
+        of that release, as before; from the build around the four parts as both engines of both releases, against
+        the count given (both discs' images, modules-both). Each heading is refused for the other build."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            tree = root / "tree"
+            (tree / "tools").mkdir(parents=True)
+            (tree / "tools/payloadcheck.py").write_text(
+                "import sys\nfrom pathlib import Path\n"
+                "exe = sys.argv[sys.argv.index('--exe') + 1]\n"
+                "held, count = (Path(__file__).parent / 'said.txt').read_text().split('|')\n"
+                "print(f'retail module data in {exe} ({held}): {count} module images, runs of >= 16 bytes')\n"
+                "print(\"payload ok: generated 0 runs/0 bytes, port 0/0, other 0/0; library 0/0; allowed 3/9, \"\n"
+                "      \"symbol names 1/2, src (game C's own data) 0/0\")\n")
+            one, four = root / "one", root / "four"
+            for build, cache in ((one, "XG_ENGINE:STRING=both\n"), (four, self.FOUR_PART_CACHE)):
+                build.mkdir()
+                (build / "CMakeCache.txt").write_text(cache)
+                (build / "xenogears.exe").write_text("exe")
+            both = "US and JP, both engines of both releases"
+            for build, said, count, error in (
+                    (one, "US, both engines|25", 25, None),
+                    (one, f"{both}|25", 25, "does not name this executable and region"),
+                    (one, "US|25", 25, "did not read it as the executable with both engines"),
+                    (four, f"{both}|49", 49, None),
+                    (four, "US, both engines|49", 49, "does not name this executable and region"),
+                    (four, "US and JP, both engines|49", 49, "does not name this executable and region"),
+                    (four, f"{both}|25", 49, "the auditor read 25 module images (runs of 16), not all 49")):
+                (tree / "tools/said.txt").write_text(said)
+                with self.subTest(build=build.name, said=said):
+                    got = self.zip_lib("audit", tree, build / "xenogears.exe", build, "us", count)
+                    if error is None:
+                        self.assertEqual(got.returncode, 0, got.stderr)
+                        self.assertIn(f"exit 0, {count} module images", got.stdout)
+                    else:
+                        self.assertEqual(got.returncode, 1)
+                        self.assertIn(error, got.stderr)
 
     def packed(self, root: Path, files: dict) -> Path:
         staged, pending = root / "staged", root / "pending"

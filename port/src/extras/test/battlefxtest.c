@@ -166,6 +166,16 @@ int main(void) {
     data[56] = 2; data[45] = 0; CHECK(!xgBattleFxModelSafe(data, 84, 0)); /* truncated packet */
     data[45] = 3; data[44] = 12; CHECK(!xgBattleFxModelSafe(data, 84, 0)); /* packet/primitive mismatch */
     data[44] = 4;
+    u32(data + 12, 0); CHECK(!xgBattleFxModelSafe(data, 84, 0)); /* no sub-buffers */
+    u32(data + 12, 256); CHECK(xgBattleFxModelSafe(data, 84, 0)); /* 256 sub-buffers allowed */
+    u32(data + 12, 257); CHECK(!xgBattleFxModelSafe(data, 84, 0)); /* too many sub-buffers */
+    u32(data + 12, 1);
+    u32(data + 20, 0); CHECK(!xgBattleFxModelSafe(data, 84, 0)); /* no vertices */
+    u32(data + 20, 3);
+    u32(data + 36, 8193); CHECK(!xgBattleFxModelSafe(data, 84, 0)); /* too many packets */
+    u32(data + 36, 1);
+    data[47] = 0x40; CHECK(!xgBattleFxModelSafe(data, 84, 0)); /* not a polygon packet */
+    data[47] = 0x20;
     /* Lit triangle: vertex indices at packet 10,12,14, normal index at 8;
      * normals start at 84, eight bytes each. */
     data[46] = 0; data[54] = 0; data[56] = 1; data[58] = 2;
@@ -183,6 +193,85 @@ int main(void) {
     CHECK(!xgBattleFxModelSafe(NULL, 4, 0));
     CHECK(!xgBattleFxModelSafe(data, 4, -1));
     CHECK(!xgBattleFxModelSafe(data, INT_MIN, 0));
+    {
+        /* The sprite viewer's header: offsets near INT_MAX must not wrap
+         * past the bounds (each leaves four bytes inside the bundle). */
+        XgSpriteHeader h;
+        static uint8_t hb[640];
+        memset(hb, 0, sizeof(hb));
+        u32(hb, 3); u32(hb + 4, 16); u32(hb + 8, 16); u32(hb + 12, 0);
+        CHECK(xgSpriteHeaderRead(hb, 32, 0, -1, &h));
+        CHECK(h.clutAt == 0 && h.colours == 0 && h.palettes == 1); /* native root: zero CLUT header */
+        CHECK(!xgSpriteHeaderRead(NULL, 32, 0, -1, &h));
+        CHECK(!xgSpriteHeaderRead(hb, 15, 0, -1, &h));
+        u32(hb + 4, 0x7FFFFFFEu); CHECK(!xgSpriteHeaderRead(hb, 32, 0, -1, &h));
+        u32(hb + 4, 0x80000000u); CHECK(!xgSpriteHeaderRead(hb, 32, 0, -1, &h));
+        u32(hb + 4, 15); CHECK(!xgSpriteHeaderRead(hb, 32, 0, -1, &h)); /* inside the member table */
+        u32(hb + 4, 16);
+        u32(hb + 8, 0x7FFFFFFDu); CHECK(!xgSpriteHeaderRead(hb, 32, 0, -1, &h));
+        u32(hb + 8, 16);
+        u32(hb + 12, 0x7FFFFFFFu); CHECK(!xgSpriteHeaderRead(hb, 32, 0, -1, &h));
+        u32(hb + 12, 8); CHECK(!xgSpriteHeaderRead(hb, 32, 0, -1, &h)); /* non-zero, inside the member table */
+        u32(hb + 12, 28); CHECK(xgSpriteHeaderRead(hb, 32, 0, -1, &h)); /* CLUT header ends at 32 */
+        u32(hb + 12, 29); CHECK(!xgSpriteHeaderRead(hb, 32, 0, -1, &h));
+        u32(hb + 12, 0);
+        u32(hb, 17);
+        CHECK(!xgSpriteHeaderRead(hb, 32, 0, -1, &h));
+        CHECK(xgSpriteHeaderRead(hb, 32, 1, -1, &h)); /* native effects: up to 64 members */
+        u32(hb, 65);
+        CHECK(!xgSpriteHeaderRead(hb, 32, 1, -1, &h));
+        /* Palettes: CLUT header at 24, its table from 28; the byte count is
+         * 64-bit, so a huge header clamps instead of wrapping. */
+        memset(hb, 0, sizeof(hb));
+        u32(hb, 3); u32(hb + 4, 16); u32(hb + 8, 20); u32(hb + 12, 24);
+        hb[16] = 0xC5;              /* 5 animations (low 6 bits) */
+        hb[20] = 3; hb[21] = 0x80;  /* 3 frames, pre-baked */
+        hb[24] = hb[25] = hb[26] = hb[27] = 0xFF; /* rows 0xFFFF, palettes - 1 0xFFFF */
+        CHECK(xgSpriteHeaderRead(hb, 48, 0, -1, &h));
+        CHECK(h.anims == 5 && h.frames == 3 && h.prebaked == 1);
+        CHECK(h.colours == 1048560 && h.palettes == 1); /* the 32-bit product wrapped and kept 65536 */
+        hb[24] = 1; hb[25] = hb[26] = hb[27] = 0; /* one row, one palette: 32 bytes */
+        CHECK(xgSpriteHeaderRead(hb, 60, 0, -1, &h) && h.colours == 16 && h.palettes == 1);
+        hb[26] = 1;
+        CHECK(xgSpriteHeaderRead(hb, 92, 0, -1, &h) && h.palettes == 2);
+        CHECK(xgSpriteHeaderRead(hb, 91, 0, -1, &h) && h.palettes == 1); /* second palette one byte short */
+        hb[26] = 0;
+        CHECK(xgSpriteHeaderRead(hb, 124, 0, -1, &h) && h.palettes == 1); /* no enemy sheet */
+        CHECK(xgSpriteHeaderRead(hb, 124, 0, 2, &h) && h.palettes == 3); /* enemy slot's words fit */
+        CHECK(xgSpriteHeaderRead(hb, 124, 0, 3, &h) && h.palettes == 1); /* slot 3 runs out */
+        CHECK(xgSpriteHeaderRead(hb, 572, 0, 15, &h) && h.palettes == 16); /* room for 17 palettes */
+        CHECK(xgSpriteHeaderRead(hb, 572, 0, 16, &h) && h.palettes == 1); /* slots stop at 15 */
+        /* Animations: 63 declared, clamped to the entries that fit. */
+        memset(hb, 0, sizeof(hb));
+        u32(hb, 3); u32(hb + 4, 16); u32(hb + 8, 16); u32(hb + 12, 0);
+        hb[16] = 0x3F;
+        CHECK(xgSpriteHeaderRead(hb, 32, 0, -1, &h) && h.anims == 7);
+        CHECK(xgSpriteHeaderRead(hb, 48, 0, -1, &h) && h.anims == 15);
+        CHECK(xgSpriteHeaderRead(hb, 160, 0, -1, &h) && h.anims == 63); /* the table fits */
+        u32(hb + 4, 28);
+        hb[28] = 0x3F;
+        CHECK(xgSpriteHeaderRead(hb, 32, 0, -1, &h) && h.anims == 1); /* a = size - 4: one entry */
+    }
+    {
+        /* Animation table counts: low 6 bits, capped to the entries that fit. */
+        static uint8_t t[48];
+        memset(t, 0, sizeof(t));
+        t[4] = 0x3F;
+        CHECK(xgSpriteAnimTableCount(t, 48, 4) == 21); /* 63 declared, 21 entries fit */
+        t[16] = 0x45;
+        CHECK(xgSpriteAnimTableCount(t, 48, 16) == 5); /* fits: unchanged */
+        CHECK(xgSpriteAnimTableCount(t, 26, 16) == 4);
+        t[44] = 0x02;
+        CHECK(xgSpriteAnimTableCount(t, 48, 44) == 1);
+        t[46] = 0x3F;
+        CHECK(xgSpriteAnimTableCount(t, 48, 46) == 0); /* header word ends the file */
+        CHECK(xgSpriteAnimTableCount(t, 48, 47) == 0); /* header word cut */
+        CHECK(xgSpriteAnimTableCount(t, 48, -1) == 0);
+        CHECK(xgSpriteAnimTableCount(t, 48, 0x7FFFFFFF) == 0); /* at + 2 would overflow */
+        CHECK(xgSpriteAnimTableCount(t, 48, 0x7FFFFFFE) == 0);
+        CHECK(xgSpriteAnimTableCount(NULL, 48, 4) == 0);
+        CHECK(xgSpriteAnimTableCount(t, 1, 0) == 0);
+    }
     printf("Battle FX bounds: %d checks passed\n", checks);
     return 0;
 }

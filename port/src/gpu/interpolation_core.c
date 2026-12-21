@@ -71,6 +71,18 @@ int interpCaptureRect(const HiVertex* v, VRect* rect) {
     *rect=(VRect){bounds[0],bounds[1],bounds[2],bounds[3]};return 1;
 }
 
+int interpFootprintPatch(uint32_t uvMin, uint32_t uvMax, int su, int sv, int sw, int sh, int patch[4]) {
+    int left = (int16_t)uvMin, top = (int16_t)(uvMin >> 16);
+    int right = (int16_t)uvMax + 1, bottom = (int16_t)(uvMax >> 16) + 1;
+    if (left < su) left = su;
+    if (top < sv) top = sv;
+    if (right > su + sw) right = su + sw;
+    if (bottom > sv + sh) bottom = sv + sh;
+    if (left >= right || top >= bottom) return 0;
+    patch[0] = left; patch[1] = top; patch[2] = right; patch[3] = bottom;
+    return 1;
+}
+
 /* Order whole native pixel blocks, including every texel an enhanced block
  * can sample. Every edge follows the measured native raster order. Resolve
  * earlier sources first, then propagate to future overwrites: one pixel may
@@ -252,15 +264,15 @@ static uint32_t rgbaWord(const uint8_t* p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 static unsigned colorSlot(uint32_t color) { return (color * 0x9e3779b1u >> 23) & 511; }
-static uint32_t nativeRgba(unsigned word) {
-    if (!word) return 0;
-    unsigned r=word&31,g=word>>5&31,b=word>>10&31;
-    return (r<<3|r>>2)|(g<<3|g>>2)<<8|(b<<3|b>>2)<<16|(word&32768?128u:255u)<<24;
+uint32_t interpColor15(uint16_t color) {
+    if (!color) return 0;
+    unsigned r=color&31u,g=color>>5&31u,b=color>>10&31u;
+    return (r<<3|r>>2)|(g<<3|g>>2)<<8|(b<<3|b>>2)<<16|(color&32768u?128u:255u)<<24;
 }
 static int rgbaNative(const uint8_t* p) {
     if (rgbaWord(p)==0xff000000u) return 0; /* coverage is stored separately */
     unsigned word=(p[0]>>3)|((p[1]>>3)<<5)|((p[2]>>3)<<10)|(p[3]==128?32768:0);
-    return nativeRgba(word)==rgbaWord(p)?(int)word:-1;
+    return interpColor15((uint16_t)word)==rgbaWord(p)?(int)word:-1;
 }
 static int nativeSample(InterpFrame* f,const uint8_t* rgba,size_t count,uint32_t* offset,uint32_t* format) {
     size_t colors=(count+1)/2;int opaqueBlack=0;
@@ -350,7 +362,7 @@ int interpSampleEqual(const InterpFrame* f, uint32_t offset, uint32_t format, co
     for (size_t i = 0; i < count; i++) {
         uint32_t color;
         if (format & INTERP_SAMPLE_NATIVE_WORD) {
-            color=nativeRgba(f->pixels[offset+i/2]>>(i%2*16)&65535);
+            color=interpColor15((uint16_t)(f->pixels[offset+i/2]>>(i%2*16)&65535));
             if (!color&&(format&INTERP_SAMPLE_OPAQUE_BLACK)&&(f->pixels[offset+(count+1)/2+i/32]>>(i%32)&1))color=0xff000000u;
         } else if (format & INTERP_SAMPLE_PALETTE) {
             uint32_t word = f->pixels[offset + colors + i / 4];

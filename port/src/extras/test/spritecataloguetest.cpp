@@ -100,6 +100,28 @@ int main() {
     EXPECT(!extras::npcBlank(b.data(), (int)b.size(), a.data(), 640, 256));
     other = b; put16(other, 32, 0x202);
     EXPECT(!extras::npcBlank(other.data(), 128, empty.data(), 640, 256)); // embedded pieces: not judged
+    // xg-yc4t2: a sprite bundle's look; a CLUT offset near UINT32_MAX must not
+    // wrap past the size check (c + 4 would wrap to 2).
+    std::vector<uint8_t> sb(32);
+    put32(sb, 0, 3); put32(sb, 4, 16); put32(sb, 8, 20); put32(sb, 12, 0xFFFFFFFEu);
+    sb[16] = 1; sb[20] = 1;
+    EXPECT(!extras::spriteBundle(sb.data(), 32)); // wrapped CLUT offset
+    put32(sb, 12, 28);
+    EXPECT(extras::spriteBundle(sb.data(), 32)); // palettes' count ends at the end
+    put32(sb, 12, 29);
+    EXPECT(!extras::spriteBundle(sb.data(), 32)); // one byte past the end
+    put32(sb, 12, 28); put32(sb, 0, 6);
+    EXPECT(extras::spriteBundle(sb.data(), 32)); // count 6
+    put32(sb, 0, 7);
+    EXPECT(!extras::spriteBundle(sb.data(), 32)); // count 7
+    put32(sb, 0, 2);
+    EXPECT(!extras::spriteBundle(sb.data(), 32)); // count 2
+    put32(sb, 0, 3);
+    EXPECT(!extras::spriteBundle(sb.data(), 31)); // shorter than a header
+    sb[16] = 0;
+    EXPECT(!extras::spriteBundle(sb.data(), 32)); // no animations
+    sb[16] = 1; sb[20] = 0;
+    EXPECT(!extras::spriteBundle(sb.data(), 32)); // no frames
     std::printf("NPC catalogue: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

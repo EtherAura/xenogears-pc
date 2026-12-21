@@ -53,7 +53,8 @@ static int rosterLobbyCancelled(void) {
     return SDL_GetAtomicInt(&R.cancelled);
 }
 
-/* Called with the lobby locked. */
+/* Called with the lobby locked. A refused proposal's text goes with it: a lobby that fails during this
+ * review shows its own reason (rosterLobbyRun keeps a detail already set). */
 static void setRosterReview(const char* roster, const XgPartyRecord* record, const XgPartyRecord* second) {
     if (strcmp(R.proposal, roster) != 0 || memcmp(&R.reviewRecord, record, sizeof *record) != 0 ||
         memcmp(&R.reviewSecond, second, sizeof *second) != 0) {
@@ -63,6 +64,7 @@ static void setRosterReview(const char* roster, const XgPartyRecord* record, con
         R.confirmed = 0;
     }
     R.phase = NETPLAY_ROSTER_REVIEW;
+    R.detail[0] = 0;
 }
 
 /* Each peer sends only its own team. The host supplies the stage and both

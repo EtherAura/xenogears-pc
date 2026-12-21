@@ -20,6 +20,7 @@
 #include "pc_host.h"
 #ifdef PLATFORM_PC
 #include "pc_arena.h"
+#include "pc_minigame.h"
 #endif
 
 extern s32 fieldMapNumber;
@@ -489,6 +490,7 @@ void fieldEntryPoint(void) {
         }
         checkSoftReboot();
         fieldPerFrameReset();
+        PC_ONLY(pcMinigameFieldTick()); /* F1 > Extras > Minigames: a match's end (minigame_field.c) */
         updateAndRenderField();
         renderFullScreenTransitionEffect();
 #ifdef PLATFORM_PC

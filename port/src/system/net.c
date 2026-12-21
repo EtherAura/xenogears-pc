@@ -227,6 +227,7 @@ int netResolve(const char* host, int port, NetAddr* out) {
 }
 
 int netResolveHostPort(const char* text, NetAddr* out) {
+    const char* given = text; /* the errors quote the text as given, the [ too */
     char host[256];
     const char* end;
     const char* colon;
@@ -240,17 +241,22 @@ int netResolveHostPort(const char* text, NetAddr* out) {
         if (colon != NULL && strchr(text, ':') != colon) colon = NULL; /* an IPv6 address needs [] with a port */
     }
     if (colon == NULL || end == text || (size_t)(end - text) >= sizeof host) {
-        snprintf(lastError, sizeof lastError, "%.100s: expected host:port or [ipv6]:port", text);
+        snprintf(lastError, sizeof lastError, "%.100s: expected host:port or [ipv6]:port", given);
         return 0;
     }
-    int port = atoi(colon + 1);
+    /* The port: decimal digits alone, up to the end of the text (no sign, no
+     * space, nothing after them), 1 to 65535. strtol saturates a long run of
+     * digits, which atoi left undefined. */
+    const char* digits = colon + 1;
+    size_t count = strspn(digits, "0123456789");
+    long port = count > 0 && digits[count] == '\0' ? strtol(digits, NULL, 10) : 0;
     if (port <= 0 || port > 65535) {
-        snprintf(lastError, sizeof lastError, "%.100s: bad port", text);
+        snprintf(lastError, sizeof lastError, "%.100s: bad port", given);
         return 0;
     }
     memcpy(host, text, (size_t)(end - text));
     host[end - text] = '\0';
-    return netResolve(host, port, out);
+    return netResolve(host, (int)port, out);
 }
 
 int netSend(NetSocket* s, const NetAddr* to, const void* data, int size) {

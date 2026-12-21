@@ -14818,3 +14818,70 @@ msgstr "Spieltempo aus"
 #, c-format
 msgid "Battle speed %dx / Field speed %dx"
 msgstr "Kampftempo %dx / Feldtempo %dx"
+
+#: port/src/extras/modes.cpp
+msgid "Minigames"
+msgstr "Minispiele"
+
+#: port/src/extras/modes.cpp
+msgid "Play the game's minigames from anywhere."
+msgstr "Spiele die Minispiele des Spiels von überall aus."
+
+#: port/src/ui/arena.cpp
+msgid "Card game"
+msgstr "Kartenspiel"
+
+#: port/src/ui/arena.cpp
+msgid "Boy at the supply entrance"
+msgstr "Junge am Nachschubeingang"
+
+#: port/src/ui/arena.cpp
+msgid "Man in the beer hall"
+msgstr "Mann in der Bierhalle"
+
+#: port/src/ui/arena.cpp
+msgid "Big Joe"
+msgstr "Big Joe"
+
+#: port/src/ui/arena.cpp
+msgid "Queenie"
+msgstr "Queenie"
+
+#: port/src/ui/arena.cpp
+msgid "Kanna"
+msgstr "Kanna"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "Minigame"
+msgstr "Minispiel"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The Thames' card game. Walk to one of your cards: L1 plays it on the left "
+"pile, R1 on the right, if it is one above or below the pile's card. On an "
+"empty place, either button draws your next card. The first to play every "
+"card wins. Select quits."
+msgstr ""
+"Das Kartenspiel der Thames. Geh zu einer deiner Karten: L1 legt sie auf den "
+"linken Stapel, R1 auf den rechten, wenn sie um eins höher oder niedriger "
+"ist als die Karte des Stapels. Auf einem leeren Platz zieht jede der beiden "
+"Tasten deine nächste Karte. Wer zuerst alle seine Karten abgelegt hat, "
+"gewinnt. Select beendet die Partie."
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "Opponent"
+msgstr "Gegenspieler"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The COM plays as one of the game's own card players, from the easiest to "
+"the hardest."
+msgstr ""
+"Der COM spielt als einer der Kartenspieler des Spiels, vom leichtesten bis "
+"zum schwersten."
+
+#: port/src/ui/arena.cpp
+msgid "Nothing won or lost is kept. After a game, choose Rematch or Leave."
+msgstr ""
+"Was du gewinnst oder verlierst, bleibt nicht erhalten. Wähle nach einer "
+"Partie Rematch oder Leave."

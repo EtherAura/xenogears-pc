@@ -77,6 +77,47 @@ int xgBattleFxBundle(const uint8_t* data, int size) {
     return colours <= 1024 && (colours == 0 || (uint32_t)(size - c - 4) / (2u * colours) >= (uint32_t)palettes);
 }
 
+int xgSpriteHeaderRead(const uint8_t* data, int size, int nativeEffects, int enemyPalette, XgSpriteHeader* out) {
+    if (!data || !out || size < 16) return 0;
+    uint32_t count = rd32(data), a = rd32(data + 4), f = rd32(data + 8), c = rd32(data + 12);
+    uint32_t last = (uint32_t)size - 4; /* size >= 16: no wrap */
+    if (count < 3 || count > (nativeEffects ? 64u : 16u) || a < 16 || a > last || f < 16 || f > last ||
+        (c != 0 && c < 16) || c > last) return 0;
+    out->animsAt = (int)a;
+    out->framesAt = (int)f;
+    out->clutAt = (int)c;
+    /* Low 6 bits, capped to the entries between a + 2 and size (a <= size - 4:
+     * at least one), so callers reading entry i < anims stay in the bundle. */
+    out->anims = xgSpriteAnimTableCount(data, size, (int)a);
+    int fh = rd16(data + f);
+    out->frames = fh & 0x1FF;
+    out->prebaked = (fh >> 15) & 1;
+    /* No palette: the viewer's padded copy reads a zero header there. */
+    int colours = c ? rd16(data + c) * 16 : 0;
+    int palettes = (c ? rd16(data + c + 2) : 0) + 1;
+    if (colours > 0) {
+        int64_t room = (int64_t)size - c - 4, each = 2LL * colours;
+        /* Some enemy slots select CLUT words in the control data after the
+         * declared table; keep them when they fit. */
+        if (enemyPalette >= palettes && enemyPalette < 16 && enemyPalette + 1 <= room / each) palettes = enemyPalette + 1;
+        if ((int64_t)palettes * each > room) {
+            palettes = (int)(room / each);
+            if (palettes < 1) palettes = 1;
+        }
+    }
+    out->colours = colours;
+    out->palettes = palettes;
+    return 1;
+}
+
+int xgSpriteAnimTableCount(const uint8_t* data, int size, int at) {
+    /* size >= 2 keeps size - 2 from wrapping; at <= size - 2 keeps the
+     * room below non-negative, so no sum here can overflow. */
+    if (!data || size < 2 || at < 0 || at > size - 2) return 0;
+    int count = rd16(data + at) & 0x3F, room = (size - at - 2) / 2;
+    return count < room ? count : room;
+}
+
 int xgBattleFxCommandSafe(const uint8_t* data, int size, int pc) {
     if (data == 0 || size < 2 || pc < 0 || pc > size - 2)
         return 0;

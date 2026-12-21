@@ -564,6 +564,9 @@ xg_port_test(mousemenutest src/system/test/mousemenutest.c PORT src/system/mouse
 xg_port_test(shaderpresettest src/system/test/shaderpresettest.c PORT src/system/settings.c LIBS SDL3::SDL3)
 # A described key's comment across unset and set: one copy in the file, a user's own comment kept (xg-qxfak).
 xg_port_test(settingstest src/system/test/settingstest.c PORT src/system/settings.c LIBS SDL3::SDL3)
+# The BIOS kanji font (system/krom.c whole, xg-5bv5a): the glyph lookup before and after a load, the blank
+# glyph, kromLoad's one buffer, "none" and the files it refuses, on synthetic images it writes (no BIOS data).
+xg_port_test(kromtest src/system/test/kromtest.c PORT src/system/settings.c LIBS SDL3::SDL3)
 xg_port_test(touchtest src/system/test/touchtest.c PORT src/system/touch.c src/system/settings.c
     LIBS SDL3::SDL3 m)
 # Touch pad settings survive an INI save and restart (xg-ccfjy).
@@ -585,7 +588,10 @@ xg_port_test(spu_outputtest src/spu/test/outputtest.c PORT src/system/settings.c
 xg_port_test(arenarulestest src/system/test/arenarulestest.c PORT src/system/arena_rules.c LIBS SDL3::SDL3)
 # The arena's loadout codes and roster packets (system/arena_roster.c).
 xg_port_test(arenaloadouttest src/system/test/arenaloadouttest.c PORT src/system/arena_roster.c LIBS SDL3::SDL3)
-xg_port_test(arena_introtest src/system/test/arena_introtest.c GC PORT src/system/arena.c LIBS SDL3::SDL3)
+xg_port_test(arena_introtest src/system/test/arena_introtest.c GC PORT src/system/arena.c src/system/minigame.c
+    LIBS SDL3::SDL3)
+# Minigame matches (system/minigame.c): each minigame's terms, its canonical start, the harness's end.
+xg_port_test(minigametest src/system/test/minigametest.c PORT src/system/minigame.c)
 # Which runs ask for the player's priority (cores.h; the decision alone: no thread is touched).
 xg_port_test(corestest src/system/test/corestest.c LIBS SDL3::SDL3)
 # The save states' captures copied by several threads at once (parcopy.c).
@@ -600,11 +606,16 @@ xg_port_test(sweeplogtest src/system/test/sweeplogtest.c PORT src/system/sweeplo
 # Netplay's protocol and lockstep over a loopback pair (system/netplay_core.c).
 xg_port_test(netplaytest src/system/test/netplaytest.c PORT src/system/netplay_core.c src/system/net.c
     src/system/settings.c LIBS SDL3::SDL3 $<$<BOOL:${WIN32}>:ws2_32>)
+# host:port parsing and the address text (system/net.c), numeric addresses only: no network.
+xg_port_test(nettest src/system/test/nettest.c PORT src/system/net.c LIBS SDL3::SDL3 $<$<BOOL:${WIN32}>:ws2_32>)
 # Netplay's SETTINGS and WELCOME decoders against bad peer bytes, no socket (system/netplay_core.c).
 xg_port_test(netplay_packettest src/system/test/netplay_packettest.c PORT src/system/netplay_core.c src/system/net.c
     src/system/settings.c LIBS SDL3::SDL3 $<$<BOOL:${WIN32}>:ws2_32>)
 # The netplay menu's saved port and input delay clamped at load (system/netplay_settings.c).
 xg_port_test(netplay_settingstest src/system/test/netplay_settingstest.c PORT src/system/netplay_settings.c)
+# The online roster lobby's proposal check (system/netplay_launch.c whole, xg-8dmmf): a refusal's text cleared by
+# the review that follows it; the session and the socket stubbed, no network.
+xg_port_test(netplaylaunchtest src/system/test/netplaylaunchtest.c PORT src/system/arena_roster.c LIBS SDL3::SDL3)
 # MDEC decoder: measured vectors; given the four disc images, retail movie frames.
 xg_port_test(mdectest src/mdec/test/mdectest.c PORT src/mdec/mdec.c src/mdec/vlc.c)
 # The MDEC and VLC decoders' world parts: a fresh part is power-on, a swap undoes itself.
@@ -697,6 +708,10 @@ xg_port_test(scene_envtest src/gpu/test/scene_envtest.c LIBS m)
 xg_port_test(gamestacktest src/system/test/gamestacktest.c PORT src/system/gamestack.c LIBS SDL3::SDL3)
 # The game's identity in a save's free tail (gameid.c).
 xg_port_test(gameidtest src/system/test/gameidtest.c PORT src/system/gameid.c LIBS SDL3::SDL3 m)
+# portTodo reports each name once, past the 512 its table once held (todo.c, xg-vjkwp).
+xg_port_test(todotest src/system/test/todotest.c PORT src/system/todo.c)
+# The settings menu's dialogue text colours: entries 1 and 2 of the text CLUT (uidata.c, xg-x2q9g).
+xg_port_test(uidatatest src/system/test/uidatatest.c PORT src/system/uidata.c)
 # The save folder (system/settings.h userFolder): XG_DATA_DIR, a portable copy's portable.txt, SDL's folder
 # otherwise. The test compiles settings.c in itself (each case starts from nothing).
 xg_port_test(userfoldertest src/system/test/userfoldertest.c LIBS SDL3::SDL3)
@@ -736,6 +751,10 @@ xg_port_test(thin_geometrytest src/game/main/test/thin_geometrytest.c
 if(WIN32)
     target_compile_options(thin_geometrytest PRIVATE -mcmodel=small -fno-asynchronous-unwind-tables -fno-unwind-tables)
 endif()
+# A match's end, Rematch / Leave (game/main/arena.c): who decides, the presses, and its lines as game text,
+# in each release's words.
+xg_port_test(arenaprompttest src/game/main/test/arenaprompttest.c src/game/main/arena.c GC)
+xg_port_test(arenaprompttest_jp src/game/main/test/arenaprompttest.c src/game/main/arena.c GC VERSION JP)
 xg_port_test(slidestacktest src/game/field/test/slidestacktest.c
     src/game/field/slidestack.c src/game/main/retailheap.c)
 xg_port_test(retailheaptest src/game/main/test/retailheaptest.c)
@@ -1776,9 +1795,10 @@ add_dependencies(platform netplay_compat)
 set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/system/netplay.c" APPEND PROPERTY INCLUDE_DIRECTORIES
     "${CMAKE_BINARY_DIR}/gen")
 # The game's text from another source (system/gametext.h): fonts, codes, packs; a US disc's round trip.
+# gametext_picture.c is included whole by the test (its pack PNG reader, drawPng, is static).
 xg_port_test(gametexttest src/system/test/gametexttest.c PORT src/system/gametext_font.c src/system/gametext_disc.c
     src/system/gametext_pack.c src/system/gametext_member.c src/system/gametext_sprite.c
-    src/system/gametext_picture.c src/cd/verify.c ${XG_DISC_PORT} src/cd/swap.c src/system/settings.c LIBS SDL3::SDL3)
+    src/gpu/pngfast.c src/cd/verify.c ${XG_DISC_PORT} src/cd/swap.c src/system/settings.c LIBS SDL3::SDL3)
 # Bounded authored sprite placement, including aliased records and atomic fallback.
 xg_port_test(gametext_spritetest src/system/test/gametext_spritetest.c PORT src/system/gametext_sprite.c)
 # Names as the player spells them (system/gametext_names.c): a synthetic font, no disc.

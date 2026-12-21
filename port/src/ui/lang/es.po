@@ -14859,3 +14859,70 @@ msgstr "Velocidad del juego desactivada"
 #, c-format
 msgid "Battle speed %dx / Field speed %dx"
 msgstr "Combate %dx / Exploración %dx"
+
+#: port/src/extras/modes.cpp
+msgid "Minigames"
+msgstr "Minijuegos"
+
+#: port/src/extras/modes.cpp
+msgid "Play the game's minigames from anywhere."
+msgstr "Juega a los minijuegos del juego desde cualquier lugar."
+
+#: port/src/ui/arena.cpp
+msgid "Card game"
+msgstr "Juego de cartas"
+
+#: port/src/ui/arena.cpp
+msgid "Boy at the supply entrance"
+msgstr "Niño en el acceso de carga"
+
+#: port/src/ui/arena.cpp
+msgid "Man in the beer hall"
+msgstr "Hombre en la cervecería"
+
+#: port/src/ui/arena.cpp
+msgid "Big Joe"
+msgstr "Big Joe"
+
+#: port/src/ui/arena.cpp
+msgid "Queenie"
+msgstr "Queenie"
+
+#: port/src/ui/arena.cpp
+msgid "Kanna"
+msgstr "Kanna"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "Minigame"
+msgstr "Minijuego"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The Thames' card game. Walk to one of your cards: L1 plays it on the left "
+"pile, R1 on the right, if it is one above or below the pile's card. On an "
+"empty place, either button draws your next card. The first to play every "
+"card wins. Select quits."
+msgstr ""
+"El juego de cartas del Thames. Camina hasta una de tus cartas: L1 la juega "
+"en el montón izquierdo, R1 en el derecho, si su valor es uno más o uno "
+"menos que el de la carta del montón. En un espacio vacío, cualquiera de los "
+"dos botones roba tu siguiente carta. Gana el primero que juegue todas sus "
+"cartas. Select abandona la partida."
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "Opponent"
+msgstr "Rival"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The COM plays as one of the game's own card players, from the easiest to "
+"the hardest."
+msgstr ""
+"La COM juega como uno de los jugadores de cartas del propio juego, del más "
+"fácil al más difícil."
+
+#: port/src/ui/arena.cpp
+msgid "Nothing won or lost is kept. After a game, choose Rematch or Leave."
+msgstr ""
+"No se conserva nada de lo ganado o perdido. Tras una partida, elige "
+"«Rematch» o «Leave»."

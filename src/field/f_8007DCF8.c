@@ -9,6 +9,7 @@
 #include "pc_backlog.h"
 #include "pc_gameplay.h"
 #include "pc_wide.h"
+#include "pc_minigame.h"
 #endif
 #include "psyq.h"
 #include "field/field.h"
@@ -612,6 +613,9 @@ void addDialogWindowsToOT(OTag* ot, s32 odd) {
     uptr head;
     s32 pcConfirm = pcDialogAutoConfirm(); /* timed every frame, then a real press too */
     pcConfirm |= (padButtonForDialogs & 0x20) != 0;
+    if (pcMinigamePromptOn()) {
+        pcConfirm = 0; /* Minigames: a match's end reads the pads itself, in a window no press closes */
+    }
 #endif
 
     dialogWindowsFrameCount++;

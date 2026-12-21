@@ -128,6 +128,20 @@ int main(void) {
     CHECK(changes == changesBefore);
     CHECK(portGameId() == 0xA1B2C3D4u && portGameFresh() == 0);
 
+    /* a loading pass of that state over a new game restores the id and the
+     * fresh flag, and calls the hook once with them (a load assigns nothing) */
+    pcGameIdNewGame();
+    CHECK(portGameId() == 0 && portGameFresh() == 1 && lastId == 0 && lastFresh == 1);
+    changesBefore = changes;
+    int assignedBefore = assigned;
+    st.at = 0;
+    st.loading = 1;
+    gameIdStateIo(&st);
+    CHECK(st.at == sizeof(unsigned) + sizeof(int));
+    CHECK(portGameId() == 0xA1B2C3D4u && portGameFresh() == 0);
+    CHECK(changes == changesBefore + 1 && lastId == 0xA1B2C3D4u && lastFresh == 0);
+    CHECK(assigned == assignedBefore);
+
     printf(failures ? "gameidtest: %d failure(s)\n" : "gameidtest: ok\n", failures);
     return failures != 0;
 }

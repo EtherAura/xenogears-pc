@@ -8,6 +8,7 @@
 #include "pc_backlog.h"
 #include "pc_gameplay.h"
 #include "pc_wide.h"
+#include "pc_minigame.h"
 #include "psyq.h"
 #include "field/field.h"
 #include "pc_game.h"
@@ -723,6 +724,9 @@ void addDialogWindowsToOT(OTag* ot, s32 odd) {
     } else {
         pcConfirm = pcDialogAutoConfirm(); /* timed, then a real press too */
         pcConfirm |= (padButtonForDialogs & 0x20) != 0;
+    }
+    if (pcMinigamePromptOn()) {
+        pcConfirm = 0; /* Minigames: a match's end reads the pads itself, in a window no press closes */
     }
 
     pcDialogPreviewPlan(pcFieldOffTick()); /* Enhanced (xg-hbc.19.5): what the next tick will show, a frame between draws */

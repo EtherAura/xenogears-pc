@@ -158,6 +158,7 @@ XG_LLVM_BIN                       tool      path   android_symbolize.py: the fol
 XG_LOAD_ADDRESS                   developer int    the Android loader: a fixed address for the game library (hexadecimal, 0x optional); unset or 0: the system's choice
 XG_MALIOC                         tool      path   check_mali_shaders.py: Arm's Mali Offline Compiler (malioc), before work/tools' copy
 XG_MENU_WIDE_LOG                  developer flag   the menu's parts on screen logged (wide-screen work)
+XG_MINIGAME_END                   developer text   <vblank>:<result>: in a minigame match, its script is told the game is over at the first frame of play at or after that vblank (1 player 1 wins, 2 the opponent, 3 a draw), for tests of a match's end (system/minigame.c)
 XG_MOUSE_LOG                      developer flag   the mouse's events and decisions on stderr
 XG_MOVIE                          developer text   <n>: the movie mode's first start plays movie n (sweeps)
 XG_MUSIC                          developer text   a music id 0-254 (checked): playing as the first field of a development start starts

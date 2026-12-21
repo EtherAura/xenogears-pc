@@ -126,13 +126,14 @@ static struct {
 
 /* XG_PS1TIME_MODEL=file: costs read from a file instead of ps1time_model.h, for the
  * model's validation (tools/ps1time_fit.py fit --model-file): lines "safe_point <cycles>",
- * "prim <cycles>", "other <cycles>", "mode <n> <cycles>", "fn <name> <cycles>". */
+ * "prim <cycles>", "other <cycles>", "mode <n> <cycles>" (n 0 to 7; a line with another
+ * is skipped with a warning), "fn <name> <cycles>". */
 static double modelSafePoint = PS1TIME_MODEL_SAFE_POINT, modelPrim = PS1TIME_MODEL_PRIM, modelOther = PS1TIME_MODEL_OTHER;
 static double modelMode[8];
 /* init copies ps1timeModelMode into modelMode whole. */
 _Static_assert(sizeof(ps1timeModelMode) == sizeof(modelMode),
                "ps1timeModelMode and modelMode differ in length: regenerate ps1time_model.h (tools/ps1time_fit.py) "
-               "or resize modelMode (and its & 7 masks)");
+               "or resize modelMode (and charge's gameMode & 7 mask)");
 static struct {
     char name[64];
     double cycles;
@@ -161,7 +162,14 @@ static void loadModel(const char* path) {
             snprintf(fileFn[fileFnCount].name, sizeof(fileFn[0].name), "%s", name);
             fileFn[fileFnCount++].cycles = v;
         } else if (strcmp(key, "mode") == 0 && fscanf(f, "%d %lf", &n, &v) == 2) {
-            modelMode[n & 7] = v;
+            /* tools/ps1time_fit.py writes modes 0 to 7 only: another index is a
+             * malformed line, skipped rather than masked into another mode's cost. */
+            const int modes = (int)(sizeof(modelMode) / sizeof(modelMode[0]));
+            if (n < 0 || n >= modes) {
+                fprintf(stderr, "ps1time: %s: mode %d is not 0 to %d, line skipped\n", path, n, modes - 1);
+            } else {
+                modelMode[n] = v;
+            }
         } else if (fscanf(f, "%lf", &v) == 1) {
             if (strcmp(key, "safe_point") == 0) {
                 modelSafePoint = v;

@@ -45,6 +45,21 @@
  *   and tempo (pcFieldMusicStarted; the town's own selection sets the same
  *   values again).
  *
+ *   Field 85, the Nisan shop counter, its shopkeeper late in the story
+ *   (Nisan's variable 0x102 0x42 or more): the routine tests bit 0 of field
+ *   variable 2 (OP_FB 0x0020), the entrance the room was entered by. Clear,
+ *   it greets and offers the late shops (OPX_59 0x12 and 0x13); set, it
+ *   jumps to the early shops' question (OPX_59 6 and 7). Both town exits
+ *   (fields 93 and 474) walk in to entrance 0. A loaded save starts its room
+ *   at entrance = variable 0x54 (menuReturnState0 2 in the field's menu
+ *   return copies it to the world map mode, which the field's boot copies to
+ *   variable 2), and the room's start sets variable 0x54 to 1, so after a
+ *   load in the shop the early stock is back until the party walks out and
+ *   in. The fix: the OP_FB becomes OP_JUMP to its own clear-bit target, the
+ *   walk-in path, whatever the entrance; its last two bytes are left
+ *   unreachable (nothing in the script jumps to them). The early-story path
+ *   (variable 0x102 below 0x42) jumps past it and is unchanged.
+ *
  *   Field 50, the Aveh desert motorcycle trail: the soldier Fei takes the
  *   motorcycle from ("Hey, wa~it!") and the motorcycle's actor are deleted
  *   (OP_DELETE_ENTITY 0x0A, 0x09) on the frame the fade to black starts, so
@@ -97,6 +112,14 @@ static const u8 emeraldaCue[] = {0x26, 0x06, 0x80, 0x75, 0x19, 0x80, 0xD2, 0x1E,
 #define EMERALDA_THEME 0x19
 #define EMERALDA_PROGRESS 207
 
+/* OP_JUMP_IF variable 0x102 >= 0x42 (else 0x01FF), OP_FB variable 2 bit 0
+ * (clear: to 0x01F7, the greeting), OP_JUMP 0x0214 (the early shops'
+ * question). The OP_FB becomes OP_JUMP 0x01F7. */
+static const u8 nisanShop[] = {
+    0x02, 0x02, 0x01, 0x42, 0x00, 0x44, 0xFF, 0x01, 0xFB, 0x20, 0x00, 0xF7, 0x01, 0x01, 0x14, 0x02,
+};
+#define NISAN_SHOP_TEST 8 /* the OP_FB */
+
 /* OP_RUN_ENTITY_SCRIPT_BLOCKING 0A 24, OP_DELETE_ENTITY 0A, OP_DELETE_ENTITY 09,
  * OP_START_FADE_TO_BLACK 15, OP_WAIT 15, OP_START_FADE_IN 15. */
 static const u8 soldierFade[] = {
@@ -143,6 +166,14 @@ void pcFieldScriptFixes(s32 field, u8* code, s32 size) {
             code[at + NISAN_INN_WAIT] = 0x75; /* OP_PLAY_MUSIC */
             code[at + NISAN_INN_WAIT + 1] = currentlyPlayingMusic;
             code[at + NISAN_INN_WAIT + 2] = 0x80; /* an immediate */
+        }
+    }
+    if (field == 85) {
+        at = find(code, size, nisanShop, sizeof(nisanShop));
+        if (at >= 0) {
+            code[at + NISAN_SHOP_TEST] = 0x01; /* OP_JUMP */
+            code[at + NISAN_SHOP_TEST + 1] = nisanShop[NISAN_SHOP_TEST + 3];
+            code[at + NISAN_SHOP_TEST + 2] = nisanShop[NISAN_SHOP_TEST + 4];
         }
     }
     if (field == 213) {

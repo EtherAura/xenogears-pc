@@ -5,6 +5,10 @@
 #include <vector>
 
 namespace extras {
+// The look of a sprite bundle: count 3-6, animations, frames and palettes
+// inside it, a container count and a frame table that read sensibly.
+bool spriteBundle(const uint8_t* bundle, int size);
+
 // Exact bundle bytes plus every frame's sampled texture indices, normalized
 // for the field's VRAM slot. Empty means contextual/invalid: keep it separate.
 // Compare the returned bytes themselves, not only a hash.

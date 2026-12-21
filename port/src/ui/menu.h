@@ -62,7 +62,7 @@ extern const char* const sectionNames[SECTION_COUNT];
 void sectionsOpened(bool keepPlace = false);
 void drawSection(int section);   // inside the content pane
 bool simpleSettings();
-enum class ArenaPart { Battling, Versus };
+enum class ArenaPart { Battling, Versus, Minigames };
 void arenaSection(ArenaPart part, void (*resumeGame)());
 void arenaFallback(void (*resumeGame)());
 void captureBattleMenuOnRender();

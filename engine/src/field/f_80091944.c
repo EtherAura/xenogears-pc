@@ -3,6 +3,9 @@
 #include "pc_gameplay.h"
 #include "pc_retail_heap.h"
 #include "pc_speedup.h"
+#ifdef PLATFORM_PC
+#include "pc_minigame.h"
+#endif
 #include "psyq.h"
 #include "main/memory.h"
 #include "main/filesystem.h"
@@ -551,6 +554,12 @@ void OP_CHANGE_FIELD_WHEN_READY_Sub(void) {
 }
 
 void OP_CUSTOM_FIELD_TRANSITION(void) {
+#ifdef PLATFORM_PC
+    if (pcMinigameHoldsFieldChange()) { /* Minigames: a match ends where its script leaves the field */
+        g_breakCurrentScript = 1;
+        return;
+    }
+#endif
     if (playMusicAuthorized == 0 || fieldExecuteVar3 == 0 || loadCompleted != 0 || fieldMusicLoadPending == -1 || load2dAnimVar != 0) {
         g_breakCurrentScript = 1;
     } else {
@@ -563,6 +572,12 @@ void OP_CUSTOM_FIELD_TRANSITION(void) {
 }
 
 void OP_CHANGE_FIELD_WHEN_READY2(void) {
+#ifdef PLATFORM_PC
+    if (pcMinigameHoldsFieldChange()) { /* Minigames: a match ends where its script leaves the field */
+        g_breakCurrentScript = 1;
+        return;
+    }
+#endif
     if (playMusicAuthorized == 0 || fieldExecuteVar3 == 0 || loadCompleted != 0 || fieldMusicLoadPending == -1 || load2dAnimVar != 0 ||
         iRam800adb70 != 0) {
         g_breakCurrentScript = 1;

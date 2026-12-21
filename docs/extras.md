@@ -160,3 +160,12 @@ Perfect Works, needs the same disc image on both sides.
 
 Weltall against Heimdal in Battling. **Every Gear** offers all 49 Gears, not
 only those the story has reached.
+
+## Minigames
+
+**Battle modes → Minigames** plays the game's own minigames as matches, from
+anywhere in the game. For now it has the Thames' card game against the COM,
+which plays as any of the game's five card players: the boy at the supply
+entrance, the man in the beer hall, Big Joe, Queenie or Kanna. The game runs
+as it does in the story, with its own result. When it ends, choose **Rematch**
+or **Leave**. Nothing won or lost is kept: your game comes back as it was.

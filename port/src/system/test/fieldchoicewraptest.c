@@ -33,6 +33,7 @@ s32 pcFieldOffTick(void) { return 0; }
 s32 pcFieldSubIndex(void) { return 0; }
 s32 pcFieldSubFrames(void) { return 1; }
 void pcGameplaySetDialogHideLines(int hide) {}
+int pcMinigamePromptOn(void) { return 0; } /* no minigame match's prompt takes the presses */
 
 /* Draw packets have no renderer in this test. */
 void pcPrimLinked(void) {}

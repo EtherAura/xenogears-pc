@@ -14913,3 +14913,70 @@ msgstr "Vitesse du jeu désactivée"
 #, c-format
 msgid "Battle speed %dx / Field speed %dx"
 msgstr "Combat %dx / Exploration %dx"
+
+#: port/src/extras/modes.cpp
+msgid "Minigames"
+msgstr "Mini-jeux"
+
+#: port/src/extras/modes.cpp
+msgid "Play the game's minigames from anywhere."
+msgstr "Jouez aux mini-jeux du jeu depuis n'importe où."
+
+#: port/src/ui/arena.cpp
+msgid "Card game"
+msgstr "Jeu de cartes"
+
+#: port/src/ui/arena.cpp
+msgid "Boy at the supply entrance"
+msgstr "Garçon à l'entrée du dépôt"
+
+#: port/src/ui/arena.cpp
+msgid "Man in the beer hall"
+msgstr "Homme à la brasserie"
+
+#: port/src/ui/arena.cpp
+msgid "Big Joe"
+msgstr "Big Joe"
+
+#: port/src/ui/arena.cpp
+msgid "Queenie"
+msgstr "Queenie"
+
+#: port/src/ui/arena.cpp
+msgid "Kanna"
+msgstr "Kanna"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "Minigame"
+msgstr "Mini-jeu"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The Thames' card game. Walk to one of your cards: L1 plays it on the left "
+"pile, R1 on the right, if it is one above or below the pile's card. On an "
+"empty place, either button draws your next card. The first to play every "
+"card wins. Select quits."
+msgstr ""
+"Le jeu de cartes du Thames. Marchez jusqu'à l'une de vos cartes : L1 la "
+"pose sur la pile de gauche, R1 sur celle de droite, si sa valeur est "
+"immédiatement supérieure ou inférieure à celle de la carte de la pile. Sur "
+"un emplacement vide, l'un ou l'autre bouton pioche votre prochaine carte. "
+"Le premier à poser toutes ses cartes gagne. Select quitte la partie."
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "Opponent"
+msgstr "Adversaire"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The COM plays as one of the game's own card players, from the easiest to "
+"the hardest."
+msgstr ""
+"Le COM incarne l'un des joueurs de cartes du jeu, du plus facile au plus "
+"difficile."
+
+#: port/src/ui/arena.cpp
+msgid "Nothing won or lost is kept. After a game, choose Rematch or Leave."
+msgstr ""
+"Rien de ce qui est gagné ou perdu n'est conservé. Après une partie, "
+"choisissez Rematch ou Leave."

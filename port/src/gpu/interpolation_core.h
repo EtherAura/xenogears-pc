@@ -90,6 +90,11 @@ typedef struct {
 
 /* Actual 8-bit UV/window texel bounds, in the owned capture image. */
 int interpCaptureRect(const HiVertex* v, VRect* rect);
+/* A footprint's texels (uvMin..uvMax inclusive, each u | v << 16 with signed
+ * 16-bit halves) clamped to the sample rectangle su,sv,sw,sh. patch gets
+ * {left, top, right, bottom}, right and bottom exclusive (not a VRect, whose
+ * bounds are inclusive). Returns 0, patch untouched, when nothing is left. Pure. */
+int interpFootprintPatch(uint32_t uvMin, uint32_t uvMax, int su, int sv, int sw, int sh, int patch[4]);
 int interpCaptureSteps(const HiVertex* v,const int32_t* rows,VRect box,uint32_t* map,int n,int* overlap);
 void interpFrameClear(InterpFrame* f);
 void interpFrameFree(InterpFrame* f);
@@ -106,6 +111,10 @@ int interpFrameSample(InterpFrame* f, const uint8_t* rgba, size_t count, uint32_
 int interpFrameMipSample(InterpFrame* f, const uint8_t* rgba, size_t count, uint32_t* offset, uint32_t* format);
 int interpFrameMipWords(InterpFrame* f, const uint32_t* words, uint32_t count, uint32_t* offset);
 int interpSampleEqual(const InterpFrame* f, uint32_t offset, uint32_t format, const uint8_t* rgba, size_t count);
+/* A PS1 15-bit colour as an RGBA word, red in the low byte: 0 is transparent
+ * black, bit 15 gives alpha 128 and any other colour alpha 255; each 5-bit
+ * channel widens as (c<<3)|(c>>2). Pure. */
+uint32_t interpColor15(uint16_t color);
 /* Unknown/discrete draws have object zero. Scene/projection discontinuities
  * reject the pair; changing faces retain their earlier authored image while
  * compatible faces move. Sprite poses follow a separate actor anchor.

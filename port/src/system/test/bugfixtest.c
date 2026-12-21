@@ -1898,6 +1898,91 @@ static int testNisanInn(void) {
     return 0;
 }
 
+/* Field 85's shopkeeper late in the story as scriptfix.c documents it:
+ * OP_JUMP_IF variable 0x102 >= 0x42 (else 0x01FF), OP_FB variable 2 bit 0
+ * (clear: 0x01F7, the greeting and the late shops), OP_JUMP 0x0214 (the early
+ * shops' question). Synthetic: no script from the disc. */
+static const u8 shopRoutine[] = {
+    0x02, 0x02, 0x01, 0x42, 0x00, 0x44, 0xFF, 0x01, 0xFB, 0x20, 0x00, 0xF7, 0x01, 0x01, 0x14, 0x02,
+};
+#define SHOP_TEST 8 /* the OP_FB */
+
+/* The inn's filler script (no 0x02 or 0xFB byte in it) around the routine. */
+static void shopScript(u8* code, int at) {
+    memset(code, 0xEE, INN_SCRIPT + 8);
+    innScript(code, -1);
+    if (at >= 0) memcpy(code + at, shopRoutine, sizeof(shopRoutine));
+}
+
+/* The routine fixed at `at`: the OP_FB's five bytes start with OP_JUMP 0x01F7
+ * (its own clear-bit target); the last two bytes and everything else stay. */
+static void shopFixed(u8* expected, int at) {
+    expected[at + SHOP_TEST] = 0x01;
+    expected[at + SHOP_TEST + 1] = 0xF7;
+    expected[at + SHOP_TEST + 2] = 0x01;
+}
+
+/* Field 85: the entrance test becomes OP_JUMP to the walk-in path, only with
+ * the routine's bytes found whole and the option on. */
+static int testNisanShop(void) {
+    static const int places[] = {0, 40, INN_SCRIPT - (int)sizeof(shopRoutine)};
+    static const int fields[] = {0, 84, 86, 87, 93, 474, 50, 213, 282, 326};
+    u8 code[INN_SCRIPT + 8], expected[INN_SCRIPT + 8];
+    for (int enabled = 0; enabled < 2; ++enabled) {
+        testSetEnv("XG_ORIGINAL_BUG_FIXES", enabled ? "on" : "off");
+        for (int p = 0; p < (int)(sizeof(places) / sizeof(places[0])); ++p) {
+            int at = places[p];
+            /* The routine whole: three bytes change when on, none when off. */
+            shopScript(code, at);
+            memcpy(expected, code, sizeof(expected));
+            if (enabled) shopFixed(expected, at);
+            INN_RUN(85, 0x26, code, INN_SCRIPT, expected);
+            if (enabled) {
+                CHECK(code[at + SHOP_TEST] == 0x01 && code[at + SHOP_TEST + 1] == 0xF7 &&
+                      code[at + SHOP_TEST + 2] == 0x01);
+                CHECK(!memcmp(code + at, shopRoutine, SHOP_TEST)); /* the story test stays */
+                CHECK(!memcmp(code + at + SHOP_TEST + 3, shopRoutine + SHOP_TEST + 3,
+                              sizeof(shopRoutine) - SHOP_TEST - 3));
+            }
+            /* Fixed once, the routine no longer matches: a second pass keeps it. */
+            memcpy(expected, code, sizeof(expected));
+            INN_RUN(85, 0x26, code, INN_SCRIPT, expected);
+            /* Another field with the same bytes: nothing. */
+            for (int f = 0; f < (int)(sizeof(fields) / sizeof(fields[0])); ++f) {
+                shopScript(code, at);
+                memcpy(expected, code, sizeof(expected));
+                INN_RUN(fields[f], 0x26, code, INN_SCRIPT, expected);
+            }
+            /* Any one byte of the routine different: nothing. */
+            for (int k = 0; k < (int)sizeof(shopRoutine); ++k) {
+                shopScript(code, at);
+                code[at + k] ^= 0x01;
+                memcpy(expected, code, sizeof(expected));
+                INN_RUN(85, 0x26, code, INN_SCRIPT, expected);
+            }
+            /* The routine cut short by the script's end: nothing, and nothing
+             * written past the size given. */
+            for (int cut = 1; cut <= (int)sizeof(shopRoutine); ++cut) {
+                shopScript(code, at);
+                memcpy(expected, code, sizeof(expected));
+                INN_RUN(85, 0x26, code, at + (int)sizeof(shopRoutine) - cut, expected);
+            }
+        }
+        /* No routine at all, and an empty script. */
+        shopScript(code, -1);
+        memcpy(expected, code, sizeof(expected));
+        INN_RUN(85, 0x26, code, INN_SCRIPT, expected);
+        INN_RUN(85, 0x26, code, 0, expected);
+        /* Two copies: the first one found is the one edited. */
+        shopScript(code, 4);
+        memcpy(code + 56, shopRoutine, sizeof(shopRoutine));
+        memcpy(expected, code, sizeof(expected));
+        if (enabled) shopFixed(expected, 4);
+        INN_RUN(85, 0x26, code, INN_SCRIPT, expected);
+    }
+    return 0;
+}
+
 /* Field 213's rest after the Baptism as scriptfix.c documents it:
  * OP_FADE_MUSIC 0 over 60, OP_PLAY_MUSIC 0D, OPX_A2, OP_WAIT 240,
  * OP_SET_SCREEN_GEOMETRY; fixed, its first 14 bytes are the bed's
@@ -2694,6 +2779,7 @@ int main(int argc, char** argv) {
         CHECK(testPartyCardLabels() == 0);
         CHECK(testFieldSfx() == 0);
         CHECK(testNisanInn() == 0);
+        CHECK(testNisanShop() == 0);
         CHECK(testWardRest() == 0);
         CHECK(testSoldierFade() == 0);
         CHECK(testOrphanageFacing() == 0);

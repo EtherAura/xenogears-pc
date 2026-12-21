@@ -291,11 +291,16 @@ def stage_draft(tag: str) -> int:
 
 
 def admit(tag: str, cache: Path) -> int:
-    from state_corpus import RELEASE_CONFIGS, check_corpus, read_manifest, sha256
+    from state_corpus import RELEASE_CONFIGS, CorpusError, check_corpus, read_manifest, sha256
 
     staged, canonical = corpus_paths(tag)
     corpus = staged if staged.is_dir() else canonical
-    manifest = read_manifest(corpus)
+    if not corpus.is_dir():
+        raise SystemExit(f"{tag}: no staged or canonical corpus")
+    try:
+        manifest = read_manifest(corpus)
+    except CorpusError as error:
+        raise SystemExit(f"{tag}: {error}") from error
     source = manifest["source"]
     if (manifest["release"] != tag or not manifest["canonical"] or not manifest.get("gate", {}).get("passed")
             or set(manifest["configs"]) != RELEASE_CONFIGS or manifest.get("failed")

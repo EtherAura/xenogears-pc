@@ -51,6 +51,9 @@ bug of the US release only.
   for the one playing.
 - **Nisan, late in the story.** Loading a save in one of its rooms plays Elly's
   theme at the town's faster speed at once.
+- **The Nisan shop's stock, late in the story.** Loading a save in the shop
+  offers the same stock as walking in; the original brought back the earlier
+  stock until the party left the shop.
 - **Aveh desert.** The soldier whose motorcycle Fei takes stays until the
   screen is black; the original removed him while it was still light.
 - **The orphanage's garden.** Coming from the world map, the party faces the
@@ -86,7 +89,5 @@ pictures.
 
 ## Looked at, not changed
 
-- **The Nisan shop's early stock** stays as it is: changing it would change
-  what can be bought.
 - Some reported scene and dialogue glitches need a save at that point of the
   story to check. They stay as they are until they can be reproduced.

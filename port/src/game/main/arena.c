@@ -334,3 +334,72 @@ int pcArenaPromptState(int* pick, int* ready, int* players) {
     *players = promptPlayers;
     return prompt;
 }
+
+/* The prompt's lines as the game's text, for a dialogue window: the narrow
+ * font's single-byte codes (0x10 space, 0x16-0x1F digits, 0x20-0x39 A-Z,
+ * 0x3D-0x56 a-z on US; the JP table lacks some letters, so its words use the
+ * ones it has), 8 pixels to a character, so nothing moves when a pick does. */
+int pcArenaPromptWord(unsigned char* out, int size, const char* s) {
+#if VERSION_JP
+    static const char narrow[] = " ()+,-./0123456789=ACDEFGILMNOPRSTUVXYZ[]\1abcdefgiklmnoprstuwxy";
+#else
+    static const char narrow[] = " +,-./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ[]=abcdefghijklmnopqrstuvwxyz!\"#%&'():?";
+#endif
+    s32 n = 0;
+    s32 i;
+
+    for (; *s != 0 && n < size - 1; s++) {
+        for (i = 0; narrow[i] != 0; i++) {
+            if (narrow[i] == *s) {
+                out[n++] = 0x10 + i;
+                break;
+            }
+        }
+    }
+    if (size > 0) {
+        out[n] = 0;
+    }
+    return n;
+}
+
+#if VERSION_JP
+#define LINE_REMATCH "RETRY"
+#define LINE_LEAVE "EXIT"
+#define LINE_READY "  READY"
+#define LINE_P1 "1P"
+#define LINE_P2 "2P"
+#else
+#define LINE_REMATCH "Rematch"
+#define LINE_LEAVE "Leave"
+#define LINE_READY "  OK"
+#define LINE_P1 "Player 1"
+#define LINE_P2 "Player 2"
+#endif
+
+/* A line for each player who chooses, each after a new line (code 1): their
+ * pick between the two in brackets, and OK once they are ready:
+ *   Player 1  [Rematch]  Leave
+ *   Player 2   Rematch  [Leave]  OK
+ * (JP: 1P, 2P, RETRY, EXIT, READY.) */
+int pcArenaPromptChars(void) {
+    return sizeof(LINE_P1 "  [" LINE_REMATCH "]  " LINE_LEAVE "]" LINE_READY) - 1;
+}
+
+int pcArenaPromptLines(unsigned char* out, int size) {
+    s32 n = 0;
+    s32 p;
+
+    for (p = 0; p < promptPlayers && n < size - 1; p++) {
+        out[n++] = 1;
+        n += pcArenaPromptWord(out + n, size - n, p == 0 ? LINE_P1 : LINE_P2);
+        n += pcArenaPromptWord(out + n, size - n, promptPick[p] == 0 ? "  [" LINE_REMATCH "]  " : "   " LINE_REMATCH "  [");
+        n += pcArenaPromptWord(out + n, size - n, promptPick[p] == 1 ? LINE_LEAVE "]" : LINE_LEAVE " ");
+        if (promptReady[p]) {
+            n += pcArenaPromptWord(out + n, size - n, LINE_READY);
+        }
+    }
+    if (size > 0) {
+        out[n] = 0;
+    }
+    return n;
+}

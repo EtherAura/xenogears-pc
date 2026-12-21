@@ -321,12 +321,93 @@ static int mipArena(void) {
     return 0;
 }
 
+/* An operation records the vertex count it follows, whatever the caller
+ * put there; a rejected frame takes no more and keeps its first reason.
+ * Word blocks append after the frame's earlier words; an empty or
+ * oversized block is a texture capacity failure that stores nothing. */
+static int opsAndWords(void) {
+    frame(&a, 0);
+    CHECK(a.valid && a.vertexCount == 3 && a.opCount == 0);
+    CHECK(interpFrameOp(&a, (InterpOp){.vertex = 99, .kind = INTERP_OP_COPY, .sy = 7, .w = 16, .h = 8}));
+    CHECK(a.opCount == 1 && a.ops[0].vertex == 3 && a.ops[0].kind == INTERP_OP_COPY);
+    CHECK(a.ops[0].sy == 7 && a.ops[0].w == 16 && a.ops[0].h == 8 && a.valid);
+    interpFrameReject(&a, "texture-feedback");
+    CHECK(!interpFrameOp(&a, (InterpOp){.kind = INTERP_OP_COPY, .w = 16, .h = 16}));
+    CHECK(a.opCount == 1 && !a.valid && !strcmp(a.rejection, "texture-feedback"));
+    const uint32_t first[2] = {0x11223344u, 0x55667788u};
+    const uint32_t words[3] = {0x99aabbccu, 0xddeeff00u, 0x01020304u};
+    uint32_t offset = 12345;
+    frame(&a, 0);
+    CHECK(interpFrameWords(&a, first, 2, &offset) && offset == 0 && a.pixelCount == 2);
+    CHECK(interpFrameWords(&a, words, 3, &offset) && offset == 2 && a.pixelCount == 5 && a.valid);
+    CHECK(!memcmp(a.pixels, first, sizeof(first)) && !memcmp(a.pixels + offset, words, sizeof(words)));
+    frame(&a, 0); offset = 12345;
+    CHECK(!interpFrameWords(&a, words, 0, &offset) && !a.valid && !strcmp(a.rejection, "texture-capacity"));
+    CHECK(a.pixelCount == 0 && offset == 12345);
+    /* A failing call's reason also outlasts a later operation's refusal. */
+    CHECK(!interpFrameOp(&a, (InterpOp){.kind = INTERP_OP_COPY, .w = 16, .h = 16}));
+    CHECK(a.opCount == 0 && !strcmp(a.rejection, "texture-capacity"));
+    /* The count alone refuses the block, before the three words are read. */
+    frame(&a, 0);
+    CHECK(!interpFrameWords(&a, words, INTERP_MAX_PIXELS + 1u, &offset) && !a.valid);
+    CHECK(!strcmp(a.rejection, "texture-capacity") && a.pixelCount == 0 && offset == 12345);
+    interpFrameFree(&a);
+    return 0;
+}
+
+/* An anisotropic footprint's inclusive texels become a half-open patch
+ * [left,right) x [top,bottom) inside the sample; halves decode signed. */
+static int footprintPatch(void) {
+#define UV(u, v) ((uint32_t)(uint16_t)(u) | (uint32_t)(uint16_t)(v) << 16)
+    int p[4];
+    /* Inside the 16,32 64x32 sample: the inclusive bounds, right/bottom +1. */
+    CHECK(interpFootprintPatch(UV(20, 40), UV(30, 50), 16, 32, 64, 32, p));
+    CHECK(p[0] == 20 && p[1] == 40 && p[2] == 31 && p[3] == 51);
+    /* One texel is a 1x1 patch; the sample's last texel is still inside. */
+    CHECK(interpFootprintPatch(UV(79, 63), UV(79, 63), 16, 32, 64, 32, p));
+    CHECK(p[0] == 79 && p[1] == 63 && p[2] == 80 && p[3] == 64);
+    /* Negative u and v (0xFFFF) clamp to the sample's u and v, signed:
+     * read unsigned, 65535 would leave nothing at a zero origin. */
+    CHECK(interpFootprintPatch(UV(0xFFFF, 40), UV(30, 50), 16, 32, 64, 32, p));
+    CHECK(p[0] == 16 && p[1] == 40 && p[2] == 31 && p[3] == 51);
+    CHECK(interpFootprintPatch(UV(0xFFFF, 0xFFFF), UV(5, 6), 0, 0, 64, 32, p));
+    CHECK(p[0] == 0 && p[1] == 0 && p[2] == 6 && p[3] == 7);
+    CHECK(interpFootprintPatch(UV(20, 0xFFFF), UV(30, 50), 16, 32, 64, 32, p));
+    CHECK(p[0] == 20 && p[1] == 32 && p[2] == 31 && p[3] == 51);
+    /* Bounds past u+w and v+h clamp to them. */
+    CHECK(interpFootprintPatch(UV(20, 40), UV(200, 100), 16, 32, 64, 32, p));
+    CHECK(p[0] == 20 && p[1] == 40 && p[2] == 80 && p[3] == 64);
+    CHECK(interpFootprintPatch(UV(0xFFF0, 0xFFF0), UV(300, 300), 16, 32, 64, 32, p));
+    CHECK(p[0] == 16 && p[1] == 32 && p[2] == 80 && p[3] == 64);
+    /* Wholly outside on any side, or a negative upper bound, leaves nothing
+     * and the patch untouched. */
+    const int outside[][4] = {{100, 40, 120, 50}, {80, 40, 90, 50}, {0, 40, 15, 50},
+                              {20, 64, 30, 70}, {20, 0, 30, 31}, {0xFFF0, 40, 0xFFFE, 50}};
+    for (int i = 0; i < 6; i++) {
+        p[0] = p[1] = p[2] = p[3] = -7;
+        CHECK(!interpFootprintPatch(UV(outside[i][0], outside[i][1]), UV(outside[i][2], outside[i][3]),
+                                    i == 5 ? 0 : 16, 32, 64, 32, p));
+        CHECK(p[0] == -7 && p[1] == -7 && p[2] == -7 && p[3] == -7);
+    }
+#undef UV
+    return 0;
+}
+
 int main(void) {
+    CHECK(!footprintPatch());
     CHECK(!diagnostics());
+    CHECK(!opsAndWords());
     CHECK(!mipArena());
     CHECK(!feedback());
     CHECK(!gearProjection());
     CHECK(!gearHold());
+    /* The PS1 15-bit colour rule the pack palette and the indexed decode
+     * share: 0 is transparent, bit 15 is alpha 128, else 255; c<<3|c>>2. */
+    CHECK(interpColor15(0) == 0);
+    CHECK(interpColor15(0x8000) == 0x80000000u);
+    CHECK(interpColor15(0x7FFF) == 0xFFFFFFFFu);
+    CHECK(interpColor15(0x001F) == 0xFF0000FFu);
+    CHECK(interpColor15(0x8421) == 0x80080808u);
     /* Odd-length packed samples, all palette sizes and the 257-colour
      * RGBA fallback preserve transparent/STP/opaque bytes exactly. */
     uint8_t rgba[1003 * 4];
@@ -477,6 +558,17 @@ int main(void) {
         interpPacerAdvance(&p, 500); CHECK(p.anchor == 500 && p.tick == 1);
     }
     InterpPacer off; interpPacerReset(&off, 0, 0); CHECK(interpPacerDeadline(&off) == UINT64_MAX);
+    /* Rates outside 30-240 Hz turn the pacer off; 30 Hz is the lowest kept.
+     * An off pacer ignores advances (240 Hz is the loop's last rate). */
+    const int offRates[] = {29, 241};
+    for (unsigned i = 0; i < sizeof(offRates)/sizeof(offRates[0]); i++) {
+        interpPacerReset(&off, 1000, offRates[i]);
+        CHECK(off.hz == 0 && interpPacerDeadline(&off) == UINT64_MAX);
+        interpPacerAdvance(&off, 5000);
+        CHECK(off.anchor == 1000 && off.tick == 1 && interpPacerDeadline(&off) == UINT64_MAX);
+    }
+    interpPacerReset(&off, 1000, 30);
+    CHECK(off.hz == 30 && off.tick == 1 && interpPacerDeadline(&off) == UINT64_C(1000) + UINT64_C(33333333));
     int adaptive = 0, prepare = 60;
     for (int second = 0; second < 20; second++) {
         prepare = interpPrepareRate(60,prepare,60.0,&adaptive);

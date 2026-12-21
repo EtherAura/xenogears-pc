@@ -42,7 +42,10 @@
  *     as a new game makes them, or members picked; the kept game's members
  *     come as its save has them (their records, abilities, names and Gears),
  *     HP, EP and Gear HP and fuel full; a new game's otherwise, and always
- *     before a game was loaded (the title).
+ *     before a game was loaded (the title);
+ *   - a minigame (xg-4zrl; minigame.h): its field at the entrance its terms
+ *     name, the kept game's party to play it (minigame.c pcMinigameStartState);
+ *     no boot logo and no shatter: the field fades in as the story's does.
  * Each soft reset while the match runs (a Rematch, the player's own
  * Start+Select+L1+R1) starts it again the same way; for a rematch Battling
  * goes straight into the same two Gears in the same mode (its entry bytes,
@@ -66,6 +69,8 @@
  * the setting arena_stage's: 800:mirror,0.2.4,arena=23 and
  * 800:party,2.12.0.2.4,1.2,arena=23 are fought on stage 23 (the Zeboim
  * ruins); a stage not in the list is refused (the match not asked).
+ * <vblank>:minigame,<minigame>[,<opponent>] asks for a minigame (minigame.h:
+ * cards, its opponent 0..3; the setting's without one).
  * <vblank>:roster,<team>,<team> asks for custom enemy teams, each
  * BANK.TYPE[+BANK.TYPE...] (an enemy set and its type; "party" or
  * "party=a.b.c" for player 1's is a character party against the other team),
@@ -128,7 +133,9 @@
 #include "gauntlet.h"
 #include "hw.h"
 #include "gpu/gpu.h"
+#include "minigame.h"
 #include "pc_arena.h"
+#include "pc_minigame.h"
 #include "pc_wide.h"
 #include "savestate.h"
 #include "settings.h"
@@ -648,8 +655,9 @@ void pcVersusApplySavedGears(const XgPartyRecord* party);
 
 static struct {
     int phase;        /* MATCH_* */
-    int kind;         /* ARENA_MATCH_BATTLING, ARENA_MATCH_VERSUS, ARENA_MATCH_MIRROR or ARENA_MATCH_PARTY */
-    int table, config; /* versus: the formation; Battling: the mode (0 its menu, 1..3 BONUS BATTLING's) and COM level */
+    int kind;         /* ARENA_MATCH_* */
+    int table, config; /* versus: the formation; Battling: the mode (0 its menu, 1..3 BONUS BATTLING's) and COM level;
+                        * a minigame: which, and its terms (minigame.h) */
     int party[3];     /* versus: character ids, 255 none */
     int fromSave;     /* versus: the members as the kept game has them */
     int hasRecord;    /* versus: an explicitly selected memory-card party */
@@ -758,8 +766,9 @@ int pcArenaUploadMenuShatter(void) {
 int pcArenaHoldBattleIntro(void) {
     int versus = portStartVersus(NULL, NULL) != 0; /* XG_VERSUS, or an online session's */
     int battling = M.armed && M.kind == ARENA_MATCH_BATTLING;
+    int minigame = M.armed && M.kind == ARENA_MATCH_MINIGAME; /* its field fades in: nothing to hold */
     int battlingIntro = battling && M.intro && haveMenuPicture;
-    int wantsIntro = (M.armed && M.kind != ARENA_MATCH_BATTLING) || battlingIntro || pcGauntletMenuIntroActive() ||
+    int wantsIntro = (M.armed && !battling && !minigame) || battlingIntro || pcGauntletMenuIntroActive() ||
                      (matchOnline() && (S.kind || versus));
     if (battling) M.intro = 0;
     /* The first draw fills only the back buffer. Keep the staging field
@@ -767,7 +776,7 @@ int pcArenaHoldBattleIntro(void) {
     holdMenuIntro = wantsIntro ? 2 : 0;
     if (holdMenuIntro && !haveMenuPicture && matchOnline()) readMenuPicture();
     if (holdMenuIntro) pcArenaLog("arena intro: holding the picture during %s setup", battling ? "Battling's" : "battle");
-    return wantsIntro || battling;
+    return wantsIntro || battling || minigame;
 }
 
 int pcArenaBattleIntroHidden(void) {
@@ -816,7 +825,11 @@ int pcArenaMatchAvailable(const char** why) {
 static int matchStart(int kind, int table, int config, const int party[3], int fromSave, int stage,
                       const XgPartyRecord* record) {
     if (!pcArenaMatchAvailable(NULL) || (kind != ARENA_MATCH_BATTLING && kind != ARENA_MATCH_VERSUS &&
-                                         kind != ARENA_MATCH_MIRROR && kind != ARENA_MATCH_PARTY && kind != ARENA_MATCH_ROSTER)) {
+                                         kind != ARENA_MATCH_MIRROR && kind != ARENA_MATCH_PARTY && kind != ARENA_MATCH_ROSTER &&
+                                         kind != ARENA_MATCH_MINIGAME)) {
+        return 0;
+    }
+    if (kind == ARENA_MATCH_MINIGAME && !pcMinigameValid(table, config)) {
         return 0;
     }
     if (kind == ARENA_MATCH_MIRROR || kind == ARENA_MATCH_PARTY) {
@@ -826,7 +839,7 @@ static int matchStart(int kind, int table, int config, const int party[3], int f
     if (kind == ARENA_MATCH_BATTLING && (table < 0 || table > 3 || config < 0 || config > 2)) {
         return 0;
     }
-    if (kind != ARENA_MATCH_BATTLING) {
+    if (kind != ARENA_MATCH_BATTLING && kind != ARENA_MATCH_MINIGAME) {
         int members = 0;
         if (table < 0 || table > 252 || config < 0 || config > 15 || party == NULL || party[0] < 0 || party[0] > 10) {
             return 0;
@@ -853,7 +866,10 @@ static int matchStart(int kind, int table, int config, const int party[3], int f
     M.askedAt = hwVSyncCount();
     M.phase = MATCH_ASKED;
     __builtin_memcpy(&keptState, &gameState, sizeof keptState);
-    if (kind == ARENA_MATCH_PARTY) {
+    if (kind == ARENA_MATCH_MINIGAME) {
+        pcArenaLog("match asked at vblank %u in mode %d (a game %s): minigame %s, terms %d", M.askedAt, portGameMode(),
+                   gameSeen ? "loaded" : "not loaded", pcMinigameId(table), config);
+    } else if (kind == ARENA_MATCH_PARTY) {
         pcArenaLog("match asked at vblank %u in mode %d (a game %s): party vs party table %d config %d, player 1 %d,%d,%d, "
                    "player 2 %d,%d,%d (their records)",
                    M.askedAt, portGameMode(), gameSeen ? "loaded" : "not loaded", table, config, M.party[0], M.party[1],
@@ -976,6 +992,12 @@ void pcArenaSessionVersus(int kind, int table, int config, const int members[3],
     }
 }
 
+int pcMinigameMatch(int* terms) {
+    if (M.phase != MATCH_ON || M.kind != ARENA_MATCH_MINIGAME) return -1;
+    if (terms != NULL) *terms = M.config;
+    return M.table;
+}
+
 /* Back to the kept game (at the next vblank). */
 static void matchReturn(const char* why) {
     if (M.phase != MATCH_ON && M.phase != MATCH_ASKED) return;
@@ -1020,7 +1042,8 @@ void pcArenaSoftReset(void) {
     if (M.phase == MATCH_ASKED || M.phase == MATCH_ON) {
         M.armed = 1;
         M.seen = 0;
-        if (M.kind != ARENA_MATCH_BATTLING && cdBootDiscNumber() != 1 && cdSwapForReset()) {
+        /* a minigame's field is on every disc (minigame.h) */
+        if (M.kind != ARENA_MATCH_BATTLING && M.kind != ARENA_MATCH_MINIGAME && cdBootDiscNumber() != 1 && cdSwapForReset()) {
             if (cdBootDiscNumber() == 1) {
                 cdBootTablesReload(); /* field 22 is disc 1's: its tables (the kept game's disc comes back with it) */
             } else {
@@ -1171,6 +1194,8 @@ int pcArenaStartState(void) {
                    M.rematch ? ", a rematch" : "", battlingEntryParams, battlingEntryMatchType, battlingEntryGear1,
                    battlingEntryGear2, battlingEntryWinsNeeded, M.rematch ? 0 : M.table, M.config);
         M.rematch = 0;
+    } else if (M.kind == ARENA_MATCH_MINIGAME) {
+        pcMinigameStartState(M.table, M.config, M.fromSave ? &keptState : NULL);
     } else {
         versusStart(M.kind, M.party, M.table, M.config, M.hasRecord || M.kind == ARENA_MATCH_PARTY, M.fromSave);
     }
@@ -1395,6 +1420,16 @@ static void envMatch(void) {
     }
     if (strncmp(what, "roster,", 7) == 0) {
         envRoster(what + 7, stage - 1);
+    } else if (strncmp(what, "minigame,", 9) == 0) {
+        char id[32] = "";
+        int opponent = -1;
+        sscanf(what + 9, "%31[^,],%d", id, &opponent);
+        int game = pcMinigameFind(id);
+        if (opponent < 0 && game == MINIGAME_CARDS) opponent = pcMinigameCardsOpponentSetting();
+        if (game < 0 || pcMinigameTerms(game, opponent) < 0 ||
+            !pcArenaMatchStart(ARENA_MATCH_MINIGAME, game, pcMinigameTerms(game, opponent), NULL, 1)) {
+            fprintf(stderr, "arena: XG_ARENA_MATCH: minigame,cards[,<opponent 0..%d>]\n", MINIGAME_CARD_OPPONENTS - 1);
+        }
     } else if (strncmp(what, "battling", 8) == 0) {
         int mode = 0, level = 1;
         if (what[8] == ',') sscanf(what + 9, "%d,%d", &mode, &level);
@@ -1468,6 +1503,8 @@ void pcArenaVBlank(void) {
             } else if (M.seen) {
                 matchReturn("Battling left");
             }
+        } else if (M.kind == ARENA_MATCH_MINIGAME) {
+            M.seen = 1; /* ended by its own prompt (minigame_field.c) or the menu's Leave */
         } else if (pcVersusSession() == PC_VERSUS_IN) {
             M.seen = 1;
         } else if (M.seen && pcVersusSession() == PC_VERSUS_IDLE) {

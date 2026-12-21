@@ -37,6 +37,7 @@
 #include <string.h>
 
 #include "common.h"
+#include "gpu/pngfast.h"
 #include "main/memory.h"
 #include "pc_gametext.h"
 
@@ -217,12 +218,28 @@ static int writePng(const char* path, const Picture* p) {
 }
 
 
+/* A chunk's head from the open PNG, for pngChunksFit. */
+static int pngChunkHead(void* src, uint64_t at, uint8_t head[8]) {
+    return SDL_SeekIO(src, (Sint64)at, SDL_IO_SEEK_SET) >= 0 && SDL_ReadIO(src, head, 8) == 8;
+}
+
 /* A pack's PNG drawn over the picture: its indices where it is indexed with
  * no more colours than the picture's palette, else each pixel's nearest
- * palette colour (an editor that saved it as RGB). 1: drawn. */
+ * palette colour (an editor that saved it as RGB). 1: drawn. A PNG with a
+ * chunk declaring more bytes than the file holds is refused before SDL reads
+ * it: SDL_LoadPNG_IO allocates a chunk's declared length up front
+ * (gpu/pngfast.h pngChunksFit, xg-jr5, xg-pj28). */
 static int drawPng(const char* path, Picture* p) {
 #if SDL_VERSION_ATLEAST(3, 4, 0)
-    SDL_Surface* s = SDL_LoadPNG(path);
+    SDL_IOStream* io = SDL_IOFromFile(path, "rb");
+    if (io == NULL) return 0;
+    Sint64 bytes = SDL_GetIOSize(io);
+    if (bytes < 0 || !pngChunksFit(pngChunkHead, io, (uint64_t)bytes) || SDL_SeekIO(io, 0, SDL_IO_SEEK_SET) != 0) {
+        fprintf(stderr, "gametext: %s: a chunk runs past the end of the file: not used\n", path);
+        SDL_CloseIO(io);
+        return 0;
+    }
+    SDL_Surface* s = SDL_LoadPNG_IO(io, true);
     if (s == NULL) return 0;
     int ok = s->w == p->w && s->h == p->h;
     int indexed = 0;
