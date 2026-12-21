@@ -248,11 +248,19 @@ bool beginDialog(int tag) {
     return start;
 }
 
-// Called with dialog.lock held. Cancelling releases the picker without changing any answer.
+// Include the terminator or refuse the whole path. A prefix can name a different file.
+size_t dialogPathBytes(const char* path, size_t capacity) {
+    const size_t length = strlen(path);
+    if (length < capacity) return length + 1;
+    fprintf(stderr, "ui: file dialog: path too long\n");
+    return 0;
+}
+
+// Called with dialog.lock held. Cancellation or refusal releases the picker without queuing an answer.
 void finishDialog(const char* path) {
     if (path != nullptr) {
-        auto& answer = dialog.ready[dialog.tag];
-        snprintf(answer.path, sizeof answer.path, "%s", path);
+        const size_t bytes = dialogPathBytes(path, sizeof(Dialog::Answer::path));
+        if (bytes) memcpy(dialog.ready[dialog.tag].path, path, bytes);
     }
     dialog.pending = false;
 }
@@ -524,13 +532,14 @@ bool browsed(int tag, char* out, size_t size) {
     }
     SDL_LockMutex(dialog.lock);
     auto answer = dialog.ready.find(tag);
-    bool got = answer != dialog.ready.end();
-    if (got) {
-        snprintf(out, size, "%s", answer->second.path);
-        dialog.ready.erase(answer);
+    size_t bytes = 0;
+    if (answer != dialog.ready.end()) {
+        bytes = dialogPathBytes(answer->second.path, size);
+        if (bytes) memcpy(out, answer->second.path, bytes);
+        dialog.ready.erase(answer); // A refused answer must not block the next pick.
     }
     SDL_UnlockMutex(dialog.lock);
-    return got;
+    return bytes != 0;
 }
 
 bool dialogOpen() {
@@ -4707,7 +4716,7 @@ bool captureEvent(const SDL_Event* e) {
             cap.active = false;
         } else if (padKeyReserved(k)) {
             snprintf(cap.note, sizeof(cap.note), "%s is a hotkey: choose another key.", SDL_GetScancodeName(k));
-        } else {
+        } else if (k != SDL_SCANCODE_UNKNOWN) { // Only Delete should send the clear sentinel to padSetKey.
             padSetKey(cap.button, cap.slot, k);
             cap.active = false;
         }

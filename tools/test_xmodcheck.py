@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Exercise xmodcheck's nm handling and owner selection with temporary module trees."""
+"""Exercise xmodcheck's nm handling, owner selection and CLI status with temporary module trees."""
 
 import io
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -129,6 +131,67 @@ class OwnerHosts(unittest.TestCase):
             "field_debug": [(0x3820, "D", "other")],
         }
         self.assert_references(1, "battle_event old_name 0x00001020 -> battle: new_name")
+
+
+class CliExitStatus(unittest.TestCase):
+    def setUp(self):
+        repo = Path(xmodcheck.__file__).resolve().parent.parent
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=repo)))
+        self.tools = root / "tools"
+        self.tools.mkdir()
+        self.build = root / "build/us"
+        self.build.mkdir(parents=True)
+        shutil.copyfile(xmodcheck.__file__, self.tools / "xmodcheck.py")
+        (self.tools / "pc_link.py").write_text(
+            "def module_images(ver):\n"
+            "    return {'main': (0x1000, 0x2000), 'field': (0x3000, 0x4000)}\n"
+            "def coresident(a, b, images):\n"
+            "    return True\n"
+        )
+        # The synthetic ELFs already contain nm's text output.
+        nm = self.tools / "toolchain/bin/mips-linux-gnu-nm"
+        nm.parent.mkdir(parents=True)
+        nm.write_text('#!/bin/sh\ncat "$1"\n')
+        nm.chmod(0o755)
+
+    def assert_exit(self, differences, stale, expected):
+        (self.build / "main.elf").write_text("".join(
+            f"{0x3000 + 4 * i:08x} A old_{i}\n" for i in range(differences)
+        ))
+        (self.build / "field.elf").write_text("".join(
+            f"{0x3000 + 4 * i:08x} D new_{i}\n" for i in range(differences)
+        ))
+        (self.tools / "xmodcheck_allow.txt").write_text("".join(
+            f"us main unused_{i}\n" for i in range(stale)
+        ))
+        result = subprocess.run(
+            [sys.executable, "-B", self.tools / "xmodcheck.py", "--ver", "us"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, expected, result.stderr)
+        self.assertEqual(
+            result.stdout.splitlines()[-1],
+            f"xmodcheck us: {differences} cross-module data references, "
+            f"{differences} named otherwise, 0 allowed, {stale} stale allow entries",
+        )
+
+    def test_clean(self):
+        self.assert_exit(0, 0, 0)
+
+    def test_small_count(self):
+        self.assert_exit(2, 1, 3)
+
+    def test_255_findings(self):
+        self.assert_exit(255, 0, 255)
+
+    def test_256_differences(self):
+        self.assert_exit(256, 0, 255)
+
+    def test_256_stale_entries(self):
+        self.assert_exit(0, 256, 255)
+
+    def test_large_combined_count(self):
+        self.assert_exit(128, 129, 255)
 
 
 if __name__ == "__main__":

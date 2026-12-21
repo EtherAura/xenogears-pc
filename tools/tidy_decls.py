@@ -36,7 +36,7 @@ def tidy(path):
         elif code.startswith('#include'):
             continue
         elif (conditional_depth > 0 or splice.function_name(it) or initialized(it)
-              or it.lstrip().startswith(('INCLUDE_ASM', 'INCLUDE_RODATA'))):
+              or code.startswith(('INCLUDE_ASM', 'INCLUDE_RODATA'))):
             body.append(it)
         else:
             decls.append(it)

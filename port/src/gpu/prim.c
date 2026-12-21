@@ -46,6 +46,7 @@ void AddPrim(void* ot, void* p) {
 }
 
 void pcAddInterfacePrim(void* ot, void* p) {
+    pcTextureClassDefault(p, PC_TEX_HUD);
     pcTextureInterface(p);
     addPrim(ot, p);
 }

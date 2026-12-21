@@ -287,6 +287,8 @@ static void loadBindings(void) {
                 SDL_Scancode code = SDL_strcasecmp(t, "Comma") == 0 ? SDL_SCANCODE_COMMA : SDL_GetScancodeFromName(t);
                 if (code == SDL_SCANCODE_UNKNOWN) {
                     fprintf(stderr, "pad: %s: unknown key '%s'\n", key, t);
+                } else if (padKeyReserved(code)) {
+                    fprintf(stderr, "pad: %s: reserved key '%s'\n", key, t);
                 } else {
                     bind.keys[i][n++] = code;
                 }

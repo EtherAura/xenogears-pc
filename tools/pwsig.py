@@ -10,8 +10,8 @@ mode, ...). The port plays PW's features as its own C (docs/pwb/, xg-mrj.4) and 
 the disc carries. Each part has a marker: a place in one of PW's modules that differs from the release
 exactly when the part is in the image (docs/pwb/main-menus-world.md appendix A, and the battle and Battling
 catalogs). This writes, per marker, the module, the file offset and the FNV-1a hash (32 bits) of the 8 bytes
-PW has there: a fingerprint, never PW's bytes. Every marker must differ from the release and be found in at
-least one of the images given; parts the images lack are reported.
+PW has there: a fingerprint, never PW's bytes. Every marker must differ from the release in at least one
+image. If a part is absent from every image, generation and --check both fail and nothing is written.
 
 Images: the player's own (work/pack-audit/pw-patch/discs, /mnt/Games/scratch/xg-pwb), Disc 1.
 """
@@ -90,6 +90,7 @@ def main() -> int:
     retail = vd.Image(vd.default_retail(manifest, 1))
     images = [(p, vd.Image(p)) for p in a.images]
     rows, problems = [], []
+    missing_part = False
     for part, module, copy, addr in MARKERS:
         e = entries[module]
         off = offset(e, addr)
@@ -109,6 +110,7 @@ def main() -> int:
                 seen.setdefault(fnv32(got), []).append(path.name)
         if not seen:
             problems.append(f"{part}: in none of the images")
+            missing_part = True
             continue
         if len(seen) > 1:
             problems.append(f"{part}: differs between images {seen}")
@@ -118,6 +120,8 @@ def main() -> int:
         rows.append((part, module, copy, off, h))
     for p in problems:
         print("pwsig:", p, file=sys.stderr)
+    if missing_part:
+        return 1
     text = render(rows)
     if a.check:
         if not OUT.exists() or OUT.read_text() != text:

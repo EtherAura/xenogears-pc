@@ -97,7 +97,8 @@ HAND_STUBS = {
                 "engine, aspect, vertical framing and Speedup settings adapters, "
                 "gameTextSource and gameTextSetSource (dialogue), GImGui (zeroed), menu::hint, "
                 "menu::textLines, menu::scale, l10nText (English)",
-    "capture": "menu::scale, l10nText (English), opt::beginSubmenu and opt::plain (open Button bindings), "
+    "capture": "gameStackOnHost (call directly), menu::scale, l10nText (English), "
+               "opt::beginSubmenu and opt::plain (open Button bindings), "
                "ImGui::Button (click Default keys), BeginTable, CalcTextSize, GetContentRegionAvail, GetStyle",
 }
 LABELS = [("Off", 0), ("1x", 1), ("2x", 2), ("4x", 4)]
@@ -418,6 +419,10 @@ int main(int argc, char** argv) {
 """
 
 CAPTURE_FX = COMMON + INI_READER + r"""
+#include "system/gamestack.h"
+// The fixture already runs on the host stack. Let padPumpEvents poll SDL here.
+extern "C" void gameStackOnHost(void (*fn)(void)) { fn(); }
+
 static bool menuOpen;
 extern "C" int uiIsOpen() { return menuOpen; }
 // Route the prompt as uiEvent does in the menu. Let all other keys reach pad.c
@@ -782,31 +787,40 @@ int main(int argc, char** argv) {
     }
 
     const std::string originalIni = iniBytes();
+    int originalPad[PAD_BUTTONS];
+    for (int b = 0; b < PAD_BUTTONS; b++) originalPad[b] = padGamepadInput(b);
+    int slot = 1;
     for (int a = 1; a < argc; a++) {
         const char* op = argv[a];
         bool consumed = false;
-        if (strcmp(op, "open") == 0) {
-            menu::startCapture(false, cross, 1);
+        const bool first = strcmp(op, "open-first") == 0;
+        if (first || strcmp(op, "open") == 0) {
+            slot = first ? 0 : 1;
+            menu::startCapture(false, cross, slot);
         } else {
             SDL_Event event = {};
             event.type = SDL_EVENT_KEY_DOWN;
             if (strcmp(op, "F1") == 0) event.key.scancode = SDL_SCANCODE_F1;
             else if (strcmp(op, "Escape") == 0) event.key.scancode = SDL_SCANCODE_ESCAPE;
+            else if (strcmp(op, "Unknown") == 0) event.key.scancode = SDL_SCANCODE_UNKNOWN;
+            else if (strcmp(op, "Delete") == 0) event.key.scancode = SDL_SCANCODE_DELETE;
             else if (strcmp(op, "B") == 0) event.key.scancode = SDL_SCANCODE_B;
             else return 2;
-            consumed = menu::captureEvent(&event);
+            consumed = menu::capturing() && menu::captureEvent(&event);
         }
         bool othersUnchanged = true;
         for (int b = 0; b < PAD_BUTTONS; b++) {
+            if (padGamepadInput(b) != originalPad[b]) othersUnchanged = false;
             for (int k = 0; k < PAD_KEYS; k++) {
-                if (b == cross && k == 1) continue;
+                if (b == cross && k == slot) continue;
                 if (padKey(b, k) != original[b][k]) othersUnchanged = false;
             }
         }
         printf("op\top=%s\tconsumed=%d\tactive=%d\tcrossFirst=%s\tcrossSecond=%s\tcircleFirst=%s\t"
-               "othersUnchanged=%d\tiniUnchanged=%d\n",
+               "crossEmpty=%d\tothersUnchanged=%d\tiniUnchanged=%d\n",
                op, consumed, menu::capturing(), SDL_GetScancodeName(padKey(cross, 0)),
                SDL_GetScancodeName(padKey(cross, 1)), SDL_GetScancodeName(padKey(circle, 0)),
+               padKey(cross, 0) == SDL_SCANCODE_UNKNOWN && padKey(cross, 1) == SDL_SCANCODE_UNKNOWN,
                othersUnchanged, iniBytes() == originalIni);
     }
     stubsOut();
@@ -1267,6 +1281,29 @@ def capture_checks(exe: Path, work: Path, check) -> None:
           and saved == original.replace(b"key_cross=X,V", b"key_cross=X,B"),
           "capture: B is consumed and closes capture, changing only Cross's second slot in memory and on disk",
           f"{bound}; INI {saved!r}")
+
+    single = b"# single-key capture fixture\nkey_cross=X\nkey_circle=C\n"
+    ini.write_bytes(single)
+    opened, unknown, bound = play(exe, ini, ["open-first", "Unknown", "B"], "capture")
+    check(num(opened, "active", "othersUnchanged", "iniUnchanged") == (1, 1, 1) and opened["crossFirst"] == "X",
+          "capture: Cross's first slot opens with X bound", str(opened))
+    check(num(unknown, "consumed", "active", "othersUnchanged", "iniUnchanged") == (1, 1, 1, 1)
+          and unknown["crossFirst"] == "X",
+          "capture: an unknown key is consumed and keeps capture open, preserving every binding and INI byte",
+          str(unknown))
+    saved = ini.read_bytes()
+    check(num(bound, "consumed", "active", "othersUnchanged") == (1, 0, 1) and bound["crossFirst"] == "B"
+          and saved == single.replace(b"key_cross=X", b"key_cross=B"),
+          "capture: B after an unknown key closes capture and replaces only Cross's first key in memory and on disk",
+          f"{bound}; INI {saved!r}")
+    reopened, cleared = play(exe, ini, ["open-first", "Delete"], "capture")
+    check(num(reopened, "active", "othersUnchanged", "iniUnchanged") == (1, 1, 1) and reopened["crossFirst"] == "B",
+          "capture: reopening Cross's first slot loads the saved B", str(reopened))
+    saved = ini.read_bytes()
+    check(num(cleared, "consumed", "active", "crossEmpty", "othersUnchanged") == (1, 0, 1, 1)
+          and saved == single.replace(b"key_cross=X", b"key_cross=none"),
+          "capture: Delete closes capture, clears Cross's only key and saves key_cross=none",
+          f"{cleared}; INI {saved!r}")
 
     ini.write_bytes(b"# Controls Default keys fixture\nkey_cross=B,V\npad_cross=none\n")
     reset, = play(exe, ini, ["default-keys"], "capture")

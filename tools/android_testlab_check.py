@@ -2,7 +2,8 @@
 """A player's first start on real phones in Firebase Test Lab, one per GPU family (xg-c4lww).
 
     python tools/android_testlab_check.py --apk APP-arm64-v8a.apk [--project PROJECT]
-        [--device MODEL,VERSION ...] [--work DIR] [--timeout SECONDS] [--gpu-tests | --transition-tests]
+        [--device MODEL,VERSION ...] [--work DIR] [--timeout SECONDS]
+        [--gpu-tests | --gpu-defaults | --transition-tests]
         [--results gs://BUCKET/FOLDER/]
 
 The emulators of tools/android_start_check.py draw with SwiftShader, so a GPU driver's own
@@ -44,6 +45,8 @@ and logs its lines under the tag "xg-gputest". Scenario 1 turns robust buffer an
 (GitHub #16 on Mali); scenario 2 runs them with robust access as the game sets it. A phone passes
 when both scenarios ran to their end, every test packed in the APK exited 0 and the device was
 never lost. A test that fails with robust access off alone is named. No disc: the tests draw their own primitives.
+--gpu-defaults runs every packed GPU test in scenario 2 alone, with the game's robust access setting.
+Use the same flag with --results to check a saved scenario 2 run.
 --transition-tests runs just transitiontest on the Pixel 7 by default. Scenarios 3–8 compare
 the game's default robust access against robust access off with several Vulkan paths and dump ranges.
 
@@ -306,7 +309,7 @@ def judge_gpu_tests(scenarios: dict[int, dict], expected: tuple[int, ...] = GPU_
         elif sc["summary"] != {"passed": len(sc["tests"]) - len(failed), "failed": len(failed)}:
             problems.append(f"scenario {number} summary disagrees with the logged test results")
     off, on = scenarios.get(1), scenarios.get(2)
-    if off is not None and on is not None:
+    if 1 in expected and 2 in expected and off is not None and on is not None:
         only = [name for name, outcome in off["tests"].items() if outcome != "exit 0" and on["tests"].get(name) == "exit 0"]
         if only:
             problems.append(f"failed with robust access off alone: {', '.join(only)}")
@@ -398,15 +401,18 @@ def main() -> int:
     ap.add_argument("--timeout", type=int, help=f"seconds Test Lab gives each phone (default {TIMEOUT}; "
                                                f"{GPU_TEST_TIMEOUT} for the GPU suite, {TRANSITION_TIMEOUT} for transitions)")
     mode = ap.add_mutually_exclusive_group()
-    mode.add_argument("--gpu-tests", action="store_true",
-                      help="run the GPU tests from an APK built with tools/build_android.sh --gpu-tests")
+    mode.add_argument("--gpu-tests", dest="gpu_scenarios", action="store_const", const=GPU_SCENARIOS,
+                      help="run all tests in a tools/build_android.sh --gpu-tests APK with robust access off "
+                           "and with the game's settings (scenarios 1 and 2)")
+    mode.add_argument("--gpu-defaults", dest="gpu_scenarios", action="store_const", const=(2,),
+                      help="run all GPU tests with the game's settings alone (scenario 2)")
     mode.add_argument("--transition-tests", action="store_true",
                       help="run just the transition test with different Vulkan paths from the same GPU-test APK")
     a = ap.parse_args()
     if a.transition_tests:
         default_devices, expected, default_timeout = TRANSITION_DEVICES, TRANSITION_SCENARIOS, TRANSITION_TIMEOUT
-    elif a.gpu_tests:
-        default_devices, expected, default_timeout = GPU_TEST_DEVICES, GPU_SCENARIOS, GPU_TEST_TIMEOUT
+    elif a.gpu_scenarios:
+        default_devices, expected, default_timeout = GPU_TEST_DEVICES, a.gpu_scenarios, GPU_TEST_TIMEOUT
     else:
         default_devices, expected, default_timeout = DEFAULT_DEVICES, (), TIMEOUT
     if a.timeout is None:
@@ -457,7 +463,7 @@ def main() -> int:
             report[model] = {"version": version, "problems": problems, **info,
                              "scenarios": {str(n): sc for n, sc in scenarios.items()}}
             counts = "; ".join(f"scenario {n}: {sum(o == 'exit 0' for o in sc['tests'].values())} of {len(sc['tests'])} passed"
-                               for n, sc in sorted(scenarios.items()))
+                               for n, sc in sorted(scenarios.items()) if n in expected)
             if problems:
                 failed.append(model)
                 asc.say(f"FAIL {phone}: {'; '.join(problems[:4])} ({here})")

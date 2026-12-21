@@ -284,6 +284,23 @@ class GpuTests(unittest.TestCase):
             self.assertEqual(lab.gpu_programs(apk, False), {"gputest", "transitiontest"})
             self.assertEqual(lab.gpu_programs(apk, True), {"transitiontest"})
 
+    def test_gpu_modes_submit_the_requested_scenarios(self):
+        with tempfile.TemporaryDirectory() as root:
+            apk = Path(root) / "test.apk"
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("lib/arm64-v8a/libxgtest_gputest.so", b"")
+            for flag, numbers in (("--gpu-defaults", "2"), ("--gpu-tests", "1,2")):
+                args = ["check", "--apk", str(apk), flag, "--work", root]
+                with self.subTest(flag=flag), mock.patch.object(sys, "argv", args), \
+                        mock.patch.object(asc, "launcher_of", return_value=(PKG, "")), \
+                        mock.patch.object(lab, "gcloud", return_value="gcloud"), mock.patch.object(asc, "say"), \
+                        mock.patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("gcloud", 3600)) as run:
+                    self.assertEqual(lab.main(), 2)
+                    run.assert_called_once()
+                    cmd = run.call_args.args[0]
+                    self.assertEqual(cmd[cmd.index("--type") + 1], "game-loop")
+                    self.assertEqual(cmd[cmd.index("--scenario-numbers") + 1], numbers)
+
     def test_read_existing_results_without_submitting(self):
         url = "gs://bucket/run/"
         log = "\n".join([gl("Android build ABC.123"), gl("gputest: vulkan: device 0: Mali-G715, Vulkan 1.3")]
@@ -301,16 +318,26 @@ class GpuTests(unittest.TestCase):
             with zipfile.ZipFile(apk, "w") as z:
                 z.writestr("lib/arm64-v8a/libxgtest_gputest.so", b"")
                 z.writestr("lib/arm64-v8a/libxgtest_transitiontest.so", b"")
-            args = ["check", "--apk", str(apk), "--gpu-tests", "--work", root, "--results", url]
-            with mock.patch.object(sys, "argv", args), mock.patch.object(asc, "launcher_of", return_value=(PKG, "")), \
-                    mock.patch.object(lab, "gcloud", return_value="gcloud"), mock.patch.object(lab, "run", storage), \
-                    mock.patch.object(asc, "say"):
-                self.assertEqual(lab.main(), 1)
-            report = json.loads((Path(root) / "report.json").read_text())
-            self.assertEqual(report["stallion"]["vulkan_version"], "1.3")
-            self.assertEqual(report["stallion"]["android_build"], "ABC.123")
-            self.assertEqual(report["stallion"]["problems"], [f"scenario {n} missing results for transitiontest"
-                                                             for n in (1, 2)])
+
+            def check(flag, expected):
+                args = ["check", "--apk", str(apk), flag, "--work", root, "--results", url]
+                with mock.patch.object(sys, "argv", args), mock.patch.object(asc, "launcher_of", return_value=(PKG, "")), \
+                        mock.patch.object(lab, "gcloud", return_value="gcloud"), mock.patch.object(lab, "run", storage), \
+                        mock.patch.object(asc, "say"), mock.patch.object(lab, "submit") as submit:
+                    self.assertEqual(lab.main(), 1 if expected else 0)
+                    submit.assert_not_called()
+                report = json.loads((Path(root) / "report.json").read_text())["stallion"]
+                self.assertEqual(report["problems"], expected)
+                return report
+
+            missing = [f"scenario {n} missing results for transitiontest" for n in (1, 2)]
+            report = check("--gpu-tests", missing)
+            self.assertEqual(report["vulkan_version"], "1.3")
+            self.assertEqual(report["android_build"], "ABC.123")
+            check("--gpu-defaults", ["scenario 2 missing results for transitiontest"])
+            log = "\n".join(scenario(2, self.ON, {"gputest": "exit 0", "transitiontest": "exit 0"}))
+            check("--gpu-defaults", [])
+            check("--gpu-tests", ["scenario 1 never started"])
 
     def test_robust_off_alone(self):
         log = "\n".join(scenario(1, self.OFF, {"gputest": "exit 1"}, extra=["gputest: line 352: direct()"])
@@ -320,6 +347,7 @@ class GpuTests(unittest.TestCase):
         problems = lab.judge_gpu_tests(scs)
         self.assertTrue(any("failed gputest (exit 1)" in p for p in problems))
         self.assertIn("failed with robust access off alone: gputest", problems)
+        self.assertEqual(lab.judge_gpu_tests(scs, (2,), {"gputest"}), [])
 
     def test_transition_scenarios(self):
         no_direct = self.OFF + ", {XG_VK_NO_DIRECT=1}"

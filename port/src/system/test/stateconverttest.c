@@ -277,7 +277,7 @@ static int64_t warningCount(const StateConvertWarning* w, int32_t n, const char*
     return 0;
 }
 
-/* Count every lookup and keep the one string these fixtures reach for conversion. */
+/* Count address lookups and keep the one string these fixtures reach for conversion. */
 typedef struct {
     StateStrings inner;
     int count;
@@ -294,6 +294,11 @@ static int askedAt(void* user, uint64_t addr, const uint8_t** text, size_t* len)
     a->text = *text;
     a->len = *len;
     return 1;
+}
+
+static int askedFind(void* user, const uint8_t* text, size_t len, uint64_t* addr) {
+    const Asked* a = user;
+    return a->inner.find(a->inner.user, text, len, addr);
 }
 
 static int recordedAt(void* user, uint64_t addr, const uint8_t** text, size_t* len) {
@@ -337,6 +342,43 @@ static void stringChecks(void) {
     check(!s.find(s.user, (const uint8_t*)"", 0, &at),
           "consecutive NULs do not index the empty string");
     stateRoStringsFree(ro);
+}
+
+/* B still has the text_hello symbol, but it now names another string of the same length. */
+static void stringRelocationChecks(const StateSchema* sa, const StateSchema* sb, StateStrings writerStrings) {
+    Bytes a = {0}, t = {0};
+    uint8_t data[0x100] = {0};
+    put64(data + 40, 0x2000); /* str: "hello" */
+    chunk(&a, "mem.main.data", data, sizeof data);
+    memset(data, 0xEE, sizeof data);
+    chunk(&t, "mem.main.data", data, sizeof data);
+    const size_t str = t.n - sizeof data + 40;
+    StateConvertSide wa = {a.p, a.n, sa, writerStrings};
+
+    for (int missing = 0; missing <= 1; missing++) {
+        uint8_t ro[0x100] = "world";
+        if (!missing) memcpy(ro + 16, "hello", sizeof "hello");
+        StateRoSegment seg = {0x2000 + SHIFT, 0x2100 + SHIFT, ro, sizeof ro};
+        StateRoStrings* strings = stateRoStringsNew(&seg, 1);
+        check(strings != NULL, "allocate the reader's string lookup");
+        if (!strings) break;
+        Asked hint = {.inner = stateRoStrings(strings)};
+        StateConvertSide wb = {t.p, t.n, sb, {&hint, askedAt, askedFind}};
+        StateConvertResult r;
+        char err[300];
+        int ok = stateConvert(&wa, &wb, 0, &r, err, sizeof err);
+        if (!ok) printf("  %s\n", err);
+        check(ok && hint.addr == 0x2000 + SHIFT && hint.len == 5 && memcmp(hint.text, "world", 5) == 0,
+              "the reader finds world at the text_hello hint");
+        check(ok && r.body && r.size == t.n && get64(r.body + str) == (missing ? 0 : 0x2010 + SHIFT),
+              missing ? "str becomes null without hello" : "str follows hello 16 bytes past the stale hint");
+        check(ok && warningCount(r.decodeWarnings, r.decodeWarningCount, "string not in this build") == missing,
+              missing ? "missing hello warns once" : "relocating hello gives no missing-string warning");
+        stateConvertResultFree(&r);
+        stateRoStringsFree(strings);
+    }
+    free(a.p);
+    free(t.p);
 }
 
 /* A writer schema whose union entry names no member (only "name" is required): Pair converts as a
@@ -691,6 +733,7 @@ static void convertChecks(void) {
     check(s.find(s.user, (const uint8_t*)"hello", 5, &at) && at == 0x2000 + SHIFT, "a string's address");
     check(!s.find(s.user, (const uint8_t*)"ello", 4, &at), "only strings that start after a NUL");
 
+    stringRelocationChecks(sa, sb, stateRoStrings(stra));
     scratchpadPointerChecks(sa, sb);
     countedHeapChecks(sa, sb);
 

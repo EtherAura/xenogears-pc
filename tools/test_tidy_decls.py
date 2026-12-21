@@ -38,6 +38,33 @@ short selected;
             ['#include "common.h"', "int used;", *branches.splitlines(), function],
         )
 
+    def assert_keeps_commented_call(self, item):
+        source = f"""\
+#include "common.h"
+
+void first(void) {{}}
+
+{item}
+
+void last(void) {{}}
+"""
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
+            path = Path(directory) / "fixture.c"
+            path.write_text(source)
+            subprocess.run(
+                [sys.executable, "-B", "tools/tidy_decls.py", str(path)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(path.read_text().lstrip(), source)
+
+    def test_commented_include_asm_stays_in_place(self):
+        self.assert_keeps_commented_call('/* keep this slot */\nINCLUDE_ASM("demo", middle);')
+
+    def test_commented_include_rodata_stays_in_place(self):
+        self.assert_keeps_commented_call('// keep this slot\nINCLUDE_RODATA("demo", middle);')
+
 
 if __name__ == "__main__":
     unittest.main()

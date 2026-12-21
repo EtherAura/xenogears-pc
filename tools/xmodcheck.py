@@ -24,9 +24,9 @@ labels the address and none uses the same name as M.
 
 tools/xmodcheck_allow.txt lists references whose PS1 names differ on purpose
 (PLATFORM_PC maps them), each with a reason; stale entries fail. Prints one
-line per difference and a summary starting with 'xmodcheck'. Exit status:
-the number of differences plus stale entries, or 1 if a module ELF cannot
-be checked.
+line per difference and a summary starting with 'xmodcheck'. The exit status
+is the number of differences plus stale entries, capped at 255, or 1 if a
+module ELF cannot be checked.
 """
 
 from __future__ import annotations
@@ -141,4 +141,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(min(main(), 255))

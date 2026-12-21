@@ -385,13 +385,29 @@ def makensis_version(exe: str) -> str:
     return printed
 
 
+def nsis_outfiles(text: str) -> list[str]:
+    """The arguments of active OutFile directives in a rendered script, including their quotes."""
+    # Match quoted arguments first so comment markers in them stay literal.
+    token = (r"""(["'`])[^\n]*?(?<!\$\\)\1"""  # skip escaped closing quotes
+             r"|[;#][^\n]*"
+             r"|/\*.*?(?:\*/|\Z)")
+
+    def uncomment(match: re.Match) -> str:
+        if match[1]:
+            return match[0]
+        return "\n" if "\n" in match[0] else " "
+
+    code = re.sub(token, uncomment, text, flags=re.S)
+    return [arg.rstrip() for arg in re.findall(r"^[ \t]*OutFile(?:[ \t]+(.*))?$", code, re.M | re.I)]
+
+
 def build_setup(tag: str, script: Path, makensis: str | None = None) -> tuple[Path, Path, str]:
     """setup.exe from a rendered script, by a makensis of at least MAKENSIS_MIN, and its build record."""
     names = release_names(tag)
     if script.suffix != ".nsi" or script.is_symlink() or not script.is_file():
         raise ReleaseError(f"--script {script}: not a rendered *.nsi")
-    if f'OutFile "{names["setup"]}"' not in script.read_text(encoding="utf-8"):
-        raise ReleaseError(f"--script {script}: not rendered for {tag} (no OutFile {names['setup']})")
+    if nsis_outfiles(script.read_text(encoding="utf-8")) != [f'"{names["setup"]}"']:
+        raise ReleaseError(f"--script {script}: not rendered for {tag} (expected exactly one OutFile {names['setup']})")
     exe = find_makensis(makensis)
     version = makensis_version(exe)
     setup = script.parent / names["setup"]

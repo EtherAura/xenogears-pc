@@ -950,7 +950,9 @@ int main(int argc, char** argv) {
         SDL_GUIDToString(SDL_GetJoystickGUIDForID(ps), guid, sizeof(guid));
         snprintf(path, sizeof(path), "%s/settings.ini", argv[1]);
         FILE* f = fopen(path, "w");
-        CHECK(f != NULL && fprintf(f, "key_cross=Space,none\nkey_select=none\npad_l2=righttrigger\n"
+        CHECK(f != NULL && fprintf(f, "key_cross=Space,none\nkey_select=none\n"
+                                      "key_l3=F1,V\nkey_r3=Escape,F12\nkey_start=F13\n"
+                                      "pad_l2=righttrigger\n"
                                       "pad_cross=none\npad_circle=bogus\npad_stick_deadzone=200\n"
                                       "pad_%s_stick_deadzone=-5\n", guid) > 0 && fclose(f) == 0);
     }
@@ -1050,6 +1052,26 @@ int main(int argc, char** argv) {
         padSelectProfile(-1);
         CHECK(padKey(4, 0) == SDL_SCANCODE_SPACE && padKey(4, 1) == SDL_SCANCODE_UNKNOWN);
         CHECK(padKey(13, 0) == SDL_SCANCODE_UNKNOWN && padKey(13, 1) == SDL_SCANCODE_UNKNOWN);
+        /* Reserved hotkeys take no slots. F13 is still available for Start. */
+        CHECK(padKey(14, 0) == SDL_SCANCODE_V && padKey(14, 1) == SDL_SCANCODE_UNKNOWN);
+        CHECK(padKey(15, 0) == SDL_SCANCODE_UNKNOWN && padKey(15, 1) == SDL_SCANCODE_UNKNOWN);
+        CHECK(padKey(12, 0) == SDL_SCANCODE_F13 && padKey(12, 1) == SDL_SCANCODE_UNKNOWN);
+        const struct {
+            SDL_Scancode key;
+            Uint16 buttons;
+        } samples[] = {
+            {SDL_SCANCODE_F1, 0},
+            {SDL_SCANCODE_F12, 0},
+            {SDL_SCANCODE_ESCAPE, 0},
+            {SDL_SCANCODE_V, 0x0200},   /* L3 */
+            {SDL_SCANCODE_F13, 0x0800}, /* Start */
+        };
+        for (size_t i = 0; i < SDL_arraysize(samples); i++) {
+            bool keys[SDL_SCANCODE_COUNT] = {0};
+            keys[samples[i].key] = true;
+            CHECK(padKeyboardButtons(keys) == samples[i].buttons);
+        }
+
         CHECK(padGamepadInput(10) == PAD_INPUT_RIGHT_TRIGGER);
         CHECK(padGamepadInput(4) == PAD_INPUT_NONE);
         CHECK(padGamepadInput(5) == SDL_GAMEPAD_BUTTON_EAST); /* bogus keeps Circle's default */

@@ -184,6 +184,16 @@ void* pcAllocTextImage(s32 size) { return allocateHeap(size, 0); }
 static u8 emptyText[2];
 static u8 taggedItemName[2];
 static u8 skillPercentCodes[3][2];
+static const u8 skillGlyphPolyCounts[] = { 2, 1, 1 };
+static struct SkillGlyphCall {
+    s32 glyph;
+    void* polys;
+    s32 oddOrEven;
+    s16 x, y;
+} skillGlyphCalls[sizeof(skillGlyphPolyCounts)];
+static size_t skillGlyphCallCount;
+static int captureSkillGlyphs;
+
 u8* getUsableItemName(s32 id) {
     if (inputs == quantityScript) {
         taggedItemName[0] = id;
@@ -193,6 +203,13 @@ u8* getUsableItemName(s32 id) {
 }
 u8* getDeathblowName(s32 bank, s32 idx) { return emptyText; }
 s32 setupStringInPolyFT4(struct Font* font, s32 glyph, void* polys, s32 oddOrEven, s16 x, s16 y, u16 scale) {
+    if (captureSkillGlyphs) {
+        size_t i = skillGlyphCallCount++;
+        if (i < sizeof(skillGlyphPolyCounts)) {
+            skillGlyphCalls[i] = (struct SkillGlyphCall){ glyph, polys, oddOrEven, x, y };
+            return skillGlyphPolyCounts[i];
+        }
+    }
     return 1; /* One rendered quad per glyph submitted by the native code. */
 }
 u8* getDialogParamPointer(u8* data, s32 id) {
@@ -628,6 +645,49 @@ static int runSkillsProgress(void) {
     return 0;
 }
 
+/* Gaps preserve screen positions, while each destination follows the preceding polygons. */
+static int runSkillsSparseGlyphs(void) {
+    enum { ROW = 12 };
+    static const struct {
+        u8 position, glyph;
+        s16 x;
+        u8 offset;
+    } expected[] = {
+        { 0, 0x21, 212, 0 },
+        { 2, 0x32, 244, 2 },
+        { 4, 0x43, 276, 3 },
+    };
+    static MenuContext_438 skills;
+    u16 image[0x28 * 13];
+
+    scenario = "Skills sparse learned glyphs (row 12, buffer 1)";
+    memset(&skills, 0, sizeof(skills));
+    menu = (MenuContext){ .m308_oddOrEven = 1, .m438_skillMenu = &skills };
+    memset(skillComboGlyphs, 0xFF, sizeof(skillComboGlyphs));
+    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
+        skillComboGlyphs[ROW * COMBO_WIDTH + expected[i].position] = expected[i].glyph;
+    }
+
+    skillGlyphCallCount = 0;
+    captureSkillGlyphs = 1;
+    setupSkillEntryProgress(ROW, 1, image, 0);
+    captureSkillGlyphs = 0;
+
+    CHECK(skillGlyphCallCount == sizeof(expected) / sizeof(expected[0]));
+    for (size_t i = 0; i < skillGlyphCallCount; i++) {
+        CHECK(skillGlyphCalls[i].glyph == expected[i].glyph);
+        CHECK(skillGlyphCalls[i].x == expected[i].x);
+        CHECK(skillGlyphCalls[i].y == 187);
+        CHECK(skillGlyphCalls[i].polys == &skills.mD80_glyphs[ROW][expected[i].offset]);
+        CHECK(skillGlyphCalls[i].oddOrEven == 1);
+    }
+    CHECK(skills.m2589_glyphOddOrEven[ROW] == 1);
+    for (int row = 0; row < SKILL_ROWS; row++) {
+        CHECK(skills.m257C_glyphCount[row] == (row == ROW ? 4 : 0));
+    }
+    return 0;
+}
+
 static int runStatusSwitch(void) {
     static MenuWeaponStats weapons[] = { [1] = { .mC_power = 9 }, [2] = { .mC_power = 2 } };
     static MenuAccessoryStats accessories[1];
@@ -1051,7 +1111,7 @@ int main(void) {
         runPartyHeal("party heal, both wounded", CONTROL_HP, 120) ||
         runPartyHeal("party heal, first member full", MAX_HP, MAX_HP) ||
         runSkillsSwitch() || runSkillsLoop() || runSkillsThreshold() || runSkillsPercent() || runSkillsProgress() ||
-        runItemList() || runItemListBackward() ||
+        runSkillsSparseGlyphs() || runItemList() || runItemListBackward() ||
         runItemListPageJumps() || runItemListSwap() || runItemListSwapCancel() ||
         runItemQuantities("Item quantities in adjacent cells", (const u8[]){ 29, 20, 0 },
                           (const u8[]){ 7, 42, 0 }, (const u8[]){ 1, 1, 0 }) ||

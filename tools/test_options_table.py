@@ -82,6 +82,8 @@ Checks:
                  manual swap rows until resetting Other disc, which keeps the two saved paths.
                  Other disc and BIOS keep separate picker answers while Search hides a row,
                  rebuilds the index and opens another file or folder picker.
+                 Both pickers reject 1024-byte paths from either dialog, then take 1023 bytes
+                 intact once. A smaller destination also refuses the answer without a partial copy.
   No-disc Hotkeys  Configured pad labels use the pad translation context and keep their action
                    pairings. English fallback, native glyphs and keyboard-only prompts still work.
   Movie status  A separate fixture over production movies.cpp draws moviePackRows() with synthetic
@@ -933,6 +935,49 @@ static int pickerProbe(int first, const char* outcome) {
     return 0;
 }
 
+static int pickerLengthProbe(int tag, bool systemDialog, const char* fitting) {
+    using namespace menu;
+    using namespace menu::opt;
+    DiscSearch probe{"start", -FLT_MAX, "drive.cue"};
+    discSearch = &probe;
+    opened(false);
+    searchInput = tag == 30 ? "kanji" : "disc2 disc_swap";
+    // Unsaved edits differ from the active settings. Keep both on refusal.
+    strcpy(biosPath, "edit.bin");
+    strcpy(disc2Path, "edit.cue");
+    auto pick = [&](const std::string& path) {
+        if (!beginDialog(tag)) return false;
+        if (systemDialog) {
+            const char* const paths[] = {path.c_str(), nullptr};
+            dialogDone(nullptr, paths, 0);
+        } else {
+            browser.tag = tag;
+            browserDone(path.c_str());
+        }
+        return true;
+    };
+    auto draw = [&](const char* phase) {
+        probe.phase = phase;
+        drawSection(SEARCH);
+        finishPage(-FLT_MAX, false);
+        printf("picker_state\t%s\t%s\t%s\t%s\t%s\n", phase, biosPath, disc2Path, kromPath(), cdSwapPath(1));
+    };
+    // Truncating the first answer would select the very file we pick on retry.
+    if (!pick(std::string(fitting) + "x")) return 2;
+    printf("picker_rejected\t%d\t%d\n", dialogOpen(), dialog.ready.empty());
+    draw("long");
+    if (!pick(fitting)) return 2;
+    draw("fit");
+    draw("again");
+
+    char small[8] = "old";
+    if (!pick("file.bin")) return 2;
+    bool got = browsed(tag, small, sizeof small);
+    printf("picker_small\t%d\t%s\t%d\t%d\n", got, small, dialogOpen(), dialog.ready.empty());
+    discSearch = nullptr;
+    return 0;
+}
+
 static int searchRecoveryProbe() {
     using namespace menu;
     using namespace menu::opt;
@@ -1390,6 +1435,8 @@ int main(int argc, char** argv) {
     if (argc == 2 && strcmp(argv[1], "--search-reset") == 0) return searchResetProbe();
     if (argc == 2 && strcmp(argv[1], "--disc-search") == 0) return discSearchProbe();
     if (argc == 4 && strcmp(argv[1], "--picker") == 0) return pickerProbe(atoi(argv[2]), argv[3]);
+    if (argc == 5 && strcmp(argv[1], "--picker-length") == 0)
+        return pickerLengthProbe(atoi(argv[2]), !strcmp(argv[3], "dialogDone"), argv[4]);
     if (argc == 2 && strcmp(argv[1], "--search-recovery") == 0) return searchRecoveryProbe();
     if (argc > 2 && strcmp(argv[1], "--tv-colour") == 0)
         return sectionSearchProbe(menu::DISPLAY, "performance", "tv", argc - 2, argv + 2);
@@ -3195,6 +3242,35 @@ def picker_checks(exe: Path, work: Path, check) -> None:
                   f"{name} shows the pair verification error in the row", repr(shown))
 
 
+def picker_length_checks(exe: Path, work: Path, check) -> None:
+    for tag, key, filename in ((30, "bios", "file.bin"), (31, "disc2", "file.cue")):
+        fitting = "path/" * 203 + filename  # 1023 ASCII bytes
+        for source in ("dialogDone", "browserDone"):
+            name = f"Picker {key} via {source}"
+            ini = work / f"picker-length-{tag}-{source}.ini"
+            ini.write_text("bios=prior.bin\ndisc2=prior.cue\n", encoding="utf-8")
+            env = {"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"}
+            p = fx.run([exe, "--picker-length", str(tag), source, fitting], 120, env=env)
+            if p.returncode != 0:
+                raise fx.Broken(f"{name}: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+            lines = [line.split("\t") for line in p.stdout.splitlines() if line.startswith("picker_")]
+            calls = [line[1:] for line in lines if line[0] == "picker_set"]
+            states = [line[1:] for line in lines if line[0] == "picker_state"]
+            prior = ["edit.bin", "edit.cue", "prior.bin", "prior.cue"]
+            after = prior.copy()
+            after[tag - 30] = after[tag - 30 + 2] = fitting
+            check(["picker_rejected", "0", "1"] in lines and states[:1] == [["long", *prior]]
+                  and not any(call[0] == "long" for call in calls),
+                  f"{name} rejects 1024 bytes without queuing a prefix, changing either field or calling a setter",
+                  repr(lines)[:300])
+            check(calls == [["fit", key, fitting]] and states[1:] == [["fit", *after], ["again", *after]],
+                  f"{name} accepts a 1023-byte retry intact exactly once", repr(calls))
+            check(["picker_small", "0", "old", "0", "1"] in lines,
+                  f"{name} discards an answer too large for the caller and leaves its buffer intact", repr(lines[-1:]))
+            warnings = [line for line in p.stderr.splitlines() if "path" in line and "too long" in line]
+            check(len(warnings) == 2, f"{name} logs one warning per rejected path", repr(warnings))
+
+
 def search_recovery_checks(exe: Path, work: Path, check) -> None:
     ini = work / "search-recovery.ini"
     ini.write_text("menu_mode=advanced\n", encoding="utf-8")
@@ -3660,6 +3736,7 @@ def main() -> int:
         search_reset_checks(mode_exe, work, check)
         disc_search_checks(mode_exe, work, check)
         picker_checks(mode_exe, work, check)
+        picker_length_checks(mode_exe, work, check)
         search_recovery_checks(mode_exe, work, check)
         card_image_path_checks(mode_exe, work, check)
         card_image_search_checks(mode_exe, work, check)
