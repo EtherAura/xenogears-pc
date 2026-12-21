@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise xmodcheck's nm handling with a temporary module tree."""
+"""Exercise xmodcheck's nm handling and owner selection with temporary module trees."""
 
 import io
 import subprocess
@@ -62,6 +62,73 @@ class NmHandling(unittest.TestCase):
             "xmodcheck us: 0 cross-module data references, 0 named otherwise, "
             "0 allowed, 0 stale allow entries\n",
         )
+
+
+class OwnerHosts(unittest.TestCase):
+    def setUp(self):
+        repo = Path(xmodcheck.__file__).resolve().parent.parent
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=repo)))
+        (self.root / "tools").mkdir()
+        (self.root / "tools/xmodcheck_allow.txt").touch()
+        self.images = {
+            "battle": (0x1000, 0x2000),
+            "field": (0x1000, 0x2000),
+            "field_debug": (0x3000, 0x4000),
+        }
+        self.rows = {
+            "battle": [(0x3020, "A", "old_name")],
+            "field_debug": [(0x3020, "D", "new_name")],
+        }
+        hosts = {"field_debug": "field", "battle_event": "battle"}
+        self.enterContext(patch.object(xmodcheck, "ROOT", self.root))
+        self.enterContext(patch.dict(xmodcheck.pc_link.SUB_MODULES, hosts, clear=True))
+        self.enterContext(patch.object(xmodcheck.pc_link, "module_images", return_value=self.images))
+        self.enterContext(patch.object(
+            xmodcheck, "nm", side_effect=lambda elf: self.rows.get(elf.stem, []),
+        ))
+
+    def assert_references(self, checked, *differences):
+        for ver in ("us", "jp"):
+            with self.subTest(ver=ver):
+                build = self.root / "build" / ver
+                build.mkdir(parents=True)
+                for mod in self.images:
+                    (build / f"{mod}.elf").touch()
+                output = io.StringIO()
+                with patch("sys.argv", ["xmodcheck.py", "--ver", ver]), redirect_stdout(output):
+                    status = xmodcheck.main()
+                self.assertEqual(status, len(differences), output.getvalue())
+                *lines, summary = output.getvalue().splitlines()
+                self.assertEqual([" ".join(line.split()) for line in lines], list(differences))
+                self.assertEqual(
+                    summary,
+                    f"xmodcheck {ver}: {checked} cross-module data references, "
+                    f"{len(differences)} named otherwise, 0 allowed, 0 stale allow entries",
+                )
+
+    def test_conflicting_owner_host(self):
+        self.assert_references(0)
+
+    def test_conflicting_owner_cannot_hide_difference(self):
+        self.images["battle_event"] = (0x3000, 0x4000)
+        self.rows["battle_event"] = [(0x3020, "D", "new_name")]
+        self.rows["field_debug"] = [(0x3020, "D", "old_name")]
+        self.assert_references(1, "battle old_name 0x00003020 -> battle_event: new_name")
+
+    def test_matching_owner(self):
+        self.images["battle_event"] = (0x3000, 0x4000)
+        self.rows["battle_event"] = [(0x3020, "D", "old_name")]
+        self.assert_references(1)
+
+    def test_referrer_can_see_its_host_but_not_overlapping_overlays(self):
+        self.images["battle_event"] = (0x3000, 0x3800)
+        self.rows = {
+            "battle_event": [(0x1020, "A", "old_name"), (0x3820, "A", "other")],
+            "battle": [(0x1020, "D", "new_name")],
+            "field": [(0x1020, "D", "old_name")],
+            "field_debug": [(0x3820, "D", "other")],
+        }
+        self.assert_references(1, "battle_event old_name 0x00001020 -> battle: new_name")
 
 
 if __name__ == "__main__":

@@ -77,12 +77,14 @@ static void put32(uint8_t* p, uint32_t v) {
 }
 
 static uint64_t get64(const uint8_t* p);
+static uint32_t get32(const uint8_t* p);
 
 /* ---- two layouts of one small program ------------------------------------------------------------ */
 
 #define SHIFT 0x1000000ull /* B is linked 16 MiB above A, as build/pc/schema2 is */
 #define PAIR_HASH 0x1234abcdu
 #define PTRS_HASH 0x1234abceu
+#define SAMPLES_HASH 0x1234abcfu
 
 /* The schema's "unions" object (none but in noMemberUnionChecks and selectedUnionChecks). */
 static const char* schemaUnions = "{}";
@@ -103,7 +105,12 @@ static char* schemaText(uint64_t shift, int layoutB) {
         " \"types\": {\"10\": {\"k\": \"struct\", \"size\": 16, \"name\": \"Pair\", \"owner\": \"game\", \"fields\": ["
         "    {\"name\": \"m0_a\", \"off\": 0, \"type\": \"20\", \"retail\": 0},"
         "    {\"name\": \"m8_p\", \"off\": 8, \"type\": \"30\", \"retail\": 4}]},"
+        "  \"11\": {\"k\": \"struct\", \"size\": 8, \"name\": \"Samples\", \"owner\": \"port\", \"fields\": ["
+        "    {\"name\": \"count\", \"off\": 0, \"type\": \"20\", \"retail\": null},"
+        "    {\"name\": \"values\", \"off\": 4, \"type\": \"22\", \"retail\": null}]},"
         "  \"20\": {\"k\": \"int\", \"size\": 4, \"signed\": true, \"name\": \"s32\"},"
+        "  \"21\": {\"k\": \"int\", \"size\": 2, \"signed\": true, \"name\": \"s16\"},"
+        "  \"22\": {\"k\": \"arr\", \"of\": \"%s\", \"n\": 1, \"size\": %d},"
         "  \"30\": {\"k\": \"ptr\", \"size\": 8, \"fn\": false, \"to\": \"20\"},"
         "  \"40\": {\"k\": \"ptr\", \"size\": 8, \"fn\": true},"
         "  \"50\": {\"k\": \"ptr\", \"size\": 8, \"fn\": false, \"to\": \"60\"},"
@@ -115,8 +122,9 @@ static char* schemaText(uint64_t shift, int layoutB) {
         "  \"%s\": {\"k\": \"struct\", \"size\": 16, \"name\": \"struct <anon>\", \"owner\": \"port\", \"fields\": ["
         "    {\"name\": \"at\", \"off\": 0, \"type\": \"20\", \"retail\": null},"
         "    {\"name\": \"arg\", \"off\": 8, \"type\": \"30\", \"retail\": null}]}},"
-        " \"type_names\": {\"Pair\": \"10\", \"s32\": \"20\"},"
+        " \"type_names\": {\"Pair\": \"10\", \"Samples\": \"11\", \"s32\": \"20\"},"
         " \"variables\": [",
+        layoutB ? "20" : "21", layoutB ? 4 : 2,
         /* hw.queue's element: an unnamed struct (MinGW's LTO drops its typedef), at another DWARF offset in B */
         layoutB ? "91" : "90", layoutB ? "91" : "90");
     for (size_t i = 0; i < sizeof vars / sizeof vars[0]; i++) {
@@ -142,15 +150,16 @@ static char* schemaText(uint64_t shift, int layoutB) {
         " \"regions\": {\"heapArena\": [%llu, %llu], \"gameStack\": [%llu, %llu], \"pcScratchpad\": [%llu, %llu]},"
         " \"parts\": {\"hw\": \"system/hw.c\"},"
         " \"heap_types\": {\"%08x\": {\"name\": \"Pair\", \"spec\": {\"tid\": \"10\"}},"
-        "                \"%08x\": {\"name\": \"uptr\", \"spec\": \"ptrs\"}},"
-        " \"counted\": {}, \"unions\": %s}",
+        "                \"%08x\": {\"name\": \"uptr\", \"spec\": \"ptrs\"},"
+        "                \"%08x\": {\"name\": \"Samples\", \"spec\": {\"tid\": \"11\"}}},"
+        " \"counted\": {\"11\": {\"name\": \"Samples\", \"array\": \"values\", \"count\": \"count\"}}, \"unions\": %s}",
         layoutB ? "fresh" : "gone", (unsigned long long)(0x1048 + shift), layoutB ? "2147549296" : "2147549256",
         (unsigned long long)(0x1058 + shift), (unsigned long long)(0x1060 + shift),
         (unsigned long long)(0x5000 + shift), (unsigned long long)(0x400000 + shift), (unsigned long long)(0x400000 + shift),
         (unsigned long long)(0x2000 + shift), (unsigned long long)(0x2000 + shift), (unsigned long long)(0x2100 + shift),
         (unsigned long long)(0x1000 + shift), (unsigned long long)(0x1100 + shift), (unsigned long long)(0x10000 + shift),
         (unsigned long long)(0x10100 + shift), (unsigned long long)(0x20000 + shift), (unsigned long long)(0x21000 + shift),
-        (unsigned long long)(0x30000 + shift), (unsigned long long)(0x30400 + shift), PAIR_HASH, PTRS_HASH, schemaUnions);
+        (unsigned long long)(0x30000 + shift), (unsigned long long)(0x30400 + shift), PAIR_HASH, PTRS_HASH, SAMPLES_HASH, schemaUnions);
     return out;
 }
 
@@ -603,6 +612,56 @@ static void selectedUnionChecks(void) {
 }
 #undef TAGGED_OFF
 
+/* Samples.values[1] holds six s16s in A. In B the six s32s need a second 16-byte heap grain. */
+static void countedHeapChecks(const StateSchema* sa, const StateSchema* sb) {
+    static const int16_t values[] = {-1, 2, -3, 4, 5, 6};
+    enum { COUNT = sizeof values / sizeof values[0] };
+    Bytes a = {0}, t = {0};
+    uint8_t data[0x100] = {0}, heap[0x100] = {0};
+    put32(data + 48, 5);
+    put64(data + 56, 0x10010); /* heapFirstBlockData */
+    put64(heap, 0x10030);      /* next block's data */
+    put32(heap + 8, 2u << 21);
+    put32(heap + 12, SAMPLES_HASH);
+    put32(heap + 16, COUNT);
+    for (int i = 0; i < COUNT; i++) {
+        uint16_t v = (uint16_t)values[i];
+        heap[20 + 2 * i] = (uint8_t)v;
+        heap[21 + 2 * i] = (uint8_t)(v >> 8);
+    }
+    put32(heap + 40, 1u << 21); /* end marker */
+    chunk(&a, "mem.main.data", data, sizeof data);
+    chunk(&a, "mem.heap", heap, sizeof heap);
+    memset(heap, 0xEE, sizeof heap);
+    chunk(&t, "mem.main.data", data, sizeof data);
+    size_t dataOff = t.n - sizeof data;
+    chunk(&t, "mem.heap", heap, sizeof heap);
+    size_t heapOff = t.n - sizeof heap;
+
+    StateConvertSide wa = {a.p, a.n, sa, {0}}, wb = {t.p, t.n, sb, {0}};
+    StateConvertResult r;
+    char err[300];
+    int ok = stateConvert(&wa, &wb, 1, &r, err, sizeof err);
+    check(ok && r.size == t.n, "counted heap array converts into the reader's chunks");
+    if (!ok) printf("  %s\n", err);
+    if (ok && r.size == t.n) {
+        const uint8_t* h = r.body + heapOff;
+        uint64_t base = stateSchemaRegion(sb, "heapArena").lo;
+        check(get64(r.body + dataOff + 56) == base + 0x10, "counted block's data starts at heap + 0x10");
+        check(get64(h) == base + 0x40 && get32(h + 56) == (1u << 21), "next block's data moves to heap + 0x40");
+        check(get32(h + 16) == COUNT, "counted heap array keeps its count");
+        for (int i = 0; i < COUNT; i++) {
+            int32_t got = (int32_t)get32(h + 20 + 4 * i);
+            char label[100];
+            snprintf(label, sizeof label, "Samples.values[%d] widened to s32: expected %d, got %d", i, values[i], got);
+            check(got == values[i], label);
+        }
+    }
+    stateConvertResultFree(&r);
+    free(a.p);
+    free(t.p);
+}
+
 static void convertChecks(void) {
     char err[300];
     char* ta = schemaText(0, 0);
@@ -633,6 +692,7 @@ static void convertChecks(void) {
     check(!s.find(s.user, (const uint8_t*)"ello", 4, &at), "only strings that start after a NUL");
 
     scratchpadPointerChecks(sa, sb);
+    countedHeapChecks(sa, sb);
 
     for (int stackless = 1; stackless >= 0; stackless--) {
         Bytes a = {0}, t = {0}, want = {0};
@@ -1103,8 +1163,6 @@ static void convertChecks(void) {
 }
 
 /* ---- the state rules (docs/CANONICAL_STATES.md 17.2): one layout before and after a set of changes ---- */
-
-static uint32_t get32(const uint8_t* p);
 
 static uint32_t nameHash(const char* s) { /* pcStateTypeId */
     uint32_t h = 0x811C9DC5u;

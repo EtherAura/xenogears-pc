@@ -2342,6 +2342,23 @@ static void putStruct(Ctx* c, int32_t tid, const StType* t, const AVal* val, Buf
     }
 }
 
+/* A declared array and a counted tail place their elements the same way, but have different bounds. */
+static void putList(Ctx* c, const StType* at, const AVal* v, int64_t n, Buf* buf, int64_t base, int32_t wof) {
+    const StType* et = ty(&c->b, at->of);
+    int64_t es = et ? et->size : 0;
+    for (int64_t j = 0; j < n && !c->failed; j++) {
+        AVal e;
+        int64_t pos = v->off + j * v->es;
+        if (v->w > 0 && et && et->kind == ST_INT) { /* packed counted integers: extend for the reader */
+            int64_t w = v->w;
+            e = (AVal){.kind = AV_INT, .num = memInt(v->m, pos, w < 8 ? w : 8, et->isSigned && w <= 8)};
+        } else {
+            makeVal(c, v->tid, v->m, pos, 0, &e);
+        }
+        put(c, at->of, &e, buf, base + j * es, wof);
+    }
+}
+
 /* Decoder.put: the reader's bytes of the writer's value as type tid; wt: the writer's type of the value
  * (ST_NONE: unknown). 1 when a value of another kind was not carried. */
 static int put(Ctx* c, int32_t tid, const AVal* val, Buf* buf, int64_t off, int32_t wt) {
@@ -2448,13 +2465,8 @@ static int put(Ctx* c, int32_t tid, const AVal* val, Buf* buf, int64_t off, int3
                 bufSet(c, buf, off, off + n, p, n);
             }
         } else if (val->kind == AV_LIST) {
-            int64_t es = tsize(&c->b, t->of), n = val->n < t->n ? val->n : t->n;
             int32_t wof = wtt && wtt->kind == ST_ARR ? wtt->of : ST_NONE;
-            for (int64_t i = 0; i < n && !c->failed; i++) {
-                AVal e;
-                makeVal(c, val->tid, val->m, val->off + i * val->es, 0, &e);
-                put(c, t->of, &e, buf, off + i * es, wof);
-            }
+            putList(c, t, val, val->n < t->n ? val->n : t->n, buf, off, wof);
         } else {
             fail(c, "an array holds %s in the state", shapeName(val));
         }
@@ -3356,7 +3368,22 @@ static void putElement(Ctx* c, int32_t tid, const AVal* v, Buf* buf, int64_t off
     const char* key = countedSource(c, tid, wt, r);
     AVal av, firstv;
     int found = key && structGet(c, v, key, r->ca, &av);
-    int64_t es = tsize(&c->b, at->of), base = off + a->off;
+    const StType* et = ty(&c->b, at->of);
+    int64_t es = et ? et->size : 0, base = off + a->off;
+    const StType* wtt = c->self ? NULL : ty(&c->a, wt);
+    const Rules* wr = wtt && wtt->kind == ST_STRUCT ? rulesOf(&c->a, wt) : NULL;
+    const StType* wat = wr && wr->cr ? ty(&c->a, wtt->fields[wr->ca].type) : NULL;
+    int32_t wof = wat ? wat->of : ST_NONE;
+    if (found && av.kind == AV_HEX && av.w > 0) {
+        const StType* we = ty(&c->a, wof);
+        if (av.w != es || !et || et->kind != ST_INT || !we || we->isSigned != et->isSigned) {
+            /* View the packed bytes as a list so the in-struct first element and the full tail agree. */
+            av.n = countedLength(c, &av, found);
+            av.kind = AV_LIST;
+            av.tid = wof;
+            av.es = av.w;
+        }
+    }
     AVal first = *v; /* dict(v), its array replaced by its first element */
     if (found && (av.kind == AV_HEX || av.kind == AV_SEL)) {
         firstv = av;
@@ -3378,16 +3405,7 @@ static void putElement(Ctx* c, int32_t tid, const AVal* v, Buf* buf, int64_t off
     }
     put(c, tid, &first, buf, off, wt);
     if (av.kind == AV_LIST) {
-        /* the writer's counted array's elements (counted_rule of the writer's type) */
-        const StType* wtt = c->self ? NULL : ty(&c->a, wt);
-        const Rules* wr = wtt && wtt->kind == ST_STRUCT ? rulesOf(&c->a, wt) : NULL;
-        const StType* wat = wr && wr->cr ? ty(&c->a, wtt->fields[wr->ca].type) : NULL;
-        int32_t wof = wat ? wat->of : ST_NONE;
-        for (int64_t j = 0; j < av.n && !c->failed; j++) {
-            AVal e;
-            makeVal(c, av.tid, av.m, av.off + j * av.es, 0, &e);
-            put(c, at->of, &e, buf, base + j * es, wof);
-        }
+        putList(c, at, &av, av.n, buf, base, wof);
     } else {
         const uint8_t* x;
         int64_t n = hexBytes(&av, &x);

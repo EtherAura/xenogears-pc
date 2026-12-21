@@ -1093,6 +1093,7 @@ xg_port_test(gameplay_menuitempickertest src/system/test/menuitempickertest.c
     -Wl,--wrap=menuDraw -Wl,--wrap=iniMenuContext364And380 -Wl,--wrap=processLoadSaveMenuSub7Sub0
     -Wl,--wrap=initItemMenu -Wl,--wrap=setupItemMenuSelection
     -Wl,--wrap=runSkillMenu -Wl,--wrap=runEtherListMenu -Wl,--wrap=freeEtherListMenu
+    -Wl,--wrap=loadSharedMenuData2 -Wl,--wrap=setupCharacterNameLabel
     -Wl,--wrap=setupStatusMenuForCharacter3Sub2 -Wl,--wrap=setupStatusScreenEquipNames)
 
 # On-foot party Ether casts with synthetic HP, MP and ability records.

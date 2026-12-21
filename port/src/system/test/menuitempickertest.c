@@ -45,6 +45,7 @@ u8 g_menuOpenArg, partyCardsAllocated;
 s32 partyCardLayoutX[3], partyCardLayoutY[3], gearCardLayoutX[3], gearCardLayoutY[3];
 s32 saveGameMainMenuConfig5[8];
 u8 listMenuLabelConfig[2][8];
+u8 skillPageLabelConfig[2 * 8];
 u16 textSpriteMode0, textSpriteMode1;
 u16 itemListScrollThumbHeight, itemListScrollStep;
 s32 itemListMaxPage;
@@ -61,6 +62,12 @@ static const char* scenario;
 static const u8* inputs;
 static size_t inputCount, nextInput;
 static const u8 statusScript[] = { NEXT_MEMBER, CANCEL };
+static const u8 skillScript[] = { R2, L2, CANCEL, IDLE }; /* freeSkillMenu draws once after Cancel. */
+static struct {
+    size_t frame;
+    u8 slot;
+} skillPages[3];
+static size_t skillPageCount, skillUnloadFrame, skillFreeFrame;
 static u8 idAfterConfirm, countAfterConfirm;
 static const u8 listScript[] = {
     DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN,
@@ -161,6 +168,9 @@ void* allocateHeap(s32 size, s32 flags) {
 }
 
 s32 freeHeap(void* storage) {
+    if (inputs == skillScript && storage == menu.m438_skillMenu) {
+        skillFreeFrame = nextInput;
+    }
     free(storage);
     return 0;
 }
@@ -223,6 +233,7 @@ u16 GetTPage(s32 type, s32 blend, s32 x, s32 y) { return 0; }
 void initMemoryCardTransparentPoly(POLY_FT4* poly) {}
 void setupMenuPolyFT4(POLY_FT4* poly, u16 x, u16 y, u8 u, u8 v, u16 w, u16 h) {}
 void countField33C_C(u8 count, u8* flags) {}
+void j_setupMenuContext4E0(u8 count, MenuContext_4E0* labels, void* config, u8* flags) {}
 void updateMenuSelection2(s32 count, MenuContext_4E0* rows, void* unused, s32* xOffsets,
                           u8* flags, u8 sel, u8 base, u8 mode) {}
 void setMenuPolyShadeMode(POLY_FT4* poly, u8 mode) {}
@@ -261,6 +272,33 @@ void __wrap_runEtherListMenu(u8 slot, u8 flag, u8 mode) { abort(); }
 void __wrap_freeEtherListMenu(u8 mode) { abort(); }
 u8 __wrap_runSkillMenu(u8 slot) { abort(); }
 int pcGameplayOriginalBugFixes(void) { abort(); }
+
+/* The loop tests start with no learned skills, so only the requirements table is read. */
+void __wrap_loadSharedMenuData2(u8 mode) {
+    static MenuStatTable requirements[11];
+    if (inputs != skillScript) abort();
+    if (mode == 4) {
+        menu.m438_skillMenu->m2578_skillRequirements = requirements;
+    } else if (mode == 0x14) {
+        skillUnloadFrame = nextInput;
+    } else {
+        abort();
+    }
+}
+
+/* setupSkillMenuPage shares an object with the loop and passes its slot here once per refresh. */
+void __real_setupCharacterNameLabel(MenuContext_4E0* label, u8 slot, u8 isGear, u8 pos);
+void __wrap_setupCharacterNameLabel(MenuContext_4E0* label, u8 slot, u8 isGear, u8 pos) {
+    if (inputs == skillScript) {
+        if (skillPageCount == sizeof(skillPages) / sizeof(skillPages[0])) {
+            fprintf(stderr, "%s: unexpected Skills refresh at frame %zu\n", scenario, nextInput);
+            exit(EXIT_FAILURE);
+        }
+        skillPages[skillPageCount].frame = nextInput;
+        skillPages[skillPageCount++].slot = slot;
+    }
+    __real_setupCharacterNameLabel(label, slot, isGear, pos);
+}
 
 /* runItemList supplies the storage normally loaded by initItemMenu. */
 void __wrap_initItemMenu(void) {}
@@ -409,6 +447,45 @@ static int runSkillsSwitch(void) {
     scenario = "Skills after switch (slot 2, ID 5)";
     setupSkillMenuPage(TARGET_SLOT);
     return checkSkillRows(&skills, 1);
+}
+
+u8 __real_runSkillMenu(u8 slot);
+static int runSkillsLoop(void) {
+    static const struct {
+        const char* name;
+        u8 party[3];
+        u8 slots[3];
+        size_t pages;
+    } cases[] = {
+        { "Skills skip ID 7", { 3, 7, 5 }, { 0, 2, 0 }, 3 },
+        { "Skills skip ID 8", { 3, 8, 5 }, { 0, 2, 0 }, 3 },
+        { "Skills switch through ID 4", { 3, 4, 5 }, { 0, 1, 0 }, 3 },
+        { "Skills only slot 0 eligible", { 3, 7, 8 }, { 0 }, 1 },
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        scenario = cases[i].name;
+        inputs = skillScript;
+        inputCount = sizeof(skillScript);
+        nextInput = skillPageCount = skillUnloadFrame = skillFreeFrame = 0;
+        memset(&gameState, 0, sizeof(gameState));
+        drawFlags = (MenuContext_33C){ 0 };
+        memcpy(drawFlags.m30_partyMemberId, cases[i].party, sizeof(cases[i].party));
+        menu = (MenuContext){ .m330_itemData = &itemData, .m33C_drawFlags = &drawFlags };
+
+        CHECK(__real_runSkillMenu(0) == 1);
+        inputs = NULL;
+        CHECK(nextInput == inputCount);
+        CHECK(skillPageCount == cases[i].pages);
+        for (size_t page = 0; page < skillPageCount; page++) {
+            CHECK(skillPages[page].frame == page + 1);
+            CHECK(skillPages[page].slot == cases[i].slots[page]);
+        }
+        CHECK(drawFlags.m4D_draw438 == 0);
+        CHECK(skillUnloadFrame == inputCount);
+        CHECK(skillFreeFrame == inputCount);
+    }
+    return 0;
 }
 
 /* Unlearned on-foot deathblows: 50% shows the percentage bar, 49% stays hidden. */
@@ -973,7 +1050,7 @@ int main(void) {
         runPicker("full HP confirm then cancel", fullHP, sizeof(fullHP), MAX_HP, MAX_HP, 0, ITEM_ID, 1) ||
         runPartyHeal("party heal, both wounded", CONTROL_HP, 120) ||
         runPartyHeal("party heal, first member full", MAX_HP, MAX_HP) ||
-        runSkillsSwitch() || runSkillsThreshold() || runSkillsPercent() || runSkillsProgress() ||
+        runSkillsSwitch() || runSkillsLoop() || runSkillsThreshold() || runSkillsPercent() || runSkillsProgress() ||
         runItemList() || runItemListBackward() ||
         runItemListPageJumps() || runItemListSwap() || runItemListSwapCancel() ||
         runItemQuantities("Item quantities in adjacent cells", (const u8[]){ 29, 20, 0 },

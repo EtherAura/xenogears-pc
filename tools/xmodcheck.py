@@ -17,11 +17,10 @@ build cannot notice when it does not.
 For every module M, each data symbol its linked image (build/<ver>/M.elf)
 takes as an absolute address outside M's own image (symbol-file names and
 splat's automatic D_ names) is looked up in every other module K whose image
-contains that address: K's data labels (asm/<ver>/K/data/*.s) and the data
-its C defines; modules whose image overlaps M's or M's host overlay's (at
-the same base, never loaded together) are left out. The reference is fine when some K
-labels the address with the same name; it is reported when the K's label it
-only under other names.
+contains that address and can be loaded beside M, accounting for both modules'
+host overlays. The check uses K's data labels (asm/<ver>/K/data/*.s) and the
+data its C defines. It reports a difference only if at least one such module
+labels the address and none uses the same name as M.
 
 tools/xmodcheck_allow.txt lists references whose PS1 names differ on purpose
 (PLATFORM_PC maps them), each with a reason; stale entries fail. Prints one
@@ -45,9 +44,6 @@ import pc_link  # noqa: E402
 NM = ROOT / "tools/toolchain/bin/mips-linux-gnu-nm"
 SYM = re.compile(r"^\s*(\w+)\s*=\s*0x([0-9A-Fa-f]+)\s*;(.*)$")
 DATA_TYPES = set("DdBbRrGgSsVv")
-# Sub-modules load beside their host overlay; nothing at the host's base can be
-# loaded with them either.
-HOST = pc_link.SUB_MODULES
 
 
 def nm(elf: Path) -> list[tuple[int, str, str]]:
@@ -122,12 +118,8 @@ def main() -> int:
         for name, addr in sorted(rs, key=lambda r: r[1]):
             if lo <= addr < hi:
                 continue
-            # K must be loadable beside M: overlays at M's (or M's host's) base never are.
-            hname = HOST.get(mod, "")
-            host = images.get(hname, (0, 0))
             owners = {k: labels.get(k, {}).get(addr, set()) for k, (klo, khi) in images.items()
-                      if k != mod and klo <= addr < khi and not (lo < khi and klo < hi)
-                      and (k == hname or not (host[0] < khi and klo < host[1]))}
+                      if klo <= addr < khi and pc_link.coresident(mod, k, images)}
             owners = {k: v for k, v in owners.items() if v}
             if not owners:
                 continue
