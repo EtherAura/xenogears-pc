@@ -613,6 +613,7 @@ void addDialogWindowsToOT(OTag* ot, s32 odd) {
     uptr head;
     s32 pcConfirm = pcDialogAutoConfirm(); /* timed every frame, then a real press too */
     pcConfirm |= (padButtonForDialogs & 0x20) != 0;
+    pcConfirm |= pcMinigameSecondConfirm(); /* Minigames: a match's second player's press, where both talk */
     if (pcMinigamePromptOn()) {
         pcConfirm = 0; /* Minigames: a match's end reads the pads itself, in a window no press closes */
     }

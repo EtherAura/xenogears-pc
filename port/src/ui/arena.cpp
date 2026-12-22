@@ -1106,7 +1106,32 @@ void versusBlock(void (*resumeGame)()) {
     }
 }
 
-enum OnlineMatch { OnlineBattling, OnlineVersus, OnlineParty, OnlineCustom, OnlineMixed };
+enum OnlineMatch { OnlineBattling, OnlineVersus, OnlineParty, OnlineCustom, OnlineMixed, OnlineMinigame };
+
+// The card game's opponent (minigame_cards_opponent): against the COM one of the game's card players, for two
+// players who player 2 plays as.
+int cardOpponentRow(bool two) {
+    static const char* const opponents[MINIGAME_CARD_OPPONENTS] = {
+        N_("Boy at the supply entrance"), N_("Man in the beer hall"), N_("Big Joe"), N_("Queenie"), N_("Kanna")};
+    int opponent = pcMinigameCardsOpponentSetting();
+    opt::row(N_("Opponent"));
+    if (skin::beginCombo("##minigame-opponent", tr(opponents[opponent]))) {
+        for (int i = 0; i < MINIGAME_CARD_OPPONENTS; i++) {
+            if (skin::comboItem(tr(opponents[i]), opponent == i) && opponent != i) {
+                pcMinigameSetCardsOpponent(i);
+                sfx::play(sfx::CHOOSE);
+            }
+            if (opponent == i) ImGui::SetItemDefaultFocus();
+        }
+        skin::endCombo();
+    }
+    if (two) {
+        hint("Player 2 plays as this card player.");
+    } else {
+        hint("The COM plays as one of the game's own card players, from the easiest to the hardest.");
+    }
+    return pcMinigameCardsOpponentSetting();
+}
 
 struct {
     bool loaded = false;
@@ -1144,6 +1169,8 @@ void endText(const char* d, char* out, size_t size) {
         {"busy", N_("The host is busy.")},
         {"pick", N_("Select Versus battle and choose an enemy formation, then join again.")},
         {"mode", N_("The host is playing a different match type. Ask them to host Gear Battling.")},
+        {"notminigame", N_("The host is playing a different match type. Ask them to host a minigame.")},
+        {"minigame", N_("The host is hosting a minigame. Select Minigames and Online play, then join again.")},
         {"disc", N_("The other player's disc is not the same as yours.")},
         {"loadout", N_("Both players need to approve the same valid custom loadout.")},
         {"noparty", N_("Select Party vs party and choose a save, then join again.")},
@@ -1365,7 +1392,11 @@ void onlineBlock(OnlineMatch mode) {
         if (skin::comboItem(tr("Join (player 2)"), !O.host)) O.host = false;
         skin::endCombo();
     }
-    hint("Use the same game version, disc and session code.");
+    if (mode == OnlineMinigame && !O.host) {
+        hint("Use the same game version, disc and session code. The host chooses the minigame.");
+    } else {
+        hint("Use the same game version, disc and session code.");
+    }
     // A modified disc (system/gamedata.h, xg-mrj.4.10): the other player needs that very image.
     const PortDataReport* disc = portDataReport();
     if (disc->changes > 0) {
@@ -1403,11 +1434,12 @@ void onlineBlock(OnlineMatch mode) {
         hint("A name or an IPv4 address, then the port (192.168.1.20:7461); an IPv6 address goes in brackets "
              "([2001:db8::20]:7461).");
     }
-    if (O.host && mode != OnlineBattling) comSideOptions(); /* the session's, as the host sets them */
+    if (O.host && mode != OnlineBattling && mode != OnlineMinigame) comSideOptions(); /* the session's, as the host sets them */
     const bool mixed = mode == OnlineMixed;
     const bool custom = mode == OnlineCustom || mixed;
     const bool bringing = mode == OnlineParty || mixed || (mode == OnlineVersus && O.host);
     bool partyOk = false;
+    int minigameOpponent = 0;
     const uint8_t* hostItemSave = nullptr;
     const XgVersusFormation* formation = nullptr;
     switch (mode) {
@@ -1452,8 +1484,13 @@ void onlineBlock(OnlineMatch mode) {
         rosterBlock(true, nullptr, true, O.host ? 0 : 1, &O.record);
         partyOk = O.record.m3_count != 0;
         break;
+    case OnlineMinigame:
+        // the host's minigame and terms are the session's; the minigame's own music plays
+        if (O.host && pcMinigameGameSetting() == MINIGAME_CARDS) minigameOpponent = cardOpponentRow(true);
+        else if (O.host) minigameOpponent = pcMinigameOpponentSetting(pcMinigameGameSetting()); // the page's level
+        break;
     }
-    if (O.host) musicPicker();
+    if (O.host && mode != OnlineMinigame) musicPicker();
     bool ready = O.code[0] != '\0' && (!bringing || partyOk) && (!custom || (O.host && !mixed) || rosterCode[0]) &&
                  (O.host ? mode != OnlineVersus || O.joinerPicks || formation : strchr(O.address, ':') != nullptr);
     const char* start = custom ? (O.host ? tr("Open lobby") : mixed ? tr("Join lobby") : tr("Review enemy stats"))
@@ -1472,6 +1509,11 @@ void onlineBlock(OnlineMatch mode) {
         s.versus = O.host && mode == OnlineVersus;
         s.partyVsParty = O.host && mode == OnlineParty;
         s.battlingOnly = !O.host && mode == OnlineBattling;
+        s.minigame = mode == OnlineMinigame;
+        if (s.minigame && O.host) {
+            s.minigameGame = pcMinigameGameSetting();
+            s.minigameTerms = pcMinigameTerms(s.minigameGame, minigameOpponent, 2);
+        }
         s.hasParty = (bringing || (custom && O.host)) && partyOk;
         if (s.hasParty) s.record = O.record;
         s.mixedRoster = mixed;
@@ -1651,8 +1693,7 @@ void battleArena(void (*resumeGame)()) {
 void minigamesMenu(void (*resumeGame)()) {
     static const char* const games[MINIGAME_COUNT] = {N_("Card game"), N_("Rock-paper-scissors"), N_("Metronome"),
                                                       N_("Merry Go Pop"), N_("Whose Balloons")};
-    static const char* const opponents[MINIGAME_CARD_OPPONENTS] = {
-        N_("Boy at the supply entrance"), N_("Man in the beer hall"), N_("Big Joe"), N_("Queenie"), N_("Kanna")};
+    static bool onlinePlay = false; // the Match row's third way, for this visit of the page (never a setting)
     int game = pcMinigameGameSetting();
     opt::row(N_("Minigame"));
     if (skin::beginCombo("##minigame", tr(games[game]))) {
@@ -1683,28 +1724,63 @@ void minigamesMenu(void (*resumeGame)()) {
              "it is one above or below the pile's card. On an empty place, either button draws your next card. The "
              "first to play every card wins. Select quits.");
     }
-    // one player against the COM, or (where the minigame has such a match) two players
-    static const char* const matches[] = {N_("Player 1 vs COM"), N_("Player 1 vs Player 2")};
+    // one player against the COM, or (where the minigame has such a match) two players: on this device, or
+    // (system/minigame.h pcMinigameOnline) online
+    // (the fair's games have no COM: their first match is one player alone)
+    static const char* const matches[] = {N_("Player 1 vs COM"), N_("Player 1 vs Player 2"), N_("Online play")};
+    static const char* const alone[] = {N_("One player"), N_("Player 1 vs Player 2"), N_("Online play")};
+    const char* const* names = game == MINIGAME_POP || game == MINIGAME_BALLOONS ? alone : matches;
     bool forTwo = pcMinigameTerms(game, 0, 2) >= 0;
+    bool forOnline = forTwo && pcMinigameOnline(game) != 0;
     int two = forTwo && pcMinigamePlayersSetting() == 2;
+    bool online = forOnline && onlinePlay;
     if (forTwo) {
+        int chosen = online ? 2 : two;
         opt::row(N_("Match"));
-        if (skin::beginCombo("##minigame-match", tr(matches[two]))) {
-            for (int i = 0; i < 2; i++) {
-                if (skin::comboItem(tr(matches[i]), two == i) && two != i) {
-                    pcMinigameSetPlayers(i + 1);
+        if (skin::beginCombo("##minigame-match", tr(names[chosen]))) {
+            for (int i = 0; i < (forOnline ? 3 : 2); i++) {
+                if (skin::comboItem(tr(names[i]), chosen == i) && chosen != i) {
+                    onlinePlay = i == 2;
+                    if (i < 2) pcMinigameSetPlayers(i + 1);
                     sfx::play(sfx::CHOOSE);
                 }
-                if (two == i) ImGui::SetItemDefaultFocus();
+                if (chosen == i) ImGui::SetItemDefaultFocus();
             }
             skin::endCombo();
         }
         two = pcMinigamePlayersSetting() == 2;
-        if (!two && game == MINIGAME_METRONOME) {
+        online = forOnline && onlinePlay;
+        if (online && game == MINIGAME_RPS) {
+            hint("Two players online: the host is Player 1, and the player who joins is Player 2, the husband. Both "
+                 "choose unseen: Up for Rock, Left or Right for Scissors, Down for Paper. A player who chooses "
+                 "nothing in time loses the throw.");
+        } else if (online && game == MINIGAME_METRONOME) {
+            hint("Two players online: the host is Player 1, and the player who joins is Player 2. They take turns at "
+                 "the same arm, five stops each. After a stop, the next player's confirm button lets the arm swing "
+                 "on, and that player's next press stops it. Whoever stops it in the middle more often wins.");
+        } else if (online && game == MINIGAME_POP) {
+            hint("Two players online: the host is Player 1 as Fei, and the player who joins is Player 2 as Elly. Both "
+                 "pop the same balloons, and whoever scores more wins.");
+        } else if (online && game == MINIGAME_BALLOONS) {
+            hint("Two players online: the host is Player 1 as Fei, and the player who joins is Player 2 as Elly. Both "
+                 "catch and return balloons, each holding one at a time, and whoever returns more wins.");
+        } else if (online) {
+            hint("Two players online: the host is Player 1, and the player who joins is Player 2. Player 2 plays the "
+                 "far side: Left and Right walk to the next card, L1 and R1 play it.");
+        } else if (!two && game == MINIGAME_METRONOME) {
             hint("One player against the arm. After each stop the bank asks whether to go on. The match ends when "
                  "you stop there, and its result is your longest run of hits.");
+        } else if (!two && (game == MINIGAME_POP || game == MINIGAME_BALLOONS)) {
+            hint("One player, as in the story.");
         } else if (!two) {
             hint("One player against the COM.");
+        } else if (game == MINIGAME_POP) {
+            hint("Two players on this device pop the same balloons. Player 2 plays the party's second member; a "
+                 "party of one is joined by Elly, or by Fei. Whoever scores more wins.");
+        } else if (game == MINIGAME_BALLOONS) {
+            hint("Two players on this device catch and return balloons, each holding one at a time. Player 2 plays "
+                 "the party's second member; a party of one is joined by Elly, or by Fei. Whoever returns more "
+                 "balloons wins.");
         } else if (game == MINIGAME_METRONOME) {
             hint("Two players on this device take turns at the same arm, five stops each. After a stop, the next "
                  "player's confirm button lets the arm swing on, and that player's next press stops it. Whoever "
@@ -1718,8 +1794,8 @@ void minigamesMenu(void (*resumeGame)()) {
         }
     }
     int opponent = 0;
-    if (game == MINIGAME_POP || game == MINIGAME_BALLOONS) {
-        // the fair's games: the level the game's barker would ask
+    if ((game == MINIGAME_POP || game == MINIGAME_BALLOONS) && !(online && !O.host)) {
+        // the fair's games: the level the game's barker would ask (online: the host's)
         static const char* const levels[MINIGAME_LEVELS] = {N_("Easy"), N_("Hard")};
         opponent = pcMinigameLevelSetting();
         opt::row(N_("Difficulty"));
@@ -1737,26 +1813,11 @@ void minigamesMenu(void (*resumeGame)()) {
         if (game == MINIGAME_POP) hint("On Hard, coloured lights hide the balloons' colours.");
         else hint("On Hard, eleven children drop in, not six.");
     }
-    if (game == MINIGAME_CARDS) {
-        opponent = pcMinigameCardsOpponentSetting();
-        opt::row(N_("Opponent"));
-        if (skin::beginCombo("##minigame-opponent", tr(opponents[opponent]))) {
-            for (int i = 0; i < MINIGAME_CARD_OPPONENTS; i++) {
-                if (skin::comboItem(tr(opponents[i]), opponent == i) && opponent != i) {
-                    pcMinigameSetCardsOpponent(i);
-                    sfx::play(sfx::CHOOSE);
-                }
-                if (opponent == i) ImGui::SetItemDefaultFocus();
-            }
-            skin::endCombo();
-        }
-        if (two) {
-            hint("Player 2 plays as this card player.");
-        } else {
-            hint("The COM plays as one of the game's own card players, from the easiest to the hardest.");
-        }
-        opponent = pcMinigameCardsOpponentSetting();
+    if (online) {
+        onlineBlock(OnlineMinigame); // the connection, then (the host's) who player 2 plays as, and Host or Join
+        return;
     }
+    if (game == MINIGAME_CARDS) opponent = cardOpponentRow(two);
     if (two) players(false);
     opt::plain();
     markBlock();

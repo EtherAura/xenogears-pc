@@ -77,6 +77,12 @@ void (*fieldScriptOpcodes[256])(void) = {
 static int checks;
 static int failures;
 
+/* No minigame match here: no actor's turn of the script pass is another player's (pc_minigame.h). */
+void pcMinigameScriptRun(int actor, int runs) {
+    (void)actor;
+    (void)runs;
+}
+
 void sprintf_screen(const char* fmt, ...) {
     EXPECTF(0, "unexpected sprintf_screen call (%s)", fmt);
 }

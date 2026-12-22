@@ -71,6 +71,14 @@ int main(void) {
     CHECK(!pcMinigameValid(MINIGAME_CARDS, -1) && !pcMinigameValid(MINIGAME_CARDS, MINIGAME_CARD_OPPONENTS));
     CHECK(!pcMinigameValid(MINIGAME_CARDS, 0x10 | MINIGAME_CARD_OPPONENTS) && !pcMinigameValid(MINIGAME_CARDS, 0x20));
     CHECK(!pcMinigameValid(MINIGAME_COUNT, 0));
+    /* online: the two-player matches, and every minigame has one */
+    CHECK(pcMinigameOnline(MINIGAME_CARDS) == 1 && pcMinigameOnline(MINIGAME_RPS) == 1 &&
+          pcMinigameOnline(MINIGAME_METRONOME) == 1);
+    CHECK(pcMinigameOnline(MINIGAME_POP) == 1 && pcMinigameOnline(MINIGAME_BALLOONS) == 1);
+    CHECK(pcMinigameOnline(MINIGAME_COUNT) == 0 && pcMinigameOnline(-1) == 0);
+    for (int g = 0; g < MINIGAME_COUNT; g++) { /* never one without a two-player match */
+        if (pcMinigameOnline(g)) CHECK(pcMinigameTerms(g, 0, 2) >= 0);
+    }
     /* rock-paper-scissors: one opponent, one player */
     CHECK(pcMinigameTerms(MINIGAME_RPS, 0, 1) == 0 && pcMinigameValid(MINIGAME_RPS, 0));
     CHECK(pcMinigamePlayers(pcMinigameTerms(MINIGAME_RPS, 0, 1)) == 1);
@@ -82,18 +90,24 @@ int main(void) {
     CHECK(pcMinigameTerms(MINIGAME_METRONOME, 0, 2) == 0x10 && pcMinigameTerms(MINIGAME_METRONOME, 1, 1) == -1);
     CHECK(pcMinigameValid(MINIGAME_METRONOME, 0x10) && !pcMinigameValid(MINIGAME_METRONOME, 1));
     CHECK(!pcMinigameValid(MINIGAME_METRONOME, 0x11) && !pcMinigameValid(MINIGAME_METRONOME, 0x20));
-    /* Merry Go Pop: one player, and the level in the opponent's place */
+    /* Merry Go Pop: one player or two, and the level in the opponent's place */
     CHECK(strcmp(pcMinigameId(MINIGAME_POP), "pop") == 0 && pcMinigameFind("pop") == MINIGAME_POP);
     CHECK(pcMinigameTerms(MINIGAME_POP, 0, 1) == 0 && pcMinigameTerms(MINIGAME_POP, 1, 1) == 1);
-    CHECK(pcMinigameTerms(MINIGAME_POP, 2, 1) == -1 && pcMinigameTerms(MINIGAME_POP, 0, 2) == -1);
+    CHECK(pcMinigameTerms(MINIGAME_POP, 2, 1) == -1 && pcMinigameTerms(MINIGAME_POP, 0, 2) == 0x10);
+    CHECK(pcMinigameTerms(MINIGAME_POP, 1, 2) == 0x11 && pcMinigameTerms(MINIGAME_POP, 2, 2) == -1);
+    CHECK(pcMinigameTerms(MINIGAME_POP, 0, 3) == -1 && pcMinigameTerms(MINIGAME_POP, 0, 0) == -1);
     CHECK(pcMinigameValid(MINIGAME_POP, 0) && pcMinigameValid(MINIGAME_POP, 1) && !pcMinigameValid(MINIGAME_POP, 2));
-    CHECK(!pcMinigameValid(MINIGAME_POP, 0x10) && !pcMinigameValid(MINIGAME_POP, -1));
-    /* Whose Balloons: the same terms */
+    CHECK(pcMinigameValid(MINIGAME_POP, 0x10) && pcMinigameValid(MINIGAME_POP, 0x11));
+    CHECK(!pcMinigameValid(MINIGAME_POP, 0x12) && !pcMinigameValid(MINIGAME_POP, 0x20) && !pcMinigameValid(MINIGAME_POP, -1));
+    CHECK(pcMinigamePlayers(0x11) == 2 && pcMinigameOpponent(0x11) == 1);
+    /* Whose Balloons: one player, the same levels */
     CHECK(strcmp(pcMinigameId(MINIGAME_BALLOONS), "balloons") == 0 && pcMinigameFind("balloons") == MINIGAME_BALLOONS);
     CHECK(pcMinigameTerms(MINIGAME_BALLOONS, 0, 1) == 0 && pcMinigameTerms(MINIGAME_BALLOONS, 1, 1) == 1);
-    CHECK(pcMinigameTerms(MINIGAME_BALLOONS, 2, 1) == -1 && pcMinigameTerms(MINIGAME_BALLOONS, 0, 2) == -1);
+    CHECK(pcMinigameTerms(MINIGAME_BALLOONS, 2, 1) == -1 && pcMinigameTerms(MINIGAME_BALLOONS, 0, 2) == 0x10);
+    CHECK(pcMinigameTerms(MINIGAME_BALLOONS, 1, 2) == 0x11 && pcMinigameTerms(MINIGAME_BALLOONS, 2, 2) == -1);
     CHECK(pcMinigameValid(MINIGAME_BALLOONS, 1) && !pcMinigameValid(MINIGAME_BALLOONS, 2));
-    CHECK(!pcMinigameValid(MINIGAME_BALLOONS, 0x10) && pcMinigameId(MINIGAME_BALLOONS + 1) == NULL);
+    CHECK(pcMinigameValid(MINIGAME_BALLOONS, 0x10) && pcMinigameValid(MINIGAME_BALLOONS, 0x11));
+    CHECK(!pcMinigameValid(MINIGAME_BALLOONS, 0x12) && pcMinigameId(MINIGAME_BALLOONS + 1) == NULL);
 
     /* The minigame chosen: the card game unless the setting names another. */
     CHECK(pcMinigameGameSetting() == MINIGAME_CARDS);
@@ -149,6 +163,7 @@ int main(void) {
 
     /* With one: its members in their order (an empty slot between them closed up), by their names. */
     static GameState kept;
+    static GameState alone;
     memset(&kept, 0, sizeof kept);
     kept.m1D34_currentParty[0] = 2;
     kept.m1D34_currentParty[1] = 255;
@@ -233,6 +248,25 @@ int main(void) {
     CHECK(gameState.m231A_fieldID == 127 && gameState.m1D34_currentParty[0] == 0 &&
           gameState.m1D34_currentParty[1] == 255 && (gameState.m1930_fieldVarsBackup[0x88 / 2] & (1 << 10)));
     CHECK(keptMusic == -1);
+    /* for two players the party's second member stays, as player 2's; a party of one (or no kept game) gets
+     * Elly beside Fei, and Fei beside Elly */
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_POP, 0x10, &kept);
+    CHECK(gameState.m231A_fieldID == 127 && gameState.m1D34_currentParty[0] == 5 &&
+          gameState.m1D34_currentParty[1] == 0 && gameState.m1D34_currentParty[2] == 255);
+    CHECK((gameState.m1D30_partyMemberBitField & ((1 << 5) | 1)) == ((1 << 5) | 1));
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_POP, 0x11, NULL);
+    CHECK(gameState.m1D34_currentParty[0] == 0 && gameState.m1D34_currentParty[1] == 1 &&
+          gameState.m1D34_currentParty[2] == 255 && gameState.m1D30_partyMemberBitField == 3);
+    alone = kept;
+    alone.m1D34_currentParty[0] = 1;
+    alone.m1D34_currentParty[1] = 255;
+    alone.m1D34_currentParty[2] = 255;
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_POP, 0x10, &alone);
+    CHECK(gameState.m1D34_currentParty[0] == 1 && gameState.m1D34_currentParty[1] == 0 &&
+          gameState.m1D30_partyMemberBitField == 3);
 
     /* Whose Balloons: the same in its own field, its own "played before" bit (11). */
     memset(&gameState, 0, sizeof gameState);
@@ -242,6 +276,15 @@ int main(void) {
     CHECK(gameState.m1D34_currentParty[0] == 5 && gameState.m1D34_currentParty[1] == 255 &&
           gameState.m1D34_currentParty[2] == 255);
     CHECK(gameState.m1930_fieldVarsBackup[0x88 / 2] == 1 << 11 && keptMusic == -1);
+    /* for two players the second member stays or is given, as in Merry Go Pop */
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_BALLOONS, 0x11, &kept);
+    CHECK(gameState.m231A_fieldID == 128 && gameState.m1D34_currentParty[0] == 5 &&
+          gameState.m1D34_currentParty[1] == 0 && gameState.m1D34_currentParty[2] == 255);
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_BALLOONS, 0x10, NULL);
+    CHECK(gameState.m1D34_currentParty[0] == 0 && gameState.m1D34_currentParty[1] == 1 &&
+          gameState.m1D34_currentParty[2] == 255 && gameState.m1D30_partyMemberBitField == 3);
 
     /* XG_MINIGAME_END=<vblank>:<result>: nothing before that vblank, the result once at or after it. */
     setenv("XG_MINIGAME_END", "500:2", 1);

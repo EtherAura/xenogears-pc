@@ -50,20 +50,27 @@ enum {
     NP_REFUSE_PICK,
     NP_REFUSE_NO_PARTY, /* party vs party, and the HELLO brought no party */
     NP_REFUSE_PARTY,    /* ... its party failed the check (WELCOME 36: the reason, 37: the member's place) */
-    NP_REFUSE_MODE,     /* the joiner requested Gear Battling and the host chose another mode */
+    NP_REFUSE_MODE,     /* the joiner asked for Gear Battling or for a minigame and the host chose another mode,
+                         * or the host plays a minigame and the joiner did not ask for one */
 };
 
 /* What the host decides and the joiner takes (range-checked on arrival). */
-enum { NP_MODE_BATTLING, NP_MODE_VERSUS, NP_MODE_PARTY, NP_MODE_ROSTER };
+enum { NP_MODE_BATTLING, NP_MODE_VERSUS, NP_MODE_PARTY, NP_MODE_ROSTER, NP_MODE_MINIGAME };
 #define NP_TABLES 253 /* versus: the battle debug selector's tables 0..252, 16 configs each */
+#define NP_MINIGAMES 16 /* a minigame: which (the program's list is shorter and checks its own), and its terms'
+                         * bits 0..4 with bit 4, the second player's, set (include/pc_minigame.h) */
+#define NP_MINIGAME_TERMS 0x1F
+#define NP_MINIGAME_TWO_PLAYERS 0x10
+/* What a joiner asks for (its HELLO): any match but a minigame, Gear Battling only, a minigame only. */
+enum { NP_WANT_ANY, NP_WANT_BATTLING, NP_WANT_MINIGAME };
 
 typedef struct {
     int delay;    /* input delay in vblanks, 1..15 */
     int progress; /* the story progress the Gear list follows, 0..1000 */
-    int mode;     /* NP_MODE_*: Battling's PLAYER1 VS PLAYER2, a versus battle, party vs party, or an approved
-                   * enemy loadout (roster) */
+    int mode;     /* NP_MODE_*: Battling's PLAYER1 VS PLAYER2, a versus battle, party vs party, an approved
+                   * enemy loadout (roster), or a minigame for two players */
     int table, config; /* versus and roster: the formation (table 0..252, config 0..15; roster: netplay.c
-                        * sets table 2, config 13) */
+                        * sets table 2, config 13); a minigame: which, and its terms */
     int party[3];      /* versus and roster: the party's character ids (0..10, 255 none; the first one
                         * someone; roster: netplay.c sets the approved party) */
     int pick;          /* host, versus: the formation is player 2's choice (its HELLO's); not sent */
@@ -89,7 +96,8 @@ enum {
     NP_END_NO_PARTY,       /* joiner: the host plays party vs party, and this side brought no party */
     NP_END_PARTY_REFUSED,  /* the other side refused this side's party (partyReason, partyMember) */
     NP_END_PEER_PARTY,     /* joiner: this side refused the host's party (partyReason, partyMember) */
-    NP_END_REFUSED_MODE,   /* joiner: the host chose a mode other than Gear Battling */
+    NP_END_REFUSED_MODE,   /* joiner: the host chose a mode other than the one asked for (Gear Battling, a
+                            * minigame), or plays a minigame and this side asked for none */
 };
 
 /* What happens, for the program's messages (NpSession.note). */
@@ -128,6 +136,7 @@ struct NpSession {
     uint64_t nonce;
     int hasPick, pickTable, pickConfig; /* joiner: its choice of formation, in its HELLO */
     int battlingOnly; /* joiner: connect only to a Gear Battling session */
+    int minigameOnly; /* joiner: connect only to a minigame session (without it, never to one) */
     NetSocket* s;
     NetAddr peer;
     NpTerms terms;

@@ -2,6 +2,7 @@
 #include "common.h"
 #include "pc_retail_heap.h"
 #include "pc_speedup.h"
+#include "pc_minigame.h"
 #include "psyq.h"
 #include "pc_camera.h"
 #include "main/memory.h"
@@ -590,6 +591,10 @@ void OP_UPDATE_CHARACTER(void) {
     s32 found;
     s32 rotation = 0;
     u8 unused[0x48]; /* unused; only reserves stack (retail frame is 0x60) */
+#ifdef PLATFORM_PC
+    int held2;
+    int pressed2;
+#endif
 
     if (pCurrentFieldScriptActor->m0_fieldScriptFlags & 0x4000) {
         for (i = 0; i < 4; i++) {
@@ -655,6 +660,36 @@ void OP_UPDATE_CHARACTER(void) {
         } else {
             pCurrentFieldScriptActor->m104_rotation = rotation | 0x8000;
         }
+#ifdef PLATFORM_PC
+    } else if (pcMinigameSecondPlayer(pCurrentFieldScriptActor, &held2, &pressed2)) {
+        /* Minigames: a match's second player moves this party member by the second pad, as the leader moves
+         * by the first above (no choice up, the controls on), and it follows nobody
+         * (port/src/game/field/minigame_field.c). */
+        for (i = 0; i < 4; i++) {
+            if (gDialogWindows[i].m37C_cursor.m0_state == 0) {
+                break;
+            }
+        }
+        if (i == 4 && fieldRandomBattleVar == 0) {
+            if ((pressed2 & 0x80) && !(pCurrentFieldScriptActor->m0_fieldScriptFlags & 0x1800) &&
+                !(pCurrentFieldScriptActor->m14_currentTriangleFlag & 0x400000) &&
+                OP_UPDATE_CHARACTER_Sub0(pCurrentFieldScriptActor) == 0) {
+                pCurrentFieldScriptActor->m0_fieldScriptFlags |= 0x800;
+            }
+            if (updateCharacterVar4 == 0) {
+                rotation = updateCharacterRotationOrder1[(held2 >> 12) ^ 0xF];
+            } else {
+                rotation = updateCharacterRotationOrder2[(held2 >> 12) ^ 0xF];
+            }
+            if (!(rotation & 0x8000)) {
+                rotation = (rotation - camera2Tan) & 0xFFF;
+            }
+            pCurrentFieldScriptActor->m104_rotation = rotation;
+        } else {
+            pCurrentFieldScriptActor->m104_rotation = rotation | 0x8000;
+        }
+        pCurrentFieldScriptActor->m0_fieldScriptFlags &= ~0x1000000;
+#endif
     } else if (updateCharacterVar0 == 0) {
         pCurrentFieldScriptActor->m0_fieldScriptFlags |= 0x1000000;
     }

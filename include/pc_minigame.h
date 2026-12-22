@@ -9,6 +9,7 @@
  *   port/src/system/minigame.c (.h)        each minigame's terms and its
  *                                          canonical start (platform layer)
  *   port/src/system/arena.c                the match: kept game, start, return
+ *   port/src/system/netplay.c              the same match between two machines
  *   port/src/game/field/minigame_field.c   the field's side: the match's end
  *                                          (Rematch / Leave), and the second
  *                                          player's side of a minigame
@@ -43,8 +44,8 @@ enum {
 
 /* A match's terms (the arena match's config): the opponent in the low four
  * bits (the card game's: 0..4; the fair's games: the level, 0 Easy, 1 Hard),
- * and bit 4 set where a second player plays the opponent's side on the
- * second controller. */
+ * and bit 4 set where a second player plays on the second controller: the
+ * opponent's side, or (the fair's games) the party's second member. */
 #define MINIGAME_TERMS_OPPONENT(terms) ((terms) & 0xF)
 #define MINIGAME_TERMS_TWO_PLAYERS(terms) (((terms) >> 4) & 1)
 
@@ -62,7 +63,12 @@ void pcMinigameStartState(int game, int config, const void* kept);
 int pcMinigameEndAsked(void);
 
 /* Field (port/src/game/field/minigame_field.c).
- * A script's change of field (src/field/f_80091944.c): 1 in a minigame match,
+ * An online match (port/src/system/netplay.c's state hash): the field's
+ * variables, where a minigame keeps what the game state does not hold (the
+ * cards, the piles, the result), then the match's own counts (its score,
+ * the throws chosen, the turn), as FNV-1a 32. */
+unsigned int pcMinigameStateHash(void);
+/* A script's change of field (src/field/f_80091944.c): 1 in a minigame match,
  * where the change is the match's end: the op does nothing and runs again
  * next frame, as it does while the field cannot leave yet. */
 int pcMinigameHoldsFieldChange(void);
@@ -72,6 +78,30 @@ int pcMinigamePromptOn(void);
 /* fieldEntryPoint, each frame: a counted match's throws, the second player's
  * play, the prompt's step. */
 void pcMinigameFieldTick(void);
+/* A match whose second player walks (the fair's games for two): the party's
+ * second member is that player's.
+ * OP_UPDATE_CHARACTER (src/field/f_8009DA1C.c): 1 when this actor is the
+ * second player's, with the second pad's words for it to move by as the
+ * leader moves by the first's (`held`: the directions in the high four
+ * bits; `pressed`: 0x80 the jump); else 0, and the actor follows the leader. */
+int pcMinigameSecondPlayer(const void* actor, int* held, int* pressed);
+/* updateEntityEventCode3 (src/field/f_8008083C.c): 1 while that actor runs
+ * (the second pad's run button held). */
+int pcMinigameSecondPlayerRuns(const void* actor);
+/* updateScriptAndMoveEntities, after the leader's: the routines the second
+ * player's actor starts by touching the others. */
+void pcMinigameSecondPlayerTouches(void);
+/* startScriptsForCollisions: the actor `by` starts an actor's routine by
+ * touching it (3) or talking to it (2). 0: it does not start (the other
+ * player's touch has that actor already); 1 everywhere else. */
+int pcMinigameTouched(int by, int actor, int routine);
+/* exectueEntitiesUpdateFunction (src/field/f_800A19B0.c), around an actor's
+ * turn of the frame's script pass (`runs`: 1 before it, 0 after): what the
+ * script keeps for one player and a match has for each. */
+void pcMinigameScriptRun(int actor, int runs);
+/* addDialogWindowsToOT (src/field/f_8007DCF8.c): 1 when the second pad's
+ * confirm turns the dialogue's page this frame, as the first pad's does. */
+int pcMinigameSecondConfirm(void);
 
 #ifdef __cplusplus
 }

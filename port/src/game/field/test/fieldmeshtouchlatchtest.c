@@ -32,6 +32,14 @@ void setupFieldDebugBoundingBox(sFieldScriptEntity* entity) {
     abort();
 }
 
+/* No minigame match here: every touch starts its routine (pc_minigame.h). */
+int pcMinigameTouched(int by, int actor, int routine) {
+    (void)by;
+    (void)actor;
+    (void)routine;
+    return 1;
+}
+
 static int checkQueued(const sFieldScriptEntityScriptSlot* slot) {
     CHECK(slot->m3_scriptIndex == 3);
     CHECK(slot->m4_x12_priority == 4);

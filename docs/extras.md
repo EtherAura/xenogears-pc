@@ -146,7 +146,9 @@ fight. In the Battle arena, **Match** starts Battling at Player 1 vs COM,
 Player 1 vs Player 2 or COM vs COM.
 
 Online play supports Gear Battling, versus battles against an enemy formation,
-party vs party, and custom enemy teams. One player hosts and the other joins with the same
+party vs party, custom enemy teams, and the minigames (under
+**Minigames**).
+One player hosts and the other joins with the same
 session word (UDP port 7461 by default). In party vs party each player brings a
 party from a save on their own machine; the other player's party is not
 verified, only kept within the game's ranges, and the host's battle music,
@@ -170,6 +172,15 @@ Balloons from the Bledavik fair. Each runs as it does in the story, with its
 own result. When it ends, choose **Rematch** or **Leave**.
 Nothing won or lost is kept: your game comes back as it was.
 
+Every minigame also has **Online play** in the **Match** row. One player
+hosts and the other joins, with the
+session code, port and address as for the other online matches. The host is
+player 1 and chooses the minigame. The player who joins is player 2, and also
+chooses **Minigames** and **Online play** before joining. Player 2's buttons
+are the same as with two players on one device. Both players choose Rematch
+or Leave. After Leave, or if the connection is lost, each player's own game
+comes back as it was.
+
 **Rock-paper-scissors** is Fei against the husband in the Lahan house, who
 plays as he does in the story. Choose Rock, Scissors or Paper before the count
 ends: a late choice loses the throw, and a tie is thrown again. The score
@@ -179,7 +190,8 @@ With **Player 1 vs Player 2**, the second controller plays the husband. Both
 players choose at the same time, unseen: Up for Rock, Left or Right for
 Scissors, Down for Paper. A window shows who has chosen, never what. A player
 who chooses nothing in time loses the throw; if neither chooses, the throw is
-taken again. The keyboard can be player 2's here too.
+taken again. The keyboard can be player 2's here too. With **Online play**,
+the player who joins plays the husband.
 
 **The metronome** is the Metronome Piggy Bank in Nortune. The bank swings its
 arm, and the confirm button stops it. A stop in the middle is a hit: the bank
@@ -193,27 +205,46 @@ stops each. A stop is made on the controller of the player whose turn it is,
 and the bank's messages follow that player's own run. After each stop a window
 shows the score and who is next: that player's confirm button lets the arm
 swing on from where it stopped, and their next press stops it. The player with
-more hits wins; equal hits are a draw.
+more hits wins; equal hits are a draw. With **Online play** the turns are the
+same, each player on their own machine.
 
-**Merry Go Pop** is the balloon game in the Bledavik fair's tent, for one
-player. Balloons fly out from the middle of the floor: run or jump into them
-to pop them before the time is up, a little over a minute. Blue balloons score
-10, green 20, yellow 40 and red 80. Any balloon can come out white, and a
-white one takes 100 away. **Difficulty** is the level the game's barker asks
-about: on **Hard**, coloured lights hide the balloons' colours. The match's
-result is your score.
+**Merry Go Pop** is the balloon game in the Bledavik fair's tent. Balloons
+fly out from the middle of the floor: run or jump into them to pop them before
+the time is up, a little over a minute. Blue balloons score 10, green 20,
+yellow 40 and red 80. Any balloon can come out white, and a white one takes
+100 away. **Difficulty** is the level the game's barker asks about: on
+**Hard**, coloured lights hide the balloons' colours. With **One player**, the
+match's result is your score.
 
-**Whose Balloons** is the tent's other game, for one player. Children float
+With **Player 1 vs Player 2**, both players are in the tent at once. The
+second controller moves the party's second member, with the same buttons as
+player 1's: the directions, run and jump. A party of one is joined by Elly, or
+by Fei when Elly leads it. Both players pop the same balloons, and a balloon
+counts for the player who reaches it first. The barker gives the total, as in
+the story; the match's result is each player's own points, and the player with
+more wins. With **Online play**, the host plays Fei and the player who joins
+plays Elly, each on their own machine.
+
+**Whose Balloons** is the tent's other game. Children float
 down and let their balloons go. Jump into a balloon to catch it, and it
 follows you; then talk to the child it belongs to, who takes it back. Another
 child says it is not theirs, and you can hold only one balloon at a time.
 Every balloon returned lights or darkens a random panel of the floor, and a
 full line of lit panels is a bingo. The time is about a minute and a half. On
-**Hard**, eleven children drop in, not six. The match's result is the balloons
-returned and the bingos.
+**Hard**, eleven children drop in, not six. With **One player**, the match's
+result is the balloons returned and the bingos.
 
-**The card game** is played against the COM or against a second player on the
-same device:
+With **Player 1 vs Player 2**, both players are in the tent at once, as in
+Merry Go Pop: the second controller moves the party's second member. Each
+player holds one balloon of their own, and a free balloon goes to the player
+who reaches it first. A child answers the player who talks to them, and either
+player's confirm button closes a child's window. The board and its bingos are
+shared. The match's result is the balloons each player returned, and the
+player who returned more wins. With **Online play**, the host plays Fei and
+the player who joins plays Elly.
+
+**The card game** is played against the COM, against a second player on the
+same device, or online:
 
 - **Player 1 vs COM**: the COM plays as any of the game's five card players:
   the boy at the supply entrance, the man in the beer hall, Big Joe, Queenie
@@ -223,3 +254,4 @@ same device:
   L1 and R1 play it on the left or the right pile, as player 1's do. The
   keyboard can be player 2's (**Player 2 on the keyboard**); player 1 then
   plays on the gamepad. Both players choose Rematch or Leave.
+- **Online play**: the host picks the card player that player 2 plays as.

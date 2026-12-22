@@ -15354,3 +15354,110 @@ msgstr ""
 #: port/src/ui/arena.cpp
 msgid "On Hard, eleven children drop in, not six."
 msgstr "En Difficile, onze enfants descendent, et non six."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players online: the host is Player 1, and the player who joins is "
+"Player 2. Player 2 plays the far side: Left and Right walk to the next "
+"card, L1 and R1 play it."
+msgstr ""
+"Deux joueurs en ligne : l'hôte est le joueur 1 et celui qui rejoint est le "
+"joueur 2. Le joueur 2 joue du côté opposé : Gauche et Droite marchent "
+"jusqu'à la carte suivante, L1 et R1 la posent."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The host is playing a different match type. Ask them to host a minigame."
+msgstr ""
+"L'hôte joue un autre type de match. Demandez-lui d'héberger un mini-jeu."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The host is hosting a minigame. Select Minigames and Online play, then join "
+"again."
+msgstr ""
+"L'hôte héberge un mini-jeu. Sélectionnez Mini-jeux et Jeu en ligne, puis "
+"rejoignez de nouveau."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players online: the host is Player 1, and the player who joins is "
+"Player 2, the husband. Both choose unseen: Up for Rock, Left or Right for "
+"Scissors, Down for Paper. A player who chooses nothing in time loses the "
+"throw."
+msgstr ""
+"Deux joueurs en ligne : l'hôte est le joueur 1 et celui qui rejoint est le "
+"joueur 2, le mari. Chacun choisit sans être vu : Haut pour pierre, Gauche "
+"ou Droite pour ciseaux, Bas pour feuille. Un joueur qui ne choisit pas à "
+"temps perd la manche."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players online: the host is Player 1, and the player who joins is "
+"Player 2. They take turns at the same arm, five stops each. After a stop, "
+"the next player's confirm button lets the arm swing on, and that player's "
+"next press stops it. Whoever stops it in the middle more often wins."
+msgstr ""
+"Deux joueurs en ligne : l'hôte est le joueur 1 et celui qui rejoint est le "
+"joueur 2. Ils arrêtent la même aiguille à tour de rôle, cinq fois chacun. "
+"Après un arrêt, le bouton de validation du joueur suivant relance "
+"l'aiguille, et son appui suivant l'arrête. Celui qui l'arrête le plus "
+"souvent au milieu gagne."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Use the same game version, disc and session code. The host chooses the "
+"minigame."
+msgstr ""
+"Utilisez la même version du jeu, le même disque et le même code de session. "
+"L'hôte choisit le mini-jeu."
+
+#: port/src/ui/arena.cpp
+msgid "One player"
+msgstr "Un joueur"
+
+#: port/src/ui/arena.cpp
+msgid "One player, as in the story."
+msgstr "Un joueur, comme dans l'histoire."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players on this device pop the same balloons. Player 2 plays the "
+"party's second member; a party of one is joined by Elly, or by Fei. Whoever "
+"scores more wins."
+msgstr ""
+"Deux joueurs sur cet appareil font éclater les mêmes ballons. Le joueur 2 "
+"joue le deuxième membre de l'équipe ; une équipe d'un seul membre est "
+"rejointe par Elly, ou par Fei. Celui qui marque le plus de points gagne."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players online: the host is Player 1 as Fei, and the player who joins "
+"is Player 2 as Elly. Both pop the same balloons, and whoever scores more "
+"wins."
+msgstr ""
+"Deux joueurs en ligne : l'hôte est le joueur 1 avec Fei et celui qui "
+"rejoint est le joueur 2 avec Elly. Tous deux font éclater les mêmes "
+"ballons, et celui qui marque le plus de points gagne."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players on this device catch and return balloons, each holding one at a "
+"time. Player 2 plays the party's second member; a party of one is joined by "
+"Elly, or by Fei. Whoever returns more balloons wins."
+msgstr ""
+"Deux joueurs sur cet appareil attrapent des ballons et les rendent ; chacun "
+"n'en tient qu'un à la fois. Le joueur 2 joue le deuxième membre de l'équipe "
+"; une équipe d'un seul membre est rejointe par Elly, ou par Fei. Celui qui "
+"rend le plus de ballons gagne."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players online: the host is Player 1 as Fei, and the player who joins "
+"is Player 2 as Elly. Both catch and return balloons, each holding one at a "
+"time, and whoever returns more wins."
+msgstr ""
+"Deux joueurs en ligne : l'hôte est le joueur 1 avec Fei et celui qui "
+"rejoint est le joueur 2 avec Elly. Tous deux attrapent des ballons et les "
+"rendent, chacun n'en tient qu'un à la fois, et celui qui en rend le plus "
+"gagne."

@@ -180,6 +180,9 @@ int pcArenaPackSave(const char* spec, const unsigned char* codes, XgPartyRecord*
  * the match with them (system/arena.c's header). NULL, NULL: none. */
 void pcArenaSessionParties(const XgPartyRecord* player1, const XgPartyRecord* player2);
 void pcArenaSessionVersus(int kind, int table, int config, const int members[3], const XgPartyRecord* party);
+/* An online minigame (netplay.c): the session's minigame (minigame.h's MINIGAME_*) and its two-player terms;
+ * each of its boots writes that minigame's start with no kept game. */
+void pcArenaSessionMinigame(int game, int terms);
 int pcArenaMatchPhase(int* kind);
 int pcArenaMatchKind(void); /* the match's kind while one is asked or runs, else 0 */
 void pcArenaMatchQuit(void); /* the menu's Leave the match: the kept game back */

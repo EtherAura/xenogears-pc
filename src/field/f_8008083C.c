@@ -1,6 +1,7 @@
 
 #include "common.h"
 #include "pc_retail_heap.h"
+#include "pc_minigame.h"
 #include "pc_slide.h"
 #include "psyq.h"
 #include "main/memory.h"
@@ -500,6 +501,7 @@ void updateScriptAndMoveEntities(void) {
     }
     if (fieldRandomBattleVar == 0 && noUpdatesToPartyMembers == 0) {
         startScriptsForCollisions(g_playerControlledActor, &D_800AFB10[g_playerControlledActor], fieldSceneState.m290_actorArray[g_playerControlledActor].m4C_scriptEntity);
+        PC_ONLY(pcMinigameSecondPlayerTouches()); /* Minigames: a match's second player touches as the leader does */
     }
     updateEntityEventCode3Var2 = 1;
     updatePartyFollowLeader();
@@ -985,6 +987,11 @@ void updateEntityEventCode3(s32 index, sFieldEntity* pEntity, sFieldScriptEntity
 #endif
         walk = 2;
     }
+#ifdef PLATFORM_PC
+    if (pcMinigameSecondPlayerRuns(pScript)) { /* Minigames: a match's second player runs by the second pad */
+        walk = 2;
+    }
+#endif
     if ((pScript->m0_fieldScriptFlags & 0x1800) && pScript->mE8_currentAnimationId != walk) {
         switch (pScript->mE8_currentAnimationId) {
         case 1:
@@ -1437,6 +1444,11 @@ void startScriptsForCollisions(s32 index, sFieldEntity* pPlayerEntity, sFieldScr
             if (j == 8) {
                 for (j = 0; j < 8; j++) {
                     if (pTested->m8C_scriptSlots[j].m4_x12_priority == 0xF && pTested->m8C_scriptSlots[j].m4_x16 == 0) {
+#ifdef PLATFORM_PC
+                        if (!pcMinigameTouched(index, i, scriptIndex)) { /* Minigames: whose touch starts it */
+                            break;
+                        }
+#endif
                         pTested->m8C_scriptSlots[j].m0_scriptPC = getScriptEntryPoint(i, scriptIndex);
                         pTested->m8C_scriptSlots[j].m3_scriptIndex = scriptIndex;
                         pTested->m8C_scriptSlots[j].m4_x12_priority = newValue;

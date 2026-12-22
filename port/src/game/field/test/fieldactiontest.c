@@ -37,6 +37,14 @@ void setupFieldDebugBoundingBox(sFieldScriptEntity* entity) {
     abort();
 }
 
+/* No minigame match here: every touch starts its routine (pc_minigame.h). */
+int pcMinigameTouched(int by, int actor, int routine) {
+    (void)by;
+    (void)actor;
+    (void)routine;
+    return 1;
+}
+
 static void initActors(sFieldEntity actors[actorCount], sFieldScriptEntity scripts[actorCount]) {
     scripts[player].m74_touchedActor = 0xFF;
     for (int i = 0; i < actorCount; i++) {

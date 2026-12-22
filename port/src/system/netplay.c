@@ -4,8 +4,8 @@
  *
  *   xenogears --netplay host --code WORD [--port P] [--delay N]
  *             [--progress N | --all-gears] [--versus TABLE,CONFIG|joiner [--party A,B,C]]
- *             [--party-vs-party --save CARD.NUMBER[.ID...]] [disc.cue]
- *   xenogears --netplay join HOST:PORT --code WORD [--battling | --formation TABLE,CONFIG]
+ *             [--party-vs-party --save CARD.NUMBER[.ID...]] [--minigame GAME[,OPPONENT]] [disc.cue]
+ *   xenogears --netplay join HOST:PORT --code WORD [--battling | --minigame | --formation TABLE,CONFIG]
  *             [--save CARD.NUMBER[.ID...]] [disc.cue]
  *   (the code also from XG_NETPLAY_CODE; the party record also from
  *   XG_NETPLAY_PARTY, its bytes in hex: the menu's)
@@ -74,8 +74,22 @@
  * and the stage are the host's (the settings below). Each machine shows its
  * own player's side (the perspective: host 1, joiner 2).
  *
+ * --minigame (xg-4zrl.11): one of the game's field minigames for two players
+ * (system/minigame.h; GAME its word there: cards, rps, metronome, pop,
+ * balloons; OPPONENT who the card game's player 2 plays as, or a fair
+ * game's level, 0 Easy or 1 Hard; 0 without one), player 2 on the
+ * joiner's pad as on a second controller. The joiner asks for it too (--minigame, no value: the host's
+ * choice is played); a joiner that did not is refused, and one that did is
+ * refused by a host of anything else ("mode"). Its start is as canonical:
+ * power-on into the minigame's field with Fei, never anyone's save
+ * (system/arena.c pcArenaSessionMinigame), on both sides at every boot of
+ * the session. It ends by the players' Leave at the match's end, nowhere
+ * else. The state hash below takes the field's variables too, where a
+ * minigame keeps what gameState does not hold (pcMinigameStateHash).
+ *
  * A match's end (xg-htn.35.142): when the versus battle is over (whoever
- * won), or a PLAYER1 VS PLAYER2 bout's victory screen is up, both players
+ * won), a minigame's result is up, or a PLAYER1 VS PLAYER2 bout's victory
+ * screen is up, both players
  * choose Rematch or Leave (port/src/game/main/arena.c), each on their own
  * pad. The choice is pad input like any other: both games read the same two
  * pads' bytes at every vblank, so both decide at the same frame of the same
@@ -120,12 +134,15 @@
  * From the menu the game keeps its window and parks the local timeline
  * for the return trip. The menu receives session status directly; standalone
  * sessions with XG_NETPLAY_STATUS=1 write the same events to stdout: hosting <port>,
- * joining <host:port>, connected <address> <delay> (loading), ready (first
+ * joining <host:port>, connected <address> <delay>
+ * <battling|versus|party|minigame> (loading), ready (first
  * synchronized inputs), waiting, paused, back,
  * lost, resumed, moved <address>,
  * over <why> [vblank] (why: error nobody noanswer build region busy desync
  * disc left silent startingtimeout battling quit address leave; versus p1|p2|escaped: who
- * won; party vs party: noparty, partyrefused R ID (the other side refused
+ * won; notminigame: a minigame was asked for and the host plays none;
+ * minigame: the host plays one and this side asked for none;
+ * party vs party: noparty, partyrefused R ID (the other side refused
  * this side's party), peerparty R ID (this side refused the other's),
  * ownparty R ID (this side's own fails the check), stage (the host's stage
  * is not one of this game's list); R a card/party.h reason, ID the member's
@@ -160,7 +177,8 @@
  * code: anyone else's packets, and stray ones, are dropped); the host talks
  * to the first player who joins with the right code and build, nobody else;
  * what comes from the other side is pad bytes, hashes, the terms (the delay,
- * the progress, the mode and a versus battle's formation and party) and the
+ * the progress, the mode, a versus battle's formation and party or a
+ * minigame and its terms) and the
  * host's settings, each range-checked, and in party vs party the other
  * player's party record: game data, but only that record's bytes (at most
  * NP_PARTY_MAX, assembled only from the pages of the one record announced),
@@ -196,6 +214,7 @@
 #include "env.h"
 #include "start.h"
 #include "gamedata.h"
+#include "minigame.h"
 #include "perfectworks.h"
 #include "settings.h"
 #include "speedup.h"
@@ -241,6 +260,7 @@ static struct {
     char joinTo[256];
     int hasPick, pickTable, pickConfig; /* joiner: --formation */
     int battlingOnly; /* joiner: --battling */
+    int minigameOnly; /* joiner: --minigame */
     NpTerms terms; /* the host's (from the arguments) */
     NpSession np;
     /* pacing */
@@ -249,6 +269,7 @@ static struct {
     double emu0;
     int seenBattling;
     int seenVersus;
+    int seenMinigame;
     int64_t desyncTest;
     int status; /* XG_NETPLAY_STATUS=1: state lines on stdout */
 #ifdef __ANDROID__
@@ -443,6 +464,9 @@ static void statusEnd(const NpSession* s) {
         status("over desync %u", s->endFrame);
     } else if (s->reason == NP_END_SILENT && !N.synchronized) {
         status("over startingtimeout");
+    } else if (s->reason == NP_END_REFUSED_MODE && !N.battlingOnly) {
+        /* a minigame asked for and the host plays none, or the host plays one unasked */
+        status("over %s", N.minigameOnly ? "notminigame" : "minigame");
     } else if (N.roster[0] && (s->reason == NP_END_PARTY_REFUSED ||
                               s->reason == NP_END_PEER_PARTY || s->reason == NP_END_NO_PARTY)) {
         status("over loadout");
@@ -527,12 +551,13 @@ void netplayLeave(void) {
  * its end. */
 void netplaySoftReset(void) {
     if (!N.active) return;
-    if (N.seenBattling || N.seenVersus) {
+    if (N.seenBattling || N.seenVersus || N.seenMinigame) {
         say("rematch at vblank %u: the session's start again", hwVSyncCount());
         status("rematch");
     }
     N.seenBattling = 0;
     N.seenVersus = 0;
+    N.seenMinigame = 0;
 }
 
 static void note(NpSession* s, int what, const char* text) {
@@ -626,8 +651,10 @@ uint64_t netplayCompatibilityId(void) {
 static void usage(void) {
     fprintf(stderr, "usage: xenogears --netplay host --code WORD [--port P] [--delay N] [--progress N | --all-gears]\n"
                     "                 [--versus TABLE,CONFIG|joiner [--party A,B,C]]\n"
-                    "                 [--party-vs-party --save CARD.NUMBER[.ID...]] [disc.cue]\n"
-                    "       xenogears --netplay join HOST:PORT --code WORD [--battling | --formation TABLE,CONFIG]\n"
+                    "                 [--party-vs-party --save CARD.NUMBER[.ID...]] [--minigame GAME[,OPPONENT]]\n"
+                    "                 [disc.cue]\n"
+                    "       xenogears --netplay join HOST:PORT --code WORD\n"
+                    "                 [--battling | --minigame | --formation TABLE,CONFIG]\n"
                     "                 [--save CARD.NUMBER[.ID...]] [disc.cue]\n");
 }
 
@@ -680,6 +707,25 @@ int netplayArgs(int* argc, char*** argv) {
             i++;
         } else if (SDL_strcmp(a[i], "--battling") == 0 && !N.host) {
             N.battlingOnly = 1;
+        } else if (SDL_strcmp(a[i], "--minigame") == 0 && v != NULL && N.host) {
+            /* GAME[,OPPONENT]: the minigame's word and who player 2 plays as (or the level); two players */
+            char word[32];
+            int opponent = 0;
+            const char* comma = SDL_strchr(v, ',');
+            SDL_strlcpy(word, v, comma != NULL && (size_t)(comma - v) < sizeof word ? (size_t)(comma - v) + 1 : sizeof word);
+            if (comma != NULL) opponent = atoi(comma + 1);
+            int game = pcMinigameFind(word);
+            int terms = game < 0 || !pcMinigameOnline(game) ? -1 : pcMinigameTerms(game, opponent, 2);
+            if (terms < 0) {
+                usage();
+                return -1;
+            }
+            N.terms.mode = NP_MODE_MINIGAME;
+            N.terms.table = game;
+            N.terms.config = terms;
+            i++;
+        } else if (SDL_strcmp(a[i], "--minigame") == 0 && !N.host) {
+            N.minigameOnly = 1;
         } else if (SDL_strcmp(a[i], "--formation") == 0 && v != NULL && !N.host) {
             N.hasPick = SDL_sscanf(v, "%d,%d", &N.pickTable, &N.pickConfig) == 2 && N.pickTable >= 0 &&
                         N.pickTable < NP_TABLES && N.pickConfig >= 0 && N.pickConfig <= 15;
@@ -830,6 +876,13 @@ static int checkRosterAgreement(NpSession* session, const uint8_t* data, int byt
     return bytes != session->partyBytes || memcmp(data, session->party, (size_t)bytes) != 0;
 }
 
+/* A minigame session's terms are one of this game's two-player matches offered online. */
+_Static_assert(MINIGAME_COUNT <= NP_MINIGAMES, "the protocol's range holds every minigame");
+_Static_assert(NP_MINIGAME_TWO_PLAYERS == 1 << 4, "the terms' second-player bit (include/pc_minigame.h)");
+static int minigameListed(const NpTerms* t) {
+    return pcMinigameValid(t->table, t->config) && pcMinigamePlayers(t->config) == 2 && pcMinigameOnline(t->table);
+}
+
 static int prepareConnection(const char* disc, const char* approved) {
     NpSession* s = &N.np;
     cardsRead = 0;
@@ -868,12 +921,18 @@ static int prepareConnection(const char* disc, const char* approved) {
     s->poll = NULL; /* no window yet */
     s->terms = N.terms;
     s->battlingOnly = N.battlingOnly;
+    s->minigameOnly = N.minigameOnly;
     s->hasPick = N.hasPick;
     s->pickTable = N.pickTable;
     s->pickConfig = N.pickConfig;
     s->partyCheck = N.roster[0] ? checkRosterAgreement : checkParty;
     N.haveCodes = xgPartyImageCodes(disc, N.codes);
     if (!ownParty(&cardsRead)) return 0;
+    if (N.host && N.terms.mode == NP_MODE_MINIGAME && !minigameListed(&N.terms)) {
+        say("no such minigame match online (minigame %d, terms %d)", N.terms.table, N.terms.config);
+        status("over start no such minigame match online");
+        return 0;
+    }
     if (N.host && N.terms.mode == NP_MODE_PARTY && !N.hasParty) {
         say("party vs party needs this side's party: --save CARD.NUMBER[.ID...] (or the menu's)");
         status("over ownparty %d 255", XG_PARTY_BAD_MEMBERS);
@@ -945,6 +1004,12 @@ static int sessionAgreed(void) {
         npBye(s, END_NONE);
         return 0;
     }
+    if (s->terms.mode == NP_MODE_MINIGAME && !minigameListed(&s->terms)) { /* within range, but not one of ours */
+        say("the host's minigame (%d, terms %d) is not one this game plays online", s->terms.table, s->terms.config);
+        status("over build");
+        npBye(s, END_NONE);
+        return 0;
+    }
     for (int i = 0; i < logicCount; i++) {
         if (logic[i].kind == K_STAGE && !stageListed(s->terms.settings[i])) { /* within range, but not one of ours */
             say("the host's stage (setting %d) is not one of this game's", s->terms.settings[i]);
@@ -993,6 +1058,8 @@ static void enterSession(void) {
         }
         pcArenaSessionVersus(roster ? ARENA_MATCH_ROSTER : ARENA_MATCH_VERSUS,
                              s->terms.table, s->terms.config, s->terms.party, party);
+    } else if (s->terms.mode == NP_MODE_MINIGAME) {
+        pcArenaSessionMinigame(s->terms.table, s->terms.config);
     }
     {
         char peer[64];
@@ -1000,6 +1067,7 @@ static void enterSession(void) {
         status("connected %s %d %s", peer, s->terms.delay,
                s->terms.mode == NP_MODE_PARTY    ? "party"
                : (s->terms.mode == NP_MODE_VERSUS || s->terms.mode == NP_MODE_ROSTER) ? "versus"
+               : s->terms.mode == NP_MODE_MINIGAME ? "minigame"
                                                  : "battling");
     }
     logicPin(&s->terms);
@@ -1053,6 +1121,15 @@ static void enterSession(void) {
         start.table = s->terms.table;
         start.config = s->terms.config;
         start.progress = 0;
+    } else if (s->terms.mode == NP_MODE_MINIGAME) {
+        /* the field mode; the field, the party and everything else of the start are the minigame's
+         * (system/arena.c pcArenaStartState: the session's minigame) */
+        say("a minigame: %s, terms %d", pcMinigameId(s->terms.table), s->terms.config);
+        start.mode = 1;
+        start.field = -1;
+        start.party[0] = -1;
+        start.progress = -1;
+        start.table = -1;
     } else {
         start.mode = 4;
         start.progress = s->terms.progress; /* field variable 0, the story progress */
@@ -1112,6 +1189,13 @@ int netplayMenuConnect(const NetplayStart* o) {
     N.terms.pick = o->joinerPicks;
     N.terms.table = o->table;
     N.terms.config = o->config;
+    if (o->minigame && o->host) {
+        N.terms.mode = NP_MODE_MINIGAME;
+        N.terms.pick = 0;
+        N.terms.table = o->minigameGame;
+        N.terms.config = o->minigameTerms;
+    }
+    N.minigameOnly = o->minigame && !o->host;
     for (int i = 0; i < 3; i++) N.terms.party[i] = o->hasParty ? o->record.m4_members[i] : (i == 0 ? 0 : i == 1 ? 2 : 255);
     N.battlingOnly = o->battlingOnly;
     N.hasPick = o->pick;
@@ -1261,6 +1345,10 @@ static uint64_t stateHash(void) {
             }
         }
     }
+    if (N.np.terms.mode == NP_MODE_MINIGAME && pcWideGetMode() == 1) {
+        u32 field = pcMinigameStateHash(); /* the field's variables: the minigame's own state */
+        h = npFnv(h, &field, sizeof field);
+    }
     if (N.sidesHash != 0) h = npFnv(h, &N.sidesHash, sizeof N.sidesHash);
     return h;
 }
@@ -1313,7 +1401,9 @@ void netplayPace(void) {
         return;
     }
     int mode = pcWideGetMode();
-    if (N.np.terms.mode == NP_MODE_VERSUS || N.np.terms.mode == NP_MODE_PARTY || N.np.terms.mode == NP_MODE_ROSTER) {
+    if (N.np.terms.mode == NP_MODE_MINIGAME) {
+        if (mode == 1) N.seenMinigame = 1; /* its end is the players' Leave (netplayLeave), nothing seen here */
+    } else if (N.np.terms.mode == NP_MODE_VERSUS || N.np.terms.mode == NP_MODE_PARTY || N.np.terms.mode == NP_MODE_ROSTER) {
         int versus = pcVersusSession();
         if (versus == PC_VERSUS_IN) {
             N.seenVersus = 1;

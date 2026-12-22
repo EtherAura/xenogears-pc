@@ -49,6 +49,14 @@ void setupFieldDebugBoundingBox(sFieldScriptEntity* entity) {
     abort();
 }
 
+/* No minigame match here: every touch starts its routine (pc_minigame.h). */
+int pcMinigameTouched(int by, int actor, int routine) {
+    (void)by;
+    (void)actor;
+    (void)routine;
+    return 1;
+}
+
 void sprintf_screen(const char* fmt, ...) {
     (void)fmt;
     abort();

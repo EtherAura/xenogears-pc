@@ -59,9 +59,8 @@ int pcMinigameTerms(int game, int opponent, int players) {
         return opponent | (players == 2) << 4;
     }
     if ((game == MINIGAME_RPS || game == MINIGAME_METRONOME) && opponent == 0) return (players == 2) << 4;
-    if ((game == MINIGAME_POP || game == MINIGAME_BALLOONS) && opponent >= 0 && opponent < MINIGAME_LEVELS &&
-        players == 1) {
-        return opponent;
+    if ((game == MINIGAME_POP || game == MINIGAME_BALLOONS) && opponent >= 0 && opponent < MINIGAME_LEVELS) {
+        return opponent | (players == 2) << 4;
     }
     return -1;
 }
@@ -70,8 +69,12 @@ int pcMinigameValid(int game, int config) {
     if (game == MINIGAME_CARDS) {
         return config >= 0 && (config & ~0x1F) == 0 && MINIGAME_TERMS_OPPONENT(config) < MINIGAME_CARD_OPPONENTS;
     }
-    if (game == MINIGAME_POP || game == MINIGAME_BALLOONS) return config >= 0 && config < MINIGAME_LEVELS;
+    if (game == MINIGAME_POP || game == MINIGAME_BALLOONS) return config >= 0 && (config & ~0x10) < MINIGAME_LEVELS;
     return (game == MINIGAME_RPS || game == MINIGAME_METRONOME) && (config & ~0x10) == 0;
+}
+
+int pcMinigameOnline(int game) { /* the two-player matches: every minigame has one */
+    return game >= 0 && game < MINIGAME_COUNT;
 }
 
 int pcMinigameOpponent(int config) {
@@ -179,7 +182,17 @@ void pcMinigameStartState(int game, int config, const void* kept) {
     if (game == MINIGAME_POP || game == MINIGAME_BALLOONS) {
         /* the kept game's leader alone, as the tent's barker sends one member in; played before, so that the
          * field's barker offers the levels, and the match answers with its own (minigame_field.c) */
-        gameState.m1D34_currentParty[1] = PARTY_NONE;
+        if (pcMinigamePlayers(config) == 2) {
+            /* two players: the party's second member is player 2's (the field has an actor for every
+             * character); without one, Elly beside Fei, or Fei beside Elly */
+            if (gameState.m1D34_currentParty[1] == PARTY_NONE) {
+                int second = gameState.m1D34_currentParty[0] == 1 ? 0 : 1;
+                gameState.m1D34_currentParty[1] = (u8)second;
+                gameState.m1D30_partyMemberBitField |= 1 << second;
+            }
+        } else {
+            gameState.m1D34_currentParty[1] = PARTY_NONE;
+        }
         gameState.m1D34_currentParty[2] = PARTY_NONE;
         gameState.m231A_fieldID = game == MINIGAME_POP ? POP_FIELD : BALLOONS_FIELD;
         gameState.m2320_worldmapMode = 0; /* the field's entrance (its script reads none) */

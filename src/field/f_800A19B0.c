@@ -2,6 +2,7 @@
 #include "common.h"
 #include "pc_retail_heap.h"
 #ifdef PLATFORM_PC
+#include "pc_minigame.h"
 #include "pc_observe.h"
 #endif
 #include "psyq.h"
@@ -374,8 +375,12 @@ void exectueEntitiesUpdateFunction(void) {
 #else
                 pcSlideEdgeStack[0] = 0x800A2258;
 #endif
+                pcMinigameScriptRun(i, 1); /* Minigames: what the script keeps for one player, a match's second has apart */
 #endif
                 executeFieldScript(8);
+#ifdef PLATFORM_PC
+                pcMinigameScriptRun(i, 0);
+#endif
             }
             pCurrentFieldScriptActor->m8C_scriptSlots[pCurrentFieldScriptActor->mCE_currentScriptSlot].m0_scriptPC = pCurrentFieldScriptActor->mCC_scriptPC;
         }

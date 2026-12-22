@@ -71,8 +71,12 @@
  * ruins); a stage not in the list is refused (the match not asked).
  * <vblank>:minigame,<minigame>[,<opponent>[,<players>]] asks for a minigame
  * (minigame.h: cards, its opponent 0..4; rps and metronome, their opponent
- * 0; each for 1 or 2 players; pop and balloons, their level 0..1, for 1;
- * the settings' without them).
+ * 0; pop and balloons, their level 0..1; each for 1 or 2 players, the
+ * settings' without them).
+ * <vblank>:online,host,<port>,minigame,<minigame>[,<opponent>] and
+ * <vblank>:online,join,<host:port>,minigame ask for an online session as the
+ * menu's Host and Join do (netplay_launch.c: this game kept, and back at the
+ * session's end), with XG_NETPLAY_CODE's code.
  * <vblank>:roster,<team>,<team> asks for custom enemy teams, each
  * BANK.TYPE[+BANK.TYPE...] (an enemy set and its type; "party" or
  * "party=a.b.c" for player 1's is a character party against the other team),
@@ -117,6 +121,14 @@
  * record applied the same way), player 2's taken by the battle as above. A
  * rematch (the session's soft reset) applies them again; nothing is sent
  * again.
+ *
+ * A minigame online (xg-4zrl.11; netplay.c): the session is handed the
+ * minigame and its two-player terms (pcArenaSessionMinigame), and each of
+ * its boots writes that minigame's start with no kept game (the players'
+ * own games differ, and the start is part of the state both sides hash):
+ * Fei, as before a game is loaded. Player 2 is the other machine's pad, so
+ * the match runs as the two-player one does here (pcMinigameMatch answers
+ * for the session), Rematch is the session's soft reset and Leave its end.
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -136,6 +148,7 @@
 #include "hw.h"
 #include "gpu/gpu.h"
 #include "minigame.h"
+#include "netplay.h"
 #include "pc_arena.h"
 #include "pc_minigame.h"
 #include "pc_wide.h"
@@ -671,7 +684,7 @@ static struct {
     int stage;        /* mirror match, party vs party: the stage as arena_stage gives it (0 the match's own) */
     int intro;        /* Battling: its first start, which shatters the menu's picture (pcArenaHoldBattleIntro) */
 } M;
-/* The checked online match records, reapplied on every session boot. */
+/* The checked online match records, reapplied on every session boot (a minigame: which, and its terms). */
 static struct {
     int kind, table, config;
     XgPartyRecord records[2];
@@ -701,6 +714,9 @@ int pcArenaPad2Playing(void) {
     if ((M.phase == MATCH_ASKED || M.phase == MATCH_ON) && M.kind == ARENA_MATCH_MINIGAME &&
         pcMinigamePlayers(M.config) == 2) {
         return 1;
+    }
+    if (S.kind == ARENA_MATCH_MINIGAME && matchOnline()) {
+        return 1; /* the other machine's player */
     }
     return portGameMode() == 4 && pcBattlingPad2Playing != NULL && pcBattlingPad2Playing();
 }
@@ -773,10 +789,11 @@ int pcArenaUploadMenuShatter(void) {
 int pcArenaHoldBattleIntro(void) {
     int versus = portStartVersus(NULL, NULL) != 0; /* XG_VERSUS, or an online session's */
     int battling = M.armed && M.kind == ARENA_MATCH_BATTLING;
-    int minigame = M.armed && M.kind == ARENA_MATCH_MINIGAME; /* its field fades in: nothing to hold */
+    /* a minigame's field fades in: nothing to hold (a local match's, or an online session's) */
+    int minigame = (M.armed && M.kind == ARENA_MATCH_MINIGAME) || (S.kind == ARENA_MATCH_MINIGAME && matchOnline());
     int battlingIntro = battling && M.intro && haveMenuPicture;
     int wantsIntro = (M.armed && !battling && !minigame) || battlingIntro || pcGauntletMenuIntroActive() ||
-                     (matchOnline() && (S.kind || versus));
+                     (matchOnline() && !minigame && (S.kind || versus));
     if (battling) M.intro = 0;
     /* The first draw fills only the back buffer. Keep the staging field
      * hidden until the shatter has drawn into both buffers. */
@@ -999,7 +1016,19 @@ void pcArenaSessionVersus(int kind, int table, int config, const int members[3],
     }
 }
 
+void pcArenaSessionMinigame(int game, int terms) {
+    memset(&S, 0, sizeof S);
+    S.kind = ARENA_MATCH_MINIGAME;
+    S.table = game;
+    S.config = terms;
+    pcArenaLog("minigame online: %s, terms %d", pcMinigameId(game), terms);
+}
+
 int pcMinigameMatch(int* terms) {
+    if (S.kind == ARENA_MATCH_MINIGAME && matchOnline()) { /* the session's (the same on both machines) */
+        if (terms != NULL) *terms = S.config;
+        return S.table;
+    }
     if (M.phase != MATCH_ON || M.kind != ARENA_MATCH_MINIGAME) return -1;
     if (terms != NULL) *terms = M.config;
     return M.table;
@@ -1181,6 +1210,10 @@ int pcArenaBattlingModeAsked(int* comLevel) {
 
 /* options.c portStartState: the match's start, applied to the fresh game. */
 int pcArenaStartState(void) {
+    if (S.kind == ARENA_MATCH_MINIGAME && matchOnline()) {
+        pcMinigameStartState(S.table, S.config, NULL); /* no kept game: the same start on both machines */
+        return 1;
+    }
     if (S.kind && matchOnline()) {
         versusStart(S.kind, S.party, S.table, S.config, S.records[0].m3_count != 0, 0);
         return 1;
@@ -1402,6 +1435,35 @@ refused:
     return 0;
 }
 
+/* XG_ARENA_MATCH=<vblank>:online,... (the header): a session as the menu's Host or Join button asks for
+ * one. Weak: a link without the menu's sessions has none. */
+int netplayLaunch(const NetplayStart* start) __attribute__((weak));
+
+static void envOnline(const char* what) {
+    NetplayStart start;
+    char id[32] = "";
+    int opponent = 0;
+    const char* code = envText("XG_NETPLAY_CODE");
+    memset(&start, 0, sizeof start);
+    start.delay = 3;
+    start.minigame = 1;
+    if (sscanf(what, "host,%d,minigame,%31[^,],%d", &start.port, id, &opponent) >= 2) {
+        start.host = 1;
+        start.minigameGame = pcMinigameFind(id);
+        start.minigameTerms = pcMinigameTerms(start.minigameGame, opponent, 2);
+    } else if (sscanf(what, "join,%255[^,],minigame", start.address) != 1 || strstr(what, ",minigame") == NULL) {
+        code = NULL;
+    }
+    if (code == NULL || netplayLaunch == NULL || (start.host && start.minigameTerms < 0)) {
+        fprintf(stderr, "arena: XG_ARENA_MATCH: online,host,<port>,minigame,<minigame>[,<opponent>] or "
+                        "online,join,<host:port>,minigame, with XG_NETPLAY_CODE\n");
+        return;
+    }
+    snprintf(start.code, sizeof start.code, "%s", code);
+    pcArenaLog("online session asked at vblank %u: %s", hwVSyncCount(), what);
+    if (!netplayLaunch(&start)) pcArenaLog("online session not started");
+}
+
 /* XG_ARENA_MATCH (the header): a request as the menu makes it. */
 static void envMatch(void) {
     static int parsed;
@@ -1431,6 +1493,8 @@ static void envMatch(void) {
     }
     if (strncmp(what, "roster,", 7) == 0) {
         envRoster(what + 7, stage - 1);
+    } else if (strncmp(what, "online,", 7) == 0) {
+        envOnline(what + 7);
     } else if (strncmp(what, "minigame,", 9) == 0) {
         char id[32] = "";
         int opponent = -1, players = 0;
@@ -1442,7 +1506,7 @@ static void envMatch(void) {
         int terms = game < 0 ? -1 : pcMinigameTerms(game, opponent, players);
         if (terms < 0 || !pcArenaMatchStart(ARENA_MATCH_MINIGAME, game, terms, NULL, 1)) {
             fprintf(stderr, "arena: XG_ARENA_MATCH: minigame,<cards|rps|metronome|pop|balloons>[,<opponent: cards "
-                            "0..%d, pop's and balloons' level 0..%d, else 0>[,<players 1..2: cards, rps, metronome>]]\n",
+                            "0..%d, pop's and balloons' level 0..%d, else 0>[,<players 1..2>]]\n",
                     MINIGAME_CARD_OPPONENTS - 1, MINIGAME_LEVELS - 1);
         }
     } else if (strncmp(what, "battling", 8) == 0) {

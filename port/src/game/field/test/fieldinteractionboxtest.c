@@ -33,6 +33,14 @@ void setupFieldDebugBoundingBox(sFieldScriptEntity* entity) {
     abort();
 }
 
+/* No minigame match here: every touch starts its routine (pc_minigame.h). */
+int pcMinigameTouched(int by, int actor, int routine) {
+    (void)by;
+    (void)actor;
+    (void)routine;
+    return 1;
+}
+
 static int checkBox(s32 targetX, u32 targetFlags, u16 actionEdge, int expectedScript, int expectedPriority) {
     sFieldEntity actors[actorCount] = {0};
     sFieldScriptEntity scripts[actorCount] = {0};

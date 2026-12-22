@@ -84,6 +84,18 @@
 
 static int hasMatchRecord(int mode) { return mode == NP_MODE_PARTY || mode == NP_MODE_ROSTER; }
 
+/* A joiner that asked for `asked` (NP_WANT_*, its HELLO's byte 40) plays the host's `mode`: Gear Battling or a
+ * minigame only where asked for, and a minigame never unasked. */
+static int wanted(int asked, int mode) {
+    if (asked == NP_WANT_BATTLING) return mode == NP_MODE_BATTLING;
+    return (asked == NP_WANT_MINIGAME) == (mode == NP_MODE_MINIGAME);
+}
+
+/* What this joiner asks for. */
+static int want(const NpSession* s) {
+    return s->battlingOnly ? NP_WANT_BATTLING : s->minigameOnly ? NP_WANT_MINIGAME : NP_WANT_ANY;
+}
+
 static uint64_t rd64(const uint8_t* p) {
     uint64_t v = 0;
     for (int i = 7; i >= 0; i--) v = v << 8 | p[i];
@@ -170,7 +182,11 @@ static int member(int id) {
 }
 
 int npGetTerms(const uint8_t* p, NpTerms* t) {
-    if (p[24] < 1 || p[24] > 15 || get16(p + 26) > 1000 || p[28] > NP_MODE_ROSTER) return 0;
+    if (p[24] < 1 || p[24] > 15 || get16(p + 26) > 1000 || p[28] > NP_MODE_MINIGAME) return 0;
+    if (p[28] == NP_MODE_MINIGAME && (get16(p + 32) >= NP_MINIGAMES || (p[34] & ~NP_MINIGAME_TERMS) != 0 ||
+                                      (p[34] & NP_MINIGAME_TWO_PLAYERS) == 0)) {
+        return 0;
+    }
     if ((p[28] == NP_MODE_VERSUS || p[28] == NP_MODE_ROSTER) &&
         (get16(p + 32) >= NP_TABLES || p[34] > 15 || p[29] == 255 ||
          !member(p[29]) || !member(p[30]) || !member(p[31]))) {
@@ -388,7 +404,7 @@ static int answer(NpSession* s, const uint8_t* p, const NetAddr* from, NpAssembl
     NpTerms t = s->terms;
     int sendRecord = hasMatchRecord(t.mode) || (t.mode == NP_MODE_VERSUS && s->partyBytes != 0);
     *wait = 0;
-    if (!refuse && p[40] == 1 && t.mode != NP_MODE_BATTLING) refuse = NP_REFUSE_MODE;
+    if (!refuse && !wanted(p[40], t.mode)) refuse = NP_REFUSE_MODE;
     if (!refuse && t.mode == NP_MODE_VERSUS && t.pick) { /* player 2's formation */
         if (p[25] != 1 || get16(p + 26) >= NP_TABLES || p[28] > 15) {
             refuse = NP_REFUSE_PICK;
@@ -526,7 +542,7 @@ static void sendHello(NpSession* s) {
             p[29] = (uint8_t)(s->partyBytes > 0);
             put16(p + 30, (uint16_t)s->partyBytes);
             put64(p + 32, s->partyHash);
-            p[40] = (uint8_t)(s->battlingOnly != 0);
+            p[40] = (uint8_t)want(s);
         }
         p[SENDER_VERSION] = NP_VERSION;
         npSealVersion(s, p, NP_HELLO, version);
@@ -554,7 +570,7 @@ static int refused(NpSession* s, const uint8_t* p) {
                : r == NP_END_PICK           ? "it lets player 2 choose the formation: choose one"
                : r == NP_END_NO_PARTY       ? "it plays party vs party: bring a party"
                : r == NP_END_PARTY_REFUSED  ? "this side's party cannot be used"
-               : r == NP_END_REFUSED_MODE   ? "it is not hosting Gear Battling"
+               : r == NP_END_REFUSED_MODE   ? "it is hosting another kind of match"
                                             : "busy");
 }
 
@@ -600,8 +616,8 @@ int npJoin(NpSession* s, const NetAddr* host, uint64_t waitNs) {
             if (p[25] != NP_REFUSE_NONE) return refused(s, p);
             NpTerms w = t;
             if (npGetTerms(p, &w)) { /* out of range: not ours */
-                if (s->battlingOnly && w.mode != NP_MODE_BATTLING) {
-                    return end(s, NP_END_REFUSED_MODE, "the host is not playing Gear Battling");
+                if (!wanted(want(s), w.mode)) {
+                    return end(s, NP_END_REFUSED_MODE, "the host is playing another kind of match");
                 }
                 int bytes = get16(p + 38);
                 if (hasMatchRecord(w.mode) && (s->partyBytes == 0 || rd64(p + 48) != s->partyHash)) continue;

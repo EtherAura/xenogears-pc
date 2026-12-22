@@ -101,6 +101,12 @@ s32 updateEntityEventCode3Sub4(VECTOR* position, sFieldScriptEntity* script, SVE
 
 static int offTick;
 
+/* No minigame match here: no second player's actor runs (pc_minigame.h). */
+int pcMinigameSecondPlayerRuns(const void* actor) {
+    (void)actor;
+    return 0;
+}
+
 s32 pcFieldOffTick(void) {
     return offTick;
 }

@@ -1,6 +1,7 @@
 
 #include "common.h"
 #include "pc_retail_heap.h"
+#include "pc_minigame.h"
 #include "pc_slide.h"
 #include "psyq.h"
 #include "main/memory.h"
@@ -754,6 +755,7 @@ void updateScriptAndMoveEntities(void) {
     }
     if (fieldRandomBattleVar == 0 && noUpdatesToPartyMembers == 0) {
         startScriptsForCollisions(g_playerControlledActor, &D_800AFB10[g_playerControlledActor], fieldSceneState.m290_actorArray[g_playerControlledActor].m4C_scriptEntity);
+        PC_ONLY(pcMinigameSecondPlayerTouches()); /* Minigames: a match's second player touches as the leader does */
     }
     updateEntityEventCode3Var2 = 1;
     updatePartyFollowLeader();
@@ -1239,6 +1241,9 @@ void updateEntityEventCode3(s32 index, sFieldEntity* pEntity, sFieldScriptEntity
     if ((pScript->m0_fieldScriptFlags & 0x4000) && pcFieldRunHeld() && playerCanRun == 1) {
         walk = 2;
     }
+    if (pcMinigameSecondPlayerRuns(pScript)) { /* Minigames: a match's second player runs by the second pad */
+        walk = 2;
+    }
     if ((pScript->m0_fieldScriptFlags & 0x1800) && pScript->mE8_currentAnimationId != walk) {
         switch (pScript->mE8_currentAnimationId) {
         case 1:
@@ -1691,6 +1696,13 @@ void startScriptsForCollisions(s32 index, sFieldEntity* pPlayerEntity, sFieldScr
             if (j == 8) {
                 for (j = 0; j < 8; j++) {
                     if (pTested->m8C_scriptSlots[j].m4_x12_priority == 0xF && pTested->m8C_scriptSlots[j].m4_x16 == 0) {
+                        /* Minigames: whose touch starts it. A frame between only previews the start (the tick
+                         * takes the actors back and makes it again), so it is asked on the tick alone. */
+                        if (!pcFieldOffTick()) {
+                            if (!pcMinigameTouched(index, i, scriptIndex)) {
+                                break;
+                            }
+                        }
                         pTested->m8C_scriptSlots[j].m0_scriptPC = getScriptEntryPoint(i, scriptIndex);
                         pTested->m8C_scriptSlots[j].m3_scriptIndex = scriptIndex;
                         pTested->m8C_scriptSlots[j].m4_x12_priority = newValue;

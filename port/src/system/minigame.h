@@ -28,6 +28,12 @@
  * how); the opponent chosen is then who player 2 plays as. The keyboard can
  * be player 2's, as in the other matches (arena_player2_keyboard).
  *
+ * Online (system/netplay.c, NP_MODE_MINIGAME): the two-player match with
+ * player 2 on the other machine, the host's choice of minigame and terms.
+ * Its start has no kept game (arena.c pcArenaSessionMinigame): Fei plays
+ * (the fair's games: Fei, and Elly as player 2). The minigames offered
+ * online are pcMinigameOnline's.
+ *
  * Rock-paper-scissors (MINIGAME_RPS): the game in the Lahan house, field 7,
  * Fei against the husband, from the village's door (entrance 0) in a fresh
  * game, where the house is as the story first shows it. The husband's talk
@@ -61,20 +67,27 @@
  * Easy, 1 Hard) answers that choice. The game then runs to its own "Time's
  * up", score and prize, and the match ends where the script leaves for the
  * tent. The fee, the party change and the prize never reach the kept game.
+ * For two players both walk the tent: the start keeps the party's second
+ * member for player 2 (with a party of one, or none, Elly beside Fei, and
+ * Fei beside Elly), the balloons each pops are counted apart, and the
+ * player with more points wins (minigame_field.c).
  *
  * Whose Balloons (MINIGAME_BALLOONS): the tent's other game, field 128,
  * started and ended the same way (its "played before" flag is bit 11): the
  * children who drop in, their balloons to catch and give back, the bingo
  * board and the time are the script's. Its result is the balloons returned
- * and the bingos made.
+ * and the bingos made. For two players both walk the tent as in Merry Go
+ * Pop, each holds a balloon of their own, and the player who gave more
+ * balloons back wins (minigame_field.c).
  *
  * Settings (settings.ini, XG_<KEY>):
  *   minigame                 the minigame chosen: cards (default), rps,
  *                            metronome, pop or balloons
  *   minigame_cards_opponent  the card game's opponent, 0 (default) to 4 in
  *                            the order above
- *   minigame_two_players     1: a second player plays the opponent's side
- *                            (default 0: the COM does)
+ *   minigame_two_players     1: a second player plays the opponent's side,
+ *                            or the fair's games beside player 1 (default
+ *                            0: the COM does, or one plays alone)
  *   minigame_level           the fair's games' level: 0 Easy (default), 1 Hard
  * XG_ARENA_MATCH=<vblank>:minigame,<cards|rps|metronome|pop|balloons>[,<opponent>
  * [,<players>]] asks for a match as the menu does (system/arena.c's header;
@@ -104,8 +117,9 @@ int pcMinigameFind(const char* id);
  * whether a config is one. */
 int pcMinigameTerms(int game, int opponent, int players);
 int pcMinigameValid(int game, int config);
+int pcMinigameOnline(int game); /* 1: its two-player match can be an online session's */
 int pcMinigameOpponent(int config);
-int pcMinigamePlayers(int config); /* 1 against the COM, 2 */
+int pcMinigamePlayers(int config); /* 1 (against the COM, or alone), 2 */
 
 int pcMinigameGameSetting(void); /* the minigame chosen (MINIGAME_*) */
 void pcMinigameSetGame(int game);

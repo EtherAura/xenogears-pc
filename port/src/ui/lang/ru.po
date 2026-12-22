@@ -15109,3 +15109,107 @@ msgstr ""
 #: port/src/ui/arena.cpp
 msgid "On Hard, eleven children drop in, not six."
 msgstr "На высокой сложности спускаются одиннадцать детей, а не шесть."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players online: the host is Player 1, and the player who joins is "
+"Player 2. Player 2 plays the far side: Left and Right walk to the next "
+"card, L1 and R1 play it."
+msgstr ""
+"Два игрока по сети: хост — игрок 1, а тот, кто подключается, — игрок 2. "
+"Игрок 2 играет на дальней стороне: влево и вправо — переход к следующей "
+"карте, L1 и R1 кладут её на стопку."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The host is playing a different match type. Ask them to host a minigame."
+msgstr "Хост выбрал другой тип матча. Попросите его создать мини-игру."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The host is hosting a minigame. Select Minigames and Online play, then join "
+"again."
+msgstr ""
+"Хост создал мини-игру. Выберите «Мини-игры» и «Сетевая игра», затем "
+"подключитесь снова."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players online: the host is Player 1, and the player who joins is "
+"Player 2, the husband. Both choose unseen: Up for Rock, Left or Right for "
+"Scissors, Down for Paper. A player who chooses nothing in time loses the "
+"throw."
+msgstr ""
+"Два игрока по сети: хост — игрок 1, а тот, кто подключается, — игрок 2, "
+"муж. Оба выбирают скрытно: вверх — камень, влево или вправо — ножницы, вниз "
+"— бумага. Кто не выбрал вовремя, проигрывает раунд."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players online: the host is Player 1, and the player who joins is "
+"Player 2. They take turns at the same arm, five stops each. After a stop, "
+"the next player's confirm button lets the arm swing on, and that player's "
+"next press stops it. Whoever stops it in the middle more often wins."
+msgstr ""
+"Два игрока по сети: хост — игрок 1, а тот, кто подключается, — игрок 2. Они "
+"по очереди останавливают одну и ту же стрелку, по пять раз каждый. После "
+"остановки кнопка подтверждения следующего игрока снова запускает стрелку, а "
+"его следующее нажатие останавливает её. Побеждает тот, кто чаще остановит "
+"её посередине."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Use the same game version, disc and session code. The host chooses the "
+"minigame."
+msgstr ""
+"Используйте одну и ту же версию игры, диск и код сеанса. Мини-игру выбирает "
+"хост."
+
+#: port/src/ui/arena.cpp
+msgid "One player"
+msgstr "Один игрок"
+
+#: port/src/ui/arena.cpp
+msgid "One player, as in the story."
+msgstr "Один игрок, как в сюжете."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players on this device pop the same balloons. Player 2 plays the "
+"party's second member; a party of one is joined by Elly, or by Fei. Whoever "
+"scores more wins."
+msgstr ""
+"Два игрока на этом устройстве лопают одни и те же шарики. Игрок 2 управляет "
+"вторым участником отряда; если в отряде один участник, к нему "
+"присоединяется Elly или Fei. Побеждает тот, кто наберёт больше очков."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players online: the host is Player 1 as Fei, and the player who joins "
+"is Player 2 as Elly. Both pop the same balloons, and whoever scores more "
+"wins."
+msgstr ""
+"Два игрока по сети: хост — игрок 1 за Fei, а тот, кто подключается, — игрок "
+"2 за Elly. Оба лопают одни и те же шарики, и побеждает тот, кто наберёт "
+"больше очков."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players on this device catch and return balloons, each holding one at a "
+"time. Player 2 plays the party's second member; a party of one is joined by "
+"Elly, or by Fei. Whoever returns more balloons wins."
+msgstr ""
+"Два игрока на этом устройстве ловят шарики и возвращают их; каждый держит "
+"только один шарик. Игрок 2 управляет вторым участником отряда; если в "
+"отряде один участник, к нему присоединяется Elly или Fei. Побеждает тот, "
+"кто вернёт больше шариков."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players online: the host is Player 1 as Fei, and the player who joins "
+"is Player 2 as Elly. Both catch and return balloons, each holding one at a "
+"time, and whoever returns more wins."
+msgstr ""
+"Два игрока по сети: хост — игрок 1 за Fei, а тот, кто подключается, — игрок "
+"2 за Elly. Оба ловят шарики и возвращают их, каждый держит только один, и "
+"побеждает тот, кто вернёт больше."

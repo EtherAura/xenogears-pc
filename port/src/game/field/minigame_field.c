@@ -139,6 +139,23 @@
  * is then answered as a confirm there answers it (popTick). The result is
  * the score.
  *
+ * Merry Go Pop for two players: both walk the tent. The field has an actor
+ * for every character, each moved by the script's own "update character"
+ * op, which gives the pad to the party's leader and makes every other member
+ * a follower. In a match the party's second member is player 2's: the op
+ * asks here (pcMinigameSecondPlayer; src/field/f_8009DA1C.c) and moves that
+ * actor by the second pad's directions, run and jump under the leader's own
+ * conditions, and it follows nobody. A balloon pops where its talk or touch
+ * routine starts, and the engine starts those for what the leader touches;
+ * after the leader's pass the same pass runs for player 2's actor
+ * (pcMinigameSecondPlayerTouches), with the second pad's confirm as the
+ * talk's press. The script keeps one score for all the balloons popped; who
+ * popped which is counted here, where the routine starts
+ * (pcMinigameTouched): the points are the script's own for that balloon (by
+ * its actor: 16 at 10, 7 at 20, 4 at 40, 2 at 80; minus 100 where this
+ * flight's draw made it white), and a balloon both players reach in one
+ * frame is the first's alone. The result is who has more points.
+ *
  * Whose Balloons (field 128, the tent's other game): the same shape, its
  * barker actor 1. Children drop in and let their balloons go; a balloon is
  * caught by a jump into it (it floats overhead), and given back by a talk to
@@ -148,6 +165,25 @@
  * level's question as Merry Go Pop's, and its result is both counts. The
  * bingos are read until the script has chosen the prize (balloonsTick):
  * right after that it turns their variable into the number of prizes.
+ *
+ * Whose Balloons for two players: player 2 walks, jumps, touches and talks
+ * as in Merry Go Pop, and each player holds a balloon of their own. The
+ * script knows one holder: the balloon held is one variable (0x400), a
+ * caught balloon's routine eases it towards the leader's place (which the
+ * engine writes into three variables each frame) by seven more it keeps
+ * (0x4D2 on), and a child's talk takes the balloon whose number that
+ * variable has. So player 2 has those eight variables apart: a routine a
+ * touch or a talk of player 2's started (pcMinigameTouched knows whose)
+ * runs with player 2's eight in the script's variables and player 2's place
+ * in the leader's three, and the script's own are back when the actor's
+ * turn is over (pcMinigameScriptRun, around each actor's turn of the
+ * frame's script pass; src/field/f_800A19B0.c). Everything else is the
+ * script's for both: the catch (a balloon is the first toucher's, none for
+ * a player who holds one), the child's three answers, the board. A balloon
+ * given back counts for the player whose talk it was, and the result is who
+ * gave back more. A child's window is closed by either player's confirm
+ * (pcMinigameSecondConfirm): no talk starts while one is up, so neither
+ * player waits for the other's press.
  */
 #include "common.h"
 #include "psyq.h"
@@ -157,6 +193,7 @@
 #include "pc_arena.h"
 #include "pc_backlog.h"
 #include "pc_game.h"
+#include "pc_gameplay.h"
 #include "pc_host.h"
 #include "pc_minigame.h"
 
@@ -239,10 +276,19 @@
 #define POP_SCORE 0x400     /* the score (signed) */
 #define POP_TIMER 0x40A     /* the game's time: it counts eight waits of 180 frames here */
 #define POP_TIME 8
+#define POP_BALLOONS 7      /* the balloons' actors: 29 from here, */
+#define POP_BALLOON_COUNT 29
+#define POP_DRAWS 0x426     /* and a word each: this flight's draw (0: white, minus 100) */
+#define PAD_RUN 0x40        /* the run button */
 #define BALLOONS_FIELD 128
 #define BALLOONS_BARKER 1   /* its update routine is the game */
 #define BALLOONS_LEVEL_LINE 1 /* its question "Choose a level": three lines from the window's second */
 #define BALLOONS_HELD 0x400 /* the balloon the player holds (its number; 0 none) */
+#define BALLOONS_FOLLOW 0x4D2 /* seven words a held balloon's routine keeps: its place on the way to the holder */
+#define BALLOONS_OWN 8      /* a holder's own variables: the balloon held and those seven */
+#define BALLOONS_CHILDREN 4 /* the children's actors: eleven threes from here, a child, its balloon, the shadow */
+#define BALLOONS_TRIPLES 11
+#define LEADER_PLACE 0x1E   /* the leader's place, as the engine writes it each frame: x, z, y */
 #define BALLOONS_RETURNED 0x404 /* the balloons given back */
 #define BALLOONS_BINGOS 0x406 /* the bingos (at the end: the number of prizes) */
 #define BALLOONS_PRIZE 0x412 /* the prize, chosen at the end before that number is */
@@ -264,7 +310,7 @@ enum { RESULT_NONE, RESULT_PLAYER1, RESULT_OPPONENT, RESULT_DRAW };
 
 #define SCREEN_W 0x140
 #define SCREEN_H 0xE0
-#define HEAD 24 /* the result's line */
+#define HEAD 28 /* the result's line */
 #define FADE_IN 30 /* frames */
 
 extern DialogWindow gDialogWindows[4];
@@ -275,6 +321,7 @@ extern u16 padButtonForDialogs;     /* newly pressed, */
 extern u16 padButtonForDialogs2;    /* (the second pad's) */
 extern u16 g_padButtonForField;     /* and pressed with its repeat */
 extern s32 g_playerControlledActor;
+extern s32 playerCanRun;
 extern s32 fieldMapNumber;
 extern FieldBss_800AF880 fieldSceneState; /* its actors: m290_actorArray */
 extern GameState* pKernelGameState;
@@ -294,6 +341,9 @@ void flagWindowOpenBF(s32 bit);
 s32 releaseDialogWindow(s16 index);
 void setupRGBFaderSlot0_fadeIn(s32 steps);
 void softReboot(void); /* src/main/kernel.c */
+void startScriptsForCollisions(s32 index, sFieldEntity* pEntity, sFieldScriptEntity* pScript);
+s32 CheckCollisionWithMesh(s32 actorId, ModelBlock* pModel, s32 stepX, s32 stepZ, s32* outputY, VECTOR* outputNormal);
+extern s32 startScriptsForCollisionsVar0;
 
 static s32 over;   /* the match's game is over: 1 the prompt is due, 2 it is up */
 static s32 result; /* RESULT_* */
@@ -324,11 +374,54 @@ static s32 fairAsks;        /* the fair's games: frames the barker's question ab
 static s32 fairScore;       /* the score as last logged */
 static s32 fairHeld;        /* Whose Balloons: the balloon held as last logged */
 static s32 fairBingos;      /* the bingos while the game was played */
+static s32 fairPoints[2];   /* a fair game for two: each player's points (Merry Go Pop), balloons given back (Whose Balloons) */
+static u8 fairBy[3 * BALLOONS_TRIPLES]; /* Whose Balloons for two: 1 where player 2 started the actor's routine (a child's talk, a balloon's catch) */
+static s16 fairOwn[BALLOONS_OWN];  /* player 2's own variables (BALLOONS_OWN), */
+static s16 fairKept[BALLOONS_OWN]; /* the script's (player 1's) while player 2's stand in their place, */
+static s16 fairPlace[3];           /* and the leader's place with them */
+static s32 fairSwapped;            /* player 2's stand there: an actor's turn runs */
+static s32 fairHolding[2];         /* the balloon each player held as last logged */
+static s32 fairReturned;           /* the balloons given back as last counted */
 static u8 text[HEAD + 2 * (PC_PROMPT_CHARS + 1) + 2];
+static s32 headChars; /* the result's line: its width in narrow characters */
 static s32 shownPick[2];
 static s32 shownReady[2];
 static s32 pressFree[2]; /* player 2's pile buttons (left, right): let go since the last press */
 static s32 pressAsks[2]; /* frames a press still waits for a card */
+
+/* An online match's two games agree on the field's variables (include/pc_minigame.h): all 0x400 of them, the
+ * story's and the field's own; and on what the match counts here beside them (its end and result, a counted
+ * match's score, the throws chosen, the turn and its stops). */
+static u32 hashBytes(u32 h, const void* bytes, s32 count) {
+    const u8* p = (const u8*)bytes;
+    s32 i;
+
+    for (i = 0; i < count; i++) {
+        h = (h ^ p[i]) * 16777619u;
+    }
+    return h;
+}
+
+unsigned int pcMinigameStateHash(void) {
+    s32 own[11 + BALLOONS_OWN];
+    s32 i;
+
+    own[0] = over;
+    own[1] = result;
+    own[2] = score[0];
+    own[3] = score[1];
+    own[4] = rpsPick[0];
+    own[5] = rpsPick[1];
+    own[6] = metroTurn;
+    own[7] = metroTaken[0];
+    own[8] = metroTaken[1];
+    own[9] = fairPoints[0];
+    own[10] = fairPoints[1];
+    for (i = 0; i < BALLOONS_OWN; i++) {
+        own[11 + i] = fairOwn[i];
+    }
+    return hashBytes(hashBytes(2166136261u, fieldVars, 0x800), own, sizeof own);
+}
 
 /* The minigame's result as its script left it. */
 static s32 readResult(s32 game) {
@@ -338,12 +431,26 @@ static s32 readResult(s32 game) {
         return player && opponent ? RESULT_DRAW : player ? RESULT_PLAYER1 : opponent ? RESULT_OPPONENT : RESULT_NONE;
     }
     if (game == MINIGAME_POP) {
+        s32 terms = 0;
+
         pcArenaLog("minigame: the score is %d", (s16)getVariable(POP_SCORE));
-        return RESULT_PLAYER1; /* one player and a score */
+        pcMinigameMatch(&terms);
+        if (!MINIGAME_TERMS_TWO_PLAYERS(terms)) {
+            return RESULT_PLAYER1; /* one player and a score */
+        }
+        pcArenaLog("minigame: player 1 popped %d, player 2 %d", fairPoints[0], fairPoints[1]);
+        return fairPoints[0] > fairPoints[1] ? RESULT_PLAYER1 : fairPoints[0] < fairPoints[1] ? RESULT_OPPONENT : RESULT_DRAW;
     }
     if (game == MINIGAME_BALLOONS) {
+        s32 terms = 0;
+
         pcArenaLog("minigame: balloons returned %d, bingos %d", getVariable(BALLOONS_RETURNED) & 0xFFFF, fairBingos);
-        return RESULT_PLAYER1;
+        pcMinigameMatch(&terms);
+        if (!MINIGAME_TERMS_TWO_PLAYERS(terms)) {
+            return RESULT_PLAYER1; /* one player and both counts */
+        }
+        pcArenaLog("minigame: player 1 returned %d, player 2 %d", fairPoints[0], fairPoints[1]);
+        return fairPoints[0] > fairPoints[1] ? RESULT_PLAYER1 : fairPoints[0] < fairPoints[1] ? RESULT_OPPONENT : RESULT_DRAW;
     }
     return RESULT_NONE;
 }
@@ -479,6 +586,19 @@ static void buildText(void) {
 #else
         n = headCount(0, "Longest run ", getVariable(METRO_BEST) & 0xFFFF);
 #endif
+    } else if (result != RESULT_NONE && twoPlayers() &&
+               (pcMinigameMatch(NULL) == MINIGAME_POP || pcMinigameMatch(NULL) == MINIGAME_BALLOONS)) {
+        /* two players at the fair: the winner, then the winner's points (balloons given back) to the loser's */
+        char count[4];
+        s32 winner = result == RESULT_OPPONENT;
+
+        count[0] = ' ';
+        count[1] = 0;
+        n = pcArenaPromptWord(text, HEAD, head);
+        n = headCount(n, count, fairPoints[winner]);
+        count[1] = '-';
+        count[2] = 0;
+        n = headCount(n, count, fairPoints[!winner]);
     } else if (result != RESULT_NONE && pcMinigameMatch(NULL) == MINIGAME_POP) {
         /* one player and the balloons: the result is the score */
 #if VERSION_JP
@@ -498,6 +618,7 @@ static void buildText(void) {
     } else {
         n = pcArenaPromptWord(text, HEAD, head);
     }
+    headChars = n;
     if (n != 0 && score[0] + score[1] != 0) {
         /* a counted match: the winner's throws to the loser's */
         char count[8];
@@ -557,7 +678,8 @@ static s32 openPrompt(void) {
     pcArenaPromptState(pick, ready, &players);
     buildText();
     lines = players + (result != RESULT_NONE);
-    openWindow(pcArenaPromptChars(), lines, (SCREEN_H - (lines * 14 + 0x10)) / 2);
+    openWindow(pcArenaPromptChars() > headChars ? pcArenaPromptChars() : headChars, lines,
+               (SCREEN_H - (lines * 14 + 0x10)) / 2);
     setupRGBFaderSlot0_fadeIn(FADE_IN); /* a result's fade to black covers the windows too: the field as the game ended it, back */
     return 1;
 }
@@ -1193,6 +1315,228 @@ static void fairLevel(s32 choice, s32 first) {
     pcArenaLog("minigame: level %s, at vblank %u", level ? "Hard" : "Easy", hwVSyncCount());
 }
 
+/* A fair game for two: the party's second member's actor, player 2's. -1: no such match, or no such actor. */
+static s32 secondWalker(void) {
+    s32 terms = 0;
+    s32 second = partyFieldActorIds[1];
+    s32 game = pcMinigameMatch(&terms);
+
+    if ((game != MINIGAME_POP && game != MINIGAME_BALLOONS) || !MINIGAME_TERMS_TWO_PLAYERS(terms) ||
+        (fieldMapNumber & 0xFFF) != (game == MINIGAME_POP ? POP_FIELD : BALLOONS_FIELD) || second < 0 ||
+        second >= g_totalActors) {
+        return -1;
+    }
+    return second;
+}
+
+/* Whose Balloons for two: an actor of the children's threes (0: a child, 1: its balloon, 2: the shadow), by
+ * its place among them. -1: another actor, or no such match. */
+static s32 balloonsActor(s32 actor, s32* kind) {
+    if (pcMinigameMatch(NULL) != MINIGAME_BALLOONS || secondWalker() < 0 || actor < BALLOONS_CHILDREN ||
+        actor >= BALLOONS_CHILDREN + 3 * BALLOONS_TRIPLES) {
+        return -1;
+    }
+    *kind = (actor - BALLOONS_CHILDREN) % 3;
+    return actor - BALLOONS_CHILDREN;
+}
+
+int pcMinigameSecondPlayer(const void* actor, int* held, int* pressed) {
+    s32 second = secondWalker();
+
+    if (second < 0 || actor != fieldSceneState.m290_actorArray[second].m4C_scriptEntity) {
+        return 0;
+    }
+    *held = over == 0 ? padButtonForScriptsPad1 : 0;
+    *pressed = over == 0 ? padButtonForDialogs2 : 0;
+    return 1;
+}
+
+int pcMinigameSecondPlayerRuns(const void* actor) {
+    s32 second = secondWalker();
+    s32 held;
+
+    if (second < 0 || over != 0 || actor != fieldSceneState.m290_actorArray[second].m4C_scriptEntity ||
+        playerCanRun != 1) {
+        return 0;
+    }
+    held = (padButtonForScriptsPad1 & PAD_RUN) != 0;
+    return pcGameplayAutoRun() ? !held : held; /* (the setting, as player 1's run reads it: autorun.c) */
+}
+
+/* The engine's pass that starts what the leader touches or talks to, again for player 2's actor. What a
+ * model's own shape decides (a balloon is one) the leader's move check leaves as a flag on that actor, for
+ * the leader's place; so the same test is made here for player 2's place (the model's surface under it, and
+ * the two heights overlapping), the flags stand as that test leaves them for this pass, and the leader's
+ * are back after it. */
+void pcMinigameSecondPlayerTouches(void) {
+    u32 ran[256]; /* (the field's actors: fewer) */
+    s32 second = secondWalker();
+    sFieldScriptEntity* walker;
+    VECTOR normal;
+    s32 latch;
+    s32 x;
+    s32 z;
+    s32 feet;
+    s32 head;
+    s32 y;
+    u16 presses;
+    s32 i;
+
+    if (second < 0 || over != 0 || g_totalActors > (s32)(sizeof ran / sizeof ran[0])) {
+        return;
+    }
+    walker = fieldSceneState.m290_actorArray[second].m4C_scriptEntity;
+    x = FP_INT(walker->m20_position.vx);
+    z = FP_INT(walker->m20_position.vz);
+    feet = FP_INT(walker->m20_position.vy);
+    head = feet - (u16)walker->m18_boundingVolume[1];
+    for (i = 0; i < g_totalActors; i++) {
+        sFieldScriptEntity* e = fieldSceneState.m290_actorArray[i].m4C_scriptEntity;
+
+        ran[i] = e->m4_flags & 0x100;
+        e->m4_flags &= ~0x100;
+        if (i != second && (e->m4_flags & 0x80) && !(e->m0_fieldScriptFlags & 1) &&
+            CheckCollisionWithMesh(i, fieldSceneState.m290_actorArray[i].m0_model->m4_pModelBlock, x, z, &y, &normal) == 0 &&
+            y + (u16)e->m18_boundingVolume[1] >= head && feet >= y) {
+            e->m4_flags |= 0x100;
+        }
+    }
+    latch = startScriptsForCollisionsVar0; /* (the leader's: a touch's first frame) */
+    presses = padButtonForDialogs;
+    padButtonForDialogs = padButtonForDialogs2;
+    startScriptsForCollisions(second, &fieldSceneState.m290_actorArray[second], walker);
+    padButtonForDialogs = presses;
+    startScriptsForCollisionsVar0 = latch;
+    for (i = 0; i < g_totalActors; i++) {
+        sFieldScriptEntity* e = fieldSceneState.m290_actorArray[i].m4C_scriptEntity;
+
+        e->m4_flags = (e->m4_flags & ~0x100) | ran[i];
+    }
+}
+
+int pcMinigameTouched(int by, int actor, int routine) {
+    s32 second = secondWalker();
+    sFieldScriptEntity* balloon;
+    s32 player;
+    s32 points;
+    s32 kind;
+    s32 at;
+    s32 j;
+
+    at = balloonsActor(actor, &kind);
+    if (at >= 0) {
+        /* Whose Balloons: whose talk a child's is, whose catch a balloon's (its talk and its touch are one
+         * routine in two of the actor's places: with either started, the balloon is caught) */
+        balloon = fieldSceneState.m290_actorArray[actor].m4C_scriptEntity;
+        for (j = 0; kind == 1 && j < 8; j++) {
+            if (balloon->m8C_scriptSlots[j].m3_scriptIndex == 2 || balloon->m8C_scriptSlots[j].m3_scriptIndex == 3) {
+                return 0;
+            }
+        }
+        if (kind == 1 || (kind == 0 && routine == 2)) {
+            fairBy[at] = by == second;
+        }
+        return 1;
+    }
+    if (second < 0 || pcMinigameMatch(NULL) != MINIGAME_POP || actor < POP_BALLOONS ||
+        actor >= POP_BALLOONS + POP_BALLOON_COUNT) {
+        return 1;
+    }
+    /* a balloon's talk and touch are one routine in two of the actor's places: with either started, the
+     * balloon is popped (the script's own "no second touch" is set once the routine runs, a frame on) */
+    balloon = fieldSceneState.m290_actorArray[actor].m4C_scriptEntity;
+    for (j = 0; j < 8; j++) {
+        if (balloon->m8C_scriptSlots[j].m3_scriptIndex == 2 || balloon->m8C_scriptSlots[j].m3_scriptIndex == 3) {
+            return 0;
+        }
+    }
+    player = by == second;
+    actor -= POP_BALLOONS;
+    points = getVariable(POP_DRAWS + 2 * actor) == 0 ? -100 : actor < 16 ? 10 : actor < 23 ? 20 : actor < 27 ? 40 : 80;
+    fairPoints[player] += points;
+    pcArenaLog("minigame: player %d popped balloon %d: %+d, %d - %d, at vblank %u", player + 1, actor + POP_BALLOONS,
+               points, fairPoints[0], fairPoints[1], hwVSyncCount());
+    return 1;
+}
+
+/* Whose Balloons for two, around an actor's turn of the frame's script pass (`runs`: 1 before it, 0 after).
+ * Before a turn that runs a routine of player 2's (a child's talk, a balloon's catch and its way after its
+ * holder), player 2's own variables go into the script's and player 2's place into the leader's; after it
+ * they are kept again and the script's are back. What a turn changed is counted for the player whose
+ * variables it ran with: the balloon held, and a balloon given back (the script counts those in one
+ * variable, a child's talk alone adding to it). */
+void pcMinigameScriptRun(int actor, int runs) {
+    sFieldScriptEntity* e;
+    sFieldScriptEntity* walker;
+    s32 second;
+    s32 kind;
+    s32 held;
+    s32 returned;
+    s32 routine;
+    s32 at;
+    s32 i;
+
+    at = balloonsActor(actor, &kind);
+    if (at < 0) {
+        return;
+    }
+    if (runs) {
+        e = fieldSceneState.m290_actorArray[actor].m4C_scriptEntity;
+        routine = e->m8C_scriptSlots[e->mCE_currentScriptSlot].m3_scriptIndex;
+        fairSwapped = 0;
+        if (!fairBy[at] || !((kind == 0 && routine == 2) || (kind == 1 && (routine == 2 || routine == 3)))) {
+            return;
+        }
+        second = secondWalker();
+        walker = fieldSceneState.m290_actorArray[second].m4C_scriptEntity;
+        for (i = 0; i < BALLOONS_OWN; i++) {
+            s32 var = i == 0 ? BALLOONS_HELD : BALLOONS_FOLLOW + 2 * (i - 1);
+
+            fairKept[i] = (s16)getVariable(var);
+            setVar(var, fairOwn[i]);
+        }
+        for (i = 0; i < 3; i++) {
+            fairPlace[i] = (s16)getVariable(LEADER_PLACE + 2 * i);
+        }
+        setVar(LEADER_PLACE, FP_INT(walker->m20_position.vx));
+        setVar(LEADER_PLACE + 2, FP_INT(walker->m20_position.vz));
+        setVar(LEADER_PLACE + 4, FP_INT(walker->m20_position.vy));
+        fairSwapped = 1;
+        return;
+    }
+    held = getVariable(BALLOONS_HELD) & 0xFFFF;
+    returned = getVariable(BALLOONS_RETURNED) & 0xFFFF;
+    if (held != fairHolding[fairSwapped]) {
+        if (held != 0) {
+            pcArenaLog("minigame: player %d caught balloon %d, at vblank %u", fairSwapped + 1, held, hwVSyncCount());
+        }
+        fairHolding[fairSwapped] = held;
+    }
+    if (returned > fairReturned) {
+        fairPoints[fairSwapped] += returned - fairReturned;
+        pcArenaLog("minigame: player %d returned a balloon: %d - %d, at vblank %u", fairSwapped + 1, fairPoints[0],
+                   fairPoints[1], hwVSyncCount());
+    }
+    fairReturned = returned;
+    if (fairSwapped) {
+        for (i = 0; i < BALLOONS_OWN; i++) {
+            s32 var = i == 0 ? BALLOONS_HELD : BALLOONS_FOLLOW + 2 * (i - 1);
+
+            fairOwn[i] = (s16)getVariable(var);
+            setVar(var, fairKept[i]);
+        }
+        for (i = 0; i < 3; i++) {
+            setVar(LEADER_PLACE + 2 * i, fairPlace[i]);
+        }
+        fairSwapped = 0;
+    }
+}
+
+int pcMinigameSecondConfirm(void) {
+    return pcMinigameMatch(NULL) == MINIGAME_BALLOONS && secondWalker() >= 0 && over == 0 &&
+           (padButtonForDialogs2 & PAD_CONFIRM) != 0;
+}
+
 /* Merry Go Pop, each frame of a match (the story above). */
 static void popTick(void) {
     s32 now;
@@ -1224,7 +1568,7 @@ static void balloonsTick(void) {
     fairLevel(matchChoice(), BALLOONS_LEVEL_LINE);
     held = getVariable(BALLOONS_HELD) & 0xFFFF;
     returned = getVariable(BALLOONS_RETURNED) & 0xFFFF;
-    if (held != fairHeld && held != 0) {
+    if (held != fairHeld && held != 0 && !twoPlayers()) { /* (two players: pcMinigameScriptRun says whose) */
         pcArenaLog("minigame: balloon %d caught, at vblank %u", held, hwVSyncCount());
     }
     fairHeld = held;

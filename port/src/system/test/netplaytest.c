@@ -244,8 +244,28 @@ static int packets(void) {
     w.party[2] = 11;
     npPutTerms(p, &w);
     CHECK(!npGetTerms(p, &u));
+    /* a minigame's: which, and its two-player terms (bit 4 set, nothing past bit 4) */
     w = v;
-    w.mode = NP_MODE_ROSTER + 1;
+    w.mode = NP_MODE_MINIGAME;
+    w.table = NP_MINIGAMES - 1;
+    w.config = NP_MINIGAME_TWO_PLAYERS | 4;
+    npPutTerms(p, &w);
+    CHECK(npGetTerms(p, &u) && u.mode == NP_MODE_MINIGAME && u.table == NP_MINIGAMES - 1 &&
+          u.config == (NP_MINIGAME_TWO_PLAYERS | 4));
+    w.table = NP_MINIGAMES;
+    npPutTerms(p, &w);
+    CHECK(!npGetTerms(p, &u));
+    w.table = 0;
+    w.config = 4; /* one player: no online match */
+    npPutTerms(p, &w);
+    CHECK(!npGetTerms(p, &u));
+    w.config = NP_MINIGAME_TWO_PLAYERS | 0x20;
+    npPutTerms(p, &w);
+    CHECK(!npGetTerms(p, &u));
+    w = v;
+    w.mode = NP_MODE_MINIGAME + 1;
+    w.table = 0;
+    w.config = NP_MINIGAME_TWO_PLAYERS;
     npPutTerms(p, &w);
     CHECK(!npGetTerms(p, &u));
     t.delay = 0;
@@ -471,6 +491,14 @@ static void versusHost(Side* h, int pick) {
     h->frames = 20;
 }
 
+/* A minigame for two players (the terms' bit 4), its opponent 3. */
+static void minigameHost(Side* h) {
+    h->s.terms.mode = NP_MODE_MINIGAME;
+    h->s.terms.table = 0;
+    h->s.terms.config = NP_MINIGAME_TWO_PLAYERS | 3;
+    h->frames = 20;
+}
+
 static int picks(void) {
     side(&H, 1, "orange", 42);
     side(&J, 0, "orange", 42);
@@ -516,6 +544,49 @@ static int picks(void) {
     H.frames = J.frames = 20;
     CHECK(pair(&H, &J));
     CHECK(H.connected && J.connected && J.s.terms.mode == NP_MODE_BATTLING);
+
+    /* a minigame: the joiner that asks for one plays the host's, with its terms */
+    side(&H, 1, "orange", 42);
+    side(&J, 0, "orange", 42);
+    minigameHost(&H);
+    J.s.minigameOnly = 1;
+    J.frames = 20;
+    CHECK(pair(&H, &J));
+    CHECK(H.connected && J.connected && J.s.terms.mode == NP_MODE_MINIGAME && J.s.terms.table == 0 &&
+          J.s.terms.config == (NP_MINIGAME_TWO_PLAYERS | 3));
+
+    /* ... one that did not ask is refused (a formation's player never lands in a card game) */
+    side(&H, 1, "orange", 42);
+    side(&J, 0, "orange", 42);
+    minigameHost(&H);
+    H.waitNs = J.waitNs = 600000000ull;
+    CHECK(pair(&H, &J));
+    CHECK(!J.connected && J.s.reason == NP_END_REFUSED_MODE && H.notes[NP_NOTE_REFUSED] >= 1);
+    CHECK(!H.connected && H.s.reason == NP_END_NOBODY);
+
+    /* ... as is one that asked for Gear Battling */
+    side(&H, 1, "orange", 42);
+    side(&J, 0, "orange", 42);
+    minigameHost(&H);
+    J.s.battlingOnly = 1;
+    H.waitNs = J.waitNs = 600000000ull;
+    CHECK(pair(&H, &J));
+    CHECK(!J.connected && J.s.reason == NP_END_REFUSED_MODE);
+
+    /* ... and one that asks for a minigame of a host that plays Battling, or a versus battle */
+    side(&H, 1, "orange", 42);
+    side(&J, 0, "orange", 42);
+    J.s.minigameOnly = 1;
+    H.waitNs = J.waitNs = 600000000ull;
+    CHECK(pair(&H, &J));
+    CHECK(!J.connected && J.s.reason == NP_END_REFUSED_MODE);
+    side(&H, 1, "orange", 42);
+    side(&J, 0, "orange", 42);
+    versusHost(&H, 0);
+    J.s.minigameOnly = 1;
+    H.waitNs = J.waitNs = 600000000ull;
+    CHECK(pair(&H, &J));
+    CHECK(!J.connected && J.s.reason == NP_END_REFUSED_MODE);
     return 0;
 }
 
@@ -671,7 +742,7 @@ static int partyPages(void) {
     memset(p, 0, sizeof p);
     npPutTerms(p, &t);
     CHECK(npGetTerms(p, &u) && u.mode == NP_MODE_PARTY);
-    t.mode = NP_MODE_ROSTER + 1;
+    t.mode = NP_MODE_MINIGAME + 1;
     npPutTerms(p, &t);
     CHECK(!npGetTerms(p, &u));
     return 0;

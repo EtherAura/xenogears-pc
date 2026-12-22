@@ -1,6 +1,7 @@
 /* Field script opcodes. gcc-2.7.2-psx -G0, ASPSX 2.34. */
 #include "common.h"
 #include "pc_retail_heap.h"
+#include "pc_minigame.h"
 #include "pc_observe.h"
 #include "psyq.h"
 #include "main/memory.h"
@@ -365,7 +366,9 @@ void exectueEntitiesUpdateFunction(void) {
 #else
                 pcSlideEdgeStack[0] = 0x800A2258;
 #endif
+                pcMinigameScriptRun(i, 1); /* Minigames: what the script keeps for one player, a match's second has apart */
                 executeFieldScript(8);
+                pcMinigameScriptRun(i, 0);
             }
             pCurrentFieldScriptActor->m8C_scriptSlots[pCurrentFieldScriptActor->mCE_currentScriptSlot].m0_scriptPC = pCurrentFieldScriptActor->mCC_scriptPC;
         }

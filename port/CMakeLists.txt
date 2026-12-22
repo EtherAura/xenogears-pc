@@ -595,6 +595,9 @@ xg_port_test(minigametest src/system/test/minigametest.c PORT src/system/minigam
 # A two-player minigame match keeps each controller on its pad (system/arena.c pcArenaPad2Playing).
 xg_port_test(arena_pad2test src/system/test/arena_pad2test.c GC PORT src/system/arena.c src/system/minigame.c
     LIBS SDL3::SDL3)
+# An online session's minigame (system/arena.c pcArenaSessionMinigame): seen only while the session is on.
+xg_port_test(arena_sessiontest src/system/test/arena_sessiontest.c GC PORT src/system/arena.c src/system/minigame.c
+    LIBS SDL3::SDL3)
 # Which runs ask for the player's priority (cores.h; the decision alone: no thread is touched).
 xg_port_test(corestest src/system/test/corestest.c LIBS SDL3::SDL3)
 # The save states' captures copied by several threads at once (parcopy.c).

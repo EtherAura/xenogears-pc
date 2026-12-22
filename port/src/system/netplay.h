@@ -51,6 +51,8 @@ typedef struct {
     int table, config; /* ... this one (host); join: the formation chosen, if pick */
     int pick;          /* join: a formation chosen (for a host that lets player 2 choose) */
     int battlingOnly;  /* join: accept only a Gear Battling session */
+    int minigame;      /* a minigame session (system/minigame.h): host, the two-player match of ... */
+    int minigameGame, minigameTerms; /* ... this minigame with these terms; join: only such a session */
     int party[3];      /* host: the party (character ids, 255 none) */
     int partyVsParty;  /* host: party vs party (each player's party from their own save) */
     int hasParty;      /* a checked save record is attached */
