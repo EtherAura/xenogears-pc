@@ -348,10 +348,13 @@ ivec3 ditherAverage(ivec3 v) {
 // Private replay (bit 18) instead owns an exact RGBA palette before the
 // indices; the high byte stores its length minus one. No live CLUT is read.
 // With a kept index map, the palette follows a word pointing to that map.
-uint samplePixel(ivec2 t, ivec2 lo, ivec2 hi, int scale) {
+// Only cel artwork uses the texture window here. Pass a constant false
+// for anisotropic taps so the compiler can omit the wrap calculation.
+// With it, Adreno 619 on Vulkan 1.1 can return nearest at both 4x and 8x.
+uint samplePixel(ivec2 t, ivec2 lo, ivec2 hi, int scale, bool allowCelWindow) {
     ivec2 origin = ivec2(int(vSample.y << 16) >> 16, int(vSample.y) >> 16);
     ivec2 size = ivec2(vSample.z & 65535u, vSample.z >> 16);
-    if ((vSample.w & 0x8000u) != 0u && vTexWindow != 0u) {
+    if (allowCelWindow && (vSample.w & 0x8000u) != 0u && vTexWindow != 0u) {
         ivec2 twMask = ivec2(int(vTexWindow & 31u) * 8, int((vTexWindow >> 5) & 31u) * 8);
         ivec2 twSize = (256 - twMask) * scale;
         ivec2 twOff = (ivec2(int((vTexWindow >> 10) & 31u) * 8, int((vTexWindow >> 15) & 31u) * 8) & twMask) * scale;
@@ -421,7 +424,7 @@ bool loadEdge(ivec2 e, ivec2 lo, ivec2 hi) {
     for (int i = 0; i < 21; ++i) {
         if (i == 5 && (HI_SCALE <= 2 || xbrFlat())) return false;
         int t = taps[i];
-        uint c = samplePixel(e + ivec2(t % 5, t / 5) - 2, lo, hi, 1);
+        uint c = samplePixel(e + ivec2(t % 5, t / 5) - 2, lo, hi, 1, true);
         if (i < 5) edgeCross[i] = c;
 #ifdef XG_ANDROID_HIRES
         // Adreno 830 can leave 3x and larger edges unfiltered with conditional stores.
@@ -441,7 +444,7 @@ float textCover = 1.0;
 // The texel boundary nudge (filteredPixel's comment), none at 1x.
 float boundaryNudge(int scale) { return scale > 1 ? 1.0/256.0 : 0.0; }
 
-vec4 linearTexels(vec2 pos, ivec2 lo, ivec2 hi, int scale) {
+vec4 linearTexels(vec2 pos, ivec2 lo, ivec2 hi, int scale, bool allowCelWindow) {
     pos -= 0.5;
     ivec2 base = ivec2(floor(pos));
     vec2 f = fract(pos);
@@ -449,7 +452,7 @@ vec4 linearTexels(vec2 pos, ivec2 lo, ivec2 hi, int scale) {
     float coverage = 0;
     for (int i = 0; i < filterLimit(4); ++i) {
         int x = i & 1, y = i >> 1;
-        uint tap = samplePixel(base + ivec2(x, y), lo, hi, scale);
+        uint tap = samplePixel(base + ivec2(x, y), lo, hi, scale, allowCelWindow);
         float weight = (x == 0 ? 1.0 - f.x : f.x) * (y == 0 ? 1.0 - f.y : f.y);
         if ((tap >> 24) != 0u) { rgb += vec3(rgb8(tap)) * weight; coverage += weight; }
     }
@@ -492,12 +495,12 @@ uint anisotropicPixel(vec2 at, vec2 dx, vec2 dy, ivec2 lo, ivec2 hi, uint sampli
     at *= float(imageScale);
     dx *= float(imageScale);
     dy *= float(imageScale);
-    uint nearest = samplePixel(ivec2(floor(at + boundaryNudge(imageScale))), lo, hi, imageScale);
+    uint nearest = samplePixel(ivec2(floor(at + boundaryNudge(imageScale))), lo, hi, imageScale, false);
     clear = (nearest >> 24) == 0u;
     uint stp = (nearest >> 24) == 128u ? MASK : 0u;
     uint original = (nearest & 0xFFFFFFu) | stp;
     if (pack && (sampling & 32u) != 0u) {
-        vec4 bilinear = linearTexels(at, lo, hi, imageScale);
+        vec4 bilinear = linearTexels(at, lo, hi, imageScale, false);
         clear = bilinear.a < 0.5;
         if (!clear) original = pack8(ivec3(floor(bilinear.rgb / bilinear.a + 0.5))) | stp;
     }
@@ -567,10 +570,10 @@ uint anisotropicPixel(vec2 at, vec2 dx, vec2 dy, ivec2 lo, ivec2 hi, uint sampli
         vec2 pos = clamp(tap, vec2(0), vec2(size));
         if ((pack || owned) && level == 0) {
             if (pack && imageScale >= 4 && (sampling & 32u) == 0u) {
-                uint c = samplePixel(ivec2(floor(pos + vec2(origin) + boundaryNudge(imageScale))), lo, hi, imageScale);
+                uint c = samplePixel(ivec2(floor(pos + vec2(origin) + boundaryNudge(imageScale))), lo, hi, imageScale, false);
                 if ((c >> 24) != 0u) sum += vec4(rgb8(c), 255.0);
             } else {
-                vec4 value = linearTexels(pos + vec2(origin), lo, hi, imageScale);
+                vec4 value = linearTexels(pos + vec2(origin), lo, hi, imageScale, false);
                 sum += vec4(value.rgb, value.a * 255.0);
             }
         } else {
@@ -610,7 +613,7 @@ uint filteredPixel(vec2 at, ivec2 lo, ivec2 hi, out bool clear) {
         ivec3 rgb = c.a > 0.0 ? ivec3(floor(c.rgb * (255.0 / c.a) + 0.5)) : ivec3(0);
         return pack8(clamp(rgb, ivec3(0), ivec3(255))) | ((nearest >> 24) == 128u ? MASK : 0u);
     }
-    uint nearest = samplePixel(ivec2(floor(at * float(scale) + boundaryNudge(scale))), lo, hi, scale);
+    uint nearest = samplePixel(ivec2(floor(at * float(scale) + boundaryNudge(scale))), lo, hi, scale, true);
     if ((vSample.w & 255u) == 4u) {
         // The overlay's opaque fraction over this pixel and the mean colour of
         // its opaque part, from 4x4 taps over a box a pixel and a half of the
@@ -625,7 +628,7 @@ uint filteredPixel(vec2 at, ivec2 lo, ivec2 hi, out bool clear) {
         int taps = filterLimit(4);
         vec3 rgb = vec3(0); float cover = 0.0, total = float(taps * taps);
         for (int y = 0; y < taps; ++y) for (int x = 0; x < taps; ++x) {
-            uint tap = samplePixel(ivec2(floor(origin + (vec2(x, y) + 0.5) * (box / float(taps)))),lo,hi,scale);
+            uint tap = samplePixel(ivec2(floor(origin + (vec2(x, y) + 0.5) * (box / float(taps)))),lo,hi,scale, true);
             if ((tap >> 24) != 0u) { rgb += vec3(rgb8(tap)); cover += 1.0; }
         }
         textCover = cover / total;
@@ -650,7 +653,7 @@ uint filteredPixel(vec2 at, ivec2 lo, ivec2 hi, out bool clear) {
         clear = (nearest >> 24) == 0u;
         return (nearest & 0xffffffu) | ((nearest >> 24) == 128u ? MASK : 0u);
     }
-    vec4 bilinear = linearTexels(at * float(scale), lo, hi, scale);
+    vec4 bilinear = linearTexels(at * float(scale), lo, hi, scale, true);
     float coverage = bilinear.a;
     clear = coverage < 0.5;
     ivec3 color = coverage > 0.0 ? ivec3(floor(bilinear.rgb / coverage + 0.5)) : ivec3(0);

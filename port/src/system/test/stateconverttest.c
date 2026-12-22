@@ -704,6 +704,46 @@ static void countedHeapChecks(const StateSchema* sa, const StateSchema* sb) {
     free(t.p);
 }
 
+/* A free block keeps its place and allocator flags, even with bytes left from a previous allocation. */
+static void freeHeapChecks(const StateSchema* sa, const StateSchema* sb) {
+    const uint32_t flags = (1u << 25) | (0x2Du << 26);
+    const uint8_t zero[16] = {0};
+    Bytes a = {0}, t = {0};
+    uint8_t data[0x100] = {0}, heap[0x100] = {0};
+    put32(data + 48, 5);
+    put64(data + 56, 0x10010); /* heapFirstBlockData */
+    put64(heap, 0x10030);      /* next block's data */
+    put32(heap + 8, flags | 0x1FFFFFu); /* owner zero, all caller bits set */
+    put32(heap + 12, PAIR_HASH);
+    memset(heap + 16, 0xA5, sizeof zero);
+    put32(heap + 40, 1u << 21); /* end marker */
+    chunk(&a, "mem.main.data", data, sizeof data);
+    chunk(&a, "mem.heap", heap, sizeof heap);
+    memset(heap, 0xEE, sizeof heap);
+    chunk(&t, "mem.main.data", data, sizeof data);
+    chunk(&t, "mem.heap", heap, sizeof heap);
+    size_t heapOff = t.n - sizeof heap;
+
+    StateConvertSide wa = {a.p, a.n, sa, {0}}, wb = {t.p, t.n, sb, {0}};
+    StateConvertResult r;
+    char err[300];
+    int ok = stateConvert(&wa, &wb, 1, &r, err, sizeof err);
+    check(ok && r.body && r.size == t.n, "free heap block converts to a body of the reader's size");
+    if (!ok) printf("  %s\n", err);
+    if (ok && r.body && r.size == t.n) {
+        const uint8_t* h = r.body + heapOff;
+        uint64_t base = stateSchemaRegion(sb, "heapArena").lo;
+        check(get64(h) == base + 0x30, "free block's next link points to the reader's heap + 0x30");
+        check(get32(h + 8) == flags, "free block keeps only the pinned bit and type, with caller and owner zero");
+        check(get32(h + 12) == 0, "free block's type hash is cleared");
+        check(memcmp(h + 16, zero, sizeof zero) == 0, "all 16 bytes of the free block's payload are cleared");
+        check(get32(h + 40) == (1u << 21), "end marker at heap + 0x20 keeps owner 1");
+    }
+    stateConvertResultFree(&r);
+    free(a.p);
+    free(t.p);
+}
+
 static void convertChecks(void) {
     char err[300];
     char* ta = schemaText(0, 0);
@@ -736,6 +776,7 @@ static void convertChecks(void) {
     stringRelocationChecks(sa, sb, stateRoStrings(stra));
     scratchpadPointerChecks(sa, sb);
     countedHeapChecks(sa, sb);
+    freeHeapChecks(sa, sb);
 
     for (int stackless = 1; stackless >= 0; stackless--) {
         Bytes a = {0}, t = {0}, want = {0};

@@ -174,6 +174,13 @@ void __wrap_menuDraw(void) {
     menu.m325_menuButton = inputs[nextInput++];
 }
 
+/* Observe only allocations made by the native menu-box initializer. */
+static struct BoxAllocations {
+    int count;
+    MenuContext_364* box;
+    MenuContext_380* anim;
+} *boxAllocations;
+
 /* Host storage for the picker's temporary presentation buffers. */
 void* allocateHeap(s32 size, s32 flags) {
     void* storage = calloc(1, (size_t)size);
@@ -183,6 +190,11 @@ void* allocateHeap(s32 size, s32 flags) {
     }
     if (inputs == skillTeardownScript && size == sizeof(MenuContext_438)) {
         skillCalls.page = storage;
+    }
+    if (boxAllocations) {
+        boxAllocations->count++;
+        if (size == sizeof(MenuContext_364)) boxAllocations->box = storage;
+        if (size == sizeof(MenuContext_380)) boxAllocations->anim = storage;
     }
     return storage;
 }
@@ -279,6 +291,14 @@ void LoadImage(RECT* rect, void* data) {}
 s32 DrawSync(s32 mode) { return 0; }
 void SetSemiTrans(void* poly, s32 enabled) {}
 void SetShadeTex(void* poly, s32 enabled) {}
+void SetPolyFT4(void* poly) {}
+void SetDrawMode(DR_MODE* mode, s32 dfe, s32 dtd, s32 tpage, RECT* tw) {}
+u16 GetClut(s32 x, s32 y) { return 0; }
+void initMenuTiles1Sub(POLY_FT4* poly) {}
+s32 initMenuTiles6Sub(struct Font* font, s32 glyph, POLY_FT4 (*polys)[2], s32 oddOrEven, s16 x, s16 y,
+                      u16 scale, u8 flipX, u8 flipY) {
+    return 1;
+}
 void SetPolyG4(void* poly) {
     if (inputs == skillTeardownScript) {
         /* Require explicit black vertices even though the page was zeroed. */
@@ -320,6 +340,8 @@ void updateMenuSelection2(s32 count, MenuContext_4E0* rows, void* unused, s32* x
 void setMenuPolyShadeMode(POLY_FT4* poly, u8 mode) {}
 void setMenuBoxShadeMode(u8 box, u8 mode) {}
 void setupPartyCard(MenuContext_1E08* card, u8 id, u8 row, s32* x, s32* y, u8 mode) { partyCardHits++; }
+void __real_iniMenuContext364And380(u8 index, u16 x, u16 y, u16 width, u16 height,
+                                   u8 animate, u8 transformDisabled, s32 otIndex, u8 drawInner);
 void __wrap_iniMenuContext364And380(u8 index, u16 x, u16 y, u16 width, u16 height,
                                    u8 animate, u8 transformDisabled, s32 arg7, u8 arg8) {
     recipientWindowHits += index == 2;
@@ -504,6 +526,129 @@ static int runPartyHeal(const char* name, u16 firstHP, u16 expectedFirstHP) {
     items[ITEM_ID].m4_target = 0;
     memset(&gameState.m26C_party[NONPARTY_ID], 0, sizeof(gameState.m26C_party[NONPARTY_ID]));
     return 0;
+}
+
+typedef struct {
+    u8 index, animate, drawInner, buffer;
+    RECT rect;
+    u8 transformDisabled;
+    s32 otIndex;
+} MenuBoxCase;
+
+static int checkMenuBoxInit(const MenuBoxCase* c, struct BoxAllocations* allocated) {
+    enum { SLOTS = sizeof(drawFlags.m20_menuBoxEnabled) };
+    MenuContext_364 boxes[SLOTS], untouchedBox;
+    MenuContext_380 anims[SLOTS], untouchedAnim;
+    MenuContext_33C flags = { 0 };
+    MenuContext context = { .m308_oddOrEven = c->buffer, .m33C_drawFlags = &flags };
+    MenuContext* savedMenu = gMenuContext;
+    struct BoxAllocations* savedAllocations = boxAllocations;
+    struct NameLabelCalls savedCalls = nameLabelCalls;
+    u8 index = c->index;
+
+    /* Stale progress and nonzero vertex Z must be overwritten on reuse. */
+    memset(&untouchedBox, 0xA5, sizeof(untouchedBox));
+    memset(&untouchedAnim, 0x5A, sizeof(untouchedAnim));
+    for (int i = 0; i < SLOTS; i++) {
+        memcpy(&boxes[i], &untouchedBox, sizeof(untouchedBox));
+        memcpy(&anims[i], &untouchedAnim, sizeof(untouchedAnim));
+        context.m364_menuBoxes[i] = &boxes[i];
+        context.m380_menuBoxAnims[i] = &anims[i];
+        flags.m20_menuBoxEnabled[i] = 0x10 + i;
+        flags.m27_menuBoxAnimating[i] = 0x20 + i;
+    }
+    flags.m20_menuBoxEnabled[index] = 0;
+    flags.m27_menuBoxAnimating[index] = 0;
+
+    gMenuContext = &context;
+    boxAllocations = allocated;
+    __real_iniMenuContext364And380(index, c->rect.x, c->rect.y, c->rect.w, c->rect.h,
+                                  c->animate, c->transformDisabled, c->otIndex, c->drawInner);
+    boxAllocations = savedAllocations;
+    gMenuContext = savedMenu;
+    nameLabelCalls = savedCalls; /* setupMenuContext364 calls GetTPage. */
+
+    for (int i = 0; i < SLOTS; i++) {
+        if (i == index) continue;
+        CHECK(context.m364_menuBoxes[i] == &boxes[i]);
+        CHECK(context.m380_menuBoxAnims[i] == &anims[i]);
+        CHECK(flags.m20_menuBoxEnabled[i] == 0x10 + i);
+        CHECK(flags.m27_menuBoxAnimating[i] == 0x20 + i);
+        CHECK(memcmp(&boxes[i], &untouchedBox, sizeof(untouchedBox)) == 0);
+        CHECK(memcmp(&anims[i], &untouchedAnim, sizeof(untouchedAnim)) == 0);
+    }
+
+    const MenuContext_364* box = context.m364_menuBoxes[index];
+    const MenuContext_380* anim = context.m380_menuBoxAnims[index];
+    if (index == 2) {
+        CHECK(allocated->count == 2);
+        CHECK(box != NULL && box == allocated->box);
+        CHECK(anim != NULL && anim == allocated->anim);
+    } else {
+        CHECK(allocated->count == 0);
+        CHECK(box == &boxes[index]);
+        CHECK(anim == &anims[index]);
+    }
+
+    if (c->animate) {
+        CHECK(anim->m10_boxIndex == index);
+        CHECK(anim->m0_x == c->rect.x && anim->m2_y == c->rect.y);
+        CHECK(anim->m4_width == c->rect.w && anim->m6_height == c->rect.h);
+        CHECK(anim->m12_transformDisabled == c->transformDisabled);
+        CHECK(anim->mC_otIndex == c->otIndex);
+        CHECK(anim->m8_currentWidth == 0 && anim->mA_currentHeight == 0);
+        CHECK(anim->m11_done == 0);
+        CHECK(flags.m27_menuBoxAnimating[index] == 1);
+        CHECK(flags.m20_menuBoxEnabled[index] == 0);
+        if (index < 2) {
+            CHECK(memcmp(box, &untouchedBox, sizeof(untouchedBox)) == 0);
+        }
+    } else {
+        const SVECTOR* v = box->m690_backgroundVerts;
+        int left = c->rect.x - 160, top = c->rect.y - 112;
+        int right = left + c->rect.w, bottom = top + c->rect.h;
+        CHECK(flags.m20_menuBoxEnabled[index] == 1);
+        CHECK(flags.m27_menuBoxAnimating[index] == 0);
+        CHECK(v[0].vx == left && v[0].vy == top && v[0].vz == 0);
+        CHECK(v[1].vx == right && v[1].vy == top && v[1].vz == 0);
+        CHECK(v[2].vx == left && v[2].vy == bottom && v[2].vz == 0);
+        CHECK(v[3].vx == right && v[3].vy == bottom && v[3].vz == 0);
+        CHECK(box->m71D_drawInner == c->drawInner);
+        CHECK(box->m714_transformDisabled == c->transformDisabled);
+        CHECK(box->m718_otIndex == c->otIndex);
+        CHECK(box->m71C_oddOrEven == c->buffer);
+    }
+    return 0;
+}
+
+static int runMenuBoxInit(void) {
+    static const MenuBoxCase cases[] = {
+        /* index, animate, inner, buffer, rectangle, transform disabled, OT index */
+        { 0, 1, 1, 0, { 31, 47, 137, 69 }, 3, 0x12345 },
+        { 1, 1, 0, 1, { 19, 53, 263, 81 }, 5, 13 },
+        { 2, 1, 1, 0, { 43, 27, 149, 95 }, 7, 11 },
+        { 0, 0, 0, 0, { 23, 41, 175, 83 }, 1, 17 },
+        { 0, 0, 1, 1, { 63, 29, 147, 97 }, 0, 19 },
+        { 1, 0, 0, 1, { 37, 59, 121, 73 }, 5, 0x23456 },
+        { 1, 0, 1, 0, { 51, 33, 181, 67 }, 3, 23 },
+        { 2, 0, 1, 1, { 17, 39, 201, 89 }, 0, 7 },
+    };
+    const char* savedScenario = scenario;
+    char detail[80];
+    int failed = 0;
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        const MenuBoxCase* c = &cases[i];
+        struct BoxAllocations allocated = { 0 };
+        snprintf(detail, sizeof(detail), "Menu box %d, %s, inner %d, buffer %d",
+                 c->index, c->animate ? "animated" : "immediate", c->drawInner, c->buffer);
+        scenario = detail;
+        failed |= checkMenuBoxInit(c, &allocated);
+        free(allocated.box);
+        free(allocated.anim);
+    }
+    scenario = savedScenario;
+    return failed;
 }
 
 static int runNameLabelPalettes(void) {
@@ -1389,6 +1534,7 @@ int main(void) {
         runPicker("full HP confirm then cancel", fullHP, sizeof(fullHP), MAX_HP, MAX_HP, 0, ITEM_ID, 1) ||
         runPartyHeal("party heal, both wounded", CONTROL_HP, 120) ||
         runPartyHeal("party heal, first member full", MAX_HP, MAX_HP) ||
+        runMenuBoxInit() ||
         runNameLabelPalettes() || runNameLabelRects() || runSkillsLifecycle() ||
         runSkillsSwitch() || runSkillsLoop() || runSkillsThreshold() || runSkillsPercent() || runSkillsProgress() ||
         runSkillsSparseGlyphs() || runItemList() || runItemListBackward() ||

@@ -498,21 +498,31 @@ def coresident(a: str, b: str, extents: dict[str, tuple[int, int]]) -> bool:
                    for x, y in ((a, b), (b, a)) for h in (SUB_MODULES.get(x),))
 
 
-def elf_symbols(path: Path) -> list[tuple[str, int, int, int, int, int]]:
-    """(name, value, size, type, binding, section index) of a little-endian ELF32 file's .symtab."""
+def elf_symbols(path: Path, *, allow_64: bool = False) -> list[tuple[str, int, int, int, int, int]]:
+    """(name, value, size, type, binding, section index) of a little-endian ELF32 file's .symtab
+    (also ELF64 for PC objects)."""
     b = path.read_bytes()
-    if b[:4] != b"\x7fELF" or b[4] != 1 or b[5] != 1:
-        raise ValueError(f"{path}: not a little-endian ELF32 file")
-    shoff, = struct.unpack_from("<I", b, 0x20)
-    shentsize, shnum = struct.unpack_from("<HH", b, 0x2E)
-    secs = [struct.unpack_from("<IIIIIIIIII", b, shoff + i * shentsize) for i in range(shnum)]
+    if b[:6] == b"\x7fELF\x01\x01":
+        shoff, = struct.unpack_from("<I", b, 0x20)
+        shentsize, shnum = struct.unpack_from("<HH", b, 0x2E)
+        shfmt, symfmt = "<10I", "<IIIBBH"
+    elif allow_64 and b[:6] == b"\x7fELF\x02\x01":
+        shoff, = struct.unpack_from("<Q", b, 0x28)
+        shentsize, shnum = struct.unpack_from("<HH", b, 0x3A)
+        shfmt, symfmt = "<IIQQQQIIQQ", "<IBBHQQ"
+    else:
+        raise ValueError(f"{path}: not a little-endian {'ELF' if allow_64 else 'ELF32'} file")
+    secs = [struct.unpack_from(shfmt, b, shoff + i * shentsize) for i in range(shnum)]
     out = []
     for sec in secs:
         if sec[1] != 2:  # SHT_SYMTAB
             continue
         strtab = secs[sec[6]][4]
-        for off in range(sec[4], sec[4] + sec[5], 16):
-            name, value, size, info, _, shndx = struct.unpack_from("<IIIBBH", b, off)
+        for off in range(sec[4], sec[4] + sec[5], struct.calcsize(symfmt)):
+            if b[4] == 1:
+                name, value, size, info, _, shndx = struct.unpack_from(symfmt, b, off)
+            else:
+                name, info, _, shndx, value, size = struct.unpack_from(symfmt, b, off)
             out.append((b[strtab + name:b.index(b"\0", strtab + name)].decode(), value, size, info & 15, info >> 4,
                         shndx))
     return out
@@ -531,15 +541,26 @@ def ps1_elf_objects(path: Path) -> list[tuple[str, int, int]]:
             for name, value, size, typ, bind, shndx in elf_symbols(path) if bind == 1 and typ in (0, 1) and shndx != 0]
 
 
-def c_object_names(where: dict[str, tuple[str, str, int]]) -> set[str]:
+# Object, nm type, value and, for ELF, the section index (None if unknown).
+DataObjects = dict[str, tuple[str, str, int] | tuple[str, str, int, int | None]]
+
+
+def c_object_names(where: DataObjects) -> set[str]:
     """One name per place among a module's C data objects (the first by name: aliases are one object)."""
     names = {}
     for name in sorted(where):
-        names.setdefault(where[name], name)
+        loc = where[name]
+        if len(loc) == 4:
+            obj, _, value, section = loc
+            # An ELF value is relative to its section. Without the index keep the name separate.
+            key = (obj, section, value) if section is not None else name
+        else:
+            key = loc
+        names.setdefault(key, name)
     return set(names.values())
 
 
-def ps1_c_objects(ver: str, data: dict[str, dict[str, tuple[str, str, int]]],
+def ps1_c_objects(ver: str, data: dict[str, DataObjects],
                   objects: dict[str, dict] | None = None) -> list[tuple[str, str, int, int, str]]:
     """The PS1 memory the C's own data objects stand for, from the PS1 build's images
     (build/<ver>/<module>.elf; the PS1 build passes before a PC build), or from `objects`
@@ -592,14 +613,14 @@ def array_alignment_promise(objs: list[str]) -> int:
     return 16
 
 
-def data_residues(where: dict[str, tuple[str, str, int]]) -> dict[str, int | None]:
+def data_residues(where: DataObjects) -> dict[str, int | None]:
     """name -> its address mod 16 once linked, from its object (section offset and the section's
     alignment; ELF or, for the Windows build, COFF objects), or None where that is not known (a
     section aligned to less than 16)."""
     out: dict[str, int | None] = {}
     by_obj: dict[str, list[str]] = {}
-    for name, (obj, _, _) in where.items():
-        by_obj.setdefault(obj, []).append(name)
+    for name, loc in where.items():
+        by_obj.setdefault(loc[0], []).append(name)
     for obj, names in by_obj.items():
         p = subprocess.run(["objdump", "-h", "-t", obj], capture_output=True, text=True)
         align: dict[str, int] = {}
@@ -740,17 +761,28 @@ def sdk_functions(game_root: Path = ROOT) -> set[str]:
     return names
 
 
-def nm(objs: list[str]) -> tuple[set[str], dict[str, list[str]], set[str], dict[str, tuple[str, str, int]],
-                                dict[str, list[str]]]:
+def elf_data_sections(obj: str) -> dict[tuple[str, int], int]:
+    """Section index by external symbol and value. Section names need not be unique."""
+    try:
+        symbols = elf_symbols(Path(obj), allow_64=True)
+    except (OSError, ValueError, struct.error, IndexError):
+        return {}
+    return {(name, value): shndx for name, value, _, _, bind, shndx in symbols
+            if bind and 0 < shndx < 0xFF00}  # no undefined or reserved indices
+
+
+def nm(objs: list[str]) -> tuple[set[str], dict[str, list[str]], set[str], DataObjects, dict[str, list[str]]]:
     """(defined names, undefined name -> objects referencing it, common names, defined data name ->
-    where it is: (object, nm type, value), names at one place being aliases of one object; and
+    where it is (DataObjects, including the section index for ELF); and
     every name any of the objects references, those the others define included)."""
     defined, undefined, common, data = set(), {}, set(), {}
     # FreeBSD nm prefers the addressless bitcode symbols in fat LTO objects.
     nm_command = ["/usr/bin/nm", "--no-llvm-bc"] if sys.platform.startswith("freebsd") else ["nm"]
     for o in objs:
         with open(o, "rb") as obj:
-            macho = obj.read(8) == bytes.fromhex("cffaedfe0c000001")
+            head = obj.read(8)
+        macho = head == bytes.fromhex("cffaedfe0c000001")
+        sections = None
         nm_tool = ["llvm-nm"] if macho and sys.platform != "darwin" else nm_command
         out = subprocess.run([*nm_tool, o], capture_output=True, text=True, check=True).stdout
         for line in out.splitlines():
@@ -768,7 +800,13 @@ def nm(objs: list[str]) -> tuple[set[str], dict[str, list[str]], set[str], dict[
                 else:
                     defined.add(parts[2])
                     if parts[1] in "BDGRSV":
-                        data[parts[2]] = (o, parts[1], int(parts[0], 16))
+                        name, value = parts[2], int(parts[0], 16)
+                        if head[:4] == b"\x7fELF":
+                            if sections is None:
+                                sections = elf_data_sections(o)
+                            data[name] = (o, parts[1], value, sections.get((name, value)))
+                        else:
+                            data[name] = (o, parts[1], value)
     return defined, {k: v for k, v in undefined.items() if k not in defined}, common, data, undefined
 
 
@@ -1212,7 +1250,7 @@ def read_ps1_objects(ver: str, modules: list[str]) -> dict[str, list[tuple[str, 
     return out
 
 
-def ps1_objects_facts(data: dict[str, dict[str, tuple[str, str, int]]],
+def ps1_objects_facts(data: dict[str, DataObjects],
                       elf_objects: dict[str, list[tuple[str, int, int]]]) -> dict[str, dict]:
     """The PS1 object facts for this link: per module, the C data names its PC objects give
     (c_object_names) and, of the image's ps1_elf_objects, those with one of them."""
@@ -1697,7 +1735,7 @@ def link() -> int:
     defined: dict[str, set[str]] = {}
     undefined: dict[str, dict[str, list[str]]] = {}
     common: dict[str, set[str]] = {}
-    data_objects: dict[str, dict[str, tuple[str, str, int]]] = {}
+    data_objects: dict[str, DataObjects] = {}
     references: dict[str, dict[str, list[str]]] = {}
     for mod in modules:
         defined[mod], undefined[mod], common[mod], data_objects[mod], references[mod] = nm(by_module[mod])

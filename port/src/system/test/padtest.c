@@ -255,6 +255,33 @@ static int keyboardPersist(bool write, bool pair) {
     return 0;
 }
 
+static int keyboardTransfer(bool write, const char* path) {
+    if (write) {
+        CHECK(padKey(4, 0) == SDL_SCANCODE_X && padKey(4, 1) == SDL_SCANCODE_UNKNOWN);
+        CHECK(padKey(13, 0) == SDL_SCANCODE_BACKSPACE && padKey(13, 1) == SDL_SCANCODE_RSHIFT);
+        padSetKey(4, 0, SDL_SCANCODE_BACKSPACE);
+    }
+    CHECK(padKey(4, 0) == SDL_SCANCODE_BACKSPACE);
+    CHECK(padKey(4, 1) == SDL_SCANCODE_UNKNOWN);
+    CHECK(padKey(13, 0) == SDL_SCANCODE_RSHIFT);
+    CHECK(padKey(13, 1) == SDL_SCANCODE_UNKNOWN);
+
+    FILE* ini = fopen(path, "r");
+    CHECK(ini != NULL);
+    bool cross = false, select = false;
+    char line[256];
+    while (fgets(line, sizeof(line), ini) != NULL) {
+        line[strcspn(line, "\r\n")] = '\0';
+        if (strcmp(line, "key_cross=Backspace") == 0) cross = true;
+        if (strcmp(line, "key_select=Right Shift") == 0) select = true;
+    }
+    fclose(ini);
+    CHECK(cross);
+    CHECK(select);
+    printf("pad keyboard transfer: %d checks passed\n", checks);
+    return 0;
+}
+
 static void neutral(SDL_Joystick* j) {
     for (int a = 0; a < SDL_GAMEPAD_AXIS_COUNT; a++) {
         SDL_SetJoystickVirtualAxis(j, a, a >= SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? SDL_JOYSTICK_AXIS_MIN : 0);
@@ -541,6 +568,7 @@ int main(int argc, char** argv) {
     if (argc == 4) {
         const bool write = strcmp(argv[2], "keyboard-persist-write") == 0;
         if (!write && strcmp(argv[2], "keyboard-persist-read") != 0) return 2;
+        if (strcmp(argv[3], "transfer") == 0) return keyboardTransfer(write, path);
         const bool pair = strcmp(argv[3], "pair") == 0;
         if (!pair && strcmp(argv[3], "single") != 0) return 2;
         return keyboardPersist(write, pair);
@@ -593,6 +621,10 @@ int main(int argc, char** argv) {
             }
             CHECK(buttons == samples[i].buttons);
         }
+        /* Assigning Select's first key to its own second slot keeps Backspace alone. */
+        padSetKey(13, 1, SDL_SCANCODE_BACKSPACE);
+        CHECK(padKey(13, 0) == SDL_SCANCODE_BACKSPACE && padKey(13, 1) == SDL_SCANCODE_UNKNOWN);
+
         const bool heldKeys[SDL_SCANCODE_COUNT] = { [SDL_SCANCODE_V] = true };
         padSetKey(4, 0, SDL_SCANCODE_V);
         CHECK(padKeyboardButtons(heldKeys) == 0x0040);

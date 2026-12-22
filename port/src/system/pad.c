@@ -404,6 +404,11 @@ void padSetKey(int button, int slot, SDL_Scancode key) {
         for (int k = 0; k < PAD_KEYS; k++) {
             if (bind.keys[i][k] == key && !(i == button && k == slot)) {
                 bind.keys[i][k] = SDL_SCANCODE_UNKNOWN;
+                /* Keep the other button's remaining key in the first slot, as on reload. */
+                if (i != button && k == 0 && bind.keys[i][1] != SDL_SCANCODE_UNKNOWN && bind.keys[i][1] != key) {
+                    bind.keys[i][0] = bind.keys[i][1];
+                    bind.keys[i][1] = SDL_SCANCODE_UNKNOWN;
+                }
                 saveKeys(i);
             }
         }

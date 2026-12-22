@@ -849,7 +849,7 @@ class Runner:
         self.run("pad_profiletest-follow", b / "pad_profiletest", d, "follow", target="pad_profiletest")
         d = self.scratch("pad_keyboard", "pad_profiletest-keyboard")
         self.run("pad_profiletest-keyboard", b / "pad_profiletest", d, "keyboard", target="pad_profiletest")
-        for case in ("single", "pair"):
+        for case in ("single", "pair", "transfer"):
             modes = ("keyboard-persist-write", "keyboard-persist-read")
             d = self.scratch(f"pad_keyboard_persist_{case}", *(f"pad_profiletest-{mode}-{case}" for mode in modes))
             for mode in modes:

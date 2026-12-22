@@ -1,6 +1,7 @@
 // Exercise the production Search page without a GPU.
 #include "../options.cpp"
 #include "../legend_input.h"
+#include "../settings_paging.h"
 #include "imgui_impl_sdl3.h"
 #include "system/fieldspeed.h"
 #include "system/speedup.h"
@@ -29,6 +30,7 @@ void searchTestSetReady(bool ready);
 bool searchTestTogglePending();
 ImGuiID searchTestQueryId();
 LegendFamily searchTestLegendFamily();
+void startSearchTestKeyCapture(int button);
 void startSearchTestGamepadCapture(int button);
 }
 
@@ -475,6 +477,102 @@ void checkCategorySwitchResetsPane() {
     });
 }
 
+bool modalOpen(const char* name) {
+    ImGuiWindow* modal = ImGui::GetTopMostPopupModal();
+    return modal && strcmp(modal->Name, name) == 0;
+}
+
+void openControlsForKeyCapture(SDL_Window* window) {
+    using namespace menu;
+    resetSearchTestMenu();
+    pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+    expect(searchTestToggleFrame(window) != -1, "F1 opens settings for keyboard capture");
+    pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+    showSetupSection(CONTROLS);
+    expect(searchTestToggleFrame(window) == CONTROLS, "show Controls for keyboard capture");
+    searchTestToggleFrame(window); // Let the cursor settle before opening Bind.
+}
+
+void checkHeldTriangleKeyAfterBind() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        constexpr int triangle = 7; // PS1 Triangle in pad.h's button order.
+        bool unused = true;
+        for (int button = 0; button < PAD_BUTTONS; ++button)
+            for (int slot = 0; slot < PAD_KEYS; ++slot)
+                unused &= padKey(button, slot) != SDL_SCANCODE_J;
+        expect(unused, "J starts unbound");
+        if (!unused) return;
+        const auto original = padKey(triangle, 0);
+        const char* value = settingsGet("key_triangle");
+        const auto saved = value ? std::optional<std::string>(value) : std::nullopt;
+        openControlsForKeyCapture(window);
+        auto draw = [&] { return searchTestToggleFrame(window); };
+        startSearchTestKeyCapture(triangle);
+        draw();
+        expect(capturing() && modalOpen("Bind"), "Bind asks for a Triangle key");
+
+        pushKey(window, SDL_SCANCODE_J, SDLK_J, true);
+        draw();
+        expect(!capturing() && !modalOpen("Bind") && padKey(triangle, 0) == SDL_SCANCODE_J,
+               "J closes Bind and becomes Triangle");
+        bool noHelp = !modalOpen(optionHelpPopup);
+        for (int i = 0; i < 40; ++i) {
+            noHelp &= draw() == CONTROLS && !modalOpen(optionHelpPopup);
+        }
+        expect(noHelp, "held Triangle key leaves Option help closed for 40 frames");
+        pushKey(window, SDL_SCANCODE_J, SDLK_J, false);
+        draw();
+        const bool closed = !modalOpen(optionHelpPopup);
+        pushKey(window, SDL_SCANCODE_J, SDLK_J, true);
+        draw();
+        expect(closed && modalOpen(optionHelpPopup), "fresh Triangle key opens Option help after release");
+        pushKey(window, SDL_SCANCODE_J, SDLK_J, false);
+        draw();
+
+        padSetKey(triangle, 0, original);
+        if (saved) settingsSet("key_triangle", saved->c_str());
+        else settingsUnset("key_triangle");
+        resetSearchTestMenu();
+    });
+}
+
+void checkHeldDpadAfterBind(SDL_Window* window, SDL_Joystick* joystick) {
+    using namespace menu;
+    openControlsForKeyCapture(window);
+    auto draw = [&] { return searchTestToggleFrame(window); };
+    auto down = [&](bool held) {
+        expect(SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_DPAD_DOWN, held),
+               "set virtual D-pad Down state");
+        SDL_UpdateJoysticks();
+        draw();
+    };
+    ImGuiContext& g = *GImGui;
+    const ImGuiID cursor = g.NavId;
+    expect(cursor && g.NavIdIsAlive, "Controls starts on a live item before Bind");
+    constexpr int cross = 4; // PS1 Cross in pad.h's button order.
+    const auto original = padKey(cross, 0);
+    startSearchTestKeyCapture(cross);
+    draw();
+    expect(capturing() && modalOpen("Bind"), "Bind asks for a Cross key");
+
+    down(true);
+    expect(!capturing() && !modalOpen("Bind") && padKey(cross, 0) == original,
+           "D-pad Down cancels Bind without changing the key");
+    bool stayed = g.NavId == cursor;
+    for (int i = 0; i < 40; ++i) {
+        stayed &= draw() == CONTROLS && g.NavId == cursor;
+    }
+    expect(stayed, "held D-pad Down leaves the Controls cursor in place for 40 frames");
+    down(false);
+    const ImGuiID released = g.NavId;
+    down(true);
+    draw(); // Apply ImGui's navigation request.
+    expect(g.NavId && g.NavIdIsAlive && g.NavId != released, "fresh D-pad Down moves the cursor after release");
+    down(false);
+    resetSearchTestMenu();
+}
+
 void checkGuideKeepsGamepadCapture() {
     withMenuWindow([](SDL_Window* window) {
         using namespace menu;
@@ -659,6 +757,7 @@ void checkStickChordTogglesMenu() {
                         expect(!click(first, false), "releasing the other stick leaves the menu closed");
                     }
                     checkStickChordWithMenuUnavailable(window, joystick);
+                    checkHeldDpadAfterBind(window, joystick);
                     SDL_CloseJoystick(joystick);
                 }
                 expect(SDL_DetachVirtualJoystick(device), "detach virtual gamepad after stick chord");
@@ -1926,6 +2025,7 @@ int main(int argc, char** argv) {
 #ifdef XG_UI_SEARCH_SHADER_PROBE
     const bool movieOnly = argc == 2 && strcmp(argv[1], "--movie-shader") == 0;
     if (!movieOnly) {
+        checkHeldTriangleKeyAfterBind();
         checkGuideKeepsGamepadCapture();
         checkStickChordTogglesMenu();
         checkStickChordCompletesGamepadCapture();
@@ -1945,6 +2045,7 @@ int main(int argc, char** argv) {
 #else
     (void)argc;
     (void)argv;
+    checkHeldTriangleKeyAfterBind();
     checkGuideKeepsGamepadCapture();
     checkStickChordTogglesMenu();
     checkStickChordCompletesGamepadCapture();

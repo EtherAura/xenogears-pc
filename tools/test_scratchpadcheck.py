@@ -99,6 +99,32 @@ class ScratchpadCheckTests(unittest.TestCase):
         self.assertEqual(self.run_gate("--fix"), (0, "scratchpadcheck: wrapped 1 literals in 1 files\n", ""))
         self.assertEqual(path.read_bytes(), b"unsigned addr = // PSX_SCRATCH(\n    PSX_SCRATCH(0x1F800024);\n")
 
+    def test_uppercase_hex_prefix_and_leading_zeros(self):
+        declaration = "unsigned a = 0X1F800010u, b = 0x01f800010UL;\n"
+        controls = (
+            "// 0X1F800020\n"
+            'const char *label = "0x01F800FFF";\n'
+            "unsigned wrapped = PSX_SCRATCH(0X0001F800000);\n"
+            "unsigned above = 0X1F801000, below = 0x01F7FFFFF, longer = 0x01F8000100;\n"
+        )
+        path = self.write_source(declaration + controls)
+        self.assertEqual(
+            self.run_gate(),
+            (
+                1,
+                f"src/example.c:1: 0X1F800010u not through PSX_SCRATCH: {declaration}"
+                f"src/example.c:1: 0x01f800010UL not through PSX_SCRATCH: {declaration}"
+                "scratchpadcheck: 1 files, 2 raw scratchpad literals\n",
+                "",
+            ),
+        )
+        self.assertEqual(self.run_gate("--fix"), (0, "scratchpadcheck: wrapped 2 literals in 1 files\n", ""))
+        fixed = ("unsigned a = PSX_SCRATCH(0X1F800010), b = PSX_SCRATCH(0x01f800010);\n" + controls).encode("utf-8")
+        self.assertEqual(path.read_bytes(), fixed)
+        self.assertEqual(self.run_gate(), (0, "scratchpadcheck: 1 files, 0 raw scratchpad literals\n", ""))
+        self.assertEqual(self.run_gate("--fix"), (0, "scratchpadcheck: wrapped 0 literals in 0 files\n", ""))
+        self.assertEqual(path.read_bytes(), fixed)
+
     def test_raw_literal_and_fix(self):
         path = self.write_source("\nunsigned addr = 0x1F800010;\n")
         self.assertEqual(

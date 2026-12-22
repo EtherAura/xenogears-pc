@@ -10,6 +10,7 @@ import io
 import json
 import os
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -144,6 +145,18 @@ class Tree(unittest.TestCase):
 
 
 class Producer(Tree):
+    def test_elf_section_indices(self):
+        # Both sections in elf32 have the same (empty) name. A weak alias has a different nm type.
+        obj = self.root / "pair.o"
+        data = elf32([("first", 0, 4, OBJECT, GLOBAL, 1), ("second", 0, 4, OBJECT, GLOBAL, 2),
+                      ("weak", 0, 4, OBJECT, 2, 1)])
+        with mock.patch("subprocess.run") as run:
+            run.return_value.stdout = "0 D first\n0 D second\n0 V weak\n"
+            obj.write_bytes(data)
+            self.assertEqual(pc_link.c_object_names(pc_link.nm([str(obj)])[3]), {"first", "second"})
+            obj.write_bytes(data[:8])  # nm succeeded but the section table cannot be read
+            self.assertEqual(pc_link.c_object_names(pc_link.nm([str(obj)])[3]), {"first", "second", "weak"})
+
     def test_reads_global_data_symbols_only(self):
         got = read_ps1_objects("us", MODULES)
         self.assertEqual(got["main"], [("D_one", 0x80020000, 8), ("D_one_alias", 0x80020000, 8),
@@ -240,6 +253,54 @@ class Schema(Tree):
 
 
 class Consumer(Tree):
+    def test_elf_data_aliases(self):
+        source = ("int counter = 1;\n"
+                  "int *cursor = &counter;\n"
+                  'extern int counter_alias __attribute__((alias("counter")));\n')
+        ps1_elf(self.ver, "main").write_bytes(elf32([
+            ("counter", 0x100, 4, OBJECT, GLOBAL, 1), ("counter_alias", 0x100, 4, OBJECT, GLOBAL, 1),
+            ("cursor", 0x104, 4, OBJECT, GLOBAL, 1)]))
+        obj = str(self.root / "pair.o")
+        for pic in (True, False):
+            flags = ["-fPIC", "-fno-semantic-interposition"] if pic else ["-fno-pie"]
+            subprocess.run(["gcc", "-O2", *flags, "-fcommon", "-fno-data-sections", "-x", "c", "-c", "-", "-o", obj],
+                           input=source, text=True, check=True)
+            _, _, _, where, _ = pc_link.nm([obj])
+            # Check the compiler's layout independently: with PIC both D symbols start at zero.
+            table = subprocess.run(["readelf", "-sW", obj], capture_output=True, text=True, check=True).stdout
+            sections = {p[7]: int(p[6]) for p in (line.split() for line in table.splitlines())
+                        if len(p) == 8 and p[6].isdigit()}
+            self.assertEqual(where["counter"][1], "D")
+            self.assertEqual(where["cursor"][1], "D")
+            self.assertEqual(where["counter_alias"][2], where["counter"][2])
+            self.assertEqual(sections["counter_alias"], sections["counter"])
+            if pic:
+                self.assertEqual((where["counter"][2], where["cursor"][2]), (0, 0))
+                self.assertNotEqual(sections["counter"], sections["cursor"])
+            else:
+                self.assertNotEqual(where["counter"][2], where["cursor"][2])
+                self.assertEqual(sections["counter"], sections["cursor"])
+            with self.subTest(pic=pic, check="aliases"):
+                self.assertEqual(pc_link.c_object_names(where), {"counter", "cursor"})
+
+            # A file written using just the nm triples lost cursor only in the PIC build.
+            self.data["main"] = {name: loc[:3] for name, loc in where.items()}
+            self.assertEqual(pc_link.data_residues(where), pc_link.data_residues(self.data["main"]))
+            old = parse_ps1_objects(self.facts_text(), self.ver, BOOT[self.ver], MODULES)
+            self.data["main"] = where
+            meta = parse_ps1_objects(self.facts_text(), self.ver, BOOT[self.ver], MODULES)
+            if pic:
+                with self.subTest(pic=pic, check="old facts"), self.assertRaisesRegex(Ps1ObjectsError, "another build's"):
+                    ps1_c_objects(self.ver, self.data, old)
+            else:
+                self.assertEqual(meta, old)
+            for route, facts in (("images", None), ("facts", meta)):
+                with self.subTest(pic=pic, check=route):
+                    placed = ps1_c_objects(self.ver, self.data, facts)
+                    placed.append(("main", "generated", 0x104, 4, ""))
+                    self.assertEqual(pc_link.overlapping_storage(placed, {"main": (0x100, 0x108)}),
+                                     ["main cursor 0x00000104+0x4 and main generated 0x00000104+0x4"])
+
     def test_same_check_input_both_ways(self):
         meta = parse_ps1_objects(self.facts_text(), self.ver, BOOT[self.ver], MODULES)
         from_images = ps1_c_objects(self.ver, self.data)

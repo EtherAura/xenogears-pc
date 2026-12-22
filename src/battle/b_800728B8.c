@@ -558,6 +558,12 @@ void battleDrawAPBar(void) {
             sBattleDialogWindow* w = battleDialogWindows[i];
 #ifdef PLATFORM_PC
             { int k; for (k = 0; k < w->m5A0_cornerCount; ++k) pcTextureClass(&(w->m0_corners[0])[k * 2 + w->m5A4_oddOrEven], PC_TEX_HUD); }
+            { int k; for (k = 0; k < 2; ++k) {
+                pcTextureClass(&w->m280_leftEdge[k][w->m5A4_oddOrEven], PC_TEX_HUD);
+                pcTextureClass(&w->m320_rightEdge[k][w->m5A4_oddOrEven], PC_TEX_HUD);
+                pcTextureClass(&w->m140_topEdge[k][w->m5A4_oddOrEven], PC_TEX_HUD);
+                pcTextureClass(&w->m1E0_bottomEdge[k][w->m5A4_oddOrEven], PC_TEX_HUD);
+            } }
 #endif
             battleRenderPolyArray(w->m0_corners[0], w->m5A0_cornerCount, w->m5A4_oddOrEven);
             AddPrim(D_800CCB04.m0_pCurrentBattleOT + 1, &w->m280_leftEdge[0][w->m5A4_oddOrEven]);

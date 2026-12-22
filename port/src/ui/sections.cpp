@@ -4791,6 +4791,10 @@ bool folderPicker(const char* id, char* buf, size_t size, int tag, const char* u
 }
 
 #ifdef XG_UI_SEARCH_TEST
+void startSearchTestKeyCapture(int button) {
+    startCapture(false, button, 0);
+}
+
 void startSearchTestGamepadCapture(int button) {
     startCapture(true, button, 0);
 }

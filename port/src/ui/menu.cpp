@@ -139,6 +139,7 @@ struct State {
     bool escapeFree;    // last frame nothing in the menu would take Esc or B
     PadMenuInput padInput;
     bool padQuiet;      // opened with gamepad buttons held: no gamepad navigation until all are let go
+    bool bindClosed;    // Bind consumed a press since the last button sample
     bool look;          // the picture alone (lookAtPicture): shaders.cpp's bar, no panel, no dim
     bool naming;        // a name's own spelling (showNameEntry): name_entry.cpp's screen, no panel
     ImGuiID listWindow; // the window holding the section list (its cursor is the red arrow)
@@ -674,6 +675,11 @@ void feedButtons(bool quiet) {
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
     bool typing = io.WantTextInput;
     st.padInput = padMenuInput(st.padQuiet);
+    // Bind owns presses through the sample that sees the new mapping. Record
+    // held buttons in navDown and squareDown, but only send releases, so a
+    // held direction cannot start repeating when the popup closes.
+    const bool binding = capturing() || st.bindClosed;
+    st.bindClosed = false;
     // Confirm and cancel swapped since the last frame (the Control scheme row, F1 > Controls): the button that
     // chose the swap is still held and now means the other one, which is no press (Cross held after choosing
     // the Japanese layout would go Back). A release still reaches ImGui.
@@ -683,13 +689,13 @@ void feedButtons(bool quiet) {
     lastConfirm = confirm;
     for (int i = 0; i < NAV_BUTTONS; i++) {
         bool down = buttonHeld(padButton(navButtons[i].button), typing);
-        menu::feedNavButton(io, navButtons[i].key, down, navDown[i], quiet, swapped);
+        menu::feedNavButton(io, navButtons[i].key, down, navDown[i], quiet, swapped || binding);
     }
     // Square resets the row the cursor is on (options.h): read here, not
     // given to ImGui (its gamepad Square is the windowing button).
     static bool squareDown;
     bool square = buttonHeld(padButton("square"), typing);
-    st.squarePressed = square && !squareDown && !quiet;
+    st.squarePressed = square && !squareDown && !quiet && !binding;
     squareDown = square;
     float stick = st.padInput.rightY;
     stick = fabsf(stick) < 0.25f ? 0.0f : stick;
@@ -3103,6 +3109,7 @@ extern "C" int uiEvent(const SDL_Event* e) {
         return 0;
     }
     if (capturing() && captureEvent(e)) {
+        if (!capturing()) st.bindClosed = true;
         return 1;
     }
     // The touch pad drawn over the menu (frame()): a finger on one of its

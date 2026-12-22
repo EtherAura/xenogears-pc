@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DIRS = ["src", "include", "engine/src", "engine/include", "port/src"]
 SUFFIXES = {".c", ".h", ".cpp", ".inc"}
 # 0x1F800000-0x1F800FFF: the scratchpad (1 KB) and the unmapped rest of its page.
-LITERAL = re.compile(r"\b0x1[fF]800[0-9a-fA-F]{3}[uUlL]*\b")
+LITERAL = re.compile(r"\b0[xX]0*1[fF]800[0-9a-fA-F]{3}[uUlL]*\b")
 WRAPPER = re.compile(r"\bPSX_SCRATCH\b")
 SPACE = re.compile(r"(?:\s+|//[^\n]*|/\*.*?\*/)*", re.DOTALL)
 BASE_LINE = re.compile(r"^\s*#\s*define\s+PSX_SCRATCH_BASE\b")
