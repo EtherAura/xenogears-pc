@@ -2238,6 +2238,150 @@ def movie_row_checks(fixtures: fx.Fixtures, exe: Path, work: Path, check) -> Non
     except fx.Broken as e:
         check(False, "control raw-format: the changed copy builds and runs to the end", str(e))
 
+
+# The key bindings' key names and the key-capture note (sections.cpp keyLabel and captureEvent): production
+# sections.cpp over the real SDL's names (every scancode SDL names), l10nText a catalog written from a built-in .po as
+# the movie rows' (movie_catalog), with a context's fallback to the word alone; padKeyReserved true for three keys.
+KEYS_FX = r"""
+@INCLUDES@
+#include <fstream>
+#include <map>
+#include <string>
+static std::map<std::string, std::string> catalog;
+static const char* lookup(const std::string& context, const char* english) {
+    auto hit = catalog.find(context + '\t' + english);
+    if (hit == catalog.end() && !context.empty()) hit = catalog.find(std::string("\t") + english);
+    return hit != catalog.end() ? hit->second.c_str() : english;
+}
+static const SDL_Scancode reserved[] = {SDL_SCANCODE_RETURN, SDL_SCANCODE_A, SDL_SCANCODE_F1};
+extern "C" {
+long fixtureStub(const char*) { return 0; }
+const char* l10nText(const char* key) {
+    const char* end = strchr(key, '\x04');
+    return end ? lookup(std::string(key, end), end + 1) : lookup("", key);
+}
+const char* l10nTextIn(const char* context, const char* english) { return lookup(context, english); }
+int padKeyReserved(SDL_Scancode key) {
+    for (SDL_Scancode k : reserved)
+        if (k == key) return 1;
+    return 0;
+}
+}
+int main(int argc, char** argv) {
+    if (argc == 2) {
+        std::ifstream in(argv[1]);
+        std::string line;
+        while (std::getline(in, line)) {
+            size_t a = line.find('\t'), b = a == std::string::npos ? a : line.find('\t', a + 1);
+            if (b != std::string::npos) catalog[line.substr(0, b)] = line.substr(b + 1);
+        }
+    }
+    for (int k = 1; k < SDL_SCANCODE_COUNT; ++k) {
+        const char* name = SDL_GetScancodeName((SDL_Scancode)k);
+        if (name != nullptr && name[0] != '\0') printf("name\t%s\t%s\n", name, menu::keyLabel((SDL_Scancode)k));
+    }
+    for (SDL_Scancode k : reserved) {
+        menu::cap.active = true;
+        menu::cap.gamepad = false;
+        menu::cap.note[0] = '\0';
+        SDL_Event e{};
+        e.type = SDL_EVENT_KEY_DOWN;
+        e.key.scancode = k;
+        menu::captureEvent(&e);
+        printf("note\t%s\t%s\n", SDL_GetScancodeName(k), menu::cap.note);
+    }
+    return 0;
+}
+"""
+fx.TEMPLATES["keys"] = KEYS_FX
+fx.SOURCES["keys"] = [SECTIONS]
+KEY_CONTEXT = "key"
+KEY_NOTE = "%s is a hotkey: choose another key."
+# sections.cpp's translated key name and note, and the previous code (SDL's English name, the English note).
+KEY_OLD = (('? trc("key", name) : "?";', '? name : "?";'),
+           ('tr("%s is a hotkey: choose another key."), keyLabel(k));',
+            '"%s is a hotkey: choose another key.", SDL_GetScancodeName(k));'))
+
+
+def key_rows(exe: Path, catalog: Path | None) -> tuple[dict[str, str], dict[str, str]]:
+    p = fx.run([exe, *([catalog] if catalog else [])], 120, env={"PATH": "/usr/bin:/bin"})
+    if p.returncode != 0:
+        raise fx.Broken(f"key names probe: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+    names: dict[str, str] = {}
+    notes: dict[str, str] = {}
+    for f in (line.split("\t") for line in p.stdout.splitlines()):
+        if len(f) == 3 and f[0] in ("name", "note"):
+            (names if f[0] == "name" else notes)[f[1]] = f[2]
+    return names, notes
+
+
+def key_case_checks(names: dict[str, str], notes: dict[str, str], entries: dict[str, str], note: str, name: str,
+                    check) -> None:
+    """Every SDL name shown as its msgctxt "key" entry (none: unchanged, never another sense's word), Return and Escape
+    among them, a one-character name and F1 unchanged, and the capture note's sentence around the shown name."""
+    check(len(names) > 100 and all(n in names for n in ("Return", "Escape", "A", "F1")),
+          f"Key names {name}: the probe lists SDL's names", repr(sorted(names)[:12]))
+    wrong = {n: s for n, s in names.items() if s != entries.get(n, n)}
+    check(not wrong, f"Key names {name}: every key name shows its \"key\" entry, any other unchanged",
+          repr(sorted(wrong.items())[:12]))
+    for n in ("Return", "Escape"):
+        check(names.get(n) == entries.get(n, n), f"Key names {name} {n}: shown as {entries.get(n, n)!r}",
+              repr(names.get(n)))
+    for n in ("A", "F1"):
+        check(names.get(n) == n, f"Key names {name} {n}: unchanged", repr(names.get(n)))
+    for n in ("Return", "A", "F1"):
+        want = note % entries.get(n, n)
+        check(notes.get(n) == want, f"Key capture note {name} {n}: {want!r}", repr(notes.get(n)))
+
+
+def key_name_checks(fixtures: fx.Fixtures, exe: Path, work: Path, check) -> None:
+    prefix = KEY_CONTEXT + l10n.CONTEXT_END
+    table = sorted(k[len(prefix):] for k in l10n.extract([SECTIONS]) if k.startswith(prefix))
+    check("Return" in table and "Escape" in table
+          and not any(len(n) == 1 or (n[0] == "F" and n[1:].isdigit()) for n in table),
+          "Key names: sections.cpp's table names the word keys, no one-character name or F key", repr(table))
+    names, notes = key_rows(exe, None)
+    key_case_checks(names, notes, {}, KEY_NOTE, "English", check)
+    translated: dict[str, tuple[dict[str, str], str]] = {}
+    for lang in ("ja", "de"):
+        po = [e for e in l10n.read_po(l10n.LANG_DIR / f"{lang}.po") if not e.obsolete and l10n.usable(e) is None]
+        entries = {e.msgid: e.msgstr for e in po if e.msgctxt == KEY_CONTEXT}
+        note = next((e.msgstr for e in po if not e.msgctxt and e.msgid == KEY_NOTE), KEY_NOTE)
+        missing = [n for n in table if n not in entries]
+        check(not missing and note != KEY_NOTE and entries.get("Return") not in (None, "Return")
+              and entries.get("Escape") not in (None, "Escape"),
+              f"Key names {lang}: the catalog translates the table's names and the capture note", repr(missing))
+        translated[lang] = (entries, note)
+        names, notes = key_rows(exe, movie_catalog(work, lang))
+        key_case_checks(names, notes, entries, note, lang, check)
+    # Control: the previous code (SDL's English name, the English note) fails the translated cases, and only those.
+    text = SECTIONS.read_text(encoding="utf-8")
+    if any(text.count(new) != 1 for new, _ in KEY_OLD):
+        check(False, "control raw-key-names: keyLabel's trc() and the note's tr() are in sections.cpp once")
+        return
+    raw = text
+    for new, old in KEY_OLD:
+        raw = raw.replace(new, old)
+    copy = work / "raw-key-names-sections.cpp"
+    copy.write_text(raw, encoding="utf-8")
+    try:
+        old_exe, _ = fixtures.build("keys", "raw-key-names", {SECTIONS: copy})
+        for lang, (entries, note) in translated.items():
+            missed: list[str] = []
+            names, notes = key_rows(old_exe, movie_catalog(work, lang))
+            key_case_checks(names, notes, entries, note, lang,
+                            lambda ok, what, detail="": None if ok else missed.append(what))
+            check(len(missed) == 6 and not any(m.endswith(": unchanged") or "probe lists" in m for m in missed),
+                  f"control raw-key-names: the previous code fails the translated {lang} names and notes (only those)",
+                  "; ".join(missed))
+        missed = []
+        names, notes = key_rows(old_exe, None)
+        key_case_checks(names, notes, {}, KEY_NOTE, "English",
+                        lambda ok, what, detail="": None if ok else missed.append(what))
+        check(not missed, "control raw-key-names: the previous code shows the same English", "; ".join(missed))
+    except fx.Broken as e:
+        check(False, "control raw-key-names: the changed copy builds and runs to the end", str(e))
+
 MUTANTS = [
     ("missing-key", OPTIONS, 'add("dialogue_backlog", N_("Dialogue backlog")',
      'add("dialogue_backlog_gone", N_("Dialogue backlog")', "keys: every key a row of sections.cpp or options.cpp names"),
@@ -3748,6 +3892,9 @@ def main() -> int:
         movies_exe, n = fixtures.build("movies", "movies")
         print(f"      movies fixture: production movies.cpp, {n} generated stubs")
         movie_row_checks(fixtures, movies_exe, work, check)
+        keys_exe, n = fixtures.build("keys", "keys")
+        print(f"      keys fixture: production sections.cpp, {n} generated stubs")
+        key_name_checks(fixtures, keys_exe, work, check)
         wizard_render_scale_checks(fixtures, work, args.ver, check)
         source = SECTIONS.read_text(encoding="utf-8")
         stick = '    opt::group(N_("Camera stick"));\n'

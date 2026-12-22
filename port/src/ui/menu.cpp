@@ -707,14 +707,15 @@ void releaseButtons() {
     }
 }
 
-// The key a PS1 button has for the legend ("X"), or NULL.
+// The key a PS1 button has for the legend ("X"), or NULL: SDL's name in the
+// sense "key" (sections.cpp keyLabels).
 const char* buttonKeyName(const char* button) {
     int b = padButton(button);
     for (int slot = 0; b >= 0 && slot < PAD_KEYS; slot++) {
         SDL_Scancode k = ::padKey(b, slot);
         if (k != SDL_SCANCODE_UNKNOWN && !keyboardOwn(k)) {
             const char* name = SDL_GetScancodeName(k);
-            return name != NULL && name[0] != '\0' ? name : NULL;
+            return name != NULL && name[0] != '\0' ? trc("key", name) : NULL;
         }
     }
     return NULL;

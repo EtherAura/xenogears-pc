@@ -107,6 +107,9 @@ static void titleAscii(const uint8_t* title, char* out, size_t size) {
             ch = sjisPunct(b);
         }
         out[o++] = ch;
+        if (b == 0) {
+            break; /* the pair's second byte is the terminator: the title ends ('?' then) */
+        }
         i += 2;
     }
     out[o] = '\0';

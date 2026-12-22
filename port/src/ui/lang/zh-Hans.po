@@ -3721,6 +3721,256 @@ msgctxt "key"
 msgid "Esc"
 msgstr "Esc 键"
 
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Return"
+msgstr "Enter 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Escape"
+msgstr "Esc 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Backspace"
+msgstr "退格键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Tab"
+msgstr "Tab 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Space"
+msgstr "空格键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "CapsLock"
+msgstr "Caps Lock 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "PrintScreen"
+msgstr "Print Screen 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "ScrollLock"
+msgstr "Scroll Lock 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Pause"
+msgstr "Pause 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Insert"
+msgstr "Insert 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Home"
+msgstr "Home 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "PageUp"
+msgstr "Page Up 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "End"
+msgstr "End 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "PageDown"
+msgstr "Page Down 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Right"
+msgstr "右方向键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Left"
+msgstr "左方向键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Down"
+msgstr "下方向键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Up"
+msgstr "上方向键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Numlock"
+msgstr "Num Lock 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad /"
+msgstr "小键盘 /"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad *"
+msgstr "小键盘 *"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad -"
+msgstr "小键盘 -"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad +"
+msgstr "小键盘 +"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad Enter"
+msgstr "小键盘 Enter"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 1"
+msgstr "小键盘 1"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 2"
+msgstr "小键盘 2"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 3"
+msgstr "小键盘 3"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 4"
+msgstr "小键盘 4"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 5"
+msgstr "小键盘 5"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 6"
+msgstr "小键盘 6"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 7"
+msgstr "小键盘 7"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 8"
+msgstr "小键盘 8"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 9"
+msgstr "小键盘 9"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 0"
+msgstr "小键盘 0"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad ."
+msgstr "小键盘 ."
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Application"
+msgstr "应用键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Menu"
+msgstr "菜单键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Left Ctrl"
+msgstr "左 Ctrl 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Left Shift"
+msgstr "左 Shift 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Left Alt"
+msgstr "左 Alt 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Left GUI"
+msgstr "左 GUI 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Right Ctrl"
+msgstr "右 Ctrl 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Right Shift"
+msgstr "右 Shift 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Right Alt"
+msgstr "右 Alt 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Right GUI"
+msgstr "右 GUI 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Again"
+msgstr "Again 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Cancel"
+msgstr "Cancel 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Clear"
+msgstr "Clear 键"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Stop"
+msgstr "Stop 键"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "%s is a hotkey: choose another key."
+msgstr "%s 是快捷键：请选择其他键。"
+
 #: port/src/extras/shell.cpp
 msgid "Bookmark deleted"
 msgstr "书签已删除"
@@ -13574,3 +13824,58 @@ msgstr "COM 扮演游戏原有的纸牌对手之一，由易到难排列。"
 #: port/src/ui/arena.cpp
 msgid "Nothing won or lost is kept. After a game, choose Rematch or Leave."
 msgstr "赢得或输掉的东西都不会保留。每局结束后，选择 Rematch 或 Leave。"
+
+#: port/src/ui/arena.cpp
+#, c-format
+msgid "Player 1: %s. Player 2: the keyboard%s%s."
+msgstr "玩家 1：%s。玩家 2：键盘%s%s。"
+
+#: port/src/ui/arena.cpp
+#, c-format
+msgid "Player 1: the keyboard%s%s. Player 2: %s."
+msgstr "玩家 1：键盘%s%s。玩家 2：%s。"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players on this device. Player 2 plays the far side: Left and Right "
+"walk to the next card, L1 and R1 play it."
+msgstr "两名玩家在本设备上对战。玩家 2 在远侧：按左、右走到相邻的牌，按 L1 和 R1 出牌。"
+
+#: port/src/ui/arena.cpp
+msgid "One player against the COM."
+msgstr "一名玩家与 COM 对战。"
+
+#: port/src/ui/arena.cpp
+msgid "Player 2 plays as this card player."
+msgstr "玩家 2 扮演这位纸牌对手。"
+
+#: port/src/ui/arena.cpp
+msgid "Rock-paper-scissors"
+msgstr "猜拳"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The Lahan house's rock-paper-scissors, against the husband. Choose Rock, "
+"Scissors or Paper before the count ends. The first to win five throws takes "
+"the match."
+msgstr "Lahan 民居里的猜拳，对手是那家的丈夫。在口令结束前选择石头、剪刀或布。先赢 5 次的一方获胜。"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players on this device. Player 2 is the husband. Both choose unseen: Up "
+"for Rock, Left or Right for Scissors, Down for Paper. A player who chooses "
+"nothing in time loses the throw."
+msgstr "两名玩家在本设备上对战。玩家 2 是那家的丈夫。双方的选择互不可见：上为石头，左或右为剪刀，下为布。没有及时选择的一方输掉这一次。"
+
+#: port/src/ui/arena.cpp
+msgid "Metronome"
+msgstr "节拍器"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The Metronome Piggy Bank in Nortune. Stop the arm in the middle: it stops a "
+"moment after the press. After each stop the bank asks whether to go on. The "
+"match ends when you stop there, and its result is your longest run of hits."
+msgstr ""
+"Nortune "
+"的节拍器存钱罐。让摆杆停在正中：按下按键后，摆杆稍后才会停住。每次停住后，存钱罐会问是否继续。在那里选择不再继续，比赛即告结束，结果是最长的连续命中次数。"

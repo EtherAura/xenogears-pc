@@ -774,6 +774,39 @@ static void testMcs(void) {
     remove(path);
 }
 
+/* A lead byte whose second byte is the title's 00h terminator is '?' and ends
+ * the title: what follows in the 64-byte field is not listed (xg-krn92). */
+static const char* listedTitle(uint8_t* card, const uint8_t* bytes, size_t n) {
+    static CardSave saves[CARD_BLOCKS];
+    cardFormatImage(card);
+    int block = cardCreateFile(card, "BASLUS-00999TITLE", 1, NULL);
+    CHECK(block != 0);
+    uint8_t* title = card + block * CARD_BLOCK + 4;
+    memset(title, 0, 64 + 4);
+    memcpy(title, bytes, n);
+    CHECK(cardListSaves(card, saves, CARD_BLOCKS) == 1 && saves[0].block == block);
+    return saves[0].title;
+}
+
+static void testTitleTerminator(void) {
+    static uint8_t card[CARD_SIZE];
+    static const uint8_t pair[] = {0x82, 0x60, 0x82, 0x00, 'X', 'Y', 0x00};
+    static const uint8_t punct[] = {'A', 0x81, 0x00, 'B', 0x00};
+    CHECK(!strcmp(listedTitle(card, pair, sizeof(pair)), "A?"));
+    CHECK(!strcmp(listedTitle(card, punct, sizeof(punct)), "A?"));
+    /* The lead byte at offset 63, the field's last: the title ends there, the
+     * byte after the field is not its second byte. */
+    uint8_t last[65];
+    char want[65];
+    memset(last, 'A', 63);
+    last[63] = 0x82;
+    last[64] = 0x60;
+    memset(want, 'A', 63);
+    want[63] = '?';
+    want[64] = '\0';
+    CHECK(!strcmp(listedTitle(card, last, sizeof(last)), want));
+}
+
 /* ---- single saves, more files (xg-4ib56): built here, another game's
  * names, written to the current directory as card_savestest*. ---------- */
 
@@ -1570,6 +1603,7 @@ int main(int argc, char** argv) {
     testReader();
     testPack();
     testMcs();
+    testTitleTerminator();
     testMcsMultiBlock();
     testMcs54();
     testMcsMalformed();

@@ -27,30 +27,193 @@
  * black and changes field; "Really quit?" (Select) changes field with
  * neither set. XG_MINIGAME_END (port/src/system/minigame.h) makes the end
  * test's writes for a harness.
+ *
+ * The card game for two players (the match's terms): the second controller
+ * plays the opponent's side, with everything else the game's own. The COM is
+ * one routine of the opponent's actor (13, its routine 1): each pass it
+ * walks the opponent to one of its four cards and starts that card's routine
+ * to a pile, which is all player 1's own reader does for the cards on the
+ * near side. So in a two-player match that routine never runs (the script's
+ * table of routines names the actor's empty one in its place), and
+ * cardsPlayer2 does the same from the second pad:
+ *   - Left and Right walk the opponent to the next card that way, by the
+ *     actor's own "walk to" routine (5; the script's rules lesson uses it),
+ *     which reads its target every frame, so a turn takes at once; a
+ *     direction still held at a card walks on to the next. It walks about
+ *     as fast as player 1 runs (CARDS_PLAYER2_TIME);
+ *   - the pile buttons (player 1's: L1 or Square for the left pile, R1 or
+ *     Triangle for the right; the JP release's R1 or Circle) play the card
+ *     the opponent stands at, under the rules player 1's reader keeps: a
+ *     press counts once the button was let go since the last, waits three
+ *     frames for a card, and takes a card that is not already on its way. A
+ *     card is "stood at" over the same width as player 1's (55 either side).
+ * The rules, the draw on an empty place, "one-two" and the end are the
+ * script's for both sides. The result reads the same way round: the game's
+ * music and pose are player 1's win or loss, and the window names the winner.
+ *
+ * Rock-paper-scissors (field 7, the Lahan house): the husband's talk (actor
+ * 3, routine 2) is the whole game. The first talk asks ("It's 50G per
+ * challenge": "No thanks!" ends it there); each talk then plays to one
+ * decided throw (a tie throws again) and ends where it began, the field
+ * unchanged. A match is the first to MINIGAME_RPS_WINS throws, so the talks
+ * follow each other here (rpsTick): the talk is started as a press at the
+ * husband starts it, and once it has ended the throw is read from the gold
+ * the script moved (50G to the winner; the 15G it takes from a player who
+ * chose too late is the opponent's throw here), the score shows for a
+ * moment, and the next talk starts. The gold is put back before each talk.
+ * Player 1 starts at the table, where the talk's own walk takes him: the
+ * script walks him there in a straight line (a player who talks stands next
+ * to the husband), and from the door the room's furniture is in the way.
+ * Between two talks the player stays where the script left him (the lock
+ * its own START_CINEMATIC makes), and no press starts a talk in the room
+ * (the script's own "no talk" flag on the husband and the wife). "No
+ * thanks!" moves no gold: the match is left with no result.
+ *
+ * Rock-paper-scissors for two players: player 2 is the husband. The script
+ * draws his throw (field variable 0x408) before it asks player 1's, and the
+ * question is a choice in the husband's window: one a second player would
+ * watch being made. So while that choice is up (rpsThrowTick) a window of
+ * the port's stands on top of it, which takes the choice's cursor and its
+ * presses away (the dialogue gives both to the top window only), and each
+ * player chooses unseen, by where the throw stands in the window: Up the
+ * first, Left or Right the second, Down the third. The port's window says
+ * who has chosen, never what. Player 1's throw goes where the choice's
+ * confirm puts it (the line the script reads once the window has closed),
+ * player 2's into the variable; with both in, the window closes as a confirm
+ * closes it, and the script shows both throws, the shouts and the result as
+ * it always does. A player who chooses nothing before the count ends loses
+ * the throw: player 1 by the script's own "You were late!", player 2 by a
+ * throw player 1's beats; if neither chose, nothing is counted. The husband's
+ * answer to a throw repeated four times (three counters the script keeps) is
+ * off.
+ *
+ * The metronome (field 237, the "Metronome Piggy Bank", actor 23): its talk
+ * (routine 2) is the whole game. The first talk explains and asks: "Try it"
+ * starts the arm (actor 21: a swing of 29 steps, a step a frame, in the
+ * middle at steps 14, 28 and 29), "Forget it" ends the match there with no
+ * result. While the arm swings the story lets the player go, and a press at
+ * the bank starts the talk again: the stop. The arm takes two more steps
+ * before the talk tests it, so a hit is pressed two steps before the middle.
+ * The talk pays, counts the run of hits and its messages, and asks whether
+ * to go on: "Once more" lets the arm swing on from where it stopped, "Stop
+ * already!" ends the talk, and here the match, whose result is the longest
+ * run (the script's own count, variable 0x208).
+ * Nothing of that is done here: the press is found, the talk started and
+ * the arm tested by the game's own code, as in the story. The match only
+ * starts the first talk, stands the player at the bank, facing it, and keeps
+ * him there: the frame's buttons to walk, jump, board a Gear and open the
+ * menu or the map are taken out of the field's pad words before the scripts
+ * read them (metronomeTick), and no other actor's talk starts (the script's
+ * own "no talk" flag).
  */
 #include "common.h"
 #include "psyq.h"
 #include "field/field.h"
 #include "main/dialog.h"
+#include "main/game_state.h"
 #include "pc_arena.h"
 #include "pc_backlog.h"
 #include "pc_game.h"
 #include "pc_host.h"
 #include "pc_minigame.h"
 
+#define CARDS_FIELD 321
 #define CARDS_PHASE 0x42E /* 3 play, 6 the game is over (the result handler runs) */
 #define CARDS_PLAYER_OUT 0x456
 #define CARDS_OPPONENT_OUT 0x454
+#define CARDS_OPPONENT 13        /* the opponent's actor: routine 1 the COM, 2 nothing, 5 a walk to the target */
+#define CARDS_OPPONENT_WALK 5
+#define CARDS_TARGET_X 0x474     /* the "walk to" routines' target */
+#define CARDS_TARGET_Z 0x476
+#define CARDS_OPPONENT_CARDS 27  /* its four cards' actors, left to right */
+#define CARDS_OPPONENT_BUSY 0x434 /* a card of its hand is on its way (a word a card) */
+#define CARDS_TO_LEFT 6          /* a card's routines: to the left pile, to the right (an empty place draws) */
+#define CARDS_TO_RIGHT 5
+#define CARDS_ROW_Z 260          /* where the opponent stands to play (it waits at 0, 310) */
+#define CARDS_NEAR_Z 132         /* a card is stood at between these, */
+#define CARDS_FAR_Z 308
+#define CARDS_REACH 55           /* this far either side of it: player 1's own widths, on the far side */
+#define CARDS_PRESS_FRAMES 3     /* a press waits this long for a card (the readers' WAIT 3) */
+/* The opponent's time scale under player 2: Queenie's, the fastest of the game's walking opponents.
+ * Measured in the field's frames: a script's walk moves 1280 / the time scale a frame (20 at 64) after
+ * a first frame of that squared / 6.25 (64), player 1's character 4096 / its own (17.3 walking at 236;
+ * 24.6 with the run button, at 166). So from the middle of one card player 2 is at the next (in its
+ * reach, 99 away) in 3 frames where player 1 runs that far in 5, though player 1 may wait between two
+ * cards, whose reaches are 44 apart; the row's length takes player 2 18 frames and player 1 19. */
+#define CARDS_PLAYER2_TIME 64
+#define PAD_LEFT 0x8000          /* the script's pad word */
+#define PAD_RIGHT 0x2000
+#if VERSION_JP
+#define PAD_LEFT_PILE 0x84       /* L1 or Square */
+#define PAD_RIGHT_PILE 0x28      /* R1 or Circle */
+#else
+#define PAD_LEFT_PILE 0x14       /* L1 or Square */
+#define PAD_RIGHT_PILE 0x88      /* R1 or Triangle */
+#endif
+
+#define RPS_FIELD 7
+#define RPS_PLAYER 1
+#define RPS_PLAYER_X 196 /* where the talk's own walk takes player 1 */
+#define RPS_PLAYER_Z (-52)
+#define RPS_WIFE 2
+#define RPS_HUSBAND 3        /* the opponent: his talk (routine 2) is the game */
+#define RPS_TALK 2
+#define RPS_TALK_PRIORITY 3  /* a talk's, as a press starts one (startScriptsForCollisions) */
+#define RPS_GOLD 1000        /* before each talk: the stake is 50G (minigame.c's start has the same) */
+#define RPS_SCORE_FRAMES 45  /* the score between two talks */
+#define RPS_LATE 15          /* what the script takes from a player 1 who chose too late */
+#define RPS_THROW 0x408      /* the husband's throw: 0 rock, 1 scissors, 2 paper */
+#define RPS_REPEATS 0x40C    /* three words: player 1's same throws in a row, a throw each */
+#define RPS_THROW_LINE 1     /* the throw's choice: three lines from the window's second */
+#define RPS_NOTICE_Y 168     /* the two players' notice, under the table */
+/* A throw's directions, by where the throw stands in the window: Up, Left or Right, Down. No face
+ * button is one: player 1's confirm answers the husband's lines up to the throw. */
+#define RPS_PADS {0x1000, 0xA000, 0x4000}
+#define METRO_FIELD 237
+#define METRO_BANK 23       /* the "Metronome Piggy Bank": its talk (routine 2) is the game */
+#define METRO_TALK 2
+#define METRO_SWINGS 0x400  /* 1 while the arm swings */
+#define METRO_RUN 0x20A     /* the hits in a row */
+#define METRO_BEST 0x208    /* the longest run */
+#define METRO_OUT 0x408     /* the arm's four counters, seven steps each: out, */
+#define METRO_BACK 0x404    /* back to the middle, */
+#define METRO_OUT2 0x40A    /* out the other way, */
+#define METRO_BACK2 0x406   /* and back to the middle */
+#define METRO_X (-43)       /* where the player stands: in front of the bank (at -43, 125) */
+#define METRO_Z 100
+#define PAD_WALK 0xF000     /* the field's pad words: the directions, */
+#define PAD_JUMP 0x80       /* the jump, */
+#define PAD_GEARS 0x3       /* L2 and R2 (together: the Gears), */
+#define PAD_MENU 0x10       /* the menu */
+#define PAD_MAP 0x100       /* and the map */
+
+#define FP_INT(x) ((x) >> 16) /* a position's whole part (16.16) */
+#define NO_TALK 0x20000      /* an actor's script flag: no press starts its talk (the script's op 0x2A sets it) */
+#define PLAYER_LOCKED 0xC000 /* the camera flags START_CINEMATIC sets and ENABLE_PLAYER_CONTROLS clears */
 
 enum { RESULT_NONE, RESULT_PLAYER1, RESULT_OPPONENT, RESULT_DRAW };
 
 #define SCREEN_W 0x140
 #define SCREEN_H 0xE0
-#define HEAD 20 /* the result's line */
+#define HEAD 24 /* the result's line */
 #define FADE_IN 30 /* frames */
 
 extern DialogWindow gDialogWindows[4];
 extern s32 g_frameOddOrEven;
+extern u16 padButtonForScriptsPad1; /* the second pad's buttons, in the script's pad word */
+extern u16 padButtonForScripts;     /* this frame's pad words: held, */
+extern u16 padButtonForDialogs;     /* newly pressed, */
+extern u16 g_padButtonForField;     /* and pressed with its repeat */
+extern s32 g_playerControlledActor;
+extern s32 fieldMapNumber;
+extern FieldBss_800AF880 fieldSceneState; /* its actors: m290_actorArray */
+extern GameState* pKernelGameState;
+extern u8 g_menuDisabled[]; /* [0] the menu, [1] the compass */
+extern s16 fieldRandomBattleVar; /* -1: a scene has the player (no walk, no jump, no talk started) */
+s32 isScriptAlreadyRunning(sFieldScriptEntity* entity, s32 scriptIndex); /* -1: it is */
+void setCurrentActor2DPosition(s32 posX, s32 posZ);
+s32 pcPadHeldRemappedPort(s32 port); /* src/main/pad.c */
+void spriteActorSetTimeScale(SpriteActorCore* actor, s32 timeScale);
 s32 getVariable(s32 varIndex);
 void setVar(s32 varIndex, s32 value);
 s32 findFreeDialogWindow(void);
@@ -58,15 +221,34 @@ s32 allocateDialogWindow(void);
 s32 createDialogWindow(s16 x, s16 y, s32 dialogIndex, s32 windowIndex, s32 width, s32 height, s32 fieldActorId,
                        s32 actorId, s32 mode, u32 flags, u32 flags2);
 void flagWindowOpenBF(s32 bit);
+s32 releaseDialogWindow(s16 index);
 void setupRGBFaderSlot0_fadeIn(s32 steps);
 void softReboot(void); /* src/main/kernel.c */
 
-static s32 over;   /* the script asked to leave the field: 1 the prompt is due, 2 it is up */
+static s32 over;   /* the match's game is over: 1 the prompt is due, 2 it is up */
 static s32 result; /* RESULT_* */
-static s32 window; /* the prompt's dialogue window */
+static s32 window; /* the port's dialogue window: the prompt's, a counted match's score, the two players' notice */
+static s32 notice; /* the score's or the notice's window is up */
+static s32 score[2]; /* a counted match: the throws player 1 won, the opponent's */
+static s32 rps;       /* rock-paper-scissors: 0 a talk is due, 1 it runs, 2 the score shows */
+static s32 rpsFrames; /* frames the score still shows */
+static s32 rpsPlaced; /* player 1 stands at the table */
+static s32 rpsThrow;  /* two players: a throw's choice is up */
+static s32 rpsPick[2]; /* each player's throw: 0 rock, 1 scissors, 2 paper, -1 none yet */
+static u16 rpsHeld[2]; /* each pad's buttons a frame ago */
+static s32 rpsShown;   /* the notice as printed: bit p once player p + 1 had chosen */
+static s32 noticeChars; /* the notice's width in narrow characters */
+static s32 metro;        /* the metronome: 1 its first talk was started */
+static s32 metroSwings;  /* the arm swung a frame ago */
+static s32 metroWaits;   /* the arm swings and no talk runs: the bank waits for a press */
+static s32 metroStops;   /* the stops made */
+static s32 metroStopped; /* the step the arm stopped at */
+static s32 metroLogged;  /* the stops whose outcome is logged */
 static u8 text[HEAD + 2 * (PC_PROMPT_CHARS + 1) + 2];
 static s32 shownPick[2];
 static s32 shownReady[2];
+static s32 pressFree[2]; /* player 2's pile buttons (left, right): let go since the last press */
+static s32 pressAsks[2]; /* frames a press still waits for a card */
 
 /* The minigame's result as its script left it. */
 static s32 readResult(s32 game) {
@@ -78,6 +260,14 @@ static s32 readResult(s32 game) {
     return RESULT_NONE;
 }
 
+/* The match's game is over with this result: the prompt is due. */
+static void matchOver(s32 r) {
+    over = 1;
+    result = r;
+    pcArenaLog("minigame over at vblank %u: result %d (1 player 1, 2 the opponent, 3 a draw, 0 none)", hwVSyncCount(),
+               result);
+}
+
 int pcMinigameHoldsFieldChange(void) {
     s32 game = pcMinigameMatch(NULL);
 
@@ -85,16 +275,20 @@ int pcMinigameHoldsFieldChange(void) {
         return 0;
     }
     if (over == 0) {
-        over = 1;
-        result = readResult(game);
-        pcArenaLog("minigame over at vblank %u: result %d (1 player 1, 2 the opponent, 3 a draw, 0 none)",
-                   hwVSyncCount(), result);
+        matchOver(readResult(game));
     }
     return 1;
 }
 
 int pcMinigamePromptOn(void) {
-    return over == 2;
+    return over == 2 || notice;
+}
+
+/* The match is for two players. */
+static s32 twoPlayers(void) {
+    s32 terms = 0;
+
+    return pcMinigameMatch(&terms) >= 0 && MINIGAME_TERMS_TWO_PLAYERS(terms);
 }
 
 /* The window's text: the result's line, if there was one, then the prompt's. */
@@ -106,13 +300,58 @@ static void buildText(void) {
         "", "Player 1 wins", "COM wins", "Draw",
 #endif
     };
+    const char* head = heads[result];
     s32 pick[2];
     s32 ready[2];
     s32 players;
     s32 n;
     s32 p;
 
-    n = pcArenaPromptWord(text, HEAD, heads[result]);
+    if (result == RESULT_OPPONENT && twoPlayers()) {
+#if VERSION_JP
+        head = "PLAYER 2";
+#else
+        head = "Player 2 wins";
+#endif
+    }
+    if (result != RESULT_NONE && pcMinigameMatch(NULL) == MINIGAME_METRONOME) {
+        /* one player and the arm: the result is the longest run */
+        char count[12];
+        s32 best = getVariable(METRO_BEST) & 0xFFFF;
+        s32 digits = 0;
+        s32 i;
+
+#if VERSION_JP
+        n = pcArenaPromptWord(text, HEAD, "RECORD");
+#else
+        n = pcArenaPromptWord(text, HEAD, "Longest run");
+#endif
+        for (i = best; i != 0 || digits == 0; i /= 10) {
+            digits++;
+        }
+        count[0] = ' ';
+        count[1] = ' ';
+        count[2 + digits] = 0;
+        for (i = best; digits != 0; i /= 10) {
+            count[1 + digits--] = '0' + i % 10;
+        }
+        n += pcArenaPromptWord(text + n, HEAD - n, count);
+    } else {
+        n = pcArenaPromptWord(text, HEAD, head);
+    }
+    if (n != 0 && score[0] + score[1] != 0) {
+        /* a counted match: the winner's throws to the loser's */
+        char count[8];
+        s32 winner = result == RESULT_OPPONENT;
+
+        count[0] = ' ';
+        count[1] = ' ';
+        count[2] = '0' + score[winner];
+        count[3] = '-';
+        count[4] = '0' + score[!winner];
+        count[5] = 0;
+        n += pcArenaPromptWord(text + n, HEAD - n, count);
+    }
     pcArenaPromptLines(text + n, (s32)sizeof(text) - n);
     if (n == 0) {
         /* no result: the first line is the first player's (its new line goes) */
@@ -128,26 +367,12 @@ static void buildText(void) {
     }
 }
 
-/* The prompt begins in a free window, in the middle of the screen. */
-static s32 openPrompt(void) {
-    s32 pick[2];
-    s32 ready[2];
-    s32 players;
-    s32 lines;
-    s32 units;
-    s32 x;
-    s32 y;
+/* A window for `text`, `chars` narrow characters wide, centred across the
+ * screen with its top at y. */
+static void openWindow(s32 chars, s32 lines, s32 y) {
+    s32 units = chars * 2 + 1; /* a narrow character is 2 of the window's 4-pixel units */
+    s32 x = (SCREEN_W - (units * 4 + 0x10)) / 2;
 
-    if (findFreeDialogWindow() != 0) {
-        return 0; /* the script's own windows hold all four: once one closes */
-    }
-    pcArenaPromptBegin(1); /* against the COM: player 1 alone */
-    pcArenaPromptState(pick, ready, &players);
-    buildText();
-    lines = players + (result != RESULT_NONE);
-    units = pcArenaPromptChars() * 2 + 1; /* a narrow character is 2 of the window's 4-pixel units */
-    x = (SCREEN_W - (units * 4 + 0x10)) / 2;
-    y = (SCREEN_H - (lines * 14 + 0x10)) / 2;
     window = allocateDialogWindow();
     gDialogWindows[window].m40C_flags = 1;
     /* placed (mode 3), by the field's first actor, with no portrait (2) and never closed for its speaker (1) */
@@ -156,33 +381,86 @@ static s32 openPrompt(void) {
     pcFieldDialogWide(window, x, x, units);
     gDialogWindows[window].mA8_dialogPointer = text;
     gDialogWindows[window].m18_text.m68_charsPerStep = 0xFF; /* a whole line a step */
-    if (pcBacklogIgnore) pcBacklogIgnore(&gDialogWindows[window].m18_text); /* the port's prompt: not the game's text */
+    if (pcBacklogIgnore) pcBacklogIgnore(&gDialogWindows[window].m18_text); /* the port's text: not the game's */
+}
+
+/* The prompt begins in a free window, in the middle of the screen. */
+static s32 openPrompt(void) {
+    s32 pick[2];
+    s32 ready[2];
+    s32 players;
+    s32 lines;
+
+    if (findFreeDialogWindow() != 0) {
+        return 0; /* the script's own windows hold all four: once one closes */
+    }
+    pcArenaPromptBegin(!twoPlayers()); /* against the COM: player 1 alone */
+    pcArenaPromptState(pick, ready, &players);
+    buildText();
+    lines = players + (result != RESULT_NONE);
+    openWindow(pcArenaPromptChars(), lines, (SCREEN_H - (lines * 14 + 0x10)) / 2);
     setupRGBFaderSlot0_fadeIn(FADE_IN); /* a result's fade to black covers the windows too: the field as the game ended it, back */
     return 1;
 }
 
-/* The window again with the lines as they are now, when they changed and the
- * last text is printed. */
-static void promptUpdate(void) {
+/* A counted match's score between two throws, in a window near the top:
+ *   Player 1  2 - 1  COM
+ * (JP: 1P, as the prompt's.) 1 once it is up. */
+static s32 openScore(void) {
+    char line[32];
+    s32 n = 0;
+    s32 i;
+#if VERSION_JP
+    static const char first[] = "1P";
+    const char* second = twoPlayers() ? "2P" : "COM";
+#else
+    static const char first[] = "Player 1";
+    const char* second = twoPlayers() ? "Player 2" : "COM";
+#endif
+
+    if (findFreeDialogWindow() != 0) {
+        return 0;
+    }
+    for (i = 0; first[i] != 0; i++) {
+        line[n++] = first[i];
+    }
+    line[n++] = ' ';
+    line[n++] = ' ';
+    line[n++] = '0' + score[0];
+    line[n++] = ' ';
+    line[n++] = '-';
+    line[n++] = ' ';
+    line[n++] = '0' + score[1];
+    line[n++] = ' ';
+    line[n++] = ' ';
+    for (i = 0; second[i] != 0; i++) {
+        line[n++] = second[i];
+    }
+    line[n] = 0;
+    pcArenaPromptWord(text, (s32)sizeof(text), line);
+    openWindow(n, 1, 24);
+    notice = 1;
+    return 1;
+}
+
+static void closeNotice(void) {
+    if (notice) {
+        releaseDialogWindow(window);
+        notice = 0;
+    }
+}
+
+/* The port's window is open and its last text printed: a new text may go in. */
+static s32 printed(void) {
+    return gDialogWindows[window].m408_openAnimationCounter == 0 && (gDialogWindows[window].m18_text.m10_flags & 8) != 0;
+}
+
+/* The port's window with `text` as it is now, at once (the story above). */
+static void printAgain(void) {
     DialogWindow18* p = &gDialogWindows[window].m18_text;
     OTag scratch = 0; /* the steps' sprites go here; the frame's draw links them again */
-    s32 pick[2];
-    s32 ready[2];
-    s32 players;
     s32 i;
-    s32 changed = 0;
 
-    if (pcArenaPromptState(pick, ready, &players) != 1 || gDialogWindows[window].m408_openAnimationCounter != 0 ||
-        !(p->m10_flags & 8)) {
-        return;
-    }
-    for (i = 0; i < players; i++) {
-        changed |= pick[i] != shownPick[i] || ready[i] != shownReady[i];
-    }
-    if (!changed) {
-        return;
-    }
-    buildText();
     resetDialogWindow18(p);
     if (p->m82_queueCount == 0) {
         addDialogWindowsToOTSub2(p, text);
@@ -192,13 +470,35 @@ static void promptUpdate(void) {
     }
 }
 
+/* The window again with the lines as they are now, when they changed and the
+ * last text is printed. */
+static void promptUpdate(void) {
+    s32 pick[2];
+    s32 ready[2];
+    s32 players;
+    s32 i;
+    s32 changed = 0;
+
+    if (pcArenaPromptState(pick, ready, &players) != 1 || !printed()) {
+        return;
+    }
+    for (i = 0; i < players; i++) {
+        changed |= pick[i] != shownPick[i] || ready[i] != shownReady[i];
+    }
+    if (!changed) {
+        return;
+    }
+    buildText();
+    printAgain();
+}
+
 /* XG_MINIGAME_END: the game's end as its own script writes it (the card
  * game's end test, actor 16: whose cards are gone, then the phase), once the
  * game is being played, where that test runs ("Start!" waits for a press). */
 static void endAsked(void) {
     s32 r;
 
-    if (pcMinigameMatch(NULL) != MINIGAME_CARDS || getVariable(CARDS_PHASE) != 3 || (r = pcMinigameEndAsked()) == 0) {
+    if (getVariable(CARDS_PHASE) != 3 || (r = pcMinigameEndAsked()) == 0) {
         return;
     }
     if (r != RESULT_OPPONENT) {
@@ -210,12 +510,426 @@ static void endAsked(void) {
     setVar(CARDS_PHASE, 6);
 }
 
+/* A routine of an actor started as the script's RUN ASYNC starts one
+ * (OP_RUN_ENTITY_SCRIPT_ASYNC): in a free slot of the actor's, unless the
+ * routine runs already. 1 started. */
+static s32 runRoutine(s32 actor, s32 routine, s32 priority) {
+    sFieldScriptEntity* e = fieldSceneState.m290_actorArray[actor].m4C_scriptEntity;
+    s32 i;
+
+    if ((e->m4_flags & 0x100000) || isScriptAlreadyRunning(e, routine) == -1) {
+        return 0;
+    }
+    for (i = 0; i < 8; i++) {
+        if (e->m8C_scriptSlots[i].m4_x12_priority == 0xF && !e->m8C_scriptSlots[i].m4_x16) {
+            e->m8C_scriptSlots[i].m0_scriptPC = getScriptEntryPoint(actor, routine);
+            e->m8C_scriptSlots[i].m4_x12_priority = priority;
+            e->m8C_scriptSlots[i].m3_scriptIndex = routine;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The card game's second player, each frame of a two-player match (the
+ * story above). */
+static void cardsPlayer2(void) {
+    static const s16 cardX[4] = {-231, -77, 77, 231};
+    static const u16 pile[2] = {PAD_LEFT_PILE, PAD_RIGHT_PILE};
+    static const u8 routine[2] = {CARDS_TO_LEFT, CARDS_TO_RIGHT};
+    sFieldScriptEntity* e;
+    s32 pad = padButtonForScriptsPad1;
+    s32 walking;
+    s32 x;
+    s32 z;
+    s32 at = -1; /* the card stood at */
+    s32 i;
+
+    if ((fieldMapNumber & 0xFFF) != CARDS_FIELD || g_totalActors < CARDS_OPPONENT_CARDS + 4) {
+        return;
+    }
+    e = fieldSceneState.m290_actorArray[CARDS_OPPONENT].m4C_scriptEntity;
+    /* the COM's routine: the actor's empty one in its place, from the field's start */
+    ((u16*)rawFieldScriptData->m84_actors)[CARDS_OPPONENT * 0x20 + 1] =
+        ((u16*)rawFieldScriptData->m84_actors)[CARDS_OPPONENT * 0x20 + 2];
+    if (e->m76_timeScale != CARDS_PLAYER2_TIME) {
+        e->m76_timeScale = CARDS_PLAYER2_TIME;
+        spriteActorSetTimeScale(fieldSceneState.m290_actorArray[CARDS_OPPONENT].m4_pVramSpriteSheet, CARDS_PLAYER2_TIME);
+    }
+    if (getVariable(CARDS_PHASE) != 3) {
+        pressAsks[0] = pressAsks[1] = 0;
+        return;
+    }
+    x = e->m20_position.vx >> 16; /* (16.16) */
+    z = e->m20_position.vz >> 16;
+    walking = isScriptAlreadyRunning(e, CARDS_OPPONENT_WALK) == -1;
+    if (pad & (PAD_LEFT | PAD_RIGHT)) {
+        s32 to; /* the next card that way from where it is */
+
+        if (pad & PAD_LEFT) {
+            to = 0;
+            for (i = 0; i < 4; i++) {
+                if (cardX[i] < x) to = i;
+            }
+        } else {
+            to = 3;
+            for (i = 3; i >= 0; i--) {
+                if (cardX[i] > x) to = i;
+            }
+        }
+        if (walking || x != cardX[to] || z != CARDS_ROW_Z) {
+            setVar(CARDS_TARGET_X, cardX[to]);
+            setVar(CARDS_TARGET_Z, CARDS_ROW_Z);
+            if (!walking && runRoutine(CARDS_OPPONENT, CARDS_OPPONENT_WALK, 1)) {
+                pcArenaLog("minigame: player 2 walks from %d,%d to card %d at vblank %u", x, z, to + 1, hwVSyncCount());
+            }
+        }
+    }
+    for (i = 0; i < 4; i++) {
+        if (z > CARDS_NEAR_Z && z < CARDS_FAR_Z && x > cardX[i] - CARDS_REACH && x < cardX[i] + CARDS_REACH) {
+            at = i;
+        }
+    }
+    for (i = 0; i < 2; i++) {
+        if (!(pad & pile[i])) {
+            pressFree[i] = 1;
+        } else if (pressFree[i]) {
+            pressFree[i] = 0;
+            pressAsks[i] = CARDS_PRESS_FRAMES;
+        }
+    }
+    for (i = 1; i >= 0; i--) { /* the right pile first, as player 1's reader */
+        if (pressAsks[i] == 0) {
+            continue;
+        }
+        pressAsks[i]--;
+        if (at >= 0 && getVariable(CARDS_OPPONENT_BUSY + at * 2) == 0 &&
+            runRoutine(CARDS_OPPONENT_CARDS + at, routine[i], 1)) {
+            setVar(CARDS_OPPONENT_BUSY + at * 2, 1);
+            pressAsks[i] = 0;
+            pcArenaLog("minigame: player 2 plays card %d to the %s pile at vblank %u", at + 1, i ? "right" : "left",
+                       hwVSyncCount());
+        }
+    }
+}
+
+/* The player held as a script's START_CINEMATIC holds him: no walk, no jump,
+ * no talk started, no menu, the camera kept. */
+static void lockPlayer(void) {
+    fieldRandomBattleVar = -1;
+    fieldSceneState.m158_op99Var7 |= PLAYER_LOCKED;
+    g_menuDisabled[0] = 1;
+    g_menuDisabled[1] = 1;
+}
+
+/* An actor put at a place, as a script's SET_POS puts its own. */
+static void placeActor(s32 actor, s32 x, s32 z) {
+    sFieldScriptEntity* keptActor = pCurrentFieldScriptActor;
+    s32 keptId = currentFieldActorId;
+
+    currentFieldActorId = actor;
+    pCurrentFieldScriptActor = fieldSceneState.m290_actorArray[actor].m4C_scriptEntity;
+    setCurrentActor2DPosition(x, z);
+    pCurrentFieldScriptActor->m4_flags &= ~0x200000;
+    pCurrentFieldScriptActor->m0_fieldScriptFlags &= ~0x10000;
+    pCurrentFieldScriptActor = keptActor;
+    currentFieldActorId = keptId;
+}
+
+/* The two players' notice while a throw is chosen: who has chosen, never what.
+ *   Player 1 ready   Player 2 ...
+ * (JP: 1P READY   2P ..., the narrow font's letters.) */
+static void buildThrowText(void) {
+#if VERSION_JP
+    static const char* const words[4] = {"1P", "2P", "...  ", "READY"};
+#else
+    static const char* const words[4] = {"Player 1", "Player 2", "...  ", "ready"};
+#endif
+    char line[40];
+    s32 n = 0;
+    s32 p;
+    s32 i;
+
+    for (p = 0; p < 2; p++) {
+        const char* state = words[2 + (rpsPick[p] >= 0)];
+
+        for (i = 0; i < 3 * p; i++) {
+            line[n++] = ' ';
+        }
+        for (i = 0; words[p][i] != 0; i++) {
+            line[n++] = words[p][i];
+        }
+        line[n++] = ' ';
+        for (i = 0; state[i] != 0; i++) {
+            line[n++] = state[i];
+        }
+    }
+    line[n] = 0;
+    pcArenaPromptWord(text, (s32)sizeof(text), line);
+    rpsShown = (rpsPick[0] >= 0) | (rpsPick[1] >= 0) << 1;
+    noticeChars = n;
+}
+
+/* The choice of a throw: the husband's window, three choices from its second
+ * line, being chosen. -1: none is up. */
+static s32 rpsChoice(void) {
+    s32 i;
+
+    for (i = 0; i < 4; i++) {
+        if (gDialogWindows[i].m410_priority != 0xFFFF && gDialogWindows[i].m40E_state == 0 &&
+            gDialogWindows[i].m416_fieldActorId == RPS_HUSBAND && gDialogWindows[i].m37C_cursor.m0_state == 0 &&
+            gDialogWindows[i].m37C_cursor.m2_startOfMultiChoice == RPS_THROW_LINE &&
+            gDialogWindows[i].m37C_cursor.m4_numMaxMultiChoiceSelection == 3) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* Two players, each frame of a talk: the throw both choose unseen (the story
+ * above). */
+static void rpsThrowTick(sFieldScriptEntity* husband) {
+    static const u16 pads[3] = RPS_PADS;
+    static const char* const names[3] = {"rock", "scissors", "paper"};
+    s32 choice = rpsChoice();
+    s32 held;
+    s32 pressed;
+    s32 p;
+    s32 i;
+
+    for (i = 0; i < 3; i++) {
+        setVar(RPS_REPEATS + i * 2, 0); /* no answer to a throw repeated: the husband is a player */
+    }
+    if (choice < 0) {
+        if (rpsThrow) {
+            rpsThrow = 0;
+            closeNotice();
+        }
+        return;
+    }
+    if (!rpsThrow) {
+        /* the choice is up: a button held from before it is no throw */
+        rpsThrow = 1;
+        for (p = 0; p < 2; p++) {
+            rpsPick[p] = -1;
+            rpsHeld[p] = (u16)pcPadHeldRemappedPort(p);
+        }
+        if (findFreeDialogWindow() == 0) {
+            buildThrowText();
+            openWindow(noticeChars, 1, RPS_NOTICE_Y);
+            notice = 1;
+        }
+    }
+    for (p = 0; p < 2; p++) {
+        held = pcPadHeldRemappedPort(p);
+        pressed = held & ~rpsHeld[p];
+        rpsHeld[p] = (u16)held;
+        for (i = 0; i < 3 && rpsPick[p] < 0; i++) {
+            if (pressed & pads[i]) {
+                rpsPick[p] = i;
+                pcArenaLog("minigame: player %d throws %s at vblank %u", p + 1, names[i], hwVSyncCount());
+            }
+        }
+    }
+    /* what the script reads once the window has closed: player 1's line (none: "You were late!"), and the
+     * husband's throw: player 2's, or one player 1's beats while player 2 has chosen nothing */
+    if (rpsPick[0] >= 0) {
+        husband->m81_selectedMultichoiceLine = RPS_THROW_LINE + rpsPick[0];
+    }
+    if (rpsPick[1] >= 0) {
+        setVar(RPS_THROW, rpsPick[1]);
+    } else if (rpsPick[0] >= 0) {
+        setVar(RPS_THROW, (rpsPick[0] + 1) % 3);
+    }
+    if (notice) {
+        gDialogWindows[window].m40A_waitIconDelay = 0x40; /* (no press closes this window: no wait icon) */
+        if (rpsShown != ((rpsPick[0] >= 0) | (rpsPick[1] >= 0) << 1) && printed()) {
+            buildThrowText();
+            printAgain();
+        }
+    }
+    if (rpsPick[0] >= 0 && rpsPick[1] >= 0) {
+        /* both are in: the window closes as player 1's confirm closes it (addDialogWindowsToOT) */
+        gDialogWindows[choice].m37C_cursor.m0_state = -1;
+        addDialogWindowsToOTSub1(&gDialogWindows[choice].m18_text);
+    }
+}
+
+/* Rock-paper-scissors, each frame of a match (the story above). */
+static void rpsTick(void) {
+    sFieldScriptEntity* husband;
+    s32 moved;
+    s32 winner;
+    s32 asked;
+
+    if ((fieldMapNumber & 0xFFF) != RPS_FIELD || g_totalActors <= RPS_HUSBAND) {
+        return;
+    }
+    husband = fieldSceneState.m290_actorArray[RPS_HUSBAND].m4C_scriptEntity;
+    husband->m0_fieldScriptFlags |= NO_TALK;
+    fieldSceneState.m290_actorArray[RPS_WIFE].m4C_scriptEntity->m0_fieldScriptFlags |= NO_TALK;
+    if (!rpsPlaced) {
+        placeActor(RPS_PLAYER, RPS_PLAYER_X, RPS_PLAYER_Z);
+        rpsPlaced = 1;
+    }
+    if (rps == 0) {
+        pKernelGameState->m1924_gold = RPS_GOLD;
+        if (runRoutine(RPS_HUSBAND, RPS_TALK, RPS_TALK_PRIORITY)) {
+            rps = 1;
+        }
+        return;
+    }
+    if (rps == 2) {
+        gDialogWindows[window].m40A_waitIconDelay = 0x40; /* (no press closes this window: no wait icon) */
+        if (--rpsFrames <= 0) {
+            closeNotice();
+            rps = 0;
+        }
+        return;
+    }
+    if (isScriptAlreadyRunning(husband, RPS_TALK) == -1) {
+        if (twoPlayers()) {
+            rpsThrowTick(husband);
+        }
+        return; /* the talk goes on */
+    }
+    /* the talk ended (its ENABLE_PLAYER_CONTROLS): the player stays put until the next, or for the prompt */
+    lockPlayer();
+    moved = pKernelGameState->m1924_gold - RPS_GOLD;
+    asked = pcMinigameEndAsked();
+    if (moved == 0 && asked == 0) {
+        matchOver(RESULT_NONE); /* "No thanks!" */
+        return;
+    }
+    if (twoPlayers() && moved == -RPS_LATE && rpsPick[1] < 0 && asked == 0) {
+        pcArenaLog("minigame: neither player threw, at vblank %u", hwVSyncCount());
+        rps = 0; /* nothing to count: the next talk */
+        return;
+    }
+    winner = moved < 0; /* 0 player 1, 1 the opponent (a late choice too) */
+    score[winner]++;
+    pcArenaLog("minigame: throw %d to %s (%dG), score %d-%d, at vblank %u", score[0] + score[1],
+               winner ? twoPlayers() ? "player 2" : "the opponent" : "player 1", moved, score[0], score[1],
+               hwVSyncCount());
+    if (asked != 0) {
+        /* XG_MINIGAME_END: the match as if this throw had been its last (a draw is no end of this game: player 1's) */
+        winner = asked == RESULT_OPPONENT;
+        score[winner] = MINIGAME_RPS_WINS;
+    }
+    if (score[winner] >= MINIGAME_RPS_WINS) {
+        matchOver(winner ? RESULT_OPPONENT : RESULT_PLAYER1);
+        return;
+    }
+    rps = 2;
+    rpsFrames = RPS_SCORE_FRAMES;
+    if (!openScore()) {
+        rpsFrames = 0; /* (no free window: the next talk at once) */
+    }
+}
+
+/* The arm's step in its swing of 29, from its script's counters: 14, 28 and
+ * 29 are the middle; 0 before it has moved. */
+static s32 metroArm(void) {
+    s32 out = getVariable(METRO_OUT);
+    s32 out2 = getVariable(METRO_OUT2);
+
+    if (out == 0 && out2 == 0) {
+        return getVariable(METRO_BACK2) == 7 ? 29 : 0;
+    }
+    return out2 == 0 ? out + getVariable(METRO_BACK) : 14 + out2 + getVariable(METRO_BACK2);
+}
+
+/* The last stop's outcome, once its talk has counted it. */
+static void metroLog(void) {
+    s32 run = getVariable(METRO_RUN) & 0xFFFF;
+
+    if (metroLogged == metroStops) {
+        return;
+    }
+    metroLogged = metroStops;
+    pcArenaLog("minigame: stop %d: %s, the arm at step %d, run %d, longest %d", metroStops, run != 0 ? "a hit" : "a miss",
+               metroStopped, run, getVariable(METRO_BEST) & 0xFFFF);
+}
+
+/* The metronome, each frame of a match (the story above). */
+static void metronomeTick(void) {
+    sFieldScriptEntity* bank;
+    sFieldScriptEntity* player;
+    s32 swings;
+    s32 running;
+    s32 i;
+
+    if ((fieldMapNumber & 0xFFF) != METRO_FIELD || g_totalActors <= METRO_BANK) {
+        return;
+    }
+    bank = fieldSceneState.m290_actorArray[METRO_BANK].m4C_scriptEntity;
+    for (i = 0; i < g_totalActors; i++) {
+        if (i != METRO_BANK) {
+            fieldSceneState.m290_actorArray[i].m4C_scriptEntity->m0_fieldScriptFlags |= NO_TALK;
+        }
+    }
+    /* the player stays at the bank: no walk, no jump, no Gear, no menu, no map */
+    padButtonForScripts &= ~(PAD_WALK | PAD_JUMP | PAD_GEARS);
+    padButtonForDialogs &= ~PAD_JUMP;
+    g_padButtonForField &= ~(PAD_MENU | PAD_MAP);
+    if (!metro) {
+        if (!runRoutine(METRO_BANK, METRO_TALK, RPS_TALK_PRIORITY)) {
+            return;
+        }
+        metro = 1;
+        /* in front of the bank, facing it (the angle a press at it is tested by: startScriptsForCollisions) */
+        placeActor(g_playerControlledActor, METRO_X, METRO_Z);
+        player = fieldSceneState.m290_actorArray[g_playerControlledActor].m4C_scriptEntity;
+        player->m104_rotation = player->m106_currentRotation =
+            -ratan2(FP_INT(bank->m20_position.vz) - METRO_Z, FP_INT(bank->m20_position.vx) - METRO_X) & 0xFFF;
+        return;
+    }
+    swings = getVariable(METRO_SWINGS) == 1;
+    running = isScriptAlreadyRunning(bank, METRO_TALK) == -1;
+    if (swings && !metroSwings) {
+        metroLog(); /* "Once more" */
+        pcArenaLog("minigame: the arm swings from step %d, at vblank %u", metroArm(), hwVSyncCount());
+    } else if (!swings && metroSwings) {
+        /* the stop's talk has stopped the arm and tested it */
+        metroStops++;
+        metroStopped = metroArm();
+    }
+    metroSwings = swings;
+    if (swings && !running) {
+        metroWaits = 1; /* the bank waits for a press */
+    } else if (swings && metroWaits) {
+        /* a press at the bank started its talk in the frame before: the arm as that press found it */
+        metroWaits = 0;
+        pcArenaLog("minigame: stop %d pressed with the arm at step %d, at vblank %u", metroStops + 1, metroArm(),
+                   hwVSyncCount());
+    }
+    if (running || (swings && pcMinigameEndAsked() == 0)) {
+        return;
+    }
+    /* no talk and the arm at rest: "Forget it" or "Stop already!" (or the harness's end) */
+    metroLog();
+    lockPlayer();
+    pcArenaLog("minigame: %d stops, longest run %d", metroStops, getVariable(METRO_BEST) & 0xFFFF);
+    matchOver(metroStops != 0 ? RESULT_PLAYER1 : RESULT_NONE);
+}
+
 void pcMinigameFieldTick(void) {
+    s32 game;
     s32 sound;
     s32 d;
 
     if (over == 0) {
-        endAsked();
+        game = pcMinigameMatch(NULL);
+        if (game == MINIGAME_CARDS) {
+            if (twoPlayers()) {
+                cardsPlayer2();
+            }
+            endAsked();
+        } else if (game == MINIGAME_RPS) {
+            rpsTick();
+        } else if (game == MINIGAME_METRONOME) {
+            metronomeTick();
+        }
         return;
     }
     if (over == 1) {

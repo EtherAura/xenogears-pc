@@ -393,8 +393,33 @@ static int footprintPatch(void) {
     return 0;
 }
 
+/* interpolationCopy's INTERP_OP_COPY flags: bit 1 when the source lies
+ * wholly inside the view, bit 2 when the destination does. The left and top
+ * edges are inclusive; a rectangle flush with the right or bottom is inside. */
+static int copyFlags(void) {
+    static InterpFrame f; /* only the view is read */
+    f.viewX = 0; f.viewY = 16; f.viewW = 320; f.viewH = 224;
+    /* Source and destination inside. */
+    CHECK(interpCopyFlags(&f, 10, 20, 100, 50, 64, 16) == 3u);
+    /* A source flush with the right edge (sx+w == viewX+viewW) is inside;
+     * one pixel further out drops bit 1 only. */
+    CHECK(interpCopyFlags(&f, 256, 20, 100, 50, 64, 16) == 3u);
+    CHECK(interpCopyFlags(&f, 257, 20, 100, 50, 64, 16) == 2u);
+    /* A destination above viewY leaves only bit 1; at viewY it is inside. */
+    CHECK(interpCopyFlags(&f, 10, 20, 100, 15, 64, 16) == 1u);
+    CHECK(interpCopyFlags(&f, 10, 20, 100, 16, 64, 16) == 3u);
+    /* Flush with the bottom (sy+h == viewY+viewH) is inside, one past is not. */
+    CHECK(interpCopyFlags(&f, 10, 224, 100, 50, 64, 16) == 3u);
+    CHECK(interpCopyFlags(&f, 10, 225, 100, 50, 64, 16) == 2u);
+    /* Left of viewX drops the destination's bit; both outside give 0. */
+    CHECK(interpCopyFlags(&f, 0, 20, -1, 50, 64, 16) == 1u);
+    CHECK(interpCopyFlags(&f, -1, 20, 300, 50, 64, 16) == 0u);
+    return 0;
+}
+
 int main(void) {
     CHECK(!footprintPatch());
+    CHECK(!copyFlags());
     CHECK(!diagnostics());
     CHECK(!opsAndWords());
     CHECK(!mipArena());

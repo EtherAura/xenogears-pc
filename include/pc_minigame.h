@@ -10,15 +10,18 @@
  *                                          canonical start (platform layer)
  *   port/src/system/arena.c                the match: kept game, start, return
  *   port/src/game/field/minigame_field.c   the field's side: the match's end
- *                                          (Rematch / Leave), and what a
- *                                          minigame's script needs changed
+ *                                          (Rematch / Leave), and the second
+ *                                          player's side of a minigame
  *   port/src/ui/arena.cpp                  the menu's page (minigamesMenu)
  *
  * A minigame runs as the story plays it, from its own field script. The
  * match ends where that script leaves the field (the story's way back to
- * the room it was started from): the field holds there, the players choose
- * Rematch or Leave, and nothing the script wrote (gold, items, story
- * variables) outlives the match, since the kept game comes back whole.
+ * the room it was started from), or, where the script plays one throw a
+ * talk and never leaves, once a player has the match's count of them, or
+ * where the script itself asks whether to go on, once the player says no: the
+ * field holds there, the players choose Rematch or Leave, and nothing the
+ * script wrote (gold, items, story variables) outlives the match, since the
+ * kept game comes back whole.
  */
 
 #ifdef __cplusplus
@@ -27,8 +30,18 @@ extern "C" {
 
 enum {
     MINIGAME_CARDS, /* the card game */
+    MINIGAME_RPS,   /* rock-paper-scissors */
+    MINIGAME_METRONOME, /* the Metronome Piggy Bank */
     MINIGAME_COUNT,
 };
+
+#define MINIGAME_RPS_WINS 5 /* rock-paper-scissors: the throws that win a match */
+
+/* A match's terms (the arena match's config): the opponent in the low four
+ * bits (the card game's: 0..4), and bit 4 set where a second player plays
+ * the opponent's side on the second controller. */
+#define MINIGAME_TERMS_OPPONENT(terms) ((terms) & 0xF)
+#define MINIGAME_TERMS_TWO_PLAYERS(terms) (((terms) >> 4) & 1)
 
 /* Platform (port/src/system/arena.c): the running match's minigame
  * (MINIGAME_*) and its terms (unless NULL); -1 outside a minigame match. */
@@ -51,7 +64,8 @@ int pcMinigameHoldsFieldChange(void);
 /* updateFieldInputs: while the match's end asks Rematch / Leave, the
  * dialogue's own presses are the prompt's (1: none reach the windows). */
 int pcMinigamePromptOn(void);
-/* fieldEntryPoint, each frame: the prompt's step. */
+/* fieldEntryPoint, each frame: a counted match's throws, the second player's
+ * play, the prompt's step. */
 void pcMinigameFieldTick(void);
 
 #ifdef __cplusplus

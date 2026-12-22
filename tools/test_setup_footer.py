@@ -21,6 +21,10 @@ DELETE_KEY = "key" + l10n.CONTEXT_END + "Delete"
 # The keyboard legend's fixed Enter and Esc keys, looked up the same way.
 ENTER_KEY = "key" + l10n.CONTEXT_END + "Enter"
 ESC_KEY = "key" + l10n.CONTEXT_END + "Esc"
+# A configured key whose SDL name is words (Left Shift; the legend leaves out
+# the menu's own keys, Return among them): sections.cpp's table of key names
+# (msgctxt "key"), looked up by buttonKeyName.
+SECTIONS = fx.UI / "sections.cpp"
 
 
 def key_text_of(menu: Path, english: str) -> str:
@@ -58,6 +62,9 @@ static const char keyId[] = @KEY_ID@;
 // boundMenuKeys, Circle and Cross have keys C and V (the configured names).
 static bool boundMenuKeys;
 static const char enterId[] = @ENTER_ID@, escId[] = @ESC_ID@;
+// With wordKey, Circle's key is Left Shift, words SDL names in English: its
+// name in the sense "key" (fr.po's, @WORD_TEXT@), as buttonKeyName looks it up.
+static bool wordKey;
 static int padLookups;
 
 namespace ImGui {
@@ -99,6 +106,8 @@ const char* l10nText(const char* english) {
     return plain;
 }
 const char* l10nTextIn(const char* context, const char* english) {
+    if (!strcmp(context, "key"))
+        return keyCatalog && translated && keyEntry && !strcmp(english, "Left Shift") ? @WORD_TEXT@ : english;
     if (strcmp(context, "pad")) return english;
     ++padLookups;
     if (!translated) return english;
@@ -116,11 +125,12 @@ const char* padButtonName(int button) {
 }
 SDL_Scancode padKey(int button, int slot) {
     if (slot != 0) return SDL_SCANCODE_UNKNOWN;
-    if (button == 1) return SDL_SCANCODE_C;
+    if (button == 1) return wordKey ? SDL_SCANCODE_LSHIFT : SDL_SCANCODE_C;
     if (button == 2) return SDL_SCANCODE_V;
     return boundKey ? SDL_SCANCODE_X : SDL_SCANCODE_UNKNOWN;
 }
 const char* SDLCALL SDL_GetScancodeName(SDL_Scancode key) {
+    if (key == SDL_SCANCODE_LSHIFT) return "Left Shift";
     return key == SDL_SCANCODE_X ? "X" : key == SDL_SCANCODE_C ? "C" : key == SDL_SCANCODE_V ? "V" : "";
 }
 SDL_JoystickID* SDLCALL SDL_GetGamepads(int* count) { *count = 0; return nullptr; }
@@ -223,10 +233,20 @@ int main() {
     labels = legend();
     expect("translated keyboard choose with a key", labels.choose, "C/" @ENTER_TEXT@);
     expect("translated keyboard back with a key", labels.back, "V/" @ESC_TEXT@);
+    // A word key's name from the catalog; a letter key (V) stays as SDL names it.
+    wordKey = true;
+    labels = legend();
+    expect("translated keyboard choose with a word key", labels.choose, @WORD_TEXT@ "/" @ENTER_TEXT@);
+    expect("translated keyboard back with a letter key", labels.back, "V/" @ESC_TEXT@);
+    wordKey = false;
     keyEntry = false;
     labels = legend();
     expect("keyboard choose with missing key entry", labels.choose, "C/Enter");
     expect("keyboard back with missing key entry", labels.back, "V/Esc");
+    wordKey = true;
+    labels = legend();
+    expect("keyboard choose with a word key and missing key entry", labels.choose, "Left Shift/Enter");
+    wordKey = false;
     boundMenuKeys = false;
     labels = legend();
     expect("unassigned keyboard choose with missing key entry", labels.choose, "Enter");
@@ -240,6 +260,10 @@ int main() {
     labels = legend();
     expect("English keyboard choose with a key", labels.choose, "C/Enter");
     expect("English keyboard back with a key", labels.back, "V/Esc");
+    wordKey = true;
+    labels = legend();
+    expect("English keyboard choose with a word key", labels.choose, "Left Shift/Enter");
+    wordKey = false;
     boundMenuKeys = false;
     translated = true;
     keyCatalog = false;
@@ -309,6 +333,7 @@ def main():
         key_text = key_text_of(menu, "Delete")
         enter_text = key_text_of(menu, "Enter")
         esc_text = key_text_of(menu, "Esc")
+        word_text = key_text_of(SECTIONS, "Left Shift")
         compiler, _ = fx.statement(build, "ui", menu)
         with TemporaryDirectory(prefix="setup-footer-", dir=build) as scratch:
             source = Path(scratch) / "probe.cpp"
@@ -318,7 +343,8 @@ def main():
                      .replace("@ENTER_ID@", l10n.c_string(ENTER_KEY))
                      .replace("@ENTER_TEXT@", l10n.c_string(enter_text))
                      .replace("@ESC_ID@", l10n.c_string(ESC_KEY))
-                     .replace("@ESC_TEXT@", l10n.c_string(esc_text)))
+                     .replace("@ESC_TEXT@", l10n.c_string(esc_text))
+                     .replace("@WORD_TEXT@", l10n.c_string(word_text)))
             source.write_text(probe, encoding="utf-8")
             exe = source.with_suffix("")
             compiled = fx.run([fx.ROOT / "tools/yield.sh", *compiler, *fx.EXTRA_FLAGS,

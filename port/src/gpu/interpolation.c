@@ -1136,8 +1136,7 @@ void interpolationCopy(int wide, int sx, int sy, int dx, int dy, int w, int h) {
         sx += f->viewX + f->originX-f->x; sy += f->viewY + f->originY-f->y;
         dx = 0; dy += VRAM_H;
     }
-    unsigned flags=(sx>=f->viewX && sx+w<=f->viewX+f->viewW && sy>=f->viewY && sy+h<=f->viewY+f->viewH ? 1u : 0u) |
-        (dx>=f->viewX && dx+w<=f->viewX+f->viewW && dy>=f->viewY && dy+h<=f->viewY+f->viewH ? 2u : 0u);
+    unsigned flags=interpCopyFlags(f,sx,sy,dx,dy,w,h);
     interpFrameOp(f,(InterpOp){.kind=INTERP_OP_COPY,.data=flags,.sx=sx,.sy=sy,.dx=dx,.dy=dy,.w=w,.h=h});
 }
 void interpolationSourceChanging(VRect r) {

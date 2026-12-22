@@ -23,13 +23,45 @@
  * A match enters at 4 + the opponent, with the kept game's party to choose
  * the player from (Fei before a game is loaded).
  *
+ * Two players (the terms' bit 4): the same game, with the second controller
+ * playing the opponent's side in place of the COM (minigame_field.c says
+ * how); the opponent chosen is then who player 2 plays as. The keyboard can
+ * be player 2's, as in the other matches (arena_player2_keyboard).
+ *
+ * Rock-paper-scissors (MINIGAME_RPS): the game in the Lahan house, field 7,
+ * Fei against the husband, from the village's door (entrance 0) in a fresh
+ * game, where the house is as the story first shows it. The husband's talk
+ * is the whole game, one decided throw a talk for a stake of 50G; a match
+ * is the first to MINIGAME_RPS_WINS throws (minigame_field.c says how the
+ * talks follow each other). The script plays Fei's own actor, so Fei plays
+ * alone, with gold for any number of throws. Its opponent is 0. For two
+ * players the husband is player 2, and both choose their throw unseen.
+ *
+ * The metronome (MINIGAME_METRONOME): the "Metronome Piggy Bank" in a room
+ * in Nortune, field 237. Its talk is the whole game: it swings the arm, a
+ * press stops it, a stop in the middle pays and counts a run, and after
+ * each stop the bank asks whether to go on. A match is one such sitting,
+ * from the first talk to the answer that ends it; its result is the longest
+ * run. The start is the kept game's leader alone (Fei before a game is
+ * loaded) in the room as the story leaves it once its scenes are over (its
+ * variable 0x204 with 0x48 set: nobody else in it, nothing to walk into),
+ * with the music of the house around it, which the room's script does not
+ * start by then. The bank's own counters (the run, the longest run, what it
+ * has paid of its 60000G) start at zero in the fresh game.
+ *
  * Settings (settings.ini, XG_<KEY>):
+ *   minigame                 the minigame chosen: cards (default), rps or
+ *                            metronome
  *   minigame_cards_opponent  the card game's opponent, 0 (default) to 4 in
  *                            the order above
- * XG_ARENA_MATCH=<vblank>:minigame,cards[,<opponent>] asks for a match as the
- * menu does (system/arena.c's header); XG_MINIGAME_END=<vblank>:<result> ends
- * its game there (1 player 1 wins, 2 the opponent, 3 a draw), as the
- * minigame's own script ends it.
+ *   minigame_two_players     1: a second player plays the opponent's side
+ *                            (default 0: the COM does)
+ * XG_ARENA_MATCH=<vblank>:minigame,<cards|rps|metronome>[,<opponent>
+ * [,<players>]] asks for a match as the menu does (system/arena.c's header;
+ * players 1 or 2, the settings' without them); XG_MINIGAME_END=<vblank>:
+ * <result> ends its game there (1 player 1 wins, 2 the opponent, 3 a draw),
+ * as the minigame's own script ends it (rock-paper-scissors: at its next
+ * throw's end; the metronome: once no talk runs, with the run it has).
  */
 
 #include "pc_minigame.h"
@@ -40,18 +72,24 @@ extern "C" {
 
 #define MINIGAME_CARD_OPPONENTS 5 /* (the minigames, MINIGAME_*: include/pc_minigame.h) */
 
-/* A minigame's word in XG_ARENA_MATCH ("cards"); NULL past the list. The
- * minigame of a word; -1 none. */
+/* A minigame's word in XG_ARENA_MATCH and the settings ("cards", "rps",
+ * "metronome"); NULL past the list. The minigame of a word; -1 none. */
 const char* pcMinigameId(int game);
 int pcMinigameFind(const char* id);
 /* A match's terms: the arena match's config for this minigame against that
- * opponent (-1 where there is no such match), and whether a config is one. */
-int pcMinigameTerms(int game, int opponent);
+ * opponent, for one player or two (-1 where there is no such match), and
+ * whether a config is one. */
+int pcMinigameTerms(int game, int opponent, int players);
 int pcMinigameValid(int game, int config);
 int pcMinigameOpponent(int config);
+int pcMinigamePlayers(int config); /* 1 against the COM, 2 */
 
+int pcMinigameGameSetting(void); /* the minigame chosen (MINIGAME_*) */
+void pcMinigameSetGame(int game);
 int pcMinigameCardsOpponentSetting(void);
 void pcMinigameSetCardsOpponent(int opponent);
+int pcMinigamePlayersSetting(void); /* 1 or 2 */
+void pcMinigameSetPlayers(int players);
 
 #ifdef __cplusplus
 }

@@ -1738,17 +1738,39 @@ struct Capture {
     int profile;
     SDL_JoystickID device;
     uint64_t since;
-    char note[96];
+    char note[256]; // (in the menu's language: room for a translated key name and sentence)
 };
 Capture cap;
 
+// A key's name in the menu's language: SDL's English name in the sense "key"
+// (keyLabels below).
 const char* keyLabel(SDL_Scancode key) {
     if (key == SDL_SCANCODE_UNKNOWN) {
         return "-";
     }
     const char* name = SDL_GetScancodeName(key);
-    return name != NULL && name[0] != '\0' ? name : "?";
+    return name != NULL && name[0] != '\0' ? trc("key", name) : "?";
 }
+
+/* SDL's names of the keys that are words (SDL_GetScancodeName), for the
+ * catalogs: shown with trc("key", ...) here (keyLabel) and in menu.cpp's
+ * legend (buttonKeyName). A one-character name ("A", "1", "/") and F1..F24
+ * have no entry. Again, Cancel, Clear and Stop are here because the catalogs
+ * have each as a plain word too (trc would show that word for the key). */
+[[maybe_unused]] const char* const keyLabels[] = {
+    NC_("key", "Return"),       NC_("key", "Escape"),       NC_("key", "Backspace"),    NC_("key", "Tab"),
+    NC_("key", "Space"),        NC_("key", "CapsLock"),     NC_("key", "PrintScreen"),  NC_("key", "ScrollLock"),
+    NC_("key", "Pause"),        NC_("key", "Insert"),       NC_("key", "Home"),         NC_("key", "PageUp"),
+    NC_("key", "Delete"),       NC_("key", "End"),          NC_("key", "PageDown"),     NC_("key", "Right"),
+    NC_("key", "Left"),         NC_("key", "Down"),         NC_("key", "Up"),           NC_("key", "Numlock"),
+    NC_("key", "Keypad /"),     NC_("key", "Keypad *"),     NC_("key", "Keypad -"),     NC_("key", "Keypad +"),
+    NC_("key", "Keypad Enter"), NC_("key", "Keypad 1"),     NC_("key", "Keypad 2"),     NC_("key", "Keypad 3"),
+    NC_("key", "Keypad 4"),     NC_("key", "Keypad 5"),     NC_("key", "Keypad 6"),     NC_("key", "Keypad 7"),
+    NC_("key", "Keypad 8"),     NC_("key", "Keypad 9"),     NC_("key", "Keypad 0"),     NC_("key", "Keypad ."),
+    NC_("key", "Application"),  NC_("key", "Menu"),         NC_("key", "Left Ctrl"),    NC_("key", "Left Shift"),
+    NC_("key", "Left Alt"),     NC_("key", "Left GUI"),     NC_("key", "Right Ctrl"),   NC_("key", "Right Shift"),
+    NC_("key", "Right Alt"),    NC_("key", "Right GUI"),    NC_("key", "Again"),        NC_("key", "Cancel"),
+    NC_("key", "Clear"),        NC_("key", "Stop")};
 
 /* pad.c's labels, for the catalogs: the pad's buttons (padButtonLabel) and a
  * gamepad's inputs as its kind names them (padInputLabel), shown with
@@ -4715,7 +4737,7 @@ bool captureEvent(const SDL_Event* e) {
             padSetKey(cap.button, cap.slot, SDL_SCANCODE_UNKNOWN);
             cap.active = false;
         } else if (padKeyReserved(k)) {
-            snprintf(cap.note, sizeof(cap.note), "%s is a hotkey: choose another key.", SDL_GetScancodeName(k));
+            snprintf(cap.note, sizeof(cap.note), tr("%s is a hotkey: choose another key."), keyLabel(k));
         } else if (k != SDL_SCANCODE_UNKNOWN) { // Only Delete should send the clear sentinel to padSetKey.
             padSetKey(cap.button, cap.slot, k);
             cap.active = false;

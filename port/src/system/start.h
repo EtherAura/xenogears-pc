@@ -42,6 +42,10 @@ int portSessionStart(PortSessionStart* out);
 /* The versus battle asked for from the start (system/arena.c): 0 none; 1 and *table, *config
  * (unless NULL); 2 a mirror match (XG_VERSUS=mirror); -1 one asked that cannot be read. */
 int portStartVersus(int* table, int* config);
+/* An extra mode's start, as it writes its state (its pcArenaStartState): the
+ * music the story has playing as its field is entered, where that field's
+ * script plays none. */
+void portStartKeepMusic(int music);
 int portRequestStart(const PortStartRequest* request);
 void portRequestSoftReset(void);
 /* Remains active across the replay's field changes, until the next reset. */

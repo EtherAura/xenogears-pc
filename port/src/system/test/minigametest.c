@@ -19,30 +19,75 @@ static int failures;
 GameState gameState;
 static unsigned vblank;
 static int opponentSetting;
+static int twoSetting;
+static char gameSetting[16];
 static int saves;
 
 unsigned int hwVSyncCount(void) { return vblank; }
 void pcArenaLog(const char* fmt, ...) { (void)fmt; }
 void settingsDescribe(const char* key, const char* comment) { (void)key; (void)comment; }
 int settingsInt(const char* key, int def) { return strcmp(key, "minigame_cards_opponent") == 0 ? opponentSetting : def; }
+int settingsBool(const char* key, int def) { return strcmp(key, "minigame_two_players") == 0 ? twoSetting : def; }
 void settingsSetInt(const char* key, int value) {
     if (strcmp(key, "minigame_cards_opponent") == 0) opponentSetting = value;
+    if (strcmp(key, "minigame_two_players") == 0) twoSetting = value;
+}
+const char* settingsGet(const char* key) {
+    return strcmp(key, "minigame") == 0 && gameSetting[0] != 0 ? gameSetting : NULL;
+}
+void settingsSet(const char* key, const char* value) {
+    if (strcmp(key, "minigame") == 0) snprintf(gameSetting, sizeof gameSetting, "%s", value);
 }
 int settingsSave(void) { saves++; return 1; }
+static int keptMusic = -1;
+void portStartKeepMusic(int music) { keptMusic = music; }
 
 int main(void) {
     /* The minigames by their words, and their terms. */
-    CHECK(strcmp(pcMinigameId(MINIGAME_CARDS), "cards") == 0);
+    CHECK(strcmp(pcMinigameId(MINIGAME_CARDS), "cards") == 0 && strcmp(pcMinigameId(MINIGAME_RPS), "rps") == 0);
+    CHECK(strcmp(pcMinigameId(MINIGAME_METRONOME), "metronome") == 0 &&
+          pcMinigameFind("metronome") == MINIGAME_METRONOME);
     CHECK(pcMinigameId(MINIGAME_COUNT) == NULL && pcMinigameId(-1) == NULL);
     CHECK(pcMinigameFind("cards") == MINIGAME_CARDS && pcMinigameFind("card") == -1 && pcMinigameFind(NULL) == -1);
+    CHECK(pcMinigameFind("rps") == MINIGAME_RPS);
     for (int o = 0; o < MINIGAME_CARD_OPPONENTS; o++) {
-        int terms = pcMinigameTerms(MINIGAME_CARDS, o);
-        CHECK(terms >= 0 && pcMinigameValid(MINIGAME_CARDS, terms) && pcMinigameOpponent(terms) == o);
+        for (int players = 1; players <= 2; players++) {
+            int terms = pcMinigameTerms(MINIGAME_CARDS, o, players);
+            CHECK(terms >= 0 && pcMinigameValid(MINIGAME_CARDS, terms) && pcMinigameOpponent(terms) == o);
+            CHECK(pcMinigamePlayers(terms) == players);
+            /* the game's side reads the same terms */
+            CHECK(MINIGAME_TERMS_OPPONENT(terms) == o && MINIGAME_TERMS_TWO_PLAYERS(terms) == (players == 2));
+        }
     }
-    CHECK(pcMinigameTerms(MINIGAME_CARDS, -1) == -1 && pcMinigameTerms(MINIGAME_CARDS, MINIGAME_CARD_OPPONENTS) == -1);
-    CHECK(pcMinigameTerms(MINIGAME_COUNT, 0) == -1);
+    CHECK(pcMinigameTerms(MINIGAME_CARDS, -1, 1) == -1 &&
+          pcMinigameTerms(MINIGAME_CARDS, MINIGAME_CARD_OPPONENTS, 1) == -1);
+    CHECK(pcMinigameTerms(MINIGAME_CARDS, 0, 0) == -1 && pcMinigameTerms(MINIGAME_CARDS, 0, 3) == -1);
+    CHECK(pcMinigameTerms(MINIGAME_COUNT, 0, 1) == -1);
     CHECK(!pcMinigameValid(MINIGAME_CARDS, -1) && !pcMinigameValid(MINIGAME_CARDS, MINIGAME_CARD_OPPONENTS));
+    CHECK(!pcMinigameValid(MINIGAME_CARDS, 0x10 | MINIGAME_CARD_OPPONENTS) && !pcMinigameValid(MINIGAME_CARDS, 0x20));
     CHECK(!pcMinigameValid(MINIGAME_COUNT, 0));
+    /* rock-paper-scissors: one opponent, one player */
+    CHECK(pcMinigameTerms(MINIGAME_RPS, 0, 1) == 0 && pcMinigameValid(MINIGAME_RPS, 0));
+    CHECK(pcMinigamePlayers(pcMinigameTerms(MINIGAME_RPS, 0, 1)) == 1);
+    CHECK(pcMinigameTerms(MINIGAME_RPS, 1, 1) == -1 && pcMinigameTerms(MINIGAME_RPS, 0, 2) == 0x10);
+    CHECK(pcMinigameValid(MINIGAME_RPS, 0x10) && pcMinigamePlayers(0x10) == 2 && pcMinigameOpponent(0x10) == 0);
+    CHECK(!pcMinigameValid(MINIGAME_RPS, 1) && !pcMinigameValid(MINIGAME_RPS, 0x11) && !pcMinigameValid(MINIGAME_RPS, -1));
+    /* the metronome: one player and the arm */
+    CHECK(pcMinigameTerms(MINIGAME_METRONOME, 0, 1) == 0 && pcMinigameValid(MINIGAME_METRONOME, 0));
+    CHECK(pcMinigameTerms(MINIGAME_METRONOME, 0, 2) == -1 && pcMinigameTerms(MINIGAME_METRONOME, 1, 1) == -1);
+    CHECK(!pcMinigameValid(MINIGAME_METRONOME, 0x10) && !pcMinigameValid(MINIGAME_METRONOME, 1));
+
+    /* The minigame chosen: the card game unless the setting names another. */
+    CHECK(pcMinigameGameSetting() == MINIGAME_CARDS);
+    pcMinigameSetGame(MINIGAME_RPS);
+    CHECK(strcmp(gameSetting, "rps") == 0 && saves == 1 && pcMinigameGameSetting() == MINIGAME_RPS);
+    pcMinigameSetGame(MINIGAME_COUNT); /* no such minigame: nothing written */
+    CHECK(strcmp(gameSetting, "rps") == 0 && saves == 1);
+    snprintf(gameSetting, sizeof gameSetting, "chess");
+    CHECK(pcMinigameGameSetting() == MINIGAME_CARDS);
+    pcMinigameSetGame(MINIGAME_CARDS);
+    CHECK(strcmp(gameSetting, "cards") == 0 && saves == 2);
+    saves = 0;
 
     /* The opponent's setting: kept within the list. */
     opponentSetting = 3;
@@ -54,10 +99,17 @@ int main(void) {
     pcMinigameSetCardsOpponent(-2);
     CHECK(opponentSetting == 0 && saves == 2);
 
+    /* One player or two. */
+    CHECK(pcMinigamePlayersSetting() == 1);
+    pcMinigameSetPlayers(2);
+    CHECK(twoSetting == 1 && saves == 3 && pcMinigamePlayersSetting() == 2);
+    pcMinigameSetPlayers(1);
+    CHECK(twoSetting == 0 && saves == 4 && pcMinigamePlayersSetting() == 1);
+
     /* The start without a kept game: Fei alone, on foot, at the opponent's entrance of the card table. */
     memset(&gameState, 0, sizeof gameState);
     gameState.m22B1_isOnGear[0] = 1;
-    pcMinigameStartState(MINIGAME_CARDS, pcMinigameTerms(MINIGAME_CARDS, 0), NULL);
+    pcMinigameStartState(MINIGAME_CARDS, pcMinigameTerms(MINIGAME_CARDS, 0, 1), NULL);
     CHECK(gameState.m231A_fieldID == 321 && gameState.m2320_worldmapMode == 4);
     CHECK(gameState.m1D34_currentParty[0] == 0 && gameState.m1D34_currentParty[1] == 255 &&
           gameState.m1D34_currentParty[2] == 255);
@@ -73,7 +125,7 @@ int main(void) {
     memcpy(kept.m0_names[2], "Hyuga", 6);
     memcpy(kept.m0_names[5], "Ricardo", 8);
     memset(&gameState, 0, sizeof gameState);
-    pcMinigameStartState(MINIGAME_CARDS, pcMinigameTerms(MINIGAME_CARDS, 4), &kept);
+    pcMinigameStartState(MINIGAME_CARDS, pcMinigameTerms(MINIGAME_CARDS, 4, 2), &kept); /* two players: the same start */
     CHECK(gameState.m231A_fieldID == 321 && gameState.m2320_worldmapMode == 8);
     CHECK(gameState.m1D34_currentParty[0] == 2 && gameState.m1D34_currentParty[1] == 5 &&
           gameState.m1D34_currentParty[2] == 255);
@@ -86,6 +138,55 @@ int main(void) {
     memset(&gameState, 0, sizeof gameState);
     pcMinigameStartState(MINIGAME_CARDS, 0, &kept);
     CHECK(gameState.m1D34_currentParty[0] == 0 && gameState.m1D34_currentParty[1] == 255);
+
+    /* Rock-paper-scissors: Fei alone in the Lahan house from the village's door, with gold for the stakes,
+     * whoever the kept game's party is; under the kept game's name for him. */
+    memset(&kept, 0, sizeof kept);
+    kept.m1D34_currentParty[0] = 2;
+    kept.m1D34_currentParty[1] = 0;
+    kept.m1D34_currentParty[2] = 255;
+    memcpy(kept.m0_names[0], "Wong", 5);
+    memcpy(kept.m0_names[2], "Hyuga", 6);
+    memset(&gameState, 0, sizeof gameState);
+    gameState.m2320_worldmapMode = 9;
+    pcMinigameStartState(MINIGAME_RPS, 0, &kept);
+    CHECK(gameState.m231A_fieldID == 7 && gameState.m2320_worldmapMode == 0);
+    CHECK(gameState.m1D34_currentParty[0] == 0 && gameState.m1D34_currentParty[1] == 255 &&
+          gameState.m1D34_currentParty[2] == 255);
+    CHECK(gameState.m1924_gold >= 50 * 2 * MINIGAME_RPS_WINS); /* the script's 50G a throw, however the match goes */
+    CHECK(memcmp(gameState.m0_names[0], "Wong", 5) == 0 && gameState.m0_names[2][0] == 0);
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_RPS, 0, NULL);
+    CHECK(gameState.m231A_fieldID == 7 && gameState.m1D34_currentParty[0] == 0 && gameState.m1924_gold >= 500);
+
+    /* The metronome: the kept game's leader alone in the room, with nobody else in it (its variable 0x204) and
+     * the house's music asked of the start; the bank's counters (0x206, 0x208, 0x20A) at zero. */
+    memset(&kept, 0, sizeof kept);
+    kept.m1D34_currentParty[0] = 5;
+    kept.m1D34_currentParty[1] = 0;
+    kept.m1D34_currentParty[2] = 2;
+    memcpy(kept.m0_names[5], "Ricardo", 8);
+    memset(&gameState, 0, sizeof gameState);
+    gameState.m2320_worldmapMode = 9;
+    CHECK(keptMusic == -1);
+    pcMinigameStartState(MINIGAME_METRONOME, 0, &kept);
+    CHECK(gameState.m231A_fieldID == 237 && gameState.m2320_worldmapMode == 0);
+    CHECK(gameState.m1D34_currentParty[0] == 5 && gameState.m1D34_currentParty[1] == 255 &&
+          gameState.m1D34_currentParty[2] == 255);
+    CHECK(memcmp(gameState.m0_names[5], "Ricardo", 8) == 0);
+    CHECK((gameState.m1930_fieldVarsBackup[0x204 / 2] & 0x48) == 0x48);
+    CHECK(gameState.m1930_fieldVarsBackup[0x206 / 2] == 0 && gameState.m1930_fieldVarsBackup[0x208 / 2] == 0 &&
+          gameState.m1930_fieldVarsBackup[0x20A / 2] == 0);
+    CHECK(keptMusic == 0x47);
+    keptMusic = -1;
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_METRONOME, 0, NULL);
+    CHECK(gameState.m231A_fieldID == 237 && gameState.m1D34_currentParty[0] == 0 &&
+          gameState.m1D34_currentParty[1] == 255 && keptMusic == 0x47);
+    keptMusic = -1;
+    pcMinigameStartState(MINIGAME_CARDS, 0, NULL); /* the others ask for no music: their scripts play their own */
+    pcMinigameStartState(MINIGAME_RPS, 0, NULL);
+    CHECK(keptMusic == -1);
 
     /* XG_MINIGAME_END=<vblank>:<result>: nothing before that vblank, the result once at or after it. */
     setenv("XG_MINIGAME_END", "500:2", 1);

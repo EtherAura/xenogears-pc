@@ -83,6 +83,11 @@ int interpFootprintPatch(uint32_t uvMin, uint32_t uvMax, int su, int sv, int sw,
     return 1;
 }
 
+unsigned interpCopyFlags(const InterpFrame* f, int sx, int sy, int dx, int dy, int w, int h) {
+    return (sx>=f->viewX && sx+w<=f->viewX+f->viewW && sy>=f->viewY && sy+h<=f->viewY+f->viewH ? 1u : 0u) |
+        (dx>=f->viewX && dx+w<=f->viewX+f->viewW && dy>=f->viewY && dy+h<=f->viewY+f->viewH ? 2u : 0u);
+}
+
 /* Order whole native pixel blocks, including every texel an enhanced block
  * can sample. Every edge follows the measured native raster order. Resolve
  * earlier sources first, then propagate to future overwrites: one pixel may

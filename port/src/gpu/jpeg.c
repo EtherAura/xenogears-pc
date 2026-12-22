@@ -429,7 +429,14 @@ static void scan(Dec* d, Comp** sc, int ns, int ss, int se, int ah, int al, size
             restartInterval(d);
         }
         if (d->bits.padding > 64) {
-            break; /* the data ran out: the rest stays as it is */
+            if (d->restart > 0 && d->bits.marker >= 0xD0 && d->bits.marker <= 0xD7) {
+                /* an RST met early, not the data's end: this interval's rest
+                 * stays as it is, and the next boundary's restart takes the
+                 * marker (u only grows: the loop still ends) */
+                u = (u / d->restart + 1) * d->restart - 1;
+                continue;
+            }
+            break; /* the data ran out, or another marker: the rest stays as it is */
         }
         if (ns == 1) {
             block(d, sc[0], (int)(u % sc[0]->cw), (int)(u / sc[0]->cw), ss, se, ah, al);

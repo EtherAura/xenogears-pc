@@ -61,17 +61,23 @@ const char* gamepadName(int port) {
     return padProfileDevice(port) != 0 ? padProfileName(port) : nullptr;
 }
 
-void players() {
+// Who plays on what, and the keyboard for player 2. gears: the players are
+// the arena's two Gears (else a match with nothing to name them by).
+void players(bool gears = true) {
     bool keyboard2 = pcArenaKeyboardOffered() && pcArenaPlayer2Keyboard();
     const char* pad1 = gamepadName(0);
     const char* pad2 = gamepadName(1);
     char line[320];
     if (keyboard2) {
-        snprintf(line, sizeof line, tr("Player 1, the left Gear: %s. Player 2, the right Gear: the keyboard%s%s."),
+        snprintf(line, sizeof line,
+                 tr(gears ? "Player 1, the left Gear: %s. Player 2, the right Gear: the keyboard%s%s."
+                          : "Player 1: %s. Player 2: the keyboard%s%s."),
                  pad1 != nullptr ? pad1 : tr("no gamepad (connect one)"), pad2 != nullptr ? tr(" and ") : "",
                  pad2 != nullptr ? pad2 : "");
     } else {
-        snprintf(line, sizeof line, tr("Player 1, the left Gear: the keyboard%s%s. Player 2, the right Gear: %s."),
+        snprintf(line, sizeof line,
+                 tr(gears ? "Player 1, the left Gear: the keyboard%s%s. Player 2, the right Gear: %s."
+                          : "Player 1: the keyboard%s%s. Player 2: %s."),
                  pad1 != nullptr ? tr(" and ") : "", pad1 != nullptr ? pad1 : "",
                  pad2 != nullptr ? pad2 : tr("a second gamepad (none connected)"));
     }
@@ -1641,37 +1647,85 @@ void battleArena(void (*resumeGame)()) {
 }
 
 // Minigames (system/minigame.h; xg-4zrl): one of the game's field minigames
-// as a match, against the COM: which, and against whom.
+// as a match: which, against the COM or a second player, and against whom.
 void minigamesMenu(void (*resumeGame)()) {
-    static const char* const games[MINIGAME_COUNT] = {N_("Card game")};
+    static const char* const games[MINIGAME_COUNT] = {N_("Card game"), N_("Rock-paper-scissors"), N_("Metronome")};
     static const char* const opponents[MINIGAME_CARD_OPPONENTS] = {
         N_("Boy at the supply entrance"), N_("Man in the beer hall"), N_("Big Joe"), N_("Queenie"), N_("Kanna")};
-    int game = MINIGAME_CARDS;
+    int game = pcMinigameGameSetting();
     opt::row(N_("Minigame"));
     if (skin::beginCombo("##minigame", tr(games[game]))) {
         for (int i = 0; i < MINIGAME_COUNT; i++) {
-            skin::comboItem(tr(games[i]), game == i);
+            if (skin::comboItem(tr(games[i]), game == i) && game != i) {
+                pcMinigameSetGame(i);
+                sfx::play(sfx::CHOOSE);
+            }
             if (game == i) ImGui::SetItemDefaultFocus();
         }
         skin::endCombo();
     }
-    hint("The Thames' card game. Walk to one of your cards: L1 plays it on the left pile, R1 on the right, if it "
-         "is one above or below the pile's card. On an empty place, either button draws your next card. The first "
-         "to play every card wins. Select quits.");
-    int opponent = pcMinigameCardsOpponentSetting();
-    opt::row(N_("Opponent"));
-    if (skin::beginCombo("##minigame-opponent", tr(opponents[opponent]))) {
-        for (int i = 0; i < MINIGAME_CARD_OPPONENTS; i++) {
-            if (skin::comboItem(tr(opponents[i]), opponent == i) && opponent != i) {
-                pcMinigameSetCardsOpponent(i);
-                sfx::play(sfx::CHOOSE);
-            }
-            if (opponent == i) ImGui::SetItemDefaultFocus();
-        }
-        skin::endCombo();
+    game = pcMinigameGameSetting();
+    if (game == MINIGAME_RPS) {
+        hint("The Lahan house's rock-paper-scissors, against the husband. Choose Rock, Scissors or Paper before "
+             "the count ends. The first to win five throws takes the match.");
+    } else if (game == MINIGAME_METRONOME) {
+        hint("The Metronome Piggy Bank in Nortune. Stop the arm in the middle: it stops a moment after the press. "
+             "After each stop the bank asks whether to go on. The match ends when you stop there, and its result "
+             "is your longest run of hits.");
+    } else {
+        hint("The Thames' card game. Walk to one of your cards: L1 plays it on the left pile, R1 on the right, if "
+             "it is one above or below the pile's card. On an empty place, either button draws your next card. The "
+             "first to play every card wins. Select quits.");
     }
-    hint("The COM plays as one of the game's own card players, from the easiest to the hardest.");
-    opponent = pcMinigameCardsOpponentSetting();
+    // one player against the COM, or (where the minigame has such a match) two players
+    static const char* const matches[] = {N_("Player 1 vs COM"), N_("Player 1 vs Player 2")};
+    bool forTwo = pcMinigameTerms(game, 0, 2) >= 0;
+    int two = forTwo && pcMinigamePlayersSetting() == 2;
+    if (forTwo) {
+        opt::row(N_("Match"));
+        if (skin::beginCombo("##minigame-match", tr(matches[two]))) {
+            for (int i = 0; i < 2; i++) {
+                if (skin::comboItem(tr(matches[i]), two == i) && two != i) {
+                    pcMinigameSetPlayers(i + 1);
+                    sfx::play(sfx::CHOOSE);
+                }
+                if (two == i) ImGui::SetItemDefaultFocus();
+            }
+            skin::endCombo();
+        }
+        two = pcMinigamePlayersSetting() == 2;
+        if (!two) {
+            hint("One player against the COM.");
+        } else if (game == MINIGAME_RPS) {
+            hint("Two players on this device. Player 2 is the husband. Both choose unseen: Up for Rock, Left or "
+                 "Right for Scissors, Down for Paper. A player who chooses nothing in time loses the throw.");
+        } else {
+            hint("Two players on this device. Player 2 plays the far side: Left and Right walk to the next card, L1 "
+                 "and R1 play it.");
+        }
+    }
+    int opponent = 0;
+    if (game == MINIGAME_CARDS) {
+        opponent = pcMinigameCardsOpponentSetting();
+        opt::row(N_("Opponent"));
+        if (skin::beginCombo("##minigame-opponent", tr(opponents[opponent]))) {
+            for (int i = 0; i < MINIGAME_CARD_OPPONENTS; i++) {
+                if (skin::comboItem(tr(opponents[i]), opponent == i) && opponent != i) {
+                    pcMinigameSetCardsOpponent(i);
+                    sfx::play(sfx::CHOOSE);
+                }
+                if (opponent == i) ImGui::SetItemDefaultFocus();
+            }
+            skin::endCombo();
+        }
+        if (two) {
+            hint("Player 2 plays as this card player.");
+        } else {
+            hint("The COM plays as one of the game's own card players, from the easiest to the hardest.");
+        }
+        opponent = pcMinigameCardsOpponentSetting();
+    }
+    if (two) players(false);
     opt::plain();
     markBlock();
     int kind = 0;
@@ -1688,8 +1742,8 @@ void minigamesMenu(void (*resumeGame)()) {
     bool available = pcArenaMatchAvailable(&why) != 0;
     ImGui::BeginDisabled(!available);
     if (ImGui::Button(tr("Start"))) {
-        // the kept game's party plays (Fei before a game is loaded)
-        if (pcArenaMatchStart(ARENA_MATCH_MINIGAME, game, pcMinigameTerms(game, opponent), nullptr, 1)) {
+        // the kept game's party plays the card game (Fei before a game is loaded)
+        if (pcArenaMatchStart(ARENA_MATCH_MINIGAME, game, pcMinigameTerms(game, opponent, two ? 2 : 1), nullptr, 1)) {
             sfx::play(sfx::CHOOSE);
             resumeGame();
         } else {

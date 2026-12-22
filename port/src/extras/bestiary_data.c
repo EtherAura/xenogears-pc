@@ -71,12 +71,16 @@ int xgBeastItemName(XgDisc* d, int category, int item, char* out, int outSize) {
      * banks' offsets): weapons 23, accessories 17, items 22, Gear weapons
      * 51, Gear accessories 50 (dialog.c getWeaponName ... getGearWeaponName). */
     static const int banks[5] = {0x5C / 4, 0x44 / 4, 0x58 / 4, 0xCC / 4, 0xC8 / 4};
+    /* Keyed on the disc's fingerprint too: a disc closed and another opened
+     * can get the same address back (xg-fnukp). */
     static XgDisc* cachedDisc;
+    static uint64_t cachedFingerprint;
     static uint8_t* text;
     static int textSize;
     out[0] = '\0';
     if (category < 0 || category > 4 || d == NULL) return 0;
-    if (cachedDisc != d) {
+    uint64_t fingerprint = xgDiscFingerprint(d);
+    if (cachedDisc != d || cachedFingerprint != fingerprint) {
         free(text);
         text = NULL;
         textSize = 0;
@@ -85,6 +89,7 @@ int xgBeastItemName(XgDisc* d, int category, int item, char* out, int outSize) {
         if (raw) text = xgLzssDecompress(raw, size, &textSize);
         free(raw);
         cachedDisc = d;
+        cachedFingerprint = fingerprint;
     }
     if (!text || 8 + 4 * banks[category] > textSize) return 0;
     int bank = (int)rd32(text + 4 + 4 * banks[category]);
@@ -191,10 +196,13 @@ void xgBeastWithOptions(const XgBeast* in, XgBeast* out) {
 /* 0C/03 member 3 (0-based: the loader's reloc[4], bld_801E4048.c): the
  * enemies' 200 attack records of 0x28 bytes, LZSS. */
 static uint8_t* attackTable(XgDisc* d, int* size) {
+    /* Keyed like xgBeastItemName's text bundle: address and fingerprint. */
     static XgDisc* cachedDisc;
+    static uint64_t cachedFingerprint;
     static uint8_t* table;
     static int tableSize;
-    if (cachedDisc != d) {
+    uint64_t fingerprint = xgDiscFingerprint(d);
+    if (cachedDisc != d || cachedFingerprint != fingerprint) {
         free(table);
         table = NULL;
         tableSize = 0;
@@ -207,6 +215,7 @@ static uint8_t* attackTable(XgDisc* d, int* size) {
         }
         free(b);
         cachedDisc = d;
+        cachedFingerprint = fingerprint;
     }
     *size = tableSize;
     return table;

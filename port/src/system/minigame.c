@@ -16,14 +16,23 @@
 #include "pc_host.h"
 #include "pc_minigame.h"
 #include "settings.h"
+#include "start.h"
 
 #define CARDS_FIELD 321    /* the Thames card table (every disc, US and JP) */
 #define CARDS_ENTRANCE 4   /* its script's entrances 4-8: the five opponents' games (0-3: the rules first) */
+#define RPS_FIELD 7        /* the Lahan house (rock-paper-scissors with the husband) */
+#define RPS_GOLD 1000      /* the script asks for 50G a throw: enough, whatever a match's throws cost */
+#define METRONOME_FIELD 237 /* the room in Nortune with the Metronome Piggy Bank */
+#define METRONOME_ROOM 0x204 /* the room's story variable: */
+#define METRONOME_EMPTY 0x48 /* its scenes are over (0x40) and nobody is left in it (0x08) */
+#define METRONOME_MUSIC 0x47 /* the music of the house around it, which the story has playing by then */
 #define PARTY_NONE 255
 #define CHARACTERS 11      /* character ids 0..10 */
 
 static const char* const ids[MINIGAME_COUNT] = {
     [MINIGAME_CARDS] = "cards",
+    [MINIGAME_RPS] = "rps",
+    [MINIGAME_METRONOME] = "metronome",
 };
 
 const char* pcMinigameId(int game) {
@@ -37,17 +46,42 @@ int pcMinigameFind(const char* id) {
     return -1;
 }
 
-int pcMinigameTerms(int game, int opponent) {
-    if (game == MINIGAME_CARDS && opponent >= 0 && opponent < MINIGAME_CARD_OPPONENTS) return opponent;
+int pcMinigameTerms(int game, int opponent, int players) {
+    if (players < 1 || players > 2) return -1;
+    if (game == MINIGAME_CARDS && opponent >= 0 && opponent < MINIGAME_CARD_OPPONENTS) {
+        return opponent | (players == 2) << 4;
+    }
+    if (game == MINIGAME_RPS && opponent == 0) return (players == 2) << 4;
+    if (game == MINIGAME_METRONOME && opponent == 0 && players == 1) return 0;
     return -1;
 }
 
 int pcMinigameValid(int game, int config) {
-    return game == MINIGAME_CARDS && config >= 0 && config < MINIGAME_CARD_OPPONENTS;
+    if (game == MINIGAME_CARDS) {
+        return config >= 0 && (config & ~0x1F) == 0 && MINIGAME_TERMS_OPPONENT(config) < MINIGAME_CARD_OPPONENTS;
+    }
+    if (game == MINIGAME_METRONOME) return config == 0;
+    return game == MINIGAME_RPS && (config & ~0x10) == 0;
 }
 
 int pcMinigameOpponent(int config) {
-    return config & 0xF;
+    return MINIGAME_TERMS_OPPONENT(config);
+}
+
+int pcMinigamePlayers(int config) {
+    return 1 + MINIGAME_TERMS_TWO_PLAYERS(config);
+}
+
+int pcMinigameGameSetting(void) {
+    settingsDescribe("minigame", "Minigames: the minigame chosen, cards, rps or metronome (F1 > Extras > Minigames)");
+    int game = pcMinigameFind(settingsGet("minigame"));
+    return game >= 0 ? game : MINIGAME_CARDS;
+}
+
+void pcMinigameSetGame(int game) {
+    if (pcMinigameId(game) == NULL) return;
+    settingsSet("minigame", pcMinigameId(game));
+    settingsSave();
 }
 
 int pcMinigameCardsOpponentSetting(void) {
@@ -59,6 +93,17 @@ int pcMinigameCardsOpponentSetting(void) {
 
 void pcMinigameSetCardsOpponent(int opponent) {
     settingsSetInt("minigame_cards_opponent", opponent >= 0 && opponent < MINIGAME_CARD_OPPONENTS ? opponent : 0);
+    settingsSave();
+}
+
+int pcMinigamePlayersSetting(void) {
+    settingsDescribe("minigame_two_players", "Minigames: a second player plays the opponent's side on the second "
+                                             "controller (0/1; F1 > Extras > Minigames)");
+    return settingsBool("minigame_two_players", 0) ? 2 : 1;
+}
+
+void pcMinigameSetPlayers(int players) {
+    settingsSetInt("minigame_two_players", players == 2);
     settingsSave();
 }
 
@@ -82,7 +127,27 @@ static void startParty(const GameState* kept) {
 }
 
 void pcMinigameStartState(int game, int config, const void* kept) {
-    startParty((const GameState*)kept);
+    if (game == MINIGAME_RPS) {
+        /* the house's game is Fei's (the script plays his actor's routines): alone, under the kept game's name */
+        startParty(NULL);
+        if (kept != NULL) {
+            memcpy(gameState.m0_names[0], ((const GameState*)kept)->m0_names[0], sizeof gameState.m0_names[0]);
+        }
+        gameState.m231A_fieldID = RPS_FIELD;
+        gameState.m2320_worldmapMode = 0; /* the field's entrance: the village's door */
+        gameState.m1924_gold = RPS_GOLD;
+    } else {
+        startParty((const GameState*)kept);
+    }
+    if (game == MINIGAME_METRONOME) {
+        /* the kept game's leader alone, in the room as the story leaves it; its script plays no music then */
+        gameState.m1D34_currentParty[1] = PARTY_NONE;
+        gameState.m1D34_currentParty[2] = PARTY_NONE;
+        gameState.m231A_fieldID = METRONOME_FIELD;
+        gameState.m2320_worldmapMode = 0; /* the field's entrance: the room's door */
+        gameState.m1930_fieldVarsBackup[METRONOME_ROOM / 2] |= METRONOME_EMPTY;
+        portStartKeepMusic(METRONOME_MUSIC);
+    }
     if (game == MINIGAME_CARDS) {
         gameState.m231A_fieldID = CARDS_FIELD;
         gameState.m2320_worldmapMode = (u16)(CARDS_ENTRANCE + pcMinigameOpponent(config)); /* the field's entrance */

@@ -416,6 +416,10 @@ int portStartMusic(int music) {
     return id;
 }
 
+void portStartKeepMusic(int music) {
+    start.music = music + 1;
+}
+
 /* Save states (savestate.h): a start asked for or applied by this boot. */
 void optionsStateIo(XgState* s) {
     XG_STATE_VAR(s, start);

@@ -3905,6 +3905,256 @@ msgctxt "key"
 msgid "Esc"
 msgstr "Esc"
 
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Return"
+msgstr "Eingabe"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Escape"
+msgstr "Esc"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Backspace"
+msgstr "Rücktaste"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Tab"
+msgstr "Tab"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Space"
+msgstr "Leertaste"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "CapsLock"
+msgstr "Feststelltaste"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "PrintScreen"
+msgstr "Druck"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "ScrollLock"
+msgstr "Rollen"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Pause"
+msgstr "Pause"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Insert"
+msgstr "Einfg"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Home"
+msgstr "Pos1"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "PageUp"
+msgstr "Bild auf"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "End"
+msgstr "Ende"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "PageDown"
+msgstr "Bild ab"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Right"
+msgstr "Pfeil rechts"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Left"
+msgstr "Pfeil links"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Down"
+msgstr "Pfeil runter"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Up"
+msgstr "Pfeil hoch"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Numlock"
+msgstr "Num"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad /"
+msgstr "Ziffernblock /"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad *"
+msgstr "Ziffernblock *"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad -"
+msgstr "Ziffernblock -"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad +"
+msgstr "Ziffernblock +"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad Enter"
+msgstr "Ziffernblock Eingabe"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 1"
+msgstr "Ziffernblock 1"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 2"
+msgstr "Ziffernblock 2"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 3"
+msgstr "Ziffernblock 3"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 4"
+msgstr "Ziffernblock 4"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 5"
+msgstr "Ziffernblock 5"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 6"
+msgstr "Ziffernblock 6"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 7"
+msgstr "Ziffernblock 7"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 8"
+msgstr "Ziffernblock 8"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 9"
+msgstr "Ziffernblock 9"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 0"
+msgstr "Ziffernblock 0"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad ."
+msgstr "Ziffernblock ,"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Application"
+msgstr "Kontextmenü"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Menu"
+msgstr "Menü"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Left Ctrl"
+msgstr "Strg links"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Left Shift"
+msgstr "Umschalt links"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Left Alt"
+msgstr "Alt links"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Left GUI"
+msgstr "GUI links"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Right Ctrl"
+msgstr "Strg rechts"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Right Shift"
+msgstr "Umschalt rechts"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Right Alt"
+msgstr "Alt Gr"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Right GUI"
+msgstr "GUI rechts"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Again"
+msgstr "Wiederholen"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Cancel"
+msgstr "Abbrechen"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Clear"
+msgstr "Löschen"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Stop"
+msgstr "Stopp"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "%s is a hotkey: choose another key."
+msgstr "%s ist ein Hotkey: Wähle eine andere Taste."
+
 #: port/src/extras/shell.cpp
 msgid "Bookmark deleted"
 msgstr "Lesezeichen gelöscht"
@@ -14885,3 +15135,68 @@ msgid "Nothing won or lost is kept. After a game, choose Rematch or Leave."
 msgstr ""
 "Was du gewinnst oder verlierst, bleibt nicht erhalten. Wähle nach einer "
 "Partie Rematch oder Leave."
+
+#: port/src/ui/arena.cpp
+#, c-format
+msgid "Player 1: %s. Player 2: the keyboard%s%s."
+msgstr "Spieler 1: %s. Spieler 2: die Tastatur%s%s."
+
+#: port/src/ui/arena.cpp
+#, c-format
+msgid "Player 1: the keyboard%s%s. Player 2: %s."
+msgstr "Spieler 1: die Tastatur%s%s. Spieler 2: %s."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players on this device. Player 2 plays the far side: Left and Right "
+"walk to the next card, L1 and R1 play it."
+msgstr ""
+"Zwei Spieler auf diesem Gerät. Spieler 2 spielt die gegenüberliegende "
+"Seite: Links und Rechts gehen zur nächsten Karte, L1 und R1 legen sie ab."
+
+#: port/src/ui/arena.cpp
+msgid "One player against the COM."
+msgstr "Ein Spieler gegen den COM."
+
+#: port/src/ui/arena.cpp
+msgid "Player 2 plays as this card player."
+msgstr "Spieler 2 spielt als dieser Kartenspieler."
+
+#: port/src/ui/arena.cpp
+msgid "Rock-paper-scissors"
+msgstr "Schere, Stein, Papier"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The Lahan house's rock-paper-scissors, against the husband. Choose Rock, "
+"Scissors or Paper before the count ends. The first to win five throws takes "
+"the match."
+msgstr ""
+"Schere, Stein, Papier im Haus in Lahan, gegen den Ehemann. Wähle Stein, "
+"Schere oder Papier, bevor das Abzählen endet. Wer zuerst fünf Runden "
+"gewinnt, gewinnt die Partie."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players on this device. Player 2 is the husband. Both choose unseen: Up "
+"for Rock, Left or Right for Scissors, Down for Paper. A player who chooses "
+"nothing in time loses the throw."
+msgstr ""
+"Zwei Spieler auf diesem Gerät. Spieler 2 ist der Ehemann. Beide wählen "
+"verdeckt: Oben für Stein, Links oder Rechts für Schere, Unten für Papier. "
+"Wer nicht rechtzeitig wählt, verliert die Runde."
+
+#: port/src/ui/arena.cpp
+msgid "Metronome"
+msgstr "Metronom"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The Metronome Piggy Bank in Nortune. Stop the arm in the middle: it stops a "
+"moment after the press. After each stop the bank asks whether to go on. The "
+"match ends when you stop there, and its result is your longest run of hits."
+msgstr ""
+"Die Metronom-Spardose in Nortune. Halte den Zeiger in der Mitte an: Er "
+"bleibt kurz nach dem Tastendruck stehen. Nach jedem Halt fragt die "
+"Spardose, ob du weitermachst. Die Partie endet, wenn du dort aufhörst; ihr "
+"Ergebnis ist deine längste Trefferserie."

@@ -164,8 +164,37 @@ only those the story has reached.
 ## Minigames
 
 **Battle modes → Minigames** plays the game's own minigames as matches, from
-anywhere in the game. For now it has the Thames' card game against the COM,
-which plays as any of the game's five card players: the boy at the supply
-entrance, the man in the beer hall, Big Joe, Queenie or Kanna. The game runs
-as it does in the story, with its own result. When it ends, choose **Rematch**
-or **Leave**. Nothing won or lost is kept: your game comes back as it was.
+anywhere in the game. For now it has the Thames' card game, the Lahan house's
+rock-paper-scissors and the Nortune metronome. Each runs as it does in the
+story, with its own result. When it ends, choose **Rematch** or **Leave**.
+Nothing won or lost is kept: your game comes back as it was.
+
+**Rock-paper-scissors** is Fei against the husband in the Lahan house, who
+plays as he does in the story. Choose Rock, Scissors or Paper before the count
+ends: a late choice loses the throw, and a tie is thrown again. The score
+shows between throws, and the first to win five throws takes the match.
+
+With **Player 1 vs Player 2**, the second controller plays the husband. Both
+players choose at the same time, unseen: Up for Rock, Left or Right for
+Scissors, Down for Paper. A window shows who has chosen, never what. A player
+who chooses nothing in time loses the throw; if neither chooses, the throw is
+taken again. The keyboard can be player 2's here too.
+
+**The metronome** is the Metronome Piggy Bank in Nortune. The bank swings its
+arm, and the confirm button stops it. A stop in the middle is a hit: the bank
+pays and counts your run of hits, with the game's own messages for the long
+runs. As in the story, the arm stops a moment after the press, so press just
+before the middle. After each stop the bank asks whether to go on. The match
+ends when you stop there, and its result is your longest run.
+
+**The card game** is played against the COM or against a second player on the
+same device:
+
+- **Player 1 vs COM**: the COM plays as any of the game's five card players:
+  the boy at the supply entrance, the man in the beer hall, Big Joe, Queenie
+  or Kanna.
+- **Player 1 vs Player 2**: the second controller plays the far side of the
+  table, as the card player you pick. Left and Right walk to the next card;
+  L1 and R1 play it on the left or the right pile, as player 1's do. The
+  keyboard can be player 2's (**Player 2 on the keyboard**); player 1 then
+  plays on the gamepad. Both players choose Rematch or Leave.

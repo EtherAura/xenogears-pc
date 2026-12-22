@@ -13,6 +13,7 @@
 #     extras     declared only in a build with the extras (XG_EXTRAS)
 
 arena_introtest              plain
+arena_pad2test              plain
 arenaloadouttest            plain
 arenaprompttest             plain
 arenaprompttest_jp          plain

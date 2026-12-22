@@ -2,7 +2,12 @@
  * included here with the disc readers stubbed: xgDiscReadFile hands out a
  * made-up world archive and xgLzssDecompress copies it. A zone offset past
  * the archive, near INT32_MAX or negative gives no places and reads nothing
- * outside it (xg-p2zyg). Every byte of the archive is invented here. */
+ * outside it (xg-p2zyg). Every byte of the archive is invented here.
+ *
+ * Then the item-name and attack caches (xg-fnukp): a disc closed and another
+ * opened can come back at the same address, so the caches key on the disc's
+ * fingerprint as well (stubbed here). The text bundle, set file and attack
+ * archive are made up too: invented names, powers and offsets. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +28,11 @@ static uint8_t archive[ARCHIVE];
 static int archiveSize = ARCHIVE, archiveMissing;
 static int readDir = -1, readFile = -1, reads;
 static char testDisc; /* the disc's handle: its address */
+/* The cache cases: a second file, handed out for reads of otherDir (-1 none),
+ * and the fingerprint xgDiscFingerprint returns. */
+static uint8_t other[0x200];
+static int otherSize, otherDir = -1, otherReads;
+static uint64_t fingerprint;
 
 static void put32(uint8_t* p, uint32_t v) {
     p[0] = (uint8_t)v;
@@ -40,6 +50,14 @@ uint8_t* xgDiscReadFile(XgDisc* d, int dir, int file, int cap, int* size) {
     readDir = dir;
     readFile = file;
     if (size) *size = 0;
+    if (dir == otherDir) {
+        otherReads++;
+        uint8_t* o = malloc((size_t)otherSize);
+        if (o == NULL) return NULL;
+        memcpy(o, other, (size_t)otherSize);
+        if (size) *size = otherSize;
+        return o;
+    }
     if (archiveMissing) return NULL;
     uint8_t* b = malloc((size_t)archiveSize);
     if (b == NULL) return NULL;
@@ -56,6 +74,10 @@ uint8_t* xgLzssDecompress(const uint8_t* data, int size, int* outSize) {
     if (outSize) *outSize = size;
     return b;
 }
+uint64_t xgDiscFingerprint(const XgDisc* d) {
+    (void)d;
+    return fingerprint;
+}
 int xgDiscNumber(const XgDisc* d) {
     return (const char*)d == &testDisc ? 2 : 0;
 }
@@ -68,12 +90,17 @@ int tablesRegionOf(XgDisc* d) {
     (void)d;
     return 0;
 }
+/* The made-up bundles' strings are plain ASCII, NUL-ended. */
 int tablesGameText(const uint8_t* text, int max, int region, char* out, int outSize) {
-    (void)text;
-    (void)max;
     (void)region;
-    if (out && outSize > 0) out[0] = 0;
-    return 0;
+    if (out == NULL || outSize <= 0) return 0;
+    int n = 0;
+    while (text && n < max && n + 1 < outSize && text[n] != 0) {
+        out[n] = (char)text[n];
+        n++;
+    }
+    out[n] = 0;
+    return n > 0;
 }
 int xgEnemySpriteCount(const uint8_t* data, int size) {
     (void)data;
@@ -243,8 +270,127 @@ static int checkShortAndMissing(void) {
     return 0;
 }
 
+/* ---- the caches (xg-fnukp) ------------------------------------------------------------------ */
+
+#define DISC_A 0x1111111111111111ull /* two discs' fingerprints */
+#define DISC_B 0x2222222222222222ull
+
+static void put16(uint8_t* p, int v) {
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+}
+
+#define NAME_BANK 0x80 /* the weapons bank (category 0, the bundle's bank 23) */
+
+/* A text bundle whose weapon 2 is called name. */
+static void bundle(const char* name) {
+    memset(archive, 0, sizeof archive);
+    archiveSize = 0x100;
+    archiveMissing = 0;
+    put32(archive, 52); /* the bank count */
+    put32(archive + 4 + 4 * 23, NAME_BANK);
+    put32(archive + NAME_BANK, 3); /* three weapons */
+    put16(archive + NAME_BANK + 4, 0x10);
+    put16(archive + NAME_BANK + 6, 0x18);
+    put16(archive + NAME_BANK + 8, 0x20);
+    memcpy(archive + NAME_BANK + 0x10, "Dummy", 6);
+    memcpy(archive + NAME_BANK + 0x18, "Spare", 6);
+    memcpy(archive + NAME_BANK + 0x20, name, strlen(name) + 1);
+}
+
+static int itemName(char* out, int size) {
+    memset(out, 0xCD, (size_t)size);
+    return xgBeastItemName((XgDisc*)&testDisc, 0, 2, out, size);
+}
+
+static int checkItemNameCache(void) {
+    char name[32];
+    otherDir = -1;
+    /* disc A, then disc B closed and opened at the same address: B's bundle */
+    fingerprint = DISC_A;
+    bundle("Ashen Pike");
+    reads = 0;
+    CHECK(itemName(name, sizeof name) && strcmp(name, "Ashen Pike") == 0);
+    CHECK(reads == 1 && readDir == 1 && readFile == 7);
+    fingerprint = DISC_B;
+    bundle("Brine Hook");
+    CHECK(itemName(name, sizeof name) && strcmp(name, "Brine Hook") == 0);
+    CHECK(reads == 2 && readDir == 1 && readFile == 7);
+    /* the same disc again and again: read once, then served from the cache
+     * (A's bundle put back in the file goes unseen) */
+    bundle("Ashen Pike");
+    for (int i = 0; i < 4; i++) CHECK(itemName(name, sizeof name) && strcmp(name, "Brine Hook") == 0);
+    CHECK(reads == 2);
+    return 0;
+}
+
+#define SET_BLOCK 0x1A4   /* type 0's scripts, past its record (0x32 + XG_BEAST_RECORD) */
+#define SET_STRINGS 0x200 /* the strings (none used): the scripts' end */
+#define ATTACK 5          /* the attack record type 0's turn performs */
+#define ATTACK_AT 0x20    /* the attack table in the 0C/03 archive */
+
+/* A set file of one enemy type whose turn script performs attack ATTACK. */
+static void setFile(void) {
+    static const uint8_t turn[] = {
+        0x01, 1, ATTACK, 0, /* m1 = the attack record */
+        0x01, 0, 1,      0, /* m0 = 1: perform it */
+        0xFF, 0, 0,      0, /* the end (scripts 1 to 3 start here) */
+    };
+    memset(archive, 0, sizeof archive);
+    archiveSize = ARCHIVE;
+    archiveMissing = 0;
+    put16(archive, SET_BLOCK); /* type 1's 0: one type */
+    put16(archive + 0x30, SET_STRINGS);
+    uint8_t* s = archive + SET_BLOCK;
+    put16(s + 0, 8);
+    put16(s + 2, 0x10);
+    put16(s + 4, 0x10);
+    put16(s + 6, 0x10);
+    memcpy(s + 8, turn, sizeof turn);
+}
+
+/* The 0C/03 archive: five members, member 3 the attack table, ATTACK's power set. */
+static void attackArchive(int power) {
+    memset(other, 0, sizeof other);
+    otherDir = 0x0C;
+    otherSize = ATTACK_AT + (ATTACK + 1) * 0x28;
+    put32(other, 5);
+    put32(other + 4 + 4 * 3, ATTACK_AT);
+    put32(other + 4 + 4 * 4, (uint32_t)otherSize);
+    other[ATTACK_AT + ATTACK * 0x28 + 0x11] = (uint8_t)power;
+}
+
+static int attackPower(void) {
+    XgBeastAttack a[4];
+    memset(a, 0, sizeof a);
+    int n = xgBeastAttacks((XgDisc*)&testDisc, 0, 0, a, 4);
+    return n == 1 && a[0].kind == 1 && a[0].attack == ATTACK ? a[0].power : -1;
+}
+
+static int checkAttackCache(void) {
+    setFile();
+    fingerprint = DISC_A;
+    attackArchive(42);
+    otherReads = 0;
+    CHECK(attackPower() == 42);
+    CHECK(otherReads == 1 && readDir == 0x0C && readFile == 3);
+    /* disc B at the same address: its table is read */
+    fingerprint = DISC_B;
+    attackArchive(77);
+    CHECK(attackPower() == 77);
+    CHECK(otherReads == 2 && readDir == 0x0C && readFile == 3);
+    /* B again: from the cache (A's table put back in the file goes unseen) */
+    attackArchive(42);
+    CHECK(attackPower() == 77);
+    CHECK(attackPower() == 77);
+    CHECK(otherReads == 2 && readDir == 0x0D && readFile == 2);
+    otherDir = -1;
+    return 0;
+}
+
 int main(void) {
-    if (checkValid() || checkBadOffsets() || checkShortAndMissing()) return 1;
+    if (checkValid() || checkBadOffsets() || checkShortAndMissing() || checkItemNameCache() || checkAttackCache())
+        return 1;
     printf("bestiary_datatest: %d checks passed\n", checks);
     return 0;
 }

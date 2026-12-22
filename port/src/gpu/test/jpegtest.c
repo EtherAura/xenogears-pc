@@ -16,7 +16,9 @@
  * scan's coded data give the picture so far, whatever the zeros after the
  * data's end decode as (a progressive and a baseline stream of our own, and
  * base444.jpg without its EOI, exactly the whole file's pixels); prog420.jpg
- * cut inside a scan header is refused. Then damaged
+ * cut inside a scan header is refused. An RST met early, after the zeros
+ * given before it pass 64 bytes, ends its interval, not the scan (a 128x8
+ * stream of our own: the second interval's blocks are exact). Then damaged
  * data: every fixture cut at every length, bytes changed at random, absurd
  * sizes: the decoder must return (a picture, or an error with its reason),
  * never crash (an address-sanitizer build makes this a memory check too).
@@ -688,6 +690,61 @@ static void truncated(void) {
     free(data);
 }
 
+/* An RST met early in a short interval: the zeros given before it end that
+ * interval, not the scan. Our own bytes, a 128x8 grey picture (16 blocks),
+ * table 0 with 8 for the DC and 1s for the rest, a restart interval of 8
+ * blocks (DRI). DC table 0 has two codes of length 1, '0' for category 0 and
+ * '1' for category 4; AC table 0 two, '0' for 0x01 (no run, a 1-bit value)
+ * and '1' for EOB. The first interval has no data, RST0 right after the scan
+ * header: the zeros given decode as category 0, then 63 values of -1, 127
+ * bits a block, past 64 bytes by its fifth block. The second interval's data
+ * FD 55 5F:
+ *   1 1111 1   category 4, bits 1111, a DC of 15; EOB
+ *   01 x 7     a difference of 0, EOB: seven more blocks of 15
+ *   1111       fill
+ * so blocks 8-15 (x >= 64) are 15 * 8 / 8 + 128 = 143. */
+static void restartPadding(void) {
+    Stream s = {{0}, 0};
+    char err[256];
+    int w = 0, h = 0;
+    uint8_t q[65];
+    soi(&s);
+    q[0] = 0x00;
+    memset(q + 1, 1, 64);
+    q[1] = 8;
+    segment(&s, 0xDB, q, sizeof(q));
+    SEG(&s, 0xC4, 0x00, 2, 0, 0, 0, 0, /* 5 */ 0, 0, 0, 0, 0, /* 10 */ 0, 0, 0, 0, 0, /* 15 */ 0, 0x00, 0x04);
+    SEG(&s, 0xC4, 0x10, 2, 0, 0, 0, 0, /* 5 */ 0, 0, 0, 0, 0, /* 10 */ 0, 0, 0, 0, 0, /* 15 */ 0, 0x01, 0x00);
+    SEG(&s, 0xC0, 8, 0, 8, 0, 128, 1, 1, 0x11, 0);
+    SEG(&s, 0xDD, 0, 8);
+    sos(&s, 1, greyScan, 0, 63, 0x00);
+    RAW(&s, 0xFF, 0xD0, 0xFD, 0x55, 0x5F);
+    eoi(&s);
+    uint8_t* px = jpegDecode(s.b, s.n, &w, &h, 8192, 1u << 26, err, sizeof(err));
+    EXPECTF(px != NULL && w == 128 && h == 8, "a 128x8 stream, RST0 right after its scan header: %s %dx%d",
+            px != NULL ? "got" : err, w, h);
+    int wrong = 0, first = -1, at = -1;
+    if (px != NULL && w == 128 && h == 8) {
+        for (int k = 0; k < 128 * 8; k++) {
+            if (k % 128 < 64) {
+                continue;
+            }
+            for (int c = 0; c < 3; c++) {
+                if (px[k * 4 + c] != 143) {
+                    if (wrong++ == 0) {
+                        first = px[k * 4 + c];
+                        at = k % 128;
+                    }
+                }
+            }
+        }
+        EXPECTF(wrong == 0, "a 128x8 stream, RST0 first: %d samples at x >= 64 not 143 (%d at x %d)", wrong, first,
+                at);
+    }
+    printf("jpegtest: a 128x8 stream, RST0 right after its scan header: %d samples at x >= 64 not 143\n", wrong);
+    free(px);
+}
+
 #include <time.h>
 
 int main(int argc, char** argv) {
@@ -764,6 +821,7 @@ int main(int argc, char** argv) {
     colourSpace();
     refusals();
     truncated();
+    restartPadding();
     for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
         damaged(kinds[i][0]);
     }

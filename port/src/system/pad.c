@@ -12,9 +12,10 @@
  * controller, or on the only one left when pad 1 has none, moves it to pad 1
  * and pad 1's to pad 2, unless pad 2 has a player of its own (arena.h
  * pcArenaPad2Playing: Battling's PLAYER1 VS PLAYER2 or a PRACTICE with USER
- * on Gear 2, a versus battle whose player 2 is not the COM; the keyboard or a
- * script on pad 2). A receiver that shows up as a controller with its own pad
- * off takes pad 1 when it connects first; the one played then takes it over.
+ * on Gear 2, a versus battle whose player 2 is not the COM, a minigame match
+ * for two players; the keyboard or a script on pad 2). A receiver that shows
+ * up as a controller with its own pad off takes pad 1 when it connects first;
+ * the one played then takes it over.
  *
  * Keyboard:  arrows      D-pad          X  Cross       C  Circle
  *            Z  Square   S  Triangle    Q  L1          E  R1

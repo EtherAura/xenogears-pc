@@ -95,6 +95,10 @@ int interpCaptureRect(const HiVertex* v, VRect* rect);
  * {left, top, right, bottom}, right and bottom exclusive (not a VRect, whose
  * bounds are inclusive). Returns 0, patch untouched, when nothing is left. Pure. */
 int interpFootprintPatch(uint32_t uvMin, uint32_t uvMax, int su, int sv, int sw, int sh, int patch[4]);
+/* INTERP_OP_COPY's data flags: 1 when the w x h source at sx,sy lies wholly
+ * inside the frame's view (viewX,viewY viewW x viewH; a rectangle flush with
+ * the right or bottom edge is inside), 2 when the destination at dx,dy does. Pure. */
+unsigned interpCopyFlags(const InterpFrame* f, int sx, int sy, int dx, int dy, int w, int h);
 int interpCaptureSteps(const HiVertex* v,const int32_t* rows,VRect box,uint32_t* map,int n,int* overlap);
 void interpFrameClear(InterpFrame* f);
 void interpFrameFree(InterpFrame* f);

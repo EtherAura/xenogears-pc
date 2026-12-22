@@ -535,6 +535,25 @@ in = "{build_enhanced}"
 timeout = 1800
 
 [[test]]
+file = "test_minigame_match.py"
+name = "minigame_match-original"
+run = "tool-tests"
+args = ["{build}", "{scratch}/run"]
+needs = ["build", "disc", "gpu"]
+targets = ["xenogears"]
+timeout = 1800
+
+[[test]]
+file = "test_minigame_match.py"
+name = "minigame_match-enhanced"
+run = "tool-tests"
+args = ["{build_enhanced}", "{scratch}/run"]
+needs = ["build-enhanced", "disc", "gpu"]
+targets = ["xenogears"]
+in = "{build_enhanced}"
+timeout = 1800
+
+[[test]]
 file = "test_gentoo_package.py"
 run = "tool-tests"
 needs = ["publisher"]

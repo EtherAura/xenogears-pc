@@ -69,8 +69,9 @@
  * the setting arena_stage's: 800:mirror,0.2.4,arena=23 and
  * 800:party,2.12.0.2.4,1.2,arena=23 are fought on stage 23 (the Zeboim
  * ruins); a stage not in the list is refused (the match not asked).
- * <vblank>:minigame,<minigame>[,<opponent>] asks for a minigame (minigame.h:
- * cards, its opponent 0..3; the setting's without one).
+ * <vblank>:minigame,<minigame>[,<opponent>[,<players>]] asks for a minigame
+ * (minigame.h: cards, its opponent 0..4, for 1 or 2 players; rps, its
+ * opponent 0, for 1 or 2; metronome, for 1; the settings' without them).
  * <vblank>:roster,<team>,<team> asks for custom enemy teams, each
  * BANK.TYPE[+BANK.TYPE...] (an enemy set and its type; "party" or
  * "party=a.b.c" for player 1's is a character party against the other team),
@@ -687,12 +688,17 @@ static int matchOnline(void) {
 }
 
 /* Pad 2 has a player of its own (arena.h; pad.c then keeps each pad's controller, xg-zag0g): a versus battle
- * whose player 2 is not the COM, or Battling's own two-player play while Battling runs (battlingGameMode is the
- * last Battling's outside it). Weak: a link without Battling's game C has none. */
+ * whose player 2 is not the COM, a minigame match for two players, or Battling's own two-player play while
+ * Battling runs (battlingGameMode is the last Battling's outside it). Weak: a link without Battling's game C
+ * has none. */
 int pcBattlingPad2Playing(void) __attribute__((weak));
 
 int pcArenaPad2Playing(void) {
     if (pcVersusSession() != PC_VERSUS_IDLE && !pcVersusComSetting(1)) {
+        return 1;
+    }
+    if ((M.phase == MATCH_ASKED || M.phase == MATCH_ON) && M.kind == ARENA_MATCH_MINIGAME &&
+        pcMinigamePlayers(M.config) == 2) {
         return 1;
     }
     return portGameMode() == 4 && pcBattlingPad2Playing != NULL && pcBattlingPad2Playing();
@@ -1196,6 +1202,10 @@ int pcArenaStartState(void) {
         M.rematch = 0;
     } else if (M.kind == ARENA_MATCH_MINIGAME) {
         pcMinigameStartState(M.table, M.config, M.fromSave ? &keptState : NULL);
+        pcArenaKeyboard(pcMinigamePlayers(M.config) == 2); /* player 2's keyboard, if chosen (off again as the match returns) */
+        if (pcMinigamePlayers(M.config) == 2) {
+            pcArenaLog("match: player 2 plays on %s", keyboardOn ? "the keyboard" : "the second controller");
+        }
     } else {
         versusStart(M.kind, M.party, M.table, M.config, M.hasRecord || M.kind == ARENA_MATCH_PARTY, M.fromSave);
     }
@@ -1422,13 +1432,17 @@ static void envMatch(void) {
         envRoster(what + 7, stage - 1);
     } else if (strncmp(what, "minigame,", 9) == 0) {
         char id[32] = "";
-        int opponent = -1;
-        sscanf(what + 9, "%31[^,],%d", id, &opponent);
+        int opponent = -1, players = 0;
+        sscanf(what + 9, "%31[^,],%d,%d", id, &opponent, &players);
         int game = pcMinigameFind(id);
-        if (opponent < 0 && game == MINIGAME_CARDS) opponent = pcMinigameCardsOpponentSetting();
-        if (game < 0 || pcMinigameTerms(game, opponent) < 0 ||
-            !pcArenaMatchStart(ARENA_MATCH_MINIGAME, game, pcMinigameTerms(game, opponent), NULL, 1)) {
-            fprintf(stderr, "arena: XG_ARENA_MATCH: minigame,cards[,<opponent 0..%d>]\n", MINIGAME_CARD_OPPONENTS - 1);
+        if (opponent < 0) opponent = game == MINIGAME_CARDS ? pcMinigameCardsOpponentSetting() : 0;
+        /* the players' setting, where the minigame has a match for two */
+        if (players == 0) players = pcMinigameTerms(game, opponent, 2) >= 0 ? pcMinigamePlayersSetting() : 1;
+        int terms = game < 0 ? -1 : pcMinigameTerms(game, opponent, players);
+        if (terms < 0 || !pcArenaMatchStart(ARENA_MATCH_MINIGAME, game, terms, NULL, 1)) {
+            fprintf(stderr, "arena: XG_ARENA_MATCH: minigame,<cards|rps|metronome>[,<opponent: cards 0..%d, else 0>"
+                            "[,<players 1..2: cards, rps>]]\n",
+                    MINIGAME_CARD_OPPONENTS - 1);
         }
     } else if (strncmp(what, "battling", 8) == 0) {
         int mode = 0, level = 1;

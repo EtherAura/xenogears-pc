@@ -3740,6 +3740,256 @@ msgctxt "key"
 msgid "Esc"
 msgstr "Escキー"
 
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Return"
+msgstr "Enterキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Escape"
+msgstr "Escキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Backspace"
+msgstr "BackSpaceキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Tab"
+msgstr "Tabキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Space"
+msgstr "スペースキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "CapsLock"
+msgstr "CapsLockキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "PrintScreen"
+msgstr "PrintScreenキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "ScrollLock"
+msgstr "ScrollLockキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Pause"
+msgstr "Pauseキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Insert"
+msgstr "Insertキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Home"
+msgstr "Homeキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "PageUp"
+msgstr "PageUpキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "End"
+msgstr "Endキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "PageDown"
+msgstr "PageDownキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Right"
+msgstr "右キー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Left"
+msgstr "左キー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Down"
+msgstr "下キー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Up"
+msgstr "上キー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Numlock"
+msgstr "NumLockキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad /"
+msgstr "テンキー/"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad *"
+msgstr "テンキー*"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad -"
+msgstr "テンキー-"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad +"
+msgstr "テンキー+"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad Enter"
+msgstr "テンキーEnter"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 1"
+msgstr "テンキー1"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 2"
+msgstr "テンキー2"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 3"
+msgstr "テンキー3"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 4"
+msgstr "テンキー4"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 5"
+msgstr "テンキー5"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 6"
+msgstr "テンキー6"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 7"
+msgstr "テンキー7"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 8"
+msgstr "テンキー8"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 9"
+msgstr "テンキー9"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad 0"
+msgstr "テンキー0"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Keypad ."
+msgstr "テンキー."
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Application"
+msgstr "アプリケーションキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Menu"
+msgstr "メニューキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Left Ctrl"
+msgstr "左Ctrlキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Left Shift"
+msgstr "左Shiftキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Left Alt"
+msgstr "左Altキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Left GUI"
+msgstr "左GUIキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Right Ctrl"
+msgstr "右Ctrlキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Right Shift"
+msgstr "右Shiftキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Right Alt"
+msgstr "右Altキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Right GUI"
+msgstr "右GUIキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Again"
+msgstr "Againキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Cancel"
+msgstr "Cancelキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Clear"
+msgstr "Clearキー"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
+msgid "Stop"
+msgstr "Stopキー"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "%s is a hotkey: choose another key."
+msgstr "%sはホットキーです。別のキーを選んでください。"
+
 #: port/src/extras/shell.cpp
 msgid "Bookmark deleted"
 msgstr "ブックマークを削除しました"
@@ -13749,3 +13999,60 @@ msgstr "勝って得たものも、負けて失ったものも残りません。
 #: port/src/ui/arena.cpp
 msgid "Boy at the supply entrance"
 msgstr "物資入口の少年"
+
+#: port/src/ui/arena.cpp
+#, c-format
+msgid "Player 1: %s. Player 2: the keyboard%s%s."
+msgstr "プレイヤー 1: %s。プレイヤー 2: キーボード%s%s。"
+
+#: port/src/ui/arena.cpp
+#, c-format
+msgid "Player 1: the keyboard%s%s. Player 2: %s."
+msgstr "プレイヤー 1: キーボード%s%s。プレイヤー 2: %s。"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players on this device. Player 2 plays the far side: Left and Right "
+"walk to the next card, L1 and R1 play it."
+msgstr "この端末で 2 人で対戦します。プレイヤー 2 は奥の側です: 左右で隣のカードへ歩き、L1 と R1 で出します。"
+
+#: port/src/ui/arena.cpp
+msgid "One player against the COM."
+msgstr "1 人で COM と対戦します。"
+
+#: port/src/ui/arena.cpp
+msgid "Player 2 plays as this card player."
+msgstr "プレイヤー 2 がこの相手になります。"
+
+#: port/src/ui/arena.cpp
+msgid "Rock-paper-scissors"
+msgstr "ジャンケン"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The Lahan house's rock-paper-scissors, against the husband. Choose Rock, "
+"Scissors or Paper before the count ends. The first to win five throws takes "
+"the match."
+msgstr ""
+"ラハンの家のジャンケンです。相手はその家の主人です。かけ声が終わる前に、グー、チョキ、パーのどれかを選びます。先に 5 回勝ったほうが試合の勝ちです。"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players on this device. Player 2 is the husband. Both choose unseen: Up "
+"for Rock, Left or Right for Scissors, Down for Paper. A player who chooses "
+"nothing in time loses the throw."
+msgstr ""
+"この端末で 2 人で対戦します。プレイヤー 2 はその家の主人です。選んだ手は相手に見えません: "
+"上でグー、左か右でチョキ、下でパーです。時間内に選ばなかったプレイヤーは、その勝負の負けです。"
+
+#: port/src/ui/arena.cpp
+msgid "Metronome"
+msgstr "メトロノーム"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The Metronome Piggy Bank in Nortune. Stop the arm in the middle: it stops a "
+"moment after the press. After each stop the bank asks whether to go on. The "
+"match ends when you stop there, and its result is your longest run of hits."
+msgstr ""
+"ノアトゥンにある、お金の出るメトロノームです。ふりこを真ん中で止めます。ふりこは、ボタンを押してから少し遅れて止まります。止めるたびに、続けるかどうかを聞かれます。そこでやめると試合が終わり、最高連続回数が結果になります。"
