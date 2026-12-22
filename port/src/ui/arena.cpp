@@ -1649,7 +1649,8 @@ void battleArena(void (*resumeGame)()) {
 // Minigames (system/minigame.h; xg-4zrl): one of the game's field minigames
 // as a match: which, against the COM or a second player, and against whom.
 void minigamesMenu(void (*resumeGame)()) {
-    static const char* const games[MINIGAME_COUNT] = {N_("Card game"), N_("Rock-paper-scissors"), N_("Metronome")};
+    static const char* const games[MINIGAME_COUNT] = {N_("Card game"), N_("Rock-paper-scissors"), N_("Metronome"),
+                                                      N_("Merry Go Pop"), N_("Whose Balloons")};
     static const char* const opponents[MINIGAME_CARD_OPPONENTS] = {
         N_("Boy at the supply entrance"), N_("Man in the beer hall"), N_("Big Joe"), N_("Queenie"), N_("Kanna")};
     int game = pcMinigameGameSetting();
@@ -1669,9 +1670,14 @@ void minigamesMenu(void (*resumeGame)()) {
         hint("The Lahan house's rock-paper-scissors, against the husband. Choose Rock, Scissors or Paper before "
              "the count ends. The first to win five throws takes the match.");
     } else if (game == MINIGAME_METRONOME) {
-        hint("The Metronome Piggy Bank in Nortune. Stop the arm in the middle: it stops a moment after the press. "
-             "After each stop the bank asks whether to go on. The match ends when you stop there, and its result "
-             "is your longest run of hits.");
+        hint("The Metronome Piggy Bank in Nortune. Stop the arm in the middle: it stops a moment after the press.");
+    } else if (game == MINIGAME_POP) {
+        hint("The Bledavik fair's balloon game. Run or jump into the balloons to pop them before the time is up. "
+             "Blue balloons score 10, green 20, yellow 40 and red 80; a white one takes 100 away.");
+    } else if (game == MINIGAME_BALLOONS) {
+        hint("The Bledavik fair's other balloon game. Children drop in and let their balloons go. Jump into a balloon "
+             "to catch it, then talk to its child to give it back. Each balloon returned lights or darkens a random "
+             "panel of the floor, and a full line of lit panels is a bingo.");
     } else {
         hint("The Thames' card game. Walk to one of your cards: L1 plays it on the left pile, R1 on the right, if "
              "it is one above or below the pile's card. On an empty place, either button draws your next card. The "
@@ -1694,8 +1700,15 @@ void minigamesMenu(void (*resumeGame)()) {
             skin::endCombo();
         }
         two = pcMinigamePlayersSetting() == 2;
-        if (!two) {
+        if (!two && game == MINIGAME_METRONOME) {
+            hint("One player against the arm. After each stop the bank asks whether to go on. The match ends when "
+                 "you stop there, and its result is your longest run of hits.");
+        } else if (!two) {
             hint("One player against the COM.");
+        } else if (game == MINIGAME_METRONOME) {
+            hint("Two players on this device take turns at the same arm, five stops each. After a stop, the next "
+                 "player's confirm button lets the arm swing on, and that player's next press stops it. Whoever "
+                 "stops it in the middle more often wins.");
         } else if (game == MINIGAME_RPS) {
             hint("Two players on this device. Player 2 is the husband. Both choose unseen: Up for Rock, Left or "
                  "Right for Scissors, Down for Paper. A player who chooses nothing in time loses the throw.");
@@ -1705,6 +1718,25 @@ void minigamesMenu(void (*resumeGame)()) {
         }
     }
     int opponent = 0;
+    if (game == MINIGAME_POP || game == MINIGAME_BALLOONS) {
+        // the fair's games: the level the game's barker would ask
+        static const char* const levels[MINIGAME_LEVELS] = {N_("Easy"), N_("Hard")};
+        opponent = pcMinigameLevelSetting();
+        opt::row(N_("Difficulty"));
+        if (skin::beginCombo("##minigame-level", tr(levels[opponent]))) {
+            for (int i = 0; i < MINIGAME_LEVELS; i++) {
+                if (skin::comboItem(tr(levels[i]), opponent == i) && opponent != i) {
+                    pcMinigameSetLevel(i);
+                    sfx::play(sfx::CHOOSE);
+                }
+                if (opponent == i) ImGui::SetItemDefaultFocus();
+            }
+            skin::endCombo();
+        }
+        opponent = pcMinigameLevelSetting();
+        if (game == MINIGAME_POP) hint("On Hard, coloured lights hide the balloons' colours.");
+        else hint("On Hard, eleven children drop in, not six.");
+    }
     if (game == MINIGAME_CARDS) {
         opponent = pcMinigameCardsOpponentSetting();
         opt::row(N_("Opponent"));

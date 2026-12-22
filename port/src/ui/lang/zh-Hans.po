@@ -13874,8 +13874,56 @@ msgstr "节拍器"
 #: port/src/ui/arena.cpp
 msgid ""
 "The Metronome Piggy Bank in Nortune. Stop the arm in the middle: it stops a "
-"moment after the press. After each stop the bank asks whether to go on. The "
-"match ends when you stop there, and its result is your longest run of hits."
+"moment after the press."
+msgstr "Nortune 的节拍器存钱罐。让摆杆停在正中：按下按键后，摆杆稍后才会停住。"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"One player against the arm. After each stop the bank asks whether to go on. "
+"The match ends when you stop there, and its result is your longest run of "
+"hits."
+msgstr "一名玩家对摆杆。每次停住后，存钱罐会问是否继续。在那里选择不再继续，比赛即告结束，结果是最长的连续命中次数。"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players on this device take turns at the same arm, five stops each. "
+"After a stop, the next player's confirm button lets the arm swing on, and "
+"that player's next press stops it. Whoever stops it in the middle more "
+"often wins."
 msgstr ""
-"Nortune "
-"的节拍器存钱罐。让摆杆停在正中：按下按键后，摆杆稍后才会停住。每次停住后，存钱罐会问是否继续。在那里选择不再继续，比赛即告结束，结果是最长的连续命中次数。"
+"两名玩家在本设备上轮流让同一根摆杆停住，每人五次。停住之后，下一位玩家按确认键让摆杆继续摆动，再按一次让它停住。停在正中次数较多的一方获胜。"
+
+#: port/src/ui/arena.cpp
+msgid "Merry Go Pop"
+msgstr "Merry Go Pop"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The Bledavik fair's balloon game. Run or jump into the balloons to pop them "
+"before the time is up. Blue balloons score 10, green 20, yellow 40 and red "
+"80; a white one takes 100 away."
+msgstr ""
+"Bledavik 庆典上的气球游戏。在时间结束前，跑或跳起来碰气球，把它们弄破。蓝色气球 10 分，绿色 20 分，黄色 40 分，红色 80 "
+"分；白色气球扣 100 分。"
+
+#: port/src/ui/arena.cpp
+msgid "On Hard, coloured lights hide the balloons' colours."
+msgstr "在困难难度下，彩色灯光会让气球的颜色难以分辨。"
+
+#: port/src/ui/arena.cpp
+msgid "Whose Balloons"
+msgstr "Whose Balloons"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The Bledavik fair's other balloon game. Children drop in and let their "
+"balloons go. Jump into a balloon to catch it, then talk to its child to "
+"give it back. Each balloon returned lights or darkens a random panel of the "
+"floor, and a full line of lit panels is a bingo."
+msgstr ""
+"Bledavik "
+"庆典上的另一个气球游戏。孩子们从上方降下，并放开各自的气球。跳起来碰到气球就能抓住它，再和它的主人说话把气球还回去。每还回一个气球，地板上就会随机点亮或熄灭一块面板，亮着的面板连成一整条线就是宾果。"
+
+#: port/src/ui/arena.cpp
+msgid "On Hard, eleven children drop in, not six."
+msgstr "在困难难度下，会降下 11 个孩子，而不是 6 个。"

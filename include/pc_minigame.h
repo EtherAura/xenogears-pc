@@ -18,7 +18,8 @@
  * match ends where that script leaves the field (the story's way back to
  * the room it was started from), or, where the script plays one throw a
  * talk and never leaves, once a player has the match's count of them, or
- * where the script itself asks whether to go on, once the player says no: the
+ * where the script itself asks whether to go on, once the player says no (or,
+ * for two players, once both have made the match's count of stops): the
  * field holds there, the players choose Rematch or Leave, and nothing the
  * script wrote (gold, items, story variables) outlives the match, since the
  * kept game comes back whole.
@@ -32,14 +33,18 @@ enum {
     MINIGAME_CARDS, /* the card game */
     MINIGAME_RPS,   /* rock-paper-scissors */
     MINIGAME_METRONOME, /* the Metronome Piggy Bank */
+    MINIGAME_POP,   /* the fair's Merry Go Pop */
+    MINIGAME_BALLOONS, /* the fair's Whose Balloons */
     MINIGAME_COUNT,
 };
 
 #define MINIGAME_RPS_WINS 5 /* rock-paper-scissors: the throws that win a match */
+#define MINIGAME_METRONOME_STOPS 5 /* the metronome for two players: the stops each makes */
 
 /* A match's terms (the arena match's config): the opponent in the low four
- * bits (the card game's: 0..4), and bit 4 set where a second player plays
- * the opponent's side on the second controller. */
+ * bits (the card game's: 0..4; the fair's games: the level, 0 Easy, 1 Hard),
+ * and bit 4 set where a second player plays the opponent's side on the
+ * second controller. */
 #define MINIGAME_TERMS_OPPONENT(terms) ((terms) & 0xF)
 #define MINIGAME_TERMS_TWO_PLAYERS(terms) (((terms) >> 4) & 1)
 

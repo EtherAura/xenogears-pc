@@ -15193,10 +15193,68 @@ msgstr "Metronom"
 #: port/src/ui/arena.cpp
 msgid ""
 "The Metronome Piggy Bank in Nortune. Stop the arm in the middle: it stops a "
-"moment after the press. After each stop the bank asks whether to go on. The "
-"match ends when you stop there, and its result is your longest run of hits."
+"moment after the press."
 msgstr ""
 "Die Metronom-Spardose in Nortune. Halte den Zeiger in der Mitte an: Er "
-"bleibt kurz nach dem Tastendruck stehen. Nach jedem Halt fragt die "
-"Spardose, ob du weitermachst. Die Partie endet, wenn du dort aufhörst; ihr "
-"Ergebnis ist deine längste Trefferserie."
+"bleibt kurz nach dem Tastendruck stehen."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"One player against the arm. After each stop the bank asks whether to go on. "
+"The match ends when you stop there, and its result is your longest run of "
+"hits."
+msgstr ""
+"Ein Spieler gegen den Zeiger. Nach jedem Halt fragt die Spardose, ob du "
+"weitermachst. Die Partie endet, wenn du dort aufhörst; ihr Ergebnis ist "
+"deine längste Trefferserie."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players on this device take turns at the same arm, five stops each. "
+"After a stop, the next player's confirm button lets the arm swing on, and "
+"that player's next press stops it. Whoever stops it in the middle more "
+"often wins."
+msgstr ""
+"Zwei Spieler auf diesem Gerät halten abwechselnd denselben Zeiger an, jeder "
+"fünfmal. Nach einem Halt lässt die Bestätigungstaste des nächsten Spielers "
+"den Zeiger weiterschwingen, und sein nächster Tastendruck hält ihn an. Wer "
+"ihn öfter in der Mitte anhält, gewinnt."
+
+#: port/src/ui/arena.cpp
+msgid "Merry Go Pop"
+msgstr "Merry Go Pop"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The Bledavik fair's balloon game. Run or jump into the balloons to pop them "
+"before the time is up. Blue balloons score 10, green 20, yellow 40 and red "
+"80; a white one takes 100 away."
+msgstr ""
+"Das Ballonspiel auf dem Fest in Bledavik. Lauf oder spring in die Ballons, "
+"um sie platzen zu lassen, bevor die Zeit um ist. Blaue Ballons bringen 10 "
+"Punkte, grüne 20, gelbe 40 und rote 80; ein weißer zieht 100 ab."
+
+#: port/src/ui/arena.cpp
+msgid "On Hard, coloured lights hide the balloons' colours."
+msgstr "Auf Schwer verbergen farbige Lichter die Farben der Ballons."
+
+#: port/src/ui/arena.cpp
+msgid "Whose Balloons"
+msgstr "Whose Balloons"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The Bledavik fair's other balloon game. Children drop in and let their "
+"balloons go. Jump into a balloon to catch it, then talk to its child to "
+"give it back. Each balloon returned lights or darkens a random panel of the "
+"floor, and a full line of lit panels is a bingo."
+msgstr ""
+"Das andere Ballonspiel auf dem Fest in Bledavik. Kinder schweben herab und "
+"lassen ihre Ballons los. Spring in einen Ballon, um ihn zu fangen, und "
+"sprich dann sein Kind an, um ihn zurückzugeben. Jeder zurückgegebene Ballon "
+"schaltet ein zufälliges Feld des Bodens an oder aus, und eine volle Reihe "
+"leuchtender Felder ist ein Bingo."
+
+#: port/src/ui/arena.cpp
+msgid "On Hard, eleven children drop in, not six."
+msgstr "Auf Schwer kommen elf Kinder, nicht sechs."

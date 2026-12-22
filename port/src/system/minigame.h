@@ -47,21 +47,42 @@
  * variable 0x204 with 0x48 set: nobody else in it, nothing to walk into),
  * with the music of the house around it, which the room's script does not
  * start by then. The bank's own counters (the run, the longest run, what it
- * has paid of its 60000G) start at zero in the fresh game.
+ * has paid of its 60000G) start at zero in the fresh game. For two players
+ * the stops are taken in turns at the same arm, MINIGAME_METRONOME_STOPS
+ * each, and the one with more stops in the middle wins (minigame_field.c).
+ *
+ * Merry Go Pop (MINIGAME_POP): the balloon game in the fair's tent, field
+ * 127. Loading the field starts it: its barker's update routine is the
+ * game (the tent's own barker, field 126, only takes the 10G, asks who
+ * plays and sends that one member in). So the start is the kept game's
+ * leader alone in field 127, with the story's "played before" flag
+ * (variable 0x88 bit 10), which makes the barker offer the levels in place
+ * of a first play's explanation; the match's level (its terms' opponent: 0
+ * Easy, 1 Hard) answers that choice. The game then runs to its own "Time's
+ * up", score and prize, and the match ends where the script leaves for the
+ * tent. The fee, the party change and the prize never reach the kept game.
+ *
+ * Whose Balloons (MINIGAME_BALLOONS): the tent's other game, field 128,
+ * started and ended the same way (its "played before" flag is bit 11): the
+ * children who drop in, their balloons to catch and give back, the bingo
+ * board and the time are the script's. Its result is the balloons returned
+ * and the bingos made.
  *
  * Settings (settings.ini, XG_<KEY>):
- *   minigame                 the minigame chosen: cards (default), rps or
- *                            metronome
+ *   minigame                 the minigame chosen: cards (default), rps,
+ *                            metronome, pop or balloons
  *   minigame_cards_opponent  the card game's opponent, 0 (default) to 4 in
  *                            the order above
  *   minigame_two_players     1: a second player plays the opponent's side
  *                            (default 0: the COM does)
- * XG_ARENA_MATCH=<vblank>:minigame,<cards|rps|metronome>[,<opponent>
+ *   minigame_level           the fair's games' level: 0 Easy (default), 1 Hard
+ * XG_ARENA_MATCH=<vblank>:minigame,<cards|rps|metronome|pop|balloons>[,<opponent>
  * [,<players>]] asks for a match as the menu does (system/arena.c's header;
  * players 1 or 2, the settings' without them); XG_MINIGAME_END=<vblank>:
  * <result> ends its game there (1 player 1 wins, 2 the opponent, 3 a draw),
  * as the minigame's own script ends it (rock-paper-scissors: at its next
- * throw's end; the metronome: once no talk runs, with the run it has).
+ * throw's end; the metronome: once no talk runs, with the run it has; the
+ * fair's games: their time runs out at the game's next test of it).
  */
 
 #include "pc_minigame.h"
@@ -71,9 +92,11 @@ extern "C" {
 #endif
 
 #define MINIGAME_CARD_OPPONENTS 5 /* (the minigames, MINIGAME_*: include/pc_minigame.h) */
+#define MINIGAME_LEVELS 2         /* the fair's games: Easy, Hard */
 
 /* A minigame's word in XG_ARENA_MATCH and the settings ("cards", "rps",
- * "metronome"); NULL past the list. The minigame of a word; -1 none. */
+ * "metronome", "pop", "balloons"); NULL past the list. The minigame of a
+ * word; -1 none. */
 const char* pcMinigameId(int game);
 int pcMinigameFind(const char* id);
 /* A match's terms: the arena match's config for this minigame against that
@@ -88,6 +111,9 @@ int pcMinigameGameSetting(void); /* the minigame chosen (MINIGAME_*) */
 void pcMinigameSetGame(int game);
 int pcMinigameCardsOpponentSetting(void);
 void pcMinigameSetCardsOpponent(int opponent);
+int pcMinigameLevelSetting(void); /* the fair's games' level: 0 Easy, 1 Hard */
+void pcMinigameSetLevel(int level);
+int pcMinigameOpponentSetting(int game); /* a minigame's opponent as set: the card player, the level; else 0 */
 int pcMinigamePlayersSetting(void); /* 1 or 2 */
 void pcMinigameSetPlayers(int players);
 

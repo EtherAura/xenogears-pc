@@ -105,6 +105,49 @@
  * menu or the map are taken out of the field's pad words before the scripts
  * read them (metronomeTick), and no other actor's talk starts (the script's
  * own "no talk" flag).
+ *
+ * The metronome for two players: turns at the same arm, MINIGAME_METRONOME_
+ * STOPS each, player 1's first, and the one with more stops in the middle
+ * wins. The stop stays the game's own for both: the press that starts the
+ * bank's talk is the dialogue's confirm in the frame's pad word, so on
+ * player 2's turn that word carries the second pad's confirm in place of the
+ * first's (the game reads both pads into the same words), and the script
+ * finds, tests and pays player 2's stop as it does player 1's; the pages of
+ * what the bank then says turn on the same press. The script counts one run
+ * (variable 0x20A), its longest (0x208) and what it has paid (0x206), and
+ * its messages go by the run, so each player has their own three, put into
+ * the variables when their turn begins (metroTurns): "5 in a row!" is that
+ * player's five. After a stop the bank asks whether to go on, and in a
+ * match that is not one player's to say: a window of the port's opens under
+ * the question and takes its cursor and its presses, as on rock-paper-
+ * scissors' choice of a throw, with the stops in the middle each has made
+ * and whose stop is next, and that player's confirm answers "Once more" as
+ * a confirm on that line does: the arm swings on from where it stopped, for
+ * them. After the last stop either player's press answers "Stop already!",
+ * which ends the talk and the match.
+ *
+ * Merry Go Pop (field 127, the fair's tent): the field's barker (actor 3)
+ * runs the whole game from its update routine, so loading the field is the
+ * start, as in the story. Nothing of the game is done here: the balloons,
+ * what popping one scores (the script's variable 0x400), the time (eight
+ * waits of 180 frames, counted in 0x40A), "Time's up", the score and the
+ * prize are the script's, and the match ends where it leaves for the tent
+ * (the change of field held, as the card game's). The one thing the match
+ * takes is the level: the barker asks it of a player who has played before
+ * ("Easy", "Hard", "Explain rules"), and a match has its level from the
+ * menu, so the question shows a moment with the cursor on that level and
+ * is then answered as a confirm there answers it (popTick). The result is
+ * the score.
+ *
+ * Whose Balloons (field 128, the tent's other game): the same shape, its
+ * barker actor 1. Children drop in and let their balloons go; a balloon is
+ * caught by a jump into it (it floats overhead), and given back by a talk to
+ * its child; each one returned (variable 0x404) lights or darkens a random
+ * panel of the floor, the bingo board, and a line of lit ones is a bingo
+ * (0x406). All of it is the script's; the match takes the
+ * level's question as Merry Go Pop's, and its result is both counts. The
+ * bingos are read until the script has chosen the prize (balloonsTick):
+ * right after that it turns their variable into the number of prizes.
  */
 #include "common.h"
 #include "psyq.h"
@@ -179,9 +222,35 @@
 #define METRO_BACK 0x404    /* back to the middle, */
 #define METRO_OUT2 0x40A    /* out the other way, */
 #define METRO_BACK2 0x406   /* and back to the middle */
+#define METRO_PAID 0x206    /* what the bank has paid */
+#define METRO_ASKS 0        /* its question after a stop, two lines from the window's first: "Stop already!", */
+#define METRO_ONCE_MORE 1   /* and "Once more" */
+#if VERSION_JP
+#define METRO_NOTICE_Y 126  /* the two players' notice, under that question (seven lines on the JP disc) */
+#else
+#define METRO_NOTICE_Y 100  /* the two players' notice, under that question (five lines) */
+#endif
+#define METRO_ASK_FRAMES 10 /* the notice is up this long before a press answers */
 #define METRO_X (-43)       /* where the player stands: in front of the bank (at -43, 125) */
 #define METRO_Z 100
-#define PAD_WALK 0xF000     /* the field's pad words: the directions, */
+#define POP_FIELD 127
+#define POP_BARKER 3        /* its update routine is the game */
+#define POP_LEVEL_LINE 1    /* its question "Choose the level": three lines from the window's second */
+#define POP_SCORE 0x400     /* the score (signed) */
+#define POP_TIMER 0x40A     /* the game's time: it counts eight waits of 180 frames here */
+#define POP_TIME 8
+#define BALLOONS_FIELD 128
+#define BALLOONS_BARKER 1   /* its update routine is the game */
+#define BALLOONS_LEVEL_LINE 1 /* its question "Choose a level": three lines from the window's second */
+#define BALLOONS_HELD 0x400 /* the balloon the player holds (its number; 0 none) */
+#define BALLOONS_RETURNED 0x404 /* the balloons given back */
+#define BALLOONS_BINGOS 0x406 /* the bingos (at the end: the number of prizes) */
+#define BALLOONS_PRIZE 0x412 /* the prize, chosen at the end before that number is */
+#define BALLOONS_TIMER 0x40E /* the game's time: sixteen waits of 180 frames */
+#define BALLOONS_TIME 16
+#define FAIR_ASK_FRAMES 20  /* a barker's question about the level shows this long before the match answers */
+#define PAD_CONFIRM 0x20    /* the field's pad words: the dialogue's confirm (a talk's start too), */
+#define PAD_WALK 0xF000     /* the directions, */
 #define PAD_JUMP 0x80       /* the jump, */
 #define PAD_GEARS 0x3       /* L2 and R2 (together: the Gears), */
 #define PAD_MENU 0x10       /* the menu */
@@ -203,6 +272,7 @@ extern s32 g_frameOddOrEven;
 extern u16 padButtonForScriptsPad1; /* the second pad's buttons, in the script's pad word */
 extern u16 padButtonForScripts;     /* this frame's pad words: held, */
 extern u16 padButtonForDialogs;     /* newly pressed, */
+extern u16 padButtonForDialogs2;    /* (the second pad's) */
 extern u16 g_padButtonForField;     /* and pressed with its repeat */
 extern s32 g_playerControlledActor;
 extern s32 fieldMapNumber;
@@ -244,6 +314,16 @@ static s32 metroWaits;   /* the arm swings and no talk runs: the bank waits for 
 static s32 metroStops;   /* the stops made */
 static s32 metroStopped; /* the step the arm stopped at */
 static s32 metroLogged;  /* the stops whose outcome is logged */
+static s32 metroTurn;       /* two players: whose stop the swing is (0 player 1's) */
+static s32 metroTaken[2];   /* the stops each has made */
+static s32 metroKept[2][3]; /* each player's run, longest run and pay: the script's three counters */
+static s32 metroCounted;    /* the stops counted for their player */
+static s32 metroLast;       /* the last stop is made */
+static s32 metroAsks;       /* frames the notice has stood on the bank's question */
+static s32 fairAsks;        /* the fair's games: frames the barker's question about the level has shown */
+static s32 fairScore;       /* the score as last logged */
+static s32 fairHeld;        /* Whose Balloons: the balloon held as last logged */
+static s32 fairBingos;      /* the bingos while the game was played */
 static u8 text[HEAD + 2 * (PC_PROMPT_CHARS + 1) + 2];
 static s32 shownPick[2];
 static s32 shownReady[2];
@@ -256,6 +336,14 @@ static s32 readResult(s32 game) {
         s32 player = getVariable(CARDS_PLAYER_OUT) == 1;
         s32 opponent = getVariable(CARDS_OPPONENT_OUT) == 1;
         return player && opponent ? RESULT_DRAW : player ? RESULT_PLAYER1 : opponent ? RESULT_OPPONENT : RESULT_NONE;
+    }
+    if (game == MINIGAME_POP) {
+        pcArenaLog("minigame: the score is %d", (s16)getVariable(POP_SCORE));
+        return RESULT_PLAYER1; /* one player and a score */
+    }
+    if (game == MINIGAME_BALLOONS) {
+        pcArenaLog("minigame: balloons returned %d, bingos %d", getVariable(BALLOONS_RETURNED) & 0xFFFF, fairBingos);
+        return RESULT_PLAYER1;
     }
     return RESULT_NONE;
 }
@@ -280,15 +368,85 @@ int pcMinigameHoldsFieldChange(void) {
     return 1;
 }
 
-int pcMinigamePromptOn(void) {
-    return over == 2 || notice;
-}
-
 /* The match is for two players. */
 static s32 twoPlayers(void) {
     s32 terms = 0;
 
     return pcMinigameMatch(&terms) >= 0 && MINIGAME_TERMS_TWO_PLAYERS(terms);
+}
+
+/* An actor's window with a choice being made: `count` lines from line
+ * `first`. -1: none is up. */
+static s32 choiceUp(s32 actor, s32 first, s32 count) {
+    s32 i;
+
+    for (i = 0; i < 4; i++) {
+        if (gDialogWindows[i].m410_priority != 0xFFFF && gDialogWindows[i].m40E_state == 0 &&
+            gDialogWindows[i].m416_fieldActorId == actor && gDialogWindows[i].m37C_cursor.m0_state == 0 &&
+            gDialogWindows[i].m37C_cursor.m2_startOfMultiChoice == first &&
+            gDialogWindows[i].m37C_cursor.m4_numMaxMultiChoiceSelection == count) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* The choice a match answers itself, while it is up: the level a barker of
+ * the fair asks; for two players the throw's (rock-paper-scissors: three
+ * lines from the husband's second), or the bank's question after a stop
+ * (the metronome: its two lines). -1: none. */
+static s32 matchChoice(void) {
+    s32 game = pcMinigameMatch(NULL);
+
+    if (game == MINIGAME_POP) {
+        return choiceUp(POP_BARKER, POP_LEVEL_LINE, 3); /* the level: the menu's */
+    }
+    if (game == MINIGAME_BALLOONS) {
+        return choiceUp(BALLOONS_BARKER, BALLOONS_LEVEL_LINE, 3);
+    }
+    if (!twoPlayers()) {
+        return -1;
+    }
+    if (game == MINIGAME_RPS) {
+        return choiceUp(RPS_HUSBAND, RPS_THROW_LINE, 3);
+    }
+    if (game == MINIGAME_METRONOME && metroStops != 0) {
+        return choiceUp(METRO_BANK, METRO_ASKS, 2); /* (before the first stop it asks whether to try: player 1's own) */
+    }
+    return -1;
+}
+
+/* The dialogue's confirm reaches no window while the prompt or a notice is
+ * up, nor while a choice of the match's is: the script sets a choice up in
+ * the frame's script pass and the dialogue reads the press after it, so a
+ * press in that very frame would answer the choice before the match's
+ * window stands on it. */
+int pcMinigamePromptOn(void) {
+    return over == 2 || notice || matchChoice() >= 0;
+}
+
+/* A count in the result's line, from its place n: the word, a space, the
+ * number. The line's length with it. */
+static s32 headCount(s32 n, const char* word, s32 value) {
+    char count[12];
+    s32 at = 1;
+    s32 digits = 0;
+    s32 i;
+
+    n += pcArenaPromptWord(text + n, HEAD - n, word);
+    count[0] = ' ';
+    if (value < 0) {
+        count[at++] = '-';
+        value = -value;
+    }
+    for (i = value; i != 0 || digits == 0; i /= 10) {
+        digits++;
+    }
+    count[at + digits] = 0;
+    for (i = value; digits != 0; i /= 10) {
+        count[at + --digits] = '0' + i % 10;
+    }
+    return n + pcArenaPromptWord(text + n, HEAD - n, count);
 }
 
 /* The window's text: the result's line, if there was one, then the prompt's. */
@@ -314,28 +472,29 @@ static void buildText(void) {
         head = "Player 2 wins";
 #endif
     }
-    if (result != RESULT_NONE && pcMinigameMatch(NULL) == MINIGAME_METRONOME) {
+    if (result != RESULT_NONE && pcMinigameMatch(NULL) == MINIGAME_METRONOME && !twoPlayers()) {
         /* one player and the arm: the result is the longest run */
-        char count[12];
-        s32 best = getVariable(METRO_BEST) & 0xFFFF;
-        s32 digits = 0;
-        s32 i;
-
 #if VERSION_JP
-        n = pcArenaPromptWord(text, HEAD, "RECORD");
+        n = headCount(0, "RECORD ", getVariable(METRO_BEST) & 0xFFFF);
 #else
-        n = pcArenaPromptWord(text, HEAD, "Longest run");
+        n = headCount(0, "Longest run ", getVariable(METRO_BEST) & 0xFFFF);
 #endif
-        for (i = best; i != 0 || digits == 0; i /= 10) {
-            digits++;
-        }
-        count[0] = ' ';
-        count[1] = ' ';
-        count[2 + digits] = 0;
-        for (i = best; digits != 0; i /= 10) {
-            count[1 + digits--] = '0' + i % 10;
-        }
-        n += pcArenaPromptWord(text + n, HEAD - n, count);
+    } else if (result != RESULT_NONE && pcMinigameMatch(NULL) == MINIGAME_POP) {
+        /* one player and the balloons: the result is the score */
+#if VERSION_JP
+        n = headCount(0, "SCORE ", (s16)getVariable(POP_SCORE));
+#else
+        n = headCount(0, "Score ", (s16)getVariable(POP_SCORE));
+#endif
+    } else if (result != RESULT_NONE && pcMinigameMatch(NULL) == MINIGAME_BALLOONS) {
+        /* the balloons given back, and the bingos (the JP font has no capital B) */
+#if VERSION_JP
+        n = headCount(0, "returned", getVariable(BALLOONS_RETURNED) & 0xFFFF);
+        n = headCount(n, "  bingo", fairBingos);
+#else
+        n = headCount(0, "Returned", getVariable(BALLOONS_RETURNED) & 0xFFFF);
+        n = headCount(n, "  Bingo", fairBingos);
+#endif
     } else {
         n = pcArenaPromptWord(text, HEAD, head);
     }
@@ -403,11 +562,10 @@ static s32 openPrompt(void) {
     return 1;
 }
 
-/* A counted match's score between two throws, in a window near the top:
+/* A counted match's score:
  *   Player 1  2 - 1  COM
- * (JP: 1P, as the prompt's.) 1 once it is up. */
-static s32 openScore(void) {
-    char line[32];
+ * (JP: 1P, as the prompt's.) Its length. */
+static s32 scoreLine(char* line) {
     s32 n = 0;
     s32 i;
 #if VERSION_JP
@@ -418,9 +576,6 @@ static s32 openScore(void) {
     const char* second = twoPlayers() ? "Player 2" : "COM";
 #endif
 
-    if (findFreeDialogWindow() != 0) {
-        return 0;
-    }
     for (i = 0; first[i] != 0; i++) {
         line[n++] = first[i];
     }
@@ -437,6 +592,18 @@ static s32 openScore(void) {
         line[n++] = second[i];
     }
     line[n] = 0;
+    return n;
+}
+
+/* That score between two throws, in a window near the top. 1 once it is up. */
+static s32 openScore(void) {
+    char line[32];
+    s32 n;
+
+    if (findFreeDialogWindow() != 0) {
+        return 0;
+    }
+    n = scoreLine(line);
     pcArenaPromptWord(text, (s32)sizeof(text), line);
     openWindow(n, 1, 24);
     notice = 1;
@@ -670,28 +837,12 @@ static void buildThrowText(void) {
     noticeChars = n;
 }
 
-/* The choice of a throw: the husband's window, three choices from its second
- * line, being chosen. -1: none is up. */
-static s32 rpsChoice(void) {
-    s32 i;
-
-    for (i = 0; i < 4; i++) {
-        if (gDialogWindows[i].m410_priority != 0xFFFF && gDialogWindows[i].m40E_state == 0 &&
-            gDialogWindows[i].m416_fieldActorId == RPS_HUSBAND && gDialogWindows[i].m37C_cursor.m0_state == 0 &&
-            gDialogWindows[i].m37C_cursor.m2_startOfMultiChoice == RPS_THROW_LINE &&
-            gDialogWindows[i].m37C_cursor.m4_numMaxMultiChoiceSelection == 3) {
-            return i;
-        }
-    }
-    return -1;
-}
-
 /* Two players, each frame of a talk: the throw both choose unseen (the story
  * above). */
 static void rpsThrowTick(sFieldScriptEntity* husband) {
     static const u16 pads[3] = RPS_PADS;
     static const char* const names[3] = {"rock", "scissors", "paper"};
-    s32 choice = rpsChoice();
+    s32 choice = matchChoice(); /* the throw's */
     s32 held;
     s32 pressed;
     s32 p;
@@ -851,12 +1002,102 @@ static void metroLog(void) {
                metroStopped, run, getVariable(METRO_BEST) & 0xFFFF);
 }
 
+/* The two players' notice under the bank's question: the stops in the middle
+ * each has made, and whose stop is next, with its number of the match's:
+ *   Player 1  1 - 0  Player 2
+ *   Next: Player 2  3/5
+ * (JP: 1P  1 - 0  2P, NEXT 2P  3/5.) After the last stop (next -1) the first
+ * line alone. */
+static void openTurn(s32 next) {
+#if VERSION_JP
+    static const char* const words[2] = {"NEXT 1P  ", "NEXT 2P  "};
+#else
+    static const char* const words[2] = {"Next: Player 1  ", "Next: Player 2  "};
+#endif
+    char line[32];
+    s32 chars;
+    s32 n;
+    s32 m = 0;
+    s32 i;
+
+    if (findFreeDialogWindow() != 0) {
+        return; /* (no free window: the presses answer all the same) */
+    }
+    chars = scoreLine(line);
+    n = pcArenaPromptWord(text, (s32)sizeof(text), line);
+    if (next >= 0) {
+        for (i = 0; words[next][i] != 0; i++) {
+            line[m++] = words[next][i];
+        }
+        line[m++] = '0' + metroTaken[next] + 1; /* (one digit each: MINIGAME_METRONOME_STOPS) */
+        line[m++] = '/';
+        line[m++] = '0' + MINIGAME_METRONOME_STOPS;
+        line[m] = 0;
+        text[n++] = 1; /* a new line */
+        pcArenaPromptWord(text + n, (s32)sizeof(text) - n, line);
+    }
+    openWindow(next >= 0 ? chars : chars + 2, next >= 0 ? 2 : 1, METRO_NOTICE_Y); /* (room for the wait icon after the line) */
+    notice = 1;
+}
+
+/* Two players, each frame the bank asks whether to go on after a stop (the
+ * story above): the stop is counted for the player whose turn it was, the
+ * notice opens under the question, and a press answers it: the next player's
+ * "Once more", or after the last stop either player's "Stop already!".
+ * `confirm`: each pad's new confirm press this frame. */
+static void metroTurns(sFieldScriptEntity* bank, const s32* confirm) {
+    static const u16 vars[3] = {METRO_RUN, METRO_BEST, METRO_PAID};
+    s32 choice = matchChoice(); /* the bank's question */
+    s32 next = !metroTurn;
+    s32 i;
+
+    if (choice < 0) {
+        return;
+    }
+    if (metroCounted != metroStops) {
+        /* the stop's talk has counted it: the script's counters are this player's */
+        metroCounted = metroStops;
+        metroTaken[metroTurn]++;
+        for (i = 0; i < 3; i++) {
+            metroKept[metroTurn][i] = getVariable(vars[i]) & 0xFFFF;
+        }
+        score[metroTurn] += metroKept[metroTurn][0] != 0; /* a run: the stop was in the middle */
+        metroLog();
+        pcArenaLog("minigame: player %d's stop %d of %d, in the middle %d-%d, at vblank %u", metroTurn + 1,
+                   metroTaken[metroTurn], MINIGAME_METRONOME_STOPS, score[0], score[1], hwVSyncCount());
+        metroLast = metroTaken[0] + metroTaken[1] >= 2 * MINIGAME_METRONOME_STOPS;
+        metroAsks = 0;
+        openTurn(metroLast ? -1 : next);
+        return;
+    }
+    if (++metroAsks <= METRO_ASK_FRAMES || !(metroLast ? confirm[0] | confirm[1] : confirm[next])) {
+        return;
+    }
+    /* the answer, as a confirm on its line gives it (addDialogWindowsToOT) */
+    bank->m81_selectedMultichoiceLine = metroLast ? METRO_ASKS : METRO_ONCE_MORE;
+    gDialogWindows[choice].m37C_cursor.m0_state = -1;
+    addDialogWindowsToOTSub1(&gDialogWindows[choice].m18_text);
+    closeNotice();
+    padButtonForDialogs &= ~PAD_CONFIRM; /* (the press is used) */
+    if (!metroLast) {
+        metroTurn = next;
+        for (i = 0; i < 3; i++) {
+            setVar(vars[i], metroKept[next][i]);
+        }
+        pcArenaLog("minigame: player %d's turn, at vblank %u", next + 1, hwVSyncCount());
+    }
+}
+
 /* The metronome, each frame of a match (the story above). */
 static void metronomeTick(void) {
     sFieldScriptEntity* bank;
     sFieldScriptEntity* player;
+    s32 two = twoPlayers();
+    s32 confirm[2] = {0, 0};
     s32 swings;
     s32 running;
+    s32 asked = 0;
+    s32 r;
     s32 i;
 
     if ((fieldMapNumber & 0xFFF) != METRO_FIELD || g_totalActors <= METRO_BANK) {
@@ -872,6 +1113,12 @@ static void metronomeTick(void) {
     padButtonForScripts &= ~(PAD_WALK | PAD_JUMP | PAD_GEARS);
     padButtonForDialogs &= ~PAD_JUMP;
     g_padButtonForField &= ~(PAD_MENU | PAD_MAP);
+    if (two) {
+        /* the confirm is the player's whose turn it is: the stop, and the pages of what the bank says to it */
+        confirm[0] = padButtonForDialogs & PAD_CONFIRM;
+        confirm[1] = padButtonForDialogs2 & PAD_CONFIRM;
+        padButtonForDialogs = (padButtonForDialogs & ~PAD_CONFIRM) | confirm[metroTurn];
+    }
     if (!metro) {
         if (!runRoutine(METRO_BANK, METRO_TALK, RPS_TALK_PRIORITY)) {
             return;
@@ -903,14 +1150,101 @@ static void metronomeTick(void) {
         pcArenaLog("minigame: stop %d pressed with the arm at step %d, at vblank %u", metroStops + 1, metroArm(),
                    hwVSyncCount());
     }
-    if (running || (swings && pcMinigameEndAsked() == 0)) {
+    if (two && running) {
+        metroTurns(bank, confirm);
+    }
+    if (running || (swings && (asked = pcMinigameEndAsked()) == 0)) {
         return;
     }
     /* no talk and the arm at rest: "Forget it" or "Stop already!" (or the harness's end) */
     metroLog();
     lockPlayer();
-    pcArenaLog("minigame: %d stops, longest run %d", metroStops, getVariable(METRO_BEST) & 0xFFFF);
-    matchOver(metroStops != 0 ? RESULT_PLAYER1 : RESULT_NONE);
+    if (!two) {
+        pcArenaLog("minigame: %d stops, longest run %d", metroStops, getVariable(METRO_BEST) & 0xFFFF);
+        matchOver(metroStops != 0 ? RESULT_PLAYER1 : RESULT_NONE);
+        return;
+    }
+    r = score[0] > score[1] ? RESULT_PLAYER1 : score[1] > score[0] ? RESULT_OPPONENT : RESULT_DRAW;
+    pcArenaLog("minigame: %d stops, in the middle %d-%d", metroStops, score[0], score[1]);
+    matchOver(asked != 0 ? asked : metroStops != 0 ? r : RESULT_NONE);
+}
+
+/* A barker of the fair asks the level (`choice`, its window): the match's,
+ * shown a moment with the cursor on it, then taken as a confirm there takes
+ * it. `first`: the choice's first line (Easy; Hard is the next). */
+static void fairLevel(s32 choice, s32 first) {
+    s32 terms = 0;
+    s32 level;
+
+    if (choice < 0) {
+        fairAsks = 0;
+        return;
+    }
+    pcMinigameMatch(&terms);
+    level = MINIGAME_TERMS_OPPONENT(terms);
+    gDialogWindows[choice].m37C_cursor.m6_currentMultiChoiceSelection = level;
+    if (++fairAsks <= FAIR_ASK_FRAMES) {
+        return;
+    }
+    fieldSceneState.m290_actorArray[gDialogWindows[choice].m416_fieldActorId].m4C_scriptEntity->m81_selectedMultichoiceLine =
+        first + level;
+    gDialogWindows[choice].m37C_cursor.m0_state = -1;
+    addDialogWindowsToOTSub1(&gDialogWindows[choice].m18_text);
+    pcArenaLog("minigame: level %s, at vblank %u", level ? "Hard" : "Easy", hwVSyncCount());
+}
+
+/* Merry Go Pop, each frame of a match (the story above). */
+static void popTick(void) {
+    s32 now;
+
+    if ((fieldMapNumber & 0xFFF) != POP_FIELD || g_totalActors <= POP_BARKER) {
+        return;
+    }
+    fairLevel(matchChoice(), POP_LEVEL_LINE);
+    now = (s16)getVariable(POP_SCORE);
+    if (now != fairScore) {
+        pcArenaLog("minigame: a balloon popped: %+d, score %d, at vblank %u", now - fairScore, now, hwVSyncCount());
+        fairScore = now;
+    }
+    if (pcMinigameEndAsked() != 0) {
+        /* XG_MINIGAME_END: the time is up at the game's next test of it */
+        setVar(POP_TIMER, POP_TIME);
+        pcArenaLog("minigame: the time is up, at vblank %u", hwVSyncCount());
+    }
+}
+
+/* Whose Balloons, each frame of a match (the story above). */
+static void balloonsTick(void) {
+    s32 held;
+    s32 returned;
+
+    if ((fieldMapNumber & 0xFFF) != BALLOONS_FIELD || g_totalActors <= BALLOONS_BARKER) {
+        return;
+    }
+    fairLevel(matchChoice(), BALLOONS_LEVEL_LINE);
+    held = getVariable(BALLOONS_HELD) & 0xFFFF;
+    returned = getVariable(BALLOONS_RETURNED) & 0xFFFF;
+    if (held != fairHeld && held != 0) {
+        pcArenaLog("minigame: balloon %d caught, at vblank %u", held, hwVSyncCount());
+    }
+    fairHeld = held;
+    if (returned != fairScore) {
+        pcArenaLog("minigame: a balloon returned: %d, at vblank %u", returned, hwVSyncCount());
+        fairScore = returned;
+    }
+    if (getVariable(BALLOONS_PRIZE) == 0) {
+        /* no prize chosen yet: the variable still counts bingos */
+        s32 bingos = getVariable(BALLOONS_BINGOS) & 0xFFFF;
+
+        if (bingos != fairBingos) {
+            pcArenaLog("minigame: bingo: %d, at vblank %u", bingos, hwVSyncCount());
+            fairBingos = bingos;
+        }
+    }
+    if (pcMinigameEndAsked() != 0) {
+        setVar(BALLOONS_TIMER, BALLOONS_TIME);
+        pcArenaLog("minigame: the time is up, at vblank %u", hwVSyncCount());
+    }
 }
 
 void pcMinigameFieldTick(void) {
@@ -929,6 +1263,10 @@ void pcMinigameFieldTick(void) {
             rpsTick();
         } else if (game == MINIGAME_METRONOME) {
             metronomeTick();
+        } else if (game == MINIGAME_POP) {
+            popTick();
+        } else if (game == MINIGAME_BALLOONS) {
+            balloonsTick();
         }
         return;
     }

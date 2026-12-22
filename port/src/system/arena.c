@@ -70,8 +70,9 @@
  * 800:party,2.12.0.2.4,1.2,arena=23 are fought on stage 23 (the Zeboim
  * ruins); a stage not in the list is refused (the match not asked).
  * <vblank>:minigame,<minigame>[,<opponent>[,<players>]] asks for a minigame
- * (minigame.h: cards, its opponent 0..4, for 1 or 2 players; rps, its
- * opponent 0, for 1 or 2; metronome, for 1; the settings' without them).
+ * (minigame.h: cards, its opponent 0..4; rps and metronome, their opponent
+ * 0; each for 1 or 2 players; pop and balloons, their level 0..1, for 1;
+ * the settings' without them).
  * <vblank>:roster,<team>,<team> asks for custom enemy teams, each
  * BANK.TYPE[+BANK.TYPE...] (an enemy set and its type; "party" or
  * "party=a.b.c" for player 1's is a character party against the other team),
@@ -1435,14 +1436,14 @@ static void envMatch(void) {
         int opponent = -1, players = 0;
         sscanf(what + 9, "%31[^,],%d,%d", id, &opponent, &players);
         int game = pcMinigameFind(id);
-        if (opponent < 0) opponent = game == MINIGAME_CARDS ? pcMinigameCardsOpponentSetting() : 0;
+        if (opponent < 0) opponent = pcMinigameOpponentSetting(game);
         /* the players' setting, where the minigame has a match for two */
         if (players == 0) players = pcMinigameTerms(game, opponent, 2) >= 0 ? pcMinigamePlayersSetting() : 1;
         int terms = game < 0 ? -1 : pcMinigameTerms(game, opponent, players);
         if (terms < 0 || !pcArenaMatchStart(ARENA_MATCH_MINIGAME, game, terms, NULL, 1)) {
-            fprintf(stderr, "arena: XG_ARENA_MATCH: minigame,<cards|rps|metronome>[,<opponent: cards 0..%d, else 0>"
-                            "[,<players 1..2: cards, rps>]]\n",
-                    MINIGAME_CARD_OPPONENTS - 1);
+            fprintf(stderr, "arena: XG_ARENA_MATCH: minigame,<cards|rps|metronome|pop|balloons>[,<opponent: cards "
+                            "0..%d, pop's and balloons' level 0..%d, else 0>[,<players 1..2: cards, rps, metronome>]]\n",
+                    MINIGAME_CARD_OPPONENTS - 1, MINIGAME_LEVELS - 1);
         }
     } else if (strncmp(what, "battling", 8) == 0) {
         int mode = 0, level = 1;

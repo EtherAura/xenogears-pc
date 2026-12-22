@@ -26,6 +26,11 @@
 #define METRONOME_ROOM 0x204 /* the room's story variable: */
 #define METRONOME_EMPTY 0x48 /* its scenes are over (0x40) and nobody is left in it (0x08) */
 #define METRONOME_MUSIC 0x47 /* the music of the house around it, which the story has playing by then */
+#define POP_FIELD 127       /* the fair's Merry Go Pop: the field's barker runs the game from its load */
+#define FAIR_PLAYED 0x88    /* the story's variable of the fair's games played before: */
+#define POP_PLAYED (1 << 10) /* Merry Go Pop (its barker then offers the levels, where a first play explains) */
+#define BALLOONS_FIELD 128  /* the fair's Whose Balloons: its barker runs the game likewise */
+#define BALLOONS_PLAYED (1 << 11)
 #define PARTY_NONE 255
 #define CHARACTERS 11      /* character ids 0..10 */
 
@@ -33,6 +38,8 @@ static const char* const ids[MINIGAME_COUNT] = {
     [MINIGAME_CARDS] = "cards",
     [MINIGAME_RPS] = "rps",
     [MINIGAME_METRONOME] = "metronome",
+    [MINIGAME_POP] = "pop",
+    [MINIGAME_BALLOONS] = "balloons",
 };
 
 const char* pcMinigameId(int game) {
@@ -51,8 +58,11 @@ int pcMinigameTerms(int game, int opponent, int players) {
     if (game == MINIGAME_CARDS && opponent >= 0 && opponent < MINIGAME_CARD_OPPONENTS) {
         return opponent | (players == 2) << 4;
     }
-    if (game == MINIGAME_RPS && opponent == 0) return (players == 2) << 4;
-    if (game == MINIGAME_METRONOME && opponent == 0 && players == 1) return 0;
+    if ((game == MINIGAME_RPS || game == MINIGAME_METRONOME) && opponent == 0) return (players == 2) << 4;
+    if ((game == MINIGAME_POP || game == MINIGAME_BALLOONS) && opponent >= 0 && opponent < MINIGAME_LEVELS &&
+        players == 1) {
+        return opponent;
+    }
     return -1;
 }
 
@@ -60,8 +70,8 @@ int pcMinigameValid(int game, int config) {
     if (game == MINIGAME_CARDS) {
         return config >= 0 && (config & ~0x1F) == 0 && MINIGAME_TERMS_OPPONENT(config) < MINIGAME_CARD_OPPONENTS;
     }
-    if (game == MINIGAME_METRONOME) return config == 0;
-    return game == MINIGAME_RPS && (config & ~0x10) == 0;
+    if (game == MINIGAME_POP || game == MINIGAME_BALLOONS) return config >= 0 && config < MINIGAME_LEVELS;
+    return (game == MINIGAME_RPS || game == MINIGAME_METRONOME) && (config & ~0x10) == 0;
 }
 
 int pcMinigameOpponent(int config) {
@@ -73,7 +83,8 @@ int pcMinigamePlayers(int config) {
 }
 
 int pcMinigameGameSetting(void) {
-    settingsDescribe("minigame", "Minigames: the minigame chosen, cards, rps or metronome (F1 > Extras > Minigames)");
+    settingsDescribe("minigame", "Minigames: the minigame chosen, cards, rps, metronome, pop or balloons (F1 > "
+                                 "Extras > Minigames)");
     int game = pcMinigameFind(settingsGet("minigame"));
     return game >= 0 ? game : MINIGAME_CARDS;
 }
@@ -94,6 +105,23 @@ int pcMinigameCardsOpponentSetting(void) {
 void pcMinigameSetCardsOpponent(int opponent) {
     settingsSetInt("minigame_cards_opponent", opponent >= 0 && opponent < MINIGAME_CARD_OPPONENTS ? opponent : 0);
     settingsSave();
+}
+
+int pcMinigameLevelSetting(void) {
+    settingsDescribe("minigame_level", "Minigames: the fair's games' level, 0 Easy or 1 Hard (F1 > Extras > "
+                                       "Minigames)");
+    int v = settingsInt("minigame_level", 0);
+    return v >= 0 && v < MINIGAME_LEVELS ? v : 0;
+}
+
+void pcMinigameSetLevel(int level) {
+    settingsSetInt("minigame_level", level >= 0 && level < MINIGAME_LEVELS ? level : 0);
+    settingsSave();
+}
+
+int pcMinigameOpponentSetting(int game) {
+    if (game == MINIGAME_CARDS) return pcMinigameCardsOpponentSetting();
+    return game == MINIGAME_POP || game == MINIGAME_BALLOONS ? pcMinigameLevelSetting() : 0;
 }
 
 int pcMinigamePlayersSetting(void) {
@@ -147,6 +175,15 @@ void pcMinigameStartState(int game, int config, const void* kept) {
         gameState.m2320_worldmapMode = 0; /* the field's entrance: the room's door */
         gameState.m1930_fieldVarsBackup[METRONOME_ROOM / 2] |= METRONOME_EMPTY;
         portStartKeepMusic(METRONOME_MUSIC);
+    }
+    if (game == MINIGAME_POP || game == MINIGAME_BALLOONS) {
+        /* the kept game's leader alone, as the tent's barker sends one member in; played before, so that the
+         * field's barker offers the levels, and the match answers with its own (minigame_field.c) */
+        gameState.m1D34_currentParty[1] = PARTY_NONE;
+        gameState.m1D34_currentParty[2] = PARTY_NONE;
+        gameState.m231A_fieldID = game == MINIGAME_POP ? POP_FIELD : BALLOONS_FIELD;
+        gameState.m2320_worldmapMode = 0; /* the field's entrance (its script reads none) */
+        gameState.m1930_fieldVarsBackup[FAIR_PLAYED / 2] |= game == MINIGAME_POP ? POP_PLAYED : BALLOONS_PLAYED;
     }
     if (game == MINIGAME_CARDS) {
         gameState.m231A_fieldID = CARDS_FIELD;

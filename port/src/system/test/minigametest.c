@@ -20,17 +20,22 @@ GameState gameState;
 static unsigned vblank;
 static int opponentSetting;
 static int twoSetting;
+static int levelSetting;
 static char gameSetting[16];
 static int saves;
 
 unsigned int hwVSyncCount(void) { return vblank; }
 void pcArenaLog(const char* fmt, ...) { (void)fmt; }
 void settingsDescribe(const char* key, const char* comment) { (void)key; (void)comment; }
-int settingsInt(const char* key, int def) { return strcmp(key, "minigame_cards_opponent") == 0 ? opponentSetting : def; }
+int settingsInt(const char* key, int def) {
+    if (strcmp(key, "minigame_level") == 0) return levelSetting;
+    return strcmp(key, "minigame_cards_opponent") == 0 ? opponentSetting : def;
+}
 int settingsBool(const char* key, int def) { return strcmp(key, "minigame_two_players") == 0 ? twoSetting : def; }
 void settingsSetInt(const char* key, int value) {
     if (strcmp(key, "minigame_cards_opponent") == 0) opponentSetting = value;
     if (strcmp(key, "minigame_two_players") == 0) twoSetting = value;
+    if (strcmp(key, "minigame_level") == 0) levelSetting = value;
 }
 const char* settingsGet(const char* key) {
     return strcmp(key, "minigame") == 0 && gameSetting[0] != 0 ? gameSetting : NULL;
@@ -72,10 +77,23 @@ int main(void) {
     CHECK(pcMinigameTerms(MINIGAME_RPS, 1, 1) == -1 && pcMinigameTerms(MINIGAME_RPS, 0, 2) == 0x10);
     CHECK(pcMinigameValid(MINIGAME_RPS, 0x10) && pcMinigamePlayers(0x10) == 2 && pcMinigameOpponent(0x10) == 0);
     CHECK(!pcMinigameValid(MINIGAME_RPS, 1) && !pcMinigameValid(MINIGAME_RPS, 0x11) && !pcMinigameValid(MINIGAME_RPS, -1));
-    /* the metronome: one player and the arm */
+    /* the metronome: one player and the arm, or two in turns at it */
     CHECK(pcMinigameTerms(MINIGAME_METRONOME, 0, 1) == 0 && pcMinigameValid(MINIGAME_METRONOME, 0));
-    CHECK(pcMinigameTerms(MINIGAME_METRONOME, 0, 2) == -1 && pcMinigameTerms(MINIGAME_METRONOME, 1, 1) == -1);
-    CHECK(!pcMinigameValid(MINIGAME_METRONOME, 0x10) && !pcMinigameValid(MINIGAME_METRONOME, 1));
+    CHECK(pcMinigameTerms(MINIGAME_METRONOME, 0, 2) == 0x10 && pcMinigameTerms(MINIGAME_METRONOME, 1, 1) == -1);
+    CHECK(pcMinigameValid(MINIGAME_METRONOME, 0x10) && !pcMinigameValid(MINIGAME_METRONOME, 1));
+    CHECK(!pcMinigameValid(MINIGAME_METRONOME, 0x11) && !pcMinigameValid(MINIGAME_METRONOME, 0x20));
+    /* Merry Go Pop: one player, and the level in the opponent's place */
+    CHECK(strcmp(pcMinigameId(MINIGAME_POP), "pop") == 0 && pcMinigameFind("pop") == MINIGAME_POP);
+    CHECK(pcMinigameTerms(MINIGAME_POP, 0, 1) == 0 && pcMinigameTerms(MINIGAME_POP, 1, 1) == 1);
+    CHECK(pcMinigameTerms(MINIGAME_POP, 2, 1) == -1 && pcMinigameTerms(MINIGAME_POP, 0, 2) == -1);
+    CHECK(pcMinigameValid(MINIGAME_POP, 0) && pcMinigameValid(MINIGAME_POP, 1) && !pcMinigameValid(MINIGAME_POP, 2));
+    CHECK(!pcMinigameValid(MINIGAME_POP, 0x10) && !pcMinigameValid(MINIGAME_POP, -1));
+    /* Whose Balloons: the same terms */
+    CHECK(strcmp(pcMinigameId(MINIGAME_BALLOONS), "balloons") == 0 && pcMinigameFind("balloons") == MINIGAME_BALLOONS);
+    CHECK(pcMinigameTerms(MINIGAME_BALLOONS, 0, 1) == 0 && pcMinigameTerms(MINIGAME_BALLOONS, 1, 1) == 1);
+    CHECK(pcMinigameTerms(MINIGAME_BALLOONS, 2, 1) == -1 && pcMinigameTerms(MINIGAME_BALLOONS, 0, 2) == -1);
+    CHECK(pcMinigameValid(MINIGAME_BALLOONS, 1) && !pcMinigameValid(MINIGAME_BALLOONS, 2));
+    CHECK(!pcMinigameValid(MINIGAME_BALLOONS, 0x10) && pcMinigameId(MINIGAME_BALLOONS + 1) == NULL);
 
     /* The minigame chosen: the card game unless the setting names another. */
     CHECK(pcMinigameGameSetting() == MINIGAME_CARDS);
@@ -105,6 +123,19 @@ int main(void) {
     CHECK(twoSetting == 1 && saves == 3 && pcMinigamePlayersSetting() == 2);
     pcMinigameSetPlayers(1);
     CHECK(twoSetting == 0 && saves == 4 && pcMinigamePlayersSetting() == 1);
+
+    /* The fair's level, kept within Easy and Hard; a minigame's opponent as set is its card player or its level. */
+    CHECK(pcMinigameLevelSetting() == 0);
+    pcMinigameSetLevel(1);
+    CHECK(levelSetting == 1 && saves == 5 && pcMinigameLevelSetting() == 1);
+    opponentSetting = 3;
+    CHECK(pcMinigameOpponentSetting(MINIGAME_CARDS) == 3 && pcMinigameOpponentSetting(MINIGAME_POP) == 1);
+    CHECK(pcMinigameOpponentSetting(MINIGAME_BALLOONS) == 1);
+    CHECK(pcMinigameOpponentSetting(MINIGAME_RPS) == 0 && pcMinigameOpponentSetting(MINIGAME_METRONOME) == 0);
+    levelSetting = 7;
+    CHECK(pcMinigameLevelSetting() == 0);
+    pcMinigameSetLevel(5);
+    CHECK(levelSetting == 0 && saves == 6);
 
     /* The start without a kept game: Fei alone, on foot, at the opponent's entrance of the card table. */
     memset(&gameState, 0, sizeof gameState);
@@ -187,6 +218,30 @@ int main(void) {
     pcMinigameStartState(MINIGAME_CARDS, 0, NULL); /* the others ask for no music: their scripts play their own */
     pcMinigameStartState(MINIGAME_RPS, 0, NULL);
     CHECK(keptMusic == -1);
+
+    /* Merry Go Pop: the kept game's leader alone in the balloon game's field, played before (variable 0x88 bit
+     * 10: the barker offers the levels), on either level. */
+    memset(&gameState, 0, sizeof gameState);
+    gameState.m2320_worldmapMode = 9;
+    pcMinigameStartState(MINIGAME_POP, 1, &kept);
+    CHECK(gameState.m231A_fieldID == 127 && gameState.m2320_worldmapMode == 0);
+    CHECK(gameState.m1D34_currentParty[0] == 5 && gameState.m1D34_currentParty[1] == 255 &&
+          gameState.m1D34_currentParty[2] == 255);
+    CHECK(gameState.m1930_fieldVarsBackup[0x88 / 2] == 1 << 10);
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_POP, 0, NULL);
+    CHECK(gameState.m231A_fieldID == 127 && gameState.m1D34_currentParty[0] == 0 &&
+          gameState.m1D34_currentParty[1] == 255 && (gameState.m1930_fieldVarsBackup[0x88 / 2] & (1 << 10)));
+    CHECK(keptMusic == -1);
+
+    /* Whose Balloons: the same in its own field, its own "played before" bit (11). */
+    memset(&gameState, 0, sizeof gameState);
+    gameState.m2320_worldmapMode = 9;
+    pcMinigameStartState(MINIGAME_BALLOONS, 0, &kept);
+    CHECK(gameState.m231A_fieldID == 128 && gameState.m2320_worldmapMode == 0);
+    CHECK(gameState.m1D34_currentParty[0] == 5 && gameState.m1D34_currentParty[1] == 255 &&
+          gameState.m1D34_currentParty[2] == 255);
+    CHECK(gameState.m1930_fieldVarsBackup[0x88 / 2] == 1 << 11 && keptMusic == -1);
 
     /* XG_MINIGAME_END=<vblank>:<result>: nothing before that vblank, the result once at or after it. */
     setenv("XG_MINIGAME_END", "500:2", 1);

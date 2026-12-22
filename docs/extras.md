@@ -165,8 +165,9 @@ only those the story has reached.
 
 **Battle modes → Minigames** plays the game's own minigames as matches, from
 anywhere in the game. For now it has the Thames' card game, the Lahan house's
-rock-paper-scissors and the Nortune metronome. Each runs as it does in the
-story, with its own result. When it ends, choose **Rematch** or **Leave**.
+rock-paper-scissors, the Nortune metronome, and Merry Go Pop and Whose
+Balloons from the Bledavik fair. Each runs as it does in the story, with its
+own result. When it ends, choose **Rematch** or **Leave**.
 Nothing won or lost is kept: your game comes back as it was.
 
 **Rock-paper-scissors** is Fei against the husband in the Lahan house, who
@@ -186,6 +187,30 @@ pays and counts your run of hits, with the game's own messages for the long
 runs. As in the story, the arm stops a moment after the press, so press just
 before the middle. After each stop the bank asks whether to go on. The match
 ends when you stop there, and its result is your longest run.
+
+With **Player 1 vs Player 2**, two players take turns at the same arm, five
+stops each. A stop is made on the controller of the player whose turn it is,
+and the bank's messages follow that player's own run. After each stop a window
+shows the score and who is next: that player's confirm button lets the arm
+swing on from where it stopped, and their next press stops it. The player with
+more hits wins; equal hits are a draw.
+
+**Merry Go Pop** is the balloon game in the Bledavik fair's tent, for one
+player. Balloons fly out from the middle of the floor: run or jump into them
+to pop them before the time is up, a little over a minute. Blue balloons score
+10, green 20, yellow 40 and red 80. Any balloon can come out white, and a
+white one takes 100 away. **Difficulty** is the level the game's barker asks
+about: on **Hard**, coloured lights hide the balloons' colours. The match's
+result is your score.
+
+**Whose Balloons** is the tent's other game, for one player. Children float
+down and let their balloons go. Jump into a balloon to catch it, and it
+follows you; then talk to the child it belongs to, who takes it back. Another
+child says it is not theirs, and you can hold only one balloon at a time.
+Every balloon returned lights or darkens a random panel of the floor, and a
+full line of lit panels is a bingo. The time is about a minute and a half. On
+**Hard**, eleven children drop in, not six. The match's result is the balloons
+returned and the bingos.
 
 **The card game** is played against the COM or against a second player on the
 same device:

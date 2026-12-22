@@ -15288,10 +15288,69 @@ msgstr "Métronome"
 #: port/src/ui/arena.cpp
 msgid ""
 "The Metronome Piggy Bank in Nortune. Stop the arm in the middle: it stops a "
-"moment after the press. After each stop the bank asks whether to go on. The "
-"match ends when you stop there, and its result is your longest run of hits."
+"moment after the press."
 msgstr ""
 "La tirelire métronome de Nortune. Arrêtez l'aiguille au milieu : elle "
-"s'arrête un instant après l'appui. Après chaque arrêt, la tirelire demande "
-"s'il faut continuer. La partie se termine quand vous arrêtez là, et son "
-"résultat est votre plus longue série de réussites."
+"s'arrête un instant après l'appui."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"One player against the arm. After each stop the bank asks whether to go on. "
+"The match ends when you stop there, and its result is your longest run of "
+"hits."
+msgstr ""
+"Un joueur contre l'aiguille. Après chaque arrêt, la tirelire demande s'il "
+"faut continuer. La partie se termine quand vous arrêtez là, et son résultat "
+"est votre plus longue série de réussites."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players on this device take turns at the same arm, five stops each. "
+"After a stop, the next player's confirm button lets the arm swing on, and "
+"that player's next press stops it. Whoever stops it in the middle more "
+"often wins."
+msgstr ""
+"Deux joueurs sur cet appareil arrêtent la même aiguille à tour de rôle, "
+"cinq fois chacun. Après un arrêt, le bouton de validation du joueur suivant "
+"relance l'aiguille, et son appui suivant l'arrête. Celui qui l'arrête le "
+"plus souvent au milieu gagne."
+
+#: port/src/ui/arena.cpp
+msgid "Merry Go Pop"
+msgstr "Merry Go Pop"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The Bledavik fair's balloon game. Run or jump into the balloons to pop them "
+"before the time is up. Blue balloons score 10, green 20, yellow 40 and red "
+"80; a white one takes 100 away."
+msgstr ""
+"Le jeu de ballons de la fête de Bledavik. Courez ou sautez dans les ballons "
+"pour les faire éclater avant la fin du temps. Les ballons bleus valent 10 "
+"points, les verts 20, les jaunes 40 et les rouges 80 ; un blanc en retire "
+"100."
+
+#: port/src/ui/arena.cpp
+msgid "On Hard, coloured lights hide the balloons' colours."
+msgstr ""
+"En Difficile, des lumières colorées cachent les couleurs des ballons."
+
+#: port/src/ui/arena.cpp
+msgid "Whose Balloons"
+msgstr "Whose Balloons"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"The Bledavik fair's other balloon game. Children drop in and let their "
+"balloons go. Jump into a balloon to catch it, then talk to its child to "
+"give it back. Each balloon returned lights or darkens a random panel of the "
+"floor, and a full line of lit panels is a bingo."
+msgstr ""
+"L'autre jeu de ballons de la fête de Bledavik. Des enfants descendent et "
+"lâchent leurs ballons. Sautez dans un ballon pour l'attraper, puis parlez à "
+"son enfant pour le lui rendre. Chaque ballon rendu allume ou éteint une "
+"case du sol au hasard, et une ligne complète de cases allumées est un bingo."
+
+#: port/src/ui/arena.cpp
+msgid "On Hard, eleven children drop in, not six."
+msgstr "En Difficile, onze enfants descendent, et non six."
