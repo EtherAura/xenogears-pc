@@ -262,6 +262,7 @@ scenepairgputest            plain
 seamreusetest               plain
 settingstest                settings
 shaderpresettest            planned
+shapetransferarenatest      plain
 slangtest                   planned
 slidestacktest              plain
 spansteptest                plain

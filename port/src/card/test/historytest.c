@@ -4,8 +4,47 @@
 #include <stdlib.h>
 #include <string.h>
 #include "card/card.h"
+#include "system/savestate.h"
 #include "system/settings.h"
 #include "test/env.h"
+
+/* A state of image.c's part (cardImageStateIo): each chunk's tag, place and
+ * size kept (savestate.c's format aside), as gameidtest.c does. Over
+ * savestate.h's weak declarations: this test links no savestate.c. */
+struct XgState {
+    int loading;
+    size_t at;
+    unsigned char bytes[256];
+    struct {
+        char tag[32];
+        size_t at, n;
+    } chunks[8];
+    int count;
+};
+int xgStateLoading(const XgState* s) { return s->loading; }
+void xgStateIo(XgState* s, const char* tag, void* p, size_t n) {
+    if (s->at + n > sizeof s->bytes || s->count == 8) abort();
+    if (s->loading) {
+        memcpy(p, s->bytes + s->at, n);
+    } else {
+        snprintf(s->chunks[s->count].tag, sizeof s->chunks[0].tag, "%s", tag);
+        s->chunks[s->count].at = s->at;
+        s->chunks[s->count++].n = n;
+        memcpy(s->bytes + s->at, p, n);
+    }
+    s->at += n;
+}
+
+static void stateSave(XgState* s) {
+    memset(s, 0, sizeof(*s));
+    cardImageStateIo(s);
+}
+
+static void stateLoad(XgState* s) {
+    s->loading = 1;
+    s->at = 0;
+    cardImageStateIo(s);
+}
 
 static int busy;
 int cardBusy(int slot) { return busy; }
@@ -166,6 +205,112 @@ static int reloadChecks(const char* parent) {
     return 0;
 }
 
+/* Slot `slot`'s backup history removed: its files, then its directory. */
+static int removeHistory(int slot) {
+    CardBackup history[CARD_BACKUPS];
+    char path[1200];
+    int n = cardListBackups(slot, history, CARD_BACKUPS);
+    for (int i = 0; i < n; i++) {
+        snprintf(path, sizeof(path), "%s.backups/%s", cards[slot].path, history[i].name);
+        SDL_RemovePath(path);
+    }
+    snprintf(path, sizeof(path), "%s.backups", cards[slot].path);
+    return n >= 0 && SDL_RemovePath(path);
+}
+
+/* cardImageStateIo (a save state's "cardimage" part): a saving pass keeps
+ * each slot's image hash and FLAG new-card bit and changes nothing; a loading
+ * pass writes a pending change to its file first, then gives back the saved
+ * bit for a card whose image is unchanged, and 1 (a new card) for one whose
+ * image changed since, or that was not in its slot at the save. Synthetic
+ * formatted images in a directory made and removed here. */
+static int stateChecks(const char* parent) {
+    static uint8_t buf[CARD_SIZE];
+    static Card before[2];
+    static XgState st;
+    char sub[1024], a[1100], b[1100], c[1100];
+    Card* one = &cards[0];
+    Card* two = &cards[1];
+    snprintf(sub, sizeof(sub), "%s/state", parent);
+    snprintf(a, sizeof(a), "%s/a.mcd", sub);
+    snprintf(b, sizeof(b), "%s/b.mcd", sub);
+    snprintf(c, sizeof(c), "%s/c.mcd", sub);
+    SDL_RemovePath(a); /* left by an earlier run */
+    SDL_RemovePath(b);
+    SDL_RemovePath(c);
+    SDL_RemovePath(sub);
+    CHECK(SDL_CreateDirectory(sub));
+    memset(before, 0, sizeof(before));
+    memcpy(cards, before, sizeof(before));
+    /* Slot 1: a new card not on disk yet, changed in memory and not written,
+     * its FLAG bit cleared by the game. Slot 2: a clean card on disk, new. */
+    snprintf(one->path, sizeof(one->path), "%s", a);
+    one->present = 1;
+    cardFormatImage(one->data);
+    one->data[CARD_BLOCK] = 1;
+    one->dirty = 1;
+    one->flagNew = 0;
+    snprintf(two->path, sizeof(two->path), "%s", b);
+    two->present = 1;
+    cardFormatImage(two->data);
+    two->data[CARD_BLOCK] = 2;
+    CHECK(cardSaveFile(b, two->data, CARD_SIZE));
+    two->flagNew = 1;
+    /* 1. Saving: both slots' hash and bit; no bit, dirty flag or file changes. */
+    memcpy(before, cards, sizeof(before));
+    stateSave(&st);
+    CHECK(memcmp(before, cards, sizeof(before)) == 0);
+    CHECK(!fileExists(a));
+    CHECK(cardLoadFile(b, buf, CARD_SIZE) && memcmp(buf, two->data, CARD_SIZE) == 0);
+    CHECK(st.count == 2 && strcmp(st.chunks[0].tag, "hash") == 0 && st.chunks[0].n == 2 * sizeof(uint64_t));
+    CHECK(strcmp(st.chunks[1].tag, "flagNew") == 0 && st.chunks[1].n == 2 * sizeof(int));
+    /* 2. Loading, both images unchanged and both bits flipped since: slot 1's
+     * pending change is written to a.mcd first, and the saved 0 and 1 return. */
+    one->flagNew = 1;
+    two->flagNew = 0;
+    stateLoad(&st);
+    CHECK(one->flagNew == 0 && two->flagNew == 1);
+    CHECK(!one->dirty && cardLoadFile(a, buf, CARD_SIZE) && memcmp(buf, one->data, CARD_SIZE) == 0);
+    CHECK(buf[CARD_BLOCK] == 1);
+    CHECK(!two->dirty && cardLoadFile(b, buf, CARD_SIZE) && memcmp(buf, two->data, CARD_SIZE) == 0);
+    /* 3. Loading after the images changed: the game wrote slot 1's card since
+     * (bit cleared, the change pending), and slot 2 holds another image
+     * (c.mcd). Slot 1's change is written; both read as new cards. */
+    one->data[CARD_BLOCK] = 3;
+    one->dirty = 1;
+    one->flagNew = 0;
+    cardFormatImage(buf);
+    buf[CARD_BLOCK] = 4;
+    CHECK(cardSaveFile(c, buf, CARD_SIZE));
+    snprintf(two->path, sizeof(two->path), "%s", c);
+    CHECK(cardLoadFile(c, two->data, CARD_SIZE));
+    two->flagNew = 0;
+    stateLoad(&st);
+    CHECK(one->flagNew == 1 && two->flagNew == 1);
+    CHECK(!one->dirty && cardLoadFile(a, buf, CARD_SIZE) && buf[CARD_BLOCK] == 3);
+    CHECK(memcmp(buf, one->data, CARD_SIZE) == 0);
+    CHECK(cardLoadFile(c, buf, CARD_SIZE) && memcmp(buf, two->data, CARD_SIZE) == 0);
+    /* 4. Slot 2 empty at the save and a card in it at the load: a new card.
+     * Slot 1, unchanged, gets its saved 0 back. */
+    one->flagNew = 0;
+    memset(two, 0, sizeof(*two));
+    stateSave(&st);
+    snprintf(two->path, sizeof(two->path), "%s", b);
+    two->present = 1;
+    CHECK(cardLoadFile(b, two->data, CARD_SIZE));
+    two->flagNew = 0;
+    one->flagNew = 1;
+    stateLoad(&st);
+    CHECK(two->present && two->flagNew == 1 && one->flagNew == 0);
+    CHECK(!one->dirty && !two->dirty);
+    CHECK(removeHistory(0)); /* the first a.mcd, kept by the write in 3 */
+    CHECK(SDL_RemovePath(a) && SDL_RemovePath(b) && SDL_RemovePath(c));
+    CHECK(SDL_RemovePath(sub));
+    memset(before, 0, sizeof(before));
+    memcpy(cards, before, sizeof(before));
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2 || argc > 3) return 2;
     testSetEnv("XG_SETTINGS", "none");
@@ -183,6 +328,7 @@ int main(int argc, char** argv) {
         CHECK(cardListBackups(0, history, CARD_BACKUPS) == CARD_BACKUPS);
         if (slotChecks(argv[1])) return 1;
         if (reloadChecks(argv[1])) return 1;
+        if (stateChecks(argv[1])) return 1;
         printf("card history restart: %d checks passed\n", checks);
         return 0;
     }
@@ -263,6 +409,7 @@ int main(int argc, char** argv) {
     CHECK(cardLoadFile(other, disk, CARD_SIZE) && disk[CARD_BLOCK] == 99);
     if (slotChecks(argv[1])) return 1;
     if (reloadChecks(argv[1])) return 1;
+    if (stateChecks(argv[1])) return 1;
     printf("card history:%d checks passed\n", checks);
     return 0;
 }

@@ -7,8 +7,9 @@
  * (4:4:4, 4:2:2, 4:2:0, ...); restart intervals. Not taken: arithmetic
  * coding, lossless and hierarchical frames, 12-bit samples, four components
  * (CMYK). Every read is bounds-checked: damaged or hostile data gives an
- * error (or, for a cut-short progressive file, the picture so far), never a
- * crash.
+ * error, never a crash. A file cut short inside or after a scan's coded data,
+ * sequential or progressive, gives the picture so far; one cut inside a marker
+ * segment's body is refused.
  */
 #ifndef PORT_GPU_JPEG_H
 #define PORT_GPU_JPEG_H

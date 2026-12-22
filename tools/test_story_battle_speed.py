@@ -33,7 +33,8 @@ DIR/storyspeed, e.g. when DIR's disk is full.)
    battleRender's frame) calls the same hooks in the same functions in src/
    (the Original engine) and engine/ (the Enhanced); everything after the
    hooks (port/src/system, port/src/game) is one source for both. Negative
-   controls: an engine/ copy without any one of those lines must fail.
+   controls, for each tree alike: the src/ or the engine/src/ file's text
+   without any one of those lines must fail (the files are only read).
 
 No disc, GPU, emulator or wall clock. Exit 0 when everything held.
 """
@@ -135,14 +136,21 @@ def hooks_missing(text: str, func: str, calls: list[str]) -> str | None:
 
 def engines() -> None:
     for rel, func, calls in HOOKS:
-        for tree, top in TREES.items():
-            wrong = hooks_missing((top / rel).read_text(), func, calls)
+        texts = {tree: (top / rel).read_text() for tree, top in TREES.items()}
+        for tree, text in texts.items():
+            wrong = hooks_missing(text, func, calls)
             check(wrong is None, f"{tree} engine: {rel} {func} calls {', '.join(calls)}", wrong or "")
-        enhanced = (TREES["Enhanced"] / rel).read_text()
-        for call in calls:
-            dropped = "\n".join(line for line in enhanced.splitlines() if call not in line)
-            check(dropped != enhanced and hooks_missing(dropped, func, calls) is not None,
-                  f"control engine-{func}: engine/src/{rel} without `{call}` fails")
+        # Negative controls, each tree alike: the file's text (read, never written) without
+        # the line(s) holding one call must be reported.
+        for tree, text in texts.items():
+            where = TREES[tree].relative_to(ROOT).as_posix()
+            lines = text.splitlines()
+            for call in calls:
+                kept = [line for line in lines if call not in line]
+                wrong = hooks_missing("\n".join(kept), func, calls)
+                check(len(kept) < len(lines) and wrong is not None,
+                      f"control {tree}-{func}: {where}/{rel} without `{call}` fails",
+                      f"{len(lines) - len(kept)} line(s) dropped; hooks_missing: {wrong}")
 
 check = Checks()
 

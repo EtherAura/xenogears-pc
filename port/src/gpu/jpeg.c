@@ -10,7 +10,9 @@
  * (scaled up by their sampling factors, nearest sample) are converted to
  * RGBA. The entropy-coded data is read through a bit reader that drops the
  * stuffed zero after each 0xFF and stops at a marker, giving zeros after it
- * (or after the data's end); a scan with no data left stops early.
+ * (or after the data's end); a scan with no data left stops early, and a bad
+ * code or a run past the block's (or band's) end those zeros give is not taken
+ * as damage.
  */
 
 #include "jpeg.h"
@@ -212,12 +214,18 @@ static int16_t clamp16(int v) {
     return (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v);
 }
 
-/* A bad code: corruption, unless the data ran out (the rest stays zero). */
-static int badCode(Dec* d) {
+/* A bad code, or a run past the block's or band's end: corruption, unless the
+ * data ran out (the zeros given after it may decode as either; the rest stays
+ * zero). */
+static int damaged(Dec* d, const char* what) {
     if (d->bits.padding > 0) {
         return 0;
     }
-    return fail(d, "damaged coded data (a code no table has)");
+    return fail(d, "damaged coded data (%s)", what);
+}
+
+static int badCode(Dec* d) {
+    return damaged(d, "a code no table has");
 }
 
 /* ---- blocks (Annexes F and G) ---- */
@@ -246,7 +254,7 @@ static int blockSequential(Dec* d, Comp* c, int16_t* co) {
         }
         k += r;
         if (k > 63) {
-            return fail(d, "damaged coded data (past the block's end)");
+            return damaged(d, "past the block's end");
         }
         co[zigzag[k]] = clamp16(receiveExtend(&d->bits, s));
         k++;
@@ -297,7 +305,7 @@ static int blockAcFirst(Dec* d, Comp* c, int16_t* co, int ss, int se, int al) {
         }
         k += r;
         if (k > se) {
-            return fail(d, "damaged coded data (past the band's end)");
+            return damaged(d, "past the band's end");
         }
         co[zigzag[k]] = clamp16(receiveExtend(&d->bits, s) * (1 << al));
         k++;

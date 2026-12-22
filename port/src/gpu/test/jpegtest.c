@@ -12,7 +12,11 @@
  * RGB or converted from YCbCr as an Adobe marker, or failing that their ids,
  * say (exact pixels, our own bytes). Tiny streams written by the
  * test, segment by segment, give each of the decoder's refusals with its
- * reason, and an 8x8 grey picture of 128s. Then damaged
+ * reason, and an 8x8 grey picture of 128s. Files cut short inside or after a
+ * scan's coded data give the picture so far, whatever the zeros after the
+ * data's end decode as (a progressive and a baseline stream of our own, and
+ * base444.jpg without its EOI, exactly the whole file's pixels); prog420.jpg
+ * cut inside a scan header is refused. Then damaged
  * data: every fixture cut at every length, bytes changed at random, absurd
  * sizes: the decoder must return (a picture, or an error with its reason),
  * never crash (an address-sanitizer build makes this a memory check too).
@@ -585,6 +589,105 @@ static void refusals(void) {
     refused(&s, "a run past the band", "damaged coded data (past the band's end)");
 }
 
+/* Files cut short. Inside or after a scan's coded data, sequential or
+ * progressive: the picture so far, whichever symbol the zeros given after the
+ * data's end decode as (a run past the block's or band's end too, not only a
+ * code no table has). Inside a marker segment's body: refused.
+ *
+ * Our own bytes, a progressive 8x8 grey picture: table 0 of 1s; DC table 0
+ * has one code, '0', for category 4; AC table 0 two of length 1, '0' for 0x11
+ * (a run of 1, then a 1-bit value) and '1' for EOB. A DC-first scan, its byte
+ * 7B (0 1111 011) a DC of 15; an AC-first scan of 1-63, its byte 7F (0 1 1
+ * 1111) 0x11, a value of 1 at k = 2, then EOB. Cut with none of the AC data,
+ * the zeros decode as 0x11 again and again, each a run of 1 with a value of
+ * -1, until the run from 63 lands at 64. Its baseline twin: AC table 0's one
+ * code, '0', for 0xF1 (15 zeros, then a 1-bit value), cut right after the scan
+ * header: the fourth run lands at 64. */
+static void truncated(void) {
+    Stream s = {{0}, 0};
+    char err[256];
+    int w = 0, h = 0;
+    soi(&s);
+    dqt(&s, 0x00);
+    dht(&s, 0x00, 1, 0x04);
+    SEG(&s, 0xC4, 0x10, 2, 0, 0, 0, 0, /* 5 */ 0, 0, 0, 0, 0, /* 10 */ 0, 0, 0, 0, 0, /* 15 */ 0, 0x11, 0x00);
+    sof(&s, 0xC2, 8, 1, grey);
+    sos(&s, 1, greyScan, 0, 0, 0x00);
+    RAW(&s, 0x7B);
+    sos(&s, 1, greyScan, 1, 63, 0x00);
+    size_t acData = s.n; /* the AC scan's header ends here */
+    RAW(&s, 0x7F);
+    eoi(&s);
+    uint8_t* full = jpegDecode(s.b, s.n, &w, &h, 8192, 1u << 26, err, sizeof(err));
+    EXPECTF(full != NULL && w == 8 && h == 8, "a progressive 8x8 stream: %s %dx%d", full != NULL ? "got" : err, w, h);
+    int pictures = 0;
+    for (size_t cut = acData; cut <= s.n; cut++) {
+        w = h = 0;
+        uint8_t* px = jpegDecode(s.b, cut, &w, &h, 8192, 1u << 26, err, sizeof(err));
+        EXPECTF(px != NULL && w == 8 && h == 8, "a progressive 8x8 stream cut to %zu of %zu bytes: %s %dx%d", cut, s.n,
+                px != NULL ? "got" : err, w, h);
+        /* with all of its AC data, without the EOI: all of the picture */
+        if (cut > acData && px != NULL && full != NULL && w == 8 && h == 8) {
+            EXPECTF(memcmp(px, full, 8 * 8 * 4) == 0, "a progressive 8x8 stream cut to %zu of %zu bytes: other pixels",
+                    cut, s.n);
+        }
+        pictures += px != NULL && w == 8 && h == 8;
+        free(px);
+    }
+    printf("jpegtest: a progressive 8x8 cut at %zu to %zu bytes: %d of %zu pictures\n", acData, s.n, pictures,
+           s.n - acData + 1);
+    free(full);
+
+    soi(&s);
+    dqt(&s, 0x00);
+    dht(&s, 0x00, 1, 0x00);
+    dht(&s, 0x10, 1, 0xF1);
+    sof(&s, 0xC0, 8, 1, grey);
+    sos(&s, 1, greyScan, 0, 63, 0x00);
+    w = h = 0;
+    uint8_t* px = jpegDecode(s.b, s.n, &w, &h, 8192, 1u << 26, err, sizeof(err));
+    EXPECTF(px != NULL && w == 8 && h == 8, "a baseline 8x8 stream cut after its scan header: %s %dx%d",
+            px != NULL ? "got" : err, w, h);
+    printf("jpegtest: a baseline 8x8 cut after its scan header: %s\n", px != NULL ? "decoded" : err);
+    free(px);
+
+    /* base444.jpg without its EOI: exactly the whole file's pixels */
+    size_t n = 0;
+    uint8_t* data = readFile("base444.jpg", &n);
+    int ends = data != NULL && n >= 2 && data[n - 2] == 0xFF && data[n - 1] == 0xD9;
+    EXPECTF(ends, "base444.jpg: not there, or no EOI at its end");
+    int fw = 0, fh = 0;
+    uint8_t* whole = ends ? jpegDecode(data, n, &fw, &fh, 8192, 1u << 26, err, sizeof(err)) : NULL;
+    EXPECTF(whole != NULL, "base444.jpg: %s", err);
+    err[0] = '\0';
+    w = h = 0;
+    px = ends ? jpegDecode(data, n - 2, &w, &h, 8192, 1u << 26, err, sizeof(err)) : NULL;
+    EXPECTF(px != NULL && whole != NULL && w == fw && h == fh && memcmp(px, whole, (size_t)w * h * 4) == 0,
+            "base444.jpg without its EOI: %s", px == NULL ? err : "other pixels than the whole file's");
+    printf("jpegtest: base444.jpg without its EOI: %s\n",
+           px == NULL ? err : whole != NULL && w == fw && h == fh && memcmp(px, whole, (size_t)w * h * 4) == 0
+                                  ? "the whole file's pixels"
+                                  : "other pixels");
+    free(px);
+    free(whole);
+    free(data);
+
+    /* prog420.jpg cut at byte 330: after one complete scan (its first SOS at
+     * 232, a DHT at 293), inside the second SOS header (at 326, its length
+     * read, none of its body) */
+    data = readFile("prog420.jpg", &n);
+    int sos2 = data != NULL && n > 330 && data[326] == 0xFF && data[327] == 0xDA;
+    EXPECTF(sos2, "prog420.jpg: not there, or no SOS at 326");
+    err[0] = '\0';
+    px = sos2 ? jpegDecode(data, 330, &w, &h, 8192, 1u << 26, err, sizeof(err)) : NULL;
+    EXPECTF(sos2 && px == NULL && strstr(err, "runs past the end") != NULL,
+            "prog420.jpg cut at 330, inside a scan header: %s, want \"runs past the end\"",
+            px != NULL ? "decoded" : err);
+    printf("jpegtest: prog420.jpg cut at 330, inside a scan header: %s\n", px != NULL ? "decoded" : err);
+    free(px);
+    free(data);
+}
+
 #include <time.h>
 
 int main(int argc, char** argv) {
@@ -660,6 +763,7 @@ int main(int argc, char** argv) {
     requantized();
     colourSpace();
     refusals();
+    truncated();
     for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
         damaged(kinds[i][0]);
     }

@@ -846,6 +846,12 @@ target_compile_definitions(fieldmoviesound_code PRIVATE
 xg_port_test(fieldmoviesoundcursortest src/game/field/test/fieldmoviesoundcursortest.c
     $<TARGET_OBJECTS:fieldaction_code> $<TARGET_OBJECTS:fieldmoviesound_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+# The sprite arena's clear on the PC (shape_transfer.c) leaves a freed arena alone (xg-ux8up): the real file,
+# with the heap and the state's typed ranges recorded.
+xg_gameplay_code(shapetransfer_code "${XG_GAME_ROOT}/src/main/shape_transfer.c")
+xg_port_test(shapetransferarenatest src/game/main/test/shapetransferarenatest.c
+    $<TARGET_OBJECTS:shapetransfer_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
 # Field-script opcode checks with the real interpreter and operand readers.
 xg_gameplay_code(fieldflagbranch_code "${XG_GAME_ROOT}/src/field/f_800A19B0.c"

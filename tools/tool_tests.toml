@@ -516,6 +516,25 @@ in = "{build_enhanced}"
 timeout = 2400
 
 [[test]]
+file = "test_mass_driver_scene.py"
+name = "mass_driver_scene-original"
+run = "tool-tests"
+args = ["{build}", "{scratch}/run"]
+needs = ["build", "gpu"]
+targets = ["xenogears"]
+timeout = 1800
+
+[[test]]
+file = "test_mass_driver_scene.py"
+name = "mass_driver_scene-enhanced"
+run = "tool-tests"
+args = ["{build_enhanced}", "{scratch}/run"]
+needs = ["build-enhanced", "gpu"]
+targets = ["xenogears"]
+in = "{build_enhanced}"
+timeout = 1800
+
+[[test]]
 file = "test_gentoo_package.py"
 run = "tool-tests"
 needs = ["publisher"]

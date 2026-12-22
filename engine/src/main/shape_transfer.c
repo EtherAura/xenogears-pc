@@ -45,6 +45,13 @@ static s32 shapeTransfertDoubleBufferIndex;
 static s32 shapeTransfertTableSize;
 /* Noah: shapeTransfertTemporaryBuffersLinkedLists (file-local in retail too) */
 static ShapeTransfertTempBuffer* shapeTransfertTemporaryBuffersLinkedLists[2];
+/* The arena was freed and none allocated since. The game goes on switching halves on
+ * the freed pointer: freeFieldData once after its free, and every frame of the world
+ * map's scene modes (8 to 18; the mass driver's launch is 17), which allocate no arena
+ * of their own. The PS1 only sets the three pointers there, so the clear in
+ * clearShapeTransfertTableEntry must not run. (0 in a state from a build without it:
+ * allocated, as every place a state is saved has it but those scenes.) */
+static s32 pcShapeTransfertFreed;
 u8* shapeTransfertBuffer[2];
 ShapeTransfert* shapeTransfertTable[2];
 u8* shapeTransfertTableStart;
@@ -109,6 +116,7 @@ void allocateShapeTransfert(s32 size, s32 flags) {
     shapeTransfertTableSize = size;
     shapeTransfertBuffer[0] = allocateHeap(PC_HEAP_OF(PC_PRIMS, PC_HEAP_SIZED(size * 2, retailBytes)), flags);
     shapeTransfertBuffer[1] = shapeTransfertBuffer[0] + size;
+    pcShapeTransfertFreed = 0;
     shapeTransfertTemporaryBuffersLinkedLists[1] = NULL;
     shapeTransfertTemporaryBuffersLinkedLists[0] = NULL;
     shapeTransfertTable[0] = NULL;
@@ -119,6 +127,7 @@ void allocateShapeTransfert(s32 size, s32 flags) {
 /* Noah: none (frees the shape-transfer arena). */
 void freeShapeTransfert(void) {
     freeHeap(shapeTransfertBuffer[0]);
+    pcShapeTransfertFreed = 1;
     clearSpriteTransfertList();
 }
 
@@ -157,8 +166,12 @@ void clearShapeTransfertTableEntry(s32 index) {
     shapeTransfertTemporaryBuffersLinkedLists[index] = NULL;
     /* this half's primitives and entries are rebuilt from here: start them from
      * zeros, not from what the frame before last left (an earlier entry's 64-bit
-     * pointers in the primitives' pads would make the bytes depend on the build) */
-    if (shapeTransfertTableStart != NULL) {
+     * pointers in the primitives' pads would make the bytes depend on the build).
+     * Not a freed arena: its address and size are the last field's, and that memory
+     * holds other blocks by now with the heap's headers between them (in the world
+     * map's scene modes its models: the clear wiped a header, and the heap's next
+     * walk crashed, xg-ux8up) */
+    if (!pcShapeTransfertFreed && shapeTransfertTableStart != NULL) {
         __builtin_memset(shapeTransfertTableStart, 0, shapeTransfertTableSize);
         pcStateForget(shapeTransfertTableStart, shapeTransfertTableStart + shapeTransfertTableSize);
     }
