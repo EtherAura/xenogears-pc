@@ -51,6 +51,11 @@ void pcWideCaptureLoad(const void* rect, const void* buf, int m, int shifted) {
 }
 s32 DrawSync(s32 mode) { (void)mode; return 0; }
 
+/* Disc 1 is in the drive (a minigame whose field is that disc's can start). */
+int cdBootDiscNumber(void) { return 1; }
+int cdSwapOtherNumber(void) { return 2; }
+const char* cdSwapPath(int which) { (void)which; return NULL; }
+
 int main(void) {
     const int party[3] = {0, 255, 255};
     CHECK(pcArenaMatchStart(ARENA_MATCH_VERSUS, 0, 0, party, 0));

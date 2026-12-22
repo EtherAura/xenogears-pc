@@ -15461,3 +15461,11 @@ msgstr ""
 "rejoint est le joueur 2 avec Elly. Tous deux attrapent des ballons et les "
 "rendent, chacun n'en tient qu'un à la fois, et celui qui en rend le plus "
 "gagne."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"This minigame is played from Disc 1. Choose its image under System > Discs "
+"and BIOS."
+msgstr ""
+"Ce mini-jeu se joue depuis le disque 1. Choisissez son image dans Système > "
+"Disques et BIOS."

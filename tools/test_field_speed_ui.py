@@ -794,10 +794,11 @@ int main(int argc, char** argv) {
         const char* op = argv[a];
         bool consumed = false;
         const bool first = strcmp(op, "open-first") == 0;
-        if (first || strcmp(op, "open") == 0) {
-            slot = first ? 0 : 1;
-            menu::startCapture(false, cross, slot);
-        } else {
+        const bool openCircle = strcmp(op, "open-circle") == 0;
+        if (openCircle || first || strcmp(op, "open") == 0) {
+            slot = openCircle || first ? 0 : 1;
+            menu::startCapture(false, openCircle ? circle : cross, slot);
+        } else if (strcmp(op, "inspect") != 0) {
             SDL_Event event = {};
             event.type = SDL_EVENT_KEY_DOWN;
             if (strcmp(op, "F1") == 0) event.key.scancode = SDL_SCANCODE_F1;
@@ -805,23 +806,35 @@ int main(int argc, char** argv) {
             else if (strcmp(op, "Unknown") == 0) event.key.scancode = SDL_SCANCODE_UNKNOWN;
             else if (strcmp(op, "Delete") == 0) event.key.scancode = SDL_SCANCODE_DELETE;
             else if (strcmp(op, "B") == 0) event.key.scancode = SDL_SCANCODE_B;
+            else if (strcmp(op, "X") == 0) event.key.scancode = SDL_SCANCODE_X;
             else return 2;
             consumed = menu::capturing() && menu::captureEvent(&event);
         }
+        const std::string ini = iniBytes();
+        printf("op\top=%s\tconsumed=%d\tactive=%d", op, consumed, menu::capturing());
+        if (menu::capturing() && !menu::cap.gamepad)
+            printf("\ttarget=key_%s_%d", padButtonName(menu::cap.button), menu::cap.slot);
         bool othersUnchanged = true;
         for (int b = 0; b < PAD_BUTTONS; b++) {
-            if (padGamepadInput(b) != originalPad[b]) othersUnchanged = false;
+            const int input = padGamepadInput(b);
+            printf("\tpad_%s=%d", padButtonName(b), input);
+            if (input != originalPad[b]) othersUnchanged = false;
             for (int k = 0; k < PAD_KEYS; k++) {
+                const SDL_Scancode code = padKey(b, k);
+                printf("\tkey_%s_%d=%s", padButtonName(b), k,
+                       code == SDL_SCANCODE_UNKNOWN ? "none" : SDL_GetScancodeName(code));
                 if (b == cross && k == slot) continue;
-                if (padKey(b, k) != original[b][k]) othersUnchanged = false;
+                if (code != original[b][k]) othersUnchanged = false;
             }
         }
-        printf("op\top=%s\tconsumed=%d\tactive=%d\tcrossFirst=%s\tcrossSecond=%s\tcircleFirst=%s\t"
-               "crossEmpty=%d\tothersUnchanged=%d\tiniUnchanged=%d\n",
-               op, consumed, menu::capturing(), SDL_GetScancodeName(padKey(cross, 0)),
+        printf("\tcrossFirst=%s\tcrossSecond=%s\tcircleFirst=%s\t"
+               "crossEmpty=%d\tothersUnchanged=%d\tiniUnchanged=%d\tiniHex=",
+               SDL_GetScancodeName(padKey(cross, 0)),
                SDL_GetScancodeName(padKey(cross, 1)), SDL_GetScancodeName(padKey(circle, 0)),
                padKey(cross, 0) == SDL_SCANCODE_UNKNOWN && padKey(cross, 1) == SDL_SCANCODE_UNKNOWN,
-               othersUnchanged, iniBytes() == originalIni);
+               othersUnchanged, ini == originalIni);
+        for (unsigned char byte : ini) printf("%02x", byte);
+        putchar('\n');
     }
     stubsOut();
     return 0;
@@ -1304,6 +1317,40 @@ def capture_checks(exe: Path, work: Path, check) -> None:
           and saved == single.replace(b"key_cross=X", b"key_cross=none"),
           "capture: Delete closes capture, clears Cross's only key and saves key_cross=none",
           f"{cleared}; INI {saved!r}")
+
+    # Compare every live slot and the file at each step, including before the next capture can save anything.
+    def bindings(frame: dict[str, str]) -> dict[str, str]:
+        return {k: v for k, v in frame.items() if k.startswith(("key_", "pad_"))}
+
+    transfer_ini = work / "capture-transfer.ini"
+    initial = single + b"key_square=V\npad_cross=none\n"
+    transfer_ini.write_bytes(initial)
+    opened, transferred, reopened, cancelled = play(
+        exe, transfer_ini, ["open-circle", "X", "open-first", "Escape"], "capture")
+    before = bindings(opened)
+    check(num(opened, "active", "consumed", "othersUnchanged") == (1, 0, 1)
+          and opened.get("target") == "key_circle_0"
+          and (before["key_cross_0"], before["key_cross_1"], before["key_circle_0"], before["key_circle_1"])
+          == ("X", "none", "C", "none") and bytes.fromhex(opened["iniHex"]) == initial,
+          "capture: Circle's first slot opens with X on Cross and C on Circle, leaving the INI intact", str(opened))
+    expected = dict(before, key_cross_0="none", key_circle_0="X")
+    expected_ini = initial.replace(b"key_cross=X", b"key_cross=none").replace(b"key_circle=C", b"key_circle=X")
+    for frame, active, consumed, label in (
+        (transferred, 0, 1, "X is consumed and closes capture, immediately transferring X from Cross to Circle"),
+        (reopened, 1, 0, "opening Cross's first slot preserves the transfer"),
+        (cancelled, 0, 1, "Escape is consumed and closes capture without undoing the transfer"),
+    ):
+        snapshot = bytes.fromhex(frame["iniHex"])
+        check(num(frame, "active", "consumed") == (active, consumed)
+              and (not active or frame.get("target") == "key_cross_0")
+              and bindings(frame) == expected and snapshot == expected_ini,
+              f"capture: {label} in memory and on disk", f"{frame}; INI {snapshot!r}")
+    saved = transfer_ini.read_bytes()
+    loaded, = play(exe, transfer_ini, ["inspect"], "capture")
+    check(num(loaded, "active", "consumed") == (0, 0) and bindings(loaded) == expected
+          and saved == bytes.fromhex(loaded["iniHex"]) == expected_ini,
+          "capture: a fresh process loads Cross unbound and Circle on X with all other bindings and INI bytes intact",
+          f"{loaded}; INI {saved!r}")
 
     ini.write_bytes(b"# Controls Default keys fixture\nkey_cross=B,V\npad_cross=none\n")
     reset, = play(exe, ini, ["default-keys"], "capture")

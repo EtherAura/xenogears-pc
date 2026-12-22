@@ -554,7 +554,7 @@ int statePortableConvert(const StateHeader* h, const uint8_t* body, const char* 
     int ok = 0;
     if (theirs != NULL && !stateConvertTemplate(now, nowSize, mine, body, (size_t)h->bodySize, &tmpl, &tmplSize, err,
                                                  sizeof err)) {
-        snprintf(why, whySize, "saved by %s, and this build's own state is damaged: %s", writer, err);
+        snprintf(why, whySize, "saved by %s, and converting it failed: %s", writer, err);
     } else if (theirs != NULL && (live = liveStrings(mine, &seg)) == NULL) {
         snprintf(why, whySize, "out of memory");
     } else if (theirs != NULL) {

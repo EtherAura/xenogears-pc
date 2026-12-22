@@ -14197,3 +14197,9 @@ msgid ""
 msgstr ""
 "オンラインで 2 人で対戦します。ホストがプレイヤー 1 でフェイ、参加した人がプレイヤー 2 でエリィになります。2 "
 "人とも風船をつかまえて返し、持てる風船は 1 人 1 つずつです。多く返したプレイヤーの勝ちです。"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"This minigame is played from Disc 1. Choose its image under System > Discs "
+"and BIOS."
+msgstr "このミニゲームはディスク 1 から遊びます。システム > ディスクと BIOS でディスク 1 のイメージを選んでください。"

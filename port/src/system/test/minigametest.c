@@ -76,6 +76,11 @@ int main(void) {
           pcMinigameOnline(MINIGAME_METRONOME) == 1);
     CHECK(pcMinigameOnline(MINIGAME_POP) == 1 && pcMinigameOnline(MINIGAME_BALLOONS) == 1);
     CHECK(pcMinigameOnline(MINIGAME_COUNT) == 0 && pcMinigameOnline(-1) == 0);
+    /* the card table is on both discs; the other minigames' fields are disc 1's alone */
+    CHECK(pcMinigameDisc1(MINIGAME_CARDS) == 0 && pcMinigameDisc1(MINIGAME_RPS) == 1 &&
+          pcMinigameDisc1(MINIGAME_METRONOME) == 1 && pcMinigameDisc1(MINIGAME_POP) == 1 &&
+          pcMinigameDisc1(MINIGAME_BALLOONS) == 1);
+    CHECK(pcMinigameDisc1(MINIGAME_COUNT) == 0 && pcMinigameDisc1(-1) == 0);
     for (int g = 0; g < MINIGAME_COUNT; g++) { /* never one without a two-player match */
         if (pcMinigameOnline(g)) CHECK(pcMinigameTerms(g, 0, 2) >= 0);
     }

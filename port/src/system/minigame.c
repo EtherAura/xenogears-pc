@@ -77,6 +77,10 @@ int pcMinigameOnline(int game) { /* the two-player matches: every minigame has o
     return game >= 0 && game < MINIGAME_COUNT;
 }
 
+int pcMinigameDisc1(int game) {
+    return game > MINIGAME_CARDS && game < MINIGAME_COUNT;
+}
+
 int pcMinigameOpponent(int config) {
     return MINIGAME_TERMS_OPPONENT(config);
 }

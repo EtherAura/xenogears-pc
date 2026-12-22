@@ -15422,3 +15422,11 @@ msgstr ""
 "Due giocatori online: l'host è il giocatore 1 con Fei e chi si unisce è il "
 "giocatore 2 con Elly. Entrambi prendono i palloncini e li restituiscono, "
 "ognuno ne tiene uno solo alla volta, e vince chi ne restituisce di più."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"This minigame is played from Disc 1. Choose its image under System > Discs "
+"and BIOS."
+msgstr ""
+"Questo minigioco si gioca dal disco 1. Scegli la sua immagine in Sistema > "
+"Dischi e BIOS."

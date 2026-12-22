@@ -236,6 +236,55 @@ static void heldPortableImageCheck(const char* base, const StateHeader* h, const
 }
 
 #ifndef _WIN32
+/* At 1096 bytes a 1100-byte buffer cuts ".tmp" to ".tm", taking a different file. */
+static void longPathCheck(const char* base, const StateHeader* h, const uint8_t* body) {
+    enum { PATH_LEN = 1096 };
+    char path[PATH_LEN + 1], neighbor[PATH_LEN + sizeof ".tm"], tmp[PATH_LEN + sizeof ".tmp"];
+    int made = mkdir(base, 0700);
+    CHECK(made == 0);
+    if (made != 0) return;
+
+    size_t at = snprintf(path, sizeof path, "%s/", base);
+    const char* name = at % 2 ? "slot1.xgs" : "slot.xgs"; /* pad the rest in pairs */
+    size_t nameAt = PATH_LEN - strlen(name);
+    while (at < nameAt) {
+        path[at++] = '.';
+        path[at++] = '/';
+    }
+    snprintf(path + at, sizeof path - at, "%s", name);
+    CHECK(strlen(path) == PATH_LEN);
+    snprintf(neighbor, sizeof neighbor, "%s.tm", path);
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    static const uint8_t sentinel[] = {0x5A, 0, 0xA5};
+    put(neighbor, sentinel, sizeof sentinel);
+
+    char why[256];
+    CHECK(stateFileWrite(path, h, NULL, body, why, sizeof why));
+    StateHeader saved = {0};
+    uint8_t* loaded = NULL;
+    CHECK(stateFileRead(path, &saved, &loaded, why, sizeof why) && loaded != NULL &&
+          saved.bodySize == BODY_SIZE && memcmp(loaded, body, BODY_SIZE) == 0);
+    free(loaded);
+
+    /* Two more ./ components reach the first length that cannot fit the suffix.
+     * A truncated write would again take the same neighbor. */
+    char longer[PATH_LEN + sizeof "././"];
+    snprintf(longer, sizeof longer, "%.*s././%s", (int)at, path, name);
+    why[0] = '\0';
+    CHECK(!stateFileWrite(longer, h, NULL, body, why, sizeof why) && why[0] != '\0');
+
+    size_t size = 0;
+    uint8_t* bytes = SDL_LoadFile(neighbor, &size);
+    CHECK(bytes != NULL && size == sizeof sentinel && memcmp(bytes, sentinel, sizeof sentinel) == 0);
+    SDL_free(bytes);
+    CHECK(!SDL_GetPathInfo(tmp, NULL));
+
+    SDL_RemovePath(tmp);
+    SDL_RemovePath(neighbor);
+    CHECK(SDL_RemovePath(path));
+    CHECK(SDL_RemovePath(base));
+}
+
 /* A save that cannot be written leaves the slot's previous save as it was: stateFileWriteExact
  * writes <path>.tmp and renames it over the slot only after a full write. With the .tmp a
  * directory, slot B's write fails and slot A still reads back whole, and trusted. */
@@ -949,6 +998,39 @@ static void cutBodyCheck(const char* base, const StateHeader* h, const uint8_t* 
     CHECK(SDL_RemovePath(path));
 }
 
+static void checkOpenFailure(const char* path, const char* expected) {
+    StateHeader header;
+    uint8_t sentinel = 0;
+    uint8_t* body = &sentinel;
+    char why[256] = "body not read";
+    CHECK(stateFileRead(path, &header, &body, why, sizeof why) == 0);
+    CHECK(body == NULL);
+    CHECK(strcmp(why, expected) == 0);
+    if (body != &sentinel) free(body);
+
+    body = &sentinel;
+    why[0] = '\0';
+    CHECK(stateFileReadStored(path, &header, &body, why, sizeof why) == 0);
+    CHECK(body == NULL);
+    CHECK(strcmp(why, expected) == 0);
+    if (body != &sentinel) free(body);
+
+    body = &sentinel;
+    why[0] = '\0';
+    CHECK(stateFileReadExact(path, &header, &body, why, sizeof why) == 0);
+    CHECK(body == NULL);
+    CHECK(strcmp(why, expected) == 0);
+    if (body != &sentinel) free(body);
+
+    StatePortable trailer, empty;
+    memset(&trailer, 0xa5, sizeof trailer);
+    memset(&empty, 0, sizeof empty);
+    why[0] = '\0';
+    CHECK(stateFileReadPortable(path, &trailer, why, sizeof why) == 0);
+    CHECK(memcmp(&trailer, &empty, sizeof trailer) == 0);
+    CHECK(strcmp(why, expected) == 0);
+}
+
 static void slotPathCheck(const char* dir) {
     const char* actualDir = stateDir();
     SDL_PathInfo info;
@@ -1005,16 +1087,10 @@ int main(int argc, char** argv) {
         char absent[1100], why[256];
         snprintf(absent, sizeof absent, "%s-absent.xgs", base);
         SDL_RemovePath(absent);
+        checkOpenFailure(absent, "there is no such file");
 
         StateHeader header;
         uint8_t sentinel = 0;
-        uint8_t* absentBody = &sentinel;
-        snprintf(why, sizeof why, "body not read");
-        CHECK(stateFileRead(absent, &header, &absentBody, why, sizeof why) == 0);
-        CHECK(absentBody == NULL);
-        CHECK(strcmp(why, "there is no such file") == 0);
-        if (absentBody != &sentinel) free(absentBody);
-
         uint8_t* absentThumb = &sentinel;
         CHECK(stateFileReadHeader(absent, &header, &absentThumb) == 0);
         if (absentThumb != &sentinel) free(absentThumb);
@@ -1036,6 +1112,7 @@ int main(int argc, char** argv) {
         int linked = symlink(slash != NULL ? slash + 1 : loop, loop);
         CHECK(linked == 0);
         if (linked == 0) {
+            checkOpenFailure(loop, "the file cannot be read");
             StateFileImage image;
             CHECK(stateFileImageRead(loop, &image, why, sizeof why) == 0);
             CHECK(strcmp(why, "the file cannot be read") == 0);
@@ -1605,6 +1682,7 @@ int main(int argc, char** argv) {
     previewOverwriteCheck(base, &h, thumb);
     heldImageCheck(base, &h, thumb);
 #ifndef _WIN32
+    longPathCheck(base, &h, body);
     keptSlotCheck(base, &h, thumb);
 #endif
     CHECK(SDL_RemovePath(path));

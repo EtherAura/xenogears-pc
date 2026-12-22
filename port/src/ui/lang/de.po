@@ -15364,3 +15364,11 @@ msgstr ""
 "Zwei Spieler online: Der Host ist Spieler 1 als Fei, und wer beitritt, ist "
 "Spieler 2 als Elly. Beide fangen Ballons und geben sie zurück, jeder hält "
 "nur einen auf einmal, und wer mehr zurückgibt, gewinnt."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"This minigame is played from Disc 1. Choose its image under System > Discs "
+"and BIOS."
+msgstr ""
+"Dieses Minispiel wird von Disc 1 gespielt. Wähle ihr Abbild unter System > "
+"Discs und BIOS."

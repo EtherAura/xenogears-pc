@@ -107,7 +107,25 @@ static size_t putChunk(uint8_t* out, const char* tag, const void* data, size_t s
     return head + size;
 }
 
-static int checkOwnConvert(const char* path, char* why, size_t size) {
+static int checkEmptyRefusal(const StateHeader* h, const uint8_t* body, const char* path, const uint8_t* now,
+                             size_t n, char* why, size_t size) {
+    StateConvertResult result;
+    const unsigned char empty[sizeof result] = {0};
+    memset(&result, 0xff, sizeof result);
+    why[0] = '\0';
+    if (statePortableConvert(h, body, path, now, n, &result, why, size) != 0) {
+        snprintf(why, size, "statePortableConvert accepted the state");
+        stateConvertResultFree(&result);
+        return 0;
+    }
+    if (memcmp(&result, empty, sizeof result) != 0) {
+        snprintf(why, size, "statePortableConvert left a result after refusal");
+        return 0;
+    }
+    return 1;
+}
+
+static int checkOwnConvert(const char* path, int truncateWriter, char* why, size_t size) {
     static const char schema[] =
         "{\"version\":\"" SCHEMA_VERSION "\",\"types\":{\"1\":{\"k\":\"int\",\"size\":4,\"signed\":true}},"
         "\"sections\":{\"test.data\":[4096,4100]},"
@@ -126,8 +144,9 @@ static int checkOwnConvert(const char* path, char* why, size_t size) {
 #else
     memcpy(h.region, "US", 3);
 #endif
-    h.bodySize = n;
-    h.bodyHash = stateHash(now, n, 0);
+    /* A truncated writer lacks the final payload byte, but its header still has the correct body size and hash. */
+    h.bodySize = truncateWriter ? n - 1 : n;
+    h.bodyHash = stateHash(now, (size_t)h.bodySize, 0);
     char filed[1100];
     why[0] = '\0';
     if (!SDL_SaveFile(ownPath(), schema, sizeof schema - 1) ||
@@ -155,14 +174,19 @@ static int checkOwnConvert(const char* path, char* why, size_t size) {
     putChunk(now, "mem.test.data", &current, sizeof current);
     uint8_t* body = NULL;
     StateConvertResult result = {0};
-    int ok = stateFileRead(path, &h, &body, why, size) && statePortableCanLoad(&h, path, why, size) == 1 &&
-             statePortableConvert(&h, body, path, now, n, &result, why, size) == 1;
+    int ok = stateFileRead(path, &h, &body, why, size) && statePortableCanLoad(&h, path, why, size) == 1;
+    if (ok && truncateWriter) {
+        ok = checkEmptyRefusal(&h, body, path, now, n, why, size) && strstr(why, "a damaged state body") != NULL &&
+             strstr(why, "this build's own state") == NULL;
+    } else if (ok) {
+        ok = statePortableConvert(&h, body, path, now, n, &result, why, size) == 1;
+    }
     own.init = savedInit;
     own.schema = savedSchema;
     stateSchemaFree(reader);
     free(body);
 
-    if (ok) {
+    if (ok && !truncateWriter) {
         StateChunkIter it;
         StateChunk chunk;
         const uint64_t zero = 0;
@@ -202,25 +226,11 @@ static int checkConvertRefusal(const StateHeader* h, const char* path, char* why
     SDL_SetInitialized(&own.init, true);
 
     uint8_t now[sizeof body] = {0};
-    StateConvertResult result;
-    const unsigned char empty[sizeof result] = {0};
-    memset(&result, 0xff, sizeof result);
-    why[0] = '\0';
-    int converted = statePortableConvert(h, body, path, now, sizeof now, &result, why, size);
+    int ok = checkEmptyRefusal(h, body, path, now, sizeof now, why, size);
     own.init = savedInit;
     own.schema = savedSchema;
     stateSchemaFree(reader);
-
-    if (converted != 0) {
-        snprintf(why, size, "statePortableConvert accepted the writer's schema");
-        stateConvertResultFree(&result);
-        return 0;
-    }
-    if (memcmp(&result, empty, sizeof result) != 0) {
-        snprintf(why, size, "statePortableConvert left a result after refusing the schema");
-        return 0;
-    }
-    return 1;
+    return ok;
 }
 
 int main(void) {
@@ -698,7 +708,11 @@ int main(void) {
 
     if (ok) {
         stage = "convert with this build's schema and no copy in the save folder";
-        ok = checkOwnConvert(portable, why, sizeof why);
+        ok = checkOwnConvert(portable, 0, why, sizeof why);
+    }
+    if (ok) {
+        stage = "refuse a truncated writer chunk without blaming the reader";
+        ok = checkOwnConvert(portable, 1, why, sizeof why);
     }
 
     /* readSchema: this build's schema, raw JSON or packed under the XGSCHEMA header. */
@@ -857,6 +871,7 @@ int main(void) {
              "and left an empty result.");
         puts("Safe point 0 refused, no file. Trailer has point 7 and the trusted filed schema's hash.");
         puts("Converted with own schema, no filed copy. Safe point 7, zero stack pointer, no frames.");
+        puts("Truncated writer chunk reported as a damaged body without blaming the reader. Result empty.");
     }
     return ok ? 0 : 1;
 }

@@ -3346,13 +3346,16 @@ void systemSection() {
         N_("Only the font in the BIOS image is used (save titles, some text over movies). The image is read where it "
            "is and never copied.");
     if (opt::settingRow("bios", nullptr, true, biosHint)) {
+        const char* const noBiosMessage = N_("No BIOS: the kanji glyphs are blank");
         pathText(kromPath(), "None read: the save titles on the memory card screens and the text that scrolls over some "
                              "scenes are blank");
         if (pathField("bios", biosPath, sizeof(biosPath), 30, false, biosFilters, 2, "Use")) {
-            if (kromSetBios(biosPath)) {
-                biosMsg.set(false, "Kanji glyphs from %s", biosPath);
-            } else {
+            if (!kromSetBios(biosPath)) {
                 biosMsg.set(true, "%s is not a 512 KB PS1 BIOS image", biosPath);
+            } else if (strcmp(biosPath, "none") == 0) {
+                biosMsg.set(false, noBiosMessage);
+            } else {
+                biosMsg.set(false, "Kanji glyphs from %s", biosPath);
             }
         }
         if (ImGui::Button(tr("Look beside the disc"))) {
@@ -3365,7 +3368,7 @@ void systemSection() {
         sameLineFor("None##bios");
         if (ImGui::Button(tr("None##bios"))) {
             kromSetBios("none");
-            biosMsg.set(false, "No BIOS: the kanji glyphs are blank");
+            biosMsg.set(false, noBiosMessage);
         }
         biosMsg.draw();
         hint(biosHint);

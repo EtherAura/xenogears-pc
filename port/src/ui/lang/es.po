@@ -15408,3 +15408,11 @@ msgstr ""
 "Dos jugadores en línea: el anfitrión es el jugador 1 como Fei y quien se "
 "une es el jugador 2 como Elly. Ambos atrapan globos y los devuelven, cada "
 "uno lleva uno solo a la vez, y gana quien devuelva más."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"This minigame is played from Disc 1. Choose its image under System > Discs "
+"and BIOS."
+msgstr ""
+"Este minijuego se juega desde el disco 1. Elige su imagen en Sistema > "
+"Discos y BIOS."

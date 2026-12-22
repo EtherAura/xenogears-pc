@@ -44,6 +44,11 @@ void softReboot(void) {}
 void stateRequestRestart(int keep, void (*entry)(void)) { (void)keep; (void)entry; }
 void stateRequestReturn(void) {}
 
+/* Disc 1 is in the drive (a minigame whose field is that disc's can start). */
+int cdBootDiscNumber(void) { return 1; }
+int cdSwapOtherNumber(void) { return 2; }
+const char* cdSwapPath(int which) { (void)which; return NULL; }
+
 int main(void) {
     int terms = -1;
     int cards = pcMinigameTerms(MINIGAME_CARDS, 2, 2);

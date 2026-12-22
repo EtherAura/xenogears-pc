@@ -530,15 +530,19 @@ def compare_module(name: str, entry: dict, old: bytes, new: bytes, layout: Layou
                 sym = layout.symbol(addr)
                 kind = "code" if sec and sec[2] == ".text" else ("data" if sec else "unknown")
                 label = sym[2] if sym else (f"{addr_of(start):#010x} in {sec[3]}" if sec else f"{addr_of(start):#010x}")
-            # Unnamed bytes share a record only within the same diff run and section.
-            key = label if sym or kind == "header" else (start, sec)
+            obj = sec[3] if sec else None
+            if sym:
+                key = (label, sym[0], obj)
+            else:
+                # Unnamed bytes share a record only within the same diff run and section.
+                key = label if kind == "header" else (start, sec)
             bucket = funcs if kind == "code" else data
             item = bucket.get(key)
             if item is None:
                 item = bucket[key] = {"name": label, "kind": kind, "addr": sym[0] if sym else addr,
                                       "size": sym[1] if sym else 0, "first": addr, "last": addr, "offset": off,
                                       "bytes": 0, "words": set(), "section": sec[2] if sec else None,
-                                      "object": sec[3] if sec else None, "port": collections.Counter(),
+                                      "object": obj, "port": collections.Counter(),
                                       "pc_objects": []}
                 if kind == "code" and sym:
                     item["source"] = "asm" if sym[2] in layout.asm else "C"

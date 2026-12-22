@@ -14009,3 +14009,9 @@ msgid ""
 "time, and whoever returns more wins."
 msgstr ""
 "两名玩家在线对战：主机是玩家 1，操作 Fei；加入的一方是玩家 2，操作 Elly。双方抓住气球并还回去，每人一次只能拿一个，还回较多的一方获胜。"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"This minigame is played from Disc 1. Choose its image under System > Discs "
+"and BIOS."
+msgstr "这个小游戏需要从光盘 1 运行。请在“系统 > 光盘与 BIOS”中选择光盘 1 的镜像。"

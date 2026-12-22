@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Play the minigames' matches on a player's US Disc 1: the card game against the COM and with a second
+"""Play the minigames' matches on a player's US discs: the card game against the COM and with a second
 player, rock-paper-scissors against the game's opponent and between two players, each of whom wins a
 match, the metronome with a hit and a miss and in turns between two players, each of whom wins a
 match, Merry Go Pop on its easy level to the end of its time, alone and with a second player whose
 balloons are counted apart (each player winning a match), and Whose Balloons with a balloon caught and
 given back, alone and with a second player who holds and returns balloons of their own (a draw, and each
 player winning a match). Each from its start to the end's Rematch / Leave and back to the kept game, read
-from the match's log."""
+from the match's log. They run from Disc 1; the metronome also runs from Disc 2, which keeps its room (as
+the Lahan house and the fair's tents) only as a placeholder: Disc 1 goes in for the match, and Disc 2
+comes back with the kept game."""
 
 import argparse
 import re
@@ -54,6 +56,11 @@ METRONOME = ("".join(f"{v} 0040\n{v + 4} 0000\n" for v in range(700, 1571, 30)) 
 # last question; player 2's Leave (Right, confirm) ends the match.
 METRONOME_TALK = "".join(f"{v} 0040\n{v + 4} 0000\n" for v in range(700, 1571, 30))
 METRONOME_PAIR_LEAVE = "3400 2000\n3406 0000\n3460 0040\n3466 0000\n"
+# The metronome from Disc 2: the change to Disc 1 takes about 30 vblanks, so the arm swings from 1606 and a
+# confirm every 30 vblanks stops it at 1630 (a miss), then takes the bank's lines (over by 1740); Right and a
+# confirm take the prompt's Leave.
+METRONOME_DISC2 = ("".join(f"{v} 0040\n{v + 4} 0000\n" for v in range(700, 1721, 30)) +
+                   "1900 2000\n1906 0000\n1960 0040\n1966 0000\n")
 
 
 # Merry Go Pop: confirms take the barker's opening words (the match answers his question about the level
@@ -131,7 +138,7 @@ def main():
     build, output = args.build.resolve(), args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
 
-    def run(name, match, end, pad1, pad2, until):
+    def run(name, match, end, pad1, pad2, until, disc="us1"):
         dest = output / name
         dest.mkdir()
         (dest / "pad1").write_text("0 0000\n" + pad1, encoding="ascii")
@@ -141,7 +148,7 @@ def main():
                    XG_DUMP_RANGE=f"{until - 300}-{until - 300}/1")  # (one picture: the log is read)
         if end:
             env["XG_MINIGAME_END"] = end
-        if statecheck.run_port(build, dest, "us1", until, env) != 0:
+        if statecheck.run_port(build, dest, disc, until, env) != 0:
             raise RuntimeError(f"{name} failed; see {dest / 'port.log'}")
         return [line for line in (dest / "port.log").read_text(errors="replace").splitlines()
                 if line.startswith("arena: ")]
@@ -273,6 +280,21 @@ def main():
             if (turns[n - 1] - 1) % 40 != own or (stops[n] - 3) % 40 != own:
                 raise AssertionError(f"{name}: stop {n + 1} (turn at vblank {turns[n - 1]}, pressed at "
                                      f"{stops[n]}) was not on player {n % 2 + 1}'s pad")
+    # From Disc 2, whose image has Disc 1's beside it: Disc 1 goes in for the match, the match plays as from
+    # Disc 1, and Disc 2 comes back with the kept game.
+    second = run("metronome-disc2", "metronome", "", METRONOME_DISC2, "", 2400, disc="us2")
+    expect("metronome-disc2", second, [
+        r"match start: minigame metronome, terms 0, in field 237 at entrance 0",
+        r"stop 1: a miss, ",
+        r"minigame over at vblank \d+: result 1 ",
+        r"player 1: Leave",
+        r"match over \(Leave\): back to the kept game",
+        r"the kept game is back at vblank 601$",
+    ])
+    swaps = [line for line in (output / "metronome-disc2" / "port.log").read_text(errors="replace").splitlines()
+             if line.startswith("cd: disc ") and line.endswith(" put in for the reset")]
+    if len(swaps) != 2 or "(Disc 1)" not in swaps[0] or "(Disc 2)" not in swaps[1]:
+        raise AssertionError(f"metronome-disc2: Disc 1 in for the match, then Disc 2 back, expected: {swaps}")
     # Merry Go Pop: the level asked for is the one the barker's question gets, the balloons Fei stands in the
     # way of pop, and the result is the script's own score.
     pop = run("pop", "pop,0", "", POP, "", 7000)
@@ -410,7 +432,8 @@ def main():
         raise AssertionError("balloons2-first: a balloon was counted for a player 2 who never moved")
     print("The minigames' matches passed: the card game against the COM and with a second player on pad 2, "
           "rock-paper-scissors against the game's opponent and between two players, each winning a match, "
-          "the metronome with a hit and a miss, and in turns between two players, each winning a match, "
+          "the metronome with a hit and a miss, in turns between two players, each winning a match, and from "
+          "Disc 2 with Disc 1 put in for the match, "
           "Merry Go Pop to the end of its time, alone and for two players with their balloons counted apart, "
           "Whose Balloons with a balloon caught and given back, alone and for two players with a balloon each.")
 

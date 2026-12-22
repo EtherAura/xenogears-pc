@@ -846,6 +846,10 @@ int pcArenaMatchAvailable(const char** why) {
     return stateRestartAvailable(why);
 }
 
+int pcArenaMinigameReady(int game) {
+    return !pcMinigameDisc1(game) || cdBootDiscNumber() == 1 || (cdSwapOtherNumber() == 1 && cdSwapPath(1) != NULL);
+}
+
 static int matchStart(int kind, int table, int config, const int party[3], int fromSave, int stage,
                       const XgPartyRecord* record) {
     if (!pcArenaMatchAvailable(NULL) || (kind != ARENA_MATCH_BATTLING && kind != ARENA_MATCH_VERSUS &&
@@ -854,6 +858,11 @@ static int matchStart(int kind, int table, int config, const int party[3], int f
         return 0;
     }
     if (kind == ARENA_MATCH_MINIGAME && !pcMinigameValid(table, config)) {
+        return 0;
+    }
+    if (kind == ARENA_MATCH_MINIGAME && !pcArenaMinigameReady(table)) {
+        pcArenaLog("match not asked: minigame %s is played from disc 1, and no image of that disc is at hand",
+                   pcMinigameId(table));
         return 0;
     }
     if (kind == ARENA_MATCH_MIRROR || kind == ARENA_MATCH_PARTY) {
@@ -1078,10 +1087,13 @@ void pcArenaSoftReset(void) {
     if (M.phase == MATCH_ASKED || M.phase == MATCH_ON) {
         M.armed = 1;
         M.seen = 0;
-        /* a minigame's field is on every disc (minigame.h) */
-        if (M.kind != ARENA_MATCH_BATTLING && M.kind != ARENA_MATCH_MINIGAME && cdBootDiscNumber() != 1 && cdSwapForReset()) {
+        /* Battling and the card game play from either disc. A versus battle plays from disc 1 where its
+         * image is at hand, and so do the other minigames, whose fields disc 2 keeps only as placeholders
+         * (minigame.h pcMinigameDisc1: asked only with disc 1 at hand, pcArenaMinigameReady). */
+        int disc1 = M.kind == ARENA_MATCH_MINIGAME ? pcMinigameDisc1(M.table) : M.kind != ARENA_MATCH_BATTLING;
+        if (disc1 && cdBootDiscNumber() != 1 && cdSwapForReset()) {
             if (cdBootDiscNumber() == 1) {
-                cdBootTablesReload(); /* field 22 is disc 1's: its tables (the kept game's disc comes back with it) */
+                cdBootTablesReload(); /* the field is disc 1's: its tables (the kept game's disc comes back with it) */
             } else {
                 cdSwapForReset(); /* not disc 1 either: the one before */
             }
@@ -1504,10 +1516,12 @@ static void envMatch(void) {
         /* the players' setting, where the minigame has a match for two */
         if (players == 0) players = pcMinigameTerms(game, opponent, 2) >= 0 ? pcMinigamePlayersSetting() : 1;
         int terms = game < 0 ? -1 : pcMinigameTerms(game, opponent, players);
-        if (terms < 0 || !pcArenaMatchStart(ARENA_MATCH_MINIGAME, game, terms, NULL, 1)) {
+        if (terms < 0) {
             fprintf(stderr, "arena: XG_ARENA_MATCH: minigame,<cards|rps|metronome|pop|balloons>[,<opponent: cards "
                             "0..%d, pop's and balloons' level 0..%d, else 0>[,<players 1..2>]]\n",
                     MINIGAME_CARD_OPPONENTS - 1, MINIGAME_LEVELS - 1);
+        } else if (!pcArenaMatchStart(ARENA_MATCH_MINIGAME, game, terms, NULL, 1)) {
+            fprintf(stderr, "arena: XG_ARENA_MATCH: the minigame match cannot start now\n");
         }
     } else if (strncmp(what, "battling", 8) == 0) {
         int mode = 0, level = 1;

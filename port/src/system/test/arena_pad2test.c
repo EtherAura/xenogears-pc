@@ -38,8 +38,28 @@ void softReboot(void) {}
 void stateRequestRestart(int keep, void (*entry)(void)) { (void)keep; (void)entry; }
 void stateRequestReturn(void) { returns++; }
 
+/* The drive: the disc in it, and whether the other disc's image is known. */
+static int discIn = 1;
+static int otherKnown;
+int cdBootDiscNumber(void) { return discIn; }
+int cdSwapOtherNumber(void) { return 3 - discIn; }
+const char* cdSwapPath(int which) { return which == 0 || otherKnown ? "image" : NULL; }
+
 int main(void) {
     CHECK(pcArenaPad2Playing() == 0);
+    /* a minigame whose field is disc 1's alone needs that disc: in the drive, or its image known; without it
+     * the match is not asked (from disc 2 the field is a placeholder) */
+    CHECK(pcArenaMinigameReady(MINIGAME_RPS) == 1);
+    discIn = 2;
+    CHECK(pcArenaMinigameReady(MINIGAME_CARDS) == 1 && pcArenaMinigameReady(MINIGAME_RPS) == 0 &&
+          pcArenaMinigameReady(MINIGAME_METRONOME) == 0 && pcArenaMinigameReady(MINIGAME_POP) == 0 &&
+          pcArenaMinigameReady(MINIGAME_BALLOONS) == 0);
+    CHECK(!pcArenaMatchStart(ARENA_MATCH_MINIGAME, MINIGAME_RPS, pcMinigameTerms(MINIGAME_RPS, 0, 1), NULL, 1));
+    CHECK(pcArenaMatchPhase(NULL) == ARENA_PHASE_IDLE);
+    otherKnown = 1;
+    CHECK(pcArenaMinigameReady(MINIGAME_RPS) == 1 && pcArenaMinigameReady(MINIGAME_BALLOONS) == 1);
+    discIn = 1;
+    otherKnown = 0;
     /* terms that are no match's are refused */
     CHECK(!pcArenaMatchStart(ARENA_MATCH_MINIGAME, MINIGAME_CARDS, 0x25, NULL, 1));
     CHECK(pcArenaPad2Playing() == 0);

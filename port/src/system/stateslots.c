@@ -381,11 +381,18 @@ static int recoverSlot(int slot) {
     }
     uint8_t* body;
     char why[300];
-    if (!stateFileReadStored(fresh, &h, &body, why, sizeof why)) {
+    int ok = stateFileReadStored(fresh, &h, &body, why, sizeof why);
+    free(body);
+    /* The stored body ends before the trailer needed for conversion. */
+    if (ok && (h.flags & STATE_FLAG_PORTABLE)) {
+        StatePortable trailer;
+        ok = stateFileReadPortable(fresh, &trailer, why, sizeof why);
+        statePortableFree(&trailer);
+    }
+    if (!ok) {
         fprintf(stderr, "state: %s: cannot finish the save a crash cut short: %s\n", fresh, why);
         return 0;
     }
-    free(body);
     int had = SDL_GetPathInfo(path, NULL);
     if (had && !SDL_RenamePath(path, kept)) {
         fprintf(stderr, "state: %s: the save a crash cut short stays beside it: %s\n", path, SDL_GetError());
@@ -478,6 +485,25 @@ static int trustedFile(const char* path) {
     return trusted;
 }
 
+/* Show the location and game clock of the moment this build loads. The slot list also
+ * shows how much earlier the safe point is, even when only that safe point can load. */
+static int selectSlotMoment(const char* path, StateHeader* h, int trusted, int* earlier) {
+    StateHeader moment;
+    if (!(h->flags & STATE_FLAG_EXACT) || !stateFileReadExactHeader(path, &moment)) {
+        return 0;
+    }
+    if (earlier != NULL) {
+        *earlier = (int)((moment.vblank - h->vblank + 59) / 60);
+    }
+    if (!trusted || memcmp(moment.buildId, stateBuildId(), sizeof moment.buildId) != 0) {
+        return 0;
+    }
+    h->vblank = moment.vblank;
+    h->playTime = moment.playTime;
+    memcpy(h->label, moment.label, sizeof h->label);
+    return 1;
+}
+
 /* The selected slot (the slot keys, pad.c): its place and when it was saved, or why it cannot load,
  * for its notice; the log has the whole. */
 static void describe(int slot) {
@@ -502,6 +528,7 @@ static void describe(int slot) {
     int trusted = !other && trustedFile(path);
     char why[300] = "";
     int how = stateUsable(&h, NULL, path, trusted, why, sizeof why);
+    selectSlotMoment(path, &h, trusted, NULL);
     fprintf(stderr, "state: slot %d: %s, Disc %u, %s%s%s\n", slot, when, h.disc, h.label,
             how == LOADS_NOT ? ": cannot load: " : how == LOADS_CONVERTED ? ": it converts" : "", why);
     if (how == LOADS_NOT) {
@@ -545,17 +572,7 @@ int stateSlotInfo(int slot, XgStateInfo* out) {
      * (its list entry says so as for another build's) */
     out->otherBuild = !trusted;
     out->portable = (h.flags & STATE_FLAG_PORTABLE) != 0;
-    StateHeader moment;
-    if ((h.flags & STATE_FLAG_EXACT) && stateFileReadExactHeader(path, &moment)) {
-        /* Saved between safe points: this build loads the moment itself, another the safe point before. */
-        out->earlier = (int)((moment.vblank - h.vblank + 59) / 60);
-        if (trusted && memcmp(moment.buildId, stateBuildId(), 16) == 0) {
-            out->exact = 1;
-            h.vblank = moment.vblank;
-            h.playTime = moment.playTime;
-            memcpy(h.label, moment.label, sizeof h.label);
-        }
-    }
+    out->exact = selectSlotMoment(path, &h, trusted, &out->earlier);
     snprintf(out->appVersion, sizeof out->appVersion, "%s", h.appVersion);
     out->savedAt = h.savedAt;
     out->disc = (int)h.disc;

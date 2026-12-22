@@ -63,6 +63,42 @@ class ScratchpadCheckTests(unittest.TestCase):
         )
         self.assertEqual(self.run_gate(), (0, "scratchpadcheck: 1 files, 0 raw scratchpad literals\n", ""))
 
+    def test_wrapped_with_whitespace_and_comments(self):
+        path = self.write_source(
+            "#define PSX_SCRATCH_BASE 0x1F800000\n"
+            "unsigned a = PSX_SCRATCH (0x1F800010);\n"
+            "unsigned b = PSX_SCRATCH(\n    0x1F800014);\n"
+            "unsigned c = PSX_SCRATCH(/* base */ 0x1F800018);\n"
+            "unsigned d = PSX_SCRATCH /* offset */ (// base\n    0x1F80001C);\n"
+        )
+        original = path.read_bytes()
+        self.assertEqual(self.run_gate(), (0, "scratchpadcheck: 1 files, 0 raw scratchpad literals\n", ""))
+        self.assertEqual(self.run_gate("--fix"), (0, "scratchpadcheck: wrapped 0 literals in 0 files\n", ""))
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_macro_name_suffix_and_fix(self):
+        path = self.write_source("unsigned addr = MY_PSX_SCRATCH(0x1F800020);\n")
+        self.assertEqual(
+            self.run_gate(),
+            (
+                1,
+                "src/example.c:1: 0x1F800020 not through PSX_SCRATCH: unsigned addr = MY_PSX_SCRATCH(0x1F800020);\n"
+                "scratchpadcheck: 1 files, 1 raw scratchpad literals\n",
+                "",
+            ),
+        )
+        self.assertEqual(self.run_gate("--fix"), (0, "scratchpadcheck: wrapped 1 literals in 1 files\n", ""))
+        fixed = b"unsigned addr = MY_PSX_SCRATCH(PSX_SCRATCH(0x1F800020));\n"
+        self.assertEqual(path.read_bytes(), fixed)
+        self.assertEqual(self.run_gate(), (0, "scratchpadcheck: 1 files, 0 raw scratchpad literals\n", ""))
+        self.assertEqual(self.run_gate("--fix"), (0, "scratchpadcheck: wrapped 0 literals in 0 files\n", ""))
+        self.assertEqual(path.read_bytes(), fixed)
+
+    def test_commented_wrapper_does_not_hide_next_line(self):
+        path = self.write_source("unsigned addr = // PSX_SCRATCH(\n    0x1F800024UL;\n")
+        self.assertEqual(self.run_gate("--fix"), (0, "scratchpadcheck: wrapped 1 literals in 1 files\n", ""))
+        self.assertEqual(path.read_bytes(), b"unsigned addr = // PSX_SCRATCH(\n    PSX_SCRATCH(0x1F800024);\n")
+
     def test_raw_literal_and_fix(self):
         path = self.write_source("\nunsigned addr = 0x1F800010;\n")
         self.assertEqual(

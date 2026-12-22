@@ -84,6 +84,8 @@ Checks:
                  rebuilds the index and opens another file or folder picker.
                  Both pickers reject 1024-byte paths from either dialog, then take 1023 bytes
                  intact once. A smaller destination also refuses the answer without a partial copy.
+                 The BIOS row reports blank glyphs for typed none and the None button, names a
+                 valid pick, keeps the prior BIOS on failure and ignores empty Use and Cancel.
   No-disc Hotkeys  Configured pad labels use the pad translation context and keep their action
                    pairings. English fallback, native glyphs and keyboard-only prompts still work.
   Movie status  A separate fixture over production movies.cpp draws moviePackRows() with synthetic
@@ -1649,6 +1651,8 @@ static const char* clickItem;
 static const char* activeCombo;
 static bool applyPreset, presetPopup, reportChoices;
 static const char* clickButton;
+static const char* biosAction;
+static const char* biosInput;
 static bool reportWizard, validDisc;
 static int fixtureJapaneseDiscs;
 static const char* fixtureRegion = "US";
@@ -1692,10 +1696,19 @@ bool BeginPopupModal(const char* id, bool*, ImGuiWindowFlags) {
     return presetPopup && !strcmp(id, "##presetask");
 }
 void CloseCurrentPopup() { presetPopup = false; }
+bool InputText(const char* id, char* buf, size_t size, ImGuiInputTextFlags flags, ImGuiInputTextCallback, void*) {
+    if (!biosInput || buf != menu::biosPath || strcmp(id, "##path")) return false;
+    snprintf(buf, size, "%s", biosInput);
+    biosInput = nullptr;
+    return !strcmp(biosAction, "Enter") && (flags & ImGuiInputTextFlags_EnterReturnsTrue);
+}
 bool Button(const char* label, const ImVec2&) {
     if (const char* context = strchr(label, '\004')) label = context + 1;
     if (reportWizard) wizardDraw += std::string(label) + "|";
-    if (clickButton && !disabledDepth && !strcmp(label, clickButton)) return true;
+    if (clickButton && !disabledDepth && !strcmp(label, clickButton)) {
+        if (biosAction) clickButton = nullptr; // Other disc also has a Use button.
+        return true;
+    }
     return presetPopup && applyPreset && !strcmp(label, "Apply");
 }
 void BeginDisabled(bool disabled) {
@@ -1705,6 +1718,15 @@ void EndDisabled() { disabledDepth >>= 1; }
 void TextUnformatted(const char* text, const char*) {
     if (reportWizard) wizardDraw += std::string(text) + "|";
 }
+}
+void wrappedText(const char* fmt, ...) {
+    if (!biosAction || menu::opt::pg.rowLabel != "BIOS (kanji)") return;
+    printf("bios_message\t%d\t", menu::biosMsg.error);
+    va_list args;
+    va_start(args, fmt);
+    vprintf(fmt, args);
+    va_end(args);
+    printf("\n");
 }
 namespace menu {
 SDL_Window* window() { return fakeWindow; }
@@ -1736,11 +1758,13 @@ int cdVerifyPair(const char* first, const char*, const char* region, CdImageInfo
 }
 int cdSetupIsBios(const char* path) { return !strcmp(path, "test-bios.bin"); }
 int kromSetBios(const char* path) {
+    if (biosAction) printf("bios_call\t%s\n", path);
     if (strcmp(path, "none") && !cdSetupIsBios(path)) return 0;
     settingsSet("bios", path);
     return 1;
 }
 const char* cdSwapPath(int disc) { return disc == 0 ? "test-disc.cue" : nullptr; }
+const PortDataReport* portDataReport(void) { static PortDataReport report{}; return &report; }
 // Battle voices: synthetic Japanese-disc discovery and settings-backed regional setters that log each call.
 int regionalSourceFoundBeside(int, const char*) { return fixtureJapaneseDiscs; }
 int regionalBattleEnabled(void) { return settingsInt("japanese_battle_voices", 0); }
@@ -1793,9 +1817,28 @@ static void wizardFrame(int step, const char* button) {
     clickButton = nullptr;
 }
 
+// Draw F1's real row with the wizard's settings-backed BIOS validation.
+static int biosProbe(const char* action, const char* path) {
+    using namespace menu;
+    opt::openCategory(SYSTEM, "Discs and BIOS");
+    biosAction = action;
+    biosInput = path;
+    if (!strcmp(action, "pick") || !strcmp(action, "cancel")) {
+        biosInput = "edit.bin"; // An unsubmitted edit must not be applied on Cancel.
+        if (!beginDialog(30)) return 2;
+        const char* const paths[] = {!strcmp(action, "pick") ? path : nullptr, nullptr};
+        dialogDone(nullptr, paths, 0);
+    } else if (strcmp(action, "Enter")) {
+        clickButton = action;
+    }
+    systemSection();
+    return biosInput || clickButton || dialogOpen() || !dialog.ready.empty() ? 2 : 0;
+}
+
 int main(int argc, char** argv) {
     GImGui = (ImGuiContext*)calloc(1, sizeof(ImGuiContext));
     GImGui->CurrentWindow = (ImGuiWindow*)calloc(1, sizeof(ImGuiWindow));
+    if (argc == 4 && !strcmp(argv[1], "bios")) return biosProbe(argv[2], argv[3]);
     if (argc > 1) {
         if (!strcmp(argv[1], "fullscreen")) {
             fakeWindowFlags |= SDL_WINDOW_RESIZABLE;
@@ -2889,6 +2932,34 @@ def wizard_render_scale_checks(fixtures: fx.Fixtures, work: Path, ver: str, chec
     wizard_fullscreen_checks(exe, work, check)
     wizard_mode_checks(exe, work, ver, check)
     wizard_battle_voices_checks(exe, work, ver, check)
+    bios_row_checks(exe, work, check)
+
+
+def bios_row_checks(exe: Path, work: Path, check) -> None:
+    valid = "test-bios.bin"
+    blank = "No BIOS: the kanji glyphs are blank"
+    ini = work / "bios-row.ini"
+    for action, path, prior, calls, saved, messages in (
+        ("Enter", "none", valid, ["none"], "none", [["0", blank]]),
+        ("Use", "none", valid, ["none"], "none", [["0", blank]]),
+        ("None##bios", "", valid, ["none"], "none", [["0", blank]]),
+        ("pick", valid, "none", [valid], valid, [["0", f"Kanji glyphs from {valid}"]]),
+        ("Use", "missing.bin", valid, ["missing.bin"], valid, [["1", "missing.bin is not a 512 KB PS1 BIOS image"]]),
+        ("Use", "", valid, [], valid, []),
+        ("cancel", "", valid, [], valid, []),
+    ):
+        name = f"BIOS {action} {path!r}"
+        ini.write_text(f"bios={prior}\n", encoding="utf-8")
+        p = fx.run([exe, "bios", action, path], 120, env={"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"})
+        if p.returncode != 0:
+            raise fx.Broken(f"{name}: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        lines = [line.split("\t") for line in p.stdout.splitlines()]
+        actual = [line[1] for line in lines if line[0] == "bios_call"]
+        stored = [line for line in ini.read_text(encoding="utf-8").splitlines() if line.startswith("bios=")]
+        shown = [line[1:] for line in lines if line[0] == "bios_message"]
+        check(actual == calls and stored == [f"bios={saved}"],
+              f"{name} calls kromSetBios with {calls} and leaves bios={saved}", repr((actual, stored)))
+        check(shown == messages, f"{name} shows {messages}", repr(shown))
 
 
 def wizard_battle_voices_checks(exe: Path, work: Path, ver: str, check) -> None:

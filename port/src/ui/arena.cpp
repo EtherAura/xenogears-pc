@@ -271,6 +271,11 @@ bool matches(const XgVersusFormation& f, const char* filter) {
     return a.find(b) != std::string::npos;
 }
 
+// A minigame whose field only Disc 1 holds, asked for with that disc neither in the drive nor at hand
+// (system/arena.h pcArenaMinigameReady): the match is not offered, and this says why.
+const char* const minigameDisc1 =
+    N_("This minigame is played from Disc 1. Choose its image under System > Discs and BIOS.");
+
 // Why a match cannot start now (pcArenaMatchAvailable), or where it starts.
 void availability(bool available, const char* why) {
     if (available) {
@@ -1172,6 +1177,7 @@ void endText(const char* d, char* out, size_t size) {
         {"notminigame", N_("The host is playing a different match type. Ask them to host a minigame.")},
         {"minigame", N_("The host is hosting a minigame. Select Minigames and Online play, then join again.")},
         {"disc", N_("The other player's disc is not the same as yours.")},
+        {"disc1", minigameDisc1},
         {"loadout", N_("Both players need to approve the same valid custom loadout.")},
         {"noparty", N_("Select Party vs party and choose a save, then join again.")},
         {"stage", N_("The host's battle stage is not one of this game's.")},
@@ -1491,8 +1497,11 @@ void onlineBlock(OnlineMatch mode) {
         break;
     }
     if (O.host && mode != OnlineMinigame) musicPicker();
+    // a host's minigame whose field is Disc 1's needs that disc at hand (the joiner's side is checked as it connects)
+    bool discAtHand = mode != OnlineMinigame || !O.host || pcArenaMinigameReady(pcMinigameGameSetting()) != 0;
     bool ready = O.code[0] != '\0' && (!bringing || partyOk) && (!custom || (O.host && !mixed) || rosterCode[0]) &&
-                 (O.host ? mode != OnlineVersus || O.joinerPicks || formation : strchr(O.address, ':') != nullptr);
+                 (O.host ? mode != OnlineVersus || O.joinerPicks || formation : strchr(O.address, ':') != nullptr) &&
+                 discAtHand;
     const char* start = custom ? (O.host ? tr("Open lobby") : mixed ? tr("Join lobby") : tr("Review enemy stats"))
                                : (O.host ? tr("Host##netplay") : tr("Join##netplay"));
     opt::plain();
@@ -1546,7 +1555,8 @@ void onlineBlock(OnlineMatch mode) {
         }
     }
     ImGui::EndDisabled();
-    if (O.code[0] == '\0') hint("Enter the session code.");
+    if (!discAtHand) hint("%s", tr(minigameDisc1));
+    else if (O.code[0] == '\0') hint("Enter the session code.");
     else if (!O.host && strchr(O.address, ':') == nullptr) hint("Enter the host's address and port.");
     else if (bringing && !partyOk) hint("Choose a party from a memory-card save.");
     else if ((mixed || (custom && !O.host)) && !rosterCode[0]) hint("Build a valid loadout to review it.");
@@ -1707,6 +1717,11 @@ void minigamesMenu(void (*resumeGame)()) {
         skin::endCombo();
     }
     game = pcMinigameGameSetting();
+    // Its field's disc is in the drive, or that disc's image is known (system/arena.h). Where neither is so, Start
+    // and Host are off; the reason leads this row's lines too, where the cursor can come (it skips a button that
+    // is off).
+    bool discAtHand = pcArenaMinigameReady(game) != 0;
+    if (!discAtHand) hint("%s", tr(minigameDisc1));
     if (game == MINIGAME_RPS) {
         hint("The Lahan house's rock-paper-scissors, against the husband. Choose Rock, Scissors or Paper before "
              "the count ends. The first to win five throws takes the match.");
@@ -1833,7 +1848,7 @@ void minigamesMenu(void (*resumeGame)()) {
     }
     const char* why = nullptr;
     bool available = pcArenaMatchAvailable(&why) != 0;
-    ImGui::BeginDisabled(!available);
+    ImGui::BeginDisabled(!available || !discAtHand);
     if (ImGui::Button(tr("Start"))) {
         // the kept game's party plays the card game (Fei before a game is loaded)
         if (pcArenaMatchStart(ARENA_MATCH_MINIGAME, game, pcMinigameTerms(game, opponent, two ? 2 : 1), nullptr, 1)) {
@@ -1844,6 +1859,10 @@ void minigamesMenu(void (*resumeGame)()) {
         }
     }
     ImGui::EndDisabled();
+    if (available && !discAtHand) {
+        hint("%s", tr(minigameDisc1));
+        return;
+    }
     availability(available, why);
     if (available) hint("Nothing won or lost is kept. After a game, choose Rematch or Leave.");
 }

@@ -255,6 +255,54 @@ static void checkTrustedSlotNotice(const char* path) {
     CHECK(SDL_RemovePath(path));
 }
 
+/* The location changed between the safe point and the save. Both views should show where it loads. */
+static void checkExactSlotNotice(int slot, const char* path, int sameBuild) {
+    const uint8_t body[BODY_SIZE] = {1};
+    StatePortable trailer = {.schemaHash = 1, .safePoint = 2};
+    StateHeader safe;
+    stateFillHeader(&safe, BODY_SIZE, body);
+    memcpy(safe.buildId, stateBuildId(), sizeof safe.buildId);
+    if (!sameBuild) {
+        safe.buildId[0] ^= 1;
+    }
+    safe.savedAt = 86400;
+    safe.disc = 1;
+    safe.vblank = 600;
+    safe.playTime = 10;
+    snprintf(safe.label, sizeof safe.label, "Safe point");
+    StateHeader moment = safe;
+    moment.vblank = 720;
+    moment.playTime = 12;
+    snprintf(moment.label, sizeof moment.label, "Saved moment");
+    char why[256];
+    CHECK(stateFileWriteExact(path, &safe, NULL, body, &trailer, &moment, body, why, sizeof why));
+    CHECK(stateFileTrusted(path));
+
+    const StateHeader* expected = sameBuild ? &moment : &safe;
+    XgStateInfo info;
+    usablePath = path;
+    CHECK(stateSlotInfo(slot, &info) == 1);
+    CHECK(info.exact == sameBuild);
+    CHECK(info.earlier == 2);
+    CHECK(info.vblank == expected->vblank);
+    CHECK(info.playTime == expected->playTime);
+    CHECK(strcmp(info.label, expected->label) == 0);
+    stateInfoFree(&info);
+
+    int previous = stateSelectedSlot();
+    stateSelectSlot(slot);
+    lastNotice[0] = lastNoticeWhy[0] = '\0';
+    stateNoteSlot();
+    char prefix[128];
+    snprintf(prefix, sizeof prefix, "Slot %d: %s\n", slot, expected->label);
+    CHECK(strncmp(lastNotice, prefix, strlen(prefix)) == 0);
+    CHECK(strlen(lastNotice) > strlen(prefix));
+    CHECK(lastNoticeWhy[0] == '\0');
+    stateSelectSlot(previous);
+    usablePath = NULL;
+    CHECK(SDL_RemovePath(path));
+}
+
 static void checkSlotMetadata(const char* slotA, const char* slotB, const char* keptB) {
     const uint8_t body[BODY_SIZE] = {1};
     const struct {
@@ -531,6 +579,7 @@ int main(void) {
     char asideA[128], undo[100], partA[120], partB[120], partUndo[120];
     char slotC[100], newC[120], keptC[120], slotD[100], newD[120], keptD[120];
     char slotE[100], newE[120], keptE[120], slotF[100], newF[120], keptF[120];
+    char slotG[100], newG[120], keptG[120], slotH[100], newH[120], keptH[120];
     char exactNoBody[120], exactNoCapture[120];
     snprintf(dir, sizeof dir, "xg-stateslotstest-%llu", (unsigned long long)SDL_GetTicksNS());
     snprintf(exactNoBody, sizeof exactNoBody, "%s/exact-no-body.xgs", dir);
@@ -544,11 +593,14 @@ int main(void) {
     void* staged = NULL;
     void* junkSlotE = NULL;
     size_t junkSlotESize = 0;
+    void* originalG = NULL;
+    void* portableBytes = NULL;
     if (SDL_setenv_unsafe("XG_STATE_DIR", dir, 1) != 0 ||
         SDL_setenv_unsafe("XG_STATE_KEY", key, 1) != 0 ||
         !stateSlotPath(1, slotA, sizeof slotA) || !stateSlotPath(2, slotB, sizeof slotB) ||
         !stateSlotPath(3, slotC, sizeof slotC) || !stateSlotPath(4, slotD, sizeof slotD) ||
         !stateSlotPath(5, slotE, sizeof slotE) || !stateSlotPath(6, slotF, sizeof slotF) ||
+        !stateSlotPath(7, slotG, sizeof slotG) || !stateSlotPath(8, slotH, sizeof slotH) ||
         !stateSlotPath(STATE_UNDO, undo, sizeof undo)) {
         CHECK(0 && "configure test directory");
         CHECK(SDL_RemovePath(dir));
@@ -578,17 +630,23 @@ int main(void) {
     snprintf(keptE, sizeof keptE, "%s/slot5.replaced.xgs", dir);
     snprintf(newF, sizeof newF, "%s.new", slotF);
     snprintf(keptF, sizeof keptF, "%s/slot6.replaced.xgs", dir);
+    snprintf(newG, sizeof newG, "%s.new", slotG);
+    snprintf(keptG, sizeof keptG, "%s/slot7.replaced.xgs", dir);
+    snprintf(newH, sizeof newH, "%s.new", slotH);
+    snprintf(keptH, sizeof keptH, "%s/slot8.replaced.xgs", dir);
 
     uint8_t oldA[BODY_SIZE] = {1}, oldB[BODY_SIZE] = {2};
     uint8_t nextA[BODY_SIZE] = {3}, nextB[BODY_SIZE] = {4};
     uint8_t oldC[BODY_SIZE] = {5}, nextC[BODY_SIZE] = {6}, nextD[BODY_SIZE] = {7};
     uint8_t oldE[BODY_SIZE] = {8}, oldF[BODY_SIZE] = {9}, nextF[BODY_SIZE] = {10}, keptOldF[BODY_SIZE] = {11};
+    uint8_t oldG[BODY_SIZE] = {12}, oldH[BODY_SIZE] = {13}, nextPortable[BODY_SIZE] = {14};
     if (!writeSave(slotA, oldA, "old A") || !writeSave(newA, nextA, "new A") ||
         !writeSave(slotB, oldB, "old B") || !writeSave(newB, nextB, "new B") ||
         !writeSave(keptC, oldC, "old C") || !writeSave(newC, nextC, "new C") ||
         !writeSave(slotE, oldE, "old E") ||
         !writeSave(slotF, oldF, "old F") || !writeSave(newF, nextF, "new F") ||
-        !writeSave(keptF, keptOldF, "older F")) {
+        !writeSave(keptF, keptOldF, "older F") ||
+        !writeSave(slotG, oldG, "old G") || !writeSave(slotH, oldH, "old H")) {
         failures++;
         goto cleanup;
     }
@@ -618,6 +676,27 @@ int main(void) {
     CHECK(!stateFileReadHeader(newE, &preview, NULL));
     CHECK(!SDL_GetPathInfo(keptE, NULL));
 
+    /* Stage the same portable save twice, with just the last byte of G's trailer missing. */
+    StatePortable trailer = {.schemaHash = 1, .safePoint = 2};
+    StateHeader header;
+    stateFillHeader(&header, BODY_SIZE, nextPortable);
+    CHECK(stateFileWritePortable(newH, &header, NULL, nextPortable, &trailer, why, sizeof why));
+    size_t originalGSize, portableSize;
+    originalG = SDL_LoadFile(slotG, &originalGSize);
+    portableBytes = SDL_LoadFile(newH, &portableSize);
+    if (originalG == NULL || portableBytes == NULL || portableSize < 2 ||
+        !SDL_SaveFile(newG, portableBytes, portableSize - 1)) {
+        CHECK(0 && "truncate staged trailer");
+        goto cleanup;
+    }
+    CHECK(stateFileReadStored(newG, &preview, &body, why, sizeof why));
+    CHECK(preview.flags & STATE_FLAG_PORTABLE);
+    free(body);
+    CHECK(!stateFileReadPortable(newG, &trailer, why, sizeof why));
+    CHECK(strcmp(why, "its trailer is damaged") == 0);
+    statePortableFree(&trailer);
+    CHECK(!SDL_GetPathInfo(keptG, NULL));
+
     stateSlotsRecover();
 
     CHECK(!SDL_GetPathInfo(partA, NULL));
@@ -642,8 +721,16 @@ int main(void) {
     CHECK(bodyIs(slotF, nextF));
     CHECK(bodyIs(keptF, oldF));
     CHECK(!SDL_GetPathInfo(newF, NULL));
-    /* Slots E and F's files go before the checks below, which count every slot's kept state. */
-    const char* recovered[] = {slotE, newE, slotF, keptF};
+    CHECK(fileIs(slotG, originalG, originalGSize));
+    CHECK(fileIs(newG, portableBytes, portableSize - 1));
+    CHECK(!SDL_GetPathInfo(keptG, NULL));
+    CHECK(fileIs(slotH, portableBytes, portableSize));
+    CHECK(stateFileReadPortable(slotH, &trailer, why, sizeof why));
+    statePortableFree(&trailer);
+    CHECK(bodyIs(keptH, oldH));
+    CHECK(!SDL_GetPathInfo(newH, NULL));
+    /* Clear these slots, including any unexpected kept G, before the undo checks below. */
+    const char* recovered[] = {slotE, newE, slotF, keptF, slotG, newG, keptG, slotH, keptH};
     for (size_t i = 0; i < sizeof recovered / sizeof recovered[0]; i++) {
         CHECK(SDL_RemovePath(recovered[i]));
     }
@@ -657,6 +744,8 @@ int main(void) {
     checkMissingAndEmptySlotInfo(4, slotD);
     checkRefusedSlotInfo(5, slotE);
     checkTrustedSlotNotice(slotF);
+    checkExactSlotNotice(7, slotG, 1);
+    checkExactSlotNotice(8, slotH, 0);
     checkSaveToEmptySlot(dir, slotD, newD, keptD, nextD);
     CHECK(bodyIs(keptB, oldB));
     checkUndoAfterOverwrite(slotB, keptB, oldB, nextD);
@@ -664,12 +753,14 @@ int main(void) {
     checkSlotMetadata(slotA, slotB, keptB);
 
 cleanup:
+    SDL_free(portableBytes);
+    SDL_free(originalG);
     SDL_free(junkSlotE);
     SDL_free(staged);
     SDL_free(original);
     const char* files[] = {slotA, newA, keptA, asideA, slotB, newB, keptB, slotC, newC, keptC,
-                           slotD, newD, keptD, slotE, newE, keptE, slotF, newF, keptF, partA, partB, partUndo, undo, key, exactNoBody,
-                           exactNoCapture};
+                           slotD, newD, keptD, slotE, newE, keptE, slotF, newF, keptF, slotG, newG, keptG,
+                           slotH, newH, keptH, partA, partB, partUndo, undo, key, exactNoBody, exactNoCapture};
     for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
         if (SDL_GetPathInfo(files[i], NULL)) {
             CHECK(SDL_RemovePath(files[i]));

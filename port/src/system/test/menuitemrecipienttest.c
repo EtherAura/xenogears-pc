@@ -1,4 +1,5 @@
 #include "menu/menu.h"
+#include "main/memory.h"
 
 static MenuContext_33C drawFlags = { .m30_partyMemberId = { 2, 0xFF, 5 } };
 static MenuContext menuContext = { .m33C_drawFlags = &drawFlags };
@@ -18,6 +19,49 @@ void setupStatsPolyG4(POLY_G4* polys, u8 mode);
 
 static int checks;
 #include "test/check.h"
+
+static struct {
+    int calls;
+    void* ptr;
+    u8 draw440;
+    u8 arrowsAllocated;
+} freeRecord;
+
+s32 freeHeap(void* ptr) {
+    freeRecord.calls++;
+    freeRecord.ptr = ptr;
+    freeRecord.draw440 = drawFlags.m53_draw440;
+    freeRecord.arrowsAllocated = drawFlags.m67_arrowsAllocated;
+    return 0;
+}
+
+static int checkFreeCharacterSwitchArrows(void) {
+    static MenuContext_440 arrows;
+    menuContext.m440_arrows = &arrows;
+    freeRecord.calls = 0;
+
+    drawFlags.m53_draw440 = 1;
+    drawFlags.m67_arrowsAllocated = 0;
+    freeCharacterSwitchArrows();
+    CHECK(freeRecord.calls == 0);
+    CHECK(drawFlags.m53_draw440 == 1);
+    CHECK(drawFlags.m67_arrowsAllocated == 0);
+
+    drawFlags.m67_arrowsAllocated = 1;
+    freeCharacterSwitchArrows();
+    CHECK(freeRecord.calls == 1);
+    CHECK(freeRecord.ptr == &arrows);
+    CHECK(freeRecord.draw440 == 0);
+    CHECK(freeRecord.arrowsAllocated == 0);
+    CHECK(drawFlags.m53_draw440 == 0);
+    CHECK(drawFlags.m67_arrowsAllocated == 0);
+
+    freeCharacterSwitchArrows();
+    CHECK(freeRecord.calls == 1);
+    CHECK(drawFlags.m53_draw440 == 0);
+    CHECK(drawFlags.m67_arrowsAllocated == 0);
+    return 0;
+}
 
 static int checkStatDigitsColor(void) {
     static const u8 colors[][3] = { { 128, 64, 64 }, { 64, 64, 128 }, { 64, 64, 64 } };
@@ -141,7 +185,7 @@ int main(void) {
         CHECK(scaledStatsVar6 == expected[6]);
     }
 
-    if (checkStatDigitsColor() || checkStatsPolyG4()) {
+    if (checkStatDigitsColor() || checkStatsPolyG4() || checkFreeCharacterSwitchArrows()) {
         return 1;
     }
 

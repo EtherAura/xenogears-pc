@@ -1041,6 +1041,13 @@ static uint8_t* exactPack(const StateHeader* h, const uint8_t* body, size_t* siz
 int stateFileWriteExact(const char* path, const StateHeader* h, const uint8_t* thumb, const uint8_t* body,
                         const StatePortable* portable, const StateHeader* exact, const uint8_t* exactBody, char* why,
                         size_t whySize) {
+    char tmp[1100 + sizeof ".tmp" - 1]; /* room for the suffix even with a full slot path */
+    int n = snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    if (n < 0 || (size_t)n >= sizeof tmp) {
+        snprintf(why, whySize, "the save path is too long");
+        return 0;
+    }
+
     size_t thumbRaw = thumb != NULL ? (size_t)h->thumbW * h->thumbH * 3 : 0;
     uint8_t* packedThumb = malloc(statePackBound(thumbRaw));
     uint8_t* packedBody = malloc(statePackBound((size_t)h->bodySize));
@@ -1048,10 +1055,8 @@ int stateFileWriteExact(const char* path, const StateHeader* h, const uint8_t* t
     uint8_t* trailer = portable != NULL ? trailerPack(portable, &trailerSize) : NULL;
     uint8_t* section = exact != NULL ? exactPack(exact, exactBody, &exactSize) : NULL;
     const uint8_t* key = stateKey();
-    char tmp[1100];
     int ok = 0;
 
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
     if (packedThumb != NULL && packedBody != NULL && (portable == NULL || trailer != NULL) &&
         (exact == NULL || section != NULL)) {
         size_t tp = thumbRaw ? statePack(thumb, thumbRaw, packedThumb) : 0;
@@ -1235,7 +1240,9 @@ static int readBody(const Src* s, uint64_t at, uint64_t bp, StateHeader* h, uint
 static FILE* openLayout(const char* path, Layout* L, char* why, size_t whySize) {
     FILE* f = fopen(path, "rb");
     if (f == NULL) {
-        snprintf(why, whySize, "there is no such file");
+        const int openError = errno;
+        snprintf(why, whySize, "%s",
+                 openError == ENOENT ? "there is no such file" : "the file cannot be read");
         return NULL;
     }
     Src s = {f, NULL, 0};
@@ -1349,7 +1356,6 @@ int stateFileReadPortable(const char* path, StatePortable* out, char* why, size_
     memset(out, 0, sizeof(*out));
     FILE* f = openLayout(path, &L, why, whySize);
     if (f == NULL) {
-        snprintf(why, whySize, "it is no save state of this format");
         return 0;
     }
     Src s = {f, NULL, 0};

@@ -14,6 +14,28 @@ for h in HEADERS:
         n = splice.declared_name(it)
         if n and not it.startswith('#'):
             provided[n] = h
+
+def declared_names(item):
+    """Find one name per top-level declarator, keeping None for unknown names."""
+    code = splice.strip_comments(item).strip()
+    if code.startswith('#') or not code.endswith(';') or ',' not in code:
+        return [splice.declared_name(item)]
+
+    names = []
+    start = depth = 0
+    # Ignore punctuation in literals and commas inside parameters, bounds and types.
+    for m in re.finditer(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[][(){},]""", code, re.S):
+        token = m[0]
+        if token in '([{':
+            depth += 1
+        elif token in ')]}':
+            depth -= 1
+        elif token == ',' and depth == 0:
+            names.append(splice.declared_name(code[start:m.start()] + ';'))
+            start = m.end()
+    names.append(splice.declared_name(code[start:]))
+    return names
+
 def tidy(path):
     text = open(path).read()
     items = splice.top_level_items(text)
@@ -44,22 +66,16 @@ def tidy(path):
     header_comment = m.group(1) if m else ''
     used_text = '\n'.join(body)
     need = set()
-    keep = []
-    # iterate until stable: a declaration is kept if its name is used by functions or kept decls
-    names = {id(d): splice.declared_name(d) for d in decls}
-    for d in decls:
-        n = names[id(d)]
-        if n in provided:
-            continue
-        keep.append(d)
+    # Keep the whole statement if any name is used by functions or kept decls.
+    names = {d: declared_names(d) for d in decls}
+    keep = [d for d in decls if not all(n in provided for n in names[d])]
     changed = True
     while changed:
         changed = False
         ref = used_text + '\n'.join(keep)
         for d in list(keep):
-            n = names[id(d)]
             others = ref.replace(d, '')
-            if n and not re.search(rf'\b{re.escape(n)}\b', others):
+            if all(n and not re.search(rf'\b{re.escape(n)}\b', others) for n in names[d]):
                 keep.remove(d); changed = True
     ref = used_text + '\n'.join(keep)
     incs = ['common.h'] + [h for h in HEADERS if any(re.search(rf'\b{re.escape(n)}\b', ref) for n, hh in provided.items() if hh == h)]

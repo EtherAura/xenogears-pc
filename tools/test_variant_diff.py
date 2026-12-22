@@ -288,6 +288,39 @@ class SyntheticModuleTests(unittest.TestCase):
         )
         self.assertEqual(rec["data"], [])
 
+    def local_data_rows(self, first, second):
+        layout = V.Layout("synthetic", "fixture")
+        layout.ok = True
+        layout.sections = [(0x1000, 8, ".data", "one.o"), (0x1020, 8, ".data", "two.o")]
+        layout._sec_starts = [0x1000, 0x1020]
+        layout.symbols = [(0x1000, 8, "local", "OBJECT"), (0x1020, 8, "local", "OBJECT")]
+        layout._starts = [0x1000, 0x1020]
+
+        old = bytes(40)
+        edited = bytearray(old)
+        edited[first] = edited[second] = 1
+        new = bytes(edited)
+        self.assertEqual(V.diff_runs(old, new), [(first, first + 1), (second, second + 1)])
+        rec = V.compare_module("fixture", {"vram": 0x1000}, old, new,
+                               layout, V.PortCopies(None), want_asm=False)
+
+        self.assertEqual(rec["functions"], [])
+        fields = ("name", "object", "addr", "size", "first", "last", "offset", "bytes", "words")
+        return [tuple(row[field] for field in fields) for row in rec["data"]]
+
+    def test_same_named_data_symbols_stay_separate(self):
+        self.assertEqual(
+            self.local_data_rows(1, 34),
+            [("local", "one.o", 0x1000, 8, 0x1001, 0x1001, 1, 1, 1),
+             ("local", "two.o", 0x1020, 8, 0x1022, 0x1022, 34, 1, 1)],
+        )
+
+    def test_separate_runs_in_one_data_symbol_aggregate(self):
+        self.assertEqual(
+            self.local_data_rows(1, 6),
+            [("local", "one.o", 0x1000, 8, 0x1001, 0x1006, 1, 2, 2)],
+        )
+
     def test_unnamed_runs_stay_separate_within_section(self):
         layout = V.Layout("synthetic", "fixture")
         layout.ok = True

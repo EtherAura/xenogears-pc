@@ -554,22 +554,25 @@ def audit() -> int:
 
     rank = {"src": 0, "port": 1, "generated": 2}  # a run several objects hold goes to the first
 
-    def scope_at(start: int) -> int:
-        """Which scope a run at this file offset belongs to: its index, or -1 (an executable with both engines:
-        neither engine's half)."""
+    def scope_at(start: int, stop: int, sec) -> tuple[int, int]:
+        """The scope at start and the file offset where its piece of this section ends."""
         if not both:
-            return 0
-        for foff, size, vma, _, _ in secs:
-            if foff <= start < foff + size:
-                address = vma + start - foff
-                for index, (_, ranges, _) in enumerate(scopes):
-                    at = bisect.bisect_right(ranges, (address, float("inf"))) - 1
-                    if at >= 0 and address < ranges[at][1]:
-                        return index
-        return -1
+            return 0, stop
+        if sec is None or not sec[4]:
+            return -1, stop
+        base = sec[2] - sec[0]  # add to a file offset to get its mapped address
+        address = start + base
+        for index, (_, ranges, _) in enumerate(scopes):
+            at = bisect.bisect_right(ranges, (address, float("inf")))
+            if at and address < ranges[at - 1][1]:
+                return index, min(stop, ranges[at - 1][1] - base)
+            # Bytes outside every scope extend only to the next mapped range.
+            if at < len(ranges):
+                stop = min(stop, ranges[at][0] - base)
+        return -1, stop
 
-    def section_runs() -> Iterator[tuple[int, int, tuple | None]]:
-        """Split before choosing a scope or applying allowances so names cover only their section or gap."""
+    def section_runs() -> Iterator[tuple[int, int, tuple | None, int]]:
+        """Split at section, gap and scope boundaries before attribution and allowances."""
         for start, end in found:
             while start < end:
                 sec = next((x for x in secs if x[0] <= start < x[0] + x[1]), None)
@@ -579,7 +582,8 @@ def audit() -> int:
                     stop = min((off for off, size, *_ in secs if size and start < off < end), default=end)
                 else:
                     stop = min(end, sec[0] + sec[1])
-                yield start, stop, sec
+                which, stop = scope_at(start, stop, sec)
+                yield start, stop, sec, which
                 start = stop
 
     def attribute(start: int, end: int, sec, which: int) -> Iterator[tuple[int, int, tuple[str, str, str]]]:
@@ -676,24 +680,7 @@ def audit() -> int:
     per: dict[tuple[int, str, str, str], list[tuple[int, int, int]]] = {}
     image = memoryview(data)
 
-    def split_shared(start: int, piece, sec) -> list:
-        """A run's piece (offsets from start), its bytes inside the shared-data object's ranges given to that
-        object (allowed), the rest as they were: only those bytes, not the run around them."""
-        lo, hi, key = piece
-        foff, vma = sec[0], sec[2]
-        out, at = [], lo
-        for left, right in scopes[shared_scope][1]:
-            s, e = max(left - vma + foff - start, at), min(right - vma + foff - start, hi)
-            if s < e:
-                if at < s:
-                    out.append((at, s, key))
-                out.append((s, e, ("allowed", SHARED_SOURCE, "-")))
-                at = e
-        if at < hi:
-            out.append((at, hi, key))
-        return out
-
-    for start, end, sec in section_runs():
+    for start, end, sec, which in section_runs():
         pieces = [(0, end - start, None)]
         if ordinals and ordinals[0] <= start < end <= ordinals[1]:
             pieces = [(0, end - start, ("library", "library/SDL3/PE-exports", "ordinals"))]
@@ -704,11 +691,10 @@ def audit() -> int:
                                              image[offset:offset + size]))
             else:
                 pieces = origins.pieces(address + start - offset, data[start:end])
-        if shared_scope is not None and sec and sec[4]:
-            pieces = [p for piece in pieces for p in split_shared(start, piece, sec)]
         for lo, hi, key in pieces:
             first, stop = start + lo, start + hi
-            which = scope_at(first)
+            if which == shared_scope:
+                key = ("allowed", SHARED_SOURCE, "-")
             spans = [(first, stop, key)] if key else attribute(first, stop, sec, which)
             attrs: dict[tuple[str, str, str], int] = {}
             for left, right, k in spans:
@@ -731,15 +717,15 @@ def audit() -> int:
         return pat if pat.startswith("bytes:") else pat.split(":", 1)[0]
 
     def entry_for(src: str, sym: str) -> tuple[str, int, str, bool] | None:
-        """The first entry for source:symbol, or, where the symbol is not known (merged strings,
-        a PE file's local data), the first entry for the source."""
+        """Strict entries require exact source:symbol. Only unprefixed patterns can
+        match the source alone or fall back to it for an unknown symbol."""
         for pat, budget, why, strict in allow:
-            if a.sdl3 or (strict and mapped_elf):
+            if strict:
                 if pat == f"{src}:{sym}":
                     return pat, budget, why, strict
                 continue
             if fnmatch.fnmatchcase(f"{src}:{sym}", pat) or fnmatch.fnmatchcase(src, pat) or (
-                    not strict and sym == "-" and fnmatch.fnmatchcase(src, source_part(pat))):
+                    sym == "-" and fnmatch.fnmatchcase(src, source_part(pat))):
                 return pat, budget, why, strict
         return None
 

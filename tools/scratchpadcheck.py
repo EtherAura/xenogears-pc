@@ -28,7 +28,8 @@ DIRS = ["src", "include", "engine/src", "engine/include", "port/src"]
 SUFFIXES = {".c", ".h", ".cpp", ".inc"}
 # 0x1F800000-0x1F800FFF: the scratchpad (1 KB) and the unmapped rest of its page.
 LITERAL = re.compile(r"\b0x1[fF]800[0-9a-fA-F]{3}[uUlL]*\b")
-WRAPPED = re.compile(r"PSX_SCRATCH\(\s*$")
+WRAPPER = re.compile(r"\bPSX_SCRATCH\b")
+SPACE = re.compile(r"(?:\s+|//[^\n]*|/\*.*?\*/)*", re.DOTALL)
 BASE_LINE = re.compile(r"^\s*#\s*define\s+PSX_SCRATCH_BASE\b")
 
 
@@ -60,14 +61,21 @@ def code_mask(text: str) -> list[bool]:
 def raw_literals(text: str) -> list[re.Match]:
     """The literals in code that PSX_SCRATCH does not take."""
     mask = code_mask(text)
+    # Record argument starts in the original text so calls can span lines.
+    wrapped = set()
+    for macro in WRAPPER.finditer(text):
+        if not mask[macro.start()]:
+            continue
+        paren = SPACE.match(text, macro.end()).end()
+        if text.startswith("(", paren):
+            wrapped.add(SPACE.match(text, paren + 1).end())
+
     out = []
     for m in LITERAL.finditer(text):
-        if not mask[m.start()]:
+        if not mask[m.start()] or m.start() in wrapped:
             continue
         line_start = text.rfind("\n", 0, m.start()) + 1
         if BASE_LINE.match(text[line_start:m.start()]):
-            continue
-        if WRAPPED.search(text[line_start:m.start()]):
             continue
         out.append(m)
     return out

@@ -18,9 +18,12 @@ enum {
     R2 = 9, L2 = 10, /* openItemMenu's page jumps: page += 8 and page -= 8, clamped */
     LIST_ITEMS = 17, FIRST_LIST_ID = 20,
     QUANTITY_CELLS = 3,
+    NAME_POSITIONS = 3, NAME_UVS = 19,
     SKILL_ROWS = 13, COMBO_WIDTH = 5, LEARNED_ENTRY_BASE = 7,
 };
 
+void initSkillMenu(void);
+void freeSkillMenu(void);
 u32 computeSkillLearnPercent(u8 slot, u8 index);
 void setupSkillEntryProgress(u8 index, u8 state, u16* image, u32 pct);
 void setupSkillMenuPage(u8 slot);
@@ -49,9 +52,9 @@ u8 skillPageLabelConfig[2 * 8];
 u16 textSpriteMode0, textSpriteMode1;
 u16 itemListScrollThumbHeight, itemListScrollStep;
 s32 itemListMaxPage;
-/* Blank layout and texture coordinates for the native character-name label. */
-s32 characterNameLabelX[3], characterNameLabelY[3];
-s32 infocardNameU[19], infocardNameV[19];
+/* Layout and texture coordinates for the native character-name label. */
+s32 characterNameLabelX[NAME_POSITIONS], characterNameLabelY[NAME_POSITIONS];
+s32 infocardNameU[NAME_UVS], infocardNameV[NAME_UVS];
 /* Scratch and zero layout offsets for the native Status gauges. */
 s32 scaledStatsVar0, scaledStatsVar1, scaledStatsVar2, scaledStatsVar3, scaledStatsVar4;
 u8 scaledStatsVar5, scaledStatsVar6;
@@ -68,6 +71,16 @@ static struct {
     u8 slot;
 } skillPages[3];
 static size_t skillPageCount, skillUnloadFrame, skillFreeFrame;
+static const u8 skillTeardownScript[] = { IDLE };
+static struct SkillCalls {
+    int arrows;
+    u8 which, mode;
+    int step, sharedAt, closeAt, drawAt, clearAt, freeAt;
+    u8 sharedMode, box, draw438, labelCount;
+    u8* labelFlags;
+    MenuContext_438* page;
+    int pageFrees;
+} skillCalls;
 static u8 idAfterConfirm, countAfterConfirm;
 static const u8 listScript[] = {
     DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN,
@@ -132,6 +145,10 @@ void __wrap_menuDraw(void) {
         fprintf(stderr, "%s: input script exhausted at menuDraw frame %zu\n", scenario, nextInput + 1);
         exit(EXIT_FAILURE);
     }
+    if (inputs == skillTeardownScript) {
+        skillCalls.drawAt = ++skillCalls.step;
+        skillCalls.draw438 = drawFlags.m4D_draw438;
+    }
     if (inputs == statusScript && nextInput == 1) {
         /* The first member has been refreshed. The second draw precedes the next refresh. */
         static const u16 expected[] = { 39, 80, 20, 12, 15, 11, 8 };
@@ -164,10 +181,18 @@ void* allocateHeap(s32 size, s32 flags) {
         fprintf(stderr, "%s: could not allocate %d bytes for menu presentation\n", scenario, size);
         exit(EXIT_FAILURE);
     }
+    if (inputs == skillTeardownScript && size == sizeof(MenuContext_438)) {
+        skillCalls.page = storage;
+    }
     return storage;
 }
 
 s32 freeHeap(void* storage) {
+    if (inputs == skillTeardownScript && storage == skillCalls.page) {
+        skillCalls.freeAt = ++skillCalls.step;
+        skillCalls.pageFrees++;
+        return 0; /* Keep the page alive to count duplicate frees safely. */
+    }
     if (inputs == skillScript && storage == menu.m438_skillMenu) {
         skillFreeFrame = nextInput;
     }
@@ -193,6 +218,15 @@ static struct SkillGlyphCall {
 } skillGlyphCalls[sizeof(skillGlyphPolyCounts)];
 static size_t skillGlyphCallCount;
 static int captureSkillGlyphs;
+static struct NameLabelCalls {
+    int initCount, tpageCount, setupCount;
+    POLY_FT4* initialized;
+    POLY_FT4* setup;
+    s32 type, blend, x, y;
+    u16 tpage;
+    u16 setupX, setupY, w, h;
+    u8 u, v;
+} nameLabelCalls;
 
 u8* getUsableItemName(s32 id) {
     if (inputs == quantityScript) {
@@ -245,11 +279,41 @@ void LoadImage(RECT* rect, void* data) {}
 s32 DrawSync(s32 mode) { return 0; }
 void SetSemiTrans(void* poly, s32 enabled) {}
 void SetShadeTex(void* poly, s32 enabled) {}
-void SetPolyG4(void* poly) {}
-u16 GetTPage(s32 type, s32 blend, s32 x, s32 y) { return 0; }
-void initMemoryCardTransparentPoly(POLY_FT4* poly) {}
-void setupMenuPolyFT4(POLY_FT4* poly, u16 x, u16 y, u8 u, u8 v, u16 w, u16 h) {}
-void countField33C_C(u8 count, u8* flags) {}
+void SetPolyG4(void* poly) {
+    if (inputs == skillTeardownScript) {
+        /* Require explicit black vertices even though the page was zeroed. */
+        memset(poly, 0xA5, sizeof(POLY_G4));
+    }
+}
+u16 GetTPage(s32 type, s32 blend, s32 x, s32 y) {
+    nameLabelCalls.tpageCount++;
+    nameLabelCalls.type = type;
+    nameLabelCalls.blend = blend;
+    nameLabelCalls.x = x;
+    nameLabelCalls.y = y;
+    return nameLabelCalls.tpage;
+}
+void initMemoryCardTransparentPoly(POLY_FT4* poly) {
+    nameLabelCalls.initCount++;
+    nameLabelCalls.initialized = poly;
+}
+void setupMenuPolyFT4(POLY_FT4* poly, u16 x, u16 y, u8 u, u8 v, u16 w, u16 h) {
+    nameLabelCalls.setupCount++;
+    nameLabelCalls.setup = poly;
+    nameLabelCalls.setupX = x;
+    nameLabelCalls.setupY = y;
+    nameLabelCalls.u = u;
+    nameLabelCalls.v = v;
+    nameLabelCalls.w = w;
+    nameLabelCalls.h = h;
+}
+void countField33C_C(u8 count, u8* flags) {
+    if (inputs == skillTeardownScript) {
+        skillCalls.clearAt = ++skillCalls.step;
+        skillCalls.labelCount = count;
+        skillCalls.labelFlags = flags;
+    }
+}
 void j_setupMenuContext4E0(u8 count, MenuContext_4E0* labels, void* config, u8* flags) {}
 void updateMenuSelection2(s32 count, MenuContext_4E0* rows, void* unused, s32* xOffsets,
                           u8* flags, u8 sel, u8 base, u8 mode) {}
@@ -260,7 +324,12 @@ void __wrap_iniMenuContext364And380(u8 index, u16 x, u16 y, u16 width, u16 heigh
                                    u8 animate, u8 transformDisabled, s32 arg7, u8 arg8) {
     recipientWindowHits += index == 2;
 }
-void __wrap_processLoadSaveMenuSub7Sub0(u8 index) {}
+void __wrap_processLoadSaveMenuSub7Sub0(u8 index) {
+    if (inputs == skillTeardownScript) {
+        skillCalls.closeAt = ++skillCalls.step;
+        skillCalls.box = index;
+    }
+}
 void processLoadSaveMenuSub1(void) {}
 void processLoadSaveMenuSub2(u8 show, u8 hideGold) {}
 void setupScrollBarThumb(s32 x, s32 y, s32 height) {}
@@ -270,7 +339,13 @@ void playSoundEffect(s32 id) {}
 /* Status presentation. The native loop, party cycling and stat refresh run as linked. */
 void initStatusMenu(void) {}
 void initStatusMenuSub0(u8 show) {}
-void initStatusMenuSub1(u8 which, u8 mode) {}
+void initStatusMenuSub1(u8 which, u8 mode) {
+    if (inputs == skillTeardownScript) {
+        skillCalls.arrows++;
+        skillCalls.which = which;
+        skillCalls.mode = mode;
+    }
+}
 void setupStatusMenuForCharacter3(u8 slot, u8 mode) {}
 void setupStatusMenuForCharacter4(void) {}
 void processLoadSaveMenuSub3(u8 row) {}
@@ -293,11 +368,16 @@ int pcGameplayOriginalBugFixes(void) { abort(); }
 /* The loop tests start with no learned skills, so only the requirements table is read. */
 void __wrap_loadSharedMenuData2(u8 mode) {
     static MenuStatTable requirements[11];
-    if (inputs != skillScript) abort();
+    if (inputs == skillTeardownScript) {
+        skillCalls.sharedAt = ++skillCalls.step;
+        skillCalls.sharedMode = mode;
+    } else if (inputs != skillScript) {
+        abort();
+    }
     if (mode == 4) {
         menu.m438_skillMenu->m2578_skillRequirements = requirements;
     } else if (mode == 0x14) {
-        skillUnloadFrame = nextInput;
+        if (inputs == skillScript) skillUnloadFrame = nextInput;
     } else {
         abort();
     }
@@ -423,6 +503,205 @@ static int runPartyHeal(const char* name, u16 firstHP, u16 expectedFirstHP) {
 
     items[ITEM_ID].m4_target = 0;
     memset(&gameState.m26C_party[NONPARTY_ID], 0, sizeof(gameState.m26C_party[NONPARTY_ID]));
+    return 0;
+}
+
+static int runNameLabelPalettes(void) {
+    enum { SLOT = 1, MODE0 = 0x234, MODE1 = 0x345 };
+    static const struct {
+        u8 isGear, member, gear;
+        u16 clut;
+    } cases[] = {
+        { 0, 4, 2, MODE0 }, { 0, 5, 2, MODE1 },
+        { 1, 4, 2, MODE1 }, { 1, 4, 3, MODE0 },
+        { 1, 5, 3, MODE0 }, { 1, 5, 2, MODE1 },
+        { 0, 5, 3, MODE1 }, { 0, 4, 3, MODE0 },
+    };
+    MenuContext_4E0 label = { .m7D_oddOrEven = 0xFF };
+    u16 savedMode0 = textSpriteMode0, savedMode1 = textSpriteMode1;
+    char detail[80];
+
+    memset(label.m0_polys, 0xA5, sizeof(label.m0_polys));
+    drawFlags = (MenuContext_33C){ 0 };
+    menu = (MenuContext){ .m33C_drawFlags = &drawFlags };
+    textSpriteMode0 = MODE0;
+    textSpriteMode1 = MODE1;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        u8 buffer = i & 1;
+        POLY_FT4* active = &label.m0_polys[buffer];
+        const POLY_FT4* inactive = &label.m0_polys[1 - buffer];
+        POLY_FT4 before;
+        snprintf(detail, sizeof(detail), "%s name, ID %d, gear %d, buffer %d",
+                 cases[i].isGear ? "Gear" : "Character", cases[i].member, cases[i].gear, buffer);
+        scenario = detail;
+
+        menu.m308_oddOrEven = buffer;
+        drawFlags.m30_partyMemberId[SLOT] = cases[i].member;
+        /* Both a slot-indexed lookup and a lookup on the other member give the opposite palette. */
+        u8 otherGear = cases[i].gear == 2 ? 3 : 2;
+        gameState.m26C_party[SLOT].mA0_gearNum = otherGear;
+        gameState.m26C_party[cases[i].member == 4 ? 5 : 4].mA0_gearNum = otherGear;
+        gameState.m26C_party[cases[i].member].mA0_gearNum = cases[i].gear;
+
+        /* Reuse the label, but require a fresh palette and texture page on every draw. */
+        active->clut = 0;
+        memcpy(&before, inactive, sizeof(before));
+        nameLabelCalls = (struct NameLabelCalls){ .tpage = 0x120 + i };
+        __real_setupCharacterNameLabel(&label, SLOT, cases[i].isGear, 0);
+
+        CHECK(nameLabelCalls.initCount == 1);
+        CHECK(nameLabelCalls.initialized == active);
+        CHECK(nameLabelCalls.tpageCount == 1);
+        CHECK(nameLabelCalls.type == 0 && nameLabelCalls.blend == 0);
+        CHECK(nameLabelCalls.x == 0x180 && nameLabelCalls.y == 0);
+        CHECK(active->tpage == nameLabelCalls.tpage);
+        CHECK(active->clut == cases[i].clut);
+        CHECK(nameLabelCalls.setupCount == 1);
+        CHECK(nameLabelCalls.setup == active);
+        CHECK(label.m7D_oddOrEven == buffer);
+        CHECK(memcmp(inactive, &before, sizeof(before)) == 0);
+    }
+    nameLabelCalls = (struct NameLabelCalls){ 0 };
+    textSpriteMode0 = savedMode0;
+    textSpriteMode1 = savedMode1;
+    scenario = "Name label palettes";
+    return 0;
+}
+
+static int checkNameLabelRect(u8 slot, u8 isGear, u8 pos) {
+    MenuContext_4E0 label = { 0 };
+    int width = isGear ? 96 : 72;
+    int index = isGear ? slot + 3 : slot;
+
+    /* Require all coordinates, including zero Z, to be written on this call. */
+    memset(label.m50_vertex, 0xA5, sizeof(label.m50_vertex));
+    nameLabelCalls = (struct NameLabelCalls){ 0 };
+    __real_setupCharacterNameLabel(&label, slot, isGear, pos);
+
+    CHECK(nameLabelCalls.setupCount == 1);
+    CHECK(nameLabelCalls.setup == &label.m0_polys[0]);
+    CHECK(nameLabelCalls.setupX == characterNameLabelX[pos] - width / 2);
+    CHECK(nameLabelCalls.setupY == characterNameLabelY[pos]);
+    CHECK(nameLabelCalls.w == width);
+    CHECK(nameLabelCalls.h == 13);
+    CHECK(nameLabelCalls.u == infocardNameU[index] * 4);
+    CHECK(nameLabelCalls.v == infocardNameV[index]);
+
+    const SVECTOR* v = label.m50_vertex;
+    int left = nameLabelCalls.setupX - 160, top = nameLabelCalls.setupY - 112;
+    int right = left + nameLabelCalls.w, bottom = top + nameLabelCalls.h;
+    CHECK(v[0].vx == left && v[0].vy == top && v[0].vz == 0);
+    CHECK(v[1].vx == right && v[1].vy == top && v[1].vz == 0);
+    CHECK(v[2].vx == left && v[2].vy == bottom && v[2].vz == 0);
+    CHECK(v[3].vx == right && v[3].vy == bottom && v[3].vz == 0);
+    return 0;
+}
+
+static int runNameLabelRects(void) {
+    /* Each position uses a different party slot, so swapping the indices always fails. */
+    static const struct {
+        s32 x, y;
+        u8 slot;
+    } layout[NAME_POSITIONS] = { { 83, 48, 1 }, { 157, 105, 2 }, { 243, 186, 0 } };
+    MenuContext_33C flags = { .m30_partyMemberId = { 4, 5, 6 } };
+    MenuContext context = { .m33C_drawFlags = &flags };
+    MenuContext* savedMenu = gMenuContext;
+    struct NameLabelCalls savedCalls = nameLabelCalls;
+    const char* savedScenario = scenario;
+    s32 savedX[NAME_POSITIONS], savedY[NAME_POSITIONS], savedU[NAME_UVS], savedV[NAME_UVS];
+    char detail[80];
+    int failed = 0;
+
+    gMenuContext = &context;
+    for (int i = 0; i < NAME_POSITIONS; i++) {
+        savedX[i] = characterNameLabelX[i];
+        savedY[i] = characterNameLabelY[i];
+        characterNameLabelX[i] = layout[i].x;
+        characterNameLabelY[i] = layout[i].y;
+    }
+    for (int i = 0; i < NAME_UVS; i++) {
+        savedU[i] = infocardNameU[i];
+        savedV[i] = infocardNameV[i];
+        infocardNameU[i] = 5 + 2 * i;
+        infocardNameV[i] = 121 + i;
+    }
+    for (u8 pos = 0; pos < NAME_POSITIONS; pos++) {
+        u8 slot = layout[pos].slot;
+        for (u8 isGear = 0; isGear < 2; isGear++) {
+            snprintf(detail, sizeof(detail), "%s name, position %d, slot %d",
+                     isGear ? "Gear" : "Character", pos, slot);
+            scenario = detail;
+            failed |= checkNameLabelRect(slot, isGear, pos);
+        }
+    }
+    memcpy(characterNameLabelX, savedX, sizeof(savedX));
+    memcpy(characterNameLabelY, savedY, sizeof(savedY));
+    memcpy(infocardNameU, savedU, sizeof(savedU));
+    memcpy(infocardNameV, savedV, sizeof(savedV));
+    gMenuContext = savedMenu;
+    nameLabelCalls = savedCalls;
+    scenario = savedScenario;
+    return failed;
+}
+
+static int runSkillsLifecycle(void) {
+    static const struct {
+        const char* name;
+        u8 party[3];
+        int arrows;
+    } cases[] = {
+        { "Skills init with ID 7 and empty slot", { 3, 7, 0xFF }, 0 },
+        { "Skills init with ID 8 and empty slot", { 3, 8, 0xFF }, 0 },
+        { "Skills init with two eligible members", { 3, 7, 5 }, 1 },
+    };
+    char detail[80];
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        scenario = cases[i].name;
+        inputs = skillTeardownScript;
+        inputCount = sizeof(skillTeardownScript);
+        nextInput = 0;
+        skillCalls = (struct SkillCalls){ 0 };
+        drawFlags = (MenuContext_33C){ .m53_draw440 = 1 };
+        memcpy(drawFlags.m30_partyMemberId, cases[i].party, sizeof(cases[i].party));
+        menu = (MenuContext){ .m33C_drawFlags = &drawFlags };
+
+        initSkillMenu();
+        CHECK(skillCalls.page != NULL && menu.m438_skillMenu == skillCalls.page);
+        CHECK(skillCalls.sharedAt == 1 && skillCalls.sharedMode == 4);
+        CHECK(skillCalls.step == 1); /* No teardown calls before freeSkillMenu. */
+        CHECK(skillCalls.arrows == cases[i].arrows);
+        if (cases[i].arrows) {
+            CHECK(skillCalls.which == 3 && skillCalls.mode == 0);
+        } else {
+            CHECK(drawFlags.m53_draw440 == 0);
+        }
+        for (int row = 0; row < SKILL_ROWS; row++) {
+            for (int buffer = 0; buffer < 2; buffer++) {
+                const POLY_G4* bar = &skillCalls.page->m21D0_bars[row][buffer];
+                snprintf(detail, sizeof(detail), "%s, row %d, buffer %d", cases[i].name, row, buffer);
+                scenario = detail;
+                CHECK(bar->r0 == 0 && bar->g0 == 0xFF && bar->b0 == 0);
+                CHECK(bar->r1 == 0 && bar->g1 == 0xFF && bar->b1 == 0);
+                CHECK(bar->r2 == 0 && bar->g2 == 0 && bar->b2 == 0);
+                CHECK(bar->r3 == 0 && bar->g3 == 0 && bar->b3 == 0);
+            }
+        }
+
+        scenario = cases[i].name;
+        drawFlags.m4D_draw438 = 1;
+        freeSkillMenu();
+        inputs = NULL;
+        CHECK(skillCalls.closeAt == 2 && skillCalls.box == 2);
+        CHECK(skillCalls.drawAt == 3 && nextInput == inputCount);
+        CHECK(skillCalls.draw438 == 0);
+        CHECK(drawFlags.m4D_draw438 == 0);
+        CHECK(skillCalls.clearAt == 4 && skillCalls.labelCount == 2);
+        CHECK(skillCalls.labelFlags == drawFlags.m4E_drawSkillPageLabels);
+        CHECK(skillCalls.sharedAt == 5 && skillCalls.sharedMode == 0x14);
+        CHECK(skillCalls.freeAt == 6 && skillCalls.pageFrees == 1);
+        free(skillCalls.page);
+    }
     return 0;
 }
 
@@ -1110,6 +1389,7 @@ int main(void) {
         runPicker("full HP confirm then cancel", fullHP, sizeof(fullHP), MAX_HP, MAX_HP, 0, ITEM_ID, 1) ||
         runPartyHeal("party heal, both wounded", CONTROL_HP, 120) ||
         runPartyHeal("party heal, first member full", MAX_HP, MAX_HP) ||
+        runNameLabelPalettes() || runNameLabelRects() || runSkillsLifecycle() ||
         runSkillsSwitch() || runSkillsLoop() || runSkillsThreshold() || runSkillsPercent() || runSkillsProgress() ||
         runSkillsSparseGlyphs() || runItemList() || runItemListBackward() ||
         runItemListPageJumps() || runItemListSwap() || runItemListSwapCancel() ||

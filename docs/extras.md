@@ -172,6 +172,13 @@ Balloons from the Bledavik fair. Each runs as it does in the story, with its
 own result. When it ends, choose **Rematch** or **Leave**.
 Nothing won or lost is kept: your game comes back as it was.
 
+Rock-paper-scissors, the metronome and the two fair games are played from
+Disc 1, where their places are. With Disc 2 in the drive, the port puts Disc 1
+in for the match and Disc 2 back when you leave. It uses the image of Disc 1
+found beside Disc 2's, or the one chosen under **F1 → System → Discs and
+BIOS**. With no image of Disc 1, the page says so and the match does not
+start. The card game is played from either disc.
+
 Every minigame also has **Online play** in the **Match** row. One player
 hosts and the other joins, with the
 session code, port and address as for the other online matches. The host is

@@ -560,27 +560,11 @@ static void playRun(u8 entity, const Outcome* outcome) {
 
 /* ---- labels, as game text ---- */
 
-/* Fixed words, in the font's single-byte codes (docs/ASSETS.md: 0x10 space,
- * 0x16-0x1F digits, 0x20-0x39 A-Z, 0x3D-0x56 a-z on US; the JP table lacks
- * some letters, so its words use the ones it has). */
+/* Fixed words, in the font's single-byte codes: the narrow font's, as the
+ * arena's prompt writes them (pcArenaPromptWord, port/src/game/main/arena.c;
+ * the JP table lacks some letters, so its words use the ones it has). */
 static void word(u8* out, const char* s) {
-#if VERSION_JP
-    static const char narrow[] = " ()+,-./0123456789=ACDEFGILMNOPRSTUVXYZ[]\1abcdefgiklmnoprstuwxy";
-#else
-    static const char narrow[] = " +,-./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ[]=abcdefghijklmnopqrstuvwxyz!\"#%&'():?";
-#endif
-    s32 n = 0;
-    s32 i;
-
-    for (; *s != 0 && n < LABEL - 1; s++) {
-        for (i = 0; narrow[i] != 0; i++) {
-            if (narrow[i] == *s) {
-                out[n++] = 0x10 + i;
-                break;
-            }
-        }
-    }
-    out[n] = 0;
+    pcArenaPromptWord(out, LABEL, s);
 }
 
 /* A string of the game's (0-terminated, a new line becomes a space). */
@@ -2527,9 +2511,10 @@ int pcVersusLastResult(void) {
 void softReboot(void); /* src/main/kernel.c */
 
 /* A match's end's Rematch / Leave (port/src/game/main/arena.c), in the
- * result's window (xg-htn.35.150): under the result, a line for each player,
- * their pick between the two in brackets (the narrow font is 8 pixels to a
- * character, so nothing moves), and OK once they are ready:
+ * result's window (xg-htn.35.150): under the result, a line for each player
+ * who chooses, as the arena's builder writes them (pcArenaPromptLines: their
+ * pick between the two in brackets, and OK once they are ready; the narrow
+ * font is 8 pixels to a character, so nothing moves):
  *   Player 1 wins
  *   Player 1  [Rematch]  Leave
  *   Player 2   Rematch  [Leave]  OK
@@ -2539,38 +2524,11 @@ void softReboot(void); /* src/main/kernel.c */
  * window first, so its steps are run here, where the change is seen, into
  * an ordering table nothing draws (the frame's own draw, pcVersusDraw, then
  * shows the whole text), not one line a frame after a blank one. */
-#if VERSION_JP
-#define PROMPT_REMATCH "RETRY"
-#define PROMPT_LEAVE "EXIT"
-#define PROMPT_READY "  READY"
-#define PROMPT_P1 "1P" /* the result above already reads PLAYER 1 */
-#define PROMPT_P2 "2P"
-#define PROMPT_CHARS 25 /* the widest line, ready: 2 + 11 + 5 + 7 */
-#else
-#define PROMPT_REMATCH "Rematch"
-#define PROMPT_LEAVE "Leave"
-#define PROMPT_READY "  OK"
-#define PROMPT_P1 "Player 1"
-#define PROMPT_P2 "Player 2"
-#define PROMPT_CHARS 31 /* the widest line, ready: 8 + 13 + 6 + 4 */
-#endif
-#define PROMPT_UNITS (PROMPT_CHARS * 2 + 1) /* narrow characters are 2 units (getDialogFontCharacterWidth) */
+#define PROMPT_UNITS (pcArenaPromptChars() * 2 + 1) /* narrow characters are 2 units (getDialogFontCharacterWidth) */
 
-static u8 promptText[3 * (PROMPT_CHARS + 1) + LABEL + 2];
+static u8 promptText[LABEL + 2 * (PC_PROMPT_CHARS + 1) + 2];
 static s32 promptShownPick[2];
 static s32 promptShownReady[2];
-
-/* One piece of a line, in the font's codes. */
-static s32 promptPiece(s32 at, const char* s) {
-    u8 piece[LABEL];
-    s32 i;
-
-    word(piece, s);
-    for (i = 0; piece[i] != 0 && at < (s32)sizeof(promptText) - 2; i++) {
-        promptText[at++] = piece[i];
-    }
-    return at;
-}
 
 /* The window's text: the result, then each player's line. */
 static void promptBuild(const u8* result, const s32* pick, const s32* ready, s32 players) {
@@ -2581,18 +2539,11 @@ static void promptBuild(const u8* result, const s32* pick, const s32* ready, s32
         promptText[at] = result[at];
         at++;
     }
+    pcArenaPromptLines(promptText + at, (s32)sizeof(promptText) - at);
     for (p = 0; p < players; p++) {
-        promptText[at++] = 1; /* a new line */
-        at = promptPiece(at, p == 0 ? PROMPT_P1 : PROMPT_P2);
-        at = promptPiece(at, pick[p] == 0 ? "  [" PROMPT_REMATCH "]  " : "   " PROMPT_REMATCH "  [");
-        at = promptPiece(at, pick[p] == 1 ? PROMPT_LEAVE "]" : PROMPT_LEAVE " ");
-        if (ready[p]) {
-            at = promptPiece(at, PROMPT_READY);
-        }
         promptShownPick[p] = pick[p];
         promptShownReady[p] = ready[p];
     }
-    promptText[at] = 0;
 }
 
 /* The window again with the lines as they are now, when they changed and

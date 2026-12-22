@@ -141,7 +141,8 @@
  * over <why> [vblank] (why: error nobody noanswer build region busy desync
  * disc left silent startingtimeout battling quit address leave; versus p1|p2|escaped: who
  * won; notminigame: a minigame was asked for and the host plays none;
- * minigame: the host plays one and this side asked for none;
+ * minigame: the host plays one and this side asked for none; disc1: the
+ * minigame is played from disc 1, and this side has no image of it at hand;
  * party vs party: noparty, partyrefused R ID (the other side refused
  * this side's party), peerparty R ID (this side refused the other's),
  * ownparty R ID (this side's own fails the check), stage (the host's stage
@@ -202,6 +203,7 @@
 #include "battle/battle.h"
 #include "pc_arena.h"
 #include "cd/cd.h"
+#include "cd/verify.h"
 #include "card/card.h"
 #include "card/party.h"
 #include "arena.h"
@@ -297,6 +299,7 @@ static struct {
 
 /* The game thread owns the loaded game, settings and SDL window. Only the
  * blocking UDP negotiation runs on the worker while the menu stays usable. */
+static const char* sessionImage; /* the image the session was prepared with (prepareConnection) */
 static int fromMenu, originalClock, startingMenuBattle, leaveRequested, returningToGame;
 static SDL_Thread* handshake;
 static SDL_AtomicInt connected, cancelled;
@@ -883,9 +886,21 @@ static int minigameListed(const NpTerms* t) {
     return pcMinigameValid(t->table, t->config) && pcMinigamePlayers(t->config) == 2 && pcMinigameOnline(t->table);
 }
 
+/* A minigame whose field is disc 1's alone (minigame.h pcMinigameDisc1) needs that disc on this side: from the
+ * menu, in the drive or at hand (beginMenuBattle puts it in); from the command line, the image the session was
+ * started with (the drive is not open yet). */
+static int minigameDiscReady(int game) {
+    CdImageInfo info;
+    char why[256];
+    if (!pcMinigameDisc1(game)) return 1;
+    if (fromMenu) return pcArenaMinigameReady(game);
+    return sessionImage == NULL || !cdVerifyImage(sessionImage, &info, why, sizeof why) || info.disc == 1;
+}
+
 static int prepareConnection(const char* disc, const char* approved) {
     NpSession* s = &N.np;
     cardsRead = 0;
+    sessionImage = disc;
 
     N.status = !fromMenu && envFlagOf(SDL_getenv("XG_NETPLAY_STATUS"));
 #ifdef __ANDROID__
@@ -931,6 +946,12 @@ static int prepareConnection(const char* disc, const char* approved) {
     if (N.host && N.terms.mode == NP_MODE_MINIGAME && !minigameListed(&N.terms)) {
         say("no such minigame match online (minigame %d, terms %d)", N.terms.table, N.terms.config);
         status("over start no such minigame match online");
+        return 0;
+    }
+    if (N.host && N.terms.mode == NP_MODE_MINIGAME && !minigameDiscReady(N.terms.table)) {
+        say("the minigame (%s) is played from disc 1, and this side has no image of that disc at hand",
+            pcMinigameId(N.terms.table));
+        status("over disc1");
         return 0;
     }
     if (N.host && N.terms.mode == NP_MODE_PARTY && !N.hasParty) {
@@ -1007,6 +1028,13 @@ static int sessionAgreed(void) {
     if (s->terms.mode == NP_MODE_MINIGAME && !minigameListed(&s->terms)) { /* within range, but not one of ours */
         say("the host's minigame (%d, terms %d) is not one this game plays online", s->terms.table, s->terms.config);
         status("over build");
+        npBye(s, END_NONE);
+        return 0;
+    }
+    if (s->terms.mode == NP_MODE_MINIGAME && !minigameDiscReady(s->terms.table)) {
+        say("the minigame (%s) is played from disc 1, and this side has no image of that disc at hand",
+            pcMinigameId(s->terms.table));
+        status("over disc1");
         npBye(s, END_NONE);
         return 0;
     }

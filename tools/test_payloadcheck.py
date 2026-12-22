@@ -322,6 +322,25 @@ class AuditTests(unittest.TestCase):
         code,log = self.run_audit(exe)
         self.assertEqual(code,0,log)
 
+    def test_pe_allowances_require_exact_source_and_symbol(self):
+        exe, _, _ = self.fixture()
+        source = 'library/libfixture.a/tables.obj'
+        wildcard = 'library/libfixture.a/*:*'
+        for rule in (f'pe {source}', f'pe {wildcard}'):
+            with self.subTest(rule=rule):
+                self.allow.write_text(f'{rule} 80 # broad PE rule\n')
+                code, log = self.run_audit(exe)
+                self.assertEqual(code, 1, log)
+                self.assertIn('library 1/80', log)
+                self.assertIn('allowed 0/0', log)
+        for rule in (f'pe {source}:knownTable', source, wildcard):
+            with self.subTest(rule=rule):
+                self.allow.write_text(f'{rule} 80 # exact PE or unprefixed rule\n')
+                code, log = self.run_audit(exe)
+                self.assertEqual(code, 0, log)
+                self.assertIn('library 0/0', log)
+                self.assertIn('allowed 1/80', log)
+
     def test_sdl3_dll_requires_verified_map_and_precise_allowance(self):
         body = ','.join(map(str, PAYLOAD))
         table = self.compile('CMakeFiles/SDL3-shared.dir/src/table.c.obj',
@@ -935,6 +954,27 @@ class FourPartTests(unittest.TestCase):
         code, log, _ = self.audit(exe, ABSENT, ABSENT)
         self.assertEqual(code, 2, log)
         self.assertIn('original-jp', log)
+
+    def test_contiguous_run_charged_to_each_engine(self):
+        exe = self.link(four=False)
+        run = PAYLOAD + bytes(range(1, 17))
+        offset, size, *_ = next(sec for sec in P.sections(exe) if sec[3] == '.rodata')
+        self.assertIn(run, exe.read_bytes()[offset:offset + size])
+
+        with self.subTest(allow='original only'):
+            self.allow.write_text('port/src/us_o.c 96 # original only\n')
+            code, log, _ = self.audit(exe, run, ABSENT)
+            self.assertEqual(code, 1, log)
+            self.assertIn('port/src/us_e.c [enhanced]', log)
+            self.assertIn('port 1/16', log)
+            self.assertIn('allowed 1/80', log)
+
+        with self.subTest(allow='both engines'):
+            self.allow.write_text('port/src/us_o.c 80 # original table\n'
+                                  'port/src/us_e.c 16 # enhanced table\n')
+            code, log, _ = self.audit(exe, run, ABSENT)
+            self.assertEqual(code, 0, log)
+            self.assertIn('allowed 2/96', log)
 
     def test_two_part_build_unchanged(self):
         for cache in ('', 'XG_BOTH_RELEASES:BOOL=OFF\n'):
