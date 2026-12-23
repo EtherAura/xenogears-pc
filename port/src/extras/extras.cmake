@@ -71,7 +71,8 @@ endif()
 # (PORT), their C++ files compiled by each test.
 
 # The writers on known data: test/writertest.c.
-xg_port_test(extras_modelpackettest src/extras/test/modelpackettest.c)
+xg_port_test(extras_modelpackettest src/extras/test/modelpackettest.c LIBS m)
+xg_port_test(extras_modeltrstest src/extras/test/modeltrstest.c LIBS m)
 xg_port_test(extras_writertest src/extras/test/writertest.c PORT src/extras/writers.c LIBS SDL3::SDL3 m)
 
 # Compare the viewers' rates and export default with the actual runtime clock.

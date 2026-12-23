@@ -15,6 +15,7 @@
 #include "pc_gameplay.h"
 #ifdef PLATFORM_PC
 #include "pc_perfectworks.h"
+#include "pc_backlog.h"
 extern s32 g_playTimeInVsync; /* main: play time in vsyncs */
 #endif
 
@@ -670,6 +671,15 @@ u8 battleEvent_DisplayDialog(u16 msg, u8 portrait, u16 flags) {
         ((u8*)&battleEventVar1->m48_textTile[1])[0] = 4;
         battleEventVar1->m10_flags |= 2;
         resetDialogWindow18(battleEventVar1);
+#ifdef PLATFORM_PC
+        /* The backlog keeps the portrait with the text, as the quad battleDialogLoadPortrait set draws it (its
+         * clut and tpage are battleEventEntry's); a line without one says so, so an earlier line's is not kept */
+        if (pcBacklogPortrait) {
+            POLY_FT4* face = &battleEventVar0->m7A4_portraitPolys[battleEventVar0->m7F4_battleDialogPortraitOddOrEven];
+            pcBacklogPortrait(battleEventVar1, showPortrait ? portrait : -1, face->u0, face->v0, face->clut, face->tpage,
+                              flags & 1);
+        }
+#endif
         addDialogWindowsToOTSub2(battleEventVar1, getDialogParamPointer(battleEventVarDialogueBundle, msg));
         battleVar1->mC9_dialog = 1;
         battleEventVar0->m802_dialogBoxInitialized = 1;

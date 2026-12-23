@@ -37,9 +37,9 @@ int cdSetupPick(const CdSetupImage* found, int count, const char* region, int* f
  * path's folder, the folder above it, and the folders directly in those),
  * then beside the executable and in the current folder. */
 int cdSetupDiscover(const char* region, const char* const* near, int count, char out[4096]);
-/* A PS1 BIOS image in `dir` (the usual file names, as port/src/system/krom.c
- * looks for them beside the disc; 512 KB), or `dir` itself when it is one.
- * 0: none. */
+/* A PS1 BIOS image in `dir` (the usual file names in any letter case, the
+ * build's own region first; 512 KB), or `dir` itself when it is one. The setup
+ * screen's search, and port/src/system/krom.c's beside the disc. 0: none. */
 int cdSetupFindBios(const char* dir, char* out, size_t size);
 int cdSetupIsBios(const char* path);
 int cdVerifyCommand(int argc, char** argv, const char* region);

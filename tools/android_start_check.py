@@ -41,6 +41,22 @@ the last start ended during GPU setup" line) and play to its vblank; and one mor
 "kept" line) and play. Only a test build has the switch (tools/build_android.sh --updater-test; a build to hand
 out reads no test switch): on another the first start plays on, and the sequence fails.
 
+--state-restore adds, on each "game" AVD of a 16 KB page image (PS16K in its system image's name), a save state
+taken and restored for the first run:
+
+  page size     the booted system must say 16384 (getconf PAGE_SIZE); no answer fails as another size does, and
+                the two starts below are then left out.
+  state save    a start that saves one state at vblank STATE_SAVE_AT to STATE_FILE in the app's own files folder
+                (XG_STATE_SAVE; an older file there is removed first) and quits at STATE_SAVE_QUIT.
+  state restore only after a passed save, a new start that loads that file at the boot's first VSync
+                (XG_STATE_LOAD) and quits at STATE_LOAD_QUIT: its log must say the state was loaded from that
+                path, at the vblank the first start logged for it, and after that the end at XG_QUIT_AT's vblank.
+
+The state is made on the emulator by the check and goes with the app. Both starts ask the loader for one fixed
+address (XG_LOAD_ADDRESS, STATE_ADDRESS): a state saved to a file holds for the library at that address only, and
+the system's choice moves between starts. A player's slot, which converts for another address, is not what this
+restores. With no such AVD among the chosen ones, or no run, the check cannot run (exit 2).
+
 The default AVDs: xg-check-a11 (Android 11, the app's minimum: load), xg-check-a13 (Android 13, the
 first with the typed extras and RECEIVER_NOT_EXPORTED the app takes from there on, and whose emulated GPU
 offers Vulkan 1.1 only: game, the path below Vulkan 1.3, port/src/gpu/vk_compat.c) and xg-check-a16 (a
@@ -76,7 +92,7 @@ before it is installed: these AVDs are the check's own. Logs go to --work (defau
 build/android/start-check), one per AVD and run.
 
 Exit 0 when every start passed, 1 when one failed, 2 when the check could not run (no SDK, image,
-KVM or disc).
+KVM or disc, or no AVD for --state-restore).
 """
 from __future__ import annotations
 
@@ -164,6 +180,23 @@ LAYER_SETTINGS = {
 }
 LOG_BUFFER = "16M"   # logcat's buffers under validation: a run's messages and its lines must all stay
 UPSCALE = "4"        # the extra game run's XG_UPSCALE under validation
+# --state-restore: a state saved by one start and loaded by the next, on a system with 16 KB pages.
+PAGE_SIZE = 16384
+PS16K = "ps16k"      # what names a 16 KB page system image (google_apis_ps16k)
+STATE_FILE = "start-check.xgs"  # in the app's own files folder
+# The vblanks. The save lies inside what every game run plays by default (--quit-at 300), so the game is known to
+# get there, and far from the boot's first vblanks, where a start that loaded nothing would be as well. A save is
+# served at the first VSync wait from its vblank on, and later still during a memory card access: 60 vblanks (a
+# second) are left for it before the quit. The restoring start quits later than the saving one, so that the game
+# plays on from the state for longer than the first start did and neither start's end line can stand for the
+# other's. A start that ignores the load gets to that vblank too: the quit alone passes nothing, the state's own
+# line must come before it (restore_problems).
+STATE_SAVE_AT = 240
+STATE_SAVE_QUIT = 300
+STATE_LOAD_QUIT = 360
+# The library's reservation in both starts (hexadecimal): the address port/android/loader/xgloader.c suggests for
+# x86-64 (LOAD_RESERVE), the only ABI an emulator runs here. The loader checks it against the system's page size.
+STATE_ADDRESS = "0x200000000000"
 
 
 class SetupError(Exception):
@@ -305,14 +338,19 @@ def load_wants(library: str) -> list[tuple[str, str]]:
             ("present: window ", "the game did not open its window")]
 
 
-def game_wants(library: str) -> list[tuple[str, str]]:
-    """What a game run must log: the loader's lines for the options file and the library,
-    port/src/main.c's, and quit_at.c's own line for the end at XG_QUIT_AT's vblank. Its
-    "xenogears: quit" is not enough: SDL's quit when Android destroyed the activity prints that
-    too (xg-7xkb)."""
+def begin_wants(library: str) -> list[tuple[str, str]]:
+    """What any start with a disc must log until the game plays: the loader's lines for the options file and
+    the library, and port/src/main.c's."""
     return [OPTIONS_READ, (f"loader: {library} at ", f"the loader did not load {library}"),
-            ("xenogears: entering kernelMain", "the game did not reach kernelMain"),
-            ("quit at: vblank ", "the game did not play to its vblank and quit there (XG_QUIT_AT)")]
+            ("xenogears: entering kernelMain", "the game did not reach kernelMain")]
+
+
+def game_wants(library: str) -> list[tuple[str, str]]:
+    """What a game run must log: begin_wants, and quit_at.c's own line for the end at XG_QUIT_AT's vblank.
+    Its "xenogears: quit" is not enough: SDL's quit when Android destroyed the activity prints that
+    too (xg-7xkb)."""
+    return begin_wants(library) + [
+        ("quit at: vblank ", "the game did not play to its vblank and quit there (XG_QUIT_AT)")]
 
 
 def game_missing(log: str, library: str) -> list[str]:
@@ -328,6 +366,89 @@ REPORT_ACTIVITY = ".CrashReportActivity"  # what the app shows at the start afte
 
 def is_report(component: str | None) -> bool:
     return component is not None and component.endswith(REPORT_ACTIVITY)
+
+
+# The state's sequence (--state-restore; port/src/system/stateslots.c, savestate.c and quit_at.c print the lines).
+GAME_TAG = "xenogears"  # the logcat tag of the game's and the loader's output (xgloader.c TAG)
+
+
+def restores_state(image: str, mode: str) -> bool:
+    """Whether --state-restore's sequence runs on an AVD: a game one of a 16 KB page image."""
+    return mode == "game" and PS16K in image
+
+
+def page_size_problems(answer: str) -> list[str]:
+    """What is wrong with the system's answer to getconf PAGE_SIZE."""
+    answer = answer.strip()
+    if not answer.isdecimal():
+        return [f"the system did not say its page size (getconf PAGE_SIZE: {answer or 'no answer'})"]
+    return [] if int(answer) == PAGE_SIZE else [f"the system has pages of {answer} bytes, not {PAGE_SIZE}"]
+
+
+def game_lines(log: str, pids: set[int]) -> tuple[list[str], list[str]]:
+    """The lines of the game and its loader in order, and a problem when more than one process wrote them:
+    the app was started again, so one start's lines may not be read as another's."""
+    said = [(pid, msg) for pid, tag, msg in parse(log) if tag == GAME_TAG and pid in pids]
+    players = sorted({pid for pid, _ in said})
+    return [msg for _, msg in said], ([f"the game was started again in another process ({players})"]
+                                      if len(players) > 1 else [])
+
+
+def address_problems(lines: list[str]) -> list[str]:
+    """The loader's word that the library is not at STATE_ADDRESS (xgloader.c loadAddress, loadGame)."""
+    return [f"not at the address both starts need: \"{line}\"" for line in lines
+            if line.startswith("loader: no reservation at ") or re.match(r"loader: XG_LOAD_ADDRESS \S+ refused", line)]
+
+
+def end_problems(lines: list[str], quit_at: int) -> list[str]:
+    """A clean end at XG_QUIT_AT: quit_at.c's line for that very vblank. Its fallback's ("quit at: vblank N
+    passed, asked by the fallback (XG_QUIT_AT)") is none."""
+    if f"quit at: vblank {quit_at} (XG_QUIT_AT)" in lines:
+        return []
+    other = next((line for line in lines if line.startswith("quit at: ")), None)
+    return [f"no clean end at vblank {quit_at} (XG_QUIT_AT)" + (f": \"{other}\"" if other else "")]
+
+
+def save_problems(lines: list[str], path: str, asked: int, quit_at: int) -> tuple[int | None, list[str]]:
+    """The vblank of the state the saving start wrote to path (None without its line), and what is wrong: it
+    must log the save from vblank ASKED on, that the file was written, then its end. The save's line is the
+    same for XG_STATE_SAVE and XG_STATE_SAVE_SAFE; the longer one of a slot saved between safe points (", with
+    the safe point of vblank N") is never a file's."""
+    saving = re.compile(rf"state: saving {re.escape(path)} at vblank (\d+) \(audio dump frame \d+\)")
+    name = path.rsplit("/", 1)[-1]
+    refused = next((line for line in lines if line.startswith(f"state: State not saved ({name}): ")), None)
+    at = next((i for i, line in enumerate(lines) if saving.fullmatch(line)), None)
+    if at is None:
+        return None, [f"the game did not save the state (no \"state: saving {path} at vblank\" line)"
+                      + (f": \"{refused}\"" if refused else "")] + end_problems(lines, quit_at)
+    vblank = int(saving.fullmatch(lines[at]).group(1))
+    problems = []
+    if vblank < asked:
+        problems.append(f"the state was saved at vblank {vblank}, before the {asked} asked")
+    if f"state: State saved ({name})" not in lines[at:]:
+        problems.append(f"the state was not written: \"{refused}\"" if refused
+                        else f"no line says the state was written (\"state: State saved ({name})\")")
+    return vblank, problems + end_problems(lines[at:], quit_at)
+
+
+def restore_problems(lines: list[str], path: str, vblank: int, quit_at: int) -> list[str]:
+    """What is wrong with the restoring start: it must log the state loaded from path at the vblank it was saved
+    at, and after that its end. savestate.c names the path, with " (converted)" after it when it converted."""
+    half = next((line for line in lines if line.startswith("state: load failed half way (")), None)
+    if half:
+        return [f"the load failed half way: \"{half}\""]
+    refused = next((line for line in lines if line.startswith(f"state: Cannot load {path}: ")), None)
+    if refused:
+        return [f"the game refused the state: \"{refused}\""]
+    loaded = re.compile(rf"state: loaded {re.escape(path)}(?: \(converted\))?: vblank (\d+) \(audio dump frame \d+\)")
+    at = next((i for i, line in enumerate(lines) if loaded.fullmatch(line)), None)
+    if at is None:
+        return [f"the game did not load the state (no \"state: loaded {path}\" line)"] + end_problems(lines, quit_at)
+    if not end_problems(lines[:at], quit_at):
+        return [f"the state was loaded only after the end at vblank {quit_at} (XG_QUIT_AT)"]
+    got = int(loaded.fullmatch(lines[at]).group(1))
+    problems = [] if got == vblank else [f"the state was loaded at vblank {got}, not at the {vblank} it was saved at"]
+    return problems + end_problems(lines[at:], quit_at)
 
 
 def twin_differences(apk: Path, twin: Path) -> list[str]:
@@ -1188,7 +1309,73 @@ class Check:
             self.safe_run(emu, avd, region, engine, True, SAFE_START_LINE, f"{region}:{engine} safe start")
             self.safe_run(emu, avd, region, engine, False, SAFE_KEPT_LINE, f"{region}:{engine} safe start kept")
 
-    def on(self, avd: str, mode: str) -> None:
+    def page_size(self, emu: Emulator, avd: str) -> bool:
+        """The booted system's page size, which must be PAGE_SIZE: another, or no answer, is a failure."""
+        done = emu.shell("getconf PAGE_SIZE", timeout=15)
+        problems = page_size_problems(done.stdout)
+        self.result(avd, "page size", problems, done.stdout + done.stderr, f"{PAGE_SIZE} bytes")
+        return not problems
+
+    def state_run(self, emu: Emulator, avd: str, region: str, engine: str, what: str, quit_at: int,
+                  **more: str) -> tuple[str, list[str], list[str]] | None:
+        """One start of the state's sequence, at STATE_ADDRESS, to its end: its log, the game's lines, and what
+        went wrong whatever the start was for. None when its options were not written (WHAT's failure)."""
+        options = self.env(engine, region, XG_DISC=self.disc_path(region), XG_QUIT_AT=str(quit_at),
+                           XG_LOAD_ADDRESS=STATE_ADDRESS, **more)
+        if not self.options(emu, avd, what, options):
+            return None
+        pid = self.start(emu)
+        start, seen = time.time(), {pid}
+        _, picker = close_picker(emu.top, emu.back, self.package)
+        running = self.until_quit(emu, pid, seen, start)
+        log = emu.log()
+        emu.shell(f"am force-stop {self.package}")
+        crashed, pids = self.judge(log, seen)
+        lines, again = game_lines(log, pids)
+        problems = self.gone(pid, pids) + crashed + again
+        if running:
+            problems.append(f"still running after {RUN_TIMEOUT} s")
+        problems += address_problems(lines) + picker + missing(log, begin_wants(library(region, engine)))
+        return log, lines, problems
+
+    def save_run(self, emu: Emulator, avd: str, region: str, engine: str, path: str) -> int | None:
+        """The start that saves the state to path, where nothing may be left of an earlier one: the vblank it
+        was saved at, None when the run failed."""
+        what = f"{region}:{engine} state save"
+        cleared = emu.shell(f"rm -f {path}; test -e {path} || echo gone")
+        if cleared.stdout.strip() != "gone":
+            self.result(avd, what, [f"an older {path} not removed: {(cleared.stdout + cleared.stderr).strip()[-200:]}"],
+                        "")
+            return None
+        ran = self.state_run(emu, avd, region, engine, what, STATE_SAVE_QUIT, XG_STATE_SAVE=f"{STATE_SAVE_AT}:{path}")
+        if ran is None:
+            return None
+        log, lines, others = ran
+        vblank, problems = save_problems(lines, path, STATE_SAVE_AT, STATE_SAVE_QUIT)
+        problems += others
+        self.result(avd, what, problems, log, f"saved at vblank {vblank}, quit at vblank {STATE_SAVE_QUIT}")
+        return None if problems else vblank
+
+    def restore_run(self, emu: Emulator, avd: str, region: str, engine: str, path: str, vblank: int) -> None:
+        """The start, a new process, that loads the state saved to path at vblank."""
+        what = f"{region}:{engine} state restore"
+        ran = self.state_run(emu, avd, region, engine, what, STATE_LOAD_QUIT, XG_STATE_LOAD=path)
+        if ran is None:
+            return
+        log, lines, others = ran
+        self.result(avd, what, restore_problems(lines, path, vblank, STATE_LOAD_QUIT) + others, log,
+                    f"loaded at vblank {vblank}, quit at vblank {STATE_LOAD_QUIT}")
+
+    def state_restore(self, emu: Emulator, avd: str, region: str, engine: str) -> None:
+        if not self.page_size(emu, avd):
+            return
+        path = f"{self.files}/{STATE_FILE}"
+        vblank = self.save_run(emu, avd, region, engine, path)
+        if vblank is not None:
+            self.restore_run(emu, avd, region, engine, path, vblank)
+
+    def on(self, avd: str, mode: str, restore: bool = False) -> None:
+        """The AVD's runs; restore: --state-restore's sequence after the game runs."""
         say(f"{avd}: booting")
         with Emulator(avd, self.work) as emu:
             release = emu.shell("getprop ro.build.version.release").stdout.strip()
@@ -1216,6 +1403,8 @@ class Check:
                             self.game_run(emu, avd, region, engine)
                         if self.layer is not None:
                             self.game_run(emu, avd, *self.runs[0], upscale=UPSCALE)
+                        if restore:  # before the safe start's crash, after which every start is a safe one
+                            self.state_restore(emu, avd, *self.runs[0])
                         if self.safe:
                             self.safe_start(emu, avd, *self.runs[0])
             finally:
@@ -1250,6 +1439,9 @@ def main() -> int:
     ap.add_argument("--work", type=Path, default=ROOT / "build" / "android" / "start-check")
     ap.add_argument("--safe-start", action="store_true",
                     help="on game AVDs, the first run's crash in GPU setup, then its safe starts (a test build)")
+    ap.add_argument("--state-restore", action="store_true",
+                    help="on game AVDs of a 16 KB page image, the system's page size, then a state saved by one start "
+                         "of the first run and restored by the next")
     a = ap.parse_args()
     try:
         if not a.apk.is_file():
@@ -1288,6 +1480,12 @@ def main() -> int:
                 runs.append((region, engine))
         discs = {r: d for r, d in discs.items() if any(r == region for region, _ in runs)}
         avds = [parse_avd(x) for x in a.avd] or list(DEFAULT_AVDS)
+        restoring = [name for name, image, mode in avds if a.state_restore and restores_state(image, mode)]
+        if a.state_restore and not (restoring and runs):
+            raise SetupError(f"--state-restore: "
+                             + (f"no game AVD of a 16 KB page image among {', '.join(n for n, _, _ in avds)} (one is "
+                                f"NAME=SYSTEM_IMAGE with {PS16K} in the image's name)" if not restoring
+                                else "no run to save a state in (a --disc, and --runs not none)"))
         layer = layer_zip() if a.validation else None
         a.work.mkdir(parents=True, exist_ok=True)
         check = Check(a.apk.resolve(), discs, runs, a.quit_at, a.work.resolve(), safe=a.safe_start, layer=layer)
@@ -1295,14 +1493,16 @@ def main() -> int:
             f"{', '.join(f'{r}:{e}' for r, e in runs) or 'no runs'}, on "
             f"{', '.join(f'{n} ({m})' for n, _, m in avds)}"
             + (f"; under the validation layer ({layer.name}), and {runs[0][0]}:{runs[0][1]} at {UPSCALE}x "
-               f"on a game AVD" if layer is not None and runs else ""))
+               f"on a game AVD" if layer is not None and runs else "")
+            + (f"; a state of {runs[0][0]}:{runs[0][1]} saved and restored on {', '.join(restoring)}"
+               if restoring else ""))
         for name, image, _ in avds:
             if image:
                 ensure_avd(name, image)
             elif not (avd_home() / f"{name}.ini").is_file():
                 raise SetupError(f"no AVD {name} (give it as NAME=SYSTEM_IMAGE to make it)")
         for name, _, mode in avds:
-            check.on(name, mode)
+            check.on(name, mode, restore=name in restoring)
     except SetupError as exc:
         say(f"cannot run: {exc}")
         return 2

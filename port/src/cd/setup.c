@@ -379,7 +379,8 @@ int cdSetupDiscover(const char* region, const char* const* near, int count, char
     return ok;
 }
 
-/* port/src/system/krom.c's names, in its order for the build's version. */
+/* The usual BIOS file names in the order they are looked for, the build's own region first: for the setup screen's
+ * BIOS folder and the kanji font's default search (port/src/system/krom.c). */
 static const char* const biosNames[] = {
 #ifdef VERSION_JP
     "scph5500.bin", "scph7000.bin", "scph3500.bin", "scph3000.bin", "scph1000.bin",
@@ -396,26 +397,42 @@ int cdSetupIsBios(const char* path) {
     return path != NULL && path[0] != 0 && isFile(path, &size) && size == 0x80000;
 }
 
+/* The best BIOS seen so far in a folder: its place in biosNames (their count: none yet) and its path. */
+typedef struct {
+    const char* dir;
+    size_t best;
+    char path[4096];
+} BiosSearch;
+
+/* Matched as the folder is read, not from a Listing: that keeps 256 names, and a BIOS may lie among more files. */
+static SDL_EnumerationResult SDLCALL biosOne(void* user, const char* dirname, const char* fname) {
+    (void)dirname;
+    BiosSearch* s = user;
+    /* The names case-blind (a folder copied from another system). */
+    for (size_t n = 0; n < s->best; n++) {
+        if (SDL_strcasecmp(fname, biosNames[n]) != 0) continue;
+        char path[4096];
+        joinPath(path, sizeof path, s->dir, fname);
+        if (cdSetupIsBios(path)) {
+            snprintf(s->path, sizeof s->path, "%s", path);
+            s->best = n;
+        }
+        break;
+    }
+    return SDL_ENUM_CONTINUE;
+}
+
 int cdSetupFindBios(const char* dir, char* out, size_t size) {
     if (cdSetupIsBios(dir)) {
         snprintf(out, size, "%s", dir);
         return 1;
     }
     if (dir == NULL || !isDirectory(dir)) return 0;
-    Listing* l = list(dir);
-    int ok = 0;
-    /* The names case-blind (a folder copied from another system). */
-    for (size_t n = 0; l != NULL && n < sizeof biosNames / sizeof biosNames[0] && !ok; n++)
-        for (int i = 0; i < l->count && !ok; i++) {
-            char path[4096];
-            joinPath(path, sizeof path, dir, l->names[i]);
-            if (SDL_strcasecmp(l->names[i], biosNames[n]) == 0 && cdSetupIsBios(path)) {
-                snprintf(out, size, "%s", path);
-                ok = 1;
-            }
-        }
-    free(l);
-    return ok;
+    const size_t none = sizeof biosNames / sizeof biosNames[0];
+    BiosSearch s = {.dir = dir, .best = none};
+    if (!SDL_EnumerateDirectory(dir, biosOne, &s) || s.best == none) return 0;
+    snprintf(out, size, "%s", s.path);
+    return 1;
 }
 
 /* ---- the first check ---- */

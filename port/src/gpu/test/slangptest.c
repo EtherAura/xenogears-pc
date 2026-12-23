@@ -1,0 +1,840 @@
+/*
+ * The shader presets' reader (slangp.c) without a device, on small shaders and
+ * presets written here: the text the changed parameters are saved as
+ * ("name=value;...", present_shader_params), files that start with a UTF-8
+ * byte order mark, and presets that name another (#reference).
+ *
+ * A long text: 200 changed parameters, saved by slangParamsText and applied to
+ * the shader loaded again, all have their values, also where one of the text's
+ * items lies across its 4096th byte.
+ *
+ * What an item gives: its parameter's value, held to the minimum and maximum,
+ * spaces around the name passed over. An item without '=', an empty one, a name
+ * the shader does not have and one longer than any parameter's change nothing;
+ * nor does a text that is empty or not there.
+ *
+ * A byte order mark: a preset, the shader it names and an included file read as
+ * they do without it, their first line too. Only one mark, whole, is passed
+ * over: a preset of the mark alone, an empty one, one of the mark's first two
+ * bytes and one with two marks have no "shaders".
+ *
+ * A #reference: the preset's own keys stand over the referenced file's, above
+ * the line or below it, and a second referenced file's over the first's. Its
+ * path may be quoted, with a comment after it, or not; a file that is not there
+ * is refused by name. A shader's path is relative to the file that names it, in
+ * another directory too.
+ *
+ * A preset's values: quoted or not, with a # comment after them or without; a #
+ * inside the quotes is the value's.
+ *
+ * Refused, each with its own error, no pass and no stage left: a pass or a
+ * texture over the limit (the limit itself loads), a pass without its shaderN, a
+ * texture without a file, a shader without #version or a fragment stage, an
+ * #include without quotes, of a missing file and of the file itself.
+ *
+ * Line numbers: after an #include, a stage's lines have the shader's own name
+ * and numbers, by the last #line before them.
+ *
+ * #pragma parameter: a step left out is 0, a line of two numbers is passed over,
+ * a parameter two passes declare is one.
+ *
+ * #pragma format and #pragma name: the value alone, without the spaces or the
+ * comment after it; a format line of a comment alone gives none. A preset's
+ * aliasN stands over the shader's name.
+ *
+ * Block comments: a #pragma or an #include inside one is text, taken by nobody
+ * and left in its own stage. A comment that opens on a line the reader removes
+ * and ends on the next is still a whole comment, and the lines keep their
+ * numbers. Its start opens none in a description or after two slashes, and
+ * inside a comment only its end counts.
+ *
+ * Spaces and tabs after a directive's #: such a #pragma or #include is read as
+ * one without them, and is text inside a block comment too. A word that only
+ * starts as a known one is another: its #pragma is text, and a stage of such a
+ * name is refused. What is no letter, digit or _ ends the word, a quote or a
+ * comment's slash too.
+ *
+ * A short buffer: slangParamsText ends it after the last whole item that fits.
+ *
+ * A size uniform's name gives its texture's (slangSizeTexture), a numbered one's
+ * with the number before "Size" or after it. Another name gives none, nor does a
+ * buffer too short for the texture's, which stays as it was.
+ *
+ *   slangptest   (its files, slangptest.slang, -other.slang, .slangp, -base.slangp, -second.slangp and .inc, and the
+ *                 directory slangptest-sub with a preset and a shader, go in the current directory, removed again)
+ */
+
+#include <SDL3/SDL.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "gpu/shaderchain.h"
+
+static int checks, failures;
+#include "test/check.h"
+
+#define SCRATCH "slangptest.slang"
+#define PRESET "slangptest.slangp"
+#define BASE "slangptest-base.slangp"
+#define SECOND "slangptest-second.slangp"
+#define MISSING "slangptest-missing.slangp" /* never written */
+#define INCLUDED "slangptest.inc"
+#define NOT_INCLUDED "slangptest-missing.inc" /* never written */
+#define OTHER "slangptest-other.slang"        /* a second pass's shader */
+#define SUB "slangptest-sub"
+#define SUB_BASE SUB "/slangptest-base.slangp"
+#define SUB_SHADER "slangptest-inner.slang" /* in SUB only */
+
+#define MARK "\xEF\xBB\xBF" /* the byte order mark, in UTF-8 */
+#define STAGES "#pragma stage vertex\nvoid main() {\n}\n#pragma stage fragment\nvoid main() {\n}\n"
+
+static SlangPreset preset; /* (large: not on the stack) */
+
+/* The shader: two empty stages and these parameters, each 0.5 at first, 0 to 1 */
+static int writeShader(char (*names)[SLANG_NAME], int count) {
+    FILE* f = fopen(SCRATCH, "wb");
+    int written = f != NULL;
+    if (f != NULL) {
+        fputs("#version 450\n", f);
+        for (int i = 0; i < count; i++) {
+            fprintf(f, "#pragma parameter %s \"Parameter %d\" 0.5 0.0 1.0 0.125\n", names[i], i);
+        }
+        fputs("#pragma stage vertex\nvoid main() {\n}\n#pragma stage fragment\nvoid main() {\n}\n", f);
+        written = !ferror(f);
+        written = fclose(f) == 0 && written;
+    }
+    EXPECTF(written, "cannot write %s", SCRATCH);
+    return written;
+}
+
+/* The shader loaded anew, its `count` parameters at 0.5, and the text applied */
+static int apply(const char* text, int count, const char* what) {
+    slangFree(&preset);
+    int ok = slangLoad(&preset, SCRATCH);
+    EXPECTF(ok, "%s: refused: %s", what, preset.error);
+    if (ok) {
+        ok = preset.params == count;
+        EXPECTF(ok, "%s: %d parameters, want %d", what, preset.params, count);
+    }
+    if (ok) {
+        slangApplyParams(&preset, text);
+    }
+    return ok;
+}
+
+enum { MANY = 200 };
+
+/* MANY parameters changed, the first three to `first` and the others to 0.125: a
+ * text of `length` bytes, and from it every value again. */
+static void savedAndApplied(const float first[3], size_t length, const char* what) {
+    static char text[16384];
+    float want[MANY];
+    if (!apply(NULL, MANY, what)) {
+        return;
+    }
+    for (int i = 0; i < MANY; i++) {
+        want[i] = i < 3 ? first[i] : 0.125f;
+        preset.param[i].value = want[i];
+    }
+    slangParamsText(&preset, text, sizeof(text));
+    EXPECTF(strlen(text) == length, "%s: a text of %zu bytes, want %zu", what, strlen(text), length);
+    if (!apply(text, MANY, what)) {
+        return;
+    }
+    int wrong = 0, at = 0;
+    for (int i = 0; i < MANY; i++) {
+        if (preset.param[i].value != want[i] && wrong++ == 0) {
+            at = i;
+        }
+    }
+    EXPECTF(wrong == 0, "%s: %d of %d values wrong, the first %s: %g, want %g", what, wrong, MANY,
+            preset.param[at].name, (double)preset.param[at].value, (double)want[at]);
+    printf("slangptest: %s: %zu bytes, %d of %d values wrong\n", what, strlen(text), wrong, MANY);
+}
+
+static void longTexts(void) {
+    static char names[MANY][SLANG_NAME];
+    for (int i = 0; i < MANY; i++) {
+        snprintf(names[i], sizeof(names[i]), "MASK_STRENGTH_%03d", i);
+    }
+    if (writeShader(names, MANY)) {
+        savedAndApplied((const float[]){0.125f, 0.125f, 0.125f}, 4799, "200 parameters, byte 4096 in a name");
+        savedAndApplied((const float[]){1.0f, 0.25f, 0.25f}, 4793, "200 parameters, byte 4096 in a value");
+    }
+}
+
+/* The text applied to the shader of items(): its three parameters' values */
+static void gives(const char* text, float tint, float x, float longest, const char* what) {
+    if (apply(text, 3, what)) {
+        const SlangParam* p = preset.param;
+        EXPECTF(p[0].value == tint && p[1].value == x && p[2].value == longest, "%s: %g, %g, %g, want %g, %g, %g", what,
+                (double)p[0].value, (double)p[1].value, (double)p[2].value, (double)tint, (double)x, (double)longest);
+    }
+}
+
+static void items(void) {
+    char names[3][SLANG_NAME] = {"TINT", "X"}; /* and one as long as a name can be */
+    char text[2 * SLANG_NAME];
+    memset(names[2], 'N', SLANG_NAME - 1);
+    names[2][SLANG_NAME - 1] = '\0';
+    if (!writeShader(names, 3)) {
+        return;
+    }
+    int before = failures;
+    gives(NULL, 0.5f, 0.5f, 0.5f, "no text");
+    gives("", 0.5f, 0.5f, 0.5f, "an empty text");
+    gives("NOPE=3;;X;TINT=9", 1.0f, 0.5f, 0.5f, "an unknown name, an empty item, one without '=', a value over the maximum");
+    gives("TINT=-9;X=0.25;", 0.0f, 0.25f, 0.5f, "a value under the minimum, a ';' at the end");
+    gives(" TINT = 0.25 ;\tX\t=0.75", 0.25f, 0.75f, 0.5f, "spaces around the names");
+    snprintf(text, sizeof(text), "%s=0.25;X=0.75", names[2]);
+    gives(text, 0.5f, 0.75f, 0.25f, "the longest name");
+    snprintf(text, sizeof(text), "%sN=0.25;X=0.75", names[2]);
+    gives(text, 0.5f, 0.75f, 0.5f, "a name one longer, the same up to there");
+    printf("slangptest: items: %d checks failed\n", failures - before);
+}
+
+static void writeText(const char* path, const char* text) {
+    FILE* f = fopen(path, "wb");
+    int written = f != NULL;
+    if (f != NULL) {
+        fputs(text, f);
+        written = !ferror(f);
+        written = fclose(f) == 0 && written;
+    }
+    EXPECTF(written, "cannot write %s", path);
+}
+
+static int loads(const char* path, const char* what) {
+    slangFree(&preset);
+    int ok = slangLoad(&preset, path);
+    EXPECTF(ok, "%s: refused: %s", what, preset.error);
+    return ok;
+}
+
+/* A preset of this text is refused: it has no "shaders" */
+static void noShaders(const char* text, const char* what) {
+    writeText(PRESET, text);
+    slangFree(&preset);
+    int ok = slangLoad(&preset, PRESET);
+    EXPECTF(!ok && strstr(preset.error, "\"shaders\" is missing") != NULL, "%s: %s", what,
+            ok ? "loaded" : preset.error);
+}
+
+static void byteOrderMarks(void) {
+    static const char* const own[] = {PRESET, BASE, INCLUDED};
+    int before = failures;
+    const char* what = "a mark before 'shaders = 1'";
+    writeText(SCRATCH, "#version 450\n" STAGES);
+    writeText(PRESET, MARK "shaders = 1\nshader0 = " SCRATCH "\n");
+    if (loads(PRESET, what)) {
+        EXPECTF(preset.passes == 1, "%s: %d passes, want 1", what, preset.passes);
+    }
+
+    what = "a mark before #reference";
+    writeText(BASE, "shaders = 1\nshader0 = " SCRATCH "\nalias0 = REFERENCED\n");
+    writeText(PRESET, MARK "#reference \"" BASE "\"\n");
+    if (loads(PRESET, what)) {
+        EXPECTF(preset.passes == 1 && strcmp(preset.pass[0].alias, "REFERENCED") == 0,
+                "%s: %d passes, the first '%s', want 1, 'REFERENCED'", what, preset.passes, preset.pass[0].alias);
+    }
+
+    what = "a mark before an included file's #pragma parameter";
+    writeText(INCLUDED, MARK "#pragma parameter TINT \"Tint\" 0.5 0.0 1.0 0.125\n");
+    writeText(SCRATCH, "#version 450\n#include \"" INCLUDED "\"\n" STAGES);
+    if (loads(SCRATCH, what)) {
+        EXPECTF(preset.params == 1 && strcmp(preset.param[0].name, "TINT") == 0,
+                "%s: %d parameters, the first '%s', want 1, 'TINT'", what, preset.params, preset.param[0].name);
+        EXPECTF(strstr(preset.pass[0].vertex, MARK) == NULL, "%s: the vertex stage holds the mark", what);
+        EXPECTF(strstr(preset.pass[0].fragment, MARK) == NULL, "%s: the fragment stage holds the mark", what);
+    }
+
+    what = "a mark before #version";
+    writeText(SCRATCH, MARK "#version 450\n" STAGES);
+    if (loads(SCRATCH, what)) {
+        EXPECTF(strncmp(preset.pass[0].vertex, "#version", 8) == 0, "%s: the vertex stage does not start with it",
+                what);
+        EXPECTF(strncmp(preset.pass[0].fragment, "#version", 8) == 0, "%s: the fragment stage does not start with it",
+                what);
+    }
+
+    noShaders(MARK, "a preset of the mark alone");
+    noShaders("", "an empty preset");
+    noShaders("\xEF\xBB", "a preset of the mark's first two bytes");
+    noShaders(MARK MARK "shaders = 1\nshader0 = " SCRATCH "\n", "a preset with two marks");
+
+    for (size_t i = 0; i < sizeof(own) / sizeof(own[0]); i++) {
+        EXPECTF(remove(own[i]) == 0, "cannot remove %s", own[i]);
+    }
+    printf("slangptest: byte order marks: %d checks failed\n", failures - before);
+}
+
+/* A preset of this text loads, its shader's one parameter, TINT, at `want` */
+static void tint(const char* text, float want, const char* what) {
+    writeText(PRESET, text);
+    if (loads(PRESET, what)) {
+        EXPECTF(preset.params == 1 && preset.param[0].value == want, "%s: %d parameters, TINT %g, want 1, %g", what,
+                preset.params, (double)preset.param[0].value, (double)want);
+    }
+}
+
+/* A preset of this text loads, its shader read from `want` */
+static void shaderPath(const char* text, const char* want, const char* what) {
+    writeText(PRESET, text);
+    if (loads(PRESET, what)) {
+        EXPECTF(strcmp(preset.pass[0].path, want) == 0, "%s: '%s', want '%s'", what, preset.pass[0].path, want);
+    }
+}
+
+static void references(void) {
+    static const char* const own[] = {PRESET, BASE, SECOND};
+    int before = failures;
+    writeText(SCRATCH, "#version 450\n#pragma parameter TINT \"Tint\" 0.25 0.0 1.0 0.125\n" STAGES);
+    writeText(BASE, "shaders = 1\nshader0 = " SCRATCH "\nTINT = 0.5\n");
+    writeText(SECOND, "TINT = 0.75\n");
+
+    tint("TINT = 0.75\n#reference \"" BASE "\"\n", 0.75f, "a key above the #reference");
+    tint("#reference \"" BASE "\" # the base\n", 0.5f, "a comment after the #reference's quoted path");
+    tint("#reference \"" BASE "\"\nTINT = 0.75\n", 0.75f, "a key below the #reference");
+    tint("#reference \"" BASE "\"\n#reference \"" SECOND "\"\n", 0.75f, "two #reference lines, both with the key");
+    tint("#reference " BASE "\n", 0.5f, "a #reference without quotes");
+
+    const char* what = "a #reference to a missing file";
+    writeText(PRESET, "TINT = 0.75\n#reference \"" MISSING "\"\n");
+    slangFree(&preset);
+    int ok = slangLoad(&preset, PRESET);
+    EXPECTF(!ok && strstr(preset.error, MISSING) != NULL, "%s: %s", what, ok ? "loaded" : preset.error);
+
+    /* "./" tells the referenced file's directory from the preset's own, "" */
+    shaderPath("#reference \"./" BASE "\"\n", "./" SCRATCH, "the referenced file's shader");
+    shaderPath("#reference \"./" BASE "\"\nshader0 = " SCRATCH "\n", SCRATCH, "the preset's own shader");
+
+    for (size_t i = 0; i < sizeof(own) / sizeof(own[0]); i++) {
+        EXPECTF(remove(own[i]) == 0, "cannot remove %s", own[i]);
+    }
+    printf("slangptest: references: %d checks failed\n", failures - before);
+}
+
+/* A #reference to a file in another directory, whose shader is there too */
+static void subdirectory(void) {
+    static const char* const own[] = {PRESET, SUB_BASE, SUB "/" SUB_SHADER};
+    int before = failures;
+    EXPECTF(SDL_CreateDirectory(SUB), "cannot make %s: %s", SUB, SDL_GetError());
+    writeText(SUB "/" SUB_SHADER, "#version 450\n#pragma parameter TINT \"Tint\" 0.25 0.0 1.0 0.125\n" STAGES);
+    writeText(SUB_BASE, "shaders = 1\nshader0 = " SUB_SHADER "\nTINT = 0.5\n");
+
+    shaderPath("#reference \"" SUB_BASE "\"\n", SUB "/" SUB_SHADER, "a subdirectory's preset: its shader0");
+    tint("#reference \"" SUB_BASE "\"\n", 0.5f, "a subdirectory's preset: its key");
+    tint("#reference \"" SUB_BASE "\"\nTINT = 0.75\n", 0.75f, "a subdirectory's preset: a key below the #reference");
+
+    for (size_t i = 0; i < sizeof(own) / sizeof(own[0]); i++) {
+        EXPECTF(remove(own[i]) == 0, "cannot remove %s", own[i]);
+    }
+    EXPECTF(SDL_RemovePath(SUB), "cannot remove %s: %s", SUB, SDL_GetError());
+    printf("slangptest: subdirectory: %d checks failed\n", failures - before);
+}
+
+/* A preset with this line for alias0 loads, its first pass's alias `want` */
+static void alias(const char* line, const char* want, const char* what) {
+    char text[256];
+    snprintf(text, sizeof(text), "shaders = 1\nshader0 = " SCRATCH "\n%s\n", line);
+    writeText(PRESET, text);
+    if (loads(PRESET, what)) {
+        EXPECTF(strcmp(preset.pass[0].alias, want) == 0, "%s: '%s', want '%s'", what, preset.pass[0].alias, want);
+    }
+}
+
+static void values(void) {
+    int before = failures;
+    writeText(SCRATCH, "#version 450\n" STAGES);
+    alias("alias0 = \"TWO WORDS\"", "TWO WORDS", "a value in quotes");
+    alias("alias0 = \"TWO WORDS\" # a comment", "TWO WORDS", "a comment after a value in quotes");
+    alias("alias0 = TWO WORDS # a comment", "TWO WORDS", "a comment after a value without quotes");
+    alias("alias0 = \"A # B\"", "A # B", "a # inside the quotes");
+    alias("alias0 = \"A # B\" # a comment", "A # B", "a # inside the quotes and a comment after them");
+    shaderPath("shaders = \"1\" # one\nshader0 = \"" SCRATCH "\" # the shader\n", SCRATCH,
+               "a comment after a shader's path in quotes");
+    shaderPath("shaders = 1 # one\nshader0 = " SCRATCH " # the shader\n", SCRATCH,
+               "a comment after a shader's path without quotes");
+    EXPECTF(remove(PRESET) == 0, "cannot remove %s", PRESET);
+    printf("slangptest: values: %d checks failed\n", failures - before);
+}
+
+/* A preset of this text is refused with `error`, no pass and no stage left */
+static void refused(const char* text, const char* error, const char* what) {
+    writeText(PRESET, text);
+    slangFree(&preset);
+    int ok = slangLoad(&preset, PRESET);
+    EXPECTF(!ok, "%s: loaded", what);
+    EXPECTF(strstr(preset.error, error) != NULL, "%s: the error '%s', want '%s'", what, preset.error, error);
+    EXPECTF(preset.passes == 0, "%s: %d passes left, want 0", what, preset.passes);
+    int left = 0;
+    for (int i = 0; i < SLANG_MAX_PASSES; i++) {
+        left += (preset.pass[i].vertex != NULL) + (preset.pass[i].fragment != NULL);
+    }
+    EXPECTF(left == 0, "%s: %d stages left, want 0", what, left);
+}
+
+/* The same, its second pass a shader of this text, its first one that loads */
+static void refusedShader(const char* shader, const char* error, const char* what) {
+    writeText(OTHER, shader);
+    refused("shaders = 2\nshader0 = " SCRATCH "\nshader1 = " OTHER "\n", error, what);
+}
+
+static void add(char* text, size_t cap, const char* fmt, ...) {
+    size_t n = strlen(text);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(text + n, cap - n, fmt, ap);
+    va_end(ap);
+}
+
+/* A preset of so many passes and textures, each with its file's key */
+static const char* sized(int passes, int textures) {
+    static char text[8192];
+    text[0] = '\0';
+    add(text, sizeof(text), "shaders = %d\n", passes);
+    for (int i = 0; i < passes; i++) {
+        add(text, sizeof(text), "shader%d = " SCRATCH "\n", i);
+    }
+    add(text, sizeof(text), "textures = \"");
+    for (int i = 0; i < textures; i++) {
+        add(text, sizeof(text), "%sT%d", i > 0 ? ";" : "", i);
+    }
+    add(text, sizeof(text), "\"\n");
+    for (int i = 0; i < textures; i++) {
+        add(text, sizeof(text), "T%d = slangptest.png\n", i); /* (not opened) */
+    }
+    return text;
+}
+
+static void refusals(void) {
+    static const char* const own[] = {PRESET, OTHER, INCLUDED};
+    int before = failures;
+    char error[128];
+    writeText(SCRATCH, "#version 450\n" STAGES);
+    writeText(INCLUDED, "#define ONE 1\n");
+
+    const char* what = "as many passes and textures as the limits";
+    writeText(PRESET, sized(SLANG_MAX_PASSES, SLANG_MAX_TEXTURES));
+    if (loads(PRESET, what)) {
+        EXPECTF(preset.passes == SLANG_MAX_PASSES && preset.textures == SLANG_MAX_TEXTURES,
+                "%s: %d and %d, want %d and %d", what, preset.passes, preset.textures, SLANG_MAX_PASSES,
+                SLANG_MAX_TEXTURES);
+    }
+    snprintf(error, sizeof(error), PRESET ": \"shaders\" is %d (1 to %d passes)", SLANG_MAX_PASSES + 1,
+             SLANG_MAX_PASSES);
+    refused(sized(SLANG_MAX_PASSES + 1, 0), error, "a pass over the limit");
+    refused("shaders = 2\nshader0 = " SCRATCH "\n", PRESET ": no shader1", "a missing shader1");
+    snprintf(error, sizeof(error), PRESET ": more than %d textures", SLANG_MAX_TEXTURES);
+    refused(sized(1, SLANG_MAX_TEXTURES + 1), error, "a texture over the limit");
+    refused("shaders = 1\nshader0 = " SCRATCH "\ntextures = \"MASK;GLOW\"\nMASK = slangptest.png\n",
+            PRESET ": texture GLOW has no file", "a texture without a file");
+
+    refusedShader(STAGES, OTHER ": no #version", "a shader without #version");
+    refusedShader("#version 450\n#pragma stage vertex\nvoid main() {\n}\n",
+                  OTHER ": no #pragma stage vertex and fragment", "a shader without a fragment stage");
+    refusedShader("#version 450\n#include " INCLUDED "\n" STAGES, OTHER ": #include without a quoted file name",
+                  "an #include without quotes");
+    refusedShader("#version 450\n#include \"" NOT_INCLUDED "\"\n" STAGES, "cannot read " NOT_INCLUDED,
+                  "an #include of a missing file");
+    refusedShader("#version 450\n#include \"" OTHER "\"\n" STAGES, OTHER ": #include nested too deeply",
+                  "a file that includes itself");
+
+    for (size_t i = 0; i < sizeof(own) / sizeof(own[0]); i++) {
+        EXPECTF(remove(own[i]) == 0, "cannot remove %s", own[i]);
+    }
+    printf("slangptest: refusals: %d checks failed\n", failures - before);
+}
+
+/* The stage's main() is on line `want` of SCRATCH, by the last #line before it
+ * (the line after "#line N" is line N) */
+static void mainLine(const char* stage, int want, const char* what) {
+    const char* at = strstr(stage, "void main");
+    const char* mark = NULL;
+    for (const char* s = strstr(stage, "#line"); s != NULL && s < at; s = strstr(s + 1, "#line")) {
+        mark = s;
+    }
+    int line = 0;
+    char file[64] = "";
+    int read = mark != NULL ? sscanf(mark, "#line %d \"%63[^\"]\"", &line, file) : 0;
+    EXPECTF(read == 2, "%s: no #line with a number and a file before main()", what);
+    if (read == 2) {
+        for (const char* s = strchr(mark, '\n') + 1; s < at; s++) {
+            line += *s == '\n';
+        }
+        EXPECTF(line == want, "%s: main() on line %d, want %d", what, line, want);
+        EXPECTF(strcmp(file, SCRATCH) == 0, "%s: main() in '%s', want '%s'", what, file, SCRATCH);
+    }
+}
+
+static void lineNumbers(void) {
+    int before = failures;
+    writeText(INCLUDED, "#define ONE 1\n#define TWO 2\n");
+    writeText(SCRATCH, "#version 450\n"
+                       "\n"
+                       "#include \"" INCLUDED "\"\n"
+                       "\n"
+                       "#pragma stage vertex\n"
+                       "\n"
+                       "void main() {}\n" /* line 7 */
+                       "#pragma stage fragment\n"
+                       "void main() {}\n"); /* line 9 */
+    if (loads(SCRATCH, "line numbers after an #include")) {
+        mainLine(preset.pass[0].vertex, 7, "line numbers after an #include, the vertex stage");
+        mainLine(preset.pass[0].fragment, 9, "line numbers after an #include, the fragment stage");
+    }
+    EXPECTF(remove(INCLUDED) == 0, "cannot remove %s", INCLUDED);
+    printf("slangptest: line numbers: %d checks failed\n", failures - before);
+}
+
+/* How many of the preset's parameters have this name; *step the last one's */
+static int declared(const char* name, float* step) {
+    int n = 0;
+    for (int i = 0; i < preset.params; i++) {
+        if (strcmp(preset.param[i].name, name) == 0) {
+            *step = preset.param[i].step;
+            n++;
+        }
+    }
+    return n;
+}
+
+static void parameterLines(void) {
+    static const char* const own[] = {PRESET, OTHER};
+    int before = failures;
+    writeText(SCRATCH, "#version 450\n"
+                       "#pragma parameter TINT \"Tint\" 0.5 0.0 1.0\n"
+                       "#pragma parameter SHORT \"Two numbers\" 0.5 0.0\n"
+                       "#pragma parameter GRAIN \"Grain\" 0.5 0.0 1.0 0.125\n" STAGES);
+    writeText(OTHER, "#version 450\n"
+                     "#pragma parameter GRAIN \"Grain\" 0.5 0.0 1.0 0.125\n"
+                     "#pragma parameter EDGE \"Edge\" 0.5 0.0 1.0 0.125\n" STAGES);
+    writeText(PRESET, "shaders = 2\nshader0 = " SCRATCH "\nshader1 = " OTHER "\n");
+    if (loads(PRESET, "#pragma parameter lines")) {
+        float step = -1.0f;
+        int n = declared("TINT", &step);
+        EXPECTF(n == 1 && step == 0.0f, "a parameter without a step: %d of it, step %g, want 1, 0", n, (double)step);
+        n = declared("SHORT", &step);
+        EXPECTF(n == 0, "a parameter with two numbers: %d of it, want 0", n);
+        n = declared("GRAIN", &step);
+        EXPECTF(n == 1 && step == 0.125f, "a parameter two passes declare: %d of it, step %g, want 1, 0.125", n,
+                (double)step);
+        n = declared("EDGE", &step);
+        EXPECTF(n == 1 && preset.params == 3, "the second pass's own parameter: %d of it, %d in all, want 1, 3", n,
+                preset.params);
+    }
+    for (size_t i = 0; i < sizeof(own) / sizeof(own[0]); i++) {
+        EXPECTF(remove(own[i]) == 0, "cannot remove %s", own[i]);
+    }
+    printf("slangptest: parameter lines: %d checks failed\n", failures - before);
+}
+
+/* A shader with these lines loads, its pass's format and alias the wanted ones */
+static void formatAndName(const char* lines, const char* format, const char* name, const char* what) {
+    char text[512];
+    snprintf(text, sizeof(text), "#version 450\n%s\n" STAGES, lines);
+    writeText(SCRATCH, text);
+    if (loads(SCRATCH, what)) {
+        const SlangPass* pass = &preset.pass[0];
+        EXPECTF(strcmp(pass->format, format) == 0, "%s: the format '%s', want '%s'", what, pass->format, format);
+        EXPECTF(strcmp(pass->alias, name) == 0, "%s: the alias '%s', want '%s'", what, pass->alias, name);
+    }
+}
+
+static void formatAndNameLines(void) {
+    int before = failures;
+    formatAndName("#pragma format R16G16B16A16_SFLOAT // HDR", "R16G16B16A16_SFLOAT", "",
+                  "a // comment after a format");
+    formatAndName("#pragma name Blur // first pass", "", "Blur", "a // comment after a name");
+    formatAndName("#pragma format R16G16B16A16_SFLOAT /* HDR */", "R16G16B16A16_SFLOAT", "",
+                  "a /* comment after a format");
+    formatAndName("#pragma name Blur /* first pass */", "", "Blur", "a /* comment after a name");
+    formatAndName("#pragma format // none", "", "", "a comment in place of a format");
+    formatAndName("#pragma format R16G16B16A16_SFLOAT\n#pragma name Blur", "R16G16B16A16_SFLOAT", "Blur",
+                  "a format and a name without a comment");
+    formatAndName("#pragma format R16G16B16A16_SFLOAT  \n#pragma name Blur  ", "R16G16B16A16_SFLOAT", "Blur",
+                  "spaces after a format and a name");
+    formatAndName("#pragma format R16G16B16A16_SFLOAT\t\n#pragma name Blur\t", "R16G16B16A16_SFLOAT", "Blur",
+                  "a tab after a format and a name");
+
+    writeText(SCRATCH, "#version 450\n#pragma name Blur\n" STAGES);
+    alias("alias0 = GLOW", "GLOW", "an alias0 over the shader's #pragma name");
+    EXPECTF(remove(PRESET) == 0, "cannot remove %s", PRESET);
+    printf("slangptest: format and name lines: %d checks failed\n", failures - before);
+}
+
+#define TINT_LINE "#pragma parameter TINT \"Tint\" 0.75 0.0 2.0 0.125\n"
+#define OLD_TINT_LINE "#pragma parameter TINT \"Old\" 0.25 0.0 0.5 0.125\n"
+
+/* A shader with these lines loads, with `count` parameters */
+static int declares(const char* lines, int count, const char* what) {
+    char text[4096];
+    snprintf(text, sizeof(text), "#version 450\n%s\n" STAGES, lines);
+    writeText(SCRATCH, text);
+    int ok = loads(SCRATCH, what);
+    if (ok) {
+        ok = preset.params == count;
+        EXPECTF(ok, "%s: %d parameters, want %d", what, preset.params, count);
+    }
+    return ok;
+}
+
+static int hasLine(const char* stage, const char* line) {
+    size_t n = strlen(line);
+    while (strncmp(stage, line, n) != 0 || (stage[n] != '\n' && stage[n] != '\0')) {
+        const char* end = strchr(stage, '\n');
+        if (end == NULL) {
+            return 0;
+        }
+        stage = end + 1;
+    }
+    return 1;
+}
+
+/* The loaded shader has this line, whole, in its vertex stage or not, and in its fragment stage or not */
+static void lineIn(const char* line, int vertex, int fragment, const char* what) {
+    int v = hasLine(preset.pass[0].vertex, line), f = hasLine(preset.pass[0].fragment, line);
+    EXPECTF(v == vertex && f == fragment, "%s: the line '%s' in the vertex stage: %d, the fragment stage: %d, want %d, %d",
+            what, line, v, f, vertex, fragment);
+}
+
+static void blockComments(void) {
+    int before = failures;
+    const char* what = "a commented-out parameter above the live one";
+    if (declares("/*\n" OLD_TINT_LINE "*/\n" TINT_LINE, 1, what)) {
+        const SlangParam* p = &preset.param[0];
+        EXPECTF(p->value == 0.75f && p->max == 2.0f, "%s: %g, at most %g, want 0.75, 2", what, (double)p->value,
+                (double)p->max);
+    }
+    declares("/*\n" OLD_TINT_LINE "*/", 0, "a commented-out parameter alone");
+    declares("/*\n#include \"" NOT_INCLUDED "\"\n*/", 0, "a commented-out #include of a missing file");
+
+    /* (of two names the first stands, of two formats the last) */
+    formatAndName("/*\n#pragma name Old\n#pragma format R8G8B8A8_UNORM\n*/", "", "",
+                  "a commented-out name and format alone");
+    formatAndName("/*\n#pragma name Old\n*/\n#pragma name Blur\n"
+                  "#pragma format R16G16B16A16_SFLOAT\n/*\n#pragma format R8G8B8A8_UNORM\n*/",
+                  "R16G16B16A16_SFLOAT", "Blur", "a commented-out name and format by the live ones");
+    what = "a commented-out #pragma stage";
+    writeText(SCRATCH, "#version 450\n"
+                       "#pragma stage vertex\n"
+                       "void main() {}\n"
+                       "/*\n"
+                       "#pragma stage fragment\n"
+                       "*/\n"
+                       "void inVertex() {}\n"
+                       "#pragma stage fragment\n"
+                       "void main() {}\n");
+    if (loads(SCRATCH, what)) {
+        lineIn("void inVertex() {}", 1, 0, what);
+    }
+
+    what = "comments opened on a removed line";
+    writeText(INCLUDED, "#define ONE 1\n");
+    writeText(SCRATCH, "#version 450\n"
+                       "#pragma parameter TINT \"Tint\" 0.75 0.0 2.0 0.125 /* the colour,\n"
+                       "in both stages */\n"
+                       "#include \"" INCLUDED "\" /* the numbers,\n"
+                       "in both stages too */\n"
+                       "#pragma stage vertex\n"
+                       "void main() {}\n" /* line 7 */
+                       "#pragma stage fragment\n"
+                       "void main() {}\n"); /* line 9 */
+    if (loads(SCRATCH, what)) {
+        lineIn("/*in both stages */", 1, 1, "a comment opened on a #pragma parameter line");
+        lineIn("/*in both stages too */", 1, 1, "a comment opened on an #include line");
+        mainLine(preset.pass[0].vertex, 7, "comments opened on a removed line, the vertex stage");
+        mainLine(preset.pass[0].fragment, 9, "comments opened on a removed line, the fragment stage");
+    }
+    EXPECTF(remove(INCLUDED) == 0, "cannot remove %s", INCLUDED);
+
+    what = "a description with the starts of comments";
+    if (declares("#pragma parameter EDGE \"Old /* and // new\" 0.5 0.0 1.0 0.125\n" TINT_LINE, 2, what)) {
+        EXPECTF(strcmp(preset.param[0].desc, "Old /* and // new") == 0, "%s: '%s'", what, preset.param[0].desc);
+        EXPECTF(strcmp(preset.param[1].name, "TINT") == 0, "%s: then '%s', want 'TINT'", what, preset.param[1].name);
+    }
+    printf("slangptest: block comments: %d checks failed\n", failures - before);
+}
+
+/* Where a comment starts and ends, and which stage has its lines */
+static void commentEnds(void) {
+    int before = failures;
+    char text[2400];
+    declares("/*/\n" TINT_LINE "*/", 0, "a slash right after a comment's start");
+    declares("/* 5\" // */\n" TINT_LINE, 1, "a quote and two slashes inside a comment");
+    declares("// a /* here\n" TINT_LINE, 1, "a comment's start after two slashes");
+    declares("#pragma parameter EDGE \"Old // new\" 0.5 0.0 1.0 0.125 /* the edge,\n" TINT_LINE "*/", 1,
+             "a comment after two slashes in a description");
+    declares("#pragma name 5\"\n/*\n" TINT_LINE "*/", 0, "a quote left open on the line above a comment");
+    snprintf(text, sizeof(text), "%2200s\n" TINT_LINE "*/", "/*");
+    declares(text, 0, "a comment's start far along a line");
+
+    const char* what = "comments in one stage";
+    writeText(SCRATCH, "#version 450\n"
+                       "#pragma stage vertex\n"
+                       "void main() {}\n"
+                       "/*\n"
+                       "#line 90\n"
+                       "*/\n"
+                       "#pragma stage fragment /* the colour,\n"
+                       "in this stage */\n"
+                       "void main() {}\n"); /* line 9 */
+    if (loads(SCRATCH, what)) {
+        lineIn("#line 90", 1, 0, "a #line in a comment");
+        lineIn("/*in this stage */", 0, 1, "a comment opened on a #pragma stage line");
+        mainLine(preset.pass[0].fragment, 9, "comments in one stage, the fragment stage");
+    }
+    printf("slangptest: comment ends: %d checks failed\n", failures - before);
+}
+
+/* A shader with these lines loads, its one parameter at 0.5 */
+static void oneAtHalf(const char* lines, const char* what) {
+    if (declares(lines, 1, what)) {
+        EXPECTF(preset.param[0].value == 0.5f, "%s: %g, want 0.5", what, (double)preset.param[0].value);
+    }
+}
+
+static void spacedDirectives(void) {
+    int before = failures;
+    oneAtHalf("# pragma parameter TINT \"Tint\" 0.5 0.0 1.0 0.125", "a parameter, a space after the #");
+    oneAtHalf("#\tpragma parameter TINT \"Tint\" 0.5 0.0 1.0 0.125", "a parameter, a tab after the #");
+    formatAndName("# pragma format R16G16B16A16_SFLOAT\n# pragma name Blur", "R16G16B16A16_SFLOAT", "Blur",
+                  "a format and a name, a space after the #");
+
+    writeText(INCLUDED, "#pragma parameter TINT \"Tint\" 0.5 0.0 1.0 0.125\n");
+    oneAtHalf("#  include \"" INCLUDED "\"", "an #include, two spaces after the #");
+    oneAtHalf("#include\"" INCLUDED "\"", "an #include without a space before the quote");
+    EXPECTF(remove(INCLUDED) == 0, "cannot remove %s", INCLUDED);
+
+    const char* what = "stages, a space after the #";
+    writeText(SCRATCH, "#version 450\n"
+                       "# pragma stage vertex\n"
+                       "void main() { int v; }\n"
+                       "# pragma stage fragment\n"
+                       "void main() { int f; }\n");
+    if (loads(SCRATCH, what)) {
+        lineIn("void main() { int v; }", 1, 0, what);
+        lineIn("void main() { int f; }", 0, 1, what);
+    }
+
+    declares("/*\n# pragma parameter TINT \"Tint\" 0.5 0.0 1.0 0.125\n# include \"" NOT_INCLUDED "\"\n*/", 0,
+             "commented-out lines, a space after the #");
+    printf("slangptest: spaced directives: %d checks failed\n", failures - before);
+}
+
+/* Words that only start as a known one, and known ones without a space after them */
+static void directiveWords(void) {
+    static const char* const own[] = {PRESET, OTHER};
+    int before = failures;
+    const char* what = "#pragma parameters";
+    if (declares("#pragma parameters X \"X\" 0 0 1", 0, what)) {
+        lineIn("#pragma parameters X \"X\" 0 0 1", 1, 1, what);
+    }
+    formatAndName("#pragma formatted", "", "", "#pragma formatted");
+    formatAndName("#pragma format2 A\n#pragma format_of A", "", "", "a digit and a _ after 'format'");
+    what = "a comment right after 'format'";
+    if (declares("#pragma format// none", 0, what)) {
+        lineIn("#pragma format// none", 0, 0, what); /* (taken: not left in the text) */
+    }
+
+    writeText(SCRATCH, "#version 450\n" STAGES);
+    refusedShader("#version 450\n#pragma stage vertexx\nvoid main() {\n}\n#pragma stage fragment\nvoid main() {\n}\n",
+                  OTHER ": unknown #pragma stage vertexx", "#pragma stage vertexx");
+    for (size_t i = 0; i < sizeof(own) / sizeof(own[0]); i++) {
+        EXPECTF(remove(own[i]) == 0, "cannot remove %s", own[i]);
+    }
+    printf("slangptest: directive words: %d checks failed\n", failures - before);
+}
+
+/* Three changed parameters into a buffer of every size from 1 byte to more than enough */
+static void shortBuffers(void) {
+    static const char full[] = "TINT=0.25;X=0.75;EDGE=0.125";
+    char names[3][SLANG_NAME] = {"TINT", "X", "EDGE"};
+    int before = failures;
+    if (!writeShader(names, 3) || !apply(full, 3, "a short buffer")) {
+        return;
+    }
+    for (size_t cap = 1; cap <= sizeof(full) + 1; cap++) {
+        char out[sizeof(full) + 8];
+        size_t want = 0; /* the text's length up to the last item's end that fits */
+        for (size_t i = 1; i < sizeof(full) && i < cap; i++) {
+            want = full[i] == ';' || full[i] == '\0' ? i : want;
+        }
+        memset(out, '!', sizeof(out));
+        slangParamsText(&preset, out, cap);
+        const char* end = memchr(out, '\0', cap);
+        EXPECTF(end != NULL, "a short buffer, %zu bytes: no end", cap);
+        if (end != NULL) {
+            EXPECTF((size_t)(end - out) == want && memcmp(out, full, want) == 0,
+                    "a short buffer, %zu bytes: '%s', want '%.*s'", cap, out, (int)want, full);
+        }
+        size_t past = 0;
+        for (size_t i = cap; i < sizeof(out); i++) {
+            past += out[i] != '!';
+        }
+        EXPECTF(past == 0, "a short buffer, %zu bytes: %zu written past them", cap, past);
+    }
+    printf("slangptest: short buffers: %d checks failed\n", failures - before);
+}
+
+/* No texture's name from the uniform in a buffer of `cap` bytes, which stays as it was */
+static void noSize(const char* member, size_t cap) {
+    char out[SLANG_NAME + 1] = "";
+    memset(out, '!', SLANG_NAME);
+    int got = slangSizeTexture(member, out, cap);
+    EXPECTF(!got && strspn(out, "!") == SLANG_NAME, "'%s', a buffer of %zu bytes: %d and '%s', want 0, unchanged",
+            member, cap, got, out);
+}
+
+/* The uniform is the size of the texture `want`: in a buffer the name just fits, not in a shorter one */
+static void sizeOf(const char* member, const char* want) {
+    char out[SLANG_NAME + 1] = "";
+    size_t cap = strlen(want) + 1;
+    memset(out, '!', SLANG_NAME);
+    int got = slangSizeTexture(member, out, cap);
+    EXPECTF(got && strcmp(out, want) == 0, "%s: the texture '%s', want '%s'", member, got ? out : "", want);
+    EXPECTF(strspn(out + cap, "!") == SLANG_NAME - cap, "%s: written past a buffer of %zu bytes", member, cap);
+    while (cap-- > 0) {
+        noSize(member, cap);
+    }
+}
+
+static void sizeNames(void) {
+    int before = failures;
+    sizeOf("PassOutputSize0", "PassOutput0");
+    sizeOf("PassOutputSize12", "PassOutput12");
+    sizeOf("OriginalHistorySize1", "OriginalHistory1");
+    sizeOf("PassFeedbackSize0", "PassFeedback0");
+    sizeOf("SourceSize", "Source");
+    sizeOf("BlurSize", "Blur");
+    sizeOf("PassOutput0Size", "PassOutput0");
+    noSize("Size", SLANG_NAME);
+    noSize("PassOutputSize0x", SLANG_NAME);
+    noSize("FrameCount", SLANG_NAME);
+    noSize("", SLANG_NAME);
+    printf("slangptest: size names: %d checks failed\n", failures - before);
+}
+
+int main(void) {
+    longTexts();
+    items();
+    byteOrderMarks();
+    references();
+    subdirectory();
+    values();
+    refusals();
+    lineNumbers();
+    parameterLines();
+    formatAndNameLines();
+    blockComments();
+    commentEnds();
+    spacedDirectives();
+    directiveWords();
+    shortBuffers();
+    sizeNames();
+    slangFree(&preset);
+    EXPECTF(remove(SCRATCH) == 0, "cannot remove %s", SCRATCH);
+    printf("slangptest: %d checks, %d failed\n", checks, failures);
+    return failures != 0;
+}

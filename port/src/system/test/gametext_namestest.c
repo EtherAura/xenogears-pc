@@ -314,6 +314,22 @@ static int edges(void) {
     int n = gtNamesApply((const uint8_t*)escaped, GT_SCOPE_FIELD, &codec, (uint8_t*)out, sizeof out);
     snprintf(why, sizeof why, "an escape with a zero argument: %d bytes", n);
     CHECK(n == 8 && !memcmp(out, "\x0F\x05\x00" "Kohr", 8));
+    /* escape 0B takes two bytes: the name right after it changes, and a 0 after it ends the text (what follows that
+     * is another text's) */
+    n = gtNamesApply((const uint8_t*)"\x0F\x0B" "Corl", GT_SCOPE_FIELD, &codec, (uint8_t*)out, sizeof out);
+    snprintf(why, sizeof why, "a name after 0F 0B: %d bytes", n);
+    EXPECT(n == 7 && !memcmp(out, "\x0F\x0B" "Kohr", 7));
+    static const char ended[] = "Corl\x0F\x0B\x00" "Corl";
+    n = gtNamesApply((const uint8_t*)ended, GT_SCOPE_FIELD, &codec, (uint8_t*)out, sizeof out);
+    snprintf(why, sizeof why, "0F 0B at the text's end: %d bytes", n);
+    EXPECT(n == 7 && !memcmp(out, "Kohr\x0F\x0B", 7));
+    /* an escape the printer never gets past: the text as it is, whole, wherever its name is */
+    static const char* const unknown[] = {"\x0F\x10\x11" "Corl", "Corl\x0F\x10\x11", "Corl\x0F\xFF\x11"};
+    for (int i = 0; i < 3; i++) {
+        n = gtNamesApply((const uint8_t*)unknown[i], GT_SCOPE_FIELD, &codec, (uint8_t*)out, sizeof out);
+        snprintf(why, sizeof why, "an unknown escape, text %d: %d bytes", i, n);
+        EXPECT(n == 0);
+    }
     /* a letter the font has no glyph for: the disc's text, whole */
     lacking = 'K';
     CHECK(same("Corl and Ov", GT_SCOPE_FIELD, "Corl and Ov"));
@@ -448,6 +464,35 @@ static int custom(void) {
     CHECK(gtNameChoice(krelian) == GT_NAME_CUSTOM && gtNameChoice(named("miang")) != GT_NAME_CUSTOM);
     gtNameSetChoice(krelian, GT_NAME_ORIGINAL); /* the spelling stays for when Custom is chosen again */
     CHECK(!strcmp(gtNameCustom(krelian), "Bobby"));
+    gtNamesSetAll(GT_NAME_DISC);
+    CHECK(!gtNamesActive());
+    return 0;
+}
+
+/* A custom spelling that is not valid UTF-8 (settings.ini edited by hand or saved in another encoding): the disc's
+ * text, and nothing read past the spelling's end. The longer spelling before each is what lies there. */
+static int malformedCustom(void) {
+    static const char* const malformed[] = {
+        "Bob\x81",    /* a stray continuation byte */
+        "K\xE3" "B",  /* a lead byte, then a plain letter */
+        "Ren\xE9" "e",
+        "K\xC1" "A",  /* a lead byte no character has */
+    };
+    int krelian = named("krelian");
+    gtNamesSetAll(GT_NAME_DISC);
+    gtNameSetChoice(krelian, GT_NAME_CUSTOM);
+    for (int i = 0; i < (int)(sizeof malformed / sizeof malformed[0]); i++) {
+        gtNameSetCustom(krelian, "Rosalinde");
+        CHECK(same("Kariel", ALL, "Rosalinde"));
+        gtNameSetCustom(krelian, malformed[i]);
+        snprintf(why, sizeof why, "malformed spelling %d, as kept", i);
+        CHECK(!strcmp(gtNameCustom(krelian), malformed[i]));
+        int kept = same("Kariel", ALL, "Kariel");
+        size_t n = strlen(why);
+        snprintf(why + n, sizeof why - n, ", malformed spelling %d", i);
+        EXPECT(kept);
+    }
+    gtNameSetCustom(krelian, "");
     gtNamesSetAll(GT_NAME_DISC);
     CHECK(!gtNamesActive());
     return 0;
@@ -620,6 +665,7 @@ int main(void) {
     if (!bad) bad = roundTrips();
     if (!bad) bad = presets();
     if (!bad) bad = custom();
+    if (!bad) bad = malformedCustom();
     if (!bad) bad = japaneseNames();
     if (!bad) bad = usText();
     if (!bad) bad = savedChoiceAcrossReleases();

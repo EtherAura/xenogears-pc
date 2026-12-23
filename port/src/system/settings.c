@@ -1,7 +1,8 @@
 /*
  * The player's settings.ini (settings.h): read on first use, kept in memory
  * line by line, so a rewrite changes only the values that changed and keeps
- * comments, blank lines and keys this build does not know.
+ * comments, blank lines, keys this build does not know and the byte order
+ * mark some editors put in front.
  */
 
 #include <SDL3/SDL.h>
@@ -37,8 +38,10 @@ typedef struct {
 static struct {
     int loaded;
     int none; /* XG_SETTINGS=none, or no pref path */
+    int unreadable; /* the file is there but could not be read: never written in this run */
     int existed;
-    char path[1024];
+    int marked; /* the file starts with byteOrderMark: in no line, written back first */
+    char* path; /* whole, however long: a cut one would name another file. Kept to the end of the run */
     Line* lines;
     int count, cap;
     int dirty;
@@ -65,6 +68,9 @@ static const char* pinned(const char* key) {
 
 static const char shaderPresetSelectionKey[] = "present_shader_user_selection";
 
+static const char byteOrderMark[] = "\xEF\xBB\xBF"; /* UTF-8's */
+static const size_t byteOrderMarkSize = sizeof(byteOrderMark) - 1;
+
 /* The settings are a few kilobytes: without memory for them nothing can go
  * on, and dropping one quietly would lose the player's change. */
 static void* need(void* p) {
@@ -90,6 +96,15 @@ static char* dup(const char* s) {
     size_t n = strlen(s) + 1;
     char* p = need(malloc(n));
     memcpy(p, s, n);
+    return p;
+}
+
+/* a with b after it, in memory of exactly that size. */
+static char* join(const char* a, const char* b) {
+    size_t n = strlen(a), m = strlen(b) + 1;
+    char* p = need(malloc(n + m));
+    memcpy(p, a, n);
+    memcpy(p + n, b, m);
     return p;
 }
 
@@ -187,7 +202,7 @@ static struct {
     char path[2048];  /* with its separator; "" for none */
     char error[2048]; /* why there is none (each caller gets it as SDL's error) */
     UserFolderMode mode;
-    char why[3200];   /* USER_FOLDER_PORTABLE_FAILED: the folder and what went wrong */
+    char why[3200];   /* USER_FOLDER_PORTABLE_FAILED: the folder, or portable.txt itself, and what went wrong */
 } uf;
 
 static int isFolderSep(char c) {
@@ -249,7 +264,8 @@ static int useFolder(const char* dir, char* why, size_t whySize) {
 
 #ifndef __ANDROID__
 /* portable.txt in base (the executable's folder, with its separator): 1 with the folder it names in
- * out (made whole), 0 when there is no such file. */
+ * out (made whole), 0 when there is no such file, -1 with uf.why when it cannot be read or the name
+ * is too long. */
 static int portableFolder(const char* base, char* out, size_t size) {
     if (base == NULL) {
         return 0;
@@ -260,10 +276,18 @@ static int portableFolder(const char* base, char* out, size_t size) {
     if (!SDL_GetPathInfo(file, &info) || info.type != SDL_PATHTYPE_FILE) {
         return 0;
     }
+    if (info.size > 65536) {
+        snprintf(uf.why, sizeof uf.why, "%s is too large (over 65536 bytes)", PORTABLE_FILE);
+        return -1;
+    }
     size_t length = 0;
-    char* text = info.size <= 65536 ? SDL_LoadFile(file, &length) : NULL; /* NUL-terminated */
+    char* text = SDL_LoadFile(file, &length); /* NUL-terminated; "" for an empty file */
+    if (text == NULL) {
+        snprintf(uf.why, sizeof uf.why, "%s cannot be read (%s)", PORTABLE_FILE, SDL_GetError());
+        return -1;
+    }
     char line[sizeof uf.path] = "";
-    for (char* at = text; at != NULL && *at != '\0';) {
+    for (char* at = text; *at != '\0';) {
         char* end = strchr(at, '\n');
         size_t n = end != NULL ? (size_t)(end - at) : strlen(at);
         char* next = at + n + (end != NULL);
@@ -282,7 +306,14 @@ static int portableFolder(const char* base, char* out, size_t size) {
             at++;
             n -= 2;
         }
-        if (n > 0 && at[0] != '#' && at[0] != ';' && n < sizeof line) {
+        if (n > 0 && at[0] != '#' && at[0] != ';') {
+            if (n >= sizeof line) { /* cut, or passed over for the next line, it would be another folder */
+                char start[64];
+                SDL_utf8strlcpy(start, at, sizeof start);
+                snprintf(uf.why, sizeof uf.why, "%s's folder name is too long (%s...)", PORTABLE_FILE, start);
+                SDL_free(text);
+                return -1;
+            }
             memcpy(line, at, n);
             line[n] = '\0';
             break;
@@ -319,7 +350,11 @@ static void userFolderResolveIn(const char* base) {
     }
 #ifndef __ANDROID__
     char folder[sizeof uf.path];
-    if (portableFolder(base, folder, sizeof folder)) {
+    int portable = portableFolder(base, folder, sizeof folder);
+    if (portable < 0) {
+        uf.mode = USER_FOLDER_PORTABLE_FAILED;
+        fprintf(stderr, "xenogears: %s: the usual save folder instead\n", uf.why);
+    } else if (portable > 0) {
         if (useFolder(folder, why, sizeof why)) {
             uf.mode = USER_FOLDER_PORTABLE;
             SDL_SetInitialized(&uf.init, true);
@@ -379,7 +414,7 @@ static void load(void) {
             st.none = 1;
             return;
         }
-        snprintf(st.path, sizeof(st.path), "%s", env);
+        st.path = dup(env);
     } else {
         char* pref = userFolder();
         if (pref == NULL) {
@@ -387,29 +422,50 @@ static void load(void) {
             st.none = 1;
             return;
         }
-        snprintf(st.path, sizeof(st.path), "%ssettings.ini", pref);
+        st.path = join(pref, "settings.ini");
         SDL_free(pref);
     }
+    char why[1280] = ""; /* SDL's text for the failed open or read, before another SDL call replaces it */
     SDL_IOStream* f = SDL_IOFromFile(st.path, "rb");
     if (f != NULL) {
         char* line;
+        int first = 1;
         st.existed = 1;
-        while ((line = readLine(f)) != NULL) {
-            size_t n = strlen(line);
-            if (n > 0 && line[n - 1] == '\n') {
-                line[--n] = '\0';
+        while (SDL_GetIOStatus(f) != SDL_IO_STATUS_ERROR && (line = readLine(f)) != NULL) {
+            char* text = line;
+            if (first && strncmp(line, byteOrderMark, byteOrderMarkSize) == 0) {
+                st.marked = 1;
+                text += byteOrderMarkSize;
             }
-            if (n > 0 && line[n - 1] == '\r') {
-                line[--n] = '\0';
+            first = 0;
+            size_t n = strlen(text);
+            if (n > 0 && text[n - 1] == '\n') {
+                text[--n] = '\0';
             }
-            parseLine(line);
+            if (n > 0 && text[n - 1] == '\r') {
+                text[--n] = '\0';
+            }
+            parseLine(text);
             free(line);
+        }
+        if (SDL_GetIOStatus(f) == SDL_IO_STATUS_ERROR) {
+            snprintf(why, sizeof(why), "%s", SDL_GetError());
+            st.unreadable = 1;
         }
         SDL_CloseIO(f);
         fprintf(stderr, "settings: %s\n", st.path);
     } else {
-        addText("# Xenogears PC port settings (port/src/system/settings.h): key=value.");
-        addText("# XG_<KEY> in the environment overrides a key for one run.");
+        snprintf(why, sizeof(why), "%s", SDL_GetError());
+        if (SDL_GetPathInfo(st.path, NULL)) {
+            st.unreadable = 1;
+        } else { /* nothing there: the first run */
+            addText("# Xenogears PC port settings (port/src/system/settings.h): key=value.");
+            addText("# XG_<KEY> in the environment overrides a key for one run.");
+        }
+    }
+    if (st.unreadable) {
+        /* A save would replace the player's file with one that lacks what could not be read. */
+        fprintf(stderr, "settings: cannot read %s (%s); settings are not saved in this run\n", st.path, why);
     }
     atexit(saveAtExit);
 }
@@ -649,17 +705,21 @@ void settingsDescribe(const char* key, const char* comment) {
 
 int settingsSave(void) {
     load();
-    if (st.none || !st.dirty) {
-        return !st.none;
+    if (st.none || st.unreadable) {
+        return 0;
     }
-    char tmp[1100];
-    snprintf(tmp, sizeof(tmp), "%s.tmp", st.path);
+    if (!st.dirty) {
+        return 1;
+    }
+    char* tmp = join(st.path, ".tmp");
     SDL_IOStream* f = SDL_IOFromFile(tmp, "wb");
     if (f == NULL) {
         fprintf(stderr, "settings: cannot write %s\n", tmp);
+        free(tmp);
         return 0;
     }
     int ok=1;
+    if (st.marked) ok=SDL_WriteIO(f,byteOrderMark,byteOrderMarkSize)==byteOrderMarkSize;
     for (int i = 0; ok && i < st.count; i++) {
         const Line* l = &st.lines[i];
         if (l->key != NULL) {
@@ -676,8 +736,10 @@ int settingsSave(void) {
     if (!ok || !SDL_RenamePath(tmp, st.path)) {
         fprintf(stderr, "settings: cannot replace %s\n", st.path);
         SDL_RemovePath(tmp);
+        free(tmp);
         return 0;
     }
+    free(tmp);
     if (!st.existed) {
         st.existed = 1;
         fprintf(stderr, "settings: wrote %s\n", st.path);

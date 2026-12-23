@@ -11,7 +11,8 @@
  * A shader is GLSL 4.50 with the format's own lines: #include "file" (expanded
  * here), #pragma stage vertex|fragment (the lines before the first stage go
  * to both), #pragma name, #pragma format and
- * #pragma parameter NAME "description" initial minimum maximum [step].
+ * #pragma parameter NAME "description" initial minimum maximum [step]. Spaces
+ * may follow the #. Inside a block comment these lines are text like any other.
  */
 
 #include "shaderchain.h"
@@ -64,9 +65,12 @@ static char* readFile(const char* path, size_t* size) {
     if (data == NULL) {
         return NULL;
     }
+    /* the UTF-8 byte order mark some editors put first is not text */
+    size_t mark = n >= 3 && memcmp(data, "\xEF\xBB\xBF", 3) == 0 ? 3 : 0;
+    n -= mark;
     char* text = malloc(n + 1);
     if (text != NULL) {
-        memcpy(text, data, n);
+        memcpy(text, data + mark, n);
         text[n] = '\0';
     }
     SDL_free(data);
@@ -118,17 +122,6 @@ static char* trim(char* s) {
     char* e = s + strlen(s);
     while (e > s && isspace((unsigned char)e[-1])) {
         *--e = '\0';
-    }
-    return s;
-}
-
-/* A value without its quotes. */
-static char* unquote(char* s) {
-    s = trim(s);
-    size_t n = strlen(s);
-    if (n >= 2 && s[0] == '"' && s[n - 1] == '"') {
-        s[n - 1] = '\0';
-        s++;
     }
     return s;
 }
@@ -215,6 +208,7 @@ static int readPreset(SlangPreset* p, Keys* k, const char* path, int depth) {
     }
     char dir[1024];
     dirOf(path, dir, sizeof(dir));
+    Keys own = {0}; /* this file's keys, set over the referenced ones at the end */
     int ok = 1;
     char* line = text;
     while (line != NULL && ok) {
@@ -224,19 +218,24 @@ static int readPreset(SlangPreset* p, Keys* k, const char* path, int depth) {
         }
         char* s = trim(line);
         if (strncmp(s, "#reference", 10) == 0) {
-            /* the referenced preset's keys first, this file's over them */
+            /* the path: the text inside its quotes, or the whole line */
+            char* rel = trim(s + 10);
             char ref[1024];
-            joinPath(dir, unquote(s + 10), ref, sizeof(ref));
+            joinPath(dir, rel[0] == '"' ? presetValue(rel) : rel, ref, sizeof(ref));
             ok = readPreset(p, k, ref, depth + 1);
         } else {
             char* eq = strchr(s, '=');
             if (s[0] != '#' && s[0] != '\0' && eq != NULL) {
                 *eq = '\0';
-                setKey(k, trim(s), presetValue(eq + 1), dir);
+                setKey(&own, trim(s), presetValue(eq + 1), dir);
             }
         }
         line = next;
     }
+    for (int i = 0; i < own.count && ok; i++) {
+        setKey(k, own.keys[i].key, own.keys[i].value, own.keys[i].dir);
+    }
+    free(own.keys);
     free(text);
     return ok;
 }
@@ -258,6 +257,41 @@ static void put(Buf* b, const char* s, size_t n) {
     b->data[b->len] = '\0';
 }
 
+/* Whether a shader's line (n bytes at s) ends inside a block comment, given
+ * whether it begins inside one. A // comment and text in quotes open none;
+ * inside a comment only its end counts. */
+static int endsInComment(const char* s, size_t n, int inside) {
+    int quoted = 0;
+    for (size_t i = 0; i < n; i++) {
+        char next = i + 1 < n ? s[i + 1] : '\0';
+        if (inside) {
+            if (s[i] == '*' && next == '/') {
+                inside = 0;
+                i++;
+            }
+        } else if (s[i] == '"') {
+            quoted = !quoted;
+        } else if (!quoted && s[i] == '/' && next == '/') {
+            break;
+        } else if (!quoted && s[i] == '/' && next == '*') {
+            inside = 1;
+            i++; /* (its star is not also its end's) */
+        }
+    }
+    return inside;
+}
+
+/* The text after the word s starts with; NULL for another word, a longer one too. */
+static char* afterWord(char* s, const char* word) {
+    size_t n = strlen(word);
+    return strncmp(s, word, n) != 0 || isalnum((unsigned char)s[n]) || s[n] == '_' ? NULL : s + n;
+}
+
+/* The same for a directive's word: GLSL allows spaces and tabs after its #. */
+static char* afterDirective(char* s, const char* word) {
+    return s[0] == '#' ? afterWord(s + 1 + strspn(s + 1, " \t"), word) : NULL;
+}
+
 static int expand(SlangPreset* p, const char* path, Buf* out, int depth) {
     if (depth > MAX_DEPTH) {
         fail(p, "%s: #include nested too deeply", path);
@@ -272,16 +306,20 @@ static int expand(SlangPreset* p, const char* path, Buf* out, int depth) {
     dirOf(path, dir, sizeof(dir));
     int ok = 1;
     int lineNo = 0;
+    int inside = 0; /* the line begins inside a block comment: it is text */
+    int reopen = 0; /* and the comment's start went with the #include line above */
     char* s = text;
     while (*s != '\0' && ok) {
         char* end = strchr(s, '\n');
         size_t n = end != NULL ? (size_t)(end - s) : strlen(s);
         lineNo++;
-        const char* t = s;
+        char* t = s;
         while (t < s + n && (*t == ' ' || *t == '\t')) {
             t++;
         }
-        if (strncmp(t, "#include", 8) == 0) {
+        int include = !inside && afterDirective(t, "include") != NULL;
+        inside = endsInComment(s, n, inside);
+        if (include) {
             char name[1024];
             const char* q1 = memchr(t, '"', (size_t)(s + n - t));
             const char* q2 = q1 != NULL ? memchr(q1 + 1, '"', (size_t)(s + n - q1 - 1)) : NULL;
@@ -302,9 +340,13 @@ static int expand(SlangPreset* p, const char* path, Buf* out, int depth) {
             m = snprintf(mark, sizeof(mark), "#line %d \"%s\"\n", lineNo + 1, path);
             put(out, mark, (size_t)m);
         } else {
+            if (reopen) {
+                put(out, "/*", 2);
+            }
             put(out, s, n);
             put(out, "\n", 1);
         }
+        reopen = include && inside;
         s = end != NULL ? end + 1 : s + n;
     }
     free(text);
@@ -358,6 +400,17 @@ static void pragmaParameter(SlangPreset* p, const char* line) {
     e->step = got >= 4 ? v[3] : 0;
 }
 
+/* A #pragma's value: the text up to a comment, which GLSL does not count to it. */
+static char* pragmaValue(char* s) {
+    for (char* c = s; *c != '\0'; c++) {
+        if (c[0] == '/' && (c[1] == '/' || c[1] == '*')) {
+            *c = '\0';
+            break;
+        }
+    }
+    return trim(s);
+}
+
 /* The shader's text split into its stages, the pass's #pragma name/format
  * taken, the parameters added to the preset. */
 static int loadShader(SlangPreset* p, SlangPass* pass) {
@@ -376,6 +429,8 @@ static int loadShader(SlangPreset* p, SlangPass* pass) {
     }
     Buf stage[2] = {{0}, {0}};
     int current = -1; /* -1: both */
+    int inside = 0;   /* the line begins inside a block comment: it is text */
+    int reopen = 0;   /* and the comment's start went with the line above, removed */
     char* s = all.data;
     while (s != NULL && *s != '\0') {
         char* end = strchr(s, '\n');
@@ -384,11 +439,13 @@ static int loadShader(SlangPreset* p, SlangPass* pass) {
         snprintf(line, sizeof(line), "%.*s", (int)(n < sizeof(line) - 1 ? n : sizeof(line) - 1), s);
         char* t = trim(line);
         int keep = 1;
-        if (strncmp(t, "#pragma", 7) == 0) {
-            char* w = trim(t + 7);
-            if (strncmp(w, "stage", 5) == 0) {
-                char* st = trim(w + 5);
-                current = strncmp(st, "vertex", 6) == 0 ? 0 : strncmp(st, "fragment", 8) == 0 ? 1 : -2;
+        char* w = inside ? NULL : afterDirective(t, "pragma");
+        if (w != NULL) {
+            w = trim(w);
+            char* v; /* the text after its word */
+            if ((v = afterWord(w, "stage")) != NULL) {
+                char* st = trim(v);
+                current = afterWord(st, "vertex") != NULL ? 0 : afterWord(st, "fragment") != NULL ? 1 : -2;
                 if (current == -2) {
                     fail(p, "%s: unknown #pragma stage %s", pass->path, st);
                     free(all.data);
@@ -397,29 +454,34 @@ static int loadShader(SlangPreset* p, SlangPass* pass) {
                     return 0;
                 }
                 keep = 0;
-            } else if (strncmp(w, "name", 4) == 0 && isspace((unsigned char)w[4])) {
+            } else if ((v = afterWord(w, "name")) != NULL) {
                 if (pass->alias[0] == '\0') {
-                    snprintf(pass->alias, sizeof(pass->alias), "%s", trim(w + 4));
+                    snprintf(pass->alias, sizeof(pass->alias), "%s", pragmaValue(v));
                 }
                 keep = 0;
-            } else if (strncmp(w, "format", 6) == 0) {
-                snprintf(pass->format, sizeof(pass->format), "%s", trim(w + 6));
+            } else if ((v = afterWord(w, "format")) != NULL) {
+                snprintf(pass->format, sizeof(pass->format), "%s", pragmaValue(v));
                 keep = 0;
-            } else if (strncmp(w, "parameter", 9) == 0) {
-                pragmaParameter(p, w + 9);
+            } else if ((v = afterWord(w, "parameter")) != NULL) {
+                pragmaParameter(p, v);
                 keep = 0;
             }
         }
         /* A removed line, or one of the other stage, stays as an empty
          * one, and #line marks go to both: compile errors keep the files'
          * line numbers. */
-        int mark = strncmp(t, "#line", 5) == 0;
+        int mark = !inside && strncmp(t, "#line", 5) == 0;
         for (int k = 0; k < 2; k++) {
             if (keep && (mark || current == -1 || current == k)) {
+                if (reopen) {
+                    put(&stage[k], "/*", 2);
+                }
                 put(&stage[k], s, n);
             }
             put(&stage[k], "\n", 1);
         }
+        inside = endsInComment(s, n, inside);
+        reopen = !keep && inside;
         s = end != NULL ? end + 1 : NULL;
     }
     free(all.data);
@@ -633,17 +695,32 @@ void slangApplyParams(SlangPreset* p, const char* text) {
     if (text == NULL) {
         return;
     }
-    char buf[4096];
-    snprintf(buf, sizeof(buf), "%s", text);
-    for (char* item = strtok(buf, ";"); item != NULL; item = strtok(NULL, ";")) {
-        char* eq = strchr(item, '=');
+    /* in place, item by item: the text may be of any length */
+    const char* next;
+    for (const char* item = text; *item != '\0'; item = next) {
+        size_t n = strcspn(item, ";");
+        next = item + n + (item[n] == ';');
+        const char* eq = memchr(item, '=', n);
         if (eq == NULL) {
             continue;
         }
-        *eq = '\0';
-        SlangParam* e = findParam(p, trim(item));
+        const char* end = eq;
+        while (item < end && isspace((unsigned char)*item)) {
+            item++;
+        }
+        while (end > item && isspace((unsigned char)end[-1])) {
+            end--;
+        }
+        char name[SLANG_NAME];
+        size_t len = (size_t)(end - item);
+        if (len >= sizeof(name)) {
+            continue; /* no parameter's name is that long; cut, it could be another's */
+        }
+        memcpy(name, item, len);
+        name[len] = '\0';
+        SlangParam* e = findParam(p, name);
         if (e != NULL) {
-            float v = (float)atof(eq + 1);
+            float v = (float)atof(eq + 1); /* (it stops at the ';') */
             e->value = v < e->min ? e->min : v > e->max ? e->max : v;
         }
     }
@@ -663,4 +740,22 @@ void slangParamsText(const SlangPreset* p, char* out, size_t cap) {
             n += (size_t)w;
         }
     }
+}
+
+int slangSizeTexture(const char* member, char* texture, size_t cap) {
+    static const char* const numbered[] = {"OriginalHistorySize", "PassOutputSize", "PassFeedbackSize"};
+    size_t n = strlen(member), end = n; /* end: "Size"'s, the number's start */
+    while (end > 0 && isdigit((unsigned char)member[end - 1])) {
+        end--;
+    }
+    int known = end == n; /* without a number last, any texture's */
+    for (size_t i = 0; i < sizeof(numbered) / sizeof(numbered[0]); i++) {
+        known |= strlen(numbered[i]) == end && memcmp(member, numbered[i], end) == 0;
+    }
+    if (!known || end <= 4 || memcmp(member + end - 4, "Size", 4) != 0 || n - 4 >= cap) {
+        return 0;
+    }
+    memcpy(texture, member, end - 4);
+    memcpy(texture + end - 4, member + end, n - end + 1); /* the number, if any, and the end */
+    return 1;
 }

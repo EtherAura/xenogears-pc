@@ -1809,6 +1809,12 @@ void startCapture(bool gamepad, int button, int slot) {
     cap.open = true;
 }
 
+void checkCaptureTimeout() {
+    if (SDL_GetTicksNS() - cap.since > CAPTURE_TIMEOUT_NS) {
+        cap.active = false;
+    }
+}
+
 void capturePopup() {
     if (cap.open) {
         ImGui::OpenPopup("Bind");
@@ -1843,13 +1849,11 @@ void capturePopup() {
              "cannot be bound.",
              (int)(CAPTURE_TIMEOUT_NS / 1000000000ull));
     }
-    if (SDL_GetTicksNS() - cap.since > CAPTURE_TIMEOUT_NS) {
-        cap.active = false;
-    }
+    checkCaptureTimeout();
     if (cap.note[0] != '\0') {
         warning("%s", cap.note);
     }
-    if (ImGui::Button(tr("Clear"))) {
+    if (ImGui::Button(tr("Clear")) && cap.active) {
         if (cap.gamepad) {
             padSetGamepadInput(cap.button, PAD_INPUT_NONE);
         } else {
@@ -4726,10 +4730,13 @@ bool captureEvent(const SDL_Event* e) {
         cap.active = false;
         return false;
     }
+    // A minimised window still pumps events without drawing Bind. Consume the
+    // same input on expiry so the press cannot act on the menu underneath.
+    checkCaptureTimeout();
     switch (e->type) {
     case SDL_EVENT_KEY_DOWN: {
         SDL_Scancode k = e->key.scancode;
-        if (e->key.repeat) {
+        if (!cap.active || e->key.repeat) {
             return true;
         }
         if (k == SDL_SCANCODE_ESCAPE) {
@@ -4752,6 +4759,9 @@ bool captureEvent(const SDL_Event* e) {
     case SDL_EVENT_TEXT_EDITING:
         return true;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        if (!cap.active) {
+            return true;
+        }
         if (!cap.gamepad) {
             cap.active = false; /* a key was asked for: a gamepad can still back out */
             return true;
@@ -4771,7 +4781,7 @@ bool captureEvent(const SDL_Event* e) {
         if (cap.device != 0 && e->gaxis.which != cap.device) {
             return true;
         }
-        if (cap.gamepad && e->gaxis.value > 16000 &&
+        if (cap.active && cap.gamepad && e->gaxis.value > 16000 &&
             (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
             padSelectProfile(cap.profile);
             padSetGamepadInput(cap.button, e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? PAD_INPUT_LEFT_TRIGGER
@@ -4836,6 +4846,10 @@ void sectionsVulkan(void* physical, void* getInstanceProcAddr, void* instance) {
     snprintf(deviceLine, sizeof(deviceLine), "%.160s, Vulkan %u.%u.%u%s%.80s", p.deviceName,
              VK_API_VERSION_MAJOR(p.apiVersion), VK_API_VERSION_MINOR(p.apiVersion), VK_API_VERSION_PATCH(p.apiVersion),
              compat[0] ? "; " : "", compat);
+}
+
+const char* sectionsVulkanDevice() {
+    return deviceLine;
 }
 
 } // namespace menu

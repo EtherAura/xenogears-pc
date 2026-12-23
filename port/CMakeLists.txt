@@ -565,8 +565,10 @@ xg_port_test(shaderpresettest src/system/test/shaderpresettest.c PORT src/system
 # A described key's comment across unset and set: one copy in the file, a user's own comment kept (xg-qxfak).
 xg_port_test(settingstest src/system/test/settingstest.c PORT src/system/settings.c LIBS SDL3::SDL3)
 # The BIOS kanji font (system/krom.c whole, xg-5bv5a): the glyph lookup before and after a load, the blank
-# glyph, kromLoad's one buffer, "none" and the files it refuses, on synthetic images it writes (no BIOS data).
-xg_port_test(kromtest src/system/test/kromtest.c PORT src/system/settings.c LIBS SDL3::SDL3)
+# glyph, kromLoad's one buffer, "none" and the files it refuses, and the default search beside the disc (cd/setup.c's
+# cdSetupFindBios, xg-48kad), on synthetic images it writes (no BIOS data).
+xg_port_test(kromtest src/system/test/kromtest.c
+    PORT src/cd/setup.c src/cd/verify.c ${XG_DISC_PORT} src/system/settings.c LIBS SDL3::SDL3)
 xg_port_test(touchtest src/system/test/touchtest.c PORT src/system/touch.c src/system/settings.c
     LIBS SDL3::SDL3 m)
 # Touch pad settings survive an INI save and restart (xg-ccfjy).
@@ -612,11 +614,16 @@ xg_port_test(sweeplogtest src/system/test/sweeplogtest.c PORT src/system/sweeplo
 # Netplay's protocol and lockstep over a loopback pair (system/netplay_core.c).
 xg_port_test(netplaytest src/system/test/netplaytest.c PORT src/system/netplay_core.c src/system/net.c
     src/system/settings.c LIBS SDL3::SDL3 $<$<BOOL:${WIN32}>:ws2_32>)
+# Its input queue against a scripted peer (system/netplay_core.c whole; net.h and the clock are the test's own).
+xg_port_test(netplay_queuetest src/system/test/netplay_queuetest.c LIBS SDL3::SDL3)
 # host:port parsing and the address text (system/net.c), numeric addresses only: no network.
 xg_port_test(nettest src/system/test/nettest.c PORT src/system/net.c LIBS SDL3::SDL3 $<$<BOOL:${WIN32}>:ws2_32>)
 # Netplay's SETTINGS and WELCOME decoders against bad peer bytes, no socket (system/netplay_core.c).
 xg_port_test(netplay_packettest src/system/test/netplay_packettest.c PORT src/system/netplay_core.c src/system/net.c
     src/system/settings.c LIBS SDL3::SDL3 $<$<BOOL:${WIN32}>:ws2_32>)
+# --netplay host's terms from the arguments (system/netplay.c whole): a value the packet would wrap is refused.
+xg_port_test(netplayargstest src/system/test/netplayargstest.c GC PORT src/system/netplay_core.c src/system/net.c
+    src/system/settings.c src/system/minigame.c LIBS SDL3::SDL3 $<$<BOOL:${WIN32}>:ws2_32>)
 # The netplay menu's saved port and input delay clamped at load (system/netplay_settings.c).
 xg_port_test(netplay_settingstest src/system/test/netplay_settingstest.c PORT src/system/netplay_settings.c)
 # The online roster lobby's proposal check (system/netplay_launch.c whole, xg-8dmmf): a refusal's text cleared by
@@ -633,7 +640,7 @@ xg_port_test(mdec_pressworldtest src/mdec/test/pressworldtest.c PORT src/mdec/li
 xg_port_test(state_codectest src/system/test/statecodectest.c GC
     PORT src/system/statecodec.c src/system/libc.c LIBS SDL3::SDL3)
 xg_port_test(stateharnesstest src/system/test/stateharnesstest.c)
-xg_port_test(staterequesttest src/system/test/staterequesttest.c GC PORT src/system/savestate.c LIBS SDL3::SDL3)
+xg_port_test(staterequesttest src/system/test/staterequesttest.c GC LIBS SDL3::SDL3)
 # The interrupt side's and SPU's world (system/world.c) against stub parts: create, destroy, allocation failures.
 xg_port_test(system_hwworldparts src/system/test/hwworldparts.c PORT src/system/world.c)
 # LIBAPI's BIOS events (system/libapi.c, included) against stub hw calls: descriptors, delivery, TestEvent, pending.
@@ -705,8 +712,12 @@ xg_port_test(battlepacingtest_boot src/system/test/battlepacingtest.c src/system
 # hw.c's host presentation budget on the real clock (includes hw.c whole).
 xg_port_test(hostpolltest src/system/test/hostpolltest.c LIBS SDL3::SDL3 m)
 xg_port_test(cputimetest src/system/test/cputimetest.c LIBS SDL3::SDL3 m)
+# display_lock on and off, its tolerance's clamp and its re-check (xg-bjl8n; includes displaylock.c whole).
+xg_port_test(displaylocktest src/system/test/displaylocktest.c PORT src/system/settings.c LIBS SDL3::SDL3 m)
 # ps1time.c's model tables as gpuCycles and init use them (xg-ezb88; includes ps1time.c whole).
 xg_port_test(ps1timetest src/system/test/ps1timetest.c LIBS m)
+# XG_QUIT_AT's parse and what quitAtInit starts from it (xg-zqj6i; includes quit_at.c whole).
+xg_port_test(quitattest src/system/test/quitattest.c LIBS SDL3::SDL3)
 xg_port_test(imagejobtest src/gpu/test/imagejobtest.c LIBS SDL3::SDL3 Vulkan::Headers)
 # XG_TILT_RADIUS's clamp to DofConstants' 16-bit field (scene_env.h, xg-i7nb4).
 xg_port_test(scene_envtest src/gpu/test/scene_envtest.c LIBS m)
@@ -718,6 +729,8 @@ xg_port_test(gameidtest src/system/test/gameidtest.c PORT src/system/gameid.c LI
 xg_port_test(todotest src/system/test/todotest.c PORT src/system/todo.c)
 # The settings menu's dialogue text colours: entries 1 and 2 of the text CLUT (uidata.c, xg-x2q9g).
 xg_port_test(uidatatest src/system/test/uidatatest.c PORT src/system/uidata.c)
+# The word pictures' table walk and merge on tables it builds (xg-xpcqp; includes wordpictures.c whole).
+xg_port_test(wordpicturestest src/system/test/wordpicturestest.c)
 # The save folder (system/settings.h userFolder): XG_DATA_DIR, a portable copy's portable.txt, SDL's folder
 # otherwise. The test compiles settings.c in itself (each case starts from nothing).
 xg_port_test(userfoldertest src/system/test/userfoldertest.c LIBS SDL3::SDL3)
@@ -771,12 +784,17 @@ xg_port_test(modelconverttest src/game/main/test/modelconverttest.c)
 xg_port_test(trigtest src/game/main/test/trigtest.c src/game/main/trig.c src/game/main/misc.c)
 # The canonical save states' typed ranges (statetypes.c): type hashing, update, overflow, compaction.
 xg_port_test(statetypestest src/game/main/test/statetypestest.c)
+# The field loop's waits' safe point (field/resume.c with statetypes.c): the pause and the controller wait save at
+# PC_SAFE_FIELD_WAIT and a load takes that wait up; the loop's top, the menus and the other modes as before.
+xg_port_test(fieldwaitresumetest src/game/field/test/fieldwaitresumetest.c)
 # The palette fades (palette.c) on the software GTE: clamps, zero count, transparency, carry.
 xg_port_test(palettetest src/game/main/test/palettetest.c src/game/main/palette.c
     PORT src/gte/gte.c src/gte/precision.c LIBS m)
 xg_port_test(gallery_mediatest src/extras/test/mediatest.c PORT src/extras/gallery_refs.c)
 # The offset bundle reader (files.c): xgBundleParse's bounds and xgBundleMember, the sandbox stubbed.
 xg_port_test(extras_bundletest src/extras/test/bundletest.c PORT src/extras/files.c)
+# The Gear animation VM's op check (models_vm.c): xgMechaOpSafe's bounds in both copies.
+xg_port_test(extras_modelsvmtest src/extras/test/modelsvmtest.c PORT src/extras/models_vm.c)
 # The LZSS stream check (files.c): xgLzssCheck's walk and refusals, the sandbox stubbed.
 xg_port_test(extras_lzsschecktest src/extras/test/lzsschecktest.c PORT src/extras/files.c)
 # The sound file readers (files.c): xgWdsPresets' count overflow, xgSedsEffects, xgSmdsName.
@@ -786,16 +804,22 @@ xg_port_test(gallery_scenetest src/extras/test/scenetest.c PORT src/extras/galle
     LIBS SDL3::SDL3)
 xg_port_test(options_gamestatetest src/system/test/options_gamestatetest.c PORT src/system/options.c
     LIBS SDL3::SDL3)
+xg_port_test(optionstest src/system/test/optionstest.c PORT src/system/options.c LIBS SDL3::SDL3)
 
 # Gameplay tests drive real game C with synthetic state. xg_gameplay_code
-# compiles game files like the game; xg_gameplay_test is an xg_port_test of a
+# compiles game files like the game (VERSION selects another release).
+# xg_gameplay_test is an xg_port_test of a
 # test with the gameplay and settings code (PORT: more of the platform layer)
 # and, off Windows, the GAME object libraries and HOST files of the platform
 # layer it needs (GC drops the rest of each overlay).
 function(xg_gameplay_code name)
-    add_library(${name} OBJECT EXCLUDE_FROM_ALL ${ARGN})
+    cmake_parse_arguments(T "" "VERSION" "" ${ARGN})
+    if(NOT T_VERSION)
+        set(T_VERSION ${XG_VERSION})
+    endif()
+    add_library(${name} OBJECT EXCLUDE_FROM_ALL ${T_UNPARSED_ARGUMENTS})
     target_include_directories(${name} PRIVATE "${XG_GAME_ROOT}/include")
-    target_compile_definitions(${name} PRIVATE PLATFORM_PC VERSION_${XG_VERSION} _LANGUAGE_C)
+    target_compile_definitions(${name} PRIVATE PLATFORM_PC VERSION_${T_VERSION} _LANGUAGE_C)
     target_compile_options(${name} PRIVATE ${XG_GAME_OPTIONS} -ffunction-sections -fdata-sections
         $<$<BOOL:${WIN32}>:-fno-asynchronous-unwind-tables;-fno-unwind-tables>)
 endfunction()
@@ -1095,11 +1119,12 @@ xg_port_test(gameplay_menusavegridtest src/system/test/menusavegridtest.c
     $<TARGET_OBJECTS:gameplay_menusaveeligibility_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
-# Main-menu party-card digits with synthetic character and gear stats.
+# Main-menu party-card digits and play time with synthetic stats and ticks.
 xg_gameplay_code(gameplay_menupartydigits_code "${XG_GAME_ROOT}/src/menu/m_801C65F4.c")
 xg_port_test(gameplay_menupartydigitstest src/system/test/menupartydigitstest.c
     $<TARGET_OBJECTS:gameplay_menusaveeligibility_code>
     $<TARGET_OBJECTS:gameplay_menupartydigits_code>
+    $<TARGET_OBJECTS:gameplay_menuitemrecipient_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
 # Status submenu label placement and visibility with synthetic menu state.
@@ -1107,10 +1132,20 @@ xg_port_test(gameplay_statussublabeltest src/system/test/statussublabeltest.c
     $<TARGET_OBJECTS:gameplay_menucardcursor_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
-# Consumable recipient selection with synthetic party slots.
+# Consumable recipient selection and character info cards with synthetic party data.
 xg_gameplay_code(gameplay_menuitemrecipient_code "${XG_GAME_ROOT}/src/menu/m_801D3674.c")
 xg_port_test(gameplay_menuitemrecipienttest src/system/test/menuitemrecipienttest.c
     $<TARGET_OBJECTS:gameplay_menuitemrecipient_code>
+    $<TARGET_OBJECTS:gameplay_menupartydigits_code>
+    PORT src/gpu/prim.c
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+
+# Status shows character weight in kilograms in JP.
+xg_gameplay_code(gameplay_menuitemrecipient_jp_code "${XG_GAME_ROOT}/src/menu/m_801D3674.c" VERSION JP)
+xg_gameplay_code(gameplay_menupartydigits_jp_code "${XG_GAME_ROOT}/src/menu/m_801C65F4.c" VERSION JP)
+xg_port_test(gameplay_menuitemrecipienttest_jp src/system/test/menuitemrecipienttest.c VERSION JP
+    $<TARGET_OBJECTS:gameplay_menuitemrecipient_jp_code>
+    $<TARGET_OBJECTS:gameplay_menupartydigits_jp_code>
     PORT src/gpu/prim.c
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
 
@@ -1446,6 +1481,17 @@ if(MINGW)
     # Drop unused game and transport dependencies before the PE linker resolves them.
     target_compile_options(gameplay_dialoguetest PRIVATE -flto)
     target_link_options(gameplay_dialoguetest PRIVATE -flto)
+endif()
+
+# Netplay's party checks and the status line a session's end writes, on synthetic records.
+xg_gameplay_test(gameplay_netplaypartytest SOURCES src/system/test/netplaypartytest.c src/system/netplay.c
+    src/system/netplay_core.c src/system/arena.c src/system/perfectworks.c src/system/speedup.c
+    src/card/party.c src/card/saves.c)
+target_compile_definitions(gameplay_netplaypartytest PRIVATE XG_NETPLAY_PARTY_TEST)
+if(MINGW)
+    # Drop unused game and transport dependencies before the PE linker resolves them.
+    target_compile_options(gameplay_netplaypartytest PRIVATE -flto)
+    target_link_options(gameplay_netplaypartytest PRIVATE -flto)
 endif()
 
 # The stored field60slow setting the options and presets read (xg-dzg).
@@ -1814,11 +1860,21 @@ set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/system/netplay.c" APPEND PR
 xg_port_test(gametexttest src/system/test/gametexttest.c PORT src/system/gametext_font.c src/system/gametext_disc.c
     src/system/gametext_pack.c src/system/gametext_member.c src/system/gametext_sprite.c
     src/gpu/pngfast.c src/cd/verify.c ${XG_DISC_PORT} src/cd/swap.c src/system/settings.c LIBS SDL3::SDL3)
+# A text image's field sections and font on synthetic tables and sectors, no disc: gametext_disc.c included whole.
+xg_port_test(gametext_disctest src/system/test/gametext_disctest.c)
 # Bounded authored sprite placement, including aliased records and atomic fallback.
 xg_port_test(gametext_spritetest src/system/test/gametext_spritetest.c PORT src/system/gametext_sprite.c)
 # Names as the player spells them (system/gametext_names.c): a synthetic font, no disc.
 xg_port_test(gametext_namestest src/system/test/gametext_namestest.c PORT src/system/gametext_names.c
     src/system/settings.c LIBS SDL3::SDL3)
+# A growing window's size (system/gametext.c, included whole) on a made-up font, table and pack, no disc. What the
+# checks never reach is not linked, so on ELF hosts only (as seamreusetest).
+xg_port_test(gametext_windowtest src/system/test/gametext_windowtest.c GC PORT src/system/gametext_font.c
+    src/system/gametext_disc.c src/system/gametext_pack.c src/system/gametext_names.c src/extras/gallery_refs.c
+    src/cd/verify.c ${XG_DISC_PORT} src/system/settings.c LIBS SDL3::SDL3)
+# Which button symbols a text types show the player's button (game/main/dialog_buttons.c, included whole) on made-up
+# codes and strings, no disc.
+xg_port_test(dialogbuttonstest src/system/test/dialogbuttonstest.c GC)
 xg_port_test(ui_l10ntest src/ui/test/l10ntest.cpp src/ui/l10n.cpp CXX PORT src/system/settings.c
     INCLUDES "${CMAKE_BINARY_DIR}/gen" LIBS SDL3::SDL3)
 add_dependencies(ui_l10ntest ui_l10n)

@@ -59,6 +59,32 @@ int main(void) {
     put32(data + 24, 160);
     for (int size = 0; size < 174; size++) EXPECT(!xgEnemySpriteGet(data, size, 1, &b));
     EXPECT(xgEnemySpriteGet(data, sizeof(data), 1, &b) == 1);
+    put32(data + 20, 55); /* control offset inside the table */
+    EXPECT(!xgEnemySpriteGet(data, sizeof(data), 1, &b));
+    put32(data + 20, 160); /* at the control end */
+    EXPECT(!xgEnemySpriteGet(data, sizeof(data), 1, &b));
+    put32(data + 20, 159); /* the last control byte */
+    EXPECT(xgEnemySpriteGet(data, sizeof(data), 1, &b) == 1 && b.bundleOffset == 159 && b.bundleSize == 1);
+    put32(data + 20, 72);
+    put32(data + 24, 152); /* sheet inside the control data */
+    EXPECT(!xgEnemySpriteGet(data, sizeof(data), 1, &b));
+    sheet(data + 144, 1); /* the same with a well-formed sheet there */
+    put32(data + 24, 144);
+    EXPECT(!xgEnemySpriteGet(data, sizeof(data), 1, &b));
+    memset(data + 144, 0, 16);
+    put32(data + 24, 160);
+    data[0] = 0; /* entity count: 1 to 8 */
+    EXPECT(!xgEnemySpriteCount(data, sizeof(data)));
+    data[0] = 9;
+    EXPECT(!xgEnemySpriteCount(data, sizeof(data)));
+    data[0] = 4;
+    put32(data + 4, 55); /* control end inside the table */
+    EXPECT(!xgEnemySpriteCount(data, sizeof(data)));
+    put32(data + 4, 217); /* past the file */
+    EXPECT(!xgEnemySpriteCount(data, sizeof(data)));
+    put32(data + 4, 160);
+    /* Every field is back as it was. */
+    EXPECT(xgEnemySpriteGet(data, sizeof(data), 1, &b) == 1 && b.bundleOffset == 72 && b.bundleSize == 88);
     /* The VRAM wrap: the first upload (512, 3 columns) ends at exactly 0x2C0,
      * which is not past it, so the second goes there; that one ends past
      * 0x2C0, so the third goes to column 0. */

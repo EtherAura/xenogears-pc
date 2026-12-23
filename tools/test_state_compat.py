@@ -20,7 +20,7 @@ import subprocess
 import sys
 import tarfile
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase, enterModuleContext, main, skipUnless
@@ -156,6 +156,76 @@ class BothEnginesTest(TestCase):
             jp = put(separate / "xenogears", b"fixture")
             schema = put(separate / "xenogears.xgschema", schema_of("jp"))
             self.assertEqual(self.found(separate), [("jp-original", jp, schema, False)])
+
+    # What CMake's if() takes a cache's value for (None: the cache has no such option).
+    CMAKE_TRUE = ("ON", "on", "TRUE", "True", "1", "YES", "yes", "Y", "y", "2", "-1", "1.0")
+    CMAKE_FALSE = ("OFF", "off", "FALSE", "False", "0", "NO", "no", "N", "n", "IGNORE", "ignore", "NOTFOUND",
+                   "XG-NOTFOUND", "", None)
+
+    @staticmethod
+    def put_cache(folder: Path, engine: str | None, **options: str | None) -> None:
+        """A US build folder's cache: XG_ENGINE and these BOOL options, each as it was given to CMake."""
+        lines = ["XG_VERSION:STRING=US"] + ([f"XG_ENGINE:STRING={engine}"] if engine else [])
+        lines += [f"{name}:BOOL={value}" for name, value in options.items() if value is not None]
+        put(folder / "CMakeCache.txt", "\n".join(lines) + "\n")
+
+    @staticmethod
+    def put_parts(folder: Path) -> tuple[Path, list[tuple], list[tuple]]:
+        """An executable with every part's schema beside it: it, the US configurations and the Japanese ones."""
+        exe = put(folder / "xenogears", b"fixture")
+        us, jp = ([(f"{region}-{engine}", exe, put(folder / f"{name}{suffix}.xgschema", schema_of(region)), True)
+                   for engine, name in cs.ENGINES.items()] for region, suffix in (("us", ""), ("jp", "-jp")))
+        return exe, us, jp
+
+    def test_four_parts_by_every_true_spelling(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            exe, us, jp = self.put_parts(root)
+            for value in self.CMAKE_TRUE:
+                self.put_cache(root, "both", XG_BOTH_RELEASES=value)
+                for target in (root, exe):
+                    with self.subTest(value=value, target=target.name):
+                        self.assertEqual(self.found(target), us + jp)
+                        self.assertEqual(self.found(target, region="us"), us)
+                        self.assertEqual(self.found(target, region="jp"), jp)
+
+    def test_us_parts_alone_by_every_false_spelling(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            exe, us, _ = self.put_parts(root)  # the Japanese schemas are an earlier configuration's
+            for value in self.CMAKE_FALSE:
+                self.put_cache(root, "both", XG_BOTH_RELEASES=value)
+                for target in (root, exe):
+                    with self.subTest(value=value, target=target.name):
+                        self.assertEqual(self.found(target), us)
+                        with self.assertRaisesRegex(cs.CorpusError, "no JP parts"):
+                            cs.resolve_builds(target, region="jp")
+
+    def test_both_releases_without_both_engines_is_not_four_parts(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            exe, us, _ = self.put_parts(root)
+            for engine in ("original", None):
+                for value in self.CMAKE_TRUE:
+                    self.put_cache(root, engine, XG_BOTH_RELEASES=value)
+                    for target in (root, exe):
+                        with self.subTest(engine=engine, value=value, target=target.name):
+                            self.assertEqual(self.found(target), [("us-original", exe, us[0][2], False)])
+
+    def test_half_of_a_build_is_refused_by_every_true_spelling(self):
+        with TemporaryDirectory() as t:
+            half = Path(t) / "enhanced"
+            exe = put(half / "xenogears-enhanced", b"fixture")
+            schema = put(half / "state_schema.json", schema_of("us"))
+            for value in self.CMAKE_TRUE:
+                self.put_cache(half, "enhanced", XG_ENGINE_PART=value)
+                with self.subTest(value=value):
+                    with self.assertRaisesRegex(cs.CorpusError, "give the build around it"):
+                        cs.resolve_builds(half)
+            for value in self.CMAKE_FALSE:
+                self.put_cache(half, "enhanced", XG_ENGINE_PART=value)
+                with self.subTest(value=value):
+                    self.assertEqual(self.found(half), [("us-enhanced", exe, schema, False)])
 
     def test_installed_jp_schemas_need_both_jp_parts(self):
         with TemporaryDirectory() as t, patch("state_schema.sections") as sections:
@@ -1677,6 +1747,25 @@ assert sys.stdin.read() == ""
                         sp.require_result(outcome)
 
 
+STATE_KEY_BYTES = bytes(range(32))
+KEY_CASES = ("file", "absent", "none", "missing")
+
+
+def state_key_options(out: Path, case: str) -> dict:
+    # Even when unrequested, a sibling of states/ must not travel with the case.
+    key = put(out / "state.key", STATE_KEY_BYTES)
+    if case == "absent":
+        return {}
+    if case == "none":
+        return {"XG_STATE_KEY": "none"}
+    return {"XG_STATE_KEY": str(out / "missing.key" if case == "missing" else key)}
+
+
+def state_key_uploads(files: dict[str, bytes]) -> list[str]:
+    # Catch a stray copy under another name without including file contents in assertion failures.
+    return [path for path, data in files.items() if Path(path).name == "state.key" or data == STATE_KEY_BYTES]
+
+
 class PlatformPackagesTest(TestCase):
     """What the platform gate takes out of a desktop package: one executable with both engines and each engine's
     schema (a release's), or an executable per engine (the releases before it, whose packages the gate still
@@ -1831,6 +1920,103 @@ class PlatformPackagesTest(TestCase):
             prefix = str((Path(t) / "prefix").resolve())
         self.assertEqual(seen, [(["wine", str(exe)], engine, prefix) for engine in (*BOTH, None)])
 
+    def test_windows_guest_state_key(self):
+        for case in KEY_CASES:
+            with self.subTest(case=case), TemporaryDirectory() as t:
+                out = Path(t) / "run"
+                env = {"XG_STATE_DIR": str(out / "states"), "XG_PAD_SCRIPT": str(put(out / "pad.txt")),
+                       "XG_DISC2": "/host/disc2.cue", **state_key_options(out, case)}
+                inputs, scripts = [], []
+
+                def powershell(script, **kwargs):
+                    scripts.append(script)
+                    return SimpleNamespace(stderr="", returncode=0)
+
+                def transfer(source, dest):
+                    if Path(source).name == "inputs.tar":
+                        job = PureWindowsPath(dest.removeprefix("guest:")).parent
+                        inputs.append((job, Path(source).read_bytes()))
+                    else:
+                        self.assertEqual(Path(dest).name, "outputs.tar")
+                        with tarfile.open(dest, "w") as archive:
+                            for name in ("states", "cards"):
+                                archive.add(out / name, arcname=name)
+
+                guest = object.__new__(sr.Windows)
+                guest.root, guest.discs = PureWindowsPath("C:/work"), PureWindowsPath("D:/discs")
+                guest.host, guest.vulkan_driver, guest.transfer = "guest", None, transfer
+                guest.install = lambda *_: guest.root / "installed"
+                guest.powershell = powershell
+                args = (Path("game.zip"), "a" * 64, Path("game.exe"), out, Path("disc1.cue"), 10, env)
+                if case == "missing":
+                    with self.assertRaises(cs.CorpusError):
+                        guest.play(*args)
+                    self.assertEqual(len(inputs), 0)
+                    continue
+                self.assertEqual(guest.play(*args), 0)
+                ((job, data),) = inputs
+                self.assertEqual(job.parent, guest.root)
+                self.assertIn(f"Remove-Item -Recurse -Force -LiteralPath {guest.literal(job)}", scripts)
+                with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+                    files = {m.name: archive.extractfile(m).read() for m in archive if m.isfile()}
+                options = json.loads(files["case.json"])["env"]
+                self.assertNotIn(str(out / "state.key"), options.values())
+                self.assertEqual(state_key_uploads(files), ["state.key"] if case == "file" else [])
+                if case == "file":
+                    self.assertTrue(files["state.key"] == STATE_KEY_BYTES)
+                    self.assertEqual(options["XG_STATE_KEY"], str(job / "state.key"))
+                elif case == "none":
+                    self.assertEqual(options["XG_STATE_KEY"], "none")
+                else:
+                    self.assertNotIn("XG_STATE_KEY", options)
+
+    @staticmethod
+    def freebsd_guest():
+        empty = io.BytesIO()
+        tarfile.open(fileobj=empty, mode="w").close()
+        sent, files = [], {}
+
+        def ssh(*command, data=None, check=True, timeout=120):
+            sent.append(command)
+            if command[:2] == ("sh", "-c"):
+                files[command[4]] = data
+            out = {"mktemp": b"/guest/work/case.1\n", "tar": empty.getvalue()}.get(command[0], b"")
+            return SimpleNamespace(stdout=out, stderr=b"", returncode=1 if command[0] in ("sha256", "cat") else 0)
+
+        guest = object.__new__(sr.FreeBSD)
+        guest.root, guest.discs, guest.ssh = Path("/guest/work"), Path("/guest/discs"), ssh
+        guest.launcher = ["xvfb-run", "-a"]
+        return guest, sent, files
+
+    def test_freebsd_guest_state_key(self):
+        for case in KEY_CASES:
+            with self.subTest(case=case), TemporaryDirectory() as t:
+                root = Path(t)
+                out = root / "run"
+                guest, sent, files = self.freebsd_guest()
+                env = {"XG_STATE_DIR": str(out / "states"), "XG_PAD_SCRIPT": str(put(out / "pad.txt")),
+                       "XG_DISC2": "/host/jp2/disc2.cue", **state_key_options(out, case)}
+                args = (put(root / "game"), put(root / "game.xgschema"), out, Path("/host/jp1/disc1.cue"), 10, env)
+                if case == "missing":
+                    with self.assertRaises(cs.CorpusError):
+                        guest.play(*args)
+                    self.assertFalse(any(c[0] == "timeout" for c in sent))
+                    continue
+                self.assertEqual(guest.play(*args), 0)
+                (game,) = [c for c in sent if c[0] == "timeout"]
+                dest = "/guest/work/case.1/state.key"
+                self.assertIn(("rm", "-rf", "/guest/work/case.1"), sent)
+                self.assertNotIn(str(out / "state.key"), " ".join(game))
+                keys = [arg for arg in game if arg.startswith("XG_STATE_KEY=")]
+                self.assertEqual(state_key_uploads(files), [dest] if case == "file" else [])
+                if case == "file":
+                    self.assertTrue(files[dest] == STATE_KEY_BYTES)
+                    self.assertEqual(keys, [f"XG_STATE_KEY={dest}"])
+                    upload = next(i for i, cmd in enumerate(sent) if cmd[-1] == dest and cmd[0] == "sh")
+                    self.assertIn(("chmod", "600", dest), sent[upload + 1:sent.index(game)])
+                else:
+                    self.assertEqual(keys, ["XG_STATE_KEY=none"] if case == "none" else [])
+
     def test_the_freebsd_guest_gets_the_engine_and_its_schema_beside_the_one_executable(self):
         with TemporaryDirectory() as t:
             root = Path(t)
@@ -1838,18 +2024,7 @@ class PlatformPackagesTest(TestCase):
             schemas = {engine: put(root / "jp" / f"{name}.xgschema", schema_of("jp"))
                        for engine, name in cs.ENGINES.items()}
             pad = put(root / "pad.txt", "0 0000\n")
-            empty = io.BytesIO()
-            tarfile.open(fileobj=empty, mode="w").close()
-            sent = []
-
-            def ssh(*command, data=None, check=True, timeout=120):
-                sent.append(command)
-                out = {"mktemp": b"/guest/work/case.1\n", "tar": empty.getvalue()}.get(command[0], b"")
-                return SimpleNamespace(stdout=out, stderr=b"", returncode=1 if command[0] in ("sha256", "cat") else 0)
-
-            guest = object.__new__(sr.FreeBSD)
-            guest.root, guest.discs, guest.ssh = Path("/guest/work"), Path("/guest/discs"), ssh
-            guest.launcher = ["xvfb-run", "-a"]
+            guest, sent, _ = self.freebsd_guest()
             folder = f"/guest/work/{cs.sha256(exe)}"
             for engine in BOTH:
                 sent.clear()
@@ -1874,12 +2049,14 @@ class AndroidRunnerTest(TestCase):
            "files/xenogears.env\nloader: libxenogears-enhanced-us.so at 0x200001000000\n"
            "quit at: vblank 10 (XG_QUIT_AT)\nloader: the game returned 0\n")
 
-    def device(self, root: Path, log: str):
+    def device(self, root: Path, log: str, *, pushed: dict | None = None):
         sent, envs, state = [], [], {"files": False, "picker": False}
         top = "  topResumedActivity=ActivityRecord{1a2b u0 %s t9}"
 
         def adb(*args, check=True, timeout=120):
             sent.append(args)
+            if args[0] == "push" and pushed is not None and not Path(args[1]).is_dir():
+                pushed[args[2]] = Path(args[1]).read_bytes()
             if args[0] == "push" and args[2].endswith("/xenogears.env"):
                 envs.append(Path(args[1]).read_text())
             if args[0] != "shell":
@@ -1915,6 +2092,45 @@ class AndroidRunnerTest(TestCase):
         env = {"XG_STATE_DIR": str(root / "run" / "states"), "XG_PAD_SCRIPT": str(put(root / "pad.txt", "0 0000\n")),
                "XG_DISC2": str(root / "us2" / "disc.cue"), "XG_FIELD": "13"}
         return android, sent, envs, env
+
+    def test_android_guest_state_key(self):
+        for case in KEY_CASES:
+            with self.subTest(case=case), TemporaryDirectory() as t:
+                root = Path(t)
+                out = root / "run"
+                pushed = {}
+                android, sent, envs, env = self.device(root, self.LOG, pushed=pushed)
+                env.update(state_key_options(out, case))
+                # Cached discs do not trigger a second chown and restorecon.
+                android.discs = {root / name / "disc.cue" for name in ("us1", "us2")}
+                args = (put(root / "app.apk"), "us", "enhanced", out, root / "us1/disc.cue", 10, env)
+                if case == "missing":
+                    with self.assertRaises(cs.CorpusError):
+                        android.play(*args)
+                    self.assertFalse(envs)
+                    continue
+                self.assertEqual(android.play(*args), 0)
+                (text,) = envs
+                self.assertNotIn(str(out / "state.key"), text)
+                options = dict(line.split("=", 1) for line in text.splitlines())
+                raw = Path(options["XG_STATE_DIR"]).parent
+                self.assertEqual(raw.parent, Path(android.root))
+                self.assertIn(("shell", f"rm -rf {raw} {sr.ANDROID_FILES}/xenogears.env"), sent)
+                dest = str(raw / "state.key")
+                self.assertEqual(state_key_uploads(pushed), [dest] if case == "file" else [])
+                if case == "file":
+                    self.assertTrue(pushed[dest] == STATE_KEY_BYTES)
+                    self.assertEqual(options["XG_STATE_KEY"], dest)
+                    upload = sent.index(("push", str((out / "state.key").resolve()), dest))
+                    launch = sent.index(("shell", f"am start -W -n {sr.ANDROID_ACTIVITY}"), upload)
+                    setup = sent[upload + 1:launch]
+                    self.assertIn(("shell", f"chmod 600 {dest}"), setup)
+                    self.assertIn(("shell", f"chown -R 10123:10123 {android.root}"), setup)
+                    self.assertIn(("shell", f"restorecon -RF {android.root}"), setup)
+                elif case == "none":
+                    self.assertEqual(options["XG_STATE_KEY"], "none")
+                else:
+                    self.assertNotIn("XG_STATE_KEY", options)
 
     def test_options_in_the_apps_own_folder_and_no_extras(self):
         with TemporaryDirectory() as t:
@@ -2433,7 +2649,7 @@ class AslrTest(TestCase):
             states = Path(env["XG_STATE_DIR"])
             put(states / "slot1.xgs", BothEnginesTest.state(0))
             put(states / "schemas" / f"{'11' * 8}.xgschema", b"XGSCHEMA")
-            put(out / "port.log", "state: saving slot1.xgs at vblank 1010\nstate: State saved (slot 1)\n")
+            put(out / "port.log", f"state: saving {line}\nstate: State saved (slot 1)\n")
             put(out / "invariants.log", "v 1011 m 1 gs 1\n")
             put(out / "sweep.log", "F 1010 0\nF 1011 1\n")
             return 0
@@ -2447,10 +2663,25 @@ class AslrTest(TestCase):
                 patch.object(cs.sc, "read_state", return_value=(header, b"")):
             root = Path(t)
             build = cs.Build("us", "original", root / "xenogears", None)
-            work = root / "work"
-            rec = cs.make_case(build, case, work, None, verify=False)
-            self.assertEqual((rec["asked"], rec["vblank"]), (1000, 1010))
-            self.assertEqual((work / "out" / "sweep.log").read_text().splitlines(), ["F 1011 1"])
+            work = root / "work dir"
+            slot = work / "w" / "states" / "slot1.xgs"
+            for line in (
+                "slot1.xgs at vblank 1010",
+                f"{slot.as_posix()} at vblank 1010 (audio dump frame 1234)",
+                f"{PureWindowsPath(slot)} at vblank 1010 (audio dump frame 1234), with the safe point of vblank 1005",
+            ):
+                with self.subTest(line=line):
+                    rec = cs.make_case(build, case, work, None, verify=False)
+                    self.assertEqual((rec["asked"], rec["vblank"]), (1000, 1010))
+                    self.assertEqual((work / "out" / "sweep.log").read_text().splitlines(), ["F 1011 1"])
+            for line in (
+                "otherslot1.xgs at vblank 1010",
+                "states/otherslot1.xgs at vblank 1010",
+                "states/\nslot1.xgs at vblank 1010",
+                "work dir/\nstates/slot1.xgs at vblank 1010",
+            ):
+                with self.subTest(line=line), self.assertRaisesRegex(cs.CorpusError, r"no slot saved \(asked at 1000\)"):
+                    cs.make_case(build, case, work, None, verify=False)
 
     def test_writer_reports_wine_desktop_failure_before_saving(self):
         def game(out, image, quit_at, env):

@@ -69,9 +69,11 @@ int pcMinigameComSides(int game) {
     /* the card game's and rock-paper-scissors' second side has the game's own COM (the card players, the
      * husband); every other COM is the port's (port/src/game/field/minigame_field.c) */
     static const unsigned char sides[MINIGAME_COUNT] = {
-        [MINIGAME_CARDS] = 2,
+        [MINIGAME_CARDS] = 3,
         [MINIGAME_RPS] = 3,
         [MINIGAME_METRONOME] = 3,
+        [MINIGAME_POP] = 3,
+        [MINIGAME_BALLOONS] = 3,
     };
     return game >= 0 && game < MINIGAME_COUNT ? sides[game] : 0;
 }

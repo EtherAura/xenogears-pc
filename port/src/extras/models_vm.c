@@ -219,15 +219,25 @@ int xgMechaScan(const uint16_t* program, int words, int battle, xgMechaScanFn fn
 
 /* ---- parameters the interpreters index arrays with, unchecked ------------------------------ */
 
-/* An id as getMechaBitfieldForAnim maps it: the special codes (0xF7-0xFF)
- * name mechas the copy keeps in range, except 0xFA (mecha 10), past the
- * field's ten; others are taken as they are. */
+/* An id as getMechaBitfieldForAnim maps it. Of the codes from 0xF7 up, two
+ * are refused: 0xFB, which neither copy maps (it stays 251), and in the field
+ * 0xFA (mecha 10, past its ten; the battle's is 0x1F). The others name a mecha
+ * by the program's own state (its targets, itself, its source, its parts),
+ * which the op alone doesn't tell: they are allowed. Lower ids are taken as
+ * they are. */
 static int idOk(int id, int battle) {
     int count = battle ? 32 : 10;
     if (id >= 0xF7) {
-        return battle || id != 0xFA;
+        return id != 0xFB && (battle || id != 0xFA);
     }
     return id < count;
+}
+
+/* An id as battle ops 0x4A and 0x51 index battleVisualEntities with it: eleven
+ * entries, so neither 0xFA (mecha 0x1F) nor a Gear's parts (0xF7, 0xF8: 13 and
+ * up). */
+static int entityOk(int id) {
+    return id == 0xFF || id == 0xFE || id == 0xFD || id == 0xFC || id == 0xF9 || id < 11;
 }
 
 /* A target as updateMechaTargetPosition takes it (m58): 0 none, 1-0x7F the
@@ -269,8 +279,14 @@ int xgMechaOpSafe(const uint16_t* pc, int words, int battle, int bones) {
             return (pc[2] & 0xFF) < 8; /* battle camera presets */
         }
         return (a >> 8) == 0xF6 || idOk(a >> 8, battle);
-    case 0x51: /* battleVisualEntities has thirteen entries, not 32 */
-        return !battle || hi == 0xFF || hi == 0xFE || hi == 0xFD || hi == 0xFC || hi == 0xF9 || hi < 13;
+    case 0x67: /* the event track: the operand's high byte, one of nine */
+        return !battle || (a >> 8) < 9;
+    case 0x3C: /* bank 2 is the extra file's sound, which the field never sets */
+        return battle || hi != 2;
+    case 0x4A: /* 0xFB: near the target point, no entity read */
+        return !battle || hi == 0xFB || entityOk(hi);
+    case 0x51:
+        return !battle || entityOk(hi);
     case 0x59:
     case 0x5A:
         return !battle || hi < 8;
@@ -309,4 +325,161 @@ void xgMechaOpNeutralise(uint16_t* pc, int length) {
     if (at < length) {
         pc[at] = 0x02;
     }
+}
+
+int xgMechaOpDropProgram(uint16_t* pc, int words, int battle, int programs, int extra) {
+    int n = xgMechaOpLength(pc, words, battle);
+    if (n <= 0) {
+        return 0; /* stops there anyway */
+    }
+    int op = pc[0] & 0xFF, hi = pc[0] >> 8, id;
+    if (op == 0x14) {
+        id = pc[1] >> 8;
+    } else if ((op == 0x15 || op == 0x16) && hi != 0xFF) { /* 0xFF: they start none */
+        id = hi;
+    } else {
+        return 0;
+    }
+    if (id < 0x50 ? id < programs : extra != 0) {
+        return 0;
+    }
+    if (op != 0x14) {
+        pc[0] |= 0xFF00; /* the bones still split off or rejoin */
+    } else if (hi == 0xFD) {
+        /* On its own model the op replaces the program and the VM returns:
+         * what follows is not meant to run, so end here. */
+        pc[0] = 0;
+        pc[1] = 0;
+    } else {
+        xgMechaOpNeutralise(pc, n);
+    }
+    return 1;
+}
+
+/* Ops that go on at an offset from themselves, now or (0x2E, 0x36, 0x37) once
+ * something happens: a signed byte count, their last operand. Six of them jump
+ * only in the battle's copy. */
+static int jumps(int op, int battle) {
+    switch (op) {
+    case 0x2E:
+    case 0x31:
+    case 0x32:
+    case 0x35:
+    case 0x36:
+    case 0x37:
+    case 0x5C:
+    case 0x63:
+    case 0x70:
+        return 1;
+    case 0x33:
+    case 0x34:
+    case 0x3B:
+    case 0x3E:
+    case 0x61:
+    case 0x75:
+        return battle;
+    default:
+        return 0;
+    }
+}
+
+int xgMechaOpDropJump(uint16_t* pc, int words, int battle, int at, int size) {
+    int op = words > 0 ? pc[0] & 0xFF : 0;
+    int n = op == 0x36 ? 3 : 2;
+    if (!jumps(op, battle) || words < n) {
+        return 0;
+    }
+    int arms = op == 0x2E || op == 0x36 || op == 0x37;
+    if (arms && (pc[0] >> 8) == 0) {
+        return 0; /* parameter 0: none armed */
+    }
+    int target = at + (int16_t)pc[n - 1];
+    int need = op == 0x31 ? 4 : 0; /* its limit and its counter are there */
+    if (target >= 0 && target <= size - need) {
+        return 0;
+    }
+    if (arms) {
+        pc[0] &= 0xFF;
+    } else if (op == 0x32 || op == 0x63) {
+        /* They always jump: what follows is not meant to run, so end here. */
+        pc[0] = 0;
+        pc[1] = 0;
+    } else {
+        xgMechaOpNeutralise(pc, n);
+    }
+    return 1;
+}
+
+/* ---- keyframes ----------------------------------------------------------------------------- */
+
+#define KEYFRAME_HEADER 0x18 /* sMechaDataTable2_4_4 up to its data */
+
+int xgMechaKeyframeSize(uint64_t first, uint64_t next, int size) {
+    if (size < KEYFRAME_HEADER || first > (uint64_t)(size - KEYFRAME_HEADER)) {
+        return 0;
+    }
+    if (next <= first || next > (uint64_t)size) {
+        next = (uint64_t)size;
+    }
+    uint64_t n = next - first;
+    return n < KEYFRAME_HEADER ? KEYFRAME_HEADER : (int)n;
+}
+
+/* ---- event streams ------------------------------------------------------------------------- */
+
+/* Record lengths as updateMechAnimSub4 and its battle copy step over them. */
+int xgMechaEventCount(const uint8_t* file, int size, uint64_t at, int events) {
+    int count = 0;
+    /* 4 bytes: the shortest record, up to its type and one more. */
+    while (count < events && size >= 4 && at <= (uint64_t)(size - 4)) {
+        const uint8_t* e = file + at;
+        int left = size - (int)at, n = 0;
+        int on = left >= 6 && e[4] != 0; /* a type that reads it takes 6 bytes or more */
+        switch (e[2]) {
+        case 1:
+            n = 0x14;
+            break;
+        case 2:
+            n = on ? 0x12 : 6;
+            break;
+        case 3:
+        case 4:
+        case 9:
+            n = on ? 0x1C : 6;
+            break;
+        case 5:
+            n = 8;
+            break;
+        case 6:
+            n = 4;
+            break;
+        case 7:
+            n = 6;
+            break;
+        case 8:
+            n = 0xA;
+            break;
+        }
+        if (n == 0 || n > left) {
+            break;
+        }
+        count++;
+        at += (uint64_t)n;
+    }
+    return count;
+}
+
+/* ---- the tables' entries ------------------------------------------------------------------- */
+
+int xgMechaFixTable(void** entries, int count, const void* file, int size, int need, void* with) {
+    int fixed = 0;
+    for (int i = 0; i < count; i++) {
+        /* A pointer below the file gives a huge offset, refused. */
+        uintptr_t at = (uintptr_t)entries[i] - (uintptr_t)file;
+        if (need > size || at > (uintptr_t)(size - need)) {
+            entries[i] = with;
+            fixed++;
+        }
+    }
+    return fixed;
 }

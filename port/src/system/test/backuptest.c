@@ -348,6 +348,26 @@ int main(int argc, char** argv) {
     CHECK(!restored && strstr(why, "cannot write") != NULL);
     CHECK(SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_DIRECTORY);
 
+    /* A diagnostic export contains only the caller's text and cannot be imported as saves. */
+    const char report[] = "engine=enhanced\nfield=285\n";
+    snprintf(zip, sizeof zip, "%s/diagnostic.zip", base);
+    CHECK(backupWriteReport(zip, report, sizeof report - 1));
+    size_t diagnosticSize = 0;
+    unsigned char* diagnostic = SDL_LoadFile(zip, &diagnosticSize);
+    CHECK(diagnostic != NULL && diagnosticSize >= 30 + 10 + sizeof report - 1 + 46 + 10 + 22);
+    if (diagnostic != NULL && diagnosticSize >= 30 + 10 + sizeof report - 1 + 46 + 10 + 22) {
+        unsigned char* end = endRecord(diagnostic, diagnosticSize);
+        CHECK(end != NULL && rd16(end + 10) == 1);
+        CHECK(rd32(diagnostic) == 0x04034b50 && rd16(diagnostic + 26) == 10);
+        CHECK(memcmp(diagnostic + 30, "report.txt", 10) == 0);
+        CHECK(memcmp(diagnostic + 40, report, sizeof report - 1) == 0);
+        CHECK(rd32(diagnostic + 14) == SDL_crc32(0, report, sizeof report - 1));
+    }
+    SDL_free(diagnostic);
+    CHECK(!backupRead(zip, to, &files, why, sizeof why));
+    CHECK(!backupWriteReport(other, report, sizeof report - 1));
+    CHECK(SDL_GetPathInfo(other, &info) && info.type == SDL_PATHTYPE_DIRECTORY);
+
     removeAll(base);
     printf(failures ? "backuptest: %d failures\n" : "backuptest: ok\n", failures);
     return failures != 0;

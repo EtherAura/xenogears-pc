@@ -100,6 +100,25 @@ int main() {
     EXPECT(!extras::npcBlank(b.data(), (int)b.size(), a.data(), 640, 256));
     other = b; put16(other, 32, 0x202);
     EXPECT(!extras::npcBlank(other.data(), 128, empty.data(), 640, 256)); // embedded pieces: not judged
+    EXPECT(!extras::npcBlank(nullptr, 128, empty.data(), 640, 256));
+    EXPECT(!extras::npcBlank(b.data(), 128, nullptr, 640, 256));
+    EXPECT(!extras::npcBlank(b.data(), 31, empty.data(), 640, 256)); // shorter than a header
+    for (int offset : {34, 36, 44, 52}) { // each frame's and each part's offset past the end
+        other = b; put16(other, offset, 0xffff);
+        EXPECT(!extras::npcBlank(other.data(), 128, empty.data(), 640, 256));
+    }
+    other = b; other[40] = 63;
+    EXPECT(!extras::npcBlank(other.data(), 128, empty.data(), 640, 256)); // 63 parts, room for 42
+    other = b; other[60] |= 16;
+    EXPECT(!extras::npcBlank(other.data(), 128, empty.data(), 640, 256)); // page and CLUT set by the scene
+    other = b; put32(other, 8, 0xffffffff);
+    EXPECT(!extras::npcBlank(other.data(), 128, empty.data(), 640, 256)); // frame table past the end
+    other = b; other[40] = other[48] = 0;
+    EXPECT(!extras::npcBlank(other.data(), 128, empty.data(), 640, 256)); // no parts
+    other = b; other[63] = other[64] = other[68] = other[69] = 0;
+    EXPECT(!extras::npcBlank(other.data(), 128, empty.data(), 640, 256)); // parts of no size
+    other = b; put16(other, 32, 0x8000);
+    EXPECT(!extras::npcBlank(other.data(), 128, empty.data(), 640, 256)); // no frames
     // xg-yc4t2: a sprite bundle's look; a CLUT offset near UINT32_MAX must not
     // wrap past the size check (c + 4 would wrap to 2).
     std::vector<uint8_t> sb(32);

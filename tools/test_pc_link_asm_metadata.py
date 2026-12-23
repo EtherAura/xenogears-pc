@@ -141,6 +141,32 @@ class Producer(Tree):
     def test_well_formed_passes(self):
         asm_layout_check(self.doc(), self.ver, BOOT[self.ver], MODULES)
 
+    def zero_range_layouts(self, offset: int):
+        doc, left, right = self.doc(), self.doc(), self.doc()
+        a = doc["modules"]["main"]["spans"][1][0]
+        doc["modules"]["main"].update(zero=[[a, 4], [a + offset, 8 - offset]], nonzero=[[a, 8]])
+        left["modules"]["main"].update(zero=[[a, 4]], nonzero=[[a, 8]])
+        right["modules"]["main"]["zero"] = [[a + offset, 8 - offset]]
+        for part in (left, right):
+            asm_layout_check(part, self.ver, BOOT[self.ver], MODULES)
+        return doc, [left, right]
+
+    def test_refuses_nonzero_covered_by_zero_ranges(self):
+        for case, offset in (("touching", 4), ("overlapping", 3)):
+            doc, parts = self.zero_range_layouts(offset)
+            with self.subTest(case=case, source="direct"):
+                self.refused(doc, "not zero inside")
+            with self.subTest(case=case, source="merge"), self.assertRaisesRegex(AsmLayoutError, "not zero inside"):
+                pc_link.merge_asm_layouts(parts)
+
+    def test_nonzero_with_one_byte_gap_between_zero_ranges(self):
+        doc, parts = self.zero_range_layouts(5)
+        asm_layout_check(doc, self.ver, BOOT[self.ver], MODULES)
+        merged = pc_link.merge_asm_layouts(parts)["modules"]["main"]
+        a = doc["modules"]["main"]["spans"][1][0]
+        self.assertEqual(merged["zero"], [[a, 4], [a + 5, 3]])
+        self.assertEqual(merged["nonzero"], [[a, 8]])
+
     def test_refuses_malformed(self):
         other = "jp" if self.ver == "us" else "us"
         for change, what in [

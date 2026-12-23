@@ -108,7 +108,9 @@ typedef struct PC_PRIMS PC_PRIMS;
 /* A safe point's id: its mode's index in kernel.c gameModes[] times 256, plus
  * which of the mode's loops (0: its main loop). bootGame's bootMode is 0 while
  * a mode runs, so the id names the mode to take up. */
-enum { PC_SAFE_NONE = 0, PC_SAFE_FIELD = 1 << 8, PC_SAFE_BATTLE = 2 << 8, PC_SAFE_BATTLE_TURN = (2 << 8) | 1,
+enum { PC_SAFE_NONE = 0, PC_SAFE_FIELD = 1 << 8,
+       PC_SAFE_FIELD_WAIT = (1 << 8) | 1 /* the field loop's pause and controller waits (field/resume.c) */,
+       PC_SAFE_BATTLE = 2 << 8, PC_SAFE_BATTLE_TURN = (2 << 8) | 1,
        PC_SAFE_WORLDMAP = 3 << 8, PC_SAFE_BATTLING = 4 << 8 /* the arena's task waiting at a menu or a fight */,
        PC_SAFE_MENU = 5 << 8 /* the menu mode: its menus' loops only */ };
 #define PC_SAFE_MODE(id) ((id) >> 8)

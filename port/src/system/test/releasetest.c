@@ -5,9 +5,11 @@
  * files that name no release (no kind, an unknown one, dev, a bad version, a
  * version= that is not release='s legacy form) read as a development build;
  * the Windows setup's setup= (the setup screen at the next start);
+ * texts of 4095 characters, which are read, and of 4096, which are not;
  * then this process's own release from a file named by XG_RELEASE_FILE, and the
  * save state header's version taken from it (statefile.c, with no
- * XG_APP_VERSION). */
+ * XG_APP_VERSION); and files with a NUL byte or of 4096 bytes, which give
+ * neither a release nor a setup request. */
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L /* setenv, unsetenv under a strict -std= */
 #endif
@@ -48,6 +50,28 @@ static int parses(const char* text, const char* version, ReleaseKind kind) {
     int ok = releaseParse(text, got, sizeof got, &k);
     if (version == NULL) return ok == 0 && got[0] == '\0' && k == RELEASE_DEV;
     return ok == 1 && strcmp(got, version) == 0 && k == kind;
+}
+
+#define TOO_LONG 4096 /* release.c's RELEASE_FILE_MAX: the shortest text that is too long */
+
+/* lines, then a # comment that makes the text length characters long; "" when it cannot be. */
+static const char* padded(const char* lines, size_t length) {
+    static char text[TOO_LONG + 1];
+    size_t n = strlen(lines);
+    if (length <= n || length > TOO_LONG) return "";
+    memcpy(text, lines, n);
+    memset(text + n, 'x', length - n);
+    text[n] = '#';
+    text[length] = '\0';
+    return text;
+}
+
+/* Writes the file anew with these bytes; 1 when all of them are in it. */
+static int writeFile(const char* path, const char* bytes, size_t size) {
+    SDL_IOStream* io = SDL_IOFromFile(path, "wb");
+    if (io == NULL) return 0;
+    size_t written = SDL_WriteIO(io, bytes, size);
+    return SDL_CloseIO(io) && written == size;
 }
 
 int main(void) {
@@ -155,6 +179,30 @@ int main(void) {
         CHECK(strcmp(small, "123") == 0);
     }
 
+    /* The longest text that is read, and one character more, for the release and for the setup's request. */
+    {
+        const char* lines = "version=2026.11.26\nkind=tarball\n";
+        const char* longest = padded(lines, TOO_LONG - 1);
+        CHECK(strlen(longest) == 4095);
+        CHECK(parses(longest, "2026.11.26", RELEASE_TARBALL));
+        const char* tooLong = padded(lines, TOO_LONG);
+        CHECK(strlen(tooLong) == 4096);
+        CHECK(parses(tooLong, NULL, RELEASE_DEV));
+    }
+    {
+        const char* lines = "version=2026.12.07.0\nkind=setup\nsetup=20261207172101\n";
+        char s[32] = "x";
+        const char* longest = padded(lines, TOO_LONG - 1);
+        CHECK(strlen(longest) == 4095);
+        releaseParseSetupRequest(longest, s, sizeof s);
+        CHECK(strcmp(s, "20261207172101") == 0);
+        const char* tooLong = padded(lines, TOO_LONG);
+        CHECK(strlen(tooLong) == 4096);
+        snprintf(s, sizeof s, "x"); /* what an untouched buffer would keep */
+        releaseParseSetupRequest(tooLong, s, sizeof s);
+        CHECK(s[0] == '\0');
+    }
+
     /* Kinds. */
     CHECK(strcmp(releaseKindName(RELEASE_DEV), "dev") == 0);
     CHECK(strcmp(releaseKindName(RELEASE_ANDROID), "android") == 0);
@@ -188,6 +236,29 @@ int main(void) {
     if (io != NULL) SDL_CloseIO(io);
     releaseForget();
     CHECK(releaseKind() == RELEASE_DEV && strcmp(releaseSetupRequest(), "20261207172102") == 0);
+    /* A file with a NUL byte gives neither; the same lines without it give both. */
+    static const char lines[] = "version=2026.11.26\nkind=tarball\nsetup=20261207172103\n";
+    CHECK(writeFile(path, lines, sizeof lines - 1));
+    releaseForget();
+    CHECK(releaseKind() == RELEASE_TARBALL && strcmp(releaseVersion(), "2026.11.26") == 0);
+    CHECK(strcmp(releaseSetupRequest(), "20261207172103") == 0);
+    CHECK(writeFile(path, lines, sizeof lines)); /* the string's own NUL too */
+    releaseForget();
+    CHECK(releaseKind() == RELEASE_DEV && releaseVersion()[0] == '\0');
+    CHECK(releaseSetupRequest()[0] == '\0');
+    /* 4095 bytes are read; 4096 give neither. */
+    const char* full = padded(lines, TOO_LONG - 1);
+    CHECK(strlen(full) == 4095);
+    CHECK(writeFile(path, full, 4095));
+    releaseForget();
+    CHECK(releaseKind() == RELEASE_TARBALL && strcmp(releaseVersion(), "2026.11.26") == 0);
+    CHECK(strcmp(releaseSetupRequest(), "20261207172103") == 0);
+    full = padded(lines, TOO_LONG);
+    CHECK(strlen(full) == 4096);
+    CHECK(writeFile(path, full, 4096));
+    releaseForget();
+    CHECK(releaseKind() == RELEASE_DEV && releaseVersion()[0] == '\0');
+    CHECK(releaseSetupRequest()[0] == '\0');
     remove(path);
 
     if (failures) {

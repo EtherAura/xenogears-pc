@@ -525,6 +525,12 @@ static int headerUnpack(const uint8_t in[HEADER_SIZE], StateHeader* h, uint32_t*
     return 1;
 }
 
+/* Whether snprintf, which returned n, had room for the whole path in `size` bytes. One that does not fit is
+ * refused: cut, it would name another file or folder. */
+static int pathWhole(int n, size_t size) {
+    return n >= 0 && (size_t)n < size;
+}
+
 /* ---- writing to disk: flushed before a file takes its name ------------------------------ */
 
 /* The file's bytes on the disk before it is renamed over a state (xg-89ft.32): a crash or a
@@ -575,8 +581,8 @@ void stateFileSyncFolder(const char* path) {
  * Where the key is: XG_STATE_KEY (a file; "none": a key for this run only), else beside the
  * settings file, else (XG_SETTINGS=none) in the folder the settings would be in, so that runs of
  * one user (the tests and harnesses run with XG_SETTINGS=none) load each other's states raw.
- * When no key file can be read or made, a key for this run only: its states load raw in this
- * run (the undo state, a quick load) and convert in any other.
+ * When no key file can be read or made, or its path is too long (keyPath), a key for this run
+ * only: its states load raw in this run (the undo state, a quick load) and convert in any other.
  */
 
 #define KEY_SIZE 32
@@ -620,20 +626,21 @@ static int randomBytes(uint8_t* out, size_t n) {
 #endif
 }
 
-/* Where the key file is; 0 for none (XG_STATE_KEY=none, or no folder). */
+/* Where the key file is; 0 for none (XG_STATE_KEY=none, no folder, or a path too long for its buffer). */
 static int keyPath(char* out, size_t size) {
     const char* env = envText("XG_STATE_KEY");
     if (env != NULL) {
         if (strcmp(env, "none") == 0) {
             return 0;
         }
-        snprintf(out, size, "%s", env);
-        return 1;
+        return pathWhole(snprintf(out, size, "%s", env), size);
     }
     char dir[1100] = "";
     const char* settings = settingsPath();
     if (settings != NULL && settings[0] != '\0') {
-        snprintf(dir, sizeof dir, "%s", settings);
+        if (!pathWhole(snprintf(dir, sizeof dir, "%s", settings), sizeof dir)) {
+            return 0;
+        }
         char* slash = strrchr(dir, '/');
 #ifdef _WIN32
         char* back = strrchr(dir, '\\');
@@ -651,11 +658,13 @@ static int keyPath(char* out, size_t size) {
         if (pref == NULL) {
             return 0;
         }
-        snprintf(dir, sizeof dir, "%s", pref);
+        int whole = pathWhole(snprintf(dir, sizeof dir, "%s", pref), sizeof dir);
         SDL_free(pref);
+        if (!whole) {
+            return 0;
+        }
     }
-    snprintf(out, size, "%s%s", dir, KEY_FILE);
-    return 1;
+    return pathWhole(snprintf(out, size, "%s%s", dir, KEY_FILE), size);
 }
 
 #ifndef _WIN32
@@ -1473,23 +1482,35 @@ const char* stateDir(void) {
         known = 1;
         const char* env = envText("XG_STATE_DIR");
         const char* settings = settingsPath();
+        const char* tooLong = NULL;
         if (env != NULL) {
-            snprintf(dir, sizeof dir, "%s", env);
-        } else if (settings != NULL && settings[0] != '\0') {
-            snprintf(dir, sizeof dir, "%s", settings);
-            char* slash = strrchr(dir, '/');
-#ifdef _WIN32
-            char* back = strrchr(dir, '\\');
-            if (back != NULL && (slash == NULL || back > slash)) {
-                slash = back;
+            if (!pathWhole(snprintf(dir, sizeof dir, "%s", env), sizeof dir)) {
+                tooLong = "XG_STATE_DIR";
             }
+        } else if (settings != NULL && settings[0] != '\0') {
+            if (!pathWhole(snprintf(dir, sizeof dir, "%s", settings), sizeof dir)) {
+                tooLong = "the settings file's path";
+            } else {
+                char* slash = strrchr(dir, '/');
+#ifdef _WIN32
+                char* back = strrchr(dir, '\\');
+                if (back != NULL && (slash == NULL || back > slash)) {
+                    slash = back;
+                }
 #endif
-            size_t at = slash != NULL ? (size_t)(slash - dir + 1) : 0;
-            snprintf(dir + at, sizeof dir - at, "states/%s", REGION);
+                size_t at = slash != NULL ? (size_t)(slash - dir + 1) : 0;
+                if (!pathWhole(snprintf(dir + at, sizeof dir - at, "states/%s", REGION), sizeof dir - at)) {
+                    tooLong = "the path of states/" REGION " beside the settings file";
+                }
+            }
         } else {
             dir[0] = 0;
         }
-        if (dir[0] != 0 && !SDL_CreateDirectory(dir)) {
+        if (tooLong != NULL) {
+            dir[0] = 0;
+            fprintf(stderr, "state: no folder for save states: %s is too long (more than %d bytes)\n", tooLong,
+                    (int)sizeof dir - 1);
+        } else if (dir[0] != 0 && !SDL_CreateDirectory(dir)) {
             fprintf(stderr, "state: cannot make %s: %s\n", dir, SDL_GetError());
         }
     }
@@ -1502,11 +1523,9 @@ int stateSlotPath(int slot, char* out, size_t size) {
         return 0;
     }
     if (slot == 0) {
-        snprintf(out, size, "%s/undo.xgs", dir);
-    } else {
-        snprintf(out, size, "%s/slot%d.xgs", dir, slot);
+        return pathWhole(snprintf(out, size, "%s/undo.xgs", dir), size);
     }
-    return 1;
+    return pathWhole(snprintf(out, size, "%s/slot%d.xgs", dir, slot), size);
 }
 
 /* ---- the schemas of portable slots ------------------------------------------------ */
@@ -1571,13 +1590,16 @@ int stateSchemaFilePath(uint64_t hash, char* out, size_t size) {
     if (dir == NULL) {
         return 0;
     }
-    snprintf(out, size, "%s/schemas/%016llx.xgschema", dir, (unsigned long long)hash);
-    return 1;
+    return pathWhole(snprintf(out, size, "%s/schemas/%016llx.xgschema", dir, (unsigned long long)hash), size);
 }
 
 int stateSchemaFileWrite(const char* path, const uint8_t* json, size_t n, char* why, size_t whySize) {
-    char dir[1100], tmp[1100];
-    snprintf(dir, sizeof dir, "%s", path);
+    char dir[1100], tmp[sizeof dir + sizeof ".tmp" - 1]; /* room for the suffix even with a full schema path */
+    if (!pathWhole(snprintf(tmp, sizeof tmp, "%s.tmp", path), sizeof tmp)) {
+        snprintf(why, whySize, "the schema's path is too long");
+        return 0;
+    }
+    snprintf(dir, sizeof dir, "%s", path); /* (it fits: with its suffix it fits tmp) */
     char* slash = strrchr(dir, '/');
     if (slash != NULL) {
         *slash = 0;
@@ -1591,7 +1613,6 @@ int stateSchemaFileWrite(const char* path, const uint8_t* json, size_t n, char* 
     memcpy(packed, SCHEMA_MAGIC, 8);
     put64(packed + 8, n);
     size_t size = 16 + statePack(json, n, packed + 16);
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
     FILE* f = fopen(tmp, "wb");
     int ok = f != NULL && fwrite(packed, 1, size, f) == size;
     if (f != NULL && !flushClose(f)) {

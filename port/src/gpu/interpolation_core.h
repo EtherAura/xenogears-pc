@@ -151,6 +151,12 @@ typedef struct {
 void interpTimelineReset(InterpTimeline* t);
 void interpTimelineActivate(InterpTimeline* t, uint64_t serial, int frame, double vblank);
 double interpTimelineAlpha(const InterpTimeline* t, double vblank);
+/* The slot to build the next snapshot in: the first one from next (0 to
+ * INTERP_FRAMES-1), wrapping, that the presentation no longer needs. t's
+ * previous and current slots are kept, and so is a pending snapshot: one with
+ * a serial newer than t's that no newer snapshot of the same x,y,w,h has
+ * replaced. Returns -1 when every slot is kept. Pure. */
+int interpFrameBuildSlot(const InterpFrame frames[INTERP_FRAMES], int next, const InterpTimeline* t);
 
 /* Pure host deadline calculation, independent of virtual PS1 events. */
 typedef struct { uint64_t anchor, tick; int hz; } InterpPacer;

@@ -26,7 +26,9 @@
  *     (StGetBackloc) and the drive's are the running disc's;
  *   - past the source movie's end, the running disc's sectors from its frame
  *     after the source's last one (a frame the patch dropped; with all frames
- *     there, the next file, as the original reads on).
+ *     there, the next file, as the original reads on). A source shorter than
+ *     the running movie with no whole frame near its end: the running disc's
+ *     sectors from the same place on.
  * A source's XA sectors come along (a patch's own audio; SadNES's "audio
  * giapponese" patches carry the Japanese); Japanese cutscene audio
  * (regional.c) replaces them afterwards as it replaces the running disc's.
@@ -296,7 +298,10 @@ void movieVideoBegin(int disc, int clip, int lba, int sectors, int clips) {
     int last = lastFrame(readSource, s->movies.image, begin, begin + count);
     /* (an image's frame number can be INT_MAX: no frame after it) */
     int next = last > 0 && last < INT_MAX ? frameStart(readRunning, NULL, lba, lba + sectors, last + 1) : -1;
-    mv.fallback = next >= 0 ? next : lba + sectors;
+    /* No whole frame to go on from, and the source ends before the running
+     * movie does: the running disc's own place there, or the rest of the
+     * movie would never come. */
+    mv.fallback = next >= 0 ? next : last <= 0 && count < sectors ? lba + count : lba + sectors;
     fprintf(stderr, "movievideo: Disc %d movie %d from %s (last frame %d)\n", disc, clip, s->path, last);
 }
 
@@ -359,12 +364,24 @@ void movieVideoSector(int lba, uint8_t raw[RAW]) {
 
 /* ---- whether an image's movies differ (the menu's list) ---- */
 
-enum { PROBES = 16 };
+enum { PROBES = 16, REFUSALS = 32 };
 static struct {
-    char path[4096];
-    char reference[4096];
-    SDL_AtomicInt result; /* 0 checking, 1 differ, 2 same or unusable */
-} probes[PROBES];
+    struct {
+        char path[4096];
+        char reference[4096];
+        SDL_AtomicInt result; /* 0 checking, 1 differ, 2 same or unusable */
+    } compared[PROBES];
+    /* The paths reference() refused: a menu row asks on every frame, and each
+     * answer opens the image and often a disc of the drive. They hold as long
+     * as what they were refused under: the drive's two discs and the running
+     * release. Only movieVideoProbe's caller reads and writes them, never the
+     * comparison threads. */
+    struct {
+        char under[3][4096];
+        char path[REFUSALS][4096];
+        int count, next; /* next: the place to fill, the oldest's once all are taken */
+    } refused;
+} probes;
 static int probeCount;
 
 static int compareMovies(const char* path, const char* reference) {
@@ -395,7 +412,8 @@ static int compareMovies(const char* path, const char* reference) {
 
 static int probeMain(void* p) {
     int i = (int)(intptr_t)p;
-    SDL_SetAtomicInt(&probes[i].result, compareMovies(probes[i].path, probes[i].reference) ? 1 : 2);
+    SDL_SetAtomicInt(&probes.compared[i].result,
+                     compareMovies(probes.compared[i].path, probes.compared[i].reference) ? 1 : 2);
     return 0;
 }
 
@@ -415,26 +433,59 @@ static int reference(const char* path, char* out, size_t size) {
     return 0;
 }
 
+/* Empties the list of refused paths when what they were refused under has
+ * changed. The text is compared: the drive's paths change in place. 0 when one
+ * is too long to be kept whole (cut short, it could pass for another path):
+ * nothing can be listed under it. */
+static int refusalsHold(void) {
+    int hold = 1;
+    for (int i = 0; i < 3; i++) {
+        const char* now = i < 2 ? cdSwapPath(i) : runningRegion();
+        char* under = probes.refused.under[i];
+        if (now == NULL) now = "";
+        if (!strcmp(under, now)) continue;
+        probes.refused.count = probes.refused.next = 0;
+        int fits = strlen(now) < sizeof(probes.refused.under[i]);
+        snprintf(under, sizeof(probes.refused.under[i]), "%s", fits ? now : "");
+        if (!fits) hold = 0;
+    }
+    return hold;
+}
+
+static void refuse(const char* path) {
+    int i = probes.refused.next;
+    if (strlen(path) >= sizeof(probes.refused.path[i])) return; /* never cut short, as above */
+    snprintf(probes.refused.path[i], sizeof(probes.refused.path[i]), "%s", path);
+    probes.refused.next = (i + 1) % REFUSALS;
+    if (probes.refused.count < REFUSALS) probes.refused.count++;
+}
+
 int movieVideoProbe(const char* path) {
     if (path == NULL || !*path) return 0;
     for (int i = 0; i < probeCount; i++) {
-        if (strcmp(probes[i].path, path)) continue;
-        int r = SDL_GetAtomicInt(&probes[i].result);
+        if (strcmp(probes.compared[i].path, path)) continue;
+        int r = SDL_GetAtomicInt(&probes.compared[i].result);
         return r == 0 ? -1 : r == 1;
     }
+    int hold = refusalsHold();
+    for (int i = 0; i < probes.refused.count; i++)
+        if (!strcmp(probes.refused.path[i], path)) return 0;
     char ref[4096];
-    if (!reference(path, ref, sizeof(ref))) return 0;
+    if (!reference(path, ref, sizeof(ref))) {
+        if (hold) refuse(path);
+        return 0;
+    }
     int i = probeCount < PROBES ? probeCount++ : -1;
     for (int j = 0; i < 0 && j < PROBES; j++) /* a finished one gives way */
-        if (SDL_GetAtomicInt(&probes[j].result) != 0) i = j;
+        if (SDL_GetAtomicInt(&probes.compared[j].result) != 0) i = j;
     if (i < 0) return -1;
-    snprintf(probes[i].path, sizeof(probes[i].path), "%s", path);
-    snprintf(probes[i].reference, sizeof(probes[i].reference), "%s", ref);
-    SDL_SetAtomicInt(&probes[i].result, 0);
+    snprintf(probes.compared[i].path, sizeof(probes.compared[i].path), "%s", path);
+    snprintf(probes.compared[i].reference, sizeof(probes.compared[i].reference), "%s", ref);
+    SDL_SetAtomicInt(&probes.compared[i].result, 0);
     SDL_Thread* t = SDL_CreateThread(probeMain, "movieprobe", (void*)(intptr_t)i);
     if (t == NULL) {
-        SDL_SetAtomicInt(&probes[i].result, compareMovies(path, ref) ? 1 : 2);
-        return SDL_GetAtomicInt(&probes[i].result) == 1;
+        SDL_SetAtomicInt(&probes.compared[i].result, compareMovies(path, ref) ? 1 : 2);
+        return SDL_GetAtomicInt(&probes.compared[i].result) == 1;
     }
     SDL_DetachThread(t);
     return -1;

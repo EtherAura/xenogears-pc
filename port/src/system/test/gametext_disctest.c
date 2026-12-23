@@ -1,0 +1,174 @@
+/* A text image's field sections and font (system/gametext_disc.c), disc-free: a section's offset against its
+ * archive's size, and the size given with no font, on a synthetic file table, sectors and LZSS streams in memory.
+ *
+ * gametext_disc.c is included whole; the disc's reads and cdReadImageIndex are stubs. Both images have the same
+ * sectors; bare.bin's file table has no 01/06.
+ *
+ *   a  a field archive's section 7 gives its bytes and size, also where its stream ends the archive
+ *   b  an image without 01/06 gives no font and size 0
+ *   c  a small 01/06 gives the font's bytes and size
+ *   d  section offsets from the archive's size less 4 on, up to FFFFFFFF, give nothing and size 0 (last: a bad
+ *      read there ends the test) */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../gametext_disc.c"
+
+static int checks, failures;
+#include "test/check.h"
+
+enum {
+    DISC_SECTORS = 8,
+    FONT_LBA = 2,
+    FIELD_LBA = 4,
+    FONT_ENTRY = 5, /* 01/06 in the file table, directory 1 from its first entry */
+    FIELD = 3,
+    FIELD_DIR = 10, /* directory 4's first entry */
+    FIELD_ENTRY = FIELD_DIR + 0xB8 + 2 * FIELD - 1,
+    ENTRIES = FIELD_ENTRY + 1,
+    FIELD_BYTES = 3000,            /* in the file table */
+    ARCHIVE_SIZE = 2 * USER_SIZE,  /* as read: whole sectors */
+    SECTION_AT = 0x200,
+    UNSET = 12345,
+};
+
+struct CdDisc {
+    uint8_t table[CD_FILE_TABLE_BYTES];
+    uint8_t dirs[CD_DIRECTORY_BYTES];
+};
+
+static CdDisc wholeDisc, bareDisc;
+static uint8_t sectors[DISC_SECTORS][RAW_SECTOR];
+
+/* LZSS streams and what they hold: literals; literals and a back reference (distance 4, length 8); one byte. */
+static const uint8_t packedSection[] = {10, 0, 0, 0, 0, 'd', 'i', 'a', 'l', 'o', 'g', 'u', 'e', 0, '.', 0};
+static const uint8_t section[] = {'d', 'i', 'a', 'l', 'o', 'g', 'u', 'e', '.', 0};
+static const uint8_t packedFont[] = {12, 0, 0, 0, 0x10, 1, 2, 3, 4, 0x04, 0x50};
+static const uint8_t font[] = {1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4};
+static const uint8_t packedLast[] = {1, 0, 0, 0, 0, 0x5A};
+
+/* ---- the stubs (cd_internal.h) ---- */
+
+CdDisc* discOpen(const char* path) {
+    if (!strcmp(path, "whole.bin")) return &wholeDisc;
+    if (!strcmp(path, "bare.bin")) return &bareDisc;
+    return NULL;
+}
+void discClose(CdDisc* disc) { (void)disc; }
+const char* discLastError(void) { return "no such image"; }
+int discRead(CdDisc* disc, int lba, uint8_t* out) {
+    if (disc == NULL || lba < 0 || lba >= DISC_SECTORS) return 0;
+    memcpy(out, sectors[lba], RAW_SECTOR);
+    return 1;
+}
+int cdReadImageIndex(CdDisc* disc, int textSource, CdImageInfo* info, uint8_t table[CD_FILE_TABLE_BYTES],
+                     uint8_t dirs[CD_DIRECTORY_BYTES], char* why, size_t size) {
+    (void)textSource;
+    (void)why;
+    (void)size;
+    memset(info, 0, sizeof(*info));
+    info->disc = 1;
+    info->sectors = DISC_SECTORS;
+    info->entries = ENTRIES;
+    snprintf(info->region, sizeof(info->region), "US");
+    memcpy(table, disc->table, CD_FILE_TABLE_BYTES);
+    memcpy(dirs, disc->dirs, CD_DIRECTORY_BYTES);
+    return 1;
+}
+
+/* ---- the tables and sectors ---- */
+
+static void put32(uint8_t* p, uint32_t v) {
+    for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> 8 * i);
+}
+static void entry(CdDisc* d, int index, int lba, int bytes) {
+    uint8_t* e = d->table + 7 * index;
+    e[0] = (uint8_t)lba;
+    put32(e + 3, (uint32_t)bytes);
+}
+static void tables(CdDisc* d, int fontBytes) {
+    d->dirs[2 * 1] = 1; /* (from 1) */
+    d->dirs[2 * 4] = FIELD_DIR + 1;
+    entry(d, FONT_ENTRY, FONT_LBA, fontBytes);
+    entry(d, FIELD_ENTRY, FIELD_LBA, FIELD_BYTES);
+}
+static void putFile(int lba, int at, const uint8_t* data, int size) {
+    for (int i = 0; i < size; i++, at++) sectors[lba + at / USER_SIZE][USER_OFFSET + at % USER_SIZE] = data[i];
+}
+/* The field archive's section 7: a size that is not 0, and its offset. */
+static void sectionAt(uint32_t at) {
+    uint8_t word[4];
+    put32(word, sizeof(section));
+    putFile(FIELD_LBA, 0x10C + 4 * 7, word, 4);
+    put32(word, at);
+    putFile(FIELD_LBA, 0x130 + 4 * 7, word, 4);
+}
+static void build(void) {
+    tables(&wholeDisc, sizeof(packedFont));
+    tables(&bareDisc, 0);
+    putFile(FONT_LBA, 0, packedFont, sizeof(packedFont));
+    putFile(FIELD_LBA, SECTION_AT, packedSection, sizeof(packedSection));
+    putFile(FIELD_LBA, ARCHIVE_SIZE - (int)sizeof(packedLast), packedLast, sizeof(packedLast));
+}
+
+/* ---- the cases ---- */
+
+static void goodSection(GtImage* im) {
+    int size = UNSET;
+    sectionAt(SECTION_AT);
+    uint8_t* out = gtFieldSection(im, FIELD, 7, &size);
+    EXPECTF(out != NULL && size == (int)sizeof(section) && !memcmp(out, section, sizeof(section)), "size %d", size);
+    free(out);
+
+    size = UNSET;
+    sectionAt(ARCHIVE_SIZE - sizeof(packedLast));
+    out = gtFieldSection(im, FIELD, 7, &size);
+    EXPECTF(out != NULL && size == 1 && out[0] == 0x5A, "size %d", size);
+    free(out);
+}
+
+static void noFont(GtImage* bare) {
+    int size = UNSET;
+    uint8_t* out = gtImageFont(bare, &size);
+    EXPECT(out == NULL);
+    EXPECTF(size == 0, "size %d", size);
+    free(out);
+}
+
+static void smallFont(GtImage* im) {
+    int size = UNSET;
+    uint8_t* out = gtImageFont(im, &size);
+    EXPECTF(out != NULL && size == (int)sizeof(font) && !memcmp(out, font, sizeof(font)), "size %d", size);
+    free(out);
+}
+
+static void badOffsets(GtImage* im) {
+    static const uint32_t offsets[] = {0xFFFFFFFC, 0xFFFFFFFD, 0xFFFFFFFE, 0xFFFFFFFF, ARCHIVE_SIZE, ARCHIVE_SIZE - 4};
+    for (size_t i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++) {
+        int size = UNSET;
+        printf("section 7 at %08X\n", (unsigned)offsets[i]); /* (the last line when a bad read ends the test) */
+        fflush(stdout);
+        sectionAt(offsets[i]);
+        uint8_t* out = gtFieldSection(im, FIELD, 7, &size);
+        EXPECTF(out == NULL && size == 0, "offset %08X, size %d", (unsigned)offsets[i], size);
+        free(out);
+    }
+}
+
+int main(void) {
+    char why[256] = "";
+    build();
+    GtImage* whole = gtImageOpen("whole.bin", why, sizeof(why));
+    GtImage* bare = gtImageOpen("bare.bin", why, sizeof(why));
+    CHECK(whole != NULL && bare != NULL);
+    goodSection(whole);
+    noFont(bare);
+    smallFont(whole);
+    badOffsets(whole);
+    gtImageClose(whole);
+    gtImageClose(bare);
+    printf("gametext_disctest: %d checks, %d failures\n", checks, failures);
+    return failures != 0;
+}

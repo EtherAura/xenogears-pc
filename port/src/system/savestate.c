@@ -312,10 +312,6 @@ int xgStateLate(XgState* s, int wide, int x, int y, int w, int h, uint16_t* dst,
         return 0;
     }
     int set = s->mode == MODE_LIST ? GVK_LATE_LIST : GVK_LATE_BODY;
-    ptrdiff_t at = gvkLateRead(set, wide, (VRect){x, y, x + w - 1, y + h - 1});
-    if (at < 0) {
-        return 0;
-    }
     if (lateq[set].count == lateq[set].cap) {
         int cap = lateq[set].cap ? lateq[set].cap * 2 : 64;
         LateRead* more = realloc(lateq[set].r, (size_t)cap * sizeof(*more));
@@ -324,6 +320,10 @@ int xgStateLate(XgState* s, int wide, int x, int y, int w, int h, uint16_t* dst,
         }
         lateq[set].r = more;
         lateq[set].cap = cap;
+    }
+    ptrdiff_t at = gvkLateRead(set, wide, (VRect){x, y, x + w - 1, y + h - 1});
+    if (at < 0) {
+        return 0;
     }
     lateq[set].r[lateq[set].count++] = (LateRead){at, w, h, pitch, dst, 0, 0};
     return 1;

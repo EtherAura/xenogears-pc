@@ -22,10 +22,44 @@ void pcFieldSafePoint(s32 firstFrame, s32 comboHeld) {
     pcSafePoint(PC_SAFE_FIELD);
 }
 
-/* 1: the loop's top; 2: its call of openFieldMenu (a menu loop is the safe point) */
-s32 pcFieldResume(s32* firstFrame, s32* comboHeld) {
+/*
+ * The loop's two waits (the pause; US only, the wait for a controller) go
+ * round DrawSync(0), VSync(2), updateFieldInputs, checkSoftReboot until they
+ * end, and never reach the loop's top meanwhile: each pass has this safe
+ * point between its DrawSync and its VSync (the GPU idle, no field frame or
+ * script step running, the music paused in the sound state). Which wait, the
+ * play time it puts back when it ends, and the loop's locals.
+ */
+static struct {
+    s32 kind; /* PC_FIELD_WAIT_PAUSE or PC_FIELD_WAIT_PAD */
+    s32 playTime;
+    s32 firstFrame;
+    s32 comboHeld;
+} fieldWait;
+
+void pcFieldWaitSafePoint(s32 kind, s32 playTime, s32 firstFrame, s32 comboHeld) {
+    fieldWait.kind = kind;
+    fieldWait.playTime = playTime;
+    fieldWait.firstFrame = firstFrame;
+    fieldWait.comboHeld = comboHeld;
+    pcSafePoint(PC_SAFE_FIELD_WAIT);
+}
+
+/* 1: the loop's top; 2: its call of openFieldMenu (a menu loop is the safe point);
+ * PC_FIELD_WAIT_PAUSE, PC_FIELD_WAIT_PAD: that wait, with its play time to put back */
+s32 pcFieldResume(s32* firstFrame, s32* comboHeld, s32* playTime) {
     if (PC_SAFE_MODE(pcResumeAt()) != PC_SAFE_MODE(PC_SAFE_FIELD)) {
         return 0;
+    }
+    if (pcResumeAt() == PC_SAFE_FIELD_WAIT) {
+        *firstFrame = fieldWait.firstFrame;
+        *comboHeld = fieldWait.comboHeld;
+        *playTime = fieldWait.playTime;
+        /* As at the top: a stale Start does not end the pause it was saved in. */
+        pcDiscardQueuedFieldStart();
+        g_padButtonForField &= (u16)~0x0800;
+        pcResumeDone();
+        return fieldWait.kind;
     }
     *firstFrame = fieldLoop.firstFrame;
     *comboHeld = fieldLoop.comboHeld;

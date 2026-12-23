@@ -18,8 +18,9 @@ passed or failed):
             reset (opt::finishPage over the row's keys) and opt::presetRows
             (same-frame Apply, multi-frame Cancel and Apply, "Save my current setup"), and
             opt::resetAllRow (open, Cancel, Escape and confirm).
-  capture   #includes sections.cpp and exercises keyboard and gamepad capture
-            and the Default keys action against the real pad.c bindings with separate INIs.
+  capture   #includes sections.cpp and exercises keyboard and gamepad capture,
+            including timeout without drawing Bind, and the Default keys action
+            against the real pad.c bindings with separate INIs.
 
 The speed fixtures link fieldspeed.c, battlespeed.c, settings.c and gameplay.c,
 so every value is read, set and saved by the real setters into a settings
@@ -540,6 +541,44 @@ static bool bindingsAre(const int expected[2][PAD_BUTTONS]) {
     return match;
 }
 
+static void ageCapture() {
+    // Both subtractions wrap modulo 2^64, so even before SDL has run for eight seconds
+    // the elapsed time is just over the deadline when captureEvent reads the clock.
+    menu::cap.since -= CAPTURE_TIMEOUT_NS + 1;
+}
+
+static void captureTimeout(int cross, SDL_JoystickID id, int expected[2][PAD_BUTTONS], const std::string& seededIni) {
+    SDL_Event press = {};
+    press.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    press.gbutton.which = id;
+    press.gbutton.button = SDL_GAMEPAD_BUTTON_MISC1;
+    auto late = [&](const char* op, const SDL_Event& event, const std::string& before) {
+        ageCapture();
+        padSelectProfile(1); // A late input must not even reselect the capturing profile.
+        const bool consumed = menu::captureEvent(&event);
+        const int selected = padProfilePort(); // bindingsAre switches profiles and returns to profile 0.
+        printf("op\top=%s\tconsumed=%d\tactive=%d\tselected=%d\tbindingsMatch=%d\tiniUnchanged=%d\n",
+               op, consumed, menu::capturing(), selected, bindingsAre(expected), iniBytes() == before);
+    };
+    late("late-button", press, seededIni);
+
+    menu::startCapture(true, cross, 0);
+    const bool consumed = menu::captureEvent(&press);
+    expected[0][cross] = SDL_GAMEPAD_BUTTON_MISC1;
+    printf("op\top=fresh-button\tconsumed=%d\tactive=%d\tbindingsMatch=%d\tiniHex=",
+           consumed, menu::capturing(), bindingsAre(expected));
+    for (unsigned char byte : iniBytes()) printf("%02x", byte);
+    putchar('\n');
+
+    SDL_Event motion = {};
+    motion.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    motion.gaxis.which = id;
+    motion.gaxis.axis = SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+    motion.gaxis.value = 24000;
+    menu::startCapture(true, cross, 0);
+    late("late-trigger", motion, iniBytes());
+}
+
 static void captureOtherDevice(int cross, const SDL_JoystickID ids[2], bool distinctProfiles,
                                const int original[2][PAD_BUTTONS]) {
     menu::startCapture(true, cross, 0);
@@ -580,10 +619,9 @@ static void captureOtherDevice(int cross, const SDL_JoystickID ids[2], bool dist
            consumed, active, crossIsMisc1, bindingsAre(expected));
 }
 
-// Unplugging a pad during profile 0's Cross capture: `gone` is the index of the virtual pad detached. Its removal
-// reaches pad.c (padDeviceEvent) and then the capture (menu::captureEvent), as the frontend's event loop routes it.
-static void captureRemoved(int cross, const SDL_JoystickID ids[2], const char guids[2][33], bool distinctProfiles,
-                           const int original[2][PAD_BUTTONS], int gone) {
+// Start profile 0's Cross capture with both mappings saved, then time it out or unplug one pad.
+static void captureSavedProfiles(int cross, const SDL_JoystickID ids[2], const char guids[2][33], bool distinctProfiles,
+                                 const int original[2][PAD_BUTTONS], int gone) {
     // Save profile 0 as it is (Cross stays South) and profile 1 with Cross moved to East, so the synthetic INI holds
     // two distinct saved mappings, one under each virtual pad's GUID, to protect.
     padSelectProfile(0);
@@ -603,13 +641,20 @@ static void captureRemoved(int cross, const SDL_JoystickID ids[2], const char gu
     // The seeded INI as saved on disk, for the Python checks to compare the final INI against.
     std::ofstream(std::string(getenv("XG_SETTINGS")) + ".seeded", std::ios::binary) << originalIni;
     menu::startCapture(true, cross, 0);
-    printf("op\top=removed-open\tgone=%d\tguid=%s\tguid1=%s\tcrossName=%s\tcross1Name=%s\tmisc1Name=%s\t"
+    printf("op\top=%s\tgone=%d\tguid=%s\tguid1=%s\tcrossName=%s\tcross1Name=%s\tmisc1Name=%s\t"
            "distinctProfiles=%d\tsavedUnchanged=%d\tseededDistinct=%d\topened=%d\tcaptureDevice0=%d\t"
            "crossWasSouth=%d\n",
-           gone, guids[0], guids[1], padInputName(seeded[0][cross]), padInputName(seeded[1][cross]),
+           gone < 0 ? "timeout-open" : "removed-open", gone, guids[0], guids[1],
+           padInputName(seeded[0][cross]), padInputName(seeded[1][cross]),
            padInputName(SDL_GAMEPAD_BUTTON_MISC1), distinctProfiles, savedUnchanged, seededDistinct,
            menu::capturing(), padProfileDevice(0) == ids[0], original[0][cross] == SDL_GAMEPAD_BUTTON_SOUTH);
 
+    if (gone < 0) {
+        captureTimeout(cross, ids[0], seeded, originalIni);
+        return;
+    }
+
+    // Removal reaches pad.c and then captureEvent, as the frontend's event loop routes it.
     const bool detached = SDL_DetachVirtualJoystick(ids[gone]);
     SDL_Event removed = {};
     removed.type = SDL_EVENT_GAMEPAD_REMOVED;
@@ -649,8 +694,9 @@ static void captureRemoved(int cross, const SDL_JoystickID ids[2], const char gu
            pressConsumed, pressActive, crossIsMisc1, othersUnchanged, padProfileDevice(0) == ids[0]);
 }
 
-static int captureGamepadProfile(int cross, int r2 = -1, char** motions = nullptr, bool otherDevice = false,
-                                 int removed = -1) {
+enum class PadCase { SwitchProfile, OtherDevice, Timeout, RemoveOwner, RemoveOther, RightTrigger };
+
+static int captureGamepadProfile(int cross, PadCase which, int r2 = -1, char** motions = nullptr) {
     if (!SDL_Init(SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "gamepad capture: SDL_Init: %s\n", SDL_GetError());
         return 2;
@@ -687,17 +733,18 @@ static int captureGamepadProfile(int cross, int r2 = -1, char** motions = nullpt
         for (int b = 0; b < PAD_BUTTONS; b++) original[profile][b] = padGamepadInput(b);
     }
     padSelectProfile(0);
-    if (removed >= 0) {
-        captureRemoved(cross, ids, guids, distinctProfiles, original, removed);
+    if (which == PadCase::Timeout || which == PadCase::RemoveOwner || which == PadCase::RemoveOther) {
+        const int gone = which == PadCase::Timeout ? -1 : which == PadCase::RemoveOwner ? 0 : 1;
+        captureSavedProfiles(cross, ids, guids, distinctProfiles, original, gone);
         SDL_Quit();
         return 0;
     }
-    if (otherDevice) {
+    if (which == PadCase::OtherDevice) {
         captureOtherDevice(cross, ids, distinctProfiles, original);
         SDL_Quit();
         return 0;
     }
-    if (r2 >= 0) {
+    if (which == PadCase::RightTrigger) {
         captureRightTrigger(cross, r2, ids[0], guids[0], distinctProfiles, original, motions);
         SDL_Quit();
         return 0;
@@ -754,31 +801,37 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (argc == 2 && strcmp(argv[1], "gamepad-profile-switch") == 0) {
-        const int result = captureGamepadProfile(cross);
+        const int result = captureGamepadProfile(cross, PadCase::SwitchProfile);
         stubsOut();
         return result;
     }
     if (argc == 5 && strcmp(argv[1], "gamepad-other-device") == 0 && strcmp(argv[2], "other-button") == 0
         && strcmp(argv[3], "other-trigger") == 0 && strcmp(argv[4], "owner-button") == 0) {
-        const int result = captureGamepadProfile(cross, -1, nullptr, true);
+        const int result = captureGamepadProfile(cross, PadCase::OtherDevice);
+        stubsOut();
+        return result;
+    }
+    if (argc == 5 && strcmp(argv[1], "gamepad-timeout") == 0 && strcmp(argv[2], "late-button") == 0
+        && strcmp(argv[3], "fresh-button") == 0 && strcmp(argv[4], "late-trigger") == 0) {
+        const int result = captureGamepadProfile(cross, PadCase::Timeout);
         stubsOut();
         return result;
     }
     if (argc == 3 && strcmp(argv[1], "gamepad-owner-removed") == 0 && strcmp(argv[2], "removed") == 0) {
-        const int result = captureGamepadProfile(cross, -1, nullptr, false, 0);
+        const int result = captureGamepadProfile(cross, PadCase::RemoveOwner);
         stubsOut();
         return result;
     }
     if (argc == 4 && strcmp(argv[1], "gamepad-other-removed") == 0 && strcmp(argv[2], "removed") == 0
         && strcmp(argv[3], "owner-button") == 0) {
-        const int result = captureGamepadProfile(cross, -1, nullptr, false, 1);
+        const int result = captureGamepadProfile(cross, PadCase::RemoveOther);
         stubsOut();
         return result;
     }
     if (argc == 5 && strcmp(argv[1], "gamepad-right-trigger") == 0) {
         for (int b = 0; b < PAD_BUTTONS; b++) {
             if (strcmp(padButtonName(b), "r2") == 0) {
-                const int result = captureGamepadProfile(cross, b, argv + 2);
+                const int result = captureGamepadProfile(cross, PadCase::RightTrigger, b, argv + 2);
                 stubsOut();
                 return result;
             }
@@ -793,11 +846,13 @@ int main(int argc, char** argv) {
     for (int a = 1; a < argc; a++) {
         const char* op = argv[a];
         bool consumed = false;
-        const bool first = strcmp(op, "open-first") == 0;
+        const bool expired = strcmp(op, "open-expired") == 0;
+        const bool first = expired || strcmp(op, "open-first") == 0;
         const bool openCircle = strcmp(op, "open-circle") == 0;
         if (openCircle || first || strcmp(op, "open") == 0) {
             slot = openCircle || first ? 0 : 1;
             menu::startCapture(false, openCircle ? circle : cross, slot);
+            if (expired) ageCapture();
         } else if (strcmp(op, "inspect") != 0) {
             SDL_Event event = {};
             event.type = SDL_EVENT_KEY_DOWN;
@@ -807,6 +862,7 @@ int main(int argc, char** argv) {
             else if (strcmp(op, "Delete") == 0) event.key.scancode = SDL_SCANCODE_DELETE;
             else if (strcmp(op, "B") == 0) event.key.scancode = SDL_SCANCODE_B;
             else if (strcmp(op, "X") == 0) event.key.scancode = SDL_SCANCODE_X;
+            else if (strcmp(op, "window") == 0) event.type = SDL_EVENT_WINDOW_MINIMIZED;
             else return 2;
             consumed = menu::capturing() && menu::captureEvent(&event);
         }
@@ -1322,6 +1378,15 @@ def capture_checks(exe: Path, work: Path, check) -> None:
     def bindings(frame: dict[str, str]) -> dict[str, str]:
         return {k: v for k, v in frame.items() if k.startswith(("key_", "pad_"))}
 
+    for op, consumed in (("B", 1), ("Delete", 1), ("window", 0)):
+        ini.write_bytes(single)
+        opened, late = play(exe, ini, ["open-expired", op], "capture")
+        check(opened.get("target") == "key_cross_0" and opened["crossFirst"] == "X"
+              and num(late, "consumed", "active") == (consumed, 0) and bindings(late) == bindings(opened)
+              and ini.read_bytes() == bytes.fromhex(late["iniHex"]) == single,
+              f"capture timeout: {op} is {'consumed' if consumed else 'passed through'} and closes keyboard capture "
+              "with every binding and INI byte intact", str(late))
+
     transfer_ini = work / "capture-transfer.ini"
     initial = single + b"key_square=V\npad_cross=none\n"
     transfer_ini.write_bytes(initial)
@@ -1389,6 +1454,27 @@ def capture_checks(exe: Path, work: Path, check) -> None:
     check(num(owner, "consumed", "active", "crossIsMisc1", "bindingsMatch") == (1, 0, 1, 1),
           "capture: the owning pad's Misc 1 press is consumed and closes the prompt, changing only "
           "profile 0's Cross to Misc 1", str(owner))
+
+    timeout_ini = work / "capture-timeout.ini"
+    timeout_ini.write_bytes(b"# capture timeout fixture\n")
+    opened, late, fresh, trigger = play(
+        exe, timeout_ini, ["gamepad-timeout", "late-button", "fresh-button", "late-trigger"], "capture")
+    seeded = timeout_ini.with_name(timeout_ini.name + ".seeded").read_bytes()
+    cross_key = f"pad_{opened['guid']}_cross="
+    old = f"{cross_key}{opened['crossName']}\n".encode()
+    new = f"{cross_key}{opened['misc1Name']}\n".encode()
+    check(num(opened, "distinctProfiles", "savedUnchanged", "seededDistinct", "opened", "captureDevice0")
+          == (1, 1, 1, 1, 1) and seeded.count(old) == 1 and old != new
+          and f"pad_{opened['guid1']}_cross={opened['cross1Name']}\n".encode() in seeded,
+          "capture timeout: profile 0 Cross opens with two distinct virtual pad profiles saved", str(opened))
+    for frame, label in ((late, "Misc 1 from the owning pad"), (trigger, "right trigger at 24000")):
+        check(num(frame, "consumed", "active", "selected", "bindingsMatch", "iniUnchanged") == (1, 0, 1, 1, 1),
+              f"capture timeout: late {label} is consumed and closes Bind, preserving the selection, "
+              "both profiles and every INI byte", str(frame))
+    check(num(fresh, "consumed", "active", "bindingsMatch") == (1, 0, 1)
+          and bytes.fromhex(fresh["iniHex"]) == seeded.replace(old, new),
+          "capture timeout: fresh Misc 1 is consumed and closes Bind, changing only profile 0 Cross "
+          "in memory and on disk", str(fresh))
 
     for gone, args in ((0, ["gamepad-owner-removed", "removed"]),
                        (1, ["gamepad-other-removed", "removed", "owner-button"])):

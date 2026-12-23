@@ -481,20 +481,21 @@ unsigned gtNamesId(void) {
 
 /* ---- the text --------------------------------------------------------------------------------- */
 
-/* A text's characters as the font says, up to its end code: 0 when it holds a glyph the font does not know. */
+/* A text's characters as the font says, up to its end code: 0 when it holds a glyph the font does not know, or an
+ * escape the printer never gets past (what follows it cannot be told). */
 static int tokenize(const uint8_t* s, const GtNamesCodec* codec, Tokens* t) {
-    static const int8_t escape[16] = {3, 3, 3, 4, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3};
     int at = 0;
     t->count = 0;
     while (s[at] != 0) {
         if (t->count == TOKENS) return 0;
         int c = s[at], length = 1, cp = 0;
-        if (c == 0x0F) length = escape[s[at + 1] & 15];
+        if (c == 0x0F) length = gtEscapeLength(s[at + 1]);
         else if (c == 0x01) cp = '\n';
         else if (c < 0x10) length = 1;
         else if (c == 0xFF && s[at + 1] == 0xFF) length = 2;               /* the crossed box */
         else if (c == 0xFF && s[at + 1] >= 0xC0 && s[at + 1] < 0xFF) length = 3; /* a glyph a source brought */
         else if ((cp = codec->decode(codec->ctx, s + at, &length)) < 0 || length < 1) return 0;
+        if (length == 0) return 0; /* the unknown escape: the walk would stay on it */
         t->cp[t->count] = cp;
         t->at[t->count++] = at;
         at += length;
@@ -504,22 +505,12 @@ static int tokenize(const uint8_t* s, const GtNamesCodec* codec, Tokens* t) {
     return 1;
 }
 
-static int utf8(const char** p) {
-    const unsigned char* s = (const unsigned char*)*p;
-    int c = s[0], n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
-    if (n == 2) c = (c & 0x1F) << 6 | (s[1] & 0x3F);
-    else if (n == 3) c = (c & 0x0F) << 12 | (s[1] & 0x3F) << 6 | (s[2] & 0x3F);
-    else if (n == 4) c = (c & 0x07) << 18 | (s[1] & 0x3F) << 12 | (s[2] & 0x3F) << 6 | (s[3] & 0x3F);
-    *p += n;
-    return c;
-}
-
 /* How many tokens from i the spelling takes (its own capitals: caps), or 0. */
 static int match(const Tokens* t, int i, const char* spelling, int caps) {
     int n = 0;
     unsigned last = 0;
     for (const char* p = spelling; *p;) {
-        unsigned want = (unsigned)utf8(&p);
+        unsigned want = gtNextUtf8(&p);
         if (caps) want = upper(want);
         if (i + n >= t->count || (unsigned)t->cp[i + n] != want) return 0;
         last = want;
@@ -603,7 +594,8 @@ int gtNamesApply(const uint8_t* text, unsigned scope, const GtNamesCodec* codec,
             continue;
         }
         for (const char* p = to; *p;) {
-            unsigned c = (unsigned)utf8(&p);
+            unsigned c = gtNextUtf8(&p);
+            if (c == 0x110000) return 0; /* not valid UTF-8 (a custom spelling): the disc's text */
             uint8_t code[3] = {0x01};
             int n = c == '\n' ? 1 : codec->encode(codec->ctx, bestCaps ? upper(c) : c, code);
             if (n <= 0) return 0; /* the font has no such letter: the disc's text */

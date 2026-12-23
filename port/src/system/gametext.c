@@ -525,14 +525,16 @@ static struct {
 } fonts;
 
 /* The font the game prints with: its own disc's (read from the image, which
- * gives its size; the game's copy in memory must be the same). */
+ * gives its size; the game's copy in memory must be the same). Decided once,
+ * when the game has its font: NULL before (a menu opened before it starts). */
 static const GtFont* runningFont(void) {
     if (!fonts.runningTried) {
+        const u8* game = getFontData();
+        if (game == NULL) return NULL;
         fonts.runningTried = 1;
         GtImage* r = retailImage(currentDisc());
         fonts.runningData = r ? gtImageFont(r, &fonts.runningSize) : NULL;
-        const u8* game = getFontData();
-        if (fonts.runningData == NULL || game == NULL || memcmp(game, fonts.runningData, 14) ||
+        if (fonts.runningData == NULL || memcmp(game, fonts.runningData, 14) ||
             !gtFontParse(fonts.runningData, fonts.runningSize, &fonts.running)) {
             fprintf(stderr, "gametext: the game's font is not its disc's: no text from elsewhere\n");
             free(fonts.runningData);
@@ -577,7 +579,7 @@ typedef struct {
     int size;
     GtTable table;
     uint64_t id;    /* the arena's key for its entries (its source and bytes) */
-    uint8_t* wh;    /* a field's window sizes (in blob), else NULL */
+    const uint8_t* wh; /* a field's window sizes (in blob), else NULL */
     GtLayout layout;
 } SourceTable;
 
@@ -830,10 +832,8 @@ static SourceTable* fieldSource(FieldText* f, int src) {
             return NULL;
         }
         sourceTableSet(&f->source[src], src, o, blob, size, 1);
-        if (f->source[src].table.count > 0) {
-            f->source[src].wh = blob + 4 + 2 * f->source[src].table.count;
-            f->state[src] = 1;
-        }
+        f->source[src].wh = gtTableWindowSizes(&f->source[src].table);
+        if (f->source[src].wh != NULL) f->state[src] = 1;
     }
     return f->state[src] == 1 ? &f->source[src] : NULL;
 }
@@ -855,6 +855,7 @@ static struct {
     char why[300];
     int16_t* equiv;       /* its own font's glyphs in the running font (packFontReady) */
     const GtPack* equivFor;
+    uint64_t fingerprint; /* its own font's and character map's (packFontReady) */
 } packs[GT_CATEGORIES];
 
 /* Game strings and glyphs are copied into the save-state arenas. Once no
@@ -875,13 +876,16 @@ static GtPack* categoryPack(int c);
  * glyphs' equivalents in the running font; 0: the pack has none. */
 static int packFontReady(int c) {
     GtPack* p = categoryPack(c);
-    const GtFont* own = p ? gtPackOwnFont(p, NULL) : NULL;
+    const uint16_t* uni = NULL;
+    const GtFont* own = p ? gtPackOwnFont(p, &uni) : NULL;
     const GtFont* to = runningFont();
     if (own == NULL || to == NULL) return 0;
     if (packs[c].equivFor != p) {
         free(packs[c].equiv);
         packs[c].equiv = gtFontEquivalents(own, to);
         packs[c].equivFor = p;
+        packs[c].fingerprint = fnv(FNV_START, own->data, (size_t)own->size);
+        packs[c].fingerprint = fnv(packs[c].fingerprint, uni, (size_t)own->count * sizeof(*uni));
         gtBankSetFont(GT_BANK_PACK + c, own);
     }
     return packs[c].equiv != NULL;
@@ -1015,6 +1019,12 @@ s32 pcGameTextPrint(const void* window, const u16* glyph, s32 units, u16* image,
 
 /* A pack's text as the running font's codes (cached; NULL keeps the disc's). */
 static u8* packEncoded(int c, const char* text, int fieldWindow) {
+    const GtFont* to = runningFont();
+    if (to == NULL) return NULL;
+    /* Both fonts are in the key: a text refused for want of one, or made with an older one, is made again. */
+    int otherReady = otherFontReady(), ownReady = packFontReady(c);
+    uint64_t otherFont = otherReady ? fonts.src[SRC_OTHER].fingerprint : 0;
+    uint64_t ownFont = ownReady ? packs[c].fingerprint : 0;
     GtLayout layout;
     gtPackLayout(packs[c].pack, &layout);
     uint64_t key = fnv(FNV_START, "pack", 4);
@@ -1022,11 +1032,11 @@ static u8* packEncoded(int c, const char* text, int fieldWindow) {
     key = fnv(key, &layout, sizeof(layout));
     key = fnv(key, &c, sizeof(c)); /* a pack's own font sits in the category's bank slot */
     key = fnv(key, &fieldWindow, sizeof(fieldWindow));
+    key = fnv(key, &otherFont, sizeof(otherFont));
+    key = fnv(key, &ownFont, sizeof(ownFont));
     key = fnv(key, text, strlen(text));
     u8* found = arenaFind(key);
     if (found != NULL) return found == KEPT_TEXT ? NULL : found;
-    const GtFont* to = runningFont();
-    if (to == NULL) return NULL;
     GtEncode enc;
     memset(&enc, 0, sizeof(enc));
     enc.to = to;
@@ -1037,7 +1047,7 @@ static u8* packEncoded(int c, const char* text, int fieldWindow) {
     enc.toUni = gtFontUnicode("US", &enc.toUniCount);
     const char* bankRegion = "JP";
 #endif
-    if (otherFontReady()) {
+    if (otherReady) {
         enc.bankFont = &fonts.src[SRC_OTHER].font;
         enc.bankUni = gtFontUnicode(bankRegion, &enc.bankUniCount);
         enc.bankSlot = GT_BANK_OTHER;
@@ -1049,7 +1059,7 @@ static u8* packEncoded(int c, const char* text, int fieldWindow) {
 #endif
     const char* fontName = gtPackFontName(packs[c].pack);
     enc.gIsTo = fontName[0] == '\0' || !SDL_strcasecmp(fontName, runningName); /* else the other release's font */
-    if (packFontReady(c)) {
+    if (ownReady) {
         /* font=pack (a text image's pack): its own glyphs, the running font's where they are the same picture */
         const uint16_t* uni = NULL;
         enc.bankFont = gtPackOwnFont(packs[c].pack, &uni);
@@ -1427,24 +1437,20 @@ s32 pcGameTextWrap(const void* window, u8** text, s16* cursorX, s32 width) {
     return 1;
 }
 
-static Measure* measured(const u8* codes, const GtLayout* layout) {
-    static Measure m;
-    static const u8* last;
-    static GtLayout lastLayout;
-    if (codes != last || memcmp(layout, &lastLayout, sizeof(*layout))) {
-        memset(&m, 0, sizeof(m));
-        m.prop = layout->proportional;
-        m.spacing = layout->spacing;
-        m.space = layout->space;
-        m.page = m.lines = 1;
-        measureText(&m, codes, 0);
-        last = codes;
-        lastLayout = *layout;
-    }
-    return &m;
+/* Read anew each time: after a load another text can have the same address, and a name or a bank's string in a text
+ * can have changed. */
+static Measure measured(const u8* codes, const GtLayout* layout) {
+    Measure m;
+    memset(&m, 0, sizeof(m));
+    m.prop = layout->proportional;
+    m.spacing = layout->spacing;
+    m.space = layout->space;
+    m.page = m.lines = 1;
+    measureText(&m, codes, 0);
+    return m;
 }
-static int measuredWidth(const u8* codes, const GtLayout* layout) { return measured(codes, layout)->units; }
-static int measuredLines(const u8* codes, const GtLayout* layout) { return measured(codes, layout)->lines; }
+static int measuredWidth(const u8* codes, const GtLayout* layout) { return measured(codes, layout).units; }
+static int measuredLines(const u8* codes, const GtLayout* layout) { return measured(codes, layout).lines; }
 
 /* ---- the lookup (include/pc_gametext.h) -------------------------------------------------- */
 
@@ -1546,19 +1552,13 @@ static int namesEncode(void* ctx, unsigned codePoint, uint8_t out[3]) {
 }
 
 int gameTextFontSpells(const char* spelling) {
-    /* runningFont() decides once: never before the game has its font (the setup screen's menu) */
+    /* -1 while the game has no font (the setup screen's menu), even if runningFont() has decided */
     const GtFont* f = getFontData() != NULL ? runningFont() : NULL;
     if (f == NULL) return -1;
-    const unsigned char* p = (const unsigned char*)(spelling != NULL ? spelling : "");
-    while (*p != 0) {
-        unsigned c = *p;
-        int n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
-        if (n == 2) c = (c & 0x1F) << 6 | (p[1] & 0x3F);
-        else if (n == 3) c = (c & 0x0F) << 12 | (p[1] & 0x3F) << 6 | (p[2] & 0x3F);
-        else if (n == 4) c = (c & 0x07) << 18 | (p[1] & 0x3F) << 12 | (p[2] & 0x3F) << 6 | (p[3] & 0x3F);
+    for (const char* p = spelling != NULL ? spelling : ""; *p;) {
+        unsigned c = gtNextUtf8(&p);
         uint8_t code[3];
-        if (namesEncode((void*)f, c, code) <= 0) return 0;
-        p += n;
+        if (c == 0x110000 || namesEncode((void*)f, c, code) <= 0) return 0; /* 0x110000: not valid UTF-8 */
     }
     return 1;
 }

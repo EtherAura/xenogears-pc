@@ -14,6 +14,7 @@
 extern "C" {
 #include "system/system.h"
 #include "system/uihooks.h"
+#include "ui/ui.h"
 }
 
 extern "C" void startKernel() { abort(); } // The fixture never starts the game.
@@ -26,6 +27,7 @@ void finishSearchTestImport();
 void shaderPresetRows();
 void movieShaderRows();
 void resetSearchTestMenu();
+void searchTestRestoreInputAfterExtras();
 int searchTestMenuFrame(SDL_Window* window);
 int searchTestToggleFrame(SDL_Window* window);
 void searchTestSetReady(bool ready);
@@ -90,6 +92,25 @@ void pushGamepadButton(SDL_JoystickID device, SDL_GamepadButton button, bool dow
 }
 
 template <typename Check>
+void withMenuContext(SDL_Window* window, Check check) {
+    ImGuiContext* previous = ImGui::GetCurrentContext();
+    ImGui::SetCurrentContext(ImGui::CreateContext());
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+    unsigned char* pixels;
+    int width, height;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    ImGui_ImplSDL3_InitForOther(window);
+    ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0);
+
+    check(window);
+    ImGui_ImplSDL3_Shutdown();
+    ImGui::DestroyContext();
+    ImGui::SetCurrentContext(previous);
+}
+
+template <typename Check>
 void withMenuWindow(Check check) {
     SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
     const bool video = SDL_InitSubSystem(SDL_INIT_VIDEO);
@@ -98,21 +119,7 @@ void withMenuWindow(Check check) {
     SDL_Window* window = SDL_CreateWindow("F1 Search test", 1024, 768, SDL_WINDOW_HIDDEN);
     expect(window != nullptr, "create dummy SDL window");
     if (window) {
-        ImGuiContext* previous = ImGui::GetCurrentContext();
-        ImGui::SetCurrentContext(ImGui::CreateContext());
-        ImGuiIO& io = ImGui::GetIO();
-        io.IniFilename = nullptr;
-        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
-        unsigned char* pixels;
-        int width, height;
-        io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
-        ImGui_ImplSDL3_InitForOther(window);
-        ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0);
-
-        check(window);
-        ImGui_ImplSDL3_Shutdown();
-        ImGui::DestroyContext();
-        ImGui::SetCurrentContext(previous);
+        withMenuContext(window, check);
         SDL_DestroyWindow(window);
     }
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
@@ -641,6 +648,379 @@ void checkEnterReleaseDuringBind() {
         }
         opt::clearSubmenu(CONTROLS);
         resetSearchTestMenu();
+    });
+}
+
+void checkAltEnterRelease() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        bool keys[SDL_SCANCODE_COUNT]{};
+        keys[SDL_SCANCODE_RETURN] = true;
+        auto returnStarts = [&] { return (padKeyboardButtons(keys) & 0x0800) != 0; };
+        auto toggle = [window] {
+            pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+            pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+            return searchTestToggleFrame(window);
+        };
+        auto pushFocus = [window](SDL_EventType type) {
+            SDL_Event event{};
+            event.type = type;
+            event.window.windowID = SDL_GetWindowID(window);
+            expect(SDL_PushEvent(&event), "queue SDL focus event");
+        };
+
+        for (bool loseFocus : {false, true}) {
+            resetSearchTestMenu();
+            expect(returnStarts(), "Return is bound to Start before Alt+Enter");
+            expect(toggle() != -1, "F1 opens settings for Alt+Enter");
+            pushKey(window, SDL_SCANCODE_RETURN, SDLK_RETURN, true, SDL_KMOD_LALT);
+            expect(searchTestToggleFrame(window) != -1, "Alt+Enter keeps settings open");
+            expect(!returnStarts(), "held Alt+Enter suppresses Start");
+
+            // Alt was released first, so the menu takes the unmodified Return release.
+            if (loseFocus) pushFocus(SDL_EVENT_WINDOW_FOCUS_LOST);
+            pushKey(window, SDL_SCANCODE_RETURN, SDLK_RETURN, false);
+            if (loseFocus) pushFocus(SDL_EVENT_WINDOW_FOCUS_GAINED);
+            expect(searchTestToggleFrame(window) != -1, "Return release keeps settings open");
+            expect(toggle() == -1, "F1 closes settings after Alt+Enter");
+
+            pushKey(window, SDL_SCANCODE_RETURN, SDLK_RETURN, true);
+            padPumpEvents();
+            expect(returnStarts(), loseFocus ? "first Return after focus loss in F1 presses Start"
+                                             : "first Return after Alt+Enter in F1 presses Start");
+            pushKey(window, SDL_SCANCODE_RETURN, SDLK_RETURN, false);
+            padPumpEvents();
+        }
+        resetSearchTestMenu();
+    });
+}
+
+void checkGameplayMouseAfterMenu() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const char* keys[] = {"mouse_game", "mouse_camera"};
+        std::optional<std::string> previous[2];
+        for (int i = 0; i < 2; ++i) {
+            if (const char* value = settingsGet(keys[i])) previous[i] = value;
+            settingsSetInt(keys[i], 1);
+        }
+        const int oldMode = pcWideSetMode(PC_WIDE_FIELD);
+        resetSearchTestMenu();
+        padPumpEvents();
+        int width = 0;
+        expect(SDL_GetWindowSize(window, &width, nullptr) && width > 0, "get the dummy window's drag width");
+        const float turn = width / 6.0f;
+        constexpr Uint16 r1 = 0x0008, up = 0x1000;
+
+        // Start beyond the previous focus guard. Keep the menu visit short on
+        // the mouse's clock even if drawing a frame takes longer than a second.
+        const Uint64 now = SDL_GetTicksNS() + SDL_NS_PER_SECOND;
+        auto samples = [now](int count, Uint16 bits) {
+            bool ok = true;
+            for (int i = 0; i < count; ++i) ok &= mouseVBlankAt(now) == bits;
+            return ok;
+        };
+        auto send = [&](SDL_Event& e) {
+            e.common.timestamp = now;
+            expect(SDL_PushEvent(&e), "queue SDL gameplay mouse event");
+            padPumpEvents();
+        };
+        float x = 0;
+        auto right = [&](bool down) {
+            if (down) x = 0;
+            SDL_Event e{};
+            e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+            e.button.windowID = SDL_GetWindowID(window);
+            e.button.button = SDL_BUTTON_RIGHT;
+            e.button.down = down;
+            e.button.x = x;
+            send(e);
+        };
+        auto move = [&](float dx, bool held) {
+            x += dx;
+            SDL_Event e{};
+            e.type = SDL_EVENT_MOUSE_MOTION;
+            e.motion.windowID = SDL_GetWindowID(window);
+            e.motion.state = held ? SDL_BUTTON_RMASK : 0;
+            e.motion.xrel = dx;
+            e.motion.x = x;
+            send(e);
+        };
+        auto wheel = [&](float notches) {
+            SDL_Event e{};
+            e.type = SDL_EVENT_MOUSE_WHEEL;
+            e.wheel.windowID = SDL_GetWindowID(window);
+            e.wheel.y = notches;
+            send(e);
+        };
+        auto toggle = [&](bool open) {
+            pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+            pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+            expect((searchTestToggleFrame(window) != -1) == open,
+                   open ? "F1 takes mouse input" : "F1 returns mouse input to the game");
+        };
+        auto visit = [&] {
+            toggle(true);
+            toggle(false);
+        };
+        auto startDrag = [&] {
+            mouseCancelInput();
+            right(true);
+            move(12, true);
+            expect(samples(1, 0), "12 units start a field drag without turning yet");
+        };
+
+        // A request that never opens the menu must leave this same drag live.
+        startDrag();
+        searchTestSetReady(false);
+        uiRequestToggle();
+        expect(uiVBlank() == 0 && !uiIsOpen() && !searchTestTogglePending(), "unavailable menu declines the toggle");
+        searchTestSetReady(true);
+        move(turn, true);
+        expect(samples(2, r1) && samples(2, 0), "the drag still turns after a declined toggle");
+        right(false);
+
+        auto checkDrag = [&](bool extras, const char* disable, const char* description) {
+            startDrag();
+            toggle(true);
+            if (extras) {
+                // Extras took the release. Neither F1 nor the game saw it.
+                searchTestRestoreInputAfterExtras();
+            } else {
+                right(false);
+            }
+            if (disable) settingsSetInt(disable, 0);
+            toggle(false);
+            expect(mouseVBlank() == 0, "the first sample after closing is neutral");
+            move(turn, false);
+            bool neutral = samples(4, 0);
+            move(turn, false);
+            neutral &= samples(8, 0);
+            expect(neutral, description);
+            if (disable) settingsSetInt(disable, 1);
+        };
+        checkDrag(false, nullptr, "buttonless motion stays neutral after F1 takes the release");
+        checkDrag(true, nullptr, "buttonless motion stays neutral after Extras takes the release");
+        checkDrag(false, "mouse_game", "buttonless motion stays neutral with mouse_game disabled in F1");
+        checkDrag(false, "mouse_camera", "buttonless motion stays neutral with mouse_camera disabled in F1");
+        checkDrag(true, "mouse_game", "buttonless motion stays neutral with mouse_game disabled after Extras");
+        checkDrag(true, "mouse_camera", "buttonless motion stays neutral with mouse_camera disabled after Extras");
+
+        for (bool open : {false, true}) {
+            mouseCancelInput();
+            wheel(2);
+            expect(samples(1, up), "the first wheel press starts before F1");
+            if (open) visit();
+            expect(samples(3, open ? 0 : up), open ? "F1 cancels the current wheel press"
+                                                   : "wheel holds Up for four samples");
+            expect(samples(4, 0), "no wheel press during the gap");
+            expect(samples(4, open ? 0 : up), open ? "F1 discards the queued wheel press"
+                                                   : "the second Up follows the gap");
+
+            mouseCancelInput();
+            wheel(0.5f);
+            expect(samples(1, 0), "half a notch gives no press");
+            if (open) visit();
+            wheel(0.5f);
+            expect(samples(4, open ? 0 : up), open ? "a later half notch does not complete one from before F1"
+                                                   : "two half notches give one Up press");
+
+            mouseCancelInput();
+            pcWideSetMode(PC_WIDE_WORLDMAP);
+            right(true);
+            move(width / 8.0f, true);
+            right(false);
+            expect(mouseVBlank() == r1, "the world turn has started before F1");
+            if (open) visit();
+            expect(samples(10, open ? 0 : r1), open ? "F1 cancels the remaining world hold"
+                                                    : "the world turn holds R1 for ten more samples");
+            pcWideSetMode(PC_WIDE_FIELD);
+        }
+
+        mouseCancelInput();
+        wheel(1);
+        expect(samples(4, up), "the wheel press reaches its gap before F1");
+        visit();
+        right(true);
+        move(turn, true);
+        right(false);
+        expect(samples(2, r1) && samples(4, 0), "a fresh drag turns immediately after F1 without the old gap");
+
+        mouseCancelInput();
+        pcWideSetMode(oldMode);
+        resetSearchTestMenu();
+        for (int i = 0; i < 2; ++i) {
+            if (previous[i]) settingsSet(keys[i], previous[i]->c_str());
+            else settingsUnset(keys[i]);
+        }
+    });
+}
+
+void checkTouchAfterExtras() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        std::optional<std::string> previous;
+        if (const char* value = settingsGet("touch_pad")) previous = value;
+        touchSetMode(1);
+        resetSearchTestMenu();
+        searchTestMenuFrame(window);
+
+        const char* confirm = padConfirmButton();
+        const bool circle = strcmp(confirm, "circle") == 0;
+        const int kind = circle ? TOUCH_CIRCLE : TOUCH_CROSS;
+        const Uint16 bit = circle ? 0x0020 : 0x0040;
+        const ImVec2 size = ImGui::GetIO().DisplaySize;
+        TouchControl controls[32];
+        const int n = touchControls(controls, IM_COUNTOF(controls), size.x, size.y);
+        const auto* button = std::find_if(controls, controls + n, [kind](const TouchControl& c) {
+            return c.kind == kind;
+        });
+        expect(button != controls + n, "find the touch pad's confirm button");
+        if (button != controls + n) {
+            auto pushTouch = [&](SDL_EventType type, SDL_FingerID id) {
+                // SDL sends the touch's mouse press before the finger lands.
+                if (type != SDL_EVENT_FINGER_MOTION) {
+                    SDL_Event mouse{};
+                    mouse.type = type == SDL_EVENT_FINGER_DOWN ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+                    mouse.button.windowID = SDL_GetWindowID(window);
+                    mouse.button.which = SDL_TOUCH_MOUSEID;
+                    mouse.button.button = SDL_BUTTON_LEFT;
+                    mouse.button.down = type == SDL_EVENT_FINGER_DOWN;
+                    mouse.button.x = button->x;
+                    mouse.button.y = button->y;
+                    expect(SDL_PushEvent(&mouse), "queue the touch's mouse button");
+                }
+                SDL_Event finger{};
+                finger.type = type;
+                finger.tfinger.windowID = SDL_GetWindowID(window);
+                finger.tfinger.fingerID = id;
+                finger.tfinger.x = button->x / size.x;
+                finger.tfinger.y = button->y / size.y;
+                expect(SDL_PushEvent(&finger), "queue the finger on confirm");
+            };
+            pushTouch(SDL_EVENT_FINGER_DOWN, 1);
+            searchTestMenuFrame(window);
+            expect(touchButtonHeld(confirm) && touchVBlank() == bit, "touch holds confirm before Extras");
+            expect(ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown) && !ImGui::GetIO().MouseDown[0],
+                   "F1 receives confirm without a mouse click");
+
+            // Extras owns the events until this handoff. F1 saw no release.
+            SDL_CaptureMouse(true);
+            if (!(SDL_GetWindowFlags(window) & SDL_WINDOW_MOUSE_CAPTURE))
+                printf("Dummy window could not establish mouse capture before the handoff\n");
+            searchTestRestoreInputAfterExtras();
+            expect(!touchButtonHeld(confirm), "return from Extras releases F1 touch confirm");
+            expect(touchVBlank() == 0, "return from Extras leaves the gameplay touch pad neutral");
+            expect(!(SDL_GetWindowFlags(window) & SDL_WINDOW_MOUSE_CAPTURE), "return from Extras leaves no mouse capture");
+
+            pushTouch(SDL_EVENT_FINGER_MOTION, 1);
+            padPumpEvents();
+            expect(!touchButtonHeld(confirm) && touchVBlank() == 0, "late motion cannot press confirm again");
+            pushTouch(SDL_EVENT_FINGER_UP, 1);
+            padPumpEvents();
+            expect(!touchButtonHeld(confirm) && touchVBlank() == 0, "late release leaves the touch pad neutral");
+
+            pushTouch(SDL_EVENT_FINGER_DOWN, 2);
+            searchTestMenuFrame(window);
+            expect(touchButtonHeld(confirm) && touchVBlank() == bit && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false),
+                   "the first fresh touch after Extras presses confirm in F1");
+            pushTouch(SDL_EVENT_FINGER_UP, 2);
+            searchTestMenuFrame(window);
+            expect(!touchButtonHeld(confirm) && touchVBlank() == 0 && !ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown),
+                   "lifting the fresh finger releases confirm");
+        }
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+        expect(searchTestToggleFrame(window) == -1 && touchVBlank() == 0, "F1 closes with no touch input held");
+        uiVulkanShutdown(); // Free the touch pad's draw list before the dummy ImGui context goes away.
+        resetSearchTestMenu();
+        if (previous) settingsSet("touch_pad", previous->c_str());
+        else settingsUnset("touch_pad");
+    });
+}
+
+void checkExtrasReopenKeys() {
+    withMenuWindow([](SDL_Window* window) {
+        ImGuiContext& extras = *ImGui::GetCurrentContext();
+        constexpr ImGuiKey down = ImGuiKey_DownArrow;
+        constexpr ImGuiKey mapped = ImGuiKey_GamepadDpadDown;
+        bool wasDown = false;
+        auto feed = [&](bool held, bool quiet = false) {
+            menu::feedNavButton(extras.IO, mapped, held, wasDown, quiet, false);
+        };
+        auto frame = [] {
+            SDL_Event event;
+            bool released = false;
+            while (SDL_PollEvent(&event)) {
+                if (ImGui_ImplSDL3_ProcessEvent(&event) && event.type == SDL_EVENT_KEY_UP &&
+                    event.key.scancode == SDL_SCANCODE_DOWN) released = true;
+            }
+            ImGui_ImplSDL3_NewFrame();
+            ImGuiIO& io = ImGui::GetIO();
+            io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+            menu::setFrameTiming(io, 1.0f / 60.0f);
+            ImGui::NewFrame();
+            ImGui::EndFrame();
+            return released;
+        };
+
+        pushKey(window, SDL_SCANCODE_DOWN, SDLK_DOWN, true);
+        feed(true);
+        frame();
+        expect(ImGui::IsKeyDown(down) && ImGui::IsKeyDown(mapped), "Extras holds Down and D-pad Down");
+        // Leave a press in the queue. After the last frame releaseButtons()
+        // sends a mapped release even though the button is physically held.
+        extras.IO.AddMousePosEvent(12, 34);
+        extras.IO.AddKeyEvent(ImGuiKey_Tab, true);
+        feed(false);
+        extras.IO.AddFocusEvent(false);
+        extras.IO.AddFocusEvent(true);
+        withMenuContext(window, [&](SDL_Window* window) {
+            pushKey(window, SDL_SCANCODE_DOWN, SDLK_DOWN, false);
+            expect(frame(), "the settings SDL backend receives the Down release");
+        });
+        expect(ImGui::IsKeyDown(down), "Extras missed the Down release while F1 was active");
+
+        menu::resetExtrasKeys(extras);
+        const auto& queue = extras.InputEventsQueue;
+        expect(queue.Size == 3 && queue[0].Type == ImGuiInputEventType_MousePos &&
+               queue[1].Type == ImGuiInputEventType_Focus && !queue[1].AppFocused.Focused &&
+               queue[2].Type == ImGuiInputEventType_Focus && queue[2].AppFocused.Focused,
+               "reopening leaves only the queued mouse and focus events in order");
+        feed(true, true);
+        expect(wasDown && !ImGui::IsKeyDown(mapped), "reopening quietly records the held D-pad button");
+
+        float delay, rate;
+        ImGui::GetTypematicRepeatRate(ImGuiInputFlags_RepeatRateNavMove, &delay, &rate);
+        auto presses = [&](ImGuiKey key) { return ImGui::GetKeyPressedAmount(key, delay, rate); };
+        bool held = false, tab = false, pad = false;
+        int downPresses = 0;
+        for (int i = 0; i < 40; ++i) {
+            feed(true);
+            frame();
+            held |= ImGui::IsKeyDown(down);
+            downPresses += presses(down);
+            tab |= ImGui::IsKeyDown(ImGuiKey_Tab) || presses(ImGuiKey_Tab);
+            pad |= ImGui::IsKeyDown(mapped) || presses(mapped);
+        }
+        expect(!held, "Down stays up for 40 frames after reopening");
+        expect(downPresses == 0, "Down gives no presses or navigation repeats after reopening");
+        expect(!tab, "the queued Tab press never reaches the reopened Extras");
+        expect(!pad, "holding D-pad Down through reopening makes no press or repeat");
+
+        feed(false);
+        frame();
+        expect(!wasDown && !ImGui::IsKeyDown(mapped) && !presses(mapped), "the held D-pad button releases quietly");
+        pushKey(window, SDL_SCANCODE_DOWN, SDLK_DOWN, true);
+        feed(true);
+        frame();
+        expect(ImGui::IsKeyPressed(down, false) && presses(down) == 1, "fresh Down presses once on its first frame");
+        expect(ImGui::IsKeyPressed(mapped, false), "fresh D-pad Down presses after release");
+        pushKey(window, SDL_SCANCODE_DOWN, SDLK_DOWN, false);
+        feed(false);
+        frame();
+        expect(!ImGui::IsKeyDown(down) && !ImGui::IsKeyDown(mapped), "fresh Down and D-pad Down both release");
+        SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
     });
 }
 
@@ -2275,6 +2655,10 @@ int main(int argc, char** argv) {
         checkEscapeRepeatsAfterBind();
         checkEnterRepeatsAfterBind();
         checkEnterReleaseDuringBind();
+        checkAltEnterRelease();
+        checkGameplayMouseAfterMenu();
+        checkTouchAfterExtras();
+        checkExtrasReopenKeys();
         checkHeldMenuArrow();
         checkHeldTriangleKeyAfterBind();
         checkGuideKeepsGamepadCapture();
@@ -2299,6 +2683,10 @@ int main(int argc, char** argv) {
     checkEscapeRepeatsAfterBind();
     checkEnterRepeatsAfterBind();
     checkEnterReleaseDuringBind();
+    checkAltEnterRelease();
+    checkGameplayMouseAfterMenu();
+    checkTouchAfterExtras();
+    checkExtrasReopenKeys();
     checkHeldMenuArrow();
     checkHeldTriangleKeyAfterBind();
     checkGuideKeepsGamepadCapture();

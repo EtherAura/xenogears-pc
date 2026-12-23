@@ -187,7 +187,7 @@ uint8_t* gtFieldSection(GtImage* im, int field, int section, int* size) {
     }
     uint32_t want = le32(arch + 0x10C + 4 * section), at = le32(arch + 0x130 + 4 * section);
     uint8_t* out = NULL;
-    if (want != 0 && at + 4 < (uint32_t)bytes) out = gtLzss(arch + at, bytes - (int)at, size);
+    if (want != 0 && at < (uint32_t)bytes - 4) out = gtLzss(arch + at, bytes - (int)at, size);
     free(arch);
     return out;
 }
@@ -256,6 +256,7 @@ static uint8_t* j2cFont(GtImage* im, int* size) {
 }
 
 uint8_t* gtImageFont(GtImage* im, int* size) {
+    *size = 0;
     if (im != NULL && im->info.j2cChinese) return j2cFont(im, size);
     int bytes;
     uint8_t* file = gtImageFile(im, 1, 6, &bytes);
@@ -328,6 +329,13 @@ const uint8_t* gtTableEntry(const GtTable* t, int index, int* length) {
     int o = le16(t->base + 4 + 2 * index);
     *length = t->size - o < 4096 ? t->size - o : 4096;
     return t->base + o;
+}
+
+/* A field's window sizes, two bytes an entry after the offsets: all of them
+ * are within the table, or none is given (they may overlap the texts). */
+const uint8_t* gtTableWindowSizes(const GtTable* t) {
+    if (t == NULL || t->base == NULL || 4 + 4 * t->count > t->size) return NULL;
+    return t->base + 4 + 2 * t->count;
 }
 
 uint64_t gtFingerprint(const uint8_t* base, int size) {

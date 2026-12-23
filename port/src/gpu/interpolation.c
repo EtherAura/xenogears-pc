@@ -274,31 +274,15 @@ void interpolationShutdown(void) {
     memset(&ip, 0, sizeof(ip));
 }
 void pcInterpolationScene(void) { interpolationReset(); }
-/* A transition can begin constructing the next back buffer before VSync
- * exposes the last completed one. Keep the newest pending snapshot of each
- * native rectangle, in addition to the two active presentation endpoints. */
-static int pendingFrame(int slot) {
-    const InterpFrame* f = &ip.frames[slot];
-    if (!f->serial || f->serial <= ip.timeline.serial) return 0;
-    for (int i = 0; i < INTERP_FRAMES; i++) {
-        const InterpFrame* other = &ip.frames[i];
-        if (other->serial > f->serial && other->x == f->x && other->y == f->y &&
-            other->w == f->w && other->h == f->h) return 0;
-    }
-    return 1;
-}
 void pcInterpolationFrameBegin(int field, int x, int y, int w, int h) {
     load();
     ip.field = field; ip.waveFrame = 0;
     if (!interpolationEnabled() || gpuCapturing()) return;
     if (ip.building >= 0) interpolationReset();
     if (x < 0 || y < 0 || w < 1 || h < 1 || x + w > VRAM_W || y + h > VRAM_H) return;
-    for (int i = 0; i < INTERP_FRAMES; i++) {
-        int slot = (ip.next + i) % INTERP_FRAMES;
-        if (slot == ip.timeline.current || slot == ip.timeline.previous || pendingFrame(slot)) continue;
-        ip.building = slot; ip.next = (slot + 1) % INTERP_FRAMES; break;
-    }
-    if (ip.building < 0) return;
+    int slot = interpFrameBuildSlot(ip.frames, ip.next, &ip.timeline);
+    if (slot < 0) return;
+    ip.building = slot; ip.next = (slot + 1) % INTERP_FRAMES;
     InterpFrame* f = &ip.frames[ip.building];
     interpFrameClear(f);
     f->scene = (ip.scene << 1) | (field == PC_INTERP_BATTLE); f->serial = 0;

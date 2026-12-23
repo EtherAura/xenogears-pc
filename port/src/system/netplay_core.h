@@ -93,7 +93,8 @@ enum {
     NP_END_NONE,
     NP_END_ERROR,          /* the socket (why says) */
     NP_END_NOBODY,         /* host: nobody joined in time */
-    NP_END_NO_ANSWER,      /* joiner: no WELCOME (the address, the port, a firewall, the code) */
+    NP_END_NO_ANSWER,      /* joiner: no WELCOME (the address, the port, a firewall, the code), or an IPv6 address
+                            * where the system has no IPv6 (at once) */
     NP_END_REFUSED_BUILD,  /* joiner: the host runs another game (another compatibility id) */
     NP_END_REFUSED_REGION, /* ... another region */
     NP_END_BUSY,           /* ... the host is busy */
@@ -241,6 +242,22 @@ int npGetTerms(const uint8_t* p, NpTerms* t);
 /* The game's settings collection and application, without a live session. */
 void npTestCollectSettings(NpSession* s);
 void npTestApplySettings(const NpTerms* terms);
+#endif
+#if defined(PLATFORM_PC) && defined(XG_NETPLAY_PARTY_TEST)
+/* The game's party checks and an end's status line (netplay.c), without a
+ * live session. npTestSetCodes: the names' code table (XG_PARTY_CODE_TABLE
+ * bytes), NULL for none. npTestCheckParty: checkParty, and the members it
+ * noted. npTestStatusEnd: statusEnd's line for s->reason with the session as
+ * *with, to netplayMenuStatus (the test's own). */
+typedef struct {
+    int roster, synchronized, battlingOnly, minigameOnly;
+    uint8_t ownIds[3]; /* this side's party */
+    int checkedIds[3]; /* the members of the record checked last */
+} NpTestEnd;
+void npTestSetCodes(const uint8_t* codes);
+int npTestCheckParty(NpSession* s, const uint8_t* record, int bytes, int* member, int checkedIds[3]);
+int npTestCheckRosterAgreement(NpSession* s, const uint8_t* data, int bytes, int* member);
+void npTestStatusEnd(const NpSession* s, const NpTestEnd* with);
 #endif
 /* The settings' pages: how many, one put into a SETTINGS packet (after
  * `nonce`), and one taken (0: another list's length, or a value out of its

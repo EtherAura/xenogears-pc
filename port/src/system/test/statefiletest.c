@@ -14,7 +14,9 @@
  * damaged tag, a state without one or another installation's (a key of its
  * own) is not trusted; the key file is the user's alone, one cut short is
  * replaced, and processes making the first key at once all keep the one that
- * wins; a filed schema's MAC beside it, trusted until it changes. */
+ * wins; a filed schema's MAC beside it, trusted until it changes. A key file,
+ * a slots' folder or a name in it too long for its buffer is refused, and no
+ * file or folder at the cut name is made or changed. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1047,7 +1049,226 @@ static void slotPathCheck(const char* dir) {
     CHECK(SDL_RemovePath(dir));
 }
 
+#if !defined(_WIN32) && !defined(__APPLE__)
+/* Paths too long for statefile.c's buffers are refused: cut, they name another file or folder. Each case
+ * is a child process (stateDir and the key are read once in each). */
+#ifdef VERSION_JP
+#define STATES_FOLDER "states/JP"
+#else
+#define STATES_FOLDER "states/US"
+#endif
+
+enum {
+    PATH_ROOM = 1100,   /* the buffers here and in the program: a path of up to 1099 bytes */
+    NAME_LENGTH = 200,  /* a folder's name (a file system's limit for one is 255) */
+    NEAR_LENGTH = 1000, /* a folder's path; in one NAME_LENGTH longer below it, a cut at 1099 falls inside the last name */
+    DEEP_LENGTH = NEAR_LENGTH + 1 + NAME_LENGTH,
+    DEEP_ROOM = DEEP_LENGTH + 100
+};
+
+/* A path of exactly `length` bytes below folder, of real names (no './' parts). */
+static int namedPath(char* out, size_t size, const char* folder, char letter, size_t length) {
+    size_t at = strlen(folder);
+    int fits = at + 2 <= length && length < size;
+    CHECK(fits);
+    if (!fits) return 0;
+    memcpy(out, folder, at);
+    while (at < length) {
+        size_t n = length - at - 1;
+        if (n > NAME_LENGTH) n = n == NAME_LENGTH + 1 ? NAME_LENGTH - 1 : NAME_LENGTH; /* (room for a last name) */
+        out[at++] = '/';
+        memset(out + at, letter, n);
+        at += n;
+    }
+    out[at] = '\0';
+    return 1;
+}
+
+/* The files and folders below folder, however deep. */
+static int entriesBelow(const char* folder) {
+    int count = -1;
+    char** names = SDL_GlobDirectory(folder, NULL, 0, &count);
+    CHECK(names != NULL);
+    SDL_free(names);
+    return count;
+}
+
+/* This program run with neither XG_STATE_KEY nor XG_STATE_DIR but those `env` sets (this process has both).
+ * No settings file unless env names one, and the user folder is `user`: never the user's own. */
+static int longPathChild(const char* self, const char* user, const char* env, const char* mode, const char* arg) {
+    char cmd[8192];
+    int n = snprintf(cmd, sizeof cmd,
+                     "unset XG_STATE_KEY XG_STATE_DIR; XG_DATA_DIR='%s' XG_SETTINGS=none %s '%s' %s '%s'", user, env, self,
+                     mode, arg);
+    CHECK(n > 0 && (size_t)n < sizeof cmd);
+    return n > 0 && (size_t)n < sizeof cmd ? system(cmd) : -1;
+}
+
+/* The same for a path that is refused: the child exits 0, and no file or folder is new below root. */
+static int refusedChild(const char* self, const char* root, const char* env, const char* mode, const char* arg) {
+    int before = entriesBelow(root);
+    int status = longPathChild(self, root, env, mode, arg);
+    return status == 0 && entriesBelow(root) == before;
+}
+
+/* --no-folder <log>: the slots' folder does not fit. There is none, no name in it, and stderr says why once. */
+static int noFolderChild(const char* log) {
+    CHECK(freopen(log, "w", stderr) != NULL);
+    char path[PATH_ROOM];
+    CHECK(stateDir() == NULL && stateDir() == NULL);
+    for (int slot = 0; slot <= 10; slot++) CHECK(stateSlotPath(slot, path, sizeof path) == 0);
+    CHECK(stateSchemaFilePath(1, path, sizeof path) == 0);
+    fflush(stderr);
+    char* said = SDL_LoadFile(log, NULL);
+    const char* first = said != NULL ? strstr(said, "is too long") : NULL;
+    CHECK(first != NULL && strstr(first + 1, "is too long") == NULL);
+    SDL_free(said);
+    return failures != 0;
+}
+
+/* A schema's file at a path that fits: its temporary name is whole too (at 1096 bytes ".tmp" was cut to ".tm"). */
+static void schemaPathCheck(const char* path) {
+    static const uint8_t json[] = "{}", sentinel[] = {0x5A, 0, 0xA5};
+    char neighbor[PATH_ROOM + sizeof ".tm"], tmp[PATH_ROOM + sizeof ".tmp"], longer[PATH_ROOM + 1], why[256] = "";
+    snprintf(neighbor, sizeof neighbor, "%s.tm", path);
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    int room = PATH_ROOM - (int)strlen(path);
+    snprintf(longer, sizeof longer, "%s%0*d", path, room, 0); /* the first length that does not fit */
+    CHECK(strlen(longer) == PATH_ROOM);
+    CHECK(!stateSchemaFileWrite(longer, json, sizeof json - 1, why, sizeof why) && why[0] != '\0');
+
+    char folder[PATH_ROOM];
+    snprintf(folder, sizeof folder, "%s", path);
+    *strrchr(folder, '/') = '\0';
+    CHECK(SDL_CreateDirectory(folder));
+    put(neighbor, sentinel, sizeof sentinel);
+    CHECK(stateSchemaFileWrite(path, json, sizeof json - 1, why, sizeof why));
+    uint8_t* back = NULL;
+    size_t n = 0;
+    int trusted = 0;
+    CHECK(stateSchemaFileReadTrusted(path, &back, &n, &trusted, why, sizeof why) && trusted && n == sizeof json - 1 &&
+          memcmp(back, json, n) == 0);
+    free(back);
+    uint8_t* bytes = SDL_LoadFile(neighbor, &n);
+    CHECK(bytes != NULL && n == sizeof sentinel && memcmp(bytes, sentinel, n) == 0);
+    SDL_free(bytes);
+    CHECK(!SDL_GetPathInfo(tmp, NULL));
+}
+
+/* --slots <folder>: the slots' folder fits. Each name in it is whole where that fits a caller's buffer, else refused. */
+static int slotsChild(const char* dir) {
+    char path[PATH_ROOM], whole[PATH_ROOM + 100];
+    SDL_PathInfo info;
+    CHECK(stateDir() != NULL && strcmp(stateDir(), dir) == 0);
+    CHECK(SDL_GetPathInfo(dir, &info) && info.type == SDL_PATHTYPE_DIRECTORY);
+    for (int slot = 0; slot <= 10; slot++) {
+        if (slot == 0) {
+            snprintf(whole, sizeof whole, "%s/undo.xgs", dir);
+        } else {
+            snprintf(whole, sizeof whole, "%s/slot%d.xgs", dir, slot);
+        }
+        int got = stateSlotPath(slot, path, sizeof path);
+        CHECK(got == (strlen(whole) < sizeof path));
+        CHECK(!got || strcmp(path, whole) == 0);
+    }
+    snprintf(whole, sizeof whole, "%s/schemas/0123456789abcdef.xgschema", dir);
+    int got = stateSchemaFilePath(0x0123456789ABCDEFull, path, sizeof path);
+    CHECK(got == (strlen(whole) < sizeof path));
+    CHECK(!got || strcmp(path, whole) == 0);
+    if (got) schemaPathCheck(path);
+    return failures != 0;
+}
+
+static void longPathsRefused(const char* base, const char* self) {
+    char root[PATH_ROOM], near[PATH_ROOM], deep[DEEP_ROOM], folder[DEEP_ROOM], env[DEEP_ROOM + 100];
+    char state[PATH_ROOM], log[PATH_ROOM], file[DEEP_ROOM + 20];
+    snprintf(root, sizeof root, "%s-long", base);
+    snprintf(state, sizeof state, "%s-long.xgs", base);
+    snprintf(log, sizeof log, "%s-long.txt", base);
+    int made = namedPath(near, sizeof near, root, 'n', NEAR_LENGTH) &&
+               namedPath(deep, sizeof deep, near, 'd', DEEP_LENGTH) && SDL_CreateDirectory(deep);
+    CHECK(made);
+    if (!made) return;
+    int names = 0;
+    for (const char* p = deep + strlen(root); *p != '\0'; p++) names += *p == '/';
+    CHECK(entriesBelow(root) == names); /* the count reaches the deepest folder */
+
+    /* (1) The settings file's path does not fit: no key file and no slots' folder, in no ancestor either
+     * (nothing new below root). The state is written all the same, with a key for that run only. */
+    snprintf(env, sizeof env, "XG_SETTINGS='%s/settings.ini'", deep);
+    CHECK(refusedChild(self, root, env, "--write", state));
+    CHECK(SDL_RemovePath(state));
+    CHECK(refusedChild(self, root, env, "--no-folder", log));
+
+    /* It fits (1096 bytes), but state.key and states/<region> beside it do not, by one byte. */
+    CHECK(namedPath(folder, sizeof folder, near, 'e', 1090) && SDL_CreateDirectory(folder));
+    snprintf(env, sizeof env, "XG_SETTINGS='%s/s.ini'", folder);
+    CHECK(refusedChild(self, root, env, "--write", state));
+    CHECK(SDL_RemovePath(state));
+    CHECK(refusedChild(self, root, env, "--no-folder", log));
+
+    /* No settings file, and the user folder does not fit. */
+    snprintf(env, sizeof env, "XG_DATA_DIR='%s'", deep);
+    CHECK(refusedChild(self, root, env, "--write", state));
+    CHECK(SDL_RemovePath(state));
+
+    /* (2) XG_STATE_KEY does not fit, and its first 1099 bytes name another file, which stays as it is. */
+    static const char other[] = "another file, whose name is a cut key file's";
+    CHECK(namedPath(file, sizeof file, near, 'k', PATH_ROOM - 1));
+    put(file, other, sizeof other);
+    snprintf(env, sizeof env, "XG_STATE_KEY='%s.key'", file);
+    CHECK(refusedChild(self, root, env, "--write", state));
+    CHECK(SDL_RemovePath(state));
+    size_t size = 0;
+    char* bytes = SDL_LoadFile(file, &size);
+    CHECK(bytes != NULL && size == sizeof other && memcmp(bytes, other, sizeof other) == 0);
+    SDL_free(bytes);
+
+    /* (3) XG_STATE_DIR does not fit: no folder at the cut name. */
+    CHECK(namedPath(folder, sizeof folder, near, 's', PATH_ROOM + 50));
+    snprintf(env, sizeof env, "XG_STATE_DIR='%s'", folder);
+    CHECK(refusedChild(self, root, env, "--no-folder", log));
+
+    /* (4) It fits, and some names in it do not: none at 1094 bytes, undo.xgs and slots 1 to 9 at 1089, every
+     * slot's and a schema's at 1065 (1099 bytes) and 1062 (1096). */
+    static const int lengths[] = {1094, 1089, 1065, 1062};
+    for (int i = 0; i < 4; i++) {
+        CHECK(namedPath(folder, sizeof folder, near, 'f', (size_t)lengths[i]));
+        snprintf(env, sizeof env, "XG_STATE_DIR='%s' XG_STATE_KEY=none", folder);
+        CHECK(longPathChild(self, root, env, "--slots", folder) == 0);
+    }
+
+    /* (5) A settings file whose folder fits, an ordinary one and the longest there is room for (state.key and
+     * states/<region> at 1099 bytes): the key is kept there, and the slots' folder is beside it. */
+    for (int i = 0; i < 2; i++) {
+        CHECK(namedPath(folder, sizeof folder, i == 0 ? root : near, 'p', i == 0 ? strlen(root) + 10 : 1089) &&
+              SDL_CreateDirectory(folder));
+        snprintf(env, sizeof env, "XG_SETTINGS='%s/s.ini'", folder);
+        CHECK(longPathChild(self, root, env, "--write", state) == 0);
+        CHECK(longPathChild(self, root, env, "--trusted", state) == 0);
+        CHECK(SDL_RemovePath(state));
+        snprintf(file, sizeof file, "%s/state.key", folder);
+        SDL_PathInfo info;
+        CHECK(SDL_GetPathInfo(file, &info) && info.size == 32);
+        snprintf(file, sizeof file, "%s/" STATES_FOLDER, folder);
+        CHECK(longPathChild(self, root, env, "--slots", file) == 0);
+    }
+
+    snprintf(env, sizeof env, "rm -rf '%s'", root);
+    CHECK(system(env) == 0 && !SDL_GetPathInfo(root, NULL));
+    SDL_RemovePath(log);
+}
+#endif
+
 int main(int argc, char** argv) {
+#if !defined(_WIN32) && !defined(__APPLE__)
+    if (argc > 2 && strcmp(argv[1], "--no-folder") == 0) { /* longPathsRefused */
+        return noFolderChild(argv[2]);
+    }
+    if (argc > 2 && strcmp(argv[1], "--slots") == 0) { /* longPathsRefused */
+        return slotsChild(argv[2]);
+    }
+#endif
     if (argc > 2 && strcmp(argv[1], "--write") == 0) { /* macChecks: a state of another installation's key */
         static uint8_t b[64];
         StateHeader h;
@@ -1684,6 +1905,9 @@ int main(int argc, char** argv) {
 #ifndef _WIN32
     longPathCheck(base, &h, body);
     keptSlotCheck(base, &h, thumb);
+#endif
+#if !defined(_WIN32) && !defined(__APPLE__)
+    longPathsRefused(base, argv[0]);
 #endif
     CHECK(SDL_RemovePath(path));
     CHECK(!SDL_GetPathInfo(path, NULL) && !SDL_GetPathInfo(badMagic, NULL) && !SDL_GetPathInfo(badFormat, NULL));

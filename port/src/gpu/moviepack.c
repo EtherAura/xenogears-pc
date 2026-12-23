@@ -79,7 +79,7 @@ static struct {
     int playing; /* between the player's begin and end (with or without pictures in the pack) */
     char dir[3400];   /* SRC_PNG: its folder; SRC_AV1: the video file */
     int want; /* the last completed frame: the workers read want .. want + AHEAD */
-    int w, h; /* the stream's picture size (the first picture's) */
+    int w, h; /* the last picture's size (0 before the stream's first) */
     Buffer buf[2];
     Slot slot[CACHE];
     uint64_t clock;
@@ -207,16 +207,13 @@ static void freeSlot(Slot* s) {
     memset(s, 0, sizeof(*s));
 }
 
-/* A slot for a new picture: an empty one, else the oldest not loading and
- * not wanted (frames before `want`, or another session's). */
-static Slot* takeSlot(void) {
+/* The oldest slot not loading and not wanted (frames before `want` or too far
+ * after it, or another session's); NULL when there is none. */
+static Slot* oldestStale(void) {
     Slot* best = NULL;
     for (int i = 0; i < CACHE; i++) {
         Slot* s = &mp.slot[i];
-        if (s->state == SLOT_EMPTY) {
-            return s;
-        }
-        if (s->state == SLOT_LOADING) {
+        if (s->state == SLOT_EMPTY || s->state == SLOT_LOADING) {
             continue;
         }
         /* the two frames before `want` stay: one of them may be on screen */
@@ -225,17 +222,35 @@ static Slot* takeSlot(void) {
             best = s;
         }
     }
-    if (best != NULL) {
-        freeSlot(best);
-    }
     return best;
 }
 
-/* Bytes of this stream's pictures held or being read. */
+/* A slot for a new picture: an empty one, else the oldest stale one. */
+static Slot* takeSlot(void) {
+    for (int i = 0; i < CACHE; i++) {
+        if (mp.slot[i].state == SLOT_EMPTY) {
+            return &mp.slot[i];
+        }
+    }
+    Slot* s = oldestStale();
+    if (s != NULL) {
+        freeSlot(s);
+    }
+    return s;
+}
+
+/* Bytes of this stream's pictures held (each at its own size) or being read
+ * (at the last one's); a frame without a picture takes a slot but no bytes. */
 static size_t heldBytes(void) {
     size_t n = 0;
     for (int i = 0; i < CACHE; i++) {
-        if (mp.slot[i].state != SLOT_EMPTY && mp.slot[i].session == mp.session) {
+        const Slot* s = &mp.slot[i];
+        if (s->session != mp.session) {
+            continue;
+        }
+        if (s->state == SLOT_READY) {
+            n += (size_t)s->w * s->h * 4;
+        } else if (s->state == SLOT_LOADING) {
             n += (size_t)(mp.w > 0 ? mp.w : 1) * (mp.h > 0 ? mp.h : 1) * 4;
         }
     }
@@ -243,11 +258,13 @@ static size_t heldBytes(void) {
 }
 
 /* STR frame `frame`'s picture from the video (the worker holds videoBusy,
- * not the lock). */
+ * not the lock). The file is opened once for a start of the stream: when it is
+ * refused (not AV1, laced, damaged), that frame has no usable picture and the
+ * later ones are missing. */
 static uint8_t* readVideo(int frame, int* w, int* h, int* missing, uint32_t session, const char* path) {
     char err[256];
     *missing = 0;
-    if (mp.video == NULL || mp.videoSession != session) {
+    if (mp.videoSession != session) {
         movieVideoClose(mp.video);
         mp.video = movieVideoOpen(path, err, sizeof(err));
         mp.videoSession = session;
@@ -255,6 +272,10 @@ static uint8_t* readVideo(int frame, int* w, int* h, int* missing, uint32_t sess
             fprintf(stderr, "movie pack: %s\n", err);
             return NULL;
         }
+    }
+    if (mp.video == NULL) {
+        *missing = 1; /* refused already */
+        return NULL;
     }
     /* the frame shown at (frame - 1) / 15 s; a millisecond of slack for
      * timestamps rounded to milliseconds */
@@ -281,9 +302,29 @@ static int SDLCALL worker(void* user) {
     (void)user;
     SDL_LockMutex(mp.lock);
     while (!mp.quit) {
+        /* an ended stream's video is closed now, not when another one opens
+         * (videoBusy first: the busy reader writes the other two without the
+         * lock) */
+        if (!mp.videoBusy && mp.video != NULL && mp.videoSession != mp.session) {
+            MovieVideo* ended = mp.video;
+            mp.video = NULL; /* this reader's alone: nobody else closes it */
+            mp.videoBusy = 1;
+            SDL_UnlockMutex(mp.lock);
+            movieVideoClose(ended);
+            SDL_LockMutex(mp.lock);
+            mp.videoBusy = 0;
+            SDL_BroadcastCondition(mp.wake);
+            continue; /* a start, an end or the shutdown may have come meanwhile */
+        }
         int frame = -1;
         int video = mp.kind == SRC_AV1;
         if (mp.active && mp.want > 0 && !(video && mp.videoBusy)) {
+            /* large pictures: the old ones go before the slots run out, or
+             * they would hold up the reading ahead for good */
+            Slot* old;
+            while (heldBytes() > HELD_BYTES && (old = oldestStale()) != NULL) {
+                freeSlot(old);
+            }
             for (int f = mp.want; f <= mp.want + AHEAD; f++) {
                 if (f > mp.want + 1 && heldBytes() > HELD_BYTES) {
                     break; /* large pictures: read less far ahead */
@@ -320,7 +361,14 @@ static int SDLCALL worker(void* user) {
             mp.videoBusy = 0;
             SDL_BroadcastCondition(mp.wake);
         }
-        if (rgba != NULL && session == mp.session) {
+        if (session != mp.session) {
+            /* the stream ended during the read: nothing would show the picture,
+             * or free it before another movie needs the slot */
+            free(rgba);
+            freeSlot(s);
+            continue;
+        }
+        if (rgba != NULL) {
             /* any size up to MAX_SIDE and MAX_PIXELS (readPng, readVideo):
              * each picture covers its frame (a size change costs the present
              * pass a new image, so packs keep one size) */
@@ -345,7 +393,7 @@ static int SDLCALL worker(void* user) {
         s->w = w;
         s->h = h;
         s->state = rgba != NULL ? SLOT_READY : missing ? SLOT_MISSING : SLOT_INVALID;
-        if (s->state == SLOT_INVALID && session == mp.session) {
+        if (s->state == SLOT_INVALID) {
             mp.stats.invalid++;
             fprintf(stderr, "movie pack: %s frame %d: not a usable picture\n", dir, frame);
         }
@@ -444,10 +492,11 @@ void moviePackEnd(void) {
     mp.want = 0;
     memset(mp.buf, 0, sizeof(mp.buf));
     for (int i = 0; i < CACHE; i++) {
-        if (mp.slot[i].state != SLOT_LOADING) {
+        if (mp.slot[i].state != SLOT_LOADING) { /* (its reader frees that one) */
             freeSlot(&mp.slot[i]);
         }
     }
+    SDL_BroadcastCondition(mp.wake); /* a reader closes the video */
     SDL_UnlockMutex(mp.lock);
 }
 

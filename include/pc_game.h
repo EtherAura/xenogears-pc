@@ -157,7 +157,11 @@ void pcFieldOtShift(OTag* ot, uptr head, s32 dx);
 /* A save state's field (resume.c): the safe point and the resume, the menu's
  * buffers kept and taken back. */
 void pcFieldSafePoint(s32 firstFrame, s32 comboHeld);
-s32 pcFieldResume(s32* firstFrame, s32* comboHeld);
+/* The loop's waits that never reach its top while they last (the pause; US only, the controller's):
+ * their safe point each pass, and pcFieldResume's cases for them after 1 (the loop's top) and 2 (a menu). */
+enum { PC_FIELD_WAIT_PAUSE = 3, PC_FIELD_WAIT_PAD = 4 };
+void pcFieldWaitSafePoint(s32 kind, s32 playTime, s32 firstFrame, s32 comboHeld);
+s32 pcFieldResume(s32* firstFrame, s32* comboHeld, s32* playTime);
 void pcFieldMenuKeep(void* menuBuffer, uptr heapTop, void* walkMeshCopy, void* mechaState, u32 sfxLoops,
                      s32 wideKind);
 s32 pcFieldMenuTake(void** menuBuffer, uptr* heapTop, void** walkMeshCopy, void** mechaState, u32* sfxLoops,

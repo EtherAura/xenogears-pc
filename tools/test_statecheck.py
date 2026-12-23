@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """A process that crashes after writing valid captures must fail equivalence; a test key's MAC on a state."""
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
+import errno
+import io
 from io import StringIO
 import os
 import random
@@ -8,9 +10,11 @@ import struct
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase, main
+from types import SimpleNamespace
+from unittest import TestCase, main, skipUnless
 from unittest.mock import patch
 import engine_diff
+import statecanon
 import statecheck
 
 
@@ -159,6 +163,7 @@ def state_file(body: bytes, thumb: bytes = b"thumb", exact: bytes = b"", flags: 
     head[:16] = b"XGSTATE\0" + struct.pack("<II", 1, statecheck.HEADER_SIZE)
     struct.pack_into("<I", head, 180, flags)
     struct.pack_into("<Q", head, 200, len(body))
+    struct.pack_into("<Q", head, 208, statecanon.state_hash(body))
     struct.pack_into("<I", head, 216, len(thumb) + len(exact))
     struct.pack_into("<Q", head, 224, len(packed))
     return bytes(head) + thumb + exact + packed
@@ -168,6 +173,123 @@ class StateDiffTest(TestCase):
     @staticmethod
     def chunk(tag: bytes, payload: bytes) -> bytes:
         return bytes([len(tag)]) + tag + struct.pack("<I", len(payload)) + payload
+
+    def wide_chunks(self, first=bytes(10), second=bytes(10), third=bytes(10)):
+        return b"".join(self.chunk(b"wide.wide.target", strip) for strip in (first, second, third))
+
+    def test_diff_rejects_damaged_body(self):
+        # diff ignores mem.guard, so a changed payload would still compare equal.
+        data = state_file(self.chunk(b"mem.guard", b"abcdefgh"))
+
+        def increment(offset):
+            damaged = bytearray(data)
+            struct.pack_into("<Q", damaged, offset, struct.unpack_from("<Q", data, offset)[0] + 1)
+            return damaged
+
+        edited = data[:-1] + b"i"
+        size = struct.unpack_from("<Q", edited, 200)[0]
+        self.assertEqual(self.chunk(b"mem.guard", b"abcdefgi"),
+                         statecheck.unpack(edited[statecheck.thumb_end(edited):], size))
+        with TemporaryDirectory() as tmp:
+            a = Path(tmp) / "a.xgs"
+            b = Path(tmp) / "b.xgs"
+            a.write_bytes(data)
+            b.write_bytes(data)
+            args = SimpleNamespace(a=a, b=b, all=False, build=None, raw=False)
+            with redirect_stdout(StringIO()) as output:
+                self.assertEqual(0, statecheck.cmd_diff(args))
+            self.assertEqual("identical\n", output.getvalue())
+
+            for field, damaged, reason in (("bodyHash", increment(208), "checksum"),
+                                           ("bodyPacked", increment(224), "packed body"),
+                                           ("payload", edited, "checksum")):
+                b.write_bytes(damaged)
+                with self.subTest(field=field, command="read_state"):
+                    with self.assertRaisesRegex(ValueError, reason) as error:
+                        statecheck.read_state(b)
+                    self.assertIn(str(b), str(error.exception))
+                with self.subTest(field=field, command="diff"), redirect_stdout(StringIO()) as output:
+                    with self.assertRaises(ValueError):
+                        statecheck.cmd_diff(args)
+                    self.assertNotIn("identical", output.getvalue())
+
+    def test_wide_full_hash_covers_stored_body(self):
+        before = self.chunk(b"toy.before", b"a")
+        after = self.chunk(b"toy.after", b"b")
+        full = self.chunk(b"wide.wd.head", b"full") + self.wide_chunks()
+        stored = before + self.chunk(b"wide.wd.head", b"fallback") + self.chunk(b"wide.full", full) + after
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "wide.xgs"
+            data = bytearray(state_file(stored, flags=statecheck.FLAG_WIDE_FULL))
+            path.write_bytes(data)
+            header, body = statecheck.read_state(path)
+            self.assertEqual(len(stored), header["bodySize"])
+            self.assertEqual(statecanon.state_hash(stored), header["bodyHash"])
+            self.assertEqual(before + full + after, body)
+
+            struct.pack_into("<Q", data, 208, statecanon.state_hash(body))
+            path.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                statecheck.read_state(path)
+
+    def test_wide_strip_diffs(self):
+        with TemporaryDirectory() as tmp:
+            before = Path(tmp) / "before.xgs"
+            after = Path(tmp) / "after.xgs"
+            before.write_bytes(state_file(self.wide_chunks()))
+            after.write_bytes(state_file(self.wide_chunks(first=bytes(9) + b"\x01", second=b"\0\x01" + bytes(8))))
+
+            header, diffs = statecheck.state_diffs(before, after, build=None)
+            self.assertEqual({("wide.wide.target", 1): {9}, ("wide.wide.target", 2): {1}}, diffs)
+            self.assertEqual(
+                ["wide.wide.target#1: 1 bytes differ, first at +0x9",
+                 "wide.wide.target#2: 1 bytes differ, first at +0x1"],
+                statecheck.describe_diffs(header, diffs),
+            )
+
+    def test_wide_strip_mask(self):
+        at_one = b"\0\x01" + bytes(8)
+        with TemporaryDirectory() as tmp:
+            c = Path(tmp) / "c.xgs"
+            d = Path(tmp) / "d.xgs"
+            replay = Path(tmp) / "replay.xgs"
+            c.write_bytes(state_file(self.wide_chunks()))
+            d.write_bytes(state_file(self.wide_chunks(second=at_one)))
+            header, mask = statecheck.state_diffs(c, d, build=None)
+            self.assertEqual([], header)
+
+            for offset, second in ((9, at_one), (1, bytes(10))):
+                with self.subTest(offset=offset):
+                    first = bytearray(10)
+                    first[offset] = 1
+                    replay.write_bytes(state_file(self.wide_chunks(first=bytes(first), second=second)))
+                    diffs = statecheck.state_diffs(c, replay, build=None)
+                    self.assertEqual(
+                        [f"wide.wide.target#1: 1 bytes differ, first at +0x{offset:X}"],
+                        statecheck.describe_diffs(*diffs, mask),
+                    )
+
+            # A different value at the same offset in the second strip is still masked.
+            replay.write_bytes(state_file(self.wide_chunks(second=b"\0\x02" + bytes(8))))
+            second_only = statecheck.state_diffs(c, replay, build=None)
+            self.assertEqual(([], {("wide.wide.target", 2): {1}}), second_only)
+            self.assertEqual([], statecheck.describe_diffs(*second_only, mask))
+
+    def test_wide_strip_after_size_mismatch_and_equal_strip(self):
+        with TemporaryDirectory() as tmp:
+            before = Path(tmp) / "before.xgs"
+            after = Path(tmp) / "after.xgs"
+            before.write_bytes(state_file(self.wide_chunks() + self.chunk(b"toy.unique", b"a")))
+            changed = self.wide_chunks(first=bytes(11), third=bytes(9) + b"\x01")
+            after.write_bytes(state_file(changed + self.chunk(b"toy.unique", b"b")))
+
+            diffs = statecheck.state_diffs(before, after, build=None)
+            self.assertEqual(
+                ["wide.wide.target: 10 / 11 bytes",
+                 "wide.wide.target#3: 1 bytes differ, first at +0x9",
+                 "toy.unique: 1 bytes differ, first at +0x0"],
+                statecheck.describe_diffs(*diffs),
+            )
 
     def test_changed_middle_chunk(self):
         chunk = self.chunk
@@ -414,6 +536,132 @@ class ExactSectionTest(TestCase):
             statecheck.exact_section(data)
 
 
+class StateOutputTest(TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory(dir=statecheck.ROOT)
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.slot = self.root / "slot1.xgs"
+        self.key = self.root / "test.key"
+        self.key.write_bytes(bytes(range(statecheck.MAC_KEY_SIZE)))
+        self.data = state_file(b"anchor", exact=exact_section(state_file(b"moment", thumb=b"")),
+                               flags=statecheck.FLAG_PORTABLE | statecheck.FLAG_EXACT)
+        self.slot.write_bytes(self.data)
+        self.neighbour = self.root / "slot1.xgs.tmp"
+        self.neighbour.write_bytes(b"busy")
+
+    def args(self, out=None):
+        return SimpleNamespace(file=self.slot, out=out, key=self.key)
+
+    def check_files(self, *outputs):
+        self.assertEqual({self.slot, self.key, self.neighbour, *outputs}, set(self.root.iterdir()))
+        self.assertEqual(b"busy", self.neighbour.read_bytes())
+
+    def check_failure(self, fault, code):
+        for cmd, out in ((statecheck.cmd_sign, None), (statecheck.cmd_sign, self.slot),
+                         (statecheck.cmd_anchor, self.slot), (statecheck.cmd_exact, self.slot)):
+            with self.subTest(command=cmd.__name__, default=out is None):
+                self.slot.write_bytes(self.data)
+                with fault, self.assertRaises(OSError) as error:
+                    cmd(self.args(out))
+                self.assertEqual(code, error.exception.errno)
+                self.assertEqual(self.data, self.slot.read_bytes())
+                self.check_files()
+
+    def test_partial_write(self):
+        # Path.write_bytes and os.fdopen both open their streams through io.open.
+        real_open = io.open
+
+        @contextmanager
+        def full_disk(*args, **kwargs):
+            with real_open(*args, **kwargs) as f:
+                if not f.writable():
+                    yield f
+                    return
+                write = f.write
+
+                def partial(data):
+                    self.assertEqual(12, write(data[:12]))
+                    raise OSError(errno.ENOSPC, "disk full")
+
+                with patch.object(f, "write", partial):
+                    yield f
+
+        self.check_failure(patch.object(io, "open", full_disk), errno.ENOSPC)
+
+    def test_sync_failure(self):
+        self.check_failure(patch.object(os, "fsync", side_effect=OSError(errno.EIO, "sync failed")), errno.EIO)
+
+    def test_close_failure(self):
+        real_fdopen = os.fdopen
+
+        @contextmanager
+        def fail_close(*args, **kwargs):
+            with real_fdopen(*args, **kwargs) as f:
+                yield f
+            raise OSError(errno.EIO, "close failed")
+
+        self.check_failure(patch.object(os, "fdopen", fail_close), errno.EIO)
+
+    def test_replace_failure(self):
+        def fail(staged, destination):
+            self.assertEqual(self.slot, destination)
+            self.assertEqual(self.slot.parent, Path(staged).parent)
+            raise OSError(errno.EIO, "replace failed")
+
+        self.check_failure(patch.object(os, "replace", fail), errno.EIO)
+
+    def test_sign_and_permissions(self):
+        out = self.root / "signed.xgs"
+        key = self.key.read_bytes()
+        self.assertEqual(0, statecheck.cmd_sign(self.args(out)))
+        self.assertEqual(statecheck.sign(self.data, key), out.read_bytes())
+        self.assertTrue(statecheck.signed(out.read_bytes(), key))
+        self.assertEqual(self.data, self.slot.read_bytes())
+        self.assertEqual(self.slot.stat().st_mode & 0o777, out.stat().st_mode & 0o777)
+        self.check_files(out)
+
+        self.slot.chmod(0o640)
+        self.assertEqual(0, statecheck.cmd_sign(self.args()))
+        self.assertTrue(statecheck.signed(self.slot.read_bytes(), key))
+        self.assertEqual(out.read_bytes(), self.slot.read_bytes())
+        self.assertEqual(0o640, self.slot.stat().st_mode & 0o777)
+        self.check_files(out)
+
+    def test_extract_through_symlink(self):
+        target = self.root / "out.xgs"
+        link = self.root / "link.xgs"
+        link.symlink_to(target.name)
+        for cmd, extract in ((statecheck.cmd_exact, statecheck.exact_state),
+                             (statecheck.cmd_anchor, statecheck.without_exact)):
+            with self.subTest(command=cmd.__name__):
+                self.assertEqual(0, cmd(self.args(link)))
+                self.assertTrue(link.is_symlink())
+                self.assertEqual(extract(self.data), target.read_bytes())
+                self.assertEqual(self.data, self.slot.read_bytes())
+                self.check_files(link, target)
+
+    def test_no_exact_section(self):
+        anchor = statecheck.without_exact(self.data)
+        self.slot.write_bytes(anchor)
+        for out in (self.slot, self.root / "absent.xgs"):
+            with self.subTest(out=out), redirect_stderr(StringIO()) as errors:
+                self.assertEqual(1, statecheck.cmd_exact(self.args(out)))
+                self.assertEqual(f"{self.slot}: no exact section\n", errors.getvalue())
+                self.assertEqual(anchor, self.slot.read_bytes())
+                self.check_files()
+
+    @skipUnless(hasattr(os, "mkfifo"), "requires a named pipe")
+    def test_pipe_output(self):
+        pipe = self.root / "pipe"
+        os.mkfifo(pipe)
+        with os.fdopen(os.open(pipe, os.O_RDONLY | os.O_NONBLOCK), "rb") as reader:
+            self.assertEqual(0, statecheck.cmd_anchor(self.args(pipe)))
+            self.assertEqual(statecheck.without_exact(self.data), reader.read())
+        self.assertTrue(pipe.is_fifo())
+        self.check_files(pipe)
+
+
 class AddressesTest(TestCase):
     """Address randomisation (xg-89ft.12): what the gates' --aslr modes read, and the fixed addresses of the
     runs here that compare states byte for byte."""
@@ -470,6 +718,64 @@ class AddressesTest(TestCase):
             self.assertIn("randomize_va_space is 0", statecheck.randomisation_off())
         with reads("2\n", "00040000\n"):
             self.assertIn("ADDR_NO_RANDOMIZE", statecheck.randomisation_off())
+
+
+class InventoryTest(TestCase):
+    classified = "0 l O .bss 4 ticks\n"
+    constants = "0 l O .rodata 4 limit\n0 l O .data.rel.ro 8 names\n"
+
+    def run_inventory(self, objects):
+        with TemporaryDirectory(dir=statecheck.ROOT) as tmp:
+            root = Path(tmp)
+            inv = root / "port/src/system/savestate_inventory.txt"
+            inv.parent.mkdir(parents=True)
+            inv.write_text("timer.c ticks state\n")
+            objdir = root / "CMakeFiles/platform.dir/src"
+            objdir.mkdir(parents=True)
+
+            def fake_run(cmd, **kwargs):
+                self.assertEqual(cmd[:2], ["objdump", "-t"])
+                code, stdout, stderr = objects[Path(cmd[2]).relative_to(objdir).as_posix()]
+                return SimpleNamespace(returncode=code, stdout=stdout, stderr=stderr)
+
+            output = StringIO()
+            with patch.object(statecheck, "ROOT", root), \
+                    patch.object(Path, "rglob", return_value=[objdir / name for name in objects]), \
+                    patch.object(statecheck.subprocess, "run", side_effect=fake_run), redirect_stdout(output):
+                status = statecheck.cmd_inventory(SimpleNamespace(build=tmp))
+            return status, output.getvalue()
+
+    def test_objdump_failure_with_classified_sibling(self):
+        status, output = self.run_inventory({
+            "timer.c.o": (0, self.classified, ""),
+            "video/broken.c.o": (1, "", "file format not recognized\n"),
+        })
+        self.assertNotEqual(status, 0)
+        self.assertIn("video/broken.c.o", output)
+        self.assertIn("file format not recognized", output)
+
+    def test_no_objects(self):
+        status, output = self.run_inventory({})
+        self.assertNotEqual(status, 0)
+        self.assertIn("no object files", output)
+
+    def test_no_writable_statics(self):
+        status, output = self.run_inventory({"constants.c.o": (0, self.constants, ""), "empty.c.o": (0, "", "")})
+        self.assertNotEqual(status, 0)
+        self.assertIn("no writable statics", output)
+
+    def test_classified_with_constants_only_object(self):
+        status, output = self.run_inventory({
+            "constants.c.o": (0, self.constants, ""),
+            "timer.c.o": (0, self.classified, ""),
+        })
+        self.assertEqual(status, 0)
+        self.assertEqual(output, "statevars: 1 statics in 1 files (1 saved), 0 unclassified\n")
+
+    def test_unclassified_static(self):
+        status, output = self.run_inventory({"other.c.o": (0, "0 l O .data 4 unknown\n", "")})
+        self.assertNotEqual(status, 0)
+        self.assertIn("unclassified: other.c unknown", output)
 
 
 class EngineDiffExitStatusTest(TestCase):

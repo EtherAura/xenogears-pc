@@ -230,6 +230,42 @@
  *     a moment, then presses where the stop it drew will be found: in the
  *     middle for a hit (by the level: 30, 55 or 80 stops of a hundred), else
  *     a step or more off.
+ *   - The card game, the first side (cardsCom): a confirm now and then takes
+ *     "Start!" and "One-two". In play it chooses as the game's own COM
+ *     across the table does (the opponent's routine 1): a draw of a range
+ *     decides between a blind try (a place and a pile, whatever lies there),
+ *     a wait, and a look at the cards, which is the rest of the range and so
+ *     the skill: a card that goes on a pile (the nearest), else an empty
+ *     place to draw at. The range is the level's (32, 128 or 1280: the
+ *     game's five have 32 to 32767). What it chose it does with player 1's
+ *     buttons: a direction until the character stands at the place (with
+ *     the run button at the highest level), then the pile's button, and a
+ *     rest before the next. A card it meant is looked at again once there:
+ *     the piles may have changed on the way. The far side stays the game's
+ *     own COM, or player 2.
+ *   - Merry Go Pop, either side (popCom): it goes for a balloon in flight
+ *     that a jump from the floor will still reach when it gets there (each
+ *     balloon's climb is watched), never a white one: the nearest, and at
+ *     the highest level the one that scores most for its distance. It walks
+ *     by the pad's eight directions (comSteer: each as the "update
+ *     character" op turns it by the camera), running, round the ring's lane
+ *     to a balloon further round and then straight at it, and jumps under
+ *     one above its head. From the middle level up it keeps clear of the
+ *     white ones on its way, and leaves a balloon with a white one beside
+ *     it; the lowest runs into them. After a balloon it rests (by the
+ *     level); one it has not reached in a while it gives up. A confirm
+ *     turns the barker's pages while a window is up.
+ *   - Whose Balloons, either side (balloonsCom): with no balloon it goes for
+ *     the nearest one let go that the other side does not hold and whose
+ *     child is on the floor, the same way, and comes down from the jump
+ *     beside that child; holding one it walks to that balloon's child (by
+ *     the script's numbers), stops in the talk's reach turned towards
+ *     the child, and talks with a confirm. The lowest
+ *     level walks, and takes one balloon in three to another child first,
+ *     who says it is not theirs; the others run, the middle one with a
+ *     short rest after a catch.
+ *   A fair game's COM that comes down on an actor (the engine takes one for
+ *   floor) jumps off it: nobody talks to the one they stand on.
  */
 #include "common.h"
 #include "psyq.h"
@@ -275,8 +311,19 @@
 #define CARDS_RUN 2              /* the animation the script plays on a character while a direction is held, */
 #define CARDS_WALK 1             /* a model's walk, */
 #define CARDS_RUN_SPEED 0x100000 /* and the sprite speed every character's run sets at the table (measured: all eleven) */
+#define CARDS_PILES 0x414        /* the piles' top cards: the left's, and two words on the right's (-1: none yet) */
+#define CARDS_PLACES 0x422       /* the near side's four places, left to right: the card at each (-1: none), */
+#define CARDS_PLACE_BUSY 0x43C   /* whether that card is on its way (a word a place), */
+#define CARDS_STOCK 0x430        /* the cards that side has yet to draw, */
+#define CARDS_STOOD_AT 0x46C     /* and the place player 1 stands at, as the script finds it: 6 to 9 (0: none) */
+#define CARDS_RANKS 0x1FFF       /* a card is its rank's bit of thirteen, the suit above them */
+#define CARDS_COM_NEAR 20        /* the COM stops walking this near a place's middle (a step is up to 25; a place 55 either side) */
+#define CARDS_COM_PRESS 4        /* frames it holds a pile's button (the reader takes the first, and waits three) */
+#define CARDS_COM_LOST 150       /* frames after which a walk that has not arrived is given up */
 #define PAD_LEFT 0x8000          /* the script's pad word */
 #define PAD_RIGHT 0x2000
+#define PAD_L1 0x04              /* (in both releases' pile masks) */
+#define PAD_R1 0x08
 #if VERSION_JP
 #define PAD_LEFT_PILE 0x84       /* L1 or Square */
 #define PAD_RIGHT_PILE 0x28      /* R1 or Circle */
@@ -349,6 +396,22 @@
 #define BALLOONS_TIMER 0x40E /* the game's time: sixteen waits of 180 frames */
 #define BALLOONS_TIME 16
 #define FAIR_ASK_FRAMES 20  /* a barker's question about the level shows this long before the match answers */
+#define FAIR_COM_JUMP 110   /* a fair game's COM reaches this far above its head by a jump (measured: 119), */
+#define FAIR_COM_UP 16      /* is that high this many vblanks into it, */
+#define FAIR_COM_RUN 7      /* runs this far a vblank (measured), */
+#define FAIR_COM_AHEAD 48   /* jumps this far before the touch's reach, */
+#define FAIR_COM_OTHERS 200 /* goes this much further for a balloon the other COM is not after, */
+#define FAIR_COM_STEP 40    /* takes floor this much higher or lower than its own for another floor, */
+#define BALLOONS_COM_BESIDE 56 /* Whose Balloons' COM comes down this far from the child it brings a balloon, */
+#define BALLOONS_COM_CLOSE 20  /* steps back from a child it is this near, */
+#define BALLOONS_COM_WITHIN 16 /* stands this far inside the talk's reach of the child, */
+#define BALLOONS_COM_TURNED 600 /* turned this nearly towards it (the talk takes 700 of the circle's 4096), */
+#define POP_COM_INSIDE 100  /* leaves a Merry Go Pop balloon alone while it is this near the middle, */
+#define POP_COM_LANE 300    /* goes round the ring this far from the middle (the balloons fly up nearer in), */
+#define POP_COM_TURN 0x180  /* a part of the ring at a time, */
+#define POP_COM_CLEAR 16    /* keeps this far clear of a white balloon's touch, */
+#define POP_COM_GUARD 24    /* and leaves a balloon alone with a white one this near where it would touch it, */
+#define FAIR_COM_LOST 120   /* and gives a balloon up after this many frames on its way to it */
 #define PAD_CONFIRM 0x20    /* the field's pad words: the dialogue's confirm (a talk's start too), */
 #define PAD_WALK 0xF000     /* the directions, */
 #define PAD_JUMP 0x80       /* the jump, */
@@ -375,6 +438,10 @@ extern u16 padButtonForDialogs;     /* newly pressed, */
 extern u16 padButtonForDialogs2;    /* (the second pad's) */
 extern u16 g_padButtonForField;     /* and pressed with its repeat */
 extern s32 g_playerControlledActor;
+extern u8 updateCharacterVar4;               /* which of the two the "update character" op reads the pad by: */
+extern u16 updateCharacterRotationOrder1[16]; /* a course for each set of directions (0x8000: none), */
+extern u16 updateCharacterRotationOrder2[16]; /* turned by the camera's */
+s32 length2d(s32 x, s32 y);
 extern s32 playerCanRun;
 extern s32 fieldMapNumber;
 extern FieldBss_800AF880 fieldSceneState; /* its actors: m290_actorArray */
@@ -458,6 +525,20 @@ static s32 cardsNear;      /* the near side's actor where it wears a card player
 static s32 cardsWalkOwn;   /* that actor's walk is chosen here, the script having chosen no animation yet */
 static s32 cardsNearAt[2]; /* its place a frame ago (x, z), */
 static s32 cardsNearLogged; /* 1 once that is read, 2 once its first step is logged */
+static s32 cardsComDoes;   /* the card table's COM: 0 it chooses, 1 it walks to a place, 2 it presses there */
+static s32 cardsComPlace;  /* the place it chose (0..3), */
+static s32 cardsComPile;   /* the pile (0 the left, 1 the right), */
+static s32 cardsComSees;   /* whether by the cards (1 a card to play, 2 a place to draw at; 0 blind), */
+static s32 cardsComFrames; /* and the frames it still rests, has walked, or has pressed */
+static s32 fairComFor[2];    /* a fair game's COM, by side: the actor it goes for (0: none), */
+static s32 fairComFrames[2]; /* the frames it has gone for it, */
+static s32 fairComLeft[2];   /* an actor it gave up on (until it has gone for another), */
+static s32 fairComRest[2];   /* the frames it still rests, */
+static s32 fairComChild[2];  /* Whose Balloons: the child it takes the balloon it holds to (0: none chosen), */
+static s32 fairComHead[2];   /* the height of its head when it last stood on the floor, */
+static s16 popComY[29];      /* Merry Go Pop: each balloon's height a frame ago, */
+static s16 popComRise[29];   /* how fast it climbs (16ths a vblank), */
+static u32 popComAt;         /* and that frame's vblank */
 static s32 metroComAim;  /* the metronome: the step the COM's stop is to be found at (0: none drawn) */
 static s32 metroComHold; /* and the frames it lets the arm swing first */
 
@@ -1019,6 +1100,140 @@ static void cardsPlayer2(void) {
                        hwVSyncCount());
         }
     }
+}
+
+/* A card goes on a pile whose top card is one rank above or below it (the highest and the lowest meet), and on
+ * a pile with no card yet: the piles' own test (actors 35 and 36, routine 5). */
+static s32 cardFits(s32 card, s32 pile) {
+    s32 rank = card & CARDS_RANKS;
+
+    return (s16)pile == -1 || (pile & ((rank << 1 | rank >> 1 | (rank & 1) << 12 | rank >> 12) & CARDS_RANKS)) != 0;
+}
+
+/* A card's rank, 1 to 13 (0: no card), for the log. */
+static s32 cardRank(s32 card) {
+    s32 rank = 0;
+
+    if ((s16)card == -1) {
+        return 0;
+    }
+    for (card &= CARDS_RANKS; card != 0; card >>= 1) {
+        rank++;
+    }
+    return rank;
+}
+
+/* What the near side can do at a place now: 1 its card goes on that pile, 2 the place is empty and there is a
+ * card to draw, 0 nothing (or the place's card is on its way). */
+static s32 cardsComCan(s32 place, s32 pile) {
+    s32 card = (s16)getVariable(CARDS_PLACES + place * 2);
+
+    if (getVariable(CARDS_PLACE_BUSY + place * 2) != 0) {
+        return 0;
+    }
+    if (card == -1) {
+        return (s16)getVariable(CARDS_STOCK) > 0 ? 2 : 0;
+    }
+    return cardFits(card, getVariable(CARDS_PILES + pile * 4)) ? 1 : 0;
+}
+
+/* The card game, the COM's first side this frame: its buttons (the story above). */
+static s32 cardsCom(void) {
+    static const s16 cardX[4] = {-231, -77, 77, 231};
+    static const u16 range[3] = {32, 128, 1280}; /* the draw's range, by the COM's level */
+    static const u8 rest[3] = {24, 12, 4};       /* frames it rests after a press, and as many more at most */
+    s32 level = pcComLevel();
+    s32 x;
+    s32 d;
+    s32 r;
+    s32 place;
+    s32 pile;
+    s32 can;
+    s32 best = 0;
+
+    if ((fieldMapNumber & 0xFFF) != CARDS_FIELD || g_totalActors < CARDS_OPPONENT_CARDS + 4) {
+        return 0;
+    }
+    level = level < 0 ? 0 : level > 2 ? 2 : level;
+    if (getVariable(CARDS_PHASE) != 3) {
+        cardsComDoes = 0;
+        cardsComFrames = rest[level];
+        return comTap(0, PAD_CONFIRM, 14); /* "Start!", "One-two", and what is said at the end */
+    }
+    x = fieldSceneState.m290_actorArray[g_playerControlledActor].m4C_scriptEntity->m20_position.vx >> 16;
+    if (cardsComDoes == 0) {
+        if (cardsComFrames > 0) {
+            cardsComFrames--;
+            return 0;
+        }
+        r = comDraw(range[level]);
+        if (r < 8) {
+            cardsComPlace = r >> 1; /* blind, as the game's COM's first eight */
+            cardsComPile = r & 1;
+            cardsComSees = 0;
+        } else if (r < 14) {
+            cardsComFrames = 30; /* its next six: a wait */
+            return 0;
+        } else {
+            /* by the cards: one that goes on a pile before a place to draw at, the nearest of each */
+            for (place = 0; place < 4; place++) {
+                for (pile = 0; pile < 2; pile++) {
+                    can = cardsComCan(place, pile);
+                    d = cardX[place] - x;
+                    d = (can == 1 ? 1 : 0x1000) + (d < 0 ? -d : d);
+                    if (can != 0 && (best == 0 || d < best)) {
+                        best = d;
+                        cardsComPlace = place;
+                        cardsComPile = pile;
+                        cardsComSees = can;
+                    }
+                }
+            }
+            if (best == 0) {
+                cardsComFrames = 10; /* nothing to do: the dealer's "One-two" comes */
+                return 0;
+            }
+        }
+        cardsComDoes = 1;
+        cardsComFrames = 0;
+    }
+    if (cardsComDoes == 1) {
+        d = cardX[cardsComPlace] - x;
+        if (d > CARDS_COM_NEAR || d < -CARDS_COM_NEAR || getVariable(CARDS_STOOD_AT) != 6 + cardsComPlace) {
+            if (++cardsComFrames > CARDS_COM_LOST) {
+                cardsComDoes = 0;
+                cardsComFrames = rest[level];
+                return 0;
+            }
+            if (d > CARDS_COM_NEAR || d < -CARDS_COM_NEAR) {
+                return (d > 0 ? PAD_RIGHT : PAD_LEFT) | (level == 2 ? PAD_RUN : 0);
+            }
+            return 0; /* there: the script finds it at the place a frame on */
+        }
+        if (cardsComSees != 0 && cardsComCan(cardsComPlace, cardsComPile) != cardsComSees) {
+            cardsComDoes = 0; /* what it came for is no longer so */
+            cardsComFrames = rest[level] / 2;
+            return 0;
+        }
+        cardsComDoes = 2;
+        cardsComFrames = 0;
+        if (cardsComSees == 1) {
+            pcArenaLog("minigame: the COM (side 1) plays card %d (rank %d) to the %s pile (rank %d) at vblank %u",
+                       cardsComPlace + 1, cardRank(getVariable(CARDS_PLACES + cardsComPlace * 2)),
+                       cardsComPile ? "right" : "left", cardRank(getVariable(CARDS_PILES + cardsComPile * 4)),
+                       hwVSyncCount());
+        } else {
+            pcArenaLog("minigame: the COM (side 1) %s place %d, %s pile, at vblank %u",
+                       cardsComSees == 2 ? "draws at" : "tries", cardsComPlace + 1, cardsComPile ? "right" : "left",
+                       hwVSyncCount());
+        }
+    }
+    if (++cardsComFrames <= CARDS_COM_PRESS) {
+        return cardsComPile ? PAD_R1 : PAD_L1;
+    }
+    cardsComDoes = 0;
+    cardsComFrames = rest[level] + comDraw(rest[level]);
+    return 0;
 }
 
 /* The player held as a script's START_CINEMATIC holds him: no walk, no jump,
@@ -1754,6 +1969,465 @@ int pcMinigameSecondConfirm(void) {
            (padButtonForDialogs2 & PAD_CONFIRM) != 0;
 }
 
+/* The directions (the script's pad word) that take a player's actor most nearly towards a place: of the pad's
+ * eight, the one whose course lies nearest, each course made as the "update character" op makes it of the pad
+ * and the camera (src/field/f_8009DA1C.c). A course r steps by (cos r, -sin r): measured, a walk by each of
+ * the four directions on the fair's floor. */
+static s32 comSteer(const sFieldScriptEntity* walker, s32 x, s32 z) {
+    static const u16 pads[8] = {0x1000, 0x3000, 0x2000, 0x6000, 0x4000, 0xC000, 0x8000, 0x9000};
+    const u16* order = updateCharacterVar4 == 0 ? updateCharacterRotationOrder1 : updateCharacterRotationOrder2;
+    s32 want = ratan2(FP_INT(walker->m20_position.vz) - z, x - FP_INT(walker->m20_position.vx)) & 0xFFF;
+    s32 best = 0;
+    s32 nearest = 0x1000;
+    s32 course;
+    s32 off;
+    s32 i;
+
+    for (i = 0; i < 8; i++) {
+        course = order[(pads[i] >> 12) ^ 0xF];
+        if (course & 0x8000) {
+            continue;
+        }
+        off = (course - fieldSceneState.m10C_camera2Tan - want) & 0xFFF;
+        if (off > 0x800) {
+            off = 0x1000 - off;
+        }
+        if (off < nearest) {
+            nearest = off;
+            best = pads[i];
+        }
+    }
+    return best;
+}
+
+/* A dialogue window is up (a barker's page, a child's answer, a balloon's points). */
+static s32 windowUp(void) {
+    s32 i;
+
+    for (i = 0; i < 4; i++) {
+        if (gDialogWindows[i].m410_priority != 0xFFFF) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* A fair game's COM: the actor that side walks (-1: none). */
+static s32 fairComActor(s32 side) {
+    return side == 0 ? g_playerControlledActor : secondWalker();
+}
+
+/* How far apart two actors stand on the floor. */
+static s32 fairComApart(const sFieldScriptEntity* a, const sFieldScriptEntity* b) {
+    return length2d(FP_INT(a->m20_position.vx) - FP_INT(b->m20_position.vx),
+                    FP_INT(a->m20_position.vz) - FP_INT(b->m20_position.vz));
+}
+
+/* An actor is over floor the walker can stand on: the walk mesh of the walker's own layer has a triangle under
+ * it, at about the height of the one under the walker. */
+static s32 fairComOverFloor(const sFieldScriptEntity* walker, const sFieldScriptEntity* e) {
+    SVECTOR here;
+    SVECTOR there;
+    VECTOR normal;
+    s32 apart;
+
+    findTriangleInWalkMesh(FP_INT(e->m20_position.vx) + e->m60_interactionOffset.vx,
+                           FP_INT(e->m20_position.vz) + e->m60_interactionOffset.vz, walker->m10_walkmeshId, &there,
+                           &normal);
+    if (normal.vy == 0) {
+        return 0; /* none found */
+    }
+    findTriangleInWalkMesh(FP_INT(walker->m20_position.vx), FP_INT(walker->m20_position.vz), walker->m10_walkmeshId,
+                           &here, &normal);
+    apart = there.vy - here.vy;
+    return normal.vy == 0 || (apart < FAIR_COM_STEP && apart > -FAIR_COM_STEP);
+}
+
+/* The height of an actor's lower edge as the touch test takes it (heights grow downwards). */
+static s32 fairComEdge(const sFieldScriptEntity* e) {
+    return FP_INT(e->m20_position.vy) + e->m60_interactionOffset.vy;
+}
+
+/* A fair game's COM, each frame it plays: the height of its head while it stands on the floor (not in a
+ * jump, and not on an actor). */
+static void fairComStands(s32 side, const sFieldScriptEntity* walker) {
+    if (!(walker->m0_fieldScriptFlags & 0x1800) && walker->m74_touchedActor == 0xFF) {
+        fairComHead[side] = FP_INT(walker->m20_position.vy) - (u16)walker->m18_boundingVolume[1];
+    }
+}
+
+/* An actor's lower edge will be above a jump's reach from the floor when the walker, `far` from it, can be
+ * under it and up: `rise` is how fast it climbs, in 16ths a vblank (0: it keeps its height). */
+static s32 fairComTooHigh(s32 side, const sFieldScriptEntity* e, s32 rise, s32 far) {
+    s32 late = far / FAIR_COM_RUN + FAIR_COM_UP;
+
+    return fairComEdge(e) - (rise > 0 ? rise * late / 16 : 0) < fairComHead[side] - FAIR_COM_JUMP;
+}
+
+/* A fair game's COM on its way to an actor: its directions, with `runs` the run button as the game reads it
+ * for a run (the setting that runs without it turns it round: autorun.c), and with `jumps` a jump once it is a
+ * few steps from the touch's reach of it (startScriptsForCollisions: the two radii and 8; it goes on through
+ * the air) and the actor's lower edge is above its head. */
+static s32 fairComGoes(s32 side, const sFieldScriptEntity* walker, const sFieldScriptEntity* to, s32 jumps, s32 runs) {
+    s32 held = comSteer(walker, FP_INT(to->m20_position.vx) + to->m60_interactionOffset.vx,
+                        FP_INT(to->m20_position.vz) + to->m60_interactionOffset.vz) |
+               (!pcGameplayAutoRun() == !runs ? 0 : PAD_RUN);
+    s32 head = FP_INT(walker->m20_position.vy) - (u16)walker->m18_boundingVolume[1];
+
+    if (jumps && fairComApart(walker, to) < walker->m1E_collisionRadius + 8 + to->m1E_collisionRadius + FAIR_COM_AHEAD &&
+        fairComEdge(to) < head && !(walker->m0_fieldScriptFlags & 0x1800) && !(comWas[side] & PAD_JUMP)) {
+        held |= PAD_JUMP;
+    }
+    return held;
+}
+
+/* A fair game's COM stands on an actor (the engine takes one for floor, and carries whoever stands on it; the
+ * one stood on cannot be talked to): its buttons to get off, a jump away from it (0: it stands on none). */
+static s32 fairComOff(s32 side, const sFieldScriptEntity* walker) {
+    const sFieldScriptEntity* on;
+    s32 x = FP_INT(walker->m20_position.vx);
+    s32 z = FP_INT(walker->m20_position.vz);
+
+    if (walker->m74_touchedActor == 0xFF || walker->m74_touchedActor >= g_totalActors) {
+        return 0;
+    }
+    on = fieldSceneState.m290_actorArray[walker->m74_touchedActor].m4C_scriptEntity;
+    if (FP_INT(on->m20_position.vx) == x && FP_INT(on->m20_position.vz) == z) {
+        x++; /* (right over it: any way off) */
+    }
+    return comSteer(walker, 2 * x - FP_INT(on->m20_position.vx), 2 * z - FP_INT(on->m20_position.vz)) |
+           (pcGameplayAutoRun() ? 0 : PAD_RUN) | (comWas[side] & PAD_JUMP ? 0 : PAD_JUMP);
+}
+
+/* A fair game's COM has an actor to go for (`best`, 0 none) this frame: 1 it goes on, 0 it does nothing this
+ * frame (it rests after the one it went for is gone, or it has just given this one up). */
+static s32 fairComChooses(s32 side, s32 best, s32 level) {
+    static const u8 rests[3] = {40, 12, 0}; /* frames it rests after a balloon, and as many more at most */
+    sFieldScriptEntity* e;
+    s32 was = fairComFor[side];
+
+    if (fairComLeft[side] != 0 &&
+        (fieldSceneState.m290_actorArray[fairComLeft[side]].m4C_scriptEntity->m0_fieldScriptFlags & 1)) {
+        fairComLeft[side] = 0; /* the one it gave up is gone: its next flight is another matter */
+    }
+    if (best == was) {
+        if (best != 0 && ++fairComFrames[side] > FAIR_COM_LOST) {
+            fairComLeft[side] = best;
+            fairComFor[side] = 0;
+            return 0;
+        }
+        return best != 0;
+    }
+    fairComFor[side] = best;
+    fairComFrames[side] = 0;
+    if (was != 0 && rests[level] != 0) {
+        e = fieldSceneState.m290_actorArray[was].m4C_scriptEntity;
+        if ((e->m0_fieldScriptFlags & 1) || isScriptAlreadyRunning(e, 2) == -1 || isScriptAlreadyRunning(e, 3) == -1) {
+            fairComRest[side] = rests[level] + comDraw(rests[level] + 1);
+            return 0;
+        }
+    }
+    return best != 0;
+}
+
+/* Merry Go Pop with a COM, once a frame before its sides play: how fast each balloon climbs. */
+static void popComSees(void) {
+    u32 now = hwVSyncCount();
+    s32 frames = (s32)(now - popComAt);
+    s32 b;
+    s32 y;
+
+    if ((fieldMapNumber & 0xFFF) != POP_FIELD || g_totalActors < POP_BALLOONS + POP_BALLOON_COUNT) {
+        return;
+    }
+    for (b = 0; b < POP_BALLOON_COUNT; b++) {
+        y = FP_INT(fieldSceneState.m290_actorArray[POP_BALLOONS + b].m4C_scriptEntity->m20_position.vy);
+        popComRise[b] = frames > 0 && frames < 8 ? (popComY[b] - y) * 16 / frames : 0;
+        popComY[b] = y;
+    }
+    popComAt = now;
+}
+
+/* How far a place is round Merry Go Pop's ring from the walker (in the ring's own angle, signed: the way the
+ * angle of ratan2(z, x) grows). */
+static s32 popComTurn(const sFieldScriptEntity* walker, s32 x, s32 z) {
+    s32 turn = (ratan2(z, x) - ratan2(FP_INT(walker->m20_position.vz), FP_INT(walker->m20_position.vx))) & 0xFFF;
+
+    return turn > 0x800 ? turn - 0x1000 : turn;
+}
+
+/* How far the walker has to go to a balloon: round the ring (at the lane's distance from the middle) and
+ * across it. */
+static s32 popComFar(const sFieldScriptEntity* walker, const sFieldScriptEntity* e) {
+    s32 x = FP_INT(e->m20_position.vx);
+    s32 z = FP_INT(e->m20_position.vz);
+    s32 turn = popComTurn(walker, x, z);
+    s32 across = length2d(x, z) - length2d(FP_INT(walker->m20_position.vx), FP_INT(walker->m20_position.vz));
+
+    return (turn < 0 ? -turn : turn) * 15 / 32 + (across < 0 ? -across : across); /* (an angle of 4096 is 2 pi) */
+}
+
+/* A balloon can be touched now: shown, its touch on, and not popping. */
+static s32 popComThere(const sFieldScriptEntity* e) {
+    return !(e->m0_fieldScriptFlags & 0xA20001) && isScriptAlreadyRunning((sFieldScriptEntity*)e, 2) != -1 &&
+           isScriptAlreadyRunning((sFieldScriptEntity*)e, 3) != -1;
+}
+
+/* A white balloon within `reach` of a place on the floor, no higher than `top`: its actor (0: none). */
+static s32 popComWhite(s32 x, s32 z, s32 reach, s32 top) {
+    sFieldScriptEntity* e;
+    s32 b;
+
+    for (b = 0; b < POP_BALLOON_COUNT; b++) {
+        e = fieldSceneState.m290_actorArray[POP_BALLOONS + b].m4C_scriptEntity;
+        if (getVariable(POP_DRAWS + 2 * b) == 0 && popComThere(e) && fairComEdge(e) >= top &&
+            length2d(FP_INT(e->m20_position.vx) - x, FP_INT(e->m20_position.vz) - z) < reach) {
+            return POP_BALLOONS + b;
+        }
+    }
+    return 0;
+}
+
+/* Merry Go Pop, a COM's side this frame: its buttons (the story above). */
+static s32 popCom(s32 side) {
+    static const u8 points[4] = {10, 20, 40, 80};
+    s32 level = pcComLevel();
+    s32 actor = fairComActor(side);
+    sFieldScriptEntity* walker;
+    sFieldScriptEntity* e;
+    s32 held;
+    s32 best = 0;
+    s32 least = 0;
+    s32 cost;
+    s32 touch;
+    s32 head;
+    s32 turn;
+    s32 x;
+    s32 z;
+    s32 far;
+    s32 b;
+
+    if ((fieldMapNumber & 0xFFF) != POP_FIELD || actor < 0 || g_totalActors < POP_BALLOONS + POP_BALLOON_COUNT) {
+        return 0;
+    }
+    level = level < 0 ? 0 : level > 2 ? 2 : level;
+    held = windowUp() ? comTap(side, PAD_CONFIRM, 10) : 0; /* the barker's pages */
+    if (fairComRest[side] > 0) {
+        fairComRest[side]--;
+        return held;
+    }
+    walker = fieldSceneState.m290_actorArray[actor].m4C_scriptEntity;
+    x = FP_INT(walker->m20_position.vx);
+    z = FP_INT(walker->m20_position.vz);
+    head = FP_INT(walker->m20_position.vy) - (u16)walker->m18_boundingVolume[1];
+    touch = walker->m1E_collisionRadius + 8 + fieldSceneState.m290_actorArray[POP_BALLOONS].m4C_scriptEntity->m1E_collisionRadius;
+    fairComStands(side, walker);
+    b = fairComOff(side, walker);
+    if (b != 0) {
+        return held | b;
+    }
+    if (level > 0) {
+        /* a white one at its own height within a step of its touch: away from it */
+        b = popComWhite(x, z, touch + POP_COM_CLEAR, head - POP_COM_CLEAR);
+        if (b != 0) {
+            e = fieldSceneState.m290_actorArray[b].m4C_scriptEntity;
+            return held | comSteer(walker, 2 * x - FP_INT(e->m20_position.vx), 2 * z - FP_INT(e->m20_position.vz)) |
+                   (pcGameplayAutoRun() ? 0 : PAD_RUN);
+        }
+    }
+    for (b = 0; b < POP_BALLOON_COUNT; b++) {
+        e = fieldSceneState.m290_actorArray[POP_BALLOONS + b].m4C_scriptEntity;
+        if (!popComThere(e) || POP_BALLOONS + b == fairComLeft[side] ||
+            length2d(FP_INT(e->m20_position.vx), FP_INT(e->m20_position.vz)) < POP_COM_INSIDE ||
+            !fairComOverFloor(walker, e)) {
+            continue; /* not in flight, popped (no touch), given up, or not over the floor */
+        }
+        far = popComFar(walker, e);
+        if (fairComTooHigh(side, e, popComRise[b], far)) {
+            continue; /* it will be out of a jump's reach */
+        }
+        if (getVariable(POP_DRAWS + 2 * b) == 0) {
+            continue; /* a white one */
+        }
+        if (level > 0 &&
+            popComWhite(FP_INT(e->m20_position.vx), FP_INT(e->m20_position.vz), touch + POP_COM_GUARD,
+                        fairComHead[side] - (fairComEdge(e) < fairComHead[side] ? FAIR_COM_JUMP + POP_COM_CLEAR
+                                                                                 : POP_COM_CLEAR)) != 0) {
+            continue; /* a white one where it would go, or jump, for this one */
+        }
+        cost = far;
+        if (level == 2) {
+            cost = (cost + 100) * 80 / points[b < 16 ? 0 : b < 23 ? 1 : b < 27 ? 2 : 3]; /* the highest weighs the points */
+        }
+        if (comSeat(1 - side) && fairComFor[1 - side] == POP_BALLOONS + b) {
+            cost += FAIR_COM_OTHERS; /* the other COM is after it */
+        }
+        if (best == 0 || cost < least) {
+            best = POP_BALLOONS + b;
+            least = cost;
+        }
+    }
+    if (!fairComChooses(side, best, level)) {
+        return held;
+    }
+    e = fieldSceneState.m290_actorArray[best].m4C_scriptEntity;
+    turn = popComTurn(walker, FP_INT(e->m20_position.vx), FP_INT(e->m20_position.vz));
+    if (turn > POP_COM_TURN || turn < -POP_COM_TURN) {
+        /* further round the ring: along its lane, a part at a time (the walker's place turned by that much) */
+        far = length2d(x, z);
+        cost = turn > 0 ? 2276 : -2276; /* (the sine and cosine of the part's angle, in 4096ths) */
+        b = (x * 3406 - z * cost) >> 12;
+        z = (x * cost + z * 3406) >> 12;
+        x = b;
+        if (far > 0) {
+            x = x * POP_COM_LANE / far;
+            z = z * POP_COM_LANE / far;
+        }
+        return held | comSteer(walker, x, z) | (pcGameplayAutoRun() ? 0 : PAD_RUN);
+    }
+    return held | fairComGoes(side, walker, e, 1, 1);
+}
+
+/* Whose Balloons: a child is on the floor, to be given its balloon (the level's children drop in; the others
+ * wait high above the middle, and so does a child still on its way down). */
+static s32 balloonsComChild(s32 side, const sFieldScriptEntity* walker, s32 actor) {
+    const sFieldScriptEntity* c = fieldSceneState.m290_actorArray[actor].m4C_scriptEntity;
+
+    return !(c->m0_fieldScriptFlags & 1) &&
+           FP_INT(c->m20_position.vy) > fairComHead[side] + (u16)walker->m18_boundingVolume[1] - FAIR_COM_STEP;
+}
+
+/* Whose Balloons' COM with the balloon it holds, on its way to a child: its buttons. The talk wants it within
+ * the two radii and 32 of the child and turned towards it (startScriptsForCollisions). A walk straight at the
+ * child gives both where the child stops the walker, as it stops the leader; player 2's actor walks through
+ * the others, and on top of a child no course lies towards it. So it stops inside the talk's reach, turned to
+ * the child, and presses there; too near, it steps back first. */
+static s32 balloonsComTalks(s32 side, const sFieldScriptEntity* walker, const sFieldScriptEntity* child, s32 runs) {
+    s32 x = FP_INT(walker->m20_position.vx);
+    s32 z = FP_INT(walker->m20_position.vz);
+    s32 cx = FP_INT(child->m20_position.vx) + child->m60_interactionOffset.vx;
+    s32 cz = FP_INT(child->m20_position.vz) + child->m60_interactionOffset.vz;
+    s32 apart = length2d(cx - x, cz - z);
+    s32 reach = walker->m1E_collisionRadius + 0x20 + child->m1E_collisionRadius;
+    s32 off = ((walker->m106_currentRotation & 0xFFF) - ratan2(z - cz, cx - x)) & 0xFFF;
+
+    if (off > 0x800) {
+        off = 0x1000 - off;
+    }
+    if (apart < BALLOONS_COM_CLOSE) {
+        return comSteer(walker, 2 * x - cx + (apart == 0), 2 * z - cz) | (pcGameplayAutoRun() ? PAD_RUN : 0);
+    }
+    if (apart >= reach - BALLOONS_COM_WITHIN || off >= BALLOONS_COM_TURNED) {
+        return fairComGoes(side, walker, child, 0, runs && apart >= reach);
+    }
+    return windowUp() ? 0 : comTap(side, PAD_CONFIRM, 4);
+}
+
+/* Whose Balloons, a COM's side this frame: its buttons (the story above). */
+static s32 balloonsCom(s32 side) {
+    /* a child's balloon, by the number the script gives the one held (the children's threes in the actors' order) */
+    static const u8 ids[BALLOONS_TRIPLES] = {8, 9, 6, 10, 5, 3, 1, 7, 12, 4, 2};
+    s32 level = pcComLevel();
+    s32 actor = fairComActor(side);
+    s32 holds;
+    s32 others;
+    sFieldScriptEntity* walker;
+    sFieldScriptEntity* e;
+    s32 held;
+    s32 best = 0;
+    s32 least = 0;
+    s32 cost;
+    s32 own = 0;
+    s32 apart;
+    s32 x;
+    s32 z;
+    s32 t;
+
+    if ((fieldMapNumber & 0xFFF) != BALLOONS_FIELD || actor < 0 ||
+        g_totalActors < BALLOONS_CHILDREN + 3 * BALLOONS_TRIPLES) {
+        return 0;
+    }
+    level = level < 0 ? 0 : level > 2 ? 2 : level;
+    holds = (side == 0 ? getVariable(BALLOONS_HELD) : fairOwn[0]) & 0xFFFF;
+    others = !twoPlayers() ? 0 : (side == 0 ? fairOwn[0] : getVariable(BALLOONS_HELD)) & 0xFFFF;
+    held = windowUp() ? comTap(side, PAD_CONFIRM, 6) : 0; /* a child's answer, the barker's pages */
+    if (fairComRest[side] > 0) {
+        fairComRest[side]--;
+        return held;
+    }
+    walker = fieldSceneState.m290_actorArray[actor].m4C_scriptEntity;
+    fairComStands(side, walker);
+    t = fairComOff(side, walker);
+    if (t != 0) {
+        return held | t;
+    }
+    if (holds == 0) {
+        /* the nearest balloon let go that nobody holds, of a child who is there to take it */
+        fairComChild[side] = 0;
+        for (t = 0; t < BALLOONS_TRIPLES; t++) {
+            e = fieldSceneState.m290_actorArray[BALLOONS_CHILDREN + 3 * t + 1].m4C_scriptEntity;
+            if ((e->m0_fieldScriptFlags & 0xA20001) || ids[t] == others ||
+                BALLOONS_CHILDREN + 3 * t + 1 == fairComLeft[side] ||
+                !balloonsComChild(side, walker, BALLOONS_CHILDREN + 3 * t) ||
+                fairComTooHigh(side, e, 0, fairComApart(walker, e)) || !fairComOverFloor(walker, e)) {
+                continue;
+            }
+            cost = fairComApart(walker, e);
+            if (comSeat(1 - side) && fairComFor[1 - side] == BALLOONS_CHILDREN + 3 * t + 1) {
+                cost += FAIR_COM_OTHERS; /* the other COM is after it */
+            }
+            if (best == 0 || cost < least) {
+                best = BALLOONS_CHILDREN + 3 * t + 1;
+                least = cost;
+            }
+        }
+        if (!fairComChooses(side, best, level)) {
+            return held;
+        }
+        return held | fairComGoes(side, walker, fieldSceneState.m290_actorArray[best].m4C_scriptEntity, 1, level > 0);
+    }
+    /* it holds one: to its child, by a talk (the lowest level takes one in three to another child first) */
+    for (t = 0; t < BALLOONS_TRIPLES; t++) {
+        if (ids[t] == holds) {
+            own = BALLOONS_CHILDREN + 3 * t;
+        }
+    }
+    if (own == 0) {
+        return held;
+    }
+    if (fairComChild[side] == 0) {
+        fairComChild[side] = own;
+        fairComFor[side] = 0;
+        fairComFrames[side] = 0;
+        if (level == 0 && comDraw(3) == 0) {
+            t = BALLOONS_CHILDREN + 3 * comDraw(BALLOONS_TRIPLES);
+            if (balloonsComChild(side, walker, t)) {
+                fairComChild[side] = t;
+            }
+        }
+        fairComRest[side] = level == 2 ? 0 : level == 1 ? 6 + comDraw(7) : 20 + comDraw(21);
+        return held;
+    }
+    if (++fairComFrames[side] > FAIR_COM_LOST) {
+        fairComChild[side] = own; /* not its balloon, or it has not come near: the right child now */
+        fairComFrames[side] = 0;
+    }
+    e = fieldSceneState.m290_actorArray[fairComChild[side]].m4C_scriptEntity;
+    apart = fairComApart(walker, e);
+    if (walker->m0_fieldScriptFlags & 0x1800) {
+        /* in the air (the jump that caught it): down beside the child, not on its head */
+        x = FP_INT(walker->m20_position.vx) - FP_INT(e->m20_position.vx);
+        z = FP_INT(walker->m20_position.vz) - FP_INT(e->m20_position.vz);
+        if (apart == 0) {
+            x = apart = 1;
+        }
+        return held | (!pcGameplayAutoRun() == !(level > 0) ? 0 : PAD_RUN) |
+               comSteer(walker, FP_INT(e->m20_position.vx) + x * BALLOONS_COM_BESIDE / apart,
+                        FP_INT(e->m20_position.vz) + z * BALLOONS_COM_BESIDE / apart);
+    }
+    return held | balloonsComTalks(side, walker, e, level > 0);
+}
+
 /* Merry Go Pop, each frame of a match (the story above). */
 static void popTick(void) {
     s32 now;
@@ -1815,6 +2489,9 @@ static void comPlay(s32 game) {
     s32 held;
     s32 pressed;
 
+    if (game == MINIGAME_POP && (comSeat(0) || comSeat(1))) {
+        popComSees();
+    }
     for (side = 0; side < 2; side++) {
         if (!comSeat(side)) {
             continue;
@@ -1824,6 +2501,12 @@ static void comPlay(s32 game) {
             held = comTap(side, PAD_CONFIRM, 14); /* the husband's lines; the throw is drawn (rpsThrowTick) */
         } else if (game == MINIGAME_METRONOME) {
             held = metroCom(side);
+        } else if (game == MINIGAME_CARDS && side == 0) {
+            held = cardsCom();
+        } else if (game == MINIGAME_POP) {
+            held = popCom(side);
+        } else if (game == MINIGAME_BALLOONS) {
+            held = balloonsCom(side);
         }
         pressed = held & ~comWas[side];
         comWas[side] = (u16)held;

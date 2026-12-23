@@ -114,6 +114,10 @@ static void releaseAll(void) {
     menuMouseHeld = 0;
 }
 
+void touchCancelAll(void) {
+    releaseAll();
+}
+
 /* The display cutouts, x0 y0 x1 y1 in fractions of the window (cutouts above). */
 #define MAX_CUTOUTS 8
 static float cutouts[MAX_CUTOUTS][4];

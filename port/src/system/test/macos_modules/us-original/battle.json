@@ -21,7 +21,7 @@
 {"name":"src/battle/b_80089B50.c.o","sections":[]},
 {"name":"src/battle/b_8008A274.c.o","sections":[]},
 {"name":"src/battle/b_8008AC88.c.o","sections":[]},
-{"name":"src/battle/b_800A7064.c.o","sections":[{"copies":[],"name":"__TEXT,__cstring","relocs":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","sha256":"832be4193b41c54024b92664ada0e8dea33bdedd1cd1a8b95bc66a901676069c","size":53,"symbol":null}]},
+{"name":"src/battle/b_800A7064.c.o","sections":[{"copies":[],"name":"__TEXT,__cstring","relocs":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","sha256":"6bbc387dd6dd30e6dd83a521dc784c6816ccd8add0f1d9ebcd1e252367df3dec","size":72,"symbol":null}]},
 {"name":"src/game/battle/attackprompts.c.o","sections":[]},
 {"name":"src/game/battle/bss.c.o","sections":[{"copies":[],"name":"__DATA,__data","relocs":"e83d8e8cc02e1c9bc2200a9059628dd05d0641c41b7340f1baf4b9d1f40fd616","sha256":"84920cb66fa0e1a810f8316464eb65f446d3d3469b5020e5b163e6e3bfd3a9ff","size":94320,"symbol":null}]},
 {"name":"src/game/battle/cheats.c.o","sections":[]},

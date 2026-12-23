@@ -78,6 +78,14 @@ static int text(const char* path, const char* body) {
     fputs(body, f);
     return fclose(f) == 0;
 }
+/* A BIOS image's stand-in: `size` zero bytes (512 KB: one the search takes). */
+static int zeros(const char* path, size_t size) {
+    static const uint8_t zero[0x80000];
+    FILE* f = fopen(path, "wb");
+    if (!f) return 0;
+    int ok = fwrite(zero, 1, size, f) == size;
+    return fclose(f) == 0 && ok;
+}
 
 /* The drive's functions swap.c would want (not used here). */
 int cdChangeDisc(const char* p) { (void)p; return 1; }
@@ -384,6 +392,36 @@ int main(int argc, char** argv) {
     snprintf(path, sizeof path, "%s/bios/bios.bin", root);
     CHECK(!cdSetupIsBios(path) && !cdSetupIsBios("") && !cdSetupIsBios(NULL));
     CHECK(!cdSetupFindBios("/no/such/folder", out, sizeof out));
+
+    /* A BIOS is found among any number of files, by the order of the usual names and not the folder's:
+     * root/fullbios/{a000.txt to a299.txt, scph7001.bin, SCPH5501.BIN, scph1001.bin, z000.txt to z299.txt}, made in
+     * that order. A folder is listed in the order its files were made, in reverse or by hash: in the first two, 300
+     * names (more than a Listing's 256) come before the BIOS files, and the one to be found is between the others.
+     * SCPH5501, 7001, 1001 is their order in both builds' lists. Removed afterwards: root's folders are searched by
+     * cdSetupFirst below. */
+    enum { FULL = 300 };
+    snprintf(dir, sizeof dir, "%s/fullbios", root); CHECK(SDL_CreateDirectory(dir));
+    for (int i = 0; i < FULL; i++) {
+        snprintf(path, sizeof path, "%s/fullbios/a%03d.txt", root, i); CHECK(text(path, ""));
+    }
+    char best[1024], next[1024], last[1024];
+    snprintf(next, sizeof next, "%s/fullbios/scph7001.bin", root); CHECK(zeros(next, 0));
+    snprintf(best, sizeof best, "%s/fullbios/SCPH5501.BIN", root); CHECK(zeros(best, 0x80000));
+    snprintf(last, sizeof last, "%s/fullbios/scph1001.bin", root); CHECK(zeros(last, 0));
+    for (int i = 0; i < FULL; i++) {
+        snprintf(path, sizeof path, "%s/fullbios/z%03d.txt", root, i); CHECK(text(path, ""));
+    }
+    CHECK(cdSetupFindBios(dir, out, sizeof out) && !strcmp(out, best)); /* the only one of 512 KB */
+    CHECK(zeros(next, 0x80000) && zeros(last, 0x80000));
+    CHECK(cdSetupFindBios(dir, out, sizeof out) && !strcmp(out, best)); /* all three valid: the first name */
+    CHECK(zeros(best, 0x80000 - 1));
+    CHECK(cdSetupFindBios(dir, out, sizeof out) && !strcmp(out, next)); /* one byte short: the next name */
+    CHECK(SDL_RemovePath(best) && SDL_RemovePath(next) && SDL_RemovePath(last));
+    for (int i = 0; i < FULL; i++) {
+        snprintf(path, sizeof path, "%s/fullbios/a%03d.txt", root, i); CHECK(SDL_RemovePath(path));
+        snprintf(path, sizeof path, "%s/fullbios/z%03d.txt", root, i); CHECK(SDL_RemovePath(path));
+    }
+    CHECK(SDL_RemovePath(dir));
 
     /* Unattended runs never wait for the setup screen. */
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_HEADLESS", "1", true);

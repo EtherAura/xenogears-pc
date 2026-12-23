@@ -142,6 +142,21 @@ void records() {
             textLines(line);
         }
     }
+    // The fastest clear of each gauntlet, recovery, difficulty and number of fights (gauntlet.c).
+    PcGauntletRecord best[6];
+    int b = pcGauntletBestTimes(best, 6);
+    if (b > 0) {
+        ImGui::Dummy(ImVec2(0, 4 * skin::unit()));
+        ImGui::TextUnformatted(tr("Best times"));
+        for (int i = 0; i < b; i++) {
+            char line[256];
+            snprintf(line, sizeof line, tr("%s: %d fights in %s, recovery %s, %s"), label(best[i].gauntlet),
+                     best[i].fights, timeText(best[i].vblanks).c_str(), recoveryText(best[i].recovery),
+                     difficultyText(best[i].difficulty));
+            ImGui::Bullet();
+            textLines(line);
+        }
+    }
     const char* path = pcGauntletRecordsPath();
     hint("Records: %s", path ? path : "none (no settings file)");
 }

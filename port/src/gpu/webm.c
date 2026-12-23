@@ -37,9 +37,13 @@ typedef struct {
     int64_t start; /* of the data */
 } Element;
 
+#define DEFAULT_SCALE 1000000u   /* TimestampScale's default: a tick is 1 ms */
+#define MAX_TIME (INT64_MAX / 4) /* the furthest a time may be from 0, in ticks and in ns */
+
 typedef struct {
     int track;
-    int laced; /* several frames in the block, f all of them */
+    int laced;     /* several frames in the block, f all of them */
+    int64_t ticks; /* its cluster's time and its own; f.timeNs is webmOpen's to set, by the scale */
     WebmFrame f;
 } Found;
 
@@ -113,6 +117,12 @@ static int64_t endOf(Parser* p, const Element* e, int64_t parentEnd) {
     return end > parentEnd ? parentEnd : end;
 }
 
+/* Whether the element's data runs past the end of the file: a file cut short, or
+ * a size that is wrong. (An unknown size does not say where the data ends.) */
+static int pastFile(Parser* p, const Element* e) {
+    return !e->unknown && e->start + (int64_t)e->size > p->fileSize;
+}
+
 static uint64_t readUint(Parser* p, const Element* e) {
     uint64_t v = 0;
     for (uint64_t i = 0; i < e->size && i < 8; i++) {
@@ -128,7 +138,7 @@ static int isTopLevel(uint32_t id) {
            id == ID_INFO || id == ID_TRACKS || id == ID_SEEK_HEAD;
 }
 
-static int addFrame(Parser* p, int track, int laced, uint64_t offset, uint32_t size, int key, int64_t timeNs) {
+static int addFrame(Parser* p, int track, int laced, uint64_t offset, uint32_t size, int key, int64_t ticks) {
     if (p->count == p->cap) {
         p->cap = p->cap ? p->cap * 2 : 1024;
         Found* n = realloc(p->found, (size_t)p->cap * sizeof(Found));
@@ -140,20 +150,28 @@ static int addFrame(Parser* p, int track, int laced, uint64_t offset, uint32_t s
     Found* f = &p->found[p->count++];
     f->track = track;
     f->laced = laced;
+    f->ticks = ticks;
     f->f.offset = offset;
     f->f.size = size;
     f->f.key = key;
-    f->f.timeNs = timeNs;
+    f->f.timeNs = 0;
     return 1;
 }
 
-/* A block's header at the element's start: track, time, flags; its frame. A
- * laced one is only noted: whether its track is the video's is known once the
- * whole file is read (Tracks may follow the clusters), and webmOpen refuses it then. */
+/* A block's header at the element's start: track, time, flags; its frame, left
+ * out when it is not whole in the file (a Block larger than the file in a
+ * BlockGroup that fits; cluster() stops at the other cut ones). A laced one is
+ * only noted: whether its track is the video's is known once the whole file is
+ * read (Tracks may follow the clusters), and webmOpen refuses it then. The time
+ * stays in ticks until then too (so may Info, with the scale); clusterTime is
+ * MAX_TIME at most. */
 static int block(Parser* p, const Element* e, int64_t clusterTime, int simple, int key) {
     uint64_t track;
     int len;
     uint8_t rest[3];
+    if (pastFile(p, e)) {
+        return 1;
+    }
     if (!vint(p->io, 0, &track, &len, NULL) || SDL_ReadIO(p->io, rest, 3) != 3 || e->size < (uint64_t)len + 3) {
         return fail(p, "a block is cut short");
     }
@@ -166,17 +184,28 @@ static int block(Parser* p, const Element* e, int64_t clusterTime, int simple, i
     }
     int isKey = simple ? (flags & 0x80) != 0 : key;
     return addFrame(p, (int)track, laced, (uint64_t)SDL_TellIO(p->io), (uint32_t)size, isKey,
-                    (clusterTime + rel) * (int64_t)p->scale);
+                    clusterTime + rel);
 }
 
-static int blockGroup(Parser* p, const Element* g, int64_t clusterTime) {
-    int64_t end = endOf(p, g, p->fileSize);
+/* Only a Segment and a Cluster may have an unknown size (RFC 9559): what is in a
+ * cluster, or in a BlockGroup there, does not say where it ends without one. */
+static int unknownInside(Parser* p) {
+    return fail(p, "an element of unknown size inside a cluster");
+}
+
+/* A BlockGroup's Block, its size known (cluster() refuses the others) and its end
+ * within its cluster's. */
+static int blockGroup(Parser* p, const Element* g, int64_t clusterEnd, int64_t clusterTime) {
+    int64_t end = endOf(p, g, clusterEnd);
     Element blk = {0};
     int haveBlock = 0, key = 1;
     while (SDL_TellIO(p->io) < end) {
         Element e;
         if (!element(p, &e)) {
             return fail(p, "a block group is cut short");
+        }
+        if (e.unknown) {
+            return unknownInside(p);
         }
         if (e.id == ID_BLOCK) {
             blk = e;
@@ -195,7 +224,12 @@ static int blockGroup(Parser* p, const Element* g, int64_t clusterTime) {
     return ok;
 }
 
-/* A cluster's blocks; with an unknown size it ends at the next top-level element. */
+/* A cluster's blocks; with an unknown size it ends at the next top-level element.
+ * Any other element of unknown size refuses the file.
+ * An element that the end of the file cuts, in its header or its data, is left
+ * out whole (a BlockGroup's keyframe flag is not known without all of it) and is
+ * the last one looked at: the position is then the cluster's end, since webmOpen
+ * goes on from it and must not take the middle of a block for an element. */
 static int cluster(Parser* p, const Element* c, int64_t segEnd) {
     int64_t end = endOf(p, c, segEnd);
     int64_t clusterTime = 0;
@@ -203,29 +237,40 @@ static int cluster(Parser* p, const Element* c, int64_t segEnd) {
         int64_t at = SDL_TellIO(p->io);
         Element e;
         if (!element(p, &e)) {
+            if (SDL_GetIOStatus(p->io) == SDL_IO_STATUS_EOF) {
+                break;
+            }
             return c->unknown ? 1 : fail(p, "a cluster is cut short");
         }
-        if (c->unknown && isTopLevel(e.id)) {
+        if (c->unknown && isTopLevel(e.id)) { /* (before its size: a cut Cluster ends this one too) */
             SDL_SeekIO(p->io, at, SDL_IO_SEEK_SET);
             return 1;
         }
+        if (e.unknown) {
+            return unknownInside(p);
+        }
+        if (pastFile(p, &e)) {
+            break;
+        }
         int64_t eEnd = endOf(p, &e, end);
         if (e.id == ID_CLUSTER_TIMESTAMP) {
-            clusterTime = (int64_t)readUint(p, &e);
+            uint64_t time = readUint(p, &e);
+            if (time > (uint64_t)MAX_TIME) {
+                return fail(p, "a timestamp is out of range");
+            }
+            clusterTime = (int64_t)time;
         } else if (e.id == ID_SIMPLE_BLOCK) {
             if (!block(p, &e, clusterTime, 1, 0)) {
                 return 0;
             }
         } else if (e.id == ID_BLOCK_GROUP) {
-            if (!blockGroup(p, &e, clusterTime)) {
+            if (!blockGroup(p, &e, end, clusterTime)) {
                 return 0;
             }
         }
-        if (e.unknown && e.id != ID_BLOCK_GROUP) {
-            return fail(p, "an element of unknown size inside a cluster");
-        }
         SDL_SeekIO(p->io, eEnd, SDL_IO_SEEK_SET);
     }
+    SDL_SeekIO(p->io, end, SDL_IO_SEEK_SET);
     return 1;
 }
 
@@ -312,7 +357,7 @@ int webmOpen(Webm* w, const char* path, char* err, size_t errCap) {
         snprintf(err, errCap, "cannot open %s", path);
         return 0;
     }
-    Parser p = {io, SDL_GetIOSize(io), err, errCap, 1000000, NULL, 0, 0};
+    Parser p = {io, SDL_GetIOSize(io), err, errCap, DEFAULT_SCALE, NULL, 0, 0};
     Element e;
     int ok = element(&p, &e) && e.id == ID_EBML;
     if (ok) {
@@ -340,14 +385,16 @@ int webmOpen(Webm* w, const char* path, char* err, size_t errCap) {
     while (ok && SDL_TellIO(io) < segEnd) {
         Element c;
         if (!element(&p, &c)) {
-            break; /* a file cut short: the frames found so far */
+            break; /* a file cut short here, between clusters: the frames found so far */
         }
         int64_t cEnd = endOf(&p, &c, segEnd);
         if (c.id == ID_INFO) {
             while (SDL_TellIO(io) < cEnd) {
                 Element i;
                 if (!element(&p, &i)) break;
-                if (i.id == ID_TIMESTAMP_SCALE) p.scale = readUint(&p, &i);
+                if (i.id == ID_TIMESTAMP_SCALE && !pastFile(&p, &i)) { /* (cut by the end of the file: left out) */
+                    p.scale = i.size != 0 ? readUint(&p, &i) : DEFAULT_SCALE;
+                }
                 SDL_SeekIO(io, endOf(&p, &i, cEnd), SDL_IO_SEEK_SET);
             }
         } else if (c.id == ID_TRACKS) {
@@ -363,16 +410,28 @@ int webmOpen(Webm* w, const char* path, char* err, size_t errCap) {
     if (ok && w->track == 0) {
         ok = fail(&p, "no video track");
     }
+    if (ok && p.scale == 0) {
+        ok = fail(&p, "the timestamp scale is 0");
+    }
     if (ok) {
+        /* The most ticks whose time is within MAX_TIME; 0 for a scale above it, which
+         * then multiplies nothing (it may not fit an int64_t). */
+        const int64_t most = (int64_t)((uint64_t)MAX_TIME / p.scale);
+        const int64_t scale = most != 0 ? (int64_t)p.scale : 0;
         w->frame = malloc((size_t)(p.count ? p.count : 1) * sizeof(WebmFrame));
         for (int i = 0; ok && w->frame != NULL && i < p.count; i++) {
-            if (p.found[i].track != w->track) {
-                continue; /* another track's, laced or not */
+            const Found* f = &p.found[i];
+            if (f->track != w->track) {
+                continue; /* another track's, laced or not, whatever its time */
             }
-            if (p.found[i].laced) {
+            if (f->laced) {
                 ok = fail(&p, "laced blocks are not supported");
+            } else if (f->ticks < -most || f->ticks > most) {
+                ok = fail(&p, "a timestamp is out of range");
             } else {
-                w->frame[w->frames++] = p.found[i].f;
+                WebmFrame* frame = &w->frame[w->frames++];
+                *frame = f->f;
+                frame->timeNs = f->ticks * scale;
             }
         }
         if (ok && w->frames == 0) {

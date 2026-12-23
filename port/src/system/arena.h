@@ -30,9 +30,9 @@
  *                           Battling's main menu, 1 PLAYER1 VS COM, 2
  *                           PLAYER1 VS PLAYER2, 3 COM VS COM (BONUS
  *                           BATTLING's modes, at their Gear select)
- *   arena_com_level         the COM's level in the battle modes: 0 Easy,
- *                           1 (default) Normal, 2 Hard (Battling's COM
- *                           LEVEL)
+ *   arena_com_level         the COM's level in the battle modes and the
+ *                           minigames: 0 Easy, 1 (default) Normal, 2 Hard
+ *                           (Battling's COM LEVEL)
  *   arena_p1_com, arena_p2_com
  *                           1: that side of a versus battle is the COM's
  *                           (its enemies by their own scripts, its party

@@ -9,6 +9,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "l10n.h"
+
 namespace menu {
 
 enum { HOTKEY_SHIFT = 1, HOTKEY_CTRL = 2, HOTKEY_ALT = 4 };
@@ -16,7 +18,7 @@ enum { HOTKEY_SHIFT = 1, HOTKEY_CTRL = 2, HOTKEY_ALT = 4 };
 struct Hotkey {
     SDL_Scancode key = SDL_SCANCODE_UNKNOWN;
     int mods = 0;
-    char text[48] = ""; // as the menu shows it ("Shift+F5", "none")
+    char text[48] = ""; // in English, as settings.ini names it ("Shift+F5", "none"); the menu shows hotkeyLabel
 };
 
 // The key a setting's text names; def when it is unset or names no key.
@@ -51,6 +53,27 @@ inline Hotkey parseHotkey(const char* s, const char* def) {
                  h.mods & HOTKEY_ALT ? "Alt+" : "", h.mods & HOTKEY_SHIFT ? "Shift+" : "", SDL_GetScancodeName(h.key));
     }
     return h;
+}
+
+// A hotkey as the menu shows it: Hotkey::text with the key's name in the menu's
+// language (the sense "key": sections.cpp keyLabels). The modifiers and "none"
+// have no entry in that sense and stay as they are. Make it where it is drawn, so
+// that it follows a change of language; each label holds its own text, so one
+// hint can show two.
+struct HotkeyLabel {
+    char text[128]; // a longer name is cut after a whole UTF-8 character
+};
+
+inline HotkeyLabel hotkeyLabel(const Hotkey& h) {
+    HotkeyLabel label;
+    if (h.key == SDL_SCANCODE_UNKNOWN) {
+        SDL_strlcpy(label.text, h.text, sizeof(label.text));
+        return label;
+    }
+    const int mods = snprintf(label.text, sizeof(label.text), "%s%s%s", h.mods & HOTKEY_CTRL ? "Ctrl+" : "",
+                              h.mods & HOTKEY_ALT ? "Alt+" : "", h.mods & HOTKEY_SHIFT ? "Shift+" : "");
+    SDL_utf8strlcpy(label.text + mods, trc("key", SDL_GetScancodeName(h.key)), sizeof(label.text) - (size_t)mods);
+    return label;
 }
 
 // The key pressed (an SDL scancode and its SDL_Keymod) is the hotkey, with exactly its modifiers.

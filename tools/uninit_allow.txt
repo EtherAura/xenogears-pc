@@ -145,7 +145,6 @@ src/menu/m_801C8D78.c | drawMenu_4D8_text | count | FP: read only when hasData[i
 src/menu/m_801D3674.c | setupStatusScreenWeight | rem | FP: set and read under the same isGear == 0 test
 src/menu/m_801D3674.c | setupStatsPolyG4 | rgb | FP: callers pass 0, or scaledStatsVar5 (2/3); the switch covers 0-3
 src/menu/m_801D3674.c | setStatDigitsColor | rgb | FP: callers pass 2 or scaledStatsVar5 - 2 (0/1); the switch covers 0-2
-src/menu/m_801D3674.c | setupStatusScreenEquipNames | load | harmless, reached (gear status): i == 0 may upload the half-drawn name image, which i == 1 then overwrites in the same rect (PS1: stack byte sp+0x48)
 src/menu/m_801D9F98.c | updateMenuPointerGlyph | x | FP: every caller passes mode 0-3; in mode 1 it is set whenever show stays 1
 src/menu/m_801D9F98.c | updateMenuPointerGlyph | y | FP: every caller passes mode 0-3; in mode 1 it is set whenever show stays 1
 src/menu/m_801DBE54.c | initEtherListMenu | bg | FP: mode comes from runEtherListMenu, only 0-2

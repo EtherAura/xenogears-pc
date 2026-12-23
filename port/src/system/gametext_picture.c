@@ -72,6 +72,12 @@ typedef struct {
     int colors;
 } Picture;
 
+/* Whether `bytes` at offset `at` are inside a member of `size` bytes, without
+ * a sum that could wrap. */
+static int memberHolds(int size, uint64_t at, uint64_t bytes) {
+    return bytes <= (uint64_t)size && at <= (uint64_t)size - bytes;
+}
+
 /* The palette a texture bundle's image is drawn with: the CLUT most of the
  * sprite table's pieces on it use (the battle atlas: 4-bit). */
 static int texturePalette(const uint8_t* bundle, int size, const uint8_t* sprites, int spriteSize, int vx, int vy,
@@ -111,12 +117,12 @@ static int texturePalette(const uint8_t* bundle, int size, const uint8_t* sprite
     uint32_t n = rd32(bundle);
     for (uint32_t i = 0; i < n && 4 + 4 * i + 4 <= (uint32_t)size; i++) {
         uint32_t at = rd32(bundle + 4 + 4 * i);
-        if (at + 16 > (uint32_t)size || rd32(bundle + at) != 0x1101) continue;
+        if (!memberHolds(size, at, 16) || rd32(bundle + at) != 0x1101) continue;
         int x = rd16(bundle + at + 4), y = rd16(bundle + at + 6), w = rd16(bundle + at + 12), h = rd16(bundle + at + 14);
         if (bestX < x || bestX + p->colors > x + w || bestY < y || bestY >= y + h) continue;
-        const uint8_t* c = bundle + at + 16 + ((bestY - y) * w + (bestX - x)) * 2;
-        if (c + p->colors * 2 > bundle + size) return 0;
-        for (int k = 0; k < p->colors; k++) p->pal[k] = rd16(c + 2 * k);
+        uint64_t c = (uint64_t)at + 16 + ((uint64_t)(bestY - y) * w + (bestX - x)) * 2;
+        if (!memberHolds(size, c, p->colors * 2)) return 0;
+        for (int k = 0; k < p->colors; k++) p->pal[k] = rd16(bundle + c + 2 * k);
         return 1;
     }
     return 0;
@@ -134,31 +140,31 @@ static int memberPictures(int kind, uint8_t* data, int size, const uint8_t* spri
         Picture* p = &out[count];
         memset(p, 0, sizeof(*p));
         if (kind == PIC_TIMS) {
-            if (at + 8 > (uint32_t)size || rd32(data + at) != 0x10) continue;
+            if (!memberHolds(size, at, 8) || rd32(data + at) != 0x10) continue;
             uint32_t flags = rd32(data + at + 4), q = at + 8;
             int bpp = (flags & 3) == 0 ? 4 : (flags & 3) == 1 ? 8 : 16;
             if (flags & 8) {
-                if (q + 12 > (uint32_t)size) continue;
+                if (!memberHolds(size, q, 12)) continue;
                 uint32_t len = rd32(data + q);
                 int cw = rd16(data + q + 8);
                 p->colors = bpp == 4 ? 16 : 256;
-                if (cw < p->colors || q + 12 + p->colors * 2 > (uint32_t)size) continue;
+                if (cw < p->colors || !memberHolds(size, q, 12 + p->colors * 2)) continue;
                 for (int k = 0; k < p->colors; k++) p->pal[k] = rd16(data + q + 12 + 2 * k);
                 q += len;
             }
-            if (bpp == 16 || !(flags & 8) || q + 12 > (uint32_t)size) continue; /* no palette: left alone */
+            if (bpp == 16 || !(flags & 8) || !memberHolds(size, q, 12)) continue; /* no palette: left alone */
             int w = rd16(data + q + 8), h = rd16(data + q + 10);
             p->bpp = bpp;
             p->w = w * (bpp == 4 ? 4 : 2);
             p->h = h;
             p->pixels = data + q + 12;
             p->index = (int)i;
-            if (q + 12 + (uint32_t)(w * 2 * h) > (uint32_t)size) continue;
+            if (!memberHolds(size, (uint64_t)q + 12, (uint64_t)w * h * 2)) continue;
             count++;
         } else if (kind == PIC_TEXTURES) {
-            if (at + 16 > (uint32_t)size || rd32(data + at) != 0x1100) continue;
+            if (!memberHolds(size, at, 16) || rd32(data + at) != 0x1100) continue;
             int x = rd16(data + at + 4), y = rd16(data + at + 6), w = rd16(data + at + 12), h = rd16(data + at + 14);
-            if (at + 16 + (uint32_t)(w * 2 * h) > (uint32_t)size) continue;
+            if (!memberHolds(size, (uint64_t)at + 16, (uint64_t)w * h * 2)) continue;
             if (!texturePalette(data, size, sprites, spriteSize, x, y, w, h, p)) continue;
             p->w = w * (p->bpp == 4 ? 4 : 2);
             p->h = h;
@@ -417,20 +423,24 @@ static int imageRects(int kind, const uint8_t* data, int size, WordRect* out, in
     for (uint32_t i = 0; i < count && n < max; i++) {
         uint32_t at = rd32(data + 4 + 4 * i), q;
         if (kind == PIC_TIMS) {
-            if (at + 8 > (uint32_t)size || rd32(data + at) != 0x10) continue;
+            if (!memberHolds(size, at, 8) || rd32(data + at) != 0x10) continue;
             q = at + 8;
-            if (rd32(data + at + 4) & 8) q += rd32(data + q);
-            if (q + 12 > (uint32_t)size) continue;
+            if (rd32(data + at + 4) & 8) {
+                if (!memberHolds(size, q, 4)) continue;
+                q += rd32(data + q);
+            }
+            if (!memberHolds(size, q, 12)) continue;
             q += 4;
         } else {
-            if (at + 16 > (uint32_t)size || rd32(data + at) != 0x1100) continue;
+            if (!memberHolds(size, at, 16) || rd32(data + at) != 0x1100) continue;
             q = at + 4;
         }
         WordRect* r = &out[n];
         r->x = rd16(data + q), r->y = rd16(data + q + 2);
         r->w = rd16(data + q + (kind == PIC_TIMS ? 4 : 8)), r->h = rd16(data + q + (kind == PIC_TIMS ? 6 : 10));
-        r->words = data + q + (kind == PIC_TIMS ? 8 : 12);
-        if (r->words + (size_t)r->w * r->h * 2 > data + size) continue;
+        q += kind == PIC_TIMS ? 8 : 12;
+        r->words = data + q;
+        if (!memberHolds(size, q, (uint64_t)r->w * r->h * 2)) continue;
         n++;
     }
     return n;

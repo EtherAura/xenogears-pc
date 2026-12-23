@@ -18,7 +18,7 @@ the converter would not move it:
 
   heap     a live heap block's bytes that no PC_HEAP_OF types (a block without a type, a tail past its T,
            a stretch between recorded ranges), or a typed part's member that holds no pointer (an integer,
-           padding, a union view the selector does not name);
+           padding, a union view the selector does not name), or a word starting inside a ptrs or otags slot;
   arena    the same in the sound arena's blocks;
   static   a module variable's member that holds no pointer (the variable's type, every view of an
            unselected union, the selected view of a PC_STATE_UNION), and a .bss byte outside every variable
@@ -315,9 +315,11 @@ class Pair:
 
     # -- the heap and the sound arena --
     def scan_blocks(self, label: str, blocks_a, mem_a, base_a: int, blocks_b, mem_b, base_b: int, places) -> None:
-        for x, y in zip(blocks_a, blocks_b):
-            if not x.get("user") or x.get("end"):
-                continue
+        live_a, live_b = live_blocks(blocks_a), live_blocks(blocks_b)
+        if len(live_a) != len(live_b):
+            raise ScanError(f"{label}: live block counts differ between the layouts ({len(live_a)}, {len(live_b)}): "
+                            "not the same moment")
+        for x, y in zip(live_a, live_b):
             if x["size"] != y["size"]:
                 raise ScanError(f"{label}: block sizes differ between the layouts ({x['size']}, {y['size']}): not "
                                 "the same moment")
@@ -346,7 +348,10 @@ class Pair:
                              f"+{off:#x} = {v:#x} ({self.target(v)})")
                     continue
                 if spec in ("ptrs", "otags"):
-                    self.typed([("", "ptr" if spec == "ptrs" else "otag")], v, site, spec, f"+{off:#x}")
+                    if rel % 8 == 0:  # encode_part reads 8-byte slots even in a 32-bit scan
+                        self.typed([("", "ptr" if spec == "ptrs" else "otag")], v, site, spec, f"+{off:#x}")
+                    else:
+                        self.add(label, site, f"inside {spec} slot", f"+{off:#x} = {v:#x} ({self.target(v)})")
                     continue
                 if spec == "prims":
                     if i not in tags:
@@ -382,8 +387,6 @@ class Pair:
             return
         blocks_a, arena_a = heap_layout(sa, self.da, self.sites)
         blocks_b = cn.heap_blocks(sb, self.db)
-        if len([b for b in blocks_a if b.get("user")]) != len([b for b in blocks_b if b.get("user")]):
-            raise ScanError("the heaps have different numbers of live blocks: not the same moment")
 
         def place(x):
             fn, f, _line = x["site"]
@@ -392,9 +395,11 @@ class Pair:
 
         self.scan_blocks("heap", blocks_a, self.da["mem.heap"], sa.regions["heapArena"][0], blocks_b,
                          self.db["mem.heap"], sb.regions["heapArena"][0], place)
+        arena_b = cn.arena_blocks(sb, self.db)
+        if (arena_a is None) != (arena_b is None):
+            missing = "A" if arena_a is None else "B"
+            raise ScanError(f"sound arena missing in layout {missing}: not the same moment")
         if arena_a is not None:
-            arena_b = cn.arena_blocks(sb, self.db)
-
             def aplace(x):
                 sp = x["spec"]
                 return (f"arena block of type {type_name(sa, sp['tid'])}" if isinstance(sp, dict) else
@@ -455,20 +460,26 @@ class Pair:
 
     # -- host parts --
     def scan_host(self) -> None:
+        """Each host chunk must have a counterpart of the same size, by tag and occurrence."""
+
+        def host_chunks(chunks):
+            seen = Counter()
+            for tag, data in chunks:
+                if tag in cn.STACK_CHUNKS or tag == "mem.heap" or re.fullmatch(r"mem\.(\w+)\.(data|bss)", tag):
+                    continue
+                seen[tag] += 1
+                yield (tag, seen[tag]), data
+
         sa = self.sa
-        seen_a, seen_b = Counter(), Counter()
-        nth_b = defaultdict(list)
-        for t, m in self.cb:
-            nth_b[t].append(m)
-        for tag, ma in self.ca:
-            k = seen_a[tag]
-            seen_a[tag] += 1
-            if tag in cn.STACK_CHUNKS or tag == "mem.heap" or re.fullmatch(r"mem\.(\w+)\.(data|bss)", tag):
-                continue
-            if k >= len(nth_b[tag]):
-                continue
-            mb = nth_b[tag][k]
-            cands = self.candidates(ma, mb) if len(ma) == len(mb) else []
+        remaining = dict(host_chunks(self.cb))
+        for (tag, n), ma in host_chunks(self.ca):
+            mb = remaining.pop((tag, n), None)
+            if mb is None:
+                raise ScanError(f"{tag}: occurrence {n} missing in layout B")
+            if len(ma) != len(mb):
+                raise ScanError(f"{tag}: chunk sizes differ between the layouts ({len(ma)}, {len(mb)}) "
+                                f"at occurrence {n}")
+            cands = self.candidates(ma, mb)
             if not cands:
                 continue
             pt = cn.part_target(sa, tag) if not tag.startswith("mem.") else None
@@ -491,6 +502,9 @@ class Pair:
                 if not self.typed(ks, v, tag, path, f"{tag}+{off:#x}"):
                     self.add("host", tag, path, f"+{off:#x} = {v:#x} ({self.target(v)}); "
                              f"{', '.join(sorted({k for _, k in ks}))}")
+        if remaining:
+            tag, n = next(iter(remaining))
+            raise ScanError(f"{tag}: occurrence {n} missing in layout A")
 
     def scan(self) -> list[Finding]:
         self.scan_heap()
@@ -516,14 +530,17 @@ def prim_tags(mem, off: int, size: int) -> set:
     return out
 
 
+def live_blocks(blocks: list[dict]) -> list[dict]:
+    return [b for b in blocks if b.get("user") and not b.get("end")]
+
+
 def heap_layout(s: cn.Schema, chunks: dict, sites: cn.Sites):
     """The heap's and the sound arena's blocks with their parts, as statecanon encode_heap lays them out
     (without encoding them)."""
     heap_lo = s.regions["heapArena"][0]
     mem = memoryview(chunks["mem.heap"])
     blocks = cn.heap_blocks(s, chunks)
-    live = [b for b in blocks if b.get("user") and not b.get("end")]
-    where = sites.lookup([b["caller"] for b in live])
+    where = sites.lookup([b["caller"] for b in live_blocks(blocks)])
     ranges, _over = cn.state_ranges(s, chunks)
     starts = [b["data"] for b in blocks]
     per_block, per_arena = defaultdict(list), defaultdict(list)
@@ -603,7 +620,7 @@ def save_case(build: corpus.Build, case: corpus.Case, work: Path) -> tuple[Path,
         reason = f"; quit watchdog stuck in {stuck}" if stuck else ""
         raise ScanError(f"{build.exe.parent.name}: the run exited {code} "
                         f"({'; '.join(corpus.state_lines(log)[-2:]) or 'no state line'}{reason})")
-    saved = re.search(r"state: saving \S*slot1\.xgs at vblank (\d+)", log)
+    saved = re.search(r"state: saving (?:[^\r\n]*[/\\])?slot1\.xgs at vblank (\d+)", log)
     if not saved or not slot.is_file():
         reason = next((line.removeprefix("state: ") for line in reversed(corpus.state_lines(log))
                        if "State not saved" in line or "waiting for a safe point" in line), "")
@@ -897,7 +914,7 @@ ALLOCATORS = {"allocateHeap": 0, "allocateBattleHeap": 0, "allocateTaskPair": 0,
               "allocateDrawTask": 1, "allocateFromSoundArena": 0, "allocateFromSoundArenaTop": 0}
 ALLOC_CALL = re.compile(r"\b(" + "|".join(ALLOCATORS) + r")\s*\(")
 TYPED = re.compile(r"\bPC_HEAP_(OF|ONE|NAMED)\s*\(")
-SIZEOF = re.compile(r"\b(?:sizeof|offsetof)\s*\(\s*(?:struct\s+)?(\w+)")
+SIZEOF = re.compile(r"\b(?:sizeof|offsetof)\s*\(\s*(?:struct\s+)?(\w+(?:\s*\*)*)\s*[,)]")
 CAST = re.compile(r"\(\s*(?:struct\s+)?(\w+)\s*\*\s*\)\s*$")
 FUNC_DEF = re.compile(r"^[A-Za-z_][\w \t\*]*?\b(\w+)\s*\([^;{]*\)\s*\{", re.M)
 DECL = re.compile(r"\b(?:struct\s+)?(\w+)\s*\*\s*\w+\s*=\s*(?:\([^()]*\)\s*)?$")
@@ -922,8 +939,7 @@ def call_args(text: str, start: int) -> tuple[list[str], int] | None:
 
 
 class PointerTypes:
-    """Which of a schema's named types hold a pointer (a data or function pointer, an ordering-table link, an
-    address: what the encoder moves)."""
+    """Which C element types contain pointers, ordering-table links or addresses the encoder moves."""
 
     def __init__(self, s: cn.Schema):
         self.s = s
@@ -945,15 +961,17 @@ class PointerTypes:
         self.memo[tid] = r
         return r
 
-    def named(self, name: str):
+    def named(self, name: str) -> bool:
+        if name.endswith("*") or name in cn.STATE_ALIAS_KINDS:
+            return True
         tid = self.s.type_names.get(name)
-        return tid, (self.holds(tid) if tid is not None else False)
+        return tid is not None and self.holds(tid)
 
 
 def untyped_sites(s: cn.Schema, roots: list[Path]) -> list[dict]:
-    """Every allocation in the C under roots whose size names no type (no PC_HEAP_OF, _ONE, _NAMED) while the
-    call says what it holds: a sizeof/offsetof of a type, a cast of the result, or the pointer declared with
-    it; each with that type and whether it holds pointers."""
+    """Unannotated allocations whose element type holds a pointer or is itself a pointer or address alias.
+    sizeof(T*) names a pointer element. sizeof(T), offsetof(T, member), a cast to T* and a declaration
+    of T* all name T as the element."""
     pt = PointerTypes(s)
     out = []
     for root in roots:
@@ -980,20 +998,16 @@ def untyped_sites(s: cn.Schema, roots: list[Path]) -> list[dict]:
                 fn = FUNC_DEF.findall(text[:line_start])
                 if fn and fn[-1] in ALLOCATORS:
                     continue  # an allocator's own call (task.c): its callers name the type
-                names = [n for n in SIZEOF.findall(size)]
+                names = ["".join(n.split()) for n in SIZEOF.findall(size)]
                 c = CAST.search(head) or DECL.search(head)
                 if c:
                     names.append(c.group(1))
-                hits = []
-                for n in dict.fromkeys(names):
-                    tid, holds = pt.named(n)
-                    if tid is not None:
-                        hits.append((n, holds))
-                if not any(h for _, h in hits):
+                hits = [n for n in dict.fromkeys(names) if pt.named(n)]
+                if not hits:
                     continue
                 line = text.count("\n", 0, m.start()) + 1
                 out.append({"file": str(f.relative_to(ROOT)), "line": line, "call": m.group(1), "size": size,
-                            "types": [n for n, h in hits if h], "bytes": "PC_HEAP_BYTES" in size})
+                            "types": hits, "bytes": "PC_HEAP_BYTES" in size})
     return out
 
 

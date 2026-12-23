@@ -14,6 +14,7 @@
 #include "common.h"
 #include "main/filesystem.h"
 #include "field_mecha/mecha.h"
+#include "files.h"
 #include "main/memory.h"
 #include "main/model.h"
 #include "pc_convert.h"
@@ -472,38 +473,23 @@ static int uploadFieldTextures(const uint8_t* data, int size) {
 /* TIMs back to back: CLUT and pixels LoadImage'd where each says (the field's
  * uploadFieldImages, whose OpenTIM/ReadTIM keep a cursor the sandbox does
  * not swap: the same uploads, read here). */
-static int uploadTims(const uint8_t* data, int size) {
-    int at = 0, count = 0;
-    while (at + 8 <= size) {
-        u32 id, flags;
-        memcpy(&id, data + at, 4);
-        memcpy(&flags, data + at + 4, 4);
-        if (id != 0x10) {
-            break;
-        }
-        int p = at + 8;
-        for (int part = (flags & 8) ? 0 : 1; part < 2; part++) {
-            u32 bytes;
-            if (p + 12 > size) {
-                return count;
-            }
-            memcpy(&bytes, data + p, 4);
-            if (bytes < 12 || p + (int)bytes > size) {
-                return count;
-            }
-            RECT r;
-            memcpy(&r, data + p + 4, sizeof(RECT));
-            void* pixels = xgSandboxCopy(data + p + 12, bytes - 12);
+static void uploadTims(const uint8_t* data, int size) {
+    int at = 0;
+    do {
+        XgTimBlock blocks[2];
+        int next;
+        int n = xgTimBlocks(data, size, (uint32_t)at, blocks, &next);
+        for (int k = 0; k < n; k++) {
+            const XgTimBlock* b = &blocks[k];
+            RECT r = {(s16)b->x, (s16)b->y, (s16)b->w, (s16)b->h};
+            void* pixels = xgSandboxCopy(data + b->pixels, (size_t)b->w * (size_t)b->h * 2);
             if (pixels != NULL) {
                 LoadImage(&r, pixels);
                 freeHeap(pixels);
             }
-            p += (int)bytes;
         }
-        at = p;
-        count++;
-    }
-    return count;
+        at = next;
+    } while (at != 0);
 }
 
 /* The sound driver's effect state, empty (see above), and the battle effect
@@ -532,30 +518,73 @@ static void* paddedTable(void* const* real, int count, int slots, u8* sentinel) 
     return t;
 }
 
+/* A program that ends at once, for those whose offset lies outside their file:
+ * no patch pass changes it (they keep to the file), and the VM stays at its
+ * first word. Four words, as many as xgSceneVm shows. */
+static u16 endProgram[4];
+
+/* The `count` programs of an animation file, before anything plays or patches
+ * them. One at the file's end stays: the copy's zero bytes end it. */
+static void fixPrograms(void** programs, int count, const u8* file, int size) {
+    xgMechaFixTable(programs, count, file, size, 0, endProgram);
+}
+
+/* An animation file's own: its table's count less the keyframe slot. */
+static void fixFilePrograms(sMechaDataTable2* data2, const u8* raw, int rawSize) {
+    int count = data2->m4_anim->m0_count;
+    fixPrograms((void**)data2->m4_anim->m8_bytecode, count > 1 ? count - 1 : 0, raw, rawSize);
+}
+
+/* The keyframes whose header isn't whole inside the file: the sentinel, as for
+ * the ids the file lacks. Without one they stay as they are. */
+static void fixKeyframes(sMechaDataTable2_4_4_array* keyframes, int count, const u8* file, int size, u8* sentinel) {
+    if (sentinel != NULL) {
+        xgMechaFixTable((void**)keyframes->m4_keyframes, count, file, size,
+                        (int)offsetof(sMechaDataTable2_4_4, m18_data), sentinel);
+    }
+}
+
 static void padKeyframes(XgScene* s, sMechaDataTable2* data2, const u8* raw, int rawSize) {
     sMechaDataTable2_4_4_array* kf = data2->m4_anim->m4_keyframes;
     int count = kf->m0_count;
     if (count <= 0 || count > KEYFRAME_IDS) {
         return;
     }
-    u8* first = (u8*)kf->m4_keyframes[0];
-    u8* end = (u8*)raw + rawSize;
-    u8* next = count > 1 ? (u8*)kf->m4_keyframes[1] : end;
-    if (first < raw || first >= end || next <= first || next > end) {
-        next = end;
-    }
-    s->sentinelSize = (int)(next - first);
-    s->sentinel = xgSandboxCopy(first, (size_t)s->sentinelSize);
+    /* Offsets in the file; a pointer below it gives a huge one, refused. */
+    uint64_t base = (uintptr_t)raw;
+    uint64_t first = (uintptr_t)kf->m4_keyframes[0] - base;
+    uint64_t next = count > 1 ? (uintptr_t)kf->m4_keyframes[1] - base : (uint64_t)rawSize;
+    int size = xgMechaKeyframeSize(first, next, rawSize);
+    s->sentinel = size > 0 ? xgSandboxCopy(kf->m4_keyframes[0], (size_t)size) : NULL;
+    s->sentinelSize = s->sentinel != NULL ? size : 0;
     if (s->sentinel == NULL) {
-        return;
+        return; /* keyframe 0 isn't in the file, or the heap is full: no padding */
     }
     /* A missing-keyframe substitute supplies the pose/tracks only. Its
      * original event offsets need not lie in this keyframe's extent. */
     ((sMechaDataTable2_4_4*)s->sentinel)->m12_numEvents = 0;
     ((sMechaDataTable2_4_4*)s->sentinel)->m14_eventsOffset = 0;
+    fixKeyframes(kf, count, raw, rawSize, s->sentinel);
     void* t = paddedTable((void* const*)kf->m4_keyframes, count, KEYFRAME_IDS, s->sentinel);
     if (t != NULL) {
         data2->m4_anim->m4_keyframes = t;
+    }
+}
+
+/* Each keyframe's event count, cut to the records the file holds whole
+ * (xgMechaEventCount): the game's decoders play the full count unchecked. The
+ * loaders start program 0, so before them too. `ids`: the keyframes a program
+ * can name, where the table has more. Entries outside the file (the sentinel)
+ * are left alone. */
+static void boundEvents(sMechaDataTable2_4_4_array* keyframes, int ids, const u8* file, int size) {
+    int count = keyframes == NULL ? 0 : keyframes->m0_count < ids ? keyframes->m0_count : ids;
+    for (int k = 0; k < count; k++) {
+        u8* kf = (u8*)keyframes->m4_keyframes[k];
+        if (kf >= file && kf + 0x18 <= file + size) {
+            sMechaDataTable2_4_4* h = (sMechaDataTable2_4_4*)kf;
+            uint64_t at = (uint64_t)(kf - file) + h->m14_eventsOffset;
+            h->m12_numEvents = (u16)xgMechaEventCount(file, size, at, h->m12_numEvents);
+        }
     }
 }
 
@@ -576,17 +605,22 @@ static sLoadedMechas* mechaAt(const XgScene* s, int k) {
  *        signal to the action queue, which is empty here). */
 static void patchInlineEvents(u16* op, const u8* file, int size, const sLoadedMechas* m, int trails);
 
+/* mainPrograms, extra: the programs of the model's main file and whether it has
+ * an extra file, for the ops that start one (xgMechaOpDropProgram). */
 static void patchBattleProgram(u16* program, int words, const sLoadedMechas* m, const u8* file, int size,
-                               int* neutralised, int trails) {
+                               int mainPrograms, int extra, int* neutralised, int trails) {
     int bones = m->m4_bones->mA_numBones;
     int at = 0;
     for (int ops = 0; ops < 4096 && at < words; ops++) {
+        /* First: a jump over an event stream that leaves the file has no length. */
+        *neutralised += xgMechaOpDropJump(program + at, words - at, 1, (int)((const u8*)(program + at) - file), size);
         int n = xgMechaOpLength(program + at, words - at, 1);
         if (n <= 0) {
             break;
         }
         int op = program[at] & 0xFF;
         patchInlineEvents(program + at, file, size, m, trails);
+        *neutralised += xgMechaOpDropProgram(program + at, words - at, 1, mainPrograms, extra);
         if (!xgMechaOpSafe(program + at, words - at, 1, bones)) {
             xgMechaOpNeutralise(program + at, n);
             (*neutralised)++;
@@ -656,9 +690,10 @@ static void patchEventStream(u8* e, int events, const u8* file, int size, const 
     }
 }
 
-/* Every keyframe's stream (and so the extra file's). */
+/* Every keyframe's stream (and so the extra file's), its count bounded first. */
 static void patchEvents(sMechaDataTable2_4_4_array* keyframes, int count, const u8* file, int size,
                         const sLoadedMechas* m, int trails) {
+    boundEvents(keyframes, count, file, size);
     for (int k = 0; keyframes != NULL && k < count; k++) {
         u8* kf = (u8*)keyframes->m4_keyframes[k];
         if (kf >= file && kf + 0x18 <= file + size) {
@@ -670,10 +705,14 @@ static void patchEvents(sMechaDataTable2_4_4_array* keyframes, int count, const 
     }
 }
 
-/* The streams op 0x63 carries in a program (its parameter: the count). */
+/* The streams op 0x63 carries in a program (its parameter: the count, bounded
+ * as the keyframes' are). */
 static void patchInlineEvents(u16* op, const u8* file, int size, const sLoadedMechas* m, int trails) {
     if ((op[0] & 0xFF) == 0x63) {
-        patchEventStream((u8*)(op + 2), op[0] >> 8, file, size, m, trails);
+        u8* stream = (u8*)(op + 2);
+        int events = xgMechaEventCount(file, size, (uint64_t)(stream - file), op[0] >> 8);
+        op[0] = (u16)(events << 8 | 0x63);
+        patchEventStream(stream, events, file, size, m, trails);
     }
 }
 
@@ -690,12 +729,17 @@ static int programWords(void** programs, int count, int k, const u8* file, int s
     return (int)((end - start) / 2);
 }
 
-static int patchBattlePrograms(void** programs, int count, const u8* file, int size, const sLoadedMechas* m, int trails) {
+/* The `count` programs of one table, of the main file or the extra file.
+ * mainPrograms is always the main file's number: an id below 0x50 indexes its
+ * table from the extra file's programs too. */
+static int patchBattlePrograms(void** programs, int count, const u8* file, int size, const sLoadedMechas* m,
+                               int mainPrograms, int extra, int trails) {
     int neutralised = 0;
     for (int k = 0; programs != NULL && k < count; k++) {
         const u8* p = programs[k];
         if (p != NULL && p >= file && p < file + size) {
-            patchBattleProgram(programs[k], programWords(programs, count, k, file, size), m, file, size, &neutralised, trails);
+            patchBattleProgram(programs[k], programWords(programs, count, k, file, size), m, file, size, mainPrograms,
+                               extra, &neutralised, trails);
         }
     }
     return neutralised;
@@ -734,7 +778,7 @@ static void patchStandaloneProgram(XgScene* s, sLoadedMechas* m, int anim) {
 }
 
 /* The field's copy: only the parameters (it neither reads the CD nor spawns
- * effects). */
+ * effects). A field model never has an extra file. */
 static int patchFieldPrograms(void** programs, int count, const u8* file, int size, const sLoadedMechas* m) {
     int bones = m->m4_bones->mA_numBones;
     int neutralised = 0;
@@ -745,11 +789,13 @@ static int patchFieldPrograms(void** programs, int count, const u8* file, int si
         }
         int words = programWords(programs, count, k, file, size), at = 0;
         for (int ops = 0; ops < 4096 && at < words; ops++) {
+            neutralised += xgMechaOpDropJump(p + at, words - at, 0, (int)((const u8*)(p + at) - file), size);
             int n = xgMechaOpLength(p + at, words - at, 0);
             if (n <= 0) {
                 break;
             }
             patchInlineEvents(p + at, file, size, m, 0);
+            neutralised += xgMechaOpDropProgram(p + at, words - at, 0, count, 0);
             if (!xgMechaOpSafe(p + at, words - at, 0, bones)) {
                 xgMechaOpNeutralise(p + at, n);
                 neutralised++;
@@ -803,16 +849,20 @@ static void padExtraKeyframes(XgScene* s, sLoadedMechas* m) {
 
 void* xgModelsBattleEffectLoad(int slot, const uint8_t* model, int modelSize, const uint8_t* anim, int animSize) {
     XgScene s = {0};
-    if (modelSize < 24 || animSize < 16) return NULL;
+    if (modelSize < 24 || animSize < 16 || !xgMechaModelCheck(model, modelSize) ||
+        xgMechaBoneCount(model, modelSize) == 0 || !xgMechaAnimCheck(anim, animSize)) return NULL;
     u8* data1 = xgSandboxCopy(model, (size_t)modelSize);
     u8* raw = xgSandboxCopy(anim, (size_t)animSize);
     if (!data1 || !raw) return NULL;
     sMechaDataTable2* data2 = pcBattleMechaData2(raw, 1);
     padKeyframes(&s, data2, raw, animSize);
+    boundEvents(data2->m4_anim->m4_keyframes, KEYFRAME_IDS, raw, animSize);
+    fixFilePrograms(data2, raw, animSize);
     sLoadedMechas* m = modelsBattleLoad(slot, raw, data1, 0x300, 0x100, 0, 0x1DB);
     if (!m || !m->m4_bones) return NULL;
     int programs = data2->m4_anim->m0_count - 1;
-    patchBattlePrograms((void**)m->m8_bytecodeTable, programs, raw, animSize, m, 2);
+    /* The game's own effect models: every program they start is taken as there. */
+    patchBattlePrograms((void**)m->m8_bytecodeTable, programs, raw, animSize, m, 0x50, 1, 2);
     sMechaDataTable2_4_4_array* kf = data2->m4_anim->m4_keyframes;
     patchEvents(kf, kf->m0_count < KEYFRAME_IDS ? kf->m0_count : KEYFRAME_IDS, raw, animSize, m, 2);
     padExtraKeyframes(&s, m);
@@ -823,17 +873,27 @@ void* xgModelsBattleEffectLoad(int slot, const uint8_t* model, int modelSize, co
 int xgModelsBattleEffectExtra(int slot, const uint8_t* extra, int size) {
     XgScene s = {0};
     sLoadedMechas* m = modelsBattleMecha(slot);
-    if (!m || size < 16) return 0;
-    /* Retain the model's padded fallback before replacing its extra table. */
-    if (m->m18_extraKeyframes && m->m18_extraKeyframes->m0_count < EXTRA_IDS)
+    if (!m || size < 16 || !xgMechaAnimCheck(extra, size)) return 0;
+    /* Retain the model's padded fallback before replacing its extra table.
+     * Without one the table is the last extra file's own, unpadded: no slot
+     * of it is ours, and it can end before the one read here. */
+    sMechaExtraAnim* last = m->mC_extraAnim;
+    int padded = last == NULL || (void*)last->m4_anim[1] != (void*)m->m18_extraKeyframes;
+    if (padded && m->m18_extraKeyframes && m->m18_extraKeyframes->m0_count < EXTRA_IDS)
         s.sentinel = (u8*)m->m18_extraKeyframes->m4_keyframes[EXTRA_IDS - 1];
     u8* raw = xgSandboxCopy(extra, (size_t)size);
     if (!raw || !modelsBattleSetExtra(slot, raw)) return 0;
     sMechaExtraAnim* x = m->mC_extraAnim;
     int count = (int)(uintptr_t)x->m4_anim[0];
-    patchBattlePrograms((void**)&x->m4_anim[2], count > 1 && count < 256 ? count - 1 : 0, raw, size, m, 2);
+    int programs = count > 1 && count < 256 ? count - 1 : 0;
+    fixPrograms((void**)&x->m4_anim[2], programs, raw, size);
+    patchBattlePrograms((void**)&x->m4_anim[2], programs, raw, size, m, 0x50, 1, 2);
     sMechaDataTable2_4_4_array* kf = m->m18_extraKeyframes;
-    if (kf) patchEvents(kf, kf->m0_count < EXTRA_IDS ? kf->m0_count : EXTRA_IDS, raw, size, m, 2);
+    if (kf) {
+        int keyframes = kf->m0_count < EXTRA_IDS ? kf->m0_count : EXTRA_IDS;
+        fixKeyframes(kf, keyframes, raw, size, s.sentinel);
+        patchEvents(kf, keyframes, raw, size, m, 2);
+    }
     /* These retail clips contain every referenced extra keyframe. Keep a
      * bounded table even when an unused program names an absent one. */
     padExtraKeyframes(&s, m);
@@ -859,7 +919,7 @@ static int addBattleMecha(XgScene* s, Step* st, char* why, int whySize) {
     }
     u8* data1 = xgSandboxCopy(st->data, (size_t)st->size);
     u8* raw = xgSandboxCopy(st->data2, (size_t)st->size2);
-    if (data1 == NULL || raw == NULL || *(u32*)raw < 2) {
+    if (data1 == NULL || raw == NULL || !xgMechaAnimCheck(st->data2, st->size2)) {
         snprintf(why, (size_t)whySize, data1 == NULL || raw == NULL ? "the sandbox's heap is full" : "not an animation file");
         return 0;
     }
@@ -867,6 +927,8 @@ static int addBattleMecha(XgScene* s, Step* st, char* why, int whySize) {
      * the keyframes can be padded as for the field. */
     sMechaDataTable2* data2 = pcBattleMechaData2(raw, 1);
     padKeyframes(s, data2, raw, st->size2);
+    boundEvents(data2->m4_anim->m4_keyframes, KEYFRAME_IDS, raw, st->size2);
+    fixFilePrograms(data2, raw, st->size2);
     int slot = s->mechas;
     if (slot == 0) {
         s->programs = data2->m4_anim->m0_count > 1 ? data2->m4_anim->m0_count - 1 : 0;
@@ -879,7 +941,8 @@ static int addBattleMecha(XgScene* s, Step* st, char* why, int whySize) {
         snprintf(why, (size_t)whySize, "the battle's Gear loader gave no skeleton");
         return 0;
     }
-    s->neutralised += patchBattlePrograms((void**)m->m8_bytecodeTable, s->programs, raw, st->size2, m, s->trails);
+    s->neutralised += patchBattlePrograms((void**)m->m8_bytecodeTable, s->programs, raw, st->size2, m,
+                                          s->programs, s->extra != NULL, s->trails);
     sMechaDataTable2_4_4_array* kf = data2->m4_anim->m4_keyframes;
     patchEvents(kf, kf->m0_count < KEYFRAME_IDS ? kf->m0_count : KEYFRAME_IDS, raw, st->size2, m, s->trails);
     padExtraKeyframes(s, m);
@@ -893,8 +956,14 @@ static int addMecha(XgScene* s, Step* st, char* why, int whySize) {
         snprintf(why, (size_t)whySize, "too many models");
         return 0;
     }
-    if (st->size < 24 || *(const u32*)st->data < 4 || *(const u32*)st->data > 8) {
+    if (st->size < 24 || *(const u32*)st->data < 4 || *(const u32*)st->data > 8 ||
+        !xgMechaModelCheck(st->data, st->size)) {
         snprintf(why, (size_t)whySize, "not a model bundle");
+        return 0;
+    }
+    /* The game's loaders use the skeleton before they return. */
+    if (xgMechaBoneCount(st->data, st->size) == 0) {
+        snprintf(why, (size_t)whySize, "the model has no skeleton");
         return 0;
     }
     if (st->arg[0] == XG_MECHA_BATTLE) {
@@ -917,7 +986,7 @@ static int addMecha(XgScene* s, Step* st, char* why, int whySize) {
         flags = 0xC4;
     } else {
         u8* raw = xgSandboxCopy(st->data2, (size_t)st->size2);
-        if (raw == NULL || *(u32*)raw < 2) {
+        if (raw == NULL || !xgMechaAnimCheck(st->data2, st->size2)) {
             snprintf(why, (size_t)whySize, "not an animation file");
             return 0;
         }
@@ -927,6 +996,8 @@ static int addMecha(XgScene* s, Step* st, char* why, int whySize) {
         data2 = pcConvertMechaData2(raw);
         flags = 4;
         padKeyframes(s, data2, raw, st->size2);
+        boundEvents(data2->m4_anim->m4_keyframes, KEYFRAME_IDS, raw, st->size2);
+        fixFilePrograms(data2, raw, st->size2);
         if (s->mechas == 0) {
             s->animRaw = raw;
             s->animRawSize = st->size2;
@@ -989,8 +1060,8 @@ static int addMecha(XgScene* s, Step* st, char* why, int whySize) {
 }
 
 static int addModel(XgScene* s, Step* st, char* why, int whySize) {
-    int parts = st->size >= 16 ? *(const s32*)st->data : 0;
-    if (parts <= 0 || parts > 4096) {
+    int parts = xgModelConvertible(st->data, st->size);
+    if (parts == 0) {
         snprintf(why, (size_t)whySize, "not a model archive");
         return 0;
     }
@@ -1007,9 +1078,17 @@ static int addModel(XgScene* s, Step* st, char* why, int whySize) {
         return 0;
     }
     for (int i = from; i < to && s->staticCount < MAX_STATIC; i++) {
+        /* The set-up walks the display list, it and the render loops follow the primitives' indices, and
+         * xgSceneInfo reads every vertex, none with a size. */
+        if (!xgModelPartInside(st->data, st->size, i) || !xgModelIndicesInside(st->data, st->size, i)) {
+            snprintf(why, (size_t)whySize, "part %d leaves the model's data", i);
+            return 0;
+        }
         Static* m = &s->statics[s->staticCount];
         m->block = &blocks[i];
-        m->morph = initModelDynamicVertices(m->block, 0);
+        /* The game's code writes to whatever vertex a list names: a part with a list
+         * that is not sound (checked in the file as it came) is shown at rest. */
+        m->morph = xgModelMorphsInside(st->data, st->size, i) ? initModelDynamicVertices(m->block, 0) : NULL;
         if (m->morph != NULL) {
             int first = s->morphCount;
             for (int k = 0; k < m->morph->count && s->morphCount < MAX_MORPHS; k++) {
@@ -1037,6 +1116,34 @@ static int addModel(XgScene* s, Step* st, char* why, int whySize) {
         s->staticCount++;
     }
     return 1;
+}
+
+/* The fighter's file s->battling is built from (the last one's), NULL if none. */
+static const Step* battlingStep(const XgScene* s) {
+    for (int i = s->stepCount - 1; i >= 0; i--) {
+        if (s->steps[i].kind == STEP_BATTLING) {
+            return &s->steps[i];
+        }
+    }
+    return NULL;
+}
+
+/* Take the animations the game's code cannot follow out of the copy it loads: a
+ * table entry of 0 is no animation. The count stays, so the others keep their
+ * numbers. The table lies inside the file (models.cpp lists no other). */
+static void dropBattlingAnims(const Step* st, u8* copy) {
+    const u32* header = (const u32*)st->data;
+    if (header[2] == 0) { /* no table */
+        return;
+    }
+    size_t table = header[2] - header[7]; /* in 32 bits, as BL_FILE takes it */
+    u32 count;
+    memcpy(&count, st->data + table, sizeof(count));
+    for (u32 i = 0; i < count; i++) {
+        if (!xgBattlingAnimCheck(st->data, st->size, (int)i)) {
+            memset(copy + table + 4 + 4 * (size_t)i, 0, 4);
+        }
+    }
 }
 
 /* The light the scene is set up and drawn with: the gear shop's
@@ -1092,6 +1199,11 @@ int xgSceneBuild(XgScene* s, char* why, int whySize) {
         Step* st = &s->steps[i];
         switch (st->kind) {
         case STEP_PACKED: {
+            /* The game's loader takes no size, so the records are checked first. */
+            if (xgTexturesCheck(st->data, st->size) <= 0) {
+                fprintf(stderr, "extras: models: the packed textures are damaged and did not upload\n");
+                break;
+            }
             void* t = xgSandboxCopy(st->data, (size_t)st->size);
             if (t != NULL) {
                 uploadTextureToVram(t, 0, 0, 0, 0, 0, 0);
@@ -1125,7 +1237,23 @@ int xgSceneBuild(XgScene* s, char* why, int whySize) {
             ok = addModel(s, st, why, whySize);
             break;
         case STEP_BATTLING: {
+            /* The game's loader follows the bones and the model archive without a bound. */
+            if (!xgBattlingSkeletonCheck(st->data, st->size)) {
+                snprintf(why, (size_t)whySize, "the fighter's skeleton or model is damaged");
+                ok = 0;
+                break;
+            }
+            /* It uploads the texture block without one too. */
+            if (!xgBattlingTextureCheck(st->data, st->size)) {
+                snprintf(why, (size_t)whySize, "the fighter's textures are damaged");
+                ok = 0;
+                break;
+            }
             void* raw = xgSandboxCopy(st->data, (size_t)st->size);
+            if (raw != NULL) {
+                /* It follows each animation's records without a bound too. */
+                dropBattlingAnims(st, raw);
+            }
             s->battling = raw != NULL ? modelsBattlingLoad(raw, st->size) : NULL;
             ok = s->battling != NULL;
             if (ok) {
@@ -1601,6 +1729,19 @@ int xgScenePlay(XgScene* s, int anim, char* why, int whySize) {
         snprintf(why, (size_t)whySize, "no animation %d", anim);
         return 0;
     }
+    if (s->battling != NULL) {
+        /* The step's own bytes tell a dropped animation from none: the copy has 0 for both. */
+        const Step* st = battlingStep(s);
+        if (st != NULL && !xgBattlingAnimCheck(st->data, st->size, anim)) {
+            snprintf(why, (size_t)whySize, "animation %d is damaged", anim);
+            return 0;
+        }
+        /* The game's code reads the tracks' keys without a bound. */
+        if (st != NULL && !xgBattlingKeysCheck(st->data, st->size, anim)) {
+            snprintf(why, (size_t)whySize, "animation %d's keys run past the file", anim);
+            return 0;
+        }
+    }
     xgSandboxEnter(s->sb);
     if (s->battling != NULL) {
         modelsBattlingPlay(s->battling, anim);
@@ -1612,11 +1753,15 @@ int xgScenePlay(XgScene* s, int anim, char* why, int whySize) {
             if (file != NULL && modelsBattleSetExtra(0, file)) {
                 sMechaExtraAnim* x = m->mC_extraAnim;
                 int count = (int)(uintptr_t)x->m4_anim[0];
-                s->neutralised += patchBattlePrograms((void**)&x->m4_anim[2], count > 1 && count < 256 ? count - 1 : 0,
-                                                      file, s->extraSize, m, s->trails);
+                int programs = count > 1 && count < 256 ? count - 1 : 0;
+                fixPrograms((void**)&x->m4_anim[2], programs, file, s->extraSize);
+                s->neutralised += patchBattlePrograms((void**)&x->m4_anim[2], programs, file, s->extraSize, m,
+                                                      s->programs, 1, s->trails);
                 sMechaDataTable2_4_4_array* ekf = m->m18_extraKeyframes;
                 if (ekf != NULL) {
-                    patchEvents(ekf, ekf->m0_count < EXTRA_IDS ? ekf->m0_count : EXTRA_IDS, file, s->extraSize, m, s->trails);
+                    int keyframes = ekf->m0_count < EXTRA_IDS ? ekf->m0_count : EXTRA_IDS;
+                    fixKeyframes(ekf, keyframes, file, s->extraSize, s->sentinel);
+                    patchEvents(ekf, keyframes, file, s->extraSize, m, s->trails);
                 }
                 padExtraKeyframes(s, m);
             }
@@ -1753,7 +1898,8 @@ int xgSceneProgramExtraFile(XgScene* s, int anim) {
 
 void xgSceneSetExtraFile(XgScene* s, const uint8_t* data, int size) {
     free(s->extra);
-    s->extra = copyOf(data, size);
+    /* A damaged file is not kept: xgScenePlay converts the copy. */
+    s->extra = xgMechaAnimCheck(data, size) ? copyOf(data, size) : NULL;
     s->extraSize = s->extra != NULL ? size : 0;
 }
 

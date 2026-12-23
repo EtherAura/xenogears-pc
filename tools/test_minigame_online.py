@@ -5,7 +5,8 @@ its end, the same on both sides at every vblank, Rematch, a second game, Leave. 
 side's own game kept, and back as it was after Leave. A game ended on one side alone is found at that
 vblank; a player who quits ends the other's session. Rock-paper-scissors, the metronome, Merry Go Pop and
 Whose Balloons: a match to its end, in step. The card game with a card player's look for the host and a
-character of the joiner's own; the metronome with the host's side played by the COM."""
+character of the joiner's own. The port's COM, the same on both machines: on the host's side of the
+metronome and of the card table, as Merry Go Pop's second character, and on both sides of Whose Balloons."""
 
 import argparse
 import re
@@ -374,6 +375,27 @@ def main():
         raise AssertionError(f"pop: the two sides did not count the same balloons for both players: {popped}")
     same_hashes("pop", 5400)
 
+    # Merry Go Pop with the COM as the second character: the host plays as above, the COM pops the same
+    # balloons at the same vblanks on both machines, and the joiner watches (and takes Leave).
+    host, joiner = session(free_port(), game="pop,0,pc")
+    one, two = pair("pop-com", (POP_PLAYER1, 6000, {}, host),
+                    ("5400 2000\n5406 0000\n5460 0040\n5466 0000\n", 6000, {}, joiner))
+    for side, log in (("host", one), ("joiner", two)):
+        expect(f"pop-com, {side}", log, [
+            r"minigame online: pop, terms 80$",
+            r"match start: minigame pop, terms 80, in field 127 at entrance 0, party 0,1,255$",
+            r"minigame: level Easy, at vblank \d+$",
+            r"minigame: player 2 popped balloon \d+: [+-]\d+, ",
+            r"minigame: player 1 popped -?\d+, player 2 -?\d+$",
+            r"minigame over at vblank \d+: result [123] ",
+            r"Rematch / Leave \(2 players choose\)",
+            r"XGNP over leave$",
+        ])
+    popped = [[line for line in log if re.search(r"minigame: player [12] popped", line)] for log in (one, two)]
+    if popped[0] != popped[1] or sum("player 2 popped balloon" in line for line in popped[0]) < 10:
+        raise AssertionError(f"pop-com: the two sides did not count the same balloons, ten or more the COM's: {popped}")
+    same_hashes("pop-com", 5400)
+
     # Whose Balloons: each player catches a balloon on their own machine and player 2 returns hers, and both
     # sides count the same catches and returns for the same player. Both sides name Fei: he is the host's,
     # and the joiner gets Elly.
@@ -399,10 +421,56 @@ def main():
         raise AssertionError(f"balloons: the two sides did not count the same catches and returns: {counted}")
     same_hashes("balloons", 4900)
 
+    # Whose Balloons between two COMs: both machines watch the same catches and returns, each COM's own.
+    host, joiner = session(free_port(), game="balloons,0,cc")
+    one, two = pair("balloons-coms", ("", 5400, ended, host),
+                    ("4900 2000\n4904 0000\n4960 0040\n4964 0000\n", 5400, ended, joiner))
+    for side, log in (("host", one), ("joiner", two)):
+        expect(f"balloons-coms, {side}", log, [
+            r"minigame online: balloons, terms 112$",
+            r"match start: minigame balloons, terms 112, in field 128 at entrance 0, party 0,1,255$",
+            r"minigame: level Easy, at vblank \d+$",
+            r"minigame: player [12] caught balloon \d+, ",
+            r"minigame: player [12] returned a balloon: \d+ - \d+, ",
+            r"minigame: the time is up, at vblank \d+$",
+            r"minigame: player 1 returned \d+, player 2 \d+$",
+            r"minigame over at vblank \d+: result [123] ",
+            r"Rematch / Leave \(2 players choose\)",
+            r"XGNP over leave$",
+        ])
+    counted = [[line for line in log if re.search(r"minigame: player [12] (caught|returned)", line)] for log in (one, two)]
+    if counted[0] != counted[1] or not all(any(f"player {p} returned a balloon" in line for line in counted[0])
+                                           for p in (1, 2)):
+        raise AssertionError("balloons-coms: the two sides did not count the same catches and returns, some each "
+                             f"COM's: {counted}")
+    same_hashes("balloons-coms", 4900)
+
+    # The card game with the COM on the host's side of the table: it takes "Start!", walks and plays the same
+    # cards at the same vblanks on both machines, against the joiner on the far side.
+    host, joiner = session(free_port(), game="cards,2,cp")
+    ended = {"XG_MINIGAME_END": END}
+    one, two = pair("cards-com", ("", 4400, ended, host), (PLAYER2 + LEAVE_FIRST, 4400, ended, joiner))
+    for side, log in (("host", one), ("joiner", two)):
+        expect(f"cards-com, {side}", log, [
+            r"minigame online: cards, terms 50$",
+            r"match start: minigame cards, terms 50, in field 321 at entrance 6, party 0,255,255$",
+            r"minigame: the COM \(side 1\) (plays card|draws at|tries) ",
+            r"minigame over at vblank \d+: result 1 ",
+            r"Rematch / Leave \(2 players choose\)",
+            r"XGNP over leave$",
+        ])
+    acted = [[line for line in log if re.search(r"minigame: the COM \(side 1\)|player 2 walks", line)]
+             for log in (one, two)]
+    if acted[0] != acted[1] or sum("the COM (side 1)" in line for line in acted[0]) < 4 or \
+            not any("player 2 walks from 0,310 to card 2" in line for line in acted[0]):
+        raise AssertionError(f"cards-com: the two sides did not see the same COM, or the joiner's walk: {acted}")
+    same_hashes("cards-com", 3700)
+
     print("minigames online: the card game in step on both sides, Rematch, Leave; each side's own game "
           "back; a game ended on one side found at its vblank; a player's quit ends the session; other "
           "match types refused; rock-paper-scissors, the metronome, Merry Go Pop and Whose Balloons to their "
-          "ends, in step; each side's look at the card table; the COM on the host's side of the metronome")
+          "ends, in step; each side's look at the card table; the COM on the host's side of the metronome and "
+          "of the card table, as Merry Go Pop's second character, and on both sides of Whose Balloons")
 
 
 if __name__ == "__main__":

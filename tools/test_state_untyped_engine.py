@@ -5,7 +5,7 @@ import io
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -47,9 +47,20 @@ class EngineSelectionTest(TestCase):
         expected_env = engine if combined else None
         inherited_engine = "enhanced" if engine == "original" else "original"
         inherited_env = dict.fromkeys(("XG_ENGINE", "XG_ENGINE_PICK"), inherited_engine)
+        # A real lock attempt must fail on the missing parent before it can wait.
+        lock = self.root / "missing" / "gpu.lock"
+        inherited_env["XG_GPU_LOCK"] = str(lock)
         launches, pairs, sources = [], [], []
+        lock_events = []
+
+        @contextmanager
+        def gpu_locked():
+            lock_events.append("enter")
+            yield
+            lock_events.append("exit")
 
         def child(command, *, env, stdout, cwd, **kwargs):
+            lock_events.append("run")
             self.assertEqual(env.get("XG_ENGINE"), expected_env)
             self.assertNotIn("XG_ENGINE_PICK", env)
             self.assertEqual(Path(command[-2]), executables[cwd.parent.name])
@@ -84,6 +95,7 @@ class EngineSelectionTest(TestCase):
             patch.object(su.sc, "randomisation_off", return_value=None),
             patch.object(su.cn, "state_bias", side_effect=lambda p: 0x1000 if p.parents[1].name == "a" else 0x2000),
             patch.object(su.concurrent.futures, "ProcessPoolExecutor") as pool,
+            patch.object(su.corpus.xgrun, "gpu_locked", gpu_locked),
             patch.object(su.subprocess, "run", side_effect=child),
             patch.object(su, "Pair", side_effect=pair),
             patch.object(su, "untyped_sites", side_effect=source),
@@ -93,6 +105,8 @@ class EngineSelectionTest(TestCase):
             status = su.main([*args, "--work", str(work), "--report", str(report), "--jobs", "1"])
             for name, value in inherited_env.items():
                 self.assertEqual(os.environ[name], value)
+        self.assertEqual(lock_events, ["enter", "run", "exit"] * len(launches))
+        self.assertFalse(lock.parent.exists())
         if error:
             self.assertEqual(status, 1, out.getvalue())
             self.assertIn(error, out.getvalue())

@@ -6671,6 +6671,15 @@ msgid "%s: %d fights in %s, %d retries, recovery %s, %s (%s)"
 msgstr "%s：%d 场战斗，用时 %s，重试 %d 次，恢复 %s，%s（%s）"
 
 #: port/src/ui/gauntlet.cpp
+msgid "Best times"
+msgstr "最快时间"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "%s: %d fights in %s, recovery %s, %s"
+msgstr "%s：%d 场战斗，用时 %s，恢复 %s，%s"
+
+#: port/src/ui/gauntlet.cpp
 #, c-format
 msgid "Records: %s"
 msgstr "记录：%s"
@@ -14094,3 +14103,41 @@ msgid ""
 "there. If the host plays the same character, the game picks another for you."
 msgstr ""
 "你在纸牌游戏和庆典游戏中的角色。在你选择之前，是队伍的队长。游戏原有的纸牌对手只能在纸牌游戏中使用。如果主机使用同一个角色，游戏会为你另选一个。"
+
+#: port/src/ui/arena.cpp
+msgid "COM 1 plays as"
+msgstr "COM 1 使用的角色"
+
+#: port/src/ui/arena.cpp
+msgid "COM 2 plays as"
+msgstr "COM 2 使用的角色"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "COM 1 level"
+msgstr "COM 1 难度"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "COM 2 plays like"
+msgstr "COM 2 的打法"
+
+#: port/src/system/savestate.c
+msgid "The file's path is too long"
+msgstr "文件路径过长"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Save diagnostic ZIP"
+msgstr "保存诊断 ZIP"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Diagnostic ZIP saved"
+msgstr "诊断 ZIP 已保存"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Could not save diagnostic ZIP"
+msgstr "无法保存诊断 ZIP"
+
+#: port/src/ui/diagnostics.cpp
+msgid ""
+"Shift+F2. Includes runtime settings and recent timings if the overlay or "
+"log is on. Saved locally."
+msgstr "Shift+F2。包含当前运行设置；如果叠加层或日志已开启，还包含近期的计时数据。保存在本地。"

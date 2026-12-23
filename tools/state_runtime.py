@@ -117,6 +117,17 @@ def external_runner(command: list[str], artifact: Path, exe: Path, runtime: str,
     return play
 
 
+def guest_state_key(env: dict, destination: str) -> tuple[dict, Path | None]:
+    """Return the guest environment and the host file to send beside states/, if this replay has one."""
+    value = env.get("XG_STATE_KEY")
+    if value is None or value == "none":
+        return env, None
+    source = Path(value).resolve()  # The Windows tar must contain the file even if named through a symlink.
+    if not source.is_file():
+        raise cs.CorpusError(f"{source}: expected a state key file")
+    return {**env, "XG_STATE_KEY": destination}, source
+
+
 class Windows:
     """Run the unmodified Windows ZIP in a Windows x64 guest over OpenSSH."""
 
@@ -176,6 +187,7 @@ Expand-Archive -Force -LiteralPath {self.literal(archive)} -DestinationPath {sel
         for path in (states, cards):
             path.mkdir(parents=True, exist_ok=True)
         job = self.root / f"case-{uuid.uuid4().hex}"
+        env, key = guest_state_key(env, str(job / "state.key"))
         pad, first, second = Path(env["XG_PAD_SCRIPT"]), image, Path(env["XG_DISC2"])
         options = {**env, "XG_HEADLESS": "1", "SDL_VIDEO_DRIVER": "windows", "SDL_AUDIO_DRIVER": "dummy",
                    "XG_SETTINGS": "none", "XG_CLOCK": "step", "XG_QUIT_AT": str(quit_at),
@@ -195,6 +207,8 @@ Expand-Archive -Force -LiteralPath {self.literal(archive)} -DestinationPath {sel
                     for path, name in ((states, "states"), (cards, "cards"), (pad, "pad.txt"), (request, "case.json"),
                                        (Path(__file__).with_name("state_windows_run.ps1"), "run.ps1")):
                         archive.add(path, arcname=name)
+                    if key is not None:
+                        archive.add(key, arcname="state.key")
                 self.transfer(str(inputs), self.remote(job / "inputs.tar"))
                 result = self.powershell(f"""
 Set-Location -LiteralPath {self.literal(job)}
@@ -268,6 +282,10 @@ class FreeBSD:
                 inputs = subprocess.run(["tar", "-cf", "-", "-C", str(path), "."], capture_output=True, check=True)
                 self.ssh("tar", "-xf", "-", "-C", str(job / path.name), data=inputs.stdout)
             self.ssh("sh", "-c", 'cat > "$1"', "sh", str(job / "pad.txt"), data=Path(env["XG_PAD_SCRIPT"]).read_bytes())
+            env, key = guest_state_key(env, str(job / "state.key"))
+            if key is not None:
+                self.ssh("sh", "-c", 'cat > "$1"', "sh", env["XG_STATE_KEY"], data=key.read_bytes())
+                self.ssh("chmod", "600", env["XG_STATE_KEY"])
             disc2 = Path(env["XG_DISC2"])
             options = {**env, "XG_HEADLESS": "1", "XG_CLOCK": "step", "XG_SETTINGS": "none",
                        "XG_QUIT_AT": str(quit_at), "XG_CARD_DIR": str(job / "cards"), "SDL_AUDIO_DRIVER": "dummy",
@@ -429,6 +447,10 @@ class Android:
                 self.adb("push", str(local_states) + "/.", f"{raw}/states")
                 self.adb("push", str(local_cards) + "/.", f"{raw}/cards")
                 self.adb("push", env["XG_PAD_SCRIPT"], f"{raw}/pad.txt")
+                env, key = guest_state_key(env, f"{raw}/state.key")
+                if key is not None:
+                    self.adb("push", str(key), env["XG_STATE_KEY"])
+                    self.shell("chmod", "600", env["XG_STATE_KEY"])
                 self.prepare_guest_files()
                 options = {**env, "XG_ENGINE": engine, "XG_REGION": region, "XG_HEADLESS": "1", "XG_CLOCK": "step",
                            "XG_SETTINGS": "none", "XG_QUIT_AT": str(quit_at), "XG_BIOS": "none",

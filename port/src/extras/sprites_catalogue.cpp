@@ -6,6 +6,24 @@ namespace extras {
 namespace {
 unsigned u16(const uint8_t* p) { return p[0] | unsigned(p[1]) << 8; }
 unsigned u32(const uint8_t* p) { return u16(p) | u16(p + 2) << 16; }
+
+// The offsets of the tiles that the parts of a bundle's `count` frames draw.
+// False when a frame, its parts or a tile runs past the end, or when a part's
+// page and CLUT depend on the scene.
+bool partTiles(const uint8_t* b, int size, unsigned frames, unsigned count, std::set<unsigned>& tiles) {
+    for (unsigned f = 1; f <= count; ++f) {
+        unsigned at = frames + u16(b + frames + 2 * f);
+        if (at > unsigned(size - 4)) return false;
+        unsigned parts = b[at] & 63;
+        if (parts > (unsigned(size) - at - 4) / 2) return false;
+        for (unsigned p = 0; p < parts; ++p) {
+            unsigned tile = frames + u16(b + at + 4 + 2 * p);
+            if (tile > unsigned(size - 5) || (b[tile] & 16)) return false; // global page/CLUT depends on scene
+            tiles.insert(tile);
+        }
+    }
+    return true;
+}
 }
 
 // The look of a sprite bundle: count 3-6, animations, frames and palettes
@@ -35,17 +53,7 @@ std::vector<uint8_t> npcIdentity(const uint8_t* b, int size, const uint16_t* vra
     if (!(u16(b + frames) & 0x8000)) return key;
     if (!vram) return {};
     std::set<unsigned> tiles;
-    for (unsigned f = 1; f <= count; ++f) {
-        unsigned at = frames + u16(b + frames + 2 * f);
-        if (at > unsigned(size - 4)) return {};
-        unsigned parts = b[at] & 63;
-        if (parts > (unsigned(size) - at - 4) / 2) return {};
-        for (unsigned p = 0; p < parts; ++p) {
-            unsigned tile = frames + u16(b + at + 4 + 2 * p);
-            if (tile > unsigned(size - 5) || (b[tile] & 16)) return {}; // global page/CLUT depends on scene
-            tiles.insert(tile);
-        }
-    }
+    if (!partTiles(b, size, frames, count, tiles)) return {};
     for (unsigned tile : tiles) {
         const uint8_t* t = b + tile;
         int depth = t[0] & 1, shift = depth ? 1 : 2, bits = depth ? 8 : 4;
@@ -118,33 +126,26 @@ bool npcSheetReplaced(const NpcSheet& sheet, const uint16_t* before, const uint1
 }
 
 bool npcBlank(const uint8_t* b, int size, const uint16_t* vram, int slotX, int slotY) {
-    // The frames and parts as npcIdentity reads them.
     if (!b || !vram || size < 32) return false;
     unsigned frames = u32(b + 8);
     if (frames > unsigned(size - 2) || !(u16(b + frames) & 0x8000)) return false;
     unsigned count = u16(b + frames) & 511;
     if (!count || count + 1 > (unsigned(size) - frames) / 2) return false;
+    std::set<unsigned> tiles;
+    if (!partTiles(b, size, frames, count, tiles)) return false;
     bool any = false;
-    for (unsigned f = 1; f <= count; ++f) {
-        unsigned at = frames + u16(b + frames + 2 * f);
-        if (at > unsigned(size - 4)) return false;
-        unsigned parts = b[at] & 63;
-        if (parts > (unsigned(size) - at - 4) / 2) return false;
-        for (unsigned p = 0; p < parts; ++p) {
-            unsigned tile = frames + u16(b + at + 4 + 2 * p);
-            if (tile > unsigned(size - 5) || (b[tile] & 16)) return false;
-            const uint8_t* t = b + tile;
-            int depth = t[0] & 1, shift = depth ? 1 : 2, bits = depth ? 8 : 4;
-            int pageX = ((slotX + ((t[0] >> 1) & 7) * 64) & 1023) & ~63, pageY = slotY & 256;
-            int u = uint8_t(((slotX & 63) >> shift) + t[1]), v = uint8_t((slotY & 255) + t[2]);
-            for (int y = 0; y < t[4]; ++y)
-                for (int x = 0; x < t[3]; ++x) {
-                    int tx = uint8_t(u + x), ty = uint8_t(v + y);
-                    uint16_t word = vram[((pageY + ty) & 511) * 1024 + ((pageX + (tx >> shift)) & 1023)];
-                    if ((word >> ((tx & ((1 << shift) - 1)) * bits)) & ((1 << bits) - 1)) return false;
-                    any = true;
-                }
-        }
+    for (unsigned tile : tiles) {
+        const uint8_t* t = b + tile;
+        int depth = t[0] & 1, shift = depth ? 1 : 2, bits = depth ? 8 : 4;
+        int pageX = ((slotX + ((t[0] >> 1) & 7) * 64) & 1023) & ~63, pageY = slotY & 256;
+        int u = uint8_t(((slotX & 63) >> shift) + t[1]), v = uint8_t((slotY & 255) + t[2]);
+        for (int y = 0; y < t[4]; ++y)
+            for (int x = 0; x < t[3]; ++x) {
+                int tx = uint8_t(u + x), ty = uint8_t(v + y);
+                uint16_t word = vram[((pageY + ty) & 511) * 1024 + ((pageX + (tx >> shift)) & 1023)];
+                if ((word >> ((tx & ((1 << shift) - 1)) * bits)) & ((1 << bits) - 1)) return false;
+                any = true;
+            }
     }
     return any;
 }

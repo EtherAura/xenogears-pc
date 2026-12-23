@@ -6,17 +6,77 @@
 
 #include <SDL3/SDL_stdinc.h>
 
-#include "../gamestack.h"
 #include "../hw.h"
-#include "../savestate_internal.h"
-#include "../stateimage.h"
-#include "../stateportable.h"
-#include "../world.h"
-#include "../../card/card.h"
-#include "../../gpu/gpu.h"
+
+static int failRealloc;
+static void* testRealloc(void* p, size_t size) {
+    return failRealloc ? NULL : realloc(p, size);
+}
+
+#define realloc testRealloc
+#include "../savestate.c" /* The pass modes and late read queues are private. */
+#undef realloc
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
+
+static struct {
+    int calls, set, wide;
+    VRect rect;
+    ptrdiff_t offset;
+} lateRead;
+
+ptrdiff_t gvkLateRead(int set, int wide, VRect r) {
+    lateRead.calls++;
+    lateRead.set = set;
+    lateRead.wide = wide;
+    lateRead.rect = r;
+    return lateRead.offset;
+}
+
+static void checkLateEmpty(int set) {
+    CHECK(lateq[set].r == NULL);
+    CHECK(lateq[set].cap == 0);
+    CHECK(lateq[set].count == 0);
+}
+
+static void checkLateRead(int mode, int set, int wide) {
+    XgState s = {.mode = mode, .late = 1};
+    uint16_t dst[3 * 8];
+    int other = set == GVK_LATE_LIST ? GVK_LATE_BODY : GVK_LATE_LIST;
+    checkLateEmpty(set);
+    checkLateEmpty(other);
+    lateRead.calls = 0;
+    lateRead.offset = 37;
+    failRealloc = 1;
+    CHECK(xgStateLate(&s, wide, 11, 17, 5, 3, dst, 8) == 0);
+    failRealloc = 0;
+    CHECK(lateRead.calls == 0);
+    checkLateEmpty(set);
+    checkLateEmpty(other);
+
+    lateRead.calls = 0;
+    CHECK(xgStateLate(&s, wide, 11, 17, 5, 3, dst, 8) == 1);
+    CHECK(lateRead.calls == 1);
+    CHECK(lateRead.set == set && lateRead.wide == wide);
+    CHECK(lateRead.rect.x0 == 11 && lateRead.rect.y0 == 17);
+    CHECK(lateRead.rect.x1 == 15 && lateRead.rect.y1 == 19);
+    CHECK(lateq[set].count == 1 && lateq[set].r != NULL);
+    if (lateq[set].count == 1 && lateq[set].r != NULL) {
+        const LateRead* r = lateq[set].r;
+        CHECK(r->at == lateRead.offset && r->dst == dst);
+        CHECK(r->w == 5 && r->h == 3 && r->pitch == 8);
+    }
+    checkLateEmpty(other);
+
+    lateRead.offset = -1;
+    CHECK(xgStateLate(&s, wide, 11, 17, 5, 3, dst, 8) == 0);
+    CHECK(lateRead.calls == 2);
+    CHECK(lateq[set].count == 1);
+    checkLateEmpty(other);
+    free(lateq[set].r);
+    memset(&lateq[set], 0, sizeof lateq[set]);
+}
 
 static uint32_t vblank;
 static int parks;
@@ -1043,6 +1103,8 @@ static void checkLongFileRequests(int slot) {
 
 int main(void) {
     const int saveSlot = 2, loadSlot = 3;
+    checkLateRead(MODE_LIST, GVK_LATE_LIST, 0);
+    checkLateRead(MODE_SAVE, GVK_LATE_BODY, 1);
     CHECK(SDL_unsetenv_unsafe("XG_SLOWDOWN") == 0);
     CHECK(stateSlotsPortable());
     CHECK(!stateBusy());

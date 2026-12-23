@@ -94,6 +94,13 @@ int cardSaveImportOk(const char* name, const uint8_t* blocks, int nblocks, char*
  * descriptions: 3). 0 if the bank is too short to say. */
 int cardSaveBankIds(const uint8_t* bank, size_t size, int per);
 
+/* The kernel text's bank k. The text is disc file 01/07 decompressed: a u32
+ * count, then u32 offsets from its start. Bank k is the game's
+ * printDialogTextVar[k] (setupPrintDialogTextVar skips the count). *bytes is
+ * what is left from the bank to the end of the text. NULL, with *bytes left
+ * alone, when the text has no such bank or its offset is not inside it. */
+const uint8_t* cardSaveKernelBank(const uint8_t* text, int size, int k, int* bytes);
+
 /* Field variable 0's limit from the location file (dir 0x11 file 1): the
  * save screen skips that many lines (newline-ended, 2-byte codes from 0x80
  * on) and copies 30 bytes; the values whose 30 bytes end inside the file's

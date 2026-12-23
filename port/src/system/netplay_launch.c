@@ -223,7 +223,7 @@ static int rosterLobbyRun(void* unused) {
 
     const char* failure = NULL;
     NetAddr address;
-    int agreed = 0;
+    int connected = 0, agreed = 0;
     if (!npOpen(&session, start.host ? start.port : 0)) {
         failure = session.why;
     } else {
@@ -233,10 +233,10 @@ static int rosterLobbyRun(void* unused) {
             int bytes = pcArenaRosterPack(start.roster, start.mixedRoster ? &start.record : NULL, NULL, packet);
             npSetParty(&session, packet, bytes);
         }
-        if (start.host) agreed = npHost(&session, wait);
-        else if (netResolveHostPort(start.address, &address)) agreed = npJoin(&session, &address, wait);
+        if (start.host) connected = npHost(&session, wait);
+        else if (netResolveHostPort(start.address, &address)) connected = npJoin(&session, &address, wait);
         else failure = netError();
-        if (agreed && session.terms.mode == NP_MODE_ROSTER) {
+        if (connected && session.terms.mode == NP_MODE_ROSTER) {
             agreed = reviewFinalRoster(&session);
             if (agreed) {
                 const uint64_t until = SDL_GetTicksNS() + 500000000ull;
@@ -244,17 +244,19 @@ static int rosterLobbyRun(void* unused) {
                     npIdle(&session);
                     SDL_Delay(25);
                 }
-                agreed = !session.over;
+                /* The cancel is read here for the last time: the BYE and the phase below go by one answer. */
+                agreed = !session.over && !rosterLobbyCancelled();
             }
-        } else {
-            agreed = 0;
         }
         if (failure == NULL) failure = session.why;
+        /* A connected lobby that fails tells the other player, who would else wait out silentNs. One that
+         * agreed says nothing: the other side may still be in its closing half second above. */
+        if (connected && !agreed) npBye(&session, 0);
         npClose(&session);
     }
 
     SDL_LockMutex(R.lock);
-    if (agreed && !rosterLobbyCancelled()) {
+    if (agreed) {
         R.phase = NETPLAY_ROSTER_READY;
     } else {
         if (!R.detail[0]) copy(R.detail, sizeof R.detail, failure != NULL && *failure ? failure : "The lobby could not complete.");

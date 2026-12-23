@@ -835,6 +835,12 @@ class Runner:
         self.run("pad_profiletest-field-camera", b / "pad_profiletest", d, "field-camera", target="pad_profiletest")
         d = self.scratch("pad_mouse_wheel", "pad_profiletest-mouse-wheel")
         self.run("pad_profiletest-mouse-wheel", b / "pad_profiletest", d, "mouse-wheel", target="pad_profiletest")
+        d = self.scratch("pad_mouse_field_exit", "pad_profiletest-mouse-field-exit")
+        self.run("pad_profiletest-mouse-field-exit", b / "pad_profiletest", d, "mouse-field-exit",
+                 target="pad_profiletest")
+        d = self.scratch("pad_mouse_stale_wait", "pad_profiletest-mouse-stale-wait")
+        self.run("pad_profiletest-mouse-stale-wait", b / "pad_profiletest", d, "mouse-stale-wait",
+                 target="pad_profiletest")
         d = self.scratch("pad_mouse_drag_threshold", "pad_profiletest-mouse-drag-threshold")
         self.run("pad_profiletest-mouse-drag-threshold", b / "pad_profiletest", d, "mouse-drag-threshold",
                  target="pad_profiletest")
@@ -843,6 +849,9 @@ class Runner:
                  target="pad_profiletest")
         d = self.scratch("pad_mouse_battle_confirm", "pad_profiletest-mouse-battle-confirm")
         self.run("pad_profiletest-mouse-battle-confirm", b / "pad_profiletest", d, "mouse-battle-confirm",
+                 target="pad_profiletest")
+        d = self.scratch("pad_mouse_confirm_timeout", "pad_profiletest-mouse-confirm-timeout")
+        self.run("pad_profiletest-mouse-confirm-timeout", b / "pad_profiletest", d, "mouse-confirm-timeout",
                  target="pad_profiletest")
         # Pad 1 follows the controller played last, outside two-player play (xenogears-pc #17).
         d = self.scratch("pad_follow", "pad_profiletest-follow")

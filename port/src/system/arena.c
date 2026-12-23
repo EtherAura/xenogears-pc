@@ -339,7 +339,7 @@ void pcArenaSetBattlingMode(int mode) {
 }
 
 int pcArenaComLevelSetting(void) {
-    settingsDescribe("arena_com_level", "Battle modes: the COM's level, 0 Easy, 1 Normal, 2 Hard");
+    settingsDescribe("arena_com_level", "Battle modes and minigames: the COM's level, 0 Easy, 1 Normal, 2 Hard");
     int v = settingsInt("arena_com_level", 1);
     return v >= 0 && v <= 2 ? v : 1;
 }

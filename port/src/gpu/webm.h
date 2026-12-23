@@ -4,7 +4,8 @@
  * it is a keyframe), for the movie pack's replacement videos. Written from
  * the EBML (RFC 8794) and Matroska (RFC 9559) specifications; only what a
  * video track needs: no lacing, no encryption or compression of its blocks.
- * The other tracks' blocks are passed over, laced or not.
+ * The other tracks' blocks are passed over, laced or not. Of a file cut short,
+ * the index holds the frames whose SimpleBlock or BlockGroup is whole in it.
  */
 #ifndef PORT_GPU_WEBM_H
 #define PORT_GPU_WEBM_H
@@ -16,7 +17,7 @@ typedef struct {
     uint64_t offset; /* of the frame's data in the file */
     uint32_t size;
     int key;
-    int64_t timeNs; /* from the segment's start */
+    int64_t timeNs; /* from the segment's start; within +-INT64_MAX / 4, so two can be subtracted */
 } WebmFrame;
 
 typedef struct {

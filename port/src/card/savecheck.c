@@ -574,6 +574,16 @@ int cardSaveBankIds(const uint8_t* bank, size_t size, int per) {
     return (int)((last + 1) / (uint32_t)per);
 }
 
+const uint8_t* cardSaveKernelBank(const uint8_t* text, int size, int k, int* bytes) {
+    if (text == NULL || size < 8 || rd32(text) <= (uint32_t)k || 4 + 4 * ((uint32_t)k + 1) > (uint32_t)size) {
+        return NULL;
+    }
+    uint32_t at = rd32(text + 4 + 4 * k);
+    if (at >= (uint32_t)size) return NULL;
+    *bytes = (int)((uint32_t)size - at);
+    return text + at;
+}
+
 int cardSaveLocationLimit(const uint8_t* f, size_t size) {
     /* The text ends at its last newline (the file's size is not in its
      * bytes; its sector padding follows). */

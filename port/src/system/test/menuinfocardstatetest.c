@@ -1,4 +1,5 @@
-/* Native main menu setup, info card slides, the load/save message box, scroll bar thumb and switch arrows. */
+/* Native main menu setup, status refresh, info card slides, the load/save message box,
+ * scroll bar thumb and switch arrows. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -86,6 +87,40 @@ static struct MainMenuFixture {
     size_t count, next;
 } mainMenu;
 
+enum StatusOp { STATUS_SUB0, STATUS_SUB1, STATUS_DRAW, STATUS_SUB2, STATUS_EQUIP_NAMES };
+typedef struct {
+    enum StatusOp op;
+    u8 args[4];
+} StatusEvent;
+
+static struct StatusFixture {
+    int active;
+    StatusEvent events[6];
+    size_t count;
+} status;
+
+static void recordStatusEvent(StatusEvent event) {
+    CHECK(status.active);
+    CHECK(status.count < sizeof(status.events) / sizeof(status.events[0]));
+    status.events[status.count++] = event;
+}
+
+void setupStatusMenuForCharacter3Sub0(u8 slot, u8 isGear) {
+    recordStatusEvent((StatusEvent){ STATUS_SUB0, { slot, isGear } });
+}
+
+void setupStatusMenuForCharacter3Sub1(u8 slot, u8 show, u8 onGear) {
+    recordStatusEvent((StatusEvent){ STATUS_SUB1, { slot, show, onGear } });
+}
+
+void setupStatusMenuForCharacter3Sub2(u8 slot, u8 alt, u8 compare, u8 hidden) {
+    recordStatusEvent((StatusEvent){ STATUS_SUB2, { slot, alt, compare, hidden } });
+}
+
+void setupStatusScreenEquipNames(u8 slot, u8 mode, u8 compare, u8 isGear) {
+    recordStatusEvent((StatusEvent){ STATUS_EQUIP_NAMES, { slot, mode, compare, isGear } });
+}
+
 static void recordMainEvent(enum MainMenuOp op, u8 id, u8 position) {
     CHECK(mainMenu.active);
     CHECK(mainMenu.count < sizeof(mainMenu.events) / sizeof(mainMenu.events[0]));
@@ -114,6 +149,10 @@ static u8 expectEvent(enum MessageOp op, void* data) {
 }
 
 void __wrap_menuDraw(void) {
+    if (status.active) {
+        recordStatusEvent((StatusEvent){ .op = STATUS_DRAW });
+        return;
+    }
     /* Bound the test even if an animation stops advancing. */
     if (!box.drawLimit) {
         CHECK(++draws <= DRAW_COUNT);
@@ -304,6 +343,7 @@ static void resetFixture(const char* name) {
     thumb = (struct ThumbFixture){ 0 };
     arrows = (struct ArrowFixture){ 0 };
     mainMenu = (struct MainMenuFixture){ 0 };
+    status = (struct StatusFixture){ 0 };
     menuToEnter = 0;
     memset(&gameState, 0, sizeof(gameState));
     menu = (MenuContext){ .m33C_drawFlags = &drawFlags };
@@ -413,6 +453,35 @@ static void testMainMenu(const char* name, u8 entry) {
 
     for (int i = 0; i < mainMenu.allocations; i++) free(mainMenu.storage[i]);
     resetFixture(NULL);
+}
+
+static void testStatusRefresh(const char* name, u8 display, u8 onGear) {
+    const u8 slot = 2;
+    const StatusEvent expected[] = {
+        { STATUS_SUB0, { slot, display } },
+        { STATUS_SUB1, { slot, display, onGear } },
+        { .op = STATUS_DRAW },
+        { STATUS_SUB2, { slot, 0, 0, display } },
+        { .op = STATUS_DRAW },
+        { STATUS_EQUIP_NAMES, { slot, 0, 0, display } },
+    };
+    resetFixture(name);
+    /* A member ID lookup would read slot 1's opposite gear flag. */
+    drawFlags.m30_partyMemberId[slot] = 1;
+    gameState.m22B1_isOnGear[0] = !onGear;
+    gameState.m22B1_isOnGear[1] = !onGear;
+    gameState.m22B1_isOnGear[slot] = onGear;
+
+    status.active = 1;
+    setupStatusMenuForCharacter3(slot, display);
+    status.active = 0;
+
+    CHECK(status.count == sizeof(expected) / sizeof(expected[0]));
+    for (size_t i = 0; i < status.count; i++) {
+        const StatusEvent* event = &status.events[i];
+        CHECK(event->op == expected[i].op);
+        CHECK(memcmp(event->args, expected[i].args, sizeof(event->args)) == 0);
+    }
 }
 
 static void testShow(void) {
@@ -708,6 +777,10 @@ static void testSwitchArrows(void) {
 int main(void) {
     testMainMenu("main menu with new boxes", 0);
     testMainMenu("main menu with existing boxes", 1);
+    testStatusRefresh("status display 0 on foot", 0, 0);
+    testStatusRefresh("status display 0 on gear", 0, 1);
+    testStatusRefresh("status display 1 on foot", 1, 0);
+    testStatusRefresh("status display 1 on gear", 1, 1);
     testShow();
     testHide("hide and clear gold", 0);
     testHide("hide and keep gold", 1);
@@ -717,6 +790,6 @@ int main(void) {
     testNoArrows("one party member", 0, 1, 3);
     testNoArrows("one gear", 1, 3, 1);
     testSwitchArrows();
-    puts("menu info card state: 11 scenarios passed");
+    puts("menu info card state: 15 scenarios passed");
     return 0;
 }

@@ -62,11 +62,14 @@ import argparse
 import hashlib
 import os
 import re
+import stat
 import struct
 import subprocess
 import sys
 import threading
+from collections import Counter
 from pathlib import Path
+from typing import NamedTuple
 
 try:  # the game's runs (tools/xgrun.py), which the release's state schema check, running this file beside
     import xgrun  # state_schema.py and statecanon.py alone, never reaches (packaging/linux_release.py)
@@ -444,7 +447,13 @@ def read_state(path: Path) -> tuple[dict, bytes]:
     thumb_packed = struct.unpack_from("<I", data, 216)[0]
     body_packed = struct.unpack_from("<Q", data, 224)[0]
     at = HEADER_SIZE + thumb_packed
-    body = unpack(data[at:at + body_packed], h["bodySize"])
+    end = at + body_packed
+    if end > len(data):
+        raise ValueError(f"{path}: truncated packed body")
+    body = unpack(data[at:end], h["bodySize"])
+    import statecanon  # stateHash covers the stored chunks, including the widescreen fallback.
+    if statecanon.state_hash(body) != h["bodyHash"]:
+        raise ValueError(f"{path}: body checksum mismatch")
     if h["flags"] & FLAG_WIDE_FULL:
         body = _unwrap_wide_body(body)
     return h, body
@@ -506,17 +515,47 @@ def cmd_info(args) -> int:
     return 0
 
 
+def write_output(path: Path, data: bytes) -> None:
+    """Replace a save only after the new file has been flushed and closed."""
+    try:
+        mode = path.stat().st_mode
+    except FileNotFoundError:
+        mode = None
+    if mode is not None and not stat.S_ISREG(mode):
+        path.write_bytes(data)  # pipes and devices, e.g. /dev/stdout
+        return
+    if path.is_symlink():
+        path = path.resolve()
+
+    # Only clean up a file we created. Let the umask govern new files and
+    # keep replacements private until we restore the original permissions.
+    staged = path.with_name(f".statecheck-{os.urandom(12).hex()}.tmp")
+    fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666 if mode is None else 0o600)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            if f.write(data) != len(data):
+                raise OSError(f"{path}: short write")
+            f.flush()
+            if mode is not None:
+                staged.chmod(stat.S_IMODE(mode))
+            os.fsync(f.fileno())
+        os.replace(staged, path)
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        raise
+
+
 def cmd_exact(args) -> int:
     moment = exact_state(Path(args.file).read_bytes())
     if moment is None:
         print(f"{args.file}: no exact section", file=sys.stderr)
         return 1
-    Path(args.out).write_bytes(moment)
+    write_output(Path(args.out), moment)
     return 0
 
 
 def cmd_anchor(args) -> int:
-    Path(args.out).write_bytes(without_exact(Path(args.file).read_bytes()))
+    write_output(Path(args.out), without_exact(Path(args.file).read_bytes()))
     return 0
 
 
@@ -529,7 +568,7 @@ def cmd_chunks(args) -> int:
 
 def cmd_sign(args) -> int:
     out = Path(args.out or args.file)
-    out.write_bytes(sign(Path(args.file).read_bytes(), test_key(Path(args.key))))
+    write_output(out, sign(Path(args.file).read_bytes(), test_key(Path(args.key))))
     return 0
 
 
@@ -653,9 +692,19 @@ def dead_ranges(chunk: dict, syms: dict) -> dict[str, list[tuple[int, int]]]:
     return dead
 
 
+class ChunkOccurrence(NamedTuple):
+    tag: str
+    number: int
+
+    def __str__(self) -> str:
+        return f"{self.tag}#{self.number}"
+
+
 def state_diffs(a: Path, b: Path, build: Path | None = None, live: bool = True) -> tuple[list[str], dict]:
     """Header mismatches, and per chunk the byte offsets that differ (the
-    stack protector's values and, with live, dead stack bytes left out)."""
+    stack protector's values and, with live, dead stack bytes left out).
+    Unique tags key the result directly. Repeated tags include their
+    one-based occurrence so each strip has its own mask."""
     ha, ba = read_state(a)
     hb, bb = read_state(b)
     syms = build_symbols(build)
@@ -664,14 +713,18 @@ def state_diffs(a: Path, b: Path, build: Path | None = None, live: bool = True) 
         if ha[key] != hb[key]:
             header.append(f"header {key}: {ha[key]} / {hb[key]}")
     ca, cb = chunks(ba), chunks(bb)
-    if [c[0] for c in ca] != [c[0] for c in cb]:
+    tags = [c[0] for c in ca]
+    if tags != [c[0] for c in cb]:
         header.append("the chunk lists differ")
     guard_a = next((ba[o:o + s] for t, o, s in ca if t == "mem.guard"), None)
     guard_b = next((bb[o:o + s] for t, o, s in cb if t == "mem.guard"), None)
     dead_a = dead_ranges({t: ba[o:o + s] for t, o, s in ca}, at_bias(syms, ha["image"])) if live else {}
     dead_b = dead_ranges({t: bb[o:o + s] for t, o, s in cb}, at_bias(syms, hb["image"])) if live else {}
-    out: dict[str, set] = {}
+    counts = Counter(tags)
+    seen: Counter[str] = Counter()
+    out: dict[str | ChunkOccurrence, set[int]] = {}
     for (tag, oa, sa), (_, ob, sb) in zip(ca, cb):
+        seen[tag] += 1  # Equal and skipped chunks still count toward the next occurrence.
         if sa != sb:
             header.append(f"{tag}: {sa} / {sb} bytes")
             continue
@@ -694,7 +747,8 @@ def state_diffs(a: Path, b: Path, build: Path | None = None, live: bool = True) 
                         y[lo:hi] = bytes(hi - lo)
                 x, y = bytes(x), bytes(y)
         if x != y:
-            out[tag] = {i for i in range(sa) if x[i] != y[i]}
+            diff_key = tag if counts[tag] == 1 else ChunkOccurrence(tag, seen[tag])
+            out[diff_key] = {i for i in range(sa) if x[i] != y[i]}
     return header, out
 
 
@@ -1247,16 +1301,28 @@ def cmd_inventory(args) -> int:
     if not objdir.is_dir():
         print(f"inventory: no platform objects in {build}")
         return 1
+    objects = sorted(objdir.rglob("*.o"))
     found = []
-    for obj in sorted(objdir.rglob("*.o")):
-        rel = str(obj.relative_to(objdir))[:-2]  # gpu/gp0.c
-        text = subprocess.run(["objdump", "-t", str(obj)], capture_output=True, text=True).stdout
-        for line in text.splitlines():
+    scan_failed = False
+    for obj in objects:
+        path = obj.relative_to(objdir)
+        p = subprocess.run(["objdump", "-t", str(obj)], capture_output=True, text=True)
+        if p.returncode:
+            scan_failed = True
+            error = f"inventory: objdump failed for {path} (exit {p.returncode})"
+            bad.append(f"{error}: {p.stderr.strip()}" if p.stderr else error)
+            continue
+        rel = str(path)[:-2]  # gpu/gp0.c
+        for line in p.stdout.splitlines():
             f = line.split()
             # (.data.rel.ro: constants with pointers in position-independent code, read-only once relocated)
             if len(f) >= 6 and f[2] == "O" and (f[3].startswith(".bss") or f[3].startswith(".data")) and \
                     not f[3].startswith(".data.rel.ro"):
                 found.append((rel, re.sub(r"\.\d+$", "", f[-1])))
+    if not objects:
+        bad.append(f"inventory: no object files (*.o) in {objdir}")
+    elif not scan_failed and not found:
+        bad.append(f"inventory: no writable statics found in {objdir}")
     found = sorted(set(found))
     files = {o for o, _ in found}
     missing = [(o, s) for o, s in found if (o, s) not in known and (o, "*") not in known]

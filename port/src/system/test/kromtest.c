@@ -3,6 +3,8 @@
  * (func_800405C4) before and after an image is read, the shared blank glyph,
  * kromLoad's one buffer, "none", and the files it refuses.
  * folderOf, the default search's folders (xg-mzela): a bare name, one level, the root.
+ * The default search itself, kromInit and kromLoad("") (xg-48kad): a usual BIOS name
+ * in capitals beside the disc image, and a file of the wrong size skipped.
  *
  * krom.c is included whole (its `rom` pointer is checked directly). The images
  * are synthetic, written by this test into kromtest.tmp/ in the run folder and
@@ -10,9 +12,11 @@
  * (o >> 1) ^ flip, so a glyph is checked both by its address and by the 16
  * words a caller reads there. No BIOS data.
  *
- * Only hwSafePoint is stubbed: settings.c, linked in, has userFolder (never
- * called here: kromLoad("") and kromInit, the default search's only callers,
- * are not used). XG_SETTINGS=none keeps the player's settings.ini out.
+ * settings.c and cd/setup.c are linked in; hwSafePoint and what cd/setup.c and
+ * the disc reader want besides (the interface's text, the drive's disc change)
+ * are stubbed. The player's files stay out: XG_SETTINGS=none for settings.ini,
+ * XG_BIOS unset, and XG_DATA_DIR, the save folder the default search ends in,
+ * an empty folder in kromtest.tmp/.
  */
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -20,14 +24,23 @@
 #include <string.h>
 
 #include "../krom.c"
+#include "cd/cd.h"
 #include "test/env.h"
 
 void hwSafePoint(void) {}
+
+/* For cd/setup.c and the disc reader, as cd/test/setuptest.c has them (not used here). */
+const char* l10nText(const char* english);
+const char* l10nText(const char* english) { return english; }
+int cdChangeDisc(const char* p) { (void)p; return 1; }
+int cdInsertDisc(const char* p) { (void)p; return 1; }
 
 static int checks;
 #include "test/check.h"
 
 #define TMP_DIR "kromtest.tmp"
+#define DISC_DIR TMP_DIR "/disc" /* the default search's: the disc image's folder */
+#define SAVE_DIR TMP_DIR "/save" /* and the save folder, empty */
 #define NO_GLYPH ((u16*)-1)
 #define LAST2 (CHARSET2 + 523 * GLYPH_SIZE) /* 84BEh, charset 2's 524th glyph */
 #define LAST3 (CHARSET3 + 2964 * GLYPH_SIZE) /* 9872h: kuten 47-51, 889Fh being 16-01 */
@@ -130,6 +143,9 @@ static int folderIs(const char* path, int up, size_t size, int ok, const char* w
 
 int main(void) {
     testSetEnv("XG_SETTINGS", "none");
+    SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "XG_BIOS");
+    CHECK(testSetEnv("XG_DATA_DIR", SAVE_DIR) == 0);
+    CHECK(settingsGet("bios") == NULL);
 
     /* The default search's folders: beside the disc image (up 0), the one above (up 1). */
     CHECK(folderIs("a/b/disc.bin", 0, MAX_PATH_LEN, 1, "a/b/"));
@@ -157,12 +173,20 @@ int main(void) {
     const char* shorter = TMP_DIR "/short.bin";
     const char* longer = TMP_DIR "/long.bin";
     const char* missing = TMP_DIR "/missing.bin";
+    const char* disc = DISC_DIR "/disc.bin"; /* never made: only its folder counts */
+    const char* upper = DISC_DIR "/SCPH5501.BIN";
+    const char* mixed = DISC_DIR "/Scph7001.bin";
     SDL_RemovePath(good); /* left by an earlier run */
     SDL_RemovePath(other);
     SDL_RemovePath(shorter);
     SDL_RemovePath(longer);
+    SDL_RemovePath(upper);
+    SDL_RemovePath(mixed);
+    SDL_RemovePath(DISC_DIR);
+    SDL_RemovePath(SAVE_DIR);
     SDL_RemovePath(TMP_DIR);
     CHECK(SDL_CreateDirectory(TMP_DIR));
+    CHECK(SDL_CreateDirectory(DISC_DIR) && SDL_CreateDirectory(SAVE_DIR));
 
     /* Before any load: -1 outside the charsets and in a gap, one blank glyph for the rest. */
     CHECK(rom == NULL && kromPath() == NULL);
@@ -216,8 +240,29 @@ int main(void) {
     CHECK(kromLoad(good) == 1);
     CHECK(loaded(first, good, 0x0000));
 
+    /* The default search with no usual name beside the disc image, above it or in the save folder: nothing. */
+    CHECK(kromLoad("none") == 1);
+    kromInit(disc);
+    CHECK(kromPath() == NULL);
+    CHECK(kromLoad("") == 0 && kromPath() == NULL);
+    /* One in capitals beside the disc image, as a folder copied from another system has it: found. */
+    CHECK(writeImage(upper, 0x5501, BIOS_SIZE));
+    kromInit(disc);
+    CHECK(loaded(first, upper, 0x5501));
+    CHECK(kromLoad("none") == 1);
+    CHECK(kromLoad("") == 1);
+    CHECK(loaded(first, upper, 0x5501));
+    /* A byte short: skipped for the image under a later name. */
+    CHECK(writeImage(upper, 0x5501, BIOS_SIZE - 1));
+    CHECK(writeImage(mixed, 0x7001, BIOS_SIZE));
+    CHECK(kromLoad("none") == 1);
+    CHECK(kromLoad("") == 1);
+    CHECK(loaded(first, mixed, 0x7001));
+
     CHECK(SDL_RemovePath(good) && SDL_RemovePath(other));
     CHECK(SDL_RemovePath(shorter) && SDL_RemovePath(longer));
+    CHECK(SDL_RemovePath(upper) && SDL_RemovePath(mixed));
+    CHECK(SDL_RemovePath(DISC_DIR) && SDL_RemovePath(SAVE_DIR));
     CHECK(SDL_RemovePath(TMP_DIR));
     printf("kromtest: ok (%d checks)\n", checks);
     return 0;

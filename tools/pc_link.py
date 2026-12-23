@@ -1406,22 +1406,25 @@ def asm_layout_check(doc, ver: str, boot: str | None, modules: list[str]) -> Non
                 or not PS1_SYMBOL.fullmatch(e[0]) or not u32(e[1]) for e in labels)
                 or len({e[0] for e in labels}) != len(labels)):
             raise AsmLayoutError(f"assembly layout: {m}: labels are not distinct [name, address]")
-        # A question starts and ends on a filled address (Image.filled), and no two answers disagree.
+        # A question starts and ends on a filled address (Image.filled).
         for k in ("zero", "nonzero"):
             if (any(not isinstance(r, list) or len(r) != 2 or not u32(r[0]) or type(r[1]) is not int or r[1] < 1
                     or not inside(r[0]) or not inside(r[0] + r[1] - 1) for r in f[k])
                     or any(a >= b for a, b in zip(f[k], f[k][1:]))):
                 raise AsmLayoutError(f"assembly layout: {m}: {k} answers are not ascending, distinct [address, "
                                      "size] ranges that start and end on filled addresses")
-        z = f["zero"]
-        reach = []  # the furthest end among the zero ranges up to each one
-        for a, n in z:
-            reach.append(max(a + n, reach[-1] if reach else 0))
+        # Join touching or overlapping zero ranges for the check only.
+        zero_spans = []
+        for a, n in f["zero"]:
+            if zero_spans and a <= zero_spans[-1][1]:
+                zero_spans[-1][1] = max(zero_spans[-1][1], a + n)
+            else:
+                zero_spans.append([a, a + n])
         for a, n in f["nonzero"]:
-            i = bisect.bisect_right(z, [a, 1 << 33]) - 1
-            if i >= 0 and reach[i] >= a + n:
-                raise AsmLayoutError(f"assembly layout: {m}: 0x{a:08X}+{n} is given as not zero inside a range "
-                                     "given as zero")
+            i = bisect.bisect_right(zero_spans, [a, 1 << 33]) - 1
+            if i >= 0 and zero_spans[i][1] >= a + n:
+                raise AsmLayoutError(f"assembly layout: {m}: 0x{a:08X}+{n} is given as not zero inside "
+                                     "a span covered by zero answers")
 
 
 def scan_data_labels(ver: str) -> dict[str, dict[str, int]]:

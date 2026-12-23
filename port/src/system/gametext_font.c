@@ -168,7 +168,8 @@ int16_t* gtFontEquivalents(const GtFont* from, const GtFont* to) {
             int empty = 1;
             for (int k = 0; k < 22 && empty; k++) empty = h[k] == 0;
             if (empty && gtFontWide(from, i) == gtFontWide(to, j)) {
-                eq[i] = (int16_t)j;
+                uint8_t code[2];
+                if (gtFontEncode(to, j, code)) eq[i] = (int16_t)j; /* else no later one has a code either */
                 break;
             }
         }
@@ -183,12 +184,6 @@ int16_t* gtFontEquivalents(const GtFont* from, const GtFont* to) {
         }
     }
     return eq;
-}
-
-/* Bytes each escape (0F nn) takes, as updateDialogTextImage steps over them. */
-static int escapeLength(int k) {
-    static const int8_t length[16] = {3, 3, 3, 4, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3};
-    return k >= 0 && k < 16 ? length[k] : 0;
 }
 
 int gtTranscode(const uint8_t* src, int length, const GtFont* from, const int16_t* equiv, int bankSlot,
@@ -209,7 +204,7 @@ int gtTranscode(const uint8_t* src, int length, const GtFont* from, const int16_
             i++;
             if (i < length && src[i] == 1) out[o++] = src[i++];
         } else if (c == 0x0F) {
-            int n = i + 1 < length ? escapeLength(src[i + 1]) : 0;
+            int n = i + 1 < length ? gtEscapeLength(src[i + 1]) : 0;
             if (n == 0 || i + n > length || o + n > cap) return 0;
             memcpy(out + o, src + i, (size_t)n);
             o += n;
@@ -225,13 +220,10 @@ int gtTranscode(const uint8_t* src, int length, const GtFont* from, const int16_
             if (g < 0 || i + n > length) return 0;
             i += n;
             int t = equiv != NULL ? equiv[g] : (from == to ? g : -1);
-            if (t >= 0) {
-                o += gtFontEncode(to, t, out + o);
-            } else {
-                int k = bankCode(bankSlot, g, out + o);
-                if (k == 0) return 0;
-                o += k;
-            }
+            int k = t >= 0 ? gtFontEncode(to, t, out + o) : 0;
+            if (k == 0) k = bankCode(bankSlot, g, out + o); /* no equivalent, or one without a code */
+            if (k == 0) return 0;
+            o += k;
         }
     }
     if (o + 1 > cap) return 0;

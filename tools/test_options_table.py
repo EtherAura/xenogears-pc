@@ -70,6 +70,9 @@ Checks:
                  SIMPLE rows without a key, none stranded in a submenu Simple does not open, the
                  user's (camera sensitivity, battle and field speed, cheats) among them; every
                  settings section has Simple rows.
+                 Controls lists Button bindings once in both modes. Opening it draws both keyboard
+                 slots for each button and one Default keys button without starting capture,
+                 resetting or binding anything, or changing the INI.
                  Pause when minimised reads back as On across both switches and is hidden in Simple.
                  Both modes draw the same retained panes in synthetic game and restricted contexts.
                  Memory cards exercises cancel and confirm for an older backup in Slot 2.
@@ -109,6 +112,7 @@ Checks:
 Negative controls: the fixture over a copy of a production file with one change must build, run to
 the end, and fail the named check (a control that does not build or run is a failure):
   stranded-simple  Camera stick's rows in a submenu that does not say SIMPLE (its Simple rows unreachable)
+  hidden-bindings  Button bindings loses SIMPLE_GROUP (only the two Simple editor checks fail)
   missing-key    the table has no dialogue_backlog
   literal-label  sections.cpp's Dialogue backlog row is row("Backlog", "dialogue_backlog")
   drifted-names  sections.cpp's Colour row lists names of its own
@@ -203,6 +207,12 @@ static SDL_Window* const displayWindow = reinterpret_cast<SDL_Window*>(&displayW
 static SDL_WindowFlags displayWindowFlags;
 static std::vector<int> displayFullscreenCalls;
 static bool reportControls;
+static bool reportControlsList;
+struct BindingDraw {
+    bool keysTable = false;
+    int defaults = 0, changes = 0;
+};
+static BindingDraw* bindingDraw;
 static bool subtitleCombo;
 static std::string subtitlePreview;
 static std::vector<std::string> subtitleSelected;
@@ -377,6 +387,7 @@ bool sliderInt(const char* id, int* value, int lo, int hi, const char* format, I
 namespace ImGui {
 bool BeginTable([[maybe_unused]] const char* id, int, ImGuiTableFlags, const ImVec2&, float) {
 #ifdef MODE_PROBE
+    if (bindingDraw) bindingDraw->keysTable = !strcmp(id, "keys");
     hotkeysTable = strcmp(id, "menu_hotkeys") == 0;
     return true;
 #else
@@ -391,6 +402,18 @@ bool IsItemDeactivatedAfterEdit() {
     return deactivated;
 }
 #ifdef MODE_PROBE
+// Give the editor room for separate keyboard and gamepad tables.
+ImVec2 GetContentRegionAvail() { return bindingDraw ? ImVec2(300, 300) : ImVec2(); }
+void EndTable() {
+    if (bindingDraw) bindingDraw->keysTable = false;
+}
+bool Selectable(const char* label, bool, ImGuiSelectableFlags, const ImVec2&) {
+    if (reportControlsList) {
+        const char* end = strstr(label, "###category");
+        if (end) printf("controls_category\t%.*s\n", (int)(end - label), label);
+    }
+    return false;
+}
 void TableNextRow(ImGuiTableRowFlags, float) {
     if (searchInput) searchRowY += 24.0f;
 }
@@ -431,6 +454,11 @@ void EndDisabled() {
     if (reportPanes || cardProbe) paneDisabled.pop_back();
 }
 bool Button(const char* label, const ImVec2&) {
+    if (bindingDraw) {
+        if (bindingDraw->keysTable) printf("binding_key\t%s\n", label ? label : "");
+        if (label && !strcmp(label, "Default keys")) ++bindingDraw->defaults;
+        return false;
+    }
     if (browserClick && menu::opt::filtering() && !strcmp(label, "Browse...")) return true;
     if (browserClick && !strcmp(label, browserClick)) {
         browserClick = nullptr;
@@ -559,6 +587,14 @@ int presentSetFullscreen(int fullscreen) {
 }
 const char* padConfirmButton(void) { return "circle"; }
 const char* padCancelButton(void) { return "cross"; }
+SDL_Scancode padKey(int, int slot) {
+    if (!bindingDraw) return SDL_SCANCODE_UNKNOWN;
+    return slot == 0 ? SDL_SCANCODE_A : SDL_SCANCODE_B;
+}
+void padSetKey(int, int, SDL_Scancode) { if (bindingDraw) ++bindingDraw->changes; }
+void padSetGamepadInput(int, int) { if (bindingDraw) ++bindingDraw->changes; }
+void padResetKeys(void) { if (bindingDraw) ++bindingDraw->changes; }
+void padResetGamepad(void) { if (bindingDraw) ++bindingDraw->changes; }
 const char* padActionLabel(const char* button) {
     if (!havePad) return nullptr;
     if (strcmp(button, "circle") == 0) return "Back";
@@ -687,21 +723,38 @@ static void drawCategory(int section, const char* category) {
     menu::opt::sectionSubmenuLabel[section] = category;
     menu::drawSection(section);
 }
+#ifdef MODE_PROBE
+static std::string iniBytes() {
+    std::ifstream in(getenv("XG_SETTINGS"), std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
 static int drawEveryCategory(int section) {
     using namespace menu::opt;
     clearSubmenu(section);
+    reportControlsList = section == menu::CONTROLS;
     menu::drawSection(section); // the list: its categories
+    reportControlsList = false;
     const auto cats = lastCategories[section];
     int rows = 0;
     for (const auto& c : cats) {
         if (c.rows == 0) continue;
         rows += c.rows;
-        drawCategory(section, c.id.c_str());
+        if (section == menu::CONTROLS && c.id == "Button bindings") {
+            const std::string before = iniBytes();
+            BindingDraw draw;
+            bindingDraw = &draw;
+            drawCategory(section, c.id.c_str());
+            bindingDraw = nullptr;
+            printf("binding_draw\t%d\t%d\t%d\t%d\n", draw.defaults, draw.changes, menu::capturing(),
+                   before == iniBytes());
+        } else {
+            drawCategory(section, c.id.c_str());
+        }
     }
     clearSubmenu(section);
     return rows;
 }
-#ifdef MODE_PROBE
 ImGuiContext* GImGui;
 namespace menu {
 @SECTION_DATA@
@@ -749,18 +802,13 @@ static int hotkeysProbe() {
     return 0;
 }
 
-static std::string subtitleIniBytes() {
-    std::ifstream in(getenv("XG_SETTINGS"), std::ios::binary);
-    return std::string(std::istreambuf_iterator<char>(in), {});
-}
-
 static int subtitleProbe() {
     menu::images = {
         {"Saved translation", {"saved-one", "saved-two"}, 3},
         {"Other translation", {"other-one", "other-two"}, 3},
     };
     menu::imagesRead = true;
-    const std::string original = subtitleIniBytes();
+    const std::string original = iniBytes();
     for (int comparison : {0, 1}) {
         savedPairComparison = comparison;
         subtitlePreview.clear();
@@ -772,7 +820,7 @@ static int subtitleProbe() {
                menu::setting("cutscene_subtitles"), menu::setting("movie_video"),
                menu::setting("movie_image1"), menu::setting("movie_image2"));
         printf("writes\t%d\t%d\t%d\t%d\n",
-               videoModeCalls, videoImageCalls, captionCalls, subtitleIniBytes() != original);
+               videoModeCalls, videoImageCalls, captionCalls, iniBytes() != original);
     }
     return 0;
 }
@@ -3683,6 +3731,7 @@ SIMPLE_LEFT_OUT = {
 SIMPLE_ONLY = {("", "Preset", "")}
 SETTINGS_SECTIONS = {"Display", "Effects", "Audio", "Controls", "Camera", "Hotkeys", "Gameplay", "Battles",
                      "Language & text", "Packs", "System", "Presets"}
+BINDINGS_CHECK = "Controls > Button bindings once, both key slots and one Default keys, no capture, reset, bind or INI change"
 
 
 def mode_checks(exe: Path, work: Path, check, simple_keys: set[str]) -> None:
@@ -3718,6 +3767,13 @@ def mode_checks(exe: Path, work: Path, check, simple_keys: set[str]) -> None:
               and fx.keys(ini) == (advanced_setting | ({} if stored is None else {"menu_mode": stored})),
               f"mode {case}: dropdown, saved preference, pending jump and preserved settings",
               str((rows.get("before"), rows.get("switch"), fx.keys(ini))))
+        categories = [line[1] for line in lines if line[0] == "controls_category"]
+        cells = [line[1] for line in lines if line[0] == "binding_key"]
+        draws = [line[1:] for line in lines if line[0] == "binding_draw"]
+        # The two synthetic padKey slots on each of the 16 PS1 buttons, as drawn by ImGui::Button.
+        check(categories.count("Button bindings") == 1 and cells == ["A", "B"] * 16
+              and draws == [["1", "0", "0", "1"]], f"mode {case}: {BINDINGS_CHECK}",
+              repr({"categories": categories, "keys": cells, "defaults/changes/capture/unchanged INI": draws}))
         if after:
             # A keyed row shows when its first key is a Simple setting; one of those that an Advanced
             # route has and Simple's lacks sits in a submenu that does not say SIMPLE.
@@ -3987,6 +4043,19 @@ def main() -> int:
                                   for case in ("select Simple", "reload Simple")}
                   | {"Search heading activation requests focus once for camera_invert_y only"},
                   "control stranded-simple: only the Simple index and Camera stick's Search focus fail",
+                  "; ".join(missed))
+        bindings = '    opt::group(N_("Button bindings"), opt::STACKED | opt::SIMPLE_GROUP); // the editor: Simple too\n'
+        if source.count(bindings) != 1:
+            check(False, "control hidden-bindings: Button bindings' group is present once")
+        else:
+            copy = work / "hidden-bindings-sections.cpp"
+            copy.write_text(source.replace(bindings, bindings.replace(" | opt::SIMPLE_GROUP", "")), encoding="utf-8")
+            old_exe, _ = fixtures.build("mode", "hidden-bindings", {SECTIONS: copy})
+            passed, missed = [], []
+            mode_checks(old_exe, work, lambda ok, what, detail="": (passed if ok else missed).append(what), simple_keys)
+            check(f"mode default: {BINDINGS_CHECK}" in passed
+                  and set(missed) == {f"mode {case}: {BINDINGS_CHECK}" for case in ("select Simple", "reload Simple")},
+                  "control hidden-bindings: without SIMPLE_GROUP only select Simple and reload Simple fail Button bindings",
                   "; ".join(missed))
         old = '    return mode && !strcmp(mode, "simple");'
         if source.count(old) != 1:

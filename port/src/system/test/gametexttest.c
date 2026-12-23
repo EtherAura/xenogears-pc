@@ -85,6 +85,44 @@ static uint8_t* makeFont(int first, int lead, int narrow, int narrow2, int count
     return f;
 }
 
+/* Whether the first `length` bytes of a text come out as exactly these n (0: refused); when not, how many did. */
+static int transcodesTo(const GtFont* from, const int16_t* equiv, const GtFont* to, const uint8_t* src, int length,
+                        const uint8_t* want, int n) {
+    uint8_t out[16];
+    int got = gtTranscode(src, length, from, equiv, GT_BANK_OTHER, to, out, sizeof(out));
+    if (got == n && !memcmp(out, want, (size_t)n)) return 1;
+    fprintf(stderr, "gametexttest: %d bytes from %02X %02X: got %d, not %d, or other bytes\n", length, src[0], src[1],
+            got, n);
+    return 0;
+}
+
+/* Each escape takes the bytes updateDialogTextImage steps over. Its operands here are codes of B's (11, A's 12): one
+ * taken for an operand stays 11, one taken for a character becomes 12. A cut text has the byte it lacks right after
+ * it: a read past the end would let it through. */
+static void escapes(const GtFont* a, const GtFont* b, const int16_t* eq) {
+    /* 0B takes two: the byte after it is the next character, or the text's end */
+    const uint8_t next[] = {0x0F, 0x0B, 0x11, 0x00}, nextWant[] = {0x0F, 0x0B, 0x12, 0x00};
+    CHECK(transcodesTo(b, eq, a, next, 4, nextWant, 4));
+    const uint8_t ended[] = {0x0F, 0x0B, 0x00, 0x11, 0x00};
+    CHECK(transcodesTo(b, eq, a, ended, 5, ended, 3));
+    CHECK(transcodesTo(b, eq, a, next, 2, ended, 3)); /* at the text's end, which gets its end code */
+    for (int k = 0; k < 16; k++) {
+        if (k == 0x0B) continue;
+        const int n = k == 0x03 ? 4 : k == 0x04 ? 2 : 3;
+        const uint8_t src[] = {0x0F, (uint8_t)k, 0x11, 0x11, 0x11, 0x00};
+        uint8_t want[] = {0x0F, (uint8_t)k, 0x12, 0x12, 0x12, 0x00};
+        memcpy(want, src, (size_t)n);
+        CHECK(transcodesTo(b, eq, a, src, 6, want, 6));
+        CHECK(transcodesTo(b, eq, a, src, n - 1, want, 0));
+    }
+    CHECK(transcodesTo(b, eq, a, next, 1, next, 0)); /* a lone 0F */
+    const uint8_t unknown[] = {0x0F, 0x10, 0x11, 0x00};
+    CHECK(transcodesTo(b, eq, a, unknown, 4, unknown, 0));
+    const uint8_t twoByte[] = {0x12, 0x01, 0x00}, twoByteWant[] = {0x14, 0x00, 0x00};
+    CHECK(transcodesTo(b, eq, a, twoByte, 3, twoByteWant, 3));
+    CHECK(transcodesTo(b, eq, a, twoByte, 1, twoByte, 0)); /* cut after its first byte */
+}
+
 static void fonts(void) {
     /* A ("the running font"): 4 one-byte glyphs (2 narrow), lead 0x14, 6 two-byte. */
     const int pa[10] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
@@ -138,6 +176,7 @@ static void fonts(void) {
     const uint8_t bad2[] = {0x0F, 0x10, 0x00, 0x00};
     CHECK(gtTranscode(bad1, 2, &b, eq, GT_BANK_OTHER, &a, out, sizeof(out)) == 0);
     CHECK(gtTranscode(bad2, 4, &b, eq, GT_BANK_OTHER, &a, out, sizeof(out)) == 0);
+    escapes(&a, &b, eq);
 
     /* Pack text: tags and characters (A's characters: 'x' 'y' at 0, 1; B brings 'z'). */
     uint16_t ua[10] = {'x', 'y', 0x3042, 0, 0x4E00, 0, 0, 0, 0, 0};
@@ -205,6 +244,60 @@ static void fontSnapshots(void) {
     CHECK(glyph != NULL && width == 2 && !memcmp(glyph, oldPixels, sizeof(oldPixels)));
     glyph = pcGameTextGlyph(next, &width);
     CHECK(glyph != NULL && width == 3 && !memcmp(glyph, newPixels, sizeof(newPixels)));
+}
+
+/* A running font whose lead is FF: its two-byte glyphs would be on page FF and have no code. A space whose match is
+ * one of those is brought along, never dropped. */
+static void blankWithoutCode(void) {
+    enum { COUNT = 241, PAGE_FF = 239, SAME = 4, SPACE = 2 };
+    static const uint16_t blank[11];
+    const int pf[3] = {0, SAME + 1, 300}; /* a narrow space, a wide glyph `to` has as SAME, one it does not have */
+    int pt[COUNT];
+    for (int i = 0; i < COUNT; i++) pt[i] = i + 1;
+    pt[PAGE_FF] = 0; /* its one space, narrow */
+    int sf, st, sp;
+    uint8_t* df = makeFont(0x10, 0x12, 1, 0, 3, pf, &sf);
+    uint8_t* dt = makeFont(0x10, 0xFF, 0, 1, COUNT, pt, &st);
+    pt[SPACE] = 0; /* and a font with a narrow space on its first page too */
+    uint8_t* dp = makeFont(0x10, 0xFF, SPACE + 1, 1, COUNT, pt, &sp);
+    GtFont from, to, paged;
+    CHECK(gtFontParse(df, sf, &from) && gtFontParse(dt, st, &to) && gtFontParse(dp, sp, &paged));
+    uint8_t code[2];
+    CHECK(gtFontEncode(&to, PAGE_FF, code) == 0 && !gtFontWide(&to, PAGE_FF) && !gtFontWide(&from, 0));
+
+    /* the space has no equivalent, the glyph both fonts have keeps its own */
+    int16_t* eq = gtFontEquivalents(&from, &to);
+    CHECK(eq != NULL && eq[0] == -1);
+    CHECK(eq != NULL && eq[1] == SAME);
+
+    /* glyph, space, glyph: with that table, then with one that names the space without a code */
+    const int16_t named[3] = {PAGE_FF, SAME, -1};
+    const uint8_t src[] = {0x11, 0x10, 0x11, 0};
+    gtBankSetFont(GT_BANK_OTHER, &from);
+    uint8_t out[16] = {0}, again[16] = {0};
+    u16 width = 0;
+    int n = gtTranscode(src, (int)sizeof(src), &from, eq, GT_BANK_OTHER, &to, out, sizeof(out));
+    CHECK(n == 6 && out[0] == 0x10 + SAME && out[4] == 0x10 + SAME && out[5] == 0);
+    const u16* glyph = n == 6 ? pcGameTextGlyph(out + 1, &width) : NULL;
+    CHECK(glyph != NULL && width == 2 && !memcmp(glyph, blank, sizeof(blank)));
+    n = gtTranscode(src, (int)sizeof(src), &from, named, GT_BANK_OTHER, &to, again, sizeof(again));
+    CHECK(n == 6 && again[0] == 0x10 + SAME && again[4] == 0x10 + SAME && again[5] == 0);
+    width = 0;
+    glyph = n == 6 ? pcGameTextGlyph(again + 1, &width) : NULL;
+    CHECK(glyph != NULL && width == 2 && !memcmp(glyph, blank, sizeof(blank)));
+    free(eq);
+
+    /* a space on the first page is that page's one-byte code */
+    eq = gtFontEquivalents(&from, &paged);
+    CHECK(eq != NULL && eq[0] == SPACE && eq[1] == SAME);
+    const uint8_t want[] = {0x10 + SAME, 0x10 + SPACE, 0x10 + SAME, 0};
+    n = gtTranscode(src, (int)sizeof(src), &from, eq, GT_BANK_OTHER, &paged, out, sizeof(out));
+    CHECK(n == (int)sizeof(want) && !memcmp(out, want, sizeof(want)));
+    free(eq);
+    gtBankSetFont(GT_BANK_OTHER, NULL);
+    free(df);
+    free(dt);
+    free(dp);
 }
 
 static void snapshotCapacity(void) {
@@ -412,6 +505,34 @@ static void packs(const char* dir) {
     CHECK(layout.proportional && layout.windows == GT_WINDOWS_GROW && layout.spacing == 3 && layout.space == 3);
     gtLayoutParse("print=native\r\nwindows=pack\r\n", &layout);
     CHECK(!layout.proportional && layout.windows == GT_WINDOWS_PACK);
+
+    /* An exported image pack's option lines as they are written: the commented ones do not count. */
+#define OPT_INS "# Opt-ins (without them the text prints as the game does; remove a # to use one):\n"
+    gtLayoutParse("windows=source\n" OPT_INS
+                  "#print=proportional\n#spacing=2\n#space=4\n#windows=pack\n#windows=grow\n", &layout);
+    CHECK(!layout.proportional && layout.windows == GT_WINDOWS_SOURCE && layout.spacing == 2 && layout.space == 4);
+    /* One of them with its # removed wins over the line above it. */
+    gtLayoutParse("windows=source\n" OPT_INS
+                  "#print=proportional\n#spacing=2\n#space=4\nwindows=pack\n#windows=grow\n", &layout);
+    CHECK(layout.windows == GT_WINDOWS_PACK);
+    gtLayoutParse("windows=source\n" OPT_INS
+                  "#print=proportional\n#spacing=2\n#space=4\n#windows=pack\nwindows=grow\n", &layout);
+    CHECK(layout.windows == GT_WINDOWS_GROW);
+    /* The French images' form. */
+    gtLayoutParse("print=proportional\nwindows=grow\n" OPT_INS
+                  "#print=proportional\n#spacing=2\n#space=4\nwindows=pack\n#windows=grow\n", &layout);
+    CHECK(layout.proportional && layout.windows == GT_WINDOWS_PACK);
+#undef OPT_INS
+    gtLayoutParse("windows=grow\nwindows=pack\n", &layout);
+    CHECK(layout.windows == GT_WINDOWS_PACK);
+    gtLayoutParse("windows=pack\n#windows=grow\n", &layout);
+    CHECK(layout.windows == GT_WINDOWS_PACK);
+}
+
+/* Whether a text encodes as exactly these n codes. */
+static int encodesAs(const GtEncode* enc, const char* text, const uint8_t* want, int n) {
+    uint8_t out[16];
+    return n > 0 && gtPackEncode(text, enc, out, sizeof(out)) == n && !memcmp(out, want, (size_t)n);
 }
 
 /* A text image's font in a pack (font=pack): characters by the base font's
@@ -467,8 +588,312 @@ static void ownFont(const char* dir) {
         CHECK(glyph != NULL && !memcmp(glyph, own->bits + 3 * 22, 22) && width == 3);
         free(eq);
     }
+
+    /* The next pack's map may lie where a freed one did: other contents or
+     * another count at the same address are another map. */
+    {
+        const int without[3] = {9, 0, -1}; /* counts that leave the last glyph out */
+        uint8_t g0[16], g1[16], g9[16], out[16];
+        uint16_t bankMap[10] = {'a', 0, 0, 0, 0, 0, 0, 0, 0, 'z'};
+        GtEncode enc = {&a, ua, 10, &p, bankMap, 10, GT_BANK_OTHER, 0, 1, NULL};
+        int n0 = gtPackEncode("<g:0>", &enc, g0, sizeof(g0));
+        int n1 = gtPackEncode("<g:1>", &enc, g1, sizeof(g1));
+        int n9 = gtPackEncode("<g:9>", &enc, g9, sizeof(g9));
+        CHECK(n0 == 4 && n1 == 4 && n9 == 4 && memcmp(g0, g1, 4) != 0);
+        CHECK(encodesAs(&enc, "a", g0, n0));
+        bankMap[0] = 0;
+        bankMap[1] = 'a';
+        CHECK(encodesAs(&enc, "a", g1, n1));
+        bankMap[0] = 'a';
+        bankMap[1] = 0;
+        CHECK(encodesAs(&enc, "a", g0, n0));
+        CHECK(encodesAs(&enc, "z", g9, n9)); /* only the bank font has it, at its last glyph */
+        for (int i = 0; i < 3; i++) {
+            enc.bankUniCount = without[i];
+            CHECK(gtPackEncode("z", &enc, out, sizeof(out)) == 0);
+        }
+        enc.bankUniCount = 10;
+        CHECK(encodesAs(&enc, "z", g9, n9));
+        enc.bankUni = NULL;
+        CHECK(gtPackEncode("z", &enc, out, sizeof(out)) == 0);
+        enc.bankUni = bankMap;
+        CHECK(encodesAs(&enc, "z", g9, n9));
+        gtBankSetFont(GT_BANK_OTHER, NULL);
+
+        /* the running font's map */
+        uint16_t toMap[10] = {'a', 0, 0, 0, 0, 0, 0, 0, 0, 'z'};
+        enc = (GtEncode){&a, toMap, 10, NULL, NULL, 0, 0, 1, 0, NULL};
+        n0 = gtPackEncode("<g:0>", &enc, g0, sizeof(g0));
+        n1 = gtPackEncode("<g:1>", &enc, g1, sizeof(g1));
+        n9 = gtPackEncode("<g:9>", &enc, g9, sizeof(g9));
+        CHECK(n0 == 2 && n1 == 2 && n9 == 3 && memcmp(g0, g1, 2) != 0);
+        CHECK(encodesAs(&enc, "a", g0, n0));
+        toMap[0] = 0;
+        toMap[1] = 'a';
+        CHECK(encodesAs(&enc, "a", g1, n1));
+        toMap[0] = 'a';
+        toMap[1] = 0;
+        CHECK(encodesAs(&enc, "a", g0, n0));
+        CHECK(encodesAs(&enc, "z", g9, n9));
+        for (int i = 0; i < 3; i++) {
+            enc.toUniCount = without[i];
+            CHECK(gtPackEncode("z", &enc, out, sizeof(out)) == 0);
+        }
+        enc.toUniCount = 10;
+        CHECK(encodesAs(&enc, "z", g9, n9));
+        enc.toUni = NULL;
+        CHECK(gtPackEncode("z", &enc, out, sizeof(out)) == 0);
+        enc.toUni = toMap;
+        CHECK(encodesAs(&enc, "z", g9, n9));
+    }
     free(da);
     free(dp);
+}
+
+#define MARK "\xEF\xBB\xBF" /* the text after it is a literal of its own: a hex digit would join the last escape */
+
+static void findMarkedPack(void* found, const char* id, const char* name) {
+    if (!strcmp(id, "marked") && !strcmp(name, "Marked pack")) *(int*)found = 1;
+}
+
+static void packFile(const char* dir, const char* name, const void* data, size_t size) {
+    char path[4096];
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    FILE* f = fopen(path, "wb");
+    CHECK(f != NULL && fwrite(data, 1, size, f) == size);
+    if (f != NULL) fclose(f);
+}
+
+/* A pack whose text files begin with the UTF-8 byte order mark some editors
+ * write: their first lines count. Its font.bin begins with the same bytes and
+ * is read as it is. */
+static void markedPack(const char* dir) {
+    static const char ini[] = MARK "name=Marked pack\nrelease=US\nfont=pack\n";
+    static const char field[] = MARK "@@ field/1/14/1 w=30 h=3\nRiga uno\n@@ field/1/14/0 w=20 h=2\nZero";
+    static const char movies[] = MARK "@@ movie/US/1/2/00010\nFirst cue\n@@ movie/US/1/2/00020\n";
+    static const char map[] = MARK "0 \xC3\xA9\n1 b\n";
+    static const char twice[] = MARK MARK "@@ battle/common/1/0/0\nLost\n@@ battle/common/1/0/1\nKept\n";
+    static const char part[] = "\xEF\xBB" "@@ menu/1/0/0/0\nLost\n@@ menu/1/0/0/1\nKept\n";
+    char pdir[4096];
+    snprintf(pdir, sizeof(pdir), "%s/packs/marked", dir);
+    SDL_CreateDirectory(pdir);
+    packFile(pdir, "pack.ini", ini, sizeof(ini) - 1);
+    packFile(pdir, "field.txt", field, sizeof(field) - 1);
+    packFile(pdir, "movies.txt", movies, sizeof(movies) - 1);
+    packFile(pdir, "font.map", map, sizeof(map) - 1);
+    packFile(pdir, "battle.txt", twice, sizeof(twice) - 1);
+    packFile(pdir, "menu.txt", part, sizeof(part) - 1);
+    packFile(pdir, "kernel.txt", "", 0); /* (world.txt: none) */
+
+    /* The font's first word is not read, the second is the glyphs' offset: 0xBBEF and 0x00BF. */
+    const int pattern[10] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, at = 0xBF;
+    int made;
+    uint8_t* plain = makeFont(0x10, 0x14, 2, 0, 10, pattern, &made);
+    int glyphs = made - 14, size = at + glyphs;
+    uint8_t* bin = calloc(1, (size_t)size);
+    memcpy(bin, plain, 14);
+    memcpy(bin, MARK, 4); /* its closing 0 too: the offset's high byte */
+    memcpy(bin + at, plain + 14, (size_t)glyphs);
+    packFile(pdir, "font.bin", bin, (size_t)size);
+
+    char why[300];
+    GtPack* p = gtPackLoad("marked", why, sizeof(why));
+    CHECK(p != NULL && !strcmp(gtPackName(p), "Marked pack"));
+    int found = 0;
+    gtVisitPacks(findMarkedPack, &found);
+    CHECK(found);
+    int w = 0, h = 0;
+    const char* text = gtPackFind(p, "field/1/14/1", &w, &h);
+    CHECK(text != NULL && !strcmp(text, "Riga uno") && w == 30 && h == 3);
+    CHECK(gtPackHasMovies(p, 0));
+    text = gtPackMovieCaption(p, 0, 1, 2, 10);
+    CHECK(text != NULL && !strcmp(text, "First cue"));
+    const uint16_t* chars = NULL;
+    const GtFont* own = gtPackOwnFont(p, &chars);
+    CHECK(chars != NULL && chars[0] == 0xE9);
+
+    /* the lines after the first, to the end of a file without a last new line */
+    text = gtPackFind(p, "field/1/14/0", &w, &h);
+    CHECK(text != NULL && !strcmp(text, "Zero") && w == 20 && h == 2);
+    CHECK(gtPackMovieCaption(p, 0, 1, 2, 20) == NULL);
+    CHECK(chars != NULL && chars[1] == 'b');
+
+    /* the binary file whole */
+    CHECK(own != NULL && own->count == 10 && own->size == size && !memcmp(own->data, bin, 14));
+    CHECK(own != NULL && own->bits == own->data + at && !memcmp(own->bits, plain + 14, (size_t)glyphs));
+
+    /* one whole mark is skipped, not a second one and not a part of one */
+    CHECK(gtPackFind(p, "battle/common/1/0/0", NULL, NULL) == NULL);
+    text = gtPackFind(p, "battle/common/1/0/1", NULL, NULL);
+    CHECK(text != NULL && !strcmp(text, "Kept"));
+    CHECK(gtPackFind(p, "menu/1/0/0/0", NULL, NULL) == NULL);
+    text = gtPackFind(p, "menu/1/0/0/1", NULL, NULL);
+    CHECK(text != NULL && !strcmp(text, "Kept"));
+    gtPackFree(p);
+    free(plain);
+    free(bin);
+}
+
+/* Bytes that are not valid UTF-8 (a pack saved in another encoding) are no
+ * character: a font.map line gives its glyph none, a text with them is refused.
+ * The maps hold what a decoder that lets them through would find. */
+static void brokenUtf8(const char* dir) {
+    static const char ini[] = "name=Broken UTF-8\nrelease=US\nfont=pack\n";
+    static const char chars[] = "0 a\n1 \xC3\xA9\n2 \xE3\x81\x82\n3 \xE9\n4 U+0063\n5 \xE8\n6 U+FFFD\n"
+                                "7 \xEF\xBF\xBD\n8 \xFC\n9 \xED\xA0\x80\n";
+    const int pattern[10] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    int size;
+    uint8_t* data = makeFont(0x10, 0x14, 2, 0, 10, pattern, &size);
+    GtFont font;
+    CHECK(gtFontParse(data, size, &font));
+    char pdir[4096], why[300];
+    snprintf(pdir, sizeof(pdir), "%s/packs/broken", dir);
+    SDL_CreateDirectory(pdir);
+    packFile(pdir, "pack.ini", ini, sizeof(ini) - 1);
+    packFile(pdir, "font.bin", data, (size_t)size);
+    packFile(pdir, "font.map", chars, sizeof(chars) - 1);
+    GtPack* p = gtPackLoad("broken", why, sizeof(why));
+    const uint16_t* map = NULL;
+    CHECK(gtPackOwnFont(p, &map) != NULL && map != NULL);
+    if (map != NULL) {
+        CHECK(map[3] == 0);
+        CHECK(map[5] == 0);
+        CHECK(map[8] == 0);
+        CHECK(map[9] == 0);
+        CHECK(map[0] == 'a' && map[1] == 0xE9 && map[2] == 0x3042 && map[4] == 'c');
+        CHECK(map[6] == 0xFFFD && map[7] == 0xFFFD); /* itself a character, by number or as UTF-8 */
+    }
+    gtPackFree(p);
+
+    const uint16_t bankMap[10] = {0xFFFD, 'a', 0xFC, 0xD800, 0x81, 0xE9, 0x3042, 0, 0, 0};
+    GtEncode enc = {&font, NULL, 0, &font, bankMap, 10, GT_BANK_OTHER, 0, 1, NULL};
+    uint8_t out[64], want[16];
+    CHECK(gtPackEncode("\xE9" "a", &enc, out, sizeof(out)) == 0);         /* cut by another character */
+    CHECK(gtPackEncode("a\xE9", &enc, out, sizeof(out)) == 0);            /* cut by the text's end */
+    CHECK(gtPackEncode("a\xE3\x81", &enc, out, sizeof(out)) == 0);        /* one byte short of it */
+    CHECK(gtPackEncode("\x81", &enc, out, sizeof(out)) == 0);             /* a stray continuation */
+    CHECK(gtPackEncode("\xFC", &enc, out, sizeof(out)) == 0);             /* no lead byte */
+    CHECK(gtPackEncode("\xF5" "a", &enc, out, sizeof(out)) == 0);         /* a lead past the last character */
+    CHECK(gtPackEncode("\xC1\xA1", &enc, out, sizeof(out)) == 0);         /* 'a' in two bytes */
+    CHECK(gtPackEncode("\xE0\x81\xA1", &enc, out, sizeof(out)) == 0);     /* in three */
+    CHECK(gtPackEncode("\xF0\x80\x81\xA1", &enc, out, sizeof(out)) == 0); /* in four */
+    CHECK(gtPackEncode("\xED\xA0\x80", &enc, out, sizeof(out)) == 0);     /* a surrogate */
+
+    /* valid ones, each its whole length */
+    int n = gtPackEncode("<g:1><g:2><g:6><g:0>", &enc, want, sizeof(want));
+    CHECK(n == 13 && encodesAs(&enc, "a\xC3\xBC\xE3\x81\x82\xEF\xBF\xBD", want, n));
+    n = gtPackEncode("<g:5><g:1>", &enc, want, sizeof(want));
+    CHECK(n == 7 && encodesAs(&enc, "\xC3\xA9" "a", want, n));
+    gtBankSetFont(GT_BANK_OTHER, NULL);
+    free(data);
+}
+
+/* A pack of these files (NULL: not there), loaded. */
+static GtPack* textPack(const char* dir, const char* id, const char* field, const char* world, const char* movies) {
+    static const char ini[] = "name=Repeated keys\nrelease=US\nfont=us\n";
+    char pdir[4096], why[300];
+    snprintf(pdir, sizeof(pdir), "%s/packs/%s", dir, id);
+    SDL_CreateDirectory(pdir);
+    packFile(pdir, "pack.ini", ini, sizeof(ini) - 1);
+    if (field != NULL) packFile(pdir, "field.txt", field, strlen(field));
+    if (world != NULL) packFile(pdir, "world.txt", world, strlen(world));
+    if (movies != NULL) packFile(pdir, "movies.txt", movies, strlen(movies));
+    GtPack* p = gtPackLoad(id, why, sizeof(why));
+    CHECK(p != NULL);
+    return p;
+}
+
+/* Whether a text is the one wanted (NULL: none); when not, which pack gave what. */
+static int gives(const char* id, const char* text, const char* want) {
+    if (text != NULL && want != NULL ? !strcmp(text, want) : text == want) return 1;
+    fprintf(stderr, "gametexttest: pack %s: got \"%s\", not \"%s\"\n", id, text ? text : "(none)",
+            want ? want : "(none)");
+    return 0;
+}
+
+/* A key given twice takes its last entry, whatever sorts before it; a movie
+ * key whose frame is not five digits hides no cue. */
+static void repeatedKeys(const char* dir) {
+    char id[32];
+    int w, h;
+    GtPack* p;
+    for (int n = 0; n <= 5; n++) { /* unrelated smaller keys */
+        char field[512], movies[512];
+        size_t f = (size_t)snprintf(field, sizeof(field), "@@ field/1/14/0 w=20 h=2\nFirst\n");
+        size_t m = (size_t)snprintf(movies, sizeof(movies), "@@ movie/US/1/2/00010\nFirst\n");
+        for (int i = 0; i < n; i++) {
+            f += (size_t)snprintf(field + f, sizeof(field) - f, "@@ field/1/13/%d w=10 h=1\nOther\n", i);
+            m += (size_t)snprintf(movies + m, sizeof(movies) - m, "@@ movie/US/1/1/0000%d\nOther\n", i);
+        }
+        snprintf(field + f, sizeof(field) - f, "@@ field/1/14/0 w=30 h=3\nSecond\n");
+        snprintf(movies + m, sizeof(movies) - m, "@@ movie/US/1/2/00010\nSecond\n");
+
+        snprintf(id, sizeof(id), "twice-field-%d", n);
+        p = textPack(dir, id, field, NULL, NULL);
+        w = h = 0;
+        CHECK(gives(id, gtPackFind(p, "field/1/14/0", &w, &h), "Second"));
+        CHECK(w == 30 && h == 3);
+        gtPackFree(p);
+
+        snprintf(id, sizeof(id), "twice-movie-%d", n);
+        p = textPack(dir, id, NULL, NULL, movies);
+        CHECK(gives(id, gtPackFind(p, "movie/US/1/2/00010", NULL, NULL), "Second"));
+        CHECK(gives(id, gtPackMovieCaption(p, 0, 1, 2, 10), "Second"));
+        CHECK(gives(id, gtPackMovieCaption(p, 0, 1, 2, 15), "Second"));
+        gtPackFree(p);
+    }
+
+    /* in two files: the one loaded last */
+    p = textPack(dir, "twice-files", "@@ field/1/13/0 w=10 h=1\nOther\n@@ field/1/14/0 w=20 h=2\nField\n",
+                 "@@ field/1/14/0 w=30 h=3\nWorld\n", NULL);
+    w = h = 0;
+    CHECK(gives("twice-files", gtPackFind(p, "field/1/14/0", &w, &h), "World"));
+    CHECK(w == 30 && h == 3);
+    gtPackFree(p);
+
+    /* an empty cue after another at the same frame ends the caption there */
+    p = textPack(dir, "twice-empty", NULL, NULL,
+                 "@@ movie/US/1/2/00010\nFirst cue\n@@ movie/US/1/2/00010\n@@ movie/US/1/2/00020\nSecond cue\n");
+    CHECK(gives("twice-empty", gtPackMovieCaption(p, 0, 1, 2, 10), NULL));
+    CHECK(gives("twice-empty", gtPackMovieCaption(p, 0, 1, 2, 19), NULL));
+    CHECK(gives("twice-empty", gtPackMovieCaption(p, 0, 1, 2, 20), "Second cue"));
+    gtPackFree(p);
+
+    /* keys that are no frame between two cues; the last pack has them in another
+     * file, and one before the first cue, after another clip's */
+#define CUE_10 "@@ movie/US/1/2/00010\nFirst cue\n"
+#define CUE_20 "@@ movie/US/1/2/00020\nSecond cue\n"
+#define SIX_DIGITS "@@ movie/US/1/2/000100\nSix digits\n"
+#define LONGER "@@ movie/US/1/2/00012/x\nLonger\n"
+    static const struct {
+        const char *id, *world, *movies;
+    } between[] = {
+        {"between-digits", NULL, CUE_10 SIX_DIGITS CUE_20},
+        {"between-longer", NULL, CUE_10 LONGER CUE_20},
+        {"between-both", NULL, CUE_10 SIX_DIGITS LONGER CUE_20},
+        {"between-world", SIX_DIGITS LONGER,
+         "@@ movie/US/1/1/00005\nOther clip\n@@ movie/US/1/2/0000\nFour digits\n" CUE_10 CUE_20},
+    };
+    for (size_t i = 0; i < sizeof(between) / sizeof(between[0]); i++) {
+        const char* name = between[i].id;
+        p = textPack(dir, name, NULL, between[i].world, between[i].movies);
+        CHECK(gives(name, gtPackMovieCaption(p, 0, 1, 2, 9), NULL));
+        CHECK(gives(name, gtPackMovieCaption(p, 0, 1, 2, 10), "First cue"));
+        CHECK(gives(name, gtPackMovieCaption(p, 0, 1, 2, 12), "First cue"));
+        CHECK(gives(name, gtPackMovieCaption(p, 0, 1, 2, 16), "First cue"));
+        CHECK(gives(name, gtPackMovieCaption(p, 0, 1, 2, 19), "First cue"));
+        CHECK(gives(name, gtPackMovieCaption(p, 0, 1, 2, 20), "Second cue"));
+        gtPackFree(p);
+    }
+
+    p = textPack(dir, "no-frames", NULL, NULL, SIX_DIGITS LONGER);
+    CHECK(!gtPackHasMovies(p, 0) && !gtPackHasMovies(p, 1));
+    CHECK(gives("no-frames", gtPackMovieCaption(p, 0, 1, 2, 19), NULL));
+    gtPackFree(p);
+#undef CUE_10
+#undef CUE_20
+#undef SIX_DIGITS
+#undef LONGER
 }
 
 /* The proportional print: a glyph's ink, the pen, the printer's outline. */
@@ -595,6 +1020,13 @@ static int roundTrip(const char* dir, const char* discPath) {
     return 1;
 }
 
+/* A texture record's tag and size; its place in VRAM and its pixels stay 0. */
+static void textureRecord(uint8_t* record, int w, int h) {
+    record[1] = 0x11;
+    record[12] = (uint8_t)w;
+    record[14] = (uint8_t)h;
+}
+
 static void pictureSnapshots(void) {
     uint8_t sprites[40] = {1, 0, 0, 0, 8, 0, 0, 0, 1};
     sprites[16] = 12; sprites[18] = 11;
@@ -638,6 +1070,216 @@ static void pictureSnapshots(void) {
     free(restored); free(file);
     texture[8] = 2;
     CHECK(!gtPictureSnapshot(texture, sizeof(texture), texture, sizeof(texture), GT_PICTURE_TEXTURES, &size));
+
+    /* The game ignores texture offsets and reads the records one after
+     * another: two 1x1 records, the second right after the first's pixels. */
+    uint8_t two[48] = {2, 0, 0, 0, 12, 0, 0, 0, 30};
+    textureRecord(two + 12, 1, 1);
+    textureRecord(two + 30, 1, 1);
+    file = gtPictureSnapshot(two, sizeof(two), two, sizeof(two), GT_PICTURE_TEXTURES, &size);
+    CHECK(file != NULL && size == 80);
+    restored = gtPictureRestore(two, sizeof(two), file, size, GT_PICTURE_TEXTURES, &restoredSize);
+    CHECK(restored && restoredSize == 48 && !memcmp(restored, two, 48));
+    free(restored); free(file);
+    /* both offsets at the only record: the game's second is past the end */
+    uint8_t repeated[30] = {2, 0, 0, 0, 12, 0, 0, 0, 12};
+    textureRecord(repeated + 12, 1, 1);
+    file = gtPictureSnapshot(repeated, sizeof(repeated), repeated, sizeof(repeated), GT_PICTURE_TEXTURES, &size);
+    CHECK(file == NULL);
+    free(file);
+    /* offsets at two 1x1 records inside the pixels of a larger one, which
+     * the game reads first: its second is past the end */
+    uint8_t skipped[66] = {2, 0, 0, 0, 30, 0, 0, 0, 48};
+    textureRecord(skipped + 12, 1, 19);
+    textureRecord(skipped + 30, 1, 1);
+    textureRecord(skipped + 48, 1, 1);
+    file = gtPictureSnapshot(skipped, sizeof(skipped), skipped, sizeof(skipped), GT_PICTURE_TEXTURES, &size);
+    CHECK(file == NULL);
+    free(file);
+
+    /* The game opens a TIM at a whole word: one at offset 8, then at 9. */
+    uint8_t aligned[30] = {1, 0, 0, 0, 8, 0, 0, 0, 0x10, 0, 0, 0, 2, 0, 0, 0, 14};
+    aligned[24] = 1; aligned[26] = 1; aligned[28] = 0x1f;
+    file = gtPictureSnapshot(aligned, sizeof(aligned), aligned, sizeof(aligned), GT_PICTURE_TIMS, &size);
+    CHECK(file != NULL && size == 62);
+    free(file);
+    uint8_t unaligned[31] = {1, 0, 0, 0, 9};
+    memcpy(unaligned + 9, aligned + 8, sizeof(aligned) - 8);
+    file = gtPictureSnapshot(unaligned, sizeof(unaligned), unaligned, sizeof(unaligned), GT_PICTURE_TIMS, &size);
+    CHECK(file == NULL);
+    free(file);
+}
+
+static void put16(uint8_t* p, uint32_t v) {
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+}
+
+static void put32(uint8_t* p, uint32_t v) {
+    put16(p, v);
+    put16(p + 2, v >> 16);
+}
+
+enum { TIM_MEMBER = 74, TEXTURE_MEMBER = 78, SPRITE_MEMBER = 40 };
+
+/* One 4-bit TIM at 8: its CLUT block at 16 (16 colours from 28), its image
+ * block at 60. The image's size is as given, its pixels one word at 72. */
+static void timMember(uint8_t member[TIM_MEMBER], int w, int h) {
+    memset(member, 0, TIM_MEMBER);
+    put32(member, 1);
+    put32(member + 4, 8);
+    put32(member + 8, 0x10);
+    put32(member + 12, 8);
+    put32(member + 16, 44);
+    put16(member + 24, 16);
+    put16(member + 26, 1);
+    for (int k = 0; k < 16; k++) put16(member + 28 + 2 * k, 0x1234 + (uint32_t)k);
+    put32(member + 60, 14);
+    put16(member + 64, 320);
+    put16(member + 66, 256);
+    put16(member + 68, (uint32_t)w);
+    put16(member + 70, (uint32_t)h);
+}
+
+/* A texture bundle's record: 0x1100 an image, 0x1101 a CLUT. */
+static void bundleRecord(uint8_t* record, uint32_t tag, int x, int y, int w, int h) {
+    put32(record, tag);
+    put16(record + 4, (uint32_t)x);
+    put16(record + 6, (uint32_t)y);
+    put16(record + 12, (uint32_t)w);
+    put16(record + 14, (uint32_t)h);
+}
+
+/* An image at 12, its size as given, its pixels one word at 28; its CLUT at
+ * 30, 16 colours from 46. */
+static void textureMember(uint8_t member[TEXTURE_MEMBER], int w, int h) {
+    memset(member, 0, TEXTURE_MEMBER);
+    put32(member, 2);
+    put32(member + 4, 12);
+    put32(member + 8, 30);
+    bundleRecord(member + 12, 0x1100, 320, 256, w, h);
+    bundleRecord(member + 30, 0x1101, 0, 480, 16, 1);
+    for (int k = 0; k < 16; k++) put16(member + 46 + 2 * k, 0x2345 + (uint32_t)k);
+}
+
+/* A sprite of one 4-bit piece on textureMember's image, with the CLUT at (0, clutY). */
+static void spriteMember(uint8_t member[SPRITE_MEMBER], int clutY) {
+    memset(member, 0, SPRITE_MEMBER);
+    put32(member, 1);
+    put16(member + 4, 8);
+    put16(member + 8, 1);
+    put16(member + 12 + 0x14, (uint32_t)clutY);
+    put16(member + 12 + 0x16, 320);
+    put16(member + 12 + 0x18, 256);
+}
+
+/* The readers, each call named first: a bad read stops the test there. */
+static void nameCall(const char* reader, const char* name) {
+    printf("gametexttest: %s: %s\n", reader, name);
+    fflush(stdout);
+}
+
+static int picturesIn(const char* name, int kind, uint8_t* member, int size, const uint8_t* sprites, Picture out[2]) {
+    nameCall("memberPictures", name);
+    return memberPictures(kind, member, size, sprites, SPRITE_MEMBER, out, 2);
+}
+
+static int rectsIn(const char* name, int kind, const uint8_t* member, int size, WordRect out[2]) {
+    nameCall("imageRects", name);
+    return imageRects(kind, member, size, out, 2);
+}
+
+static int paletteIn(const char* name, const uint8_t* member, int size, const uint8_t* sprites, Picture* out) {
+    nameCall("texturePalette", name);
+    return texturePalette(member, size, sprites, SPRITE_MEMBER, 320, 256, 1, 1, out);
+}
+
+/* The bounds of a member's pictures: offsets, lengths and sizes whose sums or
+ * products pass 32 bits give no picture, no palette and no rectangle. */
+static void pictureBounds(void) {
+    Picture p[2] = {0};
+    WordRect r[2] = {0};
+    uint8_t sprites[SPRITE_MEMBER];
+    spriteMember(sprites, 480);
+
+    /* valid ones, each to its member's last byte */
+    uint8_t tim[TIM_MEMBER];
+    timMember(tim, 1, 1);
+    CHECK(picturesIn("a TIM", PIC_TIMS, tim, sizeof(tim), sprites, p) == 1);
+    CHECK(p[0].index == 0 && p[0].bpp == 4 && p[0].w == 4 && p[0].h == 1 && p[0].pixels == tim + 72);
+    CHECK(p[0].colors == 16 && p[0].pal[0] == 0x1234 && p[0].pal[1] == 0x1235 && p[0].pal[15] == 0x1243);
+    CHECK(rectsIn("a TIM", PIC_TIMS, tim, sizeof(tim), r) == 1);
+    CHECK(r[0].x == 320 && r[0].y == 256 && r[0].w == 1 && r[0].h == 1 && r[0].words == tim + 72);
+    uint8_t texture[TEXTURE_MEMBER];
+    textureMember(texture, 1, 1);
+    CHECK(picturesIn("a texture", PIC_TEXTURES, texture, sizeof(texture), sprites, p) == 1);
+    CHECK(p[0].index == 0 && p[0].bpp == 4 && p[0].w == 4 && p[0].h == 1 && p[0].pixels == texture + 28);
+    CHECK(p[0].colors == 16 && p[0].pal[0] == 0x2345 && p[0].pal[1] == 0x2346 && p[0].pal[15] == 0x2354);
+    CHECK(rectsIn("a texture", PIC_TEXTURES, texture, sizeof(texture), r) == 1);
+    CHECK(r[0].x == 320 && r[0].y == 256 && r[0].w == 1 && r[0].h == 1 && r[0].words == texture + 28);
+    CHECK(paletteIn("a texture", texture, sizeof(texture), sprites, p) == 1);
+
+    /* 32769 x 65534 words: 2^32 - 4 bytes, which pass 2^32 with the offset before them */
+    uint8_t largeTim[TIM_MEMBER];
+    timMember(largeTim, 32769, 65534);
+    CHECK(picturesIn("a TIM of 32769 x 65534", PIC_TIMS, largeTim, sizeof(largeTim), sprites, p) == 0);
+    CHECK(rectsIn("a TIM of 32769 x 65534", PIC_TIMS, largeTim, sizeof(largeTim), r) == 0);
+    uint8_t largeTexture[TEXTURE_MEMBER];
+    textureMember(largeTexture, 32769, 65534);
+    CHECK(picturesIn("a texture of 32769 x 65534", PIC_TEXTURES, largeTexture, sizeof(largeTexture), sprites, p) == 0);
+    CHECK(rectsIn("a texture of 32769 x 65534", PIC_TEXTURES, largeTexture, sizeof(largeTexture), r) == 0);
+
+    /* a TIM's header at the end of its 16 bytes; read as a CLUT length, the
+     * four after them would lead back to 4 */
+    uint8_t header[20] = {1, 0, 0, 0, 8, 0, 0, 0, 0x10, 0, 0, 0, 8};
+    put32(header + 16, 0xFFFFFFF4);
+    CHECK(picturesIn("a TIM header at the end", PIC_TIMS, header, 16, sprites, p) == 0);
+    CHECK(rectsIn("a TIM header at the end", PIC_TIMS, header, 16, r) == 0);
+
+    /* members of 8 bytes, less than a record's 16: a whole record after them is not theirs */
+    uint8_t smallImage[8 + 18] = {1, 0, 0, 0, 8};
+    bundleRecord(smallImage + 8, 0x1100, 320, 256, 1, 1);
+    CHECK(picturesIn("a texture after 8 bytes", PIC_TEXTURES, smallImage, 8, sprites, p) == 0);
+    CHECK(rectsIn("a texture after 8 bytes", PIC_TEXTURES, smallImage, 8, r) == 0);
+    uint8_t smallClut[8 + 48] = {1, 0, 0, 0, 8};
+    bundleRecord(smallClut + 8, 0x1101, 0, 480, 16, 1);
+    CHECK(paletteIn("a CLUT after 8 bytes", smallClut, 8, sprites, p) == 0);
+
+    /* offsets that pass 2^32 with the header's size */
+    uint8_t timOffset[TIM_MEMBER];
+    timMember(timOffset, 1, 1);
+    put32(timOffset + 4, 0xFFFFFFF8);
+    CHECK(picturesIn("a TIM at FFFFFFF8", PIC_TIMS, timOffset, sizeof(timOffset), sprites, p) == 0);
+    CHECK(rectsIn("a TIM at FFFFFFF8", PIC_TIMS, timOffset, sizeof(timOffset), r) == 0);
+    uint8_t smallTim[8] = {1};
+    put32(smallTim + 4, 0xFFFFFFF8);
+    CHECK(picturesIn("a TIM at FFFFFFF8 of 8 bytes", PIC_TIMS, smallTim, sizeof(smallTim), sprites, p) == 0);
+    CHECK(rectsIn("a TIM at FFFFFFF8 of 8 bytes", PIC_TIMS, smallTim, sizeof(smallTim), r) == 0);
+    uint8_t textureOffset[TEXTURE_MEMBER];
+    textureMember(textureOffset, 1, 1);
+    put32(textureOffset + 4, 0xFFFFFFF0);
+    CHECK(picturesIn("a texture at FFFFFFF0", PIC_TEXTURES, textureOffset, sizeof(textureOffset), sprites, p) == 0);
+    CHECK(rectsIn("a texture at FFFFFFF0", PIC_TEXTURES, textureOffset, sizeof(textureOffset), r) == 0);
+    uint8_t clutOffset[TEXTURE_MEMBER];
+    textureMember(clutOffset, 1, 1);
+    put32(clutOffset + 8, 0xFFFFFFF0);
+    CHECK(paletteIn("a CLUT at FFFFFFF0", clutOffset, sizeof(clutOffset), sprites, p) == 0);
+    CHECK(picturesIn("a CLUT at FFFFFFF0", PIC_TEXTURES, clutOffset, sizeof(clutOffset), sprites, p) == 0);
+
+    /* a CLUT length that puts the image block at FFFFFFF4 */
+    uint8_t clutLength[TIM_MEMBER];
+    timMember(clutLength, 1, 1);
+    put32(clutLength + 16, 0xFFFFFFE4);
+    CHECK(picturesIn("a CLUT of FFFFFFE4 bytes", PIC_TIMS, clutLength, sizeof(clutLength), sprites, p) == 0);
+    CHECK(rectsIn("a CLUT of FFFFFFE4 bytes", PIC_TIMS, clutLength, sizeof(clutLength), r) == 0);
+
+    /* a CLUT row whose place in the record passes 2^31 words */
+    uint8_t clutRow[TEXTURE_MEMBER], rowSprites[SPRITE_MEMBER];
+    textureMember(clutRow, 1, 1);
+    bundleRecord(clutRow + 30, 0x1101, 0, 0, 65535, 65535);
+    spriteMember(rowSprites, 65000);
+    CHECK(paletteIn("a CLUT's row 65000", clutRow, sizeof(clutRow), rowSprites, p) == 0);
+    CHECK(picturesIn("a CLUT's row 65000", PIC_TEXTURES, clutRow, sizeof(clutRow), rowSprites, p) == 0);
 }
 
 /* A pack's PNG over a 4-bit picture (drawPng): the PNG the pack export writes
@@ -798,6 +1440,238 @@ static void germanStatus(const char* dir, const char* usPath, const char* jpPath
     gtImageClose(de);
 }
 
+/* A US disc 1 image of made-up files: 01/06 and the fields 0 and 1 (04/B8, 04/BA), a sector each. */
+enum { IMAGE_SECTORS = 48, FONT_SECTOR = 45, FIELD_SECTOR = 46, FONT_ENTRY = 5, FIELD_DIR = 10,
+       FIELD_ENTRY = FIELD_DIR + 0xB8 - 1, IMAGE_ENTRIES = FIELD_ENTRY + 3 };
+static uint8_t textImage[IMAGE_SECTORS * 2352];
+
+static uint8_t* imageSector(int lba) { return textImage + lba * 2352 + 24; }
+
+static void imageEntry(int entry, int lba) {
+    uint8_t* e = imageSector(24) + 7 * entry;
+    e[0] = (uint8_t)lba;
+    put32(e + 3, 2048);
+}
+
+/* An LZSS stream of literals alone. */
+static void packLiterals(uint8_t* out, const uint8_t* data, int size) {
+    put32(out, (uint32_t)size);
+    out += 4;
+    for (int i = 0; i < size; i++) {
+        if (i % 8 == 0) *out++ = 0;
+        *out++ = data[i];
+    }
+}
+
+/* Field n's archive: its section 7 alone. */
+static void imageField(int n, const uint8_t* table, int size) {
+    uint8_t* archive = imageSector(FIELD_SECTOR + n);
+    imageEntry(FIELD_ENTRY + 2 * n, FIELD_SECTOR + n);
+    put32(archive + 0x10C + 4 * 7, (uint32_t)size);
+    put32(archive + 0x130 + 4 * 7, 0x154);
+    packLiterals(archive + 0x154, table, size);
+}
+
+static void makeTextImage(void) {
+    static const char cnf[] = "BOOT = cdrom:\\SLUS_006.64;1\r\n";
+    memset(textImage, 0, sizeof(textImage));
+    for (int i = 0; i < IMAGE_SECTORS; i++) textImage[i * 2352 + 15] = 2;
+    uint8_t* p = imageSector(16); /* the volume: its root at 44 */
+    p[0] = 1;
+    memcpy(p + 1, "CD001", 5);
+    put32(p + 158, 44);
+    put32(p + 166, 2048);
+    memcpy(imageSector(23), "DS01_XENOGEARS", 14);
+    p = imageSector(44);
+    p[0] = 46;
+    put32(p + 2, 43);
+    put32(p + 10, sizeof(cnf) - 1);
+    p[32] = 12;
+    memcpy(p + 33, "SYSTEM.CNF;1", 12);
+    memcpy(imageSector(43), cnf, sizeof(cnf) - 1);
+    memset(imageSector(24) + 7 * IMAGE_ENTRIES, 255, 3);
+    p = imageSector(40); /* directories 0, 1 and 4, and the disc's number */
+    memset(p, 255, 120);
+    put16(p, 1);
+    put16(p + 2 * 1, 1);
+    put16(p + 2 * 4, FIELD_DIR + 1);
+    put16(p + 120, 1);
+    const int patterns[10] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    int size;
+    uint8_t* font = makeFont(0x10, 0x14, 2, 0, 10, patterns, &size);
+    imageEntry(FONT_ENTRY, FONT_SECTOR);
+    packLiterals(imageSector(FONT_SECTOR), font, size);
+    free(font);
+}
+
+/* A field's window sizes: given only within its table, and a field without
+ * room for them is left out of a pack. */
+static void windowSizes(const char* dir) {
+    static const uint8_t sized[] = {1, 0, 0, 0, 12, 0, 14, 0, 23, 4, 31, 2, 3, 0, 2, 0};
+    GtTable t;
+    CHECK(gtTableParse(sized, (int)sizeof(sized), &t) && gtTableWindowSizes(&t) == sized + 8);
+    t.size = 12; /* to the last size's end, then a byte short */
+    CHECK(gtTableWindowSizes(&t) == sized + 8);
+    t.size = 11;
+    CHECK(gtTableWindowSizes(&t) == NULL);
+    /* the texts right after the offsets: the sizes overlap them */
+    static const uint8_t overlap[] = {1, 0, 0, 0, 8, 0, 10, 0, 3, 0, 2, 0};
+    CHECK(gtTableParse(overlap, (int)sizeof(overlap), &t) && gtTableWindowSizes(&t) == overlap + 8);
+    CHECK(gtTableParse(overlap, (int)sizeof(overlap) - 1, &t) && gtTableWindowSizes(&t) == NULL);
+    CHECK(!gtTableParse(sized, 6, &t) && gtTableWindowSizes(&t) == NULL && gtTableWindowSizes(NULL) == NULL);
+
+    /* 40 entries of one text, which ends the table: its sizes would be at 84 to 164 */
+    uint8_t noRoom[86] = {39};
+    for (int i = 0; i < 40; i++) put16(noRoom + 4 + 2 * i, 84);
+    noRoom[84] = 3;
+    CHECK(gtTableParse(noRoom, (int)sizeof(noRoom), &t) && t.count == 40);
+
+    char path[4096], pdir[4096], why[512];
+    makeTextImage();
+    imageField(0, noRoom, (int)sizeof(noRoom));
+    imageField(1, sized, (int)sizeof(sized));
+    packFile(dir, "windows.bin", textImage, sizeof(textImage));
+    snprintf(path, sizeof(path), "%s/windows.bin", dir);
+    snprintf(pdir, sizeof(pdir), "%s/packs/windows", dir);
+    GtImage* im = gtImageOpen(path, why, sizeof(why));
+    CHECK(im != NULL && !strcmp(gtImageRegion(im), "US") && gtImageDisc(im) == 1);
+    CHECK(gameTextExport(im, NULL, pdir, "Windows", NULL, why, sizeof(why)));
+    GtPack* pack = gtPackLoad("windows", why, sizeof(why));
+    CHECK(pack != NULL);
+    int w = 0, h = 0;
+    const char* text = gtPackFind(pack, "field/1/1/0", &w, &h);
+    CHECK(text != NULL && !strcmp(text, "<close>") && w == 23 && h == 4);
+    text = gtPackFind(pack, "field/1/1/1", &w, &h);
+    CHECK(text != NULL && !strcmp(text, "<wait>") && w == 31 && h == 2);
+    CHECK(gtPackFind(pack, "field/1/0/0", NULL, NULL) == NULL);
+    gtPackFree(pack);
+    gtImageClose(im);
+}
+
+typedef uint8_t* Unpack(const uint8_t* src, int size, int* outSize);
+
+/* Whether the first `size` bytes of src unpack to exactly these. */
+static int unpacksTo(Unpack* unpack, const uint8_t* src, int size, const void* want, int wantSize) {
+    int n = -1;
+    uint8_t* out = unpack(src, size, &n);
+    int same = out != NULL && n == wantSize && !memcmp(out, want, (size_t)wantSize);
+    free(out);
+    return same;
+}
+
+/* Whether they are refused: no buffer, and the size set to 0. */
+static int refuses(Unpack* unpack, const uint8_t* src, int size) {
+    int n = -1;
+    uint8_t* out = unpack(src, size, &n);
+    int none = out == NULL && n == 0;
+    free(out);
+    return none;
+}
+
+/* gtLzss on whole and damaged streams. A cut one is a whole one with a short
+ * size given: read past that size, it would decode. */
+static void lzssStreams(void) {
+    /* literals alone, a whole group and two of the next */
+    static const uint8_t letters[] = {'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'};
+    uint8_t literals[4 + 1 + 8 + 1 + 2];
+    packLiterals(literals, letters, (int)sizeof(letters));
+    CHECK(unpacksTo(gtLzss, literals, (int)sizeof(literals), letters, (int)sizeof(letters)));
+    for (int size = 0; size < 4; size++) CHECK(refuses(gtLzss, literals, size));
+    CHECK(refuses(gtLzss, literals, 4 + 1 + 8));                 /* cut between the groups */
+    CHECK(refuses(gtLzss, literals, (int)sizeof(literals) - 1)); /* cut before the last literal */
+
+    /* a copy that reads what it writes: 6 bytes at distance 1 */
+    static const uint8_t overlap[] = {8, 0, 0, 0, 0x04, 'a', 'b', 0x01, 0x30};
+    CHECK(unpacksTo(gtLzss, overlap, (int)sizeof(overlap), "abbbbbbb", 8));
+    /* a copy of 18 bytes where the stated size leaves room for 5 */
+    static const uint8_t longCopy[] = {8, 0, 0, 0, 0x08, 'a', 'b', 'c', 0x03, 0xF0};
+    CHECK(unpacksTo(gtLzss, longCopy, (int)sizeof(longCopy), "abcabcab", 8));
+
+    /* a stream that ends inside its group, with a reference: 3 bytes at distance 2 */
+    uint8_t copy[] = {5, 0, 0, 0, 0x04, 'a', 'b', 0x02, 0x00};
+    CHECK(unpacksTo(gtLzss, copy, (int)sizeof(copy), "ababa", 5));
+    CHECK(refuses(gtLzss, copy, (int)sizeof(copy) - 1)); /* cut inside the reference */
+    copy[7] = 0;
+    CHECK(refuses(gtLzss, copy, (int)sizeof(copy))); /* distance 0 */
+    copy[7] = 3;
+    nameCall("gtLzss", "a distance one past the output"); /* (let through, it reads far outside) */
+    CHECK(refuses(gtLzss, copy, (int)sizeof(copy)));
+
+    uint8_t stated[] = {1, 0, 0, 0, 0x00, 'a'};
+    CHECK(unpacksTo(gtLzss, stated, (int)sizeof(stated), "a", 1));
+    stated[0] = 0;
+    CHECK(refuses(gtLzss, stated, (int)sizeof(stated))); /* a stated size of 0 */
+
+    /* one literal, then copies of 18 at distance 1 to a byte past 16 MB: decoded
+     * when it states 16 MB, refused when it states that byte too */
+    enum { LIMIT = 16 << 20, COPIES = (LIMIT + 17) / 18, ITEMS = 1 + COPIES,
+           STREAM = 4 + (ITEMS + 7) / 8 + 1 + 2 * COPIES };
+    uint8_t* stream = malloc(STREAM);
+    uint8_t* want = malloc(LIMIT);
+    CHECK(stream != NULL && want != NULL);
+    if (stream != NULL && want != NULL) {
+        uint8_t* p = stream + 4;
+        *p++ = 0xFE;
+        *p++ = 'a';
+        for (int i = 1; i < ITEMS; i++, p += 2) {
+            if (i % 8 == 0) *p++ = 0xFF;
+            put16(p, 0xF001);
+        }
+        CHECK(p == stream + STREAM);
+        memset(want, 'a', LIMIT);
+        put32(stream, LIMIT);
+        CHECK(unpacksTo(gtLzss, stream, STREAM, want, LIMIT));
+        put32(stream, LIMIT + 1);
+        CHECK(refuses(gtLzss, stream, STREAM));
+    }
+    free(stream);
+    free(want);
+}
+
+/* A 13-byte-glyph font's header; `each`: the bytes +6 counts for a glyph. */
+static void j2cHeader(uint8_t* font, int count, int start, int lead, int first, int each) {
+    memset(font, 0, 14);
+    put16(font, (uint32_t)count);
+    put16(font + 2, (uint32_t)start);
+    put16(font + 4, (uint32_t)lead);
+    put16(font + 6, (uint32_t)((lead - first) * each));
+    put16(font + 12, (uint32_t)first);
+}
+
+/* gtFontUnpackJ2c on sizes that cut a glyph and on headers with one fault. */
+static void j2cFontBounds(void) {
+    enum { COUNT = 5, SIZE = 14 + 13 * COUNT, FOUR = 14 + 13 * 4 };
+    uint8_t font[SIZE] = {0}, want[14 + 22 * COUNT] = {0};
+    j2cHeader(font, COUNT, 14, 0x12, 0x10, 13);
+    j2cHeader(want, COUNT, 14, 0x12, 0x10, 22);
+    for (int g = 0; g < COUNT; g++) {
+        for (int r = 0; r < 10; r++) { /* (the eleventh row stays empty) */
+            int low = g * 40 + r * 3 + 1, high = (g + r) & 3;
+            uint8_t* group = font + 14 + 13 * g + r / 4 * 5;
+            group[0] |= (uint8_t)(high << (2 * (r % 4)));
+            group[1 + r % 4] = (uint8_t)low;
+            put16(want + 14 + 22 * g + 2 * r, (uint32_t)(low | high << 14));
+        }
+    }
+    CHECK(unpacksTo(gtFontUnpackJ2c, font, SIZE, want, 14 + 22 * COUNT));
+    /* four glyphs, then none, 1 and 12 bytes of the fifth, which are dropped */
+    CHECK(unpacksTo(gtFontUnpackJ2c, font, FOUR, want, 14 + 22 * 4));
+    CHECK(unpacksTo(gtFontUnpackJ2c, font, FOUR + 1, want, 14 + 22 * 4));
+    CHECK(unpacksTo(gtFontUnpackJ2c, font, FOUR + 12, want, 14 + 22 * 4));
+
+    CHECK(refuses(gtFontUnpackJ2c, font, 13)); /* less than the header */
+    j2cHeader(font, COUNT, 13, 0x12, 0x10, 13);
+    CHECK(refuses(gtFontUnpackJ2c, font, SIZE)); /* the glyphs inside the header */
+    j2cHeader(font, COUNT, SIZE, 0x12, 0x10, 13);
+    CHECK(refuses(gtFontUnpackJ2c, font, SIZE)); /* the glyphs at the end */
+    j2cHeader(font, COUNT, 14, 0x10, 0x10, 13);
+    CHECK(refuses(gtFontUnpackJ2c, font, SIZE)); /* no code before the lead */
+    j2cHeader(font, COUNT, 14, 0x100, 0x10, 13);
+    CHECK(refuses(gtFontUnpackJ2c, font, SIZE)); /* a lead that is no byte */
+    j2cHeader(font, COUNT, 14, 0x12, 0x10, 13);
+    CHECK(unpacksTo(gtFontUnpackJ2c, font, SIZE, want, 14 + 22 * COUNT)); /* the header put back */
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: gametexttest DIR [US-DISC1 [JP-DISC1 [ATELIER-DISC1|- [HELSIONIUM-DISC1]]]]\n");
@@ -806,12 +1680,20 @@ int main(int argc, char** argv) {
     SDL_CreateDirectory(argv[1]);
     fonts();
     fontSnapshots();
+    blankWithoutCode();
     j2cFont();
+    j2cFontBounds();
+    lzssStreams();
     tables();
     packs(argv[1]);
     ownFont(argv[1]);
+    markedPack(argv[1]);
+    brokenUtf8(argv[1]);
+    repeatedKeys(argv[1]);
+    windowSizes(argv[1]);
     proportionalPrint();
     pictureSnapshots();
+    pictureBounds();
     picturePngs(argv[1]);
     statusLabels();
     for (int i = 2; i < argc && i <= 3; i++) roundTrip(argv[1], argv[i]); /* US disc 1, JP disc 1 */

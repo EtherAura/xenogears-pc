@@ -110,6 +110,7 @@ from typing import Callable
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import engine_diff as ed  # noqa: E402 (the scenes' pads, the logs' comparison)
+import payloadcheck  # noqa: E402 (a build cache's options as CMake reads them)
 import statecheck as sc  # noqa: E402 (the state format, the scenes, the discs)
 import xgrun  # noqa: E402 (the headless run)
 
@@ -462,7 +463,7 @@ def holds_both_releases(exe: Path) -> bool:
     The section tags identify the parts even if their schemas are missing.
     """
     if (exe.parent / "CMakeCache.txt").is_file():
-        return holds_both(exe) and cache_value(exe.parent, "XG_BOTH_RELEASES") == "ON"
+        return holds_both(exe) and cache_flag(exe.parent, "XG_BOTH_RELEASES")
     import state_schema
 
     try:
@@ -512,7 +513,7 @@ def resolve_builds(path: Path, region: str | None = None, region_default: str | 
             if exe.is_file():
                 found.append(exe)
     else:
-        if cache_value(path, "XG_ENGINE_PART") == "ON":
+        if cache_flag(path, "XG_ENGINE_PART"):
             raise CorpusError(f"{path}: the Enhanced engine's half of a build with both engines, which has no "
                               f"executable to run: give the build around it ({path.parent})")
         for name in ENGINES.values():
@@ -580,6 +581,12 @@ def cache_value(folder: Path, name: str) -> str | None:
         if m:
             return m.group(1)
     return None
+
+
+def cache_flag(folder: Path, name: str) -> bool:
+    """Whether an on/off option of a CMake build folder is on. The cache keeps the text the option was given, so it
+    is read whole and by CMake's if() rules (ON, TRUE, 1, yes ...). No cache there, or no such option in it: off."""
+    return payloadcheck.cmake_flag_enabled(payloadcheck.cache_value(folder, name) or "")
 
 
 def cache_region(path: Path) -> str | None:
@@ -891,7 +898,7 @@ def make_case(build: Build, case: Case, work: Path, discs: Path | None, verify: 
     where = f"{build.config}/{case.id}"
     if code != 0:
         raise CorpusError(f"{where}: the writer exited {code} ({state_failure_detail(log, code)})")
-    saved = re.search(r"state: saving \S*slot1\.xgs at vblank (\d+)", log)
+    saved = re.search(r"state: saving (?:[^\r\n]*[/\\])?slot1\.xgs at vblank (\d+)", log)
     slot = states / "slot1.xgs"
     if not saved or not slot.is_file() or "State saved (slot 1)" not in log:
         reason = next((line.removeprefix("state: ") for line in reversed(state_lines(log))

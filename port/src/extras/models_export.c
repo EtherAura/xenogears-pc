@@ -24,7 +24,10 @@
  *   - Colours (COLOR_0): a model without a skeleton keeps the colours its
  *     set-up gave its primitives (the archive's own, or lit once); a
  *     skeleton's parts, which the game lights as they move, get white on
- *     textured polygons and the archive's colour on the others.
+ *     textured polygons and the archive's colour on the others (lit once
+ *     where the set-up keeps no other: gouraud ones without a stored colour).
+ *     COLOR_0 is linear: the game's display values are converted
+ *     (modelLinearColour).
  *   - Animations: each program played from a fresh build, every live rig's
  *     translation, rotation and scale sampled at every game tick
  *     (XgExportOptions.tickRate). Translation/rotation interpolate linearly;
@@ -47,6 +50,7 @@
 #include "common.h"
 #include "main/model.h"
 #include "model_packet.h"
+#include "model_trs.h"
 #include "models.h"
 #include "writers.h"
 
@@ -207,7 +211,12 @@ static int blockMesh(Ctx* c, const XgScenePart* part, const char* name, const Mo
     memset(batches, 0, sizeof(batches));
     u8* mb = blk->m10_meshBlocks;
     u8* prim = part->prims;
-    u8* dl = blk->m14_displayList;
+    /* The Gear loaders cut the display list off after the set-up (initModel5):
+     * only Battling's parts keep theirs. The others' colours are in the
+     * block's instance data. */
+    int battling = part->rig == XG_RIG_BATTLING;
+    u8* dl = battling ? blk->m14_displayList : NULL;
+    const uint8_t* stored = part->mecha && !battling ? blk->m18_instanceData : NULL;
     for (int g = 0; g < blk->m6_numMeshBlocks; g++) {
         int type = mb[0], polys = *(u16*)(mb + 2);
         if (type > 16) {
@@ -219,7 +228,7 @@ static int blockMesh(Ctx* c, const XgScenePart* part, const char* name, const Mo
             while (takesControlWords(type) && dl != NULL && (dl[3] == 0xC4 || dl[3] == 0xC8)) {
                 dl += 4;
             }
-            u8* attr = dl;
+            const uint8_t* attr = battling ? dl : modelInstanceColour(type, &stored);
             if (dl != NULL) {
                 dl += polyRenderDefs[type].displayListSize;
             }
@@ -262,12 +271,22 @@ static int blockMesh(Ctx* c, const XgScenePart* part, const char* name, const Mo
                         if (p.textured && p.raw) {
                             col[0] = col[1] = col[2] = 1;
                         }
-                    } else if (p.textured || attr == NULL) {
+                    } else if (p.textured || (battling && attr == NULL)) {
                         col[0] = col[1] = col[2] = 1;
-                    } else {
+                    } else if (attr != NULL) {
                         col[0] = attr[0] / 255.0f;
                         col[1] = attr[1] / 255.0f;
                         col[2] = attr[2] / 255.0f;
+                    } else {
+                        /* None stored (an arena, types 4 and 12): the set-up
+                         * copied the archive's into the primitive (a gouraud
+                         * polygon's: lit once). */
+                        col[0] = p.r[gi] / 255.0f;
+                        col[1] = p.g[gi] / 255.0f;
+                        col[2] = p.b[gi] / 255.0f;
+                    }
+                    for (int ch = 0; ch < 3; ch++) {
+                        col[ch] = modelLinearColour(col[ch]);
                     }
                     col[3] = !p.textured && p.semi ? 0.5f : 1.0f;
                     if (!batchVertex(&batches[b], pos, vert, (p.u[vi] + 0.5f) / 256.0f, (p.v[vi] + 0.5f) / 256.0f, col)) {
@@ -336,63 +355,13 @@ static int blockMesh(Ctx* c, const XgScenePart* part, const char* name, const Mo
 
 /* ---- transforms ------------------------------------------------------------------------------ */
 
-/* Rotation and scale of rows m (the GTE's: out = m . v): scale per column,
- * the rotation as a unit quaternion (x, y, z, w). */
-static void decompose(const float m[3][3], float q[4], float s[3]) {
-    float r[3][3];
-    for (int j = 0; j < 3; j++) {
-        s[j] = sqrtf(m[0][j] * m[0][j] + m[1][j] * m[1][j] + m[2][j] * m[2][j]);
-        for (int i = 0; i < 3; i++) {
-            r[i][j] = s[j] > 1e-6f ? m[i][j] / s[j] : (i == j ? 1.0f : 0.0f);
-        }
-    }
-    float det = r[0][0] * (r[1][1] * r[2][2] - r[1][2] * r[2][1]) - r[0][1] * (r[1][0] * r[2][2] - r[1][2] * r[2][0]) +
-                r[0][2] * (r[1][0] * r[2][1] - r[1][1] * r[2][0]);
-    if (det < 0) {
-        s[0] = -s[0];
-        for (int i = 0; i < 3; i++) {
-            r[i][0] = -r[i][0];
-        }
-    }
-    float tr = r[0][0] + r[1][1] + r[2][2];
-    if (tr > 0) {
-        float k = sqrtf(tr + 1.0f) * 2;
-        q[3] = 0.25f * k;
-        q[0] = (r[2][1] - r[1][2]) / k;
-        q[1] = (r[0][2] - r[2][0]) / k;
-        q[2] = (r[1][0] - r[0][1]) / k;
-    } else if (r[0][0] > r[1][1] && r[0][0] > r[2][2]) {
-        float k = sqrtf(1.0f + r[0][0] - r[1][1] - r[2][2]) * 2;
-        q[3] = (r[2][1] - r[1][2]) / k;
-        q[0] = 0.25f * k;
-        q[1] = (r[0][1] + r[1][0]) / k;
-        q[2] = (r[0][2] + r[2][0]) / k;
-    } else if (r[1][1] > r[2][2]) {
-        float k = sqrtf(1.0f + r[1][1] - r[0][0] - r[2][2]) * 2;
-        q[3] = (r[0][2] - r[2][0]) / k;
-        q[0] = (r[0][1] + r[1][0]) / k;
-        q[1] = 0.25f * k;
-        q[2] = (r[1][2] + r[2][1]) / k;
-    } else {
-        float k = sqrtf(1.0f + r[2][2] - r[0][0] - r[1][1]) * 2;
-        q[3] = (r[1][0] - r[0][1]) / k;
-        q[0] = (r[0][2] + r[2][0]) / k;
-        q[1] = (r[1][2] + r[2][1]) / k;
-        q[2] = 0.25f * k;
-    }
-    float len = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-    for (int i = 0; i < 4; i++) {
-        q[i] = len > 0 ? q[i] / len : (i == 3 ? 1.0f : 0.0f);
-    }
-}
-
 typedef struct {
     float t[3], r[4], s[3];
 } Trs;
 
 static Trs boneTrs(const XgSceneBone* b) {
     Trs x;
-    decompose(b->m, x.r, x.s);
+    modelDecompose(b->m, x.r, x.s);
     memcpy(x.t, b->t, sizeof(x.t));
     if (!b->enabled) {
         x.s[0] = x.s[1] = x.s[2] = 0;
@@ -754,7 +723,7 @@ int xgSceneExportGlb(XgScene* s, const char* path, const XgExportOptions* o, cha
             char name[32];
             float rotation[4], scale[3];
             snprintf(name, sizeof(name), "part%d", k);
-            decompose(parts[k].m, rotation, scale);
+            modelDecompose(parts[k].m, rotation, scale);
             if (!parts[k].enabled) memset(scale, 0, sizeof(scale));
             morph->node = xgGltfAddNode(c.g, name, mesh, top, parts[k].t, rotation, scale);
             if (morph->node < 0) { snprintf(c.why, sizeof(c.why), "cannot add static part"); ok = 0; break; }

@@ -35,8 +35,9 @@
 # check, each listed by its message id;
 # warnings and best practices are reported only. That needs the emulator, KVM and the system images
 # the tool names; a failed or impossible start writes nothing to --out. --no-start-check skips it, for a
-# build that is not handed out; --no-validation makes the starts without the layer. The signing
-# certificate's SHA-256 digest is printed last, one line per APK.
+# build that is not handed out; --no-validation makes the starts without the layer. Both staged
+# APKs must verify and yield their signing certificate's SHA-256 digest before the APKs and
+# checksums are installed in --out. The digests are printed last, one line per APK.
 #
 # Keeps each library's symbols in --symbols (default: --cache's android-symbols folder), in a folder
 # per version: the APKs' libraries are stripped, and the crash report the app offers after a crash
@@ -198,14 +199,21 @@ else
     echo "build-android-release.sh: warning: no symbols kept for $VERSION (above); its crash reports' frames stay unnamed" >&2
 fi
 apksigner="${ANDROID_HOME:-$HOME/Android/sdk}/build-tools/36.1.0/apksigner"
+staging=$(mktemp -d "$OUT/.android-release.XXXXXXXX")
+trap 'rm -rf -- "$staging"' EXIT
 for abi in arm64-v8a x86_64; do
     name="xenogears-pc-$VERSION-android-$abi.apk"
-    cp "$apks/app-$abi-release.apk" "$OUT/$name"
-    (cd "$OUT" && sha256sum "$name" > "$name.sha256")
+    cp "$apks/app-$abi-release.apk" "$staging/$name"
+    (cd "$staging" && sha256sum "$name" > "$name.sha256")
 done
+summaries=()
 for abi in arm64-v8a x86_64; do
     name="xenogears-pc-$VERSION-android-$abi.apk"
-    digest=$("$apksigner" verify --print-certs "$OUT/$name" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+    digest=$("$apksigner" verify --print-certs "$staging/$name" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
     [ -n "$digest" ] || die "$name: apksigner printed no certificate digest"
-    echo "$name: versionName $VERSION, versionCode $CODE, certificate SHA-256 $digest"
+    summaries+=("$name: versionName $VERSION, versionCode $CODE, certificate SHA-256 $digest")
 done
+for name in "${names[@]}"; do
+    mv -T -- "$staging/$name" "$OUT/$name"
+done
+printf '%s\n' "${summaries[@]}"

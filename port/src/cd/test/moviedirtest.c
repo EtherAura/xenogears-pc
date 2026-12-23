@@ -12,7 +12,13 @@
  *   b  a well-formed directory, its last clip the last entry before the terminator, is accepted
  *   c  a source whose last whole frame is numbered 0x7FFFFFFF: no signed overflow looking for the
  *      running disc's next frame (built with -fsanitize=signed-integer-overflow where available);
- *      the fallback is the running movie's end */
+ *      the fallback is the running movie's end
+ *   d  a source shorter than the running movie and without a whole frame: its sectors, then the
+ *      running disc's own from the same place on, the movie's last frames whole
+ *   e  movieVideoProbe asked again and again, as a menu row drawn every frame does: an image that
+ *      cannot be compared is verified once (cdVerifyImage's calls are counted) and then answered from
+ *      memory, until a disc of the drive or the running release changes; 32 such paths are held, the
+ *      oldest gives way, and one too long to be held whole is not held */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -97,7 +103,12 @@ int cdReadImageIndex(CdDisc* disc, int textSource, CdImageInfo* info, uint8_t ta
     info->entries = count;
     return 1;
 }
-int cdDiscIsJapanese(void) { return 0; }
+/* What case e sets: the running release and the drive's two images ("" none), in buffers that stay
+ * the same ones as swap.c's do; and cdVerifyImage's calls. */
+static int japanese, verifyCalls;
+static char drive[2][16];
+
+int cdDiscIsJapanese(void) { return japanese; }
 int regionalSubtitlesEnabled(void) { return 0; }
 int netplayActive(void) { return 0; }
 int gameTextSource(int category) {
@@ -105,15 +116,17 @@ int gameTextSource(int category) {
     return 0;
 }
 int cdVerifyImage(const char* path, CdImageInfo* info, char* why, size_t size) {
-    (void)path;
-    (void)info;
-    snprintf(why, size, "not in this test");
-    return 0;
+    verifyCalls++;
+    if (discOpen(path) == NULL) {
+        snprintf(why, size, "not in this test");
+        return 0;
+    }
+    memset(info, 0, sizeof(*info));
+    info->disc = 1;
+    snprintf(info->region, sizeof(info->region), "US");
+    return 1;
 }
-const char* cdSwapPath(int which) {
-    (void)which;
-    return NULL;
-}
+const char* cdSwapPath(int which) { return drive[which != 0][0] ? drive[which != 0] : NULL; }
 void xgStateIo(XgState* s, const char* tag, void* p, size_t n) {
     (void)s;
     (void)tag;
@@ -258,6 +271,116 @@ static void caseC(void) {
     movieVideoEnd();
 }
 
+/* good.bin's clip 1 (at 20): CLIP_SECTORS data sectors, no video. */
+static void caseD(void) {
+    use("good.bin");
+    begin(1);
+    EXPECT('d', mv.active && mv.srcBegin == 20 && mv.srcSectors == CLIP_SECTORS, "clip 1: active %d from %d+%d",
+           mv.active, mv.srcBegin, mv.srcSectors);
+    movieVideoSeek(RUN_BASE);
+    for (int i = 0; i < RUN_SECTORS; i++) {
+        int lba = RUN_BASE + i;
+        uint8_t raw[RAW];
+        memcpy(raw, runningSectors[lba], RAW);
+        movieVideoSector(lba, raw);
+        if (i < CLIP_SECTORS) {
+            EXPECT('d', !memcmp(raw, runningSectors[lba], 16) && !memcmp(raw + 16, goodSectors[20 + i] + 16, RAW - 16),
+                   "sector %d is not the source's %d (%c)", lba, 20 + i, raw[TAG]);
+            continue;
+        }
+        EXPECT('d', !memcmp(raw, runningSectors[lba], RAW), "sector %d changed", lba);
+        int frame = -1, part = -1, video = strSector(raw, &frame, &part);
+        EXPECT('d', video && frame == i / PER_FRAME + 1 && part == i % PER_FRAME,
+               "sector %d: video %d, frame %d part %d, not frame %d part %d", lba, video, frame, part,
+               i / PER_FRAME + 1, i % PER_FRAME);
+    }
+    movieVideoEnd();
+}
+
+static void insert(int which, const char* path) { snprintf(drive[which], sizeof(drive[which]), "%s", path); }
+
+/* The answer once the comparison thread is done with it (5 seconds at most, then still -1). */
+static int compared(const char* path) {
+    int r = movieVideoProbe(path);
+    for (int i = 0; r < 0 && i < 500; i++) {
+        SDL_Delay(10);
+        r = movieVideoProbe(path);
+    }
+    return r;
+}
+
+static void caseE(void) {
+    enum { ASKS = 20, HELD = 32 };
+    /* 1: no disc in the drive */
+    int zeros = 0;
+    verifyCalls = 0;
+    for (int i = 0; i < ASKS; i++) zeros += movieVideoProbe("good.bin") == 0;
+    EXPECT('e', zeros == ASKS, "a refused image: 0 in %d of %d asks", zeros, ASKS);
+    EXPECT('e', verifyCalls == 1, "a refused image asked %d times: verified %d times", ASKS, verifyCalls);
+
+    /* 2: two of them in turn */
+    zeros = verifyCalls = 0;
+    for (int i = 0; i < ASKS; i++) zeros += (movieVideoProbe("max.bin") == 0) + (movieVideoProbe("term.bin") == 0);
+    EXPECT('e', zeros == 2 * ASKS, "two refused images: 0 in %d of %d asks", zeros, 2 * ASKS);
+    EXPECT('e', verifyCalls == 2, "two refused images asked %d times each: verified %d times", ASKS, verifyCalls);
+
+    /* 3: a disc to compare with goes in */
+    insert(0, "max.bin");
+    verifyCalls = 0;
+    int r = movieVideoProbe("good.bin");
+    EXPECT('e', r == -1 && verifyCalls == 2, "good.bin with max.bin in the drive: %d, %d verified", r, verifyCalls);
+    r = compared("good.bin");
+    EXPECT('e', r == 1, "good.bin compared with max.bin: %d", r);
+
+    /* 4: the running release changes */
+    japanese = 1;
+    verifyCalls = 0;
+    r = movieVideoProbe("term.bin");
+    EXPECT('e', r == 0 && verifyCalls == 1, "a US image under the Japanese release: %d, %d verified", r, verifyCalls);
+    japanese = 0;
+    verifyCalls = 0;
+    r = movieVideoProbe("term.bin");
+    EXPECT('e', r == -1 && verifyCalls == 2, "the same under the US release: %d, %d verified", r, verifyCalls);
+    r = compared("term.bin");
+    EXPECT('e', r == 0, "term.bin, its directory refused, compared: %d", r);
+
+    /* 5: the drive's own disc is refused; then its other disc changes, then the first, in its buffer */
+    verifyCalls = 0;
+    r = movieVideoProbe("max.bin");
+    EXPECT('e', r == 0 && verifyCalls == 1, "the drive's own disc: %d, %d verified", r, verifyCalls);
+    insert(1, "none.bin");
+    verifyCalls = 0;
+    r = movieVideoProbe("max.bin");
+    EXPECT('e', r == 0 && verifyCalls == 2, "the same with another second disc: %d, %d verified", r, verifyCalls);
+    insert(0, "good.bin");
+    verifyCalls = 0;
+    r = movieVideoProbe("max.bin");
+    EXPECT('e', r == -1 && verifyCalls == 2, "max.bin with good.bin in the drive: %d, %d verified", r, verifyCalls);
+    r = compared("max.bin");
+    EXPECT('e', r == 1, "max.bin compared with good.bin: %d", r);
+
+    /* 6: one more than are held: the first gives way, the others stay */
+    char path[4097];
+    verifyCalls = 0;
+    for (int i = 0; i < 2 * HELD + 1; i++) {
+        snprintf(path, sizeof(path), "refused%d.bin", i <= HELD ? i : i - HELD);
+        movieVideoProbe(path);
+    }
+    EXPECT('e', verifyCalls == HELD + 1, "%d refused images, all but the first asked twice: verified %d times",
+           HELD + 1, verifyCalls);
+    movieVideoProbe("refused0.bin");
+    EXPECT('e', verifyCalls == HELD + 2, "the first again: verified %d times in all", verifyCalls);
+
+    /* 7: a path too long to be held whole is not taken for its beginning */
+    memset(path, 'x', sizeof(path) - 1);
+    path[sizeof(path) - 1] = '\0';
+    movieVideoProbe(path);
+    path[sizeof(path) - 2] = '\0';
+    verifyCalls = 0;
+    movieVideoProbe(path);
+    EXPECT('e', verifyCalls == 1, "the beginning of a refused path: verified %d times", verifyCalls);
+}
+
 int main(int argc, char** argv) {
     (void)argc;
     (void)argv;
@@ -267,6 +390,8 @@ int main(int argc, char** argv) {
     caseA();
     caseB();
     caseC();
+    caseD();
+    caseE();
     printf("moviedirtest: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

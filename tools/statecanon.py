@@ -695,6 +695,7 @@ class Encoder:
     def __init__(self, schema: Schema):
         self.s = schema
         self.warn = Counter()
+        self.section_chunks = set()  # the document names a section's variables, not the chunk they came from
         self.heap = None      # the heap's blocks (encode_heap), for pointers into them
         self.heap_lo = []
         self.arena = None     # the sound arena's (arena_blocks)
@@ -1559,6 +1560,7 @@ def encode(state: Path, schema: Schema, heap: bool = True, infer: bool = False) 
                 raw.append({"tag": tag, **position, "b64": base64.b64encode(bytes(data)).decode(),
                             "why": "section not in schema"})
                 continue
+            enc.section_chunks.add((tag, occurrence))
             lo, hi = sec
             mask = bytearray(size)
             for v in schema.vars:
@@ -1776,11 +1778,12 @@ def decode(doc: dict, schema: Schema, template: Path, stackless: bool = False,
 
 
 def write_state(template: Path, body: bytes, out: Path, key: Path | None = None) -> None:
-    """A raw state file: the template's header and thumbnail, this body stored unpacked. key: a test's key file
-    (statecheck.test_key; made when missing), whose MAC the file then carries, so that the game run with
+    """A raw state file with the template's header and thumbnail and this body stored unpacked. Drop the template's
+    exact moment, which the game would try before this body. key: a test's key file (statecheck.test_key, made
+    when missing), whose MAC the file then carries, so that the game run with
     XG_STATE_KEY naming the same file loads it raw (xg-89ft.5: a state without its MAC only converts, and a
     converted one, stackless, has nothing to convert from). Never an installation's state.key."""
-    data = template.read_bytes()
+    data = sc.without_exact(template.read_bytes())
     thumb_packed = struct.unpack_from("<I", data, 216)[0]
     head = bytearray(data[:sc.HEADER_SIZE])
     thumb = data[sc.HEADER_SIZE:sc.HEADER_SIZE + thumb_packed]
@@ -1835,27 +1838,53 @@ def masked_heap(schema: Schema, body: bytes) -> bytes:
     return bytes(out)
 
 
+def chunk_spans(body: bytes) -> dict:
+    """Chunk offsets and sizes by the same (tag, occurrence) as chunk_records."""
+    spans = {}
+    seen = Counter()
+    for tag, o, n in sc.chunks(body):
+        spans[tag, seen[tag]] = (o, n)
+        seen[tag] += 1
+    return spans
+
+
+def chunk_name(key, keys) -> str:
+    tag, occurrence = key
+    return f"{tag}[{occurrence}]" if occurrence or (tag, 1) in keys else tag
+
+
+def paired_chunks(ca: dict, cb: dict, lines: list):
+    """Yield offsets only for equal-sized pairs. Report missing chunks and size differences in lines."""
+    keys = ca | cb
+    for key in keys:
+        name = chunk_name(key, keys)
+        if key not in ca or key not in cb:
+            lines.append(f"  {name}: missing in {'A' if key not in ca else 'B'}")
+            continue
+        o, n = ca[key]; p, size = cb[key]
+        if n != size:
+            lines.append(f"  {name}: size mismatch ({n} vs {size} bytes)")
+            continue
+        yield key[0], name, o, p, n
+
+
 def compare(a: bytes, b: bytes, schema: Schema, limit=12) -> list[str]:
     a, b = masked_heap(schema, a), masked_heap(schema, b)
-    ca = {t: (o, n) for t, o, n in sc.chunks(a)}
-    cb = {t: (o, n) for t, o, n in sc.chunks(b)}
     lines, where = [], Counter()
-    for tag, (o, n) in ca.items():
-        if tag not in cb or cb[tag][1] != n:
-            lines.append(f"  {tag}: missing or another size"); continue
-        x = a[o:o + n]; y = b[cb[tag][0]:cb[tag][0] + n]
+    for tag, name, o, p, n in paired_chunks(chunk_spans(a), chunk_spans(b), lines):
+        x = a[o:o + n]; y = b[p:p + n]
         if x == y:
             continue
         diff = [i for i in range(n) if x[i] != y[i]]
-        m = re.fullmatch(r"mem\.(\w+)\.(data|bss)", tag)
-        if m:
-            lo = schema.sections[f"{m.group(1)}.{m.group(2)}"][0]
+        section = schema.sections.get(tag[4:]) if tag.startswith("mem.") else None
+        if section is not None:
+            lo = section[0]
             diff = [i for i in diff if not any(a <= lo + i < b for a, b in schema.scratch)]
             for i in diff:
                 v = schema.var_at(lo + i)
-                where[f"{tag} {v['name'] if v else '(no variable)'}"] += 1
+                where[f"{name} {v['name'] if v else '(no variable)'}"] += 1
         else:
-            where[tag] += len(diff)
+            where[name] += len(diff)
     for k, n in where.most_common(limit):
         lines.append(f"  {k}: {n} bytes differ")
     if len(where) > limit:
@@ -1871,34 +1900,60 @@ def field_path(schema: Schema, var, off: int) -> str:
 
 def crosscheck(a_state: Path, a: Schema, b_state: Path, b: Schema, limit=25) -> tuple[list[str], dict]:
     """A's state, encoded with A's schema and decoded with B's, against B's own state at the same moment:
-    every chunk P1 encodes must come out as B has it. The raw chunks (heap, stack: P2, P3/P4) are left out."""
+    every typed chunk must come out as B has it. Raw chunks are left out. Missing or unequal-sized chunks
+    each get a line and contribute no bytes to checked or differing."""
     doc, enc = encode(a_state, a)
     doc = json.loads(json.dumps(doc))
     body, dec = decode(doc, b, b_state, writer=a)
     _, bbody = sc.read_state(b_state)
     body, bbody = masked_heap(b, body), masked_heap(b, bbody)
-    raw_tags = {r["tag"] for r in doc["raw"] if r["why"].startswith(("same build", "part not"))}
-    ca = {t: (o, n) for t, o, n in sc.chunks(body)}
-    where = Counter(); checked = 0
-    for tag, o, n in sc.chunks(bbody):
-        if tag in raw_tags or tag not in ca:
+    raw = {key for key, r in chunk_records(doc["raw"], "tag").items()
+           if r["why"].startswith(("same build", "part not", "section not"))}
+    typed = set(chunk_records((r for r in doc["records"] if "part" in r), "part")) | enc.section_chunks
+    if doc.get("heap"):
+        typed.add(("mem.heap", 0))
+
+    # Decode follows B's template, leaving zeroes for absent parts and omitting A's extra parts entirely.
+    # Match B's tags to the writer's before counting a decoded chunk as present.
+    decoded = chunk_spans(body)
+    ca, cb, matched = {}, {}, set()
+    for key, span in chunk_spans(bbody).items():
+        tag, occurrence = key
+        m = re.fullmatch(r"mem\.(\w+)\.(data|bss)", tag)
+        source = (dec.rules.tag_source(tag) if dec.rules is not None and not m else tag, occurrence)
+        if source in raw:
             continue
-        x = body[ca[tag][0]:ca[tag][0] + n]; y = bbody[o:o + n]
+        if source in typed:
+            matched.add(source)
+            if key in decoded:
+                ca[key] = decoded[key]
+        elif tag.startswith("mem."):
+            if tag[4:] not in b.sections:
+                continue
+        else:
+            pt = part_target(b, tag)
+            if pt is None or (b.size(pt[2]) != span[1] and part_array(b, tag, span[1]) is None):
+                continue
+        cb[key] = span
+    lines = [f"  {chunk_name(key, typed)}: missing in B" for key in sorted(typed - matched)]
+    where = Counter(); checked = 0
+    for tag, name, o, p, n in paired_chunks(ca, cb, lines):
+        x = body[o:o + n]; y = bbody[p:p + n]
         checked += n
         if x == y:
             continue
-        m = re.fullmatch(r"mem\.(\w+)\.(data|bss)", tag)
-        lo = b.sections[f"{m.group(1)}.{m.group(2)}"][0] if m else None
+        section = b.sections.get(tag[4:]) if tag.startswith("mem.") else None
+        lo = section[0] if section is not None else None
         for i in range(n):
             if x[i] != y[i]:
                 if lo is not None and any(sa <= lo + i < sb for sa, sb in b.scratch):
                     continue
                 if lo is not None:
                     v = b.var_at(lo + i)
-                    where[field_path(b, v, lo + i - v["addr"]) if v else f"{tag} (outside variables)"] += 1
+                    where[field_path(b, v, lo + i - v["addr"]) if v else f"{name} (outside variables)"] += 1
                 else:
-                    where[tag] += 1
-    lines = [f"  {k}: {n} bytes" for k, n in where.most_common(limit)]
+                    where[name] += 1
+    lines.extend(f"  {k}: {n} bytes" for k, n in where.most_common(limit))
     if len(where) > limit:
         lines.append(f"  ... {len(where) - limit} more places")
     return lines, {"checked": checked, "differing": sum(where.values()), "encode": dict(enc.warn), "decode": dict(dec.warn)}
@@ -2542,6 +2597,12 @@ def put_element(dec: "Decoder", tid, v, buf, off, counted, wt=None):
             dec.put(tid, v, buf, off, wt)
             return
         of = dec.s.types[a["type"]]["of"]; es = dec.s.size(of); base = off + a["off"]
+        w = av.get("w") if isinstance(av, dict) else None
+        if w and w != es and dec.s.types.get(of, {}).get("k") == "int":
+            # As in putList, counted integers use the reader's signedness, both in the struct and in the tail.
+            b = bytes.fromhex(av["x"]); n = min(w, 8)
+            signed = dec.s.types[of].get("signed", False) and w <= 8
+            av = [int.from_bytes(b[j * w:j * w + n], "little", signed=signed) for j in range(len(b) // w)]
         first = dict(v)
         if isinstance(av, dict):
             first[key] = {"x": av["x"][:2 * es], "w": es}
@@ -2561,11 +2622,22 @@ def put_element(dec: "Decoder", tid, v, buf, off, counted, wt=None):
 
 def decode_heap(h: dict, schema: Schema, dec: "Decoder", heap_size: int) -> bytearray:
     heap_lo = schema.regions["heapArena"][0]
+    # Check the whole reader layout first: a slice assignment in put_parts can grow the bytearray.
+    for k, b in enumerate(dec.heap):
+        data = b["data"] - heap_lo
+        if data < HEAP_HEADER:
+            raise SystemExit(f"statecanon: heap block {k} header needs {HEAP_HEADER} bytes before its data, "
+                             f"{data} available in mem.heap")
+        if data > heap_size:
+            what = "end marker" if b.get("end") else f"block {k}"
+            raise SystemExit(f"statecanon: heap {what} header needs {data} bytes in mem.heap, {heap_size} available")
+        needed = data + b["size"]
+        if needed > heap_size:
+            raise SystemExit(f"statecanon: heap block {k} payload needs {needed} bytes in mem.heap, {heap_size} available")
+
     buf = bytearray(heap_size)
     for k, b in enumerate(dec.heap):
         hdr = b["data"] - HEAP_HEADER - heap_lo
-        if hdr < 0 or hdr + HEAP_HEADER > heap_size:
-            dec.warn["heap block outside the arena"] += 1; continue
         if b.get("end"):
             rec = b.get("rec", {})
             buf[hdr:hdr + 8] = (dec.pointer(rec.get("next")) & MASK64).to_bytes(8, "little")

@@ -3,7 +3,7 @@
 
     python tools/l10n.py extract [--out FILE.pot]   # the English strings (msgids) in the sources
     python tools/l10n.py check [PO...]              # validate catalogs (default: port/src/ui/lang/*.po)
-    python tools/l10n.py update PO                  # add new msgids (empty), mark gone ones obsolete
+    python tools/l10n.py update PO                  # in place: add new msgids (empty), mark gone ones obsolete
     python tools/l10n.py missing PO                 # msgids without a translation, one per line
     python tools/l10n.py chars PO...                # the characters a catalog needs beyond ASCII
     python tools/l10n.py embed OUT.h PO...          # the build: built-in catalogs as C++ data
@@ -50,6 +50,19 @@ no order a tool could follow), removed ones may go, and an edited entry may
 be rewrapped; comment lines are not compared. A moved or rewrapped entry is
 an error. Without a committed copy (no git history, or a new catalog) the
 layout is not compared.
+
+update edits the catalog's text in place, so its result passes that check: an
+entry it has no reason to change stays byte for byte (place, wrapping,
+comments; its "#:" references too, even when out of date), and with nothing to
+change the file is not written. A string with no entry is added, untranslated,
+right after the entry of the nearest string before it in the sources' order
+(extract's) that is live in the catalog, or after the header when there is
+none; new neighbours so stand in the sources' order. An entry whose string is
+gone becomes obsolete where it stands ("#~ " before its lines, its "#:" lines
+dropped), or is removed when it has no translation; one marked "#. runtime"
+(a string the extraction cannot see) is left alone. An obsolete entry whose
+string is back becomes live again where it stands, unless the catalog has a
+live one for it.
 
 Standard library only (the build runs embed).
 """
@@ -454,6 +467,17 @@ class Entry:
         else:
             self.msgctxt, self.msgid = None, key
 
+    @property
+    def runtime(self) -> bool:
+        """Marked as a string the extraction cannot see: not stale when the sources seem to lack it."""
+        return any(c.startswith("#. runtime") for c in self.comments)
+
+    @property
+    def span(self) -> tuple[int, int]:
+        """Its lines in the text it was read from, its comments first: from 0, the end not included.
+        (Its comments come right before its fields: parse_po ends an entry at anything else.)"""
+        return self.line - 1 - len(self.comments), self.line - 1 + len(self.fields)
+
 
 def read_po(path: Path) -> list[Entry]:
     return parse_po(path.read_text(encoding="utf-8"), path)
@@ -519,21 +543,25 @@ def header_fields(entries: list[Entry]) -> dict[str, str]:
     return {}
 
 
+def entry_lines(e: Entry) -> list[str]:
+    """An entry as written anew: its comments, then its fields wrapped by po_quote."""
+    block = list(e.comments)
+    pre = "#~ " if e.obsolete else ""
+
+    def field(name, value):
+        q = po_quote(value).split("\n")
+        block.append(f"{pre}{name} {q[0]}")
+        block.extend(pre + x for x in q[1:])
+
+    if e.msgctxt is not None:
+        field("msgctxt", e.msgctxt)
+    field("msgid", e.msgid)
+    field("msgstr", e.msgstr)
+    return block
+
+
 def write_po(path: Path, entries: list[Entry]) -> None:
-    out = []
-    for e in entries:
-        block = list(e.comments)
-        pre = "#~ " if e.obsolete else ""
-        def field(name, value):
-            q = po_quote(value).split("\n")
-            block.append(f"{pre}{name} {q[0]}")
-            block.extend(pre + x for x in q[1:])
-        if e.msgctxt is not None:
-            field("msgctxt", e.msgctxt)
-        field("msgid", e.msgid)
-        field("msgstr", e.msgstr)
-        out.append("\n".join(block))
-    path.write_text("\n\n".join(out) + "\n", encoding="utf-8")
+    path.write_text("\n\n".join("\n".join(entry_lines(e)) for e in entries) + "\n", encoding="utf-8")
 
 
 def conversions(s: str) -> list[str]:
@@ -641,6 +669,89 @@ def layout_problem(base_text: str, new_text: str) -> str | None:
             f"line {new[first].line}, {what}: {msgid!r}")
 
 
+# ---- update ------------------------------------------------------------------------------------
+
+def source_entry(key: str, where: list[str]) -> Entry:
+    """A string of the sources (extract()) as an entry with no translation yet."""
+    e = Entry()
+    e.key = key
+    e.comments = ["#: " + " ".join(sorted(set(where)))]
+    if conversions(key):
+        e.comments.append("#, c-format")
+    return e
+
+
+def update_text(text: str, found: dict[str, list[str]], path: Path | str = "<po>") -> str:
+    """A catalog's text with the sources' strings (extract()) brought in: new ones added, gone ones made
+    obsolete, obsolete ones that are back made live. Only those entries' lines change (the module's
+    docstring has the rules); path names the text in errors."""
+    entries = parse_po(text, path)
+    lines = text.splitlines(keepends=True)
+    eol = "\r\n" if text.partition("\n")[0].endswith("\r") else "\n"
+    live: dict[str, Entry] = {}
+    obsolete: dict[str, Entry] = {}
+    for e in entries:
+        if e.obsolete:
+            obsolete[e.key] = e  # of several, the last is the one to revive
+        else:
+            live.setdefault(e.key, e)
+
+    revived: dict[str, list[str]] = {}  # key -> its comments as a string of the sources
+    added: dict[int, list[Entry]] = {}  # the line they go in at (the end of the entry before) -> new entries
+    at = live[""].span[1] if "" in live else 0  # the header
+    for key, where in found.items():
+        e = live.get(key) or obsolete.get(key)
+        if e is None:
+            added.setdefault(at, []).append(source_entry(key, where))
+            continue
+        if e.obsolete:
+            revived[key] = source_entry(key, where).comments
+        at = e.span[1]
+
+    def blank(n: int) -> bool:
+        return not lines[n].strip()
+
+    def insert(at: int) -> None:
+        block = [line + eol for e in added.get(at, []) for line in ["", *entry_lines(e)]]
+        if not block:
+            return
+        if at == 0:  # no header: nothing to part the first one from
+            del block[0]
+        elif not lines[at - 1].endswith(("\n", "\r")):
+            lines[at - 1] += eol
+        if at < len(lines) and not blank(at):
+            block.append(eol)
+        lines[at:at] = block
+
+    # From the last entry to the first: the lines before an edit keep their numbers.
+    for e in reversed(entries):
+        start, end = e.span
+        insert(end)
+        comments = [c for c in lines[start:e.line - 1] if not c.startswith("#:")]
+        fields = lines[e.line - 1:end]
+        if e.obsolete:
+            if e.key in revived and obsolete[e.key] is e:
+                reference, *flags = revived[e.key]
+                if any(c.startswith("#,") and "c-format" in c for c in comments):
+                    flags = []
+                lines[start:end] = [reference + eol, *comments, *(f + eol for f in flags),
+                                    *(f[2:].lstrip() if f.startswith("#~") else f for f in fields)]
+        elif e.key in found or e.msgid == "" or e.runtime:
+            pass  # not stale, as check sees it
+        elif e.msgstr:
+            lines[start:end] = comments + ["#~ " + f for f in fields]
+        else:  # removed, with the blank lines on one side of it
+            if end == len(lines):
+                while start > 0 and blank(start - 1):
+                    start -= 1
+            elif start == 0 or blank(start - 1):
+                while end < len(lines) and blank(end):
+                    end += 1
+            del lines[start:end]
+    insert(0)
+    return "".join(lines)
+
+
 # ---- glyphs ------------------------------------------------------------------------------------
 
 def known_glyphs() -> set[int]:
@@ -666,13 +777,7 @@ def cmd_extract(args) -> int:
     head = Entry()
     head.msgstr = "Content-Type: text/plain; charset=UTF-8\nLanguage: \nX-Language-Name: \n"
     entries.append(head)
-    for msgid, where in found.items():
-        e = Entry()
-        e.comments = ["#: " + " ".join(sorted(set(where)))]
-        if conversions(msgid):
-            e.comments.append("#, c-format")
-        e.key = msgid
-        entries.append(e)
+    entries += [source_entry(msgid, where) for msgid, where in found.items()]
     if args.out:
         write_po(Path(args.out), entries)
         print(f"l10n: {len(found)} msgids -> {args.out}")
@@ -724,7 +829,7 @@ def cmd_check(args) -> int:
                 errors += 1
             else:
                 used += 1
-            if e.key not in found and not any(c.startswith("#. runtime") for c in e.comments):
+            if e.key not in found and not e.runtime:
                 stale += 1
                 if args.verbose:
                     print(f"{path}:{e.line}: stale (not in the sources): {e.msgid[:60]!r}")
@@ -753,28 +858,12 @@ def cmd_check(args) -> int:
 
 def cmd_update(args) -> int:
     path = Path(args.po)
-    entries = read_po(path)
+    text = path.read_bytes().decode("utf-8")  # bytes: the file's own line ends are kept
     found = extract()
-    by_id = {e.key: e for e in entries if e.msgid != ""}
-    out = [e for e in entries if e.msgid == ""]
-    for msgid, where in found.items():
-        e = by_id.pop(msgid, None)
-        if e is None:
-            e = Entry()
-            e.key = msgid
-        e.obsolete = False
-        e.comments = [c for c in e.comments if not c.startswith("#:")]
-        e.comments.insert(0, "#: " + " ".join(sorted(set(where))))
-        if conversions(msgid) and not any(c.startswith("#,") and "c-format" in c for c in e.comments):
-            e.comments.append("#, c-format")
-        out.append(e)
-    for e in by_id.values():
-        if e.msgstr:
-            e.obsolete = True
-            e.comments = [c for c in e.comments if not c.startswith("#:")]
-            out.append(e)
-    write_po(path, out)
-    print(f"l10n: {path}: {len(found)} msgids, {sum(1 for e in by_id.values() if e.msgstr)} obsolete")
+    new = update_text(text, found, path)
+    if new != text:
+        path.write_bytes(new.encode("utf-8"))
+    print(f"l10n: {path}: {len(found)} msgids, {sum(e.obsolete for e in parse_po(new, path))} obsolete")
     return 0
 
 

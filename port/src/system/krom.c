@@ -9,9 +9,9 @@
  *   bios      (settings.ini; XG_BIOS overrides) the BIOS image (512 KB), or
  *             "none" for no font
  *   default   the first of the usual BIOS file names (scph5501.bin, ...,
- *             bios.bin) found beside the disc image, in the folder above
- *             it, or in the save folder (XG_CARD_DIR's default,
- *             settings.h userFolder).
+ *             bios.bin, in any letter case: cd/setup.c's list) found
+ *             beside the disc image, in the folder above it, or in the
+ *             save folder (XG_CARD_DIR's default, settings.h userFolder).
  * Without one, every character the BIOS has is a blank glyph.
  *
  * Two 16x15 charsets, 30 bytes a glyph (15 rows of 2 bytes, the left byte
@@ -30,6 +30,7 @@
 #include <SDL3/SDL.h>
 
 #include "common.h"
+#include "cd/setup.h"
 #include "settings.h"
 #include "system.h"
 
@@ -54,17 +55,6 @@ static const struct {
 static u8* rom; /* the player's BIOS image; NULL: none */
 static char romPath[MAX_PATH_LEN]; /* where it came from; "": no glyphs */
 static char discDir[MAX_PATH_LEN]; /* kromInit's disc path, for the default search */
-
-static const char* const biosNames[] = {
-#ifdef VERSION_JP
-    "scph5500.bin", "scph7000.bin", "scph3500.bin", "scph3000.bin", "scph1000.bin",
-    "scph5501.bin", "scph7001.bin", "scph1001.bin",
-#else
-    "scph5501.bin", "scph7001.bin", "scph1001.bin",
-    "scph5500.bin", "scph7000.bin", "scph3500.bin", "scph3000.bin", "scph1000.bin",
-#endif
-    "scph5502.bin", "scph7502.bin", "scph1002.bin", "bios.bin",
-};
 
 /* Read a 512 KB BIOS image. Returns 1 on success. A second image goes into
  * the first one's memory: a glyph pointer the game holds stays valid. */
@@ -96,16 +86,11 @@ static int loadBios(const char* path, int quiet) {
     return 1;
 }
 
-/* Look for the usual BIOS names in `dir` (a path ending in a separator). */
+/* Look for the usual BIOS names in `dir` (a path ending in a separator, or ""
+ * for the current folder) as the setup screen does (cd/setup.h). */
 static int findIn(const char* dir) {
     char path[MAX_PATH_LEN];
-    for (size_t i = 0; i < sizeof biosNames / sizeof biosNames[0]; i++) {
-        snprintf(path, sizeof path, "%s%s", dir, biosNames[i]);
-        if (loadBios(path, 1)) {
-            return 1;
-        }
-    }
-    return 0;
+    return cdSetupFindBios(dir[0] != '\0' ? dir : ".", path, sizeof path) && loadBios(path, 1);
 }
 
 /* The folder `up` levels above the one holding `path`, as a prefix for a file

@@ -195,7 +195,7 @@ s32 mapsWorldStart(s32 progress) {
     updateWorldmapTexAnims1();
     updateWorldmapTexAnims2();
 
-    mapsWorldOt = (OTag*)allocateHeap((MAPS_WORLD_OT + MAPS_WORLD_OT_SLACK) * (s32)sizeof(OTag), 0);
+    mapsWorldOt = (OTag*)allocateHeap(PC_HEAP_OF(OTag, (MAPS_WORLD_OT + MAPS_WORLD_OT_SLACK) * (s32)sizeof(OTag)), 0);
     mapsWorldFlat = 0;
     return mapsWorldOt != NULL && worldmapRenderingStructs[0].m74_polyFT3 != NULL && worldmapModels != NULL;
 }

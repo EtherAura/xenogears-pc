@@ -3,8 +3,9 @@
  * directory; script-delayed, script-port2-only, script-hotkeys, script-malformed-mask, script-empty,
  * script-eof-complete, script-eof-incomplete, script-replay, replay-missed,
  * replay-live, state-restore, log-state-restore, log-first-poll, ini, camera,
- * field-camera, mouse-wheel, mouse-drag-threshold, mouse-world-drag, mouse-battle-confirm, follow
- * and keyboard each use their own directory.
+ * field-camera, mouse-wheel, mouse-field-exit, mouse-stale-wait, mouse-drag-threshold,
+ * mouse-world-drag, mouse-battle-confirm, mouse-confirm-timeout, follow and keyboard
+ * each use their own directory.
  * Each keyboard persistence case shares a directory across its write and read processes. */
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -120,20 +121,31 @@ void presentCycleFilter(void) {}
 void presentCycleFill(void) {}
 void presentToggleFullscreen(void) {}
 void presentWindowEvent(const SDL_Event* e) {}
-/* Pointing is enabled only by the battle confirm fixture. */
+/* Only the menu and battle confirm fixtures enable pointing. */
+static bool fixtureMenuPoint;
+static MousePlan fixtureMenuPlan;
+static int fixtureMenuCursor, fixtureMenuChecks;
 static bool fixtureBattlePoint;
 static MousePlan fixtureBattlePlan;
 static int fixtureSelectedTarget;
 int presentWindowToDisplay(float x, float y, float* dx, float* dy) {
-    if (!fixtureBattlePoint) return 0;
+    if (!fixtureMenuPoint && !fixtureBattlePoint) return 0;
     *dx = x;
     *dy = y;
     return 1;
 }
 static int testWideMode;
 int pcWideGetMode(void) { return testWideMode; }
-int mouseMenuPoint(float x, float y, MousePlan* plan) { return 0; }
-int mouseMenuCheck(int kind, int arg) { return 1; }
+int mouseMenuPoint(float x, float y, MousePlan* plan) {
+    if (!fixtureMenuPoint) return 0;
+    *plan = fixtureMenuPlan;
+    return 1;
+}
+int mouseMenuCheck(int kind, int arg) {
+    if (!fixtureMenuPoint) return 1;
+    fixtureMenuChecks++;
+    return kind == MOUSE_CHECK_MENU_ENTRY && fixtureMenuCursor == arg;
+}
 int mouseBattlePoint(float x, float y, MousePlan* plan) {
     if (!fixtureBattlePoint) return 0;
     *plan = fixtureBattlePlan;
@@ -441,6 +453,129 @@ static int mouseWheel(void) {
     return 0;
 }
 
+static int mouseFieldExit(void) {
+    enum { L1 = 0x0004, R1 = 0x0008, up = 0x1000 };
+    CHECK(SDL_Init(SDL_INIT_EVENTS));
+    settingsSet("mouse_game", "1");
+    settingsSet("mouse_camera", "1");
+    testWideMode = PC_WIDE_FIELD;
+
+    /* Keep all presses fresh so none can disappear by ageing out. */
+    const Uint64 at = SDL_GetTicksNS();
+    SDL_Event down = { .button = { .type = SDL_EVENT_MOUSE_BUTTON_DOWN,
+        .timestamp = at, .button = SDL_BUTTON_RIGHT } };
+    SDL_Event motion = { .motion = { .type = SDL_EVENT_MOUSE_MOTION,
+        .timestamp = at, .state = SDL_BUTTON_RMASK, .x = 320.0f, .xrel = 320.0f } };
+    SDL_Event release = { .button = { .type = SDL_EVENT_MOUSE_BUTTON_UP,
+        .timestamp = at, .button = SDL_BUTTON_RIGHT, .x = 320.0f } };
+    SDL_Event wheel = { .wheel = { .type = SDL_EVENT_MOUSE_WHEEL, .timestamp = at, .y = 1.0f } };
+    SDL_Event side = { .button = { .type = SDL_EVENT_MOUSE_BUTTON_DOWN,
+        .timestamp = at, .button = SDL_BUTTON_X2 } };
+
+    /* Two turns at the fallback width of 960. Leave halfway through the first hold. */
+    mouseEvent(&down);
+    mouseEvent(&motion);
+    mouseEvent(&release);
+    CHECK(mouseVBlankAt(at) == R1);
+    fieldSceneState.m176_cameraDollyVar0 = 8;
+    testWideMode = PC_WIDE_MENU;
+    int failures = 0;
+    unsigned bits = mouseVBlankAt(at);
+    EXPECTF(bits == 0, "first menu sample got %#x", bits);
+    mouseEvent(&wheel);
+    for (int frame = 0; frame < 4; frame++) {
+        bits = mouseVBlankAt(at);
+        EXPECTF(bits == up, "wheel sample %d got %#x", frame, bits);
+    }
+    if (failures) return 1;
+    for (int frame = 0; frame < 5; frame++) CHECK(mouseVBlankAt(at) == 0);
+
+    testWideMode = PC_WIDE_FIELD;
+    fieldSceneState.m176_cameraDollyVar0 = 0;
+    for (int frame = 0; frame < 48; frame++) CHECK(mouseVBlankAt(at) == 0);
+    mouseEvent(&down);
+    motion.motion.x = motion.motion.xrel = release.button.x = -160.0f;
+    mouseEvent(&motion);
+    mouseEvent(&release);
+    for (int frame = 0; frame < 2; frame++) CHECK(mouseVBlankAt(at) == L1);
+    for (int frame = 0; frame < 2; frame++) CHECK(mouseVBlankAt(at) == 0);
+
+    /* A brief menu during a side press must also forget a queued turn and
+     * half a turn of motion, preserving the side press, its gap and the wheel. */
+    mouseEvent(&side);
+    CHECK(mouseVBlankAt(at) == R1);
+    mouseEvent(&down);
+    motion.motion.x = motion.motion.xrel = 240.0f;
+    mouseEvent(&motion);
+    mouseEvent(&wheel);
+    testWideMode = PC_WIDE_MENU;
+    CHECK(mouseVBlankAt(at) == R1);
+    testWideMode = PC_WIDE_FIELD;
+    motion.motion.x = release.button.x = 320.0f;
+    motion.motion.xrel = 80.0f;
+    mouseEvent(&motion);
+    mouseEvent(&release);
+    for (int frame = 0; frame < 2; frame++) CHECK(mouseVBlankAt(at) == R1);
+    for (int frame = 0; frame < 4; frame++) CHECK(mouseVBlankAt(at) == 0);
+    for (int frame = 0; frame < 4; frame++) CHECK(mouseVBlankAt(at) == up);
+    for (int frame = 0; frame < 8; frame++) CHECK(mouseVBlankAt(at) == 0);
+
+    testWideMode = PC_WIDE_MENU;
+    mouseEvent(&side);
+    for (int frame = 0; frame < 4; frame++) CHECK(mouseVBlankAt(at) == R1);
+    for (int frame = 0; frame < 5; frame++) CHECK(mouseVBlankAt(at) == 0);
+    SDL_Quit();
+    printf("pad mouse field exit: %d checks passed\n", checks);
+    return 0;
+}
+
+static int mouseStaleWait(void) {
+    enum { right = 0x2000 };
+    CHECK(SDL_Init(SDL_INIT_EVENTS));
+    settingsSet("mouse_game", "1");
+    settingsSet("mouse_camera", "1");
+    testWideMode = PC_WIDE_FIELD;
+
+    /* One field turn at the fallback width of 960. */
+    const Uint64 at = 1;
+    const Uint64 step = SDL_NS_PER_SECOND / 60;
+    SDL_Event down = { .button = { .type = SDL_EVENT_MOUSE_BUTTON_DOWN,
+        .timestamp = at, .button = SDL_BUTTON_RIGHT } };
+    SDL_Event motion = { .motion = { .type = SDL_EVENT_MOUSE_MOTION,
+        .timestamp = at, .state = SDL_BUTTON_RMASK, .x = 160.0f, .xrel = 160.0f } };
+    SDL_Event release = { .button = { .type = SDL_EVENT_MOUSE_BUTTON_UP,
+        .timestamp = at, .button = SDL_BUTTON_RIGHT, .x = 160.0f } };
+
+    int failures = 0;
+    for (int idleFirst = 0; idleFirst <= 1; idleFirst++) {
+        mouseCancelInput();
+        fieldSceneState.m176_cameraDollyVar0 = 8;
+        mouseEvent(&down);
+        mouseEvent(&motion);
+        mouseEvent(&release);
+        /* Wait longer than an ordinary press may wait, then let the turn expire. */
+        for (int frame = 0; frame < 9; frame++) CHECK(mouseVBlankAt(at + frame * step) == 0);
+        fieldSceneState.m176_cameraDollyVar0 = 0;
+        Uint64 now = at + 2 * SDL_NS_PER_SECOND;
+        if (idleFirst) {
+            CHECK(mouseVBlankAt(now) == 0);
+            now += step;
+        }
+        SDL_Event wheel = { .wheel = { .type = SDL_EVENT_MOUSE_WHEEL, .timestamp = now, .x = 1.0f } };
+        mouseEvent(&wheel);
+        /* Only the wheel pulse, even past its gap and the field turn's wait limit. */
+        for (int frame = 0; frame < 48; frame++) {
+            unsigned bits = mouseVBlankAt(now + frame * step);
+            EXPECTF(bits == (frame < 4 ? right : 0), "wheel %s, sample %d got %#x",
+                    idleFirst ? "after idle sample" : "behind turn", frame, bits);
+        }
+    }
+    SDL_Quit();
+    if (failures) return 1;
+    printf("pad mouse stale wait: %d checks passed\n", checks);
+    return 0;
+}
+
 static int mouseDragThreshold(void) {
     CHECK(SDL_Init(SDL_INIT_EVENTS));
     settingsSet("mouse_game", "1");
@@ -560,6 +695,45 @@ static int mouseBattleConfirm(void) {
     return 0;
 }
 
+static int mouseConfirmTimeout(void) {
+    enum { up = 0x1000, down = 0x4000 };
+    CHECK(SDL_Init(SDL_INIT_EVENTS));
+    settingsSet("mouse_game", "1");
+    settingsSet("mouse_point", "1");
+    testWideMode = PC_WIDE_MENU;
+    fixtureMenuPoint = true;
+    fixtureMenuCursor = 0;
+    fixtureMenuPlan = (MousePlan){ .bits = { up }, .count = 1, .confirm = 1,
+        .check = MOUSE_CHECK_MENU_ENTRY, .checkArg = 1 };
+
+    /* Keep both events fresh while sampling the move, its gap and the cursor checks. */
+    const Uint64 at = SDL_GetTicksNS();
+    SDL_Event button = { .button = { .type = SDL_EVENT_MOUSE_BUTTON_DOWN,
+        .timestamp = at, .button = SDL_BUTTON_LEFT } };
+    mouseEvent(&button);
+    for (int frame = 0; frame < 2; frame++) CHECK(mouseVBlankAt(at) == up);
+    for (int frame = 0; frame < 2; frame++) CHECK(mouseVBlankAt(at) == 0);
+
+    fixtureMenuCursor = 2; /* The keyboard moved past command 1. */
+    for (int frame = 0; frame < 8; frame++) CHECK(mouseVBlankAt(at) == 0);
+    CHECK(fixtureMenuChecks == 8);
+    SDL_Event wheel = { .wheel = { .type = SDL_EVENT_MOUSE_WHEEL, .timestamp = at, .y = -1.0f } };
+    mouseEvent(&wheel);
+    CHECK(mouseVBlankAt(at) == 0); /* The ninth check drops the confirm. */
+    CHECK(fixtureMenuChecks == 9);
+
+    /* Only the wheel's four Down samples, then silence past another full pulse. */
+    int failures = 0;
+    for (int frame = 0; frame < 16; frame++) {
+        unsigned bits = mouseVBlankAt(at);
+        EXPECTF(bits == (frame < 4 ? down : 0), "wheel sample %d got %#x", frame, bits);
+    }
+    SDL_Quit();
+    if (failures) return 1;
+    printf("pad mouse confirm timeout: %d checks passed\n", checks);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc != 3 && argc != 4) return 2;
     char path[1200];
@@ -575,9 +749,12 @@ int main(int argc, char** argv) {
     }
     if (strcmp(argv[2], "field-camera") == 0) return fieldCamera();
     if (strcmp(argv[2], "mouse-wheel") == 0) return mouseWheel();
+    if (strcmp(argv[2], "mouse-field-exit") == 0) return mouseFieldExit();
+    if (strcmp(argv[2], "mouse-stale-wait") == 0) return mouseStaleWait();
     if (strcmp(argv[2], "mouse-drag-threshold") == 0) return mouseDragThreshold();
     if (strcmp(argv[2], "mouse-world-drag") == 0) return mouseWorldDrag();
     if (strcmp(argv[2], "mouse-battle-confirm") == 0) return mouseBattleConfirm();
+    if (strcmp(argv[2], "mouse-confirm-timeout") == 0) return mouseConfirmTimeout();
     if (strcmp(argv[2], "keyboard") == 0) {
         CHECK(SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "XG_PAD_BACKGROUND"));
         CHECK(settingsGet("pad_background") == NULL);

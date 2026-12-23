@@ -3,14 +3,16 @@
  * (system/gametext_disc.c): the kernel text, 01/07, LZSS, an offset bundle
  * (u32 n, n u32 offsets) whose member at printDialogTextVar[27] (the 28th
  * offset: setupPrintDialogTextVar skips the count) is the table the game's
- * decodeCharacterCodes reads. Not in the unit tests: they bring their own.
- * xgPartyImageCodes reads it from a given image instead (an online session's
- * process, before the game has opened its disc: netplay.c). */
+ * decodeCharacterCodes reads (savecheck.h cardSaveKernelBank finds it). Not in
+ * the unit tests: they bring their own. xgPartyImageCodes reads it from a
+ * given image instead (an online session's process, before the game has opened
+ * its disc: netplay.c). */
 
 #include <stdlib.h>
 #include <string.h>
 
 #include "party.h"
+#include "savecheck.h"
 #include "saves.h"
 #include "system/gametext.h"
 
@@ -18,27 +20,17 @@
 #define KERNEL_TEXT 0x07
 #define CODE_BANK 27
 
-static uint32_t rd32(const uint8_t* p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
-
 /* The table from one image of this release's region. */
 static int imageCodes(GtImage* im, uint8_t codes[XG_PARTY_CODE_TABLE]) {
     const char* region = cardGameRegion() == 'J' ? "JP" : "US";
     if (im == NULL || strcmp(gtImageRegion(im), region) != 0) return 0;
-    int size = 0, bytes = 0;
-    uint8_t* file = gtImageFile(im, KERNEL_DIR, KERNEL_TEXT, &size);
-    uint8_t* text = file != NULL ? gtLzss(file, size, &bytes) : NULL;
+    int packed = 0, size = 0, bytes = 0;
+    uint8_t* file = gtImageFile(im, KERNEL_DIR, KERNEL_TEXT, &packed);
+    uint8_t* text = file != NULL ? gtLzss(file, packed, &size) : NULL;
     free(file);
-    int ok = 0;
-    if (text != NULL && bytes >= 8) {
-        uint32_t n = rd32(text);
-        if (n > CODE_BANK && 4 + 4 * (CODE_BANK + 1) <= (uint32_t)bytes) {
-            uint32_t at = rd32(text + 4 + 4 * CODE_BANK);
-            if (at <= (uint32_t)bytes && (uint32_t)bytes - at >= XG_PARTY_CODE_TABLE) {
-                memcpy(codes, text + at, XG_PARTY_CODE_TABLE);
-                ok = 1;
-            }
-        }
-    }
+    const uint8_t* table = cardSaveKernelBank(text, size, CODE_BANK, &bytes);
+    int ok = table != NULL && bytes >= XG_PARTY_CODE_TABLE;
+    if (ok) memcpy(codes, table, XG_PARTY_CODE_TABLE);
     free(text);
     return ok;
 }

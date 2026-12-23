@@ -20,8 +20,9 @@
  *   - uniforms (block or push constants): MVP, OutputSize, OriginalSize,
  *     SourceSize, FinalViewportSize, FrameCount, FrameDirection,
  *     FrameTimeDelta, Rotation (0), OriginalAspect, OriginalFPS,
- *     CurrentSubFrame and TotalSubFrames (1), every texture's <name>Size, and
- *     the #pragma parameter values;
+ *     CurrentSubFrame and TotalSubFrames (1), every texture's <name>Size (a
+ *     numbered one's also as PassOutputSize#), and the #pragma parameter
+ *     values;
  *   - #reference presets, #include in shaders.
  * Not supported: .glslp/.cgp presets, shaders in the Slang shading language
  * (a .slang file without #version: refused with a note; no Slang compiler
@@ -51,6 +52,7 @@
 #include "shaderchain.h"
 #include "shaderchain_vk.h"
 #include "jpeg.h"
+#include "pngfast.h"
 #include "spirv.h"
 
 #include <SDL3/SDL.h>
@@ -169,8 +171,8 @@ typedef struct {
     VkShaderStageFlags uboStages, pushStages;
     uint32_t pushSize;
     int members, pushMembers;
-    Member member[SPV_MAX_MEMBERS];     /* the uniform block's */
-    Member pushMember[SPV_MAX_MEMBERS]; /* the push constants' */
+    Member* member;     /* the uniform block's (allocated, members(); NULL without any) */
+    Member* pushMember; /* the push constants' (the same) */
     int bindings;
     Binding binding[SPV_MAX_SAMPLERS];
     VkDescriptorSet sets[FRAMES];
@@ -552,8 +554,21 @@ static int loadLut(VkCommandBuffer cmd, Tex* t, const SlangTexture* src, VkBuffe
         }
         raw = SDL_CreateSurfaceFrom(jw, jh, SDL_PIXELFORMAT_RGBA32, jpegPixels, jw * 4);
     } else if (file != NULL) {
+        int bmp = n > 4 && SDL_strcasecmp(src->path + n - 4, ".bmp") == 0;
+        /* SDL's PNG reader allocates a chunk's declared length before reading it: it gets the file
+         * only once every chunk fits (pngfast.h pngChunksFit) */
+        if (!bmp && !pngBytesChunksFit(file, size)) {
+            /* (the chunk walk starts after the signature: most files of another kind fail it too) */
+            static const uint8_t signature[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+            int png = size >= sizeof(signature) && memcmp(file, signature, sizeof(signature)) == 0;
+            SDL_free(file);
+            scError("texture %s (%s): %s", src->name, src->path,
+                    png ? "a PNG chunk has an invalid length or runs past the end of the file"
+                        : "not a PNG or JPEG file");
+            return 0;
+        }
         SDL_IOStream* io = SDL_IOFromConstMem(file, size);
-        raw = n > 4 && SDL_strcasecmp(src->path + n - 4, ".bmp") == 0 ? SDL_LoadBMP_IO(io, true) : SDL_LoadPNG_IO(io, true);
+        raw = bmp ? SDL_LoadBMP_IO(io, true) : SDL_LoadPNG_IO(io, true);
         SDL_free(file);
     }
     if (raw == NULL) {
@@ -702,10 +717,8 @@ static void memberSemantic(Member* m, const char* name, int self) {
             return;
         }
     }
-    size_t n = strlen(name);
-    if (n > 4 && strcmp(name + n - 4, "Size") == 0) {
-        char base[64];
-        snprintf(base, sizeof(base), "%.*s", (int)(n - 4), name);
+    char base[64]; /* (a member's name is at most 63 characters) */
+    if (slangSizeTexture(name, base, sizeof(base))) {
         if (textureName(base, self, &m->texKind, &m->index) || (strcmp(base, "Original") == 0)) {
             m->sem = SEM_TEX_SIZE;
             return;
@@ -858,11 +871,25 @@ static void passFree(Pass* p) {
     }
     texFree(&p->out[0]);
     texFree(&p->out[1]);
+    free(p->member);
+    free(p->pushMember);
     memset(p, 0, sizeof(*p));
 }
 
-static void members(Pass* p, Member* out, int* count, const SpvBlock* a, const SpvBlock* b, int self) {
+/* The two stages' members of one block together, in an array of their own at *list (passFree frees it;
+ * NULL when they have none): 1, or 0 without memory for it. */
+static int members(Member** list, int* count, const SpvBlock* a, const SpvBlock* b, int self) {
+    *list = NULL;
     *count = 0;
+    int most = a->members + b->members; /* (a block that is not there has none) */
+    if (most == 0) {
+        return 1;
+    }
+    Member* out = malloc((size_t)most * sizeof(*out));
+    if (out == NULL) {
+        return 0;
+    }
+    *list = out;
     const SpvBlock* blocks[2] = {a, b};
     for (int k = 0; k < 2; k++) {
         if (!blocks[k]->present) {
@@ -874,7 +901,7 @@ static void members(Pass* p, Member* out, int* count, const SpvBlock* a, const S
             for (int j = 0; j < *count; j++) {
                 dup |= out[j].offset == s->offset;
             }
-            if (dup || *count == SPV_MAX_MEMBERS) {
+            if (dup) {
                 continue;
             }
             Member* m = &out[(*count)++];
@@ -885,7 +912,7 @@ static void members(Pass* p, Member* out, int* count, const SpvBlock* a, const S
             memberSemantic(m, s->name, self);
         }
     }
-    (void)p;
+    return 1;
 }
 
 /* Compile, reflect and make the pipeline objects of pass i. */
@@ -898,7 +925,7 @@ static int passMake(int i, const char* vsrc, const char* fsrc, const char* path)
         free(vw);
         return 0;
     }
-    SpvReflection rv, rf;
+    static SpvReflection rv, rf; /* (large: not on the stack; one pass is made at a time) */
     char err[256];
     if (!spvReflect(vw, vn, &rv, err, sizeof(err)) || !spvReflect(fw, fn, &rf, err, sizeof(err))) {
         scError("%s: %s", path, err);
@@ -954,12 +981,18 @@ static int passMake(int i, const char* vsrc, const char* fsrc, const char* path)
         p->uboBinding = rv.ubo.present ? rv.ubo.binding : rf.ubo.binding;
         p->uboSize = rv.ubo.size > rf.ubo.size ? rv.ubo.size : rf.ubo.size;
         p->uboStages = (rv.ubo.present ? VK_SHADER_STAGE_VERTEX_BIT : 0) | (rf.ubo.present ? VK_SHADER_STAGE_FRAGMENT_BIT : 0);
-        members(p, p->member, &p->members, &rv.ubo, &rf.ubo, i);
+        if (!members(&p->member, &p->members, &rv.ubo, &rf.ubo, i)) {
+            scError("%s: no memory for its uniform block's members", path);
+            return 0; /* (load's unload frees what was made) */
+        }
     }
     if (rv.push.present || rf.push.present) {
         p->pushSize = rv.push.size > rf.push.size ? rv.push.size : rf.push.size;
         p->pushStages = (rv.push.present ? VK_SHADER_STAGE_VERTEX_BIT : 0) | (rf.push.present ? VK_SHADER_STAGE_FRAGMENT_BIT : 0);
-        members(p, p->pushMember, &p->pushMembers, &rv.push, &rf.push, i);
+        if (!members(&p->pushMember, &p->pushMembers, &rv.push, &rf.push, i)) {
+            scError("%s: no memory for its push constants' members", path);
+            return 0;
+        }
     }
     /* the samplers */
     const SpvReflection* stages[2] = {&rv, &rf};

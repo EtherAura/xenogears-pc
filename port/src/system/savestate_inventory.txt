@@ -476,9 +476,6 @@ system/gametext.c arenaFull derived reset on load
 system/gametext.c arenaHash derived rebuilt from arenaTexts on load
 system/gametext.c arenaTexts state the texts the game was given
 system/gametext.c arenaUsed state the texts the game was given
-system/gametext.c last derived the window measure's cache
-system/gametext.c lastLayout derived the window measure's cache
-system/gametext.c m derived the window measure's cache
 system/gametext.c oa derived scratch
 system/gametext.c ob derived scratch
 system/gametext.c pcGameTextProportionalOn derived set from the restored texts on load

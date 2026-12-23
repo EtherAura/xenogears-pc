@@ -71,7 +71,7 @@ void initMechaCloth_battle(sLoadedMechas_114* obj, u16* data, s32 gravity, s32 s
     }
     numLinks = data[obj->m4_numChains];
     obj->m8_numVertices = numLinks + obj->m4_numChains;
-    chains = allocateHeap(obj->m4_numChains * sizeof(sMechaClothVertex*), 0);
+    chains = allocateHeap(PC_HEAP_OF(sMechaClothVertex*, obj->m4_numChains * sizeof(sMechaClothVertex*)), 0);
     if (chains == NULL) {
         obj->m14_vertices = NULL;
         freeHeap(obj->m14_vertices);

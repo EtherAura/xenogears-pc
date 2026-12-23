@@ -129,7 +129,7 @@ REVISION_DEFINE = re.compile(r"^\s*#\s*define\s+PC_STATE_REVISION\s+(\d+)\s*$", 
 
 
 def state_annotations(roots: list[Path]):
-    """include/pc_state.h's annotations in the C a build compiles: the heap type names (PC_HEAP_OF,
+    """include/pc_state.h's annotations in the C a build compiles: the heap type names (PC_HEAP_OF, PC_HEAP_ONE,
     PC_STATE_AT, PC_STATE_NAME), the counted arrays (PC_STATE_COUNTED), the union rules, and the state rules
     (RULE_MACROS, with the macro's arguments), each with where it is; the state revision (PC_STATE_REVISION's
     values found, pc_state.h's own too); and the PC_STATE_* macros this tool does not know."""
@@ -142,7 +142,7 @@ def state_annotations(roots: list[Path]):
                 revisions.update(int(v) for v in REVISION_DEFINE.findall(text))
             if f.name == "pc_state.h":
                 continue
-            if "PC_HEAP_OF" not in text and "PC_STATE_" not in text:
+            if "PC_HEAP_OF" not in text and "PC_HEAP_ONE" not in text and "PC_STATE_" not in text:
                 continue
             for m in STATE_MACRO.finditer(text):
                 line = text.count("\n", 0, m.start()) + 1
@@ -903,7 +903,7 @@ class ImageTypes:
             d = self.dies.get(o, {"tag": None, "attrs": {}, "children": []})
             a = d["attrs"]
             members = tuple((m["attrs"].get("DW_AT_name"), m["attrs"].get("DW_AT_data_member_location"),
-                             m["attrs"].get("DW_AT_bit_size"), m["attrs"].get("DW_AT_data_bit_offset"),
+                             m["attrs"].get("DW_AT_bit_size"), self.types.bit_offset(m["attrs"]),
                              self.types.name(m["attrs"].get("DW_AT_type")))
                             for m in (self.dies[c] for c in d["children"]) if m["tag"] == "DW_TAG_member")
             self.shapes[off] = (d["tag"], a.get("DW_AT_name"), self.types.size(o), a.get("DW_AT_encoding"),
@@ -1305,6 +1305,21 @@ class Types:
         if d["tag"] == "DW_TAG_pointer_type":
             return 8
         return 0
+
+    def bit_offset(self, a):
+        """A bitfield's absolute little-endian bit offset, or None for an ordinary member."""
+        if "DW_AT_data_bit_offset" in a:
+            return a["DW_AT_data_bit_offset"]
+        if "DW_AT_bit_size" not in a:
+            return None
+        bit = 8 * a.get("DW_AT_data_member_location", 0)
+        if "DW_AT_bit_offset" in a:
+            # Legacy offsets count from the most significant end of the storage unit.
+            size = a.get("DW_AT_byte_size")
+            if size is None:
+                size = self.size(a.get("DW_AT_type"))
+            bit += 8 * size - a["DW_AT_bit_offset"] - a["DW_AT_bit_size"]
+        return bit
 
 
 # ---- function signatures (xg-89ft.63) ------------------------------------------------------------------
@@ -2003,8 +2018,10 @@ def main() -> int:
                      "retail": int(tag_m.group(1), 16) if tag_m else None}
                 if "DW_AT_bit_size" in ma:
                     f["bits"] = ma["DW_AT_bit_size"]
-                    f["bit"] = ma.get("DW_AT_data_bit_offset", 0)
-                    f["off"] = f["bit"] // 8 if "DW_AT_data_member_location" not in ma else f["off"]
+                    f["bit"] = types.bit_offset(ma)
+                    # A legacy location names the storage unit, which may start before the field's byte.
+                    if "DW_AT_data_bit_offset" not in ma or "DW_AT_data_member_location" not in ma:
+                        f["off"] = f["bit"] // 8
                 fields.append(f)
             table[key]["fields"] = fields
         else:  # a function type reached by value, void, or something the encoder copies as bytes

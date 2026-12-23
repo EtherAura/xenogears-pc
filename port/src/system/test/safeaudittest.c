@@ -70,25 +70,33 @@ typedef struct {
     unsigned long long total, covered, uncovered;
     double percent;
     unsigned long long stretches, longest;
-    unsigned waits, missed;   /* entries, and their missed saves summed */
-    unsigned longestMissed;   /* the longest stretch of an entry with a missed save */
+    unsigned waits, missed;   /* entries, and their SAFE_WAIT crossings summed */
+    unsigned longestMissed;   /* the longest stretch of an entry with a crossing */
+    char stretchLine[512];
+    int buildOnly;
 } Report;
 
 static int readReport(Report* r) {
     memset(r, 0, sizeof *r);
     FILE* f = fopen(path, "r");
     if (f == NULL) return 0;
-    char line[512];
-    int coverage = fgets(line, sizeof line, f) != NULL &&
-                   sscanf(line, "safe-point audit (XG_SAFE_AUDIT): vblanks %llu, near a safe point %llu "
-                                "(%lf%%), without %llu", &r->total, &r->covered, &r->percent, &r->uncovered) == 4;
-    if (coverage) fputs(line, stdout);
-    int stretches = 0;
-    while (fgets(line, sizeof line, f) != NULL) {
-        const char* s = strstr(line, "for this build only): ");
-        if (strncmp(line, "stretches", 9) == 0 && s != NULL) {
-            stretches = sscanf(s + strlen("for this build only): "), "%llu, longest %llu",
-                               &r->stretches, &r->longest) == 2;
+    char line[sizeof r->stretchLine];
+    int coverage = 0, stretches = 0;
+    for (int row = 1; fgets(line, sizeof line, f) != NULL; row++) {
+        if (strstr(line, "this build only") != NULL) r->buildOnly = 1;
+        if (row == 1) {
+            coverage = sscanf(line, "safe-point audit (XG_SAFE_AUDIT): vblanks %llu, near a safe point %llu "
+                                    "(%lf%%), without %llu", &r->total, &r->covered, &r->percent, &r->uncovered) == 4;
+            if (coverage) fputs(line, stdout);
+            continue;
+        }
+        if (row == 2) {
+            char end;
+            strcpy(r->stretchLine, line);
+            stretches = sscanf(line, "stretches longer than 120 vblanks without a safe point "
+                                     "(slot save notice threshold): %llu, longest %llu vblanks%c",
+                               &r->stretches, &r->longest, &end) == 3 && end == '\n';
+            continue;
         }
         int n;
         unsigned seen, longest, missed;
@@ -308,6 +316,9 @@ static int run(void) {
     CHECK(r.stretches == 1);
     CHECK(r.longest == 123);
     CHECK(r.missed == 1);
+    CHECK(strcmp(r.stretchLine, "stretches longer than 120 vblanks without a safe point "
+                                "(slot save notice threshold): 1, longest 123 vblanks\n") == 0);
+    CHECK(!r.buildOnly);
 
     /* A safe point at vblank 10000, then a park every 2 vblanks up to 10300:
      * the run goes 120, 122, never 121. */
@@ -331,7 +342,7 @@ static int run(void) {
     CHECK(r.stretches == 2);
     CHECK(r.longest == 300);
     CHECK(r.missed == 2);
-    CHECK(r.longestMissed == 300); /* the wait's entry: one missed save */
+    CHECK(r.longestMissed == 300); /* the wait's entry crossed SAFE_WAIT once */
 
     /* Covered parks reset the run: a second stretch after them counts again. */
     for (vblank = 10304; vblank <= 10500; vblank += 3) park();

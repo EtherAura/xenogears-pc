@@ -166,6 +166,103 @@ def clang_checks(base: Path, check) -> None:
           f"clang: no compile commands: not portable ({bad.get('portable_why')})")
 
 
+def heap_checks(base: Path, check) -> None:
+    """PC_HEAP_ONE alone in a file and beside PC_HEAP_OF in another."""
+    import state_schema as ss
+    d = base / "heap"
+    d.mkdir()
+    (d / "CMakeCache.txt").write_text("XG_VERSION:STRING=US\n")
+    (d / "node.c").write_text("""
+#define PC_HEAP_ONE(T, size) (size)
+typedef struct Node { struct Node* m0_next; } Node;
+__attribute__((section("xgdata_testmod"), used)) Node node;
+int nodeSize(void) { return PC_HEAP_ONE(Node, sizeof(Node) + 8); }
+""")
+    (d / "mixed.c").write_text("""
+#define PC_HEAP_OF(T, size) (size)
+#define PC_HEAP_ONE(T, size) (size)
+typedef struct { void* m0_a; void* m8_b; } Pair;
+Pair pair;
+int main(void) { return PC_HEAP_OF(Pair, 2 * sizeof(Pair)) + PC_HEAP_ONE(Pair, sizeof(Pair) + 8); }
+""")
+    subprocess.run(["cc", "-g", "-O0", "-o", str(d / "xenogears"), str(d / "node.c"), str(d / "mixed.c")],
+                   check=True)
+    out = subprocess.run([sys.executable, str(ROOT / "tools/state_schema.py"), str(d), "--source", str(d)],
+                         capture_output=True, text=True)
+    check(out.returncode == 0, f"heap: the schema builds ({out.stdout[-800:]}{out.stderr[-800:]})")
+    schema = json.load(gzip.open(d / "state_schema.json.gz", "rt"))
+    heap = schema["heap_types"]
+    tids = schema["type_names"]
+
+    def entry(name):
+        return heap.get(f"{ss.type_id(name):08x}")
+
+    check(entry("Node[1]") == {"name": "Node[1]", "spec": {"tid": tids["Node"], "one": True}},
+          f"heap: PC_HEAP_ONE alone records Node[1] ({heap})")
+    check(entry("Node") is None, "heap: PC_HEAP_ONE alone does not record plain Node")
+    check(entry("Pair") == {"name": "Pair", "spec": {"tid": tids["Pair"]}} and
+          entry("Pair[1]") == {"name": "Pair[1]", "spec": {"tid": tids["Pair"], "one": True}},
+          f"heap: PC_HEAP_OF and PC_HEAP_ONE in one file record both forms ({heap})")
+    shutil.rmtree(d)  # (the other checks read the folder above as their source)
+
+
+def bitfield_checks(base: Path, check) -> None:
+    """A leading word, adjacent fields and a field starting in the next byte of the same word."""
+    import state_schema as ss
+    types = ss.Types({})
+    image = ss.ImageTypes(types.dies, types, base)
+    word = image.new("DW_TAG_base_type", {"DW_AT_byte_size": 4})
+    member = {"DW_AT_type": word, "DW_AT_bit_size": 3, "DW_AT_bit_offset": 5}
+    check(types.bit_offset(member) == 24 and types.bit_offset(dict(member, DW_AT_byte_size=1)) == 0,
+          "legacy bitfields: the member's storage size takes precedence over its type's")
+    check(types.bit_offset(dict(member, DW_AT_data_bit_offset=0)) == 0,
+          "bitfields: even a zero DW_AT_data_bit_offset takes precedence over DW_AT_bit_offset")
+    check(types.bit_offset({"DW_AT_bit_size": 3, "DW_AT_data_member_location": 4}) == 32 and
+          types.bit_offset({"DW_AT_bit_size": 3}) == 0, "bitfields: without either offset, start at the member")
+
+    def shape(offset):
+        field = image.new("DW_TAG_member", dict(member, DW_AT_bit_offset=offset))
+        return image.shape(image.new("DW_TAG_structure_type", {"DW_AT_name": "Flags"}, [field]))
+
+    check(shape(5) != shape(4), "legacy bitfields: the bit offset distinguishes layouts of the same name")
+    gcc, why = ss.host_gcc("gcc")
+    if not gcc:
+        print(f"state-schema tests: the legacy bitfield checks skipped ({why})")
+        return
+    d = base / "bitfields"
+    d.mkdir()
+    (d / "CMakeCache.txt").write_text("XG_VERSION:STRING=US\n")
+    src = d / "flags.c"
+    src.write_text("""
+struct Flags { unsigned int word; unsigned int first : 3, second : 5, later : 24; };
+__attribute__((section("xgdata_testmod"), used)) struct Flags flags;
+union View { unsigned int low : 3; unsigned int word; } view;
+int main(void) { return flags.first + view.low; }
+""")
+    layouts = {}
+    for version in (4, 5):
+        exe = d / "xenogears"
+        subprocess.run([gcc, f"-gdwarf-{version}", "-o", str(exe), str(src)], check=True)
+        if version == 4:
+            # GCC can use a legacy offset for the union even when the struct has absolute offsets.
+            members = {m["attrs"]["DW_AT_name"]: m["attrs"] for m in ss.read_dies(exe, d).values()
+                       if m["tag"] == "DW_TAG_member"}
+            if not all("DW_AT_bit_offset" in members[n] and "DW_AT_data_bit_offset" not in members[n]
+                       for n in ("first", "second")):
+                print("state-schema tests: the legacy bitfield checks skipped (no legacy DW_AT_bit_offset on the pair)")
+                return
+        out = subprocess.run([sys.executable, str(ROOT / "tools/state_schema.py"), str(d), "--source", str(d)],
+                             capture_output=True, text=True)
+        check(out.returncode == 0, f"DWARF {version} bitfields: the tool runs ({out.stderr[-400:]})")
+        schema = json.load(gzip.open(d / "state_schema.json.gz", "rt"))
+        fields = schema["types"][schema["type_names"]["Flags"]]["fields"]
+        layouts[version] = [(f["bit"], f["bits"], f["off"]) for f in fields if "bits" in f]
+        low = schema["types"][schema["type_names"]["View"]]["fields"][0]
+        check((low["bit"], low["bits"], low["off"]) == (0, 3, 0), f"DWARF {version}: union bitfield ({low})")
+    check(layouts[4] == layouts[5] == [(32, 3, 4), (35, 5, 4), (40, 24, 5)],
+          f"bitfields (bit, bits, off) by DWARF version: {layouts}")
+
+
 def addrx_checks(base: Path, check) -> None:
     """Clang DWARF 5: the same address index in two units names two different definitions."""
     import state_schema as ss
@@ -690,10 +787,12 @@ def main() -> int:
               "a GCC image: portable, its own declarations (no GCC step)")
         check(schema.get("rules") == {"language": 1, "revision": 0, "list": []},
               f"a source without state rules: none, revision 0 ({schema.get('rules')})")
+        heap_checks(d, check)
         rules_checks(d, check)
         sig_checks(d, check)
         statics_checks(d, check)
         shadows_checks(d, check)
+        bitfield_checks(d, check)
         # clang's places in a name (a lambda's, an unnamed struct's) as a build to hand out names them (xg-89ft.87)
         check(ss.place_names(f"f<(lambda at {ROOT}/port/src/ui/l10n.cpp:12:3) &>", "/b/x") ==
               "f<(lambda at port/src/ui/l10n.cpp:12:3) &>" and

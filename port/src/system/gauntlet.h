@@ -136,6 +136,9 @@ typedef struct {
 } PcGauntletRecord;
 const char* pcGauntletRecordsPath(void);
 int pcGauntletRecords(PcGauntletRecord* out, int max); /* the newest first */
+/* The fastest run (fewest vblanks) of each gauntlet, recovery, difficulty and number of fights, of the runs with no
+ * fight skipped; a tie keeps the earlier run. Ordered by gauntlet, recovery, difficulty (by name), then fights. */
+int pcGauntletBestTimes(PcGauntletRecord* out, int max);
 
 /* The game side (port/src/game/main/gauntlet.c), for the menu. */
 void pcGauntletRoster(PcGauntletRoster* out);

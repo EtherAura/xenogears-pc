@@ -1401,6 +1401,9 @@ void setupStatusScreenEquipNames(u8 slot, u8 mode, u8 compare, u8 isGear) {
         equip3 = gMenuContext->m360_equipment->m2A6_backup74;
     }
     buf = ALLOC_TEXT_IMAGE(0x3F6);
+#ifdef PLATFORM_PC
+    load = 0; /* Gear starts clear and carries row 1's upload flag into row 2. */
+#endif
     for (i = 0; i < count; i++) {
         switch (i) {
         case 0:

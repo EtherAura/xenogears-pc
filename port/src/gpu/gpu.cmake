@@ -222,14 +222,29 @@ file(GENERATE OUTPUT "${XG_GPU_SHADER_OUT}/xg_spv_list.h" CONTENT "${xg_spv_list
 xg_port_test(spirvcompattest src/gpu/test/spirvcompattest.c PORT src/gpu/spirv_compat.c
     INCLUDES "${XG_GPU_SHADER_OUT}")
 add_dependencies(spirvcompattest gpu_shaders)
+# The shader presets' SPIR-V reader (spirv.c) on modules the test builds: a block's members, size and member limit,
+# samplers, names, and the modules it refuses.
+xg_port_test(spirvreflecttest src/gpu/test/spirvreflecttest.c PORT src/gpu/spirv.c)
 
 xg_port_test(texturecachetest src/gpu/test/texturecachetest.c PORT src/gpu/texture.c src/gpu/vram.c)
 xg_port_test(provenancetest src/gpu/test/provenancetest.c PORT src/gpu/texture.c src/gpu/vram.c)
 
 # The JPEG decoder (jpeg.c: the shader presets' JPEG pictures) on known pictures and damaged data.
 xg_port_test(jpegtest src/gpu/test/jpegtest.c PORT src/gpu/jpeg.c DEFINES XG_ROOT="${XG_ROOT}" LIBS m)
-# The WebM reader (webm.c: a pack's movie videos) on files of laced audio and laced video written by the test.
+# The WebM reader (webm.c: a pack's movie videos) on files the test writes: its index, reads, refusals; files cut short.
 xg_port_test(webmtest src/gpu/test/webmtest.c PORT src/gpu/webm.c LIBS SDL3::SDL3)
+# The shader presets' reader (slangp.c) on files the test writes: parameters, #reference, refusals, line numbers.
+xg_port_test(slangptest src/gpu/test/slangptest.c PORT src/gpu/slangp.c LIBS SDL3::SDL3)
+# The movie pack's readers (moviepack.c) without a GPU or a video: how far ahead they read, the pictures held, by size.
+xg_port_test(moviepackreadertest src/gpu/test/moviepackreadertest.c PORT src/gpu/moviepack.c src/gpu/pngfast.c
+    src/system/settings.c LIBS SDL3::SDL3)
+# AV1 movie videos (av1video.c): each frame's picture and what it costs the decoder; without dav1d, the refusal alone.
+xg_port_test(av1videotest src/gpu/test/av1videotest.c PORT src/gpu/webm.c DEFINES XG_ROOT="${XG_ROOT}" LIBS SDL3::SDL3 m)
+if(XG_DAV1D_LIBS)
+    target_compile_definitions(av1videotest PRIVATE XG_HAVE_DAV1D=1)
+    target_include_directories(av1videotest PRIVATE "${XG_DAV1D_INCLUDE}")
+    target_link_libraries(av1videotest PRIVATE ${XG_DAV1D_LIBS})
+endif()
 
 # The texture packs without a GPU: texture.c and vram.c with the pack layer and the settings.
 set(XG_GPU_PACK_TEST_PORT src/gpu/texture.c src/gpu/vram.c src/gpu/texture_pack.c src/gpu/texture_beetle.c

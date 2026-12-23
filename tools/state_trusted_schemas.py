@@ -42,11 +42,14 @@ import io
 import json
 import os
 import re
+import secrets
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
 import zipfile
+from contextlib import suppress
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -95,6 +98,26 @@ def text_of(rows: list[tuple[int, str, str]]) -> str:
     return HEAD + "".join(f'XG_RELEASED_SCHEMA(0x{h:016x}ull, "{d}", "{w}")\n' for h, d, w in rows)
 
 
+def write_list(rows: list[tuple[int, str, str]]) -> None:
+    """Replace the registry only after the complete list has been written and closed."""
+    try:
+        mode = stat.S_IMODE(LIST.stat().st_mode)
+    except FileNotFoundError:
+        mode = None
+    temp = LIST.with_name(f".{LIST.name}.{secrets.token_hex(8)}.tmp")
+    stream = temp.open("x")  # Exclusive creation applies the usual umask for a new registry.
+    try:
+        with stream:
+            stream.write(text_of(rows))
+        if mode is not None:
+            temp.chmod(mode)
+        temp.replace(LIST)
+    except BaseException:
+        with suppress(OSError):  # Preserve the original error if cleanup also fails.
+            temp.unlink()
+        raise
+
+
 def merged(rows, new) -> list[tuple[int, str, str]]:
     """The entries with new ones, each (hash, digest) once (the first source's name kept), sorted."""
     seen = {(h, d) for h, d, _ in rows}
@@ -134,12 +157,24 @@ def _deb_schemas(data: bytes, what: str):
     if data[:8] != b"!<arch>\n":
         raise ValueError(f"{what}: not a .deb")
     at = 8
-    while at + 60 <= len(data):
-        name, size = data[at:at + 16].decode().strip().rstrip("/"), int(data[at + 48:at + 58])
-        body = data[at + 60:at + 60 + size]
+    while at < len(data):
+        header = data[at:at + 60]
+        if len(header) != 60:
+            raise ValueError(f"{what}: truncated ar member header")
+        if header[58:] != b"`\n":
+            raise ValueError(f"{what}: invalid ar header terminator")
+        field = header[48:58].strip(b" ")
+        if not field.isdigit():
+            raise ValueError(f"{what}: invalid ar member size")
+        size = int(field)
+        at += 60
+        end = at + size
+        if end > len(data):
+            raise ValueError(f"{what}: truncated ar member body")
+        name = header[:16].decode().strip().rstrip("/")
         if name.startswith("data.tar"):
-            yield from _tar_schemas(body, what)
-        at += 60 + size + (size & 1)
+            yield from _tar_schemas(data[at:end], what)
+        at = end + (size & 1)
 
 
 def package_schemas(path: Path, what: str):
@@ -188,7 +223,7 @@ def add(sources: list[Path], what: str | None) -> int:
         if not found:
             raise SystemExit(f"{s}: no state schema in it")
     out = merged(rows, new)
-    LIST.write_text(text_of(out))
+    write_list(out)
     print(f"{shown(LIST)}: {len(out)} entries ({len(out) - len(rows)} new)")
     return 0
 
@@ -228,7 +263,7 @@ def release(tags: list[str], cache: Path, repo: str) -> int:
             return 1
         print(f"{path.name}: {n} schemas")
     out = merged(rows, new)
-    LIST.write_text(text_of(out))
+    write_list(out)
     print(f"{shown(LIST)}: {len(out)} entries ({len(out) - len(rows)} new)")
     return 0
 
@@ -301,8 +336,11 @@ def admit(tag: str, cache: Path) -> int:
         manifest = read_manifest(corpus)
     except CorpusError as error:
         raise SystemExit(f"{tag}: {error}") from error
+    for key in ("source", "gate"):  # (read_manifest requires neither)
+        if not isinstance(manifest.get(key), dict):
+            raise SystemExit(f"{tag}: no {key} object in the corpus's manifest")
     source = manifest["source"]
-    if (manifest["release"] != tag or not manifest["canonical"] or not manifest.get("gate", {}).get("passed")
+    if (manifest["release"] != tag or not manifest["canonical"] or manifest["gate"].get("passed") is not True
             or set(manifest["configs"]) != RELEASE_CONFIGS or manifest.get("failed")
             or source.get("kind") != "release" or source.get("tag") != tag):
         raise SystemExit(f"{tag}: expected a complete, gated release corpus")

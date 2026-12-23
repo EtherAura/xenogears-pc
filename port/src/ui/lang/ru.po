@@ -7023,6 +7023,15 @@ msgid "%s: %d fights in %s, %d retries, recovery %s, %s (%s)"
 msgstr "%s: боёв %d за %s, повторов %d, восстановление %s, %s (%s)"
 
 #: port/src/ui/gauntlet.cpp
+msgid "Best times"
+msgstr "Лучшее время"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "%s: %d fights in %s, recovery %s, %s"
+msgstr "%s: боёв %d за %s, восстановление %s, %s"
+
+#: port/src/ui/gauntlet.cpp
 #, c-format
 msgid "Records: %s"
 msgstr "Рекорды: %s"
@@ -15313,3 +15322,43 @@ msgstr ""
 "его, это лидер вашего отряда. Игрок в карты из самой игры играет только в "
 "карточной игре. Если хост играет тем же персонажем, игра выберет вам "
 "другого."
+
+#: port/src/ui/arena.cpp
+msgid "COM 1 plays as"
+msgstr "COM 1 играет за"
+
+#: port/src/ui/arena.cpp
+msgid "COM 2 plays as"
+msgstr "COM 2 играет за"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "COM 1 level"
+msgstr "Сложность COM 1"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "COM 2 plays like"
+msgstr "COM 2 играет как"
+
+#: port/src/system/savestate.c
+msgid "The file's path is too long"
+msgstr "Слишком длинный путь к файлу"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Save diagnostic ZIP"
+msgstr "Сохранить ZIP с диагностикой"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Diagnostic ZIP saved"
+msgstr "ZIP с диагностикой сохранён"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Could not save diagnostic ZIP"
+msgstr "Не удалось сохранить ZIP с диагностикой"
+
+#: port/src/ui/diagnostics.cpp
+msgid ""
+"Shift+F2. Includes runtime settings and recent timings if the overlay or "
+"log is on. Saved locally."
+msgstr ""
+"Shift+F2. Содержит текущие параметры работы и, если включён оверлей или "
+"журнал, последние замеры времени. Сохраняется локально."

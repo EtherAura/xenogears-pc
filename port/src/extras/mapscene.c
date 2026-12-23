@@ -23,7 +23,8 @@
  *     material blends, its STP texels at alpha 0.5 (0.25 for the B + F/4
  *     mode); additive and subtractive modes become the same blend.
  *   - Colours (COLOR_0): textured polygons' colours / 128 (the GPU's
- *     modulation, white 128 = 1), untextured ones' / 255.
+ *     modulation, white 128 = 1), untextured ones' / 255. COLOR_0 is linear:
+ *     these display values are converted (modelLinearColour).
  *   - The walkmesh (a mesh per layer, coloured by material, half
  *     transparent), the trigger zones (red quads at their floor height), and
  *     an empty node per script actor where it stands (sprites are pictures
@@ -271,6 +272,9 @@ static int modelMesh(Ctx* c, const MapsFieldModel* fm, const XgScenePart* gear, 
                                     fminf(p.b[gi] * scale, 1.0f), !p.textured && p.semi ? 0.5f : 1.0f};
                     if (p.textured && p.raw) {
                         col[0] = col[1] = col[2] = 1;
+                    }
+                    for (int ch = 0; ch < 3; ch++) {
+                        col[ch] = modelLinearColour(col[ch]);
                     }
                     if (!batchVertex(&batches[b], pos, (p.u[vi] + 0.5f) / 256.0f, (p.v[vi] + 0.5f) / 256.0f, col)) {
                         c->failed = 1;

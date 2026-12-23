@@ -35,6 +35,11 @@ DIR/storyspeed, e.g. when DIR's disk is full.)
    hooks (port/src/system, port/src/game) is one source for both. Negative
    controls, for each tree alike: the src/ or the engine/src/ file's text
    without any one of those lines must fail (the files are only read).
+4. The query for ninja's commands (step 1) has no time limit, since ninja may
+   first wait for another build; every compile, link and test run has one
+   (TIMEOUT). With TIMEOUT cut to a moment, a stand-in for ninja that takes
+   longer still gives its commands, and one that exits non-zero gives none
+   (POSIX only: the stand-in is a shell script found through PATH).
 
 No disc, GPU, emulator or wall clock. Exit 0 when everything held.
 """
@@ -44,10 +49,12 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 from xgrun import ROOT, Checks
 
@@ -58,7 +65,7 @@ TEST = SYSTEM / "test/storyspeedtest.c"
 HOST = SYSTEM / "test/battlespeedtest.c"  # the target whose commands build the test
 TARGET = "battlespeedtest"
 EXE = "storyspeedtest"
-TIMEOUT = 300
+TIMEOUT = 300  # seconds for one compile, link or test run (the query in commands() has no limit)
 
 HOOK = "    if (battleSpeedBattleStart != NULL) battleSpeedBattleStart();\n"
 CLASS = "    battleClass = !chained && pendingRandomConfig >= 0 && config == pendingRandomConfig ? GAMEPLAY_BATTLE_RANDOM\n"
@@ -168,7 +175,10 @@ def run(cmd, **kw) -> subprocess.CompletedProcess:
 
 def commands(build_dir: Path) -> list[str] | None:
     """ninja's commands for battlespeedtest: its test, settings.c and gameplay.c, and the link."""
-    p = run(["ninja", "-C", build_dir, "-t", "commands", TARGET], cwd=ROOT)
+    # No time limit: ninja may first wait for another build, for as long as that takes. Its stderr
+    # is not captured, so that a message about the wait is seen during it.
+    p = subprocess.run(["ninja", "-C", str(build_dir), "-t", "commands", TARGET], cwd=ROOT,
+                       stdout=subprocess.PIPE, text=True)
     if p.returncode != 0:
         return None
     lines = [c for c in p.stdout.splitlines() if f"CMakeFiles/{TARGET}.dir/" in c]
@@ -178,6 +188,37 @@ def commands(build_dir: Path) -> list[str] | None:
             or sum(f"-c {GAMEPLAY}" in c for c in compiles) != 1:
         return None
     return compiles + links
+
+
+def slow_ninja(scratch: Path) -> None:
+    """commands() outwaits a ninja slower than TIMEOUT, and still goes by its exit code."""
+    if os.name != "posix":
+        print("note  the slow ninja's check is POSIX only (its stand-in is a shell script on PATH)")
+        return
+    top = scratch / "slow-ninja"
+    shutil.rmtree(top, ignore_errors=True)
+    top.mkdir(parents=True)
+    obj = f"CMakeFiles/{TARGET}.dir"
+    lines = [f"cc -o {obj}/{src.name}.o -c {src}" for src in (HOST, SYSTEM / "settings.c", GAMEPLAY)]
+    lines.append(f"cc {obj}/*.o -o {TARGET}")
+    said = top / "commands.txt"
+    said.write_text("\n".join(lines) + "\n")
+    ninja = top / "ninja"
+    path = os.environ.get("PATH", os.defpath)
+    for code, want, what in ((0, lines, "a ninja slower than TIMEOUT still gives its commands"),
+                             (3, None, "a slow ninja that exits non-zero gives none")):
+        ninja.write_text(f"#!/bin/sh\nset -e\nPATH={shlex.quote(path)}\n"
+                         f'[ "$1 $3 $4 $5" = "-C -t commands {TARGET}" ]\n'
+                         f"sleep 1\ncat {shlex.quote(str(said))}\nexit {code}\n")
+        ninja.chmod(0o755)
+        # PATH is the stand-in's folder alone, so the real ninja cannot run in its place.
+        with mock.patch.object(sys.modules[__name__], "TIMEOUT", 0.2), mock.patch.dict(os.environ, PATH=str(top)):
+            try:
+                got = commands(top)
+                detail = f"commands() gave {got}"
+            except subprocess.TimeoutExpired as e:
+                got, detail = "timed out", str(e)
+        check(got == want, f"ninja's commands: {what}", detail)
 
 
 def build(build_dir: Path, scratch: Path, cmds: list[str], name: str, path: Path | None,
@@ -264,12 +305,13 @@ def main() -> int:
         return 1
     check(re.search(rf"^XG_VERSION:\w+={args.ver.upper()}$", cache.read_text(), re.M) is not None,
           f"{build_dir.name} is a {args.ver.upper()} build")
+    scratch = Path(args.scratch).resolve() if args.scratch else build_dir / "storyspeed"
+    slow_ninja(scratch)
     cmds = commands(build_dir)
     if not check(cmds is not None, f"ninja's commands for {TARGET} (3 compiles, 1 link)"):
         return 1
     check(all(f"-DVERSION_{args.ver.upper()}" in c for c in cmds[:3]), f"they compile for VERSION_{args.ver.upper()}")
 
-    scratch = Path(args.scratch).resolve() if args.scratch else build_dir / "storyspeed"
     exe = build(build_dir, scratch, cmds, "production", None, [])
     if exe is None:
         return 1

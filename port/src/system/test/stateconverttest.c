@@ -537,6 +537,72 @@ static void scratchpadPointerChecks(const StateSchema* sa, const StateSchema* sb
     free(t.p);
 }
 
+/* Neither slot is in hw.c. Only the helper's link is a pointer. */
+static void partMorePointerChecks(void) {
+    static const char types[] =
+        "\"100\": {\"k\": \"struct\", \"size\": 8, \"name\": \"PointerSlot\", \"owner\": \"port\", \"fields\": ["
+        "  {\"name\": \"link\", \"off\": 0, \"type\": \"30\", \"retail\": null}]},"
+        " \"101\": {\"k\": \"struct\", \"size\": 8, \"name\": \"NumberSlot\", \"owner\": \"port\", \"fields\": ["
+        "  {\"name\": \"link\", \"off\": 0, \"type\": \"23\", \"retail\": null}]},"
+        " \"23\": {\"k\": \"int\", \"size\": 8, \"signed\": false, \"name\": \"u64\"}, ";
+    static const char* const slots[] = {
+        "\"platform\": \"system/helper.c\", \"tid\": \"100\"",
+        "\"platform\": \"system/other.c\", \"tid\": \"101\"",
+    };
+    Bytes a = {0}, t = {0}, moved = {0};
+    uint8_t link[8];
+    put64(link, 0x1000); /* &counter */
+    chunk(&a, "hw.slot.link", link, sizeof link);
+    memset(link, 0xEE, sizeof link);
+    chunk(&t, "hw.slot.link", link, sizeof link);
+    put64(link, 0x1000 + SHIFT);
+    chunk(&moved, "hw.slot.link", link, sizeof link);
+
+    for (int listed = 0; listed <= 1; listed++) {
+        const Bytes* want = listed ? &moved : &a;
+        /* The schema sorts variables by address. Give each slot the lower address in turn. */
+        for (int first = 0; first < 2; first++) {
+            StateSchema* schema[2];
+            char err[300] = {0};
+            for (int b = 0; b < 2; b++) {
+                unsigned long long shift = b ? SHIFT : 0;
+                char vars[256];
+                snprintf(vars, sizeof vars,
+                         "{\"name\": \"slot\", \"addr\": %llu, \"size\": 8, %s}, "
+                         "{\"name\": \"slot\", \"addr\": %llu, \"size\": 8, %s}, ",
+                         0x5010 + shift, slots[first], 0x5018 + shift, slots[1 - first]);
+                char* json = insertAfter(schemaText(shift, b), "\"types\": {", types);
+                if (json) json = insertAfter(json, "\"variables\": [", vars);
+                if (json && listed) json = insertAfter(json, "{", "\"part_more\": {\"hw\": [\"system/helper.c\"]}, ");
+                schema[b] = json ? stateSchemaParse(json, strlen(json), err, sizeof err) : NULL;
+                check(schema[b] != NULL, b ? "parse the slot reader's schema" : "parse the slot writer's schema");
+                if (!schema[b]) printf("  %s\n", json ? err : "schema text not found");
+                free(json);
+            }
+            if (schema[0] && schema[1]) {
+                StateConvertSide wa = {a.p, a.n, schema[0], {0}}, wb = {t.p, t.n, schema[1], {0}};
+                StateConvertResult r;
+                int ok = stateConvert(&wa, &wb, 0, &r, err, sizeof err);
+                int sized = ok && r.body && r.size == want->n;
+                check(sized, "convert hw.slot.link at its original size");
+                if (!ok) printf("  %s\n", err);
+                if (sized) {
+                    int same = memcmp(r.body, want->p, want->n) == 0;
+                    check(same, listed ? "hw.slot.link in part_more relocates to the reader's counter"
+                                       : "hw.slot.link without part_more keeps the writer's bytes");
+                    if (!same) printf("  %s slot first\n", first ? "integer" : "pointer");
+                }
+                stateConvertResultFree(&r);
+            }
+            stateSchemaFree(schema[0]);
+            stateSchemaFree(schema[1]);
+        }
+    }
+    free(a.p);
+    free(t.p);
+    free(moved.p);
+}
+
 /* A union member picked by its selector (PC_STATE_UNION): the variable "tagged" (main.data + 0xA0), a struct
  * Tagged of a selector "kind" and a member "u", a union TagU of the views x (an s32) and y (a TagY: lo, hi).
  * The two layouts differ: A has kind at 0, u at 8, TagY's lo at 0 and hi at 4; B has u at 0, kind at 8, TagY's
@@ -1966,6 +2032,7 @@ int main(int argc, char** argv) {
         return convertFiles(argc, argv);
     }
     convertChecks();
+    partMorePointerChecks();
     convertOptionChecks();
     noMemberUnionChecks();
     selectedUnionChecks();

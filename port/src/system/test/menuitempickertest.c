@@ -1,4 +1,4 @@
-/* Exercise the native Item list, recipient picker, Skills and Status with synthetic state. */
+/* Exercise the native Item list, recipient picker, gold display, Skills and Status with synthetic state. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -60,6 +60,7 @@ s32 scaledStatsVar0, scaledStatsVar1, scaledStatsVar2, scaledStatsVar3, scaledSt
 u8 scaledStatsVar5, scaledStatsVar6;
 s32 statusStatGaugePositionX, statusStatGaugePositionY;
 s32 statusStatValuePositionX, statusStatValuePositionY;
+s32 statusEquipNamesY[13];
 
 static const char* scenario;
 static const u8* inputs;
@@ -181,6 +182,34 @@ static struct BoxAllocations {
     MenuContext_380* anim;
 } *boxAllocations;
 
+static struct BoxReleases {
+    u8 index, enabledAtFree, animatingAtFree;
+    int count;
+    void* freed[2];
+} *boxReleases;
+
+struct EquipCall {
+    enum { EQUIP_RENDER, EQUIP_UPLOAD, EQUIP_SYNC, EQUIP_FREE } kind;
+    void* image;
+    u8* name;
+    u8 id;
+    s32 half, syncMode;
+    RECT rect;
+};
+static struct EquipCalls {
+    void* image;
+    int allocations;
+    size_t count;
+    struct EquipCall calls[5 + 4 * 2 + 1]; /* Five renders, four upload/sync pairs and one free. */
+} *equipCalls;
+
+static void recordEquipCall(struct EquipCall call) {
+    size_t i = equipCalls->count++;
+    if (i < sizeof(equipCalls->calls) / sizeof(equipCalls->calls[0])) {
+        equipCalls->calls[i] = call;
+    }
+}
+
 /* Host storage for the picker's temporary presentation buffers. */
 void* allocateHeap(s32 size, s32 flags) {
     void* storage = calloc(1, (size_t)size);
@@ -196,10 +225,29 @@ void* allocateHeap(s32 size, s32 flags) {
         if (size == sizeof(MenuContext_364)) boxAllocations->box = storage;
         if (size == sizeof(MenuContext_380)) boxAllocations->anim = storage;
     }
+    if (equipCalls) {
+        equipCalls->allocations++;
+        equipCalls->image = storage;
+    }
     return storage;
 }
 
 s32 freeHeap(void* storage) {
+    if (equipCalls) {
+        recordEquipCall((struct EquipCall){ .kind = EQUIP_FREE, .image = storage });
+        return 0; /* Keep the allocation alive for pointer comparisons and duplicate frees. */
+    }
+    if (boxReleases) {
+        struct BoxReleases* r = boxReleases;
+        if (r->count == 0) {
+            const MenuContext_33C* flags = gMenuContext->m33C_drawFlags;
+            r->enabledAtFree = flags->m20_menuBoxEnabled[r->index];
+            r->animatingAtFree = flags->m27_menuBoxAnimating[r->index];
+        }
+        if (r->count < 2) r->freed[r->count] = storage;
+        r->count++;
+        return 0; /* The box fixture owns both objects on the stack. */
+    }
     if (inputs == skillTeardownScript && storage == skillCalls.page) {
         skillCalls.freeAt = ++skillCalls.step;
         skillCalls.pageFrees++;
@@ -220,16 +268,19 @@ void* pcAllocTextImage(s32 size) { return allocateHeap(size, 0); }
 /* Presentation and audio endpoints. */
 static u8 emptyText[2];
 static u8 taggedItemName[2];
+static u8 weaponName[2], accessoryName[2], gearWeaponName[2], gearAccessoryName[2];
 static u8 skillPercentCodes[3][2];
-static const u8 skillGlyphPolyCounts[] = { 2, 1, 1 };
-static struct SkillGlyphCall {
+static const u8 glyphPolyCounts[] = { 2, 1, 1, 1, 1 };
+static struct GlyphCall {
+    void* font;
     s32 glyph;
     void* polys;
     s32 oddOrEven;
     s16 x, y;
-} skillGlyphCalls[sizeof(skillGlyphPolyCounts)];
-static size_t skillGlyphCallCount;
-static int captureSkillGlyphs;
+    u16 scale;
+} glyphCalls[sizeof(glyphPolyCounts)];
+static size_t glyphCallCount;
+static int captureGlyphs;
 static struct NameLabelCalls {
     int initCount, tpageCount, setupCount;
     POLY_FT4* initialized;
@@ -248,12 +299,16 @@ u8* getUsableItemName(s32 id) {
     return emptyText;
 }
 u8* getDeathblowName(s32 bank, s32 idx) { return emptyText; }
+u8* getWeaponName(s32 id) { weaponName[0] = id; return weaponName; }
+u8* getAccessoryName(s32 id) { accessoryName[0] = id; return accessoryName; }
+u8* getGearWeaponName(s32 id) { gearWeaponName[0] = id; return gearWeaponName; }
+u8* getGearAccessoryName(s32 id) { gearAccessoryName[0] = id; return gearAccessoryName; }
 s32 setupStringInPolyFT4(struct Font* font, s32 glyph, void* polys, s32 oddOrEven, s16 x, s16 y, u16 scale) {
-    if (captureSkillGlyphs) {
-        size_t i = skillGlyphCallCount++;
-        if (i < sizeof(skillGlyphPolyCounts)) {
-            skillGlyphCalls[i] = (struct SkillGlyphCall){ glyph, polys, oddOrEven, x, y };
-            return skillGlyphPolyCounts[i];
+    if (captureGlyphs) {
+        size_t i = glyphCallCount++;
+        if (i < sizeof(glyphPolyCounts)) {
+            glyphCalls[i] = (struct GlyphCall){ font, glyph, polys, oddOrEven, x, y, scale };
+            return glyphPolyCounts[i];
         }
     }
     return 1; /* One rendered quad per glyph submitted by the native code. */
@@ -281,14 +336,24 @@ void decodeCharacterCodes(u16* codes, u8* out, u32 count) {
     }
 }
 s32 renderString(u8* text, u16* image, s16 width, s32 odd) {
+    if (equipCalls) {
+        recordEquipCall((struct EquipCall){ .kind = EQUIP_RENDER, .image = image, .name = text,
+                                           .id = text[0], .half = odd });
+        return text[0];
+    }
     /* Carry the submitted item ID and decoded quantity in the label widths. */
     if (inputs == quantityScript && (text == taggedItemName || odd == 1)) {
         return text[0];
     }
     return 0;
 }
-void LoadImage(RECT* rect, void* data) {}
-s32 DrawSync(s32 mode) { return 0; }
+void LoadImage(RECT* rect, void* data) {
+    if (equipCalls) recordEquipCall((struct EquipCall){ .kind = EQUIP_UPLOAD, .image = data, .rect = *rect });
+}
+s32 DrawSync(s32 mode) {
+    if (equipCalls) recordEquipCall((struct EquipCall){ .kind = EQUIP_SYNC, .syncMode = mode });
+    return 0;
+}
 void SetSemiTrans(void* poly, s32 enabled) {}
 void SetShadeTex(void* poly, s32 enabled) {}
 void SetPolyFT4(void* poly) {}
@@ -346,6 +411,7 @@ void __wrap_iniMenuContext364And380(u8 index, u16 x, u16 y, u16 width, u16 heigh
                                    u8 animate, u8 transformDisabled, s32 arg7, u8 arg8) {
     recipientWindowHits += index == 2;
 }
+void __real_processLoadSaveMenuSub7Sub0(u8 index);
 void __wrap_processLoadSaveMenuSub7Sub0(u8 index) {
     if (inputs == skillTeardownScript) {
         skillCalls.closeAt = ++skillCalls.step;
@@ -376,6 +442,7 @@ void updateCursorPolysLocation(s32 idx, u8 draw) {}
 void resetCursorState(void) {}
 void hideSubMenuLabels(void) {}
 void __wrap_setupStatusMenuForCharacter3Sub2(u8 slot, u8 alt, u8 compare, u8 hidden) {}
+void __real_setupStatusScreenEquipNames(u8 slot, u8 mode, u8 compare, u8 isGear);
 void __wrap_setupStatusScreenEquipNames(u8 slot, u8 mode, u8 compare, u8 isGear) {}
 
 /* Child menus are outside the input script. */
@@ -648,6 +715,110 @@ static int runMenuBoxInit(void) {
         free(allocated.anim);
     }
     scenario = savedScenario;
+    return failed;
+}
+
+typedef struct {
+    MenuContext_364 box;
+    MenuContext_380 anim;
+} MenuBoxSlot;
+
+static int checkIdleMenuBox(const MenuContext* context, u8 index, const MenuBoxSlot* slot,
+                            const MenuBoxSlot* untouched) {
+    CHECK(context->m364_menuBoxes[index] == &slot->box);
+    CHECK(context->m380_menuBoxAnims[index] == &slot->anim);
+    CHECK(context->m33C_drawFlags->m20_menuBoxEnabled[index] == 1);
+    CHECK(context->m33C_drawFlags->m27_menuBoxAnimating[index] == 0);
+    CHECK(memcmp(slot, untouched, sizeof(*slot)) == 0);
+    return 0;
+}
+
+static int checkMenuBoxOpening(u16 width, u16 height, const RECT frames[3]) {
+    enum { BOX = 2, NEIGHBOR = 3 };
+    MenuBoxSlot active = { .anim = { .m0_x = 40, .m2_y = 50, .m4_width = width, .m6_height = height,
+                                     .m10_boxIndex = BOX } };
+    MenuBoxSlot neighbor, untouched, finished;
+    MenuContext_33C flags = { 0 }, finishedFlags;
+    MenuContext context = {
+        .m33C_drawFlags = &flags,
+        .m364_menuBoxes = { [BOX] = &active.box, [NEIGHBOR] = &neighbor.box },
+        .m380_menuBoxAnims = { [BOX] = &active.anim, [NEIGHBOR] = &neighbor.anim },
+    };
+    struct BoxReleases releases = { .index = BOX };
+    struct BoxReleases* savedReleases = boxReleases;
+    char detail[80];
+
+    flags.m27_menuBoxAnimating[BOX] = 1;
+    flags.m20_menuBoxEnabled[NEIGHBOR] = 1;
+    memset(&neighbor, 0x5A, sizeof(neighbor));
+    neighbor.anim.m10_boxIndex = NEIGHBOR;
+    neighbor.anim.m11_done = 0; /* Only the animating flag keeps this slot idle. */
+    memcpy(&untouched, &neighbor, sizeof(untouched));
+
+    gMenuContext = &context;
+    scenario = detail;
+    for (int tick = 0; tick < 3; tick++) {
+        const RECT* r = &frames[tick];
+        const SVECTOR* v = active.box.m690_backgroundVerts;
+        int left = r->x - 160, top = r->y - 112;
+        int right = left + r->w, bottom = top + r->h;
+        snprintf(detail, sizeof(detail), "Menu box %dx%d, opening tick %d", width, height, tick + 1);
+        context.m308_oddOrEven ^= 1;
+        memset(active.box.m690_backgroundVerts, 0xA5, sizeof(active.box.m690_backgroundVerts));
+        drawMenu_380();
+        CHECK(active.anim.m8_currentWidth == r->w);
+        CHECK(active.anim.mA_currentHeight == r->h);
+        CHECK(active.anim.m11_done == (tick == 2));
+        CHECK(v[0].vx == left && v[0].vy == top && v[0].vz == 0);
+        CHECK(v[1].vx == right && v[1].vy == top && v[1].vz == 0);
+        CHECK(v[2].vx == left && v[2].vy == bottom && v[2].vz == 0);
+        CHECK(v[3].vx == right && v[3].vy == bottom && v[3].vz == 0);
+        CHECK(flags.m20_menuBoxEnabled[BOX] == 1);
+        CHECK(flags.m27_menuBoxAnimating[BOX] == 1);
+        CHECK(active.box.m71C_oddOrEven == context.m308_oddOrEven);
+        if (checkIdleMenuBox(&context, NEIGHBOR, &neighbor, &untouched)) return 1;
+    }
+
+    snprintf(detail, sizeof(detail), "Menu box %dx%d, tick after completion", width, height);
+    memcpy(&finished, &active, sizeof(finished));
+    memcpy(&finishedFlags, &flags, sizeof(finishedFlags));
+    context.m308_oddOrEven ^= 1;
+    drawMenu_380();
+    CHECK(memcmp(&active, &finished, sizeof(active)) == 0);
+    CHECK(memcmp(&flags, &finishedFlags, sizeof(flags)) == 0);
+    if (checkIdleMenuBox(&context, NEIGHBOR, &neighbor, &untouched)) return 1;
+
+    snprintf(detail, sizeof(detail), "Menu box %dx%d, release", width, height);
+    boxReleases = &releases;
+    __real_processLoadSaveMenuSub7Sub0(BOX);
+    boxReleases = savedReleases;
+    CHECK(releases.count == 2);
+    CHECK(releases.enabledAtFree == 0);
+    CHECK(releases.animatingAtFree == 0);
+    CHECK(releases.freed[0] == &active.box || releases.freed[1] == &active.box);
+    CHECK(releases.freed[0] == &active.anim || releases.freed[1] == &active.anim);
+    CHECK(flags.m20_menuBoxEnabled[BOX] == 0);
+    CHECK(flags.m27_menuBoxAnimating[BOX] == 0);
+    return checkIdleMenuBox(&context, NEIGHBOR, &neighbor, &untouched);
+}
+
+static int runMenuBoxOpening(void) {
+    /* Each target and current dimension is halved separately when centering. */
+    static const RECT wide[] = { { 72, 56, 32, 32 }, { 56, 50, 64, 45 }, { 40, 50, 96, 45 } };
+    static const RECT tall[] = { { 46, 82, 32, 32 }, { 40, 66, 45, 64 }, { 40, 50, 45, 96 } };
+    MenuContext* savedMenu = gMenuContext;
+    const char* savedScenario = scenario;
+    const u8* savedInputs = inputs;
+    struct NameLabelCalls savedCalls = nameLabelCalls;
+    int failed;
+
+    inputs = NULL;
+    failed = checkMenuBoxOpening(96, 45, wide);
+    failed |= checkMenuBoxOpening(45, 96, tall);
+    gMenuContext = savedMenu;
+    scenario = savedScenario;
+    inputs = savedInputs;
+    nameLabelCalls = savedCalls;
     return failed;
 }
 
@@ -1092,23 +1263,90 @@ static int runSkillsSparseGlyphs(void) {
         skillComboGlyphs[ROW * COMBO_WIDTH + expected[i].position] = expected[i].glyph;
     }
 
-    skillGlyphCallCount = 0;
-    captureSkillGlyphs = 1;
+    glyphCallCount = 0;
+    captureGlyphs = 1;
     setupSkillEntryProgress(ROW, 1, image, 0);
-    captureSkillGlyphs = 0;
+    captureGlyphs = 0;
 
-    CHECK(skillGlyphCallCount == sizeof(expected) / sizeof(expected[0]));
-    for (size_t i = 0; i < skillGlyphCallCount; i++) {
-        CHECK(skillGlyphCalls[i].glyph == expected[i].glyph);
-        CHECK(skillGlyphCalls[i].x == expected[i].x);
-        CHECK(skillGlyphCalls[i].y == 187);
-        CHECK(skillGlyphCalls[i].polys == &skills.mD80_glyphs[ROW][expected[i].offset]);
-        CHECK(skillGlyphCalls[i].oddOrEven == 1);
+    CHECK(glyphCallCount == sizeof(expected) / sizeof(expected[0]));
+    for (size_t i = 0; i < glyphCallCount; i++) {
+        CHECK(glyphCalls[i].glyph == expected[i].glyph);
+        CHECK(glyphCalls[i].x == expected[i].x);
+        CHECK(glyphCalls[i].y == 187);
+        CHECK(glyphCalls[i].polys == &skills.mD80_glyphs[ROW][expected[i].offset]);
+        CHECK(glyphCalls[i].oddOrEven == 1);
     }
     CHECK(skills.m2589_glyphOddOrEven[ROW] == 1);
     for (int row = 0; row < SKILL_ROWS; row++) {
         CHECK(skills.m257C_glyphCount[row] == (row == ROW ? 4 : 0));
     }
+    return 0;
+}
+
+static int runGoldDigits(void) {
+    enum { X = 37, Y = 53 };
+    static const struct GoldCase {
+        s32 amount;
+        u8 display[9];
+        size_t digits;
+        s32 length;
+    } cases[] = {
+        { 1010, { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 1, 0, 1, 0 }, 4, 5 },
+        {    0, { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0 }, 1, 2 },
+        {    7, { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 7 }, 1, 2 },
+    };
+    static const u8 polyIndices[] = { 0, 2, 3, 4 };
+    const size_t caseCount = sizeof(cases) / sizeof(cases[0]);
+    MenuContext_340 gold = { .m320_goldPolyLength = 3, .m324_oddOrEven = 1 };
+    MenuContext_33C flags = { 0 };
+    MenuContext context = { .m33C_drawFlags = &flags, .m340_gold = &gold };
+    MenuContext* savedMenu = gMenuContext;
+    s32 savedGold = gameState.m1924_gold;
+    u32 fonts[2] = { 0 };
+    char detail[64];
+
+    /* Reuse the gold storage across redraws. Two passes put each amount on both buffers. */
+    for (size_t draw = 0; draw < 2 * caseCount; draw++) {
+        const struct GoldCase* c = &cases[draw % caseCount];
+        int buffer = draw & 1;
+        snprintf(detail, sizeof(detail), "Gold %d (buffer %d)", c->amount, buffer);
+        scenario = detail;
+        context.m2DC_font = &fonts[buffer];
+        context.m308_oddOrEven = buffer;
+        flags.m5_drawGold = 0;
+        gMenuContext = &context;
+        gameState.m1924_gold = c->amount;
+        glyphCallCount = 0;
+        captureGlyphs = 1;
+        updateGoldPolys(X, Y);
+        captureGlyphs = 0;
+        gameState.m1924_gold = savedGold;
+        gMenuContext = savedMenu;
+
+        CHECK(memcmp(context.m31C_stringDisplayBuffer, c->display, sizeof(c->display)) == 0);
+        CHECK(glyphCallCount == c->digits + 1);
+        for (size_t i = 0; i < glyphCallCount; i++) {
+            const struct GlyphCall* call = &glyphCalls[i];
+            CHECK(call->font == &fonts[buffer]);
+            CHECK(call->oddOrEven == buffer);
+            CHECK(call->y == Y);
+            CHECK(call->scale == 0x1000);
+            if (i < c->digits) {
+                int column = 9 - c->digits + i;
+                CHECK(call->glyph == c->display[column]);
+                CHECK(call->x == X + column * 8);
+                CHECK(call->polys == &gold.m0_goldPolys[polyIndices[i]]);
+            } else {
+                CHECK(call->glyph == 0x10);
+                CHECK(call->x == X + 80);
+                CHECK(call->polys == &gold.m2D0_goldUnit);
+            }
+        }
+        CHECK(gold.m320_goldPolyLength == c->length);
+        CHECK(flags.m5_drawGold == 1);
+        CHECK(gold.m324_oddOrEven == buffer);
+    }
+    scenario = "Gold digits";
     return 0;
 }
 
@@ -1520,6 +1758,102 @@ static int runStatusGauges(const char* name, u8 compare) {
     return 0;
 }
 
+static int checkStatusEquipNames(const struct EquipCalls* trace, const MenuContext_360* equipment,
+                                 u8 isGear, u8 mode, const u8 ids[5]) {
+    static const RECT uploads[] = {
+        { 0 }, { 320, 39, 40, 13 }, { 352, 39, 40, 13 }, { 352, 39, 40, 13 }, { 320, 52, 40, 13 },
+    };
+    const u8* weapon = isGear ? gearWeaponName : weaponName;
+    const u8* accessory = isGear ? gearAccessoryName : accessoryName;
+    int renders = isGear && mode == 0 ? 5 : 4;
+    size_t next = 0;
+
+    CHECK(trace->allocations == 1);
+    CHECK(equipment->m294_nameEnabled[4] == (mode == 0));
+    if (!isGear && mode == 0) {
+        CHECK(equipment->m0_names[4].m7E_stringWidth == 96); /* Already rendered on the gear card. */
+    }
+    for (int row = 0; row < renders; row++) {
+        const struct EquipCall* render = &trace->calls[next++];
+        int useWeapon = mode == 2 || row == 0 || (isGear && mode == 0 && row == 1);
+        if (render->kind == EQUIP_UPLOAD) {
+            fprintf(stderr, "%s: unexpected upload at (%d, %d) before rendering row %d\n",
+                    scenario, render->rect.x, render->rect.y, row);
+        }
+        CHECK(render->kind == EQUIP_RENDER && render->image == trace->image);
+        CHECK(render->name == (useWeapon ? weapon : accessory));
+        CHECK(render->id == ids[row] && render->half == row % 2);
+        CHECK(equipment->m294_nameEnabled[row] == 1);
+        CHECK(equipment->m0_names[row].m7E_stringWidth == ids[row]);
+
+        /* Gear also uploads row 2 with the flag carried over from row 1. */
+        if (row == 1 || row == 3 || (isGear && (row == 2 || row == 4))) {
+            const struct EquipCall* upload = &trace->calls[next++];
+            const struct EquipCall* sync = &trace->calls[next++];
+            CHECK(upload->kind == EQUIP_UPLOAD && upload->image == trace->image);
+            CHECK(upload->rect.x == uploads[row].x && upload->rect.y == uploads[row].y);
+            CHECK(upload->rect.w == uploads[row].w && upload->rect.h == uploads[row].h);
+            CHECK(sync->kind == EQUIP_SYNC && sync->syncMode == 0);
+        }
+    }
+    CHECK(trace->count == next + 1);
+    CHECK(trace->calls[next].kind == EQUIP_FREE && trace->calls[next].image == trace->image);
+    return 0;
+}
+
+static int runStatusEquipNames(void) {
+    enum { GEAR_ID = 7 };
+    static const struct {
+        u8 isGear, mode;
+        u8 live[5], backup[5];
+    } cases[] = {
+        { 0, 0, { 11, 31, 32, 33 },     { 71, 91, 92, 93 } },
+        { 0, 1, { 11, 31, 32, 33 },     { 71, 91, 92, 93 } },
+        { 0, 2, { 21, 22, 23, 24 },     { 81, 82, 83, 84 } },
+        { 1, 0, { 41, 44, 61, 62, 63 }, { 71, 74, 91, 92, 93 } },
+        { 1, 1, { 41, 61, 62, 63 },     { 71, 91, 92, 93 } },
+        { 1, 2, { 51, 52, 53, 54 },     { 81, 82, 83, 84 } },
+    };
+    char detail[80];
+
+    inputs = NULL;
+    gameState = (GameState){ 0 };
+    gameState.m26C_party[TARGET_ID] = (GameStateCharacter){
+        .m6A_weaponModifier = { 11, 12, 13, 14 }, .m6F_equipment = { 21, 22, 23, 24 },
+        .m74_accessorySlots = { 31, 32, 33 }, .mA0_gearNum = GEAR_ID,
+    };
+    gameState.m978_gears[GEAR_ID] = (GameStateGear){
+        .mC_weapon = { 41, 42, 43, 44 }, .m4_slotItem = { 51, 52, 53, 54 }, .m9_accessorySlots = { 61, 62, 63 },
+    };
+    drawFlags = (MenuContext_33C){ .m30_partyMemberId = { [TARGET_SLOT] = TARGET_ID } };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        u8 isGear = cases[i].isGear, mode = cases[i].mode;
+        for (u8 compare = 0; compare < 2; compare++) {
+            struct EquipCalls trace = { 0 };
+            MenuContext_360 equipment = {
+                .m294_nameEnabled = { [4] = mode != 0 }, /* Require both setting and clearing the fifth flag. */
+                .m29C_backup6A = { 71, 72, 73, 74 }, .m2A1_backup6F = { 81, 82, 83, 84 },
+                .m2A6_backup74 = { 91, 92, 93 },
+            };
+            snprintf(detail, sizeof(detail), "%s equipment names, mode %d, compare %d",
+                     isGear ? "Gear" : "Character", mode, compare);
+            scenario = detail;
+            menu = (MenuContext){ .m33C_drawFlags = &drawFlags, .m360_equipment = &equipment };
+            equipCalls = &trace;
+            __real_setupStatusScreenEquipNames(TARGET_SLOT, mode, compare, isGear);
+            equipCalls = NULL;
+            menu = (MenuContext){ 0 };
+
+            int failed = checkStatusEquipNames(&trace, &equipment, isGear, mode,
+                                               compare ? cases[i].backup : cases[i].live);
+            free(trace.image);
+            if (failed) return 1;
+        }
+    }
+    scenario = "Status equipment names";
+    return 0;
+}
+
 int main(void) {
     /* The last idle frame is cleanup. Exhaustion draws one extra loop frame. */
     static const u8 cancel[] = { DOWN, CANCEL, IDLE };
@@ -1534,17 +1868,17 @@ int main(void) {
         runPicker("full HP confirm then cancel", fullHP, sizeof(fullHP), MAX_HP, MAX_HP, 0, ITEM_ID, 1) ||
         runPartyHeal("party heal, both wounded", CONTROL_HP, 120) ||
         runPartyHeal("party heal, first member full", MAX_HP, MAX_HP) ||
-        runMenuBoxInit() ||
+        runMenuBoxInit() || runMenuBoxOpening() ||
         runNameLabelPalettes() || runNameLabelRects() || runSkillsLifecycle() ||
         runSkillsSwitch() || runSkillsLoop() || runSkillsThreshold() || runSkillsPercent() || runSkillsProgress() ||
-        runSkillsSparseGlyphs() || runItemList() || runItemListBackward() ||
+        runSkillsSparseGlyphs() || runGoldDigits() || runItemList() || runItemListBackward() ||
         runItemListPageJumps() || runItemListSwap() || runItemListSwapCancel() ||
         runItemQuantities("Item quantities in adjacent cells", (const u8[]){ 29, 20, 0 },
                           (const u8[]){ 7, 42, 0 }, (const u8[]){ 1, 1, 0 }) ||
         runItemQuantities("Item quantities across a hole", (const u8[]){ 29, 0, 20 },
                           (const u8[]){ 7, 0, 42 }, (const u8[]){ 1, 0, 1 }) ||
         runStatusSwitch() || runStatusCaps() || runStatusGauges("Status compare gauges", 1) ||
-        runStatusGauges("Status base gauges", 0)) {
+        runStatusGauges("Status base gauges", 0) || runStatusEquipNames()) {
         return 1;
     }
     printf("menu item picker: %d checks passed\n", checks);

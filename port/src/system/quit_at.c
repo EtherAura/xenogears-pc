@@ -19,6 +19,8 @@
  */
 
 #include <SDL3/SDL.h>
+#include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -75,18 +77,33 @@ static int fallback(void* arg) {
     }
 }
 
-__attribute__((constructor)) static void quitAtInit(void) {
-    long at = envInt("XG_QUIT_AT", 0);
+/* XG_QUIT_AT's number (env.h: 0 when unset, empty or no number) as the vblank to end at; 0: no
+ * end. A number above the 32-bit vblank count is refused: a cast would wrap it to an early vblank
+ * (xg-zqj6i). */
+static uint32_t quitAtParse(long at) {
     if (at <= 0) {
+        return 0;
+    }
+#if LONG_MAX > UINT32_MAX /* a 32-bit long holds no such number */
+    if (at > (long)UINT32_MAX) {
+        fprintf(stderr, "quit at: XG_QUIT_AT is above %u (%ld): ignored\n", (unsigned)UINT32_MAX, at);
+        return 0;
+    }
+#endif
+    return (uint32_t)at;
+}
+
+__attribute__((constructor)) static void quitAtInit(void) {
+    quitAt = quitAtParse(envInt("XG_QUIT_AT", 0));
+    if (quitAt == 0) {
         return;
     }
-    quitAt = (uint32_t)at;
     /* The first vblank's time as hwInit will queue it (the 240-line NTSC
      * period from 0). Queued before it, this runs first there and queues
      * itself again behind it; at any other time it finds its place the same
      * way. */
     queuedAt = hwVSyncPeriod();
-    /* named here as well: this constructor may run before HW_EVENT_HANDLER's below */
+    /* named here as well: this constructor may run before HW_EVENT_HANDLER's above */
     hwEventHandler(endEvent);
     hwScheduleAt(queuedAt, endEvent, NULL);
     SDL_Thread* t = hostThreadCreate(fallback, "quit at", NULL);

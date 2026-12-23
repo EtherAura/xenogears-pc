@@ -1,6 +1,8 @@
 #ifndef PORT_MOUSE_H
 #define PORT_MOUSE_H
 
+#include <stdint.h>
+
 /* The mouse as the game's pad (mouse.c): buttons and wheel as short presses
  * of the PS1 buttons on port 1, through pad.c; pointing in the game's menus
  * (mouse_menu.c) and at battle targets (mouse_battle.c); camera drags. */
@@ -17,6 +19,8 @@ int mouseTargetEnabled(void);            /* mouse_target (default 0) */
 int mouseCameraEnabled(void);            /* mouse_camera (default 0) */
 void mouseEvent(const union SDL_Event* e); /* pad.c's pump: what the settings menu did not take */
 unsigned short mouseVBlank(void);        /* pad.c, each vblank of live input: the buttons held now */
+unsigned short mouseVBlankAt(uint64_t now); /* same sample at an SDL timestamp in ns (0 uses the clock) */
+void mouseCancelInput(void);             /* discard gameplay presses and drags on menu entry or load */
 void mouseLog(const char* fmt, ...);     /* with XG_MOUSE_LOG=1 */
 
 /* A click's plan: D-pad presses, then (confirm) the confirm button, which

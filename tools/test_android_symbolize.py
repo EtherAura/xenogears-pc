@@ -4,8 +4,8 @@
     python tools/test_android_symbolize.py
 
 The fixture is a tiny shared library the host C compiler links with a fixed build ID and debug
-information, never shipped. Naming needs llvm-symbolizer and keeping llvm-objcopy (the NDK's, or
-on PATH); a test that needs one says so when it is skipped.
+information, never shipped. The keep failure tests use a stand-in for llvm-objcopy. Tests that
+need real LLVM tools (the NDK's, or on PATH) say so when they are skipped.
 """
 import io
 import os
@@ -24,6 +24,7 @@ import android_symbolize as sym  # noqa: E402
 
 CC = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
 BUILD_ID = "0123456789abcdef0123456789abcdef01234567"
+NEW_ID = "ab" * 20
 SOURCE = """\
 int xg_fixture_counter;
 
@@ -54,6 +55,65 @@ def symbol_address(lib: Path, name: str) -> int | None:
     return None
 
 
+class NameReport(unittest.TestCase):
+    def test_names_interleaved_frames_by_build_id(self):
+        report = """\
+Backtrace:
+  #00 pc 00000100  /lib/libpaint.so (BuildId: Ab12)
+    #01 pc 00000100  /lib/libpaint.so (BuildId: cd34)
+More frames follow
+  #02 pc 0000002c  /lib/libpaint.so (BuildId: AB12)
+#03 pc 00000044  /lib/libpaint.so (BuildId: Cd34)
+    #04 pc 00000100  /lib/libpaint.so (BuildId: ab12)
+  #05 pc 00000100  /lib/libpaint.so (BuildId: cd34)
+End of trace"""
+        expected = """\
+Backtrace:
+  #00 pc 00000100  /lib/libpaint.so (BuildId: Ab12)
+        blend_pixel (inlined)  src/color.h:9
+        paint_tile (inlined)  src/tile.c:42
+        draw_map  src/map.c:28
+    #01 pc 00000100  /lib/libpaint.so (BuildId: cd34)
+          clear_layer  src/layer.c:15
+More frames follow
+  #02 pc 0000002c  /lib/libpaint.so (BuildId: AB12)
+        load_tile  src/tile.c:7
+#03 pc 00000044  /lib/libpaint.so (BuildId: Cd34)
+      (no name at this address)
+    #04 pc 00000100  /lib/libpaint.so (BuildId: ab12)
+          blend_pixel (inlined)  src/color.h:9
+          paint_tile (inlined)  src/tile.c:42
+          draw_map  src/map.c:28
+  #05 pc 00000100  /lib/libpaint.so (BuildId: cd34)
+        clear_layer  src/layer.c:15
+End of trace"""
+        first, second = Path("one/libpaint.so.debug"), Path("two/libpaint.so.debug")
+        known = {"ab12": first, "cd34": second}
+        symbols = {
+            (first, 0x2c): "load_tile\nsrc/tile.c:7:3",
+            (first, 0x100): "blend_pixel\nsrc/color.h:9:5\npaint_tile\nsrc/tile.c:42:7\ndraw_map\nsrc/map.c:28:3",
+            (second, 0x44): "??\n??:0:0",
+            (second, 0x100): "clear_layer\nsrc/layer.c:15:6",
+        }
+
+        def run(args, **kwargs):
+            obj = next(Path(arg.removeprefix("--obj=")) for arg in args if arg.startswith("--obj="))
+            pcs = tuple(int(pc, 16) for pc in kwargs["input"].splitlines())
+            calls.append((obj, pcs))
+            out = "".join(symbols[obj, pc] + "\n\n" for pc in pcs)
+            return subprocess.CompletedProcess(args, 0, stdout=out)
+
+        with (patch.object(sym, "index", return_value=known),
+              patch.object(sym, "llvm_tool", return_value="llvm-symbolizer"),
+              patch.object(sym.subprocess, "run", run)):
+            for ending in ("", "\n"):
+                with self.subTest(ending=ending):
+                    calls = []
+                    named = sym.name_report(report + ending, [])
+                    self.assertCountEqual(calls, [(first, (0x2c, 0x100)), (second, (0x44, 0x100))])
+                    self.assertEqual(named, expected + ending)
+
+
 @unittest.skipIf(CC is None, "no host C compiler (cc, gcc or clang)")
 class Fixture(unittest.TestCase):
     def setUp(self):
@@ -63,13 +123,18 @@ class Fixture(unittest.TestCase):
         src.write_text(SOURCE)
         self.lib = self.dir / "libs" / "libxgfixture.so"
         self.lib.parent.mkdir()
-        subprocess.run([CC, "-shared", "-fPIC", "-g", "-O1", f"-Wl,--build-id=0x{BUILD_ID}", "-o", str(self.lib),
-                        str(src)], check=True, capture_output=True)
+        self.build_lib(self.lib, BUILD_ID)
 
-    def apk(self, lib: Path, abi="arm64-v8a") -> Path:
+    def build_lib(self, path, bid):
+        flag = f"0x{bid}" if bid else "none"
+        subprocess.run([CC, "-shared", "-fPIC", "-g", "-O1", f"-Wl,--build-id={flag}", "-o", str(path),
+                        str(self.dir / "fixture.c")], check=True, capture_output=True)
+
+    def apk(self, *libs: Path, abi="arm64-v8a") -> Path:
         apk = self.dir / f"app-{abi}.apk"
         with zipfile.ZipFile(apk, "w", zipfile.ZIP_DEFLATED) as z:
-            z.write(lib, f"lib/{abi}/{lib.name}")
+            for lib in libs:
+                z.write(lib, f"lib/{abi}/{lib.name}")
             z.writestr("classes.dex", b"dex\n")
         return apk
 
@@ -144,6 +209,130 @@ class Fixture(unittest.TestCase):
         with patch.object(sym, "llvm_tool", return_value="/bin/false"):
             self.assertEqual(sym.keep(self.apk(other), self.dir / "libs", into), 1)
         self.assertFalse((into / sym.INDEX).exists())
+
+    def keep(self, apk, after_copy=""):
+        objcopy = self.dir / "objcopy"
+        objcopy.write_text("#!/usr/bin/env python3\n"
+                           "import shutil, sys\n"
+                           "shutil.copyfile(sys.argv[-2], sys.argv[-1])\n"
+                           f"{after_copy}\n")
+        objcopy.chmod(0o755)
+        with patch.object(sym, "llvm_tool", return_value=str(objcopy)):
+            return sym.keep(apk, self.lib.parent, self.into)
+
+    def symbols(self):
+        # Include directories and non-symbol files to catch staging leftovers too.
+        return {p: p.read_bytes() if p.is_file() else None for p in self.into.rglob("*")}
+
+    def prepare_symbols(self, populated=True):
+        self.into = self.dir / ("populated" if populated else "empty")
+        self.debug = self.into / "arm64-v8a" / "libxgfixture.so.debug"
+        if not populated:
+            return {}
+        # Retry the same ABI and filename with a different build ID.
+        self.assertEqual(self.keep(self.apk(self.lib)), 0)
+        self.assertEqual(self.debug.read_bytes(), self.lib.read_bytes())
+        self.assertEqual((self.into / sym.INDEX).read_bytes(), f"{BUILD_ID} arm64-v8a/{self.debug.name}\n".encode())
+        self.build_lib(self.lib, NEW_ID)
+        return self.symbols()
+
+    def assert_unchanged(self, before):
+        self.assertEqual(sym.index([self.into]), {BUILD_ID: self.debug} if before else {})
+        self.assertEqual(self.symbols(), before)
+
+    def assert_refused(self, apk, reason, after_copy=""):
+        with patch.object(sys, "stderr", new=io.StringIO()) as err:
+            self.assertEqual(self.keep(apk, after_copy), 1)
+        self.assertEqual(err.getvalue(), f"android_symbolize.py: {reason}\n")
+
+    def check_later_library(self, bid, reason):
+        later = self.dir / "libz.so"
+        self.build_lib(later, bid)
+        for populated in (False, True):
+            with self.subTest(populated=populated):
+                before = self.prepare_symbols(populated)
+                self.assert_refused(self.apk(self.lib, later), f"lib/arm64-v8a/libz.so: {reason}")
+                self.assert_unchanged(before)
+
+    def test_keep_refuses_a_later_library_without_a_build_id(self):
+        self.check_later_library(None, "no build ID")
+
+    def test_keep_refuses_a_later_library_without_a_twin(self):
+        bid = "ff" * 20
+        self.check_later_library(bid, f"no library with build ID {bid} under {self.lib.parent}")
+
+    def test_keep_refuses_an_apk_without_libraries(self):
+        before = self.prepare_symbols()
+        apk = self.apk()
+        self.assert_refused(apk, f"{apk} holds no library")
+        self.assert_unchanged(before)
+
+    def test_keep_refuses_a_lost_build_id(self):
+        before = self.prepare_symbols()
+        self.assert_refused(self.apk(self.lib), f"lib/arm64-v8a/{self.lib.name}: {self.debug.name} lost its build ID",
+                            "open(sys.argv[-1], 'wb').close()")
+        self.assert_unchanged(before)
+
+    def test_keep_cleans_up_an_objcopy_failure(self):
+        before = self.prepare_symbols()
+        with self.assertRaises(subprocess.CalledProcessError) as error:
+            self.keep(self.apk(self.lib), "sys.exit(7)")
+        self.assertEqual(error.exception.returncode, 7)
+        self.assert_unchanged(before)
+
+    def test_keep_cleans_up_an_objcopy_timeout(self):
+        before = self.prepare_symbols()
+        with patch.object(sym, "TIMEOUT", 0.2), self.assertRaises(subprocess.TimeoutExpired):
+            self.keep(self.apk(self.lib), "import time\ntime.sleep(10)")
+        self.assert_unchanged(before)
+
+    def test_keep_retries_and_appends_a_second_abi(self):
+        self.prepare_symbols(populated=False)
+        later = self.dir / "libz.so"
+        self.build_lib(later, None)
+        self.assert_refused(self.apk(self.lib, later), "lib/arm64-v8a/libz.so: no build ID")
+        self.assert_unchanged({})
+        self.assertEqual(self.keep(self.apk(self.lib), "assert not sys.argv[-1].endswith(('.so', '.debug'))"), 0)
+        original = self.lib.read_bytes()
+        self.build_lib(self.lib, NEW_ID)
+        self.assertEqual(self.keep(self.apk(self.lib, abi="x86_64")), 0)
+        other = self.into / "x86_64" / self.debug.name
+        self.assertEqual(sym.index([self.into]), {BUILD_ID: self.debug, NEW_ID: other})
+        self.assertEqual(self.symbols(), {
+            self.debug.parent: None, self.debug: original, other.parent: None, other: self.lib.read_bytes(),
+            self.into / sym.INDEX: f"{BUILD_ID} arm64-v8a/{self.debug.name}\n{NEW_ID} x86_64/{other.name}\n".encode(),
+        })
+        self.assertEqual(self.debug.stat().st_mode, (self.dir / "fixture.c").stat().st_mode)
+
+    def test_keep_rolls_back_a_partial_install(self):
+        self.prepare_symbols()
+        added, blocked = self.dir / "liby.so", self.dir / "libz.so"
+        for lib in (added, blocked):
+            shutil.copyfile(self.lib, lib)
+        # The last install hits a directory after replacing one file and adding another.
+        (self.debug.parent / "libz.so.debug").mkdir()
+        before = self.symbols()
+        with self.assertRaises(OSError):
+            self.keep(self.apk(self.lib, added, blocked))
+        self.assert_unchanged(before)
+
+    def test_keep_rolls_back_a_partial_index_append(self):
+        def open_index(path, mode, **kwargs):
+            f = open(path, mode, **kwargs)
+            if mode == "a":
+                def write_some(lines):
+                    f.write(next(iter(lines))[:8])
+                    raise OSError("index write failed")
+                f.writelines = write_some
+            return f
+
+        for populated in (False, True):
+            with self.subTest(populated=populated):
+                before = self.prepare_symbols(populated)
+                with patch.object(sym, "open", open_index, create=True):
+                    with self.assertRaisesRegex(OSError, "index write failed"):
+                        self.keep(self.apk(self.lib))
+                self.assert_unchanged(before)
 
     def test_prune_keeps_the_newest_releases_and_nothing_else_is_touched(self):
         store = self.dir / "store"

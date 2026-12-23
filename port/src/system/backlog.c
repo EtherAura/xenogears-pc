@@ -194,11 +194,15 @@ static Track* track(const void* window, int add) {
 
 /* ---- the faces ---- */
 
-/* One per portrait id, the CLUT half it was drawn with (the field's two per
- * slot) and mirrored or not: a portrait id names the same picture wherever
- * the game loads it. Each with the portrait sets' generation it was made
- * under (PortraitPackStats.generation, moved by every switch or reload). */
-#define FACE_KEYS (256 * 2 * 2)
+/* One per screen (the field, a battle), portrait id, the CLUT half it was
+ * drawn with (the field's two per slot; a battle has one CLUT) and mirrored
+ * or not (a mirrored one can be a file of its own). On one screen these name
+ * one picture. The two screens are kept apart: each finds an id's file in a
+ * table of its own (portraitMapping, battleDialogPortraitsTable), and the bug
+ * fixes mend the field's only (pcGameplayPortraitTim), so an id can be two
+ * pictures. Each with the portrait sets' generation it was made under
+ * (PortraitPackStats.generation, moved by every switch or reload). */
+#define FACE_KEYS (2 * 256 * 2 * 2)
 static uint32_t* faces[FACE_KEYS];
 static uint64_t faceSets[FACE_KEYS];
 static int faceCount;
@@ -260,14 +264,15 @@ static void packFace(const uint16_t* vram, const Portrait* p, uint32_t* out) {
 }
 
 /* The face as the window's quad samples it (its texture page's depth, its
- * CLUT), copied the first time that portrait is shown, and again the first
- * time after the player switched or reloaded the portrait sets (a set's
- * picture, packFace, is the new set's or none). Made again in its own
- * memory: the entries that name it keep a good pointer, and show the
- * portrait as the current set draws it. */
-static const uint32_t* face(const Portrait* p) {
+ * CLUT), copied the first time that portrait is shown on that screen (kind:
+ * BACKLOG_FIELD or BACKLOG_BATTLE), and again the first time after the player
+ * switched or reloaded the portrait sets (a set's picture, packFace, is the
+ * new set's or none). Made again in its own memory: the entries that name it
+ * keep a good pointer, and show the portrait as the current set draws it. */
+static const uint32_t* face(const Portrait* p, int kind) {
     if (p->id < 0 || p->id > 255) return NULL;
-    int key = (p->id * 2 + (int)((p->clut >> 6) & 1)) * 2 + (p->mirrored != 0);
+    int picture = (kind == BACKLOG_BATTLE ? 256 : 0) + p->id;
+    int key = (picture * 2 + (int)((p->clut >> 6) & 1)) * 2 + (p->mirrored != 0);
     PortraitPackStats sets;
     portraitPackStats(&sets);
     uint32_t* out = faces[key];
@@ -385,9 +390,10 @@ void pcBacklogLine(const void* window, const void* image, int stride, int x, int
         e->info.stride = stride * 4;
         e->info.body = fontPalettes[1];
         e->info.outline = fontPalettes[2];
-        /* The window's portrait at its text's start: its face, copied now. */
-        if (t->kind == BACKLOG_FIELD && t->portrait.id >= 0) {
-            e->info.face = face(&t->portrait);
+        /* The window's portrait at its text's start: its face, copied now
+         * (the world map's windows show none). */
+        if ((t->kind == BACKLOG_FIELD || t->kind == BACKLOG_BATTLE) && t->portrait.id >= 0) {
+            e->info.face = face(&t->portrait, t->kind);
             if (e->info.face != NULL) e->info.portrait = t->portrait.id;
         }
         t->entry = e->info.serial;

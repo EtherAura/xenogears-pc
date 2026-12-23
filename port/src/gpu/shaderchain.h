@@ -79,6 +79,12 @@ void slangFree(SlangPreset* p);
 void slangApplyParams(SlangPreset* p, const char* text);
 /* The parameters that differ from their defaults, as "name=value;..." (cap bytes). */
 void slangParamsText(const SlangPreset* p, char* out, size_t cap);
+/* The texture whose size the uniform `member` is, its name written to texture
+ * (cap bytes): what stands before "Size" (SourceSize: Source), and a numbered
+ * texture's also with the number last (OriginalHistorySize#, PassOutputSize#,
+ * PassFeedbackSize#: OriginalHistory#, PassOutput#, PassFeedback#). 1, or 0
+ * with texture left as it was: not such a name, or the texture's does not fit. */
+int slangSizeTexture(const char* member, char* texture, size_t cap);
 
 /* ---- the settings menu's side -------------------------------------------------- */
 

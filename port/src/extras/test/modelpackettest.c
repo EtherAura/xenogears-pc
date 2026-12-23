@@ -29,6 +29,33 @@ int main(void) {
             CHECK(p.v[i] == (p.textured ? 34 + i * stride : 0));
         }
     }
+    /* The instance data's colours: result and cursor, primitive after primitive. */
+    uint8_t a[64] = {0};
+    const uint8_t* at = a;
+    CHECK(modelInstanceColour(0, &at) == a && at == a + 12);
+    CHECK(modelInstanceColour(9, &at) == NULL && at == a + 20);
+    CHECK(modelInstanceColour(2, &at) == a + 20 && at == a + 24);
+    CHECK(modelInstanceColour(8, &at) == a + 24 && at == a + 36);
+    CHECK(modelInstanceColour(4, &at) == NULL && at == a + 36);
+    CHECK(modelInstanceColour(1, &at) == NULL && at == a + 44);
+    at = a;
+    CHECK(modelInstanceColour(16, &at) == NULL && at == a);
+    at = NULL;
+    CHECK(modelInstanceColour(0, &at) == NULL && at == NULL);
+    /* The exports' linear colours, against values worked out from the standard. */
+    CHECK(modelLinearColour(0.0f) == 0.0f);
+    CHECK(modelLinearColour(1.0f) == 1.0f);
+    CHECK(fabsf(modelLinearColour(10 / 255.0f) - 0.0030353f) <= 1e-6f);
+    CHECK(fabsf(modelLinearColour(0.04045f) - 0.0031308f) <= 1e-6f);
+    CHECK(fabsf(modelLinearColour(64 / 255.0f) - 0.0512695f) <= 1e-6f);
+    CHECK(fabsf(modelLinearColour(0.5f) - 0.2140411f) <= 1e-6f);
+    CHECK(fabsf(modelLinearColour(128 / 255.0f) - 0.2158605f) <= 1e-6f);
+    CHECK(fabsf(modelLinearColour(188 / 255.0f) - 0.5028865f) <= 1e-6f);
+    int rising = 1;
+    for (int i = 1; i < 256; ++i) {
+        if (!(modelLinearColour(i / 255.0f) > modelLinearColour((i - 1) / 255.0f))) rising = 0;
+    }
+    CHECK(rising);
     printf("Model packets: %d checks passed\n", checks);
     return 0;
 }

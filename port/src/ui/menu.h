@@ -10,13 +10,21 @@
 #include <string>
 #include <vector>
 
-#include "imgui.h"
-
-struct ImGuiWindow;
+#include "imgui_internal.h"
 
 namespace menu {
 
-// Shared by the F1 loop and its CPU fixture.
+// F1 may have received the releases while Extras was closed. Keep mouse
+// and focus events, but don't let a queued press undo the key reset.
+inline void resetExtrasKeys(ImGuiContext& context) {
+    auto& queue = context.InputEventsQueue;
+    for (int i = queue.Size - 1; i >= 0; --i) {
+        if (queue[i].Type == ImGuiInputEventType_Key) queue.erase(&queue[i]);
+    }
+    context.IO.ClearInputKeys();
+}
+
+// Shared by the menu loops and their CPU fixtures.
 inline void feedNavButton(ImGuiIO& io, ImGuiKey key, bool down, bool& wasDown, bool quiet, bool swapped) {
     if (down != wasDown && !quiet && !(swapped && down)) {
         io.AddKeyEvent(key, down);
@@ -92,6 +100,7 @@ const char* discSetupChosen();   // without a disc open: the starting image chos
 bool capturing();                // waiting for a key or button to bind (Esc and B are taken)
 bool captureEvent(const SDL_Event* e); // while capturing: every input event; true when used
 void sectionsVulkan(void* physical, void* getInstanceProcAddr, void* instance); // About's device line
+const char* sectionsVulkanDevice();
 
 // menu.cpp
 float scale();                   // window pixels per game pixel (sizes are in game pixels times this)

@@ -3,13 +3,14 @@
 and with a card player's look on either side of the table, rock-paper-scissors against the game's opponent
 and between two players, each of whom wins a match, the metronome with a hit and a miss and in turns
 between two players, each of whom wins a match, the port's own COM at the metronome (both turns, and the
-second after a player's) and as rock-paper-scissors' first side against a second player, Merry Go Pop on
-its easy level to the end of its time, alone and with a second player whose balloons are counted apart
-(each player winning a match), and Whose Balloons with a balloon caught and given back, alone and with a
-second player who holds and returns balloons of their own (a draw, and each player winning a match). Each
-from its start to the end's Rematch / Leave and back to the kept game, read from the match's log. They run
-from Disc 1; the metronome also runs from Disc 2, which keeps its room (as the Lahan house and the fair's
-tents) only as a placeholder: Disc 1 goes in for the match, and Disc 2 comes back with the kept game."""
+second after a player's) and as rock-paper-scissors' first side against a second player, at the card
+table's near side, and in the fair's two games, Merry Go Pop on its easy level to the end of its time,
+alone and with a second player whose balloons are counted apart (each player winning a match), and Whose
+Balloons with a balloon caught and given back, alone and with a second player who holds and returns
+balloons of their own (a draw, and each player winning a match). Each from its start to the end's Rematch /
+Leave and back to the kept game, read from the match's log. They run from Disc 1; the metronome also runs
+from Disc 2, which keeps its room (as the Lahan house and the fair's tents) only as a placeholder: Disc 1
+goes in for the match, and Disc 2 comes back with the kept game."""
 
 import argparse
 import re
@@ -116,6 +117,14 @@ BALLOONS2_CHILD = ("2960 9000\n3076 0000\n3076 8000\n3093 0000\n3168 1000\n3170 
                    "".join(f"{v} 0040\n{v + 4} 0000\n" for v in range(3425, 3501, 8)))
 BALLOONS2_LAST = "".join(f"{v} 0040\n{v + 4} 0000\n" for v in range(3800, 4641, 30))
 BALLOONS2_LEAVE = "4900 2000\n4906 0000\n4960 0040\n4966 0000\n"
+
+
+# The port's COM in the fair's two games (the match's seats: p a player, c the COM). Two COMs play Merry Go
+# Pop to the end of its time and take the barker's last words themselves (over by 6200); in Whose Balloons
+# the end asked at 4400 runs the time out, and the barker's last words are over by 5300. Nothing is pressed
+# on either pad until the prompt, where Right and a confirm take Leave.
+POP_COMS_LEAVE = "6700 2000\n6706 0000\n6760 0040\n6766 0000\n"
+BALLOONS_COMS_LEAVE = "5700 2000\n5706 0000\n5760 0040\n5766 0000\n"
 
 
 def presses(first, last):
@@ -425,6 +434,49 @@ def main():
             thrown, answered = None, False
     if counted < 1:
         raise AssertionError("rps-com: no throw of the COM's against player 2's was counted")
+    # The card game with the COM on the near side: it takes "Start!" by itself, walks the row and presses
+    # the piles' buttons as player 1 would. A card it plays goes on a pile whose top is one rank away (the
+    # ace and the king are neighbours). Against the game's own COM across the table, then against player 2,
+    # whose Leave on the second controller is the prompt's one choice.
+    def cards_com(name, log):
+        plays = 0
+        for line in log:
+            if m := re.search(r"minigame: the COM \(side 1\) plays card \d \(rank (\d+)\) to the \w+ pile "
+                              r"\(rank (\d+)\)", line):
+                if abs(int(m.group(1)) - int(m.group(2))) not in (1, 12):
+                    raise AssertionError(f"{name}: a card that does not go on its pile: '{line}'")
+                plays += 1
+        acts = sum(1 for line in log if re.search(r"minigame: the COM \(side 1\) (plays card|draws at|tries) ", line))
+        if plays < 2 or acts < 6:
+            raise AssertionError(f"{name}: the COM played {plays} cards in {acts} presses: fewer than 2 in 6")
+
+    coms = run("cards-coms", "cards,2,cc", "3400:1", LEAVE, "", 5000)
+    expect("cards-coms", coms, [
+        r"match start: minigame cards, terms 34, in field 321 at entrance 6",
+        r"minigame: the COM \(side 1\) (plays card|draws at|tries) ",
+        r"minigame over at vblank \d+: result 1 ",
+        r"Rematch / Leave \(1 player choose\)",
+        r"player 1: Leave",
+        r"match over \(Leave\): back to the kept game",
+        r"the kept game is back at vblank 601$",
+    ])
+    cards_com("cards-coms", coms)
+    if any("player 2" in line for line in coms):
+        raise AssertionError("cards-coms: a second player in a match between two COMs")
+    versus = run("cards-com", "cards,3,cp", "3400:2", "", PLAYER2 + LEAVE, 5000)
+    expect("cards-com", versus, [
+        r"match start: minigame cards, terms 51, in field 321 at entrance 7",  # (the fourth card player's)
+        r"match: player 2 plays on the second controller",
+        r"minigame: the COM \(side 1\) (plays card|draws at|tries) ",
+        r"minigame over at vblank \d+: result 2 ",
+        r"Rematch / Leave \(1 player choose\)",
+        r"player 1: Leave",
+        r"match over \(Leave\): back to the kept game",
+        r"the kept game is back at vblank 601$",
+    ])
+    cards_com("cards-com", versus)
+    if not any(re.search(r"player 2 walks from 0,310 to card 2 ", line) for line in versus):
+        raise AssertionError("cards-com: player 2 did not walk the far side")
     # From Disc 2, whose image has Disc 1's beside it: Disc 1 goes in for the match, the match plays as from
     # Disc 1, and Disc 2 comes back with the kept game.
     second = run("metronome-disc2", "metronome", "", METRONOME_DISC2, "", 2400, disc="us2")
@@ -506,6 +558,120 @@ def main():
     ])
     if any("player 2 popped balloon" in line for line in first):
         raise AssertionError("pop2-first: a balloon was counted for a player 2 who never moved")
+    # Merry Go Pop between two COMs: each walks its own character round the ring and jumps into the balloons,
+    # the barker's pages are theirs to turn, and the points are counted as two players' are.
+    def popped_by(name, log):
+        points = {1: [], 2: []}
+        for line in log:
+            if m := re.search(r"minigame: player ([12]) popped balloon \d+: ([+-]\d+), (-?\d+) - (-?\d+), ", line):
+                points[int(m.group(1))].append(int(m.group(2)))
+                if [int(m.group(3)), int(m.group(4))] != [sum(points[1]), sum(points[2])]:
+                    raise AssertionError(f"{name}: the running points do not add up at '{line}'")
+        totals = [[int(m.group(1)), int(m.group(2))] for line in log
+                  if (m := re.search(r"minigame: player 1 popped (-?\d+), player 2 (-?\d+)$", line))]
+        result = [int(m.group(1)) for line in log if (m := re.search(r"minigame over at vblank \d+: result (\d) ", line))]
+        if totals != [[sum(points[1]), sum(points[2])]]:
+            raise AssertionError(f"{name}: the balloons each popped ({points}) are not the match's totals ({totals})")
+        if result != [1 if totals[0][0] > totals[0][1] else 2 if totals[0][0] < totals[0][1] else 3]:
+            raise AssertionError(f"{name}: result {result} with the points {totals}")
+        return points
+
+    coms = run("pop-coms", "pop,0,cc", "", "", POP_COMS_LEAVE, 7300)
+    expect("pop-coms", coms, [
+        r"match start: minigame pop, terms 112, in field 127 at entrance 0, party 0,1,255",
+        r"minigame: level Easy, at vblank \d+$",
+        r"minigame: player [12] popped balloon \d+: [+-]\d+, ",
+        r"minigame: the score is -?\d+$",
+        r"minigame: player 1 popped -?\d+, player 2 -?\d+$",
+        r"minigame over at vblank \d+: result [123] ",
+        r"Rematch / Leave \(1 player choose\)",
+        r"player 1: Leave",  # the one choice, here made on the second controller
+        r"match over \(Leave\): back to the kept game",
+        r"the kept game is back at vblank 601$",
+    ])
+    points = popped_by("pop-coms", coms)
+    if len(points[1]) < 10 or len(points[2]) < 10 or sum(points[1]) <= 0 or sum(points[2]) <= 0:
+        raise AssertionError(f"pop-coms: the COMs popped {points}: fewer than ten balloons each, or more lost than won")
+    if any("plays on the second controller" in line for line in coms):
+        raise AssertionError("pop-coms: a second player in a match between two COMs")
+    # A player against the COM: player 1 as in the match alone (the balloon Fei stands in the way of), and the
+    # COM plays the second character. The barker has more pages for the COM's score, each closed by a
+    # confirm of player 1's; so from 6200 Right and a confirm alternate, 30 vblanks apart: a confirm closes a
+    # page, and on the prompt the Right before it has moved the choice to Leave.
+    versus = run("pop-com", "pop,0,pc", "", POP_PLAY +
+                 "".join(f"{v} 2000\n{v + 6} 0000\n{v + 30} 0040\n{v + 36} 0000\n" for v in range(6200, 6801, 60)),
+                 "", 7300)
+    expect("pop-com", versus, [
+        r"match start: minigame pop, terms 80, in field 127 at entrance 0, party 0,1,255",
+        r"minigame: level Easy, at vblank \d+$",
+        r"minigame: player 2 popped balloon \d+: [+-]\d+, ",
+        r"minigame: player 1 popped -?\d+, player 2 -?\d+$",
+        r"minigame over at vblank \d+: result 2 ",
+        r"Rematch / Leave \(1 player choose\)",
+        r"player 1: Leave",
+        r"match over \(Leave\): back to the kept game",
+        r"the kept game is back at vblank 601$",
+    ])
+    points = popped_by("pop-com", versus)
+    if len(points[2]) < 10 or sum(points[2]) <= sum(points[1]):
+        raise AssertionError(f"pop-com: the COM popped {points[2]} to the standing player's {points[1]}")
+    # Whose Balloons between two COMs: each catches the balloons let go and takes each to its own child, and
+    # a return counts for the side whose talk it was.
+    def returned_by(name, log):
+        counts = [0, 0]
+        caught = [0, 0]
+        for line in log:
+            if m := re.search(r"minigame: player ([12]) caught balloon \d+, ", line):
+                caught[int(m.group(1)) - 1] += 1
+            elif m := re.search(r"minigame: player ([12]) returned a balloon: (\d+) - (\d+), ", line):
+                counts[int(m.group(1)) - 1] += 1
+                if [int(m.group(2)), int(m.group(3))] != counts:
+                    raise AssertionError(f"{name}: the running returns do not add up at '{line}'")
+        totals = [[int(m.group(1)), int(m.group(2))] for line in log
+                  if (m := re.search(r"minigame: player 1 returned (\d+), player 2 (\d+)$", line))]
+        result = [int(m.group(1)) for line in log if (m := re.search(r"minigame over at vblank \d+: result (\d) ", line))]
+        if totals != [counts] or any(c > k for c, k in zip(counts, caught)):
+            raise AssertionError(f"{name}: {counts} returned of {caught} caught, and the match's totals {totals}")
+        if result != [1 if counts[0] > counts[1] else 2 if counts[0] < counts[1] else 3]:
+            raise AssertionError(f"{name}: result {result} with the returns {counts}")
+        return counts
+
+    coms = run("balloons-coms", "balloons,0,cc", "4400:1", BALLOONS_COMS_LEAVE, "", 6300)
+    expect("balloons-coms", coms, [
+        r"match start: minigame balloons, terms 112, in field 128 at entrance 0, party 0,1,255",
+        r"minigame: level Easy, at vblank \d+$",
+        r"minigame: player [12] caught balloon \d+, at vblank \d+$",
+        r"minigame: player [12] returned a balloon: \d+ - \d+, at vblank \d+$",
+        r"minigame: the time is up, at vblank \d+$",
+        r"minigame: balloons returned \d+, bingos \d+$",
+        r"minigame: player 1 returned \d+, player 2 \d+$",
+        r"minigame over at vblank \d+: result [123] ",
+        r"Rematch / Leave \(1 player choose\)",
+        r"player 1: Leave",
+        r"match over \(Leave\): back to the kept game",
+        r"the kept game is back at vblank 601$",
+    ])
+    counts = returned_by("balloons-coms", coms)
+    if min(counts) < 3:
+        raise AssertionError(f"balloons-coms: the COMs returned {counts}: fewer than three balloons each")
+    # The COM in player 1's place against a player 2 who never moves: the barker's pages and every balloon
+    # are the COM's, and player 2's Leave is the prompt's one choice.
+    versus = run("balloons-com", "balloons,0,cp", "4400:1", "", BALLOONS_COMS_LEAVE, 6300)
+    expect("balloons-com", versus, [
+        r"match start: minigame balloons, terms 48, in field 128 at entrance 0, party 0,1,255",
+        r"match: player 2 plays on the second controller",
+        r"minigame: player 1 caught balloon \d+, at vblank \d+$",
+        r"minigame: player 1 returned a balloon: 1 - 0, at vblank \d+$",
+        r"minigame: the time is up, at vblank \d+$",
+        r"minigame over at vblank \d+: result 1 ",
+        r"Rematch / Leave \(1 player choose\)",
+        r"player 1: Leave",
+        r"match over \(Leave\): back to the kept game",
+        r"the kept game is back at vblank 601$",
+    ])
+    counts = returned_by("balloons-com", versus)
+    if counts[0] < 3 or counts[1] != 0:
+        raise AssertionError(f"balloons-com: the returns {counts}: the COM's fewer than three, or some a standing player's")
     # Whose Balloons: the catch, the return and both counts are the script's own, read from its variables.
     balloons = run("balloons", "balloons,0", "3000:1", BALLOONS, "", 5000)
     expect("balloons", balloons, [
@@ -579,7 +745,8 @@ def main():
           "and with a card player's look on either side, "
           "rock-paper-scissors against the game's opponent and between two players, each winning a match, "
           "the metronome with a hit and a miss, in turns between two players, each winning a match, and from "
-          "Disc 2 with Disc 1 put in for the match, the COM at the metronome and at rock-paper-scissors, "
+          "Disc 2 with Disc 1 put in for the match, the COM at the metronome, at rock-paper-scissors, at the "
+          "card table's near side and in the fair's two games, "
           "Merry Go Pop to the end of its time, alone and for two players with their balloons counted apart, "
           "Whose Balloons with a balloon caught and given back, alone and for two players with a balloon each.")
 

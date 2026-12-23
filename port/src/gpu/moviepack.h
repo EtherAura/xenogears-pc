@@ -66,8 +66,11 @@ typedef struct {
     char format[48];   /* PNG (stored / compressed counts), AV1 WebM */
     uint64_t storedPngs, compressedPngs;
     double decodeMs, decodeMsMax; /* a picture's reading time: mean, worst */
-    /* Retained RGBA allocations across all slots, including old sessions;
-     * excludes decoder working memory and files currently being decoded. */
+    /* The RGBA pictures held in all slots: none once the stream has ended (one
+     * being read then is freed as its read returns). A stream that another
+     * start followed with no end between keeps the pictures it had read until
+     * their slots are needed. Excludes the decoder's working memory and the
+     * pictures being read (loadingFrames). */
     uint64_t cacheBytes;
     unsigned cacheFrames, loadingFrames;
     /* pictures shown; frames with no picture; frames whose picture was not

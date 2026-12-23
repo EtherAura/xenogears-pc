@@ -10,7 +10,7 @@ struct with a counted array (PC_STATE_COUNTED), a file's bytes where the program
 Built at 0x400000 and at 0x1400000, each build runs and writes its module section and heap; the first,
 encoded with its schema and decoded with the second's, must come out as the second has it (every pointer
 moved by the link's 16 MiB), and a round trip in one build must change nothing."""
-import copy, gzip, json, shutil, struct, subprocess, sys, tempfile
+import base64, copy, gzip, json, shutil, struct, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,6 +48,8 @@ DATA short* D_80100308 = 0;   /* into the heap: a field of a struct in a file's 
 DATA Pick D_80100400[2] = {{0, {.ptr = {&D_80100000[1]}}}, {1, {.shorts = {{1, 2, 3, 4, 5, 6, 7, 8}}}}};
 DATA struct { int count; int overflow; StateRange ranges[4]; } pcStateRanges = {0};
 DATA Pending D_80100500 = {1.5, (struct HwEventArg*)0x27d};  /* a CD event's sequence number */
+DATA int pcTick = 0;
+DATA struct { int value; } *pcQueue = 0;
 unsigned char heapArena[4096] __attribute__((aligned(16)));
 extern char __start_xgdata_testmod[], __stop_xgdata_testmod[];
 
@@ -398,8 +400,12 @@ def rules_checks(d: Path, check) -> None:
           f"{r.stdout[-1200:]}")
 
 
+def state_body(chunks: list[tuple[str, bytes]]) -> bytes:
+    return b"".join(bytes([len(t)]) + t.encode() + struct.pack("<I", len(d)) + d for t, d in chunks)
+
+
 def state_bytes(chunks: list[tuple[str, bytes]]) -> bytes:
-    body = b"".join(bytes([len(t)]) + t.encode() + struct.pack("<I", len(d)) + d for t, d in chunks)
+    body = state_body(chunks)
     head = bytearray(256)
     head[:8] = b"XGSTATE\0"
     struct.pack_into("<II", head, 8, 1, 256)
@@ -409,6 +415,167 @@ def state_bytes(chunks: list[tuple[str, bytes]]) -> bytes:
     blocks = struct.pack("<II", len(body), len(body)) + body
     struct.pack_into("<Q", head, 224, len(blocks))
     return bytes(head) + blocks
+
+
+def chunk_checks(d: Path, a, check) -> None:
+    """Repeated host parts, including a raw occurrence, and a queue whose count comes from the writer."""
+    s = copy.deepcopy(a)
+    s.parts = {"hw": "thing.c"}
+    s.platform = {("thing.c", "tick"): s.by_name["pcTick"], ("thing.c", "queue"): s.by_name["pcQueue"]}
+    src, dst = d / "chunks-a.xgs", d / "chunks-b.xgs"
+
+    def cross(left, right, writer=s, reader=s):
+        src.write_bytes(state_bytes(left))
+        dst.write_bytes(state_bytes(right))
+        return cn.crosscheck(src, writer, dst, reader)
+
+    def compare(left, right):
+        return cn.compare(state_body(left), state_body(right), s)
+
+    one, two = [("hw.tick", struct.pack("<I", i)) for i in (1, 2)]
+    check(compare([one], [two]) == ["  hw.tick: 1 bytes differ"] and cross([one], [two])[0] == ["  hw.tick: 1 bytes"],
+          "a single tick keeps its original label")
+    ticks = [one, two]
+    lines, st = cross(ticks, ticks)
+    check(not compare(ticks, ticks) and not lines and st["checked"] == 8 and st["differing"] == 0,
+          f"equal repeated ticks ({lines}, {st})")
+    changed = [two, two]
+    check(any("hw.tick[0]" in line for line in compare(ticks, changed)), "compare: the first tick changed")
+    lines, st = cross(ticks, changed)
+    check(any("hw.tick[0]" in line for line in lines) and st["checked"] == 8 and st["differing"] == 1,
+          f"crosscheck: the first tick changed ({lines}, {st})")
+
+    extra = [one, ("hw.queue", bytes(4))]
+    for left, right, tag, side in ((ticks, [two], "hw.tick[1]", "B"), ([one], extra, "hw.queue", "A"),
+                                   (extra, [one], "hw.queue", "B")):
+        for name, lines in (("compare", compare(left, right)), ("crosscheck", cross(left, right)[0])):
+            check(any(tag in line and f"missing in {side}" in line for line in lines),
+                  f"{name}: missing {tag} in {side} ({lines})")
+
+    wide = [("wide.wide.target", b"upper"), ("wide.wide.target", b"middle")]
+    other = [("wide.wide.target", b"lower"), wide[1]]
+    check(compare(wide, other), "compare: change the first raw repeat")
+    check(compare(wide, wide[1:]), "compare: drop the first raw repeat")
+    lines, st = cross(wide + [("mem.stack", b"a")], other + [("mem.stack", b"b")])
+    check(not lines and not st["checked"], f"crosscheck: raw parts and stack left out ({lines}, {st})")
+    mixed = [("hw.tick", b"a"), one]
+    lines, st = cross(mixed, [("hw.tick", b"b"), two])
+    check(any("hw.tick[1]" in line for line in lines) and st["checked"] == 4 and st["differing"] == 1,
+          f"only the typed tick differs ({lines}, {st})")
+
+    newer = copy.deepcopy(s)
+    newer.platform["thing.c", "count"] = newer.platform.pop(("thing.c", "tick"))
+    newer.rules = {"revision": 1, "list": [{"kind": "was", "rev": 1, "tag": "hw.count", "old": "hw.tick"}]}
+    renamed = [("hw.count", b"b"), ("hw.count", one[1])]
+    for left, right, writer, reader in ((mixed, renamed, s, newer), (renamed, mixed, newer, s)):
+        lines, st = cross(left, right, writer, reader)
+        check(not lines and st["checked"] == 4, f"renamed raw and typed ticks ({lines}, {st})")
+
+    data = ("mem.testmod.data", (s.exe.parent / "data.bin").read_bytes())
+    heap = (s.exe.parent / "heap.bin").read_bytes()
+    before = [data, ("mem.heap", heap)]
+    after = [data, ("mem.heap", heap[:-1] + b"x")]
+    check(not compare(before, after) and not cross(before, after)[0], "unused heap bytes masked in both comparisons")
+
+    # A section containing just the tick, with its first byte marked as scratch.
+    addr = s.by_name["pcTick"]["addr"]
+    s.sections["testmod.data"] = (addr, addr + 4)
+    s.scratch = [(addr, addr + 1)]
+    section = [("mem.testmod.data", bytes(4))]
+    scratch = [("mem.testmod.data", one[1])]
+    lines, st = cross(section, scratch)
+    check(not compare(section, scratch) and not lines and st["checked"] == 4, "scratch bytes ignored in both comparisons")
+    for left, right in ((section + [one], [one]), ([one], section + [one])):
+        lines, _ = cross(left, right)
+        check(any("mem.testmod.data" in line and "missing" in line for line in lines),
+              f"crosscheck: missing typed section ({lines})")
+
+    short = [("hw.queue", struct.pack("<I", 1))]
+    long = [("hw.queue", struct.pack("<III", 1, 2, 3))]
+    for left, right in ((long, short), (short, long)):
+        lines = compare(left, right)
+        check(any("hw.queue" in line and "size" in line and "4" in line and "12" in line for line in lines),
+              f"compare: queue size mismatch ({lines})")
+        lines, st = cross(left, right)
+        check(any("hw.queue" in line and "size" in line and "4" in line and "12" in line for line in lines)
+              and not st["checked"] and not st["differing"], f"crosscheck: queue size mismatch ({lines}, {st})")
+
+
+def heap_capacity_checks(d: Path, schema, check) -> None:
+    """Two 8-byte Targets grow to 16 bytes each in the reader, pushing the raw tail and end marker along."""
+    targets = {"t": {"name": "Target"}, "v": [{"+0": 1, "+4": 2}, {"+0": 3, "+4": 4}]}
+    tail = bytes(range(16))
+    live = {"u": 10, "pin": 0, "ty": 0, "size": 32, "parts": [targets, {"x": tail.hex()}]}
+    end = {"end": True, "next": {"hb": 1}, "bits": 1 << 21}
+    sentinel = b"after heap"
+    doc = {"records": [], "heap": {"first": 16, "blocks": [live, end]},
+           "raw": [{"tag": "sentinel", "b64": base64.b64encode(sentinel).decode()}]}
+    canon = d / "heap.xgc"
+    canon.write_bytes(gzip.compress(json.dumps(doc).encode()))
+
+    def decode(size):
+        tmpl, out = d / "heap-template.xgs", d / f"heap-{size}.xgs"
+        tmpl.write_bytes(state_bytes([("mem.heap", bytes(size)), ("sentinel", bytes(len(sentinel)))]))
+        r = subprocess.run([sys.executable, str(ROOT / "tools/statecanon.py"), "decode", str(canon),
+                            str(schema.exe.parent), str(tmpl), str(out)], capture_output=True, text=True)
+        return r, out
+
+    failures = []
+    for size, what, needed in ((48, "block 0 payload", 64), (64, "end marker header", 80)):
+        r, out = decode(size)
+        message = f"statecanon: heap {what} needs {needed} bytes in mem.heap, {size} available"
+        if r.returncode != 1 or r.stderr.strip() != message or out.exists():
+            failures.append(f"{size} bytes: exit {r.returncode}, stderr {r.stderr.strip()!r}, output exists {out.exists()}")
+    check(not failures, f"oversized heap should be refused without writing: {failures}")
+
+    r, out = decode(80)
+    check(r.returncode == 0, f"exact-fit heap: {r.stderr}")
+    _, body = cn.sc.read_state(out)
+    chunks = cn.sc.chunks(body)
+    check([(tag, n) for tag, _, n in chunks] == [("mem.heap", 80), ("sentinel", len(sentinel))],
+          f"exact-fit heap and following chunk: {chunks}")
+    (_, at, size), (_, after, _) = chunks
+    heap = body[at:at + size]
+    check(heap[48:64] == tail, "exact-fit heap: raw bytes after the enlarged Targets")
+    check(heap[64:] == struct.pack("<QII", schema.regions["heapArena"][0] + 80, 1 << 21, 0),
+          "exact-fit heap: the end marker points to itself")
+    check(body[after:] == sentinel, "exact-fit heap: the following chunk's bytes")
+
+
+def write_state_checks(d: Path, check) -> None:
+    """The game tries a trusted state's exact moment first. A conversion must drop the template's moment."""
+    sc = cn.sc
+    moment = state_bytes([("sentinel", b"old")])
+    exact = b"XGEXACT\0" + struct.pack("<IIQ", 1, 0, len(moment)) + moment
+    exact += struct.pack("<Q", len(exact) + 8)
+    thumb = sc.pack(b"thumb")
+    template = bytearray(state_bytes([("sentinel", b"anchor")]))
+    struct.pack_into("<I", template, 180, sc.FLAG_EXACT)
+    struct.pack_into("<I", template, 216, len(thumb) + len(exact))
+    template[sc.HEADER_SIZE:sc.HEADER_SIZE] = thumb + exact
+    check(sc.exact_state(template) == moment, "write_state: the template carries the old exact moment")
+
+    tmpl, out = d / "template.xgs", d / "written.xgs"
+    key_file = d / "test.key"
+    key = sc.test_key(key_file)
+    body = state_body([("sentinel", b"new")])
+    tmpl.write_bytes(sc.sign(bytes(template), key))
+    check(sc.exact_state(tmpl.read_bytes()) == moment, "write_state: the old moment precedes the template's MAC")
+    cn.write_state(tmpl, body, out)
+    data = out.read_bytes()
+    head, written = sc.read_state(out)
+    check(not head["flags"] & sc.FLAG_EXACT, "write_state: the exact flag is clear")
+    check(sc.exact_state(data) is None, "write_state: the old exact moment is gone")
+    check(struct.unpack_from("<I", data, 216)[0] == len(thumb) and data[sc.HEADER_SIZE:sc.thumb_end(data)] == thumb,
+          "write_state: only the thumbnail remains before the body")
+    check(written == body, "write_state: the converted body")
+
+    tmpl.write_bytes(template)
+    cn.write_state(tmpl, body, out, key_file)
+    data = out.read_bytes()
+    check(sc.signed(data, key), "write_state: the MAC signs the conversion")
+    check(sc.exact_state(data) is None, "write_state: the signed conversion has no exact moment")
+    check(sc.read_state(out)[1] == body, "write_state: the signed conversion's body")
 
 
 # statecanon sig_fits: (the pointer's signature, the function's, fits); port/src/system/test/stateschematest.c has
@@ -478,6 +645,43 @@ def part_checks(a, check) -> None:
           "another part's file, or one no part reaches: none")
     s.part_more = {}
     check(cn.part_target(s, "speed.fieldMovie") is None, "a schema without part_more: the part's own file only")
+
+
+def counted_int_checks(a, check) -> None:
+    """List's count and flags followed by integers in place of its pointers."""
+    tid = a.type_names["List"]
+
+    def schema(fmt):
+        s = copy.deepcopy(a)
+        _, field, _ = cn.counted_rule(s, tid)
+        width = struct.calcsize(fmt)
+        s.types["item"] = {"k": "int", "size": width, "signed": fmt.islower()}
+        s.types[field["type"]].update(of="item", size=width)
+        s.types[tid]["size"] = field["off"] + width
+        return s
+
+    unsigned, signed = (1, 2, 255), (-3, 2, -128)
+    sentinel = b"\xa5\x5a"
+    for src, dst, values, want in (("H", "B", unsigned, unsigned), ("B", "H", unsigned, unsigned),
+                                   ("b", "h", signed, signed), ("h", "b", signed, signed),
+                                   ("B", "h", unsigned, (1, 2, -1)), ("b", "H", signed, (253, 2, 128)),
+                                   ("H", "H", unsigned, unsigned)):
+        writer, reader = schema(src), schema(dst)
+        mem = struct.pack("<ii3" + src, 3, 0, *values) + sentinel
+        enc = cn.Encoder(writer)
+        block = cn.block_layout(writer, mem, 0, len(mem), {"tid": tid}, [])
+        parts = [cn.encode_part(enc, mem, p["off"], p) for p in block]
+        dec = cn.Decoder(reader, writer)
+        layout, size = cn.layout_parts(reader, parts, dec)
+        buf = bytearray(size)
+        # Write the following part first so it cannot repair an overrun by the array.
+        cn.put_parts(dec, parts[::-1], layout[::-1], buf, 0)
+        got = struct.unpack_from("<3" + dst, buf, 8)
+        label = f"counted integers {src} -> {dst}"
+        check(len(buf) == size, f"{label}: buffer length {len(buf)}, expected {size} ({buf.hex()})")
+        following = buf[layout[1]["off"]:]
+        check(following == sentinel, f"{label}: following part {following.hex()}, expected {sentinel.hex()}")
+        check(got == want, f"{label}: got {got}, expected {want}")
 
 
 def number_checks(states, a, b, doc, check) -> None:
@@ -563,13 +767,17 @@ def main() -> int:
         check(st["checked"] > 0 and not lines, "decoded into build b as b has it:\n" + "\n".join(lines))
         number_checks(states, a, b, doc, check)
         part_checks(a, check)
+        counted_int_checks(a, check)
+        heap_capacity_checks(d, a, check)
         sig_checks(states, a, b, doc, check)
         doc2 = json.loads(json.dumps(doc))
         body, dec = cn.decode(doc2, a, states[0])
         _, orig = cn.sc.read_state(states[0])
         diff = [i for i in range(min(len(body), len(orig))) if body[i] != orig[i]][:8]
         check(body == orig and not dec.warn, f"a round trip in one build changes nothing ({dict(dec.warn)}, {len(body)} {len(orig)} {diff} {[(body[i], orig[i]) for i in diff]})")
+        write_state_checks(d, check)
         rules_checks(d, check)
+        chunk_checks(d, a, check)
     print(f"statecanon tests: {checks} checks passed")
     return 0
 

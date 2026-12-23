@@ -20,6 +20,7 @@ arenaprompttest             plain
 arenaprompttest_jp          plain
 arenarulestest              plain
 autoresolutiontest          plain
+av1videotest                plain
 backlogtest                 plain
 backuptest                  plain
 batchrastertest             plain
@@ -57,9 +58,11 @@ corestest                   plain
 cpueffecttest               plain
 cputimetest                 plain
 devicefaulttest             plain
+dialogbuttonstest           plain
 disc_containertest          plain
 disc_setuptest              plain
 disc_verifytest             plain
+displaylocktest             plain
 distortiontest              plain
 driverfiltergputest         planned
 driverfiltertest            plain
@@ -70,6 +73,7 @@ extras_bestiary_datatest    plain extras
 extras_bestiary_recordtest  plain extras
 extras_bookmarktest         plain extras
 extras_bundletest           plain
+extras_modelsvmtest         plain
 extras_enemyspritestest     plain extras
 extras_field_assetstest     plain extras
 extras_field_scriptstest    plain extras
@@ -85,6 +89,7 @@ extras_soundfiletest        plain
 extras_spritecataloguetest  plain extras
 extras_versuslisttest       plain extras
 extras_modelpackettest      plain extras
+extras_modeltrstest         plain extras
 extras_writertest           plain extras
 fieldactiontest             plain
 fieldinteractionrangetest  plain
@@ -117,6 +122,7 @@ fieldactorsoundslotstest   plain
 fieldmusicpolltest         plain
 fieldmusicstatetest        plain
 fieldsoundchannelstest     plain
+fieldwaitresumetest        plain
 gameplay_fieldmechatrackpooltest plain
 gameplay_fieldmechaposechecktest plain
 gameplay_fieldmechatargettest plain
@@ -186,6 +192,7 @@ gameplay_menuethertargettest plain
 gameplay_menuinfocardstatetest plain
 gameplay_itemscrolltest plain
 gameplay_menuitemrecipienttest plain
+gameplay_menuitemrecipienttest_jp plain
 gameplay_menupartyswaptest  plain
 gameplay_partyreservebuildtest plain
 gameplay_shopinventorycounttest plain
@@ -193,6 +200,7 @@ gameplay_shopequippedmasktest plain
 gameplay_menugearswitchtest plain
 gameplay_nameentrybufferstest plain
 gameplay_nameentryinputtest plain
+gameplay_netplaypartytest   plain
 gameplay_portraittest       planned
 gameplay_pwbattletest       plain
 gameplay_retrytest          settings
@@ -201,8 +209,10 @@ gameplay_uninterruptedtest  settings
 gameplay_worldmapentryinputtest plain
 gameplay_worldmapexitlookuptest plain
 gamestacktest               plain
+gametext_disctest           plain
 gametext_namestest          plain
 gametext_spritetest         plain
+gametext_windowtest         plain
 gametexttest                planned
 geometrytest                plain
 glyphgputest                planned
@@ -228,14 +238,18 @@ mixeditemstest              plain
 model_geometrytest          plain
 modelconverttest            plain
 mousemenutest               plain
+moviepackreadertest         plain
 moviepacktest               planned
 movievideotest              planned
 netplay_packettest          plain
+netplay_queuetest           plain
 netplay_settingstest        plain
+netplayargstest             plain
 netplaylaunchtest           plain
 netplaytest                 plain
 nettest                     plain
 options_gamestatetest       plain
+optionstest                 plain
 orderedgputest              plain
 orderedtest                 plain
 pad_profiletest             planned
@@ -251,6 +265,7 @@ promptgputest               planned
 provenancetest              plain
 ps1timetest                 plain
 pwbrulestest                plain
+quitattest                  plain
 quittest                    plain
 regional_audiotest          planned
 releasetest                 plain
@@ -266,10 +281,12 @@ seamreusetest               plain
 settingstest                settings
 shaderpresettest            planned
 shapetransferarenatest      plain
+slangptest                  plain
 slangtest                   planned
 slidestacktest              plain
 spansteptest                plain
 spirvcompattest             plain
+spirvreflecttest            plain
 spu_outputtest              plain
 stallwatchtest              plain
 state_codectest             plain
@@ -333,4 +350,5 @@ updatequestiontest          plain
 userfoldertest              plain
 verticaltest                plain
 webmtest                    plain
+wordpicturestest            plain
 workerstest                 plain

@@ -1,6 +1,7 @@
 /* The update check (update/update_check.c, xg-4oq.14.3), disc-free and with no
  * network: a fake fetcher serves manifests made and signed here with a FIXTURE
- * key (the seed of updatemanifesttest's: public, trusted by no build).
+ * key (the seed of updatemanifesttest's: public, trusted by no build). One case
+ * asks this system's own fetcher, for a file on this disk.
  *
  *   - the setting: ask (default), on, off and the words settings.ini takes;
  *   - a manifest judged: newer, the same, older, skipped, its switch off, a
@@ -12,6 +13,10 @@
  *     signature, a failure, a release published between the two requests;
  *   - the rules: no check in a development build, a headless run, while ask
  *     or off; once a day; the clock gone back; the question only while ask;
+ *   - an online session: no check, no Check now and no question during one,
+ *     with settings that give them without it;
+ *   - the corner notice: given once, naming the version, when the automatic
+ *     check finds one; not given for Check now;
  *   - the background check: off and ask make no request at all; on makes two
  *     and keeps what it found (update_available) for the next start, where an
  *     older or skipped one is forgotten; Check now; skip this version, also
@@ -19,6 +24,8 @@
  *     (update_manifest_date), an older manifest served after it refused and
  *     what was found kept;
  *   - the base URL: the latest release's, XG_UPDATE_URL (https only);
+ *   - this system's own fetcher (update_fetch.c), https only: the file:// URL of
+ *     a file that is there refused, with a reason and nothing in the buffer;
  *   - the process ending with a check under way.
  *
  *     updatechecktest                  the checks above
@@ -28,6 +35,7 @@
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L /* setenv, unsetenv under a strict -std= */
 #endif
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,6 +51,24 @@
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
+
+/* The two hooks update_check.c declares weak (system/netplay.c, gpu/present.c), called on this thread only: an
+ * online session while the test sets one, and the corner notices counted, the last one's text kept. */
+int netplayActive(void);
+void presentNotice(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+
+static int online;
+int netplayActive(void) { return online; }
+
+static int notices;
+static char noticeText[256];
+void presentNotice(const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(noticeText, sizeof noticeText, fmt, args);
+    va_end(args);
+    notices++;
+}
 
 /* The C library's environment (getenv: settings.c, release.c) and SDL's copy of it (SDL_getenv:
  * update_check.c), which SDL takes once and never reads again. */
@@ -201,8 +227,36 @@ static const UpdateStatus* finish(void) {
     return s;
 }
 
+/* An online session, in a release copy: the same settings give a check and the question without one, and
+ * neither during it. Left with the setting on and no check made. */
+static void onlineSession(long long now) {
+    serve("2026.12.03.0", 1);
+    settingsUnset("update_last");
+    settingsSet("update_check", "ask");
+    CHECK(updateBlocked() == NULL && updateShouldAsk());
+    online = 1;
+    const char* why = updateBlocked();
+    CHECK(why != NULL && strstr(why, "online session") != NULL);
+    CHECK(!updateShouldAsk());
+    online = 0;
+    settingsSet("update_check", "on");
+    CHECK(updateDue(now));
+    online = 1;
+    CHECK(!updateDue(now));
+    CHECK(!updateStart(0));
+    updateReset(); /* waits for a check started against the rule, so its requests are counted below */
+    CHECK(!updateStart(1)); /* Check now */
+    updateReset();
+    CHECK(F.calls == 0);
+    CHECK(settingsGet("update_last") == NULL);
+    settingsUnset("update_last");
+    online = 0;
+    CHECK(updateBlocked() == NULL && updateDue(now));
+}
+
 static void automaticAfterOptIn(void) {
     enum { POLL_VBLANKS = 3600 + 1 }; /* updateVBlank counts down 3600, then polls on the next call. */
+    notices = 0;
     serve("2026.12.03.0", 1);
     updateTestWith(fake, (const uint8_t (*)[32])trusted, 1);
     updateSetSetting(UPDATE_OFF);
@@ -211,6 +265,7 @@ static void automaticAfterOptIn(void) {
     const UpdateStatus* s = finish();
     CHECK(!s->running && F.calls == 0 && s->outcome == UPDATE_UNCHECKED);
     CHECK(settingsGet("update_last") == NULL);
+    CHECK(notices == 0);
 
     updateSetSetting(UPDATE_ON);
     for (int v = 0; v < POLL_VBLANKS; v++) updateVBlank();
@@ -221,10 +276,12 @@ static void automaticAfterOptIn(void) {
     CHECK(!s->running && strcmp(F.urls[1], UPDATE_DEFAULT_URL UPDATE_MANIFEST_NAME ".sig") == 0);
     CHECK(settingsGet("update_last") != NULL && s->checkedAt > 0);
     CHECK(strcmp(s->available, "2026.12.03.0") == 0);
+    CHECK(notices == 1 && strstr(noticeText, "2026.12.03.0") != NULL);
 
     for (int v = 0; v < POLL_VBLANKS; v++) updateVBlank();
     s = finish();
     CHECK(!s->running && F.calls == 2);
+    CHECK(notices == 1); /* not again */
 
     updateReset();
     updateTestWith(fake, NULL, 0);
@@ -246,6 +303,66 @@ static void useRelease(const char* path, const char* text) {
     releaseForget();
     updateReset();
     updateTestWith(fake, NULL, 0); /* the build's own keys */
+}
+
+/* The file:// URL of a file in the working directory, the bytes a URL cannot hold as they are written %XX.
+ * 0: no working directory, or something was cut short. */
+static int fileUrl(const char* file, char* url, size_t size) {
+    static const char PLAIN[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/-_.~";
+    char path[4096];
+    char* cwd = SDL_GetCurrentDirectory(); /* absolute, its separator last */
+    int n = snprintf(path, sizeof path, "%s%s", cwd != NULL ? cwd : "", file);
+    int whole = cwd != NULL && n > 0 && (size_t)n < sizeof path;
+    SDL_free(cwd);
+#ifdef _WIN32
+    for (char* p = path; *p != '\0'; p++) {
+        if (*p == '\\') *p = '/';
+    }
+    const char* scheme = "file:///"; /* then C:/... */
+#else
+    const char* scheme = "file://"; /* then the path's own / */
+#endif
+    size_t at = (size_t)snprintf(url, size, "%s", scheme);
+    for (const char* p = path; whole && *p != '\0'; p++) {
+        int plain = strchr(PLAIN, *p) != NULL;
+#ifdef _WIN32
+        if (p == path + 1 && *p == ':') plain = 1; /* the drive's */
+#endif
+        at += (size_t)snprintf(url + at, size - at, plain ? "%c" : "%%%02X", (unsigned char)*p);
+        whole = at < size;
+    }
+    return whole;
+}
+
+/* This system's own fetcher takes https only (update_check.h). Asked for a file:// URL, which libcurl reads
+ * unless it is told not to, of a file that is there: refused with a reason, the buffer left alone. */
+static void httpsOnly(void) {
+    static const char BODY[] = "The updater's fetcher never reads this file.\n";
+    static char buf[UPDATE_MANIFEST_MAX + 1];
+    const char* file = "updatechecktest-fetch.txt";
+    char url[8192], why[256] = "";
+    SDL_IOStream* io = SDL_IOFromFile(file, "wb");
+    CHECK(io != NULL);
+    if (io != NULL) {
+        CHECK(SDL_WriteIO(io, BODY, sizeof BODY - 1) == sizeof BODY - 1);
+        CHECK(SDL_CloseIO(io));
+    }
+    CHECK(fileUrl(file, url, sizeof url));
+
+    const char* name = NULL;
+    UpdateFetch fetch = updatePlatformFetch(&name);
+    if (fetch == NULL) {
+        CHECK(name != NULL && strstr(name, "libcurl") != NULL); /* why there is none */
+    } else {
+        memset(buf, '#', sizeof buf); /* a byte BODY does not have */
+        long got = fetch(url, buf, UPDATE_MANIFEST_MAX, why, sizeof why);
+        size_t changed = 0;
+        for (size_t i = 0; i < sizeof buf; i++) changed += buf[i] != '#';
+        CHECK(got == -1);
+        CHECK(why[0] != '\0');
+        CHECK(changed == 0);
+    }
+    remove(file);
 }
 
 static int manual(int argc, char** argv) {
@@ -427,6 +544,24 @@ int main(int argc, char** argv) {
     serve("2026.12.03.0", 1);
     F.down = base;
     F.downStatus = -1;
+    F.textStatus = -2; /* the two fail in different ways: still the first folder's outcome, not the backup's */
+    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, 0, &st, NULL) == UPDATE_FAILED);
+    CHECK(st.outcome == UPDATE_FAILED);
+    CHECK(F.calls == 2);
+    CHECK(strstr(st.why, "Could not resolve host") != NULL);
+    CHECK(strstr(st.why, "; the backup address: the latest release has no") != NULL);
+    serve("2026.12.03.0", 1);
+    F.down = base;
+    F.downStatus = -2;
+    F.textStatus = -1; /* and the other way round */
+    CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, 0, &st, NULL) == UPDATE_NO_MANIFEST);
+    CHECK(st.outcome == UPDATE_NO_MANIFEST);
+    CHECK(F.calls == 2);
+    CHECK(strstr(st.why, "the latest release has no") == st.why); /* its start */
+    CHECK(strstr(st.why, "; the backup address: https://backup.invalid/") != NULL);
+    serve("2026.12.03.0", 1);
+    F.down = base;
+    F.downStatus = -1;
     F.badSigs = 2; /* the backup's answer is untrusted: that is its outcome */
     sign("another release's manifest", secretKey, publicKey, F.wrongSig, sizeof F.wrongSig);
     CHECK(updateCheckFrom(fake, base, backup, trusted, 1, "2026.11.27", NULL, 0, &st, NULL) == UPDATE_UNTRUSTED);
@@ -475,6 +610,7 @@ int main(int argc, char** argv) {
     CHECK(!updateStart(0) && !updateStart(1) && F.calls == 0);
 
     useRelease(path, "version=2026.11.27\nkind=tarball\n");
+    onlineSession(now);
     automaticAfterOptIn();
 
     /* The background check: no request while off or ask. The fake's manifest is signed by the
@@ -512,9 +648,11 @@ int main(int argc, char** argv) {
      * or the version skipped forgets it. */
     updateTestWith(fake, (const uint8_t (*)[32])trusted, 1);
     serve("2026.12.03.0", 1);
+    notices = 0;
     CHECK(updateStart(1));
     s = finish();
     CHECK(s->outcome == UPDATE_NEWER && F.calls == 2 && strcmp(s->available, "2026.12.03.0") == 0);
+    CHECK(notices == 0); /* Check now: the menu shows what it found */
     CHECK(strcmp(s->availablePage, "https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.12.03.0") == 0);
     CHECK(strcmp(settingsGet("update_available"), "2026.12.03.0") == 0);
     CHECK(strcmp(settingsGet("update_page"), s->availablePage) == 0);
@@ -630,6 +768,9 @@ int main(int argc, char** argv) {
     CHECK(strcmp(updateBaseUrl(), UPDATE_DEFAULT_URL) == 0);
     CHECK(strcmp(updateFallbackUrl(), UPDATE_FALLBACK_URL) == 0);
     setVar("XG_UPDATE_URL", NULL);
+
+    /* This system's own fetcher: before the end below, after which libcurl's requests all give up. */
+    httpsOnly();
 
     /* The process ending with a check under way (quit.c): stopped and waited for, or let go. */
     updateReset();

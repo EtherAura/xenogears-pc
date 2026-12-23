@@ -14,7 +14,7 @@
 enum { SPV_MEMBER_OTHER, SPV_MEMBER_FLOAT, SPV_MEMBER_INT, SPV_MEMBER_UINT, SPV_MEMBER_VEC2, SPV_MEMBER_VEC3,
        SPV_MEMBER_VEC4, SPV_MEMBER_MAT4 };
 
-#define SPV_MAX_MEMBERS 128
+#define SPV_MAX_MEMBERS 1152 /* a block's: a preset's 1024 parameters (SLANG_MAX_PARAMS) and 128 others */
 #define SPV_MAX_SAMPLERS 64
 
 typedef struct {
@@ -42,7 +42,7 @@ typedef struct {
     SpvSampler sampler[SPV_MAX_SAMPLERS];
 } SpvReflection;
 
-/* 1 when the module could be read (err: why not). */
+/* 1 when the module could be read (err: why not; a block of more than SPV_MAX_MEMBERS is refused). */
 int spvReflect(const uint32_t* words, size_t count, SpvReflection* out, char* err, size_t errCap);
 
 #endif /* PORT_GPU_SPIRV_H */

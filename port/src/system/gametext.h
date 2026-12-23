@@ -139,6 +139,8 @@ int gtImageTableParse(const GtImage* image, const uint8_t* base, int size, GtTab
  * (as many entries; battle set 152 does not: gametext_disc.c). */
 int gtTableFits(int entries, const GtTable* source);
 const uint8_t* gtTableEntry(const GtTable* table, int index, int* length);
+/* A field's table: its entries' window sizes (width, height), NULL when they run past its size. */
+const uint8_t* gtTableWindowSizes(const GtTable* table);
 /* Its fingerprint: the header and offsets (to 132 bytes) and the first
  * entry up to its end code (256 bytes at most). size < 0: unknown (a
  * table in the game's memory). */
@@ -154,7 +156,7 @@ typedef void (*GtVisit)(void* user, const GtKey* key, const uint8_t* table, int 
 int gtImageTables(GtImage* image, GtVisit visit, void* user); /* the number visited */
 uint8_t* gtImageTable(GtImage* image, const GtKey* key, int* size); /* malloc'd from the table's start */
 
-/* ---- fonts and text (gametext.c) --------------------------------------------------------- */
+/* ---- fonts and text (gametext_font.c) ---------------------------------------------------- */
 
 typedef struct {
     const uint8_t* data;
@@ -178,6 +180,39 @@ void gtBankSetFont(int slot, const GtFont* font);
 int gtBankEncodeGlyph(int slot, const GtFont* font, int index, uint8_t out[3]);
 /* For each glyph of `from`, the same picture in `to` (-1: none); malloc'd. */
 int16_t* gtFontEquivalents(const GtFont* from, const GtFont* to);
+
+/* The bytes escape 0F k takes, as updateDialogTextImage steps over them: 03
+ * has two operands, 04 none; 0B's one is read but not stepped over, so it is
+ * the next character too (a 0 ends the text). 0: no escape of the printer's,
+ * which never gets past it. */
+static inline int gtEscapeLength(int k) {
+    if (k < 0 || k > 0x0F) return 0;
+    return k == 0x03 ? 4 : k == 0x04 || k == 0x0B ? 2 : 3;
+}
+
+/* The UTF-8 character at *s, which moves past it. Bytes that are not valid
+ * UTF-8 (a stray or cut sequence, an overlong form, a surrogate, a value past
+ * U+10FFFF) give 0x110000, which is no character, and *s moves one byte: a
+ * font.map line leaves its glyph without a character, a pack's text or a
+ * name's custom spelling keeps the disc's text. */
+static inline unsigned gtNextUtf8(const char** s) {
+    static const unsigned least[5] = {0, 0, 0x80, 0x800, 0x10000}; /* what needs that many bytes */
+    const unsigned char* p = (const unsigned char*)*s;
+    unsigned c = p[0];
+    int n = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 0;
+    unsigned cp = n == 1 ? c : n == 2 ? c & 31 : n == 3 ? c & 15 : c & 7;
+    int valid = n > 0;
+    for (int i = 1; i < n && valid; i++) {
+        valid = (p[i] & 0xC0) == 0x80; /* not so for the text's closing 0: nothing after it is read */
+        cp = cp << 6 | (p[i] & 63);
+    }
+    if (!valid || cp < least[n] || (cp >= 0xD800 && cp < 0xE000) || cp > 0x10FFFF) {
+        *s += 1;
+        return 0x110000;
+    }
+    *s += n;
+    return cp;
+}
 
 /* A text in `from`'s codes as `to`'s: control codes copied, glyphs mapped
  * (equiv) or brought along from bank slot `bank`. Returns the length with
@@ -406,8 +441,9 @@ struct GtNamesCodec {
 /* `text` (the game's codes, up to its end code) with each chosen spelling in place of the other in a table of
  * `scope` (GT_SCOPE_*), into out: its length with the end code, or 0 when nothing changed (or it did not fit). */
 int gtNamesApply(const uint8_t* text, unsigned scope, const GtNamesCodec* codec, uint8_t* out, int cap);
-/* Whether the running game's font has every letter of a spelling (UTF-8): 1, or 0 when it lacks one (each text
- * with the name keeps the disc's spelling then); -1 with no game running (nothing to tell yet). */
+/* Whether the running game's font has every letter of a spelling (UTF-8): 1, or 0 when it lacks one or the spelling
+ * is not valid UTF-8 (each text with the name keeps the disc's spelling then); -1 with no game running (nothing to
+ * tell yet). */
 int gameTextFontSpells(const char* spelling);
 
 #endif

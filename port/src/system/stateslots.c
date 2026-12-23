@@ -56,14 +56,15 @@ static int jobSaved, jobOutOfMemory; /* how the last write ended: its notice (fi
 #define QUIT_WAIT_MS 2000
 
 /* The state the last save over a slot replaced ("before the last save", STATE_REPLACED): one
- * file, slot<n>.replaced.xgs, its name saying the slot it was in. */
+ * file, slot<n>.replaced.xgs, its name saying the slot it was in. 0 without a slots' folder, or when
+ * the name does not fit out's size: cut, it would name another file. */
 static int replacedName(int slot, char* out, size_t size) {
     const char* dir = stateDir();
     if (dir == NULL) {
         return 0;
     }
-    snprintf(out, size, "%s/slot%d.replaced.xgs", dir, slot);
-    return 1;
+    int n = snprintf(out, size, "%s/slot%d.replaced.xgs", dir, slot);
+    return n >= 0 && (size_t)n < size;
 }
 
 /* The slot the kept state was in, with its path; 0 when none is kept. */
@@ -93,7 +94,7 @@ static int slotFile(int slot, char* out, size_t size) {
 static int keepReplaced(const Job* j, const char* fresh, char* why, size_t whySize) {
     char kept[1100], old[1100];
     if (!replacedName(j->slot, kept, sizeof kept)) {
-        snprintf(why, whySize, "no folder for save states");
+        snprintf(why, whySize, "no folder for save states, or its path is too long to keep the slot's state");
         return 0;
     }
     if (!SDL_RenamePath(j->path, kept)) { /* (a state kept from this slot before is replaced) */

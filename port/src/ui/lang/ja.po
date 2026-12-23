@@ -6709,6 +6709,15 @@ msgid "%s: %d fights in %s, %d retries, recovery %s, %s (%s)"
 msgstr "%s: %d 戦を %s で、リトライ %d 回、回復 %s、%s(%s)"
 
 #: port/src/ui/gauntlet.cpp
+msgid "Best times"
+msgstr "ベストタイム"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "%s: %d fights in %s, recovery %s, %s"
+msgstr "%s: %d 戦を %s で、回復 %s、%s"
+
+#: port/src/ui/gauntlet.cpp
 #, c-format
 msgid "Records: %s"
 msgstr "記録: %s"
@@ -14282,3 +14291,42 @@ msgid ""
 "there. If the host plays the same character, the game picks another for you."
 msgstr ""
 "カードゲームとおまつりのゲームで自分が動かすキャラクターです。選ぶまでは、パーティの先頭のキャラクターになります。カードゲームの相手は、カードゲームでだけ選べます。ホストが同じキャラクターのときは、ゲームがほかのキャラクターを選びます。"
+
+#: port/src/ui/arena.cpp
+msgid "COM 1 plays as"
+msgstr "COM 1 のキャラクター"
+
+#: port/src/ui/arena.cpp
+msgid "COM 2 plays as"
+msgstr "COM 2 のキャラクター"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "COM 1 level"
+msgstr "COM 1 のレベル"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "COM 2 plays like"
+msgstr "COM 2 のプレイスタイル"
+
+#: port/src/system/savestate.c
+msgid "The file's path is too long"
+msgstr "ファイルのパスが長すぎます"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Save diagnostic ZIP"
+msgstr "診断 ZIP を保存"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Diagnostic ZIP saved"
+msgstr "診断 ZIP を保存しました"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Could not save diagnostic ZIP"
+msgstr "診断 ZIP を保存できませんでした"
+
+#: port/src/ui/diagnostics.cpp
+msgid ""
+"Shift+F2. Includes runtime settings and recent timings if the overlay or "
+"log is on. Saved locally."
+msgstr ""
+"Shift+F2。現在の動作設定を記録します。オーバーレイまたはログを有効にしている場合は、直近の計測値も記録します。端末内に保存します。"

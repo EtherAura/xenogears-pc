@@ -3,12 +3,15 @@
  * points at every wait): where the game waits for a vblank with no safe point
  * near.
  *
- * A slot state loads in another build only when it is taken at a safe point
- * (stateportable.h). A slot save waits SAFE_WAIT vblanks for one and is saved
- * for this build only when none comes (savestate.c stateVBlankPoint). The goal
- * is a safe point at every wait, so no save ever misses; this audit is the
- * inventory of the waits that still have none, and later the gate that keeps
- * the count at zero.
+ * Another build resumes a slot at a safe point (stateportable.h). If a slot
+ * save is still waiting SAFE_WAIT vblanks after the request, stateVBlankPoint
+ * (savestate.c) shows a waiting notice. Without an anchor the save keeps
+ * waiting for a safe point. With one the game can save between safe points
+ * and include the last captured safe point's state for other builds
+ * (stateanchor.c).
+ *
+ * The goal is a safe point at every wait. This audit lists the waits that
+ * still have none and will later be the gate that keeps the count at zero.
  *
  * At each vblank park (savestate.c stateVBlankPoint) a vblank counts as
  * covered when a safe point (savestate.c stateSafePark: pcSafePoint with a
@@ -17,10 +20,10 @@
  * thread's backtrace is taken there and counted by its frames: each distinct
  * wait is one entry, with how often it was seen and the longest stretch
  * without a safe point it was part of. A stretch is measured in vblanks since
- * the last safe point (before the first one, since the first park); one longer
- * than SAFE_WAIT is one a slot save would have missed, counted once, at the
- * park where it passes SAFE_WAIT (parks may come every few vblanks, so that is
- * the crossing, not one exact length).
+ * the last safe point (before the first one, since the first park). Each
+ * stretch longer than SAFE_WAIT counts once, at the first park past that
+ * threshold, since parks may come every few vblanks. The audit measures only
+ * elapsed vblanks and cannot tell whether a slot save would be portable.
  *
  * The report (sorted by vblanks seen, symbols by stall.c stallNameOf) is
  * rewritten every DUMP_VBLANKS and at exit. XG_SAFE_AUDIT=- or 1: stderr.
@@ -176,7 +179,7 @@ static void dump(void) {
     fprintf(f, "safe-point audit (XG_SAFE_AUDIT): vblanks %llu, near a safe point %llu (%.1f%%), without %llu\n",
             (unsigned long long)au.vblanks, (unsigned long long)au.covered,
             au.vblanks ? 100.0 * (double)au.covered / (double)au.vblanks : 0.0, (unsigned long long)au.uncovered);
-    fprintf(f, "stretches without one past %d vblanks (a slot save made there is for this build only): %llu, "
+    fprintf(f, "stretches longer than %d vblanks without a safe point (slot save notice threshold): %llu, "
                "longest %llu vblanks\n", SAFE_WAIT, (unsigned long long)au.stretches, (unsigned long long)au.longest);
     fprintf(f, "distinct waits: %d%s\n\n", au.used, au.dropped ? " (table full: some not counted)" : "");
     Entry* order[ENTRIES];

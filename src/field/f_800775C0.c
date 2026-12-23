@@ -374,11 +374,17 @@ void fieldEntryPoint(void) {
 
 #ifdef PLATFORM_PC
     /* a stackless load: the loop goes on where its state was saved (port/src/game/field/resume.c) */
-    switch (pcFieldResume(&firstFrame, &comboHeld)) {
+    switch (pcFieldResume(&firstFrame, &comboHeld, &playTime)) {
     case 1:
         goto fieldLoop;
     case 2:
         goto fieldMenu; /* a menu loop's safe point: the menu goes on (openFieldMenu) */
+#if !VERSION_JP
+    case PC_FIELD_WAIT_PAD:
+        goto fieldPadWait; /* a wait's safe point: the wait goes on, its music still paused */
+#endif
+    case PC_FIELD_WAIT_PAUSE:
+        goto fieldPause;
     }
 #endif
     if (runningOnDTL != -1) {
@@ -464,6 +470,10 @@ void fieldEntryPoint(void) {
             uploadBuiltinTexture(0x88, (((g_frameOddOrEven + 1) & 1) << 8) | 100);
             do {
                 DrawSync(0);
+#ifdef PLATFORM_PC
+                pcFieldWaitSafePoint(PC_FIELD_WAIT_PAD, playTime, firstFrame, comboHeld); /* the GPU idle: a canonical state's place */
+            fieldPadWait:
+#endif
                 VSync(2);
                 updateFieldInputs();
                 checkSoftReboot();
@@ -478,6 +488,10 @@ void fieldEntryPoint(void) {
             uploadBuiltinTexture(0x88, (((g_frameOddOrEven + 1) & 1) << 8) | 100);
             do {
                 DrawSync(0);
+#ifdef PLATFORM_PC
+                pcFieldWaitSafePoint(PC_FIELD_WAIT_PAUSE, playTime, firstFrame, comboHeld); /* the GPU idle: a canonical state's place */
+            fieldPause:
+#endif
                 VSync(2);
                 updateFieldInputs();
                 checkSoftReboot();

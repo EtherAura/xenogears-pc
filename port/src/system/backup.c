@@ -79,9 +79,85 @@ static int fail(char* why, size_t size, const char* fmt, const char* what) {
 /* ---- writing ----------------------------------------------------------------------- */
 
 typedef struct {
+    const char* name;
     Uint32 crc, size, offset;
     unsigned time, date;
 } Written;
+
+static int zipEntry(SDL_IOStream* out, Written* e, Uint64* at, const char* name,
+                    const void* data, size_t n, unsigned time, unsigned date) {
+    size_t nameLen = strlen(name);
+    Uint8 h[30];
+    *e = (Written){name, SDL_crc32(0, data, n), (Uint32)n, (Uint32)*at, time, date};
+    put32(h, 0x04034b50);
+    put16(h + 4, 20);      /* version needed: 2.0 */
+    put16(h + 6, 0x0800);  /* names in UTF-8 */
+    put16(h + 8, 0);       /* stored */
+    put16(h + 10, time);
+    put16(h + 12, date);
+    put32(h + 14, e->crc);
+    put32(h + 18, e->size);
+    put32(h + 22, e->size);
+    put16(h + 26, (unsigned)nameLen);
+    put16(h + 28, 0);
+    *at += sizeof h + nameLen + n;
+    return SDL_WriteIO(out, h, sizeof h) == sizeof h && SDL_WriteIO(out, name, nameLen) == nameLen &&
+           SDL_WriteIO(out, data, n) == n;
+}
+
+static int zipFinish(SDL_IOStream* out, const Written* entries, unsigned count, Uint64 at) {
+    Uint64 directory = at;
+    for (unsigned i = 0; i < count; i++) {
+        const Written* e = &entries[i];
+        size_t nameLen = strlen(e->name);
+        Uint8 h[46] = {0};
+        put32(h, 0x02014b50);
+        put16(h + 4, 0x031E);  /* made by: Unix, 3.0 */
+        put16(h + 6, 20);
+        put16(h + 8, 0x0800);
+        put16(h + 12, e->time);
+        put16(h + 14, e->date);
+        put32(h + 16, e->crc);
+        put32(h + 20, e->size);
+        put32(h + 24, e->size);
+        put16(h + 28, (unsigned)nameLen);
+        put32(h + 38, 0100644u << 16); /* rw-r--r-- */
+        put32(h + 42, e->offset);
+        if (SDL_WriteIO(out, h, sizeof h) != sizeof h || SDL_WriteIO(out, e->name, nameLen) != nameLen) return 0;
+        at += sizeof h + nameLen;
+    }
+    Uint8 end[22] = {0};
+    put32(end, 0x06054b50);
+    put16(end + 8, count);
+    put16(end + 10, count);
+    put32(end + 12, (Uint32)(at - directory));
+    put32(end + 16, (Uint32)directory);
+    return SDL_WriteIO(out, end, sizeof end) == sizeof end;
+}
+
+int backupWriteReport(const char* zip, const char* report, size_t n) {
+    if (n > MAX_ENTRY) return SDL_SetError("The diagnostic report is too large");
+    /* A native document picker can return a document URI on Android. Its
+     * grant only applies to that document, so there is no sibling to rename. */
+    char* tmp = NULL;
+    if (strncmp(zip, "content://", 10) != 0 &&
+        SDL_asprintf(&tmp, "%s.%" SDL_PRIu64 ".part", zip, SDL_GetPerformanceCounter()) < 0) return 0;
+    SDL_IOStream* out = SDL_IOFromFile(tmp != NULL ? tmp : zip, "wb");
+    if (out == NULL) {
+        SDL_free(tmp);
+        return 0;
+    }
+    Written entry;
+    Uint64 at = 0;
+    int ok = zipEntry(out, &entry, &at, "report.txt", report, n, 0, 0x21) && zipFinish(out, &entry, 1, at);
+    ok = SDL_CloseIO(out) && ok;
+    if (tmp != NULL) {
+        if (ok) ok = SDL_RenamePath(tmp, zip);
+        if (!ok) SDL_RemovePath(tmp);
+        SDL_free(tmp);
+    }
+    return ok;
+}
 
 int backupWrite(const char* dir, const char* zip, int* files, char* why, size_t size) {
     FileList* l = calloc(1, sizeof *l);
@@ -118,70 +194,17 @@ int backupWrite(const char* dir, const char* zip, int* files, char* why, size_t 
             time = (unsigned)(t.hour << 11 | t.minute << 5 | t.second / 2);
             date = (unsigned)((t.year - 1980) << 9 | t.month << 5 | t.day);
         }
-        size_t nameLen = strlen(l->names[i]);
-        Uint8 h[30];
-        Written* e = &w[written];
-        e->crc = SDL_crc32(0, data, n);
-        e->size = (Uint32)n;
-        e->offset = (Uint32)at;
-        e->time = time;
-        e->date = date;
-        put32(h, 0x04034b50);
-        put16(h + 4, 20);      /* version needed: 2.0 */
-        put16(h + 6, 0x0800);  /* names in UTF-8 */
-        put16(h + 8, 0);       /* stored */
-        put16(h + 10, time);
-        put16(h + 12, date);
-        put32(h + 14, e->crc);
-        put32(h + 18, e->size);
-        put32(h + 22, e->size);
-        put16(h + 26, (unsigned)nameLen);
-        put16(h + 28, 0);
-        ok = SDL_WriteIO(out, h, sizeof h) == sizeof h && SDL_WriteIO(out, l->names[i], nameLen) == nameLen &&
-             SDL_WriteIO(out, data, n) == n;
+        ok = zipEntry(out, &w[written], &at, l->names[i], data, n, time, date);
         SDL_free(data);
-        at += sizeof h + nameLen + n;
         if (at >= 0xFFFFFFFFull) {
             ok = fail(why, size, "the save folder is too large for one backup (4 GB)", NULL);
         } else if (!ok) {
             fail(why, size, "cannot write the backup: %s", SDL_GetError());
         } else {
-            l->names[written] = l->names[i];
-            if (written != i) l->names[i] = NULL;
             written++;
         }
     }
-    Uint64 directory = at;
-    for (int i = 0; ok && i < written; i++) {
-        size_t nameLen = strlen(l->names[i]);
-        Uint8 h[46];
-        memset(h, 0, sizeof h);
-        put32(h, 0x02014b50);
-        put16(h + 4, 0x031E);  /* made by: Unix, 3.0 */
-        put16(h + 6, 20);
-        put16(h + 8, 0x0800);
-        put16(h + 12, w[i].time);
-        put16(h + 14, w[i].date);
-        put32(h + 16, w[i].crc);
-        put32(h + 20, w[i].size);
-        put32(h + 24, w[i].size);
-        put16(h + 28, (unsigned)nameLen);
-        put32(h + 38, 0100644u << 16); /* rw-r--r-- */
-        put32(h + 42, w[i].offset);
-        ok = SDL_WriteIO(out, h, sizeof h) == sizeof h && SDL_WriteIO(out, l->names[i], nameLen) == nameLen;
-        at += sizeof h + nameLen;
-    }
-    if (ok) {
-        Uint8 end[22];
-        memset(end, 0, sizeof end);
-        put32(end, 0x06054b50);
-        put16(end + 8, (unsigned)written);
-        put16(end + 10, (unsigned)written);
-        put32(end + 12, (Uint32)(at - directory));
-        put32(end + 16, (Uint32)directory);
-        ok = SDL_WriteIO(out, end, sizeof end) == sizeof end;
-        if (!ok) fail(why, size, "cannot write the backup: %s", SDL_GetError());
-    }
+    if (ok && !zipFinish(out, w, (unsigned)written, at)) ok = fail(why, size, "cannot write the backup: %s", SDL_GetError());
     if (out != NULL && !SDL_CloseIO(out) && ok) ok = fail(why, size, "cannot write the backup: %s", SDL_GetError());
     for (int i = 0; i < l->count; i++) SDL_free(l->names[i]);
     free(l);

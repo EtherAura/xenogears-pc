@@ -60,6 +60,7 @@ static struct {
     Effect fx[EFFECTS];
     int count;
     SDL_Gamepad* pads[2];
+    SDL_Gamepad* testPad; /* a pad connected in the menu may have no port here yet */
     int scripted;
     int unfocused;
     Uint16 sentLarge[2], sentSmall[2];
@@ -185,6 +186,9 @@ static void rumbleNow(void) {
 }
 
 static void rumble(SDL_Gamepad* pad, Uint16 large, Uint16 small, Uint32 ms) {
+    if (r.testPad == pad) {
+        r.testPad = NULL; /* any new level or stop replaces this pad's test pulse */
+    }
     rumbleCall.pad = pad;
     rumbleCall.large = large;
     rumbleCall.small = small;
@@ -278,10 +282,16 @@ void rumbleStopAll(void) {
         }
         r.sentLarge[port] = r.sentSmall[port] = 0;
     }
+    if (r.testPad != NULL) {
+        rumble(r.testPad, 0, 0, 0);
+    }
     r.count = 0;
 }
 
 void rumbleForget(SDL_Gamepad* pad) {
+    if (r.testPad == pad) {
+        r.testPad = NULL;
+    }
     for (int port = 0; port < 2; port++) {
         if (r.pads[port] == pad) {
             r.pads[port] = NULL;
@@ -312,7 +322,11 @@ int rumbleTest(SDL_Gamepad* pad) {
     /* the game's motor alone, or the enhanced mode's hit taken at its heaviest */
     Uint16 large = mode == RUMBLE_ENHANCED ? toMotor(0.8f * k) : 0;
     Uint16 small = toMotor((mode == RUMBLE_ENHANCED ? 0.45f : 1.0f) * k);
+    if (r.testPad != NULL && r.testPad != pad) {
+        rumble(r.testPad, 0, 0, 0);
+    }
     rumble(pad, large, small, 300);
+    r.testPad = large != 0 || small != 0 ? pad : NULL;
     rumbleLog("rumble: test large %.2f small %.2f", large / 65535.0, small / 65535.0);
     return 1;
 }

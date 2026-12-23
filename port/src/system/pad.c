@@ -1134,6 +1134,9 @@ void padPumpEvents(void) {
         if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
             menuButton(&e.gbutton);
         }
+        if (e.type == SDL_EVENT_KEY_UP && e.key.scancode == SDL_SCANCODE_RETURN) {
+            returnTaken = 0; /* The menu takes the release if Alt came up first. */
+        }
         if (uiEvent(&e)) {
             continue;
         }
@@ -1149,11 +1152,6 @@ void padPumpEvents(void) {
         case SDL_EVENT_KEY_DOWN:
             if (!e.key.repeat) {
                 keyDown(e.key.scancode, e.key.mod);
-            }
-            break;
-        case SDL_EVENT_KEY_UP:
-            if (e.key.scancode == SDL_SCANCODE_RETURN) {
-                returnTaken = 0;
             }
             break;
         case SDL_EVENT_GAMEPAD_ADDED:

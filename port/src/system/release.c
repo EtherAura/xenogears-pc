@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define RELEASE_FILE_MAX 4096 /* a release file is two lines; anything longer is not one */
+#define RELEASE_FILE_MAX 4096 /* a few key=value lines (version=, kind=, in some release= or setup=), never this long */
 
 static const char* const KIND_NAMES[RELEASE_KINDS] = {
     [RELEASE_DEV] = "dev",         [RELEASE_TARBALL] = "tarball", [RELEASE_ZIP] = "zip",

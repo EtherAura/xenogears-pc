@@ -91,9 +91,8 @@ typedef struct {
 static struct {
     Press queue[QUEUE];
     int count;
-    int left;  /* vblanks the current press is held */
-    int after; /* then released */
-    unsigned short now;
+    Press now; /* current press, with hold and gap counting down */
+    int inField;
     Uint64 focusAt;
     float wheelX, wheelY; /* partial notches (smooth wheels and touchpads) */
     int rightDown, dragging;
@@ -174,12 +173,29 @@ static int toDisplay(const SDL_Event* e, float wx, float wy, float* x, float* y)
     return presentWindowToDisplay(wx * (k > 0 ? k : 1.0f), wy * (k > 0 ? k : 1.0f), x, y);
 }
 
-static int cameraMode(void) {
+/* Check before queuing new input (turns may fill the queue) and before
+ * sampling even a held press. Only a field drag owns its L1/R1 turns. */
+static int updateCameraMode(void) {
     int mode = pcWideGetMode();
+    if (m.inField && mode != PC_WIDE_FIELD) {
+        if (m.dragging) m.rightDown = m.dragging = 0;
+        m.dragTurn = 0;
+        if (m.now.check == MOUSE_CHECK_FIELD_TURN) m.now = (Press){0};
+        if (m.count && m.queue[0].check == MOUSE_CHECK_FIELD_TURN) m.checkWait = 0;
+        int keep = 0;
+        for (int i = 0; i < m.count; i++) {
+            if (m.queue[i].check != MOUSE_CHECK_FIELD_TURN) {
+                m.queue[keep++] = m.queue[i];
+            }
+        }
+        m.count = keep;
+    }
+    m.inField = mode == PC_WIDE_FIELD;
     return mode == PC_WIDE_FIELD || mode == PC_WIDE_WORLDMAP ? mode : 0;
 }
 
 void mouseEvent(const SDL_Event* e) {
+    int mode = updateCameraMode();
 #if XG_ENGINE_ENHANCED
     if (pcFirstPersonActive()) {
         if (e->type == SDL_EVENT_MOUSE_MOTION && (e->motion.state & SDL_BUTTON_RMASK)) {
@@ -225,7 +241,7 @@ void mouseEvent(const SDL_Event* e) {
             break;
         }
         case SDL_BUTTON_RIGHT:
-            if (mouseCameraEnabled() && cameraMode()) {
+            if (mouseCameraEnabled() && mode) {
                 SDL_Window* w = SDL_GetWindowFromID(e->button.windowID);
                 int ww = 0, wh = 0;
                 if (w == NULL || !SDL_GetWindowSize(w, &ww, &wh) || ww <= 0) {
@@ -260,7 +276,6 @@ void mouseEvent(const SDL_Event* e) {
                 break;
             }
             /* Dragging the scene right turns the camera as R1 does. */
-            int mode = cameraMode();
             if (mode == PC_WIDE_WORLDMAP) {
                 /* Each world hold consumes a whole window width in scaled units. */
                 m.worldDragTurn += (double)dx * WORLD_HOLDS;
@@ -324,34 +339,39 @@ static int checkOk(const Press* p) {
     case MOUSE_CHECK_TARGET:
         return mouseBattleCheck(p->checkArg);
     case MOUSE_CHECK_FIELD_TURN:
-        return cameraMode() == PC_WIDE_FIELD && mouseFieldTurnReady();
+        return mouseFieldTurnReady();
     default:
         return 1;
     }
 }
 
 unsigned short mouseVBlank(void) {
+    return mouseVBlankAt(0);
+}
+
+unsigned short mouseVBlankAt(uint64_t now) {
+    int mode = updateCameraMode();
     unsigned short held = 0;
     /* The world map's turn: held while the drag lasts. */
     if (m.worldHold != 0) {
         held = m.worldHold > 0 ? bitOf("r1") : bitOf("l1");
         m.worldHold += m.worldHold > 0 ? -1 : 1;
-        if (cameraMode() != PC_WIDE_WORLDMAP) {
+        if (mode != PC_WIDE_WORLDMAP) {
             m.worldHold = 0;
             held = 0;
         }
     }
-    if (m.left > 0) {
-        m.left--;
-        return held | m.now;
+    if (m.now.hold > 0) {
+        m.now.hold--;
+        return held | m.now.bits;
     }
-    if (m.after > 0) {
-        m.after--;
+    if (m.now.gap > 0) {
+        m.now.gap--;
         return held;
     }
     /* The next press, unless it waited while the game was not reading; a
      * plan's confirm only where the game's cursor is what the plan wanted. */
-    Uint64 now = SDL_GetTicksNS();
+    if (now == 0) now = SDL_GetTicksNS();
     while (m.count > 0) {
         Press p = m.queue[0];
         int wait = p.check == MOUSE_CHECK_FIELD_TURN ? TURN_WAIT : CHECK_WAIT;
@@ -361,33 +381,39 @@ unsigned short mouseVBlank(void) {
         memmove(m.queue, m.queue + 1, (size_t)(m.count - 1) * sizeof m.queue[0]);
         m.count--;
         if (now - p.at > STALE_NS) {
+            m.checkWait = 0;
             continue;
         }
         if (m.checkWait > wait) {
             mouseLog("mouse: dropped (the game's cursor is not where the click wanted it: check %d, %d)", p.check,
                      p.checkArg);
             m.checkWait = 0;
-            m.count = 0; /* the game went elsewhere: the rest of that plan too */
+            /* A confirm ends its plan, so everything behind it is later input.
+             * Only a timed-out field turn clears the rest of the queue. */
+            if (p.check == MOUSE_CHECK_FIELD_TURN) {
+                m.count = 0;
+            }
             break;
         }
         m.checkWait = 0;
-        m.now = p.bits;
-        m.left = p.hold - 1;
-        m.after = p.gap;
+        m.now = p;
+        m.now.hold--;
         return held | p.bits;
     }
     return held;
 }
 
-/* Save states (savestate.h): presses and drags under way belong to the
- * moment before a load. */
-void mouseStateLoaded(void) {
+/* A load or the menu taking input ends the game's gestures. Keep focusAt
+ * so the click that focused the window is still guarded. */
+void mouseCancelInput(void) {
     m.count = 0;
-    m.left = 0;
-    m.after = 0;
-    m.now = 0;
+    m.now = (Press){0};
     m.wheelX = m.wheelY = 0;
     m.rightDown = m.dragging = 0;
     m.worldHold = 0;
     m.checkWait = 0;
+}
+
+void mouseStateLoaded(void) {
+    mouseCancelInput();
 }

@@ -1,6 +1,6 @@
 /*
  * The save folder (system/settings.h userFolder): XG_DATA_DIR, a portable copy's portable.txt,
- * SDL's folder otherwise, and a portable folder that cannot be used.
+ * SDL's folder otherwise, and a portable.txt or a portable folder that cannot be used.
  *
  * settings.c is compiled into this file, so each case starts from nothing (the choice is made once
  * a run) and reads portable.txt from a scratch folder: never beside this executable, which the other
@@ -52,8 +52,57 @@ static void portableNames(const char* copy, const char* text, const char* want) 
     snprintf(file, sizeof file, "%sportable.txt", copy);
     put(file, text);
     snprintf(expected, sizeof expected, "%s%s", isWholePath(want) ? "" : copy, want);
-    CHECK(portableFolder(copy, out, sizeof out) && strcmp(out, expected) == 0);
+    CHECK(portableFolder(copy, out, sizeof out) == 1 && strcmp(out, expected) == 0);
     if (strcmp(out, expected) != 0) printf("  portable.txt %s: got %s, want %s\n", text, out, expected);
+}
+
+/* A portable copy of its own for one case. */
+typedef struct {
+    char dir[1300];  /* with its separator */
+    char file[1400]; /* its portable.txt */
+} Copy;
+
+static Copy newCopy(const char* base, const char* name, const char* text) {
+    Copy c;
+    snprintf(c.dir, sizeof c.dir, "%s%s%c", base, name, FOLDER_SEP);
+    snprintf(c.file, sizeof c.file, "%sportable.txt", c.dir);
+    CHECK(SDL_CreateDirectory(c.dir));
+    put(c.file, text);
+    return c;
+}
+
+/* c's portable.txt is there but of no use: reported with a reason that names it, SDL's folder used, and no
+ * folder of any name made (portable.txt is still all that c holds). */
+static void checkRefused(const Copy* c, char* why, size_t whySize) {
+    int before = failures;
+    forget();
+    userFolderResolveIn(c->dir);
+    CHECK(userFolderMode(why, whySize) == USER_FOLDER_PORTABLE_FAILED);
+    CHECK(strstr(why, "portable.txt") != NULL);
+    char* got = userFolder();
+    char* pref = SDL_GetPrefPath(NULL, "xenogears");
+    CHECK(got != NULL && pref != NULL && strcmp(got, pref) == 0);
+    SDL_free(pref);
+    SDL_free(got);
+    int count = 0;
+    char** held = SDL_GlobDirectory(c->dir, NULL, 0, &count);
+    CHECK(held != NULL && count == 1);
+    SDL_free(held);
+    if (failures != before) printf("  in %s: %s\n", c->dir, why);
+}
+
+/* c's portable.txt names folder (relative): made and used. */
+static void checkTaken(const Copy* c, const char* folder) {
+    int before = failures;
+    char why[2600], want[1400];
+    forget();
+    userFolderResolveIn(c->dir);
+    CHECK(userFolderMode(why, sizeof why) == USER_FOLDER_PORTABLE && why[0] == '\0');
+    snprintf(want, sizeof want, "%s%s%c", c->dir, folder, FOLDER_SEP);
+    char* got = userFolder();
+    CHECK(got != NULL && strcmp(got, want) == 0 && isDir(want));
+    SDL_free(got);
+    if (failures != before) printf("  in %s: %s\n", c->dir, why);
 }
 
 static SDL_EnumerationResult SDLCALL removeTree(void* user, const char* dir, const char* name) {
@@ -174,7 +223,52 @@ int main(int argc, char** argv) {
         CHECK(userFolderMode(why, sizeof why) == USER_FOLDER_PORTABLE_FAILED && strstr(why, dir) == why);
         chmod(dir, 0755);
     }
+
+    /* A portable.txt the player may not read. */
+    if (geteuid() != 0) {
+        Copy unreadable = newCopy(base, "unreadable", "saves");
+        CHECK(chmod(unreadable.file, 0) == 0);
+        checkRefused(&unreadable, why, sizeof why);
+    }
 #endif
+
+    /* A name too long: neither cut nor passed over for the next line; the reason shows its start only. */
+    static char text[65538];
+    memset(text, 'a', 2100);
+    strcpy(text + 2100, "\nsecond\n");
+    Copy tooLong = newCopy(base, "long", text);
+    checkRefused(&tooLong, why, sizeof why);
+    CHECK(strstr(why, "aaaaaaaa") != NULL && strlen(why) < 160);
+
+    /* The same in three-byte characters: the start ends between two of them. */
+    for (int i = 0; i < 700; i++) {
+        memcpy(text + 1 + i * 3, "\xE3\x81\x82", 3);
+    }
+    text[1 + 700 * 3] = '\0';
+    Copy tooLongUtf8 = newCopy(base, "long-utf8", text);
+    checkRefused(&tooLongUtf8, why, sizeof why);
+    CHECK(strstr(why, "a\xE3\x81\x82") != NULL && strlen(why) < 160);
+    const char* at = why;
+    for (Uint32 c; (c = SDL_StepUTF8(&at, NULL)) != 0;) {
+        CHECK(c != SDL_INVALID_UNICODE_CODEPOINT);
+    }
+
+    /* A file too large to be read, though its first line names a folder. */
+    memset(text, '\n', 65537);
+    memcpy(text, "saves", 5);
+    text[65537] = '\0';
+    Copy tooLarge = newCopy(base, "large", text);
+    checkRefused(&tooLarge, why, sizeof why);
+
+    /* A comment of any length is passed over, and blanks round the name do not count in its length. */
+    memset(text, '#', 3000);
+    strcpy(text + 3000, "\nsaves\n");
+    Copy comment = newCopy(base, "comment", text);
+    checkTaken(&comment, "saves");
+    memset(text, ' ', 3000);
+    strcpy(text + 3000, "saves\n");
+    Copy blanks = newCopy(base, "blanks", text);
+    checkTaken(&blanks, "saves");
 
     /* No portable.txt: SDL's folder. */
     SDL_RemovePath(file);

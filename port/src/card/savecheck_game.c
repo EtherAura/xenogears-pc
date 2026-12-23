@@ -71,21 +71,10 @@ static int menuBankIds(const uint8_t* f, int size, int k, int per) {
     return ids;
 }
 
-/* The kernel text's bank k (printDialogTextVar[k]: setupPrintDialogTextVar
- * skips the count). */
-static const uint8_t* kernelBank(const uint8_t* text, int size, int k, int* bytes) {
-    if (text == NULL || size < 8 || rd32(text) <= (uint32_t)k || 4 + 4 * ((uint32_t)k + 1) > (uint32_t)size) {
-        return NULL;
-    }
-    uint32_t at = rd32(text + 4 + 4 * k);
-    if (at >= (uint32_t)size) return NULL;
-    *bytes = (int)((uint32_t)size - at);
-    return text + at;
-}
-
+/* A kernel text bank's ids. */
 static int kernelBankIds(const uint8_t* text, int size, int k) {
     int bytes = 0;
-    const uint8_t* bank = kernelBank(text, size, k, &bytes);
+    const uint8_t* bank = cardSaveKernelBank(text, size, k, &bytes);
     return bank != NULL ? cardSaveBankIds(bank, (size_t)bytes, 1) : 0;
 }
 
@@ -142,7 +131,7 @@ static int imageTables(GtImage* im, CardSaveTables* t, uint8_t codes[XG_PARTY_CO
     free(menu);
 
     int bytes = 0;
-    const uint8_t* table = kernelBank(kernel, kernelSize, CODE_BANK, &bytes);
+    const uint8_t* table = cardSaveKernelBank(kernel, kernelSize, CODE_BANK, &bytes);
     if (table != NULL && bytes >= XG_PARTY_CODE_TABLE) {
         memcpy(codes, table, XG_PARTY_CODE_TABLE);
         t->codes = codes;

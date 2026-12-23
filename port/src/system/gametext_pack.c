@@ -20,7 +20,9 @@
  *                   a portrait's window stays 4 lines, the field's rule)
  *                 windows=source  an exported text image's sizes, with the
  *                   game's scripted sizes still taking precedence
+ *                 (a key given twice takes its last line)
  *   field.txt, kernel.txt, menu.txt, battle.txt, world.txt
+ * (a UTF-8 byte order mark in front of a pack's text files is skipped)
  *
  * An entry is a line "@@ <key>" (window sizes after it for a field: w=W h=H)
  * and its text on the lines after, up to the next "@@ " line (a text line
@@ -33,6 +35,8 @@
  *   world/<disc>/<file>/<i>            24/<file>
  * (disc 2's only where its table differs from disc 1's: a reader takes disc
  * 1's otherwise)
+ * A key given twice takes its last entry (the files in the order above, then
+ * movies.txt).
  * Text: a new line is the printer's 01; tags for its other codes:
  *   <wait> 02 (a new line right after it: 02 01), <close> 03, <box> FF FF,
  *   <delay d> <speed n> <auto d> <str b i> <ref> <name c> <weapon i> <b24 i>
@@ -279,11 +283,11 @@ static int exportPack(GtImage* images[2], const char* dir, const char* name, con
             if (filter != NULL && filter->fieldOk != NULL && !filter->fieldOk(e.disc, n, filter->user)) continue;
             uint8_t* blob = gtFieldSection(images[d], n, 7, &bytes);
             GtTable t;
-            if (blob == NULL || !gtTableParse(blob, bytes, &t)) {
+            const uint8_t* wh = blob != NULL && gtTableParse(blob, bytes, &t) ? gtTableWindowSizes(&t) : NULL;
+            if (wh == NULL) {
                 free(blob);
                 continue;
             }
-            const uint8_t* wh = blob + 4 + 2 * t.count;
             for (int i = 0; i < t.count; i++) {
                 int length;
                 const uint8_t* s = gtTableEntry(&t, i, &length);
@@ -586,6 +590,7 @@ typedef struct {
     char* key;
     char* text;
     int w, h;
+    int order; /* its place as loaded: the last of a repeated key counts */
 } PackEntry;
 
 struct GtPack {
@@ -634,6 +639,16 @@ static char* readAll(const char* path, size_t* size) {
     return data;
 }
 
+/* A text file whole, without the UTF-8 byte order mark some editors put in
+ * front (the text moves down over it: the caller frees what it gets). */
+static char* readText(const char* path) {
+    size_t n;
+    char* text = readAll(path, &n);
+    if (text != NULL && n >= 3 && !memcmp(text, "\xEF\xBB\xBF", 3)) memmove(text, text + 3, n - 3 + 1);
+    return text;
+}
+
+/* The value of the last "key=" line; without one, out stays as it is. */
 static void iniValue(const char* ini, const char* key, char* out, size_t size) {
     size_t k = strlen(key);
     for (const char* p = ini; p && *p;) {
@@ -641,7 +656,6 @@ static void iniValue(const char* ini, const char* key, char* out, size_t size) {
             const char* v = p + k + 1;
             size_t n = strcspn(v, "\r\n");
             snprintf(out, size, "%.*s", (int)n, v);
-            return;
         }
         p = strchr(p, '\n');
         if (p) p++;
@@ -670,9 +684,27 @@ void gtLayoutParse(const char* ini, GtLayout* out) {
     if (v[0] != '\0') out->space = SDL_clamp(SDL_atoi(v), 2, 12);
 }
 
+/* By key, a repeated key's entries as they were loaded. */
 static int byKey(const void* a, const void* b) {
-    return strcmp(((const PackEntry*)a)->key, ((const PackEntry*)b)->key);
+    const PackEntry *x = a, *y = b;
+    int c = strcmp(x->key, y->key);
+    return c ? c : (x->order > y->order) - (x->order < y->order);
 }
+
+/* How many of the sorted entries have this key or a smaller one: the last of
+ * them is the key's entry that counts, when it has any. */
+static int entriesUpTo(const GtPack* p, const char* key) {
+    int lo = 0, hi = p->count;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (strcmp(p->entries[mid].key, key) <= 0) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+/* A movie key's frame: exactly five digits. */
+static int isFrame(const char* s) { return strlen(s) == 5 && strspn(s, "0123456789") == 5; }
 
 static void addEntries(GtPack* p, char* data) {
     char* line = data;
@@ -691,8 +723,9 @@ static void addEntries(GtPack* p, char* data) {
                 p->entries = grown;
                 p->cap = cap;
             }
-            cur = &p->entries[p->count++];
+            cur = &p->entries[p->count];
             memset(cur, 0, sizeof(*cur));
+            cur->order = p->count++;
             char* key = line + 3;
             char* sp = strchr(key, ' ');
             if (sp) {
@@ -718,22 +751,6 @@ static void addEntries(GtPack* p, char* data) {
     }
 }
 
-static unsigned nextUtf8(const char** s) {
-    const unsigned char* p = (const unsigned char*)*s;
-    unsigned c = p[0];
-    int n = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 1;
-    unsigned cp = n == 1 ? c : n == 2 ? c & 31 : n == 3 ? c & 15 : c & 7;
-    for (int i = 1; i < n; i++) {
-        if ((p[i] & 0xC0) != 0x80) {
-            *s += 1;
-            return 0xFFFD;
-        }
-        cp = cp << 6 | (p[i] & 63);
-    }
-    *s += n;
-    return cp;
-}
-
 /* font.map's lines: "N U+XXXX" or "N <character>"; "#" starts a comment. */
 static void readFontMap(GtPack* p, const char* data) {
     for (const char* line = data; line && *line;) {
@@ -748,7 +765,7 @@ static void readFontMap(GtPack* p, const char* data) {
             const char* v = text + used;
             unsigned cp = 0;
             if ((v[0] == 'U' || v[0] == 'u') && v[1] == '+') cp = (unsigned)strtoul(v + 2, NULL, 16);
-            else if (v[0] != '\0') cp = nextUtf8(&v);
+            else if (v[0] != '\0') cp = gtNextUtf8(&v);
             if (cp > 0 && cp < 65536) p->fontUni[g] = (uint16_t)cp;
         }
         line = end ? end + 1 : NULL;
@@ -769,7 +786,7 @@ static void loadOwnFont(GtPack* p, const char* dir, const char* id) {
         return;
     }
     snprintf(path, sizeof(path), "%s/%s/font.map", dir, id);
-    char* map = readAll(path, &n);
+    char* map = readText(path);
     if (map != NULL) readFontMap(p, map);
     free(map);
 }
@@ -787,9 +804,8 @@ GtPack* gtPackLoad(const char* id, char* why, size_t size) {
         return NULL;
     }
     char path[4096];
-    size_t n;
     snprintf(path, sizeof(path), "%s/%s/pack.ini", dir, id);
-    char* ini = readAll(path, &n);
+    char* ini = readText(path);
     if (ini == NULL) {
         snprintf(why, size, "No pack %s (%s).", id, path);
         return NULL;
@@ -811,12 +827,12 @@ GtPack* gtPackLoad(const char* id, char* why, size_t size) {
     static const char* const files[] = {"field.txt", "kernel.txt", "menu.txt", "battle.txt", "world.txt"};
     for (int i = 0; i < 5; i++) {
         snprintf(path, sizeof(path), "%s/%s/%s", dir, id, files[i]);
-        char* data = readAll(path, &n);
+        char* data = readText(path);
         p->files[i] = data;
         if (data != NULL) addEntries(p, data);
     }
     snprintf(path, sizeof(path), "%s/%s/movies.txt", dir, id);
-    char* movies = readAll(path, &n);
+    char* movies = readText(path);
     p->files[5] = movies;
     if (movies != NULL) {
         int first = p->count;
@@ -830,9 +846,7 @@ GtPack* gtPackLoad(const char* id, char* why, size_t size) {
             const char* clip = disc + 2;
             size_t digits = strspn(clip, "0123456789");
             if (!digits || digits > 2 || clip[digits] != '/') continue;
-            const char* frame = clip + digits + 1;
-            if (strlen(frame) == 5 && strspn(frame, "0123456789") == 5 && p->entries[i].text[0])
-                p->movieRegions |= 1u << japanese;
+            if (isFrame(clip + digits + 1) && p->entries[i].text[0]) p->movieRegions |= 1u << japanese;
         }
     }
     if (p->count > 1) qsort(p->entries, (size_t)p->count, sizeof(*p->entries), byKey);
@@ -841,10 +855,9 @@ GtPack* gtPackLoad(const char* id, char* why, size_t size) {
 }
 
 const char* gtPackFind(const GtPack* p, const char* key, int* w, int* h) {
-    if (p == NULL || p->count == 0) return NULL;
-    PackEntry probe = {(char*)key, NULL, 0, 0};
-    const PackEntry* e = bsearch(&probe, p->entries, (size_t)p->count, sizeof(*p->entries), byKey);
-    if (e == NULL) return NULL;
+    int n = p != NULL ? entriesUpTo(p, key) : 0;
+    if (n == 0 || strcmp(p->entries[n - 1].key, key)) return NULL;
+    const PackEntry* e = &p->entries[n - 1];
     if (w) *w = e->w;
     if (h) *h = e->h;
     return e->text;
@@ -864,24 +877,19 @@ int gtPackHasMovies(const GtPack* p, int japanese) {
 }
 
 /* Five-digit frame numbers sort chronologically within the running reel.
- * An empty cue ends the preceding caption. Seeking needs no playback cursor. */
+ * An empty cue ends the preceding caption; a key that is no frame is passed
+ * over. Seeking needs no playback cursor. */
 const char* gtPackMovieCaption(const GtPack* p, int japanese, int disc, int clip, int frame) {
     if (!gtPackHasMovies(p, japanese) || frame < 1 || frame > 99999) return NULL;
     char prefix[40], key[48];
     snprintf(prefix, sizeof(prefix), "movie/%s/%d/%d/", japanese ? "JP" : "US", disc, clip);
     snprintf(key, sizeof(key), "%s%05d", prefix, frame);
-    int lo = 0, hi = p->count;
-    while (lo < hi) {
-        int mid = lo + (hi - lo) / 2;
-        if (strcmp(p->entries[mid].key, key) <= 0) lo = mid + 1;
-        else hi = mid;
-    }
-    if (lo == 0) return NULL;
-    const PackEntry* e = &p->entries[lo - 1];
     size_t n = strlen(prefix);
-    if (strncmp(e->key, prefix, n) || strlen(e->key + n) != 5 ||
-        strspn(e->key + n, "0123456789") != 5 || !e->text[0]) return NULL;
-    return e->text;
+    for (int i = entriesUpTo(p, key) - 1; i >= 0 && !strncmp(p->entries[i].key, prefix, n); i--) {
+        const PackEntry* e = &p->entries[i];
+        if (isFrame(e->key + n)) return e->text[0] ? e->text : NULL;
+    }
+    return NULL;
 }
 
 const char* gtPackName(const GtPack* p) { return p ? p->name : ""; }
@@ -902,9 +910,8 @@ void gtVisitPacks(GtPackVisitor visit, void* user) {
         const char* id = list[i];
         if (strlen(id) >= 64 || strstr(id, "..") || strpbrk(id, "/\\")) continue;
         char path[4096], name[128] = "";
-        size_t size;
         if (snprintf(path, sizeof(path), "%s/%s/pack.ini", dir, id) >= (int)sizeof(path)) continue;
-        char* ini = readAll(path, &size);
+        char* ini = readText(path);
         if (ini == NULL) continue;
         iniValue(ini, "name", name, sizeof(name));
         visit(user, id, name[0] ? name : id);
@@ -1031,17 +1038,39 @@ static int bankGlyph(const GtEncode* enc, int a, uint8_t* out) {
     return gtBankEncodeGlyph(enc->bankSlot, enc->bankFont, a, out);
 }
 
-int gtPackEncode(const char* text, const GtEncode* enc, uint8_t* out, int cap) {
-    static const uint16_t* revFor[2];
-    static int16_t* rev[2];
-    const uint16_t* tables[2] = {enc->toUni, enc->bankUni};
-    for (int k = 0; k < 2; k++) {
-        if (revFor[k] != tables[k]) {
-            free(rev[k]);
-            rev[k] = tables[k] ? reverseOf(tables[k], k == 0 ? enc->toUniCount : enc->bankUniCount) : NULL;
-            revFor[k] = tables[k];
-        }
+/* A map's reverse, kept with a copy of the map it was made from: a freed
+ * pack's map and the next one's can have the same address, so only the count
+ * and the contents tell whether it still fits. Both or neither are there. */
+typedef struct {
+    uint16_t* uni;
+    int count;
+    int16_t* rev;
+} ReverseCache;
+
+/* The map's reverse, made again only when the map changed; NULL without a map
+ * or without memory (the next call tries again). */
+static const int16_t* cachedReverse(ReverseCache* cache, const uint16_t* uni, int count) {
+    if (uni == NULL || count <= 0) return NULL;
+    size_t bytes = (size_t)count * sizeof(*uni);
+    if (cache->rev != NULL && cache->count == count && !memcmp(cache->uni, uni, bytes)) return cache->rev;
+    free(cache->uni);
+    free(cache->rev);
+    cache->uni = malloc(bytes);
+    cache->rev = cache->uni != NULL ? reverseOf(uni, count) : NULL;
+    if (cache->rev == NULL) {
+        free(cache->uni);
+        cache->uni = NULL;
+        return NULL;
     }
+    memcpy(cache->uni, uni, bytes);
+    cache->count = count;
+    return cache->rev;
+}
+
+int gtPackEncode(const char* text, const GtEncode* enc, uint8_t* out, int cap) {
+    static ReverseCache caches[2];
+    const int16_t* rev[2] = {cachedReverse(&caches[0], enc->toUni, enc->toUniCount),
+                             cachedReverse(&caches[1], enc->bankUni, enc->bankUniCount)};
     int o = 0;
     const char* s = text;
     while (*s) {
@@ -1102,7 +1131,7 @@ int gtPackEncode(const char* text, const GtEncode* enc, uint8_t* out, int cap) {
                 out[o++] = (uint8_t)a;
             }
         } else {
-            unsigned cp = nextUtf8(&s);
+            unsigned cp = gtNextUtf8(&s);
             int g = cp < 65536 && rev[0] ? rev[0][cp] : -1;
             int own = enc->bankFirst && cp < 65536 && rev[1] && enc->bankFont ? rev[1][cp] : -1;
             if (own >= 0 && own < 2048) {

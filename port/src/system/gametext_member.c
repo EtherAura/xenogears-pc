@@ -9,7 +9,9 @@ static uint32_t rd32(const uint8_t* p) { return p[0] | p[1] << 8 | p[2] << 16 | 
 static uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] | p[1] << 8); }
 
 /* Only the four known picture members can use this private data format.
- * Bounds are checked before the game sees any stored offsets or lengths. */
+ * Bounds are checked before the game sees any stored offsets or lengths.
+ * The game reads texture records one after another, whatever their offsets,
+ * and opens a TIM at a whole word: an offset must be where the game reads. */
 static int validMember(const uint8_t* data, int size, int kind) {
     if (!data || size < 8 || size > (int)GT_PICTURE_MEMBER_MAX) return 0;
     if (kind == PIC_SPRITES) {
@@ -21,10 +23,12 @@ static int validMember(const uint8_t* data, int size, int kind) {
     }
     uint32_t n = rd32(data);
     if (!n || n > 256 || 4 + 4 * n > (uint32_t)size) return 0;
+    uint32_t next = 4 + 4 * n; /* where the game reads the next texture record */
     for (uint32_t i = 0; i < n; i++) {
         uint32_t at = rd32(data + 4 + 4 * i);
         if (at < 4 + 4 * n || at > (uint32_t)size - 8) return 0;
         if (kind == PIC_TIMS) {
+            if (at % 4) return 0;
             uint32_t flags = rd32(data + at + 4), q = at + 8;
             if (rd32(data + at) != 0x10 || (flags & ~11u)) return 0;
             for (int block = 0; block < ((flags & 8) ? 2 : 1); block++) {
@@ -36,9 +40,10 @@ static int validMember(const uint8_t* data, int size, int kind) {
                 q += bytes;
             }
         } else if (kind == PIC_TEXTURES) {
-            if (at > (uint32_t)size - 16 || (rd32(data + at) != 0x1100 && rd32(data + at) != 0x1101)) return 0;
+            if (at != next || at > (uint32_t)size - 16 || (rd32(data + at) != 0x1100 && rd32(data + at) != 0x1101)) return 0;
             unsigned w = rd16(data + at + 12), h = rd16(data + at + 14);
             if (!w || !h || w > 1024 || h > 512 || (uint64_t)w * h * 2 > (uint32_t)size - at - 16) return 0;
+            next = at + 16 + w * h * 2;
         } else return 0;
     }
     return 1;

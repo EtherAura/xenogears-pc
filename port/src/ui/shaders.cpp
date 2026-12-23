@@ -758,7 +758,7 @@ void folderRows(bool available) {
              "back.",
              backKeysText());
         hint("While the game runs, %s goes to the next preset and %s to the previous (present_shader_next_key, "
-             "present_shader_prev_key).", keys.next.text, keys.prev.text);
+             "present_shader_prev_key).", hotkeyLabel(keys.next).text, hotkeyLabel(keys.prev).text);
     }
 }
 

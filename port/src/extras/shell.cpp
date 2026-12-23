@@ -125,9 +125,10 @@ struct HomeEntry {
     const Viewer* viewer; // null: coming
 };
 
-enum class HomeGroup { Battle, Media, Reference, Tools };
+enum class HomeGroup { Battle, Minigames, Media, Reference, Tools };
 
 HomeGroup homeGroup(const HomeEntry& entry) {
+    if (!strcmp(entry.id, "minigames")) return HomeGroup::Minigames;
     if (entry.viewer && entry.viewer->gameOnly) return HomeGroup::Battle;
     if (!strcmp(entry.id, "visuals") || !strcmp(entry.id, "jukebox")) return HomeGroup::Media;
     if (!strcmp(entry.id, "browser") || !strcmp(entry.id, "scripts") || !strcmp(entry.id, "exports"))
@@ -140,11 +141,18 @@ const char* const bookmarksGroup = N_("Bookmarks"); // the home's category of bo
 const char* homeGroupName(HomeGroup group) {
     switch (group) {
     case HomeGroup::Battle: return N_("Battle modes");
+    case HomeGroup::Minigames: return N_("Minigames");
     case HomeGroup::Media: return N_("Media");
     case HomeGroup::Reference: return N_("Reference");
     case HomeGroup::Tools: return N_("Tools");
     }
     return "";
+}
+
+// A group that is one page: its row in the home's list opens the page itself (the viewer of this id), and
+// Back returns to that row. Null: the group opens as a list of its entries.
+const char* homeGroupPage(HomeGroup group) {
+    return group == HomeGroup::Minigames ? "minigames" : nullptr;
 }
 
 struct Step {
@@ -352,12 +360,20 @@ void closeViewer() {
     st.homeFocus = true;
 }
 
+// The home's category of this name (a group's, or the bookmarks') is the one open.
+bool categoryOpen(const char* group) {
+    const char* open = menu::opt::submenuTitle(menu::EXTRAS);
+    return open != nullptr && !strcmp(open, tr(group));
+}
+
 // Back on the home screen from a viewer: in the category it was opened from (the arena's modes use
-// the section's submenu as their own meanwhile), the cursor on its row.
+// the section's submenu as their own meanwhile), the cursor on its row; from a group that is its
+// page (homeGroupPage), in the list of groups, on that group's.
 void closeToHome() {
     closeViewer();
     if (st.homeCategory.empty()) return;
     menu::opt::openCategory(menu::EXTRAS, st.homeCategory.c_str());
+    if (categoryOpen(homeGroupName(HomeGroup::Minigames))) menu::opt::popSubmenu(menu::EXTRAS);
     // The home's own focus (drawHome) puts the cursor there: the screen's reset to its first item
     // (resetViewerNav) would win over it.
     st.navReset = false;
@@ -792,10 +808,7 @@ void feedButtons(bool quiet) {
     const PadMenuInput input = padMenuInput(false);
     for (int i = 0; i < NAV_BUTTONS; i++) {
         bool down = buttonHeld(padButtonIndex(navButtons[i].button), typing, input);
-        if (down != navDown[i] && !quiet) {
-            io.AddKeyEvent(navButtons[i].key, down);
-        }
-        navDown[i] = down;
+        menu::feedNavButton(io, navButtons[i].key, down, navDown[i], quiet, false);
     }
     float sx = input.rightX, sy = input.rightY;
     if (st.scriptStick) { sx = st.scriptStickX; sy = st.scriptStickY; }
@@ -1066,12 +1079,6 @@ void drawBookmark(size_t index) {
     }
 }
 
-// The Bookmarks category is the one open (the home's submenu).
-bool bookmarksOpen() {
-    const char* open = menu::opt::submenuTitle(menu::EXTRAS);
-    return open != nullptr && !strcmp(open, tr(bookmarksGroup));
-}
-
 // A row's "Open  >" (as a submenu's row reads), the cursor put on it when the home comes back to it
 // (`key`: st.homeReturn).
 bool openRow(const char* key) {
@@ -1088,12 +1095,13 @@ bool openRow(const char* key) {
 
 // The home: a category page, as the settings tabs are (options.h categories()): its groups two to a
 // row, as the game's Items window lists items, the one chosen showing its rows alone, its name the
-// pane's title. In Bookmarks a bookmark's row opens its page (a category holds no submenus).
+// pane's title. A group that is one page (homeGroupPage) opens that page. In Bookmarks a bookmark's
+// row opens its page (a category holds no submenus).
 void drawHomeRows() {
     const char* chosen = nullptr;
     const char* chosenGroup = nullptr;
     std::string chosenBookmark;
-    if (!bookmarksOpen()) st.homeBookmark.clear();
+    if (!categoryOpen(bookmarksGroup)) st.homeBookmark.clear();
     menu::opt::beginPage("extras-home", menu::EXTRAS);
     menu::opt::categories();
     const auto list = homeEntries();
@@ -1101,7 +1109,8 @@ void drawHomeRows() {
         const HomeEntry& entry = list[i];
         HomeGroup group = homeGroup(entry);
         if (i == 0 || group != homeGroup(list[i - 1])) menu::opt::group(homeGroupName(group));
-        if (!menu::opt::row(entry.name)) continue;
+        // (a group that is its page never shows a row: this one words the group's description in the list)
+        if (!menu::opt::row(homeGroupPage(group) != nullptr ? entry.blurb : entry.name)) continue;
         ImGui::BeginDisabled(entry.viewer == nullptr);
         if (openRow(entry.id)) {
             chosen = entry.id;
@@ -1129,7 +1138,10 @@ void drawHomeRows() {
         }
     }
     menu::opt::endPage();
-    if (chosen) {
+    if (categoryOpen(homeGroupName(HomeGroup::Minigames))) { // its row was chosen just now (endPage plays the sound)
+        menu::opt::popSubmenu(menu::EXTRAS);
+        if (openViewer(homeGroupPage(HomeGroup::Minigames))) st.homeCategory = homeGroupName(HomeGroup::Minigames);
+    } else if (chosen) {
         sound(2);
         if (openViewer(chosen)) {
             st.homeCategory = chosenGroup;
@@ -1150,6 +1162,9 @@ void drawHome(const Area& area) {
         int step = (int)(ImGui::IsKeyPressed(ImGuiKey_GamepadR2) || (ctrl && ImGui::IsKeyPressed(ImGuiKey_DownArrow))) -
                    (int)(ImGui::IsKeyPressed(ImGuiKey_GamepadL2) || (ctrl && ImGui::IsKeyPressed(ImGuiKey_UpArrow)));
         if (step != 0 && menu::opt::stepCategory(menu::EXTRAS, step)) {
+            // past the group that is its page, which has no list to show
+            if (categoryOpen(homeGroupName(HomeGroup::Minigames)) && !menu::opt::stepCategory(menu::EXTRAS, step))
+                menu::opt::stepCategory(menu::EXTRAS, -step);
             sound(1);
             st.homeBookmark.clear();
         }
@@ -1531,6 +1546,9 @@ bool run(bool fromMenu) {
         // The Extras context is reused even if mouse input was enabled on a previous visit.
         st.ctx->IO.ClearInputMouse();
         uiPointer::discardQueuedMouse(st.ctx->InputEventsQueue, 0);
+    }
+    if (fromMenu && st.openedOnce) {
+        menu::resetExtrasKeys(*st.ctx);
     }
     st.open = true;
     st.leaving = st.quitAfter = false;

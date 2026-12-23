@@ -1,6 +1,7 @@
 """tools/l10n.py: which sources it reads (every directory under port/src one of whose files includes
 ui/l10n.h, not the tests' folders) and when `check` fails (a string new in the sources, a stale entry, an
-untranslated one), on a synthetic tree; and that this tree's patterns reach port C (gpu/hires.c)."""
+untranslated one), on a synthetic tree; that `update` edits a catalog in place, on synthetic ones and on
+copies of this tree's; and that this tree's patterns reach port C (gpu/hires.c)."""
 import argparse
 import contextlib
 import io
@@ -124,6 +125,26 @@ class Tree(unittest.TestCase):
                       "layout not compared", out)
         self.assertNotIn("layout against HEAD", out)
 
+    def test_update_then_check(self):
+        # update with the strings extracted from the tree (a context too): check then finds the layout kept
+        # and nothing new.
+        (self.root / "port/src/ui/open.cpp").write_text('const char* o = NC_("verb", "Open");\n', encoding="utf-8")
+        old = catalog({m: "x " + m for m in reversed(IN_SOURCES) if m != "A notice"})
+        po = self.lang / "xx.po"
+        po.write_text(old, encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(l10n.cmd_update(argparse.Namespace(po=str(po))), 0)
+        new = po.read_text(encoding="utf-8")
+        want = old
+        for after, block in (("Marked in port C", '#: port/src/gpu/notices.c\nmsgid "A notice"\nmsgstr ""\n'),
+                             ("Hello", '#: port/src/ui/open.cpp\nmsgctxt "verb"\nmsgid "Open"\nmsgstr ""\n')):
+            want = want.replace(f'msgstr "x {after}"\n', f'msgstr "x {after}"\n\n{block}')
+        self.assertEqual(new, want)
+        with mock.patch.object(l10n, "committed", lambda path: old):
+            status, out = self.check(new)
+        self.assertEqual(status, 1, out)
+        self.assertIn("5 translated, 2 untranslated, 0 new in the sources, 0 stale, 0 errors", out)
+
 
 # A catalog as blocks (one entry each) to reorder, rewrap, add to and edit: comments, a context, a wrapped
 # entry, a fuzzy one and an obsolete one.
@@ -231,6 +252,204 @@ class Layout(unittest.TestCase):
             with self.subTest(catalog=path.name):
                 text = path.read_text(encoding="utf-8")
                 self.assertIsNone(l10n.layout_problem(text, text))
+
+
+# A catalog for update, as blocks: not in the sources' order (SOURCES), wrapped as write_po would not wrap
+# it, with references that are out of date or missing, a comment of no entry and two blank lines in a row.
+SOURCES = {
+    "Alpha": ["port/src/ui/a.cpp"],
+    "Bravo %d": ["port/src/ui/a.cpp"],
+    "verb\x04Open": ["port/src/ui/a.cpp"],
+    "Delta": ["port/src/ui/b.cpp"],
+}
+HEAD, DELTA, ALPHA, SECTION, OPEN, GONE, BRAVO = CATALOG = [
+    "# A note above the header.\n" + HEADER.rstrip("\n"),
+    '#: port/src/ui/old_name.cpp\nmsgid "Delta"\nmsgstr "Del"\n"ta (xx)"',
+    '# a note\nmsgid ""\n"Al"\n"pha"\nmsgstr "Alpha (xx)"',
+    "\n# The title of a section, no entry's comment.",
+    'msgctxt "verb"\nmsgid "Open"\nmsgstr ""\n"Ouvrir"',
+    '#~ msgid "Gone long ago"\n#~ msgstr ""\n#~ "Parti "\n#~ "depuis longtemps"',
+    '#: port/src/ui/a.cpp\n#, c-format\nmsgid "Bravo %d"\nmsgstr "Bravo (xx) %d"',
+]
+
+
+def sources(*new: tuple[str, str], gone: tuple[str, ...] = ()) -> dict[str, list[str]]:
+    """SOURCES without `gone`, and with each (msgid, the msgid it comes after or "") of `new`."""
+    keys = [k for k in SOURCES if k not in gone]
+    for key, after in new:
+        keys.insert(keys.index(after) + 1 if after else 0, key)
+    return {k: SOURCES.get(k, ["port/src/ui/n.cpp"]) for k in keys}
+
+
+def added(msgid: str) -> str:
+    return f'#: port/src/ui/n.cpp\nmsgid "{msgid}"\nmsgstr ""'
+
+
+class Update(unittest.TestCase):
+    """cmd_update edits the catalog's text in place: only the entries that have to change differ."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.po = Path(self.tmp.name) / "xx.po"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_update(self, found: dict[str, list[str]]) -> str:
+        """The catalog's text after update, the sources' strings being `found`."""
+        out = io.StringIO()
+        with mock.patch.object(l10n, "extract", lambda: found), contextlib.redirect_stdout(out):
+            self.assertEqual(l10n.cmd_update(argparse.Namespace(po=str(self.po))), 0)
+        text = self.po.read_bytes().decode("utf-8")
+        obsolete = len(re.findall("^#~ msgid ", text, re.M))
+        self.assertEqual(out.getvalue().splitlines()[-1],
+                         f"l10n: {self.po}: {len(found)} msgids, {obsolete} obsolete")
+        return text
+
+    def assert_untouched(self, text: str, found: dict[str, list[str]]) -> None:
+        """update leaves the file with this text alone: not even written again."""
+        self.po.write_bytes(text.encode("utf-8"))
+        old_mtime_ns = 1_000_000_000_000_000_000
+        os.utime(self.po, ns=(old_mtime_ns, old_mtime_ns))
+        self.assertEqual(self.run_update(found), text)
+        self.assertEqual(self.po.stat().st_mtime_ns, old_mtime_ns)
+
+    def assert_updates(self, old: list[str], found: dict[str, list[str]], new: list[str]) -> None:
+        """update makes the blocks `old` the blocks `new`, moves and rewraps nothing, and is then done."""
+        self.po.write_bytes(layout(old).encode("utf-8"))
+        text = self.run_update(found)
+        self.assertEqual(text, layout(new))
+        self.assertIsNone(l10n.layout_problem(layout(old), text))
+        self.assert_untouched(text, found)
+
+    def test_nothing_to_change(self):
+        self.assert_untouched(layout(CATALOG), SOURCES)
+
+    def test_added(self):
+        # after Alpha, the string before it in the sources, wherever Alpha is in the catalog
+        self.assert_updates(CATALOG, sources(("New", "Alpha")),
+                            [HEAD, DELTA, ALPHA, added("New"), SECTION, OPEN, GONE, BRAVO])
+
+    def test_added_references_and_format(self):
+        found = {**SOURCES, "%s of %d": ["port/src/ui/z.cpp", "port/src/ui/a.cpp", "port/src/ui/z.cpp"]}
+        block = '#: port/src/ui/a.cpp port/src/ui/z.cpp\n#, c-format\nmsgid "%s of %d"\nmsgstr ""'
+        self.assert_updates(CATALOG, found, [HEAD, DELTA, block, ALPHA, SECTION, OPEN, GONE, BRAVO])
+
+    def test_added_with_context(self):
+        # "Open" with another context is another string
+        block = '#: port/src/ui/n.cpp\nmsgctxt "state"\nmsgid "Open"\nmsgstr ""'
+        self.assert_updates(CATALOG, sources(("state\x04Open", "verb\x04Open")),
+                            [HEAD, DELTA, ALPHA, SECTION, OPEN, block, GONE, BRAVO])
+
+    def test_added_neighbours(self):
+        # several after one string, one after the catalog's last entry, two before every known string
+        found = sources(("New 1", "Alpha"), ("New 2", "New 1"), ("New 3", "New 2"), ("Last", "Bravo %d"),
+                        ("First", ""), ("Second", "First"))
+        self.assert_updates(CATALOG, found,
+                            [HEAD, added("First"), added("Second"), DELTA, ALPHA, added("New 1"), added("New 2"),
+                             added("New 3"), SECTION, OPEN, GONE, BRAVO, added("Last")])
+
+    def test_gone_is_obsoleted_in_place(self):
+        # the lines get the prefix as they are wrapped; the references go, other comments stay
+        self.assert_updates(CATALOG, sources(gone=("Delta", "Alpha", "Bravo %d")),
+                            [HEAD, '#~ msgid "Delta"\n#~ msgstr "Del"\n#~ "ta (xx)"',
+                             '# a note\n#~ msgid ""\n#~ "Al"\n#~ "pha"\n#~ msgstr "Alpha (xx)"', SECTION, OPEN, GONE,
+                             '#, c-format\n#~ msgid "Bravo %d"\n#~ msgstr "Bravo (xx) %d"'])
+
+    def test_gone_and_untranslated_is_removed(self):
+        empty = '#: port/src/ui/a.cpp\nmsgid "Empty"\nmsgstr ""'
+        other = 'msgctxt "verb"\nmsgid "Empty"\nmsgstr ""'
+        self.assert_updates([HEAD, empty, DELTA, ALPHA, SECTION, OPEN, other, GONE, BRAVO], SOURCES, CATALOG)
+        self.assert_updates(CATALOG + [empty, other], SOURCES, CATALOG)
+        # beside a new string
+        self.assert_updates(CATALOG + [empty], sources(("New", "Bravo %d")), CATALOG + [added("New")])
+
+    def test_runtime_entry_is_left_alone(self):
+        for msgstr in ("x", ""):
+            with self.subTest(msgstr=msgstr):
+                block = f'#. runtime: a C table\n#: port/src/ui/t.c\nmsgid "From a C table"\nmsgstr "{msgstr}"'
+                self.assert_untouched(layout(CATALOG[:3] + [block] + CATALOG[3:]), SOURCES)
+
+    def test_obsolete_is_revived_in_place(self):
+        old = '# a note\n#~ msgctxt "noun"\n#~ msgid "Back %s"\n#~ msgstr ""\n#~ "Re"\n#~ "tour %s"'
+        new = ('#: port/src/ui/n.cpp\n# a note\n#, c-format\nmsgctxt "noun"\nmsgid "Back %s"\nmsgstr ""\n"Re"\n'
+               '"tour %s"')
+        # a new string after it in the sources goes after it in the catalog
+        self.assert_updates([HEAD, DELTA, old, ALPHA, SECTION, OPEN, GONE, BRAVO],
+                            sources(("noun\x04Back %s", "Alpha"), ("New", "noun\x04Back %s")),
+                            [HEAD, DELTA, new, added("New"), ALPHA, SECTION, OPEN, GONE, BRAVO])
+
+    def test_obsoleted_and_revived(self):
+        # gone and back: the entry's lines as they were
+        self.po.write_bytes(layout(CATALOG).encode("utf-8"))
+        self.assertNotEqual(self.run_update(sources(gone=("Bravo %d",))), layout(CATALOG))
+        self.assertEqual(self.run_update(SOURCES), layout(CATALOG))
+
+    def test_live_and_obsolete(self):
+        obsolete = '#~ msgid "Alpha"\n#~ msgstr "Another alpha"'
+        self.assert_untouched(layout([HEAD, obsolete] + CATALOG[1:]), SOURCES)
+        self.assert_untouched(layout(CATALOG + [obsolete]), SOURCES)
+
+    def test_one_of_two_obsolete_is_revived(self):
+        first, last = ('#~ msgid "Back"\n#~ msgstr "Un"', '#~ msgid "Back"\n#~ msgstr "Deux"')
+        self.assert_updates(CATALOG + [first, last], sources(("Back", "Alpha")),
+                            CATALOG + [first, '#: port/src/ui/n.cpp\nmsgid "Back"\nmsgstr "Deux"'])
+
+    def test_all_at_once(self):
+        empty = 'msgid "Empty"\nmsgstr ""'
+        self.assert_updates([HEAD, empty, DELTA, ALPHA, SECTION, OPEN, GONE, BRAVO, empty.replace("Empty", "Void")],
+                            sources(("Gone long ago", "Alpha"), ("New", "Bravo %d"), ("First", ""), gone=("Delta",)),
+                            [HEAD, added("First"), '#~ msgid "Delta"\n#~ msgstr "Del"\n#~ "ta (xx)"', ALPHA, SECTION,
+                             OPEN, '#: port/src/ui/n.cpp\nmsgid "Gone long ago"\nmsgstr ""\n"Parti "\n'
+                             '"depuis longtemps"', BRAVO, added("New")])
+
+    def test_entries_without_a_blank_line(self):
+        tight = HEADER + 'msgid "Alpha"\nmsgstr "A"\nmsgid "Empty"\nmsgstr ""\n\nmsgid "Delta"\nmsgstr "D"\n'
+        self.po.write_bytes(tight.encode("utf-8"))
+        found = {"Alpha": ["port/src/ui/a.cpp"], "Delta": ["port/src/ui/b.cpp"]}
+        text = self.run_update(found)
+        self.assertEqual(text, HEADER + 'msgid "Alpha"\nmsgstr "A"\n\nmsgid "Delta"\nmsgstr "D"\n')
+        text = self.run_update({"First": ["port/src/ui/n.cpp"], **found})
+        self.assertEqual(text, HEADER + "\n" + added("First") + '\n\nmsgid "Alpha"\nmsgstr "A"\n\n'
+                                                                'msgid "Delta"\nmsgstr "D"\n')
+
+    def test_line_ends(self):
+        # a file with CR LF keeps it, and one without an end to its last line gets one before a new entry
+        text = layout(CATALOG).replace("\n", "\r\n")
+        self.assert_untouched(text, SOURCES)
+        self.po.write_bytes(text.encode("utf-8"))
+        self.assertEqual(self.run_update(sources(("Last", "Bravo %d"))),
+                         layout(CATALOG + [added("Last")]).replace("\n", "\r\n"))
+        text = layout(CATALOG).rstrip("\n")
+        self.assert_untouched(text, SOURCES)
+        self.assertEqual(self.run_update(sources(("Last", "Bravo %d"))), layout(CATALOG + [added("Last")]))
+
+    def test_this_trees_catalogs(self):
+        # Copies of them, against this tree's sources (read once). They may lack strings or have stale ones.
+        found = l10n.extract()
+        keys = list(found)
+        middle = len(keys) // 2
+        probe = "A string that no catalog has"
+        self.assertNotIn(probe, found)
+        with_probe = {k: found.get(k, ["port/src/ui/n.cpp"]) for k in keys[:middle] + [probe] + keys[middle:]}
+
+        def known(text: str) -> dict[str, list[str]]:
+            return {e.key: e.comments + e.fields for e in l10n.parse_po(text) if not e.obsolete and e.key in found}
+
+        for path in sorted(l10n.LANG_DIR.glob("*.po")):
+            with self.subTest(catalog=path.name):
+                shutil.copyfile(path, self.po)
+                original = self.po.read_bytes().decode("utf-8")
+                updated = self.run_update(found)
+                self.assertIsNone(l10n.layout_problem(original, updated))
+                before, after = known(original), known(updated)
+                self.assertEqual([k for k in before if after.get(k) != before[k]], [])
+                self.assertEqual([k for k in found if k not in after], [])
+                # A second run with one more string puts its block in and changes nothing else, whatever the
+                # catalog lacked before.
+                text = l10n.update_text(updated, with_probe)
+                self.assertEqual(text.count("\n" + added(probe) + "\n"), 1)
+                self.assertTrue(text.replace("\n" + added(probe) + "\n", "", 1) == updated)
 
 
 class Embed(unittest.TestCase):

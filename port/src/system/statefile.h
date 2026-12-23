@@ -220,19 +220,25 @@ int stateFileRead(const char* path, StateHeader* h, uint8_t** body, char* why, s
 int stateFileReadStored(const char* path, StateHeader* h, uint8_t** body, char* why, size_t whySize);
 
 /* The slots' folder (XG_STATE_DIR, else beside settings.ini: states/<US|JP>),
- * created on first use; NULL with XG_SETTINGS=none and no XG_STATE_DIR. */
+ * created on first use; NULL with XG_SETTINGS=none and no XG_STATE_DIR. NULL
+ * too, with the reason on stderr once and no folder made, when XG_STATE_DIR,
+ * the settings file's path or the folder beside it is longer than 1099 bytes:
+ * a path is never cut, as that names another folder. */
 const char* stateDir(void);
 /* A slot's file: slot1.xgs..slot10.xgs, undo.xgs (STATE_UNDO). (stateslots.c keeps the state a
- * save replaced beside them: slot<n>.replaced.xgs.) */
+ * save replaced beside them: slot<n>.replaced.xgs.) 0 without a slots' folder, or when the name
+ * does not fit out's size (out is then not to be used). */
 int stateSlotPath(int slot, char* out, size_t size);
 
 /* The schemas portable slots were saved with, one per build, filed in the
  * slots' folder: schemas/<hash, 16 hex digits>.xgschema, "XGSCHEMA", u64 the
  * JSON's size, the JSON packed (statecodec.h): stateschema.h's
- * stateSchemaLoad reads it too. */
-int stateSchemaFilePath(uint64_t hash, char* out, size_t size); /* 0: no slots' folder */
+ * stateSchemaLoad reads it too. 0 without a slots' folder, or when the name
+ * does not fit out's size (out is then not to be used). */
+int stateSchemaFilePath(uint64_t hash, char* out, size_t size);
 /* Writes it atomically (a .tmp flushed and renamed over path, the folder made), with this
- * installation's MAC beside it (<path>.mac: older builds read the schema file as before). 0 with why. */
+ * installation's MAC beside it (<path>.mac: older builds read the schema file as before). 0 with
+ * why, a path longer than 1099 bytes included. */
 int stateSchemaFileWrite(const char* path, const uint8_t* json, size_t n, char* why, size_t whySize);
 /* Its JSON back (malloc'd, NUL after it); 0 with why when absent or damaged. trusted (may be NULL):
  * whether this installation's MAC beside it is valid (the installation filed it). */

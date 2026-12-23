@@ -463,11 +463,73 @@ static int tpageOrigin(void) {
     return 0;
 }
 
+static void snapshot(InterpFrame* f, uint64_t serial, int x, int y, int w, int h) {
+    f->serial = serial; f->x = x; f->y = y; f->w = w; f->h = h;
+}
+/* The slot the next snapshot is built in. Each check has the search meet the
+ * slot under test first, so a lost rule returns that slot instead. */
+static int buildSlot(void) {
+    static InterpFrame f[INTERP_FRAMES]; /* only serial and x,y,w,h are read */
+    InterpTimeline t;
+    /* Nothing presented or completed: next itself. */
+    interpTimelineReset(&t);
+    for (int next = 0; next < INTERP_FRAMES; next++) CHECK(interpFrameBuildSlot(f, next, &t) == next);
+    /* Each endpoint alone, in every slot. Its serial is not newer than the
+     * timeline's, so it is not pending and only the endpoint rule keeps it. */
+    t.serial = 10;
+    for (int s = 0; s < INTERP_FRAMES; s++) {
+        snapshot(&f[s], 10, 0, 0, 320, 224);
+        t.current = s; t.previous = -1;
+        CHECK(interpFrameBuildSlot(f, s, &t) == (s + 1) % INTERP_FRAMES);
+        snapshot(&f[s], 9, 0, 0, 320, 224);
+        t.current = -1; t.previous = s;
+        CHECK(interpFrameBuildSlot(f, s, &t) == (s + 1) % INTERP_FRAMES);
+        snapshot(&f[s], 0, 0, 0, 0, 0);
+    }
+    /* Past both endpoints, the last two slots, the search wraps to 0. */
+    snapshot(&f[3], 9, 0, 0, 320, 224); snapshot(&f[4], 10, 0, 0, 320, 224);
+    t.previous = 3; t.current = 4;
+    CHECK(interpFrameBuildSlot(f, 3, &t) == 0);
+    /* Slot 1 is no endpoint: the timeline's own serial and an older one are
+     * not pending, a newer one is. */
+    snapshot(&f[1], 10, 0, 0, 320, 224); CHECK(interpFrameBuildSlot(f, 1, &t) == 1);
+    snapshot(&f[1], 9, 0, 0, 320, 224); CHECK(interpFrameBuildSlot(f, 1, &t) == 1);
+    snapshot(&f[1], 11, 0, 0, 320, 224); CHECK(interpFrameBuildSlot(f, 1, &t) == 2);
+    /* A newer snapshot of the same rectangle frees the older one and is kept
+     * itself, whichever slot comes first. */
+    snapshot(&f[2], 12, 0, 0, 320, 224);
+    CHECK(interpFrameBuildSlot(f, 1, &t) == 1);
+    CHECK(interpFrameBuildSlot(f, 2, &t) == 0);
+    f[1].serial = 12; f[2].serial = 11;
+    CHECK(interpFrameBuildSlot(f, 1, &t) == 2);
+    CHECK(interpFrameBuildSlot(f, 2, &t) == 2);
+    /* A newer snapshot differing in x, y, w or h alone frees nothing: slots 1
+     * to 4 are all kept. */
+    const int other[][4] = {{1, 0, 320, 224}, {0, 224, 320, 224}, {0, 0, 256, 224}, {0, 0, 320, 240}};
+    snapshot(&f[1], 11, 0, 0, 320, 224);
+    for (int i = 0; i < 4; i++) {
+        snapshot(&f[2], 12, other[i][0], other[i][1], other[i][2], other[i][3]);
+        CHECK(interpFrameBuildSlot(f, 1, &t) == 0);
+    }
+    /* Two endpoints and three pending rectangles keep every slot. */
+    snapshot(&f[0], 11, 0, 0, 320, 224); snapshot(&f[1], 9, 0, 0, 320, 224);
+    snapshot(&f[2], 12, 0, 224, 320, 224); snapshot(&f[3], 10, 0, 224, 320, 224);
+    snapshot(&f[4], 13, 320, 0, 320, 224);
+    t.previous = 1; t.current = 3;
+    for (int next = 0; next < INTERP_FRAMES; next++) CHECK(interpFrameBuildSlot(f, next, &t) == -1);
+    /* With slot 2 replaced by slot 4's newer snapshot, every start finds it,
+     * from 3 only as the fifth and last slot tried. */
+    snapshot(&f[4], 13, 0, 224, 320, 224);
+    for (int next = 0; next < INTERP_FRAMES; next++) CHECK(interpFrameBuildSlot(f, next, &t) == 2);
+    return 0;
+}
+
 int main(void) {
     CHECK(!footprintPatch());
     CHECK(!copyFlags());
     CHECK(!transitionSource());
     CHECK(!tpageOrigin());
+    CHECK(!buildSlot());
     CHECK(!diagnostics());
     CHECK(!opsAndWords());
     CHECK(!mipArena());

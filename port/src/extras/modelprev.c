@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "common.h"
+#include "files.h"
 #include "main/model.h"
 #include "pc_convert.h"
 #include "psyq.h"
@@ -47,8 +48,12 @@ XgModelPreview* xgModelPreviewCreate(const uint8_t* model, int size, const uint8
         free(m);
         return NULL;
     }
-    int parts = size >= 16 ? *(const s32*)model : 0;
-    if (parts <= 0 || parts > MAX_PARTS) {
+    int parts = xgModelConvertible(model, size), sound = parts > 0 && parts <= MAX_PARTS;
+    /* The set-up and the render loops follow a part's display list and indices with no size. */
+    for (int i = 0; sound && i < parts; i++) {
+        sound = xgModelPartInside(model, size, i) && xgModelIndicesInside(model, size, i);
+    }
+    if (!sound) {
         snprintf(why, (size_t)whySize, "not a model archive");
         xgModelPreviewDestroy(m);
         return NULL;

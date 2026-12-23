@@ -3,9 +3,11 @@
 
 import argparse
 import contextlib
+import errno
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import stat
@@ -134,6 +136,87 @@ class ReleaseTests(unittest.TestCase):
                 if case != "verified":
                     self.assertFalse(python.exists())
                 self.assertEqual(list(cache.glob(".python-*")), [])
+
+    @contextlib.contextmanager
+    def builder_export(self, *, fail_export=False, marked=True, competing=None):
+        with tempfile.TemporaryDirectory() as temp:
+            cache = Path(temp)
+            dest = cache / "ubuntu-test"
+
+            def run(*argv, **kwargs):
+                if argv[:2] == ("docker", "build"):
+                    return
+                if argv[:2] == ("docker", "create"):
+                    return subprocess.CompletedProcess(argv, 0, "created-container\n")
+                if argv[:3] == ("docker", "export", "--output"):
+                    self.assertEqual(argv[4:], ("created-container",))
+                    if fail_export:
+                        raise subprocess.CalledProcessError(1, argv)
+                    argv[3].write_bytes(b"export")
+                    return
+                if argv == ("docker", "rm", "created-container"):
+                    return
+                if argv[:2] == ("tar", "--extract"):
+                    self.assertEqual(argv[argv.index("--file") + 1].read_bytes(), b"export")
+                    rootfs = argv[argv.index("--directory") + 1]
+                    (rootfs / "tool").write_bytes(b"ours")
+                    if marked:
+                        (rootfs / "builder-ready").write_bytes(b"our marker")
+                    if competing is not None:
+                        # Another writer finishes after the cache check, before the real rename.
+                        dest.mkdir()
+                        for name, data in competing.items():
+                            (dest / name).write_bytes(data)
+                    return
+                self.fail(f"unexpected command: {argv}")
+
+            with patch.object(release, "run", side_effect=run) as runner:
+                yield cache, dest
+            expected = [("docker", "build"), ("docker", "create"), ("docker", "export"), ("docker", "rm")]
+            if not fail_export:
+                expected.append(("tar", "--extract"))
+            self.assertEqual([call.args[:2] for call in runner.call_args_list], expected)
+
+    def test_fetch_image_export_failure_removes_container(self):
+        with self.builder_export(fail_export=True) as (cache, dest):
+            with self.assertRaises(subprocess.CalledProcessError) as caught:
+                release.fetch_image(cache, release.BUILDER_RECIPE, dest, "builder-ready")
+            self.assertEqual(caught.exception.cmd[:2], ("docker", "export"))
+            self.assertEqual(list(cache.iterdir()), [])
+
+    def test_fetch_image_rejects_missing_marker_before_install(self):
+        with self.builder_export(marked=False) as (cache, dest):
+            with self.assertRaisesRegex(release.ReleaseError, "builder-ready"):
+                release.fetch_image(cache, release.BUILDER_RECIPE, dest, "builder-ready")
+            self.assertEqual(list(cache.iterdir()), [])
+
+    def test_fetch_image_installs_and_reuses_rootfs(self):
+        with self.builder_export() as (cache, dest):
+            release.fetch_image(cache, release.BUILDER_RECIPE, dest, "builder-ready")
+            self.assertEqual(list(cache.iterdir()), [dest])
+            self.assertEqual(self.table_tree(dest), {"tool": b"ours", "builder-ready": b"our marker"})
+
+            (dest / "keep").write_bytes(b"existing")
+            before = self.table_tree(cache)
+            with patch.object(release, "run") as runner:
+                release.fetch_image(cache, release.BUILDER_RECIPE, dest, "builder-ready")
+            runner.assert_not_called()
+            self.assertEqual(self.table_tree(cache), before)
+
+    def test_fetch_image_competing_install_requires_marker(self):
+        for marked in (True, False):
+            competing = {"other": b"competing tool"}
+            if marked:
+                competing["builder-ready"] = b"competing marker"
+            with self.subTest(marked=marked), self.builder_export(competing=competing) as (cache, dest):
+                if marked:
+                    release.fetch_image(cache, release.BUILDER_RECIPE, dest, "builder-ready")
+                else:
+                    with self.assertRaises(OSError) as caught:
+                        release.fetch_image(cache, release.BUILDER_RECIPE, dest, "builder-ready")
+                    self.assertIn(caught.exception.errno, (errno.EEXIST, errno.ENOTEMPTY))
+                self.assertEqual(list(cache.iterdir()), [dest])
+                self.assertEqual(self.table_tree(dest), competing)
 
     def test_pip_bootstrap_identity_changes_only_the_python_cache_key(self):
         cache = Path("cache")
@@ -366,12 +449,12 @@ class ReleaseTests(unittest.TestCase):
         self.assertRegex(steps.rstrip().splitlines()[-2], r"^USER [1-9]\d*:[1-9]\d*$")
         self.assertNotRegex(steps, r"\b(curl|wget|pip3?|git)\b|https?://")
 
-    def test_complete_bundle_requires_every_checksum(self):
+    @contextlib.contextmanager
+    def pending_bundle(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             pending = root / "pending"
             pending.mkdir()
-            out = root / "subfolder" / "out"
             names, _ = release.asset_names("v2026.11.0")
             for name in names:
                 if not name.endswith(".sha256"):
@@ -380,6 +463,11 @@ class ReleaseTests(unittest.TestCase):
                 if name.endswith(".sha256"):
                     asset = name.removesuffix(".sha256")
                     (pending / name).write_text(f"{hashlib.sha256(asset.encode()).hexdigest()}  {asset}\n")
+            yield root, pending, names
+
+    def test_complete_bundle_requires_every_checksum(self):
+        with self.pending_bundle() as (root, pending, names):
+            out = root / "subfolder" / "out"
             sidecar = pending / next(name for name in names if name.endswith(".deb.sha256"))
             checksum = sidecar.read_text()
             sidecar.write_text("bad checksum\n")
@@ -391,6 +479,53 @@ class ReleaseTests(unittest.TestCase):
                 release.promote(pending, out, names)
             self.assertEqual({p.name for p in out.iterdir()}, set(names))
 
+    def test_promote_rolls_back_partial_second_asset(self):
+        for existing_out in (False, True):
+            with self.subTest(existing_out=existing_out), self.pending_bundle() as (root, pending, names):
+                kept = root / "existing"
+                kept.mkdir()
+                sentinel = kept / "keep"
+                sentinel.write_bytes(b"existing contents")
+                out = kept if existing_out else kept / "new" / "nested" / "out"
+                first, second = out / names[0], out / names[1]
+                failure = OSError(errno.ENOSPC, "disk full during second write")
+                open_file = Path.open
+
+                def open_output(path, mode="r", *args, **kwargs):
+                    stream = open_file(path, mode, *args, **kwargs)
+                    if path == second and mode == "xb":
+                        write = stream.write
+
+                        def partial_write(data):
+                            self.assertEqual(data, (pending / names[1]).read_bytes())
+                            prefix = data[:len(data) // 2]
+                            self.assertTrue(prefix)
+                            write(prefix)
+                            stream.flush()
+                            self.assertEqual(first.read_bytes(), (pending / names[0]).read_bytes())
+                            self.assertEqual(second.read_bytes(), prefix)
+                            raise failure
+
+                        stream.write = partial_write
+                    return stream
+
+                with patch.object(Path, "open", open_output), contextlib.redirect_stdout(io.StringIO()) as said, \
+                     self.assertRaises(release.ReleaseError) as caught:
+                    release.promote(pending, out, names)
+                self.assertIs(caught.exception.__cause__, failure)
+                self.assertEqual(said.getvalue(), "")
+                self.assertFalse(pending.exists())
+                self.assertEqual(list(kept.iterdir()), [sentinel])
+                self.assertEqual(sentinel.read_bytes(), b"existing contents")
+                message = str(caught.exception)
+                self.assertIn(f"promoting the release bundle: {failure}", message)
+                self.assertIn(f"wrote and then removed {names[0]}, {names[1]}", message)
+                if existing_out:
+                    self.assertNotIn("made and then removed the folder", message)
+                else:
+                    folders = f"{out}, {out.parent}, {out.parent.parent}"
+                    self.assertIn(f"made and then removed the folder {folders}", message)
+                self.assertNotIn("left behind", message)
 
     def main(self, *argv):
         with patch.object(sys, "argv", ["build-release.sh", *argv]), patch.object(release, "python_pins", return_value=[]), \
@@ -1946,6 +2081,121 @@ class ReleaseTests(unittest.TestCase):
                 "us/original-linux-x86_64/srcdata/main.json": "new", "us/original-windows-x86_64/facts.json": "old",
                 "jp/asm-layout.json": "old"})
 
+    @staticmethod
+    def table_installation(root: Path, installed: bool = True):
+        staged, dest = root / "staged", root / "checkout/port/link-tables"
+        replacements = ("us/asm-layout.json", "us/enhanced/facts.json", "us/original/facts.json")
+        for name in replacements:
+            (staged / name).parent.mkdir(parents=True, exist_ok=True)
+            (staged / name).write_text(f"new {name}")
+        if installed:
+            for name in (*replacements, "us/enhanced/stale.json", "us/other/facts.json", "jp/asm-layout.json"):
+                (dest / name).parent.mkdir(parents=True, exist_ok=True)
+                (dest / name).write_text(f"old {name}")
+        return staged, dest
+
+    @staticmethod
+    def table_tree(folder: Path) -> dict:
+        return {str(path.relative_to(folder)): None if path.is_dir() else path.read_bytes()
+                for path in folder.rglob("*")}
+
+    def test_tables_copy_failure_leaves_the_installed_set_intact(self):
+        copyfile = shutil.copyfile
+        for name, installed in (("us/asm-layout.json", True), ("us/enhanced/facts.json", True),
+                                ("us/original/facts.json", True), ("us/original/facts.json", False)):
+            with self.subTest(name=name, installed=installed), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                staged, dest = self.table_installation(root, installed)
+                before = self.table_tree(root)
+
+                def partial_copy(src, dst, **kwargs):
+                    if Path(src) == staged / name:
+                        Path(dst).write_bytes(Path(src).read_bytes()[:3])
+                        raise OSError(errno.ENOSPC, "disk full")
+                    return copyfile(src, dst, **kwargs)
+
+                with patch.object(shutil, "copyfile", partial_copy), contextlib.redirect_stdout(io.StringIO()) as said, \
+                     self.assertRaisesRegex(OSError, "disk full"):
+                    release.install_tables(staged, dest)
+                self.assertEqual(self.table_tree(root), before)
+                self.assertEqual(said.getvalue(), "")
+
+    def test_tables_rename_failure_restores_the_previous_set(self):
+        replace = release.os.replace
+        for installed in (True, False):
+            with self.subTest(installed=installed), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                staged, dest = self.table_installation(root, installed)
+                (staged / "jp").mkdir()
+                (staged / "jp/asm-layout.json").write_text("new jp")
+                before = self.table_tree(root)
+                failure = OSError(errno.EIO, "rename failed")
+
+                def fail_rename(src, dst):
+                    if dst == dest / "us/original" and (src / "facts.json").read_text().startswith("new"):
+                        self.assertEqual((dest / "jp/asm-layout.json").read_text(), "new jp")
+                        self.assertEqual((dest / "us/enhanced/facts.json").read_text(), "new us/enhanced/facts.json")
+                        raise failure
+                    return replace(src, dst)
+
+                with patch.object(release.os, "replace", fail_rename), contextlib.redirect_stdout(io.StringIO()) as said, \
+                     self.assertRaises(OSError) as caught:
+                    release.install_tables(staged, dest)
+                self.assertIs(caught.exception, failure)
+                self.assertEqual(self.table_tree(root), before)
+                self.assertEqual(said.getvalue(), "")
+
+    def test_tables_failed_restore_identifies_the_saved_configuration(self):
+        with tempfile.TemporaryDirectory() as temp:
+            staged, dest = self.table_installation(Path(temp))
+            before = self.table_tree(dest / "us")
+            replace = release.os.replace
+            failure = OSError(errno.EIO, "rename failed")
+            saved = None
+
+            def fail_rename(src, dst):
+                nonlocal saved
+                if dst == dest / "us/original" and (src / "facts.json").read_text().startswith("new"):
+                    raise failure
+                if dst == dest / "us/enhanced" and (src / "stale.json").exists():
+                    saved = src
+                    raise OSError(errno.EACCES, "restore failed")
+                return replace(src, dst)
+
+            with patch.object(release.os, "replace", fail_rename), contextlib.redirect_stdout(io.StringIO()) as said, \
+                 self.assertRaises(OSError) as caught:
+                release.install_tables(staged, dest)
+            self.assertIs(caught.exception, failure)
+            self.assertEqual(said.getvalue(), "")
+            self.assertIsNotNone(saved)
+            self.assertIn(str(saved), str(caught.exception))
+            self.assertIn("restore failed", str(caught.exception))
+            # The saved directory is all that is needed to finish restoring the region.
+            saved.rename(dest / "us/enhanced")
+            self.assertEqual(self.table_tree(dest / "us"), before)
+
+    def test_tables_install_keeps_modes_and_prints_only_installed_paths(self):
+        for installed in (True, False):
+            with self.subTest(installed=installed), tempfile.TemporaryDirectory() as temp:
+                staged, dest = self.table_installation(Path(temp), installed)
+                if installed:
+                    (dest / "us/asm-layout.json").chmod(0o640)
+                (staged / "us/enhanced").chmod(0o751)
+                (staged / "us/enhanced/facts.json").chmod(0o644)
+                expected = self.table_tree(dest)
+                expected.pop("us/enhanced/stale.json", None)
+                expected.update(self.table_tree(staged))
+                with contextlib.redirect_stdout(io.StringIO()) as said:
+                    release.install_tables(staged, dest)
+                self.assertEqual(self.table_tree(dest), expected)
+                targets = [dest / "us" / name for name in ("asm-layout.json", "enhanced", "original")]
+                self.assertEqual(said.getvalue().splitlines(), [str(path) for path in targets])
+                for name in (".", "us", "us/asm-layout.json", "us/enhanced", "us/enhanced/facts.json"):
+                    mode = stat.S_IMODE((staged / name).stat().st_mode)
+                    if installed and name == "us/asm-layout.json":
+                        mode = 0o640
+                    self.assertEqual(stat.S_IMODE((dest / name).stat().st_mode), mode, name)
+
     def test_without_discs_refuses_a_checkout_without_tables(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -2277,6 +2527,246 @@ class ReleaseTests(unittest.TestCase):
                     run_once(root / f"out{4 + n}")
                 (folder / "facts.json").write_text("{}")
             self.assertEqual(len(built), 4)  # never built without both sets
+
+
+class BothReleasesOptionTests(unittest.TestCase):
+    """--both-releases of the three scripts that run CMake, each really run: the two shell scripts with stand-ins
+    for cmake (its arguments recorded) and their helper scripts, packaging/deb_ubuntu.py with its run() and builder
+    checks replaced. No game build."""
+    ON, OFF = "-DXG_BOTH_RELEASES=ON", "-DXG_BOTH_RELEASES=OFF"
+    IDS = {"": "0xa1ull", "enhanced": "0xa2ull", "jp": "0xb1ull", "jp-enhanced": "0xb2ull"}
+    # Records its arguments; for tools/build_windows.sh also leaves what the script reads of a configured build
+    # (the SDL3 package it resolved, each part's netplay id) and what its install puts in the folder.
+    CMAKE = """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+with open(os.environ["STUB_LOG"], "a") as log:
+    log.write(json.dumps(args) + "\\n")
+sdl3 = os.environ.get("STUB_SDL3")
+if sdl3 and args[0] == "-S":
+    build = Path(args[args.index("-B") + 1])
+    build.mkdir(parents=True, exist_ok=True)
+    (build / "CMakeCache.txt").write_text(f"SDL3_DIR:PATH={sdl3}\\n")
+    for part, number in json.loads(os.environ["STUB_IDS"]).items():
+        (build / part / "gen").mkdir(parents=True, exist_ok=True)
+        (build / part / "gen/netplay_compat.h").write_text(f"#define XG_NETPLAY_COMPAT {number}\\n")
+elif sdl3 and args[0] == "--install":
+    Path(args[args.index("--prefix") + 1]).mkdir(parents=True)
+"""
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory(prefix="both releases ")
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.log = self.root / "cmake.log"
+        self.executable(self.root / "bin/cmake", self.CMAKE)
+        self.env = {**os.environ, "PATH": f"{self.root / 'bin'}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
+                    "STUB_LOG": str(self.log)}
+
+    @staticmethod
+    def executable(path: Path, text: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        path.chmod(0o755)
+
+    def ran(self) -> list[list[str]]:
+        """cmake's recorded command lines since the last look."""
+        lines = self.log.read_text().splitlines() if self.log.exists() else []
+        self.log.unlink(missing_ok=True)
+        return [json.loads(line) for line in lines]
+
+    def linux(self, *args) -> subprocess.CompletedProcess:
+        return subprocess.run(["bash", str(packaging / "build-linux-executables.sh"), *args], env=self.env,
+                              cwd=self.root, capture_output=True, text=True, timeout=60)
+
+    def test_linux_executables_option(self):
+        """build-linux-executables.sh: the three cmake commands with --both-releases, alone and with --write-tables
+        in either order; without it exactly the arguments of before."""
+        for region, options, more in (("us", (), []), ("jp", (), []),
+                                      ("us", ("--write-tables",), ["-DXG_WRITE_LINK_TABLES=ON"]),
+                                      ("jp", ("--write-tables",), ["-DXG_WRITE_LINK_TABLES=ON"]),
+                                      ("us", ("--both-releases",), [self.ON]),
+                                      ("us", ("--write-tables", "--both-releases"), ["-DXG_WRITE_LINK_TABLES=ON", self.ON]),
+                                      ("us", ("--both-releases", "--write-tables"), ["-DXG_WRITE_LINK_TABLES=ON", self.ON])):
+            with self.subTest(region=region, options=options):
+                result = self.linux(region, "v2026.11.0", *options)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                build = f"/work/build/{region}-both"
+                self.assertEqual(self.ran(), [
+                    ["-S", "/work/source/port", "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+                     f"-DXG_VERSION={region.upper()}", "-DXG_ENGINE=both", "-DXG_EXTRAS=ON",
+                     "-DXG_PACKAGE_VERSION=2026.11.0", *more],
+                    ["--build", build, "--target", "xenogears"],
+                    ["--install", build, "--prefix", f"/work/build/{region}-stage", "--strip"]])
+
+    def test_linux_executables_refusals(self):
+        """build-linux-executables.sh: --both-releases for jp and any other extra argument stop it, cmake never run."""
+        jp = "--both-releases is for region us, not jp"
+        for args, message in ((("jp", "v2026.11.0", "--both-releases"), jp),
+                              (("jp", "v2026.11.0", "--write-tables", "--both-releases"), jp),
+                              (("jp", "v2026.11.0", "--both-releases", "--write-tables"), jp),
+                              (("us", "v2026.11.0", "--both-release"), "unknown argument '--both-release'"),
+                              (("us", "v2026.11.0", "--write-tables", "extra"), "unknown argument 'extra'"),
+                              (("us", "v2026.11.0", "extra", "--both-releases"), "unknown argument 'extra'")):
+            with self.subTest(args=args):
+                result = self.linux(*args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(self.ran(), [])
+
+    def windows_tree(self) -> Path:
+        """A tree of tools/build_windows.sh alone, its helpers standing in (each leaves its name in helpers.log)."""
+        tree = self.root / "tree"
+        for helper in ("build_sdl3_mingw.sh", "build_glslang_mingw.sh", "build_dav1d_mingw.sh"):
+            self.executable(tree / "tools" / helper, f'#!/bin/sh\necho {helper} >> "$STUB_HELPERS"\n')
+        for tool in ("pc_sources.py", "payloadcheck.py"):
+            (tree / "tools" / tool).write_text("import os, sys\nwith open(os.environ['STUB_HELPERS'], 'a') as log:\n"
+                                               "    print(os.path.basename(sys.argv[0]), file=log)\n")
+        shutil.copyfile(root / "tools/build_windows.sh", tree / "tools/build_windows.sh")
+        prefix = self.root / "sdl3"
+        for folder in (prefix / "lib/cmake/SDL3", prefix / "share/licenses/SDL3", tree / "port/third_party/imgui"):
+            folder.mkdir(parents=True)
+        (prefix / "share/licenses/SDL3/LICENSE.txt").write_text("SDL3 licence")
+        (tree / "port/third_party/imgui/LICENSE.txt").write_text("imgui licence")
+        for name in ("XG_WIN_BUILD", "XG_WIN_BUILD_ENHANCED"):
+            self.env.pop(name, None)
+        self.env.update(STUB_SDL3=str(prefix / "lib/cmake/SDL3"), STUB_HELPERS=str(self.root / "helpers.log"),
+                        STUB_IDS=json.dumps(self.IDS))
+        return tree
+
+    def windows(self, tree: Path, *args) -> subprocess.CompletedProcess:
+        return subprocess.run(["bash", str(tree / "tools/build_windows.sh"), *args], env=self.env, cwd=self.root,
+                              capture_output=True, text=True, timeout=60)
+
+    def test_windows_builder_option(self):
+        """tools/build_windows.sh: --both-releases configures the US build of both engines with XG_BOTH_RELEASES=ON,
+        in the build folder it has without the option, which then passes OFF; the log, the README and the netplay
+        summary speak of both releases with it and of the one release without."""
+        tree, out = self.windows_tree(), self.root / "out"
+        both = "Building US and JP, both engines of both releases (Release)"
+        four = ("us original netplay compat: 0xa1ull\nus enhanced netplay compat: 0xa2ull\n"
+                "jp original netplay compat: 0xb1ull\njp enhanced netplay compat: 0xb2ull\n")
+        two = "original netplay compat: 0xa1ull\nenhanced netplay compat: 0xa2ull\n"
+        for options, flag, version, engine, folder, log, readme, compat in (
+                (("--both-releases",), self.ON, "US", "both", "win-us", both, "US and JP versions", four),
+                ((), self.OFF, "US", "both", "win-us", "Building US, both engines (Release)", "US version", two),
+                (("--dist", "--write-tables", "--engine", "both", "--both-releases"), self.ON, "US", "both",
+                 "win-us-dist", both, "US and JP versions", four),
+                (("--both-releases", "--dist", "--no-audit"), self.ON, "US", "both", "win-us-dist", both,
+                 "US and JP versions", four),
+                (("--dist",), self.OFF, "US", "both", "win-us-dist", "Building US, both engines (Release)",
+                 "US version", two),
+                (("--jp",), self.OFF, "JP", "both", "win-jp", "Building JP, both engines (Release)", "JP version", two),
+                (("--engine", "original"), self.OFF, "US", "original", "win-us", "Building US, original engine (Release)",
+                 "US version", "original netplay compat: 0xa1ull\n")):
+            with self.subTest(options=options):
+                result = self.windows(tree, *options, str(out))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                configure, *rest = self.ran()
+                build = str(tree / "build/pc" / folder)
+                self.assertEqual(configure[:4], ["-S", str(tree / "port"), "-B", build])
+                self.assertEqual([a for a in configure if a.startswith("-DXG_BOTH_RELEASES=")], [flag])
+                self.assertIn(f"-DXG_VERSION={version}", configure)
+                self.assertIn(f"-DXG_ENGINE={engine}", configure)
+                self.assertIn(f"-DXG_WRITE_LINK_TABLES={'ON' if '--write-tables' in options else 'OFF'}", configure)
+                self.assertEqual([args[:2] for args in rest], [["--build", build], ["--install", build]])
+                self.assertIn(f"{log} in {build}\n", result.stdout)
+                self.assertTrue(result.stdout.endswith("\n" + compat), result.stdout)
+                self.assertEqual(result.stderr, "")
+                text = (out / "README.txt").read_bytes().decode()
+                self.assertEqual(text.count("\n"), text.count("\r\n"))
+                self.assertTrue(text.startswith(f"Xenogears PC port, {readme}, Windows x86-64 (Release, "), text)
+                self.assertEqual("Xenogears (Japan) (Disc 1).cue" in text, flag == self.ON or version == "JP")
+                self.assertEqual("It also holds both releases, each with both engines" in text, flag == self.ON)
+
+    def test_windows_builder_refusals(self):
+        """tools/build_windows.sh: --both-releases with --jp or one engine stops it, in either order, before any
+        helper or cmake runs and with the output folder as it was."""
+        tree, out = self.windows_tree(), self.root / "out"
+        out.mkdir()
+        (out / "keep").write_text("kept")
+        jp = "--both-releases is the US build around both releases' parts: not with --jp"
+        for options, message in ((("--jp", "--both-releases"), jp), (("--both-releases", "--jp"), jp),
+                                 (("--both-releases", "--jp", "--dist", "--write-tables"), jp),
+                                 (("--both-releases", "--engine", "original"), "not --engine original"),
+                                 (("--engine", "enhanced", "--both-releases"), "not --engine enhanced")):
+            with self.subTest(options=options):
+                result = self.windows(tree, *options, str(out))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(self.ran(), [])
+                self.assertFalse((self.root / "helpers.log").exists())
+                self.assertEqual([p.name for p in out.iterdir()], ["keep"])
+        result = self.windows(tree, "--help")  # the header comment
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("--both-releases (off by default): xenogears.exe plays the US and the Japanese", result.stdout)
+
+    def deb_ubuntu(self, *options, configure_status: int = 0):
+        """packaging/deb_ubuntu.py's main() with options: its status, the argv of each command it would run, and
+        what it said on stderr."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("deb_ubuntu", packaging / "deb_ubuntu.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        source, build, out = self.root / "source", self.root / "deb-build", self.root / "deb-out"
+        for name in module.SOURCE_INPUTS:
+            (source / name).parent.mkdir(parents=True, exist_ok=True)
+            (source / name).write_text("fixture")
+        shutil.rmtree(out, ignore_errors=True)
+        commands = {}
+
+        def run(step, argv, env):
+            commands[step] = [str(a) for a in argv]
+            if step == "package":
+                out.mkdir()
+                for suffix in ("", ".sha256", ".cdx.json"):
+                    (out / f"xenogears-pc_2026.11.0_amd64.deb{suffix}").write_text("fixture")
+            return subprocess.CompletedProcess(argv, configure_status if step == "configure" else 0, "amd64\n", "")
+
+        argv = ["deb_ubuntu.py", "--source", str(source), "--build-dir", str(build), "--tag", "v2026.11.0",
+                "--out-dir", str(out), *options]
+        with patch.object(module, "run", side_effect=run), patch.object(module, "check_os"), \
+             patch.object(module.shutil, "which", side_effect=lambda tool: f"/fixture/{tool}"), \
+             patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()), \
+             contextlib.redirect_stderr(io.StringIO()) as stderr:
+            try:
+                status = module.main()
+            except SystemExit as stop:
+                status = stop.code
+        self.documented = ["/fixture/cmake", "-S", str(source.resolve() / "port"), "-B", str(build.resolve()), "-G", "Ninja",
+                           "-DCMAKE_BUILD_TYPE=Release", "-DXG_VERSION=US", "-DXG_ENGINE=both", "-DXG_EXTRAS=ON",
+                           "-DXG_PACKAGE_VERSION=2026.11.0"]
+        return status, commands, stderr.getvalue()
+
+    def test_deb_ubuntu_option(self):
+        """packaging/deb_ubuntu.py: --both-releases adds -DXG_BOTH_RELEASES=ON to the configure argv, which without
+        it is exactly the documented one; nothing else it runs changes."""
+        tables = "-DXG_WRITE_LINK_TABLES=ON"
+        packages = []
+        for options, more in (((), []), (("--write-tables",), [tables]), (("--both-releases",), [self.ON]),
+                              (("--write-tables", "--both-releases"), [tables, self.ON]),
+                              (("--both-releases", "--write-tables"), [tables, self.ON])):
+            with self.subTest(options=options):
+                status, commands, stderr = self.deb_ubuntu(*options)
+                self.assertEqual((status, stderr), (0, ""))
+                self.assertEqual(list(commands), ["architecture", "configure", "package"])
+                self.assertEqual(commands["configure"], [*self.documented, *more])
+                packages.append(commands["package"])
+        self.assertTrue(all(argv == packages[0] for argv in packages))
+
+    def test_deb_ubuntu_refusals(self):
+        """packaging/deb_ubuntu.py: a misspelt or valued --both-releases is a usage error with no command run; a
+        configure that fails with it stops before the package step."""
+        for option in ("--both-release", "--both-releases=OFF"):
+            with self.subTest(option=option):
+                status, commands, stderr = self.deb_ubuntu(option)
+                self.assertEqual((status, commands), (2, {}))
+                self.assertIn(option.split("=")[0], stderr)
+        status, commands, stderr = self.deb_ubuntu("--both-releases", configure_status=1)
+        self.assertEqual((status, list(commands)), (1, ["architecture", "configure"]))
+        self.assertIn("deb_ubuntu: FAILED at step configure: cmake exit status 1", stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

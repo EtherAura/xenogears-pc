@@ -587,7 +587,7 @@ class Layer(unittest.TestCase):
 class Flow(unittest.TestCase):
     """Check.on's runs with and without --validation, the emulator and each run faked."""
 
-    def check_on(self, layer, mode="game", fail_at=None):
+    def check_on(self, layer, mode="game", fail_at=None, safe=False, **on):
         fake, calls = Shell(), []
 
         class Emu:
@@ -604,7 +604,7 @@ class Flow(unittest.TestCase):
                 calls.append("stop")
 
         c = object.__new__(check.Check)
-        c.package, c.apk, c.work, c.layer, c.safe = PKG, Path("/app.apk"), Path("/work"), layer, False
+        c.package, c.apk, c.work, c.layer, c.safe = PKG, Path("/app.apk"), Path("/work"), layer, safe
         c.runs, c.findings, c.failed = [("us", "original"), ("us", "enhanced")], {}, []
 
         def run(name):
@@ -616,12 +616,13 @@ class Flow(unittest.TestCase):
         c.first_start = run("first")
         c.ensure_files = c.push_discs = lambda *a: True
         c.game_run, c.load_run = run("game"), run("load")
+        c.safe_start, c.state_restore = run("safe start"), run("state restore")
         fake.adb_run = lambda *args, timeout=120: subprocess.CompletedProcess(args, 0, "Success", "")
         with mock.patch.object(check, "Emulator", Emu), \
                 mock.patch.object(check, "layer_library", lambda archive, abi, out: out / f"{abi}.so"), \
                 mock.patch.object(check, "say", lambda text: None):
             try:
-                c.on("xg-check-a16", mode)
+                c.on("xg-check-a16", mode, **on)
             except check.SetupError:
                 calls.append("setup error")
         return calls, fake
@@ -651,6 +652,264 @@ class Flow(unittest.TestCase):
         calls, fake = self.check_on(Path("/layer.zip"), fail_at="game")
         self.assertEqual(calls, [("first",), ("game", "us", "original"), "stop", "setup error"])
         self.assertNotIn("gpu_debug_app", fake.values)
+
+    def test_state_restore_only_when_asked(self):
+        games = [("first",), ("game", "us", "original"), ("game", "us", "enhanced")]
+        self.assertEqual(self.check_on(None)[0], games + ["stop"])
+        self.assertEqual(self.check_on(None, restore=False)[0], games + ["stop"])
+        self.assertEqual(self.check_on(None, safe=True)[0], games + [("safe start", "us", "original"), "stop"])
+        # Of the first run, after the game runs and before the safe start's crash.
+        self.assertEqual(self.check_on(None, restore=True, safe=True)[0],
+                         games + [("state restore", "us", "original"), ("safe start", "us", "original"), "stop"])
+
+
+STATE = f"/sdcard/Android/data/{PKG}/files/{check.STATE_FILE}"
+LOADED = f"state: loaded {STATE}: vblank 241 (audio dump frame 177135)"
+SAVE_END, RESTORE_END = "quit at: vblank 300 (XG_QUIT_AT)", "quit at: vblank 360 (XG_QUIT_AT)"
+
+
+def played(*messages: str, pid: int = 3564) -> str:
+    """The log of a start of us:original at the fixed address that reached kernelMain, then said messages."""
+    return "\n".join([START.replace("3564", str(pid))] + [line(pid, "xenogears", text) for text in (
+        f"loader: options from {FILES}/xenogears.env", "loader: libxenogears-us.so at 0x200001000000",
+        "xenogears: entering kernelMain", *messages)])
+
+
+# The lines of stateslots.c (stateWrite, finishJob), savestate.c (serveLoad) and quit_at.c (endEvent).
+SAVED = played(f"state: saving {STATE} at vblank 241 (audio dump frame 177135)",
+               "state: State saved (start-check.xgs)", SAVE_END, "xenogears: quit")
+RESTORED = played(f"state: {STATE} carries this installation's MAC: loaded as it is", LOADED, RESTORE_END,
+                  "xenogears: quit")
+NATIVE_CRASH = [line(3564, "libc", "Fatal signal 6 (SIGABRT), code -1 in tid 3600 (xenogears)", "F", 3600),
+                line(3700, "DEBUG", f">>> {PKG} <<<", "F")]
+
+
+class Clock:
+    """The time module for the check: only sleep moves it."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def time(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class StateDevice(Shell):
+    """An emulator whose starts of the app each log the next of logs and then end (but for those of endless,
+    by number), with the options each was given."""
+
+    def __init__(self, *logs: str, page: str = "16384", endless=(), stale: bool = False):
+        super().__init__()
+        self.logs, self.page, self.endless, self.stale = logs, page, endless, stale
+        self.options, self.starts, self.asked = [], 0, 0
+
+    def shell(self, command: str, timeout: float = 60):
+        out = None
+        if command == "getconf PAGE_SIZE":
+            out = self.page
+        elif command.startswith("stat -c %u:%g "):
+            out = "10174:1078"
+        elif command.startswith("chown -R "):
+            out = "adopted"
+        elif command.startswith("rm -f ") and "test -e" in command:
+            out = "" if self.stale else "gone"
+        elif command.startswith("am start "):
+            self.starts, self.asked, out = self.starts + 1, 0, ""
+        elif command.startswith("pidof "):
+            self.asked += 1
+            out = "3564" if self.asked < 4 or self.starts in self.endless else ""
+        if out is None:
+            return super().shell(command, timeout)
+        self.commands.append(command)
+        return subprocess.CompletedProcess(command, 0, out + "\n", "")
+
+    def adb_run(self, *args, timeout: float = 120):
+        if args[0] == "push":
+            text = Path(args[1]).read_text(encoding="utf-8")
+            self.options.append(dict(item.split("=", 1) for item in text.splitlines()))
+        if args[:2] == ("logcat", "-d"):
+            return subprocess.CompletedProcess(args, 0, self.logs[self.starts - 1], "")
+        return super().adb_run(*args, timeout=timeout)
+
+
+class StateRestore(unittest.TestCase):
+    """--state-restore: the page size, a state saved by one start and restored by the next, on a faked device."""
+
+    def sequence(self, device: StateDevice) -> tuple[list[str], list[str]]:
+        """The failed checks, and what was printed, of the sequence on the device."""
+        printed = []
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(check, "say", printed.append), \
+                mock.patch.object(check, "time", Clock()), \
+                mock.patch.object(check, "close_picker", lambda *args, **kw: (True, [])):
+            c = object.__new__(check.Check)
+            c.package, c.activity, c.files = PKG, f"{PKG}.XgActivity", f"/sdcard/Android/data/{PKG}/files"
+            c.discs, c.work, c.failed = {"us": Path("/discs/disc1.bin")}, Path(tmp), []
+            c.state_restore(emulator(device), "xg-check-a16", "us", "original")
+        return c.failed, printed
+
+    def restore_fails(self, log: str, *says: str, **device) -> None:
+        """The restore, and only it, fails on this log of its start, and its line says why."""
+        failed, printed = self.sequence(StateDevice(SAVED, log, **device))
+        self.assertEqual(failed, ["xg-check-a16 us:original state restore"], printed)
+        for text in says:
+            self.assertIn(text, printed[-1])
+
+    def save_fails(self, log: str, *says: str, **device) -> None:
+        """The save fails on this log of its start, its line says why, and the restore is not run."""
+        fake = StateDevice(log, RESTORED, **device)
+        failed, printed = self.sequence(fake)
+        self.assertEqual(failed, ["xg-check-a16 us:original state save"], printed)
+        self.assertEqual(fake.starts, 1)
+        for text in says:
+            self.assertIn(text, printed[-1])
+
+    def test_saved_and_restored(self):
+        device = StateDevice(SAVED, RESTORED)
+        failed, printed = self.sequence(device)
+        self.assertEqual(failed, [], printed)
+        self.assertEqual(printed, [
+            "pass xg-check-a16 page size: 16384 bytes",
+            "pass xg-check-a16 us:original state save: saved at vblank 241, quit at vblank 300",
+            "pass xg-check-a16 us:original state restore: loaded at vblank 241, quit at vblank 360"])
+        save, restore = device.options
+        self.assertEqual((save["XG_STATE_SAVE"], save["XG_QUIT_AT"]), (f"240:{STATE}", "300"))
+        self.assertEqual((restore["XG_STATE_LOAD"], restore["XG_QUIT_AT"]), (STATE, "360"))
+        self.assertNotIn("XG_STATE_LOAD", save)
+        self.assertNotIn("XG_STATE_SAVE", restore)
+        # The state holds at one address of the library only, so both starts ask for the same.
+        self.assertEqual(save["XG_LOAD_ADDRESS"], restore["XG_LOAD_ADDRESS"])
+        # A new process each time, and no older state when the first one starts.
+        starts = [i for i, command in enumerate(device.commands) if command.startswith("am start ")]
+        stops = [i for i, command in enumerate(device.commands) if command == f"am force-stop {PKG}"]
+        self.assertEqual(len(starts), 2)
+        self.assertTrue(any(starts[0] < stop < starts[1] for stop in stops))
+        self.assertGreater(stops[-1], starts[1])
+        self.assertLess(next(i for i, c in enumerate(device.commands) if c.startswith(f"rm -f {STATE};")), starts[0])
+
+    def test_vblanks(self):
+        self.assertLess(check.STATE_SAVE_AT, check.STATE_SAVE_QUIT)
+        self.assertLess(check.STATE_SAVE_QUIT, check.STATE_LOAD_QUIT)
+
+    def test_page_size(self):
+        for page, says in (("4096", "pages of 4096 bytes, not 16384"), ("", "did not say its page size"),
+                           ("getconf: not found", "did not say its page size")):
+            device = StateDevice(SAVED, RESTORED, page=page)
+            failed, printed = self.sequence(device)
+            self.assertEqual(failed, ["xg-check-a16 page size"], page)
+            self.assertIn(says, printed[-1])
+            self.assertEqual(device.starts, 0)
+
+    def test_crash_at_startup(self):
+        self.save_fails(ONCREATE_CRASH, "FATAL EXCEPTION")
+        self.restore_fails(ONCREATE_CRASH, "FATAL EXCEPTION", "did not load the state")
+
+    def test_no_load_line(self):
+        # A start that ignored the load plays from the boot to the same vblank and ends as cleanly.
+        self.restore_fails(played(RESTORE_END, "xenogears: quit"), "the game did not load the state")
+        # Another file's load is not this one's.
+        self.restore_fails(RESTORED.replace(f"loaded {STATE}", "loaded /sdcard/other.xgs"), "did not load the state")
+
+    def test_refused_load(self):
+        why = "it was not saved by this installation, and it cannot be converted"
+        self.restore_fails(played(f"state: Cannot load {STATE}: {why}", RESTORE_END), "refused the state", why)
+
+    def test_wrong_vblank(self):
+        self.restore_fails(RESTORED.replace("vblank 241 ", "vblank 2 "), "loaded at vblank 2, not at the 241")
+
+    def test_load_failed_half_way(self):
+        log = "\n".join([played("state: load failed half way (the state is cut short)"), *NATIVE_CRASH])
+        self.restore_fails(log, "the load failed half way", "Fatal signal 6")
+
+    def test_load_after_the_end(self):
+        self.restore_fails(played(RESTORE_END, LOADED), "loaded only after the end at vblank 360")
+
+    def test_crash_after_the_load(self):
+        self.restore_fails("\n".join([played(LOADED), *NATIVE_CRASH]), "no clean end at vblank 360", "Fatal signal 6")
+
+    def test_no_clean_end(self):
+        self.restore_fails(played(LOADED, "xenogears: quit"), "no clean end at vblank 360")
+        # The saving start's vblank is not the restoring one's, nor is the fallback's quit a clean one.
+        self.restore_fails(played(LOADED, SAVE_END), f"no clean end at vblank 360 (XG_QUIT_AT): \"{SAVE_END}\"")
+        self.restore_fails(played(LOADED, "quit at: vblank 381 passed, asked by the fallback (XG_QUIT_AT)"),
+                           "no clean end at vblank 360", "asked by the fallback")
+
+    def test_never_ends(self):
+        self.restore_fails(played(LOADED), "still running after 420 s", endless=(2,))
+        self.save_fails(played(), "still running after 420 s", endless=(1,))
+
+    def test_relaunch(self):
+        again = line(3564, "SDL", "activity finished", "V")
+        self.restore_fails(RESTORED + "\n" + again, "the activity was made again")
+        # Started again in another process: its end is not the end of the one that loaded the state.
+        self.restore_fails(played(LOADED) + "\n" + played(RESTORE_END, pid=3900), "started again in another process")
+
+    def test_converted_and_other_forms(self):
+        lines = [LOADED.replace(": vblank", " (converted): vblank"), RESTORE_END]
+        self.assertEqual(check.restore_problems(lines, STATE, 241, 360), [])
+        # A slot's save between safe points names a second vblank: never the line of a state saved to a file.
+        slot = f"state: saving {STATE} at vblank 241 (audio dump frame 177135), with the safe point of vblank 200"
+        self.assertIsNone(check.save_problems([slot, "state: State saved (start-check.xgs)", SAVE_END], STATE, 240,
+                                              300)[0])
+
+    def test_failed_save(self):
+        self.save_fails(played(SAVE_END), "did not save the state")
+        self.save_fails(SAVED.replace("State saved (start-check.xgs)", "State not saved (start-check.xgs): no space"),
+                        "was not written", "no space")
+        self.save_fails(SAVED.replace(SAVE_END, "xenogears: quit"), "no clean end at vblank 300")
+        self.save_fails(SAVED.replace("at vblank 241", "at vblank 3"), "at vblank 3, before the 240 asked")
+        self.save_fails("\n".join([SAVED, *NATIVE_CRASH]), "Fatal signal 6")
+
+    def test_no_fixed_address(self):
+        taken = "loader: no reservation at 0x200000000000 (File exists): the system's choice instead"
+        self.save_fails(SAVED + "\n" + line(3564, "xenogears", taken), "not at the address both starts need", taken)
+
+    def test_older_state_not_removed(self):
+        device = StateDevice(SAVED, RESTORED, stale=True)
+        failed, printed = self.sequence(device)
+        self.assertEqual(failed, ["xg-check-a16 us:original state save"])
+        self.assertIn("not removed", printed[-1])
+        self.assertEqual(device.starts, 0)
+
+
+class StateRestoreOption(unittest.TestCase):
+    """main's choice of the AVDs that run --state-restore's sequence."""
+    PS16K = "system-images;android-36.1;google_apis_ps16k;x86_64"
+
+    def main(self, *options: str, disc: bool = True) -> tuple[int, list, list[str]]:
+        """main's exit code, its Check.on calls, and what it printed."""
+        printed = []
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(check, "say", printed.append), \
+                mock.patch.object(check, "ensure_avd"), mock.patch.object(check, "Check") as made:
+            apk, image = Path(tmp) / "app.apk", Path(tmp) / "disc1.bin"
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("lib/x86_64/libxenogears-us.so", b"")
+            image.write_bytes(b"")
+            made.return_value.failed = []
+            argv = ["android_start_check.py", "--apk", str(apk), "--work", str(Path(tmp) / "work"), *options]
+            with mock.patch.object(sys, "argv", argv + (["--disc", f"us={image}"] if disc else [])):
+                code = check.main()
+        return code, made.return_value.on.call_args_list, printed
+
+    def test_default_avds(self):
+        def calls(restoring):
+            return [mock.call(name, mode, restore=name == restoring) for name, _, mode in check.DEFAULT_AVDS]
+        self.assertEqual(self.main()[:2], (0, calls(None)))
+        self.assertEqual(self.main("--state-restore")[:2], (0, calls("xg-check-a16")))
+
+    def test_no_fitting_avd_is_an_error(self):
+        for avd in ("a13=system-images;android-33;google_apis;x86_64", f"a16={self.PS16K}=load", "a16"):
+            code, calls, printed = self.main("--state-restore", "--avd", avd)
+            self.assertEqual((code, calls), (2, []), avd)
+            self.assertIn("--state-restore: no game AVD of a 16 KB page image", printed[-1])
+
+    def test_no_run_is_an_error(self):
+        for options, disc in ((("--runs", "none"), True), ((), False)):
+            code, calls, printed = self.main("--state-restore", "--avd", f"a16={self.PS16K}", *options, disc=disc)
+            self.assertEqual((code, calls), (2, []))
+            self.assertIn("--state-restore: no run to save a state in", printed[-1])
 
 
 if __name__ == "__main__":

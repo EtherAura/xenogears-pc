@@ -20,7 +20,9 @@ static int failures;
     } \
 } while (0)
 
-static char settingsFile[128];
+enum { PATH_SIZE = 2048 }; /* room for the long paths below */
+
+static char settingsFile[PATH_SIZE];
 static char carrySetting[16];
 static int settingsWrites;
 static int disc = 1;
@@ -183,6 +185,159 @@ static void checkFreshGames(const char* first, const char* next) {
     CHECK(xgBestiaryState('J', 2, 7, 8) == 0);
 }
 
+/* Without a settings file a record is in memory only. */
+static void checkNoSettings(void) {
+    settingsFile[0] = '\0';
+    xgBestiaryViewGame();
+    pcBestiaryGameChanged(0, 0, 0);
+    CHECK(xgBestiaryCount() == 0);
+    pcBestiaryNote(1, 2, 1);
+    CHECK(xgBestiaryCount() == 1);
+    CHECK(!SDL_GetPathInfo("bestiary.txt", NULL));
+    xgBestiaryReset();
+    CHECK(xgBestiaryCount() == 0);
+    pcBestiaryNote(1, 2, 1);
+    pcBestiaryGameChanged(0xbeef, 0, 0);
+    CHECK(xgBestiaryCount() == 0);
+}
+
+/* Windows opens no name over 259 characters here, and macOS none over 1023 bytes. */
+#if !defined(_WIN32) && !defined(__APPLE__)
+enum {
+    PART_LENGTH = 200,   /* one folder's name (a file system's limit for one is 255) */
+    PARTS = 6,           /* folders in each other */
+    FILLED_LENGTH = 1011 /* with settings.ini after it, all that a 1024-byte buffer holds */
+};
+
+static void joinPath(char* out, const char* folder, const char* name) {
+    CHECK(SDL_snprintf(out, PATH_SIZE, "%s/%s", folder, name) < PATH_SIZE);
+}
+
+static int fileCount(const char* folder) {
+    int count = -1;
+    char** names = SDL_GlobDirectory(folder, NULL, 0, &count);
+    CHECK(names != NULL);
+    SDL_free(names);
+    return count;
+}
+
+/* The folder and every file in it, also one a failed check left there. */
+static void removeFolder(const char* folder) {
+    int count = 0;
+    char** names = SDL_GlobDirectory(folder, NULL, 0, &count);
+    CHECK(names != NULL);
+    for (int i = 0; names != NULL && i < count; i++) {
+        char path[PATH_SIZE];
+        joinPath(path, folder, names[i]);
+        CHECK(SDL_RemovePath(path));
+    }
+    SDL_free(names);
+    CHECK(SDL_RemovePath(folder));
+}
+
+/* Every record is beside settings.ini, however long its folder's path; the ones in the folders above stay as they are. */
+static void checkLongFolder(const char* dir) {
+    static const char other[] = "U 1 99 99 7\n";
+    static char folders[PARTS + 1][PATH_SIZE], others[PARTS][PATH_SIZE];
+    CHECK(SDL_snprintf(folders[0], PATH_SIZE, "%s", dir) < PATH_SIZE);
+    for (int i = 0; i < PARTS; i++) {
+        char part[PART_LENGTH + 1];
+        memset(part, 'a' + i, PART_LENGTH);
+        part[PART_LENGTH] = '\0';
+        joinPath(others[i], folders[i], "bestiary.txt");
+        CHECK(SDL_SaveFile(others[i], other, sizeof other - 1));
+        joinPath(folders[i + 1], folders[i], part);
+        CHECK(SDL_CreateDirectory(folders[i + 1]));
+    }
+    const char* folder = folders[PARTS];
+    char shared[PATH_SIZE], first[PATH_SIZE];
+    CHECK(strlen(folder) >= 1100);
+    joinPath(settingsFile, folder, "settings.ini");
+    joinPath(shared, folder, "bestiary.txt");
+    joinPath(first, folder, "bestiary-0000beef.txt");
+    japanese = 0;
+    disc = 1;
+
+    xgBestiaryViewGame();
+    pcBestiaryGameChanged(0, 1, 0);
+    pcBestiaryGameChanged(0, 0, 0);
+    CHECK(xgBestiaryCount() == 0);
+    pcBestiaryNote(1, 2, 1);
+    CHECK(SDL_GetPathInfo(shared, NULL));
+    CHECK(fileCount(folder) == 1);
+    pcBestiaryGameChanged(0, 1, 0);
+    CHECK(xgBestiaryCount() == 0);
+    pcBestiaryGameChanged(0, 0, 0);
+    CHECK(xgBestiaryCount() == 1);
+    CHECK(xgBestiaryState('U', 1, 1, 2) == (XG_BESTIARY_SEEN | XG_BESTIARY_DEFEATED));
+
+    /* The next new game starts with that record and keeps its own under its id. */
+    xgBestiaryCarry(0);
+    pcBestiaryGameChanged(0, 1, 0);
+    CHECK(xgBestiaryCount() == 1);
+    CHECK(xgBestiaryState('U', 1, 1, 2) == (XG_BESTIARY_SEEN | XG_BESTIARY_DEFEATED));
+    pcBestiaryGameChanged(0xbeef, 1, 1);
+    CHECK(SDL_GetPathInfo(first, NULL));
+    CHECK(fileCount(folder) == 2);
+    xgBestiaryReset();
+    CHECK(!SDL_GetPathInfo(first, NULL));
+    CHECK(SDL_GetPathInfo(shared, NULL));
+
+    pcBestiaryGameChanged(0, 0, 0);
+    CHECK(xgBestiaryCount() == 1);
+    xgBestiaryReset();
+    CHECK(xgBestiaryCount() == 0);
+    CHECK(!SDL_GetPathInfo(shared, NULL));
+    CHECK(fileCount(folder) == 0);
+
+    for (int i = 0; i < PARTS; i++) CHECK(fileEquals(others[i], other));
+    for (int i = PARTS; i > 0; i--) removeFolder(folders[i]);
+    CHECK(SDL_RemovePath(others[0]));
+}
+
+/* The folder's path leaves room for settings.ini in 1024 bytes, not for the longer names of two games' records. */
+static void checkFilledFolder(const char* dir) {
+    char folder[PATH_SIZE], first[PATH_SIZE], next[PATH_SIZE];
+    joinPath(folder, dir, "filled");
+    CHECK(SDL_CreateDirectory(folder));
+    joinPath(first, folder, "bestiary-0000beef.txt");
+    joinPath(next, folder, "bestiary-0000cafe.txt");
+    size_t at = strlen(folder);
+    memcpy(settingsFile, folder, at);
+    settingsFile[at++] = '/';
+    if ((FILLED_LENGTH - at) % 2 != 0) settingsFile[at++] = '/';
+    while (at < FILLED_LENGTH) {
+        settingsFile[at++] = '.';
+        settingsFile[at++] = '/';
+    }
+    CHECK(at == FILLED_LENGTH);
+    memcpy(settingsFile + at, "settings.ini", sizeof "settings.ini");
+    japanese = 0;
+    disc = 1;
+
+    xgBestiaryViewGame();
+    pcBestiaryGameChanged(0xbeef, 0, 0);
+    CHECK(xgBestiaryCount() == 0);
+    pcBestiaryNote(1, 2, 1);
+    pcBestiaryGameChanged(0xcafe, 0, 0);
+    CHECK(xgBestiaryCount() == 0);
+    pcBestiaryNote(3, 4, 0);
+    CHECK(SDL_GetPathInfo(first, NULL));
+    CHECK(SDL_GetPathInfo(next, NULL));
+    CHECK(fileCount(folder) == 2); /* no .new file */
+
+    pcBestiaryGameChanged(0xbeef, 0, 0);
+    CHECK(xgBestiaryCount() == 1);
+    CHECK(xgBestiaryState('U', 1, 1, 2) == (XG_BESTIARY_SEEN | XG_BESTIARY_DEFEATED));
+    CHECK(xgBestiaryState('U', 1, 3, 4) == 0);
+    xgBestiaryView(0xcafe);
+    CHECK(xgBestiaryCount() == 1);
+    CHECK(xgBestiaryState('U', 1, 3, 4) == XG_BESTIARY_SEEN);
+    CHECK(xgBestiaryState('U', 1, 1, 2) == 0);
+    removeFolder(folder);
+}
+#endif
+
 int main(void) {
     char dir[64], shared[128], staging[128], first[128], next[128];
     snprintf(dir, sizeof dir, "xg-bestiary-recordtest-%llu", (unsigned long long)SDL_GetTicksNS());
@@ -197,6 +352,11 @@ int main(void) {
     snprintf(next, sizeof next, "%s/bestiary-0000cafe.txt", dir);
     checkSharedRecord(shared, staging);
     checkFreshGames(first, next);
+    checkNoSettings();
+#if !defined(_WIN32) && !defined(__APPLE__)
+    checkLongFolder(dir);
+    checkFilledFolder(dir);
+#endif
 
     const char* records[] = {shared, first, next};
     for (size_t i = 0; i < SDL_arraysize(records); i++) {

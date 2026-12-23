@@ -416,6 +416,48 @@ static void testTables(void) {
     CHECK(cardSaveLocationLimit(text, 20) == 0);
 }
 
+/* The kernel text's banks: a u32 count, u32 offsets, then the banks. */
+static void testKernelBank(void) {
+    enum { COUNT = 3, SIZE = 64 };
+    static uint8_t text[SIZE];
+    memset(text, 0, sizeof(text));
+    put32(text, COUNT);
+    put32(text + 4, 24);
+    put32(text + 8, 40);
+    put32(text + 12, SIZE - 1);
+    put32(text + 16, 32); /* past the count: not an offset, though it would pass for one */
+
+    int bytes = -1;
+    CHECK(cardSaveKernelBank(text, SIZE, 0, &bytes) == text + 24 && bytes == SIZE - 24);
+    CHECK(cardSaveKernelBank(text, SIZE, 1, &bytes) == text + 40 && bytes == SIZE - 40);
+    /* the last bank, at the text's last byte */
+    CHECK(cardSaveKernelBank(text, SIZE, 2, &bytes) == text + SIZE - 1 && bytes == 1);
+
+    /* a refusal leaves bytes alone */
+    bytes = -1;
+    CHECK(cardSaveKernelBank(text, SIZE, COUNT, &bytes) == NULL); /* only the count refuses it */
+    put32(text + 8, SIZE);
+    CHECK(cardSaveKernelBank(text, SIZE, 1, &bytes) == NULL); /* the offset is the text's end */
+    put32(text + 8, 0xFFFFFFFFu);
+    CHECK(cardSaveKernelBank(text, SIZE, 1, &bytes) == NULL);
+
+    /* the offset table cut short: entry 2 ends at byte 16. Its offset is
+     * inside even the cut text, so only the table's length refuses it. */
+    put32(text + 12, 4);
+    CHECK(cardSaveKernelBank(text, 15, 2, &bytes) == NULL);
+    CHECK(cardSaveKernelBank(text, 12, 2, &bytes) == NULL);
+    CHECK(bytes == -1);
+    CHECK(cardSaveKernelBank(text, 16, 2, &bytes) == text + 4 && bytes == 12);
+
+    /* no text, or none that holds a count and an offset */
+    bytes = -1;
+    CHECK(cardSaveKernelBank(NULL, SIZE, 0, &bytes) == NULL);
+    put32(text + 4, 0);
+    CHECK(cardSaveKernelBank(text, 7, 0, &bytes) == NULL);
+    CHECK(bytes == -1);
+    CHECK(cardSaveKernelBank(text, 8, 0, &bytes) == text && bytes == 8);
+}
+
 /* Imports through cardImportSave. */
 static void writeMcs(const char* path, const char* fileName, const uint8_t* block) {
     uint8_t frame[CARD_FRAME];
@@ -543,6 +585,7 @@ int main(int argc, char** argv) {
     testCases(save);
     testCombined(save);
     testTables();
+    testKernelBank();
     testImport(save, argv[1]);
     if (failures) {
         printf("%d failure(s)\n", failures);

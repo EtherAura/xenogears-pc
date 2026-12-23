@@ -19,6 +19,7 @@
 #include "psyq.h"
 #include "sandbox.h"
 #include "battlefx_decode.h"
+#include "files.h"
 #include "models.h"
 #include "field_mecha/mecha.h"
 #include "../game/battle/fxview.h"
@@ -549,28 +550,12 @@ static void uploadTims(XgVgpu* gpu, const uint8_t* data, int size) {
     }
     int count = (int)rd32(data);
     for (int i = 0; i < count && 4 + 4 * i + 4 <= size; i++) {
-        int at = (int)rd32(data + 4 + 4 * i);
-        if (at < 0 || at + 8 > size || rd32(data + at) != 0x10) {
-            continue;
-        }
-        uint32_t flags = rd32(data + at + 4);
-        int p = at + 8;
-        if (flags & 8) { /* CLUT block: length, x, y, w, h, colours */
-            if (p + 12 > size) {
-                continue;
-            }
-            int len = (int)rd32(data + p);
-            int x = rd16(data + p + 4), y = rd16(data + p + 6), w = rd16(data + p + 8), h = rd16(data + p + 10);
-            if (p + 12 + w * h * 2 <= size) {
-                xgVgpuLoad(gpu, x, y, w, h, (const uint16_t*)(data + p + 12));
-            }
-            p += len;
-        }
-        if (p + 12 <= size) {
-            int x = rd16(data + p + 4), y = rd16(data + p + 6), w = rd16(data + p + 8), h = rd16(data + p + 10);
-            if (p + 12 + w * h * 2 <= size) {
-                xgVgpuLoad(gpu, x, y, w, h, (const uint16_t*)(data + p + 12));
-            }
+        XgTimBlock blocks[2];
+        int next;
+        int n = xgTimBlocks(data, size, rd32(data + 4 + 4 * i), blocks, &next);
+        for (int k = 0; k < n; k++) {
+            const XgTimBlock* b = &blocks[k];
+            xgVgpuLoad(gpu, b->x, b->y, b->w, b->h, (const uint16_t*)(data + b->pixels));
         }
     }
 }
@@ -591,7 +576,7 @@ static int prepareVram(XgSandbox* sb, const XgSpriteSetup* st) {
         int count = sheets != NULL ? (int)rd32(sheets) : 0;
         for (int i = 0; i < count && i < st->slotCount && 4 + 4 * i + 4 <= st->sheetsSize; i++) {
             int at = (int)rd32(sheets + 4 + 4 * i);
-            if (!st->slots[i].fromTextureFile && at > 0 && at < st->sheetsSize) {
+            if (!st->slots[i].fromTextureFile && at > 0 && xgSheetCheck(sheets, st->sheetsSize, at) > 0) {
                 uploadNpcSpriteSheet((s32*)(sheets + at), st->slots[i].x, (s16)st->slots[i].y);
             }
         }
@@ -603,8 +588,14 @@ static int prepareVram(XgSandbox* sb, const XgSpriteSetup* st) {
         ok &= uploadSectorFile(st->textureFile, st->textureFileSize); /* loadFieldGraphics, after initFieldData */
     }
     if (st->effectsTexture != NULL) {
-        /* mainBattleSpriteCallback_phase3: 2C/01 as packed uploads */
-        s32* t = xgSandboxCopy(st->effectsTexture, (size_t)st->effectsTextureSize);
+        /* mainBattleSpriteCallback_phase3: 2C/01 as packed uploads. The game's
+         * loader takes no size, so the records are checked first. */
+        s32* t = NULL;
+        if (xgTexturesCheck(st->effectsTexture, st->effectsTextureSize) > 0) {
+            t = xgSandboxCopy(st->effectsTexture, (size_t)st->effectsTextureSize);
+        } else {
+            fprintf(stderr, "extras: sprites: the packed effect textures are damaged and did not upload\n");
+        }
         if (t != NULL) {
             uploadTextureToVram(t, 0, 0, 0, 0, 0, 0);
             freeHeap(t);

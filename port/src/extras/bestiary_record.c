@@ -31,31 +31,43 @@ typedef struct {
     Key* keys;
     int count, capacity;
     unsigned id;
-    int fresh;       /* a fresh game before its first save: in memory only */
-    char path[1024]; /* empty: nothing on disk */
+    int fresh;  /* a fresh game before its first save: in memory only */
+    char* path; /* the record's own (setPath); NULL: nothing on disk */
 } Record;
 
-static Record game = {0, NULL, 0, 0, 0, 1, ""};
+static Record game = {0, NULL, 0, 0, 0, 1, NULL};
 static Record view;
 static Record* active = &game;
 
-/* bestiary-<id>.txt, or bestiary.txt for id 0, beside settings.ini. */
-static void pathOf(char* out, size_t size, unsigned id) {
+/* The first n bytes of a with b after them, in memory of exactly that size; NULL when there is none. */
+static char* join(const char* a, size_t n, const char* b) {
+    size_t m = strlen(b) + 1;
+    char* out = malloc(n + m);
+    if (out == NULL) return NULL;
+    memcpy(out, a, n);
+    memcpy(out + n, b, m);
+    return out;
+}
+
+/* bestiary-<id>.txt, or bestiary.txt for id 0, beside settings.ini. The
+ * caller frees it. NULL without a settings file or memory: nothing on disk. */
+static char* pathOf(unsigned id) {
     const char* settings = settingsPath();
-    out[0] = '\0';
-    if (settings == NULL || settings[0] == '\0') return;
-    snprintf(out, size, "%s", settings);
-    char* slash = strrchr(out, '/');
+    if (settings == NULL || settings[0] == '\0') return NULL;
+    const char* slash = strrchr(settings, '/');
 #ifdef _WIN32
-    char* back = strrchr(out, '\\');
+    const char* back = strrchr(settings, '\\');
     if (back != NULL && (slash == NULL || back > slash)) slash = back;
 #endif
-    size_t at = slash != NULL ? (size_t)(slash - out + 1) : 0;
-    if (id != 0) {
-        snprintf(out + at, size - at, "bestiary-%08x.txt", id);
-    } else {
-        snprintf(out + at, size - at, "bestiary.txt");
-    }
+    char name[32] = "bestiary.txt";
+    if (id != 0) snprintf(name, sizeof(name), "bestiary-%08x.txt", id);
+    return join(settings, slash != NULL ? (size_t)(slash - settings + 1) : 0, name);
+}
+
+/* r takes over path and frees the one it had. */
+static void setPath(Record* r, char* path) {
+    free(r->path);
+    r->path = path;
 }
 
 static Key* find(Record* r, int region, int disc, int set, int type, int add) {
@@ -82,7 +94,7 @@ static Key* find(Record* r, int region, int disc, int set, int type, int add) {
 
 /* The keys of a record file merged into r. */
 static void readInto(Record* r, const char* path) {
-    FILE* f = path[0] ? fopen(path, "r") : NULL;
+    FILE* f = path != NULL ? fopen(path, "r") : NULL;
     if (f == NULL) return;
     char line[128];
     while (fgets(line, sizeof(line), f)) {
@@ -109,25 +121,27 @@ static void load(Record* r) {
     if (r->fresh && r->id == 0) {
         /* A fresh game: nothing on disk yet; the carry-over seeds it. */
         unsigned carry = xgBestiaryCarryPending();
-        r->path[0] = '\0';
+        setPath(r, NULL);
         if (carry != XG_BESTIARY_CARRY_NONE) {
-            char path[1024];
-            pathOf(path, sizeof(path), carry);
+            char* path = pathOf(carry);
             readInto(r, path);
+            free(path);
         }
         return;
     }
-    pathOf(r->path, sizeof(r->path), r->id);
+    setPath(r, pathOf(r->id));
     readInto(r, r->path);
 }
 
 static void save(Record* r) {
     load(r);
-    if (!r->path[0]) return;
-    char temp[1040];
-    snprintf(temp, sizeof(temp), "%s.new", r->path);
-    FILE* f = fopen(temp, "w");
-    if (f == NULL) return;
+    if (r->path == NULL) return;
+    char* temp = join(r->path, strlen(r->path), ".new");
+    FILE* f = temp != NULL ? fopen(temp, "w") : NULL;
+    if (f == NULL) {
+        free(temp);
+        return;
+    }
     fprintf(f, "# Xenogears bestiary (the extras): enemy types met in battle (1), defeated (2), caught up from a save (4)\n");
     if (r->id != 0) fprintf(f, "# game %08x\n", r->id);
     fprintf(f, "# region disc set type flags\n");
@@ -137,12 +151,14 @@ static void save(Record* r) {
     }
     if (fclose(f) != 0) {
         remove(temp);
+        free(temp);
         return;
     }
 #ifdef _WIN32
     remove(r->path);
 #endif
     rename(temp, r->path);
+    free(temp);
 }
 
 /* ---- the viewed record ------------------------------------------------- */
@@ -171,7 +187,7 @@ int xgBestiaryCount(void) {
 void xgBestiaryReset(void) {
     load(active);
     active->count = 0;
-    if (active->path[0]) remove(active->path);
+    if (active->path != NULL) remove(active->path);
 }
 
 /* ---- which record ------------------------------------------------------ */
@@ -202,7 +218,7 @@ void pcBestiaryGameChanged(unsigned id, int fresh, int assigned) {
         load(&game);
         game.id = id;
         game.fresh = 0;
-        pathOf(game.path, sizeof(game.path), id);
+        setPath(&game, pathOf(id));
         save(&game);
         if (fresh && xgBestiaryCarryPending() != XG_BESTIARY_CARRY_NONE) {
             settingsSet("bestiary_carry", "none"); /* consumed */

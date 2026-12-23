@@ -9,14 +9,19 @@ name: Release source
 # Tags are v<version>: vYYYY.MM.N, then vYYYY.MM.DD.R (packaging/release_version.py
 # has the rules); anything else is refused before checkout.
 # Upload routes: a published release, and a dispatch that leaves upload_mode at
-# legacy, attach the files to the release as they always have (replacing
-# same-named files). Only a dispatch that selects upload_mode draft takes the
-# draft route: it needs an existing draft release for the tag (made, with its
-# notes, by the release integrator), looks it up before anything is archived or
-# attested (no draft for the tag stops the job there), adds this job's four files to it without
-# replacing any file, then downloads exactly those four and checks their names
-# and bytes and the checksum against the tarball. It never creates, edits or
-# publishes a release and leaves the notes and every other file as they are.
+# legacy, attach the files the release does not hold yet and replace none. One
+# it already holds is downloaded and checked: the tarball, its checksum, the
+# PKGBUILD and the ebuild must have this job's bytes, or the job stops; an SBOM
+# differs from run to run, so any valid CycloneDX one is kept. To correct a
+# published file, release a new version. Only a dispatch that selects
+# upload_mode draft takes the draft route: it needs an existing draft release
+# for the tag (made, with its notes, by the release integrator), looks it up
+# before anything is archived or attested (no draft for the tag stops the job
+# there), adds this job's five files (tarball, checksum, SBOM, PKGBUILD, ebuild)
+# to it without replacing any file, then downloads exactly those five and checks
+# their names and bytes and the checksum against the tarball. It never creates,
+# edits or publishes a release and leaves the notes and every other file as they
+# are.
 on:
   release:
     types: [published]
@@ -224,6 +229,10 @@ jobs:
           bash -n "$ebuild"
           echo "ebuild=$ebuild" >> "$GITHUB_OUTPUT"
 
+      # Every file the release already holds is checked before any is uploaded, so
+      # a mismatch leaves the release as it was. The SBOM has a new serial number
+      # and time each run: one already there is kept if it passes the rule of the
+      # step Check the SBOM (an empty file is not JSON and fails it).
       - name: Attach the tarball, its checksum and its SBOM to the release
         if: steps.route.outputs.route == 'legacy'
         env:
@@ -233,7 +242,59 @@ jobs:
           CHECKSUM: ${{ steps.archive.outputs.checksum }}
           SBOM: ${{ steps.sbom-source.outputs.sbom }}
         run: |
-          gh release upload "$TAG" "$TARBALL" "$CHECKSUM" "$SBOM" --repo "$GITHUB_REPOSITORY" --clobber
+          state="$RUNNER_TEMP/source-release"
+          mkdir "$state" "$state/download"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,assets > "$state/release.json"; then
+            echo "::error::Could not look up $TAG to check for the tarball, its checksum and its SBOM"
+            exit 1
+          fi
+          present=$(python3 -I -c '
+          import json, sys
+
+          tag, path, *names = sys.argv[1:]
+          with open(path) as source:
+              release = json.load(source)
+          if not isinstance(release, dict) or release.get("tagName") != tag:
+              sys.exit("::error::Release lookup returned an unexpected tag for " + tag)
+          assets = release.get("assets")
+          if not isinstance(assets, list) or any(
+              not isinstance(asset, dict) or not isinstance(asset.get("name"), str)
+              for asset in assets
+          ):
+              sys.exit("::error::Release lookup did not return a valid asset list for " + tag)
+          held = [asset["name"] for asset in assets]
+          for name in names:
+              if held.count(name) > 1:
+                  sys.exit("::error::Release lookup returned multiple assets named " + name)
+          print(*(name for name in names if name in held))
+          ' "$TAG" "$state/release.json" "${TARBALL##*/}" "${CHECKSUM##*/}" "${SBOM##*/}")
+          held() { [[ " $present " == *" ${1##*/} "* ]]; }
+          for file in "$TARBALL" "$CHECKSUM" "$SBOM"; do
+            if ! held "$file"; then continue; fi
+            name="${file##*/}"
+            if ! gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$state/download" --pattern "$name"; then
+              echo "::error::Could not download $name from $TAG"
+              exit 1
+            fi
+            if [[ "$file" == "$SBOM" ]]; then
+              if ! python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); sys.exit(not (isinstance(d, dict) and d.get("bomFormat") == "CycloneDX" and d.get("specVersion")))' "$state/download/$name"; then
+                echo "::error::$name on $TAG is not a CycloneDX SBOM"
+                exit 1
+              fi
+            elif ! cmp -s -- "$file" "$state/download/$name"; then
+              echo "::error::Could not verify identical bytes for $name on $TAG"
+              exit 1
+            fi
+          done
+          if ! held "$TARBALL"; then
+            gh release upload "$TAG" "$TARBALL" --repo "$GITHUB_REPOSITORY"
+          fi
+          if ! held "$CHECKSUM"; then
+            gh release upload "$TAG" "$CHECKSUM" --repo "$GITHUB_REPOSITORY"
+          fi
+          if ! held "$SBOM"; then
+            gh release upload "$TAG" "$SBOM" --repo "$GITHUB_REPOSITORY"
+          fi
 
       - name: Attach the Arch PKGBUILD to the release
         if: steps.route.outputs.route == 'legacy'
@@ -242,7 +303,44 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
           PKGBUILD: ${{ steps.arch.outputs.pkgbuild }}
         run: |
-          gh release upload "$TAG" "$PKGBUILD" --repo "$GITHUB_REPOSITORY" --clobber
+          name="${PKGBUILD##*/}"
+          state="$RUNNER_TEMP/arch-release"
+          mkdir "$state" "$state/download"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,assets > "$state/release.json"; then
+            echo "::error::Could not look up $TAG to check for $name"
+            exit 1
+          fi
+          present=$(python3 -I -c '
+          import json, sys
+
+          tag, name, path = sys.argv[1:]
+          with open(path) as source:
+              release = json.load(source)
+          if not isinstance(release, dict) or release.get("tagName") != tag:
+              sys.exit("::error::Release lookup returned an unexpected tag for " + tag)
+          assets = release.get("assets")
+          if not isinstance(assets, list) or any(
+              not isinstance(asset, dict) or not isinstance(asset.get("name"), str)
+              for asset in assets
+          ):
+              sys.exit("::error::Release lookup did not return a valid asset list for " + tag)
+          count = sum(asset["name"] == name for asset in assets)
+          if count > 1:
+              sys.exit("::error::Release lookup returned multiple assets named " + name)
+          print(count)
+          ' "$TAG" "$name" "$state/release.json")
+          if [[ "$present" == 0 ]]; then
+            gh release upload "$TAG" "$PKGBUILD" --repo "$GITHUB_REPOSITORY"
+          else
+            if ! gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$state/download" --pattern "$name"; then
+              echo "::error::Could not download $name from $TAG"
+              exit 1
+            fi
+            if ! cmp -s -- "$PKGBUILD" "$state/download/$name"; then
+              echo "::error::Could not verify identical bytes for $name on $TAG"
+              exit 1
+            fi
+          fi
 
       - name: Attach the Gentoo ebuild to the release
         id: gentoo-upload

@@ -1,9 +1,10 @@
 /*
  * AV1 replacement videos (av1video.h): the frames of a WebM file's video
  * track (webm.c) through dav1d's documented API (dav1d.h: dav1d_send_data,
- * dav1d_get_picture, dav1d_flush), and its YUV pictures into RGBA with the
- * sequence header's matrix coefficients and range (Rec. ITU-R BT.601,
- * BT.709 and BT.2020 luma coefficients).
+ * dav1d_get_picture, dav1d_flush), and its pictures into RGBA with the
+ * sequence header's matrix coefficients and range (ITU-T H.273: the Kr and Kb
+ * of BT.601, BT.709, BT.2020, SMPTE 240 and FCC, and identity, whose planes
+ * are G, B and R; what the other matrices get: coefficients()).
  */
 
 #include "av1video.h"
@@ -23,6 +24,10 @@ struct MovieVideo {
     Dav1dContext* dec;
     int next;       /* the next frame to send */
     Dav1dData data; /* its data not taken yet */
+    /* The last picture the decoder gave, this struct's own reference: frame
+     * pic.m.timestamp's, shown again without the decoder when that frame is
+     * asked for again. None while pic.data[0] is NULL. */
+    Dav1dPicture pic;
     uint8_t* buf;
     size_t cap;
 };
@@ -68,6 +73,7 @@ void movieVideoClose(MovieVideo* v) {
         return;
     }
     dav1d_data_unref(&v->data);
+    dav1d_picture_unref(&v->pic);
     dav1d_close(&v->dec);
     webmClose(&v->webm);
     free(v->buf);
@@ -98,7 +104,9 @@ int movieVideoFrameAt(const MovieVideo* v, int64_t t) {
 
 /* The luma coefficients (Kr, Kb) of a matrix; unknown: BT.601, what
  * ffmpeg's RGB to YUV conversion uses when nothing is set (a video tagged
- * BT.709, e.g. ffmpeg -colorspace bt709, gets BT.709). */
+ * BT.709, e.g. ffmpeg -colorspace bt709, gets BT.709). The matrices left in the
+ * default (YCgCo, the chromaticity-derived ones, ICtCp...) need other arithmetic
+ * than toRgba's and are shown as BT.709; identity needs none (toRgba). */
 static void coefficients(const Dav1dPicture* p, float* kr, float* kb) {
     int m = p->seq_hdr != NULL ? (int)p->seq_hdr->mtrx : DAV1D_MC_UNKNOWN;
     if (m == DAV1D_MC_UNKNOWN) {
@@ -115,6 +123,9 @@ static void coefficients(const Dav1dPicture* p, float* kr, float* kb) {
         break;
     case DAV1D_MC_SMPTE240:
         *kr = 0.212f, *kb = 0.087f;
+        break;
+    case DAV1D_MC_FCC:
+        *kr = 0.30f, *kb = 0.11f;
         break;
     default:
         *kr = 0.2126f, *kb = 0.0722f;
@@ -138,6 +149,8 @@ static uint8_t* toRgba(const Dav1dPicture* p) {
     int ssx = p->p.layout == DAV1D_PIXEL_LAYOUT_I420 || p->p.layout == DAV1D_PIXEL_LAYOUT_I422;
     int ssy = p->p.layout == DAV1D_PIXEL_LAYOUT_I420;
     int full = p->seq_hdr != NULL && p->seq_hdr->color_range;
+    /* identity: the planes are G, B and R, all three with the luma's offset and scale (4:0:0 has only the one: grey) */
+    int rgb = !mono && p->seq_hdr != NULL && p->seq_hdr->mtrx == DAV1D_MC_IDENTITY;
     float kr, kb;
     coefficients(p, &kr, &kb);
     /* to 8-bit: Y' = (Y - y0) * ys, Cb, Cr = (C - 128) * cs (16.16 fixed point) */
@@ -174,9 +187,15 @@ static uint8_t* toRgba(const Dav1dPicture* p) {
                 }
             }
             int yy = (Y - y0) * kY, u = U - c0, v = V - c0;
-            o[0] = clamp8((yy + kRv * v + 32768) >> 16);
-            o[1] = clamp8((yy - kGu * u - kGv * v + 32768) >> 16);
-            o[2] = clamp8((yy + kBu * u + 32768) >> 16);
+            if (rgb) {
+                o[0] = clamp8(((V - y0) * kY + 32768) >> 16);
+                o[1] = clamp8((yy + 32768) >> 16);
+                o[2] = clamp8(((U - y0) * kY + 32768) >> 16);
+            } else {
+                o[0] = clamp8((yy + kRv * v + 32768) >> 16);
+                o[1] = clamp8((yy - kGu * u - kGv * v + 32768) >> 16);
+                o[2] = clamp8((yy + kBu * u + 32768) >> 16);
+            }
             o[3] = 255;
             o += 4;
         }
@@ -184,10 +203,28 @@ static uint8_t* toRgba(const Dav1dPicture* p) {
     return out;
 }
 
+/* The kept picture, frame i's, as RGBA bytes; NULL and err when toRgba refuses it. */
+static uint8_t* keptRgba(const MovieVideo* v, int i, int* w, int* h, char* err, size_t errCap) {
+    uint8_t* rgba = toRgba(&v->pic);
+    *w = v->pic.p.w;
+    *h = v->pic.p.h;
+    if (rgba == NULL) {
+        snprintf(err, errCap, "frame %d: a picture of %d x %d (at most %d a side, %u pixels), or no memory", i, *w, *h,
+                 MOVIE_PACK_MAX_SIDE, MOVIE_PACK_MAX_PIXELS);
+    }
+    return rgba;
+}
+
 uint8_t* movieVideoDecode(MovieVideo* v, int i, int* w, int* h, char* err, size_t errCap) {
     if (i < 0 || i >= v->webm.frames) {
         snprintf(err, errCap, "frame %d is not in the video", i);
         return NULL;
+    }
+    /* the last picture again (a video slower than the movie, or past its end),
+     * or one passed on the way to a frame without a picture: the decoder stays
+     * where it is */
+    if (v->pic.data[0] != NULL && v->pic.m.timestamp == i) {
+        return keptRgba(v, i, w, h, err, errCap);
     }
     /* out of order, or a keyframe between: start again from the keyframe before i */
     int key = i;
@@ -223,22 +260,13 @@ uint8_t* movieVideoDecode(MovieVideo* v, int i, int* w, int* h, char* err, size_
         memset(&pic, 0, sizeof(pic));
         int r = dav1d_get_picture(v->dec, &pic);
         if (r == 0) {
-            int64_t t = pic.m.timestamp;
-            uint8_t* rgba = NULL;
-            if (t == i) {
-                rgba = toRgba(&pic);
-                *w = pic.p.w;
-                *h = pic.p.h;
+            /* kept in the last one's place, its reference with it */
+            dav1d_picture_unref(&v->pic);
+            v->pic = pic;
+            if (pic.m.timestamp == i) {
+                return keptRgba(v, i, w, h, err, errCap);
             }
-            dav1d_picture_unref(&pic);
-            if (t == i) {
-                if (rgba == NULL) {
-                    snprintf(err, errCap, "frame %d: a picture of %d x %d (at most %d a side, %u pixels), or no memory",
-                             i, *w, *h, MOVIE_PACK_MAX_SIDE, MOVIE_PACK_MAX_PIXELS);
-                }
-                return rgba;
-            }
-            if (t > i) {
+            if (pic.m.timestamp > i) {
                 break; /* passed it (a frame without a picture) */
             }
         } else if (r != DAV1D_ERR(EAGAIN)) {

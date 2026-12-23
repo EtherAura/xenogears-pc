@@ -211,42 +211,68 @@ def name_report(text: str, folders) -> str:
 # ---- keep ----------------------------------------------------------------------------------------
 
 def keep(apk: Path, libs: Path, into: Path) -> int:
+    from contextlib import ExitStack
+    from tempfile import TemporaryDirectory
+
     known = index([libs])
     into.mkdir(parents=True, exist_ok=True)
     objcopy = llvm_tool("llvm-objcopy")
     kept, missing = [], []
-    with zipfile.ZipFile(apk) as z:
-        for entry in sorted(z.namelist()):
-            parts = entry.split("/")
-            if len(parts) != 3 or parts[0] != "lib" or not parts[2].endswith(".so"):
-                continue
-            abi, name = parts[1], parts[2]
-            bid = build_id(io.BytesIO(z.read(entry)))
-            if bid is None:
-                missing.append(f"{entry}: no build ID")
-                continue
-            source = known.get(bid)
-            if source is None:
-                missing.append(f"{entry}: no library with build ID {bid} under {libs}")
-                continue
-            out = into / abi / f"{name}.debug"
-            out.parent.mkdir(parents=True, exist_ok=True)
-            subprocess.run([objcopy, "--only-keep-debug", "--compress-debug-sections=zstd", str(source), str(out)],
-                           check=True, timeout=TIMEOUT)
-            if file_build_id(out) != bid:
-                missing.append(f"{entry}: {out.name} lost its build ID")
-                out.unlink()
-                continue
-            kept.append(f"{bid} {abi}/{name}.debug\n")
-    if missing:
-        for why in missing:
-            print(f"android_symbolize.py: {why}", file=sys.stderr)
-        return 1
-    if not kept:
-        print(f"android_symbolize.py: {apk} holds no library", file=sys.stderr)
-        return 1
-    with open(into / INDEX, "a", encoding="utf-8") as f:
-        f.writelines(kept)
+    # Let objcopy create the files with its usual permissions. Neither staged files
+    # nor backups have a suffix that index() would find after an interrupted run.
+    with TemporaryDirectory(dir=into, prefix=".keep-") as staging:
+        with zipfile.ZipFile(apk) as z:
+            for i, entry in enumerate(sorted(z.namelist())):
+                parts = entry.split("/")
+                if len(parts) != 3 or parts[0] != "lib" or not parts[2].endswith(".so"):
+                    continue
+                abi, name = parts[1], parts[2]
+                bid = build_id(io.BytesIO(z.read(entry)))
+                if bid is None:
+                    missing.append(f"{entry}: no build ID")
+                    continue
+                source = known.get(bid)
+                if source is None:
+                    missing.append(f"{entry}: no library with build ID {bid} under {libs}")
+                    continue
+                out = into / abi / f"{name}.debug"
+                staged = Path(staging) / f"{i}.new"
+                subprocess.run([objcopy, "--only-keep-debug", "--compress-debug-sections=zstd", str(source), str(staged)],
+                               check=True, timeout=TIMEOUT)
+                if file_build_id(staged) != bid:
+                    missing.append(f"{entry}: {out.name} lost its build ID")
+                    continue
+                kept.append((staged, out, f"{bid} {abi}/{out.name}\n"))
+        if missing:
+            for why in missing:
+                print(f"android_symbolize.py: {why}", file=sys.stderr)
+            return 1
+        if not kept:
+            print(f"android_symbolize.py: {apk} holds no library", file=sys.stderr)
+            return 1
+
+        # Undo each change in reverse order unless the index append also closes cleanly.
+        with ExitStack() as undo:
+            for staged, out, _ in kept:
+                if not out.parent.exists():
+                    out.parent.mkdir()
+                    undo.callback(out.parent.rmdir)
+                if out.is_file() or out.is_symlink():
+                    backup = staged.with_suffix(".old")
+                    out.replace(backup)
+                    undo.callback(backup.replace, out)
+                staged.replace(out)
+                undo.callback(out.unlink)
+
+            listing = into / INDEX
+            existed = listing.exists()
+            if not existed:
+                undo.callback(listing.unlink, missing_ok=True)
+            with open(listing, "a", encoding="utf-8") as f:
+                if existed:
+                    undo.callback(os.truncate, listing, listing.stat().st_size)
+                f.writelines(line for _, _, line in kept)
+            undo.pop_all()
     print(f"android_symbolize.py: symbols of {len(kept)} libraries kept in {into}")
     return 0
 

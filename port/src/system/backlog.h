@@ -15,19 +15,18 @@
  * nor are the extras' sandboxes. A text the same as the one before it (the
  * world map's place names, a line said again) is kept once.
  *
- * A field text whose window showed a portrait keeps that face too: copied
- * from VRAM (gpuReadVram, as the window's quad samples it: its CLUT, mirrored
- * when the window put it on the right) when the text's first glyph makes its
- * entry, once per portrait (backlogFaceCount), so the bug fixes' portrait
- * (pcGameplayPortraitTim, applied before the upload) is as shown. A portrait
+ * A field text or a battle's story line whose window showed a portrait keeps
+ * that face too: copied from VRAM (gpuReadVram, as the window's quad samples
+ * it: its CLUT, mirrored when the window put it on the right) when the text's
+ * first glyph makes its entry, once per portrait on each of the two screens
+ * (backlogFaceCount), so the bug fixes' portrait (pcGameplayPortraitTim,
+ * applied before the field's upload) is as shown. A portrait
  * set's picture, which replaces the face only as the quad draws, is looked
  * up by the same keys (portraitPackImage) and kept in its place. After the
  * player switches or reloads the portrait sets (PortraitPackStats.generation
  * moves), each face is made again from the new set the next time its
  * portrait shows, in the same memory: entries keep a good pointer, and show
  * it as the current set draws it.
- * The battle's story lines (battleDialogLoadPortrait) do not report theirs
- * yet: they would call pcBacklogPortrait the same way with their quad's.
  *
  * Host state: what the player saw, never in a save state. The game thread
  * only (the printer, the movie's frames, and the menu that shows it, which
@@ -60,11 +59,12 @@ typedef struct {
 } BacklogEntry;
 
 /* A field window's portrait (src/field createDialogWindow): 64x64 at the
- * window's left, its text 0x44 pixels right of it (the game's own offset). */
+ * window's left, its text 0x44 pixels right of it (the game's own offset). A
+ * battle's is drawn in the backlog the same way. */
 #define BACKLOG_FACE 64
 #define BACKLOG_FACE_TEXT 0x44
 
-/* The faces copied so far (one per portrait id and the way it was shown):
+/* The faces copied so far (one per screen, portrait id and the way it was shown):
  * how many, for the tests. Emptied with the backlog (backlogClear). */
 int backlogFaceCount(void);
 

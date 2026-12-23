@@ -320,6 +320,68 @@ int main(int argc, char** argv) {
     EXPECT(refused != NULL && memcmp(refused, plain, (size_t)w * h * 3) == 0);
     free(refused);
 
+    /* a LUT whose PNG declares a chunk past the end of its file (xg-pj28), refused before SDL's
+     * reader (its error would be another); the same file whole loads before and after */
+    char small[1200], smallPreset[1200];
+    snprintf(small, sizeof(small), "%s/small.png", dir);
+    snprintf(smallPreset, sizeof(smallPreset), "%s/small.slangp", dir);
+    SDL_Surface* square = SDL_CreateSurface(4, 4, SDL_PIXELFORMAT_RGB24);
+    EXPECT(square != NULL && SDL_FillSurfaceRect(square, NULL, SDL_MapSurfaceRGB(square, 128, 255, 64)) &&
+           SDL_SavePNG(square, small));
+    SDL_DestroySurface(square);
+    pf = fopen(smallPreset, "w");
+    EXPECT(pf != NULL);
+    if (pf != NULL) {
+        fprintf(pf, "shaders = 2\nshader0 = %s\nscale_type0 = source\nscale0 = 2.0\n", fixture("double.slang"));
+        fprintf(pf, "shader1 = %s\ntextures = Tint\nTint = small.png\n", fixture("tint.slang"));
+        fprintf(pf, "parameters = ROW_DARK\nROW_DARK = 0.0\n");
+        fclose(pf);
+    }
+    EXPECT(shaderChainSetPath(smallPreset) && shaderChainPasses() == 2);
+    uint8_t* whole = present(&w, &h);
+    ok = whole != NULL;
+    for (int i = 0; ok && i < POINTS; i++) {
+        size_t k = ((size_t)py[i] * w + px[i]) * 3;
+        for (int c = 0; c < 3; c++) {
+            ok &= near(whole[k + c], (int)lroundf(plain[k + c] * lut[c] / 255.0f), 1);
+        }
+    }
+    EXPECT(ok);
+    free(whole);
+    size_t bytes = 0, idat = 8;
+    uint8_t* png = SDL_LoadFile(small, &bytes);
+    while (png != NULL && idat + 12 <= bytes && memcmp(png + idat + 4, "IDAT", 4) != 0) {
+        idat += 12 + ((size_t)png[idat] << 24 | png[idat + 1] << 16 | png[idat + 2] << 8 | png[idat + 3]);
+    }
+    int found = png != NULL && idat + 12 <= bytes;
+    EXPECT(found);
+    if (found) {
+        uint8_t length[4];
+        uint32_t past = (uint32_t)(bytes - idat); /* the chunk's data would end 8 bytes past the file */
+        memcpy(length, png + idat, 4);
+        for (int i = 0; i < 4; i++) {
+            png[idat + i] = (uint8_t)(past >> (24 - 8 * i));
+        }
+        EXPECT(SDL_SaveFile(small, png, bytes));
+        EXPECT(!shaderChainSetPath(smallPreset));
+        EXPECT(strstr(shaderChainError(), "texture Tint (") != NULL &&
+               strstr(shaderChainError(), "runs past the end of the file") != NULL);
+        refused = present(&w, &h);
+        EXPECT(refused != NULL && memcmp(refused, plain, (size_t)w * h * 3) == 0);
+        free(refused);
+        /* a file of another kind under the same name: said to be one */
+        static const char words[] = "This is a text file, not a picture of any kind.\n";
+        EXPECT(SDL_SaveFile(small, words, sizeof(words) - 1));
+        EXPECT(!shaderChainSetPath(smallPreset));
+        EXPECT(strstr(shaderChainError(), "texture Tint (") != NULL &&
+               strstr(shaderChainError(), "not a PNG or JPEG file") != NULL);
+        memcpy(png + idat, length, 4);
+        EXPECT(SDL_SaveFile(small, png, bytes));
+        EXPECT(shaderChainSetPath(smallPreset) && shaderChainPasses() == 2 && shaderChainError()[0] == '\0');
+    }
+    SDL_free(png);
+    shaderChainSetPath(""); /* no chain loaded, as after the refusals above */
+
     /* every Vulkan call the chain checks refused in turn (XG_TEST_SHADER_FAIL=N, from the load
      * on): the load fails, or the preset turns itself off at its first picture, with an error and
      * the plain picture from then on; past the last call, the preset draws as above */

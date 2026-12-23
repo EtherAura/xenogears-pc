@@ -74,6 +74,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import zlib
 from email.utils import formatdate
 from pathlib import Path
 
@@ -115,11 +116,18 @@ def ar_members(data: bytes) -> dict[str, bytes]:
     if data[:8] != b"!<arch>\n":
         raise RepoError("not a Debian package (no ar header)")
     members, at = {}, 8
-    while at + 60 <= len(data):
+    first_control = None
+    while at < len(data):
         head = data[at:at + 60]
+        if len(head) < 60:
+            raise RepoError("an incomplete ar member header")
         if head[58:60] != b"`\n":
             raise RepoError("a damaged ar member header")
         name = head[:16].decode("ascii", "replace").strip().rstrip("/")
+        if name.startswith("control.tar"):
+            if first_control is not None:
+                raise RepoError(f"duplicate control member {name} after {first_control}")
+            first_control = name
         try:
             size = int(head[48:58].decode("ascii").strip())
         except ValueError as error:
@@ -144,6 +152,8 @@ def control_text(deb: bytes, package_name: str) -> str:
                 raw = gzip.decompress(body)
             except EOFError as error:
                 raise RepoError(f"{package_name}: truncated {name}") from error
+            except (zlib.error, gzip.BadGzipFile) as error:
+                raise RepoError(f"{package_name}: damaged {name}") from error
         elif name == "control.tar.xz":
             try:
                 raw = lzma.decompress(body)
@@ -154,15 +164,21 @@ def control_text(deb: bytes, package_name: str) -> str:
                 from compression import zstd  # Python 3.14
             except ImportError as error:
                 raise RepoError("control.tar.zst needs Python 3.14's compression.zstd") from error
-            raw = zstd.decompress(body)
+            try:
+                raw = zstd.decompress(body)
+            except zstd.ZstdError as error:
+                raise RepoError(f"{package_name}: damaged {name}") from error
         elif name == "control.tar":
             raw = body
         else:
             raise RepoError(f"a control member of an unknown kind ({name})")
-        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar:
-            for member in tar:
-                if member.isfile() and member.name.removeprefix("./") == "control":
-                    return tar.extractfile(member).read().decode("utf-8")
+        try:
+            with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar:
+                for member in tar:
+                    if member.isfile() and member.name.removeprefix("./") == "control":
+                        return tar.extractfile(member).read().decode("utf-8")
+        except tarfile.ReadError as error:
+            raise RepoError(f"{package_name}: damaged {name}") from error
         raise RepoError("the control archive has no control file")
     raise RepoError("the package has no control archive")
 
@@ -251,6 +267,13 @@ def write_new(path: Path, data: bytes, mode: int = 0o644) -> None:
 
 # ---- GnuPG ------------------------------------------------------------------------------------------
 
+def require_passphrase() -> str:
+    phrase = os.environ.get(PASSPHRASE)
+    if not phrase:
+        raise RepoError(f"set {PASSPHRASE}: the key's passphrase")
+    return phrase
+
+
 def gpg(home: Path, *args, data: bytes | None = None, secret: bool = False) -> subprocess.CompletedProcess:
     tool = shutil.which("gpg")
     if not tool:
@@ -258,9 +281,7 @@ def gpg(home: Path, *args, data: bytes | None = None, secret: bool = False) -> s
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "GNUPGHOME": str(home), "LC_ALL": "C"}
     argv = [tool, "--homedir", str(home), "--batch", "--no-tty"]
     if secret:
-        phrase = os.environ.get(PASSPHRASE)
-        if not phrase:
-            raise RepoError(f"set {PASSPHRASE}: the key's passphrase")
+        phrase = require_passphrase()
         argv += ["--pinentry-mode", "loopback", "--passphrase-fd", "0"]
         data = phrase.encode() + b"\n" + (data or b"")
     try:
@@ -398,6 +419,7 @@ def main(argv: list[str] | None = None) -> int:
             home = a.gnupg_home
             if home.exists() and any(home.iterdir()):
                 raise RepoError(f"{home} is not empty; nothing is overwritten")
+            require_passphrase()
             home.mkdir(mode=0o700, parents=True, exist_ok=True)
             os.chmod(home, 0o700)
             try:

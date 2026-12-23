@@ -20,9 +20,14 @@
 static int features, toggles;
 int padCameraFeatures(void) { return features; }
 void padFirstPerson(void) { toggles++; }
-static int menuOpen, menuToggles;
+static int menuOpen, menuToggles, hotkeyPresses;
 int uiIsOpen(void) { return menuOpen; }
 void uiRequestToggle(void) { menuToggles++; }
+void padHotkey(int scancode, int mod) {
+    (void)scancode;
+    (void)mod;
+    hotkeyPresses++;
+}
 
 static int checks, failures;
 static char context[160];
@@ -432,6 +437,32 @@ int main(void) {
     finger(SDL_EVENT_FINGER_UP, 0, row->x, row->y);
     n = touchControls(cs, 32, W, H);
     EXPECT(find(cs, n, TOUCH_HOTKEY) != NULL);
+
+    /* Cancel the pad and its mouse together. Even lifts delivered later in gameplay
+     * must leave the menu, the hotkey and the open row alone. */
+    {
+        snprintf(context, sizeof context, "cancel all touches");
+        const TouchControl* held[] = {find(cs, n, TOUCH_CROSS), find(cs, n, TOUCH_MENU),
+                                      find(cs, n, TOUCH_HOTKEY), row};
+        CHECK(held[0] && held[1] && held[2]);
+        menuOpen = 1;
+        EXPECT(menuMouse(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_TOUCH_MOUSEID, held[0]->x, held[0]->y, 1) == 1);
+        for (int i = 0; i < 4; i++)
+            EXPECT(menuFinger(SDL_EVENT_FINGER_DOWN, i, held[i]->x, held[i]->y) == 1);
+        EXPECT(touchVBlank() == B_CROSS);
+        EXPECT(menuMouse(SDL_EVENT_MOUSE_MOTION, SDL_TOUCH_MOUSEID, W / 2, H / 2, 1) == 1);
+        touchCancelAll();
+        EXPECT(!touchButtonHeld("cross") && touchVBlank() == 0);
+        EXPECT(menuMouse(SDL_EVENT_MOUSE_MOTION, SDL_TOUCH_MOUSEID, W / 2, H / 2, 1) == 0);
+        EXPECT(menuMouse(SDL_EVENT_MOUSE_BUTTON_UP, SDL_TOUCH_MOUSEID, W / 2, H / 2, 0) == 0);
+        menuOpen = 0;
+        finger(SDL_EVENT_FINGER_MOTION, 0, held[0]->x, held[0]->y);
+        EXPECT(touchVBlank() == 0);
+        for (int i = 0; i < 4; i++) finger(SDL_EVENT_FINGER_UP, i, held[i]->x, held[i]->y);
+        EXPECT(touchVBlank() == 0 && menuToggles == 0 && hotkeyPresses == 0);
+        n = touchControls(cs, 32, W, H);
+        EXPECT(find(cs, n, TOUCH_HOTKEY) != NULL);
+    }
     for (int layout = 0; layout < 2; layout++) {
         touchSetLayout(layout);
         for (unsigned s = 0; s < sizeof screens / sizeof screens[0]; s++) {

@@ -14,6 +14,8 @@
 //                            kind) in perf-<date>-<time>.log beside
 //                            settings.ini, and a summary at its end (also
 //                            shown in the menu)
+//   the diagnostic ZIP       a local export of runtime counters and settings,
+//                            with recent samples when timing is active
 //   the audio meter          the output's queue, target and underruns
 //                            (port/src/spu/output.c)
 //   the packs page           every pack library (texture-packs, sprite-packs,
@@ -41,6 +43,11 @@
 #include <time.h>
 
 #include <algorithm>
+#include <atomic>
+#include <iomanip>
+#include <locale>
+#include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -52,15 +59,19 @@
 #include "options.h"
 #include "skin.h"
 #include "ui.h"
+#include "ui_buildinfo.h"
 
 extern "C" {
+#include "cd/cd.h"
 #include "gpu/gpu.h"
 #include "gpu/portrait_pack.h"
 #include "pc_wide.h"
 #include "spu/output.h"
+#include "system/backup.h"
 #include "system/cputime.h"
 #include "system/engine.h"
 #include "system/hw.h"
+#include "system/release.h"
 #include "system/settings.h"
 // port/src/gpu/texture.h (the GPU layer's internal header): a library read again from its settings.
 void texturePackShutdown(void);
@@ -75,6 +86,7 @@ namespace {
 
 constexpr int SPU_HZ = 44100;
 constexpr int RING = 512; // vblanks kept (the overlay's second at up to ~500 Hz)
+constexpr Hotkey reportKey{SDL_SCANCODE_F2, HOTKEY_SHIFT, "Shift+F2"};
 const char* const modeNames[PC_WIDE_KINDS] = {"kernel", "field", "battle", "worldmap", "battling", "menu", "movie"};
 
 // ---- the state ----------------------------------------------------------------------------
@@ -83,6 +95,7 @@ struct Sample {
     CpuTimingFrame f;
     double gpu;
     bool gpuValid;
+    int field, mode;
     uint64_t gameLoads, celLate; // the pack's counts so far (TexturePackStats)
 };
 
@@ -117,6 +130,7 @@ struct State {
     std::string logError;
 };
 State s;
+std::atomic_bool savingReport{false};
 
 enum { COL_WALL = CPU_KINDS, COL_CPU, COL_GAME, COL_RUNQ, COL_IDLE, COL_LATE, COL_GPU };
 
@@ -131,6 +145,7 @@ void readKeys() {
 void applyTiming() {
     bool want = s.overlay || s.log != nullptr;
     if (want != s.timing) {
+        if (want) s.ringCount = 0;
         cpuTimingRequest(want ? 1 : 0);
         s.timing = want;
     }
@@ -142,11 +157,21 @@ void applyTiming() {
 
 void writeLine(const Sample& x);
 
+int currentField() {
+    return gpuTextureField != nullptr ? gpuTextureField() : -1;
+}
+
+const char* modeName(int mode) {
+    return mode >= 0 && mode < PC_WIDE_KINDS ? modeNames[mode] : "unknown";
+}
+
 // cputime.c, at each vblank while its timing runs.
 void onFrame(const CpuTimingFrame* f) {
     if ((s.overlay || s.log != nullptr) && !s.gpuCollect) s.gpuCollect = gvkGpuTimingCollect(1) != 0;
     Sample& x = s.ring[s.ringPos];
     x.f = *f;
+    x.field = currentField();
+    x.mode = pcWideGetMode();
     double kinds[8];
     x.gpuValid = s.gpuCollect && gvkGpuTimingLast(&x.gpu, kinds, 8);
     if (!x.gpuValid) x.gpu = 0;
@@ -257,15 +282,13 @@ void writeLine(const Sample& x) {
     const CpuTimingFrame& f = x.f;
     SpuOutputLevels a;
     spuOutputLevels(&a);
-    int field = gpuTextureField != nullptr ? gpuTextureField() : -1;
-    int mode = pcWideGetMode();
     fprintf(s.log, "%u %.3f %.3f %.3f", f.vblank, f.wall, f.cpu, f.game);
     for (int k = 0; k < CPU_KINDS; k++) fprintf(s.log, " %.3f", f.ms[k]);
     fprintf(s.log, " %.3f %.3f %.3f", f.runq, f.idle, f.late);
     if (x.gpuValid) fprintf(s.log, " %.3f", x.gpu);
     else fputs(" -", s.log);
-    fprintf(s.log, " %.1f %.1f %d %d %d %d %s\n", framesMs(a.queued), framesMs(a.target), f.dry, f.cut, f.starved, field,
-            mode >= 0 && mode < PC_WIDE_KINDS ? modeNames[mode] : "?");
+    fprintf(s.log, " %.1f %.1f %d %d %d %d %s\n", framesMs(a.queued), framesMs(a.target), f.dry, f.cut, f.starved, x.field,
+            x.mode >= 0 && x.mode < PC_WIDE_KINDS ? modeName(x.mode) : "?");
     s.logVblanks++;
     for (int k = 0; k < CPU_KINDS; k++) s.cols[k].add(f.ms[k], f.vblank);
     s.cols[COL_WALL].add(f.wall, f.vblank);
@@ -283,6 +306,80 @@ void writeLine(const Sample& x) {
     double q = framesMs(a.queued);
     s.logQueueSum += q;
     if (s.logVblanks == 1 || q < s.logQueueMin) s.logQueueMin = q;
+}
+
+// Only these runtime values go into a shareable report. Raw logs, settings
+// files, pack names, local paths and player data can identify the player or
+// contain their own game data.
+std::string diagnosticReport() {
+    int width = 0, height = 0;
+    if (SDL_Window* win = window()) SDL_GetWindowSizeInPixels(win, &width, &height);
+    const char* version = releaseVersion();
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << "Project Exodus diagnostic report v1\n"
+        << "release=" << (version[0] != '\0' ? version : "development") << "\nbuild_revision=" << XG_BUILD_REV
+        << "\nengine=" << engineName(engineThis())
+        << "\nplatform=" << SDL_GetPlatform() << "\nlogical_cpus=" << SDL_GetNumLogicalCPUCores()
+        << "\nram_mib=" << SDL_GetSystemRAM() << "\nvulkan=" << sectionsVulkanDevice()
+        << "\ndisc_region=" << (cdDiscSectorCount() == 0 ? "unknown" : cdDiscIsJapanese() ? "JP" : "US")
+        << "\ndisc_number=" << cdBootDiscNumber()
+        << "\nfield=" << currentField() << "\nmode=" << modeName(pcWideGetMode()) << "\nvblank=" << hwVSyncCount()
+        << "\nwindow_pixels=" << width << 'x' << height << "\naspect=" << presentAspectText()
+        << "\nrender_scale=" << hiresScaleNow() << "\nscene_scale=" << hiresSceneScaleNow()
+        << "\nscene_msaa=" << hiresSceneMsaaNow() << "\nreplacements_shown=" << textureReplacementsShown() << '\n';
+    TexturePackStats packs;
+    texturePackStats(&packs);
+    SpuOutputLevels audio;
+    spuOutputLevels(&audio);
+    out << "pack_enabled=" << packs.enabled << "\npack_entries=" << packs.entries << "\npack_bytes=" << packs.bytes
+        << "\npack_loads=" << packs.loads << "\npack_evictions=" << packs.evictions
+        << "\npack_game_thread_loads=" << packs.gameThreadLoads << "\npack_page_waits=" << packs.pageWaits
+        << "\npack_page_wait_us=" << packs.pageWaitUs << "\npack_page_native_fallbacks=" << packs.pageNative << '\n'
+        << std::fixed << std::setprecision(3)
+        << "audio_open=" << audio.open << "\naudio_queue_ms=" << framesMs(audio.queued)
+        << "\naudio_target_ms=" << framesMs(audio.target) << "\naudio_underruns=" << spuOutputStarved() << '\n';
+
+    const int count = s.timing ? s.ringCount : 0;
+    out << "\nrecent_timing_samples=" << count << '\n';
+    if (count == 0) {
+        out << "Enable the performance overlay or record a performance log before reproducing an issue to include timings.\n";
+        return out.str();
+    }
+    out << "vblank\tfield\tmode\twall_ms\tcpu_ms\tgame_ms\tload_ms\tgpu_ms\tgpu_wait_ms\taudio_underruns\n";
+    for (int i = 0; i < count; i++) {
+        const Sample& x = s.ring[(s.ringPos - count + i + RING) % RING];
+        const CpuTimingFrame& f = x.f;
+        out << f.vblank << '\t' << x.field << '\t' << modeName(x.mode) << '\t' << f.wall << '\t' << f.cpu
+            << '\t' << f.game << '\t' << f.ms[CPU_LOAD] << '\t';
+        if (x.gpuValid) out << x.gpu;
+        out << '\t' << f.ms[CPU_GPUWAIT] << '\t' << f.starved << '\n';
+    }
+    return out.str();
+}
+
+void SDLCALL reportSaved(void*) {
+    presentNotice(N_("Diagnostic ZIP saved"));
+}
+
+void SDLCALL reportFailed(void*) {
+    presentNotice(N_("Could not save diagnostic ZIP"));
+}
+
+void SDLCALL reportChosen(void* data, const char* const* files, int) {
+    std::unique_ptr<std::string> report(static_cast<std::string*>(data));
+    if (files == nullptr) SDL_RunOnMainThread(reportFailed, nullptr, false);
+    else if (files[0] != nullptr) {
+        bool ok = backupWriteReport(files[0], report->data(), report->size()) != 0;
+        SDL_RunOnMainThread(ok ? reportSaved : reportFailed, nullptr, false);
+    }
+    savingReport = false;
+}
+
+void saveDiagnosticReport() {
+    if (savingReport.exchange(true)) return;
+    static const SDL_DialogFileFilter filter[] = {{"ZIP", "zip"}};
+    SDL_ShowSaveFileDialog(reportChosen, new std::string(diagnosticReport()), window(), filter, 1, "xenogears-diagnostics.zip");
 }
 
 void startLog() {
@@ -389,7 +486,8 @@ void replacementsRow() {
     int c = dropdown("##diag_ab", names, 2, v);
     if (c != v) setReplacements(c == 0);
     hint("Every texture, sprite, lettering, HUD and portrait replacement off and on again in place (nothing is "
-         "reloaded), to compare with the original pictures. Hotkey: %s (replacements_ab_key).", s.abKey.text);
+         "reloaded), to compare with the original pictures. Hotkey: %s (replacements_ab_key).",
+         hotkeyLabel(s.abKey).text);
 }
 
 void audioRows() {
@@ -465,6 +563,10 @@ extern "C" int diagnosticsHotkey(int scancode, int mod) {
         setReplacements(!textureReplacementsShown());
         return 1;
     }
+    if (hotkeyMatches(reportKey, scancode, mod)) {
+        saveDiagnosticReport();
+        return 1;
+    }
     return 0;
 }
 
@@ -516,7 +618,7 @@ void diagnosticsPerfRows() {
     if (opt::specRow("perf_overlay")) {
         hint("Over the game while this menu is closed: the last second's frame time, the CPU's time and its parts, "
              "the GPU's time and the wait for it, the audio queue, underruns and the pack decodes. Hotkey: %s "
-             "(perf_overlay_key).", s.overlayKey.text);
+             "(perf_overlay_key).", hotkeyLabel(s.overlayKey).text);
     }
     if (opt::settingRow("perf_log_key")) {
         char label[96];
@@ -534,8 +636,10 @@ void diagnosticsPerfRows() {
             hint("%s", s.logError.c_str());
         }
         hint("Every vblank's timing, GPU time, audio queue, field and screen in perf-<date>.log beside settings.ini, "
-             "with a summary when it stops. Hotkey: %s (perf_log_key).", s.logKey.text);
+             "with a summary when it stops. Hotkey: %s (perf_log_key).", hotkeyLabel(s.logKey).text);
     }
+    if (ImGui::Button(tr("Save diagnostic ZIP"))) saveDiagnosticReport();
+    hint("Shift+F2. Includes runtime settings and recent timings if the overlay or log is on. Saved locally.");
     audioRows();
     replacementsRow();
 }

@@ -713,6 +713,22 @@ void feedButtons(bool quiet) {
     io.AddKeyAnalogEvent(ImGuiKey_GamepadRStickDown, stick > 0, stick > 0 ? stick : 0.0f);
 }
 
+// Extras took the window's events, including releases that F1 never saw.
+void restoreInputAfterExtras() {
+    ImGuiIO& io = ImGui::GetIO();
+    io.ClearEventsQueue();
+    io.ClearInputKeys();
+    io.ClearInputMouse();
+    SDL_CaptureMouse(false);
+    touchCancelAll();
+    int count = 0;
+    const bool* keys = SDL_GetKeyboardState(&count);
+    std::fill_n(keyHeld, SDL_SCANCODE_COUNT, false);
+    std::copy_n(keys, std::min(count, (int)SDL_SCANCODE_COUNT), keyHeld);
+    feedButtons(true);
+    st.padQuiet = true;
+}
+
 // Nothing of the buttons left held in ImGui (the menu closes).
 void releaseButtons() {
     for (int i = 0; i < NAV_BUTTONS; i++) {
@@ -2449,6 +2465,7 @@ void suspend(bool menuOpen) {
 
 bool initializeOpen() {
     st.open = true;
+    mouseCancelInput(); // The menu or Extras can take a release the game will never see.
     st.closing = false;
     st.leaving = false;
     st.motionFrame = menuMotion::OPENING_FRAMES;
@@ -2583,18 +2600,7 @@ void run() {
             if (result < 0) {
                 st.extrasFailed = true;
             } else {
-                // Extras handled events while Settings was paused. Restore the
-                // arc and forget input that was released in the other context.
-                ImGuiIO& io = ImGui::GetIO();
-                io.ClearEventsQueue();
-                io.ClearInputKeys();
-                io.ClearInputMouse();
-                int count = 0;
-                const bool* keys = SDL_GetKeyboardState(&count);
-                std::fill_n(keyHeld, SDL_SCANCODE_COUNT, false);
-                std::copy_n(keys, std::min(count, (int)SDL_SCANCODE_COUNT), keyHeld);
-                feedButtons(true);
-                st.padQuiet = true;
+                restoreInputAfterExtras();
                 st.enterContent = st.restoreContent = st.inContent = st.opened = false;
                 st.focusSections = true;
                 if (result > 0) st.closing = true;
@@ -2646,6 +2652,10 @@ void run() {
 } // namespace
 
 #ifdef XG_UI_SEARCH_TEST
+void searchTestRestoreInputAfterExtras() {
+    restoreInputAfterExtras();
+}
+
 void resetSearchTestMenu() {
     st = {};
     st.ready = true; // The fixture has initialized the ImGui and SDL backends.

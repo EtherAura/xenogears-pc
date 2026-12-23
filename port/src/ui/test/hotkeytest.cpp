@@ -1,16 +1,92 @@
 // parseHotkey: the settings.ini text of a hotkey (perf_overlay_key,
-// present_shader_next_key...) to its key and modifiers, and hotkeyMatches
-// against SDL keyboard input.
+// present_shader_next_key...) to its key and modifiers, hotkeyMatches against
+// SDL keyboard input, and hotkeyLabel: the hotkey as the menu shows it, the
+// key's name in the menu's language (a stand-in for l10n.cpp here).
 
 #include "ui/hotkey.h"
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace {
 
 int failures = 0;
+
+// The stand-in's language: English, or a made-up one with these key names.
+bool translated = false;
+std::string longName; // Home's name in it
+int lookups = 0;
+std::string askedContext, askedText; // the last lookup
+
+const char* const madeUpNames[][2] = {
+    {"Insert", "挿入キー"},
+    {"PageUp", "Página ↑"},
+    {"Keypad +/-", "Clé ±"},
+    {"F5", "Ф5"},
+};
+
+} // namespace
+
+// (l10n.h) As l10n.cpp's: the chosen language's text in the sense, else the English.
+// Other senses have other words, the modifiers' and "none" too: none may show.
+extern "C" const char* l10nTextIn(const char* context, const char* english) {
+    lookups++;
+    askedContext = context;
+    askedText = english;
+    if (!translated) return english;
+    if (askedContext != "key") return "(another sense)";
+    if (askedText == "Home") return longName.c_str();
+    for (const auto& name : madeUpNames) {
+        if (askedText == name[0]) return name[1];
+    }
+    return "(no such key)";
+}
+
+namespace {
+
+void check(bool ok, const char* what) {
+    if (ok) return;
+    std::fprintf(stderr, "ui_hotkeytest: %s\n", what);
+    failures++;
+}
+
+// The label made now: its text, and one lookup, of the key's SDL name in the sense "key" (none for no key).
+void expectLabel(const menu::Hotkey& hotkey, const char* shown) {
+    lookups = 0;
+    askedContext.clear();
+    askedText.clear();
+    const menu::HotkeyLabel label = menu::hotkeyLabel(hotkey);
+    const bool named = hotkey.key != SDL_SCANCODE_UNKNOWN;
+    const bool asked = lookups == (named ? 1 : 0) && askedContext == (named ? "key" : "") &&
+                       askedText == (named ? SDL_GetScancodeName(hotkey.key) : "");
+    if (asked && std::strcmp(label.text, shown) == 0) return;
+    std::fprintf(stderr,
+                 "ui_hotkeytest: hotkeyLabel(\"%s\") %s gave \"%s\", expected \"%s\" (%d lookups, the last \"%s\" in "
+                 "the sense \"%s\")\n",
+                 hotkey.text, translated ? "translated" : "in English", label.text, shown, lookups, askedText.c_str(),
+                 askedContext.c_str());
+    failures++;
+}
+
+// A name too long for the label, of one repeated character after `pad` ASCII ones (so that the
+// cut falls on each of its bytes in turn): cut after a whole character, and no sooner than needed.
+void expectCut(const char* character, size_t pad) {
+    const std::string prefix = "Ctrl+Alt+Shift+" + std::string(pad, 'x');
+    const size_t size = std::strlen(character);
+    longName = std::string(pad, 'x');
+    while (longName.size() < 2 * sizeof(menu::HotkeyLabel::text)) longName += character;
+    const menu::HotkeyLabel label = menu::hotkeyLabel(menu::parseHotkey("Ctrl+Alt+Shift+Home", "F10"));
+    const size_t length = SDL_strnlen(label.text, sizeof(label.text));
+    const size_t room = sizeof(label.text) - 1;
+    std::string whole = prefix;
+    while (whole.size() + size <= room) whole += character;
+    if (length <= room && whole == label.text) return;
+    std::fprintf(stderr, "ui_hotkeytest: a long name of \"%s\" after %zu letters was cut to %zu bytes, expected %zu\n",
+                 character, pad, length, whole.size());
+    failures++;
+}
 
 void expect(const char* text, const char* def, SDL_Scancode key, int mods, const char* shown) {
     menu::Hotkey h = menu::parseHotkey(text, def);
@@ -84,7 +160,58 @@ int main() {
         expectMatch(none, static_cast<SDL_Scancode>(key), SDL_KMOD_NONE, false);
     }
 
+    // The label: Hotkey::text in English; in another language the key's name alone changes. Each
+    // hotkey is parsed once, before the language is switched there and back.
+    std::string plusMinusText = SDL_GetScancodeName(plusMinus);
+    const struct {
+        menu::Hotkey hotkey;
+        std::string english, other;
+    } labels[] = {
+        {menu::parseHotkey("Insert", "F10"), "Insert", "挿入キー"},
+        {menu::parseHotkey("F5", "F10"), "F5", "Ф5"},
+        {menu::parseHotkey("Ctrl+PageUp", "F10"), "Ctrl+PageUp", "Ctrl+Página ↑"},
+        {menu::parseHotkey("Alt+PageUp", "F10"), "Alt+PageUp", "Alt+Página ↑"},
+        {menu::parseHotkey("Shift+PageUp", "F10"), "Shift+PageUp", "Shift+Página ↑"},
+        {menu::parseHotkey("Shift+Alt+Control+Insert", "F10"), "Ctrl+Alt+Shift+Insert", "Ctrl+Alt+Shift+挿入キー"},
+        {menu::parseHotkey("Keypad +/-", "F10"), plusMinusText, "Clé ±"},
+        {menu::parseHotkey("Shift+Keypad +/-", "F10"), "Shift+" + plusMinusText, "Shift+Clé ±"},
+        {none, "none", "none"},
+        {menu::parseHotkey("Shift+none", "F10"), "none", "none"},
+    };
+    for (bool on : {false, true, false}) {
+        translated = on;
+        for (const auto& l : labels) {
+            expectLabel(l.hotkey, (on ? l.other : l.english).c_str());
+            check(l.english == l.hotkey.text, "a label changed Hotkey::text");
+        }
+    }
+
+    // Two labels in one call (shaders.cpp's hint), and one kept while the next is made.
+    translated = true;
+    const menu::Hotkey next = menu::parseHotkey("Shift+PageUp", "F10");
+    const menu::Hotkey prev = menu::parseHotkey("Ctrl+Insert", "F10");
+    char both[2 * sizeof(menu::HotkeyLabel::text)];
+    std::snprintf(both, sizeof(both), "%s, %s", menu::hotkeyLabel(next).text, menu::hotkeyLabel(prev).text);
+    check(std::strcmp(both, "Shift+Página ↑, Ctrl+挿入キー") == 0, "two labels in one call are not both right");
+    const menu::HotkeyLabel first = menu::hotkeyLabel(next);
+    const menu::HotkeyLabel second = menu::hotkeyLabel(prev);
+    check(std::strcmp(first.text, "Shift+Página ↑") == 0, "the second label changed the first");
+    check(std::strcmp(second.text, "Ctrl+挿入キー") == 0, "the second label is wrong");
+
+    // Characters of 1 to 4 bytes.
+    for (const char* character : {"w", "é", "キ", "𝄞"}) {
+        for (size_t pad = 0; pad < 4; pad++) expectCut(character, pad);
+    }
+
+    // settings.ini's text is English in every language, and names the same hotkey again.
+    expect("Shift+Alt+Control+Insert", "F10", SDL_SCANCODE_INSERT, allMods, "Ctrl+Alt+Shift+Insert");
+    expect("Ctrl+Alt+Shift+Insert", "F10", SDL_SCANCODE_INSERT, allMods, "Ctrl+Alt+Shift+Insert");
+    for (const auto& l : labels) {
+        const menu::Hotkey& h = l.hotkey;
+        expect(h.text, "F10", h.key, h.key != SDL_SCANCODE_UNKNOWN ? h.mods : 0, h.text);
+    }
+
     if (failures) return 1;
-    std::puts("ui_hotkeytest: parsing and matching passed");
+    std::puts("ui_hotkeytest: parsing, matching and labels passed");
     return 0;
 }

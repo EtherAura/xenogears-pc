@@ -18,6 +18,15 @@ source lists port/CMakeLists.txt includes; this script never generates it
 For a disc-backed release, --write-tables also records both engines' link
 tables from the objects used to make the package.
 
+--both-releases (off by default) configures the one executable that plays the
+US and the Japanese discs: the same US build with -DXG_BOTH_RELEASES=ON,
+which also builds the Japanese release's two engines, in <build>/jp and
+<build>/jp-enhanced. Its link needs both releases' disc splits (asm/us and
+asm/jp in the source tree) or both releases' link tables; with --write-tables
+those two builds record their engines' link tables as well. The package then
+also holds the Japanese release's two state schemas, which deb_build.py's list
+of files does not name yet: it refuses that package.
+
 The steps, each named in the failure message when it fails:
 
   inputs        the tag, by packaging/deb_assets.py's rule (vYYYY.MM.N or vYYYY.MM.DD.R);
@@ -53,7 +62,9 @@ The steps, each named in the failure message when it fails:
                 -DXG_EXTRAS=ON -DXG_PACKAGE_VERSION=<the tag without its v>:
                 deb_build.py's documented configuration (the one executable
                 that holds both engines; its build step builds the Enhanced
-                engine in <build>/enhanced), every other option at its default
+                engine in <build>/enhanced), then -DXG_WRITE_LINK_TABLES=ON
+                with --write-tables and -DXG_BOTH_RELEASES=ON with
+                --both-releases; every other option at its default
   package       python -I -B packaging/deb_build.py --build-dir <build> --tag
                 <tag> --out-dir <out> --audit-source <source>, without
                 --shlibdeps-private-dir: the build, cpack, the package's files,
@@ -212,7 +223,8 @@ def failed(step: str, name: str, result: subprocess.CompletedProcess, watch=None
     return StepError(step, f"{name} exit status {result.returncode}" + (f":\n{tail}" if tail else ""), watch)
 
 
-def package(source: Path, build_arg: Path, tag: str, out_arg: Path, *, write_tables: bool = False) -> list[Path]:
+def package(source: Path, build_arg: Path, tag: str, out_arg: Path, *, write_tables: bool = False,
+            both_releases: bool = False) -> list[Path]:
     assets = load_assets()
     try:
         version = assets.version_from_tag(tag)
@@ -237,7 +249,8 @@ def package(source: Path, build_arg: Path, tag: str, out_arg: Path, *, write_tab
     result = run("configure", [tools["cmake"], "-S", source.resolve() / "port", "-B", build, "-G", "Ninja",
                                "-DCMAKE_BUILD_TYPE=Release", "-DXG_VERSION=US", "-DXG_ENGINE=both", "-DXG_EXTRAS=ON",
                                f"-DXG_PACKAGE_VERSION={version}",
-                               *(["-DXG_WRITE_LINK_TABLES=ON"] if write_tables else [])], env)
+                               *(["-DXG_WRITE_LINK_TABLES=ON"] if write_tables else []),
+                               *(["-DXG_BOTH_RELEASES=ON"] if both_releases else [])], env)
     if result.returncode != 0:
         raise failed("configure", "cmake", result)
 
@@ -286,9 +299,12 @@ def main() -> int:
     ap.add_argument("--tag", required=True, help="the release tag, vYYYY.MM.N or vYYYY.MM.DD.R")
     ap.add_argument("--out-dir", type=Path, required=True, help="where the .deb and its companions go")
     ap.add_argument("--write-tables", action="store_true", help="also write the disc-backed build's link tables")
+    ap.add_argument("--both-releases", action="store_true",
+                    help="one executable for the US and the Japanese discs (needs both releases' link inputs)")
     args = ap.parse_args()
     try:
-        staged = package(args.source, args.build_dir, args.tag, args.out_dir, write_tables=args.write_tables)
+        staged = package(args.source, args.build_dir, args.tag, args.out_dir, write_tables=args.write_tables,
+                         both_releases=args.both_releases)
     except StepError as error:
         print(f"deb_ubuntu: FAILED at step {error.step}: {error}", file=sys.stderr)
         print(f"deb_ubuntu: {staging_note(error.watch)}; this is not a release package set", file=sys.stderr)

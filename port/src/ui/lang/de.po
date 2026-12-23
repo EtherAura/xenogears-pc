@@ -7102,6 +7102,15 @@ msgid "%s: %d fights in %s, %d retries, recovery %s, %s (%s)"
 msgstr "%s: %d Kämpfe in %s, %d Neuversuche, Erholung %s, %s (%s)"
 
 #: port/src/ui/gauntlet.cpp
+msgid "Best times"
+msgstr "Bestzeiten"
+
+#: port/src/ui/gauntlet.cpp
+#, c-format
+msgid "%s: %d fights in %s, recovery %s, %s"
+msgstr "%s: %d Kämpfe in %s, Erholung %s, %s"
+
+#: port/src/ui/gauntlet.cpp
 #, c-format
 msgid "Records: %s"
 msgstr "Rekorde: %s"
@@ -15467,3 +15476,43 @@ msgstr ""
 "keine wählst, ist es das erste Mitglied deiner Gruppe. Einer der "
 "Kartenspieler des Spiels spielt nur dort. Spielt der Host dieselbe Figur, "
 "wählt das Spiel eine andere für dich."
+
+#: port/src/ui/arena.cpp
+msgid "COM 1 plays as"
+msgstr "COM 1 spielt als"
+
+#: port/src/ui/arena.cpp
+msgid "COM 2 plays as"
+msgstr "COM 2 spielt als"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "COM 1 level"
+msgstr "Stufe von COM 1"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "COM 2 plays like"
+msgstr "COM 2 spielt wie"
+
+#: port/src/system/savestate.c
+msgid "The file's path is too long"
+msgstr "Der Pfad der Datei ist zu lang"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Save diagnostic ZIP"
+msgstr "Diagnose-ZIP speichern"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Diagnostic ZIP saved"
+msgstr "Diagnose-ZIP gespeichert"
+
+#: port/src/ui/diagnostics.cpp
+msgid "Could not save diagnostic ZIP"
+msgstr "Diagnose-ZIP konnte nicht gespeichert werden"
+
+#: port/src/ui/diagnostics.cpp
+msgid ""
+"Shift+F2. Includes runtime settings and recent timings if the overlay or "
+"log is on. Saved locally."
+msgstr ""
+"Shift+F2. Enthält die aktuellen Laufzeiteinstellungen und, wenn Overlay "
+"oder Protokoll an ist, die letzten Zeitmessungen. Wird lokal gespeichert."

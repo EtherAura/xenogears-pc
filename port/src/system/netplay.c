@@ -154,6 +154,12 @@
  * won; notminigame: a minigame was asked for and the host plays none;
  * minigame: the host plays one and this side asked for none; disc1: the
  * minigame is played from disc 1, and this side has no image of it at hand;
+ * start no such minigame match online: this side hosts a minigame match that
+ * is not offered online; mode: Gear Battling was asked for and the host plays
+ * another mode; pick: the host lets player 2 choose the formation, and this
+ * side brought none; loadout: the custom loadout (roster) cannot be used on
+ * this side, or the two sides do not have the same one (a side with a loadout
+ * gets it in place of noparty, partyrefused and peerparty, without R ID);
  * party vs party: noparty, partyrefused R ID (the other side refused
  * this side's party), peerparty R ID (this side refused the other's),
  * ownparty R ID (this side's own fails the check), stage (the host's stage
@@ -467,6 +473,7 @@ static const char* endWord(const NpSession* s) {
     static const char* const words[] = {"error",  "error",   "nobody",       "noanswer", "build",
                                         "region", "busy",    "pick",         "desync",   "disc",
                                         "left",   "silent",  "noparty",      "partyrefused", "peerparty", "mode"};
+    _Static_assert(sizeof words / sizeof words[0] == NP_END_REFUSED_MODE + 1, "a word for every NP_END_* reason");
     return s->reason >= 0 && s->reason < (int)(sizeof words / sizeof words[0]) ? words[s->reason] : "error";
 }
 
@@ -804,6 +811,16 @@ int netplayArgs(int* argc, char*** argv) {
         usage();
         return -1;
     }
+    /* nor a value the packet's narrower fields wrap to one in range: the joiner would play other terms than the
+     * host (the party counts in a versus battle only) */
+    if (checked.delay != N.terms.delay || checked.progress != N.terms.progress || checked.mode != N.terms.mode ||
+        checked.table != N.terms.table || checked.config != N.terms.config ||
+        (N.terms.mode == NP_MODE_VERSUS &&
+         (checked.party[0] != N.terms.party[0] || checked.party[1] != N.terms.party[1] ||
+          checked.party[2] != N.terms.party[2]))) {
+        usage();
+        return -1;
+    }
     if (N.code[0] == '\0' || N.port <= 0 || N.port > 65535 || N.terms.delay < 1 || N.terms.delay > 15 ||
         N.terms.progress < 0 || N.terms.progress > 1000) {
         usage();
@@ -918,6 +935,37 @@ static int checkRosterAgreement(NpSession* session, const uint8_t* data, int byt
     *member = -1;
     return bytes != session->partyBytes || memcmp(data, session->party, (size_t)bytes) != 0;
 }
+
+#if defined(PLATFORM_PC) && defined(XG_NETPLAY_PARTY_TEST)
+void npTestSetCodes(const uint8_t* codes) {
+    N.haveCodes = codes != NULL;
+    if (codes != NULL) memcpy(N.codes, codes, sizeof N.codes);
+}
+
+int npTestCheckParty(NpSession* s, const uint8_t* record, int bytes, int* member, int checkedIds[3]) {
+    int reason = checkParty(s, record, bytes, member);
+    for (int i = 0; i < 3; i++) checkedIds[i] = N.checkedIds[i];
+    return reason;
+}
+
+int npTestCheckRosterAgreement(NpSession* s, const uint8_t* data, int bytes, int* member) {
+    return checkRosterAgreement(s, data, bytes, member);
+}
+
+void npTestStatusEnd(const NpSession* s, const NpTestEnd* with) {
+    N.roster[0] = with->roster ? 'R' : '\0';
+    N.synchronized = with->synchronized;
+    N.battlingOnly = with->battlingOnly;
+    N.minigameOnly = with->minigameOnly;
+    for (int i = 0; i < 3; i++) {
+        N.party.m4_members[i] = with->ownIds[i];
+        N.checkedIds[i] = with->checkedIds[i];
+    }
+    fromMenu = 1; /* the line goes to netplayMenuStatus: the test's own */
+    statusEnd(s);
+    fromMenu = 0;
+}
+#endif
 
 /* A minigame session's terms are one of this game's matches of two sides offered online. */
 _Static_assert(MINIGAME_COUNT <= NP_MINIGAMES, "the protocol's range holds every minigame");

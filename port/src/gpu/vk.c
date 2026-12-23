@@ -3339,13 +3339,19 @@ static void hiDirectVariants(int background) {
     vk.direct.coarseState = envFlagOr("XG_VK_DIRECT_COARSE", radeon) ? 0 : -1;
 }
 
-/* The Adreno 619 Vulkan 1.1 driver can accept the direct pipelines but
- * leave stale pixels in mixed batches. Keep the exact ordered lists for
- * both background preparation and drawing. XG_VK_NO_DIRECT=0 opts back in. */
+/* These Adreno Vulkan 1.1 drivers can accept the direct pipelines but
+ * draw incorrect pixels in mixed batches. Use ordered lists for both
+ * background preparation and drawing. XG_VK_NO_DIRECT=0 opts back in. */
 #ifdef __ANDROID__
-static int adreno619Lists(const VkPhysicalDeviceProperties* p) {
-    return p->vendorID == 0x5143 && strcmp(p->deviceName, "Adreno (TM) 619") == 0 &&
-           VK_API_VERSION_MAJOR(p->apiVersion) == 1 && VK_API_VERSION_MINOR(p->apiVersion) == 1;
+static const char* adrenoListModel(const VkPhysicalDeviceProperties* p) {
+    if (p->vendorID != 0x5143 || VK_API_VERSION_MAJOR(p->apiVersion) != 1 ||
+        VK_API_VERSION_MINOR(p->apiVersion) != 1) return NULL;
+    if (strcmp(p->deviceName, "Adreno (TM) 619") == 0) return "619";
+    if (strcmp(p->deviceName, "Adreno (TM) 620") == 0) return "620";
+    if (strcmp(p->deviceName, "Adreno (TM) 642L") == 0) return "642L";
+    if (strcmp(p->deviceName, "Adreno (TM) 650") == 0) return "650";
+    if (strcmp(p->deviceName, "Adreno (TM) 660") == 0) return "660";
+    return NULL;
 }
 #endif
 
@@ -3355,8 +3361,9 @@ static int directPassesOff(void) {
 #ifdef __ANDROID__
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(vk.physical, &props);
-    if (adreno619Lists(&props)) {
-        gpuLog("vulkan: using ordered lists on Adreno 619 Vulkan 1.1 by default (XG_VK_NO_DIRECT=0 for direct passes)");
+    const char* model = adrenoListModel(&props);
+    if (model) {
+        gpuLog("vulkan: using ordered lists on Adreno %s Vulkan 1.1 by default (XG_VK_NO_DIRECT=0 for direct passes)", model);
         return 1;
     }
 #endif

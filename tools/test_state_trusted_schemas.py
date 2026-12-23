@@ -4,14 +4,17 @@
 The committed list (port/src/system/stateschemas_released.h) is as the tool writes it; a schema's identity is
 the game's (stateHash of its JSON, the trailer's name for it) and BLAKE2b-256 of the JSON in either form (plain,
 or packed "XGSCHEMA"); `add` takes schema files, folders and packages (tar.gz, zip/apk), each entry once, sorted;
-a hand-edited line is refused. `admit` registers a public release's checksum-verified packages and its gated
-corpus (one commit of the registry only, then the staged corpus made canonical) and refuses anything less;
-`stage-draft` moves a draft release's canonical corpus aside (gh and git are stand-ins here)."""
+a hand-edited line is refused. A .deb and a zstd tar (made here, no file kept) give exactly their schemas.
+`admit` registers a public release's checksum-verified packages and its gated corpus (one commit of the registry
+only, then the staged corpus made canonical) and refuses anything less; `stage-draft` moves a draft release's
+canonical corpus aside (gh and git are stand-ins here)."""
 
+import errno
 import hashlib
 import io
 import json
 import shutil
+import stat
 import sys
 import tarfile
 import tempfile
@@ -35,6 +38,48 @@ def check(ok, what):
     if not ok:
         failures += 1
         print(f"FAIL {what}")
+
+
+def check_interrupted_write(command, action, original, new):
+    """Run out of space after the registry header, then retry the same import."""
+    open_path = Path.open
+    full = OSError(errno.ENOSPC, "no space left on device")
+
+    def interrupted_open(path, *args, **kwargs):
+        stream = open_path(path, *args, **kwargs)
+        if path.parent == ts.LIST.parent and stream.writable():
+            write = stream.write
+
+            def write_header(text):
+                write(text[:len(ts.HEAD)])
+                stream.flush()
+                check(path.read_text() == ts.HEAD, f"{command} wrote just the header before ENOSPC")
+                raise full
+
+            stream.write = write_header
+        return stream
+
+    with tempfile.TemporaryDirectory(dir=ts.LIST.parent) as folder, \
+            patch.object(ts, "LIST", Path(folder) / "list.h"):
+        before = ts.text_of([original]).encode()
+        ts.LIST.write_bytes(before)
+        ts.LIST.chmod(0o640)
+        with patch.object(Path, "open", interrupted_open):
+            try:
+                action()
+            except OSError as error:
+                check(error is full, f"{command} propagates the write error ({error!r})")
+            else:
+                check(False, f"{command} did not raise ENOSPC")
+        check(ts.LIST.read_bytes() == before, f"{command} preserves registry bytes after ENOSPC")
+        check(stat.S_IMODE(ts.LIST.stat().st_mode) == 0o640, f"{command} preserves the mode after ENOSPC")
+        check(list(Path(folder).iterdir()) == [ts.LIST], f"{command} leaves no temporary file after ENOSPC")
+
+        check(action() == 0, f"{command} succeeds on retry")
+        check(ts.read_list() == [new, original], f"{command} retains both entries on retry")
+        check(stat.S_IMODE(ts.LIST.stat().st_mode) == 0o640, f"{command} keeps the mode on retry")
+        check(ts.check() == 0, f"{command} writes a valid registry on retry")
+        check(list(Path(folder).iterdir()) == [ts.LIST], f"{command} leaves no temporary file on retry")
 
 
 def check_release(tmp, packed, other):
@@ -89,12 +134,17 @@ def check_release(tmp, packed, other):
         check(ts.main([*args, "draft"]) == 0, "release imports a draft with one supported platform")
         check(ts.read_list() == [new, original], "release merges schemas once and preserves first sources")
 
+        # The retry can recover the old schema only from the registry.
+        (cache / "draft" / "assets" / package).write_bytes(zip_of({"schemas/enhanced.xgschema": other}))
+        check_interrupted_write("release", lambda: ts.main([*args, "draft"]), original, new)
+
 
 # ---- admit and stage-draft: a public release's schemas registered, its corpus admitted --------------------
 
 TAG = "v2026.12.7"
 LINUX = f"xenogears-pc-{TAG}-linux-x86_64.tar.gz"
 WINDOWS = f"xenogears-pc-{TAG}-windows-x64.zip"
+DEB = f"xenogears-pc_{TAG[1:]}_amd64.deb"
 GIT = ["git", "-C", str(ts.ROOT)]
 
 
@@ -106,14 +156,46 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def tar_gz(entries: dict) -> bytes:
+def tar_of(entries: dict, mode: str) -> bytes:
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+    with tarfile.open(fileobj=buf, mode=mode) as tar:
         for name, data in entries.items():
             info = tarfile.TarInfo(name)
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
     return buf.getvalue()
+
+
+def tar_gz(entries: dict) -> bytes:
+    return tar_of(entries, "w:gz")
+
+
+def zstd_frame(data: bytes, block=4096) -> bytes:
+    """data as a zstd frame of raw blocks (RFC 8878, 3.1.1), so making one needs no compressor: the magic number,
+    a header (single segment, a 4-byte content size, no checksum, no dictionary), then the blocks, each after its
+    3-byte header (bit 0: the last one; bits 1-2: the type, 0 for raw; the rest: its size)."""
+    out = (0xFD2FB528).to_bytes(4, "little") + bytes([2 << 6 | 1 << 5]) + len(data).to_bytes(4, "little")
+    for at in range(0, len(data), block):
+        part = data[at:at + block]
+        out += (len(part) << 3 | (at + block >= len(data))).to_bytes(3, "little") + part
+    return out
+
+
+def tar_zst(entries: dict) -> bytes:
+    return zstd_frame(tar_of(entries, "w"))
+
+
+def deb(entries: dict, pack=tar_gz, data_name="data.tar.gz") -> bytes:
+    """A .deb of these files: an ar archive, each member after its 60-byte header and an odd-sized one followed
+    by a padding byte. Its control archive holds a schema no reader may return, and has an odd size (gzip allows
+    zeros after its data), so data.tar is found only by a reader that skips the padding."""
+    control = tar_gz({"control": b"Package: xenogears-pc\n", "control.xgschema": schema("control")})
+    control += b"\0" * (1 - len(control) % 2)
+    out = b"!<arch>\n"
+    for name, data in (("debian-binary", b"2.0\n"), ("control.tar.gz", control), (data_name, pack(entries))):
+        out += f"{name:<16}{0:<12}{0:<6}{0:<6}{'100644':<8}{len(data):<10}`\n".encode() + data
+        out += b"\n" * (len(data) % 2)
+    return out
 
 
 def zip_of(entries: dict) -> bytes:
@@ -122,6 +204,84 @@ def zip_of(entries: dict) -> bytes:
         for name, data in entries.items():
             archive.writestr(name, data)
     return buf.getvalue()
+
+
+def zstd_ways() -> list:
+    """The decompressors ts._zstd can use on this host: (its name, the sys.modules entries that make it the one
+    used). Python's own comes first there, so the program is reached by hiding that module."""
+    ways = []
+    try:
+        from compression import zstd  # noqa: F401 (Python 3.14)
+        ways.append(("Python's compression.zstd", {}))
+    except ImportError:
+        pass
+    if shutil.which("zstd"):
+        ways.append(("the zstd program", {"compression": None}))
+    return ways
+
+
+def check_packages(tmp: Path):
+    """package_schemas on a .deb and on zstd archives: exactly the schemas of the files, by name and bytes."""
+    packed = statecheck.schema_file(schema("packed"))
+    entries = {"usr/share/doc/xenogears-pc/copyright": b"text", "usr/share/xenogears-pc/packed.xgschema": packed,
+               "usr/share/xenogears-pc/plain.xgschema": schema("plain")}
+    want = [("release:packed.xgschema", packed), ("release:plain.xgschema", schema("plain"))]
+
+    def read(name: str, data: bytes):
+        """The package's schemas, or what reading it raised."""
+        (tmp / name).write_bytes(data)
+        try:
+            return list(ts.package_schemas(tmp / name, "release"))
+        except Exception as error:
+            return error
+
+    got = read("package_amd64.deb", deb(entries))
+    check(got == want, f"a .deb gives its data archive's schemas and not its control archive's ({got!r})")
+
+    # Make the last member odd, as deb() does for the control archive.
+    payload = tar_gz(entries)
+    payload += b"\0" * (1 - len(payload) % 2)
+    package = deb(entries, lambda _: payload)
+    at = package.index(b"data.tar.gz ")
+    check(read("unpadded.deb", package[:-1]) == want, "an odd final member needs no trailing padding")
+    short = package[:-9]  # Remove the ar padding byte and eight bytes of the member itself.
+    check(read("short.tar.gz", short[at + 60:]) == want, "the short data member still yields both schemas")
+    bad_end = package[:at + 58] + b"!\n" + package[at + 60:]
+    signed = package[:at + 48] + f"+{len(payload):<9}".encode() + package[at + 58:]
+
+    before = ts.text_of([(*ts.identity(schema("existing")), "existing source")]).encode()
+    with patch.object(ts, "LIST", tmp / "deb-registry.h"):
+        for name, data, reason in (
+            ("short.deb", short, "truncated ar member body"),
+            ("terminator.deb", bad_end, "invalid ar header terminator"),
+            ("partial.deb", package + b"next", "truncated ar member header"),
+            ("signed.deb", signed, "invalid ar member size"),
+        ):
+            path = tmp / name
+            path.write_bytes(data)
+            ts.LIST.write_bytes(before)
+            try:
+                result = ts.add([path], None)
+            except ValueError as error:
+                check(str(error) == f"{name}: {reason}", f"add identifies {name} and {reason} ({error})")
+            else:
+                check(False, f"add accepted {name} (returned {result})")
+            check(ts.LIST.read_bytes() == before, f"add preserves the registry bytes for {name}")
+
+    ways = zstd_ways()
+    if not ways:
+        print("the zstd cases DID NOT RUN: no compression.zstd in this Python and no zstd program")
+    for way, modules in ways:
+        # The calls are counted: Python 3.14's tarfile reads zstd by itself, which would hide a _zstd never reached.
+        with patch.dict(sys.modules, modules), patch.object(ts, "_zstd", wraps=ts._zstd) as unpacked, \
+                patch.object(ts.subprocess, "run", wraps=ts.subprocess.run) as program:
+            got = read("package.tar.zst", tar_zst(entries))
+            check(got == want, f"a .tar.zst gives its schemas, read with {way} ({got!r})")
+            got = read("package-zst_amd64.deb", deb(entries, tar_zst, "data.tar.zst"))
+            check(got == want, f"a .deb with a data.tar.zst gives its schemas, read with {way} ({got!r})")
+        used = (unpacked.call_count, program.call_count)
+        check(used == (2, 2 if modules else 0), f"both zstd cases went through the tool's _zstd and {way} {used}")
+        print(f"the zstd cases ran with {way}")
 
 
 def write_corpus(folder: Path, linux_sha: str, **changes) -> None:
@@ -272,6 +432,19 @@ def check_admit(tmp: Path):
     check(ts.LIST.read_bytes() == after and fake.commits == [] and canonical.is_dir(),
           "a second admit adds nothing and commits nothing")
 
+    # admit with a .deb among the packages: its data's schema is registered, its control archive's is not.
+    ts.LIST.write_text(ts.text_of([existing]))
+    fresh(staged)
+    package = deb({"usr/share/xenogears-pc/debian.xgschema": statecheck.schema_file(schema("debian"))})
+    fake = Published({**assets(), DEB: package, DEB + ".sha256": f"{digest(package)}  {DEB}\n".encode()})
+    check(admitting(fake) is None, "admit registers a release with a .deb")
+    got = ts.read_list()
+    check(sorted(got) == sorted([*want, (*ts.identity(schema("debian")), f"{TAG} {DEB}:debian.xgschema")]),
+          f"admit registers the .deb's schema under the package's name ({got})")
+    check(DEB in fake.downloads and DEB + ".sha256" in fake.downloads and len(fake.commits) == 1,
+          f"admit downloads the .deb with its checksum and commits once ({fake.downloads})")
+    check(canonical.is_dir() and not staged.exists(), "admit moves the corpus of a release with a .deb to canonical")
+
     # admit refusals: the registry's bytes and the corpus's place stay as they were, nothing is committed. The
     # registry is back to its one entry first, so any write a refusal let through would show.
     ts.LIST.write_text(ts.text_of([existing]))
@@ -348,6 +521,30 @@ def check_admit(tmp: Path):
               and staged.exists() == (place == staged) and canonical.exists() == (place == canonical),
               f"admit asks gh nothing and changes nothing after refusing {what}")
 
+    # The same for the two fields admit reads that read_manifest does not require: missing, or not an object.
+    for what, key, place, change in (
+        ("a manifest with no source", "source", staged, lambda m: m.pop("source")),
+        ("a canonical corpus's manifest with no source", "source", canonical, lambda m: m.pop("source")),
+        ("a manifest whose source is null", "source", staged, lambda m: m.update(source=None)),
+        ("a manifest whose source is a string", "source", staged, lambda m: m.update(source="release")),
+        ("a manifest whose source is a list", "source", staged, lambda m: m.update(source=["release", TAG])),
+        ("a manifest with no gate", "gate", staged, lambda m: m.pop("gate")),
+        ("a manifest whose gate is null", "gate", staged, lambda m: m.update(gate=None)),
+        ("a manifest whose gate is a list", "gate", staged, lambda m: m.update(gate=["passed"])),
+    ):
+        fresh(place)
+        manifest = json.loads((place / "manifest.json").read_text())
+        change(manifest)
+        (place / "manifest.json").write_text(json.dumps(manifest))
+        fake = Published(assets())
+        error = refusal(fake)
+        check(names_tag(error) and f"no {key} " in str(error.code),
+              f"admit refuses {what} with a SystemExit naming the tag and the field ({error!r})")
+        check(fake.views == 0 and fake.downloads == [] and fake.commits == [] and ts.LIST.read_bytes() == before
+              and place.is_dir() and staged.exists() == (place == staged)
+              and canonical.exists() == (place == canonical),
+              f"admit asks gh nothing and changes nothing after refusing {what}")
+
     # A failed commit restores the registry's previous bytes and leaves the corpus staged.
     fresh(staged)
     fake = Published(assets(), commit_code=1)
@@ -358,6 +555,19 @@ def check_admit(tmp: Path):
     check(ts.LIST.read_bytes() == before, "admit restores the registry's previous bytes after a failed commit")
     check(staged.is_dir() and not canonical.exists(), "admit leaves the corpus staged after a failed commit")
     check(not [p for p in tmp.iterdir() if p.name.startswith("tmp")], "admit leaves no temporary registry behind")
+
+    for passed in ("false", 1, ["passed"]):
+        ts.LIST.write_bytes(before)
+        fresh(staged, gate={"passed": passed})
+        fake = Published(assets())
+        error = refusal(fake)
+        what = f"gate.passed = {passed!r}"
+        check(names_tag(error), f"admit refuses {what} with a SystemExit naming the tag ({error!r})")
+        check(fake.views == 0, f"admit does not look up the release for {what}")
+        check(fake.downloads == [], f"admit downloads nothing for {what}")
+        check(fake.commits == [], f"admit commits nothing for {what}")
+        check(ts.LIST.read_bytes() == before, f"admit keeps the registry's bytes for {what}")
+        check(staged.is_dir() and not canonical.exists(), f"admit leaves the corpus staged for {what}")
 
 
 def main() -> int:
@@ -390,6 +600,10 @@ def main() -> int:
         with zipfile.ZipFile(tmp / "pkg.apk", "w") as z:
             z.writestr("assets/schemas/arm64-v8a/libxenogears-us.xgschema", packed)
         check(ts.add([tmp / "a.xgschema", tmp / "pkg-linux-x86_64.tar.gz", tmp / "pkg.apk"], None) == 0, "add")
+        check(stat.S_IMODE(ts.LIST.stat().st_mode) == stat.S_IMODE((tmp / "a.xgschema").stat().st_mode),
+              "a new registry has ordinary file permissions under the umask")
+        check_interrupted_write("add", lambda: ts.add([tmp / "a.xgschema"], None),
+                                (*ts.identity(other), "existing source"), (*want, "a.xgschema"))
         got = ts.read_list()
         check(len(got) == 2 and {(h, d) for h, d, _ in got} == {want, ts.identity(other)},
               f"each schema once, from a file, a tarball and an APK ({got})")
@@ -405,6 +619,7 @@ def main() -> int:
         except SystemExit:
             pass
         check_release(tmp, packed, other)
+        check_packages(tmp)
         check_admit(tmp)
 
     print("test_state_trusted_schemas: " + (f"{failures} FAILED" if failures else "all checks passed"))

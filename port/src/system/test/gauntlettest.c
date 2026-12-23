@@ -306,6 +306,69 @@ static int records(const char* dir) {
     return 0;
 }
 
+#define BEST_REC(g, f, s, v, r, d, w)                                                                                  \
+    "{\"gauntlet\":\"" g "\",\"fights\":" #f ",\"skipped\":" #s ",\"retries\":0,\"vblanks\":" #v                       \
+    ",\"seconds\":1.0,\"recovery\":\"" r "\",\"difficulty\":\"" d "\",\"when\":\"" w "\",\"bosses\":[],\"parties\":[]}"
+
+static int writeText(const char* path, const char* text) {
+    FILE* f = fopen(path, "wb");
+    CHECK(f != NULL);
+    fputs(text, f);
+    CHECK(fclose(f) == 0);
+    return 0;
+}
+
+static int bestIs(const PcGauntletRecord* r, const char* g, int fights, unsigned vblanks, const char* recovery,
+                  const char* difficulty, const char* when) {
+    return strcmp(r->gauntlet, g) == 0 && r->fights == fights && r->vblanks == vblanks && r->skipped == 0 &&
+           strcmp(r->recovery, recovery) == 0 && strcmp(r->difficulty, difficulty) == 0 && strcmp(r->when, when) == 0;
+}
+
+/* Best times (xg-b4db): the fastest unskipped run of each gauntlet, recovery, difficulty and fight count. */
+static int bestTimes(const char* dir, const char* records_) {
+    char path[1200];
+    snprintf(path, sizeof path, "%s/best.json", dir);
+    testSetEnv("XG_GAUNTLET_RECORDS", path);
+    PcGauntletRecord best[8];
+    remove(path);
+    CHECK(pcGauntletBestTimes(best, 8) == 0); /* no file */
+    if (writeText(path, "")) return 1;
+    CHECK(pcGauntletBestTimes(best, 8) == 0); /* empty */
+    if (writeText(path, "[\n]\n")) return 1;
+    CHECK(pcGauntletBestTimes(best, 8) == 0); /* no records */
+    if (writeText(path, "[\n"
+                        BEST_REC("story", 2, 0, 1000, "full", "normal", "A") ",\n"
+                        BEST_REC("story", 2, 0, 1200, "full", "normal", "slower") ",\n"
+                        BEST_REC("story", 2, 0, 900, "full", "normal", "B") ",\n"
+                        BEST_REC("story", 2, 0, 900, "full", "normal", "tie") ",\n"
+                        BEST_REC("story", 2, 1, 500, "full", "normal", "skipped") ",\n"
+                        BEST_REC("story", 2, 0, 1500, "full", "hard", "C") ",\n"
+                        BEST_REC("story", 2, 0, 800, "none", "normal", "D") ",\n"
+                        "{garbage\n"
+                        "not a record\n"
+                        BEST_REC("story", 3, 0, 2000, "full", "normal", "E") ",\n"
+                        BEST_REC("gear", 1, 2, 100, "50", "custom", "skipped") ",\n"
+                        BEST_REC("custom", 2, 0, 700, "revive", "normal", "F") ",\n"
+                        BEST_REC("gear", 1, 0, 300, "50", "custom", "G") ",\n"
+                        BEST_REC("gear", 1, 0, 350, "50", "custom", "slower") "\n"
+                        "]\n")) return 1;
+    CHECK(pcGauntletRecords(best, 8) == 8); /* the Cleared list reads the same file as before */
+    CHECK(pcGauntletBestTimes(best, 8) == 6);
+    CHECK(bestIs(&best[0], "custom", 2, 700, "revive", "normal", "F"));
+    CHECK(bestIs(&best[1], "gear", 1, 300, "50", "custom", "G"));
+    CHECK(bestIs(&best[2], "story", 2, 1500, "full", "hard", "C"));
+    CHECK(bestIs(&best[3], "story", 2, 900, "full", "normal", "B")); /* the faster repeat, the tie's earlier run */
+    CHECK(bestIs(&best[4], "story", 3, 2000, "full", "normal", "E"));
+    CHECK(bestIs(&best[5], "story", 2, 800, "none", "normal", "D"));
+    CHECK(pcGauntletBestTimes(best, 3) == 3); /* the first in that order */
+    CHECK(bestIs(&best[0], "custom", 2, 700, "revive", "normal", "F"));
+    CHECK(bestIs(&best[2], "story", 2, 1500, "full", "hard", "C"));
+    CHECK(pcGauntletBestTimes(best, 0) == 0 && pcGauntletBestTimes(NULL, 8) == 0);
+    remove(path);
+    testSetEnv("XG_GAUNTLET_RECORDS", records_);
+    return 0;
+}
+
 static int launchFromMenu(void) {
     unsigned char block[0x2000] = {1, 97, 40, 1};
     unsigned char* gear = block + CARD_SAVE_PARTY + 4 * sizeof(GameStateCharacter) +
@@ -410,7 +473,7 @@ int main(int argc, char** argv) {
             if (run(k)) return 1;
         }
         if (ended(0x81) || ended(0x40)) return 1;
-        if (records(argv[1]) || carry() || launchFromMenu()) return 1;
+        if (records(argv[1]) || bestTimes(argv[1], records_) || carry() || launchFromMenu()) return 1;
 #endif
     }
     printf("gauntlets %s: %d checks passed\n", argv[2], checks);

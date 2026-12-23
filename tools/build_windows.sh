@@ -3,7 +3,7 @@
 # Linux) and its folder to run from, in one command.
 #
 #   tools/build_windows.sh [--jp] [--debug] [--dist [--no-audit]] [--write-tables]
-#                          [--engine original|enhanced|both] [OUTDIR]
+#                          [--engine original|enhanced|both] [--both-releases] [OUTDIR]
 #
 # One executable with both engines by default (--engine both; docs/ENGINE_PLAN.md,
 # port/CMakeLists.txt XG_ENGINE=both): xenogears.exe holds the Original (the game
@@ -14,6 +14,14 @@
 # build a release hands out. --engine original or enhanced builds that engine
 # alone, for development: xenogears.exe with the Original only, or
 # xenogears-enhanced.exe.
+#
+# --both-releases (off by default): xenogears.exe plays the US and the Japanese
+# discs (port/CMakeLists.txt XG_BOTH_RELEASES). It holds four parts, both engines
+# of both releases, and the disc it starts from picks the release. It is the US
+# build with both engines, in the US build's folder, so --jp and --engine original
+# or enhanced are refused with it. The Japanese release's Original engine is
+# built in <build>/jp and its Enhanced engine in <build>/jp-enhanced. The link
+# needs both releases' data: asm/us and asm/jp, or both releases' link tables.
 #
 # --dist: a build to hand out (-DXG_DIST=ON, xg-4oq.9). Its executable names no
 # folder of this machine (no compiled-in default disc image: with none saved
@@ -31,7 +39,9 @@
 # XG_WRITE_LINK_TABLES; tools/link_tables.py gathers them), one set for each
 # engine: a build of both writes the Original's to <build>/link-tables and the
 # Enhanced's to <build>/enhanced/link-tables; a build of one engine writes
-# that engine's to <build>/link-tables.
+# that engine's to <build>/link-tables. With --both-releases the Japanese
+# release's two are written as well, to <build>/jp/link-tables and
+# <build>/jp-enhanced/link-tables.
 #
 # 1. SDL3 for MinGW, once (tools/build_sdl3_mingw.sh, from the local tarball),
 #    and Khronos glslang for the shader presets when its tarball is there
@@ -42,16 +52,22 @@
 #    the Original alone, in build/pc/win-<ver> ($XG_WIN_BUILD if set); the
 #    Enhanced alone in build/pc/win-<ver>-enhanced ($XG_WIN_BUILD_ENHANCED if
 #    set). Release, or with --debug Debug and unstripped. A build of both
-#    engines builds the Enhanced's part in a build inside it, <build>/enhanced;
+#    engines builds the Enhanced's part in a build inside it, <build>/enhanced
+#    (and with --both-releases the Japanese parts in <build>/jp and
+#    <build>/jp-enhanced);
 # 4. after the build and any required payload audit pass, clear OUTDIR
 #    (default build/pc/dist/xenogears-<ver>-windows-x86_64) and install with cmake:
 #    xenogears.exe (xenogears-enhanced.exe for the Enhanced alone), the state
-#    schema of each engine in it (xenogears.xgschema, xenogears-enhanced.xgschema),
+#    schema of each engine in it (xenogears.xgschema, xenogears-enhanced.xgschema;
+#    with --both-releases also the Japanese release's, xenogears-jp.xgschema and
+#    xenogears-enhanced-jp.xgschema),
 #    SDL3.dll, COPYING.txt (the port's licence), the libraries' licences (SDL3,
 #    Dear ImGui, the jukebox font, glslang and dav1d when linked) and a
 #    README.txt. The two engines' netplay compatibility ids differ (the engines
 #    never play together): gen/netplay_compat.h in <build>, and in a build of
-#    both the Enhanced's in <build>/enhanced.
+#    both the Enhanced's in <build>/enhanced. The two releases' ids differ too:
+#    with --both-releases the Japanese ones are in <build>/jp and
+#    <build>/jp-enhanced.
 #
 # Needs x86_64-w64-mingw32-gcc/ld/objcopy, cmake, ninja, glslc, the host gcc
 # (pc_link's layout probes) and, like every PC build, the PS1 build's data
@@ -77,6 +93,7 @@ DIST=0
 AUDIT=1
 TABLES=OFF
 ENGINE=both
+RELEASES=OFF
 while [ $# -gt 0 ]; do
     case "$1" in
         --jp) VER=JP ;;
@@ -88,6 +105,7 @@ while [ $# -gt 0 ]; do
                       original|enhanced|both) ENGINE="$1" ;;
                       *) echo "--engine takes original, enhanced or both" >&2; exit 1 ;;
                   esac ;;
+        --both-releases) RELEASES=ON ;;
         -h|--help) sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "$0"; exit 0 ;;
         -*) echo "unknown option $1" >&2; exit 1 ;;
         *) OUT="$1" ;;
@@ -96,6 +114,10 @@ while [ $# -gt 0 ]; do
 done
 ver="$(echo "$VER" | tr 'A-Z' 'a-z')"
 [ "$AUDIT" = 1 ] || [ "$DIST" = 1 ] || { echo "--no-audit is for a --dist build" >&2; exit 1; }
+if [ "$RELEASES" = ON ]; then
+    [ "$VER" = US ] || { echo "--both-releases is the US build around both releases' parts: not with --jp" >&2; exit 1; }
+    [ "$ENGINE" = both ] || { echo "--both-releases needs both engines (--engine both), not --engine $ENGINE" >&2; exit 1; }
+fi
 # A build to hand out: no link or strip time in its PE headers (xg-4oq.13).
 [ "$DIST" = 1 ] && export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
 suffix=
@@ -125,9 +147,11 @@ strip=()
 [ "$TYPE" = Release ] && strip=(--strip)
 what="$ENGINE engine"
 [ "$ENGINE" = both ] && what="both engines"
-log "Building $VER, $what ($TYPE) in $BUILD"
+version="$VER"
+[ "$RELEASES" = ON ] && version="US and JP" && what="both engines of both releases"
+log "Building $version, $what ($TYPE) in $BUILD"
 cmake -S "$ROOT/port" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE="$TYPE" -DXG_VERSION="$VER" -DXG_ENGINE="$ENGINE" \
-    -DXG_DIST="$dist" -DXG_WRITE_LINK_TABLES="$TABLES" -DPython3_EXECUTABLE="$PY" \
+    -DXG_BOTH_RELEASES="$RELEASES" -DXG_DIST="$dist" -DXG_WRITE_LINK_TABLES="$TABLES" -DPython3_EXECUTABLE="$PY" \
     --toolchain "$ROOT/port/cmake/mingw-w64-x86_64.cmake" >/dev/null
 cmake --build "$BUILD"
 if [ "$DIST" = 1 ] && [ "$AUDIT" = 1 ]; then
@@ -166,8 +190,16 @@ case "$ENGINE" in
     enhanced) engines="  This build holds the Enhanced engine alone (smoother field motion at
   60 Hz, the half-resolution large-surfaces option, and more to come)." ;;
 esac
+versions="$VER version"
+if [ "$RELEASES" = ON ]; then
+    versions="US and JP versions"
+    engines="$engines
+  It also holds both releases, each with both engines: the disc it starts from
+  picks the release. For the Japanese one, start it with
+  \"Xenogears (Japan) (Disc 1).cue\", or choose that disc in the disc setup."
+fi
 sed 's/$/\r/' > "$OUT/README.txt" <<EOF
-Xenogears PC port, $VER version, Windows x86-64 ($TYPE, $rev, $(date +%Y-%m-%d))
+Xenogears PC port, $versions, Windows x86-64 ($TYPE, $rev, $(date +%Y-%m-%d))
 
 Run
   $EXE "C:\\path\\to\\$disc.cue"
@@ -209,7 +241,12 @@ compat() {
         printf 'warning: %s netplay compat: no ID in %s\n' "$1" "$header" >&2
     fi
 }
-if [ "$ENGINE" = both ]; then
+if [ "${RELEASES:-OFF}" = ON ]; then
+    compat "us original" "$BUILD"
+    compat "us enhanced" "$BUILD/enhanced"
+    compat "jp original" "$BUILD/jp"
+    compat "jp enhanced" "$BUILD/jp-enhanced"
+elif [ "$ENGINE" = both ]; then
     compat original "$BUILD"
     compat enhanced "$BUILD/enhanced"
 else

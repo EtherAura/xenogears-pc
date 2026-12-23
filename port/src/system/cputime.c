@@ -7,27 +7,52 @@
  *                          two frames, or with an audio gap (dry, cut, starved)
  *
  * A line: "cpu: vb <n> wall <ms> cpu <ms> | game <ms> gp0 .. spans .. cache ..
- * spu .. present .. gpuwait .. state .. spin .. idle .. | late <ms> dry <n>", the times since
+ * spu .. present .. gpuwait .. state .. spin .. load .. bkeep .. bmem .. bdraw ..
+ * bput .. bmemb <bytes> vramb <bytes> vkcopymax <ms> vksubmitmax .. vkallocmax ..
+ * vkreusemax .. vksyncmax .. vkidlemax .. vkuploadmax .. vkuploadb <bytes>
+ * runq <ms> idle .. | late <ms> dry <n> cut <n> starved <n>", the times since
  * the last vblank:
  *   wall     the time between this vblank and the last (the host's clock)
  *   cpu      the game thread's CPU time (the operating system's count)
  *   gp0 ...  the parts the hooks time (cputime.h), each exclusive
- *   game     cpu less the parts that run on the CPU (gp0, spans, cache, spu,
- *            present, state): the game's own code, LIBGPU/LIBCD/the GTE, the rest
+ *   game     cpu less every part the hooks time except gpuwait: the game's own
+ *            code, LIBGPU/LIBCD/the GTE, the rest
  *   state    save-state and rewind captures (savestate.c, rewind.c)
  *   spin     vsync_wait=spin: the busy wait for the next event (hw.c)
+ *   load     pack images (texture, sprite pose, portrait, Cel) read and decoded
+ *            on the game thread, or a page waited for there while a loader
+ *            decodes it (texture_pack.c)
  *   bkeep .. the 60 Hz Battling's picture between (between.c): its VRAM
  *            keep, memory records, sandbox render and draw, VRAM put back,
  *            and the bytes its memory records (bmemb) and VRAM keep and put
  *            back (vramb) copied
- *   idle     wall less cpu less gpuwait: sleeping for the next vblank (the
- *            frame was ready early), or descheduled
+ *   vk..max  the longest single host call since the last vblank of each kind
+ *            vk.c times, not a sum and not GPU time: an image copy recorded
+ *            (copy), a frame's queue submit (submit), a 32-bit image's memory
+ *            allocated (alloc), the fence wait before a frame context is
+ *            recorded again (reuse), its other fence waits (sync: readbacks,
+ *            dumps), the wait for an idle device with the submit and drain
+ *            before it (idle), an upload's copy recorded (upload). They overlap
+ *            the parts above, and are measured only with XG_CPU_TIMING set
+ *   vkuploadb  the size of that longest upload
+ *   runq     the time the game thread waited runnable for a CPU (Linux only; 0
+ *            elsewhere, or when it cannot be read)
+ *   idle     wall less cpu less gpuwait less runq: sleeping for the next vblank
+ *            (the frame was ready early), or blocked (disk, locks); where runq
+ *            is not read, waiting for a CPU too. 0 when cpu cannot be read
  *   late     how long after its due time the vblank was delivered (hw.c's
  *            clock; real time: a game thread that reached no safe point)
  *   dry      audio pushes since the last vblank that found the device's queue
  *            empty (port/src/spu/output.c: an audible gap, real time only)
- * The summary at exit: the mean and the worst of each, the vblanks delivered
- * more than 1 ms and more than a frame late, and every dry push.
+ *   cut      times since the last vblank that output.c dropped sound: a queue
+ *            over its limit emptied, or a long arrival trimmed (an audible skip)
+ *   starved  device requests since the last vblank that the queue could not
+ *            fill, outside pauses and the prefill: underruns, padded with
+ *            silence (dry misses one that a later push refills)
+ * The summary at exit: the mean and the worst of wall, cpu, game, idle and each
+ * part the hooks time; the vblanks delivered late by more than 1 ms and by more
+ * than a frame, with the worst lateness; and the counts of dry pushes, audio
+ * cuts and device underruns. It leaves out runq, the bytes and the vk fields.
  *
  * Without the variable the settings menu's performance overlay and log
  * (port/src/ui/diagnostics.cpp) run the same timing (cpuTimingRequest) and

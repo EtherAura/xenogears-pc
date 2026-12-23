@@ -946,10 +946,10 @@ bool versusStatus(void (*resumeGame)()) {
 
 // The COM's level (arena_com_level; Battling's COM LEVEL), for every battle
 // mode where a COM fights.
-void comLevelOption(bool plays = false) {
+void comLevelOption(bool plays = false, bool first = false) {
     static const char* const levels[] = {N_("Easy"), N_("Normal"), N_("Hard")};
     int level = pcArenaComLevelSetting();
-    opt::row(N_("COM level"));
+    opt::row(first ? N_("COM 1 level") : N_("COM level")); // (`first`: beside another COM's own row)
     if (skin::beginCombo("##com-level", tr(levels[level]))) {
         for (int i = 0; i < 3; i++) {
             if (skin::comboItem(tr(levels[i]), level == i) && level != i) {
@@ -1119,11 +1119,12 @@ const char* const cardPlayerNames[MINIGAME_CARD_OPPONENTS] = {
     N_("Boy at the supply entrance"), N_("Man in the beer hall"), N_("Big Joe"), N_("Queenie"), N_("Kanna")};
 
 // How the card game's COM plays (minigame_cards_opponent): like one of the game's own card players, whoever it
-// plays as. `com`: the COM plays (else no row: the number as set).
-int cardOpponentRow(bool com) {
+// plays as. `com`: the COM plays (else no row: the number as set). `second`: the port's COM plays the other
+// side, so this one is named apart.
+int cardOpponentRow(bool com, bool second = false) {
     int opponent = pcMinigameCardsOpponentSetting();
     if (!com) return opponent;
-    opt::row(N_("COM plays like"));
+    opt::row(second ? N_("COM 2 plays like") : N_("COM plays like"));
     if (skin::beginCombo("##minigame-opponent", tr(cardPlayerNames[opponent]))) {
         for (int i = 0; i < MINIGAME_CARD_OPPONENTS; i++) {
             if (skin::comboItem(tr(cardPlayerNames[i]), opponent == i) && opponent != i) {
@@ -1167,14 +1168,16 @@ int minigameSeatRow(int game, int side, int seat, bool online, int* stored = nul
 // Who plays a minigame (minigame_player1, minigame_player2; system/minigame.h): any of the game's characters,
 // whoever has joined. The row shows who a match asked now starts with: the party's own until one is chosen.
 // `taken`: the other side's character, which is not offered (-1: none). `joiner`: player 2 on a machine of
-// their own (an online session's: system/netplay.c "Who plays"). `com`: the COM plays that side.
+// their own (an online session's: system/netplay.c "Who plays"). `com`: the COM plays that side; `coms`: and
+// the other side too, each with a row.
 void minigameCharacterRow(int player, int current, int taken, bool joiner = false, bool com = false,
-                          int looks = MINIGAME_CHARACTERS) {
+                          int looks = MINIGAME_CHARACTERS, bool coms = false) {
     static const char* const rows[2] = {N_("Player 1 plays as"), N_("Player 2 plays as")};
+    static const char* const both[2] = {N_("COM 1 plays as"), N_("COM 2 plays as")};
     static const char* const ids[2] = {"##minigame-player1", "##minigame-player2"};
     // the eleven, then (at the card table) its own card players
     auto name = [](int c) { return c < MINIGAME_CHARACTERS ? memberNames[c] : cardPlayerNames[c - MINIGAME_CHARACTERS]; };
-    opt::row(com ? N_("COM plays as") : rows[player]);
+    opt::row(com && coms ? both[player] : com ? N_("COM plays as") : rows[player]);
     if (skin::beginCombo(ids[player], tr(name(current)))) {
         for (int c = 0; c < looks; c++) {
             if (c == taken) continue;
@@ -1234,10 +1237,11 @@ void onlineMinigameCharacters(bool host, int as[2]) {
     int named[2] = {pcMinigameCharacterSetting(game, 0), second ? pcMinigameCharacterSetting(game, 1) : -1};
     if (named[1] == named[0]) named[1] = -1;
     pcMinigameWho(game, pcMinigameTermsAs(game, terms, named[0], named[1]), pcArenaGameLoaded(), who);
-    minigameCharacterRow(0, who[0], -1, false, seat[0] == MINIGAME_SEAT_COM, pcMinigameLooks(game));
+    bool coms = second && seat[0] == MINIGAME_SEAT_COM; // a row each
+    minigameCharacterRow(0, who[0], -1, false, seat[0] == MINIGAME_SEAT_COM, pcMinigameLooks(game), coms);
     as[0] = who[0] + 1;
     if (second) {
-        minigameCharacterRow(1, who[1], who[0], false, true, pcMinigameLooks(game));
+        minigameCharacterRow(1, who[1], who[0], false, true, pcMinigameLooks(game), coms);
         as[1] = who[1] + 1;
     }
 }
@@ -1610,8 +1614,12 @@ void onlineBlock(OnlineMatch mode) {
             }
             bool own = minigameSeats[0] == MINIGAME_SEAT_COM ||
                        (minigameSeats[1] == MINIGAME_SEAT_COM && pcMinigameAlone(game)); // the port's COM plays
-            if (own && game != MINIGAME_RPS) comLevelOption(true);
-            if (game == MINIGAME_CARDS) minigameOpponent = cardOpponentRow(minigameSeats[1] == MINIGAME_SEAT_COM);
+            if (own && game != MINIGAME_RPS) {
+                comLevelOption(true, game == MINIGAME_CARDS && minigameSeats[1] == MINIGAME_SEAT_COM);
+            }
+            if (game == MINIGAME_CARDS) {
+                minigameOpponent = cardOpponentRow(minigameSeats[1] == MINIGAME_SEAT_COM, minigameSeats[0] == MINIGAME_SEAT_COM);
+            }
             else minigameOpponent = pcMinigameOpponentSetting(game); // the page's level
         }
         onlineMinigameCharacters(O.host, minigameAs);
@@ -1919,7 +1927,10 @@ void minigamesMenu(void (*resumeGame)()) {
             minigameSeatRow(game, 0, at[0], false);
             hint("Who plays the first side: Player 1, or the COM.");
         }
-        if (choosers > 0) minigameCharacterRow(0, who[0], who[1], false, at[0] == MINIGAME_SEAT_COM, pcMinigameLooks(game));
+        bool coms = choosers == 2 && at[0] == MINIGAME_SEAT_COM && at[1] == MINIGAME_SEAT_COM; // a row each
+        if (choosers > 0) {
+            minigameCharacterRow(0, who[0], who[1], false, at[0] == MINIGAME_SEAT_COM, pcMinigameLooks(game), coms);
+        }
         minigameSeatRow(game, 1, at[1], false);
         if (at[1] == MINIGAME_SEAT_NOBODY && game == MINIGAME_METRONOME) {
             hint("One player against the arm. After each stop the bank asks whether to go on. The match ends when "
@@ -1956,10 +1967,12 @@ void minigamesMenu(void (*resumeGame)()) {
             hint("Two players on this device. Player 2 plays the far side: Left and Right walk to the next card, L1 "
                  "and R1 play it.");
         }
-        if (choosers == 2) minigameCharacterRow(1, who[1], who[0], false, at[1] == MINIGAME_SEAT_COM, pcMinigameLooks(game));
+        if (choosers == 2) {
+            minigameCharacterRow(1, who[1], who[0], false, at[1] == MINIGAME_SEAT_COM, pcMinigameLooks(game), coms);
+        }
         // the port's own COM plays at the versus battles' level (rock-paper-scissors' throws are drawn)
         bool own = at[0] == MINIGAME_SEAT_COM || (at[1] == MINIGAME_SEAT_COM && pcMinigameAlone(game));
-        if (own && game != MINIGAME_RPS) comLevelOption(true);
+        if (own && game != MINIGAME_RPS) comLevelOption(true, game == MINIGAME_CARDS && at[1] == MINIGAME_SEAT_COM);
     }
     int opponent = 0;
     if ((game == MINIGAME_POP || game == MINIGAME_BALLOONS) && !(online && !O.host)) {
@@ -1985,7 +1998,7 @@ void minigamesMenu(void (*resumeGame)()) {
         onlineBlock(OnlineMinigame); // the connection, then (the host's) seats, the characters, and Host or Join
         return;
     }
-    if (game == MINIGAME_CARDS) opponent = cardOpponentRow(seat[1] == MINIGAME_SEAT_COM);
+    if (game == MINIGAME_CARDS) opponent = cardOpponentRow(seat[1] == MINIGAME_SEAT_COM, seat[0] == MINIGAME_SEAT_COM);
     if (seat[1] == MINIGAME_SEAT_PLAYER) players(false);
     opt::plain();
     markBlock();

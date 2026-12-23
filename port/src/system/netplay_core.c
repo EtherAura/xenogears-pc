@@ -590,6 +590,11 @@ int npJoin(NpSession* s, const NetAddr* host, uint64_t waitNs) {
 
     memset(&a, 0, sizeof a);
     s->peer = *host;
+    /* An IPv4 socket never sends to an IPv6 address: no HELLO would go out. A netSend that fails otherwise can work
+     * the next time, so that does not end the join: the HELLO is sent again below. */
+    if (!netSocketV6(s->s) && !netAddrIsV4(host)) {
+        return end(s, NP_END_NO_ANSWER, "the host's address is IPv6, and this system has no IPv6");
+    }
     for (;;) {
         uint64_t now = SDL_GetTicksNS();
         if (s->cancel != NULL && s->cancel()) return end(s, NP_END_ERROR, "lobby closed");
@@ -719,8 +724,13 @@ static void receive(NpSession* s) {
         case NP_INPUT: {
             uint32_t first = get32(p + 8);
             int count = p[12] > NP_INPUTS ? NP_INPUTS : p[12];
+            /* Only the inputs after haveThrough, also those beyond a gap: a late or repeated INPUT's older ones would
+             * take the ring places of inputs still to be played, which the other side does not send again. It is
+             * never half the ring ahead (its inputs end at most 2 * delay + 2 after haveThrough). */
             for (int k = 0; k < count; k++) {
                 uint32_t f = first + (uint32_t)k;
+                int32_t ahead = (int32_t)(f - s->haveThrough);
+                if (ahead <= 0 || ahead >= NP_RING / 2) continue;
                 s->theirs[f % NP_RING] = get16(p + 40 + 2 * k);
                 s->theirsTag[f % NP_RING] = f;
             }
@@ -756,7 +766,10 @@ static void receive(NpSession* s) {
 }
 
 /* This side's inputs up to `newest`: from the first the other side lacks
- * (after a drop, those it lacks since), else the last eight. */
+ * (after a drop, those it lacks since), else the last eight. An INPUT holds
+ * eight: when more are unconfirmed (a round trip of eight vblanks or longer,
+ * or lost packets), a second one, the same but for its inputs, brings the
+ * last eight, so the newest always goes out at its own vblank. */
 static void sendInput(NpSession* s, uint32_t newest, uint32_t hashFrame, uint64_t hash, int paused) {
     uint8_t p[NP_PACKET] = {0};
     uint32_t lo = s->base + (uint32_t)s->terms.delay; /* the first frame with an input */
@@ -765,20 +778,24 @@ static void sendInput(NpSession* s, uint32_t newest, uint32_t hashFrame, uint64_
     int count = (int32_t)(newest - first) + 1;
     if (count > NP_INPUTS) count = NP_INPUTS;
     if (count < 0) count = 0;
-    put32(p + 8, first);
     p[12] = (uint8_t)count;
     p[13] = (uint8_t)(paused != 0);
     put32(p + 16, s->haveThrough + 1);
     put32(p + 20, hashFrame);
     put64(p + 24, hash);
     put64(p + 32, s->discHash);
-    for (int k = 0; k < count; k++) {
-        uint32_t f = first + (uint32_t)k;
-        put16(p + 40 + 2 * k, s->mineTag[f % NP_RING] == f ? s->mine[f % NP_RING] : 0);
-    }
     put64(p + 56, s->token);
-    npSeal(s, p, NP_INPUT);
-    send(s, &s->peer, p);
+    for (;;) {
+        put32(p + 8, first);
+        for (int k = 0; k < count; k++) {
+            uint32_t f = first + (uint32_t)k;
+            put16(p + 40 + 2 * k, s->mineTag[f % NP_RING] == f ? s->mine[f % NP_RING] : 0);
+        }
+        npSeal(s, p, NP_INPUT);
+        send(s, &s->peer, p);
+        if ((int32_t)(newest - first) < NP_INPUTS) break; /* the newest is in it */
+        first = newest - (NP_INPUTS - 1);                 /* it was cut to eight: the last eight too */
+    }
     s->lastSend = SDL_GetTicksNS();
     s->sentNewest = newest;
     s->sentHashFrame = hashFrame;

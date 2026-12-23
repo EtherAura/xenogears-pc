@@ -61,7 +61,10 @@ unsigned settingsRevision(void);
 void settingsDescribe(const char* key, const char* comment);
 
 /* Write the file now if a key changed since it was read or last written.
- * Returns 0 when it could not be written. */
+ * Returns 0 when it could not be written. A file that is there but could not
+ * be read (no permission, a disk error) is left as it is for the whole run,
+ * at exit too: this returns 0 each time, changed keys hold in memory only,
+ * and settingsPath still names the file. */
 int settingsSave(void);
 /* This copy of the settings is never written again (system/engine.c enginePass: an executable
  * with both engines has the settings in each engine's part, and the part that runs keeps them). */
@@ -82,8 +85,10 @@ const char* settingsPath(void);
  *                       (# or ;) names the folder, a full path or one
  *                       relative to the executable's; with none, userdata
  *                       beside the executable. A folder that cannot be made
- *                       or written is reported (userFolderMode) and SDL's
- *                       folder below is used instead, so nothing is lost.
+ *                       or written, a name too long, and a portable.txt that
+ *                       cannot be read or is over 65536 bytes are reported
+ *                       (userFolderMode) and SDL's folder below is used
+ *                       instead, so nothing is lost.
  *   otherwise           SDL_GetPrefPath's: ~/.local/share/xenogears/ on
  *                       Linux, %APPDATA%\xenogears\ on Windows
  *
@@ -97,11 +102,12 @@ typedef enum {
     USER_FOLDER_DEFAULT,  /* SDL_GetPrefPath's */
     USER_FOLDER_ENV,      /* XG_DATA_DIR */
     USER_FOLDER_PORTABLE, /* portable.txt's */
-    USER_FOLDER_PORTABLE_FAILED /* portable.txt's could not be used: the default one instead */
+    USER_FOLDER_PORTABLE_FAILED /* portable.txt or its folder could not be used: the default one instead */
 } UserFolderMode;
 
 /* How userFolder chose (its first call, if none yet); for
- * USER_FOLDER_PORTABLE_FAILED, why: the folder and what went wrong. */
+ * USER_FOLDER_PORTABLE_FAILED, why: the folder, or portable.txt itself (with
+ * the start of a name too long), and what went wrong. */
 UserFolderMode userFolderMode(char* why, size_t whySize);
 
 typedef struct {

@@ -76,7 +76,9 @@ int main(void) {
     CHECK(pcMinigameTerms(MINIGAME_CARDS, 0, 0) == -1 && pcMinigameTerms(MINIGAME_CARDS, 0, 3) == -1);
     CHECK(pcMinigameTerms(MINIGAME_COUNT, 0, 1) == -1);
     CHECK(!pcMinigameValid(MINIGAME_CARDS, -1) && !pcMinigameValid(MINIGAME_CARDS, MINIGAME_CARD_OPPONENTS));
-    CHECK(!pcMinigameValid(MINIGAME_CARDS, 0x10 | MINIGAME_CARD_OPPONENTS) && !pcMinigameValid(MINIGAME_CARDS, 0x20));
+    /* (the card table's far side has the game's own COM: the port's plays the near side alone) */
+    CHECK(!pcMinigameValid(MINIGAME_CARDS, 0x10 | MINIGAME_CARD_OPPONENTS) && !pcMinigameValid(MINIGAME_CARDS, 0x40) &&
+          !pcMinigameValid(MINIGAME_CARDS, 0x50) && pcMinigameValid(MINIGAME_CARDS, 0x20));
     CHECK(!pcMinigameValid(MINIGAME_COUNT, 0));
     /* online: the two-player matches, and every minigame has one */
     CHECK(pcMinigameOnline(MINIGAME_CARDS) == 1 && pcMinigameOnline(MINIGAME_RPS) == 1 &&
@@ -183,7 +185,7 @@ int main(void) {
      * bit 6 the port's COM on the second; and back. */
     CHECK(pcMinigameAlone(MINIGAME_METRONOME) && pcMinigameAlone(MINIGAME_POP) && pcMinigameAlone(MINIGAME_BALLOONS));
     CHECK(!pcMinigameAlone(MINIGAME_CARDS) && !pcMinigameAlone(MINIGAME_RPS) && !pcMinigameAlone(MINIGAME_COUNT));
-    CHECK((pcMinigameComSides(MINIGAME_CARDS) & 2) && pcMinigameComSides(MINIGAME_RPS) == 3 &&
+    CHECK(pcMinigameComSides(MINIGAME_CARDS) == 3 && pcMinigameComSides(MINIGAME_RPS) == 3 &&
           pcMinigameComSides(MINIGAME_COUNT) == 0 && pcMinigameComSides(-1) == 0);
     for (int g = 0; g < MINIGAME_COUNT; g++) {
         for (int one = MINIGAME_SEAT_PLAYER; one <= MINIGAME_SEAT_NOBODY; one++) {
@@ -211,6 +213,9 @@ int main(void) {
     CHECK(pcMinigameTermsSeats(MINIGAME_CARDS, 3, MINIGAME_SEAT_PLAYER, MINIGAME_SEAT_COM) == 3 &&
           pcMinigameTermsSeats(MINIGAME_CARDS, 3, MINIGAME_SEAT_PLAYER, MINIGAME_SEAT_PLAYER) == 0x13 &&
           pcMinigameTermsSeats(MINIGAME_CARDS, 5, MINIGAME_SEAT_PLAYER, MINIGAME_SEAT_COM) == -1);
+    /* the card table's near side: the port's COM against the game's own, or against player 2 */
+    CHECK(pcMinigameTermsSeats(MINIGAME_CARDS, 3, MINIGAME_SEAT_COM, MINIGAME_SEAT_COM) == 0x23 &&
+          pcMinigameTermsSeats(MINIGAME_CARDS, 3, MINIGAME_SEAT_COM, MINIGAME_SEAT_PLAYER) == 0x33);
     CHECK(pcMinigameTermsSeats(MINIGAME_POP, 1, MINIGAME_SEAT_PLAYER, MINIGAME_SEAT_NOBODY) == 1 &&
           pcMinigameTermsSeats(MINIGAME_POP, 1, MINIGAME_SEAT_PLAYER, MINIGAME_SEAT_PLAYER) == 0x11);
     CHECK(pcMinigameTermsSeats(MINIGAME_COUNT, 0, MINIGAME_SEAT_PLAYER, MINIGAME_SEAT_PLAYER) == -1 &&

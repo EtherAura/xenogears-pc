@@ -76,6 +76,8 @@ int touchEvent(const union SDL_Event* e); /* pad.c's pump, while the menu is clo
 /* ui/menu.cpp, while the settings menu is open: 1 when the event is the pad's (a finger that
  * landed on one of its controls, and the mouse SDL makes of it); the others are the menu's. */
 int touchMenuEvent(const union SDL_Event* e);
+/* Forget all fingers and the menu's touch mouse without firing any actions on lift. */
+void touchCancelAll(void);
 /* ui/menu.cpp: a finger holds the PS1 button of that name (pad.h's: "up", "cross", "start"...). */
 int touchButtonHeld(const char* name);
 unsigned short touchVBlank(void);         /* pad.c, each vblank of live input: the buttons held */

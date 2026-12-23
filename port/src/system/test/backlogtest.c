@@ -18,6 +18,9 @@
  *     the backlog; a portrait set's picture in VRAM's place (not with the
  *     texture pack appearance or replacements withheld); after the player
  *     switches the set, the face made again from the new one, in place;
+ *   - a battle's portraits: kept from the battle's one place in VRAM and its
+ *     CLUT, though the next line's picture is uploaded over it; mirrored; none
+ *     for a line without one; the same id on the field a face of its own;
  *   - the newest BACKLOG_ENTRIES kept; off forgets them;
  *   - the controls: Select+Square (not with Start), H, and Select held as
  *     the port's chord button where text is kept, including when ownership
@@ -141,6 +144,31 @@ static int faceMatches(const uint32_t* face, int u0, int v0, int row, int mirror
     for (int y = 0; y < BACKLOG_FACE; y++) {
         for (int x = 0; x < BACKLOG_FACE; x++) {
             uint32_t want = expectRgba(clutColour(row, texel((u0 + x) & 255, (v0 + y) & 255)));
+            if (face[y * BACKLOG_FACE + (mirrored ? BACKLOG_FACE - 1 - x : x)] != want) return 0;
+        }
+    }
+    return 1;
+}
+
+/* The battle's portrait (be_801E5160.c): one 64x64 8-bit picture at 0x3C0,
+ * 0x100 and its CLUT at 0, 0x1D0, each line's uploaded over the last's;
+ * `picture` tells one upload from another. */
+#define BATTLE_TPAGE ((1u << 7) | (0x100u / 256) << 4 | (0x3C0u / 64))
+#define BATTLE_CLUT FACE_CLUT(0x1D0)
+static unsigned battleTexel(int picture, int u, int v) { return (unsigned)(u * 5 + v * 11 + picture * 29) & 0xFF; }
+static void uploadBattle(int picture) {
+    for (int v = 0; v < 64; v++) {
+        for (int u = 0; u < 64; u += 2) {
+            vram[(0x100 + v) * 1024 + 0x3C0 + u / 2] =
+                (uint16_t)(battleTexel(picture, u, v) | battleTexel(picture, u + 1, v) << 8);
+        }
+    }
+    for (unsigned i = 0; i < 256; i++) vram[0x1D0 * 1024 + i] = clutColour(0x1D0 + picture, i);
+}
+static int battleFaceMatches(const uint32_t* face, int picture, int mirrored) {
+    for (int y = 0; y < BACKLOG_FACE; y++) {
+        for (int x = 0; x < BACKLOG_FACE; x++) {
+            uint32_t want = expectRgba(clutColour(0x1D0 + picture, battleTexel(picture, x, y)));
             if (face[y * BACKLOG_FACE + (mirrored ? BACKLOG_FACE - 1 - x : x)] != want) return 0;
         }
     }
@@ -373,7 +401,7 @@ int main(void) {
     pcBacklogPortrait(&fa, -1, 0, 0, 0, FACE_TPAGE, 0);
     text(&fa, 1, 2, 2);
     CHECK(newest(&e) && e.face == NULL && backlogCount() == 5);
-    /* Not on the world map (only the field's windows report one). */
+    /* Not on the world map (only the field's and the battle's windows report one). */
     kind = PC_WIDE_WORLDMAP;
     pcBacklogPortrait(&fa, 0x30, 0x40, 0x40, FACE_CLUT(0xE3), FACE_TPAGE, 0);
     text(&fa, 1, 4, 1);
@@ -390,6 +418,64 @@ int main(void) {
     /* Captions have none. */
     backlogCaption("A face-less line.");
     CHECK(newest(&e) && e.portrait == -1 && e.face == NULL);
+
+    /* A battle's story lines, as battleEvent_DisplayDialog reports them: the
+     * face from the battle's place in VRAM through its CLUT. */
+    backlogClear();
+    kind = PC_WIDE_BATTLE;
+    static Window ba;
+    int battleReads = vramReads;
+    uploadBattle(1);
+    pcBacklogPortrait(&ba, 0x12, 0, 0, BATTLE_CLUT, BATTLE_TPAGE, 0);
+    pcBacklogText(&ba);
+    CHECK(vramReads == battleReads); /* not before the text prints */
+    glyph(&ba, 0, 2, 0, 0, 1);
+    CHECK(backlogCount() == 1 && newest(&e) && e.kind == BACKLOG_BATTLE && e.portrait == 0x12 && e.face != NULL);
+    CHECK(vramReads == battleReads + 1 && backlogFaceCount() == 1 && battleFaceMatches(e.face, 1, 0));
+    const uint32_t* battle12 = e.face;
+    /* Mirrored on the window's right, from a file of its own: flipped, and
+     * the first line's face as it was though its picture is gone from VRAM. */
+    uploadBattle(2);
+    pcBacklogPortrait(&ba, 0x12, 0, 0, BATTLE_CLUT, BATTLE_TPAGE, 1);
+    text(&ba, 1, 2, 2);
+    CHECK(newest(&e) && e.kind == BACKLOG_BATTLE && e.portrait == 0x12 && e.face != battle12);
+    CHECK(battleFaceMatches(e.face, 2, 1) && !battleFaceMatches(e.face, 2, 0) && battleFaceMatches(battle12, 1, 0));
+    CHECK(vramReads == battleReads + 2 && backlogFaceCount() == 2);
+    /* The next line without one (-1): none, not the last one's. */
+    pcBacklogPortrait(&ba, -1, 0, 0, BATTLE_CLUT, BATTLE_TPAGE, 0);
+    text(&ba, 1, 3, 1);
+    CHECK(backlogCount() == 3 && newest(&e) && e.kind == BACKLOG_BATTLE && e.portrait == -1 && e.face == NULL);
+    CHECK(vramReads == battleReads + 2 && backlogFaceCount() == 2);
+    /* The first portrait again: the face copied before. */
+    uploadBattle(1);
+    pcBacklogPortrait(&ba, 0x12, 0, 0, BATTLE_CLUT, BATTLE_TPAGE, 0);
+    text(&ba, 1, 4, 1);
+    CHECK(newest(&e) && e.portrait == 0x12 && e.face == battle12 && vramReads == battleReads + 2);
+    /* The same id on the field, not mirrored either and of the same CLUT
+     * half: another picture there, so another face, and the battle's stays. */
+    kind = PC_WIDE_FIELD;
+    pcBacklogPortrait(&fa, 0x12, 0x40, 0x00, FACE_CLUT(0xE0), FACE_TPAGE, 0);
+    text(&fa, 1, 2, 1);
+    CHECK(newest(&e) && e.kind == BACKLOG_FIELD && e.portrait == 0x12 && e.face != battle12);
+    CHECK(faceMatches(e.face, 0x40, 0x00, 0xE0, 0) && battleFaceMatches(battle12, 1, 0));
+    CHECK(vramReads == battleReads + 3 && backlogFaceCount() == 3);
+    /* The other way round: an id the field showed first. */
+    pcBacklogPortrait(&fa, 0x15, 0x00, 0x40, FACE_CLUT(0xE2), FACE_TPAGE, 0);
+    text(&fa, 1, 3, 1);
+    CHECK(newest(&e) && e.portrait == 0x15 && faceMatches(e.face, 0x00, 0x40, 0xE2, 0));
+    const uint32_t* field15 = e.face;
+    kind = PC_WIDE_BATTLE;
+    uploadBattle(3);
+    pcBacklogPortrait(&ba, 0x15, 0, 0, BATTLE_CLUT, BATTLE_TPAGE, 0);
+    text(&ba, 1, 5, 1);
+    CHECK(newest(&e) && e.portrait == 0x15 && e.face != field15 && battleFaceMatches(e.face, 3, 0));
+    CHECK(faceMatches(field15, 0x00, 0x40, 0xE2, 0) && vramReads == battleReads + 5 && backlogFaceCount() == 5);
+    /* A world map text keeps none, whatever its window last reported. */
+    kind = PC_WIDE_WORLDMAP;
+    text(&ba, 1, 6, 1);
+    CHECK(newest(&e) && e.kind == BACKLOG_WORLDMAP && e.portrait == -1 && e.face == NULL);
+    CHECK(vramReads == battleReads + 5 && backlogFaceCount() == 5);
+    kind = PC_WIDE_FIELD;
 
     /* A portrait set's picture: the pack swaps the face only as the quad
      * draws, so the backlog asks it by the face's keys and keeps its picture

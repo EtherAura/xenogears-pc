@@ -370,7 +370,7 @@ int xgTimParse(const uint8_t* d, int size, XgTim* t) {
         t->clutY = rd16(d + p + 6);
         t->clutW = rd16(d + p + 8);
         t->clutH = rd16(d + p + 10);
-        if (bytes != 12u + (uint32_t)t->clutW * t->clutH * 2 || t->clutW == 0 || t->clutH == 0 ||
+        if (bytes != 12 + (uint64_t)t->clutW * t->clutH * 2 || t->clutW == 0 || t->clutH == 0 ||
             p + (int64_t)bytes > size || t->clutX >= 1024 || t->clutY >= 512) {
             return 0;
         }
@@ -385,7 +385,7 @@ int xgTimParse(const uint8_t* d, int size, XgTim* t) {
     t->imgY = rd16(d + p + 6);
     t->imgW = rd16(d + p + 8);
     t->imgH = rd16(d + p + 10);
-    if (bytes != 12u + (uint32_t)t->imgW * t->imgH * 2 || t->imgW == 0 || t->imgH == 0 || p + (int64_t)bytes > size ||
+    if (bytes != 12 + (uint64_t)t->imgW * t->imgH * 2 || t->imgW == 0 || t->imgH == 0 || p + (int64_t)bytes > size ||
         t->imgX >= 1024 || t->imgY >= 512) {
         return 0;
     }
@@ -407,6 +407,30 @@ int xgTimRun(const uint8_t* d, int size, int* at, int max) {
     }
     /* A pack: the pictures fill it (give or take its last sector). */
     return n >= 1 && p >= size - 2048 ? n : 0;
+}
+
+int xgTimBlocks(const uint8_t* d, int size, uint32_t at, XgTimBlock out[2], int* next) {
+    *next = 0;
+    if (size < 8 || at > (uint32_t)size - 8 || rd32(d + at) != 0x10) {
+        return 0;
+    }
+    int n = 0, p = (int)at + 8;
+    for (int part = (rd32(d + at + 4) & 8) ? 0 : 1; part < 2; part++) { /* the CLUT, the picture */
+        if (p > size - 12) {
+            return n;
+        }
+        uint32_t bytes = rd32(d + p);
+        XgTimBlock b = {rd16(d + p + 4), rd16(d + p + 6), rd16(d + p + 8), rd16(d + p + 10), p + 12};
+        if ((int64_t)b.w * b.h * 2 <= size - p - 12) {
+            out[n++] = b;
+        }
+        if (bytes < 12 || bytes > (uint32_t)(size - p)) {
+            return n;
+        }
+        p += (int)bytes;
+    }
+    *next = p;
+    return n;
 }
 
 int xgTimClutCount(const XgTim* t) {
@@ -502,6 +526,28 @@ int xgTexturesCheck(const uint8_t* d, int size) {
     return (int)count;
 }
 
+int xgSheetCheck(const uint8_t* d, int size, int at) {
+    if (size < 4 || at < 0 || at > size - 4) {
+        return 0;
+    }
+    uint32_t count = rd32(d + at);
+    if (count == 0 || count > 16 || 4 * (int)count > size - at - 4) {
+        return 0;
+    }
+    for (uint32_t k = 0; k < count; k++) {
+        int64_t page = (int64_t)at + (int32_t)rd32(d + at + 4 + 4 * k);
+        if (page < 0 || page > size - 4) {
+            return 0;
+        }
+        /* In 64 bits: 0xFFFF * 0xFFFF does not fit an int. */
+        int64_t w = rd16(d + page), h = rd16(d + page + 2);
+        if (w * h * 2 > size - page - 4) {
+            return 0;
+        }
+    }
+    return (int)count;
+}
+
 int xgModelCheck(const uint8_t* d, int size) {
     if (size < 0x48) {
         return 0;
@@ -526,6 +572,374 @@ int xgModelCheck(const uint8_t* d, int size) {
         }
     }
     return (int)parts;
+}
+
+int xgModelParts(const uint8_t* d, int size) {
+    if (d == NULL || size < 0x10) {
+        return 0;
+    }
+    uint32_t parts = rd32(d), flags = rd32(d + 4);
+    if (parts == 0 || parts > 4096 || (flags & 1) != 0 || rd32(d + 8) != 0 || rd32(d + 12) != 0 ||
+        0x10 + parts * 0x38 > (uint32_t)size) {
+        return 0;
+    }
+    return (int)parts;
+}
+
+int xgModelConvertible(const uint8_t* d, int size) {
+    int parts = xgModelParts(d, size);
+    for (int i = 0; i < parts; i++) {
+        const uint8_t* b = d + 0x10 + i * 0x38;
+        /* In 64 bits: the sums must not wrap back into the data. */
+        uint64_t end = (uint64_t)size, mesh = rd32(b + 0x10), table = rd32(b + 0x1C);
+        for (int k = rd16(b + 6); k > 0; k--) {
+            if (mesh + 4 > end) {
+                return 0;
+            }
+            int count = (int16_t)rd16(d + mesh + 2);
+            /* polyRenderDefs has 17 rows, each with 8 bytes of indices a primitive. */
+            if (d[mesh] >= 17 || count < 0) {
+                return 0;
+            }
+            mesh += 4 + 8 * (uint64_t)count;
+            if (mesh > end) {
+                return 0;
+            }
+        }
+        if (table != 0) {
+            if (table + 4 > end) {
+                return 0;
+            }
+            int32_t count = (int32_t)rd32(d + table);
+            if (count < 0 || table + 4 + 12 * ((uint64_t)count + 1) > end) {
+                return 0;
+            }
+        }
+    }
+    return parts;
+}
+
+/* n (1 or more) records of `stride` bytes at `at` lie inside the data, and the
+ * s16 at `index` in each names one of `vertices` vertices. */
+static int indicesInside(const uint8_t* d, int size, uint32_t at, int32_t n, int stride, int index, int vertices) {
+    /* In 64 bits: the sum must not wrap back into the data. */
+    uint64_t p = at;
+    if (p + (uint64_t)n * (uint64_t)stride > (uint64_t)size) {
+        return 0;
+    }
+    for (int32_t i = 0; i < n; i++, p += (uint64_t)stride) {
+        int v = (int16_t)rd16(d + p + index);
+        if (v < 0 || v >= vertices) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int xgModelMorphsInside(const uint8_t* d, int size, int part) {
+    const uint8_t* b = d + 0x10 + part * 0x38;
+    int normals = (rd16(b) & 0x10) != 0, vertices = rd16(b + 2);
+    uint32_t table = rd32(b + 0x1C);
+    if (table == 0) {
+        return 1;
+    }
+    int32_t count = (int32_t)rd32(d + table);
+    const uint8_t* e = d + table + 4;
+    for (int32_t i = 0; i <= count; i++, e += 12) {
+        int32_t n = (int32_t)rd32(e);
+        if (n < 0) {
+            return 0;
+        }
+        if (n == 0) {
+            continue;
+        }
+        if (i == count) { /* the last entry: the vertices to restore, bare indices */
+            if (!indicesInside(d, size, rd32(e + 4), n, 2, 0, vertices)) {
+                return 0;
+            }
+        } else if (!indicesInside(d, size, rd32(e + 4), n, 8, 6, vertices) ||
+                   (normals && !indicesInside(d, size, rd32(e + 8), n, 8, 6, vertices))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int xgModelPartInside(const uint8_t* d, int size, int part) {
+    const uint8_t* b = d + 0x10 + part * 0x38;
+    /* In 64 bits: the sums must not wrap back into the data. The game reads the
+     * copy, to which xgSandboxCopy adds 16 zero bytes. */
+    uint64_t end = (uint64_t)size + 16, vertices = rd16(b + 2);
+    if (vertices != 0 && rd32(b + 8) + 8 * vertices > end) {
+        return 0;
+    }
+    uint64_t mesh = rd32(b + 0x10), at = rd32(b + 0x14);
+    for (int k = rd16(b + 6); k > 0; k--) {
+        int type = d[mesh], count = (int16_t)rd16(d + mesh + 2);
+        mesh += 4 + 8 * (uint64_t)count;
+        if (type == 16) { /* prim10_init reads nothing of the list */
+            at += 4 * (uint64_t)count;
+            continue;
+        }
+        /* polyRenderDefs' display list sizes: a colour, and a textured type's coordinates. */
+        int textured = type & 1;
+        uint64_t bytes = !textured ? 4 : type < 8 ? 8 : 12;
+        for (int i = 0; i < count; i++) {
+            /* primD_isValid: a textured type takes the page and CLUT words before its own. */
+            while (textured && at + 3 < (uint64_t)size && (d[at + 3] == 0xC4 || d[at + 3] == 0xC8)) {
+                at += 4;
+            }
+            at += bytes;
+            if (at > end) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+/* The first n u16s at p each name a vector of 8 bytes, of the array at `at`, that ends by `end`. */
+static int vectorsInside(const uint8_t* p, int n, uint64_t at, uint64_t end) {
+    for (int i = 0; i < n; i++) {
+        uint64_t index = rd16(p + 2 * i);
+        if (index >= 0x8000 || at + 8 * index + 8 > end) { /* the set-up reads an s16 */
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int xgModelIndicesInside(const uint8_t* d, int size, int part) {
+    const uint8_t* b = d + 0x10 + part * 0x38;
+    /* In 64 bits, against the copy's end, as above. */
+    uint64_t end = (uint64_t)size + 16, vertices = rd32(b + 8), normals = rd32(b + 0xC), mesh = rd32(b + 0x10);
+    for (int k = rd16(b + 6); k > 0; k--) {
+        int type = d[mesh], count = (int16_t)rd16(d + mesh + 2);
+        int corners = type >= 8 && type < 16 ? 4 : 3;
+        /* The Gouraud types' set-up lights each corner by its normal; prim10_0 maps the texture by them. */
+        int normal = (type & 2) != 0 || type == 16;
+        mesh += 4;
+        for (int i = 0; i < count; i++, mesh += 8) {
+            if (!vectorsInside(d + mesh, corners, vertices, end) ||
+                (normal && !vectorsInside(d + mesh, corners, normals, end))) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+/* The count of the [count][offsets] table at `at`, -1 when it does not lie
+ * inside the data. At the data's very end it is 0: the zero bytes
+ * xgSandboxCopy adds. */
+static int64_t tableCount(const uint8_t* d, int size, uint64_t at) {
+    if (at == (uint64_t)size) {
+        return 0;
+    }
+    if (size < 4 || at > (uint64_t)size - 4) {
+        return -1;
+    }
+    uint32_t count = rd32(d + at);
+    return 4 + 4 * (uint64_t)count <= (uint64_t)size - at ? (int64_t)count : -1;
+}
+
+int xgMechaAnimCheck(const uint8_t* d, int size) {
+    if (d == NULL || size < 12 || tableCount(d, size, 0) < 2) {
+        return 0;
+    }
+    uint32_t anim = rd32(d + 4), sound = rd32(d + 8);
+    if (tableCount(d, size, anim) < 1 || tableCount(d, size, sound) < 0) {
+        return 0;
+    }
+    /* In 64 bits: the sum must not wrap back into the data. */
+    return tableCount(d, size, (uint64_t)anim + rd32(d + anim + 4)) >= 0;
+}
+
+int xgMechaModelCheck(const uint8_t* d, int size) {
+    if (d == NULL || size < 20 || tableCount(d, size, 0) < 4) {
+        return 0;
+    }
+    uint32_t textures = rd32(d + 4), models = rd32(d + 8), bones = rd32(d + 12), gear = rd32(d + 16);
+    if (tableCount(d, size, gear) < 1) {
+        return 0;
+    }
+    /* In 64 bits: the sums must not wrap back into the data. The loaders read
+     * 20 bytes of parameters, and xgSandboxCopy adds 16 zero bytes. */
+    if ((uint64_t)gear + rd32(d + gear + 4) > (uint64_t)size - 4 || textures > (uint32_t)size ||
+        (uint64_t)models + 16 > bones || bones > (uint32_t)size) {
+        return 0;
+    }
+    return rd32(d + models) == 0 || xgModelConvertible(d + models, (int)(bones - models)) > 0;
+}
+
+int xgMechaBoneCount(const uint8_t* d, int size) {
+    uint32_t parts = rd32(d + rd32(d + 8));
+    int count = 0;
+    /* In 64 bits: the sums must not wrap back into the data. */
+    for (uint64_t at = rd32(d + 12); at + 2 <= (uint64_t)size; at += 4, count++) {
+        uint16_t id = rd16(d + at);
+        if (id >= parts && id != 0xFFFF) {
+            return count;
+        }
+    }
+    /* The zero bytes xgSandboxCopy adds are part 0's id, the end when there is no part. */
+    return parts == 0 ? count : 0;
+}
+
+int xgBattlingSkeletonCheck(const uint8_t* d, int size) {
+    if (d == NULL || size < 0x28 || rd32(d) == 0 || rd32(d + 4) == 0) {
+        return 0;
+    }
+    /* In 32 bits, as BL_FILE takes them. */
+    uint32_t base = rd32(d + 0x1C), skeleton = rd32(d) - base, model = rd32(d + 4) - base;
+    /* In 64 bits: the sums must not wrap back into the data. */
+    if ((uint64_t)skeleton + 4 > (uint64_t)size || model >= (uint32_t)size) {
+        return 0;
+    }
+    uint32_t count = rd32(d + skeleton);
+    if (count == 0 || count > 255 || (uint64_t)skeleton + 4 + 16 * (uint64_t)count > (uint64_t)size) {
+        return 0;
+    }
+    int parts = xgModelConvertible(d + model, size - (int)model);
+    if (parts <= 0) {
+        return 0;
+    }
+    const uint8_t* bone = d + skeleton + 4;
+    for (int i = 0; i < (int)count; i++, bone += 16) {
+        int parent = (int16_t)rd16(bone), part = (int16_t)rd16(bone + 2);
+        if (parent < -1 || parent >= i || part < -1 || part >= parts) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int xgBattlingTextureCheck(const uint8_t* d, int size) {
+    if (d == NULL || size < 0x28) {
+        return 0;
+    }
+    uint32_t block = rd32(d + 0x0C);
+    if (block == 0) {
+        return 1;
+    }
+    /* The offset in 32 bits, as BL_FILE takes it. The rest in 64: the sums must not wrap back into the data. */
+    uint64_t end = (uint64_t)size, at = (uint32_t)(block - rd32(d + 0x1C));
+    if (at == end) { /* the zero bytes xgSandboxCopy adds: no records */
+        return 1;
+    }
+    if (at + 4 > end) {
+        return 0;
+    }
+    int32_t count = (int32_t)rd32(d + at);
+    if (count <= 0) {
+        return 1;
+    }
+    at += 4 + 4 * (uint64_t)count;
+    for (int32_t i = 0; i < count; i++) {
+        if (at == end) { /* those zero bytes are no tag of the game's */
+            return 1;
+        }
+        if (at + 4 > end) {
+            return 0;
+        }
+        uint32_t tag = rd32(d + at);
+        if (tag != 0x1100 && tag != 0x1101) { /* the game stops here */
+            return 1;
+        }
+        if (at + 16 > end) {
+            return 0;
+        }
+        /* LoadImage's limits. It leaves them in the caller's rect, and the game
+         * moves on by that rect: the next record follows the picture as read. */
+        int w = (int16_t)rd16(d + at + 12), h = (int16_t)rd16(d + at + 14);
+        w = w < 0 ? 0 : w > 1024 ? 1024 : w;
+        h = h < 0 ? 0 : h > 512 ? 512 : h;
+        at += 16 + 2 * (uint64_t)w * (uint64_t)h;
+        if (at > end) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int xgBattlingAnimCheck(const uint8_t* d, int size, int i) {
+    if (d == NULL || size < 0x28) {
+        return 0;
+    }
+    /* The offsets in 32 bits, as BL_FILE takes them. The rest in 64: the sums must not wrap back into the data. */
+    uint32_t base = rd32(d + 0x1C), skeleton = rd32(d) - base, table = rd32(d + 8) - base;
+    uint64_t end = (uint64_t)size, entry = (uint64_t)table + 4 + 4 * (uint64_t)i;
+    if ((uint64_t)skeleton + 4 > end || entry + 4 > end) {
+        return 0;
+    }
+    uint32_t address = rd32(d + entry);
+    if (address == 0) { /* no animation: the loader skips it */
+        return 1;
+    }
+    uint64_t at = (uint32_t)(address - base);
+    if (at + 8 > end) {
+        return 0;
+    }
+    /* The loader compares the counts unsigned: -1 would not end its loop. */
+    int channels = (int16_t)rd16(d + at + 4), tracks = (int16_t)rd16(d + at + 6);
+    if (channels < 0 || tracks < 0 || at + 8 + 4 * (uint64_t)(channels + tracks) > end) {
+        return 0;
+    }
+    uint32_t bones = rd32(d + skeleton);
+    const uint8_t* record = d + at + 8;
+    for (int k = 0; k < channels + tracks; k++, record += 4) {
+        /* Any other type leaves the record's target unset, and the game writes through it. */
+        int type = record[0] & 0x7F;
+        if (type < 3 || type > 8 || record[1] >= bones) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int xgBattlingKeysCheck(const uint8_t* d, int size, int i) {
+    if (d == NULL || size < 0x28) {
+        return 0;
+    }
+    /* The offsets in 32 bits, as BL_FILE takes them. The rest in 64: the sums must not wrap back into the data. */
+    uint32_t base = rd32(d + 0x1C), table = rd32(d + 8) - base;
+    uint64_t end = (uint64_t)size, entry = (uint64_t)table + 4 + 4 * (uint64_t)i;
+    if (entry + 4 > end) {
+        return 0;
+    }
+    uint32_t address = rd32(d + entry);
+    if (address == 0) { /* no animation: nothing is played */
+        return 1;
+    }
+    uint64_t at = (uint32_t)(address - base);
+    if (at + 8 > end) {
+        return 0;
+    }
+    int frames = (int16_t)rd16(d + at), channels = (int16_t)rd16(d + at + 4), tracks = (int16_t)rd16(d + at + 6);
+    if (channels < 0 || tracks < 0 || at + 8 + 4 * (uint64_t)(channels + tracks) > end) {
+        return 0;
+    }
+    uint64_t copyEnd = end + 16; /* with the zero bytes xgSandboxCopy adds */
+    const uint8_t* record = d + at + 8 + 4 * (size_t)channels;
+    for (int k = 0; k < tracks; k++, record += 4) {
+        uint64_t key = at + rd16(record + 2);
+        for (int frame = 0; frame < frames; frame++) {
+            if (key >= copyEnd) {
+                return 0;
+            }
+            int c = key < end ? d[key] : 0;
+            key++;
+            if (c >= 0xC0) { /* a step of two bytes */
+                if (key >= copyEnd) {
+                    return 0;
+                }
+                key++;
+            } else if (c >= 0x80) { /* a hold: so many more frames read nothing */
+                frame += c & 0x3F;
+            }
+        }
+    }
+    return 1;
 }
 
 /* ---- sound ---------------------------------------------------------------------------------- */

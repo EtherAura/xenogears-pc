@@ -675,17 +675,71 @@ def packaged_executable(tarball: Path) -> str:
 
 def install_tables(staged: Path, dest: Path) -> None:
     """The gathered tables into dest: each region's layout and the configurations made, others left as they are."""
-    for region in sorted(path for path in staged.iterdir() if path.is_dir()):
-        (dest / region.name).mkdir(parents=True, exist_ok=True)
-        for entry in sorted(region.iterdir()):
-            target = dest / region.name / entry.name
-            if entry.is_dir():
-                if target.exists():
-                    shutil.rmtree(target)
-                shutil.copytree(entry, target)
+    regions = sorted(path for path in staged.iterdir() if path.is_dir())
+    if not regions:
+        return
+    created = []
+
+    def ensure_folder(folder: Path) -> None:
+        if not folder.is_dir():
+            ensure_folder(folder.parent)
+            folder.mkdir()
+            created.append(folder)
+
+    work = None
+    replacements = []
+    undo = []
+    try:
+        ensure_folder(dest)
+        work = Path(tempfile.mkdtemp(prefix=".tables-", dir=dest))
+        # Finish every region on the destination filesystem before moving any installed entry.
+        for region in regions:
+            ready, old = work / "new" / region.name, work / "old" / region.name
+            ready.mkdir(parents=True)
+            old.mkdir(parents=True)
+            for entry in sorted(region.iterdir()):
+                new, target = ready / entry.name, dest / region.name / entry.name
+                if entry.is_dir():
+                    shutil.copytree(entry, new)
+                else:
+                    shutil.copyfile(entry, new)
+                    if target.is_file():
+                        shutil.copymode(target, new)  # copyfile used to overwrite the file in place
+                replacements.append((new, target, old / entry.name))
+
+        for region in regions:
+            ensure_folder(dest / region.name)
+        for new, target, backup in replacements:
+            if os.path.lexists(target):
+                os.replace(target, backup)
+                undo.append((backup, target))
+            os.replace(new, target)
+            undo.append((target, new))
+    except BaseException as error:
+        failed = []
+        for source, target in reversed(undo):
+            try:
+                os.replace(source, target)
+            except OSError as restore:
+                failed.append(f"{source} to {target} ({restore})")
+        if work is not None and not failed:
+            shutil.rmtree(work, ignore_errors=True)
+        for folder in reversed(created):
+            try:
+                folder.rmdir()
+            except OSError:
+                pass  # Never remove a nonempty folder or mask the installation error.
+        if failed:
+            # Keep the backups and include their paths in str(error), which the command prints.
+            detail = "could not restore " + ", ".join(failed)
+            if isinstance(error, OSError) and error.strerror is not None:
+                error.strerror = f"{error.strerror} ({detail})"
             else:
-                shutil.copyfile(entry, target)
-            print(target)
+                error.args = (f"{error} ({detail})",)
+        raise
+    shutil.rmtree(work)
+    for _, target, _ in replacements:
+        print(target)
 
 
 def compare(got: str, tables: Path, digest: str, reproduce: bool, what: str, platform: str = "linux") -> list[str]:

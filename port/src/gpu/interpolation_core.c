@@ -666,6 +666,27 @@ double interpTimelineAlpha(const InterpTimeline* t, double vblank) {
     double a = (vblank - t->activated) / t->interval;
     return a < 0 ? 0 : a > 1 ? 1 : a;
 }
+/* A transition can begin constructing the next back buffer before VSync
+ * exposes the last completed one. Keep the newest pending snapshot of each
+ * native rectangle, in addition to the two active presentation endpoints. */
+static int pendingFrame(const InterpFrame* frames, int slot, const InterpTimeline* t) {
+    const InterpFrame* f = &frames[slot];
+    if (!f->serial || f->serial <= t->serial) return 0;
+    for (int i = 0; i < INTERP_FRAMES; i++) {
+        const InterpFrame* other = &frames[i];
+        if (other->serial > f->serial && other->x == f->x && other->y == f->y &&
+            other->w == f->w && other->h == f->h) return 0;
+    }
+    return 1;
+}
+int interpFrameBuildSlot(const InterpFrame frames[INTERP_FRAMES], int next, const InterpTimeline* t) {
+    for (int i = 0; i < INTERP_FRAMES; i++) {
+        int slot = (next + i) % INTERP_FRAMES;
+        if (slot == t->current || slot == t->previous || pendingFrame(frames, slot, t)) continue;
+        return slot;
+    }
+    return -1;
+}
 
 void interpPacerReset(InterpPacer* p, uint64_t now, int hz) {
     *p = (InterpPacer){now, 1, hz >= 30 && hz <= 240 ? hz : 0};

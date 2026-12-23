@@ -4,7 +4,7 @@ English | [日本語](extras-ja.md)
 
 The extras read your disc images and use the game's own code to load,
 animate and draw what they show. F1 > Extras opens the hub while the game is
-paused. It groups Battle modes, Media, Reference and Tools. Start
+paused. It lists Battle modes, Minigames, Media, Reference and Tools. Start
 `xenogears --extras` to browse the disc without starting a game. Builds made
 with `-DXG_EXTRAS=ON` have the hub.
 
@@ -165,7 +165,7 @@ only those the story has reached.
 
 ## Minigames
 
-**Battle modes → Minigames** plays the game's own minigames as matches, from
+**F1 → Extras → Minigames** plays the game's own minigames as matches, from
 anywhere in the game. For now it has the Thames' card game, the Lahan house's
 rock-paper-scissors, the Nortune metronome, and Merry Go Pop and Whose
 Balloons from the Bledavik fair. Each runs as it does in the story, with its
@@ -180,15 +180,15 @@ BIOS**. With no image of Disc 1, the page says so and the match does not
 start. The card game is played from either disc.
 
 Every minigame has two sides, and the page says who plays each. **Side 2 is
-played by** offers **Player 2**, on the second controller; **COM**, in the card
-game, rock-paper-scissors and the metronome; and **Nobody**, in the metronome
-and the two fair games, which the story plays alone. Rock-paper-scissors and
-the metronome have **Side 1 is played by** too: the COM can take the first
-side against player 2, or both sides, for a match to watch. In the card game
-and rock-paper-scissors, the COM on the second side is the game's own
-opponent. The metronome's COM is the port's own, and **COM level** sets how
-often it hits. Two players both choose Rematch or Leave; where the COM plays
-a side, one choice decides.
+played by** offers **Player 2**, on the second controller; the **COM**; and
+**Nobody**, in the metronome and the two fair games, which the story plays
+alone. **Side 1 is played by** offers the COM too: it can take the first side
+against player 2, or both sides, for a match to watch. In the card game and
+rock-paper-scissors, the COM on the second side is the game's own opponent.
+Every other COM is the port's own, and plays with the buttons a player has.
+**COM level** sets how well it plays; its rock-paper-scissors throws are
+drawn, so they have no level. Two players both choose Rematch or Leave; where
+the COM plays a side, one choice decides.
 
 **Play mode** has **Local play**, on this device, and **Online play**. Online,
 one player hosts and the other joins, with the session code, port and address
@@ -203,7 +203,8 @@ is lost, each player's own game comes back as it was.
 The card game, the metronome and the two fair games let you choose who plays.
 **Player 1 plays as** offers all eleven playable characters, wherever your
 game is, and the card game and the fair games have **Player 2 plays as** for
-the second side. Where the COM plays a side, the row is **COM plays as**.
+the second side. Where the COM plays a side, the row is **COM plays as**
+(**COM 1 plays as** and **COM 2 plays as** where it plays both).
 Until you choose, player 1 is your party's leader, and a fair game's player 2
 its second member, or Elly. Rock-paper-scissors is always Fei's game. With
 **Online play**, each player chooses their own character on their own machine,
@@ -256,6 +257,12 @@ total, as in the story; the match's result is each player's own points, and
 the player with more wins. With **Online play**, each player moves their own
 character on their own machine.
 
+The **COM** runs round the floor to the nearest balloon it can still reach,
+jumps under one above its head, and never goes for a white one. On **Easy** it
+rests after each balloon and can run into a white one on its way; on
+**Normal** it rests less and keeps clear of the white ones; on **Hard** it
+never rests, and goes for the balloon that scores most for its distance.
+
 **Whose Balloons** is the tent's other game. Children float
 down and let their balloons go. Jump into a balloon to catch it, and it
 follows you; then talk to the child it belongs to, who takes it back. Another
@@ -274,6 +281,11 @@ shared. The match's result is the balloons each player returned, and the
 player who returned more wins. With **Online play**, each player moves their
 own character.
 
+The **COM** catches the nearest free balloon and takes it to its child. On
+**Easy** it walks, rests after each catch and takes one balloon in three to
+another child first; on **Normal** it runs, with a short rest after a catch;
+on **Hard** it runs and never rests.
+
 **The card game** is played against the COM, against a second player on the
 same device, or online. Each side plays as any of the eleven playable
 characters, or as one of the game's five card players: the boy at the supply
@@ -289,5 +301,11 @@ of the table, a card player walks as fast as Fei.
   right pile, as player 1's do. The keyboard can be player 2's (**Player 2 on
   the keyboard**); player 1 then plays on the gamepad. Until you choose under
   **Player 2 plays as**, player 2 is one of the card players.
+- **COM** on the first side: the port's COM plays your side of the table. It
+  chooses as the game's own card players do: now and then it tries a card
+  blind or waits, and otherwise it looks at the cards, plays the nearest one
+  that fits, or draws on an empty place. A higher **COM level** looks more
+  often and rests less, and on **Hard** it runs. With a COM on both sides the
+  rows are **COM 1 level**, for the near side, and **COM 2 plays like**.
 - **Online play**: the player who joins plays the far side, as the character
   chosen on their own machine.

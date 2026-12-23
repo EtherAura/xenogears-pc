@@ -25,6 +25,9 @@ int backupStatus(char* text, size_t size, int* error);
 int backupWrite(const char* dir, const char* zip, int* files, char* why, size_t size);
 int backupRead(const char* zip, const char* dir, int* files, char* why, size_t size);
 
+/* A ZIP containing only the supplied diagnostic text, never files from the save folder. */
+int backupWriteReport(const char* zip, const char* report, size_t n);
+
 #ifdef __cplusplus
 }
 #endif

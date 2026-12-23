@@ -483,6 +483,22 @@ static void field(const char* rec, const char* key, char* out, size_t size) {
     }
 }
 
+/* One line of the records file: 0 when it holds no record (no '{'). */
+static int parseRecord(const char* line, PcGauntletRecord* r) {
+    char num[24];
+    if (strchr(line, '{') == NULL) return 0;
+    memset(r, 0, sizeof *r);
+    field(line, "gauntlet", r->gauntlet, sizeof r->gauntlet);
+    field(line, "fights", num, sizeof num), r->fights = atoi(num);
+    field(line, "skipped", num, sizeof num), r->skipped = atoi(num);
+    field(line, "retries", num, sizeof num), r->retries = atoi(num);
+    field(line, "vblanks", num, sizeof num), r->vblanks = (unsigned)strtoul(num, NULL, 10);
+    field(line, "recovery", r->recovery, sizeof r->recovery);
+    field(line, "difficulty", r->difficulty, sizeof r->difficulty);
+    field(line, "when", r->when, sizeof r->when);
+    return 1;
+}
+
 int pcGauntletRecords(PcGauntletRecord* out, int max) {
     const char* path = pcGauntletRecordsPath();
     char* s = path ? readAll(path) : NULL;
@@ -490,18 +506,8 @@ int pcGauntletRecords(PcGauntletRecord* out, int max) {
     for (char* line = s; line != NULL && *line;) {
         char* next = strchr(line, '\n');
         if (next) *next++ = '\0';
-        if (strchr(line, '{') != NULL) {
-            PcGauntletRecord r;
-            char num[24];
-            memset(&r, 0, sizeof r);
-            field(line, "gauntlet", r.gauntlet, sizeof r.gauntlet);
-            field(line, "fights", num, sizeof num), r.fights = atoi(num);
-            field(line, "skipped", num, sizeof num), r.skipped = atoi(num);
-            field(line, "retries", num, sizeof num), r.retries = atoi(num);
-            field(line, "vblanks", num, sizeof num), r.vblanks = (unsigned)strtoul(num, NULL, 10);
-            field(line, "recovery", r.recovery, sizeof r.recovery);
-            field(line, "difficulty", r.difficulty, sizeof r.difficulty);
-            field(line, "when", r.when, sizeof r.when);
+        PcGauntletRecord r;
+        if (parseRecord(line, &r)) {
             if (n < max) {
                 memmove(out + 1, out, sizeof *out * (size_t)n); /* the newest first */
                 out[0] = r;
@@ -515,6 +521,57 @@ int pcGauntletRecords(PcGauntletRecord* out, int max) {
     }
     free(s);
     return n;
+}
+
+static int sameGroup(const PcGauntletRecord* a, const PcGauntletRecord* b) {
+    return strcmp(a->gauntlet, b->gauntlet) == 0 && strcmp(a->recovery, b->recovery) == 0 &&
+           strcmp(a->difficulty, b->difficulty) == 0 && a->fights == b->fights;
+}
+
+/* The best times' order: gauntlet, recovery, difficulty (each by its name's bytes), then fights, fewest first.
+ * The four are the group, so no two best times compare equal. */
+static int bestOrder(const void* pa, const void* pb) {
+    const PcGauntletRecord *a = pa, *b = pb;
+    int c = strcmp(a->gauntlet, b->gauntlet);
+    if (c == 0) c = strcmp(a->recovery, b->recovery);
+    if (c == 0) c = strcmp(a->difficulty, b->difficulty);
+    if (c == 0) c = (a->fights > b->fights) - (a->fights < b->fights);
+    return c;
+}
+
+int pcGauntletBestTimes(PcGauntletRecord* out, int max) {
+    const char* path = pcGauntletRecordsPath();
+    char* s = path ? readAll(path) : NULL;
+    PcGauntletRecord* best = NULL;
+    int n = 0, cap = 0;
+    for (char* line = s; line != NULL && *line;) {
+        char* next = strchr(line, '\n');
+        if (next) *next++ = '\0';
+        PcGauntletRecord r;
+        /* a time counts with every fight fought; a line without a gauntlet, fights or time is no time */
+        if (parseRecord(line, &r) && r.skipped == 0 && r.gauntlet[0] != '\0' && r.fights > 0 && r.vblanks > 0) {
+            int i = 0;
+            while (i < n && !sameGroup(&best[i], &r)) i++;
+            if (i < n) {
+                if (r.vblanks < best[i].vblanks) best[i] = r; /* a tie keeps the earlier run */
+            } else {
+                if (n == cap) {
+                    int grown = cap ? cap * 2 : 16;
+                    PcGauntletRecord* more = realloc(best, sizeof *best * (size_t)grown);
+                    if (more == NULL) break;
+                    best = more, cap = grown;
+                }
+                best[n++] = r;
+            }
+        }
+        line = next;
+    }
+    free(s);
+    if (n > 0) qsort(best, (size_t)n, sizeof *best, bestOrder);
+    int count = out != NULL && max > 0 ? (n < max ? n : max) : 0;
+    if (count > 0) memcpy(out, best, sizeof *out * (size_t)count);
+    free(best);
+    return count;
 }
 
 void pcGauntletFinish(int completed) {

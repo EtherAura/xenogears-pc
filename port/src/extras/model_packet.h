@@ -1,6 +1,7 @@
 #ifndef XG_EXTRAS_MODEL_PACKET_H
 #define XG_EXTRAS_MODEL_PACKET_H
 
+#include <math.h>
 #include <stdint.h>
 
 #include "psyq.h"
@@ -50,6 +51,39 @@ static inline int modelReadPacket(const u8* prim, ModelPacket* packet) {
         }
     }
     return 1;
+}
+
+/* The archive colour a block's instance data keeps for one primitive (NULL:
+ * none), *at moved past the primitive. The layout is the one a first set-up
+ * in mode 2 writes, as main/model.c's init functions advance
+ * currentModeBlock18: prim0/prim8 a colour and a face normal, prim2 a colour,
+ * prim1/prim9 a face normal, the others nothing. */
+static inline const uint8_t* modelInstanceColour(int type, const uint8_t** at) {
+    const uint8_t* stored = *at;
+    if (stored == NULL) return NULL;
+    switch (type) {
+    case 0:
+    case 8:
+        *at += 12;
+        return stored;
+    case 2:
+        *at += 4;
+        return stored;
+    case 1:
+    case 9:
+        *at += 8;
+        return NULL;
+    default:
+        return NULL;
+    }
+}
+
+/* A display value (0 to 1) as the linear one glTF's COLOR_0 holds: the sRGB
+ * curve of IEC 61966-2-1. */
+static inline float modelLinearColour(float c) {
+    if (c >= 1.0f) return 1.0f;
+    if (c <= 0.04045f) return c / 12.92f;
+    return powf((c + 0.055f) / 1.055f, 2.4f);
 }
 
 #endif

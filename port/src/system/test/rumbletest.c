@@ -1,5 +1,5 @@
-/* Vibration (rumble.c) on virtual SDL gamepads, one with motors and one
- * without: the game's motor bytes (psx-spx's one-motor method), the modes and
+/* Vibration (rumble.c) on virtual SDL gamepads with and without motors:
+ * the game's motor bytes (psx-spx's one-motor method), the modes and
  * the strength, the enhanced effects' envelopes, and every stop (the focus,
  * StopPAD/pause, a disconnected pad), plus when the game's own option is
  * offered. Settings stay in memory (XG_SETTINGS=none). */
@@ -270,6 +270,43 @@ int main(void) {
     rumbleSetMode(99);
     CHECK(SDL_strcmp(settingsGet("vibration") ? settingsGet("vibration") : "", "game") == 0);
     CHECK(rumbleMode() == RUMBLE_GAME);
+
+    /* A pad connected in the menu has not seen a vblank before focus loss. */
+    SDL_Gamepad* menuPad = pad("menu test pad", 1);
+    CHECK(menuPad != NULL);
+    rumbleStopAll();
+    before = calls;
+    CHECK(rumbleTest(menuPad) == 1);
+    CHECK(calls == before + 1 && lastLarge == 0 && lastSmall == 65535);
+    e.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    rumbleEvent(&e);
+    CHECK(calls == before + 2 && lastLarge == 0 && lastSmall == 0);
+    run(pads, act, 0, 5); /* the game's motor is still on */
+    CHECK(calls == before + 2);
+    e.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
+    rumbleEvent(&e);
+    CHECK(rumbleTest(menuPad) == 1);
+    CHECK(calls == before + 3 && lastLarge == 0 && lastSmall == 65535);
+
+    /* Testing a different pad stops the first before starting the second. */
+    before = calls;
+    CHECK(rumbleTest(withMotors) == 1);
+    CHECK(calls == before + 2 && lastLarge == 0 && lastSmall == 65535);
+    rumbleStopAll();
+    CHECK(calls == before + 3 && lastLarge == 0 && lastSmall == 0);
+    rumbleStopAll();
+    CHECK(calls == before + 3);
+
+    /* Forget the menu pad before closing it, even without a port. */
+    before = calls;
+    CHECK(rumbleTest(menuPad) == 1 && calls == before + 1 && lastSmall == 65535);
+    rumbleForget(menuPad);
+    e.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    rumbleEvent(&e);
+    CHECK(calls == before + 1);
+    e.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
+    rumbleEvent(&e);
+    SDL_CloseGamepad(menuPad);
 
     SDL_CloseGamepad(withMotors);
     SDL_CloseGamepad(without);
