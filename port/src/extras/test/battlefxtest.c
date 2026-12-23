@@ -153,6 +153,26 @@ int main(void) {
     CHECK(!xgBattleFxCommandSafe(data, 10, 0)); /* before the script */
     data[1] = 1; data[2] = 0;
     CHECK(!xgBattleFxCommandSafe(data, 3, 0)); /* FB needs four bytes */
+    {
+        /* Rejects: each case starts from a zeroed 16-byte buffer. */
+        static uint8_t c[16];
+        memset(c, 0, sizeof(c));
+        c[0] = 0x80; c[1] = 0x05;
+        CHECK(!xgBattleFxCommandSafe(c, 2, 0)); /* opcode outside the chain */
+        memset(c, 0, sizeof(c));
+        c[0] = 0xF9; c[1] = 0x01;
+        CHECK(!xgBattleFxCommandSafe(c, 4, 0)); /* id outside the switch */
+        memset(c, 0, sizeof(c));
+        c[0] = 0xEC; c[1] = 0x19;
+        CHECK(!xgBattleFxCommandSafe(c, 3, 0)); /* relative payload, one argument byte */
+        memset(c, 0, sizeof(c));
+        c[0] = 0xC3; c[1] = 0x2D;
+        CHECK(!xgBattleFxCommandSafe(c, 2, 0)); /* relative payload, no argument bytes */
+        memset(c, 0, sizeof(c));
+        c[0] = 0xF9; c[1] = 0x2D; c[2] = 4;
+        CHECK(xgBattleFxCommandSafe(c, 12, 0)); /* payload at 6 leaves six bytes */
+        CHECK(!xgBattleFxCommandSafe(c, 11, 0)); /* payload at 6 leaves five */
+    }
     memset(data, 0, sizeof(data));
     data[0] = 0xF3; data[1] = 3; /* model starts at 4 */
     u32(data + 12, 1); /* one sub-buffer, starting at 16 */

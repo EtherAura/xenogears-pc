@@ -184,7 +184,8 @@ static int member(int id) {
 int npGetTerms(const uint8_t* p, NpTerms* t) {
     if (p[24] < 1 || p[24] > 15 || get16(p + 26) > 1000 || p[28] > NP_MODE_MINIGAME) return 0;
     if (p[28] == NP_MODE_MINIGAME && (get16(p + 32) >= NP_MINIGAMES || (p[34] & ~NP_MINIGAME_TERMS) != 0 ||
-                                      (p[34] & NP_MINIGAME_TWO_PLAYERS) == 0)) {
+                                      (p[29] >= NP_MINIGAME_LOOKS && p[29] != 255) ||
+                                      (p[30] >= NP_MINIGAME_LOOKS && p[30] != 255))) {
         return 0;
     }
     if ((p[28] == NP_MODE_VERSUS || p[28] == NP_MODE_ROSTER) &&
@@ -405,6 +406,9 @@ static int answer(NpSession* s, const uint8_t* p, const NetAddr* from, NpAssembl
     int sendRecord = hasMatchRecord(t.mode) || (t.mode == NP_MODE_VERSUS && s->partyBytes != 0);
     *wait = 0;
     if (!refuse && !wanted(p[40], t.mode)) refuse = NP_REFUSE_MODE;
+    if (t.mode == NP_MODE_MINIGAME && NP_MINIGAME_JOINER_PLAYS(t.config)) { /* player 2's character (a COM's: the host's choice) */
+        t.party[1] = p[41] >= 1 && p[41] <= NP_MINIGAME_LOOKS ? p[41] - 1 : 255;
+    }
     if (!refuse && t.mode == NP_MODE_VERSUS && t.pick) { /* player 2's formation */
         if (p[25] != 1 || get16(p + 26) >= NP_TABLES || p[28] > 15) {
             refuse = NP_REFUSE_PICK;
@@ -543,6 +547,7 @@ static void sendHello(NpSession* s) {
             put16(p + 30, (uint16_t)s->partyBytes);
             put64(p + 32, s->partyHash);
             p[40] = (uint8_t)want(s);
+            p[41] = (uint8_t)s->minigameAs;
         }
         p[SENDER_VERSION] = NP_VERSION;
         npSealVersion(s, p, NP_HELLO, version);

@@ -76,7 +76,7 @@ KEEP_ATTRS = {
     "DW_AT_low_pc", "DW_AT_upper_bound", "DW_AT_count", "DW_AT_bit_size", "DW_AT_data_bit_offset",
     "DW_AT_specification", "DW_AT_abstract_origin", "DW_AT_decl_file", "DW_AT_declaration", "DW_AT_external",
     "DW_AT_linkage_name", "DW_AT_encoding", "DW_AT_bit_offset", "DW_AT_producer", "DW_AT_comp_dir",
-    "DW_AT_prototyped", "DW_AT_language",
+    "DW_AT_prototyped", "DW_AT_language", "DW_AT_addr_base",
 }
 PARAM_TAGS = ("DW_TAG_formal_parameter", "DW_TAG_unspecified_parameters")
 # tools/engine_part.py's, in a part's section names (the Japanese release's parts: an image with both releases)
@@ -517,14 +517,43 @@ def parse_value(v: str):
     if m:
         return int(m.group(1), 16)
     # (an object at an offset into a block of merged globals: AArch64's clang merges a file's statics)
-    m = re.match(r"DW_OP_addr 0x([0-9a-f]+)(?:, DW_OP_plus_uconst 0x([0-9a-f]+))?$", v)
+    m = re.match(r"DW_OP_addr(x?) 0x([0-9a-f]+)(?:, DW_OP_plus_uconst 0x([0-9a-f]+))?$", v)
     if m:
-        return ("addr", int(m.group(1), 16) + int(m.group(2) or "0", 16))
+        value, addend = int(m.group(2), 16), int(m.group(3) or "0", 16)
+        return ("addrx", value, addend) if m.group(1) else ("addr", value + addend)
     if v in ("true", "false"):
         return v == "true"
     if re.match(r"^-?\d+$", v):
         return int(v)
     return v
+
+
+def address_tables(exe: Path) -> dict[int, list[int]]:
+    """DW_AT_addr_base -> addresses. LLVM decodes the target's address size and byte order. With --verbose
+    it gives each .debug_addr header's section offset. The base points to the first entry, past the initial
+    length (4 bytes for DWARF32, 12 for DWARF64) and 4 bytes for the version, address and segment sizes."""
+    out = subprocess.run([dwarfdump(), "--debug-addr", "--verbose", str(exe)], stdout=subprocess.PIPE, text=True)
+    tables = {}
+    if out.returncode == 0:
+        for m in re.finditer(r"^0x([0-9a-f]+): Address table header: .*format = DWARF(32|64), .*\n"
+                             r"Addrs: \[((?:\s+0x[0-9a-f]+)*)\s*\]", out.stdout, re.M):
+            base = int(m.group(1), 16) + (8 if m.group(2) == "32" else 16)
+            tables[base] = [int(addr, 16) for addr in m.group(3).split()]
+    return tables
+
+
+def resolve_addrx(exe: Path, off: int, tables: dict, base: int | None, loc: tuple) -> tuple:
+    """A fixed location in one compile unit's table, bounded by that table even when another follows."""
+    _, index, addend = loc
+    if base is None:
+        why = "no DW_AT_addr_base"
+    elif base not in tables:
+        why = f"no .debug_addr table for DW_AT_addr_base {base}"
+    elif index >= len(tables[base]):
+        why = f"index out of range for .debug_addr table at {base:#x}"
+    else:
+        return ("addr", tables[base][index] + addend)
+    raise SystemExit(f"state_schema: {exe}: DIE {off:#x}: DW_OP_addrx {index:#x}: {why}")
 
 
 # clang names a lambda's type and an unnamed struct by where it is ("(lambda at /home/.../port/src/ui/l10n.cpp:12:3)"),
@@ -556,6 +585,7 @@ def read_dies(exe: Path, build: Path, keep: set[str] = KEEP_TAGS, comp_dir: str 
     in the build's folder, which need not be in the repository's: /mnt/Games/scratch/...). comp_dir: only the
     compile units compiled in that folder (one engine's of an image with both: --part)."""
     dies: dict[int, dict] = {}
+    indexed = []  # (compile unit, entry) for retained DW_OP_addrx locations only
     stack: list[tuple[int, int]] = []  # (depth, offset)
     cur = None
     skip_cu = False
@@ -598,7 +628,9 @@ def read_dies(exe: Path, build: Path, keep: set[str] = KEEP_TAGS, comp_dir: str 
         a = ATTR_RE.match(line)
         if a and a.group(1) in KEEP_ATTRS:
             v = parse_value(a.group(2))
-            if a.group(1) == "DW_AT_decl_file" and isinstance(v, str) and v and not v.startswith("/"):
+            if a.group(1) == "DW_AT_location" and isinstance(v, tuple) and v[0] == "addrx":
+                indexed.append((cu_off, off))
+            elif a.group(1) == "DW_AT_decl_file" and isinstance(v, str) and v and not v.startswith("/"):
                 # a build to hand out names its files from the repository (-ffile-prefix-map, port/CMakeLists.txt
                 # XG_DIST: "port/src/system/hw.c"): read as a development build's absolute names are, below
                 # (every test there looks for "/port/src/" and the like)
@@ -623,7 +655,14 @@ def read_dies(exe: Path, build: Path, keep: set[str] = KEEP_TAGS, comp_dir: str 
                     cur = None
     if not cu_ours and not skip_cu and cu_off is not None:  # (the last unit, with no entry after its own)
         dies.pop(cu_off, None)
-    if proc.wait() != 0:
+    status = proc.wait()
+    if indexed:
+        tables = address_tables(exe)
+        for cu, off in indexed:
+            base = dies[cu]["attrs"].get("DW_AT_addr_base")
+            attrs = dies[off]["attrs"]
+            attrs["DW_AT_location"] = resolve_addrx(exe, off, tables, base, attrs["DW_AT_location"])
+    if status != 0:
         raise SystemExit(f"state_schema: {dwarfdump()} --debug-info {exe} failed")
     return dies
 

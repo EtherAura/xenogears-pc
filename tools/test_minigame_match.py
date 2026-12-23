@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Play the minigames' matches on a player's US discs: the card game against the COM and with a second
-player, rock-paper-scissors against the game's opponent and between two players, each of whom wins a
-match, the metronome with a hit and a miss and in turns between two players, each of whom wins a
-match, Merry Go Pop on its easy level to the end of its time, alone and with a second player whose
-balloons are counted apart (each player winning a match), and Whose Balloons with a balloon caught and
-given back, alone and with a second player who holds and returns balloons of their own (a draw, and each
-player winning a match). Each from its start to the end's Rematch / Leave and back to the kept game, read
-from the match's log. They run from Disc 1; the metronome also runs from Disc 2, which keeps its room (as
-the Lahan house and the fair's tents) only as a placeholder: Disc 1 goes in for the match, and Disc 2
-comes back with the kept game."""
+"""Play the minigames' matches on a player's US discs: the card game against the COM and with a second player,
+and with a card player's look on either side of the table, rock-paper-scissors against the game's opponent
+and between two players, each of whom wins a match, the metronome with a hit and a miss and in turns
+between two players, each of whom wins a match, the port's own COM at the metronome (both turns, and the
+second after a player's) and as rock-paper-scissors' first side against a second player, Merry Go Pop on
+its easy level to the end of its time, alone and with a second player whose balloons are counted apart
+(each player winning a match), and Whose Balloons with a balloon caught and given back, alone and with a
+second player who holds and returns balloons of their own (a draw, and each player winning a match). Each
+from its start to the end's Rematch / Leave and back to the kept game, read from the match's log. They run
+from Disc 1; the metronome also runs from Disc 2, which keeps its room (as the Lahan house and the fair's
+tents) only as a placeholder: Disc 1 goes in for the match, and Disc 2 comes back with the kept game."""
 
 import argparse
 import re
@@ -48,12 +49,14 @@ METRONOME = ("".join(f"{v} 0040\n{v + 4} 0000\n" for v in range(700, 1571, 30)) 
              "1750 0040\n1754 0000\n1830 0040\n1834 0000\n1860 0040\n1864 0000\n1890 0040\n1894 0000\n"
              "2100 2000\n2106 0000\n2160 0040\n2166 0000\n")
 
-# The metronome for two players: turns at the same arm, five stops each. After the first press each player
-# presses confirm every 40 vblanks, player 2 20 after player 1: on a player's turn their press stops the arm
-# and turns the bank's pages, and while the bank asks whether to go on, the next player's press swings the
-# arm again. The first press at 1598 is a hit (step 12) and player 1 wins 2-0, over by 3150; at 1600 it is a
-# miss (step 13) and player 2 wins 1-0, over by 3075. The presses end with the one that takes the bank's
-# last question; player 2's Leave (Right, confirm) ends the match.
+# The metronome for two players: one turn each at the same arm, player 1 first, and a turn lasts until its
+# first miss. In the first match both press confirm every 40 vblanks, player 2 20 after player 1: player 1's
+# press at 1598 is a hit (step 12), their own next presses take the bank's pages and its question, and their
+# second stop is a miss; player 2's press then swings the arm on and player 2's stop is a miss too: player 1
+# wins 1-0, over by 2070. In the second match player 1's press at 1600 is a miss (step 13); player 2's press
+# at 1702 begins the other turn, the one at 1728 finds the arm at step 26, a hit, and the next stop is a
+# miss: player 2 wins 0-1, over by 2060. The presses end with the one that takes the bank's last question;
+# player 2's Leave (Right, confirm) ends the match.
 METRONOME_TALK = "".join(f"{v} 0040\n{v + 4} 0000\n" for v in range(700, 1571, 30))
 METRONOME_PAIR_LEAVE = "3400 2000\n3406 0000\n3460 0040\n3466 0000\n"
 # The metronome from Disc 2: the change to Disc 1 takes about 30 vblanks, so the arm swings from 1606 and a
@@ -201,6 +204,39 @@ def main():
         if not any(f"player {player}: Leave" in line for line in two):
             raise AssertionError(f"two: player {player} did not choose Leave")
 
+    # The card table's looks: either side one of the eleven characters or of the table's own five card
+    # players. Player 1 as its fourth card player against the COM as Bart, which plays like the third: the
+    # party is Fei (whose actor wears the card player's model, at his pace: a step of 4446/256 a frame) and
+    # Bart (whose sprites the opponent's actor takes). Left from 3050 is the model's first step.
+    looks = run("cards-looks", "cards,2,pc,14,3", "3400:2", CONFIRMS + "3050 8000\n3100 0000\n" + LEAVE, "", 5000)
+    expect("cards-looks", looks, [
+        r"match start: minigame cards, terms 36610, in field 321 at entrance 6, party 0,3,255$",
+        r"minigame: the far side looks like character 3 \(the party's place 1\)$",
+        r"minigame: the near side \(actor 1\) looks like card player 3$",
+        r"minigame: the near side's card player steps -4446,0 \(1/256\), at vblank \d+$",
+        r"minigame over at vblank \d+: result 2 ",
+        r"Rematch / Leave \(1 player choose\)",
+        r"player 1: Leave",
+        r"match over \(Leave\): back to the kept game",
+        r"the kept game is back at vblank 601$",
+    ])
+    # Two players, Elly against the second card player's model on the opponent's actor (whose own number is
+    # the third's): player 2 walks and plays it as before.
+    pair = run("cards-looks-two", "cards,2,pp,1,12", "3400:1", CONFIRMS + LEAVE, PLAYER2 + LEAVE, 5000)
+    expect("cards-looks-two", pair, [
+        r"match start: minigame cards, terms 107026, in field 321 at entrance 6, party 1,255,255$",
+        r"match: player 2 plays on the second controller",
+        r"minigame: the far side looks like card player 1$",
+        r"player 2 walks from 0,310 to card 2 ",
+        r"player 2 plays card 1 to the right pile ",
+        r"minigame over at vblank \d+: result 1 ",
+        r"Rematch / Leave \(2 players choose\)",
+        r"match over \(Leave\): back to the kept game",
+        r"the kept game is back at vblank 601$",
+    ])
+    if any("the near side" in line for line in pair):
+        raise AssertionError("cards-looks-two: a look put on the near side, where a character plays as herself")
+
     # Each throw is a talk of its own; the count reaches the match's end at the throw the end was asked in.
     rps = run("rps", "rps", "3000:1", RPS_CONFIRMS + RPS_LEAVE, "", 4400)
     expect("rps", rps, [
@@ -250,36 +286,145 @@ def main():
         r"match over \(Leave\): back to the kept game",
         r"the kept game is back at vblank 601$",
     ])
-    # Two players: ten stops in turns, each pressed on its player's own pad (a stop is logged 3 vblanks
-    # after its press, a turn 1 after the press that began it).
-    for name, first, last, winner, middle in (("metronome-one", 1598, 3100, 1, "2-0"),
-                                              ("metronome-two", 1600, 3030, 2, "0-1")):
-        pair = run(name, "metronome,0,2", "",
-                   METRONOME_TALK + f"{first} 0040\n{first + 4} 0000\n" + presses(first + 42, last),
-                   presses(first + 62, last) + METRONOME_PAIR_LEAVE, 4000)
+    # Two players: one turn each, a turn until its first miss, each stop pressed on its player's own pad (a
+    # stop is logged 3 vblanks after its press, a turn 1 after the press that began it).
+    for name, pad1, pad2, stops, winner in (
+            ("metronome-one", "1598 0040\n1602 0000\n" + presses(1640, 2060), presses(1660, 2060),
+             ((1, "a hit", "1-0"), (1, "a miss", "1-0"), (2, "a miss", "1-0")), 1),
+            ("metronome-two", "1600 0040\n1604 0000\n1642 0040\n1646 0000\n",
+             "1702 0040\n1706 0000\n1728 0040\n1732 0000\n" + presses(1770, 2050),
+             ((1, "a miss", "0-0"), (2, "a hit", "0-1"), (2, "a miss", "0-1")), 2)):
+        pair = run(name, "metronome,0,2", "", METRONOME_TALK + pad1, pad2 + METRONOME_PAIR_LEAVE, 4000)
+        made = {1: 0, 2: 0}
+        counted = []
+        for player, outcome, runs in stops:
+            if player == 2 and made[2] == 0:
+                counted.append(r"minigame: player 2's turn, at vblank \d+$")
+            made[player] += 1
+            counted.append(rf"minigame: player {player}'s stop {made[player]}: {outcome}, runs {runs}, ")
         expect(name, pair, [
             r"match start: minigame metronome, terms 16, in field 237 at entrance 0",
             r"match: player 2 plays on the second controller",
-            *(rf"minigame: player {n % 2 + 1}'s stop {n // 2 + 1} of 5, " for n in range(10)),
-            rf"minigame: 10 stops, in the middle {middle}$",
+            *counted,
+            rf"minigame: 3 stops, runs {stops[-1][2]}$",
             rf"minigame over at vblank \d+: result {winner} ",
             r"Rematch / Leave \(2 players choose\)",
             r"player 2: Leave",
             r"match over \(Leave\): back to the kept game",
             r"the kept game is back at vblank 601$",
         ])
-        stops = [int(m.group(1)) for line in pair
-                 if (m := re.search(r"minigame: stop \d+ pressed with the arm at step \d+, at vblank (\d+)", line))]
+        pressed = [int(m.group(1)) for line in pair
+                   if (m := re.search(r"minigame: stop \d+ pressed with the arm at step \d+, at vblank (\d+)", line))]
         turns = [int(m.group(1)) for line in pair
                  if (m := re.search(r"minigame: player \d's turn, at vblank (\d+)", line))]
-        if len(stops) != 10 or len(turns) != 9:
-            raise AssertionError(f"{name}: {len(stops)} stops pressed and {len(turns)} turns begun, not 10 and 9")
-        for n in range(1, 10):
-            # stop n + 1 is player (n % 2 + 1)'s: their own press began the turn and made the stop
-            own = (first + 42 + 20 * (n % 2)) % 40
-            if (turns[n - 1] - 1) % 40 != own or (stops[n] - 3) % 40 != own:
-                raise AssertionError(f"{name}: stop {n + 1} (turn at vblank {turns[n - 1]}, pressed at "
-                                     f"{stops[n]}) was not on player {n % 2 + 1}'s pad")
+        if len(pressed) != 3 or len(turns) != 1:
+            raise AssertionError(f"{name}: {len(pressed)} stops pressed and {len(turns)} turns begun, not 3 and 1")
+        if name == "metronome-one":
+            # player 1's own press made the second stop; player 2's began the other turn and made its stop
+            if (pressed[1] - 3) % 40 != 0 or (turns[0] - 1) % 40 != 20 or (pressed[2] - 3) % 40 != 20:
+                raise AssertionError(f"{name}: stops pressed at {pressed}, the turn at {turns}: not each on its "
+                                     "player's own pad")
+    # The port's COM at the metronome (the match's seats: p a player, c the COM). It takes a side's whole
+    # turn, the bank's talk included, and stops the arm one step before the step it means to; a stop meant
+    # for the middle (steps 12, 26 and 27, as a player's above) is a hit and any other a miss, however the
+    # COM's draws fall. With a side the COM's the end's prompt is one player's, on either pad.
+    def com_stops(name, log, sides):
+        meant = {}  # the step each of the COM's presses meant, by the stop it made
+        stops = 0
+        for line in log:
+            if m := re.search(r"minigame: the COM \(side (\d)\) presses with the arm at step \d+, for step (\d+),", line):
+                if int(m.group(1)) not in sides:
+                    raise AssertionError(f"{name}: the COM pressed for side {m.group(1)}, which is not its side")
+                meant[stops + 1] = int(m.group(2))
+            elif m := re.search(r"minigame: stop (\d+) pressed with the arm at step (\d+),", line):
+                stops = int(m.group(1))
+                if stops in meant and meant[stops] != int(m.group(2)):
+                    raise AssertionError(f"{name}: the COM meant step {meant[stops]} and stopped at {m.group(2)}")
+                step = int(m.group(2))
+            elif m := re.search(r"minigame: player \d's stop \d+: (a hit|a miss),", line):
+                if (m.group(1) == "a hit") != (step in (12, 26, 27)):
+                    raise AssertionError(f"{name}: {m.group(1)} with the arm stopped at step {step}")
+        if not meant:
+            raise AssertionError(f"{name}: the COM made no stop")
+        return meant
+
+    coms = run("metronome-coms", "metronome,0,cc", "", "", METRONOME_PAIR_LEAVE, 4000)
+    expect("metronome-coms", coms, [
+        r"match start: minigame metronome, terms 112, in field 237 at entrance 0",
+        r"minigame: the COM \(side 1\) presses with the arm at step \d+, for step \d+, at vblank \d+$",
+        r"minigame: player 1's stop 1: ",
+        r"minigame: player 2's turn, at vblank \d+$",
+        r"minigame: the COM \(side 2\) presses with the arm at step \d+, for step \d+, at vblank \d+$",
+        r"minigame: player 2's stop 1: ",
+        r"minigame: \d+ stops, runs \d+-\d+$",
+        r"minigame over at vblank \d+: result [123] ",
+        r"Rematch / Leave \(1 player choose\)",
+        r"player 1: Leave",  # the one choice, here made on the second controller (the first presses nothing)
+        r"match over \(Leave\): back to the kept game",
+        r"the kept game is back at vblank 601$",
+    ])
+    com_stops("metronome-coms", coms, (1, 2))
+    if any("plays on the second controller" in line for line in coms):
+        raise AssertionError("metronome-coms: a second player in a match between two COMs")
+    # A player against the COM: player 1's turn as in the first two-player match (a hit, then a miss), and
+    # the COM takes the second turn by itself; player 1's presses do nothing in it.
+    versus = run("metronome-com", "metronome,0,pc", "", METRONOME_TALK + "1598 0040\n1602 0000\n" + presses(1640, 2060) +
+                 "3400 2000\n3406 0000\n3460 0040\n3466 0000\n", "", 4000)
+    expect("metronome-com", versus, [
+        r"match start: minigame metronome, terms 80, in field 237 at entrance 0",
+        r"minigame: player 1's stop 1: a hit, runs 1-0, ",
+        r"minigame: player 1's stop 2: a miss, runs 1-0, ",
+        r"minigame: player 2's turn, at vblank \d+$",
+        r"minigame: the COM \(side 2\) presses with the arm at step \d+, for step \d+, at vblank \d+$",
+        r"minigame: player 2's stop 1: ",
+        r"minigame: \d+ stops, runs 1-\d+$",
+        r"minigame over at vblank \d+: result [123] ",
+        r"Rematch / Leave \(1 player choose\)",
+        r"player 1: Leave",
+        r"match over \(Leave\): back to the kept game",
+        r"the kept game is back at vblank 601$",
+    ])
+    if 1 in com_stops("metronome-com", versus, (2,)) or 2 in com_stops("metronome-com", versus, (2,)):
+        raise AssertionError("metronome-com: the COM made one of player 1's stops")
+    # Rock-paper-scissors with the COM as side 1 (Fei) against player 2, who throws scissors each time: the
+    # COM answers the husband's lines and draws its throws, and each throw goes to the side whose sign won.
+    # The throws are drawn, so the match has no set length: player 2 throws until 3900, and the end asked
+    # then makes the next throw the last (the opponent's match). A throw player 2 no longer makes is late,
+    # and the COM's. Nothing is pressed from there to Leave (a direction would move the prompt's choice).
+    beats = {"rock": "scissors", "scissors": "paper", "paper": "rock"}
+    rps_com = run("rps-com", "rps,0,cp", "3900:2", "",
+                  "".join(f"{v} 8000\n{v + 4} 0000\n" for v in range(1820, 3900, 30)) + RPS_PAIR_LEAVE, 7500)
+    expect("rps-com", rps_com, [
+        r"match start: minigame rps, terms 48, in field 7 at entrance 0",
+        r"match: player 2 plays on the second controller",
+        r"minigame: the COM \(side 1\) throws (rock|paper|scissors) at vblank \d+$",
+        r"minigame: throw 1 to ",
+        r"minigame over at vblank \d+: result 2 ",
+        r"Rematch / Leave \(1 player choose\)",
+        r"player 1: Leave",  # the one choice, player 2's own on the second controller
+        r"match over \(Leave\): back to the kept game",
+        r"the kept game is back at vblank 601$",
+    ])
+    thrown, answered, counted = None, False, 0
+    for line in rps_com:
+        if m := re.search(r"minigame: the COM \(side 1\) throws (\w+) at", line):
+            if thrown is not None:
+                answered = False  # (a tie before: this is the next throw)
+            thrown = m.group(1)
+        elif "minigame: player 2 throws scissors" in line:
+            if answered:
+                thrown = None  # (a tie before)
+            answered = True
+        elif m := re.search(r"minigame: throw \d+ to (player 1|player 2|the opponent) ", line):
+            won = 1 if m.group(1) == "player 1" else 2
+            if thrown is None or (answered and (thrown == "scissors" or (beats[thrown] == "scissors") != (won == 1))):
+                raise AssertionError(f"rps-com: the COM's {thrown} against scissors, and the throw went to side {won}")
+            if not answered and won != 1:
+                raise AssertionError(f"rps-com: a throw player 2 did not make went to side {won}")
+            counted += answered
+            thrown, answered = None, False
+    if counted < 1:
+        raise AssertionError("rps-com: no throw of the COM's against player 2's was counted")
     # From Disc 2, whose image has Disc 1's beside it: Disc 1 goes in for the match, the match plays as from
     # Disc 1, and Disc 2 comes back with the kept game.
     second = run("metronome-disc2", "metronome", "", METRONOME_DISC2, "", 2400, disc="us2")
@@ -431,9 +576,10 @@ def main():
     if any("player 2 caught" in line or "player 2 returned a" in line for line in first):
         raise AssertionError("balloons2-first: a balloon was counted for a player 2 who never moved")
     print("The minigames' matches passed: the card game against the COM and with a second player on pad 2, "
+          "and with a card player's look on either side, "
           "rock-paper-scissors against the game's opponent and between two players, each winning a match, "
           "the metronome with a hit and a miss, in turns between two players, each winning a match, and from "
-          "Disc 2 with Disc 1 put in for the match, "
+          "Disc 2 with Disc 1 put in for the match, the COM at the metronome and at rock-paper-scissors, "
           "Merry Go Pop to the end of its time, alone and for two players with their balloons counted apart, "
           "Whose Balloons with a balloon caught and given back, alone and for two players with a balloon each.")
 

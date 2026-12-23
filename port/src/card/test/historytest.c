@@ -205,6 +205,69 @@ static int reloadChecks(const char* parent) {
     return 0;
 }
 
+/* A path that just fills out (size - 1 bytes) to a file in dir: "./" repeated,
+ * then the name, one byte longer when an odd byte is left. 0: no room. */
+static int fullLengthPath(const char* dir, char* out, size_t size) {
+    size_t n = (size_t)snprintf(out, size, "%s/", dir);
+    size_t end = size - 1 - strlen("full.mcd");
+    if (n > end) return 0;
+    for (; n + 2 <= end; n += 2) memcpy(out + n, "./", 2);
+    snprintf(out + n, size - n, "%s", n == end ? "full.mcd" : "full1.mcd");
+    return 1;
+}
+
+/* A path longer than a slot holds (1023 bytes) is refused, never cut to the
+ * name of another file: `full` is exactly that long, and is what each longer
+ * path here would be cut to. From the menu the slot stays as it was; from the
+ * settings it is left empty. `full` itself is a card like any other. */
+static int longPathChecks(const char* parent) {
+    static Card before;
+    char full[1024], over[1100], held[1100], err[1200], small[48];
+    CHECK(fullLengthPath(parent, full, sizeof(full)));
+    CHECK(strlen(full) == 1023 && sizeof(cards[1].path) == 1024);
+    snprintf(over, sizeof(over), "%s-long.mcd", full);
+    snprintf(held, sizeof(held), "%s/held.mcd", parent);
+    SDL_RemovePath(held); /* left by an earlier run */
+#ifndef _WIN32 /* a path this long may not open there: only the refusals are checked */
+    static uint8_t want[CARD_SIZE], buf[CARD_SIZE];
+    cardFormatImage(want);
+    for (int i = CARD_BLOCK; i < CARD_SIZE; i++) want[i] = (uint8_t)(i * 7 + (i >> 8) + 19);
+    SDL_RemovePath(full);
+    CHECK(cardSaveFile(full, want, CARD_SIZE));
+#endif
+    /* 1. The menu: a card in the slot (new, not on disk) stays, and its setting. */
+    CHECK(cardSetSlot(1, held, err, sizeof(err)));
+    before = cards[1];
+    CHECK(!cardSetSlot(1, over, err, sizeof(err)));
+    CHECK(memcmp(&before, &cards[1], sizeof(before)) == 0);
+    CHECK(strcmp(settingsGet("card2"), held) == 0);
+    CHECK(!cardSetSlot(1, over, small, sizeof(small))); /* the reason fits a small buffer */
+    CHECK(strstr(small, "slot 2") != NULL && strstr(small, "too long") != NULL);
+    /* The default image in a folder whose name leaves no room for card2.mcd. */
+    CHECK(testSetEnv("XG_CARD_DIR", full) == 0);
+    CHECK(!cardSetSlot(1, "", err, sizeof(err)));
+    CHECK(testSetEnv("XG_CARD_DIR", "") == 0);
+    CHECK(strstr(err, "too long") != NULL);
+    CHECK(memcmp(&before, &cards[1], sizeof(before)) == 0);
+#ifndef _WIN32
+    CHECK(cardLoadFile(full, buf, CARD_SIZE) && memcmp(buf, want, CARD_SIZE) == 0);
+    CHECK(cardSetSlot(1, full, err, sizeof(err)));
+    CHECK(cards[1].present && strcmp(cards[1].path, full) == 0);
+    CHECK(memcmp(cards[1].data, want, CARD_SIZE) == 0);
+#endif
+    /* 2. The settings: the slot, a card in it until now, is empty. */
+    settingsSet("card2", over);
+    cardImagesReload();
+    CHECK(!cards[1].present && cards[1].path[0] == '\0');
+    settingsSet("card2", "none");
+#ifndef _WIN32
+    CHECK(cardLoadFile(full, buf, CARD_SIZE) && memcmp(buf, want, CARD_SIZE) == 0);
+    CHECK(SDL_RemovePath(full));
+#endif
+    CHECK(!fileExists(held));
+    return 0;
+}
+
 /* Slot `slot`'s backup history removed: its files, then its directory. */
 static int removeHistory(int slot) {
     CardBackup history[CARD_BACKUPS];
@@ -315,8 +378,15 @@ int main(int argc, char** argv) {
     if (argc < 2 || argc > 3) return 2;
     testSetEnv("XG_SETTINGS", "none");
     testSetEnv("XG_CARD1", "none");
-    testSetEnv("XG_CARD2", "none");
+    /* The restart begins with a path no slot can hold: an empty slot too, and
+     * no cut path left in it. */
+    char over[1100];
+    memset(over, 'x', sizeof(over) - 1);
+    over[sizeof(over) - 1] = '\0';
+    testSetEnv("XG_CARD2", argc == 3 ? over : "none");
     cardImagesInit();
+    testSetEnv("XG_CARD2", "none");
+    CHECK(!cards[1].present && cards[1].path[0] == '\0');
     CHECK(SDL_CreateDirectory(argv[1]));
     Card* c = &cards[0];
     snprintf(c->path, sizeof(c->path), "%s/card.mcd", argv[1]);
@@ -328,6 +398,7 @@ int main(int argc, char** argv) {
         CHECK(cardListBackups(0, history, CARD_BACKUPS) == CARD_BACKUPS);
         if (slotChecks(argv[1])) return 1;
         if (reloadChecks(argv[1])) return 1;
+        if (longPathChecks(argv[1])) return 1;
         if (stateChecks(argv[1])) return 1;
         printf("card history restart: %d checks passed\n", checks);
         return 0;
@@ -409,6 +480,7 @@ int main(int argc, char** argv) {
     CHECK(cardLoadFile(other, disk, CARD_SIZE) && disk[CARD_BLOCK] == 99);
     if (slotChecks(argv[1])) return 1;
     if (reloadChecks(argv[1])) return 1;
+    if (longPathChecks(argv[1])) return 1;
     if (stateChecks(argv[1])) return 1;
     printf("card history:%d checks passed\n", checks);
     return 0;

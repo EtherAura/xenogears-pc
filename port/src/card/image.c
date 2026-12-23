@@ -309,7 +309,8 @@ static void flushAll(void) {
     cardFlush(1);
 }
 
-static void defaultPath(int slot, char* out, size_t size) {
+/* 0 when the path does not fit in out. */
+static int defaultPath(int slot, char* out, size_t size) {
     const char* dir = envText("XG_CARD_DIR");
     char* pref = NULL;
     if (dir == NULL) {
@@ -318,8 +319,9 @@ static void defaultPath(int slot, char* out, size_t size) {
     }
     size_t len = strlen(dir);
     const char* sep = len > 0 && (dir[len - 1] == '/' || dir[len - 1] == '\\') ? "" : "/";
-    snprintf(out, size, "%s%scard%d.mcd", dir, sep, slot + 1);
+    int fits = snprintf(out, size, "%s%scard%d.mcd", dir, sep, slot + 1) < (int)size;
     SDL_free(pref);
+    return fits;
 }
 
 /* The settings key of slot `slot`: card1 for 0, card2 otherwise. */
@@ -328,17 +330,26 @@ static const char* slotKey(int slot) {
 }
 
 /* Slot `slot` from a card1/card2 value ("none", "" for the default image, or
- * a path) into *c. 0 (and a message) when the file is there but no card. */
+ * a path) into *c. 0 (and a message) when the file is there but no card, or
+ * the path is too long for c->path. */
 static int loadSlot(int slot, const char* value, Card* c, char* err, size_t errSize) {
     memset(c, 0, sizeof(*c));
     if (value != NULL && strcmp(value, "none") == 0) {
         snprintf(err, errSize, "slot %d empty", slot + 1);
         return 1;
     }
+    int fits;
     if (value != NULL && value[0] != '\0') {
-        snprintf(c->path, sizeof(c->path), "%s", value);
+        fits = snprintf(c->path, sizeof(c->path), "%s", value) < (int)sizeof(c->path);
     } else {
-        defaultPath(slot, c->path, sizeof(c->path));
+        fits = defaultPath(slot, c->path, sizeof(c->path));
+    }
+    if (!fits) {
+        /* Cut, the path could name another file, which would then be written. */
+        memset(c->path, 0, sizeof(c->path));
+        snprintf(err, errSize, "slot %d: the card image's path is too long (over %d bytes)", slot + 1,
+                 (int)sizeof(c->path) - 1);
+        return 0;
     }
     c->present = 1;
     c->flagNew = 1; /* a card reads as newly inserted after power-on or a swap */

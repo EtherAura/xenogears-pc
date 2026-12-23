@@ -382,10 +382,21 @@ static void apply(const UpdateStatus* r) {
     fprintf(stderr, "update: %s\n", r->why);
 }
 
+/* The thread judged with the skip copied when the check started: a version skipped since then is not offered. */
+static void skippedSince(UpdateStatus* r) {
+    const char* skip = settingsGet("update_skip");
+    if (r->outcome != UPDATE_NEWER || skip == NULL || strcmp(skip, r->version) != 0) return;
+    char why[sizeof r->why];
+    snprintf(why, sizeof why, "%.200s; skipped while the check ran", r->why);
+    copy(r->why, sizeof r->why, why);
+    r->outcome = UPDATE_SKIPPED;
+}
+
 static void take(void) {
     if (U.thread == NULL || !SDL_GetAtomicInt(&U.done)) return;
     SDL_WaitThread(U.thread, NULL);
     U.thread = NULL;
+    skippedSince(&U.pending);
     apply(&U.pending);
 }
 

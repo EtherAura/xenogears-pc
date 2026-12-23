@@ -81,6 +81,9 @@ static int on(void) {
         const char* p = envText("XG_SAFE_AUDIT");
         if (p == NULL || strcmp(p, "0") == 0) {
             au.state = -1;
+        } else if (strlen(p) >= sizeof au.path) {
+            au.state = -1;
+            fprintf(stderr, "safe-audit: XG_SAFE_AUDIT path too long, audit off\n");
         } else {
             au.state = 1;
             snprintf(au.path, sizeof au.path, "%s", strcmp(p, "1") == 0 ? "-" : p);
@@ -130,11 +133,11 @@ void safeAuditVBlank(void) {
         au.parked = 1;
         au.firstPark = now;
     }
-    au.vblanks++;
     if (++au.sinceDump >= DUMP_VBLANKS) {
         au.sinceDump = 0;
         dump();
     }
+    au.vblanks++;
     if (au.haveSafe && now - au.lastSafe <= GRACE) {
         au.covered++;
         au.run = 0;
@@ -199,8 +202,9 @@ static void dump(void) {
         }
     }
     if (!toErr) {
-        fclose(f);
-        rename(tmp, au.path);
+        int writeError = ferror(f);
+        int closeError = fclose(f); /* buffered writes can fail here */
+        if (writeError || closeError || rename(tmp, au.path) != 0) remove(tmp);
     }
 }
 

@@ -88,6 +88,16 @@ unsigned interpCopyFlags(const InterpFrame* f, int sx, int sy, int dx, int dy, i
         (dx>=f->viewX && dx+w<=f->viewX+f->viewW && dy>=f->viewY && dy+h<=f->viewY+f->viewH ? 2u : 0u);
 }
 
+int interpTransitionSourceTouched(VRect r) {
+    const VRect source = INTERP_TRANSITION_SOURCE;
+    return r.x0<=source.x1 && r.x1>=source.x0 && r.y0<=source.y1 && r.y1>=source.y0;
+}
+
+void interpTpageOrigin(uint32_t tex, uint32_t wideTex, int wide, int* x, int* y) {
+    *x = (int)(tex & 15)*64 + (wide ? (int16_t)wideTex : 0);
+    *y = (int)((tex >> 4) & 1)*256 + (wide ? (int32_t)(wideTex << 1) >> 17 : 0);
+}
+
 /* Order whole native pixel blocks, including every texel an enhanced block
  * can sample. Every edge follows the measured native raster order. Resolve
  * earlier sources first, then propagate to future overwrites: one pixel may

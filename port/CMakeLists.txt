@@ -784,6 +784,8 @@ xg_port_test(extras_soundfiletest src/extras/test/soundfiletest.c PORT src/extra
 xg_port_test(gallery_battletest src/extras/test/battletest.c PORT src/extras/gallery_battle.c)
 xg_port_test(gallery_scenetest src/extras/test/scenetest.c PORT src/extras/gallery_scene.c src/system/options.c
     LIBS SDL3::SDL3)
+xg_port_test(options_gamestatetest src/system/test/options_gamestatetest.c PORT src/system/options.c
+    LIBS SDL3::SDL3)
 
 # Gameplay tests drive real game C with synthetic state. xg_gameplay_code
 # compiles game files like the game; xg_gameplay_test is an xg_port_test of a
@@ -1141,13 +1143,14 @@ xg_port_test(gameplay_menuethertargettest src/system/test/menuethertargettest.c
     -Wl,--wrap=menuDraw -Wl,--wrap=iniMenuContext364And380 -Wl,--wrap=processLoadSaveMenuSub7Sub0
     -Wl,--wrap=playMenuSoundEffect)
 
-# Info card slide transitions with a sparse synthetic party.
+# Main menu setup and info card slide transitions with a sparse synthetic party.
 xg_gameplay_code(gameplay_menuinfocard_code "${XG_GAME_ROOT}/src/menu/m_801D29A8.c")
 xg_port_test(gameplay_menuinfocardstatetest src/system/test/menuinfocardstatetest.c
     $<TARGET_OBJECTS:gameplay_menuinfocard_code> $<TARGET_OBJECTS:gameplay_menuitempicker_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>
     -Wl,--wrap=menuDraw -Wl,--wrap=updateCharacterInfoCard -Wl,--wrap=j_setupMenuContext4E0
-    -Wl,--wrap=countField33C_C -Wl,--wrap=playMenuSoundEffect -Wl,--wrap=updateGoldDisplay)
+    -Wl,--wrap=countField33C_C -Wl,--wrap=playMenuSoundEffect -Wl,--wrap=updateGoldDisplay
+    -Wl,--wrap=setupMenuContext364)
 
 # Field Item scrollbar arithmetic with sparse synthetic inventory IDs.
 xg_port_test(gameplay_itemscrolltest src/system/test/itemscrolltest.c

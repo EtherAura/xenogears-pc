@@ -4,7 +4,8 @@ and a joiner over loopback, each with its own pad script. The card game from the
 its end, the same on both sides at every vblank, Rematch, a second game, Leave. As the menu asks: each
 side's own game kept, and back as it was after Leave. A game ended on one side alone is found at that
 vblank; a player who quits ends the other's session. Rock-paper-scissors, the metronome, Merry Go Pop and
-Whose Balloons: a match to its end, in step."""
+Whose Balloons: a match to its end, in step. The card game with a card player's look for the host and a
+character of the joiner's own; the metronome with the host's side played by the COM."""
 
 import argparse
 import re
@@ -44,16 +45,16 @@ KEPT = dict(XG_FIELD="7", XG_PARTY="0,2", XG_GAMESTATE="0x1924:4=777")
 RPS_TALK = "".join(f"{v} 0040\n{v + 4} 0000\n" for v in range(300, 5601, 30))
 RPS_LEAVE = "5900 2000\n5906 0000\n5960 0040\n5966 0000\n"
 # The metronome: player 1's confirms answer the bank's first talk, and the arm swings from 519. The press
-# at 598 is made with the arm at step 13 (a miss); then each player presses confirm every 40 vblanks,
-# player 2 20 after player 1, which stops the arm on that player's turn, turns the bank's pages and swings
-# the arm again for the next. Player 2's third stop is the one hit: over by 2040, 0-1. Player 1's confirm
-# on the prompt is Rematch, player 2's Right and confirm Leave.
-METRONOME_TALK = "".join(f"{v} 0040\n{v + 4} 0000\n" for v in range(300, 571, 30)) + "598 0040\n602 0000\n"
-METRONOME_REMATCH = "2150 0040\n2156 0000\n"
-METRONOME_LEAVE = "2200 2000\n2206 0000\n2260 0040\n2266 0000\n"
+# at 538 is made with the arm at step 12, which stops it in the middle (a hit); then each player presses
+# confirm every 40 vblanks, player 2 20 after player 1: the player whose stop is next lets the arm swing on
+# and stops it. Player 1's second stop is a miss, and so is player 2's first: over by 1040, 1-0. Player 1's
+# confirm on the prompt is Rematch, player 2's Right and confirm Leave.
+METRONOME_TALK = "".join(f"{v} 0040\n{v + 4} 0000\n" for v in range(300, 511, 30)) + "538 0040\n542 0000\n"
+METRONOME_REMATCH = "1150 0040\n1156 0000\n"
+METRONOME_LEAVE = "1200 2000\n1206 0000\n1260 0040\n1266 0000\n"
 # Merry Go Pop on Hard: player 1's confirms take the barker's opening words; from 800 Up and Left walk
-# Fei into the path of one low balloon, and Up and Right walk player 2's Elly into another's, where she
-# jumps (Triangle) every 60 vblanks. Player 1's confirms from 4600 take the barker's last words (over by
+# player 1's character into the path of one low balloon, and Up and Right walk player 2's into another's,
+# where it jumps (Triangle) every 60 vblanks. Player 1's confirms from 4600 take the barker's last words (over by
 # 5130) and, on the prompt, Rematch; player 2's Right and confirm take Leave.
 POP_PLAYER1 = ("".join(f"{v} 0040\n{v + 4} 0000\n" for v in range(100, 701, 30)) +
                "800 1000\n844 0000\n850 8000\n870 0000\n" +
@@ -164,8 +165,8 @@ def main():
             first = next((i for i in range(n) if h[i] != j[i]), n)
             raise AssertionError(f"{name}: the two sides' state hashes part at line {first + 1} of {n} (least {least})")
 
-    def session(port, joiner_words=("--minigame",), game="cards,2"):
-        return (["--netplay", "host", "--code", "cards", "--port", str(port), "--minigame", game],
+    def session(port, joiner_words=("--minigame",), game="cards,2", host_words=()):
+        return (["--netplay", "host", "--code", "cards", "--port", str(port), "--minigame", game, *host_words],
                 ["--netplay", "join", f"127.0.0.1:{port}", "--code", "cards", *joiner_words])
 
     # From the command line: a game, Rematch, a second game left by player 1, Leave.
@@ -252,6 +253,45 @@ def main():
     asked.wait()
     expect("other, joiner", lines(output / "other" / "joiner"), [r"XGNP over notminigame$"])
 
+    # The card table's looks, each player's own: the host plays as the table's fifth card player, the joiner
+    # as Chu-Chu. Both machines put the same model on the same actor (the host's on Fei's, whose pace it
+    # moves at: Left from 2110 is its first step), and the game stays in step.
+    host, joiner = session(free_port(), ("--minigame", "--character", "7"), host_words=("--character", "15"))
+    one, two = pair("looks", (merged(START + "2110 8000\n2140 0000\n") + LEAVE_FIRST, 4200, ended, host),
+                    (PLAYER2, 4200, ended, joiner))
+    for side, log in (("host", one), ("joiner", two)):
+        expect(f"looks, {side}", log, [
+            r"minigame online: cards, terms 69650$",  # two players, the looks 15 and 7 (each plus one)
+            r"match start: minigame cards, terms 69650, in field 321 at entrance 6, party 0,7,255$",
+            r"minigame: the far side looks like character 7 \(the party's place 1\)$",
+            r"minigame: the near side \(actor 1\) looks like card player 4$",
+            r"player 2 walks from 0,310 to card 2 at vblank 2003$",
+            r"minigame: the near side's card player steps -4446,0 \(1/256\), at vblank \d+$",
+            r"minigame over at vblank \d+: result 1 ",
+            r"Rematch / Leave \(2 players choose\)",
+            r"XGNP over leave$",
+        ])
+    same_hashes("looks", 3700)
+
+    # The game's own COM on the far side, with the look the host names for it (--character2): the host plays
+    # as the table's fourth card player against a COM that looks like Bart, and the joiner watches the same
+    # table.
+    host, joiner = session(free_port(), game="cards,2,pc", host_words=("--character", "14", "--character2", "3"))
+    one, two = pair("looks-com", (START + LEAVE_FIRST, 4200, ended, host), ("", 4200, ended, joiner))
+    for side, log in (("host", one), ("joiner", two)):
+        expect(f"looks-com, {side}", log, [
+            r"minigame online: cards, terms 36610$",  # the looks 14 and 3 (each plus one), no second player
+            r"match start: minigame cards, terms 36610, in field 321 at entrance 6, party 0,3,255$",
+            r"minigame: the far side looks like character 3 \(the party's place 1\)$",
+            r"minigame: the near side \(actor 1\) looks like card player 3$",
+            r"minigame over at vblank \d+: result 1 ",
+            r"Rematch / Leave \(2 players choose\)",
+            r"XGNP over leave$",
+        ])
+    if any("player 2 walks" in line for line in one + two):
+        raise AssertionError("looks-com: a second player at a table whose far side is the COM's")
+    same_hashes("looks-com", 3700)
+
     # Rock-paper-scissors: both choose unseen, player 1 rock and player 2 scissors, five throws.
     host, joiner = session(free_port(), game="rps")
     one, two = pair("rps", (merged(RPS_TALK + throws("1000", 15)), 6500, {}, host),
@@ -269,31 +309,59 @@ def main():
         ])
     same_hashes("rps", 5900)
 
-    # The metronome: turns at the same arm, five stops each; player 2's one hit wins.
-    host, joiner = session(free_port(), game="metronome")
-    one, two = pair("metronome", (METRONOME_TALK + presses(640, 2000) + METRONOME_REMATCH, 3000, {}, host),
-                    (presses(660, 2000) + METRONOME_LEAVE, 3000, {}, joiner))
+    # The metronome: one turn each at the same arm, player 1's first, each until its first miss; player 1's
+    # one hit wins. The host names Billy, who is player 1's; the joiner's choice has no part in this one.
+    host, joiner = session(free_port(), ("--minigame", "--character", "6"), "metronome", ("--character", "4"))
+    one, two = pair("metronome", (METRONOME_TALK + presses(640, 1000) + METRONOME_REMATCH, 2000, {}, host),
+                    (presses(660, 1000) + METRONOME_LEAVE, 2000, {}, joiner))
     for side, log in (("host", one), ("joiner", two)):
         expect(f"metronome, {side}", log, [
-            r"minigame online: metronome, terms 16$",
-            r"match start: minigame metronome, terms 16, in field 237 at entrance 0, party 0,255,255$",
-            r"player 1's stop 1 of 5, in the middle 0-0, ",
+            r"minigame online: metronome, terms 1296$",  # two players, player 1 the character 4 (plus one)
+            r"match start: minigame metronome, terms 1296, in field 237 at entrance 0, party 4,255,255$",
+            r"player 1's stop 1: a hit, runs 1-0, ",
+            r"player 1's stop 2: a miss, runs 1-0, ",
             r"player 2's turn, ",
-            r"player 2's stop 5 of 5, in the middle 0-1, ",
-            r"minigame over at vblank \d+: result 2 ",
+            r"player 2's stop 1: a miss, runs 1-0, ",
+            r"minigame: 3 stops, runs 1-0$",
+            r"minigame over at vblank \d+: result 1 ",
             r"Rematch / Leave \(2 players choose\)",
             r"XGNP over leave$",
         ])
-    same_hashes("metronome", 2200)
+    same_hashes("metronome", 1200)
 
-    # Merry Go Pop on Hard: each player walks their own character on their own machine, and both sides count
-    # the same balloons for the same player.
-    host, joiner = session(free_port(), game="pop,1")
+    # The metronome with the COM in player 1's place (the host's choice of seats: c the COM, p a player): the
+    # COM takes the first turn by itself on both machines, the same stops at the same vblanks, and the
+    # joiner's presses make the second (the host watches). Both players answer the prompt, as in every
+    # online match.
+    host, joiner = session(free_port(), game="metronome,0,cp")
+    one, two = pair("metronome-com", (METRONOME_REMATCH, 2000, {}, host), (presses(660, 1000) + METRONOME_LEAVE, 2000, {}, joiner))
+    for side, log in (("host", one), ("joiner", two)):
+        expect(f"metronome-com, {side}", log, [
+            r"minigame online: metronome, terms 48$",
+            r"match start: minigame metronome, terms 48, in field 237 at entrance 0, party 0,255,255$",
+            r"minigame: the COM \(side 1\) presses with the arm at step \d+, for step \d+, at vblank \d+$",
+            r"player 1's stop 1: ",
+            r"player 2's turn, ",
+            r"player 2's stop 1: ",
+            r"minigame: \d+ stops, runs \d+-\d+$",
+            r"minigame over at vblank \d+: result [123] ",
+            r"Rematch / Leave \(2 players choose\)",
+            r"XGNP over leave$",
+        ])
+    stops = [[line for line in log if re.search(r"minigame: (the COM|player \d's stop|stop \d+ pressed)", line)]
+             for log in (one, two)]
+    if stops[0] != stops[1] or any("the COM (side 2)" in line for line in stops[0]):
+        raise AssertionError(f"metronome-com: the two sides did not see the same stops, the COM's first: {stops}")
+    same_hashes("metronome-com", 1200)
+
+    # Merry Go Pop on Hard: each player walks their own character on their own machine (the host names Bart,
+    # the joiner Citan), and both sides count the same balloons for the same player.
+    host, joiner = session(free_port(), ("--minigame", "--character", "2"), "pop,1", ("--character", "3"))
     one, two = pair("pop", (POP_PLAYER1, 6000, {}, host), (POP_PLAYER2, 6000, {}, joiner))
     for side, log in (("host", one), ("joiner", two)):
         expect(f"pop, {side}", log, [
-            r"minigame online: pop, terms 17$",
-            r"match start: minigame pop, terms 17, in field 127 at entrance 0, party 0,1,255$",
+            r"minigame online: pop, terms 25617$",  # Hard, two players, the characters 3 and 2 (each plus one)
+            r"match start: minigame pop, terms 25617, in field 127 at entrance 0, party 3,2,255$",
             r"minigame: level Hard, at vblank \d+$",
             r"minigame: player [12] popped balloon \d+: [+-]\d+, ",
             r"minigame: player 1 popped -?\d+, player 2 -?\d+$",
@@ -307,14 +375,15 @@ def main():
     same_hashes("pop", 5400)
 
     # Whose Balloons: each player catches a balloon on their own machine and player 2 returns hers, and both
-    # sides count the same catches and returns for the same player.
-    host, joiner = session(free_port(), game="balloons")
+    # sides count the same catches and returns for the same player. Both sides name Fei: he is the host's,
+    # and the joiner gets Elly.
+    host, joiner = session(free_port(), ("--minigame", "--character", "0"), "balloons", ("--character", "0"))
     ended = {"XG_MINIGAME_END": BALLOONS_END}
     one, two = pair("balloons", (BALLOONS_PLAYER1, 5400, ended, host), (BALLOONS_PLAYER2, 5400, ended, joiner))
     for side, log in (("host", one), ("joiner", two)):
         expect(f"balloons, {side}", log, [
-            r"minigame online: balloons, terms 16$",
-            r"match start: minigame balloons, terms 16, in field 128 at entrance 0, party 0,1,255$",
+            r"minigame online: balloons, terms 272$",  # two players, player 1 the character 0 (plus one)
+            r"match start: minigame balloons, terms 272, in field 128 at entrance 0, party 0,1,255$",
             r"minigame: level Easy, at vblank \d+$",
             r"minigame: player 2 caught balloon \d+, ",
             r"minigame: player 2 returned a balloon: 0 - 1, ",
@@ -333,7 +402,7 @@ def main():
     print("minigames online: the card game in step on both sides, Rematch, Leave; each side's own game "
           "back; a game ended on one side found at its vblank; a player's quit ends the session; other "
           "match types refused; rock-paper-scissors, the metronome, Merry Go Pop and Whose Balloons to their "
-          "ends, in step")
+          "ends, in step; each side's look at the card table; the COM on the host's side of the metronome")
 
 
 if __name__ == "__main__":

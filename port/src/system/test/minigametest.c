@@ -19,8 +19,9 @@ static int failures;
 GameState gameState;
 static unsigned vblank;
 static int opponentSetting;
-static int twoSetting;
+static int seatSetting[2] = {0, -1};
 static int levelSetting;
+static int characterSetting[2] = {-1, -1};
 static char gameSetting[16];
 static int saves;
 
@@ -29,13 +30,19 @@ void pcArenaLog(const char* fmt, ...) { (void)fmt; }
 void settingsDescribe(const char* key, const char* comment) { (void)key; (void)comment; }
 int settingsInt(const char* key, int def) {
     if (strcmp(key, "minigame_level") == 0) return levelSetting;
+    if (strcmp(key, "minigame_player1") == 0) return characterSetting[0];
+    if (strcmp(key, "minigame_player2") == 0) return characterSetting[1];
+    if (strcmp(key, "minigame_side1") == 0) return seatSetting[0];
+    if (strcmp(key, "minigame_side2") == 0) return seatSetting[1];
     return strcmp(key, "minigame_cards_opponent") == 0 ? opponentSetting : def;
 }
-int settingsBool(const char* key, int def) { return strcmp(key, "minigame_two_players") == 0 ? twoSetting : def; }
 void settingsSetInt(const char* key, int value) {
     if (strcmp(key, "minigame_cards_opponent") == 0) opponentSetting = value;
-    if (strcmp(key, "minigame_two_players") == 0) twoSetting = value;
+    if (strcmp(key, "minigame_side1") == 0) seatSetting[0] = value;
+    if (strcmp(key, "minigame_side2") == 0) seatSetting[1] = value;
     if (strcmp(key, "minigame_level") == 0) levelSetting = value;
+    if (strcmp(key, "minigame_player1") == 0) characterSetting[0] = value;
+    if (strcmp(key, "minigame_player2") == 0) characterSetting[1] = value;
 }
 const char* settingsGet(const char* key) {
     return strcmp(key, "minigame") == 0 && gameSetting[0] != 0 ? gameSetting : NULL;
@@ -136,12 +143,82 @@ int main(void) {
     pcMinigameSetCardsOpponent(-2);
     CHECK(opponentSetting == 0 && saves == 2);
 
-    /* One player or two. */
-    CHECK(pcMinigamePlayersSetting() == 1);
-    pcMinigameSetPlayers(2);
-    CHECK(twoSetting == 1 && saves == 3 && pcMinigamePlayersSetting() == 2);
-    pcMinigameSetPlayers(1);
-    CHECK(twoSetting == 0 && saves == 4 && pcMinigamePlayersSetting() == 1);
+    /* Seats: who plays each side. Until one is chosen the second side is the minigame's own: its COM (the card
+     * players, the husband), or nobody (the arm, the fair's games). */
+    CHECK(pcMinigameSeatSetting(MINIGAME_CARDS, 0) == MINIGAME_SEAT_PLAYER &&
+          pcMinigameSeatSetting(MINIGAME_CARDS, 1) == MINIGAME_SEAT_COM);
+    CHECK(pcMinigameSeatSetting(MINIGAME_RPS, 1) == MINIGAME_SEAT_COM &&
+          pcMinigameSeatSetting(MINIGAME_METRONOME, 1) == MINIGAME_SEAT_NOBODY &&
+          pcMinigameSeatSetting(MINIGAME_POP, 1) == MINIGAME_SEAT_NOBODY);
+    pcMinigameSetSeat(1, MINIGAME_SEAT_PLAYER);
+    CHECK(seatSetting[1] == 0 && saves == 3);
+    for (int g = 0; g < MINIGAME_COUNT; g++) CHECK(pcMinigameSeatSetting(g, 1) == MINIGAME_SEAT_PLAYER);
+    pcMinigameSetSeat(1, MINIGAME_SEAT_NOBODY); /* nobody: only where the story plays alone */
+    CHECK(seatSetting[1] == 2 && saves == 4 && pcMinigameSeatSetting(MINIGAME_BALLOONS, 1) == MINIGAME_SEAT_NOBODY);
+    CHECK(pcMinigameSeatSetting(MINIGAME_CARDS, 1) == MINIGAME_SEAT_COM &&
+          pcMinigameSeatSetting(MINIGAME_RPS, 1) == MINIGAME_SEAT_COM);
+    /* the first side's COM: where one can play it, and never beside nobody */
+    seatSetting[0] = 1;
+    seatSetting[1] = 0;
+    for (int g = 0; g < MINIGAME_COUNT; g++) {
+        CHECK(pcMinigameSeatSetting(g, 0) == ((pcMinigameComSides(g) & 1) ? MINIGAME_SEAT_COM : MINIGAME_SEAT_PLAYER));
+    }
+    CHECK(pcMinigameSeatSetting(MINIGAME_RPS, 0) == MINIGAME_SEAT_COM);
+    seatSetting[1] = 2;
+    for (int g = 0; g < MINIGAME_COUNT; g++) {
+        if (pcMinigameAlone(g)) CHECK(pcMinigameSeatSetting(g, 0) == MINIGAME_SEAT_PLAYER);
+    }
+    seatSetting[1] = 7; /* no such seat: the minigame's own */
+    CHECK(pcMinigameSeatSetting(MINIGAME_CARDS, 1) == MINIGAME_SEAT_COM &&
+          pcMinigameSeatSetting(MINIGAME_POP, 1) == MINIGAME_SEAT_NOBODY);
+    pcMinigameSetSeat(0, MINIGAME_SEAT_COM);
+    pcMinigameSetSeat(1, 9);
+    CHECK(seatSetting[0] == 1 && seatSetting[1] == -1 && saves == 6);
+    pcMinigameSetSeat(0, MINIGAME_SEAT_PLAYER);
+    pcMinigameSetSeat(1, MINIGAME_SEAT_PLAYER);
+    pcMinigameSetSeat(1, -1);
+    CHECK(seatSetting[0] == 0 && seatSetting[1] == -1 && saves == 9);
+    saves = 4;
+    /* The seats' terms: bit 4 where the second side is the port's to play, bit 5 the COM on the first side,
+     * bit 6 the port's COM on the second; and back. */
+    CHECK(pcMinigameAlone(MINIGAME_METRONOME) && pcMinigameAlone(MINIGAME_POP) && pcMinigameAlone(MINIGAME_BALLOONS));
+    CHECK(!pcMinigameAlone(MINIGAME_CARDS) && !pcMinigameAlone(MINIGAME_RPS) && !pcMinigameAlone(MINIGAME_COUNT));
+    CHECK((pcMinigameComSides(MINIGAME_CARDS) & 2) && pcMinigameComSides(MINIGAME_RPS) == 3 &&
+          pcMinigameComSides(MINIGAME_COUNT) == 0 && pcMinigameComSides(-1) == 0);
+    for (int g = 0; g < MINIGAME_COUNT; g++) {
+        for (int one = MINIGAME_SEAT_PLAYER; one <= MINIGAME_SEAT_NOBODY; one++) {
+            for (int two = MINIGAME_SEAT_PLAYER; two <= MINIGAME_SEAT_NOBODY; two++) {
+                int terms = pcMinigameTermsSeats(g, 0, one, two);
+                int sides = pcMinigameComSides(g);
+                int can = one != MINIGAME_SEAT_NOBODY && !(one == MINIGAME_SEAT_COM && !(sides & 1)) &&
+                          !(two == MINIGAME_SEAT_COM && !(sides & 2)) &&
+                          !(two == MINIGAME_SEAT_NOBODY && (!pcMinigameAlone(g) || one != MINIGAME_SEAT_PLAYER));
+                CHECK((terms >= 0) == can);
+                if (terms < 0) continue;
+                CHECK(pcMinigameValid(g, terms) && pcMinigameSeat(g, terms, 0) == one &&
+                      pcMinigameSeat(g, terms, 1) == two);
+                CHECK(MINIGAME_TERMS_COM(terms, 0) == (one == MINIGAME_SEAT_COM));
+                /* bit 4: the second side is the port's to play, for a second player or its own COM */
+                CHECK((pcMinigamePlayers(terms) == 2) ==
+                      (two == MINIGAME_SEAT_PLAYER || (two == MINIGAME_SEAT_COM && pcMinigameAlone(g))));
+            }
+        }
+    }
+    CHECK(pcMinigameTermsSeats(MINIGAME_RPS, 0, MINIGAME_SEAT_PLAYER, MINIGAME_SEAT_COM) == 0 &&
+          pcMinigameTermsSeats(MINIGAME_RPS, 0, MINIGAME_SEAT_PLAYER, MINIGAME_SEAT_PLAYER) == 0x10);
+    CHECK(pcMinigameTermsSeats(MINIGAME_RPS, 0, MINIGAME_SEAT_COM, MINIGAME_SEAT_COM) == 0x20 &&
+          pcMinigameTermsSeats(MINIGAME_RPS, 0, MINIGAME_SEAT_COM, MINIGAME_SEAT_PLAYER) == 0x30);
+    CHECK(pcMinigameTermsSeats(MINIGAME_CARDS, 3, MINIGAME_SEAT_PLAYER, MINIGAME_SEAT_COM) == 3 &&
+          pcMinigameTermsSeats(MINIGAME_CARDS, 3, MINIGAME_SEAT_PLAYER, MINIGAME_SEAT_PLAYER) == 0x13 &&
+          pcMinigameTermsSeats(MINIGAME_CARDS, 5, MINIGAME_SEAT_PLAYER, MINIGAME_SEAT_COM) == -1);
+    CHECK(pcMinigameTermsSeats(MINIGAME_POP, 1, MINIGAME_SEAT_PLAYER, MINIGAME_SEAT_NOBODY) == 1 &&
+          pcMinigameTermsSeats(MINIGAME_POP, 1, MINIGAME_SEAT_PLAYER, MINIGAME_SEAT_PLAYER) == 0x11);
+    CHECK(pcMinigameTermsSeats(MINIGAME_COUNT, 0, MINIGAME_SEAT_PLAYER, MINIGAME_SEAT_PLAYER) == -1 &&
+          pcMinigameTermsSeats(MINIGAME_RPS, 0, 5, MINIGAME_SEAT_PLAYER) == -1 &&
+          pcMinigameTermsSeats(MINIGAME_RPS, 0, MINIGAME_SEAT_PLAYER, 5) == -1);
+    /* a COM bit with no COM for that side, or the second side's without the second side: no terms */
+    CHECK(!pcMinigameValid(MINIGAME_RPS, 0x40) && !pcMinigameValid(MINIGAME_RPS, 0x50) &&
+          !pcMinigameValid(MINIGAME_RPS, 0x80) && !pcMinigameValid(MINIGAME_POP, 0x40));
 
     /* The fair's level, kept within Easy and Hard; a minigame's opponent as set is its card player or its level. */
     CHECK(pcMinigameLevelSetting() == 0);
@@ -290,6 +367,145 @@ int main(void) {
     pcMinigameStartState(MINIGAME_BALLOONS, 0x10, NULL);
     CHECK(gameState.m1D34_currentParty[0] == 0 && gameState.m1D34_currentParty[1] == 1 &&
           gameState.m1D34_currentParty[2] == 255 && gameState.m1D30_partyMemberBitField == 3);
+
+    /* Who plays: how many of a match's players choose a character, and the terms that name them. */
+    CHECK(pcMinigameChoosers(MINIGAME_RPS, 1) == 0 && pcMinigameChoosers(MINIGAME_RPS, 2) == 0);
+    CHECK(pcMinigameChoosers(MINIGAME_CARDS, 2) == 2 && pcMinigameChoosers(MINIGAME_METRONOME, 2) == 1);
+    CHECK(pcMinigameChoosers(MINIGAME_POP, 1) == 1 && pcMinigameChoosers(MINIGAME_POP, 2) == 2 &&
+          pcMinigameChoosers(MINIGAME_BALLOONS, 2) == 2);
+    int both = pcMinigameTermsAs(MINIGAME_POP, 0x11, 3, 6);
+    CHECK(both == (0x11 | 4 << 8 | 7 << 13) && pcMinigameValid(MINIGAME_POP, both));
+    CHECK(MINIGAME_TERMS_CHARACTER(both, 0) == 3 && MINIGAME_TERMS_CHARACTER(both, 1) == 6);
+    CHECK(MINIGAME_TERMS_CHARACTER(0x11, 0) == -1 && MINIGAME_TERMS_CHARACTER(0x11, 1) == -1);
+    CHECK(pcMinigameOpponent(both) == 1 && pcMinigamePlayers(both) == 2); /* the same terms beside them */
+    CHECK(pcMinigameTermsAs(MINIGAME_POP, 0x11, -1, -1) == 0x11 &&
+          pcMinigameTermsAs(MINIGAME_POP, 0x11, 10, -1) == (0x11 | 11 << 8));
+    CHECK(pcMinigameTermsAs(MINIGAME_POP, 0x11, 3, 3) == -1 && pcMinigameTermsAs(MINIGAME_POP, 0x11, 11, -1) == -1);
+    CHECK(pcMinigameTermsAs(MINIGAME_POP, 0x11, -2, -1) == -1 && pcMinigameTermsAs(MINIGAME_POP, -1, 0, 1) == -1);
+    CHECK(pcMinigameTermsAs(MINIGAME_POP, 1, 3, 6) == -1); /* one player: no second character */
+    CHECK(pcMinigameTermsAs(MINIGAME_RPS, 0, 0, -1) == -1 && pcMinigameTermsAs(MINIGAME_RPS, 0x10, -1, -1) == 0x10);
+    /* the card table seats sixteen on either side: the eleven, then its own five card players */
+    CHECK(pcMinigameLooks(MINIGAME_CARDS) == 16 && pcMinigameLooks(MINIGAME_POP) == 11 &&
+          pcMinigameLooks(MINIGAME_COUNT) == 0);
+    CHECK(pcMinigameChoosers(MINIGAME_CARDS, 1) == 2 && pcMinigameChoosers(MINIGAME_CARDS, 2) == 2);
+    CHECK(pcMinigameTermsAs(MINIGAME_CARDS, 0x12, 2, 3) == (0x12 | 3 << 8 | 4 << 13) &&
+          pcMinigameTermsAs(MINIGAME_CARDS, 0x12, 2, -1) == (0x12 | 3 << 8));
+    CHECK(pcMinigameTermsAs(MINIGAME_CARDS, 2, 15, 11) == (2 | 16 << 8 | 12 << 13) &&
+          pcMinigameValid(MINIGAME_CARDS, 2 | 16 << 8 | 12 << 13));
+    CHECK(pcMinigameTermsAs(MINIGAME_CARDS, 2, 16, -1) == -1 && pcMinigameTermsAs(MINIGAME_CARDS, 2, 11, 11) == -1 &&
+          pcMinigameTermsAs(MINIGAME_CARDS, 2, -1, 16) == -1);
+    CHECK(MINIGAME_TERMS_CHARACTER(2 | 16 << 8 | 12 << 13, 0) == 15 && MINIGAME_TERMS_CHARACTER(2 | 16 << 8 | 12 << 13, 1) == 11);
+    CHECK(!pcMinigameValid(MINIGAME_POP, 0x11 | 4 << 8 | 4 << 13) && !pcMinigameValid(MINIGAME_POP, 0x11 | 12 << 8));
+    CHECK(!pcMinigameValid(MINIGAME_POP, 1 | 4 << 13) && !pcMinigameValid(MINIGAME_RPS, 1 << 8));
+    CHECK(pcMinigameValid(MINIGAME_METRONOME, 0x10 | 6 << 8) && !pcMinigameValid(MINIGAME_METRONOME, 0x10 | 6 << 13));
+    CHECK(pcMinigameValid(MINIGAME_CARDS, 0x14 | 10 << 8) && !pcMinigameValid(MINIGAME_CARDS, 0x15 | 10 << 8));
+    CHECK(!pcMinigameValid(MINIGAME_POP, 0x40000 | 0x11));
+
+    /* A character named plays, whoever the kept game's party is, under the kept game's name; in the card game
+     * alone, where the party would have been asked who plays. */
+    memset(&kept, 0, sizeof kept);
+    kept.m1D34_currentParty[0] = 5;
+    kept.m1D34_currentParty[1] = 0;
+    kept.m1D34_currentParty[2] = 2;
+    memcpy(kept.m0_names[8], "Balthasar", 10);
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_CARDS, pcMinigameTermsAs(MINIGAME_CARDS, 2, 8, -1), &kept);
+    CHECK(gameState.m231A_fieldID == 321 && gameState.m2320_worldmapMode == 6);
+    CHECK(gameState.m1D34_currentParty[0] == 8 && gameState.m1D34_currentParty[1] == 255 &&
+          gameState.m1D34_currentParty[2] == 255 && gameState.m1D30_partyMemberBitField == 1 << 8);
+    CHECK(memcmp(gameState.m0_names[8], "Balthasar", 10) == 0);
+    /* The card table's two sides. A character across the table is in the party too, beside the near side's
+     * (the game loads the party's sprites); a card player on the near side is a look on the leader's actor,
+     * which is Fei's whoever sits across (one pace for the five card players). */
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_CARDS, pcMinigameTermsAs(MINIGAME_CARDS, 4, 8, 1), &kept);
+    CHECK(gameState.m2320_worldmapMode == 8 && gameState.m1D34_currentParty[0] == 8 &&
+          gameState.m1D34_currentParty[1] == 1 && gameState.m1D34_currentParty[2] == 255);
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_CARDS, pcMinigameTermsAs(MINIGAME_CARDS, 0x10, 14, 1), &kept);
+    CHECK(gameState.m1D34_currentParty[0] == 0 && gameState.m1D34_currentParty[1] == 1 &&
+          gameState.m1D34_currentParty[2] == 255);
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_CARDS, pcMinigameTermsAs(MINIGAME_CARDS, 0x10, 14, 0), &kept); /* Fei across */
+    CHECK(gameState.m1D34_currentParty[0] == 0 && gameState.m1D34_currentParty[1] == 255);
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_CARDS, pcMinigameTermsAs(MINIGAME_CARDS, 0, 14, 12), &kept);
+    CHECK(gameState.m1D34_currentParty[0] == 0 && gameState.m1D34_currentParty[1] == 255);
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_CARDS, pcMinigameTermsAs(MINIGAME_CARDS, 0, -1, 5), &kept); /* the kept leader across */
+    CHECK(gameState.m1D34_currentParty[0] == 0 && gameState.m1D34_currentParty[1] == 5 &&
+          gameState.m1D34_currentParty[2] == 255);
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_CARDS, pcMinigameTermsAs(MINIGAME_CARDS, 0, -1, 15), &kept); /* a card player across: the party */
+    CHECK(gameState.m1D34_currentParty[0] == 5 && gameState.m1D34_currentParty[1] == 0 &&
+          gameState.m1D34_currentParty[2] == 2);
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_METRONOME, pcMinigameTermsAs(MINIGAME_METRONOME, 0x10, 3, -1), &kept);
+    CHECK(gameState.m231A_fieldID == 237 && gameState.m1D34_currentParty[0] == 3 &&
+          gameState.m1D34_currentParty[1] == 255);
+    keptMusic = -1;
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_BALLOONS, pcMinigameTermsAs(MINIGAME_BALLOONS, 1, 4, -1), NULL);
+    CHECK(gameState.m231A_fieldID == 128 && gameState.m1D34_currentParty[0] == 4 &&
+          gameState.m1D34_currentParty[1] == 255);
+    /* a fair game for two: both named; one named, and the other the party's next member who is not that one
+     * (else Elly, or Fei beside Elly) */
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_POP, pcMinigameTermsAs(MINIGAME_POP, 0x10, 6, 7), &kept);
+    CHECK(gameState.m1D34_currentParty[0] == 6 && gameState.m1D34_currentParty[1] == 7 &&
+          gameState.m1D34_currentParty[2] == 255 && gameState.m1D30_partyMemberBitField == (1 << 6 | 1 << 7));
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_POP, pcMinigameTermsAs(MINIGAME_POP, 0x10, 0, -1), &kept); /* the party's second */
+    CHECK(gameState.m1D34_currentParty[0] == 0 && gameState.m1D34_currentParty[1] == 5);
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_POP, pcMinigameTermsAs(MINIGAME_POP, 0x10, -1, 5), &kept); /* the party's leader */
+    CHECK(gameState.m1D34_currentParty[0] == 5 && gameState.m1D34_currentParty[1] == 0);
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_POP, pcMinigameTermsAs(MINIGAME_POP, 0x10, -1, 9), &kept);
+    CHECK(gameState.m1D34_currentParty[0] == 5 && gameState.m1D34_currentParty[1] == 9);
+    memset(&gameState, 0, sizeof gameState);
+    pcMinigameStartState(MINIGAME_BALLOONS, pcMinigameTermsAs(MINIGAME_BALLOONS, 0x10, 1, -1), NULL);
+    CHECK(gameState.m1D34_currentParty[0] == 1 && gameState.m1D34_currentParty[1] == 0);
+
+    /* Who a match would start with, from the game in memory (the menu's rows): the same answer as the start's. */
+    int who[2] = {7, 7};
+    memset(&gameState, 0, sizeof gameState);
+    gameState.m1D34_currentParty[0] = 2;
+    gameState.m1D34_currentParty[1] = 3;
+    gameState.m1D34_currentParty[2] = 255;
+    pcMinigameWho(MINIGAME_POP, 0x10, 1, who);
+    CHECK(who[0] == 2 && who[1] == 3);
+    pcMinigameWho(MINIGAME_POP, 0x10, 0, who); /* no game loaded: Fei's party */
+    CHECK(who[0] == 0 && who[1] == 1);
+    pcMinigameWho(MINIGAME_POP, pcMinigameTermsAs(MINIGAME_POP, 0x10, 3, -1), 1, who);
+    CHECK(who[0] == 3 && who[1] == 2);
+    pcMinigameWho(MINIGAME_POP, 1, 1, who);
+    CHECK(who[0] == 2 && who[1] == -1);
+    pcMinigameWho(MINIGAME_CARDS, 0x12, 1, who); /* across the table: the card player of the opponent's number */
+    CHECK(who[0] == 2 && who[1] == MINIGAME_CHARACTERS + 2);
+    pcMinigameWho(MINIGAME_CARDS, pcMinigameTermsAs(MINIGAME_CARDS, 2, 13, -1), 1, who); /* ... or the next */
+    CHECK(who[0] == 13 && who[1] == 14);
+    pcMinigameWho(MINIGAME_CARDS, pcMinigameTermsAs(MINIGAME_CARDS, 4, -1, 2), 1, who); /* the leader across: the next member */
+    CHECK(who[0] == 3 && who[1] == 2);
+    pcMinigameWho(MINIGAME_METRONOME, pcMinigameTermsAs(MINIGAME_METRONOME, 0x10, 10, -1), 1, who);
+    CHECK(who[0] == 10 && who[1] == -1);
+    pcMinigameWho(MINIGAME_RPS, 0x10, 1, who); /* Fei's game */
+    CHECK(who[0] == 0 && who[1] == -1);
+
+    /* The characters' settings: none chosen, or one of the eleven. */
+    saves = 0;
+    CHECK(pcMinigameCharacterSetting(MINIGAME_POP, 0) == -1 && pcMinigameCharacterSetting(MINIGAME_POP, 1) == -1);
+    pcMinigameSetCharacter(0, 4);
+    pcMinigameSetCharacter(1, 10);
+    CHECK(characterSetting[0] == 4 && characterSetting[1] == 10 && saves == 2);
+    CHECK(pcMinigameCharacterSetting(MINIGAME_POP, 0) == 4 && pcMinigameCharacterSetting(MINIGAME_POP, 1) == 10);
+    pcMinigameSetCharacter(1, 11); /* a card player: at the card table alone */
+    CHECK(characterSetting[1] == 11 && pcMinigameCharacterSetting(MINIGAME_POP, 1) == -1 &&
+          pcMinigameCharacterSetting(MINIGAME_CARDS, 1) == 11);
+    pcMinigameSetCharacter(1, 16);
+    CHECK(characterSetting[1] == -1 && pcMinigameCharacterSetting(MINIGAME_CARDS, 1) == -1);
+    characterSetting[0] = 42;
+    CHECK(pcMinigameCharacterSetting(MINIGAME_POP, 0) == -1);
 
     /* XG_MINIGAME_END=<vblank>:<result>: nothing before that vblank, the result once at or after it. */
     setenv("XG_MINIGAME_END", "500:2", 1);

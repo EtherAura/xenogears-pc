@@ -62,6 +62,35 @@ int main(void) {
     check(xgBundleParse(big, (int)bigSize, &b) == 0, "(d) count 4097 refused");
     free(big);
 
+    /* (e) An end offset up to 2048 past the data is clamped to it; one beyond that or below the last member is refused. */
+    uint8_t e[20] = {0};
+    put32(e, 2); put32(e + 4, 16); put32(e + 8, 18); put32(e + 12, 2068);
+    memset(&b, 0, sizeof(b));
+    check(xgBundleParse(e, 20, &b) == 1 && b.hasEnd == 1 && b.end == 20, "(e) end offset 2048 past the data clamped");
+    size = -1;
+    check(xgBundleMember(e, 20, &b, 1, &size) == 18 && size == 2, "(e) last member stops at the data's end");
+    put32(e + 12, 2069);
+    check(xgBundleParse(e, 20, &b) == 0, "(e) end offset 2049 past the data refused");
+    put32(e + 12, 17);
+    check(xgBundleParse(e, 20, &b) == 0, "(e) end offset below the last member refused");
+    put32(e + 12, 19);
+    memset(&b, 0, sizeof(b));
+    size = -1;
+    check(xgBundleParse(e, 20, &b) == 1 && b.end == 19 && xgBundleMember(e, 20, &b, 1, &size) == 18 && size == 1,
+          "(e) last member stops at the end offset");
+
+    /* (f) No end offset: a member offset past the data, then an empty member before the last one. */
+    memset(d, 0, sizeof(d));
+    put32(d, 2); put32(d + 4, 12); put32(d + 8, 17);
+    check(xgBundleParse(d, 16, &b) == 0, "(f) member offset past the data refused");
+    put32(d + 8, 12);
+    memset(&b, 0, sizeof(b));
+    check(xgBundleParse(d, 16, &b) == 1, "(f) equal offsets");
+    size = -1;
+    check(xgBundleMember(d, 16, &b, 0, &size) == 12 && size == 0, "(f) empty member");
+    size = -1;
+    check(xgBundleMember(d, 16, &b, 1, &size) == 12 && size == 4, "(f) last member runs to the data's end");
+
     printf("bundles: %d checks passed\n", checks);
     return 0;
 }

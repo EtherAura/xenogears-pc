@@ -30,9 +30,11 @@
  *
  * Online (system/netplay.c, NP_MODE_MINIGAME): the two-player match with
  * player 2 on the other machine, the host's choice of minigame and terms.
- * Its start has no kept game (arena.c pcArenaSessionMinigame): Fei plays
- * (the fair's games: Fei, and Elly as player 2). The minigames offered
- * online are pcMinigameOnline's.
+ * Its start has no kept game (arena.c pcArenaSessionMinigame): each side
+ * names its own character where the minigame has a choice (netplay.c "Who
+ * plays"), and a side that names none plays Fei (a fair game's player 2:
+ * Fei, or Elly beside Fei). The minigames offered online are
+ * pcMinigameOnline's.
  *
  * Rock-paper-scissors (MINIGAME_RPS): the game in the Lahan house, field 7,
  * Fei against the husband, from the village's door (entrance 0) in a fresh
@@ -54,8 +56,9 @@
  * with the music of the house around it, which the room's script does not
  * start by then. The bank's own counters (the run, the longest run, what it
  * has paid of its 60000G) start at zero in the fresh game. For two players
- * the stops are taken in turns at the same arm, MINIGAME_METRONOME_STOPS
- * each, and the one with more stops in the middle wins (minigame_field.c).
+ * each has the arm for one turn, player 1 first: a turn lasts until its
+ * first stop outside the middle, and the longer run of stops in the middle
+ * wins (minigame_field.c).
  *
  * Merry Go Pop (MINIGAME_POP): the balloon game in the fair's tent, field
  * 127. Loading the field starts it: its barker's update routine is the
@@ -80,18 +83,43 @@
  * Pop, each holds a balloon of their own, and the player who gave more
  * balloons back wins (minigame_field.c).
  *
+ * Seats (the terms' bits 4-6, include/pc_minigame.h): each side of a match
+ * is a player's or the COM's, as in the versus battles. The card game's and
+ * rock-paper-scissors' second side has the game's own COM (the card players,
+ * the husband); every other COM is the port's, which plays its side through
+ * the pad words a player's controller fills (minigame_field.c), at the
+ * versus battles' COM level (arena_com_level). The metronome and the fair's
+ * games can be played with nobody on the second side, as in the story.
+ * pcMinigameComSides says where a COM can sit.
+ *
+ * Who plays (the terms' bits 8-15, include/pc_minigame.h): the fields of
+ * the card game, the metronome and the fair's games have an actor for each
+ * of the eleven characters, so a match can name its player 1 (and a fair
+ * game for two its player 2) among them, whoever has joined the party; a
+ * character named plays alone (the card game then asks nobody "Who will
+ * play?"). Terms that name none start with the party's own, as above.
+ * Rock-paper-scissors is Fei's.
+ *
  * Settings (settings.ini, XG_<KEY>):
  *   minigame                 the minigame chosen: cards (default), rps,
  *                            metronome, pop or balloons
  *   minigame_cards_opponent  the card game's opponent, 0 (default) to 4 in
  *                            the order above
- *   minigame_two_players     1: a second player plays the opponent's side,
- *                            or the fair's games beside player 1 (default
- *                            0: the COM does, or one plays alone)
+ *   minigame_side1           who plays the first side: 0 player 1 (default),
+ *                            1 the COM
+ *   minigame_side2           who plays the second: 0 player 2, 1 the COM, 2
+ *                            nobody (default -1: the minigame's own, its COM
+ *                            or nobody)
  *   minigame_level           the fair's games' level: 0 Easy (default), 1 Hard
+ *   minigame_player1         player 1's character, 0 (Fei) to 10 in the game's
+ *   minigame_player2         order, and player 2's in a fair game for two
+ *                            (default -1: the party's own)
  * XG_ARENA_MATCH=<vblank>:minigame,<cards|rps|metronome|pop|balloons>[,<opponent>
- * [,<players>]] asks for a match as the menu does (system/arena.c's header;
- * players 1 or 2, the settings' without them); XG_MINIGAME_END=<vblank>:
+ * [,<seats>[,<character 1>[,<character 2>]]]] asks for a match as the menu
+ * does (system/arena.c's header; the seats: 1 for player 1 with the
+ * minigame's own second side, 2 for two players, or a letter a side, p a
+ * player, c the COM, n nobody on the second, as in pc or cc; the settings'
+ * without them; the characters 0..10, the party's own without them); XG_MINIGAME_END=<vblank>:
  * <result> ends its game there (1 player 1 wins, 2 the opponent, 3 a draw),
  * as the minigame's own script ends it (rock-paper-scissors: at its next
  * throw's end; the metronome: once no talk runs, with the run it has; the
@@ -123,7 +151,27 @@ int pcMinigameOnline(int game); /* 1: its two-player match can be an online sess
  * only as placeholders (port/src/cd/placeholder.c), on the US and the JP release alike. */
 int pcMinigameDisc1(int game);
 int pcMinigameOpponent(int config);
-int pcMinigamePlayers(int config); /* 1 (against the COM, or alone), 2 */
+int pcMinigamePlayers(int config); /* 2: the second side is the port's (a second player's, or the port's COM's) */
+/* Seats: who plays a side (0 the first, 1 the second). */
+enum { MINIGAME_SEAT_PLAYER, MINIGAME_SEAT_COM, MINIGAME_SEAT_NOBODY };
+int pcMinigameComSides(int game); /* bit s set: the COM can play side s */
+int pcMinigameAlone(int game);    /* 1: it has a match with nobody on the second side (the story's own) */
+/* The terms for those seats (-1 where there is no such match: nobody is the second side's alone, beside player
+ * 1), and a side's seat by the terms. */
+int pcMinigameTermsSeats(int game, int opponent, int seat1, int seat2);
+int pcMinigameSeat(int game, int terms, int side);
+/* Who plays. How many of a match's sides have a choice of character: none in rock-paper-scissors, the first
+ * at the metronome, both at the card table, each player's in the fair's games. A minigame's characters:
+ * the eleven (ids 0..10), and at the card table its own five card players too (11..15). The terms with
+ * those characters named (-1: the party's own; the card table's far side: the card player of the opponent's
+ * number): -1 where the minigame has no such choice, or both name the same one. */
+int pcMinigameChoosers(int game, int players);
+int pcMinigameLooks(int game);
+int pcMinigameTermsAs(int game, int terms, int character1, int character2);
+/* Who a match of these terms starts with, the game in memory being the one kept (`loaded` 0: none is, Fei's
+ * party): each side's character, -1 where that side has none of its own (the card game's party plays when
+ * its terms name nobody for the near side and a card player sits across: who[0] is then its leader). */
+void pcMinigameWho(int game, int terms, int loaded, int who[2]);
 
 int pcMinigameGameSetting(void); /* the minigame chosen (MINIGAME_*) */
 void pcMinigameSetGame(int game);
@@ -132,8 +180,11 @@ void pcMinigameSetCardsOpponent(int opponent);
 int pcMinigameLevelSetting(void); /* the fair's games' level: 0 Easy, 1 Hard */
 void pcMinigameSetLevel(int level);
 int pcMinigameOpponentSetting(int game); /* a minigame's opponent as set: the card player, the level; else 0 */
-int pcMinigamePlayersSetting(void); /* 1 or 2 */
-void pcMinigameSetPlayers(int players);
+int pcMinigameSeatSetting(int game, int side); /* a side's seat as set, one this minigame has */
+void pcMinigameSetSeat(int side, int seat);
+/* the first side's (0) or the second's (1) character as set, one of this minigame's; -1 none chosen */
+int pcMinigameCharacterSetting(int game, int player);
+void pcMinigameSetCharacter(int player, int character);
 
 #ifdef __cplusplus
 }

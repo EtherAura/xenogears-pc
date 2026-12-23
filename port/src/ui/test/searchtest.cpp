@@ -5,9 +5,11 @@
 #include "imgui_impl_sdl3.h"
 #include "system/fieldspeed.h"
 #include "system/speedup.h"
+#include <algorithm>
 #include <array>
 #include <map>
 #include <optional>
+#include <utility>
 
 extern "C" {
 #include "system/system.h"
@@ -491,6 +493,180 @@ void openControlsForKeyCapture(SDL_Window* window) {
     showSetupSection(CONTROLS);
     expect(searchTestToggleFrame(window) == CONTROLS, "show Controls for keyboard capture");
     searchTestToggleFrame(window); // Let the cursor settle before opening Bind.
+}
+
+void checkEscapeRepeatsAfterBind() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        constexpr int cross = 4;
+        const auto original = padKey(cross, 0);
+        openControlsForKeyCapture(window);
+        auto draw = [&] { return searchTestToggleFrame(window); };
+        ImGuiWindow* pane = GImGui->NavWindow;
+        ImGuiWindow* commands = pane ? pane->ParentWindow : nullptr;
+        expect(commands && GImGui->NavIdIsAlive, "Controls has focus before Escape capture");
+        startSearchTestKeyCapture(cross);
+        draw();
+        expect(capturing() && modalOpen("Bind"), "Bind is open before Escape");
+
+        pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, true);
+        draw();
+        expect(!capturing() && !modalOpen("Bind") && padKey(cross, 0) == original,
+               "Escape cancels Bind without changing Cross");
+        bool stayed = true;
+        for (int i = 0; i < 4; ++i) {
+            pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, true, SDL_KMOD_NONE, true);
+            stayed &= draw() == CONTROLS && GImGui->NavWindow == pane;
+        }
+        const ImGuiID tile = GImGui->NavId;
+        pushKey(window, SDL_SCANCODE_RIGHT, SDLK_RIGHT, true);
+        draw();
+        pushKey(window, SDL_SCANCODE_RIGHT, SDLK_RIGHT, false);
+        expect(draw() == CONTROLS && GImGui->NavWindow == pane && GImGui->NavIdIsAlive && GImGui->NavId != tile,
+               "Right still moves between Controls categories while Escape is held");
+        pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, false);
+        stayed &= draw() == CONTROLS && GImGui->NavWindow == pane;
+        expect(stayed, "Escape repeats after Bind keep the Controls pane open through release");
+
+        pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, true);
+        draw();
+        pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, false);
+        expect(draw() == CONTROLS && pane && GImGui->NavWindow == commands && !pane->Active,
+               "fresh Escape returns from Controls to the commands");
+        resetSearchTestMenu();
+    });
+}
+
+void checkEnterRepeatsAfterBind() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        constexpr int start = 12; // Clear Enter's default slot so Bind must fill it again.
+        const auto original = padKey(start, 0);
+        expect(original == SDL_SCANCODE_RETURN, "Enter starts bound to Start");
+        if (original != SDL_SCANCODE_RETURN) return;
+        const char* value = settingsGet("key_start");
+        const auto saved = value ? std::optional<std::string>(value) : std::nullopt;
+        padSetKey(start, 0, SDL_SCANCODE_UNKNOWN);
+        openControlsForKeyCapture(window);
+        auto draw = [&] { return searchTestToggleFrame(window); };
+        const auto category = opt::focusedCategory[CONTROLS];
+        const ImGuiID tile = GImGui->NavId;
+        expect(tile && GImGui->NavIdIsAlive && !category.empty(), "Controls has a focused category before Enter capture");
+        startSearchTestKeyCapture(start);
+        draw();
+        expect(capturing() && modalOpen("Bind"), "Bind is open before Enter");
+
+        pushKey(window, SDL_SCANCODE_RETURN, SDLK_RETURN, true);
+        draw();
+        expect(!capturing() && !modalOpen("Bind") && padKey(start, 0) == SDL_SCANCODE_RETURN,
+               "Enter closes Bind and becomes Start");
+        bool stayed = true;
+        for (int i = 0; i < 4; ++i) {
+            pushKey(window, SDL_SCANCODE_RETURN, SDLK_RETURN, true, SDL_KMOD_NONE, true);
+            stayed &= draw() == CONTROLS && !opt::inCategory(CONTROLS);
+        }
+        pushKey(window, SDL_SCANCODE_RETURN, SDLK_RETURN, false);
+        stayed &= draw() == CONTROLS && !opt::inCategory(CONTROLS);
+        expect(stayed, "Enter repeats after Bind leave the focused category closed through release");
+
+        pushKey(window, SDL_SCANCODE_RETURN, SDLK_RETURN, true);
+        draw();
+        const bool activated = GImGui->NavActivatePressedId == tile;
+        pushKey(window, SDL_SCANCODE_RETURN, SDLK_RETURN, false);
+        draw();
+        const char* title = opt::submenuTitle(CONTROLS);
+        expect(activated && !GImGui->NavActivatePressedId && title && strcmp(title, tr(category.c_str())) == 0,
+               "fresh Enter opens the focused Controls category once");
+
+        padSetKey(start, 0, original);
+        if (saved) settingsSet("key_start", saved->c_str());
+        else settingsUnset("key_start");
+        opt::clearSubmenu(CONTROLS);
+        resetSearchTestMenu();
+    });
+}
+
+void checkEnterReleaseDuringBind() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        constexpr int cross = 4, slot = 0;
+        const auto original = padKey(cross, slot);
+        openControlsForKeyCapture(window);
+        auto draw = [&] { return searchTestToggleFrame(window); };
+        opt::openCategory(CONTROLS, "Button bindings");
+        draw();
+
+        ImGuiContext& g = *GImGui;
+        ImGuiWindow* pane = g.NavWindow;
+        expect(pane && opt::inCategory(CONTROLS), "Button bindings has a focused pane");
+        if (pane) {
+            // Follow bindingTable's ID stack to Cross's first keyboard button.
+            const ImGuiID table = ImHashStr("keys", 0, pane->GetID("controls"));
+            const ImGuiID row = ImHashData(&cross, sizeof(cross), table);
+            const ImGuiID column = ImHashData(&slot, sizeof(slot), row);
+            const ImGuiID cell = ImHashStr(trc("key", SDL_GetScancodeName(original)), 0, column);
+            ImGui::SetNavID(cell, ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
+            draw();
+            expect(g.NavId == cell && g.NavIdIsAlive, "Cross's first key has the cursor");
+
+            auto cancel = [&] {
+                pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, true);
+                draw();
+                pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, false);
+                draw();
+                expect(!capturing() && !modalOpen("Bind") && padKey(cross, slot) == original,
+                       "Escape closes Bind without changing Cross");
+            };
+            pushKey(window, SDL_SCANCODE_RETURN, SDLK_RETURN, true);
+            draw();
+            expect(g.NavActivatePressedId == cell && ImGui::IsKeyDown(ImGuiKey_Enter) &&
+                       capturing() && modalOpen("Bind"), "Enter on Cross's key opens Bind");
+            pushKey(window, SDL_SCANCODE_RETURN, SDLK_RETURN, false);
+            draw();
+            expect(capturing() && modalOpen("Bind") && padKey(cross, slot) == original,
+                   "releasing Enter keeps Bind open and Cross unchanged");
+            expect(!ImGui::IsKeyDown(ImGuiKey_Enter), "ImGui releases Enter during Bind");
+            cancel();
+            expect(g.NavWindow == pane && g.NavId == cell && g.NavIdIsAlive,
+                   "cancelling Bind returns the cursor to Cross's key");
+
+            pushKey(window, SDL_SCANCODE_RETURN, SDLK_RETURN, true);
+            draw();
+            const bool activated = g.NavActivatePressedId == cell && capturing() && modalOpen("Bind");
+            pushKey(window, SDL_SCANCODE_RETURN, SDLK_RETURN, false);
+            draw();
+            expect(activated && !g.NavActivatePressedId && capturing() && modalOpen("Bind"),
+                   "the first fresh Enter reopens Bind exactly once");
+            cancel();
+        }
+        opt::clearSubmenu(CONTROLS);
+        resetSearchTestMenu();
+    });
+}
+
+void checkHeldMenuArrow() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        resetSearchTestMenu();
+        auto draw = [&] { return searchTestToggleFrame(window); };
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+        expect(draw() != -1, "F1 opens settings for held Down");
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+        draw();
+        int section = draw();
+        pushKey(window, SDL_SCANCODE_DOWN, SDLK_DOWN, true);
+        bool stepped = true;
+        for (int age = 0; age <= 36; ++age) {
+            if (age == 30 || age == 34) pushKey(window, SDL_SCANCODE_DOWN, SDLK_DOWN, true, SDL_KMOD_NONE, true);
+            const int next = draw();
+            // The first Down reveals the cursor, with the move applied on the next frame.
+            stepped &= (next != section) == (age == 1 || age == 32 || age == 36);
+            section = next;
+        }
+        pushKey(window, SDL_SCANCODE_DOWN, SDLK_DOWN, false);
+        expect(draw() == section && stepped, "held keyboard Down repeats through commands at ages 32 and 36");
+        resetSearchTestMenu();
+    });
 }
 
 void checkHeldTriangleKeyAfterBind() {
@@ -1698,6 +1874,76 @@ void checkSaveStateSearch() {
     frame(SEARCH, previousQuery.c_str());
 }
 
+void checkCardSearch() {
+    using namespace menu;
+    const char* mode = settingsGet("menu_mode");
+    const auto previousMode = mode ? std::optional<std::string>(mode) : std::nullopt;
+    const std::string previousQuery = opt::query;
+    const bool previousChangedOnly = opt::changedOnly;
+    auto previousRows = std::move(opt::rowsNow);
+    auto previousResults = std::move(opt::searchTestMatches);
+
+    const std::map<std::string, int> expected = {
+        {"Card in", 1}, {"Image", 1}, {"Backups", 1}, {"Saves", 1}, {"Single save", 1}};
+    auto cardCounts = [](const auto& rows) {
+        std::map<std::string, int> counts;
+        for (const auto& row : rows) {
+            if (row.section == CARDS) ++counts[row.label];
+        }
+        return counts;
+    };
+
+    opt::changedOnly = false;
+    opt::invalidateSearchIndex();
+    frame(SEARCH, "cards");
+    expect(!simpleSettings() && opt::indexReady, "Advanced rebuilt the Search index for cards");
+    expect(cardCounts(opt::entries) == expected, "Advanced indexes each Memory cards row once");
+    expect(cardCounts(opt::searchTestMatches) == expected, "Every setting finds each Memory cards row once");
+    const auto* image = opt::entryFor(CARDS, "", "Memory cards", "Image");
+    const auto* imageSpec = image ? opt::findSpec(image->keys.c_str()) : nullptr;
+    expect(imageSpec && (imageSpec->key == "card1" || imageSpec->key == "card2"),
+           "Image is indexed under a memory card slot");
+
+    opt::changedOnly = true;
+    frame(SEARCH);
+    expect(cardCounts(opt::entries) == expected, "Only changed keeps each Memory cards row indexed once");
+    expect(cardCounts(opt::searchTestMatches).empty(), "Only changed excludes all Memory cards results");
+    opt::changedOnly = false;
+    frame(SEARCH);
+    expect(cardCounts(opt::searchTestMatches) == expected, "Clearing Only changed restores each Memory cards row once");
+
+    settingsSet("menu_mode", "simple");
+    opt::opened();
+    expect(!opt::indexReady, "Switching to Simple invalidates the Advanced index");
+    frame(SEARCH, "cards");
+    expect(simpleSettings() && opt::indexReady, "Simple rebuilt the Search index for cards");
+    expect(std::any_of(opt::entries.begin(), opt::entries.end(), [](const auto& row) { return row.section != CARDS; }),
+           "Simple Search still indexes other sections");
+    expect(cardCounts(opt::entries).empty(), "Simple Search indexes no Memory cards rows");
+    expect(cardCounts(opt::searchTestMatches).empty(), "Simple Search finds no Memory cards results");
+
+    opt::rowsNow.clear(); // Search frames do not call finishPage.
+    frame(CARDS);
+    int rows = 0, keyless = 0, images = 0;
+    for (const auto& row : opt::rowsNow) {
+        if (row.plain) continue;
+        ++rows;
+        if (row.specs.empty()) ++keyless;
+        if (row.specs.size() == 1 && row.specs.front() == imageSpec) ++images;
+    }
+    expect(rows == 5 && keyless == 4 && images == 1,
+           "The Simple Memory cards pane draws four keyless rows and the selected slot's Image");
+
+    if (previousMode) settingsSet("menu_mode", previousMode->c_str());
+    else settingsUnset("menu_mode");
+    opt::opened();
+    opt::changedOnly = previousChangedOnly;
+    frame(SEARCH, previousQuery.c_str());
+    opt::rowsNow = std::move(previousRows);
+    opt::searchTestMatches = std::move(previousResults);
+    opt::invalidateSearchIndex();
+}
+
 void checkStateButtons() {
     using namespace menu;
     constexpr char key[] = "state_buttons";
@@ -1929,6 +2175,7 @@ void checkSearch() {
     frame(CARDS);
     expect(searchTestImportCount() == 1, "visible Single save consumes the import exactly once");
     finishSearchTestImport();
+    if (!baseline) checkCardSearch();
 
     opt::indexReady = false;
     frame(SEARCH, "threshold", true);
@@ -2025,6 +2272,10 @@ int main(int argc, char** argv) {
 #ifdef XG_UI_SEARCH_SHADER_PROBE
     const bool movieOnly = argc == 2 && strcmp(argv[1], "--movie-shader") == 0;
     if (!movieOnly) {
+        checkEscapeRepeatsAfterBind();
+        checkEnterRepeatsAfterBind();
+        checkEnterReleaseDuringBind();
+        checkHeldMenuArrow();
         checkHeldTriangleKeyAfterBind();
         checkGuideKeepsGamepadCapture();
         checkStickChordTogglesMenu();
@@ -2045,6 +2296,10 @@ int main(int argc, char** argv) {
 #else
     (void)argc;
     (void)argv;
+    checkEscapeRepeatsAfterBind();
+    checkEnterRepeatsAfterBind();
+    checkEnterReleaseDuringBind();
+    checkHeldMenuArrow();
     checkHeldTriangleKeyAfterBind();
     checkGuideKeepsGamepadCapture();
     checkStickChordTogglesMenu();

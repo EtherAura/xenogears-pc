@@ -14,9 +14,10 @@
  *     or off; once a day; the clock gone back; the question only while ask;
  *   - the background check: off and ask make no request at all; on makes two
  *     and keeps what it found (update_available) for the next start, where an
- *     older or skipped one is forgotten; Check now; skip this version; the
- *     newest manifest date kept (update_manifest_date), an older manifest
- *     served after it refused and what was found kept;
+ *     older or skipped one is forgotten; Check now; skip this version, also
+ *     while a check runs; the newest manifest date kept
+ *     (update_manifest_date), an older manifest served after it refused and
+ *     what was found kept;
  *   - the base URL: the latest release's, XG_UPDATE_URL (https only);
  *   - the process ending with a check under way.
  *
@@ -539,6 +540,27 @@ int main(int argc, char** argv) {
     CHECK(updateStart(1));
     s = finish();
     CHECK(s->outcome == UPDATE_SKIPPED && s->available[0] == '\0');
+    settingsUnset("update_skip");
+    /* A version skipped while the check runs (the check started with none skipped): another one than the check
+     * finds changes nothing; the one it finds is not offered again. */
+    serve("2026.12.03.0", 1);
+    CHECK(updateStart(1));
+    updateSkip("2026.12.02.0");
+    s = finish();
+    CHECK(s->outcome == UPDATE_NEWER && strcmp(s->available, "2026.12.03.0") == 0);
+    CHECK(settingsGet("update_available") != NULL && strcmp(settingsGet("update_available"), "2026.12.03.0") == 0);
+    CHECK(strstr(s->why, "skipped") == NULL);
+    settingsUnset("update_skip");
+    serve("2026.12.03.0", 1);
+    CHECK(updateStart(1));
+    updateSkip("2026.12.03.0");
+    s = finish();
+    CHECK(s->outcome == UPDATE_SKIPPED && s->available[0] == '\0' && s->availablePage[0] == '\0');
+    CHECK(settingsGet("update_available") == NULL && settingsGet("update_page") == NULL);
+    CHECK(settingsGet("update_skip") != NULL && strcmp(settingsGet("update_skip"), "2026.12.03.0") == 0);
+    CHECK(strstr(s->why, "2026.12.03.0 is out") != NULL && strstr(s->why, "skipped") != NULL);
+    CHECK(s->forced && s->checkedAt > 0 && strcmp(s->version, "2026.12.03.0") == 0 && s->date == MADE);
+    CHECK(strstr(s->page, "/tag/v2026.12.03.0") != NULL);
     settingsUnset("update_skip");
     /* The newest manifest date read is kept; a host serving an older signed manifest after it (a replay of a
      * release since replaced) is refused, and what was found stays. A newer one is taken. */

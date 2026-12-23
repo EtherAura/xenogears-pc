@@ -54,12 +54,16 @@ def reference_images(ver: str, root: Path = ROOT) -> dict[str, bytes]:
     if not files:
         raise ReferenceSetError(f"{manifest} lists no module images")
     out: dict[str, bytes] = {}
+    seen: dict[str, Path] = {}
     problems = []
     for entry in files:
         name = entry.get("name") if isinstance(entry, dict) else None
         if not name:
             raise ReferenceSetError(f"{manifest}: an entry without a name")
         path = root / "disc" / ver / (f"{name}.exe" if "iso" in entry else f"{name}.bin")
+        if name in seen:
+            raise ReferenceSetError(f"{manifest}: duplicate module name {name}: {seen[name]} and {path}")
+        seen[name] = path
         want = str(entry.get("sha1") or "")
         if not want:
             problems.append(f"{name}: no sha1 in the manifest")

@@ -51,6 +51,30 @@
  * script's for both sides. The result reads the same way round: the game's
  * music and pose are player 1's win or loss, and the window names the winner.
  *
+ * The card table's looks: the match's terms name who sits at each side, one
+ * of the eleven characters or of the table's five card players. The field
+ * has an actor for every character (1 to 11, a sprite only for those in the
+ * party), the dealer (12) and the opponent (13), whose init takes one of the
+ * field's five models by the opponent's number. cardsLooks, once the field
+ * is up:
+ *   - a character across the table: the match's start put them in the party
+ *     beside the near side's (system/minigame.c), so the game has loaded
+ *     their sprites, and the opponent's actor takes them as the game's own
+ *     op for a party member on another actor does (FE 21). The script's
+ *     count of the party is made one: it asks nobody "Who will play?";
+ *   - a card player across who is not the opponent's own number: that
+ *     model, as the opponent's init takes it;
+ *   - a card player on the near side: the model on the leader's actor, which
+ *     the player walks. The script runs a character about the table by that
+ *     character's run animation (routine 9, while a direction is held),
+ *     whose own speed is the pace. A model has a stand and a walk (the
+ *     fourth has nothing else), so the walk shows in the run's place, as
+ *     when the game's COM takes a model about, at the run's speed: that
+ *     speed is the same for every character, and the pace differs by the
+ *     time scale the script gives each, so the leader is Fei then and the
+ *     five move at his. The end's poses (routines 5 and 6) are animations a
+ *     model has not: they end where they start.
+ *
  * Rock-paper-scissors (field 7, the Lahan house): the husband's talk (actor
  * 3, routine 2) is the whole game. The first talk asks ("It's 50G per
  * challenge": "No thanks!" ends it there); each talk then plays to one
@@ -106,25 +130,26 @@
  * read them (metronomeTick), and no other actor's talk starts (the script's
  * own "no talk" flag).
  *
- * The metronome for two players: turns at the same arm, MINIGAME_METRONOME_
- * STOPS each, player 1's first, and the one with more stops in the middle
- * wins. The stop stays the game's own for both: the press that starts the
- * bank's talk is the dialogue's confirm in the frame's pad word, so on
- * player 2's turn that word carries the second pad's confirm in place of the
- * first's (the game reads both pads into the same words), and the script
- * finds, tests and pays player 2's stop as it does player 1's; the pages of
- * what the bank then says turn on the same press. The script counts one run
- * (variable 0x20A), its longest (0x208) and what it has paid (0x206), and
- * its messages go by the run, so each player has their own three, put into
- * the variables when their turn begins (metroTurns): "5 in a row!" is that
- * player's five. After a stop the bank asks whether to go on, and in a
- * match that is not one player's to say: a window of the port's opens under
- * the question and takes its cursor and its presses, as on rock-paper-
- * scissors' choice of a throw, with the stops in the middle each has made
- * and whose stop is next, and that player's confirm answers "Once more" as
- * a confirm on that line does: the arm swings on from where it stopped, for
- * them. After the last stop either player's press answers "Stop already!",
- * which ends the talk and the match.
+ * The metronome for two players: one turn each at the same arm, player 1's
+ * first. A turn lasts until its first stop outside the middle, and the
+ * longer run of stops in the middle wins. The stop stays the game's own for
+ * both: the press that starts the bank's talk is the dialogue's confirm in
+ * the frame's pad word, so on player 2's turn that word carries the second
+ * pad's confirm in place of the first's (the game reads both pads into the
+ * same words), and the script finds, tests and pays player 2's stop as it
+ * does player 1's; the pages of what the bank then says turn on the same
+ * press. The script counts one run (variable 0x20A), its longest (0x208)
+ * and what it has paid (0x206), and its messages go by the run, so each
+ * player has their own three, put into the variables when their turn begins
+ * (metroTurns): "5 in a row!" is that player's five. After a stop the bank
+ * asks whether to go on, and in a match that is not one player's to say: a
+ * window of the port's opens under the question and takes its cursor and its
+ * presses, as on rock-paper-scissors' choice of a throw, with each player's
+ * run and whose stop is next, and that player's confirm answers "Once more"
+ * as a confirm on that line does: the arm swings on from where it stopped.
+ * After a stop in the middle the next stop is the same player's; after
+ * player 1's miss it is player 2's; after player 2's miss either player's
+ * press answers "Stop already!", which ends the talk and the match.
  *
  * Merry Go Pop (field 127, the fair's tent): the field's barker (actor 3)
  * runs the whole game from its update routine, so loading the field is the
@@ -184,6 +209,27 @@
  * gave back more. A child's window is closed by either player's confirm
  * (pcMinigameSecondConfirm): no talk starts while one is up, so neither
  * player waits for the other's press.
+ *
+ * Seats (the terms' bits 5 and 6): a side of a match can be the port's COM's,
+ * as a side of a versus battle can. A COM plays through the frame's pad
+ * words, the ones its side's controller fills (comPlay, before the scripts
+ * and everything above read them: the first side's held, pressed and field
+ * words, the second pad's two), so it does what a player's buttons do and
+ * nothing else; a controller on a COM's side is not read. What it draws
+ * comes from a generator of its own, seeded from the field's variables (and
+ * off line the vblank), so an online session's two games draw alike. Its
+ * level is the versus battles' (pcComLevel). The end's prompt is then one
+ * player's (pcArenaPromptBegin's solo), and the windows name a COM's side
+ * "COM" ("COM 1" and "COM 2" where it plays both).
+ *   - Rock-paper-scissors, the first side: a confirm now and then takes the
+ *     husband's lines, and the throw is drawn while the choice is up, as a
+ *     player's direction gives one (against the game's own husband with no
+ *     notice: there is nobody to hide it from).
+ *   - The metronome, either side: on its turn a confirm now and then turns
+ *     the bank's pages and answers the notice; while the arm swings it waits
+ *     a moment, then presses where the stop it drew will be found: in the
+ *     middle for a hit (by the level: 30, 55 or 80 stops of a hundred), else
+ *     a step or more off.
  */
 #include "common.h"
 #include "psyq.h"
@@ -221,6 +267,14 @@
  * reach, 99 away) in 3 frames where player 1 runs that far in 5, though player 1 may wait between two
  * cards, whose reaches are 44 apart; the row's length takes player 2 18 frames and player 1 19. */
 #define CARDS_PLAYER2_TIME 64
+#define CARDS_PARTY_SECOND 0x40  /* the party's second member, as the script counts the party (255: none) */
+#define CARDS_LOST 5             /* a character's routines at the game's end: the loser's pose, */
+#define CARDS_WON 6              /* the winner's (an animation of that character's own), */
+#define CARDS_NOTHING 2          /* and one that does nothing (its talk) */
+#define CARDS_LARGE 4            /* the card player the script draws larger (its fifth) */
+#define CARDS_RUN 2              /* the animation the script plays on a character while a direction is held, */
+#define CARDS_WALK 1             /* a model's walk, */
+#define CARDS_RUN_SPEED 0x100000 /* and the sprite speed every character's run sets at the table (measured: all eleven) */
 #define PAD_LEFT 0x8000          /* the script's pad word */
 #define PAD_RIGHT 0x2000
 #if VERSION_JP
@@ -344,6 +398,13 @@ void softReboot(void); /* src/main/kernel.c */
 void startScriptsForCollisions(s32 index, sFieldEntity* pEntity, sFieldScriptEntity* pScript);
 s32 CheckCollisionWithMesh(s32 actorId, ModelBlock* pModel, s32 stepX, s32 stepZ, s32* outputY, VECTOR* outputNormal);
 extern s32 startScriptsForCollisionsVar0;
+/* an actor's sprite made anew: from one of the field's models, or from a party member's sprites */
+void resetFieldScriptEntityGraphicEntity(s32 actorId, s32 vramSlot, void* setup, s32 clutBank, s32 clutX, s32 m126, s32 m134_4);
+void updateScriptActor3dRotation(s32 actor);
+u16 getScriptEntryPoint(s32 entityId, s32 scriptIndex);
+extern void* partyCharacterBuffers[3]; /* the party's sprites, a member each */
+extern u8* fieldActorSetupParams;      /* the field's models */
+extern s32 currentParty[3];
 
 static s32 over;   /* the match's game is over: 1 the prompt is due, 2 it is up */
 static s32 result; /* RESULT_* */
@@ -368,7 +429,7 @@ static s32 metroTurn;       /* two players: whose stop the swing is (0 player 1'
 static s32 metroTaken[2];   /* the stops each has made */
 static s32 metroKept[2][3]; /* each player's run, longest run and pay: the script's three counters */
 static s32 metroCounted;    /* the stops counted for their player */
-static s32 metroLast;       /* the last stop is made */
+static s32 metroNext;       /* whose stop the next is, as the last was counted (2: nobody's, the match's last is made) */
 static s32 metroAsks;       /* frames the notice has stood on the bank's question */
 static s32 fairAsks;        /* the fair's games: frames the barker's question about the level has shown */
 static s32 fairScore;       /* the score as last logged */
@@ -388,6 +449,17 @@ static s32 shownPick[2];
 static s32 shownReady[2];
 static s32 pressFree[2]; /* player 2's pile buttons (left, right): let go since the last press */
 static s32 pressAsks[2]; /* frames a press still waits for a card */
+static u16 comWas[2];    /* a COM's side: its buttons a frame ago (the script's pad word), */
+static s32 comWait[2];   /* frames since its last tap, */
+static u32 comSeed;      /* and the COM's draws (0: none drawn yet) */
+static s32 rpsComAt;     /* rock-paper-scissors: frames until the COM throws */
+static s32 cardsLooked;  /* the card table: the sides' looks are on (once a load of the field) */
+static s32 cardsNear;      /* the near side's actor where it wears a card player's look (0: it wears none) */
+static s32 cardsWalkOwn;   /* that actor's walk is chosen here, the script having chosen no animation yet */
+static s32 cardsNearAt[2]; /* its place a frame ago (x, z), */
+static s32 cardsNearLogged; /* 1 once that is read, 2 once its first step is logged */
+static s32 metroComAim;  /* the metronome: the step the COM's stop is to be found at (0: none drawn) */
+static s32 metroComHold; /* and the frames it lets the arm swing first */
 
 /* An online match's two games agree on the field's variables (include/pc_minigame.h): all 0x400 of them, the
  * story's and the field's own; and on what the match counts here beside them (its end and result, a counted
@@ -403,9 +475,10 @@ static u32 hashBytes(u32 h, const void* bytes, s32 count) {
 }
 
 unsigned int pcMinigameStateHash(void) {
-    s32 own[11 + BALLOONS_OWN];
+    s32 own[12 + BALLOONS_OWN];
     s32 i;
 
+    own[11 + BALLOONS_OWN] = (s32)comSeed;
     own[0] = over;
     own[1] = result;
     own[2] = score[0];
@@ -482,6 +555,60 @@ static s32 twoPlayers(void) {
     return pcMinigameMatch(&terms) >= 0 && MINIGAME_TERMS_TWO_PLAYERS(terms);
 }
 
+/* The port's COM plays that side of the match (0 the first, 1 the second). */
+static s32 comSeat(s32 side) {
+    s32 terms = 0;
+
+    return pcMinigameMatch(&terms) >= 0 && MINIGAME_TERMS_COM(terms, side) != 0 &&
+           (side == 0 || MINIGAME_TERMS_TWO_PLAYERS(terms));
+}
+
+/* A side's name in the match's windows: a player's, or "COM" where a COM plays it (the port's, or on the
+ * second side the game's own); "COM 1" and "COM 2" where both are. `full`: the result line's (the JP one
+ * spells the player out). */
+static const char* sideName(s32 side, s32 full) {
+#if VERSION_JP
+    static const char* const players[2][2] = {{"1P", "PLAYER 1"}, {"2P", "PLAYER 2"}};
+#else
+    static const char* const players[2][2] = {{"Player 1", "Player 1"}, {"Player 2", "Player 2"}};
+#endif
+    static const char* const coms[2] = {"COM 1", "COM 2"};
+    s32 com[2];
+
+    com[0] = comSeat(0);
+    com[1] = !twoPlayers() || comSeat(1);
+    return !com[side] ? players[side][full] : com[!side] ? coms[side] : "COM";
+}
+
+/* Two words in a row at `to`, which has room for both (the game C's headers declare no strcpy). */
+static void twoWords(char* to, const char* first, const char* second) {
+    while (*first != 0) {
+        *to++ = *first++;
+    }
+    while (*second != 0) {
+        *to++ = *second++;
+    }
+    *to = 0;
+}
+
+/* A draw of the COM's, 0..n-1 (the story above). */
+static s32 comDraw(s32 n) {
+    if (comSeed == 0) {
+        comSeed = hashBytes(pcArenaMatchOn() == 2 ? 2166136261u : 2166136261u ^ hwVSyncCount(), fieldVars, 0x800) | 1;
+    }
+    comSeed = comSeed * 1664525u + 1013904223u;
+    return (s32)((comSeed >> 16) % (u32)n);
+}
+
+/* A COM's tap of a button: one frame, every `every` frames. */
+static s32 comTap(s32 side, s32 button, s32 every) {
+    if (++comWait[side] < every) {
+        return 0;
+    }
+    comWait[side] = 0;
+    return button;
+}
+
 /* An actor's window with a choice being made: `count` lines from line
  * `first`. -1: none is up. */
 static s32 choiceUp(s32 actor, s32 first, s32 count) {
@@ -499,9 +626,10 @@ static s32 choiceUp(s32 actor, s32 first, s32 count) {
 }
 
 /* The choice a match answers itself, while it is up: the level a barker of
- * the fair asks; for two players the throw's (rock-paper-scissors: three
- * lines from the husband's second), or the bank's question after a stop
- * (the metronome: its two lines). -1: none. */
+ * the fair asks; for two players (and for a COM in player 1's place) the
+ * throw's (rock-paper-scissors: three lines from the husband's second), or
+ * for two the bank's question after a stop (the metronome: its two lines).
+ * -1: none. */
 static s32 matchChoice(void) {
     s32 game = pcMinigameMatch(NULL);
 
@@ -511,11 +639,11 @@ static s32 matchChoice(void) {
     if (game == MINIGAME_BALLOONS) {
         return choiceUp(BALLOONS_BARKER, BALLOONS_LEVEL_LINE, 3);
     }
+    if (game == MINIGAME_RPS && (twoPlayers() || comSeat(0))) {
+        return choiceUp(RPS_HUSBAND, RPS_THROW_LINE, 3);
+    }
     if (!twoPlayers()) {
         return -1;
-    }
-    if (game == MINIGAME_RPS) {
-        return choiceUp(RPS_HUSBAND, RPS_THROW_LINE, 3);
     }
     if (game == MINIGAME_METRONOME && metroStops != 0) {
         return choiceUp(METRO_BANK, METRO_ASKS, 2); /* (before the first stop it asks whether to try: player 1's own) */
@@ -558,25 +686,21 @@ static s32 headCount(s32 n, const char* word, s32 value) {
 
 /* The window's text: the result's line, if there was one, then the prompt's. */
 static void buildText(void) {
-    static const char* const heads[] = {
-#if VERSION_JP
-        "", "PLAYER 1", "COM", "Draw", /* the narrow font's letters (pcArenaPromptWord) */
-#else
-        "", "Player 1 wins", "COM wins", "Draw",
-#endif
-    };
-    const char* head = heads[result];
+    char head[24]; /* the winner's side, by its name: "Player 1 wins" (JP: PLAYER 1, the narrow font's letters) */
     s32 pick[2];
     s32 ready[2];
     s32 players;
     s32 n;
     s32 p;
 
-    if (result == RESULT_OPPONENT && twoPlayers()) {
+    head[0] = 0;
+    if (result == RESULT_DRAW) {
+        twoWords(head, "Draw", "");
+    } else if (result != RESULT_NONE) {
 #if VERSION_JP
-        head = "PLAYER 2";
+        twoWords(head, sideName(result == RESULT_OPPONENT, 1), "");
 #else
-        head = "Player 2 wins";
+        twoWords(head, sideName(result == RESULT_OPPONENT, 1), " wins");
 #endif
     }
     if (result != RESULT_NONE && pcMinigameMatch(NULL) == MINIGAME_METRONOME && !twoPlayers()) {
@@ -674,7 +798,7 @@ static s32 openPrompt(void) {
     if (findFreeDialogWindow() != 0) {
         return 0; /* the script's own windows hold all four: once one closes */
     }
-    pcArenaPromptBegin(!twoPlayers()); /* against the COM: player 1 alone */
+    pcArenaPromptBegin(!twoPlayers() || comSeat(0) || comSeat(1)); /* a COM's side has no player: the one alone */
     pcArenaPromptState(pick, ready, &players);
     buildText();
     lines = players + (result != RESULT_NONE);
@@ -686,17 +810,12 @@ static s32 openPrompt(void) {
 
 /* A counted match's score:
  *   Player 1  2 - 1  COM
- * (JP: 1P, as the prompt's.) Its length. */
+ * (JP: 1P, as the prompt's; the sides by their names.) Its length. */
 static s32 scoreLine(char* line) {
     s32 n = 0;
     s32 i;
-#if VERSION_JP
-    static const char first[] = "1P";
-    const char* second = twoPlayers() ? "2P" : "COM";
-#else
-    static const char first[] = "Player 1";
-    const char* second = twoPlayers() ? "Player 2" : "COM";
-#endif
+    const char* first = sideName(0, 0);
+    const char* second = sideName(1, 0);
 
     for (i = 0; first[i] != 0; i++) {
         line[n++] = first[i];
@@ -930,9 +1049,9 @@ static void placeActor(s32 actor, s32 x, s32 z) {
  * (JP: 1P READY   2P ..., the narrow font's letters.) */
 static void buildThrowText(void) {
 #if VERSION_JP
-    static const char* const words[4] = {"1P", "2P", "...  ", "READY"};
+    static const char* const states[2] = {"...  ", "READY"};
 #else
-    static const char* const words[4] = {"Player 1", "Player 2", "...  ", "ready"};
+    static const char* const states[2] = {"...  ", "ready"};
 #endif
     char line[40];
     s32 n = 0;
@@ -940,13 +1059,14 @@ static void buildThrowText(void) {
     s32 i;
 
     for (p = 0; p < 2; p++) {
-        const char* state = words[2 + (rpsPick[p] >= 0)];
+        const char* name = sideName(p, 0);
+        const char* state = states[rpsPick[p] >= 0];
 
         for (i = 0; i < 3 * p; i++) {
             line[n++] = ' ';
         }
-        for (i = 0; words[p][i] != 0; i++) {
-            line[n++] = words[p][i];
+        for (i = 0; name[i] != 0; i++) {
+            line[n++] = name[i];
         }
         line[n++] = ' ';
         for (i = 0; state[i] != 0; i++) {
@@ -959,18 +1079,24 @@ static void buildThrowText(void) {
     noticeChars = n;
 }
 
-/* Two players, each frame of a talk: the throw both choose unseen (the story
- * above). */
+/* A side's buttons as the match reads them outside the frame's pad words: its pad's, or the COM's. */
+static s32 sideHeld(s32 side) {
+    return comSeat(side) ? comWas[side] : pcPadHeldRemappedPort(side);
+}
+
+/* Each frame of a talk whose throw the match takes: two players, who both
+ * choose unseen, or the COM in player 1's place (the story above). */
 static void rpsThrowTick(sFieldScriptEntity* husband) {
     static const u16 pads[3] = RPS_PADS;
     static const char* const names[3] = {"rock", "scissors", "paper"};
+    s32 two = twoPlayers(); /* else the husband's throw is the script's own draw */
     s32 choice = matchChoice(); /* the throw's */
     s32 held;
     s32 pressed;
     s32 p;
     s32 i;
 
-    for (i = 0; i < 3; i++) {
+    for (i = 0; two && i < 3; i++) {
         setVar(RPS_REPEATS + i * 2, 0); /* no answer to a throw repeated: the husband is a player */
     }
     if (choice < 0) {
@@ -985,15 +1111,24 @@ static void rpsThrowTick(sFieldScriptEntity* husband) {
         rpsThrow = 1;
         for (p = 0; p < 2; p++) {
             rpsPick[p] = -1;
-            rpsHeld[p] = (u16)pcPadHeldRemappedPort(p);
+            rpsHeld[p] = (u16)sideHeld(p);
         }
-        if (findFreeDialogWindow() == 0) {
+        rpsComAt = 6 + comDraw(14);
+        if (two && findFreeDialogWindow() == 0) {
             buildThrowText();
             openWindow(noticeChars, 1, RPS_NOTICE_Y);
             notice = 1;
         }
     }
-    for (p = 0; p < 2; p++) {
+    for (p = 0; p < (two ? 2 : 1); p++) {
+        if (comSeat(p)) {
+            /* the COM's: drawn a moment after the choice went up */
+            if (rpsPick[p] < 0 && --rpsComAt <= 0) {
+                rpsPick[p] = comDraw(3);
+                pcArenaLog("minigame: the COM (side %d) throws %s at vblank %u", p + 1, names[rpsPick[p]], hwVSyncCount());
+            }
+            continue;
+        }
         held = pcPadHeldRemappedPort(p);
         pressed = held & ~rpsHeld[p];
         rpsHeld[p] = (u16)held;
@@ -1009,9 +1144,9 @@ static void rpsThrowTick(sFieldScriptEntity* husband) {
     if (rpsPick[0] >= 0) {
         husband->m81_selectedMultichoiceLine = RPS_THROW_LINE + rpsPick[0];
     }
-    if (rpsPick[1] >= 0) {
+    if (two && rpsPick[1] >= 0) {
         setVar(RPS_THROW, rpsPick[1]);
-    } else if (rpsPick[0] >= 0) {
+    } else if (two && rpsPick[0] >= 0) {
         setVar(RPS_THROW, (rpsPick[0] + 1) % 3);
     }
     if (notice) {
@@ -1021,8 +1156,8 @@ static void rpsThrowTick(sFieldScriptEntity* husband) {
             printAgain();
         }
     }
-    if (rpsPick[0] >= 0 && rpsPick[1] >= 0) {
-        /* both are in: the window closes as player 1's confirm closes it (addDialogWindowsToOT) */
+    if (rpsPick[0] >= 0 && (!two || rpsPick[1] >= 0)) {
+        /* all are in: the window closes as player 1's confirm closes it (addDialogWindowsToOT) */
         gDialogWindows[choice].m37C_cursor.m0_state = -1;
         addDialogWindowsToOTSub1(&gDialogWindows[choice].m18_text);
     }
@@ -1061,7 +1196,7 @@ static void rpsTick(void) {
         return;
     }
     if (isScriptAlreadyRunning(husband, RPS_TALK) == -1) {
-        if (twoPlayers()) {
+        if (twoPlayers() || comSeat(0)) {
             rpsThrowTick(husband);
         }
         return; /* the talk goes on */
@@ -1124,23 +1259,17 @@ static void metroLog(void) {
                metroStopped, run, getVariable(METRO_BEST) & 0xFFFF);
 }
 
-/* The two players' notice under the bank's question: the stops in the middle
- * each has made, and whose stop is next, with its number of the match's:
- *   Player 1  1 - 0  Player 2
- *   Next: Player 2  3/5
- * (JP: 1P  1 - 0  2P, NEXT 2P  3/5.) After the last stop (next -1) the first
- * line alone. */
+/* The two players' notice under the bank's question: each player's run so
+ * far, and whose stop is next:
+ *   Player 1  3 - 0  Player 2
+ *   Next: Player 1
+ * (JP: 1P  3 - 0  2P, NEXT 1P.) After the last stop (next -1) the first line
+ * alone. */
 static void openTurn(s32 next) {
-#if VERSION_JP
-    static const char* const words[2] = {"NEXT 1P  ", "NEXT 2P  "};
-#else
-    static const char* const words[2] = {"Next: Player 1  ", "Next: Player 2  "};
-#endif
     char line[32];
+    char word[24];
     s32 chars;
     s32 n;
-    s32 m = 0;
-    s32 i;
 
     if (findFreeDialogWindow() != 0) {
         return; /* (no free window: the presses answer all the same) */
@@ -1148,29 +1277,29 @@ static void openTurn(s32 next) {
     chars = scoreLine(line);
     n = pcArenaPromptWord(text, (s32)sizeof(text), line);
     if (next >= 0) {
-        for (i = 0; words[next][i] != 0; i++) {
-            line[m++] = words[next][i];
-        }
-        line[m++] = '0' + metroTaken[next] + 1; /* (one digit each: MINIGAME_METRONOME_STOPS) */
-        line[m++] = '/';
-        line[m++] = '0' + MINIGAME_METRONOME_STOPS;
-        line[m] = 0;
         text[n++] = 1; /* a new line */
-        pcArenaPromptWord(text + n, (s32)sizeof(text) - n, line);
+#if VERSION_JP
+        twoWords(word, "NEXT ", sideName(next, 0));
+#else
+        twoWords(word, "Next: ", sideName(next, 0));
+#endif
+        pcArenaPromptWord(text + n, (s32)sizeof(text) - n, word);
     }
     openWindow(next >= 0 ? chars : chars + 2, next >= 0 ? 2 : 1, METRO_NOTICE_Y); /* (room for the wait icon after the line) */
     notice = 1;
 }
 
 /* Two players, each frame the bank asks whether to go on after a stop (the
- * story above): the stop is counted for the player whose turn it was, the
- * notice opens under the question, and a press answers it: the next player's
- * "Once more", or after the last stop either player's "Stop already!".
- * `confirm`: each pad's new confirm press this frame. */
+ * story above): the stop is counted for the player whose turn it is, the
+ * notice opens under the question, and a press answers it. A stop in the
+ * middle keeps the arm: that player's own press is the "Once more". Player
+ * 1's miss passes the arm, and player 2's press is the "Once more" that
+ * begins the other turn; player 2's miss is the match's last stop, and either
+ * player's press answers "Stop already!". `confirm`: each pad's new confirm
+ * press this frame. */
 static void metroTurns(sFieldScriptEntity* bank, const s32* confirm) {
     static const u16 vars[3] = {METRO_RUN, METRO_BEST, METRO_PAID};
     s32 choice = matchChoice(); /* the bank's question */
-    s32 next = !metroTurn;
     s32 i;
 
     if (choice < 0) {
@@ -1178,36 +1307,89 @@ static void metroTurns(sFieldScriptEntity* bank, const s32* confirm) {
     }
     if (metroCounted != metroStops) {
         /* the stop's talk has counted it: the script's counters are this player's */
+        s32 hit;
+
         metroCounted = metroStops;
         metroTaken[metroTurn]++;
         for (i = 0; i < 3; i++) {
             metroKept[metroTurn][i] = getVariable(vars[i]) & 0xFFFF;
         }
-        score[metroTurn] += metroKept[metroTurn][0] != 0; /* a run: the stop was in the middle */
+        hit = metroKept[metroTurn][0] != 0; /* a run: the stop was in the middle */
+        score[metroTurn] += hit;
         metroLog();
-        pcArenaLog("minigame: player %d's stop %d of %d, in the middle %d-%d, at vblank %u", metroTurn + 1,
-                   metroTaken[metroTurn], MINIGAME_METRONOME_STOPS, score[0], score[1], hwVSyncCount());
-        metroLast = metroTaken[0] + metroTaken[1] >= 2 * MINIGAME_METRONOME_STOPS;
+        pcArenaLog("minigame: player %d's stop %d: %s, runs %d-%d, at vblank %u", metroTurn + 1, metroTaken[metroTurn],
+                   hit ? "a hit" : "a miss", score[0], score[1], hwVSyncCount());
+        metroNext = hit ? metroTurn : metroTurn + 1; /* (2: nobody's, both have missed) */
         metroAsks = 0;
-        openTurn(metroLast ? -1 : next);
+        openTurn(metroNext < 2 ? metroNext : -1);
         return;
     }
-    if (++metroAsks <= METRO_ASK_FRAMES || !(metroLast ? confirm[0] | confirm[1] : confirm[next])) {
+    if (++metroAsks <= METRO_ASK_FRAMES || !(metroNext < 2 ? confirm[metroNext] : confirm[0] | confirm[1])) {
         return;
     }
     /* the answer, as a confirm on its line gives it (addDialogWindowsToOT) */
-    bank->m81_selectedMultichoiceLine = metroLast ? METRO_ASKS : METRO_ONCE_MORE;
+    bank->m81_selectedMultichoiceLine = metroNext < 2 ? METRO_ONCE_MORE : METRO_ASKS;
     gDialogWindows[choice].m37C_cursor.m0_state = -1;
     addDialogWindowsToOTSub1(&gDialogWindows[choice].m18_text);
     closeNotice();
     padButtonForDialogs &= ~PAD_CONFIRM; /* (the press is used) */
-    if (!metroLast) {
-        metroTurn = next;
+    if (metroNext < 2 && metroNext != metroTurn) {
+        metroTurn = metroNext;
         for (i = 0; i < 3; i++) {
-            setVar(vars[i], metroKept[next][i]);
+            setVar(vars[i], metroKept[metroTurn][i]);
         }
-        pcArenaLog("minigame: player %d's turn, at vblank %u", next + 1, hwVSyncCount());
+        pcArenaLog("minigame: player %d's turn, at vblank %u", metroTurn + 1, hwVSyncCount());
     }
+}
+
+/* The metronome, a COM's side this frame: its confirm (the story above). */
+static s32 metroCom(s32 side) {
+    static const u8 hits[3] = {30, 55, 80}; /* stops in the middle of a hundred, by the COM's level */
+    static const u8 middle[3] = {12, 26, 27}; /* a stop found there ends in the middle, two steps on */
+    s32 level = pcComLevel();
+    s32 arm;
+
+    if (!metro) {
+        return 0;
+    }
+    if (metroWaits) {
+        /* the arm swings and the bank waits for the stop */
+        if (metroTurn != side) {
+            return 0;
+        }
+        if (metroComAim == 0) {
+            metroComAim = middle[comDraw(3)];
+            if (comDraw(100) >= hits[level < 0 ? 0 : level > 2 ? 2 : level]) {
+                /* a miss: one to three steps to either side of the middle's */
+                metroComAim = (comDraw(2) ? 12 : 26) + (comDraw(2) ? 1 : -1) * (1 + comDraw(3));
+                if (metroComAim == 27) {
+                    metroComAim = 25;
+                }
+            }
+            metroComHold = 16 + comDraw(40);
+        }
+        if (metroComHold > 0) {
+            metroComHold--;
+            return 0;
+        }
+        /* the press is found a step on from where the arm is now */
+        arm = metroArm();
+        if ((arm == 29 ? 1 : arm + 1) != metroComAim) {
+            return 0;
+        }
+        pcArenaLog("minigame: the COM (side %d) presses with the arm at step %d, for step %d, at vblank %u", side + 1,
+                   arm, metroComAim, hwVSyncCount());
+        metroComAim = 0;
+        comWait[side] = 0;
+        return PAD_CONFIRM;
+    }
+    metroComAim = 0;
+    /* the bank talks: the pages of a stop's talk are that side's to turn (the first talk's: side 1's), and the
+     * notice under its question is the next side's to answer, or after the last stop either's */
+    if (notice ? metroNext == side || metroNext == 2 : metroTurn == side) {
+        return comTap(side, PAD_CONFIRM, 14);
+    }
+    return 0;
 }
 
 /* The metronome, each frame of a match (the story above). */
@@ -1287,7 +1469,7 @@ static void metronomeTick(void) {
         return;
     }
     r = score[0] > score[1] ? RESULT_PLAYER1 : score[1] > score[0] ? RESULT_OPPONENT : RESULT_DRAW;
-    pcArenaLog("minigame: %d stops, in the middle %d-%d", metroStops, score[0], score[1]);
+    pcArenaLog("minigame: %d stops, runs %d-%d", metroStops, score[0], score[1]);
     matchOver(asked != 0 ? asked : metroStops != 0 ? r : RESULT_NONE);
 }
 
@@ -1476,6 +1658,41 @@ void pcMinigameScriptRun(int actor, int runs) {
     s32 at;
     s32 i;
 
+    if (cardsNear > 0 && actor == cardsNear && pcMinigameMatch(NULL) == MINIGAME_CARDS) {
+        /* A card player's look on the leader's actor (the story above). */
+        e = fieldSceneState.m290_actorArray[actor].m4C_scriptEntity;
+        if (runs) {
+            /* the end's poses are the character's own animations, which a card player has none of: those
+             * routines end where they start (the card players across the table have no pose either) */
+            routine = e->m8C_scriptSlots[e->mCE_currentScriptSlot].m3_scriptIndex;
+            if (routine == CARDS_LOST || routine == CARDS_WON) {
+                e->mCC_scriptPC = getScriptEntryPoint(actor, CARDS_NOTHING);
+            }
+            return;
+        }
+        /* The script runs a character about the table: its run animation while a direction is held, whose
+         * own speed is the pace. A card player's model has a walk, with a walk's speed (and the fourth
+         * card player's has no third animation at all): the walk shows in the run's place, as it does
+         * when the game's COM takes these models about, at the run's speed. Before the script has chosen
+         * any animation the engine would choose one itself, a run with the run button held: the walk is
+         * chosen here for as long as the actor has a direction. */
+        if (e->mEA_forcedAnimation == CARDS_RUN) {
+            e->mEA_forcedAnimation = CARDS_WALK;
+            cardsWalkOwn = 0;
+        } else if (e->mEA_forcedAnimation == 0xFF && !(e->m104_rotation & 0x8000)) {
+            e->mEA_forcedAnimation = CARDS_WALK;
+            cardsWalkOwn = 1;
+        } else if (cardsWalkOwn && (e->mEA_forcedAnimation != CARDS_WALK || (e->m104_rotation & 0x8000))) {
+            if (e->mEA_forcedAnimation == CARDS_WALK) {
+                e->mEA_forcedAnimation = 0xFF;
+            }
+            cardsWalkOwn = 0;
+        }
+        if (e->mEA_forcedAnimation == CARDS_WALK) {
+            fieldSceneState.m290_actorArray[actor].m4_pVramSpriteSheet->m18_moveSpeed = CARDS_RUN_SPEED;
+        }
+        return;
+    }
     at = balloonsActor(actor, &kind);
     if (at < 0) {
         return;
@@ -1591,6 +1808,130 @@ static void balloonsTick(void) {
     }
 }
 
+/* The COM's sides, each frame of a match before anything reads the frame's pad words: its buttons in place of
+ * that side's controller's (the story above). */
+static void comPlay(s32 game) {
+    s32 side;
+    s32 held;
+    s32 pressed;
+
+    for (side = 0; side < 2; side++) {
+        if (!comSeat(side)) {
+            continue;
+        }
+        held = 0;
+        if (game == MINIGAME_RPS) {
+            held = comTap(side, PAD_CONFIRM, 14); /* the husband's lines; the throw is drawn (rpsThrowTick) */
+        } else if (game == MINIGAME_METRONOME) {
+            held = metroCom(side);
+        }
+        pressed = held & ~comWas[side];
+        comWas[side] = (u16)held;
+        if (side == 0) {
+            padButtonForScripts = (u16)held;
+            padButtonForDialogs = (u16)pressed;
+            g_padButtonForField = (u16)(pressed & ~(PAD_MENU | PAD_MAP));
+        } else {
+            padButtonForScriptsPad1 = (u16)held;
+            padButtonForDialogs2 = (u16)pressed;
+        }
+    }
+}
+
+/* The card table's looks (the story above): an actor's sprite made anew as
+ * `look`, a character (0..10; `slot` its place in the party, whose sprites
+ * the game has loaded) or one of the table's own card players (11..15). */
+static void cardsLook(s32 actor, s32 look, s32 slot) {
+    sFieldEntity* e = &fieldSceneState.m290_actorArray[actor];
+    sFieldScriptEntity* script = e->m4C_scriptEntity;
+    SpriteActorCore* sprite;
+    s32 player = look - MINIGAME_CHARACTERS;
+    s32 model = player + 1; /* the field's models 1 to 5, in the opponents' order */
+
+    if (player < 0) {
+        /* as the game shows a party member on an actor that is not that member's own (its op FE 21): the
+         * sprites' second place in VRAM, and no player's setup */
+        resetFieldScriptEntityGraphicEntity(actor, slot, partyCharacterBuffers[slot], 2, 0, slot, 1);
+    } else {
+        /* as the opponent's own init takes them: the fourth under its second palette */
+        resetFieldScriptEntityGraphicEntity(actor, model, (void*)(((s32*)fieldActorSetupParams)[model + 1] + (sptr)fieldActorSetupParams),
+                                            0, player == 3, model | 0x80, player == 3);
+    }
+    sprite = e->m4_pVramSpriteSheet;
+    sprite->m0_position.vx = script->m20_position.vx;
+    sprite->m0_position.vy = script->m20_position.vy;
+    sprite->m0_position.vz = script->m20_position.vz;
+    sprite->mC_step.vy = 0;
+    script->m72_elevation = sprite->m84_maxY = script->m20_position.vy >> 16;
+    /* the scale the scripts give every actor at the table (0xC00), but the fifth card player, drawn larger */
+    sprite->m2C_scale = player == CARDS_LARGE ? 0xC00 : 0x900;
+    script->mF4_scale3d[0] = 0xC00;
+    script->mF4_scale3d[1] = script->mF4_scale3d[2] = player == CARDS_LARGE ? 0x8E0 : 0xC00;
+    updateScriptActor3dRotation(actor);
+    spriteActorSetTimeScale(sprite, (u16)script->m76_timeScale);
+}
+
+/* The match's looks, once the field is up: the far side's on the opponent's
+ * actor, a card player's for the near side on the leader's. */
+static void cardsLooks(void) {
+    s32 terms;
+    s32 near;
+    s32 far;
+    s32 slot;
+
+    if (cardsLooked) {
+        return;
+    }
+    cardsLooked = 1;
+    pcMinigameMatch(&terms);
+    near = MINIGAME_TERMS_CHARACTER(terms, 0);
+    far = MINIGAME_TERMS_CHARACTER(terms, 1);
+    if (far >= 0 && far < MINIGAME_CHARACTERS) {
+        for (slot = 0; slot < 3 && currentParty[slot] != far; slot++) {
+        }
+        if (slot < 3) {
+            cardsLook(CARDS_OPPONENT, far, slot);
+            /* the party is the two sides' (minigame.c): the script counts one member, and asks nobody who plays */
+            setVar(CARDS_PARTY_SECOND, 255);
+            pcArenaLog("minigame: the far side looks like character %d (the party's place %d)", far, slot);
+        }
+    } else if (far >= MINIGAME_CHARACTERS && far - MINIGAME_CHARACTERS != MINIGAME_TERMS_OPPONENT(terms)) {
+        cardsLook(CARDS_OPPONENT, far, 0);
+        pcArenaLog("minigame: the far side looks like card player %d", far - MINIGAME_CHARACTERS);
+    }
+    if (near >= MINIGAME_CHARACTERS && partyFieldActorIds[0] != 0xFF) {
+        cardsNear = partyFieldActorIds[0];
+        cardsLook(cardsNear, near, 0);
+        pcArenaLog("minigame: the near side (actor %d) looks like card player %d", cardsNear, near - MINIGAME_CHARACTERS);
+    }
+}
+
+
+/* A card player's look on the near side: its first step under the player's
+ * pad, for the log (a character's run at the table, which the look moves
+ * at: minigame.c gives it Fei's actor). */
+static void cardsNearStep(void) {
+    sFieldScriptEntity* e;
+    s32 dx;
+    s32 dz;
+
+    if (cardsNear <= 0 || cardsNearLogged == 2) {
+        return;
+    }
+    e = fieldSceneState.m290_actorArray[cardsNear].m4C_scriptEntity;
+    dx = e->m20_position.vx - cardsNearAt[0];
+    dz = e->m20_position.vz - cardsNearAt[1];
+    cardsNearAt[0] = e->m20_position.vx;
+    cardsNearAt[1] = e->m20_position.vz;
+    if (cardsNearLogged == 1 && e->mEA_forcedAnimation == CARDS_WALK && (dx != 0 || dz != 0)) {
+        cardsNearLogged = 2;
+        pcArenaLog("minigame: the near side's card player steps %d,%d (1/256), at vblank %u", dx / 256, dz / 256, hwVSyncCount());
+    }
+    if (cardsNearLogged == 0) {
+        cardsNearLogged = 1; /* the place is read */
+    }
+}
+
 void pcMinigameFieldTick(void) {
     s32 game;
     s32 sound;
@@ -1598,7 +1939,10 @@ void pcMinigameFieldTick(void) {
 
     if (over == 0) {
         game = pcMinigameMatch(NULL);
+        comPlay(game);
         if (game == MINIGAME_CARDS) {
+            cardsLooks();
+            cardsNearStep();
             if (twoPlayers()) {
                 cardsPlayer2();
             }

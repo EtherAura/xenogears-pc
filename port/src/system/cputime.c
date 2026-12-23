@@ -143,7 +143,7 @@ static uint64_t threadCpu(void) {
 
 void cpuTimeBegin(int kind) {
     uint64_t at = now();
-    if (t.depth > 0) {
+    if (t.depth > 0 && t.depth - 1 < (int)(sizeof(t.stack) / sizeof(t.stack[0]))) {
         t.acc[t.stack[t.depth - 1]] += at - t.since; /* the outer part pauses */
     }
     if (t.depth < (int)(sizeof(t.stack) / sizeof(t.stack[0]))) {
@@ -279,8 +279,11 @@ void cpuTimingVBlank(uint32_t vblank) {
     uint64_t wall = now(), cpu = threadCpu(), runq = threadRunq();
     if (t.depth > 0) {
         /* A part still running (a vblank inside it): its time so far is this
-         * frame's, the rest the next's. */
-        t.acc[t.stack[t.depth - 1]] += wall - t.since;
+         * frame's, the rest the next's. One nested deeper than the stack has no
+         * bucket. */
+        if (t.depth - 1 < (int)(sizeof(t.stack) / sizeof(t.stack[0]))) {
+            t.acc[t.stack[t.depth - 1]] += wall - t.since;
+        }
         t.since = wall;
     }
     double ms[CPU_KINDS], wallMs = (double)(wall - t.lastWall) * 1e-6, cpuMs, runqMs;

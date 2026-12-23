@@ -9,7 +9,8 @@
  * with a Block and, for frames that are not keyframes, a ReferenceBlock).
  * A block: its track number (a variable-length integer), a signed 16-bit
  * timestamp relative to its cluster's, a flags byte (SimpleBlock bit 7:
- * keyframe; bits 1-2: lacing, not taken here), the frame.
+ * keyframe; bits 1-2: lacing, several frames in the block, not taken here for
+ * the video track), the frame.
  */
 
 #include "webm.h"
@@ -38,6 +39,7 @@ typedef struct {
 
 typedef struct {
     int track;
+    int laced; /* several frames in the block, f all of them */
     WebmFrame f;
 } Found;
 
@@ -126,7 +128,7 @@ static int isTopLevel(uint32_t id) {
            id == ID_INFO || id == ID_TRACKS || id == ID_SEEK_HEAD;
 }
 
-static int addFrame(Parser* p, int track, uint64_t offset, uint32_t size, int key, int64_t timeNs) {
+static int addFrame(Parser* p, int track, int laced, uint64_t offset, uint32_t size, int key, int64_t timeNs) {
     if (p->count == p->cap) {
         p->cap = p->cap ? p->cap * 2 : 1024;
         Found* n = realloc(p->found, (size_t)p->cap * sizeof(Found));
@@ -137,6 +139,7 @@ static int addFrame(Parser* p, int track, uint64_t offset, uint32_t size, int ke
     }
     Found* f = &p->found[p->count++];
     f->track = track;
+    f->laced = laced;
     f->f.offset = offset;
     f->f.size = size;
     f->f.key = key;
@@ -144,7 +147,9 @@ static int addFrame(Parser* p, int track, uint64_t offset, uint32_t size, int ke
     return 1;
 }
 
-/* A block's header at the element's start: track, time, flags; its frame. */
+/* A block's header at the element's start: track, time, flags; its frame. A
+ * laced one is only noted: whether its track is the video's is known once the
+ * whole file is read (Tracks may follow the clusters), and webmOpen refuses it then. */
 static int block(Parser* p, const Element* e, int64_t clusterTime, int simple, int key) {
     uint64_t track;
     int len;
@@ -154,15 +159,13 @@ static int block(Parser* p, const Element* e, int64_t clusterTime, int simple, i
     }
     int16_t rel = (int16_t)(rest[0] << 8 | rest[1]);
     uint8_t flags = rest[2];
-    if (flags & 0x06) {
-        return fail(p, "laced blocks are not supported");
-    }
+    int laced = (flags & 0x06) != 0;
     uint64_t size = e->size - (uint64_t)len - 3;
     if (size > 0xFFFFFFFFu) {
         return fail(p, "a block is too large");
     }
     int isKey = simple ? (flags & 0x80) != 0 : key;
-    return addFrame(p, (int)track, (uint64_t)SDL_TellIO(p->io), (uint32_t)size, isKey,
+    return addFrame(p, (int)track, laced, (uint64_t)SDL_TellIO(p->io), (uint32_t)size, isKey,
                     (clusterTime + rel) * (int64_t)p->scale);
 }
 
@@ -362,12 +365,17 @@ int webmOpen(Webm* w, const char* path, char* err, size_t errCap) {
     }
     if (ok) {
         w->frame = malloc((size_t)(p.count ? p.count : 1) * sizeof(WebmFrame));
-        for (int i = 0; w->frame != NULL && i < p.count; i++) {
-            if (p.found[i].track == w->track) {
+        for (int i = 0; ok && w->frame != NULL && i < p.count; i++) {
+            if (p.found[i].track != w->track) {
+                continue; /* another track's, laced or not */
+            }
+            if (p.found[i].laced) {
+                ok = fail(&p, "laced blocks are not supported");
+            } else {
                 w->frame[w->frames++] = p.found[i].f;
             }
         }
-        if (w->frames == 0) {
+        if (ok && w->frames == 0) {
             ok = fail(&p, "the video track has no frames");
         }
     }

@@ -946,7 +946,7 @@ bool versusStatus(void (*resumeGame)()) {
 
 // The COM's level (arena_com_level; Battling's COM LEVEL), for every battle
 // mode where a COM fights.
-void comLevelOption() {
+void comLevelOption(bool plays = false) {
     static const char* const levels[] = {N_("Easy"), N_("Normal"), N_("Hard")};
     int level = pcArenaComLevelSetting();
     opt::row(N_("COM level"));
@@ -960,7 +960,8 @@ void comLevelOption() {
         }
         skin::endCombo();
     }
-    hint("How well the COM fights.");
+    if (plays) hint("How well the COM plays."); // (a minigame's)
+    else hint("How well the COM fights.");
 }
 
 // COM sides (xg-9rjj.2; system/arena.h): each side of a versus battle a
@@ -1113,16 +1114,19 @@ void versusBlock(void (*resumeGame)()) {
 
 enum OnlineMatch { OnlineBattling, OnlineVersus, OnlineParty, OnlineCustom, OnlineMixed, OnlineMinigame };
 
-// The card game's opponent (minigame_cards_opponent): against the COM one of the game's card players, for two
-// players who player 2 plays as.
-int cardOpponentRow(bool two) {
-    static const char* const opponents[MINIGAME_CARD_OPPONENTS] = {
-        N_("Boy at the supply entrance"), N_("Man in the beer hall"), N_("Big Joe"), N_("Queenie"), N_("Kanna")};
+// The card table's own players, in the opponents' order: a side's look there, and how its COM plays.
+const char* const cardPlayerNames[MINIGAME_CARD_OPPONENTS] = {
+    N_("Boy at the supply entrance"), N_("Man in the beer hall"), N_("Big Joe"), N_("Queenie"), N_("Kanna")};
+
+// How the card game's COM plays (minigame_cards_opponent): like one of the game's own card players, whoever it
+// plays as. `com`: the COM plays (else no row: the number as set).
+int cardOpponentRow(bool com) {
     int opponent = pcMinigameCardsOpponentSetting();
-    opt::row(N_("Opponent"));
-    if (skin::beginCombo("##minigame-opponent", tr(opponents[opponent]))) {
+    if (!com) return opponent;
+    opt::row(N_("COM plays like"));
+    if (skin::beginCombo("##minigame-opponent", tr(cardPlayerNames[opponent]))) {
         for (int i = 0; i < MINIGAME_CARD_OPPONENTS; i++) {
-            if (skin::comboItem(tr(opponents[i]), opponent == i) && opponent != i) {
+            if (skin::comboItem(tr(cardPlayerNames[i]), opponent == i) && opponent != i) {
                 pcMinigameSetCardsOpponent(i);
                 sfx::play(sfx::CHOOSE);
             }
@@ -1130,12 +1134,112 @@ int cardOpponentRow(bool two) {
         }
         skin::endCombo();
     }
-    if (two) {
-        hint("Player 2 plays as this card player.");
-    } else {
-        hint("The COM plays as one of the game's own card players, from the easiest to the hardest.");
-    }
+    hint("How the COM plays: like one of the game's own card players, from the easiest to the hardest.");
     return pcMinigameCardsOpponentSetting();
+}
+
+// Who plays a side of a minigame (system/minigame.h "Seats"; minigame_side1, minigame_side2, or `stored` for an
+// online session's, which the host sets for that session): a player, the COM where one can play that side, or
+// off line, on the second side of a minigame the story plays alone, nobody. The seat chosen.
+int minigameSeatRow(int game, int side, int seat, bool online, int* stored = nullptr) {
+    static const char* const rows[2] = {N_("Side 1 is played by"), N_("Side 2 is played by")};
+    static const char* const ids[2] = {"##minigame-side1", "##minigame-side2"};
+    static const char* const who[2][3] = {{N_("Player 1"), N_("COM"), N_("Nobody")}, {N_("Player 2"), N_("COM"), N_("Nobody")}};
+    bool offered[3] = {true, (pcMinigameComSides(game) & (1 << side)) != 0,
+                       side == 1 && !online && pcMinigameAlone(game) != 0};
+    opt::row(rows[side]);
+    if (skin::beginCombo(ids[side], tr(who[side][seat]))) {
+        for (int i = 0; i < 3; i++) {
+            if (!offered[i]) continue;
+            if (skin::comboItem(tr(who[side][i]), seat == i) && seat != i) {
+                if (stored != nullptr) *stored = i;
+                else pcMinigameSetSeat(side, i);
+                seat = i;
+                sfx::play(sfx::CHOOSE);
+            }
+            if (seat == i) ImGui::SetItemDefaultFocus();
+        }
+        skin::endCombo();
+    }
+    return seat;
+}
+
+// Who plays a minigame (minigame_player1, minigame_player2; system/minigame.h): any of the game's characters,
+// whoever has joined. The row shows who a match asked now starts with: the party's own until one is chosen.
+// `taken`: the other side's character, which is not offered (-1: none). `joiner`: player 2 on a machine of
+// their own (an online session's: system/netplay.c "Who plays"). `com`: the COM plays that side.
+void minigameCharacterRow(int player, int current, int taken, bool joiner = false, bool com = false,
+                          int looks = MINIGAME_CHARACTERS) {
+    static const char* const rows[2] = {N_("Player 1 plays as"), N_("Player 2 plays as")};
+    static const char* const ids[2] = {"##minigame-player1", "##minigame-player2"};
+    // the eleven, then (at the card table) its own card players
+    auto name = [](int c) { return c < MINIGAME_CHARACTERS ? memberNames[c] : cardPlayerNames[c - MINIGAME_CHARACTERS]; };
+    opt::row(com ? N_("COM plays as") : rows[player]);
+    if (skin::beginCombo(ids[player], tr(name(current)))) {
+        for (int c = 0; c < looks; c++) {
+            if (c == taken) continue;
+            if (skin::comboItem(tr(name(c)), current == c) && current != c) {
+                pcMinigameSetCharacter(player, c);
+                sfx::play(sfx::CHOOSE);
+            }
+            if (current == c) ImGui::SetItemDefaultFocus();
+        }
+        skin::endCombo();
+    }
+    if (com) {
+        hint("The COM's character.");
+    } else if (player == 0) {
+        hint("Player 1's character. Until you choose one, it is your party's leader.");
+    } else if (joiner) {
+        hint("Your character in the card game and the fair's games. Until you choose one, it is your party's "
+             "leader. One of the card game's own players plays only there. If the host plays the same "
+             "character, the game picks another for you.");
+    } else if (looks > MINIGAME_CHARACTERS) {
+        hint("Player 2's character. Until you choose one, it is one of the card game's own players.");
+    } else {
+        hint("Player 2's character. Until you choose one, it is your party's second member, or Elly.");
+    }
+}
+
+// An online minigame's seats, the host's for the session (both sides a player's until changed), and what they
+// make of the page: each side's seat as the minigame chosen has it.
+int onlineSeats[2] = {MINIGAME_SEAT_PLAYER, MINIGAME_SEAT_PLAYER};
+
+int onlineSeat(int game, int side) {
+    return onlineSeats[side] == MINIGAME_SEAT_COM && (pcMinigameComSides(game) & (1 << side)) ? MINIGAME_SEAT_COM
+                                                                                           : MINIGAME_SEAT_PLAYER;
+}
+
+// An online minigame's characters, each side's own: the host's rows are the first side's (a player's or the
+// COM's, in the minigame it hosts, where that has a choice) and the second side's where the COM plays it; the
+// joiner's is their own, for a minigame that has one for player 2. `as`: this side's character, and for the
+// host the second side's COM's, each its id plus one, 0 where there is none to choose.
+void onlineMinigameCharacters(bool host, int as[2]) {
+    int game = pcMinigameGameSetting();
+    int who[2] = {-1, -1};
+    as[0] = as[1] = 0;
+    if (!host) {
+        int named = pcMinigameCharacterSetting(MINIGAME_CARDS, 1); // (whichever minigame the host has)
+        pcMinigameWho(MINIGAME_METRONOME, 0, pcArenaGameLoaded(), who); // (the party's leader)
+        if (named >= 0) who[0] = named;
+        minigameCharacterRow(1, who[0], -1, true, false, MINIGAME_LOOKS(MINIGAME_CARDS));
+        as[0] = who[0] + 1;
+        return;
+    }
+    int seat[2] = {onlineSeat(game, 0), onlineSeat(game, 1)};
+    int terms = pcMinigameTermsSeats(game, pcMinigameOpponentSetting(game), seat[0], seat[1]);
+    int choosers = terms < 0 ? 0 : pcMinigameChoosers(game, pcMinigamePlayers(terms));
+    if (choosers < 1) return;
+    bool second = choosers == 2 && seat[1] == MINIGAME_SEAT_COM; // the COM's second side: the host's choice too
+    int named[2] = {pcMinigameCharacterSetting(game, 0), second ? pcMinigameCharacterSetting(game, 1) : -1};
+    if (named[1] == named[0]) named[1] = -1;
+    pcMinigameWho(game, pcMinigameTermsAs(game, terms, named[0], named[1]), pcArenaGameLoaded(), who);
+    minigameCharacterRow(0, who[0], -1, false, seat[0] == MINIGAME_SEAT_COM, pcMinigameLooks(game));
+    as[0] = who[0] + 1;
+    if (second) {
+        minigameCharacterRow(1, who[1], who[0], false, true, pcMinigameLooks(game));
+        as[1] = who[1] + 1;
+    }
 }
 
 struct {
@@ -1446,6 +1550,8 @@ void onlineBlock(OnlineMatch mode) {
     const bool bringing = mode == OnlineParty || mixed || (mode == OnlineVersus && O.host);
     bool partyOk = false;
     int minigameOpponent = 0;
+    int minigameAs[2] = {0, 0};
+    int minigameSeats[2] = {MINIGAME_SEAT_PLAYER, MINIGAME_SEAT_PLAYER};
     const uint8_t* hostItemSave = nullptr;
     const XgVersusFormation* formation = nullptr;
     switch (mode) {
@@ -1491,9 +1597,24 @@ void onlineBlock(OnlineMatch mode) {
         partyOk = O.record.m3_count != 0;
         break;
     case OnlineMinigame:
-        // the host's minigame and terms are the session's; the minigame's own music plays
-        if (O.host && pcMinigameGameSetting() == MINIGAME_CARDS) minigameOpponent = cardOpponentRow(true);
-        else if (O.host) minigameOpponent = pcMinigameOpponentSetting(pcMinigameGameSetting()); // the page's level
+        // the host's minigame and terms are the session's (who plays each side too, as the host sets the versus
+        // battles' sides); the minigame's own music plays
+        if (O.host) {
+            int game = pcMinigameGameSetting();
+            for (int side = 0; side < 2; side++) {
+                minigameSeats[side] = onlineSeat(game, side);
+                if (!(pcMinigameComSides(game) & (1 << side))) continue; // a player's side, with nothing to choose
+                minigameSeats[side] = minigameSeatRow(game, side, minigameSeats[side], true, &onlineSeats[side]);
+                hint(side == 0 ? "Who plays the first side: Player 1, or the COM."
+                               : "Who plays the second side: Player 2, or the COM.");
+            }
+            bool own = minigameSeats[0] == MINIGAME_SEAT_COM ||
+                       (minigameSeats[1] == MINIGAME_SEAT_COM && pcMinigameAlone(game)); // the port's COM plays
+            if (own && game != MINIGAME_RPS) comLevelOption(true);
+            if (game == MINIGAME_CARDS) minigameOpponent = cardOpponentRow(minigameSeats[1] == MINIGAME_SEAT_COM);
+            else minigameOpponent = pcMinigameOpponentSetting(game); // the page's level
+        }
+        onlineMinigameCharacters(O.host, minigameAs);
         break;
     }
     if (O.host && mode != OnlineMinigame) musicPicker();
@@ -1521,8 +1642,10 @@ void onlineBlock(OnlineMatch mode) {
         s.minigame = mode == OnlineMinigame;
         if (s.minigame && O.host) {
             s.minigameGame = pcMinigameGameSetting();
-            s.minigameTerms = pcMinigameTerms(s.minigameGame, minigameOpponent, 2);
+            s.minigameTerms = pcMinigameTermsSeats(s.minigameGame, minigameOpponent, minigameSeats[0], minigameSeats[1]);
+            s.minigameAs2 = minigameAs[1];
         }
+        if (s.minigame) s.minigameAs = minigameAs[0];
         s.hasParty = (bringing || (custom && O.host)) && partyOk;
         if (s.hasParty) s.record = O.record;
         s.mixedRoster = mixed;
@@ -1699,11 +1822,12 @@ void battleArena(void (*resumeGame)()) {
 }
 
 // Minigames (system/minigame.h; xg-4zrl): one of the game's field minigames
-// as a match: which, against the COM or a second player, and against whom.
+// as a match: which, on this device or online, who plays each side (a player
+// or the COM) and as whom.
 void minigamesMenu(void (*resumeGame)()) {
     static const char* const games[MINIGAME_COUNT] = {N_("Card game"), N_("Rock-paper-scissors"), N_("Metronome"),
                                                       N_("Merry Go Pop"), N_("Whose Balloons")};
-    static bool onlinePlay = false; // the Match row's third way, for this visit of the page (never a setting)
+    static bool onlinePlay = false; // the Play mode row's Online play, for this visit of the page (never a setting)
     int game = pcMinigameGameSetting();
     opt::row(N_("Minigame"));
     if (skin::beginCombo("##minigame", tr(games[game]))) {
@@ -1739,67 +1863,92 @@ void minigamesMenu(void (*resumeGame)()) {
              "it is one above or below the pile's card. On an empty place, either button draws your next card. The "
              "first to play every card wins. Select quits.");
     }
-    // one player against the COM, or (where the minigame has such a match) two players: on this device, or
-    // (system/minigame.h pcMinigameOnline) online
-    // (the fair's games have no COM: their first match is one player alone)
-    static const char* const matches[] = {N_("Player 1 vs COM"), N_("Player 1 vs Player 2"), N_("Online play")};
-    static const char* const alone[] = {N_("One player"), N_("Player 1 vs Player 2"), N_("Online play")};
-    const char* const* names = game == MINIGAME_POP || game == MINIGAME_BALLOONS ? alone : matches;
-    bool forTwo = pcMinigameTerms(game, 0, 2) >= 0;
-    bool forOnline = forTwo && pcMinigameOnline(game) != 0;
-    int two = forTwo && pcMinigamePlayersSetting() == 2;
+    // on this device, or (system/minigame.h pcMinigameOnline) online
+    bool forOnline = pcMinigameOnline(game) != 0;
     bool online = forOnline && onlinePlay;
-    if (forTwo) {
-        int chosen = online ? 2 : two;
-        opt::row(N_("Match"));
-        if (skin::beginCombo("##minigame-match", tr(names[chosen]))) {
-            for (int i = 0; i < (forOnline ? 3 : 2); i++) {
-                if (skin::comboItem(tr(names[i]), chosen == i) && chosen != i) {
-                    onlinePlay = i == 2;
-                    if (i < 2) pcMinigameSetPlayers(i + 1);
-                    sfx::play(sfx::CHOOSE);
-                }
-                if (chosen == i) ImGui::SetItemDefaultFocus();
+    if (forOnline) {
+        opt::row(N_("Play mode"));
+        if (skin::beginCombo("##minigame-play-mode", tr(online ? "Online play" : "Local play"))) {
+            if (skin::comboItem(tr("Local play"), !online) && online) {
+                onlinePlay = false;
+                sfx::play(sfx::CHOOSE);
+            }
+            if (skin::comboItem(tr("Online play"), online) && !online) {
+                onlinePlay = true;
+                sfx::play(sfx::CHOOSE);
             }
             skin::endCombo();
         }
-        two = pcMinigamePlayersSetting() == 2;
-        online = forOnline && onlinePlay;
-        if (online && game == MINIGAME_RPS) {
+        online = onlinePlay;
+        if (!online) {
+            hint("A match on this device: each side is a player's or the COM's.");
+        } else if (game == MINIGAME_RPS) {
             hint("Two players online: the host is Player 1, and the player who joins is Player 2, the husband. Both "
                  "choose unseen: Up for Rock, Left or Right for Scissors, Down for Paper. A player who chooses "
                  "nothing in time loses the throw.");
-        } else if (online && game == MINIGAME_METRONOME) {
-            hint("Two players online: the host is Player 1, and the player who joins is Player 2. They take turns at "
-                 "the same arm, five stops each. After a stop, the next player's confirm button lets the arm swing "
-                 "on, and that player's next press stops it. Whoever stops it in the middle more often wins.");
-        } else if (online && game == MINIGAME_POP) {
-            hint("Two players online: the host is Player 1 as Fei, and the player who joins is Player 2 as Elly. Both "
-                 "pop the same balloons, and whoever scores more wins.");
-        } else if (online && game == MINIGAME_BALLOONS) {
-            hint("Two players online: the host is Player 1 as Fei, and the player who joins is Player 2 as Elly. Both "
-                 "catch and return balloons, each holding one at a time, and whoever returns more wins.");
-        } else if (online) {
+        } else if (game == MINIGAME_METRONOME) {
+            hint("Two players online: the host is Player 1, and the player who joins is Player 2. Each has one turn "
+                 "at the same arm: Player 1 stops it until the first miss, then Player 2 does. After a stop, the "
+                 "next player's confirm button lets the arm swing on. The longer run of hits wins.");
+        } else if (game == MINIGAME_POP) {
+            hint("Two players online: the host is Player 1, and the player who joins is Player 2. Both pop the same "
+                 "balloons, and whoever scores more wins.");
+        } else if (game == MINIGAME_BALLOONS) {
+            hint("Two players online: the host is Player 1, and the player who joins is Player 2. Both catch and "
+                 "return balloons, each holding one at a time, and whoever returns more wins.");
+        } else {
             hint("Two players online: the host is Player 1, and the player who joins is Player 2. Player 2 plays the "
                  "far side: Left and Right walk to the next card, L1 and R1 play it.");
-        } else if (!two && game == MINIGAME_METRONOME) {
+        }
+    }
+    // who plays each side (system/minigame.h "Seats"; an online session's: onlineBlock, the host's), and as whom,
+    // where the minigame has a choice
+    int seat[2] = {MINIGAME_SEAT_PLAYER, MINIGAME_SEAT_PLAYER};
+    int who[2] = {-1, -1};
+    if (!online) {
+        seat[0] = pcMinigameSeatSetting(game, 0);
+        seat[1] = pcMinigameSeatSetting(game, 1);
+        int at[2] = {seat[0], seat[1]}; // (as the rows are drawn; a change shows from the next frame)
+        bool sides = pcMinigameSeat(game, pcMinigameTermsSeats(game, pcMinigameOpponentSetting(game), at[0], at[1]), 1) != MINIGAME_SEAT_NOBODY;
+        int choosers = pcMinigameChoosers(game, at[1] == MINIGAME_SEAT_NOBODY ? 1 : 2);
+        int named[2] = {pcMinigameCharacterSetting(game, 0), choosers == 2 ? pcMinigameCharacterSetting(game, 1) : -1};
+        if (named[1] == named[0]) named[1] = -1; // (the first side's choice stands; the second gets the party's next)
+        pcMinigameWho(game, pcMinigameTermsAs(game, pcMinigameTermsSeats(game, pcMinigameOpponentSetting(game), at[0], at[1]), named[0], named[1]),
+                      pcArenaGameLoaded(), who);
+        if (sides && (pcMinigameComSides(game) & 1)) {
+            minigameSeatRow(game, 0, at[0], false);
+            hint("Who plays the first side: Player 1, or the COM.");
+        }
+        if (choosers > 0) minigameCharacterRow(0, who[0], who[1], false, at[0] == MINIGAME_SEAT_COM, pcMinigameLooks(game));
+        minigameSeatRow(game, 1, at[1], false);
+        if (at[1] == MINIGAME_SEAT_NOBODY && game == MINIGAME_METRONOME) {
             hint("One player against the arm. After each stop the bank asks whether to go on. The match ends when "
                  "you stop there, and its result is your longest run of hits.");
-        } else if (!two && (game == MINIGAME_POP || game == MINIGAME_BALLOONS)) {
+        } else if (at[1] == MINIGAME_SEAT_NOBODY) {
             hint("One player, as in the story.");
-        } else if (!two) {
+        } else if (at[0] == MINIGAME_SEAT_COM && at[1] == MINIGAME_SEAT_COM) {
+            hint("The COM plays both sides: a match to watch.");
+        } else if (at[0] == MINIGAME_SEAT_COM) {
+            hint("Player 2 plays against the COM, on the second controller.");
+        } else if (at[1] == MINIGAME_SEAT_COM && game == MINIGAME_METRONOME) {
+            hint("Player 1 and the COM have one turn each at the same arm: Player 1 stops it until the first miss, "
+                 "then the COM does. The longer run of hits wins.");
+        } else if (at[1] == MINIGAME_SEAT_COM && game == MINIGAME_POP) {
+            hint("Player 1 and the COM pop the same balloons. Whoever scores more wins.");
+        } else if (at[1] == MINIGAME_SEAT_COM && game == MINIGAME_BALLOONS) {
+            hint("Player 1 and the COM catch and return balloons, each holding one at a time. Whoever returns more "
+                 "balloons wins.");
+        } else if (at[1] == MINIGAME_SEAT_COM) {
             hint("One player against the COM.");
         } else if (game == MINIGAME_POP) {
-            hint("Two players on this device pop the same balloons. Player 2 plays the party's second member; a "
-                 "party of one is joined by Elly, or by Fei. Whoever scores more wins.");
+            hint("Two players on this device pop the same balloons. Whoever scores more wins.");
         } else if (game == MINIGAME_BALLOONS) {
-            hint("Two players on this device catch and return balloons, each holding one at a time. Player 2 plays "
-                 "the party's second member; a party of one is joined by Elly, or by Fei. Whoever returns more "
-                 "balloons wins.");
+            hint("Two players on this device catch and return balloons, each holding one at a time. Whoever returns "
+                 "more balloons wins.");
         } else if (game == MINIGAME_METRONOME) {
-            hint("Two players on this device take turns at the same arm, five stops each. After a stop, the next "
-                 "player's confirm button lets the arm swing on, and that player's next press stops it. Whoever "
-                 "stops it in the middle more often wins.");
+            hint("Two players on this device have one turn each at the same arm: Player 1 stops it until the first "
+                 "miss, then Player 2 does. After a stop, the next player's confirm button lets the arm swing on. "
+                 "The longer run of hits wins.");
         } else if (game == MINIGAME_RPS) {
             hint("Two players on this device. Player 2 is the husband. Both choose unseen: Up for Rock, Left or "
                  "Right for Scissors, Down for Paper. A player who chooses nothing in time loses the throw.");
@@ -1807,6 +1956,10 @@ void minigamesMenu(void (*resumeGame)()) {
             hint("Two players on this device. Player 2 plays the far side: Left and Right walk to the next card, L1 "
                  "and R1 play it.");
         }
+        if (choosers == 2) minigameCharacterRow(1, who[1], who[0], false, at[1] == MINIGAME_SEAT_COM, pcMinigameLooks(game));
+        // the port's own COM plays at the versus battles' level (rock-paper-scissors' throws are drawn)
+        bool own = at[0] == MINIGAME_SEAT_COM || (at[1] == MINIGAME_SEAT_COM && pcMinigameAlone(game));
+        if (own && game != MINIGAME_RPS) comLevelOption(true);
     }
     int opponent = 0;
     if ((game == MINIGAME_POP || game == MINIGAME_BALLOONS) && !(online && !O.host)) {
@@ -1829,11 +1982,11 @@ void minigamesMenu(void (*resumeGame)()) {
         else hint("On Hard, eleven children drop in, not six.");
     }
     if (online) {
-        onlineBlock(OnlineMinigame); // the connection, then (the host's) who player 2 plays as, and Host or Join
+        onlineBlock(OnlineMinigame); // the connection, then (the host's) seats, the characters, and Host or Join
         return;
     }
-    if (game == MINIGAME_CARDS) opponent = cardOpponentRow(two);
-    if (two) players(false);
+    if (game == MINIGAME_CARDS) opponent = cardOpponentRow(seat[1] == MINIGAME_SEAT_COM);
+    if (seat[1] == MINIGAME_SEAT_PLAYER) players(false);
     opt::plain();
     markBlock();
     int kind = 0;
@@ -1850,8 +2003,9 @@ void minigamesMenu(void (*resumeGame)()) {
     bool available = pcArenaMatchAvailable(&why) != 0;
     ImGui::BeginDisabled(!available || !discAtHand);
     if (ImGui::Button(tr("Start"))) {
-        // the kept game's party plays the card game (Fei before a game is loaded)
-        if (pcArenaMatchStart(ARENA_MATCH_MINIGAME, game, pcMinigameTerms(game, opponent, two ? 2 : 1), nullptr, 1)) {
+        // with the characters the rows show (rock-paper-scissors has none to choose: Fei)
+        int terms = pcMinigameTermsAs(game, pcMinigameTermsSeats(game, opponent, seat[0], seat[1]), who[0], who[1]);
+        if (pcArenaMatchStart(ARENA_MATCH_MINIGAME, game, terms, nullptr, 1)) {
             sfx::play(sfx::CHOOSE);
             resumeGame();
         } else {

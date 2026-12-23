@@ -362,12 +362,12 @@ def load_images(ver: str) -> tuple[dict[str, Image], dict[str, tuple[str, int]]]
     # splat leaves those words as numbers (no label at the string), so they become refs below.
     paths += [(p, False) for p in sorted((ROOT / "asm" / ver).glob("*/nonmatchings/*/*.s"))]
     numeric_words: list[tuple[str, int, int]] = []  # (module, slot, value) of data words
-    blobs: list[tuple[str, str, int, int]] = []  # (module, label, start, end)
+    blobs: list[tuple[str, str, int, int]] = []  # (module, label, start, exclusive end)
     for path, is_data in paths:
         module = path.relative_to(ROOT / "asm" / ver).parts[0]
         is_blob = "nonmatchings" in path.parts
         blob_start = None
-        blob_end = blob_last = 0
+        blob_last = 0
         text = path.read_text(errors="replace")
         if not is_data and "\ndlabel " not in text:
             continue
@@ -399,7 +399,6 @@ def load_images(ver: str) -> tuple[dict[str, Image], dict[str, tuple[str, int]]]
                 if is_blob and blob_start is None:
                     blob_start = (name, a)
             pending = []
-            blob_end = a
             d, arg = m["dir"], m["arg"]
             if d == "space":
                 n = int(arg, 0)
@@ -427,11 +426,12 @@ def load_images(ver: str) -> tuple[dict[str, Image], dict[str, tuple[str, int]]]
                 # text: battling's heap type names) is the blob too.
                 blob_last = max(blob_last, a + size - 1)
         if blob_start is not None:
-            blobs.append((module, blob_start[0], blob_start[1], blob_end))
-            img.ends.add(blob_last + 1)
+            end = blob_last + 1
+            blobs.append((module, blob_start[0], blob_start[1], end))
+            img.ends.add(end)
     for module, a, v in numeric_words:
         for bmod, name, start, end in blobs:
-            if bmod == module and start <= v <= end and a not in images[module].refs:
+            if bmod == module and start <= v < end and a not in images[module].refs:
                 images[module].refs[a] = (name, v - start)
     return images, labels
 

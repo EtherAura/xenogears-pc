@@ -179,58 +179,82 @@ found beside Disc 2's, or the one chosen under **F1 → System → Discs and
 BIOS**. With no image of Disc 1, the page says so and the match does not
 start. The card game is played from either disc.
 
-Every minigame also has **Online play** in the **Match** row. One player
-hosts and the other joins, with the
-session code, port and address as for the other online matches. The host is
-player 1 and chooses the minigame. The player who joins is player 2, and also
-chooses **Minigames** and **Online play** before joining. Player 2's buttons
-are the same as with two players on one device. Both players choose Rematch
-or Leave. After Leave, or if the connection is lost, each player's own game
-comes back as it was.
+Every minigame has two sides, and the page says who plays each. **Side 2 is
+played by** offers **Player 2**, on the second controller; **COM**, in the card
+game, rock-paper-scissors and the metronome; and **Nobody**, in the metronome
+and the two fair games, which the story plays alone. Rock-paper-scissors and
+the metronome have **Side 1 is played by** too: the COM can take the first
+side against player 2, or both sides, for a match to watch. In the card game
+and rock-paper-scissors, the COM on the second side is the game's own
+opponent. The metronome's COM is the port's own, and **COM level** sets how
+often it hits. Two players both choose Rematch or Leave; where the COM plays
+a side, one choice decides.
+
+**Play mode** has **Local play**, on this device, and **Online play**. Online,
+one player hosts and the other joins, with the session code, port and address
+as for the other online matches. The host is player 1 and chooses the
+minigame. The player who joins is player 2, and also chooses **Minigames** and
+**Online play** before joining. Player 2's buttons are the same as with two
+players on one device. The host can give a side to the COM, where the
+minigame has a COM for that side; the player whose side it takes watches the
+match. Both players choose Rematch or Leave. After Leave, or if the connection
+is lost, each player's own game comes back as it was.
+
+The card game, the metronome and the two fair games let you choose who plays.
+**Player 1 plays as** offers all eleven playable characters, wherever your
+game is, and the card game and the fair games have **Player 2 plays as** for
+the second side. Where the COM plays a side, the row is **COM plays as**.
+Until you choose, player 1 is your party's leader, and a fair game's player 2
+its second member, or Elly. Rock-paper-scissors is always Fei's game. With
+**Online play**, each player chooses their own character on their own machine,
+and the host chooses the COM's. If both players choose the same one, the host
+plays it and the game picks another for the player who joins.
 
 **Rock-paper-scissors** is Fei against the husband in the Lahan house, who
 plays as he does in the story. Choose Rock, Scissors or Paper before the count
 ends: a late choice loses the throw, and a tie is thrown again. The score
 shows between throws, and the first to win five throws takes the match.
 
-With **Player 1 vs Player 2**, the second controller plays the husband. Both
-players choose at the same time, unseen: Up for Rock, Left or Right for
+With **Player 2** on the second side, the second controller plays the husband.
+Both players choose at the same time, unseen: Up for Rock, Left or Right for
 Scissors, Down for Paper. A window shows who has chosen, never what. A player
 who chooses nothing in time loses the throw; if neither chooses, the throw is
-taken again. The keyboard can be player 2's here too. With **Online play**,
-the player who joins plays the husband.
+taken again. The keyboard can be player 2's here too. With the **COM** on the
+first side, it throws for Fei, each sign as often as the others. With
+**Online play**, the player who joins plays the husband.
 
 **The metronome** is the Metronome Piggy Bank in Nortune. The bank swings its
 arm, and the confirm button stops it. A stop in the middle is a hit: the bank
 pays and counts your run of hits, with the game's own messages for the long
 runs. As in the story, the arm stops a moment after the press, so press just
-before the middle. After each stop the bank asks whether to go on. The match
-ends when you stop there, and its result is your longest run.
+before the middle. With **Nobody** on the second side, the bank asks after
+each stop whether to go on. The match ends when you stop there, and its
+result is your longest run.
 
-With **Player 1 vs Player 2**, two players take turns at the same arm, five
-stops each. A stop is made on the controller of the player whose turn it is,
-and the bank's messages follow that player's own run. After each stop a window
-shows the score and who is next: that player's confirm button lets the arm
-swing on from where it stopped, and their next press stops it. The player with
-more hits wins; equal hits are a draw. With **Online play** the turns are the
-same, each player on their own machine.
+With **Player 2** on the second side, two players have one turn each at the
+same arm, player 1 first. A turn lasts until that player's first miss, and the
+bank's messages follow that player's own run. After each stop a window shows
+both runs and who is next: that player's confirm button lets the arm swing on
+from where it stopped, and their next press stops it. The player with the
+longer run wins; equal runs are a draw. The **COM** takes a side's turn the
+same way, and misses less often at a higher **COM level**. With **Online
+play** the turns are the same, each player on their own machine.
 
 **Merry Go Pop** is the balloon game in the Bledavik fair's tent. Balloons
 fly out from the middle of the floor: run or jump into them to pop them before
 the time is up, a little over a minute. Blue balloons score 10, green 20,
 yellow 40 and red 80. Any balloon can come out white, and a white one takes
 100 away. **Difficulty** is the level the game's barker asks about: on
-**Hard**, coloured lights hide the balloons' colours. With **One player**, the
-match's result is your score.
+**Hard**, coloured lights hide the balloons' colours. With **Nobody** on the
+second side, the match's result is your score.
 
-With **Player 1 vs Player 2**, both players are in the tent at once. The
-second controller moves the party's second member, with the same buttons as
-player 1's: the directions, run and jump. A party of one is joined by Elly, or
-by Fei when Elly leads it. Both players pop the same balloons, and a balloon
-counts for the player who reaches it first. The barker gives the total, as in
-the story; the match's result is each player's own points, and the player with
-more wins. With **Online play**, the host plays Fei and the player who joins
-plays Elly, each on their own machine.
+With **Player 2** on the second side, both players are in the tent at once.
+The second controller moves player 2's character, with the same buttons as
+player 1's: the directions, run and jump. Both players pop the same balloons,
+and a balloon counts for the player who reaches it first. The barker gives the
+total, as in the story; the match's result is each player's own points, and
+the player with more wins. With **Online play**, each player moves their own
+character on their own machine.
 
 **Whose Balloons** is the tent's other game. Children float
 down and let their balloons go. Jump into a balloon to catch it, and it
@@ -238,27 +262,32 @@ follows you; then talk to the child it belongs to, who takes it back. Another
 child says it is not theirs, and you can hold only one balloon at a time.
 Every balloon returned lights or darkens a random panel of the floor, and a
 full line of lit panels is a bingo. The time is about a minute and a half. On
-**Hard**, eleven children drop in, not six. With **One player**, the match's
-result is the balloons returned and the bingos.
+**Hard**, eleven children drop in, not six. With **Nobody** on the second
+side, the match's result is the balloons returned and the bingos.
 
-With **Player 1 vs Player 2**, both players are in the tent at once, as in
-Merry Go Pop: the second controller moves the party's second member. Each
+With **Player 2** on the second side, both players are in the tent at once, as
+in Merry Go Pop: the second controller moves player 2's character. Each
 player holds one balloon of their own, and a free balloon goes to the player
 who reaches it first. A child answers the player who talks to them, and either
 player's confirm button closes a child's window. The board and its bingos are
 shared. The match's result is the balloons each player returned, and the
-player who returned more wins. With **Online play**, the host plays Fei and
-the player who joins plays Elly.
+player who returned more wins. With **Online play**, each player moves their
+own character.
 
 **The card game** is played against the COM, against a second player on the
-same device, or online:
+same device, or online. Each side plays as any of the eleven playable
+characters, or as one of the game's five card players: the boy at the supply
+entrance, the man in the beer hall, Big Joe, Queenie or Kanna. On your side
+of the table, a card player walks as fast as Fei.
 
-- **Player 1 vs COM**: the COM plays as any of the game's five card players:
-  the boy at the supply entrance, the man in the beer hall, Big Joe, Queenie
-  or Kanna.
-- **Player 1 vs Player 2**: the second controller plays the far side of the
-  table, as the card player you pick. Left and Right walk to the next card;
-  L1 and R1 play it on the left or the right pile, as player 1's do. The
-  keyboard can be player 2's (**Player 2 on the keyboard**); player 1 then
-  plays on the gamepad. Both players choose Rematch or Leave.
-- **Online play**: the host picks the card player that player 2 plays as.
+- **COM** on the second side: the game's own COM plays the far side of the
+  table. **COM plays like** chooses which of the five card players it plays
+  like, from the easiest to the hardest, whoever it plays as. Until you
+  choose under **COM plays as**, it is that card player.
+- **Player 2** on the second side: the second controller plays the far side.
+  Left and Right walk to the next card; L1 and R1 play it on the left or the
+  right pile, as player 1's do. The keyboard can be player 2's (**Player 2 on
+  the keyboard**); player 1 then plays on the gamepad. Until you choose under
+  **Player 2 plays as**, player 2 is one of the card players.
+- **Online play**: the player who joins plays the far side, as the character
+  chosen on their own machine.

@@ -8,6 +8,7 @@ position-independent build's relocated constants land there). Checks the schema'
 addresses and the report's counts, the image's identity (the same once the debug information is stripped);
 the schema to hand out (--ship: packed, its exe the image's name) and its check (--verify: against the image,
 stripped or not, and refused against another image); an AArch64 object's location in a block of merged globals;
+Clang DWARF 5 globals indexed into separate address tables;
 under link-time optimisation, a static's own type whatever another file's static of its name is, and no thread's
 variable among the symbols; clang's places in names (a lambda's) without this machine's paths; with MinGW, the same
 program as a Windows (PE/COFF) executable."""
@@ -76,9 +77,8 @@ def clang_checks(base: Path, check) -> None:
     (d / "bad.c").write_text("#ifndef __clang__\n#error a file only clang compiles\n#endif\n")
     def link(*defines, unused_types=True):
         """game.c compiled as the Android build compiles the game C (port/cmake/game-modules.cmake), gen.c, the
-        image; and the compile commands, with flags GCC must leave out. DWARF 4, as the NDK writes it (5's
-        DW_OP_addrx locations are not read); each source by its full name, as CMake gives it (its unit is then
-        this repository's)."""
+        image; and the compile commands, with flags GCC must leave out. DWARF 4, each source by its full name,
+        as CMake gives it (its unit is then this repository's)."""
         flags = ["-DTHING=1", *defines, f"-I{d / 'inc'}", "-std=gnu89", "-Wno-everything",
                  *(["-fno-eliminate-unused-debug-types"] if unused_types else []), "-O2"]
         subprocess.run(["clang", "-gdwarf-4", *flags, "-c", str(d / "game.c"), "-o", "game.o"], cwd=d, check=True)
@@ -164,6 +164,79 @@ def clang_checks(base: Path, check) -> None:
     out, bad = run()
     check(bad.get("portable") is False and "compile_commands.json" in bad.get("portable_why", ""),
           f"clang: no compile commands: not portable ({bad.get('portable_why')})")
+
+
+def addrx_checks(base: Path, check) -> None:
+    """Clang DWARF 5: the same address index in two units names two different definitions."""
+    import state_schema as ss
+    d = base / "addrx"
+    d.mkdir()
+    (d / "CMakeCache.txt").write_text("XG_VERSION:STRING=US\n")
+    exe = d / "xenogears"
+    entries = []
+    names = ("savedNode", "otherNode")
+    for name, fn in zip(names, ("main", "otherValue")):
+        src = d / (name + ".c")
+        src.write_text(f"""
+typedef struct {{ int m0_n; void* m8_p; }} Node;
+__attribute__((section("xgdata_testmod"), used)) Node {name} = {{1, 0}};
+int {fn}(void) {{ return {name}.m0_n; }}
+""")
+        args = ["clang", "-gdwarf-5", "-c", str(src), "-o", name + ".o"]
+        subprocess.run(args, cwd=d, check=True)
+        entries.append({"directory": str(d), "arguments": args, "file": str(src),
+                        "output": f"CMakeFiles/game_testmod.dir/{src.name}.o"})
+    (d / "compile_commands.json").write_text(json.dumps(entries))
+    subprocess.run(["clang", "-o", str(exe), *(n + ".o" for n in names)], cwd=d, check=True)
+    info = subprocess.check_output([ss.dwarfdump(), "--debug-info", str(exe)], text=True)
+    units = [u for u in info.split("DW_TAG_compile_unit") if any(f'("{n}")' in u for n in names)]
+    bases = [re.findall(r"DW_AT_addr_base\s+\((0x[0-9a-f]+)\)", u) for u in units]
+    indices = [re.findall(r"DW_AT_location\s+\(DW_OP_addrx (0x[0-9a-f]+)\)", u) for u in units]
+    check(len(units) == 2 and all(len(b) == 1 for b in bases) and bases[0] != bases[1],
+          f"DWARF 5: two units with distinct address table bases ({bases})")
+    check(len(indices[0]) == 1 and indices[0] == indices[1],
+          f"DWARF 5: both definitions use the same DW_OP_addrx index ({indices})")
+    nm = subprocess.check_output(["nm", "-S", "--defined-only", str(exe)], text=True)
+    symbols = {n: (int(a, 16), int(s, 16)) for a, s, n in re.findall(r"^([0-9a-f]+) ([0-9a-f]+) \S (\S+)$", nm, re.M)}
+    check(len({symbols[n][0] for n in names if n in symbols}) == 2, "DWARF 5: the globals have distinct addresses")
+    out = subprocess.run([sys.executable, str(ROOT / "tools/state_schema.py"), str(d), "--source", str(d)],
+                         capture_output=True, text=True)
+    check(out.returncode == 0, f"DWARF 5: the tool runs ({out.stderr[-400:]})")
+    schema = json.load(gzip.open(d / "state_schema.json.gz", "rt"))
+    check(schema.get("portable") is True, f"DWARF 5: portable ({schema.get('portable_why')})")
+    variables = {v["name"]: v for v in schema["variables"]}
+    for name in names:
+        v = variables.get(name, {})
+        check(v.get("module") == "testmod" and (v.get("addr"), v.get("size")) == symbols[name],
+              f"DWARF 5: {name} in testmod at nm's address and size {symbols[name]} ({v})")
+        t = schema["types"].get(v["tid"], {})
+        check(t.get("k") == "struct" and any(f["name"] == "m8_p" and schema["types"][f["type"]]["k"] == "ptr"
+                                             for f in t["fields"]), f"DWARF 5: {name}'s pointer field ({t})")
+    functions = {f["name"]: f["addr"] for f in schema["functions"]}
+    check(all(functions.get(n) == symbols[n][0] for n in ("main", "otherValue")),
+          "DWARF 5: the functions' low PCs are nm's addresses")
+
+    # A missing table is fatal only for a unit we read (comp_dir selects one engine under --part).
+    bad = d / "no-table"
+    subprocess.run(["objcopy", "--remove-section=.debug_addr", str(exe), str(bad)], check=True)
+    out = subprocess.run([sys.executable, str(ROOT / "tools/state_schema.py"), str(d), "--image", str(bad),
+                          "--source", str(d)], capture_output=True, text=True)
+    check(out.returncode == 1 and f"state_schema: {bad}: DIE " in out.stderr and "DW_OP_addrx" in out.stderr
+          and ".debug_addr" in out.stderr, f"DWARF 5: missing table diagnosed ({out.stderr[-400:]})")
+    check(not ss.read_dies(bad, d, comp_dir=str(d / "other")), "DWARF 5: another part's units are skipped")
+
+    # A merged global's offset is added to the address, never to the index.
+    tables = {8: [100, 200], 32: [300]}
+    loc = ss.parse_value("DW_OP_addrx 0x1, DW_OP_plus_uconst 0x18")
+    check(ss.resolve_addrx(exe, 1, tables, 8, loc) == ("addr", 200 + 0x18), "DWARF 5: a merged global")
+    for addr_base, why in ((None, "no DW_AT_addr_base"), (9, "no .debug_addr"), (32, "index out of range")):
+        try:
+            ss.resolve_addrx(exe, 1, tables, addr_base, loc)
+        except SystemExit as e:
+            check(f"state_schema: {exe}: DIE 0x1: DW_OP_addrx" in str(e) and why in str(e),
+                  f"DWARF 5: the error names the image, entry and problem ({e})")
+        else:
+            check(False, f"DWARF 5: unresolved index accepted ({why})")
 
 
 # The state rules' macros (include/pc_state.h; docs/CANONICAL_STATES.md 17.2), as the scan reads them: a file of a
@@ -629,6 +702,7 @@ def main() -> int:
               "a lambda's place: relative to the repository, the build folder as build/, others as they are")
         if shutil.which("clang") and shutil.which("gcc"):
             clang_checks(d, check)
+            addrx_checks(d, check)
         else:
             print("state-schema tests: the clang path skipped (no clang or gcc)")
         if shutil.which("x86_64-w64-mingw32-gcc"):  # the Windows executable (MinGW, long section names with -g)

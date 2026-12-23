@@ -33,10 +33,11 @@ def copy_tree(root, tree, *excluded):
 
 def disc_image(root, discs, region):
     text = (Path(root) / "config" / region / "disc.yaml").read_text(encoding="utf-8")
-    match = re.search(r"^image:\s*(.+?)\s*$", text, re.M)
-    if not match:
+    match = re.search(r"^image:(.*)$", text, re.M)
+    image = match.group(1).strip() if match else ""
+    if not image:
         raise InputError(f"config/{region}/disc.yaml names no image")
-    base = PurePosixPath(match.group(1)).name
+    base = PurePosixPath(image).name
     found = [p for p in (Path(discs) / base, Path(discs) / PurePosixPath(base).stem / base) if p.is_file()]
     if len(found) != 1:
         raise InputError(f"--discs {discs}: {'no' if not found else 'two copies of'} {base}")

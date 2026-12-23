@@ -109,7 +109,7 @@ static int diagnostics(void) {
     CHECK(b.drawCount == 1 && b.vertexCount == 3);
     frame(&a, 0); frame(&b, 0);
     a.frozen = b.frozen = 1;
-    a.frozenRect = b.frozenRect = (VRect){704,256,1023,511};
+    a.frozenRect = b.frozenRect = INTERP_TRANSITION_SOURCE;
     a.draws[0].kind = b.draws[0].kind = PC_INTERP_TRANSITION;
     for (int i = 0; i < 3; i++) { a.vertices[i].r = 100; b.vertices[i].r = 112; }
     CHECK(interpFramesMotionKinds(&a, &b) == (1u << PC_INTERP_TRANSITION));
@@ -417,9 +417,57 @@ static int copyFlags(void) {
     return 0;
 }
 
+/* The transition's source rectangle: bounds are inclusive on both sides, so
+ * a rectangle one pixel short of an edge misses it and one on it touches. */
+static int transitionSource(void) {
+    const VRect source = INTERP_TRANSITION_SOURCE;
+    CHECK(source.x0 == 704 && source.y0 == 256 && source.x1 == 1023 && source.y1 == 511);
+    /* Left: the rows overlap, only x1 decides. */
+    CHECK(interpTransitionSourceTouched((VRect){640, 300, 703, 400}) == 0);
+    CHECK(interpTransitionSourceTouched((VRect){640, 300, 704, 400}) == 1);
+    /* Below: the columns overlap, only y0 decides. */
+    CHECK(interpTransitionSourceTouched((VRect){800, 512, 900, 600}) == 0);
+    CHECK(interpTransitionSourceTouched((VRect){800, 511, 900, 600}) == 1);
+    /* Right and above. */
+    CHECK(interpTransitionSourceTouched((VRect){1024, 300, 1100, 400}) == 0);
+    CHECK(interpTransitionSourceTouched((VRect){800, 100, 900, 255}) == 0);
+    CHECK(interpTransitionSourceTouched((VRect){800, 100, 900, 256}) == 1);
+    /* Only the corner pixel 1023,511 is shared. */
+    CHECK(interpTransitionSourceTouched((VRect){1023, 511, 1100, 600}) == 1);
+    return 0;
+}
+
+/* A texture page's first texel, and the wide target's offset from it. */
+static int tpageOrigin(void) {
+    const uint32_t page = 0x11Bu; /* 15-bit texels at 704,256 */
+    int x = -7, y = -7;
+    interpTpageOrigin(page, 0, 0, &x, &y);
+    CHECK(x == 704 && y == 256);
+    /* The other page bits and the clut (the top half) are not the origin. */
+    interpTpageOrigin(0xFFFFFFE0u, 0, 0, &x, &y);
+    CHECK(x == 0 && y == 0);
+    interpTpageOrigin(0x0Fu, 0, 1, &x, &y);
+    CHECK(x == 960 && y == 0);
+    /* Offset -8,-2: x in the low half, y in bits 16-30. Bit 31 (WIDE_TEX
+     * sets it) changes nothing, and without wide there is no offset. */
+    const uint32_t offset = 0x7FFEFFF8u;
+    interpTpageOrigin(page, offset, 1, &x, &y);
+    CHECK(x == 696 && y == 254);
+    interpTpageOrigin(page, offset | 0x80000000u, 1, &x, &y);
+    CHECK(x == 696 && y == 254);
+    interpTpageOrigin(page, offset, 0, &x, &y);
+    CHECK(x == 704 && y == 256);
+    /* A positive y offset stays positive with bit 31 set. */
+    interpTpageOrigin(page, WIDE_TEX(8, 1024), 1, &x, &y);
+    CHECK(x == 712 && y == 1280);
+    return 0;
+}
+
 int main(void) {
     CHECK(!footprintPatch());
     CHECK(!copyFlags());
+    CHECK(!transitionSource());
+    CHECK(!tpageOrigin());
     CHECK(!diagnostics());
     CHECK(!opsAndWords());
     CHECK(!mipArena());

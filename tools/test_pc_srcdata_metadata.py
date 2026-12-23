@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -32,6 +33,24 @@ int synth_plain[4] = { 1, 0, 0, 0 };
 B_C = 'const char synth_more[] = "Another invented line, nothing retail";\n'
 NEW_RUN = 'const char synth_new[] = "A run added after the plan was made";\n'
 OWN_C = 'const char synth_own[] = "Only in the disc-specific tables!";\n'
+PIC_POINTERS = (
+    (".data.rel.ptr", "int *ptr = &synth_gen;"),
+    (".data.rel.local.local_ptr", 'const char *local_ptr = "local";'),
+    (".data.rel.ro.fixed", "int *const fixed = &synth_gen;"),
+    (".data.rel.ro.local.fixed_local", 'const char *const fixed_local = "local";'),
+)
+AARCH64_RELOCS = """
+synth.o:     file format elf64-littleaarch64
+
+RELOCATION RECORDS FOR [.data]:
+OFFSET           TYPE              VALUE
+0000000000000010 {kind}   synth_target
+
+"""
+
+
+def reloc_digest(offsets: list[int]) -> str:
+    return hashlib.sha256(b"".join(o.to_bytes(8, "little") for o in offsets)).hexdigest()
 
 
 def sections(obj: Path, names) -> bytes:
@@ -117,12 +136,11 @@ class Plan(unittest.TestCase):
             p.stop()
         self.tmp.cleanup()
 
-    def cc(self, name: str, text: str) -> Path:
+    def cc(self, name: str, text: str, flags=("-fno-PIE", "-fno-data-sections")) -> Path:
         c = self.root / "src" / f"{name}.c"
         c.write_text(text)
         o = self.root / "src" / f"{name}.c.o"
-        subprocess.run(["gcc", "-c", "-O0", "-fno-PIE", "-fno-data-sections", "-fno-common", "-o", str(o), str(c)],
-                       check=True)
+        subprocess.run(["gcc", "-c", "-O0", *flags, "-fno-common", "-o", str(o), str(c)], check=True)
         return o
 
     def run_main(self, route: str, *extra, ver=None, objs=None) -> dict[str, bytes]:
@@ -198,6 +216,40 @@ class Plan(unittest.TestCase):
         relocs = subprocess.run(["objdump", "-r", "-j", "xgdata_main", str(self.root / "out/metadata/main.o.partial")],
                                 capture_output=True, text=True, check=True).stdout
         self.assertIn("synth_text", relocs)
+
+    def test_split_data_sections(self):
+        cases = (*PIC_POINTERS, (".data.release", "int release = 7;"), (".data.plain", "int plain = 7;"))
+        for section, decl in cases:
+            with self.subTest(section=section):
+                obj = self.cc("split", f"extern int synth_gen;\n{decl}\n", ("-fPIC", "-fdata-sections"))
+                self.assertIn(section, {n for n, _, _ in pc_srcdata.data_sections("objdump", str(obj))})
+                # The writer saves the plan before the partial link refuses the section.
+                for opt in ("--write-plan", "--plan"):
+                    with self.subTest(opt=opt):
+                        with self.assertRaises(SystemExit) as e:
+                            self.run_main("split", opt, str(self.plan), objs=[obj])
+                        self.assertIn(f"has sections per symbol ({section}...)", str(e.exception))
+
+    def test_unsplit_pic_data_sections(self):
+        text = "extern int synth_gen;\n" + "".join(decl + "\n" for _, decl in PIC_POINTERS)
+        obj = self.cc("pic", text, ("-fPIC", "-fno-data-sections"))
+        for route, opt in (("writer", "--write-plan"), ("metadata", "--plan")):
+            with self.subTest(opt=opt):
+                self.run_main(route, opt, str(self.plan), objs=[obj])
+                partial = self.root / "out" / route / "main.o.partial"
+                names = {n for n, _, _ in pc_srcdata.data_sections("objdump", str(partial)) if n.startswith(".data.")}
+                self.assertEqual(names, {".data.rel", ".data.rel.local", ".data.rel.ro", ".data.rel.ro.local"})
+
+    @mock.patch.object(pc_srcdata.subprocess, "run")
+    def test_aarch64_absolute_relocations(self, run):
+        for kind, offsets in (("R_AARCH64_ABS64", [16, 17, 18, 19, 20, 21, 22, 23]),
+                              ("R_AARCH64_ABS32", [16, 17, 18, 19])):
+            run.return_value.stdout = AARCH64_RELOCS.format(kind=kind)
+            with self.subTest(kind=kind, check="offsets"):
+                self.assertEqual(pc_srcdata.relocated("objdump", "synth.o", ".data"), set(offsets))
+            with self.subTest(kind=kind, check="relocs"):
+                rec = pc_srcdata.section_record("objdump", "synth.o", ".data", bytes(32))
+                self.assertEqual(rec["relocs"], reloc_digest(offsets))
 
     def test_guard_refuses_the_disc_reader(self):
         with disc_closed(self.root) as tried, self.assertRaises((SystemExit, PermissionError)):
@@ -331,6 +383,23 @@ class Plan(unittest.TestCase):
         (self.root / "src" / "b.c").write_text(B_C + NEW_RUN)
         self.cc("b", B_C + NEW_RUN)
         self.refuses(self.plan.read_text(), want="stale")
+
+    @mock.patch.object(pc_srcdata.subprocess, "run")
+    def test_stale_plan_with_four_byte_aarch64_abs64(self, run):
+        run.return_value.stdout = AARCH64_RELOCS.format(kind="R_AARCH64_ABS64")
+        obj = self.root / "src" / "synth.o"
+        blob = bytes(32)
+        obj.write_bytes(blob)
+        args = SimpleNamespace(ver=self.ver, module="main", objects=[str(obj)])
+        section = pc_srcdata.section_record("objdump", str(obj), ".data", blob)
+        section.update(symbol=None, copies=[])
+        doc = {"objects": [{"name": "src/synth.o", "sections": [section]}], "hash": f"{pc_link.fnv1a64([]):016x}"}
+        with mock.patch.object(pc_srcdata, "data_sections", return_value=[(".data", len(blob), 0)]):
+            pc_srcdata.plan_strip(args, "objdump", doc)
+            section["relocs"] = reloc_digest([16, 17, 18, 19])
+            with self.assertRaises(pc_srcdata.PlanError) as e:
+                pc_srcdata.plan_strip(args, "objdump", doc)
+        self.assertEqual(str(e.exception), "src/synth.o .data: bytes or relocations not the plan's (stale plan)")
 
     def test_stale_plan_with_changed_unstripped_section(self):
         original = self.write_plan()

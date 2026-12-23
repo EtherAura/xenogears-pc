@@ -62,7 +62,12 @@ static void harnessParse(void) {
     harnessParseSaves(envText("XG_STATE_SAVE_SAFE"), 1);
     const char* e = envText("XG_STATE_LOAD");
     if (e != NULL) {
-        snprintf(harness.load, sizeof harness.load, "%s", e);
+        size_t len = strlen(e);
+        if (len >= sizeof harness.load) {
+            fprintf(stderr, "XG_STATE_LOAD path is too long. No startup file will be loaded.\n");
+        } else {
+            memcpy(harness.load, e, len + 1);
+        }
     }
     for (e = envText("XG_STATE_SLOT_SAVE"); e != NULL && *e != '\0' && harness.slotSaveCount < 16;) {
         char* end;

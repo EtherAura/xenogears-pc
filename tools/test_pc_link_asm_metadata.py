@@ -113,6 +113,31 @@ class Producer(Tree):
             labels[n] = {per: dict(expected(self.ver)[per]["labels"])[n]}
         self.assertEqual(asm_layout_facts(images, labels), expected(self.ver))
 
+    def test_numeric_refs_through_last_blob_byte(self):
+        d = 0 if self.ver == "us" else 4
+        ovl = self.root / "asm" / self.ver / "ovl"
+        base = expected(self.ver)["ovl"]
+        od = base["deltas"][0]
+        refs = base["refs"].copy()
+        # D_text starts at D_blob's exclusive end, so the shared address belongs to D_text.
+        for name, slot, start, directive, size in [
+                ("D_text", 0x80100500 + d, base["ends"][0], '.asciz "BLOBTEXT"', 9),
+                ("D_word", 0x80100510 + d, 0x80100900 + d, ".word 0x12345678", 4)]:
+            (ovl / f"nonmatchings/func_synth/tail_{name}.s").write_text(
+                f".section .rodata\n\ndlabel {name}\n" + line(start, od, directive) + f"enddlabel {name}\n")
+            (ovl / f"data/{name}.s").write_text(
+                f"dlabel {name}_tab\n" + "".join(line(slot + 4 * i, od, f".word 0x{start + off:08X}")
+                                                 for i, off in enumerate((0, 1, size - 1, size))))
+            refs.extend([[slot, name, 0], [slot + 4, name, 1], [slot + 8, name, size - 1]])
+
+        images, _ = load_images(self.ver)
+        with self.subTest(source="image"):
+            self.assertEqual(images["ovl"].refs, {a: (name, add) for a, name, add in refs})
+        facts = asm_layout_facts(images, pc_link.scan_data_labels(self.ver))
+        doc = json.loads(asm_layout_json(self.ver, BOOT[self.ver], facts, MODULES))
+        with self.subTest(source="layout"):
+            self.assertEqual(doc["modules"]["ovl"]["refs"], refs)
+
     def test_well_formed_passes(self):
         asm_layout_check(self.doc(), self.ver, BOOT[self.ver], MODULES)
 

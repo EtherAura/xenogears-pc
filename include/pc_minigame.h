@@ -20,7 +20,7 @@
  * the room it was started from), or, where the script plays one throw a
  * talk and never leaves, once a player has the match's count of them, or
  * where the script itself asks whether to go on, once the player says no (or,
- * for two players, once both have made the match's count of stops): the
+ * for two players, once both have had the arm until their first miss): the
  * field holds there, the players choose Rematch or Leave, and nothing the
  * script wrote (gold, items, story variables) outlives the match, since the
  * kept game comes back whole.
@@ -40,14 +40,29 @@ enum {
 };
 
 #define MINIGAME_RPS_WINS 5 /* rock-paper-scissors: the throws that win a match */
-#define MINIGAME_METRONOME_STOPS 5 /* the metronome for two players: the stops each makes */
 
 /* A match's terms (the arena match's config): the opponent in the low four
  * bits (the card game's: 0..4; the fair's games: the level, 0 Easy, 1 Hard),
- * and bit 4 set where a second player plays on the second controller: the
- * opponent's side, or (the fair's games) the party's second member. */
+ * bit 4 set where the second side is the port's to play (the opponent's
+ * side, or in the fair's games a character of their own): a second player's
+ * on the second controller, or with bit 6 the port's COM's; bit 5 set where
+ * the port's COM plays the first side in player 1's place; and who plays,
+ * where the minigame's field has an actor for every character: the first
+ * side's character in bits 8-12 and the second's in bits 13-17, each the
+ * character's id plus one (0: no choice, the party's own; the card table's
+ * far side: the card player the opponent number names). With bit 4 clear
+ * the second side is the game's own: its COM (the card players, the
+ * husband), or nobody (the metronome and the fair's games, played alone).
+ * The card table seats sixteen: the eleven characters, then its own five
+ * card players (ids 11..15, in the opponents' order), on either side; the
+ * opponent number is then how its COM plays, whoever it plays as. */
 #define MINIGAME_TERMS_OPPONENT(terms) ((terms) & 0xF)
 #define MINIGAME_TERMS_TWO_PLAYERS(terms) (((terms) >> 4) & 1)
+#define MINIGAME_TERMS_COM(terms, side) (((terms) >> (5 + (side))) & 1) /* the port's COM plays side 0 or 1 */
+#define MINIGAME_TERMS_CHARACTER(terms, player) ((int)(((terms) >> (8 + 5 * (player))) & 0x1F) - 1)
+#define MINIGAME_CHARACTERS 11 /* the characters' ids: 0..10 */
+#define MINIGAME_CARD_PLAYERS 5 /* the card table's own players: ids 11..15 there */
+#define MINIGAME_LOOKS(game) ((game) == MINIGAME_CARDS ? MINIGAME_CHARACTERS + MINIGAME_CARD_PLAYERS : MINIGAME_CHARACTERS)
 
 /* Platform (port/src/system/arena.c): the running match's minigame
  * (MINIGAME_*) and its terms (unless NULL); -1 outside a minigame match. */

@@ -124,8 +124,10 @@ def relocated(objdump: str, obj: str, section: str) -> set[int]:
     text = subprocess.run([objdump, "-r", "-j", section, obj], capture_output=True, text=True).stdout
     for m in re.finditer(r"^([0-9a-f]+)\s+(\S+)", text, re.M):
         kind = m.group(2)
-        width = 8 if re.search(r"(_64|ADDR64|PC64)$", kind) else 2 if kind.endswith("16") else \
-            1 if re.search(r"_8$", kind) else 4
+        if kind == "R_AARCH64_ABS64" or re.search(r"(_64|ADDR64|PC64)$", kind):
+            width = 8
+        else:
+            width = 2 if kind.endswith("16") else 1 if re.search(r"_8$", kind) else 4
         out.update(range(int(m.group(1), 16), int(m.group(1), 16) + width))
     return out
 
@@ -532,10 +534,12 @@ def main(argv: list[str] | None = None) -> int:
             # partial link, before objcopy makes the module's names local: a local common is no
             # definition (LLVM's lld keeps commons in -r and turned one into address 8: xg-mrj.3.6).
             # A section per symbol (.data.<name>, .bss.<name>: -fdata-sections) would escape the rename into
-            # the module's own sections (port/CMakeLists.txt), so the overlay resets and save states.
+            # the module's own sections, so the overlay resets and save states. For PIC data,
+            # port/cmake/game-modules.cmake renames exactly these four sections.
+            rel_sections = {".data.rel", ".data.rel.local", ".data.rel.ro", ".data.rel.ro.local"}
             headers = subprocess.run(["objdump", "-h", a.out_partial], capture_output=True, text=True).stdout
             split = sorted({m.group(1) for m in re.finditer(r"^\s*\d+\s+(\.(?:data|bss|sdata|sbss)\.\S+)", headers, re.M)
-                            if not m.group(1).startswith(".data.rel")})
+                            if m.group(1) not in rel_sections})
             if split:
                 raise SystemExit(f"pc_srcdata: {a.out_partial} has sections per symbol ({', '.join(split[:5])}...): "
                                  "compile the game C with -fno-data-sections")

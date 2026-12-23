@@ -13811,16 +13811,6 @@ msgstr ""
 "Thames 上的纸牌游戏。走到你的一张牌上：按 L1 将它打到左边的牌堆，按 R1 打到右边的牌堆，前提是它的点数比该牌堆上的牌大 1 或小 "
 "1。在空位上，按任一按键都会抽出你的下一张牌。先打完所有牌的一方获胜。按 Select 退出。"
 
-#: port/src/ui/arena.cpp port/src/ui/arena.cpp
-msgid "Opponent"
-msgstr "对手"
-
-#: port/src/ui/arena.cpp
-msgid ""
-"The COM plays as one of the game's own card players, from the easiest to "
-"the hardest."
-msgstr "COM 扮演游戏原有的纸牌对手之一，由易到难排列。"
-
 #: port/src/ui/arena.cpp
 msgid "Nothing won or lost is kept. After a game, choose Rematch or Leave."
 msgstr "赢得或输掉的东西都不会保留。每局结束后，选择 Rematch 或 Leave。"
@@ -13844,10 +13834,6 @@ msgstr "两名玩家在本设备上对战。玩家 2 在远侧：按左、右走
 #: port/src/ui/arena.cpp
 msgid "One player against the COM."
 msgstr "一名玩家与 COM 对战。"
-
-#: port/src/ui/arena.cpp
-msgid "Player 2 plays as this card player."
-msgstr "玩家 2 扮演这位纸牌对手。"
 
 #: port/src/ui/arena.cpp
 msgid "Rock-paper-scissors"
@@ -13883,15 +13869,6 @@ msgid ""
 "The match ends when you stop there, and its result is your longest run of "
 "hits."
 msgstr "一名玩家对摆杆。每次停住后，存钱罐会问是否继续。在那里选择不再继续，比赛即告结束，结果是最长的连续命中次数。"
-
-#: port/src/ui/arena.cpp
-msgid ""
-"Two players on this device take turns at the same arm, five stops each. "
-"After a stop, the next player's confirm button lets the arm swing on, and "
-"that player's next press stops it. Whoever stops it in the middle more "
-"often wins."
-msgstr ""
-"两名玩家在本设备上轮流让同一根摆杆停住，每人五次。停住之后，下一位玩家按确认键让摆杆继续摆动，再按一次让它停住。停在正中次数较多的一方获胜。"
 
 #: port/src/ui/arena.cpp
 msgid "Merry Go Pop"
@@ -13957,23 +13934,9 @@ msgstr ""
 
 #: port/src/ui/arena.cpp
 msgid ""
-"Two players online: the host is Player 1, and the player who joins is "
-"Player 2. They take turns at the same arm, five stops each. After a stop, "
-"the next player's confirm button lets the arm swing on, and that player's "
-"next press stops it. Whoever stops it in the middle more often wins."
-msgstr ""
-"两名玩家在线对战：主机是玩家 1，加入的一方是玩家 "
-"2。双方轮流让同一根摆杆停住，每人五次。停住之后，下一位玩家按确认键让摆杆继续摆动，再按一次让它停住。停在正中次数较多的一方获胜。"
-
-#: port/src/ui/arena.cpp
-msgid ""
 "Use the same game version, disc and session code. The host chooses the "
 "minigame."
 msgstr "请使用相同的游戏版本、光盘和会话代码。小游戏由主机选择。"
-
-#: port/src/ui/arena.cpp
-msgid "One player"
-msgstr "单人"
 
 #: port/src/ui/arena.cpp
 msgid "One player, as in the story."
@@ -13981,37 +13944,153 @@ msgstr "一名玩家，与剧情中相同。"
 
 #: port/src/ui/arena.cpp
 msgid ""
-"Two players on this device pop the same balloons. Player 2 plays the "
-"party's second member; a party of one is joined by Elly, or by Fei. Whoever "
-"scores more wins."
-msgstr "两名玩家在本设备上弄破同一批气球。玩家 2 操作队伍的第二名成员；队伍只有一人时，由 Elly 或 Fei 加入。得分较多的一方获胜。"
+"This minigame is played from Disc 1. Choose its image under System > Discs "
+"and BIOS."
+msgstr "这个小游戏需要从光盘 1 运行。请在“系统 > 光盘与 BIOS”中选择光盘 1 的镜像。"
 
 #: port/src/ui/arena.cpp
 msgid ""
-"Two players online: the host is Player 1 as Fei, and the player who joins "
-"is Player 2 as Elly. Both pop the same balloons, and whoever scores more "
-"wins."
-msgstr "两名玩家在线对战：主机是玩家 1，操作 Fei；加入的一方是玩家 2，操作 Elly。双方弄破同一批气球，得分较多的一方获胜。"
+"Two players online: the host is Player 1, and the player who joins is "
+"Player 2. Each has one turn at the same arm: Player 1 stops it until the "
+"first miss, then Player 2 does. After a stop, the next player's confirm "
+"button lets the arm swing on. The longer run of hits wins."
+msgstr ""
+"两名玩家在线对战：主机是玩家 1，加入的一方是玩家 2。双方各有一轮，使用同一根摆杆：玩家 1 一直停杆，直到第一次未命中，然后轮到玩家 "
+"2。停住之后，下一位玩家按确认键让摆杆继续摆动。连续命中次数较多的一方获胜。"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players on this device have one turn each at the same arm: Player 1 "
+"stops it until the first miss, then Player 2 does. After a stop, the next "
+"player's confirm button lets the arm swing on. The longer run of hits wins."
+msgstr ""
+"两名玩家在本设备上各有一轮，使用同一根摆杆：玩家 1 一直停杆，直到第一次未命中，然后轮到玩家 "
+"2。停住之后，下一位玩家按确认键让摆杆继续摆动。连续命中次数较多的一方获胜。"
+
+#: port/src/ui/arena.cpp
+msgid "Player 1 plays as"
+msgstr "玩家 1 使用的角色"
+
+#: port/src/ui/arena.cpp
+msgid "Player 2 plays as"
+msgstr "玩家 2 使用的角色"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Player 1's character. Until you choose one, it is your party's leader."
+msgstr "玩家 1 的角色。在你选择之前，是队伍的队长。"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Player 2's character. Until you choose one, it is your party's second "
+"member, or Elly."
+msgstr "玩家 2 的角色。在你选择之前，是队伍的第二名成员，或 Elly。"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players online: the host is Player 1, and the player who joins is "
+"Player 2. Both pop the same balloons, and whoever scores more wins."
+msgstr "两名玩家在线对战：主机是玩家 1，加入的一方是玩家 2。双方弄破同一批气球，得分较多的一方获胜。"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players online: the host is Player 1, and the player who joins is "
+"Player 2. Both catch and return balloons, each holding one at a time, and "
+"whoever returns more wins."
+msgstr "两名玩家在线对战：主机是玩家 1，加入的一方是玩家 2。双方抓住气球并还回去，每人一次只能拿一个，还回较多的一方获胜。"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players on this device pop the same balloons. Whoever scores more wins."
+msgstr "两名玩家在本设备上弄破同一批气球。得分较多的一方获胜。"
 
 #: port/src/ui/arena.cpp
 msgid ""
 "Two players on this device catch and return balloons, each holding one at a "
-"time. Player 2 plays the party's second member; a party of one is joined by "
-"Elly, or by Fei. Whoever returns more balloons wins."
-msgstr ""
-"两名玩家在本设备上抓住气球并还回去，每人一次只能拿一个。玩家 2 操作队伍的第二名成员；队伍只有一人时，由 Elly 或 Fei "
-"加入。还回气球较多的一方获胜。"
+"time. Whoever returns more balloons wins."
+msgstr "两名玩家在本设备上抓住气球并还回去，每人一次只能拿一个。还回气球较多的一方获胜。"
+
+#: port/src/ui/arena.cpp
+msgid "How well the COM plays."
+msgstr "COM 的游戏水平。"
+
+#: port/src/ui/arena.cpp
+msgid "Side 1 is played by"
+msgstr "第 1 方操作者"
+
+#: port/src/ui/arena.cpp
+msgid "Side 2 is played by"
+msgstr "第 2 方操作者"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "Nobody"
+msgstr "无人"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "COM plays as"
+msgstr "COM 使用的角色"
+
+#: port/src/ui/arena.cpp
+msgid "The COM's character."
+msgstr "COM 的角色。"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "Who plays the first side: Player 1, or the COM."
+msgstr "第 1 方由谁操作：玩家 1 或 COM。"
+
+#: port/src/ui/arena.cpp
+msgid "Who plays the second side: Player 2, or the COM."
+msgstr "第 2 方由谁操作：玩家 2 或 COM。"
+
+#: port/src/ui/arena.cpp
+msgid "A match on this device: each side is a player's or the COM's."
+msgstr "在本设备上进行的对战：每一方由玩家或 COM 操作。"
+
+#: port/src/ui/arena.cpp
+msgid "The COM plays both sides: a match to watch."
+msgstr "双方都由 COM 操作：一场用来观看的对战。"
+
+#: port/src/ui/arena.cpp
+msgid "Player 2 plays against the COM, on the second controller."
+msgstr "玩家 2 使用第二个手柄与 COM 对战。"
 
 #: port/src/ui/arena.cpp
 msgid ""
-"Two players online: the host is Player 1 as Fei, and the player who joins "
-"is Player 2 as Elly. Both catch and return balloons, each holding one at a "
-"time, and whoever returns more wins."
-msgstr ""
-"两名玩家在线对战：主机是玩家 1，操作 Fei；加入的一方是玩家 2，操作 Elly。双方抓住气球并还回去，每人一次只能拿一个，还回较多的一方获胜。"
+"Player 1 and the COM have one turn each at the same arm: Player 1 stops it "
+"until the first miss, then the COM does. The longer run of hits wins."
+msgstr "玩家 1 和 COM 各有一轮，使用同一根摆杆：玩家 1 一直停杆，直到第一次未命中，然后轮到 COM。连续命中次数较多的一方获胜。"
 
 #: port/src/ui/arena.cpp
 msgid ""
-"This minigame is played from Disc 1. Choose its image under System > Discs "
-"and BIOS."
-msgstr "这个小游戏需要从光盘 1 运行。请在“系统 > 光盘与 BIOS”中选择光盘 1 的镜像。"
+"Player 1 and the COM pop the same balloons. Whoever scores more wins."
+msgstr "玩家 1 和 COM 弄破同一批气球。得分较多的一方获胜。"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Player 1 and the COM catch and return balloons, each holding one at a time. "
+"Whoever returns more balloons wins."
+msgstr "玩家 1 和 COM 抓住气球并还回去，每方一次只能拿一个。还回气球较多的一方获胜。"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "COM plays like"
+msgstr "COM 的打法"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"How the COM plays: like one of the game's own card players, from the "
+"easiest to the hardest."
+msgstr "COM 的打法：与游戏原有的纸牌对手之一相同，由易到难排列。"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Player 2's character. Until you choose one, it is one of the card game's "
+"own players."
+msgstr "玩家 2 的角色。在你选择之前，是游戏原有的纸牌对手之一。"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Your character in the card game and the fair's games. Until you choose one, "
+"it is your party's leader. One of the card game's own players plays only "
+"there. If the host plays the same character, the game picks another for you."
+msgstr ""
+"你在纸牌游戏和庆典游戏中的角色。在你选择之前，是队伍的队长。游戏原有的纸牌对手只能在纸牌游戏中使用。如果主机使用同一个角色，游戏会为你另选一个。"

@@ -84,10 +84,32 @@ s32 renderString(u8* text, u16* image, s16 width, s32 odd) { return 0; }
 void LoadImage(RECT* rect, void* data) {}
 s32 DrawSync(s32 mode) { return 0; }
 void __wrap_initMenuContext_1DE0(MenuContext_4E0* label, s32 index, s32 startY, u8 mode) {}
-void setupCharacterNameLabel(MenuContext_4E0* label, u8 slot, u8 isGear, u8 pos) {}
+
+static struct NameLabelRecord {
+    int calls;
+    MenuContext_4E0* label;
+    u8 slot, isGear, pos;
+} nameLabel;
+
+void setupCharacterNameLabel(MenuContext_4E0* label, u8 slot, u8 isGear, u8 pos) {
+    nameLabel.calls++;
+    nameLabel.label = label;
+    nameLabel.slot = slot;
+    nameLabel.isGear = isGear;
+    nameLabel.pos = pos;
+}
 
 static int checks;
 #include "test/check.h"
+
+static int checkNameLabel(void) {
+    CHECK(nameLabel.calls == 1);
+    CHECK(nameLabel.label == &equipMenu.m800_characterName);
+    CHECK(nameLabel.slot == PARTY_SLOT);
+    CHECK(nameLabel.isGear == 0);
+    CHECK(nameLabel.pos == 0);
+    return 0;
+}
 
 enum { NO_INPUT = 0xFF, DOWN = 1, UP = 3, ENTER = 4, CANCEL = 5 };
 
@@ -280,18 +302,24 @@ int main(void) {
     CHECK(memcmp(equipCandidateIds, weaponIds, sizeof(weaponIds)) == 0);
     CHECK(memcmp(equipCandidateCounts, weaponCounts, sizeof(weaponCounts)) == 0);
 
+    nameLabel = (struct NameLabelRecord){ 0 };
     CHECK(buildEquipCandidateList(PARTY_SLOT, 0, SUBSLOT, 1, 0) == 1);
+    CHECK(checkNameLabel() == 0);
     CHECK(memcmp(equipCandidateIds, subslotIds, sizeof(subslotIds)) == 0);
     CHECK(memcmp(equipCandidateCounts, subslotCounts, sizeof(subslotCounts)) == 0);
     CHECK(memcmp(equipMenu.mA10_enabled, subslotPage0Enabled, sizeof(subslotPage0Enabled)) == 0);
 
     /* Reuse the enabled rows from page 0 so page 2 has to clear the last row. */
+    nameLabel = (struct NameLabelRecord){ 0 };
     CHECK(buildEquipCandidateList(PARTY_SLOT, 2, SUBSLOT, 1, 0) == 1);
+    CHECK(checkNameLabel() == 0);
     CHECK(memcmp(equipMenu.mA10_enabled, subslotPage2Enabled, sizeof(subslotPage2Enabled)) == 0);
 
     memset(gameState.m1D9C_inventory1Ids, 0, sizeof(gameState.m1D9C_inventory1Ids));
     memset(gameState.m1D38_inventory1Counts, 0, sizeof(gameState.m1D38_inventory1Counts));
+    nameLabel = (struct NameLabelRecord){ 0 };
     CHECK(buildEquipCandidateList(PARTY_SLOT, 0, SUBSLOT, 1, 0) == 0);
+    CHECK(checkNameLabel() == 0);
     CHECK(memcmp(equipCandidateIds, empty, sizeof(empty)) == 0);
     CHECK(memcmp(equipCandidateCounts, empty, sizeof(empty)) == 0);
 

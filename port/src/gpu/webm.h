@@ -3,7 +3,8 @@
  * size, and an index of every frame (where its data is, its time, whether
  * it is a keyframe), for the movie pack's replacement videos. Written from
  * the EBML (RFC 8794) and Matroska (RFC 9559) specifications; only what a
- * video track needs: no lacing, no encryption or compression of blocks.
+ * video track needs: no lacing, no encryption or compression of its blocks.
+ * The other tracks' blocks are passed over, laced or not.
  */
 #ifndef PORT_GPU_WEBM_H
 #define PORT_GPU_WEBM_H

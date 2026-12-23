@@ -1009,12 +1009,12 @@ void interpolationDrawPolygons(const HiVertex* vertices, int count, int kind,
         if (capture || ((v[0].tex >> 7) & 3) != 2) {
             interpFrameReject(f,"unsafe-transition-capture"); return;
         }
-        VRect rect = {704,256,1023,511};
+        VRect rect = INTERP_TRANSITION_SOURCE;
         if (wide && (!v[0].wideTex || !wideTransitionCaptureRect(&rect))) {
             interpFrameReject(f,"missing-transition-capture"); return;
         }
-        sourceX = (v[0].tex & 15)*64 + (wide ? (int16_t)v[0].wideTex : 0) - rect.x0;
-        sourceY = ((v[0].tex >> 4) & 1)*256 + (wide ? (int32_t)(v[0].wideTex << 1) >> 17 : 0) - rect.y0;
+        interpTpageOrigin(v[0].tex, v[0].wideTex, wide, &sourceX, &sourceY);
+        sourceX -= rect.x0; sourceY -= rect.y0;
         HiVertex check=v[0];VRect sampled;
         check.sample[0]=(uint32_t)(uint16_t)sourceX|(uint32_t)(uint16_t)sourceY<<16;
         if(!interpCaptureRect(&check,&sampled) || sampled.x0<0 || sampled.y0<0 || sampled.x1>rect.x1-rect.x0 || sampled.y1>rect.y1-rect.y0) {
@@ -1056,14 +1056,13 @@ void interpolationDrawPolygons(const HiVertex* vertices, int count, int kind,
     if (capture) ip.replayFrozen=-1;
     if (capture && (v[0].mode & DRAW_TEXTURED)) {
         if (((vertices[0].tex >> 7) & 3) != 2) { interpFrameReject(f,"capture-depth"); return; }
-        int tx = (vertices[0].tex & 15)*64, ty = ((vertices[0].tex >> 4)&1)*256;
+        int tx, ty;
+        interpTpageOrigin(vertices[0].tex, 0, 0, &tx, &ty);
         /* The native saved strips occupy their own rows in the private replay.
          * Pack their 64 columns at x=0 instead of inheriting VRAM x=960. */
         if (wide && tx == 960 && capture == PC_INTERP_CAPTURE_SAMPLE) { tx = 0; ty += VRAM_H; }
-        else if (wide && vertices[0].wideTex) {
-            tx += (int16_t)vertices[0].wideTex;
-            ty += (int32_t)(vertices[0].wideTex << 1) >> 17;
-        } else if (wide) ty += VRAM_H;
+        else if (wide && vertices[0].wideTex) interpTpageOrigin(vertices[0].tex, vertices[0].wideTex, 1, &tx, &ty);
+        else if (wide) ty += VRAM_H;
         for (int i = 0; i < count; i++) {
             v[i].sample[0] = (uint32_t)(uint16_t)tx | (uint32_t)(uint16_t)ty << 16;
             v[i].sample[3] = INTERP_SAMPLE_CAPTURE | INTERP_SAMPLE_EVOLVING | (wide ? INTERP_SAMPLE_UNCACHED : 0);
@@ -1142,7 +1141,7 @@ void interpolationCopy(int wide, int sx, int sy, int dx, int dy, int w, int h) {
 void interpolationSourceChanging(VRect r) {
     if (ip.building < 0) return;
     InterpFrame* f=&ip.frames[ip.building];
-    if (f->frozen && r.x0<=1023 && r.x1>=704 && r.y0<=511 && r.y1>=256)
+    if (f->frozen && interpTransitionSourceTouched(r))
         f->frozenDirty=f->frozenWrites=1;
 }
 void interpolationTransfer(VRect r) {

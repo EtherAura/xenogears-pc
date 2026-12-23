@@ -289,18 +289,19 @@ static void pokeList(const char* s) {
         char* end;
         unsigned long off = strtoul(s, &end, 0);
         long size = 2;
-        if (end == s) {
-            break;
-        }
-        if (*end == ':') {
+        if (end != s && *end == ':') {
             size = strtol(end + 1, &end, 0);
         }
-        if (*end != '=' || (size != 1 && size != 2 && size != 4)) {
+        if (end == s || *end != '=' || (size != 1 && size != 2 && size != 4)) {
             fprintf(stderr, "options: XG_GAMESTATE: expected OFF[:SIZE]=VALUE at '%s'\n", s);
             return;
         }
-        s = end + 1;
-        unsigned long value = strtoul(s, &end, 0);
+        const char* text = end + 1;
+        unsigned long value = strtoul(text, &end, 0);
+        if (end == text || (*end != ',' && *end != '\0')) { /* no digits, or junk after them */
+            fprintf(stderr, "options: XG_GAMESTATE: expected OFF[:SIZE]=VALUE at '%s'\n", s);
+            return;
+        }
         poke(off, (int)size, value);
         s = *end == ',' ? end + 1 : NULL;
     }

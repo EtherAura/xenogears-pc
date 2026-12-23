@@ -15118,18 +15118,6 @@ msgstr ""
 "Tasten deine nächste Karte. Wer zuerst alle seine Karten abgelegt hat, "
 "gewinnt. Select beendet die Partie."
 
-#: port/src/ui/arena.cpp port/src/ui/arena.cpp
-msgid "Opponent"
-msgstr "Gegenspieler"
-
-#: port/src/ui/arena.cpp
-msgid ""
-"The COM plays as one of the game's own card players, from the easiest to "
-"the hardest."
-msgstr ""
-"Der COM spielt als einer der Kartenspieler des Spiels, vom leichtesten bis "
-"zum schwersten."
-
 #: port/src/ui/arena.cpp
 msgid "Nothing won or lost is kept. After a game, choose Rematch or Leave."
 msgstr ""
@@ -15157,10 +15145,6 @@ msgstr ""
 #: port/src/ui/arena.cpp
 msgid "One player against the COM."
 msgstr "Ein Spieler gegen den COM."
-
-#: port/src/ui/arena.cpp
-msgid "Player 2 plays as this card player."
-msgstr "Spieler 2 spielt als dieser Kartenspieler."
 
 #: port/src/ui/arena.cpp
 msgid "Rock-paper-scissors"
@@ -15207,18 +15191,6 @@ msgstr ""
 "Ein Spieler gegen den Zeiger. Nach jedem Halt fragt die Spardose, ob du "
 "weitermachst. Die Partie endet, wenn du dort aufhörst; ihr Ergebnis ist "
 "deine längste Trefferserie."
-
-#: port/src/ui/arena.cpp
-msgid ""
-"Two players on this device take turns at the same arm, five stops each. "
-"After a stop, the next player's confirm button lets the arm swing on, and "
-"that player's next press stops it. Whoever stops it in the middle more "
-"often wins."
-msgstr ""
-"Zwei Spieler auf diesem Gerät halten abwechselnd denselben Zeiger an, jeder "
-"fünfmal. Nach einem Halt lässt die Bestätigungstaste des nächsten Spielers "
-"den Zeiger weiterschwingen, und sein nächster Tastendruck hält ihn an. Wer "
-"ihn öfter in der Mitte anhält, gewinnt."
 
 #: port/src/ui/arena.cpp
 msgid "Merry Go Pop"
@@ -15297,19 +15269,6 @@ msgstr ""
 
 #: port/src/ui/arena.cpp
 msgid ""
-"Two players online: the host is Player 1, and the player who joins is "
-"Player 2. They take turns at the same arm, five stops each. After a stop, "
-"the next player's confirm button lets the arm swing on, and that player's "
-"next press stops it. Whoever stops it in the middle more often wins."
-msgstr ""
-"Zwei Spieler online: Der Host ist Spieler 1, und wer beitritt, ist Spieler "
-"2. Sie halten abwechselnd denselben Zeiger an, jeder fünfmal. Nach einem "
-"Halt lässt die Bestätigungstaste des nächsten Spielers den Zeiger "
-"weiterschwingen, und sein nächster Tastendruck hält ihn an. Wer ihn öfter "
-"in der Mitte anhält, gewinnt."
-
-#: port/src/ui/arena.cpp
-msgid ""
 "Use the same game version, disc and session code. The host chooses the "
 "minigame."
 msgstr ""
@@ -15317,53 +15276,8 @@ msgstr ""
 "Host wählt das Minispiel."
 
 #: port/src/ui/arena.cpp
-msgid "One player"
-msgstr "Ein Spieler"
-
-#: port/src/ui/arena.cpp
 msgid "One player, as in the story."
 msgstr "Ein Spieler, wie in der Geschichte."
-
-#: port/src/ui/arena.cpp
-msgid ""
-"Two players on this device pop the same balloons. Player 2 plays the "
-"party's second member; a party of one is joined by Elly, or by Fei. Whoever "
-"scores more wins."
-msgstr ""
-"Zwei Spieler auf diesem Gerät lassen dieselben Ballons platzen. Spieler 2 "
-"spielt das zweite Mitglied der Gruppe; zu einer Gruppe mit nur einem "
-"Mitglied kommt Elly dazu, oder Fei. Wer mehr Punkte holt, gewinnt."
-
-#: port/src/ui/arena.cpp
-msgid ""
-"Two players online: the host is Player 1 as Fei, and the player who joins "
-"is Player 2 as Elly. Both pop the same balloons, and whoever scores more "
-"wins."
-msgstr ""
-"Zwei Spieler online: Der Host ist Spieler 1 als Fei, und wer beitritt, ist "
-"Spieler 2 als Elly. Beide lassen dieselben Ballons platzen, und wer mehr "
-"Punkte holt, gewinnt."
-
-#: port/src/ui/arena.cpp
-msgid ""
-"Two players on this device catch and return balloons, each holding one at a "
-"time. Player 2 plays the party's second member; a party of one is joined by "
-"Elly, or by Fei. Whoever returns more balloons wins."
-msgstr ""
-"Zwei Spieler auf diesem Gerät fangen Ballons und geben sie zurück; jeder "
-"hält nur einen Ballon auf einmal. Spieler 2 spielt das zweite Mitglied der "
-"Gruppe; zu einer Gruppe mit nur einem Mitglied kommt Elly dazu, oder Fei. "
-"Wer mehr Ballons zurückgibt, gewinnt."
-
-#: port/src/ui/arena.cpp
-msgid ""
-"Two players online: the host is Player 1 as Fei, and the player who joins "
-"is Player 2 as Elly. Both catch and return balloons, each holding one at a "
-"time, and whoever returns more wins."
-msgstr ""
-"Zwei Spieler online: Der Host ist Spieler 1 als Fei, und wer beitritt, ist "
-"Spieler 2 als Elly. Beide fangen Ballons und geben sie zurück, jeder hält "
-"nur einen auf einmal, und wer mehr zurückgibt, gewinnt."
 
 #: port/src/ui/arena.cpp
 msgid ""
@@ -15372,3 +15286,184 @@ msgid ""
 msgstr ""
 "Dieses Minispiel wird von Disc 1 gespielt. Wähle ihr Abbild unter System > "
 "Discs und BIOS."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players online: the host is Player 1, and the player who joins is "
+"Player 2. Each has one turn at the same arm: Player 1 stops it until the "
+"first miss, then Player 2 does. After a stop, the next player's confirm "
+"button lets the arm swing on. The longer run of hits wins."
+msgstr ""
+"Zwei Spieler online: Der Host ist Spieler 1, und wer beitritt, ist Spieler "
+"2. Jeder ist einmal am selben Zeiger dran: Spieler 1 hält ihn an, bis er "
+"zum ersten Mal danebenliegt, dann Spieler 2. Nach einem Halt lässt die "
+"Bestätigungstaste des nächsten Spielers den Zeiger weiterschwingen. Die "
+"längere Trefferserie gewinnt."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players on this device have one turn each at the same arm: Player 1 "
+"stops it until the first miss, then Player 2 does. After a stop, the next "
+"player's confirm button lets the arm swing on. The longer run of hits wins."
+msgstr ""
+"Zwei Spieler auf diesem Gerät sind je einmal am selben Zeiger dran: Spieler "
+"1 hält ihn an, bis er zum ersten Mal danebenliegt, dann Spieler 2. Nach "
+"einem Halt lässt die Bestätigungstaste des nächsten Spielers den Zeiger "
+"weiterschwingen. Die längere Trefferserie gewinnt."
+
+#: port/src/ui/arena.cpp
+msgid "Player 1 plays as"
+msgstr "Spieler 1 spielt als"
+
+#: port/src/ui/arena.cpp
+msgid "Player 2 plays as"
+msgstr "Spieler 2 spielt als"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Player 1's character. Until you choose one, it is your party's leader."
+msgstr ""
+"Die Figur von Spieler 1. Solange du keine wählst, ist es das erste Mitglied "
+"deiner Gruppe."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Player 2's character. Until you choose one, it is your party's second "
+"member, or Elly."
+msgstr ""
+"Die Figur von Spieler 2. Solange du keine wählst, ist es das zweite "
+"Mitglied deiner Gruppe, oder Elly."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players online: the host is Player 1, and the player who joins is "
+"Player 2. Both pop the same balloons, and whoever scores more wins."
+msgstr ""
+"Zwei Spieler online: Der Host ist Spieler 1, und wer beitritt, ist Spieler "
+"2. Beide lassen dieselben Ballons platzen, und wer mehr Punkte holt, "
+"gewinnt."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players online: the host is Player 1, and the player who joins is "
+"Player 2. Both catch and return balloons, each holding one at a time, and "
+"whoever returns more wins."
+msgstr ""
+"Zwei Spieler online: Der Host ist Spieler 1, und wer beitritt, ist Spieler "
+"2. Beide fangen Ballons und geben sie zurück, jeder hält nur einen auf "
+"einmal, und wer mehr zurückgibt, gewinnt."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players on this device pop the same balloons. Whoever scores more wins."
+msgstr ""
+"Zwei Spieler auf diesem Gerät lassen dieselben Ballons platzen. Wer mehr "
+"Punkte holt, gewinnt."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Two players on this device catch and return balloons, each holding one at a "
+"time. Whoever returns more balloons wins."
+msgstr ""
+"Zwei Spieler auf diesem Gerät fangen Ballons und geben sie zurück; jeder "
+"hält nur einen Ballon auf einmal. Wer mehr Ballons zurückgibt, gewinnt."
+
+#: port/src/ui/arena.cpp
+msgid "How well the COM plays."
+msgstr "Wie gut der COM spielt."
+
+#: port/src/ui/arena.cpp
+msgid "Side 1 is played by"
+msgstr "Seite 1 spielt"
+
+#: port/src/ui/arena.cpp
+msgid "Side 2 is played by"
+msgstr "Seite 2 spielt"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "Nobody"
+msgstr "Niemand"
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "COM plays as"
+msgstr "COM spielt als"
+
+#: port/src/ui/arena.cpp
+msgid "The COM's character."
+msgstr "Die Figur des COM."
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "Who plays the first side: Player 1, or the COM."
+msgstr "Wer die erste Seite spielt: Spieler 1 oder der COM."
+
+#: port/src/ui/arena.cpp
+msgid "Who plays the second side: Player 2, or the COM."
+msgstr "Wer die zweite Seite spielt: Spieler 2 oder der COM."
+
+#: port/src/ui/arena.cpp
+msgid "A match on this device: each side is a player's or the COM's."
+msgstr ""
+"Eine Partie auf diesem Gerät: Jede Seite spielt ein Spieler oder der COM."
+
+#: port/src/ui/arena.cpp
+msgid "The COM plays both sides: a match to watch."
+msgstr "Der COM spielt beide Seiten: eine Partie zum Zuschauen."
+
+#: port/src/ui/arena.cpp
+msgid "Player 2 plays against the COM, on the second controller."
+msgstr "Spieler 2 spielt gegen den COM, mit dem zweiten Gamepad."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Player 1 and the COM have one turn each at the same arm: Player 1 stops it "
+"until the first miss, then the COM does. The longer run of hits wins."
+msgstr ""
+"Spieler 1 und der COM sind je einmal am selben Zeiger dran: Spieler 1 hält "
+"ihn an, bis er zum ersten Mal danebenliegt, dann der COM. Die längere "
+"Trefferserie gewinnt."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Player 1 and the COM pop the same balloons. Whoever scores more wins."
+msgstr ""
+"Spieler 1 und der COM lassen dieselben Ballons platzen. Wer mehr Punkte "
+"holt, gewinnt."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Player 1 and the COM catch and return balloons, each holding one at a time. "
+"Whoever returns more balloons wins."
+msgstr ""
+"Spieler 1 und der COM fangen Ballons und geben sie zurück; jeder hält nur "
+"einen Ballon auf einmal. Wer mehr Ballons zurückgibt, gewinnt."
+
+#: port/src/ui/arena.cpp port/src/ui/arena.cpp
+msgid "COM plays like"
+msgstr "COM spielt wie"
+
+#: port/src/ui/arena.cpp
+msgid ""
+"How the COM plays: like one of the game's own card players, from the "
+"easiest to the hardest."
+msgstr ""
+"Wie der COM spielt: wie einer der Kartenspieler des Spiels, vom leichtesten "
+"bis zum schwersten."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Player 2's character. Until you choose one, it is one of the card game's "
+"own players."
+msgstr ""
+"Die Figur von Spieler 2. Solange du keine wählst, ist es einer der "
+"Kartenspieler des Spiels."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"Your character in the card game and the fair's games. Until you choose one, "
+"it is your party's leader. One of the card game's own players plays only "
+"there. If the host plays the same character, the game picks another for you."
+msgstr ""
+"Deine Figur im Kartenspiel und in den Spielen auf dem Fest. Solange du "
+"keine wählst, ist es das erste Mitglied deiner Gruppe. Einer der "
+"Kartenspieler des Spiels spielt nur dort. Spielt der Host dieselbe Figur, "
+"wählt das Spiel eine andere für dich."

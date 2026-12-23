@@ -559,6 +559,7 @@ const NavButton navButtons[] = {
 #define NAV_BUTTONS (int)IM_COUNTOF(navButtons)
 
 bool keyHeld[SDL_SCANCODE_COUNT]; // every key, from the events (open or not)
+bool bindKeyHeld[SDL_SCANCODE_COUNT]; // Bind took the keydown, so its repeats must not reach ImGui.
 static std::string netplayNotice;
 static Uint64 netplayNoticeUntil;
 static bool netplayNoticeModal;
@@ -633,6 +634,15 @@ int padButton(const char* name) {
         }
     }
     return -1;
+}
+
+void feedMenuKey(const SDL_Event* e) {
+    if (e->key.scancode == SDL_SCANCODE_AC_BACK) {
+        // Android's Back goes back, as Esc (and the right button).
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, e->type == SDL_EVENT_KEY_DOWN);
+    } else {
+        ImGui_ImplSDL3_ProcessEvent(e);
+    }
 }
 
 // Keys ImGui reads as keyboard keys itself: never also a game button here.
@@ -3082,8 +3092,11 @@ extern "C" int uiEvent(const SDL_Event* e) {
     }
     noteInput(e);
     lifecycle(e);
-    if ((e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_KEY_UP) && e->key.scancode < SDL_SCANCODE_COUNT) {
+    const bool keyEvent = (e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_KEY_UP) &&
+                          e->key.scancode < SDL_SCANCODE_COUNT;
+    if (keyEvent) {
         keyHeld[e->key.scancode] = e->key.down;
+        if (!e->key.down) bindKeyHeld[e->key.scancode] = false;
     }
     if (netplayNoticeModal) {
         if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat) {
@@ -3109,9 +3122,13 @@ extern "C" int uiEvent(const SDL_Event* e) {
         return 0;
     }
     if (capturing() && captureEvent(e)) {
+        // ImGui saw the press that opened Bind and still needs its release.
+        if (e->type == SDL_EVENT_KEY_UP) feedMenuKey(e);
+        if (keyEvent && e->key.down && !e->key.repeat) bindKeyHeld[e->key.scancode] = true;
         if (!capturing()) st.bindClosed = true;
         return 1;
     }
+    if (keyEvent && e->key.repeat && bindKeyHeld[e->key.scancode]) return 1;
     // The touch pad drawn over the menu (frame()): a finger on one of its
     // controls is the pad's, with its mouse, and moves about as a controller
     // does (buttonHeld); the other touches tap and drag the menu.
@@ -3136,18 +3153,13 @@ extern "C" int uiEvent(const SDL_Event* e) {
             }
             return 1;
         }
-        if (e->key.scancode == SDL_SCANCODE_AC_BACK) {
-            // Android's Back goes back, as Esc (and the right button).
-            ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, e->type == SDL_EVENT_KEY_DOWN);
-            return 1;
-        }
         // The display hotkeys and Alt+Enter work in the menu too (pad.c).
         if ((e->key.scancode >= SDL_SCANCODE_F2 && e->key.scancode <= SDL_SCANCODE_F12) ||
             ((e->key.scancode == SDL_SCANCODE_RETURN || e->key.scancode == SDL_SCANCODE_KP_ENTER) &&
              (e->key.mod & SDL_KMOD_ALT))) {
             return 0;
         }
-        ImGui_ImplSDL3_ProcessEvent(e);
+        feedMenuKey(e);
         return 1;
     case SDL_EVENT_MOUSE_MOTION:
     case SDL_EVENT_MOUSE_BUTTON_DOWN:

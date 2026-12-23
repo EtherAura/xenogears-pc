@@ -58,9 +58,17 @@ enum {
 enum { NP_MODE_BATTLING, NP_MODE_VERSUS, NP_MODE_PARTY, NP_MODE_ROSTER, NP_MODE_MINIGAME };
 #define NP_TABLES 253 /* versus: the battle debug selector's tables 0..252, 16 configs each */
 #define NP_MINIGAMES 16 /* a minigame: which (the program's list is shorter and checks its own), and its terms'
-                         * bits 0..4 with bit 4, the second player's, set (include/pc_minigame.h) */
-#define NP_MINIGAME_TERMS 0x1F
+                         * bits 0..6: the opponent, the second side the port's to play (bit 4), and a side the
+                         * port's COM's (bits 5 and 6; include/pc_minigame.h); each side's character in the
+                         * party's first two places (the host's, then the joiner's from its HELLO, or the host's
+                         * choice where the COM plays the second side; 0..10, 255 none named) */
+#define NP_MINIGAME_TERMS 0x7F
 #define NP_MINIGAME_TWO_PLAYERS 0x10
+#define NP_MINIGAME_COM2 0x40
+/* the joiner plays the second side (else a COM does, the minigame's own or the port's, and the joiner watches) */
+#define NP_MINIGAME_JOINER_PLAYS(config) (((config) & (NP_MINIGAME_TWO_PLAYERS | NP_MINIGAME_COM2)) == NP_MINIGAME_TWO_PLAYERS)
+#define NP_MINIGAME_LOOKS 16 /* a side's character: the eleven, then the card table's own five (the program checks
+                              * them against the minigame) */
 /* What a joiner asks for (its HELLO): any match but a minigame, Gear Battling only, a minigame only. */
 enum { NP_WANT_ANY, NP_WANT_BATTLING, NP_WANT_MINIGAME };
 
@@ -72,7 +80,8 @@ typedef struct {
     int table, config; /* versus and roster: the formation (table 0..252, config 0..15; roster: netplay.c
                         * sets table 2, config 13); a minigame: which, and its terms */
     int party[3];      /* versus and roster: the party's character ids (0..10, 255 none; the first one
-                        * someone; roster: netplay.c sets the approved party) */
+                        * someone; roster: netplay.c sets the approved party); a minigame: the first
+                        * side's character, then the second's (255: none named) */
     int pick;          /* host, versus: the formation is player 2's choice (its HELLO's); not sent */
     /* the settings that change the game (netplay.c's list, the same build on
      * both sides): the host's values, each within settingsLo..Hi */
@@ -137,6 +146,7 @@ struct NpSession {
     int hasPick, pickTable, pickConfig; /* joiner: its choice of formation, in its HELLO */
     int battlingOnly; /* joiner: connect only to a Gear Battling session */
     int minigameOnly; /* joiner: connect only to a minigame session (without it, never to one) */
+    int minigameAs;   /* joiner: this side's character in a minigame, its id plus one (0: none named), in its HELLO */
     NetSocket* s;
     NetAddr peer;
     NpTerms terms;

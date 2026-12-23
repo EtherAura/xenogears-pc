@@ -175,25 +175,77 @@ static void checkBlockedSave(const char* label, int blockedByBusy, int blockedBy
     online = 0;
 }
 
-static void checkBlockedStartupLoad(const char* label, int blockedByBusy, int blockedByOnline) {
+static void resetStartupLoad(void) {
     memset(&harness, 0, sizeof harness);
-    loadValue = "startup.xgs";
+    loadValue = NULL;
     slotLoadValue = NULL;
     slotSaveValue = NULL;
     saveValue = NULL;
     safeSaveValue = NULL;
     everyValue = NULL;
-    busy = blockedByBusy;
-    online = blockedByOnline;
+    busy = 0;
+    online = 0;
+    envTextReads = 0;
     fileCount = 0;
     fileLoad = 0;
     filePath = NULL;
     fileSafe = 0;
+    fileRequestResult = 0;
+    fileResult = 0;
     loadCount = 0;
     loadedSlot = 0;
     slotSaveRequests = 0;
     savedSlot = 0;
     unexpectedRequests = 0;
+}
+
+static void checkStartupLoadPathLength(void) {
+    const uint32_t parks[] = {0, 1, 2, UINT32_MAX};
+    char path[1100 + 1];
+    memset(path, 'a', 1099);
+    path[1099] = '\0';
+
+    resetStartupLoad();
+    loadValue = path;
+    for (size_t i = 0; i < sizeof parks / sizeof parks[0]; i++) {
+        stateHarnessCheck(parks[i]);
+        if (fileCount != 1 || fileLoad != 1 || fileSafe != 0 || filePath == NULL ||
+            strlen(filePath) != 1099 || strcmp(filePath, path) != 0 ||
+            loadCount || slotSaveRequests || unexpectedRequests) {
+            fprintf(stderr, "1099-byte XG_STATE_LOAD at vblank %u: expected one unchanged file load "
+                    "with safe=0, got %d file request(s) (load=%d, safe=%d), %d slot load(s), "
+                    "%d slot save(s), and %d unexpected request(s)\n",
+                    (unsigned)parks[i], fileCount, fileLoad, fileSafe, loadCount,
+                    slotSaveRequests, unexpectedRequests);
+            failures++;
+            break;
+        }
+    }
+
+    resetStartupLoad();
+    path[1099] = 'b';
+    path[1100] = '\0';
+    loadValue = path;
+    slotLoadValue = "7";
+    for (size_t i = 0; i < sizeof parks / sizeof parks[0]; i++) {
+        stateHarnessCheck(parks[i]);
+        if (fileCount || loadCount != 1 || loadedSlot != 7 || slotSaveRequests || unexpectedRequests) {
+            fprintf(stderr, "1100-byte XG_STATE_LOAD at vblank %u: expected only one load of slot 7, "
+                    "got %d file request(s), %d slot load(s), last slot %d, %d slot save(s), "
+                    "and %d unexpected request(s)\n",
+                    (unsigned)parks[i], fileCount, loadCount, loadedSlot, slotSaveRequests, unexpectedRequests);
+            failures++;
+            break;
+        }
+    }
+    resetStartupLoad();
+}
+
+static void checkBlockedStartupLoad(const char* label, int blockedByBusy, int blockedByOnline) {
+    resetStartupLoad();
+    loadValue = "startup.xgs";
+    busy = blockedByBusy;
+    online = blockedByOnline;
 
     const uint32_t firstEligiblePark = 3;
     const uint32_t parks[] = {0, 1, 2, firstEligiblePark, 4, UINT32_MAX};
@@ -648,6 +700,7 @@ static void checkReloadFlag(void) {
 
 int main(void) {
     checkReloadFlag();
+    checkStartupLoadPathLength();
     checkSlotLoad("7:", -1);
     checkSlotLoad("12:7junk", -1);
     checkSlotLoad("7x", -1);

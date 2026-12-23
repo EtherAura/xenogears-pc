@@ -200,6 +200,32 @@ class CheckLinkTables(unittest.TestCase):
         self.assertEqual(self.run_cli("us", us_bytes)[0], 1)
         self.assertEqual(self.run_cli("us", jp_bytes)[0], 0)
 
+    def test_duplicate_module_name(self):
+        for region in (self.us, self.jp):
+            with self.subTest(ver=region.ver):
+                piece = region.main[:16]
+                self.assertTrue(payloadcheck.informative(piece))
+                self.assertNotIn(piece, region.ovl)
+                t = self.table(f"{region.ver}-main.bin", piece)
+                rc, out = self.run_cli(region.ver, t)
+                self.assertEqual(rc, 1, out)
+                self.assertEqual(self.runs(out, t), [(0, 16)])
+
+                # Give the overlay the executable's name, keeping both images and hashes intact.
+                disc = self.root / "disc" / region.ver
+                (disc / "ovl.bin").rename(disc / "main.bin")
+                cfg = self.root / "config" / region.ver / "disc.yaml"
+                cfg.write_text(cfg.read_text().replace("name: ovl", "name: main"))
+                rc, out = self.run_cli(region.ver, t)
+                self.assertEqual(rc, 2, out)
+                self.assertIn("duplicate module name main", out)
+                self.assertIn(str(disc / "main.exe"), out)
+                self.assertIn(str(disc / "main.bin"), out)
+                self.assertNotIn("link tables ok", out)
+                self.assertNotIn("no retail run", out)
+                with self.assertRaises(check_link_tables.ReferenceSetError):
+                    check_link_tables.reference_images(region.ver, self.root)
+
     def test_wrong_or_missing_reference(self):
         t = self.table("t.json", facts_like(self.us))
         # The other region's image where this region's belongs.

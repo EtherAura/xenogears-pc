@@ -1590,6 +1590,36 @@ static void testCardCommand(void) {
     CHECK(absent(img) && absent(out) && absent(in) && absent(bad) && !SDL_GetPathInfo(backups, &info));
 }
 
+/* A CARD path over the 1023 bytes the command holds is refused (1), never cut
+ * to the name of another file: `full`, exactly that long ("./" repeated, then
+ * the file's name), is what `over` would be cut to, and still works. */
+static void testCardCommandLongPath(void) {
+    char full[1024], over[1100], backups[300];
+    unsigned long pid = (unsigned long)XG_PID();
+    size_t n = 0, end = sizeof(full) - 1 - (size_t)snprintf(NULL, 0, "card_savestest-cmd-%lu-full.mcd", pid);
+    for (; n + 2 <= end; n += 2) memcpy(full + n, "./", 2);
+    /* an odd byte left: one more in the name */
+    snprintf(full + n, sizeof(full) - n, "card_savestest-cmd-%lu-full%s.mcd", pid, n < end ? "1" : "");
+    const char* file = full + n; /* the same file by its short name */
+    CHECK(strlen(full) == 1023);
+    snprintf(over, sizeof(over), "%s-long.mcd", full);
+    snprintf(backups, sizeof(backups), "%s.backups", file);
+    CHECK(absent(file));
+
+    CHECK(cardRun("format", over, NULL, NULL) == 1);
+    CHECK(absent(file) && absent(over));
+#ifndef _WIN32 /* a path this long may not open there: only the refusal is checked */
+    static uint8_t want[CARD_SIZE];
+    CHECK(cardRun("format", full, NULL, NULL) == 0);
+    cardFormatImage(want);
+    CHECK(fileHolds(full, want, CARD_SIZE) && fileHolds(file, want, CARD_SIZE));
+    CHECK(SDL_RemovePath(file));
+#endif
+    cardQuiet = 0; /* cardCommand's */
+    removeBackups(backups);
+    CHECK(absent(file));
+}
+
 static void testFs(void) {
     testFsNames();
     testFsCreate();
@@ -1612,6 +1642,7 @@ int main(int argc, char** argv) {
     testMcsExportRefused();
     testFs();
     testCardCommand();
+    testCardCommandLongPath();
     printf(failures ? "card_savestest: %d failure(s)\n" : "card_savestest: ok\n", failures);
     return failures != 0;
 }

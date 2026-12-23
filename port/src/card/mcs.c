@@ -47,7 +47,11 @@ static int openCard(const char* which) {
         cards[slot].dirty = 0; /* this command writes the image itself */
         return 1;
     }
-    snprintf(imagePath, sizeof(imagePath), "%s", which);
+    /* Cut, the path could name another file: one read, the other written. */
+    if (snprintf(imagePath, sizeof(imagePath), "%s", which) >= (int)sizeof(imagePath)) {
+        fprintf(stderr, "card image path too long (over %d bytes): %s\n", (int)sizeof(imagePath) - 1, which);
+        return 0;
+    }
     if (!cardLoadFile(which, image, CARD_SIZE)) {
         FILE* f = fopen(which, "rb");
         if (f != NULL) {

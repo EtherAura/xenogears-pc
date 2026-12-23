@@ -228,6 +228,8 @@ xg_port_test(provenancetest src/gpu/test/provenancetest.c PORT src/gpu/texture.c
 
 # The JPEG decoder (jpeg.c: the shader presets' JPEG pictures) on known pictures and damaged data.
 xg_port_test(jpegtest src/gpu/test/jpegtest.c PORT src/gpu/jpeg.c DEFINES XG_ROOT="${XG_ROOT}" LIBS m)
+# The WebM reader (webm.c: a pack's movie videos) on files of laced audio and laced video written by the test.
+xg_port_test(webmtest src/gpu/test/webmtest.c PORT src/gpu/webm.c LIBS SDL3::SDL3)
 
 # The texture packs without a GPU: texture.c and vram.c with the pack layer and the settings.
 set(XG_GPU_PACK_TEST_PORT src/gpu/texture.c src/gpu/vram.c src/gpu/texture_pack.c src/gpu/texture_beetle.c

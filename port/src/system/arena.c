@@ -69,14 +69,20 @@
  * the setting arena_stage's: 800:mirror,0.2.4,arena=23 and
  * 800:party,2.12.0.2.4,1.2,arena=23 are fought on stage 23 (the Zeboim
  * ruins); a stage not in the list is refused (the match not asked).
- * <vblank>:minigame,<minigame>[,<opponent>[,<players>]] asks for a minigame
- * (minigame.h: cards, its opponent 0..4; rps and metronome, their opponent
- * 0; pop and balloons, their level 0..1; each for 1 or 2 players, the
- * settings' without them).
- * <vblank>:online,host,<port>,minigame,<minigame>[,<opponent>] and
- * <vblank>:online,join,<host:port>,minigame ask for an online session as the
- * menu's Host and Join do (netplay_launch.c: this game kept, and back at the
- * session's end), with XG_NETPLAY_CODE's code.
+ * <vblank>:minigame,<minigame>[,<opponent>[,<seats>[,<character 1>[,
+ * <character 2>]]]] asks for a minigame (minigame.h: cards, its opponent
+ * 0..4; rps and metronome, their opponent 0; pop and balloons, their level
+ * 0..1; the seats: 1 for player 1 with the minigame's own second side, 2 for
+ * two players, or a letter a side, p a player, c the COM, n nobody on the
+ * second, as in pc or cc; the settings' without them; who plays, a
+ * character 0..10 each, the party's own without them).
+ * <vblank>:online,host,<port>,minigame,<minigame>[,<opponent>[,<character>[,
+ * <seats>[,<character 2>]]]] and <vblank>:online,join,<host:port>,minigame[,
+ * <character>] ask for an online session as the menu's Host and Join do
+ * (netplay_launch.c: this game kept, and back at the session's end), with
+ * XG_NETPLAY_CODE's code; the character (0..10) is that side's own, the
+ * seats two letters as above (pp without them), and the second character
+ * the host's choice for a second side the COM plays.
  * <vblank>:roster,<team>,<team> asks for custom enemy teams, each
  * BANK.TYPE[+BANK.TYPE...] (an enemy set and its type; "party" or
  * "party=a.b.c" for player 1's is a character party against the other team),
@@ -126,7 +132,7 @@
  * minigame and its two-player terms (pcArenaSessionMinigame), and each of
  * its boots writes that minigame's start with no kept game (the players'
  * own games differ, and the start is part of the state both sides hash):
- * Fei, as before a game is loaded. Player 2 is the other machine's pad, so
+ * the characters its terms name, else Fei's party, as before a game is loaded. Player 2 is the other machine's pad, so
  * the match runs as the two-player one does here (pcMinigameMatch answers
  * for the session), Rematch is the session's soft reset and Leave its end.
  */
@@ -712,7 +718,7 @@ int pcArenaPad2Playing(void) {
         return 1;
     }
     if ((M.phase == MATCH_ASKED || M.phase == MATCH_ON) && M.kind == ARENA_MATCH_MINIGAME &&
-        pcMinigamePlayers(M.config) == 2) {
+        pcMinigameSeat(M.table, M.config, 1) == MINIGAME_SEAT_PLAYER) {
         return 1;
     }
     if (S.kind == ARENA_MATCH_MINIGAME && matchOnline()) {
@@ -817,6 +823,10 @@ void pcArenaGlassShatterStarted(void) {
 
 static int gameLoaded(void) {
     return gameSeen && !(portGameMode() == 1 && gameState.m231A_fieldID == TITLE_FIELD);
+}
+
+int pcArenaGameLoaded(void) {
+    return gameLoaded();
 }
 
 int pcArenaMatchKind(void) {
@@ -1248,8 +1258,9 @@ int pcArenaStartState(void) {
         M.rematch = 0;
     } else if (M.kind == ARENA_MATCH_MINIGAME) {
         pcMinigameStartState(M.table, M.config, M.fromSave ? &keptState : NULL);
-        pcArenaKeyboard(pcMinigamePlayers(M.config) == 2); /* player 2's keyboard, if chosen (off again as the match returns) */
-        if (pcMinigamePlayers(M.config) == 2) {
+        /* player 2's keyboard, if chosen (off again as the match returns) */
+        pcArenaKeyboard(pcMinigameSeat(M.table, M.config, 1) == MINIGAME_SEAT_PLAYER);
+        if (pcMinigameSeat(M.table, M.config, 1) == MINIGAME_SEAT_PLAYER) {
             pcArenaLog("match: player 2 plays on %s", keyboardOn ? "the keyboard" : "the second controller");
         }
     } else {
@@ -1451,26 +1462,57 @@ refused:
  * one. Weak: a link without the menu's sessions has none. */
 int netplayLaunch(const NetplayStart* start) __attribute__((weak));
 
+/* A harness's seats for a minigame: "1" (player 1 and the minigame's own second side), "2" (two players), or a
+ * letter a side: p a player, c the COM, n nobody (the second side's). 0: none such. */
+static int envSeats(int game, const char* word, int seat[2]) {
+    static const char letters[] = "pcn";
+    const char* first = word[0] != '\0' ? strchr(letters, word[0]) : NULL;
+    const char* second = first != NULL && word[1] != '\0' ? strchr(letters, word[1]) : NULL;
+    if (strcmp(word, "1") == 0 || strcmp(word, "2") == 0) {
+        seat[0] = MINIGAME_SEAT_PLAYER;
+        seat[1] = word[0] == '2' ? MINIGAME_SEAT_PLAYER
+                                 : pcMinigameAlone(game) ? MINIGAME_SEAT_NOBODY : MINIGAME_SEAT_COM;
+        return 1;
+    }
+    if (first == NULL || second == NULL || word[2] != '\0') return 0;
+    seat[0] = (int)(first - letters);
+    seat[1] = (int)(second - letters);
+    return 1;
+}
+
 static void envOnline(const char* what) {
     NetplayStart start;
     char id[32] = "";
+    char seats[8] = "pp";
     int opponent = 0;
+    int character = -1, second = -1;
+    int seat[2];
     const char* code = envText("XG_NETPLAY_CODE");
     memset(&start, 0, sizeof start);
     start.delay = 3;
     start.minigame = 1;
-    if (sscanf(what, "host,%d,minigame,%31[^,],%d", &start.port, id, &opponent) >= 2) {
+    if (sscanf(what, "host,%d,minigame,%31[^,],%d,%d,%7[^,],%d", &start.port, id, &opponent, &character, seats,
+               &second) >= 2) {
         start.host = 1;
         start.minigameGame = pcMinigameFind(id);
-        start.minigameTerms = pcMinigameTerms(start.minigameGame, opponent, 2);
-    } else if (sscanf(what, "join,%255[^,],minigame", start.address) != 1 || strstr(what, ",minigame") == NULL) {
+        start.minigameTerms = envSeats(start.minigameGame, seats, seat)
+                                  ? pcMinigameTermsSeats(start.minigameGame, opponent, seat[0], seat[1])
+                                  : -1;
+        if (start.minigameTerms >= 0 && seat[1] == MINIGAME_SEAT_NOBODY) start.minigameTerms = -1; /* (no session of one side) */
+    } else if (sscanf(what, "join,%255[^,],minigame,%d", start.address, &character) < 1 ||
+               strstr(what, ",minigame") == NULL) {
         code = NULL;
     }
-    if (code == NULL || netplayLaunch == NULL || (start.host && start.minigameTerms < 0)) {
-        fprintf(stderr, "arena: XG_ARENA_MATCH: online,host,<port>,minigame,<minigame>[,<opponent>] or "
-                        "online,join,<host:port>,minigame, with XG_NETPLAY_CODE\n");
+    if (code == NULL || netplayLaunch == NULL || (start.host && start.minigameTerms < 0) || character < -1 ||
+        character >= MINIGAME_LOOKS(MINIGAME_CARDS) || second < -1 || second >= MINIGAME_LOOKS(MINIGAME_CARDS)) {
+        fprintf(stderr, "arena: XG_ARENA_MATCH: online,host,<port>,minigame,<minigame>[,<opponent>[,<character "
+                        "0..%d, at the card table to %d>[,<seats: pp, pc, cp or cc>[,<the COM's character>]]]] or "
+                        "online,join,<host:port>,minigame[,<character>], with XG_NETPLAY_CODE\n",
+                MINIGAME_CHARACTERS - 1, MINIGAME_LOOKS(MINIGAME_CARDS) - 1);
         return;
     }
+    start.minigameAs = character + 1;
+    start.minigameAs2 = second + 1;
     snprintf(start.code, sizeof start.code, "%s", code);
     pcArenaLog("online session asked at vblank %u: %s", hwVSyncCount(), what);
     if (!netplayLaunch(&start)) pcArenaLog("online session not started");
@@ -1509,17 +1551,28 @@ static void envMatch(void) {
         envOnline(what + 7);
     } else if (strncmp(what, "minigame,", 9) == 0) {
         char id[32] = "";
-        int opponent = -1, players = 0;
-        sscanf(what + 9, "%31[^,],%d,%d", id, &opponent, &players);
+        char seats[8] = "";
+        int opponent = -1, who[2] = {-1, -1};
+        int seat[2];
+        sscanf(what + 9, "%31[^,],%d,%7[^,],%d,%d", id, &opponent, seats, &who[0], &who[1]);
         int game = pcMinigameFind(id);
         if (opponent < 0) opponent = pcMinigameOpponentSetting(game);
-        /* the players' setting, where the minigame has a match for two */
-        if (players == 0) players = pcMinigameTerms(game, opponent, 2) >= 0 ? pcMinigamePlayersSetting() : 1;
-        int terms = game < 0 ? -1 : pcMinigameTerms(game, opponent, players);
+        /* the seats' settings without the word */
+        int seated = seats[0] != '\0' ? envSeats(game, seats, seat) : 1;
+        if (seats[0] == '\0') {
+            seat[0] = pcMinigameSeatSetting(game, 0);
+            seat[1] = pcMinigameSeatSetting(game, 1);
+        }
+        int terms = game < 0 || !seated ? -1
+                                        : pcMinigameTermsAs(game, pcMinigameTermsSeats(game, opponent, seat[0], seat[1]),
+                                                            who[0], who[1]);
         if (terms < 0) {
             fprintf(stderr, "arena: XG_ARENA_MATCH: minigame,<cards|rps|metronome|pop|balloons>[,<opponent: cards "
-                            "0..%d, pop's and balloons' level 0..%d, else 0>[,<players 1..2>]]\n",
-                    MINIGAME_CARD_OPPONENTS - 1, MINIGAME_LEVELS - 1);
+                            "0..%d, pop's and balloons' level 0..%d, else 0>[,<seats: 1, 2, or a letter a side, p a "
+                            "player, c the COM, n nobody>[,<character 0..%d, at the card table to %d>[,<the second "
+                            "side's>]]]]\n",
+                    MINIGAME_CARD_OPPONENTS - 1, MINIGAME_LEVELS - 1, MINIGAME_CHARACTERS - 1,
+                    MINIGAME_LOOKS(MINIGAME_CARDS) - 1);
         } else if (!pcArenaMatchStart(ARENA_MATCH_MINIGAME, game, terms, NULL, 1)) {
             fprintf(stderr, "arena: XG_ARENA_MATCH: the minigame match cannot start now\n");
         }

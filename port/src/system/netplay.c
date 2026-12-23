@@ -4,9 +4,10 @@
  *
  *   xenogears --netplay host --code WORD [--port P] [--delay N]
  *             [--progress N | --all-gears] [--versus TABLE,CONFIG|joiner [--party A,B,C]]
- *             [--party-vs-party --save CARD.NUMBER[.ID...]] [--minigame GAME[,OPPONENT]] [disc.cue]
+ *             [--party-vs-party --save CARD.NUMBER[.ID...]] [--minigame GAME[,OPPONENT[,SEATS]]]
+ *             [--character ID] [--character2 ID] [disc.cue]
  *   xenogears --netplay join HOST:PORT --code WORD [--battling | --minigame | --formation TABLE,CONFIG]
- *             [--save CARD.NUMBER[.ID...]] [disc.cue]
+ *             [--character ID] [--save CARD.NUMBER[.ID...]] [disc.cue]
  *   (the code also from XG_NETPLAY_CODE; the party record also from
  *   XG_NETPLAY_PARTY, its bytes in hex: the menu's)
  *
@@ -81,9 +82,19 @@
  * joiner's pad as on a second controller. The joiner asks for it too (--minigame, no value: the host's
  * choice is played); a joiner that did not is refused, and one that did is
  * refused by a host of anything else ("mode"). Its start is as canonical:
- * power-on into the minigame's field with Fei, never anyone's save
- * (system/arena.c pcArenaSessionMinigame), on both sides at every boot of
- * the session. It ends by the players' Leave at the match's end, nowhere
+ * power-on into the minigame's field, never anyone's save (system/arena.c
+ * pcArenaSessionMinigame), on both sides at every boot of the session. Who
+ * plays (xg-4zrl.17): each side names its own character where the minigame
+ * has a choice of them (--character ID, 0..10 in the game's order; minigame.h
+ * "Who plays"): the host's is player 1's, in its terms; the joiner's comes
+ * in its HELLO and is player 2's in a fair game, unless the host plays that
+ * very one. A side that names none gets Fei as player 1, and as player 2
+ * Fei, or Elly beside Fei. Seats (xg-4zrl.18): the host says who plays each
+ * side, a player or the COM (--minigame's SEATS, two letters, p or c, the
+ * first side's first; pp without them), as in a versus session; the COM's
+ * level is the host's setting, held for both (the list below). Where the
+ * COM plays the second side its character is the host's choice
+ * (--character2), and the joiner watches. It ends by the players' Leave at the match's end, nowhere
  * else. The state hash below takes the field's variables too, where a
  * minigame keeps what gameState does not hold (pcMinigameStateHash).
  *
@@ -263,6 +274,8 @@ static struct {
     int hasPick, pickTable, pickConfig; /* joiner: --formation */
     int battlingOnly; /* joiner: --battling */
     int minigameOnly; /* joiner: --minigame */
+    int character;    /* --character: this side's own character in a minigame, its id plus one (0: none named) */
+    int character2;   /* --character2, host: the second side's where the COM plays it, likewise */
     NpTerms terms; /* the host's (from the arguments) */
     NpSession np;
     /* pacing */
@@ -654,11 +667,12 @@ uint64_t netplayCompatibilityId(void) {
 static void usage(void) {
     fprintf(stderr, "usage: xenogears --netplay host --code WORD [--port P] [--delay N] [--progress N | --all-gears]\n"
                     "                 [--versus TABLE,CONFIG|joiner [--party A,B,C]]\n"
-                    "                 [--party-vs-party --save CARD.NUMBER[.ID...]] [--minigame GAME[,OPPONENT]]\n"
+                    "                 [--party-vs-party --save CARD.NUMBER[.ID...]]\n"
+                    "                 [--minigame GAME[,OPPONENT[,SEATS]]] [--character ID] [--character2 ID]\n"
                     "                 [disc.cue]\n"
                     "       xenogears --netplay join HOST:PORT --code WORD\n"
                     "                 [--battling | --minigame | --formation TABLE,CONFIG]\n"
-                    "                 [--save CARD.NUMBER[.ID...]] [disc.cue]\n");
+                    "                 [--character ID] [--save CARD.NUMBER[.ID...]] [disc.cue]\n");
 }
 
 int netplayArgs(int* argc, char*** argv) {
@@ -711,14 +725,23 @@ int netplayArgs(int* argc, char*** argv) {
         } else if (SDL_strcmp(a[i], "--battling") == 0 && !N.host) {
             N.battlingOnly = 1;
         } else if (SDL_strcmp(a[i], "--minigame") == 0 && v != NULL && N.host) {
-            /* GAME[,OPPONENT]: the minigame's word and who player 2 plays as (or the level); two players */
+            /* GAME[,OPPONENT[,SEATS]]: the minigame's word, who the second side plays as (or the level), and who
+             * plays each side, p a player or c the COM (two players without them) */
             char word[32];
             int opponent = 0;
+            int seat[2] = {MINIGAME_SEAT_PLAYER, MINIGAME_SEAT_PLAYER};
             const char* comma = SDL_strchr(v, ',');
+            const char* seats = comma != NULL ? SDL_strchr(comma + 1, ',') : NULL;
             SDL_strlcpy(word, v, comma != NULL && (size_t)(comma - v) < sizeof word ? (size_t)(comma - v) + 1 : sizeof word);
             if (comma != NULL) opponent = atoi(comma + 1);
             int game = pcMinigameFind(word);
-            int terms = game < 0 || !pcMinigameOnline(game) ? -1 : pcMinigameTerms(game, opponent, 2);
+            if (seats != NULL && SDL_strlen(seats + 1) != 2) seat[0] = -1; /* (two letters) */
+            for (int side = 0; seats != NULL && seat[0] >= 0 && side < 2; side++) {
+                char letter = seats[1 + side];
+                seat[side] = letter == 'p' ? MINIGAME_SEAT_PLAYER : letter == 'c' ? MINIGAME_SEAT_COM : -1;
+            }
+            if (seat[1] < 0) seat[0] = -1;
+            int terms = game < 0 || !pcMinigameOnline(game) ? -1 : pcMinigameTermsSeats(game, opponent, seat[0], seat[1]);
             if (terms < 0) {
                 usage();
                 return -1;
@@ -729,6 +752,23 @@ int netplayArgs(int* argc, char*** argv) {
             i++;
         } else if (SDL_strcmp(a[i], "--minigame") == 0 && !N.host) {
             N.minigameOnly = 1;
+        } else if (SDL_strcmp(a[i], "--character") == 0 && v != NULL) {
+            /* this side's own character in a minigame: 0..10 in the game's order, at the card table its own
+             * card players too (11..15) */
+            N.character = atoi(v) + 1;
+            if (N.character < 1 || N.character > MINIGAME_LOOKS(MINIGAME_CARDS) || v[0] < '0' || v[0] > '9') {
+                usage();
+                return -1;
+            }
+            i++;
+        } else if (SDL_strcmp(a[i], "--character2") == 0 && v != NULL && N.host) {
+            /* the second side's character where the COM plays it */
+            N.character2 = atoi(v) + 1;
+            if (N.character2 < 1 || N.character2 > MINIGAME_LOOKS(MINIGAME_CARDS) || v[0] < '0' || v[0] > '9') {
+                usage();
+                return -1;
+            }
+            i++;
         } else if (SDL_strcmp(a[i], "--formation") == 0 && v != NULL && !N.host) {
             N.hasPick = SDL_sscanf(v, "%d,%d", &N.pickTable, &N.pickConfig) == 2 && N.pickTable >= 0 &&
                         N.pickTable < NP_TABLES && N.pickConfig >= 0 && N.pickConfig <= 15;
@@ -879,11 +919,25 @@ static int checkRosterAgreement(NpSession* session, const uint8_t* data, int byt
     return bytes != session->partyBytes || memcmp(data, session->party, (size_t)bytes) != 0;
 }
 
-/* A minigame session's terms are one of this game's two-player matches offered online. */
+/* A minigame session's terms are one of this game's matches of two sides offered online. */
 _Static_assert(MINIGAME_COUNT <= NP_MINIGAMES, "the protocol's range holds every minigame");
 _Static_assert(NP_MINIGAME_TWO_PLAYERS == 1 << 4, "the terms' second-player bit (include/pc_minigame.h)");
+_Static_assert(NP_MINIGAME_COM2 == 1 << 6, "the terms' bit for a second side the port's COM plays");
 static int minigameListed(const NpTerms* t) {
-    return pcMinigameValid(t->table, t->config) && pcMinigamePlayers(t->config) == 2 && pcMinigameOnline(t->table);
+    return pcMinigameValid(t->table, t->config) && pcMinigameSeat(t->table, t->config, 1) != MINIGAME_SEAT_NOBODY &&
+           pcMinigameOnline(t->table);
+}
+
+/* A minigame session's terms as the match's (include/pc_minigame.h): the host's, with who plays where the
+ * minigame has a choice of characters: the host's own as player 1, and in a fair game the joiner's own as
+ * player 2 (the host's choice where the COM plays that side), unless it is the first side's very one (the
+ * start then finds another: minigame.c). The same on both sides, from the terms the handshake left them. */
+static int minigameTerms(const NpTerms* t) {
+    int choosers = pcMinigameChoosers(t->table, pcMinigamePlayers(t->config));
+    int looks = pcMinigameLooks(t->table); /* (a card player named for another minigame: nobody named) */
+    int first = choosers >= 1 && t->party[0] < looks ? t->party[0] : -1;
+    int second = choosers >= 2 && t->party[1] < looks && t->party[1] != first ? t->party[1] : -1;
+    return pcMinigameTermsAs(t->table, t->config, first, second);
 }
 
 /* A minigame whose field is disc 1's alone (minigame.h pcMinigameDisc1) needs that disc on this side: from the
@@ -937,6 +991,13 @@ static int prepareConnection(const char* disc, const char* approved) {
     s->terms = N.terms;
     s->battlingOnly = N.battlingOnly;
     s->minigameOnly = N.minigameOnly;
+    s->minigameAs = N.host ? 0 : N.character; /* the joiner's own character, in its HELLO */
+    if (N.host && N.terms.mode == NP_MODE_MINIGAME) {
+        /* the host's own; the second side's comes with the joiner's HELLO, unless the COM plays it */
+        s->terms.party[0] = N.character ? N.character - 1 : 255;
+        s->terms.party[1] = !NP_MINIGAME_JOINER_PLAYS(N.terms.config) && N.character2 ? N.character2 - 1 : 255;
+        s->terms.party[2] = 255;
+    }
     s->hasPick = N.hasPick;
     s->pickTable = N.pickTable;
     s->pickConfig = N.pickConfig;
@@ -1087,7 +1148,7 @@ static void enterSession(void) {
         pcArenaSessionVersus(roster ? ARENA_MATCH_ROSTER : ARENA_MATCH_VERSUS,
                              s->terms.table, s->terms.config, s->terms.party, party);
     } else if (s->terms.mode == NP_MODE_MINIGAME) {
-        pcArenaSessionMinigame(s->terms.table, s->terms.config);
+        pcArenaSessionMinigame(s->terms.table, minigameTerms(&s->terms));
     }
     {
         char peer[64];
@@ -1152,7 +1213,7 @@ static void enterSession(void) {
     } else if (s->terms.mode == NP_MODE_MINIGAME) {
         /* the field mode; the field, the party and everything else of the start are the minigame's
          * (system/arena.c pcArenaStartState: the session's minigame) */
-        say("a minigame: %s, terms %d", pcMinigameId(s->terms.table), s->terms.config);
+        say("a minigame: %s, terms %d", pcMinigameId(s->terms.table), minigameTerms(&s->terms));
         start.mode = 1;
         start.field = -1;
         start.party[0] = -1;
@@ -1224,6 +1285,10 @@ int netplayMenuConnect(const NetplayStart* o) {
         N.terms.config = o->minigameTerms;
     }
     N.minigameOnly = o->minigame && !o->host;
+    N.character = o->minigame && o->minigameAs >= 1 && o->minigameAs <= MINIGAME_LOOKS(MINIGAME_CARDS) ? o->minigameAs : 0;
+    N.character2 = o->minigame && o->host && o->minigameAs2 >= 1 && o->minigameAs2 <= MINIGAME_LOOKS(MINIGAME_CARDS)
+                       ? o->minigameAs2
+                       : 0;
     for (int i = 0; i < 3; i++) N.terms.party[i] = o->hasParty ? o->record.m4_members[i] : (i == 0 ? 0 : i == 1 ? 2 : 255);
     N.battlingOnly = o->battlingOnly;
     N.hasPick = o->pick;

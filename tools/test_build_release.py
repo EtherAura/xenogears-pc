@@ -1975,6 +1975,7 @@ class ReleaseTests(unittest.TestCase):
                 if "bash" in command[0]:
                     stage = build / "us-stage"
                     self.installed(stage, extra=self.extra)
+                    stage.chmod(0o751)
                     executable = stage / "bin/xenogears"
                     executable.chmod(executable.stat().st_mode | stat.S_IXUSR)
 
@@ -2018,10 +2019,126 @@ class ReleaseTests(unittest.TestCase):
             # one executable, and the folder holds it with each engine's state schema
             self.assertEqual((out / sums).read_text(),
                              f"{hashlib.sha256(b'one executable').hexdigest()}  {folder}/bin/xenogears\n")
+            self.assertEqual(stat.S_IMODE((out / folder).stat().st_mode), 0o751)
             self.assertTrue((out / folder / "bin/xenogears").stat().st_mode & stat.S_IXUSR)
             self.assertEqual(sorted(str(p.relative_to(out / folder)) for p in (out / folder).rglob("*") if p.is_file()),
                              sorted(["bin/xenogears", *release.SCHEMAS["linux"]]))
             self.assertFalse(list(root.glob(".xenogears-release-*")))
+
+    def failed_free_build(self, root: Path) -> OSError:
+        checkout, ubuntu, mingw = root / "checkout", root / "ubuntu", root / "mingw"
+        self.tools(root / "python", ubuntu, mingw)
+        tables = checkout / "port/link-tables/us"
+        for engine in release.ENGINES:
+            config = tables / release.TABLES_CONFIG["windows"].format(engine=engine)
+            config.mkdir(parents=True)
+            (config / "facts.json").write_text("{}")
+        (tables / "asm-layout.json").write_text("{}")
+
+        def builder(rootfs, tree, build, *command, **kwargs):
+            if "bash" in command[0]:
+                self.installed(build / "us-stage")
+
+        def windows(work, *args, **kwargs):
+            return self.installed(work / "windows-stage", "windows")
+
+        args = argparse.Namespace(out=root / "out", scratch=root, region="us", reproduce=False, tables=None, only=None)
+        with patch.object(release, "ROOT", checkout), patch.object(release, "run"), \
+             patch.object(release, "builder", side_effect=builder), \
+             patch.object(release, "windows_executable", side_effect=windows), \
+             patch.object(release.shutil, "which", return_value="bwrap"), contextlib.redirect_stdout(io.StringIO()), \
+             self.assertRaises(release.ReleaseError) as caught:
+            release.build_free(args, root / "cache", ubuntu, mingw, "v2026.11.0")
+        cause = caught.exception.__cause__
+        self.assertIsInstance(cause, OSError)
+        self.assertEqual(str(caught.exception), f"writing into --out {args.out}: {cause}")
+        self.assertFalse(list(root.glob(".xenogears-release-*")))
+        return cause
+
+    def test_without_discs_late_folder_collision(self):
+        mkdir = release.os.mkdir
+        for platform in release.PLATFORMS:
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                out = root / "out"
+                linux = out / release.linux_release.release_names("v2026.11.0")["folder"]
+                windows = out / release.windows_release.release_names("v2026.11.0")["folder"]
+                folder = linux if platform == "linux" else windows
+                other = folder / "other"
+
+                def competing_mkdir(path, *args, **kwargs):
+                    if Path(path) == folder:
+                        if platform == "windows":
+                            self.assertEqual((linux / "bin/xenogears").read_bytes(), b"one executable")
+                        mkdir(folder)
+                        other.write_bytes(b"competing build")
+                    return mkdir(path, *args, **kwargs)
+
+                with patch.object(release.os, "mkdir", competing_mkdir):
+                    self.assertIsInstance(self.failed_free_build(root), FileExistsError)
+                self.assertEqual(list(out.iterdir()), [folder])
+                self.assertEqual(list(folder.iterdir()), [other])
+                self.assertEqual(other.read_bytes(), b"competing build")
+
+    def test_without_discs_late_checksum_collision(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            out = root / "out"
+            sums = out / "xenogears-pc-2026.11.0-us-executables.sha256"
+            open_file = Path.open
+
+            def competing_open(path, *args, **kwargs):
+                if path == sums:
+                    windows = out / release.windows_release.release_names("v2026.11.0")["folder"]
+                    self.assertEqual((windows / "xenogears.exe").read_bytes(), b"one executable")
+                    with open_file(path, "xb") as other:
+                        other.write(b"competing checksum\n")
+                return open_file(path, *args, **kwargs)
+
+            with patch.object(Path, "open", competing_open):
+                self.assertIsInstance(self.failed_free_build(root), FileExistsError)
+            self.assertEqual(list(out.iterdir()), [sums])
+            self.assertEqual(sums.read_bytes(), b"competing checksum\n")
+
+    def test_without_discs_removes_partial_copy(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            out = root / "out"
+            windows = out / release.windows_release.release_names("v2026.11.0")["folder"]
+            copyfile = shutil.copyfile
+
+            def partial_copy(src, dst, **kwargs):
+                if Path(dst) == windows / "xenogears.exe":
+                    Path(dst).write_bytes(b"part")
+                    raise OSError("copy stopped")
+                return copyfile(src, dst, **kwargs)
+
+            with patch.object(shutil, "copyfile", partial_copy):
+                self.assertIn("copy stopped", str(self.failed_free_build(root)))
+            self.assertEqual(list(out.iterdir()), [])
+
+    def test_without_discs_removes_partial_checksum(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            out = root / "out"
+            sums = out / "xenogears-pc-2026.11.0-us-executables.sha256"
+            open_file = Path.open
+
+            def open_output(path, *args, **kwargs):
+                stream = open_file(path, *args, **kwargs)
+                if path == sums:
+                    write = stream.write
+
+                    def partial_write(text):
+                        write(text[:8])
+                        raise OSError("checksum write stopped")
+
+                    stream.write = partial_write
+                return stream
+
+            with patch.object(Path, "open", open_output):
+                self.assertIn("checksum write stopped", str(self.failed_free_build(root)))
+            self.assertEqual(list(out.iterdir()), [])
 
     def test_without_discs_rejects_missing_linux_executable(self):
         """A Linux build that returns normally but installs no bin/xenogears: build_free refuses it and writes

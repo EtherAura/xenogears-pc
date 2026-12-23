@@ -827,10 +827,12 @@ def build_free(args, cache: Path, ubuntu: Path, mingw: Path, tag: str) -> None:
         written = []
         try:
             for platform, stage in stages.items():
-                written.append(out / folders[platform])
-                shutil.copytree(stage, out / folders[platform])
-            written.append(out / sums)
+                folder = out / folders[platform]
+                folder.mkdir()
+                written.append(folder)
+                shutil.copytree(stage, folder, dirs_exist_ok=True)
             with (out / sums).open("x") as stream:
+                written.append(out / sums)
                 stream.write("".join(lines))
         except OSError as error:
             for path in written:

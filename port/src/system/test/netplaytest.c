@@ -244,7 +244,7 @@ static int packets(void) {
     w.party[2] = 11;
     npPutTerms(p, &w);
     CHECK(!npGetTerms(p, &u));
-    /* a minigame's: which, and its two-player terms (bit 4 set, nothing past bit 4) */
+    /* a minigame's: which, and its terms' low seven bits (the program checks them against its own list) */
     w = v;
     w.mode = NP_MODE_MINIGAME;
     w.table = NP_MINIGAMES - 1;
@@ -256,10 +256,31 @@ static int packets(void) {
     npPutTerms(p, &w);
     CHECK(!npGetTerms(p, &u));
     w.table = 0;
-    w.config = 4; /* one player: no online match */
+    w.config = 4; /* the second side the minigame's own COM's: a match the joiner watches */
+    npPutTerms(p, &w);
+    CHECK(npGetTerms(p, &u) && u.config == 4);
+    w.config = NP_MINIGAME_TWO_PLAYERS | 0x20 | NP_MINIGAME_COM2; /* the port's COM on both sides */
+    npPutTerms(p, &w);
+    CHECK(npGetTerms(p, &u) && u.config == (NP_MINIGAME_TERMS & ~0xF));
+    w.config = NP_MINIGAME_TWO_PLAYERS | 0x80; /* past the terms' bits */
     npPutTerms(p, &w);
     CHECK(!npGetTerms(p, &u));
-    w.config = NP_MINIGAME_TWO_PLAYERS | 0x20;
+    /* ... and each side's own character in the party's first two places: one of the eleven or of the card
+     * table's five (the program checks them against the minigame), or none */
+    w.config = NP_MINIGAME_TWO_PLAYERS;
+    w.party[0] = 10;
+    w.party[1] = 255;
+    npPutTerms(p, &w);
+    CHECK(npGetTerms(p, &u) && u.party[0] == 10 && u.party[1] == 255);
+    w.party[0] = 11;
+    w.party[1] = NP_MINIGAME_LOOKS - 1;
+    npPutTerms(p, &w);
+    CHECK(npGetTerms(p, &u) && u.party[0] == 11 && u.party[1] == NP_MINIGAME_LOOKS - 1);
+    w.party[0] = NP_MINIGAME_LOOKS;
+    npPutTerms(p, &w);
+    CHECK(!npGetTerms(p, &u));
+    w.party[0] = 255;
+    w.party[1] = NP_MINIGAME_LOOKS;
     npPutTerms(p, &w);
     CHECK(!npGetTerms(p, &u));
     w = v;
@@ -554,6 +575,44 @@ static int picks(void) {
     CHECK(pair(&H, &J));
     CHECK(H.connected && J.connected && J.s.terms.mode == NP_MODE_MINIGAME && J.s.terms.table == 0 &&
           J.s.terms.config == (NP_MINIGAME_TWO_PLAYERS | 3));
+    CHECK(H.s.terms.party[1] == 255 && J.s.terms.party[1] == 255); /* the joiner named no character */
+
+    /* ... each side's own character: the host's in its terms, the joiner's from its HELLO, the same on both
+     * sides once connected */
+    side(&H, 1, "orange", 42);
+    side(&J, 0, "orange", 42);
+    minigameHost(&H);
+    H.s.terms.party[0] = 3;
+    H.s.terms.party[1] = 9; /* (never the host's to say where the joiner plays that side) */
+    J.s.minigameOnly = 1;
+    J.s.minigameAs = 7; /* the character 6 */
+    J.frames = 20;
+    CHECK(pair(&H, &J));
+    CHECK(H.connected && J.connected);
+    CHECK(H.s.terms.party[0] == 3 && H.s.terms.party[1] == 6 && J.s.terms.party[0] == 3 && J.s.terms.party[1] == 6);
+    side(&H, 1, "orange", 42);
+    side(&J, 0, "orange", 42);
+    minigameHost(&H);
+    H.s.terms.party[0] = 255;
+    J.s.minigameOnly = 1;
+    J.s.minigameAs = NP_MINIGAME_LOOKS + 1; /* no such character: none named */
+    J.frames = 20;
+    CHECK(pair(&H, &J));
+    CHECK(H.connected && J.connected && H.s.terms.party[0] == 255 && J.s.terms.party[0] == 255);
+    CHECK(H.s.terms.party[1] == 255 && J.s.terms.party[1] == 255);
+    /* ... the second side the COM's: its character is the host's to say, whatever the joiner names */
+    side(&H, 1, "orange", 42);
+    side(&J, 0, "orange", 42);
+    minigameHost(&H);
+    H.s.terms.config = NP_MINIGAME_TWO_PLAYERS | NP_MINIGAME_COM2;
+    H.s.terms.party[0] = 3;
+    H.s.terms.party[1] = 9;
+    J.s.minigameOnly = 1;
+    J.s.minigameAs = 7;
+    J.frames = 20;
+    CHECK(pair(&H, &J));
+    CHECK(H.connected && J.connected && J.s.terms.config == (NP_MINIGAME_TWO_PLAYERS | NP_MINIGAME_COM2));
+    CHECK(H.s.terms.party[0] == 3 && H.s.terms.party[1] == 9 && J.s.terms.party[0] == 3 && J.s.terms.party[1] == 9);
 
     /* ... one that did not ask is refused (a formation's player never lands in a card game) */
     side(&H, 1, "orange", 42);

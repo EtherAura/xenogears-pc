@@ -235,6 +235,7 @@ netplay_settingstest        plain
 netplaylaunchtest           plain
 netplaytest                 plain
 nettest                     plain
+options_gamestatetest       plain
 orderedgputest              plain
 orderedtest                 plain
 pad_profiletest             planned
@@ -331,4 +332,5 @@ updatemanifesttest          plain
 updatequestiontest          plain
 userfoldertest              plain
 verticaltest                plain
+webmtest                    plain
 workerstest                 plain
