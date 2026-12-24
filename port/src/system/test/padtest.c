@@ -91,6 +91,17 @@ static void pollProbe(void) {
     pollOffMain += !SDL_IsMainThread();
     pollMarker = here;
 }
+/* And where a controller is opened and closed: just before each SDL_OpenGamepad (1) and SDL_CloseGamepad (0). */
+static int deviceOpens, deviceCloses, deviceOnGame, deviceOffMain;
+void padTestDeviceProbe(void (*fn)(int opening)); /* pad.c */
+static void deviceProbe(int opening) {
+    volatile int here = 0;
+    if (opening) deviceOpens++;
+    else deviceCloses++;
+    deviceOnGame += onGameStack((const void*)&here);
+    deviceOffMain += !SDL_IsMainThread();
+    pollMarker = here;
+}
 #endif
 int uiEvent(const SDL_Event* e) {
     volatile int here = 0;
@@ -371,7 +382,7 @@ static int fieldCamera(void) {
  * here: the controller's new state and its event come through SDL's pump inside the poll alone, and pad.c
  * still handles each event on the game's stack. */
 static SDL_Joystick* pollPad;
-static const uint8_t* pollFirst;
+static const uint8_t *pollFirst, *pollSecond;
 static int pollFailed;
 
 static int pollGame(void) {
@@ -401,8 +412,56 @@ static int pollGame(void) {
     return 0;
 }
 
+/* The first controller's Circle, pressed and let go, in the vblanks that poll it, the game on its own stack. */
+static int devicePress(void) {
+    volatile int here = 0;
+    CHECK(SDL_SetJoystickVirtualButton(pollPad, SDL_GAMEPAD_BUTTON_EAST, true));
+    padVBlank();
+    CHECK(pollFirst[0] == 0x00 && pollFirst[3] == (uint8_t)~pcPadRegionalButtons(0x20));
+    CHECK(SDL_SetJoystickVirtualButton(pollPad, SDL_GAMEPAD_BUTTON_EAST, false));
+    padVBlank();
+    CHECK(pollFirst[0] == 0x00 && pollFirst[3] == 0xff);
+    CHECK(gameStackActive() && onGameStack((const void*)&here));
+    pollMarker = here;
+    return 0;
+}
+
+/* A second controller comes and goes while the game runs on its stack: pad.c's own event pump opens it and
+ * closes it, once each, off that stack and on SDL's main thread (xg-loou), the game goes on on its own, and the
+ * first controller plays throughout. */
+static int deviceGame(void) {
+    volatile int here = 0;
+    SDL_JoystickID one = padProfileDevice(0);
+    CHECK(gameStackActive() && onGameStack((const void*)&here) && SDL_IsMainThread());
+    CHECK(one != 0 && padProfileDevice(1) == 0 && pollSecond[0] == 0xff);
+    padTestDeviceProbe(deviceProbe);
+    SDL_JoystickID two = device("Second gamepad", 0xc0de, 0x0001, "ps4");
+    CHECK(two != 0 && two != one);
+    CHECK(deviceOpens == 0); /* not before the pump */
+    padVBlank();
+    CHECK(deviceOpens == 1 && deviceCloses == 0); /* opened once, */
+    CHECK(deviceOnGame == 0); /* off the game's stack, */
+    CHECK(deviceOffMain == 0); /* on SDL's main thread */
+    CHECK(gameStackActive() && onGameStack((const void*)&here));
+    CHECK(padProfileDevice(0) == one && padProfileDevice(1) == two && pollSecond[0] == 0x00);
+    if (devicePress()) return 1;
+    CHECK(SDL_DetachVirtualJoystick(two));
+    CHECK(deviceCloses == 0);
+    padVBlank();
+    CHECK(deviceOpens == 1 && deviceCloses == 1); /* and closed once, */
+    CHECK(deviceOnGame == 0); /* the same */
+    CHECK(deviceOffMain == 0);
+    CHECK(gameStackActive() && onGameStack((const void*)&here));
+    CHECK(padProfileDevice(0) == one && padProfileDevice(1) == 0 && pollSecond[0] == 0xff);
+    if (devicePress()) return 1;
+    CHECK(deviceOpens == 1 && deviceCloses == 1);
+    padTestDeviceProbe(NULL);
+    pollMarker = here;
+    return 0;
+}
+
 static void pollEntry(void) {
-    pollFailed = pollGame();
+    pollFailed = pollGame() || deviceGame();
 }
 #endif
 
@@ -1505,9 +1564,11 @@ int main(int argc, char** argv) {
         testSelectChord = false;
         fixtureKeys = NULL;
 #if XG_TEST_HOOKS
-        /* The same from the game's stack: the poll off it (pollGame). */
+        /* The same from the game's stack: the poll off it (pollGame), and a controller's open and close
+         * (deviceGame). */
         pollPad = xj;
         pollFirst = first;
+        pollSecond = second;
         pollFailed = 1;
         gameStackRun(pollEntry);
         CHECK(!pollFailed && !gameStackActive());

@@ -327,11 +327,24 @@ class Pair:
             ma = mem_a[oa:oa + x["size"]]
             mb = mem_b[ob:ob + y["size"]]
             cands = self.candidates(ma, mb)
+            tags = {off for p in x["parts"] if p["spec"] == "prims"
+                    for off in prim_tags(ma, p["off"], p["size"])}
+            if tags:
+                # The count byte hides a link from a 64-bit scan. Replace any ordinary hit at a tag
+                # (a zero count or a fixed layout's low half) so each link is checked once.
+                cands = [(off, v) for off, v in cands if off not in tags]
+                for off in tags:
+                    link_a = int.from_bytes(ma[off:off + 8], "little") & cn.PRIM_LINK
+                    if link_a == cn.PRIM_LINK or not self.image[0] <= link_a < self.image[1]:
+                        continue
+                    link_b = int.from_bytes(mb[off:off + 8], "little") & cn.PRIM_LINK
+                    if link_b != cn.PRIM_LINK and link_b == (link_a + self.shift) & cn.PRIM_LINK:
+                        cands.append((off, link_a))
+                cands.sort()
             if not cands:
                 continue
             lo = [p["off"] for p in x["parts"]]
             site, tname = places(x)
-            tags = {}  # a primitives part's tags (by part)
             for off, v in cands:
                 i = bisect.bisect_right(lo, off) - 1
                 p = x["parts"][i] if i >= 0 else None
@@ -354,9 +367,7 @@ class Pair:
                         self.add(label, site, f"inside {spec} slot", f"+{off:#x} = {v:#x} ({self.target(v)})")
                     continue
                 if spec == "prims":
-                    if i not in tags:
-                        tags[i] = prim_tags(ma, p["off"], p["size"])
-                    if off in tags[i]:
+                    if off in tags:
                         self.typed([("", "otag")], v, site, "prims", f"+{off:#x}")
                     else:
                         self.add(label, site, "primitive words", f"+{off:#x} = {v:#x} ({self.target(v)})")

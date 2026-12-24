@@ -18,6 +18,87 @@ import statecanon
 import statecheck
 
 
+class UnpackTest(TestCase):
+    def test_schema_distance_past_start(self):
+        text = b'{"version":"us","tag":"1234567891234567end"}'
+        data = bytearray(statecheck.schema_file(text))
+        self.assertEqual(statecheck.SCHEMA_MAGIC + struct.pack("<Q", len(text)), data[:16])
+        raw, packed = struct.unpack_from("<II", data, 16)
+        self.assertEqual((len(text), len(data) - 24), (raw, packed))
+        self.assertLess(packed, raw)
+
+        # The first token and one length byte give 32 literals, then a distance of 9.
+        self.assertEqual(15, data[24] >> 4)
+        self.assertEqual(32, 15 + data[25])
+        self.assertEqual(text[:32], data[26:58])
+        self.assertEqual(b"\x09\x00", data[58:60])
+        self.assertEqual(text, statecheck.schema_text(bytes(data)))
+
+        data[58] ^= 32
+        self.assertEqual(41, data[58])
+        with self.assertRaises(ValueError):
+            statecheck.schema_text(bytes(data))
+
+    def test_damaged_sequence(self):
+        for reason, block, raw in (
+            ("zero distance", b"\x10a\x00\x00", 5),
+            ("short distance", b"\x10a\x01", 5),
+            ("unfinished literal length", b"\xf0\xff", 270),
+            ("unfinished match length", b"\x1fa\x01\x00\xff", 275),
+        ):
+            with self.subTest(reason=reason), self.assertRaises(ValueError):
+                statecheck.unpack_block(block, raw)
+
+    def test_literal_bounds(self):
+        for reason, block, raw in (("past input", b"\x20a", 2), ("past raw", b"\x10a\x01\x00\x20bc", 6)):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, "literal length"):
+                statecheck.unpack_block(block, raw)
+
+    def test_match_past_raw(self):
+        # The last length byte takes the match one byte past the remaining space.
+        with self.assertRaisesRegex(ValueError, "match"):
+            statecheck.unpack_block(b"\x1fa\x01\x00\x01", 20)
+
+    def test_short_header(self):
+        body = statecheck.pack(b"abc")
+        for trailing in range(1, 8):
+            with self.subTest(trailing=trailing), self.assertRaises(ValueError):
+                statecheck.unpack(body + bytes(trailing), 3)
+
+    def test_invalid_block_sizes(self):
+        large = statecheck.PACK_BLOCK + 1
+        # The short packed span claims seven bytes. The six present form a valid block on their own.
+        for reason, body, size in (
+            ("short stored span", struct.pack("<II", 3, 3) + b"ab", 3),
+            ("short packed span", struct.pack("<II", 10, 7) + b"\x14a\x01\x00\x10b", 10),
+            ("packed greater than raw", struct.pack("<II", 1, 2) + b"\x10a", 1),
+            ("raw above limit", struct.pack("<II", large, large) + bytes(large), large),
+            ("past body size", statecheck.pack(b"ab") + statecheck.pack(b"cd"), 3),
+        ):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, "block sizes"):
+                statecheck.unpack(body, size)
+
+    def test_short_output(self):
+        with self.assertRaisesRegex(ValueError, "damaged block"):
+            statecheck.unpack_block(b"\x10a", 2)
+        with self.assertRaisesRegex(ValueError, "damaged body"):
+            statecheck.unpack(statecheck.pack(b"a"), 2)
+
+    def test_match_distances(self):
+        self.assertEqual(b"a" * 9 + b"b", statecheck.unpack_block(b"\x14a\x01\x00\x10b", 10))
+        self.assertEqual(b"zabcabcab", statecheck.unpack_block(b"\x41zabc\x03\x00", 9))
+        self.assertEqual(b"abcdabcd", statecheck.unpack_block(b"\x40abcd\x04\x00", 8))
+
+    def test_round_trips(self):
+        full = bytes(statecheck.PACK_BLOCK)
+        for data in (b"", b"abc", full, full + b"xyz"):
+            with self.subTest(size=len(data)):
+                packed = statecheck.pack(data)
+                if len(data) < statecheck.PACK_BLOCK:
+                    self.assertEqual(struct.pack("<II", len(data), len(data)) + data, packed)
+                self.assertEqual(data, statecheck.unpack(packed, len(data)))
+
+
 class PadScriptTest(TestCase):
     def test_releases_after_scheduled_hold(self):
         with TemporaryDirectory() as tmp, patch.object(random, "Random") as random_class:

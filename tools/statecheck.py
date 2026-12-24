@@ -92,32 +92,40 @@ FLAG_EXACT = 8  # statefile.h STATE_FLAG_EXACT
 def unpack_block(data: bytes, raw: int) -> bytes:
     out = bytearray()
     ip, n = 0, len(data)
+
+    def length(value: int) -> int:
+        nonlocal ip
+        while ip < n:
+            b = data[ip]
+            ip += 1
+            value += b
+            if b != 255:
+                return value
+        raise ValueError("unfinished length")
+
     while ip < n:
         token = data[ip]
         ip += 1
         lit = token >> 4
         if lit == 15:
-            while True:
-                b = data[ip]
-                ip += 1
-                lit += b
-                if b != 255:
-                    break
+            lit = length(lit)
+        if lit > n - ip or lit > raw - len(out):
+            raise ValueError("invalid literal length")
         out += data[ip:ip + lit]
         ip += lit
         if ip == n:
             break
+        if n - ip < 2:
+            raise ValueError("short match distance")
         dist = data[ip] | data[ip + 1] << 8
         ip += 2
         ln = (token & 15) + 4
         if (token & 15) == 15:
-            while True:
-                b = data[ip]
-                ip += 1
-                ln += b
-                if b != 255:
-                    break
-        start = len(out) - dist
+            ln = length(ln)
+        op = len(out)
+        if dist == 0 or dist > op or ln > raw - op:
+            raise ValueError("invalid match")
+        start = op - dist
         if dist >= ln:
             out += out[start:start + ln]
         else:
@@ -131,10 +139,14 @@ def unpack_block(data: bytes, raw: int) -> bytes:
 
 def unpack(data: bytes, raw_size: int) -> bytes:
     out = bytearray()
-    ip = 0
-    while ip < len(data):
+    ip, n = 0, len(data)
+    while ip < n:
+        if n - ip < 8:
+            raise ValueError("short block header")
         raw, packed = struct.unpack_from("<II", data, ip)
         ip += 8
+        if raw > PACK_BLOCK or packed > n - ip or raw > raw_size - len(out) or packed > raw:
+            raise ValueError("invalid block sizes")
         block = data[ip:ip + packed]
         ip += packed
         out += block if packed == raw else unpack_block(block, raw)

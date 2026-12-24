@@ -113,6 +113,7 @@ XG_FIELD                          developer text   a field id 0-729 (checked): t
 XG_FIXED_ADDRESSES                developer flag   the same addresses at every run (Linux: a position-independent build re-runs itself without randomisation; tools comparing memory across runs. Windows has no such switch: build with -DXG_PIE=OFF)
 XG_FIXTURE_EXIT                   tool      int    check_deb_container.py: its fixture's exit status
 XG_FIXTURE_LOG                    tool      path   check_deb_container.py: its fixture's log
+XG_FIXTURE_SIGTERM                tool      flag   check_deb_container_run.py: its fixture runtime stops itself with SIGTERM
 XG_FONT_SOURCE                    tool      path   test_damage_glyph_metadata.py: the font source to read
 XG_FPS_ADDR                       tool      int    redux_examples/fps_hook.lua: the address hooked (default PutDispEnv, US main)
 XG_FPS_QUIT_AFTER                 tool      int    redux_examples/fps_hook.lua: quit after this many seconds
@@ -246,6 +247,7 @@ XG_STATE_SCHEMA                   developer path   this build's state schema (no
 XG_STATE_SLOT_LOAD                developer text   [<vblank>:]<slot>: load the slot as F8 does
 XG_STATE_SLOT_SAVE                developer text   <vblank>:<slot>[,...]: save to the slot from that vblank
 XG_STATE_UNTYPED_SAMPLE           tool      text   gates.sh: the untyped state gate's sample (all: every case)
+XG_STUB_ARTIFACT                  tool      path   test_mingw_archive_paths.py: the file its stub build makes
 XG_STUB_LOG                       tool      path   check_dav1d_mingw.py: its stub's log
 XG_STUB_PREFIX                    tool      path   check_dav1d_mingw.py: its stub's prefix
 XG_SWEEP_LOG                      developer path   the game-side sweep collectors' lines written to this file

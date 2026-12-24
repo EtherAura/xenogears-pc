@@ -5,7 +5,8 @@
  * tables name (xgModelMorphsInside), the Gear's bone count (xgMechaBoneCount), where a part's vertices and display
  * list lie (xgModelPartInside), the Battling fighter's bones and model archive (xgBattlingSkeletonCheck), its texture
  * block (xgBattlingTextureCheck), its animations' records (xgBattlingAnimCheck) and their keys (xgBattlingKeysCheck),
- * the vertices and normals a model part's primitives name (xgModelIndicesInside). */
+ * the vertices and normals a model part's primitives name (xgModelIndicesInside), the Gear animation file's program to
+ * start (xgMechaAnimStarts), the programs it holds by their ids (xgMechaProgramThere). */
 #include "extras/files.h"
 #include "extras/sandbox.h"
 #include "common.h"
@@ -683,6 +684,51 @@ int main(void) {
     put32(mi + 72, 2 | 1 << 16);
     put32(mi + 24, 84);
     put32(mi + 28, 108);
+
+    /* (x) The Gear animation file of (j), as a model's own: its animations' table holds the keyframe slot and one program,
+     * its sound table one entry. Then the data cut short, and one or two words at a time changed. */
+    uint8_t an[40] = {0};
+    put32(an, 2); put32(an + 4, 12); put32(an + 8, 32);
+    put32(an + 12, 2); put32(an + 16, 12); put32(an + 20, 28);
+    put32(an + 24, 1); put32(an + 28, 20);
+    put32(an + 32, 1); put32(an + 36, 12);
+    check(xgMechaAnimStarts(an, 40) == 1, "(x) one program");
+    check(xgMechaAnimStarts(an, 39) == 0, "(x) sound table a byte past the data refused");
+    put32(an + 12, 1);
+    check(xgMechaAnimStarts(an, 40) == 0, "(x) no program before a sound refused");
+    check(xgMechaAnimCheck(an, 40) == 1, "(x) no program, still an animation file");
+    put32(an + 32, 0);
+    check(xgMechaAnimStarts(an, 40) == 1, "(x) no program, no sounds");
+    put32(an + 32, 1);
+    put32(an + 8, 40);
+    check(xgMechaAnimStarts(an, 40) == 1, "(x) no program, empty sound table at the data's end");
+    put32(an + 8, 32);
+    put32(an + 12, 3);
+    check(xgMechaAnimStarts(an, 40) == 1, "(x) two programs");
+    put32(an + 12, 0);
+    check(xgMechaAnimStarts(an, 40) == 0, "(x) no keyframe table refused");
+    put32(an + 12, 2);
+    put32(an, 1);
+    check(xgMechaAnimStarts(an, 40) == 0, "(x) one table refused");
+    put32(an, 2);
+
+    /* (y) The file of (x), one program and one sound, by program id. Then the data cut short, and the sounds' count or the
+     * animations' changed: an id just past the last program is fine only without sounds. */
+    check(xgMechaProgramThere(an, 40, 0) == 1, "(y) the one program");
+    check(xgMechaProgramThere(an, 40, 1) == 0, "(y) id past the program, before a sound, refused");
+    check(xgMechaProgramThere(an, 40, 0x4F) == 0, "(y) id 0x4F refused");
+    check(xgMechaProgramThere(an, 40, -1) == 0, "(y) id -1 refused");
+    check(xgMechaProgramThere(an, 39, 0) == 0, "(y) sound table a byte past the data refused");
+    put32(an + 32, 0);
+    check(xgMechaProgramThere(an, 40, 1) == 1, "(y) id past the program, no sounds");
+    check(xgMechaProgramThere(an, 40, 2) == 0, "(y) id two past the program, no sounds, refused");
+    put32(an + 32, 1);
+    put32(an + 12, 3);
+    check(xgMechaProgramThere(an, 40, 1) == 1, "(y) second of two programs");
+    check(xgMechaProgramThere(an, 40, 2) == 0, "(y) id past two programs refused");
+    put32(an + 12, 1);
+    check(xgMechaProgramThere(an, 40, 0) == 0, "(y) no program before a sound refused");
+    put32(an + 12, 2);
 
     printf("bundles: %d checks passed\n", checks);
     return 0;

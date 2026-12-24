@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import struct
 import subprocess
 import sys
 import tempfile
@@ -24,8 +25,8 @@ PICKER = "com.google.android.documentsui/com.android.documentsui.picker.PickActi
 APP = f"{PKG}/{PKG}.XgActivity"
 
 
-def line(pid: int, tag: str, msg: str, level: str = "I", tid: int | None = None) -> str:
-    return f"11-25 16:13:28.529 {pid:5d} {tid or pid:5d} {level} {tag}: {msg}"
+def line(pid: int, tag: str, msg: str, level: str = "I", tid: int | None = None, at: str = "16:13:28.529") -> str:
+    return f"11-25 {at} {pid:5d} {tid or pid:5d} {level} {tag}: {msg}"
 
 
 START = line(517, "ActivityManager", f"Start proc 3564:{PKG}/u0a174 for next-top-activity {{{PKG}/{PKG}.XgActivity}}")
@@ -80,6 +81,21 @@ class Judgement(unittest.TestCase):
     def test_anr(self):
         log = line(517, "ActivityManager", f"ANR in {PKG} ({PKG}/.XgActivity)", "E")
         self.assertEqual(len(check.crashes(log, PKG, set())), 1)
+
+    def test_own_ends(self):
+        def ends(status, at, quit_at="16:13:28.529", pid=3564, quits=True):
+            log = [line(3564, "xenogears", "xenogears: quit", at=quit_at)] if quits else []
+            return check.own_ends("\n".join([*log, line(306, "Zygote", f"Process {pid} exited cleanly ({status})", at=at)]),
+                                  {3564})
+        self.assertEqual(ends(0, "16:13:29.000"), ([], []))
+        self.assertEqual(ends(0, "16:13:31.700"), ([], []))
+        # The quit's watchdog: status 1, 3 s after the quit, over midnight too.
+        self.assertEqual(ends(1, "16:13:31.660"), ([], [3564]))
+        self.assertEqual(ends(1, "00:00:01.100", "23:59:58.000"), ([], [3564]))
+        # Any other status, one soon after the quit, and one without a quit are the app's failures.
+        for bad in (ends(1, "16:13:29.500"), ends(3, "16:13:31.660"), ends(1, "16:13:31.660", quits=False)):
+            self.assertEqual((len(bad[0]), bad[1]), (1, []))
+        self.assertEqual(ends(1, "16:13:31.660", pid=999), ([], []))  # another app's
 
     def test_game_run_lines(self):
         lib = check.library("jp", "enhanced")
@@ -387,6 +403,95 @@ class Screen(unittest.TestCase):
         start = png.index(b"IDAT") + 4
         size = int.from_bytes(png[start - 8:start - 4], "big")
         self.assertEqual(zlib.decompress(png[start:start + size]), b"\0\x01\x02\x03\x04\x05\x06" * 2)
+
+
+class FirstPicture(unittest.TestCase):
+    """The first start's screen after Back on the folder picker (Check.shown_after_back)."""
+
+    def shown(self, lit_from: float, ends_at: float = 1e9) -> tuple[list[str], str, float]:
+        clock, black, bright = Clock(), 4 * b"\x00", 4 * b"\xff"
+
+        class Emu:
+            top = back = None
+
+            def screen(self):
+                body = bright if clock.now >= lit_from else black
+                return struct.pack("<4I", 10, 10, 1, 0) + 100 * body
+
+            def pid(self, package):
+                return 3564 if clock.now < ends_at else None
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(check, "time", clock), \
+                mock.patch.object(check, "close_picker", lambda *args, **kw: (True, [])):
+            c = object.__new__(check.Check)
+            c.package, c.work = PKG, Path(tmp)
+            problems, note = c.shown_after_back(Emu(), "xg-check-a13")
+            self.assertTrue((Path(tmp) / "xg-check-a13-first-start-back.png").is_file())
+        return problems, note, clock.now
+
+    def test_lit_at_once(self):
+        problems, note, took = self.shown(0)
+        self.assertEqual((problems, took), ([], check.SHOWN_WAIT))
+        self.assertIn("100% of the screen lit", note)
+
+    def test_lit_late(self):
+        problems, _, took = self.shown(16)
+        self.assertEqual(problems, [])
+        self.assertLess(took, 20)
+
+    def test_never_lit(self):
+        problems, _, took = self.shown(1e9)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("the game drew nothing", problems[0])
+        self.assertLessEqual(took, check.SHOWN_LIMIT + 2)
+
+    def test_ended_while_black(self):
+        problems, _, took = self.shown(1e9, ends_at=9)
+        self.assertEqual(problems[0], "the app ended after Back on the folder picker")
+        self.assertLess(took, 12)
+
+
+class Start(unittest.TestCase):
+    """Check.start: straight into the game, or through the crash report a late quit before it left."""
+
+    def begun(self, before: str) -> tuple[int | None, list[str]]:
+        clock, did = Clock(), []
+        report = "exited cleanly (1)" in before
+
+        class Emu:
+            def log(self):
+                return before
+
+            def shell(self, command, timeout=60):
+                did.append(command.split()[1])
+
+            def adb_run(self, *args, timeout=120):
+                did.append(args[0])
+
+            def top(self):
+                shown = report and "back" not in did and clock.now >= 1
+                return f"{PKG}/{PKG}{check.REPORT_ACTIVITY}" if shown else f"{PKG}/{PKG}.XgActivity"
+
+            def back(self):
+                did.append("back")
+
+            def pid(self, package):
+                return 5489 if not report or "back" in did else 5469
+
+        c = object.__new__(check.Check)
+        c.package, c.activity = PKG, f"{PKG}.XgActivity"
+        with mock.patch.object(check, "time", clock), mock.patch.object(check, "say", lambda text: None):
+            return c.start(Emu()), did
+
+    def test_straight(self):
+        for before in ("", START + "\n" + line(3564, "xenogears", "xenogears: quit") + "\n"
+                       + line(306, "Zygote", "Process 3564 exited cleanly (0)")):
+            self.assertEqual(self.begun(before), (5489, ["force-stop", "logcat", "start"]))
+
+    def test_after_a_late_quit(self):
+        before = "\n".join([START, line(3564, "xenogears", "xenogears: quit"),
+                            line(306, "Zygote", "Process 3564 exited cleanly (1)", at="16:13:31.660")])
+        self.assertEqual(self.begun(before), (5489, ["force-stop", "logcat", "start", "back"]))
 
 
 class Validation(unittest.TestCase):

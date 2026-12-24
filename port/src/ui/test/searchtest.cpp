@@ -856,8 +856,46 @@ void checkGameplayMouseAfterMenu() {
     });
 }
 
-void checkTouchAfterExtras() {
-    withMenuWindow([](SDL_Window* window) {
+struct MenuTouch {
+    SDL_Window* window;
+    std::string label;
+    ImVec2 size = ImGui::GetIO().DisplaySize; // F1 uses pixels, SDL's mouse uses window coordinates.
+    float density = SDL_GetWindowPixelDensity(window);
+    const char* confirm = padConfirmButton();
+    bool circle = strcmp(confirm, "circle") == 0;
+    Uint16 bit = circle ? 0x0020 : 0x0040;
+
+    void check(bool ok, const char* description) const {
+        expect(ok, (label + description).c_str());
+    }
+
+    void pushTouch(SDL_EventType type, SDL_FingerID id, ImVec2 point) const {
+        // SDL sends the touch's mouse button before the finger event.
+        if (type != SDL_EVENT_FINGER_MOTION) {
+            SDL_Event mouse{};
+            mouse.type = type == SDL_EVENT_FINGER_DOWN ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+            mouse.button.windowID = SDL_GetWindowID(window);
+            mouse.button.which = SDL_TOUCH_MOUSEID;
+            mouse.button.button = SDL_BUTTON_LEFT;
+            mouse.button.down = type == SDL_EVENT_FINGER_DOWN;
+            mouse.button.x = point.x / density;
+            mouse.button.y = point.y / density;
+            check(SDL_PushEvent(&mouse), mouse.button.down ? "queue touch mouse down" : "queue touch mouse up");
+        }
+        SDL_Event finger{};
+        finger.type = type;
+        finger.tfinger.windowID = SDL_GetWindowID(window);
+        finger.tfinger.fingerID = id;
+        finger.tfinger.x = point.x / size.x;
+        finger.tfinger.y = point.y / size.y;
+        check(SDL_PushEvent(&finger), type == SDL_EVENT_FINGER_DOWN ? "queue finger down" :
+                                      type == SDL_EVENT_FINGER_UP ? "queue finger up" : "queue finger motion");
+    }
+};
+
+template <typename Check>
+void withTouchConfirm(const char* label, Check check) {
+    withMenuWindow([&](SDL_Window* window) {
         using namespace menu;
         std::optional<std::string> previous;
         if (const char* value = settingsGet("touch_pad")) previous = value;
@@ -865,78 +903,131 @@ void checkTouchAfterExtras() {
         resetSearchTestMenu();
         searchTestMenuFrame(window);
 
-        const char* confirm = padConfirmButton();
-        const bool circle = strcmp(confirm, "circle") == 0;
-        const int kind = circle ? TOUCH_CIRCLE : TOUCH_CROSS;
-        const Uint16 bit = circle ? 0x0020 : 0x0040;
-        const ImVec2 size = ImGui::GetIO().DisplaySize;
+        const MenuTouch touch{window, label};
+        touch.check(uiIsOpen() && touchShown(), "F1 is open with the touch pad shown");
+        const int kind = touch.circle ? TOUCH_CIRCLE : TOUCH_CROSS;
         TouchControl controls[32];
-        const int n = touchControls(controls, IM_COUNTOF(controls), size.x, size.y);
+        const int n = touchControls(controls, IM_COUNTOF(controls), touch.size.x, touch.size.y);
         const auto* button = std::find_if(controls, controls + n, [kind](const TouchControl& c) {
             return c.kind == kind;
         });
-        expect(button != controls + n, "find the touch pad's confirm button");
+        touch.check(button != controls + n, "find the touch pad's confirm button");
         if (button != controls + n) {
-            auto pushTouch = [&](SDL_EventType type, SDL_FingerID id) {
-                // SDL sends the touch's mouse press before the finger lands.
-                if (type != SDL_EVENT_FINGER_MOTION) {
-                    SDL_Event mouse{};
-                    mouse.type = type == SDL_EVENT_FINGER_DOWN ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
-                    mouse.button.windowID = SDL_GetWindowID(window);
-                    mouse.button.which = SDL_TOUCH_MOUSEID;
-                    mouse.button.button = SDL_BUTTON_LEFT;
-                    mouse.button.down = type == SDL_EVENT_FINGER_DOWN;
-                    mouse.button.x = button->x;
-                    mouse.button.y = button->y;
-                    expect(SDL_PushEvent(&mouse), "queue the touch's mouse button");
-                }
-                SDL_Event finger{};
-                finger.type = type;
-                finger.tfinger.windowID = SDL_GetWindowID(window);
-                finger.tfinger.fingerID = id;
-                finger.tfinger.x = button->x / size.x;
-                finger.tfinger.y = button->y / size.y;
-                expect(SDL_PushEvent(&finger), "queue the finger on confirm");
-            };
-            pushTouch(SDL_EVENT_FINGER_DOWN, 1);
+            const ImVec2 point(button->x, button->y);
+            touch.pushTouch(SDL_EVENT_FINGER_DOWN, 1, point);
             searchTestMenuFrame(window);
-            expect(touchButtonHeld(confirm) && touchVBlank() == bit, "touch holds confirm before Extras");
-            expect(ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown) && !ImGui::GetIO().MouseDown[0],
-                   "F1 receives confirm without a mouse click");
-
-            // Extras owns the events until this handoff. F1 saw no release.
-            SDL_CaptureMouse(true);
-            if (!(SDL_GetWindowFlags(window) & SDL_WINDOW_MOUSE_CAPTURE))
-                printf("Dummy window could not establish mouse capture before the handoff\n");
-            searchTestRestoreInputAfterExtras();
-            expect(!touchButtonHeld(confirm), "return from Extras releases F1 touch confirm");
-            expect(touchVBlank() == 0, "return from Extras leaves the gameplay touch pad neutral");
-            expect(!(SDL_GetWindowFlags(window) & SDL_WINDOW_MOUSE_CAPTURE), "return from Extras leaves no mouse capture");
-
-            pushTouch(SDL_EVENT_FINGER_MOTION, 1);
-            padPumpEvents();
-            expect(!touchButtonHeld(confirm) && touchVBlank() == 0, "late motion cannot press confirm again");
-            pushTouch(SDL_EVENT_FINGER_UP, 1);
-            padPumpEvents();
-            expect(!touchButtonHeld(confirm) && touchVBlank() == 0, "late release leaves the touch pad neutral");
-
-            pushTouch(SDL_EVENT_FINGER_DOWN, 2);
-            searchTestMenuFrame(window);
-            expect(touchButtonHeld(confirm) && touchVBlank() == bit && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false),
-                   "the first fresh touch after Extras presses confirm in F1");
-            pushTouch(SDL_EVENT_FINGER_UP, 2);
-            searchTestMenuFrame(window);
-            expect(!touchButtonHeld(confirm) && touchVBlank() == 0 && !ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown),
-                   "lifting the fresh finger releases confirm");
+            touch.check(touchButtonHeld(touch.confirm) && touchVBlank() == touch.bit, "touch holds confirm");
+            touch.check(ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown), "F1 receives confirm");
+            touch.check(!ImGui::IsAnyMouseDown(), "confirm sends no mouse click to ImGui");
+            check(touch, point);
         }
         pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
         pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
-        expect(searchTestToggleFrame(window) == -1 && touchVBlank() == 0, "F1 closes with no touch input held");
+        touch.check(searchTestToggleFrame(window) == -1 && touchVBlank() == 0, "F1 closes with no touch input held");
         uiVulkanShutdown(); // Free the touch pad's draw list before the dummy ImGui context goes away.
         resetSearchTestMenu();
+        touchSetMode(0); // Leave no fingers for the next case even if a release failed.
         if (previous) settingsSet("touch_pad", previous->c_str());
         else settingsUnset("touch_pad");
     });
+}
+
+void checkTouchAfterExtras() {
+    withTouchConfirm("F1 Extras - ", [](const MenuTouch& touch, ImVec2 point) {
+        using namespace menu;
+        SDL_Window* window = touch.window;
+        const char* confirm = touch.confirm;
+        // Extras owns the events until this handoff. F1 saw no release.
+        SDL_CaptureMouse(true);
+        if (!(SDL_GetWindowFlags(window) & SDL_WINDOW_MOUSE_CAPTURE))
+            printf("Dummy window could not establish mouse capture before the handoff\n");
+        searchTestRestoreInputAfterExtras();
+        expect(!touchButtonHeld(confirm), "return from Extras releases F1 touch confirm");
+        expect(touchVBlank() == 0, "return from Extras leaves the gameplay touch pad neutral");
+        expect(!(SDL_GetWindowFlags(window) & SDL_WINDOW_MOUSE_CAPTURE), "return from Extras leaves no mouse capture");
+
+        touch.pushTouch(SDL_EVENT_FINGER_MOTION, 1, point);
+        padPumpEvents();
+        expect(!touchButtonHeld(confirm) && touchVBlank() == 0, "late motion cannot press confirm again");
+        touch.pushTouch(SDL_EVENT_FINGER_UP, 1, point);
+        padPumpEvents();
+        expect(!touchButtonHeld(confirm) && touchVBlank() == 0, "late release leaves the touch pad neutral");
+
+        touch.pushTouch(SDL_EVENT_FINGER_DOWN, 2, point);
+        searchTestMenuFrame(window);
+        expect(touchButtonHeld(confirm) && touchVBlank() == touch.bit &&
+                   ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false),
+               "the first fresh touch after Extras presses confirm in F1");
+        touch.pushTouch(SDL_EVENT_FINGER_UP, 2, point);
+        searchTestMenuFrame(window);
+        expect(!touchButtonHeld(confirm) && touchVBlank() == 0 && !ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown),
+               "lifting the fresh finger releases confirm");
+    });
+}
+
+void checkTouchAfterLifecycle() {
+    for (bool background : {false, true}) {
+        const char* label = background ? "F1 background - " : "F1 focus loss - ";
+        withTouchConfirm(label, [background](const MenuTouch& touch, ImVec2) {
+            using namespace menu;
+            SDL_Window* window = touch.window;
+            auto push = [&](SDL_EventType type, const char* description) {
+                SDL_Event event{};
+                event.type = type;
+                if (!background) event.window.windowID = SDL_GetWindowID(window);
+                touch.check(SDL_PushEvent(&event), description);
+            };
+            // The old finger and its mouse never lift. Resume before drawing again.
+            if (background) {
+                push(SDL_EVENT_WILL_ENTER_BACKGROUND, "queue will enter background");
+                push(SDL_EVENT_DID_ENTER_BACKGROUND, "queue did enter background");
+                padPumpEvents();
+                push(SDL_EVENT_WILL_ENTER_FOREGROUND, "queue will enter foreground");
+                push(SDL_EVENT_DID_ENTER_FOREGROUND, "queue did enter foreground");
+            } else {
+                push(SDL_EVENT_WINDOW_FOCUS_LOST, "queue focus lost");
+                padPumpEvents();
+                push(SDL_EVENT_WINDOW_FOCUS_GAINED, "queue focus gained");
+            }
+            auto draw = [&] {
+                searchTestMenuFrame(window);
+                // ImGui can spread queued events over several frames.
+                for (int i = 0; i < 3 && GImGui->InputEventsQueue.Size; ++i) searchTestMenuFrame(window);
+            };
+            draw();
+            touch.check(!touchButtonHeld(touch.confirm), "resume releases touch confirm");
+            touch.check(touchVBlank() == 0, "resume leaves the gameplay touch pad neutral");
+            touch.check(!ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown), "resume releases F1 confirm");
+
+            // The empty left margin, clear of even the controls' hit margins.
+            const ImVec2 point(2, floorf(touch.size.y / 3));
+            TouchControl controls[32];
+            const int n = touchControls(controls, IM_COUNTOF(controls), touch.size.x, touch.size.y);
+            const bool offPad = std::none_of(controls, controls + n, [point](const TouchControl& c) {
+                return fabsf(point.x - c.x) <= c.w && fabsf(point.y - c.y) <= c.h;
+            });
+            touch.check(offPad, "fresh click is outside every touch control");
+            if (!offPad) return;
+
+            const ImGuiIO& io = ImGui::GetIO();
+            SDL_Event motion{};
+            motion.type = SDL_EVENT_MOUSE_MOTION;
+            motion.motion.windowID = SDL_GetWindowID(window);
+            motion.motion.which = SDL_TOUCH_MOUSEID;
+            motion.motion.x = point.x / touch.density;
+            motion.motion.y = point.y / touch.density;
+            touch.check(SDL_PushEvent(&motion), "queue buttonless touch mouse motion");
+            draw();
+            touch.check(io.MousePos.x == point.x && io.MousePos.y == point.y && !io.MouseDown[0],
+                        "ImGui receives the buttonless motion at the fresh click point");
+            touch.pushTouch(SDL_EVENT_FINGER_DOWN, 2, point);
+            draw();
+            touch.check(io.MouseDown[0], "ImGui receives the fresh touch mouse press");
+            touch.pushTouch(SDL_EVENT_FINGER_UP, 2, point);
+            draw();
+            touch.check(!io.MouseDown[0], "ImGui receives the fresh touch mouse release");
+        });
+    }
 }
 
 void checkExtrasReopenKeys() {
@@ -2658,6 +2749,7 @@ int main(int argc, char** argv) {
         checkAltEnterRelease();
         checkGameplayMouseAfterMenu();
         checkTouchAfterExtras();
+        checkTouchAfterLifecycle();
         checkExtrasReopenKeys();
         checkHeldMenuArrow();
         checkHeldTriangleKeyAfterBind();
@@ -2686,6 +2778,7 @@ int main(int argc, char** argv) {
     checkAltEnterRelease();
     checkGameplayMouseAfterMenu();
     checkTouchAfterExtras();
+    checkTouchAfterLifecycle();
     checkExtrasReopenKeys();
     checkHeldMenuArrow();
     checkHeldTriangleKeyAfterBind();

@@ -41,12 +41,18 @@ int xgBattleFxModelSafe(const uint8_t* data, int size, int pc) {
             if (index >= vertices) return 0;
         }
         if (lit) {
+            /* Types 0 to 2 carry one normal, type 5 one per corner; 3, 4, 6
+             * and 7 have colours or a UV at those offsets. The game takes
+             * type 4's first vertex index from 16, not the table's 18: it is
+             * held only to the file's end, as the game may read past the
+             * declared vertices. */
             int start = (type & 1) ? 16 : 8;
-            int normals = (type & 4) ? n : 1;
+            int normals = type == 5 ? 3 : type < 3 ? 1 : 0;
             for (int j = 0; j < normals; j++) {
                 int pos = start + j * 4;
                 if (pos + 2 > length || normal + 8LL * rd16(p + pos) > size - 8) return 0;
             }
+            if (type == 4 && v + 8LL * rd16(p + 16) > size - 8) return 0;
         }
         packet += length;
     }
@@ -75,6 +81,15 @@ int xgBattleFxBundle(const uint8_t* data, int size) {
     if (c <= f || c > (uint32_t)size - 4 || f + 2 + 2 * (uint32_t)frames > c) return 0;
     int colours = rd16(data + c) * 16, palettes = rd16(data + c + 2) + 1;
     return colours <= 1024 && (colours == 0 || (uint32_t)(size - c - 4) / (2u * colours) >= (uint32_t)palettes);
+}
+
+/* The game reads a u16 at the animations' offset when it sets the bank up,
+ * and the frames' header, a u16 too, for each sprite spawned from it. Only
+ * those two must lie inside the file: it never reads this bank's palette. */
+int xgSpriteEffectsBank(const uint8_t* data, int size) {
+    if (!data || size < 16) return 0;
+    uint32_t last = (uint32_t)size - 2; /* size >= 16: no wrap */
+    return rd32(data + 4) <= last && rd32(data + 8) <= last;
 }
 
 int xgSpriteHeaderRead(const uint8_t* data, int size, int nativeEffects, int enemyPalette, XgSpriteHeader* out) {

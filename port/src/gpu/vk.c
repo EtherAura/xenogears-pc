@@ -4367,7 +4367,7 @@ static int64_t resPlaceSample(const TextureSample* s, size_t pixels, int kind,
             f->mipJobs = n;
             f->mipJobCap = cap;
         }
-        f->mipJobs[f->mipJobCount++] = (typeof(f->mipJobs[0])){
+        f->mipJobs[f->mipJobCount++] = (__typeof__(f->mipJobs[0])){
             .srcOffset = (uint32_t)baseOffset,
             .dstOffset = offset,
             .palOffset = palOffset,

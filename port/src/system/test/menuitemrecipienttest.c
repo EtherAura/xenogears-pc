@@ -30,6 +30,12 @@ s32 statusScreenHpPositionX = 120, statusScreenHpPositionY = 63;
 s32 statusScreenMaxHpPositionX = 204, statusScreenMaxHpPositionY = 74;
 s32 statusScreenMpPositionX = 137, statusScreenMpPositionY = 101;
 s32 statusScreenMaxMpPositionX = 223, statusScreenMaxMpPositionY = 127;
+s32 statusScreenLevelPositionX = 112, statusScreenLevelPositionY = 33;
+s32 statusScreenLevel2PositionX = 153, statusScreenLevel2PositionY = 47;
+s32 statusScreenExpPositionX = 90, statusScreenExpPositionY = 86;
+s32 statusScreenExp2PositionX = 171, statusScreenExp2PositionY = 98;
+s32 statusScreenExpToNextPositionX = 132, statusScreenExpToNextPositionY = 113;
+s32 statusScreenExpToNext2PositionX = 205, statusScreenExpToNext2PositionY = 129;
 s32 statusScreenWeightPositionX = 180, statusScreenWeightPositionY = 137;
 
 s32 setupStatusMenuForCharacter3Sub2Sub0String[] = {
@@ -54,6 +60,9 @@ void setStatDigitsColor(POLY_FT4* polys, u8 mode, u8 count, u8 odd);
 void setupStatsPolyG4(POLY_G4* polys, u8 mode);
 void setupStatusScreenHp(u8 slot, u8 isGear);
 void setupStatusScreenMp(u8 slot, u8 isGear);
+void setupStatusScreenLevel(u8 slot, u8 isGear);
+void setupStatusScreenExperience(u8 slot, u8 isGear);
+void setupStatusScreenXp(u8 slot, u8 isGear);
 void setupStatusScreenWeight(u8 slot, u8 isGear);
 
 static int checks;
@@ -99,7 +108,7 @@ static const struct {
 
 enum {
     GLYPH_COUNT = sizeof(expectedGlyphs) / sizeof(expectedGlyphs[0]),
-    MAX_GLYPH_CALLS = 5 + 5 + 4 + 4,
+    MAX_GLYPH_CALLS = 1 + 2 + 8 + 3 + 7 + 1,
 };
 static GlyphCall glyphCalls[MAX_GLYPH_CALLS];
 static int glyphCallCount;
@@ -108,7 +117,10 @@ static int glyphCallCount;
 static POLY_FT4 statusGlyphPoly(int i) {
     s16 x = 96 + 6 * i;
     s16 y = 77 + 4 * i;
-    return (POLY_FT4){ .x0 = x, .y0 = y, .x1 = x + 3 + i, .y3 = y + 24 - i };
+    return (POLY_FT4){
+        .code = 0x2D, .r0 = 71, .g0 = 83, .b0 = 95,
+        .x0 = x, .y0 = y, .x1 = x + 3 + i, .y3 = y + 24 - i,
+    };
 }
 
 /* Use the full piece index so bounds never repeat after 256 pieces. */
@@ -282,6 +294,8 @@ static int checkStatsPolyG4(void) {
     return 0;
 }
 
+static const POLY_FT4 levelGreen = { .code = 0x2C, .r0 = 0, .g0 = 128, .b0 = 0 };
+
 static int checkLevelPoly(const POLY_FT4* poly, const POLY_FT4* expected) {
     CHECK(poly->code == expected->code);
     CHECK(poly->r0 == expected->r0);
@@ -294,7 +308,6 @@ static int checkInfoCardBuffer(int buffer) {
     enum { X = 30 + 7, Y = 58 - 5 };
     static u32 fonts[2];
     static const POLY_FT4 seed = { .code = 0x2D, .r0 = 1, .g0 = 2, .b0 = 3 };
-    static const POLY_FT4 green = { .code = 0x2C, .r0 = 0, .g0 = 128, .b0 = 0 };
     MenuContext_33C* flags = gMenuContext->m33C_drawFlags;
 
     /* Fractional offsets truncate toward zero on both axes. */
@@ -355,7 +368,7 @@ static int checkInfoCardBuffer(int buffer) {
     CHECK(flags->m0_isInfoCardEnabled[2] == 1);
     for (int i = 0; i < 3; i++) {
         for (int b = 0; b < 2; b++) {
-            const POLY_FT4* expected = i < 2 && b == buffer ? &green : &seed;
+            const POLY_FT4* expected = i < 2 && b == buffer ? &levelGreen : &seed;
             CHECK(checkLevelPoly(&card.m910_LevelPolys[i][b], &seed) == 0);
             CHECK(checkLevelPoly(&card.mA00_Level2Polys[i][b], expected) == 0);
         }
@@ -413,7 +426,7 @@ static int checkCharacterInfoCard(void) {
 
 typedef struct {
     int length, y;
-    struct { int digit, x; } glyphs[5];
+    struct { int digit, x; } glyphs[8];
 } StatusRow;
 
 static int checkStatusVerts(const SVECTOR v[4], POLY_FT4 p) {
@@ -425,6 +438,7 @@ static int checkStatusVerts(const SVECTOR v[4], POLY_FT4 p) {
 }
 
 typedef struct {
+    int capacity;
     POLY_FT4 (*polys)[2];
     SVECTOR (*verts)[4];
     u8* length;
@@ -432,8 +446,8 @@ typedef struct {
 
 static u32 statusFonts[2];
 static const POLY_FT4 statusSeed[2] = {
-    { .x0 = 17, .y0 = 28, .x1 = 51, .y3 = 61 },
-    { .x0 = 23, .y0 = 34, .x1 = 59, .y3 = 73 },
+    { .code = 0x2D, .r0 = 1, .g0 = 2, .b0 = 3, .x0 = 17, .y0 = 28, .x1 = 51, .y3 = 61 },
+    { .code = 0x2D, .r0 = 4, .g0 = 5, .b0 = 6, .x0 = 23, .y0 = 34, .x1 = 59, .y3 = 73 },
 };
 static const SVECTOR unusedVerts[4] = { { 1, 2, 3, 4 }, { 5, 6, 7, 8 }, { 9, 10, 11, 12 }, { 13, 14, 15, 16 } };
 
@@ -442,7 +456,7 @@ static void seedStatusRows(int buffer, const StatusOutput* rows, int count) {
     gMenuContext->m308_oddOrEven = buffer;
     for (int r = 0; r < count; r++) {
         *rows[r].length = 1;
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < rows[r].capacity; i++) {
             memcpy(rows[r].polys[i], statusSeed, sizeof(statusSeed));
             memcpy(rows[r].verts[i], unusedVerts, sizeof(unusedVerts));
         }
@@ -455,8 +469,9 @@ static int checkStatusRows(int buffer, const StatusOutput* rows, int count, cons
     CHECK(glyphCallCount <= MAX_GLYPH_CALLS);
     for (int r = 0; r < count; r++) {
         const StatusRow* row = &expected[r];
+        CHECK(row->length <= rows[r].capacity);
         CHECK(*rows[r].length == row->length);
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < rows[r].capacity; i++) {
             POLY_FT4* pair = rows[r].polys[i];
             CHECK(memcmp(&pair[1 - buffer], &statusSeed[1 - buffer], sizeof(*pair)) == 0);
             if (i >= row->length) {
@@ -473,7 +488,9 @@ static int checkStatusRows(int buffer, const StatusOutput* rows, int count, cons
             CHECK(call->font == &statusFonts[buffer]);
             CHECK(call->buffer == buffer);
             CHECK(call->scale == 0x1000);
-            CHECK(checkStatusVerts(rows[r].verts[i], statusGlyphPoly(index)) == 0);
+            POLY_FT4 p = statusGlyphPoly(index);
+            CHECK(checkLevelPoly(&pair[buffer], rows[r].polys == statusCard.mBE0_level2 ? &levelGreen : &p) == 0);
+            CHECK(checkStatusVerts(rows[r].verts[i], p) == 0);
             index++;
         }
     }
@@ -483,10 +500,10 @@ static int checkStatusRows(int buffer, const StatusOutput* rows, int count, cons
 
 static int checkStatusBuffer(u8 slot, u8 isGear, int buffer, const StatusRow expected[4]) {
     static const StatusOutput rows[] = {
-        { statusCard.m1630_hp,    statusCard.m2780_hpVerts,    &statusCard.m2AE7_hpLength },
-        { statusCard.m17C0_maxHp, statusCard.m2820_maxHpVerts, &statusCard.m2AE8_maxHpLength },
-        { statusCard.m1950_mp,    statusCard.m28C0_mpVerts,    &statusCard.m2AE9_mpLength },
-        { statusCard.m1AE0_maxMp, statusCard.m2960_maxMpVerts, &statusCard.m2AEA_maxMpLength },
+        { 5, statusCard.m1630_hp,    statusCard.m2780_hpVerts,    &statusCard.m2AE7_hpLength },
+        { 5, statusCard.m17C0_maxHp, statusCard.m2820_maxHpVerts, &statusCard.m2AE8_maxHpLength },
+        { 5, statusCard.m1950_mp,    statusCard.m28C0_mpVerts,    &statusCard.m2AE9_mpLength },
+        { 5, statusCard.m1AE0_maxMp, statusCard.m2960_maxMpVerts, &statusCard.m2AEA_maxMpLength },
     };
     seedStatusRows(buffer, rows, 4);
     setupStatusScreenHp(slot, isGear);
@@ -494,9 +511,43 @@ static int checkStatusBuffer(u8 slot, u8 isGear, int buffer, const StatusRow exp
     return checkStatusRows(buffer, rows, 4, expected);
 }
 
+static int checkStatusLevelsAndExperience(u8 slot, u8 isGear, int buffer) {
+    static const StatusOutput rows[] = {
+        { 3, statusCard.mAF0_level,       statusCard.m2300_levelVerts,       &statusCard.m2AE1_levelLength },
+        { 3, statusCard.mBE0_level2,      statusCard.m2360_level2Verts,      &statusCard.m2AE2_level2Length },
+        { 8, statusCard.mCD0_experience,  statusCard.m23C0_experienceVerts,  &statusCard.m2AE3_CD0Length },
+        { 8, statusCard.mF50_experience2, statusCard.m24C0_experience2Verts, &statusCard.m2AE4_F50Length },
+        { 7, statusCard.m11D0_xp,         statusCard.m25C0_xpVerts,          &statusCard.m2AE5_xpLength },
+        { 7, statusCard.m1400_xp2,        statusCard.m26A0_xp2Verts,         &statusCard.m2AE6_xp2Length },
+    };
+    /* Leading blanks keep their columns. Gear moves all six rows left by 24. */
+    static const StatusRow character[] = {
+        { 1,  33, { { 6, 128 } } },
+        { 2,  47, { { 4, 161 }, { 2, 169 } } },
+        { 8,  86, { { 1, 90 }, { 2, 98 }, { 3, 106 }, { 4, 114 }, { 0, 122 }, { 5, 130 }, { 6, 138 }, { 7, 146 } } },
+        { 3,  98, { { 9, 211 }, { 0, 219 }, { 2, 227 } } },
+        { 7, 113, { { 1, 132 }, { 0, 140 }, { 0, 148 }, { 2, 156 }, { 0, 164 }, { 0, 172 }, { 3, 180 } } },
+        { 1, 129, { { 0, 253 } } },
+    };
+    static const StatusRow gear[] = {
+        { 1,  33, { { 6, 104 } } },
+        { 2,  47, { { 4, 137 }, { 2, 145 } } },
+        { 8,  86, { { 1, 66 }, { 2, 74 }, { 3, 82 }, { 4, 90 }, { 0, 98 }, { 5, 106 }, { 6, 114 }, { 7, 122 } } },
+        { 3,  98, { { 9, 187 }, { 0, 195 }, { 2, 203 } } },
+        { 7, 113, { { 1, 108 }, { 0, 116 }, { 0, 124 }, { 2, 132 }, { 0, 140 }, { 0, 148 }, { 3, 156 } } },
+        { 1, 129, { { 0, 229 } } },
+    };
+
+    seedStatusRows(buffer, rows, 6);
+    setupStatusScreenLevel(slot, isGear);
+    setupStatusScreenExperience(slot, isGear);
+    setupStatusScreenXp(slot, isGear);
+    return checkStatusRows(buffer, rows, 6, isGear ? gear : character);
+}
+
 static int checkStatusWeight(u8 slot, u8 isGear, int buffer, const StatusRow* expected) {
     static const StatusOutput row = {
-        statusCard.m1C70_weight, statusCard.m2A00_weightVerts, &statusCard.m2AEB_1C70Length,
+        5, statusCard.m1C70_weight, statusCard.m2A00_weightVerts, &statusCard.m2AEB_1C70Length,
     };
     seedStatusRows(buffer, &row, 1);
     setupStatusScreenWeight(slot, isGear);
@@ -549,7 +600,9 @@ static int checkStatusDigits(void) {
     };
 
     gameState.m26C_party[SLOT] = (GameStateCharacter){
+        .m3C_experience = 7654, .m40_experience2 = 54321, .m44_expToNextLevel = 876, .m48_expToNextLevel2 = 54,
         .m4C_HP = 2, .m4E_MaxHP = 65, .m50_MP = 6, .m52_MaxMP = 8,
+        .m62_Level = 35, .m63_Level2 = 8,
         .m77_baseWeight = 54, .m78_weightGain = 2, .m79_weightTenths = 3, .mA0_gearNum = SLOT,
     };
     gameState.m978_gears[SLOT] = (GameStateGear){
@@ -561,6 +614,14 @@ static int checkStatusDigits(void) {
 
     gMenuContext = &ctx;
     for (int buffer = 0; buffer < 2; buffer++) {
+        gameState.m26C_party[MEMBER] = (GameStateCharacter){
+            .m3C_experience = 12340567, .m40_experience2 = 902,
+            .m44_expToNextLevel = 1002003, .m48_expToNextLevel2 = 0,
+            .m62_Level = 6, .m63_Level2 = 42, .mA0_gearNum = GEAR,
+        };
+        CHECK(checkStatusLevelsAndExperience(SLOT, 0, buffer) == 0);
+        CHECK(checkStatusLevelsAndExperience(SLOT, 1, buffer) == 0);
+
         gameState.m26C_party[MEMBER] = (GameStateCharacter){
             .m4C_HP = 7, .m4E_MaxHP = 40, .m50_MP = 3, .m52_MaxMP = 9, .mA0_gearNum = GEAR,
         };

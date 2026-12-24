@@ -12,10 +12,10 @@ headless, on KVM) once the system has finished starting, and starts it:
 
   first start   as a player's: no options and nothing chosen yet (the app opens the system's folder
                 picker). The app must still be running FIRST_WAIT seconds later, with no crash; then
-                Back on the picker, and SHOWN_WAIT seconds later the screen must not be black (at
-                least LIT_MIN of its pixels lit, a screenshot beside the log): the game thread starts
-                behind the picker, and a start that made no window surface there drew nothing after
-                Back for the whole run (xg-xkgl7), which its logs did not show.
+                Back on the picker, and SHOWN_WAIT seconds later (within SHOWN_LIMIT on a slow machine) the
+                screen must not be black (at least LIT_MIN of its pixels lit, a screenshot beside the
+                log): the game thread starts behind the picker, and a start that made no window surface
+                there drew nothing after Back for the whole run (xg-xkgl7), which its logs did not show.
   runs          region:engine (by default every one the APK carries, for the regions given a disc:
                 us:original, us:enhanced, jp:original, jp:enhanced), no settings file, no BIOS, the
                 update check off. On a "game" AVD with the region's Disc 1 in the app's own folder and
@@ -142,7 +142,9 @@ THEME_OVERLAY = "com.android.shell:xgcheck"  # Emulator.make_theme_overlay
 # the boot only waits.
 THEME_SDK = 31
 FIRST_WAIT = 15      # seconds the first start must live
-SHOWN_WAIT = 5       # seconds after Back on the first start's picker before its screenshot
+SHOWN_WAIT = 5       # seconds after Back on the first start's picker before its first screenshot
+SHOWN_LIMIT = 40     # seconds after that Back by which the screen must be lit: the graphics alone took 16 s to
+                     # prepare on a loaded machine, and the picture came right after a screenshot at 5 s
 LIT_LEVEL = 16       # a pixel is lit when a colour channel is above this (0..255)
 LIT_MIN = 0.02       # of the screen's pixels at least, lit after that Back (xg-xkgl7: the setup screen
                      # lit about 57% of them, the black screen none)
@@ -314,6 +316,37 @@ def relaunched(log: str, pids: set[int]) -> list[str]:
     which no app can take), and SDL ends the game when its activity is destroyed."""
     return [f"{tag}: {msg} (the activity was made again after a configuration change; SDL ended the game)"
             for pid, tag, msg in parse(log) if tag == "SDL" and msg == "activity finished" and pid in pids]
+
+
+# The end of a process of its own: Android's zygote names its status. quit.c's watchdog ends a quit that takes
+# longer than QUIT_GRACE_MS with status 1, which the app's next start reports as a crash (CrashReport.java): an
+# emulator's display can hold a frame for 3 s (its composer's fence wait), and one in the quit is enough.
+QUIT_LATE = 2.8      # seconds from "xenogears: quit" to such an end, at least (the watchdog looks every 0.1 s)
+STAMP = re.compile(r"^\S+\s+(\d+):(\d+):(\d+\.\d+)\s")
+ENDED = re.compile(r"Process (\d+) exited cleanly \((\d+)\)$")
+
+
+def own_ends(log: str, pids: set[int]) -> tuple[list[str], list[int]]:
+    """The ends of these processes with a status other than 0: (problems, those the quit's watchdog ended:
+    status 1, QUIT_LATE after the game's own "xenogears: quit")."""
+    quits, problems, late = {}, [], []
+    for line in log.splitlines():
+        m, stamp = LINE.match(line), STAMP.match(line)
+        if not m or not stamp:
+            continue
+        pid, tag, msg = int(m.group(1)), m.group(4), m.group(5)
+        at = int(stamp.group(1)) * 3600 + int(stamp.group(2)) * 60 + float(stamp.group(3))
+        if tag == GAME_TAG and msg == "xenogears: quit":
+            quits[pid] = at
+        end = ENDED.match(msg) if tag == "Zygote" else None
+        if end is None or int(end.group(1)) not in pids or end.group(2) == "0":
+            continue
+        who, status = int(end.group(1)), end.group(2)
+        if status == "1" and who in quits and (at - quits[who]) % 86400 >= QUIT_LATE:
+            late.append(who)
+        else:
+            problems.append(f"{tag}: {msg} (the app ended with a status of its own, not a quit's 0)")
+    return problems, late
 
 
 def assets_seq(dumpsys: str) -> int | None:
@@ -995,10 +1028,21 @@ class Check:
         return shlex.join(["am", "start", "-n", f"{self.package}/{self.activity}"])
 
     def start(self, emu: Emulator) -> int | None:
+        """The app started: its process, None when none came. After a run whose quit the watchdog ended
+        (own_ends), the start shows the crash report first: Back on it, and the game's own process."""
+        before = emu.log()
+        late = own_ends(before, app_pids(before, self.package))[1]
         emu.shell(f"am force-stop {self.package}")
         emu.adb_run("logcat", "-b", "all", "-c")
         emu.shell(self.start_command())
         start = time.time()
+        if late:
+            say(f"  the quit before took over {QUIT_LATE} s and the watchdog ended it: Back on the crash report first")
+            while not is_report(emu.top()) and time.time() - start < START_TIMEOUT:
+                time.sleep(0.5)
+            if is_report(emu.top()):
+                emu.back()
+                start = time.time()
         while time.time() - start < START_TIMEOUT:
             pid = emu.pid(self.package)
             if pid is not None:
@@ -1007,9 +1051,10 @@ class Check:
         return None
 
     def judge(self, log: str, seen: set[int]) -> tuple[list[str], set[int]]:
-        """Crashes and relaunches of the app's processes (those the system started, and those seen)."""
+        """Crashes, relaunches and ends with a status of their own of the app's processes (those the system
+        started, and those seen)."""
         pids = app_pids(log, self.package) | {p for p in seen if p}
-        return crashes(log, self.package, pids) + relaunched(log, pids), pids
+        return crashes(log, self.package, pids) + relaunched(log, pids) + own_ends(log, pids)[0], pids
 
     def validated(self, avd: str, what: str, log: str, pids: set[int]) -> tuple[list[str], str]:
         """Under --validation: the run's failures from the layer's messages (each distinct error and
@@ -1130,9 +1175,15 @@ class Check:
         closed, problems = close_picker(emu.top, emu.back, self.package)
         if not closed:
             return problems or ["no folder picker in front of the first start"], "no Back on the picker"
+        back = time.time()
         time.sleep(SHOWN_WAIT)
         raw = emu.screen()
         lit = lit_share(raw)
+        while (lit is None or lit < LIT_MIN) and time.time() - back < SHOWN_LIMIT and emu.pid(self.package) is not None:
+            time.sleep(2)
+            raw = emu.screen()
+            lit = lit_share(raw)
+        took = time.time() - back
         png = png_of(raw)
         shot = self.work / f"{avd}-first-start-back.png"
         if png is not None:
@@ -1142,7 +1193,7 @@ class Check:
         if emu.pid(self.package) is None:
             problems.append("the app ended after Back on the folder picker")
         if lit < LIT_MIN:
-            problems.append(f"the screen is black {SHOWN_WAIT} s after Back on the folder picker ({lit:.1%} of it "
+            problems.append(f"the screen is black {took:.0f} s after Back on the folder picker ({lit:.1%} of it "
                             f"lit, at least {LIT_MIN:.0%} wanted; {shot.name}): the game drew nothing")
         return problems, f"{lit:.0%} of the screen lit after Back on the picker"
 

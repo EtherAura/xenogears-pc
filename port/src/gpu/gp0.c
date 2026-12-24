@@ -1166,11 +1166,14 @@ static void recordPolygon(const PVertex* v, int count, uint32_t mode, uint32_t t
         TextureRequest r=gp.glyphSource;
         lo=uvWord(r.u,r.v); hi=uvWord(r.u+r.w-1,r.v+r.h-1);
     }
-    int precision = projected && interpolationGeometryPacket();
-    for (int k = 0; precision && k < count; k++) {
+    /* The replay draws a face where the live picture has it: with subpixel geometry off that is the
+     * PS1's whole pixel, and the projection's fraction would move a still scene between ticks.
+     * Only a Gear's face, posed anew for the frames between, takes the projection itself. */
+    int gearPose = projected && interpolationGearPacket();
+    for (int k = 0; gearPose && k < count; k++) {
         uint32_t word = projected[k].word;
         if (v[k].x != (int16_t)word + gp.offX + gp.wideShift ||
-            v[k].y != (int16_t)(word >> 16) + gp.offY + gp.wideShiftY) precision = 0;
+            v[k].y != (int16_t)(word >> 16) + gp.offY + gp.wideShiftY) gearPose = 0;
     }
     if (gvkHiScale() && surface) {
         int precise = 1;
@@ -1182,14 +1185,13 @@ static void recordPolygon(const PVertex* v, int count, uint32_t mode, uint32_t t
         if (precise) mode |= DRAW_SURFACE | DRAW_PRECISE;
     }
     if (gvkHiScale()) {
-        int anyPrecise = precision;
+        int anyPrecise = gearPose;
         for (int k = 0; k < count; k++) if (v[k].precise) anyPrecise = 1;
         mode = nativeTexelMode(mode, kind, anyPrecise);
     }
     const int index[6] = {0, 1, 2, 1, 2, 3};
     HiVertex out[6];
     InterpGearVertex gear[6];
-    int gearPose = precision && interpolationGearPacket();
     InterpTextureFootprint footprints[2] = {0};
     int n = count == 4 ? 6 : 3;
     uint32_t drawMode = mode;
@@ -1223,18 +1225,16 @@ static void recordPolygon(const PVertex* v, int count, uint32_t mode, uint32_t t
         hiSpriteCellUv(&out[k], p);
         if (p->precise && hiresPerspective()) out[k].w = p->depth / 4096.0f;
         sceneVertexZ(&out[k], p);
-        if (precision) {
-            out[k].x = preciseSnap(projected[index[k]].x) + (float)(gp.offX + gp.wideShift);
-            out[k].y = preciseSnap(projected[index[k]].y) + (float)(gp.offY + gp.wideShiftY);
-            if (hiresPerspective() && hiresPrecision()) out[k].w = (float)projected[index[k]].z / 4096.0f;
-            if (gearPose) {
-                const GtePrecise* pr = &projected[index[k]];
-                memcpy(gear[k].local, pr->local, sizeof(gear[k].local));
-                gear[k].screen = pr->screen;
-                gear[k].perspective = hiresPerspective() && hiresPrecision();
-                gear[k].center[0] = pr->center[0] / 65536.0f + gp.offX + gp.wideShift;
-                gear[k].center[1] = pr->center[1] / 65536.0f + gp.offY + gp.wideShiftY;
-            }
+        if (gearPose) {
+            const GtePrecise* pr = &projected[index[k]];
+            out[k].x = preciseSnap(pr->x) + (float)(gp.offX + gp.wideShift);
+            out[k].y = preciseSnap(pr->y) + (float)(gp.offY + gp.wideShiftY);
+            if (hiresPerspective() && hiresPrecision()) out[k].w = (float)pr->z / 4096.0f;
+            memcpy(gear[k].local, pr->local, sizeof(gear[k].local));
+            gear[k].screen = pr->screen;
+            gear[k].perspective = hiresPerspective() && hiresPrecision();
+            gear[k].center[0] = pr->center[0] / 65536.0f + gp.offX + gp.wideShift;
+            gear[k].center[1] = pr->center[1] / 65536.0f + gp.offY + gp.wideShiftY;
         }
     }
     /* The triangles hiTriangle seals (opaque, precise, projected) carry their perimeter edges, as

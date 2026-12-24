@@ -179,6 +179,25 @@ int xgModelIndicesInside(const uint8_t* data, int size, int part);
  * the data (an empty one may start at its end), 0 if not. */
 int xgMechaAnimCheck(const uint8_t* data, int size);
 
+/* Whether the Gear code can start program `id` (from 0) of a model's own
+ * animation file: one xgMechaAnimCheck accepts whose animations' table holds
+ * that program after its keyframe slot. An id equal to the number of programs
+ * can be fine too: the game then takes the word after the table, the count of
+ * the sound's (pcConvertMechaData2 puts it there), for the program's address,
+ * and with no sounds that is no program: the model stays at rest. 1 when so, 0
+ * if not or when id is below 0. Where the program lies is not checked. The game
+ * looks for the ids from 0x50 on in the extra file, not here. */
+int xgMechaProgramThere(const uint8_t* data, int size, int id);
+
+/* Whether the Gear loaders, which start program 0, can take the file as a
+ * model's own (xgMechaProgramThere for that program): one xgMechaAnimCheck
+ * accepts whose animations' table holds a program after its keyframe slot (a
+ * count above 1), or whose sound's table is empty (the loaders then find no
+ * program, and the model stays at rest). 1 when so, 0 if not. A file of extra
+ * keyframes needs no program: xgMechaAnimCheck alone is for those. Where the
+ * programs lie is not checked. */
+int xgMechaAnimStarts(const uint8_t* data, int size);
+
 /* A Gear's model bundle, before pcConvertMechaData1 follows its tables and the
  * Gear loaders copy its models: a table as above of 4 or more, the offsets of
  * the textures, the models, the bones and the gear table (1 or more, its first

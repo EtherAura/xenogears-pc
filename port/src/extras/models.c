@@ -850,7 +850,8 @@ static void padExtraKeyframes(XgScene* s, sLoadedMechas* m) {
 void* xgModelsBattleEffectLoad(int slot, const uint8_t* model, int modelSize, const uint8_t* anim, int animSize) {
     XgScene s = {0};
     if (modelSize < 24 || animSize < 16 || !xgMechaModelCheck(model, modelSize) ||
-        xgMechaBoneCount(model, modelSize) == 0 || !xgMechaAnimCheck(anim, animSize)) return NULL;
+        xgMechaBoneCount(model, modelSize) == 0 || !xgMechaAnimCheck(anim, animSize) ||
+        !xgMechaAnimStarts(anim, animSize)) return NULL;
     u8* data1 = xgSandboxCopy(model, (size_t)modelSize);
     u8* raw = xgSandboxCopy(anim, (size_t)animSize);
     if (!data1 || !raw) return NULL;
@@ -923,6 +924,10 @@ static int addBattleMecha(XgScene* s, Step* st, char* why, int whySize) {
         snprintf(why, (size_t)whySize, data1 == NULL || raw == NULL ? "the sandbox's heap is full" : "not an animation file");
         return 0;
     }
+    if (!xgMechaAnimStarts(st->data2, st->size2)) {
+        snprintf(why, (size_t)whySize, "the animation file has no program");
+        return 0;
+    }
     /* Converted first (the loader's flag 4 finds the same tables), so that
      * the keyframes can be padded as for the field. */
     sMechaDataTable2* data2 = pcBattleMechaData2(raw, 1);
@@ -988,6 +993,10 @@ static int addMecha(XgScene* s, Step* st, char* why, int whySize) {
         u8* raw = xgSandboxCopy(st->data2, (size_t)st->size2);
         if (raw == NULL || !xgMechaAnimCheck(st->data2, st->size2)) {
             snprintf(why, (size_t)whySize, "not an animation file");
+            return 0;
+        }
+        if (!xgMechaAnimStarts(st->data2, st->size2)) {
+            snprintf(why, (size_t)whySize, "the animation file has no program");
             return 0;
         }
         /* Converted here so that the loader neither converts it nor loads its

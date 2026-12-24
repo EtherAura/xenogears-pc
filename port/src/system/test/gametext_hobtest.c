@@ -3,14 +3,28 @@
  * encoding, substitution and menu lookup in this test. */
 #define gtNamesEntry discNamesEntry
 #define gameplayModOnDisc hobScriptOnDisc
+#define cdFindImageBeside findNothingBeside
 #include "../gametext.c"
+#undef cdFindImageBeside
 #undef gameplayModOnDisc
 #undef gtNamesEntry
 
 #define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "%d: %s\n", __LINE__, #expr); return 1; } } while (0)
 
 int cdBootDiscNumber(void) { return 1; }
-const char* cdSwapPath(int which) { (void)which; return NULL; }
+static const char* discsInUse[2]; /* made-up paths; NULL: none */
+const char* cdSwapPath(int which) { return discsInUse[which != 0]; }
+
+/* The search for another release's disc `disc`: how often, and beside what last. */
+static int searches[3];
+static char searchedBeside[3][4096];
+int findNothingBeside(const char* image, const char* region, int disc, char* out, size_t size) {
+    (void)region, (void)out, (void)size;
+    searches[disc]++;
+    snprintf(searchedBeside[disc], sizeof searchedBeside[disc], "%s", image != NULL ? image : "");
+    return 0;
+}
+
 static u8* gameFont; /* the font the game has loaded (NULL: none yet) */
 u8* getFontData(void) { return gameFont; }
 u8* rawFieldDialogBundle;
@@ -18,14 +32,22 @@ const char* regionalSourcePath(int disc) { (void)disc; return NULL; }
 
 int hobScriptOnDisc(void) { return 1; }
 
+/* The original release's discs are beside the ones in use while one of these is in folder b. */
+static int usAsked; /* spellings asked of them */
+static int usDiscsThere(void) {
+    for (int i = 0; i < 2; ++i) if (discsInUse[i] != NULL && strstr(discsInUse[i], "/b/") != NULL) return 1;
+    return 0;
+}
+
 const uint8_t* gtNamesEntry(int release, const GtSpot* spot, GtNamesCodec* codec) {
+    usAsked += release == GT_RELEASE_US;
     /* The first field occurrence used to read the name keyed "krelian". */
-    if (release != GT_RELEASE_RETRANSLATED || spot->kind != GT_SPOT_FIELD ||
-        spot->file != 273 || spot->entry != 181) return NULL;
+    if ((release != GT_RELEASE_RETRANSLATED && (release != GT_RELEASE_US || !usDiscsThere())) ||
+        spot->kind != GT_SPOT_FIELD || spot->file != 273 || spot->entry != 181) return NULL;
     static uint8_t letters[32];
     GtEncode enc = { .to = &fonts.running };
     enc.toUni = gtFontUnicode(THIS_REGION, &enc.toUniCount);
-    if (gtPackEncode("Krelian", &enc, letters, sizeof letters) <= 0) return NULL;
+    if (gtPackEncode(release == GT_RELEASE_US ? "Quorvel" : "Krelian", &enc, letters, sizeof letters) <= 0) return NULL;
     *codec = (GtNamesCodec){namesDecode, namesEncode, &fonts.running};
     return letters;
 }
@@ -37,6 +59,110 @@ u8* getDialogParamPointer(u8* table, s32 index) {
 static int isText(const u8* codes, const char* expected) {
     char text[128];
     return gtTextToUtf8(THIS_REGION, codes, 64, text, sizeof(text)) && !strcmp(text, expected);
+}
+
+/* ---- the discs in use change ---------------------------------------------------------------- */
+
+/* Each failed check is told and the rest still run. */
+static int discFailures;
+#define SEE(name, expr) do { if (!(expr)) { \
+    fprintf(stderr, "%d: discs in use, %s: %s\n", __LINE__, name, #expr); ++discFailures; } } while (0)
+
+static void useDiscs(const char* first, const char* second) {
+    discsInUse[0] = first;
+    discsInUse[1] = second;
+}
+
+/* A menu opened before the game has its discs asks for the other releases': they are looked for again once it has
+ * them. `table`: the Hob descriptions, their pack chosen; `name`: "krelian". */
+static void discsInUseCases(const char* scratch, u8* table, int name) {
+#define TEXT() pcGameTextItemDescription(table, 58, 15)
+    char a[1100], b[1100], b2[1100], longer[2][3000];
+    snprintf(a, sizeof a, "%s/a/game1.cue", scratch);
+    snprintf(b, sizeof b, "%s/b/game1.cue", scratch);
+    snprintf(b2, sizeof b2, "%s/b/game2.cue", scratch);
+    for (int i = 0; i < 2; ++i) snprintf(longer[i], sizeof longer[i], "%s/b/%01500d/game%d.cue", scratch, 0, i + 1);
+    const char* disc = "Item Krelian";
+#if VERSION_JP
+    const char* english = disc; /* no name changes in its text */
+    const int reads = 0;
+#else
+    const char* english = "Item Quorvel";
+    const int reads = 1;
+#endif
+    gtNameSetChoice(name, GT_NAME_ORIGINAL);
+
+    /* 1: none, then the ones the original release's are beside. */
+    SEE("case 1, none", isText(TEXT(), disc));
+    int asked = usAsked;
+    useDiscs(a, NULL);
+    SEE("case 1, none beside them", isText(TEXT(), disc));
+    useDiscs(b, b2);
+    SEE("case 1", isText(TEXT(), english));
+    SEE("case 1", (usAsked > asked) == reads);
+
+    /* 2: the two exchanged, a disc swap. */
+    asked = usAsked;
+    useDiscs(b2, b);
+    SEE("case 2", isText(TEXT(), english) && usAsked == asked);
+    useDiscs(b, b2);
+    SEE("case 2, back", isText(TEXT(), english) && usAsked == asked);
+
+    /* 3: long paths, alike for more than 1024 bytes. */
+    useDiscs(longer[0], NULL);
+    SEE("case 3", isText(TEXT(), english) && (usAsked > asked) == reads);
+    asked = usAsked;
+    for (int i = 0; i < 3; ++i) SEE("case 3, the same", isText(TEXT(), english) && usAsked == asked);
+    useDiscs(longer[1], NULL);
+    SEE("case 3, another", isText(TEXT(), english) && (usAsked > asked) == reads);
+    useDiscs(longer[1], longer[0]);
+    TEXT();
+    asked = usAsked;
+    useDiscs(longer[0], longer[1]);
+    SEE("case 3, exchanged", isText(TEXT(), english) && usAsked == asked);
+
+    /* 4: the other release's Disc 1 is looked for again, once, by each call that sees the new path. */
+    static const char* const calls[] = {"case 4, names", "case 4, text", "case 4, description", "case 4, width"};
+    for (int call = 0; call < 4; ++call) {
+        useDiscs(NULL, NULL);
+        gameTextNamesRelease();
+        otherImage(1);
+        useDiscs(a, NULL);
+        searches[1] = 0;
+        switch (call) {
+        case 0: gameTextNamesRelease(); break;
+        case 1: pcGameTextString(NULL, 0); break;
+        case 2: TEXT(); break;
+        default: pcGameTextFitWidth(NULL, 0, 8, 16); break;
+        }
+        SEE(calls[call], otherImage(1) == NULL && searches[1] == 1 && !strcmp(searchedBeside[1], a));
+        gameTextNamesRelease();
+        SEE(calls[call], otherImage(1) == NULL && searches[1] == 1);
+    }
+
+    /* 5: one that is open stays open. */
+    static char opened;
+    other.image[1] = (GtImage*)(void*)&opened;
+    other.tried[1] = 1;
+    searches[2] = 0;
+    useDiscs(b, NULL);
+    gameTextNamesRelease();
+    SEE("case 5", otherImage(2) == (GtImage*)(void*)&opened && searches[2] == 0);
+    other.image[1] = NULL;
+#undef TEXT
+}
+
+/* The paths, the choice and what was looked for as they were, pass or fail, for the tests after this one. */
+static int testDiscsInUse(const char* scratch, u8* table, int name) {
+    int tried[2] = {other.tried[0], other.tried[1]};
+    discsInUseCases(scratch, table, name);
+    gtNameSetChoice(name, GT_NAME_DISC);
+    useDiscs(NULL, NULL);
+    gameTextNamesRelease();
+    memcpy(other.tried, tried, sizeof tried);
+    CHECK(discFailures == 0);
+    puts(THIS_REGION " discs in use: another release's looked for again when they change, not at a swap");
+    return 0;
 }
 
 int testHobDescriptions(const char* scratch) {
@@ -129,12 +255,13 @@ int testHobDescriptions(const char* scratch) {
         }
     }
     gtNameSetCustom(name, "");
+    int discsFailed = testDiscsInUse(scratch, table, name);
     gtPackFree(packs[GT_MENUS].pack);
     packs[GT_MENUS].pack = NULL;
     cfg.source[GT_MENUS] = GT_SOURCE_DISC;
     SDL_unsetenv_unsafe("XG_PACK_DIR");
     CHECK(SDL_setenv_unsafe("XG_ORIGINAL_BUG_FIXES", "off", 1) == 0);
-    CHECK(mismatches == 0);
+    CHECK(mismatches == 0 && !discsFailed);
     puts(THIS_REGION " Hob descriptions: both bundles, both switch states, pack fallbacks and player spellings");
     return 0;
 }

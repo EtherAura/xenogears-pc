@@ -2792,6 +2792,183 @@ class AslrTest(TestCase):
             self.assertIn("is not position-independent", out.getvalue())
 
 
+class CorpusReplacementTest(TestCase):
+    TAG = "v2099.01.0"
+    COMMANDS = ("make", "release", "pending")
+    SLOTS = ("us-original/field/slot1.xgs", "us-original/menu/slot1.xgs")
+
+    def existing(self, command: str) -> Path:
+        root = Path(self.enterContext(TemporaryDirectory()))
+        name = f".{self.TAG}.pending" if command == "pending" else self.TAG
+        return write_corpus(root / "corpora", name, {"us-original": ("aa" * 16, ["field", "menu"])})
+
+    @staticmethod
+    def files(folder: Path) -> dict[str, bytes]:
+        return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+    def replace(self, command: str, dest: Path) -> tuple[int, str]:
+        """Run both commands through make_corpus with two synthetic cases and a passing gate."""
+        root = dest.parent.parent
+        folder = root / "build"
+        exe = put(folder / "xenogears", "build")
+        builds = [cs.Build(region, engine, exe, folder / "schema", both=True, both_releases=True)
+                  for region in ("us", "jp") for engine in cs.ENGINES]
+        if command == "make":
+            args = [str(folder), str(dest)]
+        else:
+            cache = root / "cache"
+            archive = put(cache / self.TAG / cs.tarball_name(self.TAG), "archive")
+            cs.write_json(archive.parent / "verified.json", {"sha256": cs.sha256(archive)})
+            args = ["release", self.TAG, "--corpora", str(dest.parent), "--cache", str(cache),
+                    "--assets-from", str(root / "assets")]
+            if command == "pending":
+                args += ["--gate", "--defer-admission"]
+
+        def make_case(build, case, work, discs, verify):
+            rec = case_rec(build.config, case.id, build="bb" * 16)
+            slot = put(work / "out" / "slot1.xgs", f"new {rec['id']}")
+            for name in ("pad.txt", "invariants.log", "sweep.log"):
+                put(slot.parent / name, f"new {name}")
+            put(work / "schema" / f"{rec['schema']}.xgschema", "new schema")
+            return {**rec, "label": "", "asked": 1000, "safe_point_hex": "0x100", "seconds": 0.0,
+                    "slot_bytes": slot.stat().st_size, "slot_sha256": cs.sha256(slot),
+                    "invariants": {"lines": 1}, "sweep": {"lines": 1}, "verified": {"how": "raw"}}
+
+        with patch.dict(os.environ, XG_CORPUS_WORK=str(root)), \
+                patch.object(cs.ReleaseCache, "unpacked", return_value=folder), \
+                patch.object(cs, "resolve_builds", return_value=builds), \
+                patch.object(cs, "find_cases", return_value=cs.find_cases(["field", "menu"])), \
+                patch.object(cs, "make_case", make_case), patch.object(cs, "git_rev", return_value=""), \
+                patch.object(state_compat, "run", return_value=state_compat.Result(root)), \
+                patch("sys.stdout", new_callable=io.StringIO), patch("sys.stderr", new_callable=io.StringIO) as err:
+            code = cs.main([*args, "--replace", "--jobs", "1"])
+        return code, err.getvalue()
+
+    def test_install_failure_restores_the_old_corpus(self):
+        for command in self.COMMANDS:
+            with self.subTest(command=command):
+                dest = self.existing(command)
+                old = self.files(dest)
+                rename = Path.rename
+                failed = False
+
+                def fail_install(src, target):
+                    nonlocal failed
+                    if target == dest and not failed:
+                        failed = True
+                        raise OSError("install failed")
+                    return rename(src, target)
+
+                with patch.object(Path, "rename", fail_install):
+                    code, err = self.replace(command, dest)
+                self.assertEqual(code, 1, err)
+                self.assertIn("state_corpus:", err)
+                self.assertIn("install failed", err)
+                self.assertNotIn("Traceback", err)
+                self.assertEqual(self.files(dest), old)
+
+    def test_cannot_move_the_old_corpus_aside(self):
+        dest = self.existing("make")
+        old = self.files(dest)
+        rename = Path.rename
+
+        def fail_aside(src, target):
+            if src == dest:
+                raise OSError("move aside failed")
+            return rename(src, target)
+
+        with patch.object(Path, "rename", fail_aside):
+            code, err = self.replace("make", dest)
+        self.assertEqual(code, 1, err)
+        self.assertIn("state_corpus:", err)
+        self.assertIn("move aside failed", err)
+        self.assertEqual(self.files(dest), old)
+        self.assertEqual(list(dest.parent.iterdir()), [dest])
+
+    def test_failed_restore_names_the_intact_backup_and_spares_an_earlier_one(self):
+        dest = self.existing("make")
+        old = self.files(dest)
+        earlier = dest.with_name(f".{dest.name}.old-0")
+        earlier.mkdir()  # A rename could silently overwrite an empty directory.
+        rename = Path.rename
+
+        def fail_both(src, target):
+            if target == dest:
+                raise OSError("restore failed" if self.files(src) == old else "install failed")
+            return rename(src, target)
+
+        with patch.object(Path, "rename", fail_both):
+            code, err = self.replace("make", dest)
+        self.assertEqual(code, 1, err)
+        self.assertIn("state_corpus:", err)
+        self.assertIn("install failed", err)
+        self.assertIn("restore failed", err)
+        self.assertFalse(dest.exists())
+        self.assertEqual(list(earlier.iterdir()), [])
+        backup, = set(dest.parent.iterdir()) - {earlier}
+        self.assertIn(str(backup), err)
+        self.assertEqual(self.files(backup), old)
+        self.assertEqual(cs.corpora(dest.parent), [])
+
+    def test_interrupt_after_moving_the_old_corpus_restores_it(self):
+        dest = self.existing("make")
+        old = self.files(dest)
+        rename = Path.rename
+
+        def interrupt(src, target):
+            result = rename(src, target)
+            if src == dest:
+                raise KeyboardInterrupt
+            return result
+
+        with patch.object(Path, "rename", interrupt), self.assertRaises(KeyboardInterrupt):
+            self.replace("make", dest)
+        self.assertEqual(self.files(dest), old)
+        self.assertEqual(list(dest.parent.iterdir()), [dest])
+
+    def test_new_corpus_survives_cleanup(self):
+        for command in self.COMMANDS:
+            for fail_cleanup in (False, True):
+                with self.subTest(command=command, fail_cleanup=fail_cleanup):
+                    dest = self.existing(command)
+                    old = self.files(dest)
+                    new = {}
+                    rename, rmtree = Path.rename, shutil.rmtree
+
+                    def install(src, target):
+                        if target == dest:
+                            new.update(self.files(src))
+                        return rename(src, target)
+
+                    def cleanup(path, *args, **kwargs):
+                        slot = Path(path) / self.SLOTS[0]
+                        if fail_cleanup and slot.is_file() and slot.read_bytes() == old[self.SLOTS[0]]:
+                            slot.unlink()
+                            raise OSError("cleanup failed")
+                        return rmtree(path, *args, **kwargs)
+
+                    with patch.object(Path, "rename", install), patch.object(shutil, "rmtree", cleanup):
+                        code, err = self.replace(command, dest)
+                    self.assertEqual(code, 0, err)
+                    for name in ("manifest.json", *self.SLOTS):
+                        self.assertNotEqual(new[name], old[name])
+                    self.assertEqual(self.files(dest), new)
+                    self.assertEqual(cs.check_corpus(dest), [])
+                    self.assertEqual(list(dest.parent.parent.glob("state-corpus-*")), [])
+                    leftovers = set(dest.parent.iterdir()) - {dest}
+                    if fail_cleanup:
+                        self.assertEqual(len(leftovers), 1)
+                        leftover = leftovers.pop()
+                        self.assertTrue(leftover.name.startswith("."))
+                        self.assertEqual(self.files(leftover), {k: v for k, v in old.items() if k != self.SLOTS[0]})
+                        self.assertIn("state_corpus:", err)
+                        self.assertIn(str(leftover), err)
+                        self.assertIn("cleanup failed", err)
+                    else:
+                        self.assertFalse(leftovers)
+                        self.assertEqual(err, "")
+
+
 class KeptExecutablesTest(TestCase):
     """Executables that are no asset (JP, for the gate only) live in their release's corpus:
     state_corpus.py release --build keeps them there, state_compat.py runs them from there."""

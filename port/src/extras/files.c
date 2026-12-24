@@ -755,6 +755,21 @@ int xgMechaAnimCheck(const uint8_t* d, int size) {
     return tableCount(d, size, (uint64_t)anim + rd32(d + anim + 4)) >= 0;
 }
 
+int xgMechaProgramThere(const uint8_t* d, int size, int id) {
+    if (id < 0 || !xgMechaAnimCheck(d, size)) {
+        return 0;
+    }
+    /* The table's first entry is the keyframes'. Just past the last program the
+     * game takes the sound's count, which pcConvertMechaData2 puts next, for a
+     * program's address: NULL when 0. */
+    int64_t programs = tableCount(d, size, rd32(d + 4)) - 1;
+    return id < programs || (id == programs && tableCount(d, size, rd32(d + 8)) == 0);
+}
+
+int xgMechaAnimStarts(const uint8_t* d, int size) {
+    return xgMechaProgramThere(d, size, 0);
+}
+
 int xgMechaModelCheck(const uint8_t* d, int size) {
     if (d == NULL || size < 20 || tableCount(d, size, 0) < 4) {
         return 0;

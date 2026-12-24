@@ -32,6 +32,10 @@
  * texture without a file, a shader without #version or a fragment stage, an
  * #include without quotes, of a missing file and of the file itself.
  *
+ * A long textures list: as many as the limit, each with a name as long as a name
+ * can be, load whole, every name and path; shorter names do where the list's
+ * 1024th byte is in a name or a ';'. One texture more is refused there too.
+ *
  * Line numbers: after an #include, a stage's lines have the shader's own name
  * and numbers, by the last #line before them.
  *
@@ -447,6 +451,64 @@ static void refusals(void) {
     printf("slangptest: refusals: %d checks failed\n", failures - before);
 }
 
+/* Texture i's name, of `length` characters, and its file's (not opened) */
+static void textureNames(int i, int length, char name[SLANG_NAME], char file[SLANG_NAME]) {
+    snprintf(name, SLANG_NAME, "T%0*d", length - 1, i);
+    snprintf(file, SLANG_NAME, "slangptest-%d.png", i);
+}
+
+/* A preset of one pass and so many textures, each with a name of `length` characters */
+static const char* longList(int textures, int length) {
+    static char text[16384];
+    char name[SLANG_NAME], file[SLANG_NAME];
+    text[0] = '\0';
+    add(text, sizeof(text), "shaders = 1\nshader0 = " SCRATCH "\ntextures = \"");
+    for (int i = 0; i < textures; i++) {
+        textureNames(i, length, name, file);
+        add(text, sizeof(text), "%s%s", i > 0 ? ";" : "", name);
+    }
+    add(text, sizeof(text), "\"\n");
+    for (int i = 0; i < textures; i++) {
+        textureNames(i, length, name, file);
+        add(text, sizeof(text), "%s = %s\n", name, file);
+    }
+    return text;
+}
+
+/* Such a preset loads, with every texture's name and path whole */
+static void wholeList(int textures, int length, const char* what) {
+    char name[SLANG_NAME], file[SLANG_NAME];
+    writeText(PRESET, longList(textures, length));
+    if (!loads(PRESET, what)) {
+        return;
+    }
+    EXPECTF(preset.textures == textures, "%s: %d textures, want %d", what, preset.textures, textures);
+    int wrong = 0, at = 0;
+    for (int i = 0; i < textures; i++) {
+        textureNames(i, length, name, file);
+        if ((strcmp(preset.texture[i].name, name) != 0 || strcmp(preset.texture[i].path, file) != 0) && wrong++ == 0) {
+            at = i;
+        }
+    }
+    textureNames(at, length, name, file);
+    EXPECTF(wrong == 0, "%s: %d of %d wrong, the first '%s' from '%s', want '%s' from '%s'", what, wrong, textures,
+            preset.texture[at].name, preset.texture[at].path, name, file);
+}
+
+static void longLists(void) {
+    int before = failures;
+    char error[128];
+    writeText(SCRATCH, "#version 450\n" STAGES);
+    wholeList(SLANG_MAX_TEXTURES, SLANG_NAME - 1, "as many textures as the limit, the longest names");
+    wholeList(64, 16, "64 textures, byte 1024 of the list in a name");
+    wholeList(33, 31, "33 textures, byte 1024 of the list a ';'");
+    snprintf(error, sizeof(error), PRESET ": more than %d textures", SLANG_MAX_TEXTURES);
+    refused(longList(SLANG_MAX_TEXTURES + 1, 15), error, "a texture over the limit, byte 1024 of the list a ';'");
+    wholeList(64, 15, "64 textures, a list of 1023 bytes");
+    EXPECTF(remove(PRESET) == 0, "cannot remove %s", PRESET);
+    printf("slangptest: long lists: %d checks failed\n", failures - before);
+}
+
 /* The stage's main() is on line `want` of SCRATCH, by the last #line before it
  * (the line after "#line N" is line N) */
 static void mainLine(const char* stage, int want, const char* what) {
@@ -824,6 +886,7 @@ int main(void) {
     subdirectory();
     values();
     refusals();
+    longLists();
     lineNumbers();
     parameterLines();
     formatAndNameLines();

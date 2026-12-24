@@ -127,6 +127,45 @@ class BlockScanTest(TestCase):
     def test_aslr_pointer_slots(self):
         self.check_pointer_slots(0x55D1F2A00000, 0x7F3A5C400000)
 
+    def check_primitive_links(self, bias_a, bias_b):
+        p = pair(bias_a + 0x400000, bias_a + 0x2000000, bias_b - bias_a)
+        stack, v = bias_a + 0x500000, bias_a + 0x401234
+        p.sa = SimpleNamespace(regions={"gameStack": (stack, stack + 0x1000)},
+                               fn_identity=lambda addr: "callback" if addr == v else None)
+        p.enc = su.cn.Encoder(p.sa)
+
+        def prim(link=su.cn.PRIM_LINK, payload=0, count=2):
+            return struct.pack("<QQ", (count << 56) | link, payload)
+
+        link = stack + 0x500
+        moved = link + p.shift
+        stack_hit = [su.Finding("stack", "alloc", "prims", 1, f"+0x0: {link:#x} -> the game stack +0x500")]
+        words = [su.Finding("heap", "alloc", "primitive words", 1, f"+0x8 = {v:#x} (callback)")]
+        high = 2 << 56
+        for case, a, b, expected in (
+            ("stack", prim(link), prim(moved), stack_hit),
+            ("known", prim(v), prim(v + p.shift), []),
+            ("end", prim(), prim(), []),
+            ("payload", prim(payload=v), prim(payload=v + p.shift), words),
+            ("high byte", prim(payload=high | v), prim(payload=high | (v + p.shift)), words if p.width == 4 else []),
+            ("count zero", prim(link, count=0), prim(moved, count=0), stack_hit),
+            ("zero tag", bytes(16), bytes(16), []),
+            ("unmoved", prim(link), prim(link), []),
+        ):
+            with self.subTest(case=case, shift=p.shift):
+                p.found, p.every = {}, None
+                parts = su.cn.block_layout(p.sa, a, 0, len(a), "prims", [])
+                blocks = [{"user": 10, "data": 0, "size": len(a), "parts": parts}]
+                p.scan_blocks("heap", blocks, a, 0, blocks, b, 0, lambda x: ("alloc", None))
+                self.assertEqual(list(p.found.values()), expected)
+
+    def test_fixed_primitive_links(self):
+        self.check_primitive_links(0, 0x1000000)
+
+    def test_aslr_primitive_links(self):
+        self.check_primitive_links(0x55D1F2A00000, 0x7F3A5C400000)
+        self.check_primitive_links(0x7F3A5C400000, 0x55D1F2A00000)
+
     def test_live_payloads_across_free_slots(self):
         a = [(10, self.word_a), (0, bytes(16))]
         b = [(0, bytes(16)), (10, self.word_b)]

@@ -832,6 +832,52 @@ int pcPadIsGlyph(unsigned type, unsigned id) {
 
 /* ---- SDL devices ---- */
 
+/* SDL_OpenGamepad and SDL_CloseGamepad on the thread's own stack, as pollEvent() below: a controller comes or
+ * goes in the game's event pump, on the game's stack, and closing one can stop a rumble still running, on
+ * Android a Java call, which CheckJNI refuses from a stack other than the thread's (xg-loou). Only the two
+ * calls move: what surrounds them stays on the caller's stack, in the same order. The call's arguments are
+ * the calling thread's. */
+static _Thread_local struct {
+    SDL_JoystickID id; /* to open */
+    SDL_Gamepad* pad;  /* opened (NULL: SDL could not), or to close */
+#if XG_TEST_HOOKS
+    void (*probe)(int opening);
+#endif
+} deviceCall;
+
+static void openNow(void) {
+#if XG_TEST_HOOKS
+    if (deviceCall.probe != NULL) deviceCall.probe(1); /* the pad test: where the open runs */
+#endif
+    deviceCall.pad = SDL_OpenGamepad(deviceCall.id);
+}
+
+static void closeNow(void) {
+#if XG_TEST_HOOKS
+    if (deviceCall.probe != NULL) deviceCall.probe(0); /* and the close */
+#endif
+    SDL_CloseGamepad(deviceCall.pad);
+}
+
+static SDL_Gamepad* openGamepad(SDL_JoystickID id) {
+    deviceCall.id = id;
+    gameStackOnHost(openNow);
+    return deviceCall.pad;
+}
+
+static void closeGamepad(SDL_Gamepad* pad) {
+    deviceCall.pad = pad;
+    gameStackOnHost(closeNow);
+}
+
+#if XG_TEST_HOOKS
+/* The pad test's: fn(1) runs just before each SDL_OpenGamepad, fn(0) before each SDL_CloseGamepad, on the
+ * stack and thread that makes the call. */
+void padTestDeviceProbe(void (*fn)(int opening)) {
+    deviceCall.probe = fn;
+}
+#endif
+
 static void addGamepad(SDL_JoystickID id) {
     for (int i = 0; i < 2; i++) {
         if (gamepads[i] != NULL && SDL_GetGamepadID(gamepads[i]) == id) {
@@ -840,7 +886,7 @@ static void addGamepad(SDL_JoystickID id) {
     }
     for (int i = 0; i < 2; i++) {
         if (gamepads[i] == NULL) {
-            gamepads[i] = SDL_OpenGamepad(id);
+            gamepads[i] = openGamepad(id);
             if (gamepads[i] != NULL) {
                 loadBindings();
                 char guid[33];
@@ -869,7 +915,7 @@ static void removeGamepad(SDL_JoystickID id) {
     for (int i = 0; i < 2; i++) {
         if (gamepads[i] != NULL && SDL_GetGamepadID(gamepads[i]) == id) {
             rumbleForget(gamepads[i]);
-            SDL_CloseGamepad(gamepads[i]);
+            closeGamepad(gamepads[i]);
             gamepads[i] = NULL;
             gamepadHeld[i] = 0;
         }

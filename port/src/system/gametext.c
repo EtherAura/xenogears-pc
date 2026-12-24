@@ -452,6 +452,40 @@ static GtImage* sourceImage(int src, int d) {
     return src == SRC_IMAGE ? textImage(d) : otherImage(d);
 }
 
+/* The two discs in use as last seen: whole paths, as long as cd/swap.c keeps them. */
+typedef struct {
+    char path[2][4096];
+} DiscsSeen;
+
+/* Whether the discs in use are others than `seen` has, which then has these. The same two in the other order, a disc
+ * swap, are no change. */
+static int discsChanged(DiscsSeen* seen) {
+    const char* now[2] = {cdSwapPath(0), cdSwapPath(1)};
+    for (int i = 0; i < 2; i++) if (now[i] == NULL) now[i] = "";
+    for (int i = 0; i < 2; i++) {
+        if (!strcmp(now[0], seen->path[i]) && !strcmp(now[1], seen->path[1 - i])) return 0;
+    }
+    for (int i = 0; i < 2; i++) snprintf(seen->path[i], sizeof seen->path[i], "%s", now[i]);
+    return 1;
+}
+
+/* What was read with the other release's discs there or not: read again when next asked for. */
+static void forgetOtherDiscs(void) {
+    cfg.generation++;
+    forgetSource(SRC_OTHER);
+    gtNamesForget(); /* every release's spellings */
+}
+
+/* Other discs in use since the last call (F1 may ask before the game has its discs, and sets the second one): the
+ * other release's not found beside the old ones are looked for again; an open one stays. Before a text is looked up,
+ * never while spellings are read (gametext_names.c readRelease): it forgets what is being read. */
+static void noticeDiscs(void) {
+    static DiscsSeen seen;
+    if (!discsChanged(&seen)) return;
+    for (int i = 0; i < 2; i++) if (other.image[i] == NULL) other.tried[i] = 0;
+    forgetOtherDiscs();
+}
+
 /* Probe again when opening the selector. Refresh derived tables only if
  * an image appeared or disappeared since the last use. */
 int gameTextOtherDiscs(void) {
@@ -473,11 +507,7 @@ int gameTextOtherDiscs(void) {
             if (previouslyTried && !wasOpen) changed = 1;
         }
     }
-    if (changed) {
-        cfg.generation++;
-        forgetSource(SRC_OTHER);
-        gtNamesForget(); /* the Japanese release's spellings: read again */
-    }
+    if (changed) forgetOtherDiscs();
     return mask;
 }
 
@@ -1600,6 +1630,7 @@ static int namesRelease(void) {
 }
 
 int gameTextNamesRelease(void) {
+    noticeDiscs();
     int r = namesRelease();
     gtNamesSetDisc(r);
     return r;
@@ -1608,7 +1639,7 @@ int gameTextNamesRelease(void) {
 /* The original release's disc `d` where the running one is not it: the player's own unpatched US disc beside the
  * discs in use (looked for again when those change), or the other release's discs (the Japanese version). */
 static struct {
-    char swapPaths[2][1024];
+    DiscsSeen seen;
     int tried[2];
     GtImage* image[2];
 } usDiscs;
@@ -1618,15 +1649,7 @@ static GtImage* usReleaseImage(int d) {
     GtImage* o = otherImage(d);
     return releaseImage(o, "US") ? o : NULL;
 #else
-    int changed = 0;
-    for (int which = 0; which < 2; which++) {
-        const char* p = cdSwapPath(which);
-        if (strcmp(p ? p : "", usDiscs.swapPaths[which])) {
-            snprintf(usDiscs.swapPaths[which], sizeof usDiscs.swapPaths[which], "%s", p ? p : "");
-            changed = 1;
-        }
-    }
-    if (changed) {
+    if (discsChanged(&usDiscs.seen)) { /* seen at a reading's first spot, before it has a font or table of these */
         for (int i = 0; i < 2; i++) {
             gtImageClose(usDiscs.image[i]);
             usDiscs.image[i] = NULL;
@@ -1806,6 +1829,7 @@ static u8* namedTableString(u8* table, s32 index, unsigned scope, u8* s) {
 }
 
 u8* pcGameTextString(u8* table, s32 index) {
+    noticeDiscs();
     unsigned scope;
     u8* s = sourceString(table, index, &scope);
     return namedTableString(table, index, scope, s);
@@ -1814,6 +1838,7 @@ u8* pcGameTextString(u8* table, s32 index) {
 u8* pcGameTextItemDescription(u8* table, s32 index, s32 member) {
     if (index < 57 || index > 59) return getDialogParamPointer(table, index);
 
+    noticeDiscs();
     u8* disc = table + rd16(table + 4 + index * 2);
     int source = sourceUsed(GT_MENUS);
     if (source == GT_SOURCE_PACK) {
@@ -1854,6 +1879,7 @@ u8* pcGameTextItemDescription(u8* table, s32 index, s32 member) {
 
 s32 pcGameTextFitWidth(u8* table, s32 index, s32 width, s32 most) {
     /* the table's first u16 is its last entry's number (getDialogParam0) */
+    noticeDiscs();
     gtNamesSetDisc(namesRelease());
     if (!gtNamesActive() || table == NULL || table != rawFieldDialogBundle || index < 0 || index > rd16(table) ||
         width <= 0)

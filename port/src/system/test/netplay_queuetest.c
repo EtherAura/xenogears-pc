@@ -42,6 +42,18 @@
  *      then one INPUT marked paused, and the next vblank's is not
  *   q  the peer paused, its INPUT coming every 100 ms for 1.5 s: one paused note, one back note at its end, no other
  *
+ * Another player, another region, another disc. In s and t the host's answer is made by the host's own code:
+ *
+ *   r  a HELLO from another address during a session, the only datagram since the peer's last INPUT: a host answers
+ *      that address, and no other, that it is busy, with the HELLO's nonce; a joiner answers nothing. The session keeps
+ *      its peer and the time it last heard it, and plays the next vblank
+ *   s  a joiner given that answer: the join ends as busy
+ *   t  npHost of region U refuses a HELLO of region J, right in all else, with one refused note, and in the same call
+ *      takes a player of region U at another address; the joiner of region J, given the refusal, ends as refused for
+ *      its region
+ *   u  the peer's first INPUT, at vblank 1, has another disc's hash: the session ends there, saying so; with the same
+ *      hash, or with none on this side, it plays on
+ *
  * In a-d every INPUT is compared whole with one laid out here by the offsets in netplay_core.c's header comment. An
  * input's value follows from its frame, so a wrong or a missing one shows.
  *
@@ -90,8 +102,11 @@ static uint32_t at;              /* ... and the vblank */
 #define LOST_LIMIT_NS (1200 * MS_NS)     /* ... the session's lostNs */
 #define SILENT_LIMIT_NS (1600 * MS_NS)   /* ... and silentNs: twice over, within MAX_WAITS */
 #define PAUSE_LIMIT_NS (100 * MS_NS)     /* p: npIdle sends when the last INPUT is older than this */
+#define NEXT_AT (SHORT_DELAY + 1)        /* r: the first vblank after the HELLO */
 #define DISC 0x1122334455667788ull
+#define OTHER_DISC (DISC ^ (1ull << 63)) /* u: another in one bit alone */
 #define TOKEN 0x99AABBCCDDEEFF01ull
+#define NONCE 0x0F1E2D3C4B5A6978ull /* r-t: the nonce of the player at otherAddr */
 
 static NpSession S; /* the session under test */
 static int faults;  /* what no case may see: a full queue, a datagram that is no INPUT, an input with two values */
@@ -885,6 +900,172 @@ static int pauseNotes(void) {
     return 0;
 }
 
+static const NetAddr otherAddr = {{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 192, 0, 2, 2}, 7462};
+static const NetAddr joinerAddr = {{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 192, 0, 2, 3}, 7463};
+
+/* A HELLO of this version as the protocol has it, from a player with S's code and build who names no formation, party
+ * or mode. */
+static void layHello(uint8_t* p, uint64_t nonce, int region) {
+    memset(p, 0, NP_PACKET);
+    memcpy(p, "XGNP", 4);
+    p[4] = NP_VERSION;
+    p[5] = NP_HELLO;
+    lay(p + 8, 8, S.compatId);
+    lay(p + 16, 8, nonce);
+    p[24] = (uint8_t)region;
+    p[64] = NP_VERSION;
+    lay(p + 72, 8, npSipHash(S.k0, S.k1, p, 72));
+}
+
+/* The i-th datagram sent is a WELCOME to `to`, for the HELLO with this nonce, with this NP_REFUSE_*. */
+static int answerIs(int i, const NetAddr* to, uint64_t nonce, int refusal) {
+    const uint8_t* p = sent[i].data;
+    return i < sentCount && npValid(&S, p, sent[i].size) && p[5] == NP_WELCOME && number(p + 16, 8) == nonce &&
+           p[25] == refusal && netAddrEqual(&sent[i].addr, to);
+}
+
+/* r's vblank n goes through at once with the right pads: a host's own input is port 1's, a joiner's port 2's. */
+static int plays(int host, uint32_t n) {
+    unsigned port1, port2;
+    CHECK(frame(n, &port1, &port2));
+    CHECK(host ? padsRight(n, port1, port2) : padsRight(n, port2, port1));
+    return 0;
+}
+
+/* r. The peer's one INPUT comes at the vblank before NEXT_AT, with the inputs of both. 10 ms later npIdle takes the
+ * HELLO: its first call after a vblank, so it sends no INPUT of its own. */
+static int helloInSession(int host) {
+    uint8_t p[NP_PACKET];
+    uint64_t heard = vblankNs(NEXT_AT - 1);
+    if (start(0, SHORT_DELAY)) return 1;
+    S.host = host; /* all that npInit does with the side */
+    S.note = noted;
+    peerSays(heard - clockNs, 2, 0);
+    for (uint32_t n = 0; n < NEXT_AT; n++) {
+        if (plays(host, n)) return 1;
+    }
+    CHECK(S.lastHeard == heard && incoming.count == 0);
+    clockTo(heard + 10 * MS_NS);
+    layHello(p, NONCE, 'U');
+    wireNs = 0;
+    put(&incoming, &otherAddr, p, NP_PACKET);
+    sentCount = 0;
+    npIdle(&S);
+    CHECK(incoming.count == 0);
+    CHECK(sentCount == (host ? 1 : 0));
+    if (host) CHECK(answerIs(0, &otherAddr, NONCE, NP_REFUSE_BUSY));
+    CHECK(netAddrEqual(&S.peer, &peerAddr) && S.token == TOKEN);
+    CHECK(S.lastHeard == heard);
+    if (plays(host, NEXT_AT)) return 1;
+    CHECK(sentCount == 1 && sentIs(0, SHORT_DELAY, NP_INPUTS, 0, NEXT_AT + 1, NEXT_AT)); /* to the peer */
+    CHECK(S.lastHeard == heard && noteCount == 0);
+    CHECK(waits == 0 && faults == 0);
+    npClose(&S);
+    return 0;
+}
+
+/* s, t: startJoin's joiner, and H a host whose own code answers in the script's place, on the same two queues: one of
+ * them runs at a time. */
+static int startBoth(void) {
+    if (startJoin(1)) return 1;
+    hostThere = 0;
+    H.cancel = waitedTooLong;
+    H.note = noted;
+    CHECK(npOpen(&H, 0));
+    return 0;
+}
+
+/* npJoin, with the host's answer to `hello` under way to it, ends for `reason` when that comes. `hello` is the HELLO
+ * npJoin itself sends, byte for byte. */
+static int joinRefused(const Datagram* answer, const uint8_t* hello, int reason) {
+    uint64_t comes = clockNs + JOIN_WIRE_NS;
+    wireNs = JOIN_WIRE_NS;
+    put(&incoming, &peerAddr, answer->data, answer->size);
+    sentCount = 0;
+    CHECK(!npJoin(&S, &peerAddr, JOIN_WAIT_NS));
+    CHECK(S.over && S.reason == reason);
+    CHECK(clockNs == comes && incoming.count == 0);
+    CHECK(sentCount == HELLOS && netAddrEqual(&sent[0].addr, &peerAddr));
+    CHECK(sent[0].size == NP_PACKET && memcmp(sent[0].data, hello, NP_PACKET) == 0);
+    CHECK(faults == 0);
+    return 0;
+}
+
+/* s. H is in a session with the player at otherAddr when the joiner's HELLO comes. */
+static int joinBusy(void) {
+    unsigned port1, port2;
+    uint8_t hello[NP_PACKET];
+    Datagram answer;
+    if (startBoth()) return 1;
+    H.peer = otherAddr;
+    H.token = NONCE;
+    H.lastHeard = clockNs;
+    CHECK(npFrame(&H, 0, 0, hashOf(0), &port1, &port2));
+    layHello(hello, S.nonce, 'U');
+    put(&incoming, &joinerAddr, hello, NP_PACKET);
+    clockTo(clockNs + JOIN_WIRE_NS);
+    sentCount = 0;
+    npIdle(&H);
+    CHECK(sentCount == 1 && answerIs(0, &joinerAddr, S.nonce, NP_REFUSE_BUSY));
+    answer = sent[0];
+    if (joinRefused(&answer, hello, NP_END_BUSY)) return 1;
+    npClose(&H);
+    npClose(&S);
+    return 0;
+}
+
+/* t. The HELLO of region J comes first, the one of region U 10 ms later. */
+static int otherRegion(void) {
+    uint8_t hello[NP_PACKET], second[NP_PACKET];
+    Datagram answer;
+    if (startBoth()) return 1;
+    S.region = 'J';
+    layHello(hello, S.nonce, 'J');
+    layHello(second, NONCE, 'U');
+    put(&incoming, &joinerAddr, hello, NP_PACKET);
+    wireNs = 2 * JOIN_WIRE_NS;
+    put(&incoming, &otherAddr, second, NP_PACKET);
+    CHECK(npHost(&H, JOIN_WAIT_NS));
+    CHECK(!H.over && netAddrEqual(&H.peer, &otherAddr) && H.token == NONCE);
+    CHECK(clockNs == START_NS + 2 * JOIN_WIRE_NS && incoming.count == 0);
+    CHECK(answerIs(0, &joinerAddr, S.nonce, NP_REFUSE_REGION) && sentNs[0] == START_NS + JOIN_WIRE_NS);
+    CHECK(answerIs(1, &otherAddr, NONCE, NP_REFUSE_NONE));
+    CHECK(sentCount == 2 + npPages(&H)); /* the second player's settings, and nothing else to the first */
+    for (int i = 2; i < sentCount; i++) CHECK(netAddrEqual(&sent[i].addr, &otherAddr));
+    CHECK(noteIs(0, NP_NOTE_REFUSED, START_NS + JOIN_WIRE_NS) && noteCount == 1);
+    answer = sent[0];
+    if (joinRefused(&answer, hello, NP_END_REFUSED_REGION)) return 1;
+    npClose(&H);
+    npClose(&S);
+    return 0;
+}
+
+/* u. The peer's INPUT of each vblank, with that vblank's one new input and the disc's hash `theirs`, comes one vblank
+ * later; this side's hash is `mine`. Vblank 0 goes through without one. */
+static int discs(uint64_t mine, uint64_t theirs, int ends) {
+    unsigned port1, port2;
+    if (start(1, SHORT_DELAY)) return 1;
+    S.discHash = mine;
+    for (uint32_t n = 0; n <= 2 * SHORT_DELAY; n++) {
+        uint8_t p[NP_PACKET];
+        if (n == 1 && ends) {
+            CHECK(!frame(n, &port1, &port2));
+            CHECK(S.over && S.reason == NP_END_DISC);
+            break;
+        }
+        CHECK(frame(n, &port1, &port2));
+        CHECK(padsRight(n, port1, port2));
+        CHECK(sentCount > 0 && number(sent[0].data + 32, 8) == mine); /* what the other side compares */
+        layInput(p, 0, n + SHORT_DELAY, 1, 0, n + SHORT_DELAY, n);
+        lay(p + 32, 8, theirs);
+        npSeal(&S, p, NP_INPUT);
+        put(&incoming, &peerAddr, p, NP_PACKET);
+    }
+    CHECK(S.over == ends && waits == 0 && faults == 0);
+    npClose(&S);
+    return 0;
+}
+
 int main(void) {
     int failed = 0;
     running = "a";
@@ -929,8 +1110,22 @@ int main(void) {
     failed += idleSends();
     running = "q";
     failed += pauseNotes();
+    running = "r";
+    failed += helloInSession(1);
+    running = "r, a joiner";
+    failed += helloInSession(0);
+    running = "s";
+    failed += joinBusy();
+    running = "t";
+    failed += otherRegion();
+    running = "u, another disc";
+    failed += discs(DISC, OTHER_DISC, 1);
+    running = "u, the same disc";
+    failed += discs(DISC, DISC, 0);
+    running = "u, no hash here";
+    failed += discs(0, OTHER_DISC, 0);
     if (failed) {
-        fprintf(stderr, "netplay_queuetest: %d of 21 runs failed (%d checks)\n", failed, checks);
+        fprintf(stderr, "netplay_queuetest: %d of 28 runs failed (%d checks)\n", failed, checks);
         return 1;
     }
     printf("netplay_queuetest: %d checks, 0 failed\n", checks);

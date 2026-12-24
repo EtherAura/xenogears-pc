@@ -1013,6 +1013,42 @@ def release_order(name: str, created: str = "") -> list:
     return [0, v.year, v.month, v.day, f"{v.release:08d}"]
 
 
+def install_corpus(stage: Path, dest: Path) -> None:
+    """Keep the old corpus intact beside the new one until the new one is in place."""
+    old = None
+    try:
+        if dest.exists():
+            # corpora() skips hidden names. Leave earlier backups, even empty ones, alone.
+            n = 0
+            while True:
+                candidate = dest.with_name(f".{dest.name}.old-{n}")
+                try:
+                    candidate.lstat()
+                except FileNotFoundError:
+                    old = candidate
+                    break
+                n += 1
+            dest.rename(old)
+        stage.rename(dest)
+    except (OSError, KeyboardInterrupt) as error:
+        # An interrupt can arrive just as either rename returns.
+        if old is not None:
+            try:
+                if not dest.exists():
+                    old.rename(dest)
+            except OSError as restore:
+                raise CorpusError(f"cannot install {dest}: {error}; cannot restore it: {restore}; "
+                                  f"old corpus kept in {old}") from restore
+        if isinstance(error, KeyboardInterrupt):
+            raise
+        raise CorpusError(f"cannot install {dest}: {error}") from error
+    if old is not None:
+        try:
+            shutil.rmtree(old)
+        except OSError as error:
+            print(f"state_corpus: warning: could not remove {old}: {error}", file=sys.stderr)
+
+
 def make_corpus(builds: list[Build], out: Path, release: str, case_ids: list[str] | None = None, jobs: int = 4,
                 discs: Path | None = None, verify: bool = True, canonical: bool = False, source: dict | None = None,
                 keep_going: bool = False, replace: bool = False, quiet: bool = False,
@@ -1102,9 +1138,7 @@ def make_corpus(builds: list[Build], out: Path, release: str, case_ids: list[str
         manifest["bytes"] = sum(p.stat().st_size for p in stage.rglob("*") if p.is_file())
         manifest["seconds"] = round(time.monotonic() - t0, 1)
         write_json(stage / "manifest.json", manifest)
-        if out.exists():
-            shutil.rmtree(out)
-        stage.rename(out)
+        install_corpus(stage, out)
         return manifest
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -1724,9 +1758,7 @@ def cmd_release(argv: list[str]) -> int:
                 return 1
         m["canonical"] = True
         write_json(staged / "manifest.json", m)
-        if dest.exists():
-            shutil.rmtree(dest)
-        staged.rename(dest)
+        install_corpus(staged, dest)
     except CorpusError as error:
         print(f"state_corpus: {error}", file=sys.stderr)
         return 1

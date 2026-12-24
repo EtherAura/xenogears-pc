@@ -170,23 +170,34 @@ int main(void) {
     CHECK(readbacks == 1);
     reset();
     /* A distant scratch strip must not turn a dense framebuffer into one
-     * download per sampled triangle. Keep untouched pages dirty, and make
-     * subsequent GPU writes visible even after the larger prefetch. */
+     * download per sampled triangle. A 320-wide frame straddles two pages:
+     * one download takes all of it and leaves the strip dirty. Subsequent
+     * GPU writes stay visible even after the larger prefetch. */
     VRect frame = {32,32,351,223}, scratch = {960,480,1023,495};
     vramMarkDrawn(frame); vramMarkDrawn(scratch);
     device[223][255] = 0x801f; device[223][351] = 0x03e0; device[480][960] = 0x7c00;
     vramSyncRect((VRect){32,32,33,33});
-    CHECK(readbacks == 1 && readbackPixels == 224*192);
-    CHECK(vramShadow[223][255] == 0x801f && vramShadow[223][351] == 0);
-    CHECK(!vramIsDrawn((VRect){32,32,255,223}));
-    CHECK(vramIsDrawn((VRect){256,32,351,223}) && vramIsDrawn(scratch));
-    vramSyncRect((VRect){256,32,257,33});
-    CHECK(readbacks == 2 && readbackPixels == 320*192 && vramShadow[223][351] == 0x03e0);
+    CHECK(readbacks == 1 && readbackPixels == 320*192);
+    CHECK(vramShadow[223][255] == 0x801f && vramShadow[223][351] == 0x03e0);
     CHECK(!vramIsDrawn(frame) && vramIsDrawn(scratch) && vramShadow[480][960] == 0);
+    vramSyncRect((VRect){256,32,257,33});
+    CHECK(readbacks == 1);
     device[40][40] = 0x7fff; vramMarkDrawn((VRect){40,40,40,40});
     vramSyncRect((VRect){40,40,40,40});
-    CHECK(readbacks == 3 && readbackPixels == 320*192+256 && vramShadow[40][40] == 0x7fff);
+    CHECK(readbacks == 2 && readbackPixels == 320*192+256 && vramShadow[40][40] == 0x7fff);
     CHECK(vramIsDrawn(scratch));
+    reset();
+    /* Across the page's edge only columns drawn on every row of the box are
+     * taken: a tile beside it, and the clean columns before the strip, wait. */
+    VRect half = {32,32,255,223}, beside = {256,32,271,47};
+    vramMarkDrawn(half); vramMarkDrawn(beside); vramMarkDrawn(scratch);
+    device[223][255] = 0x801f; device[47][271] = 0x03e0;
+    vramSyncRect((VRect){32,32,33,33});
+    CHECK(readbacks == 1 && readbackPixels == 224*192);
+    CHECK(vramShadow[223][255] == 0x801f && vramShadow[47][271] == 0);
+    CHECK(!vramIsDrawn(half) && vramIsDrawn(beside) && vramIsDrawn(scratch));
+    vramSyncRect(beside);
+    CHECK(readbacks == 2 && readbackPixels == 224*192+256 && vramShadow[47][271] == 0x03e0);
     reset();
     /* Sparse writes in one page remain separate; the last VRAM page uses
      * the same batching rule without crossing the image's right/bottom edge. */

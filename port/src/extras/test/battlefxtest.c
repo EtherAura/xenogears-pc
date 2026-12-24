@@ -10,6 +10,27 @@ static void u32(uint8_t* p, unsigned n) {
     p[2] = n >> 16;
     p[3] = n >> 24;
 }
+static void u16(uint8_t* p, unsigned n) {
+    p[0] = n;
+    p[1] = n >> 8;
+}
+/* A model of one lit packet, at 44: normals from 80, four vertices from 88
+ * to 120. Corner k uses vertex k; colours, UVs and normal indices are 0. */
+static uint8_t* litPacket(uint8_t* m, int type) {
+    static const struct { uint8_t words, length, corner[4]; } t[8] = {
+        [1] = {7, 5, {18, 20, 22}}, [3] = {9, 7, {22, 24, 26, 28}},
+        [4] = {6, 6, {18, 22, 26}}, [5] = {9, 6, {18, 22, 26}},
+        [6] = {8, 8, {22, 26, 30, 34}}, [7] = {12, 8, {22, 26, 30, 34}},
+    };
+    uint8_t* p = m + 44;
+    memset(m, 0, 160);
+    m[0] = 0xF3; m[1] = 3; /* model starts at 4 */
+    u32(m + 12, 1);
+    u32(m + 16, 72); u32(m + 20, 4); u32(m + 24, 64); u32(m + 32, 28); u32(m + 36, 1);
+    p[0] = t[type].words; p[1] = t[type].length; p[3] = 0x20 | type << 2;
+    for (int k = 0; k < ((type & 2) ? 4 : 3); k++) u16(p + t[type].corner[k], k);
+    return p;
+}
 int main(void) {
     uint8_t data[128] = {0};
     u32(data, 3);
@@ -214,6 +235,32 @@ int main(void) {
     CHECK(!xgBattleFxModelSafe(data, 4, -1));
     CHECK(!xgBattleFxModelSafe(data, INT_MIN, 0));
     {
+        /* Lit packets: only types 0 to 2 and 5 carry normals. */
+        static uint8_t m[160];
+        uint8_t* p;
+        p = litPacket(m, 4); u16(p + 8, 0x8080); u16(p + 12, 0x8080);
+        CHECK(xgBattleFxModelSafe(m, 120, 0)); /* corner colours */
+        p = litPacket(m, 6); u16(p + 8, 0x8080); u16(p + 12, 0x8080); u16(p + 16, 0x8080);
+        CHECK(xgBattleFxModelSafe(m, 120, 0)); /* corner colours */
+        p = litPacket(m, 3); u16(p + 16, 0x40F8);
+        CHECK(xgBattleFxModelSafe(m, 120, 0)); /* the fourth corner's UV */
+        p = litPacket(m, 7); u16(p + 16, 0x40F8);
+        CHECK(xgBattleFxModelSafe(m, 120, 0)); /* the fourth corner's UV */
+        p = litPacket(m, 4); u16(p + 16, 4);
+        CHECK(!xgBattleFxModelSafe(m, 120, 0)); /* first vertex past the end */
+        CHECK(xgBattleFxModelSafe(m, 128, 0)); /* past the declared ones, inside the file */
+        p = litPacket(m, 4); u16(p + 22, 4);
+        CHECK(!xgBattleFxModelSafe(m, 120, 0)); /* second vertex not declared */
+        p = litPacket(m, 5); u16(p + 20, 4);
+        CHECK(xgBattleFxModelSafe(m, 120, 0)); /* second normal ends at 120 */
+        p = litPacket(m, 5); u16(p + 20, 5);
+        CHECK(!xgBattleFxModelSafe(m, 120, 0)); /* ... and is past the end */
+        p = litPacket(m, 1); u16(p + 16, 4);
+        CHECK(xgBattleFxModelSafe(m, 120, 0)); /* normal ends at 120 */
+        p = litPacket(m, 1); u16(p + 16, 5);
+        CHECK(!xgBattleFxModelSafe(m, 120, 0)); /* ... and is past the end */
+    }
+    {
         /* The sprite viewer's header: offsets near INT_MAX must not wrap
          * past the bounds (each leaves four bytes inside the bundle). */
         XgSpriteHeader h;
@@ -291,6 +338,28 @@ int main(void) {
         CHECK(xgSpriteAnimTableCount(t, 48, 0x7FFFFFFE) == 0);
         CHECK(xgSpriteAnimTableCount(NULL, 48, 4) == 0);
         CHECK(xgSpriteAnimTableCount(t, 1, 0) == 0);
+    }
+    {
+        /* The common effect bank: a u16 inside the file at the animations'
+         * and at the frames' offset. */
+        static uint8_t e[48];
+        memset(e, 0, sizeof(e));
+        u32(e, 3); u32(e + 4, 16); u32(e + 8, 20); u32(e + 12, 24);
+        CHECK(xgSpriteEffectsBank(e, 48) == 1);
+        CHECK(xgSpriteEffectsBank(e, 22) == 1); /* the frames' u16 ends the file */
+        CHECK(xgSpriteEffectsBank(e, 21) == 0); /* ... and is cut */
+        CHECK(xgSpriteEffectsBank(e, 15) == 0); /* no whole header */
+        CHECK(xgSpriteEffectsBank(NULL, 48) == 0);
+        u32(e + 4, 46); CHECK(xgSpriteEffectsBank(e, 48) == 1);
+        u32(e + 4, 47); CHECK(xgSpriteEffectsBank(e, 48) == 0);
+        u32(e + 4, 0x40000000u); CHECK(xgSpriteEffectsBank(e, 48) == 0); /* far past the file */
+        u32(e + 4, 0xFFFFFFF0u); CHECK(xgSpriteEffectsBank(e, 48) == 0); /* negative when signed */
+        u32(e + 4, 16);
+        u32(e + 8, 46); CHECK(xgSpriteEffectsBank(e, 48) == 1);
+        u32(e + 8, 47); CHECK(xgSpriteEffectsBank(e, 48) == 0);
+        u32(e + 8, 0x7FFFFFF0u); CHECK(xgSpriteEffectsBank(e, 48) == 0);
+        u32(e + 8, 20);
+        u32(e + 12, 0xFFFFFFF0u); CHECK(xgSpriteEffectsBank(e, 48) == 1); /* the palette is never read */
     }
     printf("Battle FX bounds: %d checks passed\n", checks);
     return 0;

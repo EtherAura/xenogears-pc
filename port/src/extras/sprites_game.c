@@ -689,6 +689,9 @@ static int modelCommand(void* data, int op, int arg) {
                 s->loadedExtra = e->file;
             }
         }
+        /* The game takes a program below 0x50 from the model's own file without looking whether it is
+         * there, and one from 0x50 on from the extra file without looking whether one is loaded. */
+        if (arg < 0x50 ? !xgMechaProgramThere(m->animation, m->animationSize, arg) : s->loadedExtra < 0) return 0;
         mechaPlayAnimation_battle(11, arg == 2 ? 1 : 2, arg);
         return 1;
     }
@@ -932,6 +935,9 @@ XgSprite* xgSpriteCreate(const XgSpriteSetup* setup, char* why, int whySize) {
     }
     s->setup.companion = NULL;
     if (setup->effects != NULL && setup->effectsSize >= 16) {
+        if (!xgSpriteEffectsBank(setup->effects, setup->effectsSize)) {
+            xgSpriteDestroy(s); snprintf(why, (size_t)whySize, "the common effect bank is damaged"); return NULL;
+        }
         s->effects = calloc((size_t)setup->effectsSize + 64, 1);
         if (s->effects != NULL) {
             memcpy(s->effects, setup->effects, (size_t)setup->effectsSize);

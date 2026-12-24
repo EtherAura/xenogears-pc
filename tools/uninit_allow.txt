@@ -190,8 +190,6 @@ src/menu_shop/sh_801C5040.c | loadShopData | raw | FP: set and freed under the s
 src/menu_shop/sh_801C5040.c | updateMenuPointerGlyph | x | FP: every caller passes mode 0
 src/menu_shop/sh_801C5040.c | updateMenuPointerGlyph | y | FP: every caller passes mode 0
 src/menu_shop/sh_801C5040.c | updateMenuInput | time | FP: read only while paused, which is set together with it
-src/menu_shop/sh_801CC720.c | setupShopBuyListRows | price | FP: setupShopStock writes only kinds 0-2, all cases
-src/menu_shop/sh_801CC720.c | setupShopBuyListRows | cost | FP: setupShopStock writes only kinds 0-2, all cases
 src/menu_shop/sh_801CC720.c | computeShopEquipStatChange | minIndex | FP: min starts at 0xFF and defence is u8, so i = 0 sets it
 src/menu_shop/sh_801CC720.c | findInventoryCount | ids | FP: inlined by gcc into setupShopOwnedCount, whose category is 0-2
 src/menu_shop/sh_801CC720.c | findInventoryCount | counts | FP: inlined by gcc into setupShopOwnedCount, whose category is 0-2

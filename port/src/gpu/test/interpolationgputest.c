@@ -1259,6 +1259,223 @@ static int fullPackReplay(void) {
     return 0;
 }
 
+/* A scene that stands still shows one picture: the ticks' (a captured
+ * endpoint of the live draw) and the frames' between (the replay) agree in
+ * every pixel, before a shader preset, under one, after it is unloaded, and
+ * after memory pressure moved the wide canvas. Only a small mover on rows of
+ * its own changes: without motion the presentation shows an endpoint again and
+ * nothing is replayed, and a picture that never changes writes no new dump. */
+enum { STILL_MOVER_Y = 8, STILL_MOVER_H = 8, STILL_MOVER_FROM = 40, STILL_MOVER_TO = 60 };
+static unsigned stillVblank;
+static int stillMover, stillLines;
+
+static void stillVertex(s16* xy, double x, double y, int z) {
+    xy[0] = (s16)SDL_floor(x); xy[1] = (s16)SDL_floor(y);
+    GtePrecise p = {.valid = 1, .x = x, .y = y, .z = z};
+    memcpy(&p.word, xy, sizeof(p.word));
+    gtePrecisionRecord(xy, &p);
+}
+
+static void stillDraw(void) {
+    static POLY_FT4 ground, cells[2];
+    static POLY_G4 walls[3];
+    static POLY_F4 shadow, mover;
+    static int owners[4];
+    stillMover = stillMover == STILL_MOVER_FROM ? STILL_MOVER_TO : STILL_MOVER_FROM;
+    display.y = 256 - display.y;
+    DRAWENV env; SetDefDrawEnv(&env, 0, display.y, 320, stillLines); PutDrawEnv(&env);
+    pcInterpolationFrameBegin(8, 0, display.y, 320, stillLines);
+    RECT r = {0, display.y, 320, stillLines}; ClearImage(&r, 0, 0, 0);
+
+    /* The ground runs towards the camera and past the lower edge. */
+    SetPolyFT4(&ground); SetShadeTex(&ground, 1);
+    ground.tpage = GetTPage(2, 0, 640, 0);
+    setUVWH(&ground, 0, 0, 63, 63);
+    stillVertex(&ground.x0, -60.375, 118.625, 6000); stillVertex(&ground.x1, 381.25, 112.5, 6000);
+    stillVertex(&ground.x2, -190.5, 331.75, 900); stillVertex(&ground.x3, 518.625, 338.25, 900);
+    pcInterpolationKeyType(&owners[0], &ground, 0, &ground, PC_INTERP_MODEL);
+    /* Two walls share an edge, the third overlaps both. */
+    static const double corner[3][4][2] = {
+        {{60.3, 40.6}, {121.4, 47.7}, {55.8, 150.2}, {118.9, 163.6}},
+        {{121.4, 47.7}, {178.2, 36.1}, {118.9, 163.6}, {183.5, 148.4}},
+        {{98.7, 70.3}, {150.6, 66.8}, {92.1, 181.9}, {158.3, 176.2}}};
+    for (int i = 0; i < 3; i++) {
+        POLY_G4* p = &walls[i]; SetPolyG4(p);
+        setRGB0(p, 200, 40 + i * 60, 24); setRGB1(p, 90, 120, 40 + i * 60);
+        setRGB2(p, 40, 200 - i * 50, 90); setRGB3(p, 180, 180, 30 + i * 40);
+        s16* xy[] = {&p->x0, &p->x1, &p->x2, &p->x3};
+        for (int k = 0; k < 4; k++) stillVertex(xy[k], corner[i][k][0], corner[i][k][1], k & 1 ? 2600 : 2100);
+        pcInterpolationKeyType(&owners[1], walls, (unsigned)i, p, PC_INTERP_MODEL);
+    }
+    SetPolyF4(&shadow); SetSemiTrans(&shadow, 1); setRGB0(&shadow, 80, 80, 80);
+    stillVertex(&shadow.x0, 190.4, 165.3, 1900); stillVertex(&shadow.x1, 280.2, 160.7, 1900);
+    stillVertex(&shadow.x2, 170.6, 204.4, 1300); stillVertex(&shadow.x3, 296.1, 210.8, 1300);
+    pcInterpolationKeyType(&owners[2], &shadow, 0, &shadow, PC_INTERP_SHADOW);
+    /* An actor's two cells, the upper one over the lower one's clear rows,
+     * their join a fraction of a pixel off the native rows. */
+    for (int i = 0; i < 2; i++) {
+        POLY_FT4* p = &cells[i]; SetPolyFT4(p); SetShadeTex(p, 1);
+        int height = i ? 17 : 13;
+        double top = i ? 153.42578125 : 148.05078125, bottom = i ? 164.84765625 : 156.78515625;
+        p->tpage = GetTPage(0, 0, 704, 0); p->clut = GetClut(960, 480);
+        stillVertex(&p->x0, 230.25, top, 1000); stillVertex(&p->x1, 241.25, top, 1000);
+        stillVertex(&p->x2, 230.25, bottom, 1000); stillVertex(&p->x3, 241.25, bottom, 1000);
+        setUVWH(p, i * 16, 0, 15, height - 1);
+        pcTextureClass(p, PC_TEX_SPRITE);
+        pcSpritePosePart(cells, p, &p->x0, &p->x1, &p->x2, p->tpage, p->clut, i * 16, 0, 16, height);
+        pcInterpolationKeyType(&owners[3], cells, (unsigned)i, p, PC_INTERP_SPRITE);
+    }
+    SetPolyF4(&mover); setRGB0(&mover, 248, 0, 0);
+    setXYWH(&mover, stillMover, STILL_MOVER_Y, 8, STILL_MOVER_H);
+    pcInterpolationKeyType(&owner, &mover, 0, &mover, PC_INTERP_MODEL);
+
+    OTag tags[3]; ClearOTagR(tags, 3);
+    AddPrim(&tags[2], &mover); /* the last added is the first drawn */
+    AddPrim(&tags[2], &cells[0]); AddPrim(&tags[2], &cells[1]);
+    AddPrim(&tags[2], &shadow);
+    for (int i = 2; i >= 0; i--) AddPrim(&tags[2], &walls[i]);
+    AddPrim(&tags[2], &ground);
+    pcDrawSceneOTag(&tags[2], &tags[1]);
+    pcInterpolationFrameEnd();
+    wideVBlank(&display);
+}
+
+/* shot() keeps the last picture when no dump was written. Here every picture
+ * differs from the one before it (the mover), so each needs a dump of its own. */
+static int freshShot(unsigned vblank) {
+    char path[1200]; snprintf(path, sizeof(path), "%s/present_%06u.png", directory, base + vblank);
+    return !SDL_GetPathInfo(path, NULL) && shot(vblank) && SDL_GetPathInfo(path, NULL);
+}
+
+static int stillMoverAt(int x) {
+    for (int at = STILL_MOVER_FROM; at <= STILL_MOVER_TO; at += 10)
+        if ((expandedColour(at + 4, STILL_MOVER_Y + 4, 0) > 0) != (at == x)) return 0;
+    return 1;
+}
+
+/* Every pixel but those of the mover's rows. */
+static int stillSame(const uint8_t* want, const char* config, const char* stage, const char* which) {
+    PresentConstants pc; presentConstants(&display, pictureW, pictureH, &pc, NULL, 0);
+    const WideView* view = wideCurrentView();
+    int top = view->wide ? view->top : 0;
+    int skip0 = pc.dest[1] + (top + STILL_MOVER_Y - 2) * pc.dest[3] / pc.disp[3];
+    int skip1 = pc.dest[1] + (top + STILL_MOVER_Y + STILL_MOVER_H + 2) * pc.dest[3] / pc.disp[3];
+    int bad = 0, most = 0, x0 = pictureW, y0 = pictureH, x1 = -1, y1 = -1;
+    for (int y = 0; y < pictureH; y++) {
+        if (y >= skip0 && y <= skip1) continue;
+        for (int x = 0; x < pictureW; x++) {
+            const uint8_t *a = want + ((size_t)y * pictureW + x) * 3, *b = picture + ((size_t)y * pictureW + x) * 3;
+            if (!memcmp(a, b, 3)) continue;
+            for (int c = 0; c < 3; c++) if (abs(a[c] - b[c]) > most) most = abs(a[c] - b[c]);
+            bad++;
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+        }
+    }
+    if (bad) printf("still scene, %s, %s: the picture %s differs in %d pixels (%d,%d..%d,%d) by up to %d\n",
+                    config, stage, which, bad, x0, y0, x1, y1, most);
+    return !bad;
+}
+
+/* Three ticks and the frame between after each. The first tick fills an empty
+ * reference; every other picture must equal it (stillWrong counts those that
+ * do not, so one run names every stage). */
+static int stillWrong;
+static int stillPictures(uint8_t* want, int* have, const char* config, const char* stage) {
+    /* A preset or a moved canvas may have reset the pair, and two frames make
+     * one: its first endpoint can repeat the native picture shown before it. */
+    for (int i = 0; i < 3; i++, stillVblank += 2) { stillDraw(); CHECK(shot(stillVblank)); }
+    for (int i = 0; i < 3; i++, stillVblank += 2) {
+        int before, after, shown = stillMover; double alpha;
+        stillDraw();
+        CHECK(freshShot(stillVblank));
+        CHECK(interpolationPicture(&display, base + stillVblank, &before, &after, &alpha) && alpha == 0);
+        CHECK(stillMoverAt(shown));
+        if (!*have) { memcpy(want, picture, (size_t)pictureW * pictureH * 3); *have = 1; }
+        stillWrong += !stillSame(want, config, stage, "on a tick");
+        CHECK(freshShot(stillVblank + 1));
+        CHECK(interpolationPicture(&display, base + stillVblank + 1, &before, &after, &alpha) && alpha == .5);
+        CHECK(stillMoverAt((STILL_MOVER_FROM + STILL_MOVER_TO) / 2)); /* replayed, not an endpoint */
+        stillWrong += !stillSame(want, config, stage, "between ticks");
+    }
+    return 0;
+}
+
+static int stillScene(SDL_Window* window) {
+    int precision = hiresPrecision(), color = hiresColor();
+    uint16_t texels[64 * 64], cell[8 * 17] = {0}, palette[16] = {0, 31, 31 << 5};
+    for (int i = 0; i < 64 * 64; i++) {
+        int x = i % 64, y = i / 64;
+        texels[i] = (uint16_t)((x / 8 + y / 8) & 1 ? 6 | 14 << 5 | 9 << 10 : (12 + x / 8) | 20 << 5 | y / 8 << 10);
+    }
+    for (int y = 0; y < 17; y++) for (int x = 0; x < 4; x++) {
+        cell[y * 8 + x] = y < 13 ? 0x1111 : 0;
+        cell[y * 8 + 4 + x] = y >= 5 ? 0x2222 : 0;
+    }
+    RECT page = {640, 0, 64, 64}, sheet = {704, 0, 8, 17}, clut = {960, 480, 16, 1};
+    LoadImage(&page, (u32*)texels); LoadImage(&sheet, (u32*)cell); LoadImage(&clut, (u32*)palette);
+    CHECK(!resizeWindow(window, 1708, 960)); /* the expanded 16:9 view at 4x */
+    size_t bytes = (size_t)pictureW * pictureH * 3;
+    uint8_t *want = malloc(bytes), *filtered = malloc(bytes); CHECK(want && filtered);
+    const char* fill = getenv("XG_TEST_HI_HEAP_PERCENT");
+    char* savedFill = SDL_strdup(fill ? fill : "-1");
+    static const struct { int scale, vertical, precise; } configs[] = {{4, 1, 1}, {4, 0, 1}, {9, 1, 1}, {4, 1, 0}};
+    for (size_t i = 0; i < sizeof(configs) / sizeof(*configs); i++) {
+        int n = configs[i].scale, vertical = configs[i].vertical;
+        char config[64];
+        snprintf(config, sizeof(config), "%dx, vertical %d, subpixel geometry %d", n, vertical, configs[i].precise);
+        base += 1000; stillVblank = 100; stillLines = 224; stillMover = STILL_MOVER_FROM;
+        wideReset(); pcWideSetMode(PC_WIDE_FIELD);
+        CHECK(presentSetAspectText("16:9")); presentSetExpandedVertical(vertical);
+        display = (GpuDisplay){0, 0, 320, 224, 0, 1, 0, 10, 8, 1, 240};
+        wideVBlank(&display);
+        hiresSetUpscale(n); hiresSetPrecision(configs[i].precise); hiresSetColor(HIRES_COLOR_TRUE);
+        int got = gvkHiConfigure(n, HIRES_COLOR_TRUE);
+        if (got != n && n > 4) { printf("still scene: %dx does not fit this device\n", n); continue; }
+        CHECK(got == n);
+        hiresSetSceneScale(0); hiresSetSceneMsaaExact(1); hiresSetSceneMsaa(4);
+        CHECK(hiresSceneMsaaNow() == (hiresSceneMsaaSupported(4) ? 4 : 0));
+        interpolationSetEnabled(1);
+        int have = 0, tinted = 0;
+        CHECK(!stillPictures(want, &have, config, "before a preset"));
+        if (shaderChainAvailable()) {
+            shaderChainEdit(0);
+            CHECK(shaderChainSetPath(XG_ROOT "/port/src/gpu/test/slang/twopass.slangp") && shaderChainPasses() == 2);
+            CHECK(!stillPictures(filtered, &tinted, config, "under a preset"));
+            shaderChainSetPath(""); CHECK(shaderChainPasses() == 0);
+            CHECK(!stillPictures(want, &have, config, "after a preset"));
+            /* Its picture takes in the pass's own last output: shown, not compared. */
+            CHECK(shaderChainSetPath(XG_ROOT "/port/src/gpu/test/slang/feedback.slangp") && shaderChainPasses() == 1);
+            for (int k = 0; k < 4; k++, stillVblank += 2) {
+                stillDraw(); CHECK(shot(stillVblank)); CHECK(shot(stillVblank + 1));
+            }
+            shaderChainSetPath(""); CHECK(shaderChainPasses() == 0);
+            CHECK(!stillPictures(want, &have, config, "after a preset with feedback"));
+        }
+        testSetEnv("XG_TEST_HI_HEAP_PERCENT", "95");
+        if (!vertical) { /* the expanded view lies on the rows a trim would take */
+            gvkPrepareWideCapture(gvkHiWideWidth(), WIDE_SLOT_Y + WIDE_SLOT_H, 320, 224);
+            CHECK(gvkHiWideHeight() >= VRAM_H + 256);
+            gvkHiTrimWide(VRAM_H); CHECK(gvkHiWideHeight() == VRAM_H);
+            CHECK(!stillPictures(want, &have, config, "after the wide rows were trimmed"));
+        }
+        testSetEnv("XG_TEST_INTERPOLATION_SPILL", "1");
+        stillDraw(); CHECK(shot(stillVblank)); stillVblank += 2;
+        testSetEnv("XG_TEST_INTERPOLATION_SPILL", "0");
+        CHECK(gvkHiWideSystem());
+        CHECK(!stillPictures(want, &have, config, "with the wide canvas in system memory"));
+        testSetEnv("XG_TEST_HI_HEAP_PERCENT", savedFill);
+        interpolationSetEnabled(0); hiresSetSceneMsaa(0); hiresSetSceneMsaaExact(0);
+        CHECK(gvkHiConfigure(0, HIRES_COLOR_TRUE) == 0);
+    }
+    SDL_free(savedFill); free(want); free(filtered);
+    hiresSetPrecision(precision); hiresSetColor(color);
+    CHECK(!stillWrong);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     SDL_setenv_unsafe("XG_SPEEDUP", "1", 1);
     if (argc != 2) return 1;
@@ -1298,6 +1515,7 @@ int main(int argc, char** argv) {
     if (!failed) failed = sceneMsaaReplay();
     if (!failed) failed = sceneAnisoReplay();
     if (!failed) failed = fullPackReplay();
+    if (!failed) failed = stillScene(w);
     free(picture); gpuShutdown(); SDL_DestroyWindow(w); SDL_Quit();
     if (!failed) printf("Interpolation GPU: %d checks passed\n", checks);
     return failed;

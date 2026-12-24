@@ -67,7 +67,7 @@ def main():
     walking = play("walking", 1, moving + "750 0000\n")
     refused = play("walking-request", 1, moving + "720 key V\n750 0000\n")
     compare(walking, refused, 740, True)
-    if "First-person look needs a stationary player in control" not in (refused / "port.log").read_text():
+    if "No first-person view now: Stand still, with the player in control" not in (refused / "port.log").read_text():
         raise AssertionError("missing movement refusal")
 
     # Approach the NPC in the Lahan tavern, look, then talk. A second
@@ -79,13 +79,13 @@ def main():
     compare(native, looked, 760, False)
     compare(native, looked, 840, True)
     compare(native, looked, 940, True)
-    if "First-person look needs a stationary player in control" not in (looked / "port.log").read_text():
+    if "No first-person view now: Stand still, with the player in control" not in (looked / "port.log").read_text():
         raise AssertionError("missing dialogue refusal")
 
     fixed = play("fixed", 14, "")
     refused = play("fixed-request", 14, "720 key V\n")
     compare(fixed, refused, 760, True)
-    if "First-person look unavailable in this room" not in (refused / "port.log").read_text():
+    if "No first-person view now: Not in this room" not in (refused / "port.log").read_text():
         raise AssertionError("missing fixed-room refusal")
     # With navigation enabled the same movement leaves the camera at the
     # actor's eyes. The shortcut still returns to the normal view after walking.

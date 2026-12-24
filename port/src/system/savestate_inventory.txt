@@ -214,6 +214,7 @@ gpu/libgpu.c moving derived only inside gpuMove
 gpu/libgpu.c rects derived gpuMove scratch
 gpu/libgpu.c seen host capture, traces, logging
 gpu/libgpu.c seenCount host capture, traces, logging
+gpu/libgpu.c shutdownStage host what is being closed, for the quit watchdog's message
 gpu/libgpu.c step derived gpuMove scratch
 gpu/libgpu.c terminator derived constant end packet
 gpu/libgpu.c traceChecked host capture, traces, logging

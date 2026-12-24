@@ -151,7 +151,7 @@ static int truthy(const char* v) {
 
 typedef struct {
     char key[96];
-    char value[1024];
+    char value[SLANG_MAX_TEXTURES * SLANG_NAME]; /* the longest: "textures", every name with its ';' or the end */
     char dir[1024]; /* of the file that set it */
 } Key;
 
@@ -634,7 +634,7 @@ int slangLoad(SlangPreset* p, const char* path) {
     }
     const Key* textures = findKey(&k, "textures");
     if (p->error[0] == '\0' && textures != NULL && textures->value[0] != '\0') {
-        char list[1024];
+        char list[SLANG_MAX_TEXTURES * SLANG_NAME];
         snprintf(list, sizeof(list), "%s", textures->value);
         for (char* name = strtok(list, ";"); name != NULL; name = strtok(NULL, ";")) {
             name = trim(name);
