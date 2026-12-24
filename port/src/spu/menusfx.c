@@ -127,6 +127,7 @@ static const u8* opcode(Sfx* s, Track* t, int op, const u8* p) {
         t->loopDepth++;
         t->loops[t->loopDepth].count = (u8)(p[0] - 1);
         t->loops[t->loopDepth].start = p + 1;
+        t->loops[t->loopDepth].end = NULL; /* not an earlier loop's */
         t->loops[t->loopDepth].octave = t->octave;
         return p + 1;
     case 0x99: /* loop end */
@@ -146,6 +147,11 @@ static const u8* opcode(Sfx* s, Track* t, int op, const u8* p) {
             break;
         }
         if (t->loops[t->loopDepth].count == 0) {
+            if (t->loops[t->loopDepth].end == NULL) {
+                s->stopped = 1; /* no end reached yet to go on from */
+                t->flags = 0;
+                return p;
+            }
             p = t->loops[t->loopDepth].end;
             t->octave = t->loops[t->loopDepth].endOctave;
             t->loopDepth--;
@@ -362,7 +368,7 @@ static void events(Sfx* s, Track* t) {
      * release short at the end of this one. An effect has no loop point, so
      * an end ends the look. */
     int depth = t->loopDepth;
-    int op = *p;
+    int op = p < end ? *p : 0x90;
     while (op >= 0x80) {
         if (op == 0x90) {
             break;
@@ -384,6 +390,11 @@ static void events(Sfx* s, Track* t) {
             depth--;
         }
         if (op == 0x9A && depth >= 0 && t->loops[depth].count == 0) {
+            if (t->loops[depth].end == NULL) {
+                s->stopped = 1;
+                t->flags = 0;
+                return;
+            }
             p = t->loops[depth].end;
             depth--;
         } else if (opcodeSizes[op - 0x80] != 0) {

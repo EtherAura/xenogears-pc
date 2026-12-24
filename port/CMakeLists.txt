@@ -360,7 +360,7 @@ set(XG_CHDR_SOURCES
     ${XG_CHDR_DIR}/src/libchdr_codec_zlib.c ${XG_CHDR_DIR}/src/libchdr_codec_zstd.c
     ${XG_CHDR_DIR}/src/libchdr_flac.c ${XG_CHDR_DIR}/src/libchdr_huffman.c
     ${XG_CHDR_DIR}/deps/lzma-26.02/src/LzmaDec.c ${XG_CHDR_DIR}/deps/miniz-3.1.2/miniz.c
-    ${XG_CHDR_DIR}/deps/zstd-1.5.7/zstddeclib.c)
+    ${XG_CHDR_DIR}/deps/zstd-1.6.0/zstddeclib.c)
 set_source_files_properties(third_party/puff/puff.c PROPERTIES COMPILE_OPTIONS "-w")
 set_source_files_properties(${XG_CHDR_SOURCES} PROPERTIES COMPILE_OPTIONS "-w;-fno-lto")
 set_source_files_properties(${XG_CHDR_SOURCES} PROPERTIES COMPILE_DEFINITIONS
@@ -449,6 +449,10 @@ xg_port_test(disc_verifytest src/cd/test/verifytest.c
 # reported, what is refused.
 xg_port_test(gamedatatest src/system/test/gamedatatest.c PORT src/system/gamedata.c src/cd/verify.c ${XG_DISC_PORT}
     src/system/settings.c src/system/perfectworks.c src/system/pwsig.c LIBS SDL3::SDL3)
+
+# The startup notice on synthetic modules, with the test's disc identities and part markers.
+xg_port_test(gamedata_noticetest src/system/test/gamedata_noticetest.c PORT src/system/gamedata.c ${XG_DISC_PORT}
+    src/system/settings.c src/system/perfectworks.c LIBS SDL3::SDL3)
 
 # The setup screen's discovery (images and BIOS in folders) on synthetic images.
 xg_port_test(disc_setuptest src/cd/test/setuptest.c
@@ -585,6 +589,10 @@ xg_port_test(resettest src/system/test/resettest.c PORT src/system/reset.c)
 # out-of-range XG_FREECAM/XG_WORLDCAM fields refused or held to the ranges, bad XG_FREECAM_SWEEP refused.
 xg_port_test(freecamtest src/system/test/freecamtest.c PORT src/system/settings.c LIBS SDL3::SDL3 m)
 xg_port_test(spu_outputtest src/spu/test/outputtest.c PORT src/system/settings.c LIBS SDL3::SDL3)
+# The settings menu's sounds (spu/menusfx.c) on a synthetic bank: a note, loops and their breaks, a loop broken
+# before its first end, a track that ends with the bank.
+xg_port_test(spu_menusfxtest src/spu/test/menusfxtest.c PORT src/spu/menusfx.c src/spu/core.c src/spu/voice.c
+    src/spu/reverb.c src/spu/tables.c src/spu/binaural.c LIBS m)
 # The arena's match rules for custom teams (system/arena_rules.c): the disc's catalog, each side's
 # cap, the teams a review needs, confirming on one machine and the online lobby's outcome.
 xg_port_test(arenarulestest src/system/test/arenarulestest.c PORT src/system/arena_rules.c LIBS SDL3::SDL3)
@@ -721,6 +729,8 @@ xg_port_test(quitattest src/system/test/quitattest.c LIBS SDL3::SDL3)
 xg_port_test(imagejobtest src/gpu/test/imagejobtest.c LIBS SDL3::SDL3 Vulkan::Headers)
 # XG_TILT_RADIUS's clamp to DofConstants' 16-bit field (scene_env.h, xg-i7nb4).
 xg_port_test(scene_envtest src/gpu/test/scene_envtest.c LIBS m)
+# Footstep dust's steps: sides, frame rates, the world map's moving origin (scene_dust.h, xg-12d2).
+xg_port_test(scene_dusttest src/gpu/test/scene_dusttest.c LIBS m)
 # The game's own stack: a function run on the thread's stack from the game's (gamestack.c gameStackOnHost).
 xg_port_test(gamestacktest src/system/test/gamestacktest.c PORT src/system/gamestack.c LIBS SDL3::SDL3)
 # The game's identity in a save's free tail (gameid.c).
@@ -744,7 +754,12 @@ xg_port_test(battlespeedtest src/system/test/battlespeedtest.c src/system/settin
     LIBS SDL3::SDL3 m)
 # The stall watchdog in the app's background (stall.c, xg-mrj.3.19): SDL's
 # lifecycle events, polls without a thread or a clock.
-xg_port_test(stallwatchtest src/system/test/stallwatchtest.c PORT src/system/stall.c LIBS SDL3::SDL3 m)
+xg_port_test(stallwatchtest src/system/test/stallwatchtest.c PORT src/system/stall.c src/system/symbols.c
+    LIBS SDL3::SDL3 m)
+# A run's log file and a crash's lines in it (crashlog.c, xg-ev49y): runs of the test itself that crash on each kind
+# of stack and thread. Exported names are not needed: the executable's own symbol table names its functions.
+xg_port_test(crashlogtest src/system/test/crashlogtest.c PORT src/system/crashlog.c src/system/runlog.c
+    src/system/symbols.c src/system/gamestack.c LIBS SDL3::SDL3)
 # The safe-point audit's count (safeaudit.c, xg-4htah): a stretch past SAFE_WAIT counted when parks come every
 # 2nd or 3rd vblank, and measured in vblanks before the first safe point; its own report, no clock.
 xg_port_test(safeaudittest src/system/test/safeaudittest.c PORT src/system/safeaudit.c)
@@ -1270,6 +1285,8 @@ if(NOT WIN32)
         -Wl,--wrap=removeTargetSelectionCursors -Wl,--wrap=removeBillyWindow
         -Wl,--wrap=battleRenderDebugAndMain -Wl,--wrap=abilitySelectTarget
         -Wl,--wrap=performAttack -Wl,--wrap=updateGearHudFuel
+        -Wl,--wrap=performAttackSub3 -Wl,--wrap=performAttackSub6
+        -Wl,--wrap=initJumpData -Wl,--wrap=moveEntityToOtherEntity -Wl,--wrap=moveEntityToShootEntity
         -Wl,--wrap=updateTargetSelectionMarkerSub1 -Wl,--wrap=cancelJumpAnim
         -Wl,--wrap=battleSoundEffect -Wl,--wrap=battleInitPoly4
         -Wl,--wrap=loadImageSync -Wl,--wrap=battleSetupStringInPolyFT4Large)
@@ -2059,9 +2076,9 @@ if(XG_SHARED)
         # through their descriptors (/proc/self/fd/N): port/src/system/android.c.
         target_link_options(xenogears_game PRIVATE -Wl,--wrap=fopen)
         # It tells the discs in a .chd or .pbp apart as the game reads them (container.c).
-        # Its run's log file: runlog.c.
-        add_library(xgloader SHARED android/loader/xgloader.c android/loader/runlog.c src/cd/container.c
-            third_party/puff/puff.c ${XG_CHDR_SOURCES})
+        # Its run's log file: src/system/runlog.c, with the runs before kept by android/loader/runlog.c.
+        add_library(xgloader SHARED android/loader/xgloader.c android/loader/runlog.c src/system/runlog.c
+            src/cd/container.c third_party/puff/puff.c ${XG_CHDR_SOURCES})
         target_include_directories(xgloader PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
         target_link_libraries(xgloader PRIVATE SDL3::SDL3 log dl)
     else()
@@ -2247,6 +2264,9 @@ if(XG_STATE_SCHEMA)
     endif()
 endif()
 target_link_libraries(${XG_GAME_TARGET} PRIVATE SDL3::SDL3 m ${XG_GLSLANG_LIBS} ${XG_DAV1D_LIBS})
+if(ANDROID)
+    target_link_libraries(${XG_GAME_TARGET} PRIVATE android) # ANativeWindow_fromSurface (src/system/android.c)
+endif()
 # Use the production menu and platform, with a headless entry point. The
 # fixture includes options.cpp to inspect the index without a public test API.
 xg_port_test(ui_searchtest src/ui/test/searchtest.cpp src/ui/menu.cpp src/ui/sections.cpp

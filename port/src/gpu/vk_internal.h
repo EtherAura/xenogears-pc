@@ -995,8 +995,12 @@ void resFlush(FrameCtx* f);
 void drawOrdered(FrameCtx* f, const void* src, size_t stride, VkDeviceSize offset, uint32_t first, uint32_t count,
                  int scale, int raster, int w, int h, int kind, const void* constants, uint32_t constantBytes,
                  VkDescriptorSet targetSet, VkDescriptorSet depthSet, const int32_t* depth, const OrderedMsaaBand* aa);
+/* A vertex's raster shift (HiVertex.rasterShift), in 1x pixels. */
+static inline int rasterShiftX(const HiVertex* v) { return (int16_t)(v->rasterShift & 0xFFFFu); }
+static inline int rasterShiftY(const HiVertex* v) { return (int16_t)(v->rasterShift >> 16); }
 int hiViewportSize(int extent);
 int hiWideRasterHeight(int n, int rows);
+void hiBatchViewport(int wide, int wideH, int raster, int* w, int* h);
 int hiTrianglesDisjoint(const HiVertex* a, const HiVertex* b);
 /* The lists' direct passes for a run of a hi-res batch or of a replay where the device has them
  * (vk.direct.state > 0), the lists for the rest of it (vk.c). */
@@ -1026,6 +1030,8 @@ int dofScale(int n);
 /* ---- vk_present.c, for vk.c --------------------------------------------------- */
 
 int presentNativeMailbox(void);
+/* The window's surface into *surface; 0, with SDL's error, when the window has none now. */
+int windowSurface(VkSurfaceKHR* surface);
 /* The presentation worker's queued pictures: collected, waited for, stopped. */
 void presentCollect(void);
 void presentDrain(void);

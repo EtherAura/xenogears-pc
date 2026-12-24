@@ -635,6 +635,9 @@ system/spu.c transferAddr state
 system/spu.c transferCallback state
 system/spu.c transferMode state
 system/stall.c * host the stall watchdog
+system/runlog.c * host the run's log file (last-run.log)
+system/crashlog.c * host the log file's lines and what a crash's handler needs
+system/symbols.c * host the executable's own symbol table, mapped
 system/stateanchor.c * host save states: the anchor, the last safe point's state kept in memory (never in a state)
 system/statefile.c * host save state files
 system/stateharness.c * host save states: the headless harness's requests (XG_STATE_SAVE ...)

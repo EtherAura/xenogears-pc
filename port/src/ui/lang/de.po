@@ -14100,6 +14100,24 @@ msgstr "Wo das Programm von Perfect Works nicht tut, was seine Dokumente beschre
 msgid "It plays as Perfect Works: its data, and its features as the port's own code."
 msgstr "Sie wird als Perfect Works gespielt: ihre Daten, und ihre Funktionen als eigener Code des Ports."
 
+#: port/src/ui/sections.cpp
+msgid "Your disc is modified. The other player needs the same disc image."
+msgstr "Deine Disc ist modifiziert. Der andere Spieler braucht dasselbe Disc-Abbild."
+
+#: port/src/ui/sections.cpp
+msgid "battle fixes"
+msgstr "Fehlerkorrekturen im Kampf"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Enables the features detected on this disc (%s) using the port's own code. Off keeps the disc's data and uses the original game's rules."
+msgstr "Aktiviert die auf dieser Disc erkannten Funktionen (%s) mit dem eigenen Code des Ports. Ist die Option aus, gelten für die Daten der Disc die Regeln des Originalspiels."
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "The port uses the disc's data and implements the detected features (%s) in its own code. It does not run the disc's modified program code."
+msgstr "Der Port verwendet die Daten der Disc und setzt die erkannten Funktionen (%s) mit eigenem Code um. Er führt den geänderten Programmcode der Disc nicht aus."
+
 #: port/src/extras/export_provenance.h
 #, c-format
 msgid "Export saved; manifest unavailable: %s"
@@ -14657,6 +14675,14 @@ msgstr "Einstellungen und Spielstände liegen im üblichen Ordner"
 #: port/src/main.c
 msgid "The portable folder cannot be used"
 msgstr "Der portable Ordner kann nicht verwendet werden"
+
+#: port/src/main.c
+msgid "last-crash.log is in the save folder"
+msgstr "last-crash.log liegt im Speicherordner"
+
+#: port/src/main.c
+msgid "The last run ended in a crash"
+msgstr "Der letzte Lauf endete mit einem Absturz"
 
 #: port/src/system/battlespeed.c
 msgid "This story battle only"

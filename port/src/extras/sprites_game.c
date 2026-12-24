@@ -109,6 +109,9 @@ extern SpriteVramData createSavePointMeshData_mode6; /* the battle's effect spri
 #define BATTLE_SCALE 0x2000 /* allocateBattleSpriteActor */
 #define HEAP_ROOM (512 << 10) /* the heap a drawn frame must have free (the arena is 8 MB) */
 
+/* The bundles newWorld copies into the sandbox's heap. */
+enum { COPY_BUNDLE, COPY_COMPANION, COPY_EFFECTS, COPY_FRAGMENTS, COPY_CASTER, COPIES };
+
 struct XgSprite {
     XgSandbox* sb;
     XgSpriteSetup setup;
@@ -140,6 +143,10 @@ struct XgSprite {
     int capture;
     TaskHeader* rootTask;
     u8* bundleInHeap;
+    struct {
+        const u8* data; /* NULL: not in this world */
+        int size;       /* with xgSandboxCopy's 16 zero bytes */
+    } copies[COPIES];
     int parity;
     int alive; /* effect sprites (update tasks) after the last frame drawn */
     int heapFull; /* a frame was not run: the sandbox's heap is nearly full */
@@ -627,14 +634,41 @@ int xgSpriteFieldVram(const XgSpriteSetup* setup, uint16_t* out) {
     return ok;
 }
 
+/* A bundle copied into the sandbox's heap, its place kept for frameSafe. */
+static void* copyBundle(XgSprite* s, int which, const uint8_t* data, int size) {
+    u8* copy = xgSandboxCopy(data, (size_t)size);
+    if (copy != NULL) {
+        s->copies[which].data = copy;
+        s->copies[which].size = size + 16;
+    }
+    return copy;
+}
+
+/* Whether the game stays inside the copy that holds this frame table when it
+ * draws the frame; 1 for a table in none of the copies. */
+static int frameSafe(const XgSprite* s, uptr table, int frame) {
+    for (int i = 0; i < COPIES; i++) {
+        uptr start = (uptr)s->copies[i].data;
+        if (start != 0 && table >= start && table - start < (uptr)s->copies[i].size) {
+            return xgSpriteFrameSafe(s->copies[i].data, s->copies[i].size, (int)(table - start), frame);
+        }
+    }
+    return 1;
+}
+
 /* Unhook actors whose frames are nowhere (effect sprites of a set the game
- * has not loaded here): the PS1 reads low RAM for them, the PC would fault. */
-static void dropFramelessActors(void) {
+ * has not loaded here): the PS1 reads low RAM for them, the PC would fault.
+ * uploadCharacterSprite follows a frame's table entry, parts and tiles
+ * unchecked: a frame that leads out of its bundle (a damaged file) becomes
+ * frame 0, the game's empty one, and draws no other heap memory. */
+static void dropFramelessActors(const XgSprite* s) {
     SpriteActorCore* p = spriteTransfertListHead;
     while (p != NULL) {
         SpriteActorCore* next = p->m20_object->m38_pNext;
         if (p->m24_vramData == NULL || p->m24_vramData->m0_spriteData == 0) {
             savePointCallbackC_sub1(p);
+        } else if (!frameSafe(s, p->m24_vramData->m0_spriteData, (u16)p->m34_currentSpriteFrame)) {
+            p->m34_currentSpriteFrame = 0;
         }
         p = next;
     }
@@ -700,6 +734,7 @@ static int modelCommand(void* data, int op, int arg) {
 
 static int newWorld(XgSprite* s, int palette) {
     const XgSpriteSetup* st = &s->setup;
+    memset(s->copies, 0, sizeof(s->copies)); /* the last world's are gone with its heap */
     xgSandboxReset(s->sb, 0);
     if (st->nativeEffects) {
         /* VRAM and native state are restored below; the recorder's GPU
@@ -725,18 +760,18 @@ static int newWorld(XgSprite* s, int palette) {
     fieldDrawEnvsInitialized = st->battle ? 0 : 1;
     allocateShapeTransfert(SHAPE_ARENA, 0);
     s->ot = xgSandboxAlloc((st->modelCount ? FX_OT_SIZE : OT_SIZE) * sizeof(OTag));
-    s->bundleInHeap = xgSandboxCopy(s->bundle, (size_t)s->bundleSize);
+    s->bundleInHeap = copyBundle(s, COPY_BUNDLE, s->bundle, s->bundleSize);
     if (s->bundleInHeap != NULL) {
         applyPatches(s->bundleInHeap, s->patch[0], s->bundleSize);
     }
     AnimationBundle* companion = NULL;
     if (s->companion != NULL) {
-        companion = xgSandboxCopy(s->companion, (size_t)s->companionSize);
+        companion = copyBundle(s, COPY_COMPANION, s->companion, s->companionSize);
         if (companion == NULL) { xgSandboxLeave(s->sb); return 0; }
         applyPatches((u8*)companion, s->patch[3], s->companionSize);
     }
     if (s->effects != NULL) {
-        u8* fx = xgSandboxCopy(s->effects, (size_t)s->effectsSize);
+        u8* fx = copyBundle(s, COPY_EFFECTS, s->effects, s->effectsSize);
         if (fx != NULL) {
             applyPatches(fx, s->patch[1], s->effectsSize);
             /* mainBattleSpriteCallback_phase3's set-up of the effect sprites */
@@ -756,7 +791,7 @@ static int newWorld(XgSprite* s, int palette) {
         initFieldEntitySub4Sub5Sub0(&createSavePointMeshData_mode6, (AnimationBundle*)s->bundleInHeap, at, clut, 0);
     }
     if (s->fragments != NULL) {
-        u8* bank = xgSandboxCopy(s->fragments, (size_t)s->fragmentsSize);
+        u8* bank = copyBundle(s, COPY_FRAGMENTS, s->fragments, s->fragmentsSize);
         if (bank == NULL) { xgSandboxLeave(s->sb); return 0; }
         applyPatches(bank, s->patch[2], s->fragmentsSize);
         Vec2s16 at = {0x380, 0x100}, clut = {0, 0x1F4};
@@ -839,7 +874,7 @@ static int newWorld(XgSprite* s, int palette) {
     savePointCallbackC_sub1(tc); /* out of the frame transfer list: nothing of it is sent */
     c->m74_targetEntitySprite = tc;
     if (s->casterBundle) {
-        AnimationBundle* normal = xgSandboxCopy(s->casterBundle, s->casterSize);
+        AnimationBundle* normal = copyBundle(s, COPY_CASTER, s->casterBundle, s->casterSize);
         applyPatches((u8*)normal, s->patch[3], s->casterSize);
         /* The battle loader reserves 32 party parts. Its normal bank's
          * header understates this for some poses; child clones use it too. */
@@ -1249,7 +1284,7 @@ static void drawFrame(XgSprite* s, int advance) {
         setCurrentRenderingMatrix(&view);
         battleFxViewContext(s->caster ? s->caster : s->actor, s->target, s->ot, s->parity);
     }
-    dropFramelessActors();
+    dropFramelessActors(s);
     uploadCharacterSprites();
     if (!ripple) execSpritesCallbacksList1();
     if (!ripple && (advance || (!s->setup.nativeEffects && s->companion == NULL))) execSpritesCallbacksList2();

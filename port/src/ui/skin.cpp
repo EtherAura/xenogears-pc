@@ -1244,6 +1244,12 @@ void pointerRow(ImGuiWindow* w, float x, float y0, float y1) {
     pointerRowNow = {w, x, y0, y1};
 }
 
+void pointerColumn(float x) {
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    ImRect r = ImGui::WindowRectRelToAbs(w, w->NavRectRel[ImGuiNavLayer_Main]);
+    pointerRow(w, x, r.Min.y, r.Max.y);
+}
+
 void endFrame(ImGuiID skipWindow) {
     st.frames++;
     PointerRow rowAt = pointerRowNow;

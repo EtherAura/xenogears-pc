@@ -6,7 +6,7 @@
         [--gpu-tests | --gpu-defaults | --transition-tests]
         [--results gs://BUCKET/FOLDER/]
 
-The emulators of tools/android_start_check.py draw with SwiftShader, so a GPU driver's own
+The emulators of tools/android_start_check.py draw in software (Lavapipe), so a GPU driver's own
 behaviour never shows there: a release once lost the GPU at the setup screen on every phone with a
 Mali-G715 (GitHub #16, xg-c4lww), and nothing had started it on one. This starts the arm64-v8a APK
 on Test Lab's phones as a player's first start (Robo starts it from the launcher: no options, no

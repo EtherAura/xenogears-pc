@@ -193,10 +193,15 @@ const char* xgKnownLocation(int disc, int dir, int f, char* out, int n) {
 /* ---- LZSS ----------------------------------------------------------------------------------- */
 
 #define LZSS_MAX (32 << 20)
-#define LZSS_SLACK 16  /* bytes the walk may read past the data (its padding) */
+#define LZSS_SLACK 16  /* bytes the walk may run past the data (its padding) */
 #define LZSS_OVERRUN 160 /* output past the size: the decoder ends groups of eight */
 
-int xgLzssCheck(const uint8_t* d, int size, int* used) {
+/* Input byte i of the `held` bytes the caller has: 0 past them, not loaded. */
+static int lzssByte(const uint8_t* d, int held, int i) {
+    return i < held ? d[i] : 0;
+}
+
+int xgLzssCheckIn(const uint8_t* d, int size, int room, int* used) {
     if (size < 6) {
         return -1;
     }
@@ -204,6 +209,7 @@ int xgLzssCheck(const uint8_t* d, int size, int* used) {
     if (total < 4 || total > LZSS_MAX || (uint64_t)total * 9 + 64 < (uint64_t)(size - 4) * 8) {
         return -1;
     }
+    int held = size + (room < 0 ? 0 : room > LZSS_SLACK ? LZSS_SLACK : room);
     /* The game's walk (port/src/game/main/lzss.c): whole groups of eight
      * items, while the output is short of the size. */
     uint32_t o = 0;
@@ -212,7 +218,7 @@ int xgLzssCheck(const uint8_t* d, int size, int* used) {
         if (i >= size + LZSS_SLACK) {
             return -1;
         }
-        int flags = d[i++];
+        int flags = lzssByte(d, held, i++);
         for (int bit = 0; bit < 8; bit++, flags >>= 1) {
             if (!(flags & 1)) {
                 i++;
@@ -222,8 +228,9 @@ int xgLzssCheck(const uint8_t* d, int size, int* used) {
             if (i + 1 >= size + LZSS_SLACK) {
                 return -1;
             }
-            uint32_t back = d[i] | (d[i + 1] & 0xF) << 8;
-            int n = (d[i + 1] >> 4) + 3;
+            int hi = lzssByte(d, held, i + 1);
+            uint32_t back = (uint32_t)(lzssByte(d, held, i) | (hi & 0xF) << 8);
+            int n = (hi >> 4) + 3;
             i += 2;
             if (back == 0 || back > o) {
                 return -1;
@@ -243,6 +250,10 @@ int xgLzssCheck(const uint8_t* d, int size, int* used) {
     return (int)total;
 }
 
+int xgLzssCheck(const uint8_t* d, int size, int* used) {
+    return xgLzssCheckIn(d, size, LZSS_SLACK, used);
+}
+
 static XgSandbox* decoder;
 
 static XgSandbox* decoderSandbox(void) {
@@ -254,16 +265,16 @@ static XgSandbox* decoderSandbox(void) {
     return decoder;
 }
 
-uint8_t* xgLzssDecompress(const uint8_t* data, int size, int* outSize) {
+uint8_t* xgLzssDecompressIn(const uint8_t* data, int size, int room, int* outSize) {
     int used;
-    int total = xgLzssCheck(data, size, &used);
+    int total = xgLzssCheckIn(data, size, room, &used);
     XgSandbox* sb = total > 0 ? decoderSandbox() : NULL;
     if (sb == NULL) {
         return NULL;
     }
     uint8_t* out = calloc(1, (size_t)total + LZSS_OVERRUN);
     xgSandboxEnter(sb);
-    uint8_t* src = xgSandboxCopy(data, (size_t)size + LZSS_SLACK);
+    uint8_t* src = xgSandboxCopy(data, (size_t)size); /* and LZSS_SLACK bytes more */
     uint8_t* dst = xgSandboxAlloc((size_t)total + LZSS_OVERRUN);
     if (out != NULL && src != NULL && dst != NULL) {
         memset(src + size, 0, LZSS_SLACK);
@@ -276,6 +287,10 @@ uint8_t* xgLzssDecompress(const uint8_t* data, int size, int* outSize) {
     xgSandboxLeave(sb);
     *outSize = total;
     return out;
+}
+
+uint8_t* xgLzssDecompress(const uint8_t* data, int size, int* outSize) {
+    return xgLzssDecompressIn(data, size, LZSS_SLACK, outSize);
 }
 
 /* ---- offset bundles ------------------------------------------------------------------------- */

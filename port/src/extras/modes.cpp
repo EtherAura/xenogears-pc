@@ -3,6 +3,7 @@
 #include "ui/l10n.h"
 #include "ui/menu.h"
 #include "ui/options.h"
+#include "ui/skin.h"
 
 namespace extras {
 namespace {
@@ -38,7 +39,9 @@ void closeArena() {
 void drawGauntlet(const Area& area) {
     if (beginPane("##gauntlet", area.min, area.max)) {
         ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 7 * area.unit);
+        const float left = ImGui::GetCursorScreenPos().x;
         menu::gauntletSection(leaveIntoGame);
+        skin::pointerColumn(left);
         ImGui::PopStyleVar();
     }
     endPane(false);

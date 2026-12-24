@@ -33,6 +33,11 @@ int xgBattleLearnable(const uint8_t *levelUp, int size, int loadout, XgBattleLea
  * cycle (from 1), 0 for any other entry. */
 int xgBattleAttackCost(int entry, int *place);
 
+/* The ability whose sprite bundle is file `file` of directory 0E: ability n
+ * is file 0x22 + 2n, its texture the file after it. -1 for any other file
+ * and for an ability past the `count` there are. */
+int xgBattleAbilityNumber(int file, int count);
+
 /* One enemy turn as its scripts build it (b_80079674.c executeMonsterScript:
  * op 01 writes field m1 of the current battleScriptContext and completes
  * it when the field is m0; 02, 3D and 52 write fields without completing;

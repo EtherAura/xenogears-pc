@@ -31,6 +31,26 @@ static uint8_t* litPacket(uint8_t* m, int type) {
     for (int k = 0; k < ((type & 2) ? 4 : 3); k++) u16(p + t[type].corner[k], k);
     return p;
 }
+/* A 64-byte ability with one animation, its header at 20 and its code at 26:
+ * the n bytes given. With model, EC 46 07 80 (ask for model 7, end) at 46. */
+static void ability(uint8_t* d, const uint8_t* code, int n, int model) {
+    static const uint8_t ask[4] = {0xEC, 0x46, 7, 0x80};
+    memset(d, 0, 64);
+    u32(d + 4, 16);
+    u16(d + 16, 1); u16(d + 18, 4); u16(d + 22, 4);
+    memcpy(d + 26, code, n);
+    if (model) memcpy(d + 46, ask, sizeof(ask));
+}
+/* The walk finds the model id and no other, or none for -1: the count and
+ * every entry of used, which starts out dirty. */
+static int asksFor(const uint8_t* d, int size, int id) {
+    uint8_t lengths[128], used[256];
+    for (int op = 0x80; op < 0x100; op++) lengths[op - 0x80] = op < 0xA0 ? 1 : op < 0xC8 ? 2 : op < 0xF1 ? 3 : 4;
+    memset(used, 0xFF, sizeof(used));
+    if (xgBattleFxModelIds(d, size, lengths, used) != (id >= 0)) return 0;
+    for (int k = 0; k < 256; k++) if (used[k] != (k == id)) return 0;
+    return 1;
+}
 int main(void) {
     uint8_t data[128] = {0};
     u32(data, 3);
@@ -360,6 +380,61 @@ int main(void) {
         u32(e + 8, 0x7FFFFFF0u); CHECK(xgSpriteEffectsBank(e, 48) == 0);
         u32(e + 8, 20);
         u32(e + 12, 0xFFFFFFF0u); CHECK(xgSpriteEffectsBank(e, 48) == 1); /* the palette is never read */
+    }
+    {
+        /* A frame's reads: the table at 4, frame 1's record at 12 with one
+         * part. P is pre-baked, its tile at 24; Q has its tile at 28 and the
+         * pixels from 32. */
+        uint8_t P[64] = {0}, Q[64] = {0}, f[64];
+        u16(P + 4, 0x8001); u16(P + 6, 8); u16(P + 16, 20); P[12] = 1;
+        u16(Q + 4, 1); u16(Q + 6, 8); u16(Q + 18, 6); Q[12] = 1; Q[28] = 8; Q[29] = 2;
+        CHECK(xgSpriteFrameSafe(P, 29, 4, 1) == 1); /* the tile's five bytes end the file */
+        CHECK(xgSpriteFrameSafe(P, 28, 4, 1) == 0); /* ... and are cut */
+        CHECK(xgSpriteFrameSafe(P, 29, 4, 0) == 1); /* the empty frame */
+        CHECK(xgSpriteFrameSafe(P, 29, 4, 2) == 1); /* above the count: skipped */
+        memcpy(f, P, sizeof(f)); f[24] = 16;
+        CHECK(xgSpriteFrameSafe(f, 29, 4, 1) == 0); /* a second flag byte: six bytes */
+        CHECK(xgSpriteFrameSafe(f, 30, 4, 1) == 1);
+        memcpy(f, P, sizeof(f)); memset(f + 18, 0x80, 46);
+        CHECK(xgSpriteFrameSafe(f, 64, 4, 1) == 0); /* control bytes to the end */
+        memcpy(f, P, sizeof(f)); u16(f + 6, 0xFFF0);
+        CHECK(xgSpriteFrameSafe(f, 64, 4, 1) == 0); /* the record far past the file */
+        CHECK(xgSpriteFrameSafe(Q, 40, 4, 1) == 1); /* 4-bit: two words by two rows */
+        CHECK(xgSpriteFrameSafe(Q, 39, 4, 1) == 0);
+        memcpy(f, Q, sizeof(f)); f[30] = 1;
+        CHECK(xgSpriteFrameSafe(f, 48, 4, 1) == 1); /* 8-bit: four words by two rows */
+        CHECK(xgSpriteFrameSafe(f, 47, 4, 1) == 0);
+        memcpy(f, Q, sizeof(f)); f[29] = 0;
+        CHECK(xgSpriteFrameSafe(f, 32, 4, 1) == 1); /* no rows: no pixels */
+    }
+    {
+        /* The models an ability asks for; room before it for a header there. */
+        static uint8_t room[80];
+        uint8_t* d = room + 16;
+        static const uint8_t ask[] = {0xEC, 0x46, 5, 0x80}, names[] = {0xE3, 14, 0, 0x80},
+                             before[] = {0xE0, 0xE1, 0xFF, 0xEC, 0x46, 5, 0x80}, spawns[] = {0xE0, 13, 0, 0x80},
+                             jump[] = {0xE1, 20, 0}, branch[] = {0xFA, 0, 20, 0, 0x80}, self[] = {0xE1, 0, 0};
+        ability(d, ask, sizeof(ask), 0);
+        CHECK(asksFor(d, 64, 5));
+        ability(d, ask, sizeof(ask), 0);
+        CHECK(asksFor(d, 28, -1)); /* the id is cut */
+        ability(d, names, sizeof(names), 1); d[40] = 0x80; d[42] = 4;
+        CHECK(asksFor(d, 64, 7)); /* E3's header at 40, its code at 46 */
+        ability(d, names, sizeof(names), 0); d[40] = 0xEC; d[41] = 0x46; d[42] = 9; d[51] = 0x80;
+        CHECK(asksFor(d, 64, -1)); /* the header is not code */
+        ability(d, before, sizeof(before), 1); u16(d - 2, 48);
+        CHECK(asksFor(d, 64, 5)); /* E0's header at -4 does not count */
+        ability(d, spawns, sizeof(spawns), 1); d[42] = 4;
+        CHECK(asksFor(d, 64, 7)); /* E0's header at 40, from its operand */
+        ability(d, jump, sizeof(jump), 1);
+        CHECK(asksFor(d, 64, 7));
+        ability(d, branch, sizeof(branch), 1);
+        CHECK(asksFor(d, 64, 7));
+        ability(d, self, sizeof(self), 0);
+        CHECK(asksFor(d, 64, -1)); /* a jump to itself ends */
+        CHECK(asksFor(NULL, 64, -1));
+        ability(d, ask, sizeof(ask), 0);
+        CHECK(asksFor(d, 7, -1)); /* no whole header */
     }
     printf("Battle FX bounds: %d checks passed\n", checks);
     return 0;

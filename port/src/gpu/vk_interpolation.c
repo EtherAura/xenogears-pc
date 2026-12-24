@@ -73,7 +73,7 @@ static void interpolationPassClip(VkCommandBuffer cmd, VkDescriptorSet set, VkPi
     }
     VkRect2D scissor = {{0, 0}, {(uint32_t)w, (uint32_t)h}};
     if (clip) {
-        int n = ((const HiDrawConstants*)constants)->n;
+        int n = ((const HiDrawConstants*)constants)->rasterScale; /* clip: 1x pixels */
         scissor.offset = (VkOffset2D){clip->x0*n,clip->y0*n};
         scissor.extent = (VkExtent2D){(uint32_t)(clip->x1-clip->x0+1)*n,(uint32_t)(clip->y1-clip->y0+1)*n};
     }
@@ -525,8 +525,16 @@ static int interpolationSealReplay(const InterpFrame* f, HiVertex* v, int count,
         unsigned perimeter = (v[i].mode & DRAW_SEAL_MASK) >> DRAW_SEAL_SHIFT;
         HiVertex tri[3], sealed[21];
         for (int k = 0; k < 3; k++) { tri[k] = v[i + k]; tri[k].mode &= ~DRAW_SEAL_MASK; }
-        int m = perimeter ? gp0SealTriangle(tri, sealed, perimeter, depth) : 3;
-        if (m <= 3) { m = 3; memcpy(sealed, tri, sizeof(tri)); }
+        int m = 3;
+        if (perimeter) {
+            /* Built where the live strips were: there their corners were rounded to a float. */
+            HiVertex live[3];
+            memcpy(live, tri, sizeof(live));
+            for (int k = 0; k < 3; k++) { live[k].x += (float)f->viewX; live[k].y += (float)f->viewY; }
+            m = gp0SealTriangle(live, sealed, perimeter, depth);
+            for (int k = 3; k < m; k++) { sealed[k].x -= (float)f->viewX; sealed[k].y -= (float)f->viewY; }
+        }
+        memcpy(sealed, tri, sizeof(tri));
         if (n + m > INTERP_MAX_VERTICES) { /* no room: replayed as recorded */
             for (uint32_t k = 0; k < f->opCount; k++) opAt[k] = f->ops[k].vertex;
             *sceneEnd = f->sceneEnd;
@@ -540,6 +548,27 @@ static int interpolationSealReplay(const InterpFrame* f, HiVertex* v, int count,
     if (f->sceneEnd >= (uint32_t)count) *sceneEnd = (uint32_t)n;
     memcpy(v, out, (size_t)n * sizeof(*v));
     return n;
+}
+
+/* Draw a plain replay's triangles where the live batch drew them, stored back into the replay's own
+ * canvas (HiVertex.rasterShift). A vertex goes to the device multiplied by its w, and the division
+ * back rounds by its place in the viewport: drawn at the canvas's origin, a still scene's edges and
+ * shades came out different in a few pixels on every frame between. The ordered lists rasterise in
+ * place, and captured or frozen pictures already keep the frame's own coordinates. Returns whether
+ * the vertices were shifted. */
+static int interpolationInPlace(const InterpFrame* f, HiVertex* v, int count) {
+    int n = vk.interpolationN;
+    if (!vk.hiN || vk.orderedEnabled || f->capture || f->frozen) return 0;
+    for (int i = 0; i < count; i++) {
+        int x = rasterShiftX(&v[i]) + f->viewX, y = rasterShiftY(&v[i]) + f->viewY;
+        if (x < 0 || y < 0 || (uint32_t)((x + f->viewW) * n) > vk.limits.maxFramebufferWidth ||
+            (uint32_t)((y + f->viewH) * n) > vk.limits.maxFramebufferHeight) return 0;
+    }
+    for (int i = 0; i < count; i++) {
+        int x = rasterShiftX(&v[i]) + f->viewX, y = rasterShiftY(&v[i]) + f->viewY;
+        v[i].rasterShift = ((uint32_t)x & 0xFFFFu) | (uint32_t)y << 16;
+    }
+    return 1;
 }
 
 /* At an integral 1x pose, use the same fixed-point Gouraud sampler as the
@@ -600,6 +629,7 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
         uint32_t sceneEnd = f->sceneEnd;
         for (uint32_t o = 0; o < f->opCount; o++) opAt[o] = f->ops[o].vertex;
         count = interpolationSealReplay(f, vk.interpolationVertices, count, opAt, &sceneEnd);
+        int inPlace = interpolationInPlace(f, vk.interpolationVertices, count);
         /* A scene blurred by its depth (scene.c): the picture between gets the
          * same, at the same point of the replay. The scene itself must be
          * plain: no captures, and no frozen source, copy or triangle that
@@ -797,9 +827,13 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
          * frame, so the viewport translation does not shift the raster. */
         int raster = hiresSceneScaleNow();
         int reduced = raster < c.n;
-        int coarseW = canvasW / c.n * raster, coarseH = canvasH / c.n * raster;
         int coarseViewportW = reduced ? hiViewportSize(c.targetW / c.n * raster) : 0;
         int coarseViewportH = reduced ? hiViewportSize(c.targetH / c.n * raster) : 0;
+        if (inPlace) {
+            int wideH = hiWideRasterHeight(c.n, vk.hiWideH);
+            hiBatchViewport(f->wide, wideH, c.n, &c.targetW, &c.targetH);
+            if (reduced) hiBatchViewport(f->wide, wideH, raster, &coarseViewportW, &coarseViewportH);
+        }
         int samples = hiresSceneMsaaNow();
         /* Ordinary snapshots own their source texels. Their private target
          * can take the same ordered lists as a live batch. Captures with
@@ -918,6 +952,10 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
                     interpolationReset();
                     return 0;
                 }
+                /* The canvas's 1x pixels where this run rasterises them. */
+                int left = inPlace ? rasterShiftX(v) : 0, top = inPlace ? rasterShiftY(v) : 0;
+                VRect area = {left, top, left + canvasW / c.n - 1, top + canvasH / c.n - 1};
+                int areaW = (area.x1 + 1) * draw.rasterScale, areaH = (area.y1 + 1) * draw.rasterScale;
                 if (inScene) interpolationDepthSet = ctx->sceneDepthSet[SCENE_REPLAY];
                 int timing = gtStart(cmd, GT_REPLAY);
                 VkDescriptorSet targetSet = ctx->interpolationSet[f->wide ? INTERP_FRAMES + 1 : slot];
@@ -932,8 +970,7 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
                                           f->wide != 0, targetSet, interpolationDepthSet, &draw, aaPipeline, samples);
                         vkCmdBindVertexBuffers(cmd, 0, 1, &ctx->vertices.buffer, &offset);
                     } else {
-                        VkRect2D scissor = hiMsaaScissor(v, end - first, draw.rasterScale,
-                            coarse ? coarseW : canvasW, coarse ? coarseH : canvasH);
+                        VkRect2D scissor = hiMsaaScissor(v, end - first, draw.rasterScale, areaW, areaH);
                         hiMsaaDraw(cmd, aaPipeline, targetSet, interpolationDepthSet, scissor, &draw, samples, first, end - first);
                     }
                     aaTriangles += (end - first) / 3;
@@ -950,8 +987,8 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
                                     &draw, sizeof(draw), targetSet, interpolationDepthSet, &draw.depthX, NULL);
                     vkCmdBindVertexBuffers(cmd, 0, 1, &ctx->vertices.buffer, &offset);
                 } else {
-                    interpolationPass(cmd, targetSet, pipeline, &draw, sizeof(draw),
-                                      coarse ? coarseW : canvasW, coarse ? coarseH : canvasH, first, end - first, f);
+                    interpolationPassClip(cmd, targetSet, pipeline, &draw, sizeof(draw), areaW, areaH, first,
+                                          end - first, f, &area);
                 }
                 gtStop(cmd, timing);
                 interpolationDepthSet = VK_NULL_HANDLE;

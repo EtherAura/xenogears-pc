@@ -2703,6 +2703,14 @@ bool searchTestTogglePending() {
     return st.want;
 }
 
+bool searchTestClosing() {
+    return st.closing;
+}
+
+bool searchTestResetWanted() {
+    return st.resetWanted;
+}
+
 ImGuiID searchTestQueryId() {
     return st.section == SEARCH && smooth.w ? smooth.w->GetID("##query") : 0;
 }

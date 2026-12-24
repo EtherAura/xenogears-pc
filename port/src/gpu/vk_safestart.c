@@ -231,6 +231,10 @@ void safeStartCrashTest(void) {
 #ifdef __ANDROID__
     SDL_Delay(200); /* the loader's log thread writes the line to last-run.log */
 #endif
+#ifdef _WIN32
+    static int* volatile nowhere;
+    *nowhere = 0; /* (its raise() only ends the process) */
+#endif
     raise(SIGSEGV);
     abort(); /* (should a handler have taken the signal) */
 }

@@ -1,5 +1,7 @@
 #include "sprites_catalogue.h"
 #include <algorithm>
+#include <climits>
+#include <cmath>
 #include <set>
 
 namespace extras {
@@ -148,5 +150,16 @@ bool npcBlank(const uint8_t* b, int size, const uint16_t* vram, int slotX, int s
             }
     }
     return any;
+}
+
+bool sheetGrid(int frames, int w, int h, int* cols, int* rows) {
+    if (frames < 1 || w < 1 || h < 1) return false;
+    // Kept in range as a double, before it becomes an int.
+    int c = int(std::clamp(std::ceil(std::sqrt(double(frames) * h / w)), 1.0, double(frames)));
+    int r = (frames - 1) / c + 1; // (frames + c - 1) / c, whose sum could overflow
+    if (int64_t(c) * w > INT_MAX / 4 / (int64_t(r) * h)) return false;
+    *cols = c;
+    *rows = r;
+    return true;
 }
 }

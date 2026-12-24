@@ -144,18 +144,21 @@ __asm__(".text\n"
         "    popq %rbp\n"
         "    ret\n");
 
-/* A stack whose first switch "returns" into start(), as if called. */
+void portStackEntry(void); /* gamestack.c: calls the function in rbx, the frame a crash's report needs */
+
+/* A stack whose first switch "returns" into portStackEntry, which calls
+ * start(). */
 static void* newStack(u8* base, uptr size, void (*start)(void)) {
     u64* sp = (u64*)(((uptr)base + size) & ~(uptr)15);
     uptr low, high;
     s32 i;
 
     portGameStackBounds(&low, &high);
-    sp -= 4;                   /* start()'s home space (its caller's on Win64) */
-    *--sp = 0;                 /* start()'s return address: it never returns */
-    *--sp = (u64)(uptr)start;  /* popped by the switch's ret */
+    sp -= 4;                   /* portStackEntry's home space (its caller's on Win64) */
+    *--sp = 0;                 /* its return address: it never returns */
+    *--sp = (u64)(uptr)portStackEntry; /* popped by the switch's ret */
     for (i = 0; i < 8; i++) {
-        *--sp = 0;             /* rbp, rbx, rdi, rsi, r12-r15 */
+        *--sp = i == 1 ? (u64)(uptr)start : 0; /* rbp, rbx, rdi, rsi, r12-r15 */
     }
     for (i = 0; i < 0xB8 / 8; i++) {
         *--sp = 0;             /* xmm6-xmm15 ... */

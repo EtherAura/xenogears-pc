@@ -24,6 +24,7 @@ void regionalSetPackCaptionReader(RegionalPackCaption reader) { (void)reader; }
 int gameplayModOnDisc(void) { return 0; }
 static u8* gameFont; /* the game's font in memory: none yet */
 u8* getFontData(void) { return gameFont; }
+u32* getTextBundle(void) { return NULL; } /* no text here names a string bank */
 u8* getDeathblowName(s32 bank, s32 idx) { (void)bank; (void)idx; return NULL; }
 u8* getWeaponName(s32 idx) { (void)idx; return NULL; }
 u8* getTextBank24String(s32 idx) { (void)idx; return NULL; }

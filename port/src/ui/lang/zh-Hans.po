@@ -12860,6 +12860,24 @@ msgstr "当 Perfect Works 自身的程序与其文档描述不符时,按文档�
 msgid "It plays as Perfect Works: its data, and its features as the port's own code."
 msgstr "按 Perfect Works 运行:其数据,以及由移植版自己的代码实现的功能。"
 
+#: port/src/ui/sections.cpp
+msgid "Your disc is modified. The other player needs the same disc image."
+msgstr "你的光盘已被修改。对方需要相同的光盘镜像。"
+
+#: port/src/ui/sections.cpp
+msgid "battle fixes"
+msgstr "战斗问题修正"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Enables the features detected on this disc (%s) using the port's own code. Off keeps the disc's data and uses the original game's rules."
+msgstr "用移植版自己的代码启用在此光盘上检测到的功能(%s)。关闭后,游戏使用光盘的数据和原版游戏的规则。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "The port uses the disc's data and implements the detected features (%s) in its own code. It does not run the disc's modified program code."
+msgstr "移植版使用光盘的数据,并用自己的代码实现检测到的功能(%s)。移植版不会运行光盘上修改过的程序代码。"
+
 #: port/src/extras/export_provenance.h
 #, c-format
 msgid "Export saved; manifest unavailable: %s"
@@ -13355,6 +13373,14 @@ msgstr "设置和存档仍在常规文件夹中"
 #: port/src/main.c
 msgid "The portable folder cannot be used"
 msgstr "无法使用便携文件夹"
+
+#: port/src/main.c
+msgid "last-crash.log is in the save folder"
+msgstr "last-crash.log 在存档文件夹中"
+
+#: port/src/main.c
+msgid "The last run ended in a crash"
+msgstr "上次运行异常退出"
 
 #: port/src/system/battlespeed.c
 msgid "This story battle only"

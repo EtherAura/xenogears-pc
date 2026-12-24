@@ -700,6 +700,34 @@ static const ArenaText* arenaAt(const u8* p) {
     return found >= 0 && off < arenaTexts[found].at + arenaTexts[found].length ? &arenaTexts[found] : NULL;
 }
 
+/* A finished text (n bytes with its end code; 0: none) does not check out when the printer would read past what there
+ * is: a string of a bank the game does not have (0F 03 b i; the banks' pointers would be read past the last one), or a
+ * last code that takes the end code too (0F 0B's operand is the next code as well, and an 0F or a glyph's lead there
+ * takes the bytes after it). Returns n, 0 for such a text, or -1 when it names a bank and no bundle of them is loaded:
+ * the disc's text for now, nothing to remember. It steps as updateDialogTextImage does, for a glyph's second byte can
+ * be 0F too. The entry i is not judged: not every bank is a table of texts. */
+static int checkCodes(const GtFont* f, const uint8_t* s, int n) {
+    const u32* bundle = getTextBundle(); /* u32 count, then each bank's offset */
+    int result = n, len;
+    for (int at = 0; at < n; at += len) {
+        u16 units;
+        if (s[at] == 0) return result;
+        if (at + 1 == n) break; /* no end code */
+        if (s[at] == 0x0F) {
+            len = gtEscapeLength(s[at + 1]);
+            if (len == 0) return result; /* the printer never gets past it */
+            if (s[at + 1] != 3 || at + len >= n) continue;
+            if (bundle == NULL) result = -1; /* unless its end code is taken further on */
+            else if (s[at + 2] >= bundle[0]) return 0;
+        } else if (at + 2 < n && pcGameTextGlyph(s + at, &units) != NULL) {
+            len = 3;
+        } else {
+            gtFontDecode(f, s + at, &len); /* its length even where the font has no such glyph */
+        }
+    }
+    return 0; /* the end code was taken */
+}
+
 static void sourceTableSet(SourceTable* s, int src, GtImage* image, uint8_t* blob, int size, int fieldWindow) {
     s->src = src;
     s->blob = blob;
@@ -742,7 +770,8 @@ static u8* sourceText(SourceTable* s, int index, int category) {
         int n = src ? gtTranscode(src, length, &fonts.src[k].font, fonts.src[k].equiv,
                                   k == SRC_IMAGE ? GT_BANK_IMAGE : GT_BANK_OTHER, &fonts.running, buf, sizeof(buf))
                     : 0;
-        text = arenaAdd(key, buf, n, &s->layout);
+        n = checkCodes(&fonts.running, buf, n);
+        text = n >= 0 ? arenaAdd(key, buf, n, &s->layout) : KEPT_TEXT; /* -1: made once the banks are loaded */
         if (logOn > 0) {
             fprintf(stderr, "gametext: entry %d: %d bytes ->", index, n);
             for (int k = 0; k < n && k < 48; k++) fprintf(stderr, " %02x", buf[k]);
@@ -1101,7 +1130,8 @@ static u8* packEncoded(int c, const char* text, int fieldWindow) {
         enc.gIsTo = 0;
     }
     uint8_t buf[4096];
-    int n = gtPackEncode(text, &enc, buf, sizeof(buf));
+    int n = checkCodes(to, buf, gtPackEncode(text, &enc, buf, sizeof(buf)));
+    if (n < 0) return NULL; /* made once the banks are loaded */
     if (!fieldWindow) layout.windows = GT_WINDOWS_NATIVE;
     u8* out = arenaAdd(key, buf, n, &layout);
     if (out == KEPT_TEXT) {

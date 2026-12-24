@@ -1171,9 +1171,14 @@ void exportSheet() {
         error("No frames");
         return;
     }
-    int cols = (int)ceil(sqrt((double)n * h / w));
-    cols = std::max(1, std::min(cols, n));
-    int rows = (n + cols - 1) / cols;
+    char s[64];
+    snprintf(s, sizeof(s), "_sheet%s_p%d.png", S->flip ? "f" : "", S->palette);
+    std::string rel = S->name + s;
+    int cols = 0, rows = 0;
+    if (!sheetGrid(n, w, h, &cols, &rows)) {
+        error("Cannot write %s: %s", exportPath(rel.c_str()).c_str(), "the sheet is too large");
+        return;
+    }
     std::vector<uint32_t> sheet((size_t)cols * w * rows * h, exportBg());
     std::vector<uint32_t> cell((size_t)w * h);
     for (int f = 1; f <= n; f++) {
@@ -1185,9 +1190,6 @@ void exportSheet() {
             memcpy(&sheet[((size_t)(cy + r) * cols * w) + cx], &cell[(size_t)r * w], (size_t)w * 4);
         }
     }
-    char s[64];
-    snprintf(s, sizeof(s), "_sheet%s_p%d.png", S->flip ? "f" : "", S->palette);
-    std::string rel = S->name + s;
     if (writePng(rel, sheet, cols * w, rows * h, nullptr, "", {{"mode", "sheet"}, {"frame_count", std::to_string(n)},
         {"columns", std::to_string(cols)}, {"rows", std::to_string(rows)}, {"cell_width", std::to_string(w)}, {"cell_height", std::to_string(h)}})) {
         status("Exported %s: %d frames in %d x %d cells of %d x %d", exportPath(rel.c_str()).c_str(), n, cols, rows, w,

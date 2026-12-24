@@ -8,6 +8,8 @@
  * their mouse the pad's, the others the menu's, the buttons held as the
  * menu reads them, a gameplay touch canceled in the menu, the menu button,
  * an automatic pad shown by a touch.
+ * Focus loss and backgrounding release touches without firing lift actions.
+ * Late events are ignored and finger IDs can be reused.
  * Settings stay in memory (XG_SETTINGS=none). */
 #include <SDL3/SDL.h>
 #include <math.h>
@@ -133,6 +135,31 @@ static const TouchControl* find(const TouchControl* cs, int n, int kind) {
     for (int i = 0; i < n; i++)
         if (cs[i].kind == kind) return &cs[i];
     return NULL;
+}
+
+/* After suspension only a fresh touch can hold a control (-1 for none). */
+static void resumeChecks(int menus, int hotkeys, int active) {
+    int stick = active == TOUCH_STICK_RIGHT, cross = active == TOUCH_CROSS;
+    float cx = 1, cy = 1;
+    int back = 1;
+    EXPECT(touchCamera(&cx, &cy, &back) == stick);
+    if (stick) EXPECT(fabsf(cx) < 0.001f && fabsf(cy + 1) < 0.001f);
+    else EXPECT(cx == 0 && cy == 0);
+    EXPECT(back == 0);
+    EXPECT(touchVBlank() == (cross ? B_CROSS : 0));
+    EXPECT(touchButtonHeld("cross") == cross);
+    EXPECT(menuToggles == menus);
+    EXPECT(hotkeyPresses == hotkeys);
+    EXPECT(touchMode() == 2 && touchShown());
+
+    TouchControl cs[32];
+    int n = touchControls(cs, 32, W, H);
+    EXPECT(find(cs, n, TOUCH_HOTKEY) != NULL);
+    for (int i = 0; i < n; i++) {
+        EXPECTF(cs[i].pressed == (cross && cs[i].kind == TOUCH_CROSS) &&
+                cs[i].held == (stick && cs[i].kind == TOUCH_STICK_RIGHT),
+                "kind %d hotkey %d, pressed %d held %d", cs[i].kind, cs[i].hotkey, cs[i].pressed, cs[i].held);
+    }
 }
 
 /* Every control of this layout on a w x h screen: on it, and clear of the others. */
@@ -399,6 +426,88 @@ int main(void) {
         finger(SDL_EVENT_FINGER_UP, 0, cross->x, cross->y);
         EXPECT(touchVBlank() == 0);
     }
+    context[0] = '\0';
+
+    /* The automatic pad and its open row stay visible, but all six fingers are released. */
+    static const struct {
+        Uint32 type;
+        const char* name;
+    } suspensions[] = {
+        {SDL_EVENT_WINDOW_FOCUS_LOST, "WINDOW_FOCUS_LOST"},
+        {SDL_EVENT_WILL_ENTER_BACKGROUND, "WILL_ENTER_BACKGROUND"},
+    };
+    for (unsigned s = 0; s < sizeof suspensions / sizeof suspensions[0]; s++) {
+        const char* name = suspensions[s].name;
+        int menus = menuToggles, hotkeys = hotkeyPresses;
+        snprintf(context, sizeof context, "%s setup", name);
+        const SDL_Event key = {.key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_A}};
+        touchSetMode(2);
+        touchInputSeen(&key);
+        EXPECT(!touchShown() && !uiIsOpen());
+        n = touchControls(cs, 32, W, H);
+        const TouchControl* row = find(cs, n, TOUCH_HOTKEYS);
+        CHECK(row != NULL);
+        finger(SDL_EVENT_FINGER_DOWN, 0, row->x, row->y);
+        finger(SDL_EVENT_FINGER_UP, 0, row->x, row->y);
+        EXPECT(touchMode() == 2 && touchShown());
+
+        n = touchControls(cs, 32, W, H);
+        right = find(cs, n, TOUCH_STICK_RIGHT);
+        cross = find(cs, n, TOUCH_CROSS);
+        row = find(cs, n, TOUCH_HOTKEYS);
+        const TouchControl* held[] = {right, cross, find(cs, n, TOUCH_RECENTRE), find(cs, n, TOUCH_MENU),
+                                      find(cs, n, TOUCH_HOTKEY), row};
+        int count = sizeof held / sizeof held[0];
+        for (int i = 0; i < count; i++) CHECK(held[i] != NULL);
+        float travel = touchStickTravel(right);
+        finger(SDL_EVENT_FINGER_DOWN, 0, right->x + travel * 0.5f, right->y);
+        for (int i = 1; i < count; i++) finger(SDL_EVENT_FINGER_DOWN, i, held[i]->x, held[i]->y);
+        EXPECT(touchCamera(&cx, &cy, &back) && fabsf(cx - 0.5f) < 0.001f && fabsf(cy) < 0.001f && back);
+        EXPECT(touchVBlank() == B_CROSS && touchButtonHeld("cross") == 1);
+        EXPECT(menuToggles == menus);
+        EXPECT(hotkeyPresses == hotkeys);
+        TouchControl live[32];
+        int m = touchControls(live, 32, W, H);
+        for (int i = 1; i < count; i++) {
+            const TouchControl* c = find(live, m, held[i]->kind);
+            EXPECTF(c && c->pressed, "kind %d before suspension", held[i]->kind);
+        }
+
+        snprintf(context, sizeof context, "%s", name);
+        const SDL_Event event = {.type = suspensions[s].type};
+        touchEvent(&event);
+        resumeChecks(menus, hotkeys, -1);
+        for (int i = 0; i < count; i++) {
+            snprintf(context, sizeof context, "%s late motion on kind %d", name, held[i]->kind);
+            finger(SDL_EVENT_FINGER_MOTION, i, held[i]->x + (i == 0 ? travel : 1), held[i]->y);
+            resumeChecks(menus, hotkeys, -1);
+        }
+        /* Lift on each pending action, including the row button itself. */
+        for (int i = 0; i < count; i++) {
+            int cancel = held[i]->kind == TOUCH_STICK_RIGHT || held[i]->kind == TOUCH_RECENTRE;
+            snprintf(context, sizeof context, "%s late %s on kind %d", name, cancel ? "cancel" : "up", held[i]->kind);
+            finger(cancel ? SDL_EVENT_FINGER_CANCELED : SDL_EVENT_FINGER_UP, i, held[i]->x, held[i]->y);
+            resumeChecks(menus, hotkeys, -1);
+        }
+
+        snprintf(context, sizeof context, "%s stick finger reused on Cross", name);
+        finger(SDL_EVENT_FINGER_DOWN, 0, cross->x, cross->y);
+        resumeChecks(menus, hotkeys, TOUCH_CROSS);
+        finger(SDL_EVENT_FINGER_UP, 0, cross->x, cross->y);
+        resumeChecks(menus, hotkeys, -1);
+        snprintf(context, sizeof context, "%s Cross finger reused on stick", name);
+        finger(SDL_EVENT_FINGER_DOWN, 1, right->x, right->y - travel);
+        resumeChecks(menus, hotkeys, TOUCH_STICK_RIGHT);
+        finger(SDL_EVENT_FINGER_UP, 1, right->x, right->y - travel);
+        resumeChecks(menus, hotkeys, -1);
+
+        m = touchControls(live, 32, W, H);
+        if (find(live, m, TOUCH_HOTKEY) != NULL) {
+            finger(SDL_EVENT_FINGER_DOWN, 0, row->x, row->y);
+            finger(SDL_EVENT_FINGER_UP, 0, row->x, row->y);
+        }
+    }
+    touchSetMode(1);
     context[0] = '\0';
 
     /* ---- the camera's buttons ---- */

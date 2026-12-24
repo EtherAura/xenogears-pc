@@ -51,6 +51,8 @@ extern "C" void extrasJukeboxPreview(int musicId) __attribute__((weak));
 
 namespace menu {
 
+const char* onlineDiscText(); // sections.cpp
+
 namespace {
 
 bool needsArenaPicture;
@@ -1512,18 +1514,9 @@ void onlineBlock(OnlineMatch mode) {
         hint("Use the same game version, disc and session code.");
     }
     // A modified disc (system/gamedata.h, xg-mrj.4.10): the other player needs that very image.
-    const PortDataReport* disc = portDataReport();
-    if (disc->changes > 0) {
-        char line[256];
-        if (disc->modPlays) {
-            snprintf(line, sizeof line, tr("Your disc is %s: the other player needs the same disc image."), disc->mod);
-        } else {
-            snprintf(line, sizeof line, "%s",
-                     tr("Your disc is modified: if its mod changes the game, the other player needs the same disc "
-                        "image."));
-        }
+    if (const char* format = onlineDiscText()) {
         ImGui::PushStyleColor(ImGuiCol_Text, skin::textWarning); // in the game's gold, as the menu's warnings
-        ImGui::TextWrapped("%s", line);
+        ImGui::TextWrapped(tr(format), portDataReport()->mod);
         ImGui::PopStyleColor();
     }
     if (mode == OnlineBattling) hint("After connecting, choose BONUS BATTLING, then Player 1 vs Player 2.");

@@ -219,15 +219,23 @@ class Platform:
 
 def capture(platform: Platform, tag: str, artifact: Path, corpus: Path, case_ids: list[str],
             discs: Path | None) -> tuple[list[cs.Build], dict]:
+    if os.path.lexists(corpus):
+        raise cs.CorpusError(f"{corpus.absolute()} exists (--replace makes it again)")
     digest = check_asset(artifact)
     builds = platform.builds(tag, artifact, digest)
-    m = cs.make_corpus(builds, corpus, tag, case_ids, platform.jobs, discs, verify=True,
-                       failed_dir=platform.work / "failed-captures" / tag)
-    for b in builds:
-        if m["configs"][b.config]["image_id"] != b.image_id():
-            raise cs.CorpusError(f"{artifact.name}: the runtime used a different {b.config} executable")
-    keep = [(f"{cs.KEPT}/{f.name}", f) for f in (artifact, artifact.with_name(artifact.name + ".sha256"))]
-    cs.keep_in_corpus(corpus, keep, m)
+    # run_target can reuse a corpus as soon as its manifest is visible.
+    corpus.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".capture-", dir=corpus.parent) as staging:
+        staged = Path(staging) / "corpus"
+        m = cs.make_corpus(builds, staged, tag, case_ids, platform.jobs, discs, verify=True,
+                           failed_dir=platform.work / "failed-captures" / tag)
+        for b in builds:
+            if m["configs"][b.config]["image_id"] != b.image_id():
+                raise cs.CorpusError(f"{artifact.name}: the runtime used a different {b.config} executable")
+        keep = [(f"{cs.KEPT}/{f.name}", f) for f in (artifact, artifact.with_name(artifact.name + ".sha256"))]
+        cs.keep_in_corpus(staged, keep, m)
+        cs.write_json(staged / "manifest.json", m)
+        staged.rename(corpus)
     return builds, m
 
 
@@ -258,8 +266,17 @@ def require_result(result: compat.Result, *, allowed_uncovered: bool = False):
     print(result.line(), flush=True)
 
 
-def validate_corpus(corpus: Path, target: str, cases: list[str]):
+def validate_corpus(corpus: Path, target: str, cases: list[str], *, historical_release: str | None = None):
     manifest = cs.read_manifest(corpus)
+    # Check history before using the manifest's release to name the expected Android asset.
+    if historical_release is not None:
+        order = cs.release_order(historical_release)
+        if (not manifest["canonical"] or manifest["release"] != historical_release
+                or manifest["order"] != order):
+            raise cs.CorpusError(
+                f"{corpus}: expected canonical release {historical_release} with order {order}, "
+                f"found release {manifest['release']} (canonical={manifest['canonical']}, order={manifest['order']})"
+            )
     configs = {c for c in cs.RELEASE_CONFIGS if target != "windows-x64" or c.startswith("us-")}
     expected = {f"{c}/{case.id}" for c in configs for case in cs.find_cases(cases, c.split("-")[0])}
     recorded = [r["id"] for r in manifest["cases"]]
@@ -293,7 +310,7 @@ def run_target(platform: Platform, tag: str, artifact: Path, archive: Path,
         dest = history / old
         cases = sorted({rec["case"] for rec in linux_m["cases"]})
         if (dest / "manifest.json").is_file():
-            validate_corpus(dest, target, cases)
+            validate_corpus(dest, target, cases, historical_release=old)
             continue
         # FreeBSD's older standalone package predates portable slots. Its
         # first canonical package is compared to the full Linux history.
@@ -327,7 +344,8 @@ def run_target(platform: Platform, tag: str, artifact: Path, archive: Path,
             raise cs.CorpusError(f"{corpus}: draft artifact changed")
     else:
         builds, m = capture(platform, tag, artifact, corpus, [], discs)
-        cs.write_json(corpus / "manifest.json", m)
+        if not (corpus / "manifest.json").is_file():
+            cs.write_json(corpus / "manifest.json", m)
     return platform, corpus, {b.config: b for b in builds}
 
 

@@ -363,6 +363,78 @@ static int copyChdWithMetadataEdit(const char* src, const char* dst, const char*
     return saved;
 }
 
+/* How many of an opened image's sectors do not read; -1 when it was refused at once. */
+static int unreadable(const char* path) {
+    CdDisc* d = discOpen(path);
+    if (d == NULL) return -1;
+    uint8_t s[CD_RAW_SECTOR];
+    int failed = 0;
+    for (int lba = 0; lba < discSectorCount(d); lba++) failed += !discRead(d, lba, s);
+    discClose(d);
+    return failed;
+}
+
+/* A .chd with one field of its header (version 5, big-endian) set to what no real file has: refused when opened, or
+ * its reads fail; never a crash. */
+static int craftedHeaders(const char* src, const char* dir) {
+    static const struct {
+        const char* what;
+        size_t at;
+        int bytes;
+        uint64_t value;
+    } fields[] = {
+        {"header length 0", 8, 4, 0},           {"header length, all ones", 8, 4, UINT32_MAX},
+        {"version 99", 12, 4, 99},              {"an unknown codec", 16, 4, 0x78787878},
+        {"size, all ones", 32, 8, UINT64_MAX},  {"map past the end", 40, 8, 1ull << 40},
+        {"map, all ones", 40, 8, UINT64_MAX},   {"metadata, all ones", 48, 8, UINT64_MAX},
+        {"hunks of 0 bytes", 56, 4, 0},         {"hunks, all ones", 56, 4, UINT32_MAX},
+        {"units of 0 bytes", 60, 4, 0},
+    };
+    size_t size;
+    uint8_t* bytes = SDL_LoadFile(src, &size);
+    CHECK(bytes != NULL && size > 124);
+    char path[1024];
+    snprintf(path, sizeof path, "%s/crafted.chd", dir);
+    for (size_t i = 0; i < sizeof fields / sizeof fields[0]; i++) {
+        uint8_t kept[8];
+        memcpy(kept, bytes + fields[i].at, 8);
+        for (int b = 0; b < fields[i].bytes; b++) {
+            bytes[fields[i].at + b] = (uint8_t)(fields[i].value >> (8 * (fields[i].bytes - 1 - b)));
+        }
+        CHECK(SDL_SaveFile(path, bytes, size));
+        int failed = unreadable(path);
+        if (failed == 0) fprintf(stderr, "%s: read as if nothing was wrong\n", fields[i].what);
+        CHECK(failed != 0);
+        memcpy(bytes + fields[i].at, kept, 8);
+    }
+    SDL_free(bytes);
+    return 0;
+}
+
+/* A byte of the compressed data changed, at places all over the file, for each codec: the sector it belongs to does
+ * not read, or the image is refused; never a crash, and never other data than the image's own. */
+static int damagedHunks(const char* dir) {
+    static const char* fixtures[] = {"synthetic.chd", "synthetic-cdzs.chd", "synthetic-zstd.chd", "synthetic-zlib.chd"};
+    char path[1100], bad[1024];
+    snprintf(bad, sizeof bad, "%s/damaged.chd", dir);
+    for (size_t i = 0; i < sizeof fixtures / sizeof fixtures[0]; i++) {
+        snprintf(path, sizeof path, "%s/%s", XG_CD_FIXTURES, fixtures[i]);
+        size_t size;
+        uint8_t* bytes = SDL_LoadFile(path, &size);
+        CHECK(bytes != NULL && size > 4096);
+        int noticed = 0, tries = 0;
+        for (size_t at = 2048; at < size; at += size / 24 + 1, tries++) {
+            bytes[at] ^= 0x5A;
+            CHECK(SDL_SaveFile(bad, bytes, size));
+            noticed += unreadable(bad) != 0;
+            bytes[at] ^= 0x5A;
+        }
+        SDL_free(bytes);
+        CHECK(tries >= 20 && noticed >= tries * 3 / 4);
+    }
+    return 0;
+}
+
 static int chdChecks(const char* dir) {
     char cue[1024];
     CHECK(writeSynthetic(dir, 0, FILE_SECTORS, "synthetic"));
@@ -390,6 +462,7 @@ static int chdChecks(const char* dir) {
     snprintf(bad, sizeof bad, "%s/bad-frames.chd", dir);
     CHECK(copyChdWithMetadataEdit(path, bad, "FRAMES:", "FRAMEZ:"));
     CHECK(refused(bad, "says nothing usable"));
+    CHECK(craftedHeaders(path, dir) == 0 && damagedHunks(dir) == 0);
     /* A .chd cut short: refused when opened, or its reads fail; never a crash. */
     char cut[1024];
     snprintf(cut, sizeof cut, "%s/cut.chd", dir);

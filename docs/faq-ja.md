@@ -76,4 +76,4 @@ PS1 の見た目で遊ぶには、初期状態の画面設定でオリジナル�
 
 ## 不具合の報告や協力はどこでできますか？
 
-不具合は報告フォームから、移植版のバージョン、プラットフォーム、GPU、ディスクの地域、エンジン、再現手順を添えて報告してください。変更した設定があれば書き添えてください。スクリーンショットも歓迎します。セットアップの質問、感想、パックの制作については GitHub Discussions を使ってください。[不具合の報告フォーム](https://github.com/EtherAura/xenogears-pc/issues/new/choose) · [Discussions](https://github.com/EtherAura/xenogears-pc/discussions)
+不具合は報告フォームから、移植版のバージョン、プラットフォーム、GPU、ディスクの地域、エンジン、再現手順を添えて報告してください。変更した設定があれば書き添えてください。クラッシュしたときはセーブフォルダーの `last-crash.log` を、ほかの不具合では `last-run.log` を添付してください。Android では、次に起動したときにアプリがクラッシュレポートを表示します。スクリーンショットも歓迎します。セットアップの質問、感想、パックの制作については GitHub Discussions を使ってください。[ログの場所](gameplay-ja.md#where-your-files-are) · [不具合の報告フォーム](https://github.com/EtherAura/xenogears-pc/issues/new/choose) · [Discussions](https://github.com/EtherAura/xenogears-pc/discussions)

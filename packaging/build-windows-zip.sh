@@ -5,7 +5,8 @@
 # audit before packaging.
 #
 #   bash packaging/build-windows-zip.sh --discs DIR --cache DIR --version vYYYY.MM.DD.R --out OUT \
-#       [--region us|jp] [--scratch DIR] [--installer [--makensis EXE]] [--builder ROOTFS] [--tables-out DIR]
+#       [--region us|jp] [--scratch DIR] [--installer [--makensis EXE]] [--builder ROOTFS] [--tables-out DIR] \
+#       [--unstripped FILE]
 #
 # --discs   the folder holding the player's Disc 1 image, under the name
 #           config/<region>/disc.yaml gives it (directly, or in a folder of its
@@ -40,6 +41,10 @@
 #           .zip holds, in DIR/<engine>/installed.sha256: the same in both,
 #           since one executable holds both engines (build-release.sh gathers
 #           them).
+# --unstripped  also copy the linked executable, whose audited strip the .zip
+#           holds, to FILE: a crash report's calls are named from it
+#           (tools/crash_symbols.py). A copy that fails is reported and holds
+#           nothing back.
 #
 # Steps, each a refusal (exit 1, nothing new in OUT) when it fails:
 # 1. the tag's names, OUT free of those assets, and installer compiler preflight;
@@ -100,15 +105,16 @@ die() { printf 'build-windows-zip: %s\n' "$*" >&2; exit 1; }
 log() { printf '==> %s\n' "$*"; }
 
 DISCS= CACHE= TAG= OUT= REGION=us SCRATCH_PARENT="${TMPDIR:-/tmp}" INSTALLER=0 MAKENSIS= BUILDER= TABLES_OUT=
+UNSTRIPPED=
 while [ $# -gt 0 ]; do
     case "$1" in
-        --discs|--cache|--version|--out|--region|--scratch|--makensis|--builder|--tables-out)
+        --discs|--cache|--version|--out|--region|--scratch|--makensis|--builder|--tables-out|--unstripped)
             [ $# -ge 2 ] || die "$1 needs a value"
             case "$1" in
                 --discs) DISCS="$2" ;; --cache) CACHE="$2" ;; --version) TAG="$2" ;;
                 --out) OUT="$2" ;; --region) REGION="$2" ;; --scratch) SCRATCH_PARENT="$2" ;;
                 --makensis) [ -n "$2" ] || die "--makensis needs an executable"; MAKENSIS="$2" ;;
-                --builder) BUILDER="$2" ;; --tables-out) TABLES_OUT="$2" ;;
+                --builder) BUILDER="$2" ;; --tables-out) TABLES_OUT="$2" ;; --unstripped) UNSTRIPPED="$2" ;;
             esac
             shift 2 ;;
         --installer) INSTALLER=1; shift ;;
@@ -718,6 +724,10 @@ if [ -n "$TABLES_OUT" ]; then
             "$AUDIT/all/xenogears.exe" > "$TABLES_OUT/$key/installed.sha256"
         log "$key: link tables for $(cat "$from/config.txt")"
     done
+fi
+
+if [ -n "$UNSTRIPPED" ]; then
+    cp "$BUILD/xenogears.exe" "$UNSTRIPPED" || log "warning: no copy of the linked executable in $UNSTRIPPED"
 fi
 
 mkdir -p "$ASSETS"

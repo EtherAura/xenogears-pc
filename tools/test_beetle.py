@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Capture boundaries and conservative race classification; no core or discs needed.
+"""Capture boundaries, replay log differences and conservative race classification.
 
+No core or discs needed.
 Picture tests use NumPy/Pillow when available, as beetle.py compare does.
 """
 import io
@@ -15,20 +16,23 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from beetle import Capture, KINDS, RaceCases, cmd_compare
+from beetle import Capture, KINDS, RaceCases, S_PERIOD, S_T1, S_VBC, cmd_compare, main
 from beetle_race import cmds, walk
 
 
-def record(arg, frame, hblank, kind="v"):
-    return (KINDS[kind] | hblank << 16, arg, frame, 1, frame)
+def record(arg, frame, hblank, kind="v", w3=1):
+    return (KINDS[kind] | hblank << 16, arg, frame, w3, frame)
 
 
 class FrameBoundary(unittest.TestCase):
     def capture(self):
         c = Capture.__new__(Capture)
+        c.carry = bytearray(0x100)
         c.nominal = 263
         c.trap = {0: 0}
         c.expect = {0: 0}
+        c.periods = {0: 263}
+        c.late_traps = 0
         c.last_return = None
         c.blocked_until = 0
         c.last_wait = -1.0
@@ -37,6 +41,8 @@ class FrameBoundary(unittest.TestCase):
         c.frame_v = -1
         c.pending = None
         c.held = []
+        c.setloc = None
+        c.boot_seen = False
         c.spliced = c.unspliced = c.forced_waits = c.synthesized = c.records = 0
         c.notes_spliced = []
         c.args = SimpleNamespace(start_vsync=0)
@@ -48,6 +54,118 @@ class FrameBoundary(unittest.TestCase):
     def ram(self, c, previous, current):
         c.etc_prev = previous
         c.b = SimpleNamespace(u32=lambda address: current[address])
+
+    def trap(self, c, vbc, t1, period):
+        for offset, value in ((S_VBC, vbc), (S_T1, t1), (S_PERIOD, period)):
+            struct.pack_into("<I", c.carry, offset, value)
+        c.vblank_trap()
+
+    def test_poll_run_starts_at_first_poll_after_cutoff(self):
+        for arg in (-1, 1):
+            for close in (True, False):
+                with self.subTest(arg=arg, close=close):
+                    c = self.capture()
+                    c.args.start_vsync = 10
+                    log = c.log
+                    c.feed([record(arg, 9, 100)])
+                    c.feed([record(1, 10, 5, "r"), record(arg, 10, 10)])
+                    c.feed([record(arg, 11, 30)])
+                    expected = ["r 1 10.019", f"v {arg} 10.038 11 2"]
+                    if close:
+                        with mock.patch.object(log, "close"):
+                            c.close_log()
+                    else:
+                        c.feed([record(0, 11, 40)])
+                        expected.append("v 0 11.152")
+                    self.assertEqual(log.getvalue().splitlines(), expected)
+                    self.assertEqual(c.records, len(expected))
+
+    def test_setloc_before_cutoff_supplies_only_the_next_read(self):
+        c = self.capture()
+        c.args.start_vsync = 10
+        c.feed([record(2, 9, 250, "k", w3=0x000300), record(6, 10, 20, "k"),
+                record(27, 11, 0, "k")])
+        self.assertEqual(c.log.getvalue().splitlines(), [
+            "k 6 10.076", "c 6 75 10.076", "k 27 11.000", "c 27 -1 11.000"])
+        self.assertEqual(c.records, 2)
+
+    def test_early_poll_does_not_hold_setloc_until_the_frame_reset(self):
+        c = self.capture()
+        c.args.start_vsync = 10
+        c.feed([record(-1, 9, 100), record(2, 9, 250, "k", w3=0x000300)])
+        # The location must already be safe when run clears the poll buffers.
+        self.assertEqual(c.setloc, 75)
+        c.feed([record(27, 10, 20, "k")])
+        self.assertEqual(c.log.getvalue().splitlines(), ["k 27 10.076", "c 27 75 10.076"])
+
+    def test_read_before_cutoff_consumes_setloc(self):
+        c = self.capture()
+        c.args.start_vsync = 10
+        c.feed([record(2, 8, 250, "k", w3=0x000300)])
+        self.assertEqual(c.setloc, 75)
+        c.feed([record(27, 9, 20, "k")])
+        self.assertIsNone(c.setloc)
+        c.feed([record(6, 10, 20, "k")])
+        self.assertEqual(c.log.getvalue().splitlines(), ["k 6 10.076", "c 6 -1 10.076"])
+        self.assertEqual(c.records, 1)
+
+    def test_spliced_poll_before_cutoff_preserves_boot_and_wait_timing(self):
+        c = self.capture()
+        c.args.start_vsync = 10
+        c.feed([record(1, 8, 0, "b"), record(2, 8, 50), record(1, 8, 60, "r")])
+        nxt = [record(1, 10, 100)]
+        late = c.splice(9, [record(1, 10, 1)], nxt, (0, 0))
+        self.assertEqual([r[2] for r in late], [9])
+        c.feed(late)
+        self.assertEqual(c.log.getvalue(), "b 8.000\n")
+        self.assertEqual(c.records, 0)
+        self.assertEqual((c.last_return, c.blocked_until, c.last_wait_arg), (9, 9, 2))
+        self.assertAlmostEqual(c.last_wait, 8 + 50 / 263)
+        c.feed(nxt)
+        c.flush()
+        self.assertEqual(c.log.getvalue().splitlines(), ["b 8.000", "v 1 10.380"])
+
+    def test_buffered_run_and_completion_keep_their_period(self):
+        for t1, period in ((792, 266), (789, 263)):
+            with self.subTest(period=period):
+                c = self.capture()
+                self.trap(c, 1, 263, 263)
+                c.feed([record(1, 1, 200, "k"), record(1, 1, 201), record(3, 1, 202, "s")])
+                self.trap(c, 2, 526, 263)
+                c.feed([record(1, 2, 1)])
+                self.trap(c, 3, t1, period)
+                c.feed([record(0, 3, 10)])
+                self.assertEqual(c.log.getvalue().splitlines(), [
+                    "k 1 1.760", "v 1 1.764 2 2", "s 3 1.768", "v 0 3.038"])
+
+    def test_held_and_spliced_events_use_their_own_frame_period(self):
+        c = self.capture()
+        self.trap(c, 1, 263, 263)
+        c.feed([record(-1, 1, 200)])
+        self.trap(c, 2, 529, 266)
+        c.feed([record(1, 2, 200, "k")])
+        self.trap(c, 3, 792, 263)
+        late = c.splice(2, [record(3, 3, 1, "s")], [], (0, 0), missing_wait=True)
+        c.feed(late)
+        self.assertEqual(c.log.getvalue().splitlines(), [
+            "v -1 1.760", "k 1 2.752", "s 3 2.999", "v 2 2.999"])
+        self.assertEqual(c.last_wait, 3.0)
+
+    def test_timing_before_first_trap_and_after_a_late_trap(self):
+        c = self.capture()
+        c.trap.clear()
+        c.expect.clear()
+        c.periods.clear()
+        c.feed([record(0, 0, 200)])
+        self.trap(c, 1, 263, 263)
+        self.trap(c, 2, 546, 283)  # 20 hblanks late
+        c.frame_v = 2
+        c.feed([record(1, 2, 180), record(3, 2, 244, "s")])
+        self.assertAlmostEqual(c.last_frac, 0.999)
+        self.trap(c, 3, 812, 266)
+        c.flush()
+        self.assertEqual(c.log.getvalue().splitlines(), [
+            "v 0 0.000", "v 1 2.760", "s 3 2.999"])
 
     def test_returned_wait_cannot_keep_main_thread_blocked(self):
         c = self.capture()
@@ -151,6 +269,100 @@ class FrameBoundary(unittest.TestCase):
         late = c.splice(100, [record(3, 101, 2, "r")], [], (0, 0))
         self.assertEqual(len(late), 1)
         self.assertEqual(late[0][0] & 0xFF, KINDS["r"])
+
+
+class LogDiff(unittest.TestCase):
+    ref = "m 2 100\nv 0 100.250\n"
+    pc = "m 2 90\nv 0 90.250\n"
+    offset = "offset 10 (log vblank - port vblank) from mode 2"
+
+    def logdiff(self, ref, pc, *options):
+        with tempfile.TemporaryDirectory() as directory:
+            ref_path, pc_path = Path(directory) / "ref.log", Path(directory) / "pc.log"
+            ref_path.write_text(ref)
+            pc_path.write_text(pc)
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main(["logdiff", str(ref_path), str(pc_path), *options]), 0)
+            return output.getvalue().splitlines()
+
+    def test_reference_only_tail(self):
+        lines = self.logdiff(self.ref + "v 2 101.500\nm 1 103\n", self.pc)
+        self.assertEqual(lines, [
+            self.offset,
+            "PS1 reference log is longer (2 unmatched records): v(2) at 101.500, m(1) at 103.000"])
+
+    def test_port_only_tail_uses_offset(self):
+        lines = self.logdiff(self.ref, self.pc + "v 2 91.500\nm 1 93\n", "--max", "1")
+        self.assertEqual(lines, [
+            self.offset,
+            "port log is longer (2 unmatched records): v(2) at 101.500, m(1) at 103.000"])
+
+    def test_long_tail_counts_all_records_but_lists_six(self):
+        tail = "".join(f"v 0 {t}\n" for t in range(101, 108))
+        self.assertEqual(self.logdiff(self.ref + tail, self.pc), [
+            self.offset,
+            "PS1 reference log is longer (7 unmatched records): v(0) at 101.000, v(0) at 102.000, "
+            "v(0) at 103.000, v(0) at 104.000, v(0) at 105.000, v(0) at 106.000"])
+
+    def test_equal_after_alignment(self):
+        self.assertEqual(self.logdiff(self.ref, self.pc), [self.offset])
+
+    def test_changed_poll_does_not_match_next_reference_mode(self):
+        lines = self.logdiff("m 2 100\nv 1 100.125\nm 1 101\nv -1 101.250\nv 0 101.500\n",
+                             "m 2 90\nv -1 90.125\nm 1 91\nv -1 91.250\nv 0 91.500\n")
+        self.assertEqual(lines, [
+            self.offset,
+            "log 100.125: v(1) where the port has v(-1) at 100.125"])
+
+    def test_changed_poll_does_not_match_next_port_mode(self):
+        lines = self.logdiff("m 2 100\nv -1 100.125\nm 1 101\nv -1 101.250\nv 0 101.500\n",
+                             "m 2 90\nv 1 90.125\nm 1 91\nv -1 91.250\nv 0 91.500\n")
+        self.assertEqual(lines, [
+            self.offset,
+            "log 100.125: v(-1) where the port has v(1) at 100.125"])
+
+    def test_changed_poll_then_late_mode(self):
+        lines = self.logdiff("m 2 100\nv 1 100.125\nm 1 101\nv -1 101.250\nv 0 101.500\n",
+                             "m 2 90\nv -1 90.125\nm 1 92\nv -1 92.250\nv 0 92.500\n")
+        self.assertEqual(lines, [
+            self.offset,
+            "log 100.125: v(1) where the port has v(-1) at 100.125",
+            "log 101.000: m(1) +1 vblanks on the port (was +0)"])
+
+    def test_extra_port_calls_before_shared_mode(self):
+        lines = self.logdiff(self.ref + "m 1 101\nv -1 101.250\n",
+                             self.pc + "v -1 90.500\nv 1 90.750\nm 1 91\nv -1 91.250\n")
+        self.assertEqual(lines, [
+            self.offset,
+            "log 101.000: the port makes 2 more call(s) first: v(-1) at 100.500, v(1) at 100.750"])
+
+    def test_extra_reference_calls_before_shared_mode(self):
+        lines = self.logdiff(self.ref + "v -1 100.500\nv 1 100.750\nm 1 101\nv -1 101.250\n",
+                             self.pc + "m 1 91\nv -1 91.250\n")
+        self.assertEqual(lines, [
+            self.offset,
+            "log 100.500: the PS1 makes 2 more call(s) first: v(-1) at 100.500, v(1) at 100.750"])
+
+    def test_resync_after_extra_port_mode(self):
+        lines = self.logdiff(self.ref + "m 1 101\nv -1 101.250\n",
+                             self.pc + "m 3 90.500\nv 1 90.750\nm 1 91\nv -1 91.250\n")
+        self.assertEqual(lines, [
+            self.offset,
+            "log 101.000: the port makes 2 more call(s) first: m(3) at 100.500, v(1) at 100.750"])
+
+    def test_resync_when_port_has_no_next_mode(self):
+        lines = self.logdiff(self.ref + "m 1 101\nv -1 101.250\n", self.pc + "v -1 91.250\n")
+        self.assertEqual(lines, [
+            self.offset,
+            "log 101.000: the PS1 makes 1 more call(s) first: m(1) at 101.000"])
+
+    def test_cd_only_tail_is_ignored(self):
+        self.assertEqual(self.logdiff(self.ref + "k 6 101\nc 6 75 101\n", self.pc), [self.offset])
+        self.assertEqual(self.logdiff(self.ref, self.pc + "k 6 91\nc 6 75 91\n"), [self.offset])
+
+    def test_lateness_exhausts_budget_before_tail(self):
+        lines = self.logdiff(self.ref + "v 2 101.500\nm 1 103\n", "m 2 90\nv 0 91.250\n", "--max", "1")
+        self.assertEqual(lines, [self.offset, "log 100.250: v(0) +1 vblanks on the port (was +0)"])
 
 
 class DrawRace(unittest.TestCase):

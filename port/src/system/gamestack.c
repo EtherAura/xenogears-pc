@@ -15,6 +15,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
 /* The main thread's stack on Linux is 8 MB, and the game's frames, the
  * vblank's present (the Vulkan driver) and the settings menu all run on this
@@ -74,9 +78,7 @@ __asm__(".text\n"
         ".size portStackZeroBelow, . - portStackZeroBelow\n");
 
 /* What the first switch onto a stack pops: the System V switch's frame. */
-static uint64_t* contextFrame(uint64_t* sp, uintptr_t low, uintptr_t high) {
-    (void)low;
-    (void)high;
+static uint64_t* contextFrame(uint64_t* sp) {
     for (int i = 0; i < 6; i++) {
         *--sp = 0; /* rbp, rbx, r12-r15 */
     }
@@ -170,11 +172,45 @@ __asm__(".text\n"
         "1:  movq %r8, %rdi\n"
         "    ret\n");
 
-/* What the first switch onto a stack pops: the Win64 switch's frame, the
- * TEB naming low..high meanwhile. */
-static uint64_t* contextFrame(uint64_t* sp, uintptr_t low, uintptr_t high) {
+/* Where a new stack starts (this one's, Battling's in port/src/game/battling/thread.c): calls the start
+ * function that the switch popped into rbx, and traps should it return. Its frame is there for a crash
+ * (xg-ev49y): the system looks for an exception's handler one frame after another, and only the frame at
+ * the bottom of a stack of its own hands what nobody took to the program's filter for unhandled
+ * exceptions (crashlog.c) and then to its report. On a stack without such a frame the process would
+ * be gone without a word: portStackException does here what the system's frame does. */
+void portStackEntry(void);
+__asm__(".text\n"
+        ".globl portStackEntry\n"
+        ".def portStackEntry; .scl 2; .type 32; .endef\n"
+        ".seh_proc portStackEntry\n"
+        "portStackEntry:\n"
+        "    subq $40, %rsp\n"
+        "    .seh_stackalloc 40\n"
+        "    .seh_endprologue\n"
+        "    callq *%rbx\n"
+        "    ud2\n"
+        "    .seh_handler portStackException, @except\n"
+        "    .seh_endproc\n");
+
+__attribute__((used)) EXCEPTION_DISPOSITION portStackException(EXCEPTION_RECORD* record, void* establisher, CONTEXT* context,
+                                                               void* dispatcher) {
+    EXCEPTION_POINTERS e = {record, context};
+    (void)establisher;
+    (void)dispatcher;
+    switch (UnhandledExceptionFilter(&e)) {
+    case EXCEPTION_CONTINUE_EXECUTION: return ExceptionContinueExecution;
+    case EXCEPTION_CONTINUE_SEARCH: return ExceptionContinueSearch; /* a debugger's */
+    default: break;
+    }
+    TerminateProcess(GetCurrentProcess(), record->ExceptionCode);
+    return ExceptionContinueSearch;
+}
+
+/* What the first switch onto a stack pops: the Win64 switch's frame, with
+ * start in rbx for portStackEntry, the TEB naming low..high meanwhile. */
+static uint64_t* contextFrame(uint64_t* sp, void (*start)(void), uintptr_t low, uintptr_t high) {
     for (int i = 0; i < 8; i++) {
-        *--sp = 0; /* rbp, rbx, rdi, rsi, r12-r15 */
+        *--sp = i == 1 ? (uint64_t)(uintptr_t)start : 0; /* rbp, rbx, rdi, rsi, r12-r15 */
     }
     sp -= 0xB8 / 8;
     memset(sp, 0, 0xB8);
@@ -377,15 +413,17 @@ static void* newContext(void (*start)(void)) {
     uint64_t* sp = (uint64_t*)(gameStack + GAME_STACK_SIZE);
 #if defined(__aarch64__)
     return contextFrame(sp, start);
-#else
-    uintptr_t low = (uintptr_t)gameStack, high = (uintptr_t)(gameStack + GAME_STACK_SIZE);
-#ifdef _WIN32
-    sp -= 4; /* start()'s home space (its caller's on Win64) */
+#elif defined(_WIN32)
+    uintptr_t low, high;
     portGameStackBounds(&low, &high);
-#endif
+    sp -= 4;                                  /* portStackEntry's home space (its caller's on Win64) */
+    *--sp = 0;                                /* its return address: it never returns */
+    *--sp = (uint64_t)(uintptr_t)portStackEntry; /* taken by the switch's ret */
+    return contextFrame(sp, start, low, high);
+#else
     *--sp = 0;                       /* start()'s return address: it never returns */
     *--sp = (uint64_t)(uintptr_t)start; /* taken by the switch's ret */
-    return contextFrame(sp, low, high);
+    return contextFrame(sp);
 #endif
 }
 

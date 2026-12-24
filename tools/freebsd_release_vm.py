@@ -113,18 +113,18 @@ class Guest:
             return False
 
     def up(self) -> None:
-        if self.reachable():
-            return
-        state = self.virsh("domstate", self.config["domain"]).stdout.strip()
-        if state != "running":
-            self.virsh("start", self.config["domain"])
-            self.booted = True
-            self.log(f"started the guest {self.config['domain']} (it was {state})")
-        deadline = time.monotonic() + self.config["boot_timeout"]
-        while not self.reachable():
-            if time.monotonic() > deadline:
-                raise BuildError(f"the guest {self.config['domain']} gave no SSH in {self.config['boot_timeout']} s")
-            time.sleep(5)
+        if not self.reachable():
+            domain = self.config["domain"]
+            state = self.virsh("domstate", domain).stdout.strip()
+            if state != "running":
+                self.virsh("start", domain)
+                self.booted = True
+                self.log(f"started the guest {domain} (it was {state})")
+            deadline = time.monotonic() + self.config["boot_timeout"]
+            while not self.reachable():
+                if time.monotonic() > deadline:
+                    raise BuildError(f"the guest {domain} gave no SSH in {self.config['boot_timeout']} s")
+                time.sleep(5)
         if self.ssh("uname -r").stdout.decode().split(".", 1)[0] != "15":
             raise BuildError("the guest is not FreeBSD 15")
 
@@ -160,16 +160,36 @@ def source_archive(tag: str, given: Path | None, scratch: Path) -> Path:
 
 def overlay_tar(folder: Path) -> tuple[bytes, list[str]]:
     """A tar of the overlay folder's files, after checking each may be overlaid."""
-    files = sorted(p for p in folder.rglob("*") if p.is_file() and "__pycache__" not in p.parts)
+    if not folder.exists():
+        raise BuildError(f"--overlay {folder}: does not exist")
+    if not folder.is_dir():
+        raise BuildError(f"--overlay {folder}: not a directory")
+    files = []
+    for path in sorted(folder.rglob("*")):
+        if "__pycache__" in path.parts:
+            continue
+        if path.is_symlink():
+            raise BuildError(f"--overlay: symbolic link {path.relative_to(folder)} is not allowed")
+        if path.is_file():
+            files.append(path)
+    if not files:
+        raise BuildError(f"--overlay {folder}: no files outside __pycache__")
     rels = [p.relative_to(folder).as_posix() for p in files]
     refused = [r for r in rels if not any(r == a or (a.endswith("/") and r.startswith(a)) for a in OVERLAY_ALLOWED)]
     if refused:
         raise BuildError(f"--overlay: only packaging and install files may be overlaid, not {', '.join(refused[:5])}")
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w") as tar:
+    records = []
+    # Store hard-linked names as separate files and hash the same bytes we put in the tar.
+    with tarfile.open(fileobj=buf, mode="w", dereference=True) as tar:
         for path, rel in zip(files, rels):
-            tar.add(path, arcname=rel)
-    return buf.getvalue(), [f"{r} {sha256(p)}" for p, r in zip(files, rels)]
+            with path.open("rb") as f:
+                info = tar.gettarinfo(fileobj=f, arcname=rel)
+                data = f.read()
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+            records.append(f"{rel} {hashlib.sha256(data).hexdigest()}")
+    return buf.getvalue(), records
 
 
 def check_package(pkg: Path, version: str) -> None:
@@ -178,7 +198,17 @@ def check_package(pkg: Path, version: str) -> None:
     if listed.returncode:
         raise BuildError(f"{pkg.name}: not a package ({listed.stderr.strip()[-200:]})")
     meta = subprocess.run(["bsdtar", "-xOf", str(pkg), "+MANIFEST"], capture_output=True, timeout=120)
-    manifest = json.loads(meta.stdout)
+    if meta.returncode:
+        tail = meta.stderr.decode(errors="replace").strip()[-200:]
+        raise BuildError(f"{pkg.name}: could not extract +MANIFEST (exit {meta.returncode}): {tail}")
+    try:
+        manifest = json.loads(meta.stdout)
+    except UnicodeDecodeError as error:
+        raise BuildError(f"{pkg.name}: cannot decode +MANIFEST ({error})") from error
+    except json.JSONDecodeError as error:
+        raise BuildError(f"{pkg.name}: invalid JSON in +MANIFEST ({error})") from error
+    if not isinstance(manifest, dict):
+        raise BuildError(f"{pkg.name}: +MANIFEST is not a JSON object")
     if manifest.get("name") != "xenogears-pc" or manifest.get("version") != version:
         raise BuildError(f"{pkg.name}: its manifest names {manifest.get('name')} {manifest.get('version')}")
     paths = {line.lstrip("/") for line in listed.stdout.splitlines() if not line.startswith("+")}
@@ -201,8 +231,8 @@ def build(args, config: dict, log) -> None:
         source = source_archive(args.tag, args.source, scratch)
         digest = sha256(source)
         overlay = overlay_tar(args.overlay.resolve()) if args.overlay else None
-        guest.up()
         try:
+            guest.up()
             work = PurePosixPath(config["work"]) / f"{args.tag}-{digest[:16]}"
             tree, built = work / "tree", work / "out"
             q = shlex.quote
@@ -245,13 +275,22 @@ def build(args, config: dict, log) -> None:
             # Fetched into a folder of --out's own (one file system, so the names are linked, not copied), and
             # given their names only once both are checked: --out then holds the two files and nothing else.
             pending = Path(tempfile.mkdtemp(prefix=".freebsd-fetch-", dir=out))
+            linked = []
             try:
                 for name in (n["pkg"], n["sha256"]):
                     (pending / name).write_bytes(guest.ssh(f"cat {q(str(built / name))}", timeout=900).stdout)
                 check_sidecar(pending / n["pkg"])
                 check_package(pending / n["pkg"], n["version"])
-                for name in (n["pkg"], n["sha256"]):
-                    os.link(pending / name, out / name)
+                for target in final:
+                    os.link(pending / target.name, target)
+                    linked.append(target)
+            except OSError:
+                for target in linked:
+                    try:
+                        target.unlink(missing_ok=True)
+                    except OSError as error:
+                        log(f"could not remove {target}: {error}")
+                raise
             finally:
                 shutil.rmtree(pending, ignore_errors=True)
             # This build's folder, and any other release's a stopped run left behind.
@@ -267,12 +306,9 @@ def main() -> int:
     ap.add_argument("--out", type=Path, required=True, help="where the package and its .sha256 go")
     ap.add_argument("--source", type=Path, help="the release's source archive (default: the release's, downloaded)")
     ap.add_argument("--overlay", type=Path, help="packaging files laid over the unpacked archive (see above)")
-    ap.add_argument("--config", type=Path, help="JSON overriding the builder's settings (see DEFAULTS)")
+    ap.add_argument("--config", type=Path, help="JSON object overriding the builder's settings (see DEFAULTS)")
     ap.add_argument("--log", type=Path, help="the build's log (default: freebsd-build.log beside --out)")
     args = ap.parse_args()
-    config = dict(DEFAULTS)
-    if args.config:
-        config.update(json.loads(args.config.read_text()))
     args.log = (args.log or args.out.resolve().parent / f"freebsd-build-{args.tag}.log").resolve()
     args.log.parent.mkdir(parents=True, exist_ok=True)
 
@@ -280,6 +316,24 @@ def main() -> int:
         print(f"freebsd-release: {line}", flush=True)
         with args.log.open("a") as f:
             f.write(f"freebsd-release: {line}\n")
+
+    def fail(message: str) -> int:
+        log(f"FAILED: {message}")
+        return 1
+
+    config = dict(DEFAULTS)
+    if args.config:
+        try:
+            overrides = json.loads(args.config.read_text(encoding="utf-8"))
+        except OSError as error:
+            return fail(f"--config {args.config}: cannot read file ({error.strerror or error})")
+        except UnicodeDecodeError as error:
+            return fail(f"--config {args.config}: cannot decode as UTF-8 ({error})")
+        except json.JSONDecodeError as error:
+            return fail(f"--config {args.config}: invalid JSON ({error})")
+        if not isinstance(overrides, dict):
+            return fail(f"--config {args.config}: expected a JSON object")
+        config.update(overrides)
 
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     with LOCK.open("w") as lock:
@@ -291,8 +345,7 @@ def main() -> int:
         try:
             build(args, config, log)
         except (BuildError, OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
-            log(f"FAILED: {error}")
-            return 1
+            return fail(str(error))
     return 0
 
 

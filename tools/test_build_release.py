@@ -1568,7 +1568,14 @@ class ReleaseTests(unittest.TestCase):
             with contextlib.ExitStack() as stack:
                 for cm in context():
                     stack.enter_context(cm)
+                ran = stack.enter_context(patch.object(release, "run"))
                 promote = stack.enter_context(patch.object(release, "promote"))
+                ran_before_promote = 0
+
+                def promoted(*_):
+                    nonlocal ran_before_promote
+                    ran_before_promote = len(ran.call_args_list)
+                promote.side_effect = promoted
                 release.build(args, root / "cache", python, ubuntu, mingw, tag)
             self.assertEqual(seen["builder"], mingw)
             self.assertEqual(seen["digest"], "d1")
@@ -1579,6 +1586,14 @@ class ReleaseTests(unittest.TestCase):
             record = {"version": 1, "file": "xenogears.exe", "sources": "d1",
                       "sha256": hashlib.sha256(b"xenogears.exe").hexdigest()}
             self.assertEqual(seen["records"], {"original": record, "enhanced": record})  # the one executable, twice
+            # the release's assets first, then the functions' names of both executables as linked
+            tool = [sys.executable, "-I", "-B", release.ROOT / "tools/crash_symbols.py"]
+            symbols, work = root / "cache/crash-symbols", ran.call_args_list[-2].args[-1].parent
+            self.assertEqual([list(call.args) for call in ran.call_args_list[-2:]], [
+                [*tool, "keep", "--version", tag, "--into", symbols, "--linux", work / "linux/both/xenogears",
+                 "--windows", work / "unstripped.exe"],
+                [*tool, "prune", symbols, "--keep", 25]])
+            self.assertEqual(ran_before_promote, len(ran.call_args_list) - 2)
             names = promote.call_args.args[2]
             asset = "xenogears-pc-2026.11.0-link-tables.tar.gz"
             self.assertEqual(names[-2:], [asset, asset + ".sha256"])
@@ -1607,6 +1622,13 @@ class ReleaseTests(unittest.TestCase):
                         release.build(args, root / "cache", python, ubuntu, mingw, tag)
                     promote.assert_not_called()
                     self.assertNotIn("builds", seen)  # nothing gathered, nothing packed
+
+    def test_names_that_could_not_be_kept_hold_no_release_back(self):
+        for error in (subprocess.CalledProcessError(1, "crash_symbols.py"), OSError("no such file")):
+            said = io.StringIO()
+            with patch.object(release, "run", side_effect=error), contextlib.redirect_stderr(said):
+                release.keep_crash_symbols(Path("cache"), "v2026.12.24.0", Path("xenogears"), Path("unstripped.exe"))
+            self.assertIn("warning: the functions' names of v2026.12.24.0 were not kept", said.getvalue())
 
     FOUR_PART_CACHE = "XG_ENGINE:STRING=both\nXG_BOTH_RELEASES:BOOL=ON\n"
     US_SETS = (("original", "us", "original"), ("enhanced", "us", "enhanced"))

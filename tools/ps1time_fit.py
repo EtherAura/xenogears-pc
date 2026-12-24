@@ -110,28 +110,33 @@ def segments(path: str) -> list[dict]:
             acc += parse_gte(f[4] if k == "Q" else f[3])
             if k == "D":
                 drawsync = True
-                pre = {"fn": Counter(fn), "sp": sp, "prims": prims, "jobs": len(jobs)}
+                pre = {"gte": Counter(acc), "fn": Counter(fn), "sp": sp, "prims": prims, "jobs": len(jobs)}
             else:
                 jobs.append((f[1], t, parse_gpu(f[5])))
         elif k == "W":
-            start = float(f[2])
+            start = float(f[2]) if last_lined else None
             start_kind = "W"
             acc, fn, sp, drawsync, jobs = Counter(), Counter(), 0, False, []
             prims = 0
         elif k == "V":
             arg, t = int(f[1]), float(f[2])
-            sp += int(f[3])
-            prims += int(f[6]) if len(f) > 6 else 0
-            acc += parse_gte(f[4])
+            # workSince tests just this V. Earlier Q and D calls charged their own work.
+            v_sp, v_gte = int(f[3]), parse_gte(f[4])
+            v_prims = int(f[6]) if len(f) > 6 else 0
+            v_charged = arg < 0 or v_sp > 2 or v_prims != 0 or v_gte.total() > 0
+            if v_charged:
+                sp += v_sp
+                prims += v_prims
+                acc += v_gte
             lined = len(f) < 6 or f[5] == "1"
             if not lined:
                 start = None  # past the log's end (or before its start): the port's own clock
             if start is not None:
                 seg = {"log": path, "mode": mode, "t0": start, "t1": t, "end": arg, "gte": acc, "sp": sp,
                        "prims": prims, "drawsync": drawsync, "jobs": jobs, "fn": fn, "pre": pre if drawsync else None,
-                       "start_kind": start_kind}
+                       "start_kind": start_kind, "v_charged": v_charged}
                 out.append(seg)
-                closed = seg
+                closed = seg if v_charged else None
             acc, fn, sp, drawsync, jobs = Counter(), Counter(), 0, False, []
             prims = 0
             start = t if arg in (-1, 1) and lined else None
@@ -153,12 +158,15 @@ def features(segs: list[dict], modes: list[int], fns: list[str]) -> tuple[np.nda
     the rest together), safe points and linked primitives."""
     names = [f"mode{m}" for m in modes] + [f"fn:{f}" for f in fns] + ["fn_other", "safe_points", "prims"]
     col = {f: len(modes) + i for i, f in enumerate(fns)}
+    other = names.index("fn_other")
     X = np.zeros((len(segs), len(names)))
     for i, s in enumerate(segs):
-        if s["mode"] in modes:
+        if s.get("v_charged", True) and s["mode"] in modes:
             X[i, modes.index(s["mode"])] = 1
+        # The optional G lines follow the work they name and may cover only some of it.
+        X[i, other] = max(0, s["gte"].total() - s["fn"].total())
         for f, n in s["fn"].items():
-            X[i, col.get(f, len(names) - 3)] += n
+            X[i, col.get(f, other)] += n
         X[i, -2] = s["sp"]
         X[i, -1] = s.get("prims", 0)
     return X, names
@@ -189,7 +197,8 @@ def nnls(A: np.ndarray, b: np.ndarray, ridge: float = 0.0, iters: int = 20000) -
 def cpu_rows(segs: list[dict]) -> list[dict]:
     # Pure CPU work: no DrawSync inside (its wait is the GPU's), some work, and not a
     # stretch the PS1 spent waiting in a way the log does not show (over 6 vblanks).
-    return [s for s in segs if not s["drawsync"] and 0 <= s["dur"] < 6 and s["mode"] >= 0]
+    return [s for s in segs if not s["drawsync"] and 0 <= s["dur"] < 6 and s["mode"] >= 0
+            and (s["v_charged"] or s["sp"] or s["prims"] or s["gte"])]
 
 
 def report(title: str, segs: list[dict], pred: np.ndarray) -> None:
@@ -283,11 +292,9 @@ def frame_check(segs: list[dict], model: dict, gpu_w: np.ndarray | None) -> dict
         for f in frame:
             if f["drawsync"] and gpu_w is not None and f["pre"] is not None:
                 pre = f["pre"]
-                post = Counter(f["fn"])
-                post.subtract(pre["fn"])
-                ready = t + part(model, pre["fn"], pre["sp"], pre["prims"])
+                ready = t + part(model, pre)
                 jobs = sum((gpu_vector(g) for _, _, g in f["jobs"][:pre["jobs"]]), np.zeros(len(GPU_NAMES)))
-                t = max(ready, (gpu_end or ready)) + part(model, +post, f["sp"] - pre["sp"], f["prims"] - pre["prims"])
+                t = max(ready, (gpu_end or ready)) + part(model, f, pre)
             else:
                 t += float(predict(model, [f])[0])
             for _, tq, g in f["jobs"]:
@@ -321,8 +328,11 @@ def gpu_vector(job: dict) -> np.ndarray:
     return np.array(v)
 
 
-def part(model: dict, fn: Counter, sp: float, prims: float) -> float:
-    seg = {"mode": -1, "fn": fn, "sp": sp, "prims": prims}
+def part(model: dict, end: dict, start: dict | None = None) -> float:
+    """Price the work up to end, excluding any work already counted at start."""
+    seg = {"mode": -1}
+    for key in ("gte", "fn", "sp", "prims"):
+        seg[key] = end[key] if start is None else end[key] - start[key]
     return float(predict(model, [seg])[0])
 
 
@@ -344,10 +354,7 @@ def gpu_observations(segs: list[dict], model: dict) -> tuple[np.ndarray, np.ndar
             queued += gpu_vector(g)
         if s["drawsync"] and queued is not None and s["start_kind"] == "V1" and s["dur"] < 1.5 \
                 and s["mode"] in (1, 2):
-            pre = s["pre"]
-            post_fn = Counter(s["fn"])
-            post_fn.subtract(pre["fn"])
-            cpu_post = part(model, +post_fn, s["sp"] - pre["sp"], s["prims"] - pre["prims"])
+            cpu_post = part(model, s, s["pre"])
             done = s["t1"] - cpu_post
             X.append(queued.copy())
             if done - s["t0"] > 0.02:

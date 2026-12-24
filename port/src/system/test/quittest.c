@@ -20,6 +20,8 @@ static int checks;
 static char record[512]; /* "state rewind parcopy ..." in call order */
 static int nestedSeen;   /* the quitNow inside gpuShutdown returned with the record unchanged */
 static int exiting;      /* the exiting path has begun: the atexit handler checks it */
+static const char* log;  /* a file the run writes, as a log or dump of it: its last line is still in its stream */
+static int logWhole;     /* what gpuShutdown found in it: 1 all of it, -1 not */
 
 static void note(const char* what) {
     if (record[0] != '\0') strncat(record, " ", sizeof record - strlen(record) - 1);
@@ -40,6 +42,14 @@ void gpuShutdown(void) {
     memcpy(before, record, sizeof record);
     quitNow(); /* during the shutdown: must return at once */
     nestedSeen = strcmp(before, record) == 0 ? 1 : -1;
+    /* the file as the watchdog's _exit would leave it, should this step hang */
+    char text[32] = "";
+    FILE* f = log != NULL ? fopen(log, "r") : NULL;
+    if (f != NULL) {
+        if (fgets(text, sizeof text, f) == NULL) text[0] = '\0';
+        fclose(f);
+    }
+    logWhole = strcmp(text, "the last line\n") == 0 ? 1 : -1;
 }
 void rumbleStopAll(void) { note("rumble"); }
 int engineStartAfter(const char* exe) {
@@ -63,6 +73,11 @@ static void atExit(void) {
                 nestedSeen == 0 ? "never ran" : "ran a hook again");
         _exit(1);
     }
+    if (logWhole != 1) {
+        fprintf(stderr, "quittest: a file's last line was not written before the GPU's shutdown\n");
+        _exit(1);
+    }
+    remove(log);
     if (!quitRequested()) {
         fprintf(stderr, "quittest: quitRequested() is 0 while quitting\n");
         _exit(1);
@@ -71,7 +86,7 @@ static void atExit(void) {
     fflush(stdout);
 }
 
-int main(void) {
+int main(int argc, char** argv) {
     if (atexit(atExit) != 0) {
         fprintf(stderr, "quittest: atexit failed\n");
         return 1;
@@ -103,6 +118,11 @@ int main(void) {
     quitRequestStart("x");
     CHECK(quitRequested() == 1);
     CHECK(record[0] == '\0'); /* only asked: nothing runs before the poll */
+    char path[1024];
+    snprintf(path, sizeof path, "%s.log", argc > 0 ? argv[0] : "quittest");
+    FILE* f = fopen(path, "w");
+    CHECK(f != NULL && fputs("the last line\n", f) >= 0);
+    log = path;
     exiting = 1;
     quitPoll(0);
     exiting = 0;

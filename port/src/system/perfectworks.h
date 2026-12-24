@@ -6,7 +6,7 @@
  *
  * gamedata.c, once a disc's modules are read, asks which of PW's parts the disc carries (each part's marker,
  * pwsig.c); the settings perfect_works (on by default: a PW disc plays as PW) and perfect_works_fixes (off: PW's
- * defects as PW ships them) decide the rest. Without a PW disc nothing here is on and F1 shows no rows.
+ * defects as PW ships them) decide the rest. Other discs can share parts and show the same F1 rows.
  */
 
 #include <stddef.h>
@@ -19,14 +19,13 @@ extern "C" {
  * own); NULL if it was not read. */
 typedef const unsigned char* (*PwModuleBytes)(const char* module, int dir, int file, unsigned* size, void* ctx);
 
-/* The parts the disc carries, from its modules: called by gamedata.c for each disc it fills the game's data
- * from (a disc without PW leaves none). */
+/* The parts the disc carries, from its modules. Called by gamedata.c for each disc it loads. */
 void perfectWorksDetect(PwModuleBytes get, void* ctx);
 
 /* Whether a part (perfectworks_internal.h enum PwPart) is on the disc; how many parts there are. */
 int perfectWorksPartOnDisc(int part);
 int perfectWorksParts(void);
-/* Any part: the disc carries the gameplay mod (its parts above). */
+/* Any detected part, including those shared with translations. See PortDataReport for the disc's identity. */
 int gameplayModOnDisc(void);
 /* Its JPN controls' pictures: the font's, the menus' and the battle's face-button pictures swapped in pairs
  * (circle/cross, triangle/square), whether those controls apply or not (pad.h padDiscControlsFollowed). */

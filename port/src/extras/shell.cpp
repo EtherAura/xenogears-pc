@@ -1691,7 +1691,8 @@ std::vector<uint8_t> readDiscFile(XgDisc* d, int dir, int file, int cap, bool lz
     int size = 0;
     uint8_t* bytes = d != nullptr ? xgDiscReadFile(d, dir, file, cap, &size) : nullptr;
     if (bytes != nullptr && lzss) {
-        uint8_t* unpacked = xgLzssDecompress(bytes, size, &size);
+        int room = ((size + 2047) & ~2047) - size; // the buffer is whole sectors
+        uint8_t* unpacked = xgLzssDecompressIn(bytes, size, room, &size);
         free(bytes);
         bytes = unpacked;
     }
@@ -1797,7 +1798,8 @@ bool beginPane(const char* id, ImVec2 min, ImVec2 max, const char* title, bool s
     dl->PopClipRect();
     ImVec2 inner(min.x + 1 * u, min.y + 2 * u);
     if (title != nullptr) {
-        dl->AddText(ImVec2(min.x + 6 * u, min.y + 3 * u), ImGui::GetColorU32(ImGuiCol_Text), tr(title));
+        // Over the rows (12 in: inner and the padding below), clear of the scroll bar on the frame's left edge.
+        dl->AddText(ImVec2(min.x + 12 * u, min.y + 3 * u), ImGui::GetColorU32(ImGuiCol_Text), tr(title));
         inner.y += 18 * u;
     }
     ImGui::SetCursorScreenPos(inner);

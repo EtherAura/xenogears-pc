@@ -22,13 +22,17 @@ headless, on KVM) once the system has finished starting, and starts it:
                 XG_QUIT_AT: the loader must load that engine's library for the region, and the game must
                 reach kernelMain and quit by itself at that vblank. On a "load" AVD, without a disc: the
                 loader must load the library and the game open its window (on the Android 11 image, whose
-                SwiftShader plays the game too, a load run keeps the check short).
+                emulator plays the game too, a load run keeps the check short).
   Every start is the launcher's: no intent extras, which a release build does not take (XgActivity
   readDevExtras: a debuggable build's only). A run's options, its region and its disc go in
   xenogears.env in the app's own files folder (adb push; port/android/loader/xgloader.c reads it at
   every start, in every build), and the loader must have read it. The app opens the system's folder
   picker at each start, as no disc folder is ever chosen here; the check closes it with Back
-  (close_picker), and the game then starts with the options' disc.
+  (close_picker), and the game then starts with the options' disc. A picker that stays in front after
+  all the Back presses fails its start at once, whichever start it is: no game can begin behind it. The
+  device's remaining runs are then not started (a line says so), the check fails, and the next device
+  gets its runs. Android's own error and "not responding" boxes, which would take the Back presses, are
+  turned off on the emulators; a crash or an ANR of the app is read from the log.
   Each run changes the theme while the game is up (a fabricated overlay of one system colour, turned
   on and off, as a new wallpaper's dynamic colours change the resource overlays): the game must go
   on. Not on Android 11 (THEME_SDK). Any run fails on a crash, and on the activity being made again
@@ -121,7 +125,7 @@ BUILD_TOOLS = "36.1.0"
 # (name, system image, mode): the Android 13 image's emulated Vulkan is 1.1, so its game runs take the
 # path below Vulkan 1.3 (vk_compat.c; measured under the validation layer, both regions and
 # engines and 4x: about 5 minutes with its boot). On the Android 11 one the libraries are loaded and the
-# game's window opened, to keep the check short (its SwiftShader plays the game: --avd NAME=IMAGE=game).
+# game's window opened, to keep the check short (its emulator plays the game: --avd NAME=IMAGE=game).
 # The first is the app's minimum (port/android/app/build.gradle minSdk; test_android_start_check.py checks
 # the two agree).
 DEFAULT_AVDS = (
@@ -142,6 +146,12 @@ THEME_OVERLAY = "com.android.shell:xgcheck"  # Emulator.make_theme_overlay
 # the boot only waits.
 THEME_SDK = 31
 FIRST_WAIT = 15      # seconds the first start must live
+# The emulator's software renderer. Under its default one, SwiftShader (emulator 37.3.10), the wait for a finished
+# picture ran out after 3 s ("Timeout when waiting for the Qsri fence" in the emulator's log) for whole rows of
+# pictures, at random, so 300 vblanks took from 25 s to over 420; under Lavapipe they took 17 to 25 s on the same
+# loaded machine, with none of those.
+RENDERER = "lavapipe"
+SCREEN_TIMEOUT = 20  # seconds for one screenshot (about 1 s; one on a machine out of memory took over 60)
 SHOWN_WAIT = 5       # seconds after Back on the first start's picker before its first screenshot
 SHOWN_LIMIT = 40     # seconds after that Back by which the screen must be lit: the graphics alone took 16 s to
                      # prepare on a loaded machine, and the picture came right after a screenshot at 5 s
@@ -203,6 +213,11 @@ STATE_ADDRESS = "0x200000000000"
 
 class SetupError(Exception):
     """The check cannot run here (exit 2), as opposed to a start that failed (exit 1)."""
+
+
+class PickerStuck(Exception):
+    """The folder picker stays in front of a start, which has failed for it (Check.past_picker): the device's
+    remaining runs are not started (Check.on)."""
 
 
 def say(text: str) -> None:
@@ -778,7 +793,7 @@ class Emulator:
 
     def __enter__(self) -> "Emulator":
         cmd = [str(tool("emulator", "emulator")), "-avd", self.name, "-port", str(self.port), "-no-window",
-               "-no-audio", "-no-snapshot", "-no-boot-anim", "-no-metrics", "-gpu", "swiftshader_indirect"]
+               "-no-audio", "-no-snapshot", "-no-boot-anim", "-no-metrics", "-gpu", RENDERER]
         log = open(self.work / f"{self.name}-emulator.log", "wb")
         self.proc = subprocess.Popen(with_kvm(cmd), stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                      start_new_session=True)
@@ -794,6 +809,10 @@ class Emulator:
             # of a quarter to a third of the screen (Android 13 and 16), which would light a black game
             # screen past LIT_MIN. Taken as seen already, for every app.
             self.shell("settings put secure immersive_mode_confirmations confirmed", timeout=30)
+            # No error or "not responding" box of the system's: on a machine short of memory System UI's own
+            # took the focus, and Back never reached the folder picker. The app's crashes and ANRs are read
+            # from the log (crashes), not from a box.
+            self.shell("settings put global hide_error_dialogs 1", timeout=30)
             self.wait_settled()
         except BaseException:
             self.stop()
@@ -948,7 +967,7 @@ class Emulator:
         """The screen as `screencap` gives it raw (screen_pixels), empty when it did not."""
         try:
             proc = subprocess.run([str(self.adb), "-s", self.serial, "exec-out", "screencap"],
-                                  capture_output=True, timeout=60)
+                                  capture_output=True, timeout=SCREEN_TIMEOUT)
         except subprocess.TimeoutExpired:
             return b""
         return proc.stdout if proc.returncode == 0 else b""
@@ -1050,6 +1069,20 @@ class Check:
             time.sleep(0.5)
         return None
 
+    def past_picker(self, emu: Emulator, avd: str, what: str, pid: int | None,
+                    earlier: list[str] | None = None) -> tuple[bool, list[str]]:
+        """Back on the folder picker in front of WHAT's start, whose process is PID: close_picker's answer when
+        the picker went or none came. One still in front after every Back ends the run here, failed with that
+        (and with what went wrong EARLIER in it), and the device's runs with it (PickerStuck)."""
+        closed, problems = close_picker(emu.top, emu.back, self.package)
+        if closed or not problems:
+            return closed, problems
+        log = emu.log()
+        judged, pids = self.judge(log, {pid, emu.pid(self.package)})
+        self.result(avd, what, problems + (earlier or []) + self.gone(pid, pids) + judged, log)
+        emu.shell(f"am force-stop {self.package}")
+        raise PickerStuck(problems[0])
+
     def judge(self, log: str, seen: set[int]) -> tuple[list[str], set[int]]:
         """Crashes, relaunches and ends with a status of their own of the app's processes (those the system
         started, and those seen)."""
@@ -1116,7 +1149,7 @@ class Check:
         if self.owner(emu) is not None:
             return True
         pid = self.start(emu)
-        _, problems = close_picker(emu.top, emu.back, self.package)
+        _, problems = self.past_picker(emu, avd, "files", pid)
         start = time.time()
         while self.owner(emu) is None and time.time() - start < FILES_TIMEOUT and emu.pid(self.package) is not None:
             time.sleep(1)
@@ -1157,7 +1190,7 @@ class Check:
         top = emu.top()
         problems, note = [], f"running after {FIRST_WAIT} s ({top or '?'} in front)"
         if alive is not None:
-            shown, note_shown = self.shown_after_back(emu, avd)
+            shown, note_shown = self.shown_after_back(emu, avd, pid)
             problems += shown
             note += f"; {note_shown}"
         log = emu.log()
@@ -1168,13 +1201,13 @@ class Check:
         self.result(avd, "first start", problems, log, note)
         emu.shell(f"am force-stop {self.package}")
 
-    def shown_after_back(self, emu: Emulator, avd: str) -> tuple[list[str], str]:
-        """Back on the first start's folder picker, then the screen SHOWN_WAIT seconds later: at least
-        LIT_MIN of it lit, the app still running (xg-xkgl7). The screenshot goes beside the log.
-        (problems, note)."""
-        closed, problems = close_picker(emu.top, emu.back, self.package)
+    def shown_after_back(self, emu: Emulator, avd: str, pid: int | None = None) -> tuple[list[str], str]:
+        """Back on the folder picker of the first start (its process PID), then the screen SHOWN_WAIT seconds
+        later: at least LIT_MIN of it lit, the app still running (xg-xkgl7). The screenshot goes beside the
+        log. (problems, note)."""
+        closed, problems = self.past_picker(emu, avd, "first start", pid)
         if not closed:
-            return problems or ["no folder picker in front of the first start"], "no Back on the picker"
+            return ["no folder picker in front of the first start"], "no Back on the picker"
         back = time.time()
         time.sleep(SHOWN_WAIT)
         raw = emu.screen()
@@ -1218,7 +1251,7 @@ class Check:
             return
         pid = self.start(emu)
         seen: set = {pid}
-        _, picker = close_picker(emu.top, emu.back, self.package)
+        _, picker = self.past_picker(emu, avd, f"{region}:{engine}", pid)
         log = self.until_window(emu, pid, seen, LOAD_TIMEOUT)
         theme = []
         if "present: window " in log and emu.pid(self.package) is not None:
@@ -1265,7 +1298,7 @@ class Check:
             return
         pid = self.start(emu)
         start, seen = time.time(), {pid}
-        _, picker = close_picker(emu.top, emu.back, self.package)
+        _, picker = self.past_picker(emu, avd, what, pid)
         # A theme change while the game plays (xg-7xkb): it must go on and still quit by itself.
         theme = ["the game's window never opened, so no theme change"]
         if "present: window " in self.until_window(emu, pid, seen, LOAD_TIMEOUT) and emu.pid(self.package):
@@ -1307,7 +1340,7 @@ class Check:
             return False
         pid = self.start(emu)
         start, seen = time.time(), {pid}
-        _, picker = close_picker(emu.top, emu.back, self.package)
+        _, picker = self.past_picker(emu, avd, what, pid)
         running = self.until_quit(emu, pid, seen, start)
         log = emu.log()
         crashed, pids = self.judge(log, seen)
@@ -1344,7 +1377,7 @@ class Check:
             time.sleep(0.5)
             pid = emu.pid(self.package)
         seen = {pid}
-        _, picker = close_picker(emu.top, emu.back, self.package)
+        _, picker = self.past_picker(emu, avd, what, pid, problems)
         running = self.until_quit(emu, pid, seen, start)
         log = emu.log()
         crashed, pids = self.judge(log, seen)
@@ -1377,7 +1410,7 @@ class Check:
             return None
         pid = self.start(emu)
         start, seen = time.time(), {pid}
-        _, picker = close_picker(emu.top, emu.back, self.package)
+        _, picker = self.past_picker(emu, avd, what, pid)
         running = self.until_quit(emu, pid, seen, start)
         log = emu.log()
         emu.shell(f"am force-stop {self.package}")
@@ -1458,6 +1491,8 @@ class Check:
                             self.state_restore(emu, avd, *self.runs[0])
                         if self.safe:
                             self.safe_start(emu, avd, *self.runs[0])
+            except PickerStuck:  # that start has failed (past_picker), so the check has too
+                say(f"{avd}: its remaining runs were not started, because the folder picker could not be closed")
             finally:
                 emu.layer_off()
             emu.adb_run("uninstall", self.package, timeout=120)

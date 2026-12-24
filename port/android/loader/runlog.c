@@ -1,117 +1,109 @@
-/* The run's log file (runlog.h). */
+/* The Android runs' log files (runlog.h). */
 
+#define _GNU_SOURCE 1 /* st_mtim */
 #include "runlog.h"
 
-#include <fcntl.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-#include <sys/types.h>
-#include <sys/uio.h>
+#include <sys/stat.h>
 #include <time.h>
-#include <unistd.h>
 
-static int logFile = -1;
-static off_t logSize;  /* the file's size */
-static off_t logHead;  /* the end of its start, kept when it is trimmed */
-static int logHeadLines;
+/* ---- the files ---- */
 
-void processSuffix(char* out, size_t size) {
-    out[0] = '\0';
-    char name[256];
-    int fd = open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return;
-    ssize_t n = read(fd, name, sizeof name - 1);
-    close(fd);
-    if (n <= 0) return;
-    name[n] = '\0';
-    const char* colon = strchr(name, ':');
-    if (colon == NULL) return;
-    size_t k = 0;
-    for (const char* c = colon + 1; *c != '\0' && k + 1 < size; c++) {
-        if ((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || *c == '_' ||
-            *c == '.') {
-            out[k++] = *c;
+#define RUNS 3
+#define PATH_SIZE 1024
+static const char* const runs[RUNS] = {"last-run", "previous-run", "older-run"}; /* the newest first */
+
+/* folder/<run><-part>.log, runs[run]'s, as runLogOpen names the first; 0 when it does not fit. */
+static int runPath(char out[PATH_SIZE], const char* folder, int run, const char* part) {
+    int n = snprintf(out, PATH_SIZE, "%s/%s%s%s.log", folder, runs[run], part[0] != '\0' ? "-" : "", part);
+    return n > 0 && n < PATH_SIZE;
+}
+
+/* Whether a file is at path, and when it was last written. */
+static int written(const char* path, struct timespec* when) {
+    struct stat st;
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
+    *when = st.st_mtim;
+    return 1;
+}
+
+static int before(struct timespec a, struct timespec b) {
+    return a.tv_sec != b.tv_sec ? a.tv_sec < b.tv_sec : a.tv_nsec < b.tv_nsec;
+}
+
+/* The name runs[run] free in logs: its file and the older ones each move to the next name, as far as the first
+ * name that is free already; the oldest is dropped when none is. 0 when a file would not move. */
+static int makeRoom(const char* logs, int run, const char* part) {
+    char from[PATH_SIZE], to[PATH_SIZE];
+    struct timespec when;
+    int end = run;
+    while (end < RUNS - 1 && runPath(to, logs, end, part) && written(to, &when)) end++;
+    for (; end > run; end--) {
+        if (!runPath(from, logs, end - 1, part) || !runPath(to, logs, end, part) || rename(from, to) != 0) return 0;
+    }
+    return 1;
+}
+
+/* The files an older version left in folder itself: into logs, the newest first, each after the files there that
+ * are not older than it (and after the one moved before it). One older than three others is of no use: removed. */
+static void moveOldFiles(const char* folder, const char* logs, const char* part) {
+    int at = 0;
+    for (int i = 0; i < RUNS; i++) {
+        char old[PATH_SIZE], path[PATH_SIZE];
+        struct timespec when, other;
+        if (!runPath(old, folder, i, part) || !written(old, &when)) continue;
+        for (int k = at; k < RUNS; k++) {
+            if (runPath(path, logs, k, part) && written(path, &other) && !before(other, when)) at = k + 1;
+        }
+        if (at >= RUNS) {
+            remove(old);
+        } else if (makeRoom(logs, at, part) && runPath(path, logs, at, part) && rename(old, path) == 0) {
+            at++;
         }
     }
-    out[k] = '\0';
 }
 
-void runLogClose(void) {
-    if (logFile >= 0) close(logFile);
-    logFile = -1;
+/* ---- the lines about the app and the device ---- */
+
+#define VALUE_SIZE 96
+
+/* A value as a piece of a line: no control characters, cut to fit (not within a UTF-8 character). */
+static const char* piece(char out[VALUE_SIZE], const char* value) {
+    if (value == NULL || value[0] == '\0') return "unknown";
+    size_t n = 0;
+    for (; value[n] != '\0' && n < VALUE_SIZE - 1; n++) {
+        unsigned char c = (unsigned char)value[n];
+        out[n] = c < 0x20 || c == 0x7f ? '?' : value[n];
+    }
+    if (value[n] != '\0') {
+        while (n > 0 && ((unsigned char)value[n] & 0xc0) == 0x80) n--; /* to the start of the one cut */
+    }
+    out[n] = '\0';
+    return out;
 }
 
-void runLogOpen(const char* folder) {
-    char suffix[40], last[1024], previous[1024];
+static void aboutLines(const RunLogAbout* about) {
+    char line[4 * VALUE_SIZE], a[VALUE_SIZE], b[VALUE_SIZE], c[VALUE_SIZE];
+    snprintf(line, sizeof line, "App: %s", piece(a, about->app));
+    runLogLine(line, strlen(line));
+    snprintf(line, sizeof line, "Device: %s %s", piece(a, about->maker), piece(b, about->model));
+    runLogLine(line, strlen(line));
+    snprintf(line, sizeof line, "Android: %s (SDK %s), build %s", piece(a, about->release), piece(b, about->sdk),
+             piece(c, about->build));
+    runLogLine(line, strlen(line));
+}
+
+/* ---- the run ---- */
+
+void runLogStart(const char* folder, const char* part, const RunLogAbout* about) {
+    char logs[PATH_SIZE];
     if (folder == NULL) return;
-    processSuffix(suffix, sizeof suffix);
-    const char* dash = suffix[0] != '\0' ? "-" : "";
-    if (snprintf(last, sizeof last, "%s/last-run%s%s.log", folder, dash, suffix) >= (int)sizeof last ||
-        snprintf(previous, sizeof previous, "%s/previous-run%s%s.log", folder, dash, suffix) >= (int)sizeof previous) {
-        return;
-    }
-    rename(last, previous); /* none at the first start */
-    logFile = open(last, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600); /* read back by trimLog */
-    if (logFile < 0) return;
-    char when[32] = "?", header[160];
-    time_t now = time(NULL);
-    struct tm utc;
-    if (gmtime_r(&now, &utc) != NULL) strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S UTC", &utc);
-    int n = snprintf(header, sizeof header, "xenogears log: process %d%s%s%s, started %s\n", (int)getpid(),
-                     suffix[0] != '\0' ? " (" : "", suffix, suffix[0] != '\0' ? ")" : "", when);
-    if (n <= 0 || n >= (int)sizeof header || write(logFile, header, (size_t)n) != n) {
-        runLogClose();
-        return;
-    }
-    logSize = logHead = n;
-    logHeadLines = 0;
-}
-
-/* At LOG_CAP: the start, a line that says lines were left out, then the newest LOG_KEEP bytes
- * from their first whole line on. */
-static void trimLog(void) {
-    static const char mark[] = "[... lines left out: this file keeps the start of the run and its newest lines ...]\n";
-    off_t from = logSize - LOG_KEEP > logHead ? logSize - LOG_KEEP : logHead;
-    size_t want = (size_t)(logSize - from);
-    char* keep = malloc(want > 0 ? want : 1);
-    if (keep == NULL || pread(logFile, keep, want, from) != (ssize_t)want) {
-        free(keep);
-        runLogClose();
-        return;
-    }
-    size_t skip = 0;
-    if (from > logHead) {
-        const char* nl = memchr(keep, '\n', want);
-        skip = nl != NULL ? (size_t)(nl - keep) + 1 : want;
-    }
-    size_t rest = want - skip;
-    off_t end = logHead + (off_t)(sizeof mark - 1) + (off_t)rest;
-    if (pwrite(logFile, mark, sizeof mark - 1, logHead) != (ssize_t)(sizeof mark - 1) ||
-        pwrite(logFile, keep + skip, rest, logHead + (off_t)(sizeof mark - 1)) != (ssize_t)rest ||
-        ftruncate(logFile, end) != 0 || lseek(logFile, end, SEEK_SET) != end) {
-        free(keep);
-        runLogClose();
-        return;
-    }
-    free(keep);
-    logSize = end;
-}
-
-void runLogLine(const char* line, size_t len) {
-    if (logFile < 0) return;
-    if (logSize + (off_t)len + 1 > LOG_CAP) trimLog();
-    if (logFile < 0) return;
-    struct iovec parts[2] = {{(void*)line, len}, {(void*)"\n", 1}};
-    if (writev(logFile, parts, 2) != (ssize_t)len + 1) {
-        runLogClose(); /* storage full, or gone: logcat only from here */
-        return;
-    }
-    logSize += (off_t)len + 1;
-    if (logHeadLines < LOG_HEAD_LINES && logSize <= LOG_HEAD_MAX) {
-        logHead = logSize;
-        logHeadLines++;
-    } else {
-        logHeadLines = LOG_HEAD_LINES;
-    }
+    int n = snprintf(logs, sizeof logs, "%s/logs", folder);
+    if (n <= 0 || n >= (int)sizeof logs) return;
+    mkdir(logs, 0770); /* there already, or not to be made: then nothing below finds a place in it */
+    moveOldFiles(folder, logs, part);
+    makeRoom(logs, 0, part);
+    runLogOpen(logs, part);
+    aboutLines(about);
 }

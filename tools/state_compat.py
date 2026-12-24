@@ -61,6 +61,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 import state_corpus as cs  # noqa: E402
 import statecheck as sc  # noqa: E402
 
+SUPPORTED_LOGS = ("invariants", "sweep")
+
 
 @dataclass
 class Result:
@@ -127,6 +129,9 @@ class Randomised:
         out = []
         if not self.biases:
             return ["--aslr: no run of the new builds named its load bias (no state schema read)"]
+        if self.silent:
+            out.append(f"--aslr: {self.silent} run{'s' if self.silent != 1 else ''} of the new builds "
+                       "did not report a load bias")
         at_link = self.biases.count(0)
         if at_link:
             out.append(f"--aslr: {at_link} run{'s' if at_link != 1 else ''} of the new builds at the link address "
@@ -182,7 +187,7 @@ def sampled_cases(records: list[dict], n: int) -> list[dict]:
 def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | None = None,
         new_release: str | None = None, cache: cs.ReleaseCache | None = None, jobs: int = 4,
         discs: Path | None = None, work: Path | None = None, sample: int = 0, only: list[str] | None = None,
-        directions: tuple = ("forward", "backward"), tolerate: int = 0, logs: tuple = ("invariants", "sweep"),
+        directions: tuple = ("forward", "backward"), tolerate: int = 0, logs: tuple = SUPPORTED_LOGS,
         keep: bool = False, quiet: bool = False, out=sys.stdout, full: int = -1,
         reader_for: Callable[[str, dict, Path], cs.Build] | None = None, *, history: str = "all") -> Result:
     """The gate. new_builds: configuration -> state_corpus.Build of the new side; new_corpus: its corpus (made
@@ -221,7 +226,11 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
         elif new_release:
             order = cs.release_order(new_release)
             if new_corpus is not None and (new_corpus / "manifest.json").is_file():
-                order = cs.read_manifest(new_corpus)["order"]  # (a stand-in's: the time its corpus was made)
+                manifest = cs.read_manifest(new_corpus)
+                if not cs.TAG.fullmatch(new_release):
+                    order = manifest["order"]  # a stand-in sorts by the time its corpus was made
+                elif manifest["release"] != new_release:
+                    raise cs.CorpusError(f"expected {new_release}, found {manifest['release']} in {new_corpus}")
             earlier = [(d, m) for d, m in everything if m["release"] != new_release and m["order"] < order]
         else:
             earlier = everything
@@ -253,10 +262,8 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
             try:
                 # Verified, and the cases the new build does not repeat itself left out (listed): the gate
                 # judges loads between builds, a same-build fault is statecheck's.
-                made = cs.make_corpus(list(wanted.values()), new_corpus, new_release or "new", ids, jobs, discs,
-                                      verify=True, source={"kind": "builds"}, keep_going=True, replace=True,
-                                      quiet=quiet)
-                result.left_out += [f"{x['id']} (the new build: {x['why'].split(': ', 1)[-1]})" for x in made["failed"]]
+                cs.make_corpus(list(wanted.values()), new_corpus, new_release or "new", ids, jobs, discs,
+                               verify=True, source={"kind": "builds"}, keep_going=True, replace=True, quiet=quiet)
             except cs.CorpusError as error:
                 result.errors.append(f"the new build's corpus: {error}")
         if new_corpus is not None and not result.errors:
@@ -270,6 +277,12 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
                         if (config not in new_m["configs"]
                                 or writer_image(new_corpus, new_m, config) != build.image_id()):
                             raise cs.CorpusError(f"{new_corpus}: {config} was not written by its candidate build")
+                # A kept corpus can cover more builds and cases than make_corpus would try this time.
+                for failure in new_m.get("failed", []):
+                    config, _, case = failure["id"].partition("/")
+                    if config in wanted and (not ids or case in ids):
+                        why = failure["why"].split(": ", 1)[-1]
+                        result.left_out.append(f"{failure['id']} (the new build: {why})")
             except (cs.CorpusError, OSError) as error:
                 result.errors.append(str(error))
                 if scoped:
@@ -356,6 +369,16 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
     return result
 
 
+def parse_logs(value: str) -> tuple[str, ...]:
+    logs = tuple(name for name in value.split(",") if name)
+    if not logs:
+        raise argparse.ArgumentTypeError("select at least one log")
+    for name in logs:
+        if name not in SUPPORTED_LOGS:
+            raise argparse.ArgumentTypeError(f"unknown log {name!r} (choose from {', '.join(SUPPORTED_LOGS)})")
+    return logs
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--corpora", type=Path, default=cs.CORPORA, help="the canonical releases' corpora")
@@ -364,7 +387,8 @@ def main() -> int:
     ap.add_argument("--history", choices=("all", "latest", "representative"), default="all",
                     help="development release coverage: all, newest only, or first and newest (default all)")
     ap.add_argument("--new", action="append", default=[], type=Path, metavar="BUILD", help="the new build (one or more)")
-    ap.add_argument("--new-corpus", type=Path, help="the new build's corpus, already made")
+    ap.add_argument("--new-corpus", type=Path,
+                    help="the new build's corpus, already made (its manifest must match a calendar --release tag)")
     ap.add_argument("--release", help="the new side is this release: its corpus is CORPORA/TAG, its executables "
                     "are its manifest's")
     ap.add_argument("--work", type=Path, help="scratch for the runs (default /mnt/Games/scratch/xg-state-compat)")
@@ -381,7 +405,8 @@ def main() -> int:
     ap.add_argument("--forward-only", action="store_true")
     ap.add_argument("--backward-only", action="store_true")
     ap.add_argument("--tolerate", type=int, default=0, metavar="N", help="positions may differ by N units")
-    ap.add_argument("--logs", default="invariants,sweep", help="the logs compared (invariants,sweep)")
+    ap.add_argument("--logs", type=parse_logs, default=SUPPORTED_LOGS,
+                    help=f"comma-separated logs to compare (default {','.join(SUPPORTED_LOGS)})")
     ap.add_argument("--discs", type=Path)
     ap.add_argument("--report", type=Path, help="the per-load results as JSON")
     ap.add_argument("--keep", action="store_true", help="keep every run's folder (failed ones are always kept)")
@@ -429,8 +454,8 @@ def main() -> int:
         print(f"state-compat: FAILED: {error}")
         return 1
     result = run(args.corpora, new_corpus, new_builds, args.release, cache, args.jobs, args.discs, args.work,
-                 args.sample, args.case, directions, args.tolerate, tuple(x for x in args.logs.split(",") if x),
-                 args.keep, full=args.full, history=args.history)
+                 args.sample, args.case, directions, args.tolerate, args.logs, args.keep, full=args.full,
+                 history=args.history)
     if args.require_history and args.history == "all":
         result.errors.extend(result.left_out)
     if randomised is not None and not result.vacuous:

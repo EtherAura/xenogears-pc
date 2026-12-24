@@ -62,6 +62,19 @@ UserFolderMode userFolderMode(char* why, size_t whySize) {
 }
 char* userFolder(void) { return NULL; }
 const char* releaseSetupRequest(void) { return ""; }
+/* No settings file, so no log beside it (crashlog.h). */
+const char* settingsPath(void) { return NULL; }
+void crashLogStart(const char* folder, const char* part, const char* about) {
+    (void)folder; (void)part; (void)about;
+    abort();
+}
+void crashLogPass(void) {}
+int crashLogLastCrashed(void) { return 0; }
+const char* releaseVersion(void) { abort(); }
+ReleaseKind releaseKind(void) { abort(); }
+const char* releaseKindName(ReleaseKind kind) { (void)kind; abort(); }
+const char* stateImageIdText(void) { abort(); }
+const char* engineTitle(int engine) { (void)engine; abort(); }
 int hwInit(void) { return 1; }
 void engineInit(int argc, char** argv) { (void)argc; (void)argv; }
 int enginePass(void) { return 0; }

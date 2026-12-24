@@ -144,6 +144,10 @@ file = "test_gates_sh.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_gates_verdict.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_stubcheck.py"
 run = "tool-tests"
 
@@ -303,6 +307,10 @@ file = "test_busywait.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_ps1time_fit.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_pc_link.py"
 run = "tool-tests"
 ci = true
@@ -390,12 +398,17 @@ run = "tool-tests"
 args = ["--ver", "us"]
 
 [[test]]
+file = "test_crash_symbols.py"
+run = "tool-tests"
+needs = ["cc"]
+
+[[test]]
 file = "test_android_symbolize.py"
 run = "tool-tests"
 needs = ["cc"]
 
 [[test]]
-file = "test_android_run_log.py"
+file = "test_run_log.py"
 run = "tool-tests"
 needs = ["cc"]
 

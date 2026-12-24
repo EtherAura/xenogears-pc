@@ -134,8 +134,8 @@ to play on. F1 > Save states > Rewind (Off by default).
 ## Where your files are
 
 Everything the game writes goes in one save folder: `settings.ini`, the
-memory cards and their backups, save states, the shader cache, language files
-and update downloads.
+memory cards and their backups, save states, the shader cache, language files,
+update downloads and logs.
 
 | System | Save folder |
 |---|---|
@@ -160,6 +160,15 @@ If the folder can't be written, the game says so at every start and uses the
 usual save folder. Saves don't move by themselves: copy the save folder's
 contents into `userdata`. The `XG_DATA_DIR` environment variable names a save
 folder for one run.
+
+**If the game crashes.** On Windows, Linux and FreeBSD the save folder has the
+game's logs for a bug report: `last-crash.log` is the run that crashed, with
+where it did at the end, `last-run.log` the newest run and `previous-run.log`
+the one before it. Nothing is sent by itself: attach `last-crash.log` to your
+[issue](https://github.com/EtherAura/xenogears-pc/issues), or `last-run.log`
+for any other problem. The logs show your home folder as `~` and leave out
+network addresses; read through them before you post. On Android the app shows
+its own [crash report](android.md#if-the-app-closes-unexpectedly).
 
 ## Gauntlet
 

@@ -81,6 +81,7 @@ extern sWorldmapExitDef** worldmapExitsDefs; /* exit tables (4) */
 extern s32 worldmapMatrixMode;
 extern sWorldmapCameraState worldmapCameraVector;
 extern MATRIX worldmapMainMatrix2;
+extern VECTOR worldmapRadarPosition3;
 
 /* Enhanced (xg-rgcf.5.3): the world map's scene for the display copy's effects
  * (include/pc_scene.h). One table, m70_OT, drawn from [0x3FF] down; the
@@ -108,11 +109,11 @@ static void pcWorldmapSceneDepth(OTag* ot) {
     h = ReadGeomScreen();
     hwClockHold(0);
     pcSceneView(m->m, m->t, h, cx, cy, 0x20000);
+    pcSceneOrigin(worldmapRadarPosition3.vx, -worldmapRadarPosition3.vz);
     pcScenePlace(PC_SCENE_WORLDMAP);
     pcSceneDepth(ot, 0x400, 0, 0, 16, &ot[0], focus, -1);
 }
 extern VECTOR worldmapGridInputPosition;
-extern VECTOR worldmapRadarPosition3;
 extern s16 worldmapGridUpdateMask;
 extern s32 worldmapWaterWave;
 

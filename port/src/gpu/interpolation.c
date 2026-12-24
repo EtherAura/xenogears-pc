@@ -976,8 +976,13 @@ void interpolationDrawPolygons(const HiVertex* vertices, int count, int kind,
      * there, the frame between had nothing to move them towards and drew
      * them where the frame before had them, over the strips that had moved:
      * a line of the picture added twice. */
-    if (!interpolationWavePacket() && !frozen && (xmax < f->viewX || xmin >= f->viewX + limitW ||
-        ymax < f->viewY || ymin >= f->viewY + f->viewH)) return;
+    int outside = !interpolationWavePacket() && !frozen && (xmax < f->viewX || xmin >= f->viewX + limitW ||
+        ymax < f->viewY || ymin >= f->viewY + f->viewH);
+    /* So is a face the next frame may bring in: ground entering at the edge
+     * the player walks towards (xg-afx5). */
+    if (outside && (!object || capture || v[0].wideTex || !interpFrameEdgeRoom(f) || ip.textureCount >= TEXTURES / 4 * 3 ||
+        xmax < f->viewX - INTERP_MOTION || xmin >= f->viewX + limitW + INTERP_MOTION ||
+        ymax < f->viewY - INTERP_MOTION || ymin >= f->viewY + f->viewH + INTERP_MOTION)) return;
     if (!capture && !frozen && v[0].wideTex) { interpFrameReject(f, "texture-feedback"); return; }
     /* Untagged projected geometry is not safely identifiable. Screen-aligned
      * quads, sprite/HUD/text layers and line blocks remain discrete. */
@@ -1057,8 +1062,11 @@ void interpolationDrawPolygons(const HiVertex* vertices, int count, int kind,
         v[i].sample[0] = (uint32_t)(uint16_t)sourceX | (uint32_t)(uint16_t)sourceY << 16;
         v[i].sample[3] = INTERP_SAMPLE_CAPTURE | (uint32_t)version<<24;
     }
-    if (!capture && !frozen && (v[0].mode & DRAW_TEXTURED) && !texture(f, v, count, kind, &material, footprints)) { interpFrameReject(f, "unsupported-texture"); return; }
-    if (interpFrameDraw(f, v, count, object, face, material)) {
+    if (!capture && !frozen && (v[0].mode & DRAW_TEXTURED) && !texture(f, v, count, kind, &material, footprints)) {
+        if (outside) { f->valid = 1; f->rejection = NULL; return; } /* the frame was valid, and shows nothing of it */
+        interpFrameReject(f, "unsupported-texture"); return;
+    }
+    if (outside ? interpFrameEdgeDraw(f, v, count, object, face, material) : interpFrameDraw(f, v, count, object, face, material)) {
         f->draws[f->drawCount - 1].kind = ip.packet ? ip.packet->kind : PC_INTERP_MODEL;
         f->draws[f->drawCount - 1].collapse = ip.packet && ip.packet->collapse;
         if (ip.packet && ip.packet->gear) {

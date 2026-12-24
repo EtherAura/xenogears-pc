@@ -48,6 +48,14 @@ int xgLzssCheck(const uint8_t* data, int size, int* used);
  * sandbox.h) after xgLzssCheck; malloc'd, NULL if it is no stream. */
 uint8_t* xgLzssDecompress(const uint8_t* data, int size, int* outSize);
 
+/* The same two for a caller that may not hold the padding: `room` is how many
+ * bytes it holds after `size`, taken as 0 to 16. The check's walk and its
+ * limits are the same, but a byte from size + room on counts as 0 and is not
+ * read; the decoder gets the first `size` bytes, then zeros. The two above
+ * are these with room 16: their data must go on for 16 bytes after `size`. */
+int xgLzssCheckIn(const uint8_t* data, int size, int room, int* used);
+uint8_t* xgLzssDecompressIn(const uint8_t* data, int size, int room, int* outSize);
+
 /* ---- offset bundles ---------------------------------------------------------------------- */
 
 /* A bundle: u32 count, count u32 offsets from its start (and a u32 end

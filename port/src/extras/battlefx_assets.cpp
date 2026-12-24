@@ -1,5 +1,6 @@
 #include "battlefx_assets.h"
 #include "viewer.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <set>
@@ -34,7 +35,8 @@ std::vector<uint8_t> member(const std::vector<uint8_t>& archive, unsigned k) {
         if (next > at && next < end) end = next;
     }
     int size = 0;
-    uint8_t* bytes = xgLzssDecompress(archive.data() + at, int(end - at), &size);
+    int room = int(std::min(archive.size() - end, size_t(16))); // none after the last member
+    uint8_t* bytes = xgLzssDecompressIn(archive.data() + at, int(end - at), room, &size);
     std::vector<uint8_t> out;
     if (bytes && size > 0) out.assign(bytes, bytes + size);
     free(bytes);
@@ -61,34 +63,13 @@ bool bankUsed(const std::vector<uint8_t>& text, int bankId, int id) {
     size_t at = bank + tablesRd16(text.data() + bank + 4 + 2 * id);
     return at < text.size() && text[at] != 0 && text[at] != 1;
 }
-// Follow animation entries, spawned controllers and branches before reading
-// a model pair. Model requests in texture/vertex data are not selectors.
-std::set<int> modelIds(const std::vector<uint8_t>& b) {
-    std::set<int> ids;
-    std::vector<size_t> todo;
-    std::vector<bool> seen(b.size());
-    auto anim = [&](size_t h) {
-        if (h + 4 <= b.size()) todo.push_back(h + 2 + tablesRd16(b.data() + h + 2));
-    };
-    size_t table = word(b, 4);
-    if (table + 2 > b.size()) return ids;
-    for (int k = 0; k < (tablesRd16(b.data() + table) & 63); k++)
-        if (table + 4 + 2 * k <= b.size()) anim(table + tablesRd16(b.data() + table + 2 + 2 * k));
-    while (!todo.empty()) {
-        size_t pc = todo.back(); todo.pop_back();
-        while (pc < b.size() && !seen[pc]) {
-            seen[pc] = true;
-            int op = b[pc], n = op < 128 ? 1 : op == 0xBE ? 3 : sizePerBytecodeTable[op - 128];
-            if (!n || pc + n > b.size()) break;
-            if (op == 0xEC && b[pc + 1] == 0x46) ids.insert(b[pc + 2]);
-            if (op == 0xE0) anim(pc + 1 + int16_t(tablesRd16(b.data() + pc + 1)));
-            if (op == 0xE1 || op == 0xD4 || op == 0xE2 || op == 0xE3 || op == 0xE4 || op == 0xF8 || op == 0xFB)
-                todo.push_back(pc + int16_t(tablesRd16(b.data() + pc + 1)));
-            if (op == 0xFA) todo.push_back(pc + int16_t(tablesRd16(b.data() + pc + 2)));
-            if (op == 0x80 || op == 0x81 || op == 0x82 || op == 0x85 || op == 0x8E || op == 0x8F || op == 0xE1 || op == 0xD4) break;
-            pc += n;
-        }
-    }
+// The models an ability's code asks for (battlefx_decode.c), in ascending order.
+std::vector<int> modelIds(const std::vector<uint8_t>& b) {
+    uint8_t used[256];
+    std::vector<int> ids;
+    xgBattleFxModelIds(b.data(), int(b.size()), sizePerBytecodeTable, used);
+    for (int id = 0; id < 256; id++)
+        if (used[id]) ids.push_back(id);
     return ids;
 }
 struct ExtraRequest { int file = -1; };
@@ -188,6 +169,9 @@ std::vector<BattleAbility> battleAbilities(XgDisc* disc) {
             owners[id] = {ch, end, std::string(chars[ch]) + " - " + name};
         }
     }
+    // A damaged file table can give 0E more files than there are abilities:
+    // those past the owners' table are listed without an owner.
+    const Owner unowned{};
     for (int file = 0x22; file <= xgDiscDirFiles(disc, 0x0E); file += 2) {
         auto data = read(disc, 0x0E, file);
         if (!xgBattleFxBundle(data.data(), int(data.size()))) continue;
@@ -196,7 +180,7 @@ std::vector<BattleAbility> battleAbilities(XgDisc* disc) {
         char label[96]; snprintf(label, sizeof(label), "Ability %03d  0E/%03X", id, file);
         BattleAbility item{id, file, 0, label, pieces};
         item.programs = tablesRd16(data.data() + word(data, 4)) & 63;
-        const Owner& owner = owners[id];
+        const Owner& owner = xgBattleAbilityNumber(file, int(owners.size())) >= 0 ? owners[id] : unowned;
         if (owner.character >= 0) {
             item.name = owner.name;
             if (pieces && id < owner.end && mapping + 8 * (owner.character + 1) <= loader.size())
@@ -230,7 +214,7 @@ bool BattleSpriteAsset::load(XgDisc* disc, int dir, int file, int partyFile) {
     models.clear();
     if (ability) for (int id : modelIds(bundle)) {
         BattleModelAsset m{id, read(disc, 0x28, 2 * id + 1), read(disc, 0x28, 2 * id + 2), {}, {}};
-        if (m.model.size() < 24 || m.animation.size() < 16) return false;
+        if (m.model.size() < 24 || m.animation.size() < 16) continue; // the viewer steps over an id without a model
         modelExtras(disc, m);
         models.push_back(std::move(m));
     }

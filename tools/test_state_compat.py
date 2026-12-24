@@ -7,6 +7,7 @@ one engine: its two configurations, their schemas, the engine each run names."""
 from __future__ import annotations
 
 import contextlib
+import errno
 import functools
 import hashlib
 import io
@@ -680,6 +681,49 @@ class ManifestTest(TestCase):
             (d / "manifest.json").write_text(json.dumps(bad))
             with self.assertRaisesRegex(cs.CorpusError, "without vblank"):
                 cs.read_manifest(d)
+
+    @staticmethod
+    def with_wrong_types(good: dict) -> list[tuple[dict, str]]:
+        """A good manifest with a configuration, or a case's record of a log, that is no object: (it, what is said)."""
+        case = good["cases"][0]
+        return [({**good, "configs": {"us-original": entry}}, "configuration us-original is not an object")
+                for entry in (None, "a string", ["a list"], 7)] + [
+            ({**good, "cases": [{**case, what: record}]}, f"case us-original/field's {what} is not an object")
+            for what in ("invariants", "sweep") for record in ("a string", "", ["a list"], 7)]
+
+    def test_an_entry_that_is_no_object_is_refused(self):
+        with TemporaryDirectory() as t:
+            d = write_corpus(Path(t), "v2026.12.0", {"us-original": ("aa" * 16, ["field"])})
+            path = d / "manifest.json"
+            for bad, said in self.with_wrong_types(json.loads(path.read_text())):
+                path.write_text(json.dumps(bad))
+                with self.subTest(configs=bad["configs"], case=bad["cases"][0]):
+                    with self.assertRaises(cs.CorpusError) as refused:
+                        cs.read_manifest(d)
+                    self.assertEqual(str(refused.exception), f"{path}: {said}")
+
+    def test_check_gives_an_entry_that_is_no_object_as_its_one_problem(self):
+        with TemporaryDirectory() as t:
+            d = write_corpus(Path(t), "v2026.12.0", {"us-original": ("aa" * 16, ["field"])})
+            path = d / "manifest.json"
+            for bad, said in self.with_wrong_types(json.loads(path.read_text())):
+                path.write_text(json.dumps(bad))
+                with self.subTest(configs=bad["configs"], case=bad["cases"][0]):
+                    self.assertEqual(cs.check_corpus(d), [f"{path}: {said}"])
+
+    def test_a_case_without_a_record_of_its_logs_is_read_and_checked(self):
+        with TemporaryDirectory() as t:
+            d = write_corpus(Path(t), "v2026.12.0", {"us-original": ("aa" * 16, ["field"])})
+            path = d / "manifest.json"
+            good = json.loads(path.read_text())
+            bare = {k: v for k, v in good["cases"][0].items() if k not in ("invariants", "sweep")}
+            for records in ({}, {"invariants": None, "sweep": None}, {"invariants": {}, "sweep": {}}):
+                for info in (good["configs"]["us-original"], {}):  # (an empty configuration is an object too)
+                    manifest = {**good, "configs": {"us-original": info}, "cases": [{**bare, **records}]}
+                    path.write_text(json.dumps(manifest))
+                    with self.subTest(records=records, info=info):
+                        self.assertEqual(cs.read_manifest(d), manifest)
+                        self.assertEqual(cs.check_corpus(d), [])
 
     def test_check_finds_changed_and_missing_files(self):
         with TemporaryDirectory() as t:
@@ -1425,6 +1469,8 @@ class CheckLoadTest(TestCase):
 
 
 class PlatformGateTest(TestCase):
+    OLD, CURRENT = "v2026.12.0", "v2026.12.1"
+
     def test_check_asset_requires_matching_sha256_sidecar(self):
         payload = b"synthetic platform artifact"
         digest = hashlib.sha256(payload).hexdigest()
@@ -1563,6 +1609,222 @@ assert sys.stdin.read() == ""
             cs.write_json(corpus / "manifest.json", manifest)
             with self.assertRaisesRegex(cs.CorpusError, "incomplete runtime corpus"):
                 sp.validate_corpus(corpus, "windows-x64", ["field"])
+
+    @contextlib.contextmanager
+    def historical_target(self, target):
+        with (TemporaryDirectory() as t, patch.object(sp, "capture") as capture,
+              patch.object(sp, "download") as download, patch.object(sp.subprocess, "run") as run):
+            root = Path(t)
+            archive = root / "archive"
+            configs = {c: ("aa" * 16, [case.id for case in cs.all_cases(c.split("-")[0])])
+                       for c in cs.RELEASE_CONFIGS if target != "windows-x64" or c.startswith("us-")}
+            current = write_corpus(archive / target, self.CURRENT, configs)
+            name = sp.asset_name(self.CURRENT, target)
+            artifact = put(current / cs.KEPT / name, b"synthetic artifact")
+            digest = cs.sha256(artifact)
+            put(artifact.with_name(name + ".sha256"), f"{digest}  {name}\n")
+            manifest = cs.read_manifest(current)
+            for info in manifest["configs"].values():
+                info["executable"] = {"kind": "runtime", "kept": f"{cs.KEPT}/{name}",
+                                      "tag": self.CURRENT, "sha256": digest}
+            cs.write_json(current / "manifest.json", manifest)
+            builds = [SimpleNamespace(config=c) for c in configs]
+            platform = SimpleNamespace(target=target, builds=lambda *_: builds)
+            releases = [(self.OLD, {"cases": manifest["cases"]})]
+            gate = functools.partial(sp.run_target, platform, self.CURRENT, artifact, archive, releases,
+                                     root / "work", None, None)
+            yield current, configs, gate
+            capture.assert_not_called()
+            download.assert_not_called()
+            run.assert_not_called()
+
+    def assert_history_refused(self, history, target, gate, difference):
+        manifest = sp.validate_corpus(history, target, [])
+        with self.assertRaises(cs.CorpusError) as refused:
+            gate()
+        message = str(refused.exception)
+        self.assertIn(str(history), message)
+        self.assertIn(self.OLD, message.replace(str(history), ""))
+        self.assertIn(difference, message)
+        self.assertEqual(cs.read_manifest(history), manifest)
+
+    def test_noncanonical_history_is_refused(self):
+        for target in sp.TARGETS:
+            with self.subTest(target=target), self.historical_target(target) as (current, configs, gate):
+                history = write_corpus(current.parent, self.OLD, configs, canonical=False)
+                self.assert_history_refused(history, target, gate, "canonical=False")
+
+    def test_current_corpus_in_history_is_refused(self):
+        for target in sp.TARGETS:
+            with self.subTest(target=target), self.historical_target(target) as (current, _, gate):
+                history = shutil.copytree(current, current.parent / self.OLD)
+                self.assert_history_refused(history, target, gate, self.CURRENT)
+                # The release must match even when the order alone would admit the copy.
+                manifest = cs.read_manifest(history)
+                manifest["order"] = cs.release_order(self.OLD)
+                cs.write_json(history / "manifest.json", manifest)
+                self.assert_history_refused(history, target, gate, self.CURRENT)
+
+    def test_history_with_current_order_is_refused(self):
+        for target in sp.TARGETS:
+            with self.subTest(target=target), self.historical_target(target) as (current, configs, gate):
+                history = write_corpus(current.parent, self.OLD, configs)
+                manifest = cs.read_manifest(history)
+                manifest["order"] = cs.release_order(self.CURRENT)
+                cs.write_json(history / "manifest.json", manifest)
+                self.assert_history_refused(history, target, gate, "order")
+
+    def test_valid_history_is_reused(self):
+        for target in sp.TARGETS:
+            with self.subTest(target=target), self.historical_target(target) as (current, configs, gate):
+                history = write_corpus(current.parent, self.OLD, configs)
+                manifest = cs.read_manifest(history)
+                self.assertEqual(gate()[1], current)
+                self.assertEqual(cs.read_manifest(history), manifest)
+
+    def test_missing_freebsd_history_is_skipped(self):
+        with self.historical_target("freebsd-amd64") as (current, _, gate):
+            self.assertEqual(gate()[1], current)
+            self.assertFalse((current.parent / self.OLD).exists())
+
+    @contextlib.contextmanager
+    def candidate_target(self, *, history=False):
+        def make_case(build, case, work, discs, verify):
+            rec = case_rec(build.config, case.id)
+            for name in ("slot1.xgs", "pad.txt", "invariants.log", "sweep.log"):
+                put(work / "out" / name, name)
+            put(work / "schema" / f"{rec['schema']}.xgschema", "schema")
+            return dict(rec, image_id=rec["build"])
+
+        with (TemporaryDirectory() as t, patch.dict(os.environ, XG_CORPUS_WORK=t),
+              patch.object(sp.subprocess, "run", side_effect=AssertionError("unexpected subprocess")),
+              patch.object(sp.shutil, "which", return_value="runner"), patch.object(sp, "external_runner"),
+              patch.object(cs, "git_rev", return_value=""), patch.object(cs, "image_id", return_value="aa" * 16),
+              patch.object(cs, "find_cases", return_value=cs.find_cases(["field"], "us")),
+              patch.object(cs, "make_case", make_case),
+              patch.object(cs, "make_corpus", wraps=functools.partial(cs.make_corpus, quiet=True)) as make):
+            root = Path(t)
+            target = "windows-x64"
+            archive, work, assets = root / "archive", root / "work", root / "assets"
+            platform = sp.Platform(target, {"backend": "command", "command": ["runner"]}, work / target)
+
+            def windows_asset(tag):
+                artifact = put(assets / tag / sp.asset_name(tag, target))
+                with zipfile.ZipFile(artifact, "w") as package:
+                    for name in ("SDL3.dll", "release.txt", "xenogears.exe"):
+                        package.writestr(f"{artifact.stem}/{name}", name)
+                    for name in cs.ENGINES.values():
+                        package.writestr(f"{artifact.stem}/{name}.xgschema", schema_of("us"))
+                digest = cs.sha256(artifact)
+                put(artifact.with_name(artifact.name + ".sha256"), f"{digest}  {artifact.name}\n")
+                return artifact, digest
+
+            releases = []
+            if history:
+                windows_asset(self.OLD)
+                linux = write_corpus(root / "linux", self.OLD, {"us-original": ("aa" * 16, ["field"])})
+                releases.append((self.OLD, cs.read_manifest(linux)))
+            artifact, digest = windows_asset(self.CURRENT)
+            candidate = archive / target / f".candidate-{self.CURRENT}-{digest}"
+            gate = functools.partial(sp.run_target, platform, self.CURRENT, artifact, archive, releases,
+                                     work, assets, root / "discs")
+            yield SimpleNamespace(gate=gate, candidate=candidate, artifact=artifact, make=make, platform=platform)
+
+    def check_failed_copy(self, suffix):
+        with self.candidate_target() as target:
+            copy = shutil.copy2
+
+            def fail_copy(src, dest):
+                if src.name == target.artifact.name + suffix:
+                    raise OSError(errno.ENOSPC, "no space left", str(dest))
+                return copy(src, dest)
+
+            with patch.object(shutil, "copy2", fail_copy), self.assertRaises(OSError) as failed:
+                target.gate()
+            self.assertEqual(failed.exception.errno, errno.ENOSPC)
+            target.make.assert_called_once()
+            self.assertEqual(list(target.candidate.parent.iterdir()), [])
+
+            platform, candidate, readers = target.gate()
+            self.assertEqual(target.make.call_count, 2)
+            self.assertEqual(candidate, target.candidate)
+            self.assertEqual(list(candidate.parent.iterdir()), [candidate])
+            manifest = sp.validate_corpus(candidate, platform.target, [])
+            kept = candidate / cs.KEPT / target.artifact.name
+            self.assertEqual(kept.read_bytes(), target.artifact.read_bytes())
+            self.assertEqual(kept.with_suffix(".zip.sha256").read_bytes(),
+                             target.artifact.with_suffix(".zip.sha256").read_bytes())
+            self.assertGreater(manifest["bytes"], kept.stat().st_size)
+            platform.extracted.clear()
+            for config, info in manifest["configs"].items():
+                self.assertEqual(platform.reader(self.CURRENT, info, candidate).config, readers[config].config)
+
+    def test_artifact_copy_failure_recaptures(self):
+        self.check_failed_copy("")
+
+    def test_sidecar_copy_failure_recaptures(self):
+        self.check_failed_copy(".sha256")
+
+    def test_final_manifest_failure_leaves_no_candidate(self):
+        with self.candidate_target() as target:
+            write = cs.write_json
+
+            def fail_final(path, manifest):
+                if (path.parent / cs.KEPT).is_dir():
+                    self.assertFalse(target.candidate.exists())
+                    raise OSError(errno.ENOSPC, "no space left", str(path))
+                write(path, manifest)
+
+            with patch.object(cs, "write_json", fail_final), self.assertRaises(OSError) as failed:
+                target.gate()
+            self.assertEqual(failed.exception.errno, errno.ENOSPC)
+            self.assertEqual(list(target.candidate.parent.iterdir()), [])
+
+    def test_image_mismatch_leaves_no_candidate(self):
+        with self.candidate_target() as target, patch.object(cs, "image_id", side_effect=["aa" * 16, "bb" * 16]):
+            with self.assertRaises(cs.CorpusError) as refused:
+                target.gate()
+            self.assertEqual(str(refused.exception),
+                             f"{target.artifact.name}: the runtime used a different us-enhanced executable")
+            self.assertEqual(list(target.candidate.parent.iterdir()), [])
+
+    def test_complete_candidate_is_reused(self):
+        with self.candidate_target() as target:
+            self.assertEqual(target.gate()[1], target.candidate)
+            self.assertEqual(target.gate()[1], target.candidate)
+            target.make.assert_called_once()
+
+    def test_new_historical_capture_is_filed_with_its_artifact(self):
+        with self.candidate_target(history=True) as target:
+            platform, candidate, _ = target.gate()
+            old = candidate.parent / self.OLD
+            self.assertEqual(set(candidate.parent.iterdir()), {old, candidate})
+            manifest = sp.validate_corpus(old, platform.target, ["field"], historical_release=self.OLD)
+            platform.extracted.clear()
+            reader = platform.reader(self.OLD, manifest["configs"]["us-original"], old)
+            self.assertEqual(reader.config, "us-original")
+
+    def test_existing_candidate_is_refused_before_capture(self):
+        with self.candidate_target() as target:
+            marker = put(target.candidate / "marker", "original")
+            with self.assertRaisesRegex(cs.CorpusError, "exists"):
+                target.gate()
+            target.make.assert_not_called()
+            self.assertFalse(target.platform.extracted)
+            self.assertEqual(list(target.candidate.iterdir()), [marker])
+            self.assertEqual(marker.read_text(), "original")
+
+    def test_failed_case_keeps_diagnostics_outside_candidate(self):
+        def fail_case(build, case, work, discs, verify):
+            put(work / "log", "capture failed")
+            raise cs.CorpusError("capture failed")
+
+        with self.candidate_target() as target, patch.object(cs, "make_case", fail_case):
+            with self.assertRaisesRegex(cs.CorpusError, "capture failed"):
+                target.gate()
+            failed = target.platform.work / "failed-captures" / self.CURRENT
+            self.assertEqual((failed / "us-original" / "field" / "log").read_text(), "capture failed")
+            self.assertEqual(list(target.candidate.parent.iterdir()), [])
 
     def test_retained_android_corpus_requires_the_target_release_asset(self):
         with TemporaryDirectory() as t:
@@ -2459,6 +2721,228 @@ class GateTest(TestCase):
                 + [("new", f"us-{engine}", f"/nowhere/v2026.12.0/us-{engine}", None) for engine in BOTH]))
 
 
+class ReleaseGateTest(TestCase):
+    FIRST = cs.FIRST_CANONICAL_RELEASE
+    LATER = "v2026.12.02.1"
+
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory(dir=Path.cwd())))
+        self.history = self.root / "history"
+        self.configs = {c: ("aa" * 16, ["field"]) for c in cs.RELEASE_CONFIGS}
+        for tag in (self.FIRST, self.LATER):
+            write_corpus(self.history, tag, self.configs)
+        cs.require_release_history(self.history, published={self.LATER})
+
+    def gate(self, tag, *options):
+        report = self.root / "report.json"
+        argv = ["state_compat.py", "--corpora", str(self.history), "--release", tag, "--offline",
+                "--work", str(self.root / "runs"), "--jobs", "1", "--report", str(report), *options]
+        with patch.object(sys, "argv", argv), patch("sys.stdout", new_callable=io.StringIO) as out, \
+                patch.object(state_compat, "run", functools.partial(state_compat.run, out=out)), \
+                patch.object(cs.ReleaseCache, "executable", side_effect=lambda rel, e, d: Path(e["path"])), \
+                patch.object(cs, "image_id", return_value="aa" * 16), \
+                patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [], "converted")) as load:
+            code = state_compat.main()
+        return code, out.getvalue(), json.loads(report.read_text()), load
+
+    def test_wrong_release_fails_before_replay(self):
+        wrong = str(self.history / self.FIRST)
+        for history in (("--require-history",), ()):
+            for direction in ((), ("--forward-only",), ("--backward-only",)):
+                with self.subTest(history=history, direction=direction):
+                    code, out, report, load = self.gate(self.LATER, "--new-corpus", wrong, *history, *direction)
+                    load.assert_not_called()
+                    self.assertEqual(code, 1, out)
+                    self.assertIn("FAILED", out)
+                    self.assertNotIn("vacuous pass", out)
+                    self.assertIn(wrong, out)
+                    self.assertIn(self.FIRST, out.replace(wrong, ""))
+                    self.assertIn(self.LATER, out)
+                    self.assertFalse(report["passed"])
+                    self.assertTrue(report["errors"])
+                    self.assertEqual(report["earlier"], [])
+                    self.assertEqual(report["loads"], 0)
+
+    def test_matching_release_loads_every_configuration_both_ways(self):
+        own = self.history / self.LATER
+        staged = shutil.copytree(own, self.root / "candidate")
+        for options in ((), ("--new-corpus", str(own)), ("--new-corpus", str(staged))):
+            with self.subTest(options=options):
+                code, out, report, load = self.gate(self.LATER, "--require-history", *options)
+                self.assertEqual(code, 0, out)
+                self.assertEqual(report["earlier"], [self.FIRST])
+                self.assertEqual(load.call_count, 8)
+                self.assertCountEqual([(r["direction"], r["case"]) for r in report["results"]],
+                                      [(d, f"{c}/field") for d in ("forward", "backward") for c in self.configs])
+
+    def test_first_release_is_vacuous(self):
+        code, out, report, load = self.gate(self.FIRST, "--require-history")
+        self.assertEqual(code, 0, out)
+        self.assertIn("vacuous pass", out)
+        self.assertEqual(report["earlier"], [])
+        load.assert_not_called()
+
+    def test_stand_in_uses_its_corpus_creation_time(self):
+        for name, created in (("older", "01"), ("local", "02"), ("newer", "03")):
+            write_corpus(self.history, name, self.configs, created=created)
+        code, out, report, _ = self.gate("local")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(report["earlier"], [self.FIRST, self.LATER, "older"])
+
+
+class CandidateGateTest(TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory(dir=Path.cwd())))
+        self.history = self.root / "history"
+        self.work = self.root / "runs"
+        self.candidate = self.work / "new-corpus"
+        write_corpus(self.history, cs.FIRST_CANONICAL_RELEASE,
+                     {c: ("aa" * 16, ["f2", "f4"]) for c in cs.RELEASE_CONFIGS})
+
+    def gate(self, *options):
+        build = cs.Build("us", "original", self.root / "xenogears", None)
+        report = self.root / "report.json"
+        report.unlink(missing_ok=True)
+        argv = ["state_compat.py", "--corpora", str(self.history), "--new", str(build.exe), "--offline",
+                "--work", str(self.work), "--jobs", "1", "--keep", "--report", str(report), *options]
+        with patch.object(sys, "argv", argv), patch("sys.stdout", new_callable=io.StringIO) as out, \
+                patch.object(state_compat, "run", functools.partial(state_compat.run, out=out)), \
+                patch.object(cs, "resolve_builds", return_value=[build]), \
+                patch.object(cs.ReleaseCache, "executable", side_effect=lambda rel, e, d: Path(e["path"])), \
+                patch.object(cs, "image_id", return_value="aa" * 16), \
+                patch.object(cs, "check_load", return_value=cs.Loaded(True, [], [], "converted")):
+            code = state_compat.main()
+        return code, json.loads(report.read_text())
+
+    def test_self_check_failure_survives_reuse(self):
+        def make(builds, out, release, ids, *args, **kwargs):
+            self.assertEqual(ids, ["f2", "f4"])
+            write_corpus(out.parent, out.name, {"us-original": ("aa" * 16, ["f2"])}, canonical=False)
+            manifest = cs.read_manifest(out)
+            manifest["failed"] = [{"id": "us-original/f4", "why": "us-original/f4: different continuation"}]
+            cs.write_json(out / "manifest.json", manifest)
+            return manifest
+
+        omitted = ["us-original/f4 (the new build: different continuation)"]
+        for history in ((), ("--require-history",), ("--history", "latest"), ("--history", "representative")):
+            with patch.object(cs, "make_corpus", side_effect=make) as maker:
+                for reuse in (False, True):
+                    with self.subTest(history=history, reuse=reuse):
+                        supplied = ("--new-corpus", str(self.candidate)) if reuse else ()
+                        code, report = self.gate("--case", "f2", "--case", "f4", *history, *supplied)
+                        maker.assert_called_once()
+                        self.assertCountEqual([(r["direction"], r["case"]) for r in report["results"]],
+                                              [("forward", "us-original/f2"), ("forward", "us-original/f4"),
+                                               ("backward", "us-original/f2")])
+                        self.assertEqual(report["failed"], [])
+                        self.assertEqual(code, 1 if history else 0, report["line"])
+                        self.assertIs(report["passed"], not history)
+                        self.assertEqual(report["left_out"], omitted)
+                        self.assertEqual(report["errors"], omitted if history else [])
+
+    def test_reused_failures_follow_the_build_and_case_selection(self):
+        path = write_corpus(self.work, "new-corpus", {"us-original": ("aa" * 16, ["f2"]),
+                                                     "jp-original": ("aa" * 16, ["f4"])}, canonical=False)
+        manifest = cs.read_manifest(path)
+        manifest["failed"] = [{"id": "us-original/f4", "why": "different continuation"},
+                              {"id": "jp-original/f2", "why": "refused"}]
+        cs.write_json(path / "manifest.json", manifest)
+        options = ("--history", "latest", "--new-corpus", str(path))
+        code, report = self.gate(*options, "--case", "f2")
+        self.assertEqual(code, 0, report["line"])
+        self.assertEqual(report["left_out"], [])
+        code, report = self.gate(*options)
+        self.assertEqual(code, 1, report["line"])
+        self.assertEqual(report["left_out"], ["us-original/f4 (the new build: different continuation)"])
+
+    def test_reused_manifest_without_failed(self):
+        path = write_corpus(self.work, "new-corpus", {"us-original": ("aa" * 16, ["f2"])}, canonical=False)
+        manifest = cs.read_manifest(path)
+        del manifest["failed"]
+        cs.write_json(path / "manifest.json", manifest)
+        code, report = self.gate("--require-history", "--new-corpus", str(path))
+        self.assertEqual(code, 0, report["line"])
+        self.assertEqual(report["left_out"], [])
+
+
+class LogSelectionTest(TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(TemporaryDirectory(dir=Path.cwd())))
+        history = root / "history"
+        write_corpus(history, cs.FIRST_CANONICAL_RELEASE, {c: ("aa" * 16, ["field"]) for c in cs.RELEASE_CONFIGS})
+        build = cs.Build("us", "original", root / "xenogears", None)
+        self.report = root / "report.json"
+        self.argv = ["state_compat.py", "--corpora", str(history), "--require-history", "--new", str(build.exe),
+                     "--forward-only", "--offline", "--work", str(root / "runs"), "--discs", str(root / "discs"),
+                     "--jobs", "1", "--report", str(self.report)]
+        self.resolve = self.enterContext(patch.object(cs, "resolve_builds", return_value=[build]))
+        self.executable = self.enterContext(patch.object(cs.ReleaseCache, "executable"))
+        self.enterContext(patch.object(cs, "image_id", return_value="bb" * 16))
+        self.mode = 1
+        self.game = self.enterContext(patch.object(cs, "run_game", side_effect=self.reader))
+
+    def reader(self, exe, out, image, quit_at, env):
+        (out / "port.log").write_text(CheckLoadTest.LOADED)
+        (out / "invariants.log").write_text(f"v 1001 m 1 gs 1\nv 1002 m {self.mode} gs 2\n")
+        (out / "sweep.log").write_text("F 1001 0\n")
+        return 0
+
+    def gate(self, *options):
+        self.report.unlink(missing_ok=True)
+        with patch.object(sys, "argv", [*self.argv, *options]), patch("sys.stdout", new_callable=io.StringIO) as out, \
+                patch.object(state_compat, "run", functools.partial(state_compat.run, out=out)):
+            code = state_compat.main()
+        return code, json.loads(self.report.read_text())
+
+    def test_invalid_logs_fail_before_replay(self):
+        for logs in ("invariant", "", "invariant,sweep", ",,", "sweep,invariant"):
+            with self.subTest(logs=logs), patch("sys.stderr", new_callable=io.StringIO) as err, \
+                    patch.object(cs, "require_release_history", wraps=cs.require_release_history) as history, \
+                    patch.object(cs, "check_load", wraps=cs.check_load) as load:
+                with self.assertRaises(SystemExit) as caught:
+                    self.gate("--logs", logs)
+                self.assertEqual(caught.exception.code, 2)
+                self.assertIn("--logs", err.getvalue())
+                if "invariant" in logs:
+                    self.assertRegex(err.getvalue(), r"\binvariant\b")
+                history.assert_not_called()
+                self.resolve.assert_not_called()
+                self.executable.assert_not_called()
+                load.assert_not_called()
+                self.game.assert_not_called()
+
+    def test_selected_logs_reach_check_load(self):
+        for options, expected in (
+            ((), ("invariants", "sweep")),
+            (("--logs", "invariants"), ("invariants",)),
+            (("--logs", "sweep"), ("sweep",)),
+            (("--logs", "invariants,sweep"), ("invariants", "sweep")),
+            (("--logs", ",sweep,"), ("sweep",)),
+            (("--logs", "sweep,,invariants,sweep"), ("sweep", "invariants", "sweep")),
+        ):
+            with self.subTest(options=options), patch.object(cs, "check_load", wraps=cs.check_load) as load:
+                code, report = self.gate(*options)
+                self.assertEqual(code, 0, report["line"])
+                load.assert_called_once()
+                self.assertEqual(load.call_args.args[6], expected)
+
+    def test_changed_mode_at_vblank_1002_fails_with_invariants(self):
+        self.mode = 2
+        for options in ((), ("--logs", "invariants")):
+            with self.subTest(options=options):
+                code, report = self.gate(*options)
+                self.assertEqual(code, 1, report["line"])
+                self.assertEqual(report["loads"], 1)
+                problems = report["results"][0]["problems"]
+                self.assertEqual(len(problems), 1)
+                self.assertIn("invariants: line 2", problems[0])
+                self.assertIn("v 1002 m 1", problems[0])
+                self.assertIn("v 1002 m 2", problems[0])
+        code, report = self.gate("--logs", "sweep")
+        self.assertEqual(code, 0, report["line"])
+        self.assertEqual(report["results"][0]["lines"], [1])
+
+
 class ScopedGateTest(TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
@@ -2582,6 +3066,52 @@ class AslrTest(TestCase):
             self.assertEqual(b.play(Path(t) / "a", Path("/disc.cue"), 10, {}), 0)
             self.assertEqual(b.play(Path(t) / "b", Path("/disc.cue"), 10, {}), 0)
         self.assertEqual((r.biases, r.silent), ([0x55D1F2A00000], 1))
+
+    def test_aslr_requires_a_bias_for_each_forward_load(self):
+        reader_id = "bb" * 16
+
+        def fake_run(exe, out, image, quit_at, env):
+            bias = next(biases)
+            schema = "" if bias is None else self.LINE.format(reader_id, bias)
+            put(out / "port.log", schema + CheckLoadTest.LOADED)
+            for name in ("invariants.log", "sweep.log"):
+                shutil.copyfile(Path(env["XG_PAD_SCRIPT"]).with_name(name), out / name)
+            return 0
+
+        duplicate = "--aslr: 1 run of the new builds at an address another run had: randomisation is off"
+        link = "of the new builds at the link address (not position-independent, or not randomised)"
+        missing = "of the new builds did not report a load bias"
+        for values, errors in (
+            ((0x1000, None), [f"--aslr: 1 run {missing}"]),
+            ((0x1000, 0x2000), []),
+            ((0x1000, 0x1000), [duplicate]),
+            ((0x1000, 0), [f"--aslr: 1 run {link}"]),
+            ((None, None), ["--aslr: no run of the new builds named its load bias (no state schema read)"]),
+            ((None, 0, None, 0), [f"--aslr: 2 runs {missing}", f"--aslr: 2 runs {link}", duplicate]),
+        ):
+            with self.subTest(biases=values), TemporaryDirectory(dir=Path.cwd()) as t:
+                root = Path(t)
+                biases = iter(values)
+                cases = [f"case{i}" for i in range(len(values))]
+                write_corpus(root / "corpora", "v2026.12.0", {"us-original": ("aa" * 16, cases)})
+                put(root / "build/CMakeCache.txt", "XG_VERSION:STRING=US\n")
+                put(root / "build/xenogears", struct.pack("<16sH", b"\x7fELF", state_compat.sc.ET_DYN))
+                report = root / "report.json"
+                argv = ["state_compat.py", "--aslr", "--forward-only", "--offline", "--new", str(root / "build"),
+                        "--corpora", str(root / "corpora"), "--work", str(root / "work"), "--jobs", "1",
+                        "--discs", str(root / "discs"), "--report", str(report)]
+                with patch.object(sys, "argv", argv), patch("sys.stdout", new_callable=io.StringIO) as out, \
+                        patch.object(state_compat, "run", functools.partial(state_compat.run, out=out)), \
+                        patch.object(state_compat.sc, "randomisation_off", return_value=None), \
+                        patch.object(cs, "image_id", return_value=reader_id), \
+                        patch.object(cs, "run_game", side_effect=fake_run):
+                    code = state_compat.main()
+                result = json.loads(report.read_text())
+                self.assertEqual([(r["direction"], r["ok"]) for r in result["results"]],
+                                 [("forward", True)] * len(values), result["results"])
+                self.assertEqual(code, 1 if errors else 0, out.getvalue())
+                self.assertIs(result["passed"], not errors)
+                self.assertCountEqual(result["errors"], errors)
 
     def test_a_randomised_writers_corpus_is_read_by_its_image(self):
         """A corpus whose writer ran at a random address and recorded no image (state_corpus.py release of a

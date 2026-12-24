@@ -7,6 +7,7 @@
 #include "system/speedup.h"
 #include <algorithm>
 #include <array>
+#include <filesystem>
 #include <map>
 #include <optional>
 #include <utility>
@@ -32,10 +33,15 @@ int searchTestMenuFrame(SDL_Window* window);
 int searchTestToggleFrame(SDL_Window* window);
 void searchTestSetReady(bool ready);
 bool searchTestTogglePending();
+bool searchTestClosing();
+bool searchTestResetWanted();
 ImGuiID searchTestQueryId();
 LegendFamily searchTestLegendFamily();
 void startSearchTestKeyCapture(int button);
 void startSearchTestGamepadCapture(int button);
+bool searchTestBrowseFolder(int tag, const char* folder);
+bool searchTestBrowserIdle();
+void finishSearchTestBrowse();
 }
 
 namespace {
@@ -541,6 +547,71 @@ void checkEscapeRepeatsAfterBind() {
         expect(draw() == CONTROLS && pane && GImGui->NavWindow == commands && !pane->Active,
                "fresh Escape returns from Controls to the commands");
         resetSearchTestMenu();
+    });
+}
+
+void checkHeldEscapeAfterBrowse() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const std::string folder = "build/ui-search-browse-" + std::to_string(SDL_GetTicksNS());
+        std::error_code error;
+        const bool created = std::filesystem::create_directories(folder, error);
+        expect(created, "create a local Browse fixture folder");
+        if (!created) return;
+
+        const char* mode = settingsGet("menu_mode");
+        const auto previousMode = mode ? std::optional<std::string>(mode) : std::nullopt;
+        settingsSet("menu_mode", "full");
+        resetSearchTestMenu();
+        auto draw = [&] { return searchTestToggleFrame(window); };
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+        expect(draw() != -1, "F1 opens settings for Browse");
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+        showSetupSection(PACKS);
+        opt::openCategory(PACKS, "Pack folders");
+        draw();
+        draw();
+        ImGuiWindow* pane = GImGui->NavWindow;
+        auto packFolders = [&] {
+            const char* title = opt::submenuTitle(PACKS);
+            return opt::inSubmenu(PACKS) && title && strcmp(title, tr("Pack folders")) == 0;
+        };
+        expect(pane && pane->ParentWindow && packFolders(), "Pack folders has focus before Browse");
+
+        constexpr int spritePacks = 906; // packsSection's sprite_packs folder field.
+        const std::string original = settingsGet("sprite_packs");
+        expect(searchTestBrowseFolder(spritePacks, folder.c_str()), "request the sprite library picker in the fixture");
+        expect(draw() == PACKS && modalOpen("Browse"), "Browse is open over Pack folders before Escape");
+        auto drawFolders = [&] {
+            const int section = draw();
+            const char* value = settingsGet("sprite_packs");
+            return section == PACKS && !searchTestClosing() && packFolders() && GImGui->NavWindow == pane &&
+                   !modalOpen("Browse") && searchTestBrowserIdle() && value && value == original;
+        };
+        pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, true);
+        expect(drawFolders() && ImGui::IsKeyDown(ImGuiKey_Escape),
+               "Escape closes Browse and releases the picker without a path");
+        bool stayed = true;
+        for (int i = 0; i < 60; ++i) {
+            pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, true, SDL_KMOD_NONE, true);
+            stayed &= drawFolders() && ImGui::IsKeyDown(ImGuiKey_Escape);
+        }
+        expect(stayed, "Escape repeats keep Pack folders open without a selection for 60 frames");
+        pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, false);
+        expect(drawFolders() && !ImGui::IsKeyDown(ImGuiKey_Escape), "Escape release keeps Pack folders open");
+        pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, true);
+        draw();
+        pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, false);
+        expect(draw() == PACKS && !opt::inSubmenu(PACKS) && GImGui->NavWindow == pane && !searchTestClosing(),
+               "fresh Escape returns to the Packs section root");
+
+        finishSearchTestBrowse();
+        opt::opened(false);
+        resetSearchTestMenu();
+        settingsSet("sprite_packs", original.c_str());
+        if (previousMode) settingsSet("menu_mode", previousMode->c_str());
+        else settingsUnset("menu_mode");
+        expect(SDL_RemovePath(folder.c_str()), "remove the Browse fixture folder");
     });
 }
 
@@ -1351,15 +1422,21 @@ void checkStickChordWithMenuUnavailable(SDL_Window* window, SDL_Joystick* joysti
     click(left, false);
 }
 
-void checkStickChordTogglesMenu() {
-    withMenuWindow([](SDL_Window* window) {
+template <typename Check>
+void withMenuGamepad(const char* name, Check check) {
+    withMenuWindow([&](SDL_Window* window) {
         using namespace menu;
-        SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "0");
-        SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, "0xc0de/0x0007");
         // The hidden dummy window cannot take focus.
-        SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+        const char* hints[] = {SDL_HINT_JOYSTICK_HIDAPI, SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT,
+                               SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS};
+        const char* values[] = {"0", "0xc0de/0x0007", "1"};
+        std::optional<std::string> previousHints[3];
+        for (int i = 0; i < 3; ++i) {
+            if (const char* value = SDL_GetHint(hints[i])) previousHints[i] = value;
+            SDL_SetHint(hints[i], values[i]);
+        }
         const bool gamepads = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
-        expect(gamepads, "initialize SDL gamepads for stick chord");
+        expect(gamepads, "initialize SDL gamepads for menu input");
         if (gamepads) {
             SDL_VirtualJoystickDesc desc;
             SDL_INIT_INTERFACE(&desc);
@@ -1367,56 +1444,128 @@ void checkStickChordTogglesMenu() {
             desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
             desc.vendor_id = 0xc0de;
             desc.product_id = 0x0007;
-            desc.name = "Stick chord fixture";
+            desc.name = name;
             const SDL_JoystickID device = SDL_AttachVirtualJoystick(&desc);
-            expect(device != 0, "attach virtual gamepad for stick chord");
+            expect(device != 0, "attach virtual gamepad for menu input");
             if (device) {
                 const int previousProfile = padProfilePort();
                 resetSearchTestMenu();
                 SDL_Joystick* joystick = SDL_OpenJoystick(device);
-                expect(joystick != nullptr, "open virtual joystick for stick clicks");
+                expect(joystick != nullptr, "open virtual joystick for menu input");
                 if (joystick) {
-                    auto click = [&](SDL_GamepadButton stick, bool down) {
-                        expect(SDL_SetJoystickVirtualButton(joystick, stick, down),
-                               "set virtual stick button state");
-                        SDL_UpdateJoysticks();
-                        return searchTestToggleFrame(window) != -1;
-                    };
-
-                    constexpr auto left = SDL_GAMEPAD_BUTTON_LEFT_STICK;
-                    constexpr auto right = SDL_GAMEPAD_BUTTON_RIGHT_STICK;
-                    expect(searchTestToggleFrame(window) == -1, "menu starts closed before stick clicks");
-                    for (auto first : {left, right}) {
-                        const auto second = first == left ? right : left;
-                        expect(!click(first, true), first == left ? "L3 alone leaves the menu closed"
-                                                                  : "R3 alone leaves the menu closed");
-                        expect(click(second, true), second == right ? "R3 opens the menu while L3 is held"
-                                                                    : "L3 opens the menu while R3 is held");
-                        for (int i = 0; i < 3; ++i)
-                            expect(searchTestToggleFrame(window) != -1, "both sticks held leave the menu open");
-
-                        expect(click(second, false), "releasing one stick leaves the menu open");
-                        expect(!click(second, true), second == right ? "fresh R3 closes the menu while L3 is held"
-                                                                     : "fresh L3 closes the menu while R3 is held");
-                        for (int i = 0; i < 3; ++i)
-                            expect(searchTestToggleFrame(window) == -1, "both sticks held leave the menu closed");
-                        expect(!click(second, false), "releasing one stick leaves the menu closed");
-                        expect(!click(first, false), "releasing the other stick leaves the menu closed");
-                    }
-                    checkStickChordWithMenuUnavailable(window, joystick);
-                    checkHeldDpadAfterBind(window, joystick);
+                    check(window, joystick);
                     SDL_CloseJoystick(joystick);
                 }
-                expect(SDL_DetachVirtualJoystick(device), "detach virtual gamepad after stick chord");
+                expect(SDL_DetachVirtualJoystick(device), "detach virtual gamepad after menu input");
                 padPumpEvents();
                 padSelectProfile(previousProfile);
                 resetSearchTestMenu();
             }
             SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
         }
-        SDL_ResetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS);
-        SDL_ResetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT);
-        SDL_ResetHint(SDL_HINT_JOYSTICK_HIDAPI);
+        for (int i = 0; i < 3; ++i) {
+            if (previousHints[i]) SDL_SetHint(hints[i], previousHints[i]->c_str());
+            else SDL_ResetHint(hints[i]);
+        }
+    });
+}
+
+void checkHeldBackAfterReset() {
+    withMenuGamepad("Reset fixture", [](SDL_Window* window, SDL_Joystick* joystick) {
+        using namespace menu;
+        auto draw = [&] { return searchTestToggleFrame(window); };
+        auto press = [&](SDL_Scancode scancode, SDL_Keycode key) {
+            pushKey(window, scancode, key, true);
+            draw();
+            pushKey(window, scancode, key, false);
+            draw();
+        };
+        press(SDL_SCANCODE_F1, SDLK_F1);
+        ImGuiWindow* commands = GImGui->NavWindow;
+        expect(draw() == STATES && commands, "F1 opens the commands for Reset");
+        const SDL_JoystickID device = SDL_GetJoystickID(joystick);
+        const int port = padProfileDevice(0) == device ? 0 : 1;
+        const bool registered = padProfileDevice(port) == device;
+        expect(registered, "pad event pump registers the Reset controller");
+        if (!registered) return;
+        padSelectProfile(port);
+        int back = PAD_INPUT_NONE;
+        for (int i = 0; i < PAD_BUTTONS; ++i) {
+            if (strcmp(padButtonName(i), padCancelButton()) == 0) back = padGamepadInput(i);
+        }
+        const bool mapped = back >= 0 && back < SDL_GAMEPAD_BUTTON_COUNT;
+        expect(mapped, "the controller profile maps Back to a button");
+        if (!mapped) return;
+        auto setBack = [&](bool down) {
+            expect(SDL_SetJoystickVirtualButton(joystick, back, down), "set mapped Back on the virtual controller");
+            SDL_UpdateJoysticks();
+        };
+
+        // The first Up can just reveal the cursor. Wrap from Save states to Quit, then Reset.
+        const ImGuiID states = GImGui->NavId;
+        press(SDL_SCANCODE_UP, SDLK_UP);
+        if (GImGui->NavId == states) press(SDL_SCANCODE_UP, SDLK_UP);
+        press(SDL_SCANCODE_UP, SDLK_UP);
+        const ImGuiID reset = GImGui->NavId;
+        press(SDL_SCANCODE_RETURN, SDLK_RETURN);
+        const bool opened = modalOpen("##reset-ask");
+        expect(opened, "Enter opens the Reset confirmation before Back");
+        if (!opened) return;
+
+        auto drawCommands = [&] {
+            return draw() != -1 && !modalOpen("##reset-ask") && GImGui->NavWindow == commands &&
+                   GImGui->NavId == reset && !searchTestResetWanted() && !searchTestClosing();
+        };
+        setBack(true);
+        expect(drawCommands() && ImGui::IsKeyDown(ImGuiKey_GamepadFaceRight), "mapped Back cancels only Reset");
+        bool stayed = true;
+        for (int i = 0; i < 60; ++i) {
+            stayed &= drawCommands() && ImGui::IsKeyDown(ImGuiKey_GamepadFaceRight);
+        }
+        expect(stayed, "held Back leaves the commands open without requesting Reset for 60 frames");
+        setBack(false);
+        expect(drawCommands() && !ImGui::IsKeyDown(ImGuiKey_GamepadFaceRight), "Back release keeps the commands open");
+        setBack(true);
+        expect(draw() != -1 && searchTestClosing() && !searchTestResetWanted(),
+               "fresh Back at the commands requests close without Reset");
+        setBack(false);
+        expect(draw() == -1 && !uiIsOpen() && !searchTestResetWanted(), "fresh Back closes F1 without Reset");
+        searchTestRestoreInputAfterExtras(); // The closing frame did not sample the release.
+    });
+}
+
+void checkStickChordTogglesMenu() {
+    withMenuGamepad("Stick chord fixture", [](SDL_Window* window, SDL_Joystick* joystick) {
+        using namespace menu;
+        auto click = [&](SDL_GamepadButton stick, bool down) {
+            expect(SDL_SetJoystickVirtualButton(joystick, stick, down),
+                   "set virtual stick button state");
+            SDL_UpdateJoysticks();
+            return searchTestToggleFrame(window) != -1;
+        };
+
+        constexpr auto left = SDL_GAMEPAD_BUTTON_LEFT_STICK;
+        constexpr auto right = SDL_GAMEPAD_BUTTON_RIGHT_STICK;
+        expect(searchTestToggleFrame(window) == -1, "menu starts closed before stick clicks");
+        for (auto first : {left, right}) {
+            const auto second = first == left ? right : left;
+            expect(!click(first, true), first == left ? "L3 alone leaves the menu closed"
+                                                      : "R3 alone leaves the menu closed");
+            expect(click(second, true), second == right ? "R3 opens the menu while L3 is held"
+                                                        : "L3 opens the menu while R3 is held");
+            for (int i = 0; i < 3; ++i)
+                expect(searchTestToggleFrame(window) != -1, "both sticks held leave the menu open");
+
+            expect(click(second, false), "releasing one stick leaves the menu open");
+            expect(!click(second, true), second == right ? "fresh R3 closes the menu while L3 is held"
+                                                         : "fresh L3 closes the menu while R3 is held");
+            for (int i = 0; i < 3; ++i)
+                expect(searchTestToggleFrame(window) == -1, "both sticks held leave the menu closed");
+            expect(!click(second, false), "releasing one stick leaves the menu closed");
+            expect(!click(first, false), "releasing the other stick leaves the menu closed");
+        }
+        checkStickChordWithMenuUnavailable(window, joystick);
+        checkHeldDpadAfterBind(window, joystick);
     });
 }
 
@@ -2744,6 +2893,8 @@ int main(int argc, char** argv) {
     const bool movieOnly = argc == 2 && strcmp(argv[1], "--movie-shader") == 0;
     if (!movieOnly) {
         checkEscapeRepeatsAfterBind();
+        checkHeldEscapeAfterBrowse();
+        checkHeldBackAfterReset();
         checkEnterRepeatsAfterBind();
         checkEnterReleaseDuringBind();
         checkAltEnterRelease();
@@ -2773,6 +2924,8 @@ int main(int argc, char** argv) {
     (void)argc;
     (void)argv;
     checkEscapeRepeatsAfterBind();
+    checkHeldEscapeAfterBrowse();
+    checkHeldBackAfterReset();
     checkEnterRepeatsAfterBind();
     checkEnterReleaseDuringBind();
     checkAltEnterRelease();

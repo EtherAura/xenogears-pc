@@ -27,6 +27,9 @@ int findNothingBeside(const char* image, const char* region, int disc, char* out
 
 static u8* gameFont; /* the font the game has loaded (NULL: none yet) */
 u8* getFontData(void) { return gameFont; }
+static u32 stringBanks[] = {53}; /* the text bundle's count, as the game's; nothing here reads a bank */
+static int banksLoaded = 1;
+u32* getTextBundle(void) { return banksLoaded ? stringBanks : NULL; }
 u8* rawFieldDialogBundle;
 const char* regionalSourcePath(int disc) { (void)disc; return NULL; }
 
@@ -423,15 +426,16 @@ static int packFontCases(const char* scratch) {
     return 0;
 }
 
-/* The settings, fonts and packs as they were, pass or fail, for the tests after this one. */
-int testPackFonts(const char* scratch) {
+/* Run `cases` with no fonts yet: the settings, fonts and packs as they were after it, pass or fail, for the tests after
+ * this one. */
+static int runApart(const char* scratch, int (*cases)(const char*)) {
     __typeof__(cfg) cfgWas = cfg;
     __typeof__(fonts) fontsWas = fonts;
     __typeof__(packs) packsWas;
     memcpy(packsWas, packs, sizeof(packs));
     memset(&fonts, 0, sizeof(fonts));
     SDL_setenv_unsafe("XG_PACK_DIR", scratch, 1);
-    int failed = packFontCases(scratch);
+    int failed = cases(scratch);
     chooseSource("disc");
     forgetSource(SRC_OTHER);
     free(fonts.runningData);
@@ -439,7 +443,220 @@ int testPackFonts(const char* scratch) {
     fonts = fontsWas;
     memcpy(packs, packsWas, sizeof(packs));
     SDL_unsetenv_unsafe("XG_PACK_DIR");
+    return failed;
+}
+
+int testPackFonts(const char* scratch) {
+    int failed = runApart(scratch, packFontCases);
     CHECK(!failed && fontFailures == 0);
     puts(THIS_REGION " pack fonts: the other release's found late, a font.map and a font.bin read again");
+    return 0;
+}
+
+/* ---- texts that name a string bank ---------------------------------------------------------- */
+
+/* Each failed check is told and the rest still run. */
+static int bankFailures;
+#define BANK(name, expr) do { if (!(expr)) { \
+    fprintf(stderr, "%d: string banks, %s: %s\n", __LINE__, name, #expr); ++bankFailures; } } while (0)
+
+#define PAST 53 /* the first bank there is not; as a code, a glyph's */
+
+/* The pack's texts, each the entry 57 of a menu member of its own: what the game is given (length 0: the disc's). */
+static const struct {
+    const char* text;
+    int length;
+    u8 codes[8];
+} bankTexts[] = {
+    {"<str 53 0>", 0, {0}},
+    {"<str 255 0>", 0, {0}},
+    {"Item <str 53 0> Krelian", 0, {0}},
+    {"<str 52 0><str 53 0>", 0, {0}},
+    {"<str 52 0>", 5, {0x0F, 3, 52, 0, 0}},
+    {"<name 3>", 4, {0x0F, 5, 3, 0}},
+    {"<b24 200>", 4, {0x0F, 7, 200, 0}},
+    /* 0B's operand is the next code too: an 0F or a glyph's lead there takes the end code */
+    {"<x6d 15>", 0, {0}},
+    {"<x6d 255>", 0, {0}},
+    {"Item <x6d 15>", 0, {0}},
+    {"<x6d 0>", 4, {0x0F, 0x0B, 0, 0}},
+    {"<x6d 16>", 4, {0x0F, 0x0B, 16, 0}},
+    {"<b24 0>", 4, {0x0F, 7, 0, 0}},
+#define NOT_LOADED 13 /* the ones from here are first asked for with no bundle loaded */
+    {"<str 0 0>", 5, {0x0F, 3, 0, 0, 0}},
+    {"<str 54 0>", 0, {0}},
+    {"<name 4>", 4, {0x0F, 5, 4, 0}},
+};
+#define BANK_TEXTS (int)(sizeof bankTexts / sizeof bankTexts[0])
+
+/* The same of a source's table, its font drawn as the running one where it matters. */
+static const struct {
+    const char* name;
+    int given, length;
+    u8 codes[8];
+} bankEntries[] = {
+    {"a bank past the last", 0, 5, {0x0F, 3, PAST, 0, 0}},
+    {"the last bank", 1, 5, {0x0F, 3, PAST - 1, 0, 0}},
+    {"a glyph F8 0F, a close and a glyph", 1, 5, {0xF8, 0x0F, 3, PAST, 0}},
+    {"a glyph F8 0F and a bank past the last", 0, 7, {0xF8, 0x0F, 0x0F, 3, PAST, 0, 0}},
+    {"the first bank", 1, 5, {0x0F, 3, 0, 0, 0}}, /* first asked for with no bundle loaded */
+};
+#define BANK_ENTRIES (int)(sizeof bankEntries / sizeof bankEntries[0])
+
+/* The text for bankTexts[i], counted as given or kept; `added`: the texts the arena has more. */
+static void bankPackText(u8* table, int i, int given, int added) {
+    const char* name = bankTexts[i].text;
+    int gave = cfg.given[GT_MENUS], kept = cfg.kept[GT_MENUS];
+    uint32_t entries = arenaCount;
+    const u8* text = pcGameTextItemDescription(table, 57, i + 1);
+    BANK(name, (text != getDialogParamPointer(table, 57)) == given);
+    BANK(name, !given || !memcmp(text, bankTexts[i].codes, (size_t)bankTexts[i].length));
+    BANK(name, cfg.given[GT_MENUS] == gave + given && cfg.kept[GT_MENUS] == kept + !given);
+    BANK(name, arenaCount == entries + (uint32_t)added);
+}
+
+static void bankSourceText(SourceTable* s, int i, int given, int added) {
+    const char* name = bankEntries[i].name;
+    int gave = cfg.given[GT_MENUS], kept = cfg.kept[GT_MENUS];
+    uint32_t entries = arenaCount;
+    const u8* text = sourceText(s, i, GT_MENUS);
+    BANK(name, (text != NULL) == given);
+    BANK(name, text == NULL || !memcmp(text, bankEntries[i].codes, (size_t)bankEntries[i].length));
+    BANK(name, cfg.given[GT_MENUS] == gave + given && cfg.kept[GT_MENUS] == kept + !given);
+    BANK(name, arenaCount == entries + (uint32_t)added);
+}
+
+/* A glyph that came along whose last byte, FE, would lead a glyph of the running font: one of 240 new ones is. */
+static int glyphEndingInLead(u8 code[3]) {
+    int size;
+    GtFont font;
+    uint8_t* data = blankFont(0x12, 3, &size);
+    int parsed = gtFontParse(data, size, &font);
+    code[2] = 0;
+    for (int i = 0; i < 240 && parsed && code[2] != 0xFE; ++i) {
+        data[14] = (uint8_t)i;
+        data[15] = 0xB4;
+        if (gtBankEncodeGlyph(GT_BANK_OTHER, &font, 0, code) != 3) break;
+    }
+    gtBankSetFont(GT_BANK_OTHER, NULL);
+    free(data);
+    return code[2] == 0xFE;
+}
+
+static int bankCases(const char* scratch) {
+    char path[1024], menu[1024];
+    snprintf(path, sizeof(path), "%s/banks", scratch);
+    CHECK(SDL_CreateDirectory(path));
+    int used = 0;
+    for (int i = 0; i < BANK_TEXTS; ++i) {
+        used += snprintf(menu + used, sizeof(menu) - (size_t)used, "@@ menu/1/2/%d/57\n%s\n", i + 1, bankTexts[i].text);
+        CHECK(used < (int)sizeof(menu));
+    }
+    CHECK(writeText(scratch, "banks/pack.ini", "name=String banks\nrelease=" THIS_REGION "\n"));
+    CHECK(writeText(scratch, "banks/menu.txt", menu));
+
+    /* The same font for both, so that a source's codes stay as they are: the glyphs F8 0F and PAST have pictures of
+     * their own. */
+    int count, size;
+    CHECK(gtFontUnicode(THIS_REGION, &count) != NULL);
+    uint8_t* data[2];
+    for (int i = 0; i < 2; ++i) {
+        data[i] = blankFont(0xF8, count, &size);
+        CHECK(data[i] != NULL);
+        drawGlyph(data[i], 0xF8 - 0x10 + 0x0F, 0x5A);
+        drawGlyph(data[i], PAST - 0x10, 0x3C);
+        if (i == 0) fonts.runningData = data[0];
+        else fonts.src[SRC_OTHER].data = data[1];
+    }
+    fonts.runningTried = fonts.src[SRC_OTHER].tried = 1;
+    fonts.runningSize = fonts.src[SRC_OTHER].size = size;
+    fonts.src[SRC_OTHER].fingerprint = fnv(FNV_START, data[1], (size_t)size);
+    CHECK(gtFontParse(data[0], size, &fonts.running) && gtFontParse(data[1], size, &fonts.src[SRC_OTHER].font));
+
+    /* 1: a pack's texts, each asked for twice: a refusal is remembered. */
+    u8 table[4 + 60 * 2 + 2] = {59};
+    table[4 + 57 * 2] = 4 + 60 * 2;
+    table[4 + 60 * 2] = 0x10;
+    chooseSource("pack:banks");
+    for (int i = 0; i < NOT_LOADED; ++i) {
+        bankPackText(table, i, bankTexts[i].length != 0, 1);
+        bankPackText(table, i, bankTexts[i].length != 0, 0);
+    }
+
+    /* 2: a source's. */
+    u8 blob[4 + BANK_ENTRIES * 2 + BANK_ENTRIES * 8] = {BANK_ENTRIES - 1};
+    for (int i = 0; i < BANK_ENTRIES; ++i) {
+        int at = 4 + BANK_ENTRIES * 2 + i * 8;
+        blob[4 + i * 2] = (u8)at;
+        memcpy(blob + at, bankEntries[i].codes, 8);
+    }
+    SourceTable source = {.src = SRC_OTHER, .blob = blob, .size = (int)sizeof(blob)};
+    CHECK(gtTableParse(blob, source.size, &source.table) && source.table.count == BANK_ENTRIES);
+    source.id = fnv(FNV_START, blob, sizeof(blob));
+    for (int i = 0; i < BANK_ENTRIES - 1; ++i) {
+        bankSourceText(&source, i, bankEntries[i].given, 1);
+        bankSourceText(&source, i, bankEntries[i].given, 0);
+    }
+
+    /* 3: no bundle: a text that names a bank is the disc's and not remembered, so it is made once there is one. */
+    banksLoaded = 0;
+    for (int i = NOT_LOADED; i < BANK_TEXTS; ++i) {
+        int names = !strncmp(bankTexts[i].text, "<str", 4);
+        bankPackText(table, i, !names, !names);
+    }
+    bankSourceText(&source, BANK_ENTRIES - 1, 0, 0);
+    banksLoaded = 1;
+    for (int i = NOT_LOADED; i < BANK_TEXTS; ++i) {
+        int names = !strncmp(bankTexts[i].text, "<str", 4);
+        bankPackText(table, i, bankTexts[i].length != 0, names);
+    }
+    bankSourceText(&source, BANK_ENTRIES - 1, 1, 1);
+
+    /* 4: the steps, on made-up codes. A glyph that came along ends in 10 or more; with less there the printer takes
+     * two bytes, and an 0F is the next escape. */
+    u8 g[3];
+    CHECK(glyphEndingInLead(g));
+    const struct {
+        const char* name;
+        int taken, length;
+        u8 codes[8];
+    } steps[] = {
+        {"a glyph that came along, a button and a glyph", 1, 8, {g[0], g[1], g[2], 0x0F, 0x0F, 3, PAST, 0}},
+        {"a glyph that came along and a bank past the last", 0, 8, {g[0], g[1], g[2], 0x0F, 3, PAST, 0, 0}},
+        {"FF C0, a button and a glyph", 1, 7, {0xFF, 0xC0, 0x0F, 0x0F, 3, PAST, 0}},
+        {"FF C0 and a bank past the last", 0, 7, {0xFF, 0xC0, 0x0F, 3, PAST, 0, 0}},
+        {"the crossed box and a bank past the last", 0, 7, {0xFF, 0xFF, 0x0F, 3, PAST, 0, 0}},
+        {"0B, its operand a bank past the last", 0, 7, {0x0F, 0x0B, 0x0F, 3, PAST, 0, 0}},
+        {"an escape the printer stays at", 1, 7, {0x0F, 0x10, 0x0F, 3, PAST, 0, 0}},
+        {"0B, its operand a speed that takes the end code", 0, 5, {0x0F, 0x0B, 0x0F, 1, 0}},
+        {"0B, its operand a speed, and an end code", 1, 6, {0x0F, 0x0B, 0x0F, 1, 0, 0}},
+        {"0B, its operand a delay, the end code its number", 0, 4, {0x0F, 0x0B, 0x0F, 0}},
+        {"0B, its operand a lead that takes the end code", 0, 4, {0x0F, 0x0B, 0xFF, 0}},
+        {"0B, its operand a bank that is the end code", 0, 5, {0x0F, 0x0B, 0x0F, 3, 0}},
+        {"no end code", 0, 2, {0x10, 0x0F}},
+        {"no codes", 0, 0, {0}},
+    };
+    for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); ++i) {
+        int length = checkCodes(&fonts.running, steps[i].codes, steps[i].length);
+        BANK(steps[i].name, length == (steps[i].taken ? steps[i].length : 0));
+    }
+
+    /* 5: with no bundle, a text whose end code is taken is refused for good, whatever bank it names. */
+    static const u8 bank[] = {0x0F, 3, 0, 0, 0};
+    static const u8 taken[] = {0x0F, 0x0B, 0x0F, 3, 0};
+    static const u8 bankAndTaken[] = {0x0F, 3, 0, 0, 0x0F, 0x0B, 0x0F, 0};
+    banksLoaded = 0;
+    BANK("no bundle, a bank", checkCodes(&fonts.running, bank, sizeof(bank)) == -1);
+    BANK("no bundle, a bank that is the end code", checkCodes(&fonts.running, taken, sizeof(taken)) == 0);
+    BANK("no bundle, a bank, then 0B", checkCodes(&fonts.running, bankAndTaken, sizeof(bankAndTaken)) == 0);
+    banksLoaded = 1;
+    return 0;
+}
+
+int testStringBanks(const char* scratch) {
+    int failed = runApart(scratch, bankCases);
+    banksLoaded = 1;
+    CHECK(!failed && bankFailures == 0);
+    puts(THIS_REGION " string banks: a text that names one the game does not have keeps the disc's");
     return 0;
 }

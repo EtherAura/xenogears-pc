@@ -76,4 +76,4 @@ The story is single-player. **F1 → Extras → Battle modes** has local and onl
 
 ## Where do I report a bug or help?
 
-Use the bug report form and include your port version, platform, GPU, disc region, engine and the steps to reproduce the issue. Mention any settings you changed. A screenshot is welcome. GitHub Discussions is the place for setup questions, feedback and pack projects. [Bug report form](https://github.com/EtherAura/xenogears-pc/issues/new/choose) · [Discussions](https://github.com/EtherAura/xenogears-pc/discussions)
+Use the bug report form and include your port version, platform, GPU, disc region, engine and the steps to reproduce the issue. Mention any settings you changed. After a crash, attach `last-crash.log` from the save folder, or `last-run.log` for any other problem; on Android the app shows its crash report at the next start. A screenshot is welcome. GitHub Discussions is the place for setup questions, feedback and pack projects. [The logs](gameplay.md#where-your-files-are) · [Bug report form](https://github.com/EtherAura/xenogears-pc/issues/new/choose) · [Discussions](https://github.com/EtherAura/xenogears-pc/discussions)

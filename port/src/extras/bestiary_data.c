@@ -20,12 +20,26 @@ static uint64_t fnv(uint64_t h, const uint8_t* p, size_t n) {
     return h;
 }
 
-/* A u32-count, u16-offset string table (getDialogParamPointer) entry. */
+/* Where string i of the table at `table` starts in b, or -1. The bounds are
+ * tested by subtracting from size: a damaged table offset can be near INT32_MAX. */
+static int tableEntry(const uint8_t* b, int size, int table, int i) {
+    if (table < 0 || table > size - 6 || i < 0 || i > (size - table - 6) / 2) return -1;
+    const uint8_t* t = b + table;
+    uint32_t last = rd32(t);
+    if ((uint32_t)i > last) return -1;
+    int first = rd16(t + 4), at = rd16(t + 4 + 2 * i);
+    /* The last entry only where the table has one: its slot ends by the first
+     * text, and its own text is not before that one. */
+    if ((uint32_t)i == last && (6 + 2 * i > first || at < first)) return -1;
+    return at < size - table ? table + at : -1;
+}
+
+/* String i of a table of a u32 header, the last index (not a count: the table
+ * has one more entry), and u16 offsets from its start (getDialogParamPointer). */
 static int tableString(const uint8_t* b, int size, int table, int i, int region, char* out, int outSize) {
     out[0] = '\0';
-    if (table < 0 || table + 4 > size || i < 0 || (uint32_t)i >= rd32(b + table) || table + 6 + 2 * i > size) return 0;
-    int at = table + rd16(b + table + 4 + 2 * i);
-    return at < size && tablesGameText(b + at, size - at, region, out, outSize);
+    int at = tableEntry(b, size, table, i);
+    return at >= 0 && tablesGameText(b + at, size - at, region, out, outSize);
 }
 
 /* The set file's type count: the leading u16 script-block offsets, each

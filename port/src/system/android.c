@@ -18,6 +18,7 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_system.h>
+#include <android/native_window_jni.h>
 
 #include "android.h"
 #include "cd/cd.h"
@@ -302,6 +303,34 @@ static int activityCall(const char* method, const char* sig, const char* arg, jv
 
 void androidActivityAction(const char* method) {
     activityCall(method, "()V", NULL, NULL);
+}
+
+/* SDLActivity.getNativeSurface(), as SDL asks for it. ANativeWindow_fromSurface takes the reference under the
+ * Java surface's own lock, so the activity's thread cannot free the window in between. */
+static _Thread_local ANativeWindow* windowHeld;
+
+static void windowHoldNow(void) {
+    JNIEnv* env = (JNIEnv*)SDL_GetAndroidJNIEnv();
+    jobject activity = (jobject)SDL_GetAndroidActivity();
+    windowHeld = NULL;
+    if (env == NULL || activity == NULL) return;
+    jclass c = (*env)->GetObjectClass(env, activity);
+    jmethodID m = (*env)->GetStaticMethodID(env, c, "getNativeSurface", "()Landroid/view/Surface;");
+    jobject surface = m != NULL ? (*env)->CallStaticObjectMethod(env, c, m) : NULL;
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    else if (surface != NULL) windowHeld = ANativeWindow_fromSurface(env, surface);
+    if (surface != NULL) (*env)->DeleteLocalRef(env, surface);
+    (*env)->DeleteLocalRef(env, c);
+    (*env)->DeleteLocalRef(env, activity);
+}
+
+struct ANativeWindow* androidWindowHold(void) {
+    gameStackOnHost(windowHoldNow);
+    return windowHeld;
+}
+
+void androidWindowRelease(struct ANativeWindow* window) {
+    ANativeWindow_release(window);
 }
 
 static jobjectArray stringArray(JNIEnv* env, const char* const* values, int count) {

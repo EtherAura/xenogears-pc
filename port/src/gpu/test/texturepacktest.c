@@ -522,15 +522,23 @@ int main(int argc, char** argv) {
         texturePackSetVariant(0);
         CHECK(texturePackSample(&w, w.request, 0, &s) && s.revision == revBase && s.rgba[0] == 200);
     }
-    /* Eight 4 MiB PNGs fill the budget; more evict actual pixel storage. */
-    uint8_t* large=malloc(1024*1024*4); CHECK(large); memset(large,255,1024*1024*4);
-    d.request=(TextureRequest){0,0,0,0,0,256,256,0,0}; d.paletteSize=0; d.paletteKey=0;
-    texturePackReload();
-    for (int i=0;i<10;++i) {
-        d.texelKey=1000+i; CHECK(packPng(argv[1],&d,0,1024,1024,large));
-        CHECK(texturePackSample(&d,d.request,0,&s) && s.scale==4);
+    /* The pixel budget: at cache_mb = 32 eight 4 MiB PNGs fill it, and more evict actual pixel storage. At
+     * the default all ten stay, each decoded once however often a screen draws them (xg-tyhga). */
+    {
+        uint8_t* large=malloc(1024*1024*4); CHECK(large); memset(large,255,1024*1024*4);
+        d.request=(TextureRequest){0,0,0,0,0,256,256,0,0}; d.paletteSize=0; d.paletteKey=0;
+        for (int i=0;i<10;++i) { d.texelKey=1000+i; CHECK(packPng(argv[1],&d,0,1024,1024,large)); }
+        free(large);
+        char ini[3400]; snprintf(ini,sizeof(ini),"%s/%s/pack.ini",argv[1],texturePackVersion());
+        const char small[]="name = Procedural fixture\ncache_mb = 32\n";
+        for (int byDefault=0;byDefault<2;++byDefault) {
+            CHECK(byDefault ? rawFile(ini,meta,sizeof(meta)-1) : rawFile(ini,small,sizeof(small)-1)); texturePackReload();
+            for (int i=0;i<20;++i) { d.texelKey=1000+i%10; CHECK(texturePackSample(&d,d.request,0,&s) && s.scale==4); }
+            texturePackStats(&stats);
+            if (byDefault) CHECK(stats.loads==10 && stats.evictions==0 && stats.bytes==40*1024*1024);
+            else CHECK(stats.bytes<=32*1024*1024 && stats.evictions>=2);
+        }
     }
-    free(large); texturePackStats(&stats); CHECK(stats.bytes<=32*1024*1024 && stats.evictions>=2);
     /* Negative entries are bounded too. */
     for (int i=0;i<TEXTURE_PACK_SLOTS+22;++i) { d.texelKey=2000+i; CHECK(!texturePackSample(&d,d.request,0,&s)); }
     texturePackStats(&stats); CHECK(stats.entries==TEXTURE_PACK_SLOTS);

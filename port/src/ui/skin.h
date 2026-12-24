@@ -172,6 +172,9 @@ bool beginCombo(const char* id, const char* preview, ImGuiComboFlags flags = 0, 
 void endCombo();
 // A settings row (options.cpp): the pointer left of its label at x while the cursor is within y0..y1.
 void pointerRow(ImGuiWindow* w, float x, float y0, float y1);
+// The same for a page of labels and controls drawn without rows (the gauntlet's), once its items are drawn: the
+// pointer left of x, whichever of them the cursor is on.
+void pointerColumn(float x);
 
 // The animated Xenogears dialog/list arrow rotated to point up or down,
 // centred at `center` (for off-screen list and description indicators).

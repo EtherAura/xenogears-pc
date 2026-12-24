@@ -18,11 +18,13 @@
 //
 // The crash: a native crash's tombstone (Tombstone); a Java crash's exception, which Android does
 // not keep (its trace is empty), so keepJavaCrashes writes it to JAVA_CRASH; an ANR's trace, its
-// start. The log: the loader writes the game's stderr to last-run.log, moving the run before's to
-// previous-run.log first (port/android/loader/runlog.c), in the external files folder (the
-// internal one when there is none). XgActivity shows the report before the loader runs at that
-// start, so the crashed run's log is still last-run.log then; the file whose first line names the
-// exit's pid is the one shown, wherever it is, and none when neither does.
+// start. The log: the loader writes the game's stderr to logs/last-run.log in the external files
+// folder (the internal one when there is none), and first moves the logs of the two runs before it to
+// previous-run.log and older-run.log (port/android/loader/runlog.h). XgActivity shows the report
+// before the loader runs at that start, so the crashed run's log is still last-run.log then. A version
+// before kept its logs in the files folder itself, and the first start after the update moves them:
+// until then the crashed run's is still there. So both places are looked at (logFiles): the file whose
+// first line names the exit's pid is the one shown, wherever it is, and none when no file's does.
 package io.github.etheraura.xgport;
 
 import android.app.ActivityManager;
@@ -72,6 +74,8 @@ final class CrashReport {
     private static final int TRACE_LINES = 250;
     private static final int TOMBSTONE_MAX = 32 << 20;
     private static final Pattern LOG_FIRST_LINE = Pattern.compile("^xenogears log: process (\\d+)\\b");
+    private static final String LOGS = "logs"; // the logs' folder in the files folder
+    private static final String[] RUNS = {"last-run", "previous-run", "older-run"}; // their names, the newest first
 
     private CrashReport() {
     }
@@ -337,11 +341,10 @@ final class CrashReport {
         }
     }
 
-    /** The game process's newest log, last-run.log (the running game's when it runs now). */
+    /** The game process's newest log, the first there is of logFiles: last-run.log (the running game's
+     *  when it runs now). */
     private static void newestLog(Context context, StringBuilder out) throws IOException {
-        File external = context.getExternalFilesDir(null);
-        for (File folder : external != null ? new File[] {external, context.getFilesDir()} : new File[] {context.getFilesDir()}) {
-            File file = new File(folder, logName(context.getPackageName(), false));
+        for (File file : logFiles(context, context.getPackageName())) {
             if (file.isFile()) {
                 logLines(file, "The game's newest log", out);
                 return;
@@ -510,10 +513,24 @@ final class CrashReport {
 
     // ---- the log --------------------------------------------------------------------------------
 
-    /** The loader's file of a process: "last-run.log", "previous-run.log", and for a process other
-     *  than the main one, its name's part after ':' too ("last-run-netplay.log"; runlog.c
+    /** Where the loader's files of a process may be, in the order they are looked at: the external
+     *  files folder's logs/, that folder itself (an older version's, until a start moves them), then
+     *  the internal files folder's the same; in each, the newest run's first. */
+    private static List<File> logFiles(Context context, String processName) {
+        List<File> files = new ArrayList<>();
+        for (File folder : new File[] {context.getExternalFilesDir(null), context.getFilesDir()}) {
+            if (folder == null) continue; // no external one now
+            for (File place : new File[] {new File(folder, LOGS), folder}) {
+                for (String run : RUNS) files.add(new File(place, logName(processName, run)));
+            }
+        }
+        return files;
+    }
+
+    /** The loader's file of a process for one of RUNS: "last-run.log", and for a process other
+     *  than the main one, its name's part after ':' too ("last-run-netplay.log"; xgloader.c
      *  processSuffix keeps the same characters). */
-    static String logName(String processName, boolean previous) {
+    private static String logName(String processName, String run) {
         StringBuilder suffix = new StringBuilder();
         int colon = processName != null ? processName.indexOf(':') : -1;
         if (colon >= 0) {
@@ -523,21 +540,14 @@ final class CrashReport {
                 }
             }
         }
-        return (previous ? "previous-run" : "last-run") + (suffix.length() > 0 ? "-" + suffix : "") + ".log";
+        return run + (suffix.length() > 0 ? "-" + suffix : "") + ".log";
     }
 
     private static void log(Context context, ApplicationExitInfo exit, StringBuilder out) throws IOException {
-        List<File> folders = new ArrayList<>();
-        File external = context.getExternalFilesDir(null);
-        if (external != null) folders.add(external);
-        folders.add(context.getFilesDir());
-        for (File folder : folders) {
-            for (boolean previous : new boolean[] {false, true}) {
-                File file = new File(folder, logName(exit.getProcessName(), previous));
-                if (file.isFile() && logOf(file) == exit.getPid()) {
-                    logLines(file, "The game's log of that run", out);
-                    return;
-                }
+        for (File file : logFiles(context, exit.getProcessName())) {
+            if (file.isFile() && logOf(file) == exit.getPid()) {
+                logLines(file, "The game's log of that run", out);
+                return;
             }
         }
         out.append("No log of that run (process ").append(exit.getPid()).append(") is left.\n");

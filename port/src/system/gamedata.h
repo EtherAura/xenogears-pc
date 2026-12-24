@@ -34,10 +34,11 @@ typedef struct {
 
 #define PORT_DATA_CHANGES 32
 typedef struct {
-    char mod[64]; /* a mod the disc check knows (cd/verify.h CdImageInfo.mod), else "" */
-    int modPlays; /* that mod changes how the game plays (CdImageInfo.modPlays): netplay needs the same disc */
+    char mod[64];     /* the verified or inferred edition name, else "" */
+    int perfectWorks; /* a known preset or an unnamed disc with a distinctive part */
+    int modPlays;     /* the edition or its parts change play, so netplay needs the same disc even when unnamed */
     char language[8]; /* a known translation's language (CdImageInfo.language), else "" */
-    int changes;  /* 0: the release */
+    int changes;      /* 0: the release */
     PortDataChange change[PORT_DATA_CHANGES];
     /* What the disc's modules hold where the port looks (each module's copied data, its code blocks and any bytes
      * past the release's end), as one FNV-1a 64: the same for both discs of one release or one mod, another for

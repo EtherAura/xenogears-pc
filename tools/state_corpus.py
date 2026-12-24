@@ -1179,8 +1179,13 @@ def read_manifest(corpus: Path) -> dict:
             raise CorpusError(f"{path}: case {r['id']} of an unlisted configuration {r['config']}")
         if ".." in Path(r["dir"]).parts or Path(r["dir"]).is_absolute():
             raise CorpusError(f"{path}: case {r['id']} outside the corpus")
+        for what in ("invariants", "sweep"):  # (check_corpus: a case may have no record of a log)
+            if not isinstance(r.get(what), dict | None):
+                raise CorpusError(f"{path}: case {r['id']}'s {what} is not an object")
     for config, info in m["configs"].items():
-        record = info.get("executable") if isinstance(info, dict) else None
+        if not isinstance(info, dict):
+            raise CorpusError(f"{path}: configuration {config} is not an object")
+        record = info.get("executable")
         for rel, _ in kept_files(record):
             if not rel or ".." in Path(rel).parts or Path(rel).is_absolute() or Path(rel).parts[0] != KEPT:
                 raise CorpusError(f"{path}: {config}'s executable outside the corpus' {KEPT}/")

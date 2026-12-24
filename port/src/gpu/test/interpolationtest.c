@@ -463,6 +463,81 @@ static int tpageOrigin(void) {
     return 0;
 }
 
+/* A square of ground, its top edge at y (interpFrameEdgeDraw's faces, xg-afx5). */
+static void groundAt(HiVertex v[6], float y) {
+    static const int corner[6][2] = {{0, 0}, {20, 0}, {0, 20}, {20, 0}, {0, 20}, {20, 20}};
+    for (int i = 0; i < 6; i++) {
+        v[i] = (HiVertex){0};
+        v[i].x = (float)(100 + corner[i][0]); v[i].y = y + (float)corner[i][1];
+        v[i].w = 1; v[i].clipMax = 319u | 223u << 16;
+    }
+}
+static int edgeFaces(void) {
+    HiVertex v[6], out[64];
+    /* Walking down: the ground rises 10 pixels, and a piece that was below the
+     * view comes in. The picture between has it on its way, as its neighbour. */
+    frame(&a, 0); frame(&b, 0);
+    groundAt(v, 204); CHECK(interpFrameDraw(&a, v, 6, 500, 1, 7));
+    groundAt(v, 194); CHECK(interpFrameDraw(&b, v, 6, 500, 1, 7));
+    groundAt(v, 224); CHECK(interpFrameEdgeDraw(&a, v, 6, 500, 2, 7));
+    groundAt(v, 214); CHECK(interpFrameDraw(&b, v, 6, 500, 2, 7));
+    CHECK(interpFramesCompatible(&a, &b) && interpFramesMove(&a, &b));
+    CHECK(interpFrameVertices(&a, &b, 0.5, out, 64) == 15);
+    CHECK(out[3].y == 199 && out[5].y == 219);  /* the neighbour's top and bottom edge */
+    CHECK(out[9].y == 219 && out[11].y == 239); /* the piece that comes in joins it: no gap */
+    /* Leaving: a piece now below the view moves out beside its neighbour. */
+    CHECK(interpFrameVertices(&b, &a, 0.5, out, 64) == 15 && out[9].y == 219 && out[3].y == 199);
+
+    /* What lies outside in both frames is no motion: nothing of it shows. */
+    frame(&a, 0); frame(&b, 0);
+    groundAt(v, 240); CHECK(interpFrameEdgeDraw(&a, v, 6, 500, 2, 7));
+    groundAt(v, 230); CHECK(interpFrameEdgeDraw(&b, v, 6, 500, 2, 7));
+    CHECK(interpFramesCompatible(&a, &b) && !interpFramesMove(&a, &b));
+    /* Nor does it say whether two frames belong together: jumps out there cut
+     * nothing, and alone it joins none. */
+    for (uint64_t face = 3; face < 8; face++) {
+        groundAt(v, 224); CHECK(interpFrameEdgeDraw(&a, v, 6, 500, face, 7));
+        groundAt(v, 124); CHECK(interpFrameDraw(&b, v, 6, 500, face, 7));
+        groundAt(v, 124); CHECK(interpFrameDraw(&a, v, 6, 600, face, 7));
+        groundAt(v, 224); CHECK(interpFrameEdgeDraw(&b, v, 6, 600, face, 7));
+    }
+    CHECK(interpFramesCompatible(&a, &b));
+    CHECK(!strcmp(interpDrawMismatch(&a, &b, 2), "motion-bound")); /* and such a face is held */
+    frame(&a, 0); frame(&b, 0); a.draws[0].outside = 1;
+    CHECK(!strcmp(interpFramesMismatch(&a, &b), "no-identified-geometry"));
+    frame(&a, 0); b.draws[0].outside = 1;
+    CHECK(!strcmp(interpFramesMismatch(&a, &b), "no-identified-geometry"));
+
+    /* One face has an identity: the view's own takes it, whichever comes first,
+     * and neither order costs the frame. */
+    frame(&a, 0); frame(&b, 0);
+    groundAt(v, 224); CHECK(interpFrameEdgeDraw(&a, v, 6, 500, 2, 7));
+    groundAt(v, 100); CHECK(interpFrameDraw(&a, v, 6, 500, 2, 7) && a.valid);
+    groundAt(v, 224); CHECK(!interpFrameEdgeDraw(&a, v, 6, 500, 2, 7) && a.valid && a.drawCount == 3);
+    groundAt(v, 110); CHECK(interpFrameDraw(&b, v, 6, 500, 2, 7));
+    CHECK(interpFrameVertices(&a, &b, 0.5, out, 64) == 15 && out[3].y == 224 && out[9].y == 105);
+    CHECK(!interpFrameDraw(&a, v, 6, 500, 2, 7) && !strcmp(a.rejection, "duplicate-face"));
+    frame(&a, 0); CHECK(!interpFrameEdgeDraw(&a, v, 6, 0, 0, 7) && a.valid && a.drawCount == 1); /* no identity: left out */
+
+    /* An actor's anchor is the view's part's, too. */
+    frame(&a, 0); frame(&b, 0);
+    groundAt(v, 224); CHECK(interpFrameEdgeDraw(&b, v, 6, 700, 1, 7)); interpFramePlacement(&b, 100, 300, 100);
+    groundAt(v, 210); CHECK(interpFrameDraw(&b, v, 6, 700, 2, 7)); interpFramePlacement(&b, 100, 220, 100);
+    groundAt(v, 200); CHECK(interpFrameDraw(&a, v, 6, 700, 2, 7)); interpFramePlacement(&a, 100, 210, 100);
+    CHECK(interpFramesCompatible(&a, &b));
+    CHECK(interpFrameVertices(&a, &b, 0.5, out, 64) == 9 && out[3].y == 205);
+
+    /* A quarter of each store is the view's own. */
+    frame(&a, 0);
+    uint32_t pixels = a.pixelCount, vertices = a.vertexCount, draws = a.drawCount;
+    CHECK(interpFrameEdgeRoom(&a));
+    a.pixelCount = INTERP_MAX_PIXELS / 4 * 3; CHECK(!interpFrameEdgeRoom(&a)); a.pixelCount = pixels;
+    a.vertexCount = INTERP_MAX_VERTICES / 4 * 3; CHECK(!interpFrameEdgeRoom(&a));
+    CHECK(!interpFrameEdgeDraw(&a, v, 6, 500, 2, 7) && a.valid); a.vertexCount = vertices;
+    a.drawCount = INTERP_MAX_DRAWS / 4 * 3; CHECK(!interpFrameEdgeRoom(&a)); a.drawCount = draws;
+    CHECK(interpFrameEdgeDraw(&a, v, 6, 500, 2, 7));
+    return 0;
+}
 static void snapshot(InterpFrame* f, uint64_t serial, int x, int y, int w, int h) {
     f->serial = serial; f->x = x; f->y = y; f->w = w; f->h = h;
 }
@@ -536,6 +611,7 @@ int main(void) {
     CHECK(!feedback());
     CHECK(!gearProjection());
     CHECK(!gearHold());
+    CHECK(!edgeFaces());
     /* The PS1 15-bit colour rule the pack palette and the indexed decode
      * share: 0 is transparent, bit 15 is alpha 128, else 255; c<<3|c>>2. */
     CHECK(interpColor15(0) == 0);

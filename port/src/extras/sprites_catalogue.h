@@ -37,6 +37,12 @@ bool npcSheetReplaced(const NpcSheet& sheet, const uint16_t* before, const uint1
 // transparent entry) in this VRAM: the NPC draws nothing there. False for
 // sprites with embedded pieces or data it cannot read.
 bool npcBlank(const uint8_t* bundle, int size, const uint16_t* vram, int slotX, int slotY);
+
+// The grid of a sheet export: `frames` cells of w x h pixels, the picture near
+// square. False, with cols and rows left alone, when there is nothing to lay
+// out or the picture needs more than INT_MAX bytes at 4 a pixel (a damaged
+// frame's parts can be 2047 apart, and every cell is as large as the largest).
+bool sheetGrid(int frames, int w, int h, int* cols, int* rows);
 }
 
 #endif

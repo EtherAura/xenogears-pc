@@ -32,6 +32,28 @@ int main(int argc, char** argv) {
     check(!m.write((block / "manifest").string(), why) && read(path) == second, "write failure retains metadata");
     auto dir = root / "destination-directory"; std::filesystem::create_directories(dir);
     check(!m.write(dir.string(), why) && !std::filesystem::exists(dir.string() + ".tmp"), "rename failure cleans temporary");
+    // Strings that are not UTF-8 still make valid JSON; well-formed ones keep every byte.
+    const struct { const char* image; const char* written; const char* name; } strings[] = {
+        {"a\xff" "b", "a\\ufffd" "b", "stray byte between letters replaced"},
+        {"\xc3", "\\ufffd", "sequence cut off by the end replaced"},
+        {"\xc3(", "\\ufffd(", "lead byte replaced, next character kept"},
+        {"\xc0\xaf", "\\ufffd\\ufffd", "overlong form replaced"},
+        {"\xed\xa0\x80", "\\ufffd\\ufffd\\ufffd", "surrogate replaced"},
+        {"\xf4\x90\x80\x80", "\\ufffd\\ufffd\\ufffd\\ufffd", "value above U+10FFFF replaced"},
+        {"\x83\\", "\\ufffd\\\\", "backslash after a replaced byte escaped"},
+        {"\xc3\xa9", "\xc3\xa9", "two-byte sequence kept"},
+        {"\xe3\x81\x82", "\xe3\x81\x82", "three-byte sequence kept"},
+        {"\xf0\x9f\x98\x80", "\xf0\x9f\x98\x80", "four-byte sequence kept"},
+        {"\xed\x9f\xbf", "\xed\x9f\xbf", "last value before the surrogates kept"},
+        {"\xf4\x8f\xbf\xbf", "\xf4\x8f\xbf\xbf", "U+10FFFF kept"},
+    };
+    auto bytesPath = root / "bytes.json"; auto bytesU8 = bytesPath.u8string();
+    const std::string bytesUtf8(reinterpret_cast<const char*>(bytesU8.data()), bytesU8.size());
+    for (const auto& s : strings) {
+        ExportSource disc; disc.image = s.image; disc.disc = 1; disc.directory = 4; disc.file = 1; disc.entry = 0;
+        ExportManifest one; one.add("bytes.png", "gallery", {disc}, {});
+        check(one.write(bytesUtf8, why) && read(bytesPath).find("\"image\": \"" + std::string(s.written) + "\"") != std::string::npos, s.name);
+    }
     if (argc > 1) { std::ofstream out(bookmarkPath(argv[1]), std::ios::binary); out << second; }
     std::filesystem::remove_all(root);
     printf("export manifests: %d checks passed\n", checks);

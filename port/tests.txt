@@ -57,6 +57,7 @@ celpacktest                 planned
 corestest                   plain
 cpueffecttest               plain
 cputimetest                 plain
+crashlogtest                plain
 devicefaulttest             plain
 dialogbuttonstest           plain
 disc_containertest          plain
@@ -133,6 +134,7 @@ gallery_battletest          plain
 gallery_mediatest           plain
 gallery_scenetest           plain
 gamedatatest                planned
+gamedata_noticetest         planned
 gameidtest                  plain
 gameplay_autoruntest        settings
 gameplay_battlecuetest      plain
@@ -275,6 +277,7 @@ rewindpacktest              plain
 rumbletest                  plain
 safeaudittest               plain
 safestarttest               plain
+scene_dusttest              plain
 scene_envtest               plain
 scenepairgputest            plain
 seamreusetest               plain
@@ -287,6 +290,7 @@ slidestacktest              plain
 spansteptest                plain
 spirvcompattest             plain
 spirvreflecttest            plain
+spu_menusfxtest             plain
 spu_outputtest              plain
 stallwatchtest              plain
 state_codectest             plain

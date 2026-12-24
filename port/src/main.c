@@ -35,8 +35,10 @@
 #include "system/gametext.h"
 #include "system/env.h"
 #include "system/cores.h"
+#include "system/crashlog.h"
 #include "system/gamestack.h"
 #include "system/savestate.h"
+#include "system/statefile.h"
 #include "system/settings.h"
 #include "system/engine.h"
 #include "system/release.h"
@@ -310,6 +312,36 @@ static void noticeUserFolder(SDL_Window* window) {
     }
 }
 
+/* A player's run keeps its messages in a file beside settings.ini, and a crash adds what crashed
+ * (system/crashlog.h, which has the rules). */
+static void startCrashLog(int netplay) {
+#ifndef __ANDROID__
+    const char* settings = settingsPath();
+    int player = settings != NULL && !envFlagOf(SDL_getenv("XG_HEADLESS"));
+    if (!envFlagOrOf(SDL_getenv("XG_RUN_LOG"), player)) return;
+    char folder[1024], about[256];
+    int whole = settings != NULL && SDL_strlcpy(folder, settings, sizeof folder) < sizeof folder;
+    size_t end = whole ? SDL_strlen(folder) : 0;
+    while (end > 0 && folder[end - 1] != '/' && folder[end - 1] != '\\') end--;
+    if (end > 0) folder[end - 1] = '\0';
+    else SDL_strlcpy(folder, ".", sizeof folder);
+    const char* version = releaseVersion();
+    int release = version[0] != '\0';
+    snprintf(about, sizeof about, "%s (%s), %s, the %s engine, %s", release ? version : "a development build",
+             release ? releaseKindName(releaseKind()) : stateImageIdText(), BUILD_REGION, engineTitle(engineThis()), SDL_GetPlatform());
+    crashLogStart(whole ? folder : NULL, netplay ? "netplay" : "", about);
+#else
+    (void)netplay;
+#endif
+}
+
+/* The run before ended in a crash: where its file is, for a report. */
+static void noticeCrash(void) {
+    if (crashLogLastCrashed()) {
+        presentNoticeWhy(N_("last-crash.log is in the save folder"), N_("The last run ended in a crash"));
+    }
+}
+
 #ifdef XG_SHARED_LIBRARY
 /* A shared-library build (port/CMakeLists.txt XG_SHARED): the launcher
  * (port/src/launcher) calls this, the library's only export. */
@@ -389,6 +421,7 @@ int main(int argc, char** argv) {
      * launch arguments, when it is wanted and found. Nothing with effects comes before this. */
     if (enginePass()) return ENGINE_PASS; /* both engines in this executable: its main calls the other's entry */
     engineRedirect();
+    startCrashLog(netplay);
 #if defined(__linux__) && !defined(__ANDROID__)
     /* debug_attach=1 (XG_DEBUG_ATTACH=1 for one run; default off): a debugger
      * started by any program of the same user may attach to this process.
@@ -425,7 +458,10 @@ int main(int argc, char** argv) {
     if (fromPlaylist) {
         if (!cdResolvePlaylist(disc, NULL, &playlist)) return 1;
         if (SDL_strcmp(playlist.info[0].region, BUILD_REGION) != 0) {
-            if (engineReleasePass()) return RELEASE_PASS;
+            if (engineReleasePass()) {
+                crashLogPass();
+                return RELEASE_PASS;
+            }
             fprintf(stderr, "disc verification: %s contains %s images; this game build requires %s images.\n",
                     disc, playlist.info[0].region, BUILD_REGION);
             return 1;
@@ -438,8 +474,10 @@ int main(int argc, char** argv) {
         CdImageInfo info;
         char why[256];
         if (cdVerifyImage(disc, &info, why, sizeof why) && SDL_strcmp(info.region, BUILD_REGION) != 0 &&
-            engineReleasePass())
+            engineReleasePass()) {
+            crashLogPass();
             return RELEASE_PASS;
+        }
     }
     if (netplay && !netplayConnect(disc)) { /* the handshake; the session's options before hwInit reads them */
         return 1;
@@ -558,6 +596,7 @@ int main(int argc, char** argv) {
     noticeModifiedDisc(window);
     noticeCookedDisc();
     noticeUserFolder(window);
+    noticeCrash();
     /* A translation's discs: the game's text and the movie captions follow them (once; system/gametext.h) */
     gameTextFollowDisc(portDataReport()->mod, portDataReport()->language);
     regionalInit();

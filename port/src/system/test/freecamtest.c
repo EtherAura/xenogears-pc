@@ -4,10 +4,12 @@
  * free frames keep a finite turn, pitch and zoom and an eye at the zoomed distance; XG_FREECAM_SWEEP
  * with a negative first or gap, or a gap the period cannot hold, is refused, and a valid sweep keeps
  * its timing; XG_WORLDCAM=nan,0 gives a tilt and zoom inside the clamps on a first-person frame.
+ * A camera nobody touched is the room's own at whatever pitch the room takes, and a player's tilt
+ * stays on top of it (xg-pwnj).
  *
  * The public setters used by F1 also save to a scratch INI and clear launch overrides.
  * freecam.c is included whole (its statics are checked directly).
- * `freecamtest settings|wrap|field|sweep|world|first-person` runs one part. */
+ * `freecamtest settings|wrap|field|pitch|sweep|world|first-person` runs one part. */
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -35,11 +37,12 @@ u16 padButtonForScripts;
 u8 renderCharsDisabled;
 
 static uint32_t vblank = 1;
-static float stickTurn;
+static float stickTurn, stickTilt;
+static int stickRecenter;
 static int wideMode = PC_WIDE_FIELD;
 uint32_t hwVSyncCount(void) { return vblank; }
 void padCameraInput(float* turn, float* tilt, float* zoom, int* recenter) {
-    *turn = stickTurn; *tilt = 0; *zoom = 0; *recenter = 0;
+    *turn = stickTurn; *tilt = stickTilt; *zoom = 0; *recenter = stickRecenter;
 }
 void padCameraMouse(float* dx, float* dy) { (void)dx; (void)dy; }
 int pcWideGetMode(void) { return wideMode; }
@@ -230,6 +233,79 @@ static void testField(void) {
     }
 }
 
+/* One frame of a room whose own camera looks down at the party by `room` degrees: how far (world units) the eye
+ * ends from the game's own, and the pitch of the view drawn, in degrees. */
+static double pitchFrame(double room, double* pitch) {
+    vblank++;
+    double dist = 1000.0 * 65536, down = room * M_PI / 180;
+    VECTOR at = {100 * 65536, -50 * 65536, 200 * 65536, 0};
+    VECTOR game = {at.vx + (int32_t)(dist * cos(down)), at.vy - (int32_t)(dist * sin(down)), at.vz, 0}, eye = game;
+    pcFieldCamera(&eye, &at);
+    double x = (double)eye.vx - at.vx, y = (double)at.vy - eye.vy, z = (double)eye.vz - at.vz;
+    *pitch = atan2(y, sqrt(x * x + z * z)) * 180 / M_PI;
+    double dx = (double)eye.vx - game.vx, dy = (double)eye.vy - game.vy, dz = (double)eye.vz - game.vz;
+    return sqrt(dx * dx + dy * dy + dz * dz) / 65536;
+}
+
+/* The room's own camera from one pitch to another, half a degree a frame: the pitch drawn at the end. */
+static double pitchWalk(double from, double to) {
+    double pitch = 0;
+    int steps = (int)(fabs(to - from) * 2);
+    for (int i = 0; i <= steps; i++) pitchFrame(steps ? from + (to - from) * i / steps : to, &pitch);
+    return pitch;
+}
+
+static void testPitch(void) {
+    double pitch;
+    fieldMapNumber = -1;   /* no row in the limits' table: the camera's whole range */
+    pcFreeCameraSetWallTransparency(1);
+    /* nobody touches the stick: the picture is the game's at every angle the room's camera takes, one lower or
+     * steeper than the free camera's range too, and the scenery does not fade */
+    static const double room[] = {30, 44, 58, 30, 80, 88, 12, 3, -12, 45};
+    resetField("0,1");
+    for (unsigned r = 1; r < sizeof(room) / sizeof(room[0]); r++)
+        for (int i = 0; i <= 40; i++) {
+            CHECK(pitchFrame(room[r - 1] + (room[r] - room[r - 1]) * i / 40, &pitch) < 0.01);
+            CHECK(!pcFreeCameraActive());
+        }
+    CHECK(pitchFrame(70, &pitch) < 0.01);   /* the next room, at once */
+    CHECK(pitchFrame(20, &pitch) < 0.01);
+
+    /* tilted by the player: the tilt stays on top of the room's angle, there and back */
+    resetField("0,1");
+    pitchWalk(30, 45);
+    pitchWalk(45, 30);
+    stickTilt = 1;
+    for (int i = 0; i < 10; i++) pitchFrame(30, &pitch);
+    stickTilt = 0;
+    double tilt = pitch - 30;
+    CHECK(fabs(tilt - 10 / 60.0 * TILT_SPEED * 180 / M_PI) < 0.01);
+    CHECK(pcFreeCameraActive());
+    CHECK(fabs(pitchWalk(30, 44) - 44 - tilt) < 0.01);
+    CHECK(fabs(pitchWalk(44, 20) - 20 - tilt) < 0.01);
+    CHECK(fabs(pitchWalk(20, 72) - PITCH_MAX_DEG) < 0.01);   /* inside the range all the same */
+    /* recentred while the room's camera moves: the room's angle */
+    stickRecenter = 1;
+    pitchFrame(72, &pitch);
+    stickRecenter = 0;
+    CHECK(fabs(pitchWalk(72, 40) - 40) < 0.12 && !fc.recentring);
+
+    /* turned away from the room's heading, a view steeper than the range comes down to it */
+    resetField("0,1,180");
+    for (int i = 0; i < 90; i++) pitchFrame(80, &pitch);
+    CHECK(fabs(pitch - PITCH_MAX_DEG) < 0.01);
+    /* a scripted shot from high above takes over from a steep tilt: the view never goes over the top on the way */
+    resetField("75,1");
+    CHECK(fabs(pitchWalk(30, 10) - 55) < 0.01);
+    fieldSceneState.mB4_cameraInterpolationMode = 1;
+    for (int i = 0; i < 30; i++) {
+        pitchFrame(85, &pitch);
+        CHECK(fc.pitch < 85.01 * M_PI / 180);
+    }
+    CHECK(fc.blend == 0 && pitchFrame(85, &pitch) < 0.01);
+    pcFreeCameraSetWallTransparency(0);
+}
+
 static void resetSweep(const char* sweep) {
     memset(&sw, 0, sizeof(sw));
     testSetEnv("XG_FREECAM_SWEEP", sweep);
@@ -362,6 +438,7 @@ int main(int argc, char** argv) {
     if (all || !strcmp(part, "wrap")) testWrap();
     if (all || !strcmp(part, "sweep")) testSweep();
     if (all || !strcmp(part, "field")) testField();
+    if (all || !strcmp(part, "pitch")) testPitch();
     if (all || !strcmp(part, "world")) testWorld();
     if (all || !strcmp(part, "first-person")) testFirstPerson();
     if (failures) {

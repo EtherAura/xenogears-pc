@@ -15,7 +15,7 @@ $CC -c -g -O1 $GAME -I"$ROOT/include" $DEFS "$ROOT/src/main/filesystem.c" -o "$O
 LIBS_OUT="$OUT/libs" && mkdir -p "$LIBS_OUT"
 CHDR="$ROOT/port/third_party/libchdr"
 for f in "$ROOT/port/third_party/puff/puff.c" "$CHDR"/src/*.c "$CHDR/deps/lzma-26.02/src/LzmaDec.c" \
-    "$CHDR/deps/miniz-3.1.2/miniz.c" "$CHDR/deps/zstd-1.5.7/zstddeclib.c"; do
+    "$CHDR/deps/miniz-3.1.2/miniz.c" "$CHDR/deps/zstd-1.6.0/zstddeclib.c"; do
     $CC -c -O2 -w -fno-pie -DMINIZ_NO_ARCHIVE_APIS -DMINIZ_NO_DEFLATE_APIS -DMINIZ_NO_STDIO -DMINIZ_NO_TIME "$f" \
         -o "$LIBS_OUT/$(basename "$f").o"
 done

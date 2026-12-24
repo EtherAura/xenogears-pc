@@ -7,7 +7,10 @@
  * Then the item-name and attack caches (xg-fnukp): a disc closed and another
  * opened can come back at the same address, so the caches key on the disc's
  * fingerprint as well (stubbed here). The text bundle, set file and attack
- * archive are made up too: invented names, powers and offsets. */
+ * archive are made up too: invented names, powers and offsets.
+ *
+ * Then a string table's last entry, whose index is the table's header word,
+ * and bank offsets near 2^31, which give no name (xg-l87zq). */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,8 +18,8 @@
 
 #include "../bestiary_data.c"
 
-static int checks;
-static uint32_t badOffset; /* the zone offset under test, 0 none */
+static int checks, failures;
+static uint32_t badOffset; /* the zone or bank offset under test, 0 none */
 #define CHECK_CONTEXT (badOffset ? fprintf(stderr, "offset 0x%08X: ", (unsigned)badOffset) : 0)
 #include "test/check.h"
 
@@ -388,9 +391,81 @@ static int checkAttackCache(void) {
     return 0;
 }
 
+/* ---- a string table's last entry (xg-l87zq) -------------------------------------------------- */
+
+#define DISC_C 0x3333333333333333ull /* these bundles' discs count up from here */
+
+static const char threeTexts[] = "Dummy\0Spare\0Brass Fan"; /* 6 bytes apart */
+
+/* A text bundle, on a disc of its own, whose weapons bank has this header word,
+ * count offsets 6 apart from first on, zeros up to first, and the texts there. */
+static void stringBank(uint32_t header, int first, int count, const char* texts, size_t size) {
+    static uint64_t disc = DISC_C;
+    fingerprint = disc++;
+    bundle("");
+    uint8_t* b = archive + NAME_BANK;
+    memset(b, 0, (size_t)(archiveSize - NAME_BANK));
+    put32(b, header);
+    for (int k = 0; k < count; k++) put16(b + 4 + 2 * k, first + 6 * k);
+    memcpy(b + first, texts, size);
+}
+
+/* Item i of the weapons bank is called want; "" is none: 0 and an empty string. */
+static void expectItem(const char* bank, int i, const char* want) {
+    char name[32];
+    memset(name, 0xCD, sizeof name);
+    int got = xgBeastItemName((XgDisc*)&testDisc, 0, i, name, sizeof name);
+    EXPECTF(got == (want[0] != '\0'), "%s: item %d returned %d", bank, i, got);
+    EXPECTF(strcmp(name, want) == 0, "%s: item %d is \"%.31s\", not \"%s\"", bank, i, name, want);
+}
+
+static void checkLastString(void) {
+    /* the header word is the last index: three strings */
+    stringBank(2, 10, 3, threeTexts, sizeof threeTexts);
+    expectItem("header 2", 0, "Dummy");
+    expectItem("header 2", 1, "Spare");
+    expectItem("header 2", 2, "Brass Fan");
+    expectItem("header 2", 3, "");
+    expectItem("header 2", -1, "");
+    /* one more than its offsets: the last one's slot would lie in the first text */
+    stringBank(3, 10, 3, threeTexts, sizeof threeTexts);
+    expectItem("header 3, texts at 10", 1, "Spare");
+    expectItem("header 3, texts at 10", 2, "Brass Fan");
+    expectItem("header 3, texts at 10", 3, "");
+    /* the same with zeros before the texts: the last one's offset is 0, below the first */
+    stringBank(3, 16, 3, threeTexts, sizeof threeTexts);
+    expectItem("header 3, texts at 16", 2, "Brass Fan");
+    expectItem("header 3, texts at 16", 3, "");
+    /* one string */
+    stringBank(0, 6, 1, "Lone", sizeof "Lone");
+    expectItem("header 0", 0, "Lone");
+    expectItem("header 0", 1, "");
+}
+
+/* Banks far outside the text: no name, and nothing read there. */
+static void checkFarBanks(void) {
+    static const uint32_t banks[] = {
+        0x7FFFFFFCu, /* INT32_MAX - 3: the bank + 4 is exactly 2^31 */
+        0x7FFFFFFFu, /* INT32_MAX */
+        0x7FFFFFFBu, /* the bank + 4 is INT32_MAX */
+        0x80000000u, /* negative */
+    };
+    for (size_t k = 0; k < sizeof banks / sizeof banks[0]; k++) {
+        badOffset = banks[k];
+        stringBank(2, 10, 3, threeTexts, sizeof threeTexts);
+        put32(archive + 4 + 4 * 23, banks[k]);
+        expectItem("far bank", 0, "");
+    }
+    badOffset = 0;
+}
+
 int main(void) {
     if (checkValid() || checkBadOffsets() || checkShortAndMissing() || checkItemNameCache() || checkAttackCache())
         return 1;
+    checkLastString();
+    /* only past those: a far bank read without its bounds is 2 GB outside the text */
+    if (failures == 0) checkFarBanks();
+    if (failures) return 1;
     printf("bestiary_datatest: %d checks passed\n", checks);
     return 0;
 }

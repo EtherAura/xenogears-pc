@@ -529,6 +529,38 @@ static void checkUndoAfterOverwrite(const char* slot, const char* kept, const ui
     CHECK(bodyIs(kept, oldBody));
 }
 
+static void checkRedoWithNewerKept(const char* dir, const char* slot, const char* kept, const char* aside,
+                                   const uint8_t* oldBody, const uint8_t* newBody) {
+    const StateHeader older = {.savedAt = 100};
+    const StateHeader newer = {.savedAt = 200};
+    CHECK(writeSaveWithMetadata(slot, oldBody, older));
+    CHECK(writeSaveWithMetadata(kept, newBody, newer));
+    CHECK(keptSlots(dir) == 1u << 2);
+    CHECK(!SDL_GetPathInfo(aside, NULL));
+
+    size_t slotSize, keptSize;
+    void* slotBytes = SDL_LoadFile(slot, &slotSize);
+    void* keptBytes = SDL_LoadFile(kept, &keptSize);
+    CHECK(slotBytes != NULL && keptBytes != NULL);
+    if (slotBytes != NULL && keptBytes != NULL) {
+        lastNotice[0] = '\0';
+        CHECK(stateUndoSave() == -2);
+        CHECK(strcmp(lastNotice, "Save to slot 2 redone") == 0);
+        CHECK(fileIs(slot, keptBytes, keptSize));
+        CHECK(fileIs(kept, slotBytes, slotSize));
+        CHECK(!SDL_GetPathInfo(aside, NULL));
+
+        lastNotice[0] = '\0';
+        CHECK(stateUndoSave() == 2);
+        CHECK(strcmp(lastNotice, "Save to slot 2 undone") == 0);
+        CHECK(fileIs(slot, slotBytes, slotSize));
+        CHECK(fileIs(kept, keptBytes, keptSize));
+        CHECK(!SDL_GetPathInfo(aside, NULL));
+    }
+    SDL_free(keptBytes);
+    SDL_free(slotBytes);
+}
+
 /* A save to an empty slot keeps nothing: the slot holds the new state, and no kept state is made or
  * removed. */
 static void checkSaveToEmptySlot(const char* dir, const char* slot, const char* fresh, const char* kept,
@@ -576,7 +608,7 @@ int main(void) {
     checkSlotSelection();
 
     char dir[80], key[100], slotA[100], slotB[100], newA[120], newB[120], keptA[120], keptB[120];
-    char asideA[128], undo[100], partA[120], partB[120], partUndo[120];
+    char asideA[128], asideB[128], undo[100], partA[120], partB[120], partUndo[120];
     char slotC[100], newC[120], keptC[120], slotD[100], newD[120], keptD[120];
     char slotE[100], newE[120], keptE[120], slotF[100], newF[120], keptF[120];
     char slotG[100], newG[120], keptG[120], slotH[100], newH[120], keptH[120];
@@ -611,6 +643,7 @@ int main(void) {
     snprintf(keptA, sizeof keptA, "%s/slot1.replaced.xgs", dir);
     snprintf(keptB, sizeof keptB, "%s/slot2.replaced.xgs", dir);
     snprintf(asideA, sizeof asideA, "%s.aside", keptA);
+    snprintf(asideB, sizeof asideB, "%s.aside", keptB);
     /* Slot C: a save cut between keepReplaced's two renames, the slot's state already kept and the
      * new one still beside the empty slot. */
     snprintf(newC, sizeof newC, "%s.new", slotC);
@@ -749,6 +782,8 @@ int main(void) {
     checkSaveToEmptySlot(dir, slotD, newD, keptD, nextD);
     CHECK(bodyIs(keptB, oldB));
     checkUndoAfterOverwrite(slotB, keptB, oldB, nextD);
+    /* The redo at the end of checkUndoAfterOverwrite clears the direction flag, as on restart. */
+    checkRedoWithNewerKept(dir, slotB, keptB, asideB, oldB, nextB);
     checkWriteExactOutOfMemory(exactNoBody, exactNoCapture, nextD);
     checkSlotMetadata(slotA, slotB, keptB);
 
@@ -758,7 +793,7 @@ cleanup:
     SDL_free(junkSlotE);
     SDL_free(staged);
     SDL_free(original);
-    const char* files[] = {slotA, newA, keptA, asideA, slotB, newB, keptB, slotC, newC, keptC,
+    const char* files[] = {slotA, newA, keptA, asideA, slotB, newB, keptB, asideB, slotC, newC, keptC,
                            slotD, newD, keptD, slotE, newE, keptE, slotF, newF, keptF, slotG, newG, keptG,
                            slotH, newH, keptH, partA, partB, partUndo, undo, key, exactNoBody, exactNoCapture};
     for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {

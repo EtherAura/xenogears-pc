@@ -1,4 +1,5 @@
 #include "sprites_catalogue.h"
+#include <climits>
 #include <cstdio>
 #include <vector>
 
@@ -22,6 +23,14 @@ static std::vector<uint16_t> texture(int pageX, int pageY) {
     for (int y = 0; y < 256; ++y) for (int x = 0; x < 64; ++x)
         v[(pageY + y) * 1024 + pageX + x] = uint16_t(0x1234 ^ (x * 4 + y));
     return v;
+}
+static bool gridIs(int frames, int w, int h, int cols, int rows) {
+    int c = 0, r = 0;
+    return extras::sheetGrid(frames, w, h, &c, &r) && c == cols && r == rows;
+}
+static bool noGrid(int frames, int w, int h) {
+    int c = 0, r = 0;
+    return !extras::sheetGrid(frames, w, h, &c, &r);
 }
 int main() {
     auto b = bundle(); auto a = texture(640, 256), v = texture(768, 0);
@@ -141,6 +150,20 @@ int main() {
     EXPECT(!extras::spriteBundle(sb.data(), 32)); // no animations
     sb[16] = 1; sb[20] = 0;
     EXPECT(!extras::spriteBundle(sb.data(), 32)); // no frames
+    // xg-vlva7: a sheet export's grid, and the pictures too large to make.
+    EXPECT(gridIs(1, 64, 64, 1, 1));
+    EXPECT(gridIs(12, 50, 40, 4, 3));
+    EXPECT(gridIs(12, 40, 50, 4, 3));
+    EXPECT(gridIs(7, 200, 10, 1, 7)); // wide cells: one column
+    EXPECT(gridIs(5, 10, 2000, 5, 1)); // tall cells: no more columns than frames
+    EXPECT(gridIs(511, 1000, 1000, 23, 23));
+    EXPECT(gridIs(1, 23170, 23170, 1, 1)); // the largest square within INT_MAX bytes
+    EXPECT(noGrid(1, 23171, 23171));
+    EXPECT(noGrid(511, 2051, 2051)); // a battle sprite with parts 2047 apart
+    EXPECT(noGrid(511, INT_MAX, INT_MAX));
+    EXPECT(noGrid(0, 64, 64));
+    EXPECT(noGrid(3, 0, 64));
+    EXPECT(noGrid(3, 64, -1));
     std::printf("NPC catalogue: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

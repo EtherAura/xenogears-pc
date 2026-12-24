@@ -555,7 +555,7 @@ typedef struct {
      * ground (view space), its age (0 born .. 1 gone), how strong, a seed. */
     int dustCount;
     float dust[SCENE_DUST][6];
-    float dustSize, dustCover; /* a puff's radius when born (characters' heights), how much it covers at most */
+    float dustSize, dustCover; /* a puff's radius when born (view units), how much it covers at most */
     float glare; /* sun glare's strength (0: none, 1 Medium; xg-rgcf.5.24) */
     /* Ambient particles (xg-rgcf.5.10): their level (0: none) and size scale,
      * the time they drift by (seconds), the room's frame they keep their

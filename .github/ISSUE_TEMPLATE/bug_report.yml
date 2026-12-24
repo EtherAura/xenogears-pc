@@ -61,7 +61,10 @@ body:
     attributes:
       label: Output
       description: >-
-        What the terminal printed, or the end of the build log. On Android: the crash report the app
-        shows at the start after a crash, or, at any time, touch and hold the app's icon and choose
-        Report a problem; then Copy and paste it here.
+        On Windows, Linux and FreeBSD: the text of last-crash.log after a crash, or of last-run.log for
+        anything else. Both are in the save folder: F1 > System > Advanced > Save folder, or
+        %APPDATA%\xenogears on Windows and ~/.local/share/xenogears on Linux and FreeBSD. On Android: the
+        crash report the app shows at the start after a crash, or, at any time, touch and hold the app's
+        icon and choose Report a problem; then Copy and paste it here. If it does not build: the end of
+        the build log.
       render: text

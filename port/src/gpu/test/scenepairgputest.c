@@ -68,7 +68,7 @@ static int render(int n, int offset, int paired, int particles, int dust, Pictur
                   .sun = {0.6f, -0.8f, 0}, .shadow = 0.4f, .top = 0.3f, .shade = 0.5f, .figureLight = 1,
                   .focus = 100, .particles = particles, .particleSize = 1, .particleTime = 1, .particleBox = 250,
                   /* Overlapping puffs from both words of the visibility mask. */
-                  .dustCount = dust ? 33 : 0, .dustSize = 0.5f, .dustCover = 0.9f,
+                  .dustCount = dust ? 33 : 0, .dustSize = 48, .dustCover = 0.9f,
                   .dust = {{-12, 15, 90, 0.3f, 1, 0.2f}, [32] = {15, 20, 95, 0.4f, 1, 0.7f}},
                   .roomRot = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}
     };

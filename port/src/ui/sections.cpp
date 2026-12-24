@@ -2,6 +2,8 @@
 // shows from its module, and a change goes through that module, which
 // writes settings.ini at once and applies it where it can.
 
+// gamedata_noticetest.c includes just the disc text below.
+#ifdef __cplusplus
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 extern "C" int pcFreeCameraEnabled(void); /* port/src/system/freecam.c */
@@ -55,6 +57,7 @@ extern "C" {
 #include "system/env.h"
 #include "system/gamedata.h"
 #include "system/perfectworks.h"
+#include "system/perfectworks_internal.h"
 #include "system/pad.h"
 #include "system/release.h"
 #include "system/settings.h"
@@ -77,8 +80,81 @@ extern "C" {
 #define CAPTURE_TIMEOUT_NS 8000000000ull // a capture gives up after 8 s
 
 namespace menu {
+#endif
+
+// The edition names the disc. Other discs can carry any of the same features.
+typedef struct {
+    const char* title;
+    const char* current;
+    const char* hint;
+    const char* online;
+    const char* parts[PWP_PARTS];
+    int count;
+} DiscMenuText;
+
+static DiscMenuText discMenuText(void) {
+    const PortDataReport* disc = portDataReport();
+    DiscMenuText text = {};
+    if (!disc->changes) return text;
+
+    text.title = disc->mod[0] ? N_("Modified disc: %s.") : N_("Modified disc.");
+    if (!disc->modPlays) {
+        text.online = N_("Your disc is modified: if its mod changes the game, the other player needs the same disc "
+                         "image.");
+    } else if (disc->mod[0]) {
+        text.online = N_("Your disc is %s: the other player needs the same disc image.");
+    } else {
+        text.online = N_("Your disc is modified. The other player needs the same disc image.");
+    }
+
+    // In system/perfectworks_internal.h order.
+    static const char* const partNames[] = {
+        N_("bug fixes"),         N_("battle rules"), N_("no battle flashes"), N_("Basic arena"),
+        N_("arena names"),       N_("fast text"),    N_("Japanese controls"), N_("movie subtitles"),
+        N_("half encounters"),   N_("story mode"),   N_("Drives"),            N_("Gear parts"),
+        N_("Gear shop Ether amp"), N_("names' final s"), N_("battle dialogue"),
+    };
+    for (int p = 0; p < perfectWorksParts() && p < (int)SDL_arraysize(partNames); p++) {
+        if (!perfectWorksPartOnDisc(p)) continue;
+        text.parts[text.count++] = p == PWP_BATTLE_FIXES && !disc->perfectWorks ? N_("battle fixes") : partNames[p];
+    }
+    if (text.count) {
+        text.hint = disc->perfectWorks
+            ? N_("Plays this Perfect Works Build disc as Perfect Works, its features as the port's own code. On "
+                 "this disc: %s. Off: the disc's data on the original game's rules.")
+            : N_("Enables the features detected on this disc (%s) using the port's own code. Off keeps the disc's "
+                 "data and uses the original game's rules.");
+    }
+    if ((disc->perfectWorks || text.count) && perfectWorksSetting()) {
+        text.current = disc->perfectWorks
+            ? N_("It plays as Perfect Works: its data, and its features as the port's own code.")
+            : N_("The port uses the disc's data and implements the detected features (%s) in its own code. "
+                 "It does not run the disc's modified program code.");
+    } else {
+        int code = 0;
+        for (int i = 0; i < disc->changes; i++) code |= disc->change[i].code != 0 || disc->change[i].grown != 0;
+        text.current = code
+            ? N_("Its data plays as the mod made it; its changes to the game's program code do not apply here.")
+            : N_("Its changes are data and play as the mod made them.");
+    }
+    return text;
+}
+
+#ifdef __cplusplus
+const char* onlineDiscText() {
+    return discMenuText().online;
+}
 
 namespace {
+
+std::string discParts(const DiscMenuText& text) {
+    std::string parts;
+    for (int i = 0; i < text.count; i++) {
+        if (i) parts += ", ";
+        parts += tr(text.parts[i]);
+    }
+    return parts;
+}
 
 // ---- layout helpers ---------------------------------------------------------------------
 
@@ -2665,25 +2741,11 @@ void gameplaySection() {
              "Off shows the last four digits. With fixes on, Hob-Jerky, Hob-Meat and Hob-Steak "
              "restore 50, 150 and 500 HP, and the item menu and shop show these amounts in Japanese too.");
     }
-    // Perfect Works Build on the disc (system/perfectworks.h, xg-mrj.4): its features as the port's own code.
+    // Detected features, including those shared with translations.
     if (gameplayModOnDisc()) {
         if (opt::specRow("perfect_works")) {
-            // The parts in system/perfectworks_internal.h's order.
-            static const char* const partNames[] = {
-                N_("bug fixes"),         N_("battle rules"), N_("no battle flashes"), N_("Basic arena"),
-                N_("arena names"),       N_("fast text"),    N_("Japanese controls"), N_("movie subtitles"),
-                N_("half encounters"),   N_("story mode"),   N_("Drives"),            N_("Gear parts"),
-                N_("Gear shop Ether amp"), N_("names' final s"), N_("battle dialogue"),
-            };
-            std::string parts;
-            for (int p = 0; p < perfectWorksParts() && p < (int)IM_ARRAYSIZE(partNames); p++) {
-                if (!perfectWorksPartOnDisc(p)) continue;
-                if (!parts.empty()) parts += ", ";
-                parts += tr(partNames[p]);
-            }
-            hint("Plays this Perfect Works Build disc as Perfect Works, its features as the port's own code. On "
-                 "this disc: %s. Off: the disc's data on the original game's rules.",
-                 parts.c_str());
+            const DiscMenuText text = discMenuText();
+            hint(text.hint, discParts(text).c_str());
         }
         opt::specRow("perfect_works_fixes");
         if (opt::specRow("perfect_works_original_words") && perfectWorksOriginalWords() && !pcWordPicturesRelease())
@@ -3387,21 +3449,12 @@ void systemSection() {
             warning("A 2048-byte ISO image: the movies play with part of their sound filled in. A .cue/.bin image "
                     "of the disc plays all of it.");
         // A modified disc (system/gamedata.h, xg-mrj.4.11): what of its mod plays here.
-        const PortDataReport* disc = portDataReport();
-        if (disc->changes > 0) {
-            bool code = false;
-            for (int i = 0; i < disc->changes; i++) code |= disc->change[i].code != 0 || disc->change[i].grown != 0;
-            char line[512];
-            if (disc->mod[0]) snprintf(line, sizeof line, tr("Modified disc: %s."), disc->mod);
-            else snprintf(line, sizeof line, "%s", tr("Modified disc."));
-            size_t n = strlen(line);
-            snprintf(line + n, sizeof line - n, " %s",
-                     gameplayModOnDisc() && perfectWorksSetting()
-                         ? tr("It plays as Perfect Works: its data, and its features as the port's own code.")
-                     : code ? tr("Its data plays as the mod made it; its changes to the game's program code do not "
-                                 "apply here.")
-                            : tr("Its changes are data and play as the mod made them."));
-            warning("%s", line);
+        const DiscMenuText text = discMenuText();
+        if (text.current) {
+            char title[256], line[2048];
+            snprintf(title, sizeof title, tr(text.title), portDataReport()->mod);
+            snprintf(line, sizeof line, tr(text.current), discParts(text).c_str());
+            warning("%s %s", title, line);
         }
     }
     const char* const otherDiscHint =
@@ -4809,6 +4862,24 @@ void startSearchTestGamepadCapture(int button) {
     startCapture(true, button, 0);
 }
 
+bool searchTestBrowseFolder(int tag, const char* folder) {
+    browseFolder(tag, folder);
+    return browser.want && browser.dir == folder && dialogOpen();
+}
+
+bool searchTestBrowserIdle() {
+    SDL_LockMutex(dialog.lock);
+    const bool idle = !dialog.pending && dialog.ready.empty();
+    SDL_UnlockMutex(dialog.lock);
+    return idle && !browser.open;
+}
+
+void finishSearchTestBrowse() {
+    SDL_DestroyMutex(dialog.lock);
+    dialog = {};
+    browser = {};
+}
+
 void queueSearchTestImport() {
     if (!beginDialog(20)) abort(); // Single save import
     const char* const paths[] = {"ui-search-fixture.mcs", nullptr};
@@ -4853,3 +4924,4 @@ const char* sectionsVulkanDevice() {
 }
 
 } // namespace menu
+#endif // __cplusplus

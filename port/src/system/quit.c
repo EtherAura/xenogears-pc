@@ -67,6 +67,7 @@ void workersShutdown(void) __attribute__((weak)); /* workers.c: the helper threa
 void updateShutdown(void) __attribute__((weak));  /* update/update_check.c (XG_UPDATER): its check's thread */
 
 const char* gpuShutdownStage(void) __attribute__((weak)); /* libgpu.c, absent from standalone tests */
+void crashLogSay(const char* text) __attribute__((weak)); /* crashlog.h; none on Android */
 
 int engineStartAfter(const char* exe); /* engine.c */
 static volatile sig_atomic_t requested; /* 0, or the signal number (-1: the window) */
@@ -78,6 +79,10 @@ static _Atomic(const char*) step = "the game thread reaching a safe point"; /* f
 
 static void say(const char* msg) {
     /* async-signal-safe: no stdio */
+    if (crashLogSay != NULL) {
+        crashLogSay(msg); /* the run's log file too, before an _exit */
+        return;
+    }
     size_t n = 0;
     while (msg[n] != '\0') {
         n++;
@@ -257,6 +262,9 @@ static void shutdownAll(int gpu, int ending) {
     if (ending) {
         quitting = 1;
         fprintf(stderr, "xenogears: quit\n");
+        /* The run's logs and dumps whole before the GPU's shutdown and SDL's: on a busy machine one can
+         * take longer than the watchdog waits, whose _exit writes no stream's last lines (xg-u1u1). */
+        fflush(NULL);
     }
     if (gpu) {
         step = gpuStep;

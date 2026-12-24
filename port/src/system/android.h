@@ -53,6 +53,11 @@ int androidRemovePack(const char* library, const char* name);
 void androidUpdateCheck(SDL_Window* window);
 /* XgActivity's String method() into out ("" when there is none). */
 const char* androidActivityText(const char* method, char* out, size_t size);
+/* The window that the game draws in, now, with a reference of the caller's own: it stays valid until
+ * androidWindowRelease even when the activity's thread destroys the surface meanwhile. NULL when there
+ * is none (something covers the app). */
+struct ANativeWindow* androidWindowHold(void);
+void androidWindowRelease(struct ANativeWindow* window);
 /* A file the activity opened is read through its descriptor's path, /proc/self/fd/FD: that
  * path as the file's name (the loader's XG_ANDROID_NAME_<FD>, from "--image FD:NAME"), for
  * the settings menu. Other paths, and descriptors with no name, as they are. */

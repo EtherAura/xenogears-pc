@@ -218,7 +218,7 @@ int interpFrameWords(InterpFrame* f, const uint32_t* words, uint32_t count, uint
     memcpy(f->pixels+f->pixelCount,words,(size_t)count*sizeof(*words)); f->pixelCount += count; return 1;
 }
 
-int interpFrameDraw(InterpFrame* f, const HiVertex* v, int count, uint64_t object, uint64_t face, uint64_t material) {
+static int frameDraw(InterpFrame* f, const HiVertex* v, int count, uint64_t object, uint64_t face, uint64_t material, int outside) {
     if (!v || !f->valid || count <= 0 || count % 3 || count > INTERP_MAX_VERTICES ||
         !room((void**)&f->vertices, &f->vertexCapacity, f->vertexCount + (uint32_t)count,
               INTERP_MAX_VERTICES, sizeof(*v)) ||
@@ -230,13 +230,26 @@ int interpFrameDraw(InterpFrame* f, const HiVertex* v, int count, uint64_t objec
     if (object) {
         if (!f->lookup) f->lookup = calloc(LOOKUP_SIZE, sizeof(*f->lookup));
         uint32_t* p = drawSlot(f, object, face);
-        if (!p || *p) { interpFrameReject(f, p ? "duplicate-face" : "identity-capacity"); return 0; }
+        InterpDraw* other = p && *p ? &f->draws[*p - 1] : NULL;
+        if (outside && (!p || other)) return 0;
+        if (other && other->outside) other->object = 0; /* the view's own face takes the identity */
+        else if (!p || other) { interpFrameReject(f, p ? "duplicate-face" : "identity-capacity"); return 0; }
         *p = f->drawCount + 1;
     }
-    f->draws[f->drawCount++] = (InterpDraw){.object = object, .face = face, .material = material,
+    f->draws[f->drawCount++] = (InterpDraw){.object = object, .face = face, .material = material, .outside = outside,
                                           .first = f->vertexCount, .count = (uint32_t)count};
     f->vertexCount += (uint32_t)count;
     return 1;
+}
+int interpFrameDraw(InterpFrame* f, const HiVertex* v, int count, uint64_t object, uint64_t face, uint64_t material) {
+    return frameDraw(f, v, count, object, face, material, 0);
+}
+int interpFrameEdgeRoom(const InterpFrame* f) {
+    return f->vertexCount < INTERP_MAX_VERTICES / 4 * 3 && f->drawCount < INTERP_MAX_DRAWS / 4 * 3 &&
+           f->pixelCount < INTERP_MAX_PIXELS / 4 * 3;
+}
+int interpFrameEdgeDraw(InterpFrame* f, const HiVertex* v, int count, uint64_t object, uint64_t face, uint64_t material) {
+    return object && interpFrameEdgeRoom(f) && frameDraw(f, v, count, object, face, material, 1);
 }
 void interpFrameGearDraw(InterpFrame* f, unsigned gear, unsigned bone, const InterpGearVertex* vertices) {
     InterpDraw* draw = &f->draws[f->drawCount - 1];
@@ -256,7 +269,7 @@ void interpFramePlacement(InterpFrame* f, float x, float y, float z) {
     if (!f->anchors) f->anchors = calloc(LOOKUP_SIZE, sizeof(*f->anchors));
     uint32_t* slot = anchorSlot(f, d->object);
     if (!slot) { interpFrameReject(f, "identity-capacity"); return; }
-    if (!*slot) *slot = f->drawCount;
+    if (!*slot || (f->draws[*slot - 1].outside && !d->outside)) *slot = f->drawCount;
 }
 
 int interpFramePixels(InterpFrame* f, const uint8_t* rgba, size_t count, uint32_t* offset) {
@@ -392,7 +405,7 @@ int interpSampleEqual(const InterpFrame* f, uint32_t offset, uint32_t format, co
 static const char* continuous(const HiVertex* a, const HiVertex* b, int w, int h, int transition, int terrain) {
     if (!isfinite(a->x) || !isfinite(a->y) || !isfinite(a->w) ||
         !isfinite(b->x) || !isfinite(b->y) || !isfinite(b->w) || a->w <= 0 || b->w <= 0) return "invalid-projection";
-    if (fabsf(a->x - b->x) > 32 || fabsf(a->y - b->y) > 32) return "motion-bound";
+    if (fabsf(a->x - b->x) > INTERP_MOTION || fabsf(a->y - b->y) > INTERP_MOTION) return "motion-bound";
     (void)w; (void)h; /* Replay clips each fragment to the owned viewport. */
     return a->u == b->u && a->v == b->v &&
            a->mode == b->mode && (terrain ? (a->tex & 0xFFFFu) == (b->tex & 0xFFFFu) : a->tex == b->tex) && a->texWindow == b->texWindow &&
@@ -426,7 +439,7 @@ static const char* placementMismatch(const InterpDraw* a, const InterpDraw* b) {
     for (int k = 0; k < 3; k++)
         if (!isfinite(a->anchor[k]) || !isfinite(b->anchor[k])) return "invalid-projection";
     if (a->anchor[2] <= 0 || b->anchor[2] <= 0) return "invalid-projection";
-    if (fabsf(a->anchor[0] - b->anchor[0]) > 32 || fabsf(a->anchor[1] - b->anchor[1]) > 32) return "motion-bound";
+    if (fabsf(a->anchor[0] - b->anchor[0]) > INTERP_MOTION || fabsf(a->anchor[1] - b->anchor[1]) > INTERP_MOTION) return "motion-bound";
     return NULL;
 }
 
@@ -463,18 +476,18 @@ const char* interpFramesMismatch(const InterpFrame* a, const InterpFrame* b) {
     const char* discontinuity = NULL;
     for (uint32_t i = 0; i < a->drawCount; i++) {
         const InterpDraw* x = &a->draws[i];
-        if (!x->object) continue;
+        if (!x->object || x->outside) continue;
         const InterpDraw* y = findDraw(b, x);
         if (x->placement) {
             y = findAnchor(b, x->object);
-            if (y && y->placement) {
+            if (y && y->placement && !y->outside) {
                 const char* reason = placementMismatch(x, y);
                 if (reason) { discontinuities++; if (!discontinuity) discontinuity = reason; }
                 geometry++;
             }
             continue;
         }
-        if (!y) continue; /* visibility changes are local authored steps */
+        if (!y || y->outside) continue; /* visibility changes are local authored steps */
         geometry++;
         if (x->count != y->count) continue;
         for (uint32_t k = 0; k < x->count; k++) {
@@ -570,7 +583,7 @@ uint32_t interpFramesMotionKinds(const InterpFrame* a, const InterpFrame* b) {
         const InterpDraw* x = &a->draws[i];
         if (!x->object || x->gear || x->kind == PC_INTERP_HELD) continue;
         const InterpDraw* y = partner(b, x);
-        if (interpDrawMismatch(a, b, i)) continue;
+        if (interpDrawMismatch(a, b, i) || (x->outside && y->outside)) continue;
         if (x->placement) {
             if (memcmp(x->anchor, y->anchor, sizeof(x->anchor)) && (unsigned)x->kind < 32) kinds |= 1u << x->kind;
             continue;

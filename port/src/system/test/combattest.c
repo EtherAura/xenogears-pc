@@ -52,6 +52,7 @@ sBattleVisualEntity battleVisualEntities[11];
 sBattleSlotLayout battleSlotLayout[32];
 sApStruct apConfigArray[11];
 u8 healWhileOnGear;
+u16 allPlayerCharacterBitmask;
 u16 bitmaskCharacter[16] = {1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768};
 void applyChangeToHpOrMp(u8);
 BattleSlotTicks battleSlotStatusVar0;
@@ -71,6 +72,28 @@ u8 numValidTarget;
 u8 getEntityToFace(u8 attacker);
 u8 selectNewSlotByDirection(u8 inputSlot, u8 direction);
 void removeBattleCursorDuringAttack(u8 attacker);
+u8 executeMonsterScriptUpper(sBattleScriptExecutionContext*, u8);
+void skipScriptIfFalse(sBattleScriptExecutionContext*);
+void monsterBattleOpcode_selectRandomPC(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_selectRandPCByStat(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_selectAnyPCByStat(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_selectRandomHiddenEnemy(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_selectNextReadyPC(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_selectNextReadyEnemy(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_selectLowestHpPC(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_selectLowestHpEnemy(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_selectLowestHpGearPC(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_selectLowestHpGearEnemy(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_countAlivePCs(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_countAliveEnemies(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_countPCsInRow(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_countEnemiesInRow(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_countPCsSameRow(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_countEnemiesSameRow(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_getAlivePCsMask(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_getAliveEnemiesMask(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_getPCsSameRowMask(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_getEnemiesSameRowMask(sBattleScriptExecutionContext*, u8);
 
 /* Presentation calls on a selector cancel, counted only while a case arms the trace. */
 typedef struct {
@@ -171,6 +194,220 @@ void __wrap_loadImageSync(RECT* rect, void* data) { (void)rect; (void)data; abor
 s32 __wrap_battleSetupStringInPolyFT4Large(s32 character, POLY_FT4 (*polys)[2], s16 x, s16 y) {
     (void)character; (void)polys; (void)x; (void)y;
     abort();
+}
+
+/* Exercise enemy actions without moving a model or drawing text. */
+void executeBattleCode(u8 entity);
+void executeBattleCode_performAttack(u8 entity, u8 idx, u8 target);
+void executeBattleCode_setByteStat(u8 entity, u8 idx, u8 target);
+void executeBattleCode_addByteStat(u8 entity, u8 idx, u8 target);
+void executeBattleCode_setWordStat(u8 entity, u8 idx, u8 target);
+void executeBattleCode_addWordStat(u8 entity, u8 idx, u8 target);
+s32* pRunningOnDTL;
+u16 entitiesHitInCurrentAttackBF[1];
+u8 battleTickMain_var0;
+sMonsterTurnDisplay previousEntityTurn;
+
+typedef struct {
+    unsigned resolutions, damageCalls;
+    u16 hitMask, requestedMask, animation;
+    u8 actor, attackIndex, damageIndex;
+} EnemyAttackTrace;
+static EnemyAttackTrace* enemyAttackTrace;
+
+void __wrap_performAttackSub3(u8 actor, u16 mask, u16 animation) {
+    EnemyAttackTrace* trace = enemyAttackTrace;
+    if (!trace) abort();
+    trace->resolutions++;
+    trace->actor = actor;
+    trace->requestedMask = mask;
+    trace->animation = animation;
+    trace->attackIndex = battleVar2->m2DC_attackIndex;
+    entitiesHitInCurrentAttackBF[0] = trace->hitMask;
+}
+
+void __wrap_performAttackSub6(u8 index) {
+    EnemyAttackTrace* trace = enemyAttackTrace;
+    if (!trace) abort();
+    trace->damageCalls++;
+    trace->damageIndex = index;
+    /* Only mark damage after resolution and while this slot is still current. */
+    if (trace->resolutions == 1 && index == battleVar2->m2DA_indexInBattleVar48 &&
+        index < sizeof(battleCurrentDamages) / sizeof(battleCurrentDamages[0])) {
+        battleCurrentDamages[index].m0_damageValue[0] = 1234;
+    }
+}
+
+void __wrap_moveEntityToOtherEntity(u8 actor, u8 target) { (void)actor; (void)target; abort(); }
+void __wrap_moveEntityToShootEntity(u8 actor, u8 target) { (void)actor; (void)target; abort(); }
+u8* pcVersusMoveText(int entity, int idx) { (void)entity; (void)idx; abort(); }
+s32 DrawSync(s32 mode) { (void)mode; abort(); }
+void logToScreen(const char* fmt, ...) { (void)fmt; abort(); }
+
+typedef struct {
+    unsigned jumps, cameras;
+    u8 actors[2], targets[2];
+    s32 masks[2];
+} EnemyTurnTrace;
+static EnemyTurnTrace* enemyTurnTrace;
+
+s32 __wrap_initJumpData(u8 actor, u8 target) {
+    if (!enemyTurnTrace) abort();
+    unsigned i = enemyTurnTrace->jumps++;
+    if (i < 2) {
+        enemyTurnTrace->actors[i] = actor;
+        enemyTurnTrace->targets[i] = target;
+    }
+    return 0;
+}
+
+static int checkEnemyTurns(const EnemyTurnTrace* trace) {
+    enum { ACTOR = 5 };
+    const u8 types[] = {3, 4, 14, 15};
+    const struct {
+        u8 animation;
+        u16 param, mask;
+    } expected[] = {
+        {0xFD, 1, 6}, {0xFD, 1, 0},
+        {0xFC, 0x8123, 0x102}, {0x23, 0x8123, 0x103},
+        {0xF7, 0x23, 0x104}, {0xF6, 0x8123, 0x203},
+    };
+
+    memset(battleScriptContext, 0, sizeof(battleScriptContext));
+    memset(battleCurrentDamages, 0, sizeof(battleCurrentDamages));
+    battleScriptContext[0] = (sBattleScriptContext){ .m0_attackType = 2, .m4_valueLow = 1, .m6_mask = 6 };
+    battleScriptContext[1] = (sBattleScriptContext){ .m0_attackType = 2, .m4_valueLow = 1, .m6_mask = 0 };
+    /* Type zero leaves a gap. Only the special animation copies its mask over the seed. */
+    for (int i = 0; i < 4; i++) {
+        battleScriptContext[28 + i] = (sBattleScriptContext){
+            .m0_attackType = types[i], .m2_animationId = 7, .m4_valueLow = 0x23,
+            .m5_valueHigh = 0x81, .m6_mask = 0x200 + i,
+        };
+    }
+    for (int i = 0; i < 6; i++) battleCurrentDamages[i].m16_targetBitMask = 0x100 + i;
+
+    executeBattleCode(ACTOR);
+    CHECK(battleVar2->m2DA_indexInBattleVar48 == 6);
+    CHECK(trace->jumps == 2);
+    CHECK(trace->actors[0] == ACTOR && trace->actors[1] == ACTOR);
+    CHECK(trace->targets[0] == 1 && trace->targets[1] == 0);
+    CHECK(trace->cameras == 2);
+    CHECK(trace->masks[0] == 0x26 && trace->masks[1] == 0x20);
+    for (int i = 0; i < 6; i++) {
+        const sBattleVar48* entry = &battleCurrentDamages[i];
+        CHECK(entry->m23_battleEntityIndex == ACTOR);
+        CHECK(entry->m47_battleAnimationToPlay == expected[i].animation);
+        CHECK((u16)entry->m3A_animationParam == expected[i].param);
+        CHECK(entry->m16_targetBitMask == expected[i].mask);
+    }
+
+    /* An empty turn still resets all four arrays at the current queue index. */
+    memset(battleScriptContext, 0, sizeof(battleScriptContext));
+    sBattleVar48* current = &battleCurrentDamages[6];
+    memset(current, 0x5A, sizeof(*current));
+    executeBattleCode(ACTOR);
+    CHECK(battleVar2->m2DA_indexInBattleVar48 == 6);
+    CHECK(trace->jumps == 2 && trace->cameras == 2);
+    for (int i = 0; i < 11; i++) {
+        CHECK(current->m0_damageValue[i] == 0);
+        CHECK(current->m18_damageType[i] == 0xFF);
+        CHECK(current->m24_totalDamages[i] == 0);
+        CHECK(current->m3C_totalDamageColors[i] == 0xFF);
+    }
+    return 0;
+}
+
+static int enemyTurns(void) {
+    sBattleScriptContext savedScript[32];
+    sBattleVar48 savedDamages[32];
+    sBattleVar2 vars = {0};
+    sBattleVar2* savedVars = battleVar2;
+    s32 dtl = -1;
+    s32* savedDTL = pRunningOnDTL;
+    EnemyTurnTrace trace = {0};
+    EnemyTurnTrace* savedTrace = enemyTurnTrace;
+    memcpy(savedScript, battleScriptContext, sizeof(savedScript));
+    memcpy(savedDamages, battleCurrentDamages, sizeof(savedDamages));
+    battleVar2 = &vars;
+    pRunningOnDTL = &dtl;
+    enemyTurnTrace = &trace;
+
+    int failed = checkEnemyTurns(&trace);
+
+    enemyTurnTrace = savedTrace;
+    pRunningOnDTL = savedDTL;
+    battleVar2 = savedVars;
+    memcpy(battleCurrentDamages, savedDamages, sizeof(savedDamages));
+    memcpy(battleScriptContext, savedScript, sizeof(savedScript));
+    return failed;
+}
+
+static int checkEnemyAttack(const EnemyAttackTrace* trace, u16 firstMask, u16 expectedFirstMask) {
+    enum { ACTOR = 5, IDX = 7, OPERAND = 9, ANIMATION = 0x32, QUEUE = 4 };
+    sBattleVar48 expected[QUEUE];
+    memset(battleScriptContext, 0, sizeof(battleScriptContext));
+    battleScriptContext[IDX] = (sBattleScriptContext){
+        .m0_attackType = 1, .m1_operand = OPERAND, .m2_animationId = ANIMATION, .m3_nameIndex = 0,
+        .m4_valueLow = 0x23, .m5_valueHigh = 0x81, .m6_mask = 6,
+    };
+
+    /* A leading animation puts the first approach away from slot zero. */
+    memset(expected, 0x5A, sizeof(expected));
+    expected[0].m47_battleAnimationToPlay = 0xFC;
+    expected[0].m16_targetBitMask = 0x100;
+    expected[1].m47_battleAnimationToPlay = 0xFD;
+    expected[1].m16_targetBitMask = firstMask;
+    expected[2].m47_battleAnimationToPlay = 0x23;
+    expected[2].m16_targetBitMask = 0x40;
+    expected[3].m47_battleAnimationToPlay = 0xFD;
+    expected[3].m16_targetBitMask = 0x80;
+    memset(battleCurrentDamages, 0, sizeof(battleCurrentDamages));
+    memcpy(battleCurrentDamages, expected, sizeof(expected));
+    expected[1].m16_targetBitMask = expectedFirstMask;
+    battleVar2->m2DA_indexInBattleVar48 = QUEUE;
+    entitiesHitInCurrentAttackBF[0] = 0;
+
+    executeBattleCode_performAttack(ACTOR, IDX, 1);
+    CHECK(trace->resolutions == 1);
+    CHECK(trace->actor == ACTOR);
+    CHECK(trace->requestedMask == 6);
+    CHECK(trace->animation == ANIMATION);
+    CHECK(trace->attackIndex == OPERAND + 1);
+    CHECK(trace->damageCalls == 1);
+    CHECK(trace->damageIndex == QUEUE);
+    CHECK(battleVar2->m2DA_indexInBattleVar48 == QUEUE + 1);
+    CHECK(memcmp(battleCurrentDamages, expected, sizeof(expected)) == 0);
+
+    const sBattleVar48* strike = &battleCurrentDamages[QUEUE];
+    CHECK(strike->m0_damageValue[0] == 1234);
+    CHECK(strike->m23_battleEntityIndex == ACTOR);
+    CHECK(strike->m16_targetBitMask == trace->hitMask);
+    CHECK(strike->m47_battleAnimationToPlay == ANIMATION);
+    CHECK((u16)strike->m3A_animationParam == 0x8123);
+    return 0;
+}
+
+static int enemyAttack(u16 hitMask, u16 firstMask, u16 expectedFirstMask) {
+    sBattleScriptContext savedScript[32];
+    sBattleVar48 savedDamages[32];
+    sBattleVar2 vars = {0};
+    sBattleVar2* savedVars = battleVar2;
+    u16 savedHitMask = entitiesHitInCurrentAttackBF[0];
+    EnemyAttackTrace trace = { .hitMask = hitMask };
+    EnemyAttackTrace* savedTrace = enemyAttackTrace;
+    memcpy(savedScript, battleScriptContext, sizeof(savedScript));
+    memcpy(savedDamages, battleCurrentDamages, sizeof(savedDamages));
+    battleVar2 = &vars;
+    enemyAttackTrace = &trace;
+
+    int failed = checkEnemyAttack(&trace, firstMask, expectedFirstMask);
+
+    enemyAttackTrace = savedTrace;
+    entitiesHitInCurrentAttackBF[0] = savedHitMask;
+    battleVar2 = savedVars;
+    memcpy(battleCurrentDamages, savedDamages, sizeof(savedDamages));
+    memcpy(battleScriptContext, savedScript, sizeof(savedScript));
+    return failed;
 }
 
 static int defendEscapeGate(u8 escapeEntry, u8 expectedMenu, unsigned expectedSounds, u8 expectedSound) {
@@ -321,7 +558,17 @@ static s32 cameraMask;
 static u16 previousBlinkMask;
 static s32 previousCameraMask;
 void updateCharacterBlinkingTask(u16 mask) { previousBlinkMask = blinkMask; blinkMask = mask; }
-void setCameraVisibleEntities(s32 mask) { previousCameraMask = cameraMask; cameraMask = mask; }
+void setCameraVisibleEntities(s32 mask) {
+#ifdef PLATFORM_PC
+    if (enemyTurnTrace) {
+        unsigned i = enemyTurnTrace->cameras++;
+        if (i < 2) enemyTurnTrace->masks[i] = mask;
+        return;
+    }
+#endif
+    previousCameraMask = cameraMask;
+    cameraMask = mask;
+}
 void __wrap_removeBillyWindow(u8 entity, u8 mode) {
     if (!selectorCancelTrace) return;
     selectorCancelTrace->windowCleanups++;
@@ -378,6 +625,7 @@ static unsigned targetChoiceScriptLength;
 void __wrap_battleRenderDebugAndMain(void) {
     int button;
 
+    if (enemyTurnTrace) abort();
     if (targetChoiceScript) {
         if (targetChoiceReads >= targetChoiceScriptLength) {
             fputs("Battle target input pump read past its script\n", stderr);
@@ -1392,6 +1640,268 @@ static int escapeConfirmation(int roll, u8 expectedResult, u16 expectedHp, u16 e
 }
 #endif
 
+enum { MONSTER = 1, CASTER = MONSTER + 3 };
+typedef void (*MonsterOpcode)(sBattleScriptExecutionContext*, u8);
+
+typedef struct {
+    const u8* rolls;
+    size_t count, used;
+    s32 max;
+} TargetRolls;
+static TargetRolls targetRolls;
+
+/* A fallback roll could leave the PC selector retrying the same slot forever. */
+u8 randomInRange(s32 min, s32 max) {
+    if (targetRolls.used >= targetRolls.count || min != 0 || max != targetRolls.max) {
+        fprintf(stderr, "unexpected randomInRange(%d, %d) after %zu of %zu rolls for 0..%d\n",
+                min, max, targetRolls.used, targetRolls.count, targetRolls.max);
+        abort();
+    }
+    return targetRolls.rolls[targetRolls.used++];
+}
+
+static u16 scriptMask(MonsterOpcode opcode, u8 monster, u8 operand) {
+    u8 script[4] = {0, 5, operand, 0};
+    sBattleScriptExecutionContext ctx = { .m0_scriptPtr = script };
+    u16* result = &monstersScriptsEntities[monster].m20_s16Vars[script[1]];
+
+    *result = 0xa5a5;
+    opcode(&ctx, monster);
+    return *result;
+}
+
+static u16 scriptTarget(MonsterOpcode selectTarget, u8 monster) {
+    return scriptMask(selectTarget, monster, 0);
+}
+
+static u8 scriptCount(MonsterOpcode opcode, u8 monster, u8 operand) {
+    u8 script[4] = {0, 5, operand, 0};
+    sBattleScriptExecutionContext ctx = { .m0_scriptPtr = script };
+    u8* result = &monstersScriptsEntities[monster].m30_s8Vars[script[1]];
+
+    *result = 0xa5;
+    opcode(&ctx, monster);
+    return *result;
+}
+
+static int checkScriptTargets(void) {
+    const u8 slots[] = {1, 2, 3, CASTER, 10};
+    sBattleEntity* entities = battleEntities.m0_entities;
+    u8* filled = isBattleSlotFilled.m0_isBattleSlotFilled;
+    s16* ticks = battleSlotStatusVar0.m16_numTicksBeforeReady;
+
+    for (size_t i = 0; i < sizeof(slots) / sizeof(slots[0]); i++) {
+        int slot = slots[i];
+        filled[slot] = 1;
+        ticks[slot] = 8;
+        entities[slot].m0_base.m4C_HP = 50;
+    }
+    /* Ties go to the later slot. Only the readiness search skips the caster. */
+    ticks[CASTER] = 1;
+    entities[CASTER].m0_base.m4C_HP = 5;
+    CHECK(scriptTarget(monsterBattleOpcode_selectNextReadyPC, MONSTER) == 0x4);
+    CHECK(scriptTarget(monsterBattleOpcode_selectNextReadyEnemy, MONSTER) == 0x400);
+    CHECK(scriptTarget(monsterBattleOpcode_selectLowestHpPC, MONSTER) == 0x4);
+    CHECK(scriptTarget(monsterBattleOpcode_selectLowestHpEnemy, MONSTER) == 0x10);
+
+    /* Reverse the HP ordering in Gear. The caster stays on foot. */
+    apConfigArray[1].m1_gearState = apConfigArray[2].m1_gearState = 1;
+    apConfigArray[3].m1_gearState = apConfigArray[10].m1_gearState = 1;
+    entities[1].m0_base.m4C_HP = entities[3].m0_base.m4C_HP = 10;
+    entities[2].m0_base.m4C_HP = entities[10].m0_base.m4C_HP = 30;
+    entities[1].mA4_gear.m60_hp = entities[3].mA4_gear.m60_hp = 70000;
+    entities[2].mA4_gear.m60_hp = entities[10].mA4_gear.m60_hp = 60000;
+    CHECK(scriptTarget(monsterBattleOpcode_selectLowestHpGearPC, MONSTER) == 0x4);
+    CHECK(scriptTarget(monsterBattleOpcode_selectLowestHpGearEnemy, MONSTER) == 0x8);
+
+    /* With no eligible slot, each selector still writes the slot-zero mask. */
+    memset(filled, 0, sizeof(isBattleSlotFilled.m0_isBattleSlotFilled));
+    CHECK(scriptTarget(monsterBattleOpcode_selectNextReadyPC, MONSTER) == 0x1);
+    CHECK(scriptTarget(monsterBattleOpcode_selectNextReadyEnemy, MONSTER) == 0x1);
+    CHECK(scriptTarget(monsterBattleOpcode_selectLowestHpPC, MONSTER) == 0x1);
+    CHECK(scriptTarget(monsterBattleOpcode_selectLowestHpEnemy, MONSTER) == 0x1);
+    CHECK(scriptTarget(monsterBattleOpcode_selectLowestHpGearPC, MONSTER) == 0x1);
+    CHECK(scriptTarget(monsterBattleOpcode_selectLowestHpGearEnemy, MONSTER) == 0x1);
+    return 0;
+}
+
+static int checkRandomTargets(void) {
+    static const u8 retry[] = {0, 0, 1, 2};
+    static const u8 hiddenFirst[] = {2, 0};
+    static const u8 onlyCandidate[] = {0};
+    const TargetRolls single = { .rolls = onlyCandidate, .count = sizeof(onlyCandidate), .max = 0 };
+    sBattleEntity* entities = battleEntities.m0_entities;
+    u8* filled = isBattleSlotFilled.m0_isBattleSlotFilled;
+    u16* words = monstersScriptsEntities[MONSTER].m20_s16Vars;
+    u8 script[] = {0, 3, 2, 5};
+    sBattleScriptExecutionContext ctx = { .m0_scriptPtr = script };
+
+    filled[0] = filled[1] = filled[2] = 1;
+    entities[0].m0_base.m84_statusFlags2[0] = 0x20;
+    apConfigArray[1].m1_gearState = 1;
+    battleVisualEntities[2].m3_hidden = 1;
+
+    /* Repeating slot 0 still leaves two distinct PCs to test. */
+    targetRolls = (TargetRolls){ .rolls = retry, .count = sizeof(retry), .max = 2 };
+    CHECK(scriptMask(monsterBattleOpcode_selectRandomPC, MONSTER, 0) == 0);
+    CHECK(targetRolls.used == 4);
+
+    /* The flag admits slot 0 with status 0x20. Hidden slot 2 stays ineligible. */
+    targetRolls = (TargetRolls){ .rolls = hiddenFirst, .count = sizeof(hiddenFirst), .max = 2 };
+    CHECK(scriptMask(monsterBattleOpcode_selectRandomPC, MONSTER, 1) == 0x1);
+    CHECK(targetRolls.used == 2);
+
+    /* Both PCs match field 3. Only the Any selector accepts slot 0. */
+    entities[0].m0_base.m7C_statusFlags[1] = entities[2].m0_base.m7C_statusFlags[1] = 4;
+    words[5] = 12;
+    words[2] = 0xa5a5;
+    targetRolls = (TargetRolls){0};
+    monsterBattleOpcode_selectRandPCByStat(&ctx, MONSTER);
+    CHECK(words[2] == 0);
+    CHECK(words[5] == 12);
+    CHECK(targetRolls.used == 0);
+
+    words[2] = 0xa5a5;
+    targetRolls = single;
+    monsterBattleOpcode_selectAnyPCByStat(&ctx, MONSTER);
+    CHECK(words[2] == 0x1);
+    CHECK(words[5] == 12);
+    CHECK(targetRolls.used == 1);
+
+    /* Hidden enemy selection requires bit 0x80 even when status 0x20 is allowed. */
+    filled[3] = filled[10] = 1;
+    battleVisualEntities[3].m3_hidden = 1;
+    battleVisualEntities[10].m3_hidden = 0x80;
+    entities[10].m0_base.m84_statusFlags2[0] = 0x20;
+    targetRolls = (TargetRolls){0};
+    CHECK(scriptMask(monsterBattleOpcode_selectRandomHiddenEnemy, MONSTER, 0) == 0);
+    CHECK(targetRolls.used == 0);
+
+    targetRolls = single;
+    CHECK(scriptMask(monsterBattleOpcode_selectRandomHiddenEnemy, MONSTER, 1) == 0x400);
+    CHECK(targetRolls.used == 1);
+    return 0;
+}
+
+static int checkScriptRows(void) {
+    enum { ROW_A = 2, ROW_B = 3, REFERENCE = 6 };
+    u8* filled = isBattleSlotFilled.m0_isBattleSlotFilled;
+    u16* reference = &monstersScriptsEntities[MONSTER].m20_s16Vars[REFERENCE];
+
+    for (int i = 0; i < 11; i++) battleVisualEntities[i].m0_positionSlot = ROW_A;
+    battleVisualEntities[CASTER].m0_positionSlot = ROW_B;
+    filled[0] = filled[2] = filled[3] = filled[CASTER] = filled[10] = 1;
+    battleVisualEntities[2].m3_hidden = 1;
+    apConfigArray[3].m1_gearState = 1;
+    battleEntities.m0_entities[3].m0_base.m7C_statusFlags[0] = 0x0002;
+    battleEntities.m0_entities[CASTER].m0_base.m84_statusFlags2[0] = 0x20;
+    *reference = 0x11; /* Slot 0 selects row A before the caster in row B. */
+
+    /* The alive PC count includes empty slot 1 and hidden slot 2. */
+    CHECK(scriptCount(monsterBattleOpcode_countAlivePCs, MONSTER, 0) == 3);
+    CHECK(scriptCount(monsterBattleOpcode_countAliveEnemies, MONSTER, 0) == 3);
+    CHECK(scriptMask(monsterBattleOpcode_getAlivePCsMask, MONSTER, 0) == 0x1);
+    CHECK(scriptMask(monsterBattleOpcode_getAliveEnemiesMask, MONSTER, 0) == 0x418);
+    CHECK(scriptMask(monsterBattleOpcode_getAlivePCsMask, MONSTER, 1) == 0);
+    CHECK(scriptMask(monsterBattleOpcode_getAliveEnemiesMask, MONSTER, 1) == 0x8);
+    CHECK(scriptMask(monsterBattleOpcode_getAlivePCsMask, MONSTER, 2) == 0x1);
+    CHECK(scriptMask(monsterBattleOpcode_getAliveEnemiesMask, MONSTER, 2) == 0x410);
+
+    /* Status 0x0002 excludes slot 3 from row counts but leaves its mask bit set. */
+    CHECK(scriptCount(monsterBattleOpcode_countPCsInRow, MONSTER, ROW_A) == 1);
+    CHECK(scriptCount(monsterBattleOpcode_countEnemiesInRow, MONSTER, ROW_A) == 1);
+    CHECK(scriptCount(monsterBattleOpcode_countPCsSameRow, MONSTER, REFERENCE) == 1);
+    CHECK(scriptCount(monsterBattleOpcode_countEnemiesSameRow, MONSTER, REFERENCE) == 1);
+    CHECK(scriptMask(monsterBattleOpcode_getPCsSameRowMask, MONSTER, REFERENCE) == 0x1);
+    CHECK(scriptMask(monsterBattleOpcode_getEnemiesSameRowMask, MONSTER, REFERENCE) == 0x408);
+    CHECK(*reference == 0x11);
+    return 0;
+}
+
+static int checkScriptConditions(void) {
+    enum { NEG_VAR = 1, POS_VAR = 2, WORD_VAR = 5 };
+    sBattleScriptEntity* monster = &monstersScriptsEntities[MONSTER];
+    u8 branch[] = {
+        0x94, NEG_VAR, POS_VAR, 0,
+        0x80, 0, 0, 0,
+        0x04, 0, 0, 0,
+        0x05, 0, 0, 0,
+        0xf0, 0, 0, 0,
+        0x9a, 0, 0, 0,
+        0x04, 0, 0, 0,
+    };
+    u8 group[] = {
+        0x99, 0, 0, 0,
+        0x82, WORD_VAR, 0x34, 0x12,
+        0x94, NEG_VAR, POS_VAR, 0,
+        0x04, 0, 0, 0,
+    };
+    u8 unlisted[] = {0xa0, 0, 0, 0, 0x04, 0, 0, 0};
+
+    /* The dword comparison is unsigned. A false branch skips every action through 0xf0. */
+    monster->m10_s32Vars[NEG_VAR] = -1;
+    monster->m10_s32Vars[POS_VAR] = 1;
+    sBattleScriptExecutionContext forward = { .m0_scriptPtr = branch };
+    CHECK(executeMonsterScriptUpper(&forward, MONSTER) == 0);
+    CHECK(forward.m0_scriptPtr == branch + 4);
+    CHECK(*forward.m0_scriptPtr == 0x80);
+    skipScriptIfFalse(&forward);
+    CHECK(forward.m0_scriptPtr == branch + 20);
+    CHECK(*forward.m0_scriptPtr == 0x9a);
+
+    branch[1] = POS_VAR;
+    branch[2] = NEG_VAR;
+    sBattleScriptExecutionContext reverse = { .m0_scriptPtr = branch };
+    CHECK(executeMonsterScriptUpper(&reverse, MONSTER) == 1);
+    CHECK(reverse.m0_scriptPtr == branch + 4);
+
+    /* The group keeps the first condition's success across the false comparison. */
+    monster->m20_s16Vars[WORD_VAR] = 0x1234;
+    sBattleScriptExecutionContext equal = { .m0_scriptPtr = group };
+    CHECK(executeMonsterScriptUpper(&equal, MONSTER) == 1);
+    CHECK(equal.m0_scriptPtr == group + 12);
+
+    monster->m20_s16Vars[WORD_VAR] = 0x1334;
+    sBattleScriptExecutionContext unequal = { .m0_scriptPtr = group };
+    CHECK(executeMonsterScriptUpper(&unequal, MONSTER) == 0);
+    CHECK(unequal.m0_scriptPtr == group + 12);
+
+    sBattleScriptExecutionContext unknown = { .m0_scriptPtr = unlisted };
+    CHECK(executeMonsterScriptUpper(&unknown, MONSTER) == 0);
+    CHECK(unknown.m0_scriptPtr == unlisted + 4);
+    return 0;
+}
+
+static int scriptTargets(int (*check)(void)) {
+    sBattleScriptEntity savedScript = monstersScriptsEntities[MONSTER];
+    TargetRolls savedRolls = targetRolls;
+    sBattleEntity savedEntities[11];
+    sBattleVisualEntity savedVisuals[11];
+    sApStruct savedConfig[11];
+    u8 savedFilled[11];
+    BattleSlotTicks savedTicks = battleSlotStatusVar0;
+    memcpy(savedEntities, battleEntities.m0_entities, sizeof(savedEntities));
+    memcpy(savedVisuals, battleVisualEntities, sizeof(savedVisuals));
+    memcpy(savedConfig, apConfigArray, sizeof(savedConfig));
+    memcpy(savedFilled, isBattleSlotFilled.m0_isBattleSlotFilled, sizeof(savedFilled));
+
+    memset(battleEntities.m0_entities, 0, sizeof(savedEntities));
+    memset(battleVisualEntities, 0, sizeof(savedVisuals));
+    memset(apConfigArray, 0, sizeof(savedConfig));
+    memset(isBattleSlotFilled.m0_isBattleSlotFilled, 0, sizeof(savedFilled));
+    memset(&battleSlotStatusVar0, 0, sizeof(battleSlotStatusVar0));
+    int failed = check();
+
+    targetRolls = savedRolls;
+    monstersScriptsEntities[MONSTER] = savedScript;
+    battleSlotStatusVar0 = savedTicks;
+    memcpy(isBattleSlotFilled.m0_isBattleSlotFilled, savedFilled, sizeof(savedFilled));
+    memcpy(apConfigArray, savedConfig, sizeof(savedConfig));
+    memcpy(battleVisualEntities, savedVisuals, sizeof(savedVisuals));
+    memcpy(battleEntities.m0_entities, savedEntities, sizeof(savedEntities));
+    return failed;
+}
+
 static int attackTargetEligibility(void) {
     enum { ATTACKER = 0, FIRST = 3, EMPTY, HIDDEN, KO, BLOCKED, SECOND };
     enum { ATTACKER_POSITION = 0, TARGET_POSITION = 1, BLOCKED_POSITION = 2 };
@@ -1633,6 +2143,77 @@ static int nativeHp(void) {
 }
 #endif
 
+#if defined(PLATFORM_PC) && !defined(_WIN32)
+static int checkScriptStatAdds(u8 actor, u8 target) {
+    enum { IDX = 1, QUEUE = 7 };
+    sBattleEntity* enemy = &battleEntities.m0_entities[actor];
+    sBattleEntity* other = &battleEntities.m0_entities[target];
+    sBattleEntity expectedTarget;
+    sBattleScriptContext* action = &battleScriptContext[IDX];
+
+    normal();
+    testSetEnv("XG_ENEMY_ATTACK", "200");
+    *enemy = (sBattleEntity){ .m0_base = { .m58_attack = 40, .m7C_statusFlags[2] = 0x1234 } };
+    *other = (sBattleEntity){ .m0_base = { .m58_attack = 21, .m7C_statusFlags[2] = 0x5678 } };
+    pcGameplayEnemyLoaded(enemy, actor, 45, 1);
+    pcGameplayEnemyLoaded(other, target, 45, 1);
+    CHECK(enemy->m0_base.m58_attack == 80);
+    CHECK(other->m0_base.m58_attack == 42);
+    memcpy(&expectedTarget, other, sizeof(expectedTarget));
+
+    nativeBattleVars.m2DA_indexInBattleVar48 = QUEUE;
+    battleScriptContext[0] = (sBattleScriptContext){ .m1_operand = 5, .m4_valueLow = 1 };
+    *action = (sBattleScriptContext){
+        .m1_operand = 4, .m4_valueLow = 250, .m5_valueHigh = 0xA5, .m6_mask = 1 << target,
+    };
+    /* The script adds to 250 even though the stored attack has saturated. */
+    executeBattleCode_setByteStat(actor, IDX, target);
+    CHECK(enemy->m0_base.m58_attack == 255);
+    CHECK(accessBattleEntityByteStat(actor, 4, 0, 1) == 250);
+    CHECK(enemy->m0_base.m7C_statusFlags[2] == 0x1234);
+    action->m4_valueLow = 12;
+    executeBattleCode_addByteStat(actor, IDX, target);
+    CHECK(enemy->m0_base.m58_attack == 12);
+    CHECK(accessBattleEntityByteStat(actor, 4, 0, 1) == 6);
+    CHECK(enemy->m0_base.m7C_statusFlags[2] == 0x1234);
+
+    /* The same operand selects an unscaled status word for the word actions. */
+    action->m4_valueLow = 0xF8;
+    action->m5_valueHigh = 0xFE;
+    executeBattleCode_setWordStat(actor, IDX, target);
+    CHECK(enemy->m0_base.m7C_statusFlags[2] == 0xFEF8);
+    CHECK(enemy->m0_base.m58_attack == 12);
+    action->m4_valueLow = 0x35;
+    action->m5_valueHigh = 0x02;
+    executeBattleCode_addWordStat(actor, IDX, target);
+    CHECK(enemy->m0_base.m7C_statusFlags[2] == 0x012D);
+    CHECK(enemy->m0_base.m58_attack == 12);
+    CHECK(memcmp(other, &expectedTarget, sizeof(expectedTarget)) == 0);
+    CHECK(nativeBattleVars.m2DA_indexInBattleVar48 == QUEUE);
+    return 0;
+}
+
+static int scriptStatAdds(void) {
+    enum { ACTOR = 5, TARGET = 6 };
+    sBattleEntity savedEntities[11];
+    sBattleScriptContext savedScript[32];
+    u8 savedIndex = nativeBattleVars.m2DA_indexInBattleVar48;
+    memcpy(savedEntities, battleEntities.m0_entities, sizeof(savedEntities));
+    memcpy(savedScript, battleScriptContext, sizeof(savedScript));
+
+    int failed = checkScriptStatAdds(ACTOR, TARGET);
+
+    /* Reset both slots' private scale snapshots before restoring the entity bytes. */
+    normal();
+    pcGameplayEnemyLoaded(&battleEntities.m0_entities[ACTOR], ACTOR, 45, 1);
+    pcGameplayEnemyLoaded(&battleEntities.m0_entities[TARGET], TARGET, 45, 1);
+    memcpy(battleEntities.m0_entities, savedEntities, sizeof(savedEntities));
+    memcpy(battleScriptContext, savedScript, sizeof(savedScript));
+    nativeBattleVars.m2DA_indexInBattleVar48 = savedIndex;
+    return failed;
+}
+#endif
+
 /* Native VM access, phase changes, capped HP, story controls and copied
  * summons. Values below are the independently read Ramsus/Deus scripts. */
 static int scriptStats(void) {
@@ -1753,6 +2334,9 @@ int main(int argc, char** argv) {
         CHECK(sizeof(sBattleEntity) == 0x170);
         CHECK(scriptStats() == 0);
 #ifndef _WIN32
+#ifdef PLATFORM_PC
+        CHECK(scriptStatAdds() == 0);
+#endif
         CHECK(nativeHp() == 0);
 #endif
         normal();
@@ -1887,9 +2471,16 @@ int main(int argc, char** argv) {
         CHECK(pcGameplayEnemyScriptValue(5, 0, 4, 100, 0) == 100);
         CHECK(turnEligibility() == 0);
         CHECK(initialWait() == 0);
+        CHECK(scriptTargets(checkScriptTargets) == 0);
+        CHECK(scriptTargets(checkRandomTargets) == 0);
+        CHECK(scriptTargets(checkScriptRows) == 0);
+        CHECK(scriptTargets(checkScriptConditions) == 0);
         CHECK(attackTargetEligibility() == 0);
         CHECK(attackTargetDirection() == 0);
 #ifdef PLATFORM_PC
+        CHECK(enemyTurns() == 0);
+        CHECK(enemyAttack(1, 0x08, 1) == 0);
+        CHECK(enemyAttack(6, 0x10, 0x10) == 0);
         CHECK(storyGearFuelBoundary(GEAR_COST) == 0);
         CHECK(storyGearFuelBoundary(GEAR_COST - 1) == 0);
         CHECK(storyGearSelectorCancel() == 0);

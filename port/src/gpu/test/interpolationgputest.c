@@ -104,6 +104,49 @@ static int run(void) {
     interpolationSetEnabled(0); CHECK(shot(150)); CHECK(red(50) && !red(49));
     return 0;
 }
+/* Ground that moves up as the player walks down (xg-afx5): a red strip above
+ * the view, the green ground, and a red strip below it, a face each. The
+ * picture between has the strip that comes in where it already shows; it was
+ * black there. */
+static POLY_F4 ground[3];
+static void groundDraw(int y) {
+    static const int edge[] = {-20, 0, 224, 250};
+    pcInterpolationFrameBegin(8, 0, display.y, 320, 224);
+    RECT r = {0, display.y, 320, 224}; ClearImage(&r, 0, 0, 0);
+    for (int i = 0; i < 3; i++) {
+        POLY_F4* p = &ground[i];
+        SetPolyF4(p); setRGB0(p, i == 1 ? 0 : 248, i == 1 ? 248 : 0, 0);
+        p->x0 = p->x2 = 0; p->x1 = p->x3 = 320;
+        p->y0 = p->y1 = (s16)(edge[i] + y); p->y2 = p->y3 = (s16)(edge[i + 1] + y);
+        pcInterpolationKeyType(ground, ground, (unsigned)i, p, PC_INTERP_TERRAIN);
+        DrawPrim(p);
+    }
+    pcInterpolationFrameEnd(); interpolationPacketsDone();
+}
+static int groundRow(int y, int red) {
+    const uint8_t* p = picture + (y * 320 + 160) * 3;
+    return red ? p[0] > 240 && p[1] < 8 : p[1] > 240 && p[0] < 8;
+}
+static int enteringGround(void) {
+    base += 1000; interpolationSetEnabled(1);
+    DRAWENV env; SetDefDrawEnv(&env, 0, display.y, 320, 224); PutDrawEnv(&env);
+    for (int down = 0; down < 2; down++) {
+        unsigned t = 100 + (unsigned)down * 10;
+        int step = down ? 8 : -8;
+        groundDraw(0); CHECK(shot(t));
+        groundDraw(0); CHECK(shot(t + 2)); CHECK(groundRow(0, 0) && groundRow(223, 0));
+        groundDraw(step); CHECK(shot(t + 4)); CHECK(groundRow(0, 0) && groundRow(223, 0)); /* the earlier frame */
+        CHECK(shot(t + 5));                                                               /* the picture between */
+        for (int y = 0; y < 224; y++) CHECK(groundRow(y, down ? y < 4 : y >= 220));
+        groundDraw(step); CHECK(shot(t + 6));
+        for (int y = 0; y < 224; y++) CHECK(groundRow(y, down ? y < 8 : y >= 216));
+        /* and back: the strip leaves with its neighbour */
+        groundDraw(0); CHECK(shot(t + 8)); CHECK(shot(t + 9));
+        for (int y = 0; y < 224; y++) CHECK(groundRow(y, down ? y < 4 : y >= 220));
+    }
+    interpolationSetEnabled(0);
+    return 0;
+}
 static POLY_FT4 textured;
 static int texturePage = -1, textureClut;
 static int keepTexturePage;
@@ -1269,11 +1312,28 @@ enum { STILL_MOVER_Y = 8, STILL_MOVER_H = 8, STILL_MOVER_FROM = 40, STILL_MOVER_
 static unsigned stillVblank;
 static int stillMover, stillLines;
 
+/* A seed moves the ground's, the walls' and the shadow's corners and changes the walls' colours:
+ * another scene that stands still too. */
+static unsigned stillSeed, stillDrawn;
+static unsigned stillRandom(unsigned range) {
+    unsigned h = (stillSeed << 16) + ++stillDrawn;
+    for (int i = 0; i < 3; i++) { h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12; }
+    return (h >> 8) % range;
+}
+
 static void stillVertex(s16* xy, double x, double y, int z) {
     xy[0] = (s16)SDL_floor(x); xy[1] = (s16)SDL_floor(y);
     GtePrecise p = {.valid = 1, .x = x, .y = y, .z = z};
     memcpy(&p.word, xy, sizeof(p.word));
     gtePrecisionRecord(xy, &p);
+}
+
+static void stillCorner(s16* xy, double x, double y, int z) {
+    if (stillSeed) {
+        x += stillRandom(64 * 256) / 256.0 - 32; y += stillRandom(64 * 256) / 256.0 - 32;
+        z = 700 + (int)stillRandom(6000);
+    }
+    stillVertex(xy, x, y, z);
 }
 
 static void stillDraw(void) {
@@ -1283,6 +1343,7 @@ static void stillDraw(void) {
     static int owners[4];
     stillMover = stillMover == STILL_MOVER_FROM ? STILL_MOVER_TO : STILL_MOVER_FROM;
     display.y = 256 - display.y;
+    stillDrawn = 0;
     DRAWENV env; SetDefDrawEnv(&env, 0, display.y, 320, stillLines); PutDrawEnv(&env);
     pcInterpolationFrameBegin(8, 0, display.y, 320, stillLines);
     RECT r = {0, display.y, 320, stillLines}; ClearImage(&r, 0, 0, 0);
@@ -1291,8 +1352,8 @@ static void stillDraw(void) {
     SetPolyFT4(&ground); SetShadeTex(&ground, 1);
     ground.tpage = GetTPage(2, 0, 640, 0);
     setUVWH(&ground, 0, 0, 63, 63);
-    stillVertex(&ground.x0, -60.375, 118.625, 6000); stillVertex(&ground.x1, 381.25, 112.5, 6000);
-    stillVertex(&ground.x2, -190.5, 331.75, 900); stillVertex(&ground.x3, 518.625, 338.25, 900);
+    stillCorner(&ground.x0, -60.375, 118.625, 6000); stillCorner(&ground.x1, 381.25, 112.5, 6000);
+    stillCorner(&ground.x2, -190.5, 331.75, 900); stillCorner(&ground.x3, 518.625, 338.25, 900);
     pcInterpolationKeyType(&owners[0], &ground, 0, &ground, PC_INTERP_MODEL);
     /* Two walls share an edge, the third overlaps both. */
     static const double corner[3][4][2] = {
@@ -1303,13 +1364,15 @@ static void stillDraw(void) {
         POLY_G4* p = &walls[i]; SetPolyG4(p);
         setRGB0(p, 200, 40 + i * 60, 24); setRGB1(p, 90, 120, 40 + i * 60);
         setRGB2(p, 40, 200 - i * 50, 90); setRGB3(p, 180, 180, 30 + i * 40);
+        u8* rgb[] = {&p->r0, &p->r1, &p->r2, &p->r3};
+        for (int k = 0; stillSeed && k < 12; k++) rgb[k / 3][k % 3] = (u8)stillRandom(256);
         s16* xy[] = {&p->x0, &p->x1, &p->x2, &p->x3};
-        for (int k = 0; k < 4; k++) stillVertex(xy[k], corner[i][k][0], corner[i][k][1], k & 1 ? 2600 : 2100);
+        for (int k = 0; k < 4; k++) stillCorner(xy[k], corner[i][k][0], corner[i][k][1], k & 1 ? 2600 : 2100);
         pcInterpolationKeyType(&owners[1], walls, (unsigned)i, p, PC_INTERP_MODEL);
     }
     SetPolyF4(&shadow); SetSemiTrans(&shadow, 1); setRGB0(&shadow, 80, 80, 80);
-    stillVertex(&shadow.x0, 190.4, 165.3, 1900); stillVertex(&shadow.x1, 280.2, 160.7, 1900);
-    stillVertex(&shadow.x2, 170.6, 204.4, 1300); stillVertex(&shadow.x3, 296.1, 210.8, 1300);
+    stillCorner(&shadow.x0, 190.4, 165.3, 1900); stillCorner(&shadow.x1, 280.2, 160.7, 1900);
+    stillCorner(&shadow.x2, 170.6, 204.4, 1300); stillCorner(&shadow.x3, 296.1, 210.8, 1300);
     pcInterpolationKeyType(&owners[2], &shadow, 0, &shadow, PC_INTERP_SHADOW);
     /* An actor's two cells, the upper one over the lower one's clear rows,
      * their join a fraction of a pixel off the native rows. */
@@ -1393,6 +1456,9 @@ static int stillPictures(uint8_t* want, int* have, const char* config, const cha
         CHECK(freshShot(stillVblank));
         CHECK(interpolationPicture(&display, base + stillVblank, &before, &after, &alpha) && alpha == 0);
         CHECK(stillMoverAt(shown));
+        /* The device can round one scene differently on the two framebuffers' rows: the frame
+         * between is then the picture of the tick it follows. */
+        if (stillSeed) *have = 0;
         if (!*have) { memcpy(want, picture, (size_t)pictureW * pictureH * 3); *have = 1; }
         stillWrong += !stillSame(want, config, stage, "on a tick");
         CHECK(freshShot(stillVblank + 1));
@@ -1440,6 +1506,15 @@ static int stillScene(SDL_Window* window) {
         interpolationSetEnabled(1);
         int have = 0, tinted = 0;
         CHECK(!stillPictures(want, &have, config, "before a preset"));
+        /* The ordered lists rasterise the replay on its own canvas's rows and still round it apart. */
+        int scenes = i == 0 && gvkHasInterlock() ? 6 : 0;
+        if (i == 0 && !scenes) printf("still scene: random scenes not compared without fragment shader interlock\n");
+        for (stillSeed = 1; stillSeed <= (unsigned)scenes; stillSeed++) {
+            char stage[32]; int seen = 0;
+            snprintf(stage, sizeof(stage), "random scene %u", stillSeed);
+            CHECK(!stillPictures(filtered, &seen, config, stage));
+        }
+        stillSeed = 0;
         if (shaderChainAvailable()) {
             shaderChainEdit(0);
             CHECK(shaderChainSetPath(XG_ROOT "/port/src/gpu/test/slang/twopass.slangp") && shaderChainPasses() == 2);
@@ -1494,6 +1569,7 @@ int main(int argc, char** argv) {
         display.y = 0; failed = run();
     }
     if (!failed) { flip = 1; failed = run(); }
+    if (!failed) { flip = 0; display.y = 0; failed = enteringGround(); flip = 1; }
     if (!failed) failed = resources();
     if (!failed) failed = dirtyCacheFootprint();
     if (!failed) failed = nativeWordSamples();

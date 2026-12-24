@@ -37,14 +37,13 @@
 #include "system.h"
 #include "cores.h"
 #include "env.h"
+#include "symbols.h"
 
 #if defined(__linux__) && defined(__GLIBC__)
 #define STALL_BACKTRACE 1
 #include <dlfcn.h>
-#include <elf.h>
 #include <errno.h>
 #include <execinfo.h>
-#include <link.h>
 #include <pthread.h>
 #include <signal.h>
 #endif
@@ -91,98 +90,10 @@ static void backtraceInit(void) {
     sigaction(SIGUSR2, &sa, NULL);
 }
 
-/* The executable's own symbols (.symtab: the game's functions are not
- * exported, so dladdr cannot name them), read once from /proc/self/exe. */
-typedef struct {
-    uintptr_t addr;
-    uint64_t size;
-    uint32_t name;
-} Sym;
-
-static Sym* syms;
-static size_t symCount;
-static char* strtab;
-static uintptr_t loadBias;
-
-static int firstObject(struct dl_phdr_info* info, size_t size, void* data) {
-    (void)size;
-    *(uintptr_t*)data = info->dlpi_addr; /* the first one is the executable */
-    return 1;
-}
-
-static void loadSymbols(void) {
-    static int done;
-    if (done) {
-        return;
-    }
-    done = 1;
-    dl_iterate_phdr(firstObject, &loadBias);
-    FILE* f = fopen("/proc/self/exe", "rb");
-    if (f == NULL) {
-        return;
-    }
-    Elf64_Ehdr eh;
-    Elf64_Shdr* sh = NULL;
-    Elf64_Sym* raw = NULL;
-    if (fread(&eh, sizeof(eh), 1, f) != 1 || memcmp(eh.e_ident, ELFMAG, SELFMAG) != 0 ||
-        eh.e_ident[EI_CLASS] != ELFCLASS64 || eh.e_shentsize != sizeof(Elf64_Shdr)) {
-        goto out;
-    }
-    sh = calloc(eh.e_shnum, sizeof(*sh));
-    if (sh == NULL || fseek(f, (long)eh.e_shoff, SEEK_SET) != 0 || fread(sh, sizeof(*sh), eh.e_shnum, f) != eh.e_shnum) {
-        goto out;
-    }
-    for (int pass = 0; pass < 2 && syms == NULL; pass++) {
-        for (unsigned i = 0; i < eh.e_shnum; i++) {
-            if (sh[i].sh_type != (pass == 0 ? SHT_SYMTAB : SHT_DYNSYM) || sh[i].sh_link >= eh.e_shnum) {
-                continue;
-            }
-            const Elf64_Shdr* st = &sh[sh[i].sh_link];
-            size_t n = sh[i].sh_size / sizeof(Elf64_Sym);
-            raw = malloc(sh[i].sh_size);
-            strtab = malloc(st->sh_size + 1);
-            syms = malloc(n * sizeof(Sym));
-            if (raw == NULL || strtab == NULL || syms == NULL || fseek(f, (long)sh[i].sh_offset, SEEK_SET) != 0 ||
-                fread(raw, sizeof(Elf64_Sym), n, f) != n || fseek(f, (long)st->sh_offset, SEEK_SET) != 0 ||
-                fread(strtab, 1, st->sh_size, f) != st->sh_size) {
-                free(raw);
-                free(strtab);
-                free(syms);
-                raw = NULL;
-                strtab = NULL;
-                syms = NULL;
-                break;
-            }
-            strtab[st->sh_size] = '\0';
-            for (size_t k = 0; k < n; k++) {
-                if (ELF64_ST_TYPE(raw[k].st_info) == STT_FUNC && raw[k].st_value != 0 && raw[k].st_name < st->sh_size) {
-                    syms[symCount].addr = (uintptr_t)raw[k].st_value + loadBias;
-                    syms[symCount].size = raw[k].st_size;
-                    syms[symCount].name = raw[k].st_name;
-                    symCount++;
-                }
-            }
-            break;
-        }
-    }
-out:
-    free(raw);
-    free(sh);
-    fclose(f);
-}
-
 /* "name+0xoff" for an address in the executable, else what dladdr knows. */
 static void nameOf(void* p, char* out, size_t size) {
     uintptr_t a = (uintptr_t)p;
-    const Sym* best = NULL;
-    for (size_t i = 0; i < symCount; i++) {
-        if (syms[i].addr <= a && (best == NULL || syms[i].addr > best->addr) &&
-            (syms[i].size == 0 || a < syms[i].addr + syms[i].size)) {
-            best = &syms[i];
-        }
-    }
-    if (best != NULL && (best->size != 0 || a - best->addr < 0x10000)) {
-        snprintf(out, size, "%s+0x%lx", strtab + best->name, (unsigned long)(a - best->addr));
+    if (symbolName(p, out, size)) {
         return;
     }
     Dl_info info;
@@ -211,7 +122,6 @@ static void printBacktrace(void) {
         fprintf(stderr, "xenogears: no backtrace from the game thread\n");
         return;
     }
-    loadSymbols();
     fprintf(stderr, "xenogears: the game thread is in (innermost first):\n");
     /* Frame 0 is the handler, frame 1 the kernel's signal return. */
     for (int i = 2; i < frameCount; i++) {
@@ -223,7 +133,6 @@ static void printBacktrace(void) {
 
 /* An address's "name+0xoff" for others (safeaudit.c): the same symbols. */
 void stallNameOf(void* p, char* out, size_t size) {
-    loadSymbols();
     nameOf(p, out, size);
 }
 

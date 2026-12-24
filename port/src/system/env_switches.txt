@@ -210,6 +210,8 @@ XG_REWIND_LOG                     developer flag   rewind's captures and steps l
 XG_REWIND_PACK_SYNC               test      flag   rewind packs on the calling thread (the synchronous path)
 XG_REWIND_SHOTS                   developer flag   each rewind picture shown written as rewind_<n>.png
 XG_RUMBLE_LOG                     developer flag   rumble's requests logged
+XG_RUN_LOG                        developer flag   the run's log file beside settings.ini and a crash's lines in it (system/crashlog.h): 0 neither, 1 also in a run without a player (XG_HEADLESS; with XG_SETTINGS=none no file)
+XG_RUN_LOG_PASS                   handoff   int    the process whose log file the executable's other release's part writes on in (main.c RELEASE_PASS)
 XG_SAFE_AUDIT                     developer text   the safe point audit (Linux, glibc): 1 reports on stderr, a file name there; 0 off
 XG_SCENE_TEST_FAIL                test      flag   the scene pass's setup fails
 XG_SCENE_TEST_FAIL_LIGHT          test      flag   the scene pass's lighting setup fails

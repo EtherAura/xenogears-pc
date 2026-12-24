@@ -52,6 +52,7 @@ Google のページ:
 
 パックはアプリ専用のフォルダー（`Android/data/io.github.etheraura.xgport/files`）に置きます。メニュー（パック > パックをコピーして追加、選んだフォルダーから）でコピーするか、コンピューターから USB でコピーします。パックについては[パック](packs-ja.md)を参照してください。
 
+<a id="if-the-app-closes-unexpectedly"></a>
 ## アプリが予期せず終了したとき
 
 次に起動したとき、アプリはゲームの前にクラッシュレポートを表示します。お使いの端末、起きた問題、ゲームのログの最後の部分が書かれています。自動では何も送信されません。レポートを **Copy** でコピーするか **Share** で共有して、[Issue](https://github.com/EtherAura/xenogears-pc/issues) に添付してください。

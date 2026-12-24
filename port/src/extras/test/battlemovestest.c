@@ -1,6 +1,7 @@
-/* battle_moves.c on made-up data: the learnable counts, the attack cycle and
- * the enemy turns a script file queues. */
+/* battle_moves.c on made-up data: the learnable counts, the attack cycle, the
+ * abilities' files and the enemy turns a script file queues. */
 #include "battle_moves.h"
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -59,6 +60,19 @@ int main(void) {
     CHECK(xgBattleAttackCost(5, &place) == 2 && place == 2);
     CHECK(xgBattleAttackCost(6, &place) == 3 && place == 1);
     CHECK(xgBattleAttackCost(7, &place) == 0 && place == 0);
+
+    /* the abilities' files: the first two, the last and the one past it, the
+     * longest file table's, a texture, a file before them, no abilities */
+    CHECK(xgBattleAbilityNumber(0x22, 512) == 0);
+    CHECK(xgBattleAbilityNumber(0x24, 512) == 1);
+    CHECK(xgBattleAbilityNumber(0x420, 512) == 511);
+    CHECK(xgBattleAbilityNumber(0x422, 512) == -1);
+    CHECK(xgBattleAbilityNumber(0x1248, 512) == -1);
+    CHECK(xgBattleAbilityNumber(0x23, 512) == -1);
+    CHECK(xgBattleAbilityNumber(0x20, 512) == -1);
+    CHECK(xgBattleAbilityNumber(0x22, 0) == -1);
+    CHECK(xgBattleAbilityNumber(INT_MAX, 512) == -1);
+    CHECK(xgBattleAbilityNumber(INT_MIN, 512) == -1);
 
     /* an unguarded turn: approach, a named attack, the end */
     XgBattleTurn turns[8];

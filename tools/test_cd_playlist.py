@@ -539,7 +539,7 @@ def build_containers(work):
     third = CD.parent.parent / "third_party"
     chdr = third / "libchdr"
     sources = [third / "puff/puff.c", *sorted((chdr / "src").glob("*.c")), chdr / "deps/lzma-26.02/src/LzmaDec.c",
-               chdr / "deps/miniz-3.1.2/miniz.c", chdr / "deps/zstd-1.5.7/zstddeclib.c"]
+               chdr / "deps/miniz-3.1.2/miniz.c", chdr / "deps/zstd-1.6.0/zstddeclib.c"]
     objects = []
     for source in sources:
         obj = work / f"lib-{source.stem}.o"

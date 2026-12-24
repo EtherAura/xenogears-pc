@@ -32,6 +32,13 @@ int xgBattleAttackCost(int entry, int *place) {
     return cost[entry];
 }
 
+int xgBattleAbilityNumber(int file, int count) {
+    if (file < 0x22 || (file - 0x22) % 2 != 0) /* the first test keeps the subtraction in range */
+        return -1;
+    int n = (file - 0x22) / 2;
+    return n < count ? n : -1;
+}
+
 /* The fields an action plays from (executeBattleCode's handlers). */
 static int playedFields(int kind) {
     switch (kind) {

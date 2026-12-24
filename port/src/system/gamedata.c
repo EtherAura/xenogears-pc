@@ -48,6 +48,7 @@
 #include "cd/verify.h"
 #include "modsig.h"
 #include "perfectworks.h"
+#include "perfectworks_internal.h"
 
 /* build/.../gen/modules.c (tools/pc_link.py): the same structs there. */
 typedef struct {
@@ -329,6 +330,17 @@ const char* portDataDiscName(void) {
     return report.mod[0] ? report.mod : report.changes > 0 ? "a modified disc" : "the release";
 }
 
+/* The verifier recognizes full presets and translations. Only infer an edition for an unnamed disc,
+ * and only from a part beyond the battle fixes and Japanese controls that translations also carry. */
+static int isPerfectWorks(const CdImageInfo* info) {
+    if (info->perfectWorks) return 1;
+    if (info->mod != NULL) return 0;
+    for (int p = 0; p < PWP_PARTS; p++) {
+        if (p != PWP_BATTLE_FIXES && p != PWP_JP_CONTROLS && perfectWorksPartOnDisc(p)) return 1;
+    }
+    return 0;
+}
+
 /* The player's word for where a module's code runs. */
 static const char* partName(const char* module) {
     static const struct {
@@ -354,6 +366,14 @@ int portDataNotice(char* out, size_t size) {
     if (report.changes == 0) {
         return 0;
     }
+    const char* who = report.mod[0] ? report.mod : "This disc";
+    if (report.perfectWorks && perfectWorksSetting()) {
+        snprintf(out, size,
+                 "%s plays as Perfect Works. The port uses the disc's data and its own code for the features "
+                 "it detects (F1 > Gameplay > Perfect Works).",
+                 who);
+        return 1;
+    }
     char parts[256] = "";
     const char* seen[PORT_DATA_CHANGES];
     int count = 0;
@@ -376,16 +396,16 @@ int portDataNotice(char* out, size_t size) {
         size_t at = strlen(parts);
         snprintf(parts + at, sizeof parts - at, "%s%s", k == 0 ? "" : k == count - 1 ? " and " : ", ", seen[k]);
     }
-    const char* who = report.mod[0] ? report.mod : "This disc";
-    if (gameplayModOnDisc() && perfectWorksSetting()) {
-        /* xg-mrj.4: Perfect Works' features are the port's own code (include/pc_perfectworks.h). */
+    int fixes = perfectWorksPartOnDisc(PWP_BATTLE_FIXES);
+    int controls = perfectWorksPartOnDisc(PWP_JP_CONTROLS);
+    if ((fixes || controls) && perfectWorksSetting()) {
+        const char* shared = fixes && controls ? "battle fixes and Japanese controls"
+                                              : fixes ? "battle fixes" : "Japanese controls";
         snprintf(out, size,
-                 "%s plays as Perfect Works: its data from the disc, and its features as the port's own code "
-                 "(F1 > Gameplay > Perfect Works).",
-                 who);
-        return 1;
-    }
-    if (count == 0) {
+                 "%s is modified. The port uses the disc's data and provides %s in its own code. "
+                 "It does not run the disc's modified code%s%s.%s",
+                 who, shared, count ? " for " : "", parts, controls ? " Your control settings still apply." : "");
+    } else if (count == 0) {
         snprintf(out, size, "%s is modified. The port plays its changes, all of them data, as the mod made them.",
                  who);
     } else {
@@ -589,17 +609,15 @@ static int load(const char* image, int apply, char* why, size_t size) {
         }
         fprintf(stderr, "gamedata: %zu bytes of module data from %s Disc %d (%s)\n", total, info.region, info.disc,
                 info.boot);
-        /* Perfect Works Build's parts on the disc (perfectworks.h): a PW disc is named and plays differently,
-         * whichever options its patcher was given. */
+        /* Parts can affect play even on a disc whose edition we cannot name. */
         PwLookup look = {d, &info, table, dirs, files, sizes, NULL, 0, -1, -1};
         perfectWorksDetect(found.changes > 0 ? pwModuleBytes : noModuleBytes, &look);
         free(look.copy);
-        if (gameplayModOnDisc()) {
-            if (found.mod[0] == '\0') {
-                snprintf(found.mod, sizeof found.mod, "Perfect Works Build");
-            }
-            found.modPlays |= perfectWorksPlaysDifferently();
+        found.perfectWorks = isPerfectWorks(&info);
+        if (found.perfectWorks && found.mod[0] == '\0') {
+            snprintf(found.mod, sizeof found.mod, "Perfect Works Build");
         }
+        found.modPlays |= perfectWorksPlaysDifferently();
         found.fingerprint = print;
         report = found;
         fprintf(stderr, "gamedata: the disc's modules: %016llx\n", (unsigned long long)print);

@@ -15,6 +15,12 @@
 #include <dlfcn.h>
 #include <wayland-client.h>
 #endif
+#ifdef __ANDROID__
+#include <vulkan/vulkan_android.h>
+/* The app's window (system/android.c), weak: the GPU tests built for a phone run without the app. */
+struct ANativeWindow* androidWindowHold(void) __attribute__((weak));
+void androidWindowRelease(struct ANativeWindow* window) __attribute__((weak));
+#endif
 
 #include "present.vert.spv.h"
 #define presentVertSpv xgSpv_present_vert
@@ -901,10 +907,33 @@ static void loseSurface(const char* call) {
     vk.swapchainRetryNs = SDL_GetTicksNS() + 250000000ull;
 }
 
+/* On Android the port makes the surface itself: the activity's own thread destroys the window's whenever something
+ * covers the app, and SDL (3.4.22) reads the window without its lock, so the driver could be given one just freed.
+ * That crashed a first start as its folder picker closed (xg-w7pfw). The window is held for the call here, and the
+ * surface then holds it. One made of a window that was going away is lost at its first use, and made again. */
+int windowSurface(VkSurfaceKHR* surface) {
+#ifdef __ANDROID__
+    PFN_vkCreateAndroidSurfaceKHR create =
+        (PFN_vkCreateAndroidSurfaceKHR)vkGetInstanceProcAddr(vk.instance, "vkCreateAndroidSurfaceKHR");
+    struct ANativeWindow* window = create != NULL && androidWindowHold ? androidWindowHold() : NULL;
+    if (window == NULL) {
+        SDL_SetError(create != NULL ? "something covers the app" : "no vkCreateAndroidSurfaceKHR");
+        return 0;
+    }
+    VkAndroidSurfaceCreateInfoKHR info = {VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR, .window = window};
+    VkResult r = create(vk.instance, &info, NULL, surface);
+    androidWindowRelease(window);
+    if (r != VK_SUCCESS) SDL_SetError("vkCreateAndroidSurfaceKHR: %s (%d)", resultName(r), (int)r);
+    return r == VK_SUCCESS;
+#else
+    return SDL_Vulkan_CreateSurface(vk.window, vk.instance, NULL, surface);
+#endif
+}
+
 static int remakeSurface(void) {
     VkSurfaceKHR surface = VK_NULL_HANDLE;
     VkBool32 ok = VK_FALSE;
-    if (!SDL_Vulkan_CreateSurface(vk.window, vk.instance, NULL, &surface)) {
+    if (!windowSurface(&surface)) {
         gpuWarnOnce("surface", "vulkan: no window surface (%s); retrying each second", SDL_GetError());
         vk.swapchainRetryNs = SDL_GetTicksNS() + 1000000000ull;
         return 0;

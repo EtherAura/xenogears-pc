@@ -115,6 +115,7 @@
 #include "outdoor_fields.h"
 #include "pc_scene.h"
 #include "pc_wide.h"
+#include "scene_dust.h"
 #include "scene_env.h"
 #include "system/engine.h"
 #include "system/env.h"
@@ -235,21 +236,14 @@ static const float cloudDark[] = {0, 0.24f, 0.38f, 0.52f};
 static const float flickerDepth[] = {0, 0.25f, 0.4f, 0.6f};
 #define FLICKER_SPEED 1.8f
 /* Footstep dust (xg-rgcf.5.23, the lingering "clouds", a step
- * paler than the ground, from in-game prototypes):
- * how strong per level of Particles; a puff's life (vblanks), its radius when
- * born and how much it covers at most; a step, the farthest a foot moves from
- * one scene to the next, and a run's speed, in characters' heights
- * (DUST_HEIGHT view units, as light.comp FIGURE_HEIGHT) and heights a vblank. */
+ * paler than the ground, from in-game prototypes; its steps: scene_dust.h):
+ * how strong per level of Particles, a puff's radius when born (characters'
+ * heights) and how much it covers at most. */
 static const float dustAmount[] = {0, 0.5f, 0.8f, 1.2f};
 /* Sun glare (xg-rgcf.5.24): its strength per level (Medium the prototype that was chosen). */
 static const float glareAmount[] = {0, 0.5f, 1.0f, 1.6f};
-#define DUST_LIFE 60u
-#define DUST_SIZE 0.5f
+#define DUST_SIZE 0.2f
 #define DUST_COVER 0.9f
-#define DUST_HEIGHT 96.0f
-#define DUST_STEP 0.32f
-#define DUST_MATCH 0.6f
-#define DUST_RUN 0.055f /* Fei's pace in the fields, measured: 0.063 */
 #define FLICKER_IRREGULAR 0.6f
 /* The focus a room starts with is not yet its own (a field's first frame
  * carries a default): a cloud's size follows the focus for this many vblanks
@@ -346,6 +340,9 @@ static struct {
      * is walked, a vblank or more apart in a 30 or 20 Hz room or a battle). */
     int sceneFigureCount;
     float sceneFigure[SCENE_FIGURES][3];
+    /* Where the room's origin lies on the map (pcSceneOrigin: the world map's
+     * moves with the player), given for the next scene and the scene's. */
+    float originGiven[2], origin[2];
 
     /* The scene pcSceneDepth registered, for the next walk. */
     int armed;
@@ -832,68 +829,7 @@ static void normalize3(float v[3]) {
     if (length > 0) for (int i = 0; i < 3; i++) v[i] /= length;
 }
 
-/* Footstep dust (xg-rgcf.5.23): the characters' feet (their ground points)
- * matched from one scene to the next by nearness, how far each has gone, and
- * the puffs dropped along the way: one a step when running, now and then at
- * a walk, fainter. A new room starts with none. */
-static struct {
-    int room, count;
-    uint32_t vblank, rng;
-    float foot[SCENE_FIGURES][3], travel[SCENE_FIGURES];
-    struct { float room[3]; uint32_t born; float strength, seed; } puff[SCENE_DUST];
-    int next;
-    float fastest; /* the fastest foot this scene, heights a vblank (the log) */
-} dust;
-
-static float dustRandom(void) {
-    dust.rng = dust.rng * 1664525u + 1013904223u;
-    return (float)(dust.rng >> 8) / 16777216.0f;
-}
-
-static void dustStep(void) {
-    uint32_t now = hwVSyncCount();
-    if (dust.room != sc.sunRoomId) {
-        memset(dust.puff, 0, sizeof(dust.puff));
-        dust.count = 0;
-        dust.room = sc.sunRoomId;
-    }
-    if (now - dust.vblank > 30u) dust.count = 0; /* after a pause the feet start again */
-    float dt = dust.count > 0 && now > dust.vblank ? (float)(now - dust.vblank) : 1.0f;
-    float height = DUST_HEIGHT / (sc.viewScale > 0 ? sc.viewScale : 1.0f); /* a character's height, room units */
-    float step = DUST_STEP * height, match = DUST_MATCH * height;
-    float travel[SCENE_FIGURES];
-    dust.fastest = 0;
-    for (int k = 0; k < sc.sceneFigureCount; k++) {
-        const float* f = sc.sceneFigure[k];
-        int best = -1;
-        float bestD2 = match * match;
-        for (int j = 0; j < dust.count; j++) {
-            float dx = f[0] - dust.foot[j][0], dz = f[2] - dust.foot[j][2];
-            float d2 = dx * dx + dz * dz;
-            if (d2 < bestD2) { bestD2 = d2; best = j; }
-        }
-        float moved = best >= 0 ? sqrtf(bestD2) : 0, before = best >= 0 ? dust.travel[best] : 0;
-        travel[k] = before + moved;
-        float speed = moved / height / dt;
-        if (speed > dust.fastest) dust.fastest = speed;
-        if (moved < 0.01f * height || floorf(travel[k] / step) == floorf(before / step)) continue;
-        float run = (speed - 0.25f * DUST_RUN) / (0.75f * DUST_RUN);
-        run = run < 0 ? 0 : run > 1 ? 1 : run;
-        if (run < 0.5f && dustRandom() > 0.5f) continue; /* at a walk, now and then */
-        int i = dust.next;
-        dust.next = (dust.next + 1) % SCENE_DUST;
-        for (int c = 0; c < 3; c++) dust.puff[i].room[c] = f[c];
-        dust.puff[i].room[0] += (dustRandom() - 0.5f) * 0.12f * height;
-        dust.puff[i].room[2] += (dustRandom() - 0.5f) * 0.12f * height;
-        dust.puff[i].born = now;
-        dust.puff[i].strength = 0.3f + 0.7f * run;
-        dust.puff[i].seed = dustRandom();
-    }
-    dust.count = sc.sceneFigureCount;
-    memcpy(dust.foot, sc.sceneFigure, (size_t)dust.count * sizeof(dust.foot[0]));
-    memcpy(dust.travel, travel, (size_t)dust.count * sizeof(float));
-    dust.vblank = now;
-}
+static SceneDust dust; /* footstep dust */
 
 static void params(SceneParams* p) {
     DofParams* d = &p->dof;
@@ -1068,7 +1004,7 @@ static void params(SceneParams* p) {
     }
     l->figures = sc.sceneFigureCount;
     l->glare = glareAmount[glare];
-    l->dustSize = DUST_SIZE;
+    l->dustSize = DUST_SIZE * DUST_HEIGHT * sc.viewScale;
     l->dustCover = DUST_COVER;
     /* Footstep dust: the live puffs, in this frame's view, at the level of Particles. */
     l->dustCount = 0;
@@ -1076,7 +1012,7 @@ static void params(SceneParams* p) {
     for (int i = 0; dustLevel && i < SCENE_DUST; i++) {
         uint32_t age = hwVSyncCount() - dust.puff[i].born;
         if (dust.puff[i].strength <= 0 || age >= DUST_LIFE) continue;
-        const float* r = dust.puff[i].room;
+        const float r[3] = {dust.puff[i].map[0] - sc.origin[0], dust.puff[i].map[1], dust.puff[i].map[2] - sc.origin[1]};
         float* q = l->dust[l->dustCount++];
         for (int c = 0; c < 3; c++)
             q[c] = (sc.matrix[c][0] * r[0] + sc.matrix[c][1] * r[1] + sc.matrix[c][2] * r[2]) / 4096.0f + sc.trans[c];
@@ -1141,6 +1077,11 @@ static void speakerEase(void) {
 }
 
 void pcSceneScripted(int scripted) { sc.scriptedGiven = scripted != 0; }
+
+void pcSceneOrigin(int x, int z) {
+    sc.originGiven[0] = (float)x / 4096.0f;
+    sc.originGiven[1] = (float)z / 4096.0f;
+}
 
 /* The sprites' hold in a scripted shot, measured once per scene: toward 1
  * while the script holds a field's scene and nobody speaks, back toward 0
@@ -1231,7 +1172,10 @@ void pcSceneDepth(const void* mainOt, int mainCount, const void* groundOt, int g
     sc.speakerGiven = 0;
     sc.scripted = sc.scriptedGiven;
     sc.scriptedGiven = 0;
-    if (sceneFootstepDust() && sceneParticles()) dustStep();
+    memcpy(sc.origin, sc.originGiven, sizeof(sc.origin));
+    memset(sc.originGiven, 0, sizeof(sc.originGiven));
+    if (sceneFootstepDust() && sceneParticles())
+        dustStep(&dust, hwVSyncCount(), sc.sunRoomId, (const float (*)[3])sc.sceneFigure, sc.sceneFigureCount, sc.origin);
     /* The view is for this scene only: a scene registered without one is not lit. */
     sc.viewArmed = sc.viewGiven;
     sc.viewGiven = 0;

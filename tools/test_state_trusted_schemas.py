@@ -545,6 +545,30 @@ def check_admit(tmp: Path):
               and canonical.exists() == (place == canonical),
               f"admit asks gh nothing and changes nothing after refusing {what}")
 
+    # The same for an entry read_manifest refuses by its type: a configuration, or a case's record of a log.
+    for what, said, place, change in (
+        ("a manifest with a null configuration", "configuration us-original is not an object", staged,
+         lambda m: m["configs"].update({"us-original": None})),
+        ("a canonical corpus's manifest with a null configuration", "configuration us-original is not an object",
+         canonical, lambda m: m["configs"].update({"us-original": None})),
+        ("a manifest whose case has a string for invariants", "case title's invariants is not an object", staged,
+         lambda m: m["cases"][0].update(invariants="a string")),
+        ("a manifest whose case has a string for sweep", "case title's sweep is not an object", staged,
+         lambda m: m["cases"][0].update(sweep="a string")),
+    ):
+        fresh(place)
+        manifest = json.loads((place / "manifest.json").read_text())
+        change(manifest)
+        (place / "manifest.json").write_text(json.dumps(manifest))
+        fake = Published(assets())
+        error = refusal(fake)
+        check(names_tag(error) and said in str(error.code),
+              f"admit refuses {what} with a SystemExit naming the tag and the entry ({error!r})")
+        check(fake.views == 0 and fake.downloads == [] and fake.commits == [] and ts.LIST.read_bytes() == before
+              and place.is_dir() and staged.exists() == (place == staged)
+              and canonical.exists() == (place == canonical),
+              f"admit asks gh nothing and changes nothing after refusing {what}")
+
     # A failed commit restores the registry's previous bytes and leaves the corpus staged.
     fresh(staged)
     fake = Published(assets(), commit_code=1)

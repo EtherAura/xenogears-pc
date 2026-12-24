@@ -2,9 +2,9 @@
  * Run write, read, script and script2 in separate processes, with the same
  * directory; script-delayed, script-port2-only, script-hotkeys, script-malformed-mask, script-empty,
  * script-eof-complete, script-eof-incomplete, script-replay, replay-missed,
- * replay-live, state-restore, log-state-restore, log-first-poll, ini, camera,
+ * replay-live, state-restore, touch-restore, log-state-restore, log-first-poll, ini, camera,
  * field-camera, mouse-wheel, mouse-field-exit, mouse-stale-wait, mouse-drag-threshold,
- * mouse-world-drag, mouse-battle-confirm, mouse-confirm-timeout, follow and keyboard
+ * mouse-world-drag, mouse-battle-confirm, mouse-confirm-timeout, mouse-state-load, follow and keyboard
  * each use their own directory.
  * Each keyboard persistence case shares a directory across its write and read processes. */
 #include <SDL3/SDL.h>
@@ -20,6 +20,7 @@
 #include "system/mouse.h"
 #include "system/settings.h"
 #include "system/system.h"
+#include "system/touch.h"
 #include "system/uihooks.h"
 #include "test/env.h"
 #include "gpu/shaders/prompt.glsl"
@@ -46,7 +47,7 @@ int stateSelectedSlot(void) { return FIXTURE_STATE_SLOT; }
 void stateRequestSave(int slot) { saveRequests++; lastSaveSlot = slot; }
 void stateRequestLoad(int slot) { loadRequests++; lastLoadSlot = slot; }
 
-/* The follow mode enables a Select shortcut owner for its cross-device case. */
+/* Follow and touch-restore enable a Select shortcut owner to record the live buttons. */
 static bool testSelectChord;
 static unsigned shortcutButtons;
 int statePadHoldsSelect(void) { return testSelectChord; }
@@ -138,7 +139,7 @@ static MousePlan fixtureMenuPlan;
 static int fixtureMenuCursor, fixtureMenuChecks;
 static bool fixtureBattlePoint;
 static MousePlan fixtureBattlePlan;
-static int fixtureSelectedTarget;
+static int fixtureSelectedTarget, fixtureBattleChecks;
 int presentWindowToDisplay(float x, float y, float* dx, float* dy) {
     if (!fixtureMenuPoint && !fixtureBattlePoint) return 0;
     *dx = x;
@@ -162,7 +163,10 @@ int mouseBattlePoint(float x, float y, MousePlan* plan) {
     *plan = fixtureBattlePlan;
     return 1;
 }
-int mouseBattleCheck(int target) { return !fixtureBattlePoint || fixtureSelectedTarget == target; }
+int mouseBattleCheck(int target) {
+    fixtureBattleChecks++;
+    return !fixtureBattlePoint || fixtureSelectedTarget == target;
+}
 FieldBss_800AF880 fieldSceneState;
 void rumbleGamePoll(float* large, float* small) { *large = *small = 0; } /* rumble.c's enhanced sources */
 /* netplay.c: no session here */
@@ -793,6 +797,281 @@ static int mouseConfirmTimeout(void) {
     return 0;
 }
 
+/* One finger, at the centre of a button in the window's current layout. */
+static bool pushFinger(SDL_Window* window, SDL_EventType type, int kind) {
+    int w, h;
+    if (!SDL_GetWindowSizeInPixels(window, &w, &h) || w <= 0 || h <= 0) return false;
+    TouchControl controls[32];
+    int n = touchControls(controls, SDL_arraysize(controls), w, h);
+    for (int i = 0; i < n; i++) {
+        if (controls[i].kind != kind) continue;
+        SDL_Event e = { .tfinger = { .type = type, .windowID = SDL_GetWindowID(window),
+            .touchID = 1, .fingerID = 1, .x = controls[i].x / w, .y = controls[i].y / h } };
+        return SDL_PushEvent(&e);
+    }
+    return false;
+}
+
+enum { BTN_CROSS = 0x0040, BTN_CIRCLE = 0x0020 };
+
+static unsigned touchFaceButtons(void) {
+    return (touchButtonHeld("cross") ? BTN_CROSS : 0) | (touchButtonHeld("circle") ? BTN_CIRCLE : 0);
+}
+
+static bool touchSample(uint8_t* first, unsigned raw, unsigned buttons) {
+    /* Only the game's packet uses the regional face-button convention. */
+    uint8_t packet[] = {0x00, 0x41, 0xff, 0xff};
+    if (buttons) packet[3] = (uint8_t)~pcPadRegionalButtons(buttons);
+    memset(first, 0x5a, sizeof(packet));
+    shortcutButtons = ~0u;
+    padVBlank();
+    unsigned held = touchFaceButtons();
+    if (held != raw || shortcutButtons != buttons || memcmp(first, packet, sizeof(packet)) != 0) {
+        fprintf(stderr, "touch %04x, shortcuts %04x, port 1 %02x %02x %02x %02x\n",
+                held, shortcutButtons, first[0], first[1], first[2], first[3]);
+        return false;
+    }
+    return true;
+}
+
+static bool restorePad(XgState* state) {
+    state->loading = 1;
+    state->cursor = 0;
+    padStateIo(state);
+    return state->cursor == state->capacity;
+}
+
+/* Run each sequence twice. Raw samples use one fixed instant, while padVBlank
+ * samples the mouse itself on SDL's clock. */
+static void mouseLoadEvent(uint8_t* first, SDL_Event* e) {
+    e->common.timestamp = first ? SDL_GetTicksNS() : 1;
+    mouseEvent(e);
+}
+
+static bool mouseSamples(uint8_t* first, int frames, unsigned expected) {
+    int failures = 0;
+    if (first) expected = pcPadRegionalButtons(expected);
+    for (int frame = 0; frame < frames; frame++) {
+        unsigned bits;
+        if (first) {
+            memset(first, 0x5a, 4);
+            ++testVSyncCount;
+            padVBlank();
+            EXPECT(first[0] == 0 && first[1] == 0x41);
+            bits = ((unsigned)(uint8_t)~first[2] << 8) | (uint8_t)~first[3];
+        } else {
+            bits = mouseVBlankAt(1);
+        }
+        EXPECTF(bits == expected, "%s sample %d got %#x, expected %#x",
+                first ? "port 1" : "raw", frame, bits, expected);
+    }
+    return failures == 0;
+}
+
+static bool saveMousePad(XgState* state, uint8_t* first) {
+    mouseCancelInput();
+    fixtureBattlePoint = false;
+    testWideMode = 0;
+    if (!mouseSamples(first, 1, 0)) return false;
+    state->loading = 0;
+    state->cursor = 0;
+    padStateIo(state);
+    state->capacity = state->cursor;
+    return state->cursor > 0;
+}
+
+static bool loadMousePad(XgState* state, uint8_t* first) {
+    if (!restorePad(state)) return false;
+    mouseStateLoaded();
+    /* padStateIo sets heldAfterMenu. Port 1 needs a neutral sample before live input can reach it. */
+    return !first || mouseSamples(first, 1, 0);
+}
+
+static int mouseLoadCases(uint8_t* first) {
+    enum { L1 = 0x0004, R1 = 0x0008, up = 0x1000, right = 0x2000 };
+    const unsigned confirm = strcmp(padConfirmButton(), "cross") == 0 ? BTN_CROSS : BTN_CIRCLE;
+    uint8_t saved[64];
+    XgState state = {.bytes = saved, .capacity = sizeof(saved)};
+    SDL_Event click = { .button = { .type = SDL_EVENT_MOUSE_BUTTON_DOWN, .button = SDL_BUTTON_LEFT } };
+    int failures = 0;
+
+    /* Watch past three whole presses, then repeat the gap case without letting an old gap elapse. */
+    enum { HOLD, GAP, IMMEDIATE };
+    for (int phase = HOLD; phase <= IMMEDIATE; phase++) {
+        CHECK(saveMousePad(&state, first));
+        mouseLoadEvent(first, &click);
+        CHECK(mouseSamples(first, phase == HOLD ? 2 : 4, confirm));
+        if (phase != HOLD) CHECK(mouseSamples(first, 1, 0));
+        if (phase != IMMEDIATE) {
+            mouseLoadEvent(first, &click);
+            mouseLoadEvent(first, &click);
+        }
+        CHECK(loadMousePad(&state, first));
+        if (phase != IMMEDIATE) {
+            EXPECTF(mouseSamples(first, 25, 0), "load in %s", phase == HOLD ? "hold" : "gap");
+        }
+        mouseLoadEvent(first, &click);
+        EXPECT(mouseSamples(first, 4, confirm));
+        EXPECT(mouseSamples(first, 9, 0));
+    }
+
+    CHECK(saveMousePad(&state, first));
+    fixtureBattlePoint = true;
+    fixtureBattlePlan = (MousePlan){ .bits = { right }, .count = 1, .confirm = 1,
+        .check = MOUSE_CHECK_TARGET, .checkArg = 3 };
+    fixtureSelectedTarget = 2;
+    fixtureBattleChecks = 0;
+    mouseLoadEvent(first, &click);
+    CHECK(mouseSamples(first, 2, right));
+    CHECK(mouseSamples(first, 2, 0));
+    CHECK(mouseSamples(first, 3, 0));
+    CHECK(fixtureBattleChecks == 3);
+    CHECK(loadMousePad(&state, first));
+    fixtureSelectedTarget = 3;
+    EXPECT(mouseSamples(first, 12, 0));
+    EXPECT(fixtureBattleChecks == 3);
+
+    /* A move would itself clear the wait. Start the fresh plan with its confirm. */
+    fixtureBattlePlan.count = 0;
+    fixtureBattlePlan.checkArg = 4;
+    fixtureBattleChecks = 0;
+    mouseLoadEvent(first, &click);
+    EXPECT(mouseSamples(first, 8, 0));
+    EXPECT(fixtureBattleChecks == 8);
+    fixtureSelectedTarget = 4;
+    EXPECT(mouseSamples(first, 4, confirm));
+    EXPECT(mouseSamples(first, 5, 0));
+
+    SDL_Event down = { .button = { .type = SDL_EVENT_MOUSE_BUTTON_DOWN, .button = SDL_BUTTON_RIGHT } };
+    SDL_Event motion = { .motion = { .type = SDL_EVENT_MOUSE_MOTION, .state = SDL_BUTTON_RMASK } };
+    SDL_Event release = { .button = { .type = SDL_EVENT_MOUSE_BUTTON_UP, .button = SDL_BUTTON_RIGHT } };
+    for (int drag = 0; drag <= 1; drag++) {
+        CHECK(saveMousePad(&state, first));
+        testWideMode = PC_WIDE_WORLDMAP;
+        mouseLoadEvent(first, &down);
+        /* At width 960, 32 units give three holds. Two moves of 2 stay below the drag threshold. */
+        motion.motion.x = motion.motion.xrel = drag ? 32.0f : 2.0f;
+        mouseLoadEvent(first, &motion);
+        CHECK(mouseSamples(first, 1, drag ? R1 : 0));
+        CHECK(loadMousePad(&state, first));
+        /* Even if both remaining holds survived, let the pad see a release before more motion. */
+        EXPECT(mouseSamples(first, 3, 0));
+        motion.motion.x += motion.motion.xrel;
+        mouseLoadEvent(first, &motion);
+        EXPECT(mouseSamples(first, 3, 0));
+        release.button.x = motion.motion.x;
+        mouseLoadEvent(first, &release);
+        EXPECT(mouseSamples(first, 9, 0));
+
+        mouseLoadEvent(first, &down);
+        motion.motion.x = motion.motion.xrel = -32.0f;
+        mouseLoadEvent(first, &motion);
+        release.button.x = motion.motion.x;
+        mouseLoadEvent(first, &release);
+        EXPECT(mouseSamples(first, 3, L1));
+        EXPECT(mouseSamples(first, 9, 0));
+    }
+
+    for (int horizontal = 0; horizontal <= 1; horizontal++) {
+        CHECK(saveMousePad(&state, first));
+        SDL_Event wheel = { .wheel = { .type = SDL_EVENT_MOUSE_WHEEL,
+            .x = horizontal ? 0.5f : 0, .y = horizontal ? 0 : 0.5f } };
+        mouseLoadEvent(first, &wheel);
+        CHECK(mouseSamples(first, 1, 0));
+        CHECK(loadMousePad(&state, first));
+        mouseLoadEvent(first, &wheel);
+        EXPECT(mouseSamples(first, 9, 0));
+        mouseLoadEvent(first, &wheel);
+        EXPECT(mouseSamples(first, 4, horizontal ? right : up));
+        EXPECT(mouseSamples(first, 9, 0));
+    }
+    return failures != 0;
+}
+
+static int mouseStateLoad(void) {
+    CHECK(SDL_Init(SDL_INIT_EVENTS));
+    settingsSet("mouse_game", "1");
+    settingsSet("mouse_point", "0");
+    settingsSet("mouse_target", "1");
+    settingsSet("mouse_camera", "1");
+    uint8_t first[4];
+    InitPAD(first, sizeof(first), NULL, 0);
+    StartPAD();
+    int failed = mouseLoadCases(NULL);
+    failed |= mouseLoadCases(first);
+    StopPAD();
+    SDL_Quit();
+    if (failed) return 1;
+    printf("pad mouse state load: %d checks passed\n", checks);
+    return 0;
+}
+
+static int touchRestore(void) {
+    CHECK(testSetEnv("XG_TOUCH_PAD", "") == 0);
+    CHECK(SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "XG_TOUCH_SCRIPT"));
+    SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
+    CHECK(SDL_Init(SDL_INIT_VIDEO));
+    SDL_Window* window = SDL_CreateWindow("touch restore", 1280, 720, SDL_WINDOW_HIDDEN);
+    CHECK(window != NULL);
+    touchSetMode(1);
+    CHECK(touchShown());
+
+    uint8_t first[4], saved[64];
+    XgState state = {.bytes = saved, .capacity = sizeof(saved)};
+    InitPAD(first, sizeof(first), NULL, 0);
+    StartPAD();
+    testSelectChord = true;
+    CHECK(touchSample(first, 0, 0));
+    padStateIo(&state);
+    CHECK(state.cursor > 0);
+    state.capacity = state.cursor;
+
+    /* Before any load, Cross reaches both the game and the shortcut hook. */
+    CHECK(pushFinger(window, SDL_EVENT_FINGER_DOWN, TOUCH_CROSS));
+    CHECK(touchSample(first, BTN_CROSS, BTN_CROSS));
+
+    /* A held finger survives loads, even when only events run between them. */
+    for (int i = 0; i < 2; i++) {
+        CHECK(restorePad(&state));
+        CHECK(touchSample(first, BTN_CROSS, 0));
+        CHECK(touchSample(first, BTN_CROSS, 0));
+    }
+    CHECK(restorePad(&state));
+    padPumpEvents();
+    CHECK(touchFaceButtons() == BTN_CROSS);
+    CHECK(restorePad(&state));
+    CHECK(touchSample(first, BTN_CROSS, 0));
+
+    /* Sliding to another button never gives the pad a neutral sample. */
+    CHECK(pushFinger(window, SDL_EVENT_FINGER_MOTION, TOUCH_CIRCLE));
+    CHECK(touchSample(first, BTN_CIRCLE, 0));
+    CHECK(touchSample(first, BTN_CIRCLE, 0));
+    CHECK(restorePad(&state));
+    CHECK(touchSample(first, BTN_CIRCLE, 0));
+    CHECK(pushFinger(window, SDL_EVENT_FINGER_UP, TOUCH_CIRCLE));
+    CHECK(touchSample(first, 0, 0));
+    CHECK(pushFinger(window, SDL_EVENT_FINGER_DOWN, TOUCH_CROSS));
+    CHECK(touchSample(first, BTN_CROSS, BTN_CROSS));
+
+    /* Rewind pumps the release between loads, before the next vblank. */
+    CHECK(restorePad(&state));
+    CHECK(touchFaceButtons() == BTN_CROSS);
+    CHECK(pushFinger(window, SDL_EVENT_FINGER_UP, TOUCH_CROSS));
+    padPumpEvents();
+    CHECK(touchFaceButtons() == 0);
+    CHECK(restorePad(&state));
+    CHECK(touchFaceButtons() == 0);
+    CHECK(touchSample(first, 0, 0));
+    CHECK(pushFinger(window, SDL_EVENT_FINGER_DOWN, TOUCH_CIRCLE));
+    CHECK(touchSample(first, BTN_CIRCLE, BTN_CIRCLE));
+
+    testSelectChord = false;
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    printf("pad touch restore: %d checks passed\n", checks);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc != 3 && argc != 4) return 2;
     char path[1200];
@@ -806,6 +1085,7 @@ int main(int argc, char** argv) {
         if (!pair && strcmp(argv[3], "single") != 0) return 2;
         return keyboardPersist(write, pair);
     }
+    if (strcmp(argv[2], "touch-restore") == 0) return touchRestore();
     if (strcmp(argv[2], "field-camera") == 0) return fieldCamera();
     if (strcmp(argv[2], "mouse-wheel") == 0) return mouseWheel();
     if (strcmp(argv[2], "mouse-field-exit") == 0) return mouseFieldExit();
@@ -814,6 +1094,7 @@ int main(int argc, char** argv) {
     if (strcmp(argv[2], "mouse-world-drag") == 0) return mouseWorldDrag();
     if (strcmp(argv[2], "mouse-battle-confirm") == 0) return mouseBattleConfirm();
     if (strcmp(argv[2], "mouse-confirm-timeout") == 0) return mouseConfirmTimeout();
+    if (strcmp(argv[2], "mouse-state-load") == 0) return mouseStateLoad();
     if (strcmp(argv[2], "keyboard") == 0) {
         CHECK(SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "XG_PAD_BACKGROUND"));
         CHECK(settingsGet("pad_background") == NULL);
@@ -1507,6 +1788,40 @@ int main(int argc, char** argv) {
         SAMPLE(xj, SDL_GAMEPAD_BUTTON_SOUTH, true);
         CHECK(padProfileDevice(0) == xbox && first[3] == LOW(0x40));
         SAMPLE(xj, SDL_GAMEPAD_BUTTON_SOUTH, false);
+        /* After a menu close both ports wait for Return and Cross to be up together. */
+        bool menuKeys[SDL_SCANCODE_COUNT] = {0};
+        fixtureKeys = menuKeys;
+        padSetKeyboardPort(1);
+#define MENU_SAMPLE(enter, south, low1, high2)                                                      \
+    do {                                                                                            \
+        menuKeys[SDL_SCANCODE_RETURN] = (enter);                                                    \
+        memset(first, 0x5a, 4);                                                                     \
+        memset(second, 0x5a, 4);                                                                    \
+        SAMPLE(xj, SDL_GAMEPAD_BUTTON_SOUTH, (south));                                              \
+        CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xff && first[3] == (low1));      \
+        CHECK(second[0] == 0x00 && second[1] == 0x41 && second[2] == (high2) && second[3] == 0xff); \
+    } while (0)
+        for (int keyFirst = 0; keyFirst < 2; keyFirst++) {
+            MENU_SAMPLE(false, false, 0xff, 0xff);
+            CHECK(padKeyboardPort() == 1 && padProfileDevice(0) == xbox && padProfileDevice(1) == ps);
+            testMenuClosed = 1;
+            MENU_SAMPLE(true, true, 0xff, 0xff);
+            MENU_SAMPLE(true, true, 0xff, 0xff);
+            MENU_SAMPLE(!keyFirst, keyFirst, 0xff, 0xff);
+            MENU_SAMPLE(!keyFirst, keyFirst, 0xff, 0xff);
+            MENU_SAMPLE(true, true, 0xff, 0xff); /* press again while the other is still held */
+            MENU_SAMPLE(!keyFirst, keyFirst, 0xff, 0xff);
+            MENU_SAMPLE(false, false, 0xff, 0xff);
+            MENU_SAMPLE(true, false, 0xff, 0xf7); /* Start on pad 2 */
+            MENU_SAMPLE(false, false, 0xff, 0xff);
+            MENU_SAMPLE(false, true, LOW(0x40), 0xff); /* Cross on pad 1 */
+            MENU_SAMPLE(false, false, 0xff, 0xff);
+        }
+        fixtureKeys = NULL;
+        padSetKeyboardPort(0);
+        MENU_SAMPLE(false, false, 0xff, 0xff);
+        CHECK(padProfileDevice(0) == xbox && padProfileDevice(1) == ps);
+#undef MENU_SAMPLE
         /* A controller held as it connects: no press until let go. */
         SAMPLE(pj, SDL_GAMEPAD_BUTTON_EAST, true); /* the PlayStation pad back on pad 1 */
         SAMPLE(pj, SDL_GAMEPAD_BUTTON_EAST, false);

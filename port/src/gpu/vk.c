@@ -1278,7 +1278,7 @@ static void instanceDrop(void) {
 /* The instance again as gvkInit made it, with a surface when the first had one, and the device `want` in it. */
 static int instanceRemake(int surface, const DeviceIdentity* want, DeviceChoice* choice, int* otherGpus) {
     if (!createInstance(instanceSurfaceExtensions)) return 0;
-    if (surface && !SDL_Vulkan_CreateSurface(vk.window, vk.instance, NULL, &vk.surface)) {
+    if (surface && !windowSurface(&vk.surface)) {
         vk.surface = VK_NULL_HANDLE;
         return 0;
     }
@@ -7391,10 +7391,6 @@ void gvkHiDrawCaptured(const HiVertex* v,int n,int wide) {hiDrawTexture(v,n,wide
 void gvkHiDraw(const HiVertex* v, int n) { gvkHiDrawTexture(v,n,0,NULL,0); }
 void gvkHiDrawWide(const HiVertex* v, int n) { gvkHiDrawTexture(v,n,1,NULL,0); }
 
-/* A vertex's raster shift (HiVertex.rasterShift), in 1x pixels. */
-static int rasterShiftX(const HiVertex* v) { return (int16_t)(v->rasterShift & 0xFFFFu); }
-static int rasterShiftY(const HiVertex* v) { return (int16_t)(v->rasterShift >> 16); }
-
 /* hires.frag accepts pixels only inside each primitive's native clip
  * rectangle. Scissor their union before rasterization: at large scales a
  * projected floor/effect can otherwise shade far outside the display area.
@@ -7615,6 +7611,20 @@ int hiWideRasterHeight(int n, int rows) {
     if (rows < VRAM_H + 256) rows = VRAM_H + 256;
     if ((uint32_t)(rows * n) > limit) rows = (int)(limit / n);
     return rows * n;
+}
+
+/* The viewport of an interlocked batch of the wide target or the VRAM copy
+ * (drawHiBatch), at `raster` samples per 1x pixel; wideH: the wide target's
+ * raster height. Smooth motion's replay takes the same one, so that the
+ * device rounds its triangles as it did the live ones. */
+void hiBatchViewport(int wide, int wideH, int raster, int* w, int* h) {
+    int n = vk.hiN, right = vk.hiWideW * n, bottom = wideH;
+    if (!wide && VRAM_W * n > right) right = VRAM_W * n;
+    if (!wide && VRAM_H * n > bottom) bottom = VRAM_H * n;
+    int half = raster * 2 == n; /* the half-resolution path's exact viewport */
+    int scale = half ? n : raster;
+    *w = hiViewportSize(right / n * scale) >> half;
+    *h = hiViewportSize(bottom / n * scale) >> half;
 }
 
 /* A hi-res copy's batch in one render pass (hires_tile.frag), as drawTile's:
@@ -8865,8 +8875,8 @@ static void drawHiBatch(FrameCtx* f, int wide) {
     if (n == 0 || tw == 0 || count == 0) {
         return;
     }
-    int vmax = rw > vk.hiWideW * n ? rw : vk.hiWideW * n, hmax = rh > wideH ? rh : wideH;
-    int viewportW = hiViewportSize(vmax), viewportH = hiViewportSize(hmax);
+    int viewportW, viewportH;
+    hiBatchViewport(wide, wideH, n, &viewportW, &viewportH);
     /* hires.vert places integer edges on pixel centres. Only substitute
      * a scissor when the viewport transform is exact on both axes. */
     /* The lists use the actual target as their viewport. On Polaris the
@@ -9020,14 +9030,8 @@ static void drawHiBatch(FrameCtx* f, int wide) {
          * w != 1), so the VRAM copy and the wide target rasterise a primitive
          * identically (hires.vert). The scissor keeps the pixels inside the
          * target. */
-        int vw = viewportW, vh = viewportH;
-        if (runScale * 2 == n) { /* the existing half-resolution path's exact viewport */
-            vw /= 2;
-            vh /= 2;
-        } else if (coarse) {
-            vw = hiViewportSize((vmax / n) * runScale);
-            vh = hiViewportSize((hmax / n) * runScale);
-        }
+        int vw, vh;
+        hiBatchViewport(wide, wideH, runScale, &vw, &vh);
         VkRect2D scissor = aaPipeline ?
             hiMsaaScissor(src + first, run, runScale, (rw / n) * runScale, (rh / n) * runScale) :
             hiBatchScissor(src + first, run, runScale, (rw / n) * runScale, (rh / n) * runScale);
@@ -9964,7 +9968,7 @@ int gvkInit(void* sdlWindow) {
         }
         headless = 1;
     }
-    if (!headless && !SDL_Vulkan_CreateSurface(vk.window, vk.instance, NULL, &vk.surface)) {
+    if (!headless && !windowSurface(&vk.surface)) {
         vk.surface = VK_NULL_HANDLE;
 #ifdef __ANDROID__
         /* The activity's window has no surface while another activity covers it: the folder picker of a first

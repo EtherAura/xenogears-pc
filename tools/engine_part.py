@@ -98,7 +98,10 @@ def coff_ordinary_sections(src: Path, out: Path) -> int | None:
 # What a link map lists of a part and is no part of the loaded image: an ELF object's debugging information and
 # notes. GNU ld gives each a place in its section counted from 0, which for the second part of an executable is a
 # number as large as an address of the image (the first part's debugging information is that long).
-NOT_LOADED = re.compile(r"\.(debug|zdebug|comment|stab|gnu\.debuglto|gnu\.lto|note\.GNU-stack|symtab|strtab|shstrtab)")
+# ELF .tbss and .tbss.* are zero-filled per thread and own no image bytes. The linker can put another
+# part's data at the same addresses.
+NOT_LOADED = re.compile(r"\.(debug|zdebug|comment|stab|gnu\.debuglto|gnu\.lto|note\.GNU-stack|"
+                        r"symtab|strtab|shstrtab|tbss(?:\.|$))")
 
 
 JP_PART_DIRS = ("jp", "jp-enhanced")  # the Japanese release's parts' builds (port/CMakeLists.txt XG_BOTH_RELEASES)
@@ -126,9 +129,9 @@ def is_shared_data(obj: str) -> bool:
 def part_ranges(map_text: str, part: str, loaded: list[tuple[int, int]] | None = None) -> list[tuple[int, int]]:
     """Where the last link put one engine's part of an executable with both: the [start, end) address ranges
     of the input sections of engine-<part>.o in the executable's link map, merged and in order. What tells the
-    two engines' halves of the image apart (tools/state_schema.py --part, tools/payloadcheck.py). Only what is
-    loaded: no section of debugging information (NOT_LOADED), and with `loaded`, the image's own loaded sections'
-    ranges, nothing outside those."""
+    two engines' halves of the image apart (tools/state_schema.py --part, tools/payloadcheck.py). The ranges
+    omit debugging information and zero-filled thread-local storage (NOT_LOADED). With `loaded`,
+    keep only the ranges inside the image's loaded sections."""
     return input_ranges(map_text, lambda obj: is_part(obj, part), loaded)
 
 

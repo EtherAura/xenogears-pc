@@ -7,7 +7,8 @@
 
 The tests are the targets port/tests.txt lists (every test executable
 port/CMakeLists.txt declares; its configuration stops when the two differ),
-each built and run as its line says, plus the standalone SPU and CD loader
+each built and run as its line says (with -k, the ones it picks only, and the
+game for one that plays it), plus the standalone SPU and CD loader
 tests (port/src/spu/test/build.sh, port/src/cd/test/build.sh). Each runs headless
 (XG_SETTINGS=none, XG_HEADLESS=1, SDL offscreen video and dummy audio) with
 its own scratch directory under build/port_tests/. Only selected tests reset
@@ -764,6 +765,7 @@ class Runner:
         self.run("ui_skintest-scale-settings", b / "ui_skintest", "scale-settings",
                  self.scratch("ui_skintest-scale-settings"), target="ui_skintest")
         self.run("gamedatatest", b / "gamedatatest", self.scratch("gamedata", "gamedatatest"))
+        self.run("gamedata_noticetest", b / "gamedata_noticetest", self.scratch("gamedata_noticetest"))
         self.run("shaderpresettest", b / "shaderpresettest", self.scratch("shaderpresettest"))
         self.run("card_savechecktest", b / "card_savechecktest", self.scratch("card_savecheck", "card_savechecktest"))
 
@@ -816,7 +818,7 @@ class Runner:
         self.run("padtest-script-malformed-mask", b / "pad_profiletest", d, "script-malformed-mask",
                  target="pad_profiletest")
         for mode in ("script-port2-only", "script-empty", "script-eof-complete", "script-eof-incomplete",
-                     "log-state-restore", "log-first-poll"):
+                     "touch-restore", "log-state-restore", "log-first-poll"):
             name = f"padtest-{mode}"
             self.run(name, b / "pad_profiletest", self.scratch(name, name), mode, target="pad_profiletest")
         d = self.scratch("pad_replay_missed", "pad_profiletest-replay-missed")
@@ -852,6 +854,9 @@ class Runner:
                  target="pad_profiletest")
         d = self.scratch("pad_mouse_confirm_timeout", "pad_profiletest-mouse-confirm-timeout")
         self.run("pad_profiletest-mouse-confirm-timeout", b / "pad_profiletest", d, "mouse-confirm-timeout",
+                 target="pad_profiletest")
+        d = self.scratch("pad_mouse_state_load", "pad_profiletest-mouse-state-load")
+        self.run("pad_profiletest-mouse-state-load", b / "pad_profiletest", d, "mouse-state-load",
                  target="pad_profiletest")
         # Pad 1 follows the controller played last, outside two-player play (xenogears-pc #17).
         d = self.scratch("pad_follow", "pad_profiletest-follow")
@@ -1111,9 +1116,25 @@ class Runner:
         self.run("spu_test", spu)
 
 
-def targets(build: Path) -> list[str]:
+class Picked(Runner):
+    """The plan only read, for what the tests -k picks need of the build: each one's own program, and the game for
+    one that plays it. A script's is its `target`."""
+
+    def __init__(self, build: Path, pattern: str):
+        super().__init__(build, gpu=True, pattern=pattern, listing=True)
+        self.needs: set[str] = set()
+
+    def run(self, name: str, exe: Path, *args, target: str | None = None, **how) -> None:
+        if self.wanted(name):
+            self.needs.add(target or exe.name)
+
+    def skip(self, name: str, why: str) -> None:
+        pass
+
+
+def targets(build: Path, pattern: str | None = None) -> list[str]:
     """The CMake targets this runner builds: every test of port/tests.txt (the extras' in a build with
-    them), the ones other tools run too, and the game."""
+    them), the ones other tools run too, and the game; with -k's pattern, what the tests it picks run."""
     extras = build_extras(build)
     names = {t for t, how in TESTS.items() if extras or "extras" not in how}
     help_ = subprocess.run(["cmake", "--build", str(build), "--target", "help"],
@@ -1123,7 +1144,11 @@ def targets(build: Path) -> list[str]:
     if missing:
         print("port-tests: port/tests.txt names targets the build lacks (configure it again): " + " ".join(missing))
     # The game itself, for the EXTRAS runs (a default target, so 'help' leaves it out).
-    return sorted(names & known) + ["xenogears"]
+    if pattern is None:
+        return sorted(names & known) + ["xenogears"]
+    picked = Picked(build, pattern)
+    picked.plan()
+    return sorted(names & known & picked.needs) + (["xenogears"] if "xenogears" in picked.needs else [])
 
 
 def default_jobs() -> int:
@@ -1172,7 +1197,7 @@ def main() -> int:
     ap.add_argument("--build", default="build/pc/release", help="configured CMake build directory")
     ap.add_argument("--no-build", action="store_true", help="don't build the test targets first")
     ap.add_argument("--no-gpu", action="store_true", help="skip tests that need a Vulkan device")
-    ap.add_argument("-k", dest="pattern", help="only tests whose name contains this")
+    ap.add_argument("-k", dest="pattern", help="only tests whose name contains this (and only their programs built)")
     ap.add_argument("--list", action="store_true", help="print the test commands and exit")
     a = ap.parse_args()
 
@@ -1193,11 +1218,11 @@ def main() -> int:
 def run_tests(build: Path, a: argparse.Namespace) -> int:
     if not a.no_build and not a.list:
         with folder_lock(build, "port-tests"):  # tools/gates.sh's lock of the same folder
-            t = targets(build)
+            t = targets(build, a.pattern)
             p = subprocess.run(["cmake", "--build", str(build), "--target", *t],
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        (OUT / "build.log").write_text(p.stdout)
-        if p.returncode != 0:
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) if t else None
+        (OUT / "build.log").write_text(p.stdout if p else "")
+        if p and p.returncode != 0:
             print(f"port-tests: building the tests failed (see {display_path(OUT / 'build.log')})")
             return 1
 

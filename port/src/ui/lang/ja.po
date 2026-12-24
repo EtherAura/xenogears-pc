@@ -13017,6 +13017,24 @@ msgstr "Perfect Works 自体のプログラムが説明書どおりに動かな�
 msgid "It plays as Perfect Works: its data, and its features as the port's own code."
 msgstr "Perfect Works として動きます。データはディスクから、機能は移植版自身のコードで動きます。"
 
+#: port/src/ui/sections.cpp
+msgid "Your disc is modified. The other player needs the same disc image."
+msgstr "このディスクは改変されています。相手も同じディスクイメージが必要です。"
+
+#: port/src/ui/sections.cpp
+msgid "battle fixes"
+msgstr "バトルのバグ修正"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Enables the features detected on this disc (%s) using the port's own code. Off keeps the disc's data and uses the original game's rules."
+msgstr "このディスクで検出した機能（%s）を移植版自身のコードで有効にします。オフにすると、ディスクのデータを元のゲームのルールで遊びます。"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "The port uses the disc's data and implements the detected features (%s) in its own code. It does not run the disc's modified program code."
+msgstr "移植版はディスクのデータを使い、検出した機能（%s）を移植版自身のコードで実現します。ディスク上の改変されたプログラムコードは実行しません。"
+
 #: port/src/extras/export_provenance.h
 #, c-format
 msgid "Export saved; manifest unavailable: %s"
@@ -13530,6 +13548,14 @@ msgstr "設定とセーブは通常のフォルダにあります"
 #: port/src/main.c
 msgid "The portable folder cannot be used"
 msgstr "ポータブル版のフォルダを使えません"
+
+#: port/src/main.c
+msgid "last-crash.log is in the save folder"
+msgstr "last-crash.log はセーブフォルダにあります"
+
+#: port/src/main.c
+msgid "The last run ended in a crash"
+msgstr "前回はクラッシュで終了しました"
 
 #: port/src/system/battlespeed.c
 msgid "This story battle only"

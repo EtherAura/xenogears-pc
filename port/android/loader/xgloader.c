@@ -4,10 +4,12 @@
  * It:
  *   - sends stdout and stderr to logcat (tag "xenogears"): an app's are
  *     /dev/null otherwise, and the port reports on stderr; and the same lines
- *     to last-run.log in the app's external files folder (the internal one
- *     when there is none), the last run's moved to previous-run.log first:
- *     the crash report on the next start shows its end (xg-wm72t,
- *     CrashReport.java), and players have no logcat;
+ *     to logs/last-run.log in the app's external files folder (the internal
+ *     one when there is none), after a few that name the app's version and the
+ *     device; the logs of the two runs before it are previous-run.log and
+ *     older-run.log there (runlog.h): the crash report on the next start shows
+ *     the end of the crashed run's (xg-wm72t, CrashReport.java), and players
+ *     have no logcat;
  *   - applies the start options: the lines KEY=VALUE of xenogears.env in the
  *     app's external files folder (Android/data/<package>/files), then the
  *     activity's arguments "--env KEY=VALUE;KEY=VALUE": an app has no
@@ -118,9 +120,32 @@
 
 /* ---- stdout and stderr to logcat, and to a file ---------------------------------- */
 
-/* The file is runlog.c's (runlog.h says what it keeps). */
+/* The file is runlog.c's (runlog.h says where it is, system/runlog.h what it keeps). */
 
 static int logPipe[2];
+
+/* The part of this process's name after ':' ("netplay"), "" for the app's main process; only
+ * letters, digits, '_' and '.' (CrashReport.logName keeps the same): its log's name. */
+static void processSuffix(char* out, size_t size) {
+    out[0] = '\0';
+    char name[256];
+    int fd = open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    ssize_t n = read(fd, name, sizeof name - 1);
+    close(fd);
+    if (n <= 0) return;
+    name[n] = '\0';
+    const char* colon = strchr(name, ':');
+    if (colon == NULL) return;
+    size_t k = 0;
+    for (const char* c = colon + 1; *c != '\0' && k + 1 < size; c++) {
+        if ((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || *c == '_' ||
+            *c == '.') {
+            out[k++] = *c;
+        }
+    }
+    out[k] = '\0';
+}
 
 static void* logPump(void* arg) {
     (void)arg;
@@ -154,9 +179,34 @@ static void* logPump(void* arg) {
     return NULL;
 }
 
-static void logToLogcat(const char* folder) {
+/* A system property's value in out; "" when there is none. */
+static const char* property(const char* name, char out[PROP_VALUE_MAX]) {
+    if (__system_property_get(name, out) <= 0) out[0] = '\0';
+    return out;
+}
+
+/* This run's file, before any line of it: the app's version is the activity's argument, which SDL_main reads
+ * (and the game gets) later, and the rest what android.os.Build reads. */
+static void startLog(const char* folder, int argc, char* argv[]) {
+    char suffix[40], maker[PROP_VALUE_MAX], model[PROP_VALUE_MAX], release[PROP_VALUE_MAX], sdk[PROP_VALUE_MAX],
+        build[PROP_VALUE_MAX];
+    RunLogAbout about = {
+        .maker = property("ro.product.manufacturer", maker),
+        .model = property("ro.product.model", model),
+        .release = property("ro.build.version.release", release),
+        .sdk = property("ro.build.version.sdk", sdk),
+        .build = property("ro.build.id", build),
+    };
+    for (int i = 1; i + 1 < argc; i++) {
+        if (strcmp(argv[i], "--app-version") == 0) about.app = argv[i + 1];
+    }
+    processSuffix(suffix, sizeof suffix);
+    runLogStart(folder, suffix, &about);
+}
+
+static void logToLogcat(const char* folder, int argc, char* argv[]) {
     if (pipe(logPipe) != 0) return;
-    runLogOpen(folder);
+    startLog(folder, argc, argv);
     setvbuf(stdout, NULL, _IOLBF, 0);
     setvbuf(stderr, NULL, _IOLBF, 0);
     dup2(logPipe[1], STDOUT_FILENO);
@@ -707,7 +757,7 @@ JNIEXPORT void JNICALL Java_io_github_etheraura_xgport_XgActivity_gameAway(
 
 int SDL_main(int argc, char* argv[]) {
     const char* files = SDL_GetAndroidExternalStoragePath();
-    logToLogcat(files != NULL ? files : SDL_GetAndroidInternalStoragePath());
+    logToLogcat(files != NULL ? files : SDL_GetAndroidInternalStoragePath(), argc, argv);
     if (files != NULL) {
         setenv("XG_ANDROID_FILES", files, 1);
         readEnvFile(files);

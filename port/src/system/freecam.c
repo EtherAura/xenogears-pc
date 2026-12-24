@@ -8,8 +8,9 @@
  * game chose this frame (after its interpolation and shake), just before the camera matrix is
  * built. The free camera keeps the game's target (the tracked actor) and places the eye around
  * it: the game's heading plus a turn of the player's (so L1/R1's 45-degree turns and any turn
- * the room makes itself still show), a pitch of the player's, at the game's eye distance times
- * a zoom.
+ * the room makes itself still show), the game's pitch plus a tilt of the player's (xg-pwnj: a
+ * room that raises its camera over a wall as the party walks up to it raises this one too), at
+ * the game's eye distance times a zoom. Until the player moves it, it is the game's view.
  *
  * It is free while the game's own camera follows the tracked actor (interpolation mode 0 or 2),
  * also in rooms whose camera L1/R1 may not turn (playerCamera). Otherwise it blends back to the
@@ -26,7 +27,8 @@
  * heading).
  *
  * The camera turns and tilts its whole range in every room (user): from some angles the
- * dark past the modelled room shows, as around the game's own interior views. Per-room limits
+ * dark past the modelled room shows, as around the game's own interior views. A room whose own
+ * view is lower or steeper than the range keeps it near its own heading. Per-room limits
  * (freecam_limits.h, from tools/freecam_sweep.py; XG_FREECAM_LIMITS=1, A/B): for each room, zoom
  * and world heading, the band of pitches that shows no more open void than the game's own view;
  * the camera does not turn into a heading the room refuses, tilting stays inside the band, and a
@@ -83,7 +85,7 @@ extern s32 fieldMapNumber;
 
 static struct {
     int read, forced, enabled;
-    double turn, pitch, zoom;      /* the free camera: turn from the game's heading, pitch, zoom of the game's distance */
+    double turn, pitch, zoom;      /* the free camera: turn from the game's heading, pitch (moving with the game's), zoom of the game's distance */
     double blend;                  /* 0 the game's camera .. 1 the free one */
     double gamePitch;              /* the game's own pitch this frame */
     double startPitch, startZoom, startTurn;
@@ -476,15 +478,15 @@ static void roomBand(double heading, double zoom, double* lo, double* hi) {
 }
 
 /* The band at a turn from the game's heading: within 22.5 degrees of it the band widens to take
- * in the game's own pitch, so the room's own view always passes. 0 when the room refuses it (the
- * band is narrower than BAND_MIN). */
+ * in the game's own pitch, past the camera's range too, so the room's own view always passes. 0
+ * when the room refuses it (the band is narrower than BAND_MIN). */
 #define BAND_MIN (10.0 * M_PI / 180)
 static int turnBand(double gHeading, double gPitch, double turn, double zoom, double* lo, double* hi) {
     roomBand(gHeading + turn, zoom, lo, hi);
     double relax = clampd(fabs(turn) / (M_PI / 8), 0, 1);
     double elo = *lo < gPitch ? *lo : gPitch, ehi = *hi > gPitch ? *hi : gPitch;
-    *lo = clampd(elo + (*lo - elo) * relax, PITCH_MIN, PITCH_MAX);
-    *hi = clampd(ehi + (*hi - ehi) * relax, PITCH_MIN, PITCH_MAX);
+    *lo = clampd(elo + (*lo - elo) * relax, fmin(PITCH_MIN, gPitch), PITCH_MAX);
+    *hi = clampd(ehi + (*hi - ehi) * relax, PITCH_MIN, fmax(PITCH_MAX, gPitch));
     return *hi - *lo >= BAND_MIN;
 }
 
@@ -510,6 +512,7 @@ void pcFieldCamera(VECTOR* eye, VECTOR* at) {
     double gdist = sqrt(gx * gx + gy * gy + gz * gz);
     if (gdist <= 0) return;
     double gHeading = atan2(gz, gx), gPitch = atan2(-gy, sqrt(gx * gx + gz * gz));
+    fc.pitch += gPitch - fc.gamePitch;   /* the room tilted its own camera: the player's tilt stays on top of it */
     fc.gamePitch = gPitch;
 
     double sh, sp, sz; int chars;
@@ -569,8 +572,8 @@ void pcFieldCamera(VECTOR* eye, VECTOR* at) {
         double k = 1 - exp(-dt * 10);
         if (fc.pitch < lo) fc.pitch += (lo - fc.pitch) * k;
         if (fc.pitch > hi) fc.pitch += (hi - fc.pitch) * k;
-        fc.pitch = clampd(fc.pitch, PITCH_MIN, PITCH_MAX);
     }
+    fc.pitch = clampd(fc.pitch, fmin(PITCH_MIN, gPitch), fmax(PITCH_MAX, gPitch));
     fc.blend = clampd(fc.blend + (free ? dt : -dt) / BLEND_TIME, 0, 1);
     if (fc.blend <= 0) return;
 

@@ -93,7 +93,7 @@ hblanks since that vblank) records to a 128-entry ring with interrupts
 masked; a VSync call that starts a run is a record and the run's later calls
 of -1 or 1 count in it, and the runs join across frames in Python (merged as
 tools/redux_capture.py does). The fraction of a frame is hblanks since the
-vblank over the steady period between vblanks (263), clamped to .999 as
+vblank over that vblank's steady period (normally 263), clamped to .999 as
 Redux's is. The game can hold the vblank interrupt off (a mode start: 243
 hblanks at the US attract's): such a late trap is found from the steady
 spacing, and the records after it are timed from where the vblank was.
@@ -952,6 +952,7 @@ class Capture:
         self.last_frac = 0.0
         self.trap: dict[int, int] = {}    # vblank -> root counter 1 at its trap
         self.expect: dict[int, int] = {}  # vblank -> root counter 1 where its trap belonged
+        self.periods: dict[int, int] = {}  # vblank -> steady period in hblanks
         self.nominal = 263    # hblanks between vblanks (the last on-time period)
         self.late_traps = 0   # vblank traps the game held off (records after them retimed)
         self.spliced = 0      # events the copies did only after their frame's end
@@ -1260,8 +1261,9 @@ class Capture:
                 late.append(c)
         lag = max(min(lags, default=0.0), 0.0)
         out = []
+        period = self.period(v)  # the next copy's trap may already have changed the period
         if missing_wait and not forced:
-            h = max(int(round(0.999 * self.nominal)) - self.late(v), 0)
+            h = max(int(round(0.999 * period)) - self.late(v), 0)
             late_wait = (KINDS["v"] | h << 16, self.last_wait_arg, v, 1, v)
         else:
             late_wait = None
@@ -1269,7 +1271,7 @@ class Capture:
             kind = c[0] & 0xFF
             t = min(max(when(c) - lag, v + self.last_frac), v + 0.999)
             self.last_frac = t - v
-            h = max(int(round((t - v) * self.nominal)) - self.late(v), 0)
+            h = max(int(round((t - v) * period)) - self.late(v), 0)
             out.append((kind | h << 16, c[1], v, 1 if kind == KINDS["v"] else c[3],
                         v if kind == KINDS["v"] else c[4]))
         if late_wait is not None:
@@ -1297,6 +1299,10 @@ class Capture:
                 self.last_wait = self.time(vb, h)
                 self.last_wait_arg = arg
             if kind == KINDS["v"]:
+                # A splice can still bring in an early poll after the frame reset.
+                # Don't let it start a run or hold a following Setloc.
+                if vb < self.args.start_vsync:
+                    continue
                 p = self.pending
                 if p is not None and p[1] == arg and arg in (-1, 1):
                     p[3] += w3
@@ -1350,6 +1356,11 @@ class Capture:
         else:
             self.expect[vbc] = e  # a late trap: its vblank was where the steady spacing puts it
             self.late_traps += 1
+        self.periods[vbc] = self.nominal
+
+    def period(self, vb: int) -> int:
+        """The steady period at vb, even if a run stays open across a timing change."""
+        return self.periods.get(vb, self.nominal)
 
     def late(self, vb: int) -> int:
         """Hblanks the trap of vblank vb came after the vblank."""
@@ -1362,7 +1373,7 @@ class Capture:
         trap) over the steady period; not clamped."""
         if not self.trap:
             return float(vb)  # before the first vblank interrupt the stub saw
-        return vb + (h + self.late(vb)) / self.nominal
+        return vb + (h + self.late(vb)) / self.period(vb)
 
     def t(self, vb: int, h: int) -> float:
         """The time written to the log: within its vblank (.999 at most, as Redux's)."""
@@ -1374,6 +1385,17 @@ class Capture:
                 self.boot_seen = True
                 self.write_line(f"b {self.t(vb, h):.3f}")
             return
+        if kind == KINDS["k"]:
+            # A Setloc and the read that consumes it can straddle --from.
+            com = arg & 0xFF
+            read_sector = None
+            if com == 2 and w3 != 0xFFFFFFFF:
+                def bcd(x):
+                    return (x >> 4) * 10 + (x & 15)
+                self.setloc = (bcd(w3 & 0xFF) * 60 + bcd((w3 >> 8) & 0xFF)) * 75 + bcd((w3 >> 16) & 0xFF) - 150
+            elif com in (6, 0x1B):
+                read_sector = self.setloc if self.setloc is not None else -1
+                self.setloc = None
         if vb < self.args.start_vsync:
             return
         self.records += 1
@@ -1394,16 +1416,10 @@ class Capture:
         elif kind == KINDS["s"]:
             self.write_line(f"s {arg} {self.t(vb, h):.3f}")
         elif kind == KINDS["k"]:
-            com = arg & 0xFF
             t = self.t(vb, h)
             self.write_line(f"k {com} {t:.3f}")
-            if com == 2 and w3 != 0xFFFFFFFF:
-                def bcd(x):
-                    return (x >> 4) * 10 + (x & 15)
-                self.setloc = (bcd(w3 & 0xFF) * 60 + bcd((w3 >> 8) & 0xFF)) * 75 + bcd((w3 >> 16) & 0xFF) - 150
-            elif com in (6, 0x1B):
-                self.write_line(f"c {com} {self.setloc if self.setloc is not None else -1} {t:.3f}")
-                self.setloc = None
+            if read_sector is not None:
+                self.write_line(f"c {com} {read_sector} {t:.3f}")
 
     def write_line(self, line: str) -> None:
         if self.log is not None:
@@ -2035,7 +2051,8 @@ def cmd_logdiff(args) -> int:
     """Walk the m and v records of a reference VSync log and the port's own
     (XG_SLOWDOWN_LOG) from the first common mode start: where the port's VSync
     calls go later than the log's (the replay moved its offset), or the two
-    make other calls."""
+    make other calls. Unmatched records at the end of either log count as
+    one finding."""
     def load(path: Path) -> list[tuple]:
         out = []
         for line in path.read_text().splitlines():
@@ -2046,6 +2063,9 @@ def cmd_logdiff(args) -> int:
             out.append((f[0], int(f[1]), float(f[2]), n))
         return out
 
+    def next_mode(log: list[tuple], start: int) -> int:
+        return next((i for i in range(start, len(log)) if log[i][0] == "m"), len(log))
+
     ref, pc = load(args.ref), load(args.pc)
     try:
         ri = next(i for i, r in enumerate(ref) if r[0] == "m")
@@ -2055,17 +2075,27 @@ def cmd_logdiff(args) -> int:
     off = ref[ri][2] - pc[pi][2] if args.offset is None else args.offset
     print(f"offset {off:.0f} (log vblank - port vblank) from mode {ref[ri][1]}")
     prev, shown = 0.0, 0
+    rmode, pmode = ri, pi
     while ri < len(ref) and pi < len(pc) and shown < args.max:
         r, p = ref[ri], pc[pi]
         if (r[0], r[1]) != (p[0], p[1]):
             shown += 1
+            # VSync arguments recur across modes. When the next modes agree,
+            # let each search reach its marker and stop there.
+            if ri > rmode:
+                rmode = next_mode(ref, ri)
+            if pi > pmode:
+                pmode = next_mode(pc, pi)
+            rend, pend = len(ref), len(pc)
+            if rmode < rend and pmode < pend and ref[rmode][1] == pc[pmode][1]:
+                rend, pend = rmode + 1, pmode + 1
             for k in range(1, 30):
-                if pi + k < len(pc) and (pc[pi + k][0], pc[pi + k][1]) == (r[0], r[1]):
+                if pi + k < pend and (pc[pi + k][0], pc[pi + k][1]) == (r[0], r[1]):
                     print(f"log {r[2]:.3f}: the port makes {k} more call(s) first: "
                           + ", ".join(f"{x[0]}({x[1]}) at {x[2] + off:.3f}" for x in pc[pi:pi + k][:6]))
                     pi += k
                     break
-                if ri + k < len(ref) and (ref[ri + k][0], ref[ri + k][1]) == (p[0], p[1]):
+                if ri + k < rend and (ref[ri + k][0], ref[ri + k][1]) == (p[0], p[1]):
                     print(f"log {r[2]:.3f}: the PS1 makes {k} more call(s) first: "
                           + ", ".join(f"{x[0]}({x[1]}) at {x[2]:.3f}" for x in ref[ri:ri + k][:6]))
                     ri += k
@@ -2082,6 +2112,16 @@ def cmd_logdiff(args) -> int:
             shown += 1
         ri += 1
         pi += 1
+    if shown < args.max and (ri < len(ref) or pi < len(pc)):
+        if ri < len(ref):
+            side, log, start, shift = "PS1 reference", ref, ri, 0
+        else:
+            side, log, start, shift = "port", pc, pi, off
+        count = len(log) - start
+        unit = "record" if count == 1 else "records"
+        print(f"{side} log is longer ({count} unmatched {unit}): "
+              + ", ".join(f"{kind}({arg}) at {t + shift:.3f}"
+                          for kind, arg, t, _ in log[start:start + 6]))
     return 0
 
 

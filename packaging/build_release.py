@@ -22,7 +22,10 @@ sizes, offsets and hashes, never game bytes. Both desktop builds write both
 engines' tables as they build. Each platform's executable, audited and
 required to be the bytes just packaged, is recorded with each
 engine's tables by its SHA-256, beside a digest of the sources it was built
-from (executable.json).
+from (executable.json). The names of the functions in both executables, which
+the packaged ones no longer hold, stay in the cache's crash-symbols folder for
+the newest 25 versions: tools/crash_symbols.py names a crash report's calls
+from them.
 
 With --discs and --write-tables DIR: those tables as files in DIR and nothing
 else (for a checkout of one's own: DIR is its port/link-tables), for the US
@@ -116,6 +119,9 @@ RECORD = "executable.json"  # beside a configuration's tables: the executable a 
 TABLES_ASSET = "{package}-{version}-link-tables.tar.gz"  # the release's link tables: one folder, link-tables/
 TABLES_FOLDER = "link-tables"
 AUDIT_OK = "payload ok: "
+CRASH_SYMBOLS = "crash-symbols"  # in the cache: the functions' names of released executables, by version
+CRASH_SYMBOLS_KEEP = 25  # versions
+UNSTRIPPED = "unstripped.exe"  # in the work folder: the Windows executable as linked
 
 
 class ReleaseError(Exception):
@@ -264,7 +270,7 @@ def host_sandbox(work: Path, cwd: Path, *inputs: Path) -> list[str]:
 def build_windows(work: Path, tree: Path, cache: Path, python: Path, ubuntu: Path, mingw: Path,
                   discs: Path, tag: str, pending: Path, makensis: str | None, tables: Path) -> None:
     """The Windows assets, built in the Windows builder; each engine's link tables into tables/<engine>/, each with
-    the SHA-256 of the one executable's installed bytes."""
+    the SHA-256 of the one executable's installed bytes; and that executable as it was linked, work/UNSTRIPPED."""
     env = dict(os.environ, PATH=os.pathsep.join([str(python / "bin"), os.environ.get("PATH", os.defpath)]))
     if makensis is None:
         env.update(NSISDIR=str(ubuntu / "usr/share/nsis"), NSISCONFDIR=str(ubuntu / "etc"))
@@ -272,7 +278,8 @@ def build_windows(work: Path, tree: Path, cache: Path, python: Path, ubuntu: Pat
     run(*host_sandbox(work, tree, cache, discs, Path(makensis).parent),
         "bash", tree / "packaging/build-windows-zip.sh", "--installer",
         "--makensis", makensis, "--discs", discs, "--cache", cache, "--version", tag,
-        "--out", pending, "--scratch", work, "--builder", mingw, "--tables-out", tables, env=env)
+        "--out", pending, "--scratch", work, "--builder", mingw, "--tables-out", tables,
+        "--unstripped", work / UNSTRIPPED, env=env)
 
 
 def windows_builder(mingw: Path, work: Path, cache: Path, *command) -> None:
@@ -977,6 +984,18 @@ def build_linux_tarball(args, cache: Path, python: Path, ubuntu: Path, tag: str)
         promote(pending, dest, names)
 
 
+def keep_crash_symbols(cache: Path, tag: str, linux: Path, windows: Path) -> None:
+    """The names of the functions in the release's executables (as linked, before their strip), kept in the cache for
+    its crash reports. The assets are out by now: names that could not be kept are reported, and that is all."""
+    tool = (sys.executable, "-I", "-B", ROOT / "tools/crash_symbols.py")
+    try:
+        run(*tool, "keep", "--version", tag, "--into", cache / CRASH_SYMBOLS, "--linux", linux, "--windows", windows)
+        run(*tool, "prune", cache / CRASH_SYMBOLS, "--keep", CRASH_SYMBOLS_KEEP)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"build-release.sh: warning: the functions' names of {tag} were not kept ({error}); the calls in its "
+              "crash reports stay unnamed", file=sys.stderr)
+
+
 def build(args, cache: Path, python: Path, ubuntu: Path, mingw: Path, tag: str) -> None:
     names, deb = asset_names(tag)
     discs = args.discs.resolve()
@@ -1006,7 +1025,8 @@ def build(args, cache: Path, python: Path, ubuntu: Path, mingw: Path, tag: str) 
         windows = work / "windows-tables"
         windows.mkdir()
         build_windows(work, tree, cache, python, ubuntu, mingw, discs, tag, pending, makensis, windows)
-        builds = [build_linux(work, tree, python, ubuntu, image, tag, deb, pending, digest)]
+        linux = build_linux(work, tree, python, ubuntu, image, tag, deb, pending, digest)
+        builds = [linux]
         archive = windows_release.release_names(tag)["zip"]
         # packaging/build-windows-zip.sh --tables-out: each engine's tables in a folder of its own, each with the
         # SHA-256 of the one executable's installed bytes; from a build of both releases the Japanese pair besides
@@ -1017,6 +1037,7 @@ def build(args, cache: Path, python: Path, ubuntu: Path, mingw: Path, tag: str) 
         builds += [folder for folder, _ in found.values()]
         pack_tables(gather_tables(work, tree, python, builds, "us", four_part=four_part), pending, tag)
         promote(pending, out, names)
+        keep_crash_symbols(cache, tag, linux / "xenogears", work / UNSTRIPPED)
 
 
 def main() -> int:

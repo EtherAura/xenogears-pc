@@ -1,4 +1,5 @@
-/* The LZSS stream check (files.c): xgLzssCheck's walk and its refusals on synthetic streams. */
+/* The LZSS stream check (files.c): xgLzssCheck's walk and its refusals on synthetic streams, and
+ * xgLzssCheckIn's room. */
 #include "extras/files.h"
 #include "extras/sandbox.h"
 #include "common.h"
@@ -145,6 +146,51 @@ int main(void) {
     put32(h, MAX_TOTAL + 1);
     check(xgLzssCheck(h, hUsed, &used) == -1, "(h) total 32 MiB + 1 refused");
     free(h);
+
+    /* (i) The bytes after the size (room). total 8; flags 0x80: 7 literals (i = 12), then the
+     * reference 01 00 (back 1, 3 bytes): the walk ends at i = 14 with o = 10. With size 12 the
+     * reference lies past the size: its byte 01 counts only when room holds it, and as 0 it is
+     * back 0, refused. */
+    uint8_t s[12 + PAD] = {0};
+    put32(s, 8);
+    s[4] = 0x80;
+    memcpy(s + 5, "ABCDEFG", 7);
+    s[12] = 0x01;
+    check(xgLzssCheckIn(s, 12, 0, &used) == -1, "(i) reference past the size, room 0 refused");
+    check(xgLzssCheckIn(s, 12, -1, &used) == -1, "(i) room -1 is room 0");
+    check(xgLzssCheckIn(s, 12, 1, &used) == 8, "(i) room 1 holds the 01, the 00 counts as 0");
+    check(xgLzssCheckIn(s, 12, 2, &used) == 8, "(i) room 2 holds the reference");
+    used = -1;
+    check(xgLzssCheck(s, 12, &used) == 8 && used == 14, "(i) xgLzssCheck is room 16");
+
+    /* (j) The same stream whole, size 14: the FF bytes after it are not part of it. */
+    uint8_t s2[14 + PAD];
+    memset(s2, 0xFF, sizeof(s2));
+    memcpy(s2, s, 14);
+    used = -1;
+    check(xgLzssCheckIn(s2, 14, 0, &used) == 8 && used == 14, "(j) stream ends at the size, room 0");
+
+    /* (k) A literal past the size is stepped over whatever it is: total 8, flags 0x00 and 8
+     * literals, the last at i = 12 = size. */
+    uint8_t l[12 + PAD];
+    memset(l, 0x55, sizeof(l));
+    put32(l, 8);
+    l[4] = 0x00;
+    memcpy(l + 5, "ABCDEFG", 7);
+    used = -1;
+    check(xgLzssCheckIn(l, 12, 0, &used) == 8 && used == 13, "(k) literal past the size, room 0");
+
+    /* (l) A flags byte past the size: total 12, flags 0x00 and 8 literals (o = 8, i = 13 = size),
+     * then FF bytes. With room 0 the next flags count as 0, 8 literals (o = 16, i = 22); with
+     * room 16 they are FF, and the reference FF FF goes back 4095, past o = 8. */
+    uint8_t m[13 + PAD];
+    memset(m, 0xFF, sizeof(m));
+    put32(m, 12);
+    m[4] = 0x00;
+    memcpy(m + 5, "ABCDEFGH", 8);
+    used = -1;
+    check(xgLzssCheckIn(m, 13, 0, &used) == 12 && used == 22, "(l) flags past the size, room 0");
+    check(xgLzssCheckIn(m, 13, 16, &used) == -1, "(l) flags past the size, room 16 refused");
 
     printf("lzss check: %d checks passed\n", checks);
     return 0;

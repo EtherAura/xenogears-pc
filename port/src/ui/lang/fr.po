@@ -14193,6 +14193,24 @@ msgstr "Là où le programme de Perfect Works ne fait pas ce que décrivent ses 
 msgid "It plays as Perfect Works: its data, and its features as the port's own code."
 msgstr "Il est joué comme Perfect Works : ses données, et ses fonctions dans le code du portage."
 
+#: port/src/ui/sections.cpp
+msgid "Your disc is modified. The other player needs the same disc image."
+msgstr "Votre disque est modifié. L'autre joueur a besoin de la même image disque."
+
+#: port/src/ui/sections.cpp
+msgid "battle fixes"
+msgstr "corrections de bogues en combat"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Enables the features detected on this disc (%s) using the port's own code. Off keeps the disc's data and uses the original game's rules."
+msgstr "Active les fonctions détectées sur ce disque (%s) grâce au code du portage. Si l'option est désactivée, le jeu utilise les données du disque avec les règles d'origine."
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "The port uses the disc's data and implements the detected features (%s) in its own code. It does not run the disc's modified program code."
+msgstr "Le portage utilise les données du disque et met en œuvre les fonctions détectées (%s) dans son propre code. Il n'exécute pas le code modifié du programme présent sur le disque."
+
 #: port/src/extras/export_provenance.h
 #, c-format
 msgid "Export saved; manifest unavailable: %s"
@@ -14752,6 +14770,14 @@ msgstr "Paramètres et sauvegardes dans le dossier habituel"
 #: port/src/main.c
 msgid "The portable folder cannot be used"
 msgstr "Le dossier portable est inutilisable"
+
+#: port/src/main.c
+msgid "last-crash.log is in the save folder"
+msgstr "last-crash.log est dans le dossier de sauvegarde"
+
+#: port/src/main.c
+msgid "The last run ended in a crash"
+msgstr "La dernière session s'est terminée par un plantage"
 
 #: port/src/system/battlespeed.c
 msgid "This story battle only"

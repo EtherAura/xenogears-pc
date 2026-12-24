@@ -16,6 +16,10 @@
 /* Previous/current presentation endpoints, up to two completed native
  * buffers awaiting display, and the next frame being constructed. */
 #define INTERP_FRAMES 5
+/* How far a vertex moves between two frames at most (PS1 pixels): a jump past
+ * it holds its face. A face no farther than this outside the view may come
+ * into it before the next frame (interpFrameEdgeDraw). */
+#define INTERP_MOTION 32
 #define INTERP_SAMPLE_PALETTE (1u << 18)
 /* Ordinary replay textures with bit 16 refer to a retained pack page.
  * Indexed pages keep their RGBA palette in the snapshot's word arena. */
@@ -48,6 +52,7 @@ typedef struct {
     int kind; /* host coverage provenance, never native draw behaviour */
     int collapse; /* authored wide tile: clamp negative width after lerping */
     int placement;
+    int outside; /* wholly outside the view (interpFrameEdgeDraw) */
     unsigned gear, bone, gearFirst;
     float anchor[3];
 } InterpDraw;
@@ -115,6 +120,17 @@ void interpFramePlacement(InterpFrame* f, float x, float y, float z);
 int interpFrameOp(InterpFrame* f, InterpOp op);
 int interpFrameWords(InterpFrame* f, const uint32_t* words, uint32_t count, uint32_t* offset);
 int interpFrameDraw(InterpFrame* f, const HiVertex* v, int count, uint64_t object, uint64_t face, uint64_t material);
+/* The same for a face wholly outside the view (object not 0). The frame does
+ * not show it, the picture between may: ground that comes in at an edge as
+ * the camera moves is missing there otherwise, a black strip for one picture,
+ * and a face that has just left holds still beside neighbours that move. It
+ * never costs the frame anything: left out (0) where a store is three
+ * quarters full or its identity taken, and a face inside the view takes the
+ * identity over. Whether two frames belong together is judged without it. */
+int interpFrameEdgeDraw(InterpFrame* f, const HiVertex* v, int count, uint64_t object, uint64_t face, uint64_t material);
+/* Whether the frame's stores have room for such a face: a quarter of each is
+ * kept for the view's own. */
+int interpFrameEdgeRoom(const InterpFrame* f);
 void interpFrameGearDraw(InterpFrame* f, unsigned gear, unsigned bone, const InterpGearVertex* vertices);
 int interpFramePixels(InterpFrame* f, const uint8_t* rgba, size_t count, uint32_t* offset);
 /* Lossless owned palette + packed indices when it saves storage, otherwise

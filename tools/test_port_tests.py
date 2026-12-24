@@ -894,6 +894,58 @@ class FilterTests(unittest.TestCase):
                          (0, "port-tests: 0 ok, 0 failed, 0 known, 1 skipped"))
 
 
+class PickedTests(unittest.TestCase):
+    """-k builds the programs of the tests it picks, and the game only for one that plays it: a single
+    test's check built every other test and linked the game first."""
+
+    def setUp(self):
+        SchedulerTests.setUp(self)
+
+    def targets(self, pattern):
+        known = "".join(f"{t}: phony\n" for t in (*P.TESTS, "gpu_shaders"))
+        with patch.object(P.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, known, "")):
+            return P.targets(self.build, pattern)
+
+    def test_without_a_pattern_every_test_and_the_game(self):
+        self.assertEqual(self.targets(None), [*sorted(P.TESTS), "xenogears"])
+
+    def test_the_picked_tests_programs(self):
+        self.assertEqual(self.targets("freecam"), ["freecamtest"])
+        self.assertEqual(self.targets("cd_stream"), [t for t in sorted(P.TESTS) if t.startswith("cd_stream")])
+        # Picked by the run's name, not the program's.
+        self.assertEqual(self.targets("cpueffect-"), ["cpueffecttest"])
+        self.assertEqual(self.targets("padtest-touch"), ["pad_profiletest"])
+
+    def test_a_scripts_program_and_the_game(self):
+        self.assertEqual(self.targets("high-refresh"), ["highrefreshtest"])
+        for name in ("battle-speed", "state-rewind", "extras-battle-moves", "no-audio-device", "gallery-subtitles"):
+            self.assertEqual(self.targets(name), ["xenogears"], name)
+
+    def test_nothing_of_the_build(self):
+        # Built by a script of its own, a Python test, and no test at all: no cmake --build (its default
+        # target would be the whole game).
+        for name in ("spu_test", "portrait-tools", "no such test"):
+            self.assertEqual(self.targets(name), [], name)
+        self.out.mkdir()  # (main()'s output lock makes it)
+        args = argparse.Namespace(no_build=False, list=False, no_gpu=False, pattern="alpha", jobs=1)
+        children = Children()
+        with patch.object(P, "targets", lambda *_: []), patch.object(P.subprocess, "run", side_effect=children), \
+                patch.object(P.Runner, "plan", lambda runner: runner.run("alpha", SchedulerTests.exe(self, "alphatest"))), \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(P.run_tests(self.build, args), 0)
+        self.assertEqual(children.started, ["alpha"])
+
+    def test_every_planned_test_finds_its_program_built(self):
+        planned = Commands(self.build, gpu=True, pattern=None, listing=True)
+        needs = {}
+        planned.run = lambda name, exe, *args, target=None, **how: needs.setdefault(name, target or exe.name)
+        planned.plan()
+        self.assertGreater(len(needs), len(P.PLAIN))
+        for name, program in needs.items():
+            if program in P.TESTS or program == "xenogears":
+                self.assertIn(program, self.targets(name), name)
+
+
 @unittest.skipIf(P.fcntl is None, "the build lock is flock's here (msvcrt's byte lock on Windows)")
 class BuildLockTests(unittest.TestCase):
     """The build of the tests holds the build folder's lock (tools/build_lock.py, xg-89ft.25), the one
@@ -917,7 +969,7 @@ class BuildLockTests(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, "", "")
         args = argparse.Namespace(no_build=False, list=False, no_gpu=False, pattern=None, jobs=1)
         self.out.mkdir()  # (main()'s output lock makes it)
-        with patch.object(P, "targets", lambda build: ["xenogears"]), patch.object(P.subprocess, "run", run), \
+        with patch.object(P, "targets", lambda *_: ["xenogears"]), patch.object(P.subprocess, "run", run), \
                 patch.object(P.Runner, "plan", lambda runner: None), redirect_stdout(io.StringIO()):
             self.assertEqual(P.run_tests(self.build, args), 0)
         self.assertEqual(seen, ["held"])

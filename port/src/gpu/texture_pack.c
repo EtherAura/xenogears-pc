@@ -24,7 +24,7 @@
 
 #define PACK_SLOTS TEXTURE_PACK_SLOTS /* images and known misses (a field meets thousands of keys) */
 #define PACK_HASH 16384
-#define PACK_BYTES (32u * 1024u * 1024u)
+#define PACK_BYTES (128u * 1024u * 1024u)
 #define PNG_BYTES (16u * 1024u * 1024u)
 #define PNG_PIXELS (2048u * 2048u) /* a 256x256 field page at 8x */
 #define PATH_BYTES 3072
@@ -122,8 +122,10 @@ static void loadTimed(int kind, uint64_t ns) {
 static int rectKeys = 1;
 /* pack.ini cache_mb=N (32..1024): pixel storage for packs with big images.
  * Stable regions make a field texture page one image: at 4x up to 1024x1024
- * replacement pixels, 5 MiB as an index map, so a field needs more than the
- * default 32 MiB. */
+ * replacement pixels, 5 MiB as an index map, and at 8x 20 MiB, so a field may
+ * need more than the default 128 MiB. A screen whose images do not fit it
+ * together decodes and uploads them again for every picture (xg-tyhga: the
+ * title's four 15-bit images at 8x are 34.5 MiB, and the default was 32). */
 static size_t packBytes = PACK_BYTES;
 static size_t beetleBytes; /* with a Beetle pack: the cache's budget at least (beetle_pack_cache_mb) */
 static size_t cacheBudget(void) { return packBytes>beetleBytes?packBytes:beetleBytes; }

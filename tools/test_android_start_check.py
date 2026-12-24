@@ -1017,5 +1017,219 @@ class StateRestoreOption(unittest.TestCase):
             self.assertIn("--state-restore: no run to save a state in", printed[-1])
 
 
+class Entered(unittest.TestCase):
+    """What Emulator.__enter__ sets on the system it booted, before any app starts."""
+
+    def test_settings(self):
+        fake = Shell()
+        emu = emulator(fake)
+        emu.port, emu.proc = 5600, None
+        emu.wait_boot = lambda: fake.commands.append("booted")
+        emu.wait_settled = lambda: fake.commands.append("settled")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(check, "tool", lambda *parts: Path("/sdk", *parts)), \
+                mock.patch.object(check, "with_kvm", lambda cmd: cmd), mock.patch.object(check.subprocess, "Popen"):
+            emu.work = Path(tmp)
+            self.assertIs(emu.__enter__(), emu)
+        self.assertIn("settings put secure immersive_mode_confirmations confirmed", fake.commands)
+        # Android's own error and "not responding" boxes, which took the focus from the folder picker.
+        self.assertEqual(fake.values.get("hide_error_dialogs"), "1")
+        put = fake.commands.index("settings put global hide_error_dialogs 1")
+        self.assertLess(len(fake.commands) - 1 - fake.commands[::-1].index("booted"), put)
+        self.assertLess(put, fake.commands.index("settled"))
+
+
+# A game start's log with both engines' libraries, its window, a clean end, and the validation layer's lines (which
+# count under --validation only), so that it passes as any of the runs below.
+PLAYED = "\n".join([played("loader: libxenogears-enhanced-us.so at 0x200001000000",
+                           "present: window 960x720 (2264x943 pixels, android), fullscreen", SAVE_END, "xenogears: quit"),
+                    ACTIVE.replace(str(GAME), "3564")])
+CRASHED = "\n".join([played(check.CRASH_SWITCH_LINE), *NATIVE_CRASH])
+SAFE = PLAYED + "\n" + line(3564, "xenogears", check.SAFE_START_LINE)
+REPORT = f"{PKG}/{PKG}{check.REPORT_ACTIVITY}"
+LAUNCHER = "com.google.android.apps.nexuslauncher/.NexusLauncherActivity"
+
+
+class PickerDevice(StateDevice):
+    """An emulator whose starts of the app open the folder picker, which Back closes; from the start numbered STUCK
+    on it stays in front whatever is pressed, and the app lives on behind it with no game. The other starts log
+    PLAYED, or logs' entry for their number. behind: what Back on the picker shows; picker: whether one comes at
+    all; files: whether the app's own folder exists; report: the start that shows the crash report first."""
+
+    def __init__(self, stuck: int = 99, logs=None, behind: str = APP, picker: bool = True, files: bool = True,
+                 report: int = 0, endless=()):
+        super().__init__(endless=(*endless, *range(stuck, 100)))
+        self.stuck, self.log_of, self.behind, self.picker = stuck, logs or {}, behind, picker
+        self.files, self.report, self.front, self.clock, self.began = files, report, None, Clock(), 0.0
+
+    def shell(self, command: str, timeout: float = 60):
+        out = None
+        if command.startswith("dumpsys activity activities"):
+            out = f"  topResumedActivity=ActivityRecord{{1 u0 {self.front} t1}}" if self.front else ""
+        elif command == "input keyevent KEYCODE_BACK":
+            out = ""
+            if self.front == REPORT:
+                self.front = PICKER
+            elif self.starts < self.stuck:
+                self.front = self.behind
+        elif command.startswith("stat -c %u:%g ") and not self.files:
+            out = ""
+        if out is None:
+            done = super().shell(command, timeout)
+            if command.startswith("am start "):
+                self.began = self.clock.now
+                self.front = REPORT if self.starts == self.report else PICKER if self.picker else APP
+            return done
+        self.commands.append(command)
+        return subprocess.CompletedProcess(command, 0, out + "\n", "")
+
+    def adb_run(self, *args, timeout: float = 120):
+        out = "Success" if args[0] == "install" else ""
+        if args[:2] == ("logcat", "-d"):
+            out = START if self.starts >= self.stuck else self.log_of.get(self.starts, PLAYED)
+        self.commands.append("adb " + " ".join(args))
+        return subprocess.CompletedProcess(args, 0, out, "")
+
+    def after(self, command: str) -> list[str]:
+        """The commands after the last one that starts with COMMAND."""
+        last = max(i for i, c in enumerate(self.commands) if c.startswith(command))
+        return self.commands[last + 1:]
+
+
+class StuckPicker(unittest.TestCase):
+    """The whole check (main) on faked devices whose folder picker does not close: everything is the check's own but
+    the emulator, the clock and the APK."""
+    PS16K = StateRestoreOption.PS16K
+    # Seconds a start may take when its picker stays: the Back presses, and no FILES_, LOAD_ or RUN_TIMEOUT after.
+    AT_ONCE = check.PICKER_PRESSES * check.PICKER_GONE + 5
+
+    def main(self, *devices: PickerDevice, mode: str = "game", options=()) -> int:
+        """main's exit code with an AVD (a1, a2...) for each device; its lines in self.printed, its logs' names in
+        self.logs."""
+        clock, waiting, self.printed = Clock(), list(devices), []
+        close_picker, lit = check.close_picker, screencap(2, 2, [Screen.LIT] * 4)
+
+        class Emu:
+            def __init__(self, name, work):
+                self.device = waiting.pop(0)
+                self.emu = emulator(self.device)
+                self.emu.name, self.emu.serial, self.emu.sdk = name, "emulator-5600", 30
+                self.emu.abi, self.emu.screen, self.device.clock = lambda: "x86_64", lambda: lit, clock
+
+            def __enter__(self):
+                return self.emu
+
+            def __exit__(self, *exc):
+                self.device.commands.append("stop")
+                self.device.took = clock.now - self.device.began
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.multiple(
+                check, say=self.printed.append, time=clock, Emulator=Emu, ensure_avd=mock.DEFAULT,
+                launcher_of=lambda apk: (PKG, f"{PKG}.XgActivity"), layer_zip=lambda: Path("/layer.zip"),
+                layer_library=lambda archive, abi, out: out / f"{abi}.so",
+                close_picker=lambda *args: close_picker(*args, sleep=clock.sleep, clock=clock.time)):
+            apk, disc, work = Path(tmp) / "app.apk", Path(tmp) / "disc1.bin", Path(tmp) / "work"
+            with zipfile.ZipFile(apk, "w") as z:
+                for engine in check.ENGINES:
+                    z.writestr(f"lib/x86_64/{check.library('us', engine)}", b"")
+            disc.write_bytes(b"")
+            argv = ["android_start_check.py", "--apk", str(apk), "--work", str(work), "--disc", f"us={disc}", *options]
+            for n in range(len(devices)):
+                argv += ["--avd", f"a{n + 1}={self.PS16K}={mode}"]
+            with mock.patch.object(sys, "argv", argv):
+                code = check.main()
+            self.logs = {path.name for path in work.glob("*.log")}
+        return code
+
+    def stuck_at(self, what: str, device: PickerDevice, mode: str = "game", options=(), wait: float = 0) -> None:
+        """The check fails for the picker at WHAT, the device's start numbered device.stuck: at once (after WAIT
+        seconds of the start's own), as its only failure, with no later start."""
+        with self.subTest(what):
+            code = self.main(device, mode=mode, options=options)
+            failures = [text for text in self.printed if text.startswith("FAIL ")]
+            self.assertEqual(device.starts, device.stuck, self.printed)
+            self.assertLessEqual(device.took, self.AT_ONCE + wait)
+            self.assertEqual(code, 1)
+            self.assertEqual(len(failures), 1, self.printed)
+            self.assertTrue(failures[0].startswith(
+                f"FAIL a1 {what}: the folder picker ({PICKER}) is still in front after Back 4 times"), failures[0])
+            self.assertEqual(self.printed[-2:], [
+                "a1: its remaining runs were not started, because the folder picker could not be closed",
+                f"1 failed: a1 {what}"])
+            self.assertIn(f"a1-{what.replace(':', '-').replace(' ', '-')}.log", self.logs)
+            after = device.after("am start ")
+            self.assertIn(f"am force-stop {PKG}", after)
+            self.assertEqual(after[-2:], [f"adb uninstall {PKG}", "stop"])
+
+    def test_first_start(self):
+        self.stuck_at("first start", PickerDevice(1), wait=check.FIRST_WAIT)
+        self.stuck_at("first start", PickerDevice(1), mode="load", wait=check.FIRST_WAIT)
+
+    def test_files(self):
+        self.stuck_at("files", PickerDevice(2, files=False))
+
+    def test_load_run(self):
+        self.stuck_at("us:original", PickerDevice(2), mode="load")
+
+    def test_game_run(self):
+        self.stuck_at("us:original", PickerDevice(2))
+        self.stuck_at("us:enhanced", PickerDevice(3))
+
+    def test_safe_start_runs(self):
+        safe = ("--runs", "us:original", "--safe-start")
+        self.stuck_at("us:original crash in setup", PickerDevice(3), options=safe)
+        self.stuck_at("us:original safe start", PickerDevice(4, logs={3: CRASHED}, report=4), options=safe)
+        self.stuck_at("us:original safe start kept", PickerDevice(5, logs={3: CRASHED, 4: SAFE}, report=4), options=safe)
+
+    def test_state_runs(self):
+        state = ("--runs", "us:original", "--state-restore")
+        self.stuck_at("us:original state save", PickerDevice(3), options=state)
+        self.stuck_at("us:original state restore", PickerDevice(4, logs={3: SAVED}), options=state)
+
+    def test_what_else_went_wrong_is_kept(self):
+        # No crash report came before the picker that stays: both are the run's problems, the picker's first.
+        self.main(PickerDevice(4, logs={3: CRASHED}), options=("--runs", "us:original", "--safe-start"))
+        failure = next(text for text in self.printed if text.startswith("FAIL "))
+        self.assertRegex(failure, "a1 us:original safe start: the folder picker .* no crash report in front")
+
+    def test_layer_off_and_the_next_device(self):
+        first, second = PickerDevice(2), PickerDevice()
+        self.assertEqual(self.main(first, second, options=("--validation",)), 1)
+        self.assertEqual(self.printed[-1], "1 failed: a1 us:original")
+        self.assertEqual((first.starts, second.starts), (2, 4))  # the second's: first, both engines, 4x
+        self.assertEqual(sum("remaining runs were not started" in text for text in self.printed), 1)
+        for what in ("first start", "us:original", "us:enhanced", "us:original 4x"):
+            self.assertTrue(any(text.startswith(f"pass a2 {what}: ") for text in self.printed), what)
+        for device in (first, second):
+            self.assertIn("settings put global gpu_debug_app " + PKG, device.commands)
+            self.assertFalse(any(key in device.values for key in check.GPU_DEBUG))
+            after = device.after("am start ")
+            self.assertIn("settings delete global gpu_debug_app", after)
+            self.assertEqual(after[-2:], [f"adb uninstall {PKG}", "stop"])
+
+    def test_no_picker_goes_on(self):
+        # No picker at all is the first start's failure as ever, and the runs are played.
+        device = PickerDevice(picker=False)
+        self.assertEqual(self.main(device), 1)
+        self.assertEqual(self.printed[-1], "1 failed: a1 first start")
+        self.assertTrue(any("no folder picker in front of the first start" in text for text in self.printed))
+        self.assertEqual(device.starts, 3)
+        self.assertNotIn("input keyevent KEYCODE_BACK", device.commands)
+        self.assertFalse(any("remaining runs" in text for text in self.printed))
+
+    def test_another_activity_goes_on(self):
+        # The picker went, but not to the app: each run says so and is judged to its end, and the next one starts.
+        device = PickerDevice(behind=LAUNCHER)
+        self.assertEqual(self.main(device), 1)
+        self.assertEqual(self.printed[-1], "3 failed: a1 first start, a1 us:original, a1 us:enhanced")
+        self.assertEqual(sum(f"{LAUNCHER} is in front, not the app" in text for text in self.printed), 3)
+        self.assertEqual(device.starts, 3)
+        self.assertFalse(any("remaining runs" in text for text in self.printed))
+
+    def test_every_start_passes(self):
+        # The device with nothing wrong: what fails above fails for its picker alone.
+        self.assertEqual(self.main(PickerDevice()), 0, self.printed)
+        self.assertEqual(self.main(PickerDevice(endless=range(100)), mode="load"), 0, self.printed)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,6 @@
 #include "battlefx_decode.h"
+#include <stdlib.h>
+#include <string.h>
 
 static uint32_t rd32(const uint8_t* p) {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
@@ -131,6 +133,134 @@ int xgSpriteAnimTableCount(const uint8_t* data, int size, int at) {
     if (!data || size < 2 || at < 0 || at > size - 2) return 0;
     int count = rd16(data + at) & 0x3F, room = (size - at - 2) / 2;
     return count < room ? count : room;
+}
+
+/* The reads of uploadCharacterSprite and, for a pre-baked table (bit 15),
+ * uploadCharacterSpriteSub1. Offsets are 64-bit: at may be near INT_MAX. */
+int xgSpriteFrameSafe(const uint8_t* data, int size, int at, int frame) {
+    if (!data || size < 2 || at < 0 || at > size - 2) return 0;
+    int table = rd16(data + at), baked = table >> 15;
+    if (frame < 1 || frame > (table & 0x1FF)) return 1;
+    int64_t entry = (int64_t)at + 2 * frame;
+    if (entry > size - 2) return 0;
+    /* The record: a header, a tile reference per part, then the parts' bytes. */
+    int64_t record = (int64_t)at + rd16(data + entry);
+    int header = baked ? 4 : 6, each = baked ? 2 : 4;
+    if (record > size - header) return 0;
+    int parts = data[record] & 0x3F, place = data[record] & 0x80 ? 5 : 3;
+    int64_t ref = record + header, p = ref + parts * each;
+    if (p > size) return 0;
+    for (int i = 0; i < parts; i++, ref += each) {
+        /* Control bytes (0x80) with their operands: a group's move and turn
+         * (0x40), or the part's size changes. The first other byte starts
+         * the part's flags and offsets. */
+        for (;;) {
+            if (p >= size) return 0;
+            int b = data[p];
+            if (!(b & 0x80)) break;
+            if (b & 0x40) p += 1 + (b & 0x20 ? 2 : 0) + (b & 0x10 ? 1 : 0);
+            else p += 1 + (b & 1) + (b >> 1 & 1);
+        }
+        if (p > size - place) return 0;
+        p += place;
+        if (baked) {
+            /* Flags (bit 4: a second flag byte), then the place and size in VRAM. */
+            int64_t tile = (int64_t)at + rd16(data + ref);
+            if (tile >= size || tile > size - (data[tile] & 0x10 ? 6 : 5)) return 0;
+        } else {
+            /* Width, height and depth, then the 8-bit or 4-bit pixels, sent
+             * to VRAM as whole 16-bit words. */
+            int64_t tile = (int64_t)at + 4 * rd16(data + ref);
+            if (tile > size - 4) return 0;
+            const uint8_t* t = data + tile;
+            if (tile + 4 + (t[0] >> (t[2] & 1 ? 1 : 2)) * t[1] * 2 > size) return 0;
+        }
+    }
+    return 1;
+}
+
+/* xgBattleFxModelIds' walk. A byte is marked in seen when it is queued or
+ * when a run reaches it, and a marked byte is neither queued nor run into
+ * again: each is walked at most once, and todo's size entries are enough. */
+typedef struct ModelWalk {
+    const uint8_t* data;
+    int size, count;
+    uint8_t* seen;
+    int* todo;
+} ModelWalk;
+
+static void modelWalkPush(ModelWalk* w, int64_t at) {
+    if (at < 0 || at >= w->size || w->seen[at]) return;
+    w->seen[at] = 1;
+    w->todo[w->count++] = (int)at;
+}
+
+/* An animation header at h: its code's offset, from h + 2, is the u16 there. */
+static void modelWalkAnimation(ModelWalk* w, int64_t h) {
+    if (h >= 0 && h + 4 <= w->size) modelWalkPush(w, h + 2 + rd16(w->data + h + 2));
+}
+
+/* The signed 16-bit operand at `at`, from base; -1 (nothing is there) when
+ * the operand is not inside the file. */
+static int64_t modelWalkTarget(const ModelWalk* w, int64_t base, int64_t at) {
+    return at + 2 <= w->size ? base + (int16_t)rd16(w->data + at) : -1;
+}
+
+/* EC 46 in texture or vertex data is no request, so only code is read. */
+int xgBattleFxModelIds(const uint8_t* data, int size, const uint8_t lengths[128], uint8_t used[256]) {
+    memset(used, 0, 256);
+    if (!data || size < 8) return 0;
+    uint32_t table = rd32(data + 4);
+    if (table > (uint32_t)size - 2) return 0;
+    int found = 0;
+    ModelWalk w = {data, size, 0, calloc((size_t)size, 1), calloc((size_t)size, sizeof(int))};
+    if (w.seen && w.todo) {
+        int animations = xgSpriteAnimTableCount(data, size, (int)table);
+        for (int k = 0; k < animations; k++)
+            modelWalkAnimation(&w, (int64_t)table + rd16(data + table + 2 + 2 * k));
+    }
+    while (w.count > 0) {
+        int64_t pc = w.todo[--w.count];
+        for (;;) {
+            int op = data[pc], n = op < 0x80 ? 1 : op == 0xBE ? 3 : lengths[op - 0x80], stop = 0;
+            if (!n || pc + n > size) break;
+            switch (op) {
+            case 0xEC:
+                if (pc + 3 <= size && data[pc + 1] == 0x46 && !used[data[pc + 2]]) {
+                    used[data[pc + 2]] = 1;
+                    found++;
+                }
+                break;
+            case 0xE0: /* spawns an animation */
+                modelWalkAnimation(&w, modelWalkTarget(&w, pc + 1, pc + 1));
+                break;
+            case 0xE3: /* names one, from the op itself */
+                modelWalkAnimation(&w, modelWalkTarget(&w, pc, pc + 1));
+                break;
+            case 0xE1: case 0xD4:
+                modelWalkPush(&w, modelWalkTarget(&w, pc, pc + 1));
+                stop = 1;
+                break;
+            case 0xE2: case 0xE4: case 0xF8: case 0xFB:
+                modelWalkPush(&w, modelWalkTarget(&w, pc, pc + 1));
+                break;
+            case 0xFA:
+                modelWalkPush(&w, modelWalkTarget(&w, pc, pc + 2));
+                break;
+            case 0x80: case 0x81: case 0x82: case 0x85: case 0x8E: case 0x8F:
+                stop = 1;
+                break;
+            default:
+                break;
+            }
+            pc += n;
+            if (stop || pc >= size || w.seen[pc]) break;
+            w.seen[pc] = 1;
+        }
+    }
+    free(w.seen);
+    free(w.todo);
+    return found;
 }
 
 int xgBattleFxCommandSafe(const uint8_t* data, int size, int pc) {

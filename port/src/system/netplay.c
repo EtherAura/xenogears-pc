@@ -254,6 +254,7 @@ u32 portRandSeed(void);  /* libc.c */
 void srand(u32 seed);
 /* spu/output.c: a stall taken out of the clock (weak: the protocol's test links no sound output). */
 extern void spuOutputClockGap(void) __attribute__((weak));
+void crashLogHide(const char* text) __attribute__((weak)); /* crashlog.h; none on Android */
 extern BattlingGear battlingGear1;
 extern BattlingGear battlingGear2;
 void softReboot(void); /* src/main/kernel.c: the game's soft reset */
@@ -1111,6 +1112,7 @@ static int negotiate(void) {
         say("player 2 is %s", text);
     } else {
         NetAddr host;
+        if (crashLogHide != NULL) crashLogHide(N.joinTo); /* (a report is public: crashlog.h) */
         if (!netResolveHostPort(N.joinTo, &host)) {
             say("%s", netError());
             status("over address");

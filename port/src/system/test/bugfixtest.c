@@ -2523,6 +2523,7 @@ static int testEllyTheme(void) {
 #ifndef _WIN32
 int testHobDescriptions(const char* scratch);
 int testPackFonts(const char* scratch);
+int testStringBanks(const char* scratch);
 #endif
 
 #ifdef PLATFORM_PC
@@ -2622,6 +2623,7 @@ int main(int argc, char** argv) {
         CHECK(testSetEnv("XG_ORIGINAL_BUG_FIXES", "off") == 0);
         CHECK(testHobDescriptions(argv[1]) == 0);
         CHECK(testPackFonts(argv[1]) == 0);
+        CHECK(testStringBanks(argv[1]) == 0);
         CHECK(testAccessoryPreview() == 0);
 #if !VERSION_JP
         CHECK(testAccessoryBlankConfirm() == 0);
