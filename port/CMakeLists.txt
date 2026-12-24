@@ -369,10 +369,14 @@ set_source_files_properties(${XG_CHDR_SOURCES} PROPERTIES COMPILE_DEFINITIONS
 set(XG_DISC_PORT src/cd/disc.c src/cd/container.c third_party/puff/puff.c ${XG_CHDR_SOURCES})
 
 # ---- The port's unit tests ------------------------------------------------------------------------------------
-# Every test is an executable of xg_port_test (here, the gameplay tests' xg_gameplay_test below and the menu's
-# further down, and those of src/gpu/gpu.cmake and src/extras/extras.cmake), and every one is a line of
-# port/tests.txt, the list tools/port_tests.py builds and runs from: the end of this file stops the configuration
-# when a test target is not there or a name there is no target (xg-89ft.54).
+# Every test is an executable of xg_port_test. To add one, add files only (xg-msqgs): the test's source, and
+# port/tests.d/<target>.cmake, which holds
+#   - the line "# test: plain" (or another of the words port/tests.txt explains: how tools/port_tests.py runs it);
+#   - the target's xg_port_test call, or the gameplay tests' xg_gameplay_test (below), files named from port/.
+# The end of this file reads that folder, and tools/port_tests.py reads the same files. The older tests are
+# declared here, in src/gpu/gpu.cmake and in src/extras/extras.cmake, and each of those is a line of
+# port/tests.txt. The end of this file stops the configuration when a test target is in neither, or a name in
+# either is no target (xg-89ft.54).
 #
 #   xg_port_test(<name> <sources...> [PORT <files...>] [LIBS <libraries...>] [INCLUDES <folders...>]
 #                [DEFINES <definitions...>] [OPTIONS <options...>] [LINK_OPTIONS <options...>]
@@ -719,6 +723,8 @@ xg_port_test(battlepacingtest_boot src/system/test/battlepacingtest.c src/system
     PORT src/system/libetc.c src/system/speedup.c src/system/settings.c LIBS SDL3::SDL3 m)
 # hw.c's host presentation budget on the real clock (includes hw.c whole).
 xg_port_test(hostpolltest src/system/test/hostpolltest.c LIBS SDL3::SDL3 m)
+# The stepped clock when an interrupt crosses the next deadline (includes hw.c whole).
+xg_port_test(hwclocktest src/system/test/hwclocktest.c LIBS SDL3::SDL3 m)
 xg_port_test(cputimetest src/system/test/cputimetest.c LIBS SDL3::SDL3 m)
 # display_lock on and off, its tolerance's clamp and its re-check (xg-bjl8n; includes displaylock.c whole).
 xg_port_test(displaylocktest src/system/test/displaylocktest.c PORT src/system/settings.c LIBS SDL3::SDL3 m)
@@ -744,8 +750,6 @@ xg_port_test(wordpicturestest src/system/test/wordpicturestest.c)
 # The save folder (system/settings.h userFolder): XG_DATA_DIR, a portable copy's portable.txt, SDL's folder
 # otherwise. The test compiles settings.c in itself (each case starts from nothing).
 xg_port_test(userfoldertest src/system/test/userfoldertest.c LIBS SDL3::SDL3)
-# Saves backup (system/backup.c): a folder into a .zip and back; damaged archives refused.
-xg_port_test(backuptest src/system/test/backuptest.c PORT src/system/backup.c src/system/settings.c LIBS SDL3::SDL3 m)
 # Battle speed (xg-mrj.2): hw.c's audio clock, libapi.c's root counter 2 and
 # battlespeed.c's decisions (includes the three whole); gameplay.c's enemy-info
 # Select rule beside its chord. (settings.c and gameplay.c compiled here:
@@ -763,10 +767,6 @@ xg_port_test(crashlogtest src/system/test/crashlogtest.c PORT src/system/crashlo
 # The safe-point audit's count (safeaudit.c, xg-4htah): a stretch past SAFE_WAIT counted when parks come every
 # 2nd or 3rd vblank, and measured in vblanks before the first safe point; its own report, no clock.
 xg_port_test(safeaudittest src/system/test/safeaudittest.c PORT src/system/safeaudit.c)
-# The dialogue backlog's capture (backlog.c, xg-htn.57): the printer's calls
-# as dialog.c makes them, the screens, captions, its controls.
-xg_port_test(backlogtest src/system/test/backlogtest.c PORT src/system/backlog.c src/system/settings.c
-    src/system/selectchord.c LIBS SDL3::SDL3 m)
 # Save states from the gamepad (statepad.c, xg-dv76): Select+R1 and Select+L1 with the setting on,
 # and Select kept from the game as a chord's (includes statepad.c and selectchord.c whole).
 xg_port_test(statepadtest src/system/test/statepadtest.c PORT src/system/settings.c LIBS SDL3::SDL3 m)
@@ -1280,7 +1280,7 @@ endif()
 xg_gameplay_test(gameplay_combattest SOURCES src/system/test/combattest.c PORT ${XG_PW_TEST_PORT}
     GAME gameplay_combat_code gameplay_pwb_code gameplay_cheats_code HOST src/gte/libgte.c)
 if(NOT WIN32)
-    target_link_options(gameplay_combattest PRIVATE -Wl,--wrap=rand
+    target_link_options(gameplay_combattest PRIVATE -Wl,--wrap=rand -Wl,--wrap=pcCheatDamage
         -Wl,--wrap=freeBattleVar1_AE -Wl,--wrap=freeBattleVar1_96
         -Wl,--wrap=removeTargetSelectionCursors -Wl,--wrap=removeBillyWindow
         -Wl,--wrap=battleRenderDebugAndMain -Wl,--wrap=abilitySelectTarget
@@ -2639,12 +2639,39 @@ if(XG_ENGINE STREQUAL "both")
     add_dependencies(xenogears engine_part ${xg_other_targets})
 endif()
 
-# The port's unit tests and port/tests.txt (xg_port_test, above): every test target of this configuration (an
-# executable not built by default: xg_port_test's, here and in src/gpu/gpu.cmake and src/extras/extras.cmake)
-# is a line there, and every line is a target, but for the extras' in a build without them (XG_EXTRAS=OFF).
-file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/tests.txt" xg_test_lines)
-set(xg_tests_listed)
+# ---- The port's unit tests: port/tests.d, and the check of every one ------------------------------------------
+# (To the end of this file; tools/test_port_tests.py runs this part on a small project of its own.)
+# The tests with a file each, port/tests.d/<target>.cmake (xg_port_test, above, says what it holds): included
+# here, after every function, list and library they may use, each with variables of its own (the function's).
+# The extras' are left out of a build without them (XG_EXTRAS=OFF). file(GLOB) sorts: one order on every host.
+function(xg_include_test file)
+    include("${file}")
+endfunction()
+
+file(GLOB xg_test_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests.d/*.cmake")
+set(xg_tests_in_files)
 set(xg_tests_wrong)
+foreach(file IN LISTS xg_test_files)
+    cmake_path(GET file STEM LAST_ONLY name)
+    list(APPEND xg_tests_in_files ${name})
+    file(STRINGS "${file}" how REGEX "^# test:")
+    if(NOT how MATCHES "^# test:[ \t]+(plain|settings|planned|elsewhere)([ \t]+extras)?[ \t]*$")
+        list(APPEND xg_tests_wrong "port/tests.d/${name}.cmake: needs one line '# test: <how> [extras]' (port/tests.txt)")
+    elseif(TARGET ${name})
+        list(APPEND xg_tests_wrong "port/tests.d/${name}.cmake: ${name} is declared elsewhere too, keep one of the two")
+    elseif(XG_EXTRAS OR NOT how MATCHES "extras")
+        xg_include_test("${file}")
+        if(NOT TARGET ${name})
+            list(APPEND xg_tests_wrong "port/tests.d/${name}.cmake: declares no target ${name}, its own name")
+        endif()
+    endif()
+endforeach()
+
+# Every test target of this configuration (an executable not built by default: xg_port_test's, here and in
+# src/gpu/gpu.cmake and src/extras/extras.cmake) is a line of port/tests.txt or a file of port/tests.d, one of
+# the two, and every line is a target, but for the extras' in a build without them (XG_EXTRAS=OFF).
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/tests.txt" xg_test_lines)
+set(xg_tests_listed ${xg_tests_in_files})
 foreach(line IN LISTS xg_test_lines)
     string(REGEX REPLACE "#.*" "" line "${line}")
     string(REGEX MATCHALL "[^ \t]+" words "${line}")
@@ -2653,6 +2680,9 @@ foreach(line IN LISTS xg_test_lines)
     endif()
     list(GET words 0 name)
     list(APPEND xg_tests_listed ${name})
+    if(name IN_LIST xg_tests_in_files)
+        list(APPEND xg_tests_wrong "port/tests.d/${name}.cmake: ${name} is a line of port/tests.txt too, keep one of the two")
+    endif()
     if(NOT TARGET ${name} AND NOT ("extras" IN_LIST words AND NOT XG_EXTRAS))
         list(APPEND xg_tests_wrong "${name}: listed, and no target")
     endif()
@@ -2667,6 +2697,6 @@ foreach(target IN LISTS xg_targets)
 endforeach()
 if(xg_tests_wrong)
     list(JOIN xg_tests_wrong "\n  " xg_tests_wrong)
-    message(FATAL_ERROR "port/tests.txt, the list of the port's unit tests that tools/port_tests.py builds and "
-        "runs, and this configuration's test targets differ:\n  ${xg_tests_wrong}")
+    message(FATAL_ERROR "port/tests.txt and port/tests.d, the port's unit tests that tools/port_tests.py builds "
+        "and runs, and this configuration's test targets differ:\n  ${xg_tests_wrong}")
 endif()

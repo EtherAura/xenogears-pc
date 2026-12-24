@@ -2630,7 +2630,7 @@ void startBattleAttackAnimationSub0(u8 idx, u8 arg1) {
     }
 }
 
-/* per-turn regen amounts: out[0] HP, out[1] MP, out[2] fuel; 1 if any */
+/* End-of-turn losses in HP, MP and fuel order. Only the fuel losses stack. */
 u8 hasPassiveModifierEndOfTurn(u8 idx, s32* out) {
     sBattleEntity* e;
     u16 s;

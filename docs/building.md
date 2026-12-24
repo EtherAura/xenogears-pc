@@ -126,6 +126,15 @@ and run `sudo apt install ./FILE.deb`, substituting the downloaded filename.
 Ubuntu 26.04 LTS is the minimum supported Ubuntu release. The same package
 installed and reached the disc setup screen on Debian Forky (testing).
 
+On a Steam Deck with SteamOS 3.8 or later, take the `steamdeck-x86_64.tar.gz`
+download (releases newer than v2026.12.24.0). It is the Linux build with SDL 3
+and dav1d in a folder of its own: the game needs SDL 3.4, SteamOS 3.8 has 3.2,
+and its system folders are read only. In Desktop Mode, extract it in your home
+folder, start `bin/xenogears` once and choose your discs. Then right-click
+`bin/xenogears` and choose **Add to Steam** to find the game in Gaming Mode,
+under non-Steam games. It installs and starts on SteamOS 3.8.14 in a VM with
+software Vulkan; it has not been tested on a Deck itself.
+
 On Windows x64, run the `setup.exe` download to install the port. For a
 portable copy, extract the `.zip` and launch `xenogears.exe` from the
 extracted folder. Both downloads include the SDL runtime and need a Vulkan
@@ -143,11 +152,13 @@ both engines: choose Original or Enhanced on the first run's setup screen or
 in F1 > System > Engine. It needs a Vulkan driver as above.
 
 On a Linux x86-64 host, the release command needs bubblewrap, Python 3 and
-Docker. Docker prepares two cached build environments once: Ubuntu's for the
-Linux build and the NSIS compiler, and Debian's MinGW-w64 for the Windows
-build (`packaging/deb_ubuntu.Dockerfile` and `packaging/mingw_debian.Dockerfile`,
-each pinned by image digest and archive snapshot, so everyone gets the same
-compilers). The builds run inside them, offline.
+Docker. Docker prepares three cached build environments once: Ubuntu's for the
+Linux build and the NSIS compiler, Debian's MinGW-w64 for the Windows build,
+and Debian 13's for the two libraries in the Steam Deck's archive
+(`packaging/deb_ubuntu.Dockerfile`, `packaging/mingw_debian.Dockerfile` and
+`packaging/steamdeck_debian.Dockerfile`, each pinned by image digest and archive
+snapshot, so everyone gets the same compilers). The builds run inside them,
+offline.
 
 ```bash
 bash build-release.sh --fetch-only --cache release-cache
@@ -156,9 +167,9 @@ bash build-release.sh --discs bin --cache release-cache --version YYYY.MM.DD.R -
 
 The second command uses the US Disc 1 image and builds offline. The version is
 YYYY.MM.N through 2026.11.40, and YYYY.MM.DD.R from 2026.12.01.0. It writes
-the Linux tarball, the Ubuntu amd64 `.deb`, and the Windows installer and
-ZIP once their payload audits pass. Every package holds one `xenogears`
-executable with both engines.
+the Linux tarball, the Steam Deck's archive, the Ubuntu amd64 `.deb`, and the
+Windows installer and ZIP once their payload audits pass. Every package holds
+one `xenogears` executable with both engines.
 
 ## Updates
 
@@ -172,8 +183,8 @@ uses the system's libcurl (`libcurl.so.4`; on FreeBSD the `curl` package);
 without it there is no check.
 
 When a new release is out, F1 > System > Updates offers it. The Android
-app, the Linux tarball and the Windows installer and ZIP copies install it
-themselves (Install and restart). The `.deb`, Arch, Gentoo and FreeBSD
+app, the Linux tarball, the Steam Deck's archive and the Windows installer and
+ZIP copies install it themselves (Install and restart). The `.deb`, Arch, Gentoo and FreeBSD
 packages only say that it is out; update them with the package manager (on
 FreeBSD, `pkg install` the new release's `.pkg`). Save state slots
 from a release that checks for updates load in the other such releases, older

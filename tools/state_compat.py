@@ -71,6 +71,7 @@ class Result:
     loads: list[dict] = field(default_factory=list)
     uncovered: list[str] = field(default_factory=list)
     left_out: list[str] = field(default_factory=list)  # cases their own build does not repeat
+    sampled: str = ""  # the releases of which only some cases were loaded, when there are any
     errors: list[str] = field(default_factory=list)
     vacuous: str = ""
     seconds: float = 0.0
@@ -85,7 +86,8 @@ class Result:
         n = {d: [x for x in self.loads if x["direction"] == d] for d in ("forward", "backward")}
         bad = [x for x in self.loads if not x["ok"]]
         head = (f"state-compat: {len(self.earlier)} earlier canonical release{'s' if len(self.earlier) != 1 else ''} "
-                f"({', '.join(self.earlier)}): {len(n['forward'])} forward and {len(n['backward'])} backward loads")
+                f"({', '.join(self.earlier)}): {len(n['forward'])} forward and {len(n['backward'])} backward loads"
+                + (f" ({self.sampled})" if self.sampled else ""))
         if self.errors:
             return f"{head}; FAILED: {'; '.join(self.errors)[:300]}"
         n = len(self.left_out)
@@ -98,7 +100,7 @@ class Result:
     def summary(self) -> dict:
         return {"passed": self.passed, "line": self.line(), "earlier": self.earlier, "loads": len(self.loads),
                 "failed": [x["what"] for x in self.loads if not x["ok"]], "uncovered": self.uncovered,
-                "left_out": self.left_out,
+                "left_out": self.left_out, "sampled": self.sampled,
                 "errors": self.errors, "seconds": round(self.seconds, 1)}
 
 
@@ -289,11 +291,14 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
                     return result
 
     tasks = []  # (direction, what, reader Build, corpus dir, record, work dir)
+    between = []  # the releases sampled
     for i, (d, m) in enumerate(earlier):
         rel = m["release"]
         start = len(tasks)
         baseline = rel == cs.FIRST_CANONICAL_RELEASE if scoped else i == 0
         n = 0 if full >= 0 and (baseline or i >= len(earlier) - full) else sample
+        if n > 0:
+            between.append(rel)
         if "forward" in directions:
             for config in m["configs"]:
                 if config not in new_builds:
@@ -336,6 +341,11 @@ def run(corpora_root: Path, new_corpus: Path | None = None, new_builds: dict | N
             if not shared or missing:
                 detail = f" for {', '.join(missing)}" if missing else " for the requested cases"
                 result.errors.append(f"{rel}: scoped history requires at least one case in each replay direction{detail}")
+
+    if between:
+        result.sampled = (f"{sample} case{'s' if sample != 1 else ''} per configuration and direction of "
+                          f"{between[0]}{f' to {between[-1]}' if len(between) > 1 else ''}, every case of the "
+                          f"other {len(earlier) - len(between)}")
 
     def one(task):
         direction, what, reader, corpus, rec, wdir = task

@@ -1,8 +1,9 @@
 /* The size of a field window that grows to its text (system/gametext.c, pcGameTextWindow; a pack's windows=grow) is
  * that of the text asked for: a text that gets another one's address after a load, a name that became longer, texts
  * asked in turn, the most a window may be wide. Also the running font (runningFont): asked for before the game has its
- * font, and refused when the game's is not its disc's. gametext.c is included whole; the font, the field's table, the
- * pack and the state are made up here, no disc. */
+ * font, and refused when the game's is not its disc's. And the escapes' lengths where a text is measured, counted and
+ * wrapped. gametext.c is included whole; the font, the field's table, the pack and the state are made up here, no
+ * disc. */
 #define gtImageFont discFont /* the disc's font is the made-up one (below) */
 #include "../gametext.c"
 #undef gtImageFont
@@ -260,6 +261,86 @@ static void runningFontCases(void) {
     gameFont = NULL;
 }
 
+/* ---- the escapes' lengths, in hand-written codes: 10 and 11 are narrow glyphs of the made-up font --------------- */
+
+#define PLAIN 0x11
+
+static void expectUnits(const char* what, const u8* codes, int glyphs) {
+    static const GtLayout layout = {0}; /* the game's own print */
+    int units = measuredWidth(codes, &layout);
+    EXPECTF(units == UNITS * glyphs, "%s: %d units, not %d", what, units, UNITS * glyphs);
+}
+
+/* 0F 0B takes two bytes: its operand is the next character, a 0 the text's end. */
+static void escapesMeasured(void) {
+    static const u8 operand[] = {0x0F, 0x0B, PLAIN, PLAIN, PLAIN, 0};
+    static const u8 ended[] = {PLAIN, 0x0F, 0x0B, 0, PLAIN, PLAIN, 0};
+    static const u8 endedEscape[] = {PLAIN, 0x0F, 0x0B, 0, 0x0F, 0x03, 0xC8, 0, PLAIN, PLAIN, 0};
+    static const u8 unknown[] = {PLAIN, 0x0F, 0x10, PLAIN, PLAIN, PLAIN, 0};
+    static const u8 four[] = {0x0F, 0x03, 0xC8, 0, PLAIN, PLAIN, 0};
+    static const u8 three[] = {0x0F, 0x0E, 0, PLAIN, PLAIN, 0};
+    expectUnits("5 0F 0B and its operand", operand, 3);
+    expectUnits("5 0F 0B 00, then glyphs", ended, 1);
+    expectUnits("5 0F 0B 00, then 0F 03", endedEscape, 1);
+    expectUnits("5 an unknown escape", unknown, 1);
+    expectUnits("5 0F 03", four, 2);
+    expectUnits("5 0F 0E", three, 2);
+}
+
+static void expectBytes(const char* what, const u8* codes, int max, int bytes) {
+    int n = textBytes(codes, max);
+    EXPECTF(n == bytes, "%s: %d bytes, not %d", what, n, bytes);
+}
+
+/* A text's bytes, its end code counted. */
+static void escapesCounted(void) {
+    static const u8 ended[] = {0x0F, 0x0B, 0, PLAIN, 0};
+    static const u8 operand[] = {0x0F, 0x0B, PLAIN, 0};
+    static const u8 unknown[] = {0x0F, 0x10, PLAIN, 0};
+    static const u8 four[] = {0x0F, 0x03, 0, 0, 0};
+    static const u8 two[] = {0x0F, 0x04, 0};
+    static const u8 three[] = {0x0F, 0x0E, 0, 0};
+    expectBytes("6 0F 0B 00", ended, sizeof ended, 3);
+    expectBytes("6 0F 0B 11", operand, sizeof operand, 4);
+    expectBytes("6 an unknown escape", unknown, sizeof unknown, 0);
+    expectBytes("6 0F 03", four, sizeof four, 4 + 1);
+    expectBytes("6 0F 04", two, sizeof two, 2 + 1);
+    expectBytes("6 0F 0E", three, sizeof three, 3 + 1);
+}
+
+/* A separator blank and the word after it, asked for with two glyphs on a line that has room for five. */
+static void expectWrap(const char* what, const u8* codes, int wraps) {
+    static const char window = 0; /* only its address is used */
+    const s32 width = UNITS * 5;
+    memset(&printing[0], 0, sizeof printing[0]);
+    printing[0].window = &window;
+    printing[0].wrap = printing[0].wrapInk = 1;
+    printing[0].wrapCursor = UNITS * 2;
+    u8* text = (u8*)codes;
+    s16 cursor = UNITS * 2;
+    int wrapped = pcGameTextWrap(&window, &text, &cursor, width);
+    EXPECTF(wrapped == wraps, "%s: %d, not %d", what, wrapped, wraps);
+    EXPECTF(text == codes + wraps, "%s: %d bytes passed", what, (int)(text - codes));
+    EXPECTF(cursor == (wraps ? width + 1 : UNITS * 2), "%s: cursor at %d", what, cursor);
+}
+
+static void escapesWrapped(void) {
+    static const u8 ended[] = {0x10, PLAIN, 0x0F, 0x0B, 0, PLAIN, PLAIN, PLAIN, PLAIN, 0};
+    static const u8 fits[] = {0x10, PLAIN, 0x0F, 0x0B, PLAIN, 0};
+    static const u8 operand[] = {0x10, PLAIN, 0x0F, 0x0B, PLAIN, PLAIN, 0};
+    static const u8 unknown[] = {0x10, PLAIN, 0x0F, 0x10, PLAIN, PLAIN, PLAIN, PLAIN, 0};
+    unsigned char kept[sizeof printing[0]];
+    memcpy(kept, &printing[0], sizeof kept);
+    u8* ink = (u8*)fonts.running.bits + (PLAIN - 0x10) * 22; /* a glyph without ink is a blank */
+    ink[0] = 0x80;
+    expectWrap("7 a word that ends in 0F 0B 00", ended, 0);
+    expectWrap("7 a word with 0F 0B that fits", fits, 0);
+    expectWrap("7 one its operand makes too long", operand, 1);
+    expectWrap("7 a word before an unknown escape", unknown, 0);
+    ink[0] = 0;
+    memcpy(&printing[0], kept, sizeof kept);
+}
+
 static int allCases(void) {
     CHECK(makeFont() == 0);
     runningFontCases();
@@ -271,6 +352,9 @@ static int allCases(void) {
     CHECK(afterRename() == 0);
     inTurn();
     widest();
+    escapesMeasured();
+    escapesCounted();
+    escapesWrapped();
     return 0;
 }
 

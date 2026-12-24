@@ -87,6 +87,13 @@ GPU_TESTS=off
 GPU_TEST_PROGRAMS=(gputest orderedgputest textureedgetest
     verticaltest distortiontest transitiontest cpueffecttest pipelinecachegputest driverfiltergputest)
 while [ $# -gt 0 ]; do
+    if [ $# -eq 1 ]; then
+        case "$1" in
+        --abi | --region | --engine | --id-suffix | --version-name | --version-code)
+            echo "build_android.sh: $1 requires a value" >&2
+            exit 2 ;;
+        esac
+    fi
     case "$1" in
     --abi) ABIS+=("$2"); shift ;;
     --region) REGIONS+=("$2"); shift ;;
@@ -107,6 +114,19 @@ while [ $# -gt 0 ]; do
     *) echo "build_android.sh: unknown option $1" >&2; exit 2 ;;
     esac
     shift
+done
+# Check every selection before any ABI's existing build or staging files are touched.
+for abi in "${ABIS[@]}"; do
+    case "$abi" in
+    x86_64 | arm64-v8a) ;;
+    *) echo "build_android.sh: unsupported --abi '$abi'" >&2; exit 2 ;;
+    esac
+done
+for region in "${REGIONS[@]}"; do
+    case "$region" in
+    us | jp) ;;
+    *) echo "build_android.sh: unsupported --region '$region'" >&2; exit 2 ;;
+    esac
 done
 if [ "$VARIANT" = release ] && [ "$NATIVE_ONLY" = 0 ]; then
     missing=()
@@ -243,13 +263,17 @@ for abi in "${ABIS[@]}"; do
     rm -f "$jni"/libxgtest_*.so
     gnu_ld="$(command -v "$triple-ld" || { [ "$abi" = x86_64 ] && command -v ld; })"
     gnu_objcopy="$(command -v "$triple-objcopy" || { [ "$abi" = x86_64 ] && command -v objcopy; })"
-    # A library a game engine and region (xg-mrj.3.21): the loader loads the one the
-    # settings ask for. An engine not built this time leaves the APK, or the APK would
-    # carry an old build of it.
+    # The loader picks a game library by engine and region (xg-mrj.3.21).
+    # Remove libraries and schemas for omitted engines and regions from reused staging.
     schemas="$OUT/apk-assets/$abi/schemas/$abi"
     mkdir -p "$schemas"
     case " ${ENGINES[*]} " in *" enhanced "*) ;; *) rm -f "$jni"/libxenogears-enhanced-*.so "$schemas"/libxenogears-enhanced-*.xgschema ;; esac
     case " ${ENGINES[*]} " in *" original "*) ;; *) rm -f "$jni"/libxenogears-{us,jp}.so "$schemas"/libxenogears-{us,jp}.xgschema ;; esac
+    for region in us jp; do
+        case " ${REGIONS[*]} " in *" $region "*) continue ;; esac
+        rm -f "$jni"/libxenogears{,-enhanced}-"$region".so \
+            "$schemas"/libxenogears{,-enhanced}-"$region".xgschema
+    done
     for engine in "${ENGINES[@]}"; do
         for region in "${REGIONS[@]}"; do
             if [ "$engine" = enhanced ]; then

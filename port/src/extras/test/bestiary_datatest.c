@@ -12,8 +12,16 @@
  * Then a string table's last entry, whose index is the table's header word,
  * and bank offsets near 2^31, which give no name (xg-l87zq).
  *
+ * Then the attacks of made-up turn scripts: the fields each op writes, the op
+ * that completes an action, and what a guarded block starts from (xg-w12uh).
+ *
  * Then the enemy sets xgBeastsRead finds for a directory's file count (stubbed
- * here), the last one included when its visuals end the directory (xg-9s8xp). */
+ * here), the last one included when its visuals end the directory (xg-9s8xp).
+ *
+ * Then a field's battles (xgBeastFieldPlaces) from a made-up field archive and
+ * script: the random places of op F7, the scripted ones of ops 71 and FE 84,
+ * each config once however often the script repeats an op, and the story of
+ * op 87 (xg-618cq). */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,6 +48,12 @@ static uint8_t other[0x200];
 static int otherSize, otherDir = -1, otherReads;
 static uint64_t fingerprint;
 static int dirFiles; /* the file count xgDiscDirFiles returns */
+/* The field cases: the archive handed out for reads of directory 4, and the
+ * script with its marks (an op's length at its first byte); size 0 none. */
+#define FIELD_TABLE 0x190 /* the archive's section 6, right past the header */
+static uint8_t fieldArchive[FIELD_TABLE + 0x210];
+static uint8_t script[0x100], scriptMarks[0x100];
+static int fieldSize, scriptSize, scriptReads, scriptsOpen;
 
 static void put32(uint8_t* p, uint32_t v) {
     p[0] = (uint8_t)v;
@@ -64,6 +78,13 @@ uint8_t* xgDiscReadFile(XgDisc* d, int dir, int file, int cap, int* size) {
         memcpy(o, other, (size_t)otherSize);
         if (size) *size = otherSize;
         return o;
+    }
+    if (dir == 4 && fieldSize > 0) {
+        uint8_t* f = malloc((size_t)fieldSize);
+        if (f == NULL) return NULL;
+        memcpy(f, fieldArchive, (size_t)fieldSize);
+        if (size) *size = fieldSize;
+        return f;
     }
     if (archiveMissing) return NULL;
     uint8_t* b = malloc((size_t)archiveSize);
@@ -124,15 +145,24 @@ int xgEnemySpriteGet(const uint8_t* data, int size, int slot, XgEnemySprite* out
 int xgFieldScriptRead(XgDisc* disc, int field, XgFieldScript* out) {
     (void)disc;
     (void)field;
-    (void)out;
-    return 0;
+    if (scriptSize == 0) return 0;
+    memset(out, 0, sizeof *out);
+    out->code = malloc((size_t)scriptSize);
+    if (out->code == NULL) return 0;
+    memcpy(out->code, script, (size_t)scriptSize);
+    out->codeSize = scriptSize;
+    scriptReads++;
+    scriptsOpen++;
+    return 1;
 }
 void xgFieldScriptFree(XgFieldScript* s) {
-    (void)s;
+    free(s->code);
+    scriptsOpen--;
 }
 uint8_t* xgFieldScriptWalk(const XgFieldScript* s) {
-    (void)s;
-    return NULL;
+    uint8_t* marks = malloc((size_t)s->codeSize);
+    if (marks != NULL) memcpy(marks, scriptMarks, (size_t)s->codeSize);
+    return marks;
 }
 void pcGameplayEnemyStatsForType(void* entity, int set, int type) {
     (void)entity;
@@ -336,13 +366,9 @@ static int checkItemNameCache(void) {
 #define ATTACK 5          /* the attack record type 0's turn performs */
 #define ATTACK_AT 0x20    /* the attack table in the 0C/03 archive */
 
-/* A set file of one enemy type whose turn script performs attack ATTACK. */
-static void setFile(void) {
-    static const uint8_t turn[] = {
-        0x01, 1, ATTACK, 0, /* m1 = the attack record */
-        0x01, 0, 1,      0, /* m0 = 1: perform it */
-        0xFF, 0, 0,      0, /* the end (scripts 1 to 3 start here) */
-    };
+/* A set file of one enemy type with this turn script, whose last op is the
+ * end (scripts 1 to 3 start there). */
+static void setFileScript(const uint8_t* turn, int size) {
     memset(archive, 0, sizeof archive);
     archiveSize = ARCHIVE;
     archiveMissing = 0;
@@ -350,10 +376,18 @@ static void setFile(void) {
     put16(archive + 0x30, SET_STRINGS);
     uint8_t* s = archive + SET_BLOCK;
     put16(s + 0, 8);
-    put16(s + 2, 0x10);
-    put16(s + 4, 0x10);
-    put16(s + 6, 0x10);
-    memcpy(s + 8, turn, sizeof turn);
+    for (int k = 1; k < 4; k++) put16(s + 2 * k, 8 + size - 4);
+    memcpy(s + 8, turn, (size_t)size);
+}
+
+/* The one whose turn script performs attack ATTACK. */
+static void setFile(void) {
+    static const uint8_t turn[] = {
+        0x01, 1, ATTACK, 0, /* m1 = the attack record */
+        0x01, 0, 1,      0, /* m0 = 1: perform it */
+        0xFF, 0, 0,      0, /* the end */
+    };
+    setFileScript(turn, sizeof turn);
 }
 
 /* The 0C/03 archive: five members, member 3 the attack table, ATTACK's power set. */
@@ -463,6 +497,126 @@ static void checkFarBanks(void) {
     badOffset = 0;
 }
 
+/* ---- the script fields and guarded blocks (xg-w12uh) ----------------------------------------- */
+
+#define DISC_D 0x4444444444444444ull /* the disc of these scripts' attack table */
+#define POWER 42                     /* ATTACK's power there; the table has no later record */
+#define NAME 2                       /* an attack's name in the set's strings */
+#define SPEECH 3                     /* a line the enemy says there */
+#define ABILITY 0x0201               /* an ability's value */
+
+static const char nameText[] = "Cinder Arc", speechText[] = "\"Halt!\"";
+
+/* Script ops, 4 bytes each. */
+#define SET(x, v) 0x01, x, v, 0      /* field x = v; x 0 performs the action */
+#define SET_VAR(x) 0x02, x, 0, 0     /* field x from a variable */
+#define SET2(x, v, w) 0x3D, x, v, w  /* fields x and x + 1 */
+#define SET2_VAR(x) 0x52, x, 0, 0    /* the same from a variable */
+#define GUARD 0x81, 0, 0, 0
+#define END 0xFF, 0, 0, 0            /* a block's, or the script's */
+#define HIT SET(0, 1)
+#define SHOW(i) SET(3, i), SET(0, 12) /* show string i */
+
+typedef struct {
+    int kind, attack, animation, nameIndex, value;
+} Action;
+
+typedef struct {
+    const char* label;
+    uint8_t turn[SET_STRINGS - SET_BLOCK - 8]; /* zeros after the last op used */
+    int ops;
+    Action want[2];
+    int count;
+} ScriptCase;
+
+#define OPS(...) {__VA_ARGS__}, (int)(sizeof((const uint8_t[]){__VA_ARGS__}) / 4)
+#define ATTACKS(a, m, name) {1, a, m, name, 0}
+
+static const ScriptCase scriptCases[] = {
+    /* a word from a variable is two fields */
+    {"0x52 at 1", OPS(SET(1, 5), SET(2, 7), SET2_VAR(1), HIT, END), {ATTACKS(-1, -1, -1)}, 1},
+    {"0x52 at 2", OPS(SET(1, 5), SET(3, NAME), SET2_VAR(2), HIT, END), {ATTACKS(5, -1, -1)}, 1},
+    {"0x52 at 3, an ability", OPS(SET2_VAR(3), SET(0, 13), END), {{13, -1, -1, -1, -1}}, 1},
+    {"an ability", OPS(SET2(4, ABILITY & 0xFF, ABILITY >> 8), SET(0, 13), END), {{13, -1, -1, -1, ABILITY}}, 1},
+    /* only 0x01 at 0 completes an action */
+    {"0x02 at 0", OPS(SET(1, 5), SET(2, 7), SET_VAR(0), HIT, END), {ATTACKS(5, 7, -1)}, 1},
+    {"0x52 at 0", OPS(SET(1, 5), SET(2, 7), SET2_VAR(0), HIT, END), {ATTACKS(-1, 7, -1)}, 1},
+    {"0x3D at 0", OPS(SET2(0, 1, 5), SET(2, 7), HIT, END), {ATTACKS(5, 7, -1)}, 1},
+    {"0x52 at 6", OPS(SET2_VAR(6), SET(1, 5), SET(2, 7), HIT, END), {ATTACKS(5, 7, -1)}, 1},
+    {"0x52 at 7", OPS(SET2_VAR(7), SET(1, 5), SET(2, 7), HIT, END), {ATTACKS(5, 7, -1)}, 1},
+    /* each guarded block starts from the fields and the name before its guards */
+    {"a name before two blocks",
+     OPS(SHOW(NAME), GUARD, SET(1, 5), SET(2, 7), HIT, END, GUARD, SET(1, 6), SET(2, 8), HIT, END, END),
+     {ATTACKS(5, 7, NAME), ATTACKS(6, 8, NAME)}, 2},
+    {"a name before the same attack twice",
+     OPS(SHOW(NAME), GUARD, SET(1, 5), SET(2, 7), HIT, END, GUARD, SET(1, 5), SET(2, 7), HIT, END, END),
+     {ATTACKS(5, 7, NAME)}, 1},
+    {"a field before two blocks",
+     OPS(SET(1, 5), GUARD, SET(2, 7), HIT, END, GUARD, SET(2, 8), HIT, END, END),
+     {ATTACKS(5, 7, -1), ATTACKS(5, 8, -1)}, 2},
+    {"a variable before two blocks",
+     OPS(SET_VAR(1), GUARD, SET(1, 5), SET(2, 7), HIT, END, GUARD, SET(2, 8), HIT, END, END),
+     {ATTACKS(5, 7, -1), ATTACKS(-1, 8, -1)}, 2},
+    {"two guards in a row",
+     OPS(SET(1, 5), GUARD, GUARD, SET(2, 7), HIT, END, GUARD, SET(2, 8), HIT, END, END),
+     {ATTACKS(5, 7, -1), ATTACKS(5, 8, -1)}, 2},
+    {"a field between two guards", /* only the first guard's fields come back */
+     OPS(SET(1, 5), GUARD, SET(1, 9), GUARD, SET(2, 7), HIT, END, GUARD, SET(2, 8), HIT, END, END),
+     {ATTACKS(9, 7, -1), ATTACKS(5, 8, -1)}, 2},
+    {"a block ended by 0xFD",
+     OPS(SET(1, 5), GUARD, SET(2, 7), HIT, 0xFD, 0, 0, 0, GUARD, SET(2, 8), HIT, END, END),
+     {ATTACKS(5, 7, -1), ATTACKS(5, 8, -1)}, 2},
+    {"a block's unfinished field", OPS(GUARD, SET(1, 9), END, GUARD, SET(2, 8), HIT, END, END),
+     {ATTACKS(0, 8, -1)}, 1},
+    {"a block's name", OPS(GUARD, SHOW(NAME), END, GUARD, SET(1, 5), SET(2, 7), HIT, END, END),
+     {ATTACKS(5, 7, -1)}, 1},
+    {"a line said twice", OPS(SHOW(SPEECH), SHOW(SPEECH), SET(1, 5), SET(2, 7), HIT, END),
+     {{12, -1, -1, SPEECH, 0}, ATTACKS(5, 7, -1)}, 2},
+};
+
+/* The set's strings: an empty one, the enemy's name, NAME and SPEECH. */
+static void setStrings(void) {
+    static const char* const texts[] = {"", "Moth", nameText, speechText};
+    uint8_t* t = archive + SET_STRINGS;
+    int at = 4 + 2 * 4;
+    put32(t, 3); /* the last index */
+    for (int i = 0; i < 4; i++) {
+        put16(t + 4 + 2 * i, at);
+        memcpy(t + at, texts[i], strlen(texts[i]) + 1);
+        at += (int)strlen(texts[i]) + 1;
+    }
+}
+
+static void expectAction(const char* label, int i, const XgBeastAttack* a, const Action* want) {
+    const char* name = want->nameIndex == NAME ? nameText : want->nameIndex == SPEECH ? speechText : "";
+    EXPECTF(a->kind == want->kind && a->script == 0, "%s: action %d is kind %d of script %d", label, i, a->kind,
+            a->script);
+    EXPECTF(a->attack == want->attack && a->animation == want->animation, "%s: action %d is %d/%d, not %d/%d", label, i,
+            a->attack, a->animation, want->attack, want->animation);
+    EXPECTF(a->nameIndex == want->nameIndex && strcmp(a->name, name) == 0,
+            "%s: action %d has name %d \"%.63s\", not %d \"%s\"", label, i, a->nameIndex, a->name, want->nameIndex, name);
+    EXPECTF(a->value == want->value, "%s: action %d has value %d, not %d", label, i, a->value, want->value);
+    EXPECTF(a->power == (want->attack == ATTACK ? POWER : 0) && a->elements == 0 && a->flags == 0 && a->hitBonus == 0 &&
+                a->statusType == 0 && a->statusMask == 0 && a->statusChance == 0,
+            "%s: action %d has power %d or another record's fields", label, i, a->power);
+}
+
+static void checkAttackScripts(void) {
+    fingerprint = DISC_D;
+    attackArchive(POWER);
+    for (size_t k = 0; k < sizeof scriptCases / sizeof scriptCases[0]; k++) {
+        const ScriptCase* c = &scriptCases[k];
+        XgBeastAttack a[4];
+        memset(a, 0xCD, sizeof a);
+        setFileScript(c->turn, 4 * c->ops);
+        setStrings();
+        int n = xgBeastAttacks((XgDisc*)&testDisc, 0, 0, a, 4);
+        EXPECTF(n == c->count, "%s: %d actions, not %d", c->label, n, c->count);
+        for (int i = 0; i < n && i < c->count; i++) expectAction(c->label, i, &a[i], &c->want[i]);
+    }
+    otherDir = -1;
+}
+
 /* ---- the enemy sets a directory holds (xg-9s8xp) --------------------------------------------- */
 
 #define BEAST_HP 321 /* the base HP of the set file's one type */
@@ -538,14 +692,166 @@ static void checkBeastsRead(void) {
     free(list);
 }
 
+/* ---- where a field's battles happen (xg-618cq) ----------------------------------------------- */
+
+#define FIELD_NUMBER 3
+#define FIELD_MAX 8 /* more places than any case has */
+
+static const uint8_t fieldWeights[16] = {10, 20, 5}; /* the total 35, + 1 for no battle */
+
+/* A field archive whose section 6 is this many bytes of a table: 16 configs,
+ * each with numbers of its own and two enemies (config 2 none), and the weights. */
+static void buildField(int bytes) {
+    memset(fieldArchive, 0, sizeof fieldArchive);
+    put32(fieldArchive + 0x10C + 4 * 6, (uint32_t)bytes);
+    put32(fieldArchive + 0x130 + 4 * 6, FIELD_TABLE);
+    uint8_t* t = fieldArchive + FIELD_TABLE;
+    for (int k = 0; k < 16; k++) {
+        uint8_t* c = t + 0x20 * k;
+        for (int i = 0; i < 4; i++) c[i] = (uint8_t)(0x20 * (i + 1) + k); /* set, flags, arena, event */
+        memset(c + 8, 0x7F, 8);
+        if (k == 2) continue;
+        c[8] = (uint8_t)k;
+        c[9] = (uint8_t)(0x80 | k);
+    }
+    memcpy(t + 0x200, fieldWeights, sizeof fieldWeights);
+    fieldSize = FIELD_TABLE + bytes;
+}
+
+/* Append an op of len bytes to the script; its operands go where this points. */
+static uint8_t* addOp(int op, int len) {
+    uint8_t* p = script + scriptSize;
+    p[0] = (uint8_t)op;
+    scriptMarks[scriptSize] = (uint8_t)len;
+    scriptSize += len;
+    return p + 1;
+}
+static void opF7(int timer, int count) {
+    uint8_t* p = addOp(0xF7, 5);
+    put16(p, timer);
+    put16(p + 2, count);
+}
+static void op71(int config) {
+    put16(addOp(0x71, 3), config);
+}
+static void opFE84(int config) {
+    uint8_t* p = addOp(0xFE, 4);
+    p[0] = 0x84;
+    put16(p + 1, config);
+}
+static void op87(int story) {
+    put16(addOp(0x87, 3), story);
+}
+
+static void dropScript(void) {
+    memset(script, 0, sizeof script);
+    memset(scriptMarks, 0, sizeof scriptMarks);
+    scriptSize = scriptReads = scriptsOpen = 0;
+}
+
+typedef struct {
+    int kind, config, maybe;
+} FieldPlace;
+
+#define RANDOM(k, maybe) {XG_PLACE_FIELD_RANDOM, k, maybe}
+#define SCRIPTED(k) {XG_PLACE_FIELD_SCRIPTED, k, 0}
+#define PLACES(...) (const FieldPlace[]){__VA_ARGS__}, (int)(sizeof((const FieldPlace[]){__VA_ARGS__}) / sizeof(FieldPlace))
+#define NO_PLACES NULL, 0
+
+static void expectFieldPlace(const char* label, int i, const XgBeastPlace* p, const FieldPlace* want) {
+    int k = want->config, random = want->kind == XG_PLACE_FIELD_RANDOM;
+    EXPECTF(p->kind == want->kind && p->config == k, "%s: place %d is kind %d config %d, not %d/%d", label, i, p->kind,
+            p->config, want->kind, k);
+    EXPECTF(p->disc == 2 && p->field == FIELD_NUMBER && p->world == 0 && p->zone == 0 && p->range == 0,
+            "%s: place %d is on disc %d, field %d", label, i, p->disc, p->field);
+    EXPECTF(p->weight == (random ? fieldWeights[k] : 0) && p->total == (random ? 36 : 0) && p->randomMaybe == want->maybe,
+            "%s: place %d has weight %d of %d, maybe %d", label, i, p->weight, p->total, p->randomMaybe);
+    EXPECTF(p->set == 0x20 + k && p->flags == 0x40 + k && p->arena == 0x60 + k && p->event == 0x80 + k,
+            "%s: place %d has set %d, flags %d, arena %d, event %d", label, i, p->set, p->flags, p->arena, p->event);
+    int empty = 0;
+    for (int j = 2; j < 8; j++) empty += p->types[j] == 0x7F;
+    EXPECTF(p->types[0] == k && p->types[1] == (0x80 | k) && empty == 6, "%s: place %d has types %d, %d and %d empty",
+            label, i, p->types[0], p->types[1], empty);
+}
+
+/* The field's places, at most max, and its story, by the script added so far,
+ * which is then dropped. */
+static void expectField(const char* label, int max, const FieldPlace* want, int count, int wantStory) {
+    XgBeastPlace p[FIELD_MAX + 1], untouched;
+    memset(p, 0xCD, sizeof p);
+    memset(&untouched, 0xCD, sizeof untouched);
+    int story = 0x5A5A;
+    reads = 0;
+    readDir = readFile = -1;
+    int n = xgBeastFieldPlaces((XgDisc*)&testDisc, FIELD_NUMBER, p, max, &story);
+    EXPECTF(n == count, "%s: %d places, not %d", label, n, count);
+    EXPECTF(story == wantStory, "%s: story %d, not %d", label, story, wantStory);
+    EXPECTF(reads == 1 && readDir == 4 && readFile == 0xB8 + 2 * FIELD_NUMBER, "%s: %d reads, the last of %d/%d", label,
+            reads, readDir, readFile);
+    EXPECTF(scriptReads == 1 && scriptsOpen == 0, "%s: %d scripts read, %d not freed", label, scriptReads, scriptsOpen);
+    for (int i = 0; i < n && i < count; i++) expectFieldPlace(label, i, &p[i], &want[i]);
+    EXPECTF(memcmp(&p[n], &untouched, sizeof untouched) == 0, "%s: written past the %d places", label, n);
+    dropScript();
+}
+
+static void checkFieldPlaces(void) {
+    dropScript();
+    buildField(0x210);
+    opF7(0x8001, 0x8002);
+    expectField("F7", FIELD_MAX, PLACES(RANDOM(0, 0), RANDOM(1, 0)), -1);
+    opF7(0x0001, 0x8002);
+    expectField("F7, a variable timer", FIELD_MAX, PLACES(RANDOM(0, 1), RANDOM(1, 1)), -1);
+    opF7(0x8001, 0x8002);
+    opF7(0x0001, 0x8002);
+    expectField("F7 both ways", FIELD_MAX, PLACES(RANDOM(0, 0), RANDOM(1, 0)), -1);
+    opF7(0x8000, 0x8002);
+    expectField("F7, timer 0", FIELD_MAX, NO_PLACES, -1);
+    /* the order of first use */
+    op71(0x8005);
+    opFE84(0x8003);
+    op71(0x8005);
+    expectField("a repeated 71", FIELD_MAX, PLACES(SCRIPTED(5), SCRIPTED(3)), -1);
+    /* many ops that add nothing, then a new config */
+    for (int i = 0; i < 64; i++) op71(0x8010);
+    op71(0x8003);
+    expectField("64 configs past the table", FIELD_MAX, PLACES(SCRIPTED(3)), -1);
+    for (int i = 0; i < 64; i++) op71(0x8001);
+    opFE84(0x8003);
+    expectField("64 repeats", FIELD_MAX, PLACES(SCRIPTED(1), SCRIPTED(3)), -1);
+    op71(0x8002);
+    op71(0x0003);
+    expectField("no enemies, a variable config", FIELD_MAX, NO_PLACES, -1);
+    /* at most max, the random ones first */
+    opF7(0x8001, 0x8002);
+    op71(0x8001);
+    expectField("F7 and 71", FIELD_MAX, PLACES(RANDOM(0, 0), RANDOM(1, 0), SCRIPTED(1)), -1);
+    opF7(0x8001, 0x8002);
+    op71(0x8001);
+    expectField("F7 and 71, max 2", 2, PLACES(RANDOM(0, 0), RANDOM(1, 0)), -1);
+    /* the lowest story set (-1 in the scripts above, without an op 87) */
+    op87(0x8050);
+    op87(0x8030);
+    op87(0x0010);
+    expectField("87", FIELD_MAX, NO_PLACES, 0x30);
+    /* a table a byte short: the story alone */
+    buildField(0x20F);
+    opF7(0x8001, 0x8002);
+    op71(0x8001);
+    op87(0x8030);
+    expectField("a short table", FIELD_MAX, NO_PLACES, 0x30);
+    fieldSize = 0;
+}
+
 int main(void) {
     if (checkValid() || checkBadOffsets() || checkShortAndMissing() || checkItemNameCache() || checkAttackCache())
         return 1;
     checkLastString();
     /* only past those: a far bank read without its bounds is 2 GB outside the text */
     if (failures == 0) checkFarBanks();
+    checkAttackScripts();
     checkSetCount();
     checkBeastsRead();
+    checkFieldPlaces();
     if (failures) return 1;
     printf("bestiary_datatest: %d checks passed\n", checks);
     return 0;

@@ -121,6 +121,22 @@ if(_xg_release STREQUAL "YES")
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/release.txt" DESTINATION share/xenogears-pc)
 endif()
 
+# The release's executable starts on systems older than its builder, and looks for a library in ../lib before
+# the system's folders, whatever LD_LIBRARY_PATH says (an RPATH, not a RUNPATH: Steam sets that variable for the
+# programs it starts). Only the Steam Deck's archive has a lib folder, with an SDL of its own
+# (packaging/steamdeck_release.py); every Linux download holds this same executable (xg-4ecyi).
+if(XG_DIST AND XG_INSTALL_KIND STREQUAL "deb" AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+        CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    set(_xg_older_libm "${CMAKE_CURRENT_SOURCE_DIR}/src/launcher/older_libm.c")
+    target_sources(xenogears PRIVATE "${_xg_older_libm}")
+    set_property(SOURCE "${_xg_older_libm}" APPEND PROPERTY COMPILE_OPTIONS -fno-lto -fno-builtin)
+    foreach(_name acosf acoshf asinf atan2f atanhf coshf log10f remainder remainderf sinhf sqrtf)
+        target_link_options(xenogears PRIVATE "-Wl,--wrap=${_name}")
+    endforeach()
+    target_link_options(xenogears PRIVATE -Wl,--disable-new-dtags)
+    set_target_properties(xenogears PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "$ORIGIN/../lib")
+endif()
+
 install(TARGETS xenogears RUNTIME DESTINATION bin)
 # Desktop launcher entry and icon (matches SDL_SetAppMetadata app_id "xenogears").
 # The entry starts xenogears: the executable of a build of both engines

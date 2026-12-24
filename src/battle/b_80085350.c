@@ -400,7 +400,7 @@ void restoreBattleEntityHpAndStatus(s32 arg0) {
     }
 }
 
-/* applies up to 3 HP/MP/fuel changes from hasPassiveModifierEndOfTurn (per-turn regen?) through applyChangeToHpOrMp */
+/* Apply each nonzero HP, MP and fuel loss, then display the original amounts. */
 void applyPassiveModifiersAtEndOfTurn(s32 arg0) {
     s32 values[3];
     u8 idx;

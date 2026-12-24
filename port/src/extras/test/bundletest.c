@@ -6,7 +6,8 @@
  * list lie (xgModelPartInside), the Battling fighter's bones and model archive (xgBattlingSkeletonCheck), its texture
  * block (xgBattlingTextureCheck), its animations' records (xgBattlingAnimCheck) and their keys (xgBattlingKeysCheck),
  * the vertices and normals a model part's primitives name (xgModelIndicesInside), the Gear animation file's program to
- * start (xgMechaAnimStarts), the programs it holds by their ids (xgMechaProgramThere). */
+ * start (xgMechaAnimStarts), the programs it holds by their ids (xgMechaProgramThere), the world map archive's text bank
+ * and exit lists (xgWorldExitLists). */
 #include "extras/files.h"
 #include "extras/sandbox.h"
 #include "common.h"
@@ -729,6 +730,45 @@ int main(void) {
     put32(an + 12, 1);
     check(xgMechaProgramThere(an, 40, 0) == 0, "(y) no program before a sound refused");
     put32(an + 12, 2);
+
+    /* (z) A world map archive of 0xC0 bytes: its locations at 0x40, the four lists' offsets 8 bytes into them, at 0x48, and
+     * the text bank at 0xA0. Then one offset at a time moved up to the data's end, a byte past it, and to where its sum is
+     * 2^32 or more. */
+    uint8_t wm[0xC0] = {0};
+    uint32_t text = 0, lists[4] = {0};
+    put32(wm + 4, 0x40); put32(wm + 0x1C, 0xA0); put32(wm + 0x44, 8);
+    put32(wm + 0x48, 0x18); put32(wm + 0x4C, 0x28); put32(wm + 0x50, 0x38); put32(wm + 0x54, 0x48);
+    check(xgWorldExitLists(wm, 0xC0, &text, lists) == 1 && text == 0xA0, "(z) text bank");
+    check(lists[0] == 0x58 && lists[1] == 0x68 && lists[2] == 0x78 && lists[3] == 0x88, "(z) four lists");
+    put32(wm + 0x1C, 0xB8);
+    check(xgWorldExitLists(wm, 0xC0, &text, lists) == 1 && text == 0xB8, "(z) text bank 8 bytes before the data's end");
+    put32(wm + 0x1C, 0xB9);
+    check(xgWorldExitLists(wm, 0xC0, &text, lists) == 0, "(z) text bank 7 bytes before the data's end refused");
+    put32(wm + 0x1C, 0xFFFFFFF8u);
+    check(xgWorldExitLists(wm, 0xC0, &text, lists) == 0, "(z) text bank's offset does not wrap");
+    put32(wm + 0x1C, 0xA0);
+    put32(wm + 4, 0xB9);
+    check(xgWorldExitLists(wm, 0xC0, &text, lists) == 0, "(z) locations 7 bytes before the data's end refused");
+    put32(wm + 4, 0xFFFFFFF8u);
+    check(xgWorldExitLists(wm, 0xC0, &text, lists) == 0, "(z) locations' offset does not wrap");
+    put32(wm + 4, 0x40);
+    put32(wm + 0x44, 0x70);
+    check(xgWorldExitLists(wm, 0xC0, &text, lists) == 1, "(z) lists' offsets up to the data's end");
+    put32(wm + 0x44, 0x71);
+    check(xgWorldExitLists(wm, 0xC0, &text, lists) == 0, "(z) lists' offsets a byte past the data refused");
+    put32(wm + 0x44, 0xFFFFFFB0u);
+    check(xgWorldExitLists(wm, 0xC0, &text, lists) == 0, "(z) lists' offsets' place does not wrap");
+    put32(wm + 0x44, 8);
+    put32(wm + 0x48, 0x70);
+    check(xgWorldExitLists(wm, 0xC0, &text, lists) == 1 && lists[0] == 0xB0, "(z) one exit up to the data's end");
+    put32(wm + 0x48, 0x71);
+    check(xgWorldExitLists(wm, 0xC0, &text, lists) == 1 && lists[0] == 0xC0, "(z) exit a byte past the data: no list");
+    put32(wm + 0x48, 0xFFFFFFB0u);
+    check(xgWorldExitLists(wm, 0xC0, &text, lists) == 1 && lists[0] == 0xC0, "(z) list 16 bytes before 2^32: no list");
+    put32(wm + 0x48, 0xFFFFFFF0u);
+    check(xgWorldExitLists(wm, 0xC0, &text, lists) == 1 && lists[0] == 0x30, "(z) list before the locations");
+    put32(wm + 0x48, 0x18);
+    check(xgWorldExitLists(wm, 0x2F, &text, lists) == 0, "(z) header cut short refused");
 
     printf("bundles: %d checks passed\n", checks);
     return 0;

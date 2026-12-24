@@ -25,10 +25,10 @@
  * Scenes. A field script's SET_GAMEPROGRESS (op 0x87) sets the story
  * progress (field variable 0) as a scene starts. Each one found is a scene:
  * its field, started with the story's previous progress value and the
- * entrance its actor's set-up tests for (a JUMP_IF on variable 2, which the
- * field takes from gameState 0x2320), from the disc the field's scenes play
- * on (disc 2 once the story is past every scene of the fields disc 2 does not
- * hold).
+ * entrance (variable 1, which the field takes from gameState 0x2320) that the
+ * tests on the way to it ask for (xgFieldWays), or its actor's set-up when no
+ * test on the way does, from the disc the field's scenes play on (disc 2 once
+ * the story is past every scene of the fields disc 2 does not hold).
  *
  * The scripts are walked as the field VM runs them: from each actor's 32
  * routine entry points, along jumps, branches and calls, an instruction at a
@@ -163,7 +163,8 @@ typedef struct {
 } Disc;
 
 typedef struct {
-    int field, setsTo, pc, entry, progressHint;
+    int field, setsTo, pc, entry;
+    XgFieldHeld progress; /* what the way to it asks of the story's progress before */
     int actor, slot, start;
 } SetOp;
 
@@ -446,11 +447,9 @@ static void routineOf(const XgFieldScript* fs, int pc, int* actor, int* slot) {
     }
 }
 
-/* The code a routine runs from `from` (along its branches, a few hundred
- * instructions at most, not past `to`): a JUMP_IF testing variable 2 (the
- * entrance) for equality with a value gives *entry, an IF_GAMEPROGRESS_EQUAL
- * gives *progress. */
-static void guards(const XgFieldScript* fs, const uint8_t* marks, int from, int to, int* entry, int* progress) {
+/* The entrance a routine's code tests for from `from` on (along its branches, a few hundred instructions at most, not
+ * past `to`): the first JUMP_IF testing variable 1 for equality with a value gives *entry. */
+static void entranceTest(const XgFieldScript* fs, const uint8_t* marks, int from, int to, int* entry) {
     int todo[32], pending = 0, visited[256], nv = 0;
     todo[pending++] = from;
     while (pending > 0) {
@@ -467,8 +466,6 @@ static void guards(const XgFieldScript* fs, const uint8_t* marks, int from, int 
             const uint8_t* c = fs->code + pc;
             if (c[0] == 0x02 && rd16(c + 1) == 2 && (c[5] & 0xF0) == 0x40 && (c[5] & 0x0F) == 0 && *entry < 0) {
                 *entry = (int16_t)rd16(c + 3);
-            } else if (c[0] == 0x86 && *progress < 0) {
-                *progress = immediate(c + 1);
             }
             int ext = c[0] == 0xFE;
             int at = xgFieldJumpOffset(ext ? c[1] : c[0], ext);
@@ -487,6 +484,25 @@ static void guards(const XgFieldScript* fs, const uint8_t* marks, int from, int 
     }
 }
 
+/* The debug rooms (US 720-728) set the story to many values, one after
+ * another at the player's choice: a field that sets eight or more is one. */
+#define DEBUG_ROOM_SETS 8
+
+static int distinctSets(const XgGalleryScan* sc, int field) {
+    int n = 0;
+    for (int i = 0; i < sc->setCount; i++) {
+        if (sc->sets[i].field != field) {
+            continue;
+        }
+        int seen = 0;
+        for (int k = 0; k < i && !seen; k++) {
+            seen = sc->sets[k].field == field && sc->sets[k].setsTo == sc->sets[i].setsTo;
+        }
+        n += !seen;
+    }
+    return n;
+}
+
 static void scanField(XgGalleryScan* sc, int discIndex, int field) {
     Disc* d = &sc->discs[discIndex];
     XgFieldScript fs;
@@ -494,6 +510,7 @@ static void scanField(XgGalleryScan* sc, int discIndex, int field) {
         return;
     }
     uint8_t* marks = xgFieldScriptWalk(&fs);
+    int firstSet = sc->setCount;
     int realOn2 = sc->discs[1].real != NULL && field < sc->discs[1].fields && sc->discs[1].real[field];
     XgFieldMedia* refs = NULL;
     int count = xgFieldMediaDecode(&fs, field, &refs);
@@ -521,20 +538,31 @@ static void scanField(XgGalleryScan* sc, int discIndex, int field) {
             s->setsTo = v;
             s->pc = pc;
             s->entry = -1;
-            s->progressHint = -1;
+            s->progress = (XgFieldHeld){0};
             int actor, slot;
             routineOf(&fs, pc, &actor, &slot);
             s->actor = actor;
             s->slot = slot;
             s->start = actor >= 0 ? fs.routines[actor][slot] : -1;
             if (actor >= 0) {
-                guards(&fs, marks, fs.routines[actor][slot], pc, &s->entry, &s->progressHint);
+                entranceTest(&fs, marks, fs.routines[actor][slot], pc, &s->entry);
                 if (slot != 0) {
-                    guards(&fs, marks, fs.routines[actor][0], fs.codeSize, &s->entry, &s->progressHint);
+                    entranceTest(&fs, marks, fs.routines[actor][0], fs.codeSize, &s->entry);
                 }
             }
         }
     }
+    /* What the way to each asks, where it asks: a debug room's many are not listed (buildScenes). */
+    int sets = sc->setCount - firstSet;
+    XgFieldWay* ways = sets > 0 && distinctSets(sc, field) < DEBUG_ROOM_SETS ? calloc((size_t)sets, sizeof(*ways)) : NULL;
+    for (int i = 0; ways != NULL && i < sets; i++) ways[i].pc = sc->sets[firstSet + i].pc;
+    if (ways != NULL) xgFieldWays(&fs, marks, ways, sets);
+    for (int i = 0; ways != NULL && i < sets; i++) {
+        SetOp* s = &sc->sets[firstSet + i];
+        s->progress = ways[i].progress;
+        if (ways[i].entrance.tested) s->entry = xgFieldHeldValue(&ways[i].entrance, s->entry < 0 ? 0 : s->entry);
+    }
+    free(ways);
     free(marks);
     xgFieldScriptFree(&fs);
 }
@@ -550,25 +578,6 @@ static int compareScenes(const void* a, const void* b) {
 
 static int compareInts(const void* a, const void* b) {
     return *(const int*)a - *(const int*)b;
-}
-
-/* The debug rooms (US 720-728) set the story to many values, one after
- * another at the player's choice: a field that sets eight or more is one. */
-#define DEBUG_ROOM_SETS 8
-
-static int distinctSets(const XgGalleryScan* sc, int field) {
-    int n = 0;
-    for (int i = 0; i < sc->setCount; i++) {
-        if (sc->sets[i].field != field) {
-            continue;
-        }
-        int seen = 0;
-        for (int k = 0; k < i && !seen; k++) {
-            seen = sc->sets[k].field == field && sc->sets[k].setsTo == sc->sets[i].setsTo;
-        }
-        n += !seen;
-    }
-    return n;
 }
 
 static void buildScenes(XgGalleryScan* sc) {
@@ -627,7 +636,8 @@ static void buildScenes(XgGalleryScan* sc) {
                 break;
             }
         }
-        o->progress = s->progressHint >= 0 && s->progressHint < s->setsTo ? s->progressHint : prev;
+        int before = s->progress.tested ? xgFieldHeldValue(&s->progress, prev) : prev;
+        o->progress = before < s->setsTo ? before : prev;
         o->entry = s->entry >= 0 ? s->entry : 0;
         o->disc = sc->discs[1].real != NULL && s->field < sc->discs[1].fields && sc->discs[1].real[s->field] &&
                           s->setsTo > disc2From

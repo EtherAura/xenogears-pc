@@ -609,13 +609,14 @@ def entry(name: str, kind: bytes, mode: int, size: int = 0) -> tarfile.TarInfo:
     return info
 
 
-def write_tarball(out, folder: str, files: list[dict]) -> None:
-    """The tarball's bytes into out: the folder, the stage's folders, then its files, by name."""
+def write_tarball(out, folder: str, files: list[dict], folders: tuple[str, ...] = FOLDERS) -> None:
+    """The tarball's bytes into out: the folder, the stage's folders (in the order of folders), then its files,
+    by name."""
     top = PurePosixPath(folder)
     used = {p.as_posix() for f in files for p in PurePosixPath(f["rel"]).parents if p != PurePosixPath(".")}
     with gzip.GzipFile(filename="", mode="wb", fileobj=out, compresslevel=9, mtime=0) as gz:
         with tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as tar:
-            for rel in ["."] + [d for d in FOLDERS if d in used]:
+            for rel in ["."] + [d for d in folders if d in used]:
                 tar.addfile(entry((top / rel).as_posix(), tarfile.DIRTYPE, DIR_MODE))
             for f in files:
                 tar.addfile(entry((top / f["rel"]).as_posix(), tarfile.REGTYPE, f["mode"], len(f["data"])),

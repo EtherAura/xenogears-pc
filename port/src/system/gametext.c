@@ -1368,10 +1368,9 @@ static void measureBreak(Measure* m, int page) {
 
 /* As updateDialogTextImage reads it: a substring as the game would print it
  * now (the names, the banks), a number as six digits, a reference as eight
- * letters. */
+ * letters. An escape the printer does not know ends it. */
 static void measureText(Measure* m, const u8* s, int depth) {
     extern u16 crossedBoxGlyph[12];
-    static const int8_t escape[16] = {3, 3, 3, 4, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3};
     const GtFont* f = runningFont();
     for (int guard = 0; s != NULL && *s != 0 && guard < 4096; guard++) {
         int c = s[0];
@@ -1384,9 +1383,10 @@ static void measureText(Measure* m, const u8* s, int depth) {
         } else if (c == 3) {
             return;
         } else if (c == 0x0F) {
-            int k = s[1] & 15;
+            int length = gtEscapeLength(s[1]);
+            if (length == 0) return;
             const u8* sub = NULL;
-            switch (k) {
+            switch (s[1]) {
             case 3: sub = getDeathblowName(s[2], s[3]); break;
             case 4: measureBlank(m, 16); break;
             case 5: {
@@ -1404,7 +1404,7 @@ static void measureText(Measure* m, const u8* s, int depth) {
             default: break;
             }
             if (sub != NULL && depth < 2) measureText(m, sub, depth + 1);
-            s += escape[k];
+            s += length;
         } else if (c == 0xFF && s[1] == 0xFF) {
             measureGlyph(m, crossedBoxGlyph, 3);
             s += 2;
@@ -1460,11 +1460,11 @@ s32 pcGameTextWrap(const void* window, u8** text, s16* cursorX, s32 width) {
     do { word += len; } while (word - start < 4096 && textBlank(word, &len));
     if (word - start >= 4096) return 0;
     const u8* end = word;
-    static const uint8_t escape[16] = {3, 3, 3, 4, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3};
     while (*end && end - start < 4096) {
-        if (*end == 0x0F && end[1] < 16) {
-            end += escape[end[1]];
-        } else {
+        int escape = *end == 0x0F ? gtEscapeLength(end[1]) : 0;
+        if (escape != 0) {
+            end += escape;
+        } else { /* an escape the printer does not know ends the word */
             if (*end < 0x10 || textBlank(end, &len)) break;
             if (!textGlyph(end, &len)) break;
             end += len;
@@ -1810,14 +1810,17 @@ void gtNamesEntriesDone(void) {
     namesTableCount = namesFontCount = 0;
 }
 
-/* A text's bytes with its end code, as the printer reads them; 0 past `max`. */
+/* A text's bytes with its end code, as the printer reads them; 0 past `max`, or for a text with an escape the
+ * printer does not know (it never gets to that text's end). */
 static int textBytes(const u8* s, int max) {
-    static const int8_t escape[16] = {3, 3, 3, 4, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3};
     const GtFont* f = runningFont();
     int at = 0, n;
     while (at < max && s[at] != 0) {
-        if (s[at] == 0x0F) at += escape[s[at + 1] & 15];
-        else if (s[at] < 0x10) at++;
+        if (s[at] == 0x0F) {
+            n = gtEscapeLength(s[at + 1]);
+            if (n == 0) return 0;
+            at += n;
+        } else if (s[at] < 0x10) at++;
         else if (s[at] == 0xFF && s[at + 1] == 0xFF) at += 2;
         else if (s[at] == 0xFF && s[at + 1] >= 0xC0) at += 3;
         else at += f != NULL && gtFontDecode(f, s + at, &n) >= 0 ? n : 1;

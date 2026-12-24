@@ -654,6 +654,49 @@ class BothEnginesTest(TestCase):
                     cs.make_case(build, case, Path(t) / "work", None, verify=False)
 
 
+class ImageIdTest(TestCase):
+    """An executable's identity takes seconds to work out: the release cache keeps it, by the file's bytes."""
+
+    def test_the_release_cache_keeps_it_by_the_file_s_bytes(self):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            one, copy, two = (put(root / name, data) for name, data in
+                              (("a/xenogears", "one"), ("b/xenogears", "one"), ("c/xenogears", "two")))
+            asked = []
+
+            def identity(exe):
+                asked.append(exe)
+                return {"format": "elf", "id": hashlib.md5(exe.read_bytes()).hexdigest()}
+
+            def ids(*files, cache=root / "cache"):
+                """In a process of its own: nothing remembered but what the cache holds."""
+                with patch.object(cs, "_ids", {}), patch.object(cs, "CACHE", cache), \
+                        patch("state_schema.image_identity", side_effect=identity):
+                    return [cs.image_id(f) for f in files]
+
+            a, b = (hashlib.md5(x).hexdigest() for x in (b"one", b"two"))
+            self.assertEqual((ids(one, one), asked), ([a, a], [one]))  # no release cache: only remembered in the run
+            self.assertFalse((root / "cache").exists())
+            (root / "cache").mkdir()
+            asked.clear()
+            self.assertEqual((ids(one, two), asked), ([a, b], [one, two]))
+            asked.clear()
+            self.assertEqual((ids(copy, two, one), asked), ([a, b, a], []))
+            kept = sorted(p for p in (root / "cache").rglob("*") if p.is_file())
+            self.assertEqual(sorted(p.name for p in kept), sorted((cs.sha256(one), cs.sha256(two))))
+            for p in kept:
+                p.write_text("half an answ")
+            self.assertEqual((ids(one), asked), ([a], [one]))  # a broken one is worked out again
+            asked.clear()
+            put(root / "schema.py", "another way to work it out")
+            import state_schema
+            with patch.object(state_schema, "__file__", str(root / "schema.py")):
+                self.assertEqual((ids(one), asked), ([a], [one]))
+            put(root / "full/image-ids", "no folder: nothing can be kept here")
+            asked.clear()
+            self.assertEqual((ids(two, cache=root / "full"), asked), ([b], [two]))
+
+
 class ManifestTest(TestCase):
     def test_reads_a_good_one(self):
         with TemporaryDirectory() as t:
@@ -2987,9 +3030,17 @@ class GateTest(TestCase):
             with patch.object(cs, "check_load", side_effect=fake):
                 r = state_compat.run(root / "corpora", None, builds, work=root / "w", quiet=True, sample=1, full=1,
                                      directions=("forward",))
+                every = state_compat.run(root / "corpora", None, builds, work=root / "w", quiet=True, sample=0, full=1,
+                                         directions=("forward",))
             self.assertTrue(r.passed)
-            counts = {rel: seen.count(rel) for rel in sorted(set(seen))}
+            counts = {rel: seen[:8].count(rel) for rel in sorted(set(seen))}
             self.assertEqual(counts, {"v2026.12.0": 3, "v2026.12.1": 1, "v2026.12.2": 1, "v2026.12.3": 3})
+            # The verdict's line and the record say what was sampled, and nothing when nothing was.
+            sampled = "1 case per configuration and direction of v2026.12.1 to v2026.12.2, every case of the other 2"
+            self.assertEqual((r.sampled, r.summary()["sampled"]), (sampled, sampled))
+            self.assertIn(f"8 forward and 0 backward loads ({sampled}), all pass", r.line())
+            self.assertEqual((len(seen), every.sampled, every.summary()["sampled"]), (8 + 12, "", ""))
+            self.assertIn("12 forward and 0 backward loads, all pass", every.line())
 
     def test_full_sampling_dispatches_exact_cases_by_release(self):
         with TemporaryDirectory() as t:
@@ -3624,6 +3675,60 @@ class AslrTest(TestCase):
                              "(state: saving slot1.xgs at vblank 1010; state: State saved (slot 1))")
             self.assertFalse((root / "work" / "out" / "slot1.xgs").exists())
 
+    def test_writer_forced_out_at_its_quit_runs_again(self):
+        """A busy host's quit watchdog ends the writer with status 1 after its last vblank, as it does a reader
+        (check_load): it runs once more from a clean folder, and a second time out fails the case and says so."""
+        case = cs.find_cases(["f2"], "us")[0]
+        header = {"build": "77" * 16, "image": 0, "mode": 1, "place": 2, "label": "Lahan", "vblank": 1010}
+        trailer = {"schemaHash": "11" * 8, "safePoint": 0x101, "strings": {}}
+        saved = "state: saving slot1.xgs at vblank 1010\nstate: State saved (slot 1)\n"
+        forced = saved + ("quit at: vblank 1842 (XG_QUIT_AT)\nxenogears: quit\n"
+                          "xenogears: quit did not finish in time (stuck in: GPU shutdown), exiting now\n")
+        hung = saved + ("xenogears: quit did not finish in time (stuck in: the game thread reaching a safe point), "
+                        "exiting now\n")
+
+        def make(root: Path, *runs: tuple[int, str]) -> tuple[dict | None, str, int, str]:
+            left = list(runs)
+
+            def game(exe, out, disc, quit_at, env):
+                self.assertTrue(Path(env["XG_PAD_SCRIPT"]).is_file())
+                self.assertFalse((out / "port.log").exists() or Path(env["XG_STATE_DIR"]).exists(),
+                                 "a run again starts from a clean folder")
+                code, log = left.pop(0)
+                put(Path(env["XG_STATE_DIR"]) / "slot1.xgs", BothEnginesTest.state(0))
+                put(Path(env["XG_STATE_DIR"]) / "schemas" / f"{'11' * 8}.xgschema", b"XGSCHEMA")
+                put(out / "port.log", log)
+                put(out / "invariants.log", "v 1011 m 1 gs 1\n" + ("" if code else "v 1012 m 1 gs 2\n"))
+                put(out / "sweep.log", "F 1011 1\n")
+                return code
+
+            said = io.StringIO()
+            with patch.object(cs, "run_game", side_effect=game), contextlib.redirect_stdout(said), \
+                    patch.object(cs.sc, "exact_section", return_value=None), \
+                    patch.object(cs.sc, "read_trailer", return_value=trailer), \
+                    patch.object(cs.sc, "read_state", return_value=(header, b"")):
+                try:
+                    rec, why = cs.make_case(cs.Build("us", "original", root / "xenogears", None), case, root / "work",
+                                            None, verify=False), ""
+                except cs.CorpusError as error:
+                    rec, why = None, str(error)
+            return rec, why, len(runs) - len(left), said.getvalue()
+
+        with TemporaryDirectory() as t:
+            rec, why, runs, said = make(Path(t), (1, forced), (0, saved))
+            self.assertEqual((why, runs), ("", 2))
+            self.assertEqual((rec["vblank"], rec["invariants"]["lines"]), (1010, 2), "the second run's logs")
+            self.assertEqual(said, "again us-original/f2: forced out at its quit (stuck in: GPU shutdown), "
+                                   "so it runs once more\n")
+        with TemporaryDirectory() as t:
+            self.assertEqual(make(Path(t), (1, forced), (1, forced))[:3], (
+                None, "us-original/f2: the writer exited 1 (twice forced out at its quit, stuck in: GPU shutdown)", 2))
+        for code, log in ((1, saved), (130, hung)):  # its own failure, and one that never reached its quit
+            with self.subTest(code=code), TemporaryDirectory() as t:
+                rec, why, runs, said = make(Path(t), (code, log), (0, saved))
+                self.assertEqual((rec, runs, said), (None, 1, ""))
+                self.assertIn(f"the writer exited {code} (state: saving slot1.xgs", why)
+
     def test_writer_preserves_case_pad_script(self):
         """The case directory keeps exactly the pad script the writer launched with: the reader replays that file,
         so a different path, seed or case, or a rewrite after launch, would replay other input."""
@@ -3915,13 +4020,13 @@ class KeptExecutablesTest(TestCase):
 
         with patch.object(cs, "schema_version", side_effect=fixture_schema_version), \
                 patch.object(cs, "make_corpus", side_effect=fake_make), \
-                patch.object(state_compat, "run", return_value=verdict), \
+                patch.object(state_compat, "run", return_value=verdict) as gate, \
                 patch("sys.stdout", new_callable=io.StringIO) as out, patch("sys.stderr", new_callable=io.StringIO) as err:
             source = ["--assets-from", str(root / "assets")] if rehearsal else [
                 "--tarball", str(root / "assets" / self.TAG / cs.tarball_name(self.TAG))]
             code = cs.main(["release", self.TAG, *source, "--cache", str(root / "cache"),
                             "--corpora", str(root / "corpora"), *more, *(["--gate"] if gate_passes is not None else [])])
-        self.made = made
+        self.made, self.gate = made, gate
         return code, out.getvalue() + err.getvalue()
 
     def four_part_tarball(self, d: Path, *, missing: str | None = None, wrong: str | None = None):
@@ -4110,6 +4215,20 @@ class KeptExecutablesTest(TestCase):
             self.assertEqual(len(rejected), 1)
             self.assertTrue((rejected[0] / "executables/jp" / jp.name).is_file())
             self.assertFalse(cs.read_manifest(rejected[0])["canonical"])
+
+    def test_the_gate_samples_the_earlier_releases_only_when_asked(self):
+        for more, sample, full in (((), 0, 3), (("--sample", "8"), 8, 3), (("--sample", "8", "--full", "5"), 8, 5)):
+            with self.subTest(more=more), TemporaryDirectory() as t:
+                root = Path(t)
+                self.tarball(root / "assets" / self.TAG, "us")
+                code, said = self.release(root, "--build", str(self.tarball(root / "local", "jp")), *more, gate_passes=True)
+                self.assertEqual(code, 0, said)
+                asked = self.gate.call_args.kwargs
+                self.assertEqual((asked["sample"], asked["full"]), (sample, full))
+                self.assertEqual(len(self.made[0]), 4)  # the release's own corpus: every configuration
+        for gate, wrong in ((True, ("--sample", "-1")), (True, ("--sample", "8", "--full", "0")), (None, ("--sample", "8"))):
+            with self.subTest(wrong=wrong), TemporaryDirectory() as t, self.assertRaises(SystemExit):
+                self.release(Path(t), *wrong, gate_passes=gate)
 
     def test_release_gate_requires_both_regions_and_every_case(self):
         with TemporaryDirectory() as t:

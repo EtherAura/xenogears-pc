@@ -132,6 +132,10 @@ xg_port_test(extras_battlemovestest src/extras/test/battlemovestest.c PORT src/e
 # readers stubbed; the test includes gauntlet_bosses.c itself (xg-ijoea).
 xg_port_test(extras_gauntletbossestest src/extras/test/gauntletbossestest.c INCLUDES "${XG_EXTRAS_DIR}")
 
+# The battle effects' bundles, offsets that wrap or end past the file refused;
+# the test includes tables_battle.c itself, its disc readers stubbed (xg-y9myc).
+xg_port_test(extras_battleeffecttest src/extras/test/battleeffecttest.c INCLUDES "${XG_EXTRAS_DIR}")
+
 # The world map's battle places on a made-up world archive, zone offsets past
 # its end or near INT32_MAX refused; the test includes bestiary_data.c itself,
 # its disc readers stubbed (xg-p2zyg).

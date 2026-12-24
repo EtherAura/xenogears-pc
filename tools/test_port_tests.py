@@ -2022,11 +2022,11 @@ class JobsOption(unittest.TestCase):
 
 
 class ListTests(unittest.TestCase):
-    """port/tests.txt, the one list of the port's test targets (xg-89ft.54): port/CMakeLists.txt checks its
-    targets against it at configure time; here, without a build, the plan against it. Every target the plan
-    runs from the build is listed, and every listed one runs as its line says: plain ones with no arguments,
-    settings ones as check, write and read, planned ones only with arguments or an environment of their own,
-    others (elsewhere) not here."""
+    """port/tests.txt and port/tests.d (one file per test: TestFileTests), together the port's test targets
+    (xg-89ft.54): port/CMakeLists.txt checks its targets against them at configure time; here, without a build,
+    the plan against them. Every target the plan runs from the build is listed, and every listed one runs as its
+    line says: plain ones with no arguments, settings ones as check, write and read, planned ones only with
+    arguments or an environment of their own, others (elsewhere) not here."""
 
     exe = SchedulerTests.exe
 
@@ -2079,7 +2079,7 @@ class ListTests(unittest.TestCase):
                          [], "a test skipped with every fixture there")
         from_build = {Path(j.argv[0]).name for j in jobs if Path(j.argv[0]).parent == self.build}
         self.assertEqual(from_build - set(P.TESTS) - {"xenogears"}, set(),
-                         "the plan runs targets port/tests.txt does not list")
+                         "the plan runs targets neither port/tests.txt nor port/tests.d lists")
         used = {j.key for j in jobs} | from_build
         plain = {Path(j.argv[0]).name for j in jobs
                  if Path(j.argv[0]).parent == self.build and len(j.argv) == 1 and j.env is self.env}
@@ -2105,6 +2105,171 @@ class ListTests(unittest.TestCase):
         with patch.object(P.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=help_)):
             built = P.targets(self.build)
         self.assertEqual(set(built), set(P.TESTS) - extras | {"xenogears"})
+
+
+# What a file of port/tests.d must not be, for the runner and the configuration alike: a name for the mistake,
+# the text of newtest.cmake and what the configuration's message says of it.
+TEST_FILE_MISTAKES = (
+    ("no line", "xg_port_test(newtest a.c)\n", "needs one line"),
+    ("a bad word", "# test: sometimes\nxg_port_test(newtest a.c)\n", "needs one line"),
+    ("a bad second word", "# test: plain gpu\nxg_port_test(newtest a.c)\n", "needs one line"),
+    ("no word", "# test:\nxg_port_test(newtest a.c)\n", "needs one line"),
+    ("no space", "# test:plain\nxg_port_test(newtest a.c)\n", "needs one line"),
+    ("two lines", "# test: plain\n# test: planned\nxg_port_test(newtest a.c)\n", "needs one line"),
+    ("no call", "# test: plain\n# xg_port_test(newtest a.c)\n", "declares no target newtest"),
+    ("another target", "# test: plain\nxg_port_test(newtset a.c)\n", "declares no target newtest"),
+)
+
+
+class TestFileTests(unittest.TestCase):
+    """port/tests.d, one file per test (xg-msqgs): a new test is its source and its file there, no list edited;
+    the order is the names' own; a mistake is refused with the file's name."""
+
+    def setUp(self):
+        SchedulerTests.setUp(self)
+        self.folder = self.root / "port" / "tests.d"
+        self.folder.mkdir(parents=True)
+        self.list = self.root / "port" / "tests.txt"
+        self.list.write_text("zlisted plain\nalisted settings\n")
+
+    def file(self, name, how="plain", call="xg_port_test"):
+        path = self.folder / f"{name}.cmake"
+        path.write_text(f"# What it checks.\n# test: {how}\n{call}({name} src/system/test/{name}.c LIBS m)\n")
+        return path
+
+    def test_the_files_read_beside_the_list(self):
+        self.assertEqual(P.all_tests(self.list, self.folder), {"zlisted": ("plain",), "alisted": ("settings",)})
+        self.file("newtest")
+        self.file("cardtest", "planned extras", "xg_gameplay_test")
+        self.assertEqual(P.all_tests(self.list, self.folder), {
+            "zlisted": ("plain",), "alisted": ("settings",), "cardtest": ("planned", "extras"), "newtest": ("plain",)})
+        self.assertEqual(P.read_test_files(self.root / "none"), {})
+
+    def test_the_order_is_the_names_whatever_the_folder_lists(self):
+        files = [self.file(name) for name in ("m_test", "atest", "Ztest", "btest")]
+        for listing in (files, files[::-1], sorted(files), files[2:] + files[:2]):
+            with patch.object(Path, "glob", return_value=iter(listing)):
+                self.assertEqual(list(P.all_tests(self.list, self.folder)),
+                                 ["zlisted", "alisted", "Ztest", "atest", "btest", "m_test"])
+
+    def test_mistakes_name_the_file(self):
+        path = self.folder / "newtest.cmake"
+        for mistake, text, _ in TEST_FILE_MISTAKES:
+            with self.subTest(mistake=mistake):
+                path.write_text(text)
+                with self.assertRaisesRegex(ValueError, re.escape(str(path))):
+                    P.all_tests(self.list, self.folder)
+        path.write_text("# test: plain\nxg_port_test(newtest a.c)\nxg_port_test(second a.c)\n")
+        with self.assertRaisesRegex(ValueError, re.escape(str(path)) + ".*newtest, second"):
+            P.all_tests(self.list, self.folder)
+        path.unlink()
+        path = self.file("zlisted")
+        with self.assertRaisesRegex(ValueError, re.escape(str(path)) + ".*zlisted is a line of"):
+            P.all_tests(self.list, self.folder)
+
+    def test_a_file_alone_adds_the_test_to_the_plan(self):
+        # The runner itself, in a tree of its own with this repository's list and files: the plan it prints before
+        # and after one more file.
+        tool = self.root / "tools" / "port_tests.py"
+        tool.parent.mkdir()
+        shutil.copyfile(P.__file__, tool)
+        shutil.copyfile(P.TESTS_LIST, self.list)
+        for path in P.TESTS_DIR.glob("*.cmake"):
+            shutil.copyfile(path, self.folder / path.name)
+
+        def plan():
+            result = subprocess.run([sys.executable, str(tool), "--build", str(self.build), "--list"],
+                                    env=dict(os.environ, PYTHONPATH=str(Path(P.__file__).resolve().parent)),
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return [line.split() for line in result.stdout.splitlines()]
+
+        before = plan()
+        for name in P.TESTS_DIR.glob("*.cmake"):
+            self.assertIn(name.stem, [line[0] for line in before if line])
+        self.file("newtest")
+        after = plan()
+        self.assertEqual([line for line in after if line not in before], [["newtest", "newtest"]])
+        self.assertEqual([line for line in after if line != ["newtest", "newtest"]], before)
+
+
+@unittest.skipUnless(shutil.which("cmake") and shutil.which("ninja"), "no cmake or ninja")
+class TestFileConfigureTests(unittest.TestCase):
+    """The end of port/CMakeLists.txt, which reads port/tests.d and checks every test target, on a small project
+    of its own: what it takes, and each mistake it stops at, naming the file."""
+
+    START = "# ---- The port's unit tests: port/tests.d, and the check of every one"
+    PROJECT = """\
+cmake_minimum_required(VERSION 3.25)
+project(port_tests_fixture C)
+option(XG_EXTRAS "" ON)
+function(xg_port_test name)
+    add_executable(${name} EXCLUDE_FROM_ALL ${ARGN})
+endfunction()
+xg_port_test(listedtest a.c)
+"""
+
+    def setUp(self):
+        SchedulerTests.setUp(self)
+        port_cmake = (P.ROOT / "port" / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertEqual(port_cmake.count(self.START), 1)
+        self.port = self.root / "port"
+        self.folder = self.port / "tests.d"
+        self.folder.mkdir(parents=True)
+        (self.port / "a.c").write_text("int main(void) { return 0; }\n")
+        (self.port / "CMakeLists.txt").write_text(self.PROJECT + port_cmake[port_cmake.index(self.START):])
+        self.write("tests.txt", "listedtest plain\n")
+
+    def write(self, name, text):
+        (self.port / name).write_text(text)
+
+    def configure(self, *options):
+        """The configuration's exit status and its output on one line."""
+        result = subprocess.run(["cmake", "-S", str(self.port), "-B", str(self.root / "cmake"), "-G", "Ninja",
+                                 *options], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return result.returncode, " ".join(result.stdout.split())
+
+    def test_files_and_list_together(self):
+        self.write("tests.d/newtest.cmake", "# test: plain\nset(sources a.c)\nxg_port_test(newtest ${sources})\n")
+        # Each file has its own variables: this one sees nothing of the one before it.
+        self.write("tests.d/othertest.cmake", "# test: settings extras\nif(DEFINED sources)\n"
+                   "    message(FATAL_ERROR \"another file's variable\")\nendif()\nxg_port_test(othertest a.c)\n")
+        code, out = self.configure()
+        self.assertEqual(code, 0, out)
+        ninja = (self.root / "cmake" / "build.ninja").read_text()
+        for target in ("listedtest", "newtest", "othertest"):
+            self.assertIn(f"{target}.dir/a.c", ninja)
+        code, out = self.configure("-DXG_EXTRAS=OFF")  # the extras' file is left out, and is no mistake
+        self.assertEqual(code, 0, out)
+        ninja = (self.root / "cmake" / "build.ninja").read_text()
+        self.assertIn("newtest.dir/a.c", ninja)
+        self.assertNotIn("othertest", ninja)
+
+    def test_mistakes_stop_it_and_name_the_file(self):
+        # Every mistake in one configuration, which reports them all.
+        says = {}
+        for n, (mistake, text, message) in enumerate(TEST_FILE_MISTAKES):
+            self.write(f"tests.d/mistake{n}.cmake", text.replace("newtest", f"mistake{n}"))
+            says[mistake] = f"port/tests.d/mistake{n}.cmake: " + message.replace("newtest", f"mistake{n}")
+        unlisted = "a test target (an executable not built by default), not listed"
+        self.write("tests.d/twotest.cmake", "# test: plain\nxg_port_test(twotest a.c)\nxg_port_test(second a.c)\n")
+        says["a second target in a file"] = f"second: {unlisted}"
+        self.write("tests.d/listedtest.cmake", "# test: plain\nxg_port_test(listedtest a.c)\n")
+        says["declared in both"] = "port/tests.d/listedtest.cmake: listedtest is declared elsewhere too"
+        self.write("tests.d/linetest.cmake", "# test: plain\nxg_port_test(linetest a.c)\n")
+        says["a file and a line"] = "port/tests.d/linetest.cmake: linetest is a line of port/tests.txt too"
+        # What port/tests.txt was always checked for.
+        self.write("tests.txt", "listedtest plain\nlinetest plain\ngonetest plain  # a comment\n")
+        says["a line with no target"] = "gonetest: listed, and no target"
+        cmakelists = self.port / "CMakeLists.txt"
+        cmakelists.write_text(cmakelists.read_text().replace(self.START, f"xg_port_test(strayTest a.c)\n{self.START}"))
+        says["a target with no line and no file"] = f"strayTest: {unlisted}"
+        code, out = self.configure()
+        self.assertNotEqual(code, 0, out)
+        for mistake, text in says.items():
+            with self.subTest(mistake=mistake):
+                self.assertIn(text, out)
+        self.assertNotIn("twotest.cmake", out)  # its own target is declared, as it should be
 
 
 if __name__ == "__main__":

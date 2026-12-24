@@ -178,6 +178,22 @@ int xgFieldOpLength(const uint8_t* code, int size, int pc);
 int xgFieldJumpOffset(int op, int extended);
 int xgFieldEndsFlow(int op);
 uint8_t* xgFieldScriptWalk(const XgFieldScript* s);
+/* What the tests on the way to a command ask of a value. */
+typedef struct {
+    int tested;       /* a test on the way asks it at all */
+    int value;        /* the one value the last test for equality wants; -1: none does */
+    int low, high;    /* the least and the greatest value that pass */
+    uint64_t barred;  /* of 0-63, those a test turns away */
+} XgFieldHeld;
+typedef struct {
+    int pc;                         /* the command: in */
+    XgFieldHeld entrance, progress; /* variables 1 and 0: out */
+} XgFieldWay;
+/* For each command the way that meets the fewest tests: from a routine the engine runs (an actor's start, loop, talk
+ * or touch), through the commands that run another actor's routine. Where no way is found nothing is asked. */
+void xgFieldWays(const XgFieldScript* s, const uint8_t* marks, XgFieldWay* ways, int count);
+/* The value that passes: the one asked for, or guess, or the nearest to it that is let in (a lower one first). */
+int xgFieldHeldValue(const XgFieldHeld* h, int guess);
 enum { XG_MEDIA_MOVIE, XG_MEDIA_PICTURE };
 enum { XG_MEDIA_LITERAL, XG_MEDIA_DYNAMIC, XG_MEDIA_INVALID };
 typedef struct {

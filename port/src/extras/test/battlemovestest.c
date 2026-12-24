@@ -31,6 +31,10 @@ static void attack(int record, int animation) {
     op(0x01, 2, animation, 0);
     op(0x01, 0, 1, 0);
 }
+static void animations(int n) {
+    while (n-- > 0)
+        op(0x01, 0, 4, 0);
+}
 
 int main(void) {
     /* learnable counts */
@@ -128,6 +132,91 @@ int main(void) {
     CHECK(xgBattleTurns(set, sizeof(set), 0, turns, 8, &found) == 2 && found == 2);
     CHECK(turns[0].count == 1 && turns[0].actions[0][2] == 0x21);
     CHECK(turns[1].count == 2 && turns[1].actions[1][2] == 0x23);
+
+    /* each block starts from the fields written before the guards: a target
+     * from a variable, a literal field */
+    fresh();
+    op(0x52, 6, 7, 0);
+    op(0x81, 0, 0, 0); attack(5, 7); op(0xFF, 0, 0, 0);
+    op(0x81, 1, 0, 0); attack(6, 8); op(0xFF, 0, 0, 0);
+    op(0xFD, 0, 0, 0);
+    CHECK(xgBattleTurns(set, sizeof(set), 0, turns, 8, &found) == 2 && found == 2);
+    CHECK(turns[0].count == 1 && turns[0].actions[0][1] == 5 && turns[0].variable[0] == 0xC0);
+    CHECK(turns[1].count == 1 && turns[1].actions[0][1] == 6 && turns[1].variable[0] == 0xC0);
+    fresh();
+    op(0x01, 4, 9, 0);
+    op(0x81, 0, 0, 0); animations(1); op(0xFF, 0, 0, 0);
+    op(0x81, 1, 0, 0); op(0x01, 6, 1, 0); animations(1); op(0xFF, 0, 0, 0);
+    op(0xFD, 0, 0, 0);
+    CHECK(xgBattleTurns(set, sizeof(set), 0, turns, 8, &found) == 2 && found == 2);
+    CHECK(turns[0].actions[0][4] == 9 && turns[0].actions[0][6] == 0);
+    CHECK(turns[1].actions[0][4] == 9 && turns[1].actions[0][6] == 1);
+
+    /* the fields a block leaves unfinished end with it */
+    fresh();
+    op(0x81, 0, 0, 0); op(0x01, 4, 9, 0); op(0xFF, 0, 0, 0);
+    op(0x81, 1, 0, 0); animations(1); op(0xFF, 0, 0, 0);
+    op(0xFD, 0, 0, 0);
+    CHECK(xgBattleTurns(set, sizeof(set), 0, turns, 8, &found) == 1 && found == 1);
+    CHECK(turns[0].count == 1 && turns[0].actions[0][4] == 0);
+
+    /* a guard inside an open block keeps the block's fields; the next block
+     * starts from those before the first guard (0xFD ends a block too) */
+    fresh();
+    op(0x01, 4, 9, 0);
+    op(0x81, 0, 0, 0); op(0x01, 4, 1, 0);
+    op(0x81, 1, 0, 0); animations(1); op(0xFD, 0, 0, 0);
+    op(0x81, 2, 0, 0); animations(1); op(0xFF, 0, 0, 0);
+    op(0xFD, 0, 0, 0);
+    CHECK(xgBattleTurns(set, sizeof(set), 0, turns, 8, &found) == 2 && found == 2);
+    CHECK(turns[0].actions[0][4] == 1 && turns[1].actions[0][4] == 9);
+
+    /* a turn holds the game's 31 actions; a longer one is found, not listed */
+    static const int lengths[] = {24, 25, 31};
+    for (int i = 0; i < 3; i++) {
+        fresh();
+        animations(lengths[i]);
+        op(0xFD, 0, 0, 0);
+        CHECK(xgBattleTurns(set, sizeof(set), 0, turns, 8, &found) == 1 && found == 1);
+        CHECK(turns[0].count == lengths[i] && turns[0].actions[lengths[i] - 1][0] == XG_ACT_ANIMATION);
+    }
+    fresh();
+    animations(32);
+    op(0xFD, 0, 0, 0);
+    CHECK(xgBattleTurns(set, sizeof(set), 0, turns, 8, &found) == 0 && found == 1);
+
+    /* the unguarded actions count with the block's: two blocks that differ in
+     * the 31st action only, then one past it */
+    fresh();
+    animations(10);
+    for (int last = 1; last <= 2; last++) {
+        op(0x81, last, 0, 0);
+        animations(20);
+        op(0x01, 4, last, 0); animations(1);
+        op(0xFF, 0, 0, 0);
+    }
+    op(0xFD, 0, 0, 0);
+    CHECK(xgBattleTurns(set, sizeof(set), 0, turns, 8, &found) == 2 && found == 2);
+    CHECK(turns[0].count == 31 && turns[0].actions[30][4] == 1);
+    CHECK(turns[1].count == 31 && turns[1].actions[30][4] == 2);
+    fresh();
+    animations(10);
+    op(0x81, 0, 0, 0); animations(22); op(0xFF, 0, 0, 0);
+    op(0xFD, 0, 0, 0);
+    CHECK(xgBattleTurns(set, sizeof(set), 0, turns, 8, &found) == 0 && found == 1);
+
+    /* a state change takes one of the 31; an attack past them is still seen */
+    fresh();
+    animations(31);
+    op(0x01, 0, 8, 0);
+    op(0xFD, 0, 0, 0);
+    CHECK(xgBattleTurns(set, sizeof(set), 0, turns, 8, &found) == 0 && found == 1);
+    fresh();
+    for (int i = 0; i < 31; i++)
+        op(0x01, 0, 14, 0);
+    attack(1, 0x20);
+    op(0xFD, 0, 0, 0);
+    CHECK(xgBattleTurns(set, sizeof(set), 0, turns, 8, &found) == 0 && found == 1);
 
     /* the other scripts: when attacked (2) and after the party's turn (3) */
     fresh();

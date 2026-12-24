@@ -9,6 +9,7 @@
 #include "pc_gameplay.h"
 #include "pc_perfectworks.h"
 #include "system/gameplay.h"
+#include "system/settings.h"
 #include "test/env.h"
 
 sBattleConfig currentBattleConfig;
@@ -2513,6 +2514,296 @@ static int nativeHp(void) {
 #endif
 
 #if defined(PLATFORM_PC) && !defined(_WIN32)
+enum { RESOURCE_TARGET = 1, RESOURCE_QUEUE = 3 };
+
+typedef struct {
+    int hp, gearHp, mp, fuel;
+} BattleResources;
+
+typedef struct {
+    u8 type, mounted, healPilot;
+    u16 startingFuel, amount;
+    u8 changed;
+    BattleResources bss, entity;
+} ResourceChange;
+
+static int checkResources(const sBattleEntity* e, const sBattleEntity* before, BattleResources expected) {
+    CHECK(e->m0_base.m4C_HP == expected.hp);
+    CHECK(e->mA4_gear.m60_hp == expected.gearHp);
+    CHECK(e->m0_base.m50_MP == expected.mp);
+    CHECK(e->mA4_gear.m38_fuel == expected.fuel);
+    CHECK(e->m0_base.m4E_MaxHP == before->m0_base.m4E_MaxHP);
+    CHECK(e->mA4_gear.m64_maxHp == before->mA4_gear.m64_maxHp);
+    CHECK(e->m0_base.m52_MaxMP == before->m0_base.m52_MaxMP);
+    CHECK(e->mA4_gear.m3A_maxFuel == before->mA4_gear.m3A_maxFuel);
+    CHECK(e->m0_base.m7C_statusFlags[0] == before->m0_base.m7C_statusFlags[0]);
+    CHECK(e->mA4_gear.m7C_statusFlags == before->mA4_gear.m7C_statusFlags);
+    return 0;
+}
+
+static int checkResourceChange(const ResourceChange* change) {
+    const sBattleEntity start = {
+        .m0_base = { .m4C_HP = 100, .m4E_MaxHP = 150, .m50_MP = 10, .m52_MaxMP = 25, .m7C_statusFlags = {2} },
+        .mA4_gear = { .m38_fuel = change->startingFuel, .m3A_maxFuel = 60, .m60_hp = 70000, .m64_maxHp = 70100,
+                      .m7C_statusFlags = 4 },
+    };
+    /* Distinct values expose reads from the fixture's separate healing destination. */
+    const sBattleEntity bssStart = {
+        .m0_base = { .m4C_HP = 1, .m4E_MaxHP = 500, .m50_MP = 3, .m52_MaxMP = 50, .m7C_statusFlags = {8} },
+        .mA4_gear = { .m38_fuel = 4, .m3A_maxFuel = 90, .m60_hp = 2, .m64_maxHp = 80000, .m7C_statusFlags = 16 },
+    };
+    const u8 changed[11] = { [RESOURCE_TARGET] = change->changed };
+    sBattleEntity* e = &battleEntities.m0_entities[RESOURCE_TARGET];
+    sBattleEntity* bss = &battleBssBlock.m8E38_entities[RESOURCE_TARGET];
+    *e = start;
+    *bss = bssStart;
+    healWhileOnGear = change->healPilot;
+    battleBssBlock.m4_visualEntities[RESOURCE_TARGET].m4_isGear = change->mounted;
+    battleCurrentDamages[RESOURCE_QUEUE].m18_damageType[RESOURCE_TARGET] = change->type;
+    battleBssBlock.m138_currentDamages[RESOURCE_QUEUE].m0_damageValue[RESOURCE_TARGET] = change->amount;
+    memset(battleVar2->m2EB_hpChanged, 0, sizeof(battleVar2->m2EB_hpChanged));
+    applyChangeToHpOrMp(RESOURCE_QUEUE);
+
+    CHECK(checkResources(bss, &bssStart, change->bss) == 0);
+    CHECK(checkResources(e, &start, change->entity) == 0);
+    CHECK(memcmp(battleVar2->m2EB_hpChanged, changed, sizeof(changed)) == 0);
+    CHECK(battleBssBlock.mA38_performAttackSub3_var0 == 0);
+    if (change->type == 4 || change->type == 6) {
+        CHECK(memcmp(e, &start, sizeof(start)) == 0);
+        CHECK(memcmp(bss, &bssStart, sizeof(bssStart)) == 0);
+    }
+    return 0;
+}
+
+static int checkResourceCases(void) {
+    const BattleResources bss = {1, 2, 3, 4}, entity = {100, 70000, 10, 40};
+    const ResourceChange cases[] = {
+        /* Type, mounted, heal pilot, starting fuel, amount, flag, BSS sum, final entity. */
+        { 2, 0x80, 0, 40,     17, 1, {1, 70017, 3, 4}, entity},
+        { 2, 0x80, 0, 40,    123, 1, {1, 70123, 3, 4}, {100, 70100, 10, 40}},
+        { 2, 0x80, 1, 40,     17, 1, {117, 2, 3, 4},   entity},
+        { 2, 0x80, 1, 40,    123, 1, {223, 2, 3, 4},   {150, 70000, 10, 40}},
+        { 2,    0, 0, 40,     17, 1, {117, 2, 3, 4},   entity},
+        { 3, 0x80, 0, 40,     23, 0, bss,              entity},
+        { 3, 0x80, 1, 40,      5, 0, {1, 2, 15, 4},    entity},
+        { 3, 0x80, 1, 40,     23, 0, {1, 2, 33, 4},    {100, 70000, 25, 40}},
+        { 3,    0, 0, 40,      8, 0, {1, 2, 18, 4},    entity},
+        { 3,    0, 0, 40,     31, 0, {1, 2, 41, 4},    {100, 70000, 25, 40}},
+        { 1,    0, 0, 40,      3, 0, bss,              {100, 70000,  7, 40}},
+        { 1,    0, 0, 40,     13, 0, bss,              {100, 70000,  0, 40}},
+        { 9, 0x80, 0, 40,      6, 0, bss,              {100, 70000,  4, 40}},
+        { 9, 0x80, 0, 40,     16, 0, bss,              {100, 70000,  0, 40}},
+        {10, 0x80, 0, 40,      7, 1, bss,              {100, 70000, 10, 33}},
+        {10, 0x80, 0, 40,     45, 1, bss,              {100, 70000, 10,  0}},
+        {11, 0x80, 0, 40,      7, 1, {1, 2, 3, 47},    entity},
+        {11, 0x80, 0, 40,     35, 1, {1, 2, 3, 75},    {100, 70000, 10, 60}},
+        /* Only the MP comparison treats this amount as negative. */
+        { 1, 0x80, 0, 10, 0xFFFE, 0, bss,              {100, 70000, 12, 10}},
+        { 9, 0x80, 0, 10, 0xFFFE, 0, bss,              {100, 70000, 12, 10}},
+        {10, 0x80, 0, 10, 0xFFFE, 1, bss,              {100, 70000, 10,  0}},
+        { 4,    0, 0, 40,      9, 0, bss,              entity},
+        { 6, 0x80, 0, 40,      9, 0, bss,              entity},
+    };
+    for (int i = 0; i < PC_CHEAT_COUNT; i++) CHECK(pcGameplayCheatSetting(i) == 0);
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+        if (checkResourceChange(&cases[i])) {
+            fprintf(stderr, "resource change type %u, amount %u, mounted %u, heal pilot %u\n",
+                    cases[i].type, cases[i].amount, cases[i].mounted, cases[i].healPilot);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int nativeResourceChanges(void) {
+    sBattleVar2 vars = {0};
+    sBattleVar2* savedVars = battleVar2;
+    BattleBss_800D2DCC savedFilled = isBattleSlotFilled;
+    sBattleEntity savedEntity = battleEntities.m0_entities[RESOURCE_TARGET];
+    sBattleEntity savedBss = battleBssBlock.m8E38_entities[RESOURCE_TARGET];
+    sBattleVar48 savedDamage = battleCurrentDamages[RESOURCE_QUEUE];
+    sBattleVar48 savedAmounts = battleBssBlock.m138_currentDamages[RESOURCE_QUEUE];
+    u8 savedGear = battleBssBlock.m4_visualEntities[RESOURCE_TARGET].m4_isGear;
+    u8 savedHeal = healWhileOnGear;
+    u16 savedMask = battleBssBlock.mA38_performAttackSub3_var0;
+
+    for (int i = 0; i < PC_CHEAT_COUNT; i++) settingsPin(pcGameplayCheatKey(i), "0");
+    battleVar2 = &vars;
+    isBattleSlotFilled = (BattleBss_800D2DCC){ .m0_isBattleSlotFilled[RESOURCE_TARGET] = 1 };
+    battleBssBlock.mA38_performAttackSub3_var0 = 0;
+    battleCurrentDamages[RESOURCE_QUEUE] = (sBattleVar48){0};
+    battleBssBlock.m138_currentDamages[RESOURCE_QUEUE] = (sBattleVar48){0};
+
+    int failed = checkResourceCases();
+
+    battleBssBlock.mA38_performAttackSub3_var0 = savedMask;
+    healWhileOnGear = savedHeal;
+    battleBssBlock.m4_visualEntities[RESOURCE_TARGET].m4_isGear = savedGear;
+    battleBssBlock.m138_currentDamages[RESOURCE_QUEUE] = savedAmounts;
+    battleCurrentDamages[RESOURCE_QUEUE] = savedDamage;
+    battleBssBlock.m8E38_entities[RESOURCE_TARGET] = savedBss;
+    battleEntities.m0_entities[RESOURCE_TARGET] = savedEntity;
+    isBattleSlotFilled = savedFilled;
+    battleVar2 = savedVars;
+    settingsUnpinAll();
+    return failed;
+}
+
+enum { PASSIVE_ACTOR = 1, PASSIVE_OTHER = 2 };
+
+typedef struct {
+    int queue, entity;
+    u8 type;
+    u16 amount;
+} PassiveHit;
+
+typedef struct {
+    unsigned count, displays, countAtDisplay;
+    PassiveHit hits[6];
+    s32 actor, displayed[3];
+} PassiveTrace;
+static PassiveTrace* passiveTrace;
+
+void __real_pcCheatDamage(int queue, int entity);
+void __wrap_pcCheatDamage(int queue, int entity) {
+    PassiveTrace* trace = passiveTrace;
+    if (!trace) {
+        __real_pcCheatDamage(queue, entity);
+        return;
+    }
+    const sBattleVar48* entry = &battleCurrentDamages[queue];
+    unsigned i = trace->count++;
+    if (i < sizeof(trace->hits) / sizeof(trace->hits[0])) {
+        trace->hits[i] = (PassiveHit){queue, entity, entry->m18_damageType[entity], entry->m0_damageValue[entity]};
+    }
+    __real_pcCheatDamage(queue, entity);
+    /* The game aliases these queues. Mirror the amount left by the real hook. */
+    battleBssBlock.m138_currentDamages[queue].m0_damageValue[entity] = entry->m0_damageValue[entity];
+}
+
+void displayPassiveModifiers(s32 actor, s32 hp, s32 mp, s32 fuel) {
+    PassiveTrace* trace = passiveTrace;
+    if (!trace) abort();
+    trace->displays++;
+    trace->countAtDisplay = trace->count;
+    trace->actor = actor;
+    trace->displayed[0] = hp;
+    trace->displayed[1] = mp;
+    trace->displayed[2] = fuel;
+}
+
+typedef struct {
+    u16 hp, mp, fuel;
+} PassiveResources;
+
+typedef struct {
+    u16 status0, status2, gearStatus, gearStatus2;
+    PassiveResources start;
+    s32 loss[3];
+    PassiveResources end;
+} PassiveCase;
+
+static int checkPassiveTurn(const PassiveCase* test) {
+    const u8 types[] = {8, 9, 10};
+    PassiveTrace trace = {0};
+    sBattleEntity* actor = &battleEntities.m0_entities[PASSIVE_ACTOR];
+    sBattleEntity* other = &battleEntities.m0_entities[PASSIVE_OTHER];
+    *actor = (sBattleEntity){
+        .m0_base = { .m4C_HP = test->start.hp, .m4E_MaxHP = 220, .m50_MP = test->start.mp, .m52_MaxMP = 60,
+                     .m7C_statusFlags = {test->status0, 0, test->status2} },
+        .mA4_gear = { .m38_fuel = test->start.fuel, .m3A_maxFuel = 500,
+                      .m7C_statusFlags = test->gearStatus, .m80_statusFlags2 = test->gearStatus2 },
+    };
+    *other = (sBattleEntity){ .m0_base = { .m4C_HP = 70, .m50_MP = 15 }, .mA4_gear.m38_fuel = 90 };
+    *battleVar2 = (sBattleVar2){ .m2DA_indexInBattleVar48 = 4 };
+    battleBssBlock.mA38_performAttackSub3_var0 = 0;
+    battleCurrentDamages[0] = (sBattleVar48){ .m18_damageType[PASSIVE_OTHER] = 8, .m0_damageValue[PASSIVE_OTHER] = 7 };
+
+    passiveTrace = &trace;
+    applyPassiveModifiersAtEndOfTurn(PASSIVE_ACTOR);
+    passiveTrace = NULL;
+
+    unsigned n = 0;
+    for (int i = 0; i < 3; i++) {
+        if (!test->loss[i]) continue;
+        /* After lethal HP damage only the other slot reaches the hook. */
+        if (i == 0 || test->end.hp) {
+            const PassiveHit* hit = &trace.hits[n++];
+            CHECK(hit->queue == 0 && hit->entity == PASSIVE_ACTOR);
+            CHECK(hit->type == types[i]);
+            CHECK(hit->amount == test->loss[i]);
+        }
+        const PassiveHit* otherHit = &trace.hits[n++];
+        CHECK(otherHit->queue == 0 && otherHit->entity == PASSIVE_OTHER);
+        CHECK(otherHit->type == 0xFF && otherHit->amount == 0);
+    }
+    CHECK(trace.count == n);
+    CHECK(trace.displays == !(test->status0 & 0x8000));
+    if (trace.displays) {
+        CHECK(trace.countAtDisplay == n);
+        CHECK(trace.actor == PASSIVE_ACTOR);
+        CHECK(memcmp(trace.displayed, test->loss, sizeof(test->loss)) == 0);
+        CHECK(battleVar2->m2DA_indexInBattleVar48 == 0);
+    }
+    CHECK(actor->m0_base.m4C_HP == test->end.hp);
+    CHECK(actor->m0_base.m50_MP == test->end.mp);
+    CHECK(actor->mA4_gear.m38_fuel == test->end.fuel);
+    CHECK(actor->m0_base.m7C_statusFlags[0] == (test->status0 | (test->end.hp ? 0 : 0x8000)));
+    CHECK(other->m0_base.m4C_HP == 70 && other->m0_base.m50_MP == 15 && other->mA4_gear.m38_fuel == 90);
+    CHECK(!battleVar2->m2EB_hpChanged[PASSIVE_OTHER]);
+    return 0;
+}
+
+static int endOfTurnLosses(void) {
+    const PassiveCase cases[] = {
+        /* Character and Gear flags, then HP/MP/fuel at start, requested losses and final values. */
+        {0x0800, 0x200, 0x280, 0x8000, {100, 30, 200}, {11, 3, 20}, { 89, 27, 180}},
+        {0x0800,     0, 0x080,      0, {100, 30, 200}, {11, 0, 10}, { 89, 30, 190}},
+        {     0, 0x200,     0,      0, {100, 30, 200}, { 0, 3,  0}, {100, 27, 200}},
+        {     0,     0, 0x200, 0x8000, {100,  2,   6}, { 0, 3, 10}, {100,  0,   0}},
+        {0x8800, 0x200, 0x280, 0x8000, {100, 30, 200}, { 0, 0,  0}, {100, 30, 200}},
+        {0x0800, 0x200, 0x280, 0x8000, {  5, 30, 200}, {11, 3, 20}, {  0, 30, 200}},
+    };
+    CHECK(!pcPerfectWorks(PW_BOOSTER));
+    sBattleVar2 vars;
+    sBattleVar2* savedVars = battleVar2;
+    BattleBss_800D2DCC savedFilled = isBattleSlotFilled;
+    sBattleVar48 savedDamage = battleCurrentDamages[0];
+    sBattleVar48 savedAmounts = battleBssBlock.m138_currentDamages[0];
+    u16 savedMask = battleBssBlock.mA38_performAttackSub3_var0;
+    sBattleEntity savedActor = battleEntities.m0_entities[PASSIVE_ACTOR];
+    sBattleEntity savedOther = battleEntities.m0_entities[PASSIVE_OTHER];
+    u8 savedActorGear = battleBssBlock.m4_visualEntities[PASSIVE_ACTOR].m4_isGear;
+    u8 savedOtherGear = battleBssBlock.m4_visualEntities[PASSIVE_OTHER].m4_isGear;
+
+    for (int i = 0; i < PC_CHEAT_COUNT; i++) settingsPin(pcGameplayCheatKey(i), "0");
+    battleVar2 = &vars;
+    isBattleSlotFilled = (BattleBss_800D2DCC){ .m0_isBattleSlotFilled = { [PASSIVE_ACTOR] = 1, [PASSIVE_OTHER] = 1 } };
+    battleBssBlock.m4_visualEntities[PASSIVE_ACTOR].m4_isGear = 0;
+    battleBssBlock.m4_visualEntities[PASSIVE_OTHER].m4_isGear = 0;
+
+    int failed = 0;
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+        if (checkPassiveTurn(&cases[i])) {
+            fprintf(stderr, "end-of-turn loss case %u\n", i);
+            failed = 1;
+            break;
+        }
+    }
+
+    battleBssBlock.m4_visualEntities[PASSIVE_OTHER].m4_isGear = savedOtherGear;
+    battleBssBlock.m4_visualEntities[PASSIVE_ACTOR].m4_isGear = savedActorGear;
+    battleEntities.m0_entities[PASSIVE_OTHER] = savedOther;
+    battleEntities.m0_entities[PASSIVE_ACTOR] = savedActor;
+    battleBssBlock.mA38_performAttackSub3_var0 = savedMask;
+    battleBssBlock.m138_currentDamages[0] = savedAmounts;
+    battleCurrentDamages[0] = savedDamage;
+    isBattleSlotFilled = savedFilled;
+    battleVar2 = savedVars;
+    settingsUnpinAll();
+    return failed;
+}
+
 static void loadFormation(TestRoster roster, int monsters, int gearSlot) {
     testRoster = roster;
     memset(&battleEntities, 0, sizeof(battleEntities));
@@ -2890,6 +3181,8 @@ int main(int argc, char** argv) {
 #ifdef PLATFORM_PC
         CHECK(scriptStatAdds() == 0);
         CHECK(scriptArithmetic() == 0);
+        CHECK(nativeResourceChanges() == 0);
+        CHECK(endOfTurnLosses() == 0);
 #endif
         CHECK(nativeHp() == 0);
 #endif

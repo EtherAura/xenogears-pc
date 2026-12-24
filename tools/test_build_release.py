@@ -63,7 +63,8 @@ class ReleaseTests(unittest.TestCase):
                 legacy_python.parent.mkdir(parents=True)
                 legacy_python.write_bytes(b"legacy Python")
                 self.assertNotEqual(python / "bin/python3", legacy_python)
-                for marker in (ubuntu / release.UBUNTU_MARK, mingw / release.MINGW_MARK):
+                for marker in (ubuntu / release.UBUNTU_MARK, mingw / release.MINGW_MARK,
+                               release.steamdeck_builder(cache) / release.STEAMDECK_MARK):
                     marker.parent.mkdir(parents=True)
                     marker.touch()
                 events = []
@@ -333,7 +334,10 @@ class ReleaseTests(unittest.TestCase):
 
     @staticmethod
     def tools(python: Path, ubuntu: Path, mingw: Path) -> None:
-        for tool in (python / "bin/python3", ubuntu / release.UBUNTU_MARK, mingw / release.MINGW_MARK):
+        """A complete cache: the three given, and the Steam Deck builder in the folder cache beside them."""
+        steamdeck = release.steamdeck_builder(python.parent / "cache")
+        for tool in (python / "bin/python3", ubuntu / release.UBUNTU_MARK, mingw / release.MINGW_MARK,
+                     steamdeck / release.STEAMDECK_MARK):
             tool.parent.mkdir(parents=True)
             tool.touch()
 
@@ -419,35 +423,93 @@ class ReleaseTests(unittest.TestCase):
                 with self.assertRaisesRegex(release.ReleaseError, f"{who} left no {enhanced}$"):
                     release.staged_executable(stage, platform)
 
-    def test_windows_builder_recipe_is_pinned(self):
-        """mingw_debian.Dockerfile: the base by digest, every package but ca-certificates from one archive snapshot
-        read after expiry with errors fatal, no file copied in, the shared mount point, a final non-root user."""
-        import re
-        text = release.MINGW_RECIPE.read_text()
-        steps = re.sub(r"\\\n\s*", " ", "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#")))
-        froms = re.findall(r"^FROM (.+)$", steps, re.M)
-        self.assertEqual(len(froms), 1)
-        self.assertRegex(froms[0], r"^--platform=linux/amd64 debian:\w+@sha256:[0-9a-f]{64}$")
-        parts = [" ".join(part.split()) for line in re.findall(r"^RUN (.+)$", steps, re.M) for part in line.split(";")]
-        snapshot = re.findall(r"--snapshot=(\d{8}T\d{6}Z)", steps)
-        self.assertEqual(len(set(snapshot)), 1, snapshot)
-        allow_expired = "-o Acquire::Check-Valid-Until=false"
-        updates = [part for part in parts if part.startswith("apt-get update")]
-        self.assertEqual(updates, ["apt-get update",
-                                   f"apt-get update --snapshot={snapshot[0]} {allow_expired} -o APT::Update::Error-Mode=any"])
-        installs = [part for part in parts if "apt-get install" in part]
-        self.assertEqual(len(installs), 2)
-        self.assertEqual(installs[0], "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates")
-        self.assertIn(f"--snapshot={snapshot[0]} {allow_expired}", installs[1])
-        for package in ("gcc-mingw-w64-x86-64-posix", "g++-mingw-w64-x86-64-posix", "binutils-mingw-w64-x86-64",
-                        "cmake", "ninja-build", "meson", "nasm", "glslc", "python3-yaml", "libvulkan-dev"):
-            self.assertIn(package, installs[1].split())
-        self.assertNotIn("gcc-mingw-w64-x86-64-win32", installs[1])  # one thread model: x86_64-w64-mingw32-gcc is posix
-        self.assertLess(parts.index("rm -rf /var/lib/apt/lists/*"), parts.index(updates[1]))
-        self.assertIn("mkdir -p /work", parts)
-        self.assertNotRegex(steps, r"^(COPY|ADD|ENV|ARG) ", "nothing is copied in and nothing set for the build")
-        self.assertRegex(steps.rstrip().splitlines()[-2], r"^USER [1-9]\d*:[1-9]\d*$")
-        self.assertNotRegex(steps, r"\b(curl|wget|pip3?|git)\b|https?://")
+    def test_debian_builder_recipes_are_pinned(self):
+        """mingw_debian.Dockerfile and steamdeck_debian.Dockerfile: the base by digest, every package but
+        ca-certificates from one archive snapshot read after expiry with errors fatal, no file copied in, the
+        shared mount point, a final non-root user."""
+        for recipe, base, packages in (
+                (release.MINGW_RECIPE, "forky",
+                 ("gcc-mingw-w64-x86-64-posix", "g++-mingw-w64-x86-64-posix", "binutils-mingw-w64-x86-64",
+                  "cmake", "ninja-build", "meson", "nasm", "glslc", "python3-yaml", "libvulkan-dev")),
+                # Debian 13 has SteamOS 3.8's glibc; the headers SDL loads a Deck's sound, screen and buttons with
+                (release.STEAMDECK_RECIPE, "trixie",
+                 ("gcc", "cmake", "ninja-build", "meson", "nasm", "python3", "libpipewire-0.3-dev", "libpulse-dev",
+                  "libasound2-dev", "libwayland-dev", "libdecor-0-dev", "libx11-dev", "libudev-dev", "libdbus-1-dev"))):
+            with self.subTest(recipe=recipe.name):
+                text = recipe.read_text()
+                steps = re.sub(r"\\\n\s*", " ",
+                               "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#")))
+                froms = re.findall(r"^FROM (.+)$", steps, re.M)
+                self.assertEqual(len(froms), 1)
+                self.assertRegex(froms[0], rf"^--platform=linux/amd64 debian:{base}@sha256:[0-9a-f]{{64}}$")
+                parts = [" ".join(part.split()) for line in re.findall(r"^RUN (.+)$", steps, re.M)
+                         for part in line.split(";")]
+                snapshot = re.findall(r"--snapshot=(\d{8}T\d{6}Z)", steps)
+                self.assertEqual(len(set(snapshot)), 1, snapshot)
+                allow_expired = "-o Acquire::Check-Valid-Until=false"
+                updates = [part for part in parts if part.startswith("apt-get update")]
+                self.assertEqual(updates, ["apt-get update", f"apt-get update --snapshot={snapshot[0]} {allow_expired} "
+                                                             "-o APT::Update::Error-Mode=any"])
+                installs = [part for part in parts if "apt-get install" in part]
+                self.assertEqual(len(installs), 2)
+                self.assertEqual(installs[0],
+                                 "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates")
+                self.assertIn(f"--snapshot={snapshot[0]} {allow_expired}", installs[1])
+                for package in packages:
+                    self.assertIn(package, installs[1].split())
+                # one thread model: x86_64-w64-mingw32-gcc is posix
+                self.assertNotIn("gcc-mingw-w64-x86-64-win32", installs[1])
+                self.assertLess(parts.index("rm -rf /var/lib/apt/lists/*"), parts.index(updates[1]))
+                self.assertIn("mkdir -p /work", parts)
+                self.assertNotRegex(steps, r"^(COPY|ADD|ENV|ARG) ", "nothing is copied in and nothing set for the build")
+                self.assertRegex(steps.rstrip().splitlines()[-2], r"^USER [1-9]\d*:[1-9]\d*$")
+                self.assertNotRegex(steps, r"\b(curl|wget|pip3?|git)\b|https?://")
+
+    def test_steam_deck_archive_is_made_of_the_finished_linux_tarball(self):
+        """build_steamdeck(): the libraries built offline in their own builder from the cache's pinned sources, then
+        packaged with the Linux tarball just made; an archive that held another executable would stop the release."""
+        tag = "v2026.12.10.0"
+        linux = release.linux_release.release_names(tag)["tarball"]
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            tree, cache, pending = work / "tree", work / "cache", work / "pending"
+            pending.mkdir()
+            packaged = {}
+
+            def package(tag_, tarball, libs, out):
+                self.assertEqual((tag_, tarball, libs, out), (tag, pending / linux, work / "steamdeck/libs", pending))
+                self.assertTrue(ran.called)  # built first
+                return {"tarball": str(out / "deck.tar.gz"), "program": ["bin/xenogears: starts with GLIBC_2.38"]}
+
+            for same in (True, False):
+                packaged.update({linux: "audited", "deck.tar.gz": "audited" if same else "another"})
+                with self.subTest(same=same), patch.object(release, "run") as ran, \
+                     patch.object(release.steamdeck_release, "package", side_effect=package), \
+                     patch.object(release, "packaged_executable", side_effect=lambda path: packaged[path.name]), \
+                     contextlib.redirect_stdout(io.StringIO()) as said:
+                    if same:
+                        release.build_steamdeck(work, tree, cache, work / "root", tag, pending)
+                        self.assertEqual(said.getvalue(), "Steam Deck: bin/xenogears: starts with GLIBC_2.38\n")
+                    else:
+                        with self.assertRaisesRegex(release.ReleaseError,
+                                                    "deck.tar.gz holds another executable than " + linux):
+                            release.build_steamdeck(work, tree, cache, work / "root", tag, pending)
+                    argv = [str(part) for part in ran.call_args.args]
+                    self.assertEqual(argv[0], "bwrap")
+                    self.assertIn("--unshare-net", argv)
+                    self.assertIn("--clearenv", argv)
+                    binds = {argv[i + 2]: (argv[i], argv[i + 1]) for i, part in enumerate(argv)
+                             if part in ("--ro-bind", "--bind")}
+                    self.assertEqual(binds, {"/": ("--ro-bind", str(work / "root")),
+                                             "/work/source": ("--ro-bind", str(tree)),
+                                             "/work/build": ("--bind", str(work / "steamdeck")),
+                                             "/work/cache": ("--ro-bind", str(cache))})
+                    self.assertEqual(argv[-2:], ["/bin/bash", "/work/source/packaging/build-steamdeck-libs.sh"])
+                (work / "steamdeck").rmdir()
+        names, _ = release.asset_names(tag)
+        for name in ("xenogears-pc-2026.12.10.0-steamdeck-x86_64.tar.gz",
+                     "xenogears-pc-2026.12.10.0-steamdeck-x86_64.tar.gz.sha256"):
+            self.assertIn(name, names)
 
     @contextlib.contextmanager
     def pending_bundle(self):
@@ -583,7 +645,7 @@ class ReleaseTests(unittest.TestCase):
                      patch.object(release, "builder", side_effect=linux), \
                      contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as stderr:
                     if artifact == archive:
-                        with patch.object(release, "build_linux"):
+                        with patch.object(release, "build_linux"), patch.object(release, "build_steamdeck"):
                             status = release.main()
                     else:
                         status = release.main()
@@ -1544,6 +1606,10 @@ class ReleaseTests(unittest.TestCase):
                 seen["digest"] = digest
                 return work / "linux/both"
 
+            def steamdeck(work, tree, cache, builder, tag_, pending):
+                self.assertEqual(seen["digest"], "d1")  # after the Linux tarball it is made of
+                seen["steamdeck"] = (cache, builder, tag_, pending)
+
             def gather(work, tree, py, builds, region, four_part=False):
                 seen["builds"] = [str(b.relative_to(work)) for b in builds]
                 seen["region"] = region
@@ -1562,6 +1628,7 @@ class ReleaseTests(unittest.TestCase):
                                patch.object(release.shutil, "which", return_value="tool"), patch.object(release, "run"),
                                patch.object(release, "build_windows", side_effect=windows),
                                patch.object(release, "build_linux", side_effect=linux),
+                               patch.object(release, "build_steamdeck", side_effect=steamdeck),
                                patch.object(release, "linux_tables", side_effect=AssertionError("second Linux build")),
                                patch.object(release, "gather_tables", side_effect=gather),
                                contextlib.redirect_stdout(io.StringIO()))
@@ -1579,6 +1646,8 @@ class ReleaseTests(unittest.TestCase):
                 release.build(args, root / "cache", python, ubuntu, mingw, tag)
             self.assertEqual(seen["builder"], mingw)
             self.assertEqual(seen["digest"], "d1")
+            cache = root / "cache"
+            self.assertEqual(seen["steamdeck"], (cache, release.steamdeck_builder(cache), tag, promote.call_args.args[0]))
             # the Linux build of both engines as one folder, the Windows tables as the two the .zip's script wrote
             self.assertEqual(seen["builds"], ["linux/both", "windows-tables/original", "windows-tables/enhanced"])
             self.assertEqual(seen["region"], "us")
@@ -1700,7 +1769,7 @@ class ReleaseTests(unittest.TestCase):
              patch.object(release.shutil, "which", return_value="tool"), \
              patch.object(release, "run", side_effect=self.link_tables_stand_in), \
              patch.object(release, "build_windows", side_effect=windows), \
-             patch.object(release, "build_linux", side_effect=linux), \
+             patch.object(release, "build_linux", side_effect=linux), patch.object(release, "build_steamdeck"), \
              patch.object(release, "linux_tables", side_effect=AssertionError("second Linux build")), \
              patch.object(release, "promote", side_effect=promote), contextlib.redirect_stdout(io.StringIO()):
             release.build(args, root / "cache", python, ubuntu, mingw, tag)

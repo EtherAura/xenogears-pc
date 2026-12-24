@@ -221,7 +221,8 @@ int updateInstallPlace(UpdateInstallPlace* p, char* why, size_t whySize) {
     snprintf(p->downloads, sizeof p->downloads, "%supdate%c", pref, pref[strlen(pref) - 1]);
     SDL_free(pref);
     snprintf(p->version, sizeof p->version, "%s", releaseVersion());
-    snprintf(p->platform, sizeof p->platform, "%s", updatePlatform());
+    snprintf(p->own, sizeof p->own, "%s", releasePlatform());
+    snprintf(p->platform, sizeof p->platform, "%s", p->own[0] ? p->own : updatePlatform());
     snprintf(p->base, sizeof p->base, "%s", updateBaseUrl());
     snprintf(p->fallback, sizeof p->fallback, "%s", updateFallbackUrl() != NULL ? updateFallbackUrl() : "");
     p->seen = updateSeenDate();
@@ -481,7 +482,7 @@ static int unpackVisit(void* user, const UpdateArchiveFile* f, char* why, size_t
         return 0;
     }
     if (strcmp(f->path, u->releaseRel) == 0) {
-        char text[RELEASE_FILE_MAX], version[16];
+        char text[RELEASE_FILE_MAX], version[16], own[sizeof u->place->own];
         ReleaseKind kind = RELEASE_DEV;
         if (f->size >= sizeof text) {
             say(why, whySize, "its %s is not a release file", f->path);
@@ -493,6 +494,12 @@ static int unpackVisit(void* user, const UpdateArchiveFile* f, char* why, size_t
             kind != u->place->kind) {
             say(why, whySize, "its %s names %s (%s), not %s (%s)", f->path, version[0] ? version : "no release",
                 releaseKindName(kind), u->version, releaseKindName(u->place->kind));
+            return 0;
+        }
+        releaseParsePlatform(text, own, sizeof own);
+        if (strcmp(own, u->place->own) != 0) { /* the other Linux archive: it may not start here */
+            say(why, whySize, "its %s is for %s, not %s", f->path, own[0] ? own : "any system",
+                u->place->own[0] ? u->place->own : "any system");
             return 0;
         }
         u->release = 1;

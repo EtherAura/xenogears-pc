@@ -4,8 +4,8 @@
     python tools/test_android_alignment_flow.py --ver us
     python tools/test_android_alignment_flow.py --ver us --script OTHER.sh   # e.g. a pre-change copy
 
-The parser test runs a temporary copy of the checked-in builder to verify
-rejection before setup. --script selects the source for the alignment checks,
+The parser, native audit and APK staging tests run temporary copies of the
+checked-in builder with stand-ins. --script selects the source for the alignment checks,
 which read its text and check its wiring in place
 (the checker invoked on the selected variant's arm64-v8a APK, one APK per ABI
 since xg-mrj.3.21's follow-up, after Gradle and before the release signature
@@ -19,6 +19,7 @@ place: fixtures, not a release APK, and no Android build. --ver only labels
 the run: the wiring does not depend on the region.
 """
 import argparse
+import json
 import os
 import re
 import shutil
@@ -172,6 +173,64 @@ class Wiring(BuilderSource):
 
 
 class ArgumentParsing(unittest.TestCase):
+    def assert_refused(self, args, diagnostic):
+        with tempfile.TemporaryDirectory(prefix="xg-android-parser-", dir=ROOT) as tmp:
+            builder = AndroidBuilder(Path(tmp))
+            out = Path(builder.env["XG_ANDROID_OUT"])
+            calls = builder.put("calls")
+            record = """\
+#!/usr/bin/env python3
+import os
+import sys
+with open("calls", "a") as log:
+    print(os.path.basename(sys.argv[0]), file=log)
+"""
+            for name in ("bin/cmake", "gradle", "sdk/build-tools/36.1.0/apksigner",
+                         "tools/deps.py", "tools/payloadcheck.py", "tools/state_schema.py"):
+                builder.put(name, record + "sys.exit(1)\n", executable=True)
+            # Record even the first setup command, but let a regression reach CMake.
+            for name in ("realpath", "mkdir", "rm"):
+                builder.put(f"bin/{name}", record + f"os.execv({shutil.which(name)!r}, sys.argv)\n", executable=True)
+
+            # A stale SDL3 install for the unsupported ABI, a reusable one for x86_64
+            # so a bad region would reach the cleanup of staged libraries and schemas.
+            builder.put(out / "sdl3-x86/.xg-stamp", "stale")
+            builder.put(out / "sdl3-x86/lib/cmake/SDL3/SDL3Config.cmake")
+            builder.put(out / "sdl3-x86/lib/libSDL3.so", "old SDL3")
+            jni = out / "jniLibs/x86_64"
+            schemas = out / "apk-assets/x86_64/schemas/x86_64"
+            for lib in ("libSDL3.so", "libc++_shared.so", "libxgtest_gputest.so"):
+                builder.put(jni / lib, "old " + lib)
+            for game in ("us", "jp", "enhanced-us", "enhanced-jp"):
+                builder.put(jni / f"libxenogears-{game}.so", "old library " + game)
+                builder.put(schemas / f"libxenogears-{game}.xgschema", "old schema " + game)
+
+            def snapshot():
+                return {p.relative_to(out): p.read_bytes() if p.is_file() else None for p in out.rglob("*")}
+
+            before = snapshot()
+            # AndroidBuilder.run prepends --abi x86_64. Exercise the exact arguments here.
+            result = subprocess.run(["bash", str(builder.script), *args], cwd=builder.root, env=builder.env,
+                                    capture_output=True, text=True, timeout=TIMEOUT)
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr + calls.read_text())
+            self.assertEqual(result.stderr, f"build_android.sh: {diagnostic}\n")
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(calls.read_text(), "")
+            self.assertEqual(snapshot(), before)
+
+    def test_missing_option_values_exit_before_setup(self):
+        for option in ("--abi", "--region", "--engine", "--id-suffix", "--version-name", "--version-code"):
+            with self.subTest(option=option):
+                self.assert_refused((option,), f"{option} requires a value")
+
+    def test_unsupported_selections_exit_before_setup(self):
+        for option, valid, invalid in (("--abi", "x86_64", "x86"), ("--region", "us", "eu")):
+            for value in (invalid, ""):
+                for prefix in ((), (option, valid)):
+                    args = (*prefix, option, value)
+                    with self.subTest(args=args):
+                        self.assert_refused(args, f"unsupported {option} '{value}'")
+
     def test_unknown_option_exits_before_setup(self):
         bash = shutil.which("bash")
         dirname = shutil.which("dirname")
@@ -214,32 +273,52 @@ class ArgumentParsing(unittest.TestCase):
             self.assertFalse(out.exists(), "builder created its output directory")
 
 
+class AndroidBuilder:
+    """A temporary builder with a fixture NDK and prebuilt SDL3 for both ABIs."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.script = self.put("tools/build_android.sh", SCRIPT.read_text())
+        self.put("build/pc/sources.cmake")
+        self.put("sdl/CMakeLists.txt")
+        sdk = "sdk/ndk/fixture"
+        self.put(f"{sdk}/build/cmake/android.toolchain.cmake")
+        llvm = f"{sdk}/toolchains/llvm/prebuilt/linux-x86_64"
+        self.readelf = self.put(f"{llvm}/bin/llvm-readelf", "#!/bin/sh\nexit 1\n", executable=True)
+        for tool in ("ld", "objcopy"):
+            self.put(f"bin/aarch64-unknown-linux-gnu-{tool}", "#!/bin/sh\nexit 1\n", executable=True)
+        for abi, arch in (("x86_64", "x86_64"), ("arm64-v8a", "aarch64")):
+            self.put(f"{llvm}/sysroot/usr/lib/{arch}-linux-android/libc++_shared.so")
+            sdl = f"build/android/sdl3-{abi}"
+            self.put(f"{sdl}/lib/cmake/SDL3/SDL3Config.cmake")
+            self.put(f"{sdl}/lib/libSDL3.so")
+            self.put(f"{sdl}/.xg-stamp", f"source {root / 'sdl'}\n")
+        self.env = {"PATH": f"{root / 'bin'}:{os.environ['PATH']}", "HOME": str(root),
+                    "ANDROID_HOME": str(root / "sdk"), "XG_NDK_VERSION": "fixture",
+                    "XG_GRADLE": str(root / "gradle"), "XG_SDL3_SOURCE": str(root / "sdl"),
+                    "XG_ANDROID_OUT": str(root / "build/android"), "XG_YIELD_JOBS": "2"}
+
+    def put(self, name, text="", executable=False):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        if executable:
+            path.chmod(0o755)
+        return path
+
+    def run(self, *args, **env):
+        return subprocess.run(["bash", str(self.script), "--abi", "x86_64", *args], cwd=self.root,
+                              env={**self.env, **env}, capture_output=True, text=True, timeout=30)
+
+
 class NativeAudits(unittest.TestCase):
     def test_parallel_distribution_audits_gate_all_game_staging(self):
         for mode, failure in (("--release", ""), ("--release", "payload"), ("--release", "schema"), ("--gpu-tests", "")):
-            with self.subTest(mode=mode, failure=failure), tempfile.TemporaryDirectory(prefix="xg-android-audits-") as tmp:
+            with self.subTest(mode=mode, failure=failure), tempfile.TemporaryDirectory(dir=ROOT) as tmp:
                 root = Path(tmp)
-
-                def put(name, text="", executable=False):
-                    path = root / name
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_text(text)
-                    if executable:
-                        path.chmod(0o755)
-                    return path
-
-                builder = put("tools/build_android.sh", SCRIPT.read_text())
-                put("build/pc/sources.cmake")
-                put("sdl/CMakeLists.txt")
-                put("gradle", "#!/bin/sh\nexit 92\n", executable=True)
-                sdk = "sdk/ndk/fixture"
-                put(f"{sdk}/build/cmake/android.toolchain.cmake")
-                put(f"{sdk}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so")
-                sdl = "build/android/sdl3-x86_64"
-                put(f"{sdl}/lib/cmake/SDL3/SDL3Config.cmake")
-                put(f"{sdl}/lib/libSDL3.so")
-                put(f"{sdl}/.xg-stamp", f"source {root / 'sdl'}\n")
-                put("bin/cmake", """\
+                builder = AndroidBuilder(root)
+                builder.put("gradle", "#!/bin/sh\nexit 92\n", executable=True)
+                builder.put("bin/cmake", """\
 #!/bin/sh
 set -eu
 if [ "$1" != --build ]; then
@@ -261,7 +340,7 @@ else
     for test in "$@"; do touch "$build/$test"; done
 fi
 """, executable=True)
-                put("tools/payloadcheck.py", """\
+                builder.put("tools/payloadcheck.py", """\
 import os
 import sys
 import time
@@ -279,7 +358,7 @@ while not Path("payload-" + other).exists():
 if region == "jp" and os.environ["FIXTURE_FAILURE"] == "payload":
     sys.exit("fixture payload refusal")
 """)
-                put("tools/state_schema.py", """\
+                builder.put("tools/state_schema.py", """\
 import os
 import sys
 from pathlib import Path
@@ -290,15 +369,7 @@ Path("schema-" + region).touch()
 if region == "jp" and os.environ["FIXTURE_FAILURE"] == "schema":
     sys.exit("fixture schema refusal")
 """)
-                env = {**os.environ, "PATH": f"{root / 'bin'}:{os.environ['PATH']}", "HOME": str(root),
-                       "ANDROID_HOME": str(root / "sdk"), "XG_NDK_VERSION": "fixture",
-                       "XG_GRADLE": str(root / "gradle"), "XG_SDL3_SOURCE": str(root / "sdl"),
-                       "XG_ANDROID_OUT": str(root / "build/android"), "XG_YIELD_JOBS": "2",
-                       "FIXTURE_FAILURE": failure}
-                result = subprocess.run(
-                    ["bash", str(builder), mode, "--native-only", "--abi", "x86_64", "--engine", "original"],
-                    cwd=root, env=env, capture_output=True, text=True, timeout=30,
-                )
+                result = builder.run(mode, "--native-only", "--engine", "original", FIXTURE_FAILURE=failure)
                 self.assertEqual(result.returncode, bool(failure), result.stdout + result.stderr)
                 gpu_test = root / "build/android/jniLibs/x86_64/libxgtest_gputest.so"
                 self.assertEqual(gpu_test.exists(), mode == "--gpu-tests")
@@ -311,6 +382,203 @@ if region == "jp" and os.environ["FIXTURE_FAILURE"] == "schema":
                                      not failure)
                     schema = root / f"build/android/apk-assets/x86_64/schemas/x86_64/libxenogears-{region}.xgschema"
                     self.assertEqual(schema.exists(), not failure)
+
+
+class APKStaging(unittest.TestCase):
+    maxDiff = None
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="xg-android-staging-", dir=ROOT)
+        self.addCleanup(tmp.cleanup)
+        self.builder = builder = AndroidBuilder(Path(tmp.name))
+        self.out = Path(builder.env["XG_ANDROID_OUT"])
+        self.apks = self.out / "gradle/app/outputs/apk/release"
+        self.held = self.out / "gradle/apk-held"
+        self.x86 = self.apks / "app-x86_64-release.apk"
+        self.arm = self.apks / "app-arm64-v8a-release.apk"
+        # The APK glob visits arm64 first, opposite to the Gradle invocations.
+        self.verify = [["state_schema.py", "--verify-apk", str(apk), "--portable"] for apk in (self.arm, self.x86)]
+        for name in ("sdl/LICENSE.txt", "port/COPYING", "port/third_party/imgui/LICENSE.txt",
+                     "port/third_party/libchdr/LICENSES.txt", "port/third_party/jukebox-font/LICENSE.txt",
+                     "port/third_party/llvm-libcxx/LICENSE.txt"):
+            builder.put(name)
+        dummy = str(builder.put("dummy.keystore"))
+        builder.env.update(XG_ANDROID_KEYSTORE=dummy, XG_ANDROID_KEY_ALIAS=dummy,
+                           XG_ANDROID_KEYSTORE_PASSWORD=dummy, XG_ANDROID_KEY_PASSWORD=dummy)
+        logger = """\
+#!/usr/bin/env python3
+import json
+import os
+import sys
+from pathlib import Path
+
+def record(*args):
+    with open("calls.jsonl", "a") as log:
+        print(json.dumps([Path(sys.argv[0]).name, *args]), file=log)
+"""
+        log_args = logger + "record(*sys.argv[1:])\n"
+        builder.put("tools/check_android_alignment.py", log_args)
+        builder.put("sdk/build-tools/36.1.0/apksigner", log_args + """\
+print("Verified using v2 scheme: true")
+print("Signer certificate SHA-256 digest: fixture")
+""", executable=True)
+        builder.put("bin/cmake", """\
+#!/usr/bin/env python3
+import sys
+from pathlib import Path
+
+if sys.argv[1] == "--build":
+    sys.exit(0)
+build = Path(sys.argv[sys.argv.index("-B") + 1])
+build.mkdir(parents=True, exist_ok=True)
+opts = dict(arg[2:].split("=", 1) for arg in sys.argv if arg.startswith("-D"))
+mode = {("ON", "OFF"): "test", ("OFF", "ON"): "dist"}[opts["XG_UPDATER_TEST"], opts["XG_DIST"]]
+mode += " " + opts["ANDROID_ABI"]
+prefix = {"original": "", "enhanced": "enhanced-"}[opts["XG_ENGINE"]]
+stem = "libxenogears-" + prefix + opts["XG_VERSION"].lower()
+for name in (stem + ".so", stem + ".xgschema", "libxgloader.so"):
+    (build / name).write_text(mode + " " + name)
+""", executable=True)
+        builder.put("tools/payloadcheck.py", """\
+import sys
+from pathlib import Path
+
+image = Path(sys.argv[sys.argv.index("--exe") + 1])
+assert ("--dist" in sys.argv) == image.read_text().startswith("dist ")
+print("payload", image.name)
+""")
+        builder.put("tools/state_schema.py", log_args + """\
+assert sys.argv[-1] == "--portable"
+if sys.argv[1] == "--verify-apk":
+    assert Path(sys.argv[2]).is_file()
+    if Path(sys.argv[2]).name == os.environ.get("FAIL_APK"):
+        sys.exit("fixture APK schema refusal")
+else:
+    schema = Path(sys.argv[sys.argv.index("--verify") + 1])
+    assert schema == Path(sys.argv[sys.argv.index("--image") + 1]).with_suffix(".xgschema")
+    assert schema.is_file()
+    print("schema", schema.name)
+    if schema.name == os.environ.get("FAIL_SCHEMA"):
+        sys.exit("fixture schema refusal")
+""")
+        builder.put("gradle", logger + """\
+def contents(folder):
+    return {p.name: p.read_text() for p in folder.iterdir()}
+
+props = dict(arg[5:].split("=", 1) for arg in sys.argv if arg.startswith("-Pxg."))
+abi = props["abis"]
+jni = Path(props["jniLibs"]) / abi
+assets = Path(props["abiAssets"])
+variant = {"assembleDebug": "debug", "assembleRelease": "release"}[sys.argv[-1]]
+gradle = Path(props["buildRoot"])
+apks = gradle / "app/outputs/apk" / variant
+apks.mkdir(parents=True, exist_ok=True)
+keys = ("abis", "abiAssets", "versionName", "versionCode", "idSuffix")
+record({k: props[k] for k in keys if k in props}, sys.argv[-1],
+       {str(p.relative_to(assets)): p.read_text() for p in assets.rglob("*.xgschema")},
+       contents(apks), contents(gradle / "apk-held"))
+schemas = assets / "schemas" / abi
+Path("gradle-inputs.json").write_text(json.dumps({"jni": contents(jni), "schemas": contents(schemas)}))
+if abi == os.environ.get("FAIL_GRADLE"):
+    sys.exit("fixture Gradle refusal")
+(apks / f"app-{abi}-{variant}.apk").write_text(os.environ.get("FIXTURE_RUN", "new") + " " + abi)
+""", executable=True)
+
+    def test_reused_output_only_packs_selected_games(self):
+        recorded = self.builder.root / "gradle-inputs.json"
+        both = ("us", "jp", "enhanced-us", "enhanced-jp")
+        for args, selected in (
+            (("--updater-test",), both),
+            (("--release", "--region", "us"), ("us", "enhanced-us")),
+            (("--updater-test",), both),
+            (("--release", "--region", "jp"), ("jp", "enhanced-jp")),
+            (("--release", "--engine", "original"), ("us", "jp")),
+            (("--release", "--engine", "enhanced"), ("enhanced-us", "enhanced-jp")),
+        ):
+            with self.subTest(args=args):
+                recorded.unlink(missing_ok=True)
+                result = self.builder.run(*args)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                mode = ("test" if "--updater-test" in args else "dist") + " x86_64"
+                jni = {"libSDL3.so": "", "libc++_shared.so": "", "libxgloader.so": mode + " libxgloader.so"}
+                schemas = {}
+                for game in selected:
+                    lib = f"libxenogears-{game}.so"
+                    schema = f"libxenogears-{game}.xgschema"
+                    self.assertIn("payload " + lib, result.stdout.splitlines())
+                    self.assertIn("schema " + schema, result.stdout.splitlines())
+                    jni[lib] = mode + " " + lib
+                    schemas[schema] = mode + " " + schema
+                self.assertEqual(json.loads(recorded.read_text()), {"jni": jni, "schemas": schemas})
+
+        # A failed test build must leave no new game files among the staged distribution files.
+        recorded.unlink(missing_ok=True)
+        result = self.builder.run("--updater-test", FAIL_SCHEMA="libxenogears-enhanced-jp.xgschema")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("fixture schema refusal", result.stdout)
+        self.assertFalse(recorded.exists(), "Gradle ran after a failed native audit")
+        for folder in ("jniLibs/x86_64", "apk-assets/x86_64/schemas/x86_64"):
+            for path in (self.builder.root / "build/android" / folder).glob("libxenogears-*"):
+                self.assertEqual(path.read_text(), "dist x86_64 " + path.name)
+
+    def assemble_both(self, *args, run="new", properties=None, **env):
+        log = self.builder.put("calls.jsonl")
+        result = self.builder.run("--abi", "arm64-v8a", "--release", "--region", "us", "--engine", "original",
+                                  *args, FIXTURE_RUN=run, **env)
+        # Ignore only the parallel native audits. Keep the APK checks in invocation order.
+        calls = [json.loads(line) for line in log.read_text().splitlines()]
+        calls = [call for call in calls if call[:2] != ["state_schema.py", "--verify"]]
+        expected = []
+        for abi in ("x86_64", "arm64-v8a"):
+            props = {"abis": abi, "abiAssets": str(self.out / "apk-assets" / abi), "idSuffix": "",
+                     **(properties or {})}
+            schemas = {f"schemas/{abi}/libxenogears-us.xgschema": f"dist {abi} libxenogears-us.xgschema"}
+            held = {} if abi == "x86_64" else {self.x86.name: run + " x86_64"}
+            expected.append(["gradle", props, "assembleRelease", schemas, {}, held])
+        self.assertEqual(calls[:2], expected, result.stdout + result.stderr)
+        return result, calls[2:]
+
+    def assert_assembled(self, result, checks):
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual({p.name: p.read_text() for p in self.apks.glob("*.apk")},
+                         {self.arm.name: "new arm64-v8a", self.x86.name: "new x86_64"})
+        self.assertFalse(self.held.exists())
+        self.assertEqual(checks, self.verify + [
+            ["check_android_alignment.py", "--apk", str(self.arm), "--require-readelf", "--readelf",
+             str(self.builder.readelf)],
+            ["apksigner", "verify", "--verbose", "--print-certs", str(self.arm)],
+            ["apksigner", "verify", "--verbose", "--print-certs", str(self.x86)],
+        ])
+
+    def test_per_abi_assembly_cleans_only_selected_variant(self):
+        for abi in ("universal", "armeabi-v7a"):
+            self.builder.put(self.apks / f"app-{abi}-release.apk", "stale")
+        debug = self.builder.put(self.apks.parent / "debug/app-x86_64-debug.apk", "keep")
+        result, checks = self.assemble_both(
+            "--version-name", "1.2 beta", "--version-code", "42", "--id-suffix", ".fixture",
+            properties={"versionName": "1.2 beta", "versionCode": "42", "idSuffix": ".fixture"})
+        self.assert_assembled(result, checks)
+        self.assertEqual(debug.read_text(), "keep")
+
+    def test_failed_second_gradle_holds_first_apk_until_clean_retry(self):
+        result, checks = self.assemble_both(run="failed", FAIL_GRADLE="arm64-v8a")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("fixture Gradle refusal", result.stderr)
+        self.assertEqual(checks, [])
+        self.assertEqual(list(self.apks.glob("*.apk")), [])
+        self.assertEqual({p.name: p.read_text() for p in self.held.glob("*.apk")}, {self.x86.name: "failed x86_64"})
+
+        # Same output tree, no version properties on either attempt.
+        self.assert_assembled(*self.assemble_both())
+
+    def test_apk_schema_refusal_stops_all_later_checks(self):
+        for count, apk in enumerate((self.arm, self.x86), 1):
+            with self.subTest(apk=apk.name):
+                result, checks = self.assemble_both(FAIL_APK=apk.name)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"build_android.sh: {apk}: a game library without its state schema, "
+                              "or one that does not describe it", result.stderr)
+                self.assertEqual(checks, self.verify[:count])
 
 
 class Snippets(BuilderSource):
@@ -445,7 +713,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--ver", choices=("us", "jp"), default="us", help="a label: the wiring is the same for both")
     ap.add_argument("--script", type=Path, default=SCRIPT,
-                    help="source for alignment wiring checks and snippet runs (parser uses the checked-in builder)")
+                    help="source for alignment wiring checks and snippet runs (other tests use the checked-in builder)")
     args, rest = ap.parse_known_args()
     print(f"[{args.ver}] {args.script}: alignment wiring, fixture APKs only (no Android build)")
     BuilderSource.script = args.script

@@ -60,22 +60,33 @@ typedef struct {
     XgBattleTurn *out;
     int max, n, found, script;
     uint8_t actions[2][XG_TURN_ACTIONS][8], variable[2][XG_TURN_ACTIONS];
-    int count[2]; /* 0 the unguarded actions, 1 the current block's */
+    /* list 0 the unguarded actions, 1 the current block's: every action
+     * counts, the first XG_TURN_ACTIONS are stored */
+    int count[2], visible[2];
 } Walk;
 
+static void clear(Walk *w, int list) { w->count[list] = w->visible[list] = 0; }
+
 static void add(Walk *w, int list, const uint8_t ctx[8], int variable) {
-    if (w->count[list] < XG_TURN_ACTIONS) {
-        memcpy(w->actions[list][w->count[list]], ctx, 8);
-        w->variable[list][w->count[list]++] = (uint8_t)variable;
+    int i = w->count[list]++;
+    w->visible[list] |= ctx[0] == XG_ACT_ATTACK || ctx[0] == XG_ACT_ABILITY || ctx[0] == XG_ACT_ANIMATION;
+    if (i < XG_TURN_ACTIONS) {
+        memcpy(w->actions[list][i], ctx, 8);
+        w->variable[list][i] = (uint8_t)variable;
     }
 }
 
 static void flush(Walk *w, int withBlock) {
+    if (!w->visible[0] && !(withBlock && w->visible[1]))
+        return;
+    w->found++;
+    if (w->count[0] + (withBlock ? w->count[1] : 0) > XG_TURN_ACTIONS)
+        return; /* more than the game holds; past here every action is stored */
     XgBattleTurn t;
     memset(&t, 0, sizeof(t));
     t.script = w->script;
     t.nameIndex = -1;
-    int visible = 0, plays = 1;
+    int plays = 1;
     for (int list = 0; list <= withBlock; list++)
         for (int i = 0; i < w->count[list]; i++) {
             const uint8_t *a = w->actions[list][i];
@@ -83,18 +94,12 @@ static void flush(Walk *w, int withBlock) {
             if (playedFields(a[0]) < 0)
                 continue; /* a state change (stats, slots): nothing to see */
             plays &= xgBattleActionPlays(a, v);
-            visible |= a[0] == XG_ACT_ATTACK || a[0] == XG_ACT_ABILITY || a[0] == XG_ACT_ANIMATION;
             if (t.nameIndex < 0 && !(v & 8) &&
                 (a[0] == XG_ACT_NAME || ((a[0] == XG_ACT_ATTACK || a[0] == XG_ACT_ABILITY) && a[3])))
                 t.nameIndex = a[3];
-            if (t.count < XG_TURN_ACTIONS) {
-                memcpy(t.actions[t.count], a, 8);
-                t.variable[t.count++] = (uint8_t)v;
-            }
+            memcpy(t.actions[t.count], a, 8);
+            t.variable[t.count++] = (uint8_t)v;
         }
-    if (!visible)
-        return;
-    w->found++;
     if (!plays)
         return;
     for (int i = 0; i < w->n; i++) {
@@ -127,20 +132,25 @@ int xgBattleTurns(const uint8_t *b, int size, int type, XgBattleTurn *out, int m
         if (script == 1)
             continue; /* loaded, never run (b_80079674.c) */
         int pc = block + rd16(b + block + 2 * script), guarded = 0, unguardedUsed = 0;
-        uint8_t ctx[8] = {0};
-        int variable = 0;
+        uint8_t ctx[8] = {0}, before[8] = {0}; /* before: the fields at a block's first guard */
+        int variable = 0, variableBefore = 0;
         w.script = script;
-        w.count[0] = w.count[1] = 0;
+        clear(&w, 0);
+        clear(&w, 1);
         for (int steps = 0; pc >= 0 && pc + 4 <= end && steps < 4096; steps++, pc += 4) {
             int op = b[pc], x = b[pc + 1], y = b[pc + 2], z = b[pc + 3];
             if (op == 0xFF || op == 0xFD) {
-                /* a guarded block's return; unguarded, the script's end */
+                /* a guarded block's return; unguarded, the script's end. The
+                 * run ends with the block: the next one starts from the
+                 * fields written before the guards */
                 if (!guarded)
                     break;
                 flush(&w, 1);
                 unguardedUsed = 1;
                 guarded = 0;
-                w.count[1] = 0;
+                clear(&w, 1);
+                memcpy(ctx, before, sizeof(ctx));
+                variable = variableBefore;
                 continue;
             }
             if (op >= 0x81 && op <= 0xEF && op != 0x9A) {
@@ -148,8 +158,11 @@ int xgBattleTurns(const uint8_t *b, int size, int type, XgBattleTurn *out, int m
                     flush(&w, 1); /* the block ran into the next guard */
                     unguardedUsed = 1;
                 }
-                if (!guarded || w.count[1])
-                    w.count[1] = 0;
+                if (!guarded) {
+                    memcpy(before, ctx, sizeof(before));
+                    variableBefore = variable;
+                }
+                clear(&w, 1);
                 guarded = 1;
                 continue;
             }

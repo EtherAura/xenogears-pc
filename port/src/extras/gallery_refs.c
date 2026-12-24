@@ -227,6 +227,213 @@ uint8_t* xgFieldScriptWalk(const XgFieldScript* s) {
 static int immediate(const uint8_t* p) {
     int v = rd16(p); return v & 0x8000 ? v & 0x7fff : -1;
 }
+
+/* ---- the way to a command ----------------------------------------------------------------------- */
+
+/* From an instruction to one that can follow it: without a test, as a test held (the script goes on) or failed (it
+ * jumps), or as a computed jump's pick. */
+enum { STEP_PLAIN, STEP_HELD, STEP_FAILED, STEP_PICK };
+typedef struct {
+    int from, to, kind;
+    int next; /* the next step to the same instruction, -1 */
+} Step;
+typedef struct {
+    const XgFieldScript* s;
+    const uint8_t* marks;
+    Step* steps;
+    int stepCount, stepCap;
+    int* into;  /* per instruction: a step that leads to it, -1 */
+    int* queue; /* two lists of stepCap + 1 */
+    int* runs;  /* the commands that run an actor's routine */
+    int runCount;
+} Graph;
+
+static void addStep(Graph* g, int from, int to, int kind) {
+    if (to < 0 || to >= g->s->codeSize || g->marks[to] == 0 || g->stepCount >= g->stepCap) return;
+    g->steps[g->stepCount] = (Step){from, to, kind, g->into[to]};
+    g->into[to] = g->stepCount++;
+}
+
+static void graphFree(Graph* g) {
+    free(g->steps);
+    free(g->into);
+    free(g->queue);
+    free(g->runs);
+}
+
+static int graphBuild(Graph* g, const XgFieldScript* s, const uint8_t* marks) {
+    int size = s->codeSize;
+    /* At most two steps an instruction, and one to each entry of a computed jump's table. */
+    *g = (Graph){.s = s, .marks = marks, .stepCap = 3 * size + 1};
+    g->steps = malloc(sizeof(Step) * (size_t)g->stepCap);
+    g->into = malloc(sizeof(int) * (size_t)size);
+    g->queue = malloc(sizeof(int) * 2 * (size_t)(g->stepCap + 1));
+    g->runs = malloc(sizeof(int) * (size_t)size);
+    if (g->steps == NULL || g->into == NULL || g->queue == NULL || g->runs == NULL) {
+        graphFree(g);
+        return 0;
+    }
+    for (int i = 0; i < size; i++) g->into[i] = -1;
+    for (int pc = 0; pc < size; pc++) {
+        int n = marks[pc];
+        if (n == 0) continue;
+        const uint8_t* c = s->code + pc;
+        int ext = c[0] == 0xFE, op = ext ? c[1] : c[0], at = xgFieldJumpOffset(op, ext);
+        if (!ext && op >= 0x07 && op <= 0x09) g->runs[g->runCount++] = pc;
+        if (!ext && op == 0x01) {
+            addStep(g, pc, rd16(c + 1), STEP_PLAIN);
+        } else if (!ext && op == 0xA6) {
+            for (int q = pc + n; q < size && marks[q] == 3 && s->code[q] == 0x01; q += 3) addStep(g, pc, q, STEP_PICK);
+        } else if (at != 0) {
+            int call = !ext && (op == 0x05 || op == 0x06);
+            addStep(g, pc, rd16(c + at), call ? STEP_PLAIN : STEP_FAILED);
+            addStep(g, pc, pc + n, call ? STEP_PLAIN : STEP_HELD);
+        } else if (ext || !xgFieldEndsFlow(op)) {
+            addStep(g, pc, pc + n, STEP_PLAIN);
+        }
+    }
+    return 1;
+}
+
+/* For every instruction the fewest tests that matter on a way from it to goal (-1: no way), and the step to go on
+ * with. A test both sides of which lead to goal with as many tests more does not matter: its step is kept as
+ * ANY - step, below 0. */
+#define ANY (-2)
+static void waysTo(const Graph* g, int goal, int* tests, int* via) {
+    for (int i = 0; i < g->s->codeSize; i++) tests[i] = via[i] = -1;
+    int *now = g->queue, *later = g->queue + g->stepCap + 1, n = 0, m = 0;
+    now[n++] = goal;
+    tests[goal] = 0;
+    for (int d = 0; n > 0; d++) {
+        while (n > 0) {
+            int at = now[--n];
+            if (tests[at] != d) continue; /* reached with fewer since */
+            for (int e = g->into[at]; e >= 0; e = g->steps[e].next) {
+                int from = g->steps[e].from, kind = g->steps[e].kind;
+                int either = (kind == STEP_HELD || kind == STEP_FAILED) && tests[from] == d + 1 && via[from] >= 0 &&
+                             g->steps[via[from]].to != at;
+                int cost = d + (kind != STEP_PLAIN && !either);
+                if (tests[from] >= 0 && tests[from] <= cost) continue;
+                tests[from] = cost;
+                via[from] = either ? ANY - e : e;
+                if (cost == d) now[n++] = from;
+                else later[m++] = from;
+            }
+        }
+        int* swap = now;
+        now = later;
+        later = swap;
+        n = m;
+        m = 0;
+    }
+}
+
+enum { EQUAL, OTHER, ABOVE, BELOW, NOT_BELOW, NOT_ABOVE }; /* JUMP_IF's comparisons 0-5; 7 is OTHER again */
+
+/* One test on the way. */
+static void hold(XgFieldWay* w, const uint8_t* c, int held) {
+    static const int opposite[6] = {OTHER, EQUAL, NOT_ABOVE, NOT_BELOW, BELOW, ABOVE};
+    int compare, value;
+    XgFieldHeld* h;
+    if (c[0] == 0x02 && (c[5] & 0xF0) == 0x40 && (rd16(c + 1) == 2 || rd16(c + 1) == 0)) { /* a variable and a number */
+        h = rd16(c + 1) == 2 ? &w->entrance : &w->progress;
+        compare = (c[5] & 15) == 7 ? OTHER : c[5] & 15;
+        value = (int16_t)rd16(c + 3);
+    } else if (c[0] >= 0x84 && c[0] <= 0x86) { /* IF_GAMEPROGRESS_LESS, _GREATER, _EQUAL */
+        h = &w->progress;
+        compare = c[0] == 0x84 ? BELOW : c[0] == 0x85 ? ABOVE : EQUAL;
+        value = immediate(c + 1);
+    } else {
+        return;
+    }
+    if (value < 0 || compare > NOT_ABOVE) return;
+    h->tested = 1;
+    switch (held ? compare : opposite[compare]) {
+    case EQUAL: h->value = value; break;
+    case OTHER: if (value < 64) h->barred |= 1ull << value; break;
+    case ABOVE: if (h->low <= value) h->low = value + 1; break;
+    case BELOW: if (h->high >= value) h->high = value - 1; break;
+    case NOT_BELOW: if (h->low < value) h->low = value; break;
+    case NOT_ABOVE: if (h->high > value) h->high = value; break;
+    }
+}
+
+#define WAY_DEPTH 3 /* routines that run routines, so deep */
+#define WAY_RUNS 8  /* and so many commands looked at that run one */
+static const XgFieldHeld free_ = {0, -1, 0, 0x7FFF, 0};
+
+/* The way to w->pc with fewer than `under` tests: how many it meets and what they ask, or -1. */
+static int wayTo(const Graph* g, XgFieldWay* w, int depth, int under) {
+    const XgFieldScript* s = g->s;
+    int size = s->codeSize, goal = w->pc, best = under, start = -1;
+    int* tests = malloc(sizeof(int) * 2 * (size_t)size);
+    if (tests == NULL) return -1;
+    int* via = tests + size;
+    waysTo(g, goal, tests, via);
+    XgFieldWay before = {goal, free_, free_};
+    for (int a = 0; a < s->actors; a++) {
+        for (int k = 0; k < 4; k++) { /* an actor's start, loop, talk and touch: the engine runs them */
+            int r = s->routines[a][k];
+            if (r < size && tests[r] >= 0 && tests[r] < best) {
+                best = tests[r];
+                start = r;
+            }
+        }
+    }
+    for (int i = 0, tried = 0; i < g->runCount && depth < WAY_DEPTH && tried < WAY_RUNS; i++) {
+        const uint8_t* c = s->code + g->runs[i];
+        int a = c[1], k = c[2] & 31, r = a < s->actors ? s->routines[a][k] : size;
+        if (k < 4 || r >= size || tests[r] < 0 || tests[r] >= best) continue;
+        XgFieldWay run = {g->runs[i], free_, free_};
+        int more = wayTo(g, &run, depth + 1, best - tests[r]);
+        tried++;
+        if (more >= 0) {
+            best = more + tests[r];
+            start = r;
+            before = run;
+        }
+    }
+    if (start >= 0) {
+        w->entrance = before.entrance;
+        w->progress = before.progress;
+        for (int pc = start; pc != goal;) {
+            int asked = via[pc] >= 0;
+            const Step* e = &g->steps[asked ? via[pc] : ANY - via[pc]];
+            if (asked && (e->kind == STEP_HELD || e->kind == STEP_FAILED)) hold(w, s->code + pc, e->kind == STEP_HELD);
+            pc = e->to;
+        }
+    }
+    free(tests);
+    return start >= 0 ? best : -1;
+}
+
+void xgFieldWays(const XgFieldScript* s, const uint8_t* marks, XgFieldWay* ways, int count) {
+    Graph g;
+    int built = s != NULL && marks != NULL && count > 0 && graphBuild(&g, s, marks);
+    for (int i = 0; i < count; i++) {
+        XgFieldWay* w = &ways[i];
+        w->entrance = w->progress = free_;
+        if (built && w->pc >= 0 && w->pc < s->codeSize && marks[w->pc] != 0) wayTo(&g, w, 0, 0x7FFFFFFF);
+    }
+    if (built) graphFree(&g);
+}
+
+static int passes(const XgFieldHeld* h, int v) {
+    return v >= h->low && v <= h->high && (v > 63 || !(h->barred >> v & 1));
+}
+
+int xgFieldHeldValue(const XgFieldHeld* h, int guess) {
+    if (h->value >= 0) return h->value;
+    int from = guess < h->low ? h->low : guess > h->high ? h->high : guess;
+    for (int v = from; v >= h->low && v >= 0; v--) {
+        if (passes(h, v)) return v;
+    }
+    for (int v = from + 1; v <= h->high; v++) {
+        if (passes(h, v)) return v;
+    }
+    return guess; /* the tests let nothing in: the script has changed the value between two of them */
+}
+
 int xgFieldMediaDecode(const XgFieldScript* fs, int field, XgFieldMedia** out) {
     *out = NULL;
     uint8_t* marks = xgFieldScriptWalk(fs);

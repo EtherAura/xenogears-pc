@@ -750,12 +750,20 @@ void hwBusy(double seconds) {
         quitPoll(0);
         deliverDue(hwNow());
         double now = hwNow();
-        if (now >= end || blocked()) {
+        if ((!stepClock && now >= end) || blocked()) {
             return;
         }
         double next = nextEventTime();
         double until = next < end ? next : end;
         if (stepClock) {
+            /* A callback's safe points can cross the next deadline, even
+             * past end. Deliver it at the new time before moving on. */
+            if (next <= now) {
+                continue;
+            }
+            if (now >= end) {
+                return;
+            }
             stepNow = until;
         } else {
             waitReal(until, 0);
@@ -978,6 +986,10 @@ int hwInit(void) {
  * at full speed; gapCheck only leaves out a boot longer than MAX_BACKLOG,
  * so a warm boot stalled and a cold one did not. */
 void hwGameStart(void) {
+    /* A soft reset can abandon the world map tick before it ends its
+     * defer. Discard the tick's deferred time with it. */
+    clockDefer = 0;
+    clockDeferred = 0;
     if (stepClock || pausedAt != 0 || lastBeatNs == 0) {
         return;
     }

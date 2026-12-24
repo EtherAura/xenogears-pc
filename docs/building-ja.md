@@ -74,29 +74,32 @@ build/pc/release/xenogears --setup
 
 上の手順のあと、`tools/build_windows.sh [--jp] [--debug] [OUTDIR]` を使うと MinGW-w64 で Windows 向けにクロスビルドできます。必要なのは `x86_64-w64-mingw32-gcc`、CMake、Ninja、`glslc` と、3 つのソースの tarball です。tarball は SDL 3 と、シェーダープリセットとムービーパックの AV1 動画に使う glslang と dav1d（Meson）です。それぞれのバージョン、URL、SHA-256 は `tools/deps.json` にあります。`python tools/deps.py fetch` はこれらを `tools/toolchain-src` にダウンロードし、SHA-256 が一致したファイルだけを残します。ビルドそのものは何もダウンロードしません。`--dist` を付けると配布用のビルドになり、実行ファイルにビルドしたマシンのパスもリンクした時刻も残りません。成果物は標準で `build/pc/dist/xenogears-us-windows-x86_64` に作られ、両方のエンジンを含む `xenogears.exe` と `SDL3.dll` が入ります。リリースも同じ方法でビルドしますが、ホストの MinGW-w64 ではなく、バージョンを固定した Debian のビルド環境とその MinGW-w64 を使います（下記）。
 
+<a id="desktop-release-packages"></a>
 ## デスクトップ向けリリースパッケージ
 
 [リリースのページ](https://github.com/EtherAura/xenogears-pc/releases/latest)から amd64 の `.deb` をダウンロードし、`sudo apt install ./FILE.deb` を実行します。ファイル名は、ダウンロードしたファイルの名前に置き換えてください。対応する Ubuntu は 26.04 LTS 以降です。同じパッケージを Debian Forky（testing）でもインストールし、ディスクのセットアップ画面まで進むことを確認しました。
+
+SteamOS 3.8 以降の Steam Deck では、`steamdeck-x86_64.tar.gz` をダウンロードします（v2026.12.24.0 より新しいリリースにあります）。中身は Linux 版で、SDL 3 と dav1d を専用のフォルダーに同梱しています。ゲームには SDL 3.4 が必要ですが、SteamOS 3.8 の SDL は 3.2 で、システムフォルダーも読み取り専用だからです。デスクトップモードでホームフォルダーに展開し、`bin/xenogears` を一度起動してディスクを選びます。そのあと `bin/xenogears` を右クリックして **Add to Steam**（Steam に追加）を選ぶと、ゲームモードの「非 Steam ゲーム」に表示されます。ソフトウェア Vulkan を使う VM 上の SteamOS 3.8.14 では、インストールと起動を確認しました。Steam Deck の実機では未確認です。
 
 Windows x64 では、ダウンロードした `setup.exe` を実行して移植版をインストールします。ポータブル版として使うには、`.zip` を展開し、展開したフォルダーの `xenogears.exe` を起動します。どちらのダウンロードにも SDL のランタイムが入っていて、上に書いた Vulkan ドライバーが必要です。
 
 FreeBSD 15 amd64 では、リリースのパッケージが北米版と日本版のディスクに対応しています。`pkg install ./xenogears-pc-VERSION-freebsd15-amd64.pkg` でインストールします。VERSION は、ダウンロードしたファイルのバージョンに置き換えてください。パッケージの起動コマンド `xenogears-pc` は北米版のビルドを起動し、デスクトップエントリーも北米版のビルドを起動します。日本版のディスクでは `xenogears-pc --jp` を実行します。`--jp` オプションはこの FreeBSD の起動コマンドだけのもので、最初に指定する必要があります。`xenogears-pc --jp --setup` は日本版のビルドのセットアップ画面を開きますが、ほかの引数のあとに置いた `--jp` は、そのまま北米版のビルドに渡されます。パッケージには北米版と日本版の実行ファイルが 1 つずつ入っていて、どちらも両方のエンジンを含みます。オリジナルエンジンか強化エンジンかは、初回起動時のセットアップ画面か **F1 → システム → Engine** で選びます。上に書いた Vulkan ドライバーが必要です。
 
-Linux x86-64 のホストでは、リリースを作るコマンドに bubblewrap、Python 3、Docker が必要です。Docker は、キャッシュする 2 つのビルド環境を一度だけ準備します。Linux 向けビルドと NSIS コンパイラーに使う Ubuntu の環境と、Windows 向けビルドに使う Debian の MinGW-w64 の環境です（`packaging/deb_ubuntu.Dockerfile` と `packaging/mingw_debian.Dockerfile`。どちらもイメージのダイジェストとアーカイブのスナップショットで固定してあるので、誰がビルドしても同じコンパイラーになります）。ビルドはその中で、オフラインで行います。
+Linux x86-64 のホストでは、リリースを作るコマンドに bubblewrap、Python 3、Docker が必要です。Docker は、キャッシュする 3 つのビルド環境を一度だけ準備します。Linux 向けビルドと NSIS コンパイラーに使う Ubuntu の環境、Windows 向けビルドに使う Debian の MinGW-w64 の環境、Steam Deck 用アーカイブに入れる 2 つのライブラリに使う Debian 13 の環境です（`packaging/deb_ubuntu.Dockerfile`、`packaging/mingw_debian.Dockerfile`、`packaging/steamdeck_debian.Dockerfile`。いずれもイメージのダイジェストとアーカイブのスナップショットで固定してあるので、誰がビルドしても同じコンパイラーになります）。ビルドはその中で、オフラインで行います。
 
 ```bash
 bash build-release.sh --fetch-only --cache release-cache
 bash build-release.sh --discs bin --cache release-cache --version YYYY.MM.DD.R --out release
 ```
 
-2 つ目のコマンドは北米版ディスク 1 のイメージを使い、オフラインでビルドします。バージョンは 2026.11.40 までは YYYY.MM.N、2026.12.01.0 からは YYYY.MM.DD.R です。中身の検査に通ると、Linux の tarball、Ubuntu amd64 の `.deb`、Windows のインストーラーと ZIP を書き出します。どのパッケージにも、両方のエンジンを含む 1 つの実行ファイル `xenogears` が入ります。
+2 つ目のコマンドは北米版ディスク 1 のイメージを使い、オフラインでビルドします。バージョンは 2026.11.40 までは YYYY.MM.N、2026.12.01.0 からは YYYY.MM.DD.R です。中身の検査に通ると、Linux の tarball、Steam Deck 用のアーカイブ、Ubuntu amd64 の `.deb`、Windows のインストーラーと ZIP を書き出します。どのパッケージにも、両方のエンジンを含む 1 つの実行ファイル `xenogears` が入ります。
 
 <a id="updates"></a>
 ## アップデート
 
 リリースのパッケージは、新しいリリースが出ているかを確認できます。確認するかどうかは初回起動時に尋ねます。答えは F1 > System > Updates で変えられ、`settings.ini` の `update_check=off` で確認を止められます。確認は 1 日に 1 回までで、GitHub のリリースから小さなファイルを 2 つ（アップデートの一覧とその署名）取得します。リクエストにはあなたやお使いのコピーについての情報を含みません。署名が検証できない一覧は使いません。Linux と FreeBSD では確認にシステムの libcurl（`libcurl.so.4`。FreeBSD では `curl` パッケージ）を使い、ない場合は確認しません。
 
-新しいリリースが出ると、F1 > System > Updates に表示されます。Android アプリ、Linux の tarball、Windows のインストーラー版と ZIP 版は自分でインストールします（Install and restart）。`.deb`、Arch、Gentoo、FreeBSD のパッケージは新しいリリースが出たことを知らせるだけなので、パッケージマネージャーで更新してください（FreeBSD では新しいリリースの `.pkg` を `pkg install` します）。アップデートを確認するリリースのセーブステートのスロットは、そうしたほかのリリースでも、古いものでも新しいものでも読み込めます。「This version only」と表示されるスロットは、作ったリリースでしか読み込めません。
+新しいリリースが出ると、F1 > System > Updates に表示されます。Android アプリ、Linux の tarball、Steam Deck 用のアーカイブ、Windows のインストーラー版と ZIP 版は自分でインストールします（Install and restart）。`.deb`、Arch、Gentoo、FreeBSD のパッケージは新しいリリースが出たことを知らせるだけなので、パッケージマネージャーで更新してください（FreeBSD では新しいリリースの `.pkg` を `pkg install` します）。アップデートを確認するリリースのセーブステートのスロットは、そうしたほかのリリースでも、古いものでも新しいものでも読み込めます。「This version only」と表示されるスロットは、作ったリリースでしか読み込めません。
 
 以前のリリースには強化エンジン用の 2 つ目の実行ファイルがあり、そのリリースのアップデートは新しいリリースの中にそれを探します。そうしたリリースを強化エンジンで遊んでいて Install and restart が失敗したときは、新しいリリースをダウンロードして、一度だけ手動でインストールしてください。
 

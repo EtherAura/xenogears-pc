@@ -303,6 +303,11 @@ run = "tool-tests"
 ci = true
 
 [[test]]
+file = "test_steamdeck_release.py"
+run = "tool-tests"
+ci = true
+
+[[test]]
 file = "test_busywait.py"
 run = "tool-tests"
 
@@ -468,6 +473,10 @@ run = "tool-tests"
 args = ["--ver", "jp", "--build", "{build_jp}"]
 needs = ["build-jp"]
 timeout = 1800
+
+[[test]]
+file = "test_story_scenes.py"
+run = "tool-tests"
 
 [[test]]
 file = "test_field_speed_ui.py"

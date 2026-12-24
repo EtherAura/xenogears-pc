@@ -288,6 +288,18 @@ int xgBattlingAnimCheck(const uint8_t* data, int size, int i);
  * wraps before an animation of more than 2032 frames is sure to end. */
 int xgBattlingKeysCheck(const uint8_t* data, int size, int i);
 
+/* ---- world map archives ------------------------------------------------------------------- */
+
+/* Where the text bank and the four exit lists of a world map archive (decompressed) start,
+ * from the archive's start. The u32 at 0x1C is the bank's offset and the u32 at 4 the
+ * locations'; from the locations' start, the u32 at 4 there is the offset of four u32s, the
+ * lists' offsets. 1 when the archive's first 0x30 bytes, the first 8 of the bank and of the
+ * locations and the four u32s lie inside the data; 0 if not, and nothing is given. The lists'
+ * offsets are added in 32 bits, so one may lead back before the locations. A list whose first
+ * exit, 16 bytes, does not lie inside the data is given as `size`. Not checked: where a list
+ * ends, what its exits hold, and the bank after its first 8 bytes. */
+int xgWorldExitLists(const uint8_t* a, int size, uint32_t* text, uint32_t lists[4]);
+
 /* ---- sound -------------------------------------------------------------------------------- */
 
 /* A WDS's presets (sample start, loop, ADSR...), 0 if not a WDS. */

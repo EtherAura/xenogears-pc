@@ -1,6 +1,6 @@
 """Build the audited desktop release assets from a public port checkout.
 
-Two builders do the compiling, each a root filesystem in the cache made from a
+Two builders compile the game, each a root filesystem in the cache made from a
 recipe beside this file that names its base image by digest and takes its
 packages from one snapshot of its distribution's archive, so everyone who
 builds gets the same compilers: deb_ubuntu.Dockerfile for Linux (GCC 15) and
@@ -15,17 +15,19 @@ releases with an executable per engine held) is refused wherever it turns up:
 in a builder's stage and in a package.
 
 With --discs, the player's US Disc 1 image: the Windows and Linux assets, each
-executable through the payload audit before it is packaged, and the release's
-link tables, xenogears-pc-<version>-link-tables.tar.gz: what a checkout links
-from instead of the disc (port/CMakeLists.txt XG_LINK_FROM), as addresses,
-sizes, offsets and hashes, never game bytes. Both desktop builds write both
-engines' tables as they build. Each platform's executable, audited and
-required to be the bytes just packaged, is recorded with each
-engine's tables by its SHA-256, beside a digest of the sources it was built
-from (executable.json). The names of the functions in both executables, which
-the packaged ones no longer hold, stay in the cache's crash-symbols folder for
-the newest 25 versions: tools/crash_symbols.py names a crash report's calls
-from them.
+executable through the payload audit before it is packaged, the Steam Deck's
+archive (the Linux tarball's files and the two libraries the game loads, built
+from pinned sources in a third builder, steamdeck_debian.Dockerfile:
+packaging/steamdeck_release.py), and the release's link tables,
+xenogears-pc-<version>-link-tables.tar.gz: what a checkout links from instead of
+the disc (port/CMakeLists.txt XG_LINK_FROM), as addresses, sizes, offsets and
+hashes, never game bytes. Both desktop builds write both engines' tables as they
+build. Each platform's executable, audited and required to be the bytes just
+packaged, is recorded with each engine's tables by its SHA-256, beside a digest
+of the sources it was built from (executable.json). The names of the functions
+in both executables, which the packaged ones no longer hold, stay in the cache's
+crash-symbols folder for the newest 25 versions: tools/crash_symbols.py names a
+crash report's calls from them.
 
 With --discs and --write-tables DIR: those tables as files in DIR and nothing
 else (for a checkout of one's own: DIR is its port/link-tables), for the US
@@ -81,13 +83,16 @@ import deb_assets
 import linux_release
 import release_inputs
 import release_version
+import steamdeck_release
 import windows_release
 
 BUILDER_RECIPE = HERE / "deb_ubuntu.Dockerfile"
 MINGW_RECIPE = HERE / "mingw_debian.Dockerfile"
+STEAMDECK_RECIPE = HERE / "steamdeck_debian.Dockerfile"  # builds no executable: the Steam Deck archive's libraries
 # A builder's root is complete when it holds this regular file (Debian's x86_64-w64-mingw32-gcc is a symbolic link
 # through /etc/alternatives, which only resolves inside it).
 UBUNTU_MARK, MINGW_MARK = "usr/bin/makensis", "usr/bin/x86_64-w64-mingw32-gcc-posix"
+STEAMDECK_MARK = "usr/bin/meson"
 PYTHON_TOOLS = ("splat64[mips]", "spimdisasm", "rabbitizer", "pyyaml")
 # Same pinned wheel as build-android-release.sh (CVE-2026-133949).
 PIP_FLOOR = (26, 2, 2)
@@ -151,6 +156,11 @@ def cached_tools(cache: Path, pins: list[str]) -> tuple[Path, Path, Path]:
     return cache / f"python-{python_key}", cache / f"ubuntu-{ubuntu_key}", cache / f"mingw-{mingw_key}"
 
 
+def steamdeck_builder(cache: Path) -> Path:
+    """The cache's builder of the Steam Deck archive's libraries, named by its recipe as the others are."""
+    return cache / f"steamdeck-{hashlib.sha256(STEAMDECK_RECIPE.read_bytes()).hexdigest()[:16]}"
+
+
 def cache_move(source: Path, dest: Path, marker: str) -> None:
     try:
         source.rename(dest)
@@ -197,6 +207,7 @@ def fetch(cache: Path, pins: list[str], python: Path, ubuntu: Path, mingw: Path)
             cache_move(env, python, "bin/python3")
     fetch_image(cache, BUILDER_RECIPE, ubuntu, UBUNTU_MARK)
     fetch_image(cache, MINGW_RECIPE, mingw, MINGW_MARK)
+    fetch_image(cache, STEAMDECK_RECIPE, steamdeck_builder(cache), STEAMDECK_MARK)
 
 
 def fetch_free(cache: Path, ubuntu: Path, mingw: Path, platforms: tuple[str, ...]) -> None:
@@ -238,11 +249,12 @@ def fetch_image(cache: Path, recipe: Path, dest: Path, marker: str) -> None:
 def asset_names(tag: str) -> tuple[list[str], str]:
     windows = windows_release.package_names(windows_release.release_names(tag))
     linux = linux_release.release_names(tag)
+    steamdeck = steamdeck_release.release_names(tag)
     version = deb_assets.version_from_tag(tag)
     deb = f"{deb_assets.PACKAGE}_{version}_{deb_assets.ARCH}.deb"
     tables = tables_asset(tag)
-    return [*windows, linux["tarball"], linux["sha256"], deb, f"{deb}.sha256", f"{deb}.cdx.json",
-            tables, f"{tables}.sha256"], deb
+    return [*windows, linux["tarball"], linux["sha256"], steamdeck["tarball"], steamdeck["sha256"],
+            deb, f"{deb}.sha256", f"{deb}.cdx.json", tables, f"{tables}.sha256"], deb
 
 
 def tables_asset(tag: str) -> str:
@@ -326,6 +338,25 @@ def build_linux(work: Path, tree: Path, python: Path, ubuntu: Path, image: Path,
     record_tables(engine_folders(folder, four_part), "linux", "us", installed, digest, four_part)
     print(f"Link tables: us linux {installed} ({count} module images; the audited package executable)", flush=True)
     return folder
+
+
+def build_steamdeck(work: Path, tree: Path, cache: Path, root: Path, tag: str, pending: Path) -> None:
+    """The Steam Deck's archive and its .sha256 into pending: the Linux tarball just made there, and SDL3 and dav1d
+    built in their own builder (packaging/build-steamdeck-libs.sh: the pinned sources from the cache, no network)."""
+    build = work / "steamdeck"
+    build.mkdir()
+    run("bwrap", "--die-with-parent", "--unshare-net", "--unshare-ipc", "--clearenv", "--ro-bind", root, "/",
+        "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/work", "--ro-bind", tree, "/work/source",
+        "--bind", build, "/work/build", "--ro-bind", cache, "/work/cache", "--setenv", "HOME", "/tmp",
+        "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "LC_ALL", "C.UTF-8", "--setenv", "SOURCE_DATE_EPOCH", "0",
+        "--setenv", "XG_DEPS_CACHE", "/work/cache", "--setenv", "PYTHONDONTWRITEBYTECODE", "1", "--chdir", "/work",
+        "--", "/bin/bash", "/work/source/packaging/build-steamdeck-libs.sh")
+    linux = pending / linux_release.release_names(tag)["tarball"]
+    made = steamdeck_release.package(tag, linux, build / "libs", pending)
+    if packaged_executable(Path(made["tarball"])) != packaged_executable(linux):
+        raise ReleaseError(f"{Path(made['tarball']).name} holds another executable than {linux.name}")
+    for line in made["program"]:
+        print(f"Steam Deck: {line}", flush=True)
 
 
 def builder_argv(ubuntu: Path, tree: Path, build: Path, out: Path | None = None, writable: bool = False) -> list:
@@ -1007,7 +1038,9 @@ def build(args, cache: Path, python: Path, ubuntu: Path, mingw: Path, tag: str) 
             raise ReleaseError(f"--out {out} overlaps {folder}")
     if ROOT.is_relative_to(out.resolve()):
         raise ReleaseError(f"--out {out} contains the source checkout")
-    if not all(path.is_file() for path in (python / "bin/python3", ubuntu / UBUNTU_MARK, mingw / MINGW_MARK)):
+    steamdeck = steamdeck_builder(cache)
+    if not all(path.is_file() for path in (python / "bin/python3", ubuntu / UBUNTU_MARK, mingw / MINGW_MARK,
+                                           steamdeck / STEAMDECK_MARK)):
         raise ReleaseError(f"the build cache is incomplete. Run bash build-release.sh --fetch-only --cache {cache}")
     if not shutil.which("bwrap"):
         raise ReleaseError("the build needs bubblewrap")
@@ -1026,6 +1059,7 @@ def build(args, cache: Path, python: Path, ubuntu: Path, mingw: Path, tag: str) 
         windows.mkdir()
         build_windows(work, tree, cache, python, ubuntu, mingw, discs, tag, pending, makensis, windows)
         linux = build_linux(work, tree, python, ubuntu, image, tag, deb, pending, digest)
+        build_steamdeck(work, tree, cache, steamdeck, tag, pending)
         builds = [linux]
         archive = windows_release.release_names(tag)["zip"]
         # packaging/build-windows-zip.sh --tables-out: each engine's tables in a folder of its own, each with the

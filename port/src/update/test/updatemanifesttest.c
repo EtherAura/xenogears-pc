@@ -68,8 +68,8 @@ static const char MANIFEST[] =
 static const char SIGNATURE[] =
     "ed25519 d3e48762aa9fecf4 q/qz+uzf3pFA7gTgXofMb4f2BU/rtXZ2Bp5R8ubujXldJ5QrhUdrq8MZS29iiqTHIPC7czVa/uczxD5rl7r+Cw==\n";
 static const char* const FIXTURE_KEY = "d3e48762aa9fecf41f07ca7fd729500385c2c62a7e9bf36c461bb0680ea52196";
-/* FIXTURE: make (--date 1796083200 --min 2026.11.27) and sign for a day release (its six stand-in assets;
- * tools/test_update_manifest.py remakes it). */
+/* FIXTURE: make (--date 1796083200 --min 2026.11.27) and sign for a day release (its seven stand-in assets,
+ * the Steam Deck's archive among them; tools/test_update_manifest.py remakes it). */
 #define DAY_MADE 1796083200LL
 static const char MANIFEST_DAY[] =
     "# xenogears-pc's update manifest: what the in-app updater reads (port/src/update/update_manifest.h).\n"
@@ -83,12 +83,13 @@ static const char MANIFEST_DAY[] =
     "updates=off\n"
     "asset=tarball linux-x86_64 55 ad19dd0bc69ba4341d9dc0193c9028b88823f7abcc6605212178400860f731a0823af689887472cdff27754715a688e60d26b31e38d9571b9572836680491d0f xenogears-pc-2026.12.01.0-linux-x86_64.tar.gz\n"
     "asset=deb linux-x86_64 45 6f1d28fbb3b62906a707866cb003716ce725b4ae8d60167faf9c0b21d01a7a783b188ad4f127c3feea53edbfde9d1ead090ec56916fc3f8b0d75066c4bf740db xenogears-pc_2026.12.01.0_amd64.deb\n"
+    "asset=tarball steamdeck-x86_64 59 d6b2113ab548c1351631108df7425576d809104212ed420865f3ca735f2b2ce6feeb92d292c5a0cee6abaa29c4c635a5576221ea07c5be5984a9e2aa5c937725 xenogears-pc-2026.12.01.0-steamdeck-x86_64.tar.gz\n"
     "asset=zip windows-x64 51 049c663f40533e5ef441fae1f2d061014dc9a8fe5e5e28b655f596ea8815a1a7d5c50e3ee7d51910e352cb0c1ffdf4e4acd268c8f4d2853b148c2db6aa6b3bf2 xenogears-pc-2026.12.01.0-windows-x64.zip\n"
     "asset=setup windows-x64 57 83432fa058193e4c77ddd267b5b6da4e1011d3870d2a56afa6fe86c9f2ed5b551fc233b4b72c9c8544a7da46070fdfaa5460f2d783293f91bf54e25deb8ed011 xenogears-pc-2026.12.01.0-windows-x64-setup.exe\n"
     "asset=android android-arm64-v8a 57 62cfcd7773a99829cb0e1a0098663e3f32530750d2c39ec48649c10ed1760536631edbd84c866f564af3f22f4b7909cfd4faca1056fa1ab0d70bd58dacbb813d xenogears-pc-2026.12.01.0-android-arm64-v8a.apk\n"
     "asset=android android-x86_64 54 80c724355d0594554f2a99fcee60ad39c5a0ae6eb32b50c9b27e6aed86589d17fb153535d214aab1fbfa594500fa6a70de6888cc7164272df78479bf795acd3b xenogears-pc-2026.12.01.0-android-x86_64.apk\n";
 static const char SIGNATURE_DAY[] =
-    "ed25519 d3e48762aa9fecf4 Khd1Qly7tcgzrgBYd+czbarg4VrfO3Mj0jOix3Xp3qRgKNB9ze9irXIYg5AqY49sfrc0ATllqBXMfQAjbqZkAw==\n";
+    "ed25519 d3e48762aa9fecf4 stAiyuRrMkk9ItTWB1/mxGAeAmuqVgMd+3DakpD2awiumTOpsR/2eqQZji+ouoDoPuF0IFBvlNKQMTilDsPvAQ==\n";
 /* The release.txt of that release's tarball and zip, as packaging/linux_release.py and windows_release.py write
  * them (tools/test_update_manifest.py checks they do). */
 static const char DAY_TARBALL_RELEASE[] = "version=2026.12.100\nrelease=2026.12.01.0\nkind=tarball\n";
@@ -401,14 +402,21 @@ int main(int argc, char** argv) {
         CHECK(updateSignatureCheck((const uint8_t*)MANIFEST_DAY, dn, SIGNATURE_DAY, dsn, keys, 2, why, sizeof why) == 1);
         UpdateManifest old;
         CHECK(shippedManifestParse(MANIFEST_DAY, dn, &old, why, sizeof why) == 1);
-        CHECK(strcmp(old.version, "2026.12.100") == 0 && old.updates == 0 && old.assets == 6);
+        CHECK(strcmp(old.version, "2026.12.100") == 0 && old.updates == 0 && old.assets == 7);
         CHECK(strcmp(old.page, "https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.12.01.0") == 0);
         for (int i = 0; i < 4; i++) CHECK(shippedVersionCompare(old.version, IN_ORDER[i]) > 0); /* newer to them */
         const UpdateAsset* oldTarball = updateManifestAsset(&old, RELEASE_TARBALL, "linux-x86_64");
         CHECK(oldTarball != NULL && strcmp(oldTarball->name, "xenogears-pc-2026.12.01.0-linux-x86_64.tar.gz") == 0);
         UpdateManifest now;
         CHECK(updateManifestParse(MANIFEST_DAY, dn, &now, why, sizeof why) == 1);
-        CHECK(strcmp(now.version, "2026.12.01.0") == 0 && now.assets == 6);
+        CHECK(strcmp(now.version, "2026.12.01.0") == 0 && now.assets == 7);
+        /* The Steam Deck's archive is a tarball for a platform of its own: listed for its copies, and no other
+         * copy's, theirs or this build's, takes it for the Linux tarball. */
+        const UpdateAsset* deck = updateManifestAsset(&now, RELEASE_TARBALL, "steamdeck-x86_64");
+        CHECK(deck != NULL && strcmp(deck->name, "xenogears-pc-2026.12.01.0-steamdeck-x86_64.tar.gz") == 0);
+        const UpdateAsset* tarball = updateManifestAsset(&now, RELEASE_TARBALL, "linux-x86_64");
+        CHECK(tarball != NULL && strcmp(tarball->name, "xenogears-pc-2026.12.01.0-linux-x86_64.tar.gz") == 0);
+        CHECK(updateManifestAsset(&m, RELEASE_TARBALL, "steamdeck-x86_64") == NULL); /* no such archive then */
         CHECK(now.date == DAY_MADE && strcmp(now.min, "2026.11.27") == 0); /* signed, with the rest */
         CHECK(old.date == 0 && old.min[0] == '\0');                        /* passed over before them */
         CHECK(memcmp(now.asset, old.asset, sizeof now.asset) == 0 && strcmp(now.page, old.page) == 0);

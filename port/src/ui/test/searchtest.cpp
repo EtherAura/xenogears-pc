@@ -767,6 +767,14 @@ void checkAltEnterRelease() {
     });
 }
 
+SDL_Event wheelEvent(SDL_Window* window, float notches) {
+    SDL_Event e{};
+    e.type = SDL_EVENT_MOUSE_WHEEL;
+    e.wheel.windowID = SDL_GetWindowID(window);
+    e.wheel.y = notches;
+    return e;
+}
+
 void checkGameplayMouseAfterMenu() {
     withMenuWindow([](SDL_Window* window) {
         using namespace menu;
@@ -819,10 +827,7 @@ void checkGameplayMouseAfterMenu() {
             send(e);
         };
         auto wheel = [&](float notches) {
-            SDL_Event e{};
-            e.type = SDL_EVENT_MOUSE_WHEEL;
-            e.wheel.windowID = SDL_GetWindowID(window);
-            e.wheel.y = notches;
+            SDL_Event e = wheelEvent(window, notches);
             send(e);
         };
         auto toggle = [&](bool open) {
@@ -1310,6 +1315,120 @@ void checkTouchScroll() {
         }
         skin::setUnit(previousUnit);
     });
+}
+
+void checkPopupWheel() {
+    using namespace menu;
+    const float previousUnit = skin::unit();
+    const char* keys[] = {"menu_font_scale", "menu_mouse", "menu_mode"};
+    std::optional<std::string> saved[IM_COUNTOF(keys)];
+    for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+        if (const char* value = settingsGet(keys[i])) saved[i] = value;
+    }
+    settingsSetInt("menu_font_scale", 150);
+    settingsSetInt("menu_mouse", 1);
+    settingsSet("menu_mode", "advanced");
+
+    enum Case { OpenHelp, CloseHelp, CloseDropdown };
+    for (Case test : {OpenHelp, CloseHelp, CloseDropdown}) {
+        withMenuWindow([&](SDL_Window* window) {
+            const bool dropdown = test == CloseDropdown;
+            expect(SDL_SetWindowSize(window, 300, 216), "size the dummy window for scrollable popups");
+            openControlsForKeyCapture(window);
+            if (dropdown) showSetupSection(DISPLAY);
+            if (dropdown) opt::openCategory(DISPLAY, "Quality");
+            else opt::openCategory(CONTROLS, "Button bindings");
+            auto draw = [&](int frames = 1) {
+                for (int i = 0; i < frames; ++i) searchTestToggleFrame(window);
+            };
+            draw(5);
+            ImGuiContext& g = *GImGui;
+            ImGuiWindow* pane = g.NavWindow;
+            const MenuTouch mouse{window, dropdown ? "F1 dropdown - " : "F1 help - "};
+            auto wheel = [&] {
+                SDL_Event event = wheelEvent(window, -1);
+                mouse.check(SDL_PushEvent(&event), "queue one notch down");
+                draw();
+                return g.FrameCount;
+            };
+            auto withinLock = [&](int start) {
+                mouse.check(g.FrameCount - start < 0.70f * 60, "next notch precedes the old lock's expiry");
+            };
+            mouse.check(pane && pane->ScrollMax.y > pane->Scroll.y, "settings pane can scroll");
+            if (!pane) return;
+            if (dropdown) {
+                // Render scale is the first control in Quality.
+                clickAt(window, ImGui::WindowRectRelToAbs(pane, pane->NavRectRel[ImGuiNavLayer_Main]).GetCenter(), draw);
+                draw(4);
+                mouse.check(!g.OpenPopupStack.empty(), "open Render scale");
+                if (g.OpenPopupStack.empty()) return;
+                ImRect overlap = g.OpenPopupStack.back().Window->InnerClipRect;
+                overlap.ClipWith(pane->InnerClipRect);
+                mouse.check(!overlap.IsInverted(), "the dropdown overlaps the pane");
+                mouse.pushMotion(overlap.GetCenter(), {}, 0);
+            } else {
+                mouse.pushMotion(pane->InnerClipRect.GetCenter(), {}, 0);
+            }
+            draw();
+            const ImVec2 pointer = g.IO.MousePos;
+            int lastNotch = 0;
+            if (test == OpenHelp) {
+                const float top = pane->Scroll.y;
+                const int first = wheel();
+                draw(21);
+                const float step = pane->Scroll.y - top;
+                mouse.check(step > 0 && g.WheelingWindow == pane && g.WheelingWindowReleaseTimer > 0,
+                            "the pane keeps its wheel lock between notches");
+                lastNotch = wheel();
+                withinLock(first);
+                draw(21);
+                mouse.check(pane->Scroll.y == top + 2 * step && g.WheelingWindow == pane &&
+                            g.WheelingWindowReleaseTimer > 0, "a second notch adds one step and renews the lock");
+            }
+            const float before = pane->Scroll.y;
+            if (!dropdown) {
+                pushKey(window, SDL_SCANCODE_H, SDLK_H, true);
+                draw();
+                pushKey(window, SDL_SCANCODE_H, SDLK_H, false);
+                draw(4);
+                mouse.check(modalOpen(optionHelpPopup), "H opens Option help");
+            }
+            ImGuiWindow* popup = g.OpenPopupStack.empty() ? nullptr : g.OpenPopupStack.back().Window;
+            mouse.check(popup && g.HoveredWindow == popup && popup->ScrollMax.y > popup->Scroll.y,
+                        "the pointer is over a scrollable popup");
+            if (!popup) return;
+            const float start = popup->Scroll.y;
+            const int scrolled = wheel();
+            mouse.check(popup->Scroll.y > start && g.WheelingWindow == popup && pane->Scroll.y == before,
+                        "the notch scrolls the popup alone on its input frame");
+            if (test == OpenHelp) {
+                withinLock(lastNotch);
+                bool steady = true;
+                for (int i = 0; i < 21; ++i) {
+                    draw();
+                    steady &= pane->Scroll.y == before;
+                }
+                mouse.check(steady, "the pane stays still through smooth scrolling");
+            } else {
+                pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, true);
+                draw();
+                mouse.check(g.OpenPopupStack.empty(), "Escape closes the scrolled popup");
+                pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, false);
+                wheel();
+                withinLock(scrolled);
+                mouse.check(g.HoveredWindow == pane && g.WheelingWindow == pane && pane->Scroll.y > before,
+                            "the first notch after Escape scrolls the pane");
+            }
+            mouse.check(g.IO.MousePos.x == pointer.x && g.IO.MousePos.y == pointer.y, "the pointer stayed still");
+        });
+        opt::opened(false);
+        resetSearchTestMenu();
+    }
+    for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+        if (saved[i]) settingsSet(keys[i], saved[i]->c_str());
+        else settingsUnset(keys[i]);
+    }
+    skin::setUnit(previousUnit);
 }
 
 void checkTouchAfterLifecycle() {
@@ -3177,6 +3296,7 @@ int main(int argc, char** argv) {
         checkGameplayMouseAfterMenu();
         checkTouchAfterExtras();
         checkTouchScroll();
+        checkPopupWheel();
         checkTouchAfterLifecycle();
         checkExtrasReopenKeys();
         checkHeldMenuArrow();
@@ -3209,6 +3329,7 @@ int main(int argc, char** argv) {
     checkGameplayMouseAfterMenu();
     checkTouchAfterExtras();
     checkTouchScroll();
+    checkPopupWheel();
     checkTouchAfterLifecycle();
     checkExtrasReopenKeys();
     checkHeldMenuArrow();

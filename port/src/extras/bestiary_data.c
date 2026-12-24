@@ -268,24 +268,35 @@ int xgBeastAttacks(XgDisc* d, int set, int type, XgBeastAttack* out, int max) {
         if (script == 1) continue; /* loaded, never run (b_80079674.c) */
         int pc = block + rd16(b + block + 2 * script), end = strings < size ? strings : size;
         int ctx[8], variable[8], inBlock = 0, pendingName = -1;
-        for (int i = 0; i < 8; i++) ctx[i] = variable[i] = 0;
+        int blockCtx[8], blockVariable[8], blockName = -1; /* the three before a block's guards */
+        for (int i = 0; i < 8; i++) ctx[i] = variable[i] = blockCtx[i] = blockVariable[i] = 0;
         for (int steps = 0; pc + 4 <= end && steps < 4096; steps++, pc += 4) {
             int op = b[pc], x = b[pc + 1], y = b[pc + 2], z = b[pc + 3];
             if (op == 0xFF || op == 0xFD) {
                 /* a guarded block's return; unguarded, the script's end */
                 if (!inBlock) break;
                 inBlock = 0;
-                pendingName = -1;
+                /* the run ends here: what follows runs when the guards fail,
+                 * from the fields and the name before them */
+                memcpy(ctx, blockCtx, sizeof(ctx));
+                memcpy(variable, blockVariable, sizeof(variable));
+                pendingName = blockName;
                 continue;
             }
-            if (op >= 0x81 && op <= 0xEF && op != 0x9A) inBlock = 1;
-            if ((op == 0x01 || op == 0x02 || op == 0x52) && x < 8) {
+            if (op >= 0x81 && op <= 0xEF && op != 0x9A && !inBlock) {
+                inBlock = 1;
+                memcpy(blockCtx, ctx, sizeof(ctx));
+                memcpy(blockVariable, variable, sizeof(variable));
+                blockName = pendingName;
+            }
+            if ((op == 0x01 || op == 0x02) && x < 8) {
                 ctx[x] = op == 0x01 ? y : 0;
-                variable[x] = op != 0x01;
-                if (x != 0) continue;
-                /* m0 written: the action is complete (and the next begins) */
+                variable[x] = op == 0x02;
+                if (op != 0x01 || x != 0) continue;
+                /* m0 written by op 01, the one op that completes an action
+                 * (and the next begins) */
                 int kind = ctx[0];
-                if (!variable[0] && kind == 12 && !variable[3]) {
+                if (kind == 12 && !variable[3]) {
                     /* "show name string m3": the next action's name, or a
                      * line the enemy says (the set's strings quote speech) */
                     char text[64];
@@ -306,7 +317,7 @@ int xgBeastAttacks(XgDisc* d, int set, int type, XgBeastAttack* out, int max) {
                         }
                     }
                 }
-                if (!variable[0] && (kind == 1 || kind == 13) && n < max) {
+                if ((kind == 1 || kind == 13) && n < max) {
                     XgBeastAttack a;
                     memset(&a, 0, sizeof(a));
                     a.kind = kind;
@@ -327,10 +338,11 @@ int xgBeastAttacks(XgDisc* d, int set, int type, XgBeastAttack* out, int max) {
                     }
                 }
                 for (int i = 0; i < 8; i++) ctx[i] = variable[i] = 0;
-            } else if (op == 0x3D && x < 7) {
-                ctx[x] = y;
-                ctx[x + 1] = z;
-                variable[x] = variable[x + 1] = 0;
+            } else if ((op == 0x3D || op == 0x52) && x < 7) {
+                /* a word: this field and the next, from a variable by op 52 */
+                ctx[x] = op == 0x3D ? y : 0;
+                ctx[x + 1] = op == 0x3D ? z : 0;
+                variable[x] = variable[x + 1] = op == 0x52;
             }
         }
     }
@@ -388,7 +400,8 @@ int xgBeastFieldPlaces(XgDisc* d, int field, XgBeastPlace* out, int max, int* st
     free(a);
     /* The scripts: the encounter op, the scripted battles, the story. */
     int random = 0, maybe = 0;
-    int scripted[64], scriptedCount = 0;
+    int scripted[16], scriptedCount = 0; /* each config once, in the order of first use */
+    uint16_t seen = 0;                   /* the configs in it */
     XgFieldScript fs;
     if (xgFieldScriptRead(d, field, &fs)) {
         uint8_t* marks = xgFieldScriptWalk(&fs);
@@ -400,10 +413,12 @@ int xgBeastFieldPlaces(XgDisc* d, int field, XgBeastPlace* out, int max, int* st
                 int timer = rd16(c + 1), count = rd16(c + 3);
                 if ((timer & 0x8000) && (count & 0x8000)) random |= (timer & 0x7FFF) && (count & 0x7FFF);
                 else maybe = 1;
-            } else if (c[0] == 0x71 && len >= 3 && (rd16(c + 1) & 0x8000) && scriptedCount < 64) {
-                scripted[scriptedCount++] = rd16(c + 1) & 0x7FFF;
-            } else if (c[0] == 0xFE && len >= 4 && c[1] == 0x84 && (rd16(c + 2) & 0x8000) && scriptedCount < 64) {
-                scripted[scriptedCount++] = rd16(c + 2) & 0x7FFF;
+            } else if ((c[0] == 0x71 && len >= 3) || (c[0] == 0xFE && len >= 4 && c[1] == 0x84)) {
+                int v = rd16(c + (c[0] == 0x71 ? 1 : 2)), k = v & 0x7FFF;
+                if ((v & 0x8000) && k < 16 && !(seen >> k & 1)) {
+                    seen |= (uint16_t)(1u << k);
+                    scripted[scriptedCount++] = k;
+                }
             } else if (c[0] == 0x87 && len >= 3 && (rd16(c + 1) & 0x8000)) {
                 int v = rd16(c + 1) & 0x7FFF;
                 if (*story < 0 || v < *story) *story = v;
@@ -430,9 +445,7 @@ int xgBeastFieldPlaces(XgDisc* d, int field, XgBeastPlace* out, int max, int* st
         }
         for (int i = 0; i < scriptedCount && n < max; i++) {
             int k = scripted[i];
-            int dup = 0;
-            for (int j = 0; j < i; j++) dup |= scripted[j] == k;
-            if (dup || k >= 16 || !hasEnemies(table + 0x20 * k)) continue;
+            if (!hasEnemies(table + 0x20 * k)) continue;
             XgBeastPlace* p = &out[n++];
             memset(p, 0, sizeof(*p));
             p->disc = number;

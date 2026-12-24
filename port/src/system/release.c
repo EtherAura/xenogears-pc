@@ -23,6 +23,7 @@ static struct {
     char path[1024];
     char why[96];   /* a development build's reason, for the log */
     char setup[32]; /* setup=: the setup screen at the next start (release.h) */
+    char platform[32]; /* platform=: an archive made for one system (release.h) */
 } rel;
 
 const char* releaseKindName(ReleaseKind kind) {
@@ -171,7 +172,8 @@ int releaseParse(const char* text, char* version, size_t size, ReleaseKind* kind
     return 1;
 }
 
-void releaseParseSetupRequest(const char* text, char* out, size_t size) {
+/* The value of key, the last one given; "" when there is none, or it does not fit. */
+static void lastValue(const char* text, const char* wanted, char* out, size_t size) {
     if (size == 0) return;
     out[0] = '\0';
     if (text == NULL) return;
@@ -183,11 +185,20 @@ void releaseParseSetupRequest(const char* text, char* out, size_t size) {
         char* next = strchr(line, '\n');
         if (next != NULL) *next++ = '\0';
         char *key, *value;
-        if (splitLine(line, &key, &value) && strcmp(key, "setup") == 0) {
+        if (splitLine(line, &key, &value) && strcmp(key, wanted) == 0) {
             snprintf(out, size, "%s", strlen(value) < size ? value : "");
         }
         line = next;
     }
+}
+
+void releaseParseSetupRequest(const char* text, char* out, size_t size) {
+    lastValue(text, "setup", out, size);
+}
+
+void releaseParsePlatform(const char* text, char* out, size_t size) {
+    lastValue(text, "platform", out, size);
+    if (size > 0 && out[strspn(out, "abcdefghijklmnopqrstuvwxyz0123456789_-")] != '\0') out[0] = '\0';
 }
 
 #ifndef __ANDROID__
@@ -251,6 +262,7 @@ static void load(void) {
     }
     if (size < RELEASE_FILE_MAX && memchr(text, '\0', size) == NULL) {
         releaseParseSetupRequest(text, rel.setup, sizeof rel.setup);
+        releaseParsePlatform(text, rel.platform, sizeof rel.platform);
     }
     SDL_free(text);
 #endif
@@ -264,6 +276,11 @@ const char* releaseVersion(void) {
 ReleaseKind releaseKind(void) {
     load();
     return rel.kind;
+}
+
+const char* releasePlatform(void) {
+    load();
+    return rel.platform;
 }
 
 const char* releaseFilePath(void) {
@@ -283,8 +300,8 @@ void releaseForget(void) {
 void releaseLog(void) {
     load();
     if (rel.kind != RELEASE_DEV) {
-        fprintf(stderr, "release: %s (%s)%s%s\n", rel.version, releaseKindName(rel.kind), rel.path[0] ? ", " : "",
-                rel.path);
+        fprintf(stderr, "release: %s (%s%s%s)%s%s\n", rel.version, releaseKindName(rel.kind),
+                rel.platform[0] ? ", " : "", rel.platform, rel.path[0] ? ", " : "", rel.path);
     } else {
         fprintf(stderr, "release: none, a development build (%s%s%s)\n", rel.why, rel.path[0] ? ": " : "", rel.path);
     }

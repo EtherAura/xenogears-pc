@@ -472,6 +472,11 @@ def write_outputs(outputs: list[tuple[str, str]]) -> int:
     return 0
 
 
+def empty_set_error(name: str, kind: str = "CPU segments") -> int:
+    print(f"{name} has no usable {kind}", file=sys.stderr)
+    return 1
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -507,10 +512,11 @@ def main() -> int:
     if args.cmd == "gpu":
         allsegs = {p: segments(p) for p in args.logs}
         model = fit_rows([r for p in args.logs for r in cpu_rows(allsegs[p])], args.functions, args.ridge)
-        obs = [gpu_observations(allsegs[p], model) for p in args.logs]
-        X = np.vstack([o[0] for o in obs if len(o[0])])
-        y = np.concatenate([o[1] for o in obs if len(o[0])])
-        b = np.concatenate([o[2] for o in obs if len(o[0])])
+        per_log = (gpu_observations(allsegs[p], model) for p in args.logs)
+        obs = [o for o in per_log if len(o[0])]
+        if not obs:
+            return empty_set_error("gpu: input", "DrawSync observations")
+        X, y, b = (np.concatenate(parts) for parts in zip(*obs))
         w = fit_gpu(X, y, b)
         p = X @ w
         cyc = 33868800.0 / 59.826
@@ -518,11 +524,20 @@ def main() -> int:
         for name, v in zip(GPU_NAMES, w):
             print(f"  {name:10s} {v * cyc:10.4f} cycles")
         e = (p - y)[b == 1]
-        print(f"held up: mean |error| {np.abs(e).mean():.4f} vblanks; limits exceeded by > 0.02: "
+        if len(e):
+            summary = f"held up: mean |error| {np.abs(e).mean():.4f} vblanks"
+        else:
+            summary = "no measured GPU waits (costs not fitted)"
+        print(f"{summary}; limits exceeded by > 0.02: "
               f"{int(((p - y) > 0.02)[b == 0].sum())} of {int((b == 0).sum())}")
         return 0
     data = {p: cpu_rows(segments(p)) for p in args.logs}
     if args.cmd == "cv":
+        for held in args.logs:
+            if not data[held]:
+                return empty_set_error(f"cv: held-out log {held}")
+            if not any(data[p] for p in args.logs if p != held):
+                return empty_set_error(f"cv: holding out {held}: training set")
         for held in args.logs:
             rows = [r for p in args.logs if p != held for r in data[p]]
             model = fit_rows(rows, args.functions, args.ridge, args.intercepts)
@@ -535,13 +550,20 @@ def main() -> int:
                           f"earlier {early / n:.1%}")
         return 0
     rows = [r for p in args.logs for r in data[p]]
+    if not rows:
+        return empty_set_error("fit: training set")
+    tests = []
+    for p in args.test:
+        t = cpu_rows(segments(p))
+        if not t:
+            return empty_set_error(f"fit: test log {p}")
+        tests.append((p, t))
     model = fit_rows(rows, args.functions, args.ridge, args.intercepts)
     report("fit", rows, predict(model, rows))
     cyc = 33868800.0 / 59.826
     for n, v in sorted(zip(model["names"], model["w"]), key=lambda x: -x[1])[:30]:
         print(f"  {n:40s} {v * cyc:10.1f} cycles")
-    for p in args.test:
-        t = cpu_rows(segments(p))
+    for p, t in tests:
         report(f"test {p}", t, predict(model, t))
     outputs = []
     if args.header:

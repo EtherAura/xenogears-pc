@@ -254,6 +254,124 @@ class FitOutputTests(unittest.TestCase):
         self.assertTrue(self.model.is_fifo())
 
 
+class CliTestCase(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        logs = {
+            "unaligned.log": "V 1 10 0 - 0 0\nV 0 10.5 4 - 0 0",
+            "drawsync.log": "V 1 10 0 - 1 0\nD 10.25 4 - 0\nV 0 10.5 4 - 1 0",
+            "cpu.log": "V 1 10 0 - 1 0\nV 1 10.5 4 - 1 0\nV 0 11.5 8 - 1 0",
+            "short.log": "V 1 10 0 - 1 0\nV 0 10.25 4 - 1 0",
+            # Four safe points take half a vblank. The next two account for all the time through DrawSync.
+            "limit.log": ("V 1 10 0 - 1 0\nQ L 10.125 1 - 12:1:16 0\nV 1 10.5 3 - 1 0\n"
+                          "D 10.75 2 - 0\nV 0 10.75 2 - 1 0"),
+            # The only segment contains DrawSync, so this log has no CPU training rows.
+            "wait.log": "V 1 10 0 - 1 0\nQ L 10.125 1 - 12:1:16 0\nD 10.25 1 - 0\nV 0 11 2 - 1 0",
+        }
+        for name, lines in logs.items():
+            (self.root / name).write_text(f"M 1 10\n{lines}\n", encoding="utf-8")
+
+    def run_cli(self, *args):
+        # Relative log names keep the random directory name out of diagnostics.
+        return subprocess.run(
+            [sys.executable, "-B", ps1time_fit.__file__, *args],
+            cwd=self.root, capture_output=True, text=True,
+        )
+
+
+class CpuSetTests(CliTestCase):
+    outputs = ("--header", "model.h", "--model-file", "model.txt")
+
+    def check_refused(self, args, *details):
+        result = self.run_cli(*args)
+        self.assertEqual(result.returncode, 1, result)
+        self.assertEqual(result.stdout, "")
+        self.assertNotRegex(result.stdout + result.stderr, "(?i)traceback|warning|nan")
+        self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+        for detail in ("no usable CPU segments", *details):
+            self.assertIn(detail, result.stderr)
+
+    def check_fit_refused(self, logs, *details):
+        args = ["fit", *logs, *self.outputs]
+        header = self.root / "model.h"
+        model = self.root / "model.txt"
+        with self.subTest(outputs="missing"):
+            self.check_refused(args, *details)
+            self.assertFalse(header.exists())
+            self.assertFalse(model.exists())
+        with self.subTest(outputs="existing"):
+            header.write_bytes(b"old header\n")
+            model.write_bytes(b"old model\n")
+            self.check_refused(args, *details)
+            self.assertEqual(header.read_bytes(), b"old header\n")
+            self.assertEqual(model.read_bytes(), b"old model\n")
+
+    def test_fit_empty_training_set(self):
+        self.check_fit_refused(["unaligned.log", "drawsync.log"], "training set")
+
+    def test_fit_empty_test_log(self):
+        self.check_fit_refused(["cpu.log", "--test", "short.log", "drawsync.log"], "test log", "drawsync.log")
+
+    def test_cv_empty_training_set(self):
+        for logs in (["cpu.log"], ["cpu.log", "cpu.log"], ["cpu.log", "unaligned.log", "drawsync.log"]):
+            with self.subTest(logs=logs):
+                self.check_refused(["cv", *logs], "training set", "cpu.log")
+
+    def test_cv_empty_held_out_set(self):
+        self.check_refused(["cv", "cpu.log", "short.log", "unaligned.log"], "held-out", "unaligned.log")
+
+    def test_fit_mixed_training_set(self):
+        result = self.run_cli("fit", "unaligned.log", "cpu.log", "--ridge", "0", "--test", "short.log", *self.outputs)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertIn("fit: 2 segments, PS1 time 1.5 vblanks, mean |error| 0.0000", result.stdout)
+        self.assertIn("test short.log: 1 segments", result.stdout)
+        self.assertIn("over 0.25 vblank: 0 with mean relative error nan", result.stdout)
+        self.assertIn("PS1TIME_MODEL_SAFE_POINT 70765.219", (self.root / "model.h").read_text())
+        self.assertIn("safe_point 70765.2191", (self.root / "model.txt").read_text())
+
+    def test_cv_two_usable_logs(self):
+        result = self.run_cli("cv", "cpu.log", "short.log")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertIn("held out cpu.log: 2 segments, PS1 time 1.5 vblanks, mean |error| 0.3750", result.stdout)
+        self.assertIn("held out short.log: 1 segments, PS1 time 0.2 vblanks, mean |error| 0.2500", result.stdout)
+
+
+class GpuSetTests(CliTestCase):
+    def test_cpu_only(self):
+        result = self.run_cli("gpu", "cpu.log")
+        self.assertEqual(result.returncode, 1, result)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr.splitlines(), ["gpu: input has no usable DrawSync observations"])
+
+    def run_gpu(self, *logs):
+        result = self.run_cli("gpu", *logs)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotRegex(result.stdout, "(?i)warning|nan")
+        self.assertEqual(result.stderr, "")
+        return result.stdout
+
+    def test_limits_only(self):
+        out = self.run_gpu("limit.log")
+        self.assertIn("1 DrawSync stretches, 0 held up by the GPU", out)
+        self.assertIn("no measured GPU waits", out)
+        self.assertNotIn("mean |error|", out)
+        self.assertIn("limits exceeded by > 0.02: 0 of 1", out)
+
+    def test_wait_without_cpu_rows(self):
+        out = self.run_gpu("wait.log")
+        self.assertIn("1 DrawSync stretches, 1 held up by the GPU", out)
+        self.assertRegex(out, r"held up: mean \|error\| \d+\.\d{4} vblanks; limits exceeded by > 0\.02: 0 of 0")
+
+    def test_mixed_logs(self):
+        out = self.run_gpu("cpu.log", "limit.log", "wait.log")
+        self.assertIn("2 DrawSync stretches, 1 held up by the GPU", out)
+        self.assertRegex(out, r"held up: mean \|error\| \d+\.\d{4} vblanks; limits exceeded by > 0\.02: 1 of 1")
+
+
 class VSyncTests(unittest.TestCase):
     def test_uncharged_wait_ends_frame_without_lowering_safe_point_cost(self):
         segs = log_segments(

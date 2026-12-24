@@ -16,8 +16,10 @@ releases/latest/download/<name> always gives the latest release's:
   xenogears-pc-update.txt.sig   its signature: lines of "ed25519 <key id> <base64>"
 
 make writes the manifest from the release's assets in --assets: the Linux
-tarball, the .deb, the Windows .zip and setup.exe and the two APKs, each that
-is there, with its size and SHA-512 (an asset's .sha256 beside it must agree).
+tarball, the Steam Deck's (a tarball too, for a platform of its own: the
+updaters made before it take it for one that is not theirs), the .deb, the
+Windows .zip and setup.exe and the two APKs, each that is there, with its size
+and SHA-512 (an asset's .sha256 beside it must agree).
 The release is named as release_version.py's release_lines name it: version=
 in the form the updaters of every release read (for a vYYYY.MM.DD.R release its
 legacy YYYY.MM.N: the updaters of the earlier releases refuse a whole manifest
@@ -67,6 +69,7 @@ sys.path.insert(0, str(HERE))  # the release helpers beside this one (python -I 
 
 import linux_release  # noqa: E402
 import release_version  # noqa: E402
+import steamdeck_release  # noqa: E402
 import windows_release  # noqa: E402
 
 PACKAGE = "xenogears-pc"
@@ -90,6 +93,7 @@ def assets_of(tag: str) -> list[tuple[str, str, str]]:
     windows = windows_release.release_names(tag)
     version = linux["version"]
     out = [("tarball", "linux-x86_64", linux["tarball"]), ("deb", "linux-x86_64", f"{PACKAGE}_{version}_amd64.deb"),
+           ("tarball", steamdeck_release.PLATFORM, steamdeck_release.release_names(tag)["tarball"]),
            ("zip", "windows-x64", windows["zip"]), ("setup", "windows-x64", windows["setup"])]
     out += [("android", f"android-{abi}", f"{PACKAGE}-{version}-android-{abi}.apk") for abi in ABIS]
     return out

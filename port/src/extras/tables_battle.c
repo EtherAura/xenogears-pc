@@ -30,41 +30,36 @@ static struct {
     XgBattleEffect* fx;
 } B;
 
-static void readEffect(XgDisc* d, int n, XgBattleEffect* e) {
-    memset(e, 0, sizeof(*e));
-    e->id = n;
-    e->file = FX_FIRST + 2 * n;
+/* 1 when the n bytes at offset o lie in a file of size bytes: compared with
+ * the size less n, as o + n can wrap. */
+static int inFile(uint32_t o, int n, int size) {
+    return size >= n && o <= (uint32_t)(size - n);
+}
+
+/* What the bundle b holds: every field but the file's and the texture's. */
+static void parseEffect(const uint8_t* b, int size, XgBattleEffect* e) {
+    e->size = e->members = e->mode = e->animations = 0;
+    e->seds = e->wds = e->sprites = 0;
     e->sedsId = -1;
     e->wdsBank = -1;
-    int size;
-    uint8_t* b = tablesRead(d, FX_DIR, e->file, &size);
-    int texEntry = xgDiscFileEntry(d, FX_DIR, e->file + 1);
-    int tex = texEntry >= 0 ? xgDiscEntry(d, texEntry).size : 0;
-    if (tex > 0x10) {
-        e->textureFile = e->file + 1;
-        e->textureSize = tex;
-    }
     if (b == NULL || size < 16) {
-        free(b);
         return;
     }
-    e->size = size;
     uint32_t count = tablesRd32(b);
     if (count < 3 || count > 64 || 4 + 4 * count > (uint32_t)size) {
-        free(b); /* not a bundle: a placeholder */
-        e->size = 0;
-        return;
+        return; /* not a bundle: a placeholder */
     }
+    e->size = size;
     e->members = (int)count;
     uint32_t table = tablesRd32(b + 4);
-    if (table + 2 <= (uint32_t)size) {
+    if (inFile(table, 2, size)) {
         uint16_t w = tablesRd16(b + table);
         e->mode = (w >> 12) & 3;
         e->animations = w & 0x3F;
     }
     for (uint32_t i = 3; i < count; i++) {
         uint32_t o = tablesRd32(b + 4 + 4 * i);
-        if (o + 0x18 > (uint32_t)size) {
+        if (!inFile(o, 0x18, size)) {
             continue;
         }
         if (memcmp(b + o, "seds", 4) == 0) {
@@ -72,13 +67,28 @@ static void readEffect(XgDisc* d, int n, XgBattleEffect* e) {
                 e->sedsId = tablesRd16(b + o + 0x14);
             }
         } else if (memcmp(b + o, "wds ", 4) == 0) {
-            if (e->wds++ == 0) {
+            if (e->wds++ == 0 && inFile(o, 0x24, size)) {
                 e->wdsBank = (int)tablesRd32(b + o + 0x20);
             }
         } else {
             e->sprites++;
         }
     }
+}
+
+static void readEffect(XgDisc* d, int n, XgBattleEffect* e) {
+    memset(e, 0, sizeof(*e));
+    e->id = n;
+    e->file = FX_FIRST + 2 * n;
+    int size = 0;
+    uint8_t* b = tablesRead(d, FX_DIR, e->file, &size);
+    int texEntry = xgDiscFileEntry(d, FX_DIR, e->file + 1);
+    int tex = texEntry >= 0 ? xgDiscEntry(d, texEntry).size : 0;
+    if (tex > 0x10) {
+        e->textureFile = e->file + 1;
+        e->textureSize = tex;
+    }
+    parseEffect(b, size, e);
     free(b);
 }
 

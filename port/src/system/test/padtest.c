@@ -2,7 +2,7 @@
  * Run write, read, script and script2 in separate processes, with the same
  * directory; script-delayed, script-port2-only, script-hotkeys, script-malformed-mask, script-empty,
  * script-eof-complete, script-eof-incomplete, script-replay, replay-missed,
- * replay-live, state-restore, touch-restore, log-state-restore, log-first-poll, ini, camera,
+ * replay-live, state-restore, touch-restore, touch-sampling, log-state-restore, log-first-poll, ini, camera,
  * field-camera, mouse-wheel, mouse-field-exit, mouse-stale-wait, mouse-drag-threshold,
  * mouse-world-drag, mouse-battle-confirm, mouse-confirm-timeout, mouse-state-load, follow and keyboard
  * each use their own directory.
@@ -47,7 +47,7 @@ int stateSelectedSlot(void) { return FIXTURE_STATE_SLOT; }
 void stateRequestSave(int slot) { saveRequests++; lastSaveSlot = slot; }
 void stateRequestLoad(int slot) { loadRequests++; lastLoadSlot = slot; }
 
-/* Follow and touch-restore enable a Select shortcut owner to record the live buttons. */
+/* Follow and the touch tests enable a Select shortcut owner to record the live buttons. */
 static bool testSelectChord;
 static unsigned shortcutButtons;
 int statePadHoldsSelect(void) { return testSelectChord; }
@@ -797,19 +797,39 @@ static int mouseConfirmTimeout(void) {
     return 0;
 }
 
-/* One finger, at the centre of a button in the window's current layout. */
-static bool pushFinger(SDL_Window* window, SDL_EventType type, int kind) {
+/* Button centre as a fraction of the window, for fingers and touch scripts. */
+static bool touchCentre(SDL_Window* window, int kind, SDL_FPoint* point) {
     int w, h;
     if (!SDL_GetWindowSizeInPixels(window, &w, &h) || w <= 0 || h <= 0) return false;
     TouchControl controls[32];
     int n = touchControls(controls, SDL_arraysize(controls), w, h);
     for (int i = 0; i < n; i++) {
         if (controls[i].kind != kind) continue;
-        SDL_Event e = { .tfinger = { .type = type, .windowID = SDL_GetWindowID(window),
-            .touchID = 1, .fingerID = 1, .x = controls[i].x / w, .y = controls[i].y / h } };
-        return SDL_PushEvent(&e);
+        *point = (SDL_FPoint){controls[i].x / w, controls[i].y / h};
+        return true;
     }
     return false;
+}
+
+static bool pushFinger(SDL_Window* window, SDL_EventType type, int kind) {
+    SDL_FPoint point;
+    if (!touchCentre(window, kind, &point)) return false;
+    SDL_Event e = { .tfinger = { .type = type, .windowID = SDL_GetWindowID(window),
+        .touchID = 1, .fingerID = 1, .x = point.x, .y = point.y } };
+    return SDL_PushEvent(&e);
+}
+
+static bool pushLeftButton(SDL_Window* window, SDL_FPoint point, SDL_MouseID which, bool down) {
+    int w, h;
+    if (!SDL_GetWindowSize(window, &w, &h)) return false;
+    SDL_WindowID id = SDL_GetWindowID(window);
+    Uint64 at = SDL_GetTicksNS();
+    SDL_Event motion = { .motion = { .type = SDL_EVENT_MOUSE_MOTION, .timestamp = at,
+        .windowID = id, .which = which, .state = down ? 0 : SDL_BUTTON_LMASK, .x = point.x * w, .y = point.y * h } };
+    SDL_Event button = { .button = { .type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP,
+        .timestamp = at, .windowID = id, .which = which, .button = SDL_BUTTON_LEFT, .down = down,
+        .x = point.x * w, .y = point.y * h } };
+    return SDL_PushEvent(&motion) && SDL_PushEvent(&button);
 }
 
 enum { BTN_CROSS = 0x0040, BTN_CIRCLE = 0x0020 };
@@ -1072,6 +1092,77 @@ static int touchRestore(void) {
     return 0;
 }
 
+static bool touchSamples(uint8_t* first, int frames, unsigned raw, unsigned buttons) {
+    for (int frame = 0; frame < frames; frame++) {
+        ++testVSyncCount;
+        if (!touchSample(first, raw, buttons)) {
+            fprintf(stderr, "vblank %u: expected touch %04x, buttons %04x\n", (unsigned)testVSyncCount, raw, buttons);
+            return false;
+        }
+    }
+    return true;
+}
+
+static int touchSampling(const char* dir) {
+    CHECK(testSetEnv("XG_TOUCH_PAD", "") == 0);
+    CHECK(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE));
+    CHECK(SDL_Init(SDL_INIT_VIDEO));
+    SDL_Window* window = SDL_CreateWindow("touch sampling", 1280, 720, SDL_WINDOW_HIDDEN);
+    CHECK(window != NULL);
+    SDL_FlushEvent(SDL_EVENT_WINDOW_FOCUS_GAINED); /* Keep the focus guard out of the click test. */
+    touchSetMode(1);
+    CHECK(touchShown());
+    settingsSet("mouse_game", "1");
+
+    SDL_FPoint cross;
+    CHECK(touchCentre(window, TOUCH_CROSS, &cross));
+    char path[1200];
+    snprintf(path, sizeof(path), "%s/input.touch", dir);
+    FILE* f = fopen(path, "w");
+    CHECK(f != NULL);
+    const char* steps[] = {"1 down", "1 up", "3 down", "5 up"};
+    for (size_t i = 0; i < SDL_arraysize(steps); i++)
+        CHECK(fprintf(f, "%s 0 %f %f\n", steps[i], cross.x, cross.y) > 0);
+    CHECK(fclose(f) == 0);
+    CHECK(testSetEnv("XG_TOUCH_SCRIPT", path) == 0);
+
+    uint8_t first[4];
+    InitPAD(first, sizeof(first), NULL, 0);
+    StartPAD();
+    testSelectChord = true;
+    CHECK(touchSample(first, 0, 0)); /* vblank 0 reads the script */
+    CHECK(touchSamples(first, 2, 0, 0)); /* tap at 1, still neutral at 2 */
+    CHECK(touchSamples(first, 2, BTN_CROSS, BTN_CROSS)); /* held at 3 and 4 */
+    CHECK(touchSamples(first, 2, 0, 0)); /* released at 5 */
+
+    /* An ordinary click here must confirm for four vblanks. Drain its gap too. */
+    const unsigned confirm = strcmp(padConfirmButton(), "cross") == 0 ? BTN_CROSS : BTN_CIRCLE;
+    CHECK(pushLeftButton(window, cross, 1, true));
+    CHECK(pushLeftButton(window, cross, 1, false));
+    CHECK(touchSamples(first, 4, 0, confirm));
+    CHECK(touchSamples(first, 5, 0, 0));
+
+    /* Try both gestures alone and with SDL's touch mouse. Lift before a
+     * leaked confirm would end, even when confirm and Cross share a bit. */
+    for (int mouse = 0; mouse < 2; mouse++) {
+        for (int held = 0; held < 2; held++) {
+            if (mouse) CHECK(pushLeftButton(window, cross, SDL_TOUCH_MOUSEID, true));
+            CHECK(pushFinger(window, SDL_EVENT_FINGER_DOWN, TOUCH_CROSS));
+            if (held) CHECK(touchSamples(first, 2, BTN_CROSS, BTN_CROSS));
+            if (mouse) CHECK(pushLeftButton(window, cross, SDL_TOUCH_MOUSEID, false));
+            CHECK(pushFinger(window, SDL_EVENT_FINGER_UP, TOUCH_CROSS));
+            CHECK(touchSamples(first, 9, 0, 0));
+        }
+    }
+
+    testSelectChord = false;
+    StopPAD();
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    printf("pad touch sampling: %d checks passed\n", checks);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc != 3 && argc != 4) return 2;
     char path[1200];
@@ -1086,6 +1177,7 @@ int main(int argc, char** argv) {
         return keyboardPersist(write, pair);
     }
     if (strcmp(argv[2], "touch-restore") == 0) return touchRestore();
+    if (strcmp(argv[2], "touch-sampling") == 0) return touchSampling(argv[1]);
     if (strcmp(argv[2], "field-camera") == 0) return fieldCamera();
     if (strcmp(argv[2], "mouse-wheel") == 0) return mouseWheel();
     if (strcmp(argv[2], "mouse-field-exit") == 0) return mouseFieldExit();

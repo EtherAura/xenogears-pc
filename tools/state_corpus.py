@@ -5,6 +5,7 @@
     tools/state_corpus.py list [--jp]
     tools/state_corpus.py check CORPUS
     tools/state_corpus.py release TAG [--tarball FILE] [--build FILE.tar.gz | [CONFIG=]DIR ...] [--gate] [--replace]
+                                      [--sample N [--full K]]
 
 A corpus is the portable slots one release saves, each with what a later or earlier release needs to load it
 and to tell whether it went on as it should: per region (us, jp) and engine (original, enhanced), a
@@ -62,7 +63,11 @@ for a release whose executables write portable slots and, with --gate, pass stat
 against every earlier canonical release. The release gate requires every case for both engines and
 regions (a region's one executable gives both of its engines, with both of its schemas; an executable without
 its Enhanced schema gives the Original alone, and the gate then stops for want of the Enhanced). It checks the
-public release history and the retained corpora for a real cut.
+public release history and the retained corpora for a real cut. Its loads grow with every release, 280 for
+each earlier one, so --sample N --full K, state_compat.py's, take every case of the first canonical release
+and the K newest and N cases per configuration and direction of those between. The corpus itself always has
+every case; its manifest's gate record and the printed line say what was sampled. Every load of every release
+is then for a run that nobody waits for: tools/gates.sh with XG_STATE_COMPAT_SAMPLE=0, each night.
 Gated corpora keep the exact tarballs for both regions so later checks can run even if an asset is removed.
 `release TAG` takes the release's Linux tarball (--tarball, as the release run made it,
 before the upload; else downloaded from GitHub into the cache, checksum-verified), unpacks it in the cache
@@ -406,12 +411,30 @@ _ids: dict = {}
 
 def image_id(exe: Path) -> str:
     """An executable's image identity, the build id its states carry (statefile.c stateImageId at bias 0;
-    stripping keeps it), once per file."""
+    stripping keeps it), once per file. It is a hash of the whole code in Python, seconds for each, and a gate
+    asks for every earlier release's two: where there is a release cache, it keeps each answer in image-ids/,
+    by the SHA-256 of the file and of the tool code that gave it."""
     st = exe.stat()
     key = (str(exe), st.st_mtime_ns, st.st_size)
     if key not in _ids:
         import state_schema  # (the identity, as the schema tool computes it from the file)
+        kept = None
+        if CACHE.is_dir():
+            rule = hashlib.sha256(b"".join(Path(m.__file__).read_bytes() for m in (state_schema, sys.modules["statecanon"])))
+            kept = CACHE / "image-ids" / rule.hexdigest()[:16] / sha256(exe)
+            text = kept.read_text() if kept.is_file() else ""
+            if re.fullmatch("[0-9a-f]{32}", text):
+                _ids[key] = text
+                return text
         _ids[key] = state_schema.image_identity(exe)["id"]
+        if kept is not None:
+            try:
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                part = kept.with_name(f"{kept.name}.{os.getpid()}-{threading.get_ident()}")
+                part.write_text(_ids[key])
+                part.replace(kept)
+            except OSError:
+                pass  # only the next run's time
     return _ids[key]
 
 
@@ -878,8 +901,9 @@ def sha256(path: Path) -> str:
 
 def make_case(build: Build, case: Case, work: Path, discs: Path | None, verify: bool) -> dict:
     """Run the writer to the case's moment and on to V + RUN; the record and its files in work/out, or
-    CorpusError with why. work may be relative: made absolute before the game, in its own folder, gets paths
-    in it (check_load)."""
+    CorpusError with why. A run the quit watchdog forced out after XG_QUIT_AT (forced_at_quit: the host too
+    busy) is made once more, as a reader's is. work may be relative: made absolute before the game, in its
+    own folder, gets paths in it (check_load)."""
     work = Path(work).absolute()
     shutil.rmtree(work, ignore_errors=True)
     out = work / "out"
@@ -890,14 +914,23 @@ def make_case(build: Build, case: Case, work: Path, discs: Path | None, verify: 
     env = {**case.boot_env(), "XG_PAD_SCRIPT": str(out / "pad.txt"), "XG_INVARIANT_LOG": "invariants.log",
            "XG_SWEEP_LOG": "sweep.log", "XG_STATE_DIR": str(states), "XG_STATE_SLOT_SAVE": f"{case.asked}:1",
            "XG_DISC2": str(disc_path(build.region, other, discs))}
-    t0 = time.monotonic()
     quit_at = case.asked + case.save_window + RUN + 2
-    code = build.play(work / "w", disc_path(build.region, case.disc, discs), quit_at, env)
-    seconds = time.monotonic() - t0
-    log = (work / "w" / "port.log").read_text(errors="replace")
     where = f"{build.config}/{case.id}"
+    for attempt in (1, 2):
+        shutil.rmtree(work / "w", ignore_errors=True)
+        t0 = time.monotonic()
+        code = build.play(work / "w", disc_path(build.region, case.disc, discs), quit_at, env)
+        seconds = time.monotonic() - t0
+        log = (work / "w" / "port.log").read_text(errors="replace")
+        stuck = forced_at_quit(log) if code != 0 else None
+        if stuck is None or attempt == 2:
+            break
+        with _said:
+            print(f"again {where}: forced out at its quit (stuck in: {stuck}), so it runs once more", flush=True)
     if code != 0:
-        raise CorpusError(f"{where}: the writer exited {code} ({state_failure_detail(log, code)})")
+        raise CorpusError(f"{where}: the writer exited {code} ("
+                          + (f"twice forced out at its quit, stuck in: {stuck}" if stuck else
+                             state_failure_detail(log, code)) + ")")
     saved = re.search(r"state: saving (?:[^\r\n]*[/\\])?slot1\.xgs at vblank (\d+)", log)
     slot = states / "slot1.xgs"
     if not saved or not slot.is_file() or "State saved (slot 1)" not in log:
@@ -1678,6 +1711,11 @@ def cmd_release(argv: list[str]) -> int:
     ap.add_argument("--assets-from", type=Path, help="rehearse with local release assets in DIR/<tag>/<asset>")
     ap.add_argument("--gate", action="store_true", help="file it only if state_compat.py passes both ways against "
                     "every earlier canonical release (exit 1 otherwise; the corpus goes to CORPORA/.rejected)")
+    ap.add_argument("--sample", type=int, default=0, metavar="N", help="with --gate: only N cases per configuration "
+                    "and direction of the releases between the first canonical one and the --full newest "
+                    "(0: every case of every release)")
+    ap.add_argument("--full", type=int, default=3, metavar="K", help="with --sample: how many of the newest releases "
+                    "are loaded in full, as the first canonical one is (at least 1; default 3)")
     ap.add_argument("--defer-admission", action="store_true",
                     help="stage a passed release corpus until the published schemas have been registered")
     ap.add_argument("--case", action="append", default=[])
@@ -1689,6 +1727,10 @@ def cmd_release(argv: list[str]) -> int:
     args = ap.parse_args(argv)
     if args.defer_admission and not args.gate:
         ap.error("--defer-admission requires --gate")
+    if args.sample and not args.gate:
+        ap.error("--sample requires --gate")
+    if args.sample < 0 or args.full < 1:
+        ap.error("--sample takes 0 or more cases, --full 1 or more releases")
     try:
         if args.gate and args.case:
             raise CorpusError("the release gate requires every corpus case")
@@ -1749,7 +1791,7 @@ def cmd_release(argv: list[str]) -> int:
             import state_compat
             gate = state_compat.run(args.corpora, new_corpus=staged, new_builds={b.config: b for b in builds},
                                     new_release=args.tag, cache=cache, jobs=args.jobs, discs=args.discs,
-                                    work=args.cache / args.tag / "gate")
+                                    work=args.cache / args.tag / "gate", sample=args.sample, full=args.full)
             gate.errors.extend(gate.uncovered + gate.left_out)
             m["gate"] = gate.summary()
             print(gate.line())

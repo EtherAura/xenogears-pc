@@ -5,10 +5,11 @@
                                [--no-gpu] [-k SUBSTR] [--list] [--jobs N]
                                [--test-load L]
 
-The tests are the targets port/tests.txt lists (every test executable
-port/CMakeLists.txt declares; its configuration stops when the two differ),
-each built and run as its line says (with -k, the ones it picks only, and the
-game for one that plays it), plus the standalone SPU and CD loader
+The tests are the targets of port/tests.d (one file per test: a new test adds
+its file there and its source) and port/tests.txt, together every test
+executable port/CMakeLists.txt declares (its configuration stops when they
+differ), each built and run as its line says (with -k, the ones it picks only,
+and the game for one that plays it), plus the standalone SPU and CD loader
 tests (port/src/spu/test/build.sh, port/src/cd/test/build.sh). Each runs headless
 (XG_SETTINGS=none, XG_HEADLESS=1, SDL offscreen video and dummy audio) with
 its own scratch directory under build/port_tests/. Only selected tests reset
@@ -305,11 +306,17 @@ EXTRAS = {
         r"battle finish: actor 0 form 1 enemy 2/0 move 6 0 0: ended"),
 }
 
-# The test targets (port/tests.txt, whose header explains it): each target and its words, how this runner
-# runs it (one of KINDS) and "extras" for one a build without the extras lacks. port/CMakeLists.txt stops when
-# its test targets and the list differ; tools/test_port_tests.py fails when the plan below and the list do.
+# The test targets: each target and its words, how this runner runs it (one of KINDS) and "extras" for one a
+# build without the extras lacks. A test is a file of port/tests.d, <target>.cmake, with its words in the line
+# "# test: <how> [extras]" (a new test adds that file and its source, and edits no list: port/CMakeLists.txt,
+# "The port's unit tests"), or a line of port/tests.txt, whose header explains the words. port/CMakeLists.txt
+# stops when its test targets and the two differ; tools/test_port_tests.py fails when the plan below and they do.
 TESTS_LIST = ROOT / "port" / "tests.txt"
+TESTS_DIR = ROOT / "port" / "tests.d"
 KINDS = ("plain", "settings", "planned", "elsewhere")
+# A port/tests.d file's line, as the end of port/CMakeLists.txt checks it, and its call.
+TEST_LINE = re.compile(rf"# test:[ \t]+({'|'.join(KINDS)})([ \t]+extras)?[ \t]*")
+TEST_CALL = re.compile(r"^[ \t]*xg_\w*test\s*\(\s*([^\s()]+)", re.M)  # xg_port_test(<target>, xg_gameplay_test(<target>
 
 
 def read_tests(path: Path = TESTS_LIST) -> dict[str, tuple[str, ...]]:
@@ -326,7 +333,33 @@ def read_tests(path: Path = TESTS_LIST) -> dict[str, tuple[str, ...]]:
     return tests
 
 
-TESTS = read_tests()
+def read_test_files(folder: Path = TESTS_DIR) -> dict[str, tuple[str, ...]]:
+    """port/tests.d's tests, one file each, in their names' order whatever order the folder lists them in."""
+    tests: dict[str, tuple[str, ...]] = {}
+    for path in sorted(folder.glob("*.cmake"), key=lambda p: p.name):
+        text = path.read_text(encoding="utf-8")
+        lines = [x for x in text.splitlines() if x.startswith("# test:")]
+        if len(lines) != 1 or not TEST_LINE.fullmatch(lines[0]):
+            raise ValueError(f"{path}: needs one line '# test: {'|'.join(KINDS)} [extras]'")
+        declared = sorted(set(TEST_CALL.findall(text)))
+        if declared != [path.stem]:
+            raise ValueError(f"{path}: declares {', '.join(declared) or 'no test'}: the file has its target's name, "
+                             f"xg_port_test({path.stem} ...), and declares no other")
+        tests[path.stem] = tuple(lines[0].split()[2:])
+    return tests
+
+
+def all_tests(path: Path = TESTS_LIST, folder: Path = TESTS_DIR) -> dict[str, tuple[str, ...]]:
+    """port/tests.txt's tests in its order, then port/tests.d's in their names'."""
+    tests = read_tests(path)
+    for name, how in read_test_files(folder).items():
+        if name in tests:
+            raise ValueError(f"{folder / name}.cmake: {name} is a line of {path} too: keep one of the two")
+        tests[name] = how
+    return tests
+
+
+TESTS = all_tests()
 # Tests that take no arguments (plan() may run them with some as well).
 PLAIN = [t for t, how in TESTS.items() if how[0] == "plain"]
 # Settings tests: DIR check, then DIR write and DIR read in a fresh DIR.
@@ -818,7 +851,7 @@ class Runner:
         self.run("padtest-script-malformed-mask", b / "pad_profiletest", d, "script-malformed-mask",
                  target="pad_profiletest")
         for mode in ("script-port2-only", "script-empty", "script-eof-complete", "script-eof-incomplete",
-                     "touch-restore", "log-state-restore", "log-first-poll"):
+                     "touch-restore", "touch-sampling", "log-state-restore", "log-first-poll"):
             name = f"padtest-{mode}"
             self.run(name, b / "pad_profiletest", self.scratch(name, name), mode, target="pad_profiletest")
         d = self.scratch("pad_replay_missed", "pad_profiletest-replay-missed")
@@ -1133,7 +1166,7 @@ class Picked(Runner):
 
 
 def targets(build: Path, pattern: str | None = None) -> list[str]:
-    """The CMake targets this runner builds: every test of port/tests.txt (the extras' in a build with
+    """The CMake targets this runner builds: every test of TESTS (the extras' in a build with
     them), the ones other tools run too, and the game; with -k's pattern, what the tests it picks run."""
     extras = build_extras(build)
     names = {t for t, how in TESTS.items() if extras or "extras" not in how}
@@ -1142,7 +1175,8 @@ def targets(build: Path, pattern: str | None = None) -> list[str]:
     known = set(re.findall(r"^(\w+):", help_, re.M))
     missing = sorted(names - known)
     if missing:
-        print("port-tests: port/tests.txt names targets the build lacks (configure it again): " + " ".join(missing))
+        print("port-tests: port/tests.txt and port/tests.d name targets the build lacks (configure it again): " +
+              " ".join(missing))
     # The game itself, for the EXTRAS runs (a default target, so 'help' leaves it out).
     if pattern is None:
         return sorted(names & known) + ["xenogears"]

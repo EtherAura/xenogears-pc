@@ -689,6 +689,16 @@ static const Item NEW_TARBALL[] = {
 };
 #define TARBALL_NAME "xenogears-pc-2026.12.03.0-linux-x86_64.tar.gz"
 
+/* The Steam Deck's archive (packaging/steamdeck_release.py): the same files, an SDL of its own, and its name. */
+#define NEW_DECK_RELEASE NEW_TARBALL_RELEASE "platform=steamdeck-x86_64\n"
+static const Item NEW_DECK[] = {
+    {"xenogears-pc-2026.12.03.0-steamdeck-x86_64/", NULL, 0, '5'},
+    {"xenogears-pc-2026.12.03.0-steamdeck-x86_64/bin/xenogears", "new game", 1, 0},
+    {"xenogears-pc-2026.12.03.0-steamdeck-x86_64/lib/libSDL3.so.0", "new library", 0, 0},
+    {"xenogears-pc-2026.12.03.0-steamdeck-x86_64/share/xenogears-pc/release.txt", NEW_DECK_RELEASE, 0, 0},
+};
+#define DECK_NAME "xenogears-pc-2026.12.03.0-steamdeck-x86_64.tar.gz"
+
 static int unchanged(void) {
     return textIs("copy/bin/xenogears", "old game") && textIs("copy/share/doc/xenogears-pc/COPYING", "old licence") &&
            !there("copy/bin/xenogears.new") && !there("copy/bin/xenogears-enhanced") && !there("pref/update/files.txt") &&
@@ -729,6 +739,28 @@ static void installTests(void) {
     CHECK(textIs("copy/bin/xenogears", "new game"));
 
     CHECK(st.date == MADE); /* the manifest's date, kept once READY (updateInstallVBlank) */
+
+    /* The Steam Deck's copy takes its own archive, library and all, and neither copy takes the other's. */
+    tarballCopy(&p);
+    snprintf(p.own, sizeof p.own, "steamdeck-x86_64");
+    snprintf(p.platform, sizeof p.platform, "%s", p.own);
+    writeText("copy/lib/libSDL3.so.0", "old library");
+    serve("2026.12.03.0", "tarball", "steamdeck-x86_64", DECK_NAME, targz(NEW_DECK, 4, NULL));
+    CHECK(updateInstallPrepare(&p, &st) && updateInstallSwap(&p, why, sizeof why));
+    CHECK(textIs("copy/bin/xenogears", "new game") && textIs("copy/lib/libSDL3.so.0", "new library"));
+    CHECK(textIs("copy/share/xenogears-pc/release.txt", NEW_DECK_RELEASE));
+    tarballCopy(&p);
+    snprintf(p.own, sizeof p.own, "steamdeck-x86_64");
+    snprintf(p.platform, sizeof p.platform, "%s", p.own);
+    serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
+    CHECK(!updateInstallPrepare(&p, &st) && strstr(st.why, "has no tarball for steamdeck-x86_64") != NULL && unchanged());
+    serve("2026.12.03.0", "tarball", "steamdeck-x86_64", DECK_NAME, targz(NEW_TARBALL, 5, NULL));
+    CHECK(!updateInstallPrepare(&p, &st) && strstr(st.why, "is for any system, not steamdeck-x86_64") != NULL);
+    CHECK(unchanged());
+    tarballCopy(&p);
+    serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_DECK, 4, NULL));
+    CHECK(!updateInstallPrepare(&p, &st) && strstr(st.why, "is for steamdeck-x86_64, not any system") != NULL);
+    CHECK(unchanged());
 
     /* A stale .old from an earlier install: removed by the swap, so .old holds the version just replaced. */
     tarballCopy(&p);

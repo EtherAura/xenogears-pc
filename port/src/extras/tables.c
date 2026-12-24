@@ -415,24 +415,16 @@ static int isName(const char* s) {
 static void readWorldConfig(XgDisc* d, int config, int region) {
     int size;
     uint8_t* a = tablesReadLzss(d, WORLD_DIR, WORLD_FIRST + WORLD_STEP * config + 1, &size);
-    if (a == NULL || size < 0x30) {
-        free(a);
-        return;
-    }
-    uint32_t locations = tablesRd32(a + 4);
-    uint32_t text = tablesRd32(a + 0x1C);
-    if (locations + 8 > (uint32_t)size || text + 8 > (uint32_t)size) {
+    uint32_t text, lists[4];
+    if (a == NULL || !xgWorldExitLists(a, size, &text, lists)) {
         free(a);
         return;
     }
     /* The text bank: a u16 count less one, then u16 offsets from its start
      * (getDialogParamPointer reads entry i at +4 + 2i). */
     int texts = tablesRd16(a + text) + 1;
-    const uint8_t* loc = a + locations;
-    uint32_t groups = tablesRd32(loc + 4);
-    for (int g = 0; g < 4 && locations + groups + 16 <= (uint32_t)size; g++) {
-        uint32_t at = locations + tablesRd32(loc + groups + 4 * g);
-        for (; at + 16 <= (uint32_t)size; at += 16) {
+    for (int g = 0; g < 4; g++) {
+        for (uint32_t at = lists[g]; at + 16 <= (uint32_t)size; at += 16) {
             int16_t field = (int16_t)tablesRd16(a + at + 8);
             int textIndex = (int16_t)tablesRd16(a + at + 0xC);
             int type = (int16_t)tablesRd16(a + at + 0xE);

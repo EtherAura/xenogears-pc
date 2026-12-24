@@ -42,8 +42,10 @@ int xgBattleAbilityNumber(int file, int count);
  * op 01 writes field m1 of the current battleScriptContext and completes
  * it when the field is m0; 02, 3D and 52 write fields without completing;
  * a guard (80..EF) runs its block, FF/FD ends the run). A turn is the
- * script's unguarded actions plus one guarded block's. */
-#define XG_TURN_ACTIONS 24
+ * script's unguarded actions plus one guarded block's; each block starts
+ * from the fields written before its first guard, not from those another
+ * block left. */
+#define XG_TURN_ACTIONS 31 /* battleScriptContext[32], whose last stays empty to end the turn */
 typedef struct {
     int script;                           /* 0 the enemy's turn, 2 when attacked, 3 after the party's turn */
     int count;                            /* actions, battleScriptContext entries (m0 kind .. m6 target mask) */
@@ -69,8 +71,10 @@ enum {
 int xgBattleActionPlays(const uint8_t action[8], int variable);
 /* The distinct turns of type `type` in a set's script file (0D/2+2n) that
  * play (every action does, at least one is an attack or ability or
- * animation), at most `max`; `found` (may be NULL) gets every turn seen,
- * playable or not. -1: not a set file or no such type. */
+ * animation), at most `max`; `found` (may be NULL) gets every turn with an
+ * attack, ability or animation, playable or not, repeats too. A turn of
+ * more than XG_TURN_ACTIONS actions (state changes count) is found but not
+ * listed. -1: not a set file or no such type. */
 int xgBattleTurns(const uint8_t *set, int size, int type, XgBattleTurn *out, int max, int *found);
 
 #ifdef __cplusplus

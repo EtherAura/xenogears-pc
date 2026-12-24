@@ -972,6 +972,29 @@ int xgBattlingKeysCheck(const uint8_t* d, int size, int i) {
     return 1;
 }
 
+/* ---- world map archives --------------------------------------------------------------------- */
+
+int xgWorldExitLists(const uint8_t* a, int size, uint32_t* text, uint32_t lists[4]) {
+    if (size < 0x30) {
+        return 0;
+    }
+    /* In 64 bits: the sums must not wrap back into the data. */
+    uint64_t end = (uint64_t)size, locations = rd32(a + 4), bank = rd32(a + 0x1C);
+    if (locations + 8 > end || bank + 8 > end) {
+        return 0;
+    }
+    uint64_t groups = locations + rd32(a + locations + 4);
+    if (groups + 16 > end) {
+        return 0;
+    }
+    *text = (uint32_t)bank;
+    for (int g = 0; g < 4; g++) {
+        uint32_t at = (uint32_t)locations + rd32(a + groups + 4 * g); /* in 32 bits: it may lead back */
+        lists[g] = at > (uint32_t)size - 16 ? (uint32_t)size : at;
+    }
+    return 1;
+}
+
 /* ---- sound ---------------------------------------------------------------------------------- */
 
 int xgWdsPresets(const uint8_t* d, int size) {

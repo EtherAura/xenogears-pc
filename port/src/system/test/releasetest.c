@@ -215,6 +215,22 @@ int main(void) {
     CHECK(!releaseUpdatesItself(RELEASE_GENTOO) && !releaseUpdatesItself(RELEASE_DEV));
     CHECK(!releaseUpdatesItself(RELEASE_FREEBSD));
 
+    /* An archive made for one system: its platform=, the last one, or none when it is no name. */
+    char platform[32];
+    releaseParsePlatform("version=2026.12.03.0\nkind=tarball\nplatform=steamdeck-x86_64\n", platform, sizeof platform);
+    CHECK(strcmp(platform, "steamdeck-x86_64") == 0);
+    releaseParsePlatform("platform=one\n platform = steamdeck-x86_64 \r\n", platform, sizeof platform);
+    CHECK(strcmp(platform, "steamdeck-x86_64") == 0);
+    releaseParsePlatform("version=2026.11.26\nkind=tarball\n", platform, sizeof platform);
+    CHECK(platform[0] == '\0');
+    static const char* const noNames[] = {"platform=\n", "platform=Steam Deck\n", "platform=../x\n",
+                                          "platform=a-name-longer-than-the-manifest-holds\n", "#platform=x\n"};
+    for (size_t i = 0; i < SDL_arraysize(noNames); i++) {
+        snprintf(platform, sizeof platform, "left over");
+        releaseParsePlatform(noNames[i], platform, sizeof platform);
+        CHECK(platform[0] == '\0');
+    }
+
     /* This process's release: the file XG_RELEASE_FILE names (the working folder is the test's own). */
     const char* path = "releasetest-release.txt";
     const char* text = "# xenogears-pc\nversion=2026.11.26\nkind=tarball\nsetup=20261207172101\n";
@@ -224,10 +240,16 @@ int main(void) {
     setVar("XG_RELEASE_FILE", path);
     setVar("XG_APP_VERSION", NULL);
     CHECK(strcmp(releaseVersion(), "2026.11.26") == 0);
-    CHECK(releaseKind() == RELEASE_TARBALL);
+    CHECK(releaseKind() == RELEASE_TARBALL && releasePlatform()[0] == '\0');
     CHECK(strcmp(releaseFilePath(), path) == 0);
     CHECK(strcmp(releaseSetupRequest(), "20261207172101") == 0);
     CHECK(strcmp(stateAppVersion(), "2026.11.26") == 0);
+    releaseLog();
+    static const char deck[] = "version=2026.12.300\nrelease=2026.12.03.0\nkind=tarball\nplatform=steamdeck-x86_64\n";
+    CHECK(writeFile(path, deck, sizeof deck - 1));
+    releaseForget();
+    CHECK(releaseKind() == RELEASE_TARBALL && strcmp(releasePlatform(), "steamdeck-x86_64") == 0);
+    CHECK(strcmp(releaseVersion(), "2026.12.03.0") == 0);
     releaseLog();
     /* A file that names no release still carries the request. */
     const char* bare = "setup=20261207172102\n";

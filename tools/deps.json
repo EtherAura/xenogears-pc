@@ -4,7 +4,7 @@
     "file": "SDL3-3.4.22.tar.gz",
     "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz",
     "sha256": "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427",
-    "for": "the Windows build's SDL3.dll (tools/build_sdl3_mingw.sh)"
+    "for": "the Windows build's SDL3.dll (tools/build_sdl3_mingw.sh) and the Steam Deck download's libSDL3.so.0 (packaging/build-steamdeck-libs.sh)"
   },
   "glslang": {
     "version": "1.4.363.0",
@@ -18,7 +18,7 @@
     "file": "dav1d-1.5.5.tar.xz",
     "url": "https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz",
     "sha256": "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e",
-    "for": "the Windows build's AV1 movie videos (tools/build_dav1d_mingw.sh)"
+    "for": "the AV1 movie videos of the Windows build (tools/build_dav1d_mingw.sh) and of the Steam Deck download (packaging/build-steamdeck-libs.sh)"
   },
   "vulkan-validation-android": {
     "version": "1.4.363.1",

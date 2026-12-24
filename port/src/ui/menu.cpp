@@ -970,7 +970,7 @@ void smoothScrollBegin() {
         float view = w->SizeFull.y - w->ScrollbarSizes.y;
         float want = w->ScrollTarget.y - w->ScrollTargetCenterRatio.y * view;
         // The wheel: a step on from where it is going, not from where it is.
-        if (io.MouseWheel != 0.0f) want = smooth.target + (want - w->Scroll.y);
+        if (io.MouseWheel != 0.0f && GImGui->WheelingWindow == w) want = smooth.target + (want - w->Scroll.y);
         smooth.target = fmaxf(0.0f, fminf(want, w->ScrollMax.y));
         w->ScrollTarget.y = FLT_MAX;
         w->ScrollTargetCenterRatio.y = 0.0f;
@@ -2289,6 +2289,31 @@ void cancelScrollClick() {
         ImGui::ClearActiveID();
 }
 
+ImGuiID topPopupId() {
+    const auto& stack = GImGui->OpenPopupStack;
+    return stack.empty() ? 0 : stack.back().PopupId;
+}
+
+// NewFrame routes wheel events before we draw. Release both the window
+// and its wheel keys so the very next notch can follow the pointer.
+void releaseWheel() {
+    ImGuiContext& g = *GImGui;
+    if (ImGuiWindow* owner = g.WheelingWindow) {
+        // A modal closed while drawing is still in the next frame's hit test.
+        if (owner->Active && (owner->Flags & ImGuiWindowFlags_Popup) &&
+            !ImGui::IsPopupOpen(owner->PopupId, ImGuiPopupFlags_AnyPopupLevel))
+            owner->Flags |= ImGuiWindowFlags_NoMouseInputs;
+        for (ImGuiKey key : {ImGuiKey_MouseWheelX, ImGuiKey_MouseWheelY}) {
+            if (ImGui::GetKeyOwner(key) == owner->ID) ImGui::SetKeyOwner(key, ImGuiKeyOwner_NoOwner);
+        }
+    }
+    g.WheelingWindow = nullptr;
+    g.WheelingWindowRefMousePos = g.IO.MousePos;
+    g.WheelingWindowReleaseTimer = 0.0f;
+    g.WheelingWindowStartFrame = g.WheelingWindowScrolledFrame = -1;
+    g.WheelingWindowWheelRemainder = g.WheelingAxisAvg = ImVec2();
+}
+
 void frame(SDL_Window* window) {
     if (extrasJukeboxTick) extrasJukeboxTick();
     for (ImDrawList* list : projectedLists) IM_DELETE(list);
@@ -2366,6 +2391,7 @@ void frame(SDL_Window* window) {
                            !st.naming &&
                            settingsPageKeys() && settingsPagingAllowed() && GImGui->NavWindow == pagePane;
     settingsPaging.reserve(pageFocus ? pagePane : nullptr);
+    const ImGuiID popup = topPopupId();
     ImGui::NewFrame();
     cancelScrollClick();
     skin::beginFrame();
@@ -2397,6 +2423,7 @@ void frame(SDL_Window* window) {
     sounds();
     skin::endFrame(st.listWindow);
     ImGui::Render();
+    if (topPopupId() != popup) releaseWheel();
     ImDrawData* data = ImGui::GetDrawData();
     for (int i = 0; i < data->CmdLists.Size; i++) {
         ImDrawList* original = data->CmdLists[i];

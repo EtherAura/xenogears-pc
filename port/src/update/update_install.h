@@ -62,7 +62,8 @@ typedef struct {
     char downloads[1024]; /* where the asset goes, ending in a separator */
     ReleaseKind kind;
     char version[16];
-    char platform[32];
+    char platform[32];    /* what the manifest lists this copy's archive under */
+    char own[32];         /* release.txt's platform= where the archive is one system's own (release.h), else "" */
     char base[512];       /* the manifest's folder (updateBaseUrl) */
     char fallback[512];   /* asked when base has no answer (updateFallbackUrl); "": none */
     UpdateFetch fetch;

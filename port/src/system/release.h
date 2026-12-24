@@ -40,6 +40,17 @@
  * and release=, when given, is the version, with version= its legacy form
  * (releaseLegacyVersion) or the file names no release.
  *
+ * The Steam Deck's archive (packaging/steamdeck_release.py: the Linux
+ * tarball's files, and SDL3 and dav1d in lib/) is a tarball too, and says
+ * which one, so that its updater takes the next Steam Deck archive and not the
+ * other tarball, which does not start there:
+ *
+ *   platform=steamdeck-x86_64
+ *
+ * It is the platform the update manifest lists the archive under. The updaters
+ * of the releases before it refuse a whole manifest that names a kind they do
+ * not know, so the archive has no kind of its own.
+ *
  * The Windows setup adds setup=<the time it ran> when the player ticked its
  * "Setup screen at the next start": the game then opens its setup screen once
  * (main.c, settings.ini setup_request_seen). Every setup writes the file anew,
@@ -68,6 +79,8 @@ typedef enum {
 /* The release's version ("2026.11.26"), or "" for a development build. */
 const char* releaseVersion(void);
 ReleaseKind releaseKind(void);
+/* The release file's platform= ("steamdeck-x86_64"), or "" for none: the build's own (updatePlatform). */
+const char* releasePlatform(void);
 /* The file read (or looked for), for messages; "" on Android. */
 const char* releaseFilePath(void);
 /* The setup's request to open the setup screen at the next start: its setup= (at most 31 characters), or "" for
@@ -75,6 +88,8 @@ const char* releaseFilePath(void);
 const char* releaseSetupRequest(void);
 /* A release file's setup=, the last one (at most size - 1 characters, else none); "" when it has none. */
 void releaseParseSetupRequest(const char* text, char* out, size_t size);
+/* A release file's platform=, the last one: lower-case letters, digits, _ and - (at most size - 1); else "". */
+void releaseParsePlatform(const char* text, char* out, size_t size);
 /* The word release.txt spells it with ("tarball"; "dev" for a development build). The menu has the
  * titles for people (port/src/ui/sections.cpp, translated). */
 const char* releaseKindName(ReleaseKind kind);
