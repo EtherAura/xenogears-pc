@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import crash_symbols as crash  # noqa: E402
 
 CC = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+IMAGE_ID = "3db1efc682d7407aa9d4e251bec69c53"
 BUILD_ID = "0123456789abcdef0123456789abcdef01234567"
 MAP_VERSION = "0000.00.0"
 SOURCE = """\
@@ -35,7 +36,7 @@ REPORT = """\
 xenogears log: process 7, started {started}
 xenogears: 2026.12.23.1 (tarball), JP, the Enhanced engine, Linux
 a message with #00 pc 10  xenogears in it
-xenogears: the game crashed: SIGSEGV (a bad memory access) at address 0x0, on the game's thread
+xenogears: the game crashed: {reason}, on the game's thread
     {version} ({kind}), US, the Original engine, {system}
     showing: field, field 14, vblank 900, 16 s after the start
 {calls}xenogears: the end of the crash
@@ -43,7 +44,10 @@ xenogears: the game crashed: SIGSEGV (a bad memory access) at address 0x0, on th
 
 
 def report(calls, version="2026.12.24.0", kind="zip", system="Windows"):
-    return REPORT.format(started=STARTED, version=version, kind=kind, system=system, calls="".join(f"    {c}\n" for c in calls))
+    reason = ("exception 0xc0000005 (access violation) reading 0x0" if system == "Windows"
+              else "SIGSEGV (a bad memory access) at address 0x0")
+    return REPORT.format(started=STARTED, version=version, kind=kind, system=system, reason=reason,
+                         calls="".join(f"    {c}\n" for c in calls))
 
 
 def elf_executable(sections, symbols):
@@ -174,6 +178,63 @@ class CrashSymbols(unittest.TestCase):
         expected = report([f"{first} (old+0xffff)", past], version=MAP_VERSION)
         self.assertEqual(self.run_tool("name", crashed, "--symbols", self.names), (0, expected, ""))
 
+    def test_symbol_map_round_trip(self):
+        path = self.folder / "symbols.txt.gz"
+        found = [(0x1020, 4, "a name with spaces"), (0x1010, 0, "")]
+        for build_id in ("", "aB1"):
+            with self.subTest(build_id=build_id):
+                crash.write(path, build_id, found)
+                self.assertEqual(crash.read(path), (build_id, found))
+
+    def test_read_preserves_file_errors(self):
+        path = self.folder / "missing.txt.gz"
+        with self.assertRaises(FileNotFoundError) as caught:
+            crash.read(path)
+        self.assertEqual(caught.exception.filename, str(path))
+
+    def test_damaged_kept_symbols(self):
+        crash.keep(MAP_VERSION, self.names, {"windows": self.windows})
+        path = self.names / MAP_VERSION / "windows.txt.gz"
+        crashed = self.folder / "last-crash.log"
+        call = "#00 pc 1041  xenogears.exe"
+        crashed.write_text(report([call], version=MAP_VERSION))
+        expected = report([f"{call} (gameStart+0x1)"], version=MAP_VERSION)
+        self.assertEqual(self.run_tool("name", crashed, "--symbols", self.names), (0, expected, ""))
+
+        packed = path.read_bytes()
+        deflate = bytearray(packed)
+        deflate[10] |= 6  # reserved block type
+        checksum = bytearray(packed)
+        checksum[-8] ^= 1  # first byte of the gzip CRC
+        data = gzip.decompress(packed)
+        header, rows = data.split(b"\n", 1)
+        prefix = f"crash_symbols.py: {path}: "
+        for damage, contents in (
+                ("not gzip", data),
+                ("truncated gzip", packed[:-1]),
+                ("corrupt deflate", deflate),
+                ("bad checksum", checksum),
+                ("invalid UTF-8", gzip.compress(data.replace(b"gameStart", b"\xff"))),
+                ("empty file", b""),
+                ("empty gzip", gzip.compress(b"")),
+                ("missing prefix", gzip.compress(b"-\n" + rows)),
+                ("empty build ID", gzip.compress(b"build-id \n" + rows)),
+                ("non-hex build ID", gzip.compress(b"build-id 1g\n" + rows)),
+                ("header only", gzip.compress(header + b"\n")),
+                ("short row", gzip.compress(data + b"1100 10\n")),
+                ("bad address", gzip.compress(data + b"xx 10 name\n")),
+                ("bad size", gzip.compress(data + b"1100 xx name\n"))):
+            with self.subTest(damage=damage):
+                path.write_bytes(contents)
+                code, out, err = self.run_tool("name", crashed, "--symbols", self.names)
+                self.assertEqual(code, 1)
+                self.assertEqual(out, "")
+                self.assertEqual(len(err.splitlines()), 1)
+                self.assertTrue(err.startswith(prefix), err)
+                self.assertEqual(err.count(str(path)), 1)
+                self.assertTrue(err[len(prefix):].strip(), err)
+                self.assertNotIn("Traceback", err)
+
     def test_linux_functions(self):
         build_id, found = crash.functions(self.linux())
         self.assertEqual(build_id, BUILD_ID)
@@ -237,14 +298,48 @@ class CrashSymbols(unittest.TestCase):
         why = f"crash_symbols.py: another build than the one with these names ({BUILD_ID})\n"
         self.check_report(exe, "Linux", other, other + why)
 
-    def test_a_development_build(self):
-        """Its own names stay; --exe names what it could not."""
-        text = report(["#00 pc 0000000000001093  xenogears.exe", "#01 pc 0000000000001041  xenogears.exe (kept+0x7)"])
-        text = text.replace("    2026.12.24.0 (zip)", "    a development build (3db1efc6)")
-        self.assertIn("(a_function_with_a_long_name+0x13)\n", crash.name_report(text, None, self.windows))
-        self.assertIn("(kept+0x7)\n", crash.name_report(text, None, self.windows))
-        self.assertTrue(crash.name_report(text, self.names, None).startswith(text))
-        self.assertIn("crash_symbols.py: the report states no release", crash.name_report(text, self.names, None))
+    def check_development(self, exe, system, calls, named):
+        text = report(calls, "a development build", IMAGE_ID, system)
+        expected = report(named, "a development build", IMAGE_ID, system)
+        crashed = self.folder / "last-crash.log"
+        crashed.write_text(text)
+        self.assertEqual(self.run_tool("name", crashed, "--exe", exe), (0, expected, ""))
+        self.names.mkdir()
+        why = ("crash_symbols.py: the report states no release "
+               "(use --exe with this build's executable if it still has its names)\n")
+        self.assertEqual(self.run_tool("name", crashed, "--symbols", self.names), (0, text + why, ""))
+
+    def test_windows_development_build(self):
+        first = "#00 pc 0000000000001093  xenogears.exe"
+        caller = "#01 pc 0000000000001041  xenogears.exe"
+        library = "#02 pc 0000000000001024  kernel32.dll"
+        self.check_development(self.windows, "Windows", [first, caller, library],
+                               [f"{first} (a_function_with_a_long_name+0x13)", f"{caller} (gameStart+0x1)", library])
+
+    def test_freebsd_development_build(self):
+        exe = self.linux()  # A host-linked ELF file for the FreeBSD report.
+        at = next(at for at, _, name in crash.functions(exe)[1] if name == "crashHere")
+        call = f"#00 pc {at + 2:016x}  xenogears"
+        library = f"#01 pc {at:016x}  libc.so.7 (BuildId: {'ab' * 20})"
+        self.check_development(exe, "FreeBSD", [f"{call} (BuildId: {BUILD_ID})", library],
+                               [f"{call} (crashHere+0x2) (BuildId: {BUILD_ID})", library])
+
+    def test_freebsd_development_build_without_a_build_id(self):
+        exe = self.folder / "xenogears"
+        exe.write_bytes(elf_executable([(0x1000, 0x100)], [("gameStart", 1, 0x1040, 8)]))
+        call = "#00 pc 0000000000001041  xenogears"
+        library = "#01 pc 0000000000001043  libc.so.7"
+        self.check_development(exe, "FreeBSD", [call, library], [f"{call} (gameStart+0x1)", library])
+
+    def test_linux_development_build(self):
+        exe = self.linux()
+        at = {name: pc for pc, _, name in crash.functions(exe)[1]}
+        # A name different from the executable's makes an overwrite visible.
+        kept = f"#00 pc {at['crashHere'] + 7:016x}  xenogears (kept+0x7) (BuildId: {BUILD_ID})"
+        call = f"#01 pc {at['main'] + 2:016x}  xenogears"
+        library = f"#02 pc 0000000000027099  libc.so.6 (__libc_start_main) (BuildId: {'cd' * 20})"
+        self.check_development(exe, "Linux", [kept, f"{call} (BuildId: {BUILD_ID})", library],
+                               [kept, f"{call} (main+0x2) (BuildId: {BUILD_ID})", library])
 
     def test_a_version_without_names(self):
         text = report(["#00 pc 0000000000001093  xenogears.exe"], version="2026.12.25.0")

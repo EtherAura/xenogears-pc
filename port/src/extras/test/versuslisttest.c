@@ -13,10 +13,12 @@
 static int checks;
 #include "test/check.h"
 
-#define TABLE_COUNT 2
+#define TABLE_COUNT 3
 static uint8_t tables[TABLE_COUNT][16 * 0x20];
 static char discToken;
 static int opened, closed;
+static int dirFiles;        /* the file count xgDiscDirFiles returns */
+static int calls, lastFile; /* xgDiscFileEntry's calls and the last file asked for */
 
 const char* cdSwapPath(int which) {
     (void)which;
@@ -35,9 +37,16 @@ int xgDiscNumber(const XgDisc* d) {
     (void)d;
     return 2;
 }
-/* Tables 0 and 1 are files 7 and 8 of directory 0x23; the rest are missing. */
+int xgDiscDirFiles(const XgDisc* d, int dir) {
+    (void)d;
+    return dir == 0x23 ? dirFiles : 0;
+}
+/* Tables 0 to 2 are files 7 to 9 of directory 0x23; the rest are missing. As
+ * on a disc, a file past the directory's count is found all the same. */
 int xgDiscFileEntry(const XgDisc* d, int dir, int file) {
     (void)d;
+    calls++;
+    lastFile = file;
     if (dir != 0x23 || file < 7 || file >= 7 + TABLE_COUNT) return -1;
     return file - 7;
 }
@@ -84,6 +93,38 @@ static const XgVersusFormation* find(const XgVersusFormation* l, int n, int tabl
     return NULL;
 }
 
+/* The list's order: by table, then config. */
+static int inOrder(const XgVersusFormation* l, int n) {
+    for (int i = 1; i < n; i++) {
+        if (l[i].table * 16 + l[i].config <= l[i - 1].table * 16 + l[i - 1].config) return 0;
+    }
+    return 1;
+}
+
+/* A directory of `files` files read in one step: `reads` tables asked for, the
+ * last one file `last`, and `formations` listed. 1 on a failure. */
+static int directoryCase(int files, int reads, int last, int formations) {
+    dirFiles = files;
+    calls = lastFile = 0;
+    XgVersusScan* s = xgVersusScanBegin();
+    CHECK(s != NULL);
+    CHECK(xgVersusScanProgress(s) == (reads > 0 ? 0.0 : 1.0));
+    CHECK(xgVersusScanStep(s, 1000));
+    CHECK(xgVersusScanProgress(s) == 1.0);
+    CHECK(calls == reads);
+    CHECK(lastFile == last);
+    XgVersusFormation* l = NULL;
+    int n = xgVersusScanResult(s, &l);
+    xgVersusScanFree(s);
+    CHECK(closed == opened);
+    CHECK(n == formations);
+    CHECK(inOrder(l, n));
+    const XgVersusFormation* f = find(l, n, 2, 0);
+    CHECK(formations == 0 ? f == NULL : f != NULL && f->set == 2 && !strcmp(f->label, "Delta"));
+    free(l);
+    return 0;
+}
+
 int main(void) {
     /* every config empty unless set: all slots 0xFF */
     for (int t = 0; t < TABLE_COUNT; t++) {
@@ -103,21 +144,29 @@ int main(void) {
     config(1, 0, 1, 0, pair, 3); /* table 0's config 2 again: kept once */
     config(1, 1, 2, 0, pair, 3); /* the same enemies in another set: its own */
     config(1, 2, 1, 0x21, pair, 3);
+    config(2, 0, 2, 0, alpha, 1);
 
+    /* Tables 0 and 1 are the directory's; file 9 is the next directory's. */
+    dirFiles = 8;
     XgVersusScan* s = xgVersusScanBegin();
     CHECK(s != NULL && opened == 1);
     CHECK(xgVersusScanDisc(s) == 2);
     CHECK(xgVersusScanProgress(s) == 0.0);
     CHECK(!xgVersusScanStep(s, 1));
     CHECK(xgVersusScanProgress(s) > 0.0 && xgVersusScanProgress(s) < 1.0);
+    CHECK(xgVersusScanProgress(s) == 0.5);
     int steps = 0;
     while (!xgVersusScanStep(s, 64)) steps++;
     CHECK(steps < 8 && xgVersusScanProgress(s) == 1.0);
+    CHECK(steps == 0); /* the second step was the last */
+    CHECK(calls == 2 && lastFile == 8);
     XgVersusFormation* l = NULL;
     int n = xgVersusScanResult(s, &l);
     xgVersusScanFree(s);
     CHECK(closed == 1);
     CHECK(n == 8);
+    CHECK(inOrder(l, n));
+    CHECK(find(l, n, 2, 0) == NULL);
 
     CHECK(find(l, n, 0, 0) == NULL);
     CHECK(find(l, n, 0, 1) == NULL);
@@ -141,6 +190,13 @@ int main(void) {
     /* A count with no room: the label ends with the whole name, no partial count. */
     CHECK((f = find(l, n, 0, 7)) != NULL && !strcmp(f->label, LONG_A ", " LONG_B ", Cccccccccccc"));
     free(l);
+
+    if (directoryCase(9, 3, 9, 9)) return 1;
+    if (directoryCase(52, 46, 52, 9)) return 1;
+    if (directoryCase(259, 253, 259, 9)) return 1;
+    if (directoryCase(300, 253, 259, 9)) return 1; /* no table past 252 */
+    if (directoryCase(6, 0, 0, 0)) return 1;       /* no tables */
+    if (directoryCase(0, 0, 0, 0)) return 1;
 
     printf("Versus list: %d checks passed\n", checks);
     return 0;

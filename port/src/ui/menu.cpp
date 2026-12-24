@@ -161,6 +161,12 @@ struct State {
     unsigned long quietUntil; // no cursor sound for a move before this frame (something else sounded)
     ImVec2 mouse = ImVec2(-FLT_MAX, -FLT_MAX);
     bool emulatedMouse; // the last accepted pointer input came from touch or a script
+    struct {
+        SDL_WindowID window;
+        SDL_FingerID finger;
+        bool awaitingFinger; // SDL sends the touch mouse press before its finger down
+        bool scrollbar = false;
+    } touch;
     ImRect pane;
     ImDrawList* paneDrawList;
     unsigned long frames;
@@ -713,8 +719,33 @@ void feedButtons(bool quiet) {
     io.AddKeyAnalogEvent(ImGuiKey_GamepadRStickDown, stick > 0, stick > 0 ? stick : 0.0f);
 }
 
+// A cancelled touch can lose its mouse up. Release it in the SDL backend too.
+void cancelMenuTouch() {
+    if (!st.touch.window) return;
+    SDL_Event up{};
+    up.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    up.button.windowID = st.touch.window;
+    up.button.which = SDL_TOUCH_MOUSEID;
+    up.button.button = SDL_BUTTON_LEFT;
+    ImGui_ImplSDL3_ProcessEvent(&up);
+    st.touch = {};
+
+    // A quick cancellation can arrive before ImGui has applied the press.
+    ImGuiContext& g = *GImGui;
+    for (int i = g.InputEventsQueue.Size - 1; i >= 0; --i) {
+        ImGuiInputEvent& e = g.InputEventsQueue[i];
+        if (e.Type == ImGuiInputEventType_MouseButton && e.MouseButton.MouseSource == ImGuiMouseSource_TouchScreen &&
+            e.MouseButton.Button == ImGuiMouseButton_Left && e.MouseButton.Down) {
+            g.InputEventsQueue.erase(&e);
+            return;
+        }
+    }
+    if (g.ActiveIdSource == ImGuiInputSource_Mouse && g.IO.MouseDown[ImGuiMouseButton_Left]) ImGui::ClearActiveID();
+}
+
 // Extras took the window's events, including releases that F1 never saw.
 void restoreInputAfterExtras() {
+    cancelMenuTouch();
     ImGuiIO& io = ImGui::GetIO();
     io.ClearEventsQueue();
     io.ClearInputKeys();
@@ -1805,6 +1836,23 @@ void endPane(ImGuiWindow* content, float u) {
     st.contentId = ImGui::GetItemID();
 }
 
+void captureScrollbarTouch() {
+    if (!ImGui::IsItemActivated() || ImGui::GetIO().MouseSource != ImGuiMouseSource_TouchScreen) return;
+
+    // ImGui applies the press before its wheel events. Drop those already queued
+    // up to the release, after which st.touch may belong to another finger.
+    auto& queue = GImGui->InputEventsQueue;
+    for (int i = 0; i < queue.Size;) {
+        ImGuiInputEvent& e = queue[i];
+        if (e.Type == ImGuiInputEventType_MouseButton && e.MouseButton.Button == ImGuiMouseButton_Left) return;
+        if (e.Type == ImGuiInputEventType_MouseWheel && e.MouseWheel.MouseSource == ImGuiMouseSource_TouchScreen)
+            queue.erase(&e);
+        else
+            ++i;
+    }
+    st.touch.scrollbar = true;
+}
+
 // The pane's scroll bar: the thumb as long as the part shown, where it is; the mouse may drag it
 // or click the track.
 void paneScrollBar(const ImRect& pane, ImGuiWindow* content, float u) {
@@ -1824,6 +1872,7 @@ void paneScrollBar(const ImRect& pane, ImGuiWindow* content, float u) {
         ImGui::InvisibleButton("##scroll", ImVec2(8 * u, trackH));
         ImGui::PopItemFlag();
         if (ImGui::IsItemActive()) {
+            captureScrollbarTouch();
             // The thumb's middle follows the mouse.
             float at = (io.MousePos.y - pane.Min.y - 8 * u - thumbH / 2) / fmaxf(1.0f, inner - thumbH);
             ImGui::SetScrollY(content, fminf(1.0f, fmaxf(0.0f, at)) * maxScroll);
@@ -2228,6 +2277,18 @@ void sounds() {
                       st.lastNav, st.playsSeen, st.quietUntil);
 }
 
+// ImGui can process the touch press, motion and wheel on different frames.
+// Drop a button's press as the wheel scrolls, leaving both scrollbar drags alone.
+void cancelScrollClick() {
+    ImGuiContext& g = *GImGui;
+    if (g.IO.MouseSource != ImGuiMouseSource_TouchScreen || g.IO.MouseWheel == 0 ||
+        g.ActiveIdMouseButton != ImGuiMouseButton_Left || !g.ActiveIdWindow) return;
+    const ImVec2 drag = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
+    if (fabsf(drag.y) >= g.IO.MouseDragThreshold && fabsf(drag.y) > fabsf(drag.x) &&
+        g.ActiveId != g.ActiveIdWindow->GetID("##scroll") && g.ActiveId != g.ActiveIdWindow->GetID("##desc_scroll"))
+        ImGui::ClearActiveID();
+}
+
 void frame(SDL_Window* window) {
     if (extrasJukeboxTick) extrasJukeboxTick();
     for (ImDrawList* list : projectedLists) IM_DELETE(list);
@@ -2306,6 +2367,7 @@ void frame(SDL_Window* window) {
                            settingsPageKeys() && settingsPagingAllowed() && GImGui->NavWindow == pagePane;
     settingsPaging.reserve(pageFocus ? pagePane : nullptr);
     ImGui::NewFrame();
+    cancelScrollClick();
     skin::beginFrame();
     if (st.backlog) {
         if (drawBacklog()) st.closing = true;
@@ -2423,6 +2485,7 @@ void lifecycle(const SDL_Event* e) {
     default:
         break;
     }
+    if (st.suspendWanted || e->type == SDL_EVENT_WINDOW_FOCUS_LOST) cancelMenuTouch();
 }
 
 // The scripted foreground (XG_UI_SCRIPT "background <ms>").
@@ -2509,6 +2572,7 @@ bool initializeOpen() {
 }
 
 void finishClose() {
+    cancelMenuTouch();
     st.open = false;
     if (!st.setup && !st.backlog && !st.ask) {
         st.left = {true, st.section, st.opened || opt::inSubmenu(st.section), st.arcTop};
@@ -2715,6 +2779,12 @@ ImGuiID searchTestQueryId() {
     return st.section == SEARCH && smooth.w ? smooth.w->GetID("##query") : 0;
 }
 
+ImVec2 searchTestScrollbarPoint(bool description) {
+    const Layout boxes = layout(0);
+    const ImRect& box = description ? boxes.help : boxes.sheet;
+    return ImVec2(box.Min.x + 4 * boxes.u, box.GetCenter().y);
+}
+
 LegendFamily searchTestLegendFamily() {
     return inputUse.family();
 }
@@ -2894,6 +2964,7 @@ bool OptionHelp::draw(const std::string& text, ImVec2 min, ImVec2 max, float u, 
         ImGui::InvisibleButton("##desc_scroll", ImVec2(8 * u, trackH));
         ImGui::PopItemFlag();
         if (ImGui::IsItemActive()) {
+            captureScrollbarTouch();
             float at = (io.MousePos.y - help.Min.y - 8 * u - thumbH / 2) / fmaxf(1.0f, inner - thumbH);
             scroll = std::clamp(at * maxScroll, 0.0f, maxScroll);
             manual = true;
@@ -3179,13 +3250,17 @@ extern "C" int uiEvent(const SDL_Event* e) {
         }
         feedMenuKey(e);
         return 1;
-    case SDL_EVENT_MOUSE_MOTION:
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        if (e->button.which == SDL_TOUCH_MOUSEID && e->button.button == SDL_BUTTON_LEFT)
+            st.touch = {e->button.windowID, 0, true};
+        [[fallthrough]];
+    case SDL_EVENT_MOUSE_MOTION:
     case SDL_EVENT_MOUSE_BUTTON_UP:
     case SDL_EVENT_MOUSE_WHEEL:
         uiPointer::processEvent(*e, st.pixelsPerUnit, st.mouse, st.emulatedMouse);
         return 1;
     case SDL_EVENT_FINGER_MOTION: {
+        if (st.touch.scrollbar && e->tfinger.fingerID == st.touch.finger) return 1;
         // A finger dragged up or down scrolls what it is on, as a wheel
         // (SDL makes the finger a mouse too: taps are clicks).
         int w = 0, h = 0;
@@ -3196,8 +3271,17 @@ extern "C" int uiEvent(const SDL_Event* e) {
         return 1;
     }
     case SDL_EVENT_FINGER_DOWN:
+        if (st.touch.awaitingFinger) {
+            st.touch.finger = e->tfinger.fingerID;
+            st.touch.awaitingFinger = false;
+        }
+        return 1;
     case SDL_EVENT_FINGER_UP:
     case SDL_EVENT_FINGER_CANCELED:
+        if (e->tfinger.fingerID == st.touch.finger) {
+            if (e->type == SDL_EVENT_FINGER_CANCELED) cancelMenuTouch();
+            else st.touch = {};
+        }
         return 1;
     case SDL_EVENT_TEXT_INPUT:
     case SDL_EVENT_TEXT_EDITING:

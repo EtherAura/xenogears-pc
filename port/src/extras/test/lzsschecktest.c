@@ -1,5 +1,8 @@
 /* The LZSS stream check (files.c): xgLzssCheck's walk and its refusals on synthetic streams, and
- * xgLzssCheckIn's room. */
+ * xgLzssCheckIn's room. And a field archive's section (field_assets.c): xgFieldSectionBytes ends it
+ * at the next one, where the check takes the dialogue's stream, and refuses offsets, sections and
+ * sizes out of range. */
+#include "extras/field_assets.h"
 #include "extras/files.h"
 #include "extras/sandbox.h"
 #include "common.h"
@@ -191,6 +194,55 @@ int main(void) {
     used = -1;
     check(xgLzssCheckIn(m, 13, 0, &used) == 12 && used == 22, "(l) flags past the size, room 0");
     check(xgLzssCheckIn(m, 13, 16, &used) == -1, "(l) flags past the size, room 16 refused");
+
+    /* (m) A field archive of 488 bytes: the nine offsets at 0x130, sections 0 to 6 absent, the
+     * dialogue (7) at 340, (g)'s stream of 47 bytes in 48, and the triggers (8) at 388, 100 bytes.
+     * To the archive's end the dialogue is 148 bytes, and 47 < 148 - 64 refuses it. */
+    enum { SIZE = 488, OFFSETS = 0x130, TEXT = 340, TRIGGERS = 388 };
+    uint8_t field[SIZE + PAD] = {0};
+    uint8_t* text = field + OFFSETS + 4 * 7;
+    uint8_t* triggers = field + OFFSETS + 4 * 8;
+    put32(text, TEXT);
+    put32(triggers, TRIGGERS);
+    check(buildFill(field + TEXT, 296) == 47, "(m) dialogue is 47 bytes");
+    check(xgLzssCheck(field + TEXT, SIZE - TEXT, &used) == -1, "(m) dialogue to the archive's end refused");
+    int at = -1;
+    int bytes = xgFieldSectionBytes(field, SIZE, 7, &at);
+    check(at == TEXT && bytes == 48, "(m) dialogue ends at the triggers");
+    check(xgLzssCheck(field + at, bytes, &used) == 296, "(m) dialogue to the triggers passes");
+    at = -1;
+    check(xgFieldSectionBytes(field, SIZE, 8, &at) == 100 && at == TRIGGERS, "(m) triggers end the archive");
+
+    /* (n) No next section: the triggers' offset 0, then the archive's size. */
+    put32(triggers, 0);
+    check(xgFieldSectionBytes(field, SIZE, 7, &at) == 148, "(n) triggers at 0 end nothing");
+    put32(triggers, SIZE);
+    check(xgFieldSectionBytes(field, SIZE, 7, &at) == 148, "(n) triggers at the size end nothing");
+    put32(triggers, TRIGGERS);
+
+    /* (o) The section's own offset: 0, the archive's size, and one that is negative as an int. */
+    put32(text, 0);
+    check(xgFieldSectionBytes(field, SIZE, 7, &at) == 0, "(o) offset 0 is no section");
+    put32(text, SIZE);
+    check(xgFieldSectionBytes(field, SIZE, 7, &at) == 0, "(o) offset at the size refused");
+    put32(text, 0xFFFFFFFFu);
+    check(xgFieldSectionBytes(field, SIZE, 7, &at) == 0, "(o) offset 0xFFFFFFFF refused");
+    put32(text, TEXT);
+
+    /* (p) No such section. The words beside the offsets would pass as one: section 8's size
+     * before them (100 here), the dialogue's first word after them (296). */
+    put32(field + OFFSETS - 4, 100);
+    check(xgFieldSectionBytes(field, SIZE, -1, &at) == 0, "(p) section -1 refused");
+    check(xgFieldSectionBytes(field, SIZE, 9, &at) == 0, "(p) section 9 refused");
+
+    /* (q) Too short for the nine offsets: 0x153 bytes, and none at all. With the dialogue at 4
+     * only the size refuses 0x153: at 0x154 it is a section. */
+    check(xgFieldSectionBytes(field, 0x153, 7, &at) == 0, "(q) size 0x153 refused");
+    put32(text, 4);
+    check(xgFieldSectionBytes(field, 0x153, 7, &at) == 0, "(q) size 0x153 alone refused");
+    check(xgFieldSectionBytes(field, 0x154, 7, &at) == 0x150 && at == 4, "(q) size 0x154 holds the offsets");
+    put32(text, TEXT);
+    check(xgFieldSectionBytes(NULL, 0, 7, &at) == 0, "(q) no archive");
 
     printf("lzss check: %d checks passed\n", checks);
     return 0;

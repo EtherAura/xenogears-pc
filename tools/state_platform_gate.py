@@ -56,9 +56,10 @@ def check_asset(path: Path) -> str:
     return digest
 
 
-def check_draft_asset(draft: dict, name: str, digest: str) -> None:
+def check_draft_asset(draft: dict, name: str, digest: str, path: Path | None = None) -> None:
     if draft.get(name) != f"sha256:{digest}":
-        raise cs.CorpusError(f"{name}: the tested SHA-256 does not match the draft")
+        where = f"{path}: digests." if path is not None else ""
+        raise cs.CorpusError(f"{where}{name}: the tested SHA-256 does not match the draft")
 
 
 def download(tag: str, names: list[str], dest: Path) -> None:
@@ -101,6 +102,19 @@ def desktop_files(held: set[str], ext: str, where: str) -> list[str]:
     return wanted
 
 
+def relocation_preload(config: dict, where: str) -> Path | None:
+    if "relocation_preload" not in config:
+        return None
+    if config["backend"] != "wine":
+        raise cs.CorpusError(f"{where}.relocation_preload requires the Wine backend")
+    # LD_PRELOAD treats spaces and colons as library separators.
+    path = config["relocation_preload"]
+    if (not isinstance(path, str) or re.search(r"[:\s]", path)
+            or not Path(path).is_absolute() or not Path(path).is_file()):
+        raise cs.CorpusError(f"{where}.relocation_preload must name one existing library by absolute path")
+    return Path(path)
+
+
 class Platform:
     def __init__(self, target: str, config: dict, work: Path):
         self.target, self.config, self.work = target, config, work
@@ -116,16 +130,7 @@ class Platform:
                 raise cs.CorpusError(f"{target}: runtime command is unavailable")
         else:
             raise cs.CorpusError(f"{target}: unsupported runtime backend {self.backend}")
-        self.relocation_preload = None
-        if "relocation_preload" in config:
-            if self.backend != "wine":
-                raise cs.CorpusError(f"{target}: relocation_preload requires the Wine backend")
-            # LD_PRELOAD treats spaces and colons as library separators.
-            path = config["relocation_preload"]
-            if (not isinstance(path, str) or re.search(r"[:\s]", path)
-                    or not Path(path).is_absolute() or not Path(path).is_file()):
-                raise cs.CorpusError(f"{target}: relocation_preload must name one existing library by absolute path")
-            self.relocation_preload = Path(path)
+        self.relocation_preload = relocation_preload(config, target)
         self.jobs = 1 if self.backend in ("adb", "ssh-freebsd", "ssh-windows") else int(config.get("jobs", 1))
         self.extracted: dict[str, list[cs.Build]] = {}
 
@@ -460,12 +465,21 @@ def replay_memory_cards(runtimes: dict, fixtures: dict, work: Path, discs: Path 
                    "XG_INVARIANT_LOG": "invariants.log", "XG_SWEEP_LOG": "sweep.log",
                    "XG_DISC2": str(cs.disc_path(b.region, "2", discs))}
             end, expected = int(fixture["quit_at"]), int(fixture["field"])
-            code = b.play(out, cs.disc_path(b.region, "1", discs), end, env)
             field = re.compile(rf"^F \d+ \d+ {expected}\s")
-            reached = any(field.match(row) for row in cs.log_rows(out / "sweep.log", 0, end))
-            if code or not reached or cs.sha256(card) != cs.sha256(image):
+            problem = None
+            try:
+                code = b.play(out, cs.disc_path(b.region, "1", discs), end, env)
+                if code:
+                    problem = f"memory card did not resume the fixture intact (exit {code})"
+                elif not any(field.match(row) for row in cs.log_rows(out / "sweep.log", 0, end)):
+                    problem = f"memory card did not reach field {expected}"
+                elif cs.sha256(card) != cs.sha256(image):
+                    problem = "memory card changed during replay"
+            except (cs.CorpusError, OSError, subprocess.SubprocessError) as error:
+                problem = str(error) or type(error).__name__
+            if problem is not None:
                 failures.append(f"{target}/{cfg}")
-                print(f"FAIL  {target}/{cfg}: memory card did not resume the fixture intact (exit {code})", flush=True)
+                print(f"FAIL  {target}/{cfg}: {problem}", flush=True)
                 continue
             counts[target] = counts.get(target, 0) + 1
             print(f"state-platform: {target}/{cfg} continued from the portable memory card", flush=True)
@@ -484,14 +498,31 @@ def background(args) -> int:
     status = subprocess.run(["systemctl", "--user", "show", "--value", "--property=ActiveState", unit],
                             capture_output=True, text=True, check=False).stdout.strip()
     if receipt.is_file():
-        result = json.loads(receipt.read_text())
-        if result["exit"] != 0:
-            receipt.rename(folder / f"failed-{receipt.stat().st_mtime_ns}.json")
+        problem = None
+        try:
+            result = json.loads(receipt.read_text(encoding="utf-8"))
+            if not isinstance(result, dict):
+                raise ValueError("expected a JSON object")
+            if "exit" not in result:
+                raise ValueError("missing exit")
+            code = result["exit"]
+            if type(code) is not int:
+                raise ValueError(f"exit must be an integer, got {type(code).__name__}")
+            if code != 0 and code % 256 == 0:
+                raise ValueError(f"exit {code} would wrap to status 0")
+        except (ValueError, RecursionError) as error:
+            problem = str(error)
+            code = 1
+        if code != 0:
+            failed = receipt.rename(folder / f"failed-{receipt.stat().st_mtime_ns}.json")
+            if problem:
+                print(f"state-platform: FAIL: {receipt}: invalid JSON verdict ({problem}), kept at {failed}",
+                      file=sys.stderr)
             if status == "failed":
                 subprocess.run(["systemctl", "--user", "reset-failed", unit], check=True)
         if log.is_file():
             print("\n".join(log.read_text(errors="replace").splitlines()[-8:]))
-        return result["exit"]
+        return code
     if status == "failed":
         subprocess.run(["systemctl", "--user", "reset-failed", unit], check=True)
         print(f"state-platform: {args.tag} runtime worker exited without a verdict, log {log}")
@@ -523,29 +554,103 @@ def background(args) -> int:
     return 75
 
 
-def gate(args) -> int:
-    config = json.loads(args.runners.expanduser().read_text())
+def read_config(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, RecursionError) as error:
+        raise cs.CorpusError(f"{path}: invalid UTF-8 JSON ({error})") from error
+    if not isinstance(data, dict):
+        raise cs.CorpusError(f"{path}: expected a JSON object")
+    return data
+
+
+def check_fields(where: str, data: dict, **fields: type) -> None:
+    if not isinstance(data, dict):
+        raise cs.CorpusError(f"{where}: expected an object")
+    for key, kind in fields.items():
+        value = data.get(key)
+        if kind is int:
+            try:
+                int(value)
+            except (TypeError, ValueError, OverflowError) as error:
+                raise cs.CorpusError(f"{where}.{key}: expected a value convertible to an integer") from error
+        elif kind is list:
+            if not isinstance(value, list) or not all(isinstance(arg, str) for arg in value):
+                raise cs.CorpusError(f"{where}.{key}: expected a list of strings")
+            if not value and key != "launcher":
+                raise cs.CorpusError(f"{where}.{key}: expected a nonempty command list")
+        elif not isinstance(value, kind):
+            expected = "an object" if kind is dict else "a string"
+            raise cs.CorpusError(f"{where}.{key}: expected {expected}")
+
+
+def read_runners(path: Path) -> dict:
+    # The runner constructors can contact their guests immediately. Check all targets first.
+    config = read_config(path)
     for target in TARGETS:
         if target not in config:
-            raise cs.CorpusError(f"missing runtime configuration for {target}")
+            raise cs.CorpusError(f"{path}: missing runtime configuration for {target} (expected an object)")
+        runner = config[target]
+        where = f"{path}: {target}"
+        check_fields(where, runner, backend=str)
+        backend = runner["backend"]
+        if backend == "adb" and target in ABIS:
+            check_fields(where, runner, serial=str)
+            if "adb" in runner:
+                check_fields(where, runner, adb=str)
+            if "timeout" in runner:
+                check_fields(where, runner, timeout=int)
+        elif backend == "ssh-freebsd" and target == "freebsd-amd64":
+            check_fields(where, runner, ssh=list, discs=str, work=str)
+            if "launcher" in runner:
+                check_fields(where, runner, launcher=list)
+        elif backend == "ssh-windows" and target == "windows-x64":
+            check_fields(where, runner, ssh=list, scp=list, host=str, discs=str, work=str)
+            if runner.get("vulkan_driver"):
+                check_fields(where, runner, vulkan_driver=str)
+        elif (backend == "wine" and target == "windows-x64") or backend == "command":
+            check_fields(where, runner, command=list)
+            if backend == "wine":
+                check_fields(where, runner, prefix=str)
+            if "jobs" in runner:
+                check_fields(where, runner, jobs=int)
+        else:
+            raise cs.CorpusError(f"{where}.backend: unsupported runtime backend {backend}")
+        relocation_preload(runner, where)
     if (all(config[t]["backend"] == "adb" for t in ABIS)
             and len({config[t]["serial"] for t in ABIS}) != len(ABIS)):
-        raise cs.CorpusError("Android ABIs require separate dedicated device serials")
+        fields = ", ".join(f"{t}.serial" for t in ABIS)
+        raise cs.CorpusError(f"{path}: {fields}: Android ABIs require separate dedicated device serials")
+    cards = config.get("memory_cards")
+    check_fields(f"{path}: memory_cards", cards, us=dict, jp=dict)
     for region in ("us", "jp"):
-        fixture = config["memory_cards"][region]
-        if not all(Path(fixture[k]).expanduser().is_file() for k in ("image", "pad")):
-            raise cs.CorpusError(f"missing {region.upper()} memory card fixture or pad script")
+        fixture = cards[region]
+        where = f"{path}: memory_cards.{region}"
+        check_fields(where, fixture, image=str, pad=str, field=int, quit_at=int)
+        for key in ("image", "pad"):
+            if not Path(fixture[key]).expanduser().is_file():
+                raise cs.CorpusError(f"{where}.{key}: missing {region.upper()} memory card fixture or pad script")
+    return config
+
+
+def gate(args) -> int:
+    config = read_runners(args.runners.expanduser())
+    draft = None
+    if args.draft_assets is not None:
+        assets = read_config(args.draft_assets)
+        check_fields(f"{args.draft_assets}: draft", assets, tag=str, digests=dict)
+        if assets["tag"] != args.tag:
+            raise cs.CorpusError(f"{args.draft_assets}: tag: {args.tag}: the draft manifest names another release")
+        draft = assets["digests"]
+        for name, value in draft.items():
+            if not isinstance(value, str):
+                raise cs.CorpusError(f"{args.draft_assets}: digests.{name}: expected a string")
     linux = args.linux_corpora.resolve()
     current = cs.read_manifest(linux / args.tag)
     if not current["canonical"] or not (current.get("gate") or {}).get("passed"):
         raise cs.CorpusError(f"{args.tag}: its Linux release gate must pass first")
-    draft = None
-    if args.draft_assets is not None:
-        assets = json.loads(args.draft_assets.read_text())
-        if assets["tag"] != args.tag:
-            raise cs.CorpusError(f"{args.tag}: the draft manifest names another release")
-        draft = assets["digests"]
-        check_draft_asset(draft, current["source"]["tarball"], current["source"]["sha256"])
+    if draft is not None:
+        check_draft_asset(draft, current["source"]["tarball"], current["source"]["sha256"], args.draft_assets)
     published = cs.ReleaseCache().published_tags() if args.assets_from is None else {
         p.name for p in args.assets_from.iterdir() if p.is_dir()}
     cs.require_release_history(linux, before=args.tag, published=published)
@@ -565,7 +670,7 @@ def gate(args) -> int:
             name = asset_name(args.tag, target)
             digest = check_asset(dest / name)
             if draft is not None:
-                check_draft_asset(draft, name, digest)
+                check_draft_asset(draft, name, digest, args.draft_assets)
         cache = cs.ReleaseCache()
         readers = {}
         for key, info in current["configs"].items():

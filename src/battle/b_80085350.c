@@ -8,6 +8,9 @@
 #include "main/debug_font.h"
 #include "battle/battle.h"
 #include "pc_gameplay.h"
+#ifdef PLATFORM_PC
+#include "pc_arena.h"
+#endif
 
 extern sBattle800cdd40 partyBattleStats[3];
 extern sBattle800CEF10 mechaBattleStats[3];
@@ -1152,6 +1155,12 @@ void markEnemyDead(u8 entity) {
     if (apConfigArray[entity].m1_gearState != 0) {
         offset |= 0x10;
     }
+#ifdef PLATFORM_PC
+    else if (entity >= 3 && (pcArenaRosterEnemyTeams() || pcArenaRosterMixed()) && pcArenaRosterSide(entity) == 0) {
+        /* The loader places Player 1's foot monsters in the party formation. */
+        offset = 0;
+    }
+#endif
     battleSlotLayout[battleVisualEntities[entity].m0_positionSlot + offset].m0_count--;
     battleSlotLayout[battleVisualEntities[entity].m0_positionSlot + offset].m1_mask &= characterOdToInverseTargetBitmask(battleVisualEntities[entity].m1_indexInSlot);
 }

@@ -51,7 +51,8 @@ Use the same flag with --results to check a saved scenario 2 run.
 the game's default robust access against robust access off with several Vulkan paths and dump ranges.
 
 The same phone model and Android API level can have different Vulkan versions. The summary and
-report.json include the selected GPU's Vulkan API version and the Android build ID when logged.
+report.json include the selected GPU's Vulkan API version, raw driver version and Android build ID
+when logged. The driver's version encoding depends on its vendor.
 
 Exit 0 when every phone passed, 1 when one failed, 2 when the check could not run (no gcloud, no
 APK, the project's quota spent: TEST_QUOTA_EXCEEDED).
@@ -230,11 +231,10 @@ def graphics_info(log: str, tests: bool) -> dict[str, str]:
     """Match the selected GPU to its enumeration line. Device zero need not be the one in use."""
     if tests:
         lines = gpu_test_lines(log)
-        build = next((t.removeprefix("Android build ") for t in lines if t.startswith("Android build ")), "")
         messages = [t.partition(": ")[2] for t in lines]  # remove the test program's name
     else:
-        messages = [msg for _, tag, msg in asc.parse(log) if tag == "xenogears"]
-        build = ""
+        lines = messages = [msg for _, tag, msg in asc.parse(log) if tag == "xenogears"]
+    build = next((t.removeprefix("Android build ") for t in lines if t.startswith("Android build ")), "")
     if not build:
         # Stock APKs and older test builds can still identify the OS build in a crash dump.
         match = re.search(r"\bF DEBUG\s*: Build fingerprint: '[^'\n]+?:[^/\n]+/([^/'\s]+)/", log)
@@ -242,12 +242,23 @@ def graphics_info(log: str, tests: bool) -> dict[str, str]:
     prefix = "vulkan: using "
     using = next((t for t in messages if t.startswith(prefix)), "")
     selected = using.removeprefix(prefix)
+    # Only the selected device logs its driver. This can be the last line before
+    # a failed vkCreateDevice, when there is no "using" line yet.
+    drivers = {(m[1], m[2]) for t in messages
+               if (m := re.fullmatch(r"vulkan: driver (0x[0-9a-f]{8}) for (.+)", t))
+               and (not selected or selected == m[2] or selected.startswith(m[2] + ", "))}
+    driver = ""
+    if len(drivers) == 1:
+        driver, name = drivers.pop()
+        if not selected:
+            selected = name
     versions = {m[2] for t in messages
                 if (m := re.match(r"vulkan: device \d+: (.+), Vulkan (\d+\.\d+)\b", t))
                 and (selected == m[1] or selected.startswith(m[1] + ", "))}
     # Keep the existing GPU field's format for readers of older reports.
-    return {"gpu": selected if tests else using, "vulkan_version": next(iter(versions)) if len(versions) == 1 else "",
-            "android_build": build}
+    return {"gpu": selected if tests else using or selected,
+            "vulkan_version": next(iter(versions)) if len(versions) == 1 else "",
+            "driver_version": driver, "android_build": build}
 
 
 def gpu_tests(log: str) -> dict[int, dict]:
@@ -455,6 +466,8 @@ def main() -> int:
             details.append(f"build {info['android_build']}")
         if info["vulkan_version"]:
             details.append(f"Vulkan {info['vulkan_version']}")
+        if info["driver_version"]:
+            details.append(f"driver {info['driver_version']}")
         phone = f"{model} ({', '.join(details)})"
         gpu = info["gpu"] or "GPU not named"
         if expected:

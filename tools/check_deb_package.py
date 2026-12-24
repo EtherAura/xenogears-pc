@@ -521,7 +521,7 @@ def check_package(build: Path, output: Path, args: argparse.Namespace, package_v
     >>> exe_rel = "usr/bin/example"
     >>> deb = "example.deb"
     >>> inspection = {
-    ...     "-c": f"-rwxr-xr-x root/root 1 00:00 ./{exe_rel}\n",
+    ...     "-c": f"-rwxr-xr-x root/root 1 {2000}-01-01 00:00 ./{exe_rel}\n",
     ...     "-I": (f" Package: {PACKAGE}\n Version: 0~dev\n"
     ...            " Architecture: amd64\n Depends: libvulkan1\n"),
     ... }

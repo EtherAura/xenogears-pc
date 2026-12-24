@@ -36,7 +36,7 @@
 
 #define FIELDS 730
 #define WORLDS 17
-#define PLACES 64
+#define PLACES 64 /* a field's: at most 32 */
 
 typedef struct {
     int disc, field, config;
@@ -60,6 +60,7 @@ struct XgGauntletScan {
     XgBeast* beastList;
     int beastCount;
     int identified; /* random's keys are identities now */
+    XgBeastPlace zones[XG_BEAST_WORLD_PLACES]; /* one world map's places: too large for the stack */
 };
 
 static uint32_t rd32(const uint8_t* p) {
@@ -283,8 +284,8 @@ int xgGauntletScanStep(XgGauntletScan* s, int budget) {
             free(marks);
             if (haveScript > 0) xgFieldScriptFree(&fs);
         } else if (s->world < WORLDS) {
-            int n = xgBeastWorldPlaces(d, s->world++, buf, PLACES);
-            for (int i = 0; i < n; i++) addRandom(s, &buf[i]);
+            int n = xgBeastWorldPlaces(d, s->world++, s->zones, XG_BEAST_WORLD_PLACES);
+            for (int i = 0; i < n; i++) addRandom(s, &s->zones[i]);
         } else if (!s->beasts) {
             s->beasts = 1;
             int n = xgBeastsRead(d, &s->beastList, s->beastCount);

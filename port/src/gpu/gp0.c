@@ -4018,6 +4018,48 @@ static void rectCommand(void) {
 
 /* ---- lines ------------------------------------------------------------------------ */
 
+/* Both endpoints are drawn (psx-spx "GPU Render Line Commands / Note"),
+ * equal endpoints as one pixel. Measured with Beetle PSX as a black box
+ * (work/clean-room/measure/gpu, M-G7: 1700 lines in every octant, both
+ * endpoint orders, up to the size limit, every pixel and colour): a line
+ * goes from its left endpoint (a vertical one from its first vertex),
+ * one pixel per step along its major axis, n = max(|dx|, |dy|) steps. */
+typedef struct {
+    int x0, y0, dx, dy, ady, n;
+} LinePath;
+
+static LinePath linePath(int x0, int y0, int x1, int y1) {
+    int dx = abs(x1 - x0), dy = y1 - y0, ady = abs(dy);
+    int n = dx > ady ? dx : ady;
+    if (x0 > x1) return (LinePath){x1, y1, dx, -dy, ady, n};
+    return (LinePath){x0, y0, dx, dy, ady, n};
+}
+
+/* Between distinct endpoints the minor coordinate rounds to the nearest
+ * pixel. An exact half goes away from the left endpoint when x is major
+ * and to the smaller x when y is. */
+static inline void linePoint(const LinePath* path, int k, int* x, int* y) {
+    int n = path->n;
+    if (path->dx >= path->ady) {
+        int m = (int)(((int64_t)2 * path->ady * k + n) / (2 * n));
+        *x = path->x0 + k;
+        *y = path->y0 + (path->dy >= 0 ? m : -m);
+    } else {
+        *x = path->x0 + (int)(((int64_t)2 * path->dx * k + n - 1) / (2 * n));
+        *y = path->y0 + (path->dy > 0 ? k : -k);
+    }
+}
+
+/* Native output wraps to 11 bits (GPU-I) before the inclusive drawing-area
+ * test (psx-spx "GP0(E3h)/(E4h)"). */
+static inline int clipLinePixel(int* x, int* y, int wide) {
+    if (!wide) {
+        *x = sext11((uint32_t)*x);
+        *y = sext11((uint32_t)*y);
+    }
+    return *x >= gp.clipX0 && *y >= gp.clipY0 && *x <= gp.clipX1 && *y <= gp.clipY1;
+}
+
 typedef struct {
     int x0, y0, x1, y1;
     int gouraud;
@@ -4038,10 +4080,8 @@ static void lineFlush(LineDraw* l) {
     }
 }
 
-/* Pixel (x, y) in colour `p`; all drawing-area boundaries are inclusive
- * (psx-spx "GP0(E3h)/(E4h)"). */
 static void linePixel(LineDraw* l, int x, int y, const PVertex* p) {
-    if (x < gp.clipX0 || y < gp.clipY0 || x > gp.clipX1 || y > gp.clipY1) return;
+    if (!clipLinePixel(&x, &y, gp.wide)) return;
     GpuVertex* o = &l->buf[l->count];
     float fx0 = (float)x, fy0 = (float)y, fx1 = fx0 + 1.0f, fy1 = fy0 + 1.0f;
     setVertex(&o[0], fx0, fy0, 0, 0, p, l->mode, 0);
@@ -4062,10 +4102,7 @@ static void linePixel(LineDraw* l, int x, int y, const PVertex* p) {
 
 static void line(const PVertex* a, const PVertex* b, int gouraud, uint32_t mode) {
     /* Too long (before the offset): not drawn. */
-    int rdx = a->x - b->x, rdy = a->y - b->y;
-    if (rdx >= 1024 || rdx <= -1024 || rdy >= 512 || rdy <= -512) {
-        return;
-    }
+    if (edgeTooLong(a, b)) return;
     static LineDraw l;
     l.x0 = a->x + gp.offX + gp.wideShift;
     l.y0 = a->y + gp.offY + gp.wideShiftY;
@@ -4089,64 +4126,36 @@ static void line(const PVertex* a, const PVertex* b, int gouraud, uint32_t mode)
     }
     probe("line", box.x0, box.y0, box.x1, box.y1);
     if (!batchAdd(box, NULL)) return;
-    /* Both endpoints are drawn (psx-spx "GPU Render Line Commands / Note"),
-     * equal endpoints as one pixel in the first vertex's colour (psx-spx).
-     * The rest was measured with Beetle PSX as a black box
-     * (work/clean-room/measure/gpu, M-G7: 1700 lines in every octant, both
-     * endpoint orders, up to the size limit, every pixel and colour): a line
-     * goes from its left endpoint (a vertical one from its first vertex),
-     * one pixel per step along its major axis, n = max(|dx|, |dy|) steps.
-     * The minor coordinate is the ideal line's rounded to the nearest pixel;
-     * an exact half goes away from the left endpoint when x is the major
-     * axis (|dx| >= |dy|) and to the smaller x when y is. So A to B and B to
-     * A draw the same pixels. Gouraud colours start at the left endpoint's
-     * and step by (end - start) / n in 12 fractional bits, truncated toward
-     * zero, plus one half, truncated at each pixel (the polygons' precision,
-     * buildSpans). The output coordinates wrap to 11 bits (GPU-I). */
-    PVertex ca = *a, cb = *b;
-    int x0 = l.x0, y0 = l.y0, x1 = l.x1, y1 = l.y1;
-    if (x0 > x1) {
-        int t = x0;
-        x0 = x1;
-        x1 = t;
-        t = y0;
-        y0 = y1;
-        y1 = t;
-        PVertex c = ca;
-        ca = cb;
-        cb = c;
-    }
-    int dx = x1 - x0, dy = y1 - y0, ady = dy < 0 ? -dy : dy;
-    int n = dx > ady ? dx : ady;
+    /* Gouraud colours start at the left endpoint's and step by (end - start)
+     * / n in 12 fractional bits, truncated toward zero, plus one half,
+     * truncated at each pixel (the polygons' precision, buildSpans).
+     * Equal endpoints use the first vertex's colour. */
+    LinePath path = linePath(l.x0, l.y0, l.x1, l.y1);
+    const PVertex* ca = l.x0 > l.x1 ? b : a;
+    const PVertex* cb = l.x0 > l.x1 ? a : b;
+    int n = path.n;
     PVertex color = *a;
     if (n == 0) {
-        linePixel(&l, gp.wide ? x0 : sext11((uint32_t)x0), gp.wide ? y0 : sext11((uint32_t)y0), &color);
+        linePixel(&l, path.x0, path.y0, &color);
         lineFlush(&l);
         return;
     }
-    int64_t start[3] = {ca.r, ca.g, ca.b}, step[3] = {0, 0, 0};
+    int64_t start[3] = {ca->r, ca->g, ca->b}, step[3] = {0, 0, 0};
     if (gouraud) {
-        int64_t end[3] = {cb.r, cb.g, cb.b};
+        int64_t end[3] = {cb->r, cb->g, cb->b};
         for (int k = 0; k < 3; k++) {
             step[k] = (end[k] - start[k]) * 4096 / n; /* truncates toward zero */
         }
     }
     for (int k = 0; k <= n; k++) {
         int x, y;
-        if (dx >= ady) {
-            int m = (int)(((int64_t)2 * ady * k + n) / (2 * n));
-            x = x0 + k;
-            y = y0 + (dy >= 0 ? m : -m);
-        } else {
-            x = x0 + (int)(((int64_t)2 * dx * k + n - 1) / (2 * n));
-            y = y0 + (dy > 0 ? k : -k);
-        }
+        linePoint(&path, k, &x, &y);
         if (gouraud) {
             color.r = (int)(((start[0] << 12) + 2048 + k * step[0]) >> 12);
             color.g = (int)(((start[1] << 12) + 2048 + k * step[1]) >> 12);
             color.b = (int)(((start[2] << 12) + 2048 + k * step[2]) >> 12);
         }
-        linePixel(&l, gp.wide ? x : sext11((uint32_t)x), gp.wide ? y : sext11((uint32_t)y), &color);
+        linePixel(&l, x, y, &color);
     }
     lineFlush(&l);
 }
@@ -4191,6 +4200,12 @@ static void lineCommand(void) {
     line(&a, &b, gouraud, lineMode(op));
 }
 
+static int ps1timeNativePacket(void) {
+    return gp.pkt == NULL || (!(gp.pkt->flags & PC_WIDE_ONLY) && gp.pkt->geometry != PC_GEOMETRY_ONLY);
+}
+
+static void ps1timeLine(uint32_t op, const PVertex* a, const PVertex* b);
+
 static void polylineWord(uint32_t word) {
     if ((word & 0xF000F000u) == 0x50005000u) {
         gp.polyline = 0;
@@ -4204,6 +4219,9 @@ static void polylineWord(uint32_t word) {
     PVertex v = {0};
     decodeColor(&v, gp.polyColor);
     decodeLineXY(&v, word);
+    if (ps1timeGpuOn && ps1timeNativePacket()) {
+        ps1timeLine(gp.polyCmd, &gp.polyPrev, &v);
+    }
     gp.replayed = 0;
     if (wideBegin()) {
         line(&gp.polyPrev, &v, gp.polyGouraud, lineMode(gp.polyCmd));
@@ -4430,10 +4448,10 @@ static void executeDraw(uint32_t op) {
 
 /* ---- the PS1 time model's counters (system/ps1time.h, xg-wv9t) ------------------------------ */
 
-/* What the PS1's GPU had to draw: each native command's kind and pixels,
- * from its words as the GPU reads them (vertex + drawing offset, inside the
- * drawing area). The port's own extras (wide-only and geometry-only packets)
- * are no PS1 work. */
+/* Count native commands and their pixels as the GPU reads them, before
+ * the wide pass changes the drawing area. Each line segment counts once
+ * when its end vertex arrives, including both endpoints inside the area.
+ * Wide-only and geometry-only packets are no PS1 work. */
 Ps1timeGpu ps1timeGpu;
 int ps1timeGpuOn;
 
@@ -4499,8 +4517,24 @@ void ps1timeGpuRect(int kind, int w, int h) {
     }
 }
 
+/* Count even a rejected or fully clipped segment. The draw can stop at
+ * batchAdd before it ever visits a pixel. */
+static void ps1timeLine(uint32_t op, const PVertex* a, const PVertex* b) {
+    int pixels = 0;
+    if (!edgeTooLong(a, b)) {
+        LinePath path = linePath(a->x + gp.offX, a->y + gp.offY, b->x + gp.offX, b->y + gp.offY);
+        int x = path.x0, y = path.y0;
+        pixels = clipLinePixel(&x, &y, 0);
+        for (int k = 1; k <= path.n; k++) {
+            linePoint(&path, k, &x, &y);
+            pixels += clipLinePixel(&x, &y, 0);
+        }
+    }
+    ps1timeAdd(PT_LINE, pixels, op & 0x02, 0);
+}
+
 static void ps1timeCommand(uint32_t op) {
-    if (gp.pkt != NULL && ((gp.pkt->flags & PC_WIDE_ONLY) || gp.pkt->geometry == PC_GEOMETRY_ONLY)) {
+    if (!ps1timeNativePacket()) {
         return;
     }
     const uint32_t* c = gp.cmd;
@@ -4533,11 +4567,10 @@ static void ps1timeCommand(uint32_t op) {
                              : depth == 0 ? PT_POLY_TEX4 : depth == 1 ? PT_POLY_TEX8 : PT_POLY_TEX15;
         ps1timeAdd(kind, pixels, semi, textured && (gouraud || !(op & 0x01)));
     } else if (op >= 0x40 && op < 0x60 && !(op & 0x08)) {
-        int gouraud = (op & 0x10) != 0;
-        int x0 = sext11(c[1]), y0 = sext11(c[1] >> 16);
-        int x1 = sext11(c[gouraud ? 3 : 2]), y1 = sext11(c[gouraud ? 3 : 2] >> 16);
-        int dx = abs(x1 - x0), dy = abs(y1 - y0);
-        ps1timeAdd(PT_LINE, (dx > dy ? dx : dy) + 1, semi, 0);
+        PVertex a, b;
+        decodeLineXY(&a, c[1]);
+        decodeLineXY(&b, c[(op & 0x10) ? 3 : 2]);
+        ps1timeLine(op, &a, &b);
     } else if (op >= 0x60 && op < 0x80) {
         int textured = (op & 0x04) != 0, size = (op >> 3) & 3;
         int x = sext11(c[1]) + gp.offX, y = sext11(c[1] >> 16) + gp.offY;

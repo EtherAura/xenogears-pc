@@ -1464,6 +1464,9 @@ static int createDevice(int headless) {
     vkGetPhysicalDeviceProperties(vk.physical, &props);
     int dxtPass = 0;
 #ifdef __ANDROID__
+    /* A system update can change the driver without changing the GPU or Vulkan API.
+     * Keep the vendor's raw version and log it even if device creation fails. */
+    gpuLog("vulkan: driver 0x%08x for %s", (unsigned)props.driverVersion, props.deviceName);
     dxtPass = dxtRenderPassDefault(&props, bestChoice.compat, bestChoice.interlock,
                                    envText("XG_VK_COMPAT"), envFlag("XG_VK_TILE_IMAGE"),
                                    envFlag("XG_VK_TILE_NATIVE_ONLY"));

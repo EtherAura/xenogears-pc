@@ -39,3 +39,15 @@ int xgFieldArchiveParse(const uint8_t* d, int size, XgFieldArchive* out) {
     *out = a; /* a failed parse leaves the caller's previous result alone */
     return 1;
 }
+
+int xgFieldSectionBytes(const uint8_t* d, int size, int k, int* offset) {
+    if (k < 0 || k >= XG_FIELD_SECTIONS || size < 0x130 + 4 * XG_FIELD_SECTIONS) return 0;
+    uint32_t at = rd32(d + 0x130 + 4 * k), end = (uint32_t)size;
+    if (at == 0 || at >= end) return 0;
+    for (int j = 0; j < XG_FIELD_SECTIONS; j++) {
+        uint32_t other = rd32(d + 0x130 + 4 * j);
+        if (other > at && other < end) end = other;
+    }
+    *offset = (int)at;
+    return (int)(end - at);
+}

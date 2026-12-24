@@ -199,6 +199,7 @@ XG_PS1TIME_GTESITES               developer flag   with XG_PS1TIME_LOG: each seg
 XG_PS1TIME_LOG                    developer path   a line per event the PS1 time model falls between, written to this file
 XG_PS1TIME_MODEL                  developer path   the PS1 time model's costs read from this file
 XG_PS1TIME_SITES                  developer path   how often each platform function's safe point ran, written to this file
+XG_PUBLISH_REV                    tool      text   gates.sh: what the gate publish-classes reads: index (the staging area, the default), disk (the working tree, new files too) or a revision
 XG_QUIT_AT                        developer int    quit cleanly right after this vblank
 XG_REDUX_TOKEN                    tool      text   redux.py: the session token it passes its Lua harness
 XG_RELEASE_CACHE                  tool      path   state_corpus.py: the release tarballs' cache

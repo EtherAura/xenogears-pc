@@ -17,8 +17,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import stat
 import sys
 from collections import Counter, defaultdict
+from collections.abc import Iterable
+from contextlib import ExitStack
+from pathlib import Path
+from uuid import uuid4
 
 import numpy as np
 
@@ -69,6 +75,11 @@ def parse_fn(field: str) -> Counter:
 def segments(path: str) -> list[dict]:
     """The work segments of one log: from a VSync return (or an instant VSync(-1)/VSync(1),
     or the end of a busy wait) to the next VSync call, while the replay is lined up."""
+    with open(path) as log:
+        return _segments(path, log)
+
+
+def _segments(path: str, log: Iterable[str]) -> list[dict]:
     out = []
     mode = -1
     start = None
@@ -78,11 +89,12 @@ def segments(path: str) -> list[dict]:
     drawsync = False
     jobs = []
     last_lined = False
+    break_before = False
     closed = None  # the segment the last V line closed (its G line follows)
     prev_kind = None
     pre = None
     start_kind = None
-    for line in open(path):
+    for line in log:
         f = line.split()
         if not f or f[0].startswith("#"):
             continue
@@ -96,9 +108,9 @@ def segments(path: str) -> list[dict]:
                 if prev_kind == "D" and pre is not None:
                     pre["fn"].update(c)
             continue
-        prev_kind = k
         closed = None
         if k == "M":
+            break_before = prev_kind is not None  # an opening M interrupts no work
             mode = int(f[1])
             start, acc, fn, sp, drawsync, jobs = None, Counter(), Counter(), 0, False, []
             prims = 0
@@ -131,11 +143,13 @@ def segments(path: str) -> list[dict]:
             lined = len(f) < 6 or f[5] == "1"
             if not lined:
                 start = None  # past the log's end (or before its start): the port's own clock
+                break_before = True
             if start is not None:
                 seg = {"log": path, "mode": mode, "t0": start, "t1": t, "end": arg, "gte": acc, "sp": sp,
                        "prims": prims, "drawsync": drawsync, "jobs": jobs, "fn": fn, "pre": pre if drawsync else None,
-                       "start_kind": start_kind, "v_charged": v_charged}
+                       "start_kind": start_kind, "v_charged": v_charged, "break_before": break_before}
                 out.append(seg)
+                break_before = False
                 closed = seg if v_charged else None
             acc, fn, sp, drawsync, jobs = Counter(), Counter(), 0, False, []
             prims = 0
@@ -147,6 +161,7 @@ def segments(path: str) -> list[dict]:
             start_kind = "R"
             acc, fn, sp, drawsync, jobs = Counter(), Counter(), 0, False, []
             prims = 0
+        prev_kind = k
     for s in out:
         s["dur"] = s["t1"] - s["t0"]
         s["vblanks"] = int(np.floor(s["t1"]) - np.floor(s["t0"]))
@@ -246,7 +261,6 @@ def header(model: dict, sources: list[str]) -> str:
         if 0 <= m < 8:
             mode[m] = w[f"mode{m}"]
     fns = sorted((f, w[f"fn:{f}"]) for f in model["fns"])
-    import os
     names = sorted({os.path.basename(os.path.dirname(p)) or os.path.basename(p) for p in sources})
     lines = ["/* The PS1 time model's costs (xg-wv9t), in CPU cycles (33.8688 MHz). Written by",
              " * tools/ps1time_fit.py from Beetle PSX VSync logs (tools/beetle.py --vsync-log) and the",
@@ -273,17 +287,27 @@ def header(model: dict, sources: list[str]) -> str:
     return "\n".join(lines)
 
 
+def frame_segments(segs: list[dict]):
+    """Flag the first usable segment after each replay break. Instant calls and
+    polls can restart CPU timing, but only a lined-up return starts a fresh frame."""
+    restart = False
+    for s in segs:
+        if s.get("break_before"):
+            restart = True
+        if restart and s["start_kind"] != "R":
+            continue
+        yield s, restart
+        restart = False
 
 
 def frame_check(segs: list[dict], model: dict, gpu_w: np.ndarray | None) -> dict:
     """Per frame (a waiting VSync's return to the next waiting VSync call): whether the
     model ends its work in the same vblank as the PS1 did, so its picture lasts as long."""
     by_mode = defaultdict(lambda: [0, 0, 0, 0])  # frames, same vblank, model later, model earlier
-    frame, start = [], None
-    gpu_end = None
-    for s in segs:
-        if start is None or s["t0"] < start:
-            start = s["t0"] if s["end"] not in (0,) else None
+    frame, gpu_end = [], None
+    for s, restart in frame_segments(segs):
+        if restart:
+            frame, gpu_end = [], None
         frame.append(s)
         if s["end"] == -1 or s["end"] == 1:
             continue
@@ -308,7 +332,7 @@ def frame_check(segs: list[dict], model: dict, gpu_w: np.ndarray | None) -> dict
             m[1] += a == b
             m[2] += b > a
             m[3] += b < a
-        frame, start = [], None
+        frame = []
     return by_mode
 
 
@@ -337,13 +361,12 @@ def part(model: dict, end: dict, start: dict | None = None) -> float:
 
 
 def gpu_observations(segs: list[dict], model: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Per DrawSync(0) that ends a frame's CPU work (field, battle: right after its
-    VSync(1)): the GPU work queued since the frame began (a waiting VSync returned), and
-    the time the GPU must have taken from the first of it (bound=1: DrawSync waited) or
-    at most took (bound=0)."""
+    """For each field or battle DrawSync(0) after VSync(1), time the GPU work from
+    the first queued job. A wait gives a measured duration (bound=1). Otherwise
+    the time until the CPU is ready at DrawSync is an upper limit (bound=0)."""
     X, y, bound = [], [], []
     queued, first = None, None
-    for s in segs:
+    for s, _ in frame_segments(segs):
         if s["start_kind"] == "R":
             queued, first = None, None
         jobs = s["jobs"]
@@ -354,14 +377,15 @@ def gpu_observations(segs: list[dict], model: dict) -> tuple[np.ndarray, np.ndar
             queued += gpu_vector(g)
         if s["drawsync"] and queued is not None and s["start_kind"] == "V1" and s["dur"] < 1.5 \
                 and s["mode"] in (1, 2):
+            ready = s["t0"] + part(model, s["pre"])
             cpu_post = part(model, s, s["pre"])
             done = s["t1"] - cpu_post
             X.append(queued.copy())
-            if done - s["t0"] > 0.02:
+            if done - ready > 0.02:
                 y.append(done - first)
                 bound.append(1)
             else:
-                y.append(s["t0"] - first)
+                y.append(ready - first)
                 bound.append(0)
         if s["drawsync"]:
             queued, first = None, None
@@ -386,6 +410,66 @@ def fit_gpu(X: np.ndarray, y: np.ndarray, bound: np.ndarray, rounds: int = 8) ->
             break
         use = use | over
     return w
+
+
+def _open_private(path: str, flags: int) -> int:
+    return os.open(path, flags, 0o600)
+
+
+def write_outputs(outputs: list[tuple[str, str]]) -> int:
+    """Finish all regular files before replacing any of them."""
+    staged = []
+    direct = []
+    try:
+        with ExitStack() as cleanup, ExitStack() as rollback:
+            for path, text in outputs:
+                try:
+                    mode = os.stat(path).st_mode
+                except FileNotFoundError:
+                    mode = None
+                if mode is not None:
+                    if stat.S_ISDIR(mode):
+                        raise IsADirectoryError("Is a directory")
+                    if not stat.S_ISREG(mode):
+                        direct.append((path, text))
+                        continue
+
+                # Follow links to regular files, leaving the links themselves intact.
+                target = os.path.realpath(path) if os.path.islink(path) else path
+                temp = Path(os.path.dirname(target)) / f".ps1time-{uuid4().hex}.tmp"
+                # Use the usual umask for new files. Keep replacements private
+                # until the last write, which can clear set-ID bits.
+                with open(temp, "x", opener=_open_private if mode is not None else None) as stream:
+                    cleanup.callback(temp.unlink, missing_ok=True)
+                    stream.write(text)
+                    stream.flush()
+                if mode is not None:
+                    temp.chmod(stat.S_IMODE(mode))
+                staged.append((path, target, temp, mode))
+
+            # Devices and pipes must be opened by their original names.
+            for path, text in direct:
+                with open(path, "w") as stream:
+                    stream.write(text)
+                    stream.flush()
+
+            for i, (path, target, temp, mode) in enumerate(staged):
+                # Keep the old inode until the last replacement has succeeded.
+                backup = None
+                if i + 1 < len(staged) and mode is not None:
+                    backup = temp.with_suffix(".bak")
+                    os.link(target, backup)
+                    cleanup.callback(backup.unlink, missing_ok=True)
+                os.replace(temp, target)
+                if backup is not None:
+                    rollback.callback(os.replace, backup, target)
+                elif mode is None:
+                    rollback.callback(os.unlink, target)
+            rollback.pop_all()
+    except OSError as error:
+        print(f"fit: {path}: {error.strerror or error}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def main() -> int:
@@ -459,15 +543,20 @@ def main() -> int:
     for p in args.test:
         t = cpu_rows(segments(p))
         report(f"test {p}", t, predict(model, t))
+    outputs = []
     if args.header:
-        open(args.header, "w").write(header(model, args.logs))
+        outputs.append((args.header, header(model, args.logs)))
     if args.model_file:
         w = dict(zip(model["names"], model["w"] * cyc))
-        out = [f"safe_point {w['safe_points']:.4f}", f"prim {w['prims']:.4f}", f"other {w['fn_other']:.4f}"]
+        other = f"{w['fn_other']:.4f}"
+        out = [f"safe_point {w['safe_points']:.4f}", f"prim {w['prims']:.4f}", f"other {other}"]
         out += [f"mode {m} {w[f'mode{m}']:.4f}" for m in model["modes"] if 0 <= m < 8]
         out += [f"fn {f} {w[f'fn:{f}']:.4f}" for f in model["fns"]]
-        open(args.model_file, "w").write("\n".join(out) + "\n")
-    return 0
+        if not model["fns"]:
+            # Without an fn line, costByName uses the built-in table. Keep LIBGTE at the file's other cost.
+            out.append(f"fn - {other}")
+        outputs.append((args.model_file, "\n".join(out) + "\n"))
+    return write_outputs(outputs)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,8 @@
  * and init copies the per-mode costs whole. Then (xg-wtheo) the PS1 frame rate's
  * workings on a stub clock: the cost lookup by name, a model file, a stretch's
  * charge, a clock that goes back, the counts an interrupt callback carries, and
- * DrawSync's wait for the GPU. ps1time.c is included whole, with stubs for the
+ * DrawSync's wait for the GPU. A movie upload during a wait also checks the
+ * order of events and GTE sites in the log. ps1time.c is included whole, with stubs for the
  * rest of the port: no device, disc or game data. */
 #define _GNU_SOURCE 1
 #include <stdint.h>
@@ -27,9 +28,12 @@ int gteCountOn;
 Ps1timeGpu ps1timeGpu;
 int ps1timeGpuOn;
 static double testNow;            /* hwNow() */
+static double testVBlank;         /* hwVBlankNow() */
 static int testBusyCalls;         /* hwBusy(): how often */
 static double testBusySeconds[8]; /* and each call's seconds (the first 8) */
+static int testUploadAt;          /* which hwBusy call delivers a movie slice, 0 for none */
 static int testInInterrupt;       /* hwInInterrupt() */
+static int testLined;             /* slowdownLogVBlank() */
 static int testFrameRate = -1;    /* settingsBool("ps1_frame_rate"); -1: its default */
 static unsigned testRevision;     /* settingsRevision() */
 double hwNow(void) { return testNow; }
@@ -39,11 +43,20 @@ void hwBusy(double seconds) {
     }
     testBusyCalls++;
     testNow += seconds; /* as hw.c's: the clock is where the wait ends */
+    if (testBusyCalls == testUploadAt) {
+        testUploadAt = 0;
+        testVBlank = 10.2510;
+        testInInterrupt = 1;
+        ps1timeGpu.count[PT_LOAD]++;
+        ps1timeGpu.pixels[PT_LOAD] += 3584;
+        ps1timeGpuQueued('L');
+        testInInterrupt = 0;
+    }
 }
-double hwVBlankNow(void) { return 0; }
+double hwVBlankNow(void) { return testVBlank; }
 int hwInInterrupt(void) { return testInInterrupt; }
 int hwGameSpeed(void) { return 1; }
-int slowdownLogVBlank(int64_t* vblank) { *vblank = 0; return 0; }
+int slowdownLogVBlank(int64_t* vblank) { *vblank = 0; return testLined; }
 int slowdownMatched(void) { return 0; }
 unsigned settingsRevision(void) { return testRevision; }
 int settingsBool(const char* key, int def) {
@@ -103,6 +116,8 @@ static void startStretch(double at) {
     testFrameRate = 1;
     testRevision++;
     testNow = at;
+    testVBlank = 0;
+    testUploadAt = 0;
     testInInterrupt = 0;
     testBusyCalls = 0;
     memset(testBusySeconds, 0, sizeof(testBusySeconds));
@@ -382,6 +397,75 @@ static int caseCharge(void) {
     return 0;
 }
 
+/* The event that starts the model logs the work since the last event. Only
+ * work after that boundary can cost time, even if it falls in a callback. */
+static int caseActivation(int interrupt) {
+    static const struct {
+        char event;
+        const char* line; /* NULL with logging off */
+        int replay;
+    } cases[] = {
+        {'D', "D 8.2500 4 - 2\n", 0},
+        {'D', NULL, 0},
+        {'D', NULL, 1},
+        {'V', "V 1 8.2500 4 - 0 2\n", 0},
+        {'Q', "Q P 8.2500 4 - - 2\n", 0},
+    };
+    for (size_t i = 0; i < COUNT_OF(cases); i++) {
+        startStretch(0.0);
+        if (interrupt) {
+            /* Leave a carry from the last time the model was on. */
+            testInInterrupt = 1;
+            addWork(3, 1);
+            ps1timeDrawSync();
+            testInInterrupt = 0;
+            CHECK(carrySp == 3 && carryPrims == 1);
+        }
+        if (cases[i].line != NULL) {
+            logFile = tmpfile();
+            CHECK(logFile != NULL);
+        }
+        testFrameRate = cases[i].replay; /* already enabled during replay */
+        testRevision++;
+        replaying = testLined = cases[i].replay;
+        replayLined = 0;
+        ps1timeDrawSync();
+        CHECK(!on && pcPrimLinkOn == (logFile != NULL));
+        addWork(4, 2 * pcPrimLinkOn);
+        if (cases[i].replay) {
+            testLined = 0;
+        } else {
+            testFrameRate = 1;
+            testRevision++;
+        }
+        testVBlank = 8.25;
+        testInInterrupt = interrupt;
+        if (cases[i].event == 'V') {
+            ps1timeVSync(1);
+        } else if (cases[i].event == 'Q') {
+            ps1timeGpuQueued('P');
+        } else {
+            ps1timeDrawSync();
+        }
+        testInInterrupt = 0;
+        if (logFile != NULL) {
+            char line[64];
+            rewind(logFile);
+            CHECK(fgets(line, sizeof(line), logFile) != NULL); /* first draw */
+            CHECK(fgets(line, sizeof(line), logFile) != NULL && strcmp(line, cases[i].line) == 0);
+            CHECK(fclose(logFile) == 0);
+            logFile = NULL;
+        }
+        CHECK(on && !replaying && countersClear());
+        CHECK(testBusyCalls == 0);
+        CHECK(carrySp == 0 && carryPrims == 0);
+        addWork(1, 0);
+        ps1timeDrawSync();
+        CHECK(testBusyCalls == 1 && testBusySeconds[0] == modelSafePoint / HW_CPU_HZ);
+    }
+    return 0;
+}
+
 /* (d) The clock went back (a save state loaded): the stretch and the GPU's work
  * start again from the new time, so no wait is measured from a time to come. */
 static int caseClockBack(void) {
@@ -476,6 +560,117 @@ static int caseInterrupt(void) {
     CHECK(testBusySeconds[0] == (0.0 + sp * modelSafePoint + prims * modelPrim + modelMode[3]) / HW_CPU_HZ);
     CHECK(carrySp == 0 && carryPrims == 0);
     modelMode[3] = ps1timeModelMode[3];
+    return 0;
+}
+
+/* An MDEC callback queues a LoadImage while the game is waiting in hwBusy. */
+static void startUpload(int wait) {
+    startStretch(0.0);
+    testVBlank = 10.2500;
+    testUploadAt = wait;
+    addWork(4, 2);
+    gteRun("renderFieldCharacterSprites", 1);
+}
+
+static int logUploads(void) {
+    double cycles = tableCost("renderFieldCharacterSprites") + 4 * modelSafePoint + 2 * modelPrim;
+    double cpu = cycles / HW_CPU_HZ;
+    startUpload(1);
+    ps1timeVSync(1);
+    CHECK(testBusyCalls == 1 && testBusySeconds[0] == (cycles + modelMode[0]) / HW_CPU_HZ);
+    CHECK(segStart == testNow && countersClear());
+
+    /* Interrupt DrawSync first at the CPU charge, then in a separate run at
+     * the wait for a job still drawing after that charge. */
+    startUpload(1);
+    ps1timeDrawSync();
+    CHECK(testBusyCalls == 1 && testBusySeconds[0] == cpu && segStart == testNow);
+    startUpload(2);
+    gpuEnd = 0.25;
+    ps1timeDrawSync();
+    CHECK(testBusyCalls == 2 && testBusySeconds[0] == cpu && testBusySeconds[1] == 0.25 - cpu);
+    CHECK(segStart == testNow && gpuEnd == 0.25);
+
+    /* The outer primitive and the upload must have separate GPU counts. */
+    startUpload(1);
+    ps1timeGpu.count[PT_POLY_FLAT]++;
+    ps1timeGpu.pixels[PT_POLY_FLAT] += 64;
+    ps1timeGpuQueued('P');
+    CHECK(testBusyCalls == 1 && testBusySeconds[0] == cpu && segStart == testNow);
+    CHECK(gpuSeen.count[PT_LOAD] == ps1timeGpu.count[PT_LOAD]);
+    CHECK(gpuSeen.pixels[PT_LOAD] == ps1timeGpu.pixels[PT_LOAD]);
+
+    /* The upload closes the first poll run. Two idle polls start a new run
+     * and each advances the stretch, even the one with no V line of its own. */
+    startUpload(1);
+    ps1timeVSync(-1);
+    testVBlank = 10.5000;
+    ps1timeVSync(-1);
+    testNow += 0.001;
+    testVBlank = 10.7500;
+    ps1timeVSync(-1);
+    CHECK(segStart == testNow);
+    ps1timeDrawSync();
+    CHECK(testBusyCalls == 1 && !pollRun);
+    return 0;
+}
+
+/* (e2) Each event keeps its own G line before a movie upload in its wait. */
+static int caseInterruptLog(void) {
+    const char* dir = getenv("TMPDIR");
+    char path[1024];
+    int len = snprintf(path, sizeof(path), "%s/ps1timetest-XXXXXX", dir != NULL && dir[0] == '/' ? dir : "/tmp");
+    CHECK(len > 0 && len < (int)sizeof(path));
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    int setLog = setenv("XG_PS1TIME_LOG", path, 1);
+    int setSites = setenv("XG_PS1TIME_GTESITES", "1", 1);
+    ready = 0;
+    init();
+    Ps1timeGpu before = ps1timeGpu;
+    int result = logFile != NULL && siteLog ? logUploads() : 1;
+    int closed = logFile != NULL ? fclose(logFile) : -1;
+    logFile = NULL;
+    siteLog = 0;
+    int unsetLog = unsetenv("XG_PS1TIME_LOG");
+    int unsetSites = unsetenv("XG_PS1TIME_GTESITES");
+    ps1timeGpu = before;
+    startStretch(0.0);
+
+    /* init opened its own stream, leaving the original descriptor at the start. */
+    char text[1024];
+    ssize_t got = read(fd, text, sizeof(text) - 1);
+    int readClosed = close(fd);
+    int removed = remove(path);
+    CHECK(setLog == 0 && setSites == 0 && closed == 0 && unsetLog == 0 && unsetSites == 0);
+    CHECK(readClosed == 0 && removed == 0 && got > 0 && result == 0);
+    text[got] = '\0';
+    const char* header = strchr(text, '\n');
+    CHECK(text[0] == '#' && header != NULL);
+    const char* expected =
+        "V 1 10.2500 4 1:1 0 2\n"
+        "G renderFieldCharacterSprites:1\n"
+        "Q L 10.2510 0 - 12:1:3584,s:0,m:0 0\n"
+        "D 10.2500 4 1:1 2\n"
+        "G renderFieldCharacterSprites:1\n"
+        "Q L 10.2510 0 - 12:1:3584,s:0,m:0 0\n"
+        "D 10.2500 4 1:1 2\n"
+        "G renderFieldCharacterSprites:1\n"
+        "Q L 10.2510 0 - 12:1:3584,s:0,m:0 0\n"
+        "Q P 10.2500 4 1:1 0:1:64,s:0,m:0 2\n"
+        "G renderFieldCharacterSprites:1\n"
+        "Q L 10.2510 0 - 12:1:3584,s:0,m:0 0\n"
+        "V -1 10.2500 4 1:1 0 2\n"
+        "G renderFieldCharacterSprites:1\n"
+        "W 10.2500 10.2500 1\n"
+        "Q L 10.2510 0 - 12:1:3584,s:0,m:0 0\n"
+        "V -1 10.5000 0 - 0 0\n"
+        "W 10.5000 10.7500 2\n"
+        "D 10.7500 0 - 0\n";
+    if (strcmp(header + 1, expected) != 0) {
+        fprintf(stderr, "Unexpected PS1 time log\n%s", text);
+    }
+    CHECK(strcmp(header + 1, expected) == 0);
     return 0;
 }
 
@@ -648,7 +843,7 @@ int main(void) {
     memset(costs, 0, sizeof(costs)); /* the cache empty again for any later case */
 
     if (caseLookup() || caseModelFile() || caseModeRange() || caseCharge() || caseClockBack() || caseInterrupt() ||
-        caseGpuWait()) {
+        caseInterruptLog() || caseGpuWait() || caseActivation(0) || caseActivation(1)) {
         return 1;
     }
     printf("PS1 time model tables: %d checks passed\n", checks);

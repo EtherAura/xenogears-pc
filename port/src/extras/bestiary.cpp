@@ -204,7 +204,7 @@ void readBeasts() {
 bool debugField(int field) { return field == 0 || field >= 720; }
 
 bool stepScan(int budget) {
-    XgBeastPlace buf[64];
+    XgBeastPlace buf[64]; // a field's: at most 32
     while (!S->scanned && budget-- > 0) {
         XgDisc* d = S->scanDisc < 2 ? S->discs[S->scanDisc] : nullptr;
         if (S->scanDisc >= 2) {
@@ -222,10 +222,11 @@ bool stepScan(int budget) {
             for (int i = 0; i < n; i++) S->places.push_back({buf[i], -1});
         } else if (S->scanWorld < WORLDS) {
             int world = S->scanWorld++;
-            int n = xgBeastWorldPlaces(d, world, buf, 64);
+            std::vector<XgBeastPlace> zones(XG_BEAST_WORLD_PLACES);
+            int n = xgBeastWorldPlaces(d, world, zones.data(), (int)zones.size());
             for (int i = 0; i < n; i++) {
-                int a = xgBeastWorldStory(world), b = xgBeastRangeStory(buf[i].range);
-                S->places.push_back({buf[i], a < 0 ? -1 : std::max(a, b)});
+                int a = xgBeastWorldStory(world), b = xgBeastRangeStory(zones[i].range);
+                S->places.push_back({zones[i], a < 0 ? -1 : std::max(a, b)});
             }
         } else {
             S->scanDisc++;

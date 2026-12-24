@@ -74,6 +74,31 @@ u8 selectNewSlotByDirection(u8 inputSlot, u8 direction);
 void removeBattleCursorDuringAttack(u8 attacker);
 u8 executeMonsterScriptUpper(sBattleScriptExecutionContext*, u8);
 void skipScriptIfFalse(sBattleScriptExecutionContext*);
+#ifdef PLATFORM_PC
+void monsterBattleOpcode_addByteVar(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_subByteVar(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_mulByteVar(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_divByteVar(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_moduloByteVar(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_addWordVar(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_subWordVar(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_mulWordVar(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_divWordVar(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_moduloWordVar(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_addByteVars(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_subByteVars(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_mulByteVars(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_divByteVars(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_moduloByteVars(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_addWordVars(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_subWordVars(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_mulWordVars(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_divWordVars(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_moduloWordVars(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_setDwordVar(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_subDwordVars(sBattleScriptExecutionContext*, u8);
+void monsterBattleOpcode_divDwordVar(sBattleScriptExecutionContext*, u8);
+#endif
 void monsterBattleOpcode_selectRandomPC(sBattleScriptExecutionContext*, u8);
 void monsterBattleOpcode_selectRandPCByStat(sBattleScriptExecutionContext*, u8);
 void monsterBattleOpcode_selectAnyPCByStat(sBattleScriptExecutionContext*, u8);
@@ -179,11 +204,6 @@ u16* deathblowNameImages[3];
 
 u16* allocateTextureRamForText(s32 size) { (void)size; abort(); }
 u8* getGearDeathblowName(s32 bank, s32 index) { (void)bank; (void)index; abort(); }
-s32 renderString(u8* text, u16* image, s16 width, s32 odd) {
-    (void)text; (void)image; (void)width; (void)odd;
-    abort();
-}
-void LoadImage(RECT* rect, void* data) { (void)rect; (void)data; abort(); }
 void printIntegerToStringBattle(u32 value) { (void)value; abort(); }
 s32 freeHeap(void* ptr) { (void)ptr; abort(); }
 void __wrap_battleInitPoly4(POLY_FT4* polys, u8 odd, u8 mode) {
@@ -199,6 +219,8 @@ s32 __wrap_battleSetupStringInPolyFT4Large(s32 character, POLY_FT4 (*polys)[2], 
 /* Exercise enemy actions without moving a model or drawing text. */
 void executeBattleCode(u8 entity);
 void executeBattleCode_performAttack(u8 entity, u8 idx, u8 target);
+void executeBattleCode_playAbility(u8 entity, u8 idx, u8 target);
+void executeBattleCode_hideMonsterName(u8 entity);
 void executeBattleCode_setByteStat(u8 entity, u8 idx, u8 target);
 void executeBattleCode_addByteStat(u8 entity, u8 idx, u8 target);
 void executeBattleCode_setWordStat(u8 entity, u8 idx, u8 target);
@@ -207,6 +229,14 @@ s32* pRunningOnDTL;
 u16 entitiesHitInCurrentAttackBF[1];
 u8 battleTickMain_var0;
 sMonsterTurnDisplay previousEntityTurn;
+u8 battleTickMainSub0Var1[11];
+s16 battleTickMainSub0Var0[11];
+s32 damageDonePerAttack[11];
+u8 initBattleAttackStatusArray0[11];
+void battleTickMainSub0(void);
+void performAttackSub2(void);
+void setDamageDone(u8 index);
+void __real_performAttackSub6(u8 index);
 
 typedef struct {
     unsigned resolutions, damageCalls;
@@ -240,9 +270,57 @@ void __wrap_performAttackSub6(u8 index) {
 
 void __wrap_moveEntityToOtherEntity(u8 actor, u8 target) { (void)actor; (void)target; abort(); }
 void __wrap_moveEntityToShootEntity(u8 actor, u8 target) { (void)actor; (void)target; abort(); }
-u8* pcVersusMoveText(int entity, int idx) { (void)entity; (void)idx; abort(); }
-s32 DrawSync(s32 mode) { (void)mode; abort(); }
 void logToScreen(const char* fmt, ...) { (void)fmt; abort(); }
+
+typedef struct {
+    unsigned textCalls, renders, uploads, syncs;
+    int actor, scriptIndex;
+    u8 text[2];
+    u8* renderedText;
+    u16* renderedImage;
+    s16 width;
+    s32 odd, resultWidth;
+    RECT* uploadRect;
+    void* uploadData;
+    s32 syncMode;
+} EnemyAbilityTrace;
+static EnemyAbilityTrace* enemyAbilityTrace;
+
+u8* pcVersusMoveText(int entity, int idx) {
+    EnemyAbilityTrace* trace = enemyAbilityTrace;
+    if (!trace) abort();
+    trace->textCalls++;
+    trace->actor = entity;
+    trace->scriptIndex = idx;
+    return trace->text;
+}
+
+s32 renderString(u8* text, u16* image, s16 width, s32 odd) {
+    EnemyAbilityTrace* trace = enemyAbilityTrace;
+    if (!trace) abort();
+    trace->renders++;
+    trace->renderedText = text;
+    trace->renderedImage = image;
+    trace->width = width;
+    trace->odd = odd;
+    return trace->resultWidth;
+}
+
+void LoadImage(RECT* rect, void* data) {
+    EnemyAbilityTrace* trace = enemyAbilityTrace;
+    if (!trace) abort();
+    trace->uploads++;
+    trace->uploadRect = rect;
+    trace->uploadData = data;
+}
+
+s32 DrawSync(s32 mode) {
+    EnemyAbilityTrace* trace = enemyAbilityTrace;
+    if (!trace) abort();
+    trace->syncs++;
+    trace->syncMode = mode;
+    return 0;
+}
 
 typedef struct {
     unsigned jumps, cameras;
@@ -410,6 +488,288 @@ static int enemyAttack(u16 hitMask, u16 firstMask, u16 expectedFirstMask) {
     return failed;
 }
 
+typedef struct {
+    s32 amount;
+    u8 kind;
+    u16 total;
+    u8 color;
+} DamageHit;
+
+static int resetDamageTotals(void) {
+    sBattleVar48 queued[32];
+    u8 index = battleVar2->m2DA_indexInBattleVar48;
+    memcpy(queued, battleCurrentDamages, sizeof(queued));
+    for (int i = 0; i < 11; i++) {
+        damageDonePerAttack[i] = 1234;
+        initBattleAttackStatusArray0[i] = 4;
+    }
+
+    battleTickMainSub0();
+    CHECK(battleVar2->m2DA_indexInBattleVar48 == index);
+    for (int i = 0; i < 11; i++) {
+        CHECK(battleTickMainSub0Var0[i] == 0);
+        CHECK(battleTickMainSub0Var1[i] == 0xFF);
+        CHECK(damageDonePerAttack[i] == 1234);
+        CHECK(initBattleAttackStatusArray0[i] == 4);
+    }
+    CHECK(memcmp(battleCurrentDamages, queued, sizeof(queued)) == 0);
+    return 0;
+}
+
+static int queueDamageHits(u8 index, const DamageHit hits[11], int apply) {
+    /* Only the four arrays in this entry may change. Keep the full queue for both checks. */
+    sBattleVar48 expected[32];
+    sBattleVar48* entry = &expected[index];
+    memcpy(expected, battleCurrentDamages, sizeof(expected));
+    battleVar2->m2DA_indexInBattleVar48 = index;
+    for (int i = 0; i < 11; i++) {
+        damageDonePerAttack[i] = hits[i].amount;
+        initBattleAttackStatusArray0[i] = hits[i].kind;
+        entry->m0_damageValue[i] = 0;
+        entry->m18_damageType[i] = 0xFF;
+        entry->m24_totalDamages[i] = 0;
+        entry->m3C_totalDamageColors[i] = 0xFF;
+    }
+    performAttackSub2();
+    CHECK(battleVar2->m2DA_indexInBattleVar48 == index);
+    CHECK(memcmp(battleCurrentDamages, expected, sizeof(expected)) == 0);
+
+    for (int i = 0; i < 11; i++) {
+        entry->m0_damageValue[i] = hits[i].amount;
+        entry->m18_damageType[i] = hits[i].kind;
+        entry->m24_totalDamages[i] = hits[i].total;
+        entry->m3C_totalDamageColors[i] = hits[i].color;
+    }
+    if (apply) {
+        CHECK(battleVar1->mAD_drawGearHud == 1);
+        __real_performAttackSub6(index);
+    } else {
+        setDamageDone(index);
+    }
+
+    for (int i = 0; i < 11; i++) {
+        CHECK((u16)battleTickMainSub0Var0[i] == hits[i].total);
+        CHECK(battleTickMainSub0Var1[i] == hits[i].color);
+    }
+    CHECK(memcmp(battleCurrentDamages, expected, sizeof(expected)) == 0);
+    return 0;
+}
+
+static int checkDamageMerges(void) {
+    /* Each pair starts at six. A third hit changes only the per-hit fields. */
+    const struct {
+        u8 firstKind;
+        DamageHit second;
+        u8 otherKind;
+    } pairs[] = {
+        {5, {4, 0, 10, 5}, 1},  /* MP */
+        {0, {8, 5, 14, 0}, 10}, /* fuel */
+        {2, {6, 2, 12, 2}, 4},  /* miss */
+        {2, {4, 5, 2, 2}, 3},
+        {2, {6, 5, 0, 0}, 7},
+        {2, {8, 5, 2, 0}, 9},
+        {5, {4, 2, 2, 5}, 6},
+        {5, {6, 2, 0, 2}, 8},
+        {5, {8, 2, 2, 2}, 11},
+    };
+    DamageHit hits[11];
+    for (int i = 0; i < 9; i++) hits[i] = (DamageHit){6, pairs[i].firstKind, 6, pairs[i].firstKind};
+    hits[9] = (DamageHit){0, 0xFF, 0, 0xFF};
+    hits[10] = (DamageHit){9000, 0, 9000, 0};
+    CHECK(queueDamageHits(1, hits, 0) == 0);
+
+    for (int i = 0; i < 9; i++) hits[i] = pairs[i].second;
+    hits[10].total = 18000;
+    CHECK(queueDamageHits(2, hits, 0) == 0);
+
+    for (int i = 0; i < 9; i++) {
+        hits[i].amount = 1;
+        hits[i].kind = pairs[i].otherKind;
+    }
+    hits[10].total = 27000;
+    CHECK(queueDamageHits(3, hits, 0) == 0);
+
+    /* The queue stores the unsigned bits, but the next heal uses the signed sum. */
+    hits[10].total = 36000;
+    CHECK(queueDamageHits(4, hits, 0) == 0);
+    CHECK(battleTickMainSub0Var0[10] == -29536);
+    hits[10] = (DamageHit){1, 2, 29537, 2};
+    CHECK(queueDamageHits(5, hits, 0) == 0);
+    return 0;
+}
+
+enum { DAMAGE_TARGET = 1, DAMAGE_ATTACK = 7 };
+
+static int checkDamageAttack(void) {
+    DamageHit hits[11];
+    CHECK(resetDamageTotals() == 0);
+    for (int i = 0; i < 11; i++) hits[i] = (DamageHit){0, 0xFF, 0, 0xFF};
+    hits[DAMAGE_TARGET] = (DamageHit){6, 5, 6, 5};
+    CHECK(queueDamageHits(6, hits, 0) == 0);
+
+    memset(&isBattleSlotFilled, 0, sizeof(isBattleSlotFilled));
+    isBattleSlotFilled.m0_isBattleSlotFilled[DAMAGE_TARGET] = 1;
+    battleEntities.m0_entities[DAMAGE_TARGET] = (sBattleEntity){ .m0_base.m4C_HP = 100 };
+    battleBssBlock.m4_visualEntities[DAMAGE_TARGET].m4_isGear = 0;
+    /* The fixture keeps the amount read by applyChangeToHpOrMp in a separate queue. */
+    battleBssBlock.m138_currentDamages[DAMAGE_ATTACK].m0_damageValue[DAMAGE_TARGET] = 4;
+    battleVar1->mAD_drawGearHud = 1;
+    hits[DAMAGE_TARGET] = (DamageHit){4, 0, 10, 5};
+    CHECK(queueDamageHits(DAMAGE_ATTACK, hits, 1) == 0);
+    CHECK(battleEntities.m0_entities[DAMAGE_TARGET].m0_base.m4C_HP == 96);
+    CHECK(battleVar2->m2EB_hpChanged[DAMAGE_TARGET] == 1);
+    CHECK(battleVar1->mAD_drawGearHud == 0);
+    return 0;
+}
+
+static int multiHitTotals(void) {
+    sBattleVar1 display = {0};
+    sBattleVar2 vars = {0};
+    sBattleVar1* savedDisplay = battleVar1;
+    sBattleVar2* savedVars = battleVar2;
+    BattleBss_800D2DCC savedFilled = isBattleSlotFilled;
+    sBattleEntity savedTarget = battleEntities.m0_entities[DAMAGE_TARGET];
+    u8 savedGear = battleBssBlock.m4_visualEntities[DAMAGE_TARGET].m4_isGear;
+    u16 savedAmount = battleBssBlock.m138_currentDamages[DAMAGE_ATTACK].m0_damageValue[DAMAGE_TARGET];
+    sBattleVar48 savedDamages[32];
+    s32 savedHits[11];
+    s16 savedTotals[11];
+    u8 savedKinds[11], savedColors[11];
+    memcpy(savedDamages, battleCurrentDamages, sizeof(savedDamages));
+    memcpy(savedHits, damageDonePerAttack, sizeof(savedHits));
+    memcpy(savedKinds, initBattleAttackStatusArray0, sizeof(savedKinds));
+    memcpy(savedTotals, battleTickMainSub0Var0, sizeof(savedTotals));
+    memcpy(savedColors, battleTickMainSub0Var1, sizeof(savedColors));
+    battleVar1 = &display;
+    battleVar2 = &vars;
+    memset(battleCurrentDamages, 0x5A, sizeof(battleCurrentDamages));
+    memset(battleTickMainSub0Var0, 0x5A, sizeof(battleTickMainSub0Var0));
+    memset(battleTickMainSub0Var1, 0x5A, sizeof(battleTickMainSub0Var1));
+
+    int failed = resetDamageTotals() || checkDamageMerges() || checkDamageAttack();
+
+    memcpy(battleTickMainSub0Var1, savedColors, sizeof(savedColors));
+    memcpy(battleTickMainSub0Var0, savedTotals, sizeof(savedTotals));
+    memcpy(initBattleAttackStatusArray0, savedKinds, sizeof(savedKinds));
+    memcpy(damageDonePerAttack, savedHits, sizeof(savedHits));
+    memcpy(battleCurrentDamages, savedDamages, sizeof(savedDamages));
+    battleBssBlock.m138_currentDamages[DAMAGE_ATTACK].m0_damageValue[DAMAGE_TARGET] = savedAmount;
+    battleBssBlock.m4_visualEntities[DAMAGE_TARGET].m4_isGear = savedGear;
+    battleEntities.m0_entities[DAMAGE_TARGET] = savedTarget;
+    isBattleSlotFilled = savedFilled;
+    battleVar2 = savedVars;
+    battleVar1 = savedDisplay;
+    return failed;
+}
+
+enum { ABILITY_ACTOR = 5, ABILITY_QUEUE = 2 };
+
+static int checkAbilityQueue(const EnemyAbilityTrace* trace, int count) {
+    const struct {
+        u8 animation;
+        u16 param;
+    } expected[] = {
+        {0xFA, 7}, {0xF7, 0x1E}, {0xF8, 7}, {0xF4, 0x8123},
+        {0xF7, 0x1E}, {0xF8, 7}, {0xF4, 0x45D6},
+        {0xF4, 0x2B94},
+    };
+    const sBattleVar48* queue = &battleCurrentDamages[ABILITY_QUEUE];
+    const sBattleVar48 next = { .m16_targetBitMask = 0x100 + count };
+
+    CHECK(battleVar2->m2DA_indexInBattleVar48 == ABILITY_QUEUE + count);
+    for (int i = 0; i < count; i++) {
+        CHECK(queue[i].m23_battleEntityIndex == ABILITY_ACTOR);
+        CHECK(queue[i].m47_battleAnimationToPlay == expected[i].animation);
+        CHECK((u16)queue[i].m3A_animationParam == expected[i].param);
+        CHECK(queue[i].m16_targetBitMask == 0x100 + i);
+    }
+    CHECK(memcmp(&queue[count], &next, sizeof(next)) == 0);
+    CHECK(trace->textCalls == 1);
+    CHECK(trace->renders == 1);
+    CHECK(trace->uploads == 1);
+    CHECK(trace->syncs == 1);
+    return 0;
+}
+
+static int checkEnemyAbilities(const EnemyAbilityTrace* trace) {
+    enum { FIRST = 9, SECOND, UNNAMED };
+    u16 image[0x3C * 13] = {0};
+    sMonsterTurnDisplay expectedTurn = {0};
+    sMonsterTurnSub* label = &previousEntityTurn.m8_nameLabels[7];
+    for (int i = 0; i < 8; i++) expectedTurn.m8_nameLabels[i].m5E_currentMonsterNameStringWidth = 10 + i;
+    expectedTurn.m8_nameLabels[7].m58_ramBufferFromMonsterName = image;
+    expectedTurn.m8_nameLabels[7].m50_monsterNameVRamRect = (RECT){12, 34, 0x3C, 13};
+    memcpy(&previousEntityTurn, &expectedTurn, sizeof(expectedTurn));
+    expectedTurn.m8_nameLabels[7].m5E_currentMonsterNameStringWidth = trace->resultWidth;
+    battleTickMain_var0 = 7;
+
+    memset(battleScriptContext, 0, sizeof(battleScriptContext));
+    battleScriptContext[FIRST] = (sBattleScriptContext){
+        .m3_nameIndex = 3, .m4_valueLow = 0x23, .m5_valueHigh = 0x81,
+    };
+    battleScriptContext[SECOND] = (sBattleScriptContext){
+        .m3_nameIndex = 4, .m4_valueLow = 0xD6, .m5_valueHigh = 0x45,
+    };
+    battleScriptContext[UNNAMED] = (sBattleScriptContext){
+        .m3_nameIndex = 0, .m4_valueLow = 0x94, .m5_valueHigh = 0x2B,
+    };
+    memset(battleCurrentDamages, 0, sizeof(battleCurrentDamages));
+    battleVar2->m2DA_indexInBattleVar48 = ABILITY_QUEUE;
+    for (int i = 0; i <= 8; i++) battleCurrentDamages[ABILITY_QUEUE + i].m16_targetBitMask = 0x100 + i;
+
+    executeBattleCode_playAbility(ABILITY_ACTOR, FIRST, 1);
+    CHECK(checkAbilityQueue(trace, 4) == 0);
+    CHECK(battleTickMain_var0 == 8);
+    CHECK(trace->actor == ABILITY_ACTOR && trace->scriptIndex == FIRST);
+    CHECK(trace->renderedText == trace->text && trace->renderedImage == image);
+    CHECK(trace->width == 0x39 && trace->odd == 1);
+    CHECK(trace->uploadRect == &label->m50_monsterNameVRamRect && trace->uploadData == image);
+    CHECK(trace->syncMode == 0);
+    CHECK(label->m5E_currentMonsterNameStringWidth == trace->resultWidth);
+
+    /* Hiding the last label does not free it. Only the show is suppressed. */
+    executeBattleCode_playAbility(ABILITY_ACTOR, SECOND, 1);
+    CHECK(checkAbilityQueue(trace, 7) == 0);
+    CHECK(battleTickMain_var0 == 8);
+    CHECK(memcmp(&previousEntityTurn, &expectedTurn, sizeof(expectedTurn)) == 0);
+
+    executeBattleCode_playAbility(ABILITY_ACTOR, UNNAMED, 1);
+    CHECK(checkAbilityQueue(trace, 8) == 0);
+    CHECK(battleTickMain_var0 == 8);
+
+    battleTickMain_var0 = 0;
+    executeBattleCode_hideMonsterName(ABILITY_ACTOR);
+    CHECK(checkAbilityQueue(trace, 8) == 0);
+    CHECK(battleTickMain_var0 == 0);
+    CHECK(memcmp(&previousEntityTurn, &expectedTurn, sizeof(expectedTurn)) == 0);
+    return 0;
+}
+
+static int enemyAbilities(void) {
+    sBattleScriptContext savedScript[32];
+    sBattleVar48 savedDamages[32];
+    sBattleVar2 vars = {0};
+    sBattleVar2* savedVars = battleVar2;
+    u8 savedCount = battleTickMain_var0;
+    sMonsterTurnDisplay savedTurn = previousEntityTurn;
+    EnemyAbilityTrace trace = { .text = {0x42, 0}, .resultWidth = 23 };
+    EnemyAbilityTrace* savedTrace = enemyAbilityTrace;
+    memcpy(savedScript, battleScriptContext, sizeof(savedScript));
+    memcpy(savedDamages, battleCurrentDamages, sizeof(savedDamages));
+    battleVar2 = &vars;
+    enemyAbilityTrace = &trace;
+
+    int failed = checkEnemyAbilities(&trace);
+
+    enemyAbilityTrace = savedTrace;
+    previousEntityTurn = savedTurn;
+    battleTickMain_var0 = savedCount;
+    battleVar2 = savedVars;
+    memcpy(battleCurrentDamages, savedDamages, sizeof(savedDamages));
+    memcpy(battleScriptContext, savedScript, sizeof(savedScript));
+    return failed;
+}
+
 static int defendEscapeGate(u8 escapeEntry, u8 expectedMenu, unsigned expectedSounds, u8 expectedSound) {
     enum { OTHER = 0, ACTOR = 1, ESCAPE_COMMAND = 8, DEFEND_MENU = 3 };
     enum { ACTION_PENDING = 0, REMAINING_AP = 4, TARGET = 5 };
@@ -532,12 +892,21 @@ static int gearCharge(u16 startingFuel, u16 expectedFuel) {
     CHECK(vars.m2DE_actionDone == 1);
     return 0;
 }
+
+/* Story answers by default. In the synthetic roster, slots 3 and 4 belong to Player 1. */
+typedef enum { ROSTER_STORY, ROSTER_ENEMY_TEAMS, ROSTER_MIXED } TestRoster;
+static TestRoster testRoster;
+int pcArenaRosterEnemyTeams(void) { return testRoster == ROSTER_ENEMY_TEAMS; }
+int pcArenaRosterMixed(void) { return testRoster == ROSTER_MIXED; }
+int pcArenaRosterSide(int entity) { return testRoster != ROSTER_STORY && entity >= 5; }
+void pcVersusRosterSpaceTeams(void) {}
+void pcGauntletSpaceGears(void) {}
+u8 battlePartyLayoutType;
+sBattleMechaInitData* battleLoadDataVar2 = &nativeMechaInitData;
+void batteLoaderPhase1_1(void);
 #endif
 
-/* Story battle fixture: arena routing, mirror stats and logging are inactive. */
-int pcArenaRosterEnemyTeams(void) { return 0; }
-int pcArenaRosterMixed(void) { return 0; }
-int pcArenaRosterSide(int entity) { (void)entity; return 0; }
+/* Mirror stats and logging are inactive. */
 int pcVersusMirrorSlot(int entity) { (void)entity; return 0; }
 sBattle800CDD40Sub* pcVersusMirrorRows(int entity, int gear) {
     (void)entity;
@@ -2144,6 +2513,190 @@ static int nativeHp(void) {
 #endif
 
 #if defined(PLATFORM_PC) && !defined(_WIN32)
+static void loadFormation(TestRoster roster, int monsters, int gearSlot) {
+    testRoster = roster;
+    memset(&battleEntities, 0, sizeof(battleEntities));
+    memset(&battleBssBlock, 0, sizeof(battleBssBlock));
+    memset(battleVisualEntities, 0, sizeof(battleVisualEntities));
+    memset(apConfigArray, 0, sizeof(apConfigArray));
+    memset(&nativeMechaInitData, 0, sizeof(nativeMechaInitData));
+    currentBattleConfig = (sBattleConfig){0};
+    /* One party member and all monsters share row zero. Enemy teams hide the party. */
+    battleVisualEntities[1].m2_characterId = battleVisualEntities[2].m2_characterId = 0x7F;
+    for (int i = 0; i < 8; i++) {
+        currentBattleConfig.m4_entityIds[i + 4] = i < monsters ? i : 0x7F;
+        if (i + 3 == gearSlot) currentBattleConfig.m4_entityIds[i + 4] |= 0x80;
+    }
+    batteLoaderPhase1_1();
+    /* Damage reads the aggregate visuals, while removal reads the loader's array. */
+    memcpy(battleBssBlock.m4_visualEntities, battleVisualEntities, sizeof(battleVisualEntities));
+}
+
+static int knockOutMonster(int slot) {
+    sBattleEntity* target = &battleEntities.m0_entities[slot];
+    int gear = battleVisualEntities[slot].m4_isGear != 0;
+    apConfigArray[slot].m1_gearState = gear;
+    target->m0_base.m4C_HP = 10;
+    target->mA4_gear.m60_hp = 10;
+    memset(battleCurrentDamages[0].m18_damageType, 0xFF, sizeof(battleCurrentDamages[0].m18_damageType));
+    battleCurrentDamages[0].m18_damageType[slot] = 0;
+    battleBssBlock.m138_currentDamages[0].m0_damageValue[slot] = 10;
+    applyChangeToHpOrMp(0);
+    testRoster = ROSTER_STORY;
+    CHECK((gear ? target->mA4_gear.m60_hp : target->m0_base.m4C_HP) == 0);
+    CHECK(target->m0_base.m7C_statusFlags[0] & 0x8000);
+    CHECK(battleBssBlock.mA38_performAttackSub3_var0 == characterIdToTargetBitmask(slot));
+    return 0;
+}
+
+static int formationRowIs(int row, int count, int mask) {
+    const sBattleSlotLayout* layout = &battleSlotLayout[row];
+    if (layout->m0_count == count && layout->m1_mask == mask) return 1;
+    fprintf(stderr, "formation row %d has count %d and mask %d\n", row, layout->m0_count, layout->m1_mask);
+    return 0;
+}
+
+static int formationRelease(void) {
+    enum { PARTY = 0, ENEMY = 8, ENEMY_GEAR = 0x18, P1_SECOND = 4, P2_SECOND = 6 };
+    loadFormation(ROSTER_ENEMY_TEAMS, 4, -1);
+    CHECK(formationRowIs(PARTY, 2, 3));
+    CHECK(formationRowIs(ENEMY, 2, 3));
+    CHECK(knockOutMonster(P1_SECOND) == 0);
+    CHECK(formationRowIs(PARTY, 1, 1));
+    CHECK(formationRowIs(ENEMY, 2, 3));
+
+    /* The party member takes the first position ahead of both Player 1 monsters. */
+    loadFormation(ROSTER_MIXED, 4, -1);
+    CHECK(formationRowIs(PARTY, 3, 7));
+    CHECK(formationRowIs(ENEMY, 2, 3));
+    CHECK(knockOutMonster(P1_SECOND) == 0);
+    CHECK(formationRowIs(PARTY, 2, 3));
+    CHECK(formationRowIs(ENEMY, 2, 3));
+
+    loadFormation(ROSTER_ENEMY_TEAMS, 2, -1);
+    CHECK(formationRowIs(PARTY, 2, 3));
+    CHECK(formationRowIs(ENEMY, 0, 0));
+    CHECK(knockOutMonster(P1_SECOND) == 0);
+    CHECK(formationRowIs(ENEMY, 0, 0));
+    CHECK(formationRowIs(PARTY, 1, 1));
+
+    loadFormation(ROSTER_STORY, 2, -1);
+    CHECK(formationRowIs(PARTY, 1, 1));
+    CHECK(formationRowIs(ENEMY, 2, 3));
+    CHECK(knockOutMonster(4) == 0);
+    CHECK(formationRowIs(PARTY, 1, 1));
+    CHECK(formationRowIs(ENEMY, 1, 1));
+
+    loadFormation(ROSTER_ENEMY_TEAMS, 4, -1);
+    CHECK(formationRowIs(PARTY, 2, 3));
+    CHECK(formationRowIs(ENEMY, 2, 3));
+    CHECK(knockOutMonster(P2_SECOND) == 0);
+    CHECK(formationRowIs(PARTY, 2, 3));
+    CHECK(formationRowIs(ENEMY, 1, 1));
+
+    /* Load a real Gear position before giving the victim Player 1's roster answer. */
+    loadFormation(ROSTER_STORY, 2, P1_SECOND);
+    CHECK(formationRowIs(ENEMY_GEAR, 1, 1));
+    testRoster = ROSTER_ENEMY_TEAMS;
+    CHECK(knockOutMonster(P1_SECOND) == 0);
+    CHECK(formationRowIs(ENEMY_GEAR, 0, 0));
+    CHECK(formationRowIs(PARTY, 1, 1));
+    CHECK(formationRowIs(ENEMY, 1, 1));
+    return 0;
+}
+
+typedef struct {
+    int bits;
+    MonsterOpcode immediate, pair;
+    u32 left, right, result;
+} ScriptArithmeticCase;
+
+static int checkScriptArithmetic(const ScriptArithmeticCase* test, int pair) {
+    enum { LEFT = 3, RIGHT = 1, OUT = 2 };
+    u8 script[] = {0, LEFT, pair ? RIGHT : (u8)test->right, pair ? OUT : (u8)(test->right >> 8)};
+    sBattleScriptExecutionContext ctx = { .m0_scriptPtr = script };
+    MonsterOpcode opcode = pair ? test->pair : test->immediate;
+    int dst = pair ? OUT : LEFT;
+    sBattleScriptEntity expected[8];
+    sBattleScriptEntity* monster = &monstersScriptsEntities[MONSTER];
+    sBattleScriptEntity* want = &expected[MONSTER];
+
+    /* Every pair must overwrite a distinct destination and leave both inputs intact. */
+    memset(monstersScriptsEntities, 0xa5, sizeof(monstersScriptsEntities));
+    if (test->bits == 8) {
+        monster->m30_s8Vars[LEFT] = test->left;
+        if (pair) monster->m30_s8Vars[RIGHT] = test->right;
+        memcpy(expected, monstersScriptsEntities, sizeof(expected));
+        want->m30_s8Vars[dst] = test->result;
+    } else if (test->bits == 16) {
+        monster->m20_s16Vars[LEFT] = test->left;
+        if (pair) monster->m20_s16Vars[RIGHT] = test->right;
+        memcpy(expected, monstersScriptsEntities, sizeof(expected));
+        want->m20_s16Vars[dst] = test->result;
+    } else {
+        monster->m10_s32Vars[LEFT] = (s32)test->left;
+        if (pair) monster->m10_s32Vars[RIGHT] = (s32)test->right;
+        memcpy(expected, monstersScriptsEntities, sizeof(expected));
+        want->m10_s32Vars[dst] = (s32)test->result;
+    }
+
+    opcode(&ctx, MONSTER);
+    if (test->bits == 32) CHECK((u32)monster->m10_s32Vars[dst] == test->result);
+    CHECK(memcmp(monstersScriptsEntities, expected, sizeof(expected)) == 0);
+    return 0;
+}
+
+static int scriptArithmetic(void) {
+    /* Max times two saturates. Max squared goes negative in the signed s16
+     * or s32 intermediate before the clamp, leaving just 1 at either width. */
+    static const ScriptArithmeticCase cases[] = {
+        {8, monsterBattleOpcode_addByteVar, monsterBattleOpcode_addByteVars, 0xff, 1, 0xff},
+        {8, monsterBattleOpcode_subByteVar, monsterBattleOpcode_subByteVars, 0, 1, 0},
+        {8, monsterBattleOpcode_mulByteVar, monsterBattleOpcode_mulByteVars, 0xff, 2, 0xff},
+        {8, monsterBattleOpcode_mulByteVar, monsterBattleOpcode_mulByteVars, 0xff, 0xff, 1},
+        {8, monsterBattleOpcode_divByteVar, monsterBattleOpcode_divByteVars, 0x5a, 0, 0xff},
+        {8, monsterBattleOpcode_moduloByteVar, monsterBattleOpcode_moduloByteVars, 0x5a, 0, 0x5a},
+        {16, monsterBattleOpcode_addWordVar, monsterBattleOpcode_addWordVars, 0xffff, 1, 0xffff},
+        {16, monsterBattleOpcode_subWordVar, monsterBattleOpcode_subWordVars, 0, 1, 0},
+        {16, monsterBattleOpcode_mulWordVar, monsterBattleOpcode_mulWordVars, 0xffff, 2, 0xffff},
+        {16, monsterBattleOpcode_mulWordVar, monsterBattleOpcode_mulWordVars, 0xffff, 0xffff, 1},
+        {16, monsterBattleOpcode_divWordVar, monsterBattleOpcode_divWordVars, 0x5aa5, 0, 0xffff},
+        {16, monsterBattleOpcode_moduloWordVar, monsterBattleOpcode_moduloWordVars, 0x5aa5, 0, 0x5aa5},
+
+        /* Require a change in place and make both bytes of each word immediate matter. */
+        {8, monsterBattleOpcode_addByteVar, monsterBattleOpcode_addByteVars, 0x20, 0x13, 0x33},
+        {8, monsterBattleOpcode_subByteVar, monsterBattleOpcode_subByteVars, 0x31, 0x13, 0x1e},
+        {8, monsterBattleOpcode_mulByteVar, monsterBattleOpcode_mulByteVars, 11, 13, 143},
+        {8, monsterBattleOpcode_divByteVar, monsterBattleOpcode_divByteVars, 0x5a, 7, 12},
+        {8, monsterBattleOpcode_moduloByteVar, monsterBattleOpcode_moduloByteVars, 0x5a, 7, 6},
+        {16, monsterBattleOpcode_addWordVar, monsterBattleOpcode_addWordVars, 0x2000, 0x1234, 0x3234},
+        {16, monsterBattleOpcode_subWordVar, monsterBattleOpcode_subWordVars, 0x4567, 0x1234, 0x3333},
+        {16, monsterBattleOpcode_mulWordVar, monsterBattleOpcode_mulWordVars, 3, 0x0123, 0x0369},
+        {16, monsterBattleOpcode_divWordVar, monsterBattleOpcode_divWordVars, 0x369d, 0x1234, 3},
+        {16, monsterBattleOpcode_moduloWordVar, monsterBattleOpcode_moduloWordVars, 0x369d, 0x1234, 1},
+
+        {32, monsterBattleOpcode_setDwordVar, NULL, 0, 0x1234, 0x12340},
+        {32, NULL, monsterBattleOpcode_subDwordVars, 0, 1, 0xffffffff},
+        {32, monsterBattleOpcode_divDwordVar, NULL, 0xffffffff, 2, 0x7fffffff},
+        {32, monsterBattleOpcode_divDwordVar, NULL, 0x89abcdef, 0, 0xffffffff},
+    };
+    sBattleScriptEntity saved[8];
+    memcpy(saved, monstersScriptsEntities, sizeof(saved));
+    const char* failedForm = NULL;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        const ScriptArithmeticCase* test = &cases[i];
+        if (test->immediate && checkScriptArithmetic(test, 0)) failedForm = "immediate";
+        else if (test->pair && checkScriptArithmetic(test, 1)) failedForm = "pair";
+        if (failedForm) {
+            fprintf(stderr, "script arithmetic case %zu (%d-bit %s, inputs %#x and %#x, expected %#x)\n",
+                    i, test->bits, failedForm, test->left, test->right, test->result);
+            break;
+        }
+    }
+    memcpy(monstersScriptsEntities, saved, sizeof(saved));
+    return failedForm != NULL;
+}
+
 static int checkScriptStatAdds(u8 actor, u8 target) {
     enum { IDX = 1, QUEUE = 7 };
     sBattleEntity* enemy = &battleEntities.m0_entities[actor];
@@ -2336,6 +2889,7 @@ int main(int argc, char** argv) {
 #ifndef _WIN32
 #ifdef PLATFORM_PC
         CHECK(scriptStatAdds() == 0);
+        CHECK(scriptArithmetic() == 0);
 #endif
         CHECK(nativeHp() == 0);
 #endif
@@ -2481,6 +3035,8 @@ int main(int argc, char** argv) {
         CHECK(enemyTurns() == 0);
         CHECK(enemyAttack(1, 0x08, 1) == 0);
         CHECK(enemyAttack(6, 0x10, 0x10) == 0);
+        CHECK(multiHitTotals() == 0);
+        CHECK(enemyAbilities() == 0);
         CHECK(storyGearFuelBoundary(GEAR_COST) == 0);
         CHECK(storyGearFuelBoundary(GEAR_COST - 1) == 0);
         CHECK(storyGearSelectorCancel() == 0);
@@ -2503,6 +3059,7 @@ int main(int argc, char** argv) {
         CHECK(storyEtherPicker(ETHER_CANCEL_BUTTON, 0x8000, 0x0004, 2) == 0);
         CHECK(storyEtherPicker(ETHER_CANCEL_BUTTON, 0x0000, 0x0003, 0) == 0);
         CHECK(storyEtherNoKOAlly() == 0);
+        CHECK(formationRelease() == 0);
 #endif
 #endif
     }

@@ -1,6 +1,6 @@
 #include "../gp0.c"
 
-static int checks, ordered, barriers;
+static int checks, ordered, barriers, failures;
 #include "test/check.h"
 
 int gvkOrderedWrites(void) { return ordered; }
@@ -8,6 +8,150 @@ int gvkHiScale(void) { return 4; }
 int hiresPrecision(void) { return 1; }
 int gvkNativeBarrier(void) { ++barriers; return 1; }
 void gvkBarrier(void) { ++barriers; }
+
+/* Exercise the line decoder without a device. Each output pixel is a quad
+ * of six vertices. The wide target has eight extra columns on each side. */
+typedef struct {
+    int wide, nativePixels, widePixels;
+} LineOutput;
+static LineOutput lineOutput;
+void gvkDraw(const GpuVertex* v, int n) { lineOutput.nativePixels += n / 6; }
+void gvkDrawWide(const GpuVertex* v, int n) { lineOutput.widePixels += n / 6; }
+int wideActive(void) { return lineOutput.wide; }
+int wideDrawTarget(int x0, int y0, int x1, int y1, WideDraw* out) {
+    *out = (WideDraw){.shift = 8, .clipX0 = x0, .clipY0 = y0, .clipX1 = x1 + 16, .clipY1 = y1};
+    return 1;
+}
+int wideSlotsLive;
+void wideNoteWrite(VRect r) {}
+void wideNoteDraw(VRect r) {}
+void wideNoteScene(const WideDraw* wd, VRect r) {}
+void wideNoteShifted(const WideDraw* wd, VRect r) {}
+void wideSceneClip(const WideDraw* wd, int* x0, int* y0, int* x1, int* y1) {}
+void gvkWideTouch(int x1) {}
+void gpuDrawIssued(void) {}
+int gpuHdrActive(void) { return 0; }
+void hiresMarkDetail(VRect r) {}
+void gvkHiDrawCaptured(const HiVertex* v, int n, int wide) {}
+void gvkHiDrawTexture(const HiVertex* v, int n, int wide, const TextureSample* sample, int filter) {}
+void gvkReadback(VRect r, uint16_t* dst, int pitch) {}
+int interpolationRecording(int wide) { return 0; }
+void interpolationDraw(const HiVertex* v, int n, int kind, int wide, int dx, int dy, unsigned piece) {}
+void interpolationSourceChanging(VRect r) {}
+
+static uint32_t xy(int x, int y) {
+    return (uint16_t)x | (uint32_t)(uint16_t)y << 16;
+}
+
+/* Feed the command as execute does, leaving any polyline words to follow. */
+static int startLine(const uint32_t* words) {
+    ps1timeGpu = (Ps1timeGpu){0};
+    lineOutput.nativePixels = lineOutput.widePixels = 0;
+    uint32_t op = words[0] >> 24;
+    int len = commandLength(op);
+    memcpy(gp.cmd, words, len * sizeof(*words));
+    if (ps1timeGpuOn) ps1timeCommand(op);
+    lineCommand();
+    return len;
+}
+
+static void linePacket(const uint32_t* words, int n) {
+    for (int i = startLine(words); i < n; ++i) polylineWord(words[i]);
+    EXPECT(!gp.polyline);
+}
+
+static int lineCounts(int segments, int pixels, int semi) {
+    for (int k = 0; k < PT_KINDS; ++k) {
+        if (k != PT_LINE && (ps1timeGpu.count[k] || ps1timeGpu.pixels[k])) return 0;
+    }
+    return ps1timeGpu.count[PT_LINE] == segments && ps1timeGpu.pixels[PT_LINE] == pixels &&
+           ps1timeGpu.semiPixels == semi && ps1timeGpu.shadedTexPixels == 0;
+}
+
+static int lineTiming(void) {
+    static unsigned char savedGp[sizeof(gp)];
+    memcpy(savedGp, &gp, sizeof(gp));
+    Ps1timeGpu savedGpu = ps1timeGpu;
+    int savedOn = ps1timeGpuOn, savedOrdered = ordered;
+    LineOutput savedOutput = lineOutput;
+    memset(&gp, 0, sizeof(gp));
+    gp.clipX1 = 319;
+    gp.clipY1 = 223;
+    ordered = 1;
+    ps1timeGpuOn = 1;
+    lineOutput.wide = 0;
+
+    /* SetLineF3 name entry corners. Both segments include the bend. */
+    const uint32_t us[] = {0x48000000, xy(68, 46), xy(76, 46), xy(76, 58), 0x55555555};
+    const uint32_t jp[] = {0x48000000, xy(20, 14), xy(32, 14), xy(32, 26), 0x55555555};
+    linePacket(us, 5);
+    EXPECT(lineCounts(2, 22, 0));
+    linePacket(jp, 5);
+    EXPECT(lineCounts(2, 26, 0));
+    linePacket((uint32_t[]){0x42000000, xy(-2, 0), xy(2, 0)}, 3);
+    EXPECT(lineCounts(1, 3, 3));
+
+    startLine((uint32_t[]){0x580000ff, xy(2, 1)});
+    EXPECT(lineCounts(0, 0, 0));
+    polylineWord(0x00ff00);
+    EXPECT(lineCounts(0, 0, 0));
+    polylineWord(xy(2, 4));
+    EXPECT(lineCounts(1, 4, 0));
+    polylineWord(0xff0000);
+    EXPECT(lineCounts(1, 4, 0));
+    polylineWord(xy(0, 4));
+    EXPECT(lineCounts(2, 7, 0));
+    polylineWord(0x55555555);
+    EXPECT(!gp.polyline);
+    EXPECT(lineCounts(2, 7, 0));
+
+    /* Half steps round away from the left endpoint on the shallow line,
+     * towards the smaller x on the steep one. */
+    linePacket((uint32_t[]){0x500000ff, xy(4, 1), 0xff0000, xy(0, -1)}, 4);
+    EXPECT(lineCounts(1, 4, 0));
+    linePacket((uint32_t[]){0x40000000, xy(-1, 4), xy(1, 0)}, 3);
+    EXPECT(lineCounts(1, 3, 0));
+    gp.offY = 2;
+    linePacket((uint32_t[]){0x40000000, xy(319, 220), xy(319, 223)}, 3);
+    EXPECT(lineCounts(1, 2, 0));
+    gp.offY = 0;
+    gp.offX = -1024;
+    linePacket((uint32_t[]){0x40000000, xy(-1024, 0), xy(-1022, 0)}, 3);
+    EXPECT(lineCounts(1, 3, 0));
+    gp.offX = 0;
+    linePacket((uint32_t[]){0x40000000, xy(0, 0), xy(0, 0)}, 3);
+    EXPECT(lineCounts(1, 1, 0));
+    linePacket((uint32_t[]){0x40000000, xy(-1024, 0), xy(0, 0)}, 3);
+    EXPECT(lineCounts(1, 0, 0));
+    linePacket((uint32_t[]){0x40000000, xy(0, -512), xy(0, 0)}, 3);
+    EXPECT(lineCounts(1, 0, 0));
+    linePacket((uint32_t[]){0x40000000, xy(320, 2), xy(323, 2)}, 3);
+    EXPECT(lineCounts(1, 0, 0));
+
+    lineOutput.wide = 1;
+    const uint32_t wide[] = {0x4a000000, xy(-2, 0), xy(2, 0), 0x55555555};
+    linePacket(wide, 4);
+    EXPECT(lineOutput.widePixels == 5 && lineOutput.nativePixels == 3);
+    EXPECT(lineCounts(1, 3, 3));
+    gp.pkt = &(WidePacket){.flags = PC_WIDE_ONLY};
+    linePacket(wide, 4);
+    EXPECT(lineCounts(0, 0, 0));
+    gp.pkt = &(WidePacket){.geometry = PC_GEOMETRY_ONLY};
+    linePacket(wide, 4);
+    EXPECT(lineCounts(0, 0, 0));
+    gp.pkt = NULL;
+    ps1timeGpuOn = 0;
+    linePacket(wide, 4);
+    EXPECT(lineOutput.widePixels == 5 && lineOutput.nativePixels == 3);
+    EXPECT(lineCounts(0, 0, 0));
+
+    memcpy(&gp, savedGp, sizeof(gp));
+    ps1timeGpu = savedGpu;
+    ps1timeGpuOn = savedOn;
+    ordered = savedOrdered;
+    lineOutput = savedOutput;
+    return failures != 0;
+}
 
 static int batchRegions(void) {
     exactOn = 1;
@@ -214,7 +358,7 @@ static int solidRects(void) {
 }
 
 int main(void) {
-    if (batchRegions() || horizontalRows() || neutralRows() || tintedRows() || solidRects()) return 1;
+    if (batchRegions() || horizontalRows() || neutralRows() || tintedRows() || solidRects() || lineTiming()) return 1;
     printf("Batch bounds and CPU shading: %d checks passed\n", checks);
     return 0;
 }

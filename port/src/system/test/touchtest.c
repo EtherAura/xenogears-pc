@@ -9,7 +9,9 @@
  * menu reads them, a gameplay touch canceled in the menu, the menu button,
  * an automatic pad shown by a touch.
  * Focus loss and backgrounding release touches without firing lift actions.
- * Late events are ignored and finger IDs can be reused.
+ * Late events are ignored and finger IDs can be reused. After a resize and
+ * cutout change during focus loss, the first touch uses the new layout
+ * for each safe area, pixel size and orientation notification.
  * Settings stay in memory (XG_SETTINGS=none). */
 #include <SDL3/SDL.h>
 #include <math.h>
@@ -36,6 +38,7 @@ static char context[160];
 #define CHECK_CONTEXT ((void)(context[0] != '\0' && fprintf(stderr, "%s: ", context)))
 #include "test/check.h"
 
+#define B_L1 0x0004
 #define B_UP 0x1000
 #define B_RIGHT 0x2000
 #define B_DOWN 0x4000
@@ -46,14 +49,22 @@ static char context[160];
 static SDL_Window* window;
 static const float W = 2400, H = 1080;
 
+static SDL_Point windowPixels(void) {
+    SDL_Point size = {0};
+    EXPECT(SDL_GetWindowSizeInPixels(window, &size.x, &size.y) && size.x > 0 && size.y > 0);
+    return size;
+}
+
 static void finger(Uint32 type, int id, float x, float y) {
+    SDL_Point size = windowPixels();
+    if (size.x <= 0 || size.y <= 0) return;
     SDL_Event e;
     SDL_zero(e);
     e.type = type;
     e.tfinger.windowID = SDL_GetWindowID(window);
     e.tfinger.fingerID = (SDL_FingerID)(id + 1);
-    e.tfinger.x = x / W;
-    e.tfinger.y = y / H;
+    e.tfinger.x = x / size.x;
+    e.tfinger.y = y / size.y;
     touchEvent(&e);
 }
 
@@ -139,27 +150,135 @@ static const TouchControl* find(const TouchControl* cs, int n, int kind) {
 
 /* After suspension only a fresh touch can hold a control (-1 for none). */
 static void resumeChecks(int menus, int hotkeys, int active) {
-    int stick = active == TOUCH_STICK_RIGHT, cross = active == TOUCH_CROSS;
+    int stick = active == TOUCH_STICK_RIGHT, cross = active == TOUCH_CROSS, l1 = active == TOUCH_L1;
     float cx = 1, cy = 1;
     int back = 1;
     EXPECT(touchCamera(&cx, &cy, &back) == stick);
     if (stick) EXPECT(fabsf(cx) < 0.001f && fabsf(cy + 1) < 0.001f);
     else EXPECT(cx == 0 && cy == 0);
     EXPECT(back == 0);
-    EXPECT(touchVBlank() == (cross ? B_CROSS : 0));
+    EXPECT(touchVBlank() == (cross ? B_CROSS : l1 ? B_L1 : 0));
     EXPECT(touchButtonHeld("cross") == cross);
+    EXPECT(touchButtonHeld("l1") == l1);
     EXPECT(menuToggles == menus);
     EXPECT(hotkeyPresses == hotkeys);
     EXPECT(touchMode() == 2 && touchShown());
 
     TouchControl cs[32];
-    int n = touchControls(cs, 32, W, H);
+    SDL_Point size = windowPixels();
+    int n = touchControls(cs, 32, size.x, size.y);
     EXPECT(find(cs, n, TOUCH_HOTKEY) != NULL);
     for (int i = 0; i < n; i++) {
-        EXPECTF(cs[i].pressed == (cross && cs[i].kind == TOUCH_CROSS) &&
+        EXPECTF(cs[i].pressed == ((cross || l1) && cs[i].kind == active) &&
                 cs[i].held == (stick && cs[i].kind == TOUCH_STICK_RIGHT),
                 "kind %d hotkey %d, pressed %d held %d", cs[i].kind, cs[i].hotkey, cs[i].pressed, cs[i].held);
     }
+}
+
+/* Keep setup independent of any single notification under test. */
+static int controlsWithCutout(TouchControl* cs, float width, const char* cutout) {
+    const SDL_Event area = {.type = SDL_EVENT_WINDOW_SAFE_AREA_CHANGED};
+    const SDL_Event pixels = {.type = SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED};
+    EXPECT(testSetEnv("XG_TOUCH_CUTOUT", cutout) == 0);
+    touchInputSeen(&area);
+    touchInputSeen(&pixels);
+    return touchControls(cs, 32, width, H);
+}
+
+static int resizeWindow(int width) {
+    CHECK(SDL_SetWindowSize(window, width, (int)H));
+    SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST); /* Deliver only the event chosen by the test. */
+    SDL_Point size = windowPixels();
+    CHECK(size.x == width && size.y == H);
+    return 0;
+}
+
+static int resumeLayoutChecks(void) {
+    static const struct {
+        Uint32 type;
+        const char* name;
+    } changes[] = {
+        {SDL_EVENT_WINDOW_SAFE_AREA_CHANGED, "WINDOW_SAFE_AREA_CHANGED"},
+        {SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, "WINDOW_PIXEL_SIZE_CHANGED"},
+        {SDL_EVENT_DISPLAY_ORIENTATION, "DISPLAY_ORIENTATION"},
+    };
+    const SDL_Event lost = {.type = SDL_EVENT_WINDOW_FOCUS_LOST};
+    const int held[] = {TOUCH_CROSS, TOUCH_MENU, TOUCH_HOTKEY, TOUCH_HOTKEYS};
+    const int count = sizeof held / sizeof held[0];
+    const int wide = 3200;
+    const char* cutout = "0,0.13,0.10,0.09";
+    int menus = menuToggles, hotkeys = hotkeyPresses;
+    TouchControl before[32], after[32], resized[32];
+
+    snprintf(context, sizeof context, "resize during focus loss");
+    CHECK(touchMode() == 1 && touchLayout() == 0 && touchSizePercent() == 100);
+    int n = touchControls(before, 32, W, H);
+    const TouchControl* row = find(before, n, TOUCH_HOTKEYS);
+    CHECK(row && !find(before, n, TOUCH_HOTKEY));
+    touchSetMode(2);
+    finger(SDL_EVENT_FINGER_DOWN, 0, row->x, row->y);
+    finger(SDL_EVENT_FINGER_UP, 0, row->x, row->y);
+
+    /* Widening alone leaves L1 in place. The cutout must separate even the hit margins. */
+    int m = controlsWithCutout(after, wide, cutout);
+    const TouchControl* moved = find(after, m, TOUCH_L1);
+    int p = controlsWithCutout(resized, wide, "");
+    const TouchControl* plain = find(resized, p, TOUCH_L1);
+    CHECK(moved && plain);
+    EXPECT(moved->x - plain->x > (moved->w + plain->w) / 2 + 0.16f * (moved->h + plain->h));
+
+    for (unsigned i = 0; i < sizeof changes / sizeof changes[0]; i++) {
+        const SDL_Event changed = {.type = changes[i].type};
+        for (int old = 0; old < 2; old++) {
+            snprintf(context, sizeof context, "%s first touch at %s L1", changes[i].name, old ? "old" : "new");
+            n = controlsWithCutout(before, W, "");
+            resumeChecks(menus, hotkeys, -1);
+            for (int f = 0; f < count; f++) {
+                const TouchControl* c = find(before, n, held[f]);
+                CHECK(c != NULL);
+                finger(SDL_EVENT_FINGER_DOWN, f, c->x, c->y);
+            }
+            EXPECT(touchVBlank() == B_CROSS);
+            n = touchControls(before, 32, W, H);
+            const TouchControl* original = find(before, n, TOUCH_L1);
+            CHECK(original && original->x == plain->x && original->y == plain->y);
+            const TouchControl* target = old ? original : moved;
+            int active = old ? -1 : TOUCH_L1;
+            for (int f = 0; f < count; f++) {
+                const TouchControl* c = find(before, n, held[f]);
+                EXPECTF(c && c->pressed, "kind %d before focus loss", held[f]);
+            }
+
+            touchEvent(&lost);
+            CHECK(resizeWindow(wide) == 0);
+            CHECK(testSetEnv("XG_TOUCH_CUTOUT", cutout) == 0);
+            /* The first down must read the cutout before any layout query or vblank. */
+            touchInputSeen(&changed);
+            finger(SDL_EVENT_FINGER_DOWN, count, target->x, target->y);
+            resumeChecks(menus, hotkeys, active);
+            for (int f = 0; f < count; f++) {
+                const TouchControl* c = find(after, m, held[f]);
+                CHECK(c != NULL);
+                finger(SDL_EVENT_FINGER_MOTION, f, c->x + 1, c->y);
+                resumeChecks(menus, hotkeys, active);
+                finger(SDL_EVENT_FINGER_UP, f, c->x, c->y);
+                resumeChecks(menus, hotkeys, active);
+            }
+            finger(SDL_EVENT_FINGER_UP, count, target->x, target->y);
+            resumeChecks(menus, hotkeys, -1);
+            CHECK(resizeWindow((int)W) == 0);
+        }
+    }
+    n = controlsWithCutout(before, W, "");
+    row = find(before, n, TOUCH_HOTKEYS);
+    CHECK(row != NULL);
+    finger(SDL_EVENT_FINGER_DOWN, 0, row->x, row->y);
+    finger(SDL_EVENT_FINGER_UP, 0, row->x, row->y);
+    touchSetMode(1);
+    n = touchControls(before, 32, W, H);
+    EXPECT(find(before, n, TOUCH_HOTKEY) == NULL);
+    context[0] = '\0';
+    return 0;
 }
 
 /* Every control of this layout on a w x h screen: on it, and clear of the others. */
@@ -660,6 +779,8 @@ int main(void) {
         EXPECT(n == m);
         for (int i = 0; i < n && i < m; i++) EXPECT(cs[i].x == plain[i].x && cs[i].y == plain[i].y);
     }
+
+    if (resumeLayoutChecks()) return 1;
 
     /* A finger held in gameplay is still the pad's when the menu opens. */
     snprintf(context, sizeof context, "gameplay touch canceled in menu");

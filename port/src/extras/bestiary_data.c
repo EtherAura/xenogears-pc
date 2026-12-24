@@ -155,11 +155,17 @@ static void fill(XgBeast* e, const uint8_t* r) {
     e->gearResist = rd16(r + 0xA4 + 0x6E);
 }
 
+/* The whole enemy sets among directory 0D's files, which count from 1: set n
+ * is file 2 + 2n (records, scripts, strings) and file 3 + 2n (visuals). */
+static int setCount(int files) {
+    return files < 3 ? 0 : (files - 1) / 2;
+}
+
 int xgBeastsRead(XgDisc* d, XgBeast** out, int count) {
     if (d == NULL) return count;
     int region = tablesRegionOf(d), number = xgDiscNumber(d);
     int files = xgDiscDirFiles(d, 0x0D);
-    for (int set = 0; 3 + 2 * set < files; set++) {
+    for (int set = 0; set < setCount(files); set++) {
         int size = 0, vsize = 0;
         uint8_t* b = xgDiscReadFile(d, 0x0D, 2 + 2 * set, MAX_READ, &size);
         uint8_t* v = xgDiscReadFile(d, 0x0D, 3 + 2 * set, MAX_READ, &vsize);

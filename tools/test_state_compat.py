@@ -1546,6 +1546,248 @@ class PlatformGateTest(TestCase):
                 self.assertIn("expected the draft artifact fingerprint", error.getvalue())
                 run.assert_not_called()
 
+    @contextlib.contextmanager
+    def background_job(self):
+        fingerprint = "ab" * 32
+        unit = f"xg-platform-gate-{self.CURRENT}-{fingerprint[:16]}"
+        with (TemporaryDirectory() as t, patch.object(sp, "Platform"), patch.object(sp, "external_runner"),
+              patch.object(sp, "wine_runner"), patch.object(cs, "ReleaseCache"), patch.object(sp, "wine_session")):
+            root = Path(t).resolve()
+            receipt = root / "work" / "jobs" / self.CURRENT / fingerprint / "result.json"
+            argv = [sp.__file__, self.CURRENT, "--background", fingerprint, "--work", str(root / "work"),
+                    "--runners", str(root / "runners.json"), "--archive", str(root / "archive"),
+                    "--linux-corpora", str(root / "linux"), "--assets-from", str(root / "assets"),
+                    "--draft-assets", str(root / "draft.json"), "--discs", str(root / "discs")]
+
+            def poll(state, expected, *, reset=False, launch=False):
+                output = io.StringIO()
+                status = subprocess.CompletedProcess([], 0, state + "\n")
+                with (patch.object(sys, "argv", argv), patch.object(sp.subprocess, "run", return_value=status) as run,
+                      contextlib.redirect_stdout(output), contextlib.redirect_stderr(output)):
+                    code = sp.main()
+                self.assertIs(type(code), int)
+                self.assertEqual(code, expected)
+                self.assertNotIn("Traceback", output.getvalue())
+                commands = [c.args[0] for c in run.call_args_list]
+                self.assertEqual(commands[0], ["systemctl", "--user", "show", "--value", "--property=ActiveState", unit])
+                if launch:
+                    self.assertEqual([cmd[0] for cmd in commands[1:]], ["systemd-run"])
+                    self.assertIn(f"--unit={unit}", commands[1])
+                    self.assertEqual(commands[1][-2:], ["--result-file", str(receipt)])
+                else:
+                    self.assertEqual(commands[1:], [["systemctl", "--user", "reset-failed", unit]] if reset else [])
+                return output.getvalue()
+
+            yield receipt, poll
+
+    def test_background_malformed_verdict_allows_retry(self):
+        for data, problem in (
+            (b'{"exit":', "invalid JSON"),
+            (b'{"exit": 0, "note": "\xff"}', "utf-8"),
+            (b"[]", "object"),
+            (b"null", "object"),
+            (b"{}", "missing exit"),
+            (b'{"exit": false}', "integer"),
+            (b'{"exit": true}', "integer"),
+            (b'{"exit": null}', "integer"),
+            (b'{"exit": "0"}', "integer"),
+            (b'{"exit": 0.0}', "integer"),
+            (b'{"exit": 256}', "wrap"),
+            (b'{"exit": -256}', "wrap"),
+        ):
+            with self.subTest(data=data), self.background_job() as (receipt, poll):
+                put(receipt, data)
+                failed = receipt.with_name(f"failed-{receipt.stat().st_mtime_ns}.json")
+                message = poll("inactive", 1)
+                self.assertIn(str(receipt), message)
+                self.assertIn(problem, message)
+                self.assertIn(str(failed), message)
+                self.assertFalse(receipt.exists())
+                self.assertEqual(failed.read_bytes(), data)
+                poll("inactive", 75, launch=True)
+
+    def test_background_failed_unit_archives_verdict_and_resets(self):
+        for data, code in ((b"{}", 1), (b'{"exit": 9}\n', 9), (b'{"exit": 257}', 257)):
+            with self.subTest(data=data), self.background_job() as (receipt, poll):
+                put(receipt, data)
+                failed = receipt.with_name(f"failed-{receipt.stat().st_mtime_ns}.json")
+                put(receipt.with_name("gate.log"), "worker log\n")
+                self.assertIn("worker log", poll("failed", code, reset=True))
+                self.assertFalse(receipt.exists())
+                self.assertEqual(failed.read_bytes(), data)
+
+    def test_background_retains_success(self):
+        with self.background_job() as (receipt, poll):
+            data = b'{"exit": 0}\n'
+            put(receipt, data)
+            for _ in range(2):
+                poll("inactive", 0)
+                self.assertEqual(receipt.read_bytes(), data)
+
+    def test_background_without_verdict(self):
+        with self.background_job() as (_, poll):
+            poll("failed", 1, reset=True)
+            poll("active", 75)
+
+    @contextlib.contextmanager
+    def platform_worker(self, backend="wine"):
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            receipt = root / "result.json"
+            argv = [sp.__file__, self.CURRENT, "--work", str(root / "work"), "--archive", str(root / "archive"),
+                    "--linux-corpora", str(root / "linux"), "--assets-from", str(root / "assets"),
+                    "--runners", str(root / "runners.json"), "--draft-assets", str(root / "draft.json"),
+                    "--discs", str(root / "discs"), "--result-file", str(receipt)]
+            guest = {"ssh": ["ssh"], "work": str(root / "guest"), "discs": str(root / "discs")}
+            windows = {"backend": backend, "command": ["runner"]}
+            if backend == "wine":
+                windows["prefix"] = str(root / "prefix")
+            elif backend == "ssh-windows":
+                windows = dict(guest, backend=backend, scp=["scp"], host="guest")
+            card = {"image": str(put(root / "card")), "pad": str(put(root / "pad")), "field": "12", "quit_at": 30}
+            runners = {"windows-x64": windows, "freebsd-amd64": dict(guest, backend="ssh-freebsd"),
+                       **{target: {"backend": "adb", "serial": target} for target in sp.ABIS},
+                       "memory_cards": {"us": card, "jp": card.copy()}, "extra": True}
+            (root / "linux" / self.CURRENT).mkdir(parents=True)
+            linux = write_corpus(root / "linux", self.CURRENT, {})
+            tarball, digest = cs.tarball_name(self.CURRENT), "aa" * 32
+            current = cs.read_manifest(linux)
+            current.update(gate={"passed": True}, source={"tarball": tarball, "sha256": digest})
+            cs.write_json(linux / "manifest.json", current)
+            (root / "assets").mkdir()
+            names = [tarball, *(sp.asset_name(self.CURRENT, target) for target in sp.TARGETS)]
+            draft = {"tag": self.CURRENT, "digests": {name: "sha256:" + digest for name in names}, "extra": []}
+
+            def run(*problems, runners=runners, draft=draft):
+                for name, data in (("runners.json", runners), ("draft.json", draft)):
+                    put(root / name, data if isinstance(data, bytes) else json.dumps(data))
+                error = io.StringIO()
+                with (patch.object(sys, "argv", argv), patch.object(sp.subprocess, "run") as proc,
+                      patch.object(sp, "Platform") as platform, patch.object(sp, "external_runner"),
+                      patch.object(sp, "wine_runner"), patch.object(sp, "wine_session") as wine,
+                      patch.object(cs, "ReleaseCache") as cache, patch.object(cs, "require_release_history"),
+                      patch.object(sp, "download") as download, patch.object(sp, "check_asset", return_value=digest),
+                      patch.object(sp, "run_target", return_value=(None, linux, {})) as capture,
+                      patch.object(sp, "replay_memory_cards", return_value={}),
+                      patch.object(sp, "replay_matrix", return_value={}),
+                      contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(error)):
+                    code = sp.main()
+                expected = 1 if problems else 0
+                self.assertEqual(code, expected, error.getvalue())
+                verdict = json.loads(receipt.read_text())
+                self.assertEqual(verdict, {"exit": expected})
+                self.assertIs(type(verdict["exit"]), int)
+                self.assertNotIn("Traceback", error.getvalue())
+                proc.assert_not_called()
+                download.assert_not_called()
+                if problems:
+                    for text in ("state-platform: FAIL:", *problems):
+                        self.assertIn(text, error.getvalue())
+                    for step in (platform, cache, wine, capture):
+                        step.assert_not_called()
+                else:
+                    wine.assert_called_once()
+                    self.assertEqual(capture.call_count, len(sp.TARGETS))
+
+            yield runners, draft, run
+
+    def test_worker_bad_json_inputs(self):
+        for name in ("runners", "draft"):
+            for data, problem in ((None, "object"), ([], "object"), (b'{"key":', "JSON"), (b'"\xff"', "UTF-8")):
+                with self.subTest(name=name, data=data), self.platform_worker() as (_, _, run):
+                    run(name + ".json", problem, **{name: data})
+
+    def test_worker_bad_runners(self):
+        missing = object()
+        for backend, field, values, problem in (
+            ("wine", "android-arm64", (missing, None, []), "object"),
+            ("wine", "android-arm64.backend", (missing, 1), "string"),
+            ("wine", "android-arm64.backend", ("wine",), "unsupported runtime backend"),
+            ("wine", "android-arm64.serial", (missing, []), "string"),
+            ("wine", "android-x86_64.serial", ("android-arm64",), "separate dedicated device serials"),
+            ("wine", "android-x86_64.adb", (None,), "string"),
+            ("wine", "android-x86_64.timeout", ("bad",), "integer"),
+            ("wine", "windows-x64.command", (missing, "runner", [], [1]), "list"),
+            ("wine", "windows-x64.prefix", (missing, None), "string"),
+            ("wine", "windows-x64.relocation_preload", (None,), "existing library"),
+            ("command", "windows-x64.command", (missing, {}, ["runner", None]), "list"),
+            ("command", "windows-x64.jobs", (None,), "integer"),
+            ("command", "windows-x64.relocation_preload", (None,), "requires the Wine backend"),
+            ("ssh-windows", "windows-x64.ssh", (missing, 1), "list"),
+            ("ssh-windows", "windows-x64.scp", (missing, [None]), "list"),
+            ("ssh-windows", "windows-x64.host", (missing, []), "string"),
+            ("ssh-windows", "windows-x64.discs", (missing, None), "string"),
+            ("ssh-windows", "windows-x64.work", (missing, 1), "string"),
+            ("ssh-windows", "windows-x64.vulkan_driver", (1,), "string"),
+            ("wine", "freebsd-amd64.ssh", (missing, None), "list"),
+            ("wine", "freebsd-amd64.discs", (missing, {}), "string"),
+            ("wine", "freebsd-amd64.work", (missing, []), "string"),
+            ("wine", "freebsd-amd64.launcher", ([1],), "list"),
+            ("wine", "memory_cards", (missing, None, []), "object"),
+            ("wine", "memory_cards.jp", (missing, []), "object"),
+            ("wine", "memory_cards.us.image", (missing, None), "string"),
+            ("wine", "memory_cards.us.pad", (missing, []), "string"),
+            ("wine", "memory_cards.jp.field", (missing, "bad", None), "integer"),
+            ("wine", "memory_cards.jp.quit_at", (missing, {}, float("inf")), "integer"),
+        ):
+            for value in values:
+                with (self.subTest(backend=backend, field=field, value=value),
+                      self.platform_worker(backend) as (cfg, _, run)):
+                    *parents, key = field.split(".")
+                    for parent in parents:
+                        cfg = cfg[parent]
+                    if value is missing:
+                        del cfg[key]
+                    else:
+                        cfg[key] = value
+                    run("runners.json", field, problem)
+
+    def test_worker_missing_fixture_file(self):
+        for key in ("image", "pad"):
+            with self.subTest(key=key), self.platform_worker() as (cfg, _, run):
+                Path(cfg["memory_cards"]["us"][key]).unlink()
+                run("runners.json", f"memory_cards.us.{key}", "missing US memory card fixture or pad script")
+
+    def test_worker_bad_draft(self):
+        missing = object()
+        for key, values, problem in (("tag", (missing, 1), "string"), ("digests", (missing, None, []), "object")):
+            for value in values:
+                with self.subTest(key=key, value=value), self.platform_worker() as (_, draft, run):
+                    if value is missing:
+                        del draft[key]
+                    else:
+                        draft[key] = value
+                    run("draft.json", key, problem)
+        for value in (None, 1):
+            with self.subTest(digest=value), self.platform_worker() as (_, draft, run):
+                draft["digests"]["unused"] = value
+                run("draft.json", "digests.unused", "string")
+
+    def test_worker_draft_must_match(self):
+        for value in (None, "sha256:" + "bb" * 32):
+            with self.subTest(value=value), self.platform_worker() as (_, draft, run):
+                name = cs.tarball_name(self.CURRENT)
+                if value is None:
+                    del draft["digests"][name]
+                else:
+                    draft["digests"][name] = value
+                run("draft.json", f"digests.{name}: the tested SHA-256 does not match the draft")
+        with self.platform_worker() as (_, draft, run):
+            draft["tag"] = self.OLD
+            run("draft.json", "tag", "the draft manifest names another release")
+
+    def test_worker_valid_inputs(self):
+        for backend in ("wine", "command", "ssh-windows"):
+            with self.subTest(backend=backend), self.platform_worker(backend) as (_, _, run):
+                run()
+        with self.platform_worker() as (cfg, _, run):
+            cfg["windows-x64"]["jobs"] = "2"
+            cfg["freebsd-amd64"]["launcher"] = []
+            cfg["android-arm64"]["timeout"] = "90"
+            cfg["android-x86_64"] = {"backend": "command", "command": ["runner"]}
+            cfg["memory_cards"]["jp"].update(field=12.0, quit_at="30")
+            run()
+
     def test_wine_session_keeps_a_single_client_until_the_batch_ends(self):
         with TemporaryDirectory() as t:
             prefix = Path(t) / "prefix"
@@ -1857,6 +2099,127 @@ assert sys.stdin.read() == ""
                 sp.validate_corpus(corpus, arm, ["field"])
             self.assertIn(f"{corpus}: us-enhanced", str(wrong_tag.exception))
             self.assertIn(sp.asset_name(tag, arm), str(wrong_tag.exception))
+
+    @contextlib.contextmanager
+    def card_replays(self, outcomes):
+        output = io.StringIO()
+        with (TemporaryDirectory() as t, contextlib.redirect_stdout(output),
+              patch.object(sp.subprocess, "run", side_effect=AssertionError("unexpected subprocess")),
+              patch.object(sp, "Platform"), patch.object(sp, "external_runner"), patch.object(sp, "wine_runner"),
+              patch.object(cs, "ReleaseCache"), patch.object(sp, "wine_session")):
+            root = Path(t)
+            fixtures = {region: {"image": str(put(root / f"{region}.mcd", b"a" * (128 * 1024))),
+                                 "pad": str(put(root / f"{region}.pad")), "field": 12, "quit_at": 30}
+                        for region in ("us", "jp")}
+            played = []
+
+            def play(name, out, disc, end, env):
+                played.append(name)
+                outcome = outcomes.get(name)
+                if isinstance(outcome, Exception):
+                    raise outcome
+                if outcome == "changed":
+                    put(out / "cards" / "card1.mcd", b"b" * (128 * 1024))
+                elif outcome == "missing":
+                    (out / "cards" / "card1.mcd").unlink()
+                field = 490 if outcome == "missed" else 12
+                put(out / env["XG_SWEEP_LOG"], f"F 1 0 {field} 0\n")
+                return 9 if outcome == "exit" else 0
+
+            configs = {"windows-x64": ("us-original", "us-enhanced"),
+                       "freebsd-amd64": ("us-original", "us-enhanced", "jp-original", "jp-enhanced"),
+                       "android-arm64": ("jp-original",), "android-x86_64": ("us-enhanced",)}
+            runtimes, expected = {}, []
+            for target, keys in configs.items():
+                builds = {}
+                for key in keys:
+                    name = f"{target}/{key}"
+                    expected.append(name)
+                    builds[key] = cs.Build(*key.split("-"), root / target, None, runner=functools.partial(play, name))
+                runtimes[target] = (None, root / target, builds)
+            replay = functools.partial(sp.replay_memory_cards, runtimes, fixtures, root / "work", root / "discs")
+            yield SimpleNamespace(root=root, fixtures=fixtures, runtimes=runtimes, replay=replay,
+                                  played=played, expected=expected, output=output)
+
+    def test_memory_card_counts(self):
+        with self.card_replays({}) as batch:
+            self.assertEqual(batch.replay(), {"windows-x64": 2, "freebsd-amd64": 4,
+                                              "android-arm64": 1, "android-x86_64": 1})
+            self.assertEqual(batch.played, batch.expected)
+
+    def test_memory_card_failed_results(self):
+        failures = {"windows-x64/us-original": "exit", "freebsd-amd64/us-original": "missing",
+                    "freebsd-amd64/us-enhanced": "changed", "freebsd-amd64/jp-original": "missed",
+                    "android-arm64/jp-original": cs.CorpusError("run failed")}
+        with self.card_replays(failures) as batch:
+            with self.assertRaises(cs.CorpusError) as caught:
+                batch.replay()
+            self.assertEqual(batch.played, batch.expected)
+            self.assertEqual(str(caught.exception), "memory card replay failed on " + ", ".join(failures))
+            lines = [line for line in batch.output.getvalue().splitlines() if line.startswith("FAIL  ")]
+            reasons = ("exit 9", "card1.mcd", "card changed", "did not reach field 12", "run failed")
+            for name, reason, line in zip(failures, reasons, lines, strict=True):
+                self.assertIn(f"FAIL  {name}: ", line)
+                self.assertIn(reason, line)
+
+    def test_memory_card_bad_fixtures(self):
+        for problem in ("size", "field"):
+            with self.subTest(problem=problem), self.card_replays({}) as batch:
+                fixture = batch.fixtures["us"]
+                image = Path(fixture["image"])
+                if problem == "size":
+                    put(image, b"short")
+                else:
+                    fixture["field"] = 490
+                with self.assertRaises(cs.CorpusError) as caught:
+                    batch.replay()
+                self.assertEqual(str(caught.exception),
+                                 f"{image.resolve()}: need a raw card that continues past the title screen")
+                self.assertEqual(batch.played, [])
+
+    def card_errors(self):
+        return (cs.CorpusError("runner refused the card"), OSError("runner unavailable"),
+                subprocess.TimeoutExpired(["runner"], 3))
+
+    def test_memory_card_play_exceptions(self):
+        name = "freebsd-amd64/us-enhanced"
+        for error in self.card_errors():
+            with self.subTest(error=error), self.card_replays({name: error}) as batch:
+                with self.assertRaises(cs.CorpusError) as caught:
+                    batch.replay()
+                self.assertEqual(batch.played, batch.expected)
+                self.assertEqual(str(caught.exception), f"memory card replay failed on {name}")
+                self.assertIn(f"FAIL  {name}: {error}", batch.output.getvalue())
+
+    def test_memory_card_programming_error_escapes(self):
+        with self.card_replays({"freebsd-amd64/us-enhanced": TypeError("bad argument")}) as batch:
+            with self.assertRaisesRegex(TypeError, "bad argument"):
+                batch.replay()
+
+    def test_gate_memory_card_play_exceptions(self):
+        name = "freebsd-amd64/us-enhanced"
+        for error in self.card_errors():
+            with self.subTest(error=error), self.card_replays({name: error}) as batch:
+                root = batch.root
+                (root / "assets").mkdir()
+                config = {target: {"backend": "command", "command": ["runner"]} for target in sp.TARGETS}
+                config["memory_cards"] = batch.fixtures
+                runners = put(root / "runners.json", json.dumps(config))
+                argv = [sp.__file__, self.CURRENT, "--work", str(root / "work"), "--archive", str(root / "archive"),
+                        "--linux-corpora", str(root / "linux"), "--assets-from", str(root / "assets"),
+                        "--runners", str(runners), "--discs", str(root / "discs")]
+                current = {"canonical": True, "gate": {"passed": True}, "configs": {}}
+                targets = [batch.runtimes[target] for target in sp.TARGETS]
+                with (patch.object(sys, "argv", argv), patch.object(cs, "read_manifest", return_value=current),
+                      patch.object(cs, "require_release_history"), patch.object(cs, "corpora", return_value=[]),
+                      patch.object(sp, "check_asset"), patch.object(sp, "run_target", side_effect=targets),
+                      patch.object(sp, "replay_matrix", return_value={}) as matrix,
+                      contextlib.redirect_stderr(batch.output)):
+                    self.assertEqual(sp.main(), 1)
+                matrix.assert_called_once()
+                self.assertEqual(batch.played, batch.expected)
+                self.assertIn(f"FAIL  {name}: {error}", batch.output.getvalue())
+                self.assertIn(f"state-platform: FAIL: memory card replay failed on {name}", batch.output.getvalue())
 
     def test_current_matrix_checks_each_platform_and_shared_region(self):
         with TemporaryDirectory() as t:

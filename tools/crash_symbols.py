@@ -12,8 +12,10 @@ its file and its address in that file:
     #00 pc 0000000000123456  xenogears (BuildId: dd1d20...)       Linux and FreeBSD
     #00 pc 000000000011cf50  xenogears.exe                        Windows, from the address it was loaded at
 
-A development build names its functions itself. A release's executable is stripped, and the game's calls are bare
-addresses there. `keep` is a release's step (packaging/build_release.py): it takes the names and addresses of the
+Only on 64-bit Linux can a development build name the game's own functions. On Windows and FreeBSD the game's
+calls are bare even in a development build. `name --exe` names them from that build's executable.
+
+A release's executable is stripped. `keep` (packaging/build_release.py) takes the names and addresses of the
 functions from the executables before they are stripped, as one small file for each system,
 DIR/VERSION/linux.txt.gz and DIR/VERSION/windows.txt.gz. `name` prints the report (REPORT, or - for stdin) with the
 game's calls named, by those of the version and the system that the report states, or by an executable that still
@@ -30,6 +32,7 @@ import re
 import shutil
 import struct
 import sys
+import zlib
 from pathlib import Path
 
 GAME = {"xenogears", "xenogears.exe", "xenogears-enhanced", "xenogears-enhanced.exe"}
@@ -137,10 +140,23 @@ def write(path: Path, build_id: str, found: list[tuple[int, int, str]]) -> None:
 
 
 def read(path: Path) -> tuple[str, list[tuple[int, int, str]]]:
-    with gzip.open(path, "rt", encoding="utf-8") as lines:
-        build_id = next(lines, "").removeprefix("build-id ").strip()
-        found = [(int(at, 16), int(size, 16), name.rstrip("\n"))
-                 for at, size, name in (line.split(" ", 2) for line in lines)]
+    try:
+        with gzip.open(path, "rt", encoding="utf-8") as lines:
+            header = re.fullmatch(r"build-id (-|[0-9a-fA-F]+)\n", next(lines, ""))
+            if not header:
+                raise ValueError("missing or invalid build ID header")
+            build_id = header[1]
+            found = []
+            for number, line in enumerate(lines, 2):
+                row = re.fullmatch(r"([0-9a-fA-F]+) ([0-9a-fA-F]+) (.*)", line.rstrip("\n"))
+                if not row:
+                    raise ValueError(f"invalid function on line {number}")
+                at, size, name = row.groups()
+                found.append((int(at, 16), int(size, 16), name))
+            if not found:
+                raise ValueError("no functions")
+    except (gzip.BadGzipFile, EOFError, zlib.error, ValueError) as error:
+        raise SymbolError(f"{path}: {str(error) or 'damaged symbol file'}") from None
     return "" if build_id == "-" else build_id, found
 
 
@@ -177,14 +193,14 @@ def named(found: list[tuple[int, int, str]], address: int) -> str:
 
 
 def name_report(text: str, symbols: Path | None, exe: Path | None) -> str:
-    """The report with the game's calls named, and before them a line that says why when they cannot be."""
+    """The report with the game's calls named. If they cannot be named, a line after the report says why."""
     crash = text.rfind(MARK)
     runs = RUNS.search(text, max(crash, 0))
     why, build_id, found = "", "", []
     if exe is not None:
         build_id, found = functions(exe)
     elif runs is None:
-        why = "the report states no release (a development build's own names are above, or give --exe)"
+        why = "the report states no release (use --exe with this build's executable if it still has its names)"
     else:
         path = symbols / runs["version"] / f"{runs['system'].lower()}.txt.gz"
         if path.is_file():

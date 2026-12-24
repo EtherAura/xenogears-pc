@@ -17,7 +17,10 @@
  * work counters since the event before, for the model's fit
  * (tools/ps1time_fit.py). Under the slowdown replay (XG_SLOWDOWN) the clock
  * these lines carry is the Beetle PSX log's, so each stretch of counters
- * comes with the time the PS1 took for it.
+ * comes with the time the PS1 took for it. V, D and Q take the clock and
+ * counters at entry. Write the event and its G line before charging the CPU
+ * or waiting for the GPU, since hwBusy can deliver a callback that logs
+ * another event (a movie slice's LoadImage, for example).
  *
  *   V <arg> <vblank> <safe points> <gte> <lined up> <prims>   VSync(arg) called; <lined up> is
  *                                          1 while the slowdown replay is lined up with its log and
@@ -115,6 +118,7 @@ static int on;            /* the model applies now (refresh) */
 static double segStart;   /* hwNow() where it began */
 static double segCycles;  /* its GTE commands' cost so far */
 static double gpuEnd;     /* hwNow() when the GPU has drawn what it was given */
+static uint32_t carrySp, carryPrims; /* work carried across interrupt callbacks */
 static int gameMode;
 
 /* A function's cost per GTE command, by its __func__ pointer (looked up by name once). */
@@ -322,8 +326,9 @@ void ps1timeSetFrameRate(int enabled) {
     settingsSave();
 }
 
-/* Whether the model applies now; counting follows. */
-static void refresh(void) {
+/* Update counting for the next stretch. The preceding work still goes in the
+ * log, but can only be charged or carried if the model stayed on. */
+static int refresh(void) {
     if (replaying) {
         int64_t v;
         int lined = slowdownLogVBlank(&v);
@@ -334,14 +339,17 @@ static void refresh(void) {
     }
     int now = wanted() && !replaying && !netplayActive() && !speedupEnabled() && hwGameSpeed() == 1 &&
               engineThis() == ENGINE_ORIGINAL;
+    int timed = on && now;
     if (now && !on) {
         segStart = gpuEnd = hwNow();
         segCycles = 0;
+        carrySp = carryPrims = 0;
     }
     on = now;
     gteCountOn = on || siteLog ? 2 : logFile != NULL ? 1 : 0;
     ps1timeGpuOn = on || logFile != NULL;
     pcPrimLinkOn = on || logFile != NULL;
+    return timed;
 }
 
 /* The safe points since the last event and whether there was work (GTE commands or
@@ -384,8 +392,6 @@ static void clockCheck(double now) {
 
 /* Platform calls and primitives counted up to an event inside an interrupt callback:
  * the stretch under way goes on, so they are charged at its next event. */
-static uint32_t carrySp, carryPrims;
-
 static void carry(uint32_t sp, uint32_t prims) {
     carrySp += sp;
     carryPrims += prims;
@@ -428,26 +434,9 @@ static void flushPoll(void) {
     pollRun = 0;
 }
 
-void ps1timeVSync(int32_t arg) {
-    init();
-    refresh();
-    char work[1024];
-    uint32_t sp, prims;
-    double vb = hwVBlankNow();
-    int any = workSince(&sp, &prims, logFile != NULL ? work : NULL, sizeof(work));
-    if (on && hwInInterrupt()) {
-        carry(sp, prims); /* a callback's VSync (battling's DrawSync callback): no stretch ends */
-    } else if (on) {
-        if (any) {
-            charge(sp, prims, 1);
-        }
-        if (arg == -1 || arg == 1 || !any) {
-            segStart = hwNow(); /* a wait's own stretch starts when it returns */
-        }
-    }
-    if (logFile == NULL) {
-        return;
-    }
+/* A repeated poll skips only the log entry. A new run must already be open
+ * when charge starts, so an event inside hwBusy can flush it. */
+static void writeVSync(int32_t arg, double vb, const char* work, uint32_t prims, int any) {
     if (arg < 0 && !any && pollRun) {
         pollLast = vb;
         pollCalls++;
@@ -462,6 +451,28 @@ void ps1timeVSync(int32_t arg) {
         pollRun = 1;
         pollCalls = 1;
         pollFirst = pollLast = vb;
+    }
+}
+
+void ps1timeVSync(int32_t arg) {
+    init();
+    int timed = refresh();
+    char work[1024];
+    uint32_t sp, prims;
+    double vb = hwVBlankNow();
+    int any = workSince(&sp, &prims, logFile != NULL ? work : NULL, sizeof(work));
+    if (logFile != NULL) {
+        writeVSync(arg, vb, work, prims, any);
+    }
+    if (timed && hwInInterrupt()) {
+        carry(sp, prims); /* a callback's VSync (battling's DrawSync callback): no stretch ends */
+    } else if (timed) {
+        if (any) {
+            charge(sp, prims, 1);
+        }
+        if (arg == -1 || arg == 1 || !any) {
+            segStart = hwNow(); /* a wait's own stretch starts when it returns */
+        }
     }
 }
 
@@ -489,14 +500,19 @@ void ps1timeVSyncDone(int32_t arg) {
 
 void ps1timeDrawSync(void) {
     init();
-    refresh();
+    int timed = refresh();
     char work[1024];
     uint32_t sp, prims;
     double vb = hwVBlankNow();
     workSince(&sp, &prims, logFile != NULL ? work : NULL, sizeof(work));
-    if (on && hwInInterrupt()) {
+    if (logFile != NULL) {
+        flushPoll();
+        fprintf(logFile, "D %.4f %s %u\n", vb, work, prims);
+        writeGteSites();
+    }
+    if (timed && hwInInterrupt()) {
         carry(sp, prims);
-    } else if (on) {
+    } else if (timed) {
         charge(sp, prims, 0);
         double now = hwNow();
         if (gpuEnd > now) {
@@ -505,12 +521,6 @@ void ps1timeDrawSync(void) {
         }
         segStart = hwNow();
     }
-    if (logFile == NULL) {
-        return;
-    }
-    flushPoll();
-    fprintf(logFile, "D %.4f %s %u\n", vb, work, prims);
-    writeGteSites();
 }
 
 /* The GPU's time for what was queued since the last job, in CPU cycles. */
@@ -525,8 +535,8 @@ static double gpuCycles(const Ps1timeGpu* d) {
 
 void ps1timeGpuQueued(char what) {
     init();
-    refresh();
-    char work[1024], gpu[1024];
+    int timed = refresh();
+    char work[1024];
     uint32_t sp, prims;
     double vb = hwVBlankNow();
     workSince(&sp, &prims, logFile != NULL ? work : NULL, sizeof(work));
@@ -538,30 +548,31 @@ void ps1timeGpuQueued(char what) {
     d.semiPixels = ps1timeGpu.semiPixels - gpuSeen.semiPixels;
     d.shadedTexPixels = ps1timeGpu.shadedTexPixels - gpuSeen.shadedTexPixels;
     gpuSeen = ps1timeGpu;
-    if (on && hwInInterrupt()) {
+    if (logFile != NULL) {
+        char gpu[1024];
+        int n = 0, any = 0;
+        for (int k = 0; k < PT_KINDS; k++) {
+            if (d.count[k] != 0) {
+                n += snprintf(gpu + n, sizeof(gpu) - (size_t)n, "%s%d:%.0f:%.0f", any ? "," : "", k, d.count[k],
+                              d.pixels[k]);
+                any = 1;
+            }
+        }
+        if (any) {
+            snprintf(gpu + n, sizeof(gpu) - (size_t)n, ",s:%.0f,m:%.0f", d.semiPixels, d.shadedTexPixels);
+        } else {
+            snprintf(gpu, sizeof(gpu), "-");
+        }
+        flushPoll();
+        fprintf(logFile, "Q %c %.4f %s %s %u\n", what, vb, work, gpu, prims);
+        writeGteSites();
+    }
+    if (timed && hwInInterrupt()) {
         carry(sp, prims);
-    } else if (on) {
+    } else if (timed) {
         charge(sp, prims, 0);
         double now = hwNow();
         segStart = now;
         gpuEnd = (gpuEnd > now ? gpuEnd : now) + gpuCycles(&d) / HW_CPU_HZ;
     }
-    if (logFile == NULL) {
-        return;
-    }
-    int n = 0, any = 0;
-    for (int k = 0; k < PT_KINDS; k++) {
-        if (d.count[k] != 0) {
-            n += snprintf(gpu + n, sizeof(gpu) - (size_t)n, "%s%d:%.0f:%.0f", any ? "," : "", k, d.count[k], d.pixels[k]);
-            any = 1;
-        }
-    }
-    if (any) {
-        snprintf(gpu + n, sizeof(gpu) - (size_t)n, ",s:%.0f,m:%.0f", d.semiPixels, d.shadedTexPixels);
-    } else {
-        snprintf(gpu, sizeof(gpu), "-");
-    }
-    flushPoll();
-    fprintf(logFile, "Q %c %.4f %s %s %u\n", what, vb, work, gpu, prims);
-    writeGteSites();
 }

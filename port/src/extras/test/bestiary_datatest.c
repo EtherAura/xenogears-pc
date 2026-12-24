@@ -10,7 +10,10 @@
  * archive are made up too: invented names, powers and offsets.
  *
  * Then a string table's last entry, whose index is the table's header word,
- * and bank offsets near 2^31, which give no name (xg-l87zq). */
+ * and bank offsets near 2^31, which give no name (xg-l87zq).
+ *
+ * Then the enemy sets xgBeastsRead finds for a directory's file count (stubbed
+ * here), the last one included when its visuals end the directory (xg-9s8xp). */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,6 +39,7 @@ static char testDisc; /* the disc's handle: its address */
 static uint8_t other[0x200];
 static int otherSize, otherDir = -1, otherReads;
 static uint64_t fingerprint;
+static int dirFiles; /* the file count xgDiscDirFiles returns */
 
 static void put32(uint8_t* p, uint32_t v) {
     p[0] = (uint8_t)v;
@@ -87,7 +91,7 @@ int xgDiscNumber(const XgDisc* d) {
 int xgDiscDirFiles(const XgDisc* d, int dir) {
     (void)d;
     (void)dir;
-    return 0;
+    return dirFiles;
 }
 int tablesRegionOf(XgDisc* d) {
     (void)d;
@@ -459,12 +463,89 @@ static void checkFarBanks(void) {
     badOffset = 0;
 }
 
+/* ---- the enemy sets a directory holds (xg-9s8xp) --------------------------------------------- */
+
+#define BEAST_HP 321 /* the base HP of the set file's one type */
+
+static void checkSetCount(void) {
+    EXPECT(setCount(2) == 0);
+    EXPECT(setCount(3) == 1); /* set 0's visuals are the last file */
+    EXPECT(setCount(4) == 1);
+    EXPECT(setCount(5) == 2);
+    EXPECT(setCount(153) == 76);
+    EXPECT(setCount(154) == 76);
+}
+
+/* xgBeastsRead on a directory of this many files, each the one-type set file. */
+static int readBeasts(int files, XgBeast** list, int count) {
+    setFile();
+    put16(archive + 0x32 + 0x4E, BEAST_HP);
+    otherDir = -1;
+    reads = 0;
+    readDir = readFile = -1;
+    dirFiles = files;
+    int n = xgBeastsRead((XgDisc*)&testDisc, list, count);
+    dirFiles = 0;
+    return n;
+}
+
+/* Record i of the n in list is type 0 of this set. */
+static void expectBeast(const XgBeast* list, int n, int i, int set) {
+    EXPECTF(i < n && list[i].disc == 2 && list[i].set == set && list[i].type == 0 && list[i].hp == BEAST_HP,
+            "record %d of %d, set %d", i, n, set);
+}
+
+static void checkBeastsRead(void) {
+    /* the directory ends with set 0's visuals */
+    XgBeast* list = NULL;
+    int n = readBeasts(3, &list, 0);
+    EXPECTF(n == 1, "3 files: %d records", n);
+    expectBeast(list, n, 0, 0);
+    EXPECT(reads == 2 && readDir == 0x0D && readFile == 3);
+    free(list);
+    /* a file more, not a whole set: the same */
+    list = NULL;
+    n = readBeasts(4, &list, 0);
+    EXPECTF(n == 1, "4 files: %d records", n);
+    expectBeast(list, n, 0, 0);
+    EXPECT(reads == 2 && readDir == 0x0D && readFile == 3);
+    free(list);
+    /* two whole sets */
+    list = NULL;
+    n = readBeasts(5, &list, 0);
+    EXPECTF(n == 2, "5 files: %d records", n);
+    expectBeast(list, n, 0, 0);
+    expectBeast(list, n, 1, 1);
+    EXPECT(reads == 4 && readDir == 0x0D && readFile == 5);
+    free(list);
+    /* set 0 without its visuals: no set, nothing read */
+    list = NULL;
+    n = readBeasts(2, &list, 0);
+    EXPECTF(n == 0, "2 files: %d records", n);
+    EXPECT(reads == 0);
+    free(list);
+    /* after a record already in the list, which stays as it is */
+    static XgBeast before;
+    memset(&before, 0x5A, sizeof before);
+    list = malloc(sizeof *list);
+    EXPECT(list != NULL);
+    if (list == NULL) return;
+    memcpy(list, &before, sizeof before);
+    n = readBeasts(3, &list, 1);
+    EXPECTF(n == 2, "3 files after a record: %d records", n);
+    EXPECT(memcmp(list, &before, sizeof before) == 0);
+    expectBeast(list, n, 1, 0);
+    free(list);
+}
+
 int main(void) {
     if (checkValid() || checkBadOffsets() || checkShortAndMissing() || checkItemNameCache() || checkAttackCache())
         return 1;
     checkLastString();
     /* only past those: a far bank read without its bounds is 2 GB outside the text */
     if (failures == 0) checkFarBanks();
+    checkSetCount();
+    checkBeastsRead();
     if (failures) return 1;
     printf("bestiary_datatest: %d checks passed\n", checks);
     return 0;

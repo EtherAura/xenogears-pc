@@ -1,4 +1,5 @@
 #include "entity_names.h"
+#include "field_assets.h"
 #include "field_locations.h"
 #include "viewer.h"
 #include <algorithm>
@@ -145,8 +146,8 @@ std::string EntityNames::npc(int field, int slot) {
         std::vector<std::string> names(32);
         auto a = read(disc, 4, 0xB8 + 2 * field);
         auto section = [&](int k) {
-            size_t at = dword(a, 0x130 + 4 * k); int n = 0;
-            uint8_t* p = at > 0 && at < a.size() ? xgLzssDecompress(a.data() + at, int(a.size() - at), &n) : nullptr;
+            int at = 0, n = 0, bytes = xgFieldSectionBytes(a.data(), int(a.size()), k, &at);
+            uint8_t* p = bytes > 0 ? xgLzssDecompress(a.data() + at, bytes, &n) : nullptr;
             std::vector<uint8_t> b;
             if (p && n > 0) b.assign(p, p + n);
             free(p); return b;

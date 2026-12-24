@@ -154,6 +154,7 @@ public class XgActivity extends SDLActivity {
         // activity once per process (made again, it ends the process: "activity finished"), and the
         // report's Start the game starts this activity anew, in a new process. No report owed: the
         // start goes on as before.
+        Log.i(TAG, "Android build " + Build.ID);
         CrashReport.keepJavaCrashes(this);
         CrashReport.publishShortcut(this); // before anything that can fail (the native game)
         if (offersCrashReport() && CrashReportActivity.offer(this)) {

@@ -208,7 +208,10 @@
 #               today's src/ as the compiler sees it (tools/fork_engine.py --verify)
 #   publish-classes every tracked path is listed public or private for the public trees
 #               (tools/publish/paths-public.txt, paths-private.txt), and what they publish
-#               loads and names only what they publish (tools/publish_decomp.py check)
+#               loads and names only what they publish and has no line that the publisher
+#               refuses: a date in code, a time of day with its zone, a personal detail
+#               (tools/publish_decomp.py check: the staging area; XG_PUBLISH_REV=disk, the
+#               working tree with its new files, for work that is not staged)
 #               fork-drift, fork-verify and publish-classes need this repository's own
 #               history and publisher: the public trees skip them, as they skip every
 #               gate whose tool is private
@@ -519,8 +522,8 @@ else
     skip fork-verify "tools/fork_drift.py is not in this tree (the fork's history is not either)"
 fi
 # Every tracked path is listed public or private for the public trees (tools/publish/paths-*.txt), and what
-# they publish loads and names only what they publish.
-private_gate publish-classes "$PY" tools/publish_decomp.py check
+# they publish loads and names only what they publish and has no line that the push would refuse.
+private_gate publish-classes "$PY" tools/publish_decomp.py check --rev "${XG_PUBLISH_REV:-index}"
 
 # The interface catalogs against the sources: no string new, stale or untranslated, a glyph for every character.
 gate l10n "$PY" tools/l10n.py check --glyphs

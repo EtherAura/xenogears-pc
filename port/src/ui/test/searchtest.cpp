@@ -36,6 +36,7 @@ bool searchTestTogglePending();
 bool searchTestClosing();
 bool searchTestResetWanted();
 ImGuiID searchTestQueryId();
+ImVec2 searchTestScrollbarPoint(bool description);
 LegendFamily searchTestLegendFamily();
 void startSearchTestKeyCapture(int button);
 void startSearchTestGamepadCapture(int button);
@@ -940,27 +941,49 @@ struct MenuTouch {
         expect(ok, (label + description).c_str());
     }
 
-    void pushTouch(SDL_EventType type, SDL_FingerID id, ImVec2 point) const {
+    void pushMotion(ImVec2 point, ImVec2 delta = {}, SDL_MouseID which = SDL_TOUCH_MOUSEID) const {
+        SDL_Event motion{};
+        motion.type = SDL_EVENT_MOUSE_MOTION;
+        motion.motion.windowID = SDL_GetWindowID(window);
+        motion.motion.which = which;
+        motion.motion.state = delta.x != 0 || delta.y != 0 ? SDL_BUTTON_LMASK : 0;
+        motion.motion.x = point.x / density;
+        motion.motion.y = point.y / density;
+        motion.motion.xrel = delta.x / density;
+        motion.motion.yrel = delta.y / density;
+        check(SDL_PushEvent(&motion), "queue mouse motion");
+    }
+
+    void pushButton(bool down, ImVec2 point, SDL_MouseID which) const {
+        SDL_Event mouse{};
+        mouse.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        mouse.button.windowID = SDL_GetWindowID(window);
+        mouse.button.which = which;
+        mouse.button.button = SDL_BUTTON_LEFT;
+        mouse.button.down = down;
+        mouse.button.x = point.x / density;
+        mouse.button.y = point.y / density;
+        check(SDL_PushEvent(&mouse), down ? "queue mouse down" : "queue mouse up");
+    }
+
+    void pushTouch(SDL_EventType type, SDL_FingerID id, ImVec2 point, ImVec2 delta = {}) const {
         // SDL sends the touch's mouse button before the finger event.
-        if (type != SDL_EVENT_FINGER_MOTION) {
-            SDL_Event mouse{};
-            mouse.type = type == SDL_EVENT_FINGER_DOWN ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
-            mouse.button.windowID = SDL_GetWindowID(window);
-            mouse.button.which = SDL_TOUCH_MOUSEID;
-            mouse.button.button = SDL_BUTTON_LEFT;
-            mouse.button.down = type == SDL_EVENT_FINGER_DOWN;
-            mouse.button.x = point.x / density;
-            mouse.button.y = point.y / density;
-            check(SDL_PushEvent(&mouse), mouse.button.down ? "queue touch mouse down" : "queue touch mouse up");
-        }
+        if (type != SDL_EVENT_FINGER_MOTION) pushButton(type == SDL_EVENT_FINGER_DOWN, point, SDL_TOUCH_MOUSEID);
+        pushFinger(type, id, point, delta);
+    }
+
+    void pushFinger(SDL_EventType type, SDL_FingerID id, ImVec2 point, ImVec2 delta = {}) const {
         SDL_Event finger{};
         finger.type = type;
         finger.tfinger.windowID = SDL_GetWindowID(window);
         finger.tfinger.fingerID = id;
         finger.tfinger.x = point.x / size.x;
         finger.tfinger.y = point.y / size.y;
+        finger.tfinger.dx = delta.x / size.x;
+        finger.tfinger.dy = delta.y / size.y;
         check(SDL_PushEvent(&finger), type == SDL_EVENT_FINGER_DOWN ? "queue finger down" :
-                                      type == SDL_EVENT_FINGER_UP ? "queue finger up" : "queue finger motion");
+                                      type == SDL_EVENT_FINGER_UP ? "queue finger up" :
+                                      type == SDL_EVENT_FINGER_CANCELED ? "queue finger cancel" : "queue finger motion");
     }
 };
 
@@ -1033,6 +1056,259 @@ void checkTouchAfterExtras() {
         searchTestMenuFrame(window);
         expect(!touchButtonHeld(confirm) && touchVBlank() == 0 && !ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown),
                "lifting the fresh finger releases confirm");
+    });
+}
+
+void checkScrollbarDrags(const MenuTouch& touch, ImGuiWindow* pane) {
+    using namespace menu;
+    ImGuiContext& g = *GImGui;
+    auto draw = [&] { searchTestToggleFrame(touch.window); };
+    const ImGuiID paneId = pane->ParentWindow->GetID("##scroll");
+    const ImVec2 end = searchTestScrollbarPoint(false);
+    const ImVec2 start(end.x, end.y - 20), intoPane(end.x + 20, end.y);
+    auto dragPane = [&](bool finger, bool queued) {
+        // Start both devices at the same scroll position with the pointer already on the track.
+        clickAt(touch.window, start, draw);
+        const float before = pane->Scroll.y;
+        const SDL_MouseID which = finger ? SDL_TOUCH_MOUSEID : 0;
+        touch.pushButton(true, start, which);
+        if (finger) touch.pushFinger(SDL_EVENT_FINGER_DOWN, 1, start);
+        if (!queued) {
+            draw();
+            draw();
+            expect(g.ActiveId == paneId, "pane scrollbar owns the press before motion");
+        }
+        touch.pushMotion(intoPane, ImVec2(20, 20), which);
+        if (finger) touch.pushFinger(SDL_EVENT_FINGER_MOTION, 1, intoPane, ImVec2(20, 20));
+        std::array<float, 8> positions;
+        for (int i = 0; i < (int)positions.size(); ++i) {
+            if (i == 3) {
+                expect(g.ActiveId == paneId && pane->InnerClipRect.Contains(g.IO.MousePos),
+                       "pane scrollbar keeps the drag off the track");
+                touch.pushButton(false, intoPane, which);
+                if (finger) touch.pushFinger(SDL_EVENT_FINGER_UP, 1, intoPane);
+            }
+            draw();
+            positions[i] = pane->Scroll.y;
+        }
+        expect(positions.front() == before && positions.back() > before && !g.ActiveId && !g.IO.MouseDown[0],
+               "pane scrollbar moves down and releases");
+        return positions;
+    };
+    for (bool queued : {false, true}) {
+        const auto mouse = dragPane(false, queued);
+        const auto finger = dragPane(true, queued);
+        expect(finger == mouse, queued ? "queued pane press and move match the mouse on every frame" :
+                                         "pane touch drag matches the mouse on every frame");
+    }
+
+    const ImGuiID helpId = pane->ParentWindow->GetID("##desc_scroll");
+    const ImVec2 bar = searchTestScrollbarPoint(true);
+    const ImVec2 content(bar.x + 70, 110), text(content.x, bar.y);
+    for (bool queued : {false, true}) {
+        const float before = pane->Scroll.y;
+        bool steady = true, closed = true;
+        auto sample = [&](int frames) {
+            for (int i = 0; i < frames; ++i) {
+                draw();
+                steady &= pane->Scroll.y == before;
+                closed &= !modalOpen(optionHelpPopup);
+            }
+        };
+        auto move = [&](ImVec2 from, ImVec2 to) {
+            const ImVec2 delta(to.x - from.x, to.y - from.y);
+            touch.pushMotion(to, delta);
+            touch.pushTouch(SDL_EVENT_FINGER_MOTION, 1, to, delta);
+        };
+        touch.pushMotion(bar);
+        touch.pushTouch(SDL_EVENT_FINGER_DOWN, 1, bar);
+        if (!queued) sample(2);
+        move(bar, content);
+        sample(queued ? 3 : 1);
+        expect(g.ActiveId == helpId && pane->InnerClipRect.Contains(g.IO.MousePos),
+               "help scrollbar owns the drag inside the pane");
+        if (!queued) {
+            sample(3);
+            move(content, text);
+        }
+        // The last motion and the release can both be waiting for ImGui.
+        touch.pushTouch(SDL_EVENT_FINGER_UP, 1, queued ? content : text);
+        sample(6);
+        expect(steady, queued ? "queued help drag and release never scroll the pane" :
+                                "help drag and release never scroll the pane");
+        expect(closed && !g.ActiveId && !g.IO.MouseDown[0], "releasing the help drag leaves Option help closed");
+    }
+    clickAt(touch.window, text, draw);
+    expect(modalOpen(optionHelpPopup), "a fresh click on the description opens Option help");
+    pushKey(touch.window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, true);
+    draw();
+    pushKey(touch.window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, false);
+    draw();
+    expect(!modalOpen(optionHelpPopup), "Escape closes Option help");
+}
+
+void checkTouchScroll() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const float previousUnit = skin::unit();
+        const char* keys[] = {"touch_pad", "menu_font_scale", "menu_mouse", "menu_mode", "camera_turn_speed"};
+        std::optional<std::string> saved[IM_COUNTOF(keys)];
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+            if (const char* value = settingsGet(keys[i])) saved[i] = value;
+        }
+        touchSetMode(0);
+        settingsSetInt("menu_font_scale", 100);
+        settingsSetInt("menu_mouse", 0);
+        settingsSet("menu_mode", "full");
+        expect(SDL_SetWindowSize(window, 480, 240), "size the dummy window for touch scrolling");
+        openControlsForKeyCapture(window);
+        auto draw = [&](int frames = 1) {
+            for (int i = 0; i < frames; ++i) searchTestToggleFrame(window);
+        };
+        opt::openCategory(CONTROLS, "Button bindings");
+        draw(2);
+        const MenuTouch touch{window, "F1 scroll - "};
+        ImGuiContext& g = *GImGui;
+        ImGuiWindow* pane = g.NavWindow;
+        expect(pane && opt::inCategory(CONTROLS) && !touchShown() && pane->ScrollMax.y > pane->Scroll.y,
+               "Button bindings can scroll with the touch pad off");
+        if (pane) {
+            auto rect = [&] { return ImGui::WindowRectRelToAbs(pane, pane->NavRectRel[ImGuiNavLayer_Main]); };
+            auto focus = [&](ImGuiID id) {
+                ImGui::SetNavID(id, ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
+                draw();
+                expect(g.NavWindow == pane && g.NavId == id && g.NavIdIsAlive, "find the target control in the pane");
+            };
+            auto press = [&](ImGuiID id, ImVec2 point) {
+                touch.pushMotion(point);
+                touch.pushTouch(SDL_EVENT_FINGER_DOWN, 1, point);
+                draw(2);
+                expect(g.ActiveId == id && g.IO.MouseDown[0], "touch presses the intended control");
+            };
+            auto move = [&](ImVec2 point, ImVec2 delta) {
+                const ImVec2 end(point.x + delta.x, point.y + delta.y);
+                touch.pushMotion(end, delta);
+                touch.pushTouch(SDL_EVENT_FINGER_MOTION, 1, end, delta);
+                draw(2);
+                return end;
+            };
+            auto scroll = [&](ImGuiID id) {
+                const ImVec2 point = rect().GetCenter();
+                const float before = pane->Scroll.y;
+                press(id, point);
+                const ImVec2 end = move(point, ImVec2(0, -12));
+                touch.pushTouch(SDL_EVENT_FINGER_UP, 1, end);
+                draw();
+                expect(pane->Scroll.y > before, "upward touch drag scrolls the pane by release");
+                expect(!capturing() && !modalOpen("Bind"), "touch scroll release does not start binding capture");
+                expect(!ImGui::IsAnyItemActive() && !ImGui::IsAnyMouseDown(), "touch scroll releases the item and mouse");
+                bool idle = true;
+                for (int i = 0; i < 4; ++i) {
+                    draw();
+                    idle &= pane->Scroll.y > before && !capturing() && !ImGui::IsAnyItemActive() && !ImGui::IsAnyMouseDown();
+                }
+                expect(idle, "pane stays scrolled without delayed capture or a held press");
+            };
+
+            constexpr int button = 1, slot = 0;
+            const auto original = padKey(button, slot);
+            const ImGuiID table = ImHashStr("keys", 0, pane->GetID("controls"));
+            const ImGuiID row = ImHashData(&button, sizeof(button), table);
+            const ImGuiID column = ImHashData(&slot, sizeof(slot), row);
+            const ImGuiID cell = ImHashStr(trc("key", SDL_GetScancodeName(original)), 0, column);
+            focus(cell);
+            expect(pane->InnerClipRect.Contains(rect().GetCenter()), "Down's first binding button is in view");
+            scroll(cell);
+            auto cancel = [&] {
+                pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, true);
+                draw();
+                pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, false);
+                draw();
+                expect(!capturing() && !modalOpen("Bind") && padKey(button, slot) == original,
+                       "Escape cancels capture without changing the binding");
+            };
+            if (capturing()) cancel();
+            draw(20); // Let the pane finish scrolling.
+            for (int jitter : {0, 2}) {
+                ImVec2 point = rect().GetCenter();
+                press(cell, point);
+                if (jitter) point = move(point, ImVec2(0, -jitter));
+                touch.pushTouch(SDL_EVENT_FINGER_UP, 1, point);
+                draw();
+                expect(capturing() && modalOpen("Bind"), jitter ? "slight jitter still taps the binding button" :
+                                                                "a fresh stationary tap starts binding capture");
+                if (capturing()) cancel();
+            }
+            settingsSetInt("menu_mouse", 1);
+            clickAt(window, rect().GetCenter(), draw);
+            expect(capturing() && modalOpen("Bind"), "an ordinary mouse click starts binding capture");
+            if (capturing()) cancel();
+
+            // Only the first finger has a mouse. An interruption can lose its mouse up.
+            const ImVec2 key = rect().GetCenter();
+            press(cell, key);
+            touch.pushFinger(SDL_EVENT_FINGER_DOWN, 2, key);
+            touch.pushFinger(SDL_EVENT_FINGER_CANCELED, 2, key);
+            draw();
+            expect(g.ActiveId == cell && g.IO.MouseDown[0], "cancelling a second finger leaves the first press alone");
+            touch.pushFinger(SDL_EVENT_FINGER_CANCELED, 1, key);
+            draw(2);
+            expect(!capturing() && !ImGui::IsAnyItemActive() && !ImGui::IsAnyMouseDown(),
+                   "cancelling the pressing finger releases the button without capture");
+            touch.pushMotion(key);
+            touch.pushTouch(SDL_EVENT_FINGER_DOWN, 1, key);
+            touch.pushTouch(SDL_EVENT_FINGER_CANCELED, 1, key);
+            draw(4);
+            expect(!capturing() && !ImGui::IsAnyItemActive() && !ImGui::IsAnyMouseDown(),
+                   "cancellation before the next frame discards the queued touch press");
+            if (capturing()) cancel();
+
+            for (bool description : {false, true}) {
+                const ImVec2 bar = searchTestScrollbarPoint(description);
+                const ImGuiID id = pane->ParentWindow->GetID(description ? "##desc_scroll" : "##scroll");
+                press(id, bar);
+                const ImVec2 end = move(bar, ImVec2(0, -12));
+                expect(g.ActiveId == id, description ? "a touch keeps dragging the help scrollbar" :
+                                                      "a touch keeps dragging the pane scrollbar");
+                touch.pushTouch(SDL_EVENT_FINGER_UP, 1, end);
+                draw(2);
+            }
+            checkScrollbarDrags(touch, pane);
+
+            showSetupSection(SYSTEM);
+            opt::openCategory(SYSTEM, "About");
+            draw(2);
+            const ImGuiID about = ImHashStr("##rows0", 0, pane->GetID("system"));
+            const ImGuiID heading = ImHashStr(tr("Xenogears PC port (GNU GPL v3 or later)"), 0, about);
+            focus(heading);
+            ImGui::ScrollToRectEx(pane, rect(), ImGuiScrollFlags_AlwaysCenterY | ImGuiScrollFlags_NoScrollParent);
+            draw(30);
+            expect(!pane->StateStorage.GetBool(heading), "the licence starts collapsed");
+            scroll(heading);
+            expect(!pane->StateStorage.GetBool(heading), "scrolling over the licence does not toggle it");
+
+            showSetupSection(CAMERA);
+            opt::openCategory(CAMERA, "Camera stick");
+            draw(2);
+            const ImGuiID camera = ImHashStr("##rows0", 0, pane->GetID("camera"));
+            const ImGuiID slider = ImHashStr("##camera_turn_speed", 0, camera);
+            focus(slider);
+            const ImVec2 point = rect().GetCenter();
+            press(slider, point);
+            const int start = padCameraTurnSpeed();
+            const ImVec2 end = move(point, ImVec2(rect().GetWidth() * 0.3f, -8));
+            expect(g.ActiveId == slider && padCameraTurnSpeed() > start, "a sideways touch drag adjusts the slider");
+            touch.pushTouch(SDL_EVENT_FINGER_UP, 1, end);
+            draw();
+            expect(!ImGui::IsAnyItemActive() && !ImGui::IsAnyMouseDown(), "the touch releases the slider");
+        }
+        opt::opened(false);
+        resetSearchTestMenu();
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+            if (saved[i]) settingsSet(keys[i], saved[i]->c_str());
+            else settingsUnset(keys[i]);
+        }
+        skin::setUnit(previousUnit);
     });
 }
 
@@ -2900,6 +3176,7 @@ int main(int argc, char** argv) {
         checkAltEnterRelease();
         checkGameplayMouseAfterMenu();
         checkTouchAfterExtras();
+        checkTouchScroll();
         checkTouchAfterLifecycle();
         checkExtrasReopenKeys();
         checkHeldMenuArrow();
@@ -2931,6 +3208,7 @@ int main(int argc, char** argv) {
     checkAltEnterRelease();
     checkGameplayMouseAfterMenu();
     checkTouchAfterExtras();
+    checkTouchScroll();
     checkTouchAfterLifecycle();
     checkExtrasReopenKeys();
     checkHeldMenuArrow();

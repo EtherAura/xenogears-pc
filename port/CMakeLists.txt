@@ -810,8 +810,8 @@ xg_port_test(gallery_mediatest src/extras/test/mediatest.c PORT src/extras/galle
 xg_port_test(extras_bundletest src/extras/test/bundletest.c PORT src/extras/files.c)
 # The Gear animation VM's op check (models_vm.c): xgMechaOpSafe's bounds in both copies.
 xg_port_test(extras_modelsvmtest src/extras/test/modelsvmtest.c PORT src/extras/models_vm.c)
-# The LZSS stream check (files.c): xgLzssCheck's walk and refusals, the sandbox stubbed.
-xg_port_test(extras_lzsschecktest src/extras/test/lzsschecktest.c PORT src/extras/files.c)
+# The LZSS stream check (files.c): xgLzssCheck's walk and refusals, the sandbox stubbed; xgFieldSectionBytes' ends.
+xg_port_test(extras_lzsschecktest src/extras/test/lzsschecktest.c PORT src/extras/files.c src/extras/field_assets.c)
 # The sound file readers (files.c): xgWdsPresets' count overflow, xgSedsEffects, xgSmdsName.
 xg_port_test(extras_soundfiletest src/extras/test/soundfiletest.c PORT src/extras/files.c)
 xg_port_test(gallery_battletest src/extras/test/battletest.c PORT src/extras/gallery_battle.c)

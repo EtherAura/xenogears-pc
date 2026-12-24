@@ -11,7 +11,7 @@ static void* testRealloc(void* p, size_t size);
 #include "../gauntlet_bosses.c"
 #undef realloc
 
-static int checks;
+static int checks, failures;
 #include "test/check.h"
 
 static int reallocCalls, reallocFailAt = -1; /* the call (counted from 0) that fails, -1 none */
@@ -23,9 +23,10 @@ static void* testRealloc(void* p, size_t size) {
 
 /* The file's callees. With `synthetic` 0 (the grow() checks) they have
  * trivial bodies: no disc. With it 1 they serve two made-up discs: the
- * fields of testFields (each with its places and its 16-config table), one
- * world map random battle and the beasts of testBeasts. Nothing here comes
- * from a disc: every set, type, name and number is invented. */
+ * fields of testFields (each with its places and its 16-config table), the
+ * random battles of one world map (one, or testWorldCount of them) and the
+ * beasts of testBeasts. Nothing here comes from a disc: every set, type, name
+ * and number is invented. */
 #define TEST_FIELDS 8
 #define TEST_PLACES 4
 #define TEST_BEASTS 16
@@ -41,6 +42,9 @@ static int synthetic;
 static TestField testFields[TEST_FIELDS];
 static int testFieldCount;
 static XgBeastPlace testWorld; /* disc 1, world map configuration 0 */
+static XgBeastPlace testWorldLast; /* its last place, when it has several */
+static int testWorldCount = 1;
+static int testWorldMax; /* the room the last call of xgBeastWorldPlaces had */
 static XgBeast testBeasts[TEST_BEASTS];
 static int testBeastCount;
 static char testDiscs[2]; /* the discs' handles: their addresses */
@@ -134,9 +138,11 @@ int xgBeastFieldPlaces(XgDisc* disc, int field, XgBeastPlace* out, int max, int*
     return n;
 }
 int xgBeastWorldPlaces(XgDisc* disc, int world, XgBeastPlace* out, int max) {
+    testWorldMax = max;
     if (!synthetic || max < 1 || world != 0 || testDiscNumber(disc) != testWorld.disc) return 0;
-    out[0] = testWorld;
-    return 1;
+    int n = testWorldCount < max ? testWorldCount : max;
+    for (int i = 0; i < n; i++) out[i] = i > 0 && i == testWorldCount - 1 ? testWorldLast : testWorld;
+    return n;
 }
 int xgBeastsRead(XgDisc* disc, XgBeast** out, int count) {
     if (!synthetic) return count;
@@ -301,7 +307,8 @@ static void addBeast(int disc, int set, int type, const char* name, int hp, uint
  *   field 20 (20): config 3 the same bytes as field 10's config 1, config 6
  *     set 45 "Drifter" (the same monster as the world map's);
  *   field 30: a random battle, set 60 "Shade";
- *   world map 0: a random battle, set 61 "Drifter".
+ *   world map 0: a random battle, set 61 "Drifter"; with testWorldCount above
+ *     1 that many, the last one field 12's set 51 "Rider".
  * Disc 2:
  *   field 40 (no progress anywhere): config 7 set 70, an enemy with no
  *     spelled name. */
@@ -325,6 +332,8 @@ static void syntheticDiscs(void) {
     testWorld = place(1, 61, 0);
     testWorld.kind = XG_PLACE_WORLD;
     testWorld.types[0] = 3;
+    testWorldLast = place(1, 51, 1);
+    testWorldLast.kind = XG_PLACE_WORLD;
 
     addBeast(1, 0, 1, "Debug", 999, 1);
     addBeast(1, 30, 1, "Alpha", 500, 101);
@@ -451,6 +460,35 @@ static int checkStoryOrder(void) {
     return 0;
 }
 
+/* The discs again with n random battles on world map 0, the last one with
+ * Rider: read to the last one (a configuration has at most 1024), Rider is no
+ * boss and the others stay. EXPECT: every n is tried, whichever fails. */
+static int checkWorldCount(int n) {
+    synthetic = 1;
+    reallocFailAt = -1;
+    syntheticDiscs();
+    testWorldCount = n;
+    testWorldMax = 0;
+    XgGauntletScan* s = xgGauntletScanBegin();
+    CHECK(s != NULL);
+    PcGauntletBoss* list = NULL;
+    int count = xgGauntletScanResult(s, &list);
+    xgGauntletScanFree(s);
+    synthetic = 0;
+    testWorldCount = 1;
+    int riders = 0, others = 0; /* others: the other bosses' sets in order, two digits each */
+    for (int i = 0; i < count; i++) {
+        if (list[i].set == 51) riders++;
+        else others = others * 100 + list[i].set;
+    }
+    free(list);
+    EXPECTF(count == 3, "%d bosses with %d places", count, n);
+    EXPECTF(riders == 0, "%d with %d places", riders, n);
+    EXPECTF(others == 305070, "%d with %d places", others, n);
+    EXPECTF(testWorldMax == 1024, "%d with %d places", testWorldMax, n);
+    return 0;
+}
+
 int main(void) {
     if (checkRandomGrowFails() || checkFirstGrowFails()) return 1;
     if (checkNoDisc() || checkScan()) return 1;
@@ -458,6 +496,7 @@ int main(void) {
                  checkFallbackName() || checkStoryOrder();
     free(bosses);
     if (failed) return 1;
+    if (checkWorldCount(64) || checkWorldCount(65) || checkWorldCount(1024) || failures) return 1;
     printf("gauntletbossestest: %d checks passed\n", checks);
     return 0;
 }

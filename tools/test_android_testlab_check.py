@@ -220,22 +220,41 @@ class GpuTests(unittest.TestCase):
                  level="F"),
         ])
         self.assertEqual(lab.graphics_info(log, False), {
-            "gpu": "vulkan: using PowerVR DXT, no interlock", "vulkan_version": "1.3", "android_build": "BD1A.250702.001"})
+            "gpu": "vulkan: using PowerVR DXT, no interlock", "vulkan_version": "1.3",
+            "driver_version": "", "android_build": "BD1A.250702.001"})
+
+    def test_startup_driver_before_device_creation(self):
+        log = "\n".join([
+            line(18, "xenogears", "Android build CP1A.260505.005"),
+            line(18, "xenogears", "vulkan: device 0: PowerVR DXT, Vulkan 1.4"),
+            line(19, "another", "vulkan: driver 0x00000001 for PowerVR DXT"),
+            line(18, "xenogears", "vulkan: driver 0x0012abcd for PowerVR DXT"),
+            line(18, "xenogears", "vulkan: vkCreateDevice failed (-1)"),
+        ])
+        self.assertEqual(lab.graphics_info(log, False), {
+            "gpu": "PowerVR DXT", "vulkan_version": "1.4",
+            "driver_version": "0x0012abcd", "android_build": "CP1A.260505.005"})
 
     def test_gpu_version_follows_selected_device(self):
         log = "\n".join([gl("Android build CP1A.260505.005"),
                          gl("gputest: vulkan: device 0: Other GPU, Vulkan 1.3"),
                          gl("gputest: vulkan: device 1: PowerVR DXT, Vulkan 1.4 (interlock)"),
+                         gl("gputest: vulkan: driver 0x00000001 for Other GPU"),
+                         gl("gputest: vulkan: driver 0xabcdef01 for PowerVR DXT"),
+                         gl("orderedgputest: vulkan: driver 0xabcdef01 for PowerVR DXT"),
                          gl("gputest: vulkan: using PowerVR DXT, fragment shader interlock")])
         self.assertEqual(lab.graphics_info(log, True), {
-            "gpu": "PowerVR DXT, fragment shader interlock", "vulkan_version": "1.4", "android_build": "CP1A.260505.005"})
+            "gpu": "PowerVR DXT, fragment shader interlock", "vulkan_version": "1.4",
+            "driver_version": "0xabcdef01", "android_build": "CP1A.260505.005"})
         ambiguous = log + "\n" + gl("gputest: vulkan: device 2: PowerVR DXT, Vulkan 1.3")
         self.assertEqual(lab.graphics_info(ambiguous, True)["vulkan_version"], "")
+        conflict = log + "\n" + gl("gputest: vulkan: driver 0xabcdef02 for PowerVR DXT")
+        self.assertEqual(lab.graphics_info(conflict, True)["driver_version"], "")
 
     def test_missing_version_and_build_in_older_log(self):
         log = gl("gputest: vulkan: using Mali-G715, no interlock")
         self.assertEqual(lab.graphics_info(log, True), {
-            "gpu": "Mali-G715, no interlock", "vulkan_version": "", "android_build": ""})
+            "gpu": "Mali-G715, no interlock", "vulkan_version": "", "driver_version": "", "android_build": ""})
 
     def test_all_pass(self):
         log = "\n".join(scenario(1, self.OFF, {"gputest": "exit 0", "orderedgputest": "exit 0"})
@@ -303,7 +322,8 @@ class GpuTests(unittest.TestCase):
 
     def test_read_existing_results_without_submitting(self):
         url = "gs://bucket/run/"
-        log = "\n".join([gl("Android build ABC.123"), gl("gputest: vulkan: device 0: Mali-G715, Vulkan 1.3")]
+        log = "\n".join([gl("Android build ABC.123"), gl("gputest: vulkan: device 0: Mali-G715, Vulkan 1.3"),
+                         gl("gputest: vulkan: driver 0x00001234 for Mali-G715")]
                         + scenario(1, self.OFF, {"gputest": "exit 0"}) + scenario(2, self.ON, {"gputest": "exit 0"}))
 
         def storage(cmd, timeout):
@@ -333,6 +353,7 @@ class GpuTests(unittest.TestCase):
             missing = [f"scenario {n} missing results for transitiontest" for n in (1, 2)]
             report = check("--gpu-tests", missing)
             self.assertEqual(report["vulkan_version"], "1.3")
+            self.assertEqual(report["driver_version"], "0x00001234")
             self.assertEqual(report["android_build"], "ABC.123")
             check("--gpu-defaults", ["scenario 2 missing results for transitiontest"])
             log = "\n".join(scenario(2, self.ON, {"gputest": "exit 0", "transitiontest": "exit 0"}))

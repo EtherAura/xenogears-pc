@@ -1,13 +1,14 @@
 /*
  * The Battle arena's versus formations (port/src/system/arena.h, the menu
  * block port/src/ui/arena.cpp): the battle debug selector's battle tables on
- * the disc in the drive (directory 0x20/3, file table + 7 for tables 0..252:
- * 16 configs of 0x20 bytes, include/battle_loader/battle_loader.h
- * sBattleConfig, then 16 weights), every config with an enemy and no battle
- * event (m1 & 0x20: its event would take the battle's outcome), once each
- * (the same enemy set and enemies are one formation, the first table holding
- * it), named after its enemies (the set's string table, bestiary_data.h).
- * Read a few tables at a time (xgVersusScanStep), as the menu draws.
+ * the disc in the drive (directory 0x20/3, file table + 7 from table 0 to the
+ * directory's last file, at most table 252: 16 configs of 0x20 bytes,
+ * include/battle_loader/battle_loader.h sBattleConfig, then 16 weights),
+ * every config with an enemy and no battle event (m1 & 0x20: its event would
+ * take the battle's outcome), once each (the same enemy set and enemies are
+ * one formation, the first table holding it), named after its enemies (the
+ * set's string table, bestiary_data.h). Read a few tables at a time
+ * (xgVersusScanStep), as the menu draws.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -19,12 +20,12 @@
 #include "disc.h"
 #include "versus_list.h"
 
-#define TABLES 253
+#define TABLES 253     /* the most read */
 #define TABLE_DIR 0x23 /* (0x20, 3) */
 
 struct XgVersusScan {
     XgDisc* disc;
-    int table;
+    int table, tables; /* the next one, their count */
     XgVersusFormation* list;
     int count, cap;
     uint32_t* keys; /* set and enemies, for the duplicates */
@@ -51,6 +52,13 @@ static const char* typeName(XgVersusScan* s, int set, int type) {
     return s->names[i].name;
 }
 
+/* The tables in a directory of `files` files (table 0 is file 7).
+ * xgDiscFileEntry finds a file past them too: one of the next directories'. */
+static int tableCount(int files) {
+    int n = files - 6;
+    return n < 0 ? 0 : n > TABLES ? TABLES : n;
+}
+
 XgVersusScan* xgVersusScanBegin(void) {
     const char* path = cdSwapPath(0);
     XgDisc* d = path != NULL && *path ? xgDiscOpen(path, NULL) : NULL;
@@ -61,6 +69,7 @@ XgVersusScan* xgVersusScanBegin(void) {
         return NULL;
     }
     s->disc = d;
+    s->tables = tableCount(xgDiscDirFiles(d, TABLE_DIR));
     return s;
 }
 
@@ -125,7 +134,7 @@ static void addFormation(XgVersusScan* s, int table, int config, const uint8_t* 
 
 /* `budget` tables more; 1 once every table is read. */
 int xgVersusScanStep(XgVersusScan* s, int budget) {
-    for (; budget > 0 && s->table < TABLES; budget--, s->table++) {
+    for (; budget > 0 && s->table < s->tables; budget--, s->table++) {
         int e = xgDiscFileEntry(s->disc, TABLE_DIR, s->table + 7), size = 0;
         if (e < 0) continue;
         uint8_t* b = xgDiscReadEntry(s->disc, e, &size);
@@ -135,11 +144,11 @@ int xgVersusScanStep(XgVersusScan* s, int budget) {
         }
         free(b);
     }
-    return s->table >= TABLES;
+    return s->table >= s->tables;
 }
 
 double xgVersusScanProgress(const XgVersusScan* s) {
-    return (double)s->table / TABLES;
+    return s->tables > 0 ? (double)s->table / s->tables : 1.0;
 }
 
 int xgVersusScanDisc(const XgVersusScan* s) {
