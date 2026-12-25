@@ -7,6 +7,7 @@
 #include "replace.h"
 #include "view.h"
 #include "battle_preview.h"
+#include "battle_shown.h"
 #include "battlefx_assets.h"
 #include "entity_names.h"
 #include "bookmark_source.h"
@@ -63,7 +64,8 @@ struct State {
     std::vector<BattleAbility> abilities;
     std::vector<XgBattleTurn> turns; // the enemy's (kind 6 plays turns[id])
     int turnsFound = 0, turnsEvent = 0;
-    int character = 0, arena = 0, enemySet = 0, enemy = 0, gear = 0;
+    int character = 0, arena = 0, enemySet = 0, enemy = 0, gear = 0; // the lists' choice, for the next load
+    BattleSetup shown{};                                             // the scene in preview (battle_shown.h)
     int slot = 0, target = 3, selected = -1, frame = 0, group = 0;
     bool playing = false, full = false, allAbilities = false, enemyActs = false, audio = true;
     bool focused = false; // the focused view (viewer.h): the battle alone across the area
@@ -160,10 +162,10 @@ void partyMoves(const int info[8], const BattleNames &names) {
 // battle event's extra file (the last bosses), which this scene has not run.
 // A Gear's turns are played against a party Gear, as its battles have it.
 void enemyMoves(const int info[8]) {
-    int size = 0, entry = xgDiscFileEntry(S->disc, 0x0D, 2 + 2 * S->enemySet);
+    int size = 0, entry = xgDiscFileEntry(S->disc, 0x0D, 2 + 2 * S->shown.enemySet);
     uint8_t *set = entry >= 0 ? xgDiscReadEntry(S->disc, entry, &size) : nullptr;
     S->turns.assign(battleMoveIds, XgBattleTurn{}); // a turn's move id is its index
-    int n = xgBattleTurns(set, size, S->enemy, S->turns.data(), int(S->turns.size()), &S->turnsFound);
+    int n = xgBattleTurns(set, size, S->shown.enemy, S->turns.data(), int(S->turns.size()), &S->turnsFound);
     free(set);
     S->turns.resize(std::max(0, n));
     for (int i = 0; i < int(S->turns.size()); i++) {
@@ -178,7 +180,7 @@ void enemyMoves(const int info[8]) {
         }
         char name[64] = "";
         if (t.nameIndex >= 0)
-            xgBeastSetString(S->disc, S->enemySet, t.nameIndex, name, sizeof(name));
+            xgBeastSetString(S->disc, S->shown.enemySet, t.nameIndex, name, sizeof(name));
         std::string steps;
         for (int k = 0; k < t.count; k++) {
             const uint8_t *a = t.actions[k];
@@ -210,7 +212,7 @@ void catalog() {
     char label[96];
     BattleNames names;
     if (S->slot < 3) {
-        names = battleNames(S->disc, S->character, info[6], info[1] ? info[7] : -1);
+        names = battleNames(S->disc, S->shown.character, info[6], info[1] ? info[7] : -1);
         partyMoves(info, names);
     } else
         enemyMoves(info);
@@ -266,9 +268,12 @@ void catalog() {
 }
 bool build() {
     pause();
-    XgBattlePreview *preview =
-        xgBattlePreviewCreate(S->disc, S->character, S->arena, S->enemySet, S->gear, S->enemy);
-    if (!preview) {
+    XgBattlePreview *preview = nullptr;
+    const BattleSetup chosen{S->character, S->arena, S->enemySet, S->gear, S->enemy};
+    if (!battleLoad(chosen, S->shown, [&](const BattleSetup &s) {
+            preview = xgBattlePreviewCreate(S->disc, s.character, s.arena, s.enemySet, s.gear, s.enemy);
+            return preview != nullptr;
+        })) {
         error("This arena or actor combination could not load");
         return false;
     }
@@ -399,6 +404,7 @@ bool image(const char *path) {
     pause();
     xgBattlePreviewDestroy(S->preview);
     S->preview = nullptr;
+    S->shown = {};
     xgDiscClose(S->disc);
     S->disc = d;
     S->enemies.clear();
@@ -439,31 +445,31 @@ void exportPng() {
     std::vector<uint32_t> pixels(320 * 224);
     xgVgpuRaster(xgBattlePreviewGpu(S->preview), 0, xgBattlePreviewScreenY(S->preview), 320, 224, 1,
                  0xFF000000, pixels.data());
-    char file[96];
-    snprintf(file, sizeof(file), "%s%d/battle/actor%d_move%d_frame%d.png", xgDiscRegion(S->disc),
-             xgDiscNumber(S->disc), S->character, S->selected, S->frame);
-    auto path = exportPath(file);
+    const Move *move = S->selected >= 0 ? &S->moves[S->selected] : nullptr;
+    std::string file = xgDiscRegion(S->disc) + std::to_string(xgDiscNumber(S->disc)) + "/battle/" +
+                       battlePictureName(S->shown, S->slot, S->target, S->full, move ? move->kind : -1,
+                                         move ? move->id : 0, move ? move->program : 0, S->frame);
+    auto path = exportPath(file.c_str());
     if (!xgPngWrite(path.c_str(), pixels.data(), 320, 224)) {
         error("%s", xgWriterError());
         return;
     }
-    std::vector<ExportSource> sources{exportSource(S->disc, 0x0F, 6 + 2 * S->arena, "arena"),
-                                      exportSource(S->disc, 0x0D, 3 + 2 * S->enemySet, "enemy bank")};
+    std::vector<ExportSource> sources{exportSource(S->disc, 0x0F, 6 + 2 * S->shown.arena, "arena"),
+                                      exportSource(S->disc, 0x0D, 3 + 2 * S->shown.enemySet, "enemy bank")};
     int info[8];
     if (S->slot < 3 && xgBattlePreviewInfo(S->preview, S->slot, info) && !info[1]) {
         sources.push_back(exportSource(S->disc, 0x2D, info[3] - 17, "normal party sprites"));
-        if (S->selected >= 0) {
-            const Move &m = S->moves[S->selected];
-            if (m.kind == 1)
+        if (move) {
+            if (move->kind == 1)
                 sources.push_back(exportSource(S->disc, 0x2D, info[3], "party specials"));
-            if (m.kind == 2) {
-                sources.push_back(exportSource(S->disc, 0x0E, 0x22 + 2 * m.id, "ability controller"));
-                sources.push_back(exportSource(S->disc, 0x0E, 0x23 + 2 * m.id, "ability texture"));
+            if (move->kind == 2) {
+                sources.push_back(exportSource(S->disc, 0x0E, 0x22 + 2 * move->id, "ability controller"));
+                sources.push_back(exportSource(S->disc, 0x0E, 0x23 + 2 * move->id, "ability texture"));
             }
         }
     }
     recordExport(path, "battle", sources,
-                 {{"actor", std::to_string(S->character)},
+                 {{"actor", std::to_string(S->shown.character)},
                   {"move", std::to_string(S->selected)},
                   {"frame", std::to_string(S->frame)},
                   {"presentation", S->full ? "battle" : "actor"}});
@@ -768,8 +774,9 @@ bool finishVerb(const Args &a) {
     bool done = S->preview && !xgBattlePreviewActive(S->preview) && !xgBattlePreviewFailed(S->preview);
     const Move *m = S->selected >= 0 ? &S->moves[S->selected] : nullptr;
     fprintf(stderr, "battle finish: actor %d form %d enemy %d/%d move %d %d %d: %s, frame %d%s, %d primitives: %s\n",
-            S->character, S->gear, S->enemySet, S->enemy, m ? m->kind : -1, m ? m->id : -1, m ? m->program : -1,
-            done ? "ended" : "running", S->frame, xgBattlePreviewFailed(S->preview) ? ", failed" : "",
+            S->shown.character, S->shown.gear, S->shown.enemySet, S->shown.enemy, m ? m->kind : -1, m ? m->id : -1,
+            m ? m->program : -1, done ? "ended" : "running", S->frame,
+            xgBattlePreviewFailed(S->preview) ? ", failed" : "",
             S->preview ? xgVgpuPrimCount(xgBattlePreviewGpu(S->preview)) : 0, m ? m->label.c_str() : "");
     return true;
 }
@@ -790,9 +797,9 @@ bool catalogVerb(const Args &) {
     fprintf(stderr,
             "battle catalog: actor %d form %d slot %d enemy %d/%d: %d attacks, %d deathblows, %d infinity, "
             "%d ethers, %d specials, %d turns (%d seen, %d need their battle event), %d poses, %d other animations\n",
-            S->character, S->gear, S->slot, S->enemySet, S->enemy, counts[M_ATTACK], counts[M_DEATHBLOW],
-            counts[M_INFINITY], counts[M_ETHER], counts[M_SPECIAL], counts[M_TURN], S->turnsFound, S->turnsEvent,
-            counts[M_POSE], counts[M_RAW]);
+            S->shown.character, S->shown.gear, S->slot, S->shown.enemySet, S->shown.enemy, counts[M_ATTACK],
+            counts[M_DEATHBLOW], counts[M_INFINITY], counts[M_ETHER], counts[M_SPECIAL], counts[M_TURN], S->turnsFound,
+            S->turnsEvent, counts[M_POSE], counts[M_RAW]);
     return true;
 }
 bool pauseVerb(const Args &) {
@@ -834,8 +841,7 @@ bool bookmark(Bookmark &b) {
                                        S->selected >= 0 ? S->moves[S->selected].label : "Battle scene"))
         return false;
     char value[128];
-    snprintf(value, sizeof(value), "%d %d %d %d %d", S->character, S->arena, S->enemySet, S->gear, S->enemy);
-    b.target.commands.push_back({"setup", value});
+    b.target.commands.push_back({"setup", battleSetupValue(S->shown)});
     if (S->selected >= 0) {
         const Move &m = S->moves[S->selected];
         snprintf(value, sizeof(value), "%d %d %d %d %d %d", S->slot, S->target, m.kind, m.id, m.program,

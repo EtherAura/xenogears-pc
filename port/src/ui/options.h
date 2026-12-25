@@ -161,6 +161,10 @@ bool filtering();
 bool finishPage(float cursorY, bool reset);
 // Whether the row the cursor was on last frame differs from its default: the footer then names the reset keys.
 bool cursorRowChanged();
+// The same for a box that a page draws by itself, several to a line (Controls > Button bindings); called right after it.
+// changed: it differs from its default, whose name is `standard` (empty: none): the help box says so while the cursor is on
+// it. True once after the reset key was pressed on it: the caller puts it back.
+bool ownBox(bool changed, const char* standard);
 // A search result chosen (or Enter in the box): the section to open; the
 // row is then scrolled to and its control given the cursor.
 bool takeJump(int* section);

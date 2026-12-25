@@ -50,6 +50,8 @@ void spendBillyGearAmmo(void) {}
 void setGearStatusEffectMessage(u8 type, u16 mask) { (void)type; (void)mask; }
 int pcArenaRosterMixed(void) { return 0; }
 int pcArenaRosterActive(void) { return 0; }
+static int practice;
+int pcArenaPractice(void) { return practice; }
 int pcArenaRosterSide(int entity) { (void)entity; return 0; }
 u8 initBattleAttackStatusArray0[11];
 int pcVersusMirrorSlot(int entity) { (void)entity; return 0; }
@@ -72,6 +74,7 @@ void characterPerformDefendAction(u8 idx);
 void startBattleAttackAnimationVar8_0(void);
 void startBattleAttackAnimationVar8_2(void);
 s8 startBattleAttackAnimationVar8_2Sub0(u8 chance, u8 type, u16 mask);
+s8 rollGearStatusEffect(u8 fromWeapon);
 void startBattleAttackAnimationVar8_2Sub1(u8 entity, u8 type, u16 flag, u8 duration);
 void rollStatusClearOnHit(void);
 void startBattleAttackAnimationVar8_5(void);
@@ -601,6 +604,40 @@ static int reviveCures(void) {
     battleEntities.m5518_items[7].mA.item.mA_flags = 0x100;
     applyBattleItemToEntity(3, 7);
     CHECK(checkCureWords(&revived) == 0);
+    return 0;
+}
+
+/* Gear and item effects write statuses directly, outside the foot status roll. */
+static int practiceEffects(void) {
+    for (int on = 1; on >= 0; on--) {
+        practice = on;
+        setup();
+        startBattleAttackAnimationVar5->m15A_flags = 0x80;
+        row.m1C_chance = 100;
+        row.m1E_statusMask = 0x8000;
+        CHECK(rollGearStatusEffect(0) == !on);
+        CHECK(startBattleAttackAnimationVar6->m7C_statusFlags == (on ? 0 : 0x8000));
+
+        setup();
+        sBattleItemData* item = &battleEntities.m5518_items[7];
+        GameStateCharacter* target = &startBattleAttackAnimationVar5->m0_base;
+        item->mA.item.mA_flags = 1;
+        item->m8_power = 11;
+        item->mA.item.mC_status = 0x4000;
+        applyBattleItemToEntity(3, 7);
+        CHECK(target->m7C_statusFlags[0] == (on ? 0 : 0x4000));
+        target->m4C_HP = 80;
+        target->m4E_MaxHP = 100;
+        item->mA.item.mA_flags = 0x100;
+        item->m8_power = 5;
+        applyBattleItemToEntity(3, 7);
+        CHECK(target->m4C_HP == (on ? 80 : 50));
+        battlePartyMemberCount = 2;
+        item->mA.item.mA_flags = 0x80;
+        item->mA.item.mC_status = 0x8002;
+        applyBattleItemToEntity(0, 7);
+        CHECK(battleEntities.m0_entities[0].m0_base.m7C_statusFlags[0] == (on ? 0 : 0x8002));
+    }
     return 0;
 }
 
@@ -1221,7 +1258,7 @@ static int rings(void) {
 int main(void) {
 #ifndef _WIN32
     if (defence() || footDefend() || damage() || deathblows() || gearAttacks() || statuses() || footStatusRolls() ||
-        onHitCures() || etherAndItemCures() || reviveCures() ||
+        onHitCures() || etherAndItemCures() || reviveCures() || practiceEffects() ||
         partyDisableLimits() || stockStatusDispatch() || stockStatusTimers() || speedUpExpiration() || lockedSpeedUp() ||
         footStatusExpiration() || nibbleStatusExpiration() || crits() || party() || divvy() || gears() ||
         deus() || rings()) {

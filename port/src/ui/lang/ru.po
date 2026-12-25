@@ -9555,13 +9555,15 @@ msgstr ""
 
 #: port/src/ui/sections.cpp
 msgid ""
-"In fields and on the world map, light spills in shafts from windows, "
-"openings and the sky, and soft sunbeams slant down from above. Dialogue, "
-"portraits and the HUD are not touched. Off by default."
+"In rooms, woods and towns, light spills in shafts from windows and openings, "
+"and soft sunbeams slant down from above. Out in the open (at sea, in the "
+"desert, on the world map) there are none. Dialogue, portraits and the HUD are "
+"not touched. Off by default."
 msgstr ""
-"В локациях и на карте мира свет льётся лучами из окон, проёмов и с неба, а "
-"сверху наискось падают мягкие солнечные лучи. Диалоги, портреты и HUD не "
-"затрагиваются. По умолчанию выключено."
+"В помещениях, лесах и городах свет льётся лучами из окон и проёмов, а сверху "
+"наискось падают мягкие солнечные лучи. На открытых местах (в море, в пустыне, "
+"на карте мира) их нет. Диалоги, портреты и HUD не затрагиваются. По умолчанию "
+"выключено."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -10647,11 +10649,6 @@ msgid "Button bindings"
 msgstr "Назначение кнопок"
 
 #: port/src/ui/sections.cpp
-#, c-format
-msgid "%s Choose   %s Back"
-msgstr "%s Выбрать   %s Назад"
-
-#: port/src/ui/sections.cpp
 msgid "Default keys"
 msgstr "Клавиши по умолчанию"
 
@@ -10664,12 +10661,12 @@ msgid "Reset controller profile"
 msgstr "Сбросить профиль контроллера"
 
 #: port/src/ui/sections.cpp
+#, c-format
 msgid ""
-"Choose a key or button to rebind it. Default keys and Default gamepad "
-"restore all bindings."
+"Choose a key or button to rebind it. %s and %s restore all bindings."
 msgstr ""
-"Выберите клавишу или кнопку, чтобы переназначить её. «Клавиши по умолчанию» "
-"и «Геймпад по умолчанию» восстанавливают все назначения."
+"Выберите клавишу или кнопку, чтобы переназначить её. «%s» и «%s» "
+"восстанавливают все назначения."
 
 #~ msgid "F1 menu"
 #~ msgstr "Меню F1"

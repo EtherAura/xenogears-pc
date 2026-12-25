@@ -10,8 +10,10 @@ start the run before's file becomes previous-run.log.
 
 The Android loader's own part (port/android/loader/runlog.c) goes over it, built the same way: the last three runs'
 files in logs/ (last-run.log, previous-run.log, older-run.log), the two that an older version left in the folder
-itself moved there, and the app's version and the device after the process line. The pages that tell players where
-these files are, and how to read them with adb, are held to the code's names.
+itself moved there, and the app's version and the device after the process line. Its files leave out network addresses,
+and the address the player typed to join a match, which the game's half (crashlog.c as Android builds it) tells it in
+the log's own pipe. The pages that tell players where these files are, and how to read them with adb, are held to the
+code's names.
 
     python tools/test_run_log.py
 """
@@ -200,7 +202,8 @@ class RunLog(unittest.TestCase):
         self.assertTrue(data.endswith(b"\n" + b"c" * 4000 + b"\nthe end\n"))
 
 
-# As DRIVER, a run of the Android loader's: its about values in argv[3] to argv[8], "(null)" for a NULL.
+# As DRIVER, a run of the Android loader's: its about values in argv[3] to argv[8], "(null)" for a NULL. The lines come
+# as the loader's pump reads them; after the limits, what goes to logcat.
 ANDROID_DRIVER = r'''
 #include "android/loader/runlog.h"
 #include <stdio.h>
@@ -213,6 +216,7 @@ int main(int argc, char** argv) {
     for (int i = 3; i < argc; i++) {
         if (strcmp(argv[i], "(null)") == 0) argv[i] = NULL;
     }
+    printf("%d %d %d %d\n", LOG_CAP, LOG_KEEP, LOG_HEAD_LINES, LOG_HEAD_MAX);
     RunLogAbout about = {argv[3], argv[4], argv[5], argv[6], argv[7], argv[8]};
     runLogStart(argv[1], argv[2], &about);
     char* line = NULL;
@@ -220,11 +224,22 @@ int main(int argc, char** argv) {
     ssize_t n;
     while ((n = getline(&line, &size, stdin)) > 0) {
         if (line[n - 1] == '\n') n--;
-        runLogLine(line, (size_t)n);
+        long message = runLogMessage(line, (size_t)n);
+        if (message >= 0) printf("%.*s\n", (int)message, line);
     }
     free(line);
     runLogClose();
-    printf("%d %d %d %d\n", LOG_CAP, LOG_KEEP, LOG_HEAD_LINES, LOG_HEAD_MAX);
+    return 0;
+}
+'''
+
+# The game's half: what crashLogHide, as Android builds it, writes to stderr for the text argv[1].
+GAME_DRIVER = r'''
+#include "crashlog.h"
+
+int main(int argc, char** argv) {
+    if (argc != 2) return 2;
+    crashLogHide(argv[1]);
     return 0;
 }
 '''
@@ -235,7 +250,7 @@ HEADER = b"App: 1.2.3\nDevice: Maker Model 4\nAndroid: 16 (SDK 36), build AB1C.1
 
 class AndroidRunLogs(unittest.TestCase):
     """The Android loader's files (port/android/loader/runlog.c): the last three runs in logs/, an older version's two
-    from the folder itself among them, and the lines about the app and the device."""
+    from the folder itself among them, the lines about the app and the device, and no network addresses."""
 
     @classmethod
     def setUpClass(cls):
@@ -248,7 +263,12 @@ class AndroidRunLogs(unittest.TestCase):
         driver.write_text(ANDROID_DRIVER)
         subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-I", str(ROOT / "port"), "-I",
                         str(ROOT / "port/src"), str(driver), str(ROOT / "port/android/loader/runlog.c"),
-                        str(SOURCES / "runlog.c"), "-o", str(cls.exe)], check=True)
+                        str(SOURCES / "runlog.c"), str(SOURCES / "logaddress.c"), "-o", str(cls.exe)], check=True)
+        cls.game = Path(cls.temp.name) / "game"
+        driver = Path(cls.temp.name) / "game.c"
+        driver.write_text(GAME_DRIVER)
+        subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-D__ANDROID__", "-I", str(SOURCES),
+                        str(driver), str(SOURCES / "crashlog.c"), "-o", str(cls.game)], check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -263,7 +283,9 @@ class AndroidRunLogs(unittest.TestCase):
         out = subprocess.run([str(self.exe), str(folder or self.folder), part, *about],
                              input=b"".join(l + b"\n" for l in lines), capture_output=True, check=True)
         self.assertEqual(out.stderr, b"")
-        self.cap, self.keep, self.head_lines, self.head_max = (int(v) for v in out.stdout.split())
+        limits, _, logcat = out.stdout.partition(b"\n")
+        self.cap, self.keep, self.head_lines, self.head_max = (int(v) for v in limits.split())
+        self.logcat = logcat.split(b"\n")[:-1]
 
     def files(self, folder: Path) -> dict[str, bytes]:
         """A folder's files and what each holds."""
@@ -398,6 +420,92 @@ class AndroidRunLogs(unittest.TestCase):
                     for line in lines:
                         self.assertLess(len(line), 400)
                         self.assertIn(letter * 20, line.decode())  # raises on part of a character
+
+    def hide(self, typed: str) -> bytes:
+        """The line with which the game tells the loader the address the player typed."""
+        said = subprocess.run([str(self.game), typed], capture_output=True, check=True).stderr
+        self.assertEqual(said.count(b"\n"), 1)
+        self.assertTrue(said.endswith(b"\n"))
+        return said[:-1]
+
+    def check_kept(self, lines: list[tuple[str, str]], typed: str | None = None) -> None:
+        """Each line's first text, said in one run (after the word of what was typed), is in the file as its second and
+        whole in logcat, which has nothing else."""
+        said = [line.encode() for line, _ in lines]
+        rest = self.head(lines=([self.hide(typed)] if typed is not None else []) + said)
+        self.assertEqual(rest.decode(), HEADER.decode() + "".join(kept + "\n" for _, kept in lines))
+        self.assertEqual(self.logcat, said)
+
+    def test_numeric_addresses_left_out(self):
+        self.check_kept([
+            ("netplay: player 2 is 192.0.2.7:4242", "netplay: player 2 is *:4242"),
+            ("netplay: player 2 is [2001:db8::17]:4242", "netplay: player 2 is *:4242"),
+            ("netplay: the other player is at [2001:db8:1:2:3:4:5:6]:65535 now", "netplay: the other player is at *:65535 now"),
+            ("XGNP connected 198.51.100.250:7461 3 versus", "XGNP connected *:7461 3 versus"),
+            ("192.0.2.1:1 and [2001:db8::1]:2, 203.0.113.9:3", "*:1 and *:2, *:3"),
+        ])
+
+    def test_ordinary_lines_unchanged(self):
+        lines = ["loader: Xenogears (USA) (Disc 1).bin: US Disc 1 (SLUS_006.64)", "driver 32.0.101.5972, version 26.1.2: fine",
+                 "at 12:34:56.789, 16:9, 1:2:3", "", "  spaces  and\ttabs ", "loader: libxenogears-us.so at 0x5801000000",
+                 "[12:34:56] [a::b]:c [1:2]:3", "\u30bc\u30ce\u30ae\u30a2\u30b9.chd: 100%", "hide play.example.net", "x" * 4095]
+        self.check_kept([(line, line) for line in lines])
+        self.check_kept([(line, line) for line in lines], "pc:7461")
+
+    def test_typed_address_left_out(self):
+        # Every message of netplay.c's negotiate that can name it, net.c's errors in it too, as they are for each.
+        for typed, host in (("play.example.net:7461", "play.example.net"), ("192.0.2.7:7461", "192.0.2.7"),
+                            ("[2001:db8::17%nowhere]:7461", "2001:db8::17%nowhere"), ("pc:7461", "pc")):
+            with self.subTest(typed=typed):
+                self.check_kept([
+                    (f"netplay: cannot resolve {host}", "netplay: cannot resolve *"),
+                    (f"netplay: joining {typed} as player 2", "netplay: joining * as player 2"),
+                    (f"XGNP joining {typed}", "XGNP joining *"),
+                    (f"netplay: {typed}: no answer", "netplay: *: no answer"),
+                    ("pcsx and /mnt/pc-disc stay", "pcsx and /mnt/pc-disc stay"),
+                ], typed)
+        for typed, why in (("play.example.net", "expected host:port or [ipv6]:port"), ("play.example.net:0", "bad port"),
+                           ("2001:db8::17", "expected host:port or [ipv6]:port"), ("[2001:db8::17]:x", "bad port")):
+            with self.subTest(typed=typed):
+                self.check_kept([(f"netplay: {typed}: {why}", f"netplay: *: {why}")], typed)
+
+    def test_long_typed_address_left_out(self):
+        # net.c's errors quote the start of a long one.
+        text = (SOURCES / "net.c").read_text(encoding="utf-8")
+        quoted = {int(n) for n in re.findall(r'lastError, "[^"]*%\.(\d+)s', text)}
+        self.assertEqual(len(quoted), 1)
+        n = quoted.pop()
+        name = "play." + "a" * 60 + "." + "b" * 60 + ".example.net"
+        for typed, host, wrong in ((name + ":7461", name, name + ":0"), (f"[{'2001:db8:' * 20}]:7461", "2001:db8:" * 20, "[" + name)):
+            with self.subTest(typed=typed):
+                self.check_kept([(f"netplay: cannot resolve {host[:n]}", "netplay: cannot resolve *"),
+                                 (f"netplay: joining {typed} as player 2", "netplay: joining * as player 2")], typed)
+                self.check_kept([(f"netplay: {wrong[:n]}: bad port", "netplay: *: bad port")], wrong)
+        longest = "a" * 250 + ":7461"
+        self.check_kept([(f"netplay: joining {longest} as player 2", "netplay: joining * as player 2")], longest)
+
+    def test_typed_address_holds_from_its_place_on(self):
+        # In the pipe among the messages: the lines before it are not touched, a second one takes the first's place.
+        # Another thread may have written the start of its message by then: that is a message of its own.
+        one, two = self.hide("one.example.net:7461"), self.hide("two.example.net:7461")
+        rest = self.head(lines=[b"one.example.net", one, b"joining one.example.net:7461", b"netplay: " + two,
+                                b"joining two.example.net:7461", b"one.example.net", self.hide(""), b"two.example.net"])
+        self.assertEqual(rest, HEADER + b"one.example.net\njoining *\nnetplay: \njoining *\none.example.net\ntwo.example.net\n")
+        self.assertEqual(self.logcat, [b"one.example.net", b"joining one.example.net:7461", b"netplay: ",
+                                       b"joining two.example.net:7461", b"one.example.net", b"two.example.net"])
+
+    def test_odd_typed_addresses(self):
+        for typed in (":7461", "[]:5", "[", "", "a line\nand another"):
+            with self.subTest(typed=typed):
+                self.check_kept([("2001:db8::1 and a : stay", "2001:db8::1 and a : stay")], typed)
+
+    def test_the_game_says_it_before_any_message(self):
+        # negotiate's first use of the typed address is to hide it.
+        text = (SOURCES / "netplay.c").read_text(encoding="utf-8")
+        body = re.search(r"(?s)\nstatic int negotiate\(void\) \{\n(.*?)\n\}\n", text)
+        self.assertIsNotNone(body)
+        before, _, _ = body.group(1).partition("N.joinTo")
+        self.assertTrue(before.endswith("crashLogHide("), before[-80:])
 
     def test_nothing_fails_without_a_folder(self):
         last = self.put(self.folder / "last-run.log", b"the last", 100)

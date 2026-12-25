@@ -178,6 +178,14 @@ xg_port_test(extras_exportrecttest src/extras/test/exportrecttest.c INCLUDES "${
 # number of facings changes (facing_kept.h; xg-l0l0v).
 xg_port_test(extras_facingkepttest src/extras/test/facingkepttest.c INCLUDES "${XG_EXTRAS_DIR}")
 
+# The sprite viewer's animation after a PNG sheet or sequence: back at the step
+# it was at (replay_to.h; xg-nrbob).
+xg_port_test(extras_replaytotest src/extras/test/replaytotest.cpp CXX INCLUDES "${XG_EXTRAS_DIR}")
+
+# The battle preview's shown scene: a PNG name of its own for each picture, and
+# a refused load leaves the scene described (battle_shown.h; xg-297eh).
+xg_port_test(extras_battleshowntest src/extras/test/battleshowntest.cpp CXX INCLUDES "${XG_EXTRAS_DIR}")
+
 # The model viewer's Play button: a program that ended with Loop off starts
 # over (play_press.h; xg-n5kez).
 xg_port_test(extras_playpresstest src/extras/test/playpresstest.c INCLUDES "${XG_EXTRAS_DIR}")

@@ -68,7 +68,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # the release helpers beside this one (python -I adds no folder)
 
 import linux_release  # noqa: E402
-from linux_release import DOC, EXECUTABLE, EXE_MODE, FILE_MODE, PACKAGE, RELEASE, SCHEMAS, ReleaseError  # noqa: E402
+from linux_release import (DOC, EXECUTABLE, EXE_MODE, FILE_MODE, JP_SCHEMAS, PACKAGE, RELEASE, SCHEMAS,  # noqa: E402
+                           ReleaseError)
 
 PLATFORM = "steamdeck-x86_64"  # release.txt's platform= and the update manifest's (port/src/system/release.h)
 LIB = "lib"
@@ -244,7 +245,8 @@ def linux_files(tarball: Path, names: dict[str, str]) -> dict[str, bytes]:
                     files[rel] = archive.extractfile(member).read()
     except (tarfile.TarError, EOFError) as error:
         raise ReleaseError(f"could not read {tarball.name}: {error}") from error
-    if missing := [rel for rel in (EXECUTABLE, *SCHEMAS, RELEASE) if rel not in files]:
+    japanese = JP_SCHEMAS if any(rel in files for rel in JP_SCHEMAS) else ()   # with one of the two, both
+    if missing := [rel for rel in (EXECUTABLE, *SCHEMAS, *japanese, RELEASE) if rel not in files]:
         raise ReleaseError(f"{tarball.name} holds no {', '.join(missing)}")
     if own := [rel for rel in files if rel.startswith(f"{LIB}/")]:
         raise ReleaseError(f"{tarball.name} already holds {', '.join(own)}")

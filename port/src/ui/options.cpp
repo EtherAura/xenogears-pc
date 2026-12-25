@@ -562,8 +562,9 @@ std::vector<Spec>& table() {
         .badges(ENHANCED);
     add("light_shafts", N_("Light shafts"), [](int) { return sceneLevelSetting("light_shafts"); },
         [](int, int v) { sceneSetLightShafts(v); }, 0, dofLevels, 4).inSimple()
-        .describe({N_("In fields and on the world map, light spills in shafts from windows, openings and the sky, and soft "
-                      "sunbeams slant down from above. Dialogue, portraits and the HUD are not touched. Off by default.")})
+        .describe({N_("In rooms, woods and towns, light spills in shafts from windows and openings, and soft "
+                      "sunbeams slant down from above. Out in the open (at sea, in the desert, on the world map) there are "
+                      "none. Dialogue, portraits and the HUD are not touched. Off by default.")})
         .badges(ENHANCED);
     add("cloud_shadows", N_("Cloud shadows"), [](int) { return sceneLevelSetting("cloud_shadows"); },
         [](int, int v) { sceneSetCloudShadows(v); }, 0, dofLevels, 4).inSimple()
@@ -2417,27 +2418,55 @@ bool cursorRowChanged() {
     return currentChanged;
 }
 
+// The box of ownBox() that the cursor is on this frame, and the one that the reset key was pressed on in the last.
+static struct {
+    ImGuiID here, reset;
+    bool changed;
+} box;
+
+bool ownBox(bool changed, const char* standard) {
+    if (mode != MODE_NORMAL || GImGui == nullptr) return false;
+    const ImGuiContext& g = *GImGui;
+    const ImGuiID id = ImGui::GetItemID();
+    const bool reset = id != 0 && box.reset == id;
+    if (reset) box.reset = 0;
+    // The cursor, or without one the mouse: as menu.cpp's finishRows finds a setting's row.
+    const bool cursor = g.NavWindow == g.CurrentWindow && g.NavId != 0 && g.NavCursorVisible;
+    if (cursor ? g.NavId == id : ImGui::IsItemHovered()) {
+        box.here = id;
+        box.changed = changed;
+        if (changed) {
+            hint("Changed from the default (%s): %s resets it.", standard[0] != '\0' ? standard : tr("none"),
+                 resetKeysText());
+        }
+    }
+    return reset;
+}
+
 bool finishPage(float cursorY, bool resetWanted) {
     bool done = false;
     currentRow = -1;
     for (int i = 0; cursorY != -FLT_MAX && i < (int)rowsNow.size() && rowsNow[i].y <= cursorY; i++) currentRow = i;
     if (currentRow >= 0 && cursorY >= rowsNow[currentRow].endY) currentRow = -1;
-    currentChanged = currentRow >= 0 && anyChanged(rowsNow[currentRow].specs);
+    currentChanged = box.here != 0 ? box.changed : currentRow >= 0 && anyChanged(rowsNow[currentRow].specs);
     if (currentRow >= 0 && !rowsNow[currentRow].plain) {
         // The cursor's pointer left of the row's label, not of its control.
         float y0 = rowsNow[currentRow].y;
         float y1 = currentRow + 1 < (int)rowsNow.size() ? rowsNow[currentRow + 1].y : y0 + skin::rowHeight();
         skin::pointerRow(ImGui::GetCurrentWindow(), rowsNow[currentRow].labelX, y0, std::min(y1, y0 + skin::rowHeight()));
     }
-    if (resetWanted && currentRow >= 0) {
+    box.reset = 0; // (one that its box did not take)
+    if (resetWanted && (currentRow >= 0 || box.here != 0)) {
         if (currentChanged) {
-            restoreAll(rowsNow[currentRow].specs);
+            if (box.here != 0) box.reset = box.here;
+            else restoreAll(rowsNow[currentRow].specs);
             sfx::play(sfx::CHOOSE);
             done = true;
         } else {
             sfx::play(sfx::BUZZ); // nothing to reset there
         }
     }
+    box.here = 0;
     rowsNow.clear();
     return done;
 }

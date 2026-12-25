@@ -1,5 +1,5 @@
 /*
- * A desktop run's log file, and what a crash adds to it (crashlog.h).
+ * A desktop run's log file, and what a crash adds to it (crashlog.h). At the end, Android's one part of it.
  *
  * stderr. Linux and FreeBSD: the C library's stderr is replaced by a stream that writes each message to
  * the terminal and to the file at once. The descriptor below it stays as it was: programs the game
@@ -26,6 +26,7 @@
 #include <string.h>
 
 #include "env.h"
+#include "logaddress.h"
 #include "pc_wide.h"
 #include "runlog.h"
 #include "symbols.h"
@@ -84,8 +85,7 @@ static struct {
     char unfinished[1024 + 64]; /* crash until it is whole */
     char home[1024];
     size_t homeSize, name; /* name: where the folder's own name starts in home */
-    char hidden[256];
-    size_t hiddenSize, host, hostSize; /* host: where the host alone starts in hidden */
+    LogHidden hidden;
     char about[256];
     uint64_t started;
 } run;
@@ -94,11 +94,6 @@ static struct {
 
 static char line[4096];
 static size_t lineSize;
-
-static int nameCharacter(char c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' ||
-           c == '.' || (c & 0x80) != 0;
-}
 
 /* The folder at s (n characters left), not another whose name only starts the same: its length, or 0. */
 static size_t folderAt(const char* s, size_t n, const char* folder, size_t size) {
@@ -140,37 +135,6 @@ static size_t playerAt(const char* s, size_t n, const char* written, size_t size
     return 0;
 }
 
-/* A network address with its port at s, as net.c netAddrText writes one ("1.2.3.4:5", "[1::2]:5"): the
- * address's length, or 0. */
-static size_t addressAt(const char* s, size_t n) {
-    size_t i = 0;
-    if (n > 0 && s[0] == '[') {
-        int colons = 0;
-        for (i = 1; i < n && s[i] != ']'; i++) {
-            char c = s[i];
-            if (c == ':') colons++;
-            else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == '.' || c == '%')) return 0;
-        }
-        i++;
-        return colons >= 2 && i + 1 < n && s[i] == ':' && s[i + 1] >= '0' && s[i + 1] <= '9' ? i : 0;
-    }
-    for (int part = 0; part < 4; part++) {
-        size_t first = i;
-        while (i < n && i - first < 3 && s[i] >= '0' && s[i] <= '9') i++;
-        if (i == first || i >= n || s[i] != (part < 3 ? '.' : ':')) return 0;
-        if (part < 3) i++;
-    }
-    return i + 1 < n && s[i + 1] >= '0' && s[i + 1] <= '9' ? i : 0;
-}
-
-/* The hidden text's host alone at in + i (n: all of in), as a word of its own: its length, or 0. */
-static size_t hostAt(const char* in, size_t i, size_t n) {
-    size_t size = run.hostSize;
-    if (size == 0 || n - i < size || memcmp(in + i, run.hidden + run.host, size) != 0) return 0;
-    if ((i > 0 && nameCharacter(in[i - 1])) || (n - i > size && nameCharacter(in[i + size]))) return 0;
-    return size;
-}
-
 /* in as the file keeps it, in out (as long as in at most): the length. hosts: leave out the host alone too. Not
  * in a crash's own lines: they never hold it, and one called "pc" would blank a word of each call ("#00 pc "). */
 static size_t forFile(char* out, const char* in, size_t n, int hosts) {
@@ -184,13 +148,8 @@ static size_t forFile(char* out, const char* in, size_t n, int hosts) {
             if (skip == 0) skip = playerAt(in + i, n - i, out, k);
         }
         if (skip == 0) {
-            instead = '*';
-            if (run.hiddenSize > 0 && n - i >= run.hiddenSize && memcmp(in + i, run.hidden, run.hiddenSize) == 0) {
-                skip = run.hiddenSize;
-            } else {
-                if (hosts) skip = hostAt(in, i, n);
-                if (skip == 0 && before != '.' && (before < '0' || before > '9')) skip = addressAt(in + i, n - i);
-            }
+            instead = LOG_ADDRESS_LEFT_OUT;
+            skip = logAddressAt(&run.hidden, in, i, n, before, hosts);
         }
         before = out[k++] = skip > 0 ? instead : in[i];
         i += skip > 0 ? skip : 1;
@@ -930,17 +889,7 @@ void crashLogPass(void) {
 }
 
 void crashLogHide(const char* text) {
-    size_t n = strlen(text);
-    if (n > sizeof run.hidden) n = sizeof run.hidden;
-    memcpy(run.hidden, text, n);
-    run.hiddenSize = n;
-    /* the host, as net.c netResolveHostPort takes it: "host:port", one colon, or "[ipv6]:port" */
-    const char* all = run.hidden;
-    size_t from = n > 0 && all[0] == '[', end = from;
-    while (end < n && all[end] != (from > 0 ? ']' : ':')) end++;
-    int port = from > 0 ? end + 1 < n && all[end + 1] == ':' : end < n && memchr(all + end + 1, ':', n - end - 1) == NULL;
-    run.host = from;
-    run.hostSize = port ? end - from : 0;
+    logHiddenSet(&run.hidden, text);
 }
 
 int crashLogLastCrashed(void) {
@@ -962,4 +911,19 @@ void crashLogSay(const char* text) {
 #endif
 }
 
-#endif /* !__ANDROID__ */
+#else /* __ANDROID__ */
+
+#include "crashlog.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "logaddress.h"
+
+/* The loader writes the files, from the pipe under stderr: told there, it has read every message from before this
+ * one by then, and none from after it. (A line of its own: up to the text's first newline.) */
+void crashLogHide(const char* text) {
+    fprintf(stderr, LOG_HIDE_MARK "%.*s\n", (int)strcspn(text, "\n"), text);
+}
+
+#endif

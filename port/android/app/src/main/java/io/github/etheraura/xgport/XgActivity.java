@@ -995,7 +995,10 @@ public class XgActivity extends SDLActivity {
     // allowed: updateCanInstall, updateAllowInstalls), checks that the APK is signed with this
     // app's own key, and replaces the app, which ends this process; the player opens it again.
     // updateInstallState says how it went for the game to show: "" (nothing), "installing",
-    // "waiting" (Android's confirmation is showing), "done", or "failed:<Android's words>". Every
+    // "waiting" (Android's confirmation is showing), "done", "failed:developer-verification:<reason>"
+    // (Android's developer verification blocked it; the reason is Android's number: 0 unknown,
+    // 1 no network to check over, 2 the developer is blocked), or "failed:<Android's words>" for any
+    // other failure (update_install.c updateInstallRefusal puts both into words). Every
     // method returns at once and calls into no Binder: the game calls them on its own stack, where
     // ART aborts on a native call with object arguments (see restartApp). So whether installs are
     // allowed is read on the UI thread (at the start, when the app comes back, when asked) and the
@@ -1004,6 +1007,10 @@ public class XgActivity extends SDLActivity {
     // (app/src/updater/AndroidManifest.xml).
 
     private static final String UPDATE_STATUS = "io.github.etheraura.xgport.UPDATE_STATUS";
+    // The status's int extra when developer verification blocked the install. New in API 36.1, so
+    // by its name here: the build stays on compileSdk 36.
+    private static final String UPDATE_VERIFICATION_REASON =
+            "android.content.pm.extra.DEVELOPER_VERIFICATION_FAILURE_REASON";
     private volatile String updateState = "";
     private volatile boolean updateAllowed;
     private boolean updateReceiving;
@@ -1084,6 +1091,10 @@ public class XgActivity extends SDLActivity {
                 }
             } else if (status == android.content.pm.PackageInstaller.STATUS_SUCCESS) {
                 updateState = "done";
+            } else if (intent.hasExtra(UPDATE_VERIFICATION_REASON)) {
+                // The status is STATUS_FAILURE_ABORTED, as when the player cancels: only this extra
+                // tells them apart. Android's own message is in the log line above.
+                updateState = "failed:developer-verification:" + intent.getIntExtra(UPDATE_VERIFICATION_REASON, 0);
             } else {
                 updateState = "failed:" + (message != null ? message : "status " + status);
             }

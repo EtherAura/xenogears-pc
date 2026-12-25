@@ -77,6 +77,11 @@ void pcMinigameStartState(int game, int config, const void* kept);
  * 1 wins, 2 the opponent, 3 a draw), once; else 0. */
 int pcMinigameEndAsked(void);
 
+/* This machine's player, at the head of the actor in display pixels.
+ * The field leaves the point on the platform's side for the overlay. */
+void minigameMarkSet(float x, float y, unsigned int vblank);
+void minigameMarkClear(void);
+
 /* Field (port/src/game/field/minigame_field.c).
  * An online match (port/src/system/netplay.c's state hash): the field's
  * variables, where a minigame keeps what the game state does not hold (the

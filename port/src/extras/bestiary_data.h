@@ -96,7 +96,9 @@ typedef struct {
  * (op 87), -1 none. Returns the count (at most max). */
 int xgBeastFieldPlaces(XgDisc* disc, int field, XgBeastPlace* out, int max, int* story);
 /* World map configuration c: every config a zone can roll in a story range
- * (archive +0x2C: 16 zone tables, 16 configs then weights[4][16]).
+ * (archive +0x2C: 16 zone tables, 16 configs then weights[4][16]; its first
+ * word counts the offsets, and in the world maps 9 to 13, where the game
+ * rolls no battle, it has none for a zone: no places).
  * XG_BEAST_WORLD_PLACES: the most one configuration can report (16 zones, 4
  * story ranges, 16 configs); a smaller max leaves out the later zones. */
 #define XG_BEAST_WORLD_PLACES (16 * 4 * 16)

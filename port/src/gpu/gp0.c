@@ -987,10 +987,10 @@ static void hiVertex(HiVertex* o, float x, float y, float u, float v, float r, f
     if (SCENE_Z_IS_DEPTH(o->z) && gp.pkt != NULL && gp.pkt->classified && gp.pkt->texClass == PC_TEX_SPRITE) o->z = -o->z;
 }
 
-/* The vertex's own view depth in place of its slot's, where the GTE gave one. */
+/* The vertex's own view depth in place of its slot's, where the GTE gave one (not to a backdrop, pcSceneBackdrop). */
 static void sceneVertexZ(HiVertex* o, const PVertex* p) {
     if (!SCENE_Z_IS_DEPTH(o->z)) return;
-    if (p->depth > 0) o->z = o->z < 0 ? -p->depth : p->depth;
+    if (p->depth > 0 && !(gp.pkt != NULL && gp.pkt->backdrop)) o->z = o->z < 0 ? -p->depth : p->depth;
     float z = fabsf(o->z);
     if (gp.sceneDepths.nearest <= 0 || z < gp.sceneDepths.nearest) gp.sceneDepths.nearest = z;
     if (z > gp.sceneDepths.farthest) gp.sceneDepths.farthest = z;
@@ -1308,59 +1308,192 @@ static int hiAttribute(const HiVertex src[3], double x, double y, double area, H
     return 1;
 }
 
-/* Four independent points of one fringe strip. Keep each point's operations
- * and accumulation order identical to hiAttribute, while sharing the source
- * loads and letting the compiler vectorize across points. In particular,
- * divide by depth/area as before; reciprocal multiplication changes rounding. */
-static int hiAttributes(const HiVertex src[3], const double x[4], const double y[4], double area, HiVertex out[4]) {
-    double dx1 = src[1].x - src[0].x, dy1 = src[1].y - src[0].y;
-    double dx2 = src[2].x - src[0].x, dy2 = src[2].y - src[0].y;
-    double weight[3][4];
+/* What a face's strips share. */
+typedef struct {
+    double dx1, dy1, dx2, dy2, area;
+    double depthScale;   /* z / w where it is one power of two at all three vertices, else 0 */
+    int depth;           /* carry the scene depth on */
+    int inRange;         /* every coordinate is within 2^40 */
+    const HiVertex* src; /* the face itself: its copy in out may be GPU memory, which is never read */
+    HiVertex flat;       /* the first vertex, marked as fringe */
+} SealFace;
+
+/* The strip corners' snap, as preciseSnap for |v| < 2^42: there adding and
+ * taking off 1.5 * 2^52 rounds to a whole number, and one less where that
+ * is above the value is its floor. No call, and the compiler can vectorize
+ * it. (Never -0: v * 256 + 0.5 is not, and x - x is +0.) */
+static void preciseSnaps(const double v[8], float out[8]) {
+    const double whole = 6755399441055744.0;
+    for (int i = 0; i < 8; i++) {
+        double t = v[i] * 256.0 + 0.5;
+        double r = (t + whole) - whole;
+        r -= r > t ? 1.0 : 0.0;
+        out[i] = (float)(r * (1.0 / 256.0));
+    }
+}
+
+/* One fringe strip from its four corners (at: their x, then their y). Keep
+ * each corner's operations and accumulation order identical to hiAttribute,
+ * while sharing the source loads and letting the compiler vectorize across
+ * corners. In particular, divide by depth/area as before; reciprocal
+ * multiplication changes rounding. */
+static int hiStrip(const SealFace* face, const float at[8], HiVertex out[6]) {
+    const HiVertex* src = face->src;
+    double dx1 = face->dx1, dy1 = face->dy1, dx2 = face->dx2, dy2 = face->dy2, area = face->area;
+    double x0 = src[0].x, y0 = src[0].y, offset[8], weight[3][4];
+    for (int i = 0; i < 4; i++) offset[i] = at[i] - x0;
+    for (int i = 4; i < 8; i++) offset[i] = at[i] - y0;
     for (int i = 0; i < 4; i++) {
-        double dx = x[i] - src[0].x, dy = y[i] - src[0].y;
+        double dx = offset[i], dy = offset[i + 4];
         double l1 = (dx * dy2 - dy * dx2) / area;
         double l2 = (dx1 * dy - dy1 * dx) / area;
         weight[0][i] = 1 - l1 - l2; weight[1][i] = l1; weight[2][i] = l2;
     }
     double reciprocal[4] = {0}, u[4] = {0}, v[4] = {0}, r[4] = {0}, g[4] = {0}, b[4] = {0};
     for (int k = 0; k < 3; k++) {
+        double w = src[k].w, su = src[k].u, sv = src[k].v, sr = src[k].r, sg = src[k].g, sb = src[k].b;
         for (int i = 0; i < 4; i++) {
-            double q = weight[k][i] / src[k].w;
+            double q = weight[k][i] / w;
             reciprocal[i] += q;
-            u[i] += q * src[k].u; v[i] += q * src[k].v;
-            r[i] += weight[k][i] * src[k].r;
-            g[i] += weight[k][i] * src[k].g;
-            b[i] += weight[k][i] * src[k].b;
+            u[i] += q * su; v[i] += q * sv;
+            r[i] += weight[k][i] * sr;
+            g[i] += weight[k][i] * sg;
+            b[i] += weight[k][i] * sb;
         }
     }
     for (int i = 0; i < 4; i++) {
         if (reciprocal[i] <= 0 || !isfinite(reciprocal[i])) return 0;
-        out[i] = src[0];
-        out[i].x = (float)x[i]; out[i].y = (float)y[i];
-        out[i].w = (float)(1 / reciprocal[i]);
-        out[i].u = (float)(u[i] / reciprocal[i]); out[i].v = (float)(v[i] / reciprocal[i]);
-        out[i].r = (float)r[i]; out[i].g = (float)g[i]; out[i].b = (float)b[i];
+    }
+    double w[4];
+    float to[7][4]; /* u, v, r, g, b, w, z */
+    for (int i = 0; i < 4; i++) w[i] = 1 / reciprocal[i];
+    for (int i = 0; i < 4; i++) to[0][i] = (float)(u[i] / reciprocal[i]);
+    for (int i = 0; i < 4; i++) to[1][i] = (float)(v[i] / reciprocal[i]);
+    for (int i = 0; i < 4; i++) to[2][i] = (float)r[i];
+    for (int i = 0; i < 4; i++) to[3][i] = (float)g[i];
+    for (int i = 0; i < 4; i++) to[4][i] = (float)b[i];
+    for (int i = 0; i < 4; i++) to[5][i] = (float)w[i];
+    float* z = to[6];
+    for (int i = 0; i < 4; i++) z[i] = face->flat.z;
+    if (face->depth) {
+        /* The fringe's depth: the face's plane carried on (1/z is linear on screen). Its offsets
+         * are float differences: where none of them rounds, its weights are those above. A
+         * difference of two floats in range is a float itself if the double's last 29 bits are 0. */
+        uint64_t bits[8], used = 0;
+        memcpy(bits, offset, sizeof(bits));
+        for (int i = 0; i < 8; i++) used |= bits[i];
+        int rounded = !face->inRange || (used & 0x1FFFFFFF) != 0;
+        if (!rounded && face->depthScale > 0) {
+            /* Each weight / z is weight / w over one power of two, so their sum is too, exactly. */
+            double scale = face->depthScale;
+            for (int i = 0; i < 4; i++) z[i] = (float)(scale * w[i]);
+        } else {
+            for (int i = 0; rounded && i < 4; i++) {
+                double dx = at[i] - src[0].x, dy = at[i + 4] - src[0].y;
+                double l1 = (dx * dy2 - dy * dx2) / area;
+                double l2 = (dx1 * dy - dy1 * dx) / area;
+                weight[0][i] = 1 - l1 - l2; weight[1][i] = l1; weight[2][i] = l2;
+            }
+            double z0 = src[0].z, z1 = src[1].z, z2 = src[2].z, inv[4];
+            float carried[4];
+            for (int i = 0; i < 4; i++) inv[i] = weight[0][i] / z0 + weight[1][i] / z1 + weight[2][i] / z2;
+            for (int i = 0; i < 4; i++) carried[i] = (float)(1 / inv[i]);
+            for (int i = 0; i < 4; i++) {
+                if (inv[i] > 0 && isfinite(inv[i])) z[i] = carried[i];
+            }
+        }
+    }
+    static const unsigned char order[6] = {0, 1, 2, 1, 3, 2};
+    for (int k = 0; k < 6; k++) {
+        int i = order[k];
+        out[k] = face->flat;
+        out[k].x = at[i]; out[k].y = at[i + 4];
+        out[k].u = to[0][i]; out[k].v = to[1][i];
+        out[k].r = to[2][i]; out[k].g = to[3][i]; out[k].b = to[4][i];
+        out[k].w = to[5][i];
+        out[k].z = z[i];
     }
     return 1;
 }
 
-/* Differential modes: 0 original, 1 reused edge lengths, 2 also batches
- * attributes (production). The CPU test compares complete vertex bytes.
- * The reference modes stay in this function, not in a test copy, so that
- * test/seamreusetest.c (which includes this file) compares the shipped
- * code with the original order under the same compiler and flags; a copy
- * could drift. Byte equality needs every operation rounded on its own:
+/* A perspective face's scene depth is its w times 4096 and its mark
+ * (sceneVertexZ), all powers of two: that factor, or 0 where the depths are
+ * their own. The products are exact in a double. */
+static double sealDepthScale(const HiVertex src[3]) {
+    int exponent;
+    double scale = (double)src[0].z / src[0].w;
+    if (frexp(scale, &exponent) != 0.5) return 0;
+    for (int k = 0; k < 3; k++) {
+        if (src[k].w * scale != src[k].z) return 0;
+    }
+    return scale;
+}
+
+/* hiSeal's production modes. The same operations as its reference below,
+ * but nothing is worked out twice and out is only written, in order. */
+static int hiSealBatched(const HiVertex src[3], HiVertex out[21], unsigned perimeter, int depth) {
+    SealFace face;
+    memcpy(out, src, 3 * sizeof(*out));
+    face.src = src;
+    int n = 3;
+    face.dx1 = src[1].x - src[0].x; face.dy1 = src[1].y - src[0].y;
+    face.dx2 = src[2].x - src[0].x; face.dy2 = src[2].y - src[0].y;
+    double area = face.area = face.dx1 * face.dy2 - face.dx2 * face.dy1;
+    if (fabs(area) < 1e-6) return n;
+    face.depth = depth;
+    face.depthScale = depth ? sealDepthScale(src) : 0;
+    face.flat = src[0];
+    face.flat.mode |= DRAW_FRINGE;
+    double longest = 0, dx[3], dy[3], lengths[3];
+    face.inRange = 1; /* the corners, within two units of a vertex, are in preciseSnaps' range */
+    for (int i = 0; i < 3; i++) {
+        int j = (i + 1) % 3;
+        dx[i] = src[j].x - src[i].x; dy[i] = src[j].y - src[i].y;
+        lengths[i] = hypot(dx[i], dy[i]);
+        if (lengths[i] > longest) longest = lengths[i];
+        face.inRange &= (fabsf(src[i].x) < 0x1p40f) & (fabsf(src[i].y) < 0x1p40f);
+    }
+    /* fmin(1.0, ...) without the call: 1 for a NaN too. */
+    double overlap = fabs(area) / (4 * longest);
+    if (!(overlap < 1)) overlap = 1;
+    double inset = 1 / (256 * overlap);
+    if (!(inset < 1)) inset = 1;
+    double sign = area > 0 ? 1 : -1;
+    for (int i = 0; i < 3; i++) {
+        if (!(perimeter & (1u << i)) || lengths[i] < 1e-6) continue;
+        int j = (i + 1) % 3;
+        double tx = dx[i] / lengths[i] * overlap, ty = dy[i] / lengths[i] * overlap;
+        double nx = ty * sign, ny = -tx * sign;
+        double x0 = src[i].x - tx, y0 = src[i].y - ty;
+        double x1 = src[j].x + tx, y1 = src[j].y + ty;
+        double ix = nx * inset, iy = ny * inset;
+        const double corners[8] = {x0 - ix, x1 - ix, x0 + nx, x1 + nx, y0 - iy, y1 - iy, y0 + ny, y1 + ny};
+        float at[8];
+        if (face.inRange) preciseSnaps(corners, at);
+        else for (int k = 0; k < 8; k++) at[k] = preciseSnap(corners[k]);
+        if (hiStrip(&face, at, out + n)) n += 6;
+    }
+    return n;
+}
+
+/* Differential modes: 0 original, 1 reused edge lengths, 2 production
+ * (hiSealBatched), 3 production with the scene depth. The CPU test compares
+ * complete vertex bytes. The reference modes stay in this file, not in a
+ * test copy, so that test/seamreusetest.c (which includes it) compares the
+ * shipped code with the original order under the same compiler and flags; a
+ * copy could drift. Byte equality needs every operation rounded on its own:
  * port/CMakeLists.txt builds all port C with -ffp-contract=off, otherwise
- * an FMA target may contract hiAttributes' loops differently. */
+ * an FMA target may contract hiStrip's loops differently. */
 static int hiSeal(const HiVertex src[3], HiVertex out[21], unsigned perimeter, int reuse) {
+    if (reuse >= 2) return hiSealBatched(src, out, perimeter, reuse == 3);
     memcpy(out, src, 3 * sizeof(*out));
     int n = 3;
     double area = (double)(src[1].x - src[0].x) * (src[2].y - src[0].y) -
                   (double)(src[2].x - src[0].x) * (src[1].y - src[0].y);
     if (fabs(area) < 1e-6) return n;
     /* The second pass uses exactly the same hypot inputs as the first.
-     * Production reuses those results; the CPU regression also exercises
-     * the original repeated calls and compares complete vertex bytes. */
+     * Production and mode 1 reuse those results; the CPU regression also
+     * exercises the original repeated calls and compares complete vertex bytes. */
     double longest = 0, lengths[3];
     for (int i = 0; i < 3; i++) {
         int j = (i + 1) % 3;
@@ -1389,14 +1522,10 @@ static int hiSeal(const HiVertex src[3], HiVertex out[21], unsigned perimeter, i
         const double x[4] = {preciseSnap(x0 - ix), preciseSnap(x1 - ix), preciseSnap(x0 + nx), preciseSnap(x1 + nx)};
         const double y[4] = {preciseSnap(y0 - iy), preciseSnap(y1 - iy), preciseSnap(y0 + ny), preciseSnap(y1 + ny)};
         HiVertex* strip = out + n;
-        if (reuse == 2) {
-            if (!hiAttributes(src, x, y, area, strip)) continue;
-        } else {
-            if (!hiAttribute(src, x[0], y[0], area, &strip[0]) ||
-                !hiAttribute(src, x[1], y[1], area, &strip[1]) ||
-                !hiAttribute(src, x[2], y[2], area, &strip[2]) ||
-                !hiAttribute(src, x[3], y[3], area, &strip[3])) continue;
-        }
+        if (!hiAttribute(src, x[0], y[0], area, &strip[0]) ||
+            !hiAttribute(src, x[1], y[1], area, &strip[1]) ||
+            !hiAttribute(src, x[2], y[2], area, &strip[2]) ||
+            !hiAttribute(src, x[3], y[3], area, &strip[3])) continue;
         for (int k = 0; k < 4; k++) strip[k].mode |= DRAW_FRINGE;
         strip[5] = strip[2];
         strip[4] = strip[3];
@@ -1488,28 +1617,8 @@ static void hiTriangle(const PVertex* a, const PVertex* b, const PVertex* c, uin
 }
 
 int gp0SealTriangle(const HiVertex src[3], HiVertex out[21], unsigned perimeter, int sceneDepth) {
-    int n = hiSeal(src, out, perimeter, 2);
-    if (n > 3 && sceneDepth && SCENE_Z_IS_DEPTH(src[0].z) && src[0].z > 0 && src[1].z > 0 && src[2].z > 0) {
-        /* The fringe's depth: the face's plane carried on (1/z is linear on screen). */
-        double dx1 = src[1].x - src[0].x, dy1 = src[1].y - src[0].y;
-        double dx2 = src[2].x - src[0].x, dy2 = src[2].y - src[0].y;
-        double area = dx1 * dy2 - dx2 * dy1;
-        for (int k = 3; k < n; k += 6) {
-            HiVertex* strip = out + k;
-            /* The order is 0, 1, 2, 1, 3, 2. Calculate each corner once. */
-            for (int corner = 0; corner < 4; corner++) {
-                HiVertex* vertex = &strip[corner == 3 ? 4 : corner];
-                double dx = vertex->x - src[0].x, dy = vertex->y - src[0].y;
-                double l1 = (dx * dy2 - dy * dx2) / area;
-                double l2 = (dx1 * dy - dy1 * dx) / area;
-                double inv = (1 - l1 - l2) / src[0].z + l1 / src[1].z + l2 / src[2].z;
-                if (inv > 0 && isfinite(inv)) vertex->z = (float)(1 / inv);
-            }
-            strip[3].z = strip[1].z;
-            strip[5].z = strip[2].z;
-        }
-    }
-    return n;
+    int depth = sceneDepth && SCENE_Z_IS_DEPTH(src[0].z) && src[0].z > 0 && src[1].z > 0 && src[2].z > 0;
+    return hiSeal(src, out, perimeter, depth ? 3 : 2);
 }
 
 /* An axis-aligned rectangle (x0, y0)-(x1, y1), exclusive right and bottom,

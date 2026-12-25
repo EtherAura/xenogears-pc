@@ -541,7 +541,7 @@ typedef struct {
     int glintSea;
     /* The fog, the grade and the sun glare leave the sky its colour
      * (light.comp skyKept): 1 in a field outdoors, 2 in one that is a
-     * painted view, 0 elsewhere. */
+     * painted view, in a battle the depth its backdrop lies at, 0 elsewhere. */
     int keepSky;
     /* Light shafts (xg-rgcf.5.16): their strength (0: none) and the time
      * their bands drift by (seconds). */
@@ -576,7 +576,7 @@ typedef struct {
      * they fade as its blur would dim them. */
     int particles;
     float particleSize, particleTime, particleBox;
-    float roomRot[3][3], roomTrans[3];
+    float roomRot[3][3], roomTrans[3]; /* every lit scene has them (scene.c params) */
     float blurBand, blurGain, blurRadius;
     float blurTilt;
     int blurTiltHidden;
@@ -751,6 +751,7 @@ typedef struct WidePacket {
     unsigned classified : 1;
     unsigned interfaceArt : 1;
     unsigned figure : 1; /* not the room's scenery (wideFigurePrim) */
+    unsigned backdrop : 1; /* part of the scene's flat backdrop (pcSceneBackdrop) */
     int geometry;   /* PC_GEOMETRY_*; independent of aspect and wide flags */
     int geometryAbr; /* 0 inherit, 1..4 private untextured blend mode */
     int poseGroup;   /* 1 + the actor's part group (pcSpritePosePart), else 0 */

@@ -963,14 +963,22 @@ void sceneBlurRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x, int
     vk.needBarrier = 1;
 }
 
-/* The shadows' block for a scene, at the end of the frame's span buffer:
- * returns where it starts, in vec4s, or -1 when the buffer has no room (the
- * callers make room first). */
+/* Whether any part in use has its numbers in lightBlock's block. The one list of them: whoever makes room for the
+ * block asks here too, so no part finds the buffer full. */
+int lightNeedsBlock(const LightParams* p) {
+    return p->all || p->shadow > 0 || p->fogMost > 0 || p->particles > 0 || p->shafts > 0 || p->clouds > 0 ||
+           p->figureLight || p->flicker > 0 || (p->gradeArea > 0 && p->grade > 0) || p->dustCount > 0 || p->glare > 0 ||
+           p->rangeOn || p->rangeMeasure || p->sheen > 0 || p->glints > 0 || p->top > 0;
+}
+
 /* The bytes lightBlock takes for these parameters (with its alignment). */
 size_t lightBlockBytes(const LightParams* p) {
     return 16 + LIGHT_BLOCK_BYTES + (p->particles > 0 ? PARTICLE_BLOCK_BYTES : 0);
 }
 
+/* The shadows' block for a scene, at the end of the frame's span buffer:
+ * returns where it starts, in vec4s, or -1 when the buffer has no room (the
+ * callers make room first). */
 static int32_t lightBlock(FrameCtx* ctx, const LightParams* p) {
     size_t at = (ctx->spanUsed + 15) & ~(size_t)15;
     size_t bytes = LIGHT_BLOCK_BYTES + (p->particles > 0 ? PARTICLE_BLOCK_BYTES : 0);
@@ -1105,13 +1113,12 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightLayout, 0, 1, &ctx->sceneLightSet[primary], 0, NULL);
     /* prepare's samples per PS1 pixel: all of them up to 3x, nine beyond. */
     int shadows = p->all || p->shadow > 0, fog = p->all || p->fogMost > 0, particles = p->particles > 0;
-    int shafts = p->shafts > 0, clouds = p->clouds > 0, figures = p->figureLight != 0, flicker = p->flicker > 0;
+    int shafts = p->shafts > 0, clouds = p->clouds > 0, figures = p->figureLight != 0;
     int area = p->gradeArea > 0 && p->grade > 0, dust = p->dustCount > 0, glare = p->glare > 0;
     int range = p->rangeOn || p->rangeMeasure;
     int surfaces = p->sheen > 0 || p->glints > 0; /* metal sheen, water glints */
     int top = p->top > 0; /* the top light keeps the picture's brightness: its mean, the fog pass's (xg-rgcf.5.33) */
-    int32_t block = shadows || fog || particles || shafts || clouds || figures || flicker || area || dust || glare || range || surfaces || top
-                        ? lightBlock(ctx, p) : -1;
+    int32_t block = lightNeedsBlock(p) ? lightBlock(ctx, p) : -1;
     if (block < 0) shadows = fog = particles = shafts = clouds = figures = dust = glare = range = surfaces = top = 0; /* no room for the block: none of these here */
     int flags = (p->debug ? LIGHT_DEBUG : 0) | (p->all ? LIGHT_ALL : 0) | (figures ? LIGHT_CHARACTERS : 0) | sceneHdrFlag();
     LightConstants c = {0, n, n < 3 ? n : 3, flags, x * n, y * n, w * n,
@@ -1335,10 +1342,7 @@ int32_t sceneLight(int primary, int x, int y, int w, int h, int second, int sx, 
     cpuResolveFlush();
     endBatch();
     /* Room for the shadows' and particles' block in this frame's span buffer. */
-    if ((p->all || p->shadow > 0 || p->fogMost > 0 || p->particles > 0 || p->shafts > 0 || p->clouds > 0 || p->figureLight ||
-         p->flicker > 0 || (p->gradeArea > 0 && p->grade > 0) || p->dustCount > 0 || p->glare > 0) &&
-        frame()->spanUsed + lightBlockBytes(p) > SPAN_BYTES &&
-        !vk.presentAcquired)
+    if (lightNeedsBlock(p) && frame()->spanUsed + lightBlockBytes(p) > SPAN_BYTES && !vk.presentAcquired)
         submitFrame(NULL, NULL);
     VkCommandBuffer cmd = recording();
     FrameCtx* ctx = frame();

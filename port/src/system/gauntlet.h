@@ -6,9 +6,10 @@
  * bosses one after another, then puts the game back as it was.
  *
  *   - the bosses: the battles the field scripts start (ops 71, FE 84) with an
- *     enemy no random battle has, on both discs (port/src/extras/
- *     gauntlet_bosses.c, through the bestiary's readers); a Gear battle when
- *     an enemy is a Gear or the battle puts the party in Gears;
+ *     enemy no random battle has and no way to escape, on both discs
+ *     (port/src/extras/gauntlet_bosses.c, through the bestiary's readers); a
+ *     Gear battle when an enemy is a Gear or the battle puts the party in
+ *     Gears;
  *   - the selected memory-card save supplies the party, inventory and story
  *     cutoff. The disc scan estimates each boss's story progress from its
  *     field scripts. Gear fights use the saved party's pilots and are skipped

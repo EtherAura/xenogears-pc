@@ -96,11 +96,12 @@ def export_ordinals(data: bytes, sections: list[tuple[int, int, int, str, bool]]
     return first, end
 
 
-# An executable with both engines (port/CMakeLists.txt XG_ENGINE=both) is linked from two parts, one relocatable
-# object an engine, and its map only knows those. Each part's own link map, written beside the part by the build
-# (engine-<name>.o.map: the relocatable link of that engine's objects), has the objects at their offsets in the
-# part's sections; compose() puts the two together. Named here by the part's name in the executable's map.
-PART_MAPS = {"engine-original.o": "engine-original.o.map", "engine-enhanced.o": "enhanced/engine-enhanced.o.map"}
+# An executable with both engines (port/CMakeLists.txt XG_ENGINE=both) links two parts per release, four with
+# XG_BOTH_RELEASES. Its map names each part as one relocatable object. The map beside each part gives the
+# offsets of that engine's objects within it. compose() puts the maps together using the names from part_name().
+PART_MAPS = {"engine-original.o": "engine-original.o.map", "engine-enhanced.o": "enhanced/engine-enhanced.o.map",
+             "jp/engine-original.o": "jp/engine-original.o.map",
+             "jp-enhanced/engine-enhanced.o": "jp-enhanced/engine-enhanced.o.map"}
 
 
 JP_PART_DIRS = ("jp", "jp-enhanced")  # (tools/engine_part.py JP_PART_DIRS: the Japanese release's parts' builds)

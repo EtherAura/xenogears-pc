@@ -146,6 +146,10 @@ int pcMinigameFind(const char* id);
 int pcMinigameTerms(int game, int opponent, int players);
 int pcMinigameValid(int game, int config);
 int pcMinigameOnline(int game); /* 1: its two-player match can be an online session's */
+/* The local player's head in display pixels. 0 outside an online minigame
+ * or when the field has no recent point for the overlay. */
+int minigameMarkGet(float* x, float* y);
+
 /* 1: its field is Disc 1's alone, so a match of it starts from that disc (arena.c pcArenaMinigameReady). The
  * card table is on both discs; Disc 2 keeps the Lahan house, the metronome's room and the fair's two tents
  * only as placeholders (port/src/cd/placeholder.c), on the US and the JP release alike. */

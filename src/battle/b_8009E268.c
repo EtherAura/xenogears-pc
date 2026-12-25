@@ -13,6 +13,9 @@
 #include "main/sprite.h"
 #include "battle/battle.h"
 #include "main/game_state.h"
+#ifdef PLATFORM_PC
+#include "pc_arena.h"
+#endif
 
 /* Battle data block at 0x800CCCE8, reached through the initialised pointer
  * pBattleEntities (= &battleEntities). */
@@ -326,6 +329,9 @@ void loadBillyGearAmmo(u8 item, u8 slot) {
 void spendBillyGearAmmo(void) {
     u8 idx;
 
+#ifdef PLATFORM_PC
+    if (pcArenaPractice()) return;
+#endif
     switch (pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index) {
     case 0:
         idx = battleGetSlotStatusSub_currentBattleEntityGear->m4_slotItem[0];

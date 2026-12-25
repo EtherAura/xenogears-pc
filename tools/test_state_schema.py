@@ -16,6 +16,7 @@ variable among the symbols; clang's places in names (a lambda's) without this ma
 program as a Windows (PE/COFF) executable."""
 import gzip, json, os, re, shutil, struct, subprocess, sys, tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = r"""
@@ -166,6 +167,37 @@ def clang_checks(base: Path, check) -> None:
     out, bad = run()
     check(bad.get("portable") is False and "compile_commands.json" in bad.get("portable_why", ""),
           f"clang: no compile commands: not portable ({bad.get('portable_why')})")
+
+
+def shared_object_checks(base: Path, check) -> None:
+    """A build whose objects a compile cache shares between checkouts (port/CMakeLists.txt XG_SHARED_OBJECTS): it names
+    its sources from the build folder and that folder from the repository, and reads as one with full names does."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import state_schema as ss
+
+    tree = (base / "a checkout").resolve()
+    (tree / "include").mkdir(parents=True)
+    (tree / "port/src").mkdir(parents=True)
+    (tree / "include/kept.h").write_text("typedef struct { int a; } Kept;\nextern Kept kept;\n")
+    (tree / "port/src/one.c").write_text('#include "kept.h"\nKept kept;\nint main(void) { return kept.a; }\n')
+    read = {}
+    for folder in ("build/pc/x", "build/pc/x/enhanced"):
+        build = tree / folder
+        build.mkdir(parents=True)
+        up = "../" * (folder.count("/") + 1)
+        for name, args in (("full", [f"-I{tree}/include", f"{tree}/port/src/one.c"]),
+                           ("shared", [f"-I{up}include", f"{up}port/src/one.c", f"-fdebug-prefix-map={build}={folder}"])):
+            subprocess.run(["cc", "-g", "-o", str(build / name), *args], cwd=build, check=True)
+            with patch.object(ss, "ROOT", tree):
+                dies = ss.read_dies(build / name, build, comp_dir=folder if name == "shared" else str(build))
+                other = ss.read_dies(build / name, build, comp_dir="build/pc/other")
+            check(not other, f"{folder} {name}: nothing for another folder's part")
+            read[name] = sorted((d["tag"], str(d["attrs"].get("DW_AT_name")), d["attrs"].get("DW_AT_decl_file", ""))
+                                for d in dies.values())
+        check(any(row[1:] == ("kept", f"{tree}/include/kept.h") or row[1:] == ("kept", f"{tree}/port/src/one.c")
+                  for row in read["full"]), f"{folder}: a variable by its file ({read['full']})")
+        check(read["shared"] == read["full"], f"{folder}: a shared object's names are those of a full build "
+                                              f"({read['shared']} against {read['full']})")
 
 
 def heap_checks(base: Path, check) -> None:
@@ -1148,6 +1180,7 @@ def main() -> int:
         check(schema.get("rules") == {"language": 1, "revision": 0, "list": []},
               f"a source without state rules: none, revision 0 ({schema.get('rules')})")
         heap_checks(d, check)
+        shared_object_checks(d, check)
         rules_checks(d, check)
         sig_checks(d, check)
         statics_checks(d, check)

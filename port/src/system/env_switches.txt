@@ -42,7 +42,7 @@ XG_APP_VERSION                    handoff   text   the Android app's versionName
 XG_APT_KEY_PASSPHRASE             tool      text   the APT repository's signing key's passphrase (packaging/apt_repo.py; never an argument)
 XG_ARENA                          developer text   1: the Battle arena asked for from the start (headless runs); 2,<match type>,<gear>,<gear>,<wins>: an event fight, the Gear select skipped
 XG_ARENA_LOG                      developer flag   a line on stderr per Battle arena step (system/arena.c pcArenaLog)
-XG_ARENA_MATCH                    developer text   <vblank>:<match> an arena match asked for as the menu asks (system/arena.c)
+XG_ARENA_MATCH                    developer text   <vblank>:<match> an arena match (system/arena.c), including <vblank>:practice,<table>,<config>[,current|new|a.b.c]
 XG_AUDIO_DUMP                     developer path   the mixed audio written to this file (raw signed 16-bit stereo)
 XG_BATCH_EXACT                    developer flag   the GPU's exact batching (on unless 0)
 XG_BATCH_LOG                      developer flag   the exact batching's summary at exit
@@ -159,6 +159,7 @@ XG_LIGHT_GAIN                     developer number the light's gain
 XG_LIGHT_RANGE_GROUPS             developer flag   0: Keep contrast measures the picture with one compute group, as before (64 groups by default)
 XG_LLVM_BIN                       tool      path   android_symbolize.py: the folder of llvm-symbolizer and llvm-objcopy, before the newest NDK's
 XG_LOAD_ADDRESS                   developer int    the Android loader: a fixed address for the game library (hexadecimal, 0x optional); unset or 0: the system's choice
+XG_LTO_CACHE                      tool      text   yield.sh: a test build's folder for what its links have optimised (relative: in the build)
 XG_MALIOC                         tool      path   check_mali_shaders.py: Arm's Mali Offline Compiler (malioc), before work/tools' copy
 XG_MENU_WIDE_LOG                  developer flag   the menu's parts on screen logged (wide-screen work)
 XG_MINIGAME_END                   developer text   <vblank>:<result>: in a minigame match, its script is told the game is over at the first frame of play at or after that vblank (1 player 1 wins, 2 the opponent, 3 a draw), for tests of a match's end (system/minigame.c)

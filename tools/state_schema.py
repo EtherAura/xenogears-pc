@@ -637,6 +637,11 @@ def read_dies(exe: Path, build: Path, keep: set[str] = KEEP_TAGS, comp_dir: str 
         a = ATTR_RE.match(line)
         if a and a.group(1) in KEEP_ATTRS:
             v = parse_value(a.group(2))
+            if a.group(1) in ("DW_AT_decl_file", "DW_AT_name") and isinstance(v, str) and not v.startswith("/") \
+                    and "../" in v and (a.group(1) == "DW_AT_decl_file" or cur["tag"] == "DW_TAG_compile_unit"):
+                # a build whose objects a compile cache shares (port/CMakeLists.txt XG_SHARED_OBJECTS): a unit's
+                # name is from the build folder, a declaration's file from the repository through that folder
+                v = str((build if a.group(1) == "DW_AT_name" else ROOT) / v)
             if a.group(1) == "DW_AT_location" and isinstance(v, tuple) and v[0] == "addrx":
                 indexed.append((cu_off, off))
             elif a.group(1) == "DW_AT_decl_file" and isinstance(v, str) and v and not v.startswith("/"):

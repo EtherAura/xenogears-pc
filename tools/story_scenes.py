@@ -2,7 +2,7 @@
 """Every story scene the extras' gallery lists, started and played in each engine.
 
     tools/story_scenes.py [--build build/pc/gates-both] [--region us] [--engine original] [--engine enhanced]
-                          [--scenes 0-163,20] [--vblanks 9000] [--timeout 900] [--work DIR] [--again] [--report]
+                          [--scenes 0-164,20] [--vblanks 9000] [--timeout 900] [--work DIR] [--again] [--report]
 
 The gallery (Extras, Visuals, Gallery, Scenes) finds the places where the field scripts set the story's
 progress and starts the game just before one: field, entrance, progress, party and disc. This asks the game

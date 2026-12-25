@@ -1,5 +1,5 @@
 /* The harness's match request, XG_ARENA_MATCH=<vblank>:<request> (system/arena.c envMatch, asked every vblank by
- * pcArenaVBlank): the whole request is read, up to 1023 characters, and a longer one is refused; a versus or mirror
+ * pcArenaVBlank): the whole request is read, up to 1023 characters, and a longer one is refused; a versus, practice or mirror
  * request's party is wholly current, new or one to three ids, anything else is refused, and so is a match that
  * cannot be; each refusal is one line on stderr and starts nothing; a request is made at its vblank, or when a match
  * can next start, and never again. The switch is read once per process, so each request is a child run of this
@@ -49,6 +49,7 @@ int pcVersusSession(void) { return PC_VERSUS_IDLE; }
 int pcGauntletMenuIntroActive(void) { return 0; }
 int portStartVersus(int* table, int* config) { (void)table; (void)config; return 0; }
 int portGameMode(void) { return 1; } /* a field, not the title's: a game is loaded */
+int netplayActive(void) { return 0; }
 int pcWideGetMode(void) { return 0; }
 void settingsDescribe(const char* key, const char* comment) { (void)key; (void)comment; }
 int settingsInt(const char* key, int def) { (void)key; return def; }
@@ -214,6 +215,7 @@ typedef struct {
 #define STR_(x) #x
 #define STR(x) STR_(x)
 #define VERSUS(party) .kind = ARENA_MATCH_VERSUS, .asked = ": versus battle table 3 config 4, party " party
+#define PRACTICE(party) .kind = ARENA_MATCH_VERSUS, .asked = ": practice table 3 config 4, party " party
 #define MIRROR(party, n)                                                                                               \
     .kind = ARENA_MATCH_MIRROR, .stage = n,                                                                            \
     .asked = ": mirror match table " STR(VERSUS_MIRROR_TABLE) " config " STR(VERSUS_MIRROR_CONFIG) ", party " party
@@ -253,6 +255,19 @@ static const Case cases[] = {
     {"mirror, no such character", "mirror,0.300", BAD_MATCH},
     {"mirror, one twice", "mirror,2.2", BAD_MATCH},
     {"no config", "versus,3", .refused = "arena: XG_ARENA_MATCH: expected <vblank>:battling, "},
+    {"practice, no config", "practice,3", .refused = "<vblank>:practice,T,C[,party]"},
+    {"practice, bad config", "practice,3,4x", .refused = "<vblank>:practice,T,C[,party]"},
+    {"practice, no such table", "practice,253,4", BAD_MATCH},
+    {"practice, no such config", "practice,3,16", BAD_MATCH},
+    {"practice, extra field", "practice,3,4,new,arena=23", BAD_WORD("new,arena=23")},
+    {"practice, duplicate", "practice,3,4,2.2", BAD_MATCH},
+    {"practice, mistyped", "practice,3,4,curent", BAD_WORD("curent")},
+    {"practice, empty party", "practice,3,4,", BAD_WORD("")},
+    {"practice", "practice,3,4", PRACTICE(CURRENT)},
+    {"practice, current", "practice,3,4,current", PRACTICE(CURRENT)},
+    {"practice, new", "practice,3,4,new", PRACTICE(NEW)},
+    {"practice, waiting", "practice,3,4,new", PRACTICE(NEW), .waits = 1},
+    {"practice, ids", "practice,3,4,4.2.0", PRACTICE("4,2,0 (from a save)")},
     /* the parties */
     {"no word", "versus,3,4", VERSUS(CURRENT)},
     {"current", "versus,3,4,current", VERSUS(CURRENT)},

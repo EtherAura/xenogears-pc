@@ -84,8 +84,8 @@ Checks:
                  user's (camera sensitivity, battle and field speed, cheats) among them; every
                  settings section has Simple rows.
                  Controls lists Button bindings once in both modes. Opening it draws both keyboard
-                 slots for each button and one Default keys button without starting capture,
-                 resetting or binding anything, or changing the INI.
+                 slots and the gamepad's box for each button and one Default keys button without
+                 starting capture, resetting or binding anything, or changing the INI.
                  Pause when minimised reads back as On across both switches and is hidden in Simple.
                  Both modes draw the same retained panes in synthetic game and restricted contexts.
                  Memory cards exercises cancel and confirm for an older backup in Slot 2.
@@ -128,8 +128,22 @@ Checks:
                 where it was looked for. A saved none and a valid BIOS stay. After Next and Back, or a
                 refused Start Game, a disc folder given is still searched for one; none is saved
                 without a question when there is none.
+                Without a BIOS, on the pre-game menu's BIOS page (synthetic paths): after Yes, or the command
+                setup-nobios, Status names no image and Start saves none. After No the BIOS folder is searched,
+                then the starting disc's: the image found is named and saved without a question, also when none
+                was saved before. With none anywhere Status says where it was looked for and Start asks. An image
+                typed before No is kept.
                 Other disc (synthetic paths): a saved disc2 stays when no other disc is found. One found
                 replaces it; another edition's, or Other image emptied, saves it empty.
+                Chosen disc (synthetic paths): after a search picked another edition, a disc chosen in
+                Starting disc, clicked in Found or verified in Starting image has the BIOS beside it saved
+                without a question; a saved none stays. One chosen in Starting disc with no other disc
+                in the folder keeps its saved disc2; another edition's is saved empty.
+                The other release chosen (synthetic paths): its disc chosen in Starting disc closes the
+                setup and saves its discs, the BIOS found, and the discs left behind as that release's other
+                ones: the unpatched one found for a mod's, else none, in place of a saved path that is gone or
+                another disc's. One that still is that disc stays. Text from the other release becomes the
+                disc's, a text pack stays, and a control layout chosen is carried over.
                 Disc folder (synthetic paths): the folder of the disc the setup opened on is searched
                 once; a path being typed is not searched and saves nothing until Enter or Browse.
                 The other release's discs (synthetic paths): US draws Battle voices once Japanese discs put in
@@ -487,7 +501,7 @@ bool IsItemDeactivatedAfterEdit() {
     return deactivated;
 }
 #ifdef MODE_PROBE
-// Give the editor room for separate keyboard and gamepad tables.
+// Room for the bindings' one grid.
 ImVec2 GetContentRegionAvail() { return bindingDraw ? ImVec2(300, 300) : ImVec2(); }
 void EndTable() {
     if (bindingDraw) bindingDraw->keysTable = false;
@@ -554,7 +568,8 @@ void EndDisabled() {
 }
 bool Button(const char* label, const ImVec2&) {
     if (bindingDraw) {
-        if (bindingDraw->keysTable) printf("binding_key\t%s\n", label ? label : "");
+        // (a box's name; its id follows it: sections.cpp bindingBox)
+        if (bindingDraw->keysTable) printf("binding_box\t%.*s\n", label ? (int)strcspn(label, " ") : 0, label ? label : "");
         if (label && !strcmp(label, "Default keys")) ++bindingDraw->defaults;
         return false;
     }
@@ -714,7 +729,9 @@ SDL_Scancode padKey(int, int slot) {
     if (!bindingDraw) return SDL_SCANCODE_UNKNOWN;
     return slot == 0 ? SDL_SCANCODE_A : SDL_SCANCODE_B;
 }
+const char* padInputLabel(int) { return bindingDraw ? "Cross" : nullptr; }
 void padSetKey(int, int, SDL_Scancode) { if (bindingDraw) ++bindingDraw->changes; }
+void padResetKey(int, int) { if (bindingDraw) ++bindingDraw->changes; }
 void padSetGamepadInput(int, int) { if (bindingDraw) ++bindingDraw->changes; }
 void padResetKeys(void) { if (bindingDraw) ++bindingDraw->changes; }
 void padResetGamepad(void) { if (bindingDraw) ++bindingDraw->changes; }
@@ -1667,6 +1684,7 @@ static int typedPathProbe(const char* field, const char* text, const char* actio
 // asked of the discs in it and what its last frame drew.
 static int japaneseDiscsProbe(int argc, char** steps) {
     using namespace menu;
+    SearchWindow window;
     JapaneseDiscs probe;
     japaneseDiscs = &probe;
     startFolder = "/start/";
@@ -2046,6 +2064,7 @@ static const char* fixtureDisc = "test-disc.cue";
 static bool besideCase;
 static std::vector<std::string> biosFiles;
 static std::string biosHint, biosShown;
+static std::vector<std::string> biosStatus; // the lines under Status, for the pre-game menu's BIOS page ("without")
 // The other disc cases ("other", with the above): the other disc the drive has and the one in the folder, what the
 // player types in Other image, and the Found list's disc chosen. A path with "gone" in it is no image, one with "mod"
 // a mod's edition, its name a text of its own for each disc.
@@ -2069,6 +2088,15 @@ static int discLooks;
 // read from its path ("Disc 2" Disc 2, else Disc 1; "mod" a known translation's).
 static bool pairsCase;
 static std::vector<std::string> pairImages;
+// The chosen disc cases ("chosen", with the BIOS search's): the images there are, in the search's order, each this
+// build's release and read from its path ("Disc 2" Disc 2, else Disc 1; "mod" a mod's edition); the place in the
+// Starting disc list of the disc clicked (-1: none, and again after the click), the one in the Found list, and what the
+// player types in Starting image. A button is then pressed once (Other image has a Verify too). "JP" or "US" in a path
+// makes it that release's; with one of the other release (chosenOther) that release's executable is there too.
+static bool chosenCase, chosenOther, clickOnce;
+static std::vector<std::string> chosenImages;
+static int choosePlace = -1, foundPlace;
+static const char* firstInput;
 static int disabledDepth, nextSection, configureCalls, closeCalls;
 static std::string wizardDraw;
 static std::vector<int> fullscreenCalls;
@@ -2078,7 +2106,7 @@ static SDL_Window* const fakeWindow = reinterpret_cast<SDL_Window*>(&windowToken
 
 namespace skin {
 @SKIN_DATA@
-const ImVec4 textHint{}, textError{}, textGood{};
+const ImVec4 textHint{}, textError{}, textGood{}, textWarning{}, textDimmed{};
 bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
     if (reportWizard) wizardDraw += std::string(id) + "|";
     bool observe = reportChoices && (!strcmp(id, "##upscale") || !strcmp(id, "##fullscreen"));
@@ -2089,11 +2117,13 @@ bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
 }
 bool comboItem(const char* label, bool selected) {
     if (reportChoices && selected) printf("selected\t%s\t%s\n", activeCombo, label);
+    if (choosePlace >= 0 && !strcmp(activeCombo, "##starting-disc")) return choosePlace-- == 0;
     return clickCombo && !strcmp(clickCombo, activeCombo) && !strcmp(clickItem, label);
 }
 void endCombo() { activeCombo = nullptr; }
 bool selectable(const char* label, bool, ImGuiSelectableFlags, ImVec2) {
-    if (!chooseFound || !strstr(label, "##found0")) return false;
+    const char* const item = strstr(label, "##found");
+    if (!chooseFound || !item || atoi(item + strlen("##found")) != foundPlace) return false;
     chooseFound = false;
     return true;
 }
@@ -2135,6 +2165,11 @@ bool InputText(const char* id, char* buf, size_t size, ImGuiInputTextFlags flags
         otherInput = nullptr;
         return false;
     }
+    if (firstInput && buf == menu::setup.first) {
+        snprintf(buf, size, "%s", firstInput); // typed, Enter not pressed
+        firstInput = nullptr;
+        return false;
+    }
     if (folderInput && buf == menu::setup.imageDir) {
         snprintf(buf, size, "%s", folderInput); // in the field at once, as each character typed is
         folderInput = nullptr;
@@ -2149,7 +2184,7 @@ bool Button(const char* label, const ImVec2&) {
     if (const char* context = strchr(label, '\004')) label = context + 1;
     if (reportWizard) wizardDraw += std::string(label) + "|";
     if (clickButton && !disabledDepth && !strcmp(label, clickButton)) {
-        if (biosAction) clickButton = nullptr; // Other disc also has a Use button.
+        if (biosAction || clickOnce) clickButton = nullptr; // Other disc also has a Use button.
         return true;
     }
     return presetPopup && applyPreset && !strcmp(label, "Apply");
@@ -2167,6 +2202,11 @@ void wrappedText(const char* fmt, ...) {
     va_start(args, fmt);
     keepBiosText("BIOS", biosShown, fmt, args);
     va_end(args);
+    std::string status;
+    va_start(args, fmt);
+    keepBiosText("Status", status, fmt, args);
+    va_end(args);
+    if (!status.empty()) biosStatus.push_back(status);
     if (!biosAction || menu::opt::pg.rowLabel != "BIOS (kanji)") return;
     printf("bios_message\t%d\t", menu::biosMsg.error);
     va_start(args, fmt);
@@ -2183,7 +2223,9 @@ void hint(const char* fmt, ...) {
     va_end(args);
 }
 void overrideNote(const char*) {}
-void textLines(const char*) {}
+void textLines(const char* text) {
+    if (besideCase && opt::pg.rowLabel == "Status") biosStatus.push_back(text);
+}
 void gameTextLanguageRow(const char*, const std::vector<FoundTranslation>& found, bool*) {
     if (reportWizard) wizardDraw += "Game text language|";
     if (!pairsCase) return;
@@ -2201,8 +2243,44 @@ bool gameTextUseTranslation(const char* name, const char* disc1, const char* dis
 extern "C" {
 const char* gameTextOtherRegion() { return !strcmp(fixtureRegion, "US") ? "JP" : "US"; }
 """ + SETUP_PATH_FX + r"""
+static CdImageInfo chosenInfo(const std::string& path) {
+    CdImageInfo info{};
+    snprintf(info.region, sizeof info.region, "%s", path.find("JP") != std::string::npos ? "JP"
+             : path.find("US") != std::string::npos ? "US" : fixtureRegion);
+    info.disc = path.find("Disc 2") != std::string::npos ? 2 : 1;
+    info.mod = path.find("mod") != std::string::npos ? fixtureMods[info.disc - 1] : nullptr;
+    return info;
+}
+// The switch to the other release, answered in its cases alone (0, and nothing set, in the others): the executable, the
+// text categories' names, and each release's layout setting as pad.c reads and saves it.
+const char* engineOtherRelease(void) { return chosenOther ? "fixture" : nullptr; }
+const char* gameTextCategoryKey(int category) {
+    static const char* const keys[GT_CATEGORIES] = {"dialogue", "battle", "menus", "names"};
+    return chosenOther ? keys[category] : nullptr;
+}
+int padRegionalControls(int japaneseGame) {
+    return chosenOther ? settingsBool(japaneseGame ? "us_controls_jp" : "jp_controls_us", 0) : 0;
+}
+void padSetRegionalControls(int japaneseGame, int on) {
+    if (!chosenOther) return;
+    settingsSetInt(japaneseGame ? "us_controls_jp" : "jp_controls_us", on ? 1 : 0);
+    settingsSave();
+}
 int cdVerifyPair(const char* first, const char* other, const char* region, CdImageInfo* info,
                  char* why, size_t size) {
+    if (chosenCase) { // both infos, as the real one fills them; two editions are a pair to it
+        const char* const images[] = {first, other};
+        memset(info, 0, 2 * sizeof *info);
+        for (int i = 0; i < 2 && (i == 0 || (images[i] && images[i][0])); i++) {
+            if (std::find(chosenImages.begin(), chosenImages.end(), images[i]) != chosenImages.end())
+                info[i] = chosenInfo(images[i]);
+            if (!info[i].disc || (i == 1 && info[1].disc == info[0].disc)) {
+                snprintf(why, size, "Fixture pair rejected");
+                return 0;
+            }
+        }
+        return 1;
+    }
     if (!validDisc || strcmp(first, fixtureDisc)) {
         snprintf(why, size, "Fixture disc rejected");
         return 0;
@@ -2229,7 +2307,17 @@ int cdSetupIsBios(const char* path) {
     return !strcmp(path, "test-bios.bin") || std::find(biosFiles.begin(), biosFiles.end(), path) != biosFiles.end();
 }
 // The BIOS search cases' disc and BIOS images, found by their paths alone (nothing is read); none in the others.
-int cdSetupFindImages(const char* dir, CdSetupImage* out, int) {
+int cdSetupFindImages(const char* dir, CdSetupImage* out, int max) {
+    if (chosenCase) {
+        int count = 0;
+        const std::string under = std::string(dir) + "/";
+        for (const std::string& path : chosenImages) {
+            if (count == max || path.compare(0, under.size(), under)) continue;
+            snprintf(out[count].path, sizeof out[count].path, "%s", path.c_str());
+            out[count++].info = chosenInfo(path);
+        }
+        return count;
+    }
     if (folderCase) printf("folder_search\timages\t%s\n", dir);
     if (!besideCase || !dir[0] || strncmp(fixtureDisc, dir, strlen(dir))) return 0;
     snprintf(out->path, sizeof out->path, "%s", fixtureDisc);
@@ -2241,8 +2329,15 @@ int cdSetupFindImages(const char* dir, CdSetupImage* out, int) {
     out[1].info.disc = 2;
     return 2;
 }
-// The "found" cases' images, by their paths alone (nothing is read); none in the others.
+// The "found" cases' images, and the "chosen" ones' with both releases' discs, by their paths alone (nothing is read);
+// none in the others.
 int cdVerifyImage(const char* path, CdImageInfo* info, char* why, size_t size) {
+    if (chosenOther) {
+        const bool there = std::find(chosenImages.begin(), chosenImages.end(), path) != chosenImages.end();
+        *info = there ? chosenInfo(path) : CdImageInfo{};
+        if (!there) snprintf(why, size, "Fixture image missing");
+        return there;
+    }
     if (!foundCase) return 0;
     discLooks++;
     *info = {};
@@ -2311,11 +2406,21 @@ int cdSetupFindTextImages(const char* dir, CdSetupImage* out, int max) {
     out->info.disc = 1;
     return 1;
 }
-int cdSetupPartner(const CdSetupImage*, int count, int i) { return !otherCase ? 0 : count > 1 ? 1 - i : -1; }
-int cdSetupPick(const CdSetupImage*, int count, const char*, int* first, int* other) {
+int cdSetupPartner(const CdSetupImage* found, int count, int i) {
+    if (chosenCase) { // the other disc of its edition
+        for (int j = 0; j < count; j++)
+            if (found[j].info.disc != found[i].info.disc && !found[j].info.mod == !found[i].info.mod &&
+                !strcmp(found[j].info.region, found[i].info.region)) return j;
+        return -1;
+    }
+    return !otherCase ? 0 : count > 1 ? 1 - i : -1;
+}
+int cdSetupPick(const CdSetupImage* found, int count, const char*, int* first, int* other) {
     if (!besideCase || count == 0) return 0;
     *first = 0;
-    *other = count > 1 ? 1 : -1;
+    while (chosenCase && strcmp(found[*first].info.region, fixtureRegion)) // the first of this build's release
+        if (++*first == count) return 0;
+    *other = chosenCase ? cdSetupPartner(found, count, *first) : count > 1 ? 1 : -1;
     return 1;
 }
 int cdSetupFindBios(const char* dir, char* out, size_t size) {
@@ -2519,6 +2624,40 @@ int main(int argc, char** argv) {
             printf("bios_asked\t%d\n", setup.askBios);
             return 0;
         }
+        if (!strcmp(argv[1], "without") && argc >= 5) {
+            // The setup opened with the disc in the drive ("drive") or without one, the BIOS images there are up to "--",
+            // then steps of two arguments: on the pre-game menu's BIOS page "choose" (Without a BIOS: No or Yes) or
+            // "type" (BIOS image's text, not used), else a setup command and its argument. Then the image and Status as
+            // the page shows them, and the menu's Start: whether it was taken and the question about the BIOS asked.
+            using namespace menu;
+            besideCase = validDisc = true;
+            fixtureDisc = argv[4];
+            int i = 5;
+            for (; i < argc && strcmp(argv[i], "--"); i++) biosFiles.push_back(argv[i]);
+            discSetupOpened(fixtureRegion, strcmp(argv[3], "drive") != 0, false);
+            for (i++; i + 1 < argc; i += 2) {
+                if (!strcmp(argv[i], "choose")) {
+                    clickCombo = "##setup-without";
+                    clickItem = argv[i + 1];
+                    const bool before = setup.withoutBios;
+                    setupBios();
+                    clickCombo = clickItem = nullptr;
+                    if (setup.withoutBios == before) return 2; // the page has no such row or choice
+                } else if (!strcmp(argv[i], "type")) {
+                    copyPath(setup.bios, argv[i + 1]);
+                } else {
+                    discSetupCommand(argv[i], argv[i + 1]);
+                }
+            }
+            biosStatus.clear();
+            setupBios();
+            printf("without_page\t%s", setup.bios);
+            for (const std::string& line : biosStatus) printf("\t%s", line.c_str());
+            printf("\n");
+            setupStart();
+            printf("without_start\t%d\t%d\n", discSetupAccepted(), setup.askBios);
+            return 0;
+        }
         if (!strcmp(argv[1], "other") && argc >= 7) {
             // The setup opened with the disc in the drive ("drive") or without one, the other disc the drive has and
             // the one in the folder ("-": none), then steps of two arguments, and Next and Start Game. A step is a
@@ -2539,6 +2678,64 @@ int main(int argc, char** argv) {
             }
             wizardFrame(0, "Next");
             wizardFrame(1, "Start Game");
+            return 0;
+        }
+        if (!strcmp(argv[1], "chosen") && argc >= 6) {
+            // The setup opened without a disc in the drive, its pages the wizard's ("wizard") or the pre-game menu's
+            // ("menu"), the one BIOS image there is, the disc images up to "--", then steps of two arguments, each
+            // drawing the page with the discs once: "enter" a path in the disc folder (with Enter), "choose" a place in
+            // Starting disc (the wizard's), and "found" a place in Found or "verify" a path typed in Starting image (the
+            // menu's). Then Start: Next and Start Game, or the menu's own. Whether it was taken and the question about
+            // the BIOS asked. A disc of the other release chosen closes the setup instead: the folder handed to that
+            // release's setup, and how often the menu was closed.
+            using namespace menu;
+            besideCase = chosenCase = clickOnce = true;
+            const bool wizard = !strcmp(argv[3], "wizard");
+            biosFiles = {argv[4]};
+            int i = 5;
+            for (; i < argc && strcmp(argv[i], "--"); i++) {
+                chosenImages.push_back(argv[i]);
+                chosenOther = chosenOther || strcmp(chosenInfo(argv[i]).region, fixtureRegion);
+            }
+            discSetupOpened(fixtureRegion, true, false);
+            for (i++; i + 1 < argc; i += 2) {
+                const bool verify = !strcmp(argv[i], "verify");
+                folderEnter = !strcmp(argv[i], "enter");
+                chooseFound = !strcmp(argv[i], "found");
+                if (folderEnter) {
+                    folderInput = argv[i + 1];
+                } else if (chooseFound) {
+                    foundPlace = atoi(argv[i + 1]);
+                } else if (verify) {
+                    firstInput = argv[i + 1];
+                } else {
+                    clickCombo = "##starting-disc";
+                    clickItem = ""; // by its place, no label
+                    choosePlace = atoi(argv[i + 1]);
+                }
+                if (wizard) {
+                    wizardFrame(0, nullptr);
+                } else {
+                    clickButton = verify ? "Verify" : nullptr;
+                    setupDiscs();
+                }
+                // The page has no such row, list, place or button.
+                if (folderInput || chooseFound || firstInput || clickButton || choosePlace >= 0) return 2;
+                clickCombo = clickItem = nullptr;
+                printf("chosen_step\t%s\t%s\n", setup.first, setup.other);
+            }
+            char handed[4096];
+            if (discSetupReleaseSwitch(handed, sizeof handed)) {
+                printf("chosen_switch\t%s\t%d\n", handed, closeCalls);
+                return 0;
+            }
+            if (wizard) {
+                wizardFrame(0, "Next");
+                wizardFrame(1, "Start Game");
+            } else {
+                setupStart();
+            }
+            printf("chosen_start\t%d\t%d\n", discSetupAccepted(), setup.askBios);
             return 0;
         }
         if (!strcmp(argv[1], "folder") && argc >= 6) {
@@ -3676,7 +3873,10 @@ def wizard_render_scale_checks(fixtures: fx.Fixtures, work: Path, ver: str, chec
     bios_row_checks(exe, work, check)
     wizard_bios_search_checks(exe, work, ver, check)
     wizard_bios_again_checks(exe, work, ver, check)
+    setup_without_bios_checks(exe, work, ver, check)
     wizard_other_disc_checks(exe, work, ver, check)
+    wizard_chosen_disc_checks(exe, work, ver, check)
+    wizard_release_switch_checks(exe, work, ver, check)
     wizard_typed_folder_checks(exe, work, ver, check)
     wizard_found_disc_checks(exe, work, ver, check)
     wizard_typed_path_checks(exe, work, ver, check)
@@ -3886,6 +4086,55 @@ def wizard_bios_again_checks(exe: Path, work: Path, ver: str, check) -> None:
         check(["bios_asked", "0"] in lines, f"Setup wizard BIOS ({name}): no question is asked", repr(lines[-1:]))
 
 
+def setup_without_bios_checks(exe: Path, work: Path, ver: str, check) -> None:
+    """Setup, the pre-game menu's BIOS page: Yes in Without a BIOS leaves no image named under Status, and No has the
+    BIOS folder and the starting disc's searched again. The paths are synthetic (nothing is read); each case ends with
+    the menu's Start and reads the saved INI."""
+    folder = "/games/xeno/A"
+    disc, beside, above, typed = f"{folder}/Disc 1.cue", f"{folder}/scph5501.bin", "/games/xeno/scph5501.bin", "/my/own.bin"
+    none, yes, no = {"bios": "none"}, ("choose", "Yes"), ("choose", "No")
+    blank = ["- Save titles on the memory card screens (blank)", "- Text that scrolls over some scenes (blank)"]
+    playing = ["", "Playing without a BIOS. Not available:", *blank]
+    refused = f"No PS1 BIOS image (scph5501.bin, scph1001.bin... 512 KB) in {folder}."
+    missing = ["", refused, "No BIOS image. Without one, not available:", *blank]
+
+    def found(path: str) -> list[str]:
+        return [path, f"BIOS image: {path}", "Everything is available."]
+
+    # The settings before; the disc in the drive or not; the BIOS images there are; the steps; the image and Status
+    # shown after them; the bios saved by Start (None: it asks about the BIOS, and saves nothing).
+    for name, saved, start, files, steps, page, bios in (
+        ("1: a BIOS found, Yes", {}, "drive", [beside], [yes], playing, "none"),
+        ("2: a BIOS found, Yes, then No", {}, "drive", [beside], [yes, no], found(beside), beside),
+        ("3: bios=none saved, one beside the disc, No", none, "drive", [beside], [no], found(beside), beside),
+        ("3: bios=none saved, one in the folder above, No", none, "drive", [above], [no], found(above), above),
+        ("3: bios=none saved, one beside the disc of a folder given later, No", none, "empty", [beside],
+         [("setup-folder", folder), no], found(beside), beside),
+        ("4: none anywhere, No", none, "drive", [], [no], missing, None),
+        ("4: none anywhere, Yes, then No", {}, "drive", [], [yes, no], missing, None),
+        ("the command setup-nobios, a BIOS found", {}, "drive", [beside], [("setup-nobios", "")], playing, "none"),
+        ("bios=none saved, an image typed, No", none, "drive", [beside, typed], [("type", typed), no],
+         [typed, "Everything is available."], typed),
+    ):
+        ini = work / "setup-without.ini"
+        before = {"menu_mode": "simple", **saved}
+        ini.write_text("".join(f"{key}={value}\n" for key, value in before.items()), encoding="utf-8")
+        p = fx.run([exe, "without", ver.upper(), start, disc, *files, "--", *(part for step in steps for part in step)], 120,
+                   env={"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"})
+        if p.returncode != 0:
+            raise fx.Broken(f"setup without a BIOS ({name}): exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        lines = [line.split("\t") for line in p.stdout.splitlines()]
+        shown = [line[1:] for line in lines if line[0] == "without_page"]
+        check(shown == [page], f"Setup without a BIOS ({name}): the image is {page[0]!r}, Status {' / '.join(page[1:3])!r}",
+              repr(shown))
+        stored, expected = fx.keys(ini), {**before, **({"disc": disc, "bios": bios} if bios else {})}
+        check(lines[-1] == ["without_start", *(("1", "0") if bios else ("0", "1"))]
+              and {key: stored.get(key) for key in ("disc", "bios")} == {key: expected.get(key) for key in ("disc", "bios")},
+              f"Setup without a BIOS ({name}): Start " + (f"saves bios={bios}, no question is asked" if bios
+                                                          else "asks about the BIOS and saves nothing"),
+              repr((lines[-1], stored)))
+
+
 def wizard_other_disc_checks(exe: Path, work: Path, ver: str, check) -> None:
     """Setup wizard: a saved disc2 stays when no other disc is found, unless it is another edition's or the player
     emptied Other image. The paths are synthetic (nothing is read); each case ends with Next and Start Game and reads
@@ -3934,6 +4183,115 @@ def wizard_other_disc_checks(exe: Path, work: Path, ver: str, check) -> None:
         check(frames[-2][0] == "1" and frames[-1][2:] == ["1", "1"]
               and (stored.get("disc"), stored.get("disc2")) == (image, kept),
               f"Setup wizard other disc ({name}): Next and Start Game save disc2={kept}", repr((frames[-2:], shown, stored)))
+
+
+def wizard_chosen_disc_checks(exe: Path, work: Path, ver: str, check) -> None:
+    """Setup: a starting disc of another edition than the one the search picked, chosen in Starting disc, clicked in
+    Found or typed in Starting image and verified, has the BIOS beside it found; one chosen in Starting disc that has no
+    other disc in the folder keeps its saved disc2. The paths are synthetic (nothing is read); each case ends with Start
+    (the wizard's Next and Start Game, or the pre-game menu's) and reads the saved INI."""
+    folder = "/games/xeno"
+    first, second, modded = f"{folder}/A/Disc 1.cue", f"{folder}/A/Disc 2.cue", f"{folder}/B-mod/Disc 1.cue"
+    beside, usb, usb_modded = f"{folder}/B-mod/scph5501.bin", "/usb/Disc 2.cue", "/usb/mod/Disc 2.cue"
+    choose, found, verify = ("wizard", ("choose", "1")), ("menu", ("found", "1")), ("menu", ("verify", modded))
+    # The settings before; the images there are, in the search's order; the pages, and how the second edition's disc is
+    # chosen on them after the folder is searched; what is saved with it.
+    for name, saved, images, (pages, step), after in (
+        ("1: a BIOS beside the disc chosen in Starting disc", {}, [first, modded], choose, {"bios": beside}),
+        ("2: a BIOS beside the disc clicked in Found", {}, [first, modded], found, {"bios": beside}),
+        ("3: a BIOS beside the disc verified in Starting image", {}, [first, modded], verify, {"bios": beside}),
+        ("4: the saved disc2 of the disc chosen in Starting disc", {"bios": "none", "disc": modded, "disc2": usb_modded},
+         [first, modded, second, usb_modded], choose, {"disc2": usb_modded}),
+        ("5: a saved disc2 of another edition than the disc chosen in Starting disc",
+         {"bios": "none", "disc": first, "disc2": usb}, [first, modded, second, usb], choose, {"disc2": ""}),
+        ("6: bios=none saved, a BIOS beside the disc chosen in Starting disc", {"bios": "none"}, [first, modded], choose,
+         {"bios": "none"}),
+    ):
+        ini = work / "wizard-chosen.ini"
+        ini.write_text("".join(f"{key}={value}\n" for key, value in {"menu_mode": "simple", **saved}.items()),
+                       encoding="utf-8")
+        p = fx.run([exe, "chosen", ver.upper(), pages, beside, *images, "--", "enter", folder, *step], 120,
+                   env={"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"})
+        if p.returncode != 0:
+            raise fx.Broken(f"setup chosen disc ({name}): exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        lines = [line.split("\t") for line in p.stdout.splitlines()]
+        picked = [line[1:] for line in lines if line[0] == "chosen_step"]
+        check(picked == [[first, second if second in images else ""], [modded, ""]],
+              f"Setup chosen disc ({name}): the search picks the first edition, the choice is the second", repr(picked))
+        check(lines[-1] == ["chosen_start", "1", "0"],
+              f"Setup chosen disc ({name}): Start is taken, no question about the BIOS is asked", repr(lines[-1]))
+        stored, expected = fx.keys(ini), {"disc": modded, **after}
+        check({key: stored.get(key) for key in expected} == expected,
+              f"Setup chosen disc ({name}): Start saves " + ", ".join(f"{key}={value}" for key, value in after.items()),
+              repr(stored))
+
+
+def wizard_release_switch_checks(exe: Path, work: Path, ver: str, check) -> None:
+    """Setup wizard: a disc of the other release chosen in Starting disc closes the setup for that release's, with the
+    BIOS found, the discs left behind, the text and the control layout saved for it. The paths are synthetic (nothing is
+    read), "JP" or "US" in one its release; each case reads the whole saved INI."""
+    own, other = ("US", "JP") if ver == "us" else ("JP", "US")
+    # Where the other release's setup reads the discs left behind; the layout setting of each release.
+    left1, left2 = (f"text_other_disc{n}" if ver == "us" else f"japanese_disc{n}" for n in (1, 2))
+    layout, other_layout = ("jp_controls_us", "us_controls_jp") if ver == "us" else ("us_controls_jp", "jp_controls_us")
+    folder, usb = "/games/xeno", "/usb"
+    own1, own2 = f"{folder}/{own}/Disc 1.cue", f"{folder}/{own}/Disc 2.cue"
+    mod1, mod2 = f"{folder}/{own}-mod/Disc 1.cue", f"{folder}/{own}-mod/Disc 2.cue"
+    new1, new2, usb1 = f"{folder}/{other}/Disc 1.cue", f"{folder}/{other}/Disc 2.cue", f"{usb}/{other}/Disc 1.cue"
+    kept, kept_mod, gone = f"/kept/{own}/Disc 1.cue", f"/kept/{own}-mod/Disc 1.cue", f"/old/{own}/Disc 1.cue"
+    beside, elsewhere, gone_bios = f"{folder}/scph5501.bin", "/elsewhere/scph5501.bin", "/old/scph5501.bin"
+    none = {"bios": "none"}
+    # The settings before; the images there are, in the search's order; the BIOS image there is; the folder searched; the
+    # discs then chosen in Starting disc, the last the other release's; what is saved besides that disc and an empty
+    # disc2 (the settings before stay, but for these).
+    for name, saved, images, bios, searched, chosen, after in (
+        ("1: a BIOS found", {}, [new1, own1], beside, folder, [new1], {"bios": beside, left1: own1}),
+        ("1: a BIOS found, the saved one gone", {"bios": gone_bios}, [new1, own1], beside, folder, [new1],
+         {"bios": beside, left1: own1}),
+        ("no BIOS found, the saved one gone", {"bios": gone_bios}, [new1, own1], elsewhere, folder, [new1],
+         {left1: own1}),
+        ("bios=none saved, a BIOS beside the disc", none, [new1, own1], beside, folder, [new1], {left1: own1}),
+        ("2: a mod's disc left behind, an unpatched one found", none, [new1, own1, mod1], beside, folder, [mod1, new1],
+         {left1: own1}),
+        ("2: a mod's two discs left behind, the unpatched ones found", none, [new1, own1, mod1, own2, mod2], beside,
+         folder, [mod1, new1], {left1: own1, left2: own2}),
+        ("3: a mod's disc left behind, no unpatched one found", none, [new1, mod1, own2], beside, folder, [new1], {}),
+        ("4: a saved path gone, another folder searched", {**none, "disc": own1, left1: gone}, [own1, usb1], beside, usb,
+         [usb1], {"disc": usb1, left1: own1}),
+        ("4: a saved path of the other disc number", {**none, left1: own2}, [new1, own1, own2], beside, folder, [new1],
+         {left1: own1, left2: own2}),
+        ("4: a saved path of the release chosen", {**none, left1: new1}, [new1, own1], beside, folder, [new1],
+         {left1: own1}),
+        ("5: a saved disc that is there", {**none, left1: kept}, [new1, own1, kept], beside, folder, [new1], {}),
+        ("5: a translation's saved disc that is there", {**none, left1: kept_mod}, [new1, own1, kept_mod], beside, folder,
+         [new1], {}),
+        ("6: both unpatched discs left behind", none, [new1, new2, own1, own2], beside, folder, [new1],
+         {"disc2": new2, left1: own1, left2: own2}),
+        ("7: the other release's text, and a text pack",
+         {**none, "text_dialogue": "other", "text_battle": "pack:fixture", "text_names": "disc"}, [new1, own1], beside,
+         folder, [new1], {"text_dialogue": "disc", left1: own1}),
+        ("8: the control layout off", {**none, layout: "0"}, [new1, own1], beside, folder, [new1],
+         {other_layout: "1", left1: own1}),
+        ("8: the control layout on", {**none, layout: "1"}, [new1, own1], beside, folder, [new1],
+         {other_layout: "0", left1: own1}),
+        ("8: no control layout chosen", none, [new1, own1], beside, folder, [new1], {left1: own1}),
+    ):
+        ini = work / "wizard-switch.ini"
+        before = {"menu_mode": "simple", **saved}
+        ini.write_text("".join(f"{key}={value}\n" for key, value in before.items()), encoding="utf-8")
+        # Starting disc lists this release's discs, then the other's.
+        listed = [path for release in (own, other) for path in images if path.startswith(f"{searched}/{release}")]
+        steps = [("enter", searched), *(("choose", str(listed.index(path))) for path in chosen)]
+        p = fx.run([exe, "chosen", ver.upper(), "wizard", bios, *images, "--", *(part for step in steps for part in step)],
+                   120, env={"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"})
+        if p.returncode != 0:
+            raise fx.Broken(f"setup release switch ({name}): exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        lines = [line.split("\t") for line in p.stdout.splitlines()]
+        check(lines[-1] == ["chosen_switch", searched, "1"],
+              f"Setup release switch ({name}): the setup closes once and hands over the folder searched", repr(lines[-1]))
+        stored, changed = fx.keys(ini), {"disc": chosen[-1], "disc2": "", **after}
+        check(stored == {**before, **changed}, f"Setup release switch ({name}): the INI gets "
+              + ", ".join(f"{key}={value}" for key, value in changed.items()) + " and nothing else", repr(stored))
 
 
 def wizard_typed_folder_checks(exe: Path, work: Path, ver: str, check) -> None:
@@ -5015,7 +5373,7 @@ SIMPLE_LEFT_OUT = {
 SIMPLE_ONLY = {("", "Preset", "")}
 SETTINGS_SECTIONS = {"Display", "Effects", "Audio", "Controls", "Camera", "Hotkeys", "Gameplay", "Battles",
                      "Language & text", "Packs", "System", "Presets"}
-BINDINGS_CHECK = "Controls > Button bindings once, both key slots and one Default keys, no capture, reset, bind or INI change"
+BINDINGS_CHECK = "Controls > Button bindings once, both keys, the gamepad's box and one Default keys, no capture, reset, bind or INI change"
 
 
 def mode_checks(exe: Path, work: Path, check, simple_keys: set[str]) -> None:
@@ -5052,12 +5410,12 @@ def mode_checks(exe: Path, work: Path, check, simple_keys: set[str]) -> None:
               f"mode {case}: dropdown, saved preference, pending jump and preserved settings",
               str((rows.get("before"), rows.get("switch"), fx.keys(ini))))
         categories = [line[1] for line in lines if line[0] == "controls_category"]
-        cells = [line[1] for line in lines if line[0] == "binding_key"]
+        cells = [line[1] for line in lines if line[0] == "binding_box"]
         draws = [line[1:] for line in lines if line[0] == "binding_draw"]
-        # The two synthetic padKey slots on each of the 16 PS1 buttons, as drawn by ImGui::Button.
-        check(categories.count("Button bindings") == 1 and cells == ["A", "B"] * 16
+        # The two synthetic padKey slots and the gamepad's input on each of the 16 PS1 buttons, as drawn by ImGui::Button.
+        check(categories.count("Button bindings") == 1 and cells == ["A", "B", "Cross"] * 16
               and draws == [["1", "0", "0", "1"]], f"mode {case}: {BINDINGS_CHECK}",
-              repr({"categories": categories, "keys": cells, "defaults/changes/capture/unchanged INI": draws}))
+              repr({"categories": categories, "boxes": cells, "defaults/changes/capture/unchanged INI": draws}))
         if after:
             # A keyed row shows when its first key is a Simple setting; one of those that an Advanced
             # route has and Simple's lacks sits in a submenu that does not say SIMPLE.

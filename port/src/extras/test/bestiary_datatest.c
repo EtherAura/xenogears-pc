@@ -2,7 +2,9 @@
  * included here with the disc readers stubbed: xgDiscReadFile hands out a
  * made-up world archive and xgLzssDecompress copies it. A zone offset past
  * the archive, near INT32_MAX or negative gives no places and reads nothing
- * outside it (xg-p2zyg). Every byte of the archive is invented here.
+ * outside it (xg-p2zyg). The archive's first word says how many of its
+ * offsets are there: a zone past them has none, whatever stands in its
+ * place. Every byte of the archive is invented here.
  *
  * Then the item-name and attack caches (xg-fnukp): a disc closed and another
  * opened can come back at the same address, so the caches key on the disc's
@@ -182,6 +184,7 @@ unsigned int pcGameplayGold(unsigned int amount) {
  * 0x20 bytes (every enemy slot empty but those set below), then weights[4][16]. */
 static void build(void) {
     memset(archive, 0, sizeof archive);
+    put32(archive, 10 + 16); /* its offsets: ten parts, sixteen zones */
     archiveSize = ARCHIVE;
     archiveMissing = 0;
     uint8_t* t = archive + TABLE;
@@ -289,6 +292,31 @@ static int checkBadOffsets(void) {
         CHECK(checkValidZone(p, 5) == 0);
     }
     badOffset = 0;
+    return 0;
+}
+
+/* As many zones as the first word leaves after the ten parts. */
+static int checkZoneCount(void) {
+    static const struct {
+        uint32_t offsets;
+        int zones; /* those read */
+    } some[] = {{10, 0}, {11, 1}, {14, 4}, {25, 15}, {26, 16}, {27, 16}, {0, 0}, {9, 0}, {0x7FFFFFFF, 16},
+                {0x80000000u, 16}, {0xFFFFFFFFu, 16}};
+    XgBeastPlace p[16 * 4];
+    for (size_t i = 0; i < sizeof some / sizeof some[0]; i++) {
+        for (int z = 0; z < 16; z++) {
+            build();
+            put32(archive, some[i].offsets);
+            zone(z, TABLE);
+            int n = places(p, 16);
+            CHECK(n == (z < some[i].zones ? 4 : 0));
+            if (n) CHECK(checkValidZone(p, z) == 0);
+        }
+        build();
+        put32(archive, some[i].offsets);
+        for (int z = 0; z < 16; z++) zone(z, TABLE);
+        CHECK(places(p, 16 * 4) == 4 * some[i].zones);
+    }
     return 0;
 }
 
@@ -843,7 +871,7 @@ static void checkFieldPlaces(void) {
 }
 
 int main(void) {
-    if (checkValid() || checkBadOffsets() || checkShortAndMissing() || checkItemNameCache() || checkAttackCache())
+    if (checkValid() || checkZoneCount() || checkBadOffsets() || checkShortAndMissing() || checkItemNameCache() || checkAttackCache())
         return 1;
     checkLastString();
     /* only past those: a far bank read without its bounds is 2 GB outside the text */

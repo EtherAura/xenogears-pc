@@ -889,7 +889,7 @@ static int dialogueOps(const uint8_t* section5, int size, int* out, int cap) {
 
 /* A source's dialogue fits this field's scripts: the same scripts, or
  * scripts that open the same texts in the same order (measured, US and JP:
- * 923 of the 935 fields with dialogue). */
+ * 920 of the two discs' 935 fields). */
 int gtSameDialogue(GtImage* a, GtImage* b, int field) {
     int na, nb;
     uint8_t* sa = gtFieldSection(a, field, 5, &na);

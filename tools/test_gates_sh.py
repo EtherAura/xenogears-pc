@@ -38,13 +38,14 @@ FUNCS = ("matches", "want", "opted_in", "record", "skip", "gate", "locked", "con
 def gates_parts() -> str:
     text = GATES.read_text()
     parse = re.search(r"(?ms)^read -ra ONLY_LIST .*?^REQUIRE=\"\$\{REQUIRE_LIST\[\*\]\}\"$", text)
-    assert parse, "gates.sh: the --only/--require parsing block moved"
+    asked = re.search(r"(?m)^read -ra ASKED_LIST .*$", text)
+    assert parse and asked, "gates.sh: the --only/--require parsing block moved"
     funcs = []
     for f in FUNCS:
         m = re.search(rf"(?ms)^{f}\(\) \{{$.*?^\}}$", text)
         assert m, f"gates.sh: no {f}()"
         funcs.append(m.group(0))
-    return parse.group(0) + "\n" + "\n".join(funcs)
+    return "\n".join([asked.group(0), parse.group(0), *funcs])
 
 
 class GatesLauncherCli(unittest.TestCase):
@@ -76,6 +77,47 @@ class GatesLauncherCli(unittest.TestCase):
                 p = subprocess.run(["bash", "-c", self.parser_script(), str(GATES), *args], cwd=ROOT,
                                    capture_output=True, text=True, timeout=30)
                 self.assertEqual((p.returncode, p.stdout, p.stderr), (0, f"state history: {mode}\n", ""))
+
+    SAYS = ("gates.sh: only what changed since {0} can affect: {1}\n"
+            "gates.sh: tools/changed.py {0} says why, and what is left to the nightly run\n")
+
+    def changed(self, affected: str, *args: str, exits: int = 0) -> tuple[int, str]:
+        """The parser with --changed and a stand-in tools/changed.py that prints `affected`: what the run then is."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stand_in = Path(tmp) / "python"
+            stand_in.write_text(f"#!/bin/sh\necho \"$*\" >&2\necho {shlex.quote(affected)}\nexit {exits}\n")
+            stand_in.chmod(0o755)
+            script = "\n".join([f"PY={shlex.quote(str(stand_in))}", self.parser_script(),
+                                'echo "only:$(printf " %s" $ONLY) asked: ${ASKED_LIST[*]} runners: ${changed[*]}"'])
+            p = subprocess.run(["bash", "-c", script, str(GATES), *args], cwd=ROOT, capture_output=True, text=True,
+                               timeout=30)
+            self.asked_for = p.stderr
+            return p.returncode, p.stdout
+
+    def test_changed_runs_what_the_change_affects(self):
+        self.assertEqual(self.changed("ninja port-tests", "--changed"),
+                         (0, self.SAYS.format("main", "ninja port-tests") +
+                          "state history: latest\nonly: ninja port-tests asked:  runners: --changed main\n"))
+        self.assertEqual(self.asked_for, "tools/changed.py --gates main\n")
+        # what --only names comes on top, and only that must be a gate that runs; a history asked for stays
+        self.assertEqual(self.changed("ninja", "--changed=HEAD~2", "--only", "l10n", "--state-history", "all"),
+                         (0, self.SAYS.format("HEAD~2", "ninja") +
+                          "state history: all\nonly: l10n ninja asked: l10n runners: --changed HEAD~2\n"))
+        self.assertEqual(self.asked_for, "tools/changed.py --gates HEAD~2\n")
+
+    def test_changed_that_can_affect_everything_runs_everything(self):
+        self.assertEqual(self.changed("all", "--changed", "--only", "l10n"),
+                         (0, "gates.sh: every gate (tools/changed.py main says why)\nstate history: all\n"
+                             "only:  asked:  runners: \n"))
+
+    def test_changed_with_nothing_changed_ends(self):
+        self.assertEqual(self.changed("", "--changed"), (0, "gates.sh: nothing changed since main\n"))
+        self.assertEqual(self.changed("", "--changed", "--only", "l10n"),
+                         (0, self.SAYS.format("main", "none") +
+                          "state history: latest\nonly: l10n asked: l10n runners: --changed main\n"))
+
+    def test_changed_that_cannot_tell_runs_nothing(self):
+        self.assertEqual(self.changed("ninja", "--changed=nosuch", exits=1), (2, ""))
 
     def test_argument_errors(self):
         script = self.parser_script()
@@ -774,7 +816,7 @@ class FourPartGates(StandInBuilds):
         parts = [re.search(pattern, text) for pattern in (
             r"(?m)^FOUR_PART_BUILD=.*$",
             r"(?ms)^if opted_in four-part \|\| opted_in payload-four-part; then\n.*?^fi$",
-            r'(?ms)^for p in "\$\{ONLY_LIST\[@\]\}"; do$.*?(?=^echo "gates \(full outputs in )')]
+            r'(?ms)^for p in "\$\{ASKED_LIST\[@\]\}"; do$.*?(?=^echo "gates \(full outputs in )')]
         self.assertNotIn(None, parts, "gates.sh: the four-part block or the closing loops moved")
         folder, block, closing = (m.group(0) for m in parts)
         out = self.run_gates("\n".join([folder, "record ninja 0 fine", block, closing]), only, require, **env)

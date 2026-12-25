@@ -1254,8 +1254,6 @@ static s32 choose(const u8* title, u8 (*labels)[LABEL], s32 count, s32 canCancel
 
 /* ---- battleTickMain: an enemy's turn ---- */
 
-static s32 enemyTurnResolved;
-
 typedef struct {
     sBattleEntity foot, gear;
     sBattleVisualEntity footVisual;
@@ -1445,8 +1443,6 @@ int pcVersusCallPartyGear(int slot) {
     }
     return 1;
 }
-
-int pcVersusEnemyTurnResolved(void) { return enemyTurnResolved; }
 
 static int mountEnemyGear(u8 slot) {
     const u8* controls;
@@ -2024,7 +2020,6 @@ static s32 chooseEnemyItem(u8 entity, const u8* inventory) {
         choosing = 0;
         executeItem(entity);
         consumed = item > 0 && item <= ARENA_ROSTER_ITEMS && battleEffectBF.m12_counts[slot] < inventory[item - 1];
-        enemyTurnResolved = 1;
         pcArenaLog("  player %d used item %d with slot %d, target %d", choosingPort + 1, item, entity, abilitySelectedTarget);
     }
     battleEffectBF = saved;
@@ -2037,8 +2032,8 @@ static s32 chooseEnemyItem(u8 entity, const u8* inventory) {
     return selected;
 }
 
-/* In place of battleTickMain's executeMonsterScript (src/battle/b_80070E2C.c). */
-void pcVersusMonsterTurn(u8 entity, s32 status) {
+/* An ordinary turn from pcVersusMonsterTurn. A script still needs battleTickMain's attack. */
+int pcVersusChooseMonsterTurn(u8 entity, s32 status) {
     u8 title[LABEL];
     s32 actions;
     s32 targets;
@@ -2053,7 +2048,6 @@ void pcVersusMonsterTurn(u8 entity, s32 status) {
     s32 canExitGear = pcArenaRosterCanExitGear(entity);
     const sBattleEntity* actor = &battleEntities.m0_entities[entity];
 
-    enemyTurnResolved = 0;
     choosingPort = pcArenaRosterSide(entity);
     const u8* inventory = pcArenaRosterItemCounts(choosingPort);
     u8 sharedItems[ARENA_ROSTER_ITEMS];
@@ -2078,7 +2072,7 @@ void pcVersusMonsterTurn(u8 entity, s32 status) {
         }
         executeMonsterScript(entity, status);
         resolveRosterTargets(entity);
-        return;
+        return 0;
     }
     probeTurn(entity);
     pcArenaLog("enemy %d's turn: %d outcomes in %d runs", entity, outcomeCount, runs);
@@ -2126,7 +2120,7 @@ void pcVersusMonsterTurn(u8 entity, s32 status) {
             pcArenaLog("  COM: the AI's choice is none of the outcomes: the game's own turn");
             executeMonsterScript(entity, status);
             resolveRosterTargets(entity);
-            return;
+            return 0;
         }
         com.on = 1;
         com.abort = 0;
@@ -2147,14 +2141,13 @@ void pcVersusMonsterTurn(u8 entity, s32 status) {
             updateCharacterBlinkingTask(0);
             choosing = 0;
             characterPerformDefendAction(entity);
-            enemyTurnResolved = 1;
             pcArenaLog("  player %d defended with slot %d", choosingPort + 1, entity);
-            return;
+            return 1;
         }
         if (command == RING_ITEM) {
             if (chooseEnemyItem(entity, inventory)) {
                 com.on = 0;
-                return;
+                return 1;
             }
             continue;
         }
@@ -2170,8 +2163,7 @@ void pcVersusMonsterTurn(u8 entity, s32 status) {
                        hwVSyncCount());
             performAttackSub3_var0.m2_battleRunningVar1 = choosingPort == 1 ? 1 : 0x40;
             battleVar2->m2DE_actionDone = 1;
-            enemyTurnResolved = 1;
-            return;
+            return 1;
         }
         if (command == RING_UTILITY && (canCallGear || canExitGear)) {
             com.on = 0;
@@ -2180,8 +2172,7 @@ void pcVersusMonsterTurn(u8 entity, s32 status) {
             if (canCallGear) mountEnemyGear(entity);
             else exitEnemyGear(entity);
             setCameraVisibleEntities(-1);
-            enemyTurnResolved = 1;
-            return;
+            return 1;
         }
         if (command != RING_ATTACK) break;
 
@@ -2235,7 +2226,7 @@ void pcVersusMonsterTurn(u8 entity, s32 status) {
         pcArenaLog("  the game's own draws");
         executeMonsterScript(entity, status);
         resolveRosterTargets(entity);
-        return;
+        return 0;
     }
     pcArenaLog("  player %d chose outcome %d", choosingPort + 1, chosen);
     __builtin_memcpy(plan, outcomes[chosen].plan, sizeof(plan));
@@ -2245,6 +2236,7 @@ void pcVersusMonsterTurn(u8 entity, s32 status) {
         pcArenaLog("  the turn's actions differ from the chosen outcome (an op the probe passes over)");
     }
     resolveMoveCaptions(battleScriptContext, entity, title);
+    return 0;
 }
 
 /* ---- battleMain: the formation, the end ---- */

@@ -52,10 +52,18 @@
 #include "update/update_check.h"
 #include "update/update_install.h"
 #endif
+#define US_DISC1 "Xenogears (USA) (Disc 1)"
+#define JP_DISC1 "Xenogears (Japan) (Disc 1)"
 #ifdef VERSION_JP
 #define BUILD_REGION "JP"
+#define OTHER_REGION "US"
+#define BUILD_DISC1 JP_DISC1
+#define OTHER_DISC1 US_DISC1
 #else
 #define BUILD_REGION "US"
+#define OTHER_REGION "JP"
+#define BUILD_DISC1 US_DISC1
+#define OTHER_DISC1 JP_DISC1
 #endif
 
 void kernelMain(void);
@@ -169,17 +177,15 @@ static const char* defaultDisc(void) {
     }
 #ifdef _WIN32
     {
-        /* A distributed build: the sheet beside the executable, or in a
-         * bin folder there laid out like the repository's. */
-#ifdef VERSION_JP
-#define XG_DISC1 "Xenogears (Japan) (Disc 1)"
-#else
-#define XG_DISC1 "Xenogears (USA) (Disc 1)"
-#endif
-        static const char* const where[] = {"%s" XG_DISC1 ".cue", "%sbin\\" XG_DISC1 "\\" XG_DISC1 ".cue"};
+        /* Try both locations for this release before the other release's. */
+        static const char* const where[] = {
+            "%s" BUILD_DISC1 ".cue", "%sbin\\" BUILD_DISC1 "\\" BUILD_DISC1 ".cue",
+            "%s" OTHER_DISC1 ".cue", "%sbin\\" OTHER_DISC1 "\\" OTHER_DISC1 ".cue",
+        };
         static char path[2048];
         const char* base = SDL_GetBasePath();
-        for (int i = 0; base != NULL && i < 2; i++) {
+        for (size_t i = 0; base != NULL && i < SDL_arraysize(where); i++) {
+            if (i == 2 && engineOtherRelease() == NULL) break;
             snprintf(path, sizeof path, where[i], base);
             FILE* f = fopen(path, "rb");
             if (f != NULL) {
@@ -193,10 +199,8 @@ static const char* defaultDisc(void) {
     /* A build to hand out (-DXG_DIST=ON) knows no folder of the machine that
      * built it: with no image configured the setup screen asks for one. */
     return "";
-#elif defined(VERSION_JP)
-    return XG_ROOT "/bin/Xenogears (Japan) (Disc 1)/Xenogears (Japan) (Disc 1).cue";
 #else
-    return XG_ROOT "/bin/Xenogears (USA) (Disc 1)/Xenogears (USA) (Disc 1).cue";
+    return XG_ROOT "/bin/" BUILD_DISC1 "/" BUILD_DISC1 ".cue";
 #endif
 }
 
@@ -374,7 +378,7 @@ int main(int argc, char** argv) {
      * handlers (memory cards, settings.ini) done before anything here reads them. */
     engineWaitForStarter();
     if (argc > 1 && SDL_strcmp(argv[1], "--verify-discs") == 0)
-        return cdVerifyCommand(argc - 2, argv + 2, BUILD_REGION);
+        return cdVerifyCommand(argc - 2, argv + 2, engineOtherRelease() != NULL ? NULL : BUILD_REGION);
     if (argc > 1 && SDL_strcmp(argv[1], "--help") == 0) {
         puts("Usage: xenogears [--setup] [--menu] [--extras] [--state FILE] [disc.cue]\n"
 #ifndef __ANDROID__
@@ -439,20 +443,6 @@ int main(int argc, char** argv) {
 #endif
     const char* savedDisc = settingsGet("disc");
     setup |= argc == 1 && (savedDisc == NULL || savedDisc[0] == 0) && cdSetupInteractive();
-    /* The Windows setup's "Setup screen at the next start" (system/release.h setup=): as --setup, once for each
-     * setup that asked, recorded in settings.ini as it opens. Not for the extras alone, nor in the process an engine
-     * hand-over from the setup screen starts (XG_STARTUP_DONE). */
-    const char* setupRequest = releaseSetupRequest();
-    if (argc == 1 && setupRequest[0] != 0 && !extras && !netplay && cdSetupInteractive() &&
-        !envFlagOf(SDL_getenv("XG_STARTUP_DONE"))) {
-        const char* seen = settingsGet("setup_request_seen");
-        if (seen == NULL || SDL_strcmp(seen, setupRequest) != 0) {
-            fprintf(stderr, "xenogears: the setup asked for the setup screen (%s)\n", setupRequest);
-            setup = 1;
-            settingsSet("setup_request_seen", setupRequest);
-            settingsSave();
-        }
-    }
     const char* disc = argc > 1 ? argv[1] : defaultDisc();
     int fromPlaylist = 0;
 #ifndef __ANDROID__
@@ -473,13 +463,34 @@ int main(int argc, char** argv) {
 #endif
     /* A direct image of the other release can also pass to that release's part.
      * If unavailable, the ordinary disc setup handles the region mismatch. */
-    if (!extras && !netplay && disc != NULL && disc[0] != '\0') {
+    if (!extras && disc != NULL && disc[0] != '\0') {
         CdImageInfo info;
         char why[256];
         if (cdVerifyImage(disc, &info, why, sizeof why) && SDL_strcmp(info.region, BUILD_REGION) != 0 &&
             engineReleasePass()) {
             crashLogPass();
             return RELEASE_PASS;
+        }
+    } else if (setup && argc == 1 && !extras && !netplay && engineOtherRelease() != NULL) {
+        /* With no starting image, prefer this release if both are nearby. */
+        char found[4096];
+        if (!cdSetupDiscover(BUILD_REGION, NULL, 0, found) && cdSetupDiscover(OTHER_REGION, NULL, 0, found) &&
+            engineReleasePass()) {
+            crashLogPass();
+            return RELEASE_PASS;
+        }
+    }
+    /* The Windows setup's "Setup screen at the next start" (system/release.h setup=): only the release
+     * that stays records the request, once, as it opens the setup screen. */
+    const char* setupRequest = releaseSetupRequest();
+    if (argc == 1 && setupRequest[0] != 0 && !extras && !netplay && cdSetupInteractive() &&
+        !envFlagOf(SDL_getenv("XG_STARTUP_DONE"))) {
+        const char* seen = settingsGet("setup_request_seen");
+        if (seen == NULL || SDL_strcmp(seen, setupRequest) != 0) {
+            fprintf(stderr, "xenogears: the setup asked for the setup screen (%s)\n", setupRequest);
+            setup = 1;
+            settingsSet("setup_request_seen", setupRequest);
+            settingsSave();
         }
     }
     if (netplay && !netplayConnect(disc)) { /* the handshake; the session's options before hwInit reads them */

@@ -9662,14 +9662,15 @@ msgstr ""
 
 #: port/src/ui/sections.cpp
 msgid ""
-"In fields and on the world map, light spills in shafts from windows, "
-"openings and the sky, and soft sunbeams slant down from above. Dialogue, "
-"portraits and the HUD are not touched. Off by default."
+"In rooms, woods and towns, light spills in shafts from windows and openings, "
+"and soft sunbeams slant down from above. Out in the open (at sea, in the "
+"desert, on the world map) there are none. Dialogue, portraits and the HUD are "
+"not touched. Off by default."
 msgstr ""
-"En zonas y en el mapamundi, la luz entra en haces por ventanas, aberturas y "
-"desde el cielo, y unos suaves rayos de sol caen en diagonal desde arriba. "
-"Los diálogos, los retratos y el HUD no se ven afectados. Desactivado por "
-"defecto."
+"En habitaciones, bosques y pueblos, la luz entra en haces por ventanas y "
+"aberturas, y unos suaves rayos de sol caen en diagonal desde arriba. A cielo "
+"abierto (en el mar, en el desierto, en el mapamundi) no hay ninguno. Los "
+"diálogos, los retratos y el HUD no se ven afectados. Desactivado por defecto."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -10768,11 +10769,6 @@ msgid "Button bindings"
 msgstr "Asignación de botones"
 
 #: port/src/ui/sections.cpp
-#, c-format
-msgid "%s Choose   %s Back"
-msgstr "%s Elegir   %s Atrás"
-
-#: port/src/ui/sections.cpp
 msgid "Default keys"
 msgstr "Teclas por defecto"
 
@@ -10785,12 +10781,12 @@ msgid "Reset controller profile"
 msgstr "Restablecer perfil de mando"
 
 #: port/src/ui/sections.cpp
+#, c-format
 msgid ""
-"Choose a key or button to rebind it. Default keys and Default gamepad "
-"restore all bindings."
+"Choose a key or button to rebind it. %s and %s restore all bindings."
 msgstr ""
-"Elige una tecla o un botón para reasignarlo. Teclas por defecto y Mando por "
-"defecto restauran todas las asignaciones."
+"Elige una tecla o un botón para reasignarlo. %s y %s restauran todas las "
+"asignaciones."
 
 #~ msgid "F1 menu"
 #~ msgstr "Menú F1"

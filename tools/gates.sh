@@ -6,6 +6,7 @@
 #   tools/gates.sh --no-tests   # skip the port's unit tests
 #   tools/gates.sh --only check_bss,hostcheck   # only these gates (and what they need)
 #   tools/gates.sh --require state-compat,port-tests  # these must run: a skip of one fails
+#   tools/gates.sh --changed           # only what this change can affect (since main; --changed=COMMIT)
 #   tools/gates.sh --state-history latest  # developer check against the newest release, both ways
 #   tools/yield.sh tools/gates.sh  # beside the user's game: nice 19, capped jobs
 #
@@ -21,6 +22,11 @@
 #                    fails, and so does one that never ran (left out by --only, --no-ninja
 #                    or --no-tests). "all" requires every gate that runs. Releases and
 #                    automated runs name what they rely on here.
+#
+#   --changed[=BASE]  run only the gates that what changed since BASE (default main) can affect,
+#                    and of the port tests and the tool tests only those (tools/changed.py says
+#                    which and why). With --only as well: those too. The nightly run is every gate,
+#                    so what is left out here is seen there.
 #
 # Gates:
 #   ninja       the PS1 build: every image hash-matches retail (run under
@@ -265,7 +271,8 @@ NINJA=1
 TESTS=1
 ONLY="${XG_GATES_ONLY:-}"
 REQUIRE="${XG_GATES_REQUIRE:-}"
-STATE_HISTORY=all
+STATE_HISTORY=
+CHANGED=
 TEST_BUILD="${XG_TEST_BUILD:-build/pc/gates}"
 SCHEMA_BUILD="${XG_SCHEMA_BUILD:-build/pc/schema}"
 TEST_BUILD_JP="${XG_TEST_BUILD_JP:-build/pc/gates-jp}"
@@ -282,6 +289,8 @@ while [ $# -gt 0 ]; do
         [ $# -ge 2 ] || { echo "gates.sh: $1 needs a list of gates" >&2; exit 2; }
         if [ "$1" = --only ]; then ONLY="$ONLY $2"; else REQUIRE="$REQUIRE $2"; fi
         shift ;;
+    --changed) CHANGED=main ;;
+    --changed=*) CHANGED=${1#--changed=} ;;
     --only=*) ONLY="$ONLY ${1#--only=}" ;;
     --require=*) REQUIRE="$REQUIRE ${1#--require=}" ;;
     --state-history)
@@ -294,6 +303,24 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+read -ra ASKED_LIST <<< "${ONLY//,/ }"  # what --only names itself: each must be a gate that runs
+changed=()
+if [ -n "$CHANGED" ]; then
+    affected=$("$PY" tools/changed.py --gates "$CHANGED") || exit 2
+    if [ "$affected" = all ]; then
+        echo "gates.sh: every gate (tools/changed.py $CHANGED says why)"
+        ONLY=""
+        ASKED_LIST=()
+    else
+        [ -n "$affected$ONLY" ] || { echo "gates.sh: nothing changed since $CHANGED"; exit 0; }
+        echo "gates.sh: only what changed since $CHANGED can affect: ${affected:-none}"
+        echo "gates.sh: tools/changed.py $CHANGED says why, and what is left to the nightly run"
+        ONLY="$ONLY $affected"
+        changed=(--changed "$CHANGED")
+        STATE_HISTORY=${STATE_HISTORY:-latest}
+    fi
+fi
+STATE_HISTORY=${STATE_HISTORY:-all}
 case "$STATE_HISTORY" in
 all | latest | representative) ;;
 *) echo "gates.sh: --state-history needs all, latest or representative" >&2; exit 2 ;;
@@ -605,7 +632,7 @@ if [ "$TESTS" = 1 ]; then
     # The FreeBSD package's packaging and build script, with stand-ins (xg-yab1): no disc, no FreeBSD.
     private_gate freebsd-release-tests "$PY" tools/test_freebsd_release.py
     if [ -f "$TEST_BUILD/CMakeCache.txt" ]; then
-        gate port-tests "$PY" tools/port_tests.py --build "$TEST_BUILD"
+        gate port-tests "$PY" tools/port_tests.py --build "$TEST_BUILD" "${changed[@]}"
     else
         skip port-tests "$(no_build "$TEST_BUILD")"
     fi
@@ -987,11 +1014,11 @@ fi
 # on the builds above; last, so that the JP and Enhanced builds are configured.
 if [ "$TESTS" = 1 ]; then
     gate tool-tests "$PY" tools/tool_tests.py --build "$TEST_BUILD" --build-jp "$TEST_BUILD_JP" \
-        --build-enhanced "$ENHANCED_BUILD" --schema-build "$SCHEMA_BUILD"
+        --build-enhanced "$ENHANCED_BUILD" --schema-build "$SCHEMA_BUILD" "${changed[@]}"
 fi
 
 # What --only and --require name, and nothing ran under that name.
-for p in "${ONLY_LIST[@]}"; do
+for p in "${ASKED_LIST[@]}"; do
     hit=0
     for n in "${recorded[@]}"; do matches "$n" "$p" && hit=1 && break; done
     [ "$hit" = 1 ] || record "$p" 1 "--only names it, but no gate of that name ran"

@@ -41,8 +41,8 @@ static const XgScenePreset presets[] = {
     /* xg-qkf. Field 315's start (actor 0) sets the party and story by
      * entrance: 4 Fei and Elly, story 141 (the way in from field 323); 3 and
      * 8 Fei and Bart, story 145 (from fields 313, 314 and 317). Story 142 is
-     * set through entrance 4 (actor 21 runs actor 17's routine 7), not the
-     * scanner's entrance 3; 146 through 3 or 8 (actor 21, then field 314).
+     * set through entrance 4 (actor 21 runs actor 17's routine 7), as the
+     * scanner finds; 146 through 3 or 8 (actor 21, then field 314).
      * Story 174: field 272 leads to field 411 entrance 2 at story 171; the
      * scene (actor 9) sets 174 before it branches on Elly being in the party
      * (her line); the tower's third member is the player's choice. Each start

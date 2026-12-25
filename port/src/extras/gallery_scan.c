@@ -20,7 +20,8 @@
  * kernel's opening (kernelMain sets the movie mode's request: movie 0x10 on
  * disc 1, 7 on disc 2, frames 1 to 233) is the one played from code.
  * Battle events are read from the script/dialogue pairs in 20/02; their
- * reachable OP27 requests are checked against the same stream headers.
+ * reachable OP27 requests are checked against the same stream headers. The
+ * debug rooms are left out: US field 728 plays nearly every movie.
  *
  * Scenes. A field script's SET_GAMEPROGRESS (op 0x87) sets the story
  * progress (field variable 0) as a scene starts. Each one found is a scene:
@@ -32,10 +33,10 @@
  *
  * The scripts are walked as the field VM runs them: from each actor's 32
  * routine entry points, along jumps, branches and calls, an instruction at a
- * time. The instruction lengths are the PC steps of the VM's handlers (src/
- * field: mCC_scriptPC += n), with the few that depend on an argument byte
- * worked out below; this reaches nearly all of the code (on US disc 1, all
- * but 36 places, every one an op whose handler does nothing).
+ * time (gallery_refs.c, whose instruction lengths are what the VM's handlers
+ * add to mCC_scriptPC). On both discs of both regions no routine and no jump
+ * starts inside an instruction this way, and one instruction only cannot be
+ * read: field 489's extended op 0xA0, an older form than its handler's.
  *
  * XG_GALLERY_LOG=1 puts each stream's lookup on stderr.
  */
@@ -488,19 +489,21 @@ static void entranceTest(const XgFieldScript* fs, const uint8_t* marks, int from
  * another at the player's choice: a field that sets eight or more is one. */
 #define DEBUG_ROOM_SETS 8
 
-static int distinctSets(const XgGalleryScan* sc, int field) {
-    int n = 0;
-    for (int i = 0; i < sc->setCount; i++) {
-        if (sc->sets[i].field != field) {
+static int debugRoom(const XgFieldScript* fs, const uint8_t* marks) {
+    int values[DEBUG_ROOM_SETS], n = 0;
+    for (int pc = 0; marks != NULL && pc < fs->codeSize && n < DEBUG_ROOM_SETS; pc++) {
+        if (marks[pc] == 0 || fs->code[pc] != 0x87) {
             continue;
         }
-        int seen = 0;
-        for (int k = 0; k < i && !seen; k++) {
-            seen = sc->sets[k].field == field && sc->sets[k].setsTo == sc->sets[i].setsTo;
+        int v = immediate(fs->code + pc + 1), k = 0;
+        while (k < n && values[k] != v) {
+            k++;
         }
-        n += !seen;
+        if (v >= 0 && k == n) {
+            values[n++] = v;
+        }
     }
-    return n;
+    return n == DEBUG_ROOM_SETS;
 }
 
 static void scanField(XgGalleryScan* sc, int discIndex, int field) {
@@ -510,6 +513,7 @@ static void scanField(XgGalleryScan* sc, int discIndex, int field) {
         return;
     }
     uint8_t* marks = xgFieldScriptWalk(&fs);
+    int debug = debugRoom(&fs, marks); /* its movies and scenes are not the story's */
     int firstSet = sc->setCount;
     int realOn2 = sc->discs[1].real != NULL && field < sc->discs[1].fields && sc->discs[1].real[field];
     XgFieldMedia* refs = NULL;
@@ -518,6 +522,7 @@ static void scanField(XgGalleryScan* sc, int discIndex, int field) {
         const XgFieldMedia* r = refs + k;
         if (r->problem) continue;
         if (r->kind == XG_MEDIA_MOVIE) {
+            if (debug) continue;
             XgMovieUse u = {.stream = r->stream, .offset = r->offset, .first = r->first, .last = r->last,
                 .field = field, .op = r->op, .mode = r->mode, .movie = -1, .event = -1, .pc = r->pc};
             addUse(sc, u, realOn2);
@@ -527,7 +532,7 @@ static void scanField(XgGalleryScan* sc, int discIndex, int field) {
     for (int pc = 0; marks != NULL && pc < fs.codeSize; pc++) {
         if (marks[pc] == 0) continue;
         const uint8_t* c = fs.code + pc;
-        if (c[0] == 0x87 && discIndex == 0) {
+        if (c[0] == 0x87 && discIndex == 0 && !debug) {
             /* The scenes come from disc 1, which holds every field. */
             int v = immediate(c + 1);
             if (v < 0 || !GROW(sc->sets, sc->setCount, sc->setCap)) {
@@ -552,9 +557,9 @@ static void scanField(XgGalleryScan* sc, int discIndex, int field) {
             }
         }
     }
-    /* What the way to each asks, where it asks: a debug room's many are not listed (buildScenes). */
+    /* What the way to each asks, where it asks. */
     int sets = sc->setCount - firstSet;
-    XgFieldWay* ways = sets > 0 && distinctSets(sc, field) < DEBUG_ROOM_SETS ? calloc((size_t)sets, sizeof(*ways)) : NULL;
+    XgFieldWay* ways = sets > 0 ? calloc((size_t)sets, sizeof(*ways)) : NULL;
     for (int i = 0; ways != NULL && i < sets; i++) ways[i].pc = sc->sets[firstSet + i].pc;
     if (ways != NULL) xgFieldWays(&fs, marks, ways, sets);
     for (int i = 0; ways != NULL && i < sets; i++) {
@@ -581,19 +586,6 @@ static int compareInts(const void* a, const void* b) {
 }
 
 static void buildScenes(XgGalleryScan* sc) {
-    /* Leave out the debug rooms. */
-    uint8_t* debug = calloc((size_t)sc->setCount + 1, 1);
-    for (int i = 0; debug != NULL && i < sc->setCount; i++) {
-        debug[i] = distinctSets(sc, sc->sets[i].field) >= DEBUG_ROOM_SETS;
-    }
-    int kept = 0;
-    for (int i = 0; debug != NULL && i < sc->setCount; i++) {
-        if (!debug[i]) {
-            sc->sets[kept++] = sc->sets[i];
-        }
-    }
-    sc->setCount = debug != NULL ? kept : sc->setCount;
-    free(debug);
     /* The story's progress values, in order. */
     int* values = malloc(sizeof(int) * (size_t)(sc->setCount + 1));
     int nv = 0;

@@ -356,6 +356,7 @@ u8 useItemInSlot(u8 entity, u8 col, u8 row, u8 mode) {
         } else {
             if (isBillyAmmoLoaded(item - 0x32) != 0) {
                 loadBillyAmmo(item, 0); /* retail passes no slot; one of the gun's slots already holds this ammo */
+                if (pcArenaPractice()) return 2; /* reload, keeping the item in the list */
                 if (--battleAmmoItemCounts[row * 2 + col] == 0) {
                     battleAmmoItemIds[row * 2 + col] = 0;
                 }

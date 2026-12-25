@@ -1,6 +1,6 @@
 /* Minigames, the platform's side (system/minigame.c): each minigame's terms,
  * the match's canonical start written into the fresh game, and the harness's
- * XG_MINIGAME_END. */
+ * XG_MINIGAME_END, and the local player's mark. */
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +18,7 @@ static int failures;
 
 GameState gameState;
 static unsigned vblank;
+static int online, match;
 static int opponentSetting;
 static int seatSetting[2] = {0, -1};
 static int levelSetting;
@@ -26,6 +27,8 @@ static char gameSetting[16];
 static int saves;
 
 unsigned int hwVSyncCount(void) { return vblank; }
+int netplayActive(void) { return online; }
+int pcMinigameMatch(int* terms) { (void)terms; return match; }
 void pcArenaLog(const char* fmt, ...) { (void)fmt; }
 void settingsDescribe(const char* key, const char* comment) { (void)key; (void)comment; }
 int settingsInt(const char* key, int def) {
@@ -53,6 +56,39 @@ void settingsSet(const char* key, const char* value) {
 int settingsSave(void) { saves++; return 1; }
 static int keptMusic = -1;
 void portStartKeepMusic(int music) { keptMusic = music; }
+
+static void marker(void) {
+    float x, y;
+
+    online = 1;
+    match = MINIGAME_POP;
+    vblank = 100;
+    CHECK(!minigameMarkGet(&x, &y));
+    minigameMarkSet(95.5f, 42.25f, vblank);
+    online = 0;
+    CHECK(!minigameMarkGet(&x, &y));
+    online = 1;
+    match = -1;
+    CHECK(!minigameMarkGet(&x, &y));
+    match = MINIGAME_POP;
+    CHECK(minigameMarkGet(&x, &y) && x == 95.5f && y == 42.25f);
+    vblank = 110;
+    CHECK(minigameMarkGet(&x, &y) && x == 95.5f && y == 42.25f);
+    vblank = 111;
+    CHECK(!minigameMarkGet(&x, &y));
+
+    minigameMarkSet(160, 112, vblank);
+    minigameMarkClear();
+    CHECK(!minigameMarkGet(&x, &y));
+    minigameMarkSet(160, 112, vblank);
+    vblank = 110; /* loaded an earlier state */
+    CHECK(!minigameMarkGet(&x, &y));
+    vblank = 111;
+    CHECK(!minigameMarkGet(&x, &y));
+    minigameMarkSet(160, 112, ~0u);
+    vblank = 0; /* even a small unsigned difference is a step back */
+    CHECK(!minigameMarkGet(&x, &y));
+}
 
 int main(void) {
     /* The minigames by their words, and their terms. */
@@ -521,6 +557,8 @@ int main(void) {
     CHECK(pcMinigameEndAsked() == 0);
     vblank = 9000;
     CHECK(pcMinigameEndAsked() == 0);
+
+    marker();
 
     if (failures) {
         fprintf(stderr, "minigametest: %d failure(s)\n", failures);

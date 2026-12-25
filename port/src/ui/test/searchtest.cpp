@@ -13,12 +13,14 @@
 #include <fstream>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 
 extern "C" {
 #include "card/card.h"
 #include "cd/cd_internal.h"
 #include "cd/movievideo.h"
+#include "system/arena_rules.h"
 #include "system/savestate.h"
 #include "system/statecodec.h"
 #include "system/statefile.h"
@@ -30,6 +32,8 @@ extern "C" {
 extern "C" void startKernel() { abort(); } // The fixture never starts the game.
 
 namespace menu {
+bool arenaEnemyQuantity(ArenaEnemyTeam& team, int& quantity, int cap, const XgBeast* enemy);
+bool arenaEnemyStats(ArenaEnemyTeam& team, int i, const char* name);
 void queueSearchTestImport();
 bool searchTestImportReady();
 int searchTestImportCount();
@@ -51,6 +55,8 @@ ImVec2 searchTestScrollbarPoint(bool description);
 LegendFamily searchTestLegendFamily();
 void startSearchTestKeyCapture(int button);
 void startSearchTestGamepadCapture(int button);
+bool searchTestDrawnName(int button, int column, float* left, float* right, float* name, unsigned* color);
+int searchTestBindingLayout();
 bool searchTestBrowseFolder(int tag, const char* folder);
 std::string searchTestBrowseFrom(int tag, const char* start);
 std::string searchTestBrowseAs(int field, int tag, const char* start);
@@ -1813,7 +1819,7 @@ void checkEnterReleaseDuringBind() {
             const ImGuiID table = ImHashStr("keys", 0, pane->GetID("controls"));
             const ImGuiID row = ImHashData(&cross, sizeof(cross), table);
             const ImGuiID column = ImHashData(&slot, sizeof(slot), row);
-            const ImGuiID cell = ImHashStr(trc("key", SDL_GetScancodeName(original)), 0, column);
+            const ImGuiID cell = ImHashStr("###box", 0, column); // (the box's own id, whatever its name)
             ImGui::SetNavID(cell, ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
             draw();
             expect(g.NavId == cell && g.NavIdIsAlive, "Cross's first key has the cursor");
@@ -1850,6 +1856,418 @@ void checkEnterReleaseDuringBind() {
         }
         opt::clearSubmenu(CONTROLS);
         resetSearchTestMenu();
+    });
+}
+
+// Controls > Button bindings as it was drawn last: a name's box, where the name starts, its colour (sections.cpp).
+struct BindingName {
+    float left = 0, right = 0, name = 0;
+    unsigned color = 0;
+    bool shown = false;
+};
+
+BindingName bindingName(int button, int column) {
+    BindingName at;
+    at.shown = menu::searchTestDrawnName(button, column, &at.left, &at.right, &at.name, &at.color);
+    return at;
+}
+
+// The cursor put on a box or button of that page by its id, until it has scrolled into sight; first the scrolling that an
+// earlier step began has to end.
+bool focusBinding(SDL_Window* window, ImGuiID id, int button, int column) {
+    ImGuiContext& g = *GImGui;
+    float scroll = -1.0f;
+    for (int i = 0; i < 120 && g.NavWindow->Scroll.y != scroll; ++i) {
+        scroll = g.NavWindow->Scroll.y;
+        menu::searchTestToggleFrame(window);
+    }
+    ImGui::SetNavID(id, ImGuiNavLayer_Main, g.NavWindow->NavRootFocusScopeId, ImRect());
+    for (int i = 0; i < 60; ++i) {
+        menu::searchTestToggleFrame(window);
+        if (g.NavId != id || !g.NavIdIsAlive) return false;
+        if (i > 0 && bindingName(button, column).shown) return true;
+    }
+    return false;
+}
+
+ImGuiID bindingBoxId(const char* table, int button, int column) {
+    ImGuiID id = ImHashStr(table, 0, GImGui->NavWindow->GetID("controls"));
+    id = ImHashData(&button, sizeof(button), id);
+    if (column < PAD_KEYS) id = ImHashData(&column, sizeof(column), id);
+    return ImHashStr("###box", 0, id);
+}
+
+// As wide as the page draws it: the letters locked as in a frame, or this backend makes a second size of them.
+float drawnWidth(const char* text) {
+    ImFontAtlas* letters = ImGui::GetIO().Fonts;
+    const bool locked = letters->Locked;
+    letters->Locked = true;
+    const float width = ImGui::CalcTextSize(text).x;
+    letters->Locked = locked;
+    return width;
+}
+
+// The two buttons that put the keys and the gamepad back: whole, and under the boxes they are for or, one above the
+// other, as long as each other and to the boxes' right edge.
+void checkBindingResets(SDL_Window* window, const std::string& shown, bool* beside) {
+    using namespace menu;
+    const char* names[] = {tr("Default keys"), padProfilePort() < 0 ? tr("Default gamepad") : tr("Reset controller profile")};
+    const float inset = ImGui::GetStyle().FramePadding.x * 2;
+    constexpr int resets = -2, last = PAD_BUTTONS - 1;
+    const char* padTable = searchTestBindingLayout() == 1 ? "pad" : "keys";
+    BindingName box[PAD_KEYS + 1], button[2];
+    bool found = true;
+    for (int column = 0; column <= PAD_KEYS; ++column) {
+        found &= focusBinding(window, bindingBoxId(column == PAD_KEYS ? padTable : "keys", last, column), last, column);
+        box[column] = bindingName(last, column);
+    }
+    for (int i = 0; i < 2; ++i) {
+        const int column = i ? PAD_KEYS : 0;
+        found &= focusBinding(window, ImHashStr(names[i], 0, GImGui->NavWindow->GetID("controls")), resets, column);
+        button[i] = bindingName(resets, column);
+    }
+    expect(found, (shown + "the last boxes and the two reset buttons are there").c_str());
+    auto near = [](float a, float b) { return fabsf(a - b) <= 1.0f; };
+    *beside = button[1].left > button[0].left + 1.0f;
+    expect(*beside ? near(button[0].left, box[0].left) && near(button[0].right, box[1].right) &&
+                         near(button[1].left, box[PAD_KEYS].left) && near(button[1].right, box[PAD_KEYS].right)
+                   : near(button[0].left, button[1].left) && near(button[0].right, button[1].right) &&
+                         near(button[0].right, box[PAD_KEYS].right),
+           (shown + "the reset buttons line up with the boxes").c_str());
+    bool whole = true;
+    for (int i = 0; i < 2; ++i) whole &= drawnWidth(names[i]) + inset <= button[i].right - button[i].left + 1.0f;
+    expect(whole, (shown + "no reset button cuts its name").c_str());
+}
+
+// Controls > Button bindings is an even grid at every size and in every language: the boxes of a column have one left
+// edge and one width, all boxes one height, the rows one distance, and no box cuts its name; each name starts at its box's
+// left edge, under its heading, and is purple exactly where it is not the default.
+void checkBindingBoxes() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const char* value = settingsGet("menu_font_scale");
+        const auto text = value ? std::optional<std::string>(value) : std::nullopt;
+        const int language = l10nIsAutomatic() ? (int)L10N_AUTOMATIC : l10nLanguage();
+        const float previousUnit = skin::unit();
+        constexpr int cross = 4;
+        padSetKey(cross, 1, SDL_SCANCODE_KP_ENTER); // a long name
+        openControlsForKeyCapture(window);
+        opt::openCategory(CONTROLS, "Button bindings");
+        auto name = [](int button, int column) -> const char* {
+            if (column == PAD_KEYS) return trc("pad", padInputLabel(padGamepadInput(button)));
+            const SDL_Scancode key = padKey(button, column);
+            return key == SDL_SCANCODE_UNKNOWN ? "-" : trc("key", SDL_GetScancodeName(key));
+        };
+        // The box itself, wherever the page is scrolled to: the cursor is put on it.
+        auto box = [&](int button, int column, bool& found) {
+            ImGuiContext& g = *GImGui;
+            ImGuiWindow* pane = g.NavWindow;
+            for (const char* table : {"keys", "pad"}) {
+                const ImGuiID id = bindingBoxId(table, button, column);
+                ImGui::SetNavID(id, ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
+                searchTestToggleFrame(window);
+                if (g.NavId == id && g.NavIdIsAlive) return pane->NavRectRel[ImGuiNavLayer_Main];
+            }
+            found = false;
+            return ImRect();
+        };
+        const int sizes[][2] = {{1920, 1080}, {1440, 1080}, {1280, 800}, {960, 720}, {640, 480}, {2400, 1080}};
+        std::set<int> layouts;
+        for (const auto& size : sizes) {
+            for (int code = 0; code < l10nLanguageCount(); ++code) {
+                l10nSetLanguage(code);
+                for (int percent : {75, 85, 100, 150}) {
+                    settingsSetInt("menu_font_scale", percent);
+                    SDL_SetWindowSize(window, size[0], size[1]);
+                    for (int i = 0; i < 3; ++i) searchTestToggleFrame(window);
+                    const std::string shown = std::to_string(size[0]) + "x" + std::to_string(size[1]) + " " +
+                                              l10nLanguageCode(code) + " " + std::to_string(percent) + "%: ";
+                    bool found = true, even = true, whole = true;
+                    auto near = [](float a, float b) { return fabsf(a - b) <= 1.0f; };
+                    ImRect top[PAD_KEYS + 1];
+                    float pitch = 0;
+                    for (int row = 0; row < 3; ++row) {
+                        for (int column = 0; column <= PAD_KEYS; ++column) {
+                            const ImRect at = box(row, column, found);
+                            if (row == 0) top[column] = at;
+                            even &= near(at.Min.x, top[column].Min.x) && near(at.GetWidth(), top[column].GetWidth()) &&
+                                    near(at.GetHeight(), top[0].GetHeight());
+                            if (row == 1 && column == 0) pitch = at.Min.y - top[0].Min.y;
+                            even &= near(at.Min.y, top[column].Min.y + pitch * (float)row);
+                        }
+                    }
+                    even &= near(top[0].GetWidth(), top[1].GetWidth());
+                    for (int button = 0; button < PAD_BUTTONS; ++button)
+                        for (int column = 0; column <= PAD_KEYS; ++column)
+                            whole &= drawnWidth(name(button, column)) + ImGui::GetStyle().FramePadding.x * 2 <= top[column].GetWidth();
+                    expect(found, (shown + "the first buttons have their boxes").c_str());
+                    expect(even, (shown + "the binding boxes line up").c_str());
+                    expect(whole, (shown + "no binding box cuts its name").c_str());
+                    if (percent != 85 && percent != 150) continue;
+                    // Every button's names as they were drawn, a box at a time.
+                    const int layout = searchTestBindingLayout();
+                    layouts.insert(layout);
+                    const float inset = ImGui::GetStyle().FramePadding.x, letter = ImGui::GetFontSize() * 0.4f;
+                    BindingName first[PAD_KEYS + 1];
+                    bool drawn = true, edge = true, colour = true, headed = true;
+                    for (int column = 0; column <= PAD_KEYS; ++column) {
+                        const char* table = layout == 1 && column == PAD_KEYS ? "pad" : "keys";
+                        for (int button = 0; button < PAD_BUTTONS; ++button) {
+                            drawn &= focusBinding(window, bindingBoxId(table, button, column), button, column);
+                            const BindingName at = bindingName(button, column), heading = bindingName(-1, column);
+                            if (button == 0) first[column] = at;
+                            edge &= near(at.left, first[column].left) && near(at.right, first[column].right) &&
+                                    at.name >= at.left + inset - 1.0f && at.name <= at.left + inset + letter;
+                            if (heading.shown) headed &= near(heading.name, at.left + inset);
+                            const bool changed = button == cross && column == 1; // (the long name)
+                            colour &= (at.color == first[0].color) != changed;
+                        }
+                        const BindingName heading = bindingName(-1, column);
+                        headed &= layout != 2 || !heading.shown;
+                    }
+                    expect(drawn, (shown + "every button has its boxes").c_str());
+                    expect(edge, (shown + "the names start at their boxes' left edge").c_str());
+                    expect(headed, (shown + "the headings stand over the names").c_str());
+                    expect(colour, (shown + "only the changed key is purple").c_str());
+                    bool beside;
+                    checkBindingResets(window, shown, &beside);
+                }
+            }
+        }
+        expect(layouts == std::set<int>{0, 1, 2}, "the sizes and languages show each layout of the bindings");
+        padResetKeys();
+        l10nSetLanguage(language);
+        if (text) settingsSet("menu_font_scale", text->c_str());
+        else settingsUnset("menu_font_scale");
+        opt::clearSubmenu(CONTROLS);
+        resetSearchTestMenu();
+        skin::setUnit(previousUnit);
+    });
+}
+
+// The reset key on a box of Button bindings puts that key or input alone back to its default, taken from whichever button
+// has it now; the cursor stays on the box, there and after a new key was bound.
+void checkBindingReset() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        constexpr int cross = 4, l1 = 8, r1 = 9;
+        expect(!strcmp(padButtonName(cross), "cross") && !strcmp(padButtonName(l1), "l1") && !strcmp(padButtonName(r1), "r1"),
+               "the buttons of the reset check are the ones it names");
+        padResetKeys();
+        padResetGamepad();
+        const SDL_Scancode standard = padDefaultKey(cross, 0), left = padDefaultKey(l1, 0), right = padDefaultKey(r1, 0);
+        padSetKey(cross, 0, SDL_SCANCODE_SPACE);
+        padSetKey(r1, 0, left); // taken from L1
+        openControlsForKeyCapture(window);
+        opt::openCategory(CONTROLS, "Button bindings");
+        auto draw = [&](int frames = 1) { for (int i = 0; i < frames; ++i) searchTestToggleFrame(window); };
+        draw(2);
+        ImGuiContext& g = *GImGui;
+        ImGuiWindow* pane = g.NavWindow;
+        expect(pane && opt::inCategory(CONTROLS), "Button bindings has a focused pane for the reset check");
+        auto press = [&](SDL_Scancode code, SDL_Keycode key) {
+            pushKey(window, code, key, true);
+            draw();
+            pushKey(window, code, key, false);
+            draw(2);
+        };
+        auto focus = [&](int button, int column) {
+            ImGuiID id = ImHashData(&button, sizeof(button), ImHashStr("keys", 0, pane->GetID("controls")));
+            if (column < PAD_KEYS) id = ImHashData(&column, sizeof(column), id);
+            id = ImHashStr("###box", 0, id);
+            ImGui::SetNavID(id, ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
+            draw(2);
+            return id;
+        };
+        auto reset = [&](int button, int column, const char* what) {
+            const ImGuiID id = focus(button, column);
+            expect(g.NavId == id && g.NavIdIsAlive && opt::cursorRowChanged(), what);
+            press(SDL_SCANCODE_DELETE, SDLK_DELETE);
+            expect(g.NavId == id && g.NavIdIsAlive && !opt::cursorRowChanged(), what);
+        };
+        if (pane) {
+            reset(cross, 0, "Delete on Cross's changed key: its box keeps the cursor and is the default again");
+            expect(padKey(cross, 0) == standard && padKey(r1, 0) == left && padKey(l1, 0) == SDL_SCANCODE_UNKNOWN,
+                   "one key was put back, the other changes stay");
+            press(SDL_SCANCODE_DELETE, SDLK_DELETE);
+            expect(padKey(cross, 0) == standard && padKey(r1, 0) == left, "Delete on a default key changes nothing");
+            reset(l1, 0, "Delete on L1's empty key gives it its key back");
+            expect(padKey(l1, 0) == left && padKey(r1, 0) == SDL_SCANCODE_UNKNOWN, "taken from R1, which had it");
+            reset(r1, 0, "Delete on R1's key, now empty");
+            expect(padKey(r1, 0) == right && !strcmp(settingsGet("key_r1"), SDL_GetScancodeName(right)),
+                   "every key is its default again, and saved");
+            padSetKey(cross, 1, SDL_SCANCODE_SPACE);
+            reset(cross, 1, "Delete on a second key that is none by default");
+            expect(padKey(cross, 0) == standard && padKey(cross, 1) == SDL_SCANCODE_UNKNOWN, "leaves the first key alone");
+
+            const int input = padDefaultGamepadInput(cross);
+            padSetGamepadInput(cross, SDL_GAMEPAD_BUTTON_MISC1);
+            reset(cross, PAD_KEYS, "Delete on a changed gamepad input");
+            expect(padGamepadInput(cross) == input, "puts the gamepad input back");
+
+            // Select has a second key by default, Right Shift: put back beside the first, which comes back too where the
+            // button has none left or has Right Shift there.
+            constexpr int circle = 5, square = 6, select = 13;
+            const SDL_Scancode first = padDefaultKey(select, 0), second = padDefaultKey(select, 1);
+            expect(!strcmp(padButtonName(select), "select") && second != SDL_SCANCODE_UNKNOWN, "Select has two keys");
+            padSetKey(circle, 0, first); // taken from Select, whose Right Shift moves up
+            reset(select, 1, "Delete on Select's second key while its first box has that key");
+            expect(padKey(select, 0) == first && padKey(select, 1) == second, "gives Select both its keys back");
+            padSetKey(select, 1, SDL_SCANCODE_UNKNOWN);
+            padSetKey(select, 0, SDL_SCANCODE_UNKNOWN);
+            reset(select, 1, "Delete on Select's second key while it has none");
+            expect(padKey(select, 0) == first && padKey(select, 1) == second, "gives Select both its keys back too");
+
+            // Square's key puts it back, and becomes this very button's: still the one press, not Cross's on the box.
+            padResetKeys();
+            const SDL_Scancode held = padDefaultKey(cross, 0);
+            padSetKey(square, 0, held);
+            padSetKey(cross, 0, padDefaultKey(square, 0));
+            focus(cross, 0);
+            const SDL_Keycode code = SDL_GetKeyFromScancode(held, SDL_KMOD_NONE, true);
+            pushKey(window, held, code, true);
+            draw(6);
+            expect(padKey(cross, 0) == held && !capturing() && !modalOpen("Bind"),
+                   "the key held for the reset is no press of the button it now belongs to");
+            pushKey(window, held, code, false);
+            draw(3);
+            expect(padKey(cross, 0) == held && !capturing() && !modalOpen("Bind"), "nor is letting it go");
+            pushKey(window, held, code, true);
+            draw(2);
+            pushKey(window, held, code, false);
+            draw(2);
+            expect(capturing() && modalOpen("Bind"), "its next press is");
+            press(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE);
+            expect(!capturing() && !modalOpen("Bind"), "Escape closes Bind again");
+            padResetKeys();
+
+            // A new key bound: the cursor is still on its box.
+            const ImGuiID id = focus(cross, 0);
+            press(SDL_SCANCODE_RETURN, SDLK_RETURN);
+            expect(capturing() && modalOpen("Bind"), "Enter opens Bind for a new key");
+            press(SDL_SCANCODE_KP_ENTER, SDLK_KP_ENTER);
+            expect(!capturing() && padKey(cross, 0) == SDL_SCANCODE_KP_ENTER, "the new key is bound");
+            expect(g.NavWindow == pane && g.NavId == id && g.NavIdIsAlive && opt::cursorRowChanged(),
+                   "the cursor stays on the box whose key was bound");
+        }
+        padResetKeys();
+        padResetGamepad();
+        opt::clearSubmenu(CONTROLS);
+        resetSearchTestMenu();
+    });
+}
+
+// A long name just bound can turn the bindings' one table into two, or into the list: the page then scrolls to the
+// cursor's box, wherever it is now.
+void checkBindingLayoutFollows() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const char* value = settingsGet("menu_font_scale");
+        const auto text = value ? std::optional<std::string>(value) : std::nullopt;
+        const int language = l10nIsAutomatic() ? (int)L10N_AUTOMATIC : l10nLanguage();
+        const float previousUnit = skin::unit();
+        constexpr int r3 = PAD_BUTTONS - 1;
+        padResetKeys();
+        openControlsForKeyCapture(window);
+        opt::openCategory(CONTROLS, "Button bindings");
+        int seen = 0;
+        const int sizes[][2] = {{1920, 1080}, {1440, 1080}, {1280, 800}, {960, 720}, {640, 480}};
+        for (const auto& size : sizes) {
+            for (int code = 0; code < l10nLanguageCount(); ++code) {
+                l10nSetLanguage(code);
+                for (int percent : {75, 85, 100, 125, 150}) {
+                    settingsSetInt("menu_font_scale", percent);
+                    SDL_SetWindowSize(window, size[0], size[1]);
+                    padSetKey(r3, 0, SDL_SCANCODE_UNKNOWN);
+                    for (int i = 0; i < 3; ++i) searchTestToggleFrame(window);
+                    focusBinding(window, bindingBoxId("keys", 0, 0), 0, 0); // (away from the box to come to)
+                    const int before = searchTestBindingLayout();
+                    padSetKey(r3, 0, SDL_SCANCODE_KP_1);
+                    searchTestToggleFrame(window);
+                    if (searchTestBindingLayout() == before) continue;
+                    padSetKey(r3, 0, SDL_SCANCODE_UNKNOWN);
+                    searchTestToggleFrame(window);
+                    const ImGuiID id = bindingBoxId("keys", r3, 0);
+                    bool there = focusBinding(window, id, r3, 0);
+                    for (int i = 0; i < 60; ++i) searchTestToggleFrame(window);
+                    padSetKey(r3, 0, SDL_SCANCODE_KP_1);
+                    for (int i = 0; i < 60; ++i) searchTestToggleFrame(window);
+                    ImGuiContext& g = *GImGui;
+                    ImGuiWindow* pane = g.NavWindow;
+                    const ImRect box = ImGui::WindowRectRelToAbs(pane, pane->NavRectRel[ImGuiNavLayer_Main]);
+                    there &= g.NavId == id && g.NavIdIsAlive && box.Min.y >= pane->InnerClipRect.Min.y - 1.0f &&
+                             box.Max.y <= pane->InnerClipRect.Max.y + 1.0f;
+                    ++seen;
+                    expect(there, (std::to_string(size[0]) + "x" + std::to_string(size[1]) + " " + l10nLanguageCode(code) + " " +
+                                   std::to_string(percent) + "%: the page follows the cursor's box into the new layout").c_str());
+                }
+            }
+        }
+        expect(seen > 0, "a long key name changes the bindings' layout somewhere");
+        padResetKeys();
+        l10nSetLanguage(language);
+        if (text) settingsSet("menu_font_scale", text->c_str());
+        else settingsUnset("menu_font_scale");
+        opt::clearSubmenu(CONTROLS);
+        resetSearchTestMenu();
+        skin::setUnit(previousUnit);
+    });
+}
+
+// The same page while a controller is connected: the second reset button is that controller's, with a longer name.
+void checkBindingResetsWithController() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "0");
+        SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, "0xc0de/0x0007");
+        const bool gamepads = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+        expect(gamepads, "initialize SDL gamepads for the reset buttons");
+        if (!gamepads) return;
+        SDL_VirtualJoystickDesc desc;
+        SDL_INIT_INTERFACE(&desc);
+        desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+        desc.vendor_id = 0xc0de;
+        desc.product_id = 0x0007;
+        desc.name = "Reset buttons fixture";
+        const SDL_JoystickID device = SDL_AttachVirtualJoystick(&desc);
+        const char* value = settingsGet("menu_font_scale");
+        const auto text = value ? std::optional<std::string>(value) : std::nullopt;
+        const int language = l10nIsAutomatic() ? (int)L10N_AUTOMATIC : l10nLanguage();
+        const float previousUnit = skin::unit();
+        const int previousProfile = padProfilePort();
+        openControlsForKeyCapture(window);
+        opt::openCategory(CONTROLS, "Button bindings");
+        searchTestToggleFrame(window);
+        padSelectProfile(padProfileDevice(0) == device ? 0 : 1);
+        expect(device != 0 && padProfilePort() >= 0, "the controller's own profile is the one that Button bindings shows");
+        const int sizes[][2] = {{1920, 1080}, {1600, 900}, {1440, 1080}, {1280, 800}, {1280, 720}, {1024, 768}, {960, 720}, {640, 480}};
+        for (const auto& size : sizes) {
+            for (int code = 0; code < l10nLanguageCount(); ++code) {
+                l10nSetLanguage(code);
+                for (int percent : {85, 100, 150}) {
+                    settingsSetInt("menu_font_scale", percent);
+                    SDL_SetWindowSize(window, size[0], size[1]);
+                    for (int i = 0; i < 3; ++i) searchTestToggleFrame(window);
+                    const std::string shown = std::to_string(size[0]) + "x" + std::to_string(size[1]) + " " +
+                                              l10nLanguageCode(code) + " " + std::to_string(percent) + "%, a controller: ";
+                    bool beside = false;
+                    checkBindingResets(window, shown, &beside);
+                    if (size[0] == 1920 && percent == 85 && !strcmp(l10nLanguageCode(code), "en"))
+                        expect(beside, "the controller's reset button stands under its own column in English");
+                }
+            }
+        }
+        padSelectProfile(previousProfile);
+        if (device) expect(SDL_DetachVirtualJoystick(device), "detach the reset buttons' controller");
+        searchTestToggleFrame(window);
+        l10nSetLanguage(language);
+        if (text) settingsSet("menu_font_scale", text->c_str());
+        else settingsUnset("menu_font_scale");
+        opt::clearSubmenu(CONTROLS);
+        resetSearchTestMenu();
+        skin::setUnit(previousUnit);
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     });
 }
 
@@ -2350,7 +2768,7 @@ void checkTouchScroll() {
             const ImGuiID table = ImHashStr("keys", 0, pane->GetID("controls"));
             const ImGuiID row = ImHashData(&button, sizeof(button), table);
             const ImGuiID column = ImHashData(&slot, sizeof(slot), row);
-            const ImGuiID cell = ImHashStr(trc("key", SDL_GetScancodeName(original)), 0, column);
+            const ImGuiID cell = ImHashStr("###box", 0, column); // (the box's own id, whatever its name)
             focus(cell);
             expect(pane->InnerClipRect.Contains(rect().GetCenter()), "Down's first binding button is in view");
             scroll(cell);
@@ -2444,6 +2862,167 @@ void checkTouchScroll() {
             else settingsUnset(keys[i]);
         }
         skin::setUnit(previousUnit);
+    });
+}
+
+template <typename Rows>
+ImGuiWindow* drawSliderPage(Rows rows) {
+    SDL_Event event;
+    while (SDL_PollEvent(&event)) ImGui_ImplSDL3_ProcessEvent(&event);
+    ImGui_ImplSDL3_NewFrame();
+    ImGui::NewFrame();
+    ImGui::SetNextWindowSize(ImVec2(800, 650));
+    ImGui::Begin("Slider edits");
+    ImGuiWindow* pane = ImGui::GetCurrentWindow();
+    menu::opt::rowsNow.clear();
+    menu::OptionHelp help;
+    help.begin();
+    rows();
+    help.finish();
+    ImGui::End();
+    ImGui::EndFrame();
+    return pane;
+}
+
+template <typename Draw, typename Read>
+void typeSlider(SDL_Window* window, Draw draw, ImGuiID id, const std::string& label, int typed, int expected, Read read) {
+    // Use navigation only to find the widget. Ctrl+click opens its real temporary text input.
+    ImGuiWindow* pane = draw();
+    ImGui::SetNavID(id, ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
+    draw();
+    const ImRect rect = ImGui::WindowRectRelToAbs(pane, pane->NavRectRel[ImGuiNavLayer_Main]);
+    if (GImGui->NavWindow != pane || GImGui->NavId != id || !GImGui->NavIdIsAlive || !pane->InnerClipRect.Contains(rect)) {
+        expect(false, (label + " slider is visible").c_str());
+        return;
+    }
+    pushKey(window, SDL_SCANCODE_LCTRL, SDLK_LCTRL, true, SDL_KMOD_LCTRL);
+    clickAt(window, rect.GetCenter(), draw);
+    pushKey(window, SDL_SCANCODE_LCTRL, SDLK_LCTRL, false);
+    draw();
+    const auto* input = ImGui::GetInputTextState(id);
+    expect(ImGui::TempInputIsActive(id) && input && input->HasSelection(), (label + " Ctrl+click selects text").c_str());
+    ImGui::GetIO().AddInputCharactersUTF8(std::to_string(typed).c_str());
+    draw();
+    pushKey(window, SDL_SCANCODE_RETURN, SDLK_RETURN, true);
+    draw();
+    const int stored = read(); // Before the next frame can reduce a quantity to a smaller team cap.
+    pushKey(window, SDL_SCANCODE_RETURN, SDLK_RETURN, false);
+    draw();
+    char description[160];
+    snprintf(description, sizeof description, "%s typed %d, stored %d on Enter, expected %d",
+             label.c_str(), typed, stored, expected);
+    expect(ImGui::GetActiveID() != id && stored == expected && read() == expected, description);
+}
+
+void checkTypedSettingsSliders(SDL_Window* window) {
+    using namespace menu;
+    const struct {
+        int section;
+        const char *key, *id;
+        int below, low, above, high, inside;
+    } sliders[] = {
+        {AUDIO, "volume", "##volume", -1, 0, 150, 100, 37},
+        {AUDIO, "audio_latency", "##latency", 5, 10, 900, 250, 63},
+        {AUDIO, "audio_latency_max", "##latency_max", 20, 40, 600, 500, 187},
+        {CONTROLS, "touch_pad_opacity", "##touch_opacity", 5, 10, 150, 100, 43},
+        {CONTROLS, "touch_pad_size", "##touch_size", 50, 60, 555, 140, 93},
+    };
+    settingsSet("menu_mode", "full");
+    touchSetMode(1);
+    opt::openCategory(AUDIO, "Sound");
+    opt::openCategory(CONTROLS, "Touch pad");
+    for (const auto& s : sliders) {
+        auto draw = [&] { return drawSliderPage([&] { drawSection(s.section); }); };
+        auto read = [&] { return settingsInt(s.key, -999); }; // Touch readers clamp even a bad stored value.
+        settingsSetInt(s.key, s.above);
+        ImGuiWindow* pane = draw();
+        expect(read() == s.above, (std::string(s.key) + " is unchanged on display").c_str());
+        const ImGuiID page = pane->GetID(s.section == AUDIO ? "audio" : "controls");
+        const ImGuiID id = ImHashStr(s.id, 0, ImHashStr("##rows0", 0, page));
+        typeSlider(window, draw, id, s.key, s.below, s.low, read);
+        typeSlider(window, draw, id, s.key, s.above, s.high, read);
+        typeSlider(window, draw, id, s.key, s.inside, s.inside, read);
+    }
+}
+
+void checkTypedArenaSliders(SDL_Window* window) {
+    using namespace menu;
+    XgBeast enemy{};
+    enemy.set = 17;
+    enemy.type = 3;
+    ArenaLoadout loadout{};
+    for (int side : {0, 1}) {
+        ArenaEnemyTeam& team = loadout.side[side];
+        int quantity = 1;
+        const int cap = pcArenaSideCap(side, side == 0 ? 2 : 0); // One slot left, then a full five.
+        ImVec2 add;
+        auto draw = [&] {
+            return drawSliderPage([&] {
+                opt::beginPage("arena", EXTRAS);
+                arenaEnemyQuantity(team, quantity, cap, &enemy);
+                add = GImGui->LastItemData.Rect.GetCenter();
+                if (team.count) {
+                    ImGui::SetNextItemOpen(true);
+                    arenaEnemyStats(team, 0, "Test enemy");
+                }
+                opt::endPage();
+            });
+        };
+        const ImGuiID page = draw()->GetID("arena");
+        const ImGuiID slider = ImHashStr("##quantity", 0, ImHashStr("##rows0", 0, page));
+        auto copies = [&](int typed, int expected) {
+            typeSlider(window, draw, slider, "Quantity cap " + std::to_string(cap), typed, expected,
+                       [&] { return quantity; });
+        };
+        copies(0, 1);
+        clickAt(window, add, draw);
+        expect(team.count == 1 && team.enemy[0].bank == enemy.set && team.enemy[0].type == enemy.type,
+               "Add after typing 0 adds one chosen enemy");
+        copies(8, cap);
+        clickAt(window, add, draw);
+        expect(team.count == 1, "Add cannot exceed the team cap");
+        if (cap == 1) {
+            copies(1, 1);
+            continue;
+        }
+        copies(2, 2);
+        clickAt(window, add, draw);
+        expect(team.count == 3, "Add uses the in-range quantity");
+
+        const int slot = 0;
+        const ImGuiID stats = ImHashStr("##rows1", 0, ImHashData(&slot, sizeof slot, page));
+        const int party[] = {1, 3, 255};
+        char code[ARENA_LOADOUT_CODE];
+        for (int stat = 0; stat < ARENA_ROSTER_STATS; ++stat) {
+            const ImGuiID id = ImHashStr("##multiplier", 0, ImHashData(&stat, sizeof stat, stats));
+            auto edit = [&](int typed, int expected) {
+                typeSlider(window, draw, id, "Multiplier " + std::to_string(stat), typed, expected,
+                           [&] { return team.multiplier[slot][stat]; });
+                expect(pcArenaLoadoutEncode(&loadout, party, code) > 0, "edited enemy stats encode in the loadout");
+            };
+            edit(-1, 25);
+            edit(555, 400);
+            edit(137, 137);
+        }
+    }
+}
+
+void checkTypedSliders() {
+    withMenuWindow([](SDL_Window* window) {
+        const char* keys[] = {"menu_mode", "touch_pad", "volume", "audio_latency", "audio_latency_max",
+                              "touch_pad_opacity", "touch_pad_size"};
+        std::optional<std::string> saved[IM_COUNTOF(keys)];
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+            if (const char* value = settingsGet(keys[i])) saved[i] = value;
+        }
+        checkTypedSettingsSliders(window);
+        checkTypedArenaSliders(window);
+        menu::opt::opened(false);
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+            if (saved[i]) settingsSet(keys[i], saved[i]->c_str());
+            else settingsUnset(keys[i]);
+        }
+        spuOutputApplySettings();
     });
 }
 
@@ -2764,6 +3343,103 @@ void checkArcWheel() {
         touch.check(!modalOpen(optionHelpPopup) && wheel(-0.25f) == 0, "opening help drops the fraction");
         touch.check(wheel(-0.75f) == 1, "the arc counts only fractions since closing help");
 
+        opt::opened(false);
+        resetSearchTestMenu();
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+            if (saved[i]) settingsSet(keys[i], saved[i]->c_str());
+            else settingsUnset(keys[i]);
+        }
+        skin::setUnit(previousUnit);
+    });
+}
+
+void checkScrollRange() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const float previousUnit = skin::unit();
+        const char* keys[] = {"menu_font_scale", "menu_mouse", "menu_mode"};
+        std::optional<std::string> saved[IM_COUNTOF(keys)];
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+            if (const char* value = settingsGet(keys[i])) saved[i] = value;
+        }
+        settingsSetInt("menu_font_scale", 100);
+        settingsSetInt("menu_mouse", 1);
+        settingsSet("menu_mode", "full");
+        auto resize = [&](int height) {
+            expect(SDL_SetWindowSize(window, 480, height), "resize the dummy window for pane scrolling");
+        };
+        auto draw = [&](int frames = 1) {
+            for (int i = 0; i < frames; ++i) searchTestToggleFrame(window);
+        };
+        resize(240);
+        openControlsForKeyCapture(window);
+        opt::openCategory(CONTROLS, "Button bindings");
+        draw(5);
+        const MenuTouch mouse{window, "F1 scroll range - "};
+        auto wheel = [&](float notches) {
+            SDL_Event event = wheelEvent(window, notches);
+            mouse.check(SDL_PushEvent(&event), "queue wheel input");
+            draw();
+        };
+        ImGuiWindow* pane = GImGui->NavWindow;
+        mouse.check(pane && opt::inCategory(CONTROLS) && pane->Scroll.y == 0, "start at the top of Button bindings");
+        if (pane) {
+            mouse.pushMotion(pane->InnerClipRect.GetCenter(), {}, 0);
+            draw();
+            wheel(-1);
+            draw(30);
+            const float step = pane->Scroll.y;
+            mouse.check(step > 0 && 3 * step < pane->ScrollMax.y, "room for two more whole wheel steps");
+            wheel(-1);
+            mouse.check(pane->Scroll.y > step && pane->Scroll.y < 2 * step, "the next step is still gliding");
+            wheel(-1);
+            draw(30);
+            const float pair = pane->Scroll.y - step;
+            mouse.check(pair == 2 * step, "two consecutive notches travel two steps");
+
+            wheel(-4);
+            draw(30);
+            const float bottom = pane->ScrollMax.y;
+            mouse.check(pane->Scroll.y == bottom, "settle at the bottom of Button bindings");
+            resize(360);
+            draw(5);
+            const float reduced = pane->ScrollMax.y;
+            mouse.check(reduced > 0 && bottom - reduced > step && pane->Scroll.y == reduced,
+                        "the pane still overflows after losing more than one step at the bottom");
+            wheel(1);
+            const float first = pane->Scroll.y;
+            draw(30);
+            const float settled = pane->Scroll.y;
+            mouse.check(first < reduced && settled == std::max(0.0f, reduced - step),
+                        "the first upward notch moves one step from the new bottom");
+            wheel(1);
+            draw(30);
+            printf("F1 range: step %.0f, pair %.0f, bottom %.0f -> %.0f, up %.0f -> %.0f, second up %.0f\n",
+                   step, pair, bottom, reduced, first, settled, pane->Scroll.y);
+
+            // Controller fits in the taller window. Resize both ways without leaving the page.
+            resize(240);
+            showSetupSection(CONTROLS);
+            opt::openCategory(CONTROLS, "Controller");
+            draw(5);
+            mouse.pushMotion(pane->InnerClipRect.GetCenter(), {}, 0);
+            draw();
+            wheel(-1);
+            draw(30);
+            const float before = pane->Scroll.y;
+            mouse.check(before > 0, "scroll Controller before enlarging the window");
+            resize(360);
+            draw(5);
+            mouse.check(pane->ScrollMax.y == 0 && pane->Scroll.y == 0, "Controller now fits entirely");
+            resize(240);
+            bool steady = true;
+            for (int i = 0; i < 30; ++i) {
+                draw();
+                steady &= pane->Scroll.y == 0;
+            }
+            printf("F1 fit: before %.0f, restored %.0f of %.0f\n", before, pane->Scroll.y, pane->ScrollMax.y);
+            mouse.check(pane->ScrollMax.y > 0 && steady, "no old glide resumes when overflow returns");
+        }
         opt::opened(false);
         resetSearchTestMenu();
         for (int i = 0; i < IM_COUNTOF(keys); ++i) {
@@ -4059,12 +4735,14 @@ int compilerAvailable;
 int pictureEdits;
 
 struct MovieCombo {
-    bool pickNone = false;
+    const char* pick = nullptr;
     bool open = false;
     int rows = 0;
     int selectedItems = 0;
     std::string preview;
     std::string selected;
+    ImGuiID scope = 0;               // The ID the row's other widgets are under.
+    std::optional<std::string> path; // The path field's text, when the row has one.
 };
 
 MovieCombo* movieCombo;
@@ -4481,12 +5159,20 @@ int visibleShaderEdits(int available) {
     return pictureEdits;
 }
 
-MovieCombo drawMovieCombo(bool pickNone = false) {
+MovieCombo drawMovieCombo(const char* pick = nullptr) {
     MovieCombo combo;
-    combo.pickNone = pickNone;
+    combo.pick = pick;
     movieCombo = &combo;
     drawShaderRows();
     movieCombo = nullptr;
+    const std::string log = GImGui->LogBuffer.c_str(); // From the combo on: a text field is logged as { text }.
+    ImGui::LogFinish();
+    const size_t open = log.find('{'), close = log.find('}', open);
+    if (open != std::string::npos && close != std::string::npos) {
+        const std::string field = log.substr(open + 1, close - open - 1);
+        const size_t first = field.find_first_not_of(' ');
+        combo.path = first == std::string::npos ? "" : field.substr(first, field.find_last_not_of(' ') + 1 - first);
+    }
     return combo;
 }
 
@@ -4507,7 +5193,7 @@ void checkMovieShader() {
     expect(initial.selectedItems == 1 && initial.selected == "Smooth (built in)",
            "##movie_shader initially marks Smooth (built in) selected");
 
-    drawMovieCombo(true);
+    drawMovieCombo("None");
     const char* movieSetting = settingsGet("present_movie_shader");
     expect(movieSetting && strcmp(movieSetting, "none") == 0,
            "selecting None writes present_movie_shader=none");
@@ -4517,6 +5203,84 @@ void checkMovieShader() {
 
     const MovieCombo next = drawMovieCombo();
     expect(next.rows == 1 && next.preview == "None", "##movie_shader next previews None");
+
+    // "Its own" picked from the list, and the setting changed elsewhere. The row keeps its pick and its path field
+    // from case to case: no preset of the movies' own is in use before the third.
+    constexpr char ownLabel[] = "Its own", smoothLabel[] = "Smooth (built in)", pictureLabel[] = "As the picture";
+    constexpr char own[] = "fixture-movie.slangp", typed[] = "fixture-typed.slangp";
+    const auto setElsewhere = [](const char* value) {
+        shaderChainEdit(1);
+        shaderChainSetPath(value);
+    };
+    const auto check = [](const MovieCombo& combo, const char* preview, const char* setting,
+                          std::optional<std::string> path, const char* name) {
+        const char* value = settingsGet("present_movie_shader");
+        const std::string is = value ? value : "(unset)";
+        const std::string description = std::string("Movie shader, ") + name + " (preview: " + combo.preview +
+                                        ", setting: " + is + ", path field: " + combo.path.value_or("(none)") + ")";
+        expect(combo.rows == 1 && combo.preview == preview && combo.selectedItems == 1 && combo.selected == preview &&
+                   is == setting && combo.path == path, description.c_str());
+    };
+    const auto press = [](const MovieCombo& combo, const char* button) {
+        ImGui::ActivateItemByID(ImHashStr(button, 0, combo.scope));
+        drawMovieCombo();
+    };
+    const auto type = [](const MovieCombo& combo, const char* text) {
+        ImGui::ActivateItemByID(ImHashStr("##path", 0, combo.scope));
+        drawMovieCombo();
+        ImGui::GetIO().AddInputCharactersUTF8(text);
+        drawMovieCombo();
+        ImGui::ClearActiveID(); // Active, the field shows its own copy of the text.
+        drawMovieCombo();
+    };
+
+    setElsewhere(smooth);
+    check(drawMovieCombo(ownLabel), smoothLabel, smooth, "", "Its own picked over Smooth: an empty path field at once");
+    check(drawMovieCombo(), ownLabel, smooth, "", "Its own picked over Smooth: the next frame");
+    MovieCombo combo = drawMovieCombo();
+    check(combo, ownLabel, smooth, "", "Its own picked over Smooth: the frame after");
+    type(combo, typed);
+    check(drawMovieCombo(), ownLabel, smooth, typed, "Its own picked over Smooth: text typed in the path field stays");
+
+    menu::opt::reset("present_movie_shader");
+    check(drawMovieCombo(), pictureLabel, "same", std::nullopt, "a reset ends the pick");
+    setElsewhere(smooth);
+    check(drawMovieCombo(), smoothLabel, smooth, std::nullopt, "Smooth again after the reset: the pick stays ended");
+
+    setElsewhere(own);
+    check(drawMovieCombo(), ownLabel, own, own, "a preset of their own set elsewhere");
+    setElsewhere("none");
+    check(drawMovieCombo(), "None", "none", std::nullopt, "none set elsewhere after it");
+
+    setElsewhere(own);
+    drawMovieCombo();
+    drawMovieCombo("None");
+    check(drawMovieCombo(), "None", "none", std::nullopt, "None picked over a preset of their own");
+    drawMovieCombo(ownLabel);
+    check(drawMovieCombo(), ownLabel, own, own, "Its own picked again: their preset is back");
+    setElsewhere("none");
+    check(drawMovieCombo(), "None", "none", std::nullopt, "none set elsewhere ends a pick that brought a preset back");
+
+    drawMovieCombo(ownLabel);
+    combo = drawMovieCombo();
+    press(combo, "Clear");
+    check(drawMovieCombo(), ownLabel, "none", "", "Clear after Its own was picked: the row stays for another preset");
+    setElsewhere("same");
+    check(drawMovieCombo(), pictureLabel, "same", std::nullopt, "same set elsewhere after Clear");
+
+    setElsewhere(smooth);
+    drawMovieCombo(ownLabel);
+    check(drawMovieCombo(), ownLabel, smooth, "", "Its own picked over Smooth again");
+    drawMovieCombo(smoothLabel);
+    check(drawMovieCombo(), smoothLabel, smooth, std::nullopt, "Smooth picked over Its own");
+    drawMovieCombo(ownLabel);
+    combo = drawMovieCombo();
+    type(combo, typed);
+    press(combo, "Use");
+    check(drawMovieCombo(), ownLabel, typed, typed, "Use takes the path typed over Smooth");
+
+    drawMovieCombo("None"); // As the cases before these left it.
+    check(drawMovieCombo(), "None", "none", std::nullopt, "None picked at the end");
 }
 
 // What the settings keep for each preset: the changed parameters of those not in use, and which take the PS1's
@@ -5256,6 +6020,9 @@ extern "C" bool __wrap__ZN4skin10beginComboEPKcS1_if(const char* id, const char*
     ++movieCombo->rows;
     movieCombo->preview = preview;
     movieCombo->open = true;
+    movieCombo->scope = ImGui::GetCurrentWindow()->IDStack.back();
+    ImGui::LogToBuffer();
+    GImGui->LogWindow = nullptr; // Keep the buffer through the end of the frame.
     return true;
 }
 
@@ -5276,7 +6043,7 @@ extern "C" bool __wrap__ZN4skin9comboItemEPKcb(const char* label, bool selected)
         ++movieCombo->selectedItems;
         movieCombo->selected = label;
     }
-    return movieCombo->pickNone && strcmp(label, "None") == 0;
+    return movieCombo->pick && strcmp(label, movieCombo->pick) == 0;
 }
 
 extern "C" void __real__ZN4skin8endComboEv();
@@ -5500,6 +6267,12 @@ int main(int argc, char** argv) {
         expect(false, "give the save states a folder of their own");
         return 1;
     }
+    // Run the team editor with synthetic entries before even the blank disc is inserted.
+#ifdef XG_UI_SEARCH_SHADER_PROBE
+    const bool movieOnly = argc == 2 && strcmp(argv[1], "--movie-shader") == 0;
+    if (!movieOnly)
+#endif
+        checkTypedSliders();
     // F1 opens over a game, its disc in the drive: Memory cards and Save states have no rows without one.
     const std::string disc = scratch + "/blank.bin", sector(CD_RAW_SECTOR, '\0');
     expect(SDL_SaveFile(disc.c_str(), sector.data(), sector.size()) && cdInsertDisc(disc.c_str()),
@@ -5520,7 +6293,6 @@ int main(int argc, char** argv) {
     settingsSet("present_shader_dir", "./build/ui-search-no-shader-folder");
 
 #ifdef XG_UI_SEARCH_SHADER_PROBE
-    const bool movieOnly = argc == 2 && strcmp(argv[1], "--movie-shader") == 0;
     if (!movieOnly) {
         checkEscapeRepeatsAfterBind();
         checkHeldEscapeAfterBrowse();
@@ -5534,6 +6306,10 @@ int main(int argc, char** argv) {
         checkHeldBackAfterReset();
         checkEnterRepeatsAfterBind();
         checkEnterReleaseDuringBind();
+        checkBindingBoxes();
+        checkBindingReset();
+        checkBindingLayoutFollows();
+        checkBindingResetsWithController();
         checkAltEnterRelease();
         checkGameplayMouseAfterMenu();
         checkTouchAfterExtras();
@@ -5541,6 +6317,7 @@ int main(int argc, char** argv) {
         checkSliderClose();
         checkHiddenSliderArrows();
         checkArcWheel();
+        checkScrollRange();
         checkPopupWheel();
         checkTouchAfterLifecycle();
         checkExtrasReopenKeys();
@@ -5589,6 +6366,10 @@ int main(int argc, char** argv) {
     checkHeldBackAfterReset();
     checkEnterRepeatsAfterBind();
     checkEnterReleaseDuringBind();
+    checkBindingBoxes();
+    checkBindingReset();
+    checkBindingLayoutFollows();
+    checkBindingResetsWithController();
     checkAltEnterRelease();
     checkGameplayMouseAfterMenu();
     checkTouchAfterExtras();
@@ -5596,6 +6377,7 @@ int main(int argc, char** argv) {
     checkSliderClose();
     checkHiddenSliderArrows();
     checkArcWheel();
+    checkScrollRange();
     checkPopupWheel();
     checkTouchAfterLifecycle();
     checkExtrasReopenKeys();

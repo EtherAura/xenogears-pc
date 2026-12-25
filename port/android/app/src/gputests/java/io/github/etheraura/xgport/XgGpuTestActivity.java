@@ -55,6 +55,7 @@ public class XgGpuTestActivity extends Activity {
         {"cpueffecttest"},
         {"pipelinecachegputest", "{dir}"},
         {"driverfiltergputest", "{dir}"},
+        {"scenepairgputest"},
     };
 
     @Override

@@ -363,8 +363,9 @@ const vec3 GLINT_COLOUR = vec3(1.0, 0.96, 0.85);
 // the rest darkened about the picture's own brightness, instead of a view that mostly faces up (a village
 // seen from above, its ground) brightening on the whole (4 points of 100 in its middle at Medium). Kept within
 // TOP_MEAN_MOST either way. z: where the sky keeps its colour (skyKept; the host: 1 in a field outdoors, 2 in
-// one that is a painted view, 0 elsewhere). w: 1 where nothing drawn below the horizon may be the open sea (the
-// host: the world map, a field outdoors whose fill is a sea), for water glints.
+// one that is a painted view, in a battle the depth its backdrop lies at, 0 elsewhere). w: 1 where nothing drawn
+// below the horizon may be the open sea (the host: the world map, a field outdoors whose fill is a sea), for water
+// glints.
 const int KEEP_SLOT = SURFACE_SLOT + 1;
 const vec2 TOP_MEAN_MOST = vec2(0.8, 1.3);
 const float RANGE_TAIL = 0.02;
@@ -1793,8 +1794,9 @@ void composite(ivec2 l) {
 // blue sky came out pale and its white clouds cream: the fog is thickest there, the sun glare lies over it, and what
 // is bright takes the grade's warm highlights. The sky is, in a field outdoors (KEEP_SLOT z), what is blue or
 // cloud-white as the game drew it, of the fill and of what is drawn well past the focus; in a painted view (z 2)
-// nothing is far, and the colours alone tell. The fill counts as the clouds before it do, or their quads would show
-// on it (SKY_MOST above).
+// nothing is far, and the colours alone tell; a battle's sky is its flat backdrop, which lies at one depth behind the
+// arena (z is that depth). The fill counts as the clouds before it do, or their quads would show on it (SKY_MOST
+// above).
 const vec2 KEPT_FAR = vec2(0.40, 0.46), KEPT_BLUE = vec2(0.03, 0.12), KEPT_WHITE = vec2(0.70, 0.90);
 const float KEPT_GLARE = 0.4; // of the sun glare, what still lies over the sky: the sun is seen in it
 float skyKept(uint raw, uint word, int b) {
@@ -1803,7 +1805,9 @@ float skyKept(uint raw, uint word, int b) {
     float far = 1.0;
     if (raw != DEPTH_FAR) {
         if ((raw & DEPTH_FIGURE) != 0u) return 0.0;
-        if (place < 2.0) far = smoothstep(KEPT_FAR.x, KEPT_FAR.y, 1.0 - pc.lens.z / max(float(raw & DEPTH_VALUE) / 16.0, 1.0));
+        float z = float(raw & DEPTH_VALUE) / 16.0;
+        if (place < 2.0) far = smoothstep(KEPT_FAR.x, KEPT_FAR.y, 1.0 - pc.lens.z / max(z, 1.0));
+        else if (place > 2.0) far = step(place, z);
         if (far <= 0.0) return 0.0;
     }
     vec3 own = ownColour(word);

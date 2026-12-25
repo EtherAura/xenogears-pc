@@ -717,15 +717,15 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
                 for (int k = 0; k < 3; k++) { sun[k] = lit.sun[k] + a * (to->sun[k] - lit.sun[k]); length += sun[k] * sun[k]; }
                 length = sqrtf(length);
                 if (length > 1.0e-4f) for (int k = 0; k < 3; k++) lit.sun[k] = sun[k] / length;
-                /* The particles drift on with the picture's time (not across the
-                 * hour their time repeats over), and keep their places in the room. */
-                if (lit.particles > 0 && to->particles > 0) {
-                    if (to->particleTime >= lit.particleTime) lit.particleTime += a * (to->particleTime - lit.particleTime);
-                    for (int i = 0; i < 3; i++) {
-                        for (int j = 0; j < 3; j++) lit.roomRot[i][j] += a * (to->roomRot[i][j] - lit.roomRot[i][j]);
-                        lit.roomTrans[i] += a * (to->roomTrans[i] - lit.roomTrans[i]);
-                    }
+                /* The room moves with the view: what keeps its place in it (the clouds' shadows, the water's
+                 * glints, the firelight's rhythm, the particles) stays where it is on the ground. */
+                for (int i = 0; i < 3; i++) {
+                    for (int j = 0; j < 3; j++) lit.roomRot[i][j] += a * (to->roomRot[i][j] - lit.roomRot[i][j]);
+                    lit.roomTrans[i] += a * (to->roomTrans[i] - lit.roomTrans[i]);
                 }
+                /* The glints and the particles go on with the picture's time (not across the hour it repeats over). */
+                if (to->surfaceTime >= lit.surfaceTime) lit.surfaceTime += a * (to->surfaceTime - lit.surfaceTime);
+                if (to->particleTime >= lit.particleTime) lit.particleTime += a * (to->particleTime - lit.particleTime);
                 /* The actors' ground points move with them; their order is the actors'. */
                 if (to->figures == lit.figures)
                     for (int k = 0; k < lit.figures; k++)
@@ -768,10 +768,9 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
         uint32_t batchBase=spanCount;
         if (nativeBatch) spanCount+=(uint32_t)count/3*5;
         size_t vb = (size_t)count*sizeof(HiVertex), pb = (size_t)f->pixelCount*4, sb = (size_t)spanCount*4;
+        size_t lb = f->sceneLight && lightNeedsBlock(&lit) ? lightBlockBytes(&lit) : 0; /* lightBlock's */
         endBatch();
-        if (vb > frameVertexBytes || pb+sb > SPAN_BYTES) return 0;
-        size_t lb = f->sceneLight && (f->fx.light.all || f->fx.light.shadow > 0 || f->fx.light.fogMost > 0 || f->fx.light.particles > 0)
-                        ? lightBlockBytes(&f->fx.light) : 0; /* lightBlock's */
+        if (vb > frameVertexBytes || pb+sb+lb > SPAN_BYTES) return 0;
         uint32_t packOffsets[INTERP_PACK_PAGES];
         unsigned packCount = 0;
         uint64_t uploadStart = vk.resUploadBytes;

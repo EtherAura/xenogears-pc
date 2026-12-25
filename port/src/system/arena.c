@@ -57,8 +57,10 @@
  * rewind) are off meanwhile (savestate.c stateAvailable). For online matches
  * netplay.c owns the kept game and the negotiated start.
  * XG_ARENA_MATCH=<vblank>:battling[,<mode>[,<level>]] | <vblank>:versus,<table>,<config>[,current|new|a.b.c]
+ * | <vblank>:practice,<table>,<config>[,current|new|a.b.c]
  * | <vblank>:mirror[,current|new|a.b.c] | <vblank>:party,<save>,<save> asks for
- * a match as the menu does, at that vblank (headless runs). Battling's
+ * a match at that vblank (headless runs). Practice is a local versus battle
+ * with one player, idle enemies and no damage or costs. Battling's
  * <mode> is 1 PLAYER1 VS COM, 2 PLAYER1 VS PLAYER2, 3 COM VS COM (0, the
  * default: its main menu), <level> the COM level 0..2. A party vs party
  * <save> is <card>.<number>[.<id>[.<id>[.<id>]]]: card 1 or 2, the save's
@@ -199,6 +201,7 @@ static int envRead;
 static int keyboardOn; /* the keyboard is on port 2 now */
 static int keyboardPlace; /* something runs that the keyboard can be player 2's in, chosen or not (pcArenaKeyboard) */
 static int matchOnline(void);
+static int practiceControls(void);
 static int minigamePlayer2(void);
 
 static int versusPending;
@@ -393,7 +396,7 @@ void pcArenaSetComShow(int on) {
 int pcGauntletState(void); /* gauntlet.c (include/pc_gameplay.h) */
 
 int pcComSide(int side) {
-    if (side < 0 || side > 1) return 0;
+    if (side < 0 || side > 1 || practiceControls()) return 0;
     if (pcVersusSession() == PC_VERSUS_IN) return pcVersusComSetting(side);
     return side == 0 && pcGauntletState() == PC_GAUNTLET_RUNNING && pcGauntletAutoSetting();
 }
@@ -573,7 +576,7 @@ void pcVersusSetOpponentHp(int on) {
  * field without a session (arena_field.c). A minigame match is played in such a field: while one for two players
  * is on, 0 leaves the keyboard player 2's. */
 void pcArenaKeyboard(int arena) {
-    keyboardPlace = arena || minigamePlayer2();
+    keyboardPlace = !practiceControls() && (arena || minigamePlayer2());
     int on = keyboardPlace && pcArenaKeyboardOffered() && pcArenaPlayer2Keyboard();
     if (on != keyboardOn && padSetKeyboardPort != NULL) {
         keyboardOn = on;
@@ -694,6 +697,7 @@ static struct {
     int party[3];     /* versus: character ids, 255 none */
     int fromSave;     /* versus: the members as the kept game has them */
     int hasRecord;    /* versus: an explicitly selected memory-card party */
+    int practice;     /* local versus: one player against idle enemies, including rematches */
     int armed;        /* 1: the next kernel boot starts the match; 2: this boot did */
     int rematch;      /* Battling: the game set its entry bytes for the rematch */
     int seen;         /* the match's mode reached since the start (Battling; the versus battle) */
@@ -719,6 +723,15 @@ static int matchOnline(void) {
     return netplayActive != NULL && netplayActive();
 }
 
+int pcArenaPractice(void) {
+    return M.practice && M.phase == MATCH_ON && !matchOnline();
+}
+
+/* The keyboard can be placed before pcArenaStartState marks the match on. */
+static int practiceControls(void) {
+    return M.practice && (M.phase == MATCH_ASKED || M.phase == MATCH_ON) && !matchOnline();
+}
+
 /* A local minigame match is on, its second side a player's. */
 static int minigamePlayer2(void) {
     return M.phase == MATCH_ON && M.kind == ARENA_MATCH_MINIGAME && !matchOnline() &&
@@ -732,6 +745,7 @@ static int minigamePlayer2(void) {
 int pcBattlingPad2Playing(void) __attribute__((weak));
 
 int pcArenaPad2Playing(void) {
+    if (practiceControls()) return 0;
     if (pcVersusSession() != PC_VERSUS_IDLE && !pcVersusComSetting(1)) {
         return 1;
     }
@@ -879,7 +893,7 @@ int pcArenaMinigameReady(int game) {
 }
 
 static int matchStart(int kind, int table, int config, const int party[3], int fromSave, int stage,
-                      const XgPartyRecord* record) {
+                      const XgPartyRecord* record, int practice) {
     if (!pcArenaMatchAvailable(NULL) || (kind != ARENA_MATCH_BATTLING && kind != ARENA_MATCH_VERSUS &&
                                          kind != ARENA_MATCH_MIRROR && kind != ARENA_MATCH_PARTY && kind != ARENA_MATCH_ROSTER &&
                                          kind != ARENA_MATCH_MINIGAME)) {
@@ -913,6 +927,7 @@ static int matchStart(int kind, int table, int config, const int party[3], int f
         for (int i = 0; i < 3; i++) M.party[i] = party[i];
     }
     M.kind = kind;
+    M.practice = practice;
     M.hasRecord = record != NULL;
     if (M.hasRecord) M.records[0] = *record;
     M.table = table;
@@ -938,8 +953,8 @@ static int matchStart(int kind, int table, int config, const int party[3], int f
     } else if (kind != ARENA_MATCH_BATTLING) {
         pcArenaLog("match asked at vblank %u in mode %d (a game %s): %s table %d config %d, party %d,%d,%d%s",
                    M.askedAt, portGameMode(), gameSeen ? "loaded" : "not loaded",
-                   kind == ARENA_MATCH_MIRROR ? "mirror match" : "versus battle", table, config, M.party[0],
-                   M.party[1], M.party[2], M.hasRecord || M.fromSave ? " (from a save)" : " (a new game's)");
+                   kind == ARENA_MATCH_MIRROR ? "mirror match" : practice ? "practice" : "versus battle", table,
+                   config, M.party[0], M.party[1], M.party[2], M.hasRecord || M.fromSave ? " (from a save)" : " (a new game's)");
     } else {
         pcArenaLog("match asked at vblank %u in mode %d, field %d (a game %s): Battling, story progress %d", M.askedAt,
                    portGameMode(), keptState.m231A_fieldID, gameSeen ? "loaded" : "not loaded",
@@ -953,20 +968,28 @@ static int matchStart(int kind, int table, int config, const int party[3], int f
 /* A mirror match's or party vs party's stage: the setting's (arena_stage), as
  * the menu shows it when the match is asked; kept for its rematches. */
 int pcArenaMatchStart(int kind, int table, int config, const int party[3], int fromSave) {
-    return kind != ARENA_MATCH_PARTY && matchStart(kind, table, config, party, fromSave, pcArenaStageSetting(), NULL);
+    return kind != ARENA_MATCH_PARTY && matchStart(kind, table, config, party, fromSave, pcArenaStageSetting(), NULL, 0);
 }
 
 static void recordMembers(const XgPartyRecord* record, int party[3]) {
     for (int i = 0; i < 3; i++) party[i] = record->m4_members[i];
 }
 
-int pcArenaMatchStartSaved(int kind, int table, int config, const XgPartyRecord* record) {
+static int matchStartSaved(int kind, int table, int config, const XgPartyRecord* record, int practice) {
     uint8_t codes[XG_PARTY_CODE_TABLE];
     int party[3];
     if (kind != ARENA_MATCH_MIRROR && kind != ARENA_MATCH_VERSUS && kind != ARENA_MATCH_ROSTER) return 0;
     if (record == NULL || !xgPartyGameCodes(codes) || xgPartyCheck(record, codes, NULL) != XG_PARTY_OK) return 0;
     recordMembers(record, party);
-    return matchStart(kind, table, config, party, 0, pcArenaStageSetting(), record);
+    return matchStart(kind, table, config, party, 0, pcArenaStageSetting(), record, practice);
+}
+
+int pcArenaMatchStartSaved(int kind, int table, int config, const XgPartyRecord* record) {
+    return matchStartSaved(kind, table, config, record, 0);
+}
+
+int pcArenaMatchStartPractice(int table, int config, const XgPartyRecord* record) {
+    return matchStartSaved(ARENA_MATCH_VERSUS, table, config, record, 1);
 }
 
 /* The FNV-1a of a record's bytes, for the log: the same on every machine. */
@@ -996,7 +1019,7 @@ static int matchStartParty(const XgPartyRecord* p1, const XgPartyRecord* p2, int
     M.records[1] = *p2;
     pcArenaLog("party vs party: player 1's record fnv1a %08x, player 2's %08x", (unsigned)recordHash(p1),
                (unsigned)recordHash(p2));
-    return matchStart(ARENA_MATCH_PARTY, 0, 0, party, 0, stage, NULL);
+    return matchStart(ARENA_MATCH_PARTY, 0, 0, party, 0, stage, NULL, 0);
 }
 
 int pcArenaMatchStartParty(const XgPartyRecord* p1, const XgPartyRecord* p2, const char** why) {
@@ -1552,7 +1575,7 @@ static void envOnline(const char* what) {
     if (!netplayLaunch(&start)) pcArenaLog("online session not started");
 }
 
-/* A versus or mirror request's party: wholly "current" (the game's party now), "new" (a new game's Fei and Citan)
+/* A versus, practice or mirror request's party: "current" (the game's party now), "new" (a new game's Fei and Citan)
  * or one to three character ids, a[.b[.c]] (matchStart checks who they are). 0: none of these. */
 static int envPartyWord(const char* word, int party[3]) {
     party[0] = 0;
@@ -1599,7 +1622,8 @@ static void envMatch(void) {
     /* ,arena=<n>: a mirror match's or party vs party's stage n (one of the
      * list's), else the setting's */
     int stage = pcArenaStageSetting();
-    char* field = strstr(what, ",arena=");
+    int practice = strncmp(what, "practice,", 9) == 0;
+    char* field = practice ? NULL : strstr(what, ",arena=");
     if (field != NULL) {
         int n = atoi(field + 7);
         char* rest = strchr(field + 1, ',');
@@ -1670,8 +1694,15 @@ static void envMatch(void) {
             c = VERSUS_MIRROR_CONFIG;
             end = 6;
         }
-        if (kind == ARENA_MATCH_VERSUS && sscanf(what, "versus,%d,%d%n", &t, &c, &end) < 2) {
+        if (practice) {
+            sscanf(what, "practice,%9d,%9d%n", &t, &c, &end);
+            if (what[end] && what[end] != ',') end = 0;
+        } else if (kind == ARENA_MATCH_VERSUS) {
+            sscanf(what, "versus,%d,%d%n", &t, &c, &end);
+        }
+        if (!end) {
             fprintf(stderr, "arena: XG_ARENA_MATCH: expected <vblank>:battling, <vblank>:versus,T,C[,party], "
+                            "<vblank>:practice,T,C[,party], "
                             "<vblank>:mirror[,party][,arena=N] or <vblank>:party,<save>,<save>[,arena=N]\n");
         } else {
             const char* how = what[end] == ',' ? what + end + 1 : "current"; /* all that follows the comma */
@@ -1679,8 +1710,8 @@ static void envMatch(void) {
             if (!envPartyWord(how, party)) {
                 fprintf(stderr, "arena: XG_ARENA_MATCH: the party '%.40s' is not current, new or one to three character "
                                 "ids, a[.b[.c]]\n", how);
-            } else if (!matchStart(kind, t, c, party, fromSave, stage, NULL)) {
-                fprintf(stderr, "arena: XG_ARENA_MATCH: no such match: versus,<table 0..252>,<config 0..15> or mirror, "
+            } else if (!matchStart(kind, t, c, party, fromSave, stage, NULL, practice)) {
+                fprintf(stderr, "arena: XG_ARENA_MATCH: no such match: versus or practice,<table 0..252>,<config 0..15> or mirror, "
                                 "with characters 0..10, none of them twice\n");
             }
         }

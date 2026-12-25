@@ -561,7 +561,7 @@ system/memory.c pcScratchpad state the PS1 scratchpad (include/common.h PSX_SCRA
 system/memory.c pristineData host pristine module data, the copy's place
 system/memory.c savedModule state the gear shop's copy of field_mecha
 system/memory.c savedModuleOnHeap host pristine module data, the copy's place
-system/minigame.c * host environment (XG_MINIGAME_END), taken once: a harness asks for a match's end
+system/minigame.c * host the local player's mark (display point and vblank) and the harness's XG_MINIGAME_END
 system/mouse.c * host live mouse input (cleared on load)
 system/mouse_battle.c seen derived actors seen: cleared on load
 system/net.c * host networking (netplay)

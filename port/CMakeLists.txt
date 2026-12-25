@@ -96,6 +96,26 @@ if(XG_DIST)
     endforeach()
 endif()
 
+# XG_SHARED_OBJECTS: for a development build through a compile cache that several checkouts share
+# (ccache with a base_dir: it gives the compiler the sources' names from the build folder). The
+# build folder is the one absolute name left in an object's debug information, and an object from
+# another checkout would name that one's: the state schema tells an executable's two engines apart
+# by it. So it is named from the repository, the same in every checkout, and ccache counts it so.
+# At GCC's link too, as above. OFF, the cache must tell the folders apart (ccache's hash_dir).
+option(XG_SHARED_OBJECTS "the debug information names the build folder from the repository (a compile cache shared by checkouts)" OFF)
+set(XG_COMPILED_IN "${CMAKE_BINARY_DIR}")
+if(XG_SHARED_OBJECTS AND NOT XG_DIST)
+    get_filename_component(xg_shared_root "${XG_ROOT}" REALPATH)
+    get_filename_component(xg_shared_build "${CMAKE_BINARY_DIR}" REALPATH)
+    file(RELATIVE_PATH XG_COMPILED_IN "${xg_shared_root}" "${xg_shared_build}")
+    foreach(folder IN ITEMS "${CMAKE_BINARY_DIR}" "${xg_shared_build}")
+        add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fdebug-prefix-map=${folder}=${XG_COMPILED_IN}>")
+        if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+            add_link_options("-fdebug-prefix-map=${folder}=${XG_COMPILED_IN}")
+        endif()
+    endforeach()
+endif()
+
 # XG_TEST_HOOKS: the test hooks, the environment switches only the tests ask for (class test in
 # port/src/system/env_switches.txt: faults and fixtures). Read through env.h's envTest accessors,
 # which a build without them reads as unset without looking: the code behind them goes. Never in
@@ -772,8 +792,8 @@ xg_port_test(stallwatchtest src/system/test/stallwatchtest.c PORT src/system/sta
     LIBS SDL3::SDL3 m)
 # A run's log file and a crash's lines in it (crashlog.c, xg-ev49y): runs of the test itself that crash on each kind
 # of stack and thread. Exported names are not needed: the executable's own symbol table names its functions.
-xg_port_test(crashlogtest src/system/test/crashlogtest.c PORT src/system/crashlog.c src/system/runlog.c
-    src/system/symbols.c src/system/gamestack.c LIBS SDL3::SDL3)
+xg_port_test(crashlogtest src/system/test/crashlogtest.c PORT src/system/crashlog.c src/system/logaddress.c
+    src/system/runlog.c src/system/symbols.c src/system/gamestack.c LIBS SDL3::SDL3)
 # The safe-point audit's count (safeaudit.c, xg-4htah): a stretch past SAFE_WAIT counted when parks come every
 # 2nd or 3rd vblank, and measured in vblanks before the first safe point; its own report, no clock.
 xg_port_test(safeaudittest src/system/test/safeaudittest.c PORT src/system/safeaudit.c)
@@ -1273,8 +1293,11 @@ xg_port_test(gameplay_worldmapexitlookuptest src/system/test/worldmapexitlookupt
 
 # Cheats: the settings, and the battle's side (damage, EP and fuel, costs, knock-out statuses); the
 # combat test below links its hooks too.
-xg_gameplay_code(gameplay_cheats_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/cheats.c")
+xg_gameplay_code(gameplay_cheats_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/cheats.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/game/battle/practice.c")
 xg_gameplay_test(gameplay_cheatstest SOURCES src/game/battle/test/cheatstest.c GAME gameplay_cheats_code)
+xg_gameplay_test(gameplay_practicetest SOURCES src/game/battle/test/practicetest.c
+    $<TARGET_OBJECTS:gameplay_cheats_code>)
 
 # Perfect Works Build's battle rules (port/src/game/battle/pwb_*.c): the battle's C calls them, so the tests that
 # link the battle's C link them and the switchboard too (port/src/system/perfectworks.c).
@@ -2097,9 +2120,10 @@ if(XG_SHARED)
         # through their descriptors (/proc/self/fd/N): port/src/system/android.c.
         target_link_options(xenogears_game PRIVATE -Wl,--wrap=fopen)
         # It tells the discs in a .chd or .pbp apart as the game reads them (container.c).
-        # Its run's log file: src/system/runlog.c, with the runs before kept by android/loader/runlog.c.
+        # Its run's log file: src/system/runlog.c, with the runs before kept by android/loader/runlog.c, and
+        # without the addresses that src/system/logaddress.c finds.
         add_library(xgloader SHARED android/loader/xgloader.c android/loader/runlog.c src/system/runlog.c
-            src/cd/container.c third_party/puff/puff.c ${XG_CHDR_SOURCES})
+            src/system/logaddress.c src/cd/container.c third_party/puff/puff.c ${XG_CHDR_SOURCES})
         target_include_directories(xgloader PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
         target_link_libraries(xgloader PRIVATE SDL3::SDL3 log dl)
     else()
@@ -2212,8 +2236,11 @@ if(XG_STATE_SCHEMA)
         # stateportable.c looks for), both beside the executable. In a build to hand out the
         # debug information calls the two folders build and build/enhanced (XG_DIST_BUILD_NAME).
         set(XG_OTHER_STATE_SCHEMA_FILE "xenogears-enhanced.xgschema")
-        set(xg_schema_own_dir "${CMAKE_BINARY_DIR}")
+        set(xg_schema_own_dir "${XG_COMPILED_IN}")
         set(xg_schema_other_dir "${XG_OTHER_BUILD}")
+        if(XG_SHARED_OBJECTS)
+            set(xg_schema_other_dir "${XG_COMPILED_IN}/enhanced")
+        endif()
         if(XG_DIST)
             set(xg_schema_own_dir "${XG_DIST_BUILD_NAME}")
             set(xg_schema_other_dir "${XG_DIST_BUILD_NAME}/enhanced")
@@ -2228,7 +2255,7 @@ if(XG_STATE_SCHEMA)
                 list(GET xg_jp 0 xg_jp_dir)
                 list(GET xg_jp 1 xg_jp_part)
                 list(GET xg_jp 2 xg_jp_name)
-                set(xg_jp_comp "${CMAKE_BINARY_DIR}/${xg_jp_dir}")
+                set(xg_jp_comp "${XG_COMPILED_IN}/${xg_jp_dir}")
                 if(XG_DIST)
                     set(xg_jp_comp "${XG_DIST_BUILD_NAME}/${xg_jp_dir}")
                 endif()

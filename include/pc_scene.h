@@ -51,6 +51,12 @@ void pcSceneView(const short rotation[3][3], const int translation[3], int scree
  * with the old room still drawn, and that scene stays the old room's. */
 void pcSceneLoaded(void);
 
+/* This packet belongs to the scene's flat backdrop, though the GTE placed it
+ * (a battle's clouds, a grid laid close round the camera): its depth is its
+ * slot's, behind everything, and not its corners'. Call it for each such
+ * packet in the frame, before the table is drawn. */
+void pcSceneBackdrop(void* prim);
+
 /* An actor's ground point in room coordinates, where the game lays its
  * shadow under it: the shadows lay the actor's sprite on the ground from
  * there. Call it for each such actor in the frame, before pcSceneDepth. */

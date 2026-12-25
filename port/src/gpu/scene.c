@@ -482,8 +482,8 @@ static void load(void) {
                                    "its edges, in fields and on the world map (the Enhanced engine)");
     sc.tiltShift = levelOf("tilt_shift");
     settingsDescribe("light_shafts", "light_shafts: off (default), subtle, medium or strong: light spilling in shafts "
-                                     "from windows, openings and the sky, and soft sunbeams, in fields and on the "
-                                     "world map (the Enhanced engine)");
+                                     "from windows and openings, and soft sunbeams, in rooms, woods and towns (the "
+                                     "Enhanced engine)");
     sc.shafts = levelOf("light_shafts");
     settingsDescribe("cloud_shadows", "cloud_shadows: off (default), subtle, medium or strong: the soft shadows of "
                                       "clouds drifting over the ground, on the world map and in fields outdoors (the "
@@ -842,8 +842,9 @@ static void params(SceneParams* p) {
     int vignette = sceneVignette();
     /* Particles: fields, battles and the world map (xg-rgcf.5.11), not Battling. */
     int particles = sc.place == PC_SCENE_BATTLING ? 0 : sceneParticles();
-    /* Light shafts: fields and the world map (xg-rgcf.5.16). */
-    int shafts = sc.place == PC_SCENE_FIELD || sc.place == PC_SCENE_WORLDMAP ? sceneLightShafts() : 0;
+    /* Light shafts: fields (xg-rgcf.5.16), but not those under the wide open sky, nor the world map
+     * (xg-rgcf.5.47). */
+    int shafts = sc.place == PC_SCENE_FIELD && !fieldOpenSky(sc.sunRoomId) ? sceneLightShafts() : 0;
     /* Cloud shadows: the world map, and the fields outdoors (xg-rgcf.5.17;
      * a field's room is its number, pcSceneView). */
     int outdoors = sc.place == PC_SCENE_WORLDMAP || (sc.place == PC_SCENE_FIELD && fieldOutdoors(sc.sunRoomId));
@@ -868,8 +869,11 @@ static void params(SceneParams* p) {
      * walkways the fill is the sky, as blue as a sea (xg-hya0). */
     int glintSea = sc.place == PC_SCENE_WORLDMAP ||
                    (sc.place == PC_SCENE_FIELD && fieldOutdoors(sc.sunRoomId) && !fieldNoSea(sc.sunRoomId));
-    /* The sky keeps its colour: fields outdoors (xg-rgcf.5.34). */
-    int keepSky = sc.place == PC_SCENE_FIELD && fieldOutdoors(sc.sunRoomId) ? fieldPainted(sc.sunRoomId) ? 2 : 1 : 0;
+    /* The sky keeps its colour: fields outdoors (xg-rgcf.5.34), and battles, where it is the flat backdrop in the
+     * table's farthest slot (that slot's depth, less one slot). */
+    int keepSky = 0;
+    if (sc.place == PC_SCENE_FIELD && fieldOutdoors(sc.sunRoomId)) keepSky = fieldPainted(sc.sunRoomId) ? 2 : 1;
+    if (sc.place == PC_SCENE_BATTLE) keepSky = (sc.count[0] - 2) * sc.zPerSlot;
     if (!lighting && !glow && !shadows && !fog && !grade && !particles && !vignette && !shafts && !clouds && !glare &&
         !sheen && !glints)
         return;
@@ -903,7 +907,6 @@ static void params(SceneParams* p) {
     l->keepSky = keepSky;
     l->glintDensity = glintDensity[glints];
     l->surfaceTime = (float)(hwVSyncCount() % 216000u) / 60.0f; /* seconds, over an hour that repeats */
-    if (glints) memcpy(l->roomTrans, sc.trans, sizeof(l->roomTrans)); /* the water's plane is fixed in the room */
     /* Keep contrast: this frame is measured, and shown with the line so far. */
     int keep = sceneContrastKeep();
     uint32_t rangeNow = hwVSyncCount();
@@ -944,7 +947,6 @@ static void params(SceneParams* p) {
         l->flickerTime = (float)(hwVSyncCount() % 216000u) / 60.0f;
         l->flickerSpeed = FLICKER_SPEED;
         l->flickerIrregular = FLICKER_IRREGULAR;
-        memcpy(l->roomTrans, sc.trans, sizeof(l->roomTrans));
     }
     if (clouds) {
         /* A cloud's size from the focus as the room starts (CLOUD_SETTLE),
@@ -963,7 +965,6 @@ static void params(SceneParams* p) {
         l->cloudDrift[0] = (float)fmod(seconds * CLOUD_DRIFT_ALONG, CLOUD_PERIOD);
         l->cloudDrift[1] = (float)fmod(seconds * CLOUD_DRIFT_ACROSS, CLOUD_PERIOD);
         l->cloudFar = sc.place == PC_SCENE_FIELD; /* a field's far backdrop is a painting */
-        memcpy(l->roomTrans, sc.trans, sizeof(l->roomTrans));
     }
     if (sc.sunSet) {
         /* The room's sun in this frame's view. */
@@ -1011,8 +1012,6 @@ static void params(SceneParams* p) {
         /* Seconds, over an hour that repeats (a float keeps them fine). */
         l->particleTime = (float)(hwVSyncCount() % 216000u) / 60.0f;
         l->particleBox = sc.particleBox;
-        memcpy(l->roomRot, sc.rot, sizeof(l->roomRot));
-        memcpy(l->roomTrans, sc.trans, sizeof(l->roomTrans));
         l->blurBand = d->band;
         l->blurGain = d->gain;
         l->blurRadius = d->radius;
@@ -1020,6 +1019,10 @@ static void params(SceneParams* p) {
         l->blurTiltHidden = d->tiltHidden;
     }
     memcpy(l->up, sc.up, sizeof(l->up));
+    /* The room in this view: the clouds' shadows, the water's glints, the firelight's rhythm and the particles keep
+     * their places in it. In every lit scene, so a picture between two (vk_interpolation.c) can move it. */
+    memcpy(l->roomRot, sc.rot, sizeof(l->roomRot));
+    memcpy(l->roomTrans, sc.trans, sizeof(l->roomTrans));
     l->screenZ = sc.screenZ;
     l->centerX = sc.centerX;
     l->centerY = sc.centerY;

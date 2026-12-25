@@ -37,6 +37,8 @@ u16 computeGearBattleDamageSub1(void);
 s16 computeBattleDamageSub1(void);
 void computeBattleDamageSub3(u16*, u16*, s8*);
 void spendBillyAmmo(void);
+static int practice;
+int pcArenaPractice(void) { return practice; }
 void initPartyBattleStats(void);
 void backupEquipment(u8, u8);
 void restoreEquipment(u8, u8);
@@ -1202,6 +1204,11 @@ static int testBilly(void) {
                 memset(&gameState.m22B8_ammoCounts, 0, sizeof(gameState.m22B8_ammoCounts));
                 gameStateAmmoByWeaponItem[50] = gameStateAmmoByWeaponItem[57] = empty ? 0 : 7;
                 pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index = command;
+                practice = 1;
+                spendBillyAmmo();
+                CHECK(gameStateAmmoByWeaponItem[50] == (empty ? 0 : 7));
+                CHECK(gameStateAmmoByWeaponItem[57] == (empty ? 0 : 7));
+                practice = 0;
                 spendBillyAmmo();
                 CHECK(gameStateAmmoByWeaponItem[50] == (empty ? 0 : command < 4 || command >= 7 ? 6 : 7));
                 CHECK(gameStateAmmoByWeaponItem[57] == (empty ? 0 : command >= 6 ? 6 : 7));

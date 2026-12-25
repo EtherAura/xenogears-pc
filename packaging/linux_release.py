@@ -24,14 +24,21 @@ the install rules of port/cmake/deb.cmake:
 
 That build makes one executable, which holds both engines and starts the one
 the player's settings name, and one state schema per engine; no second build
-is installed over it. The stage must hold exactly these files, and the folders
-they are in, nothing else:
+is installed over it. There are two kinds of it, and the CMakeCache.txt of
+--build says which (XG_BOTH_RELEASES, on or off as CMake's if(<variable>)
+reads it; absent is off): a build of one release, US or Japanese, or, with
+-DXG_BOTH_RELEASES=ON, the four-part build, the US build whose one executable
+holds both engines of both releases. The stage and the payload audit must be
+that kind's. The stage must hold exactly these files, and the folders they are
+in, nothing else:
 
   bin/xenogears                                    required, the executable with both engines
   share/applications/xenogears.desktop             required, its desktop entry
   share/icons/hicolor/scalable/apps/xenogears.svg  required, its icon
   share/xenogears-pc/xenogears.xgschema            required, the Original engine's state schema
   share/xenogears-pc/xenogears-enhanced.xgschema   required, the Enhanced engine's state schema
+  share/xenogears-pc/xenogears-jp.xgschema         required of a four-part build, refused of any other:
+  share/xenogears-pc/xenogears-enhanced-jp.xgschema  the Japanese release's two (the two above are the US one's)
   share/doc/xenogears-pc/COPYING                   required
   share/doc/xenogears-pc/LICENSE-Jukebox-font.txt  required
   share/doc/xenogears-pc/LICENSE-imgui.txt         required
@@ -56,17 +63,18 @@ version= and release= pair for a day release. The tarball replaces that file.
 
 The executable must be an x86-64 ELF executable (not a shared library or an
 object) with its owner's execute bit set; each licence, the desktop entry and
-the icon must be UTF-8 text. Each of the two state schemas (port/CMakeLists.txt
-XG_STATE_SCHEMA: what lets a slot saved by one version of the port load in
-another; each engine reads its own, and both describe the one executable) must
-be in the packed form the game reads ("XGSCHEMA") and pass this checkout's
-tools/state_schema.py --verify --stripped against the executable's bytes, one
-run per schema: read from that image (its identity), no path of the build
-machine in it, and the executable without debug information (the install's
---strip). The install makes no symbolic links, so the stage may hold none
-(inside or out of it), nor any other kind of special file, nor anything that
-looks like the game's data or a player's files (disc images, PS-X EXE headers,
-CD sectors, memory cards, saves, settings.ini). Nothing of the game is ever
+the icon must be UTF-8 text. Each of the two or four state schemas
+(port/CMakeLists.txt XG_STATE_SCHEMA: what lets a slot saved by one version of
+the port load in another; each engine of each release reads its own, and all
+describe the one executable) must be in the packed form the game reads
+("XGSCHEMA") and pass this checkout's tools/state_schema.py --verify
+--stripped against the executable's bytes, one run per schema: read from that
+image (its identity), no path of the build machine in it, and the executable
+without debug information (the install's --strip). The install makes no
+symbolic links, so the stage may hold none (inside or out of it), nor any other
+kind of special file, nor anything that looks like the game's data or a
+player's files (disc images, PS-X EXE headers, CD sectors, memory cards, saves,
+settings.ini). Nothing of the game is ever
 packaged: the port reads the player's own disc.
 
 The tarball holds one folder, xenogears-pc-<version>-linux-x86_64/, and under
@@ -97,27 +105,35 @@ executable was linked in: the build of both engines, which builds the Enhanced
 engine in its enhanced/ folder. The auditor reads the objects of both to say
 where a run of the game's bytes comes from. Its CMakeCache.txt must name --ver
 and XG_ENGINE both, and enhanced/CMakeCache.txt in it --ver and XG_ENGINE
-enhanced; a build of one engine is refused. The executable passes only when
-the auditor exits 0, leaves stderr empty and prints exactly two lines to stdout:
-the heading, naming this copy, the version, that it holds both engines and the
-number of module images it read, and one "payload ok" line with no run in a
-failing category, no path of the build machine and no "not a build to hand out".
-Any other exit, output, a time-out or a launch error is a refusal. The auditor's
-own lines are relayed without the bytes it found, the build machine's paths it
-found, the build folder or the checkout's folder.
+enhanced; a build of one engine is refused. A four-part build also builds the
+Japanese release's two engines, in its jp/ and jp-enhanced/ folders: the
+CMakeCache.txt of each must name JP and XG_ENGINE original or enhanced. It is
+the US build, so its --ver is us; --ver jp with it is refused. The executable
+passes only when the auditor exits 0, leaves stderr empty and prints exactly
+two lines to stdout: the heading, naming this copy, the version, that it holds
+both engines ("US, both engines", or of a four-part build "US and JP, both
+engines of both releases"; either one for the other kind of build is refused)
+and the number of module images it read, and one "payload ok" line with no run
+in a failing category, no path of the build machine and no "not a build to
+hand out". Any other exit, output, a time-out or a launch error is a refusal.
+The auditor's own lines are relayed without the bytes it found, the build
+machine's paths it found, the build folder or the checkout's folder.
 
 The module images are the player's own, extracted by tools/extract.py into the
-checkout's disc folder for <ver>. To detect changes, the packaging helper
-fingerprints the raw module image files before the audit and again after a
-successful audit. It reads each image in full both times and compares the
-SHA-256 digests. If any differ, it refuses to package the executable. It checks
-the auditor, its modules, its allowance file and the module list the same way.
+checkout's disc folder for <ver>; of a four-part build, both releases' images,
+each in its own folder, are read and required. To detect changes, the
+packaging helper fingerprints the raw module image files before the audit and
+again after a successful audit. It reads each image in full both times and
+compares the SHA-256 digests. If any differ, it refuses to package the
+executable. It checks the auditor, its modules, its allowance file and the
+module list the same way.
 The auditor scans the executable for matching module payload bytes.
 To catch a partial extraction, the helper reads the same one-line {name: ...}
 entries in config/<ver>/disc.yaml as the auditor (main is the .exe, the others
-.bin). It rejects an empty list, malformed or duplicate entries, and missing
-or empty images before the audit. The auditor's heading must report the same
-number of images as the helper counted.
+.bin), of a four-part build in both releases' lists. It rejects an empty list,
+malformed or duplicate entries, and missing or empty images before the audit.
+The auditor's heading must report the same number of images as the helper
+counted, of a four-part build the two lists' sum.
 
 What the audit is not. It finds runs of 16 bytes or more of the module images
 (as the game loads them) in the executable: not shorter or transformed
@@ -165,6 +181,7 @@ import sys
 import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 PACKAGE = "xenogears-pc"
 ARCH = "x86_64"
@@ -182,8 +199,10 @@ LICENCES = {f"{DOC}/COPYING": True, f"{DOC}/LICENSE-Jukebox-font.txt": True, f"{
 RELEASE = "share/xenogears-pc/release.txt"  # what the in-app updater reads (port/src/system/release.h)
 # The executable's two state schemas (port/CMakeLists.txt XG_STATE_SCHEMA), the Original engine's and the Enhanced
 # engine's, where the installed game reads them (port/src/system/stateportable.c: each engine looks for its own
-# in <prefix>/share/xenogears-pc). Both are required and both describe the one executable.
+# in <prefix>/share/xenogears-pc). Both are required and both describe the one executable. A four-part build
+# (XG_BOTH_RELEASES) installs the Japanese release's two beside them (port/cmake/deb.cmake), of the same executable.
 SCHEMAS = ("share/xenogears-pc/xenogears.xgschema", "share/xenogears-pc/xenogears-enhanced.xgschema")
+JP_SCHEMAS = ("share/xenogears-pc/xenogears-jp.xgschema", "share/xenogears-pc/xenogears-enhanced-jp.xgschema")
 SCHEMA_MAGIC = b"XGSCHEMA"
 RELEASE_MAX = 4096  # bytes: the port reads no longer file
 FOLDERS = ("bin", "share", "share/applications", "share/doc", DOC, "share/icons", "share/icons/hicolor",
@@ -208,6 +227,8 @@ AUDITOR_FILES = (AUDITOR, CHECKOUT / "tools" / "payload_pe.py", CHECKOUT / "tool
 VERSIONS = ("us", "jp")
 ENGINE = "both"             # the build's XG_ENGINE: the one executable holds both engines
 ENGINE_INSIDE = "enhanced"  # and that of the build inside it, <build>/enhanced, which builds the Enhanced engine
+# A four-part build has two more inside it, the Japanese release's engines (port/CMakeLists.txt): folder, XG_ENGINE.
+JP_INSIDE = (("jp", "original"), ("jp-enhanced", "enhanced"))
 AUDIT_TIMEOUT = 3600  # seconds
 SCHEMA_TOOL = CHECKOUT / "tools" / "state_schema.py"  # its --verify (with the modules it imports beside it)
 SCHEMA_TOOL_FILES = (SCHEMA_TOOL, CHECKOUT / "tools" / "statecheck.py", CHECKOUT / "tools" / "statecanon.py",
@@ -217,9 +238,10 @@ AUDIT_MIN_RUN = 16    # the auditor's shortest run (its default; no other is ask
 IMAGE_ENTRY = re.compile(r"\{name:\s*(\w+),([^}]*)\}")  # a module of disc.yaml, as the auditor reads it
 NAME_KEY = re.compile(r"\bname\s*:")                    # a module entry of any form
 # (the auditor's heading says ", both engines" when it audits the executable as one that holds both: each engine's
-# half of the image with that engine's own objects)
-AUDIT_HEADING = re.compile(r"retail module data in (.+) \((US|JP)(, both engines)?\): ([0-9]+) module images, "
-                           r"runs of >= ([0-9]+) bytes")
+# half of the image with that engine's own objects; and "US and JP, both engines of both releases" when it audits
+# four parts so, against both releases' module images)
+AUDIT_HEADING = re.compile(r"retail module data in (.+) \((US|JP|US and JP)(, both engines(?: of both releases)?)?\): "
+                           r"([0-9]+) module images, runs of >= ([0-9]+) bytes")
 AUDIT_OK = re.compile(r"payload ok: generated 0 runs/0 bytes, port 0/0, other 0/0; library 0/0; "
                       r"allowed [0-9]+/[0-9]+, symbol names [0-9]+/[0-9]+, src \(game C's own data\) 0/0")
 HEX_RUN = re.compile(r"[0-9A-Fa-f]{16,}")
@@ -228,6 +250,43 @@ BUILD_PATH_LINE = re.compile(r"(\s*build path\s+[0-9]+ places)\s.*")  # the audi
 
 class ReleaseError(Exception):
     pass
+
+
+class Holds(NamedTuple):
+    """What a build's one executable holds, and so what its stage, its build and its payload audit must show."""
+    both_releases: bool        # the four-part build: the US build with XG_BOTH_RELEASES on
+    engines: str               # the auditor's heading says "(<releases>, <engines>)"
+    schemas: tuple[str, ...]   # its state schemas in the stage, one per engine of each release
+    schemas_text: str          # the same in a message
+    build_text: str            # and its build
+
+    def releases(self, ver: str) -> tuple[str, ...]:
+        """The releases it holds, of a build given as --ver ver: whose module images its audit reads."""
+        return VERSIONS if self.both_releases else (ver,)
+
+    def heading(self, ver: str) -> str:
+        """The releases as the auditor's heading names them: "US", "JP" or "US and JP"."""
+        return " and ".join(release.upper() for release in self.releases(ver))
+
+
+ONE_RELEASE = Holds(False, "both engines", SCHEMAS, "two state schemas", "both engines, -DXG_ENGINE=both")
+FOUR_PART = Holds(True, "both engines of both releases", SCHEMAS + JP_SCHEMAS, "four state schemas",
+                  "both engines of both releases, -DXG_ENGINE=both -DXG_BOTH_RELEASES=ON")
+
+
+def cmake_bool(value: str) -> bool:
+    """Test a cache value as CMake does in if(<variable>)."""
+    return not (value == "NOTFOUND" or value.endswith("-NOTFOUND")
+                or (value.isascii() and value.upper() in {"", "0", "OFF", "NO", "FALSE", "N", "IGNORE"}))
+
+
+def executable_holds(build: Path) -> Holds:
+    """One release or four parts, by XG_BOTH_RELEASES in the build's CMakeCache.txt (absent is off; what else that
+    cache must say, and that there is one, audit_build checks)."""
+    cache = build / "CMakeCache.txt"
+    text = cache.read_text(encoding="utf-8", errors="replace") if cache.is_file() else ""
+    found = re.search(r"^XG_BOTH_RELEASES:\w+=(.*)$", text, re.M)
+    return FOUR_PART if found is not None and cmake_bool(found.group(1).strip()) else ONE_RELEASE
 
 
 def load_release_version():
@@ -328,8 +387,9 @@ def check_game_data(data: bytes, rel: str) -> None:
         raise ReleaseError(f"stage: {rel} holds PlayStation executable or CD data; a release holds none")
 
 
-def read_stage(stage: Path) -> list[dict]:
-    """Every file of the stage (name, bytes, SHA-256, kind), checked; sorted by name."""
+def read_stage(stage: Path, holds: Holds = ONE_RELEASE) -> list[dict]:
+    """Every file of the stage (name, bytes, SHA-256, kind), checked as the stage of a build of that kind; sorted
+    by name."""
     if stage.is_symlink() or not stage.is_dir():
         raise ReleaseError(f"--stage {stage}: not a folder")
     files = []
@@ -354,10 +414,13 @@ def read_stage(stage: Path) -> list[dict]:
                 raise ReleaseError(f"stage: {rel} belongs to an executable of the Enhanced engine alone; a release "
                                    f"holds one executable, {EXECUTABLE}, with both engines in it (a build with "
                                    "-DXG_ENGINE=both, installed into a new folder)")
-            if rel not in (EXECUTABLE, DESKTOP, ICON, RELEASE) and rel not in LICENCES and rel not in SCHEMAS:
+            if rel in JP_SCHEMAS and rel not in holds.schemas:
+                raise ReleaseError(f"stage: {rel} belongs to an executable of both releases; this build's executable "
+                                   "holds one release alone (its XG_BOTH_RELEASES is not on)")
+            if rel not in (EXECUTABLE, DESKTOP, ICON, RELEASE) and rel not in LICENCES and rel not in holds.schemas:
                 raise ReleaseError(f"stage: {rel} is not a file the port's install makes (only {EXECUTABLE}, "
-                                   f"the licences in {DOC}, {ICON}, {DESKTOP}, {RELEASE} and the executable's two "
-                                   "state schemas)")
+                                   f"the licences in {DOC}, {ICON}, {DESKTOP}, {RELEASE} and the executable's "
+                                   f"{holds.schemas_text})")
             data = path.read_bytes()
             check_game_data(data, rel)
             if rel == EXECUTABLE:
@@ -366,7 +429,7 @@ def read_stage(stage: Path) -> list[dict]:
                     raise ReleaseError(f"stage: {rel} is not executable")
             elif rel == RELEASE:
                 check_release_file(data, rel)
-            elif rel in SCHEMAS:
+            elif rel in holds.schemas:
                 if data[:8] != SCHEMA_MAGIC or len(data) < 16:
                     raise ReleaseError(f"stage: {rel} is not a state schema in its packed form (XGSCHEMA)")
             else:
@@ -374,17 +437,18 @@ def read_stage(stage: Path) -> list[dict]:
             files.append({"rel": rel, "data": data, "sha256": hashlib.sha256(data).hexdigest(),
                           "mode": EXE_MODE if rel == EXECUTABLE else FILE_MODE})
     present = {f["rel"] for f in files}
-    need = [EXECUTABLE, DESKTOP, ICON, *(n for n, required in LICENCES.items() if required), *SCHEMAS]
+    need = [EXECUTABLE, DESKTOP, ICON, *(n for n, required in LICENCES.items() if required), *holds.schemas]
     missing = [n for n in need if n not in present]
     if missing:
-        schemas = ", which installs the state schema of each engine" if any(n in SCHEMAS for n in missing) else ""
+        each = "each engine of each release" if holds.both_releases else "each engine"
+        schemas = f", which installs the state schema of {each}" if any(n in holds.schemas for n in missing) else ""
         raise ReleaseError(f"stage: no {', '.join(missing)} (not a cmake --install of the port's Linux build of "
-                           f"both engines, -DXG_ENGINE=both{schemas})")
+                           f"{holds.build_text}{schemas})")
     return sorted(files, key=lambda f: f["rel"])
 
 
-def unchanged(stage: Path, files: list[dict]) -> None:
-    again = read_stage(stage)
+def unchanged(stage: Path, files: list[dict], holds: Holds = ONE_RELEASE) -> None:
+    again = read_stage(stage, holds)
     if [(f["rel"], f["sha256"], f["mode"]) for f in again] != [(f["rel"], f["sha256"], f["mode"]) for f in files]:
         raise ReleaseError(f"--stage {stage} changed while it was packaged")
 
@@ -433,22 +497,35 @@ def fingerprint(paths: list[Path]) -> list[tuple[str, str]]:
     return out
 
 
-def audit_build(build: Path, ver: str) -> Path:
-    """The configured CMake build folder of the staged executable, absolute: a build of both engines. Its cache
-    names ver and XG_ENGINE both; the cache of the build inside it (enhanced/, the Enhanced engine's) names ver and
-    XG_ENGINE enhanced."""
+def audit_build(build: Path, ver: str, holds: Holds = ONE_RELEASE) -> Path:
+    """The configured CMake build folder of the staged executable, absolute: a build of both engines, of that kind.
+    Its cache names ver and XG_ENGINE both; the cache of the build inside it (enhanced/, the Enhanced engine's)
+    names ver and XG_ENGINE enhanced. Of a four-part build ver is us, and the caches of the two more inside it
+    (jp/ and jp-enhanced/, the Japanese release's engines) name JP and XG_ENGINE original and enhanced."""
     build = Path(os.path.abspath(build))
-    for folder, engine, what in ((build, ENGINE, "its"), (build / "enhanced", ENGINE_INSIDE, "its enhanced/")):
+    if executable_holds(build) != holds:
+        raise ReleaseError(f"the build of {EXECUTABLE}, {build}: its XG_BOTH_RELEASES is "
+                           + ("not on: a build of one release, not of both" if holds.both_releases else
+                              "on: a build of both releases, not of one") + "; nothing written")
+    if holds.both_releases and ver != "us":
+        raise ReleaseError(f"--ver {ver}: the build of {EXECUTABLE}, {build}, holds both releases (its "
+                           "XG_BOTH_RELEASES is on) and is the US build, --ver us; nothing written")
+    builds = [(build, ver, ENGINE, "both engines"), (build / "enhanced", ver, ENGINE_INSIDE, "the Enhanced engine")]
+    if holds.both_releases:
+        builds += [(build / name, "jp", engine, f"the Japanese release's {engine.capitalize()} engine")
+                   for name, engine in JP_INSIDE]
+    for folder, version, engine, whose in builds:
+        what = "its" if folder == build else f"its {folder.name}/"
         cache = folder / "CMakeCache.txt"
         if not cache.is_file() or not (folder / "CMakeFiles").is_dir():
             if folder != build:
-                raise ReleaseError(f"the build of {EXECUTABLE}, {build}: no configured build of the Enhanced engine "
-                                   "in its enhanced/ folder (no CMakeCache.txt and CMakeFiles there): not a build "
-                                   "of both engines, -DXG_ENGINE=both, that was built; nothing written")
+                raise ReleaseError(f"the build of {EXECUTABLE}, {build}: no configured build of {whose} in {what} "
+                                   "folder (no CMakeCache.txt and CMakeFiles there): not a build of "
+                                   f"{holds.build_text}, that was built; nothing written")
             raise ReleaseError(f"the build of {EXECUTABLE}, {build}: not a configured CMake build folder "
                                "(no CMakeCache.txt and CMakeFiles); nothing written")
         text = cache.read_text(encoding="utf-8", errors="replace")
-        for key, want in (("XG_VERSION", ver), ("XG_ENGINE", engine)):
+        for key, want in (("XG_VERSION", version), ("XG_ENGINE", engine)):
             found = re.search(rf"^{key}:\w+=(\w+)\s*$", text, re.M)
             if found is None or found.group(1).lower() != want:
                 one = (f" (a release's executable holds both engines: configure its build with -DXG_ENGINE={ENGINE})"
@@ -478,8 +555,9 @@ def stop(proc: subprocess.Popen) -> None:
         pass
 
 
-def audit_executable(f: dict, build: Path, ver: str, images: int, scratch: Path) -> str:
-    """The auditor's verdict on the executable's bytes: its "payload ok" line, or ReleaseError."""
+def audit_executable(f: dict, build: Path, ver: str, images: int, scratch: Path, holds: Holds = ONE_RELEASE) -> str:
+    """The auditor's verdict on the executable's bytes, audited as an executable of that kind: its "payload ok"
+    line, or ReleaseError."""
     rel = f["rel"]
     copy = scratch / PurePosixPath(rel).name
     copy.write_bytes(f["data"])
@@ -509,10 +587,10 @@ def audit_executable(f: dict, build: Path, ver: str, images: int, scratch: Path)
         why = f"the auditor exited {proc.returncode}"
     elif heading is None:
         why = "the auditor's output has no heading"
-    elif heading.group(1) != str(copy) or heading.group(2) != ver.upper():
-        why = "the auditor's heading names another executable or version"
-    elif heading.group(3) is None:
-        why = "the auditor did not audit it as an executable with both engines"
+    elif heading.group(1) != str(copy) or heading.group(2) != holds.heading(ver):
+        why = f"the auditor's heading names another executable or version, not this one and {holds.heading(ver)}"
+    elif heading.group(3) != f", {holds.engines}":
+        why = f"the auditor did not audit it as an executable with {holds.engines}"
     elif int(heading.group(4)) != images:
         why = f"the auditor read {int(heading.group(4))} module images, not all {images}"
     elif int(heading.group(5)) != AUDIT_MIN_RUN:
@@ -522,21 +600,22 @@ def audit_executable(f: dict, build: Path, ver: str, images: int, scratch: Path)
     elif err:
         why = "the auditor wrote to stderr"
     else:
-        return f"{rel} ({ver.upper()}, sha256 {f['sha256']}): all {images} module images read; {lines[1]}"
+        return f"{rel} ({holds.heading(ver)}, sha256 {f['sha256']}): all {images} module images read; {lines[1]}"
     said = [redact(line, copy, rel, build) for line in lines[-30:] + err.decode("utf-8", "replace").splitlines()[-5:]]
     raise ReleaseError(f"payload audit of {rel} FAILED: {why}" + "".join(f"\n    | {line}" for line in said))
 
 
-def check_schemas(files: list[dict]) -> list[str]:
-    """Each of the two staged state schemas against the executable's bytes (tools/state_schema.py --verify
-    --stripped), one run per schema, each on copies of its own: their verdict lines, or ReleaseError if any failed."""
+def check_schemas(files: list[dict], holds: Holds = ONE_RELEASE) -> list[str]:
+    """Each of the staged state schemas (two, or a four-part build's four) against the executable's bytes
+    (tools/state_schema.py --verify --stripped), one run per schema, each on copies of its own: their verdict
+    lines, or ReleaseError if any failed."""
     absent = [str(p) for p in SCHEMA_TOOL_FILES if not p.is_file()]
     if absent:
         raise ReleaseError(f"state schemas: no {', '.join(absent)}: run packaging/linux_release.py from a checkout "
                            "of the port; nothing written")
     by_rel = {f["rel"]: f for f in files}
     passed, failed = [], []
-    for schema in SCHEMAS:
+    for schema in holds.schemas:
         if schema not in by_rel:
             failed.append(f"state schema {schema}: not in the stage")
             continue
@@ -566,19 +645,21 @@ def check_schemas(files: list[dict]) -> list[str]:
             shutil.rmtree(scratch, ignore_errors=True)
             if os.path.lexists(scratch):
                 failed.append(f"state schema {schema}: the temporary folder {scratch} could not be removed")
-    if failed or len(passed) != len(SCHEMAS):
+    if failed or len(passed) != len(holds.schemas):
         raise ReleaseError("\n".join(failed + ["the state schemas did not all pass; nothing written"]))
     return passed
 
 
-def audit(files: list[dict], build: Path, ver: str) -> list[str]:
-    """The staged executable through this checkout's auditor, once; its verdict, or ReleaseError if it failed."""
+def audit(files: list[dict], build: Path, ver: str, holds: Holds = ONE_RELEASE) -> list[str]:
+    """The staged executable through this checkout's auditor, once, against the module images of every release it
+    holds; its verdict, or ReleaseError if it failed."""
     absent = [str(p) for p in AUDITOR_FILES if not p.is_file()]
     if absent:
         raise ReleaseError(f"payload audit: no {', '.join(absent)}: run packaging/linux_release.py from a checkout "
                            "of the port; nothing written")
-    images = module_images(ver)
-    inputs = [*AUDITOR_FILES, CHECKOUT / "config" / ver / "disc.yaml", *images]
+    releases = holds.releases(ver)
+    images = [image for release in releases for image in module_images(release)]
+    inputs = [*AUDITOR_FILES, *(CHECKOUT / "config" / release / "disc.yaml" for release in releases), *images]
     before = fingerprint(inputs)
     passed, failed = [], []
     scratch = Path(tempfile.mkdtemp(prefix="xenogears-pc-audit-"))
@@ -586,7 +667,7 @@ def audit(files: list[dict], build: Path, ver: str) -> list[str]:
         for f in files:
             if f["rel"] == EXECUTABLE:
                 try:
-                    passed.append(audit_executable(f, build, ver, len(images), scratch))
+                    passed.append(audit_executable(f, build, ver, len(images), scratch, holds))
                 except (ReleaseError, OSError) as error:
                     failed.append(str(error))
     finally:
@@ -682,13 +763,14 @@ def undo(written: list[Path], temps: list[Path], made: list[Path], out_dir: Path
 
 def package(tag: str, stage: Path, out_dir: Path, ver: str, build: Path) -> dict:
     """The tarball of one stage and its .sha256, written into out_dir as new files once the executable passed its
-    audit and both state schemas their check."""
+    audit and each of its state schemas its check. The build's cache says which kind of executable it is."""
     names = release_names(tag)
-    files = read_stage(stage)
+    holds = executable_holds(build)
+    files = read_stage(stage, holds)
     packed = tarball_files(files, names["version"])
     if ver not in VERSIONS:
         raise ReleaseError(f"--ver {ver!r} is not one of {', '.join(VERSIONS)}; nothing written")
-    build = audit_build(build, ver)
+    build = audit_build(build, ver, holds)
     stage_real, out_real = stage.resolve(), out_dir.resolve()
     if out_real.is_relative_to(stage_real):
         raise ReleaseError(f"--out-dir {out_dir} is inside the stage; nothing written")
@@ -701,10 +783,10 @@ def package(tag: str, stage: Path, out_dir: Path, ver: str, build: Path) -> dict
     if taken:
         raise ReleaseError(f"--out-dir {out_dir} already holds {', '.join(taken)}; nothing is overwritten "
                            "(move them, or choose another folder); nothing written")
-    audits = audit(files, build, ver)
-    schemas = check_schemas(files)
+    audits = audit(files, build, ver, holds)
+    schemas = check_schemas(files, holds)
     try:
-        unchanged(stage, files)
+        unchanged(stage, files, holds)
     except ReleaseError as error:
         raise ReleaseError(f"{error} (after its payload audit); nothing written") from error
     made, here = [], out_dir.absolute()
@@ -720,7 +802,7 @@ def package(tag: str, stage: Path, out_dir: Path, ver: str, build: Path) -> dict
             write_tarball(f, names["folder"], packed)
             f.flush()
             os.fsync(f.fileno())
-        unchanged(stage, files)
+        unchanged(stage, files, holds)
         publish(tmp, final[0], written)
         tmp.unlink()
         digest = hashlib.sha256(final[0].read_bytes()).hexdigest()
@@ -756,17 +838,22 @@ def main(argv: list[str] | None = None) -> int:
                        description="package: " + PACKAGE_SCOPE + ". The stage is what cmake --install --prefix "
                        "<stage> writes for the port's Linux Release build of both engines (-DXG_ENGINE=both): the "
                        "one executable, " + EXECUTABLE + ", its desktop entry and icon, the state schema of each "
-                       "engine in share/xenogears-pc and the licences in " + DOC + ". The two assets are "
+                       "engine in share/xenogears-pc and the licences in " + DOC + ". Of a build that also has "
+                       "-DXG_BOTH_RELEASES=ON (its CMakeCache.txt says so) the one executable holds both engines of "
+                       "the US and the Japanese release, and the stage the state schema of each engine of each "
+                       "release. The two assets are "
                        "written into --out-dir as new files; it refuses a folder already holding either.")
     p.add_argument("--tag", required=True, help="the release tag, vYYYY.MM.N or vYYYY.MM.DD.R")
     p.add_argument("--stage", type=Path, required=True, help="the installed prefix, final (only read)")
     p.add_argument("--out-dir", type=Path, required=True, help="where the two assets go (made if missing)")
     p.add_argument("--ver", choices=VERSIONS, required=True,
-                   help="the game version the engines were built for; its extracted module images are audited against")
+                   help="the game version the engines were built for; its extracted module images are audited against. "
+                        "us for a build of both releases (-DXG_BOTH_RELEASES=ON), audited against the images of both")
     p.add_argument("--build", type=Path, required=True,
                    help="the configured CMake build folder " + EXECUTABLE + " was linked in: the build of both "
-                        "engines (-DXG_ENGINE=both, the Enhanced engine built in its enhanced/ folder), configured "
-                        "with -DXG_DIST=ON (only read)")
+                        "engines (-DXG_ENGINE=both, the Enhanced engine built in its enhanced/ folder), of one release "
+                        "or, with -DXG_BOTH_RELEASES=ON, of both (the Japanese release's engines built in its jp/ and "
+                        "jp-enhanced/ folders), configured with -DXG_DIST=ON (only read)")
     args = ap.parse_args(argv)
     try:
         if args.command == "names":

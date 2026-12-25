@@ -31,8 +31,9 @@
  *     attack Special that leaves two fifths of the fuel (both Hard);
  *   - in a Gear (every level): now and then an attack Ether; else the
  *     strongest attack its fuel pays for, opened with a weaker one where the
- *     attack level then lets a Deathblow follow; Charge when the fuel pays
- *     for none.
+ *     attack level then lets a Deathblow follow (at the infinity level, the
+ *     strongest learned infinity Deathblow); Charge when the fuel pays for
+ *     none.
  *
  * The turn itself is the player's own (setupTurnRenderLoop; mirror.c's
  * turnLoop): the COM presses the battle's buttons. battleHandleInput asks
@@ -534,25 +535,34 @@ static void planOnFoot(int e) {
     T.plan = attack ? PLAN_ATTACK : PLAN_DEFEND;
 }
 
-/* A Gear attack's fuel, as handleGearMenuSelectEnemy counts it: the attack of `count` AP (1-3). */
+/* A Gear attack's fuel, as handleGearMenuSelectEnemy counts it: the attack of `count` AP (1-3). At level 4
+ * (infinity) it is the infinity Deathblow's even before the first attack: the target menu begins the combo
+ * input by itself there, so the plain costs are never the ones paid. The 3 AP one is one past the array, in m1E. */
 static int gearCost(int count) {
+    if (D_800D2C0A.m2A_mode == 4) {
+        return count == 3 ? D_800D2C0A.m1E : D_800D2C0A.m0_fuelCosts[4 * 3 + count];
+    }
     if (battleVar2->m2D6_comboInputLength == 0) {
         return D_800D2C0A.m0_fuelCosts[count];
-    }
-    if (D_800D2C0A.m2A_mode == 4) {
-        return D_800D2C0A.m0_fuelCosts[4 * 3 + count];
     }
     return D_800D2C0A.m0_fuelCosts[(battleVar2->m2CC_comboInput[0] + 1) * 3 + count];
 }
 
 /* The Gear attack to press now (its AP, 1-3; 0 none): the strongest the fuel
- * pays for, at most `most` AP. */
+ * pays for, at most `most` AP. At level 4 (infinity) an attack is its
+ * infinity Deathblow and has to be learned: isGearComboAttackAvailable asks
+ * that only once the combo input has begun, so before then it is asked here. */
 static int gearAttack(int e, int most) {
     static const u8 can[4] = {0, C_TRIANGLE, C_SQUARE, C_CROSS};
     int fuel = battleEntities.m0_entities[e].mA4_gear.m38_fuel;
+    int infinity = D_800D2C0A.m2A_mode == 4 && battleVar2->m2D6_comboInputLength == 0;
+    u16 learned = gameState.m16C0_abilities[BATTLE_CHARACTER(e)].m0_unlockedAbilitiesBitField[2];
     int count;
 
     for (count = most; count >= 1; count--) {
+        if (infinity && bitmaskCharacterCheckReverse(learned, gearDeathblowAbilityIds[4 * 3 + count - 1]) == 0) {
+            continue;
+        }
         if (CAN(e, can[count]) && fuel >= gearCost(count) && isGearComboAttackAvailable(count - 1, (u8)e) != 0) {
             return count;
         }

@@ -1074,6 +1074,7 @@ int gvkCompactPackCache(void); /* after draining, when a render target allocatio
 void sceneSets(FrameCtx* f, int t);
 void sceneLightSets(FrameCtx* f, int t);
 void scenePlanesFlush(VkCommandBuffer cmd);
+int lightNeedsBlock(const LightParams* p);
 size_t lightBlockBytes(const LightParams* p);
 /* The effects on a target's rectangle: recorded into cmd (...Record), or into
  * the frame context's recording. */

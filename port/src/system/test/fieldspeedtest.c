@@ -9,6 +9,8 @@
  *     pictures shown, battlespeed.c's state);
  *   - 2x and 4x on the field and the world map; 1x in their menus, the movie
  *     mode, a battle's loading and every other kind, from the first vblank;
+ *   - a soft reset from either puts the kernel back at 1x with every
+ *     picture shown and neither speed control active;
  *   - battles run by battle_speed alone, the field by field_speed alone;
  *   - a field movie is at 1x from pcFieldMovieBlock(1) to pcFieldMovieBlock(0)
  *     with no CD audio queued, whatever the wide picture does with it; the
@@ -44,6 +46,7 @@
 #include "../hw.c"
 #include "../battlespeed.c"
 #include "../selectchord.c"
+#include "../reset.c"
 #include "../fieldspeed.h"
 #include "common.h"
 #include "field/field.h"
@@ -73,6 +76,15 @@ int netplayActive(void) { return online; }
 static uint32_t cdQueued;
 uint32_t spuCdQueued(void) { return cdQueued; }
 void spuSync(double now) { (void)now; }
+
+/* reset.c's hooks outside the screen and the transition marks. */
+void regionalMovieEnd(void) {}
+void portClearModuleBss(const char* name) { (void)name; }
+void portResetModule(const char* name) { (void)name; }
+void etcSoftReset(void) {}
+void apiSoftReset(void) {}
+void portStartPrepare(void) {}
+void pcArenaSoftReset(void) {}
 
 /* The notice (gpu/present.c presentNotice; fieldspeed.c and battlespeed.c
  * declare it weak, so these are the ones both call): how many, and the last
@@ -505,7 +517,7 @@ int main(int argc, char** argv) {
         CHECK(vblank() == fast[f] && (wideBlocked & PC_WIDE_BLOCK_MOVIE) == 0);
         pcFieldMovieBlock(1);
         CHECK(steady(4, 1));
-        pcWideSetMode(PC_WIDE_KERNEL); /* a soft reset: no call of the field's */
+        portSoftReset(); /* no call of the field's */
         CHECK(steady(4, 1));
         pcWideSetMode(PC_WIDE_WORLDMAP); /* a save loaded on the world map */
         CHECK(vblank() == fast[f] && steady(8, fast[f]));
@@ -933,6 +945,37 @@ int main(int argc, char** argv) {
     }
     fieldSpeedSetChosen(0);
     CHECK(fieldSpeedChosen() == 0 && battleSpeedChosen() == 0);
+
+    /* A soft reset leaves the kernel's loads and logo at 1x until bootGame
+     * names the next screen. Neither control may change the saved speeds. */
+    battleSpeedSetChosen(2);
+    for (int p = 0; p < 2; p++) {
+        section = places[p] == PC_WIDE_FIELD ? "soft reset from field" : "soft reset from world map";
+        pcWideSetMode(places[p]);
+        fieldSpeedSetChosen(4);
+        CHECK(!battleSpeedInBattle() && spuCdQueued() == 0);
+        CHECK(vblank() == 4);
+        uint32_t n = hwVSyncCount();
+        noteClear();
+        portSoftReset();
+        CHECK(pcWideGetMode() == PC_WIDE_KERNEL);
+        CHECK(hwVSyncCount() == n);
+        for (uint32_t i = 1; i <= 8; i++) {
+            CHECK(vblank() == 1 && !battleSpeedHidden());
+            CHECK(hwVSyncCount() == n + i);
+            CHECK(battleSpeedKey(SDL_SCANCODE_TAB, 0) == 0);
+            CHECK(notes == 0 && fieldSpeedChosen() == 4 && battleSpeedChosen() == 2);
+            battleSpeedPad(0);
+            battleSpeedPad(SEL | R2);
+            CHECK(notes == 0 && fieldSpeedChosen() == 4 && battleSpeedChosen() == 2);
+        }
+        battleSpeedPad(0);
+        pcWideSetMode(PC_WIDE_FIELD);
+        CHECK(vblank() == 4 && hwVSyncCount() == n + 9);
+    }
+    fieldSpeedSetChosen(0);
+    battleSpeedSetChosen(0);
+    CHECK(vblank() == 1 && !battleSpeedHidden());
 
     section = "toggle";
     pcWideSetMode(PC_WIDE_FIELD);

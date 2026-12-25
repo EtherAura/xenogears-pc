@@ -539,6 +539,25 @@ elif command in ("nice", "ionice"):
                 self.assertEqual(result.returncode, 7, result.stdout)
                 self.assertEqual(result.stdout.strip(), f"{flag}|one two.o|-flto=3|-fno-lto|-Wl,-flto=auto")
 
+    def test_gcc_link_uses_the_shared_link_cache_only_when_asked_and_supported(self):
+        cache = self.tree / "link cache"
+        for version, args, asked in [("16.2.1", ["-flto=auto", "a.o"], True), ("15", ["-flto", "a.o"], True),
+                                     ("14.3.0", ["-flto=auto", "a.o"], False), ("clang", ["-flto=auto", "a.o"], False),
+                                     ("16", ["a.o"], False)]:
+            with self.subTest(version=version, args=args):
+                shutil.rmtree(cache, ignore_errors=True)
+                compiler = self.write("compiler", f'#!/bin/sh\n[ "$1" != -dumpversion ] || {{ echo {version}; exit; }}\n'
+                                                  'printf "%s\\n" "$@"\n')
+                compiler.chmod(0o755)
+                env = {name: value for name, value in os.environ.items() if name != "XG_YIELD_JOBS"}
+                plain = self.run_tool("--gcc-link", compiler, *args, env={**env, "XG_LTO_CACHE": ""})
+                self.assertEqual(plain.stdout.splitlines(), args)
+                result = self.run_tool("--gcc-link", compiler, *args, env={**env, "XG_LTO_CACHE": str(cache)})
+                self.assertEqual(result.returncode, 0, result.stdout)
+                more = [f"-flto-incremental={cache}", "-flto-incremental-cache-size=1024"] if asked else []
+                self.assertEqual(result.stdout.splitlines(), args + more)
+                self.assertEqual(cache.is_dir(), asked)
+
 
 if __name__ == "__main__":
     missing = [tool for tool in ("cmake", "ninja", "c++") if not shutil.which(tool)]

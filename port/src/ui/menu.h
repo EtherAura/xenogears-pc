@@ -104,6 +104,8 @@ const char* sectionsVulkanDevice();
 
 // menu.cpp
 float scale();                   // window pixels per game pixel (sizes are in game pixels times this)
+void bindingsReset();           // bindings were put back: a key or button held now is no press of what it means from here on
+void followCursor();            // the page's layout changed under the cursor: scroll to it as after a move
 // touchpad.cpp: the touch pad (system/touch.h) over the game, w x h the target in pixels.
 void touchpadDraw(ImDrawList* d, float w, float h);
 // pwsubs.cpp: Perfect Works Build's movie subtitles (cd/pwsubs.h) over the movie's picture (its display area

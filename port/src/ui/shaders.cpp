@@ -873,6 +873,13 @@ void stateAndParams(int which, bool rowShown) {
     ImGui::PopID();
 }
 
+// present_movie_shader as it is now: same, none or a preset's path.
+const char* movieSetting() {
+    shaderChainEdit(1);
+    int mode = shaderChainMovieMode();
+    return mode == 2 ? shaderChainPath() : mode == 1 ? "none" : "same";
+}
+
 } // namespace
 
 // The picture alone (lookAtPicture): a bar at the window's foot with the
@@ -1006,17 +1013,20 @@ void movieShaderRows() {
         pickLock = SDL_CreateMutex();
     }
     bool available = shaderChainAvailable() != 0;
-    static bool ownChosen; // "Its own" picked, its preset not chosen yet
+    // "Its own" picked in the list: the setting as that pick, or Use or Clear after it, left it (empty: not
+    // picked). Any other value was set elsewhere: it ends the pick, the row shown or not.
+    static std::string ownPicked;
     static const char builtin[] = "builtin:movie-smooth.slangp";
     int shown = 0;
     bool movieShown = opt::settingRow("present_movie_shader");
+    if (ownPicked != movieSetting()) ownPicked.clear();
     if (movieShown) {
     ImGui::PushID("movieshader");
     ImGui::BeginDisabled(!available);
     shaderChainEdit(1);
     int mode = shaderChainMovieMode();
     bool smooth = mode == 2 && strcmp(shaderChainPath(), builtin) == 0;
-    shown = smooth ? 3 : mode == 2 || ownChosen ? 2 : mode;
+    shown = !ownPicked.empty() ? 2 : smooth ? 3 : mode;
     // A drop-down, as every setting's choices are (four on one line run off a 960-wide window): the
     // options table's names of same, none and the built-in smoothing (tools/test_options_table.py
     // holds them to that order), then a preset of their own.
@@ -1038,7 +1048,6 @@ void movieShaderRows() {
     if (picked != at) {
         int i = modeOf[picked];
         shaderChainEdit(1);
-        ownChosen = i == 2;
         if (i < 2) {
             shaderChainSetPath(i == 0 ? "same" : "none");
         } else if (i == 3) {
@@ -1047,8 +1056,10 @@ void movieShaderRows() {
             shaderChainSetPath(fields[1].path);
         } else {
             fields[1].path[0] = '\0';
+            snprintf(fields[1].seen, sizeof(fields[1].seen), "%s", shaderChainPath()); // Smooth's name stays out of it
             fields[1].read = true;
         }
+        ownPicked = i == 2 ? movieSetting() : "";
         shown = i;
     }
     if (shown == 2) {
@@ -1056,6 +1067,7 @@ void movieShaderRows() {
         if (movie != NULL) {
             shaderChainEdit(1);
             shaderChainSetPath(movie[0] != '\0' ? movie : "none");
+            if (!ownPicked.empty()) ownPicked = strcmp(movieSetting(), builtin) != 0 ? movieSetting() : "";
         }
     }
     ImGui::EndDisabled();

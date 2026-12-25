@@ -152,6 +152,14 @@ class SteamDeckReleaseTests(unittest.TestCase):
                 deck.package(TAG, tarball, folder / "libs", folder / "out")
             self.assertEqual({p.name: p.read_bytes() for p in (folder / "out").iterdir()}, before)
 
+    def test_the_japanese_schemas_go_along(self):
+        schemas = {f"share/xenogears-pc/xenogears{engine}-jp.xgschema": b"XGSCHEMA Japanese" + engine.encode()
+                   for engine in ("", "-enhanced")}
+        with self.inputs(**schemas) as (folder, tarball, _, _):
+            deck.package(TAG, tarball, folder / "libs", folder / "out")
+            with tarfile.open(folder / "out" / f"{DECK}.tar.gz") as members:
+                self.assertEqual({rel: members.extractfile(f"{DECK}/{rel}").read() for rel in schemas}, schemas)
+
     def test_a_program_newer_than_steamos_is_refused(self):
         late = GAME.replace("{ settled();", "{ settled(); recent();").replace("int settled", "int recent(void); int settled", 1)
         self.refused(r"bin/xenogears asks for GLIBC_2\.43 of libc\.so\.6, newer than SteamOS 3\.8 has", self.program(late))
@@ -200,6 +208,9 @@ class SteamDeckReleaseTests(unittest.TestCase):
         self.refused(r"already holds lib/libSDL3\.so\.0", **{"lib/libSDL3.so.0": b"a library"})
         self.refused("holds no share/xenogears-pc/xenogears-enhanced.xgschema",
                      **{"share/xenogears-pc/xenogears-enhanced.xgschema": None})
+        japanese = ("share/xenogears-pc/xenogears-jp.xgschema", "share/xenogears-pc/xenogears-enhanced-jp.xgschema")
+        for held, lost in (japanese, japanese[::-1]):   # both or neither: an executable of both releases has the two
+            self.refused(f"holds no {lost}", **{held: b"XGSCHEMA one of the Japanese release's"})
         self.refused("its share/xenogears-pc/release.txt is not the one of",
                      **{"share/xenogears-pc/release.txt": linux_release.release_text("2026.12.09.0")})
         with self.inputs() as (folder, tarball, _, _):

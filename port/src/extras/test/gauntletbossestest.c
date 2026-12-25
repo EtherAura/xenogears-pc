@@ -311,23 +311,25 @@ static void addBeast(int disc, int set, int type, const char* name, int hp, uint
  *     1 that many, the last one field 12's set 51 "Rider".
  * Disc 2:
  *   field 40 (no progress anywhere): config 7 set 70, an enemy with no
- *     spelled name. */
+ *     spelled name, config 8 set 71 "Guard".
+ * From every scripted battle but the guard's there is no escape (m1 0x80). */
 static void syntheticDiscs(void) {
     testFieldCount = testBeastCount = 0;
     TestField* f10 = addField(1, 10, 50);
-    addScripted(f10, 0, 0, 0, 1, 0x7F);
-    addScripted(f10, 1, 30, 0, 1, 0x7F);
-    addScripted(f10, 2, 40, 0, 2, 0x7F);
+    addScripted(f10, 0, 0, 0x80, 1, 0x7F);
+    addScripted(f10, 1, 30, 0x80, 1, 0x7F);
+    addScripted(f10, 2, 40, 0x80, 2, 0x7F);
     TestField* f12 = addField(1, 12, 35);
-    addScripted(f12, 4, 50, 0, 0x81, 0x7F);
-    addScripted(f12, 5, 51, 0x10, 1, 0x7F);
+    addScripted(f12, 4, 50, 0x80, 0x81, 0x7F);
+    addScripted(f12, 5, 51, 0x90, 1, 0x7F);
     TestField* f20 = addField(1, 20, 20);
-    addScripted(f20, 3, 30, 0, 1, 0x7F);
-    addScripted(f20, 6, 45, 0, 3, 0x7F);
+    addScripted(f20, 3, 30, 0x80, 1, 0x7F);
+    addScripted(f20, 6, 45, 0x80, 3, 0x7F);
     TestField* f30 = addField(1, 30, -1);
     addRandomPlace(f30, 60, 1);
     TestField* f40 = addField(2, 40, -1);
-    addScripted(f40, 7, 70, 0, 1, 0x7F);
+    addScripted(f40, 7, 70, 0x80, 1, 0x7F);
+    addScripted(f40, 8, 71, 0x40, 1, 0x7F);
 
     testWorld = place(1, 61, 0);
     testWorld.kind = XG_PLACE_WORLD;
@@ -344,6 +346,7 @@ static void syntheticDiscs(void) {
     addBeast(1, 50, 1, "Steel", 1000, 201);
     addBeast(1, 51, 1, "Rider", 900, 202);
     addBeast(2, 70, 1, "", 300, 301);
+    addBeast(2, 71, 1, "Guard", 80, 302);
 }
 
 static PcGauntletBoss* bosses;
@@ -375,7 +378,7 @@ static int checkScan(void) {
     int steps = 0;
     while (!xgGauntletScanStep(s, 100)) steps++;
     CHECK(steps > 2 && xgGauntletScanProgress(s) == 1.0);
-    CHECK(s->beastCount == testBeastCount && s->tableCount == 4 && s->scriptedCount == 8);
+    CHECK(s->beastCount == testBeastCount && s->tableCount == 4 && s->scriptedCount == 9);
     bossCount = xgGauntletScanResult(s, &bosses);
     CHECK(bosses != NULL);
     CHECK(bossCount == 4); /* Alpha (merged), Steel, Rider, the nameless one */
@@ -400,6 +403,13 @@ static int checkRandomDropped(void) {
     for (int i = 0; i < bossCount; i++) {
         CHECK(strstr(bosses[i].name, "Shade") == NULL && strstr(bosses[i].name, "Drifter") == NULL);
     }
+    return 0;
+}
+
+/* A battle the party can escape from is no boss's, though its enemy is in no random battle. */
+static int checkEscapeDropped(void) {
+    CHECK(countOfSet(71) == 0);
+    for (int i = 0; i < bossCount; i++) CHECK(bosses[i].table[0x20 * bosses[i].config + 1] & 0x80);
     return 0;
 }
 
@@ -492,8 +502,8 @@ static int checkWorldCount(int n) {
 int main(void) {
     if (checkRandomGrowFails() || checkFirstGrowFails()) return 1;
     if (checkNoDisc() || checkScan()) return 1;
-    int failed = checkRandomDropped() || checkSetZeroSkipped() || checkMergedEarliest() || checkGear() ||
-                 checkFallbackName() || checkStoryOrder();
+    int failed = checkRandomDropped() || checkEscapeDropped() || checkSetZeroSkipped() || checkMergedEarliest() ||
+                 checkGear() || checkFallbackName() || checkStoryOrder();
     free(bosses);
     if (failed) return 1;
     if (checkWorldCount(64) || checkWorldCount(65) || checkWorldCount(1024) || failures) return 1;

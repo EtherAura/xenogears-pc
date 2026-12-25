@@ -139,7 +139,7 @@ struct State {
     bool escapeFree;    // last frame nothing in the menu would take Esc or B
     PadMenuInput padInput;
     bool padQuiet;      // opened with gamepad buttons held: no gamepad navigation until all are let go
-    bool bindClosed;    // Bind consumed a press since the last button sample
+    bool bindClosed;    // Bind consumed a press, or bindings were put back, since the last button sample
     bool look;          // the picture alone (lookAtPicture): shaders.cpp's bar, no panel, no dim
     bool naming;        // a name's own spelling (showNameEntry): name_entry.cpp's screen, no panel
     ImGuiID listWindow; // the window holding the section list (its cursor is the red arrow)
@@ -999,6 +999,7 @@ void smoothScrollEnd(ImGuiWindow* w) {
         smooth.shown = smooth.target = w->Scroll.y;
     }
     smooth.last = w->Scroll.y;
+    smooth.target = std::clamp(smooth.target, 0.0f, w->ScrollMax.y); // this frame's range after BeginChild
     if (fabsf(smooth.shown - w->Scroll.y) > 0.5f) smooth.shown = w->Scroll.y; // clamped
 }
 
@@ -2945,6 +2946,14 @@ void modalStyleEnd() {
         ImGui::PopStyleVar(st.modalStyles);
         st.modalStyles = 0;
     }
+}
+
+void bindingsReset() {
+    st.bindClosed = true;
+}
+
+void followCursor() {
+    st.lastContentNav = 0;
 }
 
 float scale() {

@@ -9701,14 +9701,16 @@ msgstr ""
 
 #: port/src/ui/sections.cpp
 msgid ""
-"In fields and on the world map, light spills in shafts from windows, "
-"openings and the sky, and soft sunbeams slant down from above. Dialogue, "
-"portraits and the HUD are not touched. Off by default."
+"In rooms, woods and towns, light spills in shafts from windows and openings, "
+"and soft sunbeams slant down from above. Out in the open (at sea, in the "
+"desert, on the world map) there are none. Dialogue, portraits and the HUD are "
+"not touched. Off by default."
 msgstr ""
-"Dans les zones et sur la carte du monde, la lumière entre en rayons par les "
-"fenêtres, les ouvertures et le ciel, et de doux rayons de soleil descendent "
-"en biais. Les dialogues, les portraits et le HUD ne sont pas touchés. "
-"Désactivé par défaut."
+"Dans les salles, les bois et les villes, la lumière entre en rayons par les "
+"fenêtres et les ouvertures, et de doux rayons de soleil descendent en biais. "
+"À ciel ouvert (en mer, dans le désert, sur la carte du monde), il n'y en a "
+"pas. Les dialogues, les portraits et le HUD ne sont pas touchés. Désactivé "
+"par défaut."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -10814,11 +10816,6 @@ msgid "Button bindings"
 msgstr "Affectation des boutons"
 
 #: port/src/ui/sections.cpp
-#, c-format
-msgid "%s Choose   %s Back"
-msgstr "%s Choisir   %s Retour"
-
-#: port/src/ui/sections.cpp
 msgid "Default keys"
 msgstr "Touches par défaut"
 
@@ -10831,12 +10828,12 @@ msgid "Reset controller profile"
 msgstr "Réinitialiser le profil de manette"
 
 #: port/src/ui/sections.cpp
+#, c-format
 msgid ""
-"Choose a key or button to rebind it. Default keys and Default gamepad "
-"restore all bindings."
+"Choose a key or button to rebind it. %s and %s restore all bindings."
 msgstr ""
-"Choisissez une touche ou un bouton pour le réaffecter. Touches par défaut "
-"et Manette par défaut rétablissent toutes les affectations."
+"Choisissez une touche ou un bouton pour le réaffecter. %s et %s "
+"rétablissent toutes les affectations."
 
 #~ msgid "F1 menu"
 #~ msgstr "Menu F1"

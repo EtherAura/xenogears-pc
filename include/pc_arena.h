@@ -12,6 +12,7 @@
  *                                    arena's reception does it, the return
  *   port/src/game/battling/thread.c  Battling's task: pcArenaBattlingStart
  *   port/src/game/battle/versus.c    versus battles: player 2's choices
+ *   port/src/game/battle/practice.c  enemy turn dispatch and practice responses
  *   port/src/game/battle/mirror.c    mirror matches: player 2's copy of the party,
  *                                    or party vs party: player 2's own party
  *   port/src/game/battling/arena.c   Battling's side of a match: its music,
@@ -285,6 +286,7 @@ int pcArenaBattlingSongChosen(void);
  * story; online: port/src/system/netplay.c).
  *   platform: */
 int pcArenaMatchOn(void);       /* 1 a local match (the game kept), 2 an online session; 0 none */
+int pcArenaPractice(void);      /* the local match on is a one-player practice battle */
 void pcArenaMatchRematch(void); /* both chose Rematch: the game's softReboot comes next (the same start) */
 void pcArenaMatchLeave(void);   /* a player chose Leave: the platform takes the game back at a vblank */
 /*   main (port/src/game/main/arena.c): the end's prompt, each player on their

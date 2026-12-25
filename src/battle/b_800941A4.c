@@ -1778,6 +1778,10 @@ void applyBattleItemToEntity(u8 target, u8 item) {
         e->m0_base.m84_statusFlags2[0] = 0;
         e->m0_base.m84_statusFlags2[2] = 0;
         e->m0_base.m84_statusFlags2[4] = 0;
+#ifdef PLATFORM_PC
+        /* A revive sets HP directly, outside the damage queue. */
+        if (!pcArenaPractice() || e->m0_base.m4C_HP < e->m0_base.m4E_MaxHP * it->m8_power / 10)
+#endif
         e->m0_base.m4C_HP = e->m0_base.m4E_MaxHP * it->m8_power / 10;
         pBattleEntities->m5FB6_battleEffectBF |= 1 << target;
     }
@@ -1832,6 +1836,9 @@ void applyBattleItemToEntity(u8 target, u8 item) {
             return;
         }
         if (it->m9_duration == 0) {
+#ifdef PLATFORM_PC
+            if ((it->mA.item.mC_status & 0xC000) && pcArenaPractice()) return;
+#endif
             if (canDisableAnotherPartyMember()) {
                 e->m0_base.m7C_statusFlags[0] |= it->mA.item.mC_status;
                 pBattleEntities->m5FC7_battleTickMain_var1 = 0x31;
@@ -1851,6 +1858,9 @@ void applyBattleItemToEntity(u8 target, u8 item) {
             e->m0_base.m38_weaknessFlags = it->mA.item.mC_status;
             break;
         case 11:
+#ifdef PLATFORM_PC
+            if ((it->mA.item.mC_status & 0xC000) && pcArenaPractice()) break;
+#endif
             if (!(e->m0_base.m7C_statusFlags[1] & it->mA.item.mC_status)) {
                 e->m0_base.m7C_statusFlags[0] |= it->mA.item.mC_status;
                 startBattleAttackAnimationVar8_2Sub1(target, 0, it->mA.item.mC_status, it->m9_duration);
@@ -2703,6 +2713,9 @@ void callGearClearStatus(u8 idx) {
 
 /* spends one round of the ammo loaded for the current command slot */
 void spendBillyAmmo(void) {
+#ifdef PLATFORM_PC
+    if (pcArenaPractice()) return;
+#endif
     switch (pBattleEntities->m5FC2_battleGetSlotStatusSub_current28Index) {
     case 0:
     case 1:
@@ -3804,6 +3817,9 @@ s8 rollGearStatusEffect(u8 fromWeapon) {
     if (chance < rand() % 100) {
         return 0;
     }
+#ifdef PLATFORM_PC
+    if (type == 0 && (mask & 0xC000) && pcArenaPractice()) return 0;
+#endif
     switch (type) {
     case 0:
         if ((mask & 0x20) && (startBattleAttackAnimationVar6->m80_statusFlags2 & 0x8000)) {

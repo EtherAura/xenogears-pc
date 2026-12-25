@@ -96,7 +96,7 @@ F1 > ステートセーブ（Save states）には 10 個の絵が一度に並び
 
 **ポータブル版。** `xenogears.exe` の隣（Linux では `.tar.gz` の `bin/xenogears` の隣）に `portable.txt` という空のファイルを置くと、ゲームはすべてを代わりにそこの `userdata` フォルダーに保存します。`portable.txt` にフォルダー（フルパス、またはゲームのフォルダーからの相対パス）を書いた行があれば、そのフォルダーを使います。`#` で始まる行は無視されます。Windows のセットアップでは **Portable** コンポーネントとして選べます。Program Files には管理者しか書き込めないため、ポータブル版はそこに置けません。セットアップは代わりに `C:\Games\Xenogears PC` を提案します。フォルダーに書き込めないときは、起動のたびにそう表示して、いつものセーブフォルダーを使います。セーブは自動では移りません。セーブフォルダーの中身を `userdata` にコピーしてください。環境変数 `XG_DATA_DIR` を設定すると、その回だけ別のセーブフォルダーを使います。
 
-**ゲームがクラッシュしたとき。** Windows、Linux、FreeBSD では、不具合の報告に使えるゲームのログがセーブフォルダーに残ります。`last-crash.log` はクラッシュした回のログで、最後にクラッシュした箇所が書かれています。`last-run.log` は最後に遊んだ回、`previous-run.log` はその前の回のログです。自動では何も送信されません。`last-crash.log`（ほかの不具合では `last-run.log`）を [Issue](https://github.com/EtherAura/xenogears-pc/issues) に添付してください。これらのログではホームフォルダーは `~` と表示され、ネットワークアドレスは残りません。投稿する前に内容を確認してください。Android では、アプリが [クラッシュレポート](android-ja.md#if-the-app-closes-unexpectedly) を表示し、ログを `Android/data/io.github.etheraura.xgport/files/logs/` に残します。こちらのログにはネットワークアドレスが含まれることがあります。
+**ゲームがクラッシュしたとき。** Windows、Linux、FreeBSD では、不具合の報告に使えるゲームのログがセーブフォルダーに残ります。`last-crash.log` はクラッシュした回のログで、最後にクラッシュした箇所が書かれています。`last-run.log` は最後に遊んだ回、`previous-run.log` はその前の回のログです。自動では何も送信されません。`last-crash.log`（ほかの不具合では `last-run.log`）を [Issue](https://github.com/EtherAura/xenogears-pc/issues) に添付してください。これらのログではホームフォルダーは `~` と表示され、ネットワークアドレスは残りません。投稿する前に内容を確認してください。Android では、アプリが [クラッシュレポート](android-ja.md#if-the-app-closes-unexpectedly) を表示し、ログを `Android/data/io.github.etheraura.xgport/files/logs/` に残します。こちらのログにもネットワークアドレスは残りません。
 
 ## ボス連戦
 

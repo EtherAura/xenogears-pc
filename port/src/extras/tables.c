@@ -37,6 +37,7 @@
 
 #include "cd/cd.h"
 #include "files.h"
+#include "gallery.h"
 #include "system/gametext.h"
 #include "system/hw.h"
 #include "tables_int.h"
@@ -487,10 +488,7 @@ int xgWorldPlaceField(int place) {
 
 /* ---- fields ------------------------------------------------------------------------------------ */
 
-#define FIELD_DIR 4
-#define FIELD_FIRST 0xB8
-#define FIELD_SLOTS ((0x6BA - FIELD_FIRST) / 2) /* the Gear bundles start at 04/6BA */
-#define SCRIPT_SECTION 5
+#define FIELDS 730
 /* Field 0 is the developers' room: its menus jump to every field (its own
  * texts: "dokodemo door", "Jump to planner's map"), and the planners' maps
  * (720-729) it leads to do the same; names never pass through it. */
@@ -506,29 +504,16 @@ static struct {
     int** exits; /* per field: the fields its script changes to, -1 ended */
 } F;
 
-/* A field archive's header (docs/ASSETS.md "Field archive"): nine section
- * offsets at 0x130, in order, inside the file. */
-static int fieldHeaderOk(const uint8_t* h, int size) {
-    uint32_t prev = 0x154;
-    for (int i = 0; i < 9; i++) {
-        uint32_t o = tablesRd32(h + 0x130 + 4 * i);
-        if (o < prev || o > (uint32_t)size) {
-            return 0;
-        }
-        prev = o;
-    }
-    return 1;
-}
-
-/* The fields a script's bytecode changes to: its change-field ops with an
- * immediate field (bit 15) below `fields` and an immediate entry point
- * (field variable 2) below 0x100:
+/* The fields a script changes to: its change-field ops with an immediate
+ * field (bit 15) below `fields` and an immediate entry point (field
+ * variable 2) below 0x100:
  *   0x98 field, entry          OP_CHANGE_FIELD_WHEN_READY2
  *   0x12 field, entry, ...     OP_CUSTOM_FIELD_TRANSITION
  *   0x47 b, field, entry       OP_WALK_AND_CHANGE_FIELD
  *   FE CF field, entry         (the change that opens a menu)
  *   FE 84 b, b, b, b, field, entry   (battle, then the field)
- * The bytecode is scanned, not walked, so the immediate bits guard it. */
+ * Only the instructions a routine reaches (gallery.h xgFieldScriptWalk): the
+ * same bytes inside another one lead nowhere. */
 static int addExit(int* list, int n, int max, const uint8_t* p, int fields) {
     uint16_t f = tablesRd16(p);
     uint16_t e = tablesRd16(p + 2);
@@ -546,33 +531,46 @@ static int addExit(int* list, int n, int max, const uint8_t* p, int fields) {
     return n;
 }
 
-static int* scanExits(const uint8_t* code, int size, int fields) {
+static int* scanExits(const XgFieldScript* s, int fields) {
     int list[64];
     int n = 0;
-    for (int i = 0; i + 6 <= size; i++) {
-        switch (code[i]) {
+    uint8_t* marks = xgFieldScriptWalk(s);
+    for (int i = 0; marks != NULL && i < s->codeSize; i++) {
+        const uint8_t* c = s->code + i;
+        if (marks[i] == 0) {
+            continue;
+        }
+        switch (c[0]) {
         case 0x98:
         case 0x12:
-            n = addExit(list, n, 64, code + i + 1, fields);
+            n = addExit(list, n, 64, c + 1, fields);
             break;
         case 0x47:
-            n = addExit(list, n, 64, code + i + 2, fields);
+            n = addExit(list, n, 64, c + 2, fields);
             break;
         case 0xFE:
-            if (code[i + 1] == 0xCF) {
-                n = addExit(list, n, 64, code + i + 2, fields);
-            } else if (code[i + 1] == 0x84 && i + 10 <= size) {
-                n = addExit(list, n, 64, code + i + 6, fields);
+            if (c[1] == 0xCF) {
+                n = addExit(list, n, 64, c + 2, fields);
+            } else if (c[1] == 0x84) {
+                n = addExit(list, n, 64, c + 6, fields);
             }
             break;
         }
     }
+    free(marks);
     int* out = malloc((size_t)(n + 1) * sizeof(int));
     if (out != NULL) {
         memcpy(out, list, (size_t)n * sizeof(int));
         out[n] = -1;
     }
     return out;
+}
+
+/* Two ways only a scene takes, with no way back, pass no name on: from Lahan
+ * to a room of Bart's Lair, and from the Mountain Path to Lahan the night it
+ * burns. */
+static int sceneWay(int from, int to) {
+    return (from == 13 && to == 80) || (from == 15 && to == 2);
 }
 
 static void loadFields(void) {
@@ -585,33 +583,11 @@ static void loadFields(void) {
         return;
     }
     Uint64 start = SDL_GetTicks();
-    /* The archives: the slots up to the Gear bundles that hold one. */
-    uint8_t* sections[FIELD_SLOTS] = {0};
-    int sizes[FIELD_SLOTS] = {0};
-    for (int n = 0; n < FIELD_SLOTS; n++) {
-        int entry = xgDiscFileEntry(d, FIELD_DIR, FIELD_FIRST + 2 * n);
-        XgEntry e = entry >= 0 ? xgDiscEntry(d, entry) : (XgEntry){0, 0};
-        if (e.size < 0x200) {
-            continue;
-        }
-        uint8_t* head = xgDiscReadSectors(d, e.lba, 1);
-        if (head == NULL) {
-            continue;
-        }
-        if (fieldHeaderOk(head, e.size)) {
-            /* Section 5 (the scripts), up to section 6. */
-            uint32_t from = tablesRd32(head + 0x130 + 4 * SCRIPT_SECTION);
-            uint32_t to = tablesRd32(head + 0x130 + 4 * (SCRIPT_SECTION + 1));
-            int first = (int)(from / 2048);
-            int last = (int)((to + 2047) / 2048);
-            uint8_t* raw = to > from ? xgDiscReadSectors(d, e.lba + first, last - first) : NULL;
-            if (raw != NULL) {
-                sections[n] = xgLzssDecompress(raw + (from - (uint32_t)first * 2048), (int)(to - from), &sizes[n]);
-                free(raw);
-            }
+    XgFieldScript* scripts = calloc(FIELDS, sizeof(*scripts));
+    for (int n = 0; scripts != NULL && n < FIELDS; n++) {
+        if (xgFieldScriptRead(d, n, &scripts[n])) {
             F.count = n + 1;
         }
-        free(head);
     }
     F.place = malloc((size_t)(F.count + 1) * sizeof(int));
     F.hops = malloc((size_t)(F.count + 1) * sizeof(int));
@@ -623,20 +599,12 @@ static void loadFields(void) {
     for (int n = 0; n < F.count; n++) {
         F.place[n] = -1;
         F.hops[n] = -1;
-        /* Section 5: 0x80 bytes of variable signs, a u32 row count, rows of
-         * 32 u16 routine offsets, then the bytecode. */
-        const uint8_t* s = sections[n];
-        if (s != NULL && sizes[n] > 0x84) {
-            uint32_t rows = tablesRd32(s + 0x80);
-            uint32_t code = 0x84 + rows * 64;
-            if (rows < 1024 && code < (uint32_t)sizes[n]) {
-                F.exits[n] = scanExits(s + code, sizes[n] - (int)code, F.count);
-            }
-        }
+        F.exits[n] = scanExits(&scripts[n], F.count);
     }
-    for (int n = 0; n < FIELD_SLOTS; n++) {
-        free(sections[n]);
+    for (int n = 0; scripts != NULL && n < FIELDS; n++) {
+        xgFieldScriptFree(&scripts[n]);
     }
+    free(scripts);
     /* Debug fields pass no names on: the developers' room, and the fields
      * whose scripts lead to more than HUB_EXITS others (its "planner's
      * maps", 720-729 on the US disc). */
@@ -681,7 +649,7 @@ static void loadFields(void) {
                 continue;
             }
             for (int* e = F.exits[f]; e != NULL && *e >= 0; e++) {
-                if (hops[*e] < 0) {
+                if (hops[*e] < 0 && !sceneWay(f, *e)) {
                     hops[*e] = hops[f] + 1;
                     queue[tail++] = *e;
                 }

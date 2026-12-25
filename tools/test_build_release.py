@@ -1940,7 +1940,7 @@ class ReleaseTests(unittest.TestCase):
                         self.assertEqual(got.returncode, 1)
                         self.assertIn(error, got.stderr)
 
-    def linked_build(self, build: Path, four: bool) -> Path:
+    def linked_build(self, build: Path, four: bool, without: str | None = None) -> Path:
         """A linked Windows build of both engines as build-windows-zip.sh's linked check reads it: caches, the
         executable, its map and part maps under their seal, the install's strip; with four the build around the
         four parts, the Japanese release's two builds inside it."""
@@ -1956,6 +1956,11 @@ class ReleaseTests(unittest.TestCase):
             (build / inside / "CMakeCache.txt").write_text(text)
         files = {"exe": "xenogears.exe", "map": "xenogears.exe.map"}
         parts = {"engine-original.o": "engine-original.o.map", "engine-enhanced.o": "enhanced/engine-enhanced.o.map"}
+        if four:
+            parts.update({"jp/engine-original.o": "jp/engine-original.o.map",
+                          "jp-enhanced/engine-enhanced.o": "jp-enhanced/engine-enhanced.o.map"})
+        if without:
+            del parts[without]  # payload_pe.seal records only the maps that exist
         for rel in (*files.values(), *parts.values()):
             (build / rel).write_text(rel)
         digest = {rel: hashlib.sha256((build / rel).read_bytes()).hexdigest() for rel in (*files.values(), *parts.values())}
@@ -1977,7 +1982,12 @@ class ReleaseTests(unittest.TestCase):
                 with self.subTest(four=four):
                     got = self.zip_lib("linked", self.linked_build(root / f"good{four}", four), "game", "us")
                     self.assertEqual(got.returncode, 0, got.stderr)
-                    self.assertEqual(json.loads(got.stdout)["strip"], ["/usr/bin/strip"])
+                    sealed = json.loads(got.stdout)
+                    self.assertEqual(sealed["strip"], ["/usr/bin/strip"])
+                    expected = {"engine-original.o", "engine-enhanced.o"}
+                    if four:
+                        expected.update({"jp/engine-original.o", "jp-enhanced/engine-enhanced.o"})
+                    self.assertEqual(set(sealed["parts"]), expected)
             # one release: a jp/ folder in it is not read, as before
             build = self.linked_build(root / "one-with-jp", False)
             (build / "jp").mkdir()
@@ -2012,6 +2022,15 @@ class ReleaseTests(unittest.TestCase):
                     got = self.zip_lib("linked", build, "game", region)
                     self.assertEqual(got.returncode, 1)
                     self.assertIn(error, got.stderr)
+
+    def test_windows_zip_four_part_build_requires_both_japanese_part_maps(self):
+        """Even a seal that agrees with every map present cannot stand in for a missing Japanese part map."""
+        for part in ("jp/engine-original.o", "jp-enhanced/engine-enhanced.o"):
+            with self.subTest(without=part), tempfile.TemporaryDirectory() as temp:
+                build = self.linked_build(Path(temp), four=True, without=part)
+                got = self.zip_lib("linked", build, "game", "us")
+                self.assertEqual(got.returncode, 1)
+                self.assertIn(f"game: no {part}.map in its build", got.stderr)
 
     def test_windows_zip_audit_reads_a_four_part_executable_as_both_releases(self):
         """build-windows-zip.sh audit: the game's executable of a build of one release must be read as both engines

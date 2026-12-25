@@ -38,11 +38,14 @@ const char* padButtonName(int button);  /* "cross": the settings keys' suffix */
 const char* padButtonLabel(int button); /* "Cross" */
 
 SDL_Scancode padKey(int button, int slot); /* SDL_SCANCODE_UNKNOWN: none */
+SDL_Scancode padDefaultKey(int button, int slot); /* what padResetKeys binds */
 /* Bind a key (SDL_SCANCODE_UNKNOWN clears): taken from any other button. */
 void padSetKey(int button, int slot, SDL_Scancode key);
+void padResetKey(int button, int slot); /* back to padDefaultKey, as padSetKey */
 int padKeyReserved(SDL_Scancode key);      /* F1-F12, Escape: hotkeys, never bound */
 
 int padGamepadInput(int button);           /* PAD_INPUT_* or an SDL_GamepadButton */
+int padDefaultGamepadInput(int button);    /* what padResetGamepad binds */
 void padSetGamepadInput(int button, int input); /* taken from any other button */
 int padStickDpad(void);                    /* the left stick drives the D-pad too */
 void padSetStickDpad(int on);

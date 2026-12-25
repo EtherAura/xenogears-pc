@@ -55,6 +55,8 @@
  * XG_ARENA=1: asked from the start (headless runs).
  * XG_VERSUS=<table>,<config>: a versus battle asked from the start;
  * XG_VERSUS=mirror: a mirror match.
+ * XG_ARENA_MATCH=<vblank>:practice,<table>,<config>[,current|new|a.b.c]:
+ * a local versus battle with one player and idle enemies.
  * XG_ARENA_MATCH=<vblank>:party,<card>.<number>[.<id>...],<card>.<number>[.<id>...]:
  * party vs party from those saves (system/arena.c's header); a mirror match
  * or party vs party ends with ,arena=<n> for stage n (one of the list's).
@@ -171,6 +173,8 @@ int pcArenaGameLoaded(void); /* 1: a game is being played (its party is what a m
 int pcArenaMinigameReady(int game);
 int pcArenaMatchStart(int kind, int table, int config, const int party[3], int fromSave); /* not ARENA_MATCH_PARTY */
 int pcArenaMatchStartSaved(int kind, int table, int config, const XgPartyRecord* party);
+int pcArenaMatchStartPractice(int table, int config, const XgPartyRecord* party);
+int pcArenaPractice(void);
 /* Party vs party (system/arena.c's header): player 1's party against player
  * 2's, each a checked party record (card/party.h; they may be the same save,
  * the same members). 1 when asked; 0 with why where not (a match cannot

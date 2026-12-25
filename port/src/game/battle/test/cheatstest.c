@@ -3,7 +3,7 @@
  * (port/src/game/battle/cheats.c): party damage, EP and fuel drains zeroed,
  * an enemy's HP brought down to a party hit's damage, EP and fuel filled as a
  * battle loads, costs waived, knock-out statuses refused; none of it in a
- * versus match, and invincibility and one-hit kills not in a battle the story
+ * regular versus match, practice independent of settings, and invincibility and one-hit kills not in a battle the story
  * means the party to lose. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,10 +24,13 @@ BattleBss_800CCCE8 battleEntities;
 BattleBss_800D2DCC isBattleSlotFilled;
 sBattleVar48 battleCurrentDamages[32];
 sBattleVisualEntity battleVisualEntities[11];
+sUnkMonsterStatus unknownMonsterStatus0[8];
 u8 needBattleEventOverlay;
 u8 battleEventMenuEnabled;
 static int versusState = PC_VERSUS_IDLE;
 static int rosterActive;
+static int practice;
+int pcArenaPractice(void) { return practice; }
 int pcVersusSession(void) { return versusState; }
 int pcArenaRosterActive(void) { return rosterActive; }
 
@@ -61,6 +64,7 @@ static void battle(void) {
     battleEventMenuEnabled = 0;
     versusState = PC_VERSUS_IDLE;
     rosterActive = 0;
+    practice = 0;
 }
 
 /* Queue entry 0: `damage` of `type` to `entity` from `attacker`. */
@@ -85,6 +89,44 @@ static int behavior(void) {
     pcCheatBattleLoaded();
     CHECK(battleEntities.m0_entities[0].m0_base.m50_MP == 10 && battleEntities.m0_entities[0].mA4_gear.m38_fuel == 100);
     CHECK(!pcCheatFree(PC_CHEAT_INFINITE_EP, 0) && !pcCheatFree(PC_CHEAT_KEEP_ITEMS, 0) && !pcCheatShielded(0));
+
+    /* Practice needs no settings, including in a formation with a battle event. */
+    battle();
+    practice = 1;
+    versusState = PC_VERSUS_IN;
+    needBattleEventOverlay = battleEventMenuEnabled = 1;
+    isBattleSlotFilled.m0_isBattleSlotFilled[2] = 0;
+    pcCheatBattleLoaded();
+    CHECK(battleEntities.m0_entities[0].m0_base.m50_MP == 60 && battleEntities.m0_entities[1].mA4_gear.m38_fuel == 3000);
+    CHECK(battleEntities.m0_entities[2].m0_base.m50_MP == 10 && battleEntities.m0_entities[3].mA4_gear.m38_fuel == 100);
+    CHECK(pcCheatShielded(0) && pcCheatShielded(10) && !pcCheatShielded(11) && !pcCheatShielded(-1));
+    CHECK(pcCheatFree(PC_CHEAT_INFINITE_EP, 0) && pcCheatFree(PC_CHEAT_INFINITE_FUEL, 1) && pcCheatFree(PC_CHEAT_KEEP_ITEMS, 0));
+    CHECK(!pcCheatFree(PC_CHEAT_KEEP_ITEMS, 3) && !pcCheatFree(PC_CHEAT_ONE_HIT_KILLS, 0));
+    CHECK(hit(0, 0, 300, 3) == 0 && hit(3, 5, 300, 0) == 0 && hit(1, 7, 300, 0) == 0 && hit(4, 8, 300, 4) == 0);
+    CHECK(hit(0, 1, 5, 3) == 0 && hit(1, 9, 5, 1) == 0 && hit(0, 10, 50, 0) == 0);
+    CHECK(hit(3, 1, 5, 0) == 5 && hit(4, 10, 50, 0) == 50);
+    CHECK(hit(0, 2, 40, 0) == 40 && hit(1, 3, 5, 1) == 5 && hit(1, 11, 50, 1) == 50);
+    needBattleEventOverlay = battleEventMenuEnabled = 0;
+    testSetEnv("XG_CHEAT_ONE_HIT_KILLS", "2");
+    CHECK(pcGameplayCheat(PC_CHEAT_ONE_HIT_KILLS));
+    battleVisualEntities[4].m4_isGear = 1;
+    CHECK(hit(3, 0, 40, 0) == 0 && battleEntities.m0_entities[3].m0_base.m4C_HP == 500);
+    CHECK(hit(4, 0, 40, 0) == 0 && battleEntities.m0_entities[4].mA4_gear.m60_hp == 80000);
+
+    /* An ordinary versus match ignores even a full set of cheats. */
+    battle();
+    versusState = PC_VERSUS_IN;
+    testSetEnv("XG_CHEAT_INVINCIBLE", "1");
+    testSetEnv("XG_CHEAT_INFINITE_EP", "1");
+    testSetEnv("XG_CHEAT_INFINITE_FUEL", "1");
+    testSetEnv("XG_CHEAT_KEEP_ITEMS", "1");
+    pcCheatBattleLoaded();
+    CHECK(battleEntities.m0_entities[0].m0_base.m50_MP == 10 && battleEntities.m0_entities[1].mA4_gear.m38_fuel == 100);
+    CHECK(!pcCheatShielded(0) && !pcCheatShielded(3));
+    CHECK(!pcCheatFree(PC_CHEAT_INFINITE_EP, 0) && !pcCheatFree(PC_CHEAT_INFINITE_FUEL, 1) && !pcCheatFree(PC_CHEAT_KEEP_ITEMS, 0));
+    CHECK(hit(0, 0, 300, 3) == 300 && hit(1, 9, 5, 1) == 5 && hit(0, 10, 50, 0) == 50);
+    CHECK(hit(3, 0, 40, 0) == 40 && battleEntities.m0_entities[3].m0_base.m4C_HP == 500);
+    cheatsOff();
 
     /* Invincible party: HP damage of every kind to the party is zeroed, on
      * foot and in a Gear; an enemy still takes its damage; a knock-out

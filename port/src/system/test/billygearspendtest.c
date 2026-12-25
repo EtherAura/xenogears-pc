@@ -14,6 +14,8 @@ BattleBss_800CCCE8* pBattleEntities = &testBattleEntities;
 GameStateGear* battleGetSlotStatusSub_currentBattleEntityGear = &testBattleEntities.m0_entities[0].mA4_gear;
 
 void spendBillyGearAmmo(void);
+static int practice;
+int pcArenaPractice(void) { return practice; }
 
 int main(void) {
     enum { SLOT0_ITEM = 2, SLOT3_ITEM = 3, SENTINEL = 0x5a };
@@ -64,6 +66,11 @@ int main(void) {
         expected[SLOT3_ITEM] = cases[i].after[1];
         testBattleEntities.m5FC2_battleGetSlotStatusSub_current28Index = cases[i].selector;
 
+        practice = 1;
+        spendBillyGearAmmo();
+        CHECK(gameStateAmmoByGearItem[SLOT0_ITEM] == cases[i].before[0]);
+        CHECK(gameStateAmmoByGearItem[SLOT3_ITEM] == cases[i].before[1]);
+        practice = 0;
         for (int call = 0; call < cases[i].calls; call++) {
             spendBillyGearAmmo();
             for (size_t item = 0; item < sizeof(expected); item++) {

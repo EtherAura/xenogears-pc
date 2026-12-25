@@ -39,7 +39,7 @@
  * first entry) from the retail images. The same table of the source gives
  * the entry of the same index, for a field only where the two releases'
  * scripts open their dialogue windows with the same texts in the same order
- * (measured, US and JP: 923 of 935 fields; the others keep the disc's text),
+ * (measured, US and JP: 920 of 935 fields; the others keep the disc's text),
  * for another table only where it has as many entries as the running one
  * (gtTableFits: all but battle set 152, which keeps the disc's text). Its
  * glyphs become the running font's where that font has the same picture

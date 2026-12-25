@@ -33,7 +33,11 @@
  *     its hash is not what is unpacked; a setup replaced or changed after its
  *     hash is refused just before its use (Windows: it cannot be, while held);
  *   - update/files.txt naming another folder than the copy's: never acted on
- *     (no file there moved or deleted, the list left as it is).
+ *     (no file there moved or deleted, the list left as it is);
+ *   - Android's answers in the player's words (updateInstallRefusal), the corner
+ *     note's and the menu's: a refusal by developer verification says what to do,
+ *     never that the player cancelled, and neither text is cut; the other
+ *     failures as they were.
  *
  *     updateinstalltest                  the checks above
  *     updateinstalltest --unpack ARCHIVE each file as the updater reads it: "path size crc32 x", then "top NAME"
@@ -1389,6 +1393,63 @@ static void failedUndoTests(void) {
     removeTree(work);
 }
 
+/* ---- Android's answers in words ---------------------------------------------------------------------- */
+
+#define NOTICE_MAX 160 /* the note's English line with its end (gpu/present.c pr.note), the smallest it passes through */
+
+/* The corner note's English text and the menu's reason for what Android said; 0 when either is cut. */
+static int refusalSays(const char* said, char notice[512], char why[256]) {
+    UpdateInstallRefusal r;
+    updateInstallRefusal(said, &r);
+    int n = snprintf(notice, 512, r.notice, r.detail); /* as presentNotice formats it */
+    snprintf(why, 256, "%s", r.why);
+    int whole = n + 1 < NOTICE_MAX && strlen(why) < sizeof r.why - 1; /* + 1: the log joins the lines with ": " */
+    if (!whole) printf("  cut: %s\n  or: %s\n", notice, why);
+    return whole;
+}
+
+static int bothSay(const char* notice, const char* why, const char* needle) {
+    int say = strstr(notice, needle) != NULL && strstr(why, needle) != NULL;
+    if (!say) printf("  no \"%s\" in both: %s\n  and: %s\n", needle, notice, why);
+    return say;
+}
+
+static void refusalTests(void) {
+    char notice[512], why[256];
+
+    /* Developer verification: the developer blocked (2), unknown (0), a number not known here, none, no number. */
+    static const char* const UNVERIFIED[] = {"developer-verification:2",  "developer-verification:0",
+                                             "developer-verification:7",  "developer-verification:-1",
+                                             "developer-verification:10", "developer-verification:",
+                                             "developer-verification:x"};
+    for (size_t i = 0; i < sizeof UNVERIFIED / sizeof UNVERIFIED[0]; i++) {
+        CHECK(refusalSays(UNVERIFIED[i], notice, why));
+        CHECK(bothSay(notice, why, "developer is not verified"));
+        CHECK(bothSay(notice, why, "advanced flow"));
+        CHECK(bothSay(notice, why, "adb install -r"));
+        CHECK(strstr(why, "install page") != NULL);
+        CHECK(strstr(notice, "cancelled") == NULL && strstr(why, "cancelled") == NULL);
+    }
+
+    /* No network to check the developer over (1). */
+    CHECK(refusalSays("developer-verification:1", notice, why));
+    CHECK(bothSay(notice, why, "without a network connection"));
+    CHECK(bothSay(notice, why, "ry again"));
+    CHECK(strstr(notice, "cancelled") == NULL && strstr(why, "cancelled") == NULL);
+    CHECK(strstr(notice, "not verified") == NULL && strstr(why, "not verified") == NULL);
+
+    /* Every other failure, word for word as before. */
+    CHECK(refusalSays("INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match", notice, why));
+    CHECK(strcmp(notice, "Android did not install the update\nIt is signed with another key than this app") == 0);
+    CHECK(strcmp(why, "Android did not install it: it is signed with another key than this app") == 0);
+    CHECK(refusalSays("INSTALL_FAILED_ABORTED: User rejected permissions", notice, why));
+    CHECK(strcmp(notice, "Android did not install the update\nIt was cancelled") == 0);
+    CHECK(strcmp(why, "Android did not install it: it was cancelled") == 0);
+    CHECK(refusalSays("INSTALL_FAILED_INSUFFICIENT_STORAGE: 100% full", notice, why));
+    CHECK(strcmp(notice, "Android did not install the update\nINSTALL_FAILED_INSUFFICIENT_STORAGE: 100% full") == 0);
+    CHECK(strcmp(why, "Android did not install it: INSTALL_FAILED_INSUFFICIENT_STORAGE: 100% full") == 0);
+}
+
 /* ---- --unpack ---------------------------------------------------------------------------------------- */
 
 static int listFile(void* user, const UpdateArchiveFile* f, char* why, size_t whySize) {
@@ -1417,6 +1478,7 @@ int main(int argc, char** argv) {
     SDL_free(here);
     keys();
     archiveTests();
+    refusalTests();
     failedUndoTests();
     installTests();
     free(S.asset.b);

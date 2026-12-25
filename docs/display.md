@@ -169,10 +169,10 @@ the characters, in the colour
 of the room's farthest scenery, so distant hills and seas recede.
 Small rooms barely change. Colour grade makes shadows a little cool and
 highlights a little warm, with a touch more colour and contrast. In fields
-outdoors by day the sky keeps the game's own colour: no haze lies over it,
-and its clouds take no warm tint. Dialogue, portraits and the HUD are not
-touched. The Enhanced engine only (F1 > System > Engine). F1 > Display > Fog
-and Colour grade (each Off, Subtle, Medium, Strong).
+outdoors by day and in battles the sky keeps the game's own colour: no haze
+lies over it, and its clouds take no warm tint. Dialogue, portraits and the
+HUD are not touched. The Enhanced engine only (F1 > System > Engine). F1 >
+Display > Fog and Colour grade (each Off, Subtle, Medium, Strong).
 
 Colour grade also leans gently into each place's own colour, read from the
 scenery itself: a sandy place a little warmer, a green one a little greener,
@@ -254,12 +254,13 @@ Medium, Strong).
 
 ## Light shafts
 
-In fields and on the world map, light spills in shafts from what is much
-brighter than the place around it (windows, openings, the sky behind), in
-soft bands along the sun's way, and gentle sunbeams slant down from the
-top of the picture over the scenery. Dialogue, portraits and the HUD are
-not touched. The Enhanced engine only (F1 > System > Engine). F1 > Display
-> Light shafts (Off, Subtle, Medium, Strong).
+In rooms, woods and towns, light spills in shafts from what is much brighter
+than the place around it (windows, openings, the sky behind), in soft bands
+along the sun's way, and gentle sunbeams slant down from the top of the
+picture over the scenery. Out in the open (at sea, up in the sky, in the
+desert and the snow, on the world map) there are none. Dialogue, portraits
+and the HUD are not touched. The Enhanced engine only (F1 > System >
+Engine). F1 > Display > Light shafts (Off, Subtle, Medium, Strong).
 
 ## Sun glare
 

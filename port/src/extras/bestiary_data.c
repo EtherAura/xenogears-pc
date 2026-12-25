@@ -469,7 +469,11 @@ int xgBeastWorldPlaces(XgDisc* d, int world, XgBeastPlace* out, int max) {
         free(a);
         return 0;
     }
-    for (int zone = 0; zone < 16; zone++) {
+    /* The archive's first word: how many offsets follow it, ten parts and then the zones' tables. Five of the
+     * world maps have the ten alone (the game rolls no battle there): what stands after them is no offset. */
+    uint32_t offsets = rd32(a);
+    int zones = offsets <= 10 ? 0 : offsets >= 10 + 16 ? 16 : (int)offsets - 10;
+    for (int zone = 0; zone < zones; zone++) {
         int32_t at = (int32_t)rd32(a + 0x2C + 4 * zone);
         /* asize >= 0x6C here, so asize - 0x240 cannot overflow; at + 0x240 could
          * (an offset near INT32_MAX in a damaged archive). */

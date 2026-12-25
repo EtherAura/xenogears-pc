@@ -57,8 +57,9 @@ def run_cases(work, exe):
     (library / "broken.cue").write_text(
         'FILE "absent.bin" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n', encoding="ascii")
 
-    def verify(*args, region="US", code=0, reason=None, expected=()):
-        result = subprocess.run([str(exe), region, *map(str, args)], cwd=work, timeout=10,
+    def verify(*args, region="US", code=0, reason=None, expected=(), through_main=False):
+        command = ["start", region, "none", "", "--verify-discs"] if through_main else [region]
+        result = subprocess.run([str(exe), *command, *map(str, args)], cwd=work, timeout=10,
                                 capture_output=True, encoding="utf-8")
         assert result.returncode == code, (args, region, result)
         if reason:
@@ -85,6 +86,13 @@ def run_cases(work, exe):
     verify(first.relative_to(work), expected=(first_row,))
     verify(second.relative_to(work), first.relative_to(work), expected=(second_row, first_row))
     verify(first, japanese, region="any", code=1, reason="different regions")
+    jp_pair = ((japanese_first, "JP Disc 1"), (japanese, "JP Disc 2"))
+    verify(japanese_first, japanese, through_main=True, region="handoff", expected=jp_pair)
+    verify(japanese_first, japanese, through_main=True, region="JP", expected=jp_pair)
+    verify(japanese_first, japanese, through_main=True, code=1, reason="requires US images")
+    for region in ("handoff", "US"):
+        verify(first, japanese, region=region, through_main=True, code=1, reason="different regions")
+        verify(first, first, region=region, through_main=True, code=1, reason="same disc number")
     verify(code=2, reason="Usage:")
     verify(m3u, first, code=2, reason="give a playlist by itself")
     verify(first, m3u, code=2, reason="give a playlist by itself")
@@ -161,6 +169,43 @@ def run_cases(work, exe):
     utf8.write_bytes(first_entry.encode() + b"\n\xff.bin\n")
     launch(utf8, reason="invalid UTF-8")
     launch(library / "absent.m3u", reason="cannot open playlist")
+
+
+def run_start_cases(work, exe):
+    folder = work / "first start"
+    folder.mkdir()
+
+    def start(*args, region="handoff", request="none", saved="", expected):
+        result = subprocess.run([str(exe), "start", region, request, str(saved), *map(str, args)],
+                                cwd=folder, timeout=10, capture_output=True, encoding="utf-8")
+        assert result.returncode == 0, result
+        rows = result.stdout.splitlines()
+        assert rows == expected, (rows, expected)
+
+    jp_start = "JP startup 1, drive 1"
+    us_start = "US startup 1, drive 1"
+    empty = ["US setup empty", "US startup 1, drive 0"]
+    start(expected=empty)
+    beside = exe.parent / "beside.bin"
+    write_image(beside, 1, "SLPS_011.60")
+    start(expected=["release handoff", "JP setup", jp_start])
+    beside.unlink()
+
+    jp = folder / "arrival.bin"
+    write_image(jp, 1, "SLPS_011.60")
+    write_image(folder / "import.bin", 2, "SLPS_011.61")
+    start(expected=["release handoff", "JP setup", jp_start])
+    start(region="US", expected=empty)
+    start(request="new", saved=jp, expected=["release handoff", "JP saved setup_request_seen", "JP setup", jp_start])
+    start(request="seen", saved=jp, expected=["release handoff", jp_start])
+    start("--netplay", "host", jp, expected=["release handoff", f"JP connect {jp}", jp_start])
+
+    us = folder / "opening.bin"
+    write_image(us, 1, "SLUS_006.64")
+    write_image(folder / "encore.bin", 2, "SLUS_006.69")
+    start(expected=["US setup", us_start])
+    start(request="new", saved=us, expected=["US saved setup_request_seen", "US setup", us_start])
+    start("--netplay", "host", us, expected=[f"US connect {us}", us_start])
 
 
 def run_discovery_cases(work, exe):
@@ -581,7 +626,8 @@ def main():
         ["pkg-config", "--cflags", "--libs", "sdl3"], text=True))
     with tempfile.TemporaryDirectory(prefix="cd-playlist-", dir=ROOT) as scratch:
         work = Path(scratch)
-        exe = work / "playlisttest"
+        exe = work / "app" / "playlisttest"
+        exe.parent.mkdir()  # Keep the executable's discovery folder separate from the working directory.
         cc = ["cc", "-std=c11", "-Wall", "-Wextra", "-DPLATFORM_PC", "-I", str(CD.parent),
               "-ffunction-sections", "-fdata-sections"]
         entries = build_l10n(work, flags) + build_containers(work)
@@ -598,6 +644,7 @@ def main():
                         ",--wrap=SDL_Vulkan_LoadLibrary,--wrap=SDL_ShowSimpleMessageBox", "-lm", "-lstdc++",
                         "-o", str(exe)],
                        check=True)
+        run_start_cases(work, exe)
         run_cases(work, exe)
         run_discovery_cases(work, exe)
         run_raw_image_cases(work, exe)

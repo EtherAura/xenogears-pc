@@ -6,8 +6,9 @@
  *     /dev/null otherwise, and the port reports on stderr; and the same lines
  *     to logs/last-run.log in the app's external files folder (the internal
  *     one when there is none), after a few that name the app's version and the
- *     device; the logs of the two runs before it are previous-run.log and
- *     older-run.log there (runlog.h): the crash report on the next start shows
+ *     device, and without network addresses, as in a desktop's files; the logs
+ *     of the two runs before it are previous-run.log and older-run.log there
+ *     (runlog.h): the crash report on the next start shows
  *     the end of the crashed run's (xg-wm72t, CrashReport.java), and players
  *     have no logcat;
  *   - applies the start options: the lines KEY=VALUE of xenogears.env in the
@@ -149,9 +150,18 @@ static void processSuffix(char* out, size_t size) {
     out[k] = '\0';
 }
 
+/* A line of the pump's (its NUL at n): to the file without network addresses, and whole to logcat, Android's
+ * counterpart of a terminal. */
+static void logLine(char* line, size_t n) {
+    long message = runLogMessage(line, n);
+    if (message < 0) return; /* the game's word to the file alone */
+    line[message] = '\0';
+    __android_log_write(ANDROID_LOG_INFO, TAG, line);
+}
+
 static void* logPump(void* arg) {
     (void)arg;
-    char buffer[4096];
+    char buffer[RUN_LOG_LINE];
     size_t have = 0;
     for (;;) {
         ssize_t n = read(logPipe[0], buffer + have, sizeof buffer - 1 - have);
@@ -165,14 +175,12 @@ static void* logPump(void* arg) {
         char* nl;
         while ((nl = strchr(start, '\n')) != NULL) {
             *nl = '\0';
-            __android_log_write(ANDROID_LOG_INFO, TAG, start);
-            runLogLine(start, (size_t)(nl - start));
+            logLine(start, (size_t)(nl - start));
             start = nl + 1;
         }
         have = strlen(start);
         if (have == sizeof buffer - 1) { /* a line longer than the buffer: as it is */
-            __android_log_write(ANDROID_LOG_INFO, TAG, start);
-            runLogLine(start, have);
+            logLine(start, have);
             have = 0;
         } else {
             memmove(buffer, start, have);

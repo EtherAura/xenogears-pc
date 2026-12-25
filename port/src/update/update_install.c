@@ -916,6 +916,40 @@ static void cancelReady(void) {
     fprintf(stderr, "update: install: cancelled\n");
 }
 
+/* XgActivity.updateInstallState's failure when Android's developer verification blocked the install, its reason
+ * after it. */
+#define DEVELOPER_VERIFICATION "developer-verification:"
+
+/* Android's codes in words (PackageInstaller's status messages): the two a player meets, and developer
+ * verification's refusal, which Android reports with the status of a cancelled install. The corner note shows for
+ * about two seconds, and its English line holds 159 characters (gpu/present.c), so its words are the short ones;
+ * the menu's say the rest. */
+void updateInstallRefusal(const char* said, UpdateInstallRefusal* r) {
+    const char* words = said;
+    r->notice = N_("Android did not install the update\n%s");
+    r->detail = said;
+    if (strncmp(said, DEVELOPER_VERIFICATION, strlen(DEVELOPER_VERIFICATION)) == 0) {
+        if (strcmp(said + strlen(DEVELOPER_VERIFICATION), "1") == 0) { /* no network to check over */
+            r->detail = "It could not check the app's developer without a network connection. Try again online";
+            words = "it could not check the app's developer without a network connection. Connect to the internet and "
+                    "try again";
+        } else { /* 2, the developer blocked; 0, unknown; any other */
+            r->detail = "The app's developer is not verified. Use Android's advanced flow, or adb install -r";
+            words = "it blocked the update because the app's developer is not verified. Turn on Android's advanced "
+                    "flow, or install the APK from a computer with adb install -r (the install page explains both)";
+        }
+    } else if (strstr(said, "INSTALL_FAILED_UPDATE_INCOMPATIBLE") != NULL) {
+        r->notice = N_("Android did not install the update\nIt is signed with another key than this app");
+        r->detail = "";
+        words = "it is signed with another key than this app";
+    } else if (strstr(said, "INSTALL_FAILED_ABORTED") != NULL) {
+        r->notice = N_("Android did not install the update\nIt was cancelled");
+        r->detail = "";
+        words = "it was cancelled";
+    }
+    snprintf(r->why, sizeof r->why, "Android did not install it: %s", words);
+}
+
 void updateInstallVBlank(void) {
 #ifdef XG_UPDATER_TEST
     /* A test build (XG_UPDATER_TEST): XG_UPDATE_TEST_INSTALL=1 starts an install at the first vblank,
@@ -943,21 +977,10 @@ void updateInstallVBlank(void) {
             I.watch = 0;
             const char* said = state + 7;
             fprintf(stderr, "update: install: Android did not install it: %s\n", said);
-            /* Android's codes in words (PackageInstaller's status messages): the two a player meets. */
-            const char* words = strstr(said, "INSTALL_FAILED_UPDATE_INCOMPATIBLE") != NULL
-                                    ? "it is signed with another key than this app"
-                                : strstr(said, "INSTALL_FAILED_ABORTED") != NULL ? "it was cancelled"
-                                                                                 : said;
-            if (presentNotice != NULL) {
-                if (strstr(said, "INSTALL_FAILED_UPDATE_INCOMPATIBLE") != NULL) {
-                    presentNotice(N_("Android did not install the update\nIt is signed with another key than this app"));
-                } else if (strstr(said, "INSTALL_FAILED_ABORTED") != NULL) {
-                    presentNotice(N_("Android did not install the update\nIt was cancelled"));
-                } else {
-                    presentNotice(N_("Android did not install the update\n%s"), said);
-                }
-            }
-            snprintf(I.st.why, sizeof I.st.why, "Android did not install it: %s", words);
+            UpdateInstallRefusal r;
+            updateInstallRefusal(said, &r);
+            if (presentNotice != NULL) presentNotice(r.notice, r.detail);
+            snprintf(I.st.why, sizeof I.st.why, "%s", r.why);
             SDL_SetAtomicInt(&I.stage, INSTALL_FAILED); /* the menu offers it again */
         }
     }

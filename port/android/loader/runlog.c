@@ -8,6 +8,8 @@
 #include <sys/stat.h>
 #include <time.h>
 
+#include "system/logaddress.h"
+
 /* ---- the files ---- */
 
 #define RUNS 3
@@ -92,6 +94,52 @@ static void aboutLines(const RunLogAbout* about) {
     snprintf(line, sizeof line, "Android: %s (SDK %s), build %s", piece(a, about->release), piece(b, about->sdk),
              piece(c, about->build));
     runLogLine(line, strlen(line));
+}
+
+/* ---- the messages ---- */
+
+static LogHidden typed; /* the address the player typed to join */
+
+/* What net.c's errors quote of a longer address ("cannot resolve %.100s"): the start of the typed one, or of its
+ * host, at s (n characters left): its length, or 0. */
+static size_t quotedAt(const char* s, size_t n) {
+    enum { QUOTED = 100 };
+    if (n < QUOTED) return 0;
+    if (typed.size > QUOTED && memcmp(s, typed.text, QUOTED) == 0) return QUOTED;
+    return typed.hostSize > QUOTED && memcmp(s, typed.text + typed.host, QUOTED) == 0 ? QUOTED : 0;
+}
+
+/* Where the game's word of what to leave out starts in a line, or len. (Another thread may have written the start
+ * of a message before it.) */
+static size_t markAt(const char* line, size_t len) {
+    const size_t size = sizeof LOG_HIDE_MARK - 1;
+    for (size_t i = 0; i + size <= len; i++) {
+        if (memcmp(line + i, LOG_HIDE_MARK, size) == 0) return i;
+    }
+    return len;
+}
+
+long runLogMessage(const char* line, size_t len) {
+    static char kept[RUN_LOG_LINE];
+    char text[sizeof typed.text + 1];
+    if (len > sizeof kept) len = sizeof kept;
+    size_t message = markAt(line, len);
+    if (message > 0 || len == 0) {
+        size_t n = 0;
+        char last = ' ';
+        for (size_t i = 0; i < message;) {
+            size_t skip = logAddressAt(&typed, line, i, message, last, 1);
+            if (skip == 0) skip = quotedAt(line + i, message - i);
+            last = kept[n++] = skip > 0 ? LOG_ADDRESS_LEFT_OUT : line[i];
+            i += skip > 0 ? skip : 1;
+        }
+        runLogLine(kept, n);
+    }
+    if (message == len) return (long)len;
+    const char* hide = line + message + sizeof LOG_HIDE_MARK - 1;
+    snprintf(text, sizeof text, "%.*s", (int)(line + len - hide), hide);
+    logHiddenSet(&typed, text);
+    return message > 0 ? (long)message : -1;
 }
 
 /* ---- the run ---- */

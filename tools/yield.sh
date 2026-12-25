@@ -21,8 +21,20 @@ set -euo pipefail
 # CMake's linker launcher. GCC can start one LTO worker per host CPU for
 # a single Ninja job, ignoring MAKEFLAGS=-jN. Only bound automatic LTO in
 # a yielded build. Pass ordinary links through with unchanged priority.
+#
+# XG_LTO_CACHE=<folder> (test builds only; GCC 15 or later): what this link has optimised before comes from
+# that folder. A name with no / in front is in the link's own folder, and so each build's own: the debug
+# information of what comes from there names the folder it was made in, by which the state schema tells two
+# engines apart. The program is the one a link without it makes; its debug information and build ID are not,
+# so nothing that is handed out sets this.
 if [[ $1 == --gcc-link ]]; then
     shift
+    if [[ -n ${XG_LTO_CACHE:-} && " $* " == *" -flto"* ]]; then
+        gcc=$("$1" -dumpversion 2> /dev/null) || gcc=
+        if [[ ${gcc%%.*} =~ ^[0-9]+$ ]] && (( ${gcc%%.*} >= 15 )) && mkdir -p "$XG_LTO_CACHE"; then
+            set -- "$@" "-flto-incremental=$XG_LTO_CACHE" -flto-incremental-cache-size=1024
+        fi
+    fi
     if [[ ${XG_YIELD_JOBS:-} =~ ^[1-9][0-9]*$ ]]; then
         link=()
         for arg in "$@"; do

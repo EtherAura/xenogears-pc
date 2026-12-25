@@ -81,8 +81,75 @@ static int clippedEdges(void) {
     return 0;
 }
 
+/* The strips' depth reuses the attribute weights where a corner's offset is
+ * the same in float and double, and the attributes' 1/w where the face's
+ * depth is its w times a power of two (the game's perspective faces). Every
+ * case and its near misses, against the original order; the counts show that
+ * the faces reached each of them. */
+static int stripDepths(void) {
+    static const float ratios[7] = {4096, 4096 * SCENE_Z_LIT, 4096 * SCENE_Z_WET, 0.25f, 1, 3000, 4097};
+    HiVertex v[3], actual[21], expected[21];
+    uint32_t seed = 0x5EA1D;
+    int exact = 0, rounded = 0, tied = 0, untied = 0, skipped = 0, winding[2] = {0};
+    for (unsigned n = 0; n < 100000; n++) {
+        randomFace(v, &seed, n);
+        for (int k = 0; k < 3; k++) {
+            float a = (int)(randomWord(&seed) >> 8) - 8388608, b = (int)(randomWord(&seed) >> 8) - 8388608;
+            switch (n % 5) {
+            case 1: v[k].x = a / 16384; v[k].y = b / 32768; break; /* off the snapping grid */
+            case 2: v[k].x = a / 256; v[k].y = b / 256; break;     /* on it, as wide as it is exact */
+            case 3: v[k].x = ldexpf(a, (int)(n / 5 % 80) - 20); v[k].y = ldexpf(b, (int)(n / 5 % 80) - 20); break;
+            case 4: v[k].x = ldexpf(a, -10 - 8 * k); v[k].y = ldexpf(b, -26 + 8 * k); break;
+            }
+            v[k].z = v[k].w > 0 ? v[k].w * ratios[n % 7] : 1.0f + k;
+        }
+        if (n % 3 == 1) v[n / 3 % 3].z = nextafterf(v[n / 3 % 3].z, INFINITY);
+        unsigned perimeter = n & 7;
+        int count = gp0SealTriangle(v, actual, perimeter, 1);
+        int reference = sealDepthReference(v, expected, perimeter);
+        CHECK(count == reference);
+        CHECK(!memcmp(actual, expected, (size_t)count * sizeof(*actual)));
+        double area = (double)(v[1].x - v[0].x) * (v[2].y - v[0].y) - (double)(v[2].x - v[0].x) * (v[1].y - v[0].y);
+        int edges = (perimeter & 1) + (perimeter >> 1 & 1) + (perimeter >> 2);
+        if (fabs(area) >= 1e-6 && count < 3 + 6 * edges) skipped++;
+        if (count > 3) {
+            int same = 1;
+            for (int k = 3; k < count; k++) {
+                same &= (double)(actual[k].x - v[0].x) == (double)actual[k].x - v[0].x &&
+                        (double)(actual[k].y - v[0].y) == (double)actual[k].y - v[0].y;
+            }
+            if (same) exact++; else rounded++;
+            if (n % 3 != 1 && n % 7 < 5) tied++; else untied++;
+            winding[area > 0]++;
+        }
+        count = gp0SealTriangle(v, actual, perimeter, 0);
+        reference = hiSeal(v, expected, perimeter, 0);
+        CHECK(count == reference);
+        CHECK(!memcmp(actual, expected, (size_t)count * sizeof(*actual)));
+    }
+    CHECK(exact > 1000 && rounded > 1000 && tied > 1000 && untied > 1000);
+    CHECK(skipped > 1000 && winding[0] > 1000 && winding[1] > 1000);
+    return 0;
+}
+
+/* Milliseconds for the production path over ready faces, scene depth on:
+ * depth tied to w as the game's perspective faces have it, or of its own. */
+static double depthTime(int tied) {
+    static HiVertex faces[128][3];
+    HiVertex out[21];
+    for (unsigned n = 0; n < 128; n++) {
+        face(faces[n], n);
+        for (int i = 0; i < 3; i++) faces[n][i].z = tied ? faces[n][i].w * 4096.0f : 3000.0f + 700.0f * i;
+    }
+    volatile float sink = 0;
+    clock_t start = clock();
+    for (unsigned n = 0; n < 400000; n++) sink = out[gp0SealTriangle(faces[n % 128], out, 7, 1) - 1].z;
+    (void)sink;
+    return (double)(clock() - start) / CLOCKS_PER_SEC * 1000;
+}
+
 int main(void) {
-    if (clippedEdges()) return 1;
+    if (clippedEdges() || stripDepths()) return 1;
     HiVertex v[3], actual[21], expected[21];
     for (unsigned n = 0; n < 12000; n++) {
         face(v, n);
@@ -127,5 +194,7 @@ int main(void) {
     for (unsigned n = 0; n < 100000; n++) { face(v, n % 128); hiSeal(v, actual, 7, 2); }
     double cached = (double)(clock() - start) / CLOCKS_PER_SEC;
     printf("Seam reuse: %d checks; repeated faces scalar %.3f ms, batched %.3f ms\n", checks, direct * 1000, cached * 1000);
+    double tied = depthTime(1), own = depthTime(0);
+    printf("Seam strips with scene depth, 400000 faces: depth tied to w %.3f ms, its own %.3f ms\n", tied, own);
     return 0;
 }

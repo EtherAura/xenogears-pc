@@ -9016,10 +9016,13 @@ msgstr "在世界地图和室外场景中，柔和的云影在地面上缓缓飘
 
 #: port/src/ui/sections.cpp
 msgid ""
-"In fields and on the world map, light spills in shafts from windows, "
-"openings and the sky, and soft sunbeams slant down from above. Dialogue, "
-"portraits and the HUD are not touched. Off by default."
-msgstr "在场景和世界地图中，光线从窗户、开口和天空成束射入，柔和的阳光自上方斜照下来。对话、头像和 HUD 不受影响。默认关闭。"
+"In rooms, woods and towns, light spills in shafts from windows and openings, "
+"and soft sunbeams slant down from above. Out in the open (at sea, in the "
+"desert, on the world map) there are none. Dialogue, portraits and the HUD are "
+"not touched. Off by default."
+msgstr ""
+"在房间、森林和城镇中，光线从窗户和开口成束射入，柔和的阳光自上方斜照下来。开阔之处（海上、沙漠、世界地图）则没有。对话、头像和 "
+"HUD 不受影响。默认关闭。"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -9976,11 +9979,6 @@ msgid "Button bindings"
 msgstr "按键绑定"
 
 #: port/src/ui/sections.cpp
-#, c-format
-msgid "%s Choose   %s Back"
-msgstr "%s 选择   %s 返回"
-
-#: port/src/ui/sections.cpp
 msgid "Default keys"
 msgstr "默认键位"
 
@@ -9993,10 +9991,10 @@ msgid "Reset controller profile"
 msgstr "重置控制器配置"
 
 #: port/src/ui/sections.cpp
+#, c-format
 msgid ""
-"Choose a key or button to rebind it. Default keys and Default gamepad "
-"restore all bindings."
-msgstr "选择一个键位或按键以重新绑定。“默认键位”和“默认手柄设置”可恢复全部绑定。"
+"Choose a key or button to rebind it. %s and %s restore all bindings."
+msgstr "选择一个键位或按键以重新绑定。“%s”和“%s”可恢复全部绑定。"
 
 #~ msgid "F1 menu"
 #~ msgstr "F1 菜单"

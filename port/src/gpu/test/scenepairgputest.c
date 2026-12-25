@@ -2,6 +2,7 @@
  * of field and particles. Read the complete words, including coverage,
  * mask and the pixels just outside the inset. */
 #include <math.h>
+#include <stdlib.h>
 
 #include "common.h"
 #include "psyq.h"
@@ -172,6 +173,25 @@ static int highlight(int shift, int near, float radius, float bokeh, uint32_t* p
     return 0;
 }
 
+/* Keep the exact pixel check. A phone log is often the only result we
+ * can get back, so record the location, values and extent of a mismatch. */
+static int sameHighlight(const uint32_t* a, const uint32_t* b) {
+    int different = 0, rgb = 0, largest = 0;
+    for (int i = 0; i < CROP * CROP; ++i) {
+        if (a[i] == b[i]) continue;
+        if (!different) fprintf(stderr, "highlight at %d,%d: %08x vs %08x\n", i % CROP, i / CROP, a[i], b[i]);
+        ++different;
+        if ((a[i] ^ b[i]) & 0xFFFFFFu) ++rgb;
+        for (int shift = 0; shift < 24; shift += 8) {
+            int delta = abs((int)(a[i] >> shift & 255) - (int)(b[i] >> shift & 255));
+            if (delta > largest) largest = delta;
+        }
+    }
+    if (different) fprintf(stderr, "highlight: %d of %d differ, %d RGB, largest channel delta %d\n",
+                           different, CROP * CROP, rgb, largest);
+    return different == 0;
+}
+
 static int blurTiles(void) {
     static uint32_t plain[CROP * CROP], lit[CROP * CROP], shifted[CROP * CROP];
     hiresSetColor(HIRES_COLOR_TRUE);
@@ -181,14 +201,14 @@ static int blurTiles(void) {
     CHECK(highlight(0, 0, 2, 1, lit) == 0);
     CHECK(memcmp(plain, lit, sizeof(lit))); /* the disc really lit the background */
     CHECK(highlight(1, 0, 2, 1, shifted) == 0);
-    CHECK(!memcmp(lit, shifted, sizeof(lit)));
+    CHECK(sameHighlight(lit, shifted));
     /* At two layer pixels per PS1 pixel the disc reaches 13 pixels.
      * A pair of diagonal steps can each round up. Probe beyond the
      * ordinary blur on both diagonals and where they meet below. */
     CHECK(highlight(0, 0, 3.25f, 0, plain) == 0);
     CHECK(highlight(0, 0, 3.25f, 1, lit) == 0);
     CHECK(highlight(1, 0, 3.25f, 1, shifted) == 0);
-    CHECK(!memcmp(lit, shifted, sizeof(lit)));
+    CHECK(sameHighlight(lit, shifted));
     int middle = CROP / 2 + LENS_N / 2;
     for (int side = -1; side <= 1; ++side) {
         int at = (middle + (side ? 10 : 20)) * CROP + middle + side * 18;
@@ -199,7 +219,7 @@ static int blurTiles(void) {
     CHECK(highlight(0, 1, 2, 0, plain) == 0);
     CHECK(plain[(CROP / 2 - 1) * CROP + CROP / 2 - 1] & 0xFFFFFFu);
     CHECK(highlight(1, 1, 2, 0, shifted) == 0);
-    CHECK(!memcmp(plain, shifted, sizeof(plain)));
+    CHECK(sameHighlight(plain, shifted));
     return 0;
 }
 
@@ -649,11 +669,15 @@ int main(void) {
     testSetEnv("XG_SETTINGS", "none");
     testSetEnv("XG_GPU_TIMING", "1");
     testSetEnv("XG_HIRES_STATS", "1");
-#ifndef __ANDROID__
+#ifdef __ANDROID__
+    /* The activity gives this process its own working directory. SDL's
+     * base path is "./" here, and resolving a relative dump directory
+     * needs an Android activity in this process. */
+    char* directory = SDL_GetCurrentDirectory();
+#else
     CHECK(SDL_Init(SDL_INIT_VIDEO));
-#endif
-    /* coverBetween's pictures, beside the test and removed by it. */
     const char* directory = SDL_GetBasePath();
+#endif
     CHECK(directory);
     testSetEnv("XG_DUMP_PRESENT", directory);
     testSetEnv("XG_DUMP_RANGE", "60100-60103");
@@ -707,6 +731,9 @@ int main(void) {
     /* The 12x VRAM images need a device with enough memory and extent. */
     if (envTestFlag("XG_TEST_SCENE_12X")) CHECK(compare(12, HIRES_COLOR_TRUE, MARGIN) == 0);
     CHECK(coverBetween(directory) == 0);
+#ifdef __ANDROID__
+    SDL_free(directory);
+#endif
     gpuShutdown();
     SDL_Quit();
     printf("scenepairgputest: %d checks passed\n", checks);

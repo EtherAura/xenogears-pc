@@ -27,6 +27,8 @@
 #                                          # activity Test Lab's game loop starts to run them
 #                                          # (port/android/app/src/gputests;
 #                                          # tools/android_testlab_check.py --gpu-tests); never a release
+#   tools/build_android.sh --gpu-tests=scene  # just the paired scene and depth-of-field checks
+#                                             # (tools/android_testlab_check.py --gpu-defaults)
 #   XG_ANDROID_OUT=DIR tools/build_android.sh ...   # build in DIR instead of build/android
 #   XG_YIELD_JOBS=N tools/build_android.sh ...   # cap concurrent native audits
 #
@@ -110,6 +112,7 @@ while [ $# -gt 0 ]; do
     --updater) UPDATER=ON ;;
     --updater-test) UPDATER=ON; UPDATER_TEST=ON ;;
     --gpu-tests) GPU_TESTS=on ;;
+    --gpu-tests=scene) GPU_TESTS=on; GPU_TEST_PROGRAMS=(scenepairgputest) ;;
     -h | --help) sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     *) echo "build_android.sh: unknown option $1" >&2; exit 2 ;;
     esac

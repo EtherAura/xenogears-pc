@@ -223,6 +223,13 @@ with open("calls", "a") as log:
             with self.subTest(option=option):
                 self.assert_refused((option,), f"{option} requires a value")
 
+    def test_scene_test_is_debug_only(self):
+        for option in ("--release", "--updater", "--updater-test"):
+            with self.subTest(option=option):
+                # Check the mode conflict independently of release signing credentials.
+                self.assert_refused(("--native-only", "--gpu-tests=scene", option),
+                                    "--gpu-tests is a debug test build: not with --release or the updater")
+
     def test_unsupported_selections_exit_before_setup(self):
         for option, valid, invalid in (("--abi", "x86_64", "x86"), ("--region", "us", "eu")):
             for value in (invalid, ""):
@@ -322,7 +329,8 @@ class AndroidBuilder:
 
 class NativeAudits(unittest.TestCase):
     def test_parallel_distribution_audits_gate_all_game_staging(self):
-        for mode, failure in (("--release", ""), ("--release", "payload"), ("--release", "schema"), ("--gpu-tests", "")):
+        for mode, failure in (("--release", ""), ("--release", "payload"), ("--release", "schema"),
+                              ("--gpu-tests", ""), ("--gpu-tests=scene", "")):
             with self.subTest(mode=mode, failure=failure), tempfile.TemporaryDirectory(dir=ROOT) as tmp:
                 root = Path(tmp)
                 builder = AndroidBuilder(root)
@@ -380,8 +388,15 @@ if region == "jp" and os.environ["FIXTURE_FAILURE"] == "schema":
 """)
                 result = builder.run(mode, "--native-only", "--engine", "original", FIXTURE_FAILURE=failure)
                 self.assertEqual(result.returncode, bool(failure), result.stdout + result.stderr)
-                gpu_test = root / "build/android/jniLibs/x86_64/libxgtest_gputest.so"
-                self.assertEqual(gpu_test.exists(), mode == "--gpu-tests")
+                jni = root / "build/android/jniLibs/x86_64"
+                staged = [p.name for p in jni.glob("libxgtest_*.so")]
+                if mode == "--gpu-tests=scene":
+                    self.assertEqual(staged, ["libxgtest_scenepairgputest.so"])
+                elif mode == "--gpu-tests":
+                    self.assertIn("libxgtest_gputest.so", staged)
+                    self.assertNotIn("libxgtest_scenepairgputest.so", staged)
+                else:
+                    self.assertEqual(staged, [])
                 self.assertTrue((root / "schema-us").exists())
                 self.assertEqual((root / "schema-jp").exists(), failure != "payload")
                 if failure:

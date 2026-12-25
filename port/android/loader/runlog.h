@@ -12,7 +12,10 @@
  * (port/android/app/.../CrashReport.java) reads these names.
  *
  * Versions before kept two, last-run.log and previous-run.log, in the files folder itself. A start moves
- * those of its own process into logs/, each to its place in time among the ones there. */
+ * those of its own process into logs/, each to its place in time among the ones there.
+ *
+ * A report is public, so the files leave network addresses out, as a desktop's do (system/logaddress.h):
+ * those with their port, and the address the player typed to join a match. Logcat has every message whole. */
 
 #include "system/runlog.h"
 
@@ -30,5 +33,14 @@ typedef struct {
  * after its first, where a trim keeps them. No folder (NULL), or none that can be written: no file, and the
  * older ones stay where they are. part: as runLogOpen's. */
 void runLogStart(const char* folder, const char* part, const RunLogAbout* about);
+
+/* The longest line that runLogMessage takes: a longer one is cut there. */
+#define RUN_LOG_LINE 4096
+
+/* A line of the run's stdout and stderr (without its newline), into the file without its addresses. How much of it
+ * is a message, for logcat: all of it, but for the game's word of what to leave out from then on (LOG_HIDE_MARK),
+ * which goes nowhere; -1 when it is nothing else. One thread's alone (the pump's): the text to leave out comes in
+ * the pipe, in its place among the messages, so no other thread touches it. */
+long runLogMessage(const char* line, size_t len);
 
 #endif

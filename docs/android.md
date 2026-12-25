@@ -140,9 +140,9 @@ storage, where other apps can't open them: use the report.
 
 **Before you post a log.** The report is usually enough, so prefer **Copy** or
 **Share**: from a long log it takes only the start and the end. A log file has
-more, and nothing private is taken out of either. They can name your disc
-images and, after an online match, hold the other player's network address.
-Read through the text before you post it.
+more. Either can name your disc images. Network addresses are left out, but a
+log written by an older download can still hold the other player's after an
+online match. Read through the text before you post it.
 
 **With a computer.** With ADB set up as for
 [installing](#when-android-requires-developer-verification), this prints the
@@ -154,7 +154,8 @@ adb logcat -d -s xenogears
 ```
 
 Without `-d` it goes on printing while you play. Those lines can also name the
-folder your discs are in. This copies the log files to the computer:
+folder your discs are in and, after an online match, hold network addresses.
+This copies the log files to the computer:
 
 ```sh
 adb pull /sdcard/Android/data/io.github.etheraura.xgport/files/logs

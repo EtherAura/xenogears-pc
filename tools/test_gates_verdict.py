@@ -259,7 +259,7 @@ class GatesShFormat(ToolCase):
     """The summary as gates.sh itself writes it."""
 
     def run_gates(self, body: str, only: str = "", require: str = "") -> tuple[int, str]:
-        closing = re.search(r'(?ms)^for p in "\$\{ONLY_LIST\[@\]\}"; do$.*\Z', GATES.read_text())
+        closing = re.search(r'(?ms)^for p in "\$\{ASKED_LIST\[@\]\}"; do$.*\Z', GATES.read_text())
         self.assertIsNotNone(closing, "gates.sh: the closing loops over --only and --require moved")
         script = "\n".join([
             "set -uo pipefail", f"ONLY={shlex.quote(only)}", f"REQUIRE={shlex.quote(require)}",

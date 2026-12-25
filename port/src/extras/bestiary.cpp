@@ -86,7 +86,7 @@ struct Entry {
     std::string name;
     std::vector<int> places;  // State::places
     int story = -1;           // estimated first appearance
-    bool boss = false;        // only in story battles
+    bool boss = false;        // only in story battles, one of them with no escape
 };
 
 struct Row {
@@ -317,11 +317,12 @@ void buildEntries() {
     // player can reach them: only when no field has it, and never the first
     // configuration (story below 0x18, the Lahan days).
     for (Entry& e : S->entries) {
-        bool random = false;
+        bool random = false, held = false; // held: no escape (its config's flag 0x80)
         int world = -1;
         for (int pi : e.places) {
             const Place& pl = S->places[pi];
             random |= pl.p.kind != XG_PLACE_FIELD_SCRIPTED;
+            held |= (pl.p.flags & 0x80) != 0;
             if (pl.story < 0) continue;
             if (pl.p.kind == XG_PLACE_WORLD) {
                 if (pl.p.world >= 1 && (world < 0 || pl.story < world)) world = pl.story;
@@ -330,7 +331,7 @@ void buildEntries() {
             }
         }
         if (e.story < 0) e.story = world;
-        e.boss = !random;
+        e.boss = !random && held;
     }
     S->rowsDirty = true;
     logEvent("bestiary: %zu entries from %zu records, %zu battle places", S->entries.size(), S->beasts.size(), S->places.size());

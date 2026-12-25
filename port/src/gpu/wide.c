@@ -1741,6 +1741,11 @@ void pcFadePrim(void* prim) {
     if (p) p->fade = 1;
 }
 
+void pcSceneBackdrop(void* prim) {
+    WidePacket* p = packetSlot(prim);
+    if (p) p->backdrop = 1;
+}
+
 /* Flags added to whatever treatment the packet has (PC_WIDE_SCENE_EFFECT,
  * PC_WIDE_NOT_SCENE): only the wide picture reads them. */
 void pcWideFlags(void* prim, unsigned int flags) {

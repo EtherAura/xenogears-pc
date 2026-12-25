@@ -67,6 +67,7 @@
 Unicode true
 ManifestDPIAware true
 SetCompressor /SOLID lzma
+SetCompressorDictSize 64
 RequestExecutionLevel admin
 
 !include "MUI2.nsh"

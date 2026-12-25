@@ -39,6 +39,11 @@
 # ---- run by tools/tool_tests.py (the gate tool-tests) ------------------------------------------------------
 
 [[test]]
+file = "test_changed.py"
+run = "tool-tests"
+needs = ["git"]
+
+[[test]]
 file = "test_add_c_file.py"
 run = "tool-tests"
 
@@ -160,6 +165,12 @@ file = "test_uninit.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_field_script_lengths.py"
+run = "tool-tests"
+# It reads the scripts of the discs that are in bin/ too.
+needs = ["cc"]
+
+[[test]]
 file = "test_xmodcheck.py"
 run = "tool-tests"
 
@@ -188,6 +199,11 @@ needs = ["git"]
 
 [[test]]
 file = "test_http_cookies_policy.py"
+run = "tool-tests"
+needs = ["git"]
+
+[[test]]
+file = "test_pillow_imagemath_policy.py"
 run = "tool-tests"
 needs = ["git"]
 
@@ -624,7 +640,17 @@ needs = ["publisher", "cc"]
 private = true
 
 [[test]]
+file = "test_virustotal.py"
+run = "tool-tests"
+private = true
+
+[[test]]
 file = "test_windows_machine.py"
+run = "tool-tests"
+private = true
+
+[[test]]
+file = "test_windows_machine_renew.py"
 run = "tool-tests"
 private = true
 

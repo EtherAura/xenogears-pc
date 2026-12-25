@@ -126,6 +126,15 @@ void updateInstallCleanup(void);
 /* Whether this copy may install now: on Android, installs from this app must be allowed; when they
  * are not, Android's settings page for it is opened and 0 returned with why (the menu says it). */
 int updateInstallAllowed(char* why, size_t whySize);
+/* Why Android did not install the update, in the player's words. */
+typedef struct {
+    const char* notice; /* the corner note's message (presentNotice), translated there */
+    const char* detail; /* its %s, in English ("" when it has none); may point into said */
+    char why[sizeof(((UpdateInstallStatus*)0)->why)]; /* the status's why, which the menu shows */
+} UpdateInstallRefusal;
+/* said: what follows "failed:" in XgActivity.updateInstallState, either "developer-verification:<reason>" or
+ * Android's own words. Used on Android only (updateInstallVBlank), built everywhere for the tests. */
+void updateInstallRefusal(const char* said, UpdateInstallRefusal* r);
 /* The game's vblank (gpu/libgpu.c): an install updateInstallStart began and that is READY is
  * finished and the game restarted (outside the menu's frame: the quit shuts the menu down); when
  * that fails, a corner note says why, the stage becomes FAILED with it (the menu offers the install

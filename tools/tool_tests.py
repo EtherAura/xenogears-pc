@@ -2,7 +2,7 @@
 """Run the tools' own tests that no gate and no port test runs, from tools/tool_tests.toml.
 
     python tools/tool_tests.py [--build DIR] [--build-jp DIR] [--build-enhanced DIR] [--schema-build DIR]
-                               [--no-gpu] [-k SUBSTR] [--list]
+                               [--no-gpu] [-k SUBSTR] [--changed BASE] [--list]
     python tools/tool_tests.py --check      # the manifest is whole and says the truth (the gate tool-manifest)
 
 The manifest (tools/tool_tests.toml, whose header explains its fields) lists every tools/test_*.py,
@@ -13,6 +13,9 @@ are skipped. Once those needs are met, a missing public script fails and a missi
 skipped. A test that exits 0 saying "<name>: skipped: <why>"
 (it found nothing to test) is skipped too. A failure of an entry marked `known` reads "known" and does
 not fail the run.
+
+--changed BASE runs only the entries whose test, a tool it imports or a file it names changed since that branch or
+commit (tools/changed.py).
 
 Adjacent entries in an explicit `parallel_group` can run together when their build folders are
 independent. They share the `XG_YIELD_JOBS` budget and report in manifest order.
@@ -47,6 +50,7 @@ from contextlib import ExitStack
 from itertools import groupby
 from pathlib import Path
 
+import changed
 from build_lock import HELD, folder_lock
 from build_lock import held as held_locks
 from xgrun import disc_image
@@ -330,6 +334,7 @@ def main() -> int:
     ap.add_argument("--build-enhanced", type=Path, default=ROOT / "build/pc/gates-enhanced")
     ap.add_argument("--schema-build", type=Path, default=ROOT / "build/pc/schema")
     ap.add_argument("--no-gpu", action="store_true", help="skip entries that need a Vulkan device")
+    ap.add_argument("--changed", metavar="BASE", help="only entries that depend on a file changed since BASE (main, a commit)")
     ap.add_argument("-k", dest="pattern", help="only entries whose name contains this")
     ap.add_argument("--list", action="store_true", help="print each entry this runner runs and its command")
     a = ap.parse_args()
@@ -355,6 +360,12 @@ def main() -> int:
         return min(len(problems), 255)
 
     mine = [e for e in entries if e.get("run") == "tool-tests" and (a.pattern is None or a.pattern in e["name"])]
+    if a.changed:
+        affected = changed.tool_tests(changed.changed_files(a.changed))
+        mine = [e for e in mine if e["name"] in affected]
+        if not mine:
+            print(f"tool-tests: skipped: no entry depends on a file changed since {a.changed}")
+            return 0
     if a.list:
         for e in mine:
             print(f"  {e['name']:34} {e['file']} {' '.join(e.get('args', []))}"

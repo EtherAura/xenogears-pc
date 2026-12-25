@@ -169,8 +169,8 @@ the one before it. Nothing is sent by itself: attach `last-crash.log` to your
 for any other problem. These logs show your home folder as `~` and leave out
 network addresses; read through them before you post. On Android the app shows
 its own [crash report](android.md#if-the-app-closes-unexpectedly) and keeps its
-logs in `Android/data/io.github.etheraura.xgport/files/logs/`; those can hold
-network addresses.
+logs in `Android/data/io.github.etheraura.xgport/files/logs/`; those leave out
+network addresses too.
 
 ## Gauntlet
 

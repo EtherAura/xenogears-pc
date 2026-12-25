@@ -342,6 +342,8 @@ void gpuSetHdrHighlightStrength(int percent);
  * area: 0,0 its top left, its width x height the 4:3 picture; a wide
  * picture's margins below 0 and beyond the width (mouse.c). 0: no picture. */
 int presentWindowToDisplay(float x, float y, float* dx, float* dy);
+/* The inverse, from display pixels to the window's target. 0: no picture. */
+int presentDisplayToWindow(float dx, float dy, float* x, float* y);
 
 /* The aspect setting (aspect=, XG_ASPECT): its kind, and w:h (4:3, 1:1 or
  * the wide shape asked for, e.g. 16:9). The widescreen renderer reads it. */

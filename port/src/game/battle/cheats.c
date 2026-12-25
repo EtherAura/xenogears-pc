@@ -23,15 +23,21 @@
  * Invincibility and one-hit kills leave a battle whose loss its battle event
  * turns into the story's own outcome as written (needBattleEventOverlay with
  * battleEventMenuEnabled: retry.c's and gauntlet.c's test), so a fight the
- * story means the party to lose still goes that way. No cheat applies in a
- * versus match or a party-vs-party arena, where both sides are players.
- * Nothing here draws a random number or keeps state.
+ * story means the party to lose still goes that way. Ordinary cheats are off
+ * in versus matches and party-vs-party arenas.
+ *
+ * Practice uses these hooks independently of settings and story events.
+ * Both sides keep their HP and resist knock-outs, the party keeps its EP,
+ * fuel and items, and enemies do not answer (practice.c). End-of-turn
+ * losses use the same queue (types 8..10). Billy's shots and reload items
+ * are kept at the point of use. One-hit kills never apply.
  */
 #include "common.h"
 #include "main/battle.h"
 #include "battle/battle.h"
 #include "pc_arena.h"
 #include "pc_gameplay.h"
+#include "practice.h"
 
 extern u8 needBattleEventOverlay;
 extern u8 battleEventMenuEnabled;
@@ -66,17 +72,24 @@ static s32 storyLoss(void) {
 }
 
 void pcCheatBattleLoaded(void) {
-    s32 ep = pcGameplayCheat(PC_CHEAT_INFINITE_EP);
-    s32 fuel = pcGameplayCheat(PC_CHEAT_INFINITE_FUEL);
+    s32 practice = pcPracticeSilenceEnemies();
+    s32 ep = practice || pcGameplayCheat(PC_CHEAT_INFINITE_EP);
+    s32 fuel = practice || pcGameplayCheat(PC_CHEAT_INFINITE_FUEL);
     s32 i;
 
-    if ((!ep && !fuel) || !cheatsHere()) {
+    if (!practice && ((!ep && !fuel) || !cheatsHere())) {
         return;
     }
-    for (i = 0; i < 3; i++) {
+    for (i = 0; i < (practice ? 11 : 3); i++) {
         sBattleEntity* e = &battleEntities.m0_entities[i];
         if (!isBattleSlotFilled.m0_isBattleSlotFilled[i]) {
             continue;
+        }
+        if (practice) {
+            /* checkWinConditions turns a loaded knock-out into zero HP immediately. */
+            e->m0_base.m7C_statusFlags[0] &= ~0xC000;
+            e->mA4_gear.m7C_statusFlags &= ~0xC000;
+            if (i >= 3) continue;
         }
         if (ep) {
             e->m0_base.m50_MP = e->m0_base.m52_MaxMP;
@@ -93,6 +106,12 @@ void pcCheatDamage(s32 queue, s32 entity) {
     u16 damage = d->m0_damageValue[entity];
     sBattleEntity* e;
 
+    if (pcArenaPractice()) {
+        if (kind == KIND_HP || (entity < 3 && (kind == KIND_EP || kind == KIND_FUEL))) {
+            d->m0_damageValue[entity] = 0;
+        }
+        return;
+    }
     if (kind == KIND_NONE || !cheatsHere()) {
         return;
     }
@@ -119,9 +138,14 @@ void pcCheatDamage(s32 queue, s32 entity) {
 }
 
 s32 pcCheatFree(s32 cheat, s32 entity) {
-    return entity >= 0 && entity < 3 && pcGameplayCheat(cheat) && cheatsHere();
+    if (entity < 0 || entity >= 3) return 0;
+    if (pcArenaPractice()) {
+        return cheat == PC_CHEAT_INFINITE_EP || cheat == PC_CHEAT_INFINITE_FUEL || cheat == PC_CHEAT_KEEP_ITEMS;
+    }
+    return pcGameplayCheat(cheat) && cheatsHere();
 }
 
 s32 pcCheatShielded(s32 entity) {
+    if (pcArenaPractice()) return entity >= 0 && entity < 11;
     return entity >= 0 && entity < 3 && pcGameplayCheat(PC_CHEAT_INVINCIBLE) && cheatsHere() && !storyLoss();
 }

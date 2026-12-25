@@ -31,6 +31,7 @@ int pcVersusSession(void) { return PC_VERSUS_IDLE; }
 int pcGauntletMenuIntroActive(void) { return 0; }
 int portStartVersus(int* table, int* config) { (void)table; (void)config; return 0; }
 int portGameMode(void) { return 1; }
+int netplayActive(void) { return 0; }
 uint32_t hwVSyncCount(void) { return 0; }
 void settingsDescribe(const char* key, const char* comment) { (void)key; (void)comment; }
 int settingsInt(const char* key, int def) { (void)key; return def; }

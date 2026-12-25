@@ -16,24 +16,36 @@ app and never touches its data; the check refuses the release package name. On t
 - each scene (tools/engine_diff.py's: fields fN, selector battles bFILE:SCENE[:GEAR], the
   named statecheck scenes; default f13 and b3:0:1) runs with each engine the APK carries (or
   --engine; XG_ENGINE) at each upscale (default 1 and 4) with
-  its pad script, XG_CPU_TIMING=summary and XG_QUIT_AT at its end, and 8 seconds of the screen
-  are recorded (screenrecord) from 45% of the way into the scene, counted from the game's
-  "entering kernelMain" (a fresh install compiles its pipelines first);
-- then each scene runs once more at the highest upscale under the Khronos validation layer
+  its pad script, XG_CPU_TIMING=summary and XG_QUIT_AT at its end. The check waits up to 120
+  seconds for "entering kernelMain" from the tested PID (a fresh install compiles its pipelines
+  first). From there it waits 45% of the scene duration (at most 30 seconds) and records 8
+  seconds of the screen (screenrecord). If the wait expires, the check skips the recording.
+- Each scene then runs once more at the highest upscale under the Khronos validation layer
   (work/tools/vulkan-validation-layers-android-*/<abi>/, or --layer), put in the app's data
-  folder and turned on for it alone, with synchronisation validation (the global gpu_debug_*
-  settings and debug.vulkan.khronos_validation.* properties, each put back as it was at the
-  end). The layer slows every Vulkan call, so these runs are judged on crashes and validation
-  errors alone. --no-validation leaves them out.
+  folder and turned on for it alone, with synchronisation validation. The check saves the three
+  global GPU debug settings and four debug.vulkan.khronos_validation.* properties before changing
+  any of them and restores each one afterwards. The layer slows every Vulkan call, so these runs
+  skip the picture and late-rate checks and do not require the start marker.
+  --no-validation leaves them out.
 
-A run fails on any of:
-- a crash or an exit before its timing summary (the crash buffer);
-- Vulkan validation errors or synchronisation hazards (performance warnings are only counted);
-- frames that drop out in the recording: a frame darker than both the frames before it and those
-  after it in some vertical bands while others hold (the half-black frames of xg-1r9s4), or in
-  every band (a black flicker); a camera pan, a fade or a cut to a dark scene darkens the
-  neighbours too and is not one. A recording with a picture in under half its frames fails too;
-- more than --late-max vblanks (default 10) per 1000 delivered over a frame late.
+Any run fails if it crashes (the crash buffer), exits before its timing summary or reports Vulkan
+validation errors or synchronisation hazards. Performance warnings are only counted.
+Validation fails if the phone cannot set validate_sync and read it back as true, or if the
+tested process reports that the Vulkan validation layer is not installed.
+The check also fails if it cannot read or restore any of these values, stop the app or
+uninstall it (unless --keep was given).
+
+Runs without the validation layer must also pass the following checks.
+- The check must see the tested process's start marker within 120 seconds. A later timing
+  summary cannot make up for a missing marker.
+- The recording must exist, be nonempty and decode to at least one frame.
+- At least half the frames must show a picture. More than one partly black frame or more than
+  two black flickers fail the run. A dropped frame is darker than its neighbours on both sides
+  in some vertical bands while others hold (the half-black frames of xg-1r9s4), or in every
+  band (a black flicker). A camera pan, a fade or a cut to a dark scene darkens the neighbours
+  too and is not a dropout.
+- The log must give the late-vblank count. At most --late-max vblanks (default 10) per 1000 may
+  be delivered over a frame late.
 
 The phone must stay unlocked: the check waits (up to --wait-unlock seconds) for the lock screen
 to go before each run. Everything is kept in --out (default build/device-check/<time>-<model>/):
@@ -68,6 +80,7 @@ VALIDATION_PERF = re.compile(r"Validation Performance Warning|BestPractices-")
 LAYER_PROPS = {"validate_sync": "true", "validate_best_practices": "false", "report_flags": "error,warn",
                "duplicate_message_limit": "5"}
 GPU_SETTINGS = ("enable_gpu_debug_layers", "gpu_debug_app", "gpu_debug_layers")
+START_TIMEOUT = 120
 RECORD_SECONDS = 8
 BANDS = 8
 
@@ -135,16 +148,34 @@ def recording_frames(video: Path) -> list[list[float]]:
 
 # ---- the game's log ---------------------------------------------------------------------------
 
+def from_pid(line: str, pid: int) -> bool:
+    """The third threadtime field is the PID. Zero means the process was not found."""
+    fields = line.split(maxsplit=3)
+    return pid != 0 and len(fields) == 4 and fields[2] == str(pid)
+
+
+def wait_for_kernel_main(log_file: Path, pid: int) -> bool:
+    deadline = time.time() + START_TIMEOUT
+    while time.time() < deadline:
+        lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
+        if any("entering kernelMain" in line and from_pid(line, pid) for line in lines):
+            return True
+        time.sleep(1)
+    return False
+
+
 def read_log(lines: list[str], pid: int) -> dict:
     """What one run's log lines (logcat -v threadtime, any process) say about process pid."""
-    own = [line for line in lines if len(line.split()) > 3 and line.split()[2] == str(pid)]
+    own = [line for line in lines if from_pid(line, pid)]
     out = {"lines": len(own), "summary": None, "late_frame": None, "late_ms": None, "validation_errors": [],
-           "validation_warnings": 0, "fatal": []}
+           "validation_warnings": 0, "missing_layer": False, "fatal": []}
     for line in own:
         if (m := SUMMARY_LINE.search(line)):
             out["summary"] = int(m.group(1))
         if (m := LATE_LINE.search(line)):
             out["late_ms"], out["late_frame"] = int(m.group(1)), int(m.group(2))
+        if "XG_VK_VALIDATION set but the validation layer is not installed" in line:
+            out["missing_layer"] = True
         if VALIDATION_ERROR.search(line):
             text = line.split(": ", 1)[-1].strip()
             if text not in out["validation_errors"]:
@@ -159,9 +190,11 @@ def read_log(lines: list[str], pid: int) -> dict:
     return out
 
 
-def verdict(log: dict, frames: dict | None, late_max: float, validated: bool = False) -> list[str]:
-    """Why a run failed (empty: it passed). A validated run (the layer slows every Vulkan call) is
-    judged on crashes and validation errors alone; the others on their pictures and timing too."""
+def verdict(log: dict, frames: dict | None, late_max: float, validated: bool = False, *,
+            started: bool = True) -> list[str]:
+    """Why a run failed (empty: it passed). All runs must finish with a timing summary and no
+    crash or validation errors. Runs without validation also need a timely start marker, decoded
+    frames and a late-vblank count to pass the picture and timing checks."""
     why = []
     if log["fatal"]:
         why.append(f"crashed: {log['fatal'][0][-160:]}")
@@ -170,8 +203,16 @@ def verdict(log: dict, frames: dict | None, late_max: float, validated: bool = F
     if log["validation_errors"]:
         why.append(f"{len(log['validation_errors'])} validation error(s): {log['validation_errors'][0][:200]}")
     if validated:
+        if log["missing_layer"]:
+            why.append("the Vulkan validation layer is not installed")
         return why
-    if frames is not None:
+    if not started:
+        why.append(f"no 'entering kernelMain' marker from the tested process within {START_TIMEOUT} s")
+    elif frames is None:
+        why.append("no recording (screen.mp4 is missing or empty)")
+    elif frames["frames"] == 0:
+        why.append("the recording decoded to zero frames")
+    else:
         if frames.get("unusable"):
             why.append("the recording shows no picture")
         elif frames.get("lit") is not None and frames["lit"] * 2 < frames["frames"]:
@@ -180,7 +221,10 @@ def verdict(log: dict, frames: dict | None, late_max: float, validated: bool = F
             why.append(f"{len(frames['partial'])} of {frames['frames']} recorded frames partly black")
         if len(frames["flicker"]) > 2:
             why.append(f"{len(frames['flicker'])} of {frames['frames']} recorded frames flicker to black")
-    if log["summary"] and log["late_frame"] is not None and log["late_frame"] * 1000 / log["summary"] > late_max:
+    if log["late_frame"] is None:
+        if log["summary"] is not None and not log["fatal"]:
+            why.append("missing late-vblank count")
+    elif log["summary"] and log["late_frame"] * 1000 / log["summary"] > late_max:
         why.append(f"{log['late_frame']} of {log['summary']} vblanks over a frame late")
     return why
 
@@ -230,10 +274,46 @@ class Phone:
 
     def stop(self, package: str) -> None:
         for _ in range(6):
-            self.shell(f"am force-stop {package}")
+            self.shell(f"am force-stop {package}", check=True)
             if not self.pid(package):
                 return
             time.sleep(0.5)
+
+
+def layer_restore_commands(phone: Phone) -> tuple[dict[str, str], str | None]:
+    """Prepare the restores only if every setting and property could be read."""
+    restore = {}
+    try:
+        # Remove only the newline printed by the command. Spaces can be part of the value.
+        for key in GPU_SETTINGS:
+            value = phone.adb("shell", f"settings get global {key}", check=True).stdout.removesuffix("\n")
+            if value == "null":
+                restore[key] = f"settings delete global {key}"
+            else:
+                restore[key] = f"settings put global {key} {shlex.quote(value)}"
+        for key in LAYER_PROPS:
+            name = f"debug.vulkan.khronos_validation.{key}"
+            value = phone.adb("shell", f"getprop {name}", check=True).stdout.removesuffix("\n")
+            restore[key] = f"setprop {name} {shlex.quote(value)}"
+    except (subprocess.SubprocessError, OSError):
+        return {}, f"could not read {key} before validation"
+    return restore, None
+
+
+def set_layer_properties(phone: Phone) -> str | None:
+    """Set the layer properties and say why synchronisation validation could not be confirmed."""
+    for key, value in LAYER_PROPS.items():
+        try:
+            phone.shell(f"setprop debug.vulkan.khronos_validation.{key} {value}", check=key == "validate_sync")
+        except subprocess.SubprocessError:
+            return f"could not set {key} to {value}"
+    try:
+        sync = phone.shell("getprop debug.vulkan.khronos_validation.validate_sync", check=True)
+    except subprocess.SubprocessError:
+        return "could not read back validate_sync"
+    if sync != "true":
+        return f"validate_sync is {sync!r}, expected 'true'"
+    return None
 
 
 def connected_phones(adb: str) -> list[str]:
@@ -304,15 +384,18 @@ def run_scene(phone: Phone, package: str, scene: str, upscale: int, out: Path, v
             pid = phone.pid(package)
             # From the game's own start (pipelines compiled, the disc read): its kernelMain line,
             # then into the scene, well before its last vblank.
-            started = time.time() + 120
-            while time.time() < started and "entering kernelMain" not in log_file.read_text(errors="replace"):
-                time.sleep(1)
-            time.sleep(min(30.0, vblanks / 60 * 0.45))
-            phone.shell(f"screenrecord --time-limit {RECORD_SECONDS} --size 1200x540 /data/local/tmp/xg-check.mp4",
-                        timeout=RECORD_SECONDS + 30)
-            phone.adb("pull", "/data/local/tmp/xg-check.mp4", str(video))
-            phone.shell("rm -f /data/local/tmp/xg-check.mp4")
+            started = wait_for_kernel_main(log_file, pid)
+            delay = min(30.0, vblanks / 60 * 0.45)
+            if started:
+                time.sleep(delay)
+                phone.shell(f"screenrecord --time-limit {RECORD_SECONDS} --size 1200x540 /data/local/tmp/xg-check.mp4",
+                            timeout=RECORD_SECONDS + 30)
+                phone.adb("pull", "/data/local/tmp/xg-check.mp4", str(video))
+                phone.shell("rm -f /data/local/tmp/xg-check.mp4")
             end = time.time() + max(30.0, vblanks / 60 * 1.5)
+            if not started:
+                # Keep the same time for a late summary or crash to reach logcat even without a recording.
+                end += delay + RECORD_SECONDS
             while time.time() < end and pid and phone.pid(package) == pid:
                 time.sleep(2)
             still = bool(pid) and phone.pid(package) == pid
@@ -322,8 +405,10 @@ def run_scene(phone: Phone, package: str, scene: str, upscale: int, out: Path, v
             logcat.wait(timeout=10)
     lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
     log = read_log(lines, pid)
-    frames = broken_frames(recording_frames(video)) if video.exists() and video.stat().st_size else None
-    failed = verdict(log, frames, late_max, validated=validation)
+    frames = None
+    if started and video.exists() and video.stat().st_size:
+        frames = broken_frames(recording_frames(video))
+    failed = verdict(log, frames, late_max, validated=validation, started=started)
     if still:
         failed.insert(0, f"still running {int(max(30.0, vblanks / 60 * 1.5))} s after its last vblank")
         phone.stop(package)
@@ -400,8 +485,7 @@ def main(argv=None) -> int:
             phone.shell(f"run-as {package} mkdir -p {files}/discs && run-as {package} cp "
                         f"/data/local/tmp/xg-check-disc.bin {files}/discs/us1.bin", check=True, timeout=600)
             phone.shell("rm -f /data/local/tmp/xg-check-disc.bin")
-        saved_settings = {k: phone.shell(f"settings get global {k}") for k in GPU_SETTINGS}
-        saved_props = {k: phone.prop(f"debug.vulkan.khronos_validation.{k}") for k in LAYER_PROPS}
+        restore = {}
         try:
             def report(result):
                 nonlocal ok
@@ -428,27 +512,38 @@ def main(argv=None) -> int:
                 phone.adb("push", str(layer), "/data/local/tmp/libVkLayer_khronos_validation.so")
                 phone.shell(f"run-as {package} cp /data/local/tmp/libVkLayer_khronos_validation.so .", check=True)
                 phone.shell("rm -f /data/local/tmp/libVkLayer_khronos_validation.so")
-                phone.shell("settings put global enable_gpu_debug_layers 1")
-                phone.shell(f"settings put global gpu_debug_app {package}")
-                phone.shell("settings put global gpu_debug_layers VK_LAYER_KHRONOS_validation")
-                for key, value in LAYER_PROPS.items():
-                    phone.shell(f"setprop debug.vulkan.khronos_validation.{key} {value}")
-                for engine in engines:
-                    for scene in scenes:
-                        report(run_scene(phone, package, scene, max(upscales), out, True, args.wait_unlock,
-                                         args.late_max, engine))
-        finally:
-            phone.stop(package)
-            for key, value in saved_settings.items():
-                if value in ("", "null"):
-                    phone.shell(f"settings delete global {key}")
+                restore, problem = layer_restore_commands(phone)
+                if not problem:
+                    phone.shell("settings put global enable_gpu_debug_layers 1")
+                    phone.shell(f"settings put global gpu_debug_app {package}")
+                    phone.shell("settings put global gpu_debug_layers VK_LAYER_KHRONOS_validation")
+                    problem = set_layer_properties(phone)
+                if problem:
+                    report({"run": "validation-setup", "validated": True, "failed": [problem]})
                 else:
-                    phone.shell(f"settings put global {key} {shlex.quote(value)}")
-            for key, value in saved_props.items():
-                phone.shell(f"setprop debug.vulkan.khronos_validation.{key} {shlex.quote(value) if value else chr(39) * 2}")
+                    for engine in engines:
+                        for scene in scenes:
+                            report(run_scene(phone, package, scene, max(upscales), out, True, args.wait_unlock,
+                                             args.late_max, engine))
+        finally:
+            failures = []
+
+            def cleanup(step, action, *args, **kwargs):
+                try:
+                    action(*args, **kwargs)
+                except subprocess.TimeoutExpired:
+                    failures.append(f"timed out trying to {step}")
+                except (subprocess.SubprocessError, OSError):
+                    failures.append(f"could not {step}")
+
+            cleanup("stop the app", phone.stop, package)
+            for key, command in restore.items():
+                cleanup(f"restore {key}", phone.shell, command, check=True)
             if not args.keep:
-                phone.adb("uninstall", package, check=False)
-        (out / "report.json").write_text(json.dumps(results, indent=1) + "\n", encoding="utf-8")
+                cleanup("uninstall the app", phone.adb, "uninstall", package, check=True)
+            if failures:
+                report({"run": "cleanup", "validated": False, "failed": failures})
+            (out / "report.json").write_text(json.dumps(results, indent=1) + "\n", encoding="utf-8")
     print(f"android_device_check: {'ok' if ok else 'FAIL'}: {sum(1 for r in results if not r['failed'])} of "
           f"{len(results)} runs passed")
     return 0 if ok else 1

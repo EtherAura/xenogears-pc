@@ -8,7 +8,8 @@
  * portSoftReset and then kernelMain again. After regionalMovieEnd and
  * main's reset, etcSoftReset lets ResetCallback start afresh (callbacks,
  * the vblank count) and apiSoftReset frees the previous game's events.
- * Then come portStartPrepare, pcArenaSoftReset and transitionSpeedReset.
+ * pcWideSetMode restores the kernel screen before portStartPrepare,
+ * pcArenaSoftReset and transitionSpeedReset.
  * The hardware (VRAM, SPU RAM, the drive, the clock) carries on, as it does
  * on the PS1.
  */
@@ -16,6 +17,7 @@
 #include "cd/regional.h"
 #include <stdio.h>
 
+#include "pc_wide.h"
 #include "system.h"
 
 void portClearModuleBss(const char* name);
@@ -38,6 +40,7 @@ void portSoftReset(void) {
     }
     etcSoftReset();
     apiSoftReset();
+    pcWideSetMode(PC_WIDE_KERNEL); /* Field speed must not hurry the loads or the boot logo. */
     portStartPrepare();
     if (pcArenaSoftReset != NULL) {
         pcArenaSoftReset();

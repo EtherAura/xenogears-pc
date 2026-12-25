@@ -823,7 +823,7 @@ static void pcBattleSceneDepth(void) {
     hwClockHold(1);
     h = ReadGeomScreen();
     hwClockHold(0);
-    pcSceneView(m->m, m->t, h, pcBattleDrawnCx, pcBattleDrawnCy, 0x10000 | (u16)battleCameraBlock.m48_startOfBattleTime);
+    pcSceneView(m->m, m->t, h, pcBattleDrawnCx, pcBattleDrawnCy, 0x10000);
     pcScenePlace(PC_SCENE_BATTLE);
     pcSceneDepth(ot, 0x1000, 0, 0, 4 << gDepthDivider, &ot[2], focus, -1);
 }

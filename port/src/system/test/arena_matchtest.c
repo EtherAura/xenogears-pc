@@ -71,6 +71,14 @@ int portGameMode(void) { return gameMode; }
 int pcWideGetMode(void) { return wideMode; }
 int pcVersusSession(void) { return versus; }
 int pcArenaSession(void) { return PC_ARENA_IDLE; }
+static int online, keyboardPort, com2;
+int netplayActive(void) { return online; }
+void padSetKeyboardPort(int port) { keyboardPort = port; }
+int pcGauntletState(void) { return 0; }
+int pcGauntletAutoSetting(void) { return 0; }
+int pcArenaRosterCallGear(void) { return 0; }
+int pcArenaRosterStartInGear(void) { return 0; }
+void pcVersusApplySavedGears(const XgPartyRecord* party) { (void)party; }
 
 /* The drive: the disc in it, the other one (each a disc's number, 0 no Xenogears disc), and whether a swap works. */
 static int discIn, discOther, swapWorks;
@@ -95,17 +103,21 @@ void portStartKeepMusic(int music) { (void)music; }
 void ClearImage(RECT* rect, s32 r, s32 g, s32 b) { (void)rect; (void)r; (void)g; (void)b; }
 void settingsDescribe(const char* key, const char* comment) { (void)key; (void)comment; }
 int settingsInt(const char* key, int def) { (void)key; return def; }
-int settingsBool(const char* key, int def) { (void)key; return def; }
+int settingsBool(const char* key, int def) {
+    if (!strcmp(key, "arena_p1_com") || !strcmp(key, "arena_player2_keyboard")) return 1;
+    if (!strcmp(key, "arena_p2_com")) return com2;
+    return def;
+}
 
 /* What a match asked for by XG_ARENA_MATCH would need: none is asked here. */
 int cardGameRegion(void) { return 'U'; }
 int cardGameSaves(CardGameSave* out, int max, int region) { (void)out; (void)max; (void)region; return 0; }
 const uint8_t* cardGameSaveBlock(const CardGameSave* save) { (void)save; return NULL; }
-int xgPartyGameCodes(uint8_t codes[XG_PARTY_CODE_TABLE]) { (void)codes; return 0; }
+int xgPartyGameCodes(uint8_t codes[XG_PARTY_CODE_TABLE]) { (void)codes; return 1; }
 int xgPartyReadItems(const uint8_t* block, uint8_t counts[XG_PARTY_ITEMS]) { (void)block; (void)counts; return 0; }
 int xgPartyCheck(const XgPartyRecord* r, const uint8_t* codes, XgPartyWhy* why) {
-    (void)r; (void)codes; (void)why;
-    return XG_PARTY_NO_CODES;
+    (void)codes; (void)why;
+    return r->m3_count == 1 ? XG_PARTY_OK : XG_PARTY_NO_CODES;
 }
 int xgPartyPack(XgPartyRecord* out, const uint8_t* block, const int members[XG_PARTY_MEMBERS], const uint8_t* codes,
                 XgPartyWhy* why) {
@@ -391,6 +403,61 @@ static void battlingRematch(void) {
     leaveMatch();
 }
 
+static void practiceMatch(void) {
+    const Match* m = &matches[VERSUS];
+    XgPartyRecord record = {.m4_members = {4, 255, 255}};
+    begin("practice", m);
+    EXPECT(!pcArenaMatchStartPractice(m->table, m->config, NULL));
+    EXPECT(!pcArenaMatchStartPractice(m->table, m->config, &record));
+    record.m3_count = 1;
+    EXPECT(pcArenaMatchStartPractice(m->table, m->config, &record));
+    EXPECT(phaseIs(ARENA_PHASE_PENDING) && !pcArenaPractice());
+    versus = PC_VERSUS_IN;
+    pcArenaKeyboard(1);
+    EXPECT(keyboardPort == 0 && !pcArenaPad2Playing());
+    com2 = 1;
+    EXPECT(!pcComSide(0) && !pcComSide(1));
+    com2 = 0;
+    versus = PC_VERSUS_IDLE;
+    kept = 1;
+    for (int i = 0; i < 2; i++) {
+        if (i) pcArenaMatchRematch();
+        pcArenaSoftReset();
+        boot();
+        EXPECT(pcArenaPractice() && pcArenaMatchOn() == 1);
+        EXPECT(pcArenaApplyMatchParty() && gameState.m1D34_currentParty[0] == 4);
+        EXPECT(!pcArenaMatchStartSaved(m->kind, m->table, m->config, &record));
+        EXPECT(pcArenaPractice());
+        reach(1);
+        staysOn();
+        pcArenaKeyboard(1);
+        EXPECT(keyboardPort == 0 && !pcArenaPad2Playing());
+        com2 = 1;
+        EXPECT(!pcComSide(0) && !pcComSide(1));
+        com2 = 0;
+        online = 1;
+        EXPECT(!pcArenaPractice() && pcArenaMatchOn() == 2);
+        online = 0;
+        reach(0);
+    }
+    leaveMatch();
+    EXPECT(!pcArenaPractice() && !pcArenaMatchOn() && keyboardPort == 0);
+
+    begin("versus after practice", m);
+    startMatch();
+    EXPECT(!pcArenaMatchStartPractice(m->table, m->config, &record));
+    EXPECT(!pcArenaPractice());
+    reach(1);
+    pcArenaKeyboard(1);
+    EXPECT(keyboardPort == 1 && pcArenaPad2Playing());
+    com2 = 1;
+    EXPECT(pcComSide(0) && pcComSide(1));
+    com2 = 0;
+    reach(0);
+    leaveMatch();
+    EXPECT(keyboardPort == 0);
+}
+
 static void returned(const Match* m) {
     int clears = m->kind == ARENA_MATCH_ROSTER;
     begin("the return", m);
@@ -475,6 +542,7 @@ int main(void) {
     resetForgets(&matches[BATTLING]);
     for (int i = 0; i < COUNT(versusBattles); i++) resetForgets(&matches[versusBattles[i]]);
     battlingRematch();
+    practiceMatch();
     for (int i = 0; i < MATCHES; i++) returned(&matches[i]);
     for (int i = 0; i < MATCHES; i++) disc1(&matches[i]);
     for (int i = 0; i < MATCHES; i++) {

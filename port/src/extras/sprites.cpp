@@ -84,6 +84,7 @@
 #include "battlefx_assets.h"
 #include "sprites_catalogue.h"
 #include "zoomed_draw.h"
+#include "replay_to.h"
 #include "entity_names.h"
 #include "field_locations.h"
 #include "replace.h"
@@ -1179,9 +1180,24 @@ void exportFrame() {
     }
 }
 
+// The selection again after an export that used the shown sprite for its
+// pictures: an animation at the step it was at (steps, read before the export).
+// Not by stepOnce(), which starts over at an end with Loop on.
+void showAgain(int steps) {
+    if (S->tab != TAB_ANIMS) {
+        restart();
+        return;
+    }
+    S->steps = replayTo(steps, [] { restart(); return S->started; }, [] { xgSpriteStep(S->sprite, 1); });
+    if (S->started) {
+        xgSpriteGetState(S->sprite, &S->state);
+    }
+}
+
 // Every frame held on its own, in a grid of equal cells (each frame at the
 // same place in its cell: the sprite's anchor).
 void exportSheet() {
+    const int steps = S->steps;
     int x0, y0, w, h;
     exportRect(&x0, &y0, &w, &h);
     int n = xgSpriteFrameCount(S->sprite);
@@ -1213,7 +1229,7 @@ void exportSheet() {
         status("Exported %s: %d frames in %d x %d cells of %d x %d", exportPath(rel.c_str()).c_str(), n, cols, rows, w,
                h);
     }
-    restart();
+    showAgain(steps);
 }
 
 // The animation from its start, one picture per drawn frame, until it ends
@@ -1226,6 +1242,7 @@ void exportSequence() {
         error("Choose an animation that plays");
         return;
     }
+    const int steps = S->steps;
     const int maxSteps = (int)(stepRate() * 60);
     std::vector<uint32_t> keys;
     int count = 0;
@@ -1273,7 +1290,7 @@ void exportSequence() {
         status("Exported %d pictures (%.2f frames/s, %d x %d) to %s", count, stepRate(), w, h,
                exportPath((dir + "/").c_str()).c_str());
     }
-    restart();
+    showAgain(steps);
 }
 
 // ---- the panes ---------------------------------------------------------------------------------------

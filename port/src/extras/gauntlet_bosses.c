@@ -7,7 +7,8 @@
  *     720-729 (the developers' and planners' rooms) left out;
  *   - a boss: one of its enemies (a record with HP, not the debug set 0) is
  *     in no random battle of either disc (a field's table or a world map
- *     zone), as the bestiary's Bosses tab counts them;
+ *     zone) and the party cannot escape (m1 & 0x80: it can from the guards
+ *     of Aveh Castle), as the bestiary's Bosses tab counts them;
  *   - a Gear battle: an enemy slot is a Gear (m4 & 0x80) or the config
  *     puts the party in Gears (m1 & 0x10);
  *   - its field's whole table (archive 04/B8+2n section 6: the 16 configs):
@@ -407,7 +408,7 @@ int xgGauntletScanResult(XgGauntletScan* s, PcGauntletBoss** out) {
                 strcat(name, b->name);
             }
         }
-        if (!boss) continue;
+        if (!boss || !(cfg[1] & 0x80)) continue; /* an escape would end the gauntlet */
         /* How it is dated: 2 its battle's own routine, 1 its field's own
          * progress sets (their lowest), 0 an estimate from nearby fields or
          * its world map place. (Where other fields' scripts lead into its
@@ -460,7 +461,7 @@ int xgGauntletScanResult(XgGauntletScan* s, PcGauntletBoss** out) {
     /* Event blocks: the game numbers one event's fields together; a boss
      * the scripts do not date takes the latest estimate of its block's
      * bosses (each a lower bound). Blocks checked against the scripts' own
-     * dates: Aveh Castle 150-171 (the tournament, Margie, Ramsus at 70),
+     * dates: Aveh Castle 150-171 (the tournament, Margie, Ramsus at 72),
      * the Assault on Aveh 172-193 (Elly's unit and the Dora's flagship at
      * 90; its flagship chase and Id's fields set no progress of their own). */
     static const int blocks[][2] = {{150, 171}, {172, 193}};

@@ -411,6 +411,17 @@ with (mock.patch.object(T, "load", return_value=entries),
         code, lines = self.main("-k", "quiet")
         self.assertEqual(code, 1)
 
+    def test_changed_runs_the_entries_the_change_affects(self):
+        with mock.patch.object(T.changed, "changed_files", side_effect=lambda base: [base]), \
+                mock.patch.object(T.changed, "tool_tests", side_effect=lambda files: self.affected.get(files[0], {})):
+            self.affected = {"main": {"test_ok": "tools/ok.py", "test_args": "tools/args.py"}}
+            code, lines = self.main("--changed", "main")
+            self.assertEqual((code, [line.split()[:2] for line in lines[1:-1]]), (0, [["ok", "test_ok"], ["ok", "test_args"]]))
+            code, lines = self.main("--changed", "main", "-k", "args", "--list")
+            self.assertEqual((code, [line.split()[0] for line in lines]), (0, ["test_args"]))
+            self.assertEqual(self.main("--changed", "HEAD~1"),
+                             (0, ["tool-tests: skipped: no entry depends on a file changed since HEAD~1"]))
+
     def test_list_filter(self):
         self.manifest.write_text(
             MANIFEST.replace('file = "test_args.py"', 'file = "test_args.py"\nname = "inventory_args"')

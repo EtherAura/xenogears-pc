@@ -256,7 +256,7 @@ u32 portRandSeed(void);  /* libc.c */
 void srand(u32 seed);
 /* spu/output.c: a stall taken out of the clock (weak: the protocol's test links no sound output). */
 extern void spuOutputClockGap(void) __attribute__((weak));
-void crashLogHide(const char* text) __attribute__((weak)); /* crashlog.h; none on Android */
+void crashLogHide(const char* text) __attribute__((weak)); /* crashlog.h (weak: this file's tests link without it) */
 extern BattlingGear battlingGear1;
 extern BattlingGear battlingGear2;
 void softReboot(void); /* src/main/kernel.c: the game's soft reset */

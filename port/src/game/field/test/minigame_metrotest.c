@@ -41,6 +41,7 @@ int pcMinigameMatch(int* terms) {
     return match;
 }
 int pcMinigameEndAsked(void) { return 0; }
+void minigameMarkClear(void) {}
 int pcArenaMatchOn(void) { return 1; }
 s32 isControllerConnected(s32 port) { (void)port; return 1; }
 s32 pcPadHeldRemappedPort(s32 port) { (void)port; return 0; }

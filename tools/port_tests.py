@@ -42,6 +42,11 @@ not failed. GPU tests need a Vulkan 1.3 device; --no-gpu skips them.
 EXTRAS are scripted runs of `xenogears --extras` (XG_EXTRAS_SCRIPT) whose
 output must match a pattern: they need the disc image and a Vulkan device.
 
+--changed BASE runs only the tests that what changed since the branch or commit
+BASE can affect (tools/changed.py: ninja's record of what each program was
+compiled from; the game's own runs for a change in the game). The nightly run
+leaves none out.
+
 KNOWN lists failures already tracked: they print as 'known' and don't fail
 the run.
 
@@ -102,6 +107,7 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
+import changed
 from build_lock import folder_lock
 from xgrun import disc_image, game_executable, gpu_lock, gpu_lock_path, headless_env
 
@@ -583,6 +589,7 @@ class Runner:
         self.build = build
         self.gpu = gpu
         self.pattern = pattern
+        self.chosen: set[str] | None = None  # --changed: the tests the change can affect
         self.listing = listing
         self.jobs = jobs
         self.test_load = test_load  # --test-load: None, no cap
@@ -612,7 +619,7 @@ class Runner:
         return d
 
     def wanted(self, name: str) -> bool:
-        return self.pattern is None or self.pattern in name
+        return (self.pattern is None or self.pattern in name) and (self.chosen is None or name in self.chosen)
 
     def record(self, name: str, status: str, detail: str) -> None:
         self.tests.append(Test(name, result=(status, detail)))
@@ -1288,9 +1295,15 @@ class Picked(Runner):
         super().__init__(build, gpu=True, pattern=pattern, listing=True)
         self.needs: set[str] = set()
         self.names: set[str] = set()
+        self.runs: dict[str, tuple[str, list[str]]] = {}  # each run's program and scripts (tools/changed.py port_tests)
 
     def run(self, name: str, exe: Path, *args, target: str | None = None, **how) -> None:
         self.names.add(name)
+        script = exe == Path(sys.executable)
+        paths = [Path(x) for x in args if isinstance(x, (str, Path)) and str(x).endswith(".py")]
+        modules = [ROOT / "tools" / f"{x}.py" for x in args if isinstance(x, str) and x.startswith("test_")] if script else []
+        self.runs[name] = (target or ("" if script else exe.name),
+                           [p.relative_to(ROOT).as_posix() for p in [*paths, *modules] if p.is_relative_to(ROOT)])
         if self.wanted(name):
             self.needs.add(target or exe.name)
 
@@ -1298,9 +1311,22 @@ class Picked(Runner):
         self.names.add(name)
 
 
-def targets(build: Path, pattern: str | None = None) -> list[str]:
+def affected(build: Path, base: str, make: bool) -> set[str]:
+    """--changed: the tests that what changed since BASE can affect (tools/changed.py). Every test's program is built
+    first (make), but not the game: what each is made of is what ninja recorded when it compiled it. (One that does
+    not compile is chosen, and the build of the chosen says so.)"""
+    files = changed.changed_files(base)
+    every = Picked(build, None)
+    every.plan()
+    if make and any(f.startswith(("port/", "include/", "src/", "config/")) for f in files):
+        build_targets(build, [t for t in targets(build) if t != "xenogears"])
+    return changed.port_tests(build, every.runs, files)
+
+
+def targets(build: Path, pattern: str | None = None, chosen: set[str] | None = None) -> list[str]:
     """The CMake targets this runner builds: every test of TESTS (the extras' in a build with
-    them), the ones other tools run too, and the game; with -k's pattern, what the tests it picks run."""
+    them), the ones other tools run too, and the game; with -k's pattern or --changed's choice, what the tests
+    picked run."""
     extras = build_extras(build)
     names = {t for t, how in TESTS.items() if extras or "extras" not in how}
     help_ = subprocess.run(["cmake", "--build", str(build), "--target", "help"],
@@ -1311,9 +1337,10 @@ def targets(build: Path, pattern: str | None = None) -> list[str]:
         print("port-tests: port/tests.txt and port/tests.d name targets the build lacks (configure it again): " +
               " ".join(missing))
     # The game itself, for the EXTRAS runs (a default target, so 'help' leaves it out).
-    if pattern is None:
+    if pattern is None and chosen is None:
         return sorted(names & known) + ["xenogears"]
     picked = Picked(build, pattern)
+    picked.chosen = chosen
     picked.plan()
     return sorted(names & known & picked.needs) + (["xenogears"] if "xenogears" in picked.needs else [])
 
@@ -1365,6 +1392,7 @@ def main() -> int:
     ap.add_argument("--no-build", action="store_true", help="don't build the test targets first")
     ap.add_argument("--no-gpu", action="store_true", help="skip tests that need a Vulkan device")
     ap.add_argument("-k", dest="pattern", help="only tests whose name contains this (and only their programs built)")
+    ap.add_argument("--changed", metavar="BASE", help="only tests that what changed since BASE (main, a commit) can affect")
     ap.add_argument("--list", action="store_true", help="print the test commands and exit")
     a = ap.parse_args()
 
@@ -1382,19 +1410,29 @@ def main() -> int:
         return 1
 
 
+def build_targets(build: Path, names: list[str]) -> bool:
+    p = subprocess.run(["cmake", "--build", str(build), "--target", *names],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) if names else None
+    (OUT / "build.log").write_text(p.stdout if p else "")
+    return p is None or p.returncode == 0
+
+
 def run_tests(build: Path, a: argparse.Namespace) -> int:
+    chosen = None
+    base = getattr(a, "changed", None)
     if not a.no_build and not a.list:
         with folder_lock(build, "port-tests"):  # tools/gates.sh's lock of the same folder
-            t = targets(build, a.pattern)
-            p = subprocess.run(["cmake", "--build", str(build), "--target", *t],
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) if t else None
-        (OUT / "build.log").write_text(p.stdout if p else "")
-        if p and p.returncode != 0:
-            print(f"port-tests: building the tests failed (see {display_path(OUT / 'build.log')})")
-            return 1
+            if base:
+                chosen = affected(build, base, True)
+            if not build_targets(build, targets(build, a.pattern, chosen)):
+                print(f"port-tests: building the tests failed (see {display_path(OUT / 'build.log')})")
+                return 1
+    elif base:
+        chosen = affected(build, base, False)
 
     r = Runner(build, gpu=not a.no_gpu, pattern=a.pattern, listing=a.list, jobs=a.jobs,
                test_load=getattr(a, "test_load", None))  # (a caller's own Namespace may lack it: no cap)
+    r.chosen = chosen
     print(f"port tests ({display_path(build)}, "
           f"{build_version(build)}; logs in {display_path(OUT)}/):")
     r.all()
@@ -1403,11 +1441,14 @@ def run_tests(build: Path, a: argparse.Namespace) -> int:
     count = {s: sum(1 for _, st, _ in r.results if st == s) for s in ("ok", "FAIL", "known", "skip")}
     aborts = [(t.name, x) for t in r.tests if t.job is not None for x in t.job.child_aborts]
     empty = ""
+    if base and not r.results:
+        print(f"port-tests: skipped: nothing changed since {base} is in a test or its program")
+        return 0
     if a.pattern is not None and not count["ok"] + count["FAIL"] + count["known"]:
         empty = (f"; -k {a.pattern!r} ran nothing: " +
                  ("no test name contains it" if not r.results else "every test it selects was skipped"))
     print(f"port-tests: {count['ok']} ok, {count['FAIL']} failed, {count['known']} known, "
-          f"{count['skip']} skipped" + empty + (f"; {child_abort_note(aborts)}" if aborts else ""))
+          f"{count['skip']} skipped" + (f" (those the change since {base} can affect)" if base else "") + empty + (f"; {child_abort_note(aborts)}" if aborts else ""))
     return count["FAIL"] or (1 if empty else 0)
 
 

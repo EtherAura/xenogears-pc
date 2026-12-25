@@ -1775,7 +1775,7 @@ const SDL_DialogFileFilter japaneseFilters[] = {{"Japanese Xenogears discs", "cu
 void audioSlider(const char* id, const char* key, int def, int lo, int hi) {
     int ms = settingsInt(key, def);
     ImGui::SetNextItemWidth(sliderWidth());
-    if (skin::sliderInt(id, &ms, lo, hi, "%d ms")) {
+    if (skin::sliderInt(id, &ms, lo, hi, "%d ms", ImGuiSliderFlags_AlwaysClamp)) {
         settingsSetInt(key, ms);
         spuOutputApplySettings();
     }
@@ -1806,7 +1806,7 @@ void audioSection() {
     if (opt::settingRow("volume")) {
         int volume = settingsInt("volume", 100);
         ImGui::SetNextItemWidth(sliderWidth());
-        if (skin::sliderInt("##volume", &volume, 0, 100, "%d%%")) {
+        if (skin::sliderInt("##volume", &volume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
             settingsSetInt("volume", volume);
             spuOutputApplySettings();
         }
@@ -2016,69 +2016,270 @@ void capturePopup() {
     ImGui::EndPopup();
 }
 
-// The bindings: a row for each PS1 button, its keys and (or) its gamepad input.
-void bindingTable(const char* id, bool keys, bool gamepad) {
-    if (ImGui::GetContentRegionAvail().x < 240*scale()) {
-        ImGui::PushID(id);
-        for (int b = 0; b < PAD_BUTTONS; b++) {
-            ImGui::PushID(b);
-            markBlock();
-            wrappedText("%s %s", skin::psButtonGlyph(padButtonName(b)), trc("pad", padButtonLabel(b)));
-            for (int k = 0; keys && k < PAD_KEYS; k++) {
-                ImGui::PushID(k);
-                if (k) sameLineFor(keyLabel(padKey(b,k)));
-                if (ImGui::Button(keyLabel(padKey(b,k)))) startCapture(false,b,k);
-                ImGui::PopID();
-            }
-            if (gamepad && ImGui::Button(inputLabel(padGamepadInput(b)), ImVec2(-1,0))) startCapture(true,b,0);
-            ImGui::PopID();
-        }
-        ImGui::PopID();
-        return;
+// The bindings as a grid: a row for each PS1 button, a box for each of its keys and (or) its gamepad input. The boxes
+// of a column have one width and every box is as high as its row but for an even gap; the names in them start under
+// their heading, so that a gamepad's symbols stand in a column of their own.
+struct BindingGrid {
+    float first = 0, key = 0, pad = 0; // the widths: the buttons' names, a key's box, the gamepad's box
+    float between = 0;                 // from one column to the next
+    bool fits = false;                 // no name is cut
+    float left() const { return first + between; } // the first box's left edge
+};
+
+const char* buttonLabel(int button) {
+    static char label[128];
+    snprintf(label, sizeof(label), "%s %s", skin::psButtonGlyph(padButtonName(button)), trc("pad", padButtonLabel(button)));
+    return label;
+}
+
+float boxWidth(const char* name) {
+    return ceilf(ImGui::CalcTextSize(name).x) + ImGui::GetStyle().FramePadding.x * 2;
+}
+
+// The button that puts the gamepad's column back: the profile of the controller that the page shows, or every one's.
+const char* resetPadName() {
+    return padProfilePort() < 0 ? tr("Default gamepad") : tr("Reset controller profile");
+}
+
+// The grid's columns in `width`: the boxes share it equally, the gamepad's takes more where its names need it, or where
+// the name of the button under it does and the keys have room.
+BindingGrid bindingGrid(float width, bool keys, bool gamepad) {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float inset = style.FramePadding.x * 2;
+    auto widest = [](float& most, const char* text) { most = std::max(most, ImGui::CalcTextSize(text).x); };
+    float first = 0, key = 0, pad = 0;
+    widest(first, tr("PS1 button"));
+    for (int b = 0; b < PAD_BUTTONS; b++) {
+        widest(first, buttonLabel(b));
+        for (int k = 0; keys && k < PAD_KEYS; k++) widest(key, keyLabel(padKey(b, k)));
+        if (gamepad) widest(pad, inputLabel(padGamepadInput(b)));
     }
-    ImGuiTableFlags tf = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp;
-    int columns = 1 + (keys ? PAD_KEYS : 0) + (gamepad ? 1 : 0);
-    if (!ImGui::BeginTable(id, columns, tf)) {
-        return;
+    if (keys) {
+        widest(key, tr("Key"));
+        widest(key, tr("Second"));
+        key += inset;
     }
-    ImGui::TableSetupColumn("PS1 button", ImGuiTableColumnFlags_WidthFixed, 86.0f * scale());
-    const char* names[4] = {"PS1 button"};
+    if (gamepad) {
+        widest(pad, tr("Gamepad"));
+        pad += inset;
+    }
+    BindingGrid grid;
+    const int boxes = (keys ? PAD_KEYS : 0) + (gamepad ? 1 : 0);
+    grid.first = std::max(ceilf(first), 80.0f * scale());
+    grid.between = style.CellPadding.x * 2;
+    const float room = floorf(width - grid.first - grid.between * (float)boxes), each = floorf(room / (float)boxes);
+    key = ceilf(key);
+    pad = ceilf(pad);
+    grid.fits = key * PAD_KEYS + pad <= room;
+    if (keys && gamepad) {
+        const float under = boxWidth(resetPadName());
+        if (key * PAD_KEYS + under <= room) pad = std::max(pad, under);
+        grid.key = std::max(key, std::min(each, floorf((room - pad) / PAD_KEYS)));
+        grid.pad = room - grid.key * PAD_KEYS;
+    } else {
+        (keys ? grid.key : grid.pad) = each;
+    }
+    return grid;
+}
+
+// In place of a button's number: the headings, the two buttons below.
+[[maybe_unused]] constexpr int BINDING_HEADINGS = -1, BINDING_RESETS = -2;
+#ifdef XG_UI_SEARCH_TEST
+// Where each name of the page was drawn last and in which colour (by button and column), for checkBindingBoxes.
+struct DrawnName {
+    float left, right, name; // its box, and where its first letter starts
+    ImU32 color;
+    int frame;
+};
+std::map<std::pair<int, int>, DrawnName> drawnNames;
+int drawnLayout; // 0 one table, 1 two, 2 the list
+#endif
+
+bool gridButton(const char* label, float width, [[maybe_unused]] int button, [[maybe_unused]] int column) {
+#ifdef XG_UI_SEARCH_TEST
+    const ImDrawList* list = ImGui::GetWindowDrawList();
+    const int before = list->VtxBuffer.Size;
+#endif
+    const bool pressed = ImGui::Button(label, ImVec2(width, 0));
+#ifdef XG_UI_SEARCH_TEST
+    DrawnName at = {ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().x, FLT_MAX, 0, ImGui::GetFrameCount()};
+    for (int i = before; i < list->VtxBuffer.Size; i++) {
+        if (list->VtxBuffer[i].col != ImGui::GetColorU32(ImGuiCol_Text)) continue; // (the box's own)
+        at.name = std::min(at.name, list->VtxBuffer[i].pos.x);
+        at.color = list->VtxBuffer[i].col;
+    }
+    if (at.color != 0) drawnNames[{button, column}] = at; // (0: scrolled out of sight)
+#endif
+    return pressed;
+}
+
+// A box of the grid, its name in the purple of a changed value where it is not the default. Its id is its place, so that
+// the cursor stays on it when the name changes (the space: a key is called "#").
+bool bindingBox(const char* name, bool changed, float width, int button, int column) {
+    char label[160];
+    snprintf(label, sizeof(label), "%s ###box", name);
+    skin::pushOptionText(changed);
+    const bool pressed = gridButton(label, width, button, column);
+    skin::popOptionText();
+    return pressed;
+}
+
+void keyBox(int button, int slot, float width) {
+    const SDL_Scancode key = padKey(button, slot), standard = padDefaultKey(button, slot);
+    ImGui::PushID(slot);
+    if (bindingBox(keyLabel(key), key != standard, width, button, slot)) startCapture(false, button, slot);
+    if (opt::ownBox(key != standard, standard == SDL_SCANCODE_UNKNOWN ? "" : keyLabel(standard))) {
+        padResetKey(button, slot);
+        bindingsReset();
+    }
+    ImGui::PopID();
+}
+
+void inputBox(int button, float width) {
+    const int input = padGamepadInput(button), standard = padDefaultGamepadInput(button);
+    if (bindingBox(inputLabel(input), input != standard, width, button, PAD_KEYS)) startCapture(true, button, 0);
+    if (opt::ownBox(input != standard, standard == PAD_INPUT_NONE ? "" : inputLabel(standard))) {
+        padSetGamepadInput(button, standard);
+        bindingsReset();
+    }
+}
+
+void bindingHint() {
+    hint("Choose a key or button to rebind it. %s and %s restore all bindings.", tr("Default keys"), resetPadName());
+}
+
+void bindingTable(const char* id, const BindingGrid& grid, bool keys, bool gamepad) {
+    const int columns = 1 + (keys ? PAD_KEYS : 0) + (gamepad ? 1 : 0);
+    if (!ImGui::BeginTable(id, columns, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoPadOuterX)) return;
+    ImGui::TableSetupColumn("PS1 button", ImGuiTableColumnFlags_WidthFixed, grid.first);
+    const char* names[4] = {N_("PS1 button")};
     int n = 1;
     if (keys) {
-        ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-        ImGui::TableSetupColumn("Second key", ImGuiTableColumnFlags_WidthStretch, 0.9f);
+        ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthFixed, grid.key);
+        ImGui::TableSetupColumn("Second key", ImGuiTableColumnFlags_WidthFixed, grid.key);
         names[n++] = N_("Key");
         names[n++] = N_("Second");
     }
     if (gamepad) {
-        ImGui::TableSetupColumn("Gamepad", ImGuiTableColumnFlags_WidthStretch, 1.6f);
+        ImGui::TableSetupColumn("Gamepad", ImGuiTableColumnFlags_WidthFixed, grid.pad);
         names[n++] = N_("Gamepad");
     }
-    headers(names, n);
+    ImGui::TableNextRow(ImGuiTableRowFlags_Headers, ROW * scale());
+    for (int i = 0; i < n; i++) {
+        ImGui::TableSetColumnIndex(i);
+        if (i > 0) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetStyle().FramePadding.x); // over the boxes' names
+        ImGui::TextDisabled("%s", tr(names[i]));
+#ifdef XG_UI_SEARCH_TEST
+        const float at = ImGui::GetItemRectMin().x;
+        drawnNames[{BINDING_HEADINGS, gamepad && i == n - 1 ? PAD_KEYS : i - 1}] = {at, at, at, 0, ImGui::GetFrameCount()};
+#endif
+    }
     for (int b = 0; b < PAD_BUTTONS; b++) {
         ImGui::PushID(b);
-        ImGui::TableNextRow(0, ROW * scale());
+        ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0);
         markBlock();
         ImGui::AlignTextToFramePadding();
-        ImGui::Text("%s %s", skin::psButtonGlyph(padButtonName(b)), trc("pad", padButtonLabel(b)));
+        ImGui::TextUnformatted(buttonLabel(b));
         for (int k = 0; keys && k < PAD_KEYS; k++) {
             ImGui::TableSetColumnIndex(1 + k);
-            ImGui::PushID(k);
-            if (ImGui::Button(keyLabel(padKey(b, k)), ImVec2(-1, 0))) {
-                startCapture(false, b, k);
-            }
-            ImGui::PopID();
+            keyBox(b, k, grid.key);
         }
         if (gamepad) {
             ImGui::TableSetColumnIndex(columns - 1);
-            if (ImGui::Button(inputLabel(padGamepadInput(b)), ImVec2(-1, 0))) {
-                startCapture(true, b, 0);
-            }
+            inputBox(b, grid.pad);
         }
+        bindingHint();
         ImGui::PopID();
     }
     ImGui::EndTable();
+}
+
+// The same where a table's names would be cut: each button's name over its boxes.
+void bindingList(const char* id) {
+    const float width = ImGui::GetContentRegionAvail().x, between = ImGui::GetStyle().CellPadding.x * 2;
+    const float half = floorf((width - between) / PAD_KEYS), inset = ImGui::GetStyle().FramePadding.x * 2;
+    bool pair = true; // the two keys side by side
+    for (int b = 0; b < PAD_BUTTONS; b++)
+        for (int k = 0; k < PAD_KEYS; k++) pair = pair && ImGui::CalcTextSize(keyLabel(padKey(b, k))).x + inset <= half;
+    ImGui::PushID(id);
+    for (int b = 0; b < PAD_BUTTONS; b++) {
+        if (b) ImGui::Dummy(ImVec2(0, ImGui::GetStyle().ItemSpacing.y)); // (a button's boxes closer to its name than to the next)
+        ImGui::PushID(b);
+        markBlock();
+        ImGui::TextUnformatted(buttonLabel(b));
+        for (int k = 0; k < PAD_KEYS; k++) {
+            if (k && pair) ImGui::SameLine(0, between);
+            keyBox(b, k, pair && k == 0 ? half : width - (pair ? half + between : 0));
+        }
+        inputBox(b, width);
+        bindingHint();
+        ImGui::PopID();
+    }
+    ImGui::PopID();
+}
+
+void bindingsEditor() {
+    const float u = scale(), gap = 2 * u, width = ImGui::GetContentRegionAvail().x;
+    // A row is ROW high as everywhere, more where the letters are larger: a box, and half the gap above and below it.
+    const float text = ImGui::GetFontSize(), box = std::max(ROW * u - gap, text + gap);
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(ImGui::GetStyle().CellPadding.x, gap / 2));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, floorf((box - text) / 2)));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, gap));
+    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0, 0.5f));
+    const BindingGrid grid = bindingGrid(width, true, true);
+    float left = 0;
+    int layout = 0;
+    if (grid.fits) {
+        bindingTable("keys", grid, true, true);
+        left = grid.left();
+    } else {
+        const BindingGrid keys = bindingGrid(width, true, false), pad = bindingGrid(width, false, true);
+        if (keys.fits && pad.fits) {
+            ImGui::TextUnformatted(tr("Keyboard"));
+            bindingTable("keys", keys, true, false);
+            ImGui::Spacing();
+            ImGui::TextUnformatted(tr("Gamepad"));
+            bindingTable("pad", pad, false, true);
+            left = keys.left();
+            layout = 1;
+        } else {
+            bindingList("keys");
+            layout = 2;
+        }
+    }
+    // A longer name just bound, or its reset, can change the layout: then to the cursor's box, wherever it is now (the
+    // frame after too, when the page's new height is known).
+    static int drawn = 0, follow = 0;
+    if (layout != drawn) follow = 2;
+    drawn = layout;
+#ifdef XG_UI_SEARCH_TEST
+    drawnLayout = layout;
+#endif
+    if (follow > 0) {
+        follow--;
+        followCursor();
+    }
+    // The way back, under the boxes it is for where both names fit there.
+    ImGui::Dummy(ImVec2(0, gap));
+    markBlock();
+    const char *resetKeys = tr("Default keys"), *resetPad = resetPadName();
+    const float keysWidth = grid.key * PAD_KEYS + grid.between, widest = std::max(boxWidth(resetKeys), boxWidth(resetPad));
+    const bool under = grid.fits && boxWidth(resetKeys) <= keysWidth && boxWidth(resetPad) <= grid.pad;
+    if (!under && widest > width - left) left = 0; // (a long name takes the whole line)
+    const float x = ImGui::GetCursorPosX() + left;
+    ImGui::SetCursorPosX(x);
+    bool reset = gridButton(resetKeys, under ? keysWidth : width - left, BINDING_RESETS, 0);
+    if (reset) padResetKeys();
+    if (under) ImGui::SameLine(0, grid.between);
+    else ImGui::SetCursorPosX(x);
+    if (gridButton(resetPad, under ? grid.pad : width - left, BINDING_RESETS, PAD_KEYS)) {
+        padResetGamepad();
+        reset = true;
+    }
+    if (reset) bindingsReset();
+    bindingHint();
+    ImGui::PopStyleVar(4);
 }
 
 // Whether Controls has the touch pad's rows: on Android, and elsewhere with a
@@ -2120,7 +2321,7 @@ void touchRows() {
         int opacity = touchOpacityPercent();
         ImGui::BeginDisabled(off);
         ImGui::SetNextItemWidth(sliderWidth());
-        if (skin::sliderInt("##touch_opacity", &opacity, 10, 100, "%d%%")) {
+        if (skin::sliderInt("##touch_opacity", &opacity, 10, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
             touchSetOpacityPercent(opacity);
             preview = !off;
         }
@@ -2132,7 +2333,7 @@ void touchRows() {
         int size = touchSizePercent();
         ImGui::BeginDisabled(off);
         ImGui::SetNextItemWidth(sliderWidth());
-        if (skin::sliderInt("##touch_size", &size, 60, 140, "%d%%")) {
+        if (skin::sliderInt("##touch_size", &size, 60, 140, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
             touchSetSizePercent(size);
             preview = !off;
         }
@@ -2241,26 +2442,7 @@ void controlsSection() {
 
     opt::group(N_("Button bindings"), opt::STACKED | opt::SIMPLE_GROUP); // the editor: Simple too
     if (opt::plain()) {
-        ImGui::Text(tr("%s Choose   %s Back"), skin::actionGlyph(padConfirmButton()), skin::actionGlyph(padCancelButton()));
-        if (ImGui::GetContentRegionAvail().x >= 340.0f * scale()) {
-            bindingTable("keys", true, true);
-        } else {
-            ImGui::TextUnformatted(tr("Keyboard"));
-            bindingTable("keys", true, false);
-            ImGui::Spacing();
-            ImGui::TextUnformatted(tr("Gamepad"));
-            bindingTable("pad", false, true);
-        }
-        markBlock();
-        if (ImGui::Button(tr("Default keys"))) {
-            padResetKeys();
-        }
-        const char* resetPad = padProfilePort() < 0 ? tr("Default gamepad") : tr("Reset controller profile");
-        sameLineFor(resetPad);
-        if (ImGui::Button(resetPad)) {
-            padResetGamepad();
-        }
-        hint("Choose a key or button to rebind it. Default keys and Default gamepad restore all bindings.");
+        bindingsEditor();
     }
 
     opt::group(N_("Vibration"));
@@ -4017,7 +4199,7 @@ void sectionsOpened(bool keepPlace) {
     backupSlot = -1;
     cardMsg.text[0] = imageMsg.text[0] = biosMsg.text[0] = discMsg.text[0] = aspectMsg.text[0] = '\0';
     regionalMsg[0].text[0] = regionalMsg[1].text[0] = '\0';
-    statesOpened();
+    if (GImGui != nullptr) statesOpened(); // Only a live menu context can have Save states popups to close.
 }
 
 // The system's first language is Japanese (SDL's preferred locales, as Automatic's interface language reads them).
@@ -4101,7 +4283,7 @@ bool discSetupCommand(const char* command, const char* argument) {
     }
     if (!strcmp(command, "setup-nobios")) {
         setup.withoutBios = true;
-        setup.bios[0] = '\0';
+        setup.bios[0] = setup.biosMessage.text[0] = '\0';
         checkBios();
         return false;
     }
@@ -4163,7 +4345,7 @@ std::vector<int> startingChoices() {
 }
 
 // A starting disc of the other release chosen (its executable plays it): kept as the starting discs, the
-// player's text and buttons carried over, and the setup closes for that release's setup screen (main.c
+// player's BIOS, text and buttons carried over, and the setup closes for that release's setup screen (main.c
 // startChosenRelease), which offers its own languages.
 void switchRelease(const CdSetupImage& f, const char* partner) {
     const bool toJapanese = !strcmp(f.info.region, "JP");
@@ -4179,14 +4361,29 @@ void switchRelease(const CdSetupImage& f, const char* partner) {
     // yet: the new release's own, so Japanese discs start on the Japanese layout.
     if (settingsGet(toJapanese ? "jp_controls_us" : "us_controls_jp") != nullptr)
         padSetRegionalControls(toJapanese ? 1 : 0, !padRegionalControls(toJapanese ? 0 : 1));
+    // The BIOS image found here, which only Start Game saves otherwise. Without one the setting stays as it is.
+    if (setup.biosOk) settingsSet("bios", setup.bios);
     // The release left behind becomes the other release's discs there: the English text of the JP release
-    // (text_other_disc<n>), or the Japanese voices and text of the US release (japanese_disc<n>).
+    // (text_other_disc<n>), or the Japanese voices and text of the US release (japanese_disc<n>). In place of a mod's
+    // or a translation's disc, the first unpatched one of its number the search found, else none. One set stays while
+    // its image is that release's disc of that number, a translation's too; gone or another disc, it is replaced
+    // (rememberOtherDiscs).
     for (int i = 0; i < 2 && setup.valid; i++) {
-        if (!setup.info[i].disc) continue;
-        char key[32];
-        snprintf(key, sizeof key, toJapanese ? "text_other_disc%d" : "japanese_disc%d", setup.info[i].disc);
+        const CdImageInfo& left = setup.info[i];
+        if (!left.disc) continue;
+        const char* path = left.mod != nullptr ? nullptr : i == 0 ? setup.first : setup.other;
+        for (int j = 0; j < setup.foundCount && path == nullptr; j++) {
+            const CdSetupImage& o = setup.found[j];
+            if (o.info.mod == nullptr && o.info.disc == left.disc && !strcmp(o.info.region, left.region)) path = o.path;
+        }
+        if (path == nullptr) continue;
+        char key[32], why[256];
+        snprintf(key, sizeof key, toJapanese ? "text_other_disc%d" : "japanese_disc%d", left.disc);
         const char* set = settingsGet(key);
-        if (set == nullptr || !set[0]) settingsSet(key, i == 0 ? setup.first : setup.other);
+        CdImageInfo info;
+        if (set == nullptr || !set[0] || !cdVerifyImage(set, &info, why, sizeof why) ||
+            strcmp(info.region, left.region) != 0 || info.disc != left.disc)
+            settingsSet(key, path);
     }
     settingsSet("disc", f.path);
     settingsSet("disc2", partner);
@@ -4238,7 +4435,8 @@ void setupStartingDisc() {
                 } else {
                     copyPath(setup.first, f.path);
                     copyPath(setup.other, partner);
-                    verifySetup();
+                    setup.keepOther = !partner[0];
+                    if (verifySetup()) searchBiosByDisc();
                 }
             }
             if (i == now) ImGui::SetItemDefaultFocus();
@@ -4753,7 +4951,7 @@ void setupDiscs() {
                 const int j = cdSetupPartner(setup.found, setup.foundCount, i);
                 copyPath(setup.other, j >= 0 ? setup.found[j].path : "");
                 setup.keepOther = false;
-                verifySetup();
+                if (verifySetup()) searchBiosByDisc();
             }
             ImGui::EndDisabled();
         }
@@ -4765,7 +4963,7 @@ void setupDiscs() {
     }
     row("Starting image");
     if (pathField("setup-first", setup.first, sizeof setup.first, 40, false, discFilters, 2, "Verify", true, true)) {
-        verifySetup();
+        if (verifySetup()) searchBiosByDisc();
     }
     hint("Your Disc 1 or Disc 2 .cue sheet (its BINARY files beside it), or a .bin, .iso, .chd or .pbp image.");
     row("Other image");
@@ -4833,8 +5031,11 @@ void setupBios() {
     int v = choice("setup-without", playWithout, 2, without);
     if (v != without) {
         setup.withoutBios = v == 1;
-        if (setup.withoutBios) setup.bios[0] = '\0';
+        if (setup.withoutBios) setup.bios[0] = setup.biosMessage.text[0] = '\0';
         checkBios();
+        // No: looked for again, as when the setup opens (an image typed above stays)
+        if (!setup.withoutBios && !setup.biosOk && setup.biosDir[0]) searchBios();
+        searchBiosByDisc();
     }
     hint("Yes: play without one, and do not ask again (later launches start right away).");
     opt::endPage();
@@ -5078,6 +5279,22 @@ void startSearchTestKeyCapture(int button) {
 
 void startSearchTestGamepadCapture(int button) {
     startCapture(true, button, 0);
+}
+
+// Whether the last frame showed that name of Button bindings (button -1: a heading, -2: a reset button), its box's edges,
+// where it starts and its colour.
+bool searchTestDrawnName(int button, int column, float* left, float* right, float* name, unsigned* color) {
+    const auto found = drawnNames.find({button, column});
+    if (found == drawnNames.end() || found->second.frame != ImGui::GetFrameCount()) return false;
+    *left = found->second.left;
+    *right = found->second.right;
+    *name = found->second.name;
+    *color = found->second.color;
+    return true;
+}
+
+int searchTestBindingLayout() {
+    return drawnLayout;
 }
 
 bool searchTestBrowseFolder(int tag, const char* folder) {

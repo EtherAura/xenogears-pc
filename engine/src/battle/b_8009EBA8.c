@@ -12,6 +12,7 @@
 #include "pc_convert.h"
 #include "pc_game.h"
 #include "pc_gameplay.h"
+#include "pc_scene.h"
 
 /* Battle data block at 0x800CCCE8, reached through the initialised pointer
  * pBattleEntities (= &battleEntities). */
@@ -2831,6 +2832,7 @@ void drawBattleHorizonBackdrop(sBattleHorizon* h, SVECTOR* eye, SVECTOR* at, MAT
                     SKY_QUAD.u1 = u1;
                     SKY_QUAD.u3 = u1;
                     addPrim(ot, &SKY_QUAD);
+                    pcSceneBackdrop(&SKY_QUAD);
                     if (rescue) gteLoad(&saved);
                 }
 #undef SKY_QUAD

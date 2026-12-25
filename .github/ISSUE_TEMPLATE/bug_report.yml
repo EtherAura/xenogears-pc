@@ -68,6 +68,7 @@ body:
         icon and choose Report a problem; then Copy and paste it here. The log files are in
         Android/data/io.github.etheraura.xgport/files/logs, and with a computer
         `adb logcat -d -s xenogears` prints the newest lines. Read through any log before you post it: on
-        Android it can hold the names of your disc images and, after an online match, the other player's
-        network address. If it does not build: the end of the build log.
+        Android it can hold the names of your disc images. After an online match, the lines adb prints, and
+        a log from an older release, can also hold the other player's network address. If it does not build:
+        the end of the build log.
       render: text

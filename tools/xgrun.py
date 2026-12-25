@@ -30,6 +30,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -227,6 +228,23 @@ def gpu_locked(enabled: bool = True):
         return
     with gpu_lock.held():
         yield
+
+
+# ---- a test's parts ----------------------------------------------------------------------------------------
+
+def side_by_side(parts, each: int = 1) -> None:
+    """A test's parts (functions of no arguments that share nothing: a folder, ports and runs of their own each),
+    several at a time: as many as the budget of tools/yield.sh (XG_YIELD_JOBS; without one, a quarter of the CPUs)
+    has room for with `each` processes a part, at least one. Every part ends before this returns; the first one's
+    error, in their order, is then raised, and the others are printed."""
+    budget = os.environ.get("XG_YIELD_JOBS", "")
+    room = int(budget) if budget.isdigit() else (os.cpu_count() or 4) // 4
+    with ThreadPoolExecutor(max_workers=max(1, room // each)) as pool:
+        errors = [e for e in [run.exception() for run in [pool.submit(part) for part in parts]] if e is not None]
+    for e in errors[1:]:
+        print(f"{type(e).__name__}: {e}", flush=True)
+    if errors:
+        raise errors[0]
 
 
 # ---- a test's checks ---------------------------------------------------------------------------------------

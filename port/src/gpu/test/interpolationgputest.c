@@ -1303,6 +1303,116 @@ static int fullPackReplay(void) {
     return 0;
 }
 
+/* What the scene's effects keep in the room lies, in the picture between two frames, where a frame drawn there has
+ * it: the clouds' shadows and the particles over the ground, the glints on the open sea round it. The eye moves to
+ * the side, over a level ground of strips. ROOM_FLOOR: how far it lies under the eye; ROOM_STEP: the eye's way from
+ * one frame to the next, 16 pixels at the ground's near edge. */
+enum { ROOM_HORIZON = 60, ROOM_FAR = 100, ROOM_NEAR = 220, ROOM_SCREEN = 256, ROOM_FLOOR = 512, ROOM_STRIPS = 10 };
+#define ROOM_STEP 51.2f
+static int roomFull; /* 1: the span buffer is full as the scene ends, where its effects need room in it */
+
+/* A frame from `part` of the eye's way, at `time` seconds, with `effects` where its scene ends. */
+static int roomFrame(const LightParams* effects, float part, float time) {
+    static POLY_F4 strips[ROOM_STRIPS];
+    const float eye = part * ROOM_STEP, room[3] = {100 - eye, ROOM_FLOOR, 2000};
+    SceneParams scene = {.light = *effects};
+    memcpy(scene.light.roomTrans, room, sizeof(room));
+    scene.light.surfaceTime = scene.light.particleTime = time;
+    pcInterpolationFrameBegin(8, 0, 0, 320, 224);
+    RECT r = {0, 0, 320, 224}; ClearImage(&r, 24, 72, 152); /* the sea, where nothing is drawn */
+    gp0Flush();
+    CHECK(gvkSceneBegin((VRect){0, 0, 319, 223}, NULL, 0, 0));
+    gp0SceneDepth(1, ROOM_SCREEN);
+    for (int i = 0; i < ROOM_STRIPS; i++) {
+        POLY_F4* p = &strips[i];
+        SetPolyF4(p);
+        if (i & 1) setRGB0(p, 176, 152, 112); else setRGB0(p, 136, 120, 88);
+        s16* xy[] = {&p->x0, &p->x1, &p->x2, &p->x3};
+        for (int k = 0; k < 4; k++) {
+            int row = k < 2 ? ROOM_FAR : ROOM_NEAR;
+            float x = (float)((i + (k & 1) - ROOM_STRIPS / 2) * 160) - eye;
+            GtePrecise at = {.valid = 1, .y = (float)row, .z = (float)(ROOM_FLOOR * ROOM_SCREEN) / (float)(row - ROOM_HORIZON)};
+            at.x = 160 + x * ROOM_SCREEN / at.z;
+            xy[k][0] = (s16)at.x; xy[k][1] = (s16)row;
+            memcpy(&at.word, xy[k], sizeof(at.word));
+            gtePrecisionRecord(xy[k], &at);
+        }
+        pcInterpolationKeyType(strips, strips, (unsigned)i, p, PC_INTERP_TERRAIN);
+        DrawPrim(p);
+    }
+    gp0Flush();
+    gp0SceneDepth(0, SCENE_Z_NONE);
+    if (roomFull) frame()->spanUsed = SPAN_BYTES;
+    gvkSceneEnd(&scene);
+    interpolationSceneEnd(&scene);
+    pcInterpolationFrameEnd(); interpolationPacketsDone();
+    return 0;
+}
+
+/* How many pixels of the picture differ from `other` by more than a rounding. */
+static int roomDiffer(const uint8_t* other) {
+    int count = 0;
+    for (size_t i = 0; i < (size_t)pictureW * pictureH; i++) {
+        const uint8_t *p = picture + i * 3, *q = other + i * 3;
+        count += abs(p[0] - q[0]) > 1 || abs(p[1] - q[1]) > 1 || abs(p[2] - q[2]) > 1;
+    }
+    return count;
+}
+
+static int roomBetween(SDL_Window* window) {
+    const LightParams view = {.on = 1, .up = {0, -1, 0}, .sun = {0, -0.5f, 0.8660254f}, .screenZ = ROOM_SCREEN,
+                              .centerX = 160, .centerY = ROOM_HORIZON, .focus = 1500, .roomRot = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+    LightParams clouds = view, glints = view, particles = view;
+    clouds.clouds = 0.8f; clouds.cloudSize = 300;
+    glints.glints = glints.glintDensity = 1; glints.glintSea = 1;
+    particles.particles = 3; particles.particleSize = 1; particles.particleBox = 3750;
+    /* The seconds of the two frames and of the picture between. Where the hour they repeat over starts again, it
+     * keeps the earlier frame's. */
+    const struct { const char* name; const LightParams* light; float from, to, between; } cases[] = {
+        {"cloud shadows", &clouds, 1, 1.5f, 1.25f},
+        {"water glints", &glints, 1, 1.5f, 1.25f}, {"water glints, a new hour", &glints, 3599.5f, 0.25f, 3599.5f},
+        {"particles", &particles, 1, 1.5f, 1.25f}, {"particles, a new hour", &particles, 3599.5f, 0.25f, 3599.5f}};
+    int color = hiresColor();
+    CHECK(sceneMakeNow(1));
+    CHECK(!resizeWindow(window, 1280, 896));
+    CHECK(presentSetAspectText("1:1")); presentSetExpandedVertical(0);
+    wideReset(); pcWideSetMode(PC_WIDE_FIELD);
+    display = (GpuDisplay){.w = 320, .h = 224, .enabled = 1};
+    hiresSetUpscale(4); hiresSetPrecision(1); hiresSetColor(HIRES_COLOR_TRUE);
+    CHECK(gvkHiConfigure(4, HIRES_COLOR_TRUE) == 4);
+    DRAWENV env; SetDefDrawEnv(&env, 0, 0, 320, 224); PutDrawEnv(&env);
+    size_t bytes = (size_t)pictureW * pictureH * 3;
+    uint8_t* between = malloc(bytes); CHECK(between);
+    int wrong = 0;
+    for (size_t i = 0; i < SDL_arraysize(cases); i++) {
+        const LightParams* light = cases[i].light;
+        const float from = cases[i].from, to = cases[i].to, middle = cases[i].between;
+        int before, after, off = 0; double alpha;
+        base += 1000;
+        interpolationSetEnabled(1);
+        CHECK(!roomFrame(light, 0, from) && !roomFrame(light, 0, from)); CHECK(shot(100));
+        CHECK(!roomFrame(light, 1, to)); CHECK(shot(102));
+        CHECK(interpolationPicture(&display, base + 103, &before, &after, &alpha) && alpha == .5);
+        CHECK(shot(103)); memcpy(between, picture, bytes);
+        interpolationSetEnabled(0);
+        for (roomFull = 0; roomFull < 2; roomFull++) {
+            CHECK(!roomFrame(light, 0.5f, middle)); CHECK(shot(110 + (unsigned)roomFull));
+            off += roomDiffer(between);
+        }
+        roomFull = 0;
+        CHECK(!roomFrame(&view, 0.5f, middle)); CHECK(shot(112));
+        int shown = roomDiffer(between);
+        if (off || shown < 1000)
+            fprintf(stderr, "%s: the picture between two frames has %d pixels unlike a frame drawn there, and %d unlike one without the effect\n",
+                    cases[i].name, off, shown);
+        wrong += off || shown < 1000;
+    }
+    free(between);
+    hiresSetColor(color);
+    CHECK(!wrong);
+    return 0;
+}
+
 /* A scene that stands still shows one picture: the ticks' (a captured
  * endpoint of the live draw) and the frames' between (the replay) agree in
  * every pixel, before a shader preset, under one, after it is unloaded, and
@@ -1634,6 +1744,7 @@ int main(int argc, char** argv) {
     if (!failed) failed = sceneMsaaReplay();
     if (!failed) failed = sceneAnisoReplay();
     if (!failed) failed = fullPackReplay();
+    if (!failed) failed = roomBetween(w);
     if (!failed) failed = stillScene(w);
     free(picture); gpuShutdown(); SDL_DestroyWindow(w); SDL_Quit();
     if (!failed) printf("Interpolation GPU: %d checks passed\n", checks);

@@ -12,6 +12,7 @@
 #include "arena.h"
 #include "env.h"
 #include "minigame.h"
+#include "netplay.h"
 #include "pc_arena.h"
 #include "pc_host.h"
 #include "pc_minigame.h"
@@ -144,6 +145,37 @@ int pcMinigameValid(int game, int config) {
 
 int pcMinigameOnline(int game) { /* the two-player matches: every minigame has one */
     return game >= 0 && game < MINIGAME_COUNT;
+}
+
+/* The field tick and the present pass both run on the game thread. The
+ * point belongs to this screen alone, outside the two games' shared state. */
+static struct {
+    float x, y;
+    unsigned int vblank;
+    int valid;
+} mark;
+
+void minigameMarkSet(float x, float y, unsigned int vblank) {
+    mark.x = x;
+    mark.y = y;
+    mark.vblank = vblank;
+    mark.valid = 1;
+}
+
+void minigameMarkClear(void) {
+    mark.valid = 0;
+}
+
+int minigameMarkGet(float* x, float* y) {
+    if (!mark.valid || !netplayActive() || pcMinigameMatch(NULL) < 0) return 0;
+    unsigned int now = hwVSyncCount();
+    if (now < mark.vblank || now - mark.vblank > 10) {
+        minigameMarkClear(); /* a load can put the clock back */
+        return 0;
+    }
+    *x = mark.x;
+    *y = mark.y;
+    return 1;
 }
 
 int pcMinigameDisc1(int game) {

@@ -615,6 +615,7 @@ static s32 readResult(s32 game) {
 static void matchOver(s32 r) {
     over = 1;
     result = r;
+    minigameMarkClear(); /* a script can end the match after the field's tick */
     pcArenaLog("minigame over at vblank %u: result %d (1 player 1, 2 the opponent, 3 a draw, 0 none)", hwVSyncCount(),
                result);
 }
@@ -2629,6 +2630,67 @@ static void cardsNearStep(void) {
     }
 }
 
+/* This screen's player (1 or 2). With no second controller the other side
+ * is the game's own COM or nobody. The metronome has one actor for both. */
+static s32 minigameMarkActor(s32 side) {
+    s32 terms;
+    s32 game;
+    s32 field = fieldMapNumber & 0xFFF;
+    s32 actor;
+    const sFieldEntity* e;
+
+    if (side != 1 && side != 2) {
+        return -1;
+    }
+    game = pcMinigameMatch(&terms);
+    if (game < 0 || MINIGAME_TERMS_COM(terms, side - 1) || (side == 2 && !MINIGAME_TERMS_TWO_PLAYERS(terms))) {
+        return -1;
+    }
+    if (game == MINIGAME_CARDS && field == CARDS_FIELD) {
+        actor = side == 1 ? g_playerControlledActor : CARDS_OPPONENT;
+    } else if (game == MINIGAME_RPS && field == RPS_FIELD) {
+        actor = side == 1 ? g_playerControlledActor : RPS_HUSBAND;
+    } else if ((game == MINIGAME_POP && field == POP_FIELD) || (game == MINIGAME_BALLOONS && field == BALLOONS_FIELD)) {
+        actor = side == 1 ? g_playerControlledActor : secondWalker();
+    } else {
+        return -1;
+    }
+    if (actor < 0 || actor >= g_totalActors || fieldSceneState.m290_actorArray == NULL) {
+        return -1;
+    }
+    e = &fieldSceneState.m290_actorArray[actor];
+    return (e->m58_flags & 0x20) || e->m4C_scriptEntity == NULL ? -1 : actor;
+}
+
+/* Project the head here: a point that differs between the two screens
+ * must never touch the game's GTE registers. */
+static void minigameMark(void) {
+    s32 actor = minigameMarkActor(pcVersusPerspective());
+    const MATRIX* view = &fieldSceneState.m1E4_projectionMatrix;
+    const sFieldEntity* e;
+    double x, y, z, camera[3], scale;
+    s32 i;
+
+    if (actor < 0) {
+        minigameMarkClear();
+        return;
+    }
+    e = &fieldSceneState.m290_actorArray[actor];
+    x = e->mC_matrix.t[0];
+    y = (double)e->mC_matrix.t[1] - (u16)e->m4C_scriptEntity->m18_boundingVolume[1];
+    z = e->mC_matrix.t[2];
+    for (i = 0; i < 3; i++) {
+        camera[i] = (view->m[i][0] * x + view->m[i][1] * y + view->m[i][2] * z) / 4096.0 + view->t[i];
+    }
+    if (camera[2] <= 0) {
+        minigameMarkClear();
+        return;
+    }
+    scale = fieldSceneState.m178_sceneSCRZ / camera[2];
+    minigameMarkSet((float)(SCREEN_W / 2 + camera[0] * scale), (float)(SCREEN_H / 2 + camera[1] * scale),
+                    hwVSyncCount());
+}
+
 void pcMinigameFieldTick(void) {
     s32 game;
     s32 sound;
@@ -2653,8 +2715,12 @@ void pcMinigameFieldTick(void) {
         } else if (game == MINIGAME_BALLOONS) {
             balloonsTick();
         }
+        if (over == 0) {
+            minigameMark();
+        }
         return;
     }
+    minigameMarkClear();
     if (over == 1) {
         if (!openPrompt()) {
             return;

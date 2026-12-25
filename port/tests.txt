@@ -87,6 +87,7 @@ envparsetest                plain
 extras_battleeffecttest     plain extras
 extras_battlefxtest         plain extras
 extras_battlemovestest      plain extras
+extras_battleshowntest      plain extras
 extras_bestiary_datatest    plain extras
 extras_bestiary_recordtest  plain extras
 extras_bookmarktest         plain extras
@@ -115,6 +116,7 @@ extras_orbitaxestest        plain extras
 extras_pagepicktest         plain extras
 extras_playpresstest        plain extras
 extras_ratestest            plain extras
+extras_replaytotest         plain extras
 extras_scenefacestest       plain extras
 extras_soundfiletest        plain
 extras_spritecataloguetest  plain extras
@@ -162,7 +164,7 @@ fieldwaitresumetest        plain
 gameplay_fieldmechatrackpooltest plain
 gameplay_fieldmechaposechecktest plain
 gameplay_fieldmechatargettest plain
-fieldspeedtest              planned           # Also run by tools/test_field_speed.py
+fieldspeedtest              plain             # Also run by tools/test_field_speed.py
 fieldwalkmeshtest           plain
 freecamtest                 plain
 gallery_battletest          plain
@@ -204,6 +206,7 @@ gameplay_battlegeometrytest plain
 gameplay_battlejumptest     settings
 gameplay_bugfixtest         settings
 gameplay_cheatstest         settings
+gameplay_practicetest       plain
 gameplay_combattest         settings
 gameplay_comtest            plain
 gameplay_deathblowtest      settings

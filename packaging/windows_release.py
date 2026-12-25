@@ -33,8 +33,11 @@ both engines (port/CMakeLists.txt XG_ENGINE=both), so beside it must be the
 state schema of each: xenogears.xgschema (the Original engine's) and
 xenogears-enhanced.xgschema (the Enhanced engine's), in their packed form
 (port/CMakeLists.txt XG_STATE_SCHEMA: what lets a slot saved by one version
-load in another; each engine reads its own from beside the executable). The
-stage is refused if it holds xenogears-enhanced.exe (earlier releases had an
+load in another; each engine reads its own from beside the executable). A build
+of both releases also installs xenogears-jp.xgschema and
+xenogears-enhanced-jp.xgschema. These two must be present together, both in
+packed form, or both absent. The stage is refused if it holds
+xenogears-enhanced.exe (earlier releases had an
 executable for each engine; a release holds no second one), release.txt (each
 asset's own), a symbolic link, an empty folder, a name
 Windows or NSIS cannot take as it is, two names that differ only in case, or
@@ -97,6 +100,7 @@ REQUIRED = ("xenogears.exe", "SDL3.dll", "COPYING.txt")
 # The state schemas beside xenogears.exe (port/src/system/stateportable.c): the one executable holds both engines,
 # and each engine reads its own, the Original's and the Enhanced's. Both are required.
 SCHEMAS = ("xenogears.xgschema", "xenogears-enhanced.xgschema")
+JP_SCHEMAS = ("xenogears-jp.xgschema", "xenogears-enhanced-jp.xgschema")
 # The second executable of earlier releases, which had one for each engine: never in a stage. The template
 # removes it, and its Start menu shortcut, from a copy it is installed over.
 FORMER_EXECUTABLE = "xenogears-enhanced.exe"
@@ -228,12 +232,15 @@ def read_stage(stage: Path) -> list[dict]:
     missing = [n for n in REQUIRED if n not in present]
     if missing:
         raise ReleaseError(f"stage: no {', '.join(missing)} (not a cmake --install of the port)")
-    schemas = [schema for schema in SCHEMAS if schema not in present]
-    if schemas:
-        raise ReleaseError(f"stage: no {', '.join(schemas)} (each engine's state schema beside xenogears.exe: a cmake "
+    schemas = SCHEMAS
+    if any(name in present for name in JP_SCHEMAS):
+        schemas += JP_SCHEMAS
+    missing = [name for name in schemas if name not in present]
+    if missing:
+        raise ReleaseError(f"stage: no {', '.join(missing)} (each engine's state schema beside xenogears.exe: a cmake "
                            "--install of a build with -DXG_ENGINE=both and -DXG_STATE_SCHEMA=ON)")
     for f in files:
-        if f["rel"].as_posix() in SCHEMAS:
+        if f["rel"].as_posix() in schemas:
             with f["path"].open("rb") as stream:
                 if stream.read(8) != SCHEMA_MAGIC:
                     raise ReleaseError(f"stage: {f['rel']} is not a state schema in its packed form (XGSCHEMA)")

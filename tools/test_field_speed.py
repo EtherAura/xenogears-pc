@@ -242,8 +242,8 @@ def negative(build_dir: Path, cmds: list[str], name: str, path: Path, edits: lis
         if p.returncode != 0:
             check(False, f"control {name}: built", p.stdout[-2000:] + p.stderr[-4000:])
             return
-    used = top.rglob("*.d")
-    seen = any(os.path.normpath(word) == str(copy) for d in used for word in d.read_text().split())
+    # (a shared compile cache has the compiler name its files from the build's folder)
+    seen = any(os.path.normpath(build_dir / word) == str(copy) for d in top.rglob("*.d") for word in d.read_text().split())
     if not check(seen, f"control {name}: the build read the copy {copy.relative_to(build_dir)}"):
         return
     p = run([top / TARGET], env=clean_env(), timeout=300)

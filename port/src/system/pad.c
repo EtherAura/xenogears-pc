@@ -390,6 +390,10 @@ SDL_Scancode padKey(int button, int slot) {
     return bind.keys[button][slot];
 }
 
+SDL_Scancode padDefaultKey(int button, int slot) {
+    return buttonInfo[button].keys[slot];
+}
+
 int padKeyReserved(SDL_Scancode key) {
     return (key >= SDL_SCANCODE_F1 && key <= SDL_SCANCODE_F12) || key == SDL_SCANCODE_ESCAPE;
 }
@@ -422,8 +426,24 @@ void padSetKey(int button, int slot, SDL_Scancode key) {
     settingsSave();
 }
 
+void padResetKey(int button, int slot) {
+    const SDL_Scancode* standard = buttonInfo[button].keys;
+    loadBindings();
+    /* A second key cannot stand without a first (padSetKey): where that is gone, or is the very key to put back
+     * (Select's Right Shift), the first is put back too. */
+    if (slot == 1 && standard[1] != SDL_SCANCODE_UNKNOWN &&
+        (bind.keys[button][0] == SDL_SCANCODE_UNKNOWN || bind.keys[button][0] == standard[1])) {
+        padSetKey(button, 0, standard[0]);
+    }
+    padSetKey(button, slot, standard[slot]);
+}
+
 int padGamepadInput(int button) {
     return selectedBindings()->pad[button];
+}
+
+int padDefaultGamepadInput(int button) {
+    return selectedBindings() == &bind.gamepad ? buttonInfo[button].pad : bind.gamepad.pad[button];
 }
 
 void padSetGamepadInput(int button, int input) {

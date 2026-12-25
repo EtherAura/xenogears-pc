@@ -14,9 +14,14 @@
 int desktopUS(int argc, char** argv);
 int desktopJP(int argc, char** argv);
 
+static const char* savedDisc = "unusable saved starting image.bin";
 static const char* savedOther;
 static const char* swapMode;
-static int allowReleasePass;
+static const char* setupRequest = "";
+static const char* requestSeen;
+static const char* activeRelease;
+static int bothReleases;
+static int settingsAbandoned;
 static int windowCalls;
 static int noWindow, noVulkan; /* the "window" command: what this PC lacks */
 static int playlistLaunch;
@@ -27,7 +32,8 @@ static const char* dataPath;
 const char* settingsGet(const char* key) {
     if (!strcmp(key, "disc2")) return savedOther;
     if (!strcmp(key, "disc_swap")) return swapMode;
-    if (!strcmp(key, "disc")) return "unusable saved starting image.bin";
+    if (!strcmp(key, "disc")) return savedDisc;
+    if (!strcmp(key, "setup_request_seen")) return requestSeen;
     /* The interface language as settings.ini's ui_language would give it. */
     if (!strcmp(key, "ui_language")) return SDL_getenv("XG_UI_LANGUAGE");
     return NULL;
@@ -36,8 +42,15 @@ int settingsBool(const char* key, int def) {
     return !strcmp(key, "menu_on_startup") ? playlistLaunch : def;
 }
 void settingsDescribe(const char* key, const char* value) { (void)key; (void)value; }
-void settingsSet(const char* key, const char* value) { (void)key; (void)value; abort(); }
-int settingsSave(void) { abort(); }
+void settingsSet(const char* key, const char* value) {
+    if (!setupRequest[0] || requestSeen || strcmp(key, "setup_request_seen") || strcmp(value, setupRequest)) abort();
+    requestSeen = setupRequest;
+}
+int settingsSave(void) {
+    if (!requestSeen) abort();
+    printf("%s saved setup_request_seen\n", activeRelease);
+    return 1;
+}
 bool SDLCALL __wrap_SDL_Init(SDL_InitFlags flags) { (void)flags; ++windowCalls; return true; }
 SDL_Window* presentCreateWindow(const char* title) {
     (void)title;
@@ -66,20 +79,20 @@ void gpuFailureMessage(char* out, size_t size, const char* (*translate)(const ch
 }
 void presentNotice(const char* fmt, ...) { (void)fmt; }
 void presentNoticeWhy(const char* why, const char* fmt, ...) { (void)why; (void)fmt; }
-/* No save folder (so no player catalogs for l10n.cpp), no portable.txt and no setup request. */
+/* No save folder (so no player catalogs for l10n.cpp) or portable.txt. */
 UserFolderMode userFolderMode(char* why, size_t whySize) {
     if (whySize != 0) why[0] = '\0';
     return USER_FOLDER_DEFAULT;
 }
 char* userFolder(void) { return NULL; }
-const char* releaseSetupRequest(void) { return ""; }
+const char* releaseSetupRequest(void) { return setupRequest; }
 /* No settings file, so no log beside it (crashlog.h). */
 const char* settingsPath(void) { return NULL; }
 void crashLogStart(const char* folder, const char* part, const char* about) {
     (void)folder; (void)part; (void)about;
     abort();
 }
-void crashLogPass(void) {}
+void crashLogPass(void) { puts("release handoff"); }
 int crashLogLastCrashed(void) { return 0; }
 int crashLogCopied(void) { return 0; }
 const char* releaseVersion(void) { abort(); }
@@ -90,15 +103,32 @@ const char* engineTitle(int engine) { (void)engine; abort(); }
 int hwInit(void) { return 1; }
 void engineInit(int argc, char** argv) { (void)argc; (void)argv; }
 int enginePass(void) { return 0; }
-int engineReleasePass(void) { return allowReleasePass; }
+const char* engineOtherRelease(void) { return bothReleases ? "playlisttest" : NULL; }
+int engineReleasePass(void) {
+    if (!bothReleases || strcmp(activeRelease, "US")) return 0;
+    settingsAbandoned = 1;
+    return 1;
+}
 void engineRedirect(void) {}
 void engineWaitForStarter(void) {}
 int engineSetting(void) { abort(); }
 int engineThis(void) { abort(); }
 int engineRestart(int engine) { (void)engine; abort(); }
 int engineRestartRelease(const char* path) { (void)path; abort(); }
-int netplayArgs(int* argc, char*** argv) { (void)argc; (void)argv; return 0; }
-int netplayConnect(const char* path) { (void)path; abort(); }
+int netplayArgs(int* argc, char*** argv) {
+    char** args = *argv;
+    if (*argc < 2 || strcmp(args[1], "--netplay")) return 0;
+    if (*argc != 4 || strcmp(args[2], "host")) abort();
+    args[2] = args[0]; /* netplay.c leaves the program name and disc */
+    *argv += 2;
+    *argc -= 2;
+    return 1;
+}
+int netplayConnect(const char* path) {
+    if (windowCalls) abort();
+    printf("%s connect %s\n", activeRelease, path);
+    return 1;
+}
 void quitShutdown(int gpu) { (void)gpu; }
 void quitNow(void) { abort(); }
 int cardCommand(int argc, char** argv) { (void)argc; (void)argv; abort(); }
@@ -115,9 +145,12 @@ void uiRecord(void* cmd, int w, int h, int format, const int* movieRect) {
 int uiIsOpen(void) { return 0; }
 void uiVulkanShutdown(void) {}
 int uiDiscSetup(const char* region, int flags, char* chosen, unsigned long size) {
-    (void)region; (void)flags; (void)chosen; (void)size; abort();
+    (void)chosen; (void)size;
+    if (!setupRequest[0] && savedDisc) abort();
+    printf("%s setup%s\n", region, flags & UI_SETUP_NO_DISC ? " empty" : "");
+    return 0; /* close without starting */
 }
-int uiDiscSetupReleaseSwitch(char* folder, unsigned long size) { (void)folder; (void)size; abort(); }
+int uiDiscSetupReleaseSwitch(char* folder, unsigned long size) { (void)folder; (void)size; return 0; }
 void releaseLog(void) {}
 void regionalInit(void) {}
 void coresPlayerPriority(void) {}
@@ -151,23 +184,49 @@ static int driveNumber(void) {
     return cdReadRawSector(23, raw) ? raw[24 + 3] - '0' : 0;
 }
 
+/* As in launcher/engines.c, each release gets the original arguments. */
+static int desktop(const char* region, const char* headless, int argc, char** argv) {
+    bothReleases = !strcmp(region, "handoff");
+    SDL_setenv_unsafe("XG_HEADLESS", headless, 1);
+    SDL_setenv_unsafe("XG_STARTUP_DONE", "0", 1);
+    activeRelease = bothReleases ? "US" : region;
+    if (!bothReleases) return !strcmp(region, "JP") ? desktopJP(argc, argv) : desktopUS(argc, argv);
+
+    char** copy = malloc((argc + 1) * sizeof *copy);
+    if (copy == NULL) abort();
+    memcpy(copy, argv, (argc + 1) * sizeof *copy);
+    int result = desktopUS(argc, copy);
+    free(copy);
+    if (settingsAbandoned != (result == RELEASE_PASS)) abort();
+    if (result == RELEASE_PASS) {
+        if (windowCalls || cdSwapPath(0) || cdSwapPath(1) || driveNumber() || dataPath) abort();
+        activeRelease = "JP";
+        result = desktopJP(argc, argv);
+    }
+    return result;
+}
+
+/* start REGION REQUEST SAVED [game arguments...] */
+static int start(int argc, char** argv) {
+    if (argc < 5) return 2;
+    savedDisc = argv[4][0] ? argv[4] : NULL;
+    if (strcmp(argv[3], "none")) setupRequest = "test";
+    if (!strcmp(argv[3], "seen")) requestSeen = setupRequest;
+    argv[4] = argv[0];
+    int result = desktop(argv[2], "0", argc - 4, argv + 4);
+    if (windowCalls) printf("%s startup %d, drive %d\n", activeRelease, windowCalls, driveNumber());
+    return result;
+}
+
 /* "image" is "launch" from a command line with no setup screen to fall back on
  * (headless): an explicit image the game cannot use ends the run. */
 static int launch(int argc, char** argv, const char* headless) {
     if (argc != 6) return 2;
     savedOther = argv[3];
     swapMode = argv[4];
-    allowReleasePass = !strcmp(argv[2], "handoff");
     playlistLaunch = cdIsPlaylist(argv[5]);
-    SDL_setenv_unsafe("XG_HEADLESS", headless, 1);
-    SDL_setenv_unsafe("XG_STARTUP_DONE", "0", 1);
     char* args[] = {argv[0], argv[5], NULL};
-    int result = !strcmp(argv[2], "JP") ? desktopJP(2, args) : desktopUS(2, args);
-    if (result == RELEASE_PASS && allowReleasePass) {
-        if (windowCalls || cdSwapPath(0) || cdSwapPath(1) || driveNumber() || dataPath) abort();
-        puts("release handoff");
-        result = desktopJP(2, args);
-    }
+    int result = desktop(argv[2], headless, 2, args);
     printf("startup %d, drive %d\n", windowCalls, driveNumber());
     if (result == 0) {
         if (!cdSwapPath(0) || !cdSwapPath(1) || !dataPath) abort();
@@ -218,6 +277,8 @@ static int discover(int argc, char** argv) {
 
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
+    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
+    if (!strcmp(argv[1], "start")) return start(argc, argv);
     if (!strcmp(argv[1], "launch")) return launch(argc, argv, "0");
     if (!strcmp(argv[1], "image")) return launch(argc, argv, "1");
     if (!strcmp(argv[1], "window")) return window(argc, argv);

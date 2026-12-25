@@ -24,8 +24,8 @@ which also builds the Japanese release's two engines, in <build>/jp and
 <build>/jp-enhanced. Its link needs both releases' disc splits (asm/us and
 asm/jp in the source tree) or both releases' link tables; with --write-tables
 those two builds record their engines' link tables as well. The package then
-also holds the Japanese release's two state schemas, which deb_build.py's list
-of files does not name yet: it refuses that package.
+also holds the Japanese release's two state schemas, which deb_build.py
+requires of such a build and checks as it does the US pair.
 
 The steps, each named in the failure message when it fails:
 

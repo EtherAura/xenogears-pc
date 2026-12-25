@@ -22,7 +22,8 @@
  * Runs without a player (XG_HEADLESS, XG_SETTINGS=none) write no file and leave a crash to the
  * system: tests and tools read stderr and the exit status. XG_RUN_LOG=1 asks for both there too (with
  * XG_SETTINGS=none for a crash's lines alone: there is no folder for a file), and XG_RUN_LOG=0 turns
- * them off. Android has its own (port/android/loader/xgloader.c, CrashReport.java).
+ * them off. Android has its own (port/android/loader/xgloader.c, CrashReport.java): its files leave the
+ * same addresses out (logaddress.h), and crashLogHide is the one call here that does something there.
  */
 
 #ifdef __ANDROID__
@@ -35,7 +36,6 @@ static inline void crashLogStart(const char* folder, const char* part, const cha
 static inline void crashLogPass(void) {}
 static inline int crashLogLastCrashed(void) { return 0; }
 static inline int crashLogCopied(void) { return 0; }
-static inline void crashLogHide(const char* text) { (void)text; }
 
 #else
 
@@ -55,15 +55,15 @@ int crashLogLastCrashed(void);
 /* Whether last-crash.log holds that crash: 0 when it could not be written (previous-run.log has it). */
 int crashLogCopied(void);
 
-/* The files leave this text out from now on, in place of the call's before: the address the player typed
- * to join a match, host:port or [ipv6]:port as typed. The host alone is left out too, as a word of its
- * own. */
-void crashLogHide(const char* text);
-
 /* A message from where stdio is no use (a signal handler, the quit watchdog's last word): on stderr
  * and in the file by the time this returns. */
 void crashLogSay(const char* text);
 
 #endif
+
+/* The files leave this text out from now on, in place of the call's before: the address the player typed
+ * to join a match, host:port or [ipv6]:port as typed. The host alone is left out too, as a word of its
+ * own. On Android too: there it goes to the loader, which writes the files, in the messages' own pipe. */
+void crashLogHide(const char* text);
 
 #endif /* PORT_SYSTEM_CRASHLOG_H */

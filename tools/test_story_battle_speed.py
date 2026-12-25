@@ -260,7 +260,8 @@ def build(build_dir: Path, scratch: Path, cmds: list[str], name: str, path: Path
         if p.returncode != 0:
             check(False, f"{name}: built", p.stdout[-2000:] + p.stderr[-4000:])
             return None
-    read = {os.path.normpath(word) for d in top.rglob("*.d") for word in d.read_text().split()}
+    # (a shared compile cache has the compiler name its files from the build's folder)
+    read = {os.path.normpath(build_dir / word) for d in top.rglob("*.d") for word in d.read_text().split()}
     for used in (copy, CONTROLLER if path != CONTROLLER else None, GAMEPLAY if path != GAMEPLAY else None,
                  SYSTEM / "settings.c"):
         if used is not None and not check(str(used) in read, f"{name}: the build read {used.relative_to(ROOT)}"

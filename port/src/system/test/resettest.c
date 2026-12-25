@@ -5,8 +5,8 @@
  * wrote, as on the PS1). Online (netplayActive() returns 1) it restores main's
  * data and BSS, so a previous fight cannot seed the next. The order is
  * regionalMovieEnd, main's reset, etcSoftReset, apiSoftReset,
- * portStartPrepare, pcArenaSoftReset (which may swap back to disc 1 after the
- * start's swap), transitionSpeedReset.
+ * pcWideSetMode(PC_WIDE_KERNEL), portStartPrepare, pcArenaSoftReset (which
+ * may swap back to disc 1 after the start's swap), transitionSpeedReset.
  *
  * The other hooks record their calls. LIBAPI runs against stub hw calls
  * through eight boots and a reset with a pending interrupt. */
@@ -14,6 +14,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "pc_wide.h"
 
 static int checks;
 static int failures;
@@ -59,6 +60,10 @@ void regionalMovieEnd(void) { note("movie"); }
 void portClearModuleBss(const char* name) { noteName("bss", name); }
 void portResetModule(const char* name) { noteName("reset", name); }
 void etcSoftReset(void) { note("etc"); }
+int pcWideSetMode(int kind) {
+    note(kind == PC_WIDE_KERNEL ? "kernel" : "other");
+    return PC_WIDE_FIELD;
+}
 void portStartPrepare(void) { note("start"); }
 
 /* reset.c's weak hooks, made strong */
@@ -157,12 +162,12 @@ int main(void) {
 
     /* The hooks' order, both ways */
     runReset(0);
-    if (strcmp(record, "movie bss:main etc start arena transition") != 0) {
+    if (strcmp(record, "movie bss:main etc kernel start arena transition") != 0) {
         fprintf(stderr, "resettest: offline order \"%s\"\n", record);
         orderFailures++;
     }
     runReset(1);
-    if (strcmp(record, "movie reset:main etc start arena transition") != 0) {
+    if (strcmp(record, "movie reset:main etc kernel start arena transition") != 0) {
         fprintf(stderr, "resettest: online order \"%s\"\n", record);
         orderFailures++;
     }

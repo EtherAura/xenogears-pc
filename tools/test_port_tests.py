@@ -935,6 +935,55 @@ class PickedTests(unittest.TestCase):
             self.assertEqual(P.run_tests(self.build, args), 0)
         self.assertEqual(children.started, ["alpha"])
 
+    def changed_run(self, chosen, files, **how):
+        """run_tests --changed over two tests, alpha and beta, with a stand-in for tools/changed.py that chooses
+        `chosen`: its exit status and output, the programs built (one list for each build), the tests run, and what
+        changed.py was told of the tests."""
+        self.out.mkdir(exist_ok=True)
+        args = argparse.Namespace(no_build=False, list=False, no_gpu=False, pattern=None, jobs=1, changed="main", **how)
+        children, built, told, said = Children(), [], [], io.StringIO()
+
+        def child(argv, **kwargs):
+            if argv[0] == "cmake":  # the build's own list of its targets
+                return subprocess.CompletedProcess(argv, 0, "alphatest: phony\nbetatest: phony\n", "")
+            return children(argv, **kwargs)
+
+        def plan(runner):
+            for name in ("alpha", "beta"):
+                runner.run(name, SchedulerTests.exe(self, f"{name}test"))
+
+        def choose(build, runs, changes):
+            told.append((runs, changes))
+            return set(chosen)
+
+        with patch.object(P.changed, "changed_files", lambda base: files), patch.object(P.changed, "port_tests", choose), \
+                patch.object(P, "build_targets", lambda _, names: built.append(names) or True), \
+                patch.object(P, "TESTS", {"alphatest": (), "betatest": ()}), \
+                patch.object(P.Runner, "plan", plan), patch.object(P.Picked, "plan", plan), \
+                patch.object(P.subprocess, "run", side_effect=child), redirect_stdout(said):
+            code = P.run_tests(self.build, args)
+        return code, said.getvalue(), built, children.started, told
+
+    def test_changed_builds_every_test_to_ask_ninja_and_runs_the_chosen(self):
+        code, said, built, started, told = self.changed_run({"beta"}, ["port/src/ui/menu.h"])
+        self.assertEqual((code, started), (0, ["beta"]))
+        self.assertIn("1 ok, 0 failed, 0 known, 0 skipped (those the change since main can affect)", said)
+        self.assertEqual(told, [({"alpha": ("alphatest", []), "beta": ("betatest", [])}, ["port/src/ui/menu.h"])])
+        self.assertEqual(built, [["alphatest", "betatest"], ["betatest"]])
+
+    def test_changed_that_affects_no_test_builds_and_runs_nothing(self):
+        code, said, built, started, _ = self.changed_run(set(), ["tools/x.py"])
+        self.assertEqual((code, built, started), (0, [[]], []))
+        self.assertIn("port-tests: skipped: nothing changed since main is in a test or its program", said)
+
+    def test_the_scripts_a_test_is_run_by(self):
+        planned = P.Picked(self.build, None)
+        planned.plan()
+        self.assertEqual(planned.runs["menutest" if "menutest" in planned.runs else next(iter(planned.runs))][1], [])
+        for name, script in (("portrait-tools", "tools/test_portrait_tools.py"), ("battle-speed", "tools/test_battle_speed.py")):
+            self.assertIn(script, planned.runs[name][1], name)
+        self.assertEqual({n for n, (program, scripts) in planned.runs.items() if not program and not scripts}, set())
+
     def test_every_planned_test_finds_its_program_built(self):
         planned = Commands(self.build, gpu=True, pattern=None, listing=True)
         needs = {}

@@ -53,6 +53,59 @@ namespace menu {
 
 const char* onlineDiscText(); // sections.cpp
 
+// The team editor's rows take the chosen enemy and draft directly, independent of the disc catalogue.
+bool arenaEnemyQuantity(ArenaEnemyTeam& team, int& quantity, int cap, const XgBeast* enemy) {
+    quantity = std::min(quantity, std::max(1, cap));
+    opt::row(N_("Quantity"));
+    ImGui::SetNextItemWidth(-1);
+    ImGui::BeginDisabled(cap == 0);
+    ImGui::SliderInt("##quantity", &quantity, 1, std::max(1, cap), "%d", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::EndDisabled();
+    hint("Number of copies to add. This team can have up to %d enemies.", cap);
+    opt::plain();
+    markBlock();
+    bool added = false;
+    ImGui::BeginDisabled(!enemy || team.count + quantity > cap);
+    if (ImGui::Button(tr("Add"))) {
+        added = pcArenaTeamAdd(&team, ArenaEnemy{(unsigned char)enemy->set, (unsigned char)enemy->type}, quantity, cap) != 0;
+    }
+    ImGui::EndDisabled();
+    hint("Add the chosen enemy to this team.");
+    return added;
+}
+
+bool arenaEnemyStats(ArenaEnemyTeam& team, int i, const char* name) {
+    const char* stats[ARENA_ROSTER_STATS] = {
+        N_("HP"), N_("Physical attack"), N_("Ether"), N_("Defense"), N_("Ether defense"), N_("Agility"),
+    };
+    bool changed = false;
+    opt::plain();
+    ImGui::PushID(i);
+    markBlock();
+    bool showStats = ImGui::CollapsingHeader(tr("Enemy stats"));
+    hint("%s %u%%  %s %u%%  %s %u%%\n%s %u%%  %s %u%%  %s %u%%", tr(stats[0]), team.multiplier[i][0],
+         tr(stats[1]), team.multiplier[i][1], tr(stats[2]), team.multiplier[i][2], tr(stats[3]), team.multiplier[i][3],
+         tr(stats[4]), team.multiplier[i][4], tr(stats[5]), team.multiplier[i][5]);
+    if (showStats) {
+        for (int stat = 0; stat < ARENA_ROSTER_STATS; stat++) {
+            opt::row(stats[stat]);
+            int percent = team.multiplier[i][stat];
+            ImGui::SetNextItemWidth(-1);
+            ImGui::PushID(stat);
+            bool adjusted = ImGui::SliderInt("##multiplier", &percent, 25, 400, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::PopID();
+            if (adjusted) {
+                team.multiplier[i][stat] = percent;
+                changed = true;
+            }
+            hint("Scale this stat for %s.", name);
+        }
+        opt::plain();
+    }
+    ImGui::PopID();
+    return changed;
+}
+
 namespace {
 
 bool needsArenaPicture;
@@ -684,16 +737,12 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
     ImGui::SetNextItemWidth(-1);
     ImGui::InputText("##custom-enemy-filter", filter, sizeof(filter));
     hint("Filter the enemy choices by name.");
-    const char* stats[ARENA_ROSTER_STATS] = {
-        N_("HP"), N_("Physical attack"), N_("Ether"), N_("Defense"), N_("Ether defense"), N_("Agility"),
-    };
     int firstSide = mixed ? (online ? ownSide : 0) : both ? 0 : 1;
     int sideEnd = mixed && online ? ownSide + 1 : 2;
     for (int side = firstSide; side < sideEnd; side++) {
         opt::plain();
         ArenaEnemyTeam& team = review.current.loadout.side[side];
         int cap = pcArenaSideCap(side, members[side]);
-        quantities[side] = std::min(quantities[side], std::max(1, cap));
         ImGui::PushID(side);
         opt::group(side == 0 ? N_("Player 1 enemies") : N_("Player 2 enemies"));
         opt::row(N_("Enemy"));
@@ -717,22 +766,7 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
             skin::endCombo();
         }
         hint("Choose the enemy to add to this team.");
-        opt::row(N_("Quantity"));
-        ImGui::SetNextItemWidth(-1);
-        ImGui::BeginDisabled(cap == 0);
-        ImGui::SliderInt("##quantity", &quantities[side], 1, std::max(1, cap));
-        ImGui::EndDisabled();
-        hint("Number of copies to add. This team can have up to %d enemies.", cap);
-        opt::plain();
-        markBlock();
-        ImGui::BeginDisabled(selected[side] < 0 || team.count + quantities[side] > cap);
-        if (ImGui::Button(tr("Add"))) {
-            const auto& b = beasts[selected[side]];
-            changed |= pcArenaTeamAdd(&team, ArenaEnemy{(unsigned char)b.set, (unsigned char)b.type},
-                                      quantities[side], cap) != 0;
-        }
-        ImGui::EndDisabled();
-        hint("Add the chosen enemy to this team.");
+        changed |= arenaEnemyQuantity(team, quantities[side], cap, selected[side] < 0 ? nullptr : &beasts[selected[side]]);
         for (int i = 0; i < team.count; i++) {
             ArenaEnemy id = team.enemy[i];
             auto found = std::find_if(beasts.begin(), beasts.end(), [id](const XgBeast& b) {
@@ -783,30 +817,7 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
                 ImGui::PopID();
                 hint("Assign a Gear to %s.", name);
             }
-            opt::plain();
-            ImGui::PushID(i);
-            markBlock();
-            bool showStats = ImGui::CollapsingHeader(tr("Enemy stats"));
-            hint("%s %u%%  %s %u%%  %s %u%%\n%s %u%%  %s %u%%  %s %u%%", tr(stats[0]), team.multiplier[i][0],
-                 tr(stats[1]), team.multiplier[i][1], tr(stats[2]), team.multiplier[i][2], tr(stats[3]), team.multiplier[i][3],
-                 tr(stats[4]), team.multiplier[i][4], tr(stats[5]), team.multiplier[i][5]);
-            if (showStats) {
-                for (int stat = 0; stat < ARENA_ROSTER_STATS; stat++) {
-                    opt::row(stats[stat]);
-                    int percent = team.multiplier[i][stat];
-                    ImGui::SetNextItemWidth(-1);
-                    ImGui::PushID(stat);
-                    bool adjusted = ImGui::SliderInt("##multiplier", &percent, 25, 400, "%d%%");
-                    ImGui::PopID();
-                    if (adjusted) {
-                        team.multiplier[i][stat] = percent;
-                        changed = true;
-                    }
-                    hint("Scale this stat for %s.", name);
-                }
-                opt::plain();
-            }
-            ImGui::PopID();
+            changed |= arenaEnemyStats(team, i, name);
         }
         if (mixed && !mixedEnemiesOnly[side]) { // its items are its saved party's own (pcArenaRosterCheckMixed)
             if (memchr(team.items, 0, sizeof team.items) != team.items ||

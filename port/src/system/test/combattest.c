@@ -979,6 +979,28 @@ int pcVersusInitCommandTargets(u8 actor, u16 flags, int useSelfTargets) {
     return 0;
 }
 int pcVersusSession(void) { return PC_VERSUS_IDLE; }
+static int practice;
+int pcArenaPractice(void) { return practice; }
+
+/* The last reload must still refill Billy's gun without removing the item in practice. */
+static int reloadAmmo(void) {
+    enum { ITEM = 50, SLOT = 3 };
+    battleAmmoItemIds[SLOT] = ITEM;
+    battleAmmoItemCounts[SLOT] = 1;
+    battleEntities.m5518_items[ITEM - 2].m6_id = 9;
+    battleEntities.m5518_items[ITEM - 2].m3_ammoCount = 12;
+    gameState.m26C_party[4].m4_weaponSlots[0].m1[1] = 9;
+    for (int on = 1; on >= 0; on--) {
+        practice = on;
+        gameStateAmmoByWeaponItem[ITEM] = 0;
+        CHECK(useItemInSlot(0, 1, 1, 1) == 2);
+        CHECK(gameStateAmmoByWeaponItem[ITEM] == 12);
+        CHECK(battleAmmoItemIds[SLOT] == (on ? ITEM : 0));
+        CHECK(battleAmmoItemCounts[SLOT] == on);
+    }
+    return 0;
+}
+
 /* The battle event's flags cheats.c reads (no battle event here). */
 u8 needBattleEventOverlay;
 u8 battleEventMenuEnabled;
@@ -1474,7 +1496,7 @@ static int checkEtherConfirm(u8 result, u16 epAtInput, u16 finalEP,
     CHECK(abilityTargetBitmask == expectedMask);
     CHECK(epAtInput == 9);
     CHECK(result == 1);
-    CHECK(finalEP == 4);
+    CHECK(finalEP == (practice ? 9 : 4));
     CHECK(memcmp(battleCurrentDamages, savedDamages, sizeof(battleCurrentDamages)) == 0);
     CHECK(battleVar2->m2DA_indexInBattleVar48 == savedIndex);
     return 0;
@@ -1601,7 +1623,8 @@ static int storyEtherPicker(u8 button, u16 flags, u16 expectedMask, u8 expectedS
     battleVar1 = savedDisplay;
 
     if (!failed && confirm) {
-        puts("Story Ether confirm: EP debit and unchanged damage queue checks passed");
+        puts(practice ? "Practice Ether confirm: EP kept and damage queue unchanged" :
+                        "Story Ether confirm: EP debit and unchanged damage queue checks passed");
     }
     return failed;
 }
@@ -2798,6 +2821,11 @@ static int endOfTurnLosses(void) {
             break;
         }
     }
+    /* Poison would be lethal. Neither that nor EP and stacked fuel losses are paid. */
+    const PassiveCase protected = {0x0800, 0x200, 0x280, 0x8000, {5, 2, 6}, {11, 3, 20}, {5, 2, 6}};
+    practice = 1;
+    if (checkPassiveTurn(&protected)) failed = 1;
+    practice = 0;
 
     battleBssBlock.m4_visualEntities[PASSIVE_OTHER].m4_isGear = savedOtherGear;
     battleBssBlock.m4_visualEntities[PASSIVE_ACTOR].m4_isGear = savedActorGear;
@@ -3599,10 +3627,14 @@ int main(int argc, char** argv) {
         CHECK(storyEtherAdmission(ETHER_COST) == 0);
         CHECK(storyEtherAdmission(ETHER_COST - 1) == 0);
         CHECK(storyEtherPicker(ETHER_CONFIRM_BUTTON, 0x1000, 0x0008, 3) == 0);
+        practice = 1;
+        CHECK(storyEtherPicker(ETHER_CONFIRM_BUTTON, 0x1000, 0x0008, 3) == 0);
+        practice = 0;
         CHECK(storyEtherPicker(ETHER_CANCEL_BUTTON, 0x8000, 0x0004, 2) == 0);
         CHECK(storyEtherPicker(ETHER_CANCEL_BUTTON, 0x0000, 0x0003, 0) == 0);
         CHECK(storyEtherNoKOAlly() == 0);
         CHECK(formationRelease() == 0);
+        CHECK(reloadAmmo() == 0);
 #endif
 #endif
     }

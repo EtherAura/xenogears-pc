@@ -6,15 +6,19 @@ static uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] | p[1] << 8); }
 /* ---- the field VM's instruction lengths -------------------------------------------------------- */
 
 /* Bytes from the opcode for each primary op, and from the extended opcode
- * (after 0xFE) for each extended one; 0 for ops whose handler does nothing
- * (never reached in a script), -1 for those that depend on an argument. */
+ * (after 0xFE) for each extended one: what its handler adds to the script's
+ * place (mCC_scriptPC). 0 for ops whose handler does nothing (never reached
+ * in a script), -1 for those that depend on an argument. A handler that can
+ * also go past the wait after it when there is nothing to wait for (0x9A,
+ * 0xD4, 0xFC, 0xFE 0x18, 0xFE 0xC6) is here with the way that runs the wait.
+ * tools/test_field_script_lengths.py holds all of this to the handlers. */
 static const int8_t primSize[256] = {
     1,  3,  8,  4,  1,  3,  5,  3,  3,  3,  4,  3,  1,  1,  1,  1,  /* 00 */
     -1, -1, 9,  1,  1,  1,  3,  18, 5,  6,  2,  7,  4,  7,  1,  2,  /* 10 */
     3,  3,  1,  1,  2,  2,  3,  2,  2,  2,  1,  1,  2,  8,  3,  3,  /* 20 */
     3,  5,  5,  1,  5,  6,  3,  3,  6,  6,  6,  6,  3,  3,  6,  6,  /* 30 */
     6,  5,  5,  3,  5,  8,  1,  6,  7,  8,  6,  8,  8,  10, 6,  8,  /* 40 */
-    8,  10, 4,  4,  5,  7,  10, -1, 4,  1,  1,  1,  3,  2,  1,  2,  /* 50 */
+    8,  10, 2,  4,  5,  7,  10, -1, 4,  1,  1,  1,  3,  2,  1,  2,  /* 50 */
     1,  8,  2,  8,  1,  8,  2,  4,  4,  3,  3,  3,  3,  8,  8,  2,  /* 60 */
     2,  3,  3,  -1, 3,  3,  1,  1,  4,  1,  1,  4,  4,  4,  4,  3,  /* 70 */
     5,  5,  5,  5,  5,  5,  5,  3,  3,  6,  4,  5,  3,  3,  7,  3,  /* 80 */
@@ -24,7 +28,7 @@ static const int8_t primSize[256] = {
     3,  3,  3,  1,  2,  2,  1,  3,  3,  4,  8,  4,  4,  1,  1,  5,  /* C0 */
     11, 0,  4,  4,  5,  3,  3,  3,  3,  3,  17, 5,  5,  6,  6,  6,  /* D0 */
     7,  14, 5,  5,  0,  17, 9,  7,  7,  7,  6,  20, 15, 8,  3,  3,  /* E0 */
-    7,  11, 9,  7,  2,  4,  2,  5,  4,  2,  5,  5,  6,  1,  0,  1,  /* F0 */
+    7,  11, 9,  7,  2,  4,  2,  5,  4,  2,  5,  5,  5,  1,  0,  1,  /* F0 */
 };
 static const int8_t extSize[256] = {
     0,  1,  4,  3,  3,  6,  6,  2,  7,  3,  3,  3,  13, 3,  5,  6,  /* 00 */
@@ -39,7 +43,7 @@ static const int8_t extSize[256] = {
     9,  14, 14, 11, 10, 14, 1,  2,  3,  2,  9,  3,  3,  3,  9,  4,  /* 90 */
     12, 5,  1,  2,  1,  7,  5,  9,  7,  7,  2,  4,  4,  4,  7,  18, /* A0 */
     -1, 1,  4,  4,  4,  1,  2,  3,  4,  9,  10, 3,  4,  7,  1,  13, /* B0 */
-    3,  7,  9,  1,  2,  5,  3,  5,  18, 18, 2,  1,  1,  3,  3,  5,  /* C0 */
+    3,  7,  9,  1,  2,  5,  3,  5,  18, 18, -1, 1,  1,  3,  3,  5,  /* C0 */
     5,  1,  3,  17, -1, 5,  5,  6,  2,  2,  1,  3,  5,  -1, 5,  3,  /* D0 */
     2,  5,  1,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  /* E0 */
     0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  /* F0 */
@@ -103,9 +107,10 @@ int xgFieldJumpOffset(int op, int ext) {
 }
 
 /* Ops after which the next byte is not reached by falling through: STOP,
- * JUMP, RETURN and the two that end the actor's script. */
+ * JUMP, RETURN, the two that end the running routine (0x04) or all of the
+ * actor's (0x92) and the two the script stays at (0x0C, 0x5B). */
 int xgFieldEndsFlow(int op) {
-    return op == 0x00 || op == 0x01 || op == 0x0C || op == 0x0D || op == 0x5B;
+    return op == 0x00 || op == 0x01 || op == 0x04 || op == 0x0C || op == 0x0D || op == 0x5B || op == 0x92;
 }
 
 /* The length of the instruction at pc (0: not an instruction). */
@@ -131,6 +136,9 @@ int xgFieldOpLength(const uint8_t* c, int size, int pc) {
                 break;
             case 0xB0: /* a sample bank: 1 waits for it */
                 n = arg == 1 ? 2 : 6;
+                break;
+            case 0xCA: /* a loaded Gear: 0 hides it, 1 frees it */
+                n = arg <= 1 ? 2 : 0;
                 break;
             case 0xD4: /* script markers: 1 and 3 have four values */
                 n = arg == 0 || arg == 2 ? 2 : arg == 1 || arg == 3 ? 10 : 0;
@@ -168,7 +176,10 @@ int xgFieldOpLength(const uint8_t* c, int size, int pc) {
     return n > 0 && pc + n <= size ? n : 0;
 }
 
-/* Every instruction reachable from the routine table: marks[pc] = its length. */
+/* Every instruction reachable from the routine table: marks[pc] = its length.
+ * A script that starts with 0xFF starts with its arrival table, 7-byte records
+ * of where the party comes in (setupActorToFieldEntryID). That is no code, and
+ * an entry point of 0 there is a routine the actor does not have. */
 uint8_t* xgFieldScriptWalk(const XgFieldScript* s) {
     if (!s || !s->code || !s->routines || s->codeSize <= 0 || s->codeSize > 8 * 1024 * 1024 ||
         s->actors <= 0 || s->actors > 256) return NULL;
@@ -183,11 +194,13 @@ uint8_t* xgFieldScriptWalk(const XgFieldScript* s) {
         free(queued);
         return NULL;
     }
+    int arrivals = s->code[0] == 0xFF;
     for (int a = 0; a < s->actors; a++) {
         for (int k = 0; k < 32; k++) {
-            if (s->routines[a][k] < size && !queued[s->routines[a][k]]) {
-                queued[s->routines[a][k]] = 1;
-                todo[count++] = s->routines[a][k];
+            int e = s->routines[a][k];
+            if (e < size && !queued[e] && !(arrivals && e == 0)) {
+                queued[e] = 1;
+                todo[count++] = e;
             }
         }
     }

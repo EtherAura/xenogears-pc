@@ -304,7 +304,8 @@ static int defend(void) {
 /* ---- in a Gear (xg-9rjj.10): entity 0 in its Gear, ally 1 and opponent 3 on foot ---- */
 
 #define LEVEL_HARD 2
-#define GEAR_SPECIAL 37         /* a Gear's four Specials in its command rows */
+#define GEAR_ETHER 0x15         /* a Gear's Ethers in its command rows, */
+#define GEAR_SPECIAL 37         /* and its four Specials */
 #define GEAR_EFFECT_REPAIR 4    /* HP by the row's power */
 #define F_ENEMIES 0x1000
 #define BOOSTED 0x8000
@@ -426,12 +427,89 @@ static int gearDeathblow(void) {
     CHECK(firstPress() == B_CROSS);
     return 0;
 }
+
+/* (e) Attack level 4, infinity: only a learned infinity Deathblow attacks, at its own cost (60 fuel each), also
+ * while the plan is made and no combo input has begun. The three have ability bits 5, 6, 7, the plain attacks'
+ * places 1, 2, 3; `learned` has bit n - 1 for the one of n AP. */
+#define INFINITY_ALL 7
+static void infinityReady(int attackLevel, int fuel, int learned) {
+    int i;
+    reset(LEVEL_NORMAL);
+    gear(100, 100, fuel, 100);
+    D_800D2C0A.m2A_mode = (u8)attackLevel;
+    D_800D2C0A.m0_fuelCosts[4 * 3 + 1] = 60;
+    D_800D2C0A.m0_fuelCosts[4 * 3 + 2] = 60;
+    D_800D2C0A.m1E = 60; /* 4 * 3 + 3: one past the array */
+    for (i = 0; i < 3; i++) {
+        gearDeathblowAbilityIds[i] = (u8)(1 + i);
+        gearDeathblowAbilityIds[4 * 3 + i] = (u8)(5 + i);
+        if (learned & (1 << i)) {
+            gameState.m16C0_abilities[0].m0_unlockedAbilitiesBitField[2] |= (u16)(0x8000 >> (5 + i));
+        }
+    }
+    randScript[0] = 99; /* no Ether in place of an attack */
+    randCount = 1;
+}
+
+static int gearInfinity(void) {
+    static const int button[3] = {B_TRIANGLE, B_SQUARE, B_CROSS};
+    sBattle800CDD40Sub* ether;
+    int i;
+
+    /* 40 fuel pays for every plain attack and no infinity Deathblow: Charge */
+    infinityReady(4, 40, INFINITY_ALL);
+    CHECK(firstPress() == B_LEFT);
+    CHECK(logHas("COM: entity 0 plans to defend"));
+
+    infinityReady(4, 100, INFINITY_ALL);
+    CHECK(firstPress() == B_RIGHT);
+    CHECK(logHas("COM: entity 0 plans an attack"));
+
+    infinityReady(4, 100, 0); /* none learned */
+    CHECK(firstPress() == B_LEFT);
+    CHECK(logHas("COM: entity 0 plans to defend"));
+
+    infinityReady(4, 40, 1); /* only the 1 AP one, which the fuel pays for */
+    D_800D2C0A.m0_fuelCosts[4 * 3 + 1] = 30;
+    CHECK(firstPress() == B_RIGHT);
+    CHECK(logHas("COM: entity 0 plans an attack"));
+
+    /* no attack the fuel pays for, and a learned damage Ether the EP pay for */
+    infinityReady(4, 40, INFINITY_ALL);
+    gameState.m16C0_abilities[0].m0_unlockedAbilitiesBitField[3] = 0x8000; /* the list's first */
+    battleEntities.m0_entities[0].m0_base.m50_MP = 10;
+    ether = &battleEntities.m2228_mechaBattleStats[0][GEAR_ETHER];
+    ether->m0_flags = F_ENEMIES;
+    ether->m11_power = 10;
+    ether->m13_cost = 5;
+    CHECK(firstPress() == B_UP);
+    CHECK(logHas("COM: entity 0 plans an Ether"));
+
+    /* attack level 3 keeps the plain attacks: their costs, and nothing to learn */
+    infinityReady(3, 40, 0);
+    CHECK(firstPress() == B_RIGHT);
+    CHECK(logHas("COM: entity 0 plans an attack"));
+
+    /* on the target menu, its target confirmed: the one that is learned, and alone paid for, is the one pressed */
+    for (i = 0; i < 3; i++) {
+        infinityReady(4, 40, 1 << i);
+        if (i == 2) {
+            D_800D2C0A.m1E = 30;
+        } else {
+            D_800D2C0A.m0_fuelCosts[4 * 3 + 1 + i] = 30;
+        }
+        battleVar2->m2DD_currentActiveBattleMenu = 0x19; /* M_GEAR_TARGET */
+        battleVar2->m2E9_targetConfirmed = 1;
+        CHECK(firstPress() == button[i]);
+    }
+    return 0;
+}
 #endif
 
 int main(void) {
 #ifndef _WIN32
     if (revive() || heal() || selfOnly() || combo() || defend() || gearRepair() || gearBooster() || gearCharge() ||
-        gearDeathblow()) {
+        gearDeathblow() || gearInfinity()) {
         return 1;
     }
 #endif

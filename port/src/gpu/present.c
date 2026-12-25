@@ -89,6 +89,7 @@
 #include <string.h>
 
 #include "gpu_internal.h"
+#include "present_map.h"
 #include "system/settings.h"
 #include "system/env.h"
 #include "system/l10n.h"   /* N_: the notices' text (presentNotice) */
@@ -132,9 +133,7 @@ static struct {
     /* The last picture and target, for the hotkeys' notes. */
     GpuDisplay last;
     int lastTargetW, lastTargetH;
-    /* Where the last picture went (presentWindowToDisplay): its target
-     * rectangle, its source's size, and a wide picture's margin and extra lines. */
-    int32_t lastDest[4], lastSrcW, lastSrcH, lastMargin, lastTop;
+    PresentMap map; /* where the last picture went */
 } pr;
 
 /* ---- options -------------------------------------------------------------------- */
@@ -1058,11 +1057,11 @@ int presentConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc, ui
     }
     memcpy(pc->dest, lay.dest, sizeof(pc->dest));
     memcpy(pc->clip, lay.clip, sizeof(pc->clip));
-    memcpy(pr.lastDest, lay.dest, sizeof(pr.lastDest));
-    pr.lastSrcW = pc->disp[2];
-    pr.lastSrcH = pc->disp[3];
-    pr.lastMargin = pc->src ? wideCurrentView()->m : 0;
-    pr.lastTop = pc->src ? wideCurrentView()->top : 0;
+    memcpy(pr.map.dest, lay.dest, sizeof(pr.map.dest));
+    pr.map.srcW = pc->disp[2];
+    pr.map.srcH = pc->disp[3];
+    pr.map.margin = pc->src ? wideCurrentView()->m : 0;
+    pr.map.top = pc->src ? wideCurrentView()->top : 0;
     /* Integer scaling stays exact: the smoothing filters are nearest there
      * (sharp is by itself); xbr is a whole-multiple scaler and stays. */
     int filter = d->rgb24 && pr.movieFilter != PRESENT_FILTER_SAME ? pr.movieFilter : pr.filter;
@@ -1148,13 +1147,11 @@ int presentConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc, ui
 }
 
 int presentWindowToDisplay(float x, float y, float* dx, float* dy) {
-    if (pr.lastDest[2] <= 0 || pr.lastDest[3] <= 0 || pr.lastSrcW <= 0 || pr.lastSrcH <= 0) {
-        return 0;
-    }
-    /* The present pass maps the source rectangle linearly onto lastDest. */
-    *dx = (x - (float)pr.lastDest[0]) * (float)pr.lastSrcW / (float)pr.lastDest[2] - (float)pr.lastMargin;
-    *dy = (y - (float)pr.lastDest[1]) * (float)pr.lastSrcH / (float)pr.lastDest[3] - (float)pr.lastTop;
-    return 1;
+    return presentMapToDisplay(&pr.map, x, y, dx, dy);
+}
+
+int presentDisplayToWindow(float dx, float dy, float* x, float* y) {
+    return presentMapToWindow(&pr.map, dx, dy, x, y);
 }
 
 /* ---- hotkeys ----------------------------------------------------------------------------- */

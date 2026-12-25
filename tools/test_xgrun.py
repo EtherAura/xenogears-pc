@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """tools/xgrun.py: a headless run's environment, the disc images' paths, the game in a build, the GPU lock
-shared within a process and taken from another, a test's checks. No game, GPU or disc needed."""
+shared within a process and taken from another, a test's parts side by side, its checks. No game, GPU or disc needed."""
 
 from __future__ import annotations
 
@@ -179,6 +179,42 @@ class GpuLockTests(unittest.TestCase):
             self.assertFalse(self.free())
         self.assertEqual(lock.users, 0)
         self.assertTrue(self.free())
+
+
+class SideBySideTests(unittest.TestCase):
+    def most_at_once(self, budget: str, each: int) -> int:
+        lock, now, most = threading.Lock(), [0], [0]
+
+        def part():
+            with lock:
+                now[0] += 1
+                most[0] = max(most[0], now[0])
+            time.sleep(0.05)
+            with lock:
+                now[0] -= 1
+
+        with patch.dict(os.environ, {"XG_YIELD_JOBS": budget}):
+            xgrun.side_by_side([part] * 6, each)
+        return most[0]
+
+    def test_the_budget_counts_every_process_of_a_part(self):
+        self.assertEqual(self.most_at_once("1", 1), 1)
+        self.assertEqual(self.most_at_once("1", 2), 1)  # (a pair is one part: it runs whatever the budget)
+        self.assertLessEqual(self.most_at_once("5", 2), 2)
+        self.assertGreater(self.most_at_once("6", 1), 1)
+
+    def test_every_part_runs_and_the_first_error_is_raised(self):
+        ran = []
+
+        def bad(name):
+            ran.append(name)
+            raise AssertionError(name)
+
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaisesRegex(AssertionError, "one"):
+            xgrun.side_by_side([lambda: bad("one"), lambda: ran.append("two"), lambda: bad("three")])
+        self.assertEqual(sorted(ran), ["one", "three", "two"])
+        self.assertEqual(out.getvalue(), "AssertionError: three\n")
 
 
 class ChecksTests(unittest.TestCase):
