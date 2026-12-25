@@ -7,7 +7,6 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
-#include <time.h>
 
 #include <string>
 
@@ -44,9 +43,10 @@ struct Slot {
 struct {
     Slot slot[SLOT_ROWS]; // [0] undo, [1..10] the slots, [STATE_REPLACED] the state the last save replaced
     int replacedSlot = 0; // the slot that one was in (0: none kept)
-    int serial = -1;      // stateSerial when read
-    int lastFrame = -10;  // ImGui's frame count when last drawn (a new opening reads the slots again)
+    int serial = -1;      // stateSerial when read (-1: to be read, statesOpened)
+    int lastFrame = -10;  // ImGui's frame count when last drawn (the page shown again reads the slots again)
     StateDeletePrompt ask = StateDeletePrompt::None;
+    int askSlot = 0;      // the slot StateDeletePrompt::Slot asks about (0: none), whatever F9 selects meanwhile
     bool actions = false; // the chosen slot's box (Load, Save, Delete) is to open
     int cursor = 0;       // the slot the cursor or the mouse is on (its details are the description)
     int focus = 0;        // frames left in which the cursor is put on the selected slot (the page just opened)
@@ -127,17 +127,6 @@ void picture(const Slot& s, float w, float h) {
     ImGui::Dummy(ImVec2(w, h));
 }
 
-void when(int64_t savedAt, char* out, size_t size) {
-    time_t t = (time_t)savedAt;
-    struct tm tmv;
-#ifdef _WIN32
-    localtime_s(&tmv, &t);
-#else
-    localtime_r(&t, &tmv);
-#endif
-    strftime(out, size, "%Y-%m-%d %H:%M", &tmv);
-}
-
 // A slot in words, a line each: its name and when it was saved, where, the play time and whose it is.
 std::string details(int i, bool newest) {
     const Slot& s = S.slot[i];
@@ -148,7 +137,7 @@ std::string details(int i, bool newest) {
         return out + ": " + tr("Empty");
     }
     char date[32];
-    when(s.info.savedAt, date, sizeof date);
+    stateDateText(s.info.savedAt, date, sizeof date);
     out += std::string(": ") + date;
     if (newest) out += std::string(" (") + tr("Newest") + ")";
     snprintf(line, sizeof line, tr("Disc %d  %s"), s.info.disc, s.info.label);
@@ -277,6 +266,23 @@ bool beginModal(const char* name) {
     N_("Needs the game on its own stack (not in this build)"), N_("Not available on this platform yet")};
 
 } // namespace
+
+void statesOpened() {
+    S.ask = StateDeletePrompt::None;
+    S.askSlot = 0;
+    S.actions = false;
+    S.message[0] = '\0';
+    S.serial = -1; // the slots are read again: ImGui's frame count may not have moved since the menu closed
+    // ImGui keeps a popup open while the menu is closed; not drawn over the commands, it would block them.
+    const auto& popups = GImGui->OpenPopupStack;
+    for (int i = 0; i < popups.Size; i++) {
+        const ImGuiWindow* box = popups[i].Window;
+        if (box != nullptr && (strcmp(box->Name, "##stateslot") == 0 || strcmp(box->Name, "##stateask") == 0)) {
+            ImGui::ClosePopupToLevel(i, true);
+            break;
+        }
+    }
+}
 
 void statesSection() {
     opt::group("Save states");
@@ -409,7 +415,7 @@ void statesSection() {
         }
         ImGui::EndDisabled();
         if (canUndo) {
-            when(undo.info.savedAt, date, sizeof date);
+            stateDateText(undo.info.savedAt, date, sizeof date);
             hint("Back to the game as it was when a state was last loaded (%s, %s). Shift+F8.", date,
                  undo.info.label);
         } else {
@@ -436,7 +442,7 @@ void statesSection() {
         }
         ImGui::EndDisabled();
         if (canUndo) {
-            when(kept.info.savedAt, date, sizeof date);
+            stateDateText(kept.info.savedAt, date, sizeof date);
             hint("Puts back the state that the last save over slot %d replaced (%s, %s). The same again brings "
                  "the newer state back. Shift+F7.", S.replacedSlot, date, kept.info.label);
         } else {
@@ -483,7 +489,7 @@ void statesSection() {
             return StateSlotAvailability{filled(slot), S.slot[slot].info.usable != 0};
         });
         auto activate = [&](StateSlotAction action) {
-            return slotActions.activate(action, availability, S.ask, stateRequestLoad, stateRequestSave);
+            return slotActions.activate(action, availability, S.ask, S.askSlot, stateRequestLoad, stateRequestSave);
         };
         float u = scale();
         picture(cur, 64 * u, 48 * u);
@@ -527,14 +533,7 @@ void statesSection() {
         ImGui::OpenPopup("##stateask");
     }
     if (beginModal("##stateask")) {
-        char q[160];
-        if (S.ask == StateDeletePrompt::OtherVersions) {
-            snprintf(q, sizeof q, "%s", tr("Delete every state other versions of the app made? This version cannot "
-                                           "load them."));
-        } else {
-            snprintf(q, sizeof q, tr("Delete the state in slot %d?"), selected);
-        }
-        textLines(q);
+        textLines(deleteQuestion(S.ask, S.askSlot, tr).c_str());
         auto deleteSlot = [](int slot) {
             S.message[0] = '\0';
             deleteConfirmedSlot(slot, stateDeleteSlot, readSlots, [](int deletedSlot) {
@@ -553,7 +552,7 @@ void statesSection() {
                 readSlots();
                 S.ask = StateDeletePrompt::None;
             } else {
-                slotActions.resolveDelete(true, S.ask, deleteSlot);
+                slotActions.resolveDelete(true, S.ask, S.askSlot, deleteSlot);
             }
             ImGui::CloseCurrentPopup();
         }
@@ -564,7 +563,7 @@ void statesSection() {
             if (S.ask == StateDeletePrompt::OtherVersions) {
                 S.ask = StateDeletePrompt::None;
             } else {
-                slotActions.resolveDelete(false, S.ask, deleteSlot);
+                slotActions.resolveDelete(false, S.ask, S.askSlot, deleteSlot);
             }
             ImGui::CloseCurrentPopup();
         }

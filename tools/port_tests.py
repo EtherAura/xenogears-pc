@@ -72,8 +72,9 @@ ALONE tests still run alone. --jobs 1 is unaffected.
 
 GPU tests run holding the Intel GPU lock (/tmp/xg-intel-gpu.lock, or
 XG_GPU_LOCK; flock, as tools/gpu_lock.sh and the art chapters' run.sh take
-it), shared by this run's GPU tests and released whenever none is running, so
-another process's GPU jobs never run beside one of them. Not on Windows.
+it), shared by this run's GPU tests and released whenever none is running, and
+in a long run every two minutes, for those waiting (xgrun.GpuLock): another
+process's GPU jobs never run beside one of them. Not on Windows.
 
 Building takes the build folder's lock (tools/build_lock.py), as tools/gates.sh
 does, so two runs on one build never build it at once; the standalone CD and SPU

@@ -151,4 +151,15 @@ static inline int scenePainted(const SceneSpan* s, SceneArea narrow, float lookA
     return sceneSpanCovers(s, narrow) ? SCENE_PAINTED_BEHIND : SCENE_NOT_PAINTED;
 }
 
+/* The depth a field's scene is focused on: the nearest thing drawn when all
+ * of it lies beyond the look-at point, else the look-at point (scene.c
+ * focusOnNearest). In a painted view only what is in the picture counts: with
+ * the focus on the crane beside Dazil's dig, which is nearer, the painting
+ * would be blurred. painting: what scenePainted said of this scene; all: the
+ * nearest depth of everything drawn, in the picture or not (0: nothing). */
+static inline float sceneFocus(const SceneSpan* s, int painting, float all, float lookAt) {
+    float nearest = painting ? s->nearest : all;
+    return nearest > lookAt ? nearest : lookAt;
+}
+
 #endif /* PORT_GPU_SCENE_SPAN_H */

@@ -7,12 +7,14 @@ or packed "XGSCHEMA"); `add` takes schema files, folders and packages (tar.gz, z
 a hand-edited line is refused. A .deb and a zstd tar (made here, no file kept) give exactly their schemas.
 `admit` registers a public release's checksum-verified packages and its gated corpus (one commit of the registry
 only, then the staged corpus made canonical) and refuses anything less; `stage-draft` moves a draft release's
-canonical corpus aside (gh and git are stand-ins here)."""
+canonical corpus aside (gh and git are stand-ins here). A download that `admit` or `release` could not finish leaves
+nothing in the cache that a later run would take for the asset."""
 
 import errno
 import hashlib
 import io
 import json
+import re
 import shutil
 import stat
 import sys
@@ -38,6 +40,22 @@ def check(ok, what):
     if not ok:
         failures += 1
         print(f"FAIL {what}")
+
+
+def result(action):
+    """What action() returns, or the exception it raised."""
+    try:
+        return action()
+    except Exception as error:
+        return error
+
+
+def temporary(folder: str, release: Path) -> bool:
+    """Whether the folder gh is told to download into is a new one, in the release's own cache folder and beside its
+    `assets`, where only a complete file may be."""
+    path = Path(folder)
+    return (path.parent == release and path.name != "assets" and (release / "assets").is_dir()
+            and path.is_dir() and not any(path.iterdir()))
 
 
 def check_interrupted_write(command, action, original, new):
@@ -98,11 +116,11 @@ def check_release(tmp, packed, other):
         tag = args[3]
         if args == ["gh", "release", "view", tag, "-R", repo, "--json", "assets", "--jq", ".assets[].name"]:
             return CompletedProcess(args, *views[tag])
-        folder = cache / tag / "assets"
         asset = {"draft": package, "empty": empty_package}[tag]
-        if args != ["gh", "release", "download", tag, "-R", repo, "-p", asset, "-D", str(folder)]:
+        if (args[:-1] != ["gh", "release", "download", tag, "-R", repo, "-p", asset, "-D"]
+                or not temporary(args[-1], cache / tag)):
             raise AssertionError(f"unexpected command: {args}")
-        with zipfile.ZipFile(folder / asset, "w") as archive:
+        with zipfile.ZipFile(Path(args[-1]) / asset, "w") as archive:
             if tag == "draft":
                 archive.writestr("schemas/original.xgschema", packed)
                 archive.writestr("schemas/enhanced.xgschema", other)
@@ -126,8 +144,8 @@ def check_release(tmp, packed, other):
         ):
             err = io.StringIO()
             with redirect_stderr(err):
-                result = ts.main([*args, "draft", tag])
-            check(result != 0, f"release fails when a valid tag precedes {tag}")
+                code = ts.main([*args, "draft", tag])
+            check(code != 0, f"release fails when a valid tag precedes {tag}")
             check(diagnostic in err.getvalue(), f"release identifies {tag} ({err.getvalue()!r})")
             check(ts.LIST.read_bytes() == before, f"release preserves list bytes after {tag}")
 
@@ -137,6 +155,57 @@ def check_release(tmp, packed, other):
         # The retry can recover the old schema only from the registry.
         (cache / "draft" / "assets" / package).write_bytes(zip_of({"schemas/enhanced.xgschema": other}))
         check_interrupted_write("release", lambda: ts.main([*args, "draft"]), original, new)
+
+    # A download that did not finish leaves nothing a later run with the same cache would take for the package.
+    def broken_gh(ending):
+        """run_gh, but its download writes part of the package and raises `ending`, or for None succeeds without the
+        file."""
+        def run(args, **kwargs):
+            done = run_gh(args, **kwargs)
+            if args[2] == "download":
+                if kwargs != {"check": True}:
+                    raise AssertionError(f"unexpected options: {kwargs}")
+                file = Path(args[-1]) / package
+                if ending is None:
+                    file.unlink()
+                else:
+                    file.write_bytes(file.read_bytes()[:100])
+                    raise ending
+            return done
+        return run
+
+    release = cache / "draft"
+    for what, ending in (("a download that fails halfway", CalledProcessError(1, ["gh"])),
+                         ("a download interrupted halfway", KeyboardInterrupt()),
+                         ("a gh that succeeds without writing the file", None)):
+        shutil.rmtree(release)
+        ts.LIST.write_bytes(before)
+        with patch.object(ts.subprocess, "run", side_effect=broken_gh(ending)):
+            try:
+                ended = ts.main([*args, "draft"])
+            except BaseException as error:
+                ended = error
+        if ending is None:
+            check(isinstance(ended, SystemExit) and str(ended.code).startswith("draft: ")
+                  and package in str(ended.code),
+                  f"release ends in a SystemExit naming the tag and the file after {what} ({ended!r})")
+        else:
+            check(ended is ending, f"release raises what gh ended in after {what} ({ended!r})")
+        left = sorted(release.rglob("*"))
+        check(left == [release / "assets"], f"release leaves no file and no temporary folder after {what} ({left})")
+        check(ts.LIST.read_bytes() == before, f"release preserves list bytes after {what}")
+
+        with patch.object(ts.subprocess, "run", side_effect=run_gh) as gh:
+            for asked, when in ((["view", "download"], "a retry with the same cache"), (["view"], "a complete file")):
+                gh.reset_mock()
+                ended = result(lambda: ts.main([*args, "draft"]))
+                check(ended == 0, f"release succeeds with {when} after {what} ({ended!r})")
+                got = [call.args[0][2] for call in gh.call_args_list]
+                check(got == asked, f"release asks gh for {asked} with {when} after {what} ({got})")
+                check(ts.read_list() == [new, original], f"release merges the schemas with {when} after {what}")
+        left = sorted(release.rglob("*"))
+        check(left == [release / "assets", release / "assets" / package],
+              f"release keeps just the package in its cache after {what} and a retry ({left})")
 
 
 # ---- admit and stage-draft: a public release's schemas registered, its corpus admitted --------------------
@@ -311,16 +380,20 @@ class Published:
     """gh and git as admit and stage_draft call them: the public release's view and downloads, the branch, the
     registry's diff, the commit (recorded with the registry's text at that moment).
 
-    `faults` makes gh fail, for "view" or for the download of an asset by its name: an OSError (gh cannot be
-    started), or gh's (exit code, standard output, standard error). `notice` is what a gh that succeeds writes on its
-    standard error."""
+    `faults` makes gh fail, for "view" or for the download of an asset by its name: an exception (an OSError: gh cannot
+    be started), or gh's (exit code, standard output, standard error). `notice` is what a gh that succeeds writes on its
+    standard error. Of the assets in `partial` gh writes the first half before its fault; those in `unwritten` it
+    says it downloaded and does not write. `cache` is the folder admit was given, `folders` where gh was told to
+    download to."""
 
     VIEW = ["gh", "release", "view", TAG, "-R", ts.REPO, "--json", "tagName,isDraft,assets"]
 
-    def __init__(self, assets: dict, draft=False, branch="main", dirty=False, commit_code=0, faults=None, notice=""):
+    def __init__(self, assets: dict, draft=False, branch="main", dirty=False, commit_code=0, faults=None, notice="",
+                 partial=(), unwritten=()):
         self.assets, self.draft, self.branch, self.dirty, self.commit_code = assets, draft, branch, dirty, commit_code
-        self.faults, self.notice = faults or {}, notice
+        self.faults, self.notice, self.partial, self.unwritten = faults or {}, notice, partial, unwritten
         self.views, self.downloads, self.commits, self.committed = 0, [], [], []
+        self.cache, self.folders = None, []
 
     def relative(self) -> str:
         return str(ts.LIST.relative_to(ts.ROOT))
@@ -329,7 +402,7 @@ class Published:
         """What subprocess.run gives or raises for a gh command that answers `answer`, or ends with the fault set for
         `what`: an output the caller did not ask for goes to the terminal, and is None in the result."""
         fault = self.faults.get(what)
-        if isinstance(fault, OSError):
+        if isinstance(fault, BaseException):
             raise fault
         code, *texts = fault or (0, answer, self.notice)
         for at, name in enumerate(("stdout", "stderr")):
@@ -355,10 +428,18 @@ class Published:
                 "assets": [{"name": n, "size": len(d)} for n, d in self.assets.items()]}), args, kwargs)
         if (len(args) == 10 and args[:4] == ["gh", "release", "download", TAG] and args[4:7] == ["-R", ts.REPO, "-p"]
                 and args[8] == "-D"):
-            self.downloads.append(args[7])
-            done = self.gh(args[7], "", args, kwargs)
-            if not done.returncode:
-                (Path(args[9]) / args[7]).write_bytes(self.assets[args[7]])
+            name, folder = args[7], Path(args[9])
+            release = folder.parent
+            if (release.parent != self.cache / TAG or not re.fullmatch("[0-9a-f]{64}", release.name)
+                    or not temporary(args[9], release)):
+                raise AssertionError(f"unexpected folder: {args}")
+            self.downloads.append(name)
+            self.folders.append(folder)
+            if name in self.partial:
+                (folder / name).write_bytes(self.assets[name][:len(self.assets[name]) // 2])
+            done = self.gh(name, "", args, kwargs)
+            if not done.returncode and name not in self.unwritten:
+                (folder / name).write_bytes(self.assets[name])
             return done
         if args == [*GIT, "diff", "--quiet", "HEAD", "--", self.relative()]:
             return CompletedProcess(args, int(self.dirty))
@@ -397,9 +478,10 @@ def check_admit(tmp: Path):
                 return error
         return None
 
-    def admitting(fake):
-        cache = tmp / f"admit-cache-{next(caches)}"
-        return calling(fake, lambda: ts.admit(TAG, cache))
+    def admitting(fake, cache=None):
+        """admit's outcome under the fake, with a new cache unless one is given."""
+        fake.cache = cache or tmp / f"admit-cache-{next(caches)}"
+        return calling(fake, lambda: ts.admit(TAG, fake.cache))
 
     def fresh(place, linux_sha=None, **changes):
         shutil.rmtree(corpora, ignore_errors=True)
@@ -437,13 +519,6 @@ def check_admit(tmp: Path):
 
     # stage_draft refuses a draft's canonical manifest it cannot read with read_manifest's message after the tag, and
     # leaves the corpus where it is.
-    def result(action):
-        """What action() returns, or the exception it raised."""
-        try:
-            return action()
-        except Exception as error:
-            return error
-
     def with_change(change):
         """The canonical manifest's text after change."""
         manifest = json.loads((canonical / "manifest.json").read_text())
@@ -713,6 +788,80 @@ def check_admit(tmp: Path):
           "admit after a failed view registers the release's schemas and commits once")
     check(canonical.is_dir() and not staged.exists(), "admit after a failed view moves the corpus to canonical")
     check(err.getvalue() == "a notice\n" * 5, f"admit passes on what a working gh writes ({err.getvalue()!r})")
+
+    # A download that did not finish leaves nothing under the asset's name and no temporary folder, so admit succeeds
+    # with the same cache once gh works, and asks only for the files that are not complete yet.
+    entries = [LINUX, LINUX + ".sha256", WINDOWS, WINDOWS + ".sha256"]
+
+    def cached(cache):
+        """What the release's cache folder holds, the name of its fingerprint's folder written `release`."""
+        return sorted(re.sub("^[0-9a-f]{64}", "release", path.relative_to(cache / TAG).as_posix())
+                      for path in (cache / TAG).rglob("*"))
+
+    def holding(names):
+        return ["release", "release/assets", *sorted(f"release/assets/{name}" for name in names)]
+
+    def check_retry(cache, missing, what):
+        """admit with a working gh and the cache an earlier run left without the files `missing`."""
+        fake = Published(assets())
+        error = result(lambda: admitting(fake, cache))
+        check(error is None, f"admit succeeds with a working gh and the same cache after {what} ({error!r})")
+        check(sorted(ts.read_list()) == sorted(want) and len(fake.commits) == 1,
+              f"admit registers the release's schemas and commits once after {what}")
+        check(canonical.is_dir() and not staged.exists(), f"admit moves the corpus to canonical after {what}")
+        check(fake.downloads == missing, f"admit downloads only the missing files after {what} ({fake.downloads})")
+        return fake
+
+    reset = (1, "", "connection reset\n")
+    for what, asset, fault, said in (
+        ("a package cut off halfway", WINDOWS, {"faults": {WINDOWS: reset}, "partial": [WINDOWS]}, "connection reset"),
+        ("a checksum file cut off halfway", LINUX + ".sha256",
+         {"faults": {LINUX + ".sha256": reset}, "partial": [LINUX + ".sha256"]}, "connection reset"),
+        ("a gh that succeeds without writing the file", LINUX, {"unwritten": [LINUX]}, "wrote no such file"),
+    ):
+        ts.LIST.write_bytes(before)
+        cache = tmp / f"admit-cache-{next(caches)}"
+        error = failing(lambda fake: admitting(fake, cache), staged, Published(assets(), **fault))
+        check(names_tag(error) and f"could not download {asset}: " in str(error.code) and said in str(error.code),
+              f"admit ends in a SystemExit naming the tag and the file after {what} ({error!r:.300})")
+        at = entries.index(asset)
+        check(cached(cache) == holding(entries[:at]), f"admit keeps only complete files after {what} ({cached(cache)})")
+        check_retry(cache, entries[at:], what)
+        check(cached(cache) == holding(entries), f"the cache is complete after {what} and a retry ({cached(cache)})")
+
+    # The same for an interrupted run. A killed one cannot remove its temporary folder: the next one uses another.
+    ts.LIST.write_bytes(before)
+    fresh(staged)
+    cache = tmp / f"admit-cache-{next(caches)}"
+    fake = Published(assets(), faults={WINDOWS: KeyboardInterrupt()}, partial=[WINDOWS])
+    try:
+        error = admitting(fake, cache)
+    except KeyboardInterrupt as interrupt:
+        error = interrupt
+    check(isinstance(error, KeyboardInterrupt), f"admit passes on an interrupt during a download ({error!r})")
+    left = cached(cache)
+    check(left == holding(entries[:2]), f"admit keeps only complete files after an interrupt ({left})")
+    check(ts.LIST.read_bytes() == before and fake.commits == [] and staged.is_dir() and not canonical.exists(),
+          "admit changes nothing after an interrupt during a download")
+    killed = fake.folders[-1]
+    killed.mkdir(exist_ok=True)
+    (killed / WINDOWS).write_bytes(b"part")
+    fake = check_retry(cache, entries[2:], "a killed run")
+    check(killed not in fake.folders and (killed / WINDOWS).read_bytes() == b"part",
+          "admit leaves a killed run's temporary folder alone")
+
+    # A complete cache is not downloaded again, and a file in it that fails its checksum is refused and kept.
+    fake = Published(assets())
+    error = result(lambda: admitting(fake, cache))
+    check(error is None and fake.downloads == [], f"admit downloads nothing with a complete cache ({fake.downloads})")
+    [package] = (cache / TAG).glob(f"*/assets/{WINDOWS}")
+    package.write_bytes(b"other bytes")
+    fake = Published(assets())
+    error = result(lambda: admitting(fake, cache))
+    check(isinstance(error, SystemExit) and error.code == f"{TAG}: checksum mismatch for {WINDOWS}",
+          f"admit refuses a cached file that fails its checksum ({error!r})")
+    check(fake.downloads == [] and package.read_bytes() == b"other bytes",
+          "admit neither replaces nor deletes a cached file that fails its checksum")
 
 
 def main() -> int:

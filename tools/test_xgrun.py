@@ -9,7 +9,10 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
@@ -106,6 +109,76 @@ class GpuLockTests(unittest.TestCase):
         self.assertTrue(self.free())
         with xgrun.gpu_locked(enabled=False):
             self.assertEqual(xgrun.gpu_lock.users, 0)
+
+    # Another process that waits for the lock, holds it for 0.2 s and prints when (CLOCK_MONOTONIC, the same
+    # clock as this process's).
+    OTHER = ("import fcntl, os, sys, time; fd = os.open(sys.argv[1], os.O_RDONLY)\n"
+             "print('asks', flush=True); fcntl.flock(fd, fcntl.LOCK_EX); a = time.monotonic(); time.sleep(0.2)\n"
+             "print(a, time.monotonic(), flush=True)")
+
+    def batch(self, workers: int, lock) -> tuple[list, list]:
+        """Short runs without a gap, side by side in `workers` threads, until another process that asked for the
+        lock in the middle of them has had it (or 30 s are over): the runs' times and the other's."""
+        runs, over, limit = [], threading.Event(), time.monotonic() + 30
+
+        def work():
+            while not over.is_set() and time.monotonic() < limit:
+                with lock.held():
+                    a = time.monotonic()
+                    time.sleep(0.05)
+                    runs.append((a, time.monotonic()))
+
+        pool = [threading.Thread(target=work) for _ in range(workers)]
+        for w in pool:
+            w.start()
+        while not self.lock.exists():
+            time.sleep(0.01)
+        other = subprocess.Popen([sys.executable, "-c", self.OTHER, str(self.lock)], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(other.kill)
+        said = other.communicate()[0].split()[1:]
+        over.set()
+        for w in pool:
+            w.join()
+        return runs, [float(x) for x in said]
+
+    def test_a_long_batch_lets_another_process_in(self):
+        for workers in (1, 4):
+            with self.subTest(workers=workers):
+                lock = xgrun.GpuLock()
+                lock.SHARE, lock.PAUSE = 0.3, 0.5
+                runs, (a, b) = self.batch(workers, lock)
+                self.assertLess(b, max(end for _, end in runs), "it had the lock only after the batch's end")
+                self.assertEqual([r for r in runs if r[0] < b and a < r[1]], [], f"runs beside the other's {a}..{b}")
+                self.assertEqual(lock.users, 0)
+                self.assertTrue(self.free())
+
+    def test_a_young_hold_takes_users_in_at_once(self):
+        lock = xgrun.GpuLock()
+        with ThreadPoolExecutor(2) as pool, lock.held():
+            pool.submit(self.enter_and_leave, lock).result(timeout=30)
+            self.assertEqual(lock.users, 1)
+        self.assertEqual(lock.users, 0)
+
+    @staticmethod
+    def enter_and_leave(lock):
+        with lock.held():
+            pass
+
+    def test_an_old_hold_never_waits_for_itself(self):
+        lock = xgrun.GpuLock()
+        lock.SHARE, lock.PAUSE = 0.0, 0.0
+        with lock.held():
+            with lock.held():  # the same thread again
+                self.assertEqual(lock.users, 2)
+            self.assertEqual(lock.users, 1)
+            self.assertFalse(self.free())
+        lock.SHARE = 0.2  # a thread of a pool under this thread's hold: it comes in, though later
+        with ThreadPoolExecutor(1) as pool, lock.held():
+            time.sleep(0.3)
+            pool.submit(self.enter_and_leave, lock).result(timeout=30)
+            self.assertFalse(self.free())
+        self.assertEqual(lock.users, 0)
+        self.assertTrue(self.free())
 
 
 class ChecksTests(unittest.TestCase):

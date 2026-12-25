@@ -201,4 +201,5 @@ void computeBackgroundPoly(BackgroundPoly* pano, s32 scroll, s32 horizonY, s32 z
             pcWideBackgroundStrips(pano, x, sx0, 320 + pcWideView, horizonY, h, zoom, ot, buf);
         }
     }
+    pcWideBackgroundAbove(pano, x, horizonY, zoom, ot, buf);
 }

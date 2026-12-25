@@ -470,6 +470,7 @@ def run_discovery_refusal_cases(work, exe):
     write_image(valid, 1, "SLUS_006.64")
     damaged = folder / "damaged raw.IMG"  # Xenogears by its identity, refused for its missing file table
     raw = bytearray(80 * 2352)
+    raw[15::2352] = b"\x02" * 80
     raw[23 * 2352 + 24:23 * 2352 + 38] = b"DS01_XENOGEARS"
     damaged.write_bytes(raw)
     (folder / "unrelated.bin").write_bytes(bytes(80 * 2352))  # a .bin left out stays quiet (a BIOS is one)
@@ -489,14 +490,18 @@ def run_discovery_refusal_cases(work, exe):
         assert result.returncode == 0, result
         assert result.stdout.splitlines() == [f"{valid}: US Disc 1", f"{cue}: US Disc 2"], result
         lines = [row for row in result.stderr.splitlines() if row.startswith("disc setup: ")]
-        for quiet in (valid, damaged, cue, beside_cue, folder / "unrelated.bin"):
+        for quiet in (valid, cue, beside_cue, folder / "unrelated.bin"):
             assert not any(str(quiet) in row for row in lines), (quiet, result)
         found = {}
-        for path in (cooked, foreign):
+        for path in (cooked, foreign, damaged):
             rows = [row for row in lines if str(path) in row]
             assert len(rows) == 1, (path, language, result)
             found[path] = rows[0]
-        assert len(lines) == 2, result
+        assert len(lines) == 3, result
+        # The verifier's own reason, in English whatever the language; never that it is another game's.
+        start, _, reason = found[damaged].partition(" was left out: ")
+        assert start == f"disc setup: {damaged}" and reason.strip(), (language, found[damaged])
+        assert "not Xenogears" not in found[damaged] and "ゼノギアスではありません" not in found[damaged], found[damaged]
         return found[cooked], found[foreign]
 
     english_cooked = ("2048-byte ISO image", "movies and cutscenes", "Make a .cue/.bin image")

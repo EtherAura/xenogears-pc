@@ -23,6 +23,7 @@
 #include "pc_host.h"
 #include "pc_game.h"
 #include "pc_interpolation.h"
+#include "wide_room.h"
 
 extern s32 g_frameOddOrEven;
 extern u8* currentModelInstanceDrawPrims;
@@ -200,6 +201,10 @@ static u8 wideMirrorPrims[WIDE_MIRRORS][2][0x20000];
 
 extern s32 fieldMapNumber;
 
+s32 pcFieldWideRoom(void) {
+    return fieldWideRoom(wideRoomGet(), fieldMapNumber);
+}
+
 void pcFieldWideMirror(sFieldEntitySub0* sub, MATRIX* proj, OTag* ot, OTag* under, s32 mesh) {
     GteState gte;
     MATRIX sphere;
@@ -215,16 +220,18 @@ void pcFieldWideMirror(sFieldEntitySub0* sub, MATRIX* proj, OTag* ot, OTag* unde
     s32 polys;
     s32 polys2;
     s32 size;
+    s32 room;
     s32 i;
     s32 k;
 
     if (pcWideCull == 0) {
         return;
     }
+    room = pcFieldWideRoom();
     size = sub->m4_pModelBlock->m34_primBufferSize;
     for (k = 0; k < WIDE_MIRRORS; k++) {
         w = &wideMirrors[k];
-        if (w->field != (fieldMapNumber & 0xFFF) || w->mesh != mesh || size <= 0 ||
+        if (w->field != room || w->mesh != mesh || size <= 0 ||
             size > (s32)sizeof(wideMirrorPrims[0][0])) {
             continue;
         }
@@ -296,19 +303,24 @@ s32 pcFieldNpcMargin(void) {
 
 /* ---- what the field shows ------------------------------------------------- */
 
-extern s32 fieldMapNumber;
 extern s32 onlyUpdateDirector;
 
-/* A field on the opt-out list (port/src/gpu/wide_optout.txt) stays 4:3; called
- * as each field's data is set up (initFieldData). */
-void pcFieldWideScene(void) {
+/* A field on the opt-out list (port/src/gpu/wide_optout.txt) stays 4:3. */
+static void applyFieldOptOut(void) {
     pcFirstPersonEnd();
     pcWideBlock(PC_WIDE_BLOCK_OPTOUT, pcWideOptOut(PC_WIDE_FIELD, fieldMapNumber & 0xFFF) != NULL);
+}
+
+/* Only initFieldData unpacks a new room. */
+void pcFieldWideScene(void) {
+    wideRoomSet(fieldMapNumber & 0xFFF);
+    applyFieldOptOut();
 }
 
 /* The field mode starts or ends: nothing it blocks applies (the effect block
  * of src/field/f_800A55B8.c lives in the field's data, reset with it). */
 void pcFieldWideExit(void) {
+    wideRoomClear();
     pcFirstPersonEnd();
     pcWideBlock(PC_WIDE_BLOCK_OPTOUT | PC_WIDE_BLOCK_MOVIE | PC_WIDE_BLOCK_EFFECT, 0);
     fieldSpeedMovie(0); /* no movie plays across the mode's start or end */
@@ -369,7 +381,7 @@ s32 pcFieldWideKeepsClear(void) {
         return 0;
     }
     for (i = 0; i < sizeof(fieldPastBlack) / sizeof(fieldPastBlack[0]); i++) {
-        if (fieldPastBlack[i] == (fieldMapNumber & 0xFFF)) {
+        if (fieldPastBlack[i] == pcFieldWideRoom()) {
             return 0;
         }
     }
@@ -496,18 +508,59 @@ uptr pcFieldOtHead(OTag* ot) {
     return OT_NEXT(*ot);
 }
 
-/* Move in the wide picture every packet linked to ot[0] since `head`. */
+/* The window whose packets are linked to ot[0] since `head`: its draw mode is
+ * always one of them. */
+static const DialogWindow* dialogOfPackets(OTag* ot, uptr head) {
+    uptr p = OT_NEXT(*ot);
+    s32 guard = 0;
+    s32 i;
+
+    for (; p != head && p != 0 && guard++ < 4096; p = OT_NEXT(*(OTag*)p)) {
+        for (i = 0; i < 4; i++) {
+            if (p == (uptr)&gDialogWindows[i].m0_drawMode[0] || p == (uptr)&gDialogWindows[i].m0_drawMode[1]) {
+                return &gDialogWindows[i];
+            }
+        }
+    }
+    return NULL;
+}
+
+/* A window the script keeps wholly above or below the PS1's picture (the
+ * place names of the map scenes, fields 305 to 307) stays unseen in the rows
+ * the expanded picture adds. It is judged by where it rests, all its lines
+ * printed: one that opens from a speaker outside, or whose first line alone
+ * is printed yet, shows as before. */
+static void dialogParked(OTag* ot, uptr head) {
+    const DialogWindow* w;
+    s32 top;
+    s32 bottom;
+
+    if (pcVerticalCull == 0 || (w = dialogOfPackets(ot, head)) == NULL) {
+        return;
+    }
+    if (w->m40C_flags & 0x40) { /* no frame: the lines, each 13 rows high */
+        top = w->m18_text.m6_y;
+        bottom = top + (w->m18_text.mC_height - 1) * w->m18_text.m14_lineHeight + 13;
+    } else { /* the frame's borders reach 7 rows past its box */
+        top = w->mAC_frame.m2_y - 7;
+        bottom = w->mAC_frame.m2_y + w->mAC_frame.m6_height + 7;
+    }
+    pcWideParked(ot, (const void*)head, top, bottom);
+}
+
+/* Move in the wide picture every packet linked to ot[0] since `head` (one
+ * window's); a parked window is left out of the added rows. */
 void pcFieldOtShift(OTag* ot, uptr head, s32 dx) {
     uptr p = OT_NEXT(*ot);
     s32 guard = 0;
 
-    if (dx == 0 || pcWideView == 0) {
-        return;
+    if (dx != 0 && pcWideView != 0) {
+        while (p != head && p != 0 && guard++ < 4096) {
+            pcWidePrim((void*)p, dx, 0);
+            p = OT_NEXT(*(OTag*)p);
+        }
     }
-    while (p != head && p != 0 && guard++ < 4096) {
-        pcWidePrim((void*)p, dx, 0);
-        p = OT_NEXT(*(OTag*)p);
-    }
+    dialogParked(ot, head);
 }
 
 /* The field menu (openFieldMenu): it has its own wide layout over the field's
@@ -517,6 +570,6 @@ void pcFieldWideMenu(s32 open) {
         pcFirstPersonEnd();
         pcWideBlock(PC_WIDE_BLOCK_OPTOUT, 0);
     } else {
-        pcFieldWideScene();
+        applyFieldOptOut(); /* closing the menu loads no room, even with a change pending */
     }
 }

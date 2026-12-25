@@ -42,19 +42,21 @@ int cdFindReleaseBeside(const char* image, const char* region, int disc, char* o
  * case): CD_REFUSED_COOKED when one is a cooked Xenogears image, else
  * CD_REFUSED_OTHER. Quiet: it prints nothing. */
 enum {
-    CD_REFUSED_OTHER,      /* a Xenogears raw image, a .chd or .pbp, or a cue sheet naming no cooked image:
-                            * cdVerifyImage's own reason stands */
+    CD_REFUSED_OTHER,      /* a Xenogears raw or MODE2/2336 image (one cut short or damaged), a .chd or .pbp, or a
+                            * cue sheet naming no cooked image: cdVerifyImage's own reason stands */
     CD_REFUSED_UNREADABLE, /* missing, not a file, or a read failed */
-    CD_REFUSED_COOKED,     /* a Xenogears ISO of 2048-byte sectors the port cannot read (one that left its
-                            * CD-XA audio sectors out does not line up with the disc) */
-    CD_REFUSED_FOREIGN,    /* readable, with no Xenogears disc identity raw or cooked */
+    CD_REFUSED_COOKED,     /* a Xenogears ISO of 2048-byte sectors the port cannot read, whatever its length (one
+                            * that left its CD-XA audio sectors out does not line up with the disc) */
+    CD_REFUSED_FOREIGN,    /* readable, with no Xenogears disc identity where sectors of 2352, 2048 or 2336 bytes
+                            * keep it */
 };
 int cdRefusedImageKind(const char* path);
 #ifndef __ANDROID__
 /* One 'disc setup:' line on stderr, in the interface language, naming `path` and
  * saying why it was left out (cdRefusedImageKind); nothing for CD_REFUSED_OTHER,
- * whose own reason stands. Defined in setup.c (it uses the interface's
- * translations): an explicit image (main.c) and the folder search's .iso/.img. */
+ * whose own reason stands: cdSetupFirst has printed it. For an explicit image
+ * (main.c). Defined in setup.c (it uses the interface's translations), whose
+ * folder search says the same of an .iso/.img, and the reason of an OTHER one. */
 void cdExplainRefusedImage(const char* path);
 #endif
 #endif

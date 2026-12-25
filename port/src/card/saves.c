@@ -36,13 +36,15 @@ int cardGameRegion(void) {
 #endif
 }
 
-/* "XENOGEARS/No.12 Into Solaris": the number and what follows it. */
+/* "XENOGEARS/No.12 Into Solaris": the number and what follows it. Without
+ * "No.", or with more than six digits after it (no save number, and enough of
+ * them would overflow an int), the number is 0 and the location the whole title. */
 static void splitTitle(CardGameSave* s) {
     const char* t = s->title;
     const char* no = strstr(t, "No.");
     s->number = 0;
     s->location[0] = '\0';
-    if (no == NULL) {
+    if (no == NULL || strspn(no + 3, "0123456789") > 6) {
         snprintf(s->location, sizeof(s->location), "%s", t);
     } else {
         const char* p = no + 3;

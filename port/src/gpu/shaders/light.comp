@@ -323,13 +323,18 @@ const float FOG_DARK_KEEP = 0.08, FOG_NIGHT_FROM = 0.06, FOG_NIGHT_TO = 0.22;
 // the view (xg-rgcf.5.32 first), brightened a view with few clouds in it: Lahan's well, 5 points of 100 in
 // the middle of the picture (xg-rgcf.5.33).
 const float CLOUD_GIVE_MOST = 2.0;
+// The world map's sky takes no cloud's shadow (xg-rgcf.5.48): it is drawn, as panels round the player, and a
+// shadow lay across it as a dark patch with an edge. The nearest panel at the horizon is 4032 view units from the
+// player and the sky's dome starts 1152 above; over the ground the shadows end before both.
+const vec2 CLOUD_AWAY = vec2(3500.0, 3950.0), CLOUD_UP = vec2(900.0, 1150.0);
 const float GLARE_DARK_KEEP = 0.25, GLARE_DARK_TO = 0.40;
 // The picture's range kept (xg-rgcf.5.32, 'Keep contrast'): after the footstep dust's puffs in the block, a vec4
 // the host sets (x: the light the line pivots on, the picture's middle as shown before it; y: its gain below that,
 // z: above it; w: the light that middle is moved to, toward the game's own middle; off where y is 0), and two
 // vec4s pass 26 writes for it to read back: the darkest and brightest RANGE_TAIL of the picture as light, as the
 // game drew it (x, y) and as it is shown after the composite (z, w); then the picture's middle (its median light)
-// as the game drew it (x) and as shown (y); all zero when too little was drawn. A line through the dark end (its
+// as the game drew it (x) and as shown (y), and how much of it is black (its first bin: an 8-bit 0) as the game
+// drew it (z) and as shown (w), 0..1; all zero when too little was drawn. A line through the dark end (its
 // first form) brought the brightest back by brightening everything: from above Shevat, where the light kept had
 // dimmed the brightest scenery from 0.96 to 0.73, the whole picture by a third (xg-whvu). One that only kept the
 // shown middle left the places the effects darken darker than the game: Dazil's middle 46 of 100 against 58.
@@ -357,8 +362,9 @@ const vec3 GLINT_COLOUR = vec3(1.0, 0.96, 0.85);
 // in view, weighted by that light, which every pixel's top light is divided by: up-facing scenery is lit and
 // the rest darkened about the picture's own brightness, instead of a view that mostly faces up (a village
 // seen from above, its ground) brightening on the whole (4 points of 100 in its middle at Medium). Kept within
-// TOP_MEAN_MOST either way. z: 0. w: 1 where nothing drawn below the horizon may be the open sea (the host: the world map, a field outdoors whose
-// fill is a sea), for water glints.
+// TOP_MEAN_MOST either way. z: where the sky keeps its colour (skyKept; the host: 1 in a field outdoors, 2 in
+// one that is a painted view, 0 elsewhere). w: 1 where nothing drawn below the horizon may be the open sea (the
+// host: the world map, a field outdoors whose fill is a sea), for water glints.
 const int KEEP_SLOT = SURFACE_SLOT + 1;
 const vec2 TOP_MEAN_MOST = vec2(0.8, 1.3);
 const float RANGE_TAIL = 0.02;
@@ -1011,6 +1017,8 @@ vec3 brighten(vec3 c, vec3 factor) {
 // The glare's sun (on the layers' frame, PS1 pixels), defined with the shafts.
 vec2 glarePoint(int b);
 float cloudAt(vec2 at, float z, int b);
+float skyKept(uint raw, uint word, int b);
+float cloudReach(vec3 rel, float z, int b);
 
 shared vec4 fogFar[64], fogAll[64];
 // The light kept (KEEP_SLOT): over the scenery in view, its light L as the game drew it (x), L under the
@@ -1037,7 +1045,6 @@ void fogColour(bool partial) {
     int b = int(pc.lens.w);
     bool glare = b >= 0 && block[b + SHAFT_SLOT].z > 0.0;
     float cloudDark = b >= 0 ? block[b + CLOUD_SLOT].x : 0.0;
-    bool cloudFar = b >= 0 && block[b + CLOUD_SLOT + 1].w > 0.0;
     const bool asked = true; // what the fill is (every effect that tells the scenery from it asks)
     vec2 sunAt = glare ? glarePoint(b) : vec2(0.0);
     // A run of FOG_RUN of the invocation's pixels along the row is read at
@@ -1086,14 +1093,14 @@ void fogColour(bool partial) {
                 if (cloudDark > 0.0) {
                     float s = 1.0 - clamp(cloudDark * cloudAt(vec2(t) + 0.5, code, b), 0.0, SHADOW_MOST);
                     s2 = s * s;
-                    reach = cloudFar ? backdropFade(code) : 1.0;
+                    reach = cloudReach(place(vec2(t) + 0.5, code) - block[b + CLOUD_SLOT + 1].xyz, code, b);
                 }
                 if (pc.strength.x > 0.0) {
                     float top = imageLoad(terms, t).r;
                     f = 1.0 + pc.strength.x * (top > 0.0 ? TOP_UP : TOP_DOWN) * top;
                     f *= f;
                 }
-                keep += vec4(L, L * s2, L * s2 * reach, L * f);
+                keep += (1.0 - skyKept(depthRun[k], ownRun[k], b)) * vec4(L, L * s2, L * s2 * reach, L * f);
             }
         }
     fogFar[i] = far;
@@ -1311,6 +1318,15 @@ float flicker(vec3 p) {
     return max(1.0 + s.x * mix(wave, noise, 0.5 * s.w), 0.0);
 }
 
+// How far the clouds' shadows reach a point (rel: from the room's origin, view space; z its view depth), 1 whole:
+// not a field's far backdrop, a painting, nor the world map's sky (CLOUD_AWAY, CLOUD_UP).
+float cloudReach(vec3 rel, float z, int b) {
+    if (block[b + CLOUD_SLOT + 1].w > 0.0) return backdropFade(z);
+    float height = dot(rel, pc.view.xyz);
+    return (1.0 - smoothstep(CLOUD_AWAY.x, CLOUD_AWAY.y, length(rel - height * pc.view.xyz))) *
+           (1.0 - smoothstep(CLOUD_UP.x, CLOUD_UP.y, height));
+}
+
 // The cloud between a point of the frame (at, PS1 pixels; z its view depth)
 // and the sun: the point is carried up along the sun to the cloud layer and
 // read there, on axes fixed in the room as the sun is (along its way across
@@ -1328,8 +1344,8 @@ float cloudAt(vec2 at, float z, int b) {
     float height = dot(rel, up);
     float sunUp = max(dot(sun, up), CLOUD_LOW_SUN);
     vec2 g = vec2(dot(rel, along) - height * dot(sun, along) / sunUp, dot(rel, across)) / max(s.y, 1.0) + s.zw;
-    float cover = cloudCover(g);
-    return o.w > 0.0 ? cover * backdropFade(z) : cover;
+    float reach = cloudReach(rel, z, b);
+    return reach > 0.0 ? reach * cloudCover(g) : 0.0;
 }
 
 // Sun glare: the glare's sun just outside the edge the room's sun lies beyond
@@ -1363,12 +1379,12 @@ vec3 glareLight(vec2 at, int b) {
 }
 
 // The warm and cool grade on a shown colour, by amount k (1: the agreed
-// look): shadows toward cool, highlights toward warm, a touch more colour
-// and contrast.
-vec3 grade(vec3 c, float k) {
+// look): shadows toward cool, highlights toward warm (by `warm`, 0..1: a
+// sky takes none), a touch more colour and contrast.
+vec3 grade(vec3 c, float k, float warm) {
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     float low = clamp(1.0 - l / 0.35, 0.0, 1.0), high = clamp((l - 0.55) / 0.45, 0.0, 1.0);
-    vec3 o = c * (1.0 + k * low * (vec3(0.93, 0.98, 1.07) - 1.0)) * (1.0 + k * high * (vec3(1.06, 1.0, 0.91) - 1.0));
+    vec3 o = c * (1.0 + k * low * (vec3(0.93, 0.98, 1.07) - 1.0)) * (1.0 + k * warm * high * (vec3(1.06, 1.0, 0.91) - 1.0));
     o = l + (o - l) * (1.0 + 0.12 * k);
     // Keep the midtone contrast and roll it off at black and white.
     o = clamp(o, 0.0, 1.0);
@@ -1631,7 +1647,8 @@ uint compositeWord(vec2 at, uint word, uint raw) {
     if (code > 0.0 && pc.strength.x > 0.0) {
         float f = 1.0 + pc.strength.x * (top > 0.0 ? TOP_UP : TOP_DOWN) * top;
         f *= f;
-        if (b >= 0) f /= block[b + KEEP_SLOT].y; // about the picture's own brightness (KEEP_SLOT)
+        // About the picture's own brightness (KEEP_SLOT); a sky is lit by nothing and keeps its own.
+        if (b >= 0) f = mix(f / block[b + KEEP_SLOT].y, 1.0, skyKept(raw, word, b));
         c = f > 1.0 ? brighten(c, vec3(f)) : c * mix(f, 1.0, painted);
     }
     if (figure) {
@@ -1673,7 +1690,7 @@ uint compositeWord(vec2 at, uint word, uint raw) {
         c *= s * s;
     }
     if (code != 0.0 && cloudDark > 0.0) {
-        float under = block[b + CLOUD_SLOT + 1].w > 0.0 ? backdropFade(abs(code)) : 1.0; // as cloudAt fades them
+        float under = cloudReach(place(at, abs(code)) - block[b + CLOUD_SLOT + 1].xyz, abs(code), b); // as cloudAt fades them
         c = brighten(c, vec3(mix(1.0, block[b + KEEP_SLOT].x, under)));
     }
     // Share the finish code. Only a pixel close to the sky's colour evaluates it a second time.
@@ -1772,6 +1789,28 @@ void composite(ivec2 l) {
 #endif
 }
 
+// The sky keeps its colour (xg-rgcf.5.34): how much of a sky a pixel is, 0..1. With the Enhanced preset's effects a
+// blue sky came out pale and its white clouds cream: the fog is thickest there, the sun glare lies over it, and what
+// is bright takes the grade's warm highlights. The sky is, in a field outdoors (KEEP_SLOT z), what is blue or
+// cloud-white as the game drew it, of the fill and of what is drawn well past the focus; in a painted view (z 2)
+// nothing is far, and the colours alone tell. The fill counts as the clouds before it do, or their quads would show
+// on it (SKY_MOST above).
+const vec2 KEPT_FAR = vec2(0.40, 0.46), KEPT_BLUE = vec2(0.03, 0.12), KEPT_WHITE = vec2(0.70, 0.90);
+const float KEPT_GLARE = 0.4; // of the sun glare, what still lies over the sky: the sun is seen in it
+float skyKept(uint raw, uint word, int b) {
+    float place = b < 0 ? 0.0 : block[b + KEEP_SLOT].z;
+    if (place <= 0.0 || raw == DEPTH_SHARP) return 0.0;
+    float far = 1.0;
+    if (raw != DEPTH_FAR) {
+        if ((raw & DEPTH_FIGURE) != 0u) return 0.0;
+        if (place < 2.0) far = smoothstep(KEPT_FAR.x, KEPT_FAR.y, 1.0 - pc.lens.z / max(float(raw & DEPTH_VALUE) / 16.0, 1.0));
+        if (far <= 0.0) return 0.0;
+    }
+    vec3 own = ownColour(word);
+    return far * max(smoothstep(KEPT_BLUE.x, KEPT_BLUE.y, own.b - own.r),
+                     smoothstep(KEPT_WHITE.x, KEPT_WHITE.y, min(own.r, min(own.g, own.b))));
+}
+
 // The composite's last steps, on a pixel's light c taken as drawn at depth `raw` (its code `code`): the glow, then
 // on the shown colour the fog, the grade and its lean, footstep dust, water glints, light shafts, the sun glare,
 // the vignette and the range kept. shafts and glare: what those two added; vignette: its factor (HDR highlights).
@@ -1779,6 +1818,7 @@ vec3 finish(vec3 c, uint raw, float code, uint word, vec2 at, vec3 halo, float p
             out vec3 shafts, out vec3 glare, out float vignette) {
     if (pc.strength.w > 0.0) c += pc.strength.w * halo * (1.0 - clamp(c, 0.0, 1.0)); // never past white
     vec3 shown = clamp(sqrt(max(c, 0.0)), 0.0, 1.0);
+    float ground = 1.0 - skyKept(raw, word, b); // what takes the fog, the warm highlights and the lean: not a sky
     // Fog: thicker past the focus, never more than atmos.x; sprites by where
     // they stand, nothing on a kept picture or where nothing was drawn (but a
     // battle's fill). A battle's black fill goes on as its backdrop (above).
@@ -1786,7 +1826,7 @@ vec3 finish(vec3 c, uint raw, float code, uint word, vec2 at, vec3 halo, float p
     if (pc.atmos.x > 0.0 && b >= 0 && ((raw != DEPTH_SHARP && raw != DEPTH_FAR) || beyond)) {
         float past = beyond ? pc.atmos.w : max(float(raw & DEPTH_VALUE) / 16.0 / max(pc.lens.z, 1.0) - 1.0, 0.0);
         if (pc.atmos.w > 0.0) past = min(past, pc.atmos.w);
-        float fog = pc.atmos.x * (1.0 - exp(-pc.atmos.y * past)) * (1.0 - painted);
+        float fog = pc.atmos.x * (1.0 - exp(-pc.atmos.y * past)) * (1.0 - painted) * ground;
         // The fog keeps the picture's dark end (FOG_DARK_KEEP above), and a
         // battle's black fill with it: the fill is its backdrop's black going
         // on to the frame's edges, so it must come out as that black does, or
@@ -1797,9 +1837,9 @@ vec3 finish(vec3 c, uint raw, float code, uint word, vec2 at, vec3 halo, float p
         fog *= mix(FOG_DARK_KEEP, 1.0, under * under) * smoothstep(FOG_NIGHT_FROM, FOG_NIGHT_TO, haze.w);
         shown = mix(shown, haze.rgb, fog);
     }
-    if (pc.atmos.z > 0.0) shown = grade(shown, pc.atmos.z);
+    if (pc.atmos.z > 0.0) shown = grade(shown, pc.atmos.z, ground);
     if (b >= 0 && block[b + AREA_SLOT].w > 0.0 && ((raw != DEPTH_SHARP && raw != DEPTH_FAR) || beyond))
-        shown = areaLean(shown, block[b + AREA_SLOT].rgb, block[b + AREA_SLOT].w);
+        shown = areaLean(shown, block[b + AREA_SLOT].rgb, block[b + AREA_SLOT].w * ground);
     if (b >= 0 && block[b + DUST_SLOT].x > 0.0) shown = dustOver(shown, at, code, b);
 #ifndef NO_GLINTS
     if (b >= 0 && block[b + SURFACE_SLOT].y > 0.0 && code >= 0.0 && raw != DEPTH_SHARP) {
@@ -1821,6 +1861,7 @@ vec3 finish(vec3 c, uint raw, float code, uint word, vec2 at, vec3 halo, float p
         // The glare keeps the dark end too (xg-rgcf.5.32; measured from above the world map: its wide tail
         // raised the darkest 2% of the picture by 11 points): a dark pixel takes GLARE_DARK_KEEP of it.
         glare *= mix(GLARE_DARK_KEEP, 1.0, clamp(dot(shown, vec3(0.2126, 0.7152, 0.0722)) / GLARE_DARK_TO, 0.0, 1.0));
+        glare *= mix(KEPT_GLARE, 1.0, ground);
         shown = 1.0 - (1.0 - shown) * (1.0 - glare);
     }
     vignette = 1.0;
@@ -1839,8 +1880,15 @@ vec3 finish(vec3 c, uint raw, float code, uint word, vec2 at, vec3 halo, float p
     if (b >= 0 && block[b + RANGE_SLOT].y > 0.0 && (raw != DEPTH_FAR || beyond)) {
         vec4 range = block[b + RANGE_SLOT];
         vec3 lit = shown * shown;
-        lit = range.w + (lit - range.x) * mix(vec3(range.y), vec3(range.z), step(vec3(range.x), lit));
-        shown = clamp(sqrt(max(lit, 0.0)), 0.0, 1.0);
+        vec3 moved = range.w + (lit - range.x) * mix(vec3(range.y), vec3(range.z), step(vec3(range.x), lit));
+        if (ground < 1.0) {
+            // A sky is moved as one, so it keeps its colour: a channel at a time, a blue sky's red, under the line's
+            // middle, went to none while its blue, over it, stayed (a cyan sky over the desert).
+            float own = dot(lit, vec3(0.2126, 0.7152, 0.0722));
+            float to = range.w + (own - range.x) * (own < range.x ? range.y : range.z);
+            moved = mix(lit * (max(to, 0.0) / max(own, 1.0e-4)), moved, ground);
+        }
+        shown = clamp(sqrt(max(moved, 0.0)), 0.0, 1.0);
     }
     return shown;
 }
@@ -2129,7 +2177,9 @@ void particlesDraw(ivec2 l) {
 // Each PS1 pixel the game drew anything on counts once: its own mean light (base) and the light of the copy's
 // pixel at its middle after the composite, each into RANGE_BINS bins even in the square root of the 8-bit value
 // (finer toward black, where the haze shows). An end is where RANGE_TAIL of the pixels lie beyond it, taken
-// straight across its bin.
+// straight across its bin. Where nothing is drawn, and where a cloud's quad repeats that fill (SKY_MOST above), the
+// line is not laid (finish), so it is not measured there: a fill that held the picture's middle stayed where it was
+// whatever the line did, and the line ran on to its steepest (Shevat above the clouds: the scenery pale).
 // One group alone counted the whole grid, each invocation a 64th of it one pixel after another: 1.4 ms of the
 // frame on an RTX 3070 Ti at any scale (xg-0jhe). So, as the fog's colour (pass 25 before 18): first 8 x 8 groups
 // at once (pc.layer.y = 1), each counting the pixels a 64th of the single group's invocations would and writing
@@ -2166,11 +2216,15 @@ void rangeEnds() {
     } else {
         ivec2 first = (partial ? ivec2(gl_WorkGroupID.xy) * 8 : ivec2(0)) + ivec2(gl_LocalInvocationID.xy);
         int stride = partial ? 64 : 8;
+        vec3 fill = pc.lens.w < 0.0 ? vec3(-1.0) : block[int(pc.lens.w) + 1].yzw; // the open sky's colour (x < 0: none)
         for (int y = first.y; y < pc.work.y; y += stride)
             for (int x = first.x; x < pc.work.x; x += stride) {
                 ivec2 t = ivec2(x, y);
-                float own = imageLoad(base, t).a;
-                if (own <= 0.0) continue; // nothing drawn there: not the picture
+                vec4 mean = imageLoad(base, t);
+                float own = mean.a;
+                // Nothing drawn there, or a cloud's quad that repeats the fill: not the picture.
+                if (own <= 0.0 || imageLoad(depth, middle(t)).r == DEPTH_FAR) continue;
+                if (fill.x >= 0.0 && all(lessThanEqual(abs(sqrt(mean.rgb) - fill), vec3(SKY_SAME)))) continue;
                 vec3 c = light(imageLoad(color, pc.origin + middle(t)).r);
                 h[rangeBin(own)] += 1.0;
                 h[RANGE_BINS + rangeBin(dot(c, vec3(0.2126, 0.7152, 0.0722)))] += 1.0;
@@ -2198,7 +2252,8 @@ void rangeEnds() {
     if (total >= 0.05 * float(pc.work.x * pc.work.y)) {
         ends = vec4(rangeAt(0, RANGE_TAIL * total), rangeAt(0, (1.0 - RANGE_TAIL) * total),
                     rangeAt(RANGE_BINS, RANGE_TAIL * total), rangeAt(RANGE_BINS, (1.0 - RANGE_TAIL) * total));
-        middles.xy = vec2(rangeAt(0, 0.5 * total), rangeAt(RANGE_BINS, 0.5 * total));
+        middles = vec4(rangeAt(0, 0.5 * total), rangeAt(RANGE_BINS, 0.5 * total),
+                       rangeHist[0][0] / total, rangeHist[0][RANGE_BINS] / total);
     }
     block[int(pc.lens.w) + RANGE_SLOT + 1] = ends;
     block[int(pc.lens.w) + RANGE_SLOT + 2] = middles;

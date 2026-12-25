@@ -2,6 +2,7 @@
 #include "../options.cpp"
 #include "../browse_path.h"
 #include "../legend_input.h"
+#include "../motion.h"
 #include "../settings_paging.h"
 #include "imgui_impl_sdl3.h"
 #include "system/fieldspeed.h"
@@ -18,6 +19,9 @@ extern "C" {
 #include "card/card.h"
 #include "cd/cd_internal.h"
 #include "cd/movievideo.h"
+#include "system/savestate.h"
+#include "system/statecodec.h"
+#include "system/statefile.h"
 #include "system/system.h"
 #include "system/uihooks.h"
 #include "ui/ui.h"
@@ -36,6 +40,7 @@ void resetSearchTestMenu();
 void searchTestRestoreInputAfterExtras();
 int searchTestMenuFrame(SDL_Window* window);
 int searchTestToggleFrame(SDL_Window* window);
+bool searchTestLeavingFrame(SDL_Window* window);
 void searchTestSetReady(bool ready);
 bool searchTestTogglePending();
 bool searchTestClosing();
@@ -61,6 +66,8 @@ void searchTestShowCard(int slot);
 std::string searchTestSavePath(int slot);
 void searchTestSetSavePath(int slot, const std::string& path);
 std::string searchTestCardMessage(bool failed);
+std::string searchTestImagePath(int slot);
+std::string searchTestImageMessage(bool failed);
 void resetSearchTestCards();
 void finishSearchTestBrowse();
 }
@@ -571,6 +578,234 @@ void checkEscapeRepeatsAfterBind() {
     });
 }
 
+// A slot's file, in the folder main() gives the save states.
+std::string stateFile(int slot) {
+    char path[1100];
+    return stateSlotPath(slot, path, sizeof path) ? path : "";
+}
+
+std::string stateBytes(int slot) {
+    std::ifstream file(stateFile(slot), std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+// A made-up state of no build's: its slot is filled, and cannot be loaded.
+bool writeState(int slot) {
+    uint8_t body[512];
+    memset(body, slot, sizeof body);
+    StateHeader h{};
+    memcpy(h.region, "US", 3);
+    snprintf(h.label, sizeof h.label, "Made-up state %d", slot);
+    h.savedAt = 86400 * slot;
+    h.bodySize = sizeof body;
+    h.bodyHash = stateHash(body, sizeof body, 0);
+    char why[256] = "";
+    const bool written = stateFileWrite(stateFile(slot).c_str(), &h, nullptr, body, why, sizeof why) != 0;
+    if (!written) printf("  slot %d: %s\n", slot, why);
+    return written;
+}
+
+// F1 > Save states with slots 1 to 3 filled, the cursor on slot 3.
+struct StatesPage {
+    SDL_Window* window;
+    std::string written[STATE_SLOTS + 1]; // each slot's file as the page first showed it
+
+    int draw() const { return menu::searchTestToggleFrame(window); }
+    void tap(SDL_Scancode scancode, SDL_Keycode key, SDL_Keymod mod = SDL_KMOD_NONE) const {
+        for (bool down : {true, false}) {
+            pushKey(window, scancode, key, down, mod);
+            draw();
+        }
+    }
+    void confirm() const { tap(SDL_SCANCODE_RETURN, SDLK_RETURN); }
+    // One frame, and the text it drew.
+    std::string text() const {
+        ImGuiContextHook logHook{};
+        logHook.Type = ImGuiContextHookType_NewFramePost;
+        logHook.Callback = [](ImGuiContext* context, ImGuiContextHook*) {
+            ImGui::LogToBuffer();
+            context->LogWindow = nullptr; // Keep the buffer through the end of the frame.
+        };
+        const ImGuiID hookId = ImGui::AddContextHook(GImGui, &logHook);
+        draw();
+        ImGui::RemoveContextHook(GImGui, hookId);
+        const std::string log = GImGui->LogBuffer.c_str();
+        ImGui::LogFinish();
+        return log;
+    }
+    void open() {
+        for (int slot = 1; slot <= STATE_SLOTS; ++slot) SDL_RemovePath(stateFile(slot).c_str());
+        expect(writeState(1) && writeState(2) && writeState(3), "fill slots 1 to 3");
+        for (int slot = 1; slot <= STATE_SLOTS; ++slot) written[slot] = stateBytes(slot);
+        stateSelectSlot(3);
+        menu::resetSearchTestMenu();
+        tap(SDL_SCANCODE_F1, SDLK_F1);
+        menu::showSetupSection(menu::STATES);
+        expect(draw() == menu::STATES, "enter Save states in the F1 pane");
+        for (int i = 0; i < 3; ++i) draw(); // Let the cursor settle on the selected slot.
+        expect(saysSave(text(), 4), "Save states offers slot 4 with slots 1 to 3 filled");
+    }
+    void close() const {
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+        expect(draw() == -1, "F1 closes the menu over Save states");
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+        draw();
+    }
+    // F1 again: the text of the menu's first frame.
+    std::string reopen() const {
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+        const std::string first = text();
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+        expect(draw() == menu::STATES, "F1 opens the menu at Save states again");
+        return first;
+    }
+    void openBox() const {
+        confirm();
+        draw();
+        expect(modalOpen("##stateslot"), "confirm on slot 3 opens its box");
+    }
+    void askDelete() const {
+        openBox();
+        tap(SDL_SCANCODE_RIGHT, SDLK_RIGHT); // from Save, as the state cannot be loaded
+        confirm();
+        draw();
+        expect(modalOpen("##stateask"), "Delete asks about slot 3");
+    }
+    // Whether slots 1 to `last` still hold what was written there.
+    bool kept(int last) const {
+        for (int slot = 1; slot <= last; ++slot) {
+            if (written[slot].empty() || stateBytes(slot) != written[slot]) return false;
+        }
+        return true;
+    }
+    static bool saysSave(const std::string& shown, int slot) {
+        char label[96];
+        snprintf(label, sizeof label, tr("Save to slot %d"), slot);
+        return shown.find(std::string(label) + " ") != std::string::npos;
+    }
+    static bool saysDeleted(const std::string& shown) {
+        char line[200];
+        snprintf(line, sizeof line, tr("Slot %d deleted."), 3);
+        return shown.find(line) != std::string::npos;
+    }
+};
+
+template <typename Check>
+void withStatesPage(int reopen, Check check) {
+    withMenuWindow([&](SDL_Window* window) {
+        using namespace menu;
+        const char* keys[] = {"menu_mode", "menu_reopen"};
+        std::optional<std::string> previous[2];
+        for (int i = 0; i < 2; ++i) {
+            if (const char* value = settingsGet(keys[i])) previous[i] = value;
+        }
+        const int previousSlot = stateSelectedSlot();
+        settingsSet("menu_mode", "full");
+        settingsSetInt("menu_reopen", reopen);
+
+        StatesPage page{window, {}};
+        page.open();
+        check(page);
+
+        if (modalOpen("##stateslot") || modalOpen("##stateask")) page.tap(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE);
+        for (int slot = 1; slot <= STATE_SLOTS; ++slot) SDL_RemovePath(stateFile(slot).c_str());
+        opt::opened(false);
+        resetSearchTestMenu();
+        stateSelectSlot(previousSlot);
+        for (int i = 0; i < 2; ++i) {
+            if (previous[i]) settingsSet(keys[i], previous[i]->c_str());
+            else settingsUnset(keys[i]);
+        }
+    });
+}
+
+void checkStateDelete() {
+    withStatesPage(1, [](StatesPage& page) {
+        page.askDelete();
+        page.tap(SDL_SCANCODE_RIGHT, SDLK_RIGHT);
+        page.confirm();
+        expect(!modalOpen("##stateask") && page.kept(3), "Delete then No leaves slots 1 to 3 as they were");
+
+        page.askDelete();
+        page.confirm();
+        expect(!modalOpen("##stateask") && !SDL_GetPathInfo(stateFile(3).c_str(), nullptr),
+               "Delete then Yes removes slot 3's file");
+        expect(page.kept(2), "Delete then Yes leaves slots 1 and 2 as they were");
+        expect(StatesPage::saysDeleted(page.text()), "Delete then Yes says that slot 3 was deleted");
+    });
+}
+
+// What the Save states page was doing when the menu closed is over when it opens again.
+void checkStatesReopen() {
+    using namespace menu;
+    withStatesPage(1, [](StatesPage& page) {
+        page.askDelete();
+        page.close();
+        page.tap(SDL_SCANCODE_F9, SDLK_F9, SDL_KMOD_LSHIFT);
+        expect(stateSelectedSlot() == 2, "Shift+F9 selects slot 2 with the menu closed");
+        page.reopen();
+        expect(!modalOpen("##stateask"), "menu_reopen=1: the delete question is not open after a reopen");
+        page.confirm(); // on whatever has the cursor: with the question open, its Yes
+        expect(page.kept(3), "menu_reopen=1: confirm after a reopen deletes no state");
+    });
+    withStatesPage(0, [](StatesPage& page) {
+        const std::string previousQuery = opt::query;
+        opt::query[0] = '\0';
+        page.askDelete();
+        page.close();
+        page.tap(SDL_SCANCODE_F9, SDLK_F9, SDL_KMOD_LSHIFT);
+        page.reopen();
+        expect(!modalOpen("##stateask"), "menu_reopen=0: the delete question is not open over the commands");
+        pushKey(page.window, SDL_SCANCODE_LCTRL, SDLK_LCTRL, true, SDL_KMOD_LCTRL);
+        pushKey(page.window, SDL_SCANCODE_F, SDLK_F, true, SDL_KMOD_LCTRL);
+        expect(page.draw() == SEARCH, "menu_reopen=0: Ctrl+F selects Search after a reopen");
+        pushKey(page.window, SDL_SCANCODE_F, SDLK_F, false, SDL_KMOD_LCTRL);
+        pushKey(page.window, SDL_SCANCODE_LCTRL, SDLK_LCTRL, false);
+        page.draw();
+        SDL_Event letter{};
+        letter.type = SDL_EVENT_TEXT_INPUT;
+        letter.text.windowID = SDL_GetWindowID(page.window);
+        letter.text.text = "s";
+        expect(SDL_PushEvent(&letter), "queue one letter for Search");
+        page.draw();
+        expect(strcmp(opt::query, "s") == 0, "one letter is typed in Search");
+        expect(!modalOpen("##stateask"), "menu_reopen=0: the delete question is not open over Search");
+        expect(page.kept(3), "menu_reopen=0: slots 1 to 3 are as they were");
+        if (modalOpen("##stateask")) page.tap(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE); // (its page is still Search's)
+        snprintf(opt::query, sizeof opt::query, "%s", previousQuery.c_str());
+    });
+    withStatesPage(1, [](StatesPage& page) {
+        page.askDelete();
+        page.confirm();
+        expect(StatesPage::saysDeleted(page.text()), "slot 3 is said to be deleted before the menu closes");
+        page.close();
+        expect(writeState(3), "write slot 3 again with the menu closed");
+        const std::string shown = page.reopen();
+        expect(shown.find(tr("New save")) != std::string::npos && !StatesPage::saysDeleted(shown),
+               "the page is shown without 'Slot 3 deleted.' after a reopen");
+    });
+    withStatesPage(1, [](StatesPage& page) {
+        page.close();
+        const int serial = stateSerial();
+        expect(SDL_CopyFile(stateFile(3).c_str(), stateFile(4).c_str()) && stateSerial() == serial,
+               "copy a state to slot 4 with the menu closed, unseen by stateSerial");
+        const std::string shown = page.reopen();
+        expect(StatesPage::saysSave(shown, 5) && !StatesPage::saysSave(shown, 4),
+               "New save offers slot 5 after a state was copied to slot 4");
+    });
+    for (int reopen : {1, 0}) {
+        withStatesPage(reopen, [&](StatesPage& page) {
+            page.openBox();
+            page.close();
+            page.reopen();
+            expect(!modalOpen("##stateslot") && !modalOpen("##stateask"),
+                   reopen ? "menu_reopen=1: a slot's box is not open after a reopen"
+                          : "menu_reopen=0: a slot's box is not open after a reopen");
+            expect(page.kept(3), "a slot's box left open changes no state");
+        });
+    }
+}
+
 // The current folder, whole, its separator last.
 std::string currentFolder() {
     char* current = SDL_GetCurrentDirectory();
@@ -880,6 +1115,215 @@ void checkFailedDialog() {
     });
 }
 
+// The Image row: a file chosen for one slot goes into it at once with the other slot shown, and the row itself says
+// how an Insert went, also when Search shows it alone. The images are made up, in the check's own folder.
+void checkImageRowAnswers() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const std::string scratch = currentFolder() + "ui-search-images-" + std::to_string(SDL_GetTicksNS());
+        // Names of one length: the row shows the path, which must wrap alike for each.
+        const std::string one = scratch + "/one.mcd", two = scratch + "/two.mcd", third = scratch + "/new.mcd",
+                          bad = scratch + "/bad.mcd";
+        std::map<std::string, std::vector<unsigned char>> images;
+        bool created = SDL_CreateDirectory(scratch.c_str());
+        for (const std::string& path : {one, two, third}) {
+            std::vector<unsigned char>& data = images[path];
+            data.resize(CARD_SIZE);
+            cardFormatImage(data.data());
+            const std::string save = "BASLUS-00999" + path.substr(path.size() - 7, 3); // each its own
+            created = created && cardCreateFile(data.data(), save.c_str(), 1, nullptr) == 1 &&
+                      SDL_SaveFile(path.c_str(), data.data(), data.size());
+        }
+        const std::vector<unsigned char> tooShort(1000);
+        created = created && SDL_SaveFile(bad.c_str(), tooShort.data(), tooShort.size());
+        expect(created, "create the card images' fixture");
+
+        const char* const keys[] = {"menu_mode", "card1", "card2"};
+        std::optional<std::string> previous[IM_COUNTOF(keys)];
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+            if (const char* value = settingsGet(keys[i])) previous[i] = value;
+        }
+        const std::string previousQuery = opt::query;
+        const bool previousChangedOnly = opt::changedOnly;
+        const int previousMatches = opt::matches;
+        const auto previousFirst = opt::firstMatch, previousName = opt::firstNameMatch;
+        auto previousResults = std::move(opt::searchTestMatches);
+        const int previousRow = opt::currentRow;
+        const bool previousChanged = opt::currentChanged;
+        settingsSet("menu_mode", "full");
+        resetSearchTestCards();
+        resetSearchTestMenu();
+        auto draw = [&] {
+            opt::searchTestMatches.clear();
+            return searchTestToggleFrame(window);
+        };
+        auto tap = [&](SDL_Scancode scancode, SDL_Keycode key) {
+            pushKey(window, scancode, key, true);
+            draw();
+            pushKey(window, scancode, key, false);
+            draw();
+        };
+        auto insert = [&](int slot, const std::string& path) {
+            char msg[1200];
+            expect(cardSetSlot(slot, path.c_str(), msg, sizeof msg) != 0, "put a card in its slot");
+        };
+        auto holds = [&](int slot, const std::string& path) {
+            const char* setting = settingsGet(slot == 0 ? "card1" : "card2");
+            const std::vector<unsigned char>& data = images[path];
+            return cards[slot].present && path == cards[slot].path && setting && path == setting &&
+                   std::equal(data.begin(), data.end(), cards[slot].data);
+        };
+
+        constexpr int image = 10; // the Image field of Slot 1; Slot 2's is the next
+        insert(0, one);
+        insert(1, two);
+        tap(SDL_SCANCODE_F1, SDLK_F1);
+        showSetupSection(CARDS);
+        draw();
+        expect(draw() == CARDS && holds(0, one) && holds(1, two), "show Memory cards with an image in each slot");
+        ImGuiContext& g = *GImGui;
+        ImGuiWindow* pane = g.NavWindow;
+        expect(pane && pane->ParentWindow, "Memory cards has a focused pane for its images");
+        if (created && pane) {
+            auto height = [&] { // The page's, as checkFailedDialog measures it.
+                draw();
+                draw();
+                return pane->ContentSize.y;
+            };
+            // How many times the page's last frame drew `text` as a message: nothing else there has its colour.
+            auto timesDrawn = [&](const std::string& text, bool failed) {
+                const ImU32 colour = failed ? ImGui::GetColorU32(skin::textError) : ImGui::GetColorU32(skin::textGood);
+                const auto glyphs = std::count_if(text.begin(), text.end(), [](char c) { return c != ' '; });
+                const auto& corners = pane->DrawList->VtxBuffer;
+                const auto drawn = std::count_if(corners.begin(), corners.end(),
+                                                 [&](const ImDrawVert& corner) { return corner.col == colour; });
+                return glyphs == 0 ? 0.0 : drawn / (4.0 * glyphs);
+            };
+            auto browseForSlot1 = [&] {
+                expectPath(searchTestBrowseAs(image, image, scratch.c_str()), scratch, "Browse starts at the card images");
+                draw();
+                draw(); // the cursor on the first entry
+            };
+            // By keys; the last frame here is the second after the choice at most.
+            auto choose = [&](const std::string& path) {
+                const std::vector<std::string> files = searchTestBrowserFiles();
+                const auto file = std::find(files.begin(), files.end(), path.substr(scratch.size() + 1));
+                const bool listed = modalOpen("Browse") && file != files.end();
+                expect(listed, "Browse lists the card image");
+                if (listed) { // else the keys would reach "System dialog..." below the list
+                    for (auto at = files.begin(); at <= file; ++at) tap(SDL_SCANCODE_DOWN, SDLK_DOWN); // from ".."
+                    tap(SDL_SCANCODE_RETURN, SDLK_RETURN);
+                    draw();
+                }
+                expect(!modalOpen("Browse"), "choosing the card image closes Browse");
+            };
+
+            // Chosen for Slot 1, answered with Slot 2 shown.
+            browseForSlot1();
+            searchTestShowCard(1);
+            choose(third);
+            expect(holds(0, third), "an image chosen for Slot 1 goes into it with Slot 2 shown");
+            expect(holds(1, two), "Slot 2 keeps its image");
+            expect(searchTestBrowserIdle(), "the answer for Slot 1 does not wait for Slot 1 to be shown");
+            expectPath(searchTestImagePath(0), third, "Slot 1's field has the image chosen for it");
+            expectPath(searchTestImagePath(1), two, "Slot 2's field stays as it was");
+            expect(searchTestImageMessage(false).find("slot 1: " + third) != std::string::npos,
+                   "the Image row says what went into Slot 1");
+
+            // Search with Image as its only cards row.
+            searchTestShowCard(0);
+            opt::changedOnly = false;
+            snprintf(opt::query, sizeof opt::query, "card1");
+            opt::invalidateSearchIndex();
+            showSetupSection(SEARCH);
+            draw();
+            expect(draw() == SEARCH && g.NavWindow == pane, "show Search for the Image row");
+            std::string rows;
+            for (const auto& result : opt::searchTestMatches) {
+                if (result.section == CARDS) rows += (rows.empty() ? "" : ", ") + std::string(result.label);
+            }
+            expectPath(rows, "Image", "card1 finds the Image row alone of Memory cards");
+
+            const std::string held = cards[0].path;
+            float before = height();
+            browseForSlot1();
+            choose(bad);
+            const float refusedAlone = height() - before;
+            expect(!held.empty() && holds(0, held), "a refused image leaves Slot 1 and card1 as they were");
+            std::string message = searchTestImageMessage(true);
+            expect(message.find(bad) != std::string::npos, "the Image row's message is a failure and names the file");
+            expect(refusedAlone > 0.0f, "Search shows why the image was refused");
+            expect(timesDrawn(message, true) == 1.0, "Search draws the refusal once");
+
+            searchTestShowCard(0);
+            before = height();
+            browseForSlot1();
+            choose(one);
+            expect(holds(0, one), "Search inserts a good image into Slot 1");
+            message = searchTestImageMessage(false);
+            expect(message.find(one) != std::string::npos, "the Image row's message is a success and names the file");
+            expect(height() > before, "Search shows that the image was inserted");
+            expect(timesDrawn(message, false) == 1.0, "Search draws the success once");
+
+            // The whole page: the field's own Insert, refused, then an Import's result and the Insert's again.
+            browseForSlot1();
+            choose(bad);
+            showSetupSection(CARDS);
+            searchTestShowCard(0);
+            before = height();
+            expect(draw() == CARDS && g.NavWindow == pane, "show Memory cards for a refused Insert");
+            const ImGuiID table = ImHashStr("##rows0", 0, pane->GetID("cards"));
+            auto press = [&](const char* field, const char* button) {
+                const ImGuiID id = ImHashStr(tr(button), 0, ImHashStr(field, 0, table));
+                ImGui::SetNavID(id, ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
+                draw();
+                const bool reached = g.NavWindow == pane && g.NavId == id && g.NavIdIsAlive;
+                expect(reached, (std::string("the cursor is on ") + button).c_str());
+                if (reached) tap(SDL_SCANCODE_RETURN, SDLK_RETURN);
+            };
+            press("image", "Insert");
+            const float refused = height() - before;
+            message = searchTestImageMessage(true);
+            expect(holds(0, one) && message.find(bad) != std::string::npos, "Insert refuses the short file");
+            expect(refused > 0.0f && refused == refusedAlone, "a refused Insert adds its message once to the whole page");
+
+            searchTestSetSavePath(0, scratch + "/none.mcs");
+            press("mcs", "Import");
+            draw();
+            expect(!searchTestCardMessage(true).empty() && searchTestImageMessage(true).empty(),
+                   "a failed Import's message replaces the Image row's");
+            press("image", "Insert");
+            draw();
+            expect(searchTestCardMessage(true).empty() && !searchTestImageMessage(true).empty(),
+                   "a refused Insert's message replaces the Import's");
+            expect(height() - before == refused, "the whole page has the refused Insert's message alone");
+            if (modalOpen("Browse")) tap(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE);
+        }
+
+        insert(0, "none");
+        insert(1, "none");
+        finishSearchTestBrowse();
+        resetSearchTestCards();
+        opt::opened(false);
+        resetSearchTestMenu();
+        snprintf(opt::query, sizeof opt::query, "%s", previousQuery.c_str());
+        opt::changedOnly = previousChangedOnly;
+        opt::matches = previousMatches;
+        opt::firstMatch = previousFirst;
+        opt::firstNameMatch = previousName;
+        opt::searchTestMatches = std::move(previousResults);
+        opt::currentRow = previousRow;
+        opt::currentChanged = previousChanged;
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+            if (previous[i]) settingsSet(keys[i], previous[i]->c_str());
+            else settingsUnset(keys[i]);
+        }
+        std::error_code error;
+        std::filesystem::remove_all(scratch, error);
+        expect(!error && !std::filesystem::exists(scratch, error), "remove the card images' fixture");
+    });
+}
+
 // Memory cards keeps the picked save by its name, and Export to... writes the save it was asked for. Slot 1's card
 // is in memory alone, with made-up saves; every export goes to the check's own folder.
 void checkCardPickByName() {
@@ -1067,6 +1511,199 @@ void checkCardPickByName() {
         std::error_code error;
         std::filesystem::remove_all(scratch, error);
         expect(!error && !std::filesystem::exists(scratch, error), "remove the card fixture folder");
+    });
+}
+
+// Import of a save whose name is on the card asks before it replaces that save, and a replace that cannot be written
+// changes nothing. The card is an image file in the check's own folder, with made-up saves.
+void checkImportReplace() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const std::string scratch = currentFolder() + "ui-search-replace-" + std::to_string(SDL_GetTicksNS());
+        const bool created = SDL_CreateDirectory(scratch.c_str());
+        expect(created, "create the Replace fixture folder");
+        if (!created) return;
+
+        const char* const keys[] = {"menu_mode", "card1"};
+        std::optional<std::string> previous[IM_COUNTOF(keys)];
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+            if (const char* value = settingsGet(keys[i])) previous[i] = value;
+        }
+        settingsSet("menu_mode", "full");
+        resetSearchTestCards();
+        resetSearchTestMenu();
+        auto draw = [&] { return searchTestToggleFrame(window); };
+        auto tap = [&](SDL_Scancode scancode, SDL_Keycode key) {
+            pushKey(window, scancode, key, true);
+            draw();
+            pushKey(window, scancode, key, false);
+            draw();
+        };
+
+        const std::string image = scratch + "/card.mcd", a = "BASLUS-00999AAA", b = "BASLUS-00999BBB";
+        auto insert = [&](const std::string& path) {
+            char msg[1200];
+            expect(cardSetSlot(0, path.c_str(), msg, sizeof msg) != 0, "change the card in Slot 1 for Replace");
+        };
+        // A save's one block: "SC", then all of it one letter.
+        auto block = [](char letter) { return "SC" + std::string(CARD_BLOCK - 2, letter); };
+        auto create = [&](const std::string& name, char letter) {
+            const int first = cardCreateFile(cards[0].data, name.c_str(), 1, nullptr);
+            if (first) memcpy(cards[0].data + first * CARD_BLOCK, block(letter).data(), CARD_BLOCK);
+            return first != 0 && cardChangedByMenu(0) != 0;
+        };
+        auto bytes = [](const std::string& path) {
+            std::ifstream file(path, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+        };
+        auto inMemory = [] { return std::string(reinterpret_cast<const char*>(cards[0].data), CARD_SIZE); };
+        // The block of a card's save; "" without one.
+        auto saveOn = [](const std::string& card, const std::string& name) {
+            const int first = card.size() != CARD_SIZE ? 0 :
+                cardFindFile(reinterpret_cast<const uint8_t*>(card.data()), name.c_str());
+            return first ? card.substr(size_t(first) * CARD_BLOCK, CARD_BLOCK) : std::string();
+        };
+        CardBackup kept[CARD_BACKUPS];
+        auto versions = [&] { return cardListBackups(0, kept, CARD_BACKUPS); };
+        // An .mcs of the name A; the bytes written.
+        auto writeA = [&](const std::string& path, char letter) {
+            const int first = cardFindFile(cards[0].data, a.c_str());
+            const std::string data =
+                std::string(reinterpret_cast<const char*>(cards[0].data + first * CARD_FRAME), CARD_FRAME) + block(letter);
+            expect(first != 0 && SDL_SaveFile(path.c_str(), data.data(), data.size()), "write a single save of A's name");
+            return data;
+        };
+
+        insert(image);
+        const bool dealt = create(a, 'A') && create(b, 'B'); // each written: B's leaves a version with A alone
+        expect(dealt && bytes(image) == inMemory() && saveOn(inMemory(), a) == block('A') &&
+                   saveOn(inMemory(), b) == block('B') && versions() == 1,
+               "put saves A and B on the card and in its image file");
+
+        tap(SDL_SCANCODE_F1, SDLK_F1);
+        showSetupSection(CARDS);
+        draw();
+        expect(draw() == CARDS, "show Memory cards for Replace");
+        ImGuiContext& g = *GImGui;
+        ImGuiWindow* pane = g.NavWindow;
+        expect(pane && pane->ParentWindow, "Memory cards has a focused pane for Replace");
+        if (dealt && pane) {
+            const ImGuiID rows = ImHashStr("##rows0", 0, pane->GetID("cards"));
+            const StatesPage page{window, {}}; // for its text()
+            // Before each press that may write: the fixture's card is the one shown, and no other is in a slot.
+            auto onFixture = [&](const std::string& press) {
+                const bool shown = cards[0].present && image == cards[0].path && !cards[1].present &&
+                                   page.text().find(image) != std::string::npos;
+                expect(shown, ("the page shows the fixture's card before " + press).c_str());
+                return shown;
+            };
+            auto press = [&](ImGuiWindow* in, ImGuiID id, const std::string& what) {
+                ImGui::SetNavID(id, ImGuiNavLayer_Main, in->NavRootFocusScopeId, ImRect());
+                draw();
+                const bool reached = g.NavWindow == in && g.NavId == id && g.NavIdIsAlive;
+                expect(reached, ("the cursor is on " + what).c_str());
+                if (!reached) return;
+                tap(SDL_SCANCODE_RETURN, SDLK_RETURN);
+                draw();
+            };
+            // The field first: a pick suggests a file in the player's own folder.
+            auto setField = [&](const std::string& path) {
+                searchTestSetSavePath(0, path);
+                draw();
+                const bool set = searchTestSavePath(0) == path;
+                expect(set, "the field holds the Replace fixture's file");
+                return set;
+            };
+            auto importFrom = [&](const std::string& path) {
+                searchTestShowCard(0); // no message yet
+                if (setField(path) && onFixture("Import")) {
+                    press(pane, ImHashStr(tr("Import"), 0, ImHashStr("mcs", 0, rows)), "Import");
+                }
+                expect(modalOpen("Replace"), "Import asks about the save of that name");
+            };
+            auto answer = [&](const char* button) {
+                const bool asked = modalOpen("Replace");
+                if (asked && onFixture(button)) {
+                    ImGuiWindow* question = ImGui::GetTopMostPopupModal();
+                    press(question, question->GetID(tr(button)), button);
+                }
+                expect(asked && !modalOpen("Replace"), (std::string(button) + " closes the question").c_str());
+            };
+            std::string memory, file;
+            int count = 0;
+            auto remember = [&] {
+                memory = inMemory();
+                file = bytes(image);
+                count = versions();
+            };
+            auto expectSameCard = [&](const std::string& when) {
+                expect(inMemory() == memory, ("the card in memory is unchanged " + when).c_str());
+                expect(bytes(image) == file, ("the image file is unchanged " + when).c_str());
+            };
+
+            const std::string incoming = scratch + "/incoming.mcs", save = writeA(incoming, 'n');
+            remember();
+            importFrom(incoming);
+            expectSameCard("while Replace is asked");
+            expect(versions() == count, "no version is added while Replace is asked");
+
+            answer("Keep the one on the card");
+            expectSameCard("after Keep the one on the card");
+            expect(versions() == count, "Keep the one on the card adds no version");
+            expect(!searchTestCardMessage(false).empty(), "Keep the one on the card leaves a message that is no failure");
+
+            const int row = 0;
+            const ImGuiID rowOfA = ImHashStr(a.c_str(), 0, ImHashData(&row, sizeof row, ImHashStr("saves", 0, rows)));
+            press(pane, rowOfA, "the row of A");
+            expect(searchTestSavePath(0).find(a + ".mcs") != std::string::npos, "choosing the row picks A before Import");
+            importFrom(incoming);
+            answer("Replace");
+            const std::pair<std::string, std::string> written[] = {{"in memory", inMemory()},
+                                                                   {"in the image file", bytes(image)}};
+            for (const auto& [where, card] : written) {
+                expect(saveOn(card, a) == block('n'), ("Replace puts the file's A on the card " + where).c_str());
+                expect(saveOn(card, b) == block('B'), ("Replace leaves B as it was " + where).c_str());
+            }
+            expect(!searchTestCardMessage(false).empty(), "Replace leaves a message that is no failure");
+            expect(versions() == count + 1, "Replace adds one version");
+            const std::string newest = bytes(image + ".backups/" + kept[0].name);
+            expect(newest == memory && saveOn(newest, a) == block('A'), "the newest version holds the old A");
+            const std::string exported = scratch + "/exported.mcs";
+            if (setField(exported)) press(pane, ImHashStr(tr("Export to this file"), 0, rows), "Export to this file");
+            expect(bytes(exported) == save, "Export to this file writes the new A, picked before the Import");
+
+            // A folder in the way of the file the image is written through.
+            const std::string blocked = scratch + "/blocked.mcs", inTheWay = image + ".tmp";
+            writeA(blocked, 'z');
+            remember();
+            expect(saveOn(memory, a) == block('n') && saveOn(file, a) == block('n'),
+                   "the A to import differs from the card's");
+            expect(SDL_CreateDirectory(inTheWay.c_str()), "put a folder in the image's way");
+            importFrom(blocked);
+            answer("Replace");
+            expectSameCard("after a Replace that cannot be written");
+            expect(!searchTestCardMessage(true).empty(), "a Replace that cannot be written leaves a failure's message");
+
+            // The same file goes in without the folder: nothing else had stopped it.
+            expect(SDL_RemovePath(inTheWay.c_str()), "take the folder out of the image's way");
+            importFrom(blocked);
+            answer("Replace");
+            expect(saveOn(inMemory(), a) == block('z') && bytes(image) == inMemory(),
+                   "the same Replace is written once the folder is gone");
+            if (modalOpen("Replace")) tap(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE);
+        }
+
+        insert("none");
+        resetSearchTestCards();
+        opt::opened(false);
+        resetSearchTestMenu();
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+            if (previous[i]) settingsSet(keys[i], previous[i]->c_str());
+            else settingsUnset(keys[i]);
+        }
+        std::error_code error;
+        std::filesystem::remove_all(scratch, error);
+        expect(!error && !std::filesystem::exists(scratch, error), "remove the Replace fixture folder");
     });
 }
 
@@ -1799,6 +2436,219 @@ void checkTouchScroll() {
             touch.pushTouch(SDL_EVENT_FINGER_UP, 1, end);
             draw();
             expect(!ImGui::IsAnyItemActive() && !ImGui::IsAnyMouseDown(), "the touch releases the slider");
+        }
+        opt::opened(false);
+        resetSearchTestMenu();
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+            if (saved[i]) settingsSet(keys[i], saved[i]->c_str());
+            else settingsUnset(keys[i]);
+        }
+        skin::setUnit(previousUnit);
+    });
+}
+
+void checkSliderClose() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const char* keys[] = {"menu_mouse", "menu_mode", "menu_reopen", "camera_turn_speed", "camera_tilt_speed",
+                              "camera_invert_x", "camera_invert_y", "camera_stick_deadzone"};
+        std::optional<std::string> saved[IM_COUNTOF(keys)];
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+            if (const char* value = settingsGet(keys[i])) saved[i] = value;
+        }
+        settingsSetInt("menu_mouse", 1);
+        settingsSet("menu_mode", "full");
+        settingsSetInt("menu_reopen", 1);
+        auto neighbours = [] {
+            return std::array{padCameraInvertX(), padCameraInvertY(), padCameraTiltSpeed(), padCameraDeadzone()};
+        };
+        const auto before = neighbours();
+        resetSearchTestMenu();
+        auto draw = [&] { return searchTestToggleFrame(window); };
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+        expect(draw() != -1, "F1 opens settings for a slider drag");
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+        showSetupSection(CAMERA);
+        opt::openCategory(CAMERA, "Camera stick");
+        draw();
+        draw();
+        ImGuiContext& g = *GImGui;
+        ImGuiWindow* pane = g.NavWindow;
+        expect(pane && opt::inCategory(CAMERA), "show Camera stick for a mouse drag");
+        if (pane) {
+            const ImGuiID camera = ImHashStr("##rows0", 0, pane->GetID("camera"));
+            const ImGuiID slider = ImHashStr("##camera_turn_speed", 0, camera);
+            ImGui::SetNavID(slider, ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
+            draw();
+            expect(g.NavWindow == pane && g.NavId == slider && g.NavIdIsAlive, "locate Horizontal speed");
+            const ImRect rect = ImGui::WindowRectRelToAbs(pane, pane->NavRectRel[ImGuiNavLayer_Main]);
+            const ImVec2 centre = rect.GetCenter();
+            const MenuTouch mouse{window, "F1 slider - "};
+            auto drag = [&](float distance) {
+                mouse.pushMotion(centre, {}, 0);
+                draw();
+                mouse.pushButton(true, centre, 0);
+                draw();
+                const int start = padCameraTurnSpeed();
+                const ImVec2 end(centre.x + distance, centre.y);
+                mouse.pushMotion(end, ImVec2(distance, 0), 0);
+                draw();
+                const int speed = padCameraTurnSpeed();
+                expect(g.ActiveId == slider && g.IO.MouseDown[0] && speed > 25 && speed < 300 &&
+                           (distance > 0 ? speed > start : speed < start),
+                       "drag Horizontal speed to an interior value with the button held");
+                return end;
+            };
+            const ImVec2 end = drag(rect.GetWidth() * 0.2f);
+            const int dragged = padCameraTurnSpeed();
+            auto unchanged = [&] { return padCameraTurnSpeed() == dragged && neighbours() == before; };
+            // IsAnyItemHovered also counts the frame before F1.
+            auto leave = [&] {
+                return searchTestLeavingFrame(window) && !g.HoveredId && !g.HoveredWindow && !g.ActiveId;
+            };
+            pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+            expect(leave() && g.IO.MouseDown[0] && !ImGui::IsMousePosValid(),
+                   "F1 ends the drag and hides the pointer with the mouse still down");
+            if (padCameraTurnSpeed() != dragged)
+                printf("Horizontal speed changed from %d%% to %d%% on the first leaving frame\n",
+                       dragged, padCameraTurnSpeed());
+            expect(unchanged(), "first leaving frame keeps the dragged speed");
+            pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+            bool steady = true;
+            for (unsigned i = 1; i < menuMotion::LEAVING_FRAMES - 3; ++i)
+                steady &= leave() && g.IO.MouseDown[0] && unchanged();
+            expect(steady, "holding the button through the turn leaves the camera settings unchanged");
+            mouse.pushButton(false, end, 0);
+            expect(leave() && !g.IO.MouseDown[0] && unchanged(), "release during closing keeps the dragged speed");
+            mouse.pushMotion(centre, {}, 0);
+            mouse.pushButton(true, centre, 0);
+            expect(leave() && unchanged(), "the leaving slider ignores a new mouse click");
+            mouse.pushButton(false, centre, 0);
+            expect(leave() && !g.IO.MouseDown[0] && unchanged(), "camera settings survive the last leaving frame");
+            expect(draw() == -1 && !uiIsOpen() && unchanged(), "finish closing at the dragged speed");
+
+            pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+            expect(draw() == CAMERA && unchanged(), "reopen Camera at the dragged speed");
+            pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+            draw();
+            const ImVec2 fresh = drag(-rect.GetWidth() * 0.2f);
+            const int changed = padCameraTurnSpeed();
+            mouse.pushButton(false, fresh, 0);
+            draw();
+            expect(!g.ActiveId && !g.IO.MouseDown[0] && changed != dragged && padCameraTurnSpeed() == changed &&
+                       neighbours() == before, "a fresh drag after reopening changes only Horizontal speed");
+        }
+        opt::opened(false);
+        resetSearchTestMenu();
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+            if (saved[i]) settingsSet(keys[i], saved[i]->c_str());
+            else settingsUnset(keys[i]);
+        }
+    });
+}
+
+void checkHiddenSliderArrows() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const float previousUnit = skin::unit();
+        const char* keys[] = {"menu_mouse", "menu_mode", "menu_font_scale", "enemy_hp"};
+        std::optional<std::string> saved[IM_COUNTOF(keys)];
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+            if (const char* value = settingsGet(keys[i])) saved[i] = value;
+        }
+        settingsSetInt("menu_mouse", 1);
+        settingsSet("menu_mode", "full");
+        settingsSetInt("menu_font_scale", 150);
+        expect(SDL_SetWindowSize(window, 480, 216), "size the dummy window for scrolling Enemy stats");
+        resetSearchTestMenu();
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, true);
+        expect(searchTestToggleFrame(window) != -1, "F1 opens settings for Enemy stats");
+        pushKey(window, SDL_SCANCODE_F1, SDLK_F1, false);
+        auto draw = [&](int frames = 1) {
+            for (int i = 0; i < frames; ++i) searchTestToggleFrame(window);
+        };
+        auto stats = [] {
+            std::array<int, GAMEPLAY_ENEMY_STAT_COUNT> values;
+            for (int i = 0; i < GAMEPLAY_ENEMY_STAT_COUNT; ++i) values[i] = pcGameplayEnemyMultiplier(i);
+            return values;
+        };
+        ImGuiContext& g = *GImGui;
+        for (ImGuiKey key : {ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight}) {
+            // A horizontal move can clear focus. Start every case on the first slider at the top.
+            settingsSetInt("enemy_hp", 100);
+            showSetupSection(BATTLES);
+            opt::openCategory(BATTLES, "Enemy stats");
+            draw(5);
+            const MenuTouch mouse{window, std::string("Enemy HP ") + ImGui::GetKeyName(key) + " - "};
+            ImGuiWindow* pane = g.NavWindow;
+            mouse.check(pane && opt::inCategory(BATTLES) && pane->ScrollMax.y > 0, "open scrollable Enemy stats");
+            if (!pane) continue;
+            const ImGuiID table = ImHashStr("##rows0", 0, pane->GetID("battles"));
+            auto slider = [&](int stat) { return ImHashStr("##enemy_stat", 0, ImHashData(&stat, sizeof(stat), table)); };
+            auto focused = [&] {
+                return g.NavWindow == pane && g.NavId == slider(GAMEPLAY_ENEMY_HP) && g.NavIdIsAlive &&
+                       g.NavCursorVisible && !g.ActiveId;
+            };
+            auto rect = [&] { return ImGui::WindowRectRelToAbs(pane, pane->NavRectRel[ImGuiNavLayer_Main]); };
+            mouse.pushMotion(pane->InnerClipRect.GetCenter(), {}, 0);
+            draw();
+            const float range = pane->ScrollMax.y;
+            const float hpBottom = rect().Max.y;
+            auto expected = stats();
+            mouse.check(focused() && pane->Scroll.y == 0 && pane->InnerClipRect.Contains(rect()) &&
+                            expected[GAMEPLAY_ENEMY_HP] == 100, "focus visible HP at 100%");
+            SDL_Event wheel = wheelEvent(window, -3);
+            mouse.check(SDL_PushEvent(&wheel), "queue wheel down over the pane");
+            bool stable = true;
+            for (int i = 0; i < 30; ++i) {
+                draw();
+                stable &= pane->ScrollMax.y == range;
+            }
+            mouse.check(stable && pane->Scroll.y > 0 && rect().GetHeight() > 0 && rect().Max.y <= pane->InnerClipRect.Min.y,
+                        "wheel fully clips HP above the pane with a constant scroll range");
+            mouse.check(focused() && stats() == expected, "HP still has navigation focus and all stats are unchanged");
+            for (bool down : {true, false}) {
+                g.IO.AddKeyEvent(key, down);
+                draw();
+                printf("Hidden HP %s %s, %d%%, focus %s\n", ImGui::GetKeyName(key), down ? "press" : "release",
+                       pcGameplayEnemyMultiplier(GAMEPLAY_ENEMY_HP), !g.NavId ? "cleared" : focused() ? "on HP" : "elsewhere");
+                mouse.check(ImGui::IsKeyDown(key) == down && pane->ScrollMax.y == range && stats() == expected,
+                            down ? "hidden press leaves every stat alone" : "hidden release leaves every stat alone");
+            }
+
+            // Keyboard focus stays on HP, so Down can reach the next hidden row.
+            // A D-pad move clears focus, so select that row explicitly in those cases.
+            const bool keyboard = key == ImGuiKey_LeftArrow || key == ImGuiKey_RightArrow;
+            const float before = pane->Scroll.y;
+            if (keyboard) {
+                g.IO.AddKeyEvent(ImGuiKey_DownArrow, true);
+                draw();
+                g.IO.AddKeyEvent(ImGuiKey_DownArrow, false);
+            } else {
+                ImGui::SetNavID(slider(GAMEPLAY_ENEMY_ATTACK), ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
+            }
+            draw(30);
+            mouse.check(g.NavId == slider(GAMEPLAY_ENEMY_ATTACK) && g.NavIdIsAlive && pane->InnerClipRect.Contains(rect()) &&
+                            hpBottom - pane->Scroll.y <= pane->InnerClipRect.Min.y, "focus Attack with HP still clipped");
+            if (keyboard)
+                mouse.check(rect().Max.y + pane->Scroll.y - before <= pane->InnerClipRect.Min.y,
+                            "Down revealed an Attack slider that was fully above the pane");
+            const bool left = key == ImGuiKey_LeftArrow || key == ImGuiKey_GamepadDpadLeft;
+            const ImGuiKey back = left ? ImGuiKey_UpArrow : ImGuiKey_PageUp;
+            g.IO.AddKeyEvent(back, true);
+            draw();
+            g.IO.AddKeyEvent(back, false);
+            draw(30);
+            mouse.check(focused() && pane->InnerClipRect.Contains(rect()),
+                        left ? "Up scrolls HP back into view" : "PageUp scrolls HP back into view");
+            expected = stats();
+            expected[GAMEPLAY_ENEMY_HP] += left ? -1 : 1;
+            for (bool down : {true, false}) {
+                g.IO.AddKeyEvent(key, down);
+                draw();
+                mouse.check(focused() && stats() == expected,
+                            down ? "visible press steps only HP by one" : "visible release keeps that step");
+            }
         }
         opt::opened(false);
         resetSearchTestMenu();
@@ -4642,6 +5492,18 @@ int main(int argc, char** argv) {
     SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "XG_REWIND");
     SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "XG_SPEEDUP");
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_PACK_DIR", "none", true);
+    // The save states' folder and key, this run's own: set before the first frame, as stateDir reads it once.
+    const std::string scratch = currentFolder() + "ui-search-scratch-" + std::to_string(SDL_GetTicksNS());
+    if (SDL_GetPathInfo(scratch.c_str(), nullptr) || !SDL_CreateDirectory(scratch.c_str()) ||
+        SDL_setenv_unsafe("XG_STATE_DIR", scratch.c_str(), 1) != 0 ||
+        SDL_setenv_unsafe("XG_STATE_KEY", (scratch + "/key").c_str(), 1) != 0) {
+        expect(false, "give the save states a folder of their own");
+        return 1;
+    }
+    // F1 opens over a game, its disc in the drive: Memory cards and Save states have no rows without one.
+    const std::string disc = scratch + "/blank.bin", sector(CD_RAW_SECTOR, '\0');
+    expect(SDL_SaveFile(disc.c_str(), sector.data(), sector.size()) && cdInsertDisc(disc.c_str()),
+           "put a blank disc in the drive");
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
@@ -4665,7 +5527,9 @@ int main(int argc, char** argv) {
         checkBrowseFromRelativeFolder();
         checkSingleSaveBrowse();
         checkFailedDialog();
+        checkImageRowAnswers();
         checkCardPickByName();
+        checkImportReplace();
         checkBrowseDotParts();
         checkHeldBackAfterReset();
         checkEnterRepeatsAfterBind();
@@ -4674,6 +5538,8 @@ int main(int argc, char** argv) {
         checkGameplayMouseAfterMenu();
         checkTouchAfterExtras();
         checkTouchScroll();
+        checkSliderClose();
+        checkHiddenSliderArrows();
         checkArcWheel();
         checkPopupWheel();
         checkTouchAfterLifecycle();
@@ -4703,7 +5569,11 @@ int main(int argc, char** argv) {
     checkPresetLists();
     checkRecommendedUnloaded();
     checkSubtitlesOff();
-    if (!movieOnly) checkMenuReopen();
+    if (!movieOnly) {
+        checkMenuReopen();
+        checkStateDelete();
+        checkStatesReopen();
+    }
 #else
     (void)argc;
     (void)argv;
@@ -4712,7 +5582,9 @@ int main(int argc, char** argv) {
     checkBrowseFromRelativeFolder();
     checkSingleSaveBrowse();
     checkFailedDialog();
+    checkImageRowAnswers();
     checkCardPickByName();
+    checkImportReplace();
     checkBrowseDotParts();
     checkHeldBackAfterReset();
     checkEnterRepeatsAfterBind();
@@ -4721,6 +5593,8 @@ int main(int argc, char** argv) {
     checkGameplayMouseAfterMenu();
     checkTouchAfterExtras();
     checkTouchScroll();
+    checkSliderClose();
+    checkHiddenSliderArrows();
     checkArcWheel();
     checkPopupWheel();
     checkTouchAfterLifecycle();
@@ -4744,9 +5618,19 @@ int main(int argc, char** argv) {
     checkSearchReopen();
     checkSearch();
     checkMenuReopen();
+    checkStateDelete();
+    checkStatesReopen();
 #endif
 
     ImGui::DestroyContext();
+    // Swapped with an empty drive, the disc is closed: Windows removes no open file.
+    std::vector<char> drive(drivePartSize());
+    drivePartInit(drive.data(), nullptr);
+    drivePartSwap(drive.data());
+    drivePartFree(drive.data());
+    std::error_code error;
+    std::filesystem::remove_all(scratch, error);
+    expect(!error && !SDL_GetPathInfo(scratch.c_str(), nullptr), "remove the save states' folder");
     if (previousStateButtonsEnv) {
         expect(SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XG_STATE_BUTTONS",
                                           previousStateButtonsEnv->c_str(), true),

@@ -6,9 +6,10 @@
  * Battling's PLAYER1 VS PLAYER2 reads pad 1 for gear 1 and pad 2 for gear 2.
  * Port 2 is the second gamepad (pad.c); with only one gamepad, the setting
  * arena_player2_keyboard (default 0) puts the keyboard on port 2 while
- * Battling runs (pad.c padSetKeyboardPort), so player 1 plays on the gamepad
- * and player 2 on the keyboard. padSetKeyboardPort is weak: a pad.c without
- * it still builds, port 2 then only from a second gamepad.
+ * Battling, a versus battle or a minigame match for two players runs (pad.c
+ * padSetKeyboardPort), so player 1 plays on the gamepad and player 2 on the
+ * keyboard. padSetKeyboardPort is weak: a pad.c without it still builds, port
+ * 2 then only from a second gamepad.
  *
  * The setting arena_all_gears (default 0) offers every Gear in the arena's
  * Gear select (buildBattlingGearList), not only those the story has reached.
@@ -196,6 +197,9 @@ _Static_assert(sizeof(GameStateCharacter) == XG_PARTY_RECORD && sizeof(GameState
 static int pending;
 static int envRead;
 static int keyboardOn; /* the keyboard is on port 2 now */
+static int keyboardPlace; /* something runs that the keyboard can be player 2's in, chosen or not (pcArenaKeyboard) */
+static int matchOnline(void);
+static int minigamePlayer2(void);
 
 static int versusPending;
 int pcVersusSessionBusy(void);
@@ -283,14 +287,15 @@ int pcArenaKeyboardOffered(void) {
 
 int pcArenaPlayer2Keyboard(void) {
     settingsDescribe("arena_player2_keyboard", "Battle arena: player 2 plays on the keyboard, player 1 on the first "
-                                               "gamepad, while Battling runs (0/1)");
+                                               "gamepad, in Battling, a versus battle or a minigame for two (0/1)");
     return settingsBool("arena_player2_keyboard", 0);
 }
 
+/* At once where the keyboard has a place now; an online session keeps the port its match started with. */
 void pcArenaSetPlayer2Keyboard(int on) {
     settingsSetInt("arena_player2_keyboard", on != 0);
     settingsSave();
-    if (pcArenaSession() == PC_ARENA_IN) {
+    if (keyboardPlace && !matchOnline()) {
         pcArenaKeyboard(1);
     }
 }
@@ -564,8 +569,12 @@ void pcVersusSetOpponentHp(int on) {
     settingsSave();
 }
 
+/* arena: 1 as Battling, a versus battle or a minigame match for two starts, 0 at its end and on every frame of a
+ * field without a session (arena_field.c). A minigame match is played in such a field: while one for two players
+ * is on, 0 leaves the keyboard player 2's. */
 void pcArenaKeyboard(int arena) {
-    int on = arena && pcArenaKeyboardOffered() && pcArenaPlayer2Keyboard();
+    keyboardPlace = arena || minigamePlayer2();
+    int on = keyboardPlace && pcArenaKeyboardOffered() && pcArenaPlayer2Keyboard();
     if (on != keyboardOn && padSetKeyboardPort != NULL) {
         keyboardOn = on;
         padSetKeyboardPort(on);
@@ -708,6 +717,12 @@ static int haveMenuPicture;
 
 static int matchOnline(void) {
     return netplayActive != NULL && netplayActive();
+}
+
+/* A local minigame match is on, its second side a player's. */
+static int minigamePlayer2(void) {
+    return M.phase == MATCH_ON && M.kind == ARENA_MATCH_MINIGAME && !matchOnline() &&
+           pcMinigameSeat(M.table, M.config, 1) == MINIGAME_SEAT_PLAYER;
 }
 
 /* Pad 2 has a player of its own (arena.h; pad.c then keeps each pad's controller, xg-zag0g): a versus battle

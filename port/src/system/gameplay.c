@@ -181,11 +181,13 @@ void pcGameplayBattleRetryClass(void) {
 }
 
 static void enemyScriptForget(void);
+extern int hwInWorld(void) __attribute__((weak)); /* tests link without hw.c */
 /* battlespeed.c: a scripted battle's own speed starts over (weak: the
  * gameplay tests link this file without it). */
 extern void battleSpeedBattleStart(void) __attribute__((weak));
 
 void pcGameplayBattleStart(int config, int chained) {
+    if (hwInWorld != NULL && hwInWorld()) return; /* a preview must leave the paused battle and its roll alone */
     enemyScriptForget();
     if (battleSpeedBattleStart != NULL) battleSpeedBattleStart();
     if (retryKeepsClass) {

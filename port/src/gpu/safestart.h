@@ -23,7 +23,10 @@
  * ApplicationExitInfo, through the loader), a marker whose process is not one
  * of them was left by a start that was ended, not by a crash: the player swept
  * the app away, or the system stopped it, during its setup. That start is
- * forgotten. Elsewhere every marker counts as a crash.
+ * forgotten. Elsewhere a marker counts as a crash, unless the process that
+ * left it still runs and is a copy of the game (xg-g9gcl): the player started
+ * the game again while the first copy prepared its graphics. That marker is
+ * the other copy's: this start goes its normal way and leaves it alone.
  *
  * No file and no Vulkan call here: text in, text out. A marker and a record
  * are the same few lines of text, the first naming the format:
@@ -70,12 +73,13 @@ typedef enum {
     SAFE_START_KEPT,    /* a record of this device, driver and app: its level */
     SAFE_START_OTHER,   /* the last start ended during setup with another driver or app: the normal path */
     SAFE_START_STOPPED, /* the last start was ended during setup, and did not crash: the record's level */
+    SAFE_START_BESIDE,  /* another copy of the game is in its setup now: the record's level, its marker left alone */
 } SafeStartWhy;
 
 /* What this start does. */
 typedef struct {
     int level;        /* 0 to SAFE_START_LOWEST */
-    int lastLevel;    /* SAFE_START_CRASHED, _BOTTOM, _STOPPED: the level the last start ended at */
+    int lastLevel;    /* SAFE_START_CRASHED, _BOTTOM, _STOPPED: the level the last start ended at (_BESIDE: runs at) */
     long lastProcess; /* ... and its process (0 when the marker does not read) */
     SafeStartWhy why;
     int keep;         /* a record of this device at `level` is wanted (level > 0) */
@@ -85,9 +89,10 @@ typedef struct {
 /* The plan for `dev`, from the marker and the record found (NULL: none; a
  * found file of 0 bytes is "" with size 0) and `crashed`, the processes of
  * the app that the system says crashed, as decimal numbers separated by
- * commas ("none": not one); NULL when it does not say. */
+ * commas ("none": not one); NULL when it does not say. `beside` says whether
+ * a process is another copy of the game in its setup now; NULL: none is. */
 SafeStartPlan safeStartDecide(const SafeStartDevice* dev, const char* marker, size_t markerSize, const char* record,
-                              size_t recordSize, const char* crashed);
+                              size_t recordSize, const char* crashed, int (*beside)(long process));
 
 /* The text of a marker or a record of `dev` at `level`, written by process
  * `process` (1 or more), into out[0..size), with its terminating zero; its

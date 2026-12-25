@@ -1,6 +1,7 @@
-/* The stepped clock in hwBusy, across a speed change or a soft reset, and the
- * real clock during a pause or a spin wait. The sound tick's two counter reads
- * cost one safe point each, enough to carry it across the first NTSC vblank. */
+/* The stepped clock in hwBusy, across a speed change or a soft reset, and
+ * during the boot waits with an F1 reset pending. The sound tick's two counter
+ * reads cost one safe point each, enough to carry it across the first NTSC
+ * vblank. Also the real clock during a pause or a spin wait. */
 #include <SDL3/SDL.h>
 
 static Uint64 fakeNs, fakeStepNs;
@@ -18,6 +19,7 @@ static int checks, failures;
 #include "test/env.h"
 
 int cpuTimingOn; /* hw.c's weak data reference needs a definition on PE */
+int16_t musicStatusFlag;
 void padInit(void) {}
 void padVBlank(void) {}
 void quitInit(void) {}
@@ -30,6 +32,21 @@ void spuSync(double now) { (void)now; }
 static const double tickAt = 48e-6 + 4.0 / 240;
 static int depth, order, tickOrder, vblankOrder;
 static double tickStart, tickExit, vblankAt;
+
+static int resetPending, resets, resetOutside;
+static uint32_t resetAt;
+
+int portTakeSoftReset(void) {
+    int pending = resetPending;
+    resetPending = 0;
+    return pending;
+}
+
+void softReboot(void) {
+    resets++;
+    resetAt = hwVSyncCount();
+    resetOutside = !delivering && depth == 0;
+}
 
 static void tick(void* arg) {
     (void)arg;
@@ -180,6 +197,37 @@ static void testOverdueTick(void) {
     hwGameSafePoints = savedPoints;
 }
 
+/* The CD boot waits for three vblanks before kernelMain starts the sound driver. */
+static void testResetDuringBoot(void) {
+    uint32_t savedBeat = hwHeartbeat(), savedPoints = hwGameSafePoints;
+
+    for (int boot = 1; boot <= 2; boot++) {
+        double period = startVBlanks();
+        uint32_t points = hwGameSafePoints;
+        musicStatusFlag = 0;
+        resetPending = 1;
+        resets = resetOutside = 0;
+        resetAt = 0;
+        for (uint32_t i = 1; i <= 3; i++) {
+            EXPECT(hwWaitVSync() == i);
+            EXPECTF(resets == 0 && resetPending, "boot %d, vblank %u: %d resets, pending %d",
+                    boot, i, resets, resetPending);
+        }
+        musicStatusFlag = (s16)0xB801; /* initSoundSystem(0) */
+        EXPECT(hwWaitVSync() == 4);
+        EXPECTF(resets == 1 && !resetPending && resetAt == 4, "boot %d: %d resets at vblank %u",
+                boot, resets, resetAt);
+        EXPECT(resetOutside);
+        EXPECT(hwWaitVSync() == 5);
+        EXPECT(resets == 1 && !resetPending);
+        EXPECT(hwGameSafePoints == points + 5);
+        EXPECT(fabs(hwNow() - 5 * period) < 1e-12);
+    }
+    musicStatusFlag = resetPending = 0;
+    heartbeat = savedBeat;
+    hwGameSafePoints = savedPoints;
+}
+
 static void testResetDuringDefer(void) {
     resetClock();
     fired = 0;
@@ -314,6 +362,7 @@ int main(void) {
     CHECK(SDL_Init(0));
     hwEventHandler(vblankInterrupt);
     testOverdueTick();
+    testResetDuringBoot();
     testBusyPastTick();
     testBusyEndsDuringTick();
     testResetDuringDefer();

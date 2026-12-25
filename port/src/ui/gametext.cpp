@@ -446,10 +446,11 @@ void gameTextRows() {
     // The other release's language, in this menu's.
     const char* other = !strcmp(gameTextOtherRegion(), "JP") ? tr("Japanese") : tr("English");
     for (int c = 0; c < GT_CATEGORIES; c++) {
-        // Disc, the other release, the text image, then the packs.
+        // Disc, the other release, the text image, then the packs; -1: a pack not in the list (its folder is gone).
         int source = gameTextSource(c), now = 0;
         if (source == GT_SOURCE_OTHER) now = 1;
         if (source == GT_SOURCE_IMAGE) now = 2;
+        if (source == GT_SOURCE_PACK) now = -1;
         for (int p = 0; p < (int)packs.size() && source == GT_SOURCE_PACK; p++) {
             if (!strcmp(packs[p].id.c_str(), gameTextPack(c))) now = 3 + p;
         }
@@ -462,7 +463,8 @@ void gameTextRows() {
         }
         ImGui::PushID(c);
         ImGui::PushID("gametext");
-        const char* preview = now == 0 ? tr("Disc") : now == 1 ? other : now == 2 ? tr("Text image") : packs[now - 3].name.c_str();
+        const char* preview = now < 0 ? gameTextPack(c) : now == 0 ? tr("Disc") : now == 1 ? other
+                              : now == 2 ? tr("Text image") : packs[now - 3].name.c_str();
         if (skin::beginCombo("##source", preview)) {
             for (int i = 0; i < 3 + (int)packs.size(); i++) {
                 const char* name = i == 0 ? tr("Disc") : i == 1 ? other : i == 2 ? tr("Text image") : packs[i - 3].name.c_str();

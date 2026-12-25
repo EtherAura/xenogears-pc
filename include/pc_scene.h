@@ -39,10 +39,17 @@ void pcSceneDepth(const void* mainOt, int mainCount, const void* groundOt, int g
  * the field's rotation is a rotation times 3, which the port takes out);
  * screenZ, the projection distance (the GTE's H); centerX and centerY, the
  * projection centre in the frame (the GTE's OFX and OFY); room, the field's
- * number (the shadows' sun is set from the view when it changes). Call it
- * before pcSceneDepth, each frame the scene is drawn; without it the effects
- * that need it are not drawn. */
+ * number (the shadows' sun is set from the view when it changes), or
+ * PC_SCENE_FIELD_ROOMS and up for a scene that is no field. Call it before
+ * pcSceneDepth, each frame the scene is drawn; without it the effects that
+ * need it are not drawn. */
+#define PC_SCENE_FIELD_ROOMS 0x1000
 void pcSceneView(const short rotation[3][3], const int translation[3], int screenZ, int centerX, int centerY, int room);
+
+/* A field's data was loaded: the next field scene is the room of the number
+ * pcSceneView gives. Until then the number may be the next room's already,
+ * with the old room still drawn, and that scene stays the old room's. */
+void pcSceneLoaded(void);
 
 /* An actor's ground point in room coordinates, where the game lays its
  * shadow under it: the shadows lay the actor's sprite on the ground from

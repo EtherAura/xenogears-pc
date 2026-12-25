@@ -211,4 +211,7 @@ void computeBackgroundPoly(BackgroundPoly* pano, s32 scroll, s32 horizonY, s32 z
         }
 #endif
     }
+#ifdef PLATFORM_PC
+    pcWideBackgroundAbove(pano, x, horizonY, zoom, ot, buf);
+#endif
 }

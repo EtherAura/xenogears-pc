@@ -560,6 +560,7 @@ class Results(unittest.TestCase):
 
 class Collection(unittest.TestCase):
     URL = "gs://bucket/run/"
+    LINK = "Raw results [https://example.invalid/storage/browser/bucket/run/]\n"
     PREFIX = URL + "stallion-36-en-landscape/"
     LOG = PREFIX + "logcat"
     SHOT = PREFIX + "artifacts" + lab.PULL_DIR + "/" + lab.SHOTS[-1]
@@ -576,22 +577,37 @@ class Collection(unittest.TestCase):
         self.files = {}
         self.add_files(self.PREFIX)
 
-    def add_files(self, prefix, log=GOOD):
+    def add_files(self, prefix, log=GOOD, shots=None):
         self.files[prefix + "logcat"] = log.encode()
-        raw = struct.pack("<4I", 1, 1, 1, 0) + b"\xff" * 4
-        for shot in lab.SHOTS:
-            self.files[prefix + "artifacts" + lab.PULL_DIR + "/" + shot] = raw
+        if shots is None:
+            shots = [struct.pack("<4I", 1, 1, 1, 0) + b"\xff" * 4] * len(lab.SHOTS)
+        for shot, raw in zip(lab.SHOTS, shots, strict=True):
+            url = prefix + "artifacts" + lab.PULL_DIR + "/" + shot
+            if raw is None:
+                self.files.pop(url, None)
+            else:
+                self.files[url] = raw
 
-    def check(self, status, target=None, result=None, mode=None):
+    def check(self, status, target=None, result=None, mode=None, *, client=None, collect=True):
+        self.copied = []
+
+        def png(raw):
+            return b"png:" + raw if asc.screen_pixels(raw) else None
+
         def storage(cmd, timeout):
+            self.assertEqual(cmd[0], "gcloud")
             if cmd[1:3] == ["storage", "ls"]:
                 self.assertEqual(cmd[3:], ["-r", self.URL])
                 if target != self.URL:
                     return subprocess.CompletedProcess(cmd, 0, "\n".join(self.files), "")
             else:
                 self.assertEqual(cmd[1:3], ["storage", "cp"])
+                self.assertEqual(len(cmd), 5)
                 source, dest = cmd[-2:]
                 self.assertIn(source, self.files)
+                self.assertNotIn(source, self.copied)
+                self.assertEqual(Path(dest).parent, self.work / source.removeprefix(self.URL).split("/")[0])
+                self.copied.append(source)
                 if source != target:
                     Path(dest).write_bytes(self.files[source])
                     return subprocess.CompletedProcess(cmd, 0, "", "")
@@ -606,13 +622,191 @@ class Collection(unittest.TestCase):
             args += ["--device", device]
         if mode:
             args.append(mode)
-        with mock.patch.object(sys, "argv", args), mock.patch.object(asc, "launcher_of", return_value=(PKG, "")), \
-                mock.patch.object(lab, "gcloud", return_value="gcloud"), mock.patch.object(lab, "run", storage), \
-                mock.patch.object(subprocess, "run", side_effect=AssertionError("unexpected subprocess")), \
-                mock.patch.object(asc, "png_of", return_value=None), mock.patch.object(asc, "say") as say:
+        if client is None:
+            client = AssertionError("unexpected subprocess")
+        with mock.patch.object(sys, "argv", args), \
+                mock.patch.object(asc, "launcher_of", return_value=(PKG, "")) as launcher, \
+                mock.patch.object(lab, "gcloud", return_value="gcloud") as gcloud, \
+                mock.patch.object(lab, "run", side_effect=storage) as run, \
+                mock.patch.object(subprocess, "run", side_effect=client) as self.client, \
+                mock.patch.object(asc, "png_of", side_effect=png), mock.patch.object(asc, "say") as say:
             self.assertEqual(lab.main(), status)
+        launcher.assert_called_once_with(self.apk)
+        gcloud.assert_called_once_with()
         messages = "\n".join(call.args[0] for call in say.call_args_list)
-        return json.loads((self.work / "report.json").read_text()), messages
+        report = self.work / "report.json"
+        if not collect:
+            run.assert_not_called()
+            self.assertFalse(report.exists())
+            return None, messages
+        run.assert_called()
+        self.assertEqual(run.call_count, 1 + len(self.copied))  # One listing, then the copies.
+        self.assertTrue(report.is_file(), "missing report.json")
+        return json.loads(report.read_text()), messages
+
+    def check_submission(self, result, output, status, *, collect=False):
+        def client(cmd, stdout, stderr, timeout):
+            self.assertEqual(cmd[1:5], ["firebase", "test", "android", "run"])
+            if isinstance(result, OSError):
+                raise result
+            stdout.write(output)
+            return subprocess.CompletedProcess(cmd, result)
+
+        self.results = []
+        report, messages = self.check(status, client=client, collect=collect)
+        self.client.assert_called_once()
+        self.assertEqual((self.work / "gcloud.txt").read_text(), output)
+        return report, messages
+
+    def check_default_robo_command(self):
+        cmd = self.client.call_args.args[0]
+        self.assertEqual(cmd[0], "gcloud")
+        script = self.work / "robo.json"
+        for flag, value in (("--app", str(self.apk)), ("--type", "robo"), ("--robo-script", str(script)),
+                            ("--directories-to-pull", lab.PULL_DIR), ("--timeout", f"{lab.TIMEOUT}s")):
+            self.assertEqual(cmd.count(flag), 1, flag)
+            self.assertEqual(cmd[cmd.index(flag) + 1], value)
+        self.assertEqual(json.loads(script.read_text()), lab.robo_script())
+        self.assertNotIn("--scenario-numbers", cmd)
+        self.assertCountEqual([cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--device"],
+                              [f"model={m},version={v},locale=en,orientation=landscape" for m, v in lab.DEFAULT_DEVICES])
+
+    @staticmethod
+    def picture(lit):
+        # One row of eight RGBA pixels, the first few white and the rest black.
+        return struct.pack("<4I", 8, 1, 1, 0) + b"\xff" * (4 * lit) + b"\0\0\0\xff" * (8 - lit)
+
+    def test_default_robo_saves_screenshots_by_phone(self):
+        self.devices = []
+        self.files.clear()
+        expected = {}
+        for i, (model, version) in enumerate(lab.DEFAULT_DEVICES):
+            gpu = f"GPU {i}"
+            driver = f"0x{i + 1:08x}"
+            log = "\n".join([
+                START,
+                line(1748, "xenogears", f"Android build test-{model}"),
+                line(1748, "xenogears", f"vulkan: device 0: {gpu}, Vulkan 1.3"),
+                line(1748, "xenogears", f"vulkan: driver {driver} for {gpu}"),
+                line(1748, "xenogears", f"vulkan: using {gpu}"),
+                line(1748, "xgport", lab.PICKER_CLOSED, at="08:00:10.000"),
+                line(1748, "xenogears", lab.WINDOW, at="08:00:11.000"),
+                line(1748, "xenogears", lab.SETUP_SHOWN, at="08:00:13.500"),
+            ])
+            counts = (2 * i + 1, 2 * i + 2)
+            self.add_files(f"{self.URL}{model}-{version}-en-landscape/", log, [self.picture(n) for n in counts])
+            expected[model] = {"version": version, "problems": [], "lit": [n / 8 for n in counts],
+                               "first_picture": 3.5, "under_picker": None, "gpu": f"vulkan: using {gpu}",
+                               "vulkan_version": "1.3", "driver_version": driver, "android_build": f"test-{model}"}
+        wanted = self.files.copy()
+        self.add_files(self.URL + "stallion-35-en-landscape/")
+        self.add_files(self.URL + "b0qksx-36-en-landscape/")
+        self.files = dict(reversed(self.files.items()))  # Decoys first, last shot before the first.
+
+        report, messages = self.check_submission(0, self.LINK, 0, collect=True)
+        self.check_default_robo_command()
+        self.assertCountEqual(self.copied, wanted)
+        for url, data in wanted.items():
+            folder, *_, name = url.removeprefix(self.URL).split("/")
+            saved = self.work / folder / name
+            self.assertEqual(saved.read_bytes(), data)
+            if name in lab.SHOTS:
+                self.assertEqual(saved.with_suffix(".png").read_bytes(), b"png:" + data)
+        self.assertEqual(report, expected)
+        self.assertEqual(messages.splitlines()[-1], "every phone passed")
+
+    def test_last_screenshot_decides(self):
+        black, lit = self.picture(0), self.picture(8)
+        short = lit[:-1]  # The header promises one more byte.
+        dark = f"the screen is black {sum(lab.SHOT_WAITS)} s after Back on the picker (0.0% lit)"
+        for case, shots, shares, problems in (
+                ("missing first", (None, lit), [None, 1.0], []),
+                ("short first", (short, lit), [None, 1.0], []),
+                ("short last", (lit, short), [1.0, None], ["no screenshot"]),
+                ("black first", (black, lit), [0.0, 1.0], []),
+                ("black last", (lit, black), [1.0, 0.0], [dark])):
+            with self.subTest(case=case):
+                self.work = self.apk.parent / case  # Each run starts with no saved pictures.
+                self.add_files(self.PREFIX, shots=shots)
+                report, _ = self.check(1 if problems else 0)
+                self.assertEqual(report["stallion"]["lit"], shares)
+                self.assertEqual(report["stallion"]["problems"], problems)
+                for shot, share in zip(lab.SHOTS, shares):
+                    png = (self.work / Path(self.PREFIX).name / shot).with_suffix(".png")
+                    self.assertEqual(png.exists(), share is not None)
+
+    def test_slow_start_after_and_under_the_picker(self):
+        # Both delays round to 20 seconds in the message.
+        for at, seconds, slow in (("08:00:30.000", 20, False), ("08:00:30.250", 20.25, True)):
+            shown = line(1748, "xenogears", lab.SETUP_SHOWN, at=at)
+            after = [line(1748, "xgport", lab.PICKER_CLOSED, at="08:00:10.000"),
+                     line(1748, "xenogears", lab.WINDOW, at="08:00:12.000"), shown]
+            under = [line(1748, "xenogears", lab.WINDOW, at="08:00:10.000"), shown,
+                     line(1748, "xgport", lab.PICKER_CLOSED, at="08:00:40.000")]
+            for events, first, beneath, message in (
+                    (after, seconds, None, "the setup screen 20 s after the picker closed"),
+                    (under, None, seconds, "the setup screen drawn under the picker, 20 s after the window opened")):
+                with self.subTest(first_picture=first, under_picker=beneath):
+                    self.files[self.LOG] = "\n".join([START, *events]).encode()
+                    report, messages = self.check(0)
+                    self.assertEqual(report["stallion"]["first_picture"], first)
+                    self.assertEqual(report["stallion"]["under_picker"], beneath)
+                    self.assertEqual(report["stallion"]["problems"], [])
+                    self.assertIn(message, messages)
+                    self.assertEqual("(slow)" in messages, slow)
+
+    def test_missing_middle_phone(self):
+        self.devices = ["stallion,36", "b0q,36", "a23xq,34"]
+        self.add_files(self.URL + "a23xq-34-en-landscape/")
+        report, messages = self.check(1)
+        self.assertEqual(set(report), {"stallion", "b0q", "a23xq"})
+        self.assertEqual(report["b0q"], {"version": "36", "problems": ["no results"]})
+        for model, version in (("stallion", "36"), ("a23xq", "34")):
+            self.assertEqual(report[model]["version"], version)
+            self.assertEqual(report[model]["problems"], [])
+            self.assertEqual(report[model]["lit"], [1.0, 1.0])
+            self.assertIn(f"pass {model} (API {version}):", messages)
+        self.assertEqual(messages.splitlines()[-1], f"1 failed: b0q (API 36) (results {self.URL})")
+
+    def test_rejected_matrix(self):
+        self.files.clear()
+        output = self.LINK + "x" * 500 + "\nERROR: invalid test matrix\n"
+        for code in (1, 2, 18, 19, 20, 42, -9):
+            with self.subTest(code=code):
+                _, messages = self.check_submission(code, output, 2)
+                self.assertIn(f"status {code}", messages)
+                self.assertIn("ERROR: invalid test matrix", messages)
+                self.assertNotIn("x" * 500, messages)
+                self.assertIn(f"see {self.work / 'gcloud.txt'}", messages)
+                self.assertIn(f"--results {self.URL}", messages)
+
+    def test_cannot_start_client(self):
+        _, messages = self.check_submission(PermissionError("permission denied"), "", 2)
+        self.assertIn("cannot run", messages)
+        self.assertIn("could not start gcloud", messages)
+        self.assertIn("permission denied", messages)
+
+    def test_quota_exceeded(self):
+        _, messages = self.check_submission(1, self.LINK + "ERROR: TEST_QUOTA_EXCEEDED", 2)
+        self.assertIn("daily Test Lab quota is spent", messages)
+        self.assertNotIn("status 1", messages)
+
+    def test_no_results_link(self):
+        _, messages = self.check_submission(0, "missing link", 2)
+        self.assertIn("gcloud gave no results (missing link)", messages)
+        _, messages = self.check_submission(2, "bad arguments", 2)
+        self.assertIn("status 2", messages)
+        self.assertIn("bad arguments", messages)
+        self.assertNotIn("--results", messages)
+
+    def test_finished_matrix_judged_from_phone_log(self):
+        lost = GOOD + "\n" + line(1748, "xenogears", lab.LOST)
+        for code in (0, 10, 15):
+            for log, problems in ((lost, [lab.LOST]), (GOOD, [])):
+                with self.subTest(code=code, problems=problems):
+                    self.files[self.LOG] = log.encode()
+                    report, _ = self.check_submission(code, self.LINK, 1 if problems else 0, collect=True)
+                    self.assertEqual(report["stallion"]["problems"], problems)
 
     def test_failed_listing(self):
         cases = [(subprocess.CompletedProcess([], 1, out, "x" * 500 + "listing denied"), "listing denied")

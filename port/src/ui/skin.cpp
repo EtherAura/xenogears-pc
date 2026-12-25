@@ -893,18 +893,47 @@ bool comboItemName(const char* name, int index, bool selected) {
     return pressed;
 }
 
-static int sliderDirection(const char* label) {
+static int sliderDirection(const char* label, bool stepGrabbed = false) {
     ImGuiContext& g = *GImGui;
-    if (g.CurrentWindow->SkipItems || g.ActiveId != 0 || !g.NavCursorVisible || g.NavWindow != g.CurrentWindow ||
-        g.NavId != g.CurrentWindow->GetID(label) || (g.CurrentItemFlags & ImGuiItemFlags_Disabled)) {
+    ImGuiWindow* window = g.CurrentWindow;
+    if (window->SkipItems || g.NavWindow != window || g.NavId != window->GetID(label) ||
+        (g.CurrentItemFlags & ImGuiItemFlags_Disabled)) {
         return 0;
     }
+    // The slider hasn't been submitted yet. Its single-line frame starts at the current
+    // cursor, which already includes this frame's scroll. Keep even a one-pixel overlap.
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    const ImRect frame(pos.x, pos.y, pos.x + ImGui::CalcItemWidth(), pos.y + ImGui::GetFrameHeight());
+    const bool grabbed = g.ActiveId == g.NavId && g.ActiveIdSource != ImGuiInputSource_Mouse &&
+                         !ImGui::TempInputIsActive(g.NavId);
+    if (!window->ClipRect.Overlaps(frame)) {
+        // An activated slider also processes arrows inside ImGui, even when clipped.
+        if (grabbed) g.NextItemData.ItemFlagsSet |= ImGuiItemFlags_ReadOnly;
+        return 0;
+    }
+    if (stepGrabbed && grabbed) {
+        // Keep ImGui's repeat timing, but use the parameter step for plain directions.
+        // Leave ending the grab and explicit slow/fast tweaks to ImGui.
+        const bool pad = g.NavInputSource == ImGuiInputSource_Gamepad;
+        if (g.NavActivatePressedId == g.NavId ||
+            ImGui::IsKeyDown(pad ? ImGuiKey_NavGamepadTweakSlow : ImGuiKey_NavKeyboardTweakSlow) ||
+            ImGui::IsKeyDown(pad ? ImGuiKey_NavGamepadTweakFast : ImGuiKey_NavKeyboardTweakFast))
+            return 0;
+        return (int)ImGui::GetNavTweakPressedAmount(ImGuiAxis_X);
+    }
+    if (g.ActiveId != 0 || !g.NavCursorVisible) return 0;
     auto pressed = [](ImGuiKey key) {
         return ImGui::IsKeyPressed(key, (ImGuiInputFlags)ImGuiInputFlags_Repeat | (ImGuiInputFlags)ImGuiInputFlags_RepeatRateNavMove,
                                    ImGuiKeyOwner_Any);
     };
     bool keyboard = g.IO.ConfigFlags & ImGuiConfigFlags_NavEnableKeyboard;
     bool pad = (g.IO.ConfigFlags & ImGuiConfigFlags_NavEnableGamepad) && (g.IO.BackendFlags & ImGuiBackendFlags_HasGamepad);
+    // ImGui clears gamepad focus before drawing on a move from a partly visible item.
+    // Reserve just the slider's two directions for the next frame in that case.
+    if (pad && !window->InnerRect.Contains(frame)) {
+        for (ImGuiKey key : {ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight})
+            if (ImGui::TestKeyOwner(key, g.NavId)) ImGui::SetKeyOwner(key, g.NavId);
+    }
     bool left = (keyboard && pressed(ImGuiKey_LeftArrow)) || (pad && pressed(ImGuiKey_GamepadDpadLeft));
     bool right = (keyboard && pressed(ImGuiKey_RightArrow)) || (pad && pressed(ImGuiKey_GamepadDpadRight));
     if ((left || right) && (g.NavMoveDir == ImGuiDir_Left || g.NavMoveDir == ImGuiDir_Right)) {
@@ -921,8 +950,12 @@ bool sliderInt(const char* label, int* value, int min, int max, const char* form
 
 bool sliderFloat(const char* label, float* value, float min, float max, const char* format, float step) {
     float before = *value;
-    if (int dir = sliderDirection(label)) *value = std::clamp(*value + dir * step, min, max);
-    return ImGui::SliderFloat(label, value, min, max, format) || *value != before;
+    const int dir = sliderDirection(label, true);
+    if (dir) *value = std::clamp(*value + dir * step, min, max);
+    // Draw the stepped value without letting ImGui add its own tweak to the same press.
+    if (ImGui::SliderFloat(label, value, min, max, format, dir ? ImGuiSliderFlags_ReadOnly : 0)) return true;
+    if (*value != before && ImGui::IsItemActive()) ImGui::MarkItemEdited(ImGui::GetItemID());
+    return *value != before;
 }
 
 bool checkbox(const char* label, bool* v) {

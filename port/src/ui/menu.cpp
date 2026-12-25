@@ -1305,33 +1305,40 @@ bool usingPad() {
     return inputUse.family() == LegendFamily::Controller;
 }
 
+// A piece's bytes: SettingsLegendPart's text less ": " and the longest action.
+constexpr size_t LEGEND_KEYS = 104;
+
 // The legend's pieces for the way in use: a controller's buttons as the game
 // shows them (its bindings, the controller's own symbols), or the keys bound
 // now with Enter, Esc and the arrows (pad.h; a rebinding shows at once).
 struct Legend {
-    char choose[64], back[64], move[64], section[64], help[64];
+    char choose[LEGEND_KEYS], back[LEGEND_KEYS], move[LEGEND_KEYS], section[LEGEND_KEYS], help[LEGEND_KEYS];
 };
 
+// A button's glyph, or without the game's font pad.c's label in the menu's language.
 const char* footerPadLabel(const char* button, const char* fallback = nullptr) {
     const bool native = skin::native();
     const char* label = native ? skin::actionGlyph(button) : padActionLabel(button);
     if (label == nullptr || label[0] == '\0') label = fallback;
-    return label != nullptr && !native && st.setup && discSetupNoDisc() ? trc("pad", label) : label;
+    return label != nullptr && !native ? trc("pad", label) : label;
 }
 
 Legend legend() {
     Legend l;
-    auto join = [](char* out, const char* a, const char* b, const char* sep = "/") {
-        std::string t = std::string(a != nullptr ? a : "") + (a != nullptr && b != nullptr ? sep : "") + (b != nullptr ? b : "");
-        snprintf(out, 64, "%.63s", t.c_str()); // (a key name is short; a long one is cut)
+    auto join = [](char* out, const char* a, const char* b) {
+        std::string t = std::string(a != nullptr ? a : "") + (a != nullptr && b != nullptr ? "/" : "") + (b != nullptr ? b : "");
+        size_t n = t.size() < LEGEND_KEYS ? t.size() : LEGEND_KEYS - 1;
+        while (n > 0 && (t[n] & 0xC0) == 0x80) n--; // (a key name is short; a long one is cut between characters)
+        snprintf(out, LEGEND_KEYS, "%s", t.substr(0, n).c_str());
     };
     if (usingPad()) {
         join(l.choose, footerPadLabel(menuConfirmButton()), nullptr);
         join(l.back, footerPadLabel(menuCancelButton()), nullptr);
-        char ud[64], lr[64];
-        join(ud, footerPadLabel("up"), footerPadLabel("down"), "");
-        join(lr, footerPadLabel("left"), footerPadLabel("right"), "");
-        join(l.move, ud, lr, "");
+        std::string directions;
+        for (const char* d : {"up", "down", "left", "right"}) {
+            if (const char* label = footerPadLabel(d)) directions += label;
+        }
+        join(l.move, directions.c_str(), nullptr);
         join(l.section, footerPadLabel("l1"), footerPadLabel("r1"));
         join(l.help, footerPadLabel("triangle"), nullptr);
     } else {
@@ -1721,7 +1728,8 @@ int paneHeader(const ImRect& pane, float u, float headH, const PaneTitle& t) {
     float hx = pane.Min.x + kListText * u;
     ImVec2 bsz = ImGui::CalcTextSize(t.back);
     ImRect br(ImVec2(hx - 2 * u, hy - u), ImVec2(hx + bsz.x + 4 * u, hy + bsz.y + u));
-    bool bHov = !popupOpen() && ImGui::IsMousePosValid() && br.Contains(io.MousePos);
+    const bool canHover = !st.leaving && !popupOpen() && ImGui::IsMousePosValid();
+    bool bHov = canHover && br.Contains(io.MousePos);
     st.paneDrawList->AddText(ImVec2(hx, hy), ImGui::GetColorU32(bHov ? skin::textWarning : skin::textHint), t.back);
     if (bHov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) st.backWanted = true;
     hx += bsz.x + 10 * u;
@@ -1732,13 +1740,13 @@ int paneHeader(const ImRect& pane, float u, float headH, const PaneTitle& t) {
         ImVec2 psz = ImGui::CalcTextSize(prevTxt), nsz = ImGui::CalcTextSize(nextTxt);
         float rx = pane.Max.x - 10 * u;
         ImRect nr(ImVec2(rx - nsz.x - 4 * u, hy - u), ImVec2(rx + 2 * u, hy + nsz.y + u));
-        bool nHov = !popupOpen() && ImGui::IsMousePosValid() && nr.Contains(io.MousePos);
+        bool nHov = canHover && nr.Contains(io.MousePos);
         st.paneDrawList->AddText(ImVec2(rx - nsz.x, hy),
                                  ImGui::GetColorU32(nHov ? skin::textWarning : skin::textHint), nextTxt);
         if (nHov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) step = 1;
         rx -= nsz.x + 12 * u;
         ImRect pr(ImVec2(rx - psz.x - 4 * u, hy - u), ImVec2(rx + 2 * u, hy + psz.y + u));
-        bool pHov = !popupOpen() && ImGui::IsMousePosValid() && pr.Contains(io.MousePos);
+        bool pHov = canHover && pr.Contains(io.MousePos);
         st.paneDrawList->AddText(ImVec2(rx - psz.x, hy),
                                  ImGui::GetColorU32(pHov ? skin::textWarning : skin::textHint), prevTxt);
         if (pHov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) step = -1;
@@ -1962,7 +1970,7 @@ void drawLegend(const ImRect& foot, float u, bool pageKeys, bool resetKeys, bool
                                    tr("reset"), tr("page up/down")};
     SettingsLegend layout(keys.choose, keys.back, keys.move, pageKeys ? keys.section : "", reset,
                           settingsPages && st.inContent, actions);
-    char helpLabel[96];
+    char helpLabel[128];
     snprintf(helpLabel, sizeof(helpLabel), "%s%s", keys.help, keys.help[0] != '\0' ? tr(": help") : "");
     float helpWidth = ImGui::CalcTextSize(helpLabel).x;
     float room = foot.GetWidth() - helpWidth - 16 * u;
@@ -1973,7 +1981,7 @@ void drawLegend(const ImRect& foot, float u, bool pageKeys, bool resetKeys, bool
     // stops, and the click keeps the cursor where it is: settingsClick).
     auto clicked = [&](ImVec2 at, const char* text) {
         ImVec2 size = ImGui::CalcTextSize(text);
-        return size.x > 0 && !popupOpen() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+        return !st.leaving && size.x > 0 && !popupOpen() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
                ImRect(at, ImVec2(at.x + size.x, at.y + size.y + 2 * u)).Contains(io.MousePos);
     };
     // Even the narrowest may not fit (a large interface scale, a long
@@ -2383,6 +2391,9 @@ void frame(SDL_Window* window) {
     if (!allowMouse) {
         st.mouse = ImVec2(-FLT_MAX, -FLT_MAX);
         io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    }
+    // A click can reach ImGui one frame before the invalid position queued below.
+    if (!allowMouse || st.leaving) {
         io.ConfigFlags |= ImGuiConfigFlags_NoMouse;
     } else {
         io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
@@ -2626,6 +2637,19 @@ void stopTextInput(SDL_Window* window) {
     if (SDL_TextInputActive(window)) SDL_StopTextInput(window);
 }
 
+bool beginLeaving(bool turns) {
+    // A second tap during entry cancels it without snapping to a
+    // fully open panel. Screens without a turn have no exit to draw.
+    if (!turns || st.motionFrame < menuMotion::OPENING_FRAMES) return false;
+    // End a held drag before frame() hides the pointer. An active slider
+    // would read the invalid mouse position as its minimum.
+    ImGuiContext& g = *GImGui;
+    if (g.ActiveIdSource == ImGuiInputSource_Mouse && g.IO.MouseDown[ImGuiMouseButton_Left]) ImGui::ClearActiveID();
+    st.leaving = true;
+    st.motionFrame = 0;
+    return true;
+}
+
 void finishClose() {
     cancelMenuTouch();
     st.open = false;
@@ -2700,10 +2724,7 @@ void run() {
             }
             // As a sub-menu starts turning away (processLoadSaveMenuSub1Alt2).
             if (!st.ask) sfx::play(st.setup || st.backlog ? sfx::BACK : sfx::CLOSE); // the question: its choice sounded
-            // A second tap during entry cancels it without snapping to a
-            // fully open panel. Screens without a turn have no exit to draw.
-            if (!turns || st.motionFrame < menuMotion::OPENING_FRAMES) break;
-            st.leaving = true;
+            if (!beginLeaving(turns)) break;
             motionStart = SDL_GetTicksNS();
         }
         if (st.suspendWanted) {
@@ -2803,7 +2824,8 @@ int searchTestToggleFrame(SDL_Window* window) {
     if (!st.open) {
         if (!st.want) return -1;
         st.want = false;
-        initializeOpen();
+        const bool resume = initializeOpen();
+        if (!st.backlog) sectionsOpened(resume && st.opened); // as run() does
         // Draw the settled menu without waiting for the opening animation.
         st.frames += menuMotion::OPENING_FRAMES;
     } else if (st.closing) {
@@ -2814,6 +2836,18 @@ int searchTestToggleFrame(SDL_Window* window) {
     frame(window);
     ++st.frames;
     return st.section;
+}
+
+// Step the settings menu's exit one vblank at a time before searchTestToggleFrame finishes it.
+bool searchTestLeavingFrame(SDL_Window* window) {
+    padPumpEvents();
+    if (!st.open || !st.closing) return false;
+    if (!st.leaving && !beginLeaving(true)) return false;
+    if (st.motionFrame >= menuMotion::LEAVING_FRAMES) return false;
+    frame(window);
+    ++st.frames;
+    ++st.motionFrame;
+    return true;
 }
 
 void searchTestSetReady(bool ready) {

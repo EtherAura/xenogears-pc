@@ -1606,7 +1606,8 @@ endforeach()
 # here: tools/test_field_speed.py builds the test again from these commands.
 xg_gameplay_code(fieldspeedtest_wide "${CMAKE_CURRENT_SOURCE_DIR}/src/game/field/wide.c")
 xg_port_test(fieldspeedtest src/system/test/fieldspeedtest.c src/system/fieldspeed.c src/system/settings.c
-    $<TARGET_OBJECTS:fieldspeedtest_wide> GC OPTIONS -fno-pie LINK_OPTIONS -no-pie LIBS SDL3::SDL3 m)
+    $<TARGET_OBJECTS:fieldspeedtest_wide> PORT src/system/wide_room_note.c
+    GC OPTIONS -fno-pie LINK_OPTIONS -no-pie LIBS SDL3::SDL3 m)
 
 # Every module is linked into the executable. tools/pc_link.py generates what
 # the game C does not define on the PC: stubs for missing functions (stubs.c),

@@ -7,6 +7,7 @@
 
 #include "gpu.h"
 #include "scene_cover.h"
+#include "scene_range.h"
 #include "scene_span.h"
 
 #define VRAM_W 1024
@@ -538,6 +539,10 @@ typedef struct {
     /* The open sea may be where nothing is drawn below the horizon (glints
      * there): a field outdoors whose fill is a sea, or the world map. */
     int glintSea;
+    /* The fog, the grade and the sun glare leave the sky its colour
+     * (light.comp skyKept): 1 in a field outdoors, 2 in one that is a
+     * painted view, 0 elsewhere. */
+    int keepSky;
     /* Light shafts (xg-rgcf.5.16): their strength (0: none) and the time
      * their bands drift by (seconds). */
     float shafts, shaftTime;
@@ -635,12 +640,12 @@ int gvkSceneCover(const SceneCover* cover);
 /* scene.c: the depth at a picture's centre, measured (vk.c reads it back a
  * few frames later, when the frame's buffers come round again). */
 void sceneFocusMeasured(float z);
-/* The ends of a frame's range as light.comp's pass 26 measured them (the
- * darkest and brightest 2% of the picture as light: the game's own, then as
- * shown) and its middles (median light: the game's, then as shown), the line
- * that frame was shown with (middle, dark gain (0: none), bright gain,
+/* A frame's range as light.comp's pass 26 measured it (scene_range.h: the
+ * darkest and brightest 2% of the picture as light, its median light and how
+ * much of it is black, of the game's own picture and of the one shown), the
+ * line that frame was shown with (middle, dark gain (0: none), bright gain,
  * target) and the LightParams' rangeGen it was made with. */
-void sceneRangeMeasured(const float ends[6], const float used[4], int gen, int seq);
+void sceneRangeMeasured(const float measured[RANGE_MEASURES], const float used[4], int gen, int seq);
 /* The measure of frame `seq` of generation `gen`, if a frame context still
  * holds it: waited for and handed to sceneRangeMeasured (vk.c). */
 void gvkSceneRangeFetch(int gen, int seq);

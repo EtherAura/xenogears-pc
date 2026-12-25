@@ -1073,6 +1073,181 @@ static int oneFileChecks(const char* parent) {
     return 0;
 }
 
+/* restoreKeepsChecks' image, in a folder of its own, and the temporary file it
+ * is written through. */
+static struct {
+    char dir[1024], image[1100], tmp[1200];
+} own;
+
+/* Each part begins here. Three contents written in turn: the third is the card
+ * in slot 1 and the image on disk, the first two are versions. */
+static int restoreStart(void) {
+    memset(cards, 0, sizeof(cards));
+    snprintf(cards[0].path, sizeof(cards[0].path), "%s", own.image);
+    cards[0].present = 1;
+    SDL_RemovePath(own.tmp); /* left if an earlier part failed */
+    removeHistory(0);
+    SDL_RemovePath(own.image);
+    for (int version = 1; version <= 3; version++) {
+        memcpy(cards[0].data, versionImage(version), CARD_SIZE);
+        cards[0].dirty = 1;
+        CHECK(cardFlush(0));
+    }
+    CHECK(slotHolds(0, own.image, 3) && holdsVersion(own.image, 3));
+    CHECK(backupHolds(0, 2) && backupHolds(1, 1));
+    return 0;
+}
+
+static int historyCount(void) {
+    CardBackup history[CARD_BACKUPS];
+    return cardListBackups(0, history, CARD_BACKUPS);
+}
+
+/* How many of slot 1's backups hold `version`. */
+static int copiesOf(int version) {
+    int copies = 0;
+    for (int i = 0; i < CARD_BACKUPS; i++) copies += backupHolds(i, version);
+    return copies;
+}
+
+/* What cardRestoreBackup returns for `version`. -1: no backup holds it. */
+static int restoreVersion(int version) {
+    char path[1200], err[1200];
+    for (int i = 0; i < CARD_BACKUPS; i++) {
+        if (backupHolds(i, version) && backupPath(i, path, sizeof(path))) {
+            return cardRestoreBackup(0, strrchr(path, '/') + 1, err, sizeof(err));
+        }
+    }
+    return -1;
+}
+
+static int firstRestored(void) {
+    return slotHolds(0, own.image, 1) && cards[0].flagNew && holdsVersion(own.image, 1);
+}
+
+/* The first content restored `times` times while a folder is in the way of the
+ * write: refused each time, the card in the slot left as it was. */
+static int blockedRestores(int times) {
+    static Card before;
+    int refused = 0;
+    before = cards[0];
+    CHECK(SDL_CreateDirectory(own.tmp));
+    for (int i = 0; i < times; i++) refused += restoreVersion(1) == 0;
+    CHECK(SDL_RemovePath(own.tmp));
+    CHECK(refused == times);
+    CHECK(memcmp(&before, &cards[0], sizeof(before)) == 0);
+    return 0;
+}
+
+/* The image as the card left it: a restore adds one version, the card's. */
+static int restoreUnchangedChecks(void) {
+    if (restoreStart()) return 1;
+    CHECK(restoreVersion(1) == 1);
+    CHECK(firstRestored());
+    CHECK(historyCount() == 3 && backupHolds(0, 3));
+    if (restoreStart() || blockedRestores(1)) return 1;
+    CHECK(holdsVersion(own.image, 3));
+    CHECK(historyCount() == 3 && backupHolds(0, 3));
+    return 0;
+}
+
+/* The image removed meanwhile: only the slot still has the third content. */
+static int restoreRemovedChecks(void) {
+    if (restoreStart()) return 1;
+    CHECK(SDL_RemovePath(own.image));
+    CHECK(restoreVersion(1) == 1);
+    CHECK(firstRestored());
+    CHECK(copiesOf(3) == 1 && historyCount() == 3);
+    return 0;
+}
+
+/* The same refused twice: one copy of the card, and no more once it works. */
+static int restoreRemovedAgainChecks(void) {
+    if (restoreStart()) return 1;
+    CHECK(SDL_RemovePath(own.image));
+    if (blockedRestores(2)) return 1;
+    CHECK(!fileExists(own.image));
+    CHECK(copiesOf(3) == 1 && historyCount() == 3);
+    CHECK(restoreVersion(1) == 1);
+    CHECK(firstRestored());
+    CHECK(copiesOf(3) == 1 && historyCount() == 3);
+    return 0;
+}
+
+/* The image replaced by another card meanwhile: the slot's and that one. */
+static int restoreReplacedChecks(void) {
+    if (restoreStart()) return 1;
+    CHECK(cardSaveFile(own.image, versionImage(4), CARD_SIZE));
+    CHECK(restoreVersion(1) == 1);
+    CHECK(firstRestored());
+    CHECK(copiesOf(4) == 1);
+    CHECK(copiesOf(3) == 1 && historyCount() == 4);
+    return 0;
+}
+
+/* The same refused as often as the history has places: one copy of each, and
+ * the older versions are still there. */
+static int restoreReplacedAgainChecks(void) {
+    if (restoreStart()) return 1;
+    CHECK(cardSaveFile(own.image, versionImage(4), CARD_SIZE));
+    if (blockedRestores(CARD_BACKUPS)) return 1;
+    CHECK(holdsVersion(own.image, 4));
+    CHECK(historyCount() == 4);
+    for (int version = 1; version <= 4; version++) CHECK(copiesOf(version) == 1);
+    CHECK(restoreVersion(1) == 1);
+    CHECK(firstRestored());
+    CHECK(historyCount() == 4 && copiesOf(3) == 1 && copiesOf(4) == 1);
+    return 0;
+}
+
+/* Replaced by a file that is no card: refused, and the file is not touched. */
+static int restoreNoCardChecks(void) {
+    if (restoreStart()) return 1;
+    CHECK(writePattern(own.image, 3904, 7));
+    CHECK(restoreVersion(1) == 0 && restoreVersion(1) == 0);
+    CHECK(slotHolds(0, own.image, 3) && samePattern(own.image, 3904, 7));
+    CHECK(copiesOf(3) <= 1);
+    return 0;
+}
+
+/* The card cannot be kept (no name is left after the newest backup's): the
+ * restore is refused, the card stays and no image is written. */
+static int restoreUnkeptChecks(void) {
+    const char* last = "18446744073709551615.mcd";
+    char path[1200], err[1200];
+    if (restoreStart()) return 1;
+    snprintf(path, sizeof(path), "%s.backups/%s", own.image, last);
+    CHECK(cardSaveFile(path, versionImage(1), CARD_SIZE));
+    CHECK(SDL_RemovePath(own.image));
+    CHECK(!cardRestoreBackup(0, last, err, sizeof(err)));
+    CHECK(strstr(err, "current card kept") != NULL);
+    CHECK(slotHolds(0, own.image, 3) && !fileExists(own.image));
+    return 0;
+}
+
+/* A restore keeps the card in the slot too when its image was removed or
+ * replaced while it was in there. All parts run, so that one failing does not
+ * hide the next. The image lives in a directory made and removed here. */
+static int restoreKeepsChecks(const char* parent) {
+    snprintf(own.dir, sizeof(own.dir), "%s/restore", parent);
+    snprintf(own.image, sizeof(own.image), "%s/card.mcd", own.dir);
+    snprintf(own.tmp, sizeof(own.tmp), "%s.tmp", own.image);
+    CHECK(SDL_CreateDirectory(own.dir));
+    int failed = restoreUnchangedChecks();
+    failed |= restoreRemovedChecks();
+    failed |= restoreRemovedAgainChecks();
+    failed |= restoreReplacedChecks();
+    failed |= restoreReplacedAgainChecks();
+    failed |= restoreNoCardChecks();
+    failed |= restoreUnkeptChecks();
+    CHECK(removeHistory(0));
+    CHECK(SDL_RemovePath(own.image));
+    CHECK(SDL_RemovePath(own.dir));
+    memset(cards, 0, sizeof(cards));
+    CHECK(!failed);
+    return 0;
+}
+
 /* The start, a run of its own (cardImagesInit works once per process): the
  * settings name one image for both slots, each in its own way. As in
  * pairSettingChecks. The file lives in a directory made and removed here. */
@@ -1127,6 +1302,7 @@ int main(int argc, char** argv) {
         if (sameImageChecks(argv[1])) return 1;
         if (failedWriteChecks(argv[1])) return 1;
         if (oneFileChecks(argv[1])) return 1;
+        if (restoreKeepsChecks(argv[1])) return 1;
         printf("card history restart: %d checks passed\n", checks);
         return 0;
     }
@@ -1215,6 +1391,7 @@ int main(int argc, char** argv) {
     if (sameImageChecks(argv[1])) return 1;
     if (failedWriteChecks(argv[1])) return 1;
     if (oneFileChecks(argv[1])) return 1;
+    if (restoreKeepsChecks(argv[1])) return 1;
     printf("card history:%d checks passed\n", checks);
     return 0;
 }

@@ -145,6 +145,10 @@ xg_port_test(extras_galleryscantest src/extras/test/galleryscantest.c PORT src/e
 # limit (map_line.h; xg-9e345).
 xg_port_test(extras_maplinetest src/extras/test/maplinetest.c INCLUDES "${XG_EXTRAS_DIR}" LIBS m)
 
+# The world map viewer's exit and landmark lines: a mark half a map away kept
+# whole, its lines cut rather than dropped (world_line.h; xg-hvvc6).
+xg_port_test(extras_worldlinetest src/extras/test/worldlinetest.c INCLUDES "${XG_EXTRAS_DIR}" LIBS m)
+
 # The map viewer's free camera: its right and up as the screen shows them, for
 # fields and for the world map (orbit_axes.h; xg-jkngh).
 xg_port_test(extras_orbitaxestest src/extras/test/orbitaxestest.c INCLUDES "${XG_EXTRAS_DIR}" LIBS m)
@@ -153,6 +157,34 @@ xg_port_test(extras_orbitaxestest src/extras/test/orbitaxestest.c INCLUDES "${XG
 # in them (view_units.h; xg-66csl).
 xg_port_test(extras_viewunitstest src/extras/test/viewunitstest.c PORT src/gte/gte.c src/gte/precision.c
     INCLUDES "${XG_EXTRAS_DIR}" LIBS m)
+
+# The radius the model viewer frames a scene by: a small model without a
+# skeleton by its own size (frame_radius.h; xg-pvjre).
+xg_port_test(extras_frameradiustest src/extras/test/frameradiustest.c INCLUDES "${XG_EXTRAS_DIR}" LIBS m)
+
+# The model viewer's texture page: a bookmark's comes back, also before the
+# pages are listed (page_pick.h; xg-rzl94).
+xg_port_test(extras_pagepicktest src/extras/test/pagepicktest.cpp CXX INCLUDES "${XG_EXTRAS_DIR}")
+
+# The sprite viewer's draw at a wanted zoom: a bookmark's kept over the fit of a
+# new scene (zoomed_draw.h; xg-w7c70).
+xg_port_test(extras_zoomeddrawtest src/extras/test/zoomeddrawtest.cpp CXX INCLUDES "${XG_EXTRAS_DIR}")
+
+# The sprite viewer's picture rectangle: a PNG frame shows what an animation
+# draws outside the held frames' box (export_rect.h; xg-cwyxj).
+xg_port_test(extras_exportrecttest src/extras/test/exportrecttest.c INCLUDES "${XG_EXTRAS_DIR}" LIBS m)
+
+# The sprite viewer's facing from one animation to the next: kept when the
+# number of facings changes (facing_kept.h; xg-l0l0v).
+xg_port_test(extras_facingkepttest src/extras/test/facingkepttest.c INCLUDES "${XG_EXTRAS_DIR}")
+
+# The model viewer's Play button: a program that ended with Loop off starts
+# over (play_press.h; xg-n5kez).
+xg_port_test(extras_playpresstest src/extras/test/playpresstest.c INCLUDES "${XG_EXTRAS_DIR}")
+
+# The battle effects' Play button: an effect at the last tick or with a full
+# sprite heap starts over (play_press.h; xg-gtcyo).
+xg_port_test(extras_fxplaytest src/extras/test/fxplaytest.c INCLUDES "${XG_EXTRAS_DIR}")
 
 # The map viewer's scene export: a trigger zone's two triangles face up
 # (scene_faces.h; xg-tjfvc).

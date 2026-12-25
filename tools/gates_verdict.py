@@ -46,9 +46,9 @@ TABLE = (
     # The PS1 images, the executables the gates link, and the configure steps before them (gates.sh records
     # a configure step only when it failed).
     (HOLD, "build", """
-        ninja port-jp updater enhanced enhanced-jp both-engines-config-jp android-compile
+        ninja port-jp updater enhanced enhanced-jp both-engines-config-jp android-compile four-part
         configure configure-jp configure-updater configure-enhanced configure-enhanced-jp configure-both
-        configure-pie configure-pie-enhanced configure-pie-jp configure-pie-jp-enhanced"""),
+        configure-four-part configure-pie configure-pie-enhanced configure-pie-jp configure-pie-jp-enhanced"""),
     # Each builds its executable first, and fails when that does not link.
     (HOLD, "game test", "port-tests both-engines"),
     (HOLD, "save state", "state-compat state-untyped state-schema stateschema-c statevars statevars-updater"),
@@ -61,7 +61,7 @@ TABLE = (
     # Retail data in an executable or a table: the build itself is whole, and packaging a release checks the
     # executables it stages again.
     (FILE, "retail data", """
-        payload payload-jp payload-updater payload-enhanced payload-enhanced-jp payload-android
+        payload payload-jp payload-updater payload-enhanced payload-enhanced-jp payload-four-part payload-android
         link-tables-us link-tables-jp"""),
     # The macOS link is of a check program, not of the game; mali-shaders compiles a build's finished shaders
     # for GPUs this machine does not have.
@@ -77,7 +77,7 @@ TABLE = (
 )
 CLASSES = {gate: (cls, kind) for cls, kind, gates in TABLE for gate in gates.split()}
 # Gates of the hold class whose missing line says nothing: recorded only on a failure, or only when asked for.
-OFTEN_ABSENT = re.compile(r"configure.*|android-compile")
+OFTEN_ABSENT = re.compile(r"configure.*|android-compile|four-part")
 
 HEADING = re.compile(r"gates \(full outputs in (.*)/\):")
 ROW = re.compile(r"  (ok  |FAIL|skip)  (\S+)(.*)", re.S)

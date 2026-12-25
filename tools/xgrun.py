@@ -20,7 +20,8 @@ game_executable, game_command
               game_command runs under Wine off Windows
 gpu_lock      the Intel GPU lock every headless run on that GPU takes (tools/gpu_lock.sh, the art
               chapters' run.sh): XG_GPU_LOCK, else /tmp/xg-intel-gpu.lock. gpu_lock.held() holds it
-              while any of this process's users does; gpu_locked() is that, and nothing on Windows
+              while any of this process's users does, and in a long batch lets other processes in every
+              two minutes; gpu_locked() is that, and nothing on Windows
 Checks        a test's checks: each call prints 'ok' or 'FAIL' and what was checked, and counts it
 """
 
@@ -28,6 +29,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -126,12 +128,27 @@ class GpuLock:
     read-only, like tools/gpu_lock.sh: the file may belong to another account, and with
     fs.protected_regular an O_CREAT open of it in /tmp is refused. The descriptor is not inherited
     (O_CLOEXEC), so a user's own children never hold it. Needs flock (not on Windows).
+
+    A long batch lets the others in (xg-h8en9): with several workers some run is always on, and one
+    process kept the lock from its first run to its last (the save-state check over every release: two
+    hours). Once this process has had it for SHARE seconds, whoever asks next waits for the running users
+    to end, and the lock stays free for PAUSE seconds: those waiting in other processes take it first. A
+    thread that holds the lock already never waits for that (its own hold would have to end first).
     """
 
+    SHARE = 120.0  # seconds this process goes on taking new users in
+    PAUSE = 1.0    # seconds the lock is free then: the kernel wakes those waiting, and one of them has it
+
     def __init__(self):
-        self.mutex = threading.Lock()  # held while waiting for the flock: other users wait behind it
+        self.door = threading.Lock()   # new users come in one at a time; held while waiting for the running ones
+        self.mutex = threading.Lock()  # the fields below; held while waiting for the flock
         self.users = 0
         self.fd: int | None = None
+        self.none = threading.Event()  # no users
+        self.none.set()
+        self.since = float("-inf")     # since when this process has the lock, but for gaps shorter than PAUSE
+        self.left = float("-inf")      # when its last user let it go
+        self.mine = threading.local()  # .holds: how often this thread holds it now
 
     @staticmethod
     def take(path: str) -> int:
@@ -150,23 +167,52 @@ class GpuLock:
             raise
         return fd
 
-    @contextmanager
-    def held(self):
+    def let_others_in(self) -> None:
+        """After SHARE seconds: the running users end, and the lock is free for PAUSE. Should they not end
+        within SHARE seconds more (one of them may wait for the very thread that asks), it stays shared."""
+        if time.monotonic() - self.since < self.SHARE:
+            return
+        if self.none.wait(self.SHARE):
+            time.sleep(max(0.0, self.left + self.PAUSE - time.monotonic()))
+        else:
+            self.since = time.monotonic()
+
+    def enter(self) -> None:
         with self.mutex:
             if self.users == 0:
                 self.fd = self.take(gpu_lock_path())
+                if time.monotonic() - self.left >= self.PAUSE:
+                    self.since = time.monotonic()
+                self.none.clear()
             self.users += 1
+
+    def leave(self) -> None:
+        with self.mutex:
+            self.users -= 1
+            if self.users == 0:
+                fd, self.fd = self.fd, None
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                finally:
+                    os.close(fd)
+                    self.left = time.monotonic()
+                    self.none.set()
+
+    @contextmanager
+    def held(self):
+        holds = getattr(self.mine, "holds", 0)
+        if holds:
+            self.enter()
+        else:
+            with self.door:
+                self.let_others_in()
+                self.enter()
+        self.mine.holds = holds + 1
         try:
             yield
         finally:
-            with self.mutex:
-                self.users -= 1
-                if self.users == 0:
-                    fd, self.fd = self.fd, None
-                    try:
-                        fcntl.flock(fd, fcntl.LOCK_UN)
-                    finally:
-                        os.close(fd)
+            self.mine.holds = holds
+            self.leave()
 
 
 gpu_lock = GpuLock()

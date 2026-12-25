@@ -60,6 +60,9 @@
 #include "replace.h"
 #include "library.h"
 #include "entity_names.h"
+#include "frame_radius.h"
+#include "page_pick.h"
+#include "play_press.h"
 #include "bookmark_source.h"
 #include "bookmark_words.h"
 #include "export_provenance.h"
@@ -645,14 +648,11 @@ std::vector<Item> rowsFor(int src) {
 
 void frame() {
     // Framed: the bounds' centre at the screen's, all of it in view.
-    float c[3], r = 0;
+    float c[3];
     for (int k = 0; k < 3; k++) {
         c[k] = (S->info.min[k] + S->info.max[k]) / 2;
-        float h = (S->info.max[k] - S->info.min[k]) / 2;
-        r += h * h;
     }
-    r = sqrtf(r);
-    S->radius = r > 16 ? r : 1000;
+    S->radius = xgFrameRadius(S->info.min, S->info.max, S->info.bones);
     memcpy(S->cam.target, c, sizeof(c));
     S->cam.distance = S->radius * 2.0f;
     S->cam.zoom = 1;
@@ -1307,6 +1307,28 @@ void advance(double seconds) {
     S->dirty = true;
 }
 
+// Play or Pause pressed: the transport's button, the focused view's and the
+// toggle verb. A program that ended with Loop off starts over, as advance()
+// repeats one with Loop on (xg-n5kez).
+void pressPlay() {
+    bool ended = S->scene != nullptr && S->anim >= 0 && animationEnded();
+    int press = xgPlayPress(S->playing, ended, S->loop, S->anim);
+    if (press != XG_PLAY_RESTART) {
+        S->playing = press == XG_PLAY_GO;
+        return;
+    }
+    if (xgSceneBattling(S->scene)) {
+        xgSceneRepeatBattling(S->scene);
+    } else {
+        playAnim(S->anim);
+    }
+    S->held = 0;
+    S->clock = 0;
+    S->playing = S->anim >= 0; // playAnim: -1 when the program cannot start
+    S->scrub = xgSceneFrame(S->scene);
+    S->dirty = true;
+}
+
 void morphControls() {
     int count = xgSceneMorphCount(S->scene);
     if (count <= 0) {
@@ -1356,7 +1378,7 @@ void transport() {
     }
     ImGui::SameLine();
     if (ImGui::Button(S->playing ? tr("Pause") : tr("Play"))) {
-        S->playing = !S->playing;
+        pressPlay();
     }
     ImGui::SameLine();
     if (ImGui::Button(tr("Step"))) {
@@ -1532,16 +1554,17 @@ void listing() {
     ImGui::EndChild();
 }
 
+// The shown model's texture pages, for pickPage (page_pick.h); none without a model.
+int listPages(XgScenePage* out, int max) {
+    return S->scene != nullptr && xgSceneBuilt(S->scene) ? xgScenePages(S->scene, out, max) : 0;
+}
+
 void texturesTab() {
     if (S->scene == nullptr || !xgSceneBuilt(S->scene)) {
         hint("Choose a model first.");
         return;
     }
-    if (S->pages.empty()) {
-        S->pages.resize(64);
-        S->pages.resize((size_t)xgScenePages(S->scene, S->pages.data(), 64));
-        S->page = 0;
-    }
+    pickPage(S->pages, S->page, S->page, listPages);
     if (S->pages.empty()) {
         hint("No textured polygons.");
         return;
@@ -1747,7 +1770,7 @@ void focusedView(const Area& a) {
         if (focusButton("<")) cycleAnimation(-1);
         focusText("%s %02d/%02d", tr("Animation"), S->anim + 1, S->info.animations);
         if (focusButton(">")) cycleAnimation(1);
-        if (focusButton(S->playing ? "Pause" : "Play")) S->playing = !S->playing;
+        if (focusButton(S->playing ? "Pause" : "Play")) pressPlay();
         if (focusButton("Step")) {
             S->playing = false;
             S->clock = 0;
@@ -1798,7 +1821,7 @@ bool characterVerb(const Args& a) { S->characterStep = a.i(); return true; }
 bool cycleVerb(const Args& a) { cycleAnimation(a.i()); return true; }
 bool optionsVerb(const Args&) { S->optionsRequested = true; return true; }
 bool focused() { return S->focused; }
-bool toggleVerb(const Args&) { if (S->scene) S->playing = !S->playing; return true; }
+bool toggleVerb(const Args&) { if (S->scene) pressPlay(); return true; }
 bool fitVerb(const Args&) { if (S->scene) frame(); return true; }
 bool imageVerb(const Args& a) {
     int i = addDisc(a.text);
@@ -1935,7 +1958,7 @@ bool tabVerb(const Args& a) {
     return true;
 }
 bool pageVerb(const Args& a) {
-    S->page = std::max(0, std::min(a.i(), (int)S->pages.size() - 1));
+    pickPage(S->pages, S->page, a.i(), listPages); // (a bookmark's comes before the first draw)
     return true;
 }
 bool drawn(bool& what, bool on) {
@@ -1959,10 +1982,7 @@ bool exportVerb(const Args& a) {
     if (a.i() < 2) {
         exportGlb(a.i() == 1);
     } else {
-        if (S->pages.empty() && S->scene != nullptr) {
-            S->pages.resize(64);
-            S->pages.resize((size_t)xgScenePages(S->scene, S->pages.data(), 64));
-        }
+        pickPage(S->pages, S->page, S->page, listPages);
         exportPage();
     }
     return true;

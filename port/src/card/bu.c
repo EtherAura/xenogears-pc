@@ -463,16 +463,26 @@ static s32 openImpl(char* path, s32 mode) {
     if (mode & 0x200) {
         int nblocks = (u32)mode >> 16;
         int changed[CARD_BLOCKS];
+        uint8_t before[CARD_BLOCKS][CARD_FRAME]; /* the changed frames as they were */
         static uint8_t dir[CARD_BLOCK];
         if (first != 0 || strchr(name, '?') != NULL || strchr(name, '*') != NULL) {
             return -1;
         }
         memcpy(dir, c->data, CARD_BLOCK);
         first = cardCreateFile(dir, name, nblocks, changed);
-        if (first == 0 || !writeFrames(slot, dir, changed, nblocks)) {
+        if (first == 0) {
             return -1;
         }
-        if (!cardFlush(slot)) {
+        for (int i = 0; i < nblocks; i++) {
+            memcpy(before[i], c->data + changed[i] * CARD_FRAME, CARD_FRAME);
+        }
+        if (!writeFrames(slot, dir, changed, nblocks) || !cardFlush(slot)) {
+            /* The game tries again, and a file left here would refuse it. Not
+             * by accesses: the card may be what failed, and they take time.
+             * dirty stays as it is: other changes may wait to be written. */
+            for (int i = 0; i < nblocks; i++) {
+                memcpy(c->data + changed[i] * CARD_FRAME, before[i], CARD_FRAME);
+            }
             return -1;
         }
     } else if (first == 0) {
@@ -619,6 +629,13 @@ static s32 eraseImpl(char* path) {
     memcpy(dir, c->data, CARD_BLOCK);
     int n = cardDeleteFile(dir, first, changed);
     int ok = writeFrames(slot, dir, changed, n);
+    /* The game loses the handle of a failed write and erases the file: left
+     * open, it would keep the slot in use (cardBusy). */
+    for (int i = 2; ok && i < MAX_FILES; i++) {
+        if (files[i].used && files[i].slot == slot && files[i].blocks[0] == first) {
+            files[i].used = 0;
+        }
+    }
     int saved = cardFlush(slot);
     return ok && saved;
 }
@@ -694,7 +711,10 @@ s32 func_800405B4(char* path) {
 
 /* The driver between accesses (a state is never taken with an access in
  * flight or a file open: cardBusy). The cards' bytes are not game state:
- * image.c keeps them, and the files on disk are never rolled back. */
+ * image.c keeps them, and the files on disk are never rolled back. A load
+ * keeps this run's XG_CARD_FAST, and what an altered state has in flight,
+ * open or out of range is reset: the driver would wait for it forever, or
+ * leave its arrays. */
 void cardStateIo(XgState* s) {
     XG_STATE_VAR(s, accesses);
     XG_STATE_VAR(s, started);
@@ -704,4 +724,25 @@ void cardStateIo(XgState* s) {
     XG_STATE_VAR(s, files);
     XG_STATE_VAR(s, search);
     XG_STATE_VAR(s, powerOnScanDone);
+    if (!xgStateLoading(s)) {
+        return;
+    }
+    int badTurn = turn != 0 && turn != 1;
+    int badSearch = search.slot < 0 || search.slot > 1 || search.next < 1 || search.next > CARD_BLOCKS;
+    if (cardBusy(0) || cardBusy(1) || timeoutSlot != -1 || badTurn || badSearch) {
+        fprintf(stderr, "card: the state's card driver is not between accesses (turn %d, timeout slot %d, "
+                "search %d:%d): reset\n", turn, timeoutSlot, search.slot, search.next);
+    }
+    instant = fast;
+    accesses[0].state = accesses[1].state = ACC_IDLE;
+    closeAll();
+    timeoutSlot = -1;
+    if (badTurn) {
+        turn = 1; /* as StartCARD */
+    }
+    if (badSearch) {
+        search.slot = 0;
+        search.next = CARD_BLOCKS; /* ended */
+    }
+    search.pattern[CARD_NAME_MAX] = '\0';
 }

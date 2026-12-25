@@ -118,6 +118,7 @@
 #include "pc_wide.h"
 #include "scene_dust.h"
 #include "scene_env.h"
+#include "scene_room.h"
 #include "system/engine.h"
 #include "system/env.h"
 #include "system/hw.h"
@@ -204,10 +205,6 @@ static const float bokehStrength[] = {0, 2.0f, 4.0f, 7.0f};
 static const float sheenStrength[] = {0, 0.22f, 0.42f, 0.7f};
 static const float glintStrength[] = {0, 0.6f, 1.0f, 1.5f};
 static const float glintDensity[] = {0, 0.6f, 1.0f, 1.6f};
-#define RANGE_EASE 6.0f
-#define RANGE_GAIN_MOST 2.5f /* a line never steeper than this */
-#define RANGE_GAIN_LEAST 0.5f /* nor flatter than this */
-#define RANGE_LEAST 0.02f    /* (light) a picture with less range than this is left as it is */
 #define RANGE_GAP 30u
 /* A frame's measure moves the line RANGE_DELAY measured frames later, in frame
  * order, whenever the device happened to finish it (it is waited for if it
@@ -284,15 +281,14 @@ static struct {
     int matte, grain;                        /* the film's matte and grain levels, 0 off */
     int bokeh;                               /* bokeh's level, 0 off */
     int sheen, glints;                       /* metal sheen's and water glints' levels, 0 off */
-    /* Keep contrast: the line at full strength (rangeValid: measured at least
-     * once since it started over), the room and place it belongs to, the
-     * vblank of its last scene, and its generation (measures of an older one
-     * are dropped). */
-    int rangeValid, rangeRoomId, rangePlace, rangeGen;
+    /* Keep contrast: the line at full strength (range), the room and place it
+     * belongs to, the vblank of its last scene, and its generation (measures
+     * of an older one are dropped). */
+    int rangeRoomId, rangePlace, rangeGen;
     int rangeSeq, rangeApplied; /* the frames measured in this generation, and how many of their measures moved the line */
-    struct { int have; float ends[6], used[4]; } rangeRing[8]; /* RANGE_RING: measures waiting for their turn */
+    struct { int have; float measured[RANGE_MEASURES], used[4]; } rangeRing[8]; /* RANGE_RING: measures waiting for their turn */
     uint32_t rangeVblank;
-    float rangeMiddle, rangeTarget, rangeDark, rangeBright; /* the line: its middle, where it goes, the gains below and above */
+    SceneRange range; /* scene_range.h */
     int tiltShift;                           /* the tilt-shift's level, 0 off */
     int shafts;                              /* light shafts' level, 0 off */
     int clouds;                              /* cloud shadows' level, 0 off */
@@ -324,6 +320,7 @@ static struct {
 
     /* The shadows' sun in room space, set when the room changes. */
     int sunRoomId, sunSet;
+    int roomLoaded; /* a field was loaded since the last field scene (pcSceneLoaded, scene_room.h) */
     float sunRoom[3];
     /* The particles' box (view units), set from the focus when the room changes. */
     int particleRoomId, particleBoxSet;
@@ -361,7 +358,7 @@ static struct {
     VRect frameNarrow, frameWideRect;
     float cover; /* the scale a painted view is shown at (0: as it is; 1 or more on a frame wider than 16:9) */
     float coverHalf; /* half the width it is shown in, PS1 pixels, black beside it (0: the whole frame) */
-    int painting; /* what the last scene was (scenePainted): not 0, a painted view */
+    int painting; /* what the last scene of a wide frame was (scenePainted): not 0, a painted view */
     int pictureSlot;
 
     int drawing;         /* the device took the scene: depth writes are on */
@@ -718,49 +715,23 @@ int sceneWaterGlints(void) {
 
 void sceneSetWaterGlints(int level) { setLevel("water_glints", &sc.glints, level); }
 
-/* A light as it was before the line (middle, dark gain (0: none), bright gain, target) it was shown through. */
-static float rangeUndo(float light, const float used[4]) {
-    if (used[1] <= 0 || used[2] <= 0) return light;
-    return light < used[3] ? used[0] - (used[3] - light) / used[1] : used[0] + (light - used[3]) / used[2];
-}
-
-static float rangeGainClamp(float gain) {
-    return gain < RANGE_GAIN_LEAST ? RANGE_GAIN_LEAST : gain > RANGE_GAIN_MOST ? RANGE_GAIN_MOST : gain;
-}
-
 /* One frame's measure moves the line (called in frame order, rangeStep). */
-static void rangeApply(const float ends[6], const float used[4]) {
-    float lo0 = ends[0], hi0 = ends[1], mid0 = ends[4];
-    /* The shown ends and middle before the line that frame was shown with. */
-    float lo1 = rangeUndo(ends[2], used), hi1 = rangeUndo(ends[3], used), mid1 = rangeUndo(ends[5], used);
-    float target = mid1, dark = 1.0f, bright = 1.0f;
-    if (hi0 - lo0 >= RANGE_LEAST && hi1 - lo1 >= RANGE_LEAST && mid1 > lo1 && mid1 < hi1) {
-        float low = lo0 < lo1 ? lo0 : lo1, high = hi0 > hi1 ? hi0 : hi1;
-        target = mid0 > low && mid0 < high ? mid0 : mid1;
-        dark = rangeGainClamp((target - low) / (mid1 - lo1));
-        bright = rangeGainClamp((high - target) / (hi1 - mid1));
-    }
-    if (!sc.rangeValid) {
-        sc.rangeMiddle = sc.rangeTarget = mid1;
-        sc.rangeDark = sc.rangeBright = 1.0f;
-        sc.rangeValid = 1;
-    }
-    sc.rangeMiddle += (mid1 - sc.rangeMiddle) / RANGE_EASE;
-    sc.rangeTarget += (target - sc.rangeTarget) / RANGE_EASE;
-    sc.rangeDark += (dark - sc.rangeDark) / RANGE_EASE;
-    sc.rangeBright += (bright - sc.rangeBright) / RANGE_EASE;
+static void rangeApply(const float m[RANGE_MEASURES], const float used[4]) {
+    float shown[3];
+    sceneRangeMove(&sc.range, m, used, shown);
     if (sc.log)
-        gpuLog("scene: range game %.4f..%.4f middle %.4f shown %.4f..%.4f middle %.4f (measured %.4f..%.4f, %.4f) "
-               "line middle %.4f to %.4f gains %.3f below, %.3f above",
-               lo0, hi0, mid0, lo1, hi1, mid1, ends[2], ends[3], ends[5], sc.rangeMiddle, sc.rangeTarget,
-               sc.rangeDark, sc.rangeBright);
+        gpuLog("scene: range game %.4f..%.4f middle %.4f black %.3f shown %.4f..%.4f middle %.4f (measured %.4f..%.4f, %.4f, "
+               "black %.3f) line middle %.4f to %.4f gains %.3f below, %.3f above",
+               m[RANGE_GAME_DARK], m[RANGE_GAME_BRIGHT], m[RANGE_GAME_MIDDLE], m[RANGE_GAME_BLACK], shown[0], shown[1],
+               shown[2], m[RANGE_SHOWN_DARK], m[RANGE_SHOWN_BRIGHT], m[RANGE_SHOWN_MIDDLE], m[RANGE_SHOWN_BLACK],
+               sc.range.middle, sc.range.target, sc.range.dark, sc.range.bright);
 }
 
 /* A frame's measure, whenever the device is done with it: kept until its turn. */
-void sceneRangeMeasured(const float ends[6], const float used[4], int gen, int seq) {
+void sceneRangeMeasured(const float measured[RANGE_MEASURES], const float used[4], int gen, int seq) {
     if (gen != sc.rangeGen) return; /* a frame of the room before, or from before the line started over */
     if (seq <= sc.rangeApplied || seq > sc.rangeApplied + RANGE_RING) return;
-    memcpy(sc.rangeRing[seq % RANGE_RING].ends, ends, 6 * sizeof(float));
+    memcpy(sc.rangeRing[seq % RANGE_RING].measured, measured, RANGE_MEASURES * sizeof(float));
     memcpy(sc.rangeRing[seq % RANGE_RING].used, used, 4 * sizeof(float));
     sc.rangeRing[seq % RANGE_RING].have = 1;
 }
@@ -876,7 +847,8 @@ static void params(SceneParams* p) {
     /* Cloud shadows: the world map, and the fields outdoors (xg-rgcf.5.17;
      * a field's room is its number, pcSceneView). */
     int outdoors = sc.place == PC_SCENE_WORLDMAP || (sc.place == PC_SCENE_FIELD && fieldOutdoors(sc.sunRoomId));
-    int clouds = outdoors ? sceneCloudShadows() : 0;
+    int painted = sc.place == PC_SCENE_FIELD && fieldPainted(sc.sunRoomId); /* no ground there for a shadow to lie on */
+    int clouds = outdoors && !painted ? sceneCloudShadows() : 0;
     sc.lightStatus = NULL;
     /* Firelight: it flickers the bounce light and the glow, so it goes with
      * them, as deep as the stronger of the two is set. */
@@ -896,6 +868,8 @@ static void params(SceneParams* p) {
      * walkways the fill is the sky, as blue as a sea (xg-hya0). */
     int glintSea = sc.place == PC_SCENE_WORLDMAP ||
                    (sc.place == PC_SCENE_FIELD && fieldOutdoors(sc.sunRoomId) && !fieldNoSea(sc.sunRoomId));
+    /* The sky keeps its colour: fields outdoors (xg-rgcf.5.34). */
+    int keepSky = sc.place == PC_SCENE_FIELD && fieldOutdoors(sc.sunRoomId) ? fieldPainted(sc.sunRoomId) ? 2 : 1 : 0;
     if (!lighting && !glow && !shadows && !fog && !grade && !particles && !vignette && !shafts && !clouds && !glare &&
         !sheen && !glints)
         return;
@@ -926,6 +900,7 @@ static void params(SceneParams* p) {
     l->sheen = sheenStrength[sheen];
     l->glints = glintStrength[glints];
     l->glintSea = glintSea;
+    l->keepSky = keepSky;
     l->glintDensity = glintDensity[glints];
     l->surfaceTime = (float)(hwVSyncCount() % 216000u) / 60.0f; /* seconds, over an hour that repeats */
     if (glints) memcpy(l->roomTrans, sc.trans, sizeof(l->roomTrans)); /* the water's plane is fixed in the room */
@@ -933,7 +908,7 @@ static void params(SceneParams* p) {
     int keep = sceneContrastKeep();
     uint32_t rangeNow = hwVSyncCount();
     if (!keep || sc.rangeRoomId != sc.sunRoomId || sc.rangePlace != sc.place || rangeNow - sc.rangeVblank > RANGE_GAP) {
-        sc.rangeValid = 0;
+        sc.range.valid = 0;
         sc.rangeGen++;
         sc.rangeSeq = sc.rangeApplied = 0;
         memset(sc.rangeRing, 0, sizeof(sc.rangeRing));
@@ -950,16 +925,16 @@ static void params(SceneParams* p) {
             sc.rangeApplied = turn; /* (after the fetch: a measure at or under it is refused as late) */
             if (sc.rangeRing[turn % RANGE_RING].have) {
                 sc.rangeRing[turn % RANGE_RING].have = 0;
-                rangeApply(sc.rangeRing[turn % RANGE_RING].ends, sc.rangeRing[turn % RANGE_RING].used);
+                rangeApply(sc.rangeRing[turn % RANGE_RING].measured, sc.rangeRing[turn % RANGE_RING].used);
             }
         }
-        if (sc.rangeValid) {
+        if (sc.range.valid) {
             float share = keepShare[keep];
             l->rangeOn = 1;
-            l->rangeMiddle = sc.rangeMiddle;
-            l->rangeTarget = sc.rangeMiddle + share * (sc.rangeTarget - sc.rangeMiddle);
-            l->rangeDark = 1.0f + share * (sc.rangeDark - 1.0f);
-            l->rangeBright = 1.0f + share * (sc.rangeBright - 1.0f);
+            l->rangeMiddle = sc.range.middle;
+            l->rangeTarget = sc.range.middle + share * (sc.range.target - sc.range.middle);
+            l->rangeDark = 1.0f + share * (sc.range.dark - 1.0f);
+            l->rangeBright = 1.0f + share * (sc.range.bright - 1.0f);
         }
     }
     l->shafts = shaftAmount[shafts] * sc.shaftsTimes;
@@ -1155,11 +1130,14 @@ void pcSceneView(const short rotation[3][3], const int translation[3], int scree
     sc.centerX = (float)centerX;
     sc.centerY = (float)centerY;
     sc.viewGiven = 1;
+    room = sceneRoom(room, sc.sunRoomId, sc.sunSet, &sc.roomLoaded);
     if (!sc.sunSet || room != sc.sunRoomId) {
         sc.sunRoomId = room;
         setSun();
     }
 }
+
+void pcSceneLoaded(void) { sc.roomLoaded = 1; }
 
 void pcSceneDepth(const void* mainOt, int mainCount, const void* groundOt, int groundCount, int zPerSlot,
                   const void* uiTag, int focusZ, int pictureSlot) {
@@ -1284,13 +1262,17 @@ static void walkStart(void) {
  * the nearest of it: a flat picture is then sharp and clear all over, and a
  * view past a ledge focuses on the ledge. Rooms with anything at or before
  * the point (the floor under the camera's target, in every walked room) are
- * as before, and the two meet without a step. */
-static void focusOnNearest(const SceneDepths* all) {
+ * as before, and the two meet without a step. In a painted view only what is
+ * in its picture counts (scene_span.h sceneFocus): something nearer beside it
+ * or off the screen, as the crane of Dazil's dig (field 39), would put the
+ * painting out of focus (xg-2vsas). painting: this scene's (paintedView). */
+static void focusOnNearest(const SceneDepths* all, const SceneSpan* span, int painting) {
     sc.focusRaised = 0;
-    sc.lookAtZ = sc.focusZ;
-    if (sc.place != PC_SCENE_FIELD || sc.focusCentre || sc.focusZ <= 0 || sc.lookAtOnly) return;
-    sc.focusRaised = all->nearest > (float)sc.focusZ ? sc.focusZ : 0;
-    if (sc.focusRaised) sc.focusZ = (int)(all->nearest + 0.5f);
+    if (sc.place != PC_SCENE_FIELD || sc.focusCentre || sc.lookAtZ <= 0 || sc.lookAtOnly) return;
+    float focus = sceneFocus(span, painting, all->nearest, (float)sc.lookAtZ);
+    if (focus <= (float)sc.lookAtZ) return;
+    sc.focusRaised = sc.lookAtZ;
+    sc.focusZ = (int)(focus + 0.5f);
 }
 
 /* A painted view narrower than the wide frame (xg-omkz): as its shot starts,
@@ -1365,18 +1347,33 @@ static int edgeWithin(const float* a, const float* b, float y0, float y1, float 
     return 1;
 }
 
-static void coverPainting(const SceneSpan* span) {
+/* The 4:3 picture's place in the wide frame. */
+static SceneArea narrowPicture(void) {
+    float x = (float)(sc.frameWideRect.x0 + sc.frameInset), y = (float)(sc.frameWideRect.y0 + sc.frameInsetY);
+    return (SceneArea){x, y, x + (float)(sc.frameNarrow.x1 - sc.frameNarrow.x0 + 1),
+                       y + (float)(sc.frameNarrow.y1 - sc.frameNarrow.y0 + 1)};
+}
+
+/* What this scene is (scenePainted), asked once as it ends and before its
+ * focus and its scale, which depend on it. A frame that is not wide has none
+ * of its picture measured and is no painted view; sc.painting then stays the
+ * last wide scene's, for the next one. */
+static int paintedView(const SceneSpan* span) {
+    if (!sc.frameWide) return SCENE_NOT_PAINTED;
+    int shot = sc.place == PC_SCENE_FIELD && sc.scripted && !sc.focusCentre && sc.lookAtZ > 0;
+    sc.painting = shot ? scenePainted(span, narrowPicture(), (float)sc.lookAtZ, sc.painting) : SCENE_NOT_PAINTED;
+    return sc.painting;
+}
+
+static void coverPainting(const SceneSpan* span, int painting) {
     sc.cover = sc.coverHalf = 0;
     if (!sc.frameWide) return;
     float left, right;
     float x0 = (float)sc.frameWideRect.x0, x1 = (float)sc.frameWideRect.x1 + 1.0f;
     float y0 = (float)sc.frameWideRect.y0, y1 = (float)sc.frameWideRect.y1 + 1.0f;
-    float inner0 = x0 + (float)sc.frameInset, inner1 = inner0 + (float)(sc.frameNarrow.x1 - sc.frameNarrow.x0 + 1);
-    int shot = sc.place == PC_SCENE_FIELD && sc.scripted && !sc.focusCentre && sc.lookAtZ > 0;
-    float inner = y0 + (float)sc.frameInsetY;
-    SceneArea narrowArea = {inner0, inner, inner1, inner + (float)(sc.frameNarrow.y1 - sc.frameNarrow.y0 + 1)};
-    sc.painting = shot ? scenePainted(span, narrowArea, (float)sc.lookAtZ, sc.painting) : SCENE_NOT_PAINTED;
-    if (sc.painting && presentAspect(NULL, NULL) == PRESENT_ASPECT_WIDE &&
+    SceneArea narrowArea = narrowPicture();
+    float inner0 = narrowArea.x0, inner1 = narrowArea.x1;
+    if (painting && presentAspect(NULL, NULL) == PRESENT_ASPECT_WIDE &&
         edgeWithin(span->corner[0], span->corner[3], y0, y1, 1.0f, &left) &&
         edgeWithin(span->corner[2], span->corner[1], y0, y1, -1.0f, &right) && left <= inner0 && right >= inner1) {
         /* Half widths about the frame's centre, in the frame's pixels: the
@@ -1424,8 +1421,10 @@ static void finish(int reached) {
     SceneDepths all;
     SceneSpan span;
     gp0SceneSpan(&all, &span);
-    focusOnNearest(&all);
-    coverPainting(&span);
+    sc.lookAtZ = sc.focusZ;
+    int painting = paintedView(&span);
+    focusOnNearest(&all, &span, painting);
+    coverPainting(&span, painting);
     SceneParams p;
     params(&p);
     p.measureFocus = sc.focusCentre;
@@ -1455,9 +1454,9 @@ static void finish(int reached) {
                    p.dof.figures, hwVSyncCount());
         if (p.dof.tilt > 0) gpuLog("scene: %u tilt-shift %.1f, %d rows not shown", sc.scenes, p.dof.tilt, p.dof.tiltHidden);
         if (p.light.on)
-            gpuLog("scene: %u light top %.2f shade %.2f bounce %.2f glow %.2f fog %.2f grade %.2f up %.3f %.3f %.3f screen %.0f figures %d",
+            gpuLog("scene: %u light top %.2f shade %.2f bounce %.2f glow %.2f fog %.2f grade %.2f up %.3f %.3f %.3f screen %.0f figures %d room %d",
                    sc.scenes, p.light.top, p.light.shade, p.light.bounce, p.light.glow, p.light.fogMost, p.light.grade,
-                   p.light.up[0], p.light.up[1], p.light.up[2], p.light.screenZ, p.light.figures);
+                   p.light.up[0], p.light.up[1], p.light.up[2], p.light.screenZ, p.light.figures, sc.sunRoomId);
         if (p.light.shafts > 0) gpuLog("scene: %u light shafts %.2f time %.2f", sc.scenes, p.light.shafts, p.light.shaftTime);
         if (p.light.matte > 0 || p.light.grain > 0)
             gpuLog("scene: %u film matte %.2f grain %.3f", sc.scenes, p.light.matte, p.light.grain);

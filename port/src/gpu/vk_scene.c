@@ -1013,7 +1013,8 @@ static int32_t lightBlock(FrameCtx* ctx, const LightParams* p) {
     rg[12] = p->sheen; rg[13] = p->glints; rg[14] = p->glintDensity; rg[15] = p->surfaceTime; /* SURFACE_SLOT */
     /* The light kept (light.comp KEEP_SLOT, xg-rgcf.5.33): the clouds' give-back and the top light's mean, which
      * the fog pass measures; 1: nothing changed. */
-    rg[16] = rg[17] = 1.0f; rg[18] = 0;
+    rg[16] = rg[17] = 1.0f;
+    rg[18] = (float)p->keepSky; /* KEEP_SLOT z: the sky keeps its colour */
     rg[19] = p->glintSea ? 1.0f : 0; /* KEEP_SLOT w: the open sea may be where nothing is drawn (water glints) */
     for (int k = 0; k < count; k++) {
         b[8 + 4 * k] = p->figure[k][0]; b[9 + 4 * k] = p->figure[k][1]; b[10 + 4 * k] = p->figure[k][2]; b[11 + 4 * k] = 0;

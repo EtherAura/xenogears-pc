@@ -1,6 +1,7 @@
 /* Scene expansion: preserve native pixels, reveal clipped geometry, isolate
  * adjacent buffers, retain capture framing, and restore the original view. */
 #include "common.h"
+#include "game/field/wide_room.h"
 #include "gpu/gpu_internal.h"
 #include "psyq.h"
 #include "system/settings.h"
@@ -12,6 +13,7 @@
 
 #include "../../../../src/main/background_render.c"
 s32 fieldMapNumber;
+s32 pcFieldWideRoom(void) { return fieldWideRoom(FIELD_WIDE_NO_ROOM, fieldMapNumber); }
 static int checks;
 #include "test/check.h"
 static uint16_t native[512 * 1024], expanded[512 * 1024], picture[2048 * 256], captured[2048 * 256];
@@ -74,6 +76,42 @@ static int backdrop(void) {
     presentSetAspectText("16:9");gpuVBlank();CHECK(!pcWideCapturedScene(512,0,320,224));
     return 0;
 }
+/* A field's sky above the PS1's top row (a panorama of one green, a blue
+ * fill above it). horizon: the panorama's lower edge; blue, green: how many
+ * of the ten extra rows show each, from the top; the rest stays as cleared. */
+static int skyRows(int horizon, int width, int height, int blue, int green) {
+    static uint16_t texels[512*224];
+    for(int i=0;i<512*224;i++)texels[i]=31<<5;
+    presentSetAspectText("16:9");presentSetExpandedVertical(1);pcWideSetMode(PC_WIDE_FIELD);display(0,216);
+    LoadImage(&(RECT){512,0,512,224},(u32*)texels);
+    DRAWENV env;SetDefDrawEnv(&env,0,0,320,224);
+    RECT clear={0,0,320,224};
+    static BackgroundPoly p;memset(&p,0,sizeof p);
+    p.m328_textureWidth=width;p.m32C_textureHeight=height;p.m334_vramX=512;p.m338_colorMode=2;p.m344_hasFills=1;
+    for(int i=0;i<16;i++){SetPolyFT4(&p.m0_ft4[i]);SetShadeTex(&p.m0_ft4[i],1);}
+    for(int i=0;i<2;i++){SetPolyF4(&p.m280_f4[i]);setRGB0(&p.m280_f4[i],0,0,248);
+        p.m280_f4[i].x1=p.m280_f4[i].x3=320;}
+    PutDrawEnv(&env);ClearImage(&clear,248,0,0);
+    OTag ot;ClearOTagR(&ot,1);computeBackgroundPoly(&p,40,horizon,0,&ot,0);DrawOTag(&ot);DrawSync(0);gpuVBlank();
+    const WideView* v=wideCurrentView();CHECK(v->wide && v->clean && v->top==10 && v->h==240 && v->m>0);
+    int across=v->w;gvkReadWide(picture,v->x,v->y,across,240);gpuReadVram(native);
+    for(int y=0;y<10;y++)for(int x=0;x<across;x++)
+        CHECK(picture[y*across+x]==(y<blue ? 31<<10 : y<blue+green ? 31<<5 : 31));
+    /* The original framing draws the same picture. */
+    presentSetExpandedVertical(0);gpuVBlank();
+    PutDrawEnv(&env);ClearImage(&clear,248,0,0);
+    ClearOTagR(&ot,1);computeBackgroundPoly(&p,40,horizon,0,&ot,0);DrawOTag(&ot);DrawSync(0);gpuReadVram(expanded);
+    for(int y=0;y<224;y++)CHECK(!memcmp(native+y*1024,expanded+y*1024,320*2));
+    return 0;
+}
+static int sky(void) {
+    CHECK(!skyRows(100,512,64,10,0));  /* the panorama lower down: the fill to the copy's top */
+    CHECK(!skyRows(61,512,64,7,3));    /* its first three rows are above the PS1's: the fill above them */
+    CHECK(!skyRows(-4,512,64,0,6));    /* the horizon above the PS1's top row: the panorama still shows there */
+    CHECK(!skyRows(-40,512,64,0,0));   /* above the copy's too: nothing */
+    CHECK(!skyRows(224,320,224,0,0));  /* a picture as big as the screen is no sky */
+    return 0;
+}
 static int narrowZoom(void) {
     wideReset();presentSetAspectText("16:9");presentSetExpandedVertical(1);
     presentSetFill(0);pcWideSetMode(PC_WIDE_FIELD);display(0,216);
@@ -103,6 +141,99 @@ static int narrowZoom(void) {
     pcWideCaptureZoom(704,256);gpuReadVram(expanded);
     CHECK(!memcmp(native,expanded,sizeof(native)));
     presentSetFill(0);
+    return 0;
+}
+void SetDrawMode(DR_MODE* p, s32 dfe, s32 dtd, s32 tpage, RECT* tw);
+/* A frame with a text window over the scene: its lines' sprites from row y,
+ * `printed` of its `lines` there yet, linked after another packet that reaches
+ * into the added rows. rule: the game's call for a window that may be parked. */
+static int textFrame(int y, int printed, int lines, int rule, uint16_t* out) {
+    static POLY_F4 other;
+    static SPRT line[4];
+    static DR_MODE mode;
+    OTag ot;
+    display(0, 216);
+    scene(0, 224, 0);
+    ClearOTagR(&ot, 1);
+    SetPolyF4(&other);
+    setRGB0(&other, 0, 248, 0);
+    setXYWH(&other, 90, -10, 20, 240);
+    AddPrim(&ot, &other);
+    const void* head = (const void*)OT_NEXT(ot);
+    for (int i = 0; i < printed; i++) {
+        SetSprt(&line[i]);
+        SetShadeTex(&line[i], 1);
+        line[i].x0 = 80; line[i].y0 = y + 14 * i;
+        line[i].w = 100; line[i].h = 13;
+        line[i].u0 = line[i].v0 = 0;
+        AddPrim(&ot, &line[i]);
+    }
+    SetDrawMode(&mode, 0, 0, GetTPage(2, 0, 512, 0), NULL);
+    AddPrim(&ot, &mode);
+    if (rule) pcWideParked(&ot, head, y, y + 14 * (lines - 1) + 13);
+    DrawOTag(&ot);
+    DrawSync(0);
+    gpuVBlank();
+    const WideView* v = wideCurrentView();
+    CHECK(v->h <= 240 && v->w <= 2048);
+    memset(out, 0, sizeof(picture));
+    if (v->wide) gvkReadWide(out, v->x, v->y, v->w, v->h);
+    return 0;
+}
+/* One place of a text: parked, the whole display copy is as without the text;
+ * else as without the rule. native VRAM never knows. */
+static int textAt(const char* what, int y, int printed, int lines, int parked, int* wrong) {
+    static uint16_t none[2048 * 256], before[2048 * 256];
+    presentSetExpandedVertical(1);
+    CHECK(!textFrame(y, 0, lines, 0, none));
+    const WideView* v = wideCurrentView();
+    CHECK(v->wide && v->top == 10 && v->bottom == 14 && v->h == 240);
+    CHECK(!textFrame(y, printed, lines, 0, before));
+    int last = y + 14 * (printed - 1) + 13;
+    CHECK((memcmp(before, none, sizeof(none)) != 0) == (last > -10 && y < 230)); /* it reaches the copy */
+    gpuReadVram(native);
+    CHECK(!textFrame(y, printed, lines, 1, picture));
+    if (memcmp(picture, parked ? none : before, sizeof(picture)) != 0) {
+        fprintf(stderr, "text %s, row %d, %d of %d lines: %s\n", what, y, printed, lines,
+                parked ? "shown in the added rows" : "not as before");
+        ++*wrong;
+    }
+    gpuReadVram(expanded);
+    CHECK(!memcmp(native, expanded, sizeof(native)));
+    /* The original framing: the same VRAM, and the rule changes nothing. */
+    presentSetExpandedVertical(0);
+    CHECK(!textFrame(y, printed, lines, 0, before));
+    CHECK(wideCurrentView()->top == 0);
+    CHECK(!textFrame(y, printed, lines, 1, picture));
+    CHECK(!memcmp(picture, before, sizeof(picture)));
+    gpuReadVram(expanded);
+    CHECK(!memcmp(native, expanded, sizeof(native)));
+    return 0;
+}
+static int parkedText(void) {
+    static uint16_t texels[128 * 16];
+    int wrong = 0;
+    for (int i = 0; i < 128 * 16; i++) texels[i] = 0x7FFF;
+    pcWideSetMode(PC_WIDE_FIELD);
+    display(0, 216);
+    LoadImage(&(RECT){512, 0, 128, 16}, (u32*)texels);
+    static const char* aspects[] = {"4:3tv", "16:9", "21:9"};
+    for (int a = 0; a < 3; a++) {
+        CHECK(presentSetAspectText(aspects[a]));
+        CHECK(!textAt("above", -16, 1, 1, 1, &wrong));
+        CHECK(!textAt("above", -30, 2, 2, 1, &wrong));
+        CHECK(!textAt("below", 216, 1, 1, 1, &wrong));
+        CHECK(!textAt("below", 217, 1, 2, 1, &wrong));
+        CHECK(!textAt("partly above", -14, 2, 2, 0, &wrong)); /* its first line is outside, its second inside */
+        CHECK(!textAt("partly below", 203, 2, 2, 0, &wrong));
+        CHECK(!textAt("partly above, printing", -14, 1, 2, 0, &wrong));
+        CHECK(!textAt("inside", 100, 1, 1, 0, &wrong));
+    }
+    /* Moving in from above, then out below, a few rows a frame: seen from its first row inside to its last. */
+    CHECK(presentSetAspectText("16:9"));
+    for (int y = -17; y <= -9; y++) CHECK(!textAt("moving in", y, 1, 1, y + 13 <= 0, &wrong));
+    for (int y = 212; y <= 219; y++) CHECK(!textAt("moving out", y, 1, 1, y >= 216, &wrong));
+    CHECK(wrong == 0);
     return 0;
 }
 int main(int argc, char **argv) {
@@ -432,6 +563,8 @@ int main(int argc, char **argv) {
         CHECK(wideCurrentView()->top == 0);
     }
     CHECK(!backdrop());
+    CHECK(!sky());
+    CHECK(!parkedText());
     CHECK(!narrowZoom());
     gpuShutdown();
     SDL_Quit();

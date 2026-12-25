@@ -202,6 +202,14 @@ const char* pcWideOptOut(int kind, int id);
 #define PC_WIDE_TEX_L 0x100
 #define PC_WIDE_TEX_R 0x200
 void pcWideFlags(void* prim, unsigned int flags);
+/* Expanded vertical framing: what the game parks outside its own picture (a
+ * text window it keeps above the top row) stays unseen in the added rows.
+ * The packets linked to ot[0] since `head` (what ot[0] linked to before) are
+ * one thing, resting in the frame's rows top..bottom-1. When that and every
+ * packet lie wholly above the rows the original shows, or wholly below them,
+ * all of it is left out of the display copy (PC_WIDE_NATIVE_ONLY); with any
+ * part inside, all of it stays as it is. Call it each frame, after pcWidePrim. */
+void pcWideParked(const void* ot, const void* head, int top, int bottom);
 void pcWidePrim(void* prim, int dx, unsigned int flags);
 void pcWidePrimTex(void* prim, int dx, unsigned int flags, int texDx);
 void pcWidePrimTex2D(void* prim, int dx, unsigned int flags, int texDx, int texDy);

@@ -77,10 +77,13 @@
 #include "viewer.h"
 #include "library.h"
 #include "export_provenance.h"
+#include "export_rect.h"
+#include "facing_kept.h"
 #include "bookmark_source.h"
 #include "bookmark_words.h"
 #include "battlefx_assets.h"
 #include "sprites_catalogue.h"
+#include "zoomed_draw.h"
 #include "entity_names.h"
 #include "field_locations.h"
 #include "replace.h"
@@ -1075,22 +1078,31 @@ void stepOnce() {
 
 // ---- exports -----------------------------------------------------------------------------------------
 
-// The picture rectangle (screen units) for exports: every frame's bounds, a
-// margin of 2 sprite pixels.
-void exportRect(int* x0, int* y0, int* w, int* h) {
-    int u = xgSpriteUnits(S->sprite);
-    int ax = S->bx0, ay = S->by0, bx = S->bx1, by = S->by1;
+// The box (x0, y0, x1, y1, screen units) the exports' rectangle is made from:
+// every frame's bounds, or the stage of an ability without a party file.
+// Returns true for the stage: nothing is drawn outside it.
+bool exportBox(int box[4]) {
     if (S->entry.dir == 0x0E && !S->entry.partyFile && S->tab == TAB_ANIMS) {
-        ax = ay = 0; bx = 320; by = 224;
+        box[0] = box[1] = 0; box[2] = 320; box[3] = 224;
+        return true;
     }
-    else if (!S->haveBounds) {
-        ax = ay = -32 * u;
-        bx = by = 32 * u;
+    if (S->haveBounds) {
+        box[0] = S->bx0; box[1] = S->by0; box[2] = S->bx1; box[3] = S->by1;
+    } else {
+        int u = xgSpriteUnits(S->sprite);
+        box[0] = box[1] = -32 * u;
+        box[2] = box[3] = 32 * u;
     }
-    *x0 = (int)floor((double)ax / u) * u - 2 * u;
-    *y0 = (int)floor((double)ay / u) * u - 2 * u;
-    *w = (int)ceil((double)(bx - *x0) / u) + 2;
-    *h = (int)ceil((double)(by - *y0) / u) + 2;
+    return false;
+}
+
+// The picture rectangle (screen units) for exports: the box, a margin of 2
+// sprite pixels.
+void exportRect(int* x0, int* y0, int* w, int* h) {
+    int box[4], r[4];
+    exportBox(box);
+    xgExportRect(box, nullptr, xgSpriteUnits(S->sprite), r);
+    *x0 = r[0], *y0 = r[1], *w = r[2], *h = r[3];
 }
 
 uint32_t exportBg() {
@@ -1146,9 +1158,15 @@ std::string selectionName() {
     return S->name + s;
 }
 
+// The frame shown. An animation draws outside the held frames' box too (a jump,
+// an effect sprite): the picture shows it all.
 void exportFrame() {
-    int x0, y0, w, h;
-    exportRect(&x0, &y0, &w, &h);
+    int box[4], drawn[4], r[4];
+    bool stage = exportBox(box);
+    bool widen = S->tab == TAB_ANIMS && !stage &&
+                 xgSpritePrimBounds(S->sprite, &drawn[0], &drawn[1], &drawn[2], &drawn[3]);
+    xgExportRect(box, widen ? drawn : nullptr, xgSpriteUnits(S->sprite), r);
+    int x0 = r[0], y0 = r[1], w = r[2], h = r[3];
     std::vector<uint32_t> rgba((size_t)w * h);
     xgSpriteRaster(S->sprite, x0, y0, w, h, exportBg(), rgba.data());
     char s[32] = "";
@@ -1358,8 +1376,10 @@ void cycleAnimation(int delta) {
     int n = S->tab == TAB_ANIMS ? xgSpriteAnimationCount(S->sprite) : xgSpriteFrameCount(S->sprite);
     if (n <= 0) return;
     if (S->tab == TAB_ANIMS) {
+        int from = xgSpriteAnimationDirections(S->sprite, S->anim);
         S->anim = (S->anim + delta % n + n) % n;
-        S->dir = std::min(S->dir, std::max(0, xgSpriteAnimationDirections(S->sprite, S->anim) - 1));
+        // & (from - 1): the "anim" verb leaves dir alone, so it can be past the facings; this one is shown then.
+        S->dir = xgFacingKept(from, xgSpriteAnimationDirections(S->sprite, S->anim), S->dir & (from - 1));
     } else S->frame = (S->frame - 1 + delta % n + n) % n + 1;
     S->playing = S->loop = true;
     restart();
@@ -1705,47 +1725,30 @@ void drawPicture() {
             }
             v->setScene(x0 - m, y0 - m, x1 + m, y1 + m);
         }
-        bool snap = S->wantZoom == -3;
-        if (S->wantZoom == -2) {
-            v->fit(); // then (next frame) down to a whole multiple of the game's pixel
-            S->wantZoom = -3;
-        } else if (S->wantZoom >= 0) {
-            if (S->wantZoom == 0) {
-                v->fit();
-            } else {
-                v->setZoom(S->wantZoom * u / units);
+        drawZoomed(*v, S->wantZoom, u, units, [&] {
+            if (compare) {
+                if (!S->stockView) S->stockView.reset(new View);
+                View* c = S->stockView.get();
+                c->show(xgSpriteGpu(sp));
+                c->setWireframe(S->edges);
+                c->setBackground(IM_COL32(0, 0, 0, 255));
+                c->setInteractive(false);
+                c->setFitOnChange(false);
+                c->setKeepInArea(false);
+                if (S->haveBounds || (anim && S->haveAnimBounds)) {
+                    float m = 8.0f * units;
+                    c->setScene(S->sceneShown[0] - m, S->sceneShown[1] - m, S->sceneShown[2] + m, S->sceneShown[3] + m);
+                }
+                c->fit();
+                c->draw(viewSize); // fitted, then at the enhanced view's zoom below
+                c->setZoom(v->zoom());
+                lookLabel(N_("Stock"));
+                ImGui::SameLine(0, 4 * u);
             }
-            S->wantZoom = -1;
-        }
-        if (compare) {
-            if (!S->stockView) S->stockView.reset(new View);
-            View* c = S->stockView.get();
-            c->show(xgSpriteGpu(sp));
-            c->setWireframe(S->edges);
-            c->setBackground(IM_COL32(0, 0, 0, 255));
-            c->setInteractive(false);
-            c->setFitOnChange(false);
-            c->setKeepInArea(false);
-            if (S->haveBounds || (anim && S->haveAnimBounds)) {
-                float m = 8.0f * units;
-                c->setScene(S->sceneShown[0] - m, S->sceneShown[1] - m, S->sceneShown[2] + m, S->sceneShown[3] + m);
-            }
-            c->fit();
-            c->draw(viewSize); // fitted, then at the enhanced view's zoom below
-            c->setZoom(v->zoom());
-            lookLabel(N_("Stock"));
-            ImGui::SameLine(0, 4 * u);
-        }
-        v->draw(viewSize);
-        if (compare) lookLabel(N_("Enhanced"));
-        if (S->entry.kind == K_NPC) libraryTag(S->npcTag.c_str());
-        if (snap) {
-            float k = floorf(v->zoom() * units / u);
-            if (k >= 1) {
-                v->setZoom(k * u / units);
-            }
-            S->wantZoom = -1;
-        }
+            v->draw(viewSize);
+            if (compare) lookLabel(N_("Enhanced"));
+            if (S->entry.kind == K_NPC) libraryTag(S->npcTag.c_str());
+        });
     }
 }
 

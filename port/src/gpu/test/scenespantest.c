@@ -1,5 +1,5 @@
 /* What the polygons in a scene's picture span (scene_span.h): a painted view's
- * depths and corners, whatever is drawn beside the picture. */
+ * depths, corners and focus, whatever is drawn beside the picture. */
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -282,12 +282,63 @@ static int decision(void) {
     return 0;
 }
 
+/* The depth a scene is focused on. */
+static int focus(void) {
+    enum { AT = 4609, CRANE = 5708 };
+    /* Dazil's dig on a wide frame: the painting, and a crane beside the
+     * picture that is nearer. Sharp is the painting. */
+    SceneSpan dig = {0};
+    SceneVertex v[4];
+    quad(v, -40, 230, 470, 500, 9526);
+    v[2].z = v[3].z = 10165;
+    sceneSpanAdd(&dig, PICTURE, v, 4, SCENE_SCENERY);
+    addQuad(&dig, PICTURE, 440, 260, 600, 480, CRANE, SCENE_SCENERY);
+    CHECK(dig.nearest == 9526 && dig.farthest == 10165);
+    int painting = scenePainted(&dig, NARROW, AT, SCENE_NOT_PAINTED);
+    CHECK(painting == SCENE_PAINTED);
+    CHECK(sceneFocus(&dig, painting, CRANE, AT) == 9526);
+    CHECK(sceneFocus(&dig, SCENE_PAINTED_BEHIND, CRANE, AT) == 9526);
+    /* The crane nearer than the look-at point: the same. */
+    CHECK(sceneFocus(&dig, painting, 3000, AT) == 9526);
+    /* Nothing beside it. */
+    CHECK(sceneFocus(&dig, painting, 9526, AT) == 9526);
+
+    /* The same scene when it is no painted view: the nearest of everything. */
+    CHECK(sceneFocus(&dig, SCENE_NOT_PAINTED, CRANE, AT) == CRANE);
+    CHECK(sceneFocus(&dig, SCENE_NOT_PAINTED, 3000, AT) == AT);
+    /* A frame that is not wide: nothing of its picture is measured. */
+    SceneSpan none = {0};
+    CHECK(sceneFocus(&none, SCENE_NOT_PAINTED, CRANE, AT) == CRANE);
+
+    /* A figure in the picture nearer than the look-at point: that point. */
+    SceneSpan walker = numbers(900, 10165, 9526, 10165);
+    CHECK(sceneFocus(&walker, scenePainted(&walker, NARROW, AT, SCENE_PAINTED), 900, AT) == AT);
+    /* Bart's desert, a hair nearer than it, alone and behind its figures. */
+    for (int k = 0; k < 2; k++) {
+        SceneSpan s = {0};
+        desert(&s, DESERT);
+        if (k) desertFigures(&s);
+        painting = scenePainted(&s, NARROW, LOOK_AT, SCENE_NOT_PAINTED);
+        CHECK(painting == SCENE_PAINTED_BEHIND && sceneFocus(&s, painting, s.nearest, LOOK_AT) == LOOK_AT);
+    }
+
+    /* Everything nearer than the look-at point, or at it, and nothing drawn: that point. */
+    SceneSpan near = numbers(900, 4000, 900, 4000), at = numbers(AT, AT, AT, AT);
+    for (int kind = SCENE_NOT_PAINTED; kind <= SCENE_PAINTED_BEHIND; kind++) {
+        CHECK(sceneFocus(&near, kind, 900, AT) == AT);
+        CHECK(sceneFocus(&at, kind, AT, AT) == AT);
+        CHECK(sceneFocus(&none, kind, 0, AT) == AT);
+    }
+    return 0;
+}
+
 int main(void) {
     CHECK(screen(16, 9) == 0);
     CHECK(screen(21, 9) == 0);
     CHECK(screen(32, 9) == 0);
     CHECK(figures() == 0);
     CHECK(decision() == 0);
+    CHECK(focus() == 0);
 
     /* A frame no wider than the picture asked for, or no size asked for: all of it. */
     SceneArea frame = {0, 0, 432, ROWS}, p = scenePicture(frame, 216);

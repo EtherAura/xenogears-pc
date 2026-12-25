@@ -121,7 +121,7 @@ int safeStartSame(const SafeStartDevice* a, const SafeStartDevice* b) {
 }
 
 SafeStartPlan safeStartDecide(const SafeStartDevice* dev, const char* marker, size_t markerSize, const char* record,
-                              size_t recordSize, const char* crashed) {
+                              size_t recordSize, const char* crashed, int (*beside)(long process)) {
     SafeStartPlan p;
     memset(&p, 0, sizeof p);
     p.lastLevel = -1;
@@ -139,6 +139,10 @@ SafeStartPlan safeStartDecide(const SafeStartDevice* dev, const char* marker, si
         int read = safeStartParse(marker, markerSize, &d, &level, &process);
         if (read && !safeStartSame(&d, dev)) {
             if (base == 0) p.why = SAFE_START_OTHER;
+        } else if (read && beside != NULL && beside(process)) {
+            p.lastLevel = level;
+            p.lastProcess = process;
+            p.why = SAFE_START_BESIDE;
         } else if (read && crashed != NULL && !safeStartListed(crashed, process)) {
             p.lastLevel = level;
             p.lastProcess = process;

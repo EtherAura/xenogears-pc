@@ -57,6 +57,7 @@
 #include "rewind.h"
 #include "stateportable.h"
 #include "system.h"
+#include "wide_room_note.h"
 #include "world.h"
 #include "cores.h"
 
@@ -994,6 +995,7 @@ static void loadedHooks(uint64_t dumpFrames) {
     mouseStateLoaded();
     mouseBattleStateLoaded();
     rumbleGameStateLoaded();
+    wideRoomClear();
     spuOutputStateLoaded(dumpFrames);
     gpuStateLoaded();
     dumpStateLoaded();

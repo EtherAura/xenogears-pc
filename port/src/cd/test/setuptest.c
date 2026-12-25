@@ -441,6 +441,83 @@ static int crowdChecks(const char* root) {
     return 0;
 }
 
+/* ---- the images left out, and why ---- */
+
+/* What the folder search says of images it leaves out (cdSetupSkipped): a Xenogears image is told as one however it is
+ * damaged, and the reason for a CD_REFUSED_OTHER one never names its path, also a path longer than `why` (3 folders of
+ * 200 characters) or than the disc reader's own message (6). Each image is `size` bytes of sectors of `bytes` (a raw
+ * one's from `at` on), sector `clear` empty. The folders, root/copies/N/..., are removed afterwards. */
+static int leftOutCopyChecks(const char* root) {
+#define CUT "The image is incomplete or malformed."
+    enum { NOT_LISTED = -1 };
+    static const struct {
+        const char* name;
+        int bytes, at, clear;
+        size_t size;
+        int kind;
+        const char* why;
+    } copies[] = {
+        {"cooked cut.iso", 2048, 24, 0, 24 * 2048 + 100, CD_REFUSED_COOKED, ""},
+        {"cooked no volume.iso", 2048, 24, 16, 80 * 2048, CD_REFUSED_COOKED, ""},
+        {"m2 short.img", 2336, 16, 0, 24 * 2336, CD_REFUSED_OTHER, "Cannot read SYSTEM.CNF from the ISO directory. " CUT},
+        {"m2 cut.iso", 2336, 16, 0, 24 * 2336 + 100, CD_REFUSED_OTHER, CUT},
+        {"raw short.iso", 2352, 0, 0, 45 * 2352, CD_REFUSED_OTHER,
+         "A file-table entry extends beyond the image. Check that all .cue BINARY files are complete."},
+        {"raw cut.img", 2352, 0, 0, 80 * 2352 - 100, CD_REFUSED_OTHER, CUT},
+        {"raw cut.bin", 2352, 0, 0, 80 * 2352 - 100, NOT_LISTED, ""},
+        {"foreign cut.iso", 2352, 0, 23, 80 * 2352 - 100, CD_REFUSED_FOREIGN, ""},
+    };
+    enum { COPIES = sizeof copies / sizeof copies[0] };
+#ifdef __linux__
+    enum { DEEP = 6 };
+#else
+    enum { DEEP = 0 }; /* (a path this long is refused) */
+#endif
+    static CdSetupImage found[2];
+    char dir[4000], path[4096], line[1024], want[1024];
+    for (int levels = 0; levels <= DEEP; levels += 3) {
+        size_t n = (size_t)snprintf(dir, sizeof dir, "%s/copies/%d", root, levels);
+        for (int i = 0; i < levels; i++) n += (size_t)snprintf(dir + n, sizeof dir - n, "/%0200d", i);
+        CHECK(SDL_CreateDirectory(dir));
+        for (int i = 0; i < COPIES; i++) {
+            fixture(1, 0);
+            memset(sector(copies[i].clear), 0, 2048);
+            for (int s = 0; s < 80; s++)
+                memmove(image + s * copies[i].bytes, image + s * 2352 + copies[i].at, (size_t)copies[i].bytes);
+            snprintf(path, sizeof path, "%s/%s", dir, copies[i].name); CHECK(save(path, copies[i].size));
+        }
+        const CdSetupSkip* skip = NULL;
+        int more = -1;
+        EXPECT(cdSetupFindImages(dir, found, 2) == 0);
+        int skips = cdSetupSkipped(&skip, &more), wanted = 0;
+        for (int i = 0; i < COPIES; i++) {
+            int times = 0, listed = copies[i].kind != NOT_LISTED;
+            wanted += listed;
+            snprintf(path, sizeof path, "%s/%s", dir, copies[i].name);
+            for (int k = 0; k < skips; k++) {
+                if (strcmp(skip[k].path, path) != 0) continue;
+                times++;
+                EXPECTF(skip[k].kind == copies[i].kind && !strcmp(skip[k].why, copies[i].why),
+                        "%d folders down, %s: kind %d, \"%s\"", levels, copies[i].name, skip[k].kind, skip[k].why);
+                if (copies[i].kind != CD_REFUSED_OTHER) continue;
+                cdSetupSkipLine(skip[k].path, skip[k].kind, skip[k].why, line, sizeof line);
+                snprintf(want, sizeof want, "%s: %s", copies[i].name, copies[i].why);
+                EXPECTF(!strcmp(line, want), "%d folders down: \"%s\"", levels, line);
+            }
+            EXPECTF(times == listed, "%d folders down, %s: listed %d times", levels, copies[i].name, times);
+            CHECK(SDL_RemovePath(path));
+        }
+        EXPECTF(skips == wanted && more == 0, "%d folders down: %d listed, %d more", levels, skips, more);
+        for (int i = 0; i < levels + 2; i++) { /* up to root/copies */
+            CHECK(SDL_RemovePath(dir));
+            *strrchr(dir, '/') = '\0';
+        }
+    }
+    CHECK(failures == 0); /* (after all of them, so that one run names every wrong one) */
+    return 0;
+#undef CUT
+}
+
 /* The drive's functions swap.c would want (not used here). */
 int cdChangeDisc(const char* p) { (void)p; return 1; }
 int cdInsertDisc(const char* p) { (void)p; return 1; }
@@ -630,6 +707,7 @@ int main(int argc, char** argv) {
         if (strstr(skip[i].path, "cookedcue/cooked.cue")) besideCue++;
     }
     CHECK(skips == 0 && more == 0 && besideIso == 0 && besideCue == 0);
+    if (leftOutCopyChecks(root) != 0) return 1;
 
     /* A .chd or .pbp its reader refused is listed as other, with the reader's reason, in a folder without sheets
      * and beside a cue sheet alike: root/containers/sheetless/bad.chd and root/containers/withcue/{good.cue +

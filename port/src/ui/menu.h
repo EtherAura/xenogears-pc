@@ -217,6 +217,7 @@ void discQuestionOpened();
 bool drawDiscQuestion();
 // states.cpp: the Saves section's save states group (system/savestate.h).
 void statesSection();
+void statesOpened(); // the menu opened: no box, question or line of an earlier visit, the slots read again
 // A modal popup on the game's message box (game mode) or in the middle:
 // call right before its BeginPopupModal, then modalStyleEnd() after its
 // EndPopup (or after the Begin when it is not open); and skin::frameWindow(true)

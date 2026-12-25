@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Exercise menu.cpp's footer labels and the first-launch wizard's Back action.
+"""Exercise menu.cpp's footer labels, the first-launch wizard's Back action and
+shaders.cpp's keys back to the menu.
 
-Compile the real menu with its configured UI flags, as in test_field_speed_ui.
+Compile the real files with their configured UI flags, as in test_field_speed_ui.
 Link only the reached sections and provide explicit stubs for their dependencies.
 """
 
@@ -65,6 +66,11 @@ static const char enterId[] = @ENTER_ID@, escId[] = @ESC_ID@;
 // With wordKey, Circle's key is Left Shift, words SDL names in English: its
 // name in the sense "key" (fr.po's, @WORD_TEXT@), as buttonKeyName looks it up.
 static bool wordKey;
+// With boundMoves the pad has the four directions, with fr.po's names; with
+// overlongMove, Up's is OVERLONG, letters of two bytes.
+static bool boundMoves, overlongMove;
+#define LONG8 "ЖЖЖЖЖЖЖЖ"
+static const char OVERLONG[] = LONG8 LONG8 LONG8 LONG8 LONG8 LONG8 LONG8 LONG8;
 static int padLookups;
 
 namespace ImGui {
@@ -93,6 +99,10 @@ const char* padActionLabel(const char* button) {
     if (!strcmp(button, "cross")) return "Circle";
     if (!strcmp(button, "square")) return boundReset ? "Options" : "";
     if (!strcmp(button, "l1")) return "LB";
+    if (boundMoves && !strcmp(button, "up")) return "D-pad up";
+    if (boundMoves && !strcmp(button, "down")) return "D-pad down";
+    if (boundMoves && !strcmp(button, "left")) return "D-pad left";
+    if (boundMoves && !strcmp(button, "right")) return "D-pad right";
     return nullptr;
 }
 const char* l10nText(const char* english) {
@@ -115,6 +125,10 @@ const char* l10nTextIn(const char* context, const char* english) {
     if (!strcmp(english, "Circle")) return "Rond";
     if (!strcmp(english, "Options")) return "Bouton options";
     if (squareTranslation && !strcmp(english, "Square")) return "Carré";
+    if (!strcmp(english, "D-pad up")) return overlongMove ? OVERLONG : "Croix directionnelle haut";
+    if (!strcmp(english, "D-pad down")) return "Croix directionnelle bas";
+    if (!strcmp(english, "D-pad left")) return "Croix directionnelle gauche";
+    if (!strcmp(english, "D-pad right")) return "Croix directionnelle droite";
     return english;
 }
 const char* padButtonName(int button) {
@@ -149,6 +163,12 @@ static void expect(const char* what, bool ok) {
     failures += !ok;
 }
 
+// `cut` is the start of `whole`, shorter, and ends between two characters.
+static bool wholeCut(const char* cut, const char* whole) {
+    const size_t n = strlen(cut);
+    return n > 0 && n < strlen(whole) && !strncmp(cut, whole, n) && (whole[n] & 0xC0) != 0x80;
+}
+
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     using namespace menu;
@@ -178,12 +198,30 @@ int main() {
     translated = true;
     noDisc = false;
     labels = legend();
-    expect("disc-loaded choose", labels.choose, "Back");
-    expect("disc-loaded reset", resetText(), "Options");
+    expect("disc-loaded choose", labels.choose, "Bouton retour");
+    expect("disc-loaded back", labels.back, "Rond");
+    expect("disc-loaded reset", resetText(), "Bouton options");
+    translated = false;
+    labels = legend();
+    expect("English disc-loaded choose", labels.choose, "Back");
+    expect("English disc-loaded back", labels.back, "Circle");
+    expect("English disc-loaded reset", resetText(), "Options");
+    translated = true;
     noDisc = true;
     st.setup = false;
     labels = legend();
-    expect("outside setup choose", labels.choose, "Back");
+    expect("outside setup choose", labels.choose, "Bouton retour");
+    expect("outside setup back", labels.back, "Rond");
+    // The four directions' names in one piece, whole; one too long for the
+    // piece is cut between characters.
+    boundMoves = true;
+    labels = legend();
+    expect("four long direction names", labels.move,
+           "Croix directionnelle hautCroix directionnelle basCroix directionnelle gaucheCroix directionnelle droite");
+    overlongMove = true;
+    expect("overlong direction name cut at a whole character", wholeCut(legend().move, OVERLONG));
+    overlongMove = false;
+    boundMoves = false;
     st.setup = true;
 
     padLookups = 0;
@@ -317,6 +355,90 @@ int main() {
 }
 '''
 
+# shaders.cpp's keys that bring the menu back from the picture (backKeysText).
+SHADERS_PROBE = r'''
+#include "@SHADERS@"
+
+static bool nativeSkin, translated = true;
+static const char* cancelLabel = "Circle"; // the cancel button's; null: no controller
+static const char* cancelText = "Rond";    // its name in the catalog
+static int padLookups;
+
+namespace skin {
+bool native() { return nativeSkin; }
+const char* actionGlyph(const char* button) { return !strcmp(button, "cross") ? "glyph-cross" : "glyph-other"; }
+}
+extern "C" {
+const char* padCancelButton() { return "cross"; }
+const char* padActionLabel(const char* button) { return !strcmp(button, "cross") ? cancelLabel : "Other"; }
+const char* l10nText(const char* english) {
+    if (translated && !strcmp(english, @ESC_ID@)) return @ESC_TEXT@;
+    const char* context = strchr(english, '\004');
+    return context != nullptr ? context + 1 : english;
+}
+const char* l10nTextIn(const char* context, const char* english) {
+    if (strcmp(context, "pad")) return english;
+    ++padLookups;
+    return translated && !strcmp(english, "Circle") ? cancelText : english;
+}
+}
+
+static int failures;
+static void expect(const char* what, const char* actual, const char* expected) {
+    const bool ok = !strcmp(actual, expected);
+    printf("%s %s: %s (expected %s)\n", ok ? "ok" : "FAIL", what, actual, expected);
+    failures += !ok;
+}
+
+#define LONG8 "ЖЖЖЖЖЖЖЖ"
+
+int main() {
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    using namespace menu;
+    expect("picture back keys", backKeysText(), "Rond/" @ESC_TEXT@);
+    // A name longer than any built-in catalog's (a player's own) stays whole.
+    cancelText = "x" LONG8 LONG8 LONG8 LONG8 LONG8 LONG8 LONG8 LONG8;
+    expect("picture back keys with a long name", backKeysText(),
+           "x" LONG8 LONG8 LONG8 LONG8 LONG8 LONG8 LONG8 LONG8 "/" @ESC_TEXT@);
+    cancelText = "Rond";
+    cancelLabel = nullptr;
+    padLookups = 0;
+    expect("picture back keys without a controller", backKeysText(), @ESC_TEXT@);
+    expect("picture back keys without a controller skip pad translation", padLookups ? "lookup" : "none", "none");
+
+    translated = false;
+    expect("English picture back keys without a controller", backKeysText(), "Esc");
+    cancelLabel = "Circle";
+    expect("English picture back keys", backKeysText(), "Circle/Esc");
+
+    translated = true;
+    nativeSkin = true;
+    padLookups = 0;
+    expect("native picture back keys", backKeysText(), "glyph-cross/" @ESC_TEXT@);
+    expect("native picture back keys skip pad translation", padLookups ? "lookup" : "none", "none");
+    return failures != 0;
+}
+'''
+
+
+def run_probe(build: Path, scratch: str, source: Path, probe: str) -> int:
+    """Compile a probe that includes `source` with that file's own UI flags,
+    drop the sections it does not reach, run it: its exit status."""
+    compiler, _ = fx.statement(build, "ui", source)
+    code = Path(scratch) / f"{source.stem}_probe.cpp"
+    code.write_text(probe, encoding="utf-8")
+    exe = code.with_suffix("")
+    compiled = fx.run([fx.ROOT / "tools/yield.sh", *compiler, *fx.EXTRA_FLAGS,
+                       code, "-Wl,--gc-sections", "-o", exe], 900, cwd=build,
+                      env={**os.environ, "TMPDIR": scratch})
+    if compiled.returncode:
+        raise fx.Broken(compiled.stdout + compiled.stderr)
+    result = fx.run([fx.ROOT / "tools/yield.sh", exe], 30, cwd=scratch)
+    print(result.stdout, end="")
+    if result.stderr:
+        print(result.stderr, end="")
+    return result.returncode
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -334,9 +456,8 @@ def main():
         enter_text = key_text_of(menu, "Enter")
         esc_text = key_text_of(menu, "Esc")
         word_text = key_text_of(SECTIONS, "Left Shift")
-        compiler, _ = fx.statement(build, "ui", menu)
+        shaders = fx.UI / "shaders.cpp"
         with TemporaryDirectory(prefix="setup-footer-", dir=build) as scratch:
-            source = Path(scratch) / "probe.cpp"
             probe = (PROBE.replace("@MENU@", menu.as_posix())
                      .replace("@KEY_ID@", l10n.c_string(DELETE_KEY))
                      .replace("@KEY_TEXT@", l10n.c_string(key_text))
@@ -345,18 +466,12 @@ def main():
                      .replace("@ESC_ID@", l10n.c_string(ESC_KEY))
                      .replace("@ESC_TEXT@", l10n.c_string(esc_text))
                      .replace("@WORD_TEXT@", l10n.c_string(word_text)))
-            source.write_text(probe, encoding="utf-8")
-            exe = source.with_suffix("")
-            compiled = fx.run([fx.ROOT / "tools/yield.sh", *compiler, *fx.EXTRA_FLAGS,
-                               source, "-Wl,--gc-sections", "-o", exe], 900, cwd=build,
-                              env={**os.environ, "TMPDIR": scratch})
-            if compiled.returncode:
-                raise fx.Broken(compiled.stdout + compiled.stderr)
-            result = fx.run([fx.ROOT / "tools/yield.sh", exe], 30, cwd=scratch)
-            print(result.stdout, end="")
-            if result.stderr:
-                print(result.stderr, end="")
-            return result.returncode
+            shaders_probe = (SHADERS_PROBE.replace("@SHADERS@", shaders.as_posix())
+                             .replace("@ESC_ID@", l10n.c_string(ESC_KEY))
+                             .replace("@ESC_TEXT@", l10n.c_string(esc_text)))
+            results = [run_probe(build, scratch, menu, probe),
+                       run_probe(build, scratch, shaders, shaders_probe)]
+            return next((code for code in results if code), 0)
     except (OSError, fx.Broken) as error:
         print(f"Fixture error: {error}")
         return 2

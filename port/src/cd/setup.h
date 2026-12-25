@@ -81,10 +81,11 @@ typedef struct CdPlaylist {
     CdImageInfo info[2];
 } CdPlaylist;
 /* The images the most recent cdSetupFindImages left out with a reason, for
- * the setup screen: an .iso/.img in a folder without cue sheets that
- * cdRefusedImageKind tells apart (kind CD_REFUSED_COOKED, _FOREIGN or
- * _UNREADABLE), and a .chd/.pbp its reader refused (kind CD_REFUSED_OTHER, its
- * reader's reason in `why`); never a .bin (a BIOS is one). Each path once, at
+ * the setup screen: an .iso/.img in a folder without cue sheets, with its kind
+ * (cdRefusedImageKind; for CD_REFUSED_OTHER, a damaged Xenogears image, the
+ * verifier's reason in `why`, which does not name the path), and a .chd/.pbp
+ * its reader refused (kind CD_REFUSED_OTHER, its reader's reason in `why`);
+ * never a .bin (a BIOS is one). Each path once, at
  * most CD_SETUP_SKIP_MAX; `more` gets how many more were left out. Cleared by
  * each cdSetupFindImages call; cdSetupFindTextImages and cdSetupDiscover leave
  * it as it is. Returns how many are in *out. */

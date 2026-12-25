@@ -54,4 +54,19 @@ static int fieldNoSea(int field) {
     return 0;
 }
 
+/* Of the outdoor fields, those that show one painted view of the place, all
+ * of it at the focus: nothing in them is far, so their sky is told by its
+ * colours alone (light.comp skyKept, xg-rgcf.5.34). Found by looking at every
+ * outdoor field's depth. */
+static const unsigned short paintedFields[] = {
+    39, 73,
+};
+
+/* Whether field `field` is a painted view (a search of the list). */
+static int fieldPainted(int field) {
+    for (int i = 0; i < (int)(sizeof(paintedFields) / sizeof(paintedFields[0])); i++)
+        if (paintedFields[i] == field) return 1;
+    return 0;
+}
+
 #endif

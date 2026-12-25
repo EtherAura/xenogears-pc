@@ -21,6 +21,7 @@
 #include "bookmark_words.h"
 #include "battlefx_assets.h"
 #include "entity_names.h"
+#include "play_press.h"
 extern "C" {
 #include "cd/cd.h"
 #include "battlefx_decode.h"
@@ -192,6 +193,23 @@ void step(int ticks) {
 void seek(int frame) {
     if (play(S->anim))
         step(std::clamp(frame, 0, LIMIT));
+}
+// Nothing more to play: the last tick, or the sprite's heap is full.
+bool spent() {
+    XgSpriteState state{};
+    if (S->sprite)
+        xgSpriteGetState(S->sprite, &state);
+    return xgTicksSpent(S->frame, LIMIT, state.heapFull);
+}
+// Play or Pause pressed: the transport's button, the focused view's and the
+// toggle verb. A spent effect starts over (xg-gtcyo).
+void pressPlay() {
+    switch (xgPlayPress(S->playing, spent(), 0, S->anim)) {
+    case XG_PLAY_PAUSE: S->playing = false; break;
+    case XG_PLAY_RESTART: S->playing = play(S->anim); break;
+    default: S->playing = S->anim >= 0; break;
+    }
+    S->clock = 0;
 }
 bool select(const Item& item) {
     S->disc = S->discs[item.disc];
@@ -407,10 +425,7 @@ void draw(const Area& a) {
         S->clock -= ticks;
         if (ticks)
             step(ticks);
-        XgSpriteState state{};
-        if (S->sprite)
-            xgSpriteGetState(S->sprite, &state);
-        if (S->frame == LIMIT || state.heapFull)
+        if (spent())
             S->playing = false;
     }
     if (S->focused) {
@@ -447,7 +462,7 @@ void draw(const Area& a) {
         S->view->draw(ImVec2(ImGui::GetContentRegionAvail().x, std::max(1.f, ImGui::GetContentRegionAvail().y - transport)));
         if (S->animations > 0) {
             animationCombo();
-            if (ImGui::Button(S->playing ? tr("Pause") : tr("Play"))) { S->playing = !S->playing; S->clock = 0; }
+            if (ImGui::Button(S->playing ? tr("Pause") : tr("Play"))) pressPlay();
             ImGui::SameLine();
             if (ImGui::Button(tr("Step"))) { S->playing = false; step(1); }
             ImGui::SameLine();
@@ -521,7 +536,7 @@ void focusedView(const Area& a) {
         if (focusButton("<")) { S->playing = false; play((S->anim + S->animations - 1) % S->animations); }
         focusText("%s %d/%d", tr("Animation"), S->anim + 1, S->animations);
         if (focusButton(">")) { S->playing = false; play((S->anim + 1) % S->animations); }
-        if (focusButton(S->playing ? "Pause" : "Play")) { S->playing = !S->playing; S->clock = 0; }
+        if (focusButton(S->playing ? "Pause" : "Play")) pressPlay();
         if (focusButton("Step")) { S->playing = false; step(1); }
         if (focusButton("Restart")) seek(0);
         focusText(tr("Tick %d"), S->frame);
@@ -555,8 +570,7 @@ bool fitVerb(const Args&) {
 }
 bool focused() { return S->focused; }
 bool toggleVerb(const Args&) {
-    if (S->anim >= 0) S->playing = !S->playing;
-    S->clock = 0;
+    pressPlay();
     return true;
 }
 bool sourceVerb(const Args& a) {

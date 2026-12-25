@@ -50,6 +50,7 @@
 #include "vk_internal.h"
 #include "safestart.h"
 #include "system/env.h"
+#include "system/gamecopy.h"
 
 #ifdef _WIN32
 #define processId() ((long)_getpid())
@@ -61,8 +62,10 @@
  * have no system layer. */
 const char* releaseVersion(void) __attribute__((weak));
 const char* stateImageIdText(void) __attribute__((weak));
+int gameCopyRuns(long process) __attribute__((weak)); /* (system/gamecopy.c) */
 
 #define SETUP_PRESENTS 2   /* pictures presented before the setup counts as behind */
+#define SETUP_LONGEST (180 * SDL_NS_PER_SECOND) /* a copy still in its setup after this hangs in the driver */
 #define EARLY_PRESENTS 600 /* a device lost before this many (about 10 s; a start from a disc submits its first
                               * picture after the boot, near 190 headless): the marker up again */
 
@@ -105,6 +108,14 @@ static int writeWhole(const char* path, const char* text, size_t size) {
     return 0;
 }
 
+/* Whether the marker's process is another copy of the game in its setup now, not one that hangs there. */
+static int copyBeside(long process) {
+    if (gameCopyRuns == NULL || !gameCopyRuns(process)) return 0;
+    SDL_PathInfo info;
+    SDL_Time now;
+    return !SDL_GetPathInfo(ss.marker, &info) || !SDL_GetCurrentTime(&now) || now - info.modify_time < SETUP_LONGEST;
+}
+
 int safeStartBegin(int headless) {
     memset(&ss, 0, sizeof ss);
     VkPhysicalDeviceProperties props;
@@ -126,7 +137,8 @@ int safeStartBegin(int headless) {
     size_t markerSize = 0, recordSize = 0;
     char* marker = ss.marker[0] != '\0' ? SDL_LoadFile(ss.marker, &markerSize) : NULL;
     char* record = ss.record[0] != '\0' ? SDL_LoadFile(ss.record, &recordSize) : NULL;
-    SafeStartPlan plan = safeStartDecide(&dev, marker, markerSize, record, recordSize, envText("XG_ANDROID_CRASHED"));
+    SafeStartPlan plan = safeStartDecide(&dev, marker, markerSize, record, recordSize, envText("XG_ANDROID_CRASHED"),
+                                         copyBeside);
     SDL_free(marker);
     SDL_free(record);
 
@@ -171,6 +183,10 @@ int safeStartBegin(int headless) {
             gpuLog("vulkan: the last start ended during GPU setup with another driver or app version; this one (%s) "
                    "tries the normal path", who);
             break;
+        case SAFE_START_BESIDE:
+            gpuLog("vulkan: another copy of the game prepares its graphics now (process %ld); this one starts as usual",
+                   plan.lastProcess);
+            break;
         case SAFE_START_NORMAL:
             break;
         }
@@ -194,7 +210,8 @@ int safeStartBegin(int headless) {
     if (ss.marker[0] != '\0') {
         size_t n = safeStartFormat(&dev, plan.level, processId(), ss.text, sizeof ss.text);
         ss.textSize = n;
-        ss.up = n > 0 && writeWhole(ss.marker, ss.text, n);
+        /* (another copy's marker stays that copy's: neither written over nor removed) */
+        ss.up = n > 0 && plan.why != SAFE_START_BESIDE && writeWhole(ss.marker, ss.text, n);
     }
     return plan.level;
 }

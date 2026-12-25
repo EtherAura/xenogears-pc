@@ -60,8 +60,9 @@ report.json include the selected GPU's Vulkan API version, raw driver version an
 when logged. The driver's version encoding depends on its vendor.
 
 Exit 0 when every phone passed, 1 when collection finished and a phone failed, 2 when the check
-could not run (no gcloud, no APK, the project's quota spent: TEST_QUOTA_EXCEEDED) or collection
-was incomplete, even if another phone failed.
+could not run (no gcloud, no APK, TEST_QUOTA_EXCEEDED or a failed submission) or collection
+was incomplete, even if another phone failed. For a finished matrix (gcloud status 0, 10 or 15),
+each phone's own results determine its verdict.
 """
 from __future__ import annotations
 
@@ -83,6 +84,8 @@ import android_start_check as asc  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 GCLOUD_HOME = Path.home() / ".local" / "share" / "google-cloud-sdk" / "bin"
+# gcloud finished the matrix with a pass (0), failed tests (10) or an inconclusive outcome (15).
+FINISHED_MATRIX_STATUSES = (0, 10, 15)
 # (model, Android API level): a GPU family each. Test Lab's catalog: gcloud firebase test android models list.
 DEFAULT_DEVICES = (
     ("stallion", "36"),  # Pixel 10a: Mali-G715 (Tensor G4), the GPU of GitHub #16
@@ -454,19 +457,31 @@ def submit(g: str, a: argparse.Namespace, devices: list[tuple[str, str]], expect
     # Keep the results link even if the client stops while the phones are still running.
     receipt = a.work / "gcloud.txt"
     asc.say(f"following the test in {receipt}")
-    try:
-        with receipt.open("w") as out:
-            subprocess.run(cmd, stdout=out, stderr=subprocess.STDOUT, timeout=3600)
-    except subprocess.TimeoutExpired:
-        asc.say(f"stopped waiting for Test Lab. Check {receipt} and use --results when the run finishes")
-        return None
+    with receipt.open("w") as out:
+        try:
+            result = subprocess.run(cmd, stdout=out, stderr=subprocess.STDOUT, timeout=3600)
+        except OSError as exc:
+            asc.say(f"cannot run: could not start gcloud ({exc})")
+            return None
+        except subprocess.TimeoutExpired:
+            asc.say(f"stopped waiting for Test Lab. Check {receipt} and use --results when the run finishes")
+            return None
     output = receipt.read_text(errors="replace")
     if "TEST_QUOTA_EXCEEDED" in output:
         asc.say("cannot run: the project's daily Test Lab quota is spent (TEST_QUOTA_EXCEEDED)")
         return None
     url = results_url(output)
+    tail = output.strip()[-300:]
+    if result.returncode not in FINISHED_MATRIX_STATUSES:
+        message = f"cannot run: gcloud exited with status {result.returncode}, see {receipt}"
+        if tail:
+            message += f"\n{tail}"
+        if url:
+            message += f"\nUse --results {url} to read any partial results."
+        asc.say(message)
+        return None
     if url is None:
-        asc.say(f"cannot run: gcloud gave no results ({output.strip()[-300:]})")
+        asc.say(f"cannot run: gcloud gave no results ({tail})")
         return None
     return url
 

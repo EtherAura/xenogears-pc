@@ -13,6 +13,7 @@
 #include "gte_pc.h"
 #include "gpu/gpu.h"
 #include "gpu/gpu_internal.h"
+#include "gpu/vk_internal.h" /* vk.interpolatedPictures: the replays so far */
 #include "gpu/interpolation.h"
 #include "gpu/shaderchain.h"
 #include "pack_fixture.h"
@@ -1442,11 +1443,39 @@ static int stillSame(const uint8_t* want, const char* config, const char* stage,
     return !bad;
 }
 
+/* The game's own pictures, as the 60 Hz modes show them (smoothing stands
+ * aside): the two framebuffers take turns and nothing is replayed. Every
+ * picture counts, from the first one after a stage's change. */
+static int stillWrong, stillLive;
+static int stillLivePictures(uint8_t* want, int* have, const char* config, const char* stage) {
+    uint64_t replayed = vk.interpolatedPictures;
+    CHECK(!interpolationEnabled() && gtePrecisionEnabled());
+    for (int i = 0; i < 6; i++, stillVblank++) {
+        int before, after; double alpha;
+        stillDraw();
+        CHECK(freshShot(stillVblank));
+        CHECK(!interpolationCapturing() && !interpolationPicture(&display, base + stillVblank, &before, &after, &alpha));
+        CHECK(stillMoverAt(stillMover));
+        if (!*have) { memcpy(want, picture, (size_t)pictureW * pictureH * 3); *have = 1; }
+        stillWrong += !stillSame(want, config, stage, display.y ? "of the lower framebuffer" : "of the upper framebuffer");
+    }
+    CHECK(vk.interpolatedPictures == replayed);
+    return 0;
+}
+
+/* Ticks and the frames between them, shown and not compared. */
+static int stillShow(void) {
+    for (int k = 0; k < 4; k++, stillVblank += 2) {
+        stillDraw(); CHECK(shot(stillVblank)); CHECK(shot(stillVblank + 1));
+    }
+    return 0;
+}
+
 /* Three ticks and the frame between after each. The first tick fills an empty
  * reference; every other picture must equal it (stillWrong counts those that
  * do not, so one run names every stage). */
-static int stillWrong;
 static int stillPictures(uint8_t* want, int* have, const char* config, const char* stage) {
+    if (stillLive) return stillLivePictures(want, have, config, stage);
     /* A preset or a moved canvas may have reset the pair, and two frames make
      * one: its first endpoint can repeat the native picture shown before it. */
     for (int i = 0; i < 3; i++, stillVblank += 2) { stillDraw(); CHECK(shot(stillVblank)); }
@@ -1489,12 +1518,15 @@ static int stillScene(SDL_Window* window) {
     char* savedFill = SDL_strdup(fill ? fill : "-1");
     /* The random scenes' seeds end at 0. Without subpixel geometry a ground's texels past the last
      * sampled row differ only where its next texel has another colour: the seeds that show it. */
-    static const struct { int scale, vertical, precise; unsigned seeds[7]; } configs[] = {
-        {4, 1, 1, {1, 2, 3, 4, 5, 6}}, {4, 0, 1, {0}}, {9, 1, 1, {0}}, {4, 1, 0, {7, 18}}};
+    static const struct { int scale, vertical, precise, live; unsigned seeds[7]; } configs[] = {
+        {4, 1, 1, 0, {1, 2, 3, 4, 5, 6}}, {4, 0, 1, 0, {0}}, {9, 1, 1, 0, {0}}, {4, 1, 0, 0, {7, 18}},
+        {4, 1, 1, 1, {1, 2, 3, 4, 5, 6}}, {4, 0, 1, 1, {0}}, {9, 1, 1, 1, {0}}};
     for (size_t i = 0; i < sizeof(configs) / sizeof(*configs); i++) {
         int n = configs[i].scale, vertical = configs[i].vertical;
         char config[64];
-        snprintf(config, sizeof(config), "%dx, vertical %d, subpixel geometry %d", n, vertical, configs[i].precise);
+        stillLive = configs[i].live;
+        snprintf(config, sizeof(config), "%dx, vertical %d, subpixel geometry %d%s", n, vertical, configs[i].precise,
+                 stillLive ? ", live" : "");
         base += 1000; stillVblank = 100; stillLines = 224; stillMover = STILL_MOVER_FROM;
         wideReset(); pcWideSetMode(PC_WIDE_FIELD);
         CHECK(presentSetAspectText("16:9")); presentSetExpandedVertical(vertical);
@@ -1502,11 +1534,11 @@ static int stillScene(SDL_Window* window) {
         wideVBlank(&display);
         hiresSetUpscale(n); hiresSetPrecision(configs[i].precise); hiresSetColor(HIRES_COLOR_TRUE);
         int got = gvkHiConfigure(n, HIRES_COLOR_TRUE);
-        if (got != n && n > 4) { printf("still scene: %dx does not fit this device\n", n); continue; }
+        if (got != n && n > 4) { printf("still scene%s: %dx does not fit this device\n", stillLive ? ", live" : "", n); continue; }
         CHECK(got == n);
         hiresSetSceneScale(0); hiresSetSceneMsaaExact(1); hiresSetSceneMsaa(4);
         CHECK(hiresSceneMsaaNow() == (hiresSceneMsaaSupported(4) ? 4 : 0));
-        interpolationSetEnabled(1);
+        interpolationSetEnabled(!stillLive);
         int have = 0, tinted = 0;
         CHECK(!stillPictures(want, &have, config, "before a preset"));
         /* The ordered lists rasterise the replay on its own canvas's rows and still round it apart. */
@@ -1527,11 +1559,15 @@ static int stillScene(SDL_Window* window) {
             CHECK(!stillPictures(want, &have, config, "after a preset"));
             /* Its picture takes in the pass's own last output: shown, not compared. */
             CHECK(shaderChainSetPath(XG_ROOT "/port/src/gpu/test/slang/feedback.slangp") && shaderChainPasses() == 1);
-            for (int k = 0; k < 4; k++, stillVblank += 2) {
-                stillDraw(); CHECK(shot(stillVblank)); CHECK(shot(stillVblank + 1));
-            }
+            CHECK(!stillShow());
             shaderChainSetPath(""); CHECK(shaderChainPasses() == 0);
             CHECK(!stillPictures(want, &have, config, "after a preset with feedback"));
+        }
+        if (stillLive) {
+            uint64_t replayed = vk.interpolatedPictures;
+            interpolationSetEnabled(1); CHECK(!stillShow()); CHECK(vk.interpolatedPictures > replayed);
+            interpolationSetEnabled(0);
+            CHECK(!stillPictures(want, &have, config, "after smoothing was on"));
         }
         testSetEnv("XG_TEST_HI_HEAP_PERCENT", "95");
         if (!vertical) { /* the expanded view lies on the rows a trim would take */
@@ -1540,11 +1576,14 @@ static int stillScene(SDL_Window* window) {
             gvkHiTrimWide(VRAM_H); CHECK(gvkHiWideHeight() == VRAM_H);
             CHECK(!stillPictures(want, &have, config, "after the wide rows were trimmed"));
         }
+        if (stillLive) interpolationSetEnabled(1); /* its workspace moves the canvas, which then stays there */
         testSetEnv("XG_TEST_INTERPOLATION_SPILL", "1");
         stillDraw(); CHECK(shot(stillVblank)); stillVblank += 2;
         testSetEnv("XG_TEST_INTERPOLATION_SPILL", "0");
+        if (stillLive) interpolationSetEnabled(0);
         CHECK(gvkHiWideSystem());
         CHECK(!stillPictures(want, &have, config, "with the wide canvas in system memory"));
+        CHECK(gvkHiWideSystem());
         testSetEnv("XG_TEST_HI_HEAP_PERCENT", savedFill);
         interpolationSetEnabled(0); hiresSetSceneMsaa(0); hiresSetSceneMsaaExact(0);
         CHECK(gvkHiConfigure(0, HIRES_COLOR_TRUE) == 0);

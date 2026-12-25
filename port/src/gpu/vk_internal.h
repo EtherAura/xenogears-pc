@@ -242,8 +242,6 @@ static inline int sceneLightExtent(int layer, int pixels) {
  * (RANGE_SLOT: the line that keeps it, then its ends and its middles, which
  * pass 26 writes). */
 #define LIGHT_BLOCK_BYTES ((8 + SCENE_FIGURES + 1 + 2 * SCENE_DUST + 5) * 16) /* ... the surfaces' (SURFACE_SLOT: metal sheen, water glints) and the light kept (KEEP_SLOT) */
-/* Pass 26's middles (the game's, the shown picture's) follow its ends (light.comp RANGE_SLOT + 2). */
-#define RANGE_MIDDLE_AFTER 16
 /* With ambient particles (xg-rgcf.5.10), after it: the room's frame and the
  * particles' settings (5 vec4s), a record of 3 vec4s per particle (light.comp
  * pass 20 writes them), and a 2048-bit mask per 16x16 PS1-pixel tile of the

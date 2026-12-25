@@ -394,6 +394,7 @@ system/arena.c haveMenuPicture host whether menuPicture holds the menu's picture
 system/arena.c holdMenuIntro host a match's opening hold (pcArenaHoldBattleIntro: the shatter's buffers left to draw), set only as an arena match, an extra mode or an online session boots, when states are off (savestate.c stateAvailable)
 system/arena.c keptState host the kept game's gameState for a match's start (its members, Battling's records)
 system/arena.c keyboardOn derived set from the restored session on load
+system/arena.c keyboardPlace derived set from the restored session on load
 system/arena.c menuPicture host the F1 menu's picture, captured as it closes on an arena or online match (ui/arena.cpp arenaFinishMenuFrame) for that match's opening shatter: the host's window, never the game's
 system/arena.c on host environment and settings
 system/arena.c parsed host environment (XG_ARENA_MATCH)
@@ -604,6 +605,7 @@ system/pad.c sessionWindowOpen host whether a separate session window is open no
 system/quit.c * host quitting
 system/quit_at.c * host XG_QUIT_AT (its event handled by quitAtStateIo)
 system/rewind.c * host rewind's history: captures of the game kept by the host, never in a state
+system/wide_room_note.c loadedRoom host a note of the room on screen, never in a state, cleared after a load
 system/workers.c * host helper threads for work the game thread splits into parts (the Battling between's page compares), never in a state
 system/rumble.c * host vibration devices
 system/touch.c * host live touch input and the touch pad's state (as the mouse's: never in a state)

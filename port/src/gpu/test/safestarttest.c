@@ -7,7 +7,8 @@
  * the normal path and the record forgotten for another; a marker that does
  * not read counts as this device's, at the record's level. Where the system
  * names the processes that crashed, a marker of another process was left by a
- * start that was ended, not by a crash: the record's level. */
+ * start that was ended, not by a crash: the record's level. A marker of a copy
+ * of the game that runs now is that copy's: the record's level too. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -153,7 +154,7 @@ static void sameness(void) {
 
 static SafeStartPlan decide(const char* marker, size_t markerSize, const char* record, size_t recordSize) {
     SafeStartDevice d = device();
-    return safeStartDecide(&d, marker, markerSize, record, recordSize, NULL);
+    return safeStartDecide(&d, marker, markerSize, record, recordSize, NULL, NULL);
 }
 
 /* Android's word on which processes crashed. */
@@ -164,20 +165,55 @@ static void processes(void) {
     CHECK(safeStartListed("4502", PROCESS) && safeStartListed("17,4502,9", PROCESS), "listed");
     CHECK(!safeStartListed("none", PROCESS) && !safeStartListed("", PROCESS) && !safeStartListed(NULL, PROCESS) &&
           !safeStartListed("45020,450", PROCESS) && !safeStartListed("x4502", PROCESS), "not listed");
-    SafeStartPlan p = safeStartDecide(&d, t, m, NULL, 0, "17,4502");
+    SafeStartPlan p = safeStartDecide(&d, t, m, NULL, 0, "17,4502", NULL);
     CHECK(p.level == 1 && p.why == SAFE_START_CRASHED && p.lastProcess == PROCESS && p.keep,
           "the marker's process crashed: a safe start");
-    p = safeStartDecide(&d, t, m, NULL, 0, "none");
+    p = safeStartDecide(&d, t, m, NULL, 0, "none", NULL);
     CHECK(p.level == 0 && p.why == SAFE_START_STOPPED && p.lastLevel == 0 && p.lastProcess == PROCESS && !p.keep,
           "the marker's process ended without a crash: the normal path");
-    p = safeStartDecide(&d, t, m, NULL, 0, "17");
+    p = safeStartDecide(&d, t, m, NULL, 0, "17", NULL);
     CHECK(p.level == 0 && p.why == SAFE_START_STOPPED, "another process crashed: the normal path");
     const char* rt = text(&d, 1, &r);
     t = text(&d, 1, &m);
-    p = safeStartDecide(&d, t, m, rt, r, "none");
+    p = safeStartDecide(&d, t, m, rt, r, "none", NULL);
     CHECK(p.level == 1 && p.why == SAFE_START_STOPPED && p.keep && !p.forget, "stopped at the record's level: kept");
-    p = safeStartDecide(&d, "x", 1, NULL, 0, "none");
+    p = safeStartDecide(&d, "x", 1, NULL, 0, "none", NULL);
     CHECK(p.level == 1 && p.why == SAFE_START_CRASHED, "a marker that does not read: a crash all the same");
+}
+
+static int runs(long process) {
+    return process == PROCESS;
+}
+
+static int ended(long process) {
+    (void)process;
+    return 0;
+}
+
+/* Two copies of the game started one after the other, the first still in its setup. */
+static void copies(void) {
+    SafeStartDevice d = device(), other = device();
+    other.deviceID += 1;
+    size_t m, r;
+    const char* t = text(&d, 0, &m);
+    SafeStartPlan p = safeStartDecide(&d, t, m, NULL, 0, NULL, runs);
+    CHECK(p.level == 0 && p.why == SAFE_START_BESIDE && p.lastProcess == PROCESS && !p.keep && !p.forget,
+          "the marker's copy runs: the normal path, nothing kept");
+    p = safeStartDecide(&d, t, m, NULL, 0, NULL, ended);
+    CHECK(p.level == 1 && p.why == SAFE_START_CRASHED && p.keep, "the marker's process is gone: a safe start");
+    const char* rt = text(&d, 1, &r);
+    t = text(&d, 1, &m);
+    p = safeStartDecide(&d, t, m, rt, r, NULL, runs);
+    CHECK(p.level == 1 && p.why == SAFE_START_BESIDE && p.keep && !p.forget, "beside a copy at the record's level: kept");
+    rt = text(&other, 2, &r);
+    t = text(&d, 0, &m);
+    p = safeStartDecide(&d, t, m, rt, r, NULL, runs);
+    CHECK(p.level == 0 && p.why == SAFE_START_BESIDE && p.forget, "another device's record beside a copy: forgotten");
+    t = text(&other, 0, &m);
+    p = safeStartDecide(&d, t, m, NULL, 0, NULL, runs);
+    CHECK(p.level == 0 && p.why == SAFE_START_OTHER, "a copy on another device: that device's marker");
+    p = safeStartDecide(&d, "x", 1, NULL, 0, NULL, runs);
+    CHECK(p.level == 1 && p.why == SAFE_START_CRASHED, "a marker that does not read names no process: a crash");
 }
 
 static void plans(void) {
@@ -249,6 +285,7 @@ int main(void) {
     sameness();
     plans();
     processes();
+    copies();
     if (failures) {
         fprintf(stderr, "safestarttest: %d of %d checks failed\n", failures, checks);
         return 1;

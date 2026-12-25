@@ -88,7 +88,10 @@ int cardSaveFile(const char* path, const uint8_t* data, size_t size);
  * cardFlush, which writes the game's own changes, keep an image holding the
  * game's unfinished save (__tmp_file): a save over a save adds two versions,
  * a new save one. A Restore, an import from the menu and the command line
- * (cardSaveImage) keep whatever they replace. */
+ * (cardSaveImage) keep whatever they replace. A Restore keeps the card in the
+ * slot as well when its image was removed or replaced meanwhile: it then adds
+ * up to two versions, the card and the file found in its place. Refused and
+ * tried again, it adds neither a second time while both stay the same. */
 #define CARD_BACKUPS 10
 typedef struct {
     char name[32];

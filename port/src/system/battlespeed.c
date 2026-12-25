@@ -65,8 +65,7 @@
 /* gpu/present.c: a notice (gpu.h; weak: battlespeedtest links this file without it). */
 void presentNotice(const char* fmt, ...) __attribute__((weak, format(printf, 1, 2)));
 void presentNoticeWhy(const char* why, const char* fmt, ...) __attribute__((weak, format(printf, 2, 3)));
-/* fieldspeed.c: the field's and the world map's factor, and its part of a
- * state (weak: battlespeedtest links this file without it). */
+/* fieldspeed.c: the field's and the world map's factor, and its part of a state. */
 extern int fieldSpeedChosen(void) __attribute__((weak));
 extern void fieldSpeedStoreChosen(int speed) __attribute__((weak));
 extern int fieldSpeedWanted(void) __attribute__((weak));

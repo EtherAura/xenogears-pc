@@ -57,6 +57,7 @@ static const char* section = "start";
 
 /* hw.c's and battlespeed.c's callees outside the clock. */
 int cpuTimingOn; /* (hw.c's weak data reference) */
+int16_t musicStatusFlag;
 void etcVBlank(void) {}
 void padInit(void) {}
 void padVBlank(void) {}

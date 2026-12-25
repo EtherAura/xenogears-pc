@@ -116,6 +116,7 @@ XG_FIXTURE_EXIT                   tool      int    check_deb_container.py: its f
 XG_FIXTURE_LOG                    tool      path   check_deb_container.py: its fixture's log
 XG_FIXTURE_SIGTERM                tool      flag   check_deb_container_run.py: its fixture runtime stops itself with SIGTERM
 XG_FONT_SOURCE                    tool      path   test_damage_glyph_metadata.py: the font source to read
+XG_FOUR_PART_BUILD                tool      path   gates.sh: the build of both releases, each with both engines
 XG_FPS_ADDR                       tool      int    redux_examples/fps_hook.lua: the address hooked (default PutDispEnv, US main)
 XG_FPS_QUIT_AFTER                 tool      int    redux_examples/fps_hook.lua: quit after this many seconds
 XG_FPS_WINDOW                     tool      int    redux_examples/fps_hook.lua: the averaging window
@@ -234,6 +235,7 @@ XG_SRCDATA                        tool      text   pc_srcdata.py: off takes neit
 XG_STALL_MS                       developer text   the stall guard's time in ms (system/stall.c stallSetup)
 XG_STARTUP_DONE                   handoff   flag   the startup menu was shown: a handed-over process starts straight in
 XG_STATE_ANCHOR                   developer flag   0: no anchor; a slot save waits for a safe point (on by default)
+XG_STATE_COMPAT_CASES             tool      text   gates.sh: the only cases the state-compat gate runs (us-original/disc2), apart by blanks
 XG_STATE_COMPAT_FULL              tool      int    gates.sh: the state-compat gate's most recent releases run in full
 XG_STATE_COMPAT_SAMPLE            tool      int    gates.sh: the state-compat gate's sample per configuration
 XG_STATE_COMPAT_WORK              tool      path   gates.sh: the state-compat gate's scratch

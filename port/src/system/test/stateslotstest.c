@@ -255,6 +255,47 @@ static void checkTrustedSlotNotice(const char* path) {
     CHECK(SDL_RemovePath(path));
 }
 
+/* 86400 is January 1 or 2, 1970 in every time zone. */
+static void checkDateText(void) {
+    static const char shape[] = "0000-00-00 00:00";
+    char date[32];
+
+    stateDateText(86400, date, sizeof date);
+    CHECK(strlen(date) == sizeof shape - 1);
+    CHECK(strncmp(date, "1970-01-0", 9) == 0);
+    for (size_t i = 0; i < sizeof shape - 1 && date[i] != '\0'; i++) {
+        CHECK(shape[i] == '0' ? date[i] >= '0' && date[i] <= '9' : date[i] == shape[i]);
+    }
+}
+
+/* A damaged or hand-made file's savedAt may be no date: the notice has "-" in its place. */
+static void checkImpossibleDate(int slot, const char* path) {
+    const uint8_t body[BODY_SIZE] = {1};
+    const int64_t times[] = {INT64_MAX, INT64_MIN};
+    char date[32], expected[64];
+    int previous = stateSelectedSlot();
+
+    snprintf(expected, sizeof expected, "Slot %d: No date\n-", slot);
+    stateSelectSlot(slot);
+    usablePath = path;
+    for (size_t i = 0; i < sizeof times / sizeof times[0]; i++) {
+        memset(date, 'x', sizeof date);
+        stateDateText(times[i], date, sizeof date);
+        CHECK(memcmp(date, "-", 2) == 0);
+
+        const StateHeader header = {.label = "No date", .savedAt = times[i]};
+        CHECK(!SDL_GetPathInfo(path, NULL));
+        CHECK(writeSaveWithMetadata(path, body, header));
+        lastNotice[0] = lastNoticeWhy[0] = '\0';
+        stateNoteSlot();
+        CHECK(strcmp(lastNotice, expected) == 0);
+        CHECK(lastNoticeWhy[0] == '\0');
+        CHECK(SDL_RemovePath(path));
+    }
+    usablePath = NULL;
+    stateSelectSlot(previous);
+}
+
 /* The location changed between the safe point and the save. Both views should show where it loads. */
 static void checkExactSlotNotice(int slot, const char* path, int sameBuild) {
     const uint8_t body[BODY_SIZE] = {1};
@@ -397,9 +438,12 @@ static void checkDeleteAndUndoKeptOnly(const char* slot, const char* kept, const
     CHECK(keptBytes != NULL);
 
     int serial = stateSerial();
+    lastNotice[0] = lastNoticeWhy[0] = '\0';
     dropSavePath = slot;
     CHECK(stateDeleteSlot(1) == 1);
     dropSavePath = NULL;
+    CHECK(lastNotice[0] == '\0');
+    CHECK(lastNoticeWhy[0] == '\0');
     CHECK(dropSaveCalls == 1);
     CHECK(droppedSlot == 1);
     CHECK(dropSaveFileExisted);
@@ -423,6 +467,49 @@ static void checkDeleteAndUndoKeptOnly(const char* slot, const char* kept, const
         CHECK(!SDL_GetPathInfo(aside, NULL));
     }
     SDL_free(keptBytes);
+}
+
+/* A folder with a file in it where the state's file would be: no user can delete it with one call. Only
+ * a slot's failed delete posts a notice, not the undo state's or the kept one's. */
+static void checkDeleteFailure(int slot, const char* path) {
+    char blocker[160];
+    snprintf(blocker, sizeof blocker, "%s/blocker", path);
+    CHECK(!SDL_GetPathInfo(path, NULL));
+    if (!SDL_CreateDirectory(path)) {
+        CHECK(0 && "create delete blocker directory");
+        return;
+    }
+    if (SDL_SaveFile(blocker, "x", 1)) {
+        int serial = stateSerial();
+        int calls = dropSaveCalls;
+        lastNotice[0] = lastNoticeWhy[0] = lastLog[0] = '\0';
+        SDL_ClearError();
+        dropSavePath = path;
+        CHECK(stateDeleteSlot(slot) == 0);
+        dropSavePath = NULL;
+        CHECK(dropSaveCalls == calls + 1);
+        CHECK(droppedSlot == slot);
+        CHECK(stateSerial() == serial + 1);
+        CHECK(fileIs(blocker, "x", 1));
+        if (slot >= 1 && slot <= STATE_SLOTS) {
+            char expected[64];
+            snprintf(expected, sizeof expected, "Slot %d", slot);
+            CHECK(strcmp(lastNotice, expected) == 0);
+            CHECK(strcmp(lastNoticeWhy, "The file cannot be written") == 0);
+            snprintf(expected, sizeof expected, "Cannot delete slot %d: ", slot);
+            CHECK(strncmp(lastLog, expected, strlen(expected)) == 0);
+            CHECK(strlen(lastLog) > strlen(expected)); /* (SDL's reason) */
+        } else {
+            CHECK(lastNotice[0] == '\0');
+            CHECK(lastNoticeWhy[0] == '\0');
+        }
+    } else {
+        CHECK(0 && "write delete blocker file");
+    }
+    if (SDL_GetPathInfo(blocker, NULL)) {
+        CHECK(SDL_RemovePath(blocker));
+    }
+    CHECK(SDL_RemovePath(path));
 }
 
 /* stateWrite takes the body it is given and frees it: a malloc'd copy. */
@@ -772,10 +859,15 @@ int main(void) {
     checkUndoRollback(slotA, keptA, asideA, 2);
     checkUndoRollback(slotA, keptA, asideA, 3);
     checkDeleteAndUndoKeptOnly(slotA, keptA, asideA, keptC, oldA);
+    checkDeleteFailure(4, slotD);
+    checkDeleteFailure(STATE_UNDO, undo);
+    checkDeleteFailure(STATE_REPLACED, keptD); /* (no other state is kept here) */
     checkSaveOverSlot(dir, slotB, newB, keptB, keptA, oldB, nextB);
     checkSaveOverSlotWriteFailure(dir, slotB, newB, keptB, partB, nextB, oldB, nextD);
     checkMissingAndEmptySlotInfo(4, slotD);
     checkRefusedSlotInfo(5, slotE);
+    checkDateText();
+    checkImpossibleDate(5, slotE);
     checkTrustedSlotNotice(slotF);
     checkExactSlotNotice(7, slotG, 1);
     checkExactSlotNotice(8, slotH, 0);

@@ -33,6 +33,7 @@
 #include "portrait_pack.h"
 #include "gte_pc.h"
 #include "pc_geometry.h"
+#include "pc_scene.h"
 #include "../system/ps1time.h"
 #include "pc_host.h"
 #include "pc_game.h"
@@ -1389,6 +1390,7 @@ void gpuStateIo(XgState* s) {
  * a pack movie's place in moviePackStateIo. */
 void gpuStateLoaded(void) {
     interpolationReset();
+    pcSceneLoaded();
     if (!g.ready) {
         return;
     }

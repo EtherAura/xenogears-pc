@@ -505,6 +505,19 @@ static int selectSlotMoment(const char* path, StateHeader* h, int trusted, int* 
     return 1;
 }
 
+void stateDateText(int64_t savedAt, char* out, size_t size) {
+    time_t t = (time_t)savedAt;
+    struct tm tmv;
+#ifdef _WIN32
+    int ok = localtime_s(&tmv, &t) == 0;
+#else
+    int ok = localtime_r(&t, &tmv) != NULL;
+#endif
+    if (!ok || strftime(out, size, "%Y-%m-%d %H:%M", &tmv) == 0) {
+        snprintf(out, size, "-");
+    }
+}
+
 /* The selected slot (the slot keys, pad.c): its place and when it was saved, or why it cannot load,
  * for its notice; the log has the whole. */
 static void describe(int slot) {
@@ -516,15 +529,8 @@ static void describe(int slot) {
         presentNotice(N_("Slot %d: Empty"), slot);
         return;
     }
-    time_t t = (time_t)h.savedAt;
-    struct tm tmv;
-#ifdef _WIN32
-    localtime_s(&tmv, &t);
-#else
-    localtime_r(&t, &tmv);
-#endif
     char when[32];
-    strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tmv);
+    stateDateText(h.savedAt, when, sizeof when);
     int other = memcmp(h.buildId, stateBuildId(), 16) != 0;
     int trusted = !other && trustedFile(path);
     char why[300] = "";
@@ -600,6 +606,10 @@ int stateDeleteSlot(int slot) {
         finishJob(1);
     }
     int ok = SDL_RemovePath(path);
+    if (!ok && slot >= 1 && slot <= STATE_SLOTS) {
+        stateLog("Cannot delete slot %d: %s", slot, SDL_GetError());
+        presentNoticeWhy(N_("The file cannot be written"), N_("Slot %d"), slot);
+    }
     SDL_AddAtomicInt(&serial, 1);
     return ok;
 }

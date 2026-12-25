@@ -807,6 +807,73 @@ static void testTitleTerminator(void) {
     CHECK(!strcmp(listedTitle(card, last, sizeof(last)), want));
 }
 
+/* Only 81h-9Fh and E0h-FCh lead a pair. Every other byte that is not printable
+ * ASCII is one '?' by itself: the character after it is kept, and no control
+ * byte is listed (xg-yabs7). */
+static void testTitleSingleBytes(void) {
+    static uint8_t card[CARD_SIZE];
+    static const uint8_t kana[] = {0xB1, 'A', 'B', 'C', 0x00};
+    static const uint8_t escape[] = {'A', 0x1B, '[', 'B', 0x00};
+    static const uint8_t ascii[] = {' ', '!', '}', '~', 0x00};
+    CHECK(!strcmp(listedTitle(card, kana, sizeof(kana)), "?ABC"));
+    CHECK(!strcmp(listedTitle(card, escape, sizeof(escape)), "A?[B"));
+    CHECK(!strcmp(listedTitle(card, ascii, sizeof(ascii)), " !}~"));
+    /* right before the terminator: the title still ends there */
+    static const uint8_t end[] = {'A', 0xB1, 0x00, 'X', 'Y', 0x00};
+    static const uint8_t endTwo[] = {'A', 0xB1, 0xB2, 0x00, 'X', 'Y', 0x00};
+    CHECK(!strcmp(listedTitle(card, end, sizeof(end)), "A?"));
+    CHECK(!strcmp(listedTitle(card, endTwo, sizeof(endTwo)), "A??"));
+    /* the edges: the byte, then two letters */
+    static const struct {
+        uint8_t byte;
+        const char* want;
+    } edges[] = {{0x01, "?BC"}, {0x0A, "?BC"}, {0x1F, "?BC"}, {0x7F, "?BC"}, {0x80, "?BC"}, {0x81, "?C"},
+                 {0x9F, "?C"},  {0xA0, "?BC"}, {0xA1, "?BC"}, {0xDF, "?BC"}, {0xE0, "?C"},  {0xFC, "?C"},
+                 {0xFD, "?BC"}, {0xFE, "?BC"}, {0xFF, "?BC"}};
+    for (size_t i = 0; i < sizeof(edges) / sizeof(edges[0]); i++) {
+        const uint8_t bytes[] = {edges[i].byte, 'B', 'C', 0x00};
+        int same = !strcmp(listedTitle(card, bytes, sizeof(bytes)), edges[i].want);
+        CHECK(same);
+        if (!same) printf("  title byte %02Xh, 'B', 'C': not \"%s\"\n", edges[i].byte, edges[i].want);
+    }
+}
+
+/* "No." and up to six digits is the save's number. A longer run is none: the
+ * number is 0 and the location the whole title (xg-yabs7). cards[] is put back
+ * as it was. */
+static void testSaveNumber(void) {
+    static const struct {
+        const char* title;
+        int number;
+        const char* location;
+    } cases[] = {{"XENOGEARS/No.12 Into Solaris", 12, "Into Solaris"},
+                 {"XENOGEARS/No.123456 X", 123456, "X"},
+                 {"XENOGEARS/No.1234567 X", 0, "XENOGEARS/No.1234567 X"},
+                 {"XENOGEARS/No.1234567 X  ", 0, "XENOGEARS/No.1234567 X"}, /* trailing spaces go here too */
+                 {"XENOGEARS/No.99999999999 X", 0, "XENOGEARS/No.99999999999 X"}};
+    static Card before[2];
+    static uint8_t save[CARD_BLOCK];
+    char name[32];
+    memcpy(before, cards, sizeof(before));
+    baseSave(save);
+    snprintf(name, sizeof(name), "%s0", cardGameRegion() == 'J' ? "BISLPS-01160" : "BASLUS-00664");
+    cards[0].present = 1;
+    cards[1].present = 0;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        CardGameSave list[2];
+        cardFormatImage(cards[0].data);
+        CHECK(addSave(0, name, cases[i].title, save) == 1);
+        int n = cardGameSaves(list, 2, cardGameRegion());
+        CHECK(n == 1);
+        if (n != 1) continue;
+        CHECK(!strcmp(list[0].title, cases[i].title));
+        int same = list[0].number == cases[i].number && !strcmp(list[0].location, cases[i].location);
+        CHECK(same);
+        if (!same) printf("  \"%s\": number %d, \"%s\"\n", cases[i].title, list[0].number, list[0].location);
+    }
+    memcpy(cards, before, sizeof(before));
+}
+
 /* ---- single saves, more files (xg-4ib56): built here, another game's
  * names, written to the current directory as card_savestest*. ---------- */
 
@@ -1642,6 +1709,8 @@ int main(int argc, char** argv) {
     testPack();
     testMcs();
     testTitleTerminator();
+    testTitleSingleBytes();
+    testSaveNumber();
     testMcsMultiBlock();
     testMcs54();
     testMcsMalformed();

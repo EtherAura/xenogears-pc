@@ -25,6 +25,8 @@ GameState gameState;
 BattleBss_800CCCE8 battleEntities;
 BattleBss_800CCCE8* pBattleEntities = &battleEntities;
 BattleBss_800C3EB0 battleBssBlock;
+sBattleItemList battleEffectBF;
+BattleBss_800D2CA4 D_800D2CA4;
 u8 battleCharacters[4];
 /* The battle overlay's state the attack resolution reads (b_800941A4.c). */
 u8 startBattleAttackAnimationVar0, startBattleAttackAnimationVar1, startBattleAttackAnimationVar2;
@@ -71,6 +73,10 @@ void startBattleAttackAnimationVar8_0(void);
 void startBattleAttackAnimationVar8_2(void);
 s8 startBattleAttackAnimationVar8_2Sub0(u8 chance, u8 type, u16 mask);
 void startBattleAttackAnimationVar8_2Sub1(u8 entity, u8 type, u16 flag, u8 duration);
+void rollStatusClearOnHit(void);
+void startBattleAttackAnimationVar8_5(void);
+void startBattleAttackAnimationVar8_6(void);
+void applyBattleItemToEntity(u8 target, u8 item);
 u8 canDisableAnotherPartyMember(void);
 void setStatusEffectMessage(u8 type, u16 flag);
 void postComputeAttachDone(void);
@@ -497,6 +503,104 @@ static int footStatusRolls(void) {
     after = before;
     after.m84_statusFlags2[4] = 0x14B8;
     CHECK(checkStatusRoll(9, 0x0400, &before, &after, 1, 0x1F) == 0);
+    return 0;
+}
+
+static const GameStateCharacter cureSeed = {
+    .m7A_commandEnabledBF = 0x60,
+    .m7C_statusFlags = {0xFFFF, 0x1111, 0x2222, 0x3333},
+    .m84_statusFlags2 = {0x4444, 0x5555, 0x6666, 0x7777, 0x8888, 0x9999},
+};
+
+static void setupCure(void) {
+    setup();
+    battleEntities.m0_entities[3].m0_base = cureSeed;
+    row.m1C_chance = 40;
+}
+
+static int checkCureWords(const GameStateCharacter* expected) {
+    const GameStateCharacter* t = &battleEntities.m0_entities[3].m0_base;
+    int i;
+
+    CHECK(t->m7A_commandEnabledBF == expected->m7A_commandEnabledBF);
+    for (i = 0; i < 4; i++) {
+        CHECK(t->m7C_statusFlags[i] == expected->m7C_statusFlags[i]);
+    }
+    for (i = 0; i < 6; i++) {
+        CHECK(t->m84_statusFlags2[i] == expected->m84_statusFlags2[i]);
+    }
+    return 0;
+}
+
+static int checkOnHitCure(u8 type, int roll, const GameStateCharacter* expected, u8 message) {
+    setupCure();
+    row.m1D_statusType = type;
+    row.m1E_statusMask = 0x4800;
+    nextRand = roll;
+    battleEntities.m5FC7_battleTickMain_var1 = STATUS_MESSAGE_SEED;
+    rollStatusClearOnHit();
+    CHECK(battleEntities.m5FC7_battleTickMain_var1 == message);
+    return checkCureWords(expected);
+}
+
+static int onHitCures(void) {
+    GameStateCharacter cleared = cureSeed;
+
+    /* The on-hit mask selects a lock word as well as an active word. */
+    cleared.m84_statusFlags2[1] = 0;
+    cleared.m84_statusFlags2[4] = 0;
+    CHECK(checkOnHitCure(0x6E, 140, &cleared, 0x3A) == 0);
+    CHECK(checkOnHitCure(0x6E, 141, &cureSeed, STATUS_MESSAGE_SEED) == 0);
+    CHECK(checkOnHitCure(0x6F, 140, &cureSeed, STATUS_MESSAGE_SEED) == 0);
+    return 0;
+}
+
+static int etherAndItemCures(void) {
+    GameStateCharacter cured = cureSeed;
+
+    /* Both clear command bit 0x20. Only Ether keeps bit 0x4000 in word 0. */
+    cured.m7C_statusFlags[0] = 0xC000;
+    cured.m7C_statusFlags[2] = 0;
+    cured.m7A_commandEnabledBF = 0x40;
+    setupCure();
+    row.m1D_statusType = 0xC0;
+    nextRand = 140;
+    startBattleAttackAnimationVar8_5();
+    CHECK(checkCureWords(&cured) == 0);
+
+    cured.m7C_statusFlags[0] = 0x8000;
+    setupCure();
+    battleEntities.m5518_items[7].mA.item.mA_flags = 0x3000;
+    applyBattleItemToEntity(3, 7);
+    CHECK(checkCureWords(&cured) == 0);
+
+    setupCure();
+    row.m1D_statusType = 0xC0;
+    nextRand = 141;
+    battleEntities.m5FA0_initBattleAttackStatusArray0[3] = 0xFF;
+    startBattleAttackAnimationVar8_5();
+    CHECK(battleEntities.m5FA0_initBattleAttackStatusArray0[3] == 6);
+    CHECK(checkCureWords(&cureSeed) == 0);
+    return 0;
+}
+
+static int reviveCures(void) {
+    GameStateCharacter revived = cureSeed;
+
+    /* Both revives clear the active words and leave locks and commands alone. */
+    revived.m7C_statusFlags[0] = 0;
+    revived.m7C_statusFlags[2] = 0;
+    revived.m84_statusFlags2[0] = 0;
+    revived.m84_statusFlags2[2] = 0;
+    revived.m84_statusFlags2[4] = 0;
+    setupCure();
+    startBattleAttackAnimationVar8_6();
+    CHECK(checkCureWords(&revived) == 0);
+
+    setupCure();
+    battleEntities.m5518_items[7].mA.item.mA_flags = 0x100;
+    applyBattleItemToEntity(3, 7);
+    CHECK(checkCureWords(&revived) == 0);
     return 0;
 }
 
@@ -1117,6 +1221,7 @@ static int rings(void) {
 int main(void) {
 #ifndef _WIN32
     if (defence() || footDefend() || damage() || deathblows() || gearAttacks() || statuses() || footStatusRolls() ||
+        onHitCures() || etherAndItemCures() || reviveCures() ||
         partyDisableLimits() || stockStatusDispatch() || stockStatusTimers() || speedUpExpiration() || lockedSpeedUp() ||
         footStatusExpiration() || nibbleStatusExpiration() || crits() || party() || divvy() || gears() ||
         deus() || rings()) {

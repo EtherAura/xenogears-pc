@@ -38,12 +38,13 @@ headless, on KVM) once the system has finished starting, and starts it:
   on. Not on Android 11 (THEME_SDK). Any run fails on a crash, and on the activity being made again
   in its process (a configuration change the manifest does not take), which ends an SDL app (xg-7xkb).
 
---safe-start adds, on each "game" AVD, the safe start's sequence for the first run (xg-m4i71): a start with
-XG_VK_CRASH_IN_SETUP=1, which must crash inside the GPU's setup (the switch's line, then the crash); the next
-start, which must show the crash report (Back on it starts the game), be a safe start (vk_safestart.c's "safe start:
-the last start ended during GPU setup" line) and play to its vblank; and one more, which must stay safe (its
-"kept" line) and play. Only a test build has the switch (tools/build_android.sh --updater-test; a build to hand
-out reads no test switch): on another the first start plays on, and the sequence fails.
+--safe-start adds three starts for the first run on each "game" AVD (xg-m4i71). With XG_VK_CRASH_IN_SETUP=1,
+the game must log the switch during GPU setup, then take a fatal SIGSEGV or SIGABRT in the same process.
+A relaunch or a nonzero exit status fails this step even if the signal is logged. The next start must
+show the crash report (Back on it starts the game) and be a safe start (vk_safestart.c's "safe start: the last
+start ended during GPU setup" line). The third must stay safe (its "kept" line). Both safe starts must quit at
+XG_QUIT_AT's vblank. Only a test build has the switch (tools/build_android.sh --updater-test). A release build
+ignores it, so the first start plays on and the sequence fails.
 
 --state-restore adds, on each "game" AVD of a 16 KB page image (PS16K in its system image's name), a save state
 taken and restored for the first run:
@@ -105,8 +106,9 @@ that was ignored when the check was started (nohup) stays ignored. --end-with-pa
 that runs the check and may be killed alone (PID is the script's own, $$ in a shell), ends it in the
 same way when that parent ends; without it the check goes on, as one left in the background should.
 
-Exit 0 when every start passed, 1 when one failed, 2 when the check could not run (no SDK, image,
-KVM or disc, or no AVD for --state-restore), 128 and the signal's number when one ended it.
+Exit 0 when every start passed, 1 when a start failed or the twins differed, 2 when the check could
+not run (an unreadable APK, a setup tool that could not start or timed out, no SDK, image, KVM or
+disc, or no AVD for --state-restore), 128 plus the signal's number when one ended it.
 """
 from __future__ import annotations
 
@@ -181,6 +183,7 @@ FILES_TIMEOUT = 60   # seconds for the app to make its own files folder
 PICKER_TIMEOUT = 30  # seconds for the folder picker to come up in front of a start
 PICKER_GONE = 10     # seconds for it to go after Back
 PICKER_PRESSES = 4   # Back presses at most (one may go up a folder, or close its drawer, instead)
+ENDING_LIMIT = 15    # seconds, once a signal ends the check, for all of layer_off, then for "emu kill": adb may hang
 ENV_FILE = "xenogears.env"  # the start options, read by port/android/loader/xgloader.c (readEnvFile)
 ENV_LINE_MAX = 2046  # characters of a line of it, its key and value (a longer one is refused whole)
 ENV_KEY_MAX = 127    # characters of a key
@@ -339,6 +342,16 @@ def run(cmd: list[str], timeout: float = 120, check: bool = False, **kw) -> subp
     return proc
 
 
+def setup_run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
+    """A command needed before the emulator can start."""
+    try:
+        return run(cmd, **kw)
+    except subprocess.TimeoutExpired as exc:
+        raise SetupError(f"{shlex.join(cmd)}: timed out after {exc.timeout} s") from exc
+    except OSError as exc:
+        raise SetupError(f"{shlex.join(cmd)}: {exc}") from exc
+
+
 # ---- what the logs must and must not say (pure: tools/test_android_start_check.py) ----------------
 
 LINE = re.compile(r"^\S+\s+\S+\s+(\d+)\s+(\d+)\s+([VDIWEF])\s+(.*?)\s*: (.*)$")  # logcat -v threadtime
@@ -494,16 +507,11 @@ def begin_wants(library: str) -> list[tuple[str, str]]:
             ("xenogears: entering kernelMain", "the game did not reach kernelMain")]
 
 
-def game_wants(library: str) -> list[tuple[str, str]]:
-    """What a game run must log: begin_wants, and quit_at.c's own line for the end at XG_QUIT_AT's vblank.
-    Its "xenogears: quit" is not enough: SDL's quit when Android destroyed the activity prints that
-    too (xg-7xkb)."""
-    return begin_wants(library) + [
-        ("quit at: vblank ", "the game did not play to its vblank and quit there (XG_QUIT_AT)")]
-
-
-def game_missing(log: str, library: str) -> list[str]:
-    return missing(log, game_wants(library))
+def game_missing(log: str, library: str, pids: set[int], quit_at: int) -> list[str]:
+    """A game run or safe start needs begin_wants and quit_at.c's own line for the requested vblank.
+    "xenogears: quit" alone is not enough. SDL's quit when Android destroys the activity prints it too (xg-7xkb)."""
+    lines, _ = game_lines(log, pids)  # A safe start can span the crash report's process and the game's.
+    return missing(log, begin_wants(library)) + end_problems(lines, quit_at)
 
 
 # The safe start's sequence (--safe-start, port/src/gpu/vk_safestart.c).
@@ -511,6 +519,20 @@ CRASH_SWITCH_LINE = "vulkan: XG_VK_CRASH_IN_SETUP: a crash inside GPU setup"
 SAFE_START_LINE = "vulkan: safe start: the last start ended during GPU setup"
 SAFE_KEPT_LINE = "vulkan: safe start: level 1 kept"
 REPORT_ACTIVITY = ".CrashReportActivity"  # what the app shows at the start after a crash (CrashReport.java)
+
+
+def setup_crash_problems(log: str, pids: set[int]) -> list[str]:
+    """safeStartCrashTest logs the switch before raising SIGSEGV, with abort() as a fallback."""
+    switched = set()
+    for pid, tag, msg in parse(log):
+        if pid in pids and tag == GAME_TAG and msg.startswith(CRASH_SWITCH_LINE):
+            switched.add(pid)
+        elif pid in switched and msg.startswith(("Fatal signal 11 (SIGSEGV)", "Fatal signal 6 (SIGABRT)")):
+            return []
+    if not switched:
+        return ["no XG_VK_CRASH_IN_SETUP line (a build without the test switches: "
+                "tools/build_android.sh --updater-test)"]
+    return ["no fatal SIGSEGV or SIGABRT after XG_VK_CRASH_IN_SETUP in the same process"]
 
 
 def is_report(component: str | None) -> bool:
@@ -609,13 +631,26 @@ def restore_problems(lines: list[str], path: str, vblank: int, quit_at: int) -> 
     return problems + end_problems(lines[at:], quit_at)
 
 
+def open_apk(apk: Path) -> zipfile.ZipFile:
+    try:
+        return zipfile.ZipFile(apk)
+    except (OSError, zipfile.BadZipFile, UnicodeDecodeError) as exc:
+        raise SetupError(f"{apk}: {exc}") from exc
+
+
 def twin_differences(apk: Path, twin: Path) -> list[str]:
     """TWIN_ENTRIES that are not byte for byte the same in both APKs."""
+    def entry(z: zipfile.ZipFile, name: str) -> bytes:
+        try:
+            return z.read(name)
+        except (OSError, zipfile.BadZipFile, UnicodeDecodeError, EOFError, zlib.error) as exc:
+            raise SetupError(f"{z.filename}: {name}: {str(exc) or 'unexpected end of file'}") from exc
+
     diffs = []
-    with zipfile.ZipFile(apk) as a, zipfile.ZipFile(twin) as b:
+    with open_apk(apk) as a, open_apk(twin) as b:
         for name in TWIN_ENTRIES:
             try:
-                same = a.read(name) == b.read(name)
+                same = entry(a, name) == entry(b, name)
             except KeyError:
                 same = False
             if not same:
@@ -844,8 +879,8 @@ def ensure_avd(name: str, image: str) -> None:
         raise SetupError(f"AVD {name}: system image {image} is not installed "
                          f"(sdkmanager --install '{image}')")
     say(f"AVD {name}: made from {image}")
-    run([str(tool("cmdline-tools", "latest", "bin", "avdmanager")), "create", "avd", "-n", name, "-k", image,
-         "-d", "pixel_7"], input="no\n", timeout=300, check=True)
+    setup_run([str(tool("cmdline-tools", "latest", "bin", "avdmanager")), "create", "avd", "-n", name, "-k", image,
+               "-d", "pixel_7"], input="no\n", timeout=300, check=True)
     folder = None
     for line in ini.read_text(encoding="utf-8").splitlines():
         if line.startswith("path="):
@@ -876,7 +911,7 @@ def with_kvm(cmd: list[str]) -> list[str]:
 def free_port(adb: Path) -> int:
     """An even console port from 5600 on that no emulator uses and nothing listens on (the port and the
     next, adb's)."""
-    listed = run([str(adb), "devices"], timeout=30).stdout
+    listed = setup_run([str(adb), "devices"], timeout=30).stdout
     for port in range(5600, 5682, 2):
         if f"emulator-{port}" in listed:
             continue
@@ -913,8 +948,12 @@ class Emulator:
             self.adb_run("root", timeout=60)
             self.adb_run("wait-for-device", timeout=60)
             self.wait_boot()
-            sdk = self.shell("getprop ro.build.version.sdk", timeout=15).stdout.strip()
-            self.sdk = int(sdk) if sdk.isdigit() else 0
+            prop = self.shell("getprop ro.build.version.sdk", timeout=15)
+            sdk = prop.stdout.strip()
+            if prop.returncode != 0 or not sdk.isdecimal():
+                reason = f"exit {prop.returncode}" if prop.returncode else "expected a number"
+                raise SetupError(f"{self.name}: could not read the API level (getprop ro.build.version.sdk: {reason})")
+            self.sdk = int(sdk)
             # The system's "Viewing full screen" hint over an app's first full-screen window: a lit panel
             # of a quarter to a third of the screen (Android 13 and 16), which would light a black game
             # screen past LIT_MIN. Taken as seen already, for every app.
@@ -982,19 +1021,24 @@ class Emulator:
 
     def theme_change(self) -> list[str]:
         """The theme overlay turned on and off while the game runs: two changes of the resource
-        overlays. Problems if the system's assets sequence did not move (the change did not happen).
+        overlays. Both commands must succeed and the system's assets sequence must advance.
         None on Android 11 (THEME_SDK)."""
         if self.sdk < THEME_SDK:
             return []
         before = self.assets()
-        self.shell(f"cmd overlay enable {THEME_OVERLAY}")
-        time.sleep(2)
-        self.shell(f"cmd overlay disable {THEME_OVERLAY}")
-        time.sleep(2)
+        problems = []
+        # Even a timed-out enable may have taken effect, so always try the disable.
+        for action in ("enable", "disable"):
+            done = self.shell(f"cmd overlay {action} {THEME_OVERLAY}")
+            if done.returncode != 0:
+                error = (done.stderr or "").strip()[-200:]
+                problems.append(f"cmd overlay {action} failed (exit {done.returncode})"
+                                + (f": {error}" if error else ""))
+            time.sleep(2)
         after = self.assets()
         if before is None or after is None or after <= before:
-            return [f"the theme change did not happen (assets sequence {before} to {after})"]
-        return []
+            problems.append(f"the theme change did not happen (assets sequence {before} to {after})")
+        return problems
 
     def abi(self) -> str:
         return self.shell("getprop ro.product.cpu.abi", timeout=15).stdout.strip()
@@ -1027,12 +1071,23 @@ class Emulator:
 
     def layer_off(self) -> None:
         """No layer injected any more, its settings and its library gone (layer_on undone; harmless when
-        nothing is there). The settings outlive the emulator: its data partition is kept."""
-        for key in GPU_DEBUG:
-            self.shell(f"settings delete global {key}")
-        for key in LAYER_SETTINGS:
-            self.shell(shlex.join(["setprop", LAYER_PROPERTY + key, ""]))
-        self.shell(f"rm -f {LAYER_DIR}/{LAYER_FILE}; rmdir {LAYER_DIR} 2>/dev/null; true")
+        nothing is there). The settings outlive the emulator: its data partition is kept. After a signal the
+        commands share ENDING_LIMIT, as the emulator is stopped only after them; what that cuts short, the AVD's
+        next check mends, which calls this before its runs (Check.on)."""
+        commands = [f"settings delete global {key}" for key in GPU_DEBUG]
+        commands += [shlex.join(["setprop", LAYER_PROPERTY + key, ""]) for key in LAYER_SETTINGS]
+        commands.append(f"rm -f {LAYER_DIR}/{LAYER_FILE}; rmdir {LAYER_DIR} 2>/dev/null; true")
+        if not ENDING.raised:
+            for command in commands:
+                self.shell(command)
+            return
+        end = time.monotonic() + ENDING_LIMIT
+        for command in commands:
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            with contextlib.suppress(OSError):  # adb could not be started: Ended goes on, with its exit code
+                self.shell(command, timeout=left)
 
     def ended(self, timeout: float) -> bool:
         """Whether the emulator's process ends within timeout seconds."""
@@ -1044,20 +1099,24 @@ class Emulator:
                 return False
 
     def stop(self) -> None:
-        """The emulator told to end over adb, and killed when it does not, or when adb hangs or cannot run."""
+        """The emulator told to end over adb, and killed when it does not, or when adb hangs or cannot run. One
+        that lives on after that is named in the output: nothing is raised, which would take Ended's place."""
         if self.proc is None:
             return
         try:
-            run([str(self.adb), "-s", self.serial, "emu", "kill"], timeout=30)
+            run([str(self.adb), "-s", self.serial, "emu", "kill"], timeout=ENDING_LIMIT if ENDING.raised else 30)
             asked = True
         except (OSError, subprocess.TimeoutExpired):
             asked = False
         if not (asked and self.ended(60)):
             for sig in (signal.SIGTERM, signal.SIGKILL):
-                with contextlib.suppress(ProcessLookupError):
+                with contextlib.suppress(ProcessLookupError, PermissionError):  # ended says whether it lives
                     os.killpg(self.proc.pid, sig)
                 if self.ended(20):
                     break
+            else:
+                with contextlib.suppress(OSError):  # who read this may have ended too
+                    say(f"the emulator of {self.name} (process {self.proc.pid}) still runs after SIGTERM and SIGKILL")
         self.proc = None
 
     def adb_run(self, *args: str, timeout: float = 120) -> subprocess.CompletedProcess:
@@ -1119,7 +1178,7 @@ def launcher_of(apk: Path) -> tuple[str, str]:
     """The package and its launcher activity's class, by name: a test build's package has a suffix
     (tools/build_android.sh --id-suffix) that its classes do not, so "PACKAGE/.XgActivity" names
     no class there."""
-    out = run([str(tool("build-tools", BUILD_TOOLS, "aapt2")), "dump", "badging", str(apk)], check=True).stdout
+    out = setup_run([str(tool("build-tools", BUILD_TOOLS, "aapt2")), "dump", "badging", str(apk)], check=True).stdout
     package = re.search(r"^package: name='([^']+)'", out, re.M)
     activity = re.search(r"^launchable-activity: name='([^']+)'", out, re.M)
     if not package or not activity:
@@ -1129,7 +1188,7 @@ def launcher_of(apk: Path) -> tuple[str, str]:
 
 def carried(apk: Path) -> set[str]:
     """The game libraries the APK carries (libxenogears[-enhanced]-<region>.so)."""
-    with zipfile.ZipFile(apk) as z:
+    with open_apk(apk) as z:
         return {Path(n).name for n in z.namelist() if re.fullmatch(r"lib/[^/]+/libxenogears-.*\.so", n)}
 
 
@@ -1166,14 +1225,22 @@ class Check:
         ENV_FILE's)."""
         return shlex.join(["am", "start", "-n", f"{self.package}/{self.activity}"])
 
+    def launch(self, emu: Emulator) -> None:
+        """Stop the app and start it with a fresh log. An earlier run's lines could let this one pass."""
+        emu.shell(f"am force-stop {self.package}")
+        clear = emu.adb_run("logcat", "-b", "all", "-c")
+        if clear.returncode != 0:
+            error = (clear.stderr or clear.stdout or "").strip()[-200:]
+            raise SetupError(f"{emu.name}: logcat could not be cleared (exit {clear.returncode})"
+                             + (f": {error}" if error else ""))
+        emu.shell(self.start_command())
+
     def start(self, emu: Emulator) -> int | None:
         """The app started: its process, None when none came. After a run whose quit the watchdog ended
         (own_ends), the start shows the crash report first: Back on it, and the game's own process."""
         before = emu.log()
         late = own_ends(before, app_pids(before, self.package))[1]
-        emu.shell(f"am force-stop {self.package}")
-        emu.adb_run("logcat", "-b", "all", "-c")
-        emu.shell(self.start_command())
+        self.launch(emu)
         start = time.time()
         if late:
             say(f"  the quit before took over {QUIT_LATE} s and the watchdog ended it: Back on the crash report first")
@@ -1433,7 +1500,8 @@ class Check:
         running = emu.pid(self.package) is not None
         log = emu.log()
         problems, pids = self.judge(log, seen)
-        problems = self.gone(pid, pids) + problems + picker + game_missing(log, library(region, engine)) + theme
+        problems = self.gone(pid, pids) + problems + picker
+        problems += game_missing(log, library(region, engine), pids, self.quit_at) + theme
         if running:
             problems.append(f"still running after {RUN_TIMEOUT} s")
         took = time.time() - start
@@ -1453,7 +1521,7 @@ class Check:
         return emu.pid(self.package) is not None
 
     def crash_run(self, emu: Emulator, avd: str, region: str, engine: str) -> bool:
-        """A start with XG_VK_CRASH_IN_SETUP=1: it must crash inside the GPU's setup."""
+        """The process that logs XG_VK_CRASH_IN_SETUP must then crash in GPU setup without a relaunch."""
         what = f"{region}:{engine} crash in setup"
         options = self.env(engine, region, XG_DISC=self.disc_path(region), XG_QUIT_AT=str(self.quit_at),
                            XG_VK_CRASH_IN_SETUP="1")
@@ -1464,11 +1532,12 @@ class Check:
         _, picker = self.past_picker(emu, avd, what, pid)
         running = self.until_quit(emu, pid, seen, start)
         log = emu.log()
-        crashed, pids = self.judge(log, seen)
-        problems = self.gone(pid, pids) + picker + missing(log, [OPTIONS_READ, (CRASH_SWITCH_LINE,
-            "no XG_VK_CRASH_IN_SETUP line (a build without the test switches: tools/build_android.sh --updater-test)")])
-        if not crashed:
-            problems.append("the app did not crash")
+        pids = app_pids(log, self.package) | {p for p in seen if p}
+        _, again = game_lines(log, pids)
+        ends, late = own_ends(log, pids)
+        problems = self.gone(pid, pids) + picker + missing(log, [OPTIONS_READ])
+        problems += setup_crash_problems(log, pids) + relaunched(log, pids) + again + ends
+        problems += [f"the quit watchdog ended process {p} with status 1" for p in late]
         if running:
             problems.append(f"still running after {RUN_TIMEOUT} s")
         self.result(avd, what, problems, log, "crashed inside the GPU's setup")
@@ -1478,13 +1547,11 @@ class Check:
     def safe_run(self, emu: Emulator, avd: str, region: str, engine: str, report: bool, line: str,
                  what: str) -> None:
         """A start after the crash in setup: through the crash report when one is owed (Back on it starts
-        the game in a new process), then a game run that logs LINE."""
+        the game in a new process), then a game run that logs LINE and quits at XG_QUIT_AT's vblank."""
         options = self.env(engine, region, XG_DISC=self.disc_path(region), XG_QUIT_AT=str(self.quit_at))
         if not self.options(emu, avd, what, options):
             return
-        emu.shell(f"am force-stop {self.package}")
-        emu.adb_run("logcat", "-b", "all", "-c")
-        emu.shell(self.start_command())
+        self.launch(emu)
         start, problems = time.time(), []
         if report:
             while not is_report(emu.top()) and time.time() - start < START_TIMEOUT:
@@ -1502,7 +1569,8 @@ class Check:
         running = self.until_quit(emu, pid, seen, start)
         log = emu.log()
         crashed, pids = self.judge(log, seen)
-        problems += self.gone(pid, pids) + crashed + picker + game_missing(log, library(region, engine))
+        problems += self.gone(pid, pids) + crashed + picker
+        problems += game_missing(log, library(region, engine), pids, self.quit_at)
         problems += missing(log, [(line, f"no line \"{line}\"")])
         if running:
             problems.append(f"still running after {RUN_TIMEOUT} s")
@@ -1588,8 +1656,7 @@ class Check:
         self.emulator = Emulator(avd, self.work)
         with self.emulator as emu:
             release = emu.shell("getprop ro.build.version.release").stdout.strip()
-            sdk = emu.shell("getprop ro.build.version.sdk").stdout.strip()
-            say(f"{avd}: Android {release} (API {sdk}), {emu.serial}, {mode} runs")
+            say(f"{avd}: Android {release} (API {emu.sdk}), {emu.serial}, {mode} runs")
             emu.adb_run("uninstall", self.package, timeout=120)
             inst = emu.adb_run("install", "--no-incremental", str(self.apk), timeout=600)
             if "Success" not in inst.stdout:

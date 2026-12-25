@@ -10,6 +10,7 @@ static int checks;
 
 /* hw.c's callees outside the clock: nothing of theirs is under test. */
 int cpuTimingOn; /* (hw.c's weak data reference: PE links need a definition) */
+int16_t musicStatusFlag;
 void etcVBlank(void) {}
 void padInit(void) {}
 void padVBlank(void) {}

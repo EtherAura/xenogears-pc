@@ -181,7 +181,10 @@ void pcTransitionRoom(int on) {
     transitionRoom = on != 0;
 }
 
+extern int hwInWorld(void) __attribute__((weak)); /* tests link without hw.c */
+
 void pcTransitionBattle(int on) {
+    if (hwInWorld != NULL && hwInWorld()) return; /* a preview's first frame must not end the game's transition */
     transitionBattle = on != 0;
 }
 

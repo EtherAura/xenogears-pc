@@ -2,6 +2,10 @@
 
 #ifdef PLATFORM_PC
 
+#include <stdio.h>
+
+#include <string>
+
 namespace menu {
 
 enum class StateSlotAction { Load, Save, Delete };
@@ -89,6 +93,23 @@ void deleteConfirmedSlot(int slot, Remove remove, Refresh refresh, Announce anno
     refresh();
 }
 
+// The delete question's text, whole however long its translation is. Only the
+// slot's question is a format; `tr` is named for tools/l10n.py, which extracts
+// the literals passed to it.
+template <typename Translate>
+std::string deleteQuestion(StateDeletePrompt prompt, int askedSlot, Translate tr) {
+    if (prompt == StateDeletePrompt::OtherVersions) {
+        return tr("Delete every state other versions of the app made? This version cannot load them.");
+    }
+    const char* const format = tr("Delete the state in slot %d?");
+    const int length = snprintf(nullptr, 0, format, askedSlot);
+    if (length < 0) return format;
+    std::string text((size_t)length + 1, '\0'); // snprintf ends it with a NUL
+    snprintf(&text[0], text.size(), format, askedSlot);
+    text.pop_back();
+    return text;
+}
+
 // Draw each row's details from the previous frame while collecting this
 // frame's cursor candidates independently of the F7/F8 selection.
 class StateSlotPreview {
@@ -138,23 +159,30 @@ public:
         return slotInfo(selected_);
     }
 
+    // Delete only asks: the caller keeps the prompt and the slot it is about
+    // until the answer, as F9 can move the selection meanwhile.
     template <typename Load, typename Save>
     bool activate(StateSlotAction action, StateSlotAvailability availability, StateDeletePrompt& prompt,
-                  Load load, Save save) const {
+                  int& askedSlot, Load load, Save save) const {
         if (!availability.allows(action)) return false;
         switch (action) {
         case StateSlotAction::Load: load(selected_); break;
         case StateSlotAction::Save: save(selected_); break;
-        case StateSlotAction::Delete: prompt = StateDeletePrompt::Slot; break;
+        case StateSlotAction::Delete:
+            prompt = StateDeletePrompt::Slot;
+            askedSlot = selected_;
+            break;
         }
         return true;
     }
 
+    // Static: the answer is for the slot asked about, never the selected one.
     template <typename Request>
-    void resolveDelete(bool yes, StateDeletePrompt& prompt, Request request) const {
+    static void resolveDelete(bool yes, StateDeletePrompt& prompt, int& askedSlot, Request request) {
         if (prompt != StateDeletePrompt::Slot) return;
-        if (yes) request(selected_);
+        if (yes) request(askedSlot);
         prompt = StateDeletePrompt::None;
+        askedSlot = 0;
     }
 
 private:

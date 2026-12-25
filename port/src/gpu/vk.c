@@ -2382,10 +2382,9 @@ static void focusHarvest(FrameCtx* f) {
 static void rangeHarvest(FrameCtx* f) {
     if (!f->rangePending) return;
     f->rangePending = 0;
-    float ends[6];
-    memcpy(ends, f->spans.map + f->rangeAt, 4 * sizeof(float));
-    memcpy(ends + 4, f->spans.map + f->rangeAt + RANGE_MIDDLE_AFTER, 2 * sizeof(float));
-    sceneRangeMeasured(ends, f->rangeUsed, f->rangeGen, f->rangeSeq);
+    float measured[RANGE_MEASURES]; /* light.comp RANGE_SLOT + 1 and + 2, as they lie */
+    memcpy(measured, f->spans.map + f->rangeAt, sizeof(measured));
+    sceneRangeMeasured(measured, f->rangeUsed, f->rangeGen, f->rangeSeq);
 }
 
 static void waitFrameFor(FrameCtx* f, int reason) {

@@ -2454,6 +2454,7 @@ char savePaths[2][1024];
 int exportSlot;
 char exportName[CARD_NAME_MAX + 1], exportImage[1024];
 Message cardMsg;
+Message imageMsg; // the Image row's own, drawn in it: Search can show that row alone
 char replaceFrom[1024]; // an import waiting for "replace?"
 bool replaceAsk;        // ... its popup is still to be opened (outside the table)
 CardBackup backups[CARD_BACKUPS];
@@ -2507,6 +2508,20 @@ void exportSave(int slot, const char* name) {
     cardMsg.set(!ok, "%s", msg);
 }
 
+// The image at `path` ("": the default one) into `slot`, whichever slot is shown, and the Image row's message.
+bool insertImage(int slot, const char* path) {
+    char msg[1200];
+    const bool inserted = cardSetSlot(slot, path, msg, sizeof(msg)) != 0;
+    cardMsg.text[0] = '\0'; // older than this result
+    if (inserted) {
+        imageMsg.set(false, "Inserted: %s", msg);
+        cardPick[slot][0] = '\0';
+    } else {
+        imageMsg.set(true, "%s", msg);
+    }
+    return inserted;
+}
+
 void cardsSection() {
     cardImagesInit(); // read by now unless the game has not reached its card code yet
     static const char* const slots[] = {"Slot 1", "Slot 2"};
@@ -2516,10 +2531,11 @@ void cardsSection() {
         if (s != cardSlot) {
             cardSlot = s;
             opt::invalidateSearchIndex(); // Image keeps its label but now names the other slot's key.
-            cardMsg.text[0] = '\0';
+            cardMsg.text[0] = imageMsg.text[0] = '\0';
         }
         hint("The memory card slot the rows below show.");
     }
+    if (cardMsg.text[0] != '\0') imageMsg.text[0] = '\0'; // set after it (insertImage): one result is shown at a time
     Card* c = &cards[cardSlot];
     auto& savePath = savePaths[cardSlot];
     bool busy = cardBusy(cardSlot);
@@ -2530,34 +2546,31 @@ void cardsSection() {
     if (imagePath[cardSlot][0] == '\0' && c->present) {
         snprintf(imagePath[cardSlot], sizeof(imagePath[cardSlot]), "%s", c->path);
     }
+    // A file chosen for the other slot goes into that slot now, not when Card in next shows it: the game may
+    // save on the old card in between.
+    const int other = 1 - cardSlot;
+    if (!opt::indexing() && browsed(10 + other, imagePath[other], sizeof(imagePath[other]))) {
+        insertImage(other, imagePath[other]);
+    }
     ImGui::BeginDisabled(busy);
     if (pathField("image", imagePath[cardSlot], sizeof(imagePath[cardSlot]), 10 + cardSlot, false, cardFilters, 2,
                   "Insert")) {
-        if (cardSetSlot(cardSlot, imagePath[cardSlot], msg, sizeof(msg))) {
-            cardMsg.set(false, "Inserted: %s", msg);
-            cardPick[cardSlot][0] = '\0';
-        } else {
-            cardMsg.set(true, "%s", msg);
-        }
+        insertImage(cardSlot, imagePath[cardSlot]);
     }
-    if (ImGui::Button(tr("Default image"))) {
-        if (cardSetSlot(cardSlot, "", msg, sizeof(msg))) {
-            cardMsg.set(false, "Inserted: %s", msg);
-            snprintf(imagePath[cardSlot], sizeof(imagePath[cardSlot]), "%s", cards[cardSlot].path);
-            cardPick[cardSlot][0] = '\0';
-        } else {
-            cardMsg.set(true, "%s", msg);
-        }
+    if (ImGui::Button(tr("Default image")) && insertImage(cardSlot, "")) {
+        snprintf(imagePath[cardSlot], sizeof(imagePath[cardSlot]), "%s", cards[cardSlot].path);
     }
     sameLineFor("No card");
     if (ImGui::Button(tr("No card"))) {
+        cardMsg.text[0] = '\0'; // as insertImage
         if (cardSetSlot(cardSlot, "none", msg, sizeof(msg))) {
-            cardMsg.set(false, "Slot %d is empty", cardSlot + 1);
+            imageMsg.set(false, "Slot %d is empty", cardSlot + 1);
         } else {
-            cardMsg.set(true, "%s", msg);
+            imageMsg.set(true, "%s", msg);
         }
     }
     ImGui::EndDisabled();
+    if (!opt::indexing()) imageMsg.draw();
     hint("A missing file becomes a new formatted card, written when something is saved on it. The game sees "
          "the change as a card taken out and put in.");
     overrideNote(cardSlot == 0 ? "card1" : "card2");
@@ -4002,8 +4015,9 @@ void sectionsOpened(bool keepPlace) {
     cap.active = false;
     touchKeptOpen = false;
     backupSlot = -1;
-    cardMsg.text[0] = biosMsg.text[0] = discMsg.text[0] = aspectMsg.text[0] = '\0';
+    cardMsg.text[0] = imageMsg.text[0] = biosMsg.text[0] = discMsg.text[0] = aspectMsg.text[0] = '\0';
     regionalMsg[0].text[0] = regionalMsg[1].text[0] = '\0';
+    statesOpened();
 }
 
 // The system's first language is Japanese (SDL's preferred locales, as Automatic's interface language reads them).
@@ -4376,7 +4390,6 @@ void setupWizardStep1() {
     markBlock();
     ImGui::BeginDisabled(!setup.valid);
     if (wizardButton(NC_("setup wizard", "Next"))) {
-        if (!setup.biosOk) setup.withoutBios = true;
         sfx::play(sfx::CHOOSE);
         showSetupSection(1);
     }
@@ -4522,8 +4535,67 @@ bool translationCandidate(const CdSetupImage& f) {
     return f.info.mod != nullptr || !setup.region[0] || !strcmp(f.info.region, setup.region);
 }
 
-// The translations among the images found: each candidate with the other disc of the same translation (the same
-// known mod's, else the image whose path is most like its own), named after the mod or the first image's file.
+// `name` with the last `folders` folders of the image's `path` after it, as in "Disc 1 (x/Alpha)"; with more than the
+// path has, the whole path, then a number too: there is always another name to take.
+std::string nameWithFolders(const std::string& name, const std::string& path, int folders) {
+    const char* const separators = "/\\";
+    size_t end = path.find_last_of(separators); // the folder's end, before the separator (npos + 1: 0, no folder)
+    end = end == std::string::npos ? 0 : path.find_last_not_of(separators, end) + 1;
+    size_t from = end;
+    for (; folders > 0 && from > 0; folders--) {
+        from = path.find_last_not_of(separators, from - 1);
+        from = from == std::string::npos ? 0 : path.find_last_of(separators, from) + 1;
+    }
+    if (folders == 0) return name + " (" + path.substr(from, end - from) + ")";
+    return name + " (" + path + ")" + (folders > 1 ? " " + std::to_string(folders) : "");
+}
+
+// A name that two pairs have, or a pair and a saved translation with other paths (text_library_<n>_name, whose place
+// the pair would take once chosen: gametext.cpp saveImages), gets the folder of each such pair's first image, and the
+// folders above it until it differs from them all. Any other name stays. A saved translation with the pair's own paths
+// is the pair itself, so choosing one changes no name.
+void tellTranslationsApart(std::vector<FoundTranslation>& pairs) {
+    std::vector<FoundTranslation> saved;
+    for (int slot = 0; !pairs.empty(); slot++) {
+        auto value = [slot](const char* field) -> std::string {
+            const char* set = settingsGet(("text_library_" + std::to_string(slot) + "_" + field).c_str());
+            return set != nullptr ? set : "";
+        };
+        const std::string name = value("name");
+        if (name.empty()) break;
+        saved.push_back({name, {value("disc1"), value("disc2")}});
+    }
+    const size_t count = pairs.size();
+    std::vector<std::string> own(count); // the names as they would be saved: without the spaces at their ends
+    for (size_t i = 0; i < count; i++) {
+        const std::string& name = pairs[i].name;
+        const size_t first = name.find_first_not_of(" \t\r");
+        if (first != std::string::npos) own[i] = name.substr(first, name.find_last_not_of(" \t\r") + 1 - first);
+    }
+    std::vector<std::string> now = own;
+    std::vector<bool> settled(count, false);
+    size_t left = count;
+    for (int folders = 0; left > 0; folders++) {
+        for (size_t i = 0; i < count && folders > 0; i++)
+            if (!settled[i]) now[i] = nameWithFolders(own[i], pairs[i].paths[pairs[i].paths[0].empty() ? 1 : 0], folders);
+        for (size_t i = 0; i < count; i++) {
+            if (settled[i]) continue;
+            bool taken = std::any_of(saved.begin(), saved.end(), [&](const FoundTranslation& s) {
+                return s.name == now[i] && (s.paths[0] != pairs[i].paths[0] || s.paths[1] != pairs[i].paths[1]);
+            });
+            for (size_t j = 0; j < count && !taken; j++) taken = j != i && (now[i] == own[j] || now[i] == now[j]);
+            if (taken) continue;
+            if (folders > 0) pairs[i].name = now[i];
+            settled[i] = true;
+            left--;
+        }
+    }
+}
+
+// The translations among the images found: the candidates in pairs, each with the other disc of the same translation
+// (the same known mod's, else of the same release), the two whose paths are most alike first, then the closest of
+// those left; an image left over is alone. In the images' order, each named after the mod or the first image's file,
+// with its folder where that name is another's (tellTranslationsApart).
 std::vector<FoundTranslation> foundTranslations() {
     std::vector<FoundTranslation> pairs;
     std::vector<bool> used((size_t)setup.textCount, false);
@@ -4532,15 +4604,14 @@ std::vector<FoundTranslation> foundTranslations() {
         for (int j = 0; j < i && !used[i]; j++)
             used[i] = imageIdentity(setup.texts[i].path) != 0 &&
                       imageIdentity(setup.texts[i].path) == imageIdentity(setup.texts[j].path);
+    for (int i = 0; i < setup.textCount; i++) used[i] = used[i] || !translationCandidate(setup.texts[i]);
+    struct Match { int i, j; size_t score; };
+    std::vector<Match> matches;
     for (int i = 0; i < setup.textCount; i++) {
         const CdSetupImage& f = setup.texts[i];
-        if (used[i] || !translationCandidate(f)) continue;
-        used[i] = true;
-        int best = -1;
-        size_t bestScore = 0;
-        for (int j = 0; j < setup.textCount; j++) {
+        for (int j = i + 1; j < setup.textCount; j++) {
             const CdSetupImage& g = setup.texts[j];
-            if (used[j] || g.info.disc == f.info.disc || !translationCandidate(g)) continue;
+            if (used[i] || used[j] || g.info.disc == f.info.disc) continue;
             if ((f.info.mod == nullptr) != (g.info.mod == nullptr)) continue;
             if (f.info.mod != nullptr ? strcmp(f.info.mod, g.info.mod) != 0 : strcmp(f.info.region, g.info.region) != 0)
                 continue;
@@ -4548,13 +4619,22 @@ std::vector<FoundTranslation> foundTranslations() {
             while (prefix < a && prefix < b && f.path[prefix] == g.path[prefix]) prefix++;
             while (suffix < a - prefix && suffix < b - prefix && f.path[a - 1 - suffix] == g.path[b - 1 - suffix])
                 suffix++;
-            if (best < 0 || prefix + suffix > bestScore) best = j, bestScore = prefix + suffix;
+            matches.push_back({i, j, prefix + suffix});
         }
+    }
+    // (Stable: of equals the first in the images' order.)
+    std::stable_sort(matches.begin(), matches.end(), [](const Match& a, const Match& b) { return a.score > b.score; });
+    std::vector<int> partner((size_t)setup.textCount, -1);
+    for (const Match& m : matches)
+        if (partner[m.i] < 0 && partner[m.j] < 0) partner[m.i] = m.j, partner[m.j] = m.i;
+    for (int i = 0; i < setup.textCount; i++) {
+        const CdSetupImage& f = setup.texts[i];
+        if (used[i]) continue;
         FoundTranslation pair;
         pair.paths[f.info.disc - 1] = f.path;
-        if (best >= 0) {
-            used[best] = true;
-            pair.paths[setup.texts[best].info.disc - 1] = setup.texts[best].path;
+        if (partner[i] >= 0) {
+            used[partner[i]] = true;
+            pair.paths[setup.texts[partner[i]].info.disc - 1] = setup.texts[partner[i]].path;
         }
         if (f.info.mod != nullptr) {
             pair.name = f.info.mod;
@@ -4565,6 +4645,7 @@ std::vector<FoundTranslation> foundTranslations() {
         }
         pairs.push_back(pair);
     }
+    tellTranslationsApart(pairs);
     return pairs;
 }
 
@@ -4628,10 +4709,15 @@ void setupWizardStep2() {
     ImGui::Spacing();
     markBlock();
     if (wizardButton(N_("Start Game"))) {
+        // None found: started without one. A start that is refused leaves the flag as it was, so the BIOS of a disc
+        // folder given after it is found (searchBiosByDisc).
+        const bool withoutBios = setup.withoutBios;
         if (!setup.biosOk) setup.withoutBios = true;
         if (setupStart()) {
             sfx::play(sfx::CHOOSE);
             closeMenu();
+        } else {
+            setup.withoutBios = withoutBios;
         }
     }
     hint("Save your setup and launch Xenogears.");
@@ -5087,7 +5173,17 @@ std::string searchTestDialogFailure(int tag) {
 // As Card in shows a slot.
 void searchTestShowCard(int slot) {
     cardSlot = slot;
-    cardMsg.text[0] = '\0';
+    cardMsg.text[0] = imageMsg.text[0] = '\0';
+}
+
+// A slot's Image field.
+std::string searchTestImagePath(int slot) {
+    return imagePath[slot];
+}
+
+// The Image row's message, if it is a failure's (or is not).
+std::string searchTestImageMessage(bool failed) {
+    return imageMsg.error == failed ? imageMsg.text : "";
 }
 
 // A slot's Single save field.

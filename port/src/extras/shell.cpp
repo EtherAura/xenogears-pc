@@ -1263,8 +1263,10 @@ void drawFooter(ImVec2 min, ImVec2 max) {
         // The pages with tabs above their list (visuals.cpp's L1/R1).
         if (!strcmp(family, "gallery") || !strcmp(family, "maps") || !strcmp(family, "battlefx")) {
             const char* l1 = skin::native() ? skin::actionGlyph("l1") : padActionLabel("l1");
-            dl->AddText(ImVec2(x, y), ImGui::GetColorU32(ImGuiCol_Text), l1 != nullptr ? l1 : "l1");
-            x += ImGui::CalcTextSize(l1 != nullptr ? l1 : "l1").x + 2 * u;
+            if (l1 == nullptr) l1 = "l1";
+            else if (!skin::native()) l1 = trc("pad", l1); // as action() does
+            dl->AddText(ImVec2(x, y), ImGui::GetColorU32(ImGuiCol_Text), l1);
+            x += ImGui::CalcTextSize(l1).x + 2 * u;
             action("r1", N_("Tab"));
         }
     }

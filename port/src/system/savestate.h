@@ -225,6 +225,9 @@ typedef struct {
 } XgStateInfo;
 int stateSlotInfo(int slot, XgStateInfo* out); /* 1 if a file is there */
 void stateInfoFree(XgStateInfo* info);
+/* savedAt as the player's clock shows it ("YYYY-MM-DD HH:MM"), or "-" when it is no date (a damaged or
+ * hand-made file: a slot is listed without a check of its header's values). */
+void stateDateText(int64_t savedAt, char* out, size_t size);
 int stateDeleteSlot(int slot);
 /* The slot the kept state (STATE_REPLACED) was in; 0 when none is kept. */
 int stateReplacedSlot(void);

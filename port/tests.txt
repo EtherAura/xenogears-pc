@@ -93,10 +93,14 @@ extras_bookmarktest         plain extras
 extras_bundletest           plain
 extras_modelsvmtest         plain
 extras_enemyspritestest     plain extras
+extras_exportrecttest       plain extras
+extras_facingkepttest       plain extras
 extras_field_assetstest     plain extras
 extras_field_scriptstest    plain extras
 extras_fieldexitstest       plain extras
 extras_fieldlocationstest   plain extras
+extras_frameradiustest      plain extras
+extras_fxplaytest           plain extras
 extras_galleryscantest      plain extras
 extras_gauntletbossestest   plain extras
 extras_growtest             plain extras
@@ -108,6 +112,8 @@ extras_navigationtest       plain extras
 extras_npcspeakertest       plain extras
 extras_observetest          plain extras
 extras_orbitaxestest        plain extras
+extras_pagepicktest         plain extras
+extras_playpresstest        plain extras
 extras_ratestest            plain extras
 extras_scenefacestest       plain extras
 extras_soundfiletest        plain
@@ -115,7 +121,9 @@ extras_spritecataloguetest  plain extras
 extras_versuslisttest       plain extras
 extras_viewunitstest        plain extras
 extras_worldlandmarktest    plain extras
+extras_worldlinetest        plain extras
 extras_worldstagestest      plain extras
+extras_zoomeddrawtest       plain extras
 extras_modelpackettest      plain extras
 extras_modeltrstest         plain extras
 extras_writertest           plain extras

@@ -34,7 +34,8 @@ static float clamp1(float v) {
 /* One pixel of a primitive: what view.frag does, then the blend. */
 static void shade(const Ctx* c, uint32_t* dst, float u, float v, float r, float g, float b) {
     int stp = c->semi;
-    float cr = r, cg = g, cb = b;
+    /* a very long line's weights add up to a little more than 1 */
+    float cr = clamp1(r), cg = clamp1(g), cb = clamp1(b);
     if (c->textured && c->textures) {
         int tx = (int)floorf(u), ty = (int)floorf(v);
         if (!c->freeUv) {

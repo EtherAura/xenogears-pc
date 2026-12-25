@@ -110,31 +110,25 @@ int cdRefusedImageKind(const char* path) {
     return imageKind(path);
 }
 
-/* An image file (not a sheet): raw Xenogears, cooked Xenogears, foreign or unreadable. */
+/* An image file (not a sheet): raw or MODE2/2336 Xenogears, cooked Xenogears, foreign or unreadable. The identity
+ * (sector 23's user data) says which, where sectors of each size keep it: Xenogears whatever else was wrong, the length
+ * and the volume descriptor included. */
 static int imageKind(const char* path) {
+    static const struct { int at, kind; } places[] = {
+        {23 * CD_RAW_SECTOR + 24, CD_REFUSED_OTHER}, {23 * 2048, CD_REFUSED_COOKED}, {23 * 2336 + 8, CD_REFUSED_OTHER},
+    };
     SDL_PathInfo pathInfo;
     if (!SDL_GetPathInfo(path, &pathInfo) || pathInfo.type != SDL_PATHTYPE_FILE)
         return CD_REFUSED_UNREADABLE;
     FILE* fp = fopen(path, "rb");
     if (fp == NULL) return CD_REFUSED_UNREADABLE;
     Sint64 size = (Sint64)pathInfo.size;
-    uint8_t id[14], volume[6];
     int kind = CD_REFUSED_FOREIGN;
-    /* Raw (2352-byte sectors, user data 24 bytes in): Xenogears whatever else was wrong. */
-    int raw = readAt(fp, size, 23 * CD_RAW_SECTOR + 24, id, sizeof id);
-    if (raw < 0) {
-        kind = CD_REFUSED_UNREADABLE;
-    } else if (raw && isIdentity(id)) {
-        kind = CD_REFUSED_OTHER;
-    } else if (size % 2048 == 0) {
-        /* Cooked (2048-byte user data only): its ISO 9660 volume descriptor at sector 16 and
-         * the identity at sector 23 where a cooked image keeps them, whatever the length. */
-        int pvd = readAt(fp, size, 16 * 2048, volume, sizeof volume);
-        int cooked = pvd > 0 ? readAt(fp, size, 23 * 2048, id, sizeof id) : pvd;
-        if (pvd < 0 || cooked < 0)
-            kind = CD_REFUSED_UNREADABLE;
-        else if (pvd && cooked && !memcmp(volume, "\x01" "CD001", 6) && isIdentity(id))
-            kind = CD_REFUSED_COOKED;
+    for (size_t i = 0; kind == CD_REFUSED_FOREIGN && i < SDL_arraysize(places); i++) {
+        uint8_t id[14];
+        int got = readAt(fp, size, places[i].at, id, sizeof id);
+        if (got < 0) kind = CD_REFUSED_UNREADABLE;
+        else if (got && isIdentity(id)) kind = places[i].kind;
     }
     fclose(fp);
     return kind;

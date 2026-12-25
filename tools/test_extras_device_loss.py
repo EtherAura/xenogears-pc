@@ -191,11 +191,13 @@ class ExtrasDeviceLossTests(unittest.TestCase):
         return f"{P.DEVICE_LOST_MARK} ({LOST[:90]}): exit -6: xenogears: aborting (log {self.shown(GALLERY, suffix)})"
 
     def suite(self, pattern: str, jobs: int, runs: dict[str, list[str]]):
-        """Plan and run the real suite over `pattern`; its runner (results, trace)."""
+        """Plan and run the real suite over `pattern`; its runner (results, trace). Another unit test with that word in
+        its name is left out: `runs` has no part for it, and this build no fake of it."""
         (self.state / "config.json").write_text(json.dumps(runs))
         for x in self.state.glob("*.started"):
             x.unlink()
         r = P.Runner(self.build, gpu=True, pattern=pattern, listing=False, jobs=jobs)
+        r.wanted = lambda name: pattern in name and (name in runs or name == SUBTITLES)
         with redirect_stdout(io.StringIO()):
             r.plan()
             for t in r.tests:

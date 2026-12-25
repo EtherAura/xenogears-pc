@@ -428,6 +428,8 @@ enum { RESULT_NONE, RESULT_PLAYER1, RESULT_OPPONENT, RESULT_DRAW };
 #define SCREEN_W 0x140
 #define SCREEN_H 0xE0
 #define HEAD 28 /* the result's line */
+#define NUMBER_CHARS 11 /* the longest number: an s32's ten digits and a minus */
+#define SCORE_LINE (8 + 2 + NUMBER_CHARS + 3 + NUMBER_CHARS + 2 + 8 + 1) /* a score's line: two names (8 at most), two numbers, what stands between them, its end */
 #define FADE_IN 30 /* frames */
 
 extern DialogWindow gDialogWindows[4];
@@ -741,27 +743,38 @@ int pcMinigamePromptOn(void) {
     return over == 2 || notice || matchChoice() >= 0;
 }
 
+/* A number at `to`, with all its digits and the text's end (room for
+ * NUMBER_CHARS and that end). Its length. */
+static s32 putNumber(char* to, s32 value) {
+    u32 rest = value < 0 ? 0u - (u32)value : (u32)value;
+    u32 more;
+    s32 n = 1;
+    s32 i;
+
+    if (value < 0) {
+        to[0] = '-';
+        n = 2;
+    }
+    for (more = rest; more >= 10; more /= 10) {
+        n++;
+    }
+    to[n] = 0;
+    i = n;
+    do {
+        to[--i] = '0' + rest % 10;
+        rest /= 10;
+    } while (rest != 0);
+    return n;
+}
+
 /* A count in the result's line, from its place n: the word, a space, the
  * number. The line's length with it. */
 static s32 headCount(s32 n, const char* word, s32 value) {
-    char count[12];
-    s32 at = 1;
-    s32 digits = 0;
-    s32 i;
+    char count[1 + NUMBER_CHARS + 1];
 
     n += pcArenaPromptWord(text + n, HEAD - n, word);
     count[0] = ' ';
-    if (value < 0) {
-        count[at++] = '-';
-        value = -value;
-    }
-    for (i = value; i != 0 || digits == 0; i /= 10) {
-        digits++;
-    }
-    count[at + digits] = 0;
-    for (i = value; digits != 0; i /= 10) {
-        count[at + --digits] = '0' + i % 10;
-    }
+    putNumber(count + 1, value);
     return n + pcArenaPromptWord(text + n, HEAD - n, count);
 }
 
@@ -825,16 +838,16 @@ static void buildText(void) {
     }
     headChars = n;
     if (n != 0 && score[0] + score[1] != 0) {
-        /* a counted match: the winner's throws to the loser's */
-        char count[8];
+        /* a counted match: the winner's throws (the metronome: stops in the middle) to the loser's */
+        char count[2 + NUMBER_CHARS + 1 + NUMBER_CHARS + 1];
         s32 winner = result == RESULT_OPPONENT;
+        s32 at = 2;
 
         count[0] = ' ';
         count[1] = ' ';
-        count[2] = '0' + score[winner];
-        count[3] = '-';
-        count[4] = '0' + score[!winner];
-        count[5] = 0;
+        at += putNumber(count + at, score[winner]);
+        count[at++] = '-';
+        putNumber(count + at, score[!winner]);
         n += pcArenaPromptWord(text + n, HEAD - n, count);
     }
     pcArenaPromptLines(text + n, (s32)sizeof(text) - n);
@@ -891,7 +904,8 @@ static s32 openPrompt(void) {
 
 /* A counted match's score:
  *   Player 1  2 - 1  COM
- * (JP: 1P, as the prompt's; the sides by their names.) Its length. */
+ * (JP: 1P, as the prompt's; the sides by their names.) `line` has room for
+ * SCORE_LINE. Its length. */
 static s32 scoreLine(char* line) {
     s32 n = 0;
     s32 i;
@@ -903,11 +917,11 @@ static s32 scoreLine(char* line) {
     }
     line[n++] = ' ';
     line[n++] = ' ';
-    line[n++] = '0' + score[0];
+    n += putNumber(line + n, score[0]);
     line[n++] = ' ';
     line[n++] = '-';
     line[n++] = ' ';
-    line[n++] = '0' + score[1];
+    n += putNumber(line + n, score[1]);
     line[n++] = ' ';
     line[n++] = ' ';
     for (i = 0; second[i] != 0; i++) {
@@ -919,7 +933,7 @@ static s32 scoreLine(char* line) {
 
 /* That score between two throws, in a window near the top. 1 once it is up. */
 static s32 openScore(void) {
-    char line[32];
+    char line[SCORE_LINE];
     s32 n;
 
     if (findFreeDialogWindow() != 0) {
@@ -1481,7 +1495,7 @@ static void metroLog(void) {
  * (JP: 1P  3 - 0  2P, NEXT 1P.) After the last stop (next -1) the first line
  * alone. */
 static void openTurn(s32 next) {
-    char line[32];
+    char line[SCORE_LINE];
     char word[24];
     s32 chars;
     s32 n;

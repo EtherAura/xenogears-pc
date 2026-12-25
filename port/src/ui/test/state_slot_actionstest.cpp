@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -30,6 +31,7 @@ struct Fixture {
     int selectCalls = 0;
     int cursor = 0;
     StateDeletePrompt prompt = StateDeletePrompt::None;
+    int askedSlot = 0;
     StateSlotAvailability slots[slotCount + 1]{};
     std::vector<std::pair<StateSlotAction, int>> requests;
     int refreshes = 0;
@@ -60,13 +62,17 @@ struct Fixture {
     }
 
     bool activate(StateSlotAction action) {
-        return frame.activate(action, availability(), prompt,
+        return frame.activate(action, availability(), prompt, askedSlot,
                               [&](int slot) { requests.emplace_back(StateSlotAction::Load, slot); },
                               [&](int slot) { requests.emplace_back(StateSlotAction::Save, slot); });
     }
 
+    std::string question() const {
+        return menu::deleteQuestion(prompt, askedSlot, [](const char* english) { return english; });
+    }
+
     void answerDelete(bool yes, int removeResult = 1) {
-        frame.resolveDelete(yes, prompt, [&](int slot) {
+        frame.resolveDelete(yes, prompt, askedSlot, [&](int slot) {
             menu::deleteConfirmedSlot(
                 slot,
                 [&](int id) {
@@ -232,6 +238,74 @@ static void checkDecline() {
            "a later selection and frame should not repeat the declined Delete");
 }
 
+// F9 works while the question is open: the slot asked about stays the one
+// Delete was chosen for, whatever is selected by the time of the answer.
+static void checkDeleteKeepsAskedSlot() {
+    Fixture fixture;
+    fixture.slots[5] = {true, true};
+    fixture.slots[6] = {true, true};
+    fixture.choose(5);
+    expect(fixture.activate(StateSlotAction::Delete), "Delete should be available for slot 5");
+    fixture.selected = 6;
+    fixture.frame = StateSlotActions(fixture.selected);
+    fixture.answerDelete(true);
+    expect(fixture.requests.size() == 1 && fixture.requests.front() == std::make_pair(StateSlotAction::Delete, 5),
+           "Yes should delete slot 5, which was asked about, after the selection moved to slot 6");
+    expect(fixture.prompt == StateDeletePrompt::None, "Yes should clear the prompt after the selection moved");
+}
+
+static void checkDeclineAfterSelectionMoved() {
+    Fixture fixture;
+    fixture.slots[5] = {true, true};
+    fixture.slots[6] = {true, true};
+    fixture.choose(5);
+    expect(fixture.activate(StateSlotAction::Delete), "Delete should be available for slot 5");
+    fixture.selected = 6;
+    fixture.frame = StateSlotActions(fixture.selected);
+    fixture.answerDelete(false);
+    expect(fixture.requests.empty() && fixture.prompt == StateDeletePrompt::None,
+           "No should clear the prompt without a request after the selection moved");
+
+    expect(fixture.activate(StateSlotAction::Delete) && fixture.prompt == StateDeletePrompt::Slot,
+           "Delete should be available for slot 6 after slot 5 was declined");
+    expect(fixture.question() == "Delete the state in slot 6?", "the later question should be about slot 6");
+    fixture.answerDelete(true);
+    expect(fixture.requests.size() == 1 && fixture.requests.front() == std::make_pair(StateSlotAction::Delete, 6),
+           "the later Yes should delete slot 6 only");
+}
+
+static void checkQuestionNamesAskedSlot() {
+    Fixture fixture;
+    fixture.slots[5] = {true, true};
+    fixture.choose(5);
+    expect(fixture.activate(StateSlotAction::Delete), "Delete should be available for slot 5");
+    expect(fixture.question() == "Delete the state in slot 5?", "the question should name slot 5");
+    fixture.selected = 6;
+    fixture.frame = StateSlotActions(fixture.selected);
+    expect(fixture.question() == "Delete the state in slot 5?",
+           "the question should still name slot 5 after the selection moved to slot 6");
+}
+
+// Translations run longer than the English, in letters of two bytes and more.
+static void checkQuestionIsWhole() {
+    std::string letters;
+    for (int i = 0; i < 200; ++i) {
+        letters += "\xD0\x96";
+    }
+    const std::string others = menu::deleteQuestion(StateDeletePrompt::OtherVersions, 0,
+                                                    [&](const char*) { return letters.c_str(); });
+    expect(others.size() == 400 && others == letters, "the other versions' question should keep all 400 bytes");
+
+    const std::string format = letters + " %d?";
+    const std::string slot = menu::deleteQuestion(StateDeletePrompt::Slot, 10,
+                                                  [&](const char*) { return format.c_str(); });
+    expect(slot == letters + " 10?", "the slot's question should keep its whole translation around the number");
+
+    const std::string percent = menu::deleteQuestion(StateDeletePrompt::OtherVersions, 0,
+                                                     [](const char*) { return "100%% %d"; });
+    expect(percent == "100%% %d", "the other versions' question should not be read as a format");
+}
+
 static void checkNewSave(bool slot8Filled, int expectedSlot, const char* step, int slot8SavedAt = 108,
                          std::initializer_list<int> emptySlots = {}, int startSelected = 2) {
     Fixture fixture;
@@ -341,6 +415,10 @@ int main() {
     checkDeleteResult(1);
     checkDeleteResult(0);
     checkDecline();
+    checkDeleteKeepsAskedSlot();
+    checkDeclineAfterSelectionMoved();
+    checkQuestionNamesAskedSlot();
+    checkQuestionIsWhole();
     checkNewSave(false, 8, "New save should request the empty slot 8 exactly once");
     checkNewSave(true, 4, "New save should request the oldest slot 4 exactly once");
     checkNewSave(true, 4, "New save should request the lower-numbered tied slot 4 exactly once", 10);

@@ -8,6 +8,7 @@
  *   - root counter 2 ticks at 240 Hz of the audio clock at every factor, its
  *     phase kept across a change; the game's vblanks keep their period, so at
  *     4x a vblank has a quarter of the ticks; the SPU's samples follow;
+ *   - counter 2 from a state at 2x, including a disabled tick and its masked delivery;
  *   - on the real clock the vblanks come `factor` times as often;
  *   - the controller: off changes nothing; on, battle frames run at the
  *     chosen factor with N-1 of N pictures withheld, 1x while the battle
@@ -39,12 +40,15 @@ static void testDelay(Uint64 duration) {
 #include "../hw.c"
 #include "../libapi.c"
 #include "../battlespeed.c"
+#include "../fieldspeed.c"
 #include "../gameplay.h"
+#include "pc_gameplay.h"
 static int checks;
 #include "test/check.h"
 
 /* hw.c's callees outside the clock: nothing of theirs is under test. */
 int cpuTimingOn; /* (hw.c's weak data reference: PE links need a definition) */
+int16_t musicStatusFlag;
 void etcVBlank(void) {}
 void padInit(void) {}
 void padVBlank(void) {
@@ -65,6 +69,7 @@ void slowdownSafePoint(void) {
 }
 int slowdownLogVBlank(int64_t* vblank) { (void)vblank; return 0; }
 int netplayActive(void) { return 0; }
+int pcWideGetMode(void) { return PC_WIDE_BATTLE; }
 static uint32_t cdQueued;
 uint32_t spuCdQueued(void) { return cdQueued; }
 
@@ -76,14 +81,14 @@ void spuSync(double now) {
 }
 
 /* The sound driver's tick: each one's audio time. */
-static int ticks;
-static double tickAt[4096];
+static int ticks, recorded;
+static double tickAt[16384];
 static void audioTick(void) {
-    if (ticks < 4096) tickAt[ticks] = hwAudioTime(hwNow());
+    if (recorded < (int)SDL_arraysize(tickAt)) tickAt[recorded++] = hwAudioTime(hwNow());
     ticks++;
 }
 
-/* A state of hw.c's part, each chunk's place kept by its tag (savestate.c's format aside). */
+/* A state in memory, each chunk's place kept by its tag (savestate.c's format aside). */
 struct XgState {
     int loading;
     size_t at;
@@ -179,6 +184,95 @@ static int queueFromState(void) {
     return 0;
 }
 
+/* The two sound ticks after the speed change, in game time. Count any extras too. */
+typedef struct {
+    int count;
+    double at[2];
+    s32 startCount, endCount;
+} CounterTrace;
+static CounterTrace trace;
+static void counterTick(void) {
+    if (trace.count < 2) trace.at[trace.count] = hwNow();
+    trace.count++;
+}
+
+static void saveCounterState(XgState* s) {
+    stateSave(s);
+    apiStateIo(s);
+}
+
+/* The uninterrupted run, then the rest of it from each state it left.
+ * P is one audio period. At V half of one remains, a whole P of game time
+ * at 2x. Allow 1e-12 s for rounding, well below one stepped safe point. */
+static int counterFromState(int disable) {
+    static XgState atV, pending, masked;
+    const double p = 1.0 / 240, v = nextVBlank, t = v + 1.5 * p;
+    trace = (CounterTrace){0};
+    s32 ev = OpenEvent(EV_CLASS_RCNT(2), EV_SPEC_INT, EVMD_INTR, (void*)counterTick);
+    CHECK(ev != -1);
+    stepNow = v - 1.5 * p - STEP_SAFE_POINT_COST; /* SetRCnt takes the last step */
+    CHECK(SetRCnt(2, 0x44E8, 0x1000) && StartRCnt(2) && EnableEvent((u32)ev));
+    CHECK(hwWaitVSync() == 1 && hwNow() == v && hwGameSpeed() == 1);
+    CHECK(trace.count == 1 && fabs(trace.at[0] - (v - 0.5 * p)) < 1e-12);
+    hwSetGameSpeed(2);
+    saveCounterState(&atV);
+
+    CounterTrace uninterrupted = {0};
+    XgState* from[] = {NULL, &atV, &pending, &masked};
+    for (int i = 0; i < (disable ? 4 : 2); i++) {
+        XgState* s = from[i];
+        trace = (CounterTrace){0};
+        if (s) {
+            /* The queue has run on. Leave it a stopped generation and a closed slot. */
+            CHECK(StopRCnt(2) && CloseEvent((u32)ev));
+            hwSetGameSpeed(1);
+            stateLoad(s);
+            apiStateIo(s);
+        }
+        CHECK(hwGameSpeed() == 2);
+        if (!s || s == &atV) {
+            CHECK(hwNow() == v);
+            trace.startCount = GetRCnt(2);
+            CHECK(trace.startCount == 8822);
+            if (s) CHECK(trace.startCount == uninterrupted.startCount);
+            hwBusy(v + 0.5 * p - hwNow()); /* the old generation's target */
+            CHECK(trace.count == 0);
+            if (disable) {
+                CHECK(DisableEvent((u32)ev));
+                hwBusy(t - hwNow());
+                if (!s) saveCounterState(&pending);
+            }
+        }
+        if (disable) {
+            if (s != &masked) {
+                CHECK(fabs(hwNow() - t) < 1e-12 && trace.count == 0);
+                EnterCriticalSection();
+                CHECK(EnableEvent((u32)ev));
+                if (!s) saveCounterState(&masked);
+            }
+            /* Enter costs one step, Enable two with a pending tick. The
+             * unmask delivers it on the fourth, before Exit's own step. */
+            CHECK(critical && maskDepth == 1 && trace.count == 0);
+            CHECK(fabs(hwNow() - (t + 3e-6)) < 1e-12);
+            ExitCriticalSection();
+            CHECK(trace.count == 1 && fabs(trace.at[0] - (t + 4e-6)) < 1e-12);
+        }
+        hwBusy(v + 3.5 * p - hwNow());
+        CHECK(trace.count == 2);
+        if (!disable) CHECK(fabs(trace.at[0] - (v + p)) < 1e-12);
+        CHECK(fabs(trace.at[1] - (v + 3 * p)) < 1e-12);
+        trace.endCount = GetRCnt(2);
+        CHECK(trace.endCount == 4412 && trace.count == 2);
+        if (!s) {
+            uninterrupted = trace;
+        } else {
+            CHECK(trace.count == uninterrupted.count && trace.endCount == uninterrupted.endCount);
+            CHECK(trace.at[0] == uninterrupted.at[0] && trace.at[1] == uninterrupted.at[1]);
+        }
+    }
+    return 0;
+}
+
 /* Two handlers that only record who ran (xg-ts64): events due at the same
  * time run in the order they were queued (hw.h), checked by identity through
  * deliverDue, not by the heap's own comparator. */
@@ -221,17 +315,25 @@ static int vblanks(int n) {
     return n;
 }
 
-/* The ticks' spacing since `from`: every one 1/240 s of the audio clock (to
- * the clock's rounding). */
-static int evenTicks(int from) {
+/* Count the gaps since `from`, each 1/240 s of the audio clock to its
+ * rounding. A short trace or an uneven gap fails the whole window. */
+static int evenTicks(int from, int report) {
+    if (from < 0) return 0;
+    if (ticks > recorded) {
+        if (report) fprintf(stderr, "recorded %d of %d sound ticks\n", recorded, ticks);
+        return 0;
+    }
     double period = 0x44E8 / (HW_CPU_HZ / 8);
-    for (int i = from + 1; i < ticks && i < 4096; i++) {
-        if (fabs(tickAt[i] - tickAt[i - 1] - period) > 2e-6) {
-            fprintf(stderr, "tick %d: %.9f after the last (%.9f)\n", i, tickAt[i] - tickAt[i - 1], period);
+    int compared = 0;
+    for (int i = from + 1; i < ticks; i++) {
+        double gap = tickAt[i] - tickAt[i - 1];
+        if (fabs(gap - period) > 2e-6) {
+            if (report) fprintf(stderr, "tick %d: %.9f after the last (%.9f)\n", i, gap, period);
             return 0;
         }
+        compared++;
     }
-    return 1;
+    return compared;
 }
 
 /* A battle frame each vblank for n vblanks; the factors and pictures seen. */
@@ -244,6 +346,56 @@ static int frames(int n, int wait, unsigned text, int* fourx, int* shown) {
         *shown += !battleSpeedHidden();
     }
     return n;
+}
+
+/* The extras' battleMain and first frame, in a world with no vblank. */
+static void previewBattle(void) {
+    HwPart hw;
+    hwWorldPartInit(&hw);
+    hwWorldPartSwap(&hw);
+    pcGameplayBattleStart(0, 1);
+    pcTransitionBattle(0);
+    battleSpeedBattleFrame(1, 6);
+    hwWorldPartSwap(&hw);
+    hwWorldPartFree(&hw);
+}
+
+static int previewIsolation(void) {
+    /* A random battle paused one vblank into a group of four pictures. */
+    CHECK(hwGameSpeed() == 1 && !battleSpeedHidden());
+    battleSpeedSetChosen(4);
+    pcGameplayRandomBattle(3);
+    pcGameplayBattleStart(3, 0);
+    battleSpeedBattleFrame(0, 0);
+    uint32_t n = hwWaitVSync();
+    CHECK(hwGameSpeed() == 4 && battleSpeedHidden());
+    previewBattle();
+    CHECK(hwVSyncCount() == n);
+    CHECK(pcGameplayBattleClass() == GAMEPLAY_BATTLE_RANDOM);
+    for (uint32_t i = 1; i <= 3; i++) {
+        battleSpeedBattleFrame(0, 0);
+        CHECK(hwWaitVSync() == n + i);
+        CHECK(hwGameSpeed() == 4 && battleSpeedHidden() == (i < 3));
+    }
+
+    /* Between the next roll and its loader: keep both the transition and the roll. */
+    vblanks(BATTLE_GAP + 1);
+    CHECK(!battleSpeedInBattle() && hwGameSpeed() == 1 && !battleSpeedHidden());
+    transitionSpeedSetChosen(1);
+    pcGameplayRandomBattle(3);
+    pcTransitionBattle(1);
+    n = hwVSyncCount();
+    previewBattle();
+    CHECK(hwWaitVSync() == n + 1);
+    CHECK(hwGameSpeed() == 4 && !battleSpeedInBattle());
+    pcGameplayBattleStart(3, 0);
+    CHECK(pcGameplayBattleClass() == GAMEPLAY_BATTLE_RANDOM);
+    pcTransitionBattle(0);
+    battleSpeedSetChosen(0);
+    hwWaitVSync();
+    CHECK(hwGameSpeed() == 1 && !battleSpeedHidden());
+    settingsUnset("speedup_transitions");
+    return 0;
 }
 
 /* Preempt the game thread just after the first safe point samples its
@@ -303,6 +455,8 @@ int main(void) {
     setEnv("XG_CLOCK", "step");
     setEnv("XG_SETTINGS", "none");
     setEnv("XG_BATTLE_SPEED", "");
+    setEnv("XG_FIELD_SPEED", "");
+    setEnv("XG_SPEEDUP_TRANSITIONS", "");
     CHECK(SDL_Init(0));
     CHECK(hwInit() && stepClock && isHandler(vblankInterrupt)); /* (hw.c's own, named there) */
     /* Equal-time events in the order queued (xg-ts64), at explicit times before the one queued vblank. */
@@ -365,7 +519,8 @@ int main(void) {
     CHECK(hwVSyncCount() - c0 == 600 && fabs(seconds - 600 * v0) < 2 * v0);
     CHECK(fabs((ticks - t0) - 240 * seconds / 4) <= 1);
     CHECK(fabs((spuAudio - a0) - seconds / 4) < 1e-3);
-    CHECK(evenTicks(before > 0 ? before - 1 : 0));
+    int gaps = evenTicks(before - 1, 1);
+    CHECK(gaps == ticks - before && gaps == 606);
 
     /* GetRCnt counts on the audio clock: within one tick, from 0 to 0x44E7. */
     s32 r = GetRCnt(0xF2000002);
@@ -384,7 +539,20 @@ int main(void) {
     vblanks(300);
     CHECK(fabs((hwAudioTime(hwNow()) - a1) - (hwNow() - g1)) < 1e-9); /* an audio second a game second again */
     CHECK(fabs((ticks - t0) - 240 * (hwNow() - g1)) <= 1);
-    CHECK(evenTicks(before > 0 ? before - 1 : 0));
+    gaps = evenTicks(before - 1, 1);
+    CHECK(gaps == ticks - before && gaps == 1806);
+
+    /* Reject a missing last tick and a 10 us shift of the first tick back at 1x. */
+    recorded--;
+    CHECK(!evenTicks(before - 1, 0));
+    recorded++;
+    CHECK(t0 > 4096 && t0 >= before && t0 < ticks);
+    double saved = tickAt[t0];
+    tickAt[t0] += 10e-6;
+    CHECK(!evenTicks(before - 1, 0));
+    tickAt[t0] = saved;
+    CHECK(evenTicks(before - 1, 1) == gaps);
+
     hwSetGameSpeed(9);
     CHECK(hwGameSpeed() == HW_GAME_SPEED_MAX);
     hwSetGameSpeed(1);
@@ -498,6 +666,7 @@ int main(void) {
     frames(4, 0, 0, &fourx, &shown);
     CHECK(fourx == 0 && hwGameSpeed() == 1);
 
+    if (previewIsolation()) return 1;
     CHECK(catchUp() == 0);
 
     /* The real clock: at 4x the game's time runs four times real time. */
@@ -517,6 +686,24 @@ int main(void) {
     SDL_DelayNS(20000000);
     ratio = (hwNow() - h0) / ((double)(SDL_GetTicksNS() - r0) * 1e-9);
     CHECK(fabs(ratio - 1) < 0.02);
+
+    /* Last, with a fresh stepped clock, queue and API for each branch. */
+    for (int disable = 0; disable <= 1; disable++) {
+        HwPart hw = {.stepClock = 1, .gameSpeed = 1};
+        ApiPart api;
+        hwWorldPartSwap(&hw);
+        apiWorldPartInit(&api);
+        apiWorldPartSwap(&api);
+        spuAudio = 0;
+        vblankCount = 0;
+        nextVBlank = hwVSyncPeriod();
+        hwScheduleAt(nextVBlank, vblankInterrupt, NULL);
+        int failed = counterFromState(disable);
+        apiWorldPartSwap(&api);
+        hwWorldPartSwap(&hw);
+        hwWorldPartFree(&hw);
+        if (failed) return 1;
+    }
 
     SDL_Quit();
     printf("Battle speed: %d checks passed (%d sound ticks)\n", checks, ticks);

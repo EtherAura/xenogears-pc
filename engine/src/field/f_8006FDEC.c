@@ -22,6 +22,7 @@
 #include "pc_retail_heap.h"
 #include "psyq.h"
 #include "pc_interpolation.h"
+#include "pc_scene.h"
 #include "main/memory.h"
 #include "main/filesystem.h"
 #include "main/game_state.h"
@@ -603,6 +604,7 @@ void initFieldData(void) {
     }
     pcFieldWideScene(); /* the opt-out list (port/src/game/field/wide.c) */
     pcInterpolationScene();
+    pcSceneLoaded();
     resetFieldDefault();
     fieldVramMapping = *(FieldVramMappingTable*)rawFieldBundle;
     for (i = 0; i < 4; i++) {

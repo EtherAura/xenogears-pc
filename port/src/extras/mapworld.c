@@ -17,6 +17,7 @@
 #include "psyq.h"
 #include "sandbox.h"
 #include "system/world.h"
+#include "world_line.h"
 
 #define SANDBOX_HEAP (8u << 20) /* as the game's own: larger breaks allocateHeap mode 2 */
 #define SCREEN_W XG_WORLD_SCREEN_W
@@ -136,39 +137,11 @@ XgVgpu* xgWorldGpu(XgWorld* w) {
 
 /* ---- drawing ------------------------------------------------------------------------------- */
 
-static float wrapDelta(float d, int size) {
-    float s = (float)(size * XG_WORLD_CHUNK);
-    if (s <= 0) {
-        return d;
-    }
-    while (d > s / 2) {
-        d -= s;
-    }
-    while (d < -s / 2) {
-        d += s;
-    }
-    return d;
-}
-
 /* A world point in the frame the world map draws in (its position's). */
 static void toLocal(const XgWorld* w, const float p[3], float out[3]) {
     out[0] = wrapDelta(p[0] - (float)w->posX, w->info.sizeX);
     out[1] = p[1];
     out[2] = -wrapDelta(p[2] - (float)w->posZ, w->info.sizeZ);
-}
-
-int xgWorldProject(XgWorld* w, const float p[3], float* x, float* y) {
-    float l[3], c[3];
-    toLocal(w, p, l);
-    for (int r = 0; r < 3; r++) {
-        c[r] = w->m[r][0] * l[0] + w->m[r][1] * l[1] + w->m[r][2] * l[2] + w->t[r];
-    }
-    if (c[2] < 1) {
-        return 0;
-    }
-    *x = SCREEN_W / 2 + w->h * c[0] / c[2];
-    *y = w->cy + w->h * c[1] / c[2];
-    return 1;
 }
 
 /* The camera's rotation rows (right, down, forward) for a view from eye to
@@ -222,20 +195,32 @@ static void drawLocal(XgWorld* w, const float eye[3], const float at[3], float H
     w->cy = (layers & XG_WORLD_CENTRED) ? SCREEN_H / 2 : CENTRE_Y;
 }
 
-static void addLine(XgWorld* w, XgVgpu* g, const float a[3], const float b[3], uint8_t r, uint8_t gr, uint8_t bl) {
-    float pa[2], pb[2];
-    if (!xgWorldProject(w, a, &pa[0], &pa[1]) || !xgWorldProject(w, b, &pb[0], &pb[1])) {
-        return;
+/* A world point of the mark around mid, in camera space. */
+static void toCamera(const XgWorld* w, const float p[3], const float mid[3], float out[3]) {
+    const int pos[2] = {w->posX, w->posZ}, chunks[2] = {w->info.sizeX, w->info.sizeZ};
+    float l[3];
+    xgWorldNear(p, mid, pos, chunks, l);
+    for (int r = 0; r < 3; r++) {
+        out[r] = w->m[r][0] * l[0] + w->m[r][1] * l[1] + w->m[r][2] * l[2] + w->t[r];
     }
-    if (fabsf(pa[0]) > 30000 || fabsf(pa[1]) > 30000 || fabsf(pb[0]) > 30000 || fabsf(pb[1]) > 30000) {
+}
+
+/* A line of the mark around mid. */
+static void addLine(XgWorld* w, XgVgpu* g, const float a[3], const float b[3], const float mid[3], uint8_t r,
+                    uint8_t gr, uint8_t bl) {
+    float ca[3], cb[3];
+    int16_t xy[4];
+    toCamera(w, a, mid, ca);
+    toCamera(w, b, mid, cb);
+    if (!xgWorldLine(ca, cb, w->h, w->cy, xy)) {
         return;
     }
     XgPrim p;
     memset(&p, 0, sizeof(p));
-    p.x[0] = (int16_t)lrintf(pa[0]);
-    p.y[0] = (int16_t)lrintf(pa[1]);
-    p.x[1] = (int16_t)lrintf(pb[0]);
-    p.y[1] = (int16_t)lrintf(pb[1]);
+    p.x[0] = xy[0];
+    p.y[0] = xy[1];
+    p.x[1] = xy[2];
+    p.y[1] = xy[3];
     p.r[0] = p.r[1] = r;
     p.g[0] = p.g[1] = gr;
     p.b[0] = p.b[1] = bl;
@@ -255,9 +240,10 @@ static void overlays(XgWorld* w, unsigned layers) {
             const XgWorldExit* e = &in->exit[i];
             float x0 = (float)e->x, z0 = (float)e->z, x1 = x0 + (float)e->w, z1 = z0 + (float)e->d;
             float c[4][3] = {{x0, 0, z0}, {x1, 0, z0}, {x1, 0, z1}, {x0, 0, z1}};
+            float mid[3] = {(x0 + x1) / 2, 0, (z0 + z1) / 2};
             uint8_t gr = e->table == 0 ? 80 : 160;
             for (int k = 0; k < 4; k++) {
-                addLine(w, g, c[k], c[(k + 1) % 4], 255, gr, 60);
+                addLine(w, g, c[k], c[(k + 1) % 4], mid, 255, gr, 60);
             }
         }
     }
@@ -269,8 +255,9 @@ static void overlays(XgWorld* w, unsigned layers) {
             }
             float s = 96, x = (float)m->x, y = (float)m->y, z = (float)m->z;
             float a[3] = {x - s, y, z}, b[3] = {x + s, y, z}, c[3] = {x, y, z - s}, d[3] = {x, y, z + s};
-            addLine(w, g, a, b, 255, 255, 120);
-            addLine(w, g, c, d, 255, 255, 120);
+            float mid[3] = {x, y, z};
+            addLine(w, g, a, b, mid, 255, 255, 120);
+            addLine(w, g, c, d, mid, 255, 255, 120);
         }
     }
 }

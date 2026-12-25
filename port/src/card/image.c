@@ -176,8 +176,18 @@ static int readBackups(const char* dir, BackupList* list) {
     return 1;
 }
 
+/* 1 when backup `i` of the list, 0 the newest, holds exactly `data`. */
+static int backupHolds(const char* dir, const BackupList* list, int i, const uint8_t* data) {
+    static uint8_t kept[CARD_SIZE];
+    char path[1200];
+    if (i >= list->count) {
+        return 0;
+    }
+    snprintf(path, sizeof(path), "%s/%s", dir, list->items[i].name);
+    return cardLoadFile(path, kept, CARD_SIZE) && memcmp(kept, data, CARD_SIZE) == 0;
+}
+
 static int preserveImage(const char* image, const uint8_t* data) {
-    static uint8_t newest[CARD_SIZE];
     char dir[1100], path[1200];
     SDL_Time now;
     if (!backupDirectory(image, dir, sizeof(dir)) || !SDL_CreateDirectory(dir) || !SDL_GetCurrentTime(&now)) {
@@ -191,12 +201,9 @@ static int preserveImage(const char* image, const uint8_t* data) {
     /* Kept already, by a try whose write of the image then failed: a copy for
      * each further try would push the older versions out. Only the newest
      * counts: a restored image may equal an older one and is still kept. */
-    if (list.count > 0) {
-        snprintf(path, sizeof(path), "%s/%s", dir, list.items[0].name);
-        if (cardLoadFile(path, newest, CARD_SIZE) && memcmp(newest, data, CARD_SIZE) == 0) {
-            free(list.items);
-            return 1;
-        }
+    if (backupHolds(dir, &list, 0, data)) {
+        free(list.items);
+        return 1;
     }
     /* A fast second write, or a restored system clock, must not overwrite an
      * existing backup. The timestamp is also a deterministic tie breaker. */
@@ -295,6 +302,31 @@ int cardListBackups(int slot, CardBackup* out, int max) {
     return count;
 }
 
+/* 1 when the two newest backups are the slot's card and then `disk`, the file
+ * now in its place: what a restore keeps before its write of the image fails. */
+static int bothKept(const Card* c, const uint8_t* disk) {
+    char dir[1100];
+    BackupList list = {0};
+    int kept = backupDirectory(c->path, dir, sizeof(dir)) && readBackups(dir, &list) &&
+               backupHolds(dir, &list, 0, disk) && backupHolds(dir, &list, 1, c->data);
+    free(list.items);
+    return kept;
+}
+
+/* Before a restore: the slot's card as a version when its image was removed or
+ * replaced while it was in the slot (a synced folder, another program).
+ * replaceImage keeps the file on disk only, and the card is in no file then.
+ * Not again when a refused try kept both: the file's copy is the newest, so
+ * each further try would add the two in turn and push the older ones out. */
+static int preserveCard(const Card* c) {
+    static uint8_t disk[CARD_SIZE];
+    int onDisk = cardLoadFile(c->path, disk, CARD_SIZE);
+    if (onDisk && (memcmp(disk, c->data, CARD_SIZE) == 0 || bothKept(c, disk))) {
+        return 1;
+    }
+    return preserveImage(c->path, c->data);
+}
+
 /* system/netplay.c (weak: tests link this file without it). */
 int netplayRefuses(const char* what) __attribute__((weak)); /* system/netplay.c: not in an online session */
 
@@ -328,7 +360,7 @@ int cardRestoreBackup(int slot, const char* name, char* err, size_t errSize) {
     }
     /* Flush any pending changes first: Restore preserves the current version
      * as well as the prior disk image, and commits memory only after disk. */
-    if (!flushSlot(slot, 1) || !cardSaveImage(c->path, restored)) {
+    if (!flushSlot(slot, 1) || !preserveCard(c) || !cardSaveImage(c->path, restored)) {
         snprintf(err, errSize, "cannot preserve and restore %s; current card kept", c->path);
         return 0;
     }

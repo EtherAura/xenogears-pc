@@ -1006,7 +1006,44 @@ int main(int argc, char** argv) {
         f = fopen(upper, "w");
         CHECK(f && fprintf(f, "%s", sheets[0][0]) > 0 && fclose(f) == 0);
         CHECK(cdRefusedImageKind(upper) == CD_REFUSED_COOKED);
-        const char* made[] = {rawKind, cookedKind, foreign, sheet, upper};
+        /* The identity says what a file is, whatever its length and its volume descriptor: images the verifier refuses,
+         * each `sectors` of `bytes` (a raw sector's from `at` on) and `extra` bytes of the next, sector `clear` empty. */
+        static const struct {
+            const char* what;
+            int bytes, at, sectors, extra, clear, kind;
+        } refusedKinds[] = {
+            {"cooked, cut within a sector", 2048, 24, 24, 100, 0, CD_REFUSED_COOKED},
+            {"cooked, no volume descriptor", 2048, 24, 79, 0, 16, CD_REFUSED_COOKED},
+            {"MODE2/2336, cut", 2336, 16, 24, 0, 0, CD_REFUSED_OTHER},
+            {"MODE2/2336, cut within a sector", 2336, 16, 24, 100, 0, CD_REFUSED_OTHER},
+            {"no identity, no whole number of sectors", 2048, 24, 60, 100, 23, CD_REFUSED_FOREIGN},
+            {"cooked, too short to reach sector 23", 2048, 24, 20, 0, 0, CD_REFUSED_FOREIGN},
+            {"cooked, cut within the identity", 2048, 24, 23, 13, 0, CD_REFUSED_FOREIGN},
+        };
+        char refusedPath[1200];
+        snprintf(refusedPath, sizeof refusedPath, "%s/kinds refused.iso", kinds);
+        for (size_t k = 0; k < sizeof refusedKinds / sizeof refusedKinds[0]; k++) {
+            int bytes = refusedKinds[k].bytes, sectors = refusedKinds[k].sectors, extra = refusedKinds[k].extra;
+            fixture(1, 0);
+            memset(sector(refusedKinds[k].clear), 0, 2048);
+            c = fopen(refusedPath, "wb");
+            int wrote = c != NULL;
+            for (int i = 0; wrote && i <= sectors; i++) {
+                size_t n = (size_t)(i < sectors ? bytes : extra);
+                wrote = fwrite(image + i * 2352 + refusedKinds[k].at, 1, n, c) == n;
+            }
+            CHECK(c && fclose(c) == 0 && wrote);
+            CHECK(!cdVerifyImage(refusedPath, &info[0], why, sizeof why));
+            int kind = cdRefusedImageKind(refusedPath);
+            EXPECTF(kind == refusedKinds[k].kind, "%s: kind %d, not %d", refusedKinds[k].what, kind, refusedKinds[k].kind);
+            if (k > 0) continue;
+            f = fopen(sheet, "w"); /* and a sheet naming the cut one */
+            CHECK(f && fprintf(f, "FILE \"kinds refused.iso\" BINARY\n TRACK 01 MODE1/2048\n  INDEX 01 00:00:00\n") > 0 &&
+                  fclose(f) == 0);
+            EXPECT(cdRefusedImageKind(sheet) == CD_REFUSED_COOKED);
+        }
+        CHECK(failures == 0); /* (after all of them, so that one run names every wrong one) */
+        const char* made[] = {rawKind, cookedKind, foreign, sheet, upper, refusedPath};
         for (size_t k = 0; k < sizeof made / sizeof made[0]; k++) CHECK(SDL_RemovePath(made[k]));
         CHECK(SDL_RemovePath(kinds));
     }

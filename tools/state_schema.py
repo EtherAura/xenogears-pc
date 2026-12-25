@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Canonical save states, phase P0 (xg-htn.60.1; design: docs/CANONICAL_STATES.md, local).
-
-The state schema of a PC build, read from its DWARF, and a coverage report of what a canonical state
-could not yet identify:
+"""Build a PC save-state schema from DWARF or verify shipped schemas.
 
     tools/state_schema.py BUILD [--json OUT] [--ship OUT] [--image IMAGE] [--dwarfdump TOOL] [--gcc GCC] [--quiet]
-    tools/state_schema.py BUILD --image IMAGE --part original|enhanced [--map MAP] [--comp-dir DIR] ...
+    tools/state_schema.py BUILD --image IMAGE --part PART [--map MAP] [--comp-dir DIR] ...
     tools/state_schema.py --verify SHIPPED --image IMAGE [--stripped] [--portable]
     tools/state_schema.py --verify-apk APK [--portable]
+
+Canonical save states, phase P0 (xg-htn.60.1; design: docs/CANONICAL_STATES.md, local).
+The coverage gate only reports what a canonical state could not yet identify.
 
 BUILD is a configured port build whose executable has debug information (a RelWithDebInfo or Debug
 build: cmake -DCMAKE_BUILD_TYPE=RelWithDebInfo). Read with llvm-dwarfdump (the system's or the NDK's).
@@ -34,10 +34,9 @@ file name, not the build machine's path, and its read-only ranges' file offsets 
 PE's sections move), in the packed form the game reads ("XGSCHEMA", the JSON's size, the JSON packed by
 statePack). The game names a schema by the hash of its JSON, so the packed form keeps the name of those bytes.
 --verify checks such a file against the image it ships with: it unpacks, it was read from that image (the
-identity), its file offsets are the image's stripped, and no string in it is an absolute path; --stripped also
-requires the image to carry no debug information (what a package ships), --portable a schema that lets its states
-convert to other builds (not "portable": false). --verify-apk does that for every game library of an Android APK
-(lib/<abi>/libxenogears*.so, stripped as the APK packs it) with its schema, assets/schemas/<abi>/<library>.xgschema
+identity), its file offsets are the image's stripped, and no string in it is an absolute path. With --stripped
+the image must also carry no debug information. --verify-apk checks every game library of an Android APK
+(lib/<abi>/libxenogears*.so) with its schema, assets/schemas/<abi>/<library>.xgschema
 (tools/build_android.sh), and requires no other schema there.
 
 An executable with both engines (port/CMakeLists.txt XG_ENGINE=both) holds two games, each a part of the image
@@ -52,7 +51,17 @@ An image compiled by clang (Android) has no debug information for extern declara
 types come from: the game C is compiled once more with the host's GCC (--gcc) to read what they are called, and
 each is the image's own type of that name (clang_declared). Without GCC the schema says "portable": false.
 
-Exit status: 0 when the schema was built (the gate only reports in P0), 1 when it could not be."""
+--verify-apk always checks that every game library is already stripped of
+debug information, even without --stripped. It never modifies the APK.
+In both verification modes, --portable requires a schema whose states can
+convert to other builds. Both modes write no output files and ignore the
+generation-only options --json, --ship, --dwarfdump, --gcc, --quiet, --part,
+--map, --comp-dir, --top and --source.
+
+Exit status in all modes
+  0  Schema built or verification passed.
+  1  Schema generation or verification failed.
+  2  Usage error."""
 from __future__ import annotations  # (deferred: the build runs this with the system's Python, 3.11 here)
 
 import argparse, bisect, contextlib, functools, gzip, io, json, os, re, shlex, shutil, struct, subprocess, sys
@@ -1622,12 +1631,18 @@ def write_new(path: Path, data: bytes) -> None:
 
 def main() -> int:
     global DWARFDUMP
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("build", type=Path, nargs="?")
+    verify_usage = "--verify SHIPPED --image IMAGE [--stripped] [--portable]"
+    apk_usage = "--verify-apk APK [--portable]"
+    summary, *_, verification, status = __doc__.split("\n\n")
+    ap = argparse.ArgumentParser(
+        usage=f"%(prog)s BUILD [options]\n       %(prog)s {verify_usage}\n       %(prog)s {apk_usage}",
+        description=summary, epilog=f"{verification}\n\n{status}",
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("build", type=Path, nargs="?", metavar="BUILD", help="configured port build folder for generation")
     ap.add_argument("--json", type=Path, help="write the schema here (default BUILD/state_schema.json.gz)")
     ap.add_argument("--ship", type=Path, help="also write the schema to hand out here (packed, no path of this machine)")
-    ap.add_argument("--image", type=Path, help="the image to read (default: the build's executable, or the game "
-                    "library of a shared-library build)")
+    ap.add_argument("--image", type=Path, help="required with --verify. For generation, defaults to the build's "
+                    "executable or game library")
     ap.add_argument("--dwarfdump", help="the llvm-dwarfdump to read the DWARF with (default: the system's or the NDK's)")
     ap.add_argument("--gcc", default="gcc", help="for an image compiled by clang: the host's GCC, which reads the "
                     "game C's declarations (default: gcc)")
@@ -1649,12 +1664,18 @@ def main() -> int:
                          "and port/src (tests)")
     args = ap.parse_args()
     if args.verify_apk:
-        if args.build is not None or args.verify or args.image:
-            ap.error("--verify-apk takes nothing else")
+        if args.build is not None:
+            ap.error(f"--verify-apk does not take a build folder. Use {apk_usage}")
+        if args.verify:
+            ap.error(f"--verify-apk cannot be combined with --verify. Use {apk_usage}")
+        if args.image:
+            ap.error(f"--verify-apk does not take --image. Use {apk_usage}")
         return verify_apk(args.verify_apk, args.portable)
     if args.verify:
-        if args.image is None or args.build is not None:
-            ap.error("--verify takes --image and no build")
+        if args.build is not None:
+            ap.error(f"--verify does not take a build folder. Use {verify_usage}")
+        if args.image is None:
+            ap.error(f"--verify requires --image. Use {verify_usage}")
         return verify(args.verify, args.image, args.stripped, args.portable)
     if args.build is None:
         ap.error("a build folder is needed")

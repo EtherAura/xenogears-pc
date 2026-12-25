@@ -1368,6 +1368,12 @@ static int hiSeal(const HiVertex src[3], HiVertex out[21], unsigned perimeter, i
         if (length > longest) longest = length;
     }
     double overlap = fmin(1.0, fabs(area) / (4 * longest));
+    /* The strips' corners lie on the faces' own grid (preciseSnap), which a move by whole pixels
+     * keeps: rounded to a float where they are, one still scene had its strips a hair apart in the
+     * two framebuffers, and a sample between a face and its strip was missing in every other
+     * picture. Their inner side starts one step of that grid inside the face, more than the
+     * snapping can move it, so nothing shows between the two; the face keeps its own pixels. */
+    double inset = fmin(1.0, 1 / (256 * overlap));
     for (int i = 0; i < 3; i++) {
         if (!(perimeter & (1u << i))) continue;
         int j = (i + 1) % 3;
@@ -1379,16 +1385,17 @@ static int hiSeal(const HiVertex src[3], HiVertex out[21], unsigned perimeter, i
         double nx = ty * sign, ny = -tx * sign;
         double x0 = src[i].x - tx, y0 = src[i].y - ty;
         double x1 = src[j].x + tx, y1 = src[j].y + ty;
+        double ix = nx * inset, iy = ny * inset;
+        const double x[4] = {preciseSnap(x0 - ix), preciseSnap(x1 - ix), preciseSnap(x0 + nx), preciseSnap(x1 + nx)};
+        const double y[4] = {preciseSnap(y0 - iy), preciseSnap(y1 - iy), preciseSnap(y0 + ny), preciseSnap(y1 + ny)};
         HiVertex* strip = out + n;
         if (reuse == 2) {
-            const double x[4] = {x0, x1, x0 + nx, x1 + nx};
-            const double y[4] = {y0, y1, y0 + ny, y1 + ny};
             if (!hiAttributes(src, x, y, area, strip)) continue;
         } else {
-            if (!hiAttribute(src, x0, y0, area, &strip[0]) ||
-                !hiAttribute(src, x1, y1, area, &strip[1]) ||
-                !hiAttribute(src, x0 + nx, y0 + ny, area, &strip[2]) ||
-                !hiAttribute(src, x1 + nx, y1 + ny, area, &strip[3])) continue;
+            if (!hiAttribute(src, x[0], y[0], area, &strip[0]) ||
+                !hiAttribute(src, x[1], y[1], area, &strip[1]) ||
+                !hiAttribute(src, x[2], y[2], area, &strip[2]) ||
+                !hiAttribute(src, x[3], y[3], area, &strip[3])) continue;
         }
         for (int k = 0; k < 4; k++) strip[k].mode |= DRAW_FRINGE;
         strip[5] = strip[2];

@@ -166,12 +166,13 @@ F1 > Display > Shadows (Off, Subtle, Medium, Strong).
 
 In fields, battles and on the world map, Fog lays a haze that thickens past
 the characters, in the colour
-of the room's farthest scenery, so distant hills, seas and skies recede.
+of the room's farthest scenery, so distant hills and seas recede.
 Small rooms barely change. Colour grade makes shadows a little cool and
-highlights a little warm, with a touch more colour and contrast. Dialogue,
-portraits and the HUD are not touched. The Enhanced engine only (F1 > System
-> Engine). F1 > Display > Fog and Colour grade (each Off, Subtle, Medium,
-Strong).
+highlights a little warm, with a touch more colour and contrast. In fields
+outdoors by day the sky keeps the game's own colour: no haze lies over it,
+and its clouds take no warm tint. Dialogue, portraits and the HUD are not
+touched. The Enhanced engine only (F1 > System > Engine). F1 > Display > Fog
+and Colour grade (each Off, Subtle, Medium, Strong).
 
 Colour grade also leans gently into each place's own colour, read from the
 scenery itself: a sandy place a little warmer, a green one a little greener,
@@ -266,9 +267,10 @@ On the world map and in fields outdoors by day, a soft warm glow spills in
 from the sun's side of the picture (the side the shadows fall away from),
 with a few faint lens rings across it, as a camera facing the light would
 see. It shows only as far as sky or far scenery shows on that side: a wall or
-a cliff there blocks it. Dialogue, portraits and the HUD are not touched. The
-Enhanced engine only (F1 > System > Engine). F1 > Display > Sun glare (Off,
-Subtle, Medium, Strong).
+a cliff there blocks it. In fields it is fainter over the sky, which stays
+blue. Dialogue, portraits and the HUD are not touched. The Enhanced engine
+only (F1 > System > Engine). F1 > Display > Sun glare (Off, Subtle, Medium,
+Strong).
 
 ## Cloud shadows
 

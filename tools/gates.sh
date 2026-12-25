@@ -123,6 +123,16 @@
 #               a save state's header); skipped without the disc or an explicit build
 #   both-engines-config-jp  configure a JP build with both engines and check the
 #               Enhanced sub-build's cache (no game compilation or disc boot)
+#   four-part   opt-in build of the one executable for both releases (-DXG_ENGINE=both
+#               -DXG_BOTH_RELEASES=ON: one xenogears with the US and the JP game, each with both
+#               engines), in $XG_FOUR_PART_BUILD (default build/pc/gates-four-part, configured
+#               on first use like the US one): it links, and its link map places all four parts
+#               in it (tools/engine_part.py); it is not started. Select with --only or require
+#               the gate by name, as android-compile (--no-tests does not leave it out); skipped
+#               when an explicit build is missing
+#   payload-four-part  opt-in too: the payload gate on that executable, against both releases'
+#               module images. Naming it alone builds the executable; skipped unless four-part
+#               passed
 #   tailcheck   tables the C declares shorter than the PS1 data at their label, which
 #               the PC link cuts at the declared size (tools/tailcheck.py, xg-htn.35.154):
 #               each gets a PC fix or a reason in tools/tailcheck_allow.txt; in the US,
@@ -142,7 +152,9 @@
 #               $XG_STATE_COMPAT_FULL (3) most recent, the ones between sampled
 #               ($XG_STATE_COMPAT_SAMPLE, 8 cases per configuration and direction, about 15 s
 #               each; 0 for every case, as the nightly run has it, since a release samples them
-#               too); skipped without release corpora, and as the state gates' builds say
+#               too); $XG_STATE_COMPAT_CASES names the only cases to run (us-original/disc2, apart
+#               by blanks: a second look at those that failed); skipped without release corpora,
+#               and as the state gates' builds say
 #   state-untyped pointers no annotation types (tools/state_untyped.py, xg-ety3): each corpus
 #               case (tools/state_corpus.py's) saved twice by each of the state gates' builds,
 #               each run at an address of its own (--aslr: the shift is the difference of the
@@ -228,9 +240,9 @@
 #               are met here (tools/tool_tests.py: a configured build, the disc images, a C
 #               compiler...); the ones it cannot run are listed as skipped, with the tests
 #   configure, configure-jp, configure-updater, configure-enhanced, configure-enhanced-jp,
-#   configure-both, configure-pie, configure-pie-enhanced, configure-pie-jp  only on a
-#               failure: the gates' own build could not be configured (every gate on it then
-#               skips)
+#   configure-both, configure-four-part, configure-pie, configure-pie-enhanced,
+#   configure-pie-jp  only on a failure: the gates' own build could not be configured (every
+#               gate on it then skips)
 #
 # Every configure and cmake --build of a build folder here (and in tools/port_tests.py and
 # tools/tool_tests.py) holds that folder's lock (tools/build_lock.py): runs that share one
@@ -261,6 +273,7 @@ UPDATER_BUILD="${XG_UPDATER_BUILD:-build/pc/gates-updater}"
 ENHANCED_BUILD="${XG_ENHANCED_BUILD:-build/pc/gates-enhanced}"
 ENHANCED_BUILD_JP="${XG_ENHANCED_BUILD_JP:-build/pc/gates-enhanced-jp}"
 BOTH_BUILD="${XG_BOTH_BUILD:-build/pc/gates-both}"
+FOUR_PART_BUILD="${XG_FOUR_PART_BUILD:-build/pc/gates-four-part}"
 while [ $# -gt 0 ]; do
     case "$1" in
     --no-ninja) NINJA=0 ;;
@@ -316,6 +329,11 @@ want() {
         matches "$n" "${ONLY_LIST[@]}" && return 0
     done
     return 1
+}
+
+# opted_in NAME: the opt-in gate NAME is to run: --only names it, or --require lists it by name ("all" does not).
+opted_in() {
+    want "$1" && { [ -n "$ONLY" ] || [[ " $REQUIRE " == *" $1 "* ]]; }
 }
 
 # record NAME STATUS DETAIL: STATUS 0 passes, skip did not run (a failure when NAME is required),
@@ -396,6 +414,29 @@ no_build() {
     else
         echo "no configured build in $1"
     fi
+}
+
+# four_part_check DIR cache|image: status 0 when the build folder DIR is configured for the executable of four parts
+# (cache: tools/state_corpus.py holds_both_releases, which in a build folder reads the cache and not the
+# executable), or when its executable holds them (image: tools/engine_part.py finds each part's place in the link
+# map, inside the executable's loaded sections); else the last line printed says why not.
+four_part_check() {
+    (cd tools && "$PY" -c '
+import sys
+from pathlib import Path
+import engine_part, state_corpus, state_schema
+root, folder, what = sys.argv[1:]
+exe = Path(root, folder, state_corpus.BOTH_EXECUTABLE)
+if what == "cache":
+    if not state_corpus.holds_both_releases(exe):
+        sys.exit(f"{folder} is not configured with -DXG_ENGINE=both -DXG_BOTH_RELEASES=ON")
+else:
+    link_map = Path(f"{exe}.map").read_text(errors="replace")
+    loaded = state_schema.loaded_ranges(exe)
+    missing = ", ".join(p for p in state_schema.PART_TAGS if not engine_part.part_ranges(link_map, p, loaded))
+    if missing:
+        sys.exit(f"{folder}/{exe.name} does not hold all four parts: no {missing}")
+' "$ROOT" "$@")
 }
 
 # pie_build SUFFIX DIR CMAKE_OPTION...: one of the state gates' position-independent builds (below), configured
@@ -740,6 +781,41 @@ if [ "$TESTS" = 1 ] && want both-engines-config-jp; then
     fi
 fi
 
+# The executable of four parts (-DXG_BOTH_RELEASES=ON: one xenogears that plays the US and the JP disc, each with
+# both engines), opt-in as android-compile is, since it compiles the game four times: it links and holds all four
+# parts, then the payload gate looks in it for both releases' module images. Either gate named does the build; when
+# four-part does not pass there is nothing to audit, so payload-four-part is a skip.
+if opted_in four-part || opted_in payload-four-part; then
+    four_part_log="$OUT/four-part.txt"
+    four_part_why="four-part did not pass (see that gate)"
+    if [ -z "${XG_FOUR_PART_BUILD:-}" ]; then
+        configure_default configure-four-part "$FOUR_PART_BUILD" -DCMAKE_BUILD_TYPE=Release -DXG_VERSION=US \
+            -DXG_EXTRAS=ON -DXG_ENGINE=both -DXG_BOTH_RELEASES=ON
+    fi
+    if [ ! -f "$FOUR_PART_BUILD/CMakeCache.txt" ]; then
+        four_part_why=$(no_build "$FOUR_PART_BUILD" -four-part)
+        skip four-part "$four_part_why"
+    elif ! four_part_check "$FOUR_PART_BUILD" cache > "$four_part_log" 2>&1; then
+        record four-part 1 "$(tail -1 "$four_part_log")"
+    elif ! locked "$FOUR_PART_BUILD" cmake --build "$FOUR_PART_BUILD" --target xenogears > "$four_part_log" 2>&1; then
+        line=$(grep -m1 -E 'error:|undefined reference' "$four_part_log" || grep -m1 '^pc_link:' "$four_part_log" ||
+            grep -m1 'FAILED' "$four_part_log" || tail -1 "$four_part_log")
+        record four-part 1 "build: $(cut -c1-200 <<< "$line") (${four_part_log#"$ROOT"/})"
+    elif ! four_part_check "$FOUR_PART_BUILD" image >> "$four_part_log" 2>&1; then
+        record four-part 1 "$(tail -1 "$four_part_log")"
+    else
+        four_part_why=""
+        record four-part 0 "US and JP executable with both engines (four parts) linked in ${FOUR_PART_BUILD#"$ROOT"/}"
+    fi
+    if opted_in payload-four-part; then
+        if [ -z "$four_part_why" ]; then
+            gate payload-four-part "$PY" tools/payloadcheck.py --build "$FOUR_PART_BUILD"
+        else
+            skip payload-four-part "$four_part_why"
+        fi
+    fi
+fi
+
 # The PS1 data past tables of a declared size, which the PC link leaves out (pc_link writes each
 # build's gen/tails.txt): reviewed in tools/tailcheck_allow.txt or fixed.
 tail_builds=()
@@ -806,8 +882,12 @@ if [ "$TESTS" = 1 ] && want state-compat; then
         if [ "$STATE_HISTORY" != all ]; then
             compat_history=(--history "$STATE_HISTORY")
         fi
+        compat_cases=()
+        for c in ${XG_STATE_COMPAT_CASES:-}; do
+            compat_cases+=(--case "$c")
+        done
         gate state-compat "$PY" tools/state_compat.py --aslr --corpora "$corpora" "${compat_history[@]}" \
-            "${compat_new[@]}" --work "$compat_work" --sample "${XG_STATE_COMPAT_SAMPLE:-8}" \
+            "${compat_new[@]}" "${compat_cases[@]}" --work "$compat_work" --sample "${XG_STATE_COMPAT_SAMPLE:-8}" \
             --full "${XG_STATE_COMPAT_FULL:-3}" \
             --report "$OUT/state-compat.json"
     fi

@@ -67,6 +67,7 @@ extern void coresHintVBlank(int realtime) __attribute__((weak));
 extern void stateVBlankPoint(void) __attribute__((weak));
 extern int portTakeSoftReset(void) __attribute__((weak)); /* options.c: the F1 menu's Reset */
 extern void softReboot(void) __attribute__((weak));       /* the game's soft reset (kernel.c) */
+extern int16_t musicStatusFlag __attribute__((weak));    /* the game's sound driver (sound.c) */
 extern void gpuHostClock(int realtime) __attribute__((weak));
 extern uint64_t gpuHostDeadline(void) __attribute__((weak));
 extern void gpuHostPoll(uint64_t now, double vblank, uint64_t available) __attribute__((weak));
@@ -901,10 +902,12 @@ static uint32_t waitVSyncAfterSafePoint(void) {
         stateVBlankPoint();
     }
     invariantVBlank(); /* XG_INVARIANT_LOG: the state this vblank left (invariants.c) */
-    /* The F1 menu's Reset, in a loop that never calls checkSoftReboot (the
-     * title menu): nothing is being delivered here, so the game's own soft
-     * reset is as safe as the chord's. */
-    if (portTakeSoftReset != NULL && softReboot != NULL && portTakeSoftReset()) {
+    /* The F1 menu's Reset in loops that never call checkSoftReboot (the title
+     * menu). Nothing is being delivered here, but the CD boot waits for
+     * vblanks before initSoundSystem. Since portTakeSoftReset clears the
+     * request, leave it pending until the sound driver can be shut down. */
+    if (portTakeSoftReset != NULL && softReboot != NULL && &musicStatusFlag != NULL &&
+        musicStatusFlag != 0 && portTakeSoftReset()) {
         softReboot();
     }
     return vblankCount;

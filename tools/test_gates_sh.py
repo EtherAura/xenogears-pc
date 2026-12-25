@@ -8,6 +8,8 @@ counted, never ok; a required gate that skips fails; a tool that says "<tool>: s
 The state gates' builds (pie_builds) are position-independent, built only for a state gate that runs and
 never where address randomisation is off: both gates then skip (a required one fails); they fail when one
 of the builds does not link.
+The executable of four parts (four-part, payload-four-part) is built only for a run that names one of the two
+gates, and passes only when the executable holds every part; without that pass its payload gate never reads ok.
 build_lock.py (gates.sh's locked()) runs a command holding a folder's lock, waits for another holder,
 passes the command's exit status on, and lets a command it runs take the same folder again.
 """
@@ -15,6 +17,7 @@ passes the command's exit status on, and lets a command it runs take the same fo
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,8 +31,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parent.parent
 GATES = ROOT / "tools" / "gates.sh"
 LOCK = ROOT / "tools" / "build_lock.py"
-FUNCS = ("matches", "want", "record", "skip", "gate", "locked", "configure_default", "no_build", "pie_build",
-         "pie_builds", "pie_unready")
+FUNCS = ("matches", "want", "opted_in", "record", "skip", "gate", "locked", "configure_default", "no_build",
+         "four_part_check", "pie_build", "pie_builds", "pie_unready")
 
 
 def gates_parts() -> str:
@@ -554,10 +557,8 @@ class DarwinLinkVerdicts(unittest.TestCase):
                       f"{self.VERIFY_ERROR}\n", log_text)
 
 
-class ConfigureDefault(unittest.TestCase):
-    """configure_default: the gates' own build is configured (tools/pc_sources.py, then cmake through
-    locked()) when it has no cache; a failure is a FAIL of its own gate, and the gates on that build
-    then say why they skip."""
+class StandInBuilds(unittest.TestCase):
+    """A folder with stand-ins for cmake and the tools that gates.sh's configure and build steps call."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -593,6 +594,12 @@ class ConfigureDefault(unittest.TestCase):
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(p.stderr, "")
         return p.stdout.splitlines()
+
+
+class ConfigureDefault(StandInBuilds):
+    """configure_default: the gates' own build is configured (tools/pc_sources.py, then cmake through
+    locked()) when it has no cache; a failure is a FAIL of its own gate, and the gates on that build
+    then say why they skip."""
 
     def test_configured_once(self):
         body = ("configure_default configure-jp build/jp -DXG_VERSION=JP; "
@@ -659,8 +666,13 @@ class ConfigureDefault(unittest.TestCase):
                 out = self.run_gates(self.PIE + '\nTESTS=1\ntouch build/pie/state_schema.json\n' +
                                      state_gate.group(), only="state-compat", require="state-compat",
                                      STATE_HISTORY=mode, XG_STATE_COMPAT_WORK="compat-work")
-                self.assertIn(f"--aslr --corpora corpora {flags} --new build/pie ", out[1])
+                self.assertIn(f"--aslr --corpora corpora {flags} --new build/pie --work ", out[1])
                 self.assertEqual(out[-1], "failed=0 skipped=0")
+        out = self.run_gates(self.PIE + '\nTESTS=1\ntouch build/pie/state_schema.json\n' + state_gate.group(),
+                             only="state-compat", require="state-compat", STATE_HISTORY="all",
+                             XG_STATE_COMPAT_WORK="compat-work",
+                             XG_STATE_COMPAT_CASES="us-original/disc2 us-enhanced/field")
+        self.assertIn("--new build/pie --case us-original/disc2 --case us-enhanced/field --work compat-work ", out[1])
 
     def test_without_address_randomisation_both_skip_and_nothing_is_built(self):
         off = "kernel.randomize_va_space is 0"
@@ -689,6 +701,224 @@ class ConfigureDefault(unittest.TestCase):
                                "FAIL  configure-pie-jp CMake Error: no SDL3 (out/configure-pie-jp.txt)",
                                "FAIL  configure-pie-jp-enhanced CMake Error: no SDL3 (out/configure-pie-jp-enhanced.txt)",
                                f"skip  state-compat   {why}", f"skip  state-untyped  {why}", "failed=4 skipped=2"])
+
+
+# cmake for FourPartGates. Every call is a line of cmake.log: whether the folder's lock was held, then its arguments.
+# A configure writes the options to the folder's cache. A build prints BUILD_LOG and fails, or, without one, makes
+# the executable and the link map of the inputs in LINKED, 4 KiB apart from the start of the only loaded section
+# (the stand-in readelf's).
+FOUR_PART_CMAKE = r'''
+import os
+import sys
+from pathlib import Path
+
+argv = sys.argv[1:]
+building = argv[0] == "--build"
+folder = Path(argv[1] if building else argv[argv.index("-B") + 1])
+held = str(folder.resolve()) in os.environ.get("XG_BUILD_LOCKS", "").split(os.pathsep)
+with open("cmake.log", "a") as log:
+    print("locked" if held else "unlocked", *argv, file=log)
+if not building:
+    if os.environ.get("CMAKE_FAIL"):
+        sys.exit("CMake Error: no SDL3")
+    options = [a[2:].split("=", 1) for a in argv if a.startswith("-D")]
+    (folder / "CMakeCache.txt").write_text("".join(
+        f"{name}:{'BOOL' if value in ('ON', 'OFF') else 'STRING'}={value}\n" for name, value in options))
+elif os.environ.get("BUILD_LOG"):
+    print(os.environ["BUILD_LOG"])
+    sys.exit(1)
+else:
+    (folder / "xenogears").write_bytes(b"\x7fELF")
+    if os.environ["LINKED"] != "no map":
+        (folder / "xenogears.map").write_text("Linker script and memory map\n\n" + "".join(
+            f" .data          0x{0x401000 + 0x1000 * i:016x}       0x10 {obj}\n"
+            for i, obj in enumerate(os.environ["LINKED"].split())))
+'''
+
+
+class FourPartGates(StandInBuilds):
+    """The block of gates.sh for four-part and payload-four-part, unchanged, with gates.sh's closing loops over --only
+    and --require. The detection is the real one (state_corpus.py, engine_part.py, state_schema.py) on a small link
+    map; cmake, readelf and the audit are stand-ins. Every run has a gate of its own before the block (ninja)."""
+
+    FOLDER = "build/pc/gates-four-part"
+    CONFIGURE = (f"locked -S port -B {FOLDER} -G Ninja -DCMAKE_BUILD_TYPE=Release -DXG_VERSION=US -DXG_EXTRAS=ON "
+                 "-DXG_ENGINE=both -DXG_BOTH_RELEASES=ON")
+    BUILD = f"locked --build {FOLDER} --target xenogears"
+    PARTS = {"original": "engine-original.o", "enhanced": "enhanced/engine-enhanced.o",
+             "original-jp": "jp/engine-original.o", "enhanced-jp": "jp-enhanced/engine-enhanced.o"}
+    LAUNCHER = "CMakeFiles/xenogears.dir/src/launcher/engines.c.o"
+    LINKED = ["ok", "four-part", f"US and JP executable with both engines (four parts) linked in {FOLDER}"]
+    AUDITED = ["ok", "payload-four-part", f"payload ok: --build {FOLDER}"]
+    NOT_PASSED = "four-part did not pass (see that gate)"
+
+    def setUp(self):
+        super().setUp()
+        for name in ("engine_part.py", "state_corpus.py", "state_schema.py"):
+            (self.dir / "tools" / name).symlink_to(ROOT / "tools" / name)
+        (self.dir / "tools" / "payloadcheck.py").write_text(
+            "import os, sys\nbad = int(os.environ.get('PAYLOAD_FAIL', '0'))\n"
+            "print('payload', 'FAIL:' if bad else 'ok:', *sys.argv[1:])\nsys.exit(bad)\n")
+        (self.dir / "cmake.py").write_text(FOUR_PART_CMAKE)
+        for name, text in (
+                ("cmake", f"exec {shlex.quote(sys.executable)} cmake.py \"$@\""),
+                ("readelf", "echo '  [ 1] .data PROGBITS 0000000000401000 001000 004000 00  WA  0   0 32'")):
+            (self.dir / "bin" / name).write_text(f"#!/bin/sh\n{text}\n")
+            (self.dir / "bin" / name).chmod(0o755)
+        self.env.pop("XG_FOUR_PART_BUILD", None)
+        self.env["LINKED"] = " ".join([*self.PARTS.values(), self.LAUNCHER])
+
+    def gates(self, only: str = "", require: str = "", **env: str) -> list[list[str]]:
+        """The rows of a run ([mark, gate, detail]) after ninja's own; the counts must be theirs."""
+        text = GATES.read_text()
+        parts = [re.search(pattern, text) for pattern in (
+            r"(?m)^FOUR_PART_BUILD=.*$",
+            r"(?ms)^if opted_in four-part \|\| opted_in payload-four-part; then\n.*?^fi$",
+            r'(?ms)^for p in "\$\{ONLY_LIST\[@\]\}"; do$.*?(?=^echo "gates \(full outputs in )')]
+        self.assertNotIn(None, parts, "gates.sh: the four-part block or the closing loops moved")
+        folder, block, closing = (m.group(0) for m in parts)
+        out = self.run_gates("\n".join([folder, "record ninja 0 fine", block, closing]), only, require, **env)
+        rows = [line.split(None, 2) for line in out[:-1]]
+        self.assertEqual(rows[0], ["ok", "ninja", "fine"])
+        marks = [row[0] for row in rows]
+        self.assertEqual(out[-1], f"failed={marks.count('FAIL')} skipped={marks.count('skip')}")
+        return rows[1:]
+
+    def cmakes(self) -> list[str]:
+        """The calls of cmake since the last look."""
+        log = self.dir / "cmake.log"
+        calls = log.read_text().splitlines() if log.exists() else []
+        log.unlink(missing_ok=True)
+        return calls
+
+    def cache(self, folder: str, text: str) -> None:
+        (self.dir / folder).mkdir(parents=True, exist_ok=True)
+        (self.dir / folder / "CMakeCache.txt").write_text(text)
+
+    def assert_nothing_done(self):
+        self.assertEqual(self.cmakes(), [])
+        self.assertFalse((self.dir / self.FOLDER).exists())
+        self.assertEqual(sorted(p.name for p in (self.dir / "out").iterdir()), [])
+
+    def test_a_run_that_names_neither_does_nothing(self):
+        for only, require in (("", ""), ("", "all"), ("", "ninja"), ("ninja", ""), ("ninja,payload", "ninja")):
+            with self.subTest(only=only, require=require):
+                rows = self.gates(only, require)
+                self.assertEqual([row for row in rows if "four-part" in row[1]], [])
+                self.assert_nothing_done()
+
+    def test_only_selects_either_and_builds(self):
+        for only, rows in (("four-part", [self.LINKED]), ("payload-four-part", [self.LINKED, self.AUDITED]),
+                           ("four-part payload-four-part", [self.LINKED, self.AUDITED])):
+            with self.subTest(only=only):
+                shutil.rmtree(self.dir / "build", ignore_errors=True)
+                self.assertEqual(self.gates(only), rows)
+                self.assertEqual(self.cmakes(), [self.CONFIGURE, self.BUILD])
+
+    def test_require_by_name_selects_either_and_builds(self):
+        for require, rows in (("four-part", [self.LINKED]), ("payload-four-part", [self.LINKED, self.AUDITED]),
+                              ("four-part,payload-four-part", [self.LINKED, self.AUDITED])):
+            with self.subTest(require=require):
+                shutil.rmtree(self.dir / "build", ignore_errors=True)
+                self.assertEqual(self.gates(require=require), rows)
+                self.assertEqual(self.cmakes(), [self.CONFIGURE, self.BUILD])
+
+    def test_only_leaves_out_a_required_one(self):
+        why = "required, but it did not run (--only, --no-ninja or --no-tests left it out)"
+        self.assertEqual(self.gates("ninja", "four-part"), [["FAIL", "four-part", why]])
+        self.assert_nothing_done()
+
+    def test_configured_once_and_built_at_every_run(self):
+        self.gates("four-part")
+        self.assertEqual(self.gates("four-part"), [self.LINKED])
+        self.assertEqual(self.cmakes(), [self.CONFIGURE, self.BUILD, self.BUILD])
+
+    def test_a_failed_configure(self):
+        configure = ["FAIL", "configure-four-part", "CMake Error: no SDL3 (out/configure-four-part.txt)"]
+        why = (f"no configured build in {self.FOLDER} (its configure failed: see the gate configure-four-part)")
+        for only, require, rows in (
+                ("four-part", "", [["skip", "four-part", why]]),
+                ("payload-four-part", "", [["skip", "payload-four-part", why]]),
+                ("", "four-part", [["FAIL", "four-part", f"required, but skipped: {why}"]]),
+                ("", "payload-four-part", [["skip", "four-part", why],
+                                           ["FAIL", "payload-four-part", f"required, but skipped: {why}"]])):
+            with self.subTest(only=only, require=require):
+                self.assertEqual(self.gates(only, require, CMAKE_FAIL="1"), [configure, *rows])
+                self.assertEqual(self.cmakes(), [self.CONFIGURE])  # (no build after it)
+
+    def test_an_explicit_folder_is_never_configured(self):
+        why = "no configured build in build/mine"
+        both = "four-part payload-four-part"
+        self.assertEqual(self.gates(both, XG_FOUR_PART_BUILD="build/mine"),
+                         [["skip", "four-part", why], ["skip", "payload-four-part", why]])
+        self.assertEqual(self.gates(both, "four-part", XG_FOUR_PART_BUILD="build/mine"),
+                         [["FAIL", "four-part", f"required, but skipped: {why}"], ["skip", "payload-four-part", why]])
+        self.assert_nothing_done()
+
+    def test_an_explicit_folder_is_built_where_it_is(self):
+        # any value that CMake takes for true, and a folder outside this one
+        for folder, value in (("build/mine", "ON"), (str(self.dir / "elsewhere"), "1")):
+            with self.subTest(folder=folder):
+                self.cache(folder, f"XG_ENGINE:STRING=both\nXG_BOTH_RELEASES:BOOL={value}\n")
+                rows = self.gates("payload-four-part", XG_FOUR_PART_BUILD=folder)
+                self.assertEqual([row[:2] for row in rows], [["ok", "four-part"], ["ok", "payload-four-part"]])
+                self.assertEqual(rows[1][2], f"payload ok: --build {folder}")
+                self.assertEqual(self.cmakes(), [f"locked --build {folder} --target xenogears"])
+
+    def test_a_folder_configured_otherwise_fails_unbuilt(self):
+        for cache in ("", "XG_ENGINE:STRING=both\n", "XG_ENGINE:STRING=both\nXG_BOTH_RELEASES:BOOL=OFF\n",
+                      "XG_BOTH_RELEASES:BOOL=ON\n", "XG_ENGINE:STRING=enhanced\nXG_BOTH_RELEASES:BOOL=ON\n"):
+            for folder, env in ((self.FOLDER, {}), ("build/mine", {"XG_FOUR_PART_BUILD": "build/mine"})):
+                with self.subTest(cache=cache, folder=folder):
+                    self.cache(folder, cache)
+                    self.assertEqual(self.gates("payload-four-part", **env), [
+                        ["FAIL", "four-part", f"{folder} is not configured with -DXG_ENGINE=both -DXG_BOTH_RELEASES=ON"],
+                        ["skip", "payload-four-part", self.NOT_PASSED]])
+                    self.assertEqual(self.cmakes(), [])
+
+    def test_a_build_that_does_not_link(self):
+        for log, line in (
+                ("[1/9] cc x.c\nFAILED: x.o\nx.c:1: error: broke\nx.c:2: error: more", "x.c:1: error: broke"),
+                ("FAILED: xenogears\nld: a.o: undefined reference to `f'\nninja: stopped",
+                 "ld: a.o: undefined reference to `f'"),
+                ("FAILED: gen/x.c\npc_link: no field.bin\nninja: stopped", "pc_link: no field.bin"),
+                ("[1/9] cc x.c\nFAILED: x.o\nninja: stopped", "FAILED: x.o"),
+                ("[1/9] cc x.c\nKilled", "Killed")):
+            with self.subTest(line=line):
+                rows = [["FAIL", "four-part", f"build: {line} (out/four-part.txt)"]]
+                self.assertEqual(self.gates("four-part", BUILD_LOG=log), rows)
+                rows.append(["skip", "payload-four-part", self.NOT_PASSED])
+                self.assertEqual(self.gates("payload-four-part", BUILD_LOG=log), rows)
+                rows[1] = ["FAIL", "payload-four-part", f"required, but skipped: {self.NOT_PASSED}"]
+                self.assertEqual(self.gates(require="payload-four-part", BUILD_LOG=log), rows)
+        self.assertFalse((self.dir / "out/payload-four-part.txt").exists())  # never audited
+
+    def test_an_executable_without_all_four_parts(self):
+        def verdict(linked: str) -> str:
+            rows = self.gates("payload-four-part", LINKED=linked)
+            self.assertEqual([row[:2] for row in rows], [["FAIL", "four-part"], ["skip", "payload-four-part"]])
+            self.assertEqual(rows[1][2], self.NOT_PASSED)
+            self.assertFalse((self.dir / "out/payload-four-part.txt").exists())
+            return rows[0][2]
+
+        lacks = f"{self.FOLDER}/xenogears does not hold all four parts: no "
+        for part in self.PARTS:
+            with self.subTest(missing=part):
+                others = [obj for name, obj in self.PARTS.items() if name != part]
+                self.assertEqual(verdict(" ".join([*others, self.LAUNCHER])), lacks + part)
+        # the US executable with both engines, linked in a folder configured for both releases
+        self.assertEqual(verdict(f"{self.PARTS['original']} {self.PARTS['enhanced']}"), f"{lacks}original-jp, enhanced-jp")
+        # the last part's place is past the executable's loaded section: the map is not this executable's
+        self.assertEqual(verdict(" ".join([self.LAUNCHER, *self.PARTS.values()])), f"{lacks}enhanced-jp")
+
+    def test_an_executable_without_a_link_map(self):
+        rows = self.gates("four-part", LINKED="no map")
+        self.assertEqual([row[:2] for row in rows], [["FAIL", "four-part"]])
+        self.assertRegex(rows[0][2], r"No such file or directory: '.*/xenogears\.map'")
+
+    def test_retail_data_in_it_fails_the_payload_gate_alone(self):
+        self.assertEqual(self.gates("payload-four-part", PAYLOAD_FAIL="1"),
+                         [self.LINKED, ["FAIL", "payload-four-part", f"payload FAIL: --build {self.FOLDER}"]])
 
 
 class BuildLockCli(unittest.TestCase):

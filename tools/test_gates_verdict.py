@@ -94,8 +94,8 @@ class Verdicts(ToolCase):
                               "0 not run that could have held it (full outputs in build/gates/)\n")
 
     def test_other_failures_are_filed_and_the_release_goes(self):
-        files = ["check_bss", "hostcheck-enhanced-jp", "l10n", "deb-package-us", "payload", "darwin-link",
-                 "state-compat-tests", "tool-tests"]
+        files = ["check_bss", "hostcheck-enhanced-jp", "l10n", "deb-package-us", "payload", "payload-four-part",
+                 "darwin-link", "state-compat-tests", "tool-tests"]
         status, report = self.judged(full_run(*[("FAIL", g, f"{g}: 2 problem(s)") for g in files]))
         self.assertEqual((status, report["verdict"], report["hold"]), (0, "go", []))
         self.assertEqual([(e["gate"], e["detail"]) for e in report["file"]], [(g, f"{g}: 2 problem(s)") for g in files])
@@ -103,7 +103,7 @@ class Verdicts(ToolCase):
     def test_each_kind_of_game_check_holds(self):
         for kind, gates in (
                 ("build", ("ninja", "configure", "configure-pie-jp", "port-jp", "updater", "enhanced", "enhanced-jp",
-                           "both-engines-config-jp", "android-compile")),
+                           "both-engines-config-jp", "android-compile", "four-part", "configure-four-part")),
                 ("game test", ("port-tests", "both-engines")),
                 ("save state", ("state-compat", "state-untyped", "state-schema", "stateschema-c", "statevars",
                                 "statevars-updater"))):
@@ -145,6 +145,14 @@ class Verdicts(ToolCase):
                                                                 if g in HOLD_GATES and g != "ninja"]))
         self.assertIn("not in this run, though a failure would hold the release:\n  port-jp ",
                       tool(summary(("ok", "ninja", "fine")))[1])
+
+    def test_an_opt_in_build_is_not_missed_in_an_ordinary_run(self):
+        for gate in ("four-part", "android-compile"):
+            with self.subTest(gate=gate):
+                self.assertNotIn(gate, self.judged(summary(("ok", "ninja", "fine")))[1]["not_run_hold"])
+                # asked for and skipped, it is shown like any other of its class
+                report = self.judged(full_run(("skip", gate, "no configured build")))[1]
+                self.assertEqual(gates_of(report["skipped_hold"]), [gate])
 
     def test_an_unknown_failed_gate_holds(self):
         for gate in ("brand-new", "hostcheck", "ninja-us", "state-compat2"):

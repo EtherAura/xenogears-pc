@@ -309,10 +309,12 @@ void step(int dir, int group, bool note) {
 
 // The keys and buttons that bring the menu back from the picture alone.
 const char* backKeysText() {
-    static char text[96];
+    static std::string text;
     const char* back = skin::native() ? skin::actionGlyph(padCancelButton()) : padActionLabel(padCancelButton());
-    snprintf(text, sizeof(text), "%s%sEsc", back != nullptr ? back : "", back != nullptr ? "/" : "");
-    return text;
+    if (back != nullptr && !skin::native()) back = trc("pad", back); // pad.c's label in the menu's language
+    text = back != nullptr ? std::string(back) + "/" : "";
+    text += tr(NC_("key", "Esc"));
+    return text.c_str();
 }
 
 // ---- recommended presets (xg-zcfn) -----------------------------------------------------------

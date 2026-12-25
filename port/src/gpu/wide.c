@@ -1749,6 +1749,52 @@ void pcWideFlags(void* prim, unsigned int flags) {
     if (p) p->flags |= flags;
 }
 
+/* The rows a packet of one GP0 command draws in: 1 with them in top and
+ * bottom (one past the last), 0 when it draws nothing (a draw mode, an empty
+ * rectangle), -1 when they cannot be told here (lines, fills, copies). */
+static int packetRows(const OTag* p, int* top, int* bottom) {
+    const uint32_t* w = (const uint32_t*)(p + 1);
+    int len = (int)(*p >> 56), op = len > 0 ? (int)(w[0] >> 24) : 0;
+#define ROW(word) ((int32_t)((word) << 5) >> 21) /* the GPU takes 11 bits */
+    if (op == 0 || op >= 0xE0) return 0;
+    if (op >= 0x60 && op < 0x80) {
+        static const int fixed[4] = {0, 1, 8, 16};
+        int size = op >> 3 & 3;
+        int h = size ? fixed[size] : (int)(w[op & 4 ? 3 : 2] >> 16 & 0x1FF);
+        *top = ROW(w[1]);
+        *bottom = *top + h;
+        return h > 0;
+    }
+    if (op >= 0x20 && op < 0x40) {
+        int corners = op & 8 ? 4 : 3, words = 1 + (op >> 2 & 1) + (op >> 4 & 1);
+        *top = *bottom = ROW(w[1]);
+        for (int i = 1; i < corners; i++) {
+            int y = ROW(w[1 + i * words]);
+            if (y < *top) *top = y;
+            if (y > *bottom) *bottom = y;
+        }
+        return *bottom > *top;
+    }
+#undef ROW
+    return -1;
+}
+
+void pcWideParked(const void* ot, const void* head, int top, int bottom) {
+    const OTag* p;
+    int guard = 0;
+    if (!verticalFor(&wd.disp)) return; /* no added rows */
+    for (p = (const OTag*)OT_NEXT(*(const OTag*)ot); p != NULL && p != head; p = (const OTag*)OT_NEXT(*p)) {
+        int y0, y1, rows = packetRows(p, &y0, &y1);
+        if (rows < 0 || guard++ >= 4096) return;
+        if (rows && y0 < top) top = y0;
+        if (rows && y1 > bottom) bottom = y1;
+    }
+    if (p == NULL || (bottom > 0 && top < wd.disp.h)) return;
+    for (p = (const OTag*)OT_NEXT(*(const OTag*)ot); p != head; p = (const OTag*)OT_NEXT(*p)) {
+        pcWideFlags((void*)p, PC_WIDE_NATIVE_ONLY);
+    }
+}
+
 void pcGeometryPrim(void* prim, int treatment) {
     WidePacket* p = packetSlot(prim);
     if (p) p->geometry = treatment;

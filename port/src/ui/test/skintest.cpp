@@ -4,6 +4,7 @@
 
 #include "ui/assets.h"
 #include "ui/pointer.h"
+#include "ui/shader_preset_action.h"
 #include "ui/skin.h"
 #include "imgui_internal.h"
 
@@ -82,6 +83,129 @@ static constexpr const char* slider = "Menu size";
 
 static bool drawTestSlider(int& value) {
     return skin::sliderInt(slider, &value, 0, 10, "%d", ImGuiSliderFlags_None, 3);
+}
+
+static void checkGrabbedShaderSlider(bool pad) {
+    ImGuiIO& io = ImGui::GetIO();
+    const ImGuiKey confirm = pad ? ImGuiKey_GamepadFaceDown : ImGuiKey_Space;
+    const ImGuiKey back = pad ? ImGuiKey_GamepadFaceRight : ImGuiKey_Escape;
+    const ImGuiKey left = pad ? ImGuiKey_GamepadDpadLeft : ImGuiKey_LeftArrow;
+    const ImGuiKey right = pad ? ImGuiKey_GamepadDpadRight : ImGuiKey_RightArrow;
+    SlangParam p{"SHARPEN", "Sharpening", 0.30f, 0.30f, 0.0f, 1.0f, 0.05f};
+    auto frame = [&](ImGuiKey key, bool down, float expected, bool grabbed) {
+        if (key != ImGuiKey_None) io.AddKeyEvent(key, down);
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(io.DisplaySize);
+        ImGui::Begin("shader slider", nullptr, ImGuiWindowFlags_NoDecoration);
+        if (key == ImGuiKey_None) {
+            ImGui::SetFocusID(ImGui::GetID("##p"), ImGui::GetCurrentWindow());
+            ImGui::SetNavCursorVisible(true);
+        }
+        // Feed the stored step back every frame, just as the shader menu does.
+        const float before = p.value;
+        float v = before;
+        const std::string format = menu::paramFormat(p);
+        bool edited = skin::sliderFloat("##p", &v, p.min, p.max, format.c_str(), p.step);
+        if (edited) p.value = menu::paramStepped(p, v);
+        EXPECT(ImGui::IsItemFocused() && ImGui::IsItemActive() == grabbed);
+        // Rounding could hide an extra ImGui tweak on top of the skin's step.
+        EXPECTF(edited == (expected != before) && std::fabs(v - expected) < 1e-6f && p.value == expected,
+                "%s %s from %.3f gave %.3f, stored %.3f, expected %.3f", ImGui::GetKeyName(key),
+                down ? "down" : "up", before, v, p.value, expected);
+        ImGui::End();
+        ImGui::Render();
+        finishTextures();
+    };
+    auto tap = [&](ImGuiKey key, float expected, bool grabbed) {
+        frame(key, true, expected, grabbed);
+        frame(key, false, expected, grabbed);
+    };
+
+    frame(ImGuiKey_None, false, 0.30f, false);
+    tap(right, 0.35f, false);
+    tap(confirm, 0.35f, true);
+    tap(right, 0.40f, true);
+    tap(right, 0.45f, true);
+    tap(left, 0.40f, true);
+    tap(confirm, 0.40f, false);
+
+    tap(confirm, 0.40f, true);
+    for (int i = 7; i >= 0; --i) tap(left, i / 20.0f, true);
+    tap(left, 0.0f, true);
+    for (int i = 1; i <= 20; ++i) tap(right, i / 20.0f, true);
+    tap(right, 1.0f, true);
+    tap(left, 0.95f, true);
+    tap(back, 0.95f, false);
+    tap(right, 1.0f, false);
+}
+
+static void checkClippedFloatSlider() {
+    ImGuiIO& io = ImGui::GetIO();
+    float value = 0.5f;
+    enum Position { Hidden, OnePixel, Visible };
+    auto frame = [&](Position position, bool focus = false) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(io.DisplaySize);
+        ImGui::Begin("float slider", nullptr, ImGuiWindowFlags_NoDecoration);
+        ImGuiWindow* pane = ImGui::GetCurrentWindow();
+        if (focus) {
+            ImGui::SetFocusID(ImGui::GetID("##float"), pane);
+            ImGui::SetNavCursorVisible(true);
+        }
+        // Touching the bottom edge is hidden. A single pixel inside still counts.
+        if (position != Visible) {
+            const float y = pane->InnerClipRect.Max.y - (position == OnePixel ? 1.0f : 0.0f);
+            ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, y));
+        }
+        bool edited = skin::sliderFloat("##float", &value, 0.0f, 1.0f, "%.2f", 0.25f);
+        EXPECT(ImGui::IsItemVisible() == (position != Hidden));
+        if (position == OnePixel) EXPECT(ImGui::GetItemRectMax().y > pane->InnerClipRect.Max.y);
+        if (focus) EXPECT(ImGui::IsItemFocused() && !ImGui::IsAnyItemActive());
+        ImGui::End();
+        ImGui::Render();
+        finishTextures();
+        return edited;
+    };
+    const ImGuiKey directions[] = {ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight};
+    for (ImGuiKey key : directions) {
+        const bool left = key == ImGuiKey_LeftArrow || key == ImGuiKey_GamepadDpadLeft;
+        auto tap = [&](Position position, float start, float expected) {
+            value = start;
+            EXPECT(!frame(position, true));
+            io.AddKeyEvent(key, true);
+            bool edited = frame(position);
+            EXPECTF(value == expected && edited == (start != expected), "%s from %.3f gave %.2f, expected %.2f",
+                    ImGui::GetKeyName(key), start, value, expected);
+            io.AddKeyEvent(key, false);
+            EXPECT(!frame(position) && value == expected);
+        };
+        tap(Hidden, 0.5f, 0.5f);
+        tap(OnePixel, 0.5f, left ? 0.25f : 0.75f);
+        tap(Visible, left ? 0.125f : 0.875f, left ? 0.0f : 1.0f);
+    }
+
+    // Space activates ImGui's own slider editing. Hiding the slider should only pause it.
+    value = 0.5f;
+    io.AddKeyEvent(ImGuiKey_Space, true);
+    EXPECT(!frame(Visible));
+    io.AddKeyEvent(ImGuiKey_Space, false);
+    EXPECT(!frame(Hidden) && ImGui::IsAnyItemActive());
+    for (ImGuiKey key : directions) {
+        io.AddKeyEvent(key, true);
+        EXPECT(!frame(Hidden) && value == 0.5f && ImGui::IsAnyItemActive());
+        io.AddKeyEvent(key, false);
+        EXPECT(!frame(Hidden) && value == 0.5f);
+    }
+    io.AddKeyEvent(ImGuiKey_RightArrow, true);
+    EXPECT(frame(Visible) && value == 0.75f);
+    io.AddKeyEvent(ImGuiKey_RightArrow, false);
+    EXPECT(!frame(Visible));
+    io.AddKeyEvent(ImGuiKey_GamepadDpadLeft, true);
+    EXPECT(frame(OnePixel) && value == 0.5f && ImGui::IsAnyItemActive());
+    io.AddKeyEvent(ImGuiKey_GamepadDpadLeft, false);
+    EXPECT(!frame(OnePixel) && value == 0.5f);
 }
 
 static int checkMouseSlider(bool mouseEnabled, skin::MenuPointer pointerMode, bool suppressCursorChange) {
@@ -762,6 +886,9 @@ int main(int argc, char** argv) {
         tap(ImGuiKey_LeftArrow, slider, 7, true);
         tap(ImGuiKey_DownArrow, slider, 7, false);
         tap(ImGuiKey_RightArrow, button, 7, false);
+        checkGrabbedShaderSlider(false);
+        checkGrabbedShaderSlider(true);
+        checkClippedFloatSlider();
     }
 
     ImGui::DestroyContext(ctx);

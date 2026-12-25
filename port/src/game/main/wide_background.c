@@ -1,6 +1,6 @@
 /*
- * Backgrounds in the wide picture: the panorama past the 4:3 edges, a
- * captured backdrop's margins and the title's zoom, which
+ * Backgrounds in the wide picture: the panorama past the 4:3 edges, the sky
+ * above the PS1's top row, a captured backdrop's margins and the title's zoom, which
  * computeBackgroundPoly (src/main/background_render.c) adds on the PC, moved
  * out of that matched file.
  */
@@ -39,6 +39,7 @@ typedef struct {
 } BackgroundPoly;
 
 #include "pc_game.h"
+#include "../field/wide_room.h"
 
 /* A full-screen backdrop can be a saved scene (the loss screen uses the
  * last battle), rather than authored artwork. Keep its captured side/extra
@@ -79,10 +80,9 @@ void pcWideBackdropMargins(void* panorama, POLY_FT4* source, OTag* ot) {
  * only the display copy changes, and no edge texels are repeated. */
 void pcWideTitleZoom(void* panorama, POLY_FT4* source, s32 zoom, OTag* ot) {
     BackgroundPoly* pano = panorama;
-    extern s32 fieldMapNumber;
     POLY_FT4* p;
 
-    if (pcVerticalCull == 0 || pcWideGetMode() != PC_WIDE_FIELD || (fieldMapNumber & 0xFFF) != 490 ||
+    if (pcVerticalCull == 0 || pcWideGetMode() != PC_WIDE_FIELD || pcFieldWideRoom() != 490 ||
         zoom != 0 || pano->m328_textureWidth != 320 || pano->m32C_textureHeight != 224 ||
         source->y0 != 0 || source->y2 != 224) {
         return;
@@ -158,5 +158,46 @@ void pcWideBackgroundStrips(void* panorama, s32 x, s32 sx0, s32 sxEnd, s32 horiz
         pcWideOnly(p);
         x = nextx;
         sx0 += scrW;
+    }
+}
+
+/*
+ * The sky in the rows above the PS1's picture (expanded vertical framing). The
+ * game lays the flat fill above the panorama from its own top row, so the sky
+ * ended there in a black strip across the whole frame, and it leaves the
+ * panorama out once the horizon is above that row. The display copy gets the
+ * rest: the fill from its own top down to the panorama, and the panorama while
+ * the horizon is within its extra rows. Nothing of it reaches the PS1's rows.
+ * x: the panorama's texel at the picture's left edge. A background as big as
+ * the screen (the title, the map screens) is a picture, not a sky.
+ */
+void pcWideBackgroundAbove(void* panorama, s32 x, s32 horizonY, s32 zoom, OTag* ot, s32 buf) {
+    BackgroundPoly* pano = panorama;
+    s32 rows = pcVerticalCull; /* 0: the picture has no extra rows */
+    s32 top = horizonY - pano->m32C_textureHeight;
+    POLY_F4* p;
+
+    if (rows == 0 || (pano->m328_textureWidth <= 320 && pano->m32C_textureHeight >= 224)) {
+        return;
+    }
+    if (horizonY < 0 && horizonY > -rows) {
+        s32 span = pcWideView * (zoom + 256) / 256;
+        s32 left = (x - span) % pano->m328_textureWidth;
+        if (left < 0) {
+            left += pano->m328_textureWidth;
+        }
+        pcWideBackgroundStrips(pano, left, -(span * 256 / (zoom + 256)), 320 + pcWideView, horizonY,
+                               (pano->m32C_textureHeight << 8) / (zoom + 256), zoom, ot, buf);
+    }
+    if (pano->m344_hasFills > 0 && top > -rows) {
+        p = pcWideAlloc(sizeof(POLY_F4));
+        if (p == NULL) {
+            return;
+        }
+        *p = pano->m280_f4[buf & 1];
+        p->y0 = p->y1 = -rows;
+        p->y2 = p->y3 = top < 0 ? top : 0;
+        addPrim(ot, p); /* after the panorama: drawn before it, behind it */
+        pcWideOnly(p);
     }
 }

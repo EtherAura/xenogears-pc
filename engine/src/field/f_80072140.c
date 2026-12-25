@@ -2231,6 +2231,7 @@ static s32 pcDialogSpeakerDepth(MATRIX* m) {
 
 static void pcFieldSceneDepth(int looking) {
     extern s32 playerCanRun;
+    extern u8 menuReturnState0;
     MATRIX* m = &fieldSceneState.m1E4_projectionMatrix;
     s32 x = fieldSceneState.m10_cameraAt.vx >> 16;
     s32 y = fieldSceneState.m10_cameraAt.vy >> 16;
@@ -2242,6 +2243,9 @@ static void pcFieldSceneDepth(int looking) {
 
     if (OPX_80Params.m32_OPX_82Param4 != 0 && D_800ADB50 == 0 && OPX_80Params.m0_OPX_80Params[2] <= 0x140 &&
         OPX_80Params.m0_OPX_80Params[3] >= 0xE0) {
+        /* After a lost fight that picture is the fight's last one, copied off the screen with the
+         * effects on it: they are not laid on it again (it came out darker, with sunbeams over it). */
+        if (menuReturnState0 == 1 && (fieldMapNumber & 0xFFF) == 0x1EA) return;
         picture = op9DVar1.m50_linkOTIndex - 1;
     }
     /* The scenery's rotation and projection, for the scene lighting (xg-rgcf.5.1):

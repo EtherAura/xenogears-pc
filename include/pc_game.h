@@ -226,10 +226,12 @@ void pcTextImageUploaded(const void* data, s32 bytes);
 void pcWideModel(void* b, u8* prims, OTag* ot, s32 renderMode);
 /* Backgrounds in the wide picture (main/wide_background.c;
  * background_render.c; panorama: a BackgroundPoly): the panorama's strips
- * from screen x sx0 to sxEnd starting at texel x, a captured backdrop's
- * margins, the title's zoom to the expanded rows. */
+ * from screen x sx0 to sxEnd starting at texel x, the sky above the PS1's
+ * top row, a captured backdrop's margins, the title's zoom to the expanded
+ * rows. */
 void pcWideBackgroundStrips(void* panorama, s32 x, s32 sx0, s32 sxEnd, s32 horizonY, s32 h, s32 zoom, OTag* ot,
                             s32 buf);
+void pcWideBackgroundAbove(void* panorama, s32 x, s32 horizonY, s32 zoom, OTag* ot, s32 buf);
 void pcWideBackdropMargins(void* panorama, POLY_FT4* source, OTag* ot);
 void pcWideTitleZoom(void* panorama, POLY_FT4* source, s32 zoom, OTag* ot);
 /* The dialogue's button symbols (main/dialog_buttons.c; dialog.c): a window

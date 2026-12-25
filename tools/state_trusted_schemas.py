@@ -49,7 +49,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -231,6 +231,20 @@ def add(sources: list[Path], what: str | None) -> int:
 ASSETS = re.compile(r"-(linux-[^.]+\.tar\.gz|windows-x64\.zip|android-[^.]+\.apk|freebsd[^.]*\.pkg)$|_amd64\.deb$")
 
 
+@contextmanager
+def download_folder(tag: str, file: Path):
+    """A new temporary folder for gh to download the asset `file.name` into, which is moved to `file` only when the
+    block ends without an exception: a file in the cache is taken for complete, so one cut off halfway must never have
+    its name there. The folder is beside `file`'s own, on the same file system, so the move is one step."""
+    # (a cleanup that fails must not hide why the download did)
+    with tempfile.TemporaryDirectory(prefix="download-", dir=file.parent.parent, ignore_cleanup_errors=True) as temp:
+        yield temp
+        got = Path(temp) / file.name
+        if not got.is_file():
+            raise SystemExit(f"{tag}: could not download {file.name}: gh reported success but wrote no such file")
+        got.replace(file)
+
+
 def release(tags: list[str], cache: Path, repo: str) -> int:
     sources = []
     for tag in tags:
@@ -248,7 +262,8 @@ def release(tags: list[str], cache: Path, repo: str) -> int:
             return 1
         for a in wanted:
             if not (folder / a).exists():
-                subprocess.run(["gh", "release", "download", tag, "-R", repo, "-p", a, "-D", str(folder)], check=True)
+                with download_folder(tag, folder / a) as temp:
+                    subprocess.run(["gh", "release", "download", tag, "-R", repo, "-p", a, "-D", temp], check=True)
         sources += [(folder / a, f"{tag} {a}") for a in wanted]
     rows = read_list()
     new = []
@@ -306,8 +321,9 @@ def published_packages(tag: str, cache: Path) -> list[Path]:
     folder.mkdir(parents=True, exist_ok=True)
     for name in entries:
         if not (folder / name).exists():
-            run_gh(f"{tag}: could not download {name}",
-                   ["release", "download", tag, "-R", REPO, "-p", name, "-D", str(folder)])
+            with download_folder(tag, folder / name) as temp:
+                run_gh(f"{tag}: could not download {name}",
+                       ["release", "download", tag, "-R", REPO, "-p", name, "-D", temp])
     paths = [folder / name for name in names]
     for path in paths:
         fields = (folder / (path.name + ".sha256")).read_text().split()

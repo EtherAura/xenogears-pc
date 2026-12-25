@@ -76,8 +76,7 @@ static int saveCard(void) {
     return 1;
 }
 
-/* The title frame's Shift-JIS title as ASCII (the letters, digits and
- * punctuation saves use; anything else becomes '?'). */
+/* The punctuation saves use, from the second byte of an 81h pair ('?' for any other). */
 static char sjisPunct(int b) {
     static const struct {
         uint8_t code;
@@ -94,12 +93,17 @@ static char sjisPunct(int b) {
     return '?';
 }
 
+/* The title frame's Shift-JIS title as ASCII: printable ASCII as it is, and the
+ * full-width letters, digits and punctuation saves use. Anything else becomes
+ * one '?': another pair, or a byte that leads none (control bytes, half-width
+ * kana), which leaves the character after it alone. */
 static void titleAscii(const uint8_t* title, char* out, size_t size) {
     size_t o = 0;
     for (int i = 0; i < 64 && title[i] != 0 && o + 1 < size;) {
         uint8_t a = title[i];
-        if (a < 0x80) {
-            out[o++] = (char)a;
+        int leadsPair = (a >= 0x81 && a <= 0x9F) || (a >= 0xE0 && a <= 0xFC);
+        if (!leadsPair) {
+            out[o++] = a >= 0x20 && a <= 0x7E ? (char)a : '?';
             i++;
             continue;
         }

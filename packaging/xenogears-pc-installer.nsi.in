@@ -71,7 +71,6 @@ RequestExecutionLevel admin
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
-!include "x64.nsh"
 !include "FileFunc.nsh"
 !include "Sections.nsh"
 
@@ -109,7 +108,11 @@ VIAddVersionKey "LegalCopyright" "GNU GPL v3 or later (COPYING.txt)"
 !insertmacro MUI_LANGUAGE "English"
 
 Function .onInit
-  ${IfNot} ${RunningX64}
+  ; 64-bit Windows gives a 32-bit program, such as this setup, the variable that names the machine's own
+  ; processor; 32-bit Windows has none. Not ${RunningX64} (x64.nsh): with the lines after it, that is what
+  ; several virus scanners took for a trojan in the setups up to 2026.12.24.0.
+  ReadEnvStr $R0 "PROCESSOR_ARCHITEW6432"
+  ${If} $R0 == ""
     MessageBox MB_ICONSTOP "${PRODUCT} needs 64-bit Windows." /SD IDOK
     Abort
   ${EndIf}

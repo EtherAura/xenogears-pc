@@ -9,6 +9,7 @@
 #include "common.h"
 #include "card/card.h"
 #include "system/system.h"
+#include "system/savestate.h"
 #include "system/settings.h"
 #include "system/speedup.h"
 #include "test/env.h"
@@ -16,11 +17,14 @@
 void InitCARD(s32 padEnable);
 void StartCARD(void);
 void cardVBlank(void);
+void _bu_init(void);
 s32 _card_info(s32 chan);
 s32 func_80040534(char* path, s32 mode);
 s32 func_80040544(s32 fd, void* buf, s32 n);
 s32 func_80040554(s32 fd, void* buf, s32 n);
 s32 func_80040564(s32 fd);
+void* func_80040584(char* path, void* dir);
+void* func_80040594(void* dir);
 
 static struct { double at; HwEvent fn; void* arg; } queue[32];
 static int queued, yields, events, lastSpec, checks;
@@ -276,6 +280,190 @@ static int sectorPhase(const char* directory) {
     return 0;
 }
 
+/* A state of bu.c's part (cardStateIo): each chunk's tag, place and size kept
+ * (savestate.c's format aside), so that a chunk can be altered before a load.
+ * Over savestate.h's weak declarations: this test links no savestate.c. */
+struct XgState {
+    int loading;
+    size_t at;
+    unsigned char bytes[4096];
+    struct { char tag[32]; size_t at, n; } chunks[16];
+    int count, next; /* chunks saved; the one a load reads next */
+};
+int xgStateLoading(const XgState* s) { return s->loading; }
+void xgStateIo(XgState* s, const char* tag, void* p, size_t n) {
+    if (s->loading) {
+        if (s->next == s->count || strcmp(s->chunks[s->next].tag, tag) || s->chunks[s->next].n != n) abort();
+        memcpy(p, s->bytes + s->chunks[s->next++].at, n);
+        return;
+    }
+    if (s->at + n > sizeof(s->bytes) || s->count == 16) abort();
+    snprintf(s->chunks[s->count].tag, sizeof(s->chunks[0].tag), "%s", tag);
+    s->chunks[s->count].at = s->at; s->chunks[s->count++].n = n;
+    memcpy(s->bytes + s->at, p, n); s->at += n;
+}
+static void stateSave(XgState* s) { memset(s, 0, sizeof(*s)); cardStateIo(s); }
+static void stateLoad(XgState* s) { s->loading = 1; s->next = 0; cardStateIo(s); }
+static unsigned char* stateChunk(XgState* s, const char* tag, size_t* n) {
+    for (int i = 0; i < s->count; i++)
+        if (!strcmp(s->chunks[i].tag, tag)) { *n = s->chunks[i].n; return s->bytes + s->chunks[i].at; }
+    abort();
+}
+static int stateInt(XgState* s, const char* tag, size_t at) {
+    size_t n; int value; memcpy(&value, stateChunk(s, tag, &n) + at, sizeof(value));
+    return value;
+}
+static void stateSetInt(XgState* s, const char* tag, size_t at, int value) {
+    size_t n; memcpy(stateChunk(s, tag, &n) + at, &value, sizeof(value));
+}
+
+/* Two clean cards and the driver of a run with this XG_CARD_FAST: InitCARD
+ * reads it, _bu_init puts it to use. Slot 2 has the next vblank. */
+static int stateRun(const char* directory, const char* fast) {
+    CHECK(testSetEnv("XG_CARD_FAST", fast) == 0);
+    InitCARD(0);
+    for (int i = 0; i < 2; i++) {
+        Card* c = &cards[i]; cardFormatImage(c->data);
+        c->present = 1; c->flagNew = c->dirty = 0;
+        snprintf(c->path, sizeof(c->path), "%s/state%d.mcd", directory, i + 1);
+    }
+    StartCARD(); _bu_init(); StartCARD();
+    CHECK(queued == 0 && !cardBusy(0) && !cardBusy(1));
+    return 0;
+}
+/* A state from a run with the other XG_CARD_FAST: accesses keep this run's
+ * timing, at once with 1 and at slot 1's vblank with 0. */
+static int stateTiming(const char* directory, int fast) {
+    static XgState st;
+    CHECK(!stateRun(directory, fast ? "0" : "1"));
+    stateSave(&st);
+    CHECK(!stateRun(directory, fast ? "1" : "0"));
+    stateLoad(&st);
+    int e0 = events; double began = now;
+    CHECK(_card_info(0) == 1);
+    if (fast) {
+        CHECK(events == e0 + 1 && lastSpec == EV_SPEC_IOE && now == began);
+        CHECK(queued == 0 && !cardBusy(0));
+        return 0;
+    }
+    CHECK(events == e0 && queued == 0 && cardBusy(0));
+    hwYield();                                          /* slot 2: idle */
+    CHECK(events == e0 && queued == 0);
+    hwYield();                                          /* slot 1 */
+    CHECK(queued == 1 && absDiff(queue[0].at, now + 0.024 * hwVSyncPeriod()) < 1e-9 && events == e0);
+    hwYield();                                          /* its completion */
+    CHECK(events == e0 + 1 && lastSpec == EV_SPEC_IOE && queued == 0 && !cardBusy(0));
+    return 0;
+}
+/* After a load slot 1 is free, and a request to it is still answered. */
+static int stateAnswers(void) {
+    CHECK(!cardBusy(0) && !cardBusy(1));
+    int previous = events;
+    CHECK(_card_info(0) == 1);
+    return finishInfo(previous);
+}
+/* A turn that is neither slot's. */
+static int stateBadTurn(const char* directory, int turn) {
+    static XgState st;
+    CHECK(!stateRun(directory, "0"));
+    stateSave(&st); stateSetInt(&st, "turn", 0, turn); stateLoad(&st);
+    return stateAnswers();
+}
+/* A file open on each slot (of 16: whether it is open, then its slot). */
+static int stateOpenFiles(const char* directory) {
+    static XgState st;
+    size_t n;
+    CHECK(!stateRun(directory, "0"));
+    stateSave(&st); stateChunk(&st, "files", &n);
+    stateSetInt(&st, "files", 2 * (n / 16), 1); stateSetInt(&st, "files", 2 * (n / 16) + sizeof(int), 0);
+    stateSetInt(&st, "files", 15 * (n / 16), 1); stateSetInt(&st, "files", 15 * (n / 16) + sizeof(int), 1);
+    stateLoad(&st);
+    return stateAnswers();
+}
+/* Both slots' accesses under way (of 2: the state first, 2 is busy). */
+static int stateBusyAccesses(const char* directory) {
+    static XgState st;
+    size_t n;
+    CHECK(!stateRun(directory, "0"));
+    stateSave(&st); stateChunk(&st, "accesses", &n);
+    stateSetInt(&st, "accesses", 0, 2); stateSetInt(&st, "accesses", n / 2, 2);
+    stateLoad(&st);
+    return stateAnswers();
+}
+/* A slot waiting for its timeout, there or not: none is after the load. */
+static int stateTimeoutSlot(const char* directory, int slot) {
+    static XgState st;
+    CHECK(!stateRun(directory, "0"));
+    stateSave(&st); stateSetInt(&st, "timeoutSlot", 0, slot); stateLoad(&st);
+    stateSave(&st);
+    CHECK(stateInt(&st, "timeoutSlot", 0) == -1);
+    return stateAnswers();
+}
+/* A search (its slot, the next block, the pattern) with an endless pattern:
+ * it goes on at a block of a card, and else is over. */
+static int stateSearch(const char* directory, int slot, int next, int expected) {
+    static XgState st;
+    size_t n;
+    char entry[64];
+    CHECK(!stateRun(directory, "0"));
+    stateSave(&st);
+    memset(stateChunk(&st, "search", &n) + 2 * sizeof(int), 'x', CARD_NAME_MAX + 1);
+    stateSetInt(&st, "search", 0, slot); stateSetInt(&st, "search", sizeof(int), next);
+    stateLoad(&st); stateSave(&st);
+    CHECK(stateInt(&st, "search", 0) == 0 && stateInt(&st, "search", sizeof(int)) == expected);
+    CHECK(stateChunk(&st, "search", &n)[2 * sizeof(int) + CARD_NAME_MAX] == '\0');
+    CHECK(func_80040594(entry) == NULL);
+    return 0;
+}
+/* A state as the game leaves it, a search begun, loads whole: the turn, which
+ * the live driver has passed on, and the search too. */
+static int stateUnchanged(const char* directory, int turn) {
+    static XgState st, again;
+    char entry[64];
+    CHECK(!stateRun(directory, "0"));
+    CHECK(cardCreateFile(cards[0].data, "ONE", 1, NULL) == 1 && cardCreateFile(cards[0].data, "TWO", 1, NULL) == 2);
+    CHECK(func_80040584("bu00:*", entry) == entry && !strcmp(entry, "ONE"));
+    StartCARD();
+    if (turn == 0) hwYield();                           /* slot 2's vblank */
+    stateSave(&st);
+    CHECK(stateInt(&st, "turn", 0) == turn);
+    hwYield();
+    CHECK(func_80040594(entry) == entry && !strcmp(entry, "TWO"));
+    stateSave(&again);
+    CHECK(stateInt(&again, "turn", 0) == 1 - turn);
+    stateLoad(&st); stateSave(&again);
+    CHECK(again.at == st.at && !memcmp(again.bytes, st.bytes, st.at));
+    CHECK(func_80040594(entry) == entry && !strcmp(entry, "TWO"));
+    int previous = events;
+    CHECK(_card_info(0) == 1);
+    hwYield();                                          /* slot 1's vblank with turn 0 */
+    CHECK(queued == 1 - turn && events == previous);
+    return finishInfo(previous);
+}
+/* A loaded state brings neither the other run's card timing nor a value the
+ * driver cannot go on from. Every part starts its own run and all of them run,
+ * so that one failing does not hide the next. */
+static int loadedStates(const char* directory) {
+    speedupSetEnabled(0); CHECK(!speedupEnabled());
+    int failed = stateTiming(directory, 0);
+    failed |= stateTiming(directory, 1);
+    failed |= stateBadTurn(directory, 2);
+    failed |= stateBadTurn(directory, -1);
+    failed |= stateOpenFiles(directory);
+    failed |= stateBusyAccesses(directory);
+    failed |= stateTimeoutSlot(directory, 2);
+    failed |= stateTimeoutSlot(directory, 0);
+    failed |= stateSearch(directory, 2, 1, CARD_BLOCKS);
+    failed |= stateSearch(directory, 0, -1, CARD_BLOCKS);
+    failed |= stateSearch(directory, 0, CARD_BLOCKS + 1, CARD_BLOCKS);
+    failed |= stateSearch(directory, 0, 1, 1);
+    failed |= stateUnchanged(directory, 0);
+    failed |= stateUnchanged(directory, 1);
+    failed |= stateRun(directory, "0"); /* as the run began */
+    CHECK(!failed);
+    return 0;
+}
+
 static int savedSpeedupComment(const char* path) {
     static const char expected[] =
         "# 1 enables instant card access, 8x ordinary disc loads, battle/field pacing "
@@ -312,7 +500,7 @@ int main(int argc, char** argv) {
             cards[i].present = 1; cards[i].flagNew = 0; cardFormatImage(cards[i].data);
         }
         CHECK(!pending()); CHECK(!io(argv[1])); CHECK(!nativeTiming()); CHECK(!missedVblank());
-        CHECK(!sectorPhase(argv[1]));
+        CHECK(!sectorPhase(argv[1])); CHECK(!loadedStates(argv[1]));
         speedupSetEnabled(1); CHECK(speedupEnabled());
         CHECK(!savedSpeedupComment(path));
     } else if (!strcmp(argv[2], "read")) {

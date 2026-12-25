@@ -94,9 +94,6 @@ int xgWorldDraw(XgWorld* w, const float eye[3], const float at[3], float fov, un
  * sizeZ * px, RGBA, malloc'd). Takes a while (every chunk streamed). */
 uint32_t* xgWorldTopDown(XgWorld* w, int pxPerChunk, unsigned layers, int* outW, int* outH);
 
-/* A world point on the last drawn screen; 0 behind the camera. */
-int xgWorldProject(XgWorld* w, const float p[3], float* x, float* y);
-
 #ifdef __cplusplus
 }
 #endif

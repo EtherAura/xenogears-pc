@@ -211,20 +211,15 @@ static int listedDescriptor(const char* item, size_t n) {
     return fd;
 }
 
-/* cdRefusedImageKind, but not CD_REFUSED_FOREIGN for a Xenogears image it takes for one: a 2048-byte image cut within
- * a sector, or one of MODE2/2336 sectors, whose identity (sector 23) is where those keep it. */
-static int refusedKind(const char* path) {
-    const struct { long at; int kind; } places[] = {{23 * 2048, CD_REFUSED_COOKED}, {23 * 2336 + 8, CD_REFUSED_OTHER}};
-    int kind = cdRefusedImageKind(path);
-    FILE* f = kind == CD_REFUSED_FOREIGN ? fopen(path, "rb") : NULL;
-    for (int i = 0; f != NULL && kind == CD_REFUSED_FOREIGN && i < 2; i++) {
-        char id[14];
-        if (fseek(f, places[i].at, SEEK_SET) == 0 && fread(id, 1, sizeof id, f) == sizeof id &&
-            !memcmp(id, "DS0", 3) && (id[3] == '1' || id[3] == '2') && !memcmp(id + 4, "_XENOGEARS", 10))
-            kind = places[i].kind;
-    }
-    if (f != NULL) fclose(f);
-    return kind;
+/* `why`, the verifier's reason against the image at `path`, without the path the disc reader's own messages name.
+ * "cd: PATH: ..." is a container's, which stands without it. Any other "cd: PATH ..." (no disc image, no whole number of
+ * sectors) is a file's alone, told only of one with Xenogears' identity (CD_REFUSED_OTHER): a copy cut short, in
+ * verify.c's words for one. So is a message cut within a long path (disc.c keeps 1023 bytes). */
+static const char* reasonWithoutPath(const char* path, const char* why) {
+    if (strncmp(why, "cd: ", 4) != 0) return why;
+    size_t n = strlen(path), told = strlen(why + 4);
+    if (strncmp(why + 4, path, told < n ? told : n) != 0) return why;
+    return told > n && !strncmp(why + 4 + n, ": ", 2) ? why + 4 + n + 2 : "The image is incomplete or malformed.";
 }
 
 /* Whether the image at `path` (each disc of a .pbp) is of no use to a game of `region`: *kind and `why` say why, as
@@ -233,19 +228,13 @@ static int imageRefused(const char* path, const char* region, int* kind, char* w
     int discs = cdImageDiscs(path);
     for (int k = 1; k == 1 || k <= discs; k++) {
         CdImageInfo info[2];
-        char disc[64], reason[1024], lead[80];
+        char disc[64], reason[1024];
         snprintf(disc, sizeof disc, k == 1 ? "%s" : "%s#%d", path, k);
         if (cdVerifyPair(disc, NULL, region, info, reason, sizeof reason)) return 0;
         if (k > 1) continue; /* the first disc's reason */
         /* A disc that verifies is the other release's: the reason says so, and the image's kind would not. */
-        *kind = info[0].region[0] ? CD_REFUSED_OTHER : refusedKind(path);
-        /* The disc reader's reasons name the descriptor's path. "cd: PATH: ..." is a container's, which stands without
-         * it. "cd: PATH is not a disc image" is a file's alone, told only of one with Xenogears' identity
-         * (CD_REFUSED_OTHER): a copy cut short, in verify.c's words for one. */
-        size_t n = (size_t)snprintf(lead, sizeof lead, "cd: %s", path);
-        const char* rest = reason;
-        if (!strncmp(reason, lead, n))
-            rest = !strncmp(reason + n, ": ", 2) ? reason + n + 2 : "The image is incomplete or malformed.";
+        *kind = info[0].region[0] ? CD_REFUSED_OTHER : cdRefusedImageKind(path);
+        const char* rest = reasonWithoutPath(path, reason);
         if (strstr(rest, path)) *kind = CD_REFUSED_UNREADABLE; /* "cd: cannot open PATH: ..." */
         snprintf(why, size, "%s", rest);
     }
@@ -304,9 +293,9 @@ int cdSetupLeftOut(const char* list, const char* region, const char* (*nameOf)(c
 
 /* The images of one folder (no deeper). A folder with cue sheets is taken by them alone (their tracks are raw
  * files beside them) and its .chd and .pbp files; each disc of a .pbp of several ("<file>#2" its second). An
- * .iso/.img the game's own search left out in a folder without sheets is named, with why
- * (cdExplainRefusedImage), as an image given on the command line is, and a .chd or .pbp with its reader's reason;
- * a .bin is not (a BIOS is one). */
+ * .iso/.img the game's own search left out in a folder without sheets is named, with why: its kind's text
+ * (cdRefusedImageText), as for an image given on the command line, or the verifier's reason for a damaged Xenogears
+ * image (CD_REFUSED_OTHER). So is a .chd or .pbp, with its reader's reason; a .bin is not (a BIOS is one). */
 static int imagesIn(const char* dir, Verify verify, CdSetupImage* out, int count, int max) {
     Listing l = list(dir, wantImage);
     int cues = 0;
@@ -314,7 +303,7 @@ static int imagesIn(const char* dir, Verify verify, CdSetupImage* out, int count
     for (int i = 0; i < l.count && count < max; i++) {
         int container = isContainerName(l.names[i]);
         if (!container && (cues ? !hasExtension(l.names[i], "cue") : !isRawName(l.names[i]))) continue;
-        char file[4096 - 8], path[4096], why[256];
+        char file[4096 - 8], path[4096], why[1024]; /* (the disc reader's message whole: it names the path) */
         joinPath(file, sizeof file, dir, l.names[i]);
         if (!isFile(file, NULL)) continue;
         int discs = container ? cdImageDiscs(file) : 1;
@@ -323,13 +312,12 @@ static int imagesIn(const char* dir, Verify verify, CdSetupImage* out, int count
             snprintf(path, sizeof path, k == 1 ? "%s" : "%s#%d", file, k);
             if (!verify(path, &out[count].info, why, sizeof why)) {
 #ifndef __ANDROID__
-                if (verify == cdVerifyImage && container) {
-                    fprintf(stderr, "disc setup: %s was left out: %s\n", path, why);
-                    noteSkipped(path, CD_REFUSED_OTHER, why);
-                } else if (verify == cdVerifyImage && !cues && !hasExtension(l.names[i], "bin")) {
-                    int kind = cdRefusedImageKind(path);
-                    explainKind(path, kind);
-                    if (kind != CD_REFUSED_OTHER) noteSkipped(path, kind, NULL);
+                if (verify == cdVerifyImage && (container || (!cues && !hasExtension(l.names[i], "bin")))) {
+                    int kind = container ? CD_REFUSED_OTHER : cdRefusedImageKind(path);
+                    const char* reason = container ? why : reasonWithoutPath(path, why);
+                    if (kind == CD_REFUSED_OTHER) fprintf(stderr, "disc setup: %s was left out: %s\n", path, reason);
+                    else explainKind(path, kind);
+                    noteSkipped(path, kind, kind == CD_REFUSED_OTHER ? reason : NULL);
                 }
 #endif
                 continue;

@@ -35,6 +35,14 @@ static int forceFifo;
 static unsigned fallbacks;
 static unsigned quietFrames, maxQuietFrames;
 static unsigned capturePoints;
+int16_t musicStatusFlag; /* hw.c's weak data reference needs a definition on PE */
+/* How often the host stopped the game thread for so long that hw.c took the
+ * time out of the clock. The smooth motion starts afresh there, so a stop in
+ * the native interval changes the pictures after it: said at every exit, and
+ * tools/test_high_refresh.py runs such a run again. */
+static unsigned stops;
+void spuOutputClockGap(void) { stops++; }
+static void sayStops(void) { printf("host: stops=%u\n",stops); }
 void stateVBlankPoint(void) { capturePoints++; }
 static uint64_t lastHostFrame;
 int displayLockFifo(void) { return forceFifo; }
@@ -142,6 +150,7 @@ int main(int argc, char** argv) {
     int noIdle = (argc > 3 && !strcmp(argv[3],"no-idle")) ||
                  (argc > 4 && !strcmp(argv[4],"no-idle"));
     forceFifo = argc > 4 && !strcmp(argv[4],"fifo");
+    atexit(sayStops);
     testSetEnv("XG_SETTINGS","none"); testSetEnv("XG_CLOCK",step ? "step" : "real");
     testSetEnv("XG_INTERPOLATION","1"); testSetEnv("XG_DUMP_HOST","1");
     testSetEnv("XG_DUMP_PRESENT",argv[2]);
@@ -349,8 +358,11 @@ int main(int argc, char** argv) {
         uint64_t now=SDL_GetTicksNS(); gpuHostPoll(now,102.5,0);
         gvkPresentStats(&s); CHECK(s.hostFrames==host && gpuHostDeadline()>now);
         CHECK(gpuHostDeadline()<=now+10000); /* retry after the event, don't lose a near-native slot */
-        SDL_Delay(10); now=SDL_GetTicksNS(); gpuHostPoll(now,102.5,UINT64_MAX);
-        gvkPresentStats(&s); CHECK(s.hostFrames==host+1 && s.missedHostSlots>missed);
+        for (int i=0;i<200 && s.hostFrames==host;i++) { /* (again while the GPU is busy) */
+            SDL_Delay(10); now=SDL_GetTicksNS(); gpuHostPoll(now,102.5,UINT64_MAX);
+            gvkPresentStats(&s);
+        }
+        CHECK(s.hostFrames==host+1 && s.missedHostSlots>missed);
         gpuHostPoll(now,102.5,UINT64_MAX); gvkPresentStats(&s); CHECK(s.hostFrames==host+1); /* skip, no burst */
         gpuHostPoll(0,102.5,UINT64_MAX); CHECK(gpuHostDeadline()==UINT64_MAX); /* backward clock */
         gpuStateLoaded(); CHECK(gpuHostDeadline()==UINT64_MAX);
@@ -365,17 +377,23 @@ int main(int argc, char** argv) {
         /* Keep disruptive lifetime tests outside the common native interval:
          * an overloaded host can deliver several vblanks before a wait
          * returns, so resetting at "count >= 45" would compare different
-         * reset frames. The actual real-clock gap path still runs here. */
+         * reset frames. The actual real-clock gap path still runs here (its
+         * stop is this test's own, not the host's). Masked: a vblank due
+         * between two of these pictures would present its own count and part
+         * the pair. */
+        hwMaskInterrupts();
         draw(40); gvkPresent(gpuDisplay(),108); draw(50); gvkPresent(gpuDisplay(),110);
         CHECK(gpuHostDeadline()!=UINT64_MAX);
-        if (step) gpuHostReset(); else SDL_Delay(300);
-        hwSafePoint(); CHECK(gpuHostDeadline()==UINT64_MAX);
+        unsigned stopped=stops;
+        if (step) gpuHostReset(); else { SDL_Delay(300); hwSafePoint(); CHECK(stops==stopped+1); stops=stopped; }
+        CHECK(gpuHostDeadline()==UINT64_MAX);
         draw(40); gvkPresent(gpuDisplay(),114); draw(50); gvkPresent(gpuDisplay(),116);
         CHECK(gpuHostDeadline()!=UINT64_MAX);
         gvkPresentStats(&s); host=s.hostFrames;
         gvkPresent(gpuDisplay(),117); CHECK(gpuHostDeadline()!=UINT64_MAX);
         gvkPresent(gpuDisplay(),118); CHECK(gpuHostDeadline()==UINT64_MAX);
         gvkPresentStats(&s); CHECK(s.hostFrames==host && !s.hostActive); /* no idle time: native fallback */
+        hwUnmaskInterrupts();
     }
     gpuHostReset(); CHECK(gpuHostDeadline()==UINT64_MAX);
     /* The menu's switch takes effect at once although the setting is
