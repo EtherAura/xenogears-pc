@@ -3,7 +3,8 @@
 // written below it with its blinking cursor, the buttons' legend beside it), with the menu stepped aside
 // (menu.cpp st.naming). The same sizes in game pixels on the same 320 x 240 screen, at a whole number of window
 // pixels a game pixel; the game's font and windows (skin.h). Nothing of the overlay runs: it needs a field and
-// keeps a party member's name (nine letters); this one writes any name, as long as GT_NAME_CUSTOM_MAX allows.
+// keeps a party member's name (nine letters); this one writes any name, of at most 16 letters and
+// GT_NAME_CUSTOM_MAX bytes.
 //
 // A controller as the game's: the directions move the cursor over the letters (round at the edges, over the
 // blanks), confirm writes the letter (or on END finishes), cancel takes back the letter before the cursor
@@ -53,6 +54,7 @@ struct State {
     std::string insert;
     int erase = 0, move = 0;
     int cursor = 0;       // where the name's cursor is (bytes)
+    bool toEnd = false;   // the screen just opened: the field's callback puts the cursor at the name's end
     int frames = 0;       // since the screen opened (the cursor blinks; a button held then is no press)
     bool finish = false, leave = false;
 } ne;
@@ -125,6 +127,26 @@ int letters(const char* s) {
     return n;
 }
 
+// The field's text from a stored spelling: its valid characters, as many as fit whole. A settings file edited by
+// hand can hold any bytes, and utf8Length would step over the closing 0 after a cut character.
+void setText(const char* spelling) {
+    size_t length = 0;
+    while (*spelling) {
+        const char* from = spelling;
+        if (gtNextUtf8(&spelling) == 0x110000) continue; // not valid UTF-8: one byte passed over
+        const size_t bytes = (size_t)(spelling - from);
+        if (length + bytes > GT_NAME_CUSTOM_MAX) break;
+        memcpy(ne.text + length, from, bytes);
+        length += bytes;
+    }
+    ne.text[length] = 0;
+}
+
+// What a paste has had accepted so far this frame, none of it in the field yet.
+struct Pending {
+    int letters = 0, bytes = 0;
+};
+
 // The hidden field's callback: what the controller and clicks ask, and the letters a keyboard types filtered.
 int fieldCallback(ImGuiInputTextCallbackData* d) {
     if (d->EventFlag == ImGuiInputTextFlags_CallbackCharFilter) {
@@ -132,23 +154,36 @@ int fieldCallback(ImGuiInputTextCallbackData* d) {
         ImTextCharToUtf8(letter, d->EventChar);
         // ImGui inserts queued keystrokes between callbacks and copies back to ne.text after editing.
         // Paste filtering happens after the queue is drained and before any pasted letters are inserted.
+        // Both replace the selection (its start is after its end when made leftwards): it takes no room.
         const ImGuiInputTextState* field = ImGui::GetInputTextState(d->ID);
         const bool queued = ImGui::GetIO().InputQueueCharacters.Size > 0;
-        int& pending = *static_cast<int*>(d->UserData);
-        const int count = letters(field->TextA.Data) + (queued ? 0 : pending);
-        const bool ok = d->EventChar >= 0x20 && d->EventChar != 0x7F && fontHas(letter) && count < MAX_LETTERS;
-        if (ok && !queued) ++pending;
+        std::string kept(field->TextA.Data, (size_t)field->TextLen);
+        const int from = std::clamp(std::min(d->SelectionStart, d->SelectionEnd), 0, field->TextLen);
+        const int to = std::clamp(std::max(d->SelectionStart, d->SelectionEnd), 0, field->TextLen);
+        kept.erase((size_t)from, (size_t)(to - from));
+        Pending& pending = *static_cast<Pending*>(d->UserData);
+        const int length = (int)strlen(letter);
+        const int count = letters(kept.c_str()) + (queued ? 0 : pending.letters);
+        const int bytes = (int)kept.size() + (queued ? 0 : pending.bytes);
+        const bool ok = d->EventChar >= 0x20 && d->EventChar != 0x7F && fontHas(letter) && count < MAX_LETTERS &&
+                        bytes + length <= GT_NAME_CUSTOM_MAX;
+        if (ok && !queued) pending.letters++, pending.bytes += length;
         if (!ok) sfx::play(sfx::BUZZ);
         return ok ? 0 : 1;
     }
     if (d->EventFlag == ImGuiInputTextFlags_CallbackAlways) {
         const int initialCursor = d->CursorPos;
+        // ImGui keeps the cursor of a field activated again with the same text. A click on the letters needs that;
+        // a name opened again starts at its end.
+        if (ne.toEnd) d->CursorPos = d->BufTextLen;
+        ne.toEnd = false;
         for (; ne.erase > 0; ne.erase--) {
             if (d->CursorPos == 0) break;
             int at = d->CursorPos - 1;
             while (at > 0 && ((unsigned char)d->Buf[at] & 0xC0) == 0x80) at--;
             d->DeleteChars(at, d->CursorPos - at);
         }
+        ne.erase = 0; // at the start there is nothing to take back
         if (!ne.insert.empty()) {
             if (letters(d->Buf) < MAX_LETTERS && d->BufTextLen + (int)ne.insert.size() <= GT_NAME_CUSTOM_MAX) {
                 d->InsertChars(d->CursorPos, ne.insert.c_str());
@@ -197,9 +232,10 @@ void nameEntryOpen(int name) {
     if (name < 0 || name >= gtNamesCount()) return;
     ne = State();
     ne.name = name;
-    const char* now = gtNameCustom(name);
-    snprintf(ne.text, sizeof ne.text, "%s", now[0] ? now : gtNameSpelling(name, GT_NAME_DISC));
+    setText(gtNameCustom(name));
+    if (ne.text[0] == 0) setText(gtNameSpelling(name, GT_NAME_DISC));
     ne.cursor = (int)strlen(ne.text);
+    ne.toEnd = true;
     buildGrid();
     ne.row = 0;
     ne.col = 0;
@@ -314,7 +350,7 @@ bool nameEntryFrame() {
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.0f);
     ImGui::SetNextItemWidth(160 * u);
     if (!ImGui::IsAnyItemActive() && !ne.finish && !ne.leave) ImGui::SetKeyboardFocusHere();
-    int pending = 0;
+    Pending pending;
     bool enter = ImGui::InputText("##name-entry-text", ne.text, sizeof ne.text,
                                   ImGuiInputTextFlags_CallbackAlways | ImGuiInputTextFlags_CallbackCharFilter |
                                       ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_NoUndoRedo,
@@ -355,8 +391,8 @@ bool nameEntryFrame() {
     ImGui::GetStyle() = oldStyle;
 
     if (ne.finish) {
-        if (ne.text[0] == 0) {
-            ne.finish = false; // as the game's: no name, no END
+        if (ne.text[strspn(ne.text, " ")] == 0) {
+            ne.finish = false; // as the game's: no name (or one of spaces only), no END
             sfx::play(sfx::BUZZ);
         } else {
             gtNameSetCustom(ne.name, ne.text);

@@ -768,6 +768,57 @@ class ManifestTest(TestCase):
                         self.assertEqual(cs.read_manifest(d), manifest)
                         self.assertEqual(cs.check_corpus(d), [])
 
+    def test_a_case_or_a_kept_path_of_the_wrong_shape_is_refused(self):
+        """A case that is no object, a case's dir or config that is no string, and a kept path with no first folder:
+        read_manifest refuses each, and check_corpus gives the refusal as its one problem."""
+        exe = f"{cs.KEPT}/us-original/bin/xenogears"
+        with TemporaryDirectory() as t:
+            d = write_corpus(Path(t), "v2026.12.0", {"us-original": ("aa" * 16, ["field"])})
+            path = d / "manifest.json"
+            good = json.loads(path.read_text())
+            case, info = good["cases"][0], good["configs"]["us-original"]
+            shapes = [({"cases": [case, entry]}, "a case is not an object")
+                      for entry in (7, 0.5, True, None, "a string", ["a list"])]
+            shapes += [({"cases": [{**case, key: value}]}, f"case us-original/field's {key} is not a string")
+                       for key in ("dir", "config") for value in (7, None, ["us-original"], {"us-original": 1})]
+            shapes += [({"configs": {"us-original": {**info, "executable": executable}}},
+                        f"us-original's executable outside the corpus' {cs.KEPT}/")
+                       for executable in ({"kind": "tarball", "kept": "."}, {"kind": "runtime", "kept": "."},
+                                          {"kind": "kept", "path": "."}, {"kind": "kept", "path": "./"},
+                                          {"kind": "kept", "path": exe, "schema": {"path": "."}})]
+            for change, said in shapes:
+                path.write_text(json.dumps({**good, **change}))
+                with self.subTest(change=change, by="read_manifest"):
+                    with self.assertRaises(cs.CorpusError) as refused:
+                        cs.read_manifest(d)
+                    self.assertEqual(str(refused.exception), f"{path}: {said}")
+                with self.subTest(change=change, by="check_corpus"):
+                    self.assertEqual(cs.check_corpus(d), [f"{path}: {said}"])
+
+    def test_a_good_manifest_is_read_unchanged_with_every_kind_of_executable(self):
+        kept, schema = f"{cs.KEPT}/us-original/bin/xenogears", f"{cs.KEPT}/us-original/share/xenogears.xgschema"
+        with TemporaryDirectory() as t:
+            d = write_corpus(Path(t), "v2026.12.0", {"us-original": ("aa" * 16, ["field", "f2"])})
+            path = d / "manifest.json"
+            good = json.loads(path.read_text())
+            for rel in (kept, schema):
+                (d / rel).parent.mkdir(parents=True, exist_ok=True)
+                (d / rel).write_text(rel)
+            digest = cs.sha256(d / kept)
+            for executable in (good["configs"]["us-original"]["executable"],
+                               {"kind": "tarball", "tag": "v2026.12.0", "path": "bin/xenogears", "sha256": digest},
+                               {"kind": "tarball", "tag": "v2026.12.0", "path": "bin/xenogears", "sha256": digest,
+                                "kept": kept},
+                               {"kind": "runtime", "tag": "v2026.12.0", "sha256": digest, "kept": kept},
+                               {"kind": "kept", "path": kept, "sha256": digest,
+                                "schema": {"path": schema, "sha256": cs.sha256(d / schema)}}):
+                info = {**good["configs"]["us-original"], "executable": executable}
+                manifest = {**good, "configs": {"us-original": info}}
+                path.write_text(json.dumps(manifest))
+                with self.subTest(executable=executable):
+                    self.assertEqual(cs.read_manifest(d), manifest)
+                    self.assertEqual(cs.check_corpus(d), [])
+
     def test_check_finds_changed_and_missing_files(self):
         with TemporaryDirectory() as t:
             d = write_corpus(Path(t), "v2026.12.0", {"us-original": ("aa" * 16, ["field"])})

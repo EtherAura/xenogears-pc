@@ -19,8 +19,11 @@
  * side's, with the reason both ends get; none brought), and older builds
  * (an older joiner's HELLO answered "another build" in its own version, an
  * older host's answer to the joiner's older HELLO, a newer joiner's older
- * HELLO left by the host). Each side runs in its own thread, as two
- * processes would. Settings stay in memory (XG_SETTINGS=none). */
+ * HELLO left by the host), and a host that answers from another address than
+ * the one called (127.0.0.2 called, 127.0.0.1 answering, where the system has
+ * both; and by hand from a second socket): the joiner goes on with the address
+ * of the answer to its own nonce, and with no other. Each side runs in its own
+ * thread, as two processes would. Settings stay in memory (XG_SETTINGS=none). */
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -130,13 +133,23 @@ static void side(Side* d, int host, const char* code, uint64_t exe) {
     d->desyncAt = d->pauseAt = d->byeAt = d->blackoutAt = d->moveAt = -1;
 }
 
-/* A host on a free loopback port and a joiner for it (over ::1 with `v6`),
- * run to the end. */
+/* A host on a free loopback port and a joiner for it (over ::1 with `v6`; at
+ * 127.0.0.2 with `callSecond`), run to the end. */
 static NetAddr hostAddr;
 static int v6;
+static int callSecond;
+
+/* 127.0.0.2 and a port. */
+static int secondLoopback(NetAddr* out, int port) {
+    char text[32];
+    snprintf(text, sizeof text, "127.0.0.2:%d", port);
+    return netResolveHostPort(text, out);
+}
+
 static int pair(Side* h, Side* j) {
     if (!npOpen(&h->s, 0) || !npOpen(&j->s, 0)) return 0;
     netLoopback(&hostAddr, v6, netLocalPort(h->s.s));
+    if (callSecond && !secondLoopback(&hostAddr, netLocalPort(h->s.s))) return 0;
     j->joinTo = &hostAddr;
     h->other = j;
     j->other = h;
@@ -412,12 +425,22 @@ static int ends(void) {
     CHECK(H.endedAt >= 300 && H.endedAt <= 300 + 3 && J.endedAt >= 300 && J.endedAt <= 300 + 3);
     CHECK(H.s.reason == NP_END_DESYNC && J.s.reason == NP_END_DESYNC && H.s.endFrame == 300 && J.s.endFrame == 300);
 
-    /* the joiner leaves at vblank 200: the host ends with it */
+    /* the joiner leaves at vblank 200: the host ends with it, at a vblank from
+     * `first` to `last` whatever the speed of either thread. The joiner plays
+     * its last vblank, byeAt - 1, only with the host's input for it, which the
+     * host sends `delay` vblanks before and ahead of that vblank's receive:
+     * the BYE can be read in that very vblank, never in an earlier one. The
+     * joiner's last input is for byeAt - 1 + delay: the host cannot play the
+     * vblank after it, and waits there for the BYE. */
     side(&H, 1, "orange", 42);
     side(&J, 0, "orange", 42);
     J.byeAt = 200;
     CHECK(pair(&H, &J));
-    CHECK(H.s.over && strstr(H.s.why, "left the session") != NULL && H.endedAt >= 197 && H.endedAt <= 203);
+    int first = J.byeAt - 1 - H.s.terms.delay, last = J.byeAt + H.s.terms.delay;
+    if (!(H.s.over && strstr(H.s.why, "left the session") != NULL && H.endedAt >= first && H.endedAt <= last))
+        fprintf(stderr, "host over %d (%s), reason %d, ended %d (%d..%d)\n", H.s.over, H.s.why, H.s.reason, H.endedAt,
+                first, last);
+    CHECK(H.s.over && strstr(H.s.why, "left the session") != NULL && H.endedAt >= first && H.endedAt <= last);
     CHECK(H.s.reason == NP_END_LEFT && H.s.peerEnd == 7); /* the end the BYE gave */
 
     /* a pause of 0.6 s with a 0.3 s silence limit: kept alive, both go on */
@@ -991,12 +1014,255 @@ static int olderBuilds(void) {
     return 0;
 }
 
+/* ---- a host that answers from another address than the one called ---- */
+
+/* Whether 127.0.0.2 is an address of this system (Linux: all of 127/8 is;
+ * macOS and the BSDs: 127.0.0.1 alone): a datagram sent there arrives. */
+static int haveSecondLoopback(void) {
+    static const char text[] = "to the second address";
+    char got[sizeof text] = "";
+    NetAddr to, from;
+    int yes = 0;
+    netInit();
+    NetSocket* a = netOpen(0);
+    NetSocket* b = netOpen(0);
+    if (a != NULL && b != NULL && secondLoopback(&to, netLocalPort(b)) && netSend(a, &to, text, sizeof text)) {
+        yes = netWait(b, 1000) && netRecv(b, &from, got, sizeof got) == (int)sizeof text &&
+              memcmp(got, text, sizeof text) == 0;
+    }
+    netClose(a);
+    netClose(b);
+    netQuit();
+    if (!yes) printf("netplaytest: 127.0.0.2 is not an address here: no host called there\n");
+    return yes;
+}
+
+/* The host's socket takes datagrams for every address and the joiner calls
+ * 127.0.0.2: the answers leave from 127.0.0.1, the address the system picks. */
+static int twoAddresses(void) {
+    NetAddr answering;
+    if (!haveSecondLoopback()) return 0;
+    callSecond = 1;
+    side(&H, 1, "orange", 42);
+    side(&J, 0, "orange", 42);
+    H.frames = J.frames = 30;
+    settings(&H.s, 1);
+    settings(&J.s, 0);
+    CHECK(pair(&H, &J));
+    if (!J.connected) fprintf(stderr, "joiner: %s\n", J.s.why);
+    CHECK(H.connected && J.connected && H.endedAt == -1 && J.endedAt == -1);
+    netLoopback(&answering, 0, hostAddr.port);
+    CHECK(!netAddrEqual(&hostAddr, &answering) && netAddrEqual(&J.s.peer, &answering));
+    for (int i = 0; i < 20; i++) CHECK(J.s.terms.settings[i] == i * 7);
+    for (int n = 0; n < 30; n++) {
+        unsigned e1 = n < 3 ? 0 : input(1, (uint32_t)(n - 3)), e2 = n < 3 ? 0 : input(0, (uint32_t)(n - 3));
+        CHECK(H.p1[n] == J.p1[n] && H.p2[n] == J.p2[n] && H.p1[n] == e1 && H.p2[n] == e2);
+    }
+
+    /* party vs party: the host's pages from there too */
+    partySide(&H, 1, partyA);
+    partySide(&J, 0, partyB);
+    CHECK(pair(&H, &J));
+    CHECK(H.connected && J.connected && H.endedAt == -1 && J.endedAt == -1);
+    netLoopback(&answering, 0, hostAddr.port);
+    CHECK(netAddrEqual(&J.s.peer, &answering));
+    CHECK(H.s.peerPartyBytes == RECORD && J.s.peerPartyBytes == RECORD);
+    CHECK(memcmp(H.s.peerParty, partyB, RECORD) == 0 && memcmp(J.s.peerParty, partyA, RECORD) == 0);
+    for (int n = 0; n < 30; n++) CHECK(H.p1[n] == J.p1[n] && H.p2[n] == J.p2[n]);
+
+    /* a versus battle with the host's record */
+    side(&H, 1, "orange", 42);
+    side(&J, 0, "orange", 42);
+    versusHost(&H, 0);
+    J.frames = 20;
+    CHECK(npSetParty(&H.s, partyA, RECORD));
+    CHECK(pair(&H, &J));
+    CHECK(H.connected && J.connected && H.endedAt == -1 && J.endedAt == -1);
+    netLoopback(&answering, 0, hostAddr.port);
+    CHECK(netAddrEqual(&J.s.peer, &answering));
+    CHECK(J.s.terms.mode == NP_MODE_VERSUS && J.s.peerPartyBytes == RECORD &&
+          memcmp(J.s.peerParty, partyA, RECORD) == 0);
+    callSecond = 0;
+
+    /* an older host: its refusal, not "no answer" */
+    npInit(&older, 0, "orange", 41, 'U');
+    netInit();
+    side(&J, 0, "orange", 42);
+    olderAnswers = 0;
+    olderSocket = netOpen(0);
+    CHECK(olderSocket != NULL && npOpen(&J.s, 0) && secondLoopback(&hostAddr, netLocalPort(olderSocket)));
+    J.joinTo = &hostAddr;
+    SDL_Thread* o = SDL_CreateThread(olderHost, "older host", NULL);
+    SDL_Thread* b = SDL_CreateThread(run, "join", &J);
+    SDL_WaitThread(b, NULL);
+    SDL_WaitThread(o, NULL);
+    npClose(&J.s);
+    CHECK(!J.connected && J.s.reason == NP_END_REFUSED_BUILD && strstr(J.s.why, "another version") != NULL);
+    CHECK(olderAnswers >= 1);
+    netClose(olderSocket);
+    netQuit();
+    return 0;
+}
+
+/* A host's answer by hand, from any socket: X's terms, settings and party,
+ * sealed with the session's code, for a joiner with `nonce`. */
+static void sealedTo(NetSocket* from, const NetAddr* to, uint8_t* p, int kind) {
+    npSeal(&X.s, p, kind);
+    netSend(from, to, p, NP_PACKET);
+}
+
+static void welcomeTo(NetSocket* from, const NetAddr* to, uint64_t nonce, int refuse) {
+    uint8_t p[NP_PACKET] = {0};
+    put64le(p + 8, X.s.compatId);
+    put64le(p + 16, nonce);
+    npPutTerms(p, &X.s.terms);
+    p[25] = (uint8_t)refuse;
+    p[38] = (uint8_t)X.s.partyBytes;
+    p[39] = (uint8_t)(X.s.partyBytes >> 8);
+    put64le(p + 40, X.s.partyHash);
+    put64le(p + 48, J.s.partyHash);
+    sealedTo(from, to, p, NP_WELCOME);
+}
+
+static void settingsTo(NetSocket* from, const NetAddr* to, uint64_t nonce) {
+    uint8_t p[NP_PACKET];
+    for (int i = 0; i < npPages(&X.s); i++) {
+        npPutSettings(&X.s, p, i, nonce);
+        sealedTo(from, to, p, NP_SETTINGS);
+    }
+}
+
+static void partyTo(NetSocket* from, const NetAddr* to, uint64_t nonce) {
+    uint8_t p[NP_PACKET];
+    for (int i = 0; i < npPartyPages(X.s.partyBytes); i++) {
+        npPutParty(p, nonce, X.s.party, X.s.partyBytes, X.s.partyHash, i);
+        sealedTo(from, to, p, NP_PARTY);
+    }
+}
+
+/* A party vs party joiner that calls `called`, a socket of the test's own, and
+ * plays no vblanks; its address in *joiner, the by-hand host in X. */
+static int byHand(NetSocket* called, NetAddr* joiner) {
+    partySide(&X, 1, partyA);
+    partySide(&J, 0, partyB);
+    J.frames = 0;
+    netLoopback(&hostAddr, 0, netLocalPort(called));
+    J.joinTo = &hostAddr;
+    if (!npOpen(&J.s, 0)) return 0;
+    netLoopback(joiner, 0, netLocalPort(J.s.s));
+    return 1;
+}
+
+/* What waits at `s`: how many HELLOs of this version and PARTY pages with
+ * `nonce`; the return value counts every datagram. */
+static int waiting(NetSocket* s, uint64_t nonce, int* hellos, int* pages) {
+    uint8_t p[NP_PACKET];
+    NetAddr from;
+    int size, all = 0;
+    *hellos = *pages = 0;
+    while ((size = netRecv(s, &from, p, sizeof p)) >= 0) {
+        all++;
+        if (!npValid(&X.s, p, size)) continue;
+        if (p[5] == NP_HELLO && get64le(p + 16) == nonce) ++*hellos;
+        if (p[5] == NP_PARTY && get64le(p + 8) == nonce) ++*pages;
+    }
+    return all;
+}
+
+/* Two sockets on 127.0.0.1, so on every system: the one called and another
+ * address. The packets wait at the joiner's socket before it starts. */
+static int otherAddress(void) {
+    NetAddr joiner, other;
+    uint8_t p[NP_PACKET];
+    int hellos, pages;
+    netInit();
+    NetSocket* called = netOpen(0);
+    NetSocket* second = netOpen(0);
+    CHECK(called != NULL && second != NULL);
+    netLoopback(&other, 0, netLocalPort(second));
+
+    /* sealed with the code, but another join's nonce (a refusal, a whole
+     * answer, an older build's refusal), or this join's nonce in a kind that
+     * is not a host's answer: nothing changes, and nothing goes there */
+    CHECK(byHand(called, &joiner));
+    uint64_t nonce = J.s.nonce;
+    J.waitNs = 600000000ull;
+    welcomeTo(second, &joiner, nonce ^ 1, NP_REFUSE_BUSY);
+    welcomeTo(second, &joiner, nonce ^ 1, NP_REFUSE_NONE);
+    settingsTo(second, &joiner, nonce ^ 1);
+    partyTo(second, &joiner, nonce ^ 1);
+    memset(p, 0, sizeof p);
+    put64le(p + 16, nonce ^ 1);
+    p[25] = NP_REFUSE_BUILD;
+    npSealVersion(&X.s, p, NP_WELCOME, 5);
+    netSend(second, &joiner, p, NP_PACKET);
+    partyTo(second, &joiner, nonce);
+    memset(p, 0, sizeof p);
+    put64le(p + 16, nonce);
+    sealedTo(second, &joiner, p, NP_HELLO);
+    sealedTo(second, &joiner, p, NP_BYE);
+    put64le(p + 56, nonce);
+    sealedTo(second, &joiner, p, NP_INPUT);
+    run(&J);
+    npClose(&J.s);
+    CHECK(!J.connected && J.s.reason == NP_END_NO_ANSWER && netAddrEqual(&J.s.peer, &hostAddr));
+    CHECK(waiting(second, nonce, &hellos, &pages) == 0);
+    CHECK(waiting(called, nonce, &hellos, &pages) > 0 && hellos >= 1 && pages >= 1);
+
+    /* the host's answer from the address called, its party's pages from
+     * another one: not taken */
+    CHECK(byHand(called, &joiner));
+    nonce = J.s.nonce;
+    J.waitNs = 600000000ull;
+    welcomeTo(called, &joiner, nonce, NP_REFUSE_NONE);
+    settingsTo(called, &joiner, nonce);
+    partyTo(second, &joiner, nonce);
+    run(&J);
+    npClose(&J.s);
+    CHECK(!J.connected && J.s.reason == NP_END_NO_ANSWER && netAddrEqual(&J.s.peer, &hostAddr));
+    CHECK(waiting(second, nonce, &hellos, &pages) == 0);
+    waiting(called, nonce, &hellos, &pages);
+
+    /* the whole answer from the other address, out of order: the party's pages
+     * come before the joiner knows that address and are left out, a SETTINGS
+     * page before the WELCOME moves it there; the next HELLO, with the
+     * joiner's party, goes there, and the pages sent again complete the join */
+    CHECK(byHand(called, &joiner));
+    nonce = J.s.nonce;
+    partyTo(second, &joiner, nonce);
+    settingsTo(second, &joiner, nonce);
+    welcomeTo(second, &joiner, nonce, NP_REFUSE_NONE);
+    SDL_Thread* b = SDL_CreateThread(run, "join", &J);
+    int heard = netWait(second, 3000);
+    if (heard) partyTo(second, &joiner, nonce);
+    SDL_WaitThread(b, NULL);
+    npClose(&J.s);
+    if (!J.connected) fprintf(stderr, "joiner: %s\n", J.s.why);
+    CHECK(heard && J.connected && netAddrEqual(&J.s.peer, &other));
+    CHECK(J.s.peerPartyBytes == RECORD && memcmp(J.s.peerParty, partyA, RECORD) == 0);
+    for (int i = 0; i < 20; i++) CHECK(J.s.terms.settings[i] == i * 7);
+    CHECK(waiting(second, nonce, &hellos, &pages) > 0 && hellos >= 1 && pages >= 1);
+    CHECK(waiting(called, nonce, &hellos, &pages) > 0 && hellos >= 1); /* the first one, to the address called */
+
+    /* a refusal from the other address is the host's too */
+    CHECK(byHand(called, &joiner));
+    welcomeTo(second, &joiner, J.s.nonce, NP_REFUSE_BUSY);
+    run(&J);
+    npClose(&J.s);
+    CHECK(!J.connected && J.s.reason == NP_END_BUSY);
+    netClose(called);
+    netClose(second);
+    netQuit();
+    return 0;
+}
+
 int main(void) {
     makeRecord(partyA, 1);
     makeRecord(partyB, 2);
     makeRecord(partyBad, 3);
     partyBad[0] = 0xEE;
-    if (pins() || packets() || addresses() || lockstep(3, 0, 0, 1) || lockstep(1, 0, haveV6(), 0) || lockstep(6, 4, 0, 1) ||
+    if (pins() || packets() || addresses() || twoAddresses() || otherAddress() ||
+        lockstep(3, 0, 0, 1) || lockstep(1, 0, haveV6(), 0) || lockstep(6, 4, 0, 1) ||
         handshake() || picks() || ends() || drops() || partyPages() || party() || olderBuilds()) {
         fprintf(stderr, "netplaytest: failed after %d checks\n", checks);
         return 1;

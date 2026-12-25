@@ -90,6 +90,40 @@ int main(void) {
     }
     fs.codeSize = sizeof(code); memset(code, 0, sizeof(code)); code[0] = 1; word(code, 1, 0);
     n = xgFieldMediaDecode(&fs, 0, &refs); check(n == 0, "cyclic jumps terminate"); free(refs);
+    /* A computed jump's table of three JUMPs, each to a movie: whole, whichever entry another routine reached first. */
+    static const struct { uint16_t entries[3]; const char* name; } tables[] = {
+        {{0}, "a jump table's every entry"},
+        {{0, 6}, "a jump table past an entry reached before"},
+        {{0, 3}, "a jump table whose first entry was reached before"},
+        {{0, 64, 65535}, "routines at or past the end of the code are skipped"},
+    };
+    fs.codeSize = sizeof(code); memset(code, 0, sizeof(code)); code[0] = 0xa6;
+    for (int k = 0; k < 3; ++k) {
+        int target = 20 + 14 * k;
+        code[3 + 3 * k] = 1; word(code, 4 + 3 * k, target); code[target] = 0xfe; code[target + 1] = 0xa0;
+    }
+    for (int i = 0; i < 4; ++i) {
+        memset(roots, 0, sizeof(roots)); memcpy(roots[0], tables[i].entries, sizeof(tables[i].entries));
+        n = xgFieldMediaDecode(&fs, 0, &refs);
+        check(n == 3 && refs[0].pc == 20 && refs[1].pc == 34 && refs[2].pc == 48, tables[i].name); free(refs);
+    }
+    memset(roots, 0, sizeof(roots)); fs.codeSize = 8;
+    uint8_t* marks = xgFieldScriptWalk(&fs);
+    check(marks && marks[3] == 3 && marks[6] == 0, "a jump table's entry cut by the end of the code"); free(marks);
+    /* The movie op with nine operands, each a number or a variable. */
+    fs.codeSize = sizeof(code); memset(code, 0, sizeof(code)); code[0] = 0xfe; code[1] = 0x67;
+    static const int operands[9] = {6, 123, 50, 100, 2, 11, 12, 13, 14};
+    for (int k = 0; k < 9; ++k) word(code, 2 + 2 * k, 0x8000 | operands[k]);
+    n = xgFieldMediaDecode(&fs, 0, &refs);
+    check(n == 1 && refs[0].op == 0x67 && refs[0].stream == 6 && refs[0].offset == 123 && refs[0].first == 50 &&
+          refs[0].last == 100 && refs[0].mode == 2 && !refs[0].problem, "67 immediate operands"); free(refs);
+    word(code, 4, 123); n = xgFieldMediaDecode(&fs, 0, &refs); check(n == 1 && refs[0].problem == XG_MEDIA_DYNAMIC, "67 variable offset"); free(refs);
+    /* A picture's number: 0-255. */
+    fs.codeSize = 15; memset(code, 0, sizeof(code)); code[0] = 0xfe; code[1] = 0x77;
+    code[3] = 0xfe; code[4] = 0x77; code[5] = 1; word(code, 6, 255); code[14] = 0x80;
+    n = xgFieldMediaDecode(&fs, 50, &refs); check(n == 1 && refs[0].picture == 255 && !refs[0].problem, "the last slide number"); free(refs);
+    word(code, 6, 256); n = xgFieldMediaDecode(&fs, 50, &refs); check(n == 1 && refs[0].problem == XG_MEDIA_INVALID, "a slide number too high"); free(refs);
+    word(code, 6, 0x8000); n = xgFieldMediaDecode(&fs, 50, &refs); check(n == 1 && refs[0].problem == XG_MEDIA_INVALID, "a negative slide number"); free(refs);
     /* Fixed seed bounds exercise all opcode widths and shared routine roots. */
     unsigned seed = 17;
     for (int trial = 0; trial < 2000; ++trial) {

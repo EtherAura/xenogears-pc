@@ -17,6 +17,7 @@
  */
 
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
 #ifdef _WIN32
 /* MinGW: a longjmp that restores registers only, as on Linux. Its default
  * unwinds the stack to setjmp's frame, which fails when startKernel runs on
@@ -529,6 +530,12 @@ int main(int argc, char** argv) {
     SDL_Window* window = presentCreateWindow("Xenogears");
     if (window == NULL) {
         fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError());
+        /* SDL loads Vulkan for the window, so without a driver there is no window either: the player reads why,
+         * as when gpuInit fails (nothing at all happened on a Windows PC with no Vulkan driver). */
+        if (!SDL_Vulkan_LoadLibrary(NULL)) {
+            explainGpuFailure(NULL);
+            return mainEnd(MAIN_EXPLAINED);
+        }
         return mainEnd(1);
     }
 #ifdef __ANDROID__
@@ -566,6 +573,9 @@ int main(int argc, char** argv) {
             return mainEnd(MAIN_EXPLAINED);
         }
         mainPhase = MAIN_GPU;
+#ifdef __ANDROID__
+        androidImagesLeftOut(window, region); /* the disc folder's images, and why none is used */
+#endif
         if (!uiDiscSetup(region, UI_SETUP_NO_DISC, setupImage, sizeof setupImage)) {
             startChosenRelease();
             return mainEnd(0);

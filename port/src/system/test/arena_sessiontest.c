@@ -1,7 +1,8 @@
 /* An online session's minigame (system/arena.c pcArenaSessionMinigame): while the session is on, the
  * game's side sees the match with the session's terms, pad 2 has its player, the boot shows no logo and
  * holds no picture, and each boot writes the minigame's start with no kept game. Outside a session none of
- * it holds. */
+ * it holds. Then a local Battling match's mode (pcArenaBattlingModeAsked): given once for each start, and
+ * gone when the match is left before Battling asked for it. */
 #include <stdint.h>
 #include <stdio.h>
 
@@ -82,6 +83,21 @@ int main(void) {
     CHECK(pcArenaPad2Playing() == 0);
     online = 0;
     CHECK(pcArenaMatchOn() == 0);
+
+    /* a local Battling match for one mode: its start gives the mode and the COM level once */
+    int level = -1;
+    CHECK(pcArenaMatchStart(ARENA_MATCH_BATTLING, 1, 2, NULL, 0));
+    CHECK(pcArenaStartState() == 1);
+    CHECK(pcArenaBattlingModeAsked(&level) == 1 && level == 2);
+    CHECK(pcArenaBattlingModeAsked(&level) == 0);
+    /* the start written again, as after a soft reset: once more */
+    level = -1;
+    CHECK(pcArenaStartState() == 1);
+    CHECK(pcArenaBattlingModeAsked(&level) == 1 && level == 2);
+    /* left while Battling still loads: the kept game's next Battling is asked for no mode */
+    CHECK(pcArenaStartState() == 1);
+    pcArenaMatchQuit();
+    CHECK(pcArenaBattlingModeAsked(&level) == 0);
 
     return failures != 0;
 }

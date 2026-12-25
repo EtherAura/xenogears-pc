@@ -4,6 +4,7 @@
 #include "skin.h"
 
 #include <algorithm>
+#include <string>
 #include <vector>
 #include <math.h>
 #include <stdio.h>
@@ -850,7 +851,23 @@ void popOptionText() {
     ImGui::PopFont();
 }
 
-bool comboItem(const char* label, bool selected) {
+// A Selectable that shows the whole name. ImGui cuts a label at "##", so the label shows nothing here
+// and the name is drawn where Selectable draws its label's text, the item as large as that makes it.
+static bool wholeName(const char* label, const char* name, bool selected) {
+    ImGuiWindow* win = ImGui::GetCurrentWindow();
+    if (win->SkipItems) return false;
+    ImVec2 pos(win->DC.CursorPos.x, win->DC.CursorPos.y + win->DC.CurrLineTextBaseOffset);
+    ImVec2 size = ImGui::CalcTextSize(name, nullptr, false);
+    // As far as the window's edge, as without a size; a name wider than that keeps its own width.
+    ImGuiSelectableFlags flags = 0;
+    if (size.x < win->WorkRect.Max.x - pos.x) flags = ImGuiSelectableFlags_SpanAvailWidth;
+    bool pressed = ImGui::Selectable(label, selected, flags, size);
+    if (ImGui::IsItemVisible()) ImGui::RenderText(pos, name, nullptr, false);
+    return pressed;
+}
+
+// name: shown whole in place of the label's text (null: the label's).
+static bool drawComboItem(const char* label, const char* name, bool selected) {
     ImGuiContext& g = *GImGui;
     ImGuiWindow* win = g.CurrentWindow;
     ImGuiID id = win->GetID(label);
@@ -860,8 +877,19 @@ bool comboItem(const char* label, bool selected) {
                    (g.HoveredWindow == win && g.HoveredIdPreviousFrame != 0);
     bool purple = navHere || hovHere || (!anyHere && selected);
     pushOptionText(purple);
-    bool pressed = ImGui::Selectable(label, selected);
+    bool pressed = name != nullptr ? wholeName(label, name, selected) : ImGui::Selectable(label, selected);
     popOptionText();
+    return pressed;
+}
+
+bool comboItem(const char* label, bool selected) {
+    return drawComboItem(label, nullptr, selected);
+}
+
+bool comboItemName(const char* name, int index, bool selected) {
+    ImGui::PushID(index);
+    bool pressed = drawComboItem((std::string("##") + name).c_str(), name, selected);
+    ImGui::PopID();
     return pressed;
 }
 
@@ -984,10 +1012,11 @@ bool checkbox(const char* label, bool* v) {
     return pressed;
 }
 
-bool selectable(const char* label, bool selected, ImGuiSelectableFlags flags, ImVec2 size) {
+// name: as drawComboItem's (flags and size are for a label alone).
+static bool drawSelectable(const char* label, const char* name, bool selected, ImGuiSelectableFlags flags, ImVec2 size) {
     pushOptionText(selected);
     ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
-    bool pressed = ImGui::Selectable(label, selected, flags, size);
+    bool pressed = name != nullptr ? wholeName(label, name, selected) : ImGui::Selectable(label, selected, flags, size);
     if (selected) {
         // The chosen one underlined too: magenta alone is hard to see on the game's red.
         ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
@@ -995,6 +1024,17 @@ bool selectable(const char* label, bool selected, ImGuiSelectableFlags flags, Im
     }
     ImGui::PopStyleColor();
     popOptionText();
+    return pressed;
+}
+
+bool selectable(const char* label, bool selected, ImGuiSelectableFlags flags, ImVec2 size) {
+    return drawSelectable(label, nullptr, selected, flags, size);
+}
+
+bool selectableName(const char* name, int index, bool selected) {
+    ImGui::PushID(index);
+    bool pressed = drawSelectable((std::string("##") + name).c_str(), name, selected, 0, ImVec2(0, 0));
+    ImGui::PopID();
     return pressed;
 }
 

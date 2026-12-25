@@ -29,6 +29,7 @@ extern "C" void pcFirstPersonNavigationSet(int on);
 #include "imgui.h"
 #include "wrapped.h"
 #include "imgui_internal.h" // FocusItem: the browser's cursor on its first entry
+#include "browse_path.h"
 #include "diagnostics.h"
 #include "menu.h"
 #include "options.h"
@@ -305,6 +306,8 @@ struct Dialog {
     int tag; // the one pending picker
     struct Answer { char path[1024]; };
     std::map<int, Answer> ready; // a row can be hidden by Search when its answer arrives
+    int failedTag;               // the picker whose desktop dialog failed last,
+    std::string failure;         // and SDL's reason ("": none since the last picker started)
 };
 Dialog dialog;
 
@@ -319,6 +322,7 @@ bool beginDialog(int tag) {
     if (start) {
         dialog.pending = true;
         dialog.tag = tag;
+        dialog.failure.clear();
     }
     SDL_UnlockMutex(dialog.lock);
     return start;
@@ -344,10 +348,37 @@ void finishDialog(const char* path) {
 void SDLCALL dialogDone(void* user, const char* const* list, int filter) {
     (void)user;
     (void)filter;
-    if (list == nullptr) fprintf(stderr, "ui: file dialog: %s\n", SDL_GetError());
+    std::string failure;
+    if (list == nullptr) {
+        failure = SDL_GetError(); // this thread's: the menu's thread cannot ask for it later
+        fprintf(stderr, "ui: file dialog: %s\n", failure.c_str());
+    }
     SDL_LockMutex(dialog.lock);
+    if (list == nullptr) {
+        dialog.failedTag = dialog.tag;
+        dialog.failure = failure;
+    }
     finishDialog(list ? list[0] : nullptr);
     SDL_UnlockMutex(dialog.lock);
+}
+
+// Why the desktop's dialog for `tag` failed, until a picker starts again; else "".
+std::string dialogFailure(int tag) {
+    std::string text;
+    if (dialog.lock == nullptr) return text;
+    SDL_LockMutex(dialog.lock);
+    if (dialog.failedTag == tag) text = dialog.failure;
+    SDL_UnlockMutex(dialog.lock);
+    return text;
+}
+
+// The same as a red line at the row of `tag`, below its buttons (SDL's own words: not translated).
+void dialogFailureLine(int tag) {
+    const std::string text = dialogFailure(tag);
+    if (text.empty()) return;
+    ImGui::PushStyleColor(ImGuiCol_Text, skin::textError);
+    wrappedText("%s", text.c_str());
+    ImGui::PopStyleColor();
 }
 
 // ---- the folder browser: the menu's own, so a controller can use it too -----------------
@@ -439,11 +470,21 @@ std::string parentDir(std::string dir) {
     return dir.substr(0, cut);
 }
 
+// A field's text as the whole path it names, so that ".." leads up to the root; as it is where
+// cdSetupPath refuses it.
+std::string wholePath(const char* text) {
+#ifdef _WIN32
+    if (text[0] == '/' && separator(text[1])) return withoutDotParts(text); // cdSetupPath knows \\server only
+#endif
+    char whole[4096];
+    return cdSetupPath(text, whole, sizeof whole) ? withoutDotParts(whole) : text;
+}
+
 // Where to start: the field's folder (or the field, a folder), else home.
 std::string startDir(const char* start) {
     SDL_PathInfo info;
     if (start != nullptr && start[0] != '\0') {
-        std::string p = start;
+        std::string p = wholePath(start);
         for (int up = 0; up < 8 && !p.empty(); up++) {
             if (SDL_GetPathInfo(p.c_str(), &info) && info.type == SDL_PATHTYPE_DIRECTORY) return p;
             std::string q = parentDir(p);
@@ -542,7 +583,7 @@ void drawBrowser() {
     ImGui::Indent(16 * u); // room for the list pointer on the left
     int index = 0;
     auto entry = [&](const char* label) {
-        bool chosen = skin::selectable(label, false);
+        bool chosen = skin::selectableName(label, index, false);
         if (browser.refocus && index == 0) {
             ImGui::SetItemDefaultFocus();
             ImGui::FocusItem();
@@ -700,6 +741,7 @@ bool folderField(const char* id, char* buf, size_t size, int tag, const char* us
         go |= ImGui::Button(tr(use));
     }
     go |= browsed(tag, buf, size);
+    dialogFailureLine(tag);
     ImGui::PopID();
     return go;
 }
@@ -722,12 +764,23 @@ struct FolderText {
     }
 };
 
+#ifdef XG_UI_SEARCH_TEST
+struct FieldFilters {
+    const SDL_DialogFileFilter* filters;
+    int count;
+};
+std::map<int, FieldFilters> searchTestFilters; // by tag: what each path field last drawn gives its Browse
+#endif
+
 // A path to type (keyboard) or pick (Browse: SDL's file dialog), and a button
 // that uses it. True when it is to be used: the button, a pick, or (enterUses)
 // Enter in the field.
 bool pathField(const char* id, char* buf, size_t size, int tag, bool save, const SDL_DialogFileFilter* filters,
                int count, const char* use, bool enterUses = true, bool wide = false) {
     if (opt::indexing()) return false;
+#ifdef XG_UI_SEARCH_TEST
+    searchTestFilters[tag] = {filters, count};
+#endif
     ImGui::PushID(id);
     float buttons = ImGui::CalcTextSize(tr("Browse...")).x + ImGui::CalcTextSize(tr(use)).x +
                     ImGui::GetStyle().FramePadding.x * 4 + ImGui::GetStyle().ItemSpacing.x * 2;
@@ -742,6 +795,7 @@ bool pathField(const char* id, char* buf, size_t size, int tag, bool save, const
     ImGui::SameLine();
     go |= ImGui::Button(tr(use));
     go |= browsed(tag, buf, size);
+    dialogFailureLine(tag);
     ImGui::PopID();
     return go && buf[0] != '\0';
 }
@@ -1191,7 +1245,7 @@ void displaySection() {
                     for(int i=1;i<portraitPackCount();i++) {
                         const PortraitSet* set=portraitPackSet(i);
                         bool selected=artwork && !strcmp(set->id,selectedSet());
-                        if(skin::comboItem(set->name,selected)) {selectSet(set->id);textureSetFilter(kind,0);}
+                        if(skin::comboItemName(set->name,i,selected)) {selectSet(set->id);textureSetFilter(kind,0);}
                         if(selected)ImGui::SetItemDefaultFocus();
                     }
                     /* the texture pack's pictures of the faces (a Beetle PSX HW pack's, or the user's pack) */
@@ -2370,6 +2424,9 @@ void hotkeysSection() {
 
 const SDL_DialogFileFilter cardFilters[] = {{"Memory card images", "mcd;mcr;mc;srm"}, {"All files", "*"}};
 const SDL_DialogFileFilter saveFilters[] = {{"Single saves", "mcs"}, {"All files", "*"}};
+constexpr int saveFilterCount = 1; // Export to...: .mcs alone, as cardExportSave refuses the rest
+// Import also reads a save with a 54-byte header (Xploder, Action Replay), usually named .psx.
+const SDL_DialogFileFilter importFilters[] = {{"Single saves", "mcs;psx"}};
 
 int cardSlot;
 int cardPick[2] = {-1, -1};
@@ -2582,7 +2639,8 @@ void cardsSection() {
     if (singleSaveShown) {
     ImGui::BeginDisabled(busy || !c->present || n < 0);
     // The field's own button imports from it; Export writes to it (or asks for a file).
-    if (pathField("mcs", savePath, sizeof(savePath), 20, false, saveFilters, 1, "Import", false)) {
+    if (pathField("mcs", savePath, sizeof(savePath), 20, false, importFilters, IM_COUNTOF(importFilters), "Import",
+                  false)) {
         importSave(cardSlot, savePath, false);
     }
     ImGui::BeginDisabled(!pick);
@@ -2595,10 +2653,11 @@ void cardsSection() {
     }
     sameLineFor("Export to...");
     if (ImGui::Button(tr("Export to...")) && pick) {
-        browse(21, true, saveFilters, 1, savePath[0] != '\0' ? savePath : NULL);
+        browse(21, true, saveFilters, saveFilterCount, savePath[0] != '\0' ? savePath : NULL);
     }
     ImGui::EndDisabled();
     ImGui::EndDisabled();
+    dialogFailureLine(21);
     hint("Choose a save above to export it as an .mcs file; Import puts an .mcs save from the file on this card.");
     if (busy) {
         warning("The game is using this card right now: go back to the game and try again in a moment.");
@@ -3833,6 +3892,8 @@ bool drawDiscQuestion() {
     char chosen[4096];
     if (browsed(DISC_ASK_IMAGE, chosen, sizeof chosen) && discAskUse(chosen)) done = true;
     if (!done && browsed(DISC_ASK_FOLDER, chosen, sizeof chosen) && discAskSearch(chosen)) done = true;
+    dialogFailureLine(DISC_ASK_IMAGE);
+    dialogFailureLine(DISC_ASK_FOLDER);
     discAskMsg.draw();
 #endif
     // Esc and the cancel button belong to the browser while it is open.
@@ -4867,6 +4928,39 @@ bool searchTestBrowseFolder(int tag, const char* folder) {
     return browser.want && browser.dir == folder && dialogOpen();
 }
 
+std::string searchTestBrowseFrom(int tag, const char* start) {
+    browseFolder(tag, start);
+    return browser.dir;
+}
+
+// Browse as the path field `field` asks for it, for `tag`.
+std::string searchTestBrowseAs(int field, int tag, const char* start) {
+    const FieldFilters given = searchTestFilters[field];
+    browse(tag, false, given.filters, given.count, start);
+    return browser.dir;
+}
+
+std::string searchTestBrowserDir() {
+    return browser.dir;
+}
+
+std::vector<std::string> searchTestBrowserFiles() {
+    return browser.matches;
+}
+
+// The endings Export to... offers.
+std::string searchTestExportKinds() {
+    std::string kinds;
+    for (int i = 0; i < saveFilterCount; ++i) kinds += (i ? ";" : "") + std::string(saveFilters[i].pattern);
+    return kinds;
+}
+
+// The pick, taken as a field takes it.
+std::string searchTestBrowsed(int tag) {
+    char path[4096];
+    return browsed(tag, path, sizeof path) ? path : "";
+}
+
 bool searchTestBrowserIdle() {
     SDL_LockMutex(dialog.lock);
     const bool idle = !dialog.pending && dialog.ready.empty();
@@ -4895,6 +4989,20 @@ bool searchTestImportReady() {
 
 int searchTestImportCount() {
     return searchTestImports;
+}
+
+// The desktop's dialog for `tag`, answered as SDL does when it fails (why) or is cancelled (null). None opens.
+bool searchTestDialogEnds(int tag, const char* why) {
+    if (!beginDialog(tag)) return false;
+    SDL_SetError("%s", why ? why : "an earlier error, not the dialog's");
+    const char* const cancelled[] = {nullptr};
+    dialogDone(nullptr, why ? nullptr : cancelled, 0);
+    SDL_ClearError();
+    return true;
+}
+
+std::string searchTestDialogFailure(int tag) {
+    return dialogFailure(tag);
 }
 
 void finishSearchTestImport() {

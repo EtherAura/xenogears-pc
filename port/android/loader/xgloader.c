@@ -29,7 +29,9 @@
  *     XG_DISC2 and XG_BIOS (unless the options set them already;
  *     "--bios-ask", no BIOS image: XG_ANDROID_BIOS_ASK, the game asks), each
  *     descriptor's file name as XG_ANDROID_NAME_<FD> (the settings menu shows
- *     it for the /proc path: port/src/system/android.c androidPathName), and the
+ *     it for the /proc path: port/src/system/android.c androidPathName), the
+ *     images' descriptors as XG_ANDROID_IMAGES (the game says why each was left
+ *     out when it can use none: androidImagesLeftOut there), and the
  *     app's version, "--app-version NAME" (XG_APP_VERSION: save states
  *     record it, port/src/system/statefile.c), and the app's processes the
  *     system says crashed, "--crashed LIST" (XG_ANDROID_CRASHED: the safe
@@ -463,6 +465,33 @@ static void rememberName(const char* arg) {
     setenv(key, name + 1, 1);
 }
 
+/* The images the activity gave, each file once (the other disc's may be in the folder too), and their descriptors as
+ * the game takes them, "41,43" (XG_ANDROID_IMAGES): with no disc it can use, the game tells the player why each was
+ * left out (port/src/cd/setup.c cdSetupLeftOut). All of them, not only those refused here: this loader goes by the
+ * boot file alone, and the game may refuse an image it takes (a copy cut short, a 2048-byte one that lacks part of
+ * the disc). The first GIVEN_MAX; 12 characters hold a number and its comma. */
+enum { GIVEN_MAX = 128 };
+static struct {
+    dev_t dev;
+    ino_t ino;
+} given[GIVEN_MAX];
+static int givenCount;
+static char givenList[GIVEN_MAX * 12 + 1];
+
+static void giveImage(int fd, const char* arg) {
+    struct stat st;
+    if (givenCount == GIVEN_MAX || fstat(fd, &st) != 0) return;
+    for (int i = 0; i < givenCount; i++) {
+        if (given[i].dev == st.st_dev && given[i].ino == st.st_ino) return;
+    }
+    given[givenCount].dev = st.st_dev;
+    given[givenCount].ino = st.st_ino;
+    givenCount++;
+    size_t at = strlen(givenList);
+    snprintf(givenList + at, sizeof givenList - at, "%s%d", at > 0 ? "," : "", fd);
+    rememberName(arg);
+}
+
 /* Whether a raw image holds all its volume (xg-hmz8c, GitHub #16): the sectors its ISO 9660 volume
  * descriptor counts (sector 16, offset 80, little-endian) times its sector size, against the file's
  * size. A copy that stopped early (a download or a copy cut short) is shorter; the retail images are
@@ -538,6 +567,7 @@ static void addImage(const char* arg) {
         fprintf(stderr, "loader: %s: not a disc image of this game\n", name);
         return;
     }
+    giveImage(fd, arg);
     FILE* probe = streamOf(fd);
     int kind = cdContainerKind(probe);
     if (probe != NULL) fclose(probe);
@@ -804,6 +834,7 @@ int SDL_main(int argc, char* argv[]) {
     const char* disc2 = imageFor(jp, 2);
     if (disc1 != NULL && getenv("XG_DISC") == NULL) setenv("XG_DISC", disc1, 1);
     if (disc2 != NULL && getenv("XG_DISC2") == NULL) setenv("XG_DISC2", disc2, 1);
+    if (givenList[0] != '\0') setenv("XG_ANDROID_IMAGES", givenList, 1);
     /* No BIOS image found or chosen, and the start options name none: the game asks for one
      * (port/src/system/android.c androidBiosAsk). */
     if (biosAsk && !biosPath[0] && getenv("XG_BIOS") == NULL) setenv("XG_ANDROID_BIOS_ASK", "1", 1);

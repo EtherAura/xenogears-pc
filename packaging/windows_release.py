@@ -285,16 +285,17 @@ def render(tag: str, stage: Path, out: Path, template: Path = TEMPLATE) -> Path:
         raise ReleaseError(f"--out {out} is inside the stage")
     script_dir = out.parent
 
+    # The game's executable first: a setup that cannot replace it, and is cancelled, has changed nothing.
     install, current = [], None
-    by_folder = sorted(files, key=lambda f: (f["rel"].parent != PurePosixPath("."), f["rel"].parent.as_posix(),
-                                             f["rel"].name))
+    by_folder = sorted(files, key=lambda f: (f["rel"].as_posix() != "xenogears.exe", f["rel"].parent != PurePosixPath("."),
+                                             f["rel"].parent.as_posix(), f["rel"].name))
     for f in by_folder:
         parent = f["rel"].parent
         if parent != current:
             folder = "" if parent == PurePosixPath(".") else "\\" + win(parent)
             install.append(f'  SetOutPath "$INSTDIR{folder}"')
             current = parent
-        install.append(f'  File "{nsis_source(script_dir, f["path"])}"')
+        install.append(f'  ${{Put}} "{nsis_source(script_dir, f["path"])}" "{win(f["rel"])}"')
     subdirs = sorted({p for f in files for p in f["rel"].parents if p != PurePosixPath(".")},
                      key=lambda p: (-len(p.parts), p.as_posix()))
     present = {f["rel"].as_posix() for f in files}

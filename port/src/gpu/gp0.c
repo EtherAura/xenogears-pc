@@ -1188,6 +1188,9 @@ static void recordPolygon(const PVertex* v, int count, uint32_t mode, uint32_t t
         int anyPrecise = gearPose;
         for (int k = 0; k < count; k++) if (v[k].precise) anyPrecise = 1;
         mode = nativeTexelMode(mode, kind, anyPrecise);
+        /* triangle() keeps such a face within its native walk's texels. They change with the pose,
+         * and faces pair by their range: the snapshot keeps the vertices' and this mark. */
+        if (surface && (mode & DRAW_TEXTURED) && !anyPrecise) mode |= DRAW_WALK_TEXELS;
     }
     const int index[6] = {0, 1, 2, 1, 2, 3};
     HiVertex out[6];
@@ -1856,7 +1859,8 @@ static int flatSpanTexels(const PVertex* v, int first, int second, int interpola
 
 /* The transition's clipped UV range follows its intermediate pose. Use the
  * same integer sampler as the authored endpoint, with private scratch and an
- * explicit clip; no native cache, GP0 registers or pending span data changes. */
+ * explicit clip; no native cache, GP0 registers or pending span data changes.
+ * A still face takes its live range the same way (interpolationWalkTexels). */
 void gp0InterpolationTransitionBounds(HiVertex* v) {
     PVertex p[3] = {{0}};
     for (int i = 0; i < 3; i++) {

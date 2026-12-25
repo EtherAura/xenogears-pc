@@ -29,7 +29,12 @@ u8* battleConfigFile2;
 u8* currentBattleSpecificStrings;
 u16 bBattleTickMode0;
 void loadEnemies(void);
+#if defined(PLATFORM_PC) && !defined(_WIN32)
+static int arenaRosterActive;
+int pcArenaRosterActive(void) { return arenaRosterActive; }
+#else
 int pcArenaRosterActive(void) { return 0; }
+#endif
 void bzero(void* p, size_t n) { memset(p, 0, n); }
 static int checks;
 #include "test/check.h"
@@ -222,6 +227,8 @@ void executeBattleCode(u8 entity);
 void executeBattleCode_performAttack(u8 entity, u8 idx, u8 target);
 void executeBattleCode_playAbility(u8 entity, u8 idx, u8 target);
 void executeBattleCode_hideMonsterName(u8 entity);
+void executeBattleCode_setMonsterRestoreMask(u8 entity, u8 idx, u8 target);
+void executeBattleCode_removeMonster(u8 entity, u8 idx, u8 target);
 void executeBattleCode_setByteStat(u8 entity, u8 idx, u8 target);
 void executeBattleCode_addByteStat(u8 entity, u8 idx, u8 target);
 void executeBattleCode_setWordStat(u8 entity, u8 idx, u8 target);
@@ -3056,6 +3063,126 @@ static int scriptStatAdds(void) {
     nativeBattleVars.m2DA_indexInBattleVar48 = savedIndex;
     return failed;
 }
+
+typedef struct {
+    sBattleEntity entities[11];
+    u8 mapping[11], ready[11];
+    sBattleScriptEntity scripts[8];
+    sUnkMonsterStatus status[8];
+    sBattleScriptContext context[32];
+    sBattleVar48 queue[32];
+    u8 index;
+    u16 restoreMask;
+} MonsterSlots;
+
+static void loadMonsterSlots(const MonsterSlots* slots) {
+    memcpy(battleEntities.m0_entities, slots->entities, sizeof(slots->entities));
+    memcpy(battleMonsterMapping, slots->mapping, sizeof(slots->mapping));
+    memcpy(isEntityReadyForBattle, slots->ready, sizeof(slots->ready));
+    memcpy(monstersScriptsEntities, slots->scripts, sizeof(slots->scripts));
+    memcpy(unknownMonsterStatus0, slots->status, sizeof(slots->status));
+    memcpy(battleScriptContext, slots->context, sizeof(slots->context));
+    memcpy(battleCurrentDamages, slots->queue, sizeof(slots->queue));
+    battleVar2->m2DA_indexInBattleVar48 = slots->index;
+    bBattleTickMode0 = slots->restoreMask;
+}
+
+static int checkMonsterSlots(const MonsterSlots* expected) {
+    CHECK(bBattleTickMode0 == expected->restoreMask);
+    CHECK(battleVar2->m2DA_indexInBattleVar48 == expected->index);
+    CHECK(memcmp(battleCurrentDamages, expected->queue, sizeof(expected->queue)) == 0);
+    CHECK(memcmp(battleScriptContext, expected->context, sizeof(expected->context)) == 0);
+    CHECK(memcmp(battleMonsterMapping, expected->mapping, sizeof(expected->mapping)) == 0);
+    CHECK(memcmp(monstersScriptsEntities, expected->scripts, sizeof(expected->scripts)) == 0);
+    CHECK(memcmp(unknownMonsterStatus0, expected->status, sizeof(expected->status)) == 0);
+    CHECK(memcmp(battleEntities.m0_entities, expected->entities, sizeof(expected->entities)) == 0);
+    CHECK(memcmp(isEntityReadyForBattle, expected->ready, sizeof(expected->ready)) == 0);
+    return 0;
+}
+
+static int checkMonsterSlotActions(void) {
+    enum { SRC = 3, DEST = 6, OTHER = 10, IDX = 5, QUEUE = 2 };
+    u8 code[8][4] = {0};
+    MonsterSlots initial = { .index = QUEUE, .restoreMask = 0x0200 };
+    for (int i = 0; i < 32; i++) {
+        initial.context[i].m6_mask = 1 << OTHER;
+        memset(&initial.queue[i], 0x40 + i, sizeof(initial.queue[i]));
+    }
+    initial.context[IDX].m6_mask = 0x0408;
+    for (int slot = 3; slot <= 10; slot++) {
+        int m = slot - 3;
+        initial.mapping[slot] = 0x10 + slot;
+        initial.ready[slot] = 0x20 + slot;
+        initial.status[m] = (sUnkMonsterStatus){0x30 + slot, 0x40 + slot, 0x50 + slot, 0x60 + slot};
+        memset(&initial.entities[slot], slot, sizeof(initial.entities[slot]));
+        memset(&initial.scripts[m], 0x70 + slot, sizeof(initial.scripts[m]));
+        for (int i = 0; i < 4; i++) initial.scripts[m].m0_scripts[i] = &code[m][i];
+    }
+    loadMonsterSlots(&initial);
+
+    arenaRosterActive = 1;
+    executeBattleCode_setMonsterRestoreMask(DEST, IDX, OTHER);
+    CHECK(checkMonsterSlots(&initial) == 0);
+    executeBattleCode_copyMonsterToSlot(DEST, IDX, OTHER);
+    CHECK(checkMonsterSlots(&initial) == 0);
+    arenaRosterActive = 0;
+
+    MonsterSlots expected = initial;
+    executeBattleCode_setMonsterRestoreMask(DEST, IDX, OTHER);
+    expected.restoreMask = 0x0408;
+    CHECK(checkMonsterSlots(&expected) == 0);
+
+    /* Copy the lowest selected slot's scripts, keeping the destination's locals and hit/removal flags. */
+    executeBattleCode_copyMonsterToSlot(DEST, IDX, OTHER);
+    expected.entities[DEST] = initial.entities[SRC];
+    expected.mapping[DEST] = initial.mapping[SRC];
+    memcpy(expected.scripts[DEST - 3].m0_scripts, initial.scripts[SRC - 3].m0_scripts,
+           sizeof(expected.scripts[DEST - 3].m0_scripts));
+    expected.status[DEST - 3].m0_hasWhenAttackedScript = initial.status[SRC - 3].m0_hasWhenAttackedScript;
+    expected.status[DEST - 3].m1_hasEndOfTurnScript = initial.status[SRC - 3].m1_hasEndOfTurnScript;
+    expected.queue[QUEUE].m47_battleAnimationToPlay = 0xFB;
+    expected.queue[QUEUE].m23_battleEntityIndex = DEST;
+    expected.queue[QUEUE].m3A_animationParam = SRC;
+    expected.index++;
+    CHECK(checkMonsterSlots(&expected) == 0);
+
+    const u16 removals[][2] = {{0x8123, 0x8000}, {0x0123, 0}};
+    for (int i = 0; i < 2; i++) {
+        expected = initial;
+        expected.status[DEST - 3].m3_removed = 0;
+        expected.entities[DEST].m0_base.m7C_statusFlags[0] = removals[i][0];
+        loadMonsterSlots(&expected);
+        executeBattleCode_removeMonster(DEST, IDX, OTHER);
+        expected.ready[DEST] = 0xFF;
+        expected.status[DEST - 3].m3_removed = 1;
+        expected.entities[DEST].m0_base.m7C_statusFlags[0] = removals[i][1];
+        expected.queue[QUEUE].m47_battleAnimationToPlay = 0xF9;
+        expected.queue[QUEUE].m23_battleEntityIndex = DEST;
+        expected.queue[QUEUE].m3A_animationParam = 0;
+        expected.index++;
+        CHECK(checkMonsterSlots(&expected) == 0);
+    }
+    return 0;
+}
+
+static int monsterSlotActions(void) {
+    MonsterSlots saved;
+    memcpy(saved.entities, battleEntities.m0_entities, sizeof(saved.entities));
+    memcpy(saved.mapping, battleMonsterMapping, sizeof(saved.mapping));
+    memcpy(saved.ready, isEntityReadyForBattle, sizeof(saved.ready));
+    memcpy(saved.scripts, monstersScriptsEntities, sizeof(saved.scripts));
+    memcpy(saved.status, unknownMonsterStatus0, sizeof(saved.status));
+    memcpy(saved.context, battleScriptContext, sizeof(saved.context));
+    memcpy(saved.queue, battleCurrentDamages, sizeof(saved.queue));
+    saved.index = battleVar2->m2DA_indexInBattleVar48;
+    saved.restoreMask = bBattleTickMode0;
+
+    int failed = checkMonsterSlotActions();
+
+    arenaRosterActive = 0;
+    loadMonsterSlots(&saved);
+    return failed;
+}
 #endif
 
 /* Native VM access, phase changes, capped HP, story controls and copied
@@ -3176,6 +3303,10 @@ int main(int argc, char** argv) {
         CHECK(pcGameplayEnemyMultiplier(GAMEPLAY_ENEMY_ATTACK) == 175);
     } else {
         CHECK(sizeof(sBattleEntity) == 0x170);
+#if defined(PLATFORM_PC) && !defined(_WIN32)
+        /* Both scale snapshots are empty before the first enemy load. */
+        CHECK(monsterSlotActions() == 0);
+#endif
         CHECK(scriptStats() == 0);
 #ifndef _WIN32
 #ifdef PLATFORM_PC

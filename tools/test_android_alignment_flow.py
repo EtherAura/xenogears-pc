@@ -4,7 +4,7 @@
     python tools/test_android_alignment_flow.py --ver us
     python tools/test_android_alignment_flow.py --ver us --script OTHER.sh   # e.g. a pre-change copy
 
-The parser, native audit and APK staging tests run temporary copies of the
+The parser, GNU tool, native audit and APK staging tests run temporary copies of the
 checked-in builder with stand-ins. --script selects the source for the alignment checks,
 which read its text and check its wiring in place
 (the checker invoked on the selected variant's arm64-v8a APK, one APK per ABI
@@ -285,15 +285,23 @@ class AndroidBuilder:
         self.put(f"{sdk}/build/cmake/android.toolchain.cmake")
         llvm = f"{sdk}/toolchains/llvm/prebuilt/linux-x86_64"
         self.readelf = self.put(f"{llvm}/bin/llvm-readelf", "#!/bin/sh\nexit 1\n", executable=True)
-        for tool in ("ld", "objcopy"):
-            self.put(f"bin/aarch64-unknown-linux-gnu-{tool}", "#!/bin/sh\nexit 1\n", executable=True)
+        # Keep host binutils off PATH. Stand-ins in bin can override these links.
+        commands = root / "commands"
+        commands.mkdir()
+        for name in ("bash", "cat", "cp", "dirname", "grep", "ls", "mkdir", "mktemp", "mv", "python3",
+                     "realpath", "rm", "rmdir", "touch"):
+            (commands / name).symlink_to(shutil.which(name))
+        self.put("bin/gcc", "#!/bin/sh\nexit 1\n", executable=True)
+        for prefix in ("", "x86_64-pc-linux-gnu-", "aarch64-unknown-linux-gnu-"):
+            for tool in ("ld", "objcopy"):
+                self.put(f"bin/{prefix}{tool}", "#!/bin/sh\nexit 1\n", executable=True)
         for abi, arch in (("x86_64", "x86_64"), ("arm64-v8a", "aarch64")):
             self.put(f"{llvm}/sysroot/usr/lib/{arch}-linux-android/libc++_shared.so")
             sdl = f"build/android/sdl3-{abi}"
             self.put(f"{sdl}/lib/cmake/SDL3/SDL3Config.cmake")
             self.put(f"{sdl}/lib/libSDL3.so")
             self.put(f"{sdl}/.xg-stamp", f"source {root / 'sdl'}\n")
-        self.env = {"PATH": f"{root / 'bin'}:{os.environ['PATH']}", "HOME": str(root),
+        self.env = {"PATH": f"{root / 'bin'}:{commands}", "HOME": str(root),
                     "ANDROID_HOME": str(root / "sdk"), "XG_NDK_VERSION": "fixture",
                     "XG_GRADLE": str(root / "gradle"), "XG_SDL3_SOURCE": str(root / "sdl"),
                     "XG_ANDROID_OUT": str(root / "build/android"), "XG_YIELD_JOBS": "2"}
@@ -306,8 +314,9 @@ class AndroidBuilder:
             path.chmod(0o755)
         return path
 
-    def run(self, *args, **env):
-        return subprocess.run(["bash", str(self.script), "--abi", "x86_64", *args], cwd=self.root,
+    def run(self, *args, abis=("x86_64",), **env):
+        abi_args = [arg for abi in abis for arg in ("--abi", abi)]
+        return subprocess.run(["bash", str(self.script), *abi_args, *args], cwd=self.root,
                               env={**self.env, **env}, capture_output=True, text=True, timeout=30)
 
 
@@ -384,7 +393,7 @@ if region == "jp" and os.environ["FIXTURE_FAILURE"] == "schema":
                     self.assertEqual(schema.exists(), not failure)
 
 
-class APKStaging(unittest.TestCase):
+class AndroidBuild(unittest.TestCase):
     maxDiff = None
 
     def setUp(self):
@@ -424,9 +433,12 @@ print("Signer certificate SHA-256 digest: fixture")
 """, executable=True)
         builder.put("bin/cmake", """\
 #!/usr/bin/env python3
+import json
 import sys
 from pathlib import Path
 
+with open("cmake.jsonl", "a") as log:
+    print(json.dumps(sys.argv[1:]), file=log)
 if sys.argv[1] == "--build":
     sys.exit(0)
 build = Path(sys.argv[sys.argv.index("-B") + 1])
@@ -484,6 +496,60 @@ if abi == os.environ.get("FAIL_GRADLE"):
 (apks / f"app-{abi}-{variant}.apk").write_text(os.environ.get("FIXTURE_RUN", "new") + " " + abi)
 """, executable=True)
 
+
+class GNUTools(AndroidBuild):
+    def configure_games(self, *abis):
+        log = self.builder.put("cmake.jsonl")
+        result = self.builder.run("--native-only", "--engine", "original", "--region", "us", abis=abis)
+        calls = [json.loads(line) for line in log.read_text().splitlines()]
+        return result, [call for call in calls if call[:2] == ["-S", "port"]]
+
+    def assert_missing_tool(self, abis, *missing):
+        for name in missing:
+            (self.builder.root / "bin" / name).unlink()
+        result, games = self.configure_games(*abis)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(games, [])
+        self.assertIn(f"build_android.sh: {abis[-1]}: missing {' or '.join(missing)}", result.stderr)
+
+    def test_missing_arm64_ld(self):
+        self.assert_missing_tool(("arm64-v8a",), "aarch64-unknown-linux-gnu-ld")
+
+    def test_missing_arm64_objcopy(self):
+        self.assert_missing_tool(("arm64-v8a",), "aarch64-unknown-linux-gnu-objcopy")
+
+    def test_missing_x86_64_ld(self):
+        self.assert_missing_tool(("x86_64",), "x86_64-pc-linux-gnu-ld", "ld")
+
+    def test_missing_x86_64_objcopy(self):
+        self.assert_missing_tool(("x86_64",), "x86_64-pc-linux-gnu-objcopy", "objcopy")
+
+    def test_missing_second_abi_tool(self):
+        self.assert_missing_tool(("x86_64", "arm64-v8a"), "aarch64-unknown-linux-gnu-objcopy")
+
+    def assert_tools(self, game, abi, prefix):
+        tools = self.builder.root / "bin"
+        self.assertIn(f"-DANDROID_ABI={abi}", game)
+        self.assertIn(f"-DXG_LD={tools}/{prefix}ld", game)
+        self.assertIn(f"-DXG_OBJCOPY={tools}/{prefix}objcopy", game)
+
+    def test_prefixed_tools_preferred(self):
+        result, games = self.configure_games("x86_64", "arm64-v8a")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(games), 2)
+        self.assert_tools(games[0], "x86_64", "x86_64-pc-linux-gnu-")
+        self.assert_tools(games[1], "arm64-v8a", "aarch64-unknown-linux-gnu-")
+
+    def test_x86_64_native_fallback(self):
+        for path in (self.builder.root / "bin").glob("*-linux-gnu-*"):
+            path.unlink()
+        result, games = self.configure_games("x86_64")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(games), 1)
+        self.assert_tools(games[0], "x86_64", "")
+
+
+class APKStaging(AndroidBuild):
     def test_reused_output_only_packs_selected_games(self):
         recorded = self.builder.root / "gradle-inputs.json"
         both = ("us", "jp", "enhanced-us", "enhanced-jp")

@@ -57,14 +57,14 @@ typedef struct {
     XgWorldModel* model;
     int exits;
     XgWorldExit* exit;
-    int stages;      /* story progress, then negative special modes -8..-15 */
-    int stage[17];
+    int stages;      /* story progress, then negative special modes -8..-18 */
+    int stage[20];   /* nine story stages and eleven special modes */
     char note[128];
 } XgWorldInfo;
 
 typedef struct XgWorld XgWorld;
 
-/* progress >= 0: story stage; -8..-15: a special world configuration. */
+/* progress >= 0: story stage; -8..-18: a special world configuration. */
 XgWorld* xgWorldLoad(XgDisc* disc, int progress, char* why, int whySize);
 void xgWorldDestroy(XgWorld* w);
 /* Actual table entries read by this sandbox, for export provenance. */

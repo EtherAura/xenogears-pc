@@ -550,6 +550,24 @@ static int interpolationSealReplay(const InterpFrame* f, HiVertex* v, int count,
     return n;
 }
 
+/* Without a subpixel position the live draw keeps a projected face within the texels its native walk
+ * sampled in the draw area (gp0.c triangle): past the last sampled row or column a texel repeats. A
+ * face that stands where its frame drew it takes the same range here; replayed with its vertices'
+ * range, a still ground showed its next texels on the view's last row in every frame between. A
+ * moving face keeps the vertices' range, and so does one with mip data, which is laid out by it.
+ * Every vertex loses its mark (DRAW_WALK_TEXELS). */
+static void interpolationWalkTexels(const InterpFrame* f, HiVertex* v, int count) {
+    for (int i = 0; i < count; i += 3) {
+        const HiVertex* drawn = &f->vertices[i];
+        int still = (v[i].mode & DRAW_WALK_TEXELS) && !(v[i].sample[3] & INTERP_SAMPLE_MIPS);
+        for (int k = 0; k < 3; k++) {
+            v[i + k].mode &= ~DRAW_WALK_TEXELS;
+            if (v[i + k].x != drawn[k].x || v[i + k].y != drawn[k].y) still = 0;
+        }
+        if (still) gp0InterpolationTransitionBounds(&v[i]);
+    }
+}
+
 /* Draw a plain replay's triangles where the live batch drew them, stored back into the replay's own
  * canvas (HiVertex.rasterShift). A vertex goes to the device multiplied by its w, and the division
  * back rounds by its place in the viewport: drawn at the canvas's origin, a still scene's edges and
@@ -559,10 +577,11 @@ static int interpolationSealReplay(const InterpFrame* f, HiVertex* v, int count,
 static int interpolationInPlace(const InterpFrame* f, HiVertex* v, int count) {
     int n = vk.interpolationN;
     if (!vk.hiN || vk.orderedEnabled || f->capture || f->frozen) return 0;
+    /* The render area takes in the whole canvas, which stays larger than the view after a capture. */
     for (int i = 0; i < count; i++) {
         int x = rasterShiftX(&v[i]) + f->viewX, y = rasterShiftY(&v[i]) + f->viewY;
-        if (x < 0 || y < 0 || (uint32_t)((x + f->viewW) * n) > vk.limits.maxFramebufferWidth ||
-            (uint32_t)((y + f->viewH) * n) > vk.limits.maxFramebufferHeight) return 0;
+        if (x < 0 || y < 0 || (uint32_t)((x + vk.interpolationCanvasW) * n) > vk.limits.maxFramebufferWidth ||
+            (uint32_t)((y + vk.interpolationCanvasH) * n) > vk.limits.maxFramebufferHeight) return 0;
     }
     for (int i = 0; i < count; i++) {
         int x = rasterShiftX(&v[i]) + f->viewX, y = rasterShiftY(&v[i]) + f->viewY;
@@ -611,6 +630,7 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
         if (!vk.interpolationVertices) vk.interpolationVertices = malloc(INTERP_MAX_VERTICES * sizeof(HiVertex));
         int count = interpFrameVertices(f, interpolationFrame(after), alpha, vk.interpolationVertices, INTERP_MAX_VERTICES);
         if (!count) { interpolationReport("native", "replay-vertices", vblank, alpha); return 0; }
+        interpolationWalkTexels(f, vk.interpolationVertices, count);
         for (int i = 0; i < count; i += 3) {
             HiVertex* v = &vk.interpolationVertices[i];
             if (!(v->sample[3] & INTERP_SAMPLE_CAPTURE)) continue;

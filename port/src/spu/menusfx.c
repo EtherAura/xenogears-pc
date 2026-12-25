@@ -28,8 +28,8 @@
 #include "spu_internal.h"
 
 /* The game's sound driver (src/main): its tables and its pitch function. */
-extern u8 noteDeltaTimeTable[];
-extern u8 noteKeyTable[];
+extern u8 noteDeltaTimeTable[12 * 19];
+extern u8 noteKeyTable[12 * 19];
 extern u8 opcodeSizes[0x80];
 extern s16 musicStatusFlag;
 s16 computeSampleRate(s16 pitch);
@@ -328,6 +328,11 @@ static void events(Sfx* s, Track* t) {
         if (op < 0x80) {
             int data = *p++;
             int time;
+            if (data >= (int)sizeof(noteDeltaTimeTable)) { /* past both tables */
+                s->stopped = 1;
+                t->flags = 0;
+                return;
+            }
             t->update |= 0x100;
             if (!(t->flags & 8)) {
                 t->volume76 = (s16)(op << 8);
@@ -366,8 +371,14 @@ static void events(Sfx* s, Track* t) {
     /* What comes next, through loop ends still to repeat and breaks: a rest
      * or a legato change ends the legato, a hold keeps it, a note keeps the
      * release short at the end of this one. An effect has no loop point, so
-     * an end ends the look. */
+     * an end ends the look.
+     * A loop the look itself enters is walked once: a pass with no event in it
+     * shows that the others have none. So the look goes back only to the start
+     * of a loop the track is in, and once at most: the event just played is in
+     * that loop's body and stops it at the latest. */
     int depth = t->loopDepth;
+    int entered = 0; /* loops the look is in on top of the track's own */
+    u32 onePass = 0; /* a bit for each of those, the innermost lowest: its count is 1 */
     int op = p < end ? *p : 0x90;
     while (op >= 0x80) {
         if (op == 0x90) {
@@ -381,7 +392,16 @@ static void events(Sfx* s, Track* t) {
             t->flags |= 0x200;
             break;
         }
-        if (op == 0x99 && depth >= 0) {
+        if (op == 0x98) {
+            if (depth + entered >= 3) {
+                break; /* too deep: opcode() refuses it once the track is there */
+            }
+            entered++;
+            onePass = onePass << 1 | (p + 1 < end && p[1] == 1);
+        } else if (op == 0x99 && entered > 0) {
+            entered--;
+            onePass >>= 1;
+        } else if (op == 0x99 && depth >= 0) {
             if (t->loops[depth].count != 0) {
                 p = t->loops[depth].start;
                 op = p < end ? *p : 0x90;
@@ -389,8 +409,9 @@ static void events(Sfx* s, Track* t) {
             }
             depth--;
         }
-        if (op == 0x9A && depth >= 0 && t->loops[depth].count == 0) {
-            if (t->loops[depth].end == NULL) {
+        int lastPass = entered > 0 ? (onePass & 1) != 0 : depth >= 0 && t->loops[depth].count == 0;
+        if (op == 0x9A && lastPass) {
+            if (entered > 0 || t->loops[depth].end == NULL) { /* as opcode() refuses it */
                 s->stopped = 1;
                 t->flags = 0;
                 return;

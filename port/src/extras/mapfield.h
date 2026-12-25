@@ -82,6 +82,13 @@ typedef struct {
     int op;      /* 1 field, 2 world map */
 } XgFieldExit;
 
+/* What leads to one of the exits: every zone and actor, also where several
+ * lead to one place (field_exits.h). */
+typedef struct {
+    int actor;   /* the actor touched, -1 */
+    int trigger; /* the trigger zone, -1 */
+} XgFieldLead;
+
 typedef struct {
     int id;
     int startProgress, startEntry; /* scalar start selectors, including a paused-game start */
@@ -96,6 +103,8 @@ typedef struct {
     XgFieldTrigger* trigger;
     int exits;
     XgFieldExit* exit;
+    int leads;
+    XgFieldLead* lead;
     int models;
     int eye[3], at[3]; /* the game camera after the start (world units) */
     int scrz;          /* its projection distance (320 x 224 screen) */
@@ -119,8 +128,8 @@ void xgFieldDestroy(XgField* f);
 
 /* The exits: what the scripts do with the player in each trigger zone and
  * at each actor (mapsFieldProbe: a few field updates from a fresh start
- * each). Fills info's exits (field 0x1000 + n: the world map's place n);
- * once per field. The view's world starts again (sprites from frame 0). */
+ * each). Fills info's exits (field 0x1000 + n: the world map's place n) and
+ * leads; once per field. The view's world starts again (sprites from frame 0). */
 int xgFieldFindExits(XgField* f);
 /* Actual table entries read by this sandbox, for export provenance. */
 int xgFieldSources(const XgField* f, int* entries, int capacity);

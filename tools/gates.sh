@@ -141,7 +141,8 @@
 #               1-1.5 min per earlier release run in full: the first canonical release and the
 #               $XG_STATE_COMPAT_FULL (3) most recent, the ones between sampled
 #               ($XG_STATE_COMPAT_SAMPLE, 8 cases per configuration and direction, about 15 s
-#               each); skipped without release corpora, and as the state gates' builds say
+#               each; 0 for every case, as the nightly run has it, since a release samples them
+#               too); skipped without release corpora, and as the state gates' builds say
 #   state-untyped pointers no annotation types (tools/state_untyped.py, xg-ety3): each corpus
 #               case (tools/state_corpus.py's) saved twice by each of the state gates' builds,
 #               each run at an address of its own (--aslr: the shift is the difference of the
@@ -154,7 +155,8 @@
 #               work/canon/untyped_layouts.sh) are tools/state_untyped.py without --aslr, by hand.
 #               Skipped as the state gates' builds say
 #               The state gates' builds (xg-89ft.12): build/pc/gates-pie (US Original),
-#               gates-pie-enhanced (US Enhanced) and gates-pie-jp (JP Original), Release with
+#               gates-pie-enhanced (US Enhanced), gates-pie-jp (JP Original) and
+#               gates-pie-jp-enhanced (JP Enhanced), Release with
 #               extras and -DXG_PIE=ON: position-independent, as every Linux release is, so each
 #               run of them lands where the system's address randomisation puts it, as a
 #               player's does (the two tools' --aslr checks that). Configured on first use and
@@ -416,9 +418,10 @@ pie_build() {
     fi
 }
 
-# pie_builds: the state gates' builds (PIE_BUILD, PIE_BUILD_ENHANCED, PIE_BUILD_JP) made ready for the state
-# gates that run: none where nothing is randomised (kernel.randomize_va_space 0, setarch -R: statecheck.py
-# randomisation_off), where both skip, and none for state-compat alone without release corpora ($corpora).
+# pie_builds: the state gates' builds (PIE_BUILD, PIE_BUILD_ENHANCED, PIE_BUILD_JP, PIE_BUILD_JP_ENHANCED) made
+# ready for the state gates that run: none where nothing is randomised (kernel.randomize_va_space 0, setarch -R:
+# statecheck.py randomisation_off), where both skip, and none for state-compat alone without release corpora
+# ($corpora).
 pie_builds() {
     local off
     off=$(cd tools && "$PY" -c 'import statecheck as s; print(s.randomisation_off() or "")' 2> /dev/null)
@@ -428,6 +431,7 @@ pie_builds() {
         pie_build "" "$PIE_BUILD" -DXG_VERSION=US
         pie_build -enhanced "$PIE_BUILD_ENHANCED" -DXG_VERSION=US -DXG_ENGINE=enhanced
         pie_build -jp "$PIE_BUILD_JP" -DXG_VERSION=JP
+        pie_build -jp-enhanced "$PIE_BUILD_JP_ENHANCED" -DXG_VERSION=JP -DXG_ENGINE=enhanced
     fi
 }
 
@@ -757,10 +761,12 @@ fi
 
 # The state gates' own builds (xg-89ft.12): position-independent (-DXG_PIE=ON), as every Linux release is, so
 # that each run of them lands where the system's address randomisation puts it, as a player's does, which both
-# tools' --aslr checks. One engine each, as the builds above: US Original, US Enhanced, JP Original (pie_builds).
+# tools' --aslr checks. One engine each, and together the four configurations a release has: US and JP, Original
+# and Enhanced (pie_builds).
 PIE_BUILD=build/pc/gates-pie
 PIE_BUILD_ENHANCED=build/pc/gates-pie-enhanced
 PIE_BUILD_JP=build/pc/gates-pie-jp
+PIE_BUILD_JP_ENHANCED=build/pc/gates-pie-jp-enhanced
 pie_ready=()
 pie_skip=""
 pie_fail=""
@@ -794,7 +800,7 @@ if [ "$TESTS" = 1 ] && want state-compat; then
     elif pie_unready state-compat; then
         :
     elif [ ${#compat_new[@]} -eq 0 ]; then
-        skip state-compat "no build with a state schema in $PIE_BUILD, $PIE_BUILD_ENHANCED or $PIE_BUILD_JP"
+        skip state-compat "no build with a state schema in $PIE_BUILD, $PIE_BUILD_ENHANCED, $PIE_BUILD_JP or $PIE_BUILD_JP_ENHANCED"
     else
         compat_history=(--require-history)
         if [ "$STATE_HISTORY" != all ]; then
@@ -825,7 +831,7 @@ if [ "$TESTS" = 1 ] && want state-untyped; then
     if pie_unready state-untyped; then
         :
     elif [ ${#untyped_builds[@]} -eq 0 ]; then
-        skip state-untyped "no build with a state schema in $PIE_BUILD, $PIE_BUILD_ENHANCED or $PIE_BUILD_JP"
+        skip state-untyped "no build with a state schema in $PIE_BUILD, $PIE_BUILD_ENHANCED, $PIE_BUILD_JP or $PIE_BUILD_JP_ENHANCED"
     else
         gate state-untyped "$PY" tools/state_untyped.py "${untyped_builds[@]}" "${untyped_sample[@]}" \
             --work "$untyped_work" --report "$OUT/state-untyped.json"

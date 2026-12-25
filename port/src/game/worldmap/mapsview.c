@@ -10,6 +10,8 @@
 #include "main/game_state.h"
 #include "worldmap/worldmap.h"
 #include "mapsview.h"
+#include "mapsview_modes.h"
+#include "mapsview_place.h"
 #include "pc_game.h"
 
 /* main */
@@ -70,6 +72,7 @@ extern u8* worldmapChunks[256];
 extern s16 worldmapNumModels;
 extern sWorldmapModel* worldmapModels;
 extern sWorldmapExitDef** worldmapExitsDefs;
+extern sWorldmapFile1Header* worldmapFile1Buffer;
 extern s16 megatilesVisibility[5][5];
 extern s16 tilesVisibility[5][5][4];
 extern s32 worldmapOddOrEven;
@@ -107,28 +110,12 @@ static void mapsWorldStream(void) {
 }
 
 s32 mapsWorldStages(s32* out, s32 max) {
-    s32 n = 0;
-    s32 mode;
-
-    /* configuration k from mapping[k] (k = 0: from 0) to mapping[k + 1] */
-    out[n++] = 0;
-    while (n < max && n < 16 && scenarioStateToWorldmapConfigsMapping[n] != 0xFFFF) {
-        out[n] = scenarioStateToWorldmapConfigsMapping[n];
-        n++;
-    }
-    /* The remaining table rows are selected directly by modes 8..15,
-     * rather than story progress. Negative entries encode those modes. */
-    for (mode = 8; mode < 16 && n < max; mode++) {
-        out[n++] = -mode;
-    }
-    return n;
+    return mapsWorldStageList(scenarioStateToWorldmapConfigsMapping, out, max);
 }
 
 s32 mapsWorldStart(s32 progress) {
-    s32 mode = progress < 0 ? -progress : 1;
-    if (mode < 8 || mode > 15) {
-        mode = 1;
-    }
+    s32 mode = mapsWorldMode(progress);
+
     if (progress < 0) {
         progress = 0;
     }
@@ -200,6 +187,23 @@ s32 mapsWorldStart(s32 progress) {
     return mapsWorldOt != NULL && worldmapRenderingStructs[0].m74_polyFT3 != NULL && worldmapModels != NULL;
 }
 
+/* Exit table t of the loaded archive, NULL when it has none: mode 16's archive
+ * holds three offsets, and the word read as the fourth is exit data. The tables
+ * are in the archive's places, which end where its models start. */
+static sWorldmapExitDef* mapsWorldExitTable(s32 t) {
+    u8* file = (u8*)worldmapFile1Buffer;
+    u8* table;
+
+    if (file == NULL || worldmapExitsDefs == NULL) {
+        return NULL;
+    }
+    table = (u8*)worldmapExitsDefs[t];
+    if (table < file + worldmapFile1Buffer->m4_locationsOffset || table >= file + worldmapFile1Buffer->m8_modelsOffset) {
+        return NULL;
+    }
+    return worldmapExitsDefs[t];
+}
+
 void mapsWorldView(MapsWorldView* out) {
     s32 t;
     s32 n;
@@ -214,8 +218,7 @@ void mapsWorldView(MapsWorldView* out) {
     out->models = worldmapNumModels;
     for (t = 0; t < 4; t++) {
         n = 0;
-        for (e = worldmapExitsDefs != NULL ? worldmapExitsDefs[t] : NULL; e != NULL && e->m8_destinationField != -1 && n < 256;
-             e++) {
+        for (e = mapsWorldExitTable(t); e != NULL && e->m8_destinationField != -1 && n < 256; e++) {
             n++;
         }
         out->exits[t] = n;
@@ -226,9 +229,10 @@ s32 mapsWorldModel(s32 i, s32* x, s32* y, s32* z, s32* hidden) {
     if (i < 0 || i >= worldmapNumModels) {
         return 0;
     }
-    *x = worldmapModels[i].m8_position.vx;
+    /* the stored z is the world's: only the archive's is negated (worldmapInitAllModels) */
+    mapsLandmarkPlace(worldmapModels[i].m8_position.vx, worldmapModels[i].m8_position.vz, worldmapSizeX, worldmapSizeY,
+                      x, z);
     *y = worldmapModels[i].m8_position.vy;
-    *z = -worldmapModels[i].m8_position.vz; /* stored negated (worldmapInitAllModels) */
     *hidden = worldmapModels[i].m0_hidden != 0;
     return 1;
 }
@@ -236,10 +240,9 @@ s32 mapsWorldModel(s32 i, s32* x, s32* y, s32* z, s32* hidden) {
 s32 mapsWorldExit(s32 t, s32 i, s32* x, s32* z, s32* w, s32* d, s32* field, s32* type) {
     sWorldmapExitDef* e;
 
-    if (t < 0 || t >= 4 || worldmapExitsDefs == NULL || worldmapExitsDefs[t] == NULL || i < 0) {
+    if (t < 0 || t >= 4 || i < 0 || (e = mapsWorldExitTable(t)) == NULL) {
         return 0;
     }
-    e = worldmapExitsDefs[t];
     while (i > 0 && e->m8_destinationField != -1) {
         e++;
         i--;

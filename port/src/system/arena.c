@@ -96,7 +96,9 @@
  * /<card>.<number> for its items, that save's. An enemy's stat
  * percentages follow its type, BANK.TYPE*HP.ATTACK.ETHER.DEFENCE.ETHERDEFENCE.AGILITY
  * (the Review enemy stats page's rows, 25 to 400): 47.0*100.300.100.100.100.100
- * is Big Joe with three times his physical attack.
+ * is Big Joe with three times his physical attack. A request longer than
+ * envMatch's buffer, or whose party is none of the words above, starts no
+ * match and is told on stderr.
  *
  * Mirror matches (xg-htn.35.143; the battle's side: port/src/game/battle/
  * mirror.c): a versus battle where player 2 commands a copy of player 1's
@@ -136,6 +138,7 @@
  * the match runs as the two-player one does here (pcMinigameMatch answers
  * for the session), Rematch is the session's soft reset and Leave its end.
  */
+#include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1053,12 +1056,19 @@ int pcMinigameMatch(int* terms) {
     return M.table;
 }
 
+/* A Battling match's mode for its first start (pcArenaStartState): taken once,
+ * by battlingMainTask at its main menu's entry (include/pc_arena.h). A match
+ * left before that menu clears it (matchReturn), so the kept game's next
+ * Battling opens its own main menu. */
+static int battlingModeAsked, battlingLevelAsked;
+
 /* Back to the kept game (at the next vblank). */
 static void matchReturn(const char* why) {
     if (M.phase != MATCH_ON && M.phase != MATCH_ASKED) return;
     pcArenaLog("match over (%s): back to the kept game", why);
     M.phase = MATCH_RETURNING;
     M.armed = 0;
+    battlingModeAsked = 0;
     holdMenuIntro = 0;
     pcArenaKeyboard(0);
     stateRequestReturn();
@@ -1218,10 +1228,6 @@ static void versusStart(int kind, const int party[3], int table, int config, int
                kind == ARENA_MATCH_PARTY ? "party vs party" : versusMirror ? "mirror match" : "versus battle", table,
                config, VERSUS_FIELD, party[0], party[1], party[2]);
 }
-
-/* A Battling match's mode for its first start (pcArenaStartState): taken once,
- * by battlingMainTask at its main menu's entry (include/pc_arena.h). */
-static int battlingModeAsked, battlingLevelAsked;
 
 int pcArenaBattlingModeAsked(int* comLevel) {
     int mode = battlingModeAsked;
@@ -1518,15 +1524,48 @@ static void envOnline(const char* what) {
     if (!netplayLaunch(&start)) pcArenaLog("online session not started");
 }
 
+/* A versus or mirror request's party: wholly "current" (the game's party now), "new" (a new game's Fei and Citan)
+ * or one to three character ids, a[.b[.c]] (matchStart checks who they are). 0: none of these. */
+static int envPartyWord(const char* word, int party[3]) {
+    party[0] = 0;
+    party[1] = 2;
+    party[2] = 255;
+    if (strcmp(word, "new") == 0) return 1;
+    if (strcmp(word, "current") == 0) {
+        if (gameState.m1D34_currentParty[0] > 10) return 1;
+        for (int i = 0; i < 3; i++) party[i] = gameState.m1D34_currentParty[i] > 10 ? 255 : gameState.m1D34_currentParty[i];
+        return 1;
+    }
+    party[1] = 255;
+    for (int i = 0; i < 3; i++) {
+        size_t digits = strspn(word, "0123456789");
+        if (digits == 0 || digits > 3) return 0; /* (the longest is 255, nobody) */
+        party[i] = atoi(word);
+        word += digits;
+        if (*word == '\0') return 1;
+        if (*word++ != '.') return 0;
+    }
+    return 0; /* a fourth id */
+}
+
 /* XG_ARENA_MATCH (the header): a request as the menu makes it. */
 static void envMatch(void) {
     static int parsed;
     static unsigned at;
-    static char what[160];
+    /* The whole request after its vblank. The longest form is a roster of two teams of eight enemies, each with
+     * its six percentages and a Gear, and a stage: 591 characters (a session to join, its address up to 255,
+     * takes 279). */
+    static char what[1024];
     if (!parsed) {
         const char* s = envText("XG_ARENA_MATCH");
+        int end = 0;
         parsed = 1;
-        if (s == NULL || sscanf(s, "%u:%159s", &at, what) != 2) what[0] = '\0';
+        if (s == NULL || sscanf(s, "%u:%1023s%n", &at, what, &end) != 2) {
+            what[0] = '\0';
+        } else if (s[end] != '\0' && !isspace((unsigned char)s[end])) { /* more than what holds: never a part of it */
+            fprintf(stderr, "arena: XG_ARENA_MATCH: the request is longer than %d characters\n", (int)sizeof what - 1);
+            what[0] = '\0';
+        }
     }
     if (what[0] == '\0' || hwVSyncCount() < at || !pcArenaMatchAvailable(NULL)) return;
     /* ,arena=<n>: a mirror match's or party vs party's stage n (one of the
@@ -1595,30 +1634,27 @@ static void envMatch(void) {
             }
         }
     } else {
-        int t = 0, c = 0, party[3] = {0, 2, 255}, fromSave = 1;
+        int t = 0, c = 0, party[3], end = 0;
         int kind = ARENA_MATCH_VERSUS;
-        char how[64] = "current";
         if (strncmp(what, "mirror", 6) == 0) {
             kind = ARENA_MATCH_MIRROR; /* mirror[,party] */
             t = VERSUS_MIRROR_TABLE;
             c = VERSUS_MIRROR_CONFIG;
-            if (what[6] == ',') snprintf(how, sizeof how, "%.*s", (int)sizeof how - 1, what + 7);
+            end = 6;
         }
-        if (kind == ARENA_MATCH_VERSUS && sscanf(what, "versus,%d,%d,%63s", &t, &c, how) < 2) {
+        if (kind == ARENA_MATCH_VERSUS && sscanf(what, "versus,%d,%d%n", &t, &c, &end) < 2) {
             fprintf(stderr, "arena: XG_ARENA_MATCH: expected <vblank>:battling, <vblank>:versus,T,C[,party], "
                             "<vblank>:mirror[,party][,arena=N] or <vblank>:party,<save>,<save>[,arena=N]\n");
-        } else if (strcmp(how, "new") == 0) {
-            fromSave = 0;
-            matchStart(kind, t, c, party, fromSave, stage, NULL);
         } else {
-            if (strcmp(how, "current") == 0) {
-                for (int i = 0; i < 3; i++) party[i] = gameState.m1D34_currentParty[i] > 10 ? 255 : gameState.m1D34_currentParty[i];
-                if (party[0] == 255) party[0] = 0, party[1] = 2, party[2] = 255;
-            } else {
-                party[1] = party[2] = 255;
-                sscanf(how, "%d.%d.%d", &party[0], &party[1], &party[2]);
+            const char* how = what[end] == ',' ? what + end + 1 : "current"; /* all that follows the comma */
+            int fromSave = strcmp(how, "new") != 0;
+            if (!envPartyWord(how, party)) {
+                fprintf(stderr, "arena: XG_ARENA_MATCH: the party '%.40s' is not current, new or one to three character "
+                                "ids, a[.b[.c]]\n", how);
+            } else if (!matchStart(kind, t, c, party, fromSave, stage, NULL)) {
+                fprintf(stderr, "arena: XG_ARENA_MATCH: no such match: versus,<table 0..252>,<config 0..15> or mirror, "
+                                "with characters 0..10, none of them twice\n");
             }
-            matchStart(kind, t, c, party, fromSave, stage, NULL);
         }
     }
     what[0] = '\0'; /* once */

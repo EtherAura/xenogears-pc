@@ -229,6 +229,31 @@ if [ -z "$HOST_GCC" ]; then
     exit 1
 fi
 
+# The modules' partial links need GNU ld and objcopy for the ABI: LLVM's lld keeps common
+# symbols in an `ld -r` (tools/pc_srcdata.py); the final link is the NDK's.
+# Find both tools for every selected ABI before configuring any game library.
+declare -A ndk_triples gnu_tools
+for abi in "${ABIS[@]}"; do
+    case "$abi" in
+    x86_64) triple=x86_64-pc-linux-gnu; ndk_triples[$abi]=x86_64-linux-android ;;
+    arm64-v8a) triple=aarch64-unknown-linux-gnu; ndk_triples[$abi]=aarch64-linux-android ;;
+    *) echo "build_android.sh: no GNU binutils known for $abi" >&2; exit 1 ;;
+    esac
+    for tool in ld objcopy; do
+        name="$triple-$tool"
+        path="$(command -v "$name" || true)"
+        if [ ! -x "$path" ] && [ "$abi" = x86_64 ]; then
+            path="$(command -v "$tool" || true)"
+            name="$name or $tool"
+        fi
+        if [ ! -x "$path" ]; then
+            echo "build_android.sh: $abi: missing $name" >&2
+            exit 1
+        fi
+        gnu_tools[$abi-$tool]="$path"
+    done
+done
+
 mkdir -p "$OUT"
 native_builds=()
 native_libs=()
@@ -249,20 +274,14 @@ for abi in "${ABIS[@]}"; do
     jni="$OUT/jniLibs/$abi"
     mkdir -p "$jni"
     cp -f "$sdl/lib/libSDL3.so" "$jni/"
-    # The modules' partial links need GNU ld and objcopy for the ABI: LLVM's lld keeps common
-    # symbols in an `ld -r` (tools/pc_srcdata.py); the final link is the NDK's.
-    case "$abi" in
-    x86_64) triple=x86_64-pc-linux-gnu; ndk_triple=x86_64-linux-android ;;
-    arm64-v8a) triple=aarch64-unknown-linux-gnu; ndk_triple=aarch64-linux-android ;;
-    *) echo "build_android.sh: no GNU binutils known for $abi" >&2; exit 1 ;;
-    esac
+    ndk_triple="${ndk_triples[$abi]}"
     # The C++ runtime as its own library (ANDROID_STL=c++_shared): the game library then holds
     # only the port's code (tools/payloadcheck.py), and SDL3 keeps its own static copy.
     cp -f "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$ndk_triple/libc++_shared.so" "$jni/"
     # The GPU tests only in a --gpu-tests build: an earlier one's leave the folder.
     rm -f "$jni"/libxgtest_*.so
-    gnu_ld="$(command -v "$triple-ld" || { [ "$abi" = x86_64 ] && command -v ld; })"
-    gnu_objcopy="$(command -v "$triple-objcopy" || { [ "$abi" = x86_64 ] && command -v objcopy; })"
+    gnu_ld="${gnu_tools[$abi-ld]}"
+    gnu_objcopy="${gnu_tools[$abi-objcopy]}"
     # The loader picks a game library by engine and region (xg-mrj.3.21).
     # Remove libraries and schemas for omitted engines and regions from reused staging.
     schemas="$OUT/apk-assets/$abi/schemas/$abi"

@@ -56,9 +56,13 @@ int xgFieldJumpOffset(int op, int ext) {
             return 1;
         case 0x02: /* JUMP_IF */
             return 6;
+        case 0x0A: /* CALL_IF_IN_TRIGGER: a call when the player is in a zone */
+        case 0x8A: /* a character on the screen */
         case 0x91: /* IF_CHARACTER_IN_PARTY */
         case 0xB9: /* IF_CHARACTER_IN_AVAILABLE_PARTY */
+        case 0xC9: /* IF_PLAYER_IN_TRIGGER2: 0xCB without its height test */
         case 0xCB: /* IF_PLAYER_IN_TRIGGER */
+        case 0xCC: /* 0x0A with a height test */
             return 2;
         case 0x31: /* jumpIfMask */
         case 0x32:
@@ -70,6 +74,8 @@ int xgFieldJumpOffset(int op, int ext) {
         case 0xE3:
         case 0xFB: /* a variable's bit */
             return 3;
+        case 0x89: /* a character closer than a distance */
+            return 4;
         case 0x8E: /* enough gold */
             return 5;
         default:
@@ -84,6 +90,8 @@ int xgFieldJumpOffset(int op, int ext) {
     case 0x32:
     case 0x33:
         return 1 + 3;
+    case 0x05: /* a character on a walkmesh */
+    case 0x06: /* the floor material under a character */
     case 0x34: /* jumpIfMask3 */
     case 0x35:
     case 0x36:
@@ -202,8 +210,10 @@ uint8_t* xgFieldScriptWalk(const XgFieldScript* s) {
                 }
             }
             if (!ext && op == 0xA6) {
-                /* A computed jump into the table of JUMPs that follows it. */
-                for (int q = pc + 3; q + 3 <= size && s->code[q] == 0x01 && marks[q] == 0; q += 3) {
+                /* A computed jump into the table of JUMPs that follows it. An entry reached before has its target
+                 * queued, but the table goes on after it. */
+                for (int q = pc + 3; q + 3 <= size && s->code[q] == 0x01; q += 3) {
+                    if (marks[q] != 0) continue;
                     marks[q] = 3;
                     int t = rd16(s->code + q + 1);
                     if (t < size && marks[t] == 0 && !queued[t]) {

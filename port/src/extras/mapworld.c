@@ -59,7 +59,7 @@ static void collect(XgWorld* w) {
     in->baseFile = v.baseFile;
     in->startX = v.startX;
     in->startZ = v.startZ;
-    in->stages = mapsWorldStages(in->stage, 17);
+    in->stages = mapsWorldStages(in->stage, (s32)(sizeof(in->stage) / sizeof(in->stage[0])));
     in->models = v.models > 0 ? v.models : 0;
     in->model = calloc((size_t)(in->models > 0 ? in->models : 1), sizeof(XgWorldModel));
     for (int i = 0; in->model != NULL && i < in->models; i++) {

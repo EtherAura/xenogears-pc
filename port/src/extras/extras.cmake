@@ -75,6 +75,10 @@ xg_port_test(extras_modelpackettest src/extras/test/modelpackettest.c LIBS m)
 xg_port_test(extras_modeltrstest src/extras/test/modeltrstest.c LIBS m)
 xg_port_test(extras_writertest src/extras/test/writertest.c PORT src/extras/writers.c LIBS SDL3::SDL3 m)
 
+# The speaker's line of a field's talk text, each font's quote and two-byte
+# codes, on made-up bytes (npc_speaker.h; xg-4ft6f).
+xg_port_test(extras_npcspeakertest src/extras/test/npcspeakertest.c)
+
 # Compare the viewers' rates and export default with the actual runtime clock.
 # Only the clock/rate functions are retained; no disc or game is needed (tables.c
 # and hw.c compiled here, with the test's options: on Windows without unwind tables).
@@ -131,6 +135,42 @@ xg_port_test(extras_battlemovestest src/extras/test/battlemovestest.c PORT src/e
 # The gauntlets' boss list with realloc failing on a chosen call and the disc
 # readers stubbed; the test includes gauntlet_bosses.c itself (xg-ijoea).
 xg_port_test(extras_gauntletbossestest src/extras/test/gauntletbossestest.c INCLUDES "${XG_EXTRAS_DIR}")
+
+# The gallery's movie list on made-up streams with stretches of sound; the test
+# includes gallery_scan.c itself, its disc readers stubbed (xg-4478j).
+xg_port_test(extras_galleryscantest src/extras/test/galleryscantest.c PORT src/extras/gallery_refs.c
+    src/extras/gallery_battle.c INCLUDES "${XG_EXTRAS_DIR}" LIBS SDL3::SDL3)
+
+# The map viewer's overlay lines, cut at the near plane and at the coordinate
+# limit (map_line.h; xg-9e345).
+xg_port_test(extras_maplinetest src/extras/test/maplinetest.c INCLUDES "${XG_EXTRAS_DIR}" LIBS m)
+
+# The map viewer's free camera: its right and up as the screen shows them, for
+# fields and for the world map (orbit_axes.h; xg-jkngh).
+xg_port_test(extras_orbitaxestest src/extras/test/orbitaxestest.c INCLUDES "${XG_EXTRAS_DIR}" LIBS m)
+
+# The map viewer's scene export: a trigger zone's two triangles face up
+# (scene_faces.h; xg-tjfvc).
+xg_port_test(extras_scenefacestest src/extras/test/scenefacestest.c INCLUDES "${XG_EXTRAS_DIR}")
+
+# The map viewer's place of a world map landmark: the stored signs kept, and
+# wrapped into the map (game/worldmap/mapsview_place.h; xg-mmwlu).
+xg_port_test(extras_worldlandmarktest src/extras/test/worldlandmarktest.c
+    INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/src/game/worldmap")
+
+# The map viewer's list of world maps, the story stages and the special maps of
+# modes 8 to 18, and the mode each starts in (game/worldmap/mapsview_modes.h;
+# xg-ebwif).
+xg_port_test(extras_worldstagestest src/extras/test/worldstagestest.c
+    INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/src/game/worldmap")
+
+# A field's exits and every zone and actor that leads to one, on made-up finds
+# and with realloc failing on a chosen call (field_exits.h; xg-sbfej).
+xg_port_test(extras_fieldexitstest src/extras/test/fieldexitstest.c INCLUDES "${XG_EXTRAS_DIR}")
+
+# The growing arrays (grow.h) and the glTF writer's lists with realloc failing
+# on a chosen call; the test includes writers.c itself (xg-nztgl).
+xg_port_test(extras_growtest src/extras/test/growtest.c INCLUDES "${XG_EXTRAS_DIR}" LIBS SDL3::SDL3 m)
 
 # The battle effects' bundles, offsets that wrap or end past the file refused;
 # the test includes tables_battle.c itself, its disc readers stubbed (xg-y9myc).

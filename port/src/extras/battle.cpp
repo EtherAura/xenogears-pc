@@ -28,6 +28,7 @@ extern "C" {
 #include "sprites_game.h"
 #include "tables.h"
 #include "writers.h"
+#include "wrap.h"
 }
 namespace {
 using namespace extras;
@@ -377,7 +378,7 @@ bool background(int delta) {
     int index = int(i - S->arenas.begin());
     int selected = S->selected, frame = S->frame;
     bool playing = S->playing;
-    S->arena = S->arenas[(index + delta + int(S->arenas.size())) % S->arenas.size()];
+    S->arena = S->arenas[xgWrapStep(index, delta, int(S->arenas.size()))];
     if (selected >= 0) {
         if (!play(selected))
             return false;

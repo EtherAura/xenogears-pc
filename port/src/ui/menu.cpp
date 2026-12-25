@@ -2825,32 +2825,20 @@ static float glyphAdvance(unsigned c, void* font) {
     return baked->GetCharAdvance((ImWchar)c) * (ImGui::GetFontSize() / baked->Size);
 }
 
-// The lines [text, end) breaks into at width, each given to line(begin, end) (an empty
-// one for a blank line): ImGui's word wrap, or for a line with CJK in it textWrapCut,
-// which breaks Japanese between characters and keeps 。」 off a line's start (xg-em4y).
-template <typename Line> static void wrapLines(const char* text, const char* end, float width, Line line) {
-    ImFont* font = ImGui::GetFont();
-    float size = ImGui::GetFontSize();
-    for (const char* p = text; p < end;) {
-        const char* nl = (const char*)memchr(p, '\n', (size_t)(end - p));
-        const char* lineEnd = nl != nullptr ? nl : end;
-        if (p == lineEnd) {
-            line(p, p);
+// The cut at width for one text's textEachLine or textJoinLines (textwrap.h): ImGui's word
+// wrap, or for a paragraph with CJK in it textWrapCut, which breaks Japanese between
+// characters and keeps 。」 off a line's start (xg-em4y). A paragraph's first line asks
+// which, for all its lines: its end tells it from the one before.
+static auto lineCut(float width) {
+    return [width, font = ImGui::GetFont(), size = ImGui::GetFontSize(), paragraphEnd = (const char*)nullptr,
+            cjk = false](const char* p, const char* lineEnd) mutable -> const char* {
+        if (lineEnd != paragraphEnd) {
+            paragraphEnd = lineEnd;
+            cjk = textHasCjk(p, lineEnd);
         }
-        bool cjk = textHasCjk(p, lineEnd);
-        while (p < lineEnd) {
-            const char* cut = cjk ? textWrapCut(p, lineEnd, width, glyphAdvance, font) :
-                                    font->CalcWordWrapPosition(size, p, lineEnd, width);
-            if (cut <= p) {
-                unsigned c;
-                cut = p + ImTextCharFromUtf8(&c, p, lineEnd); // a word wider than the line
-            }
-            line(p, cut);
-            p = cut;
-            while (p < lineEnd && *p == ' ') p++;
-        }
-        p = nl != nullptr ? nl + 1 : end;
-    }
+        return cjk ? textWrapCut(p, lineEnd, width, glyphAdvance, font) :
+                     font->CalcWordWrapPosition(size, p, lineEnd, width);
+    };
 }
 
 void textLines(const char* text) {
@@ -2863,7 +2851,7 @@ void textLines(const char* text) {
         ImGui::NewLine();
         return;
     }
-    wrapLines(text, end, ImGui::GetContentRegionAvail().x, [](const char* a, const char* b) {
+    textEachLine(text, end, lineCut(ImGui::GetContentRegionAvail().x), [](const char* a, const char* b) {
         if (a == b) {
             ImGui::NewLine();
         } else {
@@ -3168,11 +3156,7 @@ void wrappedText(const char* fmt, ...) {
     // TextWrapped's width: to the wrap position pushed, else the content region's edge.
     ImGuiWindow* w = ImGui::GetCurrentWindow();
     float width = ImGui::CalcWrapWidthForPos(w->DC.CursorPos, w->DC.TextWrapPos < 0.0f ? 0.0f : w->DC.TextWrapPos);
-    std::string lines;
-    wrapLines(text, end, width, [&lines](const char* a, const char* b) {
-        if (!lines.empty()) lines += '\n';
-        lines.append(a, b);
-    });
+    std::string lines = textJoinLines(text, end, lineCut(width));
     ImGui::TextUnformatted(lines.data(), lines.data() + lines.size()); // one item, TextWrapped's line spacing
 }
 

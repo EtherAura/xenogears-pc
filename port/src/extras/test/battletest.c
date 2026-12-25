@@ -1,4 +1,6 @@
 #include "extras/gallery_battle.h"
+#include "extras/wrap.h"
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -47,6 +49,19 @@ int main(void) {
     CHECK(xgBattleMovies(data, sizeof(data), NULL, NULL) == -1);
     data[0x40] = 1;
     CHECK(xgBattleMovies(data, 0x54, NULL, NULL) == -1);
+    /* the battle preview's arena step */
+    CHECK(xgWrapStep(0, 1, 5) == 1);
+    CHECK(xgWrapStep(4, 1, 5) == 0);
+    CHECK(xgWrapStep(0, -1, 5) == 4);
+    CHECK(xgWrapStep(2, 0, 5) == 2);
+    CHECK(xgWrapStep(3, 12, 5) == 0);
+    CHECK(xgWrapStep(0, -75, 75) == 0);
+    CHECK(xgWrapStep(1, -7, 5) == 4); /* more than a lap back */
+    CHECK(xgWrapStep(0, -76, 75) == 74);
+    CHECK(xgWrapStep(3, -80, 75) == 73);
+    CHECK(xgWrapStep(3, INT_MIN, 5) == 0);
+    CHECK(xgWrapStep(3, INT_MAX, 5) == 0); /* the sum is past an int */
+    CHECK(xgWrapStep(0, 1, 0) == 0); /* empty list */
     printf("Gallery battle events: %d checks passed\n", checks);
     return 0;
 }

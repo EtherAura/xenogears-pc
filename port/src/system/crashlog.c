@@ -206,8 +206,10 @@ static void toFile(const char* text, size_t n) {
 #ifdef _WIN32
 
 static HANDLE terminal;  /* where stderr went before, NULL without one */
-static HANDLE pipeEnd;   /* what stderr is written to comes out here, to the pump */
+static HANDLE pipeStart; /* stderr's pipe, for drain's mark; NULL: stderr is not captured */
+static HANDLE drained;   /* set as the pump comes to a mark */
 static DWORD pumpThread, gameThreadId;
+static int capturing;
 
 static uint64_t nowMs(void) {
     return GetTickCount64();
@@ -221,21 +223,26 @@ static DWORD WINAPI pump(void* from) {
     char text[4096];
     DWORD n, written;
     while (ReadFile(from, text, sizeof text, &n, NULL) && n > 0) {
-        if (terminal != NULL) WriteFile(terminal, text, n, &written, NULL);
-        toFile(text, n);
+        for (DWORD at = 0, end; at < n; at = end + 1) {
+            for (end = at; end < n && text[end] != '\0';) end++;
+            if (end > at) {
+                if (terminal != NULL) WriteFile(terminal, text + at, end - at, &written, NULL);
+                toFile(text + at, end - at);
+            }
+            if (end < n) SetEvent(drained); /* a mark: everything before it is written */
+        }
     }
     return 0;
 }
 
-/* Until the pump has written what is in the pipe, at most half a second. */
+/* Until the pump has written what is in the pipe, at most half a second. A mark goes in after it, a NUL, which
+ * no message holds, and the pump says when it is there. (A look at the pipe's other end, PeekNamedPipe, waits
+ * for the pump's read there, so until the next message: for ever at the game's end. Wine's does not wait.) */
 static void drain(void) {
-    if (pipeEnd == NULL || GetCurrentThreadId() == pumpThread) return;
-    for (int i = 0; i < 50; i++) {
-        DWORD left = 0;
-        if (!PeekNamedPipe(pipeEnd, NULL, 0, NULL, &left, NULL) || left == 0) break;
-        Sleep(10);
-    }
-    Sleep(20); /* the last line on its way */
+    DWORD written;
+    if (pipeStart == NULL || GetCurrentThreadId() == pumpThread) return;
+    ResetEvent(drained);
+    if (WriteFile(pipeStart, "", 1, &written, NULL)) WaitForSingleObject(drained, 500);
 }
 
 /* SDL writes its messages to the process's own handle, or nowhere: into stderr with the others. */
@@ -247,7 +254,8 @@ static void SDLCALL sdlMessage(void* user, int category, SDL_LogPriority priorit
 }
 
 static void captureStart(void) {
-    HANDLE out, in, old = GetStdHandle(STD_ERROR_HANDLE);
+    HANDLE out, in, mark, old = GetStdHandle(STD_ERROR_HANDLE);
+    if (drained == NULL && (drained = CreateEventA(NULL, TRUE, FALSE, NULL)) == NULL) return;
     if (!CreatePipe(&out, &in, NULL, 1 << 16)) return;
     /* a handle of its own to where stderr went, for the pump: the old one closes with stderr's descriptor */
     if (!usable(old) || !DuplicateHandle(GetCurrentProcess(), old, GetCurrentProcess(), &terminal, 0, TRUE,
@@ -262,16 +270,22 @@ static void captureStart(void) {
         return;
     }
     CloseHandle(thread);
+    /* (without one of its own, drain does nothing: a message at the end may be lost) */
+    if (!DuplicateHandle(GetCurrentProcess(), in, GetCurrentProcess(), &mark, 0, FALSE, DUPLICATE_SAME_ACCESS)) mark = NULL;
     int fd = _open_osfhandle((intptr_t)in, _O_BINARY);
     /* a program without a console has no descriptor under stderr */
     int ready = fd >= 0 && (_fileno(stderr) >= 0 || freopen("NUL", "w", stderr) != NULL) && _dup2(fd, _fileno(stderr)) == 0;
-    if (fd >= 0) _close(fd); /* (the pipe's last end, had stderr not taken it: the pump ends) */
+    if (fd >= 0) _close(fd);
     else CloseHandle(in);
-    if (!ready) return;
+    if (!ready) { /* the pipe's last end closes: the pump ends */
+        if (mark != NULL) CloseHandle(mark);
+        return;
+    }
     /* the process's own handle, which the programs the game starts inherit: not the pipe, which ends with the game */
     SetStdHandle(STD_ERROR_HANDLE, terminal);
     setvbuf(stderr, NULL, _IONBF, 0);
-    pipeEnd = out;
+    pipeStart = mark;
+    capturing = 1;
     SDL_SetLogOutputFunction(sdlMessage, NULL);
     atexit(drain); /* the first one registered runs last */
 }
@@ -279,12 +293,14 @@ static void captureStart(void) {
 /* The pipe stays until the next capture's takes its place under stderr, which ends the pump. */
 static void captureStop(void) {
     drain();
+    if (pipeStart != NULL) CloseHandle(pipeStart);
+    pipeStart = NULL;
 }
 
 /* A crash's text, past the pipe. */
 static void toTerminal(const char* text, size_t n) {
     DWORD written;
-    HANDLE h = pipeEnd != NULL ? terminal : GetStdHandle(STD_ERROR_HANDLE);
+    HANDLE h = capturing ? terminal : GetStdHandle(STD_ERROR_HANDLE);
     if (usable(h)) WriteFile(h, text, (DWORD)n, &written, NULL);
 }
 

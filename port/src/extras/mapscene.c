@@ -42,6 +42,7 @@
 #include "mapfield.h"
 #include "model_packet.h"
 #include "models.h"
+#include "scene_faces.h"
 #include "writers.h"
 
 #define MAX_MODELS 512
@@ -423,11 +424,10 @@ int xgFieldExportGlb(XgField* f, const char* path, unsigned what, float unit, ch
         float* pos = malloc(sizeof(float) * 3 * (size_t)verts);
         float* col = malloc(sizeof(float) * 4 * (size_t)verts);
         if (pos != NULL && col != NULL) {
-            static const int order[6] = {0, 2, 1, 0, 3, 2};
             for (int i = 0; i < in->triggers; i++) {
                 const XgFieldTrigger* t = &in->trigger[i];
                 for (int k = 0; k < 6; k++) {
-                    const int16_t* p = t->c[order[k]];
+                    const int16_t* p = t->c[xgZoneCorner(k)];
                     toGltf(&c, p[0], t->c[0][1], p[2], &pos[(i * 6 + k) * 3]);
                     float* cc = &col[(i * 6 + k) * 4];
                     cc[0] = 1.0f, cc[1] = 0.25f, cc[2] = 0.2f, cc[3] = 0.5f;

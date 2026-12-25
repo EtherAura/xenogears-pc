@@ -23,8 +23,9 @@ unstripped library with the same build ID from --libs (searched through) goes to
 file (llvm-objcopy --only-keep-debug, debug sections compressed with zstd; about 12 MB for a game
 library), listed in --into/build-ids.txt. A library of the APK with no unstripped twin is an error.
 
-`prune` keeps the newest N folders under DIR that hold a build-ids.txt (a release's, by version)
-and removes the others; anything else in DIR is left alone.
+`prune` removes all but the newest N versions, comparing each part numerically. It considers
+only folders directly under DIR named YYYY.MM.N or YYYY.MM.DD.R that contain build-ids.txt.
+--keep 0 removes all such folders. Negative counts are refused.
 
 The LLVM tools (llvm-symbolizer, llvm-objcopy) are the newest NDK's under $ANDROID_HOME
 (default ~/Android/sdk), or those in $XG_LLVM_BIN, or on PATH.
@@ -43,6 +44,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL_BUILD = ROOT / "build/android/jniLibs"
 INDEX = "build-ids.txt"
+VERSION = re.compile(r"[0-9]{4}\.[0-9]{2}(?:\.[0-9]{1,3}){1,2}")  # as in crash_symbols.py
 APP_PATH = "/io.github.etheraura.xgport"  # the app's install folder, a test build's (.suffix) too
 FRAME = re.compile(r"^(?P<indent>\s*)#\d+ pc (?P<pc>[0-9a-fA-F]+)\s+(?P<path>\S+).*\(BuildId: (?P<id>[0-9a-fA-F]+)\)\s*$")
 NT_GNU_BUILD_ID = 3
@@ -62,6 +64,8 @@ def _notes(data: bytes):
         name = data[at:at + namesz]
         at += (namesz + 3) & ~3
         desc = data[at:at + descsz]
+        if len(name) != namesz or len(desc) != descsz:
+            return
         at += (descsz + 3) & ~3
         yield kind, name, desc
 
@@ -75,18 +79,23 @@ def build_id(f) -> str | None:
     phoff, shoff = struct.unpack_from("<QQ", head, 0x20)
     phentsize, phnum, shentsize, shnum = struct.unpack_from("<HHHH", head, 0x36)
     spans = []
+    # LLVM rejects a short header table even if the build ID is still readable.
     if shnum and shentsize >= 64:
         f.seek(shoff)
-        table = f.read(shnum * shentsize)
-        for i in range(len(table) // shentsize):
-            off = i * shentsize
+        table_size = shnum * shentsize
+        table = f.read(table_size)
+        if len(table) != table_size:
+            return None
+        for off in range(0, table_size, shentsize):
             if struct.unpack_from("<I", table, off + 4)[0] == SHT_NOTE:
                 spans.append(struct.unpack_from("<QQ", table, off + 0x18))
     elif phnum and phentsize >= 56:
         f.seek(phoff)
-        table = f.read(phnum * phentsize)
-        for i in range(len(table) // phentsize):
-            off = i * phentsize
+        table_size = phnum * phentsize
+        table = f.read(table_size)
+        if len(table) != table_size:
+            return None
+        for off in range(0, table_size, phentsize):
             if struct.unpack_from("<I", table, off)[0] == PT_NOTE:
                 spans.append(struct.unpack_from("<QQ", table, off + 8)[0:1] + struct.unpack_from("<Q", table, off + 0x20))
     for offset, size in spans:
@@ -278,9 +287,12 @@ def keep(apk: Path, libs: Path, into: Path) -> int:
 
 
 def prune(folder: Path, newest: int) -> list[Path]:
-    releases = sorted((p for p in folder.iterdir() if p.is_dir() and (p / INDEX).is_file()),
-                      key=lambda p: (p / INDEX).stat().st_mtime, reverse=True)
-    gone = releases[max(newest, 0):]
+    if newest < 0:
+        raise ValueError("newest must be zero or greater")
+    releases = [p for p in folder.iterdir()
+                if VERSION.fullmatch(p.name) and not p.is_symlink() and p.is_dir() and (p / INDEX).is_file()]
+    releases.sort(key=_version_key, reverse=True)
+    gone = releases[newest:]
     for path in gone:
         shutil.rmtree(path)
     return gone
@@ -300,7 +312,9 @@ def main(argv=None) -> int:
     p.add_argument("--into", required=True, type=Path)
     p = sub.add_parser("prune", help="keep the newest N releases' symbols")
     p.add_argument("folder", type=Path)
-    p.add_argument("--keep", required=True, type=int, metavar="N")
+    p.add_argument("--keep", required=True, type=int, metavar="N",
+                   help="how many of the newest versions to keep. 0 removes all indexed versions. "
+                        "Negative counts are refused.")
     args = parser.parse_args(argv)
 
     if args.command == "name":
@@ -310,6 +324,8 @@ def main(argv=None) -> int:
         return 0
     if args.command == "keep":
         return keep(args.apk, args.libs, args.into)
+    if args.keep < 0:
+        p.error("--keep must be zero or greater")
     if not args.folder.is_dir():
         return 0
     for path in prune(args.folder, args.keep):

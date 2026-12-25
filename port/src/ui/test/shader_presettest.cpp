@@ -99,6 +99,122 @@ static int checkPresetHelpers() {
     return 0;
 }
 
+// Whether the value's %.Ng is the format's only conversion: printf reads an argument nobody passed for another.
+static bool onlyNumber(const std::string& format) {
+    int numbers = 0;
+    for (size_t i = 0; i < format.size(); i++) {
+        if (format[i] != '%') continue;
+        if (format[i + 1] == '%') {
+            i++;
+            continue;
+        }
+        if (format[i + 1] != '.' || !isdigit((unsigned char)format[i + 2]) || format[i + 3] != 'g') return false;
+        numbers++;
+    }
+    return numbers == 1;
+}
+
+// A slider's whole text, in a buffer of the size ImGui prints it into.
+static int checkParamFormat() {
+    const std::string percents(48, '%'), over(49, 'a'), longest(127, 'b');
+    const struct {
+        const char* what;
+        std::string name, desc;
+        float value, min, max, step;
+        std::string want;
+    } cases[] = {
+        {"1: % at the end", "P", "Overscan %", 50, 0, 100, 1, "Overscan %: 50"},
+        {"1: % n", "P", "100% normal", 50, 0, 100, 1, "100% normal: 50"},
+        {"1: % s", "P", "Mask 50% strength", 50, 0, 100, 1, "Mask 50% strength: 50"},
+        {"1: two %", "P", "%%", 50, 0, 100, 1, "%%: 50"},
+        {"1: 48 %", "P", percents, 50, 0, 100, 1, percents + ": 50"},
+        {"2: four digits", "P", "Width", 1234, 0, 2000, 1, "Width: 1234"},
+        {"2: a half", "P", "Shift", 100.5f, -125, 125, 0.5f, "Shift: 100.5"},
+        {"2: thousandths", "P", "Radius", 12.345f, 0, 20, 0.001f, "Radius: 12.345"},
+        {"3: 49 characters", "P", over, 1234, 0, 2000, 1, "1234"},
+        {"3: 127 characters", "P", longest, 100.5f, -125, 125, 0.5f, "100.5"},
+        {"4: hundredths", "P", "Mask strength", 0.55f, 0, 1, 0.05f, "Mask strength: 0.55"},
+        {"4: between two steps", "P", "Mask strength", 0.5678f, 0, 1, 0.05f, "Mask strength: 0.568"},
+        {"4: no step", "P", "Glow", 123.4f, 0, 2000, 0, "Glow: 123"},
+        {"4: no description", "GAMMA_OUT", "", 2.35f, 1, 3, 0.05f, "GAMMA_OUT: 2.35"},
+    };
+    int wrong = 0;
+    for (const auto& c : cases) {
+        SlangParam p{};
+        SDL_strlcpy(p.name, c.name.c_str(), sizeof(p.name));
+        SDL_strlcpy(p.desc, c.desc.c_str(), sizeof(p.desc));
+        p.value = p.def = c.value;
+        p.min = c.min;
+        p.max = c.max;
+        p.step = c.step;
+        const std::string format = menu::paramFormat(p);
+        char got[64];
+        if (onlyNumber(format)) {
+            std::snprintf(got, sizeof(got), format.c_str(), p.value);
+            if (got == c.want) continue;
+            std::fprintf(stderr, "case %s: got \"%s\", wanted \"%s\"\n", c.what, got, c.want.c_str());
+        } else {
+            std::fprintf(stderr, "case %s: not printed, a stray conversion in the format \"%s\", wanted \"%s\"\n", c.what,
+                         format.c_str(), c.want.c_str());
+        }
+        wrong++;
+    }
+    CHECK(wrong == 0);
+    return 0;
+}
+
+// A moved slider's value: its nearest step, exactly as a file's text for it reads, or the maximum.
+static int checkParamStepped() {
+    int wrong = 0;
+    auto check = [&](const char* what, float min, float max, float step, float given, float want) {
+        SlangParam p{};
+        p.min = min;
+        p.max = max;
+        p.step = step;
+        const float got = menu::paramStepped(p, given);
+        if (got == want && std::signbit(got) == std::signbit(want)) return;
+        std::fprintf(stderr, "case %s: given %.9g, got %.9g, wanted %.9g\n", what, given, got, want);
+        wrong++;
+    };
+    check("1: 80..2000 by 100", 80, 2000, 100, 2000, 2000);
+    check("1: 80..2000 by 100", 80, 2000, 100, 1995, 2000);
+    check("1: 80..2000 by 100", 80, 2000, 100, 1985, 1980);
+    check("1: 0..1 by 0.3", 0, 1, 0.3f, 1, 1);
+
+    // Every step of a range, all counted in units of the last decimal.
+    const struct {
+        const char* what;
+        int min, max, step, decimals;
+    } ranges[] = {
+        {"2: 0..1 by 0.1", 0, 10, 1, 1},
+        {"2: 0..1 by 0.05", 0, 100, 5, 2},
+        {"2: 0..5 by 0.01", 0, 500, 1, 2},
+        {"2: -0.3..0.3 by 0.01", -30, 30, 1, 2},
+        {"2: 0..0.0002 by 0.00001", 0, 20, 1, 5},
+    };
+    for (const auto& r : ranges) {
+        auto decimal = [&](int units) {
+            char text[32];
+            std::snprintf(text, sizeof(text), "%.*f", r.decimals, units / std::pow(10.0, r.decimals));
+            return strtof(text, nullptr);
+        };
+        const float min = decimal(r.min), max = decimal(r.max), step = decimal(r.step);
+        for (int units = r.min, i = 0; units <= r.max; units += r.step, i++) {
+            // A drag stops beside the step: 0.4 of one below it to 0.4 above, in turn.
+            const float want = decimal(units);
+            const float given = std::clamp(want + (float)(i % 5 - 2) * 0.2f * step, min, max);
+            check(r.what, min, max, step, given, want);
+        }
+    }
+
+    check("3: 0..0.125 by 0.01", 0, 0.125f, 0.01f, 0.125f, 0.125f);
+    check("3: 0.0000001..0.5 by 0.005", 0.0000001f, 0.5f, 0.005f, 0, 0.0000001f);
+    check("4: no step", 0, 2000, 0, 123.456f, 123.456f);
+    check("4: no step", -1, 1, 0, -0.1234567f, -0.1234567f);
+    CHECK(wrong == 0);
+    return 0;
+}
+
 static int checkSelection(const std::string& folder, const std::string& file, const std::string& missing) {
     SettingsShaderPreset preset{};
     CHECK(settingsShaderPresetGet(0, &preset) == 1);
@@ -207,6 +323,78 @@ static int checkModifiedEntry(unsigned index, const char* name, const std::strin
     CHECK(std::string(entry.name) == name && entry.file == file);
     CHECK(std::string(entry.params) == overrides && entry.native == ps1);
     settingsShaderPresetFree(&entry);
+    return 0;
+}
+
+// A failed save leaves the list as it was, and the same name can be saved again.
+static int checkFailedSave(const std::string& ini, const std::string& file) {
+    const char* const results[] = {"NoPicture", "Rejected", "WriteFailed", "Saved"}; // SaveShaderResult's order
+    const std::string name = "After a full disk", unsaved = "Never written", overrides = "MASK=0.25;GAMMA=1.75";
+    const std::string temp = ini + ".tmp";
+    int wrong = 0;
+    auto check = [&](int point, const std::string& what, const std::string& got, const std::string& want) {
+        if (got == want) return;
+        std::fprintf(stderr, "point %d: %s: got \"%s\", wanted \"%s\"\n", point, what.c_str(), got.c_str(), want.c_str());
+        wrong++;
+    };
+    auto save = [&](const std::string& as) { return std::string(results[(int)savePictureShader(as.c_str())]); };
+    auto row = [](unsigned index) -> std::string {
+        SettingsShaderPreset entry{};
+        const int status = settingsShaderPresetGet(index, &entry);
+        if (status != 1) return status == 0 ? "no row" : "unreadable";
+        std::string text = std::string(entry.name) + " | " + entry.file + " | " + entry.params + " | " +
+                           std::to_string(entry.native);
+        if (settingsShaderPresetSelected(entry.name)) text += " | selected";
+        settingsShaderPresetFree(&entry);
+        return text;
+    };
+
+    CHECK(checkOtherSelected() == 0);
+    std::string before[5];
+    for (unsigned i = 0; i < 5; i++) before[i] = row(i);
+    CHECK(row(5) == "no row");
+    active = file;
+    chain = 1;
+    native = 0;
+    settingsSet("present_shader_params", overrides.c_str());
+
+    CHECK(SDL_CreateDirectory(temp.c_str()));
+    check(1, "save without room", save(name), "WriteFailed");
+    check(1, "row 5", row(5), "no row");
+    for (unsigned i = 0; i < 5; i++) check(2, "row " + std::to_string(i), row(i), before[i]);
+    CHECK(SDL_RemovePath(temp.c_str()));
+
+    check(3, "save again", save(name), "Saved");
+    int listed = 0;
+    SettingsShaderPreset entry{};
+    for (unsigned i = 0; settingsShaderPresetGet(i, &entry) == 1; i++) {
+        listed += entry.name == name;
+        settingsShaderPresetFree(&entry);
+    }
+    check(3, "times listed", std::to_string(listed), "1");
+    check(3, "row 5", row(5), name + " | " + file + " | " + overrides + " | 0");
+
+    CHECK(SDL_CreateDirectory(temp.c_str()));
+    check(4, "save without room", save(unsaved), "WriteFailed");
+    CHECK(SDL_RemovePath(temp.c_str()));
+    // Another setting changes, so the file is written again.
+    settingsSet("present_shader_params", "MASK=0.125");
+    CHECK(settingsSave());
+    char* contents = (char*)SDL_LoadFile(ini.c_str(), nullptr);
+    CHECK(contents != nullptr);
+    const std::string text = contents;
+    SDL_free(contents);
+    auto holds = [&](const std::string& part) { return text.find(part) != std::string::npos ? "in the file" : "not there"; };
+    check(4, "the other setting", holds("present_shader_params=MASK=0.125\n"), "in the file");
+    check(4, "the saved name", holds(name), "in the file");
+    check(4, "the unsaved name", holds(unsaved), "not there");
+
+    settingsShaderPresetDelete(unsaved.c_str()); // there only after a failure above
+    CHECK(settingsShaderPresetDelete(name.c_str()));
+    CHECK(settingsSave());
+    for (unsigned i = 0; i < 5; i++) CHECK(row(i) == before[i]);
+    CHECK(row(5) == "no row");
+    CHECK(wrong == 0);
     return 0;
 }
 
@@ -434,8 +622,11 @@ int main(int argc, char** argv) {
     CHECK(SDL_SaveFile(ini.c_str(), seed.data(), seed.size()));
     CHECK(SDL_setenv_unsafe("XG_SETTINGS", ini.c_str(), 1) == 0);
     int result = checkPresetHelpers();
+    if (result == 0) result = checkParamFormat();
+    if (result == 0) result = checkParamStepped();
     if (result == 0) result = checkSelection(folder, file, missing);
     if (result == 0) result = checkSave(folder, file);
+    if (result == 0) result = checkFailedSave(ini, file);
     if (result == 0) result = checkModify(ini, file);
     if (result == 0) result = checkDelete(argv[0], ini, folder, file, missing);
     if (result == 0) result = checkRestart(argv[0], ini, folder, file);

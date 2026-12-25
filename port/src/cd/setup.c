@@ -2,9 +2,7 @@
 #include "verify.h"
 #include "cd_internal.h" /* cdImageDiscs: the discs in a .pbp */
 #include "../system/env.h"
-#ifndef __ANDROID__
 #include "../ui/l10n.h"
-#endif
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -107,7 +105,6 @@ static int isContainerName(const char* name) {
     return hasExtension(name, "chd") || hasExtension(name, "pbp");
 }
 
-#ifndef __ANDROID__
 const char* cdRefusedImageText(int kind) {
     switch (kind) {
     case CD_REFUSED_COOKED:
@@ -123,6 +120,7 @@ const char* cdRefusedImageText(int kind) {
     }
 }
 
+#ifndef __ANDROID__
 static void explainKind(const char* path, int kind) {
     const char* text = cdRefusedImageText(kind);
     if (text == NULL) return;
@@ -160,6 +158,7 @@ int cdSetupSkipped(const CdSetupSkip** out, int* more) {
     if (more) *more = skippedMore;
     return skippedCount;
 }
+#endif
 
 void cdSetupSkipLine(const char* path, int kind, const char* why, char* out, size_t size) {
     if (out == NULL || size == 0) return;
@@ -170,7 +169,111 @@ void cdSetupSkipLine(const char* path, int kind, const char* why, char* out, siz
     if (text != NULL) snprintf(out, size, text, name);
     else snprintf(out, size, "%s: %s", name, why ? why : "");
 }
-#endif
+
+/* ---- the images given as descriptors (setup.h cdSetupLeftOut) ---- */
+
+/* The descriptor in the first `n` characters of `item`: decimal digits alone, 1 to 65535 (as android.c's fopen takes
+ * them); 0 for anything else. */
+static int listedDescriptor(const char* item, size_t n) {
+    int fd = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (item[i] < '0' || item[i] > '9') return 0;
+        fd = fd * 10 + (item[i] - '0');
+        if (fd > 65535) return 0;
+    }
+    return fd;
+}
+
+/* cdRefusedImageKind, but not CD_REFUSED_FOREIGN for a Xenogears image it takes for one: a 2048-byte image cut within
+ * a sector, or one of MODE2/2336 sectors, whose identity (sector 23) is where those keep it. */
+static int refusedKind(const char* path) {
+    const struct { long at; int kind; } places[] = {{23 * 2048, CD_REFUSED_COOKED}, {23 * 2336 + 8, CD_REFUSED_OTHER}};
+    int kind = cdRefusedImageKind(path);
+    FILE* f = kind == CD_REFUSED_FOREIGN ? fopen(path, "rb") : NULL;
+    for (int i = 0; f != NULL && kind == CD_REFUSED_FOREIGN && i < 2; i++) {
+        char id[14];
+        if (fseek(f, places[i].at, SEEK_SET) == 0 && fread(id, 1, sizeof id, f) == sizeof id &&
+            !memcmp(id, "DS0", 3) && (id[3] == '1' || id[3] == '2') && !memcmp(id + 4, "_XENOGEARS", 10))
+            kind = places[i].kind;
+    }
+    if (f != NULL) fclose(f);
+    return kind;
+}
+
+/* Whether the image at `path` (each disc of a .pbp) is of no use to a game of `region`: *kind and `why` say why, as
+ * cdSetupSkipLine takes them. 0 when one of its discs is. */
+static int imageRefused(const char* path, const char* region, int* kind, char* why, size_t size) {
+    int discs = cdImageDiscs(path);
+    for (int k = 1; k == 1 || k <= discs; k++) {
+        CdImageInfo info[2];
+        char disc[64], reason[1024], lead[80];
+        snprintf(disc, sizeof disc, k == 1 ? "%s" : "%s#%d", path, k);
+        if (cdVerifyPair(disc, NULL, region, info, reason, sizeof reason)) return 0;
+        if (k > 1) continue; /* the first disc's reason */
+        /* A disc that verifies is the other release's: the reason says so, and the image's kind would not. */
+        *kind = info[0].region[0] ? CD_REFUSED_OTHER : refusedKind(path);
+        /* The disc reader's reasons name the descriptor's path. "cd: PATH: ..." is a container's, which stands without
+         * it. "cd: PATH is not a disc image" is a file's alone, told only of one with Xenogears' identity
+         * (CD_REFUSED_OTHER): a copy cut short, in verify.c's words for one. */
+        size_t n = (size_t)snprintf(lead, sizeof lead, "cd: %s", path);
+        const char* rest = reason;
+        if (!strncmp(reason, lead, n))
+            rest = !strncmp(reason + n, ": ", 2) ? reason + n + 2 : "The image is incomplete or malformed.";
+        if (strstr(rest, path)) *kind = CD_REFUSED_UNREADABLE; /* "cd: cannot open PATH: ..." */
+        snprintf(why, size, "%s", rest);
+    }
+    return 1;
+}
+
+/* The first `n` bytes of `s` less a UTF-8 character cut at their end. (SDL_utf8strlcpy keeps one that `s` begins
+ * with.) */
+static size_t wholeCharacters(const char* s, size_t n) {
+    size_t lead = n;
+    while (lead > 0 && n - lead < 3 && ((unsigned char)s[lead - 1] & 0xC0) == 0x80) lead--;
+    if (lead == 0) return n;
+    unsigned char c = (unsigned char)s[lead - 1];
+    size_t length = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+    return n - (lead - 1) < length ? lead - 1 : n;
+}
+
+/* `line` added to the text in `out`: 0 when it was cut (between characters). */
+static int addText(char* out, size_t size, const char* line) {
+    size_t at = strlen(out), length = strlen(line), room = size - at - 1;
+    size_t n = wholeCharacters(line, length < room ? length : room);
+    memcpy(out + at, line, n);
+    out[at + n] = 0;
+    return n == length;
+}
+
+int cdSetupLeftOut(const char* list, const char* region, const char* (*nameOf)(const char* path), char* out,
+                   size_t size) {
+    int left = 0, whole = out != NULL && size > 0;
+    if (whole) out[0] = 0;
+    if (list == NULL) return 0;
+    for (const char* item = list; *item;) {
+        size_t n = strcspn(item, ",");
+        int fd = listedDescriptor(item, n);
+        for (const char* p = list; fd != 0 && p < item; p += strcspn(p, ",") + 1)
+            if (listedDescriptor(p, strcspn(p, ",")) == fd) fd = 0; /* told already */
+        item += n + (item[n] == ',');
+        char path[32], why[1024], line[2048];
+        int kind = CD_REFUSED_OTHER;
+        snprintf(path, sizeof path, "/proc/self/fd/%d", fd);
+        const char* name = fd != 0 ? nameOf(path) : NULL;
+        /* One with no name but its descriptor's has nothing to call it by. */
+        if (name == NULL || !*name || !strcmp(name, path) || !imageRefused(path, region, &kind, why, sizeof why))
+            continue;
+        if (++left > CD_SETUP_SKIP_MAX) continue; /* counted below */
+        cdSetupSkipLine(name, kind, why, line, sizeof line);
+        whole = whole && (left == 1 || addText(out, size, "\n\n")) && addText(out, size, line);
+    }
+    if (left > CD_SETUP_SKIP_MAX && whole) {
+        char more[32];
+        snprintf(more, sizeof more, "\n\n(+%d)", left - CD_SETUP_SKIP_MAX);
+        addText(out, size, more);
+    }
+    return left;
+}
 
 /* The images of one folder (no deeper). A folder with cue sheets is taken by them alone (their tracks are raw
  * files beside them) and its .chd and .pbp files; each disc of a .pbp of several ("<file>#2" its second). An

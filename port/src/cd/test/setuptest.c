@@ -1,8 +1,9 @@
 /* The setup screen's discovery (cd/setup.c) on synthetic images in scratch
  * folders: images in a folder and in the folders in it (three levels down),
  * .cue before .bin, a sheet naming its file in another case, region and disc
- * order, the starting/other pick, the BIOS search by name and size, and the
- * unattended rule. */
+ * order, the starting/other pick, the BIOS search by name and size, the text
+ * for images given as descriptors (the Android app's), and the unattended
+ * rule. */
 #include "cd/setup.h"
 #include "cd/cd.h"
 #include <SDL3/SDL.h>
@@ -15,6 +16,9 @@
 #define chdir _chdir
 #else
 #include <unistd.h>
+#endif
+#ifdef __linux__
+#include <fcntl.h>
 #endif
 
 static int checks;
@@ -86,6 +90,219 @@ static int zeros(const char* path, size_t size) {
     int ok = fwrite(zero, 1, size, f) == size;
     return fclose(f) == 0 && ok;
 }
+
+/* ---- the images given as descriptors (cdSetupLeftOut) ---- */
+
+/* The files' names for their descriptors, as the Android loader keeps them (system/android.c androidPathName): the
+ * path itself for one it has no name for. */
+static struct {
+    int fd;
+    const char* name;
+} given[16];
+static int givenCount;
+static void give(int fd, const char* name) {
+    given[givenCount].fd = fd;
+    given[givenCount++].name = name;
+}
+static const char* givenName(const char* path) {
+    int fd = -1;
+    if (sscanf(path, "/proc/self/fd/%d", &fd) != 1) return path;
+    for (int i = 0; i < givenCount; i++)
+        if (given[i].fd == fd) return given[i].name;
+    return path;
+}
+static int wholeUtf8(const char* s) {
+    while (*s)
+        if (SDL_StepUTF8(&s, NULL) == SDL_INVALID_UNICODE_CODEPOINT) return 0;
+    return 1;
+}
+#define UNREADABLE(name) name " was left out: it cannot be read. Check that the file is there and can be opened."
+
+/* The list and the text, with descriptors that are not open (60001 on): each a file that cannot be read, on every
+ * system. */
+static int leftOutListChecks(void) {
+    char out[4096], whole[4096];
+    givenCount = 0;
+    give(60001, "Sub/One.iso");
+    /* Japanese (3 bytes each) and a character of 4: the cuts below fall in each of them */
+    give(60002, "\xe3\x82\xbc\xe3\x83\x8e\xf0\x9f\x92\xbf" "2.iso");
+    give(60003, "3.img");
+    give(60004, "4.img");
+    give(60005, "5.img");
+    give(60006, "6.img");
+    give(60007, "7.img");
+    give(60008, "8.img");
+    give(60009, "9.img");
+    give(60010, "10.img");
+    give(60011, "");
+
+    /* Nothing to say: no list, none in it, no descriptor's number, one with no name (60011, 60012). */
+    const char* nothing[] = {NULL, "", ",", ",,,", "abc", "0", "00", "-5", "-60001", "+60001", " 60001", "60001 ",
+                             "60001x", "60001 60002", "60001;60002", "0xEA61", "65536", "4294967297", "18446744073709551617",
+                             "99999999999999999999999999999999", "60011", "60012", "x,,-1,60012,"};
+    for (size_t i = 0; i < sizeof nothing / sizeof nothing[0]; i++) {
+        memset(out, 'x', sizeof out);
+        CHECK(cdSetupLeftOut(nothing[i], "US", givenName, out, sizeof out) == 0 && out[0] == '\0');
+    }
+
+    /* The files' names, not their folders or the descriptors' paths; each once, whatever is between them. */
+    CHECK(cdSetupLeftOut("60001", "US", givenName, out, sizeof out) == 1 && !strcmp(out, UNREADABLE("One.iso")));
+    CHECK(cdSetupLeftOut(",60001,,x,60003,-7,60001,060003,99999999999,", NULL, givenName, out, sizeof out) == 2);
+    CHECK(!strcmp(out, UNREADABLE("One.iso") "\n\n" UNREADABLE("3.img")));
+
+    /* CD_SETUP_SKIP_MAX of them, then how many more. */
+    CHECK(cdSetupLeftOut("60001,60002,60003,60004,60005,60006,60007,60008", "US", givenName, out, sizeof out) == 8);
+    CHECK(strstr(out, "8.img was left out") && !strstr(out, "(+"));
+    CHECK(cdSetupLeftOut("60001,60002,60003,60004,60005,60006,60007,60008,60009,60010", "US", givenName, whole,
+                         sizeof whole) == 10);
+    size_t full = strlen(whole), n = strlen(out);
+    CHECK(!strncmp(whole, out, n) && !strcmp(whole + n, "\n\n(+2)"));
+
+    /* Any size: as much of that text as fits, in whole characters, NUL-terminated, nothing past the buffer. */
+    for (size_t size = 1; size <= full + 1; size++) {
+        memset(out, 'x', sizeof out);
+        CHECK(cdSetupLeftOut("60001,60002,60003,60004,60005,60006,60007,60008,60009,60010", "US", givenName, out,
+                             size) == 10);
+        CHECK(memchr(out, '\0', size) != NULL && out[size] == 'x');
+        n = strlen(out);
+        CHECK(!strncmp(out, whole, n) && wholeUtf8(out) && n + 3 >= size - 1);
+    }
+    CHECK(n == full);
+    memset(out, 'x', sizeof out);
+    CHECK(cdSetupLeftOut("60001", "US", givenName, out, 0) == 1 && out[0] == 'x');
+    CHECK(cdSetupLeftOut("60001", "US", givenName, NULL, 0) == 1);
+
+    /* A name longer than a line holds, of 2-byte characters. */
+    static char longName[3001];
+    for (int i = 0; i < 1500; i++) memcpy(longName + 2 * i, "\xc3\xa9", 2);
+    given[0].name = longName;
+    CHECK(cdSetupLeftOut("60001,60003", "US", givenName, out, sizeof out) == 2);
+    CHECK(strlen(out) > 1000 && strlen(out) % 2 == 0 && wholeUtf8(out) && !strncmp(out, longName, strlen(out)));
+    return 0;
+}
+
+#ifdef __linux__
+/* cdSetupLeftOut of the one file at `path`, opened as the app opens it, its name `name`. -1 when it cannot be opened,
+ * or was closed or its position moved. */
+static int leftOutOf(const char* path, const char* name, const char* region, char* out, size_t size) {
+    char list[16];
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    givenCount = 0;
+    give(fd, name);
+    snprintf(list, sizeof list, "%d", fd);
+    int left = cdSetupLeftOut(list, region, givenName, out, size);
+    if (lseek(fd, 0, SEEK_CUR) != 0 || close(fd) != 0) return -1;
+    return strstr(out, "/proc/") || strstr(out, "as-stored") ? -1 : left;
+}
+
+/* A .pbp of two discs (container.c's layout: a header, PSTITLEIMG000000, two PSISOIMG0000 with their blocks stored),
+ * the first of zero-filled sectors and the second US Disc 2. */
+static int pbpOfTwo(const char* path) {
+    enum { PSAR = 0x100, FIRST = 0x1000, BLOCK = 16 * 2352, BLOCKS = 80 / 16, EACH = 0x100000 + BLOCKS * BLOCK };
+    FILE* f = fopen(path, "wb");
+    if (!f) return 0;
+    uint8_t head[0x28] = {0, 'P', 'B', 'P'}, offsets[8];
+    put32(head + 0x24, PSAR);
+    put32(offsets, FIRST);
+    put32(offsets + 4, FIRST + EACH);
+    int ok = fwrite(head, sizeof head, 1, f) == 1 && fseek(f, PSAR, SEEK_SET) == 0 &&
+             fwrite("PSTITLEIMG000000", 16, 1, f) == 1 && fseek(f, PSAR + 0x200, SEEK_SET) == 0 &&
+             fwrite(offsets, sizeof offsets, 1, f) == 1;
+    for (int d = 0; d < 2; d++) {
+        long iso = PSAR + FIRST + d * (long)EACH;
+        /* the lead-out at sector 80 (00:03:05), track 1 at 0 (00:02:00) */
+        const uint8_t toc[20] = {0x41, 0, 0xA2, 0, 0, 0, 0, 0x00, 0x03, 0x05, 0x41, 0, 0x01, 0, 0, 0, 0, 0x00, 0x02, 0x00};
+        uint8_t index[BLOCKS * 32] = {0};
+        for (int b = 0; b < BLOCKS; b++) {
+            put32(index + 32 * b, (unsigned)(b * BLOCK));
+            index[32 * b + 4] = BLOCK & 0xFF;
+            index[32 * b + 5] = BLOCK >> 8;
+        }
+        if (d == 0) memset(image, 0, sizeof image);
+        else fixture(2, 0);
+        memset(image + 1, 0xFF, 10); /* the first sector's sync */
+        ok = ok && fseek(f, iso, SEEK_SET) == 0 && fwrite("PSISOIMG0000", 12, 1, f) == 1 &&
+             fseek(f, iso + 0x800, SEEK_SET) == 0 && fwrite(toc, sizeof toc, 1, f) == 1 &&
+             fseek(f, iso + 0x4000, SEEK_SET) == 0 && fwrite(index, sizeof index, 1, f) == 1 &&
+             fseek(f, iso + 0x100000, SEEK_SET) == 0 && fwrite(image, sizeof image, 1, f) == 1;
+    }
+    return fclose(f) == 0 && ok;
+}
+
+/* Files through their descriptors: root/given/files/as-stored.bin, each case written over the last. */
+static int leftOutFileChecks(const char* root) {
+    char dir[1024], path[1100], out[4096], why[256];
+    CdImageInfo info;
+    snprintf(dir, sizeof dir, "%s/given/files", root); CHECK(SDL_CreateDirectory(dir));
+    snprintf(path, sizeof path, "%s/as-stored.bin", dir);
+
+    /* Another game's, under the name it was given, in the interface's language. */
+    memset(image, 0, sizeof image);
+    CHECK(save(path, sizeof image));
+    CHECK(leftOutOf(path, "PS1/Spiel \xc3\x9c.bin", "US", out, sizeof out) == 1);
+    CHECK(!strcmp(out, "Spiel \xc3\x9c.bin [translated: not Xenogears]"));
+
+    /* A disc the game can use: nothing to say, of its own release and where any will do. */
+    fixture(1, 0);
+    CHECK(save(path, sizeof image));
+    CHECK(leftOutOf(path, "good.bin", "US", out, sizeof out) == 0 && out[0] == '\0');
+    CHECK(leftOutOf(path, "good.bin", NULL, out, sizeof out) == 0 && out[0] == '\0');
+    /* The other release's is a Xenogears disc, and told as one. */
+    CHECK(leftOutOf(path, "good.bin", "JP", out, sizeof out) == 1);
+    CHECK(!strcmp(out, "good.bin: This is a US disc; this game build requires JP images."));
+
+    /* A raw copy cut short: within a sector, then between two (its file at sector 45 is gone). */
+    CHECK(save(path, sizeof image - 100));
+    CHECK(leftOutOf(path, "cut.bin", "US", out, sizeof out) == 1);
+    CHECK(!strcmp(out, "cut.bin: The image is incomplete or malformed."));
+    CHECK(save(path, 45 * 2352));
+    CHECK(leftOutOf(path, "cut.bin", "US", out, sizeof out) == 1);
+    CHECK(!strncmp(out, "cut.bin: A file-table entry extends beyond the image.", 53));
+
+    /* 2048-byte sectors: a whole disc is one the game reads, and the other release's is not a lossy copy. */
+    for (int i = 0; i < 80; i++) memmove(image + i * 2048, sector(i), 2048);
+    CHECK(save(path, 80 * 2048));
+    CHECK(cdVerifyImage(path, &info, why, sizeof why));
+    CHECK(leftOutOf(path, "Disc 1.iso", "US", out, sizeof out) == 0 && out[0] == '\0');
+    CHECK(leftOutOf(path, "Disc 1.iso", "JP", out, sizeof out) == 1);
+    CHECK(!strcmp(out, "Disc 1.iso: This is a US disc; this game build requires JP images."));
+    /* One that lacks part of the disc, cut between sectors and within one. */
+    for (int extra = 0; extra <= 100; extra += 100) {
+        CHECK(save(path, 24 * 2048 + (size_t)extra));
+        CHECK(leftOutOf(path, "xg/Disc 1.iso", "US", out, sizeof out) == 1);
+        CHECK(!strncmp(out, "Disc 1.iso was left out: it is a 2048-byte ISO image", 52));
+    }
+
+    /* MODE2/2336 sectors, cut short: still Xenogears. */
+    fixture(1, 0);
+    for (int i = 0; i < 80; i++) memmove(image + i * 2336, image + i * 2352 + 16, 2336);
+    CHECK(save(path, 24 * 2336));
+    CHECK(leftOutOf(path, "m2.img", "US", out, sizeof out) == 1);
+    CHECK(!strcmp(out, "m2.img: Cannot read SYSTEM.CNF from the ISO directory. The image is incomplete or malformed."));
+
+    /* Containers their reader refuses: its reason, after the file's name. */
+    memset(image, 0, sizeof image);
+    memcpy(image, "\0PBP", 4);
+    CHECK(save(path, 4096));
+    CHECK(leftOutOf(path, "bad.pbp", "US", out, sizeof out) == 1);
+    CHECK(!strcmp(out, "bad.pbp: the .pbp holds no PlayStation disc"));
+    memcpy(image, "MComprHD", 8);
+    CHECK(save(path, 4096));
+    CHECK(leftOutOf(path, "bad.chd", "US", out, sizeof out) == 1);
+    CHECK(!strncmp(out, "bad.chd: ", 9) && out[9] != '\0' && !strstr(out, "cd: "));
+
+    /* A .pbp with one disc the game can use is not left out; with none, it is, once. */
+    CHECK(pbpOfTwo(path));
+    CHECK(leftOutOf(path, "two.pbp", "US", out, sizeof out) == 0 && out[0] == '\0');
+    CHECK(leftOutOf(path, "two.pbp", "JP", out, sizeof out) == 1);
+    CHECK(!strncmp(out, "two.pbp: No Xenogears disc identity", 35) && !strstr(out, "\n"));
+
+    CHECK(SDL_RemovePath(path) && SDL_RemovePath(dir));
+    snprintf(dir, sizeof dir, "%s/given", root); CHECK(SDL_RemovePath(dir));
+    return 0;
+}
+#endif
 
 /* The drive's functions swap.c would want (not used here). */
 int cdChangeDisc(const char* p) { (void)p; return 1; }
@@ -363,6 +580,12 @@ int main(int argc, char** argv) {
     for (size_t i = 0; i < sizeof hiddenPaths / sizeof hiddenPaths[0]; i++) {
         snprintf(path, sizeof path, "%s/%s", root, hiddenPaths[i]); CHECK(SDL_RemovePath(path));
     }
+
+    /* The images an app was given as descriptors, told to the player when none is of use. */
+    if (leftOutListChecks() != 0) return 1;
+#ifdef __linux__
+    if (leftOutFileChecks(root) != 0) return 1;
+#endif
 
     /* Discovery near a path: its folder, the one above it, the folders in them. */
     snprintf(path, sizeof path, "%s/images/us1/gone.cue", root);

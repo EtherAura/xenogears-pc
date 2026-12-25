@@ -14,6 +14,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "grow.h"
+
 static char lastError[256];
 
 static int fail(const char* fmt, ...) {
@@ -330,10 +332,7 @@ typedef struct {
     int count, cap;
 } Animation;
 
-#define GROW(arr, count, cap)                                                   \
-    ((count) < (cap) || ((cap) = (cap) ? (cap) * 2 : 8,                         \
-                         (arr) = realloc((arr), (size_t)(cap) * sizeof(*(arr))), \
-                         (arr) != NULL))
+#define GROW(arr, count, cap) xgGrow((void**)&(arr), &(cap), sizeof(*(arr)), (count), 8)
 
 struct XgGltf {
     uint8_t* bin;

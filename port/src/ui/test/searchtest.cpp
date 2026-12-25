@@ -1,5 +1,6 @@
 // Exercise the production Search page without a GPU.
 #include "../options.cpp"
+#include "../browse_path.h"
 #include "../legend_input.h"
 #include "../settings_paging.h"
 #include "imgui_impl_sdl3.h"
@@ -41,7 +42,15 @@ LegendFamily searchTestLegendFamily();
 void startSearchTestKeyCapture(int button);
 void startSearchTestGamepadCapture(int button);
 bool searchTestBrowseFolder(int tag, const char* folder);
+std::string searchTestBrowseFrom(int tag, const char* start);
+std::string searchTestBrowseAs(int field, int tag, const char* start);
+std::string searchTestBrowserDir();
+std::vector<std::string> searchTestBrowserFiles();
+std::string searchTestExportKinds();
+std::string searchTestBrowsed(int tag);
 bool searchTestBrowserIdle();
+bool searchTestDialogEnds(int tag, const char* why);
+std::string searchTestDialogFailure(int tag);
 void finishSearchTestBrowse();
 }
 
@@ -551,6 +560,15 @@ void checkEscapeRepeatsAfterBind() {
     });
 }
 
+// The current folder, whole, its separator last.
+std::string currentFolder() {
+    char* current = SDL_GetCurrentDirectory();
+    expect(current != nullptr, "read the current folder");
+    const std::string folder = current ? current : "";
+    SDL_free(current);
+    return folder;
+}
+
 void checkHeldEscapeAfterBrowse() {
     withMenuWindow([](SDL_Window* window) {
         using namespace menu;
@@ -581,7 +599,8 @@ void checkHeldEscapeAfterBrowse() {
 
         constexpr int spritePacks = 906; // packsSection's sprite_packs folder field.
         const std::string original = settingsGet("sprite_packs");
-        expect(searchTestBrowseFolder(spritePacks, folder.c_str()), "request the sprite library picker in the fixture");
+        expect(searchTestBrowseFolder(spritePacks, (currentFolder() + folder).c_str()),
+               "request the sprite library picker in the fixture");
         expect(draw() == PACKS && modalOpen("Browse"), "Browse is open over Pack folders before Escape");
         auto drawFolders = [&] {
             const int section = draw();
@@ -614,6 +633,279 @@ void checkHeldEscapeAfterBrowse() {
         else settingsUnset("menu_mode");
         expect(SDL_RemovePath(folder.c_str()), "remove the Browse fixture folder");
     });
+}
+
+void expectPath(const std::string& got, const std::string& want, const std::string& description) {
+    if (got != want) printf("  \"%s\", not \"%s\"\n", got.c_str(), want.c_str());
+    expect(got == want, description.c_str());
+}
+
+void checkBrowseFromRelativeFolder() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const std::string here = currentFolder();
+        const std::string scratch = "ui-search-relative-" + std::to_string(SDL_GetTicksNS());
+        const std::string discs = scratch + "/discs", file = discs + "/disc1.cue";
+        const bool created = !here.empty() && SDL_CreateDirectory(discs.c_str()) && SDL_SaveFile(file.c_str(), "", 0);
+        expect(created, "create the relative Browse fixture");
+        if (!created) return;
+        const std::string current = here.substr(0, here.size() - 1);
+        const std::string above = std::filesystem::path(current).parent_path().string();
+
+        const char* mode = settingsGet("menu_mode");
+        const auto previousMode = mode ? std::optional<std::string>(mode) : std::nullopt;
+        settingsSet("menu_mode", "full");
+        resetSearchTestMenu();
+        auto draw = [&] { return searchTestToggleFrame(window); };
+        auto tap = [&](SDL_Scancode scancode, SDL_Keycode key) {
+            pushKey(window, scancode, key, true);
+            draw();
+            pushKey(window, scancode, key, false);
+            draw();
+        };
+        tap(SDL_SCANCODE_F1, SDLK_F1);
+        showSetupSection(PACKS);
+        expect(draw() == PACKS, "show Packs for the relative Browse");
+
+        constexpr int tag = 990; // no field's: a pick stays for searchTestBrowsed
+        auto open = [&](const std::string& start) {
+            const std::string dir = searchTestBrowseFrom(tag, start.c_str());
+            draw();
+            draw(); // the cursor on the first entry
+            expect(modalOpen("Browse"), "Browse is open for its start");
+            return dir;
+        };
+        auto close = [&] {
+            if (modalOpen("Browse")) tap(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE);
+            searchTestBrowsed(tag);
+            expect(!modalOpen("Browse") && searchTestBrowserIdle(), "Browse is closed and released");
+        };
+        auto check = [&](const std::string& start, const std::string& dir, const std::string& up, const std::string& what) {
+            expectPath(open(start), dir, "Browse starts at the whole path from " + what);
+            tap(SDL_SCANCODE_RETURN, SDLK_RETURN); // the first entry
+            expectPath(searchTestBrowserDir(), up, "'..' is the first entry and goes up from " + what);
+            close();
+            open(start);
+            tap(SDL_SCANCODE_BACKSPACE, SDLK_BACKSPACE);
+            expectPath(searchTestBrowserDir(), up, "Backspace goes up from " + what);
+            close();
+        };
+        check(discs, here + discs, here + scratch, "a relative folder");
+        check("./" + discs, here + discs, here + scratch, "a relative folder after ./");
+        check(file, here + discs, here + scratch, "a file in a relative folder");
+        check(".", current, above, "'.'");
+        check(scratch + "/..", current, above, "a folder and '..'");
+        check(here + discs, here + discs, here + scratch, "a whole path");
+        check(here + discs + "/", here + discs + "/", here + scratch, "a whole path ending in a slash");
+        check(here + discs + "/missing", here + discs, here + scratch, "a missing folder below a whole path");
+
+        // A file in the current folder, by its name alone.
+        std::error_code error;
+        std::filesystem::current_path(discs, error);
+        expect(!error, "enter the relative Browse fixture");
+        const std::string start = searchTestBrowseFrom(tag, "disc1.cue");
+        std::filesystem::current_path(current, error);
+        expect(!error, "leave the relative Browse fixture");
+        expectPath(start, here + discs, "Browse starts at the current folder from a file in it");
+        draw();
+        draw();
+        close();
+
+        open(discs);
+        tap(SDL_SCANCODE_UP, SDLK_UP); // from the first entry to the button above the list
+        tap(SDL_SCANCODE_RETURN, SDLK_RETURN);
+        expect(!modalOpen("Browse"), "'Use this folder' closes Browse");
+        expectPath(searchTestBrowsed(tag), here + discs, "'Use this folder' gives the whole path");
+        close();
+
+        finishSearchTestBrowse();
+        opt::opened(false);
+        resetSearchTestMenu();
+        if (previousMode) settingsSet("menu_mode", previousMode->c_str());
+        else settingsUnset("menu_mode");
+        expect(SDL_RemovePath(file.c_str()) && SDL_RemovePath(discs.c_str()) && SDL_RemovePath(scratch.c_str()),
+               "remove the relative Browse fixture");
+    });
+}
+
+// Memory cards is drawn only for the filter its Single save field gives Browse. It would import a pick
+// made for its own tag, so the browser opens over Packs with another.
+void checkSingleSaveBrowse() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const std::string here = currentFolder();
+        const std::string scratch = here + "ui-search-saves-" + std::to_string(SDL_GetTicksNS());
+        const char* const names[] = {"a.mcs", "B.MCS", "c.psx", "D.PSX", "e.mcd", "f.txt"};
+        bool created = !here.empty() && SDL_CreateDirectory(scratch.c_str());
+        for (const char* name : names) created = created && SDL_SaveFile((scratch + "/" + name).c_str(), "", 0);
+        expect(created, "create the single saves' Browse fixture");
+        if (!created) return;
+
+        const char* mode = settingsGet("menu_mode");
+        const auto previousMode = mode ? std::optional<std::string>(mode) : std::nullopt;
+        settingsSet("menu_mode", "full");
+        resetSearchTestMenu();
+        auto draw = [&] { return searchTestToggleFrame(window); };
+        auto tap = [&](SDL_Scancode scancode, SDL_Keycode key) {
+            pushKey(window, scancode, key, true);
+            draw();
+            pushKey(window, scancode, key, false);
+            draw();
+        };
+        tap(SDL_SCANCODE_F1, SDLK_F1);
+        showSetupSection(CARDS);
+        expect(draw() == CARDS, "show Memory cards for Single save's filter");
+        showSetupSection(PACKS);
+        expect(draw() == PACKS, "show Packs for the single saves' Browse");
+
+        constexpr int singleSave = 20; // cardsSection's Single save field.
+        constexpr int tag = 990;       // no field's: a pick stays for searchTestBrowsed
+        expectPath(searchTestBrowseAs(singleSave, tag, scratch.c_str()), scratch, "Browse starts at the single saves");
+        draw();
+        draw(); // the cursor on the first entry
+        expect(modalOpen("Browse"), "Browse is open for the single saves");
+        const std::vector<std::string> files = searchTestBrowserFiles();
+        std::string listed;
+        for (const std::string& file : files) listed += (listed.empty() ? "" : " ") + file;
+        expectPath(listed, "a.mcs B.MCS c.psx D.PSX", "Single save's Browse lists the .mcs and .psx files");
+
+        const auto save = std::find(files.begin(), files.end(), "c.psx");
+        if (save != files.end()) { // else the keys would reach "System dialog..." below the list
+            for (auto file = files.begin(); file <= save; ++file) tap(SDL_SCANCODE_DOWN, SDLK_DOWN); // from ".."
+            tap(SDL_SCANCODE_RETURN, SDLK_RETURN);
+        }
+        expect(!modalOpen("Browse"), "choosing c.psx closes Browse");
+        expectPath(searchTestBrowsed(tag), scratch + "/c.psx", "choosing c.psx gives its whole path");
+        expectPath(searchTestBrowsed(tag), "", "c.psx is given once");
+        expectPath(searchTestExportKinds(), "mcs", "Export to... offers .mcs alone");
+
+        if (modalOpen("Browse")) tap(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE);
+        expect(!modalOpen("Browse") && searchTestBrowserIdle(), "the single saves' Browse is closed and released");
+        finishSearchTestBrowse();
+        opt::opened(false);
+        resetSearchTestMenu();
+        if (previousMode) settingsSet("menu_mode", previousMode->c_str());
+        else settingsUnset("menu_mode");
+        bool removed = true;
+        for (const char* name : names) removed &= SDL_RemovePath((scratch + "/" + name).c_str());
+        expect(removed && SDL_RemovePath(scratch.c_str()), "remove the single saves' Browse fixture");
+    });
+}
+
+// A desktop dialog that cannot open says why at its row, until a picker starts again. No desktop dialog opens here.
+void checkFailedDialog() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const char* mode = settingsGet("menu_mode");
+        const auto previousMode = mode ? std::optional<std::string>(mode) : std::nullopt;
+        settingsSet("menu_mode", "full");
+        resetSearchTestMenu();
+        auto draw = [&] { return searchTestToggleFrame(window); };
+        auto tap = [&](SDL_Scancode scancode, SDL_Keycode key) {
+            pushKey(window, scancode, key, true);
+            draw();
+            pushKey(window, scancode, key, false);
+            draw();
+        };
+        tap(SDL_SCANCODE_F1, SDLK_F1);
+        showSetupSection(PACKS);
+        opt::openCategory(PACKS, "Pack folders");
+        draw();
+        expect(draw() == PACKS && opt::inSubmenu(PACKS), "show Pack folders for the failed dialog");
+        ImGuiWindow* pane = GImGui->NavWindow;
+        expect(pane && pane->ParentWindow, "Pack folders has focus for the failed dialog");
+        if (!pane) return;
+        auto height = [&] { // The page's: a window has the size of the rows its last frame drew.
+            draw();
+            draw();
+            return pane->ContentSize.y;
+        };
+
+        constexpr int spritePacks = 906, glyphPacks = 907; // packsSection's folder fields.
+        const char* const why = "No dialog driver (fixture)";
+        const std::string original = settingsGet("sprite_packs");
+        const float before = height();
+
+        expect(searchTestDialogEnds(spritePacks, nullptr), "cancel the sprite library's dialog");
+        expectPath(searchTestDialogFailure(spritePacks), "", "a cancelled dialog leaves no text");
+        expect(height() == before, "a cancelled dialog leaves Pack folders as it was");
+
+        expect(searchTestDialogEnds(spritePacks, why), "fail the sprite library's dialog");
+        const char* value = settingsGet("sprite_packs");
+        expect(searchTestBrowserIdle() && value && value == original,
+               "a failed dialog frees the picker and keeps sprite_packs");
+        expect(height() > before, "a failed dialog adds its line to Pack folders");
+        expectPath(searchTestDialogFailure(spritePacks), why, "the failed dialog's row has SDL's reason");
+        expectPath(searchTestDialogFailure(glyphPacks), "", "another row has no reason");
+
+        expect(searchTestBrowseFolder(spritePacks, currentFolder().c_str()), "Browse again after the failed dialog");
+        expectPath(searchTestDialogFailure(spritePacks), "", "the next Browse clears the reason");
+        draw();
+        expect(modalOpen("Browse"), "Browse is open after the failed dialog");
+        tap(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE);
+        expect(!modalOpen("Browse") && searchTestBrowserIdle(), "Browse after the failed dialog is closed and released");
+        expect(height() == before, "Pack folders has its old height after the next Browse");
+
+        // Memory cards: Single save's own field, and Export to..., which has the desktop's dialog alone.
+        showSetupSection(CARDS);
+        draw();
+        expect(draw() == CARDS, "show Memory cards for the failed dialog");
+        pane = GImGui->NavWindow;
+        constexpr int singleSave = 20, exportTo = 21;
+        for (int tag : {singleSave, exportTo}) {
+            const std::string name = tag == singleSave ? "Single save's Browse" : "Export to...";
+            expect(searchTestDialogEnds(tag, nullptr), ("cancel the dialog of " + name).c_str());
+            const float cards = height();
+            expect(searchTestDialogEnds(tag, why), ("fail the dialog of " + name).c_str());
+            expectPath(searchTestDialogFailure(tag), why, "SDL's reason is kept for " + name);
+            expect(height() > cards, ("Memory cards shows the reason for " + name).c_str());
+        }
+
+        finishSearchTestBrowse();
+        opt::opened(false);
+        resetSearchTestMenu();
+        if (previousMode) settingsSet("menu_mode", previousMode->c_str());
+        else settingsUnset("menu_mode");
+    });
+}
+
+// Both systems' rules, whichever the test runs on.
+void checkBrowseDotParts() {
+    const struct { bool windows; const char *path, *want; } cases[] = {
+        {false, "/", "/"},
+        {false, "/a/b", "/a/b"},
+        {false, "/a//b/", "/a//b/"},
+        {false, "/a/.", "/a"},
+        {false, "/a/./b/", "/a/b/"},
+        {false, "/a/b/..", "/a"},
+        {false, "/a/b/../", "/a/"},
+        {false, "/a//../b", "/b"},
+        {false, "/a/..", "/"},
+        {false, "/../../a", "/a"},
+        {false, "/..", "/"},
+        {false, "/a/..x/.b/a.b/...", "/a/..x/.b/a.b/..."},
+        {false, "/a/..x/../y..", "/a/y.."},
+        {false, "/a/b\\..", "/a/b\\.."},
+        {false, "/a/b\\c/..", "/a"},
+        {false, "a/..", "a/.."},
+        {false, "", ""},
+        {true, "C:\\", "C:\\"},
+        {true, "C:\\a\\b\\", "C:\\a\\b\\"},
+        {true, "C:\\a\\b\\..", "C:\\a"},
+        {true, "C:\\a\\./b/../c", "C:\\a\\c"},
+        {true, "C:\\a\\..", "C:\\"},
+        {true, "C:/..\\..\\a", "C:/a"},
+        {true, "C:\\..x\\a.b", "C:\\..x\\a.b"},
+        {true, "C:a\\..", "C:a\\.."},
+        {true, "\\\\server\\share", "\\\\server\\share"},
+        {true, "\\\\server\\share\\a\\..", "\\\\server\\share\\"},
+        {true, "\\\\server\\share\\..\\..\\a", "\\\\server\\share\\a"},
+        {true, "//server/share/a/./b", "//server/share/a/b"},
+    };
+    for (const auto& c : cases) {
+        expectPath(menu::withoutDotParts(c.path, c.windows), c.want,
+                   std::string("dot parts of ") + (c.windows ? "Windows " : "") + "\"" + c.path + "\"");
+    }
 }
 
 void checkEnterRepeatsAfterBind() {
@@ -2211,6 +2503,13 @@ struct MovieCombo {
 
 MovieCombo* movieCombo;
 
+struct RecommendedCombo {
+    int rows = 0;
+    std::string preview;
+};
+
+RecommendedCombo* recommendedCombo;
+
 struct ProfileCombo {
     std::string preview;
     ImVec2 center{};
@@ -2641,6 +2940,161 @@ void checkMovieShader() {
     const MovieCombo next = drawMovieCombo();
     expect(next.rows == 1 && next.preview == "None", "##movie_shader next previews None");
 }
+
+// What the settings keep for each preset: the changed parameters of those not in use, and which take the PS1's
+// resolution. Without a device no preset loads, but the settings change as they do with one.
+void checkPresetLists() {
+    const auto put = [](const char* key, const char* value) {
+        if (value) settingsSet(key, value);
+        else settingsUnset(key);
+    };
+    const auto setting = [](const char* key) {
+        const char* value = settingsGet(key);
+        return std::string(value ? value : "(unset)");
+    };
+    std::vector<std::pair<const char*, std::optional<std::string>>> saved;
+    for (const char* key : {"present_shader", "present_shader_params", "present_shader_preset_params",
+                            "present_shader_native"}) {
+        const char* value = settingsGet(key);
+        saved.emplace_back(key, value ? std::optional<std::string>(value) : std::nullopt);
+    }
+    const char* chosenPath = shaderChainPath();
+    shaderChainEdit(0);
+    const int previousChain = chosenPath != shaderChainPath(); // Each chain holds its path in its own buffer.
+    const std::string previousPath = shaderChainPath();
+    const int previousNative = shaderChainNative();
+
+    const struct {
+        const char *name, *from, *params, *kept, *to, *newParams, *newKept;
+    } changes[] = {
+        {"another preset: the old one's parameters go in the list, the new one's come out, the others stay",
+         "a.slangp", "glow=0.5;tint=2", "x.slangp>mask=1|b.slangp>glow=2;curve=1|y.slangp>mask=3",
+         "b.slangp", "glow=2;curve=1", "x.slangp>mask=1|y.slangp>mask=3|a.slangp>glow=0.5;tint=2"},
+        {"another preset without an entry, no list yet: it starts without parameters",
+         "a.slangp", "glow=0.5", nullptr, "b.slangp", "", "a.slangp>glow=0.5"},
+        {"a preset without changed parameters gets no entry",
+         "a.slangp", "", "x.slangp>mask=1|b.slangp>glow=2|y.slangp>mask=3",
+         "b.slangp", "glow=2", "x.slangp>mask=1|y.slangp>mask=3"},
+        {"the same path again changes nothing",
+         "a.slangp", "glow=0.5", "x.slangp>mask=1|y.slangp>mask=3",
+         "a.slangp", "glow=0.5", "x.slangp>mask=1|y.slangp>mask=3"},
+        {"no preset: the old one's parameters are kept",
+         "a.slangp", "glow=0.5", "x.slangp>mask=1", "", "", "x.slangp>mask=1|a.slangp>glow=0.5"},
+        {"from no preset back: the parameters kept come out",
+         "", "", "x.slangp>mask=1|a.slangp>glow=0.5", "a.slangp", "glow=0.5", "x.slangp>mask=1"},
+        {"a path holding '>' is kept whole",
+         "looks>old/a.slangp", "glow=0.5", "x.slangp>mask=1",
+         "b.slangp", "", "x.slangp>mask=1|looks>old/a.slangp>glow=0.5"},
+        {"a path holding '>' has its parameters back",
+         "b.slangp", "", "looks>old/a.slangp>glow=0.5|x.slangp>mask=1",
+         "looks>old/a.slangp", "glow=0.5", "x.slangp>mask=1"},
+        {"a path holding '>' is not taken for its part before the first '>'",
+         "b.slangp", "", "looks>old/a.slangp>glow=0.5|x.slangp>mask=1",
+         "looks", "", "looks>old/a.slangp>glow=0.5|x.slangp>mask=1"},
+        {"a path holding '|' is not kept, the others stay",
+         "a|b.slangp", "glow=0.5", "x.slangp>mask=1|y.slangp>mask=3",
+         "c.slangp", "", "x.slangp>mask=1|y.slangp>mask=3"},
+        {"paths that begin or end like the old and the new one keep their entries",
+         "a.slangp", "glow=0.5", "my-a.slangp>mask=1|a.slangp.old>mask=2|my-b.slangp>mask=3|b.slangp.old>mask=4",
+         "b.slangp", "",
+         "my-a.slangp>mask=1|a.slangp.old>mask=2|my-b.slangp>mask=3|b.slangp.old>mask=4|a.slangp>glow=0.5"},
+    };
+    for (const auto& c : changes) {
+        put("present_shader", c.from);
+        put("present_shader_params", c.params);
+        put("present_shader_preset_params", c.kept);
+        shaderChainSetPath(c.to);
+        const std::string path = setting("present_shader"), params = setting("present_shader_params"),
+                          kept = setting("present_shader_preset_params");
+        const std::string description = std::string("preset parameters, ") + c.name + " (preset: " + path +
+                                        ", parameters: " + params + ", kept: " + kept + ")";
+        expect(path == c.to && params == c.newParams && kept == c.newKept, description.c_str());
+    }
+
+    const struct {
+        const char *name, *path, *list;
+        std::vector<int> choices;
+        const char* newList;
+    } natives[] = {
+        {"on adds the path", "a.slangp", "x.slangp|y.slangp", {1}, "x.slangp|y.slangp|a.slangp"},
+        {"on starts the list", "a.slangp", nullptr, {1}, "a.slangp"},
+        {"on twice adds the path once", "a.slangp", "x.slangp|y.slangp", {1, 1}, "x.slangp|y.slangp|a.slangp"},
+        {"off takes out the first entry", "a.slangp", "a.slangp|x.slangp|y.slangp", {0}, "x.slangp|y.slangp"},
+        {"off takes out a middle entry", "a.slangp", "x.slangp|a.slangp|y.slangp", {0}, "x.slangp|y.slangp"},
+        {"off takes out the last entry", "a.slangp", "x.slangp|y.slangp|a.slangp", {0}, "x.slangp|y.slangp"},
+        {"off takes out the only entry", "a.slangp", "a.slangp", {0}, ""},
+        {"on adds a path others begin or end like", "a.slangp", "my-a.slangp|a.slangp.old", {1},
+         "my-a.slangp|a.slangp.old|a.slangp"},
+        {"off leaves the paths that begin or end like it", "a.slangp", "my-a.slangp|a.slangp.old", {0},
+         "my-a.slangp|a.slangp.old"},
+        {"off takes out the path itself, not those before it that begin or end like it", "a.slangp",
+         "my-a.slangp|a.slangp.old|a.slangp", {0}, "my-a.slangp|a.slangp.old"},
+        {"on leaves the list alone for a path holding '|'", "a|b.slangp", "x.slangp|y.slangp", {1},
+         "x.slangp|y.slangp"},
+        {"off leaves the list alone for a path holding '|'", "a|b.slangp", "x.slangp|a|b.slangp|y.slangp", {0},
+         "x.slangp|a|b.slangp|y.slangp"},
+    };
+    for (const auto& c : natives) {
+        shaderChainSetPath(c.path);
+        put("present_shader_native", c.list);
+        for (int on : c.choices) shaderChainSetNative(on);
+        const std::string list = setting("present_shader_native");
+        const std::string description = std::string("PS1 resolution, ") + c.name + " (list: " + list + ")";
+        expect(list == c.newList, description.c_str());
+    }
+
+    shaderChainSetPath("a.slangp"); // The chain's own choice changes only with a path the list can hold.
+    shaderChainSetNative(previousNative);
+    shaderChainSetPath(previousPath.c_str());
+    for (const auto& [key, value] : saved) put(key, value ? value->c_str() : nullptr);
+    shaderChainEdit(previousChain);
+}
+
+// Without a device no preset loads: Recommended then has none in use, whatever the file's name.
+void checkRecommendedUnloaded() {
+    const std::string folder = "build/ui-search-shaders-" + std::to_string(SDL_GetTicksNS());
+    const std::string file = folder + "/crt-geom.slangp";
+    std::error_code error;
+    const bool created = std::filesystem::create_directories(folder, error);
+    SDL_IOStream* stream = created ? SDL_IOFromFile(file.c_str(), "wb") : nullptr;
+    expect(stream && SDL_CloseIO(stream), "create the Recommended fixture preset");
+
+    std::vector<std::pair<const char*, std::optional<std::string>>> saved;
+    for (const char* key : {"present_shader_dir", "present_shader", "present_shader_params", "present_shader_preset_params"}) {
+        const char* value = settingsGet(key);
+        saved.emplace_back(key, value ? std::optional<std::string>(value) : std::nullopt);
+    }
+    shaderChainEdit(0);
+    const std::string previousPath = shaderChainPath();
+    settingsSet("present_shader_dir", folder.c_str());
+    compilerAvailable = 1;
+
+    const std::pair<const char*, std::string> cases[] = {
+        {"a preset that did not load", file},
+        {"a preset whose folder is gone", folder + "/gone/crt-geom.slangp"},
+        {"no shader", ""},
+    };
+    for (const auto& [name, path] : cases) {
+        shaderChainEdit(0);
+        shaderChainSetPath(path.c_str());
+        RecommendedCombo combo;
+        recommendedCombo = &combo;
+        drawShaderRows();
+        recommendedCombo = nullptr;
+        const std::string description = std::string("##shader_recommended previews None chosen with ") + name +
+                                        " (rows: " + std::to_string(combo.rows) + ", preview: " + combo.preview + ")";
+        expect(combo.rows == 1 && combo.preview == "None chosen", description.c_str());
+    }
+
+    shaderChainEdit(0);
+    shaderChainSetPath(previousPath.c_str());
+    for (const auto& [key, value] : saved) {
+        if (value) settingsSet(key, value->c_str());
+        else settingsUnset(key);
+    }
+    expect(SDL_RemovePath(file.c_str()) && SDL_RemovePath(folder.c_str()), "remove the Recommended fixture folder");
+    drawShaderRows(); // The rows read the earlier folder again and leave the movies' chain chosen, as before.
+}
 #endif
 
 void checkCategoryStepping() {
@@ -3022,7 +3476,8 @@ extern "C" char* __wrap_enginePackDir(const char*, char* out, unsigned long size
 
 // Wrap the C++ skin entry points by their Linux linker symbols. Only the
 // scripted Movie shader combo bypasses the real widgets. The profile probe
-// records labels and positions so it can click the real widgets.
+// records labels and positions so it can click the real widgets. The
+// Recommended probe records its row's preview.
 extern "C" bool __real__ZN4skin10beginComboEPKcS1_if(const char*, const char*, ImGuiComboFlags, float);
 extern "C" bool __wrap__ZN4skin10beginComboEPKcS1_if(const char* id, const char* preview,
                                                    ImGuiComboFlags flags, float width) {
@@ -3033,6 +3488,10 @@ extern "C" bool __wrap__ZN4skin10beginComboEPKcS1_if(const char* id, const char*
         observingProfileItems = open;
         if (!open) profileCombo->center = GImGui->LastItemData.Rect.GetCenter();
         return open;
+    }
+    if (recommendedCombo && strcmp(id, "##shader_recommended") == 0) {
+        ++recommendedCombo->rows;
+        recommendedCombo->preview = preview;
     }
     if (!movieCombo || strcmp(id, "##movie_shader") != 0)
         return __real__ZN4skin10beginComboEPKcS1_if(id, preview, flags, width);
@@ -3289,6 +3748,10 @@ int main(int argc, char** argv) {
     if (!movieOnly) {
         checkEscapeRepeatsAfterBind();
         checkHeldEscapeAfterBrowse();
+        checkBrowseFromRelativeFolder();
+        checkSingleSaveBrowse();
+        checkFailedDialog();
+        checkBrowseDotParts();
         checkHeldBackAfterReset();
         checkEnterRepeatsAfterBind();
         checkEnterReleaseDuringBind();
@@ -3316,12 +3779,18 @@ int main(int argc, char** argv) {
     }
     // Run after Search so the scripted settings and shader state cannot affect its probes.
     checkMovieShader();
+    checkPresetLists();
+    checkRecommendedUnloaded();
     if (!movieOnly) checkMenuReopen();
 #else
     (void)argc;
     (void)argv;
     checkEscapeRepeatsAfterBind();
     checkHeldEscapeAfterBrowse();
+    checkBrowseFromRelativeFolder();
+    checkSingleSaveBrowse();
+    checkFailedDialog();
+    checkBrowseDotParts();
     checkHeldBackAfterReset();
     checkEnterRepeatsAfterBind();
     checkEnterReleaseDuringBind();

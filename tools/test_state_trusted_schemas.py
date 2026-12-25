@@ -408,6 +408,43 @@ def check_admit(tmp: Path):
     check(error is not None and "different release" in str(error.code) and canonical.is_dir()
           and not staged.exists(), f"stage-draft refuses a canonical folder of another release ({error})")
 
+    # stage_draft refuses a draft's canonical manifest it cannot read with read_manifest's message after the tag, and
+    # leaves the corpus where it is.
+    def result(action):
+        """What action() returns, or the exception it raised."""
+        try:
+            return action()
+        except Exception as error:
+            return error
+
+    def with_change(change):
+        """The canonical manifest's text after change."""
+        manifest = json.loads((canonical / "manifest.json").read_text())
+        change(manifest)
+        return json.dumps(manifest)
+
+    for what, said, text in (
+        ("that is not JSON", "Expecting value", lambda: "not json"),
+        ("with a null configuration", "configuration us-original is not an object",
+         lambda: with_change(lambda m: m["configs"].update({"us-original": None}))),
+        ("with a number for a case", "a case is not an object", lambda: with_change(lambda m: m["cases"].append(7))),
+        ("whose case has a number for dir", "case title's dir is not a string",
+         lambda: with_change(lambda m: m["cases"][0].update(dir=7))),
+    ):
+        fresh(canonical)
+        (canonical / "manifest.json").write_text(text())
+        manifest_bytes = (canonical / "manifest.json").read_bytes()
+        unread = result(lambda: corpus_tool.read_manifest(canonical))
+        check(isinstance(unread, corpus_tool.CorpusError) and said in str(unread),
+              f"read_manifest refuses a manifest {what} ({unread!r})")
+        fake = Published(assets(), draft=True)
+        error = result(lambda: calling(fake, lambda: ts.stage_draft(TAG)))
+        check(isinstance(error, SystemExit) and error.code == f"{TAG}: {unread}",
+              f"stage-draft refuses a manifest {what} with a SystemExit naming the tag and the error ({error!r})")
+        check(list(corpora.iterdir()) == [canonical] and canonical.is_dir()
+              and (canonical / "manifest.json").read_bytes() == manifest_bytes,
+              f"stage-draft leaves the corpus canonical and unchanged after refusing a manifest {what}")
+
     # admit, the good path.
     fresh(staged)
     fake = Published(assets())

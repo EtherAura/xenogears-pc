@@ -636,6 +636,16 @@ xg_port_test(netplay_packettest src/system/test/netplay_packettest.c PORT src/sy
 # --netplay host's terms from the arguments (system/netplay.c whole): a value the packet would wrap is refused.
 xg_port_test(netplayargstest src/system/test/netplayargstest.c GC PORT src/system/netplay_core.c src/system/net.c
     src/system/settings.c src/system/minigame.c LIBS SDL3::SDL3 $<$<BOOL:${WIN32}>:ws2_32>)
+# How a menu session's handshake ends (system/netplay.c whole): the line, the BYE, the thread and the socket let go
+# once each; all of them the test's own.
+xg_port_test(netplaymenutest src/system/test/netplaymenutest.c GC PORT src/system/netplay_core.c src/system/net.c
+    src/system/settings.c src/system/minigame.c LIBS SDL3::SDL3 $<$<BOOL:${WIN32}>:ws2_32>)
+# How a session that has begun ends (system/netplay.c whole): the end both players are told, and where the game goes
+# after it. The protocol and the game around it are the test's own.
+xg_port_test(netplayendtest src/system/test/netplayendtest.c GC PORT src/system/settings.c LIBS SDL3::SDL3)
+# How a session is held to real time (system/netplay.c whole): which vblanks wait and how long, and a stall taken out
+# of the count. Both clocks are the test's own.
+xg_port_test(netplaypacetest src/system/test/netplaypacetest.c GC LIBS SDL3::SDL3)
 # The netplay menu's saved port and input delay clamped at load (system/netplay_settings.c).
 xg_port_test(netplay_settingstest src/system/test/netplay_settingstest.c PORT src/system/netplay_settings.c)
 # The online roster lobby's proposal check (system/netplay_launch.c whole, xg-8dmmf): a refusal's text cleared by
@@ -652,7 +662,6 @@ xg_port_test(mdec_pressworldtest src/mdec/test/pressworldtest.c PORT src/mdec/li
 xg_port_test(state_codectest src/system/test/statecodectest.c GC
     PORT src/system/statecodec.c src/system/libc.c LIBS SDL3::SDL3)
 xg_port_test(stateharnesstest src/system/test/stateharnesstest.c)
-xg_port_test(staterequesttest src/system/test/staterequesttest.c GC LIBS SDL3::SDL3)
 # The interrupt side's and SPU's world (system/world.c) against stub parts: create, destroy, allocation failures.
 xg_port_test(system_hwworldparts src/system/test/hwworldparts.c PORT src/system/world.c)
 # LIBAPI's BIOS events (system/libapi.c, included) against stub hw calls: descriptors, delivery, TestEvent, pending.
@@ -893,6 +902,11 @@ target_compile_definitions(fieldmoviesound_code PRIVATE
 xg_port_test(fieldmoviesoundcursortest src/game/field/test/fieldmoviesoundcursortest.c
     $<TARGET_OBJECTS:fieldaction_code> $<TARGET_OBJECTS:fieldmoviesound_code>
     GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie>)
+# Save state and restart requests (savestate.c, included): what waits, what is refused, where the game parks. The
+# game's own soft reset runs for a restart asked for while the game still boots (xg-eifpv).
+xg_gameplay_code(softreboot_code "${XG_GAME_ROOT}/src/main/kernel.c" "${XG_GAME_ROOT}/src/main/sound.c")
+xg_port_test(staterequesttest src/system/test/staterequesttest.c $<TARGET_OBJECTS:softreboot_code>
+    GC OPTIONS -fno-pie LINK_OPTIONS $<$<NOT:$<BOOL:${WIN32}>>:-no-pie> LIBS SDL3::SDL3)
 # The sprite arena's clear on the PC (shape_transfer.c) leaves a freed arena alone (xg-ux8up): the real file,
 # with the heap and the state's typed ranges recorded.
 xg_gameplay_code(shapetransfer_code "${XG_GAME_ROOT}/src/main/shape_transfer.c")
@@ -1889,6 +1903,11 @@ xg_port_test(gametext_namestest src/system/test/gametext_namestest.c PORT src/sy
 xg_port_test(gametext_windowtest src/system/test/gametext_windowtest.c GC PORT src/system/gametext_font.c
     src/system/gametext_disc.c src/system/gametext_pack.c src/system/gametext_names.c src/extras/gallery_refs.c
     src/cd/verify.c ${XG_DISC_PORT} src/system/settings.c LIBS SDL3::SDL3)
+# Which of the other release's discs are its own, unpatched, while their files change (system/gametext.c, included
+# whole) on made-up images, no disc. ELF hosts only, as gametext_windowtest.
+xg_port_test(gametext_releasetest src/system/test/gametext_releasetest.c GC PORT src/system/gametext_font.c
+    src/system/gametext_disc.c src/system/gametext_pack.c src/system/gametext_names.c src/extras/gallery_refs.c
+    src/cd/verify.c ${XG_DISC_PORT} src/system/settings.c LIBS SDL3::SDL3)
 # Which button symbols a text types show the player's button (game/main/dialog_buttons.c, included whole) on made-up
 # codes and strings, no disc.
 xg_port_test(dialogbuttonstest src/system/test/dialogbuttonstest.c GC)
@@ -2342,8 +2361,12 @@ if(WIN32)
     else()
         set(xg_win_image -Wl,--image-base,0x400000 -Wl,--disable-dynamicbase -Wl,--disable-high-entropy-va)
     endif()
-    target_link_options(xenogears PRIVATE ${xg_win_image} -Wl,--stack,0x800000 -static
-        "-Wl,-Map,$<TARGET_FILE:xenogears>.map")
+    # Sections start at multiples of 8 KB, not 4: ld puts the first one that far into the image, and the
+    # headers before it hold a line for each section, two for each module of each engine and release. 4 KB
+    # has room for 91 (one release's engines have 88, both releases' 166), and past that Windows does not
+    # start the file, though Wine does. payload_pe.py refuses a file without the room.
+    target_link_options(xenogears PRIVATE ${xg_win_image} -Wl,--section-alignment,0x2000
+        -Wl,--stack,0x800000 -static "-Wl,-Map,$<TARGET_FILE:xenogears>.map")
     # A GUI program (-mwindows): a start from Explorer or the Start menu opens no console window
     # beside the game (xg-l5p4). A start from a terminal still logs there:
     # main() attaches to its console (system/win32.c win32AttachConsole).

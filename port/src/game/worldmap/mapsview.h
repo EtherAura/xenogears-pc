@@ -22,13 +22,13 @@
  * for a new game) at story progress `progress` (field variable 0: it picks
  * the configuration, initWorldMap), as worldmapEntryPoint and
  * worldmapMode0_update set it up, without the fade-in, music, the party and
- * the tasks. Negative progress -8..-15 selects the special configurations
- * directly through those world modes. 1 when set up. */
+ * the tasks. Negative progress -8..-18 selects the special configurations
+ * directly through those world modes (mapsview_modes.h). 1 when set up. */
 s32 mapsWorldStart(s32 progress);
 
 /* The story progress values from which each configuration of the walking
  * world map is used (initWorldMap's table): out[k] for configuration k;
- * followed by -8..-15 for the directly selected special configurations;
+ * followed by -8..-18 for the directly selected special configurations;
  * returns how many. */
 s32 mapsWorldStages(s32* out, s32 max);
 
@@ -42,7 +42,8 @@ typedef struct {
 } MapsWorldView;
 void mapsWorldView(MapsWorldView* out);
 
-/* Landmark i: its place (world units), whether hidden; 0 past the last. */
+/* Landmark i: its place (world units, x and z wrapped into the map), whether
+ * hidden; 0 past the last. */
 s32 mapsWorldModel(s32 i, s32* x, s32* y, s32* z, s32* hidden);
 /* Exit area i of table t: rectangle (world x, z, width, depth), destination
  * field (with the game's flags), type; 0 past the last. */

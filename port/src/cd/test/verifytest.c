@@ -74,6 +74,43 @@ static int save(const char* path) {
     int ok = fwrite(image, 1, sizeof image, f) == sizeof image;
     return fclose(f) == 0 && ok;
 }
+/* A .pbp of the US discs 1 and 2 (container.c has the layout): a PSTITLEIMG000000 of two discs, each a PSISOIMG0000
+ * of one data track, the fixture's 80 sectors as 5 blocks of 16 stored whole. Leaves the image as disc 2's. */
+static int savePbp(const char* path) {
+    enum { PSAR = 0x10000, FIRST = 0x8000, EACH = 0x130000, BLOCK = 16 * 2352, BYTES = PSAR + FIRST + 2 * EACH };
+    static const uint8_t sync[12] = {0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0};
+    static const uint8_t toc[4][10] = {
+        {0x41, 0, 0xA0, 0, 0, 0, 0, 0x01, 0x20, 0x00}, /* the first track: 1 */
+        {0x41, 0, 0xA1, 0, 0, 0, 0, 0x01, 0x00, 0x00}, /* the last: 1 */
+        {0x41, 0, 0xA2, 0, 0, 0, 0, 0x00, 0x03, 0x05}, /* the lead-out: 00:03:05, LBA 80 */
+        {0x41, 0, 0x01, 0, 0, 0, 0, 0x00, 0x02, 0x00}, /* track 1, data: 00:02:00, LBA 0 */
+    };
+    uint8_t* file = calloc(1, BYTES);
+    if (!file)
+        return 0;
+    memcpy(file, "\0PBP", 4);
+    file[6] = 1;
+    for (int i = 0; i < 8; i++)
+        put32(file + 8 + 4 * i, i < 7 ? 0x28 : PSAR);
+    uint8_t* title = file + PSAR;
+    memcpy(title, "PSTITLEIMG000000", 16);
+    for (int d = 0; d < 2; d++) {
+        uint8_t* iso = title + FIRST + d * EACH;
+        put32(title + 0x200 + 4 * d, FIRST + d * EACH);
+        memcpy(iso, "PSISOIMG0000", 12);
+        memcpy(iso + 0x800, toc, sizeof toc);
+        for (int b = 0; b < 5; b++) {
+            put32(iso + 0x4000 + 32 * b, b * BLOCK);
+            put32(iso + 0x4000 + 32 * b + 4, BLOCK);
+        }
+        fixture(1 + d, 0);
+        memcpy(image, sync, sizeof sync); /* the reader looks for it in a disc's first sector */
+        memcpy(iso + 0x100000, image, sizeof image);
+    }
+    int ok = SDL_SaveFile(path, file, BYTES);
+    free(file);
+    return ok;
+}
 static int textIndex(const char* path, CdImageInfo* info, char* why, size_t size) {
     uint8_t table[CD_FILE_TABLE_BYTES], dirs[CD_DIRECTORY_BYTES];
     CdDisc* disc = discOpen(path);
@@ -763,6 +800,42 @@ int main(int argc, char** argv) {
             snprintf(found, sizeof found, "%s/%s", dir, folders[i]);
             CHECK(SDL_RemovePath(found));
         }
+    }
+    /* A .pbp of both discs as the other disc (takeOtherOf): the disc in it that is the pair of the one in the drive,
+     * chosen in the menu and again at the next start, whose disc2 is the .pbp's own path. Its folder is one the search
+     * beside us1.bin does not reach (that looks one folder down, not two). */
+    {
+        char pbpFolders[2][1100], both[1200], bothSecond[1210], absent[1200];
+        snprintf(pbpFolders[0], sizeof pbpFolders[0], "%s/pbp", dir);
+        snprintf(pbpFolders[1], sizeof pbpFolders[1], "%s/pbp/both", dir);
+        CHECK(SDL_CreateDirectory(pbpFolders[0]) && SDL_CreateDirectory(pbpFolders[1]));
+        snprintf(both, sizeof both, "%s/both.pbp", pbpFolders[1]);
+        snprintf(bothSecond, sizeof bothSecond, "%s#2", both);
+        CHECK(savePbp(both));
+        settingsSet("disc2", ""); /* (XG_DISC2 no longer counts after it) */
+        cdSwapInit(paths[0]);
+        CHECK(cdSwapPath(1) == NULL || strcmp(cdSwapPath(1), bothSecond)); /* out of the search's reach */
+        cdSwapInit(both); /* started on the .pbp: its other disc, both ways */
+        CHECK(cdSwapPath(1) != NULL && !strcmp(cdSwapPath(1), bothSecond) && cdSwapOtherNumber() == 2);
+        cdSwapInit(bothSecond);
+        CHECK(cdSwapPath(1) != NULL && !strcmp(cdSwapPath(1), both) && cdSwapOtherNumber() == 1);
+        snprintf(absent, sizeof absent, "%s/absent.bin", pbpFolders[1]); /* (its folder counts, not the file) */
+        CHECK(cdFindImageBeside(absent, "US", 2, found, sizeof found) && !strcmp(found, bothSecond));
+        settingsSet("disc2", bothSecond);
+        cdSwapInit(paths[0]); /* disc2 naming the disc in it */
+        CHECK(cdSwapPath(1) != NULL && !strcmp(cdSwapPath(1), bothSecond) && cdSwapOtherNumber() == 2);
+        settingsSet("disc2", "");
+        cdSwapInit(paths[0]);
+        CHECK(cdSwapSetOther(both) && cdSwapPath(1) != NULL && !strcmp(cdSwapPath(1), bothSecond));
+        CHECK(settingsGet("disc2") != NULL && !strcmp(settingsGet("disc2"), both)); /* saved as it was given */
+        cdSwapInit(paths[0]); /* the next start */
+        CHECK(cdSwapPath(1) != NULL && !strcmp(cdSwapPath(1), bothSecond) && cdSwapOtherNumber() == 2);
+        settingsSet("disc2", "");
+        settingsSet("disc2", both); /* a disc2 saved before, or written by hand */
+        cdSwapInit(paths[0]);
+        CHECK(cdSwapPath(1) != NULL && !strcmp(cdSwapPath(1), bothSecond) && cdSwapOtherNumber() == 2);
+        settingsSet("disc2", "");
+        CHECK(SDL_RemovePath(both) && SDL_RemovePath(pbpFolders[1]) && SDL_RemovePath(pbpFolders[0]));
     }
     /* Optional compatibility check with player-provided Atelier 1.1 images, Perfect Works 0.11.4 full presets
      * given as pw:<path> (xg-g0ra.7), 737's Chinese J2C 1.21 images as j2c:<path>, Megera's Russian discs as

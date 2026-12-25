@@ -1288,6 +1288,7 @@ void endText(const char* d, char* out, size_t size) {
         {"minigame", N_("The host is hosting a minigame. Select Minigames and Online play, then join again.")},
         {"disc", N_("The other player's disc is not the same as yours.")},
         {"disc1", minigameDisc1},
+        {"parked", N_("Return to your game before starting another extra mode.")},
         {"loadout", N_("Both players need to approve the same valid custom loadout.")},
         {"noparty", N_("Select Party vs party and choose a save, then join again.")},
         {"stage", N_("The host's battle stage is not one of this game's.")},

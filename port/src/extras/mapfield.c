@@ -12,9 +12,11 @@
 
 #include "common.h"
 #include "field/field.h"
+#include "field_exits.h"
 #include "game/field/mapsview.h"
 #include "hostfiles.h"
 #include "main/game_state.h"
+#include "map_line.h"
 #include "psyq.h"
 #include "pc_wide.h"
 #include "sandbox.h"
@@ -240,6 +242,7 @@ void xgFieldDestroy(XgField* f) {
     }
     free(f->info.trigger);
     free(f->info.exit);
+    free(f->info.lead);
     free(f->state);
     free(f);
 }
@@ -247,32 +250,6 @@ void xgFieldDestroy(XgField* f) {
 /* ---- exits ---------------------------------------------------------------------------------- */
 
 #define PROBE_FRAMES 40 /* scripts wait (a door opens, a sound plays) before they change field */
-
-static void addExit(XgFieldInfo* in, int how, int field, int entry, int actor, int trigger) {
-    int target = how == 2 ? 0x1000 + field : field;
-    for (int i = 0; i < in->exits; i++) {
-        XgFieldExit* x = &in->exit[i];
-        if (x->field == target && x->entry == entry) {
-            if (x->trigger < 0) {
-                x->trigger = trigger;
-            }
-            return;
-        }
-    }
-    XgFieldExit* grown = realloc(in->exit, (size_t)(in->exits + 1) * sizeof(XgFieldExit));
-    if (grown == NULL) {
-        return;
-    }
-    in->exit = grown;
-    XgFieldExit* x = &in->exit[in->exits++];
-    memset(x, 0, sizeof(*x));
-    x->actor = actor;
-    x->routine = -1;
-    x->field = target;
-    x->entry = entry;
-    x->trigger = trigger;
-    x->op = how;
-}
 
 int xgFieldFindExits(XgField* f) {
     XgFieldInfo* in = &f->info;
@@ -307,7 +284,7 @@ int xgFieldFindExits(XgField* f) {
         int how = restart(f) ? mapsFieldProbe(x, y, z, PROBE_FRAMES, &field, &entry) : 0;
         leave(f);
         if (how != 0) {
-            addExit(in, how, field, entry, actor, trigger);
+            xgFieldExitAdd(in, how, field, entry, actor, trigger);
         }
     }
     /* The world the viewer draws, as loaded. */
@@ -366,31 +343,16 @@ static void addLine(XgField* f, XgVgpu* g, const float a[3], const float b[3], u
     float ca[3], cb[3];
     toCamera(f, a, ca);
     toCamera(f, b, cb);
-    const float zn = 16.0f;
-    if (ca[2] < zn && cb[2] < zn) {
+    int16_t xy[4];
+    if (!xgMapLine(ca, cb, f->h, f->ofx, f->ofy, xy)) {
         return;
-    }
-    /* clip at the near plane */
-    if (ca[2] < zn || cb[2] < zn) {
-        float t = (zn - ca[2]) / (cb[2] - ca[2]);
-        float m[3] = {ca[0] + (cb[0] - ca[0]) * t, ca[1] + (cb[1] - ca[1]) * t, zn};
-        if (ca[2] < zn) {
-            memcpy(ca, m, sizeof(m));
-        } else {
-            memcpy(cb, m, sizeof(m));
-        }
     }
     XgPrim p;
     memset(&p, 0, sizeof(p));
-    float xa = f->ofx + f->h * ca[0] / ca[2], ya = f->ofy + f->h * ca[1] / ca[2];
-    float xb = f->ofx + f->h * cb[0] / cb[2], yb = f->ofy + f->h * cb[1] / cb[2];
-    if (fabsf(xa) > 30000 || fabsf(ya) > 30000 || fabsf(xb) > 30000 || fabsf(yb) > 30000) {
-        return;
-    }
-    p.x[0] = (int16_t)lrintf(xa);
-    p.y[0] = (int16_t)lrintf(ya);
-    p.x[1] = (int16_t)lrintf(xb);
-    p.y[1] = (int16_t)lrintf(yb);
+    p.x[0] = xy[0];
+    p.y[0] = xy[1];
+    p.x[1] = xy[2];
+    p.y[1] = xy[3];
     p.r[0] = p.r[1] = r;
     p.g[0] = p.g[1] = gr;
     p.b[0] = p.b[1] = bl;
@@ -477,10 +439,7 @@ static void drawOverlays(XgField* f, XgVgpu* g, unsigned layers, int selected) {
     }
     if (layers & (XG_FIELD_TRIGGERS | XG_FIELD_EXITS)) {
         for (int i = 0; i < in->triggers; i++) {
-            int exit = 0;
-            for (int x = 0; x < in->exits; x++) {
-                exit |= in->exit[x].trigger == i;
-            }
+            int exit = xgFieldLeads(in, -1, i);
             if (!(layers & XG_FIELD_TRIGGERS) && !exit) {
                 continue;
             }
@@ -498,10 +457,7 @@ static void drawOverlays(XgField* f, XgVgpu* g, unsigned layers, int selected) {
     if (layers & (XG_FIELD_MARKERS | XG_FIELD_EXITS)) {
         for (int i = 0; i < in->objects; i++) {
             const XgFieldActor* a = &in->actor[i];
-            int exit = 0;
-            for (int x = 0; x < in->exits; x++) {
-                exit |= in->exit[x].actor == i && in->exit[x].trigger < 0;
-            }
+            int exit = xgFieldLeads(in, i, -1);
             int sel = i == selected;
             if (!sel && !(layers & XG_FIELD_MARKERS) && !((layers & XG_FIELD_EXITS) && exit)) {
                 continue;

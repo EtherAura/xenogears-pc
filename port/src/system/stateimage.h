@@ -53,7 +53,12 @@ int stateRestoreChunks(const StateChunkRef* chunks, int count, int disc, uint64_
  * state as a save takes it; save states are then off: stateAvailable); at a
  * later park the kept game is put back (stateRequestReturn: it goes on where
  * it was parked, on the disc it was on). stateRestartAvailable: 0 with why
- * where it cannot (the slowdown replay, XG_OVERLAY_CD, no game stack). */
+ * where it cannot (the slowdown replay, XG_OVERLAY_CD, no game stack).
+ * A restart asked for while the game boots stays pending until the boot has
+ * set up what softReboot shuts down (its sound driver last).
+ * stateRestartPending: a restart or the return is asked for and its park has
+ * not come yet (another restart asked now would be dropped); a save, a load,
+ * a rewind capture or an anchor, which a restart replaces, does not count. */
 int stateRestartAvailable(const char** why);
 void stateRequestRestart(int keep, void (*entry)(void));
 void stateRequestReturn(void);
@@ -61,6 +66,7 @@ void stateRememberBoot(void);
 int stateBootAvailable(void);
 void stateRestoreBoot(void);
 int stateKept(void);
+int stateRestartPending(void);
 void stateKeptDrop(void);
 
 /* rewind.c, from savestate.c */

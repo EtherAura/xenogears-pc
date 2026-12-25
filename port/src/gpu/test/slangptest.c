@@ -36,6 +36,12 @@
  * can be, load whole, every name and path; shorter names do where the list's
  * 1024th byte is in a name or a ';'. One texture more is refused there too.
  *
+ * A pass's and a texture's own keys (filter, wrap, scale, mipmap, framebuffer):
+ * each sets its field alone, and without it the field has its default. A scale
+ * key for one axis stands over the one for both, and a scale without a
+ * scale_type is passed over. The keys of pass 1 are not pass 10's, nor those of
+ * a texture another's whose name begins with its name.
+ *
  * Line numbers: after an #include, a stage's lines have the shader's own name
  * and numbers, by the last #line before them.
  *
@@ -57,6 +63,10 @@
  * starts as a known one is another: its #pragma is text, and a stage of such a
  * name is refused. What is no letter, digit or _ ends the word, a quote or a
  * comment's slash too.
+ *
+ * A stage's main(): any white space between void and main, a line break too,
+ * and before the bracket. Another function before it does not hide it, and one
+ * whose name only starts with main is not it: a stage with that alone is refused.
  *
  * A short buffer: slangParamsText ends it after the last whole item that fits.
  *
@@ -509,6 +519,169 @@ static void longLists(void) {
     printf("slangptest: long lists: %d checks failed\n", failures - before);
 }
 
+/* A pass without keys of its own */
+static const SlangPass plain = {.filter = -1,
+                                .wrap = SLANG_WRAP_BORDER,
+                                .scaleType = {SLANG_SCALE_SOURCE, SLANG_SCALE_SOURCE},
+                                .scale = {1.0f, 1.0f}};
+static SlangPass wanted; /* what a loaded pass is compared with */
+
+/* All that a pass's own keys set, as text (%.9g: no two floats alike) */
+static void passText(const SlangPass* pass, char* text, size_t cap) {
+    snprintf(text, cap,
+             "filter %d, wrap %d, mipmap %d, float %d, srgb %d, frame count %d, scale set %d, x type %d %.9g, "
+             "y type %d %.9g",
+             pass->filter, pass->wrap, pass->mipmap, pass->floatFb, pass->srgbFb, pass->frameCountMod, pass->scaleSet,
+             pass->scaleType[0], (double)pass->scale[0], pass->scaleType[1], (double)pass->scale[1]);
+}
+
+/* Pass i of the loaded preset has the fields of `wanted`, all of them */
+static void passIsWanted(int i, const char* what) {
+    char got[256], want[256];
+    passText(&preset.pass[i], got, sizeof(got));
+    passText(&wanted, want, sizeof(want));
+    EXPECTF(strcmp(got, want) == 0, "%s: pass %d: %s, want %s", what, i, got, want);
+}
+
+/* A preset of one pass with these keys loads, its pass as `wanted` */
+static void passGives(const char* keys, const char* what) {
+    char text[512];
+    snprintf(text, sizeof(text), "shaders = 1\nshader0 = " SCRATCH "\n%s\n", keys);
+    writeText(PRESET, text);
+    if (loads(PRESET, what)) {
+        passIsWanted(0, what);
+    }
+}
+
+/* This line alone gives the pass `value` in `field`, one of wanted's, and leaves the others */
+static void oneKey(const char* line, int* field, int value) {
+    wanted = plain;
+    *field = value;
+    passGives(line, line);
+}
+
+static void wantScale(int typeX, float x, int typeY, float y) {
+    wanted.scaleSet = 1;
+    wanted.scaleType[0] = typeX;
+    wanted.scaleType[1] = typeY;
+    wanted.scale[0] = x;
+    wanted.scale[1] = y;
+}
+
+/* These keys alone give the pass this scale */
+static void scaled(const char* keys, int typeX, float x, int typeY, float y, const char* what) {
+    wanted = plain;
+    wantScale(typeX, x, typeY, y);
+    passGives(keys, what);
+}
+
+/* A preset of 11 passes, the keys shared out between a and b, each key to one of
+ * them: both have their own values, and the other nine the defaults */
+static void passNumbers(int a, int b) {
+    enum { PASSES = 11 };
+    char text[2048] = "", what[64];
+    snprintf(what, sizeof(what), "keys for the passes %d and %d", a, b);
+    add(text, sizeof(text), "%s", sized(PASSES, 0));
+    add(text, sizeof(text), "filter_linear%d = true\nwrap_mode%d = repeat\nmipmap_input%d = true\n", a, a, a);
+    add(text, sizeof(text), "float_framebuffer%d = true\nsrgb_framebuffer%d = true\nframe_count_mod%d = 7\n", a, a, a);
+    add(text, sizeof(text), "scale_type%d = viewport\nscale%d = 0.5\nscale_y%d = 2\n", a, a, a);
+    add(text, sizeof(text), "scale_type_x%d = absolute\nscale_x%d = 320\nscale_type_y%d = original\n", b, b, b);
+    writeText(PRESET, text);
+    if (!loads(PRESET, what)) {
+        return;
+    }
+    for (int i = 0; i < PASSES; i++) {
+        wanted = plain;
+        if (i == a) {
+            wanted.filter = wanted.mipmap = wanted.floatFb = wanted.srgbFb = 1;
+            wanted.wrap = SLANG_WRAP_REPEAT;
+            wanted.frameCountMod = 7;
+            wantScale(SLANG_SCALE_VIEWPORT, 0.5f, SLANG_SCALE_VIEWPORT, 2.0f);
+        } else if (i == b) {
+            wantScale(SLANG_SCALE_ABSOLUTE, 320.0f, SLANG_SCALE_ORIGINAL, 1.0f);
+        }
+        passIsWanted(i, what);
+    }
+}
+
+/* A preset of the textures MASK and MASK2 with this line loads: texture `own`
+ * has these fields, the other one those of a texture without keys */
+static void textureKey(const char* line, int own, int linear, int wrap, int mipmap, const char* what) {
+    static const char* const names[] = {"MASK", "MASK2"};
+    char text[512];
+    snprintf(text, sizeof(text), "shaders = 1\nshader0 = " SCRATCH "\ntextures = \"MASK;MASK2\"\n"
+             "MASK = slangptest.png\nMASK2 = slangptest.png\n%s\n", line); /* (not opened) */
+    writeText(PRESET, text);
+    if (!loads(PRESET, what)) {
+        return;
+    }
+    for (int i = 0; i < 2; i++) {
+        const SlangTexture* t = &preset.texture[i];
+        int l = i == own ? linear : 0, w = i == own ? wrap : SLANG_WRAP_BORDER, m = i == own ? mipmap : 0;
+        EXPECTF(strcmp(t->name, names[i]) == 0 && t->linear == l && t->wrap == w && t->mipmap == m,
+                "%s: '%s': linear %d, wrap %d, mipmap %d, want '%s': %d, %d, %d", what, t->name, t->linear, t->wrap,
+                t->mipmap, names[i], l, w, m);
+    }
+}
+
+static void ownKeys(void) {
+    int before = failures;
+    writeText(SCRATCH, "#version 450\n" STAGES);
+
+    wanted = plain;
+    passGives("", "a pass without keys");
+    oneKey("filter_linear0 = true", &wanted.filter, 1);
+    oneKey("filter_linear0 = 1", &wanted.filter, 1);
+    oneKey("filter_linear0 = false", &wanted.filter, 0);
+    oneKey("wrap_mode0 = clamp_to_edge", &wanted.wrap, SLANG_WRAP_EDGE);
+    oneKey("wrap_mode0 = repeat", &wanted.wrap, SLANG_WRAP_REPEAT);
+    oneKey("wrap_mode0 = mirrored_repeat", &wanted.wrap, SLANG_WRAP_MIRROR);
+    oneKey("wrap_mode0 = clamp_to_border", &wanted.wrap, SLANG_WRAP_BORDER);
+    oneKey("wrap_mode0 = sideways", &wanted.wrap, SLANG_WRAP_BORDER); /* (no such word) */
+    oneKey("mipmap_input0 = true", &wanted.mipmap, 1);
+    oneKey("float_framebuffer0 = true", &wanted.floatFb, 1);
+    oneKey("srgb_framebuffer0 = true", &wanted.srgbFb, 1);
+    oneKey("frame_count_mod0 = 7", &wanted.frameCountMod, 7);
+
+    scaled("scale_type0 = source\nscale0 = 2", SLANG_SCALE_SOURCE, 2.0f, SLANG_SCALE_SOURCE, 2.0f,
+           "source for both axes");
+    scaled("scale_type0 = viewport\nscale0 = 0.5", SLANG_SCALE_VIEWPORT, 0.5f, SLANG_SCALE_VIEWPORT, 0.5f,
+           "viewport for both axes");
+    scaled("scale_type0 = absolute\nscale0 = 320", SLANG_SCALE_ABSOLUTE, 320.0f, SLANG_SCALE_ABSOLUTE, 320.0f,
+           "absolute for both axes");
+    scaled("scale_type0 = original\nscale0 = 2", SLANG_SCALE_ORIGINAL, 2.0f, SLANG_SCALE_ORIGINAL, 2.0f,
+           "original for both axes");
+    scaled("scale_type0 = viewport", SLANG_SCALE_VIEWPORT, 1.0f, SLANG_SCALE_VIEWPORT, 1.0f,
+           "a scale_type without a scale");
+    scaled("scale_type_x0 = absolute\nscale_x0 = 320\nscale_type_y0 = viewport\nscale_y0 = 0.5", SLANG_SCALE_ABSOLUTE,
+           320.0f, SLANG_SCALE_VIEWPORT, 0.5f, "each axis with its own keys");
+    scaled("scale_type_x0 = source\nscale_x0 = 2\nscale_type0 = viewport\nscale0 = 0.5", SLANG_SCALE_SOURCE, 2.0f,
+           SLANG_SCALE_VIEWPORT, 0.5f, "x keys over those for both axes");
+    scaled("scale_type_y0 = original\nscale_y0 = 2\nscale_type0 = viewport\nscale0 = 0.5", SLANG_SCALE_VIEWPORT, 0.5f,
+           SLANG_SCALE_ORIGINAL, 2.0f, "y keys over those for both axes");
+    scaled("scale_type_x0 = absolute\nscale_x0 = 320", SLANG_SCALE_ABSOLUTE, 320.0f, SLANG_SCALE_SOURCE, 1.0f,
+           "x keys alone");
+    scaled("scale_type_y0 = original\nscale_y0 = 2", SLANG_SCALE_SOURCE, 1.0f, SLANG_SCALE_ORIGINAL, 2.0f,
+           "y keys alone");
+    wanted = plain;
+    passGives("scale0 = 2", "a scale without a scale_type");
+    passGives("scale_x0 = 320\nscale_y0 = 0.5", "a scale for each axis without a scale_type");
+
+    passNumbers(1, 10);
+    passNumbers(10, 1);
+
+    textureKey("", 0, 0, SLANG_WRAP_BORDER, 0, "textures without keys");
+    textureKey("MASK_linear = true", 0, 1, SLANG_WRAP_BORDER, 0, "MASK_linear");
+    textureKey("MASK_wrap_mode = repeat", 0, 0, SLANG_WRAP_REPEAT, 0, "MASK_wrap_mode");
+    textureKey("MASK_mipmap = true", 0, 0, SLANG_WRAP_BORDER, 1, "MASK_mipmap");
+    textureKey("MASK2_linear = true", 1, 1, SLANG_WRAP_BORDER, 0, "MASK2_linear");
+    textureKey("MASK2_wrap_mode = clamp_to_edge", 1, 0, SLANG_WRAP_EDGE, 0, "MASK2_wrap_mode");
+    textureKey("MASK2_mipmap = true", 1, 0, SLANG_WRAP_BORDER, 1, "MASK2_mipmap");
+
+    EXPECTF(remove(PRESET) == 0, "cannot remove %s", PRESET);
+    printf("slangptest: own keys: %d checks failed\n", failures - before);
+}
+
 /* The stage's main() is on line `want` of SCRATCH, by the last #line before it
  * (the line after "#line N" is line N) */
 static void mainLine(const char* stage, int want, const char* what) {
@@ -809,6 +982,36 @@ static void directiveWords(void) {
     printf("slangptest: directive words: %d checks failed\n", failures - before);
 }
 
+/* A shader whose stages have these functions, each with an empty body, loads */
+static void stagesLoad(const char* vertex, const char* fragment, const char* what) {
+    char text[256];
+    snprintf(text, sizeof(text), "#version 450\n#pragma stage vertex\n%s {\n}\n#pragma stage fragment\n%s {\n}\n",
+             vertex, fragment);
+    writeText(SCRATCH, text);
+    loads(SCRATCH, what);
+}
+
+static void mainSpacing(void) {
+    static const char* const own[] = {PRESET, OTHER};
+    int before = failures;
+    stagesLoad("void  main()", "void main()", "two spaces before main, the vertex stage");
+    stagesLoad("void main()", "void  main()", "two spaces before main, the fragment stage");
+    stagesLoad("void\tmain()", "void main()", "a tab before main, the vertex stage");
+    stagesLoad("void main()", "void\tmain()", "a tab before main, the fragment stage");
+    stagesLoad("void\nmain()", "void main()", "a line break before main, the vertex stage");
+    stagesLoad("void main()", "void\nmain()", "a line break before main, the fragment stage");
+    stagesLoad("void main (void)", "void main (void)", "a space after main");
+    stagesLoad("void helper() {\n}\nvoid main()", "void helper() {\n}\nvoid main()", "a function before main()");
+
+    writeText(SCRATCH, "#version 450\n" STAGES);
+    refusedShader("#version 450\n#pragma stage vertex\nvoid main() {\n}\n#pragma stage fragment\nvoid mainImage() {\n}\n",
+                  OTHER ": no #pragma stage vertex and fragment", "a fragment stage with only mainImage()");
+    for (size_t i = 0; i < sizeof(own) / sizeof(own[0]); i++) {
+        EXPECTF(remove(own[i]) == 0, "cannot remove %s", own[i]);
+    }
+    printf("slangptest: main spacing: %d checks failed\n", failures - before);
+}
+
 /* Three changed parameters into a buffer of every size from 1 byte to more than enough */
 static void shortBuffers(void) {
     static const char full[] = "TINT=0.25;X=0.75;EDGE=0.125";
@@ -887,6 +1090,7 @@ int main(void) {
     values();
     refusals();
     longLists();
+    ownKeys();
     lineNumbers();
     parameterLines();
     formatAndNameLines();
@@ -894,6 +1098,7 @@ int main(void) {
     commentEnds();
     spacedDirectives();
     directiveWords();
+    mainSpacing();
     shortBuffers();
     sizeNames();
     slangFree(&preset);

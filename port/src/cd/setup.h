@@ -43,6 +43,30 @@ int cdSetupDiscover(const char* region, const char* const* near, int count, char
 int cdSetupFindBios(const char* dir, char* out, size_t size);
 int cdSetupIsBios(const char* path);
 int cdVerifyCommand(int argc, char** argv, const char* region);
+/* At most this many left-out images are named, by the setup screen's list
+ * (cdSetupSkipped) and by cdSetupLeftOut. */
+enum { CD_SETUP_SKIP_MAX = 8 };
+/* The interface-language text, with one %s for the file, for a kind other
+ * than CD_REFUSED_OTHER (cdRefusedImageKind); NULL for CD_REFUSED_OTHER. */
+const char* cdRefusedImageText(int kind);
+/* A left-out image as the player is told of it, in `out` (always
+ * NUL-terminated, cut to `size`): the file's name alone (after the last '/' or
+ * '\\') in cdRefusedImageText(kind), or "NAME: why" for CD_REFUSED_OTHER.
+ * Called with a CdSetupSkip's path, kind and why, or a shorter copy of them. */
+void cdSetupSkipLine(const char* path, int kind, const char* why, char* out, size_t size);
+/* The images an app was given as open descriptors, `list` their numbers ("41,43":
+ * the Android loader's XG_ANDROID_IMAGES), that a game of `region` (NULL: any)
+ * cannot use, for the player: into `out` a line for each (cdSetupSkipLine),
+ * an empty one between two, for CD_SETUP_SKIP_MAX of them, then "(+N)" for the
+ * rest. nameOf gives the file's name for its descriptor's path, /proc/self/fd/N
+ * (android.h androidPathName), which is never shown: an image it has no name
+ * for (NULL, "" or the path itself) is passed over. So are a number given
+ * twice, anything in the list that is no descriptor's number, an image the game
+ * can use and a .pbp with one such disc. `out` is always NUL-terminated, cut
+ * to `size` between characters. Returns how many were left out, 0 (and "") for
+ * none. The descriptors stay open. */
+int cdSetupLeftOut(const char* list, const char* region, const char* (*nameOf)(const char* path), char* out,
+                   size_t size);
 #ifndef __ANDROID__
 enum { PLAYLIST_PATH_SIZE = 4096 };
 typedef struct CdPlaylist {
@@ -57,21 +81,12 @@ typedef struct CdPlaylist {
  * most CD_SETUP_SKIP_MAX; `more` gets how many more were left out. Cleared by
  * each cdSetupFindImages call; cdSetupFindTextImages and cdSetupDiscover leave
  * it as it is. Returns how many are in *out. */
-enum { CD_SETUP_SKIP_MAX = 8 };
 typedef struct {
     char path[4096];
     int kind;
     char why[256];
 } CdSetupSkip;
 int cdSetupSkipped(const CdSetupSkip** out, int* more);
-/* The interface-language text, with one %s for the file, for a kind other
- * than CD_REFUSED_OTHER (cdRefusedImageKind); NULL for CD_REFUSED_OTHER. */
-const char* cdRefusedImageText(int kind);
-/* One of those as the setup screen shows it, in `out` (always NUL-terminated,
- * cut to `size`): the file's name alone (after the last '/' or '\\') in
- * cdRefusedImageText(kind), or "NAME: why" for CD_REFUSED_OTHER. Called with a
- * CdSetupSkip's path, kind and why, or a shorter copy of them. */
-void cdSetupSkipLine(const char* path, int kind, const char* why, char* out, size_t size);
 int cdIsPlaylist(const char* path);
 /* Resolve and verify in playlist order. A NULL region accepts either release. */
 int cdResolvePlaylist(const char* path, const char* region, CdPlaylist* pair);

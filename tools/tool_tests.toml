@@ -620,6 +620,11 @@ needs = ["publisher", "cc"]
 private = true
 
 [[test]]
+file = "test_windows_machine.py"
+run = "tool-tests"
+private = true
+
+[[test]]
 file = "test_publish_release_arch.py"
 run = "tool-tests"
 args = ["--ver", "us"]
@@ -628,6 +633,14 @@ private = true
 
 [[test]]
 file = "test_publish_release_source.py"
+run = "tool-tests"
+args = ["--ver", "us"]
+needs = ["publisher", "git"]
+timeout = 1800
+private = true
+
+[[test]]
+file = "test_decomp_release_source.py"
 run = "tool-tests"
 args = ["--ver", "us"]
 needs = ["publisher", "git"]

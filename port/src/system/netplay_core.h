@@ -284,11 +284,12 @@ int npAssemblyTake(NpAssembly* a, const uint8_t* p, int* done);
  * s->terms. Joiner: HELLO (and its party's pages) to `host` until the
  * WELCOME (and the host's party's, which must pass s->partyCheck: else the
  * host is told, and the session ends), within `waitNs`; the terms land in
- * s->terms. Either side's party lands in the other's peerParty. An older
- * build's HELLO gets "another build" in its own version, and the joiner's
- * HELLO goes out in the older versions too (marked as a newer build's, so a
- * new host leaves them), so an older host answers the same. 1 when
- * connected; 0 with s->why. */
+ * s->terms. A host with two addresses may answer from another one than
+ * `host`: the joiner goes on with the one it answers from (s->peer). Either
+ * side's party lands in the other's peerParty. An older build's HELLO gets
+ * "another build" in its own version, and the joiner's HELLO goes out in the
+ * older versions too (marked as a newer build's, so a new host leaves them),
+ * so an older host answers the same. 1 when connected; 0 with s->why. */
 int npHost(NpSession* s, uint64_t waitNs);
 int npJoin(NpSession* s, const NetAddr* host, uint64_t waitNs);
 

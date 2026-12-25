@@ -1,9 +1,8 @@
 // textWrapCut (ui/textwrap.h, xg-em4y): Japanese lines break between characters,
-// never before 、。」 small kana or ー, never after 「（; spaces and long words as before.
+// never before 、。」 small kana or ー, never after 「（, a long word's cut included.
 // Widths here: ASCII 1, everything else 2 (half and full width).
 #include "ui/textwrap.h"
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -22,27 +21,30 @@ static float advance(unsigned c, void*) {
     return c < 0x80 ? 1.0f : 2.0f;
 }
 
-// The lines textLines would draw (its loop: spaces after a cut skipped, '\n' ends a line).
-static std::vector<std::string> wrap(const char* text, float width) {
-    std::vector<std::string> out;
-    const char* end = text + std::strlen(text);
-    for (const char* p = text; p < end;) {
-        const char* nl = (const char*)std::memchr(p, '\n', (size_t)(end - p));
-        const char* lineEnd = nl != nullptr ? nl : end;
-        if (p == lineEnd) out.push_back("");
-        while (p < lineEnd) {
-            const char* cut = textWrapCut(p, lineEnd, width, advance, nullptr);
-            if (cut <= p) {
-                std::fprintf(stderr, "textwrap: no progress\n");
-                std::exit(1);
-            }
-            out.emplace_back(p, cut);
-            p = cut;
-            while (p < lineEnd && *p == ' ') p++;
+// textWrapCut for the menus' loop. The loop goes on by a character where a cut does not
+// advance, so that textWrapCut always does is checked here.
+static auto wrapCut(const char* text, float width) {
+    return [text, width](const char* p, const char* lineEnd) {
+        const char* cut = textWrapCut(p, lineEnd, width, advance, nullptr);
+        if (cut <= p) {
+            char what[512];
+            std::snprintf(what, sizeof what, "\"%s\" at %g makes progress", text, width);
+            require(false, what);
         }
-        p = nl != nullptr ? nl + 1 : end;
-    }
+        return cut;
+    };
+}
+
+// The lines of the menus' own loop, textEachLine.
+template <typename Cut> static std::vector<std::string> linesOf(const char* text, const char* end, Cut cut) {
+    std::vector<std::string> out;
+    textEachLine(text, end, cut, [&out](const char* a, const char* b) { out.emplace_back(a, b); });
     return out;
+}
+
+// The lines textLines would draw.
+static std::vector<std::string> wrap(const char* text, float width) {
+    return linesOf(text, text + std::strlen(text), wrapCut(text, width));
 }
 
 static std::string joined(const std::vector<std::string>& lines) {
@@ -55,6 +57,22 @@ static void expect(const char* text, float width, const char* want) {
     std::string got = joined(wrap(text, width));
     char what[512];
     std::snprintf(what, sizeof what, "\"%s\" at %g: got \"%s\", want \"%s\"", text, width, got.c_str(), want);
+    require(got == want, what);
+}
+
+// The one text wrappedText would draw.
+static void expectJoined(const char* text, float width, const char* want) {
+    std::string got = textJoinLines(text, text + std::strlen(text), wrapCut(text, width));
+    char what[512];
+    std::snprintf(what, sizeof what, "\"%s\" at %g joined: got \"%s\", want \"%s\"", text, width, got.c_str(), want);
+    require(got == want, what);
+}
+
+// The lines of [text, end) with a cut that never advances.
+static void expectStuck(const char* text, const char* end, const char* want) {
+    std::string got = joined(linesOf(text, end, [](const char* p, const char*) { return p; }));
+    char what[512];
+    std::snprintf(what, sizeof what, "no cut: got \"%s\", want \"%s\"", got.c_str(), want);
     require(got == want, what);
 }
 
@@ -86,9 +104,47 @@ int main() {
     // A word wider than the line is cut where it overflows; a line holds one character at least.
     expect("abcdefghij", 4, "abcd|efgh|ij");
     expect("あい", 1, "あ|い");
+    // The marks around such a word keep their rule: its last character goes along with
+    // a stop or a closing bracket, an opening bracket goes to the next line.
+    expect("abcdefgh。い", 8, "abcdefg|h。い");
+    expect("abcdefgh)。い", 9, "abcdefg|h)。い");
+    expect("abcd(efghあ", 5, "abcd|(efgh|あ");
+    expect("abcdefghijあ", 4, "abcd|efgh|ijあ");
+    expect("あ。", 2, "あ|。"); // too narrow for the rule
+    // An indent stays with its word, and is no place to break.
+    expect("  abcdefghに", 8, "  abcdef|ghに");
+    for (int w = 1; w <= 6; w++) {
+        std::string kept;
+        for (auto& l : wrap("  設定", (float)w)) {
+            for (char c : l) if (c != ' ') kept += c;
+        }
+        char what[128];
+        std::snprintf(what, sizeof what, "\"  設定\" at %d keeps both characters: got \"%s\"", w, kept.c_str());
+        require(kept == "設定", what);
+    }
     // Line ends in the text.
     expect("あい\nうえ", 20, "あい|うえ");
     expect("あ\n\nい", 20, "あ||い");
+    expect("あ\n\nい", 9, "あ||い");
+    expect("あい\n", 9, "あい"); // no line after the last '\n'
+    // Joined again, the blank lines stay, the leading ones too.
+    expectJoined("\nあい", 9, "\nあい");
+    expectJoined("\n\nあい", 9, "\n\nあい");
+    expectJoined("あ\n\nい", 9, "あ\n\nい");
+    expectJoined("あい\n", 9, "あい");
+    // A tab at a cut is left out as a space is; elsewhere it stays.
+    expect("あい\tうえ", 4, "あい|うえ");
+    expect("あい \t うえ", 4, "あい|うえ");
+    expect("あい\tうえ", 20, "あい\tうえ");
+    expect("\tあ\n\tい", 20, "\tあ|\tい");
+    // A cut that never advances: a whole character to a line, and a damaged or cut-off
+    // one byte by byte, never past the end.
+    const char* sizes = "aé\nあ𠀀";
+    expectStuck(sizes, sizes + std::strlen(sizes), "a|é|あ|𠀀");
+    const char* damaged = "\x81\xE3" "aあ";
+    expectStuck(damaged, damaged + std::strlen(damaged), "\x81|\xE3|a|あ");
+    const char* whole = "あい";
+    expectStuck(whole, whole + 5, "あ|\xE3|\x81"); // い without its last byte
     // ASCII alone: words at spaces.
     expect("hello world foo", 11, "hello world|foo");
     require(!textHasCjk("hello, world", "hello, world" + 12), "ASCII is not CJK");
@@ -118,7 +174,7 @@ int main() {
             char what[256];
             std::snprintf(what, sizeof what, "width %d line %zu \"%s\" fits", w, i, l.c_str());
             require(used <= w || chars == 1 || (!l.empty() && l.back() == ' '), what);
-            if (i > 0 && w >= 8) {
+            if (i > 0) {
                 for (const char* b : banned) {
                     std::snprintf(what, sizeof what, "width %d line %zu \"%s\" does not begin with %s", w, i, l.c_str(), b);
                     require(!startsWith(l, b), what);

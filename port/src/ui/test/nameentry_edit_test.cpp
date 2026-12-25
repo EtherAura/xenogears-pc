@@ -16,6 +16,7 @@ extern "C" {
 namespace {
 
 std::string spelling;
+std::string discSpelling = "Test";
 int choice;
 int buzzes;
 
@@ -57,6 +58,29 @@ struct Fixture {
         check(frame(), "controller release closed the editor");
     }
 
+    // A key of the keyboard pressed with Shift or Ctrl held, then both let go. The held key is down a frame
+    // before: ImGui gives a field its shortcuts (Ctrl+V) from the frame after it first asks for them.
+    void chord(ImGuiKey held, ImGuiKey key) {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddKeyEvent(held, true);
+        check(frame(), "holding Shift or Ctrl closed the editor");
+        io.AddKeyEvent(key, true);
+        check(frame(), "keyboard shortcut closed the editor");
+        io.AddKeyEvent(key, false);
+        io.AddKeyEvent(held, false);
+        check(frame(), "keyboard shortcut release closed the editor");
+    }
+
+    void type(const char* text) {
+        ImGui::GetIO().AddInputCharactersUTF8(text);
+        check(frame(), "typing closed the editor");
+    }
+
+    void paste(const char* text) {
+        ImGui::SetClipboardText(text);
+        chord(ImGuiMod_Ctrl, ImGuiKey_V);
+    }
+
     int cursor() {
         const ImGuiInputTextState* input = ImGui::GetInputTextState(ImGui::GetActiveID());
         check(input, "name text field lost focus");
@@ -77,7 +101,7 @@ struct Fixture {
 extern "C" {
 int gtNamesCount() { return 1; }
 const char* gtNameCustom(int) { return spelling.c_str(); }
-const char* gtNameSpelling(int, int) { return "Test"; }
+const char* gtNameSpelling(int, int) { return discSpelling.c_str(); }
 void gtNameLabel(int, char* out, size_t size) { std::snprintf(out, size, "Test"); }
 void gtNameSetCustom(int, const char* value) { spelling = value; }
 void gtNameSetChoice(int, int value) { choice = value; }
@@ -179,5 +203,111 @@ int main() {
         check(f.cursor() == 1, "controller backspace did not move across the whole character");
         f.save("Añ", "controller backspace did not remove exactly one multibyte character");
     }
-    std::puts("ui_nameentry_edit_test: keyboard selection, batch limit and controller UTF-8 editing passed");
+    {
+        // Cancel with nothing before the cursor takes back nothing, then or later.
+        Fixture f("BC");
+        f.press(ImGuiKey_GamepadL1);
+        f.press(ImGuiKey_GamepadL1);
+        check(f.cursor() == 0, "L1 twice did not reach the start of the name");
+        f.press(ImGuiKey_GamepadFaceRight);
+        f.press(ImGuiKey_GamepadFaceDown);
+        check(f.cursor() == 1, "the letter confirmed after a cancel at the start did not stay");
+        f.save("ABC", "a cancel at the start took back the letter confirmed next");
+    }
+    {
+        Fixture f("BC");
+        f.press(ImGuiKey_GamepadL1);
+        f.press(ImGuiKey_GamepadL1);
+        f.press(ImGuiKey_GamepadFaceRight);
+        f.press(ImGuiKey_GamepadFaceRight);
+        f.type("A");
+        f.type("D");
+        f.save("ADBC", "cancels at the start took back the letters typed next");
+    }
+    {
+        Fixture f("BC");
+        f.press(ImGuiKey_GamepadL1);
+        f.press(ImGuiKey_GamepadL1);
+        f.press(ImGuiKey_GamepadFaceRight);
+        f.press(ImGuiKey_GamepadR1);
+        f.save("BC", "a cancel at the start took back the letter R1 passed over");
+    }
+    {
+        // Selected leftwards: the selection's start is after its end.
+        Fixture f("ABCDEFGHIJKLMNOP");
+        f.chord(ImGuiMod_Shift, ImGuiKey_LeftArrow);
+        f.type("Z");
+        f.save("ABCDEFGHIJKLMNOZ", "a full name refused a letter typed over the selected one");
+        check(buzzes == 0, "typing over the selected letter of a full name buzzed");
+    }
+    {
+        Fixture f("ABCDEFGHIJKLMNOP");
+        for (int i = 0; i < 3; i++) f.chord(ImGuiMod_Shift, ImGuiKey_LeftArrow);
+        f.paste("XYZ");
+        f.save("ABCDEFGHIJKLMXYZ", "a full name refused letters pasted over as many selected ones");
+        check(buzzes == 0, "pasting over the selected letters of a full name buzzed");
+    }
+    {
+        const char full[] = "Aああああああああああ"; // 11 characters, 31 bytes.
+        static_assert(sizeof full - 1 == GT_NAME_CUSTOM_MAX);
+        Fixture f(full);
+        f.type("あ");
+        f.save(full, "typing changed a name with no byte left");
+        check(buzzes == 1, "typing past the byte limit did not buzz exactly once");
+    }
+    {
+        // The selected letter's one byte does not make room for three.
+        const char full[] = "Aああああああああああ";
+        Fixture f(full);
+        f.press(ImGuiKey_Home);
+        f.chord(ImGuiMod_Shift, ImGuiKey_RightArrow);
+        const ImGuiInputTextState* input = ImGui::GetInputTextState(ImGui::GetActiveID());
+        check(input && input->GetSelectionStart() == 0 && input->GetSelectionEnd() == 1,
+              "Home and Shift+Right did not select the first character");
+        f.type("あ");
+        f.save(full, "a letter too long for the selected one's place changed the name");
+        check(buzzes == 1, "a letter too long for the selected one's place did not buzz exactly once");
+    }
+    {
+        Fixture f("ああああああああああ"); // 10 characters, 30 bytes.
+        f.paste("あB");
+        f.save("ああああああああああB", "a refused pasted letter took the byte the next one fits in");
+        check(buzzes == 1, "pasting past the byte limit did not buzz exactly once");
+    }
+    {
+        Fixture f("ABCDEFGHIJKLMNO");
+        f.paste("XY");
+        f.save("ABCDEFGHIJKLMNOX", "a paste did not stop at the 16-character limit");
+        check(buzzes == 1, "pasting past the 16-character limit did not buzz exactly once");
+    }
+    // A stored spelling's bytes that are not valid UTF-8 are left out as the field opens.
+    {
+        Fixture f("AB\x81");
+        f.save("AB", "a stray byte at the end of the spelling was kept");
+    }
+    {
+        Fixture f("A" "\xE9" "BC");
+        f.save("ABC", "a lead byte before plain letters was kept or took one with it");
+    }
+    {
+        Fixture f("K" "\xE3" "B");
+        f.save("KB", "a lead byte before the last letter was kept or took it along");
+    }
+    const std::string thirty(30, 'A');
+    {
+        Fixture f((thirty + "\x81").c_str()); // 31 bytes: the field is full.
+        f.save(thirty.c_str(), "a stray byte in the field's last place was kept");
+    }
+    {
+        discSpelling = thirty + "\xC3\xA9"; // 32 bytes: the last character does not fit whole.
+        Fixture f("");
+        f.save(thirty.c_str(), "a disc spelling was cut in the middle of a character");
+        discSpelling = "Test";
+    }
+    {
+        Fixture f("\x81");
+        f.save("Test", "a custom spelling with nothing valid in it did not open as the disc's");
+    }
+    std::puts("ui_nameentry_edit_test: keyboard selection, typing and pasting over it, letter and byte limits, "
+              "controller UTF-8 editing and opening malformed spellings passed");
 }

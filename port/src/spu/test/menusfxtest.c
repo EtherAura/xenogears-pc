@@ -1,10 +1,12 @@
 /* The settings menu's sounds (spu/menusfx.c) on a synthetic bank: a plain
- * note, loops and their breaks, a loop broken before any end of it was
- * reached (refused: menuSfxRender returns 0), and a track that ends with the
- * bank. Each bank is placed so that it ends where an unreadable page begins
- * (POSIX; elsewhere in a buffer of exactly its size), so a read past it stops
- * the test. Every value here is made up for the test, the driver's tables and
- * its pitch function too: no game data. */
+ * note, loops and their breaks, loops in loops, a loop broken before any end
+ * of it was reached (refused: menuSfxRender returns 0), a track that ends with
+ * the bank, and a note whose data byte is past the driver's tables (refused).
+ * Each bank is placed so that it ends where an unreadable page begins (POSIX;
+ * elsewhere in a buffer of exactly its size), so a read past it stops the
+ * test. A case that hangs is ended by an alarm (POSIX). Every value here is
+ * made up for the test, the driver's tables and its pitch function too: no
+ * game data. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,12 +25,13 @@ static int checks;
 
 /* ---- what menusfx.c and the core take from the game and the CD layer ---- */
 
-/* A note's data byte: 0 and 2 take their length from the byte after them. */
-u8 noteDeltaTimeTable[] = {0, 5, 0};
-u8 noteKeyTable[] = {3, 7, 10};
+/* A note's data byte, 0 to 0xE3: all but 1 take their length from the byte after them. */
+u8 noteDeltaTimeTable[12 * 19] = {0, 5, 0};
+u8 noteKeyTable[12 * 19] = {3, 7, 10};
 
 /* The opcodes the tracks below use, with their arguments (menusfx.c opcode()). */
 u8 opcodeSizes[0x80] = {
+    [0x01] = 2, /* 0x81: hold, its length */
     [0x10] = 1, /* 0x90: end */
     [0x18] = 2, /* 0x98: loop start, its count */
     [0x19] = 1, /* 0x99: loop end */
@@ -50,10 +53,12 @@ void spuCdNext(int32_t out[2]) {
 #define VOLUMES_AT 0x24 /* after the header and the one effect's two track offsets */
 #define TRACK_AT 0x28
 #define MAX_FRAMES 16384 /* longer than any sound here that ends */
+#define CASE_SECONDS 10  /* far longer than any case takes */
 
 #define NOTE_A(length) 0x60, 0, length
 #define NOTE_B(length) 0x60, 2, length
 #define NOTE_C 0x60, 1
+#define HOLD(length) 0x81, length
 #define LOOP(count) 0x98, count
 #define LOOP_END 0x99
 #define LOOP_BREAK 0x9A
@@ -198,6 +203,75 @@ static int breakOnLastPass(void) {
     return 0;
 }
 
+/* An inner loop with no note, rest or hold in it, before a note: the look at
+ * what follows that note goes back to the outer start, and must not take the
+ * inner loop's end for the outer one's (it went back for ever). */
+static int innerLoopWithoutEvent(void) {
+    static const uint8_t track[] = {LOOP(2), LOOP(2), LOOP_END, NOTE_A(4), LOOP_END, END};
+    static const uint8_t flat[] = {NOTE_A(4), NOTE_A(4), END};
+    int frames = render(track, sizeof(track), pcm, MAX_FRAMES);
+    CHECK(frames > 0 && frames < MAX_FRAMES);
+    CHECK(spuKept);
+    CHECK(render(flat, sizeof(flat), expected, MAX_FRAMES) == frames);
+    CHECK(memcmp(pcm, expected, (size_t)frames * 4) == 0);
+    return 0;
+}
+
+/* An inner loop broken on its second pass, in a loop of one pass: the break
+ * after note A is the inner loop's, which has an end to come. */
+static int breakInInnerLoop(void) {
+    static const uint8_t track[] = {LOOP(1), NOTE_A(4), LOOP(2), LOOP_BREAK, NOTE_B(4), LOOP_END, LOOP_END, END};
+    static const uint8_t flat[] = {NOTE_A(4), NOTE_B(4), END};
+    int frames = render(track, sizeof(track), pcm, MAX_FRAMES);
+    CHECK(frames > 0 && frames < MAX_FRAMES);
+    CHECK(spuKept);
+    CHECK(render(flat, sizeof(flat), expected, MAX_FRAMES) == frames);
+    CHECK(memcmp(pcm, expected, (size_t)frames * 4) == 0);
+    return 0;
+}
+
+/* A hold after an inner loop: the look must find it past the inner end, or
+ * the note is let go before the hold. */
+static int holdAfterInnerLoop(void) {
+    static const uint8_t track[] = {LOOP(2), NOTE_A(4), LOOP(2), LOOP_END, HOLD(4), LOOP_END, END};
+    static const uint8_t flat[] = {NOTE_A(4), HOLD(4), NOTE_A(4), HOLD(4), END};
+    int frames = render(track, sizeof(track), pcm, MAX_FRAMES);
+    CHECK(frames > 0 && frames < MAX_FRAMES);
+    CHECK(spuKept);
+    CHECK(render(flat, sizeof(flat), expected, MAX_FRAMES) == frames);
+    CHECK(memcmp(pcm, expected, (size_t)frames * 4) == 0);
+    return 0;
+}
+
+/* An inner loop of one pass, broken in it, met by the look after a note. */
+static int breakInInnerLoopBeforeEnd(void) {
+    static const uint8_t track[] = {LOOP(2), NOTE_A(4), LOOP(1), LOOP_BREAK, NOTE_B(4), LOOP_END, LOOP_END, END};
+    CHECK(render(track, sizeof(track), pcm, MAX_FRAMES) == 0);
+    CHECK(spuKept);
+    return 0;
+}
+
+/* A fifth loop in four: refused, also when the look after a note meets it first. */
+static int loopsTooDeep(void) {
+    static const uint8_t track[] = {LOOP(2),  LOOP(2),  LOOP(2),  LOOP(2),  NOTE_A(4), LOOP(2), NOTE_B(4),
+                                    LOOP_END, LOOP_END, LOOP_END, LOOP_END, LOOP_END,  END};
+    CHECK(render(track, sizeof(track), pcm, MAX_FRAMES) == 0);
+    CHECK(spuKept);
+    return 0;
+}
+
+/* The last data byte the driver's note tables have, and the first they do not. */
+static int noteDataPastTables(void) {
+    static const uint8_t last[] = {0x60, 0xE3, 8, END};
+    static const uint8_t past[] = {0x60, 0xE4, 8, END};
+    int frames = render(last, sizeof(last), pcm, MAX_FRAMES);
+    CHECK(frames > 0 && frames < MAX_FRAMES);
+    CHECK(spuKept);
+    CHECK(render(past, sizeof(past), pcm, MAX_FRAMES) == 0);
+    CHECK(spuKept);
+    return 0;
+}
+
 static const struct {
     const char* name;
     int (*run)(void);
@@ -209,6 +283,12 @@ static const struct {
     {"break-after-earlier-loop", breakAfterEarlierLoop},
     {"break-after-earlier-loop-and-note", breakAfterEarlierLoopAndNote},
     {"note-ends-bank", noteEndsBank},
+    {"inner-loop-without-event", innerLoopWithoutEvent},
+    {"break-in-inner-loop", breakInInnerLoop},
+    {"hold-after-inner-loop", holdAfterInnerLoop},
+    {"break-in-inner-loop-before-end", breakInInnerLoopBeforeEnd},
+    {"loops-too-deep", loopsTooDeep},
+    {"note-data-past-tables", noteDataPastTables},
 };
 
 int main(void) {
@@ -220,6 +300,9 @@ int main(void) {
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         printf("spu_menusfxtest: %s\n", cases[i].name); /* first: a crash leaves no other word of it */
         fflush(stdout);
+#ifndef _WIN32
+        alarm(CASE_SECONDS); /* a render that never ends dies here, by SIGALRM */
+#endif
         if (cases[i].run() != 0) {
             return 1;
         }

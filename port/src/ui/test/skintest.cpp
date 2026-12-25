@@ -9,11 +9,13 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
 #include <string>
+#include <vector>
 
 extern "C" {
 #include "cd/cd.h"
@@ -158,6 +160,176 @@ static int checkMouseSlider(bool mouseEnabled, skin::MenuPointer pointerMode, bo
     ImGui::DestroyContext(ctx);
     SDL_DestroyWindow(window);
     return 0;
+}
+
+// The items for a name from the disk, each with the one for a label that it must look like.
+struct NameItem {
+    const char* what;
+    bool (*name)(const char* name, int index, bool selected);
+    bool (*label)(const char* label, bool selected);
+};
+
+static const NameItem nameItems[] = {
+    {"selectableName", skin::selectableName,
+     [](const char* label, bool selected) { return skin::selectable(label, selected); }},
+    {"comboItemName", skin::comboItemName, skin::comboItem},
+};
+
+template <typename Draw>
+static void nameFrame(Draw draw) {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
+    ImGui::Begin("names", nullptr, ImGuiWindowFlags_NoDecoration);
+    draw();
+    ImGui::End();
+    ImGui::Render();
+    finishTextures();
+}
+
+struct DrawnItem {
+    ImVec2 min, max;             // its rectangle
+    ImVec2 layout, next;         // what a popup's size comes from, and where the next item goes
+    std::vector<ImDrawVert> vertices;
+};
+
+// An item alone in the window, or beside a button; hovered: with the mouse on it.
+template <typename Item>
+static DrawnItem drawItem(Item item, bool hovered = false, bool beside = false) {
+    DrawnItem drawn;
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    for (int frame = 0; frame < 4; frame++) {
+        nameFrame([&] {
+            if (beside) {
+                ImGui::Button("Beside");
+                ImGui::SameLine();
+            }
+            const ImGuiWindow* window = ImGui::GetCurrentWindow();
+            const ImVector<ImDrawVert>& vertices = window->DrawList->VtxBuffer;
+            const int before = vertices.Size;
+            ImGui::PushStyleColor(ImGuiCol_Text, skin::textWarning); // as Browse's files
+            item();
+            ImGui::PopStyleColor();
+            drawn.min = ImGui::GetItemRectMin();
+            drawn.max = ImGui::GetItemRectMax();
+            drawn.layout = window->DC.CursorMaxPos;
+            drawn.next = window->DC.CursorPos;
+            drawn.vertices.assign(vertices.begin() + before, vertices.end());
+        });
+        if (hovered) io.AddMousePosEvent(drawn.min.x + 8.0f, drawn.min.y + 8.0f);
+    }
+    return drawn;
+}
+
+// Two names alike: each item is pressed alone, by the mouse and by Enter.
+static void checkNamesAlike(const NameItem& item) {
+    ImGuiIO& io = ImGui::GetIO();
+    ImGuiID ids[2] = {};
+    ImVec2 middle[2];
+    auto frame = [&](bool focusFirst = false) {
+        int pressed = 0;
+        nameFrame([&] {
+            for (int i = 0; i < 2; i++) {
+                if (item.name("My set", i, false)) pressed |= 1 << i;
+                if (focusFirst && i == 0) ImGui::FocusItem();
+                ids[i] = ImGui::GetItemID();
+                const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+                middle[i] = ImFloor(ImVec2((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f));
+            }
+        });
+        return pressed;
+    };
+    auto click = [&](int i) {
+        io.AddMousePosEvent(middle[i].x, middle[i].y);
+        int pressed = frame();
+        io.AddMouseButtonEvent(0, true);
+        pressed |= frame();
+        io.AddMouseButtonEvent(0, false);
+        return pressed | frame();
+    };
+    auto tap = [&](ImGuiKey key) {
+        io.AddKeyEvent(key, true);
+        int pressed = frame();
+        io.AddKeyEvent(key, false);
+        return pressed | frame();
+    };
+
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    EXPECTF(frame() == 0, "%s: pressed by nothing", item.what);
+    EXPECTF(ids[0] != 0 && ids[1] != 0 && ids[0] != ids[1], "%s: ids %08x and %08x", item.what, ids[0], ids[1]);
+    int pressed = click(1);
+    EXPECTF(pressed == 2, "%s: a click on the second pressed %d", item.what, pressed);
+    pressed = click(0);
+    EXPECTF(pressed == 1, "%s: a click on the first pressed %d", item.what, pressed);
+
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    frame(true);
+    frame();
+    ImGui::SetNavCursorVisible(true);
+    EXPECTF(ImGui::GetCurrentContext()->NavId == ids[0], "%s: the first has the focus", item.what);
+    pressed = tap(ImGuiKey_Enter);
+    EXPECTF(pressed == 1, "%s: Enter on the first pressed %d", item.what, pressed);
+    tap(ImGuiKey_DownArrow);
+    pressed = tap(ImGuiKey_Enter);
+    EXPECTF(pressed == 2, "%s: Enter on the second pressed %d", item.what, pressed);
+    ImGui::SetNavCursorVisible(false);
+}
+
+// Every character is drawn, "##" and what follows it too.
+static void checkWholeNames(const NameItem& item) {
+    static constexpr const char* names[][2] = {{"##PS1", "hhPS1"}, {"a##b", "ahhb"}, {"x###a", "xhhha"}};
+    for (const auto& [name, plain] : names) {
+        const size_t drawn = drawItem([&] { item.name(name, 0, false); }).vertices.size();
+        const size_t expected = drawItem([&] { item.name(plain, 0, false); }).vertices.size();
+        EXPECTF(expected == 4 * std::strlen(plain), "%s: '%s' drew %zu vertices", item.what, plain, expected);
+        EXPECTF(drawn == expected, "%s: '%s' drew %zu vertices, '%s' %zu", item.what, name, drawn, plain, expected);
+    }
+}
+
+// A name that is a label too looks the same in both items, and takes the same place.
+static void checkNameLikeLabel(const NameItem& item) {
+    const std::string wide(200, 'W'); // wider than the window
+    for (const char* name : {"My set", "My\nset", "", wide.c_str()}) {
+        for (int state = 0; state < 8; state++) {
+            const bool selected = state & 1, hovered = state & 2, beside = state & 4;
+            const DrawnItem a = drawItem([&] { item.name(name, 0, selected); }, hovered, beside);
+            // (An empty label needs an id of its own.)
+            const DrawnItem b = drawItem([&] { item.label(name[0] ? name : "##empty", selected); }, hovered, beside);
+            const std::string what = std::string(item.what) + " '" + std::string(name).substr(0, 8) + "'" +
+                                     (selected ? " selected" : "") + (hovered ? " hovered" : "") + (beside ? " beside" : "");
+            EXPECTF(sameVec2(a.min, b.min) && sameVec2(a.max, b.max), "%s: rectangle to %.2f, %.2f, not %.2f, %.2f",
+                    what.c_str(), a.max.x, a.max.y, b.max.x, b.max.y);
+            EXPECTF(sameVec2(a.layout, b.layout) && sameVec2(a.next, b.next), "%s: layout to %.2f, %.2f, not %.2f, %.2f",
+                    what.c_str(), a.layout.x, a.layout.y, b.layout.x, b.layout.y);
+            EXPECTF(a.vertices.size() == b.vertices.size() && (!name[0] || !a.vertices.empty()),
+                    "%s: %zu vertices, not %zu", what.c_str(), a.vertices.size(), b.vertices.size());
+            EXPECTF(a.vertices.size() == b.vertices.size() &&
+                        std::equal(a.vertices.begin(), a.vertices.end(), b.vertices.begin(),
+                                   [](const ImDrawVert& p, const ImDrawVert& q) {
+                                       return sameVec2(p.pos, q.pos) && p.uv.x == q.uv.x && p.uv.y == q.uv.y && p.col == q.col;
+                                   }),
+                    "%s: the vertices differ", what.c_str());
+        }
+    }
+}
+
+static void checkNameItems() {
+    ImGuiContext* ctx = ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.LogFilename = nullptr;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.DisplaySize = ImVec2(560, 336);
+    io.DeltaTime = 1.0f / 60.0f;
+    skin::setUnit(1.0f);
+    for (const NameItem& item : nameItems) {
+        checkWholeNames(item);
+        checkNameLikeLabel(item);
+        checkNamesAlike(item);
+    }
+    ImGui::DestroyContext(ctx);
 }
 
 static int checkMenuUnit() {
@@ -593,6 +765,8 @@ int main(int argc, char** argv) {
     }
 
     ImGui::DestroyContext(ctx);
+
+    checkNameItems();
 
     SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
     CHECK(SDL_InitSubSystem(SDL_INIT_VIDEO));

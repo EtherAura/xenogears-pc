@@ -120,10 +120,11 @@ const char* refuse(const char* english, const char* text) {
 
 // ---- the player's PO files -------------------------------------------------------------------------
 
-// A PO string's quoted text, unescaped; false when the line is not one.
-bool unquote(const char* p, std::string& out) {
+// A PO string's quoted text, unescaped: what follows its closing quote, or
+// nullptr when the line is not one.
+const char* unquote(const char* p, std::string& out) {
     while (*p == ' ' || *p == '\t') p++;
-    if (*p++ != '"') return false;
+    if (*p++ != '"') return nullptr;
     for (; *p && *p != '"'; p++) {
         if (*p != '\\') {
             out += *p;
@@ -135,15 +136,16 @@ bool unquote(const char* p, std::string& out) {
         case 'r': out += '\r'; break;
         case '"': out += '"'; break;
         case '\\': out += '\\'; break;
-        case '\0': return false;
+        case '\0': return nullptr;
         default: out += '\\'; out += *p; break;
         }
     }
-    return *p == '"';
+    return *p == '"' ? p + 1 : nullptr;
 }
 
 // Read one PO file into `lang` (entries added; a later one replaces an
-// earlier one). Returns the entries used, -1 when the file is unreadable.
+// earlier one; one with a damaged line is left out whole). Returns the entries
+// used, -1 when the file is unreadable.
 int readPo(const std::string& path, Language& lang, std::string* code, std::string* name) {
     SDL_IOStream* f = SDL_IOFromFile(path.c_str(), "rb");
     if (f == nullptr) return -1;
@@ -157,9 +159,9 @@ int readPo(const std::string& path, Language& lang, std::string* code, std::stri
 
     int used = 0, refused = 0, lineNo = 0;
     std::string msgctxt, msgid, msgstr, *field = nullptr;
-    bool fuzzy = false, have = false, obsolete = false;
+    bool fuzzy = false, have = false, obsolete = false, damaged = false;
     auto flush = [&]() {
-        if (have && !obsolete) {
+        if (have && !obsolete && !damaged) {
             if (msgid.empty()) {
                 // the header: "Language: ja\nX-Language-Name: 日本語\n"
                 size_t at = 0;
@@ -195,7 +197,20 @@ int readPo(const std::string& path, Language& lang, std::string* code, std::stri
         msgid.clear();
         msgstr.clear();
         field = nullptr;
-        fuzzy = have = obsolete = false;
+        fuzzy = have = obsolete = damaged = false;
+    };
+    // A line's string into its field; text after the closing quote (a quote not
+    // escaped) drops the entry, and reading goes on.
+    auto readString = [&](const char* p) {
+        const char* rest = unquote(p, *field);
+        if (rest == nullptr) return false;
+        if (rest[strspn(rest, " \t")] != '\0') {
+            if (!damaged) refused++;
+            damaged = true;
+            fprintf(stderr, "l10n: %s:%d: text after the closing quote; this entry is not used\n", path.c_str(),
+                    lineNo);
+        }
+        return true;
     };
     size_t at = 0;
     while (at <= data.size()) {
@@ -230,7 +245,7 @@ int readPo(const std::string& path, Language& lang, std::string* code, std::stri
             next = &msgstr;
             p += 6;
         } else if (*p == '"' && field != nullptr) {
-            if (!unquote(p, *field)) goto bad;
+            if (!readString(p)) goto bad;
             continue;
         } else {
             goto bad;
@@ -239,10 +254,11 @@ int readPo(const std::string& path, Language& lang, std::string* code, std::stri
         obsolete = obsolete || old;
         field = next;
         field->clear();
-        if (!unquote(p, *field)) goto bad;
+        if (!readString(p)) goto bad;
         continue;
     bad:
         fprintf(stderr, "l10n: %s:%d: cannot read this line; the rest of the file is not used\n", path.c_str(), lineNo);
+        damaged = true; // nor the entry it is in
         break;
     }
     flush();

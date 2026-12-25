@@ -1206,8 +1206,13 @@ def read_manifest(corpus: Path) -> dict:
             raise CorpusError(f"{path}: no {key}")
     need = ("id", "config", "dir", "region", "disc", "vblank", "run", "schema", "build", "reader_env")
     for r in m["cases"]:
-        if not isinstance(r, dict) or any(k not in r for k in need):
-            raise CorpusError(f"{path}: a case without {', '.join(k for k in need if k not in (r or {}))}")
+        if not isinstance(r, dict):
+            raise CorpusError(f"{path}: a case is not an object")
+        if any(k not in r for k in need):
+            raise CorpusError(f"{path}: a case without {', '.join(k for k in need if k not in r)}")
+        for key in ("config", "dir"):
+            if not isinstance(r[key], str):
+                raise CorpusError(f"{path}: case {r['id']}'s {key} is not a string")
         if r["config"] not in m["configs"]:
             raise CorpusError(f"{path}: case {r['id']} of an unlisted configuration {r['config']}")
         if ".." in Path(r["dir"]).parts or Path(r["dir"]).is_absolute():
@@ -1220,7 +1225,8 @@ def read_manifest(corpus: Path) -> dict:
             raise CorpusError(f"{path}: configuration {config} is not an object")
         record = info.get("executable")
         for rel, _ in kept_files(record):
-            if not rel or ".." in Path(rel).parts or Path(rel).is_absolute() or Path(rel).parts[0] != KEPT:
+            # (the path "." has no parts)
+            if ".." in Path(rel).parts or Path(rel).is_absolute() or Path(rel).parts[:1] != (KEPT,):
                 raise CorpusError(f"{path}: {config}'s executable outside the corpus' {KEPT}/")
         # (record_build: the engines an executable with both holds, the configuration's own among them)
         engines = record.get("engines") if isinstance(record, dict) else None

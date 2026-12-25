@@ -1,10 +1,10 @@
 // The interface's languages (l10n.h): the built-in Japanese catalog, a
 // player's catalogs (one overriding the built-in, one a new language), the
 // entries a catalog may not use (printf conversions that differ, fuzzy, an
-// ImGui id), id suffixes, a word's senses (NC_), the English fallback without
-// the game's font, and locale selection and the missing-string log. Its files go
-// in the folder named by its argument, else in a new folder in the system's
-// temporary folder, removed when every check passes.
+// ImGui id, a damaged line), id suffixes, a word's senses (NC_), the English
+// fallback without the game's font, and locale selection and the missing-string
+// log. Its files go in the folder named by its argument, else in a new folder in
+// the system's temporary folder, removed when every check passes.
 
 #include "ui/l10n.h"
 
@@ -45,6 +45,16 @@ static int language(const char* code) {
         if (!std::strcmp(l10nLanguageCode(i), code)) return i;
     return -1;
 }
+
+// A catalog of a language of its own: `entry` between two sound ones.
+static void writeAround(const std::string& code, const std::string& entry) {
+    write(at((code + ".po").c_str()),
+          ("msgid \"\"\nmsgstr \"Language: " + code + "\\n\"\n\nmsgid \"Audio\"\nmsgstr \"Suono\"\n\n" + entry +
+           "\nmsgid \"Display\"\nmsgstr \"Schermo\"\n").c_str());
+}
+
+// The text shown for `english`, and what it was instead.
+#define EXPECT_TEXT(english, text) EXPECTF(!std::strcmp(tr(english), text), "\"%s\"", tr(english))
 
 int main(int argc, char** argv) {
     std::filesystem::path temporary;
@@ -183,6 +193,51 @@ int main(int argc, char** argv) {
     EXPECT(!std::strcmp(before, "Suono"));
     EXPECT(!std::strcmp(tr("Audio##test"), "Musica##test"));
     EXPECT(!std::strcmp(beforeLabel, "Suono##test"));
+
+    // A damaged entry is never used: its English comes back, the entries before
+    // it stay, and those after it too unless its line could not be read.
+    writeAround("qaa", "msgid \"Two lines\"\nmsgstr \"Due \"\nrighe\"\n"); // no opening quote
+    writeAround("qab", "msgid \"Stop\"\nmsgstr \"Ferma\n");                // no closing quote
+    writeAround("qac", "msgid \"Press A now\"\nmsgstr \"Premi \"A\" ora\"\n");
+    writeAround("qad", "msgid \"Audio\"x\"\nmsgstr \"Altro\"\n");
+    writeAround("qae", "msgid \"Press \\\"A\\\" now\" \t\nmsgstr \"Premi \"  \t\r\n\"\\\"A\\\" ora\"\t \n"); // sound
+    writeAround("qaf", "msgctxt \"sta\"tus\"\nmsgid \"Audio\"\nmsgstr \"Altro\"\n");
+    writeAround("qag", "msgid \"Two \"\n\"lines\"\nmsgstr \"Due \"\n\"ri\"ghe\"\n\"!\"\n");
+    // A damaged header: no code or name from it, so the file's name is both.
+    write(at("qah.po"), "msgid \"\"\nmsgstr \"\"\n\"Language: qai\\n\"\n\"X-Language-Name: \"Altro\"\\n\"\n\n"
+                        "msgid \"Audio\"\nmsgstr \"Suono\"\n");
+    l10nReload();
+    l10nSetLanguage(language("qaa"));
+    EXPECT_TEXT("Audio", "Suono");
+    EXPECT_TEXT("Two lines", "Two lines");
+    EXPECT_TEXT("Display", "Display");
+    l10nSetLanguage(language("qab"));
+    EXPECT_TEXT("Audio", "Suono");
+    EXPECT_TEXT("Stop", "Stop");
+    EXPECT_TEXT("Display", "Display");
+    l10nSetLanguage(language("qac"));
+    EXPECT_TEXT("Audio", "Suono");
+    EXPECT_TEXT("Press A now", "Press A now");
+    EXPECT_TEXT("Display", "Schermo");
+    l10nSetLanguage(language("qad"));
+    EXPECT_TEXT("Audio", "Suono");
+    EXPECT_TEXT("Display", "Schermo");
+    l10nSetLanguage(language("qae"));
+    EXPECT_TEXT("Audio", "Suono");
+    EXPECT_TEXT("Press \"A\" now", "Premi \"A\" ora");
+    EXPECT_TEXT("Display", "Schermo");
+    l10nSetLanguage(language("qaf"));
+    EXPECT_TEXT("Audio", "Suono");
+    EXPECT_TEXT(NC_("sta", "Audio"), "Suono");
+    EXPECT_TEXT("Display", "Schermo");
+    l10nSetLanguage(language("qag"));
+    EXPECT_TEXT("Audio", "Suono");
+    EXPECT_TEXT("Two lines", "Two lines");
+    EXPECT_TEXT("Display", "Schermo");
+    EXPECT(language("qai") < 0 && language("qah") > 0);
+    EXPECT(!std::strcmp(l10nLanguageName(language("qah")), "qah"));
+    l10nSetLanguage(language("qah"));
+    EXPECT_TEXT("Audio", "Suono");
 
     l10nSetLanguage(L10N_AUTOMATIC);
     EXPECT(l10nIsAutomatic());

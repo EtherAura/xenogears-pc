@@ -3,6 +3,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -61,6 +62,50 @@ inline int paramsDiffer(const char* list, bool apply) {
     return differ;
 }
 
+// A parameter's text: the preset's description, or its name without one.
+inline const char* paramText(const SlangParam& p) {
+    return p.desc[0] != '\0' ? p.desc : p.name;
+}
+
+// Whether the text goes above the slider: ImGui prints a slider's text and value into 64 bytes.
+inline bool paramTextAbove(const SlangParam& p) {
+    return strlen(paramText(p)) > 48;
+}
+
+// The printf format of a parameter's slider: its text (unless that goes above), then its value
+// with the digits its range and step need.
+inline std::string paramFormat(const SlangParam& p) {
+    int digits = 3;
+    if (p.step > 0) {
+        int whole = 1, decimals = 0;
+        for (double top = std::fmax(std::fabs(p.min), std::fabs(p.max)); top >= 10 && whole < 7; top /= 10) whole++;
+        // A float step is a little off its decimal: 0.05f is 0.0500000007.
+        for (double step = p.step; std::fabs(step - std::round(step)) > step * 1e-6 && decimals < 7; step *= 10) {
+            decimals++;
+        }
+        digits = std::clamp(whole + decimals, 3, 7);
+    }
+    std::string format;
+    if (!paramTextAbove(p)) {
+        for (const char* s = paramText(p); *s != '\0'; s++) format.append(*s == '%' ? 2 : 1, *s);
+        format += ": ";
+    }
+    return format + "%." + std::to_string(digits) + "g";
+}
+
+// The value to set for a slider moved to v: the parameter's nearest step, or its maximum where that is
+// nearer (a range need not be a whole number of steps).
+inline float paramStepped(const SlangParam& p, float v) {
+    if (!(p.step > 0)) return v;
+    const double steps = std::round(((double)v - p.min) / p.step);
+    if (steps <= 0) return p.min;
+    double stepped = p.min + steps * p.step;
+    // A float step is a little off its decimal, and so is a sum of them: back to the decimal a file gives.
+    if (p.step >= 0.00001f) stepped = std::round(stepped * 1e6) / 1e6;
+    if (stepped > p.max || std::fabs(p.max - (double)v) < std::fabs(stepped - v)) return p.max;
+    return (float)(stepped + 0.0); // + 0.0: never -0
+}
+
 enum class SavedShaderResult { Missing, LoadFailed, Loaded };
 
 enum class SaveShaderResult { NoPicture, Rejected, WriteFailed, Saved };
@@ -88,7 +133,11 @@ inline SaveShaderResult savePictureShader(const char* name) {
     if (!settingsShaderPresetAdd(name, shaderChainPath(), pictureShaderOverrides(), shaderChainNative())) {
         return SaveShaderResult::Rejected;
     }
-    return settingsSave() ? SaveShaderResult::Saved : SaveShaderResult::WriteFailed;
+    if (settingsSave()) return SaveShaderResult::Saved;
+
+    // Take the new row back so the list is as it was and the same name can be saved again.
+    settingsShaderPresetDelete(name);
+    return SaveShaderResult::WriteFailed;
 }
 
 inline SaveShaderResult modifyPictureShader(const SettingsShaderPreset& original, const char* name) {

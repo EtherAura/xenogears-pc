@@ -157,7 +157,9 @@
  * start no such minigame match online: this side hosts a minigame match that
  * is not offered online; mode: Gear Battling was asked for and the host plays
  * another mode; pick: the host lets player 2 choose the formation, and this
- * side brought none; loadout: the custom loadout (roster) cannot be used on
+ * side brought none; parked: from the menu, this side's game is already parked
+ * for a local match (or about to be, or on its way back) as the other player
+ * connects; loadout: the custom loadout (roster) cannot be used on
  * this side, or the two sides do not have the same one (a side with a loadout
  * gets it in place of noparty, partyrefused and peerparty, without R ID);
  * party vs party: noparty, partyrefused R ID (the other side refused
@@ -1302,7 +1304,9 @@ static int hadPreviousStart;
 static void menuSessionCleanup(void) {
     npClose(&N.np);
     if (N.hashLog) { fclose(N.hashLog); N.hashLog = NULL; }
-    pcArenaRosterClear();
+    /* One roster serves online and local matches: a local custom teams match beside a waiting session keeps its
+     * loadout, which arena.c clears once the kept game is back (pcArenaVBlank). */
+    if (pcArenaMatchKind() != ARENA_MATCH_ROSTER) pcArenaRosterClear();
     pcArenaSessionParties(NULL, NULL);
     fromMenu = startingMenuBattle = leaveRequested = 0;
 }
@@ -1388,6 +1392,17 @@ int netplayMenuStartingBattle(void) {
     return startingMenuBattle && N.np.terms.mode != NP_MODE_BATTLING;
 }
 
+/* The session needs the game parked for it. A local match or a gauntlet started while this side waited has it parked
+ * already (or asked for that, or for the way back): a restart now would free that parked game, and one asked while
+ * another is pending is dropped. The session is refused and the local match goes on. */
+static int gameParked(void) {
+    if (!stateKept() && !stateRestartPending()) return 0;
+    say("the other player connected, but this side's game is parked for a local match: the session is refused");
+    status("over parked");
+    npBye(&N.np, END_NONE);
+    return 1;
+}
+
 int netplayMenuPoll(void) {
     if (startingMenuBattle || leaveRequested || (returningToGame && stateKept())) return 1;
     returningToGame = 0;
@@ -1402,7 +1417,7 @@ int netplayMenuPoll(void) {
         menuSessionCleanup();
         return 0;
     }
-    if (result < 0 || !sessionAgreed()) {
+    if (result < 0 || !sessionAgreed() || gameParked()) {
         menuSessionCleanup();
         return 0;
     }

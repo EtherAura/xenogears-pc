@@ -62,6 +62,10 @@ void androidWindowRelease(struct ANativeWindow* window);
  * path as the file's name (the loader's XG_ANDROID_NAME_<FD>, from "--image FD:NAME"), for
  * the settings menu. Other paths, and descriptors with no name, as they are. */
 const char* androidPathName(const char* path);
+/* At a start with no disc the game can use (main.c, before the setup screen): the disc folder's images that a game of
+ * `region` (NULL: any) cannot use, each by its name with why (cd/setup.h cdSetupLeftOut, from the loader's
+ * XG_ANDROID_IMAGES), in a message box and the log. Nothing when there are none. */
+void androidImagesLeftOut(SDL_Window* window, const char* region);
 /* The BIOS image for the kanji font (system/krom.c), chosen through the activity: a file from
  * the system's picker, the disc folder's, or none (that one at once). The picker's and the
  * folder's answer comes later: androidBiosTake returns 1 when an image was read (message: its

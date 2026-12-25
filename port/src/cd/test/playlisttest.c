@@ -18,6 +18,7 @@ static const char* savedOther;
 static const char* swapMode;
 static int allowReleasePass;
 static int windowCalls;
+static int noWindow, noVulkan; /* the "window" command: what this PC lacks */
 static int playlistLaunch;
 static const char* dataPath;
 
@@ -38,7 +39,18 @@ void settingsDescribe(const char* key, const char* value) { (void)key; (void)val
 void settingsSet(const char* key, const char* value) { (void)key; (void)value; abort(); }
 int settingsSave(void) { abort(); }
 bool SDLCALL __wrap_SDL_Init(SDL_InitFlags flags) { (void)flags; ++windowCalls; return true; }
-SDL_Window* presentCreateWindow(const char* title) { (void)title; return (SDL_Window*)&windowCalls; }
+SDL_Window* presentCreateWindow(const char* title) {
+    (void)title;
+    if (noWindow) SDL_SetError("no window on this PC");
+    return noWindow ? NULL : (SDL_Window*)&windowCalls;
+}
+bool SDLCALL __wrap_SDL_Vulkan_LoadLibrary(const char* path) { (void)path; return !noVulkan; }
+bool SDLCALL __wrap_SDL_ShowSimpleMessageBox(SDL_MessageBoxFlags flags, const char* title, const char* message,
+                                             SDL_Window* window) {
+    (void)flags; (void)title; (void)window;
+    printf("message box: %s\n", message);
+    return true;
+}
 int portDataLoad(const char* path, char* why, size_t size) {
     (void)why;
     (void)size;
@@ -50,8 +62,7 @@ int portDataLoad(const char* path, char* why, size_t size) {
 }
 int gpuInit(SDL_Window* window) { (void)window; return 1; }
 void gpuFailureMessage(char* out, size_t size, const char* (*translate)(const char*)) {
-    (void)translate;
-    if (size != 0) out[0] = '\0';
+    snprintf(out, size, translate != NULL ? "translated reason" : "English reason");
 }
 void presentNotice(const char* fmt, ...) { (void)fmt; }
 void presentNoticeWhy(const char* why, const char* fmt, ...) { (void)why; (void)fmt; }
@@ -174,6 +185,19 @@ static int launch(int argc, char** argv, const char* headless) {
     return result;
 }
 
+/* A PC where no window can be made: "driver" has a Vulkan driver, "none" has none, and the player must read that. */
+static int window(int argc, char** argv) {
+    if (argc != 5) return 2;
+    noWindow = 1;
+    noVulkan = !strcmp(argv[2], "none");
+    SDL_setenv_unsafe("XG_HEADLESS", argv[3], 1);
+    SDL_setenv_unsafe("XG_STARTUP_DONE", "0", 1);
+    char* args[] = {argv[0], argv[4], NULL};
+    int result = desktopUS(2, args);
+    if (dataPath) abort(); /* the game went on without a window */
+    return result;
+}
+
 static int discover(int argc, char** argv) {
     CdSetupImage found[16];
     if (argc != 3 && argc != 4) return 2;
@@ -195,6 +219,7 @@ int main(int argc, char** argv) {
     if (argc < 2) return 2;
     if (!strcmp(argv[1], "launch")) return launch(argc, argv, "0");
     if (!strcmp(argv[1], "image")) return launch(argc, argv, "1");
+    if (!strcmp(argv[1], "window")) return window(argc, argv);
     if (!strcmp(argv[1], "discover")) return discover(argc, argv);
     return cdVerifyCommand(argc - 2, argv + 2, strcmp(argv[1], "any") == 0 ? NULL : argv[1]);
 }

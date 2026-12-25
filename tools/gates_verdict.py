@@ -48,7 +48,7 @@ TABLE = (
     (HOLD, "build", """
         ninja port-jp updater enhanced enhanced-jp both-engines-config-jp android-compile
         configure configure-jp configure-updater configure-enhanced configure-enhanced-jp configure-both
-        configure-pie configure-pie-enhanced configure-pie-jp"""),
+        configure-pie configure-pie-enhanced configure-pie-jp configure-pie-jp-enhanced"""),
     # Each builds its executable first, and fails when that does not link.
     (HOLD, "game test", "port-tests both-engines"),
     (HOLD, "save state", "state-compat state-untyped state-schema stateschema-c statevars statevars-updater"),

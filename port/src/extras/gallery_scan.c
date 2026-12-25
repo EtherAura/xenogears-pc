@@ -50,6 +50,7 @@
 
 #include "cd/cd_internal.h"
 #include "files.h"
+#include "grow.h"
 #include "system/env.h"
 
 #define USER_SIZE 2048
@@ -186,8 +187,7 @@ struct XgGalleryScan {
     char doing[96];
 };
 
-#define GROW(arr, count, cap)                                                                                  \
-    ((count) < (cap) || ((cap) = (cap) ? (cap) * 2 : 64, (arr) = realloc((arr), sizeof(*(arr)) * (size_t)(cap))) != NULL)
+#define GROW(arr, count, cap) xgGrow((void**)&(arr), &(cap), sizeof(*(arr)), (count), 64)
 
 /* A video sector's STR header (0: not a video sector, or unreadable). */
 typedef struct {
@@ -213,8 +213,8 @@ static int strHead(CdDisc* image, int lba, StrHead* h) {
 }
 
 /* The first video sector at or after `at` (within `limit` sectors), -1. */
-static int nextVideo(CdDisc* image, int lba, int at, int end, StrHead* h) {
-    for (int o = at; o < end && o < at + 32; o++) {
+static int nextVideo(CdDisc* image, int lba, int at, int end, int limit, StrHead* h) {
+    for (int o = at; o < end && o - at < limit; o++) {
         if (strHead(image, lba + o, h)) {
             return o;
         }
@@ -236,8 +236,8 @@ static int lastFrameBefore(CdDisc* image, int lba, int from, int at) {
 
 /* The movies of stream s: sampled every SAMPLE_STEP sectors; where the frame
  * number drops, a binary search finds the first sector of the next movie
- * (the first sector whose next video sector has a lower frame than the
- * last sample's: true from the boundary on, false before it). */
+ * (the first sector whose next video sector, within 32, has a lower frame
+ * than the last sample's: true from there on, false before it). */
 static void scanStream(XgGalleryScan* sc, int discIndex, int s) {
     Disc* d = &sc->discs[discIndex];
     int lba = 0, size = 0, group = 0;
@@ -250,7 +250,7 @@ static void scanStream(XgGalleryScan* sc, int discIndex, int s) {
     }
     int end = size / FORM2_SIZE;
     StrHead h;
-    int start = nextVideo(d->image, lba, 0, end, &h);
+    int start = nextVideo(d->image, lba, 0, end, end, &h);
     if (start < 0) {
         return;
     }
@@ -259,9 +259,9 @@ static void scanStream(XgGalleryScan* sc, int discIndex, int s) {
     while (start >= 0) {
         int boundary = -1;
         for (int o = prevAt + SAMPLE_STEP; o < end; o += SAMPLE_STEP) {
-            int v = nextVideo(d->image, lba, o, end, &h);
+            int v = nextVideo(d->image, lba, o, end, 32, &h);
             if (v < 0) {
-                break;
+                continue; /* sound alone here: there may be video after it */
             }
             if (h.frame >= prevFrame) {
                 prevAt = v;
@@ -272,14 +272,14 @@ static void scanStream(XgGalleryScan* sc, int discIndex, int s) {
             while (hi - lo > 1) {
                 int mid = lo + (hi - lo) / 2;
                 StrHead m;
-                int mv = nextVideo(d->image, lba, mid, end, &m);
+                int mv = nextVideo(d->image, lba, mid, end, 32, &m);
                 if (mv >= 0 && m.frame < prevFrame) {
                     hi = mid;
                 } else {
                     lo = mid;
                 }
             }
-            boundary = nextVideo(d->image, lba, hi, end, &h);
+            boundary = nextVideo(d->image, lba, hi, end, 32, &h);
             break;
         }
         int stop = boundary >= 0 ? boundary : end;
@@ -865,7 +865,7 @@ int xgScanSeek(XgGalleryScan* sc, int movie, int frame) {
     while (lo < hi) {
         int mid = (lo + hi) / 2;
         StrHead h;
-        int v = nextVideo(image, m->lba, mid, m->offset + m->sectors, &h);
+        int v = nextVideo(image, m->lba, mid, m->offset + m->sectors, m->sectors, &h);
         if (v < 0 || h.frame >= frame) {
             hi = mid;
         } else {
@@ -873,6 +873,6 @@ int xgScanSeek(XgGalleryScan* sc, int movie, int frame) {
         }
     }
     StrHead h;
-    int v = nextVideo(image, m->lba, lo, m->offset + m->sectors, &h);
+    int v = nextVideo(image, m->lba, lo, m->offset + m->sectors, m->sectors, &h);
     return v >= 0 && h.frame == frame && h.sector == 0 ? v : -1;
 }

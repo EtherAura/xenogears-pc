@@ -1,22 +1,31 @@
 #!/usr/bin/env python3
-"""The PS1 time model's fit (xg-wv9t): how long the PS1 took for the game's work.
+"""Fit the PS1 time model (xg-wv9t) from the port's XG_PS1TIME_LOG files.
 
-Input: PS1 time logs (port/src/system/ps1time.c, XG_PS1TIME_LOG) written while the
-port replayed a Beetle PSX VSync log (XG_SLOWDOWN, tools/beetle.py --vsync-log), so
-the clock on their VSync lines is the PS1's. The work between two VSync calls is a
-segment: its counters (GTE commands, safe points) and its PS1 time.
+Replay a VSync log (tools/beetle.py --vsync-log) with XG_SLOWDOWN so each
+segment records the work between VSync calls and its time on the PS1 clock.
 
-    python tools/ps1time_fit.py segments LOG...      # the segments, a summary per mode
-    python tools/ps1time_fit.py fit LOG... [--test LOG...] [--json OUT]
+    python tools/ps1time_fit.py segments cpu.log
+    python tools/ps1time_fit.py gpu cpu.log wait.log
+    python tools/ps1time_fit.py fit cpu.log --header work/fit.h --model-file work/fit.txt
+    python tools/ps1time_fit.py cv cpu.log short.log --intercepts
 
-`fit` fits CPU time per segment as a per-mode constant plus a cost per GTE command
-group and per safe point (a platform call: LIBGPU, LIBCD, libc), by least squares with the costs kept
-at zero or above, and reports the error on the logs given (and on --test logs).
+`segments` summarizes segments by game mode, with and without DrawSync.
+`gpu` fits GPU costs from DrawSync stretches.
+`cv` checks the CPU fit by holding out each log in turn (at least two usable logs).
+
+`fit` estimates CPU time per segment by non-negative least squares. The most
+frequent functions (--functions) each get a cost per GTE command. The remaining
+GTE commands share one cost (fn_other). The model also fits a cost per safe point
+(platform call) and per linked primitive. --ridge sets the penalty on CPU costs.
+Use --intercepts with `fit` or `cv` to add a constant per game mode.
+
+`fit` reports errors in vblanks on the training logs and any --test logs. It
+prints the largest costs (up to 30) in CPU cycles. Optionally, --header writes
+a C header and --model-file writes a text file of costs for XG_PS1TIME_MODEL.
 """
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import stat
 import sys
@@ -480,21 +489,23 @@ def empty_set_error(name: str, kind: str = "CPU segments") -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    functions_help = "number of top functions with their own cost per GTE command (default %(default)s)"
+    ridge_help = "ridge penalty for the CPU fit (default %(default)s)"
     a = sub.add_parser("segments")
     a.add_argument("logs", nargs="+")
     a = sub.add_parser("gpu")
     a.add_argument("logs", nargs="+")
-    a.add_argument("--functions", type=int, default=60)
-    a.add_argument("--ridge", type=float, default=1e-6)
+    a.add_argument("--functions", type=int, default=60, help=functions_help)
+    a.add_argument("--ridge", type=float, default=1e-6, help=ridge_help)
     for name in ("fit", "cv"):
         a = sub.add_parser(name)
         a.add_argument("logs", nargs="+")
-        a.add_argument("--functions", type=int, default=20, help="functions with a cost of their own")
-        a.add_argument("--ridge", type=float, default=1e-6)
-        a.add_argument("--intercepts", action="store_true", help="a constant per stretch, by game mode")
+        a.add_argument("--functions", type=int, default=20, help=functions_help)
+        a.add_argument("--ridge", type=float, default=1e-6, help=ridge_help)
+        a.add_argument("--intercepts", action="store_true", help="fit a constant per game mode (off by default)")
         if name == "fit":
-            a.add_argument("--test", nargs="*", default=[])
-            a.add_argument("--header", help="write port/src/system/ps1time_model.h here")
+            a.add_argument("--test", nargs="*", default=[], help="report errors on these logs without fitting them")
+            a.add_argument("--header", help="write the fitted costs as a C header")
             a.add_argument("--model-file", help="write the costs for XG_PS1TIME_MODEL (validation runs)")
     args = ap.parse_args()
 

@@ -48,8 +48,11 @@
  * Anything else (another size, magic, version or kind, a wrong tag, another
  * address than the other player's) is dropped unread; but an INPUT or BYE
  * with the session's token (the joiner's nonce) is the other player at a new
- * address (a NAT's new port, another network), who is followed there, and a
- * HELLO from someone else during a session gets "busy".
+ * address (a NAT's new port, another network), who is followed there, a
+ * WELCOME or SETTINGS with the joiner's nonce during the join is the host,
+ * answering from another of its addresses than the one called (the joiner
+ * goes on with that one), and a HELLO from someone else during a session gets
+ * "busy".
  *
  * A short drop: neither side gets ahead of the other by more than the delay,
  * so a lost connection stops both; each side's INPUT says which of the other's
@@ -579,6 +582,13 @@ static int refused(NpSession* s, const uint8_t* p) {
                                             : "busy");
 }
 
+/* Joiner: whether the valid packet `p` is a host's answer to this join, from whatever address: a WELCOME or a SETTINGS
+ * page with this join's nonce, the two kinds only a host sends. (A PARTY page has the nonce too, but this side's own
+ * have the same one.) */
+static int answersJoin(const NpSession* s, const uint8_t* p) {
+    return (p[5] == NP_WELCOME && rd64(p + 16) == s->nonce) || (p[5] == NP_SETTINGS && rd64(p + 8) == s->nonce);
+}
+
 int npJoin(NpSession* s, const NetAddr* host, uint64_t waitNs) {
     uint8_t p[NP_PACKET];
     NetAddr from;
@@ -607,13 +617,19 @@ int npJoin(NpSession* s, const NetAddr* host, uint64_t waitNs) {
         if (!netWait(s->s, 50)) continue;
         int size = netRecv(s->s, &from, p, sizeof p);
         if (!npValid(s, p, size)) {
-            /* an older host's answer (to the older HELLO): it refuses this build */
-            if (npOlder(s, p, size, NP_WELCOME) && netAddrEqual(&from, &s->peer) && rd64(p + 16) == s->nonce) {
+            /* an older host's answer (to the older HELLO), from whichever of its addresses: it refuses this build */
+            if (npOlder(s, p, size, NP_WELCOME) && rd64(p + 16) == s->nonce) {
                 return end(s, NP_END_REFUSED_BUILD, "the host refused: another version of the game");
             }
             continue;
         }
-        if (!netAddrEqual(&from, &s->peer)) continue;
+        if (!netAddrEqual(&from, &s->peer)) {
+            /* A host with two addresses answers from the one its system picks, not always the one called: that one is
+             * the host's from here on. Its PARTY pages that came before this answer were left out: they come again
+             * with the next HELLO's answer. */
+            if (!answersJoin(s, p)) continue;
+            s->peer = from;
+        }
         if (p[5] == NP_SETTINGS && rd64(p + 8) == s->nonce) {
             int page;
             if (npGetSettings(s, p, &t, &page)) pages |= 1u << page;

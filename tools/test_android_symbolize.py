@@ -10,6 +10,7 @@ need real LLVM tools (the NDK's, or on PATH) say so when they are skipped.
 import io
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -53,6 +54,56 @@ def symbol_address(lib: Path, name: str) -> int | None:
         if len(parts) == 3 and parts[2] == name:
             return int(parts[0], 16)
     return None
+
+
+class BuildId(unittest.TestCase):
+    def elf(self, desc, *, section, note_size=None):
+        """An ELF64 header, a section or program table and a final GNU note."""
+        note = struct.pack("<III", 4, len(desc), sym.NT_GNU_BUILD_ID) + b"GNU\0" + desc
+        size = len(note) if note_size is None else note_size
+        head = bytearray(64)
+        head[:7] = b"\x7fELF\x02\x01\x01"
+        struct.pack_into("<H", head, 0x34, len(head))
+        if section:
+            struct.pack_into("<Q", head, 0x28, len(head))
+            struct.pack_into("<HH", head, 0x3a, 64, 2)
+            # Section zero is reserved.
+            table = bytes(64) + struct.pack("<IIQQQQIIQQ", 0, sym.SHT_NOTE, 0, 0, len(head) + 2 * 64,
+                                            size, 0, 0, 4, 0)
+        else:
+            struct.pack_into("<Q", head, 0x20, len(head))
+            struct.pack_into("<HH", head, 0x36, 56, 1)
+            table = struct.pack("<IIQQQQQQ", sym.PT_NOTE, 0, len(head) + 56, 0, 0, size, size, 4)
+        return head + table + note
+
+    def check_note(self, *, section):
+        desc = bytes.fromhex(BUILD_ID)
+        elf = self.elf(desc, section=section)
+        self.assertEqual(sym.build_id(io.BytesIO(elf)), BUILD_ID)
+        with self.subTest(cut="note span"):
+            short = self.elf(desc, section=section, note_size=12 + 4 + 3)
+            self.assertIsNone(sym.build_id(io.BytesIO(short)))
+        with self.subTest(cut="end of file"):
+            self.assertIsNone(sym.build_id(io.BytesIO(elf[:-17])))
+        with self.subTest(cut="padding only"):
+            unpadded = self.elf(desc[:3], section=section)
+            self.assertEqual(sym.build_id(io.BytesIO(unpadded)), "012345")
+
+    def test_sht_note(self):
+        self.check_note(section=True)
+
+    def test_sectionless_pt_note(self):
+        self.check_note(section=False)
+
+    def test_short_program_header_table(self):
+        elf = self.elf(bytes.fromhex(BUILD_ID), section=False)
+        # The first header points at a complete note, but a second declared header cannot fit.
+        struct.pack_into("<H", elf, 0x38, 2)
+        self.assertIsNone(sym.build_id(io.BytesIO(elf)))
+
+    def test_short_note_name(self):
+        note = struct.pack("<III", 4, 0, sym.NT_GNU_BUILD_ID) + b"GNU"
+        self.assertEqual(list(sym._notes(note)), [])
 
 
 class NameReport(unittest.TestCase):
@@ -144,9 +195,39 @@ class Fixture(unittest.TestCase):
 
     # ---- build IDs --------------------------------------------------------------------------
 
+    def cut_section_table(self, path):
+        data = path.read_bytes()
+        shoff, = struct.unpack_from("<Q", data, 0x28)
+        shentsize, shnum = struct.unpack_from("<HH", data, 0x3a)
+        end = shoff + shnum * shentsize
+        self.assertGreater(shnum * shentsize, 0)
+        self.assertLessEqual(end, len(data))
+        cut = path.with_name("cut-" + path.name)  # sorts before libxgfixture.so
+        cut.write_bytes(data[:end - 1])
+        return cut
+
     def test_build_id_of_a_file_and_of_bytes(self):
         self.assertEqual(sym.file_build_id(self.lib), BUILD_ID)
         self.assertEqual(sym.build_id(io.BytesIO(self.lib.read_bytes())), BUILD_ID)
+
+    def test_index_skips_a_library_with_a_short_section_table(self):
+        cut = self.cut_section_table(self.lib)
+        with self.subTest(file=cut.name):
+            self.assertIsNone(sym.file_build_id(cut))
+        self.assertEqual(sym.index([self.lib.parent]), {BUILD_ID: self.lib})
+
+    def test_short_section_table_in_a_kept_debug_file(self):
+        objcopy = tool("llvm-objcopy")
+        if objcopy is None:
+            self.skipTest("no llvm-objcopy")
+        stripped = self.dir / self.lib.name
+        subprocess.run([objcopy, "--strip-all", str(self.lib), str(stripped)], check=True)
+        self.assertEqual(sym.file_build_id(stripped), BUILD_ID)
+        into = self.dir / "symbols"
+        self.assertEqual(sym.keep(self.apk(stripped), self.lib.parent, into), 0)
+        debug = into / "arm64-v8a" / f"{self.lib.name}.debug"
+        self.assertEqual(sym.file_build_id(debug), BUILD_ID)
+        self.assertIsNone(sym.file_build_id(self.cut_section_table(debug)))
 
     def test_build_id_of_something_else_is_none(self):
         self.assertIsNone(sym.build_id(io.BytesIO(b"not an ELF file at all, just some text" * 4)))
@@ -157,6 +238,17 @@ class Fixture(unittest.TestCase):
         self.assertEqual(sym.index([self.dir / "libs", self.dir / "nowhere"]), {BUILD_ID: self.lib})
 
     # ---- name -------------------------------------------------------------------------------
+
+    def test_names_a_frame_even_if_an_incomplete_copy_comes_first(self):
+        if tool("llvm-symbolizer") is None:
+            self.skipTest("no llvm-symbolizer")
+        at = symbol_address(self.lib, "xg_fixture_target")
+        if at is None:
+            self.skipTest("no nm to find the fixture's function")
+        self.cut_section_table(self.lib)
+        named = sym.name_report(self.frame(at + 4), [self.lib.parent])
+        self.assertIn("xg_fixture_target", named)
+        self.assertIn("fixture.c:", named)
 
     def test_names_a_frame_with_its_function_and_line(self):
         if tool("llvm-symbolizer") is None:
@@ -346,6 +438,76 @@ class Fixture(unittest.TestCase):
         gone = sym.prune(store, 2)
         self.assertEqual(sorted(p.name for p in gone), ["2026.12.04.0", "2026.12.05.0"])
         self.assertEqual(sorted(p.name for p in store.iterdir()), ["2026.12.06.0", "2026.12.07.0", "notes"])
+
+
+class Prune(unittest.TestCase):
+    def setUp(self):
+        self.store = Path(tempfile.mkdtemp(prefix="xg-prune-"))
+        self.addCleanup(shutil.rmtree, self.store, True)
+        (self.store / "2026.12.31.0").mkdir()  # no index
+        (self.store / "2026.12.30.0").touch()  # plain file
+        (self.store / "notes").mkdir()
+        self.others = set(self.store.iterdir())
+
+    def indexed(self, name, mtime=0):
+        folder = self.store / name
+        folder.mkdir()
+        index = folder / sym.INDEX
+        index.touch()
+        os.utime(index, (mtime, mtime))
+        return folder
+
+    def command(self, *args):
+        return subprocess.run([sys.executable, "-B", sym.__file__, "prune", *args],
+                              capture_output=True, text=True)
+
+    def test_prune_orders_versions_numerically_despite_reversed_index_times(self):
+        oldest = self.indexed("2026.11.40", 400)
+        two = self.indexed("2026.12.01.2", 300)
+        ten = self.indexed("2026.12.01.10", 200)
+        newest = self.indexed("2026.12.02.0", 100)
+        backup = self.indexed("2026.12.29.0.bak")
+        self.assertCountEqual(sym.prune(self.store, 2), [oldest, two])
+        self.assertEqual(set(self.store.iterdir()), self.others | {ten, newest, backup})
+
+    def test_prune_keeps_25_after_refreshing_only_the_oldest_index(self):
+        versions = [self.indexed(f"2026.12.{day:02d}.0", day * 100) for day in range(1, 27)]
+        (versions[0] / sym.INDEX).touch()
+        self.assertEqual(sym.prune(self.store, 25), [versions[0]])
+        self.assertEqual(set(self.store.iterdir()), self.others | set(versions[1:]))
+
+    def test_prune_command_refuses_negative_keep(self):
+        self.indexed("2026.12.01.0")
+        self.indexed("2026.12.02.0")
+        before = set(self.store.rglob("*"))
+        result = self.command(self.store, "--keep", "-1")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("--keep", result.stderr)
+        self.assertEqual(set(self.store.rglob("*")), before)
+
+    def test_prune_refuses_a_negative_count(self):
+        release = self.indexed("2026.12.01.0")
+        with self.assertRaises(ValueError):
+            sym.prune(self.store, -1)
+        self.assertTrue((release / sym.INDEX).is_file())
+
+    def test_prune_command_accepts_zero_and_removes_only_indexed_versions(self):
+        self.indexed("2026.10.999")
+        self.indexed("2026.12.01.0")
+        backup = self.indexed("backup")
+        result = self.command(self.store, "--keep", "0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(set(self.store.iterdir()), self.others | {backup})
+        self.assertTrue((backup / sym.INDEX).is_file())
+
+    def test_prune_help_explains_keep(self):
+        result = self.command("--help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        help_text = " ".join(result.stdout.lower().split())
+        self.assertIn("--keep", help_text)
+        self.assertIn("newest versions", help_text)
+        self.assertIn("0 removes all", help_text)
+        self.assertIn("negative counts are refused", help_text)
 
 
 if __name__ == "__main__":

@@ -33,6 +33,42 @@ def is_x64_dll(data: bytes) -> bool:
             and struct.unpack_from("<H", data, pe + 24) == (0x20b,))
 
 
+def refused_by_windows(data: bytes) -> str | None:
+    """Why Windows does not start this executable ("not a valid Win32 application"), None when its section table is
+    in order: the headers, then each section from the next multiple of the section alignment on, with no gap and
+    no overlap. GNU ld puts the first section one alignment in, however long the table before it is, and Wine
+    starts what comes of that. A ValueError when the headers are cut or damaged."""
+    if len(data) < 64 or data[:2] != b"MZ":
+        raise ValueError("cut or damaged PE image: no MZ header")
+    pe, = struct.unpack_from("<I", data, 0x3c)
+    if pe + 24 > len(data) or data[pe:pe + 4] != b"PE\0\0":
+        raise ValueError("cut or damaged PE image: no PE header")
+    count, optional = struct.unpack_from("<H12xH", data, pe + 6)
+    table = pe + 24 + optional + 40 * count  # where the section table ends
+    # (PE32 or PE32+: the fields read here are at the same places in both.)
+    if optional < 64 or table > len(data) or data[pe + 24:pe + 26] not in (b"\x0b\x01", b"\x0b\x02"):
+        raise ValueError(f"cut or damaged PE image: no whole headers for its {count} sections")
+    alignment, = struct.unpack_from("<I", data, pe + 24 + 32)
+    image, headers = struct.unpack_from("<II", data, pe + 24 + 56)
+    if not alignment or alignment & (alignment - 1) or headers > len(data):
+        raise ValueError(f"cut or damaged PE image: SectionAlignment {alignment:#x} and SizeOfHeaders {headers:#x} "
+                         f"in a file of {len(data):#x} bytes")
+    if table > headers:
+        return f"the table of its {count} sections ends at {table:#x}, past the headers' end at {headers:#x}"
+    end = headers
+    for i in range(count):
+        name, size, address = struct.unpack_from("<8sII", data, pe + 24 + optional + 40 * i)
+        due = -(-end // alignment) * alignment
+        if address != due:
+            what = (f"{count} sections' headers end at {headers:#x}" if i == 0 else
+                    f"the section before it, of {count} sections, ends at {end:#x}")
+            return f"section {name.rstrip(bytes(1)).decode(errors='replace')} starts at {address:#x}, not {due:#x}: {what}"
+        end = address + max(size, 1)
+    if image != -(-end // alignment) * alignment:
+        return f"the image's size is {image:#x}, but its {count} sections end at {end:#x}"
+    return None
+
+
 def export_ordinals(data: bytes, sections: list[tuple[int, int, int, str, bool]]) -> tuple[int, int] | None:
     """Locate the identity export ordinal table in a validated x64 PE DLL."""
     pe, = struct.unpack_from("<I", data, 0x3c)

@@ -1487,7 +1487,10 @@ static int stillScene(SDL_Window* window) {
     uint8_t *want = malloc(bytes), *filtered = malloc(bytes); CHECK(want && filtered);
     const char* fill = getenv("XG_TEST_HI_HEAP_PERCENT");
     char* savedFill = SDL_strdup(fill ? fill : "-1");
-    static const struct { int scale, vertical, precise; } configs[] = {{4, 1, 1}, {4, 0, 1}, {9, 1, 1}, {4, 1, 0}};
+    /* The random scenes' seeds end at 0. Without subpixel geometry a ground's texels past the last
+     * sampled row differ only where its next texel has another colour: the seeds that show it. */
+    static const struct { int scale, vertical, precise; unsigned seeds[7]; } configs[] = {
+        {4, 1, 1, {1, 2, 3, 4, 5, 6}}, {4, 0, 1, {0}}, {9, 1, 1, {0}}, {4, 1, 0, {7, 18}}};
     for (size_t i = 0; i < sizeof(configs) / sizeof(*configs); i++) {
         int n = configs[i].scale, vertical = configs[i].vertical;
         char config[64];
@@ -1507,10 +1510,11 @@ static int stillScene(SDL_Window* window) {
         int have = 0, tinted = 0;
         CHECK(!stillPictures(want, &have, config, "before a preset"));
         /* The ordered lists rasterise the replay on its own canvas's rows and still round it apart. */
-        int scenes = i == 0 && gvkHasInterlock() ? 6 : 0;
-        if (i == 0 && !scenes) printf("still scene: random scenes not compared without fragment shader interlock\n");
-        for (stillSeed = 1; stillSeed <= (unsigned)scenes; stillSeed++) {
+        const unsigned* seeds = configs[i].seeds;
+        if (*seeds && !gvkHasInterlock()) printf("still scene, %s: random scenes not compared without fragment shader interlock\n", config);
+        for (; *seeds && gvkHasInterlock(); seeds++) {
             char stage[32]; int seen = 0;
+            stillSeed = *seeds;
             snprintf(stage, sizeof(stage), "random scene %u", stillSeed);
             CHECK(!stillPictures(filtered, &seen, config, stage));
         }
@@ -1556,7 +1560,7 @@ int main(int argc, char** argv) {
     if (argc != 2) return 1;
     snprintf(directory, sizeof(directory), "%s", argv[1]);
     testSetEnv("XG_SETTINGS", "none"); testSetEnv("XG_INTERPOLATION", "0"); testSetEnv("XG_DUMP_PRESENT", directory);
-    testSetEnv("XG_DUMP_RANGE", "0-40000"); testSetEnv("XG_ASPECT", "1:1");
+    testSetEnv("XG_DUMP_RANGE", "0-60000"); testSetEnv("XG_ASPECT", "1:1");
     testSetEnv("XG_SCALE", "fit"); testSetEnv("XG_PRESENT_FILTER", "nearest");
     CHECK(SDL_Init(SDL_INIT_VIDEO));
     SDL_Window* w = SDL_CreateWindow("interpolationgputest", 320, 224, SDL_WINDOW_HIDDEN);

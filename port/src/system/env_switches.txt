@@ -30,6 +30,7 @@ XG_ANDROID_CRASHED                handoff   text   the Android app: its processe
 XG_ANDROID_ENGINES                handoff   text   the Android app: the engines whose game libraries it carries (their names)
 XG_ANDROID_ENGINE_ASKED           handoff   text   the Android loader: the engine it was asked for (original, enhanced) when it loaded the other
 XG_ANDROID_FILES                  handoff   path   the Android app's files folder, where the packs are
+XG_ANDROID_IMAGES                 handoff   text   the Android loader: the descriptors of the disc images the app opened, comma separated (41,43), for the reasons shown when the game can use none of them
 XG_ANDROID_KEYSTORE               tool      path   build_android.sh: the keystore that signs the APK (with its alias and passwords, XG_ANDROID_KEY_*)
 XG_ANDROID_KEYSTORE_PASSWORD      tool      text   build_android.sh: the keystore's password
 XG_ANDROID_KEY_ALIAS              tool      text   build_android.sh: the signing key's alias

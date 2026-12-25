@@ -129,6 +129,10 @@ bool selectable(const char* label, bool selected, ImGuiSelectableFlags flags = 0
 // An item inside an attached dropdown (beginCombo): no backdrop; the focused/hovered
 // (or selected) item uses Xenogears purple text.
 bool comboItem(const char* label, bool selected);
+// The two for a name from the disk: shown whole ("##" too), and told apart by its index from others
+// alike in the list.
+bool selectableName(const char* name, int index, bool selected);
+bool comboItemName(const char* name, int index, bool selected);
 // A pixel-art checkbox on the game's grid: PS1 metallic bevel box with an outlined red check mark.
 bool checkbox(const char* label, bool* v);
 

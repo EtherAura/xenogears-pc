@@ -411,6 +411,20 @@ static char* pragmaValue(char* s) {
     return trim(s);
 }
 
+/* Whether a stage's text has "void main(": GLSL takes any white space between
+ * the two words, a line break too, and before the bracket. */
+static int hasMain(const char* s) {
+    static const char space[] = " \t\r\n\v\f";
+    while ((s = strstr(s, "void")) != NULL) {
+        s += 4;
+        size_t n = strspn(s, space);
+        if (n > 0 && strncmp(s + n, "main", 4) == 0 && s[n + 4 + strspn(s + n + 4, space)] == '(') {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* The shader's text split into its stages, the pass's #pragma name/format
  * taken, the parameters added to the preset. */
 static int loadShader(SlangPreset* p, SlangPass* pass) {
@@ -485,8 +499,7 @@ static int loadShader(SlangPreset* p, SlangPass* pass) {
         s = end != NULL ? end + 1 : NULL;
     }
     free(all.data);
-    if (stage[0].data == NULL || stage[1].data == NULL || strstr(stage[0].data, "void main") == NULL ||
-        strstr(stage[1].data, "void main") == NULL) {
+    if (stage[0].data == NULL || stage[1].data == NULL || !hasMain(stage[0].data) || !hasMain(stage[1].data)) {
         fail(p, "%s: no #pragma stage vertex and fragment, each with main()", pass->path);
         free(stage[0].data);
         free(stage[1].data);

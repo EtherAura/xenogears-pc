@@ -3,10 +3,13 @@
 from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import io
+import json
 from pathlib import Path
 import platform
 import shutil
+import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -18,6 +21,17 @@ import payload_pe as PE
 PAYLOAD = bytes((i * 73 + 19) % 251 + 1 for i in range(80))
 ROOT = Path(__file__).resolve().parents[1]
 MINGW = shutil.which("x86_64-w64-mingw32-gcc")
+
+
+def section_lines(data):
+    """(where its line is, name, size, address) of each section the PE header counts."""
+    pe, = struct.unpack_from('<I', data, 0x3c)
+    count, optional = struct.unpack_from('<H12xH', data, pe + 6)
+    lines = []
+    for at in range(pe + 24 + optional, pe + 24 + optional + 40 * count, 40):
+        name, size, address = struct.unpack_from('<8sII', data, at)
+        lines.append((at, name.rstrip(b'\0').decode(), size, address))
+    return lines
 
 
 class MapTests(unittest.TestCase):
@@ -52,6 +66,36 @@ class MapTests(unittest.TestCase):
         mapping.write_bytes(b' .data 0x4000 0x20 second.o\r\n')
         with self.assertRaisesRegex(ValueError, 'no verified PE linker map .*stale executable/map hashes'):
             PE.verified_map(exe)
+
+    @unittest.skipUnless(MINGW, "no x86_64-w64-mingw32-gcc")
+    def test_an_executable_windows_would_not_start_is_refused(self):
+        """More sections than the headers' own 4 KB has lines for: ld puts the first one over them all the same."""
+        scratch = ROOT / 'work/payload-tests'
+        scratch.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as tmp:
+            source, exe = Path(tmp) / 'many.c', Path(tmp) / 'many.exe'
+            for count, options, refused in ((80, (), False), (120, (), True),
+                                            (120, ('-Wl,--section-alignment,0x2000',), False)):
+                with self.subTest(count=count, options=options):
+                    source.write_text(''.join(f'int v{i} __attribute__((used, section("sect{i}"))) = {i};\n'
+                                              for i in range(count)) + 'int entry(void) { return 0; }\n')
+                    subprocess.run([MINGW, '-nostdlib', '-Wl,-e,entry', f'-Wl,-Map,{exe}.map', *options, str(source),
+                                    '-o', str(exe)], check=True, capture_output=True)
+                    names = [name for _, name, _, _ in section_lines(exe.read_bytes())]
+                    self.assertEqual([n for n in names if n.startswith('sect')], [f'sect{i}' for i in range(count)])
+                    seal = Path(f'{exe}.payload.json')
+                    seal.write_text("an earlier link's\n")
+                    ran = subprocess.run([sys.executable, str(ROOT / 'tools/payloadcheck.py'), '--record-map', str(exe)],
+                                         capture_output=True, text=True)
+                    self.assertEqual(ran.returncode, int(refused), ran)
+                    self.assertEqual('section .text starts at 0x1000, not 0x2000: ' in ran.stderr, refused, ran)
+                    if refused:
+                        self.assertRegex(ran.stderr, r'\Apayload: [^\n]*\n\Z')
+                        self.assertIn(str(exe), ran.stderr)
+                        self.assertIn(f"{len(names)} sections' headers end at ", ran.stderr)
+                        self.assertFalse(seal.exists(), 'the seal of an earlier link is left')
+                    else:
+                        self.assertEqual(json.loads(seal.read_text()), PE.seal(exe))
 
     def test_wrapped_input_name_and_archive(self):
         text = """ .rdata$long_name
@@ -94,6 +138,95 @@ class MapTests(unittest.TestCase):
     def test_damaged_coff_refused(self):
         for data in (b'', bytes(20), b'MZ' + bytes(100)):
             with self.assertRaises(ValueError): PE.Coff(data)
+
+
+@unittest.skipUnless(MINGW, "no x86_64-w64-mingw32-gcc")
+class SectionTableTests(unittest.TestCase):
+    """--record-map on a small program whose headers are changed after the link, and on a DLL."""
+
+    def setUp(self):
+        scratch = ROOT / 'work/payload-tests'
+        scratch.mkdir(parents=True, exist_ok=True)
+        tmp = tempfile.TemporaryDirectory(prefix='table-', dir=scratch)
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.exe = self.link('few.exe', '-Wl,-e,entry')
+        self.data = self.exe.read_bytes()
+        self.pe, = struct.unpack_from('<I', self.data, 0x3c)
+        self.lines = section_lines(self.data)
+        self.assertGreaterEqual(len(self.lines), 4)
+
+    def link(self, name, *options):
+        source, out = self.folder / 'few.c', self.folder / name
+        source.write_text(''.join(f'int v{i} __attribute__((used, section("sect{i}"))) = {i};\n' for i in range(4)) +
+                          '__declspec(dllexport) int entry(void) { return 0; }\n')
+        subprocess.run([MINGW, '-nostdlib', f'-Wl,-Map,{out}.map', *options, str(source), '-o', str(out)],
+                       check=True, capture_output=True)
+        return out
+
+    def record_map(self, path):
+        """--record-map with the seal of an earlier link in place: what it returned, and whether it left a seal."""
+        seal = Path(f'{path}.payload.json')
+        seal.write_text("an earlier link's\n")
+        ran = subprocess.run([sys.executable, str(ROOT / 'tools/payloadcheck.py'), '--record-map', str(path)],
+                             capture_output=True, text=True)
+        return ran, seal.exists()
+
+    def changed(self, *fields):
+        data = bytearray(self.data)
+        for at, value in fields:
+            struct.pack_into('<I', data, at, value)
+        return bytes(data)
+
+    def test_program_and_dll_in_order_are_recorded(self):
+        for path in (self.exe, self.link('few.dll', '-shared', '-Wl,-e,0')):
+            with self.subTest(path=path.name):
+                self.assertEqual(PE.is_x64_dll(path.read_bytes()), path.suffix == '.dll')
+                ran, sealed = self.record_map(path)
+                self.assertEqual((ran.returncode, ran.stdout, ran.stderr, sealed), (0, '', '', True))
+                self.assertEqual(json.loads(Path(f'{path}.payload.json').read_text()), PE.seal(path))
+
+    def test_sections_out_of_order_are_refused(self):
+        at, name, size, address = self.lines[2]
+        before, _, _, start = self.lines[1]
+        count, optional = len(self.lines), self.pe + 24
+        table_end = self.lines[-1][0] + 40
+        image, = struct.unpack_from('<I', self.data, optional + 56)
+        cases = {
+            'gap': (((at + 12, address + 0x1000),),
+                    f'section {name} starts at {address + 0x1000:#x}, not {address:#x}: '),
+            'overlap': (((at + 12, start),), f'section {name} starts at {start:#x}, not {address:#x}: '),
+            'a longer section before': (((before + 8, address - start + 1),),
+                                        f'section {name} starts at {address:#x}, not {address + 0x1000:#x}: '),
+            'a table past the headers': (((optional + 60, table_end - 1),),
+                                         f'ends at {table_end:#x}, past the headers\' end at {table_end - 1:#x}'),
+            'image size': (((optional + 56, image + 0x1000),), f"the image's size is {image + 0x1000:#x}, "),
+        }
+        for case, (fields, why) in cases.items():
+            with self.subTest(case=case):
+                self.exe.write_bytes(self.changed(*fields))
+                ran, sealed = self.record_map(self.exe)
+                self.assertEqual((ran.returncode, ran.stdout, sealed), (1, '', False), ran)
+                self.assertRegex(ran.stderr, r'\Apayload: [^\n]*\n\Z')
+                for part in (str(self.exe), f'{count} sections', why):
+                    self.assertIn(part, ran.stderr)
+
+    def test_cut_or_damaged_headers_are_a_clear_error(self):
+        optional = self.pe + 24
+        headers, = struct.unpack_from('<I', self.data, optional + 60)
+        table_end = self.lines[-1][0] + 40
+        for size in (0, 1, 63, 64, self.pe + 3, self.pe + 23, optional, optional + 63, table_end - 1, headers - 1):
+            with self.subTest(size=size), self.assertRaisesRegex(ValueError, 'cut or damaged PE image: '):
+                PE.refused_by_windows(self.data[:size])
+        for at, value in ((0, 0), (0x3c, 0xffffffff), (self.pe, 0), (self.pe + 20, 0), (optional, 0),
+                          (optional + 32, 0), (optional + 32, 0x1001), (optional + 60, 0xffffffff)):
+            with self.subTest(at=at, value=value), self.assertRaisesRegex(ValueError, 'cut or damaged PE image: '):
+                PE.refused_by_windows(self.changed((at, value)))
+        self.exe.write_bytes(self.data[:table_end - 1])
+        ran, sealed = self.record_map(self.exe)
+        self.assertEqual((ran.returncode, ran.stderr, sealed), (2, '', False), ran)
+        self.assertRegex(ran.stdout, r'\Apayload: [^\n]*: cut or damaged PE image: [^\n]*\n\Z')
+        self.assertIn(str(self.exe), ran.stdout)
 
 
 class AuditTests(unittest.TestCase):

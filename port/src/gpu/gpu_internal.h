@@ -177,6 +177,9 @@ typedef struct {
 #define DRAW_SCENE_RASTER 0x80000u /* display copy: projected scene geometry */
 #define DRAW_NATIVE_TEXEL 0x100000u /* display copy: flat text; each 1x pixel's block takes the native walk's texel */
 #define DRAW_SPRITE_SEAM 0x200000u  /* display copy: a sprite cell's clear texel takes an opaque one within a short reach */
+/* Motion smoothing's snapshots only (gp0.c recordPolygon, vk_interpolation.c interpolationWalkTexels):
+ * the live draw kept this face within the texels its native walk sampled. Never reaches a shader. */
+#define DRAW_WALK_TEXELS 0x400000u
 
 typedef struct {
     int x, y, w, h; /* VRAM area shown */

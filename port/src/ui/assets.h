@@ -51,7 +51,9 @@ int facePictureU(int picture);
 // The dialogue font: the game's character code for a Unicode code point
 // (-1: none), and that character as the game prints it: a 14 x 13 picture of
 // palette indices (0 nothing, 1 body, 2 outline), whose pen advances
-// `advance` pixels (8 or 12). The picture starts one pixel left of the pen.
+// `advance` pixels (8 or 12; a proportional letter, of a translation's font
+// or of the fallback, its own width). The picture starts one pixel left of
+// the pen.
 // Japanese OST characters use the disc's native kana/kanji (a nearby JP
 // image supplies US-disc kanji), with an outlined pixel fallback for absent
 // glyphs. menu_jp_disc can name that image explicitly or disable discovery.

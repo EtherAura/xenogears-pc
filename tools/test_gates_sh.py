@@ -615,17 +615,19 @@ class ConfigureDefault(unittest.TestCase):
 
     # The state gates' builds as gates.sh names them, here; then what each state gate makes of them.
     PIE = ('PIE_BUILD=build/pie; PIE_BUILD_ENHANCED=build/pie-enhanced; PIE_BUILD_JP=build/pie-jp; '
+           'PIE_BUILD_JP_ENHANCED=build/pie-jp-enhanced; '
            'corpora=corpora; pie_ready=(); pie_skip=""; pie_fail=""; pie_builds; echo "ready=${pie_ready[*]}"; ')
     VERDICTS = ("pie_unready state-compat || echo state-compat runs; "
                 "pie_unready state-untyped || echo state-untyped runs")
 
     def test_the_state_gates_builds_are_position_independent(self):
         out = self.run_gates(self.PIE + self.VERDICTS)
-        self.assertEqual(out, ["ready=build/pie build/pie-enhanced build/pie-jp", "state-compat runs",
+        self.assertEqual(out, ["ready=build/pie build/pie-enhanced build/pie-jp build/pie-jp-enhanced", "state-compat runs",
                                "state-untyped runs", "", "failed=0 skipped=0"])  # ("": no gate recorded)
         common = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DXG_EXTRAS=ON", "-DXG_PIE=ON"]
         for name, own in (("pie", ["-DXG_VERSION=US"]), ("pie-jp", ["-DXG_VERSION=JP"]),
-                          ("pie-enhanced", ["-DXG_VERSION=US", "-DXG_ENGINE=enhanced"])):
+                          ("pie-enhanced", ["-DXG_VERSION=US", "-DXG_ENGINE=enhanced"]),
+                          ("pie-jp-enhanced", ["-DXG_VERSION=JP", "-DXG_ENGINE=enhanced"])):
             folder = f"build/{name}"
             self.assertEqual((self.dir / f"{folder}.args").read_text().split(),
                              ["-S", "port", "-B", folder, *common, *own])
@@ -641,7 +643,7 @@ class ConfigureDefault(unittest.TestCase):
         (self.dir / "corpora/r1").mkdir(parents=True)
         (self.dir / "corpora/r1/manifest.json").write_text("{}")
         self.assertEqual(self.run_gates(self.PIE, only="state-compat")[0],
-                         "ready=build/pie build/pie-enhanced build/pie-jp")
+                         "ready=build/pie build/pie-enhanced build/pie-jp build/pie-jp-enhanced")
         self.assertEqual(self.run_gates(self.PIE, only="state-untyped", ASLR_OFF="")[0][:15], "ready=build/pie")
 
     def test_state_compat_dispatches_the_selected_history(self):
@@ -673,7 +675,7 @@ class ConfigureDefault(unittest.TestCase):
 
     def test_a_build_that_does_not_link_fails_both_gates(self):
         out = self.run_gates(self.PIE + self.VERDICTS, BUILD_FAIL="build/pie-jp")
-        self.assertEqual(out, ["ready=build/pie build/pie-enhanced",
+        self.assertEqual(out, ["ready=build/pie build/pie-enhanced build/pie-jp-enhanced",
                                "FAIL  state-compat   build: x.c:1: error: broke (out/pie-build-jp.txt)",
                                "FAIL  state-untyped  build: x.c:1: error: broke (out/pie-build-jp.txt)",
                                "failed=2 skipped=0"])
@@ -685,7 +687,8 @@ class ConfigureDefault(unittest.TestCase):
                                "FAIL  configure-pie  CMake Error: no SDL3 (out/configure-pie.txt)",
                                "FAIL  configure-pie-enhanced CMake Error: no SDL3 (out/configure-pie-enhanced.txt)",
                                "FAIL  configure-pie-jp CMake Error: no SDL3 (out/configure-pie-jp.txt)",
-                               f"skip  state-compat   {why}", f"skip  state-untyped  {why}", "failed=3 skipped=2"])
+                               "FAIL  configure-pie-jp-enhanced CMake Error: no SDL3 (out/configure-pie-jp-enhanced.txt)",
+                               f"skip  state-compat   {why}", f"skip  state-untyped  {why}", "failed=4 skipped=2"])
 
 
 class BuildLockCli(unittest.TestCase):

@@ -38,7 +38,7 @@
 ;
 ; An update from the game (port/src/update/update_install.c, xg-4oq.14.4) runs
 ; this setup as "/S /UPDATE=<executable> /D=<the installed folder>": silently,
-; over the installed copy. It first waits, up to a minute, until the game has
+; over the installed copy. It first waits, up to 20 seconds, until the game has
 ; quit (its executable can be opened for writing), and when done starts the
 ; game again as the player, not elevated: through Explorer. Only two names
 ; are taken. xenogears.exe is what this release's game gives.
@@ -48,6 +48,21 @@
 ; the old game has quit and this setup has removed its engine's executable, so
 ; nothing else would start the game again; xenogears.exe starts the engine the
 ; player's setting names.
+;
+; Nothing is installed while the installed game runs: Windows lets nothing
+; replace a running executable, and a silent setup would skip it and leave the
+; old game beside the new release's other files, under the new release's
+; version. A game that runs on without a window is ended first (EndTheGame):
+; 2026.12.24.0 often stays behind when it is quit, its saves and settings long
+; written. A game whose window is open is left alone, and the setup asks for it
+; to be closed; a silent setup that is not an update has no one to ask, and ends
+; with status 2.
+;
+; A file can be refused for a moment longer: Windows itself reads a program that has
+; just ended or been written (its virus scanner, for one), and a silent setup skips
+; what it cannot write without a word. So each file is tried until it is in place
+; (Put), xenogears.exe first, and the release's version is written last: a setup that
+; is cancelled at the first file has changed nothing.
 
 Unicode true
 ManifestDPIAware true
@@ -125,24 +140,104 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
-; An update: the game has quit when its executable can be opened for writing (a running
-; executable cannot); a minute at most.
+; Waits, at most $R1 quarters of a second, until the game $R3 in $INSTDIR has quit: its executable
+; is not there or can be opened for writing (a running executable cannot). $R0: 1 if so, else 0.
 Function WaitForTheGame
-  StrCpy $R1 0
-  ${DoWhile} $R1 < 240
-    ${IfNot} ${FileExists} "$INSTDIR\$UpdateExe"
+  ${Do}
+    StrCpy $R0 1
+    ${IfNot} ${FileExists} "$INSTDIR\$R3"
       Return
     ${EndIf}
     ClearErrors
-    FileOpen $R2 "$INSTDIR\$UpdateExe" a
+    FileOpen $R2 "$INSTDIR\$R3" a
     ${IfNot} ${Errors}
       FileClose $R2
       Return
     ${EndIf}
+    StrCpy $R0 0
+    ${If} $R1 <= 0
+      Return
+    ${EndIf}
     Sleep 250
-    IntOp $R1 $R1 + 1
+    IntOp $R1 $R1 - 1
   ${Loop}
 FunctionEnd
+
+; Ends the game $R3 in $INSTDIR where it runs on without a window (see the top): the processes whose
+; program is that very file, so a copy in another folder is left alone.
+Function EndTheGame
+  FindWindow $R2 "SDL_app" "Xenogears"
+  ${If} $R2 <> 0
+    Return
+  ${EndIf}
+  GetFullPathName $R8 "$INSTDIR\$R3"
+  System::Call 'kernel32::CreateToolhelp32Snapshot(i 2, i 0) p .R2' ; every process
+  System::Call '*(i 556, i, i, i, i, i, i, i, i, &w260) p .R4' ; a PROCESSENTRY32W, its size first
+  System::Call 'kernel32::Process32FirstW(p R2, p R4) i .R5'
+  ${DoWhile} $R5 <> 0
+    System::Call '*$R4(i, i, i .R6, i, i, i, i, i, i, &w260 .R7)'
+    ${If} $R7 == $R3
+      System::Call 'kernel32::OpenProcess(i 0x1001, i 0, i R6) p .R6' ; to read its program's path, to end it
+      ${If} $R6 <> 0
+        System::Call 'kernel32::QueryFullProcessImageNameW(p R6, i 0, w .R7, *i ${NSIS_MAX_STRLEN})'
+        ${If} $R7 == $R8
+          System::Call 'kernel32::TerminateProcess(p R6, i 1)'
+        ${EndIf}
+        System::Call 'kernel32::CloseHandle(p R6)'
+      ${EndIf}
+    ${EndIf}
+    System::Call 'kernel32::Process32NextW(p R2, p R4) i .R5'
+  ${Loop}
+  System::Free $R4
+  System::Call 'kernel32::CloseHandle(p R2)'
+FunctionEnd
+
+; Asks for what is in the way to be closed (the words: $R6). Any answer but Retry ends the setup, and so does
+; a silent one that is not an update, which has no one to ask. A silent setup has no window, and Windows
+; opens the box of a program in the background behind the other windows, whatever MessageBox's own flags say:
+; a window that stays in front, never shown, owns the box there.
+Function AskToClose
+  ${If} ${Silent}
+  ${AndIf} $UpdateExe == ""
+    Abort
+  ${EndIf}
+  StrCpy $R4 $HWNDPARENT
+  ${If} ${Silent}
+    ; WS_EX_TOPMOST and WS_EX_TOOLWINDOW, WS_POPUP
+    System::Call 'user32::CreateWindowExW(i 0x88, w "STATIC", w "", i 0x80000000, i 0, i 0, i 0, i 0, p 0, p 0, p 0, p 0) p .R4'
+  ${EndIf}
+  System::Call 'user32::MessageBoxW(p R4, w R6, w "${PRODUCT} Setup", i 0x35) i .R5' ; MB_RETRYCANCEL, MB_ICONEXCLAMATION
+  ${If} $R5 <> 4 ; IDRETRY
+    Abort
+  ${EndIf}
+FunctionEnd
+
+; Windows did not let the setup write $INSTDIR\$R3: a quarter of a second, $R1 times at most, then the question.
+Function WaitForTheFile
+  ${If} $R1 > 0
+    Sleep 250
+    IntOp $R1 $R1 - 1
+    Return
+  ${EndIf}
+  StrCpy $R6 "Windows does not let the setup replace $INSTDIR\$R3. Close the game and any other program that uses this file, then choose Retry."
+  Call AskToClose
+  StrCpy $R1 40
+FunctionEnd
+
+; One file of the release, from SOURCE into the folder of SetOutPath; NAME is its place in $INSTDIR.
+!macro Put SOURCE NAME
+  StrCpy $R3 "${NAME}"
+  StrCpy $R1 40
+  ${Do}
+    ClearErrors
+    File "${SOURCE}"
+    ${IfNot} ${Errors}
+      ${ExitDo}
+    ${EndIf}
+    Call WaitForTheFile
+  ${Loop}
+!macroend
+!define Put "!insertmacro Put"
 
 Function un.onInit
   SetRegView 64
@@ -150,16 +245,42 @@ Function un.onInit
 FunctionEnd
 
 Section "-Install"
+  ; An update starts as the game quits, which takes seconds: 20 at most.
+  StrCpy $R3 "xenogears.exe"
+  StrCpy $R1 0
   ${If} $UpdateExe != ""
+    StrCpy $R3 $UpdateExe
+    StrCpy $R1 80
+  ${EndIf}
+  Call WaitForTheGame
+  ${If} $R0 == 0
+    Call EndTheGame
+    StrCpy $R1 40
     Call WaitForTheGame
   ${EndIf}
+  ${DoWhile} $R0 == 0
+    StrCpy $R6 "Xenogears is still running, so the setup cannot replace $INSTDIR\$R3. Close the game, then choose Retry."
+    Call AskToClose
+    StrCpy $R1 8
+    Call WaitForTheGame
+  ${Loop}
+  SetOverwrite try ; a file that cannot be written sets the error flag, which Put looks at
 @INSTALL_FILES@
   SetOutPath "$INSTDIR"
   ; Over a copy of an earlier release: the Enhanced engine's own executable goes (both engines are
   ; in xenogears.exe now), and its Start menu shortcut below. Neither is there otherwise.
   Delete "$INSTDIR\xenogears-enhanced.exe"
   ; What the in-app updater reads (port/src/system/release.h): this release, installed by its setup.
-  FileOpen $0 "$INSTDIR\release.txt" w
+  StrCpy $R3 "release.txt"
+  StrCpy $R1 40
+  ${Do}
+    ClearErrors
+    FileOpen $0 "$INSTDIR\release.txt" w
+    ${IfNot} ${Errors}
+      ${ExitDo}
+    ${EndIf}
+    Call WaitForTheFile
+  ${Loop}
   FileWrite $0 "version=@VERSION@$\nkind=setup$\n"
   FileClose $0
   WriteUninstaller "$INSTDIR\uninstall.exe"

@@ -1031,6 +1031,8 @@ void interpolationDrawPolygons(const HiVertex* vertices, int count, int kind,
         v[i].x -= f->viewX; v[i].y -= f->viewY;
         int x0 = (int)(v[i].clipMin & 65535) - f->viewX, y0 = (int)(v[i].clipMin >> 16) - f->viewY;
         int x1 = (int)(v[i].clipMax & 65535) - f->viewX, y1 = (int)(v[i].clipMax >> 16) - f->viewY;
+        /* The live walk went on past the view: its texels cannot be found again from this clip. */
+        if (x0 < 0 || y0 < 0 || x1 >= limitW || y1 >= limitH) v[i].mode &= ~DRAW_WALK_TEXELS;
         if (x0 < 0) x0 = 0;
         if (y0 < 0) y0 = 0;
         if (x1 >= limitW) x1 = limitW - 1;

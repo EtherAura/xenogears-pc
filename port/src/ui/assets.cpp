@@ -151,7 +151,7 @@ int fontNarrow;     // glyphs from fontFirst on that are 8 pixels wide (dialogFo
 int fontGlyphs;     // offset of the glyphs (the header's u16 at +2)
 uint8_t* japaneseFont; // independent JP image, never inserted into the drive
 int japaneseFontSize;
-bool done, ok;
+bool ok;
 
 uint16_t vramAt(int x, int y) {
     return vram[(y & 511) * 1024 + (x & 1023)];
@@ -186,11 +186,16 @@ bool loadTim(const uint8_t* p, int size) {
         uint16_t r[4];
         memcpy(&bytes, p + at, 4);
         memcpy(r, p + at + 4, 8);
-        if (at + 12 + r[2] * r[3] * 2 > size) {
+        if ((int64_t)r[2] * r[3] * 2 > size - at - 12) {
             return false;
         }
         upload(r[0], r[1], r[2], r[3], p + at + 12);
-        at += (int)bytes;
+        if (block == 0) { // nothing uses the last block's length
+            if (bytes > (uint32_t)(size - at)) {
+                return false;
+            }
+            at += (int)bytes;
+        }
     }
     return true;
 }
@@ -211,6 +216,12 @@ const uint8_t* bundleEntry(const uint8_t* b, int size, int n, int* left) {
 }
 
 bool loadMenuFile() {
+    // What a load that failed left (load is called again then).
+    free(vram);
+    free(sprites);
+    vram = nullptr;
+    sprites = nullptr;
+    spritesSize = spriteCount = 0;
     int size = 0;
     uint8_t* file = readFile(0x10, 1, &size);
     if (file == nullptr) {
@@ -239,11 +250,14 @@ bool loadMenuFile() {
     free(images);
     int32_t n;
     memcpy(&n, sprites, 4);
-    spriteCount = n > 0 && 4 + n * 2 <= spritesSize ? n : 0;
+    spriteCount = n > 0 && n <= (spritesSize - 4) / 2 ? n : 0;
     return good && spriteCount > 0;
 }
 
 bool loadFont() {
+    free(font); // as loadMenuFile
+    font = nullptr;
+    fontSize = 0;
     int size = 0;
     uint8_t* file = readFile(1, 6, &size);
     if (file == nullptr) {
@@ -298,6 +312,7 @@ bool readJapaneseFont(const std::filesystem::path& path) {
         free(data);
         return false;
     }
+    free(japaneseFont);
     japaneseFont = data;
     japaneseFontSize = bytes;
     fprintf(stderr, "ui: Japanese dialogue font from %s\n", name.c_str());
@@ -313,8 +328,11 @@ void loadJapaneseFont() {
             fprintf(stderr, "ui: no native Japanese font in menu_jp_disc; using the pixel fallback\n");
         return;
     }
-    // Read only the image's folder, its parent and neighboring image folders.
-    // Sorting keeps discovery deterministic; errors and unrelated images are
+    // Read only the image's folder, then its parent, then the neighboring
+    // folders by name (128 folders in all, none twice), each folder's images
+    // by name (512 in all): a big library's other games come last. Each listing
+    // is complete and sorted before a limit cuts it, so discovery does not
+    // depend on the file system's order; errors and unrelated images are
     // ignored. Independent handles leave CD playback and the mounted pair alone.
     const char* current = cdSwapPath(0);
     if ((!current || !current[0]) && !sourceImage.empty()) current = sourceImage.c_str();
@@ -322,29 +340,43 @@ void loadJapaneseFont() {
     namespace fs = std::filesystem;
     fs::path folder = fromUtf8(current).parent_path();
     if (folder.empty()) folder = ".";
+    // The entries of `dir` that `wanted` takes, by name. An entry's own error
+    // (a link that leads nowhere) skips that entry and does not end the listing.
+    auto list = [](const fs::path& dir, auto wanted) {
+        std::vector<fs::path> paths;
+        std::error_code ec;
+        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code entryError;
+            if (wanted(*it, entryError)) paths.push_back(it->path());
+        }
+        std::sort(paths.begin(), paths.end());
+        return paths;
+    };
+    auto isFolder = [](const fs::directory_entry& entry, std::error_code& ec) { return entry.is_directory(ec); };
+    auto isImage = [](const fs::directory_entry& entry, std::error_code& ec) {
+        std::string ext = pathUtf8(entry.path().extension());
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return c >= 'A' && c <= 'Z' ? c + 'a' - 'A' : c; });
+        return (ext == ".cue" || ext == ".bin" || ext == ".iso" || ext == ".img" || ext == ".chd" || ext == ".pbp") &&
+               entry.is_regular_file(ec);
+    };
+    // The same folder, also under another name (its letter case, a link).
+    auto same = [](const fs::path& a, const fs::path& b) {
+        std::error_code ec;
+        return a == b || fs::equivalent(a, b, ec);
+    };
     std::vector<fs::path> folders{folder};
     fs::path parent = folder.parent_path();
-    if (!parent.empty() && parent != folder) folders.push_back(parent);
-    std::error_code ec;
-    for (fs::directory_iterator it(parent.empty() ? folder : parent, ec), end; !ec && it != end; it.increment(ec)) {
+    if (!parent.empty() && !same(parent, folder)) folders.push_back(parent);
+    for (const fs::path& dir : list(parent.empty() ? folder : parent, isFolder)) {
         if (folders.size() >= 128) break;
-        if (it->is_directory(ec)) folders.push_back(it->path());
+        if (!same(dir, folder) && !same(dir, parent)) folders.push_back(dir);
     }
-    std::sort(folders.begin(), folders.end());
-    folders.erase(std::unique(folders.begin(), folders.end()), folders.end());
-    std::vector<fs::path> images;
+    int images = 0;
     for (const fs::path& dir : folders) {
-        ec.clear();
-        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-            if (images.size() >= 512) break;
-            std::string ext = pathUtf8(it->path().extension());
-            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return c >= 'A' && c <= 'Z' ? c + 'a' - 'A' : c; });
-            if ((ext == ".cue" || ext == ".bin" || ext == ".chd" || ext == ".pbp") && it->is_regular_file(ec))
-                images.push_back(it->path());
+        for (const fs::path& path : list(dir, isImage)) {
+            if (++images > 512 || readJapaneseFont(path)) return;
         }
     }
-    std::sort(images.begin(), images.end());
-    for (const fs::path& path : images) if (readJapaneseFont(path)) return;
 }
 
 // A texel: depth 0 4-bit, 1 8-bit (CLUT at cx, cy), 2 15-bit.
@@ -424,11 +456,10 @@ bool load(const char* image) {
         }
         sourceImage = image;
     }
-    done = true;
     bool menu = loadMenuFile();
     bool text = loadFont();
-    if (text) loadJapaneseFont();
     ok = menu && text;
+    if (ok) loadJapaneseFont(); // it may check hundreds of images: not at each try
     fprintf(stderr, "ui: the menu's pictures %s, its font %s (from the disc)\n", menu ? "read" : "not found",
             text ? "read" : "not found");
     return ok;
@@ -540,8 +571,10 @@ const Image* sprite(int id, bool semi) {
 
 // Characters a font lacks, drawn here in its manner (5 pixels wide, capitals
 // from row 1, small letters from row 3, the line's base on row 9): code
-// 0x100 + their place in this list. The US font lacks the first ones; the
-// Japanese font has fewer Latin letters, and gets the rest too.
+// 0x100 + their place in this list. The arrows are the menu's own with either
+// font. The US font lacks the signs from _ to ~; the Japanese font lacks those
+// but *, and Q, q, ' and #. The other letters and signs down to & it has, as
+// narrow glyphs outside its one-byte codes, and fontCode takes them from it.
 const struct {
     uint32_t c;
     const char* rows[11];
@@ -810,6 +843,12 @@ int fontCode(uint32_t c) {
     }
     for (int i = 0; i < (int)(sizeof(japaneseCodes) / sizeof(japaneseCodes[0])); i++) {
         if (c == japaneseCodes[i].unicode) return 0x10000 + i;
+    }
+    // The Japanese font's other Latin letters and signs (its glyphs 232-248),
+    // before the drawings of them here.
+    if (!us && c < 0x80) {
+        int own = gtUnicodeGlyph("JP", c, nullptr);
+        if (own >= 0) return 0x20000 + own;
     }
     for (int i = 0; i < (int)(sizeof(extra) / sizeof(extra[0])); i++) {
         if (c == extra[i].c) {

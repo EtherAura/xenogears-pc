@@ -70,6 +70,7 @@
 #include "export_provenance.h"
 #include "gallery.h"
 #include "files.h"
+#include "orbit_axes.h"
 
 extern "C" {
 #include "cd/cd.h"
@@ -230,32 +231,20 @@ Orbit orbitFrom(const int eye[3], const int at[3]) {
     return o;
 }
 
-// The camera's right and up (screen) directions in the world.
-void cameraAxes(const Orbit& o, float right[3], float up[3], float fwd[3]) {
-    float c = cosf(o.pitch);
-    fwd[0] = sinf(o.yaw) * c;
-    fwd[1] = sinf(o.pitch);
-    fwd[2] = cosf(o.yaw) * c;
-    right[0] = cosf(o.yaw);
-    right[1] = 0;
-    right[2] = -sinf(o.yaw);
-    // up = right x fwd, then negated: y is down
-    up[0] = -(right[1] * fwd[2] - right[2] * fwd[1]);
-    up[1] = -(right[2] * fwd[0] - right[0] * fwd[2]);
-    up[2] = -(right[0] * fwd[1] - right[1] * fwd[0]);
-}
-
 void freeCamera(XgFieldCamera* c) {
     eyeOf(S->orbit, c->eye);
     memcpy(c->at, S->orbit.at, sizeof(c->at));
     c->fov = S->orbit.fov;
 }
 
-void moveCamera(Orbit& o, const Orbit& home, float maxDistance, bool* redraw) {
+// mirrored: 1 for the world map, drawn with z negated: a turn goes the other
+// way on the screen there (orbit_axes.h).
+void moveCamera(Orbit& o, const Orbit& home, float maxDistance, int mirrored, bool* redraw) {
     ImGuiIO& io = ImGui::GetIO();
     bool changed = false;
     float right[3], up[3], fwd[3];
-    cameraAxes(o, right, up, fwd);
+    xgOrbitAxes(o.yaw, o.pitch, mirrored, right, up, fwd);
+    float turn = mirrored ? -1.0f : 1.0f;
     float panScale = o.distance / 600.0f;
     if (S->view->hovered()) {
         ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
@@ -302,7 +291,7 @@ void moveCamera(Orbit& o, const Orbit& home, float maxDistance, bool* redraw) {
                 o.at[k] += (-right[k] * io.MouseDelta.x + up[k] * io.MouseDelta.y) * panScale;
             }
         } else {
-            o.yaw += io.MouseDelta.x * 0.006f;
+            o.yaw += turn * io.MouseDelta.x * 0.006f;
             o.pitch = fmaxf(-1.57f, fminf(1.57f, o.pitch + io.MouseDelta.y * 0.006f));
         }
         changed = true;
@@ -314,7 +303,7 @@ void moveCamera(Orbit& o, const Orbit& home, float maxDistance, bool* redraw) {
                ImGui::GetKeyData(ImGuiKey_GamepadRStickUp)->AnalogValue;
     float zt = ImGui::GetKeyData(ImGuiKey_GamepadR2)->AnalogValue - ImGui::GetKeyData(ImGuiKey_GamepadL2)->AnalogValue;
     if (fabsf(sx) > 0.2f || fabsf(sy) > 0.2f) {
-        o.yaw += sx * 0.04f;
+        o.yaw += turn * sx * 0.04f;
         o.pitch = fmaxf(-1.57f, fminf(1.57f, o.pitch + sy * 0.03f));
         changed = true;
     }
@@ -477,7 +466,7 @@ void scenePane(ImVec2 min, ImVec2 max, bool focused = false) {
             if (focused) focusPicture(nullptr);
             fill(avail, S->freeCam ? (float)S->freeW : 320.0f, S->freeCam ? (float)S->freeH : 224.0f, S->freeCam);
             if (S->freeCam) {
-                moveCamera(S->orbit, S->gameOrbit, MAX_DISTANCE, &S->redraw);
+                moveCamera(S->orbit, S->gameOrbit, MAX_DISTANCE, 0, &S->redraw);
             }
         }
     }
@@ -1268,7 +1257,7 @@ void worldScenePane(ImVec2 min, ImVec2 max, bool focused = false) {
                     sound(2);
                 }
             } else {
-                moveCamera(S->worldOrbit, S->worldHome, WORLD_MAX_DISTANCE, &S->worldRedraw);
+                moveCamera(S->worldOrbit, S->worldHome, WORLD_MAX_DISTANCE, 1, &S->worldRedraw);
             }
         }
     }

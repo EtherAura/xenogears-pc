@@ -281,6 +281,49 @@ class CliTestCase(unittest.TestCase):
         )
 
 
+class HelpTests(CliTestCase):
+    def test_help_examples(self):
+        result = self.run_cli("--help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("--json", result.stdout)
+        self.assertIn("--intercepts", result.stdout)
+
+        # Run the examples as printed, with the synthetic logs in the working directory.
+        examples = [line.split()[2:] for line in result.stdout.splitlines()
+                    if line.lstrip().startswith("python tools/ps1time_fit.py ")]
+        reports = {"segments": "CPU only", "gpu": "DrawSync stretches", "fit": "fit:", "cv": "held out "}
+        self.assertCountEqual([args[0] for args in examples], reports.keys())
+        scratch = self.root / "work"
+        scratch.mkdir()
+        fit = next(args for args in examples if args[0] == "fit")
+        outputs = {}
+        for option in ("--header", "--model-file"):
+            self.assertIn(option, fit)
+            path = self.root / fit[fit.index(option) + 1]
+            self.assertEqual(path.parent, scratch)
+            outputs[option] = path
+
+        for args in examples:
+            with self.subTest(args=args):
+                result = self.run_cli(*args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(reports[args[0]], result.stdout)
+
+        header = outputs["--header"].read_text()
+        model = outputs["--model-file"].read_text()
+        for name in ("safe_point", "prim", "other"):
+            self.assertIn(f"#define PS1TIME_MODEL_{name.upper()} ", header)
+            self.assertRegex(model, rf"(?m)^{name} \d+\.\d+$")
+
+    def test_intercepts_opt_in(self):
+        for options, modes in (([], []), (["--intercepts"], ["1"])):
+            with self.subTest(options=options):
+                result = self.run_cli("fit", "cpu.log", "--model-file", "model.txt", *options)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                model = (self.root / "model.txt").read_text()
+                self.assertEqual(re.findall(r"^mode (\d+) ", model, re.MULTILINE), modes)
+
+
 class CpuSetTests(CliTestCase):
     outputs = ("--header", "model.h", "--model-file", "model.txt")
 

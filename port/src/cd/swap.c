@@ -9,7 +9,8 @@
  * (cdChangeDisc), so the game's own check runs unchanged.
  *
  * The other disc: disc2 (settings.ini, XG_DISC2 overrides; when the run did
- * not start on it), else the image beside the first one with "Disc 1" and
+ * not start on it; of a .pbp of several discs, the one that is the pair),
+ * else the image beside the first one with "Disc 1" and
  * "Disc 2" exchanged in its path (bin/Xenogears (USA) (Disc 2)/Xenogears
  * (USA) (Disc 2).cue) or its file name's disc suffix ("-cd1" and "-cd2",
  * "_disc1" and "_disc2": a patched image's preset kept, verify.h
@@ -107,20 +108,20 @@ static int takeOther(const char* other, const char* what) {
     return 1;
 }
 
-/* `path` as the other disc (takeOther), or, a .pbp of several discs given as itself, whichever of its discs is
- * the pair of the one in the drive. */
-static int takeOtherOf(const char* path) {
+/* `path` as the other disc (takeOther, `what` too), or, a .pbp of several discs given as itself, whichever of its
+ * discs is the pair of the one in the drive. */
+static int takeOtherOf(const char* path, const char* what) {
     FILE* f = fopen(path, "rb");
     int discs = 1;
     if (f != NULL) {
         fclose(f);
         discs = cdImageDiscs(path);
     }
-    if (discs <= 1) return takeOther(path, "the image");
+    if (discs <= 1) return takeOther(path, what);
     char found[MAX_PATH_LEN];
     for (int k = 1; k <= discs; k++) {
         if (snprintf(found, sizeof found, k == 1 ? "%s" : "%s#%d", path, k) >= (int)sizeof found) return 0;
-        if (takeOther(found, k == 1 ? "the image" : "the image's other disc")) return 1;
+        if (takeOther(found, k == 1 ? what : "the image's other disc")) return 1;
     }
     return 0;
 }
@@ -190,7 +191,7 @@ void cdSwapInit(const char* firstDisc) {
 #endif
     {
         const char* env = settingsGet("disc2");
-        if (env == NULL || env[0] == '\0' || strcmp(env, firstDisc) == 0 || !takeOther(env, "disc2")) {
+        if (env == NULL || env[0] == '\0' || strcmp(env, firstDisc) == 0 || !takeOtherOf(env, "disc2")) {
             findOther();
         }
     }
@@ -217,7 +218,7 @@ int cdSwapSetOther(const char* path) {
         /* The default: the other disc found beside the one in the drive
          * (optional: none found is no error). */
         findOther();
-    } else if (!readable(path) || !takeOtherOf(path)) {
+    } else if (!readable(path) || !takeOtherOf(path, "the image")) {
         return 0; /* refused: the other disc as it was */
     }
     if (paths[1][0] != '\0') {

@@ -76,6 +76,7 @@ int portGameMode(void);
 int32_t portOverlayCd(void);
 void cardImageStateIo(XgState* s);
 extern u8 g_playTimeHours, g_playTimeMinutes, g_playTimeSeconds;
+extern s16 musicStatusFlag; /* the sound driver's (src/main/sound.c): 0 before initSoundSystem and after its shutdown */
 
 extern unsigned char pcScratchpad[]; /* system/memory.c: the PS1 scratchpad (include/common.h PSX_SCRATCH) */
 #define SCRATCHPAD pcScratchpad
@@ -1361,6 +1362,10 @@ int stateKept(void) {
     return kept.body != NULL;
 }
 
+int stateRestartPending(void) {
+    return req.kind == REQ_RESTART || req.kind == REQ_RETURN;
+}
+
 void stateKeptDrop(void) {
     free(kept.body);
     kept.body = NULL;
@@ -1625,6 +1630,12 @@ static int parkAllowed(void) {
             req.kind = REQ_NONE; /* no capture now (the next park tries again) */
         }
         return 0; /* a memory card access or file in progress, or a picture between: at its end */
+    }
+    /* A restart begins by shutting down what kernelMain set up (the game's softReboot), the sound driver the
+     * last of it. In a boot not that far yet (an online session over at its first vblanks) the driver's
+     * shutdown would write through memory only its set-up takes (xg-eifpv): at the first park after that. */
+    if (req.kind == REQ_RESTART && musicStatusFlag == 0) {
+        return 0;
     }
     return 1;
 }

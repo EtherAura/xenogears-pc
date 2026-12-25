@@ -88,10 +88,18 @@ bool textHasCjk(const char* text, const char* end) {
     return false;
 }
 
+const char* textCharEnd(const char* s, const char* end) {
+    int n;
+    decode(s, end, &n);
+    return s + n;
+}
+
 const char* textWrapCut(const char* text, const char* end, float width, float (*advance)(unsigned c, void* ctx),
                         void* ctx) {
     const char* breakAt = nullptr; // the last place the line may end
+    const char* wordCut = nullptr; // the last place a word may be cut: no mark on the wrong side
     const char* spaceRun = nullptr; // where the spaces before s began
+    bool indent = true; // only spaces so far: no place to break
     float used = 0.0f;
     unsigned prev = 0;
     for (const char* s = text; s < end;) {
@@ -105,17 +113,19 @@ const char* textWrapCut(const char* text, const char* end, float width, float (*
             s += n;
             continue;
         }
-        if (s > text) {
+        if (!indent) {
             if (spaceRun != nullptr) {
                 breakAt = spaceRun; // after a word: the caller skips the spaces
-            } else if ((isCjk(prev) || isCjk(c)) && !noStart(c) && !noEnd(prev)) {
-                breakAt = s;
+            } else if (!noStart(c) && !noEnd(prev)) {
+                wordCut = s;
+                if (isCjk(prev) || isCjk(c)) breakAt = s;
             }
         }
+        indent = false;
         spaceRun = nullptr;
         float w = advance(c, ctx);
         if (used + w > width && s > text) {
-            return breakAt != nullptr ? breakAt : s;
+            return breakAt != nullptr ? breakAt : wordCut != nullptr ? wordCut : s;
         }
         used += w;
         prev = c;

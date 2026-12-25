@@ -101,8 +101,13 @@ static HwWorld* currentWorld;
  * Other cases leave the request queued for checks after parking. */
 int gameStackActive(void) { return stackActive; }
 unsigned char* gameStackBase(void) { return stackBase; }
+static int servesRestart; /* a restart's park runs its entry, as the host side does (stateServe, gameStackRestart) */
 void gameStackPark(void) {
     parks++;
+    if (servesRestart && req.kind == REQ_RESTART) {
+        req.kind = REQ_NONE;
+        req.entry();
+    }
     if (expectedSaveSlot > 0) {
         stateRequestDropSave(expectedSaveSlot + 1);
         int queuedAfterOtherSlot = stateBusy();
@@ -300,6 +305,7 @@ static void checkReturnWithoutKeptGamePreservesSave(int slot) {
     stateRequestReturn();
     CHECK(notices == 0);
     CHECK(stateBusy());
+    CHECK(!stateRestartPending());
 
     vblank++;
     stateVBlankPoint();
@@ -342,6 +348,39 @@ static void checkRestartWaitsForActiveVBlank(void) {
     CHECK(parks == 1);
 }
 
+/* The game's own soft reset, for a restart asked for while the game boots: softReboot (src/main/kernel.c) and
+ * shutdownSoundSystem (src/main/sound.c) as they are, on stubs of what they shut down. The driver's shutdown before
+ * its set-up is a sound error, whose own sound needs the memory that set-up takes (the game would crash here). */
+void softReboot(void);
+#define DRIVER_ON ((s16)0xB801) /* initSoundSystem(0)'s first step; 0 before it, and after shutdownSoundSystem */
+s16 musicStatusFlag = DRIVER_ON; /* every other check: a game past its boot */
+s16 soundErrorCode;
+s32 audioTickEvent;
+static int soundErrors, kernelStarts;
+void setSoundError(s16 code) { (void)code; soundErrors++; }
+void startKernel(void) { kernelStarts++; } /* the next boot */
+void SwEnterCriticalSection(void) {}
+void SwExitCriticalSection(void) {}
+void EnterCriticalSection(void) {}
+void ExitCriticalSection(void) {}
+s32 ResetGraph(s32 mode) { return mode; }
+void* DrawSyncCallback(void (*func)(void)) { (void)func; return NULL; }
+void* VSyncCallback(void (*func)(void)) { (void)func; return NULL; }
+void setVsyncUserCallback(void (*callback)(void)) { (void)callback; }
+void shutdownCDAndFileSystem(void) {}
+void CdFlush(void) {}
+void StopPAD(void) {}
+void SpuQuit(void) {}
+void SpuSetIRQ(s32 on) { (void)on; }
+void* SpuSetTransferCallback(void* func) { (void)func; return NULL; }
+void* SpuSetIRQCallback(void* func) { (void)func; return NULL; }
+void SpuSetReverbModeDepth(s32 left, s32 right) { (void)left, (void)right; }
+void SpuSetReverbModeType(s32 type) { (void)type; }
+s32 StopRCnt(s32 spec) { return spec; }
+void CloseEvent(s32 event) { (void)event; }
+void setSpuVoiceRelease(s32 voice, s32 rate, s32 mode) { (void)voice, (void)rate, (void)mode; }
+void setSpuKeyOff(s32 mask) { (void)mask; }
+
 /* The park stub leaves a load or restart pending: the slowdown replay drops it at the next
  * VSync (with its note), so the next check starts clean. */
 static void dropPendingBySlowdown(void) {
@@ -351,6 +390,25 @@ static void dropPendingBySlowdown(void) {
     stateVBlankPoint();
     CHECK(SDL_unsetenv_unsafe("XG_SLOWDOWN") == 0);
     CHECK(!stateBusy());
+    CHECK(!stateRestartPending());
+}
+
+/* The return to a kept game is pending as a restart is, until it is dropped; the game stays kept. */
+static void checkReturnIsPending(void) {
+    CHECK(!stateBusy());
+    CHECK(!stateKept());
+    kept.body = malloc(1); /* Only whether there is one is checked. */
+    CHECK(stateKept());
+    CHECK(!stateRestartPending());
+
+    stateRequestReturn();
+    CHECK(stateBusy());
+    CHECK(stateRestartPending());
+
+    dropPendingBySlowdown();
+    CHECK(stateKept());
+    stateKeptDrop();
+    CHECK(!stateKept());
 }
 
 /* A harness load owns its VSync before rewind can capture or step back. */
@@ -396,6 +454,7 @@ static void checkSlowdownDropsRewind(void) {
     stateVBlankPoint();
     CHECK(parks == beforeParks + 1);
     CHECK(stateBusy());
+    CHECK(!stateRestartPending());
 
     rewindDue = 0;
     dropPendingBySlowdown();
@@ -566,6 +625,73 @@ static void checkPendingRestartRefusesLoad(int slot) {
     }
 }
 
+/* A restart asked for before the boot has set the sound driver up waits for it, pending as any
+ * other, and is served at the first VSync after it: on the first boot, and on the one that each
+ * soft reset leads to. Past the boot the next VSync serves it. */
+static void checkRestartWaitsForBoot(int slot) {
+    const int priorFailures = failures;
+    stackActive = 1;
+    anchorDue = 0;
+    servesRestart = 1;
+    musicStatusFlag = 0; /* power-on */
+    for (int boot = 0; boot < 3; boot++) {
+        parks = notices = soundErrors = kernelStarts = 0;
+        CHECK(musicStatusFlag == 0);
+        CHECK(!stateBusy());
+        stateRequestRestart(0, softReboot);
+        for (int i = 0; i < 2 * SAFE_WAIT; i++) { /* a slow start */
+            vblank++;
+            stateVBlankPoint();
+            stateSafePark();
+        }
+        CHECK(soundErrors == 0);
+        CHECK(kernelStarts == 0);
+        CHECK(parks == 0);
+        CHECK(notices == 0);
+        CHECK(stateBusy());
+        CHECK(stateRestartPending());
+
+        stateRequestLoad(slot);
+        CHECK(notices == 1);
+        CHECK(strcmp(reason, "The game is changing mode") == 0);
+        CHECK(stateRestartPending());
+
+        musicStatusFlag = DRIVER_ON;
+        vblank++;
+        stateVBlankPoint();
+        CHECK(parks == 1);
+        CHECK(soundErrors == 0);
+        CHECK(kernelStarts == 1);
+        CHECK(!stateBusy());
+    }
+
+    musicStatusFlag = DRIVER_ON;
+    parks = notices = soundErrors = kernelStarts = 0;
+    stateRequestRestart(0, softReboot);
+    CHECK(parks == 0);
+    vblank++;
+    stateVBlankPoint();
+    CHECK(parks == 1);
+    CHECK(soundErrors == 0);
+    CHECK(kernelStarts == 1);
+    CHECK(notices == 0);
+    CHECK(!stateBusy());
+    servesRestart = 0;
+
+    /* A load shuts nothing down: at the boot's first VSync, as XG_STATE's (main.c). */
+    CHECK(musicStatusFlag == 0);
+    parks = 0;
+    stateRequestLoad(slot);
+    vblank++;
+    stateVBlankPoint();
+    CHECK(parks == 1);
+    dropPendingBySlowdown();
+    musicStatusFlag = DRIVER_ON;
+    if (failures != priorFailures) {
+        fprintf(stderr, "Restart asked for while the game boots\n");
+    }
+}
+
 static void checkRestartReplacesPendingLoad(int slot) {
     const int priorFailures = failures;
     notices = 0;
@@ -575,6 +701,7 @@ static void checkRestartReplacesPendingLoad(int slot) {
     CHECK(!stateBusy());
     stateRequestLoad(slot);
     CHECK(stateBusy());
+    CHECK(!stateRestartPending());
     CHECK(pathSlot == slot);
 
     stateRequestRestart(0, restartEntry);
@@ -582,6 +709,7 @@ static void checkRestartReplacesPendingLoad(int slot) {
     CHECK(strcmp(notice, "Not loaded") == 0);
     CHECK(strcmp(reason, "The game is changing mode") == 0);
     CHECK(stateBusy());
+    CHECK(stateRestartPending());
     CHECK(parks == 0);
 
     checkRestartParksAtActiveVBlank(slot);
@@ -600,8 +728,10 @@ static void checkRestartReplacesPendingSave(int slot) {
     stackActive = 1;
     anchorDue = 0;
     CHECK(!stateBusy());
+    CHECK(!stateRestartPending());
     stateRequestSave(slot);
     CHECK(stateBusy());
+    CHECK(!stateRestartPending());
     CHECK(pathSlot == slot);
     CHECK(notices == 0);
     CHECK(parks == 0);
@@ -611,6 +741,7 @@ static void checkRestartReplacesPendingSave(int slot) {
     CHECK(strcmp(notice, "Not saved") == 0);
     CHECK(strcmp(reason, "The game is changing mode") == 0);
     CHECK(stateBusy());
+    CHECK(stateRestartPending());
 
     stateRequestDropSave(slot);
     CHECK(stateBusy());
@@ -1280,6 +1411,7 @@ int main(void) {
     checkHarnessLoadPrecedesRewind(REWIND_CAPTURE);
     checkHarnessLoadPrecedesRewind(REWIND_BACK);
     checkReturnWithoutKeptGamePreservesSave(saveSlot);
+    checkReturnIsPending();
 
     checkPendingLoadRefusesLoad(loadSlot, saveSlot);
     checkPendingLoadRefusesSave(loadSlot, saveSlot);
@@ -1287,6 +1419,7 @@ int main(void) {
     checkPendingRestartRefusesLoad(loadSlot);
     checkRestartReplacesPendingLoad(loadSlot);
     checkRestartReplacesPendingSave(saveSlot);
+    checkRestartWaitsForBoot(loadSlot);
 
     checkSlotIgnored(1, -1);
     checkSlotIgnored(1, STATE_SLOTS + 1);

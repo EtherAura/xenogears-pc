@@ -309,7 +309,7 @@ def corpus_paths(tag: str) -> tuple[Path, Path]:
 
 def stage_draft(tag: str) -> int:
     """Move a corpus made by an older release run out of source verification until publication."""
-    from state_corpus import read_manifest
+    from state_corpus import CorpusError, read_manifest
 
     staged, canonical = corpus_paths(tag)
     if canonical.exists():
@@ -318,7 +318,11 @@ def stage_draft(tag: str) -> int:
             return 0
         if staged.exists():
             raise SystemExit(f"{tag}: both a staged and a canonical corpus exist")
-        if read_manifest(canonical).get("release") != tag:
+        try:
+            manifest = read_manifest(canonical)
+        except CorpusError as error:
+            raise SystemExit(f"{tag}: {error}") from error
+        if manifest.get("release") != tag:
             raise SystemExit(f"{tag}: the canonical directory contains a different release")
         canonical.rename(staged)
         print(f"{tag}: staged the draft corpus outside canonical history")

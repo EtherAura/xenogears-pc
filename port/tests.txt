@@ -82,17 +82,26 @@ extras_modelsvmtest         plain
 extras_enemyspritestest     plain extras
 extras_field_assetstest     plain extras
 extras_field_scriptstest    plain extras
+extras_fieldexitstest       plain extras
 extras_fieldlocationstest   plain extras
+extras_galleryscantest      plain extras
 extras_gauntletbossestest   plain extras
+extras_growtest             plain extras
 extras_jukeboxbankstest     plain extras
 extras_lzsschecktest        plain
 extras_manifesttest         plain extras
+extras_maplinetest          plain extras
 extras_navigationtest       plain extras
+extras_npcspeakertest       plain extras
 extras_observetest          plain extras
+extras_orbitaxestest        plain extras
 extras_ratestest            plain extras
+extras_scenefacestest       plain extras
 extras_soundfiletest        plain
 extras_spritecataloguetest  plain extras
 extras_versuslisttest       plain extras
+extras_worldlandmarktest    plain extras
+extras_worldstagestest      plain extras
 extras_modelpackettest      plain extras
 extras_modeltrstest         plain extras
 extras_writertest           plain extras
@@ -217,6 +226,7 @@ gameplay_worldmapexitlookuptest plain
 gamestacktest               plain
 gametext_disctest           plain
 gametext_namestest          plain
+gametext_releasetest        plain
 gametext_spritetest         plain
 gametext_windowtest         plain
 gametexttest                planned
@@ -252,7 +262,10 @@ netplay_packettest          plain
 netplay_queuetest           plain
 netplay_settingstest        plain
 netplayargstest             plain
+netplayendtest              plain
 netplaylaunchtest           plain
+netplaymenutest             plain
+netplaypacetest             plain
 netplaytest                 plain
 nettest                     plain
 options_gamestatetest       plain

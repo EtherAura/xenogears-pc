@@ -10,6 +10,7 @@ extern "C" {
 #include "files.h"
 #include "tables_int.h"
 #include "gallery.h"
+#include "npc_speaker.h"
 }
 namespace extras {
 namespace {
@@ -174,11 +175,11 @@ std::string EntityNames::npc(int field, int slot) {
                     (fs.code[pc] == 0x03 || fs.code[pc] == 0xD2 || fs.code[pc] == 0xD3)) {
                     unsigned id = tablesRd16(fs.code + pc + 1);
                     if (id > word(dialogue, 0) || 6 + 2 * id > dialogue.size()) continue;
-                    size_t at = word(dialogue, 4 + 2 * id), end = at;
-                    while (end < dialogue.size() && dialogue[end] != 0 && dialogue[end] != 1 && end - at < 32) end++;
+                    size_t at = std::min<size_t>(word(dialogue, 4 + 2 * id), dialogue.size());
                     // A speaker's line is followed by a quoted dialogue line.
-                    if (end + 1 >= dialogue.size() || dialogue[end] != 1 || dialogue[end + 1] != 0x58) continue;
-                    auto first = std::vector<uint8_t>(dialogue.begin() + at, dialogue.begin() + end);
+                    int bytes = xgSpeakerBytes(dialogue.data() + at, int(dialogue.size() - at), region);
+                    if (bytes == 0) continue;
+                    auto first = std::vector<uint8_t>(dialogue.begin() + at, dialogue.begin() + at + bytes);
                     first.push_back(0); std::string speaker = text(first, 0, region);
                     bool partyMember = false;
                     for (int i = 0; i < 11; i++) partyMember |= speaker == defaults[i];

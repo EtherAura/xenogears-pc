@@ -355,6 +355,19 @@ static void forgetSource(int src);
 enum { SRC_OTHER, SRC_IMAGE };
 #define other sources[SRC_OTHER]
 
+/* What releaseImage found out of the images that are open. */
+static struct {
+    GtImage* image; /* NULL: an empty row */
+    char region[3];
+    int is;
+} releaseSeen[8];
+
+/* Close an image that was kept: the next one opened may get its address, so its rows go too. NULL is allowed. */
+static void closeKeptImage(GtImage* im) {
+    for (int i = 0; i < 8; i++) if (releaseSeen[i].image == im) releaseSeen[i].image = NULL;
+    gtImageClose(im);
+}
+
 static int currentDisc(void) {
     int d = cdBootDiscNumber();
     return d == 1 || d == 2 ? d : 1;
@@ -497,7 +510,7 @@ int gameTextOtherDiscs(void) {
         char why[128];
         if (old && (!cdVerifyImage(gtImagePath(old), &info, why, sizeof(why)) ||
                     info.disc != i + 1 || strcmp(info.region, OTHER_REGION))) {
-            gtImageClose(old);
+            closeKeptImage(old);
             other.image[i] = NULL;
             changed = 1;
         }
@@ -531,7 +544,7 @@ void gameTextImageChanged(void) {
     cfg.generation++;
     for (int d = 0; d < 2; d++) {
         /* Tables and glyphs shown by the game own copies of their bytes. */
-        gtImageClose(sources[SRC_IMAGE].image[d]);
+        closeKeptImage(sources[SRC_IMAGE].image[d]);
         sources[SRC_IMAGE].image[d] = NULL;
         sources[SRC_IMAGE].tried[d] = 0;
         sources[SRC_IMAGE].why[d][0] = '\0';
@@ -1626,25 +1639,25 @@ int gameTextFontSpells(const char* spelling) {
 /* ---- names: their spellings off the discs (gametext_names.c's spots) -------------------------- */
 
 /* Whether an image is `region`'s release's own disc, unpatched (cd/verify.c CdImageInfo.release): checked once
- * an image. */
+ * an image while it is open (closeKeptImage). */
 static int releaseImage(GtImage* im, const char* region) {
-    static struct {
-        GtImage* image;
-        char region[3];
-        int is;
-    } seen[8];
     static int next;
     if (im == NULL) return 0;
     for (int i = 0; i < 8; i++) {
-        if (seen[i].image == im && !strcmp(seen[i].region, region)) return seen[i].is;
+        if (releaseSeen[i].image == im && !strcmp(releaseSeen[i].region, region)) return releaseSeen[i].is;
     }
     CdImageInfo info;
     char why[256];
     int is = cdVerifyImage(gtImagePath(im), &info, why, sizeof why) && info.release && !strcmp(info.region, region);
-    seen[next].image = im;
-    snprintf(seen[next].region, sizeof seen[next].region, "%s", region);
-    seen[next].is = is;
-    next = (next + 1) % 8;
+    int row = 0;
+    while (row < 8 && releaseSeen[row].image != NULL) row++; /* an empty one before an open image's */
+    if (row == 8) {
+        row = next;
+        next = (next + 1) % 8;
+    }
+    releaseSeen[row].image = im;
+    snprintf(releaseSeen[row].region, sizeof releaseSeen[row].region, "%s", region);
+    releaseSeen[row].is = is;
     return is;
 }
 
@@ -1681,7 +1694,7 @@ static GtImage* usReleaseImage(int d) {
 #else
     if (discsChanged(&usDiscs.seen)) { /* seen at a reading's first spot, before it has a font or table of these */
         for (int i = 0; i < 2; i++) {
-            gtImageClose(usDiscs.image[i]);
+            closeKeptImage(usDiscs.image[i]);
             usDiscs.image[i] = NULL;
             usDiscs.tried[i] = 0;
         }

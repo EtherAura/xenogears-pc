@@ -42,7 +42,10 @@ bytes at a run's ends are padding: a run must keep --min bytes without them.
 --exe checks another executable (an old build, a Windows .exe) with --build's
 objects for attribution. A PE image needs its .map and .payload.json sidecars
 (the Windows CMake link creates them); copies need those sidecars too.
---record-map EXE records the executable/map hashes after a Windows link.
+--record-map EXE records the executable/map hashes after a Windows link, and
+fails for an executable that Windows would not start (its section table):
+one line starting with 'payload:' says why, and no .payload.json is left, an
+earlier link's included. A DLL is held to the same.
 PE-only allowance entries have individual budgets and require their exact
 source/symbol pattern; they never borrow another symbol's budget. Use
 --sdl3 --dist --ver REGION --exe SDL3.dll with the MinGW SDL3 build directory
@@ -362,6 +365,13 @@ def load_allow(kind: str = "") -> list[tuple[str, int, str, bool]]:
 
 def audit() -> int:
     if len(sys.argv) == 3 and sys.argv[1] == "--record-map":
+        Path(sys.argv[2] + ".payload.json").unlink(missing_ok=True)  # an earlier link's: a refused one leaves none
+        try:
+            why = payload_pe.refused_by_windows(Path(sys.argv[2]).read_bytes())
+        except ValueError as e:
+            raise ValueError(f"{sys.argv[2]}: {e}") from e
+        if why:
+            raise SystemExit(f"payload: Windows would not start {sys.argv[2]}: {why}")
         payload_pe.record(Path(sys.argv[2]))
         return 0
     if len(sys.argv) == 4 and sys.argv[1] == "--record-elf-map":

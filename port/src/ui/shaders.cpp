@@ -398,10 +398,12 @@ int recommendedParams(int r, bool apply) {
     return paramsDiffer(sh.common, apply) + paramsDiffer(sh.variants[r % VARIANTS], apply);
 }
 
-// Which of them the picture's preset is (-1: none): by its file name, then the
-// variant whose parameters it has, or the nearest one when it was changed since.
+// Which of them the picture's preset is (-1: none, or it did not load): by its
+// file name, then the variant whose parameters it has, or the nearest one when
+// it was changed since.
 int recommendedInUse() {
     shaderChainEdit(0);
+    if (shaderChainPasses() == 0) return -1; // no parameters to tell the variants by
     const char* path = shaderChainPath();
     const char* base = path;
     for (const char* c = path; *c != '\0'; c++) {
@@ -854,15 +856,12 @@ void stateAndParams(int which, bool rowShown) {
         }
         ImGui::PushID(i);
         float v = p->value;
+        if (paramTextAbove(*p)) textLines(paramText(*p));
         ImGui::SetNextItemWidth(-1);
-        char format[160];
-        snprintf(format, sizeof(format), "%s: %%.3g", p->desc[0] != '\0' ? p->desc : p->name);
+        const std::string format = paramFormat(*p);
         float step = p->step > 0 ? p->step : (p->max - p->min) / 100;
-        if (skin::sliderFloat("##p", &v, p->min, p->max, format, step)) {
-            if (p->step > 0) {
-                v = p->min + p->step * (float)(int)((v - p->min) / p->step + 0.5f);
-            }
-            shaderChainSetParam(i, v);
+        if (skin::sliderFloat("##p", &v, p->min, p->max, format.c_str(), step)) {
+            shaderChainSetParam(i, paramStepped(*p, v));
         }
         ImGui::PopID();
     }

@@ -22,6 +22,7 @@
 
 #include "android.h"
 #include "cd/cd.h"
+#include "cd/setup.h"
 #include "gamestack.h"
 #include "savestate.h"
 #include "settings.h"
@@ -478,6 +479,14 @@ const char* androidPathName(const char* path) {
     static _Thread_local char named[512];
     snprintf(named, sizeof named, "%s#%d", name, disc);
     return named;
+}
+
+void androidImagesLeftOut(SDL_Window* window, const char* region) {
+    char text[8192]; /* CD_SETUP_SKIP_MAX lines, in a language of 3 bytes a character too */
+    if (cdSetupLeftOut(envText("XG_ANDROID_IMAGES"), region, androidPathName, text, sizeof text) == 0) return;
+    fprintf(stderr, "disc setup: %s\n", text);
+    if (envFlagOf(SDL_getenv("XG_HEADLESS"))) return;
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Xenogears", text, window);
 }
 
 /* ---- the BIOS image ------------------------------------------------------------------

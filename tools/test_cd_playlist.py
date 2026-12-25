@@ -517,6 +517,27 @@ def run_discovery_refusal_cases(work, exe):
     assert "a été écarté" in foreign_line and "not Xenogears" not in foreign_line, foreign_line
 
 
+def run_window_cases(work, exe):
+    """No window can be made: without a Vulkan driver the player reads why, on screen and in the log."""
+    disc = work / "no window.bin"
+    write_image(disc, 1, "SLUS_006.64")
+
+    def start(vulkan, headless):
+        result = subprocess.run([str(exe), "window", vulkan, headless, str(disc)], capture_output=True, text=True,
+                                env={**os.environ, "SDL_VIDEODRIVER": "dummy"})
+        assert "SDL_CreateWindow: no window on this PC" in result.stderr, result
+        return result
+
+    shown = start("none", "0")
+    assert shown.returncode == 3 and shown.stdout == "message box: translated reason\n", shown
+    assert "xenogears: English reason" in shown.stderr, shown
+    unattended = start("none", "1")
+    assert unattended.returncode == 3 and not unattended.stdout, unattended
+    assert "xenogears: English reason" in unattended.stderr, unattended
+    other = start("driver", "0")  # Vulkan is there: another fault, which the log names
+    assert other.returncode == 1 and not other.stdout and "reason" not in other.stderr, other
+
+
 def build_l10n(work, flags):
     """The port's own interface-language lookup and built-in catalogs, as the game links them."""
     gen = work / "gen"
@@ -568,7 +589,8 @@ def main():
         subprocess.run([*cc, *entries,
                         str(CD / "test/playlisttest.c"), str(CD / "setup.c"),
                         str(CD / "verify.c"), str(CD / "disc.c"), str(CD / "container.c"), str(CD / "drive.c"),
-                        str(CD / "swap.c"), *flags, "-Wl,--gc-sections,--wrap=SDL_Init", "-lm", "-lstdc++",
+                        str(CD / "swap.c"), *flags, "-Wl,--gc-sections,--wrap=SDL_Init"
+                        ",--wrap=SDL_Vulkan_LoadLibrary,--wrap=SDL_ShowSimpleMessageBox", "-lm", "-lstdc++",
                         "-o", str(exe)],
                        check=True)
         run_cases(work, exe)
@@ -577,6 +599,7 @@ def main():
         run_raw_beside_cases(work, exe)
         run_image_diagnostic_cases(work, exe)
         run_discovery_refusal_cases(work, exe)
+        run_window_cases(work, exe)
     print("CD playlist: production folder discovery, verification, desktop startup, drive selection and swap checks passed")
 
 
