@@ -3,15 +3,20 @@
  * console closing on Windows), and SIGHUP elsewhere (the terminal closing).
  *
  * The game never polls for a quit (the PS1 had nothing to poll), so a request
- * only sets a flag, and the game thread acts on it at its next safe point,
- * whatever the game is doing: in any mode, inside an interrupt callback, with
- * interrupts masked, in a movie or a load. It shuts the GPU down, quits SDL
- * (which closes the audio output) and exits with status 0.
+ * (a signal, the menu's Quit) only sets a flag, and the game thread acts on it
+ * at its next safe point, whatever the game is doing: in any mode, inside an
+ * interrupt callback, with interrupts masked, in a movie or a load. A closed
+ * window needs no request: the game thread's own event pump finds it and quits
+ * there. The quit finishes a save state being written, stops the helper
+ * threads, writes the settings, shuts the GPU down, quits SDL (which closes
+ * the audio output) and exits with status 0.
  *
  * Where no safe point comes (the game stuck in a loop that calls nothing), a
- * watchdog thread ends the process QUIT_GRACE_MS after the request, and
- * names the step it was stuck in; the shutdown itself gets as long again once
- * it has started (a loaded machine can take a while to idle the GPU). A
+ * watchdog thread ends the process QUIT_GRACE_MS after the request, and names
+ * the step it was stuck in. The shutdown is watched too, requested or not,
+ * from its first step to the exit handlers, and each step gets as long again
+ * (a loaded machine can take a while to write a state or to idle the GPU): one
+ * stuck step ends the process, a slow quit whose steps all end does not. A
  * second signal (half a second or more after the first) ends it at once.
  *
  * The watchdog keeps its own clock: SDL_Quit resets SDL's tick count, and an
@@ -55,7 +60,7 @@ extern void __cxa_finalize(void* dso);
 extern void* __dso_handle;
 #endif
 
-#define QUIT_GRACE_MS 3000 /* request to forced exit (and again for the shutdown steps) */
+#define QUIT_GRACE_MS 3000 /* request to forced exit, and again for each step of the shutdown */
 #define WATCH_PERIOD_MS 100
 #define PUMP_PERIOD_NS 50000000ull   /* window events while vblanks are held back */
 #define SECOND_SIGNAL_MS 500         /* a signal this soon after the first is the same request */
@@ -65,6 +70,7 @@ void parCopyShutdown(void) __attribute__((weak)); /* system/parcopy.h: the captu
 void stateWriteQuit(void) __attribute__((weak)); /* stateslots.c: a save's file still being written */
 void workersShutdown(void) __attribute__((weak)); /* workers.c: the helper threads, before SDL_Quit */
 void updateShutdown(void) __attribute__((weak));  /* update/update_check.c (XG_UPDATER): its check's thread */
+extern int settingsSave(void) __attribute__((weak)); /* settings.c, absent from standalone tests */
 
 const char* gpuShutdownStage(void) __attribute__((weak)); /* libgpu.c, absent from standalone tests */
 void crashLogSay(const char* text) __attribute__((weak)); /* crashlog.h; none on Android */
@@ -72,7 +78,8 @@ void crashLogSay(const char* text) __attribute__((weak)); /* crashlog.h; none on
 int engineStartAfter(const char* exe); /* engine.c */
 static volatile sig_atomic_t requested; /* 0, or the signal number (-1: the window) */
 static char startAfter[2048];           /* quitAndStart, quitRequestStart: started once the rest has shut down */
-static volatile sig_atomic_t quitting;
+static volatile sig_atomic_t quitting;  /* the shutdown has come to the settings' save: no quitNow begins another */
+static atomic_int endsNext;             /* the shutdown has begun and the process ends after it: for the watchdog */
 static uint64_t lastPump;
 static const char gpuStep[] = "GPU shutdown";
 static _Atomic(const char*) step = "the game thread reaching a safe point"; /* for the watchdog's message */
@@ -120,22 +127,30 @@ static void onSignal(int sig) {
 #endif
 }
 
-static int watchdog(void* arg) {
-    uint64_t since = 0;
-    int shutdownSeen = 0;
+/* The watchdog's rule (system.h): a step found at one poll and still there more than QUIT_GRACE_MS
+ * later is stuck. The time is the caller's, and ending the process too. */
+const char* quitStuckStep(uint64_t nowMs) {
+    static const char* watched; /* the step the grace runs for; NULL before anything is watched */
+    static uint64_t since;      /* the poll that found it */
 
+    if (requested == 0 && !endsNext) {
+        return NULL;
+    }
+    const char* current = step;
+    if (current != watched) {
+        watched = current; /* the request or the shutdown seen, or its next step: a grace of its own */
+        since = nowMs;
+        return NULL;
+    }
+    return nowMs - since > QUIT_GRACE_MS ? watched : NULL;
+}
+
+static int watchdog(void* arg) {
     (void)arg;
     for (;;) {
         SDL_Delay(WATCH_PERIOD_MS);
-        if (requested == 0 && !quitting) {
-            continue;
-        }
-        uint64_t now = monotonicMs();
-        if (since == 0 || (quitting && !shutdownSeen)) {
-            since = now; /* the request seen, or the shutdown started: its own grace */
-            shutdownSeen = quitting;
-        } else if (now - since > QUIT_GRACE_MS) {
-            const char* stuck = step;
+        const char* stuck = quitStuckStep(monotonicMs());
+        if (stuck != NULL) {
             /* Keep the existing watchdog line intact for save-state tools. */
             if (stuck == gpuStep && gpuShutdownStage) {
                 const char* stage = gpuShutdownStage();
@@ -246,11 +261,14 @@ static void androidLeave(void) {
 
 /* The shutdown, in this order: a save state's file still being written finished; rewind's packing,
  * the save states' copy helpers (parcopy), the helper threads and the update check's thread
- * stopped; the GPU shut down (gpu: it was started); no pad left vibrating; then SDL quit, which
- * closes the window and the audio output. The other steps do nothing for what never started.
- * ending: the process ends next (quitNow), so the watchdog times the shutdown from here. */
+ * stopped; the changed settings written; the GPU shut down (gpu: it was started); no pad left
+ * vibrating; then SDL quit, which closes the window and the audio output. The other steps do
+ * nothing for what never started.
+ * ending: the process ends next (quitNow), so the watchdog times every step from the first on, each
+ * with a grace of its own. Without it (quitShutdown) it times them only while a request is pending. */
 static void shutdownAll(int gpu, int ending) {
-    step = "save state write"; /* (before quitting: the shutdown's own grace starts after it) */
+    step = "save state write";
+    if (ending) endsNext = 1; /* (after the step: the watchdog's first look finds this one) */
     if (stateWriteQuit) stateWriteQuit();
     step = "rewind shutdown";
     if (rewindShutdown) rewindShutdown();
@@ -266,6 +284,10 @@ static void shutdownAll(int gpu, int ending) {
          * take longer than the watchdog waits, whose _exit writes no stream's last lines (xg-u1u1). */
         fflush(NULL);
     }
+    /* What is only set so far (the window's size and position) goes to the file here for the same
+     * reason: a forced exit runs no exit handler. The one in settings.c stays as a second try. */
+    step = "settings save";
+    if (settingsSave) settingsSave();
     if (gpu) {
         step = gpuStep;
         gpuShutdown();

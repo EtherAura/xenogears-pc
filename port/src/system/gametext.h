@@ -66,7 +66,8 @@ int gameTextLanguage(void); /* source, or -1 for a custom combination */
 /* The game's discs are a translation's (cd/verify.h CdImageInfo: its name and language) or not (NULL): the first
  * time a translation's start the game, or are chosen to, the game's text becomes the disc's and the movie captions
  * its language's (shown where its movies have no subtitles of their own); later choices stay. Other discs give back
- * the choices from before (settings disc_language, disc_language_saved). */
+ * the choices from before: every category's source and pack, the pictures with text, the movies' video, the subtitle
+ * track and the caption language (settings disc_language, disc_language_saved, disc_language_choices). */
 void gameTextFollowDisc(const char* name, const char* language);
 int gameTextOtherDiscs(void); /* verified disc mask, refreshed when the selector opens */
 int gameTextPackHasMovies(void);
@@ -261,7 +262,8 @@ int gameTextExport(GtImage* disc1, GtImage* disc2, const char* dir, const char* 
  * the fields whose scripts fit this release's) as a pack in the pack folder:
  * <region>-<language>; its id in `id`. which 2: the text images' (a
  * translation patch) as image-<file name>, with their own font: a private
- * pack to edit, the image no longer needed. */
+ * pack to edit, the image no longer needed. When the id is taken the new
+ * pack is <id>-2, -3...: one that is there is never written to. */
 int gameTextExportPack(int which, char* id, size_t idSize, char* why, size_t size);
 int gtSameDialogue(GtImage* a, GtImage* b, int field);
 void gtKeyName(const GtKey* key, int disc, char* out, size_t size); /* "kernel/1/23" ... */

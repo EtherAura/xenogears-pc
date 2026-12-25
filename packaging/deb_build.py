@@ -10,6 +10,12 @@ The build folder must already be configured as the release ships it:
   cmake -S port -B <build> -G Ninja -DCMAKE_BUILD_TYPE=Release -DXG_VERSION=US \\
       -DXG_ENGINE=both -DXG_EXTRAS=ON -DXG_PACKAGE_VERSION=<the tag without its v>
 
+or the same with -DXG_BOTH_RELEASES=ON, the four-part build: its one
+executable holds both engines of both releases, US and Japanese. The build's
+CMakeCache.txt says which of the two it is (XG_BOTH_RELEASES, on or off as
+CMake's if(<variable>) reads it; absent is off), and the package's state
+schemas and the payload audit's heading must be that kind's.
+
 Its CMakeCache.txt must say Release, US, XG_ENGINE both (the one executable
 that holds both engines: a build of one engine, original or enhanced, is not a
 release's package), XG_EXTRAS ON, XG_STATE_SCHEMA ON and the tag's version,
@@ -39,14 +45,19 @@ The steps, each named in the failure message when it fails:
              and library are found),
              /usr/share/xenogears-pc/release.txt, exactly "version=<version>"
              and "kind=deb" (what the in-app updater reads), and the
-             executable's two state schemas, one per engine,
+             executable's state schemas, each in its packed form ("XGSCHEMA"):
              /usr/share/xenogears-pc/xenogears.xgschema and
-             xenogears-enhanced.xgschema, each in its packed form
-             ("XGSCHEMA"), nothing else: no /usr/bin/xenogears-enhanced and
-             no desktop entry for one
+             xenogears-enhanced.xgschema, one per engine, and of a four-part
+             build also xenogears-jp.xgschema and
+             xenogears-enhanced-jp.xgschema there, the Japanese release's
+             (refused in the package of a build of one release). Nothing
+             else: no /usr/bin/xenogears-enhanced and no desktop entry for one
   payload    with --audit-source, check the executable bytes taken from the .deb
-             against the extracted retail modules with tools/payloadcheck.py
-             --dist, once, and each of its two state schemas against them
+             against the extracted retail modules (of a four-part build, both
+             releases') with tools/payloadcheck.py --dist, once: its heading
+             must say "US, both engines", or of a four-part build "US and JP,
+             both engines of both releases". Then check each of the two or
+             four state schemas against those executable bytes
              with tools/state_schema.py --verify --stripped (read from that
              image, no path of the build machine, the executable stripped),
              before making any release assets
@@ -92,6 +103,7 @@ import sys
 import tarfile
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 ASSETS = HERE / "deb_assets.py"
@@ -101,11 +113,26 @@ EXE = "usr/bin/xenogears"  # the one executable, which holds both engines (port/
 DESKTOP = "usr/share/applications/xenogears.desktop"
 LICENCES = ("COPYING", "LICENSE-Jukebox-font.txt", "LICENSE-imgui.txt", "LICENSE-libchdr.txt")
 RELEASE = "usr/share/xenogears-pc/release.txt"  # port/cmake/deb.cmake: what the in-app updater reads
-# port/cmake/deb.cmake: the executable's two state schemas, the Original engine's and the Enhanced engine's
+# port/cmake/deb.cmake: the US release's two state schemas, the Original engine's and the Enhanced engine's, and
+# the Japanese release's two, which a four-part build (XG_BOTH_RELEASES) installs as well
 SCHEMAS = ("usr/share/xenogears-pc/xenogears.xgschema", "usr/share/xenogears-pc/xenogears-enhanced.xgschema")
+JP_SCHEMAS = ("usr/share/xenogears-pc/xenogears-jp.xgschema", "usr/share/xenogears-pc/xenogears-enhanced-jp.xgschema")
 ENGINE = "both"  # the release's XG_ENGINE
 # An executable of the Enhanced engine alone and a desktop entry for one: never in a release's package.
 ENGINE_ALONE = ("usr/bin/xenogears-enhanced", "usr/share/applications/xenogears-enhanced.desktop")
+
+
+class Holds(NamedTuple):
+    """What a build's one executable holds, and so what its package and its payload audit must show."""
+    releases: str  # tools/payloadcheck.py heads its audit "(<releases>, <engines>)"
+    engines: str
+    schemas: tuple[str, ...]  # its state schemas in the package, one per engine of each release
+    schemas_text: str  # the same in a message
+
+
+ONE_RELEASE = Holds("US", "both engines", SCHEMAS, "the two engines' state schemas")
+FOUR_PART = Holds("US and JP", "both engines of both releases", SCHEMAS + JP_SCHEMAS,
+                  "the four state schemas (one per engine of each release)")
 
 
 def release_text(version: str) -> bytes:
@@ -172,10 +199,15 @@ def cmake_bool(value: str) -> bool:
             and value != "NOTFOUND" and not value.endswith("-NOTFOUND"))
 
 
-def expected_files(cache: dict[str, str]) -> set[str]:
+def executable_holds(cache: dict[str, str]) -> Holds:
+    """One release or four parts, by the cache of a build check_build() passed (the US build of both engines)."""
+    return FOUR_PART if cmake_bool(cache.get("XG_BOTH_RELEASES", "OFF")) else ONE_RELEASE
+
+
+def expected_files(cache: dict[str, str], schemas: tuple[str, ...]) -> set[str]:
     """Every file the package must hold (port/cmake/deb.cmake's install rules for a build of both engines): the one
-    executable, its desktop entry and icon, the release file, both engines' state schemas and the licences."""
-    need = {EXE, ICON, DESKTOP, RELEASE, *SCHEMAS} | {f"{DOC}/{name}" for name in LICENCES}
+    executable, its desktop entry and icon, the release file, its state schemas (as given) and the licences."""
+    need = {EXE, ICON, DESKTOP, RELEASE, *schemas} | {f"{DOC}/{name}" for name in LICENCES}
     if cmake_bool(cache.get("XG_GLSLANG", "ON")) and not cache.get("glslang_DIR", "NOTFOUND").endswith("NOTFOUND"):
         need.add(f"{DOC}/LICENSE-glslang.txt")
     if cmake_bool(cache.get("XG_DAV1D", "ON")) and all(
@@ -206,8 +238,19 @@ def dpkg_deb(dpkg_deb_tool: str, *args) -> bytes:
     return result.stdout
 
 
+def unexpected(path: str) -> str:
+    """A file the package must not hold, and why where that is known."""
+    if path in ENGINE_ALONE:
+        return (f"unexpected {path} (of an executable of the Enhanced engine alone: the package holds one "
+                f"executable, {EXE}, with both engines in it)")
+    if path in JP_SCHEMAS:  # (expected of a four-part build, so this is a build of one release)
+        return (f"unexpected {path} (of the Japanese release: this build's executable holds the US release alone, "
+                "its XG_BOTH_RELEASES is not on)")
+    return f"unexpected {path}"
+
+
 def check_package(tool: str, deb: Path, package: str, version: str, arch: str,
-                  need: set[str]) -> tuple[bytes, dict[str, bytes]]:
+                  need: set[str], holds: Holds) -> tuple[bytes, dict[str, bytes]]:
     """The package's fields and files; the executable's bytes and each state schema's, by its path."""
     fields = {}
     for line in dpkg_deb(tool, "-f", deb).decode(errors="replace").splitlines():
@@ -232,33 +275,32 @@ def check_package(tool: str, deb: Path, package: str, version: str, arch: str,
                         payload = tar.extractfile(member).read()
                     if path == RELEASE and member.isfile():
                         release = tar.extractfile(member).read()
-                    if path in SCHEMAS and member.isfile():
+                    if path in holds.schemas and member.isfile():
                         schemas[path] = tar.extractfile(member).read()
     except tarfile.TarError as error:
         raise StepError("package", f"{deb.name}: its file archive cannot be read ({error})") from error
     problems = [f"missing {path}" for path in sorted(need - set(members))]
-    problems += [f"unexpected {path}" + (" (of an executable of the Enhanced engine alone: the package holds one "
-                                         f"executable, {EXE}, with both engines in it)" if path in ENGINE_ALONE else "")
-                 for path in sorted(set(members) - need)]
+    problems += [unexpected(path) for path in sorted(set(members) - need)]
     problems += [f"{path} is not a regular file" for path in sorted(need & set(members)) if not members[path].isfile()]
     binary = members.get(EXE)
     if binary is not None and binary.isfile() and (binary.mode & 0o7777 != 0o755 or binary.uid != 0 or binary.gid != 0):
         problems.append(f"{EXE} is mode {binary.mode & 0o7777:04o} owner {binary.uid}:{binary.gid}, not 0755 root")
     if RELEASE in members and members[RELEASE].isfile() and release != release_text(version):
         problems.append(f"{RELEASE} is {release[:80]!r}, not {release_text(version)!r}")
-    for path in SCHEMAS:
+    for path in holds.schemas:
         if path in schemas and schemas[path][:8] != b"XGSCHEMA":
             problems.append(f"{path} is not a state schema in its packed form (XGSCHEMA)")
     if problems:
-        raise StepError("package", f"{deb.name} does not hold the one executable (both engines in it), its desktop "
-                        "entry and icon, the licences, the release file and the two engines' state schemas alone: "
+        raise StepError("package", f"{deb.name} does not hold the one executable ({holds.engines} in it), its desktop "
+                        f"entry and icon, the licences, the release file and {holds.schemas_text} alone: "
                         + "; ".join(problems))
     return payload, schemas
 
 
-def audit_executable(source: Path, work: Path, build: Path, payload: bytes) -> None:
+def audit_executable(source: Path, work: Path, build: Path, payload: bytes, holds: Holds) -> None:
     """The packaged executable through the source tree's payload audit, once: build is the build of both engines,
-    whose objects (its own and those of its enhanced/ folder) the auditor reads."""
+    whose objects (its own and those of the other parts' builds inside it: enhanced/, and of a four-part build
+    jp/ and jp-enhanced/) the auditor reads. It is the US build of either kind, so --ver is us."""
     auditor = source / "tools" / "payloadcheck.py"
     if not auditor.is_file():
         raise StepError("payload", "the source tree lacks tools/payloadcheck.py")
@@ -278,13 +320,14 @@ def audit_executable(source: Path, work: Path, build: Path, payload: bytes) -> N
     if candidate.read_bytes() != payload:
         raise StepError("payload", "the extracted executable changed during its audit")
     lines = checked.stdout.splitlines()
-    # (the auditor's heading says so when it audits an executable as one that holds both engines)
-    heading = f"retail module data in {candidate} (US, both engines): "
+    # (the auditor's heading says what it audited the executable as: both engines, of one release or of both)
+    heading = f"retail module data in {candidate} ({holds.releases}, {holds.engines}): "
     if checked.returncode or len(lines) != 2 or not lines[0].startswith(heading) or not lines[1].startswith("payload ok:"):
         summary = next((line for line in reversed(lines) if line.startswith("payload FAIL:")), "")
         detail = f" ({summary})" if summary else ""
         if not checked.returncode and len(lines) == 2 and lines[1].startswith("payload ok:"):
-            detail = " (its heading is not that of this executable, US, audited with both engines)"
+            detail = (f" (its heading is not that of this executable, {holds.releases}, audited with "
+                      f"{holds.engines})")
         raise StepError("payload", f"packaged {Path(EXE).name} did not pass payloadcheck --dist (exit "
                                   f"{checked.returncode}){detail}")
     print(f"{Path(EXE).name} in the .deb: {lines[1]}", flush=True)
@@ -381,7 +424,8 @@ def build_package(build: Path, tag: str, out_dir: Path, private_dirs: list[Path]
     tools = {tool: shutil.which(tool) for tool in TOOLS}
     if missing := [tool for tool, path in tools.items() if path is None]:
         raise StepError("tools", f"not on PATH: {', '.join(missing)}")
-    need = expected_files(cache)
+    holds = executable_holds(cache)
+    need = expected_files(cache, holds.schemas)
 
     with tempfile.TemporaryDirectory(prefix="deb_build-") as tmp:
         work = Path(tmp)
@@ -395,10 +439,10 @@ def build_package(build: Path, tag: str, out_dir: Path, private_dirs: list[Path]
         if not deb.is_file() or deb.is_symlink():
             made = sorted(p.name for p in (work / "cpack").glob("*.deb")) if (work / "cpack").is_dir() else []
             raise StepError("cpack", f"cpack did not make {name} (it made {made or 'no package'})")
-        payload, schemas = check_package(tools["dpkg-deb"], deb, assets.PACKAGE, version, assets.ARCH, need)
+        payload, schemas = check_package(tools["dpkg-deb"], deb, assets.PACKAGE, version, assets.ARCH, need, holds)
         if audit_source is not None:
-            audit_executable(audit_source, work, build, payload)
-            for path in SCHEMAS:  # one run per engine's schema, each against the one executable
+            audit_executable(audit_source, work, build, payload, holds)
+            for path in holds.schemas:  # one run per schema, two or four, each against the one executable
                 check_schema(audit_source, work, path, payload, schemas[path])
         files = companions(work, deb, tag, build) + [deb]
         stage(files, out_dir)
@@ -408,7 +452,8 @@ def build_package(build: Path, tag: str, out_dir: Path, private_dirs: list[Path]
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--build-dir", type=Path, required=True,
-                    help="the configured Release build of both engines, -DXG_ENGINE=both (CMakeCache.txt)")
+                    help="the configured Release build of both engines, -DXG_ENGINE=both, of the US release or, with "
+                         "-DXG_BOTH_RELEASES=ON, of both releases (CMakeCache.txt)")
     ap.add_argument("--tag", required=True, help="the release tag, vYYYY.MM.N or vYYYY.MM.DD.R")
     ap.add_argument("--out-dir", type=Path, required=True, help="where the .deb and its companions go")
     ap.add_argument("--audit-source", type=Path,

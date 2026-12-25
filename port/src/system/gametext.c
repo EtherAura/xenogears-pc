@@ -17,6 +17,7 @@
 #include "pc_glyph.h"
 
 #include "cd/cd.h"
+#include "cd/movievideo.h"
 #include "cd/regional.h"
 #include "cd/verify.h"
 #include "extras/gallery.h" /* the field script walker (gallery_refs.c), in every build (extras.cmake) */
@@ -240,6 +241,7 @@ int gameTextPackHasMovies(void) {
 }
 
 /* cd/movievideo.c (weak: the text tests link without it). */
+extern int movieVideoMode(void) __attribute__((weak));
 extern void movieVideoSetMode(int mode) __attribute__((weak));
 
 /* A translation's discs in use (gameTextFollowDisc): their text is the disc's, in their language. */
@@ -272,12 +274,49 @@ void gameTextSetLanguage(int source, const char* pack) {
 }
 
 /* The choices a translation's discs replaced (disc_language_saved): the game text's source and pack, the subtitle
- * track and the caption language, as "source|track|caption|pack". */
+ * track and the caption language, as "source|track|caption|pack". The source is -1 for a custom combination, so
+ * disc_language_choices keeps each choice: "source:pack" of every category (no pack but for GT_SOURCE_PACK), the
+ * battle's and the menus' pictures (0, 1) and the movies' video (MOVIE_VIDEO_*), with a '/' between them, which no
+ * pack's id has. */
 static void followSave(void) {
     char saved[160];
     snprintf(saved, sizeof saved, "%d|%d|%s|%s", gameTextLanguage(), regionalSubtitlesEnabled(),
              regionalCaptionLanguage(), gameTextPack(GT_DIALOGUE));
     settingsSet("disc_language_saved", saved);
+    char choices[GT_CATEGORIES * (sizeof cfg.pack[0] + 2) + 8]; /* four of the longest ids */
+    size_t n = 0;
+    for (int c = 0; c < GT_CATEGORIES; c++)
+        n += (size_t)snprintf(choices + n, sizeof choices - n, "%d:%s/", cfg.source[c], cfg.pack[c]);
+    snprintf(choices + n, sizeof choices - n, "%d/%d/%d", cfg.pictures[GT_BATTLE], cfg.pictures[GT_MENUS],
+             movieVideoMode ? movieVideoMode() : MOVIE_VIDEO_LANGUAGE);
+    settingsSet("disc_language_choices", choices);
+}
+
+/* Each choice of disc_language_choices again; none of them when it is missing (an earlier version saved) or is not as
+ * followSave writes it. */
+static void followRestoreChoices(void) {
+    const char* at = settingsGet("disc_language_choices");
+    int source[GT_CATEGORIES], battle, menus, video, end;
+    char pack[GT_CATEGORIES][sizeof cfg.pack[0]];
+    if (at == NULL) return;
+    for (int c = 0; c < GT_CATEGORIES; c++) {
+        if (at[0] < '0' + GT_SOURCE_DISC || at[0] > '0' + GT_SOURCE_PACK || at[1] != ':') return;
+        source[c] = at[0] - '0';
+        at += 2;
+        size_t n = strcspn(at, "/");
+        if (at[n] == '\0' || n >= sizeof pack[c] || (n > 0) != (source[c] == GT_SOURCE_PACK)) return;
+        memcpy(pack[c], at, n);
+        pack[c][n] = '\0';
+        at += n + 1;
+    }
+    if (sscanf(at, "%1d/%1d/%1d%n", &battle, &menus, &video, &end) != 3 || at[end] != '\0' || battle > 1 ||
+        menus > 1 || video > MOVIE_VIDEO_IMAGE)
+        return;
+    for (int c = 0; c < GT_CATEGORIES; c++) setSource(c, source[c], pack[c]);
+    setPictures(GT_BATTLE, battle);
+    setPictures(GT_MENUS, menus);
+    updateOn();
+    if (movieVideoSetMode) movieVideoSetMode(video);
 }
 
 static void followRestore(void) {
@@ -295,6 +334,8 @@ void gameTextFollowDisc(const char* name, const char* language) {
     settingsDescribe("disc_language", "disc_language: the translation whose discs the game text and subtitles last "
                                       "followed (set when they start the game; cleared when other discs do)");
     settingsDescribe("disc_language_saved", "disc_language_saved: the choices before it, given back after it");
+    settingsDescribe("disc_language_choices", "disc_language_choices: each text category's source, the pictures with "
+                                              "text and the movies' video before it, given back after it");
     char applied[80];
     snprintf(applied, sizeof applied, "%s", settingsGet("disc_language") ? settingsGet("disc_language") : "");
     int was = applied[0] != '\0';
@@ -315,7 +356,9 @@ void gameTextFollowDisc(const char* name, const char* language) {
     } else if (was) {
         settingsSet("disc_language", ""); /* the release's own text again (languageTrack) */
         followRestore();
+        followRestoreChoices(); /* last: gameTextSetLanguage above sets them all */
         settingsSet("disc_language_saved", "");
+        settingsSet("disc_language_choices", "");
         settingsSave();
         fprintf(stderr, "gametext: the text and subtitle choices from before %s again\n", applied);
     }
@@ -2057,6 +2100,31 @@ static int tableFits(int disc, const GtKey* key, const GtTable* table, void* use
     return 0;
 }
 
+typedef struct {
+    char path[4096], name[160];
+} NewPack;
+
+/* Where a new pack goes: <dir>/<first>, or when anything has that name already the first free of <first>-2, -3...,
+ * its name with the same number: what is there is never written to. A pack keeps 63 characters of its id and 127
+ * bytes of its name (GtPack), the number within them. 0 and why: no name is free, or `id` cannot hold it. */
+static int newPack(const char* dir, const char* first, const char* name, char* id, size_t idSize, NewPack* to,
+                   char* why, size_t size) {
+    for (int n = 1; n <= 999; n++) {
+        char number[8] = "";
+        if (n > 1) snprintf(number, sizeof(number), "-%d", n);
+        int length = snprintf(id, idSize, "%s%s", first, number);
+        if (length >= 64 || length >= (int)idSize) break;
+        if (snprintf(to->path, sizeof(to->path), "%s/%s", dir, id) >= (int)sizeof(to->path)) break;
+        if (SDL_GetPathInfo(to->path, NULL)) continue;
+        size_t at = SDL_utf8strlcpy(to->name, name, n > 1 ? 128 - strlen(number) : sizeof(to->name));
+        if (n > 1) snprintf(to->name + at, sizeof(to->name) - at, " %d", n);
+        SDL_CreateDirectory(dir);
+        return 1;
+    }
+    snprintf(why, size, "No folder name left for a pack %s in %s.", first, dir);
+    return 0;
+}
+
 /* The text images' text as a private pack with their own font (gametext.h). */
 static int exportTextImage(char* id, size_t idSize, char* why, size_t size) {
     GtImage* d1 = textImage(1);
@@ -2105,13 +2173,13 @@ static int exportTextImage(char* id, size_t idSize, char* why, size_t size) {
         stem[n++] = (char)(SDL_isalnum((unsigned char)*p) ? SDL_tolower((unsigned char)*p) : '-');
     }
     stem[n] = '\0';
-    snprintf(id, idSize, "image-%s", n ? stem : "patch");
-    char packPath[4096], name[160];
-    SDL_CreateDirectory(dir);
-    snprintf(packPath, sizeof(packPath), "%s/%s", dir, id);
+    char first[64], name[160];
+    snprintf(first, sizeof(first), "image-%s", n ? stem : "patch");
     snprintf(name, sizeof(name), "Text image %s", file);
     const GtExportFilter filter = {imageFieldFits, tableFits, NULL};
-    int ok = gameTextExportImage(d1, d2, base, baseUni, baseCount, packPath, name, &filter, why, size);
+    NewPack to;
+    int ok = newPack(dir, first, name, id, idSize, &to, why, size) &&
+             gameTextExportImage(d1, d2, base, baseUni, baseCount, to.path, to.name, &filter, why, size);
     free(ownData);
     return ok;
 }
@@ -2148,16 +2216,13 @@ int gameTextExportPack(int which, char* id, size_t idSize, char* why, size_t siz
     }
     const char* region = gtImageRegion(any);
     int jp = !strcmp(region, "JP");
-    snprintf(id, idSize, "%s-%s", jp ? "jp" : "us", jp ? "ja" : "en");
-    char path[4096];
-    SDL_CreateDirectory(dir);
-    snprintf(path, sizeof(path), "%s/%s", dir, id);
-    const char* name = jp ? "JP text" : "US text";
+    NewPack to;
+    if (!newPack(dir, jp ? "jp-ja" : "us-en", jp ? "JP text" : "US text", id, idSize, &to, why, size)) return 0;
     const GtExportFilter filter = {otherFieldFits, tableFits, NULL};
-    if (!gameTextExport(d1, d2, path, name, which ? &filter : NULL, why, size)) return 0;
+    if (!gameTextExport(d1, d2, to.path, to.name, which ? &filter : NULL, why, size)) return 0;
     /* this release's pictures with text too (the other release's are cut
      * by its own sprite tables: they would not fit this one's) */
-    int pictures = which ? 0 : gtPictureExport(d1, d2, path, 0);
+    int pictures = which ? 0 : gtPictureExport(d1, d2, to.path, 0);
     if (pictures > 0) {
         size_t n = strlen(why);
         if (n > 0 && why[n - 1] == '.') why[n - 1] = '\0';

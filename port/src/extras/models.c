@@ -21,6 +21,7 @@
 #include "model_packet.h"
 #include "models_vm.h"
 #include "sandbox.h"
+#include "view_units.h"
 #include "../game/battle/fxview.h"
 #include "../game/battle/modelsview.h"
 #include "../game/battling/modelsview.h"
@@ -98,6 +99,7 @@ typedef struct {
     u8* prims[2];
     int renderMode;
     Morph* morph;
+    int vertices; /* those the primitives name (partVertices) */
 } Static;
 
 struct XgScene {
@@ -112,6 +114,7 @@ struct XgScene {
     sLoadedMechas* arena; /* an arena: set up by the Gear loader, drawn as the battle draws it */
     Static statics[MAX_STATIC];
     int staticCount;
+    SVECTOR* scaled; /* room for any one part's vertices in the view's units, NULL to draw all as they are */
     int morphCount;
     MorphData* morphs[MAX_MORPHS];
     int morphWeight[MAX_MORPHS], morphGoal[MAX_MORPHS], morphStep[MAX_MORPHS];
@@ -1068,6 +1071,24 @@ static int addMecha(XgScene* s, Step* st, char* why, int whySize) {
     return 1;
 }
 
+/* How many vertices a part's drawing reads: its count, or more when a primitive names one past
+ * it (xgModelIndicesInside allows that inside the data). */
+static int partVertices(const ModelBlock* b) {
+    int n = b->m2_numVertices;
+    const u8* mb = b->m10_meshBlocks;
+    for (int g = b->m6_numMeshBlocks; g > 0; g--) {
+        int corners = mb[0] >= 8 && mb[0] < 16 ? 4 : 3, polys = *(const s16*)(mb + 2);
+        mb += 4;
+        for (int i = 0; i < polys; i++, mb += 8) {
+            for (int k = 0; k < corners; k++) {
+                int v = ((const u16*)mb)[k];
+                n = v >= n ? v + 1 : n;
+            }
+        }
+    }
+    return n;
+}
+
 static int addModel(XgScene* s, Step* st, char* why, int whySize) {
     int parts = xgModelConvertible(st->data, st->size);
     if (parts == 0) {
@@ -1122,9 +1143,32 @@ static int addModel(XgScene* s, Step* st, char* why, int whySize) {
         initModel2(m->block, m->prims[0], st->arg[1]);
         memcpy(m->prims[1], m->prims[0], (size_t)m->block->m34_primBufferSize);
         m->renderMode = st->arg[2];
+        m->vertices = partVertices(m->block);
         s->staticCount++;
     }
     return 1;
+}
+
+/* Room for the static parts' vertices in the view's units (staticUnits), one part at a time.
+ * None, so that all is drawn as it is, for a scene with a Gear, an arena or a fighter, which
+ * sort into the same table in their own units, and for modes 4 and 5, whose fog follows
+ * screen / depth. In the sandbox's heap like the model: the render loops load one entry past
+ * a list's last. */
+static void allocScaled(XgScene* s) {
+    int most = 0;
+    if (s->mechas > 0 || s->arena != NULL || s->battling != NULL) {
+        return;
+    }
+    for (int i = 0; i < s->staticCount; i++) {
+        const Static* m = &s->statics[i];
+        if (m->renderMode == 4 || m->renderMode == 5) {
+            return;
+        }
+        most = m->vertices > most ? m->vertices : most;
+    }
+    if (most > 0) {
+        s->scaled = xgSandboxAlloc((size_t)most * sizeof(SVECTOR));
+    }
 }
 
 /* The fighter's file s->battling is built from (the last one's), NULL if none. */
@@ -1185,6 +1229,7 @@ int xgSceneBuild(XgScene* s, char* why, int whySize) {
     s->animRawSize = 0;
     s->animFile = NULL;
     s->staticCount = 0;
+    s->scaled = NULL;
     s->morphCount = 0;
     s->anim = -1;
     s->frame = 0;
@@ -1276,6 +1321,7 @@ int xgSceneBuild(XgScene* s, char* why, int whySize) {
     }
     freeSetup(s);
     if (ok) {
+        allocScaled(s);
         /* The primitives as set up, then a first pose (the bones' matrices). */
         XgScenePart* parts = malloc(sizeof(XgScenePart) * MAX_PARTS);
         int n = parts != NULL ? partsInside(s, parts, MAX_PARTS) : 0;
@@ -1581,8 +1627,9 @@ void xgSceneInfo(XgScene* s, XgSceneInfo* out) {
 /* ---- drawing and ticks ----------------------------------------------------------------------- */
 
 /* Inside: the GTE's screen and the render loops' tests for the camera, the
- * view matrix, the light matrix. */
-static void setupCamera(const XgCamera* c, MATRIX* view, MATRIX* light) {
+ * view matrix (exact: before it is rounded), the light matrix. The projection's
+ * distance, as the GTE has it. */
+static s32 setupCamera(const XgCamera* c, Mat* exact, MATRIX* view, MATRIX* light) {
     int w = c->w < 16 ? 16 : c->w > 1024 ? 1024 : c->w;
     int h = c->h < 16 ? 16 : c->h > 1024 ? 1024 : c->h;
     objectClippingMask = 0;
@@ -1591,8 +1638,10 @@ static void setupCamera(const XgCamera* c, MATRIX* view, MATRIX* light) {
     gDepthDivider = 2;
     SetGeomOffset(w / 2, h / 2);
     float zoom = c->zoom > 0.01f ? c->zoom : 1.0f;
-    SetGeomScreen((s32)lrintf(fminf(h * zoom, 60000.0f)));
+    s32 screen = (s32)lrintf(fminf(h * zoom, 60000.0f));
+    SetGeomScreen(screen);
     Mat v = viewMatrix(c);
+    *exact = v;
     toGte(&v, view);
     MATRIX colour;
     sceneLight(light, &colour);
@@ -1605,6 +1654,44 @@ static void setupCamera(const XgCamera* c, MATRIX* view, MATRIX* light) {
         memset(rl.t, 0, sizeof(rl.t));
         toGte(&rl, light);
     }
+    return screen;
+}
+
+/* Inside: how many GTE units the static parts' units are drawn as (view_units.h),
+ * one number for all of them, so that they sort among each other as before. */
+static int staticUnits(const XgScene* s, const XgCamera* c, s32 screen, const Mat* view) {
+    float nearest = 1e30f;
+    int reach = 0;
+    if (s->scaled == NULL) {
+        return 1;
+    }
+    for (int i = 0; i < s->staticCount; i++) {
+        const SVECTOR* v = s->statics[i].block->m8_vertices;
+        for (int k = 0; k < s->statics[i].vertices; k++, v++) {
+            nearest = fminf(nearest, view->m[2][0] * v->vx + view->m[2][1] * v->vy + view->m[2][2] * v->vz + view->t[2]);
+            reach = abs(v->vx) > reach ? abs(v->vx) : reach;
+            reach = abs(v->vy) > reach ? abs(v->vy) : reach;
+            reach = abs(v->vz) > reach ? abs(v->vz) : reach;
+        }
+    }
+    return xgViewUnits((float)screen, c->distance, nearest, (float)reach);
+}
+
+/* Inside: a static part into the OT, its vertices times `units` (staticUnits). */
+static void drawStatic(XgScene* s, const Static* m, int units) {
+    ModelBlock* b = m->block;
+    SVECTOR* own = b->m8_vertices;
+    if (units > 1) {
+        for (int i = 0; i < m->vertices; i++) {
+            s->scaled[i] = own[i];
+            s->scaled[i].vx = (s16)(own[i].vx * units);
+            s->scaled[i].vy = (s16)(own[i].vy * units);
+            s->scaled[i].vz = (s16)(own[i].vz * units);
+        }
+        b->m8_vertices = s->scaled;
+    }
+    submitModelForRendering(b, m->prims[s->odd], s->ot, m->renderMode);
+    b->m8_vertices = own;
 }
 
 static void hideShadows(XgScene* s) {
@@ -1624,7 +1711,8 @@ static void hideShadows(XgScene* s) {
  * field's call), -1 not. */
 static void renderInside(XgScene* s, const XgCamera* c, int flag) {
     MATRIX view, light;
-    setupCamera(c, &view, &light);
+    Mat exact;
+    s32 screen = setupCamera(c, &exact, &view, &light);
     ClearOTagR(s->ot, SCENE_OT);
     SetBackColor(BACK_COLOUR, BACK_COLOUR, BACK_COLOUR);
     if (s->battling != NULL) {
@@ -1652,19 +1740,28 @@ static void renderInside(XgScene* s, const XgCamera* c, int flag) {
         renderBattleScenePolys(s->arena->m0_model, s->arena->m4_bones, &view, &light, 0, s->ot, s->odd, SCENE_OT);
         gDepthDivider = 2;
     }
+    /* Every morph first: the units are chosen from all the parts as they are drawn. */
+    for (int i = 0; flag > 0 && i < s->staticCount; i++) {
+        if (s->statics[i].morph != NULL) {
+            updateDynamicVertices(s->statics[i].morph);
+        }
+    }
+    int units = staticUnits(s, c, screen, &exact);
+    if (units > 1) {
+        for (int i = 0; i < 3; i++) {
+            exact.t[i] *= (float)units;
+        }
+        toGte(&exact, &view); /* the same rotation */
+    }
     Mat lm = fromGte(&light);
     for (int i = 0; i < s->staticCount; i++) {
-        Static* m = &s->statics[i];
-        if (flag > 0 && m->morph != NULL) {
-            updateDynamicVertices(m->morph);
-        }
         MATRIX g;
         SetRotMatrix(&view);
         SetTransMatrix(&view);
         lm.t[0] = lm.t[1] = lm.t[2] = 0;
         toGte(&lm, &g);
         SetLightMatrix(&g);
-        submitModelForRendering(m->block, m->prims[s->odd], s->ot, m->renderMode);
+        drawStatic(s, &s->statics[i], units);
     }
     s->odd ^= 1;
 }

@@ -155,7 +155,7 @@ int backlogGet(int index, BacklogEntry* out) {
 
 typedef struct {
     int id;          /* the game's portrait id, or -1: none */
-    int u, v;        /* the quad's top left texel */
+    int u, v;        /* the quad's u0, v0 (face: the first texel it draws) */
     unsigned clut, tpage;
     int mirrored;
 } Portrait;
@@ -200,12 +200,27 @@ static Track* track(const void* window, int add) {
  * one picture. The two screens are kept apart: each finds an id's file in a
  * table of its own (portraitMapping, battleDialogPortraitsTable), and the bug
  * fixes mend the field's only (pcGameplayPortraitTim), so an id can be two
- * pictures. Each with the portrait sets' generation it was made under
- * (PortraitPackStats.generation, moved by every switch or reload). */
+ * pictures. Each with the state of the portrait sets it was made under
+ * (setsState). */
 #define FACE_KEYS (2 * 256 * 2 * 2)
 static uint32_t* faces[FACE_KEYS];
 static uint64_t faceSets[FACE_KEYS];
 static int faceCount;
+
+/* Whether the window's draw shows a portrait set's picture at all: not with
+ * portraits from the texture pack, nor with replacements withheld. */
+static int setsShown(void) {
+    return !textureUsePack(PC_TEX_PORTRAIT) && textureReplacementsShown();
+}
+
+/* What a face depends on besides VRAM: the portrait sets' generation
+ * (PortraitPackStats.generation, moved by every switch or reload) and whether
+ * their pictures show. */
+static uint64_t setsState(void) {
+    PortraitPackStats sets;
+    portraitPackStats(&sets);
+    return sets.generation * 2 + (uint64_t)setsShown();
+}
 
 int backlogFaceCount(void) {
     return faceCount;
@@ -241,14 +256,15 @@ static uint32_t faceRgba(uint16_t c) {
  * way, by the same keys from the same VRAM, when the window's draw would have
  * shown it (no texture pack appearance for portraits, replacements shown),
  * and brought to 64x64 (each scale x scale block's top left texel), mirrored
- * as the quad was. Alpha as the pack's (0, 128, 255): nonzero is drawn. */
-static void packFace(const uint16_t* vram, const Portrait* p, uint32_t* out) {
-    if (textureUsePack(PC_TEX_PORTRAIT) || !textureReplacementsShown()) return;
+ * as the quad was. u0: the first texel column the quad draws (face). Alpha as
+ * the pack's (0, 128, 255): nonzero is drawn. */
+static void packFace(const uint16_t* vram, const Portrait* p, int u0, uint32_t* out) {
+    if (!setsShown()) return;
     TextureRequest r;
     memset(&r, 0, sizeof r);
     r.tpage = (uint16_t)p->tpage;
     r.clut = (uint16_t)p->clut;
-    r.u = p->u;
+    r.u = u0;
     r.v = p->v;
     r.w = r.h = BACKLOG_FACE;
     PortraitImage image;
@@ -266,17 +282,17 @@ static void packFace(const uint16_t* vram, const Portrait* p, uint32_t* out) {
 /* The face as the window's quad samples it (its texture page's depth, its
  * CLUT), copied the first time that portrait is shown on that screen (kind:
  * BACKLOG_FIELD or BACKLOG_BATTLE), and again the first time after the player
- * switched or reloaded the portrait sets (a set's picture, packFace, is the
- * new set's or none). Made again in its own memory: the entries that name it
- * keep a good pointer, and show the portrait as the current set draws it. */
+ * switched or reloaded the portrait sets, or turned their pictures off or on
+ * (a set's picture, packFace, is the new set's or none). Made again in its
+ * own memory: the entries that name it keep a good pointer, and show the
+ * portrait as the window draws it now. */
 static const uint32_t* face(const Portrait* p, int kind) {
     if (p->id < 0 || p->id > 255) return NULL;
     int picture = (kind == BACKLOG_BATTLE ? 256 : 0) + p->id;
     int key = (picture * 2 + (int)((p->clut >> 6) & 1)) * 2 + (p->mirrored != 0);
-    PortraitPackStats sets;
-    portraitPackStats(&sets);
+    uint64_t state = setsState();
     uint32_t* out = faces[key];
-    if (out != NULL && faceSets[key] == sets.generation) return out;
+    if (out != NULL && faceSets[key] == state) return out;
     int depth = (int)(p->tpage >> 7) & 3;
     if (depth == 3) return NULL;
     uint16_t* vram = malloc((size_t)VRAM_W * VRAM_H * sizeof *vram);
@@ -290,11 +306,17 @@ static const uint32_t* face(const Portrait* p, int kind) {
     gpuReadVram(vram);
     int tx = (int)(p->tpage & 15) * 64, ty = (int)((p->tpage >> 4) & 1) * 256;
     int cx = (int)(p->clut & 63) * 16, cy = (int)(p->clut >> 6) & (VRAM_H - 1);
+    /* The first texel column drawn. The field's mirrored quad has u0 on its
+     * right edge, which is not drawn, and u0 + 64 on its left
+     * (setupDialogWindowPortraitPoly, setupFacePolyPosition): it draws
+     * u0 + 1 to u0 + 64, as gp0.c's portraitTrimLow has it. The battle's has
+     * u0 + 63 on its left (battleDialogLoadPortrait), so starts at u0. */
+    int u0 = p->u + (p->mirrored && kind == BACKLOG_FIELD);
     for (int y = 0; y < BACKLOG_FACE; y++) {
         int v = (p->v + y) & 255;
         const uint16_t* line = vram + (size_t)(ty + v) * VRAM_W;
         for (int x = 0; x < BACKLOG_FACE; x++) {
-            int u = (p->u + x) & 255;
+            int u = (u0 + x) & 255;
             uint16_t c;
             if (depth == 2) {
                 c = line[(tx + u) & (VRAM_W - 1)];
@@ -306,13 +328,13 @@ static const uint32_t* face(const Portrait* p, int kind) {
             out[y * BACKLOG_FACE + (p->mirrored ? BACKLOG_FACE - 1 - x : x)] = faceRgba(c);
         }
     }
-    if (depth == 1) packFace(vram, p, out);
+    if (depth == 1) packFace(vram, p, u0, out);
     free(vram);
     /* Whole before a new entry names it; one made again is rewritten on the
      * game thread, which alone reads it (backlog.h), so no draw sees it half
      * made. */
     faces[key] = out;
-    faceSets[key] = sets.generation;
+    faceSets[key] = state;
     if (made) faceCount++;
     return out;
 }

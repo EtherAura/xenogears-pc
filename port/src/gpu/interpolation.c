@@ -285,6 +285,7 @@ void pcInterpolationFrameBegin(int field, int x, int y, int w, int h) {
     ip.building = slot; ip.next = (slot + 1) % INTERP_FRAMES;
     InterpFrame* f = &ip.frames[ip.building];
     interpFrameClear(f);
+    f->fx.cover = (SceneCover){0};
     f->scene = (ip.scene << 1) | (field == PC_INTERP_BATTLE); f->serial = 0;
     f->x = x; f->y = y; f->w = w; f->h = h;
     ip.captureReady = gvkInterpolationReady();
@@ -341,6 +342,15 @@ void interpolationSceneEnd(const SceneParams* effects) {
     f->sceneLight = effects != NULL && effects->light.on;
     f->sceneFilm = effects != NULL && (effects->light.matte > 0 || effects->light.grain > 0);
     if (effects != NULL) f->fx = *effects;
+}
+/* scene.c, right after it: that scene is a painted view, scaled up there in
+ * `frame` of the wide target. A picture between does the same before it
+ * replays the rest. */
+void interpolationSceneCover(const SceneCover* cover, VRect frame) {
+    if (ip.building < 0) return;
+    InterpFrame* f = &ip.frames[ip.building];
+    f->fx.cover = *cover;
+    f->fx.coverFrame = frame;
 }
 void pcInterpolationFrameEnd(void) {
     if (ip.building < 0) return;
@@ -436,7 +446,12 @@ static Packet* packetSlot(void* address) {
     }
     interpolationReject("packet-capacity"); return NULL;
 }
+/* What stands or moves in a scene, by the kind its drawing names (wideFigurePrim). */
+static int figureKind(int kind) {
+    return kind == PC_INTERP_MECHA || kind == PC_INTERP_HELD || kind == PC_INTERP_PARTICLE || kind == PC_INTERP_SHADOW;
+}
 void pcInterpolationPrim(void* primitive) {
+    if (primitive && figureKind(ip.kind)) wideFigurePrim(primitive);
     if (!ip.object || !ip.base || ip.building < 0) return;
     uintptr_t addr = (uintptr_t)primitive, base = (uintptr_t)ip.base;
     if (addr < base || addr - base > UINT32_MAX) { interpolationReject("primitive-offset"); return; }
@@ -462,6 +477,7 @@ void pcInterpolationLifetime(const void* owner) {
         if (ip.owners[i].owner == owner) { ip.owners[i].identity = ++ip.nextObject; return; }
 }
 void pcInterpolationKeyType(const void* owner, const void* resource, unsigned part, void* primitive, int kind) {
+    if (primitive && figureKind(kind)) wideFigurePrim(primitive);
     if (ip.building < 0 || !primitive) return;
     uint64_t object = ip.object;
     int savedKind = ip.kind;

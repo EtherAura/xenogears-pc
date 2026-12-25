@@ -164,6 +164,8 @@ const char* resetKeysText();
 // the folder is to be used (the button, a pick, Enter). tag: the field's own
 // number for the browser's answer (sections.cpp's fields use 21-908).
 bool folderPicker(const char* id, char* buf, size_t size, int tag, const char* use);
+// sections.cpp: a path field's text made whole before it is used or saved.
+void makeWhole(char* buf, size_t size);
 // shaders.cpp: the Display section's shader preset rows (options.h rows).
 void shaderPresetRows();
 void movieShaderRows();

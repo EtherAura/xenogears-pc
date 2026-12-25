@@ -1568,6 +1568,7 @@ struct RowRecord {
     float labelX; // where the label starts: the cursor's pointer goes left of it
     std::vector<const Spec*> specs;
     bool plain = false; // not a row: a plain() block's start (no label to point at)
+    float endY = FLT_MAX; // a Search heading can end the row before the next row starts
 };
 std::vector<RowRecord> rowsNow;
 int currentRow = -1; // the row the cursor (or the mouse) was on last frame
@@ -1724,6 +1725,8 @@ void resultHeading(const char* label) {
     if (heading == pg.lastHeading) return;
     closeTable();
     pg.lastHeading = heading;
+    // The spacing belongs to the heading. Keep the first boundary if a result's table is clipped.
+    if (!rowsNow.empty() && rowsNow.back().endY == FLT_MAX) rowsNow.back().endY = ImGui::GetCursorScreenPos().y;
     ImGui::Dummy(ImVec2(0, 4 * scale()));
     markBlock();
     ImGui::PushID(heading.c_str());
@@ -2418,6 +2421,7 @@ bool finishPage(float cursorY, bool resetWanted) {
     bool done = false;
     currentRow = -1;
     for (int i = 0; cursorY != -FLT_MAX && i < (int)rowsNow.size() && rowsNow[i].y <= cursorY; i++) currentRow = i;
+    if (currentRow >= 0 && cursorY >= rowsNow[currentRow].endY) currentRow = -1;
     currentChanged = currentRow >= 0 && anyChanged(rowsNow[currentRow].specs);
     if (currentRow >= 0 && !rowsNow[currentRow].plain) {
         // The cursor's pointer left of the row's label, not of its control.
@@ -2425,17 +2429,12 @@ bool finishPage(float cursorY, bool resetWanted) {
         float y1 = currentRow + 1 < (int)rowsNow.size() ? rowsNow[currentRow + 1].y : y0 + skin::rowHeight();
         skin::pointerRow(ImGui::GetCurrentWindow(), rowsNow[currentRow].labelX, y0, std::min(y1, y0 + skin::rowHeight()));
     }
-    if (resetWanted && cursorY != -FLT_MAX) {
-        const RowRecord* on = nullptr;
-        for (const RowRecord& r : rowsNow) {
-            if (r.y > cursorY) break;
-            on = &r;
-        }
-        if (on != nullptr && anyChanged(on->specs)) {
-            restoreAll(on->specs);
+    if (resetWanted && currentRow >= 0) {
+        if (currentChanged) {
+            restoreAll(rowsNow[currentRow].specs);
             sfx::play(sfx::CHOOSE);
             done = true;
-        } else if (on != nullptr) {
+        } else {
             sfx::play(sfx::BUZZ); // nothing to reset there
         }
     }
@@ -3029,6 +3028,18 @@ constexpr bool faithfulOnce() {
     }
     return true;
 }
+// The value a list gives a setting, -1 when it does not set it.
+template <size_t N>
+constexpr int valueIn(const PresetValue (&list)[N], const char* key) {
+    for (size_t i = 0; i < N; i++) {
+        if (sameKey(list[i].key, key)) return list[i].value;
+    }
+    return -1;
+}
+// Metal sheen is the player's to turn on (its row in the menu): Enhanced sets it off, and no variant sets it.
+static_assert(valueIn(enhancedValues, "metal_sheen") == 0 && !sets(enhancedHard, "metal_sheen") &&
+                  !sets(enhancedUndub, "metal_sheen"),
+              "the Enhanced presets leave metal sheen off");
 // A new built-in preset's list joins the first check.
 static_assert(faithfulCovers(enhancedValues) && faithfulCovers(crispValues) && faithfulCovers(enhanced60Values) &&
                   faithfulCovers(performanceValues) && faithfulCovers(streamingValues),

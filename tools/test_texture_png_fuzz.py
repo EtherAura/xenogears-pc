@@ -7,9 +7,13 @@ readers and SDL3's SDL_LoadPNG_IO). CPU only, headless.
     python tools/test_texture_png_fuzz.py --ver us|jp [--seed N] [--iterations N]
     python tools/test_texture_png_fuzz.py --ver us --control KIND        (one negative control)
     python tools/test_texture_png_fuzz.py --ver us --replay FILE [--size WxH]
-    python tools/test_texture_png_fuzz.py --ver us --pack-ini-directed   (pack.ini reader only, xg-pj28)
+    python tools/test_texture_png_fuzz.py --ver us --pack-ini-directed   (the packs' text readers only, xg-pj28)
 
---pack-ini-directed is the one mode that keeps detect_leaks from an inherited ASAN_OPTIONS (where
+--pack-ini-directed runs no PNG campaign: it reads the texture pack's pack.ini, rooms.txt and
+animated.txt (then animStillKey on every shape accepted), the sprite pack's poses/<key>.pose with its
+index map, and the sprite pack's pack.ini, through texture_pack.c's own readers: fixed cases whose
+parsed results are asserted, then all but the first over fixtures mutated from a fixed seed.
+It is the one mode that keeps detect_leaks from an inherited ASAN_OPTIONS (where
 LeakSanitizer cannot run: ASAN_OPTIONS=detect_leaks=0); every other option is still replaced.
 
 1. Compiles port/src/gpu/test/texturepngfuzz.c, which includes the real
@@ -203,8 +207,9 @@ def main() -> int:
     ap.add_argument("--replay", type=Path, help="one file through the three entry points")
     ap.add_argument("--size", default="4x4", help="the texture size for --replay (WxH)")
     ap.add_argument("--pack-ini-directed", action="store_true",
-                    help="only the directed pack.ini test (xg-pj28): texture_pack.c's metadata reader in an empty "
-                         "directory, absent file then a fixed fixture; keeps an inherited ASAN_OPTIONS detect_leaks")
+                    help="only the packs' text readers (xg-pj28), in an empty directory: pack.ini, rooms.txt, "
+                         "animated.txt, .pose and the sprite pack's pack.ini, each absent, valid and damaged, then "
+                         "all but the first mutated from a fixed seed; keeps an inherited ASAN_OPTIONS detect_leaks")
     args = ap.parse_args()
     if args.pack_ini_directed and (args.control or args.replay):
         print("FAIL  --pack-ini-directed runs alone (no --control or --replay)")

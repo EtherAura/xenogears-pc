@@ -1,5 +1,6 @@
 /* Disposable-card integration checks. Pass a fresh output directory. */
 #include <SDL3/SDL.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7,6 +8,17 @@
 #include "system/savestate.h"
 #include "system/settings.h"
 #include "test/env.h"
+#ifdef _WIN32
+#include <direct.h>
+#include <io.h>
+#define chdir _chdir
+#define close _close
+#define dup _dup
+#define dup2 _dup2
+#define fileno _fileno
+#else
+#include <unistd.h>
+#endif
 
 /* A state of image.c's part (cardImageStateIo): each chunk's tag, place and
  * size kept (savestate.c's format aside), as gameidtest.c does. Over
@@ -46,8 +58,8 @@ static void stateLoad(XgState* s) {
     cardImageStateIo(s);
 }
 
-static int busy;
-int cardBusy(int slot) { return busy; }
+static int busy[2]; /* the game is using the card in slot 1, slot 2 */
+int cardBusy(int slot) { return busy[slot]; }
 static int checks;
 #define CHECK_DETAIL SDL_GetError()
 #include "test/check.h"
@@ -165,9 +177,9 @@ static int reloadChecks(const char* parent) {
     settingsSet("card2", b);
     /* 1. Busy: nothing changes, nothing is written. */
     memcpy(before, cards, sizeof(before));
-    busy = 1;
+    busy[0] = busy[1] = 1;
     cardImagesReload();
-    busy = 0;
+    busy[0] = busy[1] = 0;
     CHECK(memcmp(before, cards, sizeof(before)) == 0);
     CHECK(!fileExists(a));
     CHECK(cardLoadFile(b, buf, CARD_SIZE) && buf[CARD_BLOCK] == 9);
@@ -267,6 +279,77 @@ static int longPathChecks(const char* parent) {
     CHECK(!fileExists(held));
     return 0;
 }
+
+#ifndef _WIN32 /* there a path under a regular file reads as a missing one */
+/* From the menu: a file in a missing folder is a new card, not written until
+ * something changes it; a folder and `closed` are refused, and the card in
+ * the slot (`held`, on disk) and its setting stay. */
+static int unreadableMenuChecks(const char* held, const char* closed, const char* folder) {
+    static uint8_t want[CARD_SIZE];
+    static Card before;
+    char gone[1100], away[1200], err[1200];
+    snprintf(gone, sizeof(gone), "%s/gone", folder);
+    snprintf(away, sizeof(away), "%s/x.mcd", gone);
+    CHECK(cardSetSlot(1, away, err, sizeof(err)));
+    CHECK(cards[1].present && !cards[1].dirty && strcmp(cards[1].path, away) == 0);
+    cardFormatImage(want);
+    CHECK(memcmp(want, cards[1].data, CARD_SIZE) == 0);
+    CHECK(cardFlush(1) && !fileExists(gone));
+    CHECK(cardSetSlot(1, held, err, sizeof(err)));
+    CHECK(cards[1].present && cards[1].data[CARD_BLOCK] == 21);
+    before = cards[1];
+    CHECK(!cardSetSlot(1, folder, err, sizeof(err)));
+    CHECK(memcmp(&before, &cards[1], sizeof(before)) == 0);
+    CHECK(strcmp(settingsGet("card2"), held) == 0);
+    CHECK(!cardSetSlot(1, closed, err, sizeof(err)));
+    CHECK(strstr(err, "slot 2: cannot read") != NULL && strstr(err, closed) != NULL);
+    CHECK(strstr(err, strerror(ENOTDIR)) != NULL);
+    CHECK(memcmp(&before, &cards[1], sizeof(before)) == 0);
+    CHECK(strcmp(settingsGet("card2"), held) == 0);
+    return 0;
+}
+
+/* From the settings: the slot, a card in it until now, is empty. */
+static int unreadableSettingChecks(const char* held, const char* closed) {
+    char err[1200];
+    CHECK(cardSetSlot(1, held, err, sizeof(err)));
+    CHECK(cards[1].present);
+    settingsSet("card2", closed);
+    cardImagesReload();
+    CHECK(!cards[1].present && cards[1].path[0] == '\0');
+    return 0;
+}
+
+/* An image that is there but cannot be opened is no missing file, so no new
+ * card: `closed`, a path under a regular file, which no user can open, root
+ * neither. Both parts run, so that one failing does not hide the other. Files
+ * live in a directory made and removed here. */
+static int unreadableChecks(const char* parent) {
+    static uint8_t image[CARD_SIZE], buf[CARD_SIZE];
+    char sub[1024], held[1100], file[1100], closed[1200];
+    snprintf(sub, sizeof(sub), "%s/unreadable", parent);
+    snprintf(held, sizeof(held), "%s/held.mcd", sub);
+    snprintf(file, sizeof(file), "%s/file", sub);
+    snprintf(closed, sizeof(closed), "%s/x.mcd", file);
+    SDL_RemovePath(held); /* left by an earlier run */
+    SDL_RemovePath(file);
+    SDL_RemovePath(sub);
+    CHECK(SDL_CreateDirectory(sub));
+    CHECK(writePattern(file, 3904, 5));
+    cardFormatImage(image);
+    image[CARD_BLOCK] = 21;
+    CHECK(cardSaveFile(held, image, CARD_SIZE));
+    int failed = unreadableMenuChecks(held, closed, sub);
+    failed |= unreadableSettingChecks(held, closed);
+    settingsSet("card2", "none");
+    CHECK(samePattern(file, 3904, 5));
+    CHECK(cardLoadFile(held, buf, CARD_SIZE) && memcmp(buf, image, CARD_SIZE) == 0);
+    CHECK(!failed);
+    CHECK(SDL_RemovePath(held) && SDL_RemovePath(file));
+    CHECK(SDL_RemovePath(sub));
+    return 0;
+}
+#endif
 
 /* Slot `slot`'s backup history removed: its files, then its directory. */
 static int removeHistory(int slot) {
@@ -374,9 +457,647 @@ static int stateChecks(const char* parent) {
     return 0;
 }
 
+/* Both slots emptied without writing anything back, then filled from the menu. */
+static int fillSlots(const char* one, const char* two) {
+    char err[1200];
+    memset(cards, 0, sizeof(cards));
+    CHECK(cardSetSlot(0, one, err, sizeof(err)));
+    CHECK(cardSetSlot(1, two, err, sizeof(err)));
+    return 0;
+}
+
+/* Inserting `path` in `slot` is refused, because the other slot holds `image`
+ * (the file `path` stands for), and the reason names the path asked for. The
+ * slot has a change not written yet: the refusal neither writes nor drops it,
+ * and leaves both cards, both settings and the image's file as they were. */
+static int refusedChecks(int slot, const char* path, const char* image) {
+    static uint8_t want[CARD_SIZE], buf[CARD_SIZE];
+    static Card before[2];
+    char err[1200], where[32], key[2][1100];
+    SDL_RemovePath(cards[slot].path); /* written if an earlier part failed */
+    CHECK(cards[slot].present && !fileExists(cards[slot].path));
+    CHECK(cardLoadFile(image, want, CARD_SIZE));
+    cards[slot].data[CARD_BLOCK] = 6;
+    cards[slot].dirty = 1;
+    memcpy(before, cards, sizeof(before));
+    snprintf(key[0], sizeof(key[0]), "%s", settingsGet("card1"));
+    snprintf(key[1], sizeof(key[1]), "%s", settingsGet("card2"));
+    CHECK(!cardSetSlot(slot, path, err, sizeof(err)));
+    CHECK(memcmp(before, cards, sizeof(before)) == 0);
+    CHECK(strcmp(settingsGet("card1"), key[0]) == 0 && strcmp(settingsGet("card2"), key[1]) == 0);
+    CHECK(cardLoadFile(image, buf, CARD_SIZE) && memcmp(buf, want, CARD_SIZE) == 0);
+    CHECK(!fileExists(cards[slot].path));
+    snprintf(where, sizeof(where), "already in slot %d;", 2 - slot);
+    CHECK(strstr(err, where) != NULL && strstr(err, path[0] != '\0' ? path : image) != NULL);
+    return 0;
+}
+
+/* What the refusal is for: slot 1's image asked for in slot 2 as well, then a
+ * save in each slot, slot 1's first. Slot 1's save is still on its image. */
+static int bothSavedChecks(const char* a, const char* fresh) {
+    static uint8_t buf[CARD_SIZE];
+    char err[1200];
+    if (fillSlots(a, fresh)) return 1;
+    cardSetSlot(1, a, err, sizeof(err));
+    cards[0].data[CARD_BLOCK] = 7;
+    cards[0].dirty = 1;
+    CHECK(cardFlush(0));
+    cards[1].data[2 * CARD_BLOCK] = 8;
+    cards[1].dirty = 1;
+    CHECK(cardFlush(1));
+    CHECK(cardLoadFile(a, buf, CARD_SIZE) && buf[CARD_BLOCK] == 7);
+    CHECK(cardLoadFile(fresh, buf, CARD_SIZE) && buf[2 * CARD_BLOCK] == 8);
+    CHECK(SDL_RemovePath(fresh));
+    CHECK(removeHistory(0));
+    return 0;
+}
+
+/* The inserts that stay allowed: an image its slot gave up, another file, and
+ * the same image again in its own slot. */
+static int allowedChecks(const char* a, const char* b) {
+    char err[1200];
+    if (fillSlots(a, "none")) return 1;
+    CHECK(cardSetSlot(0, "none", err, sizeof(err)));
+    CHECK(cardSetSlot(1, a, err, sizeof(err)));
+    CHECK(!cards[0].present && cards[1].present && strcmp(cards[1].path, a) == 0);
+    CHECK(strcmp(settingsGet("card1"), "none") == 0 && strcmp(settingsGet("card2"), a) == 0);
+    CHECK(cardSetSlot(0, b, err, sizeof(err)));
+    CHECK(cards[0].present && strcmp(cards[0].path, b) == 0 && strcmp(settingsGet("card1"), b) == 0);
+    cards[1].flagNew = 0;
+    CHECK(cardSetSlot(1, a, err, sizeof(err)));
+    CHECK(cards[1].present && cards[1].flagNew && strcmp(cards[1].path, a) == 0);
+    cards[0].flagNew = 0;
+    CHECK(cardSetSlot(0, b, err, sizeof(err)));
+    CHECK(cards[0].present && cards[0].flagNew && strcmp(cards[0].path, b) == 0);
+    return 0;
+}
+
+/* The first byte of a block of slot 2's card changed, and not written yet. */
+static void changeSlot2(int block, uint8_t value) {
+    cards[1].data[block * CARD_BLOCK] = value;
+    cards[1].dirty = 1;
+    cards[1].flagNew = 0;
+}
+
+/* The image slot 2 holds, inserted there again with a change pending: the
+ * change goes to the file and is in the slot too, so that the next save keeps
+ * it. */
+static int pendingAgainChecks(const char* a) {
+    static uint8_t buf[CARD_SIZE];
+    char err[1200];
+    if (fillSlots("none", a)) return 1;
+    changeSlot2(1, 21);
+    CHECK(cardSetSlot(1, a, err, sizeof(err)));
+    CHECK(cardLoadFile(a, buf, CARD_SIZE) && buf[CARD_BLOCK] == 21);
+    CHECK(memcmp(cards[1].data, buf, CARD_SIZE) == 0);
+    CHECK(!cards[1].dirty && cards[1].flagNew == 1);
+    changeSlot2(2, 22);
+    CHECK(cardFlush(1));
+    CHECK(cardLoadFile(a, buf, CARD_SIZE) && buf[CARD_BLOCK] == 21 && buf[2 * CARD_BLOCK] == 22);
+    CHECK(removeHistory(1));
+    return 0;
+}
+
+/* The same with a card that is not on disk before the insert writes it. */
+static int pendingNewChecks(const char* fresh) {
+    static uint8_t buf[CARD_SIZE];
+    char err[1200];
+    SDL_RemovePath(fresh); /* written if an earlier part failed */
+    if (fillSlots("none", fresh)) return 1;
+    changeSlot2(1, 23);
+    CHECK(!fileExists(fresh));
+    CHECK(cardSetSlot(1, fresh, err, sizeof(err)));
+    CHECK(cardLoadFile(fresh, buf, CARD_SIZE) && buf[CARD_BLOCK] == 23);
+    CHECK(memcmp(cards[1].data, buf, CARD_SIZE) == 0);
+    CHECK(!cards[1].dirty && cards[1].flagNew == 1);
+    changeSlot2(2, 24);
+    CHECK(cardFlush(1));
+    CHECK(cardLoadFile(fresh, buf, CARD_SIZE) && buf[CARD_BLOCK] == 23 && buf[2 * CARD_BLOCK] == 24);
+    CHECK(removeHistory(1));
+    CHECK(SDL_RemovePath(fresh));
+    return 0;
+}
+
+/* Another image, the default one or none with a change pending: the change is
+ * written to the old image, and the slot has what was asked for. */
+static int pendingOtherChecks(const char* a, const char* b, const char* card2) {
+    static uint8_t buf[CARD_SIZE];
+    const char* asked[3] = {b, "", "none"};
+    const char* held[3] = {b, card2, ""};
+    char err[1200];
+    for (int i = 0; i < 3; i++) {
+        if (fillSlots("none", a)) return 1;
+        changeSlot2(1, (uint8_t)(25 + i));
+        CHECK(cardSetSlot(1, asked[i], err, sizeof(err)));
+        CHECK(cardLoadFile(a, buf, CARD_SIZE) && buf[CARD_BLOCK] == 25 + i);
+        CHECK(strcmp(cards[1].path, held[i]) == 0 && strcmp(settingsGet("card2"), asked[i]) == 0);
+        CHECK(!cards[1].dirty && cards[1].present == (i < 2));
+        CHECK(i == 2 || (cardLoadFile(held[i], buf, CARD_SIZE) && memcmp(cards[1].data, buf, CARD_SIZE) == 0));
+    }
+    if (fillSlots("none", a)) return 1;
+    CHECK(removeHistory(1));
+    return 0;
+}
+
+/* The image asked for cannot be read any more once the change is written: its
+ * path is the folder that write makes for a's history. The reason is given,
+ * and the slot keeps its card, now written, and its setting. */
+static int pendingUnreadableChecks(const char* a) {
+    static uint8_t buf[CARD_SIZE];
+    static Card before;
+    char folder[1200], err[1200];
+    snprintf(folder, sizeof(folder), "%s.backups", a);
+    if (fillSlots("none", a)) return 1;
+    CHECK(removeHistory(1)); /* left if an earlier part failed */
+    changeSlot2(1, 28);
+    before = cards[1];
+    before.dirty = 0;
+    CHECK(!fileExists(folder));
+    CHECK(!cardSetSlot(1, folder, err, sizeof(err)));
+    CHECK(strstr(err, folder) != NULL && strstr(err, "formatted") == NULL);
+    CHECK(memcmp(&before, &cards[1], sizeof(before)) == 0);
+    CHECK(strcmp(settingsGet("card2"), a) == 0);
+    CHECK(cardLoadFile(a, buf, CARD_SIZE) && memcmp(cards[1].data, buf, CARD_SIZE) == 0);
+    CHECK(removeHistory(1));
+    return 0;
+}
+
+/* One image is never in both slots: each would write its own copy of the whole
+ * card, and the later write would drop the other slot's saves. Every part
+ * fills the slots itself and all of them run, so that one failing does not
+ * hide the next. Files, the default images too, live in a directory made and
+ * removed here. */
+static int sameImageChecks(const char* parent) {
+    static uint8_t image[CARD_SIZE];
+    char sub[1024], a[1100], b[1100], fresh[1100], card1[1100], card2[1100];
+    snprintf(sub, sizeof(sub), "%s/same", parent);
+    snprintf(a, sizeof(a), "%s/a.mcd", sub);
+    snprintf(b, sizeof(b), "%s/b.mcd", sub);
+    snprintf(fresh, sizeof(fresh), "%s/fresh.mcd", sub);
+    snprintf(card1, sizeof(card1), "%s/card1.mcd", sub);
+    snprintf(card2, sizeof(card2), "%s/card2.mcd", sub);
+    SDL_RemovePath(fresh); /* left by an earlier run */
+    CHECK(SDL_CreateDirectory(sub));
+    cardFormatImage(image);
+    image[CARD_BLOCK] = 1;
+    CHECK(cardSaveFile(a, image, CARD_SIZE) && cardSaveFile(b, image, CARD_SIZE));
+    CHECK(cardSaveFile(card1, image, CARD_SIZE) && cardSaveFile(card2, image, CARD_SIZE));
+    CHECK(testSetEnv("XG_CARD_DIR", sub) == 0);
+    int failed = 0;
+    /* 1. Slot 1 holds the image. */
+    failed |= fillSlots(a, fresh) || refusedChecks(1, a, a);
+    /* 2. Slot 2 holds it, and the default image of each slot in the other. */
+    failed |= fillSlots(fresh, a) || refusedChecks(0, a, a);
+    failed |= fillSlots(card2, fresh) || refusedChecks(1, "", card2);
+    failed |= fillSlots(fresh, card1) || refusedChecks(0, "", card1);
+    failed |= bothSavedChecks(a, fresh);
+    /* 3. */
+    failed |= allowedChecks(a, b);
+    /* 4. A change is pending in the slot. */
+    failed |= pendingAgainChecks(a);
+    failed |= pendingNewChecks(fresh);
+    failed |= pendingOtherChecks(a, b, card2);
+    failed |= pendingUnreadableChecks(a);
+    /* As the other parts leave them: no cards, and none in the settings. */
+    memset(cards, 0, sizeof(cards));
+    settingsSet("card1", "none");
+    settingsSet("card2", "none");
+    CHECK(testSetEnv("XG_CARD_DIR", "") == 0);
+    CHECK(!failed);
+    CHECK(SDL_RemovePath(a) && SDL_RemovePath(b) && SDL_RemovePath(card1) && SDL_RemovePath(card2));
+    CHECK(SDL_RemovePath(sub));
+    return 0;
+}
+
+/* A formatted card that differs from the other versions in one byte. */
+static const uint8_t* versionImage(int version) {
+    static uint8_t image[CARD_SIZE];
+    cardFormatImage(image);
+    image[CARD_BLOCK] = (uint8_t)version;
+    return image;
+}
+
+static int holdsVersion(const char* path, int version) {
+    static uint8_t buf[CARD_SIZE];
+    return cardLoadFile(path, buf, CARD_SIZE) && memcmp(buf, versionImage(version), CARD_SIZE) == 0;
+}
+
+/* The path of slot 1's backup `i`, 0 the newest. 0: there is none. */
+static int backupPath(int i, char* out, size_t size) {
+    CardBackup history[CARD_BACKUPS];
+    if (cardListBackups(0, history, CARD_BACKUPS) <= i) return 0;
+    snprintf(out, size, "%s.backups/%s", cards[0].path, history[i].name);
+    return 1;
+}
+
+static int backupHolds(int i, int version) {
+    char path[1200];
+    return backupPath(i, path, sizeof(path)) && holdsVersion(path, version);
+}
+
+/* The versions saved before the writes fail: more than the history holds. */
+#define SAVED (CARD_BACKUPS + 2)
+
+/* The next version cannot be written, as often as the history has places: the
+ * image stays, and the history is the ten versions up to the image's own. */
+static int blockedWriteChecks(const char* image) {
+    CardBackup history[CARD_BACKUPS + 1];
+    char tmp[1200];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", image);
+    CHECK(SDL_CreateDirectory(tmp));
+    int refused = 0;
+    for (int i = 0; i < CARD_BACKUPS; i++) refused += !cardSaveImage(image, versionImage(SAVED + 1));
+    CHECK(SDL_RemovePath(tmp));
+    CHECK(refused == CARD_BACKUPS);
+    CHECK(holdsVersion(image, SAVED));
+    CHECK(cardListBackups(0, history, CARD_BACKUPS + 1) == CARD_BACKUPS);
+    for (int i = 0; i < CARD_BACKUPS; i++) CHECK(backupHolds(i, SAVED - i));
+    return 0;
+}
+
+/* The write that works again finds the image already in the history. */
+static int writtenAgainChecks(const char* image) {
+    CardBackup before[CARD_BACKUPS], after[CARD_BACKUPS];
+    CHECK(cardListBackups(0, before, CARD_BACKUPS) == CARD_BACKUPS);
+    CHECK(cardSaveImage(image, versionImage(SAVED + 1)));
+    CHECK(holdsVersion(image, SAVED + 1));
+    CHECK(cardListBackups(0, after, CARD_BACKUPS) == CARD_BACKUPS);
+    for (int i = 0; i < CARD_BACKUPS; i++) CHECK(strcmp(before[i].name, after[i].name) == 0);
+    return 0;
+}
+
+/* Later changes are kept as always: the next version, one after the newest
+ * backup was damaged, and one that an older backup holds as well. */
+static int laterWriteChecks(const char* image) {
+    char newest[1200];
+    CHECK(cardSaveImage(image, versionImage(SAVED + 2)));
+    CHECK(holdsVersion(image, SAVED + 2) && backupHolds(0, SAVED + 1));
+    CHECK(backupPath(0, newest, sizeof(newest)));
+    FILE* f = fopen(newest, "wb");
+    CHECK(f != NULL);
+    CHECK(fwrite("bad", 1, 3, f) == 3);
+    CHECK(fclose(f) == 0);
+    CHECK(cardSaveImage(image, versionImage(SAVED + 3)));
+    CHECK(holdsVersion(image, SAVED + 3) && backupHolds(0, SAVED + 2));
+    CHECK(cardSaveImage(image, versionImage(SAVED + 2)));
+    CHECK(cardSaveImage(image, versionImage(SAVED + 4)));
+    CHECK(holdsVersion(image, SAVED + 4));
+    CHECK(backupHolds(0, SAVED + 2) && backupHolds(1, SAVED + 3) && backupHolds(2, SAVED + 2));
+    return 0;
+}
+
+/* Writes that fail must not fill the history with copies of the image on disk
+ * and push the older versions out. Every part runs, so that one failing does
+ * not hide the next. The image lives in a directory made and removed here. */
+static int failedWriteChecks(const char* parent) {
+    char sub[1024], image[1100], tmp[1200];
+    snprintf(sub, sizeof(sub), "%s/failed", parent);
+    snprintf(image, sizeof(image), "%s/card.mcd", sub);
+    snprintf(tmp, sizeof(tmp), "%s.tmp", image);
+    memset(cards, 0, sizeof(cards));
+    snprintf(cards[0].path, sizeof(cards[0].path), "%s", image);
+    cards[0].present = 1; /* for its history: the card itself is not used */
+    SDL_RemovePath(tmp);  /* left by an earlier run */
+    removeHistory(0);
+    SDL_RemovePath(image);
+    CHECK(SDL_CreateDirectory(sub));
+    for (int version = 1; version <= SAVED; version++) CHECK(cardSaveImage(image, versionImage(version)));
+    CHECK(holdsVersion(image, SAVED) && backupHolds(0, SAVED - 1));
+    int failed = blockedWriteChecks(image);
+    failed |= writtenAgainChecks(image);
+    failed |= laterWriteChecks(image);
+    CHECK(removeHistory(0));
+    CHECK(SDL_RemovePath(image));
+    CHECK(SDL_RemovePath(sub));
+    memset(cards, 0, sizeof(cards));
+    CHECK(!failed);
+    return 0;
+}
+
+/* cardImagesInit or cardImagesReload, with what it says on stderr kept in
+ * `said` as well. The file it goes through is made and removed in dir. */
+static char said[4096];
+static int heard(void (*act)(void), const char* dir) {
+    char path[1100];
+    snprintf(path, sizeof(path), "%s/said.txt", dir);
+    FILE* f = fopen(path, "w+b");
+    CHECK(f != NULL);
+    int fd = fileno(stderr);
+    fflush(stderr);
+    int own = dup(fd);
+    int caught = own >= 0 && dup2(fileno(f), fd) >= 0;
+    act();
+    fflush(stderr);
+    int back = !caught || dup2(own, fd) >= 0;
+    if (own >= 0) close(own);
+    rewind(f);
+    said[fread(said, 1, sizeof(said) - 1, f)] = '\0';
+    fputs(said, stderr);
+    CHECK(fclose(f) == 0 && SDL_RemovePath(path));
+    CHECK(caught && back);
+    return 0;
+}
+
+/* oneFileChecks' files. Each part begins with them as they are here. */
+static struct {
+    char dir[1024];
+    char a[1100], b[1100]; /* two cards, versions 1 and 2 */
+    char copy[1100];       /* another file with a's contents */
+    char fresh[1100];      /* not there: a new card */
+    char dotted[1100];     /* a, written another way */
+} pair;
+
+static int pairFill(const char* one, const char* two) {
+    CHECK(cardSaveFile(pair.a, versionImage(1), CARD_SIZE) && cardSaveFile(pair.copy, versionImage(1), CARD_SIZE));
+    CHECK(cardSaveFile(pair.b, versionImage(2), CARD_SIZE));
+    CHECK(SDL_RemovePath(pair.fresh));
+    return fillSlots(one, two);
+}
+
+static int pairReload(const char* one, const char* two) {
+    settingsSet("card1", one);
+    settingsSet("card2", two);
+    return heard(cardImagesReload, pair.dir);
+}
+
+static int slotHolds(int slot, const char* path, int version) {
+    const Card* c = &cards[slot];
+    return c->present && !c->dirty && strcmp(c->path, path) == 0 &&
+           memcmp(c->data, versionImage(version), CARD_SIZE) == 0;
+}
+
+/* Slot `slot` was left empty for the other one's image, and that was said. */
+static int leftEmpty(int slot) {
+    char where[32];
+    snprintf(where, sizeof(where), "already in slot %d", 2 - slot);
+    return !cards[slot].present && cards[slot].path[0] == '\0' && strstr(said, where) != NULL;
+}
+
+/* The settings name a in both slots, in slot 2 as `again`: slot 1 takes it,
+ * slot 2 is left empty, and neither the file nor the settings change. */
+static int pairSettingChecks(const char* again) {
+    if (pairFill(pair.b, "none") || pairReload(pair.a, again)) return 1;
+    CHECK(slotHolds(0, pair.a, 1));
+    CHECK(leftEmpty(1));
+    CHECK(holdsVersion(pair.a, 1));
+    CHECK(strcmp(settingsGet("card1"), pair.a) == 0 && strcmp(settingsGet("card2"), again) == 0);
+    return 0;
+}
+
+/* The same with the default image of one slot named in the other. Neither
+ * file is there: one image that is still to be written is one image too. */
+static int pairDefaultChecks(void) {
+    char folder[1100], card1[1100], card2[1100];
+    snprintf(folder, sizeof(folder), "%s/.", pair.dir);
+    snprintf(card1, sizeof(card1), "%s/card1.mcd", pair.dir);
+    snprintf(card2, sizeof(card2), "%s/card2.mcd", pair.dir);
+    if (pairFill(pair.b, "none")) return 1;
+    CHECK(testSetEnv("XG_CARD_DIR", folder) == 0);
+    int failed = pairReload(card2, "");
+    int one = cards[0].present && strcmp(cards[0].path, card2) == 0 && leftEmpty(1);
+    failed |= pairReload("", card1);
+    int two = cards[0].present && strcmp(cards[0].path, card1) != 0 && leftEmpty(1);
+    failed |= pairReload("", ""); /* each its own: both */
+    int both = cards[0].present && cards[1].present;
+    CHECK(testSetEnv("XG_CARD_DIR", "") == 0);
+    CHECK(!failed);
+    CHECK(one);
+    CHECK(two);
+    CHECK(both);
+    CHECK(!fileExists(card1) && !fileExists(card2));
+    return 0;
+}
+
+/* An image slot 1 cannot take (here a folder) leaves slot 2 its own. */
+static int pairRefusedChecks(void) {
+    if (pairFill(pair.b, "none") || pairReload(pair.dir, pair.a)) return 1;
+    CHECK(!cards[0].present && slotHolds(1, pair.a, 1));
+    return 0;
+}
+
+/* From the menu, a card that is not on disk yet: another spelling of it is
+ * refused, another name or a file that is there is not. In a folder that is
+ * missing too only the text can tell. */
+static int pairMissingChecks(void) {
+    char again[1100], other[1100], gone[1100], beside[1100], err[1200];
+    snprintf(again, sizeof(again), "%s/./fresh.mcd", pair.dir);
+    snprintf(other, sizeof(other), "%s/fresh2.mcd", pair.dir);
+    snprintf(gone, sizeof(gone), "%s/gone/x.mcd", pair.dir);
+    snprintf(beside, sizeof(beside), "%s/gone/y.mcd", pair.dir);
+    if (pairFill(pair.fresh, "none")) return 1;
+    CHECK(!cardSetSlot(1, again, err, sizeof(err)));
+    CHECK(strstr(err, "already in slot 1;") != NULL && !cards[1].present);
+    CHECK(cardSetSlot(1, other, err, sizeof(err)));
+    CHECK(cardSetSlot(1, pair.a, err, sizeof(err)));
+    if (pairFill(gone, "none")) return 1;
+    CHECK(!cardSetSlot(1, gone, err, sizeof(err)));
+    CHECK(cardSetSlot(1, beside, err, sizeof(err)));
+    CHECK(!fileExists(pair.fresh) && !fileExists(other));
+    return 0;
+}
+
+/* In the folder itself: a name alone and the whole path of the same file. */
+static int besideChecks(void) {
+    char whole[1100], wholeFresh[1100], err[1200];
+    char* here = SDL_GetCurrentDirectory(); /* ends in a separator */
+    CHECK(here != NULL);
+    snprintf(whole, sizeof(whole), "%sa.mcd", here);
+    snprintf(wholeFresh, sizeof(wholeFresh), "%sfresh.mcd", here);
+    SDL_free(here);
+    if (fillSlots("a.mcd", "none")) return 1;
+    CHECK(!cardSetSlot(1, whole, err, sizeof(err)));
+    if (fillSlots(wholeFresh, "none")) return 1;
+    CHECK(!cardSetSlot(1, "fresh.mcd", err, sizeof(err)));
+    CHECK(cardSetSlot(1, "b.mcd", err, sizeof(err)));
+    return 0;
+}
+
+static int pairRelativeChecks(void) {
+    if (pairFill("none", "none")) return 1;
+    char* before = SDL_GetCurrentDirectory();
+    CHECK(before != NULL && chdir(pair.dir) == 0);
+    int failed = besideChecks();
+    CHECK(chdir(before) == 0);
+    SDL_free(before);
+    return failed;
+}
+
+#ifndef _WIN32
+/* Symbolic links: one to the image, and one to its folder, by which a card
+ * not on disk yet is found as well. */
+static int pairLinkChecks(void) {
+    char link[1100], folder[1100], through[1200], err[1200];
+    snprintf(link, sizeof(link), "%s/link.mcd", pair.dir);
+    snprintf(folder, sizeof(folder), "%s/here", pair.dir);
+    snprintf(through, sizeof(through), "%s/fresh.mcd", folder);
+    CHECK(SDL_RemovePath(link) && SDL_RemovePath(folder)); /* left by an earlier run */
+    CHECK(symlink("a.mcd", link) == 0 && symlink(".", folder) == 0);
+    int failed = pairFill(pair.a, pair.fresh) || refusedChecks(1, link, pair.a);
+    failed |= pairFill(pair.fresh, link) || refusedChecks(0, pair.a, pair.a);
+    failed |= pairSettingChecks(link);
+    failed |= pairFill(pair.fresh, "none");
+    int refused = !cardSetSlot(1, through, err, sizeof(err));
+    memset(cards, 0, sizeof(cards));
+    CHECK(SDL_RemovePath(link) && SDL_RemovePath(folder));
+    CHECK(refused);
+    CHECK(!failed);
+    return 0;
+}
+
+/* A path as long as a slot holds, to a card not on disk yet and to the same
+ * one written; another image stays allowed beside it. */
+static int pairLongChecks(void) {
+    char full[1024], plain[1100], err[1200];
+    CHECK(fullLengthPath(pair.dir, full, sizeof(full)) && strlen(full) == 1023);
+    snprintf(plain, sizeof(plain), "%s/%s", pair.dir, strrchr(full, '/') + 1);
+    CHECK(SDL_RemovePath(plain)); /* left by an earlier run */
+    if (pairFill(plain, "none")) return 1;
+    int missing = !cardSetSlot(1, full, err, sizeof(err));
+    memset(&cards[1], 0, sizeof(cards[1]));
+    int written = cardSaveFile(plain, versionImage(1), CARD_SIZE);
+    int there = !cardSetSlot(1, full, err, sizeof(err));
+    int other = !fillSlots(pair.a, "none") && cardSetSlot(1, full, err, sizeof(err));
+    memset(cards, 0, sizeof(cards));
+    CHECK(SDL_RemovePath(plain));
+    CHECK(written && other);
+    CHECK(missing);
+    CHECK(there);
+    return 0;
+}
+#endif
+
+/* The images of the two slots exchanged in the settings: a valid pair. With
+ * `pending` each card has a change not written yet, which must be on its file
+ * before the other slot reads it. */
+static int pairExchangeChecks(int pending) {
+    int inA = pending ? 31 : 1, inB = pending ? 32 : 2;
+    if (pairFill(pair.a, pair.b)) return 1;
+    cards[0].data[CARD_BLOCK] = (uint8_t)inA;
+    cards[1].data[CARD_BLOCK] = (uint8_t)inB;
+    cards[0].dirty = cards[1].dirty = pending;
+    if (pairReload(pair.b, pair.a)) return 1;
+    CHECK(holdsVersion(pair.a, inA) && holdsVersion(pair.b, inB));
+    CHECK(slotHolds(0, pair.b, inB));
+    CHECK(slotHolds(1, pair.a, inA));
+    CHECK(cards[0].flagNew && cards[1].flagNew);
+    return 0;
+}
+
+/* Two files with equal contents are two cards. */
+static int pairEqualChecks(void) {
+    if (pairFill(pair.a, pair.copy)) return 1;
+    CHECK(slotHolds(0, pair.a, 1) && slotHolds(1, pair.copy, 1));
+    if (pairReload(pair.copy, pair.a)) return 1;
+    CHECK(slotHolds(0, pair.copy, 1) && slotHolds(1, pair.a, 1));
+    return 0;
+}
+
+/* Slot `kept` holds a with a pending change and is left as it is: in use, or
+ * (inUse 0) not written back, a folder being in the way. The other slot may
+ * not have a then, whatever `kept`'s own setting names, but may have what
+ * that names. Once `kept` is free both get what the settings say. */
+static int pairKeptChecks(int kept, int inUse) {
+    static Card before;
+    char tmp[1200];
+    int other = 1 - kept;
+    snprintf(tmp, sizeof(tmp), "%s.tmp", pair.a);
+    if (pairFill(kept == 0 ? pair.a : pair.b, kept == 0 ? pair.b : pair.a)) return 1;
+    cards[kept].data[CARD_BLOCK] = 33;
+    cards[kept].dirty = 1;
+    before = cards[kept];
+    if (inUse) {
+        busy[kept] = 1;
+    } else {
+        CHECK(SDL_CreateDirectory(tmp));
+    }
+    int failed = pairReload(pair.b, pair.b);
+    int allowed = slotHolds(other, pair.b, 2);
+    failed |= pairReload(kept == 0 ? pair.b : pair.a, kept == 0 ? pair.a : pair.b);
+    int empty = leftEmpty(other);
+    int same = memcmp(&before, &cards[kept], sizeof(before)) == 0;
+    int unwritten = holdsVersion(pair.a, 1);
+    busy[kept] = 0;
+    CHECK(SDL_RemovePath(tmp));
+    CHECK(!failed);
+    CHECK(allowed);
+    CHECK(same && unwritten);
+    CHECK(empty);
+    cardImagesReload();
+    CHECK(slotHolds(kept, pair.b, 2) && slotHolds(other, pair.a, 33) && holdsVersion(pair.a, 33));
+    return 0;
+}
+
+/* One image is one file, however its path is written, and the settings are
+ * held to it as the menu is. All parts run, so that one failing does not hide
+ * the next. Files live in a directory made and removed here. */
+static int oneFileChecks(const char* parent) {
+    snprintf(pair.dir, sizeof(pair.dir), "%s/onefile", parent);
+    snprintf(pair.a, sizeof(pair.a), "%s/a.mcd", pair.dir);
+    snprintf(pair.b, sizeof(pair.b), "%s/b.mcd", pair.dir);
+    snprintf(pair.copy, sizeof(pair.copy), "%s/copy.mcd", pair.dir);
+    snprintf(pair.fresh, sizeof(pair.fresh), "%s/fresh.mcd", pair.dir);
+    snprintf(pair.dotted, sizeof(pair.dotted), "%s/./a.mcd", pair.dir);
+    CHECK(SDL_CreateDirectory(pair.dir));
+    /* 1. The settings name one image twice. */
+    int failed = pairSettingChecks(pair.a);
+    failed |= pairSettingChecks(pair.dotted);
+    failed |= pairDefaultChecks();
+    failed |= pairRefusedChecks();
+    /* 2. The menu, and other ways to write a path. */
+    failed |= pairFill(pair.a, pair.fresh) || refusedChecks(1, pair.dotted, pair.a);
+    failed |= pairFill(pair.fresh, pair.a) || refusedChecks(0, pair.dotted, pair.a);
+    failed |= pairMissingChecks();
+    failed |= pairRelativeChecks();
+#ifndef _WIN32
+    failed |= pairLinkChecks();
+    failed |= pairLongChecks();
+#endif
+    /* 3. Pairs that are valid. */
+    failed |= pairExchangeChecks(0);
+    failed |= pairExchangeChecks(1);
+    failed |= pairEqualChecks();
+    /* 4. One slot left as it is. */
+    for (int kept = 0; kept < 2; kept++) {
+        failed |= pairKeptChecks(kept, 1);
+        failed |= pairKeptChecks(kept, 0);
+    }
+    /* As the other parts leave them: no cards, and none in the settings. */
+    int refilled = !pairFill(pair.a, pair.b) && removeHistory(0) && removeHistory(1);
+    memset(cards, 0, sizeof(cards));
+    settingsSet("card1", "none");
+    settingsSet("card2", "none");
+    CHECK(refilled);
+    CHECK(!failed);
+    CHECK(SDL_RemovePath(pair.a) && SDL_RemovePath(pair.b) && SDL_RemovePath(pair.copy));
+    CHECK(SDL_RemovePath(pair.dir));
+    return 0;
+}
+
+/* The start, a run of its own (cardImagesInit works once per process): the
+ * settings name one image for both slots, each in its own way. As in
+ * pairSettingChecks. The file lives in a directory made and removed here. */
+static int startChecks(const char* parent) {
+    snprintf(pair.dir, sizeof(pair.dir), "%s/start", parent);
+    snprintf(pair.a, sizeof(pair.a), "%s/a.mcd", pair.dir);
+    snprintf(pair.dotted, sizeof(pair.dotted), "%s/./a.mcd", pair.dir);
+    CHECK(SDL_CreateDirectory(pair.dir));
+    CHECK(cardSaveFile(pair.a, versionImage(1), CARD_SIZE));
+    CHECK(testSetEnv("XG_CARD1", pair.a) == 0 && testSetEnv("XG_CARD2", pair.dotted) == 0);
+    CHECK(heard(cardImagesInit, pair.dir) == 0);
+    CHECK(slotHolds(0, pair.a, 1));
+    CHECK(leftEmpty(1));
+    CHECK(holdsVersion(pair.a, 1));
+    CHECK(strcmp(settingsGet("card1"), pair.a) == 0 && strcmp(settingsGet("card2"), pair.dotted) == 0);
+    memset(cards, 0, sizeof(cards));
+    CHECK(SDL_RemovePath(pair.a) && SDL_RemovePath(pair.dir));
+    printf("card history start: %d checks passed\n", checks);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2 || argc > 3) return 2;
     testSetEnv("XG_SETTINGS", "none");
+    if (argc == 3 && strcmp(argv[2], "start") == 0) return startChecks(argv[1]);
     testSetEnv("XG_CARD1", "none");
     /* The restart begins with a path no slot can hold: an empty slot too, and
      * no cut path left in it. */
@@ -399,7 +1120,13 @@ int main(int argc, char** argv) {
         if (slotChecks(argv[1])) return 1;
         if (reloadChecks(argv[1])) return 1;
         if (longPathChecks(argv[1])) return 1;
+#ifndef _WIN32
+        if (unreadableChecks(argv[1])) return 1;
+#endif
         if (stateChecks(argv[1])) return 1;
+        if (sameImageChecks(argv[1])) return 1;
+        if (failedWriteChecks(argv[1])) return 1;
+        if (oneFileChecks(argv[1])) return 1;
         printf("card history restart: %d checks passed\n", checks);
         return 0;
     }
@@ -423,10 +1150,10 @@ int main(int argc, char** argv) {
     CHECK(cardListBackups(0, history, CARD_BACKUPS) == CARD_BACKUPS);
     CHECK(strcmp(history[0].name, newest) == 0); /* unchanged writes don't rotate */
     char err[1200];
-    busy = 1;
+    busy[0] = busy[1] = 1;
     CHECK(!cardRestoreBackup(0, newest, err, sizeof(err)));
     CHECK(c->data[CARD_BLOCK] == CARD_BACKUPS + 3);
-    busy = 0;
+    busy[0] = busy[1] = 0;
     CHECK(!cardRestoreBackup(0, "../card.mcd", err, sizeof(err)));
     CHECK(cardRestoreBackup(0, newest, err, sizeof(err)));
     CHECK(c->data[CARD_BLOCK] == CARD_BACKUPS + 2 && c->flagNew && !c->dirty);
@@ -481,7 +1208,13 @@ int main(int argc, char** argv) {
     if (slotChecks(argv[1])) return 1;
     if (reloadChecks(argv[1])) return 1;
     if (longPathChecks(argv[1])) return 1;
+#ifndef _WIN32
+    if (unreadableChecks(argv[1])) return 1;
+#endif
     if (stateChecks(argv[1])) return 1;
+    if (sameImageChecks(argv[1])) return 1;
+    if (failedWriteChecks(argv[1])) return 1;
+    if (oneFileChecks(argv[1])) return 1;
     printf("card history:%d checks passed\n", checks);
     return 0;
 }

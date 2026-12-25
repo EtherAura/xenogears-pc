@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Unit tests of tools/android_start_check.py's judgement (no emulator): what in a logcat says the app
-crashed, which processes are the app's, what a game run must have logged, and the twin APK check."""
+crashed, which processes are the app's, what a game run must have logged, and the twin APK check; and of how
+the check ends when it is told to (Stopped: real processes, with scripts for adb and the emulator)."""
 from __future__ import annotations
 
 import os
 import re
 import shlex
+import signal
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -769,7 +772,8 @@ class Flow(unittest.TestCase):
 
 
 STATE = f"/sdcard/Android/data/{PKG}/files/{check.STATE_FILE}"
-LOADED = f"state: loaded {STATE}: vblank 241 (audio dump frame 177135)"
+LOADED = f"state: loaded {STATE}: vblank 241 (audio dump frame 0)"  # the file's header's number
+LIVE = "state: live vblank count after the load: 241"  # the running game's own counter
 SAVE_END, RESTORE_END = "quit at: vblank 300 (XG_QUIT_AT)", "quit at: vblank 360 (XG_QUIT_AT)"
 
 
@@ -781,10 +785,12 @@ def played(*messages: str, pid: int = 3564) -> str:
 
 
 # The lines of stateslots.c (stateWrite, finishJob), savestate.c (serveLoad) and quit_at.c (endEvent).
-SAVED = played(f"state: saving {STATE} at vblank 241 (audio dump frame 177135)",
+SAVED = played(f"state: saving {STATE} at vblank 241 (audio dump frame 0)",
                "state: State saved (start-check.xgs)", SAVE_END, "xenogears: quit")
-RESTORED = played(f"state: {STATE} carries this installation's MAC: loaded as it is", LOADED, RESTORE_END,
+RESTORED = played(f"state: {STATE} carries this installation's MAC: loaded as it is", LOADED, LIVE, RESTORE_END,
                   "xenogears: quit")
+LAYER_CLEAN = ACTIVE.replace(str(GAME), "3564")  # what the validation layer says in any start of that process
+LAYER_ERROR = LAYER_CLEAN + "\n" + layer_lines(ERROR, pid=3564)
 NATIVE_CRASH = [line(3564, "libc", "Fatal signal 6 (SIGABRT), code -1 in tid 3600 (xenogears)", "F", 3600),
                 line(3700, "DEBUG", f">>> {PKG} <<<", "F")]
 
@@ -843,8 +849,9 @@ class StateDevice(Shell):
 class StateRestore(unittest.TestCase):
     """--state-restore: the page size, a state saved by one start and restored by the next, on a faked device."""
 
-    def sequence(self, device: StateDevice) -> tuple[list[str], list[str]]:
-        """The failed checks, and what was printed, of the sequence on the device."""
+    def sequence(self, device: StateDevice, layer: Path | None = None) -> tuple[list[str], list[str]]:
+        """The failed checks, and what was printed, of the sequence on the device, under --validation with the
+        LAYER given; the names of its *-validation.txt files in self.validations, its findings in self.findings."""
         printed = []
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(check, "say", printed.append), \
                 mock.patch.object(check, "time", Clock()), \
@@ -852,7 +859,10 @@ class StateRestore(unittest.TestCase):
             c = object.__new__(check.Check)
             c.package, c.activity, c.files = PKG, f"{PKG}.XgActivity", f"/sdcard/Android/data/{PKG}/files"
             c.discs, c.work, c.failed = {"us": Path("/discs/disc1.bin")}, Path(tmp), []
+            c.layer, c.findings = layer, {}
             c.state_restore(emulator(device), "xg-check-a16", "us", "original")
+            self.validations = sorted(path.name for path in Path(tmp).glob("*-validation.txt"))
+        self.findings = c.findings
         return c.failed, printed
 
     def restore_fails(self, log: str, *says: str, **device) -> None:
@@ -924,38 +934,83 @@ class StateRestore(unittest.TestCase):
     def test_wrong_vblank(self):
         self.restore_fails(RESTORED.replace("vblank 241 ", "vblank 2 "), "loaded at vblank 2, not at the 241")
 
+    def test_live_count_missing(self):
+        says = "no line after the load says where the restored game stands"
+        self.restore_fails("\n".join(l for l in RESTORED.splitlines() if not l.endswith(LIVE)), says)
+        # One that comes before the load's line is not that load's.
+        self.restore_fails(played(LIVE, LOADED, RESTORE_END, "xenogears: quit"), says)
+
+    def test_live_count_wrong(self):
+        # The header's number is right, the game that runs stands elsewhere: the load's own line cannot tell.
+        log = RESTORED.replace(LIVE, LIVE.replace("241", "2"))
+        self.assertIn(LOADED, log)
+        self.restore_fails(log, "FAIL xg-check-a16 us:original state restore: the restored game stands at vblank 2, "
+                                "not at the 241 it was saved at (log ")
+
+    def test_layer_judges_both_starts(self):
+        layer, save, restore = Path("/layer.zip"), "xg-check-a16 us:original state save", \
+            "xg-check-a16 us:original state restore"
+        note = "validated: no errors or hazards, 2 other messages reported (xg-check-a16-us-original-state-{}-validation.txt)"
+        files = [f"xg-check-a16-us-original-state-{start}-validation.txt" for start in ("restore", "save")]
+        failed, printed = self.sequence(StateDevice(SAVED + "\n" + LAYER_CLEAN, RESTORED + "\n" + LAYER_CLEAN), layer)
+        self.assertEqual((failed, self.validations), ([], files), printed)
+        self.assertEqual(printed[1:], [
+            f"pass {save}: saved at vblank 241, quit at vblank 300; {note.format('save')}",
+            f"pass {restore}: loaded at vblank 241, quit at vblank 360; {note.format('restore')}"])
+        for bad, logs, starts in ((save, (LAYER_ERROR, LAYER_CLEAN), 1), (restore, (LAYER_CLEAN, LAYER_ERROR), 2)):
+            with self.subTest(bad):
+                device = StateDevice(SAVED + "\n" + logs[0], RESTORED + "\n" + logs[1])
+                failed, printed = self.sequence(device, layer)
+                self.assertEqual((failed, device.starts), ([bad], starts), printed)
+                self.assertIn(f"FAIL {bad}: validation VUID-vkCmdDraw-None-08600 (x1): vkCmdDraw()", printed[-1])
+                # Judged once: one line for the error as it is found, one run in the summary's findings.
+                self.assertEqual(sum(text.startswith(f"  {bad}: validation VUID-") for text in printed), 1)
+                self.assertEqual(self.findings["VUID-vkCmdDraw-None-08600"][3], [bad])
+
+    def test_layer_not_active_in_a_start(self):
+        for bad, logs in (("save", (SAVED, RESTORED + "\n" + LAYER_CLEAN)), ("restore", (SAVED + "\n" + LAYER_CLEAN, RESTORED))):
+            failed, printed = self.sequence(StateDevice(*logs), Path("/layer.zip"))
+            self.assertEqual(failed, [f"xg-check-a16 us:original state {bad}"], printed)
+            self.assertIn("the validation layer was not active in the game", printed[-1])
+
+    def test_without_validation_the_layer_is_not_read(self):
+        plain = self.sequence(StateDevice(SAVED, RESTORED))
+        self.assertEqual(self.sequence(StateDevice(SAVED + "\n" + LAYER_ERROR, RESTORED + "\n" + LAYER_ERROR)), plain)
+        self.assertEqual((plain[0], self.validations, self.findings), ([], [], {}))
+
     def test_load_failed_half_way(self):
         log = "\n".join([played("state: load failed half way (the state is cut short)"), *NATIVE_CRASH])
         self.restore_fails(log, "the load failed half way", "Fatal signal 6")
 
     def test_load_after_the_end(self):
-        self.restore_fails(played(RESTORE_END, LOADED), "loaded only after the end at vblank 360")
+        self.restore_fails(played(RESTORE_END, LOADED, LIVE), "loaded only after the end at vblank 360")
 
     def test_crash_after_the_load(self):
-        self.restore_fails("\n".join([played(LOADED), *NATIVE_CRASH]), "no clean end at vblank 360", "Fatal signal 6")
+        self.restore_fails("\n".join([played(LOADED, LIVE), *NATIVE_CRASH]), "no clean end at vblank 360",
+                           "Fatal signal 6")
 
     def test_no_clean_end(self):
-        self.restore_fails(played(LOADED, "xenogears: quit"), "no clean end at vblank 360")
+        self.restore_fails(played(LOADED, LIVE, "xenogears: quit"), "restore: no clean end at vblank 360")
         # The saving start's vblank is not the restoring one's, nor is the fallback's quit a clean one.
-        self.restore_fails(played(LOADED, SAVE_END), f"no clean end at vblank 360 (XG_QUIT_AT): \"{SAVE_END}\"")
-        self.restore_fails(played(LOADED, "quit at: vblank 381 passed, asked by the fallback (XG_QUIT_AT)"),
+        self.restore_fails(played(LOADED, LIVE, SAVE_END), f"no clean end at vblank 360 (XG_QUIT_AT): \"{SAVE_END}\"")
+        self.restore_fails(played(LOADED, LIVE, "quit at: vblank 381 passed, asked by the fallback (XG_QUIT_AT)"),
                            "no clean end at vblank 360", "asked by the fallback")
 
     def test_never_ends(self):
-        self.restore_fails(played(LOADED), "still running after 420 s", endless=(2,))
+        self.restore_fails(played(LOADED, LIVE), "still running after 420 s", endless=(2,))
         self.save_fails(played(), "still running after 420 s", endless=(1,))
 
     def test_relaunch(self):
         again = line(3564, "SDL", "activity finished", "V")
         self.restore_fails(RESTORED + "\n" + again, "the activity was made again")
         # Started again in another process: its end is not the end of the one that loaded the state.
-        self.restore_fails(played(LOADED) + "\n" + played(RESTORE_END, pid=3900), "started again in another process")
+        self.restore_fails(played(LOADED, LIVE) + "\n" + played(RESTORE_END, pid=3900), "started again in another process")
 
     def test_converted_and_other_forms(self):
-        lines = [LOADED.replace(": vblank", " (converted): vblank"), RESTORE_END]
+        lines = [LOADED.replace(": vblank", " (converted): vblank"), LIVE, RESTORE_END]
         self.assertEqual(check.restore_problems(lines, STATE, 241, 360), [])
         # A slot's save between safe points names a second vblank: never the line of a state saved to a file.
-        slot = f"state: saving {STATE} at vblank 241 (audio dump frame 177135), with the safe point of vblank 200"
+        slot = f"state: saving {STATE} at vblank 241 (audio dump frame 0), with the safe point of vblank 200"
         self.assertIsNone(check.save_problems([slot, "state: State saved (start-check.xgs)", SAVE_END], STATE, 240,
                                               300)[0])
 
@@ -1051,9 +1106,10 @@ LAUNCHER = "com.google.android.apps.nexuslauncher/.NexusLauncherActivity"
 
 class PickerDevice(StateDevice):
     """An emulator whose starts of the app open the folder picker, which Back closes; from the start numbered STUCK
-    on it stays in front whatever is pressed, and the app lives on behind it with no game. The other starts log
-    PLAYED, or logs' entry for their number. behind: what Back on the picker shows; picker: whether one comes at
-    all; files: whether the app's own folder exists; report: the start that shows the crash report first."""
+    on it stays in front whatever is pressed, and the app lives on behind it with no game, logging START alone. The
+    other starts log PLAYED; logs' entry for a start's number is its log instead. behind: what Back on the picker
+    shows; picker: whether one comes at all; files: whether the app's own folder exists; report: the start that
+    shows the crash report first."""
 
     def __init__(self, stuck: int = 99, logs=None, behind: str = APP, picker: bool = True, files: bool = True,
                  report: int = 0, endless=()):
@@ -1085,7 +1141,7 @@ class PickerDevice(StateDevice):
     def adb_run(self, *args, timeout: float = 120):
         out = "Success" if args[0] == "install" else ""
         if args[:2] == ("logcat", "-d"):
-            out = START if self.starts >= self.stuck else self.log_of.get(self.starts, PLAYED)
+            out = self.log_of.get(self.starts, START if self.starts >= self.stuck else PLAYED)
         self.commands.append("adb " + " ".join(args))
         return subprocess.CompletedProcess(args, 0, out, "")
 
@@ -1104,7 +1160,7 @@ class StuckPicker(unittest.TestCase):
 
     def main(self, *devices: PickerDevice, mode: str = "game", options=()) -> int:
         """main's exit code with an AVD (a1, a2...) for each device; its lines in self.printed, its logs' names in
-        self.logs."""
+        self.logs, its *-validation.txt files' texts by name in self.validations."""
         clock, waiting, self.printed = Clock(), list(devices), []
         close_picker, lit = check.close_picker, screencap(2, 2, [Screen.LIT] * 4)
 
@@ -1138,6 +1194,7 @@ class StuckPicker(unittest.TestCase):
             with mock.patch.object(sys, "argv", argv):
                 code = check.main()
             self.logs = {path.name for path in work.glob("*.log")}
+            self.validations = {path.name: path.read_text(encoding="utf-8") for path in work.glob("*-validation.txt")}
         return code
 
     def stuck_at(self, what: str, device: PickerDevice, mode: str = "game", options=(), wait: float = 0) -> None:
@@ -1191,6 +1248,34 @@ class StuckPicker(unittest.TestCase):
         failure = next(text for text in self.printed if text.startswith("FAIL "))
         self.assertRegex(failure, "a1 us:original safe start: the folder picker .* no crash report in front")
 
+    def test_validated_as_any_run(self):
+        # The layer's messages of a run the picker ended: kept beside its log, judged, and in the summary.
+        log = "\n".join([ACTIVE.replace(str(GAME), "3564"), layer_lines(HAZARD, pid=3564)])
+        for options, validated in ((("--validation",), True), ((), False)):
+            with self.subTest(validated=validated):
+                self.assertEqual(self.main(PickerDevice(2, logs={2: log}), options=options), 1)
+                self.assertEqual(self.printed[-1], "1 failed: a1 us:original")
+                failure = next(text for text in self.printed if text.startswith("FAIL "))
+                self.assertIn("a1 us:original: the folder picker ", failure)
+                self.assertEqual("; validation SYNC-HAZARD-WRITE-AFTER-READ (x1): " in failure, validated, failure)
+                self.assertEqual([name for name in self.validations], ["a1-us-original-validation.txt"] * validated)
+                self.assertEqual(sum(text.startswith("  FAIL error SYNC-HAZARD-WRITE-AFTER-READ (a1 us:original): ")
+                                     for text in self.printed), validated)
+                for text in self.validations.values():
+                    self.assertIn("error SYNC-HAZARD-WRITE-AFTER-READ (x1)", text)
+
+    def test_state_starts_validated(self):
+        # Under --validation the 4x run comes before the state's starts, the fourth and the fifth.
+        options = ("--runs", "us:original", "--state-restore", "--validation")
+        logs = {4: SAVED + "\n" + LAYER_CLEAN, 5: RESTORED + "\n" + LAYER_CLEAN}
+        self.assertEqual(self.main(PickerDevice(logs=logs), options=options), 0, self.printed)
+        # One the picker ended is judged there, and not a second time.
+        self.assertEqual(self.main(PickerDevice(5, logs={**logs, 5: LAYER_ERROR}), options=options), 1)
+        self.assertEqual(self.printed[-1], "1 failed: a1 us:original state restore")
+        failure = next(text for text in self.printed if text.startswith("FAIL "))
+        self.assertRegex(failure, "a1 us:original state restore: the folder picker .*; validation VUID-vkCmdDraw-None-08600")
+        self.assertEqual(sum("a1 us:original state restore: validation VUID-" in text for text in self.printed), 1)
+
     def test_layer_off_and_the_next_device(self):
         first, second = PickerDevice(2), PickerDevice()
         self.assertEqual(self.main(first, second, options=("--validation",)), 1)
@@ -1229,6 +1314,272 @@ class StuckPicker(unittest.TestCase):
         # The device with nothing wrong: what fails above fails for its picker alone.
         self.assertEqual(self.main(PickerDevice()), 0, self.printed)
         self.assertEqual(self.main(PickerDevice(endless=range(100)), mode="load"), 0, self.printed)
+
+
+# The check in a process of its own: its real main, Check.on and Emulator, on the scripts below. Arguments: the
+# tools' folder, the test's folder, then main's options. main's result is also written to the folder (code): a
+# process whose parent has ended has nobody to give it to. EXTRA: a test's own lines.
+HELPER = """
+import os, signal, subprocess, sys, time, types
+from pathlib import Path
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import android_start_check as check
+here = Path(sys.argv[2])
+(here / "helper.pid").write_text(str(os.getpid()))
+check.tool = lambda *parts: here / parts[-1]
+check.free_port, check.with_kvm, check.ensure_avd = lambda adb: 5600, lambda cmd: cmd, lambda name, image: None
+check.launcher_of = lambda apk: ("fixture.app", "fixture.app.Activity")
+check.time = types.SimpleNamespace(time=time.time, sleep=lambda seconds: time.sleep(0.02))
+check.SETTLE_MIN = check.SETTLE_STABLE = 0
+EXTRA
+sys.argv = ["android_start_check.py", "--apk", str(here / "app.apk"), "--work", str(here / "work"), "--runs", "none",
+            "--avd", "a1=image", *sys.argv[3:]]
+code = check.main()
+(here / "code").write_text(str(code))
+sys.exit(code)
+"""
+# The emulator: it sleeps, in the session the check gives it, until it is killed.
+EMULATOR_SCRIPT = """#!/bin/sh
+echo $$ > "$0.pid"
+exec sleep 120
+"""
+# adb: each command noted in adb.log. The system has booted when the file "boots" is there; the check then stays in
+# its uninstall command, unless "passes" is there. "emu kill" waits while "hold" is there, then ends the emulator.
+ADB_SCRIPT = """#!/bin/sh
+here=${0%/*}
+echo "$*" >> "$here/adb.log"
+case "$*" in
+*" emu kill")
+    while [ -e "$here/hold" ]; do sleep 0.02; done
+    kill "$(cat "$here/emulator.pid")" ;;
+*sys.boot_completed*) [ ! -e "$here/boots" ] || echo 1 ;;
+*" uninstall "*) [ -e "$here/passes" ] || exec sleep 120 ;;
+esac
+"""
+
+
+class Stopped(unittest.TestCase):
+    """The check told to end by a signal, or by the end of the shell that started it: whenever that comes, the
+    emulator it started ends too, and its exit code is 128 and the signal's number."""
+    LIMIT = 20  # seconds for whatever is waited for here (each takes well under one)
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.here = Path(folder.name).resolve()
+        for name, text in (("emulator", EMULATOR_SCRIPT), ("adb", ADB_SCRIPT)):
+            (self.here / name).write_text(text)
+            (self.here / name).chmod(0o755)
+        zipfile.ZipFile(self.here / "app.apk", "w").close()
+        self.addCleanup(self.end_all)
+
+    def living(self) -> list[int]:
+        """This test's processes that have not ended: every one is started in its folder, and stays there."""
+        found = []
+        for entry in Path("/proc").iterdir():
+            try:
+                if entry.name.isdigit() and os.readlink(entry / "cwd") == str(self.here):
+                    found.append(int(entry.name))
+            except OSError:  # it has ended, or is another user's
+                pass
+        return found
+
+    def end_all(self) -> None:
+        end = time.monotonic() + self.LIMIT
+        while (left := self.living()) and time.monotonic() < end:
+            for pid in left:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            time.sleep(0.01)
+
+    def text(self, name: str) -> str:
+        path = self.here / name
+        return path.read_text() if path.is_file() else ""
+
+    def until(self, what: str, ready) -> None:
+        end = time.monotonic() + self.LIMIT
+        while not ready():
+            if time.monotonic() > end:
+                self.fail(f"{what}: not within {self.LIMIT} s; living: {self.living()}; adb: "
+                          f"{self.text('adb.log')[-300:]!r}; the check: {self.text('output')[-600:]!r}")
+            time.sleep(0.01)
+
+    def begin(self, *options: str, extra: str = "", shell: str = "", files=()) -> subprocess.Popen:
+        """The check started with options (HELPER), by itself or by a shell that runs SHELL, where "$@" is it;
+        files: the scripts' switches."""
+        for name in ("emulator.pid", "adb.log", "code"):  # an earlier one's
+            (self.here / name).unlink(missing_ok=True)
+        for name in files:
+            (self.here / name).touch()
+        command = [sys.executable, "-B", "-c", HELPER.replace("EXTRA", extra), str(Path(check.__file__).parent),
+                   str(self.here), *options]
+        if shell:
+            command = ["sh", "-c", shell, "sh", *command]
+        with open(self.here / "output", "wb") as output:
+            proc = subprocess.Popen(command, cwd=self.here, stdin=subprocess.DEVNULL, stdout=output,
+                                    stderr=subprocess.STDOUT, start_new_session=True)
+        self.addCleanup(proc.wait)  # after end_all, which runs again first
+        self.addCleanup(self.end_all)
+        return proc
+
+    def until_asked(self, command: str, times: int = 1) -> None:
+        """Until the emulator runs and adb was given COMMAND (TIMES more than it was)."""
+        self.until("the emulator", lambda: self.text("emulator.pid").endswith("\n"))
+        before = self.text("adb.log").count(command) if times > 1 else 0
+        self.until(f"adb {command}", lambda: self.text("adb.log").count(command) >= before + times)
+
+    def assert_ended(self, proc: subprocess.Popen, signum: int) -> None:
+        """The check, started by itself, ends with the signal's code, and nothing it started is left."""
+        code = proc.wait(timeout=self.LIMIT)
+        self.assertEqual((code, self.living()), (128 + signum, []), self.text("output"))
+
+    def test_while_it_boots(self):
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signum.name):
+                proc = self.begin()
+                self.until_asked("sys.boot_completed")
+                proc.send_signal(signum)
+                self.assert_ended(proc, signum)
+
+    def test_during_a_run(self):
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signum.name):
+                proc = self.begin(files=["boots"])
+                self.until_asked(" uninstall ")
+                proc.send_signal(signum)
+                self.assert_ended(proc, signum)
+
+    def test_the_whole_group(self):
+        proc = self.begin(files=["boots"])
+        self.until_asked(" uninstall ")
+        os.killpg(proc.pid, signal.SIGTERM)  # the adb command that runs ends by it as well, the emulator does not
+        self.assert_ended(proc, signal.SIGTERM)
+
+    def test_as_the_emulator_starts(self):
+        # The signal comes when the emulator runs and Emulator does not have its process yet.
+        proc = self.begin(extra="""
+started = subprocess.Popen
+def popen(command, **kw):
+    proc = started(command, **kw)
+    if kw.get("start_new_session"):
+        while not (here / "emulator.pid").is_file() or not (here / "emulator.pid").read_text():
+            time.sleep(0.01)
+        os.kill(os.getpid(), signal.SIGTERM)
+    return proc
+subprocess.Popen = popen
+""")
+        self.assert_ended(proc, signal.SIGTERM)
+        self.assertTrue(self.text("emulator.pid"))
+
+    def test_inside_subprocess(self):
+        # The signal comes while the check waits for a process of adb's or for the emulator's. An exception raised
+        # there could leave the process's lock taken, so none is: the check ends once the call has returned.
+        for name in ("adb", "emulator"):
+            with self.subTest(name):
+                proc = self.begin(extra=f"""
+wait = subprocess.Popen.wait
+def signalled(self, timeout=None):
+    if self.args[0].endswith("/{name}") and (here / "emulator.pid").is_file() and (here / "emulator.pid").read_text():
+        try:
+            os.kill(os.getpid(), signal.SIGTERM)
+        except BaseException as exc:
+            (here / "raised").write_text(repr(exc))
+            raise
+    return wait(self, timeout)
+subprocess.Popen.wait = signalled
+""")
+                self.assert_ended(proc, signal.SIGTERM)
+                self.assertTrue(self.text("emulator.pid"))
+                self.assertEqual(self.text("raised"), "")
+
+    def test_as_the_runs_end(self):
+        # The signal comes after the AVD's runs, before the emulator is stopped.
+        proc = self.begin(files=["boots", "passes"], extra="""
+leave = check.Emulator.__exit__
+def interrupted(self, *exc):
+    os.kill(os.getpid(), signal.SIGTERM)
+    return leave(self, *exc)
+check.Emulator.__exit__ = interrupted
+""")
+        self.assert_ended(proc, signal.SIGTERM)
+        self.assertTrue(self.text("emulator.pid"))
+
+    def test_more_signals_while_it_ends(self):
+        proc = self.begin(files=["boots", "hold"])
+        self.until_asked(" uninstall ")
+        proc.send_signal(signal.SIGTERM)
+        self.until_asked(" emu kill")
+        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGTERM):
+            proc.send_signal(signum)
+        (self.here / "hold").unlink()
+        self.assert_ended(proc, signal.SIGTERM)  # the first one's code
+        self.assertEqual(self.text("adb.log").count(" emu kill"), 1)  # not cut short and begun again
+
+    def test_hangup_ignored_by_the_starter(self):
+        # As nohup does for a command that is to outlive its terminal.
+        proc = self.begin(shell='trap "" HUP; exec "$@"')
+        self.until_asked("sys.boot_completed")
+        proc.send_signal(signal.SIGHUP)
+        self.until_asked("sys.boot_completed", times=3)
+        proc.send_signal(signal.SIGTERM)
+        self.assert_ended(proc, signal.SIGTERM)
+
+    def test_with_its_parent(self):
+        shell = self.begin(shell='"$@" --end-with-parent "$$"; exit $?', files=["boots"])
+        self.until_asked(" uninstall ")
+        shell.kill()
+        self.until("the end of the check and of its emulator", lambda: not self.living())
+        self.assertEqual(self.text("code"), str(128 + signal.SIGTERM))
+
+    def test_not_with_its_parent_unless_asked(self):
+        shell = self.begin(shell='"$@"; exit $?')
+        self.until_asked("sys.boot_completed")
+        shell.kill()
+        shell.wait(timeout=self.LIMIT)
+        self.until_asked("sys.boot_completed", times=3)  # it goes on
+        self.assertEqual(self.text("code"), "")
+        os.kill(int(self.text("helper.pid")), signal.SIGTERM)
+        self.until("the end of the check and of its emulator", lambda: not self.living())
+        self.assertEqual(self.text("code"), str(128 + signal.SIGTERM))
+
+    def test_a_parent_that_had_ended(self):
+        gone = subprocess.Popen(["true"])
+        gone.wait(timeout=self.LIMIT)
+        self.assert_ended(self.begin("--end-with-parent", str(gone.pid)), signal.SIGTERM)
+        self.assertEqual(self.text("emulator.pid"), "")  # nothing was started
+
+    def test_handlers_only_while_main_runs(self):
+        def handlers():
+            return [signal.getsignal(signum) for signum in (signal.SIGTERM, signal.SIGHUP)]
+
+        def launcher_of(apk):
+            during.extend(handlers())
+            raise check.SetupError("far enough")
+        before, during = handlers(), []
+        argv = ["android_start_check.py", "--apk", str(self.here / "app.apk"), "--work", str(self.here), "--runs", "none"]
+        with mock.patch.object(check, "launcher_of", launcher_of), mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(check, "say", lambda text: None):
+            self.assertEqual(check.main(), 2)
+        self.assertEqual(handlers(), before)
+        self.assertEqual(len(during), 2)
+        self.assertFalse(set(during) & set(before))
+
+    def test_stop_without_adb(self):
+        # adb hangs, or is not there: the emulator is killed all the same.
+        (self.here / "adb").write_text("#!/bin/sh\nexec sleep 120\n")
+        run = check.run
+        for adb in ("adb", "no-adb"):
+            with self.subTest(adb), mock.patch.object(check, "run", lambda cmd, timeout: run(cmd, timeout=0.2)):
+                proc = subprocess.Popen(["sleep", "120"], cwd=self.here, start_new_session=True)
+                self.addCleanup(proc.wait)
+                self.addCleanup(self.end_all)
+                emu = object.__new__(check.Emulator)
+                emu.adb, emu.serial, emu.proc = self.here / adb, "emulator-5600", proc
+                emu.stop()
+                self.assertEqual((proc.returncode, emu.proc), (-signal.SIGTERM, None))
 
 
 if __name__ == "__main__":

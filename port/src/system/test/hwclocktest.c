@@ -1,9 +1,21 @@
-/* The stepped clock in hwBusy and across a soft reset. The sound tick's
- * two counter reads cost one safe point each, enough to carry it across
- * the first NTSC vblank. */
+/* The stepped clock in hwBusy, across a speed change or a soft reset, and the
+ * real clock during a pause or a spin wait. The sound tick's two counter reads
+ * cost one safe point each, enough to carry it across the first NTSC vblank. */
+#include <SDL3/SDL.h>
+
+static Uint64 fakeNs, fakeStepNs;
+static Uint64 testTicks(void) {
+    if (!fakeNs) return SDL_GetTicksNS();
+    fakeNs += fakeStepNs;
+    return fakeNs;
+}
+#define SDL_GetTicksNS testTicks
 #include "../hw.c"
+#undef SDL_GetTicksNS
+#include "../libapi.c"
 static int checks, failures;
 #include "test/check.h"
+#include "test/env.h"
 
 int cpuTimingOn; /* hw.c's weak data reference needs a definition on PE */
 void padInit(void) {}
@@ -34,7 +46,8 @@ HW_EVENT_HANDLER(tick)
 
 static int fired;
 static void timer(void* arg) {
-    (void)arg;
+    int* timerOrder = arg;
+    if (timerOrder) *timerOrder = ++order;
     fired++;
 }
 HW_EVENT_HANDLER(timer)
@@ -55,7 +68,7 @@ static void resetClock(void) {
     queueSeq = 0;
 }
 
-static double freshClock(void) {
+static double startVBlanks(void) {
     resetClock();
     depth = order = tickOrder = vblankOrder = 0;
     tickStart = tickExit = vblankAt = 0;
@@ -64,8 +77,13 @@ static double freshClock(void) {
     vblankCount = 0;
     nextVBlank = hwVSyncPeriod();
     hwScheduleAt(nextVBlank, vblankInterrupt, NULL);
-    hwScheduleAt(tickAt, tick, NULL);
     return nextVBlank;
+}
+
+static double freshClock(void) {
+    double period = startVBlanks();
+    hwScheduleAt(tickAt, tick, NULL);
+    return period;
 }
 
 static void checkCrossing(double period, double expectedEnd) {
@@ -92,6 +110,74 @@ static void testBusyEndsDuringTick(void) {
     double period = freshClock();
     hwBusy(period + 1e-9);
     checkCrossing(period, tickAt + 2e-6);
+}
+
+static int slowOnFirstVBlank, audioTicks;
+static uint32_t tickVBlank;
+
+void battleSpeedVBlank(void) {
+    if (slowOnFirstVBlank && hwVSyncCount() == 1) hwSetGameSpeed(1);
+}
+
+static void audioTick(void) {
+    audioTicks++;
+    tickOrder = ++order;
+    tickVBlank = hwVSyncCount();
+    tickStart = hwNow();
+}
+
+/* Two vblanks are due at the same yield. The first ends 4x, with a sound
+ * tick already due 1 ms before the second. */
+static void testOverdueTick(void) {
+    HwPart hw = {.stepClock = 1, .gameSpeed = 1};
+    ApiPart api;
+    uint32_t savedCount = vblankCount, savedBeat = hwHeartbeat(), savedPoints = hwGameSafePoints;
+    double savedNext = nextVBlank;
+
+    /* Borrow a clean queue, audio anchors, counters and events. */
+    hwWorldPartSwap(&hw);
+    apiWorldPartInit(&api);
+    apiWorldPartSwap(&api);
+    audioTicks = 0;
+    double v = startVBlanks();
+    double p = 1.0 / 240;
+    double base = 2 * v - 0.001 - 4 * p;
+    double late = 2 * v + 0.001;
+    double next = 2 * v + 0.0005 + p;
+    hwSetGameSpeed(4);
+    s32 ev = OpenEvent(EV_CLASS_RCNT(2), EV_SPEC_INT, EVMD_INTR, (void*)audioTick);
+    EXPECT(ev != -1);
+    stepNow = base - STEP_SAFE_POINT_COST; /* SetRCnt takes one more safe point */
+    EXPECT(SetRCnt(2, 0x44E8, 0x1000));
+    EXPECT(StartRCnt(2));
+    EXPECT(EnableEvent((u32)ev));
+    EXPECT(fabs(counters[2].base - base / 4) < 1e-12);
+    EXPECT(fabs(counters[2].nextIrq - (2 * v - 0.001) / 4) < 1e-12);
+    EXPECT(order == 0 && hwGameSpeed() == 4);
+
+    stepNow = late;
+    slowOnFirstVBlank = 1;
+    hwYield();
+    slowOnFirstVBlank = 0;
+    EXPECT(hwGameSpeed() == 1 && hwVSyncCount() == 2 && audioTicks == 1);
+    EXPECTF(order == 3 && tickOrder == 2 && tickVBlank == 1 && vblankOrder == 3,
+            "tick ran #%d with count %u, second vblank ran #%d", tickOrder, tickVBlank, vblankOrder);
+    EXPECT(fabs(tickStart - late) < 1e-12);
+    EXPECT(fabs(nextEventTime() - next) < 1e-12);
+
+    hwBusy(next - hwNow() + STEP_SAFE_POINT_COST);
+    EXPECT(hwVSyncCount() == 2 && audioTicks == 2);
+    EXPECT(order == 4 && tickOrder == 4 && tickVBlank == 2);
+    EXPECT(fabs(tickStart - next) < 1e-12);
+    EXPECT(queueCount == 2 && fabs(nextEventTime() - (next + p)) < 1e-12);
+
+    apiWorldPartSwap(&api);
+    hwWorldPartSwap(&hw);
+    hwWorldPartFree(&hw);
+    vblankCount = savedCount;
+    nextVBlank = savedNext;
+    heartbeat = savedBeat;
+    hwGameSafePoints = savedPoints;
 }
 
 static void testResetDuringDefer(void) {
@@ -129,12 +215,110 @@ static void testResetDuringDefer(void) {
     EXPECT(fired == 1);
 }
 
+/* A menu session ends halfway through a pause, with a timer 1 ms away. */
+static void testRealClockDuringPause(void) {
+    resetClock();
+    fired = 0;
+    fakeNs = SDL_MS_TO_NS(10000);
+    EXPECT(testSetEnv("XG_CLOCK", "") == 0);
+    EXPECT(hwInit() && !hwSteppedClock());
+    hwSetClockRate(1);
+    hwSetGameSpeed(1);
+    hwSetSteppedClock(1, 0.008);
+    hwScheduleAt(0.009, timer, NULL);
+    hwPause(1);
+
+    fakeNs = SDL_MS_TO_NS(10020);
+    hwSetSteppedClock(0, hwNow());
+    EXPECTF(fabs(hwNow() - 0.008) < 1e-12, "paused at %.3f ms", hwNow() * 1e3);
+
+    fakeNs = SDL_MS_TO_NS(10040);
+    hwPause(0);
+    EXPECTF(fabs(hwNow() - 0.008) < 1e-12, "resumed at %.3f ms", hwNow() * 1e3);
+    hwSafePoint();
+    EXPECTF(fired == 0, "%d timer calls at resume", fired);
+    fakeNs = SDL_MS_TO_NS(10041);
+    hwSafePoint();
+    EXPECTF(fired == 1, "%d timer calls 1 ms after resume", fired);
+
+    resetClock(); /* discard hwInit's first vblank */
+    noteEarliest();
+    startAt = 0;
+    startNs = lastBeatNs = fakeNs = 0;
+    fired = 0;
+}
+
+/* A masked VSync waits for the vblank's time with both interrupts pending. */
+static void testMaskedSpinWait(void) {
+    int savedSpin = spinWait, savedOrder = order, savedVblankOrder = vblankOrder;
+    uint32_t savedCount = vblankCount, savedBeat = hwHeartbeat(), savedPoints = hwGameSafePoints;
+    double savedNext = nextVBlank, savedAt = vblankAt;
+    char* savedFrame = deliveringFrame;
+
+    resetClock();
+    fired = order = vblankOrder = 0;
+    vblankCount = 0;
+    fakeNs = SDL_MS_TO_NS(10000);
+    fakeStepNs = 1000; /* 1 us per read, including in spinUntil */
+    EXPECT(testSetEnv("XG_CLOCK", "") == 0);
+    EXPECT(hwInit() && !hwSteppedClock());
+    hwSetClockRate(1);
+    hwSetGameSpeed(1);
+    spinWait = 1;
+
+    double period = hwVSyncPeriod();
+    int timerOrder = 0;
+    hwScheduleAt(0.004, timer, &timerOrder);
+    hwMaskInterrupts();
+    uint32_t count = hwWaitVSync();
+    double returned = hwNow();
+    EXPECT(count == 0);
+    EXPECT(fired == 0 && vblankOrder == 0);
+    EXPECTF(returned >= period && returned <= period + 10e-6, "returned at %.3f us, vblank at %.3f us",
+            returned * 1e6, period * 1e6);
+    hwUnmaskInterrupts();
+    EXPECT(fired == 1 && hwVSyncCount() == 1);
+    EXPECT(timerOrder == 1 && vblankOrder == 2);
+
+    /* A timer beyond this spin's end but before the vblank still cuts the spin short. */
+    double start = hwNow();
+    hwScheduleAt(start + MAX_SLEEP + 0.001, timer, NULL);
+    waitRealFor(nextVBlank, 0);
+    EXPECT(hwNow() - start < 10e-6);
+
+    /* A masked yield waits its full millisecond with the same timer queued. */
+    hwMaskInterrupts();
+    start = hwNow();
+    hwYield();
+    double elapsed = hwNow() - start;
+    EXPECTF(elapsed >= 0.001 && elapsed <= 0.001 + 10e-6, "yield took %.3f us", elapsed * 1e6);
+    hwUnmaskInterrupts();
+
+    resetClock();
+    noteEarliest();
+    spinWait = savedSpin;
+    startAt = 0;
+    startNs = lastBeatNs = fakeNs = fakeStepNs = 0;
+    vblankCount = savedCount;
+    nextVBlank = savedNext;
+    maskDepth = fired = 0;
+    order = savedOrder;
+    vblankOrder = savedVblankOrder;
+    vblankAt = savedAt;
+    deliveringFrame = savedFrame;
+    heartbeat = savedBeat;
+    hwGameSafePoints = savedPoints;
+}
+
 int main(void) {
     CHECK(SDL_Init(0));
     hwEventHandler(vblankInterrupt);
+    testOverdueTick();
     testBusyPastTick();
     testBusyEndsDuringTick();
     testResetDuringDefer();
+    testRealClockDuringPause();
+    testMaskedSpinWait();
     SDL_Quit();
     printf("hwclocktest: %d checks, %d failed\n", checks, failures);
     return failures != 0;

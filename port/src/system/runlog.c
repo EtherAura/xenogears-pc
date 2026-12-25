@@ -35,8 +35,12 @@ static int openFile(const char* path, int fresh) {
     return fd;
 }
 
-static void moveFile(const char* from, const char* to) {
-    MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING);
+static int moveFile(const char* from, const char* to) {
+    return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) != 0;
+}
+
+static void removeFile(const char* path) {
+    DeleteFileA(path);
 }
 
 static long putAt(int fd, const void* p, size_t n, long at) {
@@ -75,8 +79,12 @@ static int openFile(const char* path, int fresh) {
     return open(path, O_RDWR | O_CLOEXEC | (fresh ? O_CREAT | O_TRUNC : 0), 0600);
 }
 
-static void moveFile(const char* from, const char* to) {
-    rename(from, to);
+static int moveFile(const char* from, const char* to) {
+    return rename(from, to) == 0;
+}
+
+static void removeFile(const char* path) {
+    unlink(path);
 }
 
 static long putAt(int fd, const void* p, size_t n, long at) {
@@ -219,10 +227,18 @@ void runLogRaw(const char* text, size_t len) {
     if (n > 0) logSize += n;
 }
 
-void runLogCopy(const char* path) {
+int runLogCopy(const char* path, const char* unfinished) {
     static char part[16 << 10];
-    int to = logFile >= 0 ? openFile(path, 1) : -1;
-    if (to < 0) return;
-    for (long at = 0, n; (n = getAt(logFile, part, sizeof part, at)) > 0 && write(to, part, (unsigned)n) == n;) at += n;
-    close(to);
+    if (logFile < 0) return 0;
+    int to = openFile(unfinished, 1), whole = 0;
+    if (to >= 0) {
+        long at = 0, n;
+        while ((n = getAt(logFile, part, sizeof part, at)) > 0 && write(to, part, (unsigned)n) == n) at += n;
+        whole = close(to) == 0 && n == 0 && moveFile(unfinished, path); /* n: 0 at the log's end alone */
+    }
+    if (!whole) {
+        lseek(logFile, 0, SEEK_END); /* Windows' getAt moved it: what comes next goes to the end */
+        removeFile(unfinished);
+    }
+    return whole;
 }

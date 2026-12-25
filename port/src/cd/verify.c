@@ -599,28 +599,41 @@ static int folderOf(char* path) {
     *cut = '\0';
     return 1;
 }
-/* One folder's names, that folder only (at most 1024, sorted, no hidden ones). Not
- * SDL_GlobDirectory, which walks the whole tree under it: every file in the home folder
- * for an image in ~/Downloads, and without end for Android's picked images
- * (/proc/self/fd/N: /proc/self/root is /), xg-upqh. */
+/* Whether the search below has a use for `name` in the folder `dir`. */
+typedef int (*Wanted)(const char* dir, const char* name);
+/* One folder's names that `wanted` takes, that folder only (however many, sorted, no hidden
+ * ones; the caller frees `names`). Not SDL_GlobDirectory, which walks the whole tree under it:
+ * every file in the home folder for an image in ~/Downloads, and without end for Android's
+ * picked images (/proc/self/fd/N: /proc/self/root is /), xg-upqh. */
 typedef struct {
-    char names[1024][256];
+    const char* dir;
+    Wanted wanted;
+    char (*names)[256];
     int count;
+    size_t room;
 } Names;
 static SDL_EnumerationResult SDLCALL nameOne(void* user, const char* dirname, const char* fname) {
     (void)dirname;
     Names* l = (Names*)user;
-    if (fname[0] != '.' && l->count < 1024 && strlen(fname) < 256) snprintf(l->names[l->count++], 256, "%s", fname);
+    if (fname[0] == '.' || strlen(fname) >= 256 || !l->wanted(l->dir, fname)) return SDL_ENUM_CONTINUE;
+    if ((size_t)l->count == l->room) {
+        size_t room = l->room ? 2 * l->room : 16;
+        void* names = SDL_realloc(l->names, room * sizeof l->names[0]);
+        if (names == NULL) return SDL_ENUM_FAILURE; /* (the old block stays the list's, for the caller to free) */
+        l->names = names;
+        l->room = room;
+    }
+    snprintf(l->names[l->count++], 256, "%s", fname);
     return SDL_ENUM_CONTINUE;
 }
 static int byListedName(const void* a, const void* b) {
     return SDL_strcmp((const char*)a, (const char*)b);
 }
-static Names* namesIn(const char* dir) {
-    Names* l = (Names*)SDL_calloc(1, sizeof *l);
-    if (l == NULL) return NULL;
-    if (!SDL_EnumerateDirectory(dir, nameOne, l)) l->count = 0;
-    SDL_qsort(l->names, (size_t)l->count, sizeof l->names[0], byListedName);
+/* Empty when the folder cannot be read to its end or the memory runs out. */
+static Names namesIn(const char* dir, Wanted wanted) {
+    Names l = {.dir = dir, .wanted = wanted};
+    if (!SDL_EnumerateDirectory(dir, nameOne, &l)) l.count = 0;
+    if (l.count > 0) SDL_qsort(l.names, (size_t)l.count, sizeof l.names[0], byListedName);
     return l;
 }
 static int pathIs(const char* path, SDL_PathType type) {
@@ -630,6 +643,21 @@ static int pathIs(const char* path, SDL_PathType type) {
 static int endsWith(const char* name, const char* ext) {
     size_t n = strlen(name), e = strlen(ext);
     return n > e && SDL_strcasecmp(name + n - e, ext) == 0;
+}
+static int isRawName(const char* name) {
+    return endsWith(name, ".bin") || endsWith(name, ".iso") || endsWith(name, ".img");
+}
+static int isContainerName(const char* name) {
+    return endsWith(name, ".chd") || endsWith(name, ".pbp");
+}
+/* (by the name alone: findBeside asks the system about the ones it takes) */
+static int wantImage(const char* dir, const char* name) {
+    (void)dir;
+    return endsWith(name, ".cue") || isRawName(name) || isContainerName(name);
+}
+static int wantFolder(const char* dir, const char* name) {
+    char path[4096];
+    return snprintf(path, sizeof path, "%s/%s", dir, name) < (int)sizeof path && pathIs(path, SDL_PATHTYPE_DIRECTORY);
 }
 static int findBeside(const char* image, const char* region, int disc, int releaseOnly, char* out, size_t size) {
     char dir[4096], parent[4096];
@@ -641,29 +669,24 @@ static int findBeside(const char* image, const char* region, int disc, int relea
     const char* roots[2] = {dir, parent};
     int rootCount = folderOf(parent) && parent[0] ? 2 : 1;
     for (int r = 0; r < rootCount; r++) {
-        Names* sub = namesIn(roots[r]);
-        int folders = sub != NULL ? sub->count : 0;
-        for (int k = -1; k < folders; k++) {
+        Names sub = {0};
+        for (int k = -1; k < sub.count; k++) {
             char where[4096];
             if (k < 0) snprintf(where, sizeof where, "%s", roots[r]);
-            else if (snprintf(where, sizeof where, "%s/%s", roots[r], sub->names[k]) >= (int)sizeof where ||
-                     !pathIs(where, SDL_PATHTYPE_DIRECTORY))
-                continue;
-            Names* list = namesIn(where);
-            if (list == NULL) continue;
+            else snprintf(where, sizeof where, "%s/%s", roots[r], sub.names[k]); /* (it fits: wantFolder) */
+            Names list = namesIn(where, wantImage);
             /* A folder without sheets: its images, .bin or .iso/.img (as the setup's search,
              * setup.c imagesIn), raw, cooked or MODE2/2336 (disc.c); and in any folder each disc of a .chd
              * or .pbp (container.c). */
             int cues = 0;
-            for (int f = 0; f < list->count; f++) cues += endsWith(list->names[f], ".cue");
-            for (int f = 0; f < list->count; f++) {
+            for (int f = 0; f < list.count; f++) cues += endsWith(list.names[f], ".cue");
+            for (int f = 0; f < list.count; f++) {
                 char file[4096 - 8], path[4096], why[64];
                 CdImageInfo info;
-                const char* name = list->names[f];
-                int raw = endsWith(name, ".bin") || endsWith(name, ".iso") || endsWith(name, ".img");
-                int container = endsWith(name, ".chd") || endsWith(name, ".pbp");
-                if (!(container || (cues ? endsWith(name, ".cue") : raw)) ||
-                    snprintf(file, sizeof file, "%s/%s", where, list->names[f]) >= (int)sizeof file ||
+                const char* name = list.names[f];
+                int container = isContainerName(name);
+                if (!(container || (cues ? endsWith(name, ".cue") : isRawName(name))) ||
+                    snprintf(file, sizeof file, "%s/%s", where, name) >= (int)sizeof file ||
                     !pathIs(file, SDL_PATHTYPE_FILE))
                     continue;
                 int discs = container ? cdImageDiscs(file) : 1;
@@ -672,15 +695,17 @@ static int findBeside(const char* image, const char* region, int disc, int relea
                     if (cdVerifyImage(path, &info, why, sizeof why) && !strcmp(info.region, region) &&
                         info.disc == disc && (!releaseOnly || info.release)) {
                         snprintf(out, size, "%s", path);
-                        SDL_free(list);
-                        SDL_free(sub);
+                        SDL_free(list.names);
+                        SDL_free(sub.names);
                         return 1;
                     }
                 }
             }
-            SDL_free(list);
+            SDL_free(list.names);
+            /* Listed after the folder itself is searched: it asks the system about every name. */
+            if (k < 0) sub = namesIn(roots[r], wantFolder);
         }
-        SDL_free(sub);
+        SDL_free(sub.names);
     }
     return 0;
 }

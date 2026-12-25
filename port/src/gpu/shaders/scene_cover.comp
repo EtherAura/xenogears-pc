@@ -1,0 +1,70 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// A painted view narrower than the wide frame (port/src/gpu/scene.c
+// coverPainting), scaled up at its scene's end about the middle of what the
+// display shows (vk_scene.c sceneCoverRecord). The part of the frame that
+// stays in it was copied to `drawn`; every pixel of the frame is written from
+// there, and nothing outside the frame. port/src/gpu/scene_cover.h works out
+// the numbers.
+//
+// The hi-res copy mixes the four pixels round the point; the mask and coverage
+// bits are the nearest one's, and a pixel whose colour is that one's too keeps
+// its word, in every colour mode. Built with NATIVE: the 1x wide target, whose
+// 15-bit words are taken from the nearest pixel whole.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#ifdef NATIVE
+layout(set = 0, binding = 0, r16ui) uniform writeonly uimage2D color;
+layout(set = 0, binding = 1, r16ui) uniform readonly uimage2D drawn;
+#else
+layout(set = 0, binding = 0, r32ui) uniform writeonly uimage2D color;
+layout(set = 0, binding = 1, r32ui) uniform readonly uimage2D drawn;
+#endif
+
+layout(push_constant) uniform Cover {
+    ivec2 origin; // the frame's first pixel in `color`
+    ivec2 size;   // the frame, in pixels
+    ivec2 shown;  // its columns shown, from and up to; black beside them
+    ivec2 box;    // the part of `drawn` that holds the picture
+    vec2 start;   // the point of `drawn` at the frame's corner
+    ivec2 ditherOrigin; // scene_color.glsl
+    float stride; // from one pixel's point to the next one's
+    int n;        // pixels per PS1 pixel
+    int mode;     // the copy's colour mode (scene_color.glsl)
+} pc;
+
+const uint BLACK = 0u; // as a cleared margin
+
+uint word(ivec2 q) { return imageLoad(drawn, clamp(q, ivec2(0), pc.box - 1)).r; }
+
+#ifdef NATIVE
+uint taken(ivec2 p, vec2 at) { return word(ivec2(floor(at))); }
+#else
+#include "scene_color.glsl"
+
+vec3 rgb(ivec2 q) {
+    uint w = word(q);
+    return vec3(float(w & 255u), float((w >> 8) & 255u), float((w >> 16) & 255u));
+}
+
+uint taken(ivec2 p, vec2 at) {
+    uint nearest = word(ivec2(floor(at)));
+    ivec2 i = ivec2(floor(at - 0.5));
+    vec2 f = at - 0.5 - vec2(i);
+    vec3 c = mix(mix(rgb(i), rgb(i + ivec2(1, 0)), f.x), mix(rgb(i + ivec2(0, 1)), rgb(i + ivec2(1, 1)), f.x), f.y);
+    uvec3 o = uvec3(clamp(c, 0.0, 255.0) + 0.5);
+    if ((o.r | o.g << 8 | o.b << 16) == (nearest & 0xFFFFFFu)) return nearest;
+    o = sceneColorMode(o, p, pc.n, pc.mode, pc.ditherOrigin);
+    return (nearest & 0xFF000000u) | o.r | o.g << 8 | o.b << 16;
+}
+#endif
+
+void main() {
+    ivec2 d = ivec2(gl_GlobalInvocationID.xy);
+    if (d.x >= pc.size.x || d.y >= pc.size.y) return;
+    ivec2 p = pc.origin + d;
+    bool inside = d.x >= pc.shown.x && d.x < pc.shown.y;
+    imageStore(color, p, uvec4(inside ? taken(p, pc.start + (vec2(d) + 0.5) * pc.stride) : BLACK));
+}

@@ -9,11 +9,15 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <optional>
 #include <utility>
 
 extern "C" {
+#include "card/card.h"
+#include "cd/cd_internal.h"
+#include "cd/movievideo.h"
 #include "system/system.h"
 #include "system/uihooks.h"
 #include "ui/ui.h"
@@ -36,6 +40,7 @@ void searchTestSetReady(bool ready);
 bool searchTestTogglePending();
 bool searchTestClosing();
 bool searchTestResetWanted();
+int searchTestArcTop();
 ImGuiID searchTestQueryId();
 ImVec2 searchTestScrollbarPoint(bool description);
 LegendFamily searchTestLegendFamily();
@@ -50,7 +55,13 @@ std::string searchTestExportKinds();
 std::string searchTestBrowsed(int tag);
 bool searchTestBrowserIdle();
 bool searchTestDialogEnds(int tag, const char* why);
+bool searchTestDialogAnswers(int tag, const char* path);
 std::string searchTestDialogFailure(int tag);
+void searchTestShowCard(int slot);
+std::string searchTestSavePath(int slot);
+void searchTestSetSavePath(int slot, const std::string& path);
+std::string searchTestCardMessage(bool failed);
+void resetSearchTestCards();
 void finishSearchTestBrowse();
 }
 
@@ -869,6 +880,196 @@ void checkFailedDialog() {
     });
 }
 
+// Memory cards keeps the picked save by its name, and Export to... writes the save it was asked for. Slot 1's card
+// is in memory alone, with made-up saves; every export goes to the check's own folder.
+void checkCardPickByName() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const std::string scratch = currentFolder() + "ui-search-cards-" + std::to_string(SDL_GetTicksNS());
+        const bool created = SDL_CreateDirectory(scratch.c_str());
+        expect(created, "create the card fixture folder");
+        if (!created) return;
+
+        const char* const keys[] = {"menu_mode", "card1"};
+        std::optional<std::string> previous[IM_COUNTOF(keys)];
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+            if (const char* value = settingsGet(keys[i])) previous[i] = value;
+        }
+        settingsSet("menu_mode", "full");
+        resetSearchTestCards();
+        resetSearchTestMenu();
+        auto draw = [&] { return searchTestToggleFrame(window); };
+        auto tap = [&](SDL_Scancode scancode, SDL_Keycode key) {
+            pushKey(window, scancode, key, true);
+            draw();
+            pushKey(window, scancode, key, false);
+            draw();
+        };
+
+        const std::string a = "BASLUS-00999AAA", b = "BASLUS-00999BBB", n = "BASLUS-00999NNN";
+        auto insert = [&](const std::string& path) {
+            char msg[1200];
+            const bool ok = cardSetSlot(0, path.c_str(), msg, sizeof msg) != 0;
+            expect(ok, "change the card in Slot 1");
+        };
+        // A save of one block, all of it its name's last letter; the block it took, the lowest free one.
+        auto create = [&](const std::string& name) {
+            const int block = cardCreateFile(cards[0].data, name.c_str(), 1, nullptr);
+            if (block) memset(cards[0].data + block * CARD_BLOCK, name.back(), CARD_BLOCK);
+            return block;
+        };
+        auto erase = [&](const std::string& name) {
+            const int block = cardFindFile(cards[0].data, name.c_str());
+            if (block) cardDeleteFile(cards[0].data, block, nullptr);
+            return block;
+        };
+        // A new card with A and B from block `first`, 1 or 2, on.
+        auto deal = [&](int first) {
+            insert(scratch + "/card.mcd");
+            if (first == 2) create(n);
+            const bool dealt = create(a) == first && create(b) == first + 1 && (first == 1 || erase(n) == 1);
+            expect(dealt, "put saves A and B on the card");
+            searchTestShowCard(0);
+            draw();
+        };
+        // What an exported file holds: its save's name and the letter its block is full of; "" for no file.
+        auto held = [](const std::string& file) {
+            size_t size = 0;
+            auto* data = static_cast<unsigned char*>(SDL_LoadFile(file.c_str(), &size));
+            if (!data) return std::string();
+            std::string what = "not one save of one block";
+            if (size == CARD_FRAME + CARD_BLOCK) {
+                const unsigned char letter = data[CARD_FRAME];
+                const bool whole = std::all_of(data + CARD_FRAME, data + size, [&](unsigned char c) { return c == letter; });
+                what = std::string(reinterpret_cast<char*>(data) + 0x0A) + (whole ? " " : " not all ") + char(letter);
+            }
+            SDL_free(data);
+            return what;
+        };
+        const std::string wantA = a + " A";
+
+        tap(SDL_SCANCODE_F1, SDLK_F1);
+        showSetupSection(CARDS);
+        draw();
+        expect(draw() == CARDS, "show Memory cards for its saves");
+        ImGuiContext& g = *GImGui;
+        ImGuiWindow* pane = g.NavWindow;
+        expect(pane && pane->ParentWindow, "Memory cards has a focused pane");
+        if (pane) {
+            const ImGuiID rows = ImHashStr("##rows0", 0, pane->GetID("cards"));
+            auto press = [&](ImGuiID id, const std::string& what) {
+                ImGui::SetNavID(id, ImGuiNavLayer_Main, pane->NavRootFocusScopeId, ImRect());
+                draw();
+                const bool reached = g.NavWindow == pane && g.NavId == id && g.NavIdIsAlive;
+                expect(reached, ("the cursor is on " + what).c_str());
+                if (reached) tap(SDL_SCANCODE_RETURN, SDLK_RETURN);
+            };
+            auto pick = [&](int row, const std::string& name) {
+                const ImGuiID saves = ImHashStr("saves", 0, rows);
+                press(ImHashStr(name.c_str(), 0, ImHashData(&row, sizeof row, saves)), "the row of " + name);
+                const std::string field = searchTestSavePath(0), file = name + ".mcs";
+                expect(field.size() >= file.size() && field.compare(field.size() - file.size(), file.size(), file) == 0,
+                       ("choosing the row picks " + name).c_str());
+            };
+            // The field first: a pick suggests a file in the player's own folder.
+            auto exportHere = [&](const std::string& file) {
+                searchTestSetSavePath(0, file);
+                draw();
+                const bool safe = searchTestSavePath(0) == file;
+                expect(safe, "the field holds the fixture's file");
+                if (safe) press(ImHashStr(tr("Export to this file"), 0, rows), "Export to this file");
+            };
+            auto askExport = [&] { press(ImHashStr(tr("Export to..."), 0, rows), "Export to..."); };
+            auto answer = [&](const std::string& file) {
+                expect(searchTestDialogAnswers(21, file.c_str()), "answer the dialog of Export to...");
+                draw();
+                draw();
+                expect(searchTestBrowserIdle(), "the answer is taken");
+            };
+
+            deal(2);
+            pick(0, a);
+            expect(create(n) == 1, "save N appears in block 1, before A");
+            draw();
+            std::string file = scratch + "/moved.mcs";
+            exportHere(file);
+            expectPath(held(file), wantA, "Export to this file writes A after another save moved its row");
+
+            deal(1);
+            pick(0, a);
+            expect(erase(a) == 1 && create(n) == 1, "save N takes A's block");
+            draw();
+            file = scratch + "/replaced.mcs";
+            exportHere(file);
+            expectPath(held(file), "", "Export to this file writes nothing once A is gone");
+            pick(0, n);
+            exportHere(file);
+            expectPath(held(file), n + " N", "Export to this file writes N once it is picked");
+
+            for (const bool again : {false, true}) {
+                const std::string when = again ? "after B is picked and asked for too" : "after B is picked";
+                deal(2);
+                pick(0, a);
+                askExport();
+                pick(1, b);
+                if (again) askExport(); // refused: the first dialog is still open
+                file = scratch + (again ? "/again.mcs" : "/asked.mcs");
+                answer(file);
+                expectPath(held(file), wantA, "Export to... writes A " + when);
+                expectPath(searchTestSavePath(0), file, "the chosen file is in the field " + when);
+            }
+
+            deal(2);
+            pick(0, a);
+            askExport();
+            searchTestShowCard(1);
+            const std::string other = scratch + "/slot2.mcs";
+            searchTestSetSavePath(1, other);
+            draw();
+            file = scratch + "/slot1.mcs";
+            answer(file);
+            expectPath(held(file), wantA, "Export to... writes Slot 1's A with Slot 2 shown");
+            expectPath(searchTestSavePath(0), file, "the chosen file is in Slot 1's field");
+            expectPath(searchTestSavePath(1), other, "Slot 2's field stays as it was");
+
+            // The card or the save gone when the answer comes: nothing to write, and the menu says so.
+            const char* const gone[] = {"another image", "no card", "no such save"};
+            for (int i = 0; i < IM_COUNTOF(gone); ++i) {
+                const std::string with = std::string(" with ") + gone[i];
+                deal(2);
+                pick(0, a);
+                askExport();
+                if (i == 0) {
+                    insert(scratch + "/other.mcd");
+                    expect(create(a) == 1, "the other image has a save of A's name");
+                } else if (i == 1) {
+                    insert("none");
+                } else {
+                    expect(erase(a) == 2, "A leaves the card");
+                }
+                draw();
+                file = scratch + "/gone" + std::to_string(i) + ".mcs";
+                answer(file);
+                expectPath(held(file), "", "Export to... writes nothing" + with);
+                expect(!searchTestCardMessage(true).empty(), ("Export to... says it failed" + with).c_str());
+            }
+        }
+
+        insert("none");
+        finishSearchTestBrowse();
+        resetSearchTestCards();
+        opt::opened(false);
+        resetSearchTestMenu();
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+            if (previous[i]) settingsSet(keys[i], previous[i]->c_str());
+            else settingsUnset(keys[i]);
+        }
+        std::error_code error;
+        std::filesystem::remove_all(scratch, error);
+        expect(!error && !std::filesystem::exists(scratch, error), "remove the card fixture folder");
+    });
+}
+
 // Both systems' rules, whichever the test runs on.
 void checkBrowseDotParts() {
     const struct { bool windows; const char *path, *want; } cases[] = {
@@ -1609,6 +1810,120 @@ void checkTouchScroll() {
     });
 }
 
+void checkArcWheel() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const float previousUnit = skin::unit();
+        const char* keys[] = {"touch_pad", "menu_font_scale", "menu_mouse", "menu_mode", "menu_reopen"};
+        std::optional<std::string> saved[IM_COUNTOF(keys)];
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+            if (const char* value = settingsGet(keys[i])) saved[i] = value;
+        }
+        touchSetMode(0);
+        settingsSetInt("menu_font_scale", 100);
+        settingsSetInt("menu_mouse", 1);
+        settingsSet("menu_mode", "full");
+        settingsSetInt("menu_reopen", 1);
+        expect(SDL_SetWindowSize(window, 480, 240), "size the dummy window for a clipped commands arc");
+        resetSearchTestMenu();
+        auto draw = [&] {
+            // ImGui can split a finger's mouse motion and wheel across frames.
+            int section = searchTestToggleFrame(window);
+            for (int i = 0; i < 4 && section != -1 && !GImGui->InputEventsQueue.empty(); ++i)
+                section = searchTestToggleFrame(window);
+            expect(section == -1 || GImGui->InputEventsQueue.empty(), "drain input before the next arc event");
+            return section;
+        };
+        auto press = [&](SDL_Scancode code, SDL_Keycode key) {
+            pushKey(window, code, key, true);
+            draw();
+            pushKey(window, code, key, false);
+            return draw();
+        };
+        expect(press(SDL_SCANCODE_F1, SDLK_F1) == STATES && searchTestArcTop() == 0, "F1 starts at the top");
+        const MenuTouch touch{window, "F1 arc - "};
+        auto wheel = [&](float notches) {
+            SDL_Event event = wheelEvent(window, notches);
+            touch.check(SDL_PushEvent(&event), "queue physical wheel");
+            draw();
+            return searchTestArcTop();
+        };
+        for (bool finger : {false, true}) {
+            auto scroll = [&](float notches, int parts) {
+                ImVec2 point(400, 120);
+                if (finger) {
+                    touch.pushMotion(point);
+                    touch.pushTouch(SDL_EVENT_FINGER_DOWN, 1, point);
+                    draw();
+                    touch.check(ImGui::IsMouseDown(0) && !ImGui::IsAnyItemHovered(), "press empty menu space");
+                }
+                const int start = searchTestArcTop();
+                for (int i = 0; i < parts; ++i) {
+                    if (finger) {
+                        const ImVec2 delta(0, 40 * notches / parts);
+                        point.y += delta.y;
+                        touch.pushMotion(point, delta);
+                        touch.pushTouch(SDL_EVENT_FINGER_MOTION, 1, point, delta);
+                        draw();
+                    } else {
+                        wheel(notches / parts);
+                    }
+                    if (i + 1 < parts) touch.check(searchTestArcTop() == start, "no step before a full notch");
+                }
+                if (finger) {
+                    touch.pushTouch(SDL_EVENT_FINGER_UP, 1, point);
+                    draw();
+                }
+                return searchTestArcTop() - start;
+            };
+            const int down = scroll(-1, 1);
+            const int up = scroll(1, 1);
+            touch.check(down == 1 && up == -1, finger ? "40-pixel drags move one entry" : "whole notches move one entry");
+            touch.check(scroll(-1, 4) == down, finger ? "four upward motions match one 40-pixel drag" :
+                                                        "four quarter notches down match one whole notch");
+            touch.check(scroll(1, 4) == up, finger ? "four downward motions match one 40-pixel drag" :
+                                                     "four quarter notches up match one whole notch");
+        }
+
+        touch.check(wheel(0.75f) == 0, "overscrolling stays at the top");
+        touch.check(wheel(-1) == 1, "one notch leaves the top after overscrolling");
+        touch.check(wheel(-1.25f) == 2, "take the whole row from a larger movement");
+        touch.check(wheel(-0.75f) == 3, "keep the fraction after a whole row");
+        const int bottom = wheel(-SECTION_COUNT);
+        touch.check(bottom > 3 && wheel(-0.75f) == bottom, "overscrolling stays at the bottom");
+        touch.check(wheel(1) == bottom - 1, "one notch leaves the bottom after overscrolling");
+        touch.check(wheel(SECTION_COUNT) == 0, "return to the first command");
+
+        touch.check(wheel(-0.75f) == 0, "leave a fraction before changing page");
+        touch.check(press(SDL_SCANCODE_E, SDLK_E) == CARDS, "change page with a fraction pending");
+        touch.check(wheel(-0.25f) == 0, "changing page drops the fraction");
+        touch.check(wheel(-0.5f) == 0, "leave a fraction before closing");
+        touch.check(press(SDL_SCANCODE_F1, SDLK_F1) == -1, "close F1 with a fraction pending");
+        touch.check(press(SDL_SCANCODE_F1, SDLK_F1) == CARDS, "resume F1 at Cards");
+        touch.check(wheel(-0.25f) == 0, "resuming drops the fraction");
+        touch.check(wheel(-0.5f) == 0, "leave a fraction before opening a pane");
+        ImGuiWindow* arc = GImGui->NavWindow;
+        showSetupSection(CARDS);
+        touch.check(draw() == CARDS && GImGui->NavWindow != arc, "open the selected pane");
+        touch.check(press(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE) == CARDS && GImGui->NavWindow == arc, "return to the arc");
+        touch.check(wheel(-0.25f) == 0, "opening a pane drops the fraction");
+        touch.check(wheel(-0.5f) == 0, "leave a fraction before opening help");
+        press(SDL_SCANCODE_H, SDLK_H);
+        touch.check(modalOpen(optionHelpPopup) && wheel(-1) == 0, "help takes the wheel");
+        press(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE);
+        touch.check(!modalOpen(optionHelpPopup) && wheel(-0.25f) == 0, "opening help drops the fraction");
+        touch.check(wheel(-0.75f) == 1, "the arc counts only fractions since closing help");
+
+        opt::opened(false);
+        resetSearchTestMenu();
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+            if (saved[i]) settingsSet(keys[i], saved[i]->c_str());
+            else settingsUnset(keys[i]);
+        }
+        skin::setUnit(previousUnit);
+    });
+}
+
 void checkPopupWheel() {
     using namespace menu;
     const float previousUnit = skin::unit();
@@ -2157,6 +2472,407 @@ void withMenuGamepad(const char* name, Check check) {
     });
 }
 
+// The SDL backend targets the window with keyboard focus. Apply ImGui's request
+// directly to the hidden dummy window, which cannot take that focus.
+void applySearchTextInput(SDL_Window* window) {
+    if (GImGui->PlatformImeData.WantTextInput) SDL_StartTextInput(window);
+    else SDL_StopTextInput(window);
+}
+
+ImGuiID pressSearchShortcut(SDL_Window* window) {
+    using namespace menu;
+    pushKey(window, SDL_SCANCODE_LCTRL, SDLK_LCTRL, true, SDL_KMOD_LCTRL);
+    pushKey(window, SDL_SCANCODE_F, SDLK_F, true, SDL_KMOD_LCTRL);
+    expect(searchTestMenuFrame(window) == SEARCH, "Ctrl+F selects Search");
+    pushKey(window, SDL_SCANCODE_F, SDLK_F, false, SDL_KMOD_LCTRL);
+    pushKey(window, SDL_SCANCODE_LCTRL, SDLK_LCTRL, false);
+    searchTestMenuFrame(window); // Apply the focus request. The next frame must see the first key.
+    const ImGuiID queryId = searchTestQueryId();
+    expect(queryId && ImGui::GetActiveID() == queryId, "the query takes focus on Ctrl+F release");
+    applySearchTextInput(window);
+    expect(SDL_TextInputActive(window) && !ImGui::GetIO().WantTextInput,
+           "SDL accepts text before ImGui publishes WantTextInput");
+    return queryId;
+}
+
+ImGuiID activateSearchQuery(SDL_Window* window) {
+    using namespace menu;
+    resetSearchTestMenu();
+    opt::query[0] = '\0';
+    searchTestMenuFrame(window);
+    return pressSearchShortcut(window);
+}
+
+void checkSearchReopen() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const char* reopen = settingsGet("menu_reopen");
+        const auto previousReopen = reopen ? std::optional<std::string>(reopen) : std::nullopt;
+        const std::string previousQuery = opt::query;
+        const int previousMatches = opt::matches;
+        const auto previousFirst = opt::firstMatch, previousName = opt::firstNameMatch;
+        auto previousResults = std::move(opt::searchTestMatches);
+        const int previousRow = opt::currentRow;
+        const bool previousChanged = opt::currentChanged;
+        settingsSetInt("menu_reopen", 1);
+        resetSearchTestMenu();
+        opt::query[0] = '\0';
+
+        // Let the SDL backend control text input on its focused window.
+        SDL_ShowWindow(window);
+        SDL_RaiseWindow(window);
+        expect(SDL_GetKeyboardFocus() == window, "Search window has keyboard focus");
+        auto draw = [&] { return searchTestToggleFrame(window); };
+        auto f1 = [&](bool down) {
+            pushKey(window, SDL_SCANCODE_F1, SDLK_F1, down);
+            return draw();
+        };
+        expect(f1(true) != -1, "F1 opens settings for Search");
+        f1(false);
+        pushKey(window, SDL_SCANCODE_LCTRL, SDLK_LCTRL, true, SDL_KMOD_LCTRL);
+        pushKey(window, SDL_SCANCODE_F, SDLK_F, true, SDL_KMOD_LCTRL);
+        expect(draw() == SEARCH, "Ctrl+F opens Search before closing with F1");
+        pushKey(window, SDL_SCANCODE_F, SDLK_F, false, SDL_KMOD_LCTRL);
+        pushKey(window, SDL_SCANCODE_LCTRL, SDLK_LCTRL, false);
+        draw();
+        ImGui::GetIO().AddInputCharactersUTF8("audio");
+        for (int i = 0; i < 4; ++i) draw(); // Let the caret settle after the edit.
+        const ImGuiID queryId = searchTestQueryId();
+        const ImVec2 caret = GImGui->PlatformImeData.InputPos;
+        auto editing = [&] {
+            return queryId && ImGui::GetActiveID() == queryId && ImGui::GetIO().WantTextInput &&
+                   strcmp(opt::query, "audio") == 0;
+        };
+        expect(editing(), "Search is editing audio before closing");
+        expect(SDL_TextInputActive(window), "SDL text input is active before closing Search");
+
+        expect(f1(true) == -1, "F1 closes Search");
+        expect(f1(false) == -1, "Search stays closed on F1 release");
+        expect(!SDL_TextInputActive(window), "SDL text input is off while Search is closed");
+        expect(f1(true) == SEARCH, "F1 restores Search");
+        const ImVec2 restored = GImGui->PlatformImeData.InputPos;
+        expect(editing() && restored.x == caret.x && restored.y == caret.y,
+               "Search restores the active query and unchanged caret");
+        expect(SDL_TextInputActive(window), "SDL text input restarts on the first restored Search frame");
+        f1(false);
+
+        opt::opened(false);
+        resetSearchTestMenu();
+        snprintf(opt::query, sizeof opt::query, "%s", previousQuery.c_str());
+        opt::matches = previousMatches;
+        opt::firstMatch = previousFirst;
+        opt::firstNameMatch = previousName;
+        opt::searchTestMatches = std::move(previousResults);
+        opt::currentRow = previousRow;
+        opt::currentChanged = previousChanged;
+        if (previousReopen) settingsSet("menu_reopen", previousReopen->c_str());
+        else settingsUnset("menu_reopen");
+    });
+}
+
+void checkSearchHeadingReset() {
+    withMenuGamepad("Search heading fixture", [](SDL_Window* window, SDL_Joystick* joystick) {
+        using namespace menu;
+        const char* keys[] = {"menu_mode", "menu_mouse", "text_hold_fast", "pause_minimized"};
+        std::optional<std::string> previous[IM_COUNTOF(keys)];
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+            if (const char* value = settingsGet(keys[i])) previous[i] = value;
+        }
+        const std::string previousQuery = opt::query;
+        const bool previousChangedOnly = opt::changedOnly;
+        const int previousMatches = opt::matches;
+        const auto previousFirst = opt::firstMatch, previousName = opt::firstNameMatch;
+        auto previousResults = std::move(opt::searchTestMatches);
+        const int previousRow = opt::currentRow;
+        const bool previousChanged = opt::currentChanged;
+        settingsSet("menu_mode", "advanced");
+        settingsSetInt("menu_mouse", 1);
+        settingsSetInt("text_hold_fast", 4);
+        settingsSetInt("pause_minimized", 1);
+
+        auto draw = [&] {
+            opt::searchTestMatches.clear();
+            return searchTestMenuFrame(window);
+        };
+        auto press = [&](SDL_Scancode scancode, SDL_Keycode key) {
+            for (bool down : {true, false}) {
+                pushKey(window, scancode, key, down);
+                draw();
+            }
+        };
+        const ImGuiID queryId = activateSearchQuery(window);
+        opt::changedOnly = true;
+        SDL_Event text{};
+        text.type = SDL_EVENT_TEXT_INPUT;
+        text.text.windowID = SDL_GetWindowID(window);
+        text.text.text = "while";
+        expect(SDL_PushEvent(&text), "queue the shared Search word");
+        ImGuiContext& g = *GImGui;
+        expect(draw() == SEARCH && g.ActiveId == queryId && g.IO.WantTextInput, "Search is editing the query");
+        press(SDL_SCANCODE_TAB, SDLK_TAB);
+        applySearchTextInput(window);
+        expect(draw() == SEARCH && !g.IO.WantTextInput && !ImGui::IsAnyItemActive() && !SDL_TextInputActive(window),
+               "Tab finishes editing before the Search resets");
+        const auto& results = opt::searchTestMatches;
+        expect(results.size() == 2 && results[0].section == LANGUAGE && results[0].group == "Text" &&
+                   results[1].section == SYSTEM && results[1].group == "Advanced",
+               "Only changed shows Text followed by System > Advanced");
+
+        ImGuiWindow* pane = g.NavWindow;
+        expect(pane != nullptr, "Search has a navigation window");
+        if (pane) {
+            const ImGuiID language = pane->GetID("language"), system = pane->GetID("system");
+            const ImGuiID hold = ImHashStr("##text_hold_fast", 0, ImHashStr("##rows0", 0, language));
+            const ImGuiID pause = ImHashStr("##pause_minimized", 0, ImHashStr("##rows0", 0, system));
+            const std::string title = std::string(tr(sectionNames[SYSTEM])) + " > " + tr("Advanced");
+            const ImGuiID heading = ImHashStr(title.c_str(), 0, ImHashStr(title.c_str(), 0, system));
+            auto focused = [&](ImGuiID id) { return g.NavWindow == pane && g.NavId == id && g.NavIdIsAlive; };
+            auto center = [&] { return ImGui::WindowRectRelToAbs(pane, pane->NavRectRel[g.NavLayer]).GetCenter(); };
+            auto reset = [&](bool square, int expectedHold, const char* description) {
+                for (bool down : {true, false}) {
+                    if (square) {
+                        expect(SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_WEST, down),
+                               "set Square on the virtual controller");
+                        SDL_UpdateJoysticks();
+                    } else {
+                        pushKey(window, SDL_SCANCODE_DELETE, SDLK_DELETE, down);
+                    }
+                    draw();
+                }
+                expect(settingsInt("text_hold_fast", -1) == expectedHold && settingsInt("pause_minimized", -1) == 1,
+                       description);
+                // Keep both results in Only changed for the next input.
+                settingsSetInt("text_hold_fast", 4);
+                draw();
+            };
+
+            for (int i = 0; i < 4 && !focused(hold); ++i) press(SDL_SCANCODE_DOWN, SDLK_DOWN);
+            expect(focused(hold) && opt::cursorRowChanged(), "the first Search result offers reset");
+            const ImVec2 rowPoint = center();
+            press(SDL_SCANCODE_DOWN, SDLK_DOWN);
+            const ImVec2 headingPoint = center();
+            expect(focused(heading) && g.NavCursorVisible && !opt::cursorRowChanged(),
+                   "the cursor on System > Advanced offers no reset");
+            reset(false, 4, "Delete on the focused heading leaves both settings changed");
+            reset(true, 4, "Square on the focused heading leaves both settings changed");
+            press(SDL_SCANCODE_UP, SDLK_UP);
+            expect(focused(hold) && opt::cursorRowChanged(), "Up returns to the changed text speed result");
+            reset(true, 0, "Square resets only the focused text speed result");
+
+            // Click the label to put the mouse in charge without opening the combo.
+            clickAt(window, ImVec2(pane->WorkRect.Min.x, rowPoint.y), draw);
+            const MenuTouch mouse{window, "Search - "};
+            mouse.pushMotion(headingPoint, {}, 0);
+            draw();
+            expect(!g.NavCursorVisible && g.HoveredId == heading && !opt::cursorRowChanged(),
+                   "the mouse over System > Advanced offers no reset");
+            reset(false, 4, "Delete over the heading leaves both settings changed");
+            mouse.pushMotion(rowPoint, {}, 0);
+            draw();
+            expect(g.HoveredId == hold && opt::cursorRowChanged(), "the mouse over the text speed result offers reset");
+            reset(false, 0, "Delete resets only the hovered text speed result");
+
+            clickAt(window, headingPoint, draw);
+            expect(draw() == SYSTEM && opt::inCategory(SYSTEM) && opt::sectionSubmenu[SYSTEM] == "Advanced",
+                   "clicking the heading opens System > Advanced");
+            expect(draw() == SYSTEM && focused(pause), "the heading jump focuses Pause when minimised");
+        }
+
+        opt::opened(false);
+        snprintf(opt::query, sizeof opt::query, "%s", previousQuery.c_str());
+        opt::changedOnly = previousChangedOnly;
+        opt::matches = previousMatches;
+        opt::firstMatch = previousFirst;
+        opt::firstNameMatch = previousName;
+        opt::searchTestMatches = std::move(previousResults);
+        opt::currentRow = previousRow;
+        opt::currentChanged = previousChanged;
+        for (int i = 0; i < IM_COUNTOF(keys); ++i) {
+            if (previous[i]) settingsSet(keys[i], previous[i]->c_str());
+            else settingsUnset(keys[i]);
+        }
+    });
+}
+
+void checkSearchHeldSquare() {
+    withMenuWindow([](SDL_Window* window) {
+        using namespace menu;
+        const char* keys[] = {"menu_mode", "pause_minimized"};
+        std::optional<std::string> previous[2];
+        for (int i = 0; i < 2; ++i) {
+            if (const char* value = settingsGet(keys[i])) previous[i] = value;
+        }
+        settingsSet("menu_mode", "advanced");
+        settingsSetInt("pause_minimized", 1);
+        auto pause = [] { return settingsInt("pause_minimized", -1); };
+        auto draw = [&] { return searchTestMenuFrame(window); };
+        const ImGuiID queryId = activateSearchQuery(window);
+        SDL_Event text{};
+        text.type = SDL_EVENT_TEXT_INPUT;
+        text.text.windowID = SDL_GetWindowID(window);
+        text.text.text = "pause_minimi";
+        expect(SDL_PushEvent(&text), "queue the Search prefix");
+        expect(draw() == SEARCH && ImGui::GetActiveID() == queryId && ImGui::GetIO().WantTextInput &&
+                   strcmp(opt::query, "pause_minimi") == 0 && pause() == 1,
+               "Search is editing pause_minimi with Pause when minimised on");
+
+        // One event pump. ImGui can process the text and Return on separate frames.
+        pushKey(window, SDL_SCANCODE_Z, SDLK_Z, true);
+        text.text.text = "z";
+        expect(SDL_PushEvent(&text), "queue z with Z down");
+        pushKey(window, SDL_SCANCODE_RETURN, SDLK_RETURN, true);
+        pushKey(window, SDL_SCANCODE_RETURN, SDLK_RETURN, false);
+        bool unchanged = true;
+        int section = SEARCH;
+        for (int i = 0; i < 5; ++i) {
+            section = draw();
+            unchanged &= pause() == 1;
+        }
+        applySearchTextInput(window);
+        const char* category = opt::submenuTitle(SYSTEM);
+        expect(strcmp(opt::query, "pause_minimiz") == 0 && !ImGui::GetIO().WantTextInput &&
+                   section == SYSTEM && category && strcmp(category, tr("Advanced")) == 0,
+               "Return opens System > Advanced for pause_minimiz and ends editing");
+        auto focused = [] {
+            ImGuiContext& g = *GImGui;
+            if (!g.NavWindow || !g.NavIdIsAlive) return false;
+            const ImGuiID table = ImHashStr("##rows0", 0, g.NavWindow->GetID("system"));
+            return g.NavId == ImHashStr("##pause_minimized", 0, table);
+        };
+        expect(focused(), "Search focuses the Pause when minimised control");
+        for (int i = 0; i < 4; ++i) {
+            unchanged &= draw() == SYSTEM && focused() && pause() == 1;
+        }
+        expect(unchanged, "held typing Z leaves Pause when minimised on through the jump and four focused frames");
+        pushKey(window, SDL_SCANCODE_Z, SDLK_Z, false);
+        const bool releasedOn = draw() == SYSTEM && focused() && pause() == 1;
+        expect(releasedOn, "releasing typing Z leaves Pause when minimised on");
+        pushKey(window, SDL_SCANCODE_Z, SDLK_Z, true);
+        expect(draw() == SYSTEM && focused() && releasedOn && pause() == 0,
+               "the first fresh Z resets Pause when minimised from on to off");
+        pushKey(window, SDL_SCANCODE_Z, SDLK_Z, false);
+        draw();
+
+        opt::query[0] = '\0';
+        opt::opened(false);
+        resetSearchTestMenu();
+        for (int i = 0; i < 2; ++i) {
+            if (previous[i]) settingsSet(keys[i], previous[i]->c_str());
+            else settingsUnset(keys[i]);
+        }
+    });
+}
+
+void checkSearchHeldR1() {
+    withMenuGamepad("Search R1 fixture", [](SDL_Window* window, SDL_Joystick* joystick) {
+        using namespace menu;
+        auto draw = [&] { return searchTestMenuFrame(window); };
+        const auto* r1 = ImGui::GetKeyData(ImGuiKey_GamepadR1);
+        draw();
+        pushKey(window, SDL_SCANCODE_E, SDLK_E, true);
+        expect(draw() == CARDS && r1->Down, "E holds R1 before Search");
+        pressSearchShortcut(window);
+        expect(draw() == SEARCH && ImGui::GetIO().WantTextInput && !r1->Down,
+               "starting text capture releases the held R1 in ImGui");
+        pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, true);
+        draw();
+        pushKey(window, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, false);
+        draw();
+        applySearchTextInput(window);
+        expect(draw() == SEARCH && !ImGui::GetIO().WantTextInput && !r1->Down,
+               "ending text capture with E held leaves R1 up in ImGui");
+        pushKey(window, SDL_SCANCODE_E, SDLK_E, true, SDL_KMOD_NONE, true);
+        expect(draw() == SEARCH && !r1->Down, "a repeated E after editing cannot press R1");
+
+        auto shoulder = [&](bool down) {
+            expect(SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, down),
+                   "set controller R1 with E still held");
+            SDL_UpdateJoysticks();
+            return draw();
+        };
+        expect(shoulder(true) == PRESETS && ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false),
+               "controller R1 selects Presets with E still held");
+        expect(shoulder(false) == PRESETS && !r1->Down, "controller R1 releases with E still held");
+        pushKey(window, SDL_SCANCODE_E, SDLK_E, false);
+        draw();
+        opt::opened(false);
+    });
+}
+
+void checkSearchFirstLetter(SDL_Scancode scancode, SDL_Keycode key, const char* letter) {
+    withMenuWindow([&](SDL_Window* window) {
+        using namespace menu;
+        const std::string label = std::string("First ") + letter + " in Search ";
+        auto check = [&](bool ok, const char* what) { expect(ok, (label + what).c_str()); };
+        const ImGuiID queryId = activateSearchQuery(window);
+        pushKey(window, scancode, key, true);
+        SDL_Event text{};
+        text.type = SDL_EVENT_TEXT_INPUT;
+        text.text.windowID = SDL_GetWindowID(window);
+        text.text.text = letter;
+        expect(SDL_PushEvent(&text), "queue the first letter with its keydown");
+
+        // ImGui can defer a gamepad press until after the text, then its release to another frame.
+        bool active = true, jumped = false, confirm = false, cancel = false;
+        auto draw = [&] {
+            const int section = searchTestMenuFrame(window);
+            active &= ImGui::GetActiveID() == queryId;
+            jumped |= section != SEARCH || opt::jump.pending;
+            confirm |= ImGui::GetKeyData(ImGuiKey_GamepadFaceDown)->Down;
+            cancel |= ImGui::GetKeyData(ImGuiKey_GamepadFaceRight)->Down;
+        };
+        draw();
+        check(strcmp(opt::query, letter) == 0, "appears on the keydown frame");
+        pushKey(window, scancode, key, false);
+        draw();
+        for (int i = 0; i < 3 && GImGui->InputEventsQueue.Size; ++i) draw();
+        check(GImGui->InputEventsQueue.empty(), "drains the input queue");
+        check(strcmp(opt::query, letter) == 0, "remains in the query");
+        check(active, "keeps the query active");
+        check(!jumped, "opens no result");
+        check(!confirm, "sends no confirm");
+        check(!cancel, "sends no cancel");
+        opt::opened(false);
+        resetSearchTestMenu();
+    });
+}
+
+void checkSearchFirstLetters() {
+    checkSearchFirstLetter(SDL_SCANCODE_X, SDLK_X, "x");
+    checkSearchFirstLetter(SDL_SCANCODE_C, SDLK_C, "c");
+    withMenuGamepad("Search fixture", [](SDL_Window* window, SDL_Joystick* joystick) {
+        using namespace menu;
+        const ImGuiID queryId = activateSearchQuery(window);
+        const bool circleConfirms = padJapaneseControls();
+        const auto back = circleConfirms ? SDL_GAMEPAD_BUTTON_SOUTH : SDL_GAMEPAD_BUTTON_EAST;
+        for (bool down : {true, false}) {
+            expect(SDL_SetJoystickVirtualButton(joystick, back, down), "set controller Back while editing");
+            SDL_UpdateJoysticks();
+            searchTestMenuFrame(window);
+            expect(ImGui::GetKeyData(ImGuiKey_GamepadFaceRight)->Down == down && ImGui::GetActiveID() != queryId,
+                   "controller Back cancels editing on the first input frame");
+        }
+        applySearchTextInput(window);
+        expect(!ImGui::GetIO().WantTextInput && !SDL_TextInputActive(window), "text capture ends after controller Back");
+
+        // Back to the commands, then reopen Search with the default keyboard bindings.
+        for (bool confirm : {false, true}) {
+            const bool cross = confirm != circleConfirms;
+            const auto scancode = cross ? SDL_SCANCODE_X : SDL_SCANCODE_C;
+            const auto key = cross ? SDLK_X : SDLK_C;
+            pushKey(window, scancode, key, true);
+            searchTestMenuFrame(window);
+            expect(ImGui::IsKeyPressed(confirm ? ImGuiKey_GamepadFaceDown : ImGuiKey_GamepadFaceRight, false),
+                   cross ? "X sends its mapped button outside editing" : "C sends its mapped button outside editing");
+            pushKey(window, scancode, key, false);
+            searchTestMenuFrame(window);
+        }
+        expect(enteredSection() && searchTestQueryId() == queryId,
+               "keyboard confirm reopens Search after keyboard cancel");
+        opt::opened(false);
+    });
+}
+
 void checkHeldBackAfterReset() {
     withMenuGamepad("Reset fixture", [](SDL_Window* window, SDL_Joystick* joystick) {
         using namespace menu;
@@ -2509,6 +3225,18 @@ struct RecommendedCombo {
 };
 
 RecommendedCombo* recommendedCombo;
+
+struct SubtitleCombo {
+    const char* pick = nullptr;
+    bool open = false;
+    bool enabled = false;
+    int rows = 0;
+    std::string preview;
+    std::vector<std::string> items, selected;
+};
+
+SubtitleCombo* subtitleCombo;
+bool captionTextHidden; // As in a build without the caption tracks: Off can then be the row's only item.
 
 struct ProfileCombo {
     std::string preview;
@@ -3095,6 +3823,174 @@ void checkRecommendedUnloaded() {
     expect(SDL_RemovePath(file.c_str()) && SDL_RemovePath(folder.c_str()), "remove the Recommended fixture folder");
     drawShaderRows(); // The rows read the earlier folder again and leave the movies' chain chosen, as before.
 }
+
+SubtitleCombo drawSubtitles(const char* pick = nullptr) {
+    using namespace menu;
+    SubtitleCombo combo;
+    combo.pick = pick;
+    subtitleCombo = &combo;
+    ImGui::NewFrame();
+    ImGui::SetNextWindowSize(ImVec2(800, 650));
+    ImGui::Begin("Visible subtitle setting");
+    opt::beginPage("subtitle-test", LANGUAGE);
+    subtitleTrackRow();
+    opt::endPage();
+    ImGui::End();
+    ImGui::EndFrame();
+    subtitleCombo = nullptr;
+    return combo;
+}
+
+// The least the port reads as a US Disc 1: a volume whose SYSTEM.CNF names the executable, the disc's identity, its
+// file and directory tables, and one movie of one sector filled with `picture`. Every byte is made here.
+bool writeMovieImage(const std::string& path, unsigned char picture) {
+    enum { VOLUME = 16, ROOT = 17, CNF = 18, IDENTITY = 23, FILES = 24, DIRECTORIES = 40, MOVIE = 41, SECTORS = 44 };
+    std::vector<unsigned char> image(SECTORS * CD_RAW_SECTOR);
+    for (int lba = 0; lba < SECTORS; ++lba) discWriteHeader(image.data() + lba * CD_RAW_SECTOR, lba, 2);
+    const auto user = [&](int lba) { return image.data() + lba * CD_RAW_SECTOR + 24; };
+    const auto put = [](unsigned char* at, unsigned value, int bytes) {
+        for (int i = 0; i < bytes; ++i) at[i] = (unsigned char)(value >> (8 * i));
+    };
+    const std::string name = "SYSTEM.CNF;1", boot = "BOOT=cdrom:\\SLUS_006.64;1\r\n", identity = "DS01_XENOGEARS";
+    memcpy(user(VOLUME), "\1CD001", 6);
+    put(user(VOLUME) + 158, ROOT, 4);
+    put(user(VOLUME) + 166, 2048, 4);
+    put(user(ROOT), 46, 1);
+    put(user(ROOT) + 2, CNF, 4);
+    put(user(ROOT) + 10, (unsigned)boot.size(), 4);
+    put(user(ROOT) + 32, (unsigned)name.size(), 1);
+    memcpy(user(ROOT) + 33, name.data(), name.size());
+    memcpy(user(CNF), boot.data(), boot.size());
+    memcpy(user(IDENTITY), identity.data(), identity.size());
+    put(user(FILES) + 3, (unsigned)-1, 4); // The movie directory's header: minus its clip count.
+    put(user(FILES) + 7, MOVIE, 3);
+    put(user(FILES) + 10, 2336, 4);
+    put(user(FILES) + 14, 0xFFFFFF, 3); // The table's end.
+    for (int i = 0; i < 61; ++i) put(user(DIRECTORIES) + 2 * i, 1, 2); // The last is the disc's number.
+    memset(user(MOVIE), picture, 2048);
+    std::ofstream out(path, std::ios::binary);
+    out.write((const char*)image.data(), (std::streamsize)image.size());
+    out.close();
+    return !out.fail();
+}
+
+// After Off there are no captions and both discs' movies are the disc's own, whatever the row showed.
+void checkSubtitlesOff() {
+    std::vector<std::pair<const char*, std::optional<std::string>>> saved;
+    for (const char* key : {"cutscene_subtitles", "cutscene_sound_captions", "movie_video", "movie_image1", "movie_image2",
+                            "text_dialogue", "text_battle", "text_menus", "text_names", "text_battle_pictures",
+                            "text_menus_pictures", "text_image1", "text_image2", "text_library_0_name",
+                            "text_library_0_disc1", "text_library_0_disc2"}) {
+        const char* value = settingsGet(key);
+        saved.emplace_back(key, value ? std::optional<std::string>(value) : std::nullopt);
+    }
+    int sources[GT_CATEGORIES], pictures[GT_CATEGORIES];
+    std::string textPacks[GT_CATEGORIES];
+    for (int c = 0; c < GT_CATEGORIES; ++c) {
+        sources[c] = gameTextSource(c);
+        textPacks[c] = gameTextPack(c);
+        pictures[c] = gameTextPictures(c);
+    }
+    const auto original = [] { return movieVideoSource(1) == nullptr && movieVideoSource(2) == nullptr; };
+
+    for (bool offOnly : {false, true}) {
+        captionTextHidden = offOnly;
+        const size_t items = offOnly ? 1 : 3;
+        const auto check = [&](bool ok, const char* what) {
+            const std::string description = std::string(offOnly ? "##subtitles with Off alone: " : "##subtitles: ") + what;
+            expect(ok, description.c_str());
+        };
+
+        settingsSet("cutscene_subtitles", "0");
+        movieVideoSetImages("ui-search-unlisted-1", "ui-search-unlisted-2");
+        const unsigned revision = settingsRevision();
+        SubtitleCombo shown = drawSubtitles();
+        check(shown.rows == 1 && shown.preview == "Off", "previews Off while an image not listed supplies the movies");
+        check(shown.enabled && shown.items.size() == items && shown.selected == std::vector<std::string>{"Off"},
+              "is enabled while an image not listed supplies the movies");
+        check(settingsRevision() == revision && movieVideoSource(1) && movieVideoSource(2), "drawing it writes nothing");
+        drawSubtitles("Off");
+        check(original(), "Off takes the movies from an image not listed back to the disc's");
+
+        settingsSet("cutscene_subtitles", "5");
+        movieVideoSetMode(MOVIE_VIDEO_ORIGINAL);
+        shown = drawSubtitles();
+        check(shown.preview == "Off" && shown.enabled, "previews Off, enabled, for a pack's track without its pack");
+        drawSubtitles("Off");
+        check(settingsInt("cutscene_subtitles", -1) == 0, "Off clears a pack's track without its pack");
+
+        settingsSet("cutscene_subtitles", "5");
+        movieVideoSetImages("ui-search-unlisted-1", "");
+        drawSubtitles("Off");
+        check(regionalSubtitlesEnabled() == 0 && original(), "one Off clears that track and the image's movies under it");
+
+        settingsSet("cutscene_subtitles", "0");
+        movieVideoSetMode(MOVIE_VIDEO_ORIGINAL);
+        check(drawSubtitles().enabled == !offOnly, "with nothing for Off to do, is enabled only for its other items");
+    }
+    captionTextHidden = false;
+
+    // The running disc in a folder of its own: the search for its Disc 2 stays inside the fixture.
+    const std::string folder = "build/ui-search-movies-" + std::to_string(SDL_GetTicksNS());
+    const std::string running = folder + "/drive/running.bin", translated = folder + "/translated.bin";
+    std::error_code error;
+    expect(std::filesystem::create_directories(folder + "/drive", error) && writeMovieImage(running, 1) &&
+               writeMovieImage(translated, 2),
+           "create the subtitled movie fixture");
+    const std::string previousDisc = cdSwapPath(0) ? cdSwapPath(0) : "";
+    cdSwapInit(running.c_str());
+    char message[256] = "";
+    const auto useTranslation = [&] {
+        return menu::gameTextUseTranslation("Movie fixture", translated.c_str(), "", message, sizeof message);
+    };
+    const bool used = useTranslation();
+    int differ = movieVideoProbe(translated.c_str()); // Compared on a thread of its own.
+    for (int wait = 0; wait < 1000 && differ < 0; ++wait) {
+        SDL_Delay(10);
+        differ = movieVideoProbe(translated.c_str());
+    }
+    expect(used && differ == 1, "the fixture translation is in use and its movies are not the running disc's");
+
+    constexpr char inPicture[] = "Movie fixture (in the picture)";
+    for (bool picked : {false, true}) {
+        const auto check = [&](bool ok, const char* what) {
+            const std::string description = std::string(picked ? "##subtitles, translation picked in the row: "
+                                                               : "##subtitles, translation as the text image: ") + what;
+            expect(ok, description.c_str());
+        };
+        if (picked) {
+            gameTextSetLanguage(GT_SOURCE_DISC, nullptr);
+            drawSubtitles(inPicture);
+        }
+        const std::string source = movieVideoSource(1) ? movieVideoSource(1) : "";
+        check(drawSubtitles().preview == inPicture && source == translated, "previews it, its movies in use");
+        drawSubtitles("US dialogue");
+        const unsigned revision = settingsRevision();
+        check(drawSubtitles("US dialogue").preview == "US dialogue" && regionalSubtitlesEnabled() == 1,
+              "US dialogue turns the captions on");
+        check(settingsRevision() == revision, "US dialogue picked again writes nothing");
+        drawSubtitles("Off");
+        check(regionalSubtitlesEnabled() == 0 && original(), "one Off after US dialogue gives the disc's own movies");
+        check(drawSubtitles().preview == "Off", "previews Off afterwards");
+    }
+    drawSubtitles(inPicture);
+    drawSubtitles("Off");
+    expect(regionalSubtitlesEnabled() == 0 && original(), "##subtitles: Off straight after a translation's movies");
+
+    useTranslation(); // The menu then reads its saved translations again when it next draws them.
+    cdSwapInit(previousDisc.c_str());
+    for (int c = 0; c < GT_CATEGORIES; ++c) {
+        gameTextSetSource(c, sources[c], textPacks[c].c_str());
+        gameTextSetPictures(c, pictures[c]);
+    }
+    for (const auto& [key, value] : saved) {
+        if (value) settingsSet(key, value->c_str());
+        else settingsUnset(key);
+    }
+    gameTextImageChanged();
+    std::filesystem::remove_all(folder, error);
+    expect(!error && !std::filesystem::exists(folder), "remove the subtitled movie fixture");
+}
 #endif
 
 void checkCategoryStepping() {
@@ -3474,8 +4370,13 @@ extern "C" char* __wrap_enginePackDir(const char*, char* out, unsigned long size
     return out;
 }
 
+extern "C" int __real_regionalCaptionsAvailable();
+extern "C" int __wrap_regionalCaptionsAvailable() {
+    return captionTextHidden ? 0 : __real_regionalCaptionsAvailable();
+}
+
 // Wrap the C++ skin entry points by their Linux linker symbols. Only the
-// scripted Movie shader combo bypasses the real widgets. The profile probe
+// scripted Movie shader and Subtitles combos bypass the real widgets. The profile probe
 // records labels and positions so it can click the real widgets. The
 // Recommended probe records its row's preview.
 extern "C" bool __real__ZN4skin10beginComboEPKcS1_if(const char*, const char*, ImGuiComboFlags, float);
@@ -3493,6 +4394,13 @@ extern "C" bool __wrap__ZN4skin10beginComboEPKcS1_if(const char* id, const char*
         ++recommendedCombo->rows;
         recommendedCombo->preview = preview;
     }
+    if (subtitleCombo && strcmp(id, "##subtitles") == 0) {
+        ++subtitleCombo->rows;
+        subtitleCombo->preview = preview;
+        subtitleCombo->enabled = (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) == 0;
+        subtitleCombo->open = subtitleCombo->enabled; // As the real one: disabled, it does not open.
+        return subtitleCombo->open;
+    }
     if (!movieCombo || strcmp(id, "##movie_shader") != 0)
         return __real__ZN4skin10beginComboEPKcS1_if(id, preview, flags, width);
     ++movieCombo->rows;
@@ -3508,6 +4416,11 @@ extern "C" bool __wrap__ZN4skin9comboItemEPKcb(const char* label, bool selected)
         profileCombo->items.emplace_back(label, GImGui->LastItemData.Rect.GetCenter());
         return pressed;
     }
+    if (subtitleCombo && subtitleCombo->open) {
+        subtitleCombo->items.push_back(label);
+        if (selected) subtitleCombo->selected.push_back(label);
+        return subtitleCombo->pick && strcmp(label, subtitleCombo->pick) == 0;
+    }
     if (!movieCombo || !movieCombo->open) return __real__ZN4skin9comboItemEPKcb(label, selected);
     if (selected) {
         ++movieCombo->selectedItems;
@@ -3519,7 +4432,8 @@ extern "C" bool __wrap__ZN4skin9comboItemEPKcb(const char* label, bool selected)
 extern "C" void __real__ZN4skin8endComboEv();
 extern "C" void __wrap__ZN4skin8endComboEv() {
     observingProfileItems = false;
-    if (movieCombo && movieCombo->open) movieCombo->open = false;
+    if (subtitleCombo && subtitleCombo->open) subtitleCombo->open = false;
+    else if (movieCombo && movieCombo->open) movieCombo->open = false;
     else __real__ZN4skin8endComboEv();
 }
 #endif
@@ -3751,6 +4665,7 @@ int main(int argc, char** argv) {
         checkBrowseFromRelativeFolder();
         checkSingleSaveBrowse();
         checkFailedDialog();
+        checkCardPickByName();
         checkBrowseDotParts();
         checkHeldBackAfterReset();
         checkEnterRepeatsAfterBind();
@@ -3759,6 +4674,7 @@ int main(int argc, char** argv) {
         checkGameplayMouseAfterMenu();
         checkTouchAfterExtras();
         checkTouchScroll();
+        checkArcWheel();
         checkPopupWheel();
         checkTouchAfterLifecycle();
         checkExtrasReopenKeys();
@@ -3775,12 +4691,18 @@ int main(int argc, char** argv) {
         checkCategoryHeaderBackRestoresTile();
         checkCategorySwitchResetsPane();
         checkSearchShortcuts();
+        checkSearchFirstLetters();
+        checkSearchHeldSquare();
+        checkSearchHeldR1();
+        checkSearchHeadingReset();
+        checkSearchReopen();
         checkSearch();
     }
     // Run after Search so the scripted settings and shader state cannot affect its probes.
     checkMovieShader();
     checkPresetLists();
     checkRecommendedUnloaded();
+    checkSubtitlesOff();
     if (!movieOnly) checkMenuReopen();
 #else
     (void)argc;
@@ -3790,6 +4712,7 @@ int main(int argc, char** argv) {
     checkBrowseFromRelativeFolder();
     checkSingleSaveBrowse();
     checkFailedDialog();
+    checkCardPickByName();
     checkBrowseDotParts();
     checkHeldBackAfterReset();
     checkEnterRepeatsAfterBind();
@@ -3798,6 +4721,7 @@ int main(int argc, char** argv) {
     checkGameplayMouseAfterMenu();
     checkTouchAfterExtras();
     checkTouchScroll();
+    checkArcWheel();
     checkPopupWheel();
     checkTouchAfterLifecycle();
     checkExtrasReopenKeys();
@@ -3813,6 +4737,11 @@ int main(int argc, char** argv) {
     checkCategoryHeaderBackRestoresTile();
     checkCategorySwitchResetsPane();
     checkSearchShortcuts();
+    checkSearchFirstLetters();
+    checkSearchHeldSquare();
+    checkSearchHeldR1();
+    checkSearchHeadingReset();
+    checkSearchReopen();
     checkSearch();
     checkMenuReopen();
 #endif

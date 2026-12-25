@@ -53,8 +53,11 @@ layout(set = 0, binding = 6, rgba16f) uniform image2D temp2;   // r: the near ra
 layout(set = 0, binding = 7) uniform sampler2D farBlurred;
 layout(set = 0, binding = 8) uniform sampler2D nearBlurred;
 // Bokeh (xg-rgcf.5.27): the highlights' sources (pass 0: rgb the light a source gives each pixel of its disc, a
-// the disc's radius in layer pixels), then the discs' light (pass 7).
+// the disc's radius in layer pixels), then the discs' light (pass 7). NO_BOKEH leaves out all of bokeh's code: only
+// port/tests.d/scene_effects_offtest.cmake builds with it, what bokeh at Off is compared with.
+#ifndef NO_BOKEH
 layout(set = 0, binding = 9, rgba16f) uniform image2D bokeh;
+#endif
 
 layout(push_constant) uniform Dof {
     int pass;
@@ -73,7 +76,9 @@ layout(push_constant) uniform Dof {
     int tilt;      // the tilt-shift (xg-rgcf.5.14): its radius at the edges in 16ths of a PS1 pixel | the PS1 rows the display shows, from the layers' top << 16 (and all their columns); 0: none
     ivec2 ditherOrigin; // scene_color.glsl
     int scale;     // the layers' pixels per PS1 pixel
+#ifndef NO_BOKEH // (what follows is aligned to 8 bytes: its place is the same without this)
     float bokeh;   // bokeh's strength (0: none)
+#endif
 #ifdef PAIR_COMPOSITE
     ivec2 otherOrigin;
     ivec2 otherSize;
@@ -141,6 +146,7 @@ ivec2 inside(ivec2 t) { return clamp(t, ivec2(0), pc.work - 1); }
 // picture is itself blurred. The disc is made in two passes on the layers' grid: every source summed along one
 // side of the hexagon, then those sums along the other two (three rhombi make the hexagon; a source's light is
 // divided among the 3 (r + 1)^2 pixels they hold).
+#ifndef NO_BOKEH
 const float BOKEH_FROM = 0.80, BOKEH_AROUND = 5.0, BOKEH_OVER = 0.10, BOKEH_CLEAR = 0.20;
 const float BOKEH_LEAST = 0.5, BOKEH_DISC = 2.0;
 const int BOKEH_TAPS = 40;
@@ -149,9 +155,11 @@ const vec2 BOKEH_UP = vec2(0.0, -1.0), BOKEH_RIGHT = vec2(0.8660254, 0.5), BOKEH
 int bokehReach() {
     return min(int(ceil(BOKEH_DISC * max(pc.radius, tiltMost()) * float(pc.scale))), BOKEH_TAPS);
 }
+#endif
 
 int nearTaps() { return min(int(ceil(pc.radius * float(pc.scale))) + 1, MAX_TAPS); }
 
+#ifndef NO_BOKEH
 // The sum of image `from` (0 the sources, 1 temp, 2 temp2) from t against `way`, each sample as far as its own
 // radius reaches; a: the samples' mean radius, by their light.
 vec4 bokehAlong(int from, ivec2 t, vec2 way, int first) {
@@ -196,6 +204,7 @@ vec3 bokehAt(vec2 at) {
     return mix(mix(imageLoad(bokeh, i).rgb, imageLoad(bokeh, inside(i + ivec2(1, 0))).rgb, w.x),
                mix(imageLoad(bokeh, inside(i + ivec2(0, 1))).rgb, imageLoad(bokeh, inside(i + ivec2(1, 1))).rgb, w.x), w.y);
 }
+#endif
 
 void prefilter(ivec2 t) {
     vec4 far = vec4(0.0), near = vec4(0.0);
@@ -214,6 +223,7 @@ void prefilter(ivec2 t) {
         vec3 c = light(imageLoad(color, pc.origin + l).r);
         uint z = imageLoad(depth, l).r;
         float a = amount(z, (vec2(l) + 0.5) / float(pc.n)) * float(pc.scale);
+#ifndef NO_BOKEH
         if (pc.bokeh > 0.0 && (z == DEPTH_FAR || (z & DEPTH_FIGURE) == 0u)) {
             float peak = sqrt(max(c.r, max(c.g, c.b)));
             float k = smoothstep(BOKEH_FROM, 1.0, peak) * clamp(abs(a) / (BOKEH_LEAST * float(pc.scale)) - 1.0, 0.0, 1.0);
@@ -222,6 +232,7 @@ void prefilter(ivec2 t) {
             sourceWeight += k;
             sourcePeak = max(sourcePeak, peak * sign(k));
         }
+#endif
         // A sample belongs wholly to a layer once its radius is a layer pixel.
         float wf = clamp(a, 0.0, 1.0), wn = clamp(-a, 0.0, 1.0);
         far += vec4(c, 1.0) * wf;
@@ -234,6 +245,7 @@ void prefilter(ivec2 t) {
     int sources = (far.a > 0.0 ? FAR_LAYER : 0) | (near.a > 0.0 ? NEAR_LAYER : 0);
     imageStore(farLayer, t, far / count);
     imageStore(nearLayer, t, near / count);
+#ifndef NO_BOKEH
     if (pc.bokeh > 0.0) {
         vec4 lit = vec4(0.0);
         if (sourceWeight > 0.0) {
@@ -266,6 +278,7 @@ void prefilter(ivec2 t) {
             discRadius = lit.a;
         }
     }
+#endif
     imageStore(amounts, t, vec4(far.a > 0.0 ? farRadius / far.a : 0.0, near.a > 0.0 ? nearRadius / near.a : 0.0, sources, discRadius));
 }
 
@@ -289,7 +302,11 @@ void tileSpread(ivec2 t, ivec2 tiles) {
     // A far gather outside the far layer reaches only 1.5 pixels.
     // Near spreads once per axis.
     int near = tileReach(nearTaps());
+#ifndef NO_BOKEH
     int reach = pc.bokeh > 0.0 ? bokehReach() : 0;
+#else
+    int reach = 0;
+#endif
     // Up followed by either diagonal, or right followed by left.
     // The diagonals oppose in x and each adds at most ceil(reach/2)
     // in y. Include the composite's bilinear neighbour as well.
@@ -398,8 +415,10 @@ uint compositeWord(ivec2 p, vec2 at, uint word, uint raw) {
         else if (mixNear <= 0.0) return word;
     }
     if (mixNear > 0.0) c = mix(c, near.rgb / near.a, mixNear);
+#ifndef NO_BOKEH
     if ((bits & BOKEH_DISC_LIGHT) != 0)
         c += clamp(pc.bokeh * bokehAt(at), 0.0, 1.0) * clamp(max(a, 0.0) + mixNear, 0.0, 1.0) * (1.0 - clamp(c, 0.0, 1.0));
+#endif
     uvec3 o = uvec3(clamp(sqrt(max(c, 0.0)), 0.0, 1.0) * 255.0 + 0.5);
     uint packed = o.r | o.g << 8 | o.b << 16;
     if (packed == (word & 0xFFFFFFu)) return word; // unchanged: as drawn, in every colour mode
@@ -468,7 +487,9 @@ void main() {
     else if (pass == 2) farBlur(t, ivec2(0, 1), true);
     else if (pass == 3) nearBlur(t, ivec2(1, 0), false);
     else if (pass == 4) nearBlur(t, ivec2(0, 1), true);
+#ifndef NO_BOKEH
     else if (pass == 6) bokehFirst(t);
     else bokehSecond(t);
+#endif
 #endif
 }

@@ -525,13 +525,17 @@ void browserDone(const char* path) {
 
 // Ask for a file for the field `tag`; browsed() hands it over when chosen.
 // Open: the menu's browser; save (a name to give): the desktop's dialog.
-void browse(int tag, bool save, const SDL_DialogFileFilter* filters, int count, const char* start) {
-    if (!beginDialog(tag)) return;
+// False when none began: another is open, or this field's answer still waits.
+bool browse(int tag, bool save, const SDL_DialogFileFilter* filters, int count, const char* start) {
+    if (!beginDialog(tag)) return false;
     if (save) {
+#ifndef XG_UI_SEARCH_TEST // (there searchTestDialogAnswers ends it: no desktop dialog opens)
         SDL_ShowSaveFileDialog(dialogDone, NULL, window(), filters, count, start);
+#endif
     } else {
         openBrowser(tag, true, filters, count, start);
     }
+    return true;
 }
 
 void browseFolder(int tag, const char* start) {
@@ -746,12 +750,13 @@ bool folderField(const char* id, char* buf, size_t size, int tag, const char* us
     return go;
 }
 
-// A folder field's text as the player edits it, taken again from the module whenever the module's
-// folder changes by another way (F1 > Diagnostics' pack libraries, a Disable or None button): the
-// field never shows, and its Use never applies again, a folder that is no longer set (xg-89ft.37).
-struct FolderText {
-    char text[3072] = "";
-    std::string taken; // the module's folder when text was last taken from it
+// A path field's text as the player edits it, taken again from the module whenever the module's
+// path changes by another way (F1 > Diagnostics' pack libraries, a Disable or None button): the
+// field never shows, and its Use never applies again, a path that is no longer set (xg-89ft.37).
+template <size_t N>
+struct PathText {
+    char text[N] = "";
+    std::string taken; // the module's path when text was last taken from it
     bool loaded = false;
     char* sync(const char* now) {
         if (now == nullptr) now = "";
@@ -763,6 +768,7 @@ struct FolderText {
         return text;
     }
 };
+using FolderText = PathText<3072>;
 
 #ifdef XG_UI_SEARCH_TEST
 struct FieldFilters {
@@ -772,9 +778,24 @@ struct FieldFilters {
 std::map<int, FieldFilters> searchTestFilters; // by tag: what each path field last drawn gives its Browse
 #endif
 
+} // namespace
+
+// A field's path made whole, so that it is found again from another start folder. "none", a path
+// cdSetupPath refuses and one too long for the field stay as typed.
+void makeWhole(char* buf, size_t size) {
+    if (strcmp(buf, "none") == 0) return;
+#ifdef _WIN32
+    if (buf[0] == '/' && separator(buf[1])) return; // (as wholePath)
+#endif
+    char whole[4096];
+    if (cdSetupPath(buf, whole, sizeof whole) && strlen(whole) < size) memcpy(buf, whole, strlen(whole) + 1);
+}
+
+namespace {
+
 // A path to type (keyboard) or pick (Browse: SDL's file dialog), and a button
 // that uses it. True when it is to be used: the button, a pick, or (enterUses)
-// Enter in the field.
+// Enter in the field. A typed one is then whole.
 bool pathField(const char* id, char* buf, size_t size, int tag, bool save, const SDL_DialogFileFilter* filters,
                int count, const char* use, bool enterUses = true, bool wide = false) {
     if (opt::indexing()) return false;
@@ -794,7 +815,8 @@ bool pathField(const char* id, char* buf, size_t size, int tag, bool save, const
     ImGui::EndDisabled();
     ImGui::SameLine();
     go |= ImGui::Button(tr(use));
-    go |= browsed(tag, buf, size);
+    if (go) makeWhole(buf, size);
+    go |= browsed(tag, buf, size); // (whole already)
     dialogFailureLine(tag);
     ImGui::PopID();
     return go && buf[0] != '\0';
@@ -1744,9 +1766,8 @@ void packsSection() {
 
 // ---- Audio ------------------------------------------------------------------------------------
 
-char japanesePaths[2][4096];
-bool japanesePathsLoaded;
-Message regionalMsg;
+PathText<4096> japanesePaths[2];
+Message regionalMsg[2]; // each disc's, in its own row
 const SDL_DialogFileFilter japaneseFilters[] = {{"Japanese Xenogears discs", "cue;bin;iso;img;chd;pbp"},
                                                 {"All files", "*"}};
 
@@ -1779,11 +1800,6 @@ void japaneseDiscsNote(bool on, bool disc1, bool disc2) {
 }
 
 void audioSection() {
-    if (!japanesePathsLoaded) {
-        for (int disc = 1; disc <= 2; ++disc)
-            snprintf(japanesePaths[disc-1], sizeof japanesePaths[0], "%s", regionalSourcePath(disc));
-        japanesePathsLoaded = true;
-    }
     opt::beginPage("audio", AUDIO);
     opt::categories(); // its groups listed, one opened at a time
     opt::group(N_("Sound"));
@@ -1843,15 +1859,17 @@ void audioSection() {
     for (int disc = 1; disc <= 2; ++disc) {
         if (!opt::settingRow(disc == 1 ? "japanese_disc1" : "japanese_disc2")) continue;
         ImGui::PushID(disc);
-        if (pathField("japanese-image", japanesePaths[disc-1], sizeof japanesePaths[0], 60+disc,
+        char* path = japanesePaths[disc-1].sync(regionalSourcePath(disc));
+        if (pathField("japanese-image", path, sizeof japanesePaths[0].text, 60+disc,
                       false, japaneseFilters, 2, "Use")) {
-            char why[1200];
-            bool ok = regionalSetSource(disc, japanesePaths[disc-1], why, sizeof why);
-            regionalMsg.set(!ok, "%s", why);
+            char why[1200] = ""; // a path cdSetupPath refuses leaves it as it is
+            bool ok = regionalSetSource(disc, path, why, sizeof why);
+            regionalMsg[disc-1].set(!ok, "%s", why);
+            if (ok) gameTextOtherDiscs(); // the names and Japanese text look for the discs again
         }
         if (battle || movies) hint("%s", regionalSourceStatus(disc));
         hint("Your Japanese disc's image, for its battle voices and cutscene audio.");
-        if (disc == 2) regionalMsg.draw();
+        regionalMsg[disc-1].draw();
         ImGui::PopID();
     }
     opt::endPage();
@@ -2429,9 +2447,12 @@ constexpr int saveFilterCount = 1; // Export to...: .mcs alone, as cardExportSav
 const SDL_DialogFileFilter importFilters[] = {{"Single saves", "mcs;psx"}};
 
 int cardSlot;
-int cardPick[2] = {-1, -1};
+char cardPick[2][CARD_NAME_MAX + 1]; // each slot's chosen save by its name ("": none), as the list's rows move
 char imagePath[2][1024];
 char savePaths[2][1024];
+// The save Export to... last asked a file for: only the menu's thread reads or writes it.
+int exportSlot;
+char exportName[CARD_NAME_MAX + 1], exportImage[1024];
 Message cardMsg;
 char replaceFrom[1024]; // an import waiting for "replace?"
 bool replaceAsk;        // ... its popup is still to be opened (outside the table)
@@ -2479,6 +2500,13 @@ void importSave(int slot, const char* path, bool replace) {
     }
 }
 
+// A slot's save to the file in its Single save field.
+void exportSave(int slot, const char* name) {
+    char msg[1200];
+    const int ok = cardExportSave(cards[slot].data, name, savePaths[slot], msg, sizeof(msg));
+    cardMsg.set(!ok, "%s", msg);
+}
+
 void cardsSection() {
     cardImagesInit(); // read by now unless the game has not reached its card code yet
     static const char* const slots[] = {"Slot 1", "Slot 2"};
@@ -2507,7 +2535,7 @@ void cardsSection() {
                   "Insert")) {
         if (cardSetSlot(cardSlot, imagePath[cardSlot], msg, sizeof(msg))) {
             cardMsg.set(false, "Inserted: %s", msg);
-            cardPick[cardSlot] = -1;
+            cardPick[cardSlot][0] = '\0';
         } else {
             cardMsg.set(true, "%s", msg);
         }
@@ -2516,7 +2544,7 @@ void cardsSection() {
         if (cardSetSlot(cardSlot, "", msg, sizeof(msg))) {
             cardMsg.set(false, "Inserted: %s", msg);
             snprintf(imagePath[cardSlot], sizeof(imagePath[cardSlot]), "%s", cards[cardSlot].path);
-            cardPick[cardSlot] = -1;
+            cardPick[cardSlot][0] = '\0';
         } else {
             cardMsg.set(true, "%s", msg);
         }
@@ -2591,8 +2619,13 @@ void cardsSection() {
 
     CardSave saves[CARD_BLOCKS];
     int n = c->present ? cardListSaves(c->data, saves, CARD_BLOCKS) : -2;
-    if (cardPick[cardSlot] >= n) {
-        cardPick[cardSlot] = -1;
+    auto& pick = cardPick[cardSlot];
+    int picked = -1; // its row now
+    for (int i = 0; i < n && picked < 0 && pick[0] != '\0'; i++) {
+        if (strcmp(saves[i].name, pick) == 0) picked = i;
+    }
+    if (picked < 0) {
+        pick[0] = '\0'; // no longer on the card
     }
     if (row("Saves")) {
     if (n == -2) {
@@ -2616,8 +2649,9 @@ void cardsSection() {
                 ImGui::TableSetColumnIndex(0);
                 ImGui::PushID(i);
                 markPagingRow();
-                if (skin::selectable(saves[i].name, cardPick[cardSlot] == i, ImGuiSelectableFlags_SpanAllColumns)) {
-                    cardPick[cardSlot] = i;
+                if (skin::selectable(saves[i].name, picked == i, ImGuiSelectableFlags_SpanAllColumns)) {
+                    picked = i;
+                    snprintf(pick, sizeof(pick), "%s", saves[i].name);
                     char* pref = userFolder();
                     snprintf(savePath, sizeof(savePath), "%s%s.mcs", pref != NULL ? pref : "", saves[i].name);
                     SDL_free(pref);
@@ -2634,7 +2668,6 @@ void cardsSection() {
     hint("The saves on this card: choose one to export it below.");
     } // Saves
 
-    bool pick = n > 0 && cardPick[cardSlot] >= 0;
     const bool singleSaveShown = row("Single save");
     if (singleSaveShown) {
     ImGui::BeginDisabled(busy || !c->present || n < 0);
@@ -2643,17 +2676,18 @@ void cardsSection() {
                   false)) {
         importSave(cardSlot, savePath, false);
     }
-    ImGui::BeginDisabled(!pick);
-    if (ImGui::Button(tr("Export to this file")) && pick) {
-        if (cardExportSave(c->data, saves[cardPick[cardSlot]].name, savePath, msg, sizeof(msg))) {
-            cardMsg.set(false, "%s", msg);
-        } else {
-            cardMsg.set(true, "%s", msg);
-        }
+    const bool chosen = pick[0] != '\0';
+    ImGui::BeginDisabled(!chosen);
+    if (ImGui::Button(tr("Export to this file")) && chosen) {
+        exportSave(cardSlot, pick);
     }
     sameLineFor("Export to...");
-    if (ImGui::Button(tr("Export to...")) && pick) {
-        browse(21, true, saveFilters, saveFilterCount, savePath[0] != '\0' ? savePath : NULL);
+    if (ImGui::Button(tr("Export to...")) && chosen &&
+        browse(21, true, saveFilters, saveFilterCount, savePath[0] != '\0' ? savePath : NULL)) {
+        // (Its answer may be there already: it is taken below, after this.)
+        exportSlot = cardSlot;
+        snprintf(exportName, sizeof(exportName), "%s", pick);
+        snprintf(exportImage, sizeof(exportImage), "%s", c->path);
     }
     ImGui::EndDisabled();
     ImGui::EndDisabled();
@@ -2666,12 +2700,14 @@ void cardsSection() {
     if (opt::indexing()) return;
     if (backupsShown || singleSaveShown) cardMsg.draw();
 
-    // An export chosen in the desktop's dialog (its answer may come later).
-    if (browsed(21, savePath, sizeof(savePath)) && pick) {
-        if (cardExportSave(c->data, saves[cardPick[cardSlot]].name, savePath, msg, sizeof(msg))) {
-            cardMsg.set(false, "%s", msg);
+    // An export chosen in the desktop's dialog (its answer may come later): the save it was asked for,
+    // whatever the menu shows by now.
+    if (browsed(21, savePaths[exportSlot], sizeof(savePaths[exportSlot]))) {
+        const Card& from = cards[exportSlot];
+        if (from.present && strcmp(from.path, exportImage) == 0) {
+            exportSave(exportSlot, exportName);
         } else {
-            cardMsg.set(true, "%s", msg);
+            cardMsg.set(true, "The card in slot %d was changed or taken out; nothing exported.", exportSlot + 1);
         }
     }
 
@@ -2693,7 +2729,7 @@ void cardsSection() {
             int ok = cardRestoreBackup(restoreSlot, restoreName, msg, sizeof(msg));
             cardMsg.set(!ok, "%s", msg);
             if (ok) {
-                cardPick[restoreSlot] = -1;
+                cardPick[restoreSlot][0] = '\0';
                 backupSlot = -1;
             }
             ImGui::CloseCurrentPopup();
@@ -3039,10 +3075,9 @@ struct DiscSetup {
     CdSetupImage found[16];
     int foundCount;
     // The images in the folder to read text from (a translation's discs too, those that cannot start the game
-    // included: cdSetupFindTextImages), the folder they are from, and the wizard's translation being entered.
+    // included: cdSetupFindTextImages), and the wizard's translation being entered.
     CdSetupImage texts[16];
     int textCount;
-    char textsDir[4096];
     char translation[2][4096], translationName[128];
     bool enteringTranslation; // Game text language's Another translation...: its fields shown
     Message translationMessage;
@@ -3050,6 +3085,8 @@ struct DiscSetup {
     Message japaneseMessage;
     bool releaseSwitch; // closed for a starting disc of the other release (main.c startChosenRelease)
     bool searched, valid;
+    bool searchOpened; // opened on an image: the wizard searches the folder it starts with, once (setupWizardStep1)
+    bool keepOther; // `other` is empty because none was found, not by the player: a saved disc2 stays (keepSavedOther)
     Message message, biosMessage;
     bool accepted, noDisc, startupMenu, withoutBios, biosOk, askBios, chooseMode;
     char chosen[4096];
@@ -3091,6 +3128,7 @@ uint64_t imageIdentity(const char* path) {
 }
 
 bool verifySetup() {
+    if (setup.other[0]) setup.keepOther = false; // emptied after this, the player emptied it
     char why[1024];
     char first[4096], other[4096];
     if (!cdSetupPath(setup.first, first, sizeof first) || !cdSetupPath(setup.other, other, sizeof other)) {
@@ -3109,10 +3147,11 @@ bool verifySetup() {
     return setup.valid = ok;
 }
 
-// The image folder searched: the release's starting disc and its other disc.
-// The other release's unpatched discs the search found further down than the game looks beside its own disc:
-// kept where the game reads them, for the Japanese voices and text (US build: japanese_disc<n>, cd/regional.h) or
-// the English text (JP build: text_other_disc<n>, system/gametext.h), unless one is set already.
+// The other release's unpatched discs the search found, kept where the game reads them: for the Japanese voices and
+// text (US build: japanese_disc<n>, cd/regional.h) or the English text (JP build: text_other_disc<n>,
+// system/gametext.h). With none set, only a disc further down than the game looks beside its own disc. One set stays
+// while its image is that release's disc of that number, a translation's too; gone or another disc, it is replaced,
+// also by a disc beside the game's (a path set is used alone: cd/regional.c).
 void rememberOtherDiscs() {
     const char* other = gameTextOtherRegion();
     for (int i = 0; i < setup.textCount; i++) {
@@ -3121,16 +3160,25 @@ void rememberOtherDiscs() {
         char key[32], beside[4096];
         snprintf(key, sizeof key, !strcmp(other, "JP") ? "japanese_disc%d" : "text_other_disc%d", f.info.disc);
         const char* set = settingsGet(key);
-        if ((set && *set) || !setup.first[0] || cdFindImageBeside(setup.first, other, f.info.disc, beside, sizeof beside))
+        if (set && *set) {
+            CdImageInfo info;
+            char why[256];
+            if (cdVerifyImage(set, &info, why, sizeof why) && !strcmp(info.region, other) && info.disc == f.info.disc)
+                continue;
+        } else if (!setup.first[0] || cdFindImageBeside(setup.first, other, f.info.disc, beside, sizeof beside)) {
             continue;
+        }
         settingsSet(key, f.path);
         settingsSave();
         fprintf(stderr, "ui: %s Disc %d for the other release: %s\n", other, f.info.disc, f.path);
     }
 }
 
+// The searches so far: what was found beside the starting disc is looked for again after one (japaneseDiscsBeside).
+unsigned textSearches;
+
 void searchTextImages() {
-    copyPath(setup.textsDir, setup.imageDir);
+    textSearches++;
     setup.textCount = cdSetupFindTextImages(setup.imageDir, setup.texts, (int)IM_COUNTOF(setup.texts));
 }
 
@@ -3191,6 +3239,26 @@ void setupDrawSkipped() {
 }
 #endif
 
+// While there is no BIOS: one beside the starting disc, else in the folder above it, as the game looks
+// (system/krom.c). The choice to play without one stays, and so does a message shown when none is found.
+void searchBiosByDisc() {
+    char first[4096], found[4096];
+    if (setup.biosOk || setup.withoutBios || !setup.first[0] || !cdSetupPath(setup.first, first, sizeof first)) return;
+    std::string below = first, dir = parentDir(below);
+    for (int up = 0; up < 2 && !dir.empty() && dir != below; up++) { // (nothing is above the root)
+        if (cdSetupFindBios(dir.c_str(), found, sizeof found)) {
+            copyPath(setup.biosDir, dir.c_str());
+            copyPath(setup.bios, found);
+            setup.biosMessage.set(false, "BIOS image: %s", found);
+            setup.biosOk = true;
+            return;
+        }
+        below = dir;
+        dir = parentDir(dir);
+    }
+}
+
+// The image folder searched: the release's starting disc and its other disc.
 void searchImages() {
     char dir[4096];
     if (!cdSetupPath(setup.imageDir, dir, sizeof dir)) dir[0] = '\0';
@@ -3206,7 +3274,7 @@ void searchImages() {
     if (cdSetupPick(setup.found, setup.foundCount, setup.region[0] ? setup.region : NULL, &first, &other)) {
         copyPath(setup.first, setup.found[first].path);
         copyPath(setup.other, other >= 0 ? setup.found[other].path : "");
-        verifySetup();
+        if (verifySetup()) searchBiosByDisc();
         rememberOtherDiscs();
     } else if (translated != nullptr) {
         // A translation's discs of the other release (737's patched Japanese discs on the US build) are read for
@@ -3225,9 +3293,11 @@ void searchImages() {
                                                      : "No%s Xenogears image in %s or the folders in it.",
                           setup.region[0] && setup.foundCount > 0 ? setup.region : "", dir[0] ? dir : tr("that folder"));
     }
+    setup.keepOther = !setup.other[0];
 }
 
 void checkBios() {
+    makeWhole(setup.bios, sizeof setup.bios); // (typed, not used yet)
     setup.biosOk = cdSetupIsBios(setup.bios);
 }
 
@@ -3247,6 +3317,17 @@ void searchBios() {
     checkBios();
 }
 
+// No other disc was found: the saved disc2 stays as it is (cdSwapInit skips one that is gone or no pair), unless it
+// is the other disc of another edition than the starting one.
+bool keepSavedOther() {
+    if (!setup.keepOther || setup.other[0]) return false;
+    const char* saved = settingsGet("disc2");
+    CdImageInfo info[2];
+    char why[1024];
+    if (saved == nullptr || !saved[0] || !cdVerifyPair(setup.first, saved, NULL, info, why, sizeof why)) return true;
+    return strcmp(info[0].mod ? info[0].mod : "", info[1].mod ? info[1].mod : "") == 0;
+}
+
 bool acceptSetup() {
     if (!verifySetup()) return false;
     checkBios();
@@ -3257,14 +3338,14 @@ bool acceptSetup() {
     if (setup.noDisc) {
         // main.c opens it (nothing is in the drive yet).
         snprintf(setup.chosen, sizeof setup.chosen, "%s", setup.first);
-        settingsSet("disc2", setup.other);
+        if (!keepSavedOther()) settingsSet("disc2", setup.other);
     } else {
         if (!cdInsertDisc(setup.first)) {
             setup.message.set(true, "Cannot reopen the starting image. Check its files and try again.");
             return false;
         }
-        cdSwapInit(setup.first);
-        if (!cdSwapSetOther(setup.other)) {
+        cdSwapInit(setup.first); // (reads disc2)
+        if (!keepSavedOther() && !cdSwapSetOther(setup.other)) {
             setup.message.set(true, "Cannot use the other image. Check its files and try again.");
             return false;
         }
@@ -3922,6 +4003,7 @@ void sectionsOpened(bool keepPlace) {
     touchKeptOpen = false;
     backupSlot = -1;
     cardMsg.text[0] = biosMsg.text[0] = discMsg.text[0] = aspectMsg.text[0] = '\0';
+    regionalMsg[0].text[0] = regionalMsg[1].text[0] = '\0';
 }
 
 // The system's first language is Japanese (SDL's preferred locales, as Automatic's interface language reads them).
@@ -3947,6 +4029,7 @@ void discSetupOpened(const char* region, bool noDisc, bool startupMenu) {
     const char* first = noDisc ? settingsGet("disc") : cdSwapPath(0);
     snprintf(setup.first, sizeof setup.first, "%s", first ? first : "");
     snprintf(setup.other, sizeof setup.other, "%s", !noDisc && cdSwapPath(1) ? cdSwapPath(1) : "");
+    setup.keepOther = noDisc;
     snprintf(setup.region, sizeof setup.region, "%s", region ? region : "");
     // The folders: the starting image's (or its folder's folder: one a disc).
     std::string where = parentDir(setup.first);
@@ -3963,11 +4046,13 @@ void discSetupOpened(const char* region, bool noDisc, bool startupMenu) {
     checkBios();
     if (!setup.biosOk && !setup.withoutBios && setup.biosDir[0]) {
         searchBios(); // beside the image, as the game would look
-        if (!setup.biosOk) setup.biosMessage.text[0] = '\0';
+        if (!setup.biosOk && !setup.bios[0]) setup.biosMessage.text[0] = '\0'; // none was set: nothing is wrong
     }
+    searchBiosByDisc();
     // The other release's setup screen, opened for a starting disc of this one: the folder it searched.
     const char* searched = envText("XG_SETUP_FOLDER");
     if (searched != nullptr && searched[0]) snprintf(setup.imageDir, sizeof setup.imageDir, "%s", searched);
+    setup.searchOpened = setup.first[0] && setup.imageDir[0];
     if (setup.first[0]) verifySetup();
     else if (setup.imageDir[0]) searchImages();
     // The control scheme before the player chooses one: the Japanese layout on a Japanese system.
@@ -4131,25 +4216,9 @@ void setupStartingDisc() {
             const CdSetupImage& f = setup.found[i];
             ImGui::PushID(i);
             if (skin::comboItem(startingLabel(choices, i).c_str(), i == now) && i != now) {
-                // With it, its other disc: the same edition's kind (the same mod, or none) whose path is most like
-                // its own (a folder for each disc, or both in one).
-                const char* partner = "";
-                size_t bestScore = 0;
-                for (int j : choices) {
-                    const CdSetupImage& g = setup.found[j];
-                    if (g.info.disc == f.info.disc || strcmp(g.info.region, f.info.region) != 0 ||
-                        (f.info.mod == nullptr) != (g.info.mod == nullptr) ||
-                        (f.info.mod != nullptr && strcmp(f.info.mod, g.info.mod) != 0))
-                        continue;
-                    size_t a = strlen(f.path), b = strlen(g.path), prefix = 0, suffix = 0;
-                    while (prefix < a && prefix < b && f.path[prefix] == g.path[prefix]) prefix++;
-                    while (suffix < a - prefix && suffix < b - prefix && f.path[a - 1 - suffix] == g.path[b - 1 - suffix])
-                        suffix++;
-                    if (!partner[0] || prefix + suffix > bestScore) {
-                        partner = g.path;
-                        bestScore = prefix + suffix;
-                    }
-                }
+                // With it, its edition's other disc.
+                const int j = cdSetupPartner(setup.found, setup.foundCount, i);
+                const char* partner = j >= 0 ? setup.found[j].path : "";
                 if (setup.region[0] && strcmp(f.info.region, setup.region) != 0) {
                     switchRelease(f, partner);
                 } else {
@@ -4238,17 +4307,16 @@ void setupWizardStep1() {
         return;
     }
     // The folder's images, when the setup started from an image rather than from a search: the game's for the
-    // starting disc's choices (the pick stays the one it started with), and those to read text from.
-    if (!setup.searched && setup.imageDir[0]) {
+    // starting disc's choices (the pick stays the one it started with), and those to read text from. Once, before
+    // the field below is drawn: it holds each character as it is typed, and a folder entered there is searchImages'.
+    if (setup.searchOpened && !setup.searched) {
         setup.foundCount = cdSetupFindImages(setup.imageDir, setup.found, (int)IM_COUNTOF(setup.found));
 #ifndef __ANDROID__
         setupKeepSkipped();
 #endif
-        setup.searched = true;
-    }
-    if (strcmp(setup.textsDir, setup.imageDir) != 0) {
         searchTextImages();
         rememberOtherDiscs();
+        setup.searched = true;
     }
     opt::beginPage("setup-wiz-1", -1);
     interfaceLanguageRow();
@@ -4321,13 +4389,15 @@ void setupWizardStep1() {
 // and the port's captions with them. In the US version the Japanese voices are read from the player's
 // Japanese discs (cd/regional.h), so those choices are a check: offered once a Japanese disc is found,
 // configured or beside the starting disc, and a disc still missing is named. The search reads folders
-// and images, so its answer is kept until the starting disc or a setting changes.
+// and images, so its answer is kept until the starting disc or a setting changes or the disc folder is
+// searched again (the discs may have been put there since).
 const bool* japaneseDiscsBeside(const char* startingImage) {
     static std::string checkedImage;
-    static unsigned checkedRevision = ~0u;
+    static unsigned checkedRevision = ~0u, checkedSearches;
     static bool japanese[2];
-    if (checkedRevision != settingsRevision() || checkedImage != startingImage) {
+    if (checkedRevision != settingsRevision() || checkedSearches != textSearches || checkedImage != startingImage) {
         checkedRevision = settingsRevision();
+        checkedSearches = textSearches;
         checkedImage = startingImage;
         for (int disc = 1; disc <= 2; ++disc) japanese[disc - 1] = regionalSourceFoundBeside(disc, startingImage) != 0;
     }
@@ -4528,6 +4598,7 @@ void translationRow() {
     ImGui::BeginDisabled(!setup.translationName[0] || (!setup.translation[0][0] && !setup.translation[1][0]));
     if (ImGui::Button(tr("Use this translation"))) {
         char why[256] = "";
+        for (auto& path : setup.translation) makeWhole(path, sizeof path); // (typed, not verified yet)
         if (gameTextUseTranslation(setup.translationName, setup.translation[0], setup.translation[1], why, sizeof why)) {
             setup.translationMessage.set(false, "The game's text: %s.", setup.translationName);
             setup.enteringTranslation = false; // Game text language lists it now
@@ -4593,10 +4664,9 @@ void setupDiscs() {
             ImGui::BeginDisabled(wrongRegion);
             if (skin::selectable(label, !strcmp(f.path, setup.first) || !strcmp(f.path, setup.other))) {
                 copyPath(setup.first, f.path);
-                setup.other[0] = '\0';
-                for (int j = 0; j < setup.foundCount; j++)
-                    if (!strcmp(setup.found[j].info.region, f.info.region) && setup.found[j].info.disc != f.info.disc)
-                        copyPath(setup.other, setup.found[j].path);
+                const int j = cdSetupPartner(setup.found, setup.foundCount, i);
+                copyPath(setup.other, j >= 0 ? setup.found[j].path : "");
+                setup.keepOther = false;
                 verifySetup();
             }
             ImGui::EndDisabled();
@@ -4616,6 +4686,7 @@ void setupDiscs() {
     if (pathField("setup-other", setup.other, sizeof setup.other, 41, false, discFilters, 2, "Verify", true, true)) {
         verifySetup();
     }
+    if (setup.other[0]) setup.keepOther = false; // (typed, not verified yet)
     hint("Optional: the other disc of the same release. Empty: found beside the starting image when it is there.");
     row("Status");
     setup.message.draw();
@@ -5001,8 +5072,45 @@ bool searchTestDialogEnds(int tag, const char* why) {
     return true;
 }
 
+// The save dialog browse() left open for `tag`, answered with a path as SDL does.
+bool searchTestDialogAnswers(int tag, const char* path) {
+    if (!dialogOpen() || dialog.tag != tag) return false;
+    const char* const paths[] = {path, nullptr};
+    dialogDone(nullptr, paths, 0);
+    return true;
+}
+
 std::string searchTestDialogFailure(int tag) {
     return dialogFailure(tag);
+}
+
+// As Card in shows a slot.
+void searchTestShowCard(int slot) {
+    cardSlot = slot;
+    cardMsg.text[0] = '\0';
+}
+
+// A slot's Single save field.
+std::string searchTestSavePath(int slot) {
+    return savePaths[slot];
+}
+
+void searchTestSetSavePath(int slot, const std::string& path) {
+    snprintf(savePaths[slot], sizeof(savePaths[slot]), "%s", path.c_str());
+}
+
+// Memory cards' message, if it is a failure's (or is not).
+std::string searchTestCardMessage(bool failed) {
+    return cardMsg.error == failed ? cardMsg.text : "";
+}
+
+void resetSearchTestCards() {
+    searchTestShowCard(0);
+    for (int slot = 0; slot < 2; ++slot) {
+        cardPick[slot][0] = imagePath[slot][0] = savePaths[slot][0] = '\0';
+    }
+    exportSlot = 0;
+    exportName[0] = exportImage[0] = '\0';
 }
 
 void finishSearchTestImport() {

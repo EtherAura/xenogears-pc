@@ -2167,9 +2167,8 @@ class TestFileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, re.escape(str(path)) + ".*zlisted is a line of"):
             P.all_tests(self.list, self.folder)
 
-    def test_a_file_alone_adds_the_test_to_the_plan(self):
-        # The runner itself, in a tree of its own with this repository's list and files: the plan it prints before
-        # and after one more file.
+    def tree(self):
+        """The runner itself, in a tree of its own with this repository's list and files; what prints its plan there."""
         tool = self.root / "tools" / "port_tests.py"
         tool.parent.mkdir()
         shutil.copyfile(P.__file__, tool)
@@ -2179,11 +2178,16 @@ class TestFileTests(unittest.TestCase):
 
         def plan():
             result = subprocess.run([sys.executable, str(tool), "--build", str(self.build), "--list"],
-                                    env=dict(os.environ, PYTHONPATH=str(Path(P.__file__).resolve().parent)),
+                                    env=dict(os.environ, PYTHONPATH=str(Path(P.__file__).resolve().parent),
+                                             XG_PORT_TESTS_OUT=str(self.out)),
                                     capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr)
             return [line.split() for line in result.stdout.splitlines()]
+        return plan
 
+    def test_a_file_alone_adds_the_test_to_the_plan(self):
+        # The plan printed before and after one more file.
+        plan = self.tree()
         before = plan()
         for name in P.TESTS_DIR.glob("*.cmake"):
             self.assertIn(name.stem, [line[0] for line in before if line])
@@ -2191,6 +2195,212 @@ class TestFileTests(unittest.TestCase):
         after = plan()
         self.assertEqual([line for line in after if line not in before], [["newtest", "newtest"]])
         self.assertEqual([line for line in after if line != ["newtest", "newtest"]], before)
+
+    def test_a_file_alone_adds_a_test_with_arguments_to_the_plan(self):
+        plan = self.tree()
+        before = plan()
+        self.file("newtest", 'planned\n# run: newtest {scratch}\n# run: newtest-read read "{scratch:saved}/a b.ini"')
+        after = plan()
+        scratch = self.out / "scratch"
+        added = [["newtest", "newtest", str(scratch / "newtest")],
+                 ["newtest-read", "newtest", "read", f"{scratch / 'newtest+saved'}/a", "b.ini"]]
+        self.assertEqual([line for line in after if line not in before], added)
+        self.assertEqual([line for line in after if line not in added], before)
+        self.assertFalse(self.out.exists())
+
+
+# What a file of port/tests.d must not say of its runs: a name for the mistake, the lines of newtest.cmake (its call
+# left out) and what the error says of them, after the file's name.
+RUN_MISTAKES = (
+    ("no name", "# test: planned\n# run:", "not '# run: <name>"),
+    ("no name but a space", "# test: planned\n# run:  ", "not '# run: <name>"),
+    ("no space", "# test: planned\n# run:newtest", "not '# run: <name>"),
+    ("an empty name", "# test: planned\n# run: '' {scratch}", "names no run or group"),
+    ("an open quote", "# test: planned\n# run: newtest 'a b", "No closing quotation"),
+    ("an open escape", "# test: planned\n# run: newtest a\\", "No escaped character"),
+    ("another placeholder", "# test: planned\n# run: newtest {build}", "a placeholder other than"),
+    ("another placeholder beside a good one", "# test: planned\n# run: newtest {scratch}/{name}", "a placeholder other"),
+    ("an empty placeholder", "# test: planned\n# run: newtest {}", "a placeholder other than"),
+    ("an open placeholder", "# test: planned\n# run: newtest {scratch", "a placeholder other than"),
+    ("a placeholder in a placeholder", "# test: planned\n# run: newtest {scr{scratch}atch}", "a placeholder other than"),
+    ("an empty group", "# test: planned\n# run: newtest {scratch:}", "names no run or group"),
+    ("a group above the scratch folder", "# test: planned\n# run: newtest {scratch:..}", "names no run or group"),
+    ("a group elsewhere", "# test: planned\n# run: newtest {scratch:../../a}", "names no run or group"),
+    ("a group with a folder", "# test: planned\n# run: newtest {scratch:a/b}", "names no run or group"),
+    ("a run above the scratch folder", "# test: planned\n# run: .. {scratch}", "names no run or group"),
+    ("a run elsewhere", "# test: planned\n# run: ../newtest", "names no run or group"),
+    ("a run at the root", "# test: planned\n# run: /newtest", "names no run or group"),
+    ("a run on a drive", "# test: planned\n# run: 'C:\\newtest'", "names no run or group"),
+    ("a run named as a group's directory", "# test: planned\n# run: newtest+a {scratch}", "names no run or group"),
+    ("a name twice", "# test: planned\n# run: newtest a\n# run: newtest b", "has that name already"),
+    ("a settings test's", "# test: settings\n# run: newtest-more {scratch}", "only a plain or planned test"),
+    ("another tool's", "# test: elsewhere extras\n# run: newtest {scratch}", "only a plain or planned test"),
+)
+
+
+class TestFileRunsTests(unittest.TestCase):
+    """The "# run:" lines of a port/tests.d file (xg-msqgs), a test's runs with arguments: how they read, the scratch
+    directories they get, and each mistake, refused with the file's name."""
+
+    file = TestFileTests.file
+
+    def setUp(self):
+        TestFileTests.setUp(self)
+
+    def runs(self, name, *lines, how="planned"):
+        """A file with these runs."""
+        return self.file(name, "\n# run: ".join((how, *lines)))
+
+    def load(self):
+        """The runner with this test's list and files for its own."""
+        tests = P.all_tests(self.list, self.folder)
+        patch.multiple(P, TESTS=tests, RUNS=P.read_test_runs(self.folder),
+                       PLAIN=[t for t, how in tests.items() if how[0] == "plain"],
+                       SETTINGS=[t for t, how in tests.items() if how[0] == "settings"]).start()
+        for name in tests:
+            SchedulerTests.exe(self, name)
+
+    def planned(self, pattern):
+        """The runner with its plan of the tests -k pattern picks."""
+        runner = P.Runner(self.build, gpu=True, pattern=pattern, listing=False)
+        with redirect_stdout(io.StringIO()):
+            runner.plan()
+        return runner
+
+    def commands(self, runner):
+        """Each planned run's name and arguments."""
+        return [(t.name, t.job.argv[1:]) for t in runner.tests if t.job]
+
+    def test_the_runs_read_in_the_files_order(self):
+        path = self.runs("newtest", "newtest-z", "newtest-b  one 'two  three'\t\"\" a\\ b", "newtest-a # $HOME *;")
+        self.runs("Atest", "last {scratch}/x")
+        self.file("btest")
+        runs = P.read_test_runs(self.folder)
+        self.assertEqual(list(runs), ["Atest", "newtest"])
+        self.assertEqual(runs["newtest"], [
+            (path, "newtest", "newtest-z", ()),
+            (path, "newtest", "newtest-b", ("one", "two  three", "", "a b")),
+            (path, "newtest", "newtest-a", ("#", "$HOME", "*;"))])  # no shell: neither a comment nor a variable
+        self.assertEqual(P.all_tests(self.list, self.folder)["newtest"], ("planned",))
+        self.assertEqual(P.read_test_runs(self.root / "none"), {})
+        # Planned in that order: the files', then each file's.
+        self.load()
+        with patch.object(P.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
+            names = [t.name for t in self.planned(None).tests]
+        self.assertEqual([n for n in names if n.startswith("newtest") or n == "last"],
+                         ["last", "newtest-z", "newtest-b", "newtest-a"])
+
+    def test_own_and_shared_scratch_directories(self):
+        self.runs("newtest", "newtest {scratch}", "newtest-write write {scratch:saved}/a.ini --out={scratch}/x",
+                  "newtest-read read {scratch:saved}/a.ini {scratch:saved}", "newtest-other {scratch:other}")
+        self.runs("sametest", "newtest-same {scratch:saved}")  # another file's group of that name is another one
+        self.load()
+        runner = self.planned("newtest")
+        scratch = self.out / "scratch"
+        saved = scratch / "newtest+saved"
+        self.assertEqual(self.commands(runner), [
+            ("newtest", [str(scratch / "newtest")]),
+            ("newtest-write", ["write", f"{saved}/a.ini", f"--out={scratch / 'newtest-write'}/x"]),
+            ("newtest-read", ["read", f"{saved}/a.ini", str(saved)]),
+            ("newtest-other", [str(scratch / "newtest+other")]),
+            ("newtest-same", [str(scratch / "sametest+saved")])])
+        self.assertEqual({p.name for p in scratch.iterdir()}, {
+            "newtest", "newtest-write", "newtest+saved", "newtest+other", "sametest+saved"})
+        # One file's runs are one chain, in order whatever --jobs is; what one writes the next one reads.
+        self.assertEqual([[t.name for t in chain] for chain in P.chains(runner.tests)],
+                         [["newtest", "newtest-write", "newtest-read", "newtest-other"], ["newtest-same"]])
+        read = []
+        hooks = {"newtest-write": lambda argv: Path(argv[2]).write_text("kept"),
+                 "newtest-read": lambda argv: read.append(Path(argv[2]).read_text())}
+        runner.jobs = 4
+        SchedulerTests.execute(self, runner, Children(hooks))
+        self.assertEqual(read, ["kept"])
+        self.assertEqual({status for _, status, _ in runner.results}, {"ok"})
+
+    def test_a_filter_resets_only_the_picked_runs_directories(self):
+        self.runs("newtest", "newtest {scratch}", "alpha {scratch}", "beta-write {scratch:saved}",
+                  "beta-read {scratch:saved} {scratch}")
+        self.load()
+        scratch = self.out / "scratch"
+        every = {"newtest", "alpha", "newtest+saved", "beta-read"}
+        for pattern, reset in (("alpha", {"alpha"}), ("newtest", {"newtest"}), ("beta-write", {"newtest+saved"}),
+                               ("beta-read", {"newtest+saved", "beta-read"}), ("no such test", set())):
+            with self.subTest(pattern=pattern):
+                for name in every:
+                    (scratch / name).mkdir(parents=True, exist_ok=True)
+                    (scratch / name / "sentinel").touch()
+                self.planned(pattern)
+                self.assertEqual({name for name in every if not (scratch / name / "sentinel").exists()}, reset)
+
+    def test_a_plain_test_with_a_run_more(self):
+        self.runs("newtest", "newtest-more more", how="plain")
+        self.load()
+        self.assertEqual(self.commands(self.planned("newtest")), [("newtest", []), ("newtest-more", ["more"])])
+
+    def test_the_extras_runs_are_skipped_without_them(self):
+        self.runs("newtest", "newtest {scratch}", "newtest-read read {scratch:saved}", how="planned extras")
+        self.runs("othertest", "newtest-more more", how="plain extras")
+        self.load()
+        names = ["newtest", "newtest-read", "newtest-more"]
+        self.assertEqual([name for name, _ in self.commands(self.planned("newtest"))], names)
+        shutil.rmtree(self.out)
+        (self.build / "CMakeCache.txt").write_text("XG_VERSION:STRING=US\nXG_EXTRAS:BOOL=OFF\n")
+        runner = self.planned("newtest")
+        self.assertEqual(runner.results, [(n, "skip", "a build without the extras (XG_EXTRAS=OFF)") for n in names])
+        self.assertFalse(self.out.exists())
+        self.assertEqual(self.planned("othertest").results,
+                         [("othertest", "skip", "a build without the extras (XG_EXTRAS=OFF)")])
+
+    def test_a_gpu_tests_runs_are_gpu_ones(self):
+        # By their program, as every run (GPU, CLOCK), not by the name they are reported under.
+        self.runs("gputest", "newtest-a a", "newtest-b b")
+        self.load()
+        self.assertEqual([(t.job.key, t.job.gpu) for t in self.planned("newtest").tests], [("gputest", True)] * 2)
+        runner = P.Runner(self.build, gpu=False, pattern="newtest", listing=False)
+        with redirect_stdout(io.StringIO()):
+            runner.plan()
+        self.assertEqual(runner.results, [("newtest-a", "skip", "--no-gpu"), ("newtest-b", "skip", "--no-gpu")])
+
+    def test_a_filter_builds_only_the_picked_runs_program(self):
+        self.runs("newtest", "newtest {scratch}", "alpha-read read {scratch:saved}")
+        self.runs("othertest", "beta {scratch}")
+        self.load()
+        for pattern, programs in (("alpha", ["newtest"]), ("newtest", ["newtest"]), ("beta", ["othertest"])):
+            self.assertEqual(PickedTests.targets(self, pattern), programs, pattern)
+        self.assertEqual(PickedTests.targets(self, None), [*sorted(P.TESTS), "xenogears"])
+
+    def test_mistakes_name_the_file(self):
+        path = self.folder / "newtest.cmake"
+        for mistake, lines, message in RUN_MISTAKES:
+            with self.subTest(mistake=mistake):
+                path.write_text(f"{lines}\nxg_port_test(newtest a.c)\n")
+                for read in (lambda: P.all_tests(self.list, self.folder), lambda: P.read_test_runs(self.folder)):
+                    with self.assertRaisesRegex(ValueError, re.escape(f"{path}: ") + ".*" + re.escape(message)):
+                        read()
+        path.unlink()
+        first = self.runs("atest", "newtest-more a")
+        path = self.runs("newtest", "newtest-more b")
+        with self.assertRaisesRegex(ValueError, re.escape(f"{path}: ") + ".*" + re.escape(str(first))):
+            P.all_tests(self.list, self.folder)
+
+    def test_a_run_the_plan_has_itself_is_refused(self):
+        # By its name (a plain test's own run, a settings test's, one planned with arguments, a script's, an extras'
+        # run), and by its scratch directory; whatever -k picks, and before anything is reset.
+        for run, how in (("newtest a", "plain"), ("alisted-read a", "planned"), ("high-refresh a", "planned"),
+                         ("pad_profiletest-write a", "planned"), ("extras-bestiary a", "planned"),
+                         ("spu_test a", "planned"), ("alisted {scratch}", "planned"), ("rewind {scratch}", "planned")):
+            path = self.runs("newtest", run, how=how)
+            self.load()
+            for plan in (lambda: self.planned("no such test"), lambda: self.planned("newtest"),
+                         lambda: PickedTests.targets(self, "newtest")):
+                with self.subTest(run=run), self.assertRaisesRegex(
+                        ValueError, re.escape(f"{path}: '# run: {run.split()[0]}': tools/port_tests.py ")):
+                    plan()
+        self.assertFalse(self.out.exists())
+        self.runs("newtest", "rewind a", "newtest-rewind {scratch}")  # the name of a directory alone is no run's
+        self.load()
+        self.assertEqual([name for name, _ in self.commands(self.planned("rewind"))
+                          if name != "state-rewind"], ["rewind", "newtest-rewind"])
 
 
 @unittest.skipUnless(shutil.which("cmake") and shutil.which("ninja"), "no cmake or ninja")
@@ -2234,10 +2444,13 @@ xg_port_test(listedtest a.c)
         # Each file has its own variables: this one sees nothing of the one before it.
         self.write("tests.d/othertest.cmake", "# test: settings extras\nif(DEFINED sources)\n"
                    "    message(FATAL_ERROR \"another file's variable\")\nendif()\nxg_port_test(othertest a.c)\n")
+        # Its runs are the runner's to read: here comments, whatever they hold.
+        self.write("tests.d/runtest.cmake", "# test: planned\n# run: runtest {scratch}\n"
+                   "# run: runtest-read read \"${sources};a b\" {scratch:saved}/a.ini\nxg_port_test(runtest a.c)\n")
         code, out = self.configure()
         self.assertEqual(code, 0, out)
         ninja = (self.root / "cmake" / "build.ninja").read_text()
-        for target in ("listedtest", "newtest", "othertest"):
+        for target in ("listedtest", "newtest", "othertest", "runtest"):
             self.assertIn(f"{target}.dir/a.c", ninja)
         code, out = self.configure("-DXG_EXTRAS=OFF")  # the extras' file is left out, and is no mistake
         self.assertEqual(code, 0, out)

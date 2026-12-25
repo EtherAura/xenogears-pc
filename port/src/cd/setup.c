@@ -66,15 +66,30 @@ static int joinPath(char* out, size_t size, const char* dir, const char* name) {
     return len >= 0 && (size_t)len < size;
 }
 
+/* Whether a search has a use for `name` in the folder `dir`. */
+typedef int (*Wanted)(const char* dir, const char* name);
+
+/* The names in one folder that `wanted` takes, however many (no hidden ones). The caller frees `names` (SDL_free). */
 typedef struct {
-    char names[256][256];
+    const char* dir;
+    Wanted wanted;
+    char (*names)[256];
     int count;
+    size_t room;
 } Listing;
 
 static SDL_EnumerationResult SDLCALL listOne(void* user, const char* dirname, const char* fname) {
     (void)dirname;
     Listing* l = user;
-    if (fname[0] != '.' && l->count < 256 && strlen(fname) < 256) snprintf(l->names[l->count++], 256, "%s", fname);
+    if (fname[0] == '.' || strlen(fname) >= 256 || !l->wanted(l->dir, fname)) return SDL_ENUM_CONTINUE;
+    if ((size_t)l->count == l->room) {
+        size_t room = l->room ? 2 * l->room : 16;
+        void* names = SDL_realloc(l->names, room * sizeof l->names[0]);
+        if (names == NULL) return SDL_ENUM_FAILURE; /* (the old block stays the list's, for the caller to free) */
+        l->names = names;
+        l->room = room;
+    }
+    snprintf(l->names[l->count++], 256, "%s", fname);
     return SDL_ENUM_CONTINUE;
 }
 
@@ -82,11 +97,11 @@ static int byName(const void* a, const void* b) {
     return SDL_strcasecmp((const char*)a, (const char*)b);
 }
 
-static Listing* list(const char* dir) {
-    Listing* l = calloc(1, sizeof *l);
-    if (l == NULL) return NULL;
-    if (!SDL_EnumerateDirectory(dir, listOne, l)) l->count = 0;
-    qsort(l->names, (size_t)l->count, sizeof l->names[0], byName);
+/* Sorted by name; empty when the folder cannot be read to its end or the memory runs out. */
+static Listing list(const char* dir, Wanted wanted) {
+    Listing l = {.dir = dir, .wanted = wanted};
+    if (!SDL_EnumerateDirectory(dir, listOne, &l)) l.count = 0;
+    if (l.count > 0) qsort(l.names, (size_t)l.count, sizeof l.names[0], byName);
     return l;
 }
 
@@ -103,6 +118,18 @@ static int isRawName(const char* name) {
  * folder takes one whether it has cue sheets or not. */
 static int isContainerName(const char* name) {
     return hasExtension(name, "chd") || hasExtension(name, "pbp");
+}
+
+/* (by the name alone: imagesIn asks the system about the ones it takes) */
+static int wantImage(const char* dir, const char* name) {
+    (void)dir;
+    return hasExtension(name, "cue") || isRawName(name) || isContainerName(name);
+}
+
+static int wantFolder(const char* dir, const char* name) {
+    char path[4096];
+    joinPath(path, sizeof path, dir, name);
+    return isDirectory(path);
 }
 
 const char* cdRefusedImageText(int kind) {
@@ -281,17 +308,17 @@ int cdSetupLeftOut(const char* list, const char* region, const char* (*nameOf)(c
  * (cdExplainRefusedImage), as an image given on the command line is, and a .chd or .pbp with its reader's reason;
  * a .bin is not (a BIOS is one). */
 static int imagesIn(const char* dir, Verify verify, CdSetupImage* out, int count, int max) {
-    Listing* l = list(dir);
-    if (l == NULL) return count;
+    Listing l = list(dir, wantImage);
     int cues = 0;
-    for (int i = 0; i < l->count; i++) cues += hasExtension(l->names[i], "cue");
-    for (int i = 0; i < l->count && count < max; i++) {
-        int container = isContainerName(l->names[i]);
-        if (!container && (cues ? !hasExtension(l->names[i], "cue") : !isRawName(l->names[i]))) continue;
+    for (int i = 0; i < l.count; i++) cues += hasExtension(l.names[i], "cue");
+    for (int i = 0; i < l.count && count < max; i++) {
+        int container = isContainerName(l.names[i]);
+        if (!container && (cues ? !hasExtension(l.names[i], "cue") : !isRawName(l.names[i]))) continue;
         char file[4096 - 8], path[4096], why[256];
-        joinPath(file, sizeof file, dir, l->names[i]);
+        joinPath(file, sizeof file, dir, l.names[i]);
         if (!isFile(file, NULL)) continue;
         int discs = container ? cdImageDiscs(file) : 1;
+        if (discs < 1) discs = 1; /* a .pbp its reader refuses: `verify` gives the reason */
         for (int k = 1; k <= discs && count < max; k++) {
             snprintf(path, sizeof path, k == 1 ? "%s" : "%s#%d", file, k);
             if (!verify(path, &out[count].info, why, sizeof why)) {
@@ -299,7 +326,7 @@ static int imagesIn(const char* dir, Verify verify, CdSetupImage* out, int count
                 if (verify == cdVerifyImage && container) {
                     fprintf(stderr, "disc setup: %s was left out: %s\n", path, why);
                     noteSkipped(path, CD_REFUSED_OTHER, why);
-                } else if (verify == cdVerifyImage && !cues && !hasExtension(l->names[i], "bin")) {
+                } else if (verify == cdVerifyImage && !cues && !hasExtension(l.names[i], "bin")) {
                     int kind = cdRefusedImageKind(path);
                     explainKind(path, kind);
                     if (kind != CD_REFUSED_OTHER) noteSkipped(path, kind, NULL);
@@ -311,7 +338,7 @@ static int imagesIn(const char* dir, Verify verify, CdSetupImage* out, int count
             count++;
         }
     }
-    free(l);
+    SDL_free(l.names);
     return count;
 }
 
@@ -327,42 +354,57 @@ static int byRelease(const void* a, const void* b) {
 }
 
 /* How deep the search goes below a folder the player chose (a folder of releases, each with a folder per disc,
- * under a folder of games), and how many folders it opens at most: a folder such as a home or a whole drive costs
- * a bounded time, not a walk of everything on it. The launch's own look near the last image (cdSetupDiscover)
- * stays one level down. */
+ * under a folder of games), and how many folders it opens at most, the chosen one included: a folder such as a home
+ * or a whole drive costs a bounded time, not a walk of everything on it. The folders are opened level by level, by
+ * name within a level: one large folder (music, documents) cannot use up the limit before the folders beside it are
+ * opened, and an image near the chosen folder comes before one further down. The launch's own look near the last
+ * image (cdSetupDiscover) stays one level down. */
 enum { SEARCH_DEPTH = 3, SEARCH_FOLDERS = 400 };
 
-static int imagesUnder(const char* dir, Verify verify, CdSetupImage* out, int count, int max, int depth,
-                       int* folders) {
-    if (count >= max || ++*folders > SEARCH_FOLDERS) return count;
-    count = imagesIn(dir, verify, out, count, max);
-    if (depth == 0) return count;
-    Listing* l = list(dir); /* hidden folders (a leading dot) are left out */
-    for (int i = 0; l != NULL && i < l->count && count < max; i++) {
-        char sub[4096];
-        joinPath(sub, sizeof sub, dir, l->names[i]);
-        if (isDirectory(sub)) count = imagesUnder(sub, verify, out, count, max, depth - 1, folders);
+static int imagesUnder(const char* dir, Verify verify, CdSetupImage* out, int max, int depth) {
+    char* queue[SEARCH_FOLDERS] = {NULL}; /* the folders in the order they are opened; the first is `dir` itself */
+    int count = 0, queued = 1, levelEnd = 1;
+    for (int i = 0; i < queued && count < max; i++) {
+        if (i == levelEnd) { /* the first folder of the next level: all of that level are queued */
+            levelEnd = queued;
+            depth--;
+        }
+        const char* folder = i == 0 ? dir : queue[i];
+        count = imagesIn(folder, verify, out, count, max);
+        /* (Listing the folders asks the system about every name: not when none would be opened.) */
+        if (depth == 0 || count >= max || queued == SEARCH_FOLDERS) continue;
+        Listing l = list(folder, wantFolder); /* hidden folders (a leading dot) are left out */
+        for (int k = 0; k < l.count && queued < SEARCH_FOLDERS; k++) {
+            char sub[4096];
+            if (!joinPath(sub, sizeof sub, folder, l.names[k])) continue;
+            queue[queued] = SDL_strdup(sub);
+            if (queue[queued] != NULL) queued++; /* (out of memory: the search goes on without this one) */
+        }
+        SDL_free(l.names);
     }
-    free(l);
+    for (int i = 1; i < queued; i++) SDL_free(queue[i]);
     return count;
 }
 
 static int findImages(const char* dir, Verify verify, CdSetupImage* out, int max, int depth) {
     if (dir == NULL || !isDirectory(dir)) return 0;
-    int folders = 0;
-    int count = imagesUnder(dir, verify, out, 0, max, depth, &folders);
+    int count = imagesUnder(dir, verify, out, max, depth);
     qsort(out, (size_t)count, sizeof *out, byRelease); /* US first, then JP; Disc 1 first */
     return count;
 }
 
 #ifndef __ANDROID__
+static int wantPlaylist(const char* dir, const char* name) {
+    (void)dir;
+    return cdIsPlaylist(name);
+}
+
 static int mergePlaylistPair(const char* dir, CdSetupImage* out, int count, int max) {
-    Listing* l = list(dir);
-    for (int i = 0; l != NULL && i < l->count; i++) {
-        if (!cdIsPlaylist(l->names[i])) continue;
+    Listing l = list(dir, wantPlaylist);
+    for (int i = 0; i < l.count; i++) {
         char path[PLAYLIST_PATH_SIZE];
         CdPlaylist pair;
-        if (!joinPath(path, sizeof path, dir, l->names[i]) || !isFile(path, NULL) ||
+        if (!joinPath(path, sizeof path, dir, l.names[i]) || !isFile(path, NULL) ||
             !cdResolvePlaylist(path, NULL, &pair)) continue;
         int add[2] = {1, 1};
         for (int j = 0; j < 2; j++)
@@ -384,7 +426,7 @@ static int mergePlaylistPair(const char* dir, CdSetupImage* out, int count, int 
         }
         break;
     }
-    free(l);
+    SDL_free(l.names);
     return count;
 }
 #endif
@@ -412,17 +454,38 @@ int cdSetupFindTextImages(const char* dir, CdSetupImage* out, int max) {
     return findImages(dir, cdVerifyTextImage, out, max, SEARCH_DEPTH);
 }
 
+int cdSetupPartner(const CdSetupImage* found, int count, int i) {
+    const CdSetupImage* f = &found[i];
+    int partner = -1;
+    size_t best = 0;
+    for (int j = 0; j < count; j++) {
+        const CdSetupImage* g = &found[j];
+        if (g->info.disc == f->info.disc || strcmp(g->info.region, f->info.region) != 0 ||
+            (f->info.mod == NULL) != (g->info.mod == NULL) ||
+            (f->info.mod != NULL && strcmp(f->info.mod, g->info.mod) != 0))
+            continue;
+        size_t a = strlen(f->path), b = strlen(g->path), prefix = 0, suffix = 0;
+        while (prefix < a && prefix < b && f->path[prefix] == g->path[prefix]) prefix++;
+        while (suffix < a - prefix && suffix < b - prefix && f->path[a - 1 - suffix] == g->path[b - 1 - suffix])
+            suffix++;
+        if (partner < 0 || prefix + suffix > best) {
+            partner = j;
+            best = prefix + suffix;
+        }
+    }
+    return partner;
+}
+
 int cdSetupPick(const CdSetupImage* found, int count, const char* region, int* first, int* other) {
     *first = *other = -1;
     for (int want = 1; want <= 2 && *first < 0; want++)
         for (int i = 0; i < count && *first < 0; i++)
             if (found[i].info.disc == want && (region == NULL || !strcmp(found[i].info.region, region))) *first = i;
     if (*first < 0) return 0;
-    for (int i = 0; i < count; i++)
-        if (!strcmp(found[i].info.region, found[*first].info.region) && found[i].info.disc != found[*first].info.disc) {
+    *other = cdSetupPartner(found, count, *first);
+    for (int i = 0; i < count && *other < 0; i++) /* none of its edition: the release's first */
+        if (!strcmp(found[i].info.region, found[*first].info.region) && found[i].info.disc != found[*first].info.disc)
             *other = i;
-            break;
-        }
     return 1;
 }
 
@@ -507,7 +570,7 @@ typedef struct {
     char path[4096];
 } BiosSearch;
 
-/* Matched as the folder is read, not from a Listing: that keeps 256 names, and a BIOS may lie among more files. */
+/* Matched as the folder is read, not from a Listing: only the best one so far need be kept. */
 static SDL_EnumerationResult SDLCALL biosOne(void* user, const char* dirname, const char* fname) {
     (void)dirname;
     BiosSearch* s = user;

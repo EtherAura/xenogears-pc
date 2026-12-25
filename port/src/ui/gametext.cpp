@@ -103,10 +103,18 @@ void readImages() {
     imagesRead = true;
 }
 
+// A name as settings.ini will give it back (settings.c trim): saved with the spaces at its ends it would be another
+// name after a restart, and one of spaces only would be empty, which ends the list.
+std::string trimmed(const std::string& name) {
+    const size_t first = name.find_first_not_of(" \t\r");
+    if (first == std::string::npos) return "";
+    return name.substr(first, name.find_last_not_of(" \t\r") + 1 - first);
+}
+
 // A named pair of text images saved (the same name: updated), each given disc checked first: false, and
 // why in `message`, when one does not read as its disc.
 bool saveImages(const char* name, const char* disc1, const char* disc2, char* message, size_t size) {
-    ImagePair pair{name, {disc1, disc2}};
+    ImagePair pair{trimmed(name), {disc1, disc2}};
     pair.mask = validDiscs(pair);
     for (int i = 0; i < 2; i++) {
         if (!pair.paths[i].empty() && !(pair.mask & (1 << i))) {
@@ -120,7 +128,7 @@ bool saveImages(const char* name, const char* disc1, const char* disc2, char* me
         const char* saved = setting(imageKey(slot, "name").c_str());
         if (!*saved || pair.name == saved) break;
     }
-    settingsSet(imageKey(slot, "name").c_str(), name);
+    settingsSet(imageKey(slot, "name").c_str(), pair.name.c_str());
     settingsSet(imageKey(slot, "disc1").c_str(), disc1);
     settingsSet(imageKey(slot, "disc2").c_str(), disc2);
     settingsSave();
@@ -129,6 +137,8 @@ bool saveImages(const char* name, const char* disc1, const char* disc2, char* me
 }
 
 void rememberImages() {
+    imageMessage[0] = '\0';
+    for (auto& path : imagePaths) makeWhole(path, sizeof path); // (typed, not used yet)
     if (saveImages(imageName, imagePaths[0], imagePaths[1], imageMessage, sizeof(imageMessage)))
         snprintf(imageMessage, sizeof(imageMessage), "%s", tr("Saved to Language."));
 }
@@ -337,17 +347,22 @@ void subtitleTrackRow() {
         const Item& it = items[k];
         if (captions ? it.pair < 0 && it.track == captions : it.pair >= 0 && moviesFrom(images[it.pair])) shown = k;
     }
-    ImGui::BeginDisabled(items.size() < 2 && !captions);
+    auto imageMovies = [] { return movieVideoSource(1) != nullptr || movieVideoSource(2) != nullptr; };
+    ImGui::BeginDisabled(items.size() < 2 && !captions && !imageMovies());
     if (skin::beginCombo("##subtitles", items[shown].label.c_str())) {
         for (size_t k = 0; k < items.size(); ++k) {
             ImGui::PushID((int)k);
-            if (skin::comboItem(items[k].label.c_str(), k == shown) && k != shown) {
-                const Item& it = items[k];
+            const Item& it = items[k];
+            const bool off = it.pair < 0 && it.track == 0;
+            // Off is also shown when no item matches (a pack's track without
+            // its pack, movies from an image not listed): picked, it acts then too.
+            if (skin::comboItem(it.label.c_str(), k == shown) && (k != shown || off)) {
                 if (it.pair < 0) {
-                    // A caption track plays over the original video; Off
-                    // after a translation's movies: the original, unsubtitled.
-                    if (it.track == 0 && items[shown].pair >= 0) movieVideoSetMode(MOVIE_VIDEO_ORIGINAL);
+                    // A caption track plays over the original video. Off: the
+                    // original too, unsubtitled; an image's movies show only
+                    // once the captions are off, so they are asked for after.
                     regionalSetSubtitles(it.track);
+                    if (off && imageMovies()) movieVideoSetMode(MOVIE_VIDEO_ORIGINAL);
                 } else {
                     const ImagePair& p = images[it.pair];
                     regionalSetSubtitles(0);
@@ -519,12 +534,20 @@ void gameTextRows() {
         ImGui::SameLine();
         go |= ImGui::Button(tr("Use"));
         if (go) {
-            char key[32];
-            snprintf(key, sizeof key, "text_image%d", d + 1);
-            settingsSet(key, imagePaths[d]);
-            settingsSave();
-            gameTextImageChanged();
-            imagesRead = false;
+            makeWhole(imagePaths[d], sizeof imagePaths[d]);
+            ImagePair typed;
+            typed.paths[d] = imagePaths[d];
+            if (typed.paths[d].empty() || validDiscs(typed)) { // (empty: the setting is cleared)
+                char key[32];
+                snprintf(key, sizeof key, "text_image%d", d + 1);
+                settingsSet(key, imagePaths[d]);
+                settingsSave();
+                gameTextImageChanged();
+                imagesRead = false;
+                imageMessage[0] = '\0';
+            } else {
+                snprintf(imageMessage, sizeof(imageMessage), tr("Check the path for Disc %d."), d + 1);
+            }
         }
         ImGui::PopID();
     }

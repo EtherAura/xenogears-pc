@@ -837,6 +837,7 @@ int fontCode(uint32_t c) {
     if (narrow == nullptr) {
         return fallbackFontCode(c);
     }
+    if (c == U'’') c = U'\''; // neither font has ’, nor do the tables below: their apostrophe
     const char* at = c >= 0x20 && c < 0x7F ? strchr(narrow, (int)c) : nullptr;
     if (at != nullptr) {
         return 0x10 + (int)(at - narrow);

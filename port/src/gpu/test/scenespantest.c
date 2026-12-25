@@ -1,0 +1,374 @@
+/* What the polygons in a scene's picture span (scene_span.h): a painted view's
+ * depths and corners, whatever is drawn beside the picture. */
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "gpu/scene_span.h"
+#include "test/check.h"
+
+static int checks;
+
+enum { ROWS = 224, FAR = 4000, NEAR = 900, MARGIN = 1 /* scene.c COVER_MARGIN */ };
+
+/* Half a w:h screen's width, PS1 pixels of a 320-wide picture. */
+static float screenHalf(int w, int h) { return 1920.0f * (float)w / (float)h / 8.0f / 2.0f; }
+
+static void quad(SceneVertex v[4], float x0, float y0, float x1, float y1, float z) {
+    v[0] = (SceneVertex){x0, y0, z};
+    v[1] = (SceneVertex){x1, y0, z};
+    v[2] = (SceneVertex){x0, y1, z};
+    v[3] = (SceneVertex){x1, y1, z};
+}
+
+static void addQuad(SceneSpan* s, SceneArea picture, float x0, float y0, float x1, float y1, float z, int figure) {
+    SceneVertex v[4];
+    quad(v, x0, y0, x1, y1, z);
+    sceneSpanAdd(s, picture, v, 4, figure);
+}
+
+static int corner(const SceneSpan* s, int k, float x, float y) { return s->corner[k][0] == x && s->corner[k][1] == y; }
+
+/* The corners of an upright rectangle. */
+static int corners(const SceneSpan* s, float x0, float y0, float x1, float y1) {
+    return s->corners && corner(s, 0, x0, y0) && corner(s, 1, x1, y1) && corner(s, 2, x1, y0) && corner(s, 3, x0, y1);
+}
+
+static int screen(int w, int h) {
+    /* The frame, a multiple of four pixels beside the 4:3 picture, at a place in the wide target. */
+    float half = screenHalf(w, h), shown = screenHalf(16, 9);
+    float width = 320.0f + 2.0f * (float)(((int)ceilf(half - 160.0f) + 3) & ~3);
+    SceneArea frame = {8, 256, 8 + width, 256 + ROWS};
+    SceneArea p = scenePicture(frame, shown + MARGIN);
+    float middle = 8 + 0.5f * width;
+    CHECK(p.x0 == middle - (shown + MARGIN) && p.x1 == middle + (shown + MARGIN) && p.y0 == frame.y0 && p.y1 == frame.y1);
+
+    /* The painting: narrower than the picture, taller than the frame. */
+    float x0 = middle - 170, x1 = middle + 175, y0 = frame.y0 - 20, y1 = frame.y1 + 30;
+    SceneSpan alone = {0};
+    addQuad(&alone, p, x0, y0, x1, y1, FAR, 0);
+    CHECK(alone.nearest == FAR && alone.farthest == FAR && corners(&alone, x0, y0, x1, y1));
+
+    /* A near polygon wholly outside the picture, on the frame or past it. */
+    const float outside[5][4] = {{p.x1 + 1, p.y0 + 40, p.x1 + 90, p.y1 - 40}, {p.x0 - 90, p.y0 + 40, p.x0 - 1, p.y1 - 40},
+                                 {middle - 50, p.y0 - 90, middle + 50, p.y0 - 1}, {middle - 50, p.y1 + 1, middle + 50, p.y1 + 90},
+                                 {frame.x1 + 200, p.y0, frame.x1 + 300, p.y1}};
+    for (int k = 0; k < 5; k++) {
+        SceneSpan s = alone;
+        addQuad(&s, p, outside[k][0], outside[k][1], outside[k][2], outside[k][3], NEAR, 0);
+        CHECK(memcmp(&s, &alone, sizeof(s)) == 0);
+        SceneSpan first = {0};
+        addQuad(&first, p, outside[k][0], outside[k][1], outside[k][2], outside[k][3], NEAR, 0);
+        CHECK(first.nearest == 0 && first.farthest == 0 && !first.corners);
+        addQuad(&first, p, x0, y0, x1, y1, FAR, 0);
+        CHECK(memcmp(&first, &alone, sizeof(first)) == 0);
+    }
+
+    /* The same polygon reaching into the picture, and only touching the side of
+     * what is shown of it, right and left: counted. */
+    const float reaching[4][2] = {{middle + shown - 5, middle + shown + 90}, {middle + shown, middle + shown + 90},
+                                  {middle - shown - 90, middle - shown + 5}, {middle - shown - 90, middle - shown}};
+    for (int k = 0; k < 4; k++) {
+        SceneSpan s = alone;
+        addQuad(&s, p, reaching[k][0], p.y0 + 40, reaching[k][1], p.y1 - 40, NEAR, 0);
+        CHECK(s.nearest == NEAR && s.farthest == FAR);
+        CHECK(memcmp(s.corner, alone.corner, sizeof(s.corner)) != 0);
+    }
+    /* Along the edge of the area itself it has no pixel in it: not counted. */
+    const float along[4][4] = {{p.x1, p.y0, p.x1 + 9, p.y1}, {p.x0 - 9, p.y0, p.x0, p.y1},
+                               {middle, p.y0 - 9, middle + 9, p.y0}, {middle, p.y1, middle + 9, p.y1 + 9}};
+    for (int k = 0; k < 4; k++) {
+        SceneSpan s = alone;
+        addQuad(&s, p, along[k][0], along[k][1], along[k][2], along[k][3], NEAR, 0);
+        CHECK(memcmp(&s, &alone, sizeof(s)) == 0);
+    }
+
+    /* A figure in the picture: its depths, not its corners. Beside it: neither. */
+    SceneSpan s = alone;
+    addQuad(&s, p, p.x0 - 400, p.y0 - 400, middle, p.y1, NEAR, 1);
+    CHECK(s.nearest == NEAR && s.farthest == FAR && corners(&s, x0, y0, x1, y1));
+    s = alone;
+    addQuad(&s, p, p.x1 + 2, p.y0, p.x1 + 40, p.y1, NEAR, 1);
+    CHECK(memcmp(&s, &alone, sizeof(s)) == 0);
+    s = (SceneSpan){0};
+    addQuad(&s, p, middle - 10, p.y0 + 10, middle + 10, p.y0 + 90, NEAR, 1);
+    CHECK(s.nearest == NEAR && s.farthest == NEAR && !s.corners);
+    return 0;
+}
+
+/* The scenery's own depths. */
+static int scenery(const SceneSpan* s, float nearest, float farthest) {
+    return s->sceneryNearest == nearest && s->sceneryFarthest == farthest;
+}
+
+/* The picture of a 16:9 frame's second buffer, and the 4:3 one in it. */
+static const SceneArea PICTURE = {0, 256, 432, 480}, NARROW = {56, 256, 376, 480};
+enum { LOOK_AT = 1597, DESERT = 1590 };
+
+/* Bart's desert as the log has it with the camera drawn back: four by four
+ * quads at one depth, a hair nearer than the look-at point. */
+static void desert(SceneSpan* s, float z) {
+    static const float x[5] = {42, 129, 216, 302, 389}, y[5] = {229, 294, 359, 424, 490};
+    for (int k = 0; k < 16; k++) addQuad(s, PICTURE, x[k % 4], y[k / 4], x[k % 4 + 1], y[k / 4 + 1], z, 0);
+}
+
+/* What is before and behind it: two Gears, blown sand, the hidden party and its shadow. */
+static void desertFigures(SceneSpan* s) {
+    static const float at[8][5] = {{107, 374, 268, 486, 1045}, {272, 315, 355, 537, 1443}, {42, 392, 74, 424, 2490},
+                                   {169, 391, 187, 409, 4518}, {-29, 383, 26, 438, 1634}, {-20, 300, 80, 400, 891},
+                                   {206, 423, 224, 455, 2340}, {209, 449, 222, 453, 2286}};
+    for (int k = 0; k < 8; k++) addQuad(s, PICTURE, at[k][0], at[k][1], at[k][2], at[k][3], at[k][4], 1);
+}
+
+/* A painting with figures in front of it. */
+static int figures(void) {
+    /* The painting alone, as it is measured. */
+    SceneSpan alone = {0};
+    desert(&alone, DESERT);
+    CHECK(alone.nearest == DESERT && alone.farthest == DESERT && scenery(&alone, DESERT, DESERT));
+    CHECK(corners(&alone, 42, 229, 389, 490));
+
+    /* The figures drawn before it, after it and on both sides of it: they
+     * count for the depths over everything, and the scenery's depths and
+     * corners are the painting's. */
+    for (int order = 1; order < 4; order++) {
+        SceneSpan s = {0};
+        if (order & 1) desertFigures(&s);
+        desert(&s, DESERT);
+        if (order & 2) desertFigures(&s);
+        CHECK(s.nearest == 891 && s.farthest == 4518 && scenery(&s, DESERT, DESERT));
+        CHECK(memcmp(s.corner, alone.corner, sizeof(s.corner)) == 0);
+        for (int before = SCENE_NOT_PAINTED; before <= SCENE_PAINTED_BEHIND; before++)
+            CHECK(scenePainted(&s, NARROW, LOOK_AT, before) == SCENE_PAINTED_BEHIND);
+    }
+
+    /* Figures without scenery: depths, and never a painted view. */
+    SceneSpan s = {0};
+    desertFigures(&s);
+    CHECK(s.nearest == 891 && s.farthest == 4518 && scenery(&s, 0, 0) && !s.corners);
+    for (int before = SCENE_NOT_PAINTED; before <= SCENE_PAINTED_BEHIND; before++)
+        CHECK(scenePainted(&s, NARROW, LOOK_AT, before) == SCENE_NOT_PAINTED);
+    s = (SceneSpan){0};
+    addQuad(&s, PICTURE, -100, 100, 600, 600, 5000, 1); /* one that covers the picture, far off */
+    CHECK(scenePainted(&s, NARROW, LOOK_AT, SCENE_PAINTED) == SCENE_NOT_PAINTED);
+
+    /* A Gear walks in from the left, across and out at the right, over both
+     * of the painting's edges, and sand blows by: the answer and the corners,
+     * so the scale, never change. */
+    for (int x = -200; x < 640; x += 7) {
+        s = (SceneSpan){0};
+        desert(&s, DESERT);
+        addQuad(&s, PICTURE, (float)x, 300, (float)x + 150, 520, 600, 1);
+        addQuad(&s, PICTURE, (float)(400 - x), 270, (float)(430 - x), 300, 24, 1);
+        CHECK(scenePainted(&s, NARROW, LOOK_AT, SCENE_PAINTED_BEHIND) == SCENE_PAINTED_BEHIND);
+        CHECK(memcmp(s.corner, alone.corner, sizeof(s.corner)) == 0);
+    }
+
+    /* Scenery in front of it, small as it may be, spoils it still, drawn
+     * before it or after; and so does scenery behind it that shows beside it. */
+    static const float other[3][5] = {{200, 440, 230, 500, 1200}, {60, 256, 90, 480, 1500}, {395, 300, 425, 420, 2400}};
+    for (int k = 0; k < 6; k++) {
+        const float* o = other[k / 2];
+        s = (SceneSpan){0};
+        if (k & 1) addQuad(&s, PICTURE, o[0], o[1], o[2], o[3], o[4], 0);
+        desert(&s, DESERT);
+        if (!(k & 1)) addQuad(&s, PICTURE, o[0], o[1], o[2], o[3], o[4], 0);
+        desertFigures(&s);
+        CHECK(scenery(&s, o[4] < DESERT ? o[4] : DESERT, o[4] > DESERT ? o[4] : DESERT));
+        for (int before = SCENE_NOT_PAINTED; before <= SCENE_PAINTED_BEHIND; before++)
+            CHECK(scenePainted(&s, NARROW, LOOK_AT, before) == SCENE_NOT_PAINTED);
+    }
+
+    /* A new scene starts empty: a room after the painting has nothing of it. */
+    s = (SceneSpan){0};
+    CHECK(s.nearest == 0 && scenery(&s, 0, 0) && !s.corners && !scenePainted(&s, NARROW, LOOK_AT, SCENE_PAINTED_BEHIND));
+    addQuad(&s, PICTURE, -45, 240, 504, 520, 2334, 0);
+    CHECK(scenery(&s, 2334, 2334));
+    return 0;
+}
+
+/* A span given by its numbers: everything's, the scenery's, corners in the 4:3 picture's rows and past them. */
+static SceneSpan numbers(float nearest, float farthest, float sceneryNearest, float sceneryFarthest) {
+    return (SceneSpan){nearest, farthest, sceneryNearest, sceneryFarthest, 0, 1, {{42, 229}, {389, 490}, {389, 229}, {42, 490}}, {0}};
+}
+
+/* Which scenes are a painted view. */
+static int decision(void) {
+    /* A sky drawn on the screen, alone (field 183 between two Gears) or with a
+     * Gear or an airship in it (fields 28 and 271): one depth, all over a
+     * frame of any width. No painting, whatever was before. */
+    SceneSpan sky = {0};
+    addQuad(&sky, PICTURE, 0, 256, 856, 559, 29176, SCENE_SKY);
+    CHECK(sky.sky && scenery(&sky, 29176, 29176) && corners(&sky, 0, 256, 856, 559));
+    for (int before = SCENE_NOT_PAINTED; before <= SCENE_PAINTED_BEHIND; before++)
+        CHECK(scenePainted(&sky, NARROW, 3080, before) == SCENE_NOT_PAINTED);
+    addQuad(&sky, PICTURE, 150, 300, 280, 330, 13000, SCENE_FIGURE);
+    for (int before = SCENE_NOT_PAINTED; before <= SCENE_PAINTED_BEHIND; before++)
+        CHECK(scenePainted(&sky, NARROW, 3080, before) == SCENE_NOT_PAINTED);
+    /* Nor when what is before it is nearly as far away: field 271's airship
+     * flies off until both lie at one depth, to PAINTING_FLAT. A figure or scenery. */
+    for (int kind = SCENE_SCENERY; kind <= SCENE_FIGURE; kind++) {
+        SceneSpan far = {0};
+        addQuad(&far, PICTURE, 0, 256, 856, 559, 29176, SCENE_SKY);
+        addQuad(&far, PICTURE, 200, 340, 230, 350, 25371, kind);
+        CHECK(far.sky && far.nearest == 25371 && far.farthest == 29176 && far.farthest <= far.nearest * PAINTING_FLAT);
+        for (int before = SCENE_NOT_PAINTED; before <= SCENE_PAINTED_BEHIND; before++)
+            CHECK(scenePainted(&far, NARROW, 3080, before) == SCENE_NOT_PAINTED);
+        /* All of its way there, each scene's answer the next one's `before`. */
+        int before = SCENE_NOT_PAINTED;
+        for (int z = 13000; z <= 29000; z += 250) {
+            SceneSpan s = {0};
+            addQuad(&s, PICTURE, 0, 256, 856, 559, 29176, SCENE_SKY);
+            addQuad(&s, PICTURE, 200, 340, 230, 350, (float)z, kind);
+            before = scenePainted(&s, NARROW, 3080, before);
+            CHECK(before == SCENE_NOT_PAINTED);
+        }
+    }
+
+    /* The hangar field 73 cuts to, and another shot of it: at once, whatever was before. */
+    SceneSpan hangar = numbers(2334, 6406, 2334, 6406), closer = numbers(755, 5087, 755, 5087);
+    for (int before = SCENE_NOT_PAINTED; before <= SCENE_PAINTED_BEHIND; before++) {
+        CHECK(scenePainted(&hangar, NARROW, 3076, before) == SCENE_NOT_PAINTED);
+        CHECK(scenePainted(&closer, NARROW, 3074, before) == SCENE_NOT_PAINTED);
+    }
+    /* A cut from it to a shallow room, within PAINTING_HELD: nothing is held. */
+    SceneSpan shallow = numbers(3000, 4200, 3000, 4200);
+    CHECK(scenePainted(&shallow, NARROW, 3500, SCENE_PAINTED_BEHIND) == SCENE_NOT_PAINTED);
+    CHECK(scenePainted(&shallow, NARROW, 2000, SCENE_PAINTED_BEHIND) == SCENE_NOT_PAINTED);
+
+    /* A room whose visible scenery is one far wall, figures in front of it:
+     * seen the least bit from the side or from above it is no painting. */
+    SceneSpan wall = numbers(900, 4060, 4000, 4060);
+    CHECK(scenePainted(&wall, NARROW, 900, SCENE_NOT_PAINTED) == SCENE_NOT_PAINTED);
+    CHECK(scenePainted(&wall, NARROW, 900, SCENE_PAINTED_BEHIND) == SCENE_NOT_PAINTED);
+    /* Seen square: not when it ends above the picture's lower edge, or inside one of the others. */
+    SceneSpan square = numbers(900, 4000, 4000, 4000);
+    CHECK(scenePainted(&square, NARROW, 900, SCENE_NOT_PAINTED) == SCENE_PAINTED_BEHIND);
+    for (int k = 0; k < 4; k++) {
+        for (int axis = 0; axis < 2; axis++) {
+            SceneSpan s = square;
+            s.corner[k][axis] = 300;
+            CHECK(!sceneSpanCovers(&s, NARROW) && scenePainted(&s, NARROW, 900, SCENE_PAINTED_BEHIND) == SCENE_NOT_PAINTED);
+        }
+    }
+    /* Nor nearer than the look-at point by more than the desert is. */
+    CHECK(scenePainted(&square, NARROW, 4018, SCENE_NOT_PAINTED) == SCENE_PAINTED_BEHIND);
+    CHECK(scenePainted(&square, NARROW, 4100, SCENE_NOT_PAINTED) == SCENE_NOT_PAINTED);
+
+    /* Paintings with nothing in front: Dazil's dig, first and last, and Lahan's overview. */
+    SceneSpan dig = numbers(6390, 6778, 6390, 6778), digLast = numbers(9526, 10165, 9526, 10165);
+    SceneSpan lahan = numbers(4547, 4923, 4547, 4923);
+    CHECK(scenePainted(&dig, NARROW, 4609, SCENE_NOT_PAINTED) == SCENE_PAINTED);
+    CHECK(scenePainted(&digLast, NARROW, 4609, SCENE_PAINTED) == SCENE_PAINTED);
+    CHECK(scenePainted(&lahan, NARROW, 4406, SCENE_NOT_PAINTED) == SCENE_PAINTED);
+    /* At the look-at point, and not square: none. */
+    CHECK(scenePainted(&lahan, NARROW, 4547, SCENE_NOT_PAINTED) == SCENE_NOT_PAINTED);
+
+    /* Held: Lahan's fires, a tenth nearer than the painting and before the
+     * look-at point, as scenery or as figures; not from the start, and not
+     * over the cut to the village. */
+    SceneSpan fires = numbers(4092, 4923, 4092, 4923), sprites = numbers(4092, 4923, 4547, 4923);
+    SceneSpan village = numbers(1500, 4600, 1500, 4600);
+    CHECK(scenePainted(&fires, NARROW, 4406, SCENE_PAINTED) == SCENE_PAINTED);
+    CHECK(scenePainted(&sprites, NARROW, 4406, SCENE_PAINTED) == SCENE_PAINTED);
+    CHECK(scenePainted(&fires, NARROW, 4406, SCENE_NOT_PAINTED) == SCENE_NOT_PAINTED);
+    CHECK(scenePainted(&fires, NARROW, 4406, SCENE_PAINTED_BEHIND) == SCENE_NOT_PAINTED);
+    CHECK(scenePainted(&village, NARROW, 1600, SCENE_PAINTED) == SCENE_NOT_PAINTED);
+    /* A figure walks in close by, and out again. */
+    SceneSpan walker = numbers(900, 10165, 9526, 10165);
+    CHECK(scenePainted(&walker, NARROW, 4609, SCENE_PAINTED) == SCENE_PAINTED);
+    CHECK(scenePainted(&digLast, NARROW, 4609, scenePainted(&walker, NARROW, 4609, SCENE_PAINTED)) == SCENE_PAINTED);
+    CHECK(scenePainted(&walker, NARROW, 4609, SCENE_NOT_PAINTED) == SCENE_NOT_PAINTED);
+    return 0;
+}
+
+int main(void) {
+    CHECK(screen(16, 9) == 0);
+    CHECK(screen(21, 9) == 0);
+    CHECK(screen(32, 9) == 0);
+    CHECK(figures() == 0);
+    CHECK(decision() == 0);
+
+    /* A frame no wider than the picture asked for, or no size asked for: all of it. */
+    SceneArea frame = {0, 0, 432, ROWS}, p = scenePicture(frame, 216);
+    CHECK(memcmp(&p, &frame, sizeof(p)) == 0);
+    p = scenePicture(frame, 300);
+    CHECK(memcmp(&p, &frame, sizeof(p)) == 0);
+    p = scenePicture(frame, 0);
+    CHECK(memcmp(&p, &frame, sizeof(p)) == 0);
+
+    p = (SceneArea){100, 0, 300, 200};
+    /* Polygons that cover the picture, no vertex in it: a quad and a triangle. */
+    SceneSpan s = {0};
+    addQuad(&s, p, -500, -500, 900, 900, FAR, 0);
+    CHECK(s.nearest == FAR && corners(&s, -500, -500, 900, 900));
+    s = (SceneSpan){0};
+    SceneVertex v[4] = {{200, -900, 10}, {-900, 700, 20}, {1300, 700, 30}};
+    sceneSpanAdd(&s, p, v, 3, 0);
+    CHECK(s.nearest == 10 && s.farthest == 30 && s.corners);
+    /* One across it, its ends outside on both sides. */
+    s = (SceneSpan){0};
+    v[0] = (SceneVertex){0, 90, FAR}, v[1] = (SceneVertex){0, 110, FAR}, v[2] = (SceneVertex){400, 100, FAR};
+    sceneSpanAdd(&s, p, v, 3, 0);
+    CHECK(s.nearest == FAR);
+
+    /* A quad whose second half is all outside counts whole, and so for the first. */
+    s = (SceneSpan){0};
+    addQuad(&s, p, 50, -50, 1050, 950, FAR, 0);
+    quad(v, 50, -50, 1050, 950, FAR);
+    CHECK(sceneTriangleIn(p, &v[0], &v[1], &v[2]) && !sceneTriangleIn(p, &v[1], &v[2], &v[3]));
+    CHECK(corners(&s, 50, -50, 1050, 950));
+    s = (SceneSpan){0};
+    addQuad(&s, p, -650, -750, 350, 250, FAR, 0);
+    quad(v, -650, -750, 350, 250, FAR);
+    CHECK(!sceneTriangleIn(p, &v[0], &v[1], &v[2]) && sceneTriangleIn(p, &v[1], &v[2], &v[3]));
+    CHECK(corners(&s, -650, -750, 350, 250));
+
+    /* A triangle past the picture's corner: its bounding box overlaps the
+     * picture and it does not. It is not counted, whichever way it winds. */
+    static const float by[4] = {0, 50, 55, 60}; /* moved in over that corner, past 55, it is */
+    for (int k = 0; k < 8; k++) {
+        float d = by[k / 2];
+        v[0] = (SceneVertex){290 - d, -120 + d, NEAR};
+        v[1] = (SceneVertex){420 - d, -120 + d, NEAR};
+        v[2] = (SceneVertex){420 - d, 10 + d, NEAR};
+        if (k & 1) {
+            SceneVertex t = v[0];
+            v[0] = v[1], v[1] = t;
+        }
+        CHECK(v[0].x < p.x1 || v[1].x < p.x1);
+        CHECK(v[2].y > p.y0);
+        s = (SceneSpan){0};
+        sceneSpanAdd(&s, p, v, 3, 0);
+        CHECK(s.nearest == (d > 55 ? NEAR : 0) && s.corners == (d > 55));
+    }
+
+    /* A polygon without a surface draws nothing. */
+    s = (SceneSpan){0};
+    v[0] = (SceneVertex){120, 50, NEAR}, v[1] = (SceneVertex){180, 50, NEAR}, v[2] = (SceneVertex){240, 50, NEAR};
+    sceneSpanAdd(&s, p, v, 3, 0);
+    CHECK(s.nearest == 0 && !s.corners);
+
+    /* The part of the picture the draw area leaves: the polygon is cut there too. */
+    SceneArea part = sceneAreaWithin(p, (SceneArea){0, 0, 150, 100});
+    CHECK(part.x0 == 100 && part.y0 == 0 && part.x1 == 150 && part.y1 == 100);
+    s = (SceneSpan){0};
+    addQuad(&s, part, 200, 20, 260, 80, NEAR, 0);
+    CHECK(s.nearest == 0);
+    addQuad(&s, p, 200, 20, 260, 80, NEAR, 0);
+    CHECK(s.nearest == NEAR);
+
+    /* No picture (no wide frame), or a draw area outside it: nothing is measured. */
+    s = (SceneSpan){0};
+    addQuad(&s, (SceneArea){0}, -10, -10, 10, 10, NEAR, 0);
+    addQuad(&s, sceneAreaWithin(p, (SceneArea){400, 0, 500, 200}), -500, -500, 900, 900, NEAR, 0);
+    CHECK(s.nearest == 0 && s.farthest == 0 && !s.corners);
+
+    /* A new scene starts empty: a nearer, larger one before it leaves nothing. */
+    addQuad(&s, p, -900, -900, 1200, 1200, NEAR, 0);
+    s = (SceneSpan){0};
+    addQuad(&s, p, 110, 10, 290, 190, FAR, 0);
+    CHECK(s.nearest == FAR && s.farthest == FAR && corners(&s, 110, 10, 290, 190));
+    printf("scenespantest: %d checks passed\n", checks);
+    return 0;
+}

@@ -32,7 +32,12 @@ and an older Adreno whose driver is below Vulkan 1.3 (Galaxy A23 5G: the path of
 Each is one of the project's daily test runs (Spark: five physical a day per project). The project
 is --project, else XG_FTL_PROJECT, else gcloud's own; gcloud's configuration chooses the account
 (CLOUDSDK_ACTIVE_CONFIG_NAME). Logs, screenshots (PNG) and report.json go to --work (default
-build/android/testlab/<time>).
+build/android/testlab/<time>). In report.json a model requested at one API level keeps its model
+name as the key. For a model requested at several levels, each key is MODEL,VERSION as in --device.
+Once collection starts, report.json records every requested phone and version. A missing results
+folder is a judged failure ("no results" in problems). If a storage command fails, the affected
+phones have collection_error in place of problems and are not judged. A failed listing affects
+every phone. A failed copy affects only that phone and collection continues with the others.
 To collect a completed run again, use --results with its Cloud Storage folder, the same APK,
 phones and test mode. This reads the stored results without submitting another test. If the
 watcher stopped, the "Raw results" link in gcloud.txt names the bucket and folder after /storage/browser/.
@@ -54,8 +59,9 @@ The same phone model and Android API level can have different Vulkan versions. T
 report.json include the selected GPU's Vulkan API version, raw driver version and Android build ID
 when logged. The driver's version encoding depends on its vendor.
 
-Exit 0 when every phone passed, 1 when one failed, 2 when the check could not run (no gcloud, no
-APK, the project's quota spent: TEST_QUOTA_EXCEEDED).
+Exit 0 when every phone passed, 1 when collection finished and a phone failed, 2 when the check
+could not run (no gcloud, no APK, the project's quota spent: TEST_QUOTA_EXCEEDED) or collection
+was incomplete, even if another phone failed.
 """
 from __future__ import annotations
 
@@ -68,6 +74,7 @@ import subprocess
 import sys
 import time
 import zipfile
+from collections import Counter
 from pathlib import Path
 from uuid import uuid4
 
@@ -262,32 +269,46 @@ def graphics_info(log: str, tests: bool) -> dict[str, str]:
 
 
 def gpu_tests(log: str) -> dict[int, dict]:
-    """Each scenario's tests from a phone's logcat: {scenario: {"robust": text, "tests": {name: outcome},
-    "tails": {name: last lines}, "done": the summary seen, "lost": the device lost}}."""
+    """Each scenario's first attempt from logcat, with later attempts in "repeats" if any.
+    Each attempt records robust access, tests by name, failure tails, done, lost and the summary
+    if seen. On conflicting results, "conflicts" lists the outcomes by program in log order
+    and "tests" and "tails" keep the first failure and its output."""
     scenarios: dict[int, dict] = {}
     current = None
     output: dict[str, list[str]] = {}
     for text in gpu_test_lines(log):
-        m = re.match(r"scenario (\d+): (robust access .*)$", text)
+        m = re.match(r"scenario (\d+): robust access (.*)$", text)
         if m:
-            current = scenarios.setdefault(int(m.group(1)), {"robust": m.group(2)[len("robust access "):],
-                                                              "tests": {}, "tails": {}, "done": False, "lost": False})
+            number = int(m[1])
+            current = {"robust": m[2], "tests": {}, "tails": {}, "done": False, "lost": False}
+            if number in scenarios:
+                scenarios[number].setdefault("repeats", []).append(current)
+            else:
+                scenarios[number] = current
             output = {}
             continue
         if current is None:
             continue
         m = re.match(r"scenario (\d+): (\d+) passed, (\d+) failed", text)
         if m:
-            if scenarios.get(int(m[1])) is current:
+            if int(m[1]) == number:
                 current["done"] = True
                 current["summary"] = {"passed": int(m[2]), "failed": int(m[3])}
             continue
         name, _, rest = text.partition(": ")
         m = re.match(r"(exit -?\d+|timed out after \d+ s|not started: .*|interrupted) \(\d+\.\d s\)$", rest)
         if m:
-            current["tests"][name] = m.group(1)
-            if m.group(1) != "exit 0":
-                current["tails"][name] = output.get(name, [])[-5:]
+            outcome = m[1]
+            previous = current["tests"].get(name)
+            tail = output.pop(name, [])[-5:]
+            if previous is not None and previous != outcome:
+                outcomes = current.setdefault("conflicts", {}).setdefault(name, [previous])
+                if outcome not in outcomes:
+                    outcomes.append(outcome)
+            if previous is None or previous == "exit 0":
+                current["tests"][name] = outcome
+                if outcome != "exit 0":
+                    current["tails"][name] = tail
             continue
         output.setdefault(name, []).append(rest)
         if LOST in rest:
@@ -295,39 +316,50 @@ def gpu_tests(log: str) -> dict[int, dict]:
     return scenarios
 
 
+def gpu_attempts(scenarios: dict[int, dict], number: int) -> list[dict]:
+    """All starts of one scenario in log order."""
+    first = scenarios.get(number)
+    return [first, *first.get("repeats", [])] if first is not None else []
+
+
 def judge_gpu_tests(scenarios: dict[int, dict], expected: tuple[int, ...] = GPU_SCENARIOS,
                     programs: set[str] | None = None) -> list[str]:
     """What failed on one phone's GPU tests."""
     problems = []
     for number in expected:
-        sc = scenarios.get(number)
-        if sc is None:
+        attempts = gpu_attempts(scenarios, number)
+        if not attempts:
             problems.append(f"scenario {number} never started")
-            continue
-        if not sc["tests"]:
-            problems.append(f"scenario {number} ran no test (an APK without --gpu-tests?)")
-        elif programs is not None:
-            missing = programs - sc["tests"].keys()
-            if missing:
-                problems.append(f"scenario {number} missing results for {', '.join(sorted(missing))}")
-        failed = [f"{name} ({outcome})" for name, outcome in sc["tests"].items() if outcome != "exit 0"]
-        if failed:
-            problems.append(f"scenario {number} (robust access {sc['robust']}): failed {', '.join(failed)}")
-        if sc["lost"]:
-            problems.append(f"scenario {number}: the graphics device was lost")
-        if not sc["done"]:
-            problems.append(f"scenario {number} did not finish (Test Lab's timeout, or the activity ended)")
-        elif sc["summary"] != {"passed": len(sc["tests"]) - len(failed), "failed": len(failed)}:
-            problems.append(f"scenario {number} summary disagrees with the logged test results")
-    off, on = scenarios.get(1), scenarios.get(2)
-    if 1 in expected and 2 in expected and off is not None and on is not None:
-        only = [name for name, outcome in off["tests"].items() if outcome != "exit 0" and on["tests"].get(name) == "exit 0"]
+        if len(attempts) > 1:
+            problems.append(f"scenario {number} was repeated")
+        for sc in attempts:
+            if not sc["tests"]:
+                problems.append(f"scenario {number} ran no test (an APK without --gpu-tests?)")
+            elif programs is not None:
+                missing = programs - sc["tests"].keys()
+                if missing:
+                    problems.append(f"scenario {number} missing results for {', '.join(sorted(missing))}")
+            for name, outcomes in sc.get("conflicts", {}).items():
+                problems.append(f"scenario {number}: conflicting results for {name} ({', '.join(outcomes)})")
+            failed = [f"{name} ({outcome})" for name, outcome in sc["tests"].items() if outcome != "exit 0"]
+            if failed:
+                problems.append(f"scenario {number} (robust access {sc['robust']}): failed {', '.join(failed)}")
+            if sc["lost"]:
+                problems.append(f"scenario {number}: the graphics device was lost")
+            if not sc["done"]:
+                problems.append(f"scenario {number} did not finish (Test Lab's timeout, or the activity ended)")
+            elif sc["summary"] != {"passed": len(sc["tests"]) - len(failed), "failed": len(failed)}:
+                problems.append(f"scenario {number} summary disagrees with the logged test results")
+    off, on = gpu_attempts(scenarios, 1), gpu_attempts(scenarios, 2)
+    if 1 in expected and 2 in expected and off and on:
+        failures = [name for sc in off for name, outcome in sc["tests"].items() if outcome != "exit 0"]
+        only = [name for name in dict.fromkeys(failures) if all(sc["tests"].get(name) == "exit 0" for sc in on)]
         if only:
             problems.append(f"failed with robust access off alone: {', '.join(only)}")
     return problems
 
 
-def device_folders(listing: list[str], devices: list[tuple[str, str]]) -> dict[str, str]:
+def device_folders(listing: list[str], devices: list[tuple[str, str]]) -> dict[tuple[str, str], str]:
     """Each phone's results folder (gs://.../<model>-<version>-<locale>-<orientation>/) among the
     objects `gcloud storage ls -r` lists."""
     found = {}
@@ -336,7 +368,7 @@ def device_folders(listing: list[str], devices: list[tuple[str, str]]) -> dict[s
         for item in listing:
             m = pattern.match(item)
             if m:
-                found[model] = m.group(1)
+                found[model, version] = m.group(1)
                 break
     return found
 
@@ -352,9 +384,51 @@ def run(cmd: list[str], timeout: float) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout)
 
 
-def fetch(g: str, url: str, out: Path) -> bool:
+def storage(g: str, *args: str, out: Path | None = None) -> str:
+    """Only a successful storage command can supply evidence for a phone."""
+    operation = "gcloud storage " + " ".join(args)
+    cmd = [g, "storage", *args]
+    if out is not None:
+        cmd.append(str(out))
+    try:
+        result = run(cmd, 300)
+    except OSError as exc:
+        raise asc.SetupError(f"{operation}: {exc}") from exc
+    except subprocess.TimeoutExpired as exc:
+        reason, detail = f"timed out after {exc.timeout} s", exc.stderr
+    else:
+        if result.returncode == 0:
+            return result.stdout
+        reason, detail = f"exit {result.returncode}", result.stderr or result.stdout
+    if isinstance(detail, bytes):  # TimeoutExpired can carry bytes even in text mode.
+        detail = detail.decode(errors="replace")
+    tail = (detail or "").strip()[-300:]
+    raise asc.SetupError(f"{operation}: {reason}" + (f": {tail}" if tail else ""))
+
+
+def fetch(g: str, url: str, out: Path) -> Path:
+    """Keep partial copies and files from a previous run in --work out of the judgement."""
     out.parent.mkdir(parents=True, exist_ok=True)
-    return run([g, "storage", "cp", url, str(out)], 300).returncode == 0 and out.exists()
+    part = out.with_name(f"{out.name}.{uuid4().hex}.part")
+    try:
+        storage(g, "cp", url, out=part)
+        if not part.is_file():
+            raise asc.SetupError(f"gcloud storage cp {url}: no file downloaded")
+        return part.replace(out)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def screenshots(g: str, listing: list[str], prefix: str, here: Path) -> list[float | None]:
+    lits = []
+    for shot in SHOTS:
+        shot_url = next((p for p in listing if p.startswith(prefix) and p.endswith("/" + shot)), None)
+        raw = fetch(g, shot_url, here / shot).read_bytes() if shot_url is not None else b""
+        lits.append(asc.lit_share(raw))
+        png = asc.png_of(raw)
+        if png is not None:
+            (here / shot.replace(".raw", ".png")).write_bytes(png)
+    return lits
 
 
 def results_folder(value: str) -> str:
@@ -447,19 +521,39 @@ def main() -> int:
         url = submit(g, a, devices, expected, run_id)
         if url is None:
             return 2
-    listing = run([g, "storage", "ls", "-r", url], 300).stdout.split()
+    listing_error = None
+    try:
+        listing = storage(g, "ls", "-r", url).split()
+    except asc.SetupError as exc:
+        listing_error = str(exc)
+        asc.say(f"cannot collect results: {exc}")
+        listing = []
     folders = device_folders(listing, devices)
-    report, failed = {}, []
+    levels_per_model = Counter(model for model, _ in set(devices))
+    report, failed, incomplete = {}, [], []
     for model, version in devices:
-        prefix = folders.get(model)
+        key = f"{model},{version}" if levels_per_model[model] > 1 else model
+        label = f"{model} (API {version})"
+        if listing_error:
+            incomplete.append(label)
+            report[key] = {"version": version, "collection_error": listing_error}
+            continue
+        prefix = folders.get((model, version))
         if prefix is None:
-            failed.append(model)
-            asc.say(f"FAIL {model} (API {version}): no results in {url}")
-            report[model] = {"problems": ["no results"]}
+            failed.append(label)
+            asc.say(f"FAIL {label}: no results in {url}")
+            report[key] = {"version": version, "problems": ["no results"]}
             continue
         here = a.work / prefix.rstrip("/").rsplit("/", 1)[-1]
-        log_file = here / "logcat"
-        log = log_file.read_text(errors="replace") if fetch(g, prefix + "logcat", log_file) else ""
+        log_url = prefix + "logcat"
+        try:
+            log = fetch(g, log_url, here / "logcat").read_text(errors="replace") if log_url in listing else ""
+            lits = [] if expected else screenshots(g, listing, prefix, here)
+        except (asc.SetupError, OSError) as exc:
+            incomplete.append(label)
+            asc.say(f"cannot collect {label}: {exc}")
+            report[key] = {"version": version, "collection_error": str(exc)}
+            continue
         info = graphics_info(log, bool(expected))
         details = [f"API {version}"]
         if info["android_build"]:
@@ -473,32 +567,25 @@ def main() -> int:
         if expected:
             scenarios = gpu_tests(log)
             problems = judge_gpu_tests(scenarios, expected, programs)
-            report[model] = {"version": version, "problems": problems, **info,
-                             "scenarios": {str(n): sc for n, sc in scenarios.items()}}
+            report[key] = {"version": version, "problems": problems, **info,
+                           "scenarios": {str(n): sc for n, sc in scenarios.items()}}
             counts = "; ".join(f"scenario {n}: {sum(o == 'exit 0' for o in sc['tests'].values())} of {len(sc['tests'])} passed"
                                for n, sc in sorted(scenarios.items()) if n in expected)
             if problems:
-                failed.append(model)
+                failed.append(label)
                 asc.say(f"FAIL {phone}: {'; '.join(problems[:4])} ({here})")
-                for n, sc in sorted(scenarios.items()):
-                    for name, tail in sc["tails"].items():
-                        asc.say(f"  scenario {n} {name}: " + " | ".join(tail))
+                for n in sorted(expected):
+                    for sc in gpu_attempts(scenarios, n):
+                        for name, tail in sc["tails"].items():
+                            asc.say(f"  scenario {n} {name}: " + " | ".join(tail))
             else:
                 asc.say(f"pass {phone}: {gpu}; {counts}")
             continue
-        lits = []
-        for shot in SHOTS:
-            shot_url = next((p for p in listing if p.startswith(prefix) and p.endswith("/" + shot)), None)
-            raw = (here / shot).read_bytes() if shot_url is not None and fetch(g, shot_url, here / shot) else b""
-            lits.append(asc.lit_share(raw))
-            png = asc.png_of(raw)
-            if png is not None:
-                (here / shot.replace(".raw", ".png")).write_bytes(png)
         problems = judge(log, package, lits[-1])
         took = first_picture(log)
         under = under_picker(log) if took is None else None
-        report[model] = {"version": version, "problems": problems, "lit": lits, "first_picture": took,
-                         "under_picker": under, **info}
+        report[key] = {"version": version, "problems": problems, "lit": lits, "first_picture": took,
+                       "under_picker": under, **info}
         if took is not None:
             speed = f"the setup screen {took:.0f} s after the picker closed" + (" (slow)" if took > SLOW else "")
         elif under is not None:
@@ -507,15 +594,20 @@ def main() -> int:
         else:
             speed = "the setup screen not seen"
         if problems:
-            failed.append(model)
+            failed.append(label)
             asc.say(f"FAIL {phone}: {'; '.join(problems[:4])}; {speed} ({here})")
         else:
             asc.say(f"pass {phone}: {gpu}; {speed}; {lits[-1]:.0%} of the "
                     f"screen lit at the end")
     (a.work / "report.json").write_text(json.dumps(report, indent=1))
+    summary = []
     if failed:
-        asc.say(f"{len(failed)} failed: {', '.join(failed)} (results {url})")
-        return 1
+        summary.append(f"{len(failed)} failed: {', '.join(failed)}")
+    if incomplete:
+        summary.append(f"collection incomplete for {', '.join(incomplete)}")
+    if summary:
+        asc.say(f"{' | '.join(summary)} (results {url})")
+        return 2 if incomplete else 1
     asc.say("every phone passed")
     return 0
 

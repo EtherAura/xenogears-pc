@@ -25,10 +25,12 @@ static int online;
 int pcArenaStartState(void); /* system/arena.c: options.c's portStartState asks it */
 int pcArenaBattleIntroHidden(void); /* ... and the presenter (gpu/vk_present.c) this */
 
-/* What a match's start writes besides the game state: Battling's entry bytes, the start's music. */
+/* What a match's start writes besides the game state: Battling's entry bytes, the start's music, and the columns of
+ * VRAM its field's first picture reads (gpu/test/widestarttest.c checks those). */
 u8 battlingEntryParams, battlingEntryMatchType, battlingEntryGear1, battlingEntryGear2;
 u8 battlingEntryWinsNeeded, battlingEntryComLevel;
 void portStartKeepMusic(int music) { (void)music; }
+void ClearImage(RECT* rect, s32 r, s32 g, s32 b) { (void)rect; (void)r; (void)g; (void)b; }
 
 int netplayActive(void) { return online; }
 int pcArenaSession(void) { return PC_ARENA_IDLE; }

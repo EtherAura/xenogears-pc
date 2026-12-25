@@ -21,7 +21,7 @@
 #include <fcntl.h>
 #endif
 
-static int checks;
+static int checks, failures;
 #include "test/check.h"
 
 /* The interface's translations (ui/l10n.cpp) are not linked here: the search's
@@ -88,6 +88,20 @@ static int zeros(const char* path, size_t size) {
     FILE* f = fopen(path, "wb");
     if (!f) return 0;
     int ok = fwrite(zero, 1, size, f) == size;
+    return fclose(f) == 0 && ok;
+}
+/* A .pbp its reader refuses, `size` bytes long (container.c's layout): a header with DATA.PSAR at 0x28, the 12
+ * characters of `magic` there, and 0xFF all over the place of a disc's table of contents. */
+static int refusedPbp(const char* path, const char* magic, long size) {
+    enum { PSAR = 0x28 };
+    uint8_t head[PSAR] = {0, 'P', 'B', 'P'}, toc[0x3FC];
+    put32(head + 0x24, PSAR);
+    memset(toc, 0xFF, sizeof toc);
+    FILE* f = fopen(path, "wb");
+    if (!f) return 0;
+    int ok = fwrite(head, sizeof head, 1, f) == 1 && fwrite(magic, 12, 1, f) == 1 &&
+             fseek(f, PSAR + 0x800, SEEK_SET) == 0 && fwrite(toc, sizeof toc, 1, f) == 1 &&
+             fseek(f, size - 1, SEEK_SET) == 0 && fwrite("", 1, 1, f) == 1;
     return fclose(f) == 0 && ok;
 }
 
@@ -304,6 +318,129 @@ static int leftOutFileChecks(const char* root) {
 }
 #endif
 
+/* ---- the other disc of an edition ---- */
+
+/* An image as the search lists it, without a file: `mod` its edition's name, NULL for the release's own. */
+static void entry(CdSetupImage* out, const char* region, int disc, const char* mod, const char* path) {
+    memset(out, 0, sizeof *out);
+    snprintf(out->path, sizeof out->path, "%s", path);
+    snprintf(out->info.region, sizeof out->info.region, "%s", region);
+    out->info.disc = disc;
+    out->info.mod = mod;
+}
+
+/* Images of several editions, each list in the search's order (US first, then by disc, then by path). */
+static int partnerChecks(void) {
+    CdSetupImage list[4];
+    int first, other;
+
+    /* Another edition's Disc 2 sorts first: told apart by the path, then by the mod. */
+    entry(&list[0], "US", 1, NULL, "/xg/b-cd1.cue");
+    entry(&list[1], "US", 2, NULL, "/xg/a-cd2.cue");
+    entry(&list[2], "US", 2, NULL, "/xg/b-cd2.cue");
+    EXPECT(cdSetupPick(list, 3, "US", &first, &other) && first == 0 && other == 2);
+    entry(&list[0], "US", 1, NULL, "/xg/USA (Disc 1).cue");
+    entry(&list[1], "US", 2, "German", "/xg/German (Disc 2).cue");
+    entry(&list[2], "US", 2, NULL, "/xg/USA (Disc 2).cue");
+    EXPECT(cdSetupPick(list, 3, "US", &first, &other) && first == 0 && other == 2);
+
+    /* Another edition's Disc 2 alone: no partner, but the search still gives it. */
+    EXPECT(cdSetupPick(list, 2, "US", &first, &other) && first == 0 && other == 1);
+    EXPECT(cdSetupPartner(list, 2, 0) == -1 && cdSetupPartner(list, 2, 1) == -1);
+
+    /* Two whole sets: each disc's other is its own set's, both ways. */
+    entry(&list[0], "US", 1, NULL, "/xg/A/Disc 1.cue");
+    entry(&list[1], "US", 1, NULL, "/xg/B/Disc 1.cue");
+    entry(&list[2], "US", 2, NULL, "/xg/A/Disc 2.cue");
+    entry(&list[3], "US", 2, NULL, "/xg/B/Disc 2.cue");
+    EXPECT(cdSetupPartner(list, 4, 0) == 2 && cdSetupPartner(list, 4, 2) == 0);
+    EXPECT(cdSetupPartner(list, 4, 1) == 3 && cdSetupPartner(list, 4, 3) == 1);
+
+    /* The other release's disc is never the partner, however alike the paths. */
+    entry(&list[0], "US", 1, NULL, "/xg/Disc 1.cue");
+    entry(&list[1], "JP", 2, NULL, "/xg/Disc 2.cue");
+    EXPECT(cdSetupPartner(list, 2, 0) == -1 && cdSetupPartner(list, 2, 1) == -1);
+    EXPECT(cdSetupPick(list, 2, "US", &first, &other) && first == 0 && other == -1);
+
+    /* A mod's disc goes with the same mod's by name, not another's; the first of two equally alike. */
+    char mod[] = "German";
+    entry(&list[0], "US", 1, mod, "/xg/Disc 1.cue");
+    entry(&list[1], "US", 2, "French", "/xg/Disc 2.cue");
+    entry(&list[2], "US", 2, "German", "/xg/b/Disc 2.cue");
+    entry(&list[3], "US", 2, "German", "/xg/c/Disc 2.cue");
+    EXPECT(cdSetupPartner(list, 4, 0) == 2 && cdSetupPartner(list, 4, 1) == -1);
+
+    CHECK(failures == 0); /* (after all of them, so that one run names every wrong one) */
+    return 0;
+}
+
+/* ---- folders of many names ---- */
+
+enum { CROWD = 300 };
+
+/* A folder's names in the order the system lists them. */
+typedef struct {
+    char names[CROWD][16];
+    int count;
+} Listed;
+static SDL_EnumerationResult SDLCALL listedOne(void* user, const char* dirname, const char* fname) {
+    (void)dirname;
+    Listed* l = user;
+    if (l->count < CROWD) snprintf(l->names[l->count], sizeof l->names[0], "%s", fname);
+    l->count++;
+    return SDL_ENUM_CONTINUE;
+}
+static int listed(const char* dir, Listed* l) {
+    memset(l, 0, sizeof *l);
+    return SDL_EnumerateDirectory(dir, listedOne, l) && l->count == CROWD;
+}
+
+/* The search takes every name that counts, however many the folder holds and in whatever order the system lists them:
+ * the one of use is the last listed. root/crowd/{files/nNNNN.bin, folders/nNNNN, lists/nNNNN.m3u}, CROWD of each, all
+ * empty; then a valid US Disc 1 is written over the last file, or as x.bin into the last folder, and the last playlist
+ * names root/crowd/pair/{d1.bin, d2.bin} (valid US discs, outside the folder searched). Removed afterwards: root's
+ * folders are searched by the discovery in main. */
+static int crowdChecks(const char* root) {
+    enum { FILES, FOLDERS, LISTS, KINDS };
+    static const char *const folders[KINDS] = {"files", "folders", "lists"}, *const ends[KINDS] = {".bin", "", ".m3u"};
+    static Listed before, after;
+    static CdSetupImage found[8];
+    char dir[1024], path[1100], pair[2][1100];
+    snprintf(dir, sizeof dir, "%s/crowd/pair", root); CHECK(SDL_CreateDirectory(dir));
+    for (int d = 0; d < 2; d++) {
+        fixture(d + 1, 0);
+        snprintf(pair[d], sizeof pair[d], "%s/d%d.bin", dir, d + 1); CHECK(save(pair[d], sizeof image));
+    }
+    fixture(1, 0);
+    for (int kind = 0; kind < KINDS; kind++) {
+        snprintf(dir, sizeof dir, "%s/crowd/%s", root, folders[kind]); CHECK(SDL_CreateDirectory(dir));
+        for (int i = 0; i < CROWD; i++) {
+            snprintf(path, sizeof path, "%s/n%04d%s", dir, i, ends[kind]);
+            CHECK(kind == FOLDERS ? SDL_CreateDirectory(path) : text(path, ""));
+        }
+        CHECK(listed(dir, &before));
+        snprintf(path, sizeof path, "%s/%s%s", dir, before.names[CROWD - 1], kind == FOLDERS ? "/x.bin" : "");
+        CHECK(kind == LISTS ? text(path, "../pair/d1.bin\n../pair/d2.bin\n") : save(path, sizeof image));
+        CHECK(listed(dir, &after) && !memcmp(&before, &after, sizeof before)); /* still the last */
+        int n = cdSetupFindImages(dir, found, 8);
+        if (kind == LISTS)
+            EXPECTF(n == 2 && strstr(found[0].path, "/pair/d1.bin") && strstr(found[1].path, "/pair/d2.bin"),
+                    "%s: %d found", folders[kind], n);
+        else
+            EXPECTF(n == 1 && !strcmp(found[0].path, path), "%s: %d found", folders[kind], n);
+        if (kind == FOLDERS) CHECK(SDL_RemovePath(path));
+        for (int i = 0; i < CROWD; i++) {
+            snprintf(path, sizeof path, "%s/n%04d%s", dir, i, ends[kind]); CHECK(SDL_RemovePath(path));
+        }
+        CHECK(SDL_RemovePath(dir));
+    }
+    CHECK(SDL_RemovePath(pair[0]) && SDL_RemovePath(pair[1]));
+    snprintf(dir, sizeof dir, "%s/crowd/pair", root); CHECK(SDL_RemovePath(dir));
+    snprintf(dir, sizeof dir, "%s/crowd", root); CHECK(SDL_RemovePath(dir));
+    CHECK(failures == 0); /* (after all of them, so that one run names every wrong one) */
+    return 0;
+}
+
 /* The drive's functions swap.c would want (not used here). */
 int cdChangeDisc(const char* p) { (void)p; return 1; }
 int cdInsertDisc(const char* p) { (void)p; return 1; }
@@ -364,6 +501,7 @@ int main(int argc, char** argv) {
     CHECK(cdSetupPick(found, n, NULL, &first, &other) && first == 0 && other == 1);
     CHECK(cdSetupPick(found + 1, 1, "US", &first, &other) && first == 0 && other == -1); /* Disc 2 alone */
     CHECK(!cdSetupPick(found + 2, 1, "US", &first, &other));
+    if (partnerChecks() != 0) return 1;
     CHECK(cdSetupFindImages(dir, found, 1) == 1);
     snprintf(dir, sizeof dir, "%s/other", root); /* a sheet made where names ignore case, two levels down */
     CHECK(cdSetupFindImages(dir, found, 8) == 1 && strstr(found[0].path, "case/c.cue"));
@@ -526,14 +664,56 @@ int main(int argc, char** argv) {
             badPbp += skip[i].kind == CD_REFUSED_OTHER && skip[i].why[0] != 0 ? 1 : 100;
     CHECK(badPbp == 1); /* once, as other, with a reason, while the sheet beside it is found */
 
-    /* The search opens at most SEARCH_FOLDERS (400) folders: root/capped/{a/dNNN (250 empty folders), b/dNNN (160
-     * empty folders), z/z.bin (a valid US Disc 1)}. A folder lists at most 256 names, so the empty ones are split
-     * between a and b. In name order (any case) the search opens root/capped (1), a (2), a's 250 (3-252), b (253),
-     * b's 160 (254-413), then z would be the 414th: past 400, so z.bin is not found. 414 folders in all, under 1000,
-     * so a cap raised to 1000 (or none) finds it. Depth: capped 3, a/b/z 2, dNNN 1. The control, root/capctl/{a, b
-     * (empty), z/z.bin}, is the same image one level down beside few folders: found. */
+    /* A file with a .pbp's magic that its reader refuses is listed with the reason too: an encrypted Store copy, a
+     * disc cut short and a PSP game, each in a folder without sheets, root/refused/NAME/bad.pbp, and beside a cue
+     * sheet, root/refused/NAME-cue/{good.cue + good.bin (a raw disc), bad.pbp}. Each folder is searched by itself
+     * (one file listed at a time). `why` holds the file's path: no folder has the words looked for in its name.
+     * (NAME-cue is two levels below root: the discovery near root/empty below must not find good.cue) */
+    static const struct {
+        const char *name, *magic;
+        long size;
+        const char* words;
+    } refusals[] = {{"store", "PSISOIMG0000", 0x28 + 0x100000 + 1, "encrypted"},
+                    {"part", "PSISOIMG0000", 4096, "cut short"},
+                    {"psp", "NPUMDIMG0000", 4096, "no PlayStation disc"}};
+    enum { REFUSALS = sizeof refusals / sizeof refusals[0] };
+    int refusalsWrong = 0;
+    fixture(1, 0);
+    for (int i = 0; i < 2 * REFUSALS; i++) {
+        const char *name = refusals[i / 2].name, *words = refusals[i / 2].words, *beside = i % 2 ? "-cue" : "";
+        snprintf(dir, sizeof dir, "%s/refused/%s%s", root, name, beside); CHECK(SDL_CreateDirectory(dir));
+        if (*beside) {
+            snprintf(path, sizeof path, "%s/refused/%s%s/good.bin", root, name, beside); CHECK(save(path, sizeof image));
+            snprintf(path, sizeof path, "%s/refused/%s%s/good.cue", root, name, beside);
+            CHECK(text(path, "FILE \"good.bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n"));
+        }
+        snprintf(path, sizeof path, "%s/refused/%s%s/bad.pbp", root, name, beside);
+        CHECK(refusedPbp(path, refusals[i / 2].magic, refusals[i / 2].size));
+        more = -1;
+        n = cdSetupFindImages(dir, found, 8);
+        CHECK(*beside ? n == 1 && strstr(found[0].path, "-cue/good.cue") : n == 0);
+        skips = cdSetupSkipped(&skip, &more);
+        if (skips == 1 && more == 0 && !strcmp(skip[0].path, path) && skip[0].kind == CD_REFUSED_OTHER &&
+            strstr(skip[0].why, words))
+            continue;
+        fprintf(stderr, "%s: %d listed (%d more), not once as other with \"%s\"\n", path, skips, more, words);
+        refusalsWrong++;
+    }
+    CHECK(refusalsWrong == 0); /* (after all of them, so that one run names every wrong one) */
+
+    /* The search opens at most SEARCH_FOLDERS (400) folders, level by level: root/capped/{a/dNNN (250 empty folders),
+     * b/dNNN (160 empty folders), z}, with a valid US Disc 1 as z.bin in one folder at a time. The empty ones are split
+     * between a and b, so that the count goes on from one folder's to the next's. In name order (any case) the search
+     * opens root/capped (1), a (2), b (3), z (4), a's 250 (5-254), b's 160 (255-414), then z/deep would be the 415th.
+     * So z.bin is found in z, though the folders before it hold 410 (folder by folder, all of a's and b's first, z
+     * would be the 414th), and in b/d145, the 400th; not in b/d146, the 401st, nor in z/deep: 415 folders in all, under
+     * 1000, so a cap raised to 1000 (or none) finds it there. Levels below capped: a/b/z 1, dNNN and deep 2, of 3. The
+     * control, root/capctl/{a, b (empty), z/z.bin}, is the same image one level down beside few folders: found. */
     enum { CAP_A = 250, CAP_B = 160 };
-    snprintf(dir, sizeof dir, "%s/capped/z", root); CHECK(SDL_CreateDirectory(dir));
+    static const struct {
+        const char* folder;
+        int found;
+    } capCases[] = {{"z", 1}, {"b/d145", 1}, {"b/d146", 0}, {"z/deep", 0}}; /* (z/deep is made for its own case) */
     snprintf(dir, sizeof dir, "%s/capctl/a", root); CHECK(SDL_CreateDirectory(dir));
     snprintf(dir, sizeof dir, "%s/capctl/b", root); CHECK(SDL_CreateDirectory(dir));
     snprintf(dir, sizeof dir, "%s/capctl/z", root); CHECK(SDL_CreateDirectory(dir));
@@ -542,22 +722,37 @@ int main(int argc, char** argv) {
         CHECK(SDL_CreateDirectory(dir));
     }
     fixture(1, 0);
+    for (size_t i = 0; i < sizeof capCases / sizeof capCases[0]; i++) {
+        snprintf(dir, sizeof dir, "%s/capped/%s", root, capCases[i].folder); CHECK(SDL_CreateDirectory(dir));
+        snprintf(path, sizeof path, "%s/capped/%s/z.bin", root, capCases[i].folder); CHECK(save(path, sizeof image));
+        snprintf(dir, sizeof dir, "%s/capped", root);
+        n = cdSetupFindImages(dir, found, 8);
+        EXPECTF(n == capCases[i].found && (n == 0 || !strcmp(found[0].path, path)), "capped/%s/z.bin: %d found",
+                capCases[i].folder, n);
+        CHECK(SDL_RemovePath(path));
+    }
+    /* Asked for one image, the search keeps the one fewer levels down, not the first by name. */
+    snprintf(out, sizeof out, "%s/capped/a/d000/z.bin", root); CHECK(save(out, sizeof image));
     snprintf(path, sizeof path, "%s/capped/z/z.bin", root); CHECK(save(path, sizeof image));
+    n = cdSetupFindImages(dir, found, 1);
+    EXPECTF(n == 1 && !strcmp(found[0].path, path), "capped, one image: %d found, %s", n, n ? found[0].path : "none");
+    CHECK(SDL_RemovePath(out) && SDL_RemovePath(path));
     snprintf(path, sizeof path, "%s/capctl/z/z.bin", root); CHECK(save(path, sizeof image));
-    snprintf(dir, sizeof dir, "%s/capped", root);
-    CHECK(cdSetupFindImages(dir, found, 8) == 0); /* z is the 414th folder: not opened */
     snprintf(dir, sizeof dir, "%s/capctl", root);
     CHECK(cdSetupFindImages(dir, found, 8) == 1 && strstr(found[0].path, "capctl/z/z.bin"));
-    snprintf(path, sizeof path, "%s/capped/z/z.bin", root); CHECK(SDL_RemovePath(path));
     snprintf(path, sizeof path, "%s/capctl/z/z.bin", root); CHECK(SDL_RemovePath(path));
     for (int i = 0; i < CAP_A + CAP_B; i++) {
         snprintf(dir, sizeof dir, "%s/capped/%s/d%03d", root, i < CAP_A ? "a" : "b", i < CAP_A ? i : i - CAP_A);
         CHECK(SDL_RemovePath(dir));
     }
-    const char* capDirs[] = {"capped/a", "capped/b", "capped/z", "capped", "capctl/a", "capctl/b", "capctl/z", "capctl"};
+    const char* capDirs[] = {"capped/a", "capped/b", "capped/z/deep", "capped/z", "capped",
+                             "capctl/a", "capctl/b", "capctl/z", "capctl"};
     for (size_t i = 0; i < sizeof capDirs / sizeof capDirs[0]; i++) {
         snprintf(dir, sizeof dir, "%s/%s", root, capDirs[i]); CHECK(SDL_RemovePath(dir));
     }
+    CHECK(failures == 0); /* (after all of them, so that one run names every wrong one) */
+
+    if (crowdChecks(root) != 0) return 1;
 
     /* Hidden names (a leading dot) are left out of the search, files and folders alike: root/hidden/{visible.bin
      * (a valid US Disc 1), .hidden.bin (a valid US Disc 2), .cache/{c.cue + c.bin} (a valid JP Disc 1)}. Only
@@ -619,9 +814,8 @@ int main(int argc, char** argv) {
     /* A BIOS is found among any number of files, by the order of the usual names and not the folder's:
      * root/fullbios/{a000.txt to a299.txt, scph7001.bin, SCPH5501.BIN, scph1001.bin, z000.txt to z299.txt}, made in
      * that order. A folder is listed in the order its files were made, in reverse or by hash: in the first two, 300
-     * names (more than a Listing's 256) come before the BIOS files, and the one to be found is between the others.
-     * SCPH5501, 7001, 1001 is their order in both builds' lists. Removed afterwards: root's folders are searched by
-     * cdSetupFirst below. */
+     * names come before the BIOS files, and the one to be found is between the others. SCPH5501, 7001, 1001 is their
+     * order in both builds' lists. Removed afterwards: root's folders are searched by cdSetupFirst below. */
     enum { FULL = 300 };
     snprintf(dir, sizeof dir, "%s/fullbios", root); CHECK(SDL_CreateDirectory(dir));
     for (int i = 0; i < FULL; i++) {

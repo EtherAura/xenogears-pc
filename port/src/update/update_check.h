@@ -180,8 +180,10 @@ UpdateDownload updatePlatformDownload(void);
 /* The process is ending (system/quit.c, before SDL_Quit): a check under way
  * is stopped and waited for where its fetcher can stop (libcurl, within a
  * second: exit() would run its TLS library's exit handlers under it), else
- * left to the process's end. updateFetchAbort: the fetch under way gives up
- * soon (1), or cannot be stopped (0). */
+ * left to the process's end. An install under way the same (update_install.h
+ * updateInstallShutdown), but one that hashes or inflates its download does
+ * that to the end first. updateFetchAbort: the fetch under way gives up soon
+ * (1), or cannot be stopped (0). */
 void updateShutdown(void);
 int updateFetchAbort(void);
 

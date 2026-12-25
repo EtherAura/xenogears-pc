@@ -372,6 +372,8 @@ set(XG_DISC_PORT src/cd/disc.c src/cd/container.c third_party/puff/puff.c ${XG_C
 # Every test is an executable of xg_port_test. To add one, add files only (xg-msqgs): the test's source, and
 # port/tests.d/<target>.cmake, which holds
 #   - the line "# test: plain" (or another of the words port/tests.txt explains: how tools/port_tests.py runs it);
+#   - for a test that takes arguments, a line "# run: <name> [arguments...]" for each of its runs, as
+#     "# run: cardtest {scratch}" (port/tests.txt explains it too);
 #   - the target's xg_port_test call, or the gameplay tests' xg_gameplay_test (below), files named from port/.
 # The end of this file reads that folder, and tools/port_tests.py reads the same files. The older tests are
 # declared here, in src/gpu/gpu.cmake and in src/extras/extras.cmake, and each of those is a line of
@@ -552,7 +554,7 @@ xg_port_test(cd_libcdcommandtest src/cd/test/libcdcommandtest.c PORT src/cd/libc
 xg_port_test(cd_libcdreadytest src/cd/test/libcdreadytest.c PORT src/cd/libcd.c src/cd/swapbytes.c)
 
 # Disposable files and SDL virtual devices; no game data or GPU needed.
-xg_port_test(card_historytest src/card/test/historytest.c PORT src/card/image.c src/system/settings.c
+xg_port_test(card_historytest src/card/test/historytest.c PORT src/card/fs.c src/card/image.c src/system/settings.c
     LIBS SDL3::SDL3)
 xg_port_test(card_biostest src/card/test/biostest.c
     PORT src/card/bu.c src/card/fs.c src/card/image.c src/system/settings.c src/system/speedup.c LIBS SDL3::SDL3)
@@ -569,7 +571,6 @@ xg_port_test(pad_profiletest src/system/test/padtest.c PORT src/system/pad.c src
     src/system/mouse_camera.c src/system/touch.c src/system/rumble.c src/system/settings.c src/system/selectchord.c
     src/system/gamestack.c LIBS SDL3::SDL3)
 xg_port_test(mousemenutest src/system/test/mousemenutest.c PORT src/system/mouse_menu.c)
-xg_port_test(shaderpresettest src/system/test/shaderpresettest.c PORT src/system/settings.c LIBS SDL3::SDL3)
 # A described key's comment across unset and set: one copy in the file, a user's own comment kept (xg-qxfak).
 xg_port_test(settingstest src/system/test/settingstest.c PORT src/system/settings.c LIBS SDL3::SDL3)
 # The BIOS kanji font (system/krom.c whole, xg-5bv5a): the glyph lookup before and after a load, the blank
@@ -586,8 +587,8 @@ xg_port_test(rumbletest src/system/test/rumbletest.c PORT src/system/rumble.c sr
 # Quitting (system/quit.c): the shutdown's order, quitShutdown without the GPU, the start-after handoff and a
 # quitNow made during the shutdown; its hooks recorded, no thread (quitInit is never called).
 xg_port_test(quittest src/system/test/quittest.c PORT src/system/quit.c LIBS SDL3::SDL3)
-# The soft reset (system/reset.c): main's BSS cleared offline, its data and BSS restored online, and the
-# order of the reset's hooks; reset.c alone, every call it makes recorded.
+# The soft reset (system/reset.c) clears main's BSS offline and restores data and BSS online.
+# Check hook order and event reuse across resets with libapi.c included and hw calls stubbed.
 xg_port_test(resettest src/system/test/resettest.c PORT src/system/reset.c)
 # The free camera's test switches (system/freecam.c whole, xg-xil4q): wrap() always returns, non-finite and
 # out-of-range XG_FREECAM/XG_WORLDCAM fields refused or held to the ranges, bad XG_FREECAM_SWEEP refused.
@@ -2300,6 +2301,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_definitions(ui_searchtest PRIVATE XG_UI_SEARCH_SHADER_PROBE)
     target_link_options(ui_searchtest PRIVATE
         -Wl,--wrap=shaderChainAvailable -Wl,--wrap=shaderChainEdit -Wl,--wrap=enginePackDir
+        -Wl,--wrap=regionalCaptionsAvailable
         -Wl,--wrap=_ZN4skin10beginComboEPKcS1_if -Wl,--wrap=_ZN4skin9comboItemEPKcb
         -Wl,--wrap=_ZN4skin8endComboEv)
 endif()
@@ -2667,6 +2669,7 @@ endif()
 # The tests with a file each, port/tests.d/<target>.cmake (xg_port_test, above, says what it holds): included
 # here, after every function, list and library they may use, each with variables of its own (the function's).
 # The extras' are left out of a build without them (XG_EXTRAS=OFF). file(GLOB) sorts: one order on every host.
+# A file's "# run:" lines, its runs with arguments, are tools/port_tests.py's to read and check: comments here.
 function(xg_include_test file)
     include("${file}")
 endfunction()

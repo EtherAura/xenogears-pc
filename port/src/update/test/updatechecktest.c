@@ -1,7 +1,8 @@
 /* The update check (update/update_check.c, xg-4oq.14.3), disc-free and with no
  * network: a fake fetcher serves manifests made and signed here with a FIXTURE
- * key (the seed of updatemanifesttest's: public, trusted by no build). One case
- * asks this system's own fetcher, for a file on this disk.
+ * key (the seed of updatemanifesttest's: public, trusted by no build). This
+ * system's own fetcher is asked only for a file on this disk and, where it is
+ * libcurl, for one from a socket on 127.0.0.1 that never answers.
  *
  *   - the setting: ask (default), on, off and the words settings.ini takes;
  *   - a manifest judged: newer, the same, older, skipped, its switch off, a
@@ -26,6 +27,8 @@
  *   - the base URL: the latest release's, XG_UPDATE_URL (https only);
  *   - this system's own fetcher (update_fetch.c), https only: the file:// URL of
  *     a file that is there refused, with a reason and nothing in the buffer;
+ *   - libcurl with a server that never answers: a download the player cancels ends
+ *     as cancelled, a fetch once the process is ending as stopped;
  *   - the process ending with a check under way.
  *
  *     updatechecktest                  the checks above
@@ -40,6 +43,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+#if !defined(_WIN32) && !defined(__ANDROID__)
+#define LIBCURL_FETCHER /* update_fetch.c's branch for libcurl */
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 
 #include <SDL3/SDL.h>
 
@@ -364,6 +375,62 @@ static void httpsOnly(void) {
     }
     remove(file);
 }
+
+#ifdef LIBCURL_FETCHER
+/* A server on 127.0.0.1 that never answers: the system takes the connection, nothing reads it, so libcurl waits
+ * in the TLS handshake. Its socket, or -1; url: a file there. */
+static int silentServer(char* url, size_t size) {
+    struct sockaddr_in at;
+    socklen_t n = sizeof at;
+    memset(&at, 0, sizeof at);
+    at.sin_family = AF_INET; /* port 0: a free one */
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    int up = s >= 0 && inet_pton(AF_INET, "127.0.0.1", &at.sin_addr) == 1 &&
+             bind(s, (struct sockaddr*)&at, sizeof at) == 0 && listen(s, 4) == 0 &&
+             getsockname(s, (struct sockaddr*)&at, &n) == 0;
+    CHECK(up);
+    if (!up) {
+        if (s >= 0) close(s);
+        return -1;
+    }
+    snprintf(url, size, "https://127.0.0.1:%d/file", (int)ntohs(at.sin_port));
+    return s;
+}
+
+static int cancelAtOnce(void* user, uint64_t done, uint64_t total) {
+    (void)user, (void)done, (void)total;
+    return 0;
+}
+
+/* The player's cancel while libcurl connects. */
+static void cancelledDownload(void) {
+    UpdateDownload download = updatePlatformDownload();
+    if (download == NULL) return; /* no libcurl */
+    const char* file = "updatechecktest-download.txt";
+    char url[64], why[256] = "";
+    int server = silentServer(url, sizeof url);
+    if (server < 0) return;
+    CHECK(download(url, file, 1000, cancelAtOnce, NULL, why, sizeof why) == 0);
+    CHECK(strcmp(why, "cancelled") == 0);
+    if (strcmp(why, "cancelled") != 0) printf("  the download's reason: %s\n", why);
+    close(server);
+    remove(file);
+}
+
+/* A fetch after updateShutdown told the fetcher to stop. */
+static void stoppedFetch(void) {
+    static char buf[UPDATE_MANIFEST_MAX + 1];
+    UpdateFetch fetch = updatePlatformFetch(NULL);
+    if (fetch == NULL) return; /* no libcurl */
+    char url[64], why[256] = "";
+    int server = silentServer(url, sizeof url);
+    if (server < 0) return;
+    CHECK(fetch(url, buf, UPDATE_MANIFEST_MAX, why, sizeof why) == -1);
+    CHECK(strcmp(why, "stopped") == 0);
+    if (strcmp(why, "stopped") != 0) printf("  the fetch's reason: %s\n", why);
+    close(server);
+}
+#endif
 
 static int manual(int argc, char** argv) {
     const char* name = NULL;
@@ -771,6 +838,13 @@ int main(int argc, char** argv) {
 
     /* This system's own fetcher: before the end below, after which libcurl's requests all give up. */
     httpsOnly();
+#ifdef LIBCURL_FETCHER
+    /* libcurl reads these: no proxy between it and 127.0.0.1. */
+    static const char* const PROXIES[] = {"http_proxy", "https_proxy", "all_proxy", "no_proxy",
+                                          "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"};
+    for (size_t i = 0; i < sizeof PROXIES / sizeof PROXIES[0]; i++) setVar(PROXIES[i], NULL);
+    cancelledDownload();
+#endif
 
     /* The process ending with a check under way (quit.c): stopped and waited for, or let go. */
     updateReset();
@@ -785,6 +859,9 @@ int main(int argc, char** argv) {
     updateTestWith(NULL, NULL, 0);
 
     remove(path);
+#ifdef LIBCURL_FETCHER
+    stoppedFetch(); /* last: updateShutdown has set the abort, for good */
+#endif
     if (failures) {
         printf("updatechecktest: %d failure(s)\n", failures);
         return 1;

@@ -24,9 +24,10 @@
  * set's picture, which replaces the face only as the quad draws, is looked
  * up by the same keys (portraitPackImage) and kept in its place. After the
  * player switches or reloads the portrait sets (PortraitPackStats.generation
- * moves), each face is made again from the new set the next time its
- * portrait shows, in the same memory: entries keep a good pointer, and show
- * it as the current set draws it.
+ * moves), or turns their pictures off or on (portraits from the texture pack,
+ * replacements withheld), each face is made again the next time its portrait
+ * shows, in the same memory: entries keep a good pointer, and show it as the
+ * window draws it now.
  *
  * Host state: what the player saw, never in a save state. The game thread
  * only (the printer, the movie's frames, and the menu that shows it, which

@@ -28,10 +28,11 @@ int cdVerifyPair(const char* first, const char* other, const char* region, CdIma
  * or `out`'s `size` cannot hold it. */
 int cdImageSibling(const char* path, char* out, size_t size);
 /* An image of `region`'s Disc `disc` beside `image`, whatever its name: its
- * folder, the folder above and the folders in that (a folder per disc); in
+ * folder, the folder above and the folders in both (a folder per disc); in
  * each folder its .cue sheets, or its raw .bin, .iso and .img images (any
- * case) where it has none; the first in name order that cdVerifyImage
- * accepts. 1 and its path in `out`, else 0. */
+ * case) where it has none, and with or without sheets each disc of its .chd
+ * and .pbp files; the first in name order that cdVerifyImage accepts. 1 and
+ * its path in `out`, else 0. */
 int cdFindImageBeside(const char* image, const char* region, int disc, char* out, size_t size);
 /* The same, the release's own disc only (CdImageInfo.release): no mod's, known or not. */
 int cdFindReleaseBeside(const char* image, const char* region, int disc, char* out, size_t size);

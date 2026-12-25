@@ -87,9 +87,8 @@ extern double gpuStallSince(uint64_t ns) __attribute__((weak));
 /* port/src/spu/output.c: a stall taken out of the clock (weak: tests that
  * link this file alone have no sound output). */
 extern void spuOutputClockGap(void) __attribute__((weak));
-/* libapi.c: the audio clock's rate changed, the sound driver's root counter
- * is queued again at its audio time (weak, like the GPU's). */
-extern void apiAudioClockChanged(void) __attribute__((weak));
+/* libapi.c: the audio time at which the rate changed (weak, like the GPU's). */
+extern void apiAudioClockChanged(double audioAnchor) __attribute__((weak));
 /* battlespeed.c: the factor for the frame this vblank starts (weak, like the GPU's). */
 extern void battleSpeedVBlank(void) __attribute__((weak));
 
@@ -258,7 +257,7 @@ void hwSetGameSpeed(int factor) {
     audioBaseA = hwAudioTime(now);
     audioBaseV = now;
     gameSpeed = factor;
-    if (apiAudioClockChanged) apiAudioClockChanged();
+    if (apiAudioClockChanged) apiAudioClockChanged(audioBaseA);
 }
 
 /* Real-time waits: game seconds to real ones. A factor of 1 leaves the value
@@ -297,8 +296,8 @@ void hwSetSpinWait(int on) {
 
 static double nextEventTime(void);
 
-/* Real time: spin until the host time `end` (s on hwNow's scale), or until
- * an event due before `until` is queued by another thread. */
+/* Spin to `end` on hwNow's scale unless paused or an event due before
+ * `until` is queued. Use -INFINITY when no event may shorten the wait. */
 static void spinUntil(double end, double until) {
     int timed = &cpuTimingOn != NULL && cpuTimingOn && cpuTimeBegin != NULL;
     if (timed) cpuTimeBegin(CPU_SPIN);
@@ -315,7 +314,7 @@ static void sleepFor(double seconds) {
     if (stepClock) {
         stepNow += seconds;
     } else if (spinWaitOn()) {
-        spinUntil(hwNow() + seconds, INFINITY);
+        spinUntil(hwNow() + seconds, -INFINITY);
     } else {
         SDL_DelayNS((Uint64)(realSeconds(seconds) * 1e9));
     }
@@ -949,7 +948,8 @@ int hwSetSteppedClock(int on, double now) {
     if (on) stepNow = now;
     else {
         startAt = now;
-        startNs = lastBeatNs = SDL_GetTicksNS();
+        lastBeatNs = SDL_GetTicksNS();
+        startNs = pausedAt != 0 ? pausedAt : lastBeatNs;
     }
     if (gpuHostClock) gpuHostClock(!stepClock);
     return before;

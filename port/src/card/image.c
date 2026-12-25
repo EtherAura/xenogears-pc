@@ -8,6 +8,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <sys/stat.h>
+#endif
 
 #include "card.h"
 #include "../system/savestate.h"
@@ -70,6 +76,15 @@ int cardLoadFile(const char* path, uint8_t* data, size_t size) {
     int extra = fgetc(f) != EOF;
     fclose(f);
     return n == size && !extra;
+}
+
+int cardOpenError(const char* path) {
+    FILE* f = fopen(path, "rb");
+    if (f == NULL) {
+        return errno;
+    }
+    fclose(f);
+    return 0;
 }
 
 /* Written to a temporary file first, so a crash never leaves half a card. */
@@ -162,18 +177,29 @@ static int readBackups(const char* dir, BackupList* list) {
 }
 
 static int preserveImage(const char* image, const uint8_t* data) {
+    static uint8_t newest[CARD_SIZE];
     char dir[1100], path[1200];
     SDL_Time now;
     if (!backupDirectory(image, dir, sizeof(dir)) || !SDL_CreateDirectory(dir) || !SDL_GetCurrentTime(&now)) {
         return 0;
     }
-    /* A fast second write, or a restored system clock, must not overwrite an
-     * existing backup. The timestamp is also a deterministic tie breaker. */
     BackupList list = {0};
     if (!readBackups(dir, &list)) {
         free(list.items);
         return 0;
     }
+    /* Kept already, by a try whose write of the image then failed: a copy for
+     * each further try would push the older versions out. Only the newest
+     * counts: a restored image may equal an older one and is still kept. */
+    if (list.count > 0) {
+        snprintf(path, sizeof(path), "%s/%s", dir, list.items[0].name);
+        if (cardLoadFile(path, newest, CARD_SIZE) && memcmp(newest, data, CARD_SIZE) == 0) {
+            free(list.items);
+            return 1;
+        }
+    }
+    /* A fast second write, or a restored system clock, must not overwrite an
+     * existing backup. The timestamp is also a deterministic tie breaker. */
     Uint64 stamp = (Uint64)now;
     if (list.count > 0) {
         errno = 0;
@@ -207,7 +233,11 @@ static int preserveImage(const char* image, const uint8_t* data) {
     return 1;
 }
 
-int cardSaveImage(const char* path, const uint8_t* data) {
+/* Write the image, its previous contents kept as a version first. The game
+ * saves into __tmp_file (US and JP), one write at a time, and renames it at the
+ * end: with keepUnfinished 0 an image holding that file is replaced without
+ * being kept, or the steps of one save would push every older version out. */
+static int replaceImage(const char* path, const uint8_t* data, int keepUnfinished) {
     static uint8_t previous[CARD_SIZE];
     FILE* f = fopen(path, "rb");
     if (f != NULL) {
@@ -221,7 +251,8 @@ int cardSaveImage(const char* path, const uint8_t* data) {
         if (memcmp(previous, data, CARD_SIZE) == 0) {
             return 1;
         }
-        if (!preserveImage(path, previous)) {
+        int keep = keepUnfinished || cardFindFile(previous, "__tmp_file") == 0;
+        if (keep && !preserveImage(path, previous)) {
             fprintf(stderr, "card: cannot back up %s; previous image kept\n", path);
             return 0;
         }
@@ -230,6 +261,22 @@ int cardSaveImage(const char* path, const uint8_t* data) {
         return 0;
     }
     return cardSaveFile(path, data, CARD_SIZE);
+}
+
+int cardSaveImage(const char* path, const uint8_t* data) {
+    return replaceImage(path, data, 1);
+}
+
+static int flushSlot(int slot, int keepUnfinished) {
+    Card* c = &cards[slot];
+    if (!c->dirty || !c->present || c->path[0] == '\0') {
+        return 1;
+    }
+    if (!replaceImage(c->path, c->data, keepUnfinished)) {
+        return 0;
+    }
+    c->dirty = 0;
+    return 1;
 }
 
 int cardListBackups(int slot, CardBackup* out, int max) {
@@ -281,7 +328,7 @@ int cardRestoreBackup(int slot, const char* name, char* err, size_t errSize) {
     }
     /* Flush any pending changes first: Restore preserves the current version
      * as well as the prior disk image, and commits memory only after disk. */
-    if (!cardFlush(slot) || !cardSaveImage(c->path, restored)) {
+    if (!flushSlot(slot, 1) || !cardSaveImage(c->path, restored)) {
         snprintf(err, errSize, "cannot preserve and restore %s; current card kept", c->path);
         return 0;
     }
@@ -293,15 +340,7 @@ int cardRestoreBackup(int slot, const char* name, char* err, size_t errSize) {
 }
 
 int cardFlush(int slot) {
-    Card* c = &cards[slot];
-    if (!c->dirty || !c->present || c->path[0] == '\0') {
-        return 1;
-    }
-    if (!cardSaveImage(c->path, c->data)) {
-        return 0;
-    }
-    c->dirty = 0;
-    return 1;
+    return flushSlot(slot, 0);
 }
 
 static void flushAll(void) {
@@ -331,7 +370,8 @@ static const char* slotKey(int slot) {
 
 /* Slot `slot` from a card1/card2 value ("none", "" for the default image, or
  * a path) into *c. 0 (and a message) when the file is there but no card, or
- * the path is too long for c->path. */
+ * cannot be opened, or the path is too long for c->path. Only a missing file
+ * is a new card. */
 static int loadSlot(int slot, const char* value, Card* c, char* err, size_t errSize) {
     memset(c, 0, sizeof(*c));
     if (value != NULL && strcmp(value, "none") == 0) {
@@ -357,11 +397,15 @@ static int loadSlot(int slot, const char* value, Card* c, char* err, size_t errS
         snprintf(err, errSize, "slot %d: %s", slot + 1, c->path);
         return 1;
     }
-    FILE* f = fopen(c->path, "rb");
-    if (f != NULL) {
-        /* There is a file, but not a 128 KB card: never overwrite it. */
-        fclose(f);
-        snprintf(err, errSize, "slot %d: %s is not a 128 KB card image", slot + 1, c->path);
+    int error = cardOpenError(c->path);
+    if (error != ENOENT) {
+        /* There is a file, but not a 128 KB card, or it cannot be opened (no
+         * permission, held by another program): never overwrite it. */
+        if (error == 0) {
+            snprintf(err, errSize, "slot %d: %s is not a 128 KB card image", slot + 1, c->path);
+        } else {
+            snprintf(err, errSize, "slot %d: cannot read %s (%s)", slot + 1, c->path, strerror(error));
+        }
         c->present = 0;
         return 0;
     }
@@ -370,8 +414,102 @@ static int loadSlot(int slot, const char* value, Card* c, char* err, size_t errS
     return 1;
 }
 
-static int loadConfiguredSlot(int slot, Card* c, char* err, size_t errSize) {
-    return loadSlot(slot, settingsGet(slotKey(slot)), c, err, errSize);
+/* The file or folder at `path`, links followed, as the two numbers that tell
+ * it from any other: its device and its number there. 0: none, or it cannot
+ * be looked at. */
+static int fileNumbers(const char* path, uint64_t id[2]) {
+#ifdef _WIN32
+    wchar_t w[1100];
+    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, w, 1100) == 0) {
+        return 0;
+    }
+    /* FILE_FLAG_BACKUP_SEMANTICS: a folder can be opened too. */
+    HANDLE h = CreateFileW(w, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        return 0;
+    }
+    BY_HANDLE_FILE_INFORMATION info;
+    int ok = GetFileInformationByHandle(h, &info) != 0;
+    CloseHandle(h);
+    if (ok) {
+        id[0] = info.dwVolumeSerialNumber;
+        id[1] = (uint64_t)info.nFileIndexHigh << 32 | info.nFileIndexLow;
+    }
+    return ok;
+#else
+    struct stat info;
+    if (stat(path, &info) != 0) {
+        return 0;
+    }
+    id[0] = (uint64_t)info.st_dev;
+    id[1] = (uint64_t)info.st_ino;
+    return 1;
+#endif
+}
+
+/* The name at the end of an image's path; the folder it is in goes to out
+ * ("cards/" as "cards/.", none as "."). */
+static const char* splitPath(const char* path, char* out, size_t size) {
+#ifdef _WIN32
+    const char* ends = "/\\:";
+#else
+    const char* ends = "/";
+#endif
+    size_t n = strlen(path);
+    while (n > 0 && strchr(ends, path[n - 1]) == NULL) {
+        n--;
+    }
+    snprintf(out, size, "%.*s.", (int)n, path);
+    return path + n;
+}
+
+/* 1 when the paths of two images name one file, however each is written:
+ * relative or whole, with ./ in it, through a link. A file that is there is
+ * never one that is not. With neither there yet, it is the same name in the
+ * same folder; with no folder either, only the same text. */
+static int sameFile(const char* a, const char* b) {
+    uint64_t idA[2], idB[2];
+    if (strcmp(a, b) == 0) {
+        return 1;
+    }
+    int foundA = fileNumbers(a, idA), foundB = fileNumbers(b, idB);
+    if (!foundA && !foundB) {
+        char folderA[1100], folderB[1100]; /* a slot's path (1023 bytes) and the "." fit */
+        const char* nameA = splitPath(a, folderA, sizeof(folderA));
+        const char* nameB = splitPath(b, folderB, sizeof(folderB));
+#ifdef _WIN32
+        if (SDL_strcasecmp(nameA, nameB) != 0) { /* one name in any case there */
+#else
+        if (strcmp(nameA, nameB) != 0) {
+#endif
+            return 0;
+        }
+        foundA = fileNumbers(folderA, idA);
+        foundB = fileNumbers(folderB, idB);
+    }
+    return foundA && foundB && idA[0] == idB[0] && idA[1] == idB[1];
+}
+
+/* Each slot writes back its own copy of the whole card: with one image in
+ * both, a save in one slot would erase the other's. */
+static int sameImage(const Card* a, const Card* b) {
+    return a->present && b->present && sameFile(a->path, b->path);
+}
+
+/* Slot `slot` from its setting into *c, as loadSlot. `other`: the card the
+ * other slot holds, whose image is refused here (0, and *c is no card), or
+ * NULL while that slot is still to be loaded. */
+static int loadConfiguredSlot(int slot, const Card* other, Card* c, char* err, size_t errSize) {
+    if (!loadSlot(slot, settingsGet(slotKey(slot)), c, err, errSize)) {
+        return 0;
+    }
+    if (other != NULL && sameImage(c, other)) {
+        snprintf(err, errSize, "slot %d: %s is already in slot %d", slot + 1, c->path, 2 - slot);
+        memset(c, 0, sizeof(*c));
+        return 0;
+    }
+    return 1;
 }
 
 void cardImagesInit(void) {
@@ -384,7 +522,7 @@ void cardImagesInit(void) {
                               "card1.mcd/card2.mcd in this folder)");
     for (int slot = 0; slot < 2; slot++) {
         char msg[1200];
-        int ok = loadConfiguredSlot(slot, &cards[slot], msg, sizeof(msg));
+        int ok = loadConfiguredSlot(slot, slot == 1 ? &cards[0] : NULL, &cards[slot], msg, sizeof(msg));
         if (!ok) {
             fprintf(stderr, "card: %s; slot left empty\n", msg);
         } else if (!cardQuiet) {
@@ -396,14 +534,25 @@ void cardImagesInit(void) {
 
 void cardImagesReload(void) {
     static Card next; /* 128 KB: not on the stack */
+    int settled[2];   /* the slot holds the card it will hold: left as it is, or loaded */
     cardImagesInit();
+    /* Both slots before either is loaded: the settings may exchange the two
+     * images, and each must hold its slot's changes when the other reads it. */
+    for (int slot = 0; slot < 2; slot++) {
+        settled[slot] = cardBusy(slot) || !cardFlush(slot);
+        if (settled[slot]) {
+            fprintf(stderr, "card: slot %d left as it is (in use, or not written back)\n", slot + 1);
+        }
+    }
     for (int slot = 0; slot < 2; slot++) {
         char msg[1200];
-        if (cardBusy(slot) || !cardFlush(slot)) {
-            fprintf(stderr, "card: slot %d left as it is (in use, or not written back)\n", slot + 1);
+        if (settled[slot]) {
             continue;
         }
-        if (!loadConfiguredSlot(slot, &next, msg, sizeof(msg))) {
+        settled[slot] = 1;
+        /* A card the other slot is about to give up is no clash. */
+        const Card* other = settled[1 - slot] ? &cards[1 - slot] : NULL;
+        if (!loadConfiguredSlot(slot, other, &next, msg, sizeof(msg))) {
             fprintf(stderr, "card: %s; slot left empty\n", msg);
             memset(&cards[slot], 0, sizeof(cards[slot]));
             continue;
@@ -427,8 +576,18 @@ int cardSetSlot(int slot, const char* path, char* err, size_t errSize) {
     if (!loadSlot(slot, path, &next, err, errSize)) {
         return 0;
     }
+    if (sameImage(&next, &cards[1 - slot])) {
+        snprintf(err, errSize, "slot %d: %s is already in slot %d; take it out there first", slot + 1, next.path,
+                 2 - slot);
+        return 0;
+    }
+    int pending = cards[slot].present && cards[slot].dirty; /* cardFlush clears dirty */
     if (!cardFlush(slot)) {
         snprintf(err, errSize, "cannot write the card in slot %d back to %s", slot + 1, cards[slot].path);
+        return 0;
+    }
+    /* The image may be the slot's own, just written: `next` is from before. */
+    if (pending && !loadSlot(slot, path, &next, err, errSize)) {
         return 0;
     }
     cards[slot] = next;
@@ -442,7 +601,7 @@ int cardChangedByMenu(int slot) {
     Card* c = &cards[slot];
     c->dirty = 1;
     c->flagNew = 1;
-    return cardFlush(slot);
+    return flushSlot(slot, 1);
 }
 
 /* ---- save states (system/savestate.h) ---- */

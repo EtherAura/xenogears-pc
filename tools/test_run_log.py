@@ -10,7 +10,8 @@ start the run before's file becomes previous-run.log.
 
 The Android loader's own part (port/android/loader/runlog.c) goes over it, built the same way: the last three runs'
 files in logs/ (last-run.log, previous-run.log, older-run.log), the two that an older version left in the folder
-itself moved there, and the app's version and the device after the process line.
+itself moved there, and the app's version and the device after the process line. The pages that tell players where
+these files are, and how to read them with adb, are held to the code's names.
 
     python tools/test_run_log.py
 """
@@ -411,6 +412,57 @@ class AndroidRunLogs(unittest.TestCase):
             self.start([b"a line"])
             self.assertEqual(self.files(self.logs), {})
             self.assertEqual(self.files(self.folder), {"last-run.log": last})
+
+
+PAGES = ROOT / "tools/publish/port-pages"
+FORM = ROOT / "tools/publish/repo-port/.github/ISSUE_TEMPLATE/bug_report.yml"
+
+
+class AndroidLogPlaces(unittest.TestCase):
+    """What the Android page, its Japanese twin and the bug report form tell a player of the log's place, against the
+    code that puts it there. A published source tree has them elsewhere: nothing to check there."""
+
+    @classmethod
+    def setUpClass(cls):
+        pages = [PAGES / "android.md", PAGES / "android-ja.md"]
+        if not any(p.is_file() for p in (*pages, FORM)):
+            raise unittest.SkipTest("the pages are not in this tree's tools/publish")
+        # One space for each line break: a sentence may be wrapped anywhere.
+        cls.pages = {p.name: " ".join(p.read_text(encoding="utf-8").split()) for p in pages}
+        form = " ".join(FORM.read_text(encoding="utf-8").split())
+        cls.texts = {**cls.pages, FORM.name: form.partition(" id: log ")[2]}  # its Output field
+
+        app = cls.code("port/android/app/build.gradle", r"applicationId = '([\w.]+)'")
+        logs = cls.code("port/android/loader/runlog.c", r'"%s/(\w+)", folder\)')
+        cls.folder = f"Android/data/{app}/files/{logs}"
+        cls.names = re.findall(r'"([\w-]+)"', cls.code("port/android/loader/runlog.c", r"\bruns\[RUNS\] = \{(.*?)\}"))
+        cls.tag = cls.code("port/android/loader/xgloader.c", r'(?m)^#define TAG "(\w+)"$')
+
+    @staticmethod
+    def code(path: str, pattern: str) -> str:
+        """The one place in a source file that says it."""
+        found = re.findall(pattern, (ROOT / path).read_text(encoding="utf-8"))
+        if len(found) != 1:
+            raise AssertionError(f"{path}: {len(found)} matches of {pattern}, not one")
+        return found[0]
+
+    def check_says(self, texts: dict[str, str], what: str, pattern: str | None = None) -> None:
+        """Each text has what (or a match of pattern); a failure names the page and what it lacks, not all its text."""
+        for name, text in texts.items():
+            with self.subTest(page=name):
+                self.assertTrue(re.search(pattern or re.escape(what), text), f"{name} does not say: {what}")
+
+    def test_folder(self):
+        self.check_says(self.texts, self.folder)
+        self.check_says(self.pages, f"adb pull /sdcard/{self.folder} ")
+
+    def test_file_names(self):
+        self.assertEqual(len(self.names), 3)
+        for run in self.names:
+            self.check_says(self.pages, f"`{run}.log`")
+
+    def test_logcat_tag(self):
+        self.check_says(self.texts, f"adb logcat -s {self.tag}", rf"\badb logcat (-d )?-s {self.tag}(?![\w:.-])")
 
 
 if __name__ == "__main__":

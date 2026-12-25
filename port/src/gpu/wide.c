@@ -106,10 +106,14 @@ typedef struct {
     const char* why;
     int hasDirty; /* VRAM drawn by commands the wide target did not get */
     VRect dirty;
-    /* A painted view narrower than the frame (wideSceneCover): this frame is
-     * shown scaled up by this much (0: as it is). In what was the structure's
-     * tail padding where pointers are 8 bytes, so that wd's saved head keeps
-     * its size and the states saved before it still load (theirs is 0). */
+    /* A painted view narrower than the frame (wideSceneCover): the present
+     * pass shows this frame scaled up by this much (0: as it is). Only a frame
+     * whose scene could not be scaled as it ended has one, and a state saved
+     * in such a view by an earlier build, which scaled every one there: its
+     * picture is not scaled yet, and is shown as that build showed it until
+     * the next frame (begin). In what was the structure's tail padding where
+     * pointers are 8 bytes, so that wd's saved head keeps its size and the
+     * states saved before it still load (theirs is 0). */
     float cover;
 } WideFb;
 _Static_assert(sizeof(void*) != 8 || sizeof(WideFb) == 616, "WideFb is part of the saved wide state: keep its size");
@@ -1621,6 +1625,24 @@ void wideSceneCover(int x, int y, float zoom) {
     }
 }
 
+void wideSceneScaled(int x, int y, VRect frame, const SceneCover* cover) {
+    WideFb* f = fbAt(x, y);
+    int w = frame.x1 - frame.x0 + 1, h = frame.y1 - frame.y0 + 1;
+    SceneCoverMap m;
+    if (f == NULL || !sceneCoverMap(cover, w, h, 1, &m)) return;
+    if (cover->zoom > 1.0f) shiftedAll(f); /* its centre is not VRAM's now */
+    if (!sceneBox[f - wd.fb].any) return;
+    /* What the scene drew went out with it: effects still to come are kept to that. */
+    VRect* b = &sceneBox[f - wd.fb].box;
+    float mx = (float)frame.x0 + sceneCoverMiddle(w, 0), my = (float)frame.y0 + sceneCoverMiddle(h, cover->hidden);
+    VRect s = {(int)floorf(sceneCoverPlace(mx, cover->zoom, (float)b->x0)),
+               (int)floorf(sceneCoverPlace(my, cover->zoom, (float)b->y0)),
+               (int)ceilf(sceneCoverPlace(mx, cover->zoom, (float)b->x1 + 1.0f)) - 1,
+               (int)ceilf(sceneCoverPlace(my, cover->zoom, (float)b->y1 + 1.0f)) - 1};
+    *b = clipTo(s, (VRect){frame.x0 + m.left, frame.y0, frame.x0 + m.right - 1, frame.y1});
+    if (b->x0 > b->x1 || b->y0 > b->y1) sceneBox[f - wd.fb].any = 0;
+}
+
 float wideViewCover(void) {
     const WideView* v = &wd.view;
     if (!v->has || !v->wide || v->m <= 0 || presentAspect(NULL, NULL) != PRESENT_ASPECT_WIDE) {
@@ -1706,6 +1728,12 @@ void pcTextureClass(void* prim, int kind) {
 void pcTextureInterface(void* prim) {
     WidePacket* p = packetSlot(prim);
     if (p) p->interfaceArt = 1;
+}
+
+void wideFigurePrim(void* prim) {
+    if (wd.kind != PC_WIDE_FIELD || !wideActive()) return;
+    WidePacket* p = packetSlot(prim);
+    if (p) p->figure = 1;
 }
 
 void pcFadePrim(void* prim) {

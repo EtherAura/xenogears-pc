@@ -10452,6 +10452,11 @@ msgstr "遊戲目前正在使用這張記憶卡：請返回遊戲，稍後再試
 
 #: port/src/ui/sections.cpp
 #, c-format
+msgid "The card in slot %d was changed or taken out; nothing exported."
+msgstr "插槽 %d 中的記憶卡已更換或取出；未匯出任何內容。"
+
+#: port/src/ui/sections.cpp
+#, c-format
 msgid ""
 "Replace all saves in slot %d with this backup? The current card will be "
 "kept in its backup history."

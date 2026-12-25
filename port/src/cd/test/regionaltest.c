@@ -199,11 +199,33 @@ static int voiceSaveCheck(const char* path, int movie, int battle) {
  return 0;
 }
 
+/* A Japanese disc saved after regionalInit (the setup screen's) is the one used, until an image is tried. Nothing
+ * here is saved: the settings file keeps only what the voice rows' checks wrote. */
+static int savedDiscCheck(void) {
+ settingsUnset("japanese_disc1"); settingsUnset("japanese_disc2");
+ regionalInit();
+ CHECK(!regionalSourcePath(1)[0]);
+ settingsSet("japanese_disc1","/missing/first.cue");
+ CHECK(!strcmp(regionalSourcePath(1),"/missing/first.cue"));
+ settingsSet("japanese_disc1","/missing/second.cue");
+ CHECK(!strcmp(regionalSourcePath(1),"/missing/second.cue"));
+ settingsSet("japanese_disc1","");
+ CHECK(!strcmp(regionalSourcePath(1),"/missing/second.cue")); /* an empty setting changes nothing */
+ CHECK(!regionalSourcePath(2)[0]); /* never set */
+ CHECK(!strstr(regionalSourceStatus(1),"ready")); /* tried: it keeps its path for the run */
+ settingsSet("japanese_disc1","/missing/third.cue");
+ CHECK(!strcmp(regionalSourcePath(1),"/missing/second.cue"));
+ settingsUnset("japanese_disc1");
+ return 0;
+}
+
 static int voiceSettingsCheck(const char* path, int write) {
  CHECK(path[0] && strcmp(path,"none"));
  CHECK(testSetEnv("XG_SETTINGS",path)==0);
  CHECK(testSetEnv("XG_JAPANESE_CUTSCENE_AUDIO","")==0);
  CHECK(testSetEnv("XG_JAPANESE_BATTLE_VOICES","")==0);
+ CHECK(testSetEnv("XG_JAPANESE_DISC1","")==0);
+ CHECK(testSetEnv("XG_JAPANESE_DISC2","")==0);
  if (write) {
   /* Give the untouched battle setting an explicit zero for the first save. */
   settingsSetInt("japanese_battle_voices",0);
@@ -218,6 +240,7 @@ static int voiceSettingsCheck(const char* path, int write) {
   CHECK(settingsBool("japanese_cutscene_audio",-1)==0);
   printf("regional voice settings: fresh process loaded (0,1)\n");
  }
+ CHECK(savedDiscCheck()==0);
  printf("regional voice settings: %d checks passed\n",checks);
  return 0;
 }

@@ -18,7 +18,10 @@
  *                        %APPDATA%\xenogears\ on Windows)
  *
  * A missing image is a freshly formatted card, written to disk the first time
- * the game changes it. The game reaches the cards through LIBCARD and the
+ * the game changes it; a file that is no card, or that cannot be opened, is
+ * refused. So is one image in both slots, by whatever paths: each slot writes
+ * back its own copy of the whole card.
+ * The game reaches the cards through LIBCARD and the
  * BIOS "bu" device (bu.c), which by default keeps the BIOS's timing: one slot served per
  * vblank, one sector per access (psx-spx "Memory Card Functions", measured
  * on the real BIOS in Beetle PSX).
@@ -57,11 +60,16 @@ extern Card cards[2];
 extern int cardQuiet; /* no slot messages (the command line) */
 
 /* image.c */
-void cardImagesInit(void);                 /* once: find and load both images */
+/* Once: find and load both images. With one image set for both slots, slot 1
+ * has it and slot 2 is left empty; the settings stay as they are. */
+void cardImagesInit(void);
 /* Both slots again from card1/card2 as the settings have them now (an
  * online session's end: it held them at none), each reading as newly
  * inserted; a slot the game is using, or whose image cannot be written
- * back, is left as it is. */
+ * back, is left as it is. Both are written back before either is loaded, so
+ * the settings may exchange the two images. One image for both slots is as in
+ * cardImagesInit, but a slot left as it is keeps its card, and the other one
+ * is left empty if it is set to that card's image. */
 void cardImagesReload(void);
 void cardFormatImage(uint8_t* data);       /* a freshly formatted card, as emulators create it */
 int cardIsFormatted(const uint8_t* data);  /* "MC" in the header frame */
@@ -69,9 +77,18 @@ void cardSetFrameChecksum(uint8_t* frame); /* byte 7Fh = XOR of 00h..7Eh */
 int cardFrameChecksumOk(const uint8_t* frame);
 int cardFlush(int slot);                   /* write the image if it changed; 0 on error */
 int cardLoadFile(const char* path, uint8_t* data, size_t size); /* exactly size bytes */
+/* Why the file cannot be opened for reading: 0 if it can, else errno. Only
+ * ENOENT is a missing file, which may become a new card. */
+int cardOpenError(const char* path);
 int cardSaveFile(const char* path, const uint8_t* data, size_t size);
 /* Each changed image keeps its previous disk contents in <path>.backups/.
- * History is limited to ten versions and follows the image, not the slot. */
+ * History is limited to ten versions and follows the image, not the slot.
+ * Contents the newest version already holds are not kept again, so writes
+ * that fail and are tried again never push older versions out. Nor does
+ * cardFlush, which writes the game's own changes, keep an image holding the
+ * game's unfinished save (__tmp_file): a save over a save adds two versions,
+ * a new save one. A Restore, an import from the menu and the command line
+ * (cardSaveImage) keep whatever they replace. */
 #define CARD_BACKUPS 10
 typedef struct {
     char name[32];
@@ -108,9 +125,9 @@ int cardImportSave(uint8_t* data, const char* path, int replace, char* err, size
 int cardBusy(int slot);           /* bu.c: the game is in an access or has a file open on the slot */
 /* image.c: put another card in a slot (path: an image, "" the default one,
  * "none" no card): the old one is written back, the new one loaded (a new
- * formatted card if the file is missing) and reads as newly inserted, and
- * card1/card2 is kept in settings.ini. 0 with a message in err on failure
- * (the slot is left as it was). */
+ * formatted card only if the file is missing) and reads as newly inserted, and
+ * card1/card2 is kept in settings.ini. 0 with a message in err on failure, the
+ * other slot's image included (the slot is left as it was). */
 int cardSetSlot(int slot, const char* path, char* err, size_t errSize);
 /* image.c: the menu changed a card's contents (an import): written now, and
  * newly inserted for the game, which reads its directory again. */

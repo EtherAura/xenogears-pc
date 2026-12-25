@@ -49,6 +49,7 @@ GitHub CI covers checks that need no game data; full builds and retail checks ru
 - **Linux x86-64 and Windows x64.** [Public downloads](https://github.com/EtherAura/xenogears-pc/releases/latest) are available.
 - **Steam Deck, SteamOS 3.8 or later.** Releases newer than v2026.12.24.0 have a download of its own, `steamdeck-x86_64`, with the libraries it needs. [How to set it up](docs/building.md#desktop-release-packages). It installs and starts on SteamOS 3.8.14 in a VM with software Vulkan; it has not been tested on a Deck itself.
 - **Updates.** Releases can check for new ones, only if you allow it when first asked, and install them where the app owns its files; the `.deb` has an APT repository. See [Updates](docs/building.md#updates).
+- **Logs for a bug report.** They are in `%APPDATA%\xenogears` on Windows, `~/.local/share/xenogears` on Linux and FreeBSD, and `Android/data/io.github.etheraura.xgport/files/logs` on Android. Which file to send: [Windows, Linux and FreeBSD](docs/gameplay.md#where-your-files-are), [Android](docs/android.md#if-the-app-closes-unexpectedly).
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Discussions](https://github.com/EtherAura/xenogears-pc/discussions)
 

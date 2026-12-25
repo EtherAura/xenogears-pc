@@ -1,20 +1,29 @@
 /* Quitting (system/quit.c) without a game, a GPU or a thread: the shutdown's
- * order, quitShutdown without the GPU, the start-after handoff and the guard
- * that makes a quitNow made during the shutdown a no-op.
+ * order, quitShutdown without the GPU, the start-after handoff, the guard
+ * that makes a quitNow made during the shutdown a no-op, and when the
+ * watchdog ends a quit.
  *
  * quitInit is never called: no signal handler, no watchdog thread
  * (hostThreadCreate is cores.h's inline, reached only from quitInit), no sleep.
  * The shutdown's hooks are weak in quit.c; the strong ones here record each
  * call. The exiting path comes last: quitPoll ends the process with exit(0),
  * and the atexit handler checks what it recorded then, ending in _exit(1) on
- * a mismatch. */
+ * a mismatch.
+ *
+ * The watchdog's cases (cases[]) come first, each in a process of its own (this
+ * test with the case's number), since most end their process. Time there is a
+ * number the hooks add to, and the watchdog's rule (quitStuckStep) is asked at
+ * every poll its loop would have made meanwhile. A case ends in verdict()
+ * alone, with a status nothing else gives: a process that ended any other way,
+ * exit(0) included, has failed. */
+#include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include "system/system.h"
 
-static int checks;
+static int checks, failures;
 #include "test/check.h"
 
 static char record[512]; /* "state rewind parcopy ..." in call order */
@@ -28,12 +37,113 @@ static void note(const char* what) {
     strncat(record, what, sizeof record - strlen(record) - 1);
 }
 
+#define HOOKS "state rewind parcopy workers update settings"
+
+/* The watchdog's cases */
+#define GRACE_MS 3000 /* quit.c's QUIT_GRACE_MS */
+#define POLL_MS 100   /* quit.c's WATCH_PERIOD_MS */
+#define CASE_OK 10    /* a case's process: as it should be */
+
+/* What takes time in a case. The rewind and the copy helpers are one step of the shutdown. */
+enum { STATE, REWIND, PARCOPY, WORKERS, UPDATE, SETTINGS, GPU, RUMBLE, START, HANDLERS, WORK_N };
+
+typedef enum {
+    CLOSE,      /* the window closed: quitNow, nothing requested */
+    ASK,        /* a request, and the safe point it is acted on at; something to start after */
+    NO_POINT,   /* a request, and no safe point */
+    MAIN,       /* main returns: quitShutdown, nothing requested */
+    MAIN_ASKED, /* main returns with a request not acted on */
+} How;
+
+typedef struct {
+    const char* name;
+    How how;
+    unsigned takes[WORK_N]; /* ms */
+    const char* ended;      /* the step the watchdog ends the process in; NULL: it never does */
+    const char* record;
+} Case;
+
+static const Case cases[] = {
+    {"window close, the first step stuck", CLOSE, {[STATE] = 60000}, "save state write", "state"},
+    {"window close, the update check stuck", CLOSE, {[STATE] = 1950, [UPDATE] = 60000}, "update check shutdown",
+     "state rewind parcopy workers update"},
+    {"window close, slow before the settings' save", CLOSE,
+     {[STATE] = 2000, [REWIND] = 1000, [PARCOPY] = 1000, [WORKERS] = 2000, [UPDATE] = 2000}, NULL,
+     HOOKS " gpu rumble"},
+    {"window close, slow from the settings' save on", CLOSE,
+     {[SETTINGS] = 2000, [GPU] = 2000, [RUMBLE] = 2000, [HANDLERS] = 2000}, NULL, HOOKS " gpu rumble"},
+    {"window close, the GPU stuck", CLOSE, {[GPU] = 60000}, "GPU shutdown", HOOKS " gpu"},
+    {"window close, the exit handlers stuck", CLOSE, {[HANDLERS] = 60000}, "exit handlers", HOOKS " gpu rumble"},
+    {"request, slow steps", ASK, {[STATE] = 1950, [REWIND] = 500, [WORKERS] = 300, [UPDATE] = 500}, NULL,
+     HOOKS " gpu rumble start:x"},
+    {"request, the workers stuck", ASK, {[STATE] = 1950, [WORKERS] = 60000}, "workers shutdown",
+     "state rewind parcopy workers"},
+    {"request, the GPU stuck", ASK, {[GPU] = 60000}, "GPU shutdown", HOOKS " gpu"},
+    {"request, no safe point", NO_POINT, {0}, "the game thread reaching a safe point", ""},
+    {"main's return, every step stuck a while", MAIN,
+     {[STATE] = 9000, [REWIND] = 9000, [PARCOPY] = 9000, [WORKERS] = 9000, [UPDATE] = 9000, [SETTINGS] = 9000,
+      [RUMBLE] = 9000}, NULL, HOOKS " rumble"},
+    {"main's return with a request, slow steps", MAIN_ASKED,
+     {[STATE] = 1950, [REWIND] = 500, [WORKERS] = 300, [UPDATE] = 500}, NULL, HOOKS " rumble"},
+    {"main's return with a request, the first step stuck", MAIN_ASKED, {[STATE] = 60000}, "save state write", "state"},
+};
+
+static const Case* the;            /* the case this process runs; NULL in the test's own */
+static uint64_t clockMs = 5000;    /* the watchdog's clock */
+static uint64_t pollMs = 5030;     /* its next poll */
+static uint64_t begunMs;           /* when what takes the time now began */
+static uint64_t quitMs;            /* when the quit began; 0 before it */
+
+/* The end of a case's process: the watchdog's, in the step stuck, or its own (NULL). */
+static void verdict(const char* stuck) {
+    unsigned long long took = clockMs - begunMs;
+    int ok = quitMs != 0 && strcmp(record, the->record) == 0 &&
+             (stuck != NULL ? the->ended != NULL && strcmp(stuck, the->ended) == 0 && took > GRACE_MS &&
+                                  took <= GRACE_MS + 2 * POLL_MS
+                            : the->ended == NULL);
+    if (!ok) {
+        fprintf(stderr, "quittest: %s: ", the->name);
+        if (stuck != NULL) {
+            fprintf(stderr, "ended in \"%s\", %llu ms into it and %llu ms into the quit", stuck, took,
+                    quitMs != 0 ? (unsigned long long)(clockMs - quitMs) : 0);
+        } else {
+            fprintf(stderr, "not ended");
+        }
+        fprintf(stderr, " (record \"%s\"); want ended in: %s (record \"%s\")\n", record,
+                the->ended != NULL ? the->ended : "none", the->record);
+    }
+    fflush(NULL);
+    _exit(ok ? CASE_OK : 1);
+}
+
+/* ms go by, with the watchdog's polls in them */
+static void pass(unsigned ms) {
+    uint64_t until = clockMs + ms;
+    begunMs = clockMs;
+    while (pollMs <= until) {
+        clockMs = pollMs;
+        pollMs += POLL_MS;
+        const char* stuck = quitStuckStep(clockMs);
+        if (stuck != NULL) verdict(stuck);
+    }
+    clockMs = until;
+}
+
+static void work(int what) {
+    if (the != NULL) pass(the->takes[what]);
+}
+
 /* quit.c's weak hooks, made strong */
-void stateWriteQuit(void) { note("state"); }
-void rewindShutdown(void) { note("rewind"); }
-void parCopyShutdown(void) { note("parcopy"); }
-void workersShutdown(void) { note("workers"); }
-void updateShutdown(void) { note("update"); }
+void stateWriteQuit(void) { note("state"); work(STATE); }
+void rewindShutdown(void) { note("rewind"); work(REWIND); }
+void parCopyShutdown(void) { note("parcopy"); work(PARCOPY); }
+void workersShutdown(void) { note("workers"); work(WORKERS); }
+void updateShutdown(void) { note("update"); work(UPDATE); }
+int settingsSave(void) {
+    note("settings");
+    work(SETTINGS);
+    return 1;
+}
 
 /* What quit.c calls in the rest of the port */
 void gpuShutdown(void) {
@@ -42,6 +152,7 @@ void gpuShutdown(void) {
     memcpy(before, record, sizeof record);
     quitNow(); /* during the shutdown: must return at once */
     nestedSeen = strcmp(before, record) == 0 ? 1 : -1;
+    work(GPU);
     /* the file as the watchdog's _exit would leave it, should this step hang */
     char text[32] = "";
     FILE* f = log != NULL ? fopen(log, "r") : NULL;
@@ -51,18 +162,22 @@ void gpuShutdown(void) {
     }
     logWhole = strcmp(text, "the last line\n") == 0 ? 1 : -1;
 }
-void rumbleStopAll(void) { note("rumble"); }
+void rumbleStopAll(void) { note("rumble"); work(RUMBLE); }
 int engineStartAfter(const char* exe) {
     char s[256];
     snprintf(s, sizeof s, "start:%s", exe);
     note(s);
+    work(START);
     return 1;
 }
 
-#define HOOKS "state rewind parcopy workers update"
-
 static void atExit(void) {
     static const char want[] = HOOKS " gpu rumble start:x";
+    if (the != NULL) {
+        if (quitMs == 0) return; /* the case never began: main's own status stands */
+        work(HANDLERS);
+        verdict(NULL);
+    }
     if (!exiting) return; /* main returned: its own status stands */
     if (strcmp(record, want) != 0) {
         fprintf(stderr, "quittest: exit path recorded \"%s\", want \"%s\"\n", record, want);
@@ -86,9 +201,66 @@ static void atExit(void) {
     fflush(stdout);
 }
 
+/* One case, in its own process: every way through ends in verdict(). */
+static int runCase(const char* number) {
+    int n = atoi(number);
+    CHECK(n >= 0 && n < (int)SDL_arraysize(cases));
+    the = &cases[n];
+    pass(2 * GRACE_MS); /* the game plays: polls, and nothing to end */
+    quitMs = begunMs = clockMs;
+    switch (the->how) {
+    case CLOSE:
+        quitNow();
+        break;
+    case ASK:
+        quitRequestStart("x");
+        pass(250);
+        quitPoll(0);
+        break;
+    case NO_POINT:
+        quitRequest();
+        pass(60000);
+        verdict(NULL);
+        break;
+    case MAIN_ASKED:
+        quitRequest();
+        quitShutdown(0);
+        verdict(NULL);
+        break;
+    case MAIN:
+        quitShutdown(0);
+        pass(9000); /* what main's caller still does */
+        verdict(NULL);
+        break;
+    }
+    fprintf(stderr, "quittest: %s: the quit returned\n", the->name);
+    fflush(NULL);
+    _exit(1);
+}
+
 int main(int argc, char** argv) {
     if (atexit(atExit) != 0) {
         fprintf(stderr, "quittest: atexit failed\n");
+        return 1;
+    }
+    if (argc == 2) {
+        return runCase(argv[1]);
+    }
+
+    /* 0: the watchdog's cases, all of them whatever fails */
+    for (int i = 0; i < (int)SDL_arraysize(cases); i++) {
+        char number[16];
+        snprintf(number, sizeof number, "%d", i);
+        const char* args[] = {argv[0], number, NULL};
+        SDL_Process* child = SDL_CreateProcess(args, false);
+        CHECK(child != NULL);
+        int code = -1;
+        bool ended = SDL_WaitProcess(child, true, &code);
+        SDL_DestroyProcess(child);
+        EXPECTF(ended && code == CASE_OK, "%s (status %d)", cases[i].name, code);
+    }
+    if (failures != 0) {
+        fprintf(stderr, "quittest: %d of the watchdog's %d cases failed\n", failures, (int)SDL_arraysize(cases));
         return 1;
     }
 
@@ -99,7 +271,7 @@ int main(int argc, char** argv) {
     quitPoll(0);
     CHECK(record[0] == '\0');
 
-    /* 3: main's returns: the five hooks in order, the pads stopped, no GPU, nothing started */
+    /* 3: main's returns: the six hooks in order, the pads stopped, no GPU, nothing started */
     quitShutdown(0);
     CHECK(strcmp(record, HOOKS " rumble") == 0);
     CHECK(strstr(record, "gpu") == NULL);

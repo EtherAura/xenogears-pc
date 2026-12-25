@@ -21,8 +21,9 @@
  *                    none (every key at its default unless overridden).
  *
  * The file is read on first use and written by settingsSave() (the display
- * hotkeys call it), and at exit when something changed since (the window's
- * size and position).
+ * hotkeys call it). What changed since (the window's size and position) is
+ * written at a quit, before the GPU's shutdown (quit.c shutdownAll), and
+ * again at exit if something is still unsaved.
  */
 
 /* The value of a key: the environment's override, else the file's, else
@@ -64,8 +65,15 @@ void settingsDescribe(const char* key, const char* comment);
  * Returns 0 when it could not be written. A file that is there but could not
  * be read (no permission, a disk error) is left as it is for the whole run,
  * at exit too: this returns 0 each time, changed keys hold in memory only,
- * and settingsPath still names the file. */
+ * and settingsPath still names the file. So is one that settingsReplaced
+ * says was replaced, from then on. */
 int settingsSave(void);
+/* The save folder's settings.ini was replaced from outside (a restored backup,
+ * system/backup.c), and this run still holds the settings of the old one: it
+ * is not written again in this run, so the next start reads the new one.
+ * Changes not saved yet are not written either. Settings kept in another file
+ * (XG_SETTINGS=file) are saved as before. Any thread may call this. */
+void settingsReplaced(void);
 /* This copy of the settings is never written again (system/engine.c enginePass: an executable
  * with both engines has the settings in each engine's part, and the part that runs keeps them). */
 void settingsAbandon(void);

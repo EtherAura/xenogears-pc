@@ -153,6 +153,54 @@ static int lineTiming(void) {
     return failures != 0;
 }
 
+static int polygonTiming(void) {
+    static unsigned char savedGp[sizeof(gp)];
+    memcpy(savedGp, &gp, sizeof(gp));
+    Ps1timeGpu savedGpu = ps1timeGpu;
+    int savedOn = ps1timeGpuOn;
+    ps1timeGpuOn = 1;
+
+    const struct {
+        uint32_t words[9];
+        int kind, pixels, semi, shaded;
+    } cases[] = {
+        /* Only the first half fits, then only the second. */
+        {{0x28000000, xy(0, -1), xy(8, -1), xy(0, 7), xy(8, 511)}, PT_POLY_FLAT, 32, 0, 0},
+        {{0x28000000, xy(8, 511), xy(0, 7), xy(8, -1), xy(0, -1)}, PT_POLY_FLAT, 32, 0, 0},
+        /* Both fit at a height of 511. A shared edge of 512 rejects both. */
+        {{0x28000000, xy(0, -1), xy(8, -1), xy(0, 7), xy(8, 510)}, PT_POLY_FLAT, 2076, 0, 0},
+        {{0x28000000, xy(0, -1), xy(8, -1), xy(0, 511), xy(8, 511)}, PT_POLY_FLAT, 0, 0, 0},
+        {{0x2e000000, xy(0, -1), 0, xy(8, -1), 0, xy(0, 7), 0, xy(8, 511), 0}, PT_POLY_TEX4, 32, 32, 32},
+        /* The triangle spans 1024 pixels before clipping. */
+        {{0x20000000, xy(-512, -1), xy(512, -1), xy(0, 7)}, PT_POLY_FLAT, 0, 0, 0},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        memset(&gp, 0, sizeof(gp));
+        ps1timeGpu = (Ps1timeGpu){0};
+        gp.clipX1 = VRAM_W - 1;
+        gp.clipY1 = VRAM_H - 1;
+        gp.offY = 1;
+        memcpy(gp.cmd, cases[i].words, sizeof(cases[i].words));
+        ps1timeCommand(gp.cmd[0] >> 24);
+
+        for (int k = 0; k < PT_KINDS; ++k) {
+            int pixels = k == cases[i].kind ? cases[i].pixels : 0;
+            EXPECT(ps1timeGpu.count[k] == (k == cases[i].kind));
+            EXPECTF(ps1timeGpu.pixels[k] == pixels, "case %zu kind %d got %g, expected %d",
+                    i, k, ps1timeGpu.pixels[k], pixels);
+        }
+        EXPECTF(ps1timeGpu.semiPixels == cases[i].semi, "case %zu got %g, expected %d",
+                i, ps1timeGpu.semiPixels, cases[i].semi);
+        EXPECTF(ps1timeGpu.shadedTexPixels == cases[i].shaded, "case %zu got %g, expected %d",
+                i, ps1timeGpu.shadedTexPixels, cases[i].shaded);
+    }
+
+    memcpy(&gp, savedGp, sizeof(gp));
+    ps1timeGpu = savedGpu;
+    ps1timeGpuOn = savedOn;
+    return failures != 0;
+}
+
 static int batchRegions(void) {
     exactOn = 1;
     VRect left = wideTiles((VRect){0, 0, 15, 15});
@@ -358,7 +406,8 @@ static int solidRects(void) {
 }
 
 int main(void) {
-    if (batchRegions() || horizontalRows() || neutralRows() || tintedRows() || solidRects() || lineTiming()) return 1;
+    if (batchRegions() || horizontalRows() || neutralRows() || tintedRows() || solidRects() || lineTiming() ||
+        polygonTiming()) return 1;
     printf("Batch bounds and CPU shading: %d checks passed\n", checks);
     return 0;
 }

@@ -78,6 +78,11 @@ typedef struct {
 /* One navigation pass across the controllers allowed by the focus and session rules. */
 PadMenuInput padMenuInput(bool checkRelease);
 int padDeviceEvent(const SDL_Event* event); /* nonzero: this input belongs to the session window */
+/* SDL's event pump for what may run on the game's stack (the vblank, the settings menu, the Extras opened from
+ * it): the SDL call alone runs on the thread's own stack (pad.c). Nothing else in port/src calls SDL's poll or
+ * wait itself (tools/test_event_poll_stack.py). */
+bool padPollEvent(SDL_Event* event);       /* SDL_PollEvent */
+bool padWaitEvent(Sint32 timeoutMs);       /* SDL_WaitEventTimeout with no event: what came stays queued */
 const char* padInputName(int input);       /* SDL's name ("a", "leftshoulder", "lefttrigger") or "none" */
 int padInputFromName(const char* name);
 

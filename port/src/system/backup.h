@@ -18,12 +18,30 @@ extern "C" {
 void backupExport(SDL_Window* window);
 /* Ask for a backup, then restore it over the save folder (the game reads it at its next start). */
 void backupImport(SDL_Window* window);
-/* The last result ("" while nothing happened); error: it failed. 1 while one runs. */
+/* The last result ("" while nothing happened); error: it failed, or files were left out. 1 while one runs. */
 int backupStatus(char* text, size_t size, int* error);
 
-/* The work itself, for tests: the folder `dir` into/from the zip at `zip`. 0 and *why on failure. */
+/* The work itself, for tests: the folder `dir` into/from the zip at `zip`. 0 and *why on failure.
+ *
+ * backupWrite returns 1 when the archive is written, even if files had to be left out of it: one that is there but
+ * cannot be read whole, is too large, or has a name backupRead refuses. *files counts the files written, and *why
+ * says how many were left out and names the first ("" when none was; cache/ and a file that is gone by then don't
+ * count). It returns 0 with the reason in *why, *files as it was, when it fails; when the files cannot all be listed
+ * (a folder that cannot be read, over 65535 files, no memory), that is before the archive is opened, and an older
+ * one at `zip` stays as it was. */
 int backupWrite(const char* dir, const char* zip, int* files, char* why, size_t size);
+/* backupRead checks the whole archive, writes every file as <name>.new, and only then renames them into place, so it
+ * needs room for the whole backup beside the old files. When it fails before the renames (a damaged archive, a full
+ * disk, a folder where a file goes), every old file is as it was (but for an older <name>.new it wrote over), *files
+ * is 0 and the .new files it made are removed; folders it made may stay. Only a rename that fails can leave part of
+ * the files replaced: *files then says how many, and the .new files of the others are removed. On success *files
+ * counts the archive's files, one named twice as two (the last copy wins). */
 int backupRead(const char* zip, const char* dir, int* files, char* why, size_t size);
+/* backupRead into the save folder of this run (settings.h userFolder), for the running game. Once a file was replaced,
+ * also by a restore that then failed, the settings this run holds are not written over the restored settings.ini
+ * (settings.h settingsReplaced); a restore that replaced nothing leaves them as they were. Without a save folder it
+ * returns 0 with the reason in *why. files may be NULL. */
+int backupRestore(const char* zip, int* files, char* why, size_t size);
 
 /* A ZIP containing only the supplied diagnostic text, never files from the save folder. */
 int backupWriteReport(const char* zip, const char* report, size_t n);

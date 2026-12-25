@@ -1,13 +1,39 @@
 /* Saves backup (system/backup.c): a save folder into a .zip and back, byte
  * for byte, its subfolders too; an empty folder backs up as an archive of no
  * files; a damaged archive, one without settings.ini (an empty folder's too)
- * and one naming a file outside the folder restore nothing. */
+ * and one naming a file outside the folder restore nothing.
+ *
+ * However many files there are, all go in. A file that cannot go in is left
+ * out, and backupWrite names the first and says how many: a name the reader
+ * refuses (not on Windows, which has no such names), a file that opens but
+ * cannot be read, a link to nothing, a name too long for the reader (Linux
+ * only). A save folder that is missing, has a subfolder that cannot be listed
+ * or holds more files than a .zip counts (both Linux only) is refused, and an
+ * older archive stays as it was.
+ *
+ * A restore that cannot write one of its files (something in the way, or, not
+ * on Windows, no room for it) replaces none and leaves no .new file; one that
+ * cannot put a written file in its place says how many it replaced.
+ *
+ * A restore into the run's own save folder (backupRestore): its settings.ini stays the backup's, whatever this run
+ * sets and saves after it; after one that replaced nothing, settings are saved as before. */
 #include <stdio.h>
 #include <string.h>
+
+#ifndef _WIN32
+#include <signal.h>
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
+#ifdef __linux__
+#include <fcntl.h>
+#endif
 
 #include <SDL3/SDL.h>
 
 #include "system/backup.h"
+#include "system/settings.h"
+#include "test/env.h"
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
@@ -30,7 +56,7 @@ static int same(const char* a, const char* b) {
 
 static SDL_EnumerationResult SDLCALL removeOne(void* user, const char* dirname, const char* fname) {
     (void)user;
-    char path[1400];
+    char path[4096]; /* (longNames' files are over 1024 bytes below the base) */
     snprintf(path, sizeof path, "%s%s", dirname, fname);
     SDL_PathInfo info;
     if (SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_DIRECTORY) SDL_EnumerateDirectory(path, removeOne, NULL);
@@ -122,6 +148,459 @@ static int emptyFolder(const char* dir) {
     return list != NULL && entries == 0;
 }
 
+/* ---- files left out, folders refused ------------------------------------------------- */
+
+typedef struct {
+    char from[1200], to[1200], zip[1200]; /* a save folder holding settings.ini, an empty folder, an archive's path */
+} Case;
+
+static void makeCase(Case* c, const char* base, const char* name) {
+    char path[1300];
+    snprintf(c->from, sizeof c->from, "%s/%s", base, name);
+    snprintf(c->to, sizeof c->to, "%s/%s-to", base, name);
+    snprintf(c->zip, sizeof c->zip, "%s/%s.zip", base, name);
+    CHECK(SDL_CreateDirectory(c->from) && SDL_CreateDirectory(c->to));
+    snprintf(path, sizeof path, "%s/settings.ini", c->from);
+    put(path, "speedup=0\n", 10);
+}
+
+/* 4100 small files and settings.ini: all of them go in and come back. */
+static void manyFiles(const char* base) {
+    Case c;
+    char path[1300], other[1300], why[1200] = "";
+    makeCase(&c, base, "many");
+    for (int i = 0; i < 4100; i++) {
+        snprintf(path, sizeof path, "%s/f%04d", c.from, i);
+        put(path, &i, sizeof i);
+    }
+    int files = -1;
+    CHECK(backupWrite(c.from, c.zip, &files, why, sizeof why));
+    if (files != 4101) printf("many files: %d backed up\n", files);
+    CHECK(files == 4101);
+    files = -1;
+    int restored = backupRead(c.zip, c.to, &files, why, sizeof why);
+    if (!restored || files != 4101) printf("many files: restored %d, %d files, why \"%s\"\n", restored, files, why);
+    CHECK(restored);
+    CHECK(files == 4101);
+    snprintf(path, sizeof path, "%s/f4099", c.from);
+    snprintf(other, sizeof other, "%s/f4099", c.to);
+    CHECK(same(path, other));
+}
+
+/* No save folder, and an older backup at the archive's path: refused, the older one untouched. */
+static void missingFolder(const char* base, const char* good) {
+    char from[1200], zip[1200], why[1200] = "";
+    snprintf(from, sizeof from, "%s/no-such-folder", base);
+    snprintf(zip, sizeof zip, "%s/older.zip", base);
+    CHECK(SDL_CopyFile(good, zip));
+    int files = 12345;
+    int wrote = backupWrite(from, zip, &files, why, sizeof why);
+    if (wrote || why[0] == '\0') printf("missing folder: wrote %d, %d files, why \"%s\"\n", wrote, files, why);
+    CHECK(!wrote);
+    CHECK(why[0] != '\0');
+    CHECK(files == 12345);
+    CHECK(same(zip, good));
+}
+
+#ifndef _WIN32
+/* Names the reader refuses, with a colon and with a backslash: left out, and what went in restores. */
+static void refusedNames(const char* base) {
+    Case c;
+    char path[1300], why[1200] = "", cut[8] = "";
+    makeCase(&c, base, "names");
+    snprintf(path, sizeof path, "%s/a:b.mcs", c.from);
+    put(path, "one", 3);
+    snprintf(path, sizeof path, "%s/c\\d.mcs", c.from);
+    put(path, "two", 3);
+    int files = -1;
+    CHECK(backupWrite(c.from, c.zip, &files, why, sizeof why));
+    if (files != 1 || strstr(why, "2 left out") == NULL) printf("refused names: %d files, why \"%s\"\n", files, why);
+    CHECK(files == 1);
+    CHECK(strstr(why, "a:b.mcs") != NULL || strstr(why, "c\\d.mcs") != NULL);
+    CHECK(strstr(why, "2 left out") != NULL);
+    files = -1;
+    int restored = backupRead(c.zip, c.to, &files, why, sizeof why);
+    if (!restored) printf("refused names: not restored, why \"%s\"\n", why);
+    CHECK(restored);
+    CHECK(files == 1);
+    /* The number holds in a text cut short. */
+    CHECK(backupWrite(c.from, c.zip, &files, cut, sizeof cut));
+    CHECK(strncmp(cut, "2 left", 6) == 0);
+}
+#endif
+
+/* ---- restores that fail part way, names that meet -------------------------------------- */
+
+static const char oldCard[] = "an older card", oldIni[] = "speedup=1\nolder=1\n";
+
+static int there(const char* dir, const char* name) {
+    char path[1400];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    return SDL_GetPathInfo(path, NULL);
+}
+
+static int holds(const char* dir, const char* name, const char* text) {
+    char path[1400];
+    size_t n = 0;
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    char* data = SDL_LoadFile(path, &n);
+    int r = data != NULL && n == strlen(text) && memcmp(data, text, n) == 0;
+    SDL_free(data);
+    return r;
+}
+
+/* How many files and folders anywhere below `dir` have a name ending in ".new". */
+static int countNew(const char* dir) {
+    int entries = 0, found = 0;
+    char** list = SDL_GlobDirectory(dir, NULL, 0, &entries);
+    CHECK(list != NULL);
+    for (int i = 0; list != NULL && i < entries; i++) {
+        size_t n = strlen(list[i]);
+        found += n >= 4 && strcmp(list[i] + n - 4, ".new") == 0;
+    }
+    SDL_free(list);
+    return found;
+}
+
+/* A save folder with a card1.mcd and a settings.ini of its own. */
+static void olderFolder(char* dir, size_t size, const char* base, const char* name) {
+    char path[1400];
+    snprintf(dir, size, "%s/%s", base, name);
+    CHECK(SDL_CreateDirectory(dir));
+    snprintf(path, sizeof path, "%s/card1.mcd", dir);
+    put(path, oldCard, sizeof oldCard - 1);
+    snprintf(path, sizeof path, "%s/settings.ini", dir);
+    put(path, oldIni, sizeof oldIni - 1);
+}
+
+/* That folder after a restore that could not write `what`: as it was. */
+static void checkUntouched(const char* dir, const char* what, int restored, int files, const char* why) {
+    int before = failures;
+    CHECK(restored == 0);
+    CHECK(strstr(why, "cannot write") != NULL && strstr(why, what) != NULL);
+    CHECK(files == 0);
+    CHECK(holds(dir, "card1.mcd", oldCard));
+    CHECK(holds(dir, "settings.ini", oldIni));
+    CHECK(!there(dir, "empty.txt"));
+    CHECK(countNew(dir) == 0);
+    if (failures != before) printf("%s not writable: restored %d, %d files, why \"%s\"\n", what, restored, files, why);
+}
+
+/* 'states' is a file, so the archive's last file has no folder to go to; with that file gone all four restore. */
+static void fileInTheWay(const char* base, const char* good) {
+    char dir[1200], from[1200], path[1400], other[1400], why[1200] = "";
+    olderFolder(dir, sizeof dir, base, "filestates");
+    snprintf(path, sizeof path, "%s/states", dir);
+    put(path, "a file", 6);
+    int files = -1;
+    int restored = backupRead(good, dir, &files, why, sizeof why);
+    checkUntouched(dir, "states/US/slot1.xgs", restored, files, why);
+    CHECK(holds(dir, "states", "a file"));
+
+    CHECK(SDL_RemovePath(path));
+    files = -1;
+    CHECK(backupRead(good, dir, &files, why, sizeof why));
+    CHECK(files == 4);
+    CHECK(countNew(dir) == 0);
+    static const char* const names[] = {"card1.mcd", "empty.txt", "settings.ini", "states/US/slot1.xgs"};
+    snprintf(from, sizeof from, "%s/from", base);
+    for (int i = 0; i < 4; i++) {
+        snprintf(path, sizeof path, "%s/%s", from, names[i]);
+        snprintf(other, sizeof other, "%s/%s", dir, names[i]);
+        CHECK(same(path, other));
+    }
+}
+
+/* A folder named empty.txt.new: not the restore's, so it stays, while the card1.mcd.new written before it goes. */
+static void folderNamedNew(const char* base, const char* good) {
+    char dir[1200], path[1400], why[1200] = "";
+    olderFolder(dir, sizeof dir, base, "foldernew");
+    snprintf(path, sizeof path, "%s/empty.txt.new", dir);
+    CHECK(SDL_CreateDirectory(path));
+    int files = -1;
+    int restored = backupRead(good, dir, &files, why, sizeof why);
+    SDL_PathInfo info;
+    CHECK(SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_DIRECTORY);
+    SDL_RemovePath(path);
+    checkUntouched(dir, "empty.txt", restored, files, why);
+}
+
+#ifndef _WIN32
+/* backupRead while no file may grow over `bytes` bytes: its result, -1 when the limit was not set or not put back.
+ * It prints nothing itself, since a message may go to a file too. */
+static int readLimited(rlim_t bytes, const char* zip, const char* dir, int* files, char* why, size_t size) {
+    struct rlimit usual;
+    void (*handler)(int) = signal(SIGXFSZ, SIG_IGN);
+    if (handler == SIG_ERR || getrlimit(RLIMIT_FSIZE, &usual) != 0) return -1;
+    struct rlimit tight = usual;
+    tight.rlim_cur = bytes;
+    if (setrlimit(RLIMIT_FSIZE, &tight) != 0) return -1;
+    int restored = backupRead(zip, dir, files, why, size);
+    int back = setrlimit(RLIMIT_FSIZE, &usual) == 0;
+    signal(SIGXFSZ, handler);
+    return back ? restored : -1;
+}
+
+/* The state, 300000 bytes and the archive's last file, does not fit; the card does. */
+static void noRoom(const char* base, const char* good) {
+    char dir[1200], why[1200] = "";
+    olderFolder(dir, sizeof dir, base, "noroom");
+    int files = -1;
+    int restored = readLimited(200000, good, dir, &files, why, sizeof why);
+    checkUntouched(dir, "states/US/slot1.xgs", restored, files, why);
+    CHECK(!there(dir, "states/US/slot1.xgs"));
+    CHECK(!there(dir, "states/US/slot1.xgs.new"));
+}
+#endif
+
+/* An archive of short texts at `zip`, its entries in the order given. */
+static void putZip(const char* zip, int count, const char* const* names, const char* const* texts) {
+    unsigned char built[1024];
+    size_t nameLens[4], textLens[4];
+    for (int i = 0; i < count; i++) {
+        nameLens[i] = strlen(names[i]);
+        textLens[i] = strlen(texts[i]);
+    }
+    put(zip, built, storedZip(built, count, names, nameLens, texts, textLens));
+}
+
+/* An archive with a file `a` and a file in a folder `a`: both can be written, but a.new cannot take the folder's
+ * place. The one file replaced by then is counted, and no .new file stays. */
+static void renameFails(const char* base) {
+    static const char* const names[] = {"settings.ini", "a", "a/b"};
+    static const char* const texts[] = {"speedup=0\n", "one", "two"};
+    char dir[1200], zip[1200], why[1200] = "";
+    olderFolder(dir, sizeof dir, base, "norename");
+    snprintf(zip, sizeof zip, "%s/norename.zip", base);
+    putZip(zip, 3, names, texts);
+    int files = -1;
+    int restored = backupRead(zip, dir, &files, why, sizeof why);
+    if (restored || files != 1) printf("rename fails: restored %d, %d files, why \"%s\"\n", restored, files, why);
+    CHECK(restored == 0);
+    CHECK(strstr(why, "cannot write") != NULL && strstr(why, "norename/a") != NULL && strstr(why, "a/b") == NULL);
+    CHECK(files == 1);
+    CHECK(holds(dir, "settings.ini", texts[0]));
+    CHECK(holds(dir, "card1.mcd", oldCard));
+    CHECK(countNew(dir) == 0);
+}
+
+/* An archive that names one file twice: the last copy wins, and both count. */
+static void namedTwice(const char* base) {
+    static const char* const names[] = {"card1.mcd", "settings.ini", "card1.mcd"};
+    static const char* const texts[] = {"the first copy", "speedup=0\n", "the last"};
+    char dir[1200], zip[1200], why[1200] = "";
+    olderFolder(dir, sizeof dir, base, "twice");
+    snprintf(zip, sizeof zip, "%s/twice.zip", base);
+    putZip(zip, 3, names, texts);
+    int files = -1;
+    int restored = backupRead(zip, dir, &files, why, sizeof why);
+    if (!restored) printf("named twice: not restored, why \"%s\"\n", why);
+    CHECK(restored);
+    CHECK(files == 3);
+    CHECK(holds(dir, "card1.mcd", texts[2]));
+    CHECK(holds(dir, "settings.ini", texts[1]));
+    CHECK(countNew(dir) == 0);
+}
+
+/* A backup of a folder with a leftover card1.mcd.new, the name the restore writes card1.mcd under first: both come
+ * back with their own bytes. In an archive packed by hand the leftover may come first: the card is still the card. */
+static void leftoverNew(const char* base) {
+    static const char* const names[] = {"settings.ini", "card1.mcd.new", "card1.mcd"};
+    static const char* const texts[] = {"speedup=0\n", "a cut", "a whole card"};
+    Case c;
+    char dir[1200], path[1300], why[1200] = "";
+    makeCase(&c, base, "leftover");
+    for (int i = 1; i < 3; i++) {
+        snprintf(path, sizeof path, "%s/%s", c.from, names[i]);
+        put(path, texts[i], strlen(texts[i]));
+    }
+    int files = -1;
+    CHECK(backupWrite(c.from, c.zip, &files, why, sizeof why) && files == 3);
+    files = -1;
+    int restored = backupRead(c.zip, c.to, &files, why, sizeof why);
+    if (!restored) printf("leftover: not restored, why \"%s\"\n", why);
+    CHECK(restored);
+    CHECK(files == 3);
+    for (int i = 0; i < 3; i++) CHECK(holds(c.to, names[i], texts[i]));
+    CHECK(countNew(c.to) == 1);
+
+    olderFolder(dir, sizeof dir, base, "leftoverfirst");
+    putZip(c.zip, 3, names, texts);
+    files = -1;
+    restored = backupRead(c.zip, dir, &files, why, sizeof why);
+    if (!restored) printf("leftover first: not restored, why \"%s\"\n", why);
+    CHECK(restored);
+    CHECK(files == 3);
+    CHECK(holds(dir, "card1.mcd", texts[2]));
+    CHECK(holds(dir, "settings.ini", texts[0]));
+}
+
+/* ---- the settings of the run that restores ---------------------------------------------- */
+
+static int setting(const char* key, const char* want) {
+    const char* value = settingsGet(key);
+    return value != NULL && strcmp(value, want) == 0;
+}
+
+/* backupRestore under settings this run has read and changed. The save folder is worked out once per process: this
+ * makes the first settings call, with the folder in `base`. The key left unsaved at the end is for the save at exit,
+ * which must not write either (by then the folder is gone: it would print an error). */
+static void restoredSettings(const char* base) {
+    static const char* const names[] = {"settings.ini", "card1.mcd"};
+    static const char* const texts[] = {"fixture=backup\n", "a restored card"};
+    char dir[1200], zip[1200], path[1400], why[1200] = "";
+    olderFolder(dir, sizeof dir, base, "savefolder");
+    snprintf(path, sizeof path, "%s/settings.ini", dir);
+    put(path, "fixture=old\n", 12);
+    CHECK(testSetEnv("XG_SETTINGS", "") == 0 && testSetEnv("XG_DATA_DIR", dir) == 0);
+    const char* named = settingsPath();
+    int inside = named != NULL && strncmp(named, dir, strlen(dir)) == 0;
+    CHECK(inside);
+    if (!inside) return; /* (never the player's own settings) */
+    CHECK(setting("fixture", "old"));
+
+    /* One byte of the card changed: nothing is replaced, and a key set after it is saved. */
+    unsigned char built[1024];
+    size_t nameLens[2], textLens[2];
+    for (int i = 0; i < 2; i++) {
+        nameLens[i] = strlen(names[i]);
+        textLens[i] = strlen(texts[i]);
+    }
+    size_t n = storedZip(built, 2, names, nameLens, texts, textLens);
+    built[30 + nameLens[0] + textLens[0] + 30 + nameLens[1]] ^= 1;
+    snprintf(zip, sizeof zip, "%s/savefolder.zip", base);
+    put(zip, built, n);
+    int files = -1;
+    CHECK(!backupRestore(zip, &files, why, sizeof why) && strstr(why, "damaged") != NULL);
+    CHECK(files == 0);
+    settingsSet("fixture_after", "1");
+    CHECK(settingsSave() == 1);
+    CHECK(holds(dir, "settings.ini", "fixture=old\nfixture_after=1\n"));
+
+    /* The whole archive, with one change saved before it and one still to be saved. */
+    settingsSet("fixture", "before");
+    CHECK(settingsSave() == 1);
+    CHECK(holds(dir, "settings.ini", "fixture=before\nfixture_after=1\n"));
+    settingsSet("fixture_pending", "1");
+    putZip(zip, 2, names, texts);
+    int restored = backupRestore(zip, &files, why, sizeof why);
+    if (!restored) printf("restored settings: not restored, why \"%s\"\n", why);
+    CHECK(restored);
+    CHECK(files == 2);
+    CHECK(holds(dir, "card1.mcd", texts[1]));
+    CHECK(settingsSave() == 0);
+    settingsSet("fixture_later", "2");
+    CHECK(settingsSave() == 0);
+    CHECK(holds(dir, "settings.ini", texts[0]));
+    CHECK(!there(dir, "settings.ini.tmp"));
+    const char* still = settingsPath();
+    CHECK(still != NULL && strcmp(still, named) == 0 && same(still, path));
+    CHECK(setting("fixture", "before") && setting("fixture_pending", "1") && setting("fixture_later", "2"));
+}
+
+#ifdef __linux__
+/* A file that is a link: it is left out, named, and a restore makes no file of it. */
+static void leftOutLink(const char* base, const char* folder, const char* target, const char* name) {
+    Case c;
+    char path[1300], why[1200] = "";
+    makeCase(&c, base, folder);
+    snprintf(path, sizeof path, "%s/%s", c.from, name);
+    CHECK(symlink(target, path) == 0);
+    int files = -1;
+    CHECK(backupWrite(c.from, c.zip, &files, why, sizeof why));
+    if (files != 1 || strstr(why, name) == NULL) printf("link to %s: %d files, why \"%s\"\n", target, files, why);
+    CHECK(files == 1);
+    CHECK(strstr(why, name) != NULL);
+    CHECK(strstr(why, "1 left out") != NULL);
+    CHECK(backupRead(c.zip, c.to, &files, why, sizeof why) && files == 1);
+    snprintf(path, sizeof path, "%s/%s", c.to, name);
+    CHECK(!SDL_GetPathInfo(path, NULL));
+}
+
+/* Names of 1023 bytes, the reader's longest, and of 1024: the first goes in and restores, the other is left out. */
+static void longNames(const char* base) {
+    Case c;
+    char name[1025], path[2300], why[1200] = "";
+    makeCase(&c, base, "longnames");
+    memset(name, 'n', sizeof name);
+    name[1024] = '\0';
+    for (int i = 100; i < 1000; i += 101) name[i] = '/';
+    char* last = strrchr(name, '/');
+    *last = '\0';
+    snprintf(path, sizeof path, "%s/%s", c.from, name);
+    CHECK(SDL_CreateDirectory(path));
+    *last = '/';
+    snprintf(path, sizeof path, "%s/%s", c.from, name);
+    put(path, "1024", 4);
+    name[1023] = '\0';
+    snprintf(path, sizeof path, "%s/%s", c.from, name);
+    put(path, "1023", 4);
+    int files = -1;
+    CHECK(backupWrite(c.from, c.zip, &files, why, sizeof why));
+    CHECK(files == 2);
+    CHECK(strstr(why, "1 left out") != NULL && strstr(why, name) != NULL);
+    int restored = backupRead(c.zip, c.to, &files, why, sizeof why);
+    if (!restored) printf("long names: not restored, why \"%.80s\"\n", why);
+    CHECK(restored && files == 2);
+    snprintf(path, sizeof path, "%s/%s", c.to, name);
+    CHECK(SDL_GetPathInfo(path, NULL));
+}
+
+/* A subfolder that is there but cannot be listed: refused, the older archive untouched. The process may open just
+ * one more file, which the save folder's own listing takes (a limit that holds for root too). */
+static void unlistableSubfolder(const char* base, const char* good) {
+    Case c;
+    char path[1300], why[1200] = "";
+    makeCase(&c, base, "unlistable");
+    CHECK(SDL_CopyFile(good, c.zip));
+    snprintf(path, sizeof path, "%s/states", c.from);
+    CHECK(SDL_CreateDirectory(path));
+    snprintf(path, sizeof path, "%s/states/slot1.xgs", c.from);
+    put(path, "state", 5);
+    struct rlimit usual;
+    int next = open("/dev/null", O_RDONLY);
+    CHECK(next >= 0 && getrlimit(RLIMIT_NOFILE, &usual) == 0);
+    if (next < 0) return;
+    close(next);
+    struct rlimit tight = usual;
+    tight.rlim_cur = (rlim_t)next + 1;
+    CHECK(setrlimit(RLIMIT_NOFILE, &tight) == 0);
+    int files = 12345;
+    int wrote = backupWrite(c.from, c.zip, &files, why, sizeof why);
+    CHECK(setrlimit(RLIMIT_NOFILE, &usual) == 0);
+    if (wrote || strstr(why, "states") == NULL) printf("unlistable subfolder: wrote %d, why \"%s\"\n", wrote, why);
+    CHECK(!wrote);
+    CHECK(strstr(why, "states") != NULL);
+    CHECK(files == 12345);
+    CHECK(same(c.zip, good));
+}
+
+/* 65537 files, more than a .zip counts, from 256 links to one folder of 256: refused, the older archive untouched. */
+static void tooManyFiles(const char* base, const char* good) {
+    Case c;
+    char path[1300], why[1200] = "";
+    makeCase(&c, base, "crowd");
+    CHECK(SDL_CopyFile(good, c.zip));
+    for (int i = 0; i < 256; i++) {
+        snprintf(path, sizeof path, "%s/f%03d", c.to, i);
+        put(path, "", 0);
+        snprintf(path, sizeof path, "%s/l%03d", c.from, i);
+        CHECK(symlink("../crowd-to", path) == 0);
+    }
+    int files = 12345;
+    int wrote = backupWrite(c.from, c.zip, &files, why, sizeof why);
+    if (wrote || strstr(why, "65535") == NULL) printf("too many files: wrote %d, %d files, why \"%s\"\n", wrote, files, why);
+    CHECK(!wrote);
+    CHECK(strstr(why, "65535") != NULL);
+    CHECK(files == 12345);
+    CHECK(same(c.zip, good));
+    for (int i = 0; i < 256; i++) { /* (removeAll would go through them) */
+        snprintf(path, sizeof path, "%s/l%03d", c.from, i);
+        CHECK(unlink(path) == 0);
+    }
+}
+#endif
+
 int main(int argc, char** argv) {
     char base[1024], from[1100], to[1100], zip[1100], path[1200], other[1200], why[1200];
     snprintf(base, sizeof base, "%s/xg-backuptest-%u", argc > 1 ? argv[1] : SDL_GetCurrentDirectory(),
@@ -151,8 +630,10 @@ int main(int argc, char** argv) {
     put(path, state, 4096);
 
     int files = -1;
+    snprintf(why, sizeof why, "an older text");
     CHECK(backupWrite(from, zip, &files, why, sizeof why));
     CHECK(files == 4);
+    CHECK(why[0] == '\0'); /* (nothing left out, cache/ not reported as such) */
     files = -1;
     CHECK(backupRead(zip, to, &files, why, sizeof why));
     CHECK(files == 4);
@@ -164,6 +645,7 @@ int main(int argc, char** argv) {
     }
     snprintf(other, sizeof other, "%s/cache", to);
     CHECK(!SDL_GetPathInfo(other, NULL)); /* (not in the archive, so not restored) */
+    CHECK(countNew(to) == 0);
 
     /* A damaged copy: one byte of the card changed. Nothing is written. */
     size_t n = 0;
@@ -338,7 +820,7 @@ int main(int argc, char** argv) {
     CHECK(!SDL_GetPathInfo(other, &info));
 
     /* A restore whose card1.mcd is already a folder in the save folder: the file cannot take its place, so
-     * the restore fails with "cannot write" and the folder stays a folder. */
+     * the restore fails with "cannot write", the folder stays a folder and no card1.mcd.new is left. */
     snprintf(other, sizeof other, "%s/clash", base);
     snprintf(path, sizeof path, "%s/card1.mcd", other);
     CHECK(SDL_CreateDirectory(path));
@@ -347,6 +829,28 @@ int main(int argc, char** argv) {
     if (restored || strstr(why, "cannot write") == NULL) printf("folder in the way: restored %d, why \"%s\"\n", restored, why);
     CHECK(!restored && strstr(why, "cannot write") != NULL);
     CHECK(SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_DIRECTORY);
+    CHECK(files == 0);
+    CHECK(countNew(other) == 0);
+
+    fileInTheWay(base, zip);
+    folderNamedNew(base, zip);
+    renameFails(base);
+    namedTwice(base);
+    leftoverNew(base);
+    restoredSettings(base);
+    manyFiles(base);
+    missingFolder(base, zip);
+#ifndef _WIN32
+    noRoom(base, zip);
+    refusedNames(base);
+#endif
+#ifdef __linux__
+    leftOutLink(base, "unreadable", "/proc/self/mem", "broken.mcd"); /* nothing is mapped at its start: the first read fails */
+    leftOutLink(base, "dangling", "no-such-card", "away.mcd");
+    longNames(base);
+    unlistableSubfolder(base, zip);
+    tooManyFiles(base, zip);
+#endif
 
     /* A diagnostic export contains only the caller's text and cannot be imported as saves. */
     const char report[] = "engine=enhanced\nfield=285\n";

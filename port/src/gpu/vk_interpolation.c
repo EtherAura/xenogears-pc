@@ -665,7 +665,25 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
         DofParams blur = f->fx.dof;
         LightParams lit = f->fx.light;
         lit.rangeMeasure = 0; /* a picture between: shown with its frame's line, not measured again */
-        if (f->sceneBlur || f->sceneLight || f->sceneFilm) {
+        /* A painted view is scaled up where its scene ends (scene.c showCover),
+         * here by a scale between the two frames' (a frame without one: 1). */
+        const InterpFrame* covered = f->fx.cover.zoom > 0 ? f : interpolationFrame(after);
+        SceneCover cover = covered->fx.cover;
+        SceneCoverMap coverMap;
+        int coverX = covered->fx.coverFrame.x0 - covered->viewX, coverY = covered->fx.coverFrame.y0 - covered->viewY;
+        int coverW = covered->fx.coverFrame.x1 - covered->fx.coverFrame.x0 + 1;
+        int coverH = covered->fx.coverFrame.y1 - covered->fx.coverFrame.y0 + 1;
+        int covering = 0;
+        if (cover.zoom > 0 && f->sceneEnd) {
+            float from = f->fx.cover.zoom > 1 ? f->fx.cover.zoom : 1, to = interpolationFrame(after)->fx.cover.zoom;
+            cover.zoom = from + (float)alpha * ((to > 1 ? to : 1) - from);
+            if (covered != f) cover.half = 0; /* its sides are not black yet */
+            covering = sceneCoverMap(&cover, coverW, coverH, vk.interpolationN, &coverMap);
+            if (covering && (coverX < 0 || coverY < 0 || coverX + coverW > f->viewW || coverY + coverH > f->viewH)) {
+                interpolationReport("native", "painted-view-frame", vblank, alpha); return 0;
+            }
+        }
+        if (f->sceneBlur || f->sceneLight || f->sceneFilm || covering) {
             int plain = !f->capture && vk.hiN != 0 && sceneEnd <= (uint32_t)count;
             for (uint32_t o = 0; plain && o < f->opCount; o++)
                 if (f->ops[o].kind != INTERP_OP_FROZEN || f->ops[o].vertex < f->sceneEnd) plain = 0;
@@ -677,6 +695,7 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
                 ((f->sceneLight || f->sceneFilm) && !sceneLightImages(f->viewW, f->viewH))) {
                 interpolationReport("native", f->sceneBlur ? "depth-of-field-replay" : "scene-lighting-replay", vblank, alpha); return 0;
             }
+            if (covering && !vk.scene.cover) { interpolationReport("native", "painted-view-replay", vblank, alpha); return 0; }
             blurAt = (int)sceneEnd;
             /* The focus, the view and the strengths move with the picture. */
             const InterpFrame* next = interpolationFrame(after);
@@ -1028,6 +1047,9 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
                     /* The film last, its grain where the frame's is (the canvas is laid out as the frame). */
                     if (f->sceneFilm)
                         sceneFilmRecord(cmd, ctx, SCENE_REPLAY, 0, 0, f->viewW, f->viewH, -1, 0, 0, 0, 0, 0, 0, vk.interpolationN, &lit);
+                    if (covering)
+                        sceneCoverRecord(cmd, ctx, SCENE_REPLAY, vk.interpolationImage[INTERP_FRAMES], coverX, coverY, coverW, coverH,
+                                         vk.interpolationN, &coverMap);
                     vk.scene.ditherX = vk.scene.ditherY = 0;
                     interpolationBarrier(cmd);
                     vkCmdBindVertexBuffers(cmd,0,1,&ctx->vertices.buffer,&offset);

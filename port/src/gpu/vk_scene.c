@@ -42,6 +42,8 @@
 #include "light.comp.spv.h"
 #define lightCompSpv xgSpv_light_comp
 #include "light_pair.comp.spv.h"
+#include "scene_cover.comp.spv.h"
+#include "scene_cover_native.comp.spv.h"
 
 /* ---- the scene's depth image and the depth of field (scene.c) --------------------
  *
@@ -71,6 +73,18 @@ typedef struct {
 } DofConstants;
 _Static_assert(offsetof(DofConstants, otherX) == 88 && sizeof(DofConstants) == 104, "dof.comp push constants");
 
+/* scene_cover.comp's push constants (in dofLayout's range). */
+typedef struct {
+    int32_t originX, originY, sizeW, sizeH;
+    int32_t left, right, boxW, boxH;
+    float startX, startY;
+    int32_t ditherX, ditherY;
+    float stride;
+    int32_t n, color;
+} CoverConstants;
+_Static_assert(offsetof(CoverConstants, stride) == 48 && sizeof(CoverConstants) == 60 &&
+               sizeof(CoverConstants) <= sizeof(DofConstants), "scene_cover.comp push constants");
+
 /* light.comp's push constants. */
 typedef struct {
     int32_t pass, n, taps, flags;
@@ -99,6 +113,10 @@ void sceneDestroy(void) {
     if (vk.scene.dof) vkDestroyPipeline(vk.device, vk.scene.dof, NULL);
     if (vk.scene.dofComposite) vkDestroyPipeline(vk.device, vk.scene.dofComposite, NULL);
     if (vk.scene.dofPair) vkDestroyPipeline(vk.device, vk.scene.dofPair, NULL);
+    if (vk.scene.cover) vkDestroyPipeline(vk.device, vk.scene.cover, NULL);
+    if (vk.scene.coverNative) vkDestroyPipeline(vk.device, vk.scene.coverNative, NULL);
+    vk.scene.cover = vk.scene.coverNative = VK_NULL_HANDLE;
+    vk.scene.coverSet = VK_NULL_HANDLE; /* (the pool's, below) */
     for (int k = 0; k < DOF_PASS_COUNT; k++) {
         if (vk.scene.dofOnly[k]) vkDestroyPipeline(vk.device, vk.scene.dofOnly[k], NULL);
         vk.scene.dofOnly[k] = VK_NULL_HANDLE;
@@ -163,6 +181,7 @@ void sceneDestroy(void) {
  * with the game thread's. */
 typedef struct {
     VkPipeline dof, dofComposite, dofPair, light, lightPair, lightDustPair, lightClearPair, particlePair;
+    VkPipeline cover, coverNative;
     VkPipeline lightOnly[LIGHT_PASS_COUNT], dofOnly[DOF_PASS_COUNT], draw[2][2][2];
     VkResult refused; /* the first pipeline the driver refused (VK_SUCCESS: none) */
 } ScenePipelines;
@@ -204,6 +223,13 @@ static void sceneCompile(ScenePipelines* p) {
     vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     ci.stage.module = shaderModule(xgSpv_dof_pair_comp, sizeof(xgSpv_dof_pair_comp));
     p->dofPair = computePipeline(&ci);
+    vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
+    /* A painted view's scale (gvkSceneCover): the copy's and the 1x wide target's. */
+    ci.stage.module = shaderModule(xgSpv_scene_cover_comp, sizeof(xgSpv_scene_cover_comp));
+    p->cover = computePipeline(&ci);
+    vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
+    ci.stage.module = shaderModule(xgSpv_scene_cover_native_comp, sizeof(xgSpv_scene_cover_native_comp));
+    p->coverNative = computePipeline(&ci);
     vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     /* The lighting (light.comp), and the passes that gained most from a
      * pipeline of their own (ONLY_PASS, constant 0; measured at 9x on an RTX
@@ -264,6 +290,8 @@ static int sceneFinish(const ScenePipelines* p) {
     vk.scene.dof = p->dof;
     vk.scene.dofComposite = p->dofComposite;
     vk.scene.dofPair = p->dofPair;
+    vk.scene.cover = p->cover;
+    vk.scene.coverNative = p->coverNative;
     memcpy(vk.scene.dofOnly, p->dofOnly, sizeof(vk.scene.dofOnly));
     vk.scene.light = p->light;
     vk.scene.lightPair = p->lightPair;
@@ -362,12 +390,25 @@ int sceneMakeNow(int now) {
     pi.setLayoutCount = 1; pi.pSetLayouts = &vk.scene.lightSetLayout;
     if (vkCreatePipelineLayout(vk.device, &pi, NULL, &vk.scene.lightLayout) != VK_SUCCESS) goto fail;
     const unsigned lightSets = FRAMES * (SCENE_TARGETS + 1);
-    VkDescriptorPoolSize size[3] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, FRAMES * SCENE_TARGETS * 9 + lightSets * (2 + SCENE_LIGHT_IMAGES)},
-                                    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FRAMES * SCENE_TARGETS * 2 + lightSets * SCENE_LIGHT_FILTERED},
+    /* (and one more of the blur's sets, coverSet: 8 storage images and 2 filtered) */
+    VkDescriptorPoolSize size[3] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, FRAMES * SCENE_TARGETS * 9 + 8 + lightSets * (2 + SCENE_LIGHT_IMAGES)},
+                                    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FRAMES * SCENE_TARGETS * 2 + 2 + lightSets * SCENE_LIGHT_FILTERED},
                                     {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, lightSets}};
     VkDescriptorPoolCreateInfo dpi = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    dpi.maxSets = FRAMES * SCENE_TARGETS * 2 + lightSets; dpi.poolSizeCount = 3; dpi.pPoolSizes = size;
+    dpi.maxSets = FRAMES * SCENE_TARGETS * 2 + 1 + lightSets; dpi.poolSizeCount = 3; dpi.pPoolSizes = size;
     if (vkCreateDescriptorPool(vk.device, &dpi, NULL, &vk.scene.pool) != VK_SUCCESS) goto fail;
+    /* The 1x wide target and its scratch, images that last as long as the device. */
+    VkDescriptorSetAllocateInfo coverInfo = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool = vk.scene.pool, .descriptorSetCount = 1, .pSetLayouts = &vk.scene.dofSetLayout};
+    if (vkAllocateDescriptorSets(vk.device, &coverInfo, &vk.scene.coverSet) != VK_SUCCESS) goto fail;
+    VkDescriptorImageInfo coverImages[2] = {{VK_NULL_HANDLE, vk.wideView, VK_IMAGE_LAYOUT_GENERAL},
+                                            {VK_NULL_HANDLE, vk.scratchView, VK_IMAGE_LAYOUT_GENERAL}};
+    VkWriteDescriptorSet coverWrite = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = vk.scene.coverSet,
+        .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
+    for (uint32_t i = 0; i < 2; i++) {
+        coverWrite.dstBinding = i; coverWrite.pImageInfo = &coverImages[i];
+        vkUpdateDescriptorSets(vk.device, 1, &coverWrite, 0, NULL);
+    }
     for (int k = 0; k < FRAMES; k++) for (int t = 0; t < SCENE_TARGETS; t++) {
         VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         ai.descriptorPool = vk.scene.pool; ai.descriptorSetCount = 1;
@@ -665,9 +706,11 @@ void sceneSets(FrameCtx* f, int t) {
     w[10] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     w[10].dstSet = f->sceneDepthSet[t]; w[10].dstBinding = 0; w[10].descriptorCount = 1;
     w[10].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; w[10].pImageInfo = &ii[10];
-    /* Without the working images yet, only the depth set is used (the draws). */
+    /* Without the working images yet, only the depth set is used (the draws),
+     * and the colour and the depth of the blur's (a painted view's scale). */
     int have = vk.scene.workView[0] != VK_NULL_HANDLE;
-    vkUpdateDescriptorSets(vk.device, have ? 11 : 1, have ? w : &w[10], 0, NULL);
+    if (!have) w[2] = w[10];
+    vkUpdateDescriptorSets(vk.device, have ? 11 : 3, w, 0, NULL);
     memcpy(f->sceneViews[t], want, sizeof(want));
 }
 
@@ -1451,4 +1494,57 @@ void gvkSceneEnd(const SceneParams* p) {
     sceneParticlesDraw(SCENE_NARROW, a.x0, a.y0, aw, ah, -1, 0, 0, 0, 0, 0, 0, vk.hiN, &p->light, p->light.centerX, p->light.centerY,
                    block);
     if (film) sceneFilm(SCENE_NARROW, a.x0, a.y0, aw, ah, -1, 0, 0, 0, 0, 0, 0, vk.hiN, &p->light);
+}
+
+/* One image's frame (w x h PS1 pixels at (x, y), n to a pixel) scaled by m:
+ * the part that stays in it into `scratch`, and from there over the frame
+ * (scene_cover.comp; set: the image, then the scratch). */
+static void coverPass(VkCommandBuffer cmd, VkPipeline pipeline, VkDescriptorSet set, VkImage image, VkImage scratch,
+                      int x, int y, int w, int h, int n, const SceneCoverMap* m) {
+    VkImageCopy part = {.srcSubresource = colorLayers, .srcOffset = {x * n + m->x, y * n + m->y, 0},
+                        .dstSubresource = colorLayers, .extent = {(uint32_t)m->w, (uint32_t)m->h, 1}};
+    CoverConstants c = {x * n, y * n, w * n, h * n, m->left, m->right, m->w, m->h,
+                        m->startX - (float)m->x, m->startY - (float)m->y, vk.scene.ditherX, vk.scene.ditherY, m->step, n, vk.hiColor};
+    rasterBarrier(cmd);
+    vkCmdCopyImage(cmd, image, VK_IMAGE_LAYOUT_GENERAL, scratch, VK_IMAGE_LAYOUT_GENERAL, 1, &part);
+    rasterBarrier(cmd);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.dofLayout, 0, 1, &set, 0, NULL);
+    vkCmdPushConstants(cmd, vk.scene.dofLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
+    vkCmdDispatch(cmd, (uint32_t)(w * n + 7) / 8, (uint32_t)(h * n + 7) / 8, 1);
+    rasterBarrier(cmd);
+    vk.needBarrier = 1;
+}
+
+/* Target t's frame. Its depth image is the scratch: the scene has ended and
+ * its effects are done, so nothing reads that depth again (the next scene
+ * clears it), and none is left that would not match the scaled picture. */
+void sceneCoverRecord(VkCommandBuffer cmd, FrameCtx* ctx, int t, VkImage color, int x, int y, int w, int h, int n,
+                      const SceneCoverMap* m) {
+    int q = gtStart(cmd, GT_COPY);
+    coverPass(cmd, vk.scene.cover, ctx->sceneDofSet[t], color, vk.scene.depth[t], x, y, w, h, n, m);
+    gtStop(cmd, q);
+}
+
+int gvkSceneCover(const SceneCover* cover) {
+    int n = vk.hiN;
+    if (n == 0 || vk.scene.targets != 2 || vk.hiWide == VK_NULL_HANDLE || !vk.scene.cover || !vk.scene.coverNative) return 0;
+    VRect r = vk.scene.rect[SCENE_WIDE];
+    int w = r.x1 - r.x0 + 1, h = r.y1 - r.y0 + 1;
+    SceneCoverMap hi, native;
+    if (!sceneCoverMap(cover, w, h, n, &hi)) return 1; /* as drawn */
+    sceneCoverMap(cover, w, h, 1, &native);
+    if (r.x1 >= vk.hiWideW || r.y1 >= vk.hiWideH || hi.w > vk.scene.depthW[SCENE_WIDE] || hi.h > vk.scene.depthH[SCENE_WIDE] ||
+        native.w > VRAM_W || native.h > VRAM_H) return 0;
+    cpuResolveFlush();
+    endBatch();
+    VkCommandBuffer cmd = recording();
+    FrameCtx* ctx = frame();
+    sceneSets(ctx, SCENE_WIDE);
+    sceneCoverRecord(cmd, ctx, SCENE_WIDE, vk.hiWide, r.x0, r.y0, w, h, n, &hi);
+    /* The 1x wide target too: a saved state keeps that one, and the copy is made from it again. */
+    int q = gtStart(cmd, GT_COPY);
+    coverPass(cmd, vk.scene.coverNative, vk.scene.coverSet, vk.wide, vk.scratch, r.x0, r.y0, w, h, 1, &native);
+    gtStop(cmd, q);
+    return 1;
 }

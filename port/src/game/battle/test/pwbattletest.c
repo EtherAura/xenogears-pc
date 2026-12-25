@@ -17,8 +17,8 @@ static int fixes;
 int pcPerfectWorks(int feature) { return (int)(features >> feature & 1); }
 int pcPerfectWorksFixes(void) { return fixes; }
 
-static int nextRand;
-s32 rand(void) { return nextRand; }
+static int nextRand, draws;
+s32 rand(void) { ++draws; return nextRand; }
 
 #ifndef _WIN32
 GameState gameState;
@@ -68,8 +68,12 @@ u16* battleMenuGraphicConfigs2[19] = {[4] = ring4, [18] = ring18};
 s16 computeBattleDamageSub2(void);
 void characterPerformDefendAction(u8 idx);
 void startBattleAttackAnimationVar8_0(void);
+void startBattleAttackAnimationVar8_2(void);
+s8 startBattleAttackAnimationVar8_2Sub0(u8 chance, u8 type, u16 mask);
 void startBattleAttackAnimationVar8_2Sub1(u8 entity, u8 type, u16 flag, u8 duration);
+u8 canDisableAnotherPartyMember(void);
 void setStatusEffectMessage(u8 type, u16 flag);
+void postComputeAttachDone(void);
 u16 updateBattleEntityStatus(u8 idx);
 void rollEtherAttackMiss(void);
 void applyPinchAndCriticalBonus(u16* damage);
@@ -408,6 +412,397 @@ static int statuses(void) {
     return 0;
 }
 
+enum { STATUS_MESSAGE_SEED = 0x55 };
+
+static int checkStatusRoll(u8 type, u16 mask, const GameStateCharacter* before, const GameStateCharacter* after,
+                           s8 result, u8 message) {
+    GameStateCharacter* t = &battleEntities.m0_entities[3].m0_base;
+    int i;
+
+    setup();
+    *t = *before;
+    draws = 0;
+    battleEntities.m5FC7_battleTickMain_var1 = STATUS_MESSAGE_SEED;
+    CHECK(startBattleAttackAnimationVar8_2Sub0(100, type, mask) == result);
+    CHECK(draws == 1);
+    CHECK(battleEntities.m5FC7_battleTickMain_var1 == message);
+    for (i = 0; i < 4; i++) {
+        CHECK(t->m7C_statusFlags[i] == after->m7C_statusFlags[i]);
+    }
+    for (i = 0; i < 6; i++) {
+        CHECK(t->m84_statusFlags2[i] == after->m84_statusFlags2[i]);
+    }
+    return 0;
+}
+
+static int footStatusRolls(void) {
+    const GameStateCharacter base = {
+        .m7C_statusFlags = {0x10, 0x20, 0x40, 0x80},
+        .m84_statusFlags2 = {0x30, 0x50, 0x2160, 0x90, 0x12B8, 0xC0},
+    };
+    GameStateCharacter before, after;
+    int i;
+
+    /* Speed UP clears Slow unless either of the first two words blocks it. */
+    before = base;
+    before.m7C_statusFlags[0] |= 0x1000;
+    after = base;
+    after.m84_statusFlags2[0] |= 0x8000;
+    CHECK(checkStatusRoll(5, 0x8000, &before, &after, 1, 0x0E) == 0);
+    for (i = 0; i < 2; i++) {
+        before = base;
+        before.m7C_statusFlags[0] |= 0x1000;
+        before.m7C_statusFlags[i] |= 1;
+        CHECK(checkStatusRoll(5, 0x8000, &before, &before, 0, STATUS_MESSAGE_SEED) == 0);
+    }
+
+    /* Opposite low bits cancel without applying the new bit or changing the message. */
+    before = base;
+    before.m84_statusFlags2[2] |= 0x5;
+    CHECK(checkStatusRoll(7, 0x2, &before, &base, 1, STATUS_MESSAGE_SEED) == 0);
+    before = base;
+    before.m84_statusFlags2[2] |= 0xA;
+    CHECK(checkStatusRoll(7, 0x4, &before, &base, 1, STATUS_MESSAGE_SEED) == 0);
+    after = base;
+    after.m84_statusFlags2[2] |= 0x2;
+    CHECK(checkStatusRoll(7, 0x2, &base, &after, 1, 0x19) == 0);
+    for (i = 2; i < 4; i++) {
+        before = base;
+        before.m7C_statusFlags[i] |= 1;
+        CHECK(checkStatusRoll(7, 0x2, &before, &before, 0, STATUS_MESSAGE_SEED) == 0);
+    }
+
+    /* Type 7 clears the selected nibble in word 4 and sets its flag in word 2.
+     * Type 9 replaces the nibble in word 4. Only a lock in that nibble resists. */
+    before = base;
+    before.m84_statusFlags2[5] |= 0x0100;
+    CHECK(checkStatusRoll(7, 0x0400, &before, &before, 0, 0x39) == 0);
+    CHECK(checkStatusRoll(9, 0x0400, &before, &before, 0, 0x39) == 0);
+    after = before;
+    after.m84_statusFlags2[2] |= 0x4000;
+    after.m84_statusFlags2[4] = 0x02B8;
+    CHECK(checkStatusRoll(7, 0x4000, &before, &after, 1, 0x16) == 0);
+    after = before;
+    after.m84_statusFlags2[4] = 0x42B8;
+    CHECK(checkStatusRoll(9, 0x4000, &before, &after, 1, 0x1C) == 0);
+
+    before = base;
+    before.m84_statusFlags2[5] |= 0x2000;
+    CHECK(checkStatusRoll(7, 0x4000, &before, &before, 0, 0x39) == 0);
+    CHECK(checkStatusRoll(9, 0x4000, &before, &before, 0, 0x39) == 0);
+    after = before;
+    after.m84_statusFlags2[2] |= 0x0400;
+    after.m84_statusFlags2[4] = 0x10B8;
+    CHECK(checkStatusRoll(7, 0x0400, &before, &after, 1, STATUS_MESSAGE_SEED) == 0);
+    after = before;
+    after.m84_statusFlags2[4] = 0x14B8;
+    CHECK(checkStatusRoll(9, 0x0400, &before, &after, 1, 0x1F) == 0);
+    return 0;
+}
+
+/* Slot 1's saved commands differ from both neighbours and every current mask. */
+static GameStateCharacter* setupPartyTarget(u8 count, u8 attacker) {
+    sBattleEntity* entities = battleEntities.m0_entities;
+
+    setup();
+    battlePartyMemberCount = count;
+    partySavedCommandEnabledBF[0] = 0xAAAA;
+    partySavedCommandEnabledBF[1] = 0xBBBB;
+    partySavedCommandEnabledBF[2] = 0xCCCC;
+    entities[0].m0_base.m7A_commandEnabledBF = 0x1111;
+    entities[1].m0_base.m7A_commandEnabledBF = 0x2222;
+    entities[2].m0_base.m7A_commandEnabledBF = 0x3333;
+    startBattleAttackAnimationVar2 = attacker;
+    battleGetSlotStatusSub_currentBattleEntity = &entities[attacker];
+    battleGetSlotStatusSub_currentBattleEntityGear = &entities[attacker].mA4_gear;
+    startBattleAttackAnimationVar4 = 1;
+    startBattleAttackAnimationVar5 = &entities[1];
+    startBattleAttackAnimationVar6 = &entities[1].mA4_gear;
+    return &entities[1].m0_base;
+}
+
+static int checkPartyDisable(u8 count, u16 slot0Status, u16 slot2Status, u16 immunity, u8 allowed) {
+    GameStateCharacter* t = setupPartyTarget(count, 3);
+    GameStateCharacter* first = &battleEntities.m0_entities[0].m0_base;
+    GameStateCharacter* last = &battleEntities.m0_entities[2].m0_base;
+    GameStateCharacter before0, before2;
+
+    first->m7C_statusFlags[0] = slot0Status;
+    last->m7C_statusFlags[0] = slot2Status;
+    first->m7C_statusFlags[2] = 0x1000;
+    last->m7C_statusFlags[2] = 0x2000;
+    before0 = *first;
+    before2 = *last;
+    t->m7C_statusFlags[0] = 0x40;
+    t->m7C_statusFlags[1] = immunity;
+    battleEntities.m5FC7_battleTickMain_var1 = STATUS_MESSAGE_SEED;
+
+    CHECK(canDisableAnotherPartyMember() == allowed);
+    CHECK(startBattleAttackAnimationVar8_2Sub0(100, 0, 2) == 1);
+    CHECK(battleEntities.m5FC7_battleTickMain_var1 == (allowed ? 0x31 : 0x32));
+    CHECK(t->m7A_commandEnabledBF == (allowed ? 0xFFEF : 0x2222));
+    CHECK(t->m7C_statusFlags[0] == (allowed ? 0x42 : 0x40));
+    CHECK(t->m7C_statusFlags[1] == immunity);
+    CHECK(first->m7A_commandEnabledBF == 0x1111);
+    CHECK(memcmp(first->m7C_statusFlags, before0.m7C_statusFlags, sizeof(before0.m7C_statusFlags)) == 0);
+    CHECK(memcmp(first->m84_statusFlags2, before0.m84_statusFlags2, sizeof(before0.m84_statusFlags2)) == 0);
+    CHECK(last->m7A_commandEnabledBF == 0x3333);
+    CHECK(memcmp(last->m7C_statusFlags, before2.m7C_statusFlags, sizeof(before2.m7C_statusFlags)) == 0);
+    CHECK(memcmp(last->m84_statusFlags2, before2.m84_statusFlags2, sizeof(before2.m84_statusFlags2)) == 0);
+    return 0;
+}
+
+static GameStateCharacter* hitDisabledMember(u8 attacker, u8 result, int roll) {
+    GameStateCharacter* t = setupPartyTarget(3, attacker);
+
+    t->m7A_commandEnabledBF = 0xFFEF;
+    t->m7C_statusFlags[0] = 0x42;
+    t->m7C_statusFlags[2] = 0x3008;
+    t->m4C_HP = 100;
+    battleEntities.m5F6C_damageDonePerAttack[1] = 10;
+    battleEntities.m5FA0_initBattleAttackStatusArray0[1] = result;
+    nextRand = roll;
+    postComputeAttachDone();
+    return t;
+}
+
+static int partyDisableLimits(void) {
+    GameStateCharacter* t;
+
+    /* Mask 2 leaves the roll's own success or refusal message in place. */
+    setup();
+    battleEntities.m5FC7_battleTickMain_var1 = STATUS_MESSAGE_SEED;
+    setStatusEffectMessage(0, 2);
+    CHECK(battleEntities.m5FC7_battleTickMain_var1 == STATUS_MESSAGE_SEED);
+
+    CHECK(checkPartyDisable(1, 0, 0, 0, 0) == 0);
+    CHECK(checkPartyDisable(2, 0, 0, 0, 1) == 0);
+    CHECK(checkPartyDisable(2, 0, 0, 2, 1) == 0); /* bypasses immunity */
+    CHECK(checkPartyDisable(2, 2, 0, 0, 0) == 0);
+
+    /* Either state counts toward the same limit. */
+    CHECK(checkPartyDisable(3, 0x8000, 0, 0, 1) == 0);
+    CHECK(checkPartyDisable(3, 0, 2, 0, 1) == 0);
+    CHECK(checkPartyDisable(3, 0x8000, 2, 0, 0) == 0);
+    CHECK(checkPartyDisable(3, 2, 0x4000, 0, 0) == 0);
+    CHECK(checkPartyDisable(3, 0x8000, 0x4000, 0, 0) == 0);
+    CHECK(checkPartyDisable(3, 2, 2, 0, 0) == 0);
+
+    /* A teammate restores commands on either side of the word 2 cutoff. */
+    t = hitDisabledMember(2, 0, 69);
+    CHECK(t->m7C_statusFlags[0] == 0x40);
+    CHECK(t->m7A_commandEnabledBF == 0xBBBB);
+    CHECK(t->m7C_statusFlags[2] == 0x0008);
+    t = hitDisabledMember(2, 0, 70);
+    CHECK(t->m7C_statusFlags[0] == 0x40);
+    CHECK(t->m7A_commandEnabledBF == 0xBBBB);
+    CHECK(t->m7C_statusFlags[2] == 0x2008);
+
+    /* Self and enemy hits still remove word 2 statuses. */
+    t = hitDisabledMember(1, 0, 69);
+    CHECK(t->m7C_statusFlags[0] == 0x42);
+    CHECK(t->m7A_commandEnabledBF == 0xFFEF);
+    CHECK(t->m7C_statusFlags[2] == 0x0008);
+    t = hitDisabledMember(3, 0, 70);
+    CHECK(t->m7C_statusFlags[0] == 0x42);
+    CHECK(t->m7A_commandEnabledBF == 0xFFEF);
+    CHECK(t->m7C_statusFlags[2] == 0x2008);
+
+    /* A non-hit skips both removals even with the same teammate and roll. */
+    t = hitDisabledMember(2, 1, 69);
+    CHECK(t->m7C_statusFlags[0] == 0x42);
+    CHECK(t->m7A_commandEnabledBF == 0xFFEF);
+    CHECK(t->m7C_statusFlags[2] == 0x3008);
+
+    battlePartyMemberCount = 0;
+    memset(partySavedCommandEnabledBF, 0, sizeof(partySavedCommandEnabledBF));
+    return 0;
+}
+
+/* A sure hit with zero attack takes no random draws before the status roll. */
+static sBattle800CDD40Sub* setupStatusAttack(u16 flags, int roll) {
+    const u8 index = 7;
+    GameStateCharacter* a = &battleEntities.m0_entities[0].m0_base;
+    sBattleEntity* enemy = &battleEntities.m0_entities[3];
+    sBattle800CDD40Sub* attack = &battleEntities.m1058_partyBattleStats[0][index];
+
+    setup();
+    nextRand = roll;
+    draws = 0;
+    battleEntities.m5FC1_performAttackSub3_attacker = 0;
+    battleEntities.m5FC2_battleGetSlotStatusSub_current28Index = index;
+    battleEntities.m5FAC_entitiesHitInCurrentAttackBF = 1 << 3;
+    a->m2_weaponStatusChance = 0;
+    a->m3_weaponStatusType = 2;
+    a->m0_weaponStatusMask = 0x800;
+    attack->mA_attackFlags = 0x8000 | flags;
+    attack->m16_effectType = 0;
+    attack->m11_power = 9;
+    attack->m1C_chance = 100;
+    attack->m1D_statusType = 0;
+    attack->m1E_statusMask = 0x1000;
+    enemy->m15C_statusTimers[1] = 7;
+    enemy->m15C_statusTimers[3] = 11;
+    return attack;
+}
+
+static u8 dispatchStatusAttack(void) {
+    void (*saved)(void) = startBattleAttackAnimationVar8[0];
+    startBattleAttackAnimationVar8[0] = startBattleAttackAnimationVar8_0;
+    startBattleAttackAnimation();
+    startBattleAttackAnimationVar8[0] = saved;
+    return battleEntities.m5FA0_initBattleAttackStatusArray0[3];
+}
+
+static int stockStatusDispatch(void) {
+    sBattleEntity* enemy = &battleEntities.m0_entities[3];
+    GameStateCharacter* t = &enemy->m0_base;
+    sBattle800CDD40Sub* attack;
+
+    /* The weapon wins at roll 0 but starts the row's timer, leaving its own stale. */
+    setupStatusAttack(0x800 | 0x4000 | 4, 0);
+    CHECK(dispatchStatusAttack() == 0 && draws == 1);
+    CHECK(t->m7C_statusFlags[2] == 0x800 && t->m7A_commandEnabledBF == 0x20);
+    CHECK(t->m7C_statusFlags[0] == 0);
+    CHECK(enemy->m15C_statusTimers[1] == 5 && enemy->m15C_statusTimers[3] == 11);
+
+    /* At roll 1 the weapon fails. The guaranteed row never gets a turn. */
+    setupStatusAttack(0x800 | 0x4000 | 4, 1);
+    CHECK(dispatchStatusAttack() == 0 && draws == 1);
+    CHECK(t->m7C_statusFlags[2] == 0 && t->m7A_commandEnabledBF == 0);
+    CHECK(t->m7C_statusFlags[0] == 0);
+    CHECK(enemy->m15C_statusTimers[1] == 7 && enemy->m15C_statusTimers[3] == 11);
+
+    /* The row precedes the cure, even with the cure's type 0x6E and mask. */
+    setupStatusAttack(0x4000 | 4, 1);
+    CHECK(dispatchStatusAttack() == 0 && draws == 1);
+    CHECK(t->m7C_statusFlags[0] == 0x1000 && t->m7C_statusFlags[2] == 0);
+    CHECK(enemy->m15C_statusTimers[1] == 5 && enemy->m15C_statusTimers[3] == 11);
+    attack = setupStatusAttack(0x4000 | 4, 0);
+    attack->m1D_statusType = 0x6E;
+    attack->m1E_statusMask = 0x8000;
+    t->m84_statusFlags2[0] = 0x8000;
+    CHECK(dispatchStatusAttack() == 0 && draws == 1);
+    CHECK(t->m84_statusFlags2[0] == 0x8000);
+    attack->mA_attackFlags &= ~0x4000;
+    draws = 0;
+    CHECK(dispatchStatusAttack() == 0 && draws == 1);
+    CHECK(t->m84_statusFlags2[0] == 0);
+
+    /* A failed on-hit row still starts its timer and keeps the hit result. */
+    attack = setupStatusAttack(0x4000, 1);
+    attack->m1C_chance = 0;
+    CHECK(dispatchStatusAttack() == 0 && draws == 1);
+    CHECK(t->m7C_statusFlags[0] == 0 && t->m7C_statusFlags[2] == 0);
+    CHECK(enemy->m15C_statusTimers[1] == 5 && enemy->m15C_statusTimers[3] == 11);
+
+    /* As a direct effect the same failure uses power for duration and reports 6. */
+    attack = setupStatusAttack(0, 1);
+    attack->m1C_chance = 0;
+    currentEntityBattleStats = attack;
+    startBattleAttackAnimationVar8_2();
+    CHECK(battleEntities.m5FA0_initBattleAttackStatusArray0[3] == 6 && draws == 1);
+    CHECK(t->m7C_statusFlags[0] == 0 && t->m7C_statusFlags[2] == 0);
+    CHECK(enemy->m15C_statusTimers[1] == 9 && enemy->m15C_statusTimers[3] == 11);
+
+    /* A Gear refuses both statuses before the roll. Only the row sets a timer. */
+    setupStatusAttack(0x800, 0);
+    enemy->m15A_flags = 0x80;
+    CHECK(dispatchStatusAttack() == 0 && draws == 0);
+    CHECK(t->m7C_statusFlags[0] == 0 && t->m7C_statusFlags[2] == 0 && t->m7A_commandEnabledBF == 0);
+    CHECK(enemy->mA4_gear.m7C_statusFlags == 0 && enemy->mA4_gear.m80_statusFlags2 == 0);
+    CHECK(enemy->m15C_statusTimers[1] == 7 && enemy->m15C_statusTimers[3] == 11);
+    setupStatusAttack(0x4000, 0);
+    enemy->m15A_flags = 0x80;
+    CHECK(dispatchStatusAttack() == 0 && draws == 0);
+    CHECK(t->m7C_statusFlags[0] == 0 && t->m7C_statusFlags[2] == 0 && t->m7A_commandEnabledBF == 0);
+    CHECK(enemy->mA4_gear.m7C_statusFlags == 0 && enemy->mA4_gear.m80_statusFlags2 == 0);
+    CHECK(enemy->m15C_statusTimers[1] == 5 && enemy->m15C_statusTimers[3] == 11);
+
+    /* postComputeAttachDone changes the hit to result 2 before dispatch. */
+    setupStatusAttack(0x800 | 0x4000 | 4, 0);
+    t->m36_monsterFlags2 = 0x8000;
+    CHECK(dispatchStatusAttack() == 2 && draws == 0);
+    CHECK(t->m7C_statusFlags[0] == 0 && t->m7C_statusFlags[2] == 0 && t->m7A_commandEnabledBF == 0);
+    CHECK(enemy->m15C_statusTimers[1] == 7 && enemy->m15C_statusTimers[3] == 11);
+    return 0;
+}
+
+static int stockStatusTimers(void) {
+    sBattleEntity* attacker = &battleEntities.m0_entities[0];
+    sBattleEntity* modifier = &battleEntities.m0_entities[3];
+    sBattleEntity* recipient = &battleEntities.m0_entities[4];
+    const size_t timerCount = sizeof(recipient->m15C_statusTimers);
+    size_t i;
+
+    setup();
+    memset(attacker->m15C_statusTimers, 0xAA, timerCount);
+    memset(modifier->m15C_statusTimers, 0xBB, timerCount);
+    memset(recipient->m15C_statusTimers, 0xCC, timerCount);
+
+    /* Each doubling stores a byte. The second wraps 260 to 4 before halving. */
+    attacker->m0_base.m84_statusFlags2[3] = 0x2000;
+    modifier->m0_base.m84_statusFlags2[2] = 1;
+    modifier->m0_base.m84_statusFlags2[3] = 2;
+    startBattleAttackAnimationVar8_2Sub1(4, 7, 0x4000, 65);
+    CHECK(recipient->m15C_statusTimers[10] == 2);
+    recipient->m0_base.m32_accessoryFlags = 0x40;
+    startBattleAttackAnimationVar8_2Sub1(4, 7, 0x4000, 65);
+    CHECK(recipient->m15C_statusTimers[10] == 4);
+
+    /* Types 0 and 2 take only the attacker's doubling. */
+    startBattleAttackAnimationVar8_2Sub1(4, 0, 0x2000, 65);
+    startBattleAttackAnimationVar8_2Sub1(4, 2, 0x1000, 67);
+    CHECK(recipient->m15C_statusTimers[0] == 130);
+    CHECK(recipient->m15C_statusTimers[2] == 134);
+
+    /* Halving 5 loses the odd tick before the accessory doubles it. */
+    attacker->m0_base.m84_statusFlags2[3] = 0;
+    modifier->m0_base.m84_statusFlags2[2] = 0;
+    startBattleAttackAnimationVar8_2Sub1(4, 5, 0x8000, 5);
+    CHECK(recipient->m15C_statusTimers[4] == 4);
+
+    /* Each flag is inert on the other two records. */
+    memset(recipient->m15C_statusTimers, 0xCC, timerCount);
+    recipient->m0_base.m32_accessoryFlags = 0;
+    modifier->m0_base.m84_statusFlags2[3] = 0x2000;
+    recipient->m0_base.m84_statusFlags2[3] = 0x2000;
+    startBattleAttackAnimationVar8_2Sub1(4, 7, 0x4000, 7);
+    CHECK(recipient->m15C_statusTimers[10] == 7);
+    attacker->m0_base.m84_statusFlags2[2] = 1;
+    recipient->m0_base.m84_statusFlags2[2] = 1;
+    startBattleAttackAnimationVar8_2Sub1(4, 7, 0x4000, 9);
+    CHECK(recipient->m15C_statusTimers[10] == 9);
+    /* At 129 a stray doubling and halving cannot cancel. */
+    attacker->m0_base.m84_statusFlags2[3] = 2;
+    recipient->m0_base.m84_statusFlags2[3] |= 2;
+    startBattleAttackAnimationVar8_2Sub1(4, 7, 0x4000, 129);
+    CHECK(recipient->m15C_statusTimers[10] == 129);
+    attacker->m0_base.m32_accessoryFlags = 0x40;
+    modifier->m0_base.m32_accessoryFlags = 0x40;
+    startBattleAttackAnimationVar8_2Sub1(4, 7, 0x4000, 11);
+    CHECK(recipient->m15C_statusTimers[10] == 11);
+    for (i = 0; i < timerCount; i++) {
+        CHECK(attacker->m15C_statusTimers[i] == 0xAA);
+        CHECK(modifier->m15C_statusTimers[i] == 0xBB);
+        CHECK(recipient->m15C_statusTimers[i] == (i == 10 ? 11 : 0xCC));
+    }
+
+    /* Type 9 requires a single bit in either nibble. */
+    setup();
+    memset(recipient->m15C_statusTimers, 0xCC, timerCount);
+    startBattleAttackAnimationVar8_2Sub1(4, 9, 0x8000, 5);
+    CHECK(recipient->m15C_statusTimers[12] == 5 && recipient->m15C_statusTimers[13] == 0xCC);
+    startBattleAttackAnimationVar8_2Sub1(4, 9, 0x400, 7);
+    CHECK(recipient->m15C_statusTimers[12] == 5 && recipient->m15C_statusTimers[13] == 7);
+    memset(recipient->m15C_statusTimers, 0xCC, timerCount);
+    startBattleAttackAnimationVar8_2Sub1(4, 9, 0x8400, 9);
+    for (i = 0; i < timerCount; i++) {
+        CHECK(recipient->m15C_statusTimers[i] == 0xCC);
+    }
+    return 0;
+}
+
 static int speedUpExpiration(void) {
     setup();
     sBattleEntity* entity = &battleEntities.m0_entities[0];
@@ -721,8 +1116,10 @@ static int rings(void) {
 
 int main(void) {
 #ifndef _WIN32
-    if (defence() || footDefend() || damage() || deathblows() || gearAttacks() || statuses() || speedUpExpiration() ||
-        lockedSpeedUp() || footStatusExpiration() || nibbleStatusExpiration() || crits() || party() || divvy() || gears() || deus() || rings()) {
+    if (defence() || footDefend() || damage() || deathblows() || gearAttacks() || statuses() || footStatusRolls() ||
+        partyDisableLimits() || stockStatusDispatch() || stockStatusTimers() || speedUpExpiration() || lockedSpeedUp() ||
+        footStatusExpiration() || nibbleStatusExpiration() || crits() || party() || divvy() || gears() ||
+        deus() || rings()) {
         return 1;
     }
 #endif

@@ -20,7 +20,12 @@
  *
  *     texturepngfuzz SEED ITERATIONS DIR REPRO    directed cases, then the campaign
  *     texturepngfuzz replay FILE DIR W H          one file through the three entry points
- *     texturepngfuzz pack-ini DIR                 the pack.ini reader (metadata) in an empty DIR
+ *     texturepngfuzz pack-ini DIR                 the packs' text readers in an empty DIR: pack.ini
+ *                                                 (metadata), rooms.txt (roomsRead), animated.txt
+ *                                                 (animatedRead, then animStillKey), poses/<key>.pose
+ *                                                 (poseRead) and the sprite pack's pack.ini
+ *                                                 (spriteMetadata): fixed cases, then the last four
+ *                                                 over their fixtures mutated from a fixed seed
  *
  * Every PNG is made here (PNG specification, W3C third edition; zlib RFC 1950; deflate RFC 1951:
  * stored blocks and one fixed-Huffman block, the latter for files SDL must inflate). Inputs are
@@ -31,6 +36,7 @@
 #include "../texture_pack.c" /* first: it defines _GNU_SOURCE */
 
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <sanitizer/common_interface_defs.h>
 
@@ -1353,7 +1359,666 @@ static Counts packIniRead(const char* scratch) {
     return since(a);
 }
 
-/* SCRATCH is a fresh empty directory: first no pack.ini, then one fixed fixture */
+/* ---- the other text readers (xg-pj28): rooms.txt, animated.txt, .pose, the sprite pack's pack.ini -- */
+
+#define READER_SEED 0x706A3238u /* "pj28" */
+#define READER_ROUNDS 1200      /* mutated inputs for each of the four readers */
+
+static char readerDir[1024];
+static unsigned long long readerCases;
+
+/* a reader's file in the scratch directory; its text is what a sanitizer's report names (onDeath) */
+static void textPath(char* out, size_t size, const char* name) {
+    if (snprintf(out, size, "%s/%s", readerDir, name) >= (int)size) die("reader file path too long");
+}
+static void textPut(const char* name, const void* text, size_t n) {
+    char path[sizeof(readerDir) + 64];
+    textPath(path, sizeof(path), name);
+    FILE* f = fopen(path, "wb");
+    if (f == NULL || (n && fwrite(text, 1, n, f) != n) || fclose(f) != 0) die("cannot write a reader's file");
+    curIn = text;
+    curN = n;
+}
+static void textRemove(const char* name) {
+    char path[sizeof(readerDir) + 64];
+    textPath(path, sizeof(path), name);
+    (void)remove(path);
+    FILE* f = fopen(path, "rb");
+    EXPECT(f == NULL);
+    if (f != NULL) fclose(f);
+}
+static void bufText(Buf* b, const char* s) { bufPut(b, s, strlen(s)); }
+static void bufFill(Buf* b, char c, size_t n) {
+    bufRoom(b, n);
+    memset(b->p + b->n, c, n);
+    b->n += n;
+}
+static void bufDone(Buf* b) {
+    curIn = NULL;
+    free(b->p);
+    memset(b, 0, sizeof(*b));
+}
+/* a fixture's four shapes on disk: LF or CRLF line ends (how & 1), the last line ended or not (how & 2) */
+#define ENDINGS 4
+static Buf textEnding(const char* text, int how) {
+    Buf b = {0};
+    size_t n = strlen(text);
+    if ((how & 2) && n && text[n - 1] == '\n') n--;
+    for (size_t i = 0; i < n; i++) {
+        if ((how & 1) && text[i] == '\n') bufByte(&b, '\r');
+        bufByte(&b, (uint8_t)text[i]);
+    }
+    return b;
+}
+static int lowestFd(void) { /* the same before and after the readers when each closed its file */
+    int fd = open("/dev/null", O_RDONLY);
+    if (fd < 0) die("cannot open /dev/null");
+    close(fd);
+    return fd;
+}
+
+/* rooms.txt: roomsRead over the file as it is, over stale state; whatever the input, only pages in limits */
+typedef struct {
+    int field, w, h, limit;
+    uint64_t texel;
+} RoomWant;
+static void roomsRun(void) {
+    memset(roomPages, 0x5A, sizeof(roomPages));
+    roomCount = 3;
+    roomField = 9;
+    curFn = "roomsRead";
+    roomsRead();
+    curFn = NULL;
+    readerCases++;
+    EXPECT(roomField == -2 && roomCount >= 0 && roomCount <= ROOM_PAGES);
+    for (int i = 0; i < roomCount; i++)
+        EXPECT(roomPages[i].w >= 1 && roomPages[i].w <= 256 && roomPages[i].h >= 1 && roomPages[i].h <= 256 &&
+               roomPages[i].limit >= 1 && roomPages[i].limit <= 256);
+    if (roomCount < ROOM_PAGES) EXPECT(roomPages[roomCount].w == 0x5A5A5A5A); /* nothing written past the count */
+}
+static void roomsWant(const void* text, size_t n, const RoomWant* want, int count) {
+    textPut("rooms.txt", text, n);
+    roomsRun();
+    EXPECT(roomCount == count);
+    for (int i = 0; i < count && i < roomCount; i++)
+        EXPECT(roomPages[i].field == want[i].field && roomPages[i].texel == want[i].texel && roomPages[i].w == want[i].w &&
+               roomPages[i].h == want[i].h && roomPages[i].limit == want[i].limit);
+}
+
+static const char roomsFixture[] = "# field, texel key, width, height, colours\n"
+                                   "\n"
+                                   "5 0123456789abcdef 64 128 16\n"
+                                   "5 FEDCBA9876543210 256 256 256\n"
+                                   "   \t \n"
+                                   "\t1024  2  16 8 256\n"
+                                   "-1 3 1 1 1\n";
+static const RoomWant roomsFixtureWant[] = {{5, 64, 128, 16, UINT64_C(0x0123456789ABCDEF)},
+                                            {5, 256, 256, 256, UINT64_C(0xFEDCBA9876543210)},
+                                            {1024, 16, 8, 256, 2},
+                                            {-1, 1, 1, 1, 3}};
+
+static void roomsDirected(void) {
+    snprintf(label, sizeof(label), "rooms.txt absent");
+    textRemove("rooms.txt");
+    roomsRun();
+    EXPECT(roomCount == 0);
+    snprintf(label, sizeof(label), "rooms.txt empty");
+    roomsWant("", 0, NULL, 0);
+    for (int how = 0; how < ENDINGS; how++) {
+        snprintf(label, sizeof(label), "rooms.txt fixture, line ends %d", how);
+        Buf b = textEnding(roomsFixture, how);
+        roomsWant(b.p, b.n, roomsFixtureWant, 4);
+        bufDone(&b);
+    }
+    /* each line is skipped, and the good one after it is read */
+    static const char* const bad[] = {
+        "5 ab 0 64 16", "5 ab 64 0 16", "5 ab 64 64 0", "5 ab -64 64 16", "5 ab 64 -1 16", "5 ab 64 64 -16",
+        "5 ab 257 64 16", "5 ab 64 257 16", "5 ab 64 64 257", "5 ab 2147483647 64 16", "5 ab 64 -2147483648 16",
+        "5 ab 64 64 2147483647", "5 ab 64 64", "5 ab 64", "5 ab", "5", "x ab 64 64 16", "5 zz 64 64 16", "5 ab 64 64 x",
+        "5,ab,64,64,16", "# 5 ab 64 64 16"};
+    static const RoomWant good[] = {{6, 32, 16, 256, 0xCD}, {7, 1, 256, 1, 0xEF}};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        snprintf(label, sizeof(label), "rooms.txt line '%s'", bad[i]);
+        Buf b = {0};
+        bufText(&b, bad[i]);
+        bufText(&b, "\n6 cd 32 16 256\n");
+        roomsWant(b.p, b.n, good, 1);
+        bufDone(&b);
+    }
+    /* too large for int or for 64 bits: what the C library makes of them is its own, the limits hold (roomsRun) */
+    static const char huge[] = "99999999999999999999 1 1 1 1\n5 fffffffffffffffffffff 64 64 16\n5 ab 4294967360 64 16\n"
+                               "5 ab 64 99999999999999999999 16\n5 ab 64 64 -99999999999999999999\n6 cd 32 16 256\n";
+    snprintf(label, sizeof(label), "rooms.txt numbers too large");
+    textPut("rooms.txt", huge, sizeof(huge) - 1);
+    roomsRun();
+    EXPECT(roomCount >= 1 && roomPages[roomCount - 1].field == 6 && roomPages[roomCount - 1].texel == 0xCD);
+    /* longer than the 160-byte line buffer, and to a byte around it: blanks after a page, junk before one */
+    for (size_t len = 150; len <= 330; len += len < 170 ? 1 : 32) {
+        snprintf(label, sizeof(label), "rooms.txt line of %zu bytes", len);
+        Buf b = {0};
+        bufText(&b, "6 cd 32 16 256");
+        bufFill(&b, ' ', len - b.n);
+        bufText(&b, "\n7 ef 1 256 1");
+        roomsWant(b.p, b.n, good, 2);
+        bufDone(&b);
+        bufFill(&b, 'x', len);
+        bufText(&b, "\n6 cd 32 16 256\n");
+        roomsWant(b.p, b.n, good, 1);
+        bufDone(&b);
+    }
+    /* the table's size exactly, and ten lines more */
+    for (int lines = ROOM_PAGES; lines <= ROOM_PAGES + 10; lines += 10) {
+        snprintf(label, sizeof(label), "rooms.txt of %d pages", lines);
+        Buf b = {0};
+        for (int i = 0; i < lines; i++) {
+            char line[64];
+            snprintf(line, sizeof(line), "%d %x %d 2 3\n", i, i + 1, i % 256 + 1);
+            bufText(&b, line);
+        }
+        textPut("rooms.txt", b.p, b.n);
+        roomsRun();
+        EXPECT(roomCount == ROOM_PAGES);
+        for (int i = 0; i < roomCount; i++)
+            EXPECT(roomPages[i].field == i && roomPages[i].texel == (uint64_t)i + 1 && roomPages[i].w == i % 256 + 1 &&
+                   roomPages[i].h == 2 && roomPages[i].limit == 3);
+        bufDone(&b);
+    }
+}
+
+/* animated.txt: animatedRead over the file as it is, then animStillKey on every shape it accepted, over
+ * texels of exactly the shape's size: the key of the same texels with the region cleared and no region */
+typedef struct {
+    uint64_t key;
+    int w, h, depth, n, r[3][4], rooms;
+} AnimWant;
+static unsigned long long animShapes;
+static void animKey(const AnimShape* s) {
+    size_t bpp = s->depth == 15 ? 2 : 1, row = (size_t)s->w * bpp, n = row * (size_t)s->h;
+    uint8_t* t = malloc(n);
+    uint8_t* cleared = malloc(n);
+    if (t == NULL || cleared == NULL) die("out of memory");
+    for (size_t i = 0; i < n; i++) t[i] = (uint8_t)((i * 37 + (i >> 8)) | 1);
+    memcpy(cleared, t, n);
+    DecodedTexture d;
+    memset(&d, 0, sizeof(d));
+    d.texels = t;
+    curFn = "animStillKey";
+    uint64_t key = animStillKey(&d, s);
+    curFn = NULL;
+    animShapes++;
+    EXPECT(s->w >= 1 && s->w <= 256 && s->h >= 1 && s->h <= 256 && s->n >= 1 && s->n <= ANIM_RECTS);
+    EXPECT(s->depth == 4 || s->depth == 8 || s->depth == 15);
+    int inside = 1;
+    for (int i = 0; i < s->n; i++)
+        inside &= s->r[i][2] >= 1 && s->r[i][3] >= 1 && s->r[i][0] + s->r[i][2] <= s->w && s->r[i][1] + s->r[i][3] <= s->h;
+    EXPECT(inside);
+    if (inside) {
+        for (int i = 0; i < s->n; i++)
+            for (int y = 0; y < s->r[i][3]; y++)
+                memset(cleared + (size_t)(s->r[i][1] + y) * row + s->r[i][0] * bpp, 0, s->r[i][2] * bpp);
+        AnimShape whole = *s;
+        whole.n = 0;
+        EXPECT(animStillKey(&d, &whole) != key);
+        d.texels = cleared;
+        EXPECT(animStillKey(&d, &whole) == key);
+    }
+    free(t);
+    free(cleared);
+}
+static void animRun(void) {
+    curFn = "animatedRead";
+    animatedRead();
+    curFn = NULL;
+    readerCases++;
+    EXPECT(animPageCount >= 0 && (animPages != NULL) == (animPageCount > 0));
+    for (int i = 0; i < animPageCount; i++) {
+        EXPECT(animPages[i].rooms >= 0 && animPages[i].rooms <= roomCount);
+        animKey(&animPages[i].shape);
+    }
+}
+static void animWant(const void* text, size_t n, const AnimWant* want, int count) {
+    textPut("animated.txt", text, n);
+    animRun();
+    EXPECT(animPageCount == count);
+    for (int i = 0; i < count && i < animPageCount; i++) {
+        const AnimShape* s = &animPages[i].shape;
+        EXPECT(animPages[i].key == want[i].key && animPages[i].rooms == want[i].rooms);
+        EXPECT(s->w == want[i].w && s->h == want[i].h && s->depth == want[i].depth && s->n == want[i].n);
+        for (int k = 0; k < want[i].n && k < s->n; k++)
+            for (int c = 0; c < 4; c++) EXPECT(s->r[k][c] == want[i].r[k][c]);
+    }
+}
+/* one line's shape accepted (n rectangles) or refused, the good line after it read either way */
+static void animLine(const char* line, int n) {
+    snprintf(label, sizeof(label), "animated.txt line '%.100s'", line);
+    Buf b = {0};
+    bufText(&b, line);
+    bufText(&b, "\nab 4 3 4 1,1,2,1\n");
+    textPut("animated.txt", b.p, b.n);
+    animRun();
+    EXPECT(animPageCount == (n ? 2 : 1));
+    if (n && animPageCount == 2) EXPECT(animPages[0].shape.n == n);
+    if (animPageCount) EXPECT(animPages[animPageCount - 1].key == 0xAB && animPages[animPageCount - 1].shape.w == 4);
+    bufDone(&b);
+}
+
+static const char animFixture[] = "# key, width, height, depth, rectangles\n"
+                                  "\n"
+                                  "0123456789abcdef 64 32 4 0,0,64,1 8,8,4,4\n"
+                                  "   # an indented comment\n"
+                                  "\tfedcba9876543210 256 16 8   0,0,256,16  \n"
+                                  "2 16 8 15 15,7,1,1 0,0,1,8 3,2,5,4\n";
+static const AnimWant animFixtureWant[] = {
+    {UINT64_C(0x0123456789ABCDEF), 64, 32, 4, 2, {{0, 0, 64, 1}, {8, 8, 4, 4}}, 1},
+    {UINT64_C(0xFEDCBA9876543210), 256, 16, 8, 1, {{0, 0, 256, 16}}, 1},
+    {2, 16, 8, 15, 3, {{15, 7, 1, 1}, {0, 0, 1, 8}, {3, 2, 5, 4}}, 1}};
+
+static void animDirected(void) {
+    /* the rooms fixture names each of the three pages once */
+    snprintf(label, sizeof(label), "animated.txt's rooms");
+    roomsWant(roomsFixture, sizeof(roomsFixture) - 1, roomsFixtureWant, 4);
+    snprintf(label, sizeof(label), "animated.txt absent");
+    textRemove("animated.txt");
+    animRun();
+    EXPECT(animPageCount == 0);
+    snprintf(label, sizeof(label), "animated.txt empty");
+    animWant("", 0, NULL, 0);
+    for (int how = 0; how < ENDINGS; how++) {
+        snprintf(label, sizeof(label), "animated.txt fixture, line ends %d", how);
+        Buf b = textEnding(animFixture, how);
+        animWant(b.p, b.n, animFixtureWant, 3);
+        bufDone(&b);
+    }
+    /* rectangles at the edge and one past it */
+    static const char* const edge[] = {"0,0,64,32", "63,31,1,1", "63,0,1,32", "0,31,64,1", "0,0,1,1"};
+    static const char* const past[] = {"64,0,1,1", "63,0,2,1", "0,0,65,1", "0,32,1,1", "0,31,1,2", "0,0,1,33",
+                                       "-1,0,1,1", "0,-1,1,1", "0,0,0,1", "0,0,1,0", "0,0,-1,1", "0,0,1,-1",
+                                       /* sums past INT_MAX, which wrap below the size */
+                                       "2147483647,0,1,1", "1,0,2147483647,1", "0,2147483647,1,1", "0,1,1,2147483647",
+                                       "2147483647,2147483647,2147483647,2147483647", "2147418113,0,65535,1",
+                                       "-2147483648,0,1,1", "65536,0,1,1", "0,65536,1,1", "0,0,65537,1", "0,0,1,65537",
+                                       /* not four numbers */
+                                       "1,2,3", "1 2 3 4", "x", "0,0,1,1 x", "0,0,1,1 64,0,1,1", "0,0,1,1,0,0,1,1", ""};
+    char line[1200];
+    for (int depth = 4; depth <= 15; depth += depth == 4 ? 4 : 7) {
+        for (size_t i = 0; i < sizeof(edge) / sizeof(edge[0]); i++) {
+            snprintf(line, sizeof(line), "1 64 32 %d %s", depth, edge[i]);
+            animLine(line, 1);
+        }
+        for (size_t i = 0; i < sizeof(past) / sizeof(past[0]); i++) {
+            snprintf(line, sizeof(line), "1 64 32 %d %s", depth, past[i]);
+            animLine(line, 0);
+        }
+    }
+    /* the page's own size and depth */
+    animLine("1 256 256 15 255,255,1,1 0,0,256,1", 2);
+    animLine("1 1 1 4 0,0,1,1", 1);
+    static const char* const bad[] = {"1 0 32 4 0,0,1,1", "1 64 0 4 0,0,1,1", "1 257 32 4 0,0,1,1", "1 64 257 4 0,0,1,1",
+                                      "1 -64 32 4 0,0,1,1", "1 64 -32 4 0,0,1,1", "1 64 32 0 0,0,1,1", "1 64 32 1 0,0,1,1",
+                                      "1 64 32 16 0,0,1,1", "1 64 32 -4 0,0,1,1", "1 64 32 24 0,0,1,1", "1 64 32", "1 64", "1",
+                                      "zz 64 32 4 0,0,1,1", "1 2147483647 2147483647 4 0,0,1,1"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) animLine(bad[i], 0);
+    /* ANIM_RECTS rectangles, and one more */
+    for (int rects = ANIM_RECTS; rects <= ANIM_RECTS + 1; rects++) {
+        size_t n = (size_t)snprintf(line, sizeof(line), "1 256 256 8");
+        for (int i = 0; i < rects; i++) n += (size_t)snprintf(line + n, sizeof(line) - n, " %d,%d,2,3", i * 3, i * 2);
+        animLine(line, rects == ANIM_RECTS ? ANIM_RECTS : 0);
+    }
+    /* longer than the 4096-byte line buffer, and to a byte around it */
+    static const AnimWant good[] = {{0xAB, 4, 3, 4, 1, {{1, 1, 2, 1}}, 0}, {0xCD, 2, 2, 15, 1, {{0, 1, 1, 1}}, 0}};
+    for (size_t len = 4090; len <= 12300; len += len < 4100 ? 1 : 2050) {
+        snprintf(label, sizeof(label), "animated.txt line of %zu bytes", len);
+        Buf b = {0};
+        bufText(&b, "ab 4 3 4 1,1,2,1");
+        bufFill(&b, ' ', len - b.n);
+        bufText(&b, "\ncd 2 2 15 0,1,1,1");
+        animWant(b.p, b.n, good, 2);
+        bufDone(&b);
+        bufFill(&b, 'x', len);
+        bufText(&b, "\nab 4 3 4 1,1,2,1\n");
+        animWant(b.p, b.n, good, 1);
+        bufDone(&b);
+    }
+    /* more pages than the table's first size */
+    snprintf(label, sizeof(label), "animated.txt of 200 pages");
+    Buf b = {0};
+    for (int i = 0; i < 200; i++) {
+        snprintf(line, sizeof(line), "%x 8 8 4 %d,%d,1,1\n", i + 100, i % 8, i / 8 % 8);
+        bufText(&b, line);
+    }
+    textPut("animated.txt", b.p, b.n);
+    animRun();
+    EXPECT(animPageCount == 200);
+    for (int i = 0; i < animPageCount; i++)
+        EXPECT(animPages[i].key == (uint64_t)i + 100 && animPages[i].shape.r[0][0] == i % 8 && animPages[i].shape.r[0][1] == i / 8 % 8);
+    bufDone(&b);
+}
+
+/* poses/<key>.pose and its <key>.indices.png: poseRead over the files as they are */
+#define POSE_TEST_KEY "0123456789abcdef"
+#define POSE_TEXT "poses/" POSE_TEST_KEY ".pose"
+#define POSE_IMAGE "poses/" POSE_TEST_KEY ".indices.png"
+static unsigned long long posesLoaded, posesRefused;
+static PoseRead poseRun(void) {
+    PoseRead r;
+    memset(&r, 0xA5, sizeof(r));
+    Counts a = snap();
+    curFn = "poseRead";
+    poseRead(UINT64_C(0x0123456789ABCDEF), &r);
+    curFn = NULL;
+    Counts d = since(a);
+    readerCases++;
+    streamsClosed(&d);
+    if (r.status == 1) {
+        posesLoaded++;
+        EXPECT(r.pose.w >= 1 && r.pose.w <= 256 && r.pose.h >= 1 && r.pose.h <= 256 && r.pose.scale >= 1 && r.pose.scale <= 8);
+        EXPECT(r.indices != NULL && r.pose.indices == r.indices);
+        for (size_t i = 0; r.indices != NULL && i < (size_t)r.pose.w * r.pose.h * r.pose.scale * r.pose.scale; i++)
+            if (r.indices[i] >= 16) {
+                EXPECT(!"a pose index at or above 16");
+                break;
+            }
+        for (int i = 0; i < 3; i++) /* false for a NaN too */
+            EXPECT(r.pose.a[i] >= -65536 && r.pose.a[i] <= 65536 && r.pose.b[i] >= -65536 && r.pose.b[i] <= 65536);
+    } else {
+        posesRefused += r.status == -1;
+        EXPECT((r.status == 0 || r.status == -1) && r.indices == NULL && r.pose.indices == NULL);
+    }
+    return r;
+}
+static void poseImage(const Spec* s) {
+    Buf f;
+    build(&f, s);
+    textPut(POSE_IMAGE, f.p, f.n);
+    bufDone(&f);
+}
+static int poseStatus(const char* text) {
+    textPut(POSE_TEXT, text, strlen(text));
+    PoseRead r = poseRun();
+    free(r.indices);
+    curIn = NULL;
+    return r.status;
+}
+/* a 4x3 pose's 2x index map: grey RGBA (kind 6), or compressed greyscale (kind 0) */
+static Spec poseSpec(int w, int h, int type) {
+    Spec s = spec(w, h, type, type == 0);
+    s.grey = 1;
+    s.mod = 16;
+    return s;
+}
+
+static const char poseFixture[] = "# a comment\n"
+                                  "\n"
+                                  "size 4 3\n"
+                                  "scale 2\n"
+                                  "quad -1.5000 -2.2500 2.5000 -2.2500 -1.5000 0.7500\n";
+#define POSE_QUAD "quad -1 -2 3 -2 -1 1\n"
+
+static void poseDirected(void) {
+    static const float a[3] = {-1.5f, 2.5f, -1.5f}, b[3] = {-2.25f, -2.25f, 0.75f};
+    Spec s = poseSpec(8, 6, 6);
+    snprintf(label, sizeof(label), ".pose absent");
+    textRemove(POSE_TEXT);
+    poseImage(&s);
+    EXPECT(poseRun().status == 0);
+    for (int type = 6; type >= 0; type -= 6)
+        for (int how = 0; how < ENDINGS; how++) {
+            snprintf(label, sizeof(label), ".pose fixture, line ends %d, image type %d", how, type);
+            s = poseSpec(8, 6, type);
+            poseImage(&s);
+            Buf t = textEnding(poseFixture, how);
+            textPut(POSE_TEXT, t.p, t.n);
+            PoseRead r = poseRun();
+            EXPECT(r.status == 1 && r.pose.w == 4 && r.pose.h == 3 && r.pose.scale == 2);
+            EXPECT(memcmp(r.pose.a, a, sizeof(a)) == 0 && memcmp(r.pose.b, b, sizeof(b)) == 0);
+            EXPECT(r.status == 1 && indicesAre(r.indices, &s));
+            free(r.indices);
+            bufDone(&t);
+        }
+    /* with the good image there, the text alone decides */
+    static const char* const bad[] = {
+        "", "size 4 3\n", POSE_QUAD, "size 0 3\n" POSE_QUAD, "size 4 0\n" POSE_QUAD, "size 257 3\n" POSE_QUAD,
+        "size 4 257\n" POSE_QUAD, "size -4 3\n" POSE_QUAD, "size 4 -3\n" POSE_QUAD, "size 2147483647 3\n" POSE_QUAD,
+        "size 4 -2147483648\n" POSE_QUAD, "size 4\n" POSE_QUAD, "size\n" POSE_QUAD, "size a b\n" POSE_QUAD,
+        "size 5 3\n" POSE_QUAD, "size 4 3\nquad -1 -2 3 -2 -1\n", "size 4 3\nquad\n", "size 4 3\nquad a b c d e f\n",
+        /* a later line that is cut short still replaces what it holds */
+        "size 4 3\n" POSE_QUAD "size 300\n", "size 4 3\n" POSE_QUAD "quad nan\n"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        snprintf(label, sizeof(label), ".pose refused, text %zu", i);
+        EXPECT(poseStatus(bad[i]) == -1);
+    }
+    /* each corner number: refused when not finite or past 65536 texels, taken up to there */
+    static const struct {
+        const char* number;
+        int status;
+    } corner[] = {{"nan", -1}, {"-nan", -1}, {"inf", -1}, {"-inf", -1}, {"infinity", -1}, {"1e39", -1}, {"-1e39", -1},
+                  {"3e38", -1}, {"-3e38", -1}, {"1e30", -1}, {"2147483648", -1}, {"65537", -1}, {"-65537", -1},
+                  {"65536", 1}, {"-65536", 1}, {"256.5", 1}, {"0", 1}, {"-0", 1}, {"1e-50", 1}, {"1e2", 1}};
+    for (size_t i = 0; i < sizeof(corner) / sizeof(corner[0]); i++)
+        for (int at = 0; at < 6; at++) {
+            char text[160];
+            size_t n = (size_t)snprintf(text, sizeof(text), "size 4 3\nquad");
+            for (int k = 0; k < 6; k++) n += (size_t)snprintf(text + n, sizeof(text) - n, " %s", k == at ? corner[i].number : "1");
+            snprintf(label, sizeof(label), ".pose corner number %d %s", at, corner[i].number);
+            EXPECT(poseStatus(text) == corner[i].status);
+        }
+    /* longer than the 160-byte line buffer, and to a byte around it */
+    for (size_t len = 156; len <= 420; len += len < 164 ? 1 : 64) {
+        snprintf(label, sizeof(label), ".pose line of %zu bytes", len);
+        Buf t = {0};
+        bufFill(&t, 'x', len);
+        size_t from = t.n + 1;
+        bufText(&t, "\nsize 4 3");
+        bufFill(&t, ' ', from + len - t.n);
+        bufText(&t, "\n" POSE_QUAD);
+        bufByte(&t, 0);
+        EXPECT(poseStatus((const char*)t.p) == 1);
+        bufDone(&t);
+    }
+    /* the image: missing, of another size, an index past 15, not grey, 256 texels a side */
+    snprintf(label, sizeof(label), ".pose without its image");
+    textRemove(POSE_IMAGE);
+    EXPECT(poseStatus(poseFixture) == -1);
+    static const struct {
+        int w, h, type, pokeC, pokeV, status;
+        const char *text, *what;
+    } image[] = {{8, 7, 6, 0, -1, -1, poseFixture, "another size"},
+                 {36, 27, 6, 0, -1, -1, poseFixture, "scale 9"},
+                 {32, 24, 6, 0, -1, 1, poseFixture, "scale 8"},
+                 {8, 6, 0, 0, 16, -1, poseFixture, "an index 16"},
+                 {8, 6, 0, 0, 15, 1, poseFixture, "an index 15"},
+                 {8, 6, 6, 1, 1, -1, poseFixture, "one unequal green"},
+                 {8, 6, 6, 3, 254, -1, poseFixture, "one alpha 254"},
+                 {256, 1, 6, 0, -1, 1, "size 256 1\n" POSE_QUAD, "256 wide"},
+                 {1, 256, 6, 0, -1, 1, "size 1 256\n" POSE_QUAD, "256 high"}};
+    for (size_t i = 0; i < sizeof(image) / sizeof(image[0]); i++) {
+        snprintf(label, sizeof(label), ".pose image: %s", image[i].what);
+        s = poseSpec(image[i].w, image[i].h, image[i].type);
+        s.pokeX = 0, s.pokeY = 1, s.pokeC = image[i].pokeC, s.pokeV = image[i].pokeV;
+        poseImage(&s);
+        EXPECT(poseStatus(image[i].text) == image[i].status);
+    }
+    snprintf(label, sizeof(label), ".pose image: not a PNG");
+    textPut(POSE_IMAGE, poseFixture, sizeof(poseFixture) - 1);
+    EXPECT(poseStatus(poseFixture) == -1);
+}
+
+/* the sprite pack's pack.ini: spriteMetadata as texturePackReload calls it, the default budget first; the MB */
+static size_t spriteRun(const void* text, size_t n) {
+    textPut("pack.ini", text, n);
+    poseLimit = POSE_BYTES;
+    curFn = "spriteMetadata";
+    spriteMetadata();
+    curFn = NULL;
+    readerCases++;
+    EXPECT(poseLimit >= (size_t)64 << 20 && poseLimit <= (size_t)4096 << 20 && poseLimit % (1u << 20) == 0);
+    return poseLimit >> 20;
+}
+
+static const char spriteFixture[] = "# cache_mb = 100\n"
+                                    "; cache_mb = 101\n"
+                                    "\n"
+                                    "name = Directed sprites\n"
+                                    "a line without an equals sign\n"
+                                    "\tcache_mb \t=  768 \t\n";
+
+static void spriteDirected(void) {
+    snprintf(label, sizeof(label), "sprite pack.ini absent");
+    textRemove("pack.ini");
+    poseLimit = POSE_BYTES;
+    spriteMetadata();
+    readerCases++;
+    EXPECT(poseLimit == POSE_BYTES);
+    static const struct {
+        const char* text;
+        size_t mb;
+    } ini[] = {{"", 512}, {spriteFixture, 768}, {"cache_mb=63\n", 64}, {"cache_mb=64\n", 64}, {"cache_mb=65\n", 65},
+               {"cache_mb=1000\n", 1000}, {"cache_mb=4095\n", 4095}, {"cache_mb=4096\n", 4096}, {"cache_mb=4097\n", 4096},
+               {"cache_mb=0\n", 64}, {"cache_mb=-5\n", 64}, {"cache_mb=many\n", 64}, {"cache_mb=\n", 64},
+               {"cache_mb=128 MB\n", 128}, {"cache_mb=2147483648\n", 4096}, {"cache_mb=99999999999999999999\n", 4096},
+               {"cache_mb=-99999999999999999999\n", 64}, {"cache_mb=100\ncache_mb=200\n", 200}, {"cache_mb\n", 512},
+               {"=100\n", 512}, {"cache_mbs=100\n", 512}, {"Cache_MB=100\n", 512}, {"cache_mb=100=200\n", 100}};
+    for (size_t i = 0; i < sizeof(ini) / sizeof(ini[0]); i++)
+        for (int how = 0; how < ENDINGS; how++) {
+            snprintf(label, sizeof(label), "sprite pack.ini text %zu, line ends %d", i, how);
+            Buf b = textEnding(ini[i].text, how);
+            EXPECT(spriteRun(b.p, b.n) == ini[i].mb);
+            bufDone(&b);
+        }
+    /* longer than the 256-byte line buffer, and to a byte around it */
+    for (size_t len = 250; len <= 800; len += len < 260 ? 1 : 128) {
+        snprintf(label, sizeof(label), "sprite pack.ini line of %zu bytes", len);
+        Buf b = {0};
+        bufText(&b, "cache_mb=100");
+        bufFill(&b, ' ', len - b.n);
+        bufText(&b, "\nname=x\n");
+        EXPECT(spriteRun(b.p, b.n) == 100);
+        bufDone(&b);
+        bufFill(&b, 'x', len);
+        bufText(&b, "=1\ncache_mb=100\n");
+        EXPECT(spriteRun(b.p, b.n) == 100);
+        bufDone(&b);
+    }
+}
+
+/* the four fixtures damaged, from a fixed seed: only the limits each reader promises */
+static void bufSplice(Buf* b, size_t at, size_t drop, const char* in, size_t n) {
+    bufRoom(b, n);
+    memmove(b->p + at + n, b->p + at + drop, b->n - at - drop);
+    if (n) memcpy(b->p + at, in, n);
+    b->n = b->n - drop + n;
+}
+static void textMutate(Buf* b, const char* base) {
+    static const char* const tokens[] = {"0", "-1", "1", "2", "4", "8", "15", "16", "64", "255", "256", "257", "4096", "65535",
+                                         "65536", "2147483647", "-2147483648", "4294967296", "99999999999999999999",
+                                         "-99999999999999999999", "nan", "inf", "-inf", "1e39", "0x10", "#", ";", "=", ",",
+                                         "\r", "\n", " ", "\t"};
+    static char run[5000];
+    b->n = 0;
+    bufText(b, base);
+    for (int ops = 1 + (int)below(4); ops > 0 && b->n > 0; ops--) {
+        size_t at = below(b->n);
+        const char* token = tokens[below(sizeof(tokens) / sizeof(tokens[0]))];
+        switch (below(8)) {
+        case 0: b->p[at] ^= (uint8_t)(1u << below(8)); break;
+        case 1: b->p[at] = (uint8_t)rnd(); break;
+        case 2: b->n = at; break;
+        case 3: { /* a range deleted */
+            size_t left = b->n - at;
+            bufSplice(b, at, 1 + below(left < 40 ? left : 40), NULL, 0);
+            break;
+        }
+        case 4: { /* a number replaced */
+            while (at < b->n && !isxdigit(b->p[at])) at++;
+            size_t end = at;
+            while (end < b->n && (isxdigit(b->p[end]) || b->p[end] == '.')) end++;
+            bufSplice(b, at, end - at, token, strlen(token));
+            break;
+        }
+        case 5: bufSplice(b, at, 0, token, strlen(token)); break;
+        case 6: { /* a run past the line buffers */
+            size_t n = 1 + below(below(2) ? sizeof(run) : 300);
+            memset(run, " 0x9"[below(4)], n);
+            bufSplice(b, at, 0, run, n);
+            break;
+        }
+        default: { /* a range repeated */
+            size_t n = 1 + below(b->n - at < 200 ? b->n - at : 200);
+            memcpy(run, b->p + at, n);
+            bufSplice(b, at, 0, run, n);
+            break;
+        }
+        }
+    }
+}
+static void readersMutated(void) {
+    static const char* const names[4] = {"rooms.txt", "animated.txt", POSE_TEXT, "pack.ini"};
+    static const char* const bases[4] = {roomsFixture, animFixture, poseFixture, spriteFixture};
+    unsigned long long pages = 0, shapes = animShapes, loadedPoses = posesLoaded, refusedPoses = posesRefused;
+    Spec s = poseSpec(8, 6, 6);
+    poseImage(&s);
+    rngState = READER_SEED;
+    Buf m = {0};
+    for (int round = 0; round < READER_ROUNDS; round++)
+        for (int k = 0; k < 4; k++) {
+            textMutate(&m, bases[k]);
+            snprintf(label, sizeof(label), "%s mutated, seed 0x%x round %d (%zu bytes)", names[k], READER_SEED, round, m.n);
+            if (k == 3) {
+                spriteRun(m.p, m.n);
+                continue;
+            }
+            textPut(names[k], m.p, m.n);
+            if (k == 0) {
+                roomsRun();
+                pages += (unsigned long long)roomCount;
+            } else if (k == 1) {
+                animRun();
+            } else {
+                PoseRead r = poseRun();
+                EXPECT(r.status != 0);
+                free(r.indices);
+            }
+        }
+    bufDone(&m);
+    shapes = animShapes - shapes;
+    loadedPoses = posesLoaded - loadedPoses;
+    refusedPoses = posesRefused - refusedPoses;
+    snprintf(label, sizeof(label), "mutated readers' totals");
+    EXPECT(pages > 0 && shapes > 0 && loadedPoses > 0 && refusedPoses > 0); /* both answers were reached */
+    printf("texturepngfuzz: text readers mutated: seed 0x%x, %d inputs; rooms.txt pages %llu, animated.txt shapes %llu, "
+           "poses %llu loaded and %llu refused\n",
+           READER_SEED, READER_ROUNDS * 4, pages, shapes, loadedPoses, refusedPoses);
+}
+
+/* every reader of the texture and sprite packs' text files but metadata(), in the same scratch directory */
+static void textReadersDirected(const char* scratch) {
+    if (snprintf(readerDir, sizeof(readerDir), "%s", scratch) >= (int)sizeof(readerDir)) die("reader directory path too long");
+    snprintf(dir, sizeof(dir), "%s", readerDir);
+    snprintf(spriteRoot, sizeof(spriteRoot), "%s", readerDir);
+    snprintf(spriteDir, sizeof(spriteDir), "%s", readerDir);
+    char path[sizeof(readerDir) + 64];
+    textPath(path, sizeof(path), "poses");
+    if (!SDL_CreateDirectory(path)) die("cannot make the poses directory");
+    int fd = lowestFd();
+    roomsDirected();
+    animDirected();
+    poseDirected();
+    spriteDirected();
+    unsigned long long fixed = readerCases;
+    readersMutated();
+    snprintf(label, sizeof(label), "text readers' files closed");
+    EXPECT(lowestFd() == fd);
+    animatedFree();
+    roomCount = 0;
+    roomField = -2;
+    poseLimit = POSE_BYTES;
+    dir[0] = spriteRoot[0] = spriteDir[0] = 0;
+    printf("texturepngfuzz: text readers directed: rooms.txt, animated.txt, .pose, sprite pack.ini: %llu cases, "
+           "%llu animated shapes keyed, %d failure(s)\n",
+           fixed, animShapes, failures);
+}
+
+/* SCRATCH is a fresh empty directory: first no pack.ini, then one fixed fixture, then the other text readers */
 static int packIniDirected(const char* scratch) {
     char path[sizeof(dir) + 32];
     if (snprintf(path, sizeof(path), "%s/pack.ini", scratch) >= (int)sizeof(path)) die("pack.ini path too long");
@@ -1390,6 +2055,7 @@ static int packIniDirected(const char* scratch) {
     if (remove(path) != 0) die("cannot remove pack.ini");
 
     printf("texturepngfuzz: pack.ini directed: absent file and fixture checked, %d failure(s)\n", failures);
+    textReadersDirected(scratch);
     if (failures) {
         printf("texturepngfuzz: FAIL, %d expectation(s)\n", failures);
         return 1;

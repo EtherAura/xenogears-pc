@@ -45,6 +45,7 @@
 - **Linux x86-64 と Windows x64。** [ダウンロード](https://github.com/EtherAura/xenogears-pc/releases/latest)を公開しています。
 - **Steam Deck（SteamOS 3.8 以降）。** v2026.12.24.0 より新しいリリースには、必要なライブラリを同梱した専用のダウンロード `steamdeck-x86_64` があります。[準備のしかた](docs/building-ja.md#desktop-release-packages)。ソフトウェア Vulkan を使う VM 上の SteamOS 3.8.14 では、インストールと起動を確認しました。Steam Deck の実機では未確認です。
 - **アップデート。** 初回に尋ねられたときに許可した場合に限り、リリースは新しいリリースを確認し、アプリが自分のファイルを管理している形態では自分でインストールします。`.deb` には APT リポジトリがあります。[アップデート](docs/building-ja.md#updates)を参照してください。
+- **不具合の報告に使うログ。** Windows では `%APPDATA%\xenogears`、Linux と FreeBSD では `~/.local/share/xenogears`、Android では `Android/data/io.github.etheraura.xgport/files/logs` にあります。どのファイルを送るかは、[Windows、Linux、FreeBSD](docs/gameplay-ja.md#where-your-files-are) と [Android](docs/android-ja.md#if-the-app-closes-unexpectedly) の説明を参照してください。
 
 [開発への参加](CONTRIBUTING.ja.md) · [セキュリティ](SECURITY.ja.md) · [行動規範](CODE_OF_CONDUCT.ja.md) · [ディスカッション](https://github.com/EtherAura/xenogears-pc/discussions)
 

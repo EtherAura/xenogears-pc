@@ -23,6 +23,9 @@
  *   close-fails     two short lines and a file size limit of 16 bytes: only closing the .tmp fails (not on Windows)
  *   write-fails     about 20 KB and a limit of 4096 bytes: a write fails before the close (not on Windows)
  *   rename-fails    a directory took the file's place after it was read
+ * A file that is not this run's to write any more stays as it is, by a save (which returns 0) and at exit:
+ *   abandoned       a key set, then settingsAbandon
+ *   restored        a key set, then settingsReplaced, which is about the save folder's own settings.ini
  * The modes of their child processes:
  *   settingstest DIR unreadable   saves fail, a set key holds in memory, settingsPath names the file
  *   settingstest DIR missing      a save writes the file, and a key set after it is left for the save at exit
@@ -34,7 +37,9 @@
  *   settingstest DIR limit-16     fixture_first is 1 in the file; set it to 5, save with a limit of 16 bytes, then
  *                                 without it
  *   settingstest DIR limit-4096   the same with a limit of 4096 bytes
- *   settingstest DIR replaced     the same with no limit, and a directory in the file's place for the first save */
+ *   settingstest DIR replaced     the same with no limit, and a directory in the file's place for the first save
+ *   settingstest DIR abandoned    fixture_first is 1 in the file; set it to 5, call settingsAbandon and save
+ *   settingstest DIR restored     the same with settingsReplaced, and the file found as by-folder finds it */
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <string.h>
@@ -530,6 +535,31 @@ static int caseRenameFails(const char* executable, const char* scratch) {
     return checkRewrite(executable, scratch, "rename-fails", "replaced", failBefore, failAfter);
 }
 
+/* ---- a file that is not to be written any more ---------------------------------------------------- */
+
+/* The child of the two cases: the key is changed in memory, then `stop` says the file is not to be written. The parent
+ * looks at the file after the save at exit. */
+static int checkStopped(void (*stop)(void)) {
+    const char* value = settingsGet(firstKey);
+    CHECK(value != NULL && strcmp(value, "1") == 0);
+    settingsSet(firstKey, "5");
+    value = settingsGet(firstKey);
+    CHECK(value != NULL && strcmp(value, "5") == 0);
+    stop();
+    EXPECT(settingsSave() == 0);
+    return failures != 0;
+}
+
+static const char stoppedText[] = "# a comment\nfixture_first=1\nfixture_second=2\n";
+
+static int caseAbandoned(const char* executable, const char* scratch) {
+    return checkRewrite(executable, scratch, "abandoned", "abandoned", stoppedText, stoppedText);
+}
+
+static int caseRestored(const char* executable, const char* scratch) {
+    return checkRewrite(executable, scratch, "restored", "restored", stoppedText, stoppedText);
+}
+
 /* Every case, also after one failed. */
 static int checkCases(const char* executable, const char* scratch) {
     static const struct {
@@ -555,6 +585,8 @@ static int checkCases(const char* executable, const char* scratch) {
         {"write-fails", caseWriteFails},
 #endif
         {"rename-fails", caseRenameFails},
+        {"abandoned", caseAbandoned},
+        {"restored", caseRestored},
     };
     int failed = 0;
     for (size_t i = 0; i < SDL_arraysize(cases); i++) {
@@ -570,10 +602,10 @@ static int checkCases(const char* executable, const char* scratch) {
 int main(int argc, char** argv) {
     CHECK(argc == 3);
     char path[1024] = "";
-    if (strcmp(argv[2], "by-file") == 0) { /* these two take their long name from argv[1] as it is */
+    if (strcmp(argv[2], "by-file") == 0) { /* this and by-folder take their long name from argv[1] as it is */
         CHECK(SDL_setenv_unsafe("XG_SETTINGS", argv[1], 1) == 0);
         CHECK(SDL_unsetenv_unsafe("XG_DATA_DIR") == 0);
-    } else if (strcmp(argv[2], "by-folder") == 0) {
+    } else if (strcmp(argv[2], "by-folder") == 0 || strcmp(argv[2], "restored") == 0) {
         CHECK(SDL_unsetenv_unsafe("XG_SETTINGS") == 0);
         CHECK(SDL_setenv_unsafe("XG_DATA_DIR", argv[1], 1) == 0);
     } else {
@@ -614,6 +646,10 @@ int main(int argc, char** argv) {
 #endif
     } else if (strcmp(argv[2], "replaced") == 0) {
         failed = checkReplaced(path);
+    } else if (strcmp(argv[2], "abandoned") == 0) {
+        failed = checkStopped(settingsAbandon);
+    } else if (strcmp(argv[2], "restored") == 0) {
+        failed = checkStopped(settingsReplaced);
     } else {
         fprintf(stderr, "settingstest: unknown mode '%s'\n", argv[2]);
         return 2;

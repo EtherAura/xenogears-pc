@@ -361,6 +361,15 @@ static PoseSlot* poseNew(uint64_t key) {
     uint32_t h=poseHash(key); poseChain[s-poses]=poseBucket[h]; poseBucket[h]=(int32_t)(s-poses)+1;
     return s;
 }
+/* The corners a pose can have: a figure of at most 256 texels, seen from a reference part whose at most
+ * 256 texels are drawn at least a pixel wide. Past that, or not finite, the quad's positions can leave
+ * the range of int, which the picture recorder converts them to (gp0InterpolationSpans). */
+#define POSE_CORNER 65536.0f
+static int poseCornersValid(const SpritePose* p) {
+    for (int i=0;i<3;++i)
+        if (!(p->a[i]>=-POSE_CORNER && p->a[i]<=POSE_CORNER && p->b[i]>=-POSE_CORNER && p->b[i]<=POSE_CORNER)) return 0;   /* a NaN too */
+    return 1;
+}
 /* One pose's files (any thread: spriteDir is fixed while the loaders run). */
 static void poseRead(uint64_t key, PoseRead* r) {
     memset(r,0,sizeof(*r));
@@ -375,7 +384,7 @@ static void poseRead(uint64_t key, PoseRead* r) {
     }
     fclose(f);
     r->status=-1;
-    if (got!=3 || p.w<1 || p.h<1 || p.w>256 || p.h>256) { fprintf(stderr,"sprite pose: invalid %s\n",path); return; }
+    if (got!=3 || p.w<1 || p.h<1 || p.w>256 || p.h>256 || !poseCornersValid(&p)) { fprintf(stderr,"sprite pose: invalid %s\n",path); return; }
     snprintf(path,sizeof(path),"%s/poses/%016" PRIx64 ".indices.png",spriteDir,key);
     int found=0;
     SDL_Surface* image=texturePackReadPng(path,p.w,p.h,&p.scale,&found);
@@ -1393,7 +1402,7 @@ static void animatedRead(void) {
             int x,y,w,h,n=0;
             while (isspace((unsigned char)*p)) ++p;
             if (!*p) break;
-            if (sscanf(p,"%d,%d,%d,%d%n",&x,&y,&w,&h,&n)!=4 || sh.n==ANIM_RECTS || x<0 || y<0 || w<1 || h<1 || x+w>sh.w || y+h>sh.h) ok=0;
+            if (sscanf(p,"%d,%d,%d,%d%n",&x,&y,&w,&h,&n)!=4 || sh.n==ANIM_RECTS || x<0 || y<0 || w<1 || h<1 || w>sh.w-x || h>sh.h-y) ok=0;   /* no x+w: it can pass INT_MAX */
             else { sh.r[sh.n][0]=(uint16_t)x; sh.r[sh.n][1]=(uint16_t)y; sh.r[sh.n][2]=(uint16_t)w; sh.r[sh.n][3]=(uint16_t)h; ++sh.n; p+=n; }
         }
         if (!ok || !sh.n) { ++bad; continue; }

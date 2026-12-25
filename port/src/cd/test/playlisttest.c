@@ -81,6 +81,7 @@ void crashLogStart(const char* folder, const char* part, const char* about) {
 }
 void crashLogPass(void) {}
 int crashLogLastCrashed(void) { return 0; }
+int crashLogCopied(void) { return 0; }
 const char* releaseVersion(void) { abort(); }
 ReleaseKind releaseKind(void) { abort(); }
 const char* releaseKindName(ReleaseKind kind) { (void)kind; abort(); }

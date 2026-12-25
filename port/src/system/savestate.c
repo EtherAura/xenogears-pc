@@ -1855,6 +1855,9 @@ static void serveLoad(void) {
     } else {
         fprintf(stderr, "state: loaded %s%s: vblank %u (audio dump frame %llu)\n", req.path,
                 how == LOADS_CONVERTED ? " (converted)" : "", h.vblank, (unsigned long long)h.dumpFrames);
+        /* That number is the file's header's. This one is the counter the game goes on with, restored from the
+         * body: the same after a whole load (stateFillHeader reads this counter with the game parked). */
+        fprintf(stderr, "state: live vblank count after the load: %u\n", hwVSyncCount());
     }
     if (stateLogOn()) {
         fprintf(stderr, "state: load took %.2f ms\n", (double)(SDL_GetTicksNS() - t0) * 1e-6);

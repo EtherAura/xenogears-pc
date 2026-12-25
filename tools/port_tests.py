@@ -17,6 +17,23 @@ their scratch. One invocation owns an output directory at a time; a second
 fails immediately (use XG_PORT_TESTS_OUT for a separate run). Settings tests run their
 'check' mode in one directory and 'write' then 'read' in another.
 
+A test that takes arguments says its runs in its own port/tests.d file, a line
+each, under its "# test: planned" (or "plain": it runs once without any too):
+
+    # run: <name> [arguments...]
+
+The line is split like a shell's (no shell runs it), and the run is reported
+under <name>. In the arguments {scratch} is a scratch directory of the run's
+own, {scratch:<group>} one that the file's runs naming that group share, in the
+file's order (one writes it, the next reads it):
+
+    # run: cardtest-write write {scratch:saved}/settings.ini
+    # run: cardtest-read read {scratch:saved}/settings.ini
+
+A run that needs more (an environment of its own, a timeout, a disc image, an
+output to match) is planned in Runner.plan_own; a test that opens a Vulkan
+device or depends on the real clock is named in GPU or CLOCK.
+
 Some tests need things that are never committed: the disc images under bin/
 (Redump names, as in config/<ver>/disc.yaml) or fixtures cut from them under
 work/ (work/regional/button-vram-*.bin, work/issue-portraits/<ver>-d<n>/). Without them the test is skipped,
@@ -76,11 +93,13 @@ from contextlib import ExitStack, contextmanager
 import os
 import queue
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 from build_lock import folder_lock
 from xgrun import disc_image, game_executable, gpu_lock, gpu_lock_path, headless_env
@@ -317,6 +336,33 @@ KINDS = ("plain", "settings", "planned", "elsewhere")
 # A port/tests.d file's line, as the end of port/CMakeLists.txt checks it, and its call.
 TEST_LINE = re.compile(rf"# test:[ \t]+({'|'.join(KINDS)})([ \t]+extras)?[ \t]*")
 TEST_CALL = re.compile(r"^[ \t]*xg_\w*test\s*\(\s*([^\s()]+)", re.M)  # xg_port_test(<target>, xg_gameplay_test(<target>
+# Its runs with arguments, lines "# run: <name> [arguments...]" (the docstring above), and who may have them. A run's
+# name is its log's and its {scratch}'s, a group's is part of its {scratch:<group>}'s: plain file names, both. Only
+# this file reads these lines; to the configuration they are comments.
+RUN_LINE = "# run:"
+RUN_KINDS = ("plain", "planned")
+RUN_NAME = re.compile(r"\w(?:[\w.-]*\w)?", re.ASCII)
+RUN_SCRATCH = re.compile(r"\{scratch(?::([^{}]*))?\}")
+
+
+class FileRun(NamedTuple):
+    """A RUN_LINE line of a port/tests.d file: a run of the file's target."""
+    file: Path
+    target: str
+    name: str
+    args: tuple[str, ...]
+
+    def scratch_name(self, group: str | None) -> str:
+        """The directory of {scratch} (group None) or {scratch:<group>}. No run's or group's name has a '+' in it, so
+        a group's directory is no run's own, no other file's, and inside neither."""
+        return self.name if group is None else f"{self.target}+{group}"
+
+    def scratches(self) -> list[str]:
+        return [self.scratch_name(m[1]) for arg in self.args for m in RUN_SCRATCH.finditer(arg)]
+
+    def arguments(self, dirs: dict[str, Path]) -> list[str]:
+        """The arguments, the directories (by scratch_name) in their places."""
+        return [RUN_SCRATCH.sub(lambda m: str(dirs[self.scratch_name(m[1])]), arg) for arg in self.args]
 
 
 def read_tests(path: Path = TESTS_LIST) -> dict[str, tuple[str, ...]]:
@@ -333,9 +379,38 @@ def read_tests(path: Path = TESTS_LIST) -> dict[str, tuple[str, ...]]:
     return tests
 
 
-def read_test_files(folder: Path = TESTS_DIR) -> dict[str, tuple[str, ...]]:
-    """port/tests.d's tests, one file each, in their names' order whatever order the folder lists them in."""
-    tests: dict[str, tuple[str, ...]] = {}
+def read_runs(path: Path, how: str, text: str) -> list[FileRun]:
+    """The runs a port/tests.d file, a test of the kind how, says itself, in its order."""
+    runs = []
+    for line in text.splitlines():
+        if not line.startswith(RUN_LINE):
+            continue
+        where = f"{path}: {line!r}"
+        if how not in RUN_KINDS:
+            raise ValueError(f"{where}: only a {' or '.join(RUN_KINDS)} test says its runs, not one of '{how}'")
+        try:
+            words = shlex.split(line[len(RUN_LINE):])
+        except ValueError as e:
+            raise ValueError(f"{where}: {e}") from None
+        if not words or line[len(RUN_LINE)] not in " \t":
+            raise ValueError(f"{where}: not '{RUN_LINE} <name> [arguments...]'")
+        name, *args = words
+        groups = [m[1] for arg in args for m in RUN_SCRATCH.finditer(arg) if m[1] is not None]
+        for word in (name, *groups):
+            if not RUN_NAME.fullmatch(word):
+                raise ValueError(f"{where}: {word!r} names no run or group: letters, digits and _, with . and - "
+                                 "between them")
+        if any(c in RUN_SCRATCH.sub("", arg) for arg in args for c in "{}"):
+            raise ValueError(f"{where}: a placeholder other than {{scratch}} and {{scratch:<group>}}")
+        runs.append(FileRun(path, path.stem, name, tuple(args)))
+    return runs
+
+
+def load_test_files(folder: Path) -> list[tuple[str, tuple[str, ...], list[FileRun]]]:
+    """port/tests.d's tests, one file each, in their names' order whatever order the folder lists them in: each one's
+    target, words and runs."""
+    tests: list[tuple[str, tuple[str, ...], list[FileRun]]] = []
+    named: dict[str, Path] = {}  # run -> its file
     for path in sorted(folder.glob("*.cmake"), key=lambda p: p.name):
         text = path.read_text(encoding="utf-8")
         lines = [x for x in text.splitlines() if x.startswith("# test:")]
@@ -345,8 +420,24 @@ def read_test_files(folder: Path = TESTS_DIR) -> dict[str, tuple[str, ...]]:
         if declared != [path.stem]:
             raise ValueError(f"{path}: declares {', '.join(declared) or 'no test'}: the file has its target's name, "
                              f"xg_port_test({path.stem} ...), and declares no other")
-        tests[path.stem] = tuple(lines[0].split()[2:])
+        how = tuple(lines[0].split()[2:])
+        runs = read_runs(path, how[0], text)
+        for run in runs:
+            if run.name in named:
+                raise ValueError(f"{path}: '{RUN_LINE} {run.name}': a run of {named[run.name]} has that name already")
+            named[run.name] = path
+        tests.append((path.stem, how, runs))
     return tests
+
+
+def read_test_files(folder: Path = TESTS_DIR) -> dict[str, tuple[str, ...]]:
+    """port/tests.d's tests and their words."""
+    return {target: how for target, how, _ in load_test_files(folder)}
+
+
+def read_test_runs(folder: Path = TESTS_DIR) -> dict[str, list[FileRun]]:
+    """The runs port/tests.d's files say themselves, for each target with any."""
+    return {target: runs for target, _, runs in load_test_files(folder) if runs}
 
 
 def all_tests(path: Path = TESTS_LIST, folder: Path = TESTS_DIR) -> dict[str, tuple[str, ...]]:
@@ -360,7 +451,8 @@ def all_tests(path: Path = TESTS_LIST, folder: Path = TESTS_DIR) -> dict[str, tu
 
 
 TESTS = all_tests()
-# Tests that take no arguments (plan() may run them with some as well).
+RUNS = read_test_runs()
+# Tests that take no arguments (RUNS or plan_own() may run them with some as well).
 PLAIN = [t for t, how in TESTS.items() if how[0] == "plain"]
 # Settings tests: DIR check, then DIR write and DIR read in a fresh DIR.
 SETTINGS = [t for t, how in TESTS.items() if how[0] == "settings"]
@@ -782,6 +874,42 @@ class Runner:
                         f"{display_path(OUT / ALONE_FILE)}): shared {when_shared}; alone {detail}")
 
     def plan(self) -> None:
+        """Plan every test: the runs said here, then the ones port/tests.d's files say themselves."""
+        self.check_files()
+        self.plan_own()
+        self.plan_files()
+
+    def check_files(self) -> None:
+        """Refuse a run of RUNS with the name of one plan_own() has, or the scratch directory of one. That plan is only
+        read, and whole whatever -k picks, before anything is reset or built for this one."""
+        own = Picked(self.build, None)
+        own.plan_own()
+        dirs = {d.relative_to(OUT / "scratch").parts[0] for d in own.scratches}
+        for run in (run for runs in RUNS.values() for run in runs):
+            where = f"{run.file}: '{RUN_LINE} {run.name}'"
+            if run.name in own.names:
+                raise ValueError(f"{where}: tools/port_tests.py plans a run of that name itself")
+            if dirs.intersection(run.scratches()):
+                raise ValueError(f"{where}: tools/port_tests.py uses the scratch directory of that name itself")
+
+    def plan_files(self) -> None:
+        """Plan RUNS, in the files' order and each file's own."""
+        extras = build_extras(self.build)
+        for target, runs in RUNS.items():
+            if "extras" in TESTS[target] and not extras:
+                for run in runs:
+                    self.skip(run.name, "a build without the extras (XG_EXTRAS=OFF)")
+                continue
+            users: dict[str, list[str]] = {}  # scratch directory -> the runs that use it
+            for run in runs:
+                for name in run.scratches():
+                    users.setdefault(name, []).append(run.name)
+            dirs = {name: self.scratch(name, *names) for name, names in users.items()}
+            for run in runs:
+                self.run(run.name, self.build / target, *run.arguments(dirs), target=target)
+
+    def plan_own(self) -> None:
+        """Plan the runs said here: the plain and settings tests', and each that needs more than a RUN_LINE says."""
         b = self.build
 
         extras = build_extras(b)
@@ -799,7 +927,6 @@ class Runner:
                  self.scratch("ui_skintest-scale-settings"), target="ui_skintest")
         self.run("gamedatatest", b / "gamedatatest", self.scratch("gamedata", "gamedatatest"))
         self.run("gamedata_noticetest", b / "gamedata_noticetest", self.scratch("gamedata_noticetest"))
-        self.run("shaderpresettest", b / "shaderpresettest", self.scratch("shaderpresettest"))
         self.run("card_savechecktest", b / "card_savechecktest", self.scratch("card_savecheck", "card_savechecktest"))
 
         self.run("rewindpacktest-sync", b / "rewindpacktest", "sync", target="rewindpacktest")
@@ -956,6 +1083,9 @@ class Runner:
         self.run("card_historytest", b / "card_historytest", d)
         self.run("card_historytest-restart", b / "card_historytest", d, "restart",
                  target="card_historytest")
+        # The start with one image in both slots: cardImagesInit works once per process, so a run of its own.
+        d = self.scratch("card_historytest-start") / "cards"
+        self.run("card_historytest-start", b / "card_historytest", d, "start", target="card_historytest")
 
         d = self.scratch("card_speedup", "card_speeduptest", "card_speeduptest-read", "card_speeduptest-off")
         self.run("card_speeduptest", b / "card_speeduptest", d, "write")
@@ -1151,18 +1281,20 @@ class Runner:
 
 class Picked(Runner):
     """The plan only read, for what the tests -k picks need of the build: each one's own program, and the game for
-    one that plays it. A script's is its `target`."""
+    one that plays it. A script's is its `target`. And for every test's name, picked or not (check_files)."""
 
-    def __init__(self, build: Path, pattern: str):
+    def __init__(self, build: Path, pattern: str | None):
         super().__init__(build, gpu=True, pattern=pattern, listing=True)
         self.needs: set[str] = set()
+        self.names: set[str] = set()
 
     def run(self, name: str, exe: Path, *args, target: str | None = None, **how) -> None:
+        self.names.add(name)
         if self.wanted(name):
             self.needs.add(target or exe.name)
 
     def skip(self, name: str, why: str) -> None:
-        pass
+        self.names.add(name)
 
 
 def targets(build: Path, pattern: str | None = None) -> list[str]:

@@ -30,7 +30,13 @@ def stable_header(block, build, scratch, name, header):
         if (len(args) < 3 or args[-2] != "-P"
                 or Path(args[-1]).resolve() != ROOT / "port/cmake/buildinfo.cmake"):
             raise ValueError(f"unrecognized {name} script")
-        definitions = dict(arg[2:].split("=", 1) for arg in args[:-2] if arg.startswith("-D"))
+        definitions = {}
+        for arg in args[:-2]:
+            if arg.startswith("-D"):
+                key, sep, value = arg[2:].partition("=")
+                if not sep:
+                    raise ValueError(f"malformed {name} definition {arg!r}")
+                definitions[key] = value
         expected = {"OUT", "ROOT", "VERSION", "TYPE", "IMGUI_LICENSE", "SDL_LICENSE",
                     "GLSLANG_LICENSE", "DAV1D_LICENSE", "LIBCXX_LICENSE"}
         if (definitions.keys() != expected or len(args[:-2]) != len(expected)
@@ -104,6 +110,8 @@ def check(library, scratch):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) < 3:
+        sys.exit("usage: tools/android_payload_current.py <library> <scratch-dir>")
     os.environ["LC_ALL"] = "C"
     # buildinfo.cmake reads Git status. Disable its optional index refresh.
     os.environ["GIT_OPTIONAL_LOCKS"] = "0"

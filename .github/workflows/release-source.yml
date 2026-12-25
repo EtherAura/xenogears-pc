@@ -12,7 +12,10 @@ name: Release source
 # legacy, attach the files the release does not hold yet and replace none. One
 # it already holds is downloaded and checked: the tarball, its checksum, the
 # PKGBUILD and the ebuild must have this job's bytes, or the job stops; an SBOM
-# differs from run to run, so any valid CycloneDX one is kept. To correct a
+# differs from run to run, so any valid CycloneDX one is kept. A tarball or
+# checksum already on the release is checked before anything is attested, so a
+# rerun whose files differ records no attestation, and again before the uploads,
+# because the release can change between the two checks. To correct a
 # published file, release a new version. Only a dispatch that selects
 # upload_mode draft takes the draft route: it needs an existing draft release
 # for the tag (made, with its notes, by the release integrator), looks it up
@@ -32,7 +35,7 @@ on:
         required: true
         type: string
       upload_mode:
-        description: "legacy: attach to the release as before; draft: add the files to the existing draft for the tag, replacing nothing"
+        description: "legacy: add the files the release lacks, replacing nothing; draft: add the files to the existing draft for the tag, replacing nothing"
         required: false
         type: choice
         options:
@@ -154,6 +157,61 @@ jobs:
           (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
           echo "tarball=dist/$name.tar.gz" >> "$GITHUB_OUTPUT"
           echo "checksum=dist/$name.tar.gz.sha256" >> "$GITHUB_OUTPUT"
+
+      # The legacy route looks at the release before the attestation: provenance
+      # must not be recorded for a tarball the release will not hold. A tarball
+      # or checksum already there must have this job's bytes; one that is absent
+      # is fine. This step only reads the release. The upload steps below look
+      # and compare again (the release can change in between).
+      - name: Check the tarball and checksum already on the release
+        if: steps.route.outputs.route == 'legacy'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          TARBALL: ${{ steps.archive.outputs.tarball }}
+          CHECKSUM: ${{ steps.archive.outputs.checksum }}
+        run: |
+          state="$RUNNER_TEMP/release-check"
+          mkdir "$state" "$state/download"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,assets > "$state/release.json"; then
+            echo "::error::Could not look up $TAG to check for the tarball and its checksum; nothing was attested"
+            exit 1
+          fi
+          present=$(python3 -I -c '
+          import json, sys
+
+          tag, path, *names = sys.argv[1:]
+          try:
+              with open(path) as source:
+                  release = json.load(source)
+          except ValueError:
+              release = None
+          if not isinstance(release, dict) or release.get("tagName") != tag:
+              sys.exit("::error::Release lookup returned an unexpected tag for " + tag)
+          assets = release.get("assets")
+          if not isinstance(assets, list) or any(
+              not isinstance(asset, dict) or not isinstance(asset.get("name"), str)
+              for asset in assets
+          ):
+              sys.exit("::error::Release lookup did not return a valid asset list for " + tag)
+          held = [asset["name"] for asset in assets]
+          for name in names:
+              if held.count(name) > 1:
+                  sys.exit("::error::Release lookup returned multiple assets named " + name)
+          print(*(name for name in names if name in held))
+          ' "$TAG" "$state/release.json" "${TARBALL##*/}" "${CHECKSUM##*/}")
+          for file in "$TARBALL" "$CHECKSUM"; do
+            name="${file##*/}"
+            if [[ " $present " != *" $name "* ]]; then continue; fi
+            if ! gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$state/download" --pattern "$name"; then
+              echo "::error::Could not download $name from $TAG; nothing was attested"
+              exit 1
+            fi
+            if ! cmp -s -- "$file" "$state/download/$name"; then
+              echo "::error::Could not verify identical bytes for $name on $TAG; nothing was attested"
+              exit 1
+            fi
+          done
 
       - name: Attest the tarball's provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

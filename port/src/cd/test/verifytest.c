@@ -6,7 +6,7 @@
 #include <string.h>
 #include <stdint.h>
 
-static int checks, driveCalls, scheduled, changeFails;
+static int checks, failures, driveCalls, scheduled, changeFails;
 #include "test/check.h"
 int cdChangeDisc(const char* p) {
     (void)p;
@@ -154,6 +154,59 @@ static int SDLCALL openMissing(void* path) {
         discClose(d);
     }
     return d == NULL && strstr(discLastError(), "missing.bin") != NULL;
+}
+
+enum { CROWD = 1100 };
+/* A folder's names in the order the system lists them. */
+typedef struct {
+    char names[CROWD][16];
+    int count;
+} Listed;
+static SDL_EnumerationResult SDLCALL listedOne(void* user, const char* dirname, const char* fname) {
+    (void)dirname;
+    Listed* l = user;
+    if (l->count < CROWD) snprintf(l->names[l->count], sizeof l->names[0], "%s", fname);
+    l->count++;
+    return SDL_ENUM_CONTINUE;
+}
+static int listed(const char* dir, Listed* l) {
+    memset(l, 0, sizeof *l);
+    return SDL_EnumerateDirectory(dir, listedOne, l) && l->count == CROWD;
+}
+/* The disc beside an image is found among any number of names, in whatever order the system lists them: `dir`/crowd
+ * holds one folder, games, with CROWD empty files nNNNN.bin, then with CROWD empty folders nNNNN; US Disc 2 is
+ * written over the file listed last, or as x.bin into the folder listed last. */
+static int crowdChecks(const char* dir) {
+    static Listed before, after;
+    char games[1100], game[1200], path[1200], found[1300];
+    snprintf(games, sizeof games, "%s/crowd/games", dir);
+    snprintf(game, sizeof game, "%s/absent.bin", games); /* (its folder counts, not the file) */
+    fixture(2, 0);
+    for (int folders = 0; folders < 2; folders++) {
+        CHECK(SDL_CreateDirectory(games));
+        for (int i = 0; i < CROWD; i++) {
+            snprintf(path, sizeof path, "%s/n%04d%s", games, i, folders ? "" : ".bin");
+            FILE* f = folders ? NULL : fopen(path, "wb");
+            CHECK(folders ? SDL_CreateDirectory(path) : f != NULL && fclose(f) == 0);
+        }
+        CHECK(listed(games, &before));
+        snprintf(path, sizeof path, "%s/%s%s", games, before.names[CROWD - 1], folders ? "/x.bin" : "");
+        CHECK(save(path));
+        CHECK(listed(games, &after) && !memcmp(&before, &after, sizeof before)); /* still the last */
+        found[0] = '\0';
+        EXPECTF(cdFindImageBeside(game, "US", 2, found, sizeof found) && !strcmp(found, path), "%s: found \"%s\"",
+                folders ? "folders" : "files", found);
+        if (folders) CHECK(SDL_RemovePath(path));
+        for (int i = 0; i < CROWD; i++) {
+            snprintf(path, sizeof path, "%s/n%04d%s", games, i, folders ? "" : ".bin");
+            CHECK(SDL_RemovePath(path));
+        }
+        CHECK(SDL_RemovePath(games));
+    }
+    snprintf(path, sizeof path, "%s/crowd", dir);
+    CHECK(SDL_RemovePath(path));
+    CHECK(failures == 0); /* (after both, so that one run names every wrong one) */
+    return 0;
 }
 
 int main(int argc, char** argv) {
@@ -738,6 +791,7 @@ int main(int argc, char** argv) {
     /* An image picked as an open file (Android: /proc/self/fd/N) has no folder to search: walking
      * /proc/self (its root is /) never ended (xg-upqh). */
     CHECK(!cdFindImageBeside("/proc/self/fd/0", "JP", 1, found, sizeof found));
+    if (crowdChecks(dir) != 0) return 1;
     /* Patched images of several presets in one folder (findOther): the other disc of the same preset, both ways,
      * though another preset's comes first in name order; no such image, the folder's search as before; an explicit
      * disc2 still first; the same preset's image of another release or disc number is not it. Each case in a

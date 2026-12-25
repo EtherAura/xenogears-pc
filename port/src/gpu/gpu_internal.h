@@ -6,6 +6,8 @@
 #include <stdint.h>
 
 #include "gpu.h"
+#include "scene_cover.h"
+#include "scene_span.h"
 
 #define VRAM_W 1024
 #define VRAM_H 512
@@ -582,6 +584,10 @@ typedef struct {
      * (first-person look): where that centre is in the game's frame, PS1 pixels. */
     int measureFocus;
     float centreX, centreY;
+    /* Smooth motion's record of the scene (interpolationSceneCover): a painted
+     * view's scale (zoom 0: none) and its frame in the wide target. */
+    SceneCover cover;
+    VRect coverFrame;
 } SceneParams;
 /* libgpu.c's walk: a registered scene is being drawn (sceneWalkTag at each tag). */
 extern int sceneWalkOn;
@@ -597,17 +603,16 @@ int sceneWantsCopy(void);
 void hiresPrecisionTable(void);
 /* gp0.c: the depth of the packets that follow (SCENE_Z_*), while `on`. */
 void gp0SceneDepth(int on, float z);
-/* What the scene's polygons spanned since its walk started: the nearest and
- * farthest view depth a vertex carried (figures too; 0 when none did), and,
- * when `corners`, the scenery's four vertices farthest out along the
- * diagonals in the wide pass (top left, bottom right, top right, bottom
- * left; wide target pixels): the corners of a flat picture. */
+/* What the scene's polygons spanned since its walk started. all: the nearest
+ * and farthest view depth a vertex carried (figures too; 0 when none did), on
+ * the screen or not. picture: the same of the polygons in the picture given
+ * before the walk, and the scenery's own depths and corners (scene_span.h;
+ * wide target pixels, nothing without a wide frame). */
 typedef struct {
     float nearest, farthest;
-    int corners;
-    float corner[4][2];
-} SceneSpan;
-void gp0SceneSpan(SceneSpan* out);
+} SceneDepths;
+void gp0ScenePicture(SceneArea picture);
+void gp0SceneSpan(SceneDepths* all, SceneSpan* picture);
 /* The draw area as a 1x rectangle of VRAM, and of the wide target when the
  * frame is drawn wide (returns 2; inset: where VRAM's rectangle lies inside
  * the wide one), else 1; 0 when there is none. */
@@ -621,6 +626,12 @@ int gvkSceneBegin(VRect narrow, const VRect* wide, int insetX, int insetY);
  * during play): gvkSceneBegin gives 0 until they are ready. */
 int gvkScenePreparing(void);
 void gvkSceneEnd(const SceneParams* effects);
+/* Right after it, whatever the effects: a painted view's frame (scene.c
+ * coverPainting) scaled in the wide target and its copy, before the interface
+ * is drawn over it (scene_cover.h). Nothing outside the frame changes, nor
+ * anything when it stays as drawn. 0: it could not be (no copy, no pipeline),
+ * and the frame is as it was. */
+int gvkSceneCover(const SceneCover* cover);
 /* scene.c: the depth at a picture's centre, measured (vk.c reads it back a
  * few frames later, when the frame's buffers come round again). */
 void sceneFocusMeasured(float z);
@@ -635,6 +646,8 @@ void sceneRangeMeasured(const float ends[6], const float used[4], int gen, int s
 void gvkSceneRangeFetch(int gen, int seq);
 /* interpolation.c: the scene of the snapshot being recorded ended here. */
 void interpolationSceneEnd(const SceneParams* effects);
+/* ... and was scaled there by gvkSceneCover, in `frame` of the wide target. */
+void interpolationSceneCover(const SceneCover* cover, VRect frame);
 
 /* ---- present.c: the display options' side of the present pass ------------ */
 
@@ -732,6 +745,7 @@ typedef struct WidePacket {
     /* Share the old classification word so active packets keep their state layout. */
     unsigned classified : 1;
     unsigned interfaceArt : 1;
+    unsigned figure : 1; /* not the room's scenery (wideFigurePrim) */
     int geometry;   /* PC_GEOMETRY_*; independent of aspect and wide flags */
     int geometryAbr; /* 0 inherit, 1..4 private untextured blend mode */
     int poseGroup;   /* 1 + the actor's part group (pcSpritePosePart), else 0 */
@@ -780,12 +794,17 @@ typedef struct {
 } WideView;
 const WideView* wideCurrentView(void);
 /* scene.c: the frame being drawn in the frame buffer at VRAM (x, y) is a
- * painted view narrower than the frame, shown scaled up by `zoom` about the
- * frame's centre so it reaches the frame's sides (0: as it is). On a frame
- * wider than 16:9 a painted view is the 16:9 picture in the middle of the
- * frame, and its zoom is 1 or more, the 16:9 picture's. The present pass
- * asks for the scale of the frame the display shows (0: none). */
+ * painted view narrower than the frame that gvkSceneCover could not scale, so
+ * the present pass shows it scaled up by `zoom` about the frame's centre and
+ * it reaches the frame's sides (0: as it is, and every frame that was scaled
+ * as its scene ended). On a frame wider than 16:9 a painted view is the 16:9
+ * picture in the middle of the frame, and its zoom is 1 or more, the 16:9
+ * picture's. The present pass asks for the scale of the frame the display
+ * shows (wideViewCover, 0: none). */
 void wideSceneCover(int x, int y, float zoom);
+/* That frame's scene was scaled (gvkSceneCover) in `frame` of the wide target:
+ * its centre is not VRAM's any more, and what the scene drew reaches farther. */
+void wideSceneScaled(int x, int y, VRect frame, const SceneCover* cover);
 /* Half the width of a w:h TV frame in the display's pixels (the 4:3 frame's
  * is half the display's width at 320), 0 before any display. */
 float wideFrameHalf(int w, int h);
@@ -831,6 +850,12 @@ void wideMove(VRect src, VRect dst);
 void wideStripPadding(int defer);
 /* pcWidePrim's table: the treatment of a packet, and the end of a DrawOTag. */
 const WidePacket* widePacket(const void* packet);
+/* The packet is part of what stands or moves in a field's scene and not of its
+ * scenery: a Gear, its cloth, a shadow, a particle (interpolation.c, whose
+ * calls name every such packet, smooth motion on or off). Only the span of a
+ * scene's picture asks (gp0.c scenePolygon), so only a wide field frame is
+ * marked. */
+void wideFigurePrim(void* prim);
 void widePacketsDone(void);
 
 /* ---- libgpu.c -------------------------------------------------------------- */

@@ -164,6 +164,56 @@ End of trace"""
                     self.assertCountEqual(calls, [(first, (0x2c, 0x100)), (second, (0x44, 0x100))])
                     self.assertEqual(named, expected + ending)
 
+    def test_only_app_frames_without_a_build_id_get_a_notice(self):
+        app = "/data/app/~~a==/io.github.etheraura.xgport-b=="
+        test = "/data/app/~~a==/io.github.etheraura.xgport.test-b=="
+        report = f"""\
+Backtrace:
+  #00 pc 0000000000000100  {app}/lib/arm64/libxenogears-us.so
+    #01 pc 000000000000002c  {app}/base.apk!libxenogears-us.so (offset 0x2000)
+  #02 pc 0000000000000030  {test}/lib/arm64/libxenogears-jp.so (draw_map+4)
+  #03 pc 0000000000000044  /system/lib64/libc.so
+  #04 pc 0000000000000050  <unknown>
+  #05 pc 0000000000000100  {app}/lib/arm64/libxenogears-us.so (draw_map+8) (BuildId: Ab12)
+  #06 pc 0000000000000060  {app}/base.apk!libxenogears-us.so (offset 0x2000) (paint_tile+8)"""
+        expected = f"""\
+Backtrace:
+  #00 pc 0000000000000100  {app}/lib/arm64/libxenogears-us.so
+        (the report gives no build ID for libxenogears-us.so, so this frame cannot be named)
+    #01 pc 000000000000002c  {app}/base.apk!libxenogears-us.so (offset 0x2000)
+          (the report gives no build ID for base.apk!libxenogears-us.so, so this frame cannot be named)
+  #02 pc 0000000000000030  {test}/lib/arm64/libxenogears-jp.so (draw_map+4)
+        (the report gives no build ID for libxenogears-jp.so, so this frame cannot be named)
+  #03 pc 0000000000000044  /system/lib64/libc.so
+  #04 pc 0000000000000050  <unknown>
+  #05 pc 0000000000000100  {app}/lib/arm64/libxenogears-us.so (draw_map+8) (BuildId: Ab12)
+        draw_map  src/map.c:28
+  #06 pc 0000000000000060  {app}/base.apk!libxenogears-us.so (offset 0x2000) (paint_tile+8)
+        (the report gives no build ID for base.apk!libxenogears-us.so, so this frame cannot be named)"""
+        obj = Path("symbols/libxenogears-us.so.debug")
+        result = subprocess.CompletedProcess([], 0, stdout="draw_map\nsrc/map.c:28:3\n\n")
+        for ending in ("", "\n"):
+            with (self.subTest(ending=ending),
+                  patch.object(sym, "index", return_value={"ab12": obj}),
+                  patch.object(sym, "llvm_tool", return_value="llvm-symbolizer"),
+                  patch.object(sym.subprocess, "run", return_value=result) as run):
+                named = sym.name_report(report + ending, [])
+                run.assert_called_once_with(["llvm-symbolizer", f"--obj={obj}", "--inlines", "--demangle"],
+                                            input="0x100\n", capture_output=True, text=True, timeout=sym.TIMEOUT)
+                self.assertEqual(named, expected + ending)
+
+    def test_no_build_ids_need_no_llvm_tool(self):
+        app = "/data/app/~~a==/io.github.etheraura.xgport-b=="
+        report = f"  #00 pc 0000000000000100  {app}/lib/arm64/libxenogears-us.so\r\n"
+        notice = "        (the report gives no build ID for libxenogears-us.so, so this frame cannot be named)\r\n"
+        with (patch.object(sym, "index", return_value={}),
+              patch.object(sym, "llvm_tool") as llvm_tool,
+              patch.object(sym.subprocess, "run") as run):
+            named = sym.name_report(report, [])
+            llvm_tool.assert_not_called()
+            run.assert_not_called()
+        self.assertEqual(named, report + notice)
+
 
 @unittest.skipIf(CC is None, "no host C compiler (cc, gcc or clang)")
 class Fixture(unittest.TestCase):
@@ -178,8 +228,8 @@ class Fixture(unittest.TestCase):
 
     def build_lib(self, path, bid):
         flag = f"0x{bid}" if bid else "none"
-        subprocess.run([CC, "-shared", "-fPIC", "-g", "-O1", f"-Wl,--build-id={flag}", "-o", str(path),
-                        str(self.dir / "fixture.c")], check=True, capture_output=True)
+        subprocess.run([CC, "-shared", "-fPIC", "-fvisibility=hidden", "-g", "-O1", f"-Wl,--build-id={flag}",
+                        "-o", str(path), str(self.dir / "fixture.c")], check=True, capture_output=True)
 
     def apk(self, *libs: Path, abi="arm64-v8a") -> Path:
         apk = self.dir / f"app-{abi}.apk"
@@ -216,6 +266,14 @@ class Fixture(unittest.TestCase):
             self.assertIsNone(sym.file_build_id(cut))
         self.assertEqual(sym.index([self.lib.parent]), {BUILD_ID: self.lib})
 
+    def test_index_prefers_a_library_with_valid_section_names(self):
+        bad = self.lib.with_name("bad.so")
+        data = bytearray(self.lib.read_bytes())
+        shnum, = struct.unpack_from("<H", data, 0x3c)
+        struct.pack_into("<H", data, 0x3e, shnum)  # Name table index just past the last header.
+        bad.write_bytes(data)
+        self.assertEqual(sym.index([self.lib.parent]), {BUILD_ID: self.lib})
+
     def test_short_section_table_in_a_kept_debug_file(self):
         objcopy = tool("llvm-objcopy")
         if objcopy is None:
@@ -238,6 +296,53 @@ class Fixture(unittest.TestCase):
         self.assertEqual(sym.index([self.dir / "libs", self.dir / "nowhere"]), {BUILD_ID: self.lib})
 
     # ---- name -------------------------------------------------------------------------------
+
+    def stripped_fixture(self):
+        objcopy = tool("llvm-objcopy")
+        if objcopy is None:
+            self.skipTest("no llvm-objcopy")
+        if tool("llvm-symbolizer") is None:
+            self.skipTest("no llvm-symbolizer")
+        at = symbol_address(self.lib, "xg_fixture_target")
+        if at is None:
+            self.skipTest("no nm to find the fixture's function")
+        frame = self.frame(at + 4)
+        stripped = self.dir / "apk" / self.lib.name  # sorts before libs/ for keep()
+        stripped.parent.mkdir()
+        subprocess.run([objcopy, "--strip-all", str(self.lib), str(stripped)], check=True)
+        self.assertIn("(no name at this address)", sym.name_report(frame, [stripped.parent]))
+        return stripped, frame
+
+    def assert_fixture_named(self, frame, folders):
+        named = sym.name_report(frame, folders)
+        self.assertIn("xg_fixture_target", named)
+        self.assertIn("fixture.c:4", named)
+
+    def test_prefers_symbols_to_a_stripped_library(self):
+        stripped, frame = self.stripped_fixture()
+        debug = self.dir / "debug" / f"{self.lib.name}.debug"
+        debug.parent.mkdir()
+        subprocess.run([tool("llvm-objcopy"), "--only-keep-debug", str(self.lib), str(debug)], check=True)
+        for usable in (debug, self.lib):
+            for folders in ([stripped.parent, usable.parent], [usable.parent, stripped.parent]):
+                with self.subTest(order=[p.name for p in folders]):
+                    self.assert_fixture_named(frame, folders)
+        for first, second in ((self.lib, debug), (debug, self.lib)):
+            with self.subTest(tie=first.name):
+                self.assertEqual(sym.index([first.parent, second.parent]), {BUILD_ID: first})
+        debug.rename(stripped.parent / debug.name)
+        with self.subTest(siblings=True):
+            self.assert_fixture_named(frame, [stripped.parent])
+
+    def test_prefers_source_lines_to_a_symbol_table_alone(self):
+        stripped, frame = self.stripped_fixture()
+        names = self.dir / "names" / self.lib.name
+        names.parent.mkdir()
+        subprocess.run([tool("llvm-objcopy"), "--strip-debug", str(self.lib), str(names)], check=True)
+        with self.subTest(symbols="names only"):
+            self.assertIn("xg_fixture_target", sym.name_report(frame, [stripped.parent, names.parent]))
+        with self.subTest(symbols="names and lines"):
+            self.assert_fixture_named(frame, [names.parent, self.lib.parent])
 
     def test_names_a_frame_even_if_an_incomplete_copy_comes_first(self):
         if tool("llvm-symbolizer") is None:
@@ -279,6 +384,15 @@ class Fixture(unittest.TestCase):
         self.assertEqual(sym.name_report(report, []), report)
 
     # ---- keep and prune ---------------------------------------------------------------------
+
+    def test_keep_prefers_the_unstripped_library(self):
+        stripped, frame = self.stripped_fixture()
+        into = self.dir / "symbols"
+        self.assertEqual(sym.keep(self.apk(stripped), self.dir, into), 0)
+        self.assert_fixture_named(frame, [into])
+        self.assert_fixture_named(frame, [stripped.parent, into])
+        debug = into / "arm64-v8a" / f"{self.lib.name}.debug"
+        self.assertEqual(sym.index([into, self.lib.parent]), {BUILD_ID: debug})
 
     def test_keep_writes_a_debug_file_with_the_same_build_id(self):
         if tool("llvm-objcopy") is None:

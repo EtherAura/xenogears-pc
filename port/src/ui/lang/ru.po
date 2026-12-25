@@ -11184,6 +11184,12 @@ msgstr ""
 
 #: port/src/ui/sections.cpp
 #, c-format
+msgid "The card in slot %d was changed or taken out; nothing exported."
+msgstr ""
+"Карта в слоте %d была заменена или извлечена; ничего не экспортировано."
+
+#: port/src/ui/sections.cpp
+#, c-format
 msgid ""
 "Replace all saves in slot %d with this backup? The current card will be "
 "kept in its backup history."

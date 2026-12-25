@@ -232,17 +232,15 @@ static void service(void) {
         if (!mdecDecoding()) {
             break;
         }
-        u32 left = mdecFedLeft();
-        u32 size = mdecDecode(mb);
+        uint32_t mbTerms;
+        u32 size = mdecDecodeWithTerms(mb, &mbTerms);
         if (size == 0) {
             break;
         }
-        /* Its blocks, and its AC terms: the halfwords read but each block's
-         * DC and end code. */
-        u32 n = size >= 512 ? 6 : 1;
-        u32 halves = (left - mdecFedLeft()) * 2;
-        blocks += n;
-        terms += halves > 2 * n ? halves - 2 * n : 0;
+        /* Charge only the AC terms decoded here. The last word fetched
+         * can also hold the next macroblock's DC in its high half. */
+        blocks += size >= 512 ? 6 : 1;
+        terms += mbTerms;
         u32 fit = size < outBytes - stageFill ? size : outBytes - stageFill;
         memcpy(stage + stageFill, mb, fit);
         stageFill += fit;

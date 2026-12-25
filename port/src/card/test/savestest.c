@@ -1579,6 +1579,14 @@ static void testCardCommand(void) {
     CHECK(cardRun("import", bad, in, NULL) == 1);
     CHECK(cardRun("delete", bad, name, NULL) == 1);
     CHECK(fileHolds(bad, junk, sizeof(junk)));
+#ifndef _WIN32 /* there a path under a regular file reads as a missing one */
+    /* a path that cannot be opened (under a regular file) is no new card: 1, the file's bytes kept */
+    char closed[300];
+    snprintf(closed, sizeof(closed), "%s/x.mcd", bad);
+    CHECK(cardRun("list", closed, NULL, NULL) == 1);
+    CHECK(cardRun("format", closed, NULL, NULL) == 1);
+    CHECK(fileHolds(bad, junk, sizeof(junk)));
+#endif
     SDL_PathInfo info;
     CHECK(!SDL_GetPathInfo(badBackups, &info));
     cardQuiet = 0; /* cardCommand's */

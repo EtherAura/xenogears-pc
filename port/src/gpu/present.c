@@ -523,8 +523,10 @@ static void zoomLayout(const GpuDisplay* d, int W, int H, Layout* lay) {
     lay->dest[1] = lay->clip[1] + (lay->clip[3] - lay->dest[3]) / 2;
 }
 
-/* A painted view narrower than the wide frame (scene.c coverPainting): the
- * picture scaled up by z about the frame's centre, both directions alike, so
+/* A painted view narrower than the wide frame (scene.c coverPainting) whose
+ * scene was not scaled as it ended (wideViewCover: the device could not, or a
+ * state an earlier build saved in the shot): the finished picture, interface
+ * and all, scaled up by z about the frame's centre, both directions alike, so
  * it reaches the frame's sides; the frame cuts its top and bottom. */
 static void coverLayout(Layout* lay, double z) {
     if (lay->dest[2] <= 0 || lay->dest[3] <= 0 || lay->clip[2] <= 0 || lay->clip[3] <= 0) {
@@ -568,7 +570,7 @@ static void layoutFor(const GpuDisplay* d, int W, int H, Layout* lay) {
                 coverLayout(lay, cover);
             }
             if (cover >= 1.0f && pr.aspectW * 9 > pr.aspectH * 16) {
-                /* A painted view on a frame wider than 16:9: the 16:9 picture
+                /* Such a view on a frame wider than 16:9: the 16:9 picture
                  * in the middle, the frame black beside it. */
                 int w = roundInt(lay->clip[2] * (16.0 * pr.aspectH) / (9.0 * pr.aspectW));
                 lay->clip[0] += (lay->clip[2] - w) / 2;

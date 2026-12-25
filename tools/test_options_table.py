@@ -63,6 +63,15 @@ Checks:
            A compiled prior layout checks membership, order and sensitivity to the extra submenu.
   Subtitles  An unavailable saved video source previews Off and is selected again when eligible,
              without changing any settings on either draw.
+  Translation sources  Use (the button and Enter) saves a short path whole once it reads as its disc's image.
+             An unreadable path or the other disc's image saves nothing and says so until the next good Use.
+             An empty path clears the setting. Remember saves whole paths under the name without the spaces
+             at its ends (one entry across restarts, the setup's too), none under a name of spaces, and an
+             update leaves the other entries as they were. Images are synthetic: no file is read.
+  Japanese discs  Audio > Japanese audio over synthetic discs: a path typed for either one and taken has the game's
+             text look for its discs once, a refused one not. Each row says how its own disc went, listed alone
+             by Search too, until the menu opens again. Its field shows another path in use at the next draw and
+             keeps a typed one that was refused or waits for the next launch, up to 4095 bytes.
   Menu sizes  Custom percentages preview verbatim. Each dropdown saves its own size, and the
               two settings reload and restore independently.
   Settings mode  The mode switch preserves saved settings and filters Search and stale routes.
@@ -89,6 +98,8 @@ Checks:
                  intact once. A smaller destination also refuses the answer without a partial copy.
                  The BIOS row reports blank glyphs for typed none and the None button, names a
                  valid pick, keeps the prior BIOS on failure and ignores empty Use and Cancel.
+                 A short path typed for a card, the BIOS or the other disc reaches its setter whole;
+                 none, a refused path and one too long for the field reach it as typed.
   No-disc Hotkeys  Configured pad labels use the pad translation context and keep their action
                    pairings. English fallback, native glyphs and keyboard-only prompts still work.
   Movie status  A separate fixture over production movies.cpp draws moviePackRows() with synthetic
@@ -108,6 +119,19 @@ Checks:
                 regionalSetBattle(0)) or the discs are found (Japanese dispatches only
                 regionalSetBattle(1)), each edit keeping cutscene_subtitles and text_dialogue in the
                 INI; JP hides it even with discs found.
+                BIOS (synthetic paths): one beside the disc, or in the folder above it, is named and
+                saved when the setup opens or a disc folder is given. A saved file that is gone says
+                where it was looked for. A saved none and a valid BIOS stay.
+                Other disc (synthetic paths): a saved disc2 stays when no other disc is found. One found
+                replaces it; another edition's, or Other image emptied, saves it empty.
+                Disc folder (synthetic paths): the folder of the disc the setup opened on is searched
+                once; a path being typed is not searched and saves nothing until Enter or Browse.
+                The other release's discs (synthetic paths): US draws Battle voices once Japanese discs put in
+                the folder are searched for, and looks for none on a draw without a search. A saved path that
+                is gone or another disc's is replaced by the disc found (JP: text_other_disc1), beside the
+                starting disc or further down; one that still is that disc, a translation's too, stays.
+                Typed paths (synthetic): a short BIOS path at Start and a translation's short paths,
+                none used or verified first, are saved whole.
 
 Negative controls: the fixture over a copy of a production file with one change must build, run to
 the end, and fail the named check (a control that does not build or run is a failure):
@@ -143,6 +167,15 @@ from build_lock import folder_lock
 ROOT = fx.ROOT
 UI = fx.UI
 OPTIONS, SECTIONS = fx.OPTIONS, fx.SECTIONS
+
+# In an extern "C" block of two fixtures: cdSetupPath copies the text, or puts startFolder, when a case sets one,
+# before a short path. A path in "C:" is refused then, as Windows' own rule is, with the output written all the same.
+SETUP_PATH_FX = r"""static const char* startFolder;
+int cdSetupPath(const char* path, char* out, size_t size) {
+    const bool isShort = startFolder && path[0] && path[0] != '/';
+    const int n = snprintf(out, size, "%s%s", isShort ? startFolder : "", path);
+    return n < (int)size && !(isShort && !strncmp(path, "C:", 2));
+}"""
 
 TABLE_FX = fx.COMMON + r"""
 #include <map>
@@ -192,6 +225,8 @@ struct DiscSearch {
 };
 static DiscSearch* discSearch;
 static const char* browserClick;
+static const char* typedInput; // what the player types into the next path field drawn, with Enter or without
+static bool typedEnter;
 static SDL_DialogFileCallback fileCallback;
 static void* fileUser;
 static bool clickCameraHeading, recordRowFocus;
@@ -218,6 +253,27 @@ static std::string subtitlePreview;
 static std::vector<std::string> subtitleSelected;
 static int savedPairComparison;
 static int videoModeCalls, videoImageCalls, captionCalls;
+// Translation sources: what the player types into the two path fields and the name, and then presses.
+struct TextImages {
+    const char* typed[2]{};
+    const char* name = nullptr;
+    std::string press; // "use1", "enter2" or "remember"
+    int disc = 0;      // the path field drawn last
+};
+static TextImages* textImages;
+// The Japanese discs' rows: the path in use for each disc and whether the game reads its image already (then a new
+// one waits for the next launch); what the page asked for since the last step, and what its last frame drew.
+struct JapaneseDiscs {
+    std::string path[2];
+    bool open[2]{};
+    std::vector<std::string> sets, looks;   // regionalSetSource's paths; the paths in use at each gameTextOtherDiscs
+    std::vector<std::string> fields, texts; // each path field and text, after its row's key
+};
+static JapaneseDiscs* japaneseDiscs;
+static std::string rowText(const char* text) {
+    const auto& specs = menu::opt::pg.rowSpecs;
+    return (specs.empty() ? std::string() : specs[0]->key) + "\t" + text;
+}
 static bool reportPanes, statesAvailable, cardInUse;
 static int extrasFallbackCalls;
 static std::vector<bool> paneDisabled;
@@ -429,9 +485,23 @@ void SetKeyboardFocusHere(int offset) {
 }
 bool InputTextWithHint(const char* id, const char*, char* buffer, size_t size, ImGuiInputTextFlags,
                        ImGuiInputTextCallback, void*) {
+    if (textImages && textImages->name && !strcmp(id, "##translation-name"))
+        snprintf(buffer, size, "%s", textImages->name);
     if (strcmp(id, "##query") != 0) return false;
     if (searchInput) snprintf(buffer, size, "%s", searchInput);
     return pressEnter;
+}
+bool InputText(const char* id, char* buffer, size_t size, ImGuiInputTextFlags, ImGuiInputTextCallback, void*) {
+    if (textImages && !strcmp(id, "##textimage")) {
+        const char* typed = textImages->typed[textImages->disc++];
+        if (typed) snprintf(buffer, size, "%s", typed);
+        return textImages->press == "enter" + std::to_string(textImages->disc);
+    }
+    if (japaneseDiscs && !strcmp(id, "##path")) japaneseDiscs->fields.push_back(rowText(buffer));
+    if (!typedInput || strcmp(id, "##path") != 0) return false;
+    snprintf(buffer, size, "%s", typedInput);
+    typedInput = nullptr;
+    return typedEnter;
 }
 void TextUnformatted(const char* text, const char*) {
     if (reportPanes) printf("pane_text\t%s\n", text);
@@ -447,17 +517,22 @@ void TextUnformatted(const char* text, const char*) {
     }
 }
 void BeginDisabled(bool disabled) {
-    if (reportPanes || cardProbe)
+    if (reportPanes || cardProbe || textImages)
         paneDisabled.push_back(disabled || (!paneDisabled.empty() && paneDisabled.back()));
 }
 void EndDisabled() {
-    if (reportPanes || cardProbe) paneDisabled.pop_back();
+    if (reportPanes || cardProbe || textImages) paneDisabled.pop_back();
 }
 bool Button(const char* label, const ImVec2&) {
     if (bindingDraw) {
         if (bindingDraw->keysTable) printf("binding_key\t%s\n", label ? label : "");
         if (label && !strcmp(label, "Default keys")) ++bindingDraw->defaults;
         return false;
+    }
+    if (textImages) {
+        if (!paneDisabled.empty() && paneDisabled.back()) return false;
+        if (!strcmp(label, "Use")) return textImages->press == "use" + std::to_string(textImages->disc);
+        return !strcmp(label, "Remember these images") && textImages->press == "remember";
     }
     if (browserClick && menu::opt::filtering() && !strcmp(label, "Browse...")) return true;
     if (browserClick && !strcmp(label, browserClick)) {
@@ -495,7 +570,7 @@ ImGuiIO& GetIO() { static ImGuiIO* io = (ImGuiIO*)calloc(1, sizeof(ImGuiIO)); re
 #ifdef MODE_PROBE
 void wrappedText(const char* fmt, ...) {
     const bool discText = discSearch && menu::opt::filtering();
-    if (!hotkeysTable && !recordCardText && !discText) return;
+    if (!hotkeysTable && !recordCardText && !discText && !japaneseDiscs) return;
     char text[256];
     va_list args;
     va_start(args, fmt);
@@ -504,6 +579,7 @@ void wrappedText(const char* fmt, ...) {
     if (hotkeysTable) hotkeyCells.emplace_back(text);
     if (recordCardText) cardText.emplace_back(text);
     if (discText) printf("disc_text\t%s\t%s\n", discSearch->phase, text);
+    if (japaneseDiscs) japaneseDiscs->texts.push_back(rowText(text));
 }
 #endif
 namespace menu {
@@ -524,7 +600,12 @@ const char* portraitBattlePackSelected(void) { return "original"; }
 int touchMode(void) { return 2; }
 int gameplayModOnDisc(void) { return 1; }
 int regionalCaptionsAvailable(void) { return 1; }
-const char* regionalSourcePath(int) { return ""; }
+const char* regionalSourcePath([[maybe_unused]] int disc) {
+#ifdef MODE_PROBE
+    if (japaneseDiscs) return japaneseDiscs->path[disc - 1].c_str();
+#endif
+    return "";
+}
 const char* SDLCALL SDL_GetCurrentAudioDriver(void) { return nullptr; }
 void spuOutputApplySettings(void) {
     if (volumeProbe)
@@ -547,6 +628,7 @@ void SDLCALL SDL_ShowOpenFileDialog(SDL_DialogFileCallback callback, void* user,
     fileCallback = callback;
     fileUser = user;
 }
+""" + SETUP_PATH_FX + r"""
 const char* kromPath(void) { return discSearch ? settingsGet("bios") : nullptr; }
 const char* cdSwapPath(int which) {
     if (!discSearch) return nullptr;
@@ -696,11 +778,48 @@ int movieVideoProbe(const char* path) {
     if (!strcmp(path, "saved-one") || !strcmp(path, "saved-two")) return savedPairComparison;
     return !strcmp(path, "other-one") || !strcmp(path, "other-two");
 }
+// The translation images: a path ending in "1.cue" or "2.cue", short or whole, reads as that disc's.
+struct GtImage { int disc; };
+GtImage* gtImageOpen(const char* path, char* why, size_t size) {
+    static GtImage images[2] = {{1}, {2}};
+    const size_t length = strlen(path);
+    for (auto& image : images) {
+        const std::string end = std::to_string(image.disc) + ".cue";
+        if (textImages && length >= end.size() && end == path + length - end.size()) return &image;
+    }
+    if (textImages) snprintf(why, size, "Synthetic unreadable image");
+    return nullptr;
+}
+int gtImageDisc(const GtImage* image) { return image ? image->disc : 0; }
+void gtImageClose(GtImage*) {}
+// As cd/regional.c answers, a path ending in "1.cue" or "2.cue" being that disc's image: a path cdSetupPath refuses
+// leaves `why` as it was, and a disc already read keeps its path.
+int regionalSetSource(int disc, const char* path, char* why, size_t size) {
+    if (!japaneseDiscs) return 0;
+    japaneseDiscs->sets.push_back(std::to_string(disc) + "\t" + path);
+    char whole[4096];
+    if (!cdSetupPath(path, whole, sizeof whole)) return 0;
+    const std::string end = std::to_string(disc) + ".cue", given = whole;
+    if (given.size() < end.size() || given.compare(given.size() - end.size(), end.size(), end) != 0) {
+        snprintf(why, size, "Synthetic refusal of Disc %d", disc);
+        return 0;
+    }
+    if (japaneseDiscs->open[disc - 1]) {
+        snprintf(why, size, "Synthetic restart for Disc %d", disc);
+        return 1;
+    }
+    japaneseDiscs->path[disc - 1] = given;
+    snprintf(why, size, "Synthetic Disc %d saved", disc);
+    return 1;
+}
+int gameTextOtherDiscs(void) {
+    if (japaneseDiscs) japaneseDiscs->looks.push_back(japaneseDiscs->path[0] + "\t" + japaneseDiscs->path[1]);
+    return 0;
+}
 int regionalSubtitlesEnabled(void) { return settingsInt("cutscene_subtitles", 0); }
 void movieVideoSetMode(int) { ++videoModeCalls; }
 void movieVideoSetImages(const char*, const char*) { ++videoImageCalls; }
 void regionalSetSubtitles(int) { ++captionCalls; }
-const PortDataReport* portDataReport(void) { static PortDataReport report{}; return &report; }
 const char* gameTextOtherRegion(void) {
 #if defined(VERSION_US)
     return "JP";
@@ -709,6 +828,8 @@ const char* gameTextOtherRegion(void) {
 #endif
 }
 #endif
+// (System's Current disc row reads it: a generated stub's null would crash there.)
+const PortDataReport* portDataReport(void) { static PortDataReport report{}; return &report; }
 }
 static std::string clean(std::string s) {
     for (char& c : s) if (c == '\t' || c == '\n') c = ' ';
@@ -822,6 +943,51 @@ static int subtitleProbe() {
         printf("writes\t%d\t%d\t%d\t%d\n",
                videoModeCalls, videoImageCalls, captionCalls, iniBytes() != original);
     }
+    return 0;
+}
+
+// Translation sources: "1=PATH", "2=PATH" and "name=NAME" are typed in the frame of the next press, then an idle
+// frame gives what the player is left with. "setup" gives the same three to the setup wizard's function instead.
+static int textImagesProbe(int argc, char** steps) {
+    TextImages probe;
+    textImages = &probe;
+    startFolder = "/start/";
+    recordCardText = true;
+    auto draw = [&] {
+        probe.disc = 0;
+        cardText.clear();
+        menu::opt::rowsNow.clear();
+        drawCategory(menu::LANGUAGE, "Translation sources");
+    };
+    draw(); // The fields take the saved paths.
+    for (int i = 0; i < argc; ++i) {
+        const char* step = steps[i];
+        if (!strncmp(step, "name=", 5)) {
+            probe.name = step + 5;
+            continue;
+        }
+        if (step[1] == '=') {
+            probe.typed[step[0] - '1'] = step + 2;
+            continue;
+        }
+        if (!strcmp(step, "setup")) {
+            char why[256];
+            menu::gameTextUseTranslation(probe.name, probe.typed[0], probe.typed[1], why, sizeof why);
+        } else {
+            probe.press = step;
+            draw();
+        }
+        probe = {};
+        draw();
+        printf("text_step\t%s\t%s\t%s", step, menu::imagePaths[0], menu::imagePaths[1]);
+        for (const auto& text : cardText) printf("\t%s", text.c_str());
+        printf("\n");
+        // Before another step or process exit can save anything.
+        std::ifstream ini(getenv("XG_SETTINGS"));
+        for (std::string line; std::getline(ini, line);) printf("text_ini\t%s\n", line.c_str());
+    }
+    textImages = nullptr;
+    recordCardText = false;
     return 0;
 }
 
@@ -1381,6 +1547,88 @@ static int cardSlotExportProbe() {
     return 0;
 }
 
+// A path typed into a field, then its button clicked or Enter pressed: what the setter gets and the field then holds.
+static int typedPathProbe(const char* field, const char* text, const char* action) {
+    using namespace menu;
+    const bool card = !strcmp(field, "card1"), bios = !strcmp(field, "bios");
+    DiscSearch probe{"typed", -FLT_MAX, "drive.cue"};
+    if (card) {
+        seedCardProbe();
+        cardDefaultProbe = true;
+    } else {
+        discSearch = &probe;
+        searchInput = bios ? "kanji" : "disc2 disc_swap";
+    }
+    auto draw = [&] {
+        opt::rowsNow.clear();
+        drawSection(card ? CARDS : SEARCH);
+    };
+    startFolder = "/start/";
+    opt::opened(false);
+    draw(); // Search builds its index, which draws other Use buttons, before the row's own is clicked.
+    typedInput = text;
+    typedEnter = !strcmp(action, "Enter");
+    if (!typedEnter) cardClick = action;
+    draw();
+    for (const auto& call : cardSetCalls) printf("typed_set\tcard%c\t%s\n", call[0] + 1, call.c_str() + 2);
+    printf("typed_field\t%s\n", card ? imagePath[0] : bios ? biosPath : disc2Path);
+    discSearch = nullptr;
+    return typedInput || cardClick ? 2 : 0;
+}
+
+// F1 > Audio's Japanese discs. "use1=PATH" lists Disc 1's row by Search, types PATH in its field and presses Use, then
+// draws the row again. The other steps draw both rows once: "path1=PATH" with another path in use for Disc 1, "open1"
+// with its image read by the game, "opened" with the menu opened again, "page" as they are. Each step gives what was
+// asked of the discs in it and what its last frame drew.
+static int japaneseDiscsProbe(int argc, char** steps) {
+    using namespace menu;
+    JapaneseDiscs probe;
+    japaneseDiscs = &probe;
+    startFolder = "/start/";
+    auto draw = [&](const char* words) {
+        searchInput = words;
+        opt::rowsNow.clear();
+        probe.fields.clear();
+        probe.texts.clear();
+        if (words) drawSection(SEARCH);
+        else drawCategory(AUDIO, "Japanese audio");
+    };
+    sectionsOpened(false);
+    draw("japanese disc 1"); // Search builds its index, which draws other Use buttons, before a row's own is clicked.
+    for (int i = 0; i < argc; ++i) {
+        const std::string step = steps[i];
+        const size_t equals = step.find('=');
+        const std::string what = step.substr(0, equals);
+        const char* value = equals == std::string::npos ? "" : steps[i] + equals + 1;
+        const int disc = what.back() - '0';
+        probe.sets.clear();
+        probe.looks.clear();
+        if (what == "use1" || what == "use2") {
+            const std::string words = "japanese disc " + std::to_string(disc);
+            typedInput = value;
+            typedEnter = false;
+            cardClick = "Use";
+            draw(words.c_str());
+            if (typedInput || cardClick) return 2;
+            draw(words.c_str());
+        } else {
+            if (what == "path1" || what == "path2") probe.path[disc - 1] = value;
+            else if (what == "open1" || what == "open2") probe.open[disc - 1] = true;
+            else if (what == "opened") sectionsOpened(false);
+            else if (what != "page") return 2;
+            draw(nullptr);
+        }
+        printf("japanese_step\t%s\n", what.c_str());
+        for (const auto& set : probe.sets) printf("japanese_set\t%s\n", set.c_str());
+        for (const auto& look : probe.looks) printf("japanese_look\t%s\n", look.c_str());
+        for (const auto& field : probe.fields) printf("japanese_field\t%s\n", field.c_str());
+        for (const auto& text : probe.texts) printf("japanese_text\t%s\n", text.c_str());
+    }
+    japaneseDiscs = nullptr;
+    searchInput = nullptr;
+    return 0;
+}
+
 static int pauseModeReadbackProbe() {
     using namespace menu;
     using namespace menu::opt;
@@ -1487,6 +1735,9 @@ int main(int argc, char** argv) {
     if (argc == 4 && strcmp(argv[1], "--picker") == 0) return pickerProbe(atoi(argv[2]), argv[3]);
     if (argc == 5 && strcmp(argv[1], "--picker-length") == 0)
         return pickerLengthProbe(atoi(argv[2]), !strcmp(argv[3], "dialogDone"), argv[4]);
+    if (argc == 5 && strcmp(argv[1], "--typed-path") == 0) return typedPathProbe(argv[2], argv[3], argv[4]);
+    if (argc > 2 && strcmp(argv[1], "--text-images") == 0) return textImagesProbe(argc - 2, argv + 2);
+    if (argc > 2 && strcmp(argv[1], "--japanese-discs") == 0) return japaneseDiscsProbe(argc - 2, argv + 2);
     if (argc == 2 && strcmp(argv[1], "--search-recovery") == 0) return searchRecoveryProbe();
     if (argc > 2 && strcmp(argv[1], "--tv-colour") == 0)
         return sectionSearchProbe(menu::DISPLAY, "performance", "tv", argc - 2, argv + 2);
@@ -1704,6 +1955,30 @@ static const char* biosInput;
 static bool reportWizard, validDisc;
 static int fixtureJapaneseDiscs;
 static const char* fixtureRegion = "US";
+static const char* fixtureDisc = "test-disc.cue";
+// The BIOS search cases ("beside"): the BIOS images there are, and what the BIOS folder and BIOS rows show.
+static bool besideCase;
+static std::vector<std::string> biosFiles;
+static std::string biosHint, biosShown;
+// The other disc cases ("other", with the above): the other disc the drive has and the one in the folder, what the
+// player types in Other image, and the Found list's disc chosen. A path with "gone" in it is no image, one with "mod"
+// a mod's edition, its name a text of its own for each disc.
+static bool otherCase, chooseFound;
+static const char* driveOther;
+static const char* folderOther;
+static const char* otherInput;
+static char fixtureMods[2][12] = {"Fixture mod", "Fixture mod"};
+// The Disc folder cases ("folder", with the BIOS search's): the other release's disc there is, and what the player
+// types in Disc folder, with Enter or without. Every folder searched is logged.
+static bool folderCase, folderEnter;
+static const char* otherRelease;
+static const char* folderInput;
+// The other release's disc cases ("found", with the BIOS search's): the images there are besides the starting disc,
+// each read from its path ("jp-" the Japanese release's, else the US one's; "disc2" Disc 2, else Disc 1; "mod" a
+// translation's), and how often one was looked for or verified since the last draw.
+static bool foundCase;
+static std::vector<std::string> foundImages;
+static int discLooks;
 static int disabledDepth, nextSection, configureCalls, closeCalls;
 static std::string wizardDraw;
 static std::vector<int> fullscreenCalls;
@@ -1727,10 +2002,30 @@ bool comboItem(const char* label, bool selected) {
     return clickCombo && !strcmp(clickCombo, activeCombo) && !strcmp(clickItem, label);
 }
 void endCombo() { activeCombo = nullptr; }
+bool selectable(const char* label, bool, ImGuiSelectableFlags, ImVec2) {
+    if (!chooseFound || !strstr(label, "##found0")) return false;
+    chooseFound = false;
+    return true;
+}
+}
+
+// A BIOS search case's text in the row `row`, without its translation context.
+static void keepBiosText(const char* row, std::string& shown, const char* fmt, va_list args) {
+    if (!besideCase || menu::opt::pg.rowLabel != row) return;
+    char text[4096];
+    vsnprintf(text, sizeof text, fmt, args);
+    const char* context = strchr(text, '\004');
+    shown = context ? context + 1 : text;
 }
 
 ImGuiContext* GImGui;
 namespace ImGui {
+void TextDisabled(const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    keepBiosText("BIOS", biosShown, fmt, args);
+    va_end(args);
+}
 bool BeginTable(const char*, int, ImGuiTableFlags, const ImVec2&, float) { return true; }
 ImGuiStyle& GetStyle() { return GImGui->Style; }
 ImGuiIO& GetIO() { return GImGui->IO; }
@@ -1745,6 +2040,16 @@ bool BeginPopupModal(const char* id, bool*, ImGuiWindowFlags) {
 }
 void CloseCurrentPopup() { presetPopup = false; }
 bool InputText(const char* id, char* buf, size_t size, ImGuiInputTextFlags flags, ImGuiInputTextCallback, void*) {
+    if (otherInput && buf == menu::setup.other) {
+        snprintf(buf, size, "%s", otherInput); // typed, neither Enter nor Verify pressed
+        otherInput = nullptr;
+        return false;
+    }
+    if (folderInput && buf == menu::setup.imageDir) {
+        snprintf(buf, size, "%s", folderInput); // in the field at once, as each character typed is
+        folderInput = nullptr;
+        return folderEnter && (flags & ImGuiInputTextFlags_EnterReturnsTrue);
+    }
     if (!biosInput || buf != menu::biosPath || strcmp(id, "##path")) return false;
     snprintf(buf, size, "%s", biosInput);
     biosInput = nullptr;
@@ -1768,9 +2073,12 @@ void TextUnformatted(const char* text, const char*) {
 }
 }
 void wrappedText(const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    keepBiosText("BIOS", biosShown, fmt, args);
+    va_end(args);
     if (!biosAction || menu::opt::pg.rowLabel != "BIOS (kanji)") return;
     printf("bios_message\t%d\t", menu::biosMsg.error);
-    va_list args;
     va_start(args, fmt);
     vprintf(fmt, args);
     va_end(args);
@@ -1778,7 +2086,12 @@ void wrappedText(const char* fmt, ...) {
 }
 namespace menu {
 SDL_Window* window() { return fakeWindow; }
-void hint(const char*, ...) {}
+void hint(const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    keepBiosText("BIOS folder", biosHint, fmt, args);
+    va_end(args);
+}
 void overrideNote(const char*) {}
 void textLines(const char*) {}
 void gameTextLanguageRow(const char*, const std::vector<FoundTranslation>&, bool*) {
@@ -1787,34 +2100,157 @@ void gameTextLanguageRow(const char*, const std::vector<FoundTranslation>&, bool
 void showSetupSection(int section) { nextSection = section; }
 void openPreGameSettings() { ++configureCalls; }
 void closeMenu() { ++closeCalls; }
+bool gameTextUseTranslation(const char* name, const char* disc1, const char* disc2, char*, size_t) {
+    printf("translation\t%s\t%s\t%s\n", name, disc1, disc2);
+    return true;
+}
 }
 extern "C" {
 const char* gameTextOtherRegion() { return !strcmp(fixtureRegion, "US") ? "JP" : "US"; }
-int cdSetupPath(const char* path, char* out, size_t size) {
-    snprintf(out, size, "%s", path);
-    return 1;
-}
-int cdVerifyPair(const char* first, const char*, const char* region, CdImageInfo* info,
+""" + SETUP_PATH_FX + r"""
+int cdVerifyPair(const char* first, const char* other, const char* region, CdImageInfo* info,
                  char* why, size_t size) {
-    if (!validDisc || strcmp(first, "test-disc.cue")) {
+    if (!validDisc || strcmp(first, fixtureDisc)) {
         snprintf(why, size, "Fixture disc rejected");
         return 0;
+    }
+    if (otherCase) { // both infos, as the real one fills them
+        const char* const images[] = {first, other};
+        memset(info, 0, 2 * sizeof *info);
+        for (int i = 0; i < 2 && images[i] && images[i][0]; i++) {
+            info[i].disc = strstr(images[i], "disc2") ? 2 : 1;
+            info[i].mod = strstr(images[i], "mod") ? fixtureMods[i] : nullptr;
+            snprintf(info[i].region, sizeof info[i].region, "%s", fixtureRegion);
+            if (strstr(images[i], "gone") || (i == 1 && info[1].disc == info[0].disc)) {
+                snprintf(why, size, "Fixture pair rejected");
+                return 0;
+            }
+        }
+        return 1;
     }
     info[0].disc = 1;
     snprintf(info[0].region, sizeof info[0].region, "%s", region);
     return 1;
 }
-int cdSetupIsBios(const char* path) { return !strcmp(path, "test-bios.bin"); }
+int cdSetupIsBios(const char* path) {
+    return !strcmp(path, "test-bios.bin") || std::find(biosFiles.begin(), biosFiles.end(), path) != biosFiles.end();
+}
+// The BIOS search cases' disc and BIOS images, found by their paths alone (nothing is read); none in the others.
+int cdSetupFindImages(const char* dir, CdSetupImage* out, int) {
+    if (folderCase) printf("folder_search\timages\t%s\n", dir);
+    if (!besideCase || !dir[0] || strncmp(fixtureDisc, dir, strlen(dir))) return 0;
+    snprintf(out->path, sizeof out->path, "%s", fixtureDisc);
+    snprintf(out->info.region, sizeof out->info.region, "%s", fixtureRegion);
+    out->info.disc = 1;
+    if (!folderOther) return 1;
+    snprintf(out[1].path, sizeof out[1].path, "%s", folderOther);
+    out[1].info = out->info;
+    out[1].info.disc = 2;
+    return 2;
+}
+// The "found" cases' images, by their paths alone (nothing is read); none in the others.
+int cdVerifyImage(const char* path, CdImageInfo* info, char* why, size_t size) {
+    if (!foundCase) return 0;
+    discLooks++;
+    *info = {};
+    if (std::find(foundImages.begin(), foundImages.end(), path) == foundImages.end()) {
+        snprintf(why, size, "Fixture image missing");
+        return 0;
+    }
+    snprintf(info->region, sizeof info->region, "%s", strstr(path, "jp-") ? "JP" : "US");
+    info->disc = strstr(path, "disc2") ? 2 : 1;
+    info->mod = strstr(path, "mod") ? fixtureMods[0] : nullptr;
+    return 1;
+}
+static std::string folderAbove(const std::string& path) { return path.substr(0, path.find_last_of('/')); }
+// Where cd/verify.c looks: the image's folder, the one above and the folders in both.
+int cdFindImageBeside(const char* image, const char* region, int disc, char* out, size_t size) {
+    if (!foundCase) return 0;
+    discLooks++;
+    const std::string dir = folderAbove(image), above = folderAbove(dir);
+    for (const std::string& path : foundImages) {
+        const std::string in = folderAbove(path), over = folderAbove(in);
+        CdImageInfo info;
+        char why[64];
+        if ((in != dir && in != above && over != dir && over != above) ||
+            !cdVerifyImage(path.c_str(), &info, why, sizeof why) || strcmp(info.region, region) || info.disc != disc)
+            continue;
+        snprintf(out, size, "%s", path.c_str());
+        return 1;
+    }
+    return 0;
+}
+// The Disc folder cases' disc of the other release, found from any folder above it, and the "found" cases' images
+// under the folder; none in the others.
+int cdSetupFindTextImages(const char* dir, CdSetupImage* out, int max) {
+    if (foundCase) {
+        discLooks++;
+        int count = 0;
+        const std::string under = std::string(dir) + "/";
+        for (const std::string& path : foundImages) {
+            char why[64];
+            if (count == max || path.compare(0, under.size(), under)) continue;
+            snprintf(out[count].path, sizeof out[count].path, "%s", path.c_str());
+            count += cdVerifyImage(path.c_str(), &out[count].info, why, sizeof why);
+        }
+        return count;
+    }
+    if (!folderCase) return 0;
+    printf("folder_search\ttexts\t%s\n", dir);
+    const size_t n = strlen(dir);
+    if (!n || strncmp(otherRelease, dir, n) || (dir[n - 1] != '/' && otherRelease[n] != '/')) return 0;
+    *out = {};
+    snprintf(out->path, sizeof out->path, "%s", otherRelease);
+    snprintf(out->info.region, sizeof out->info.region, "%s", gameTextOtherRegion());
+    out->info.disc = 1;
+    return 1;
+}
+int cdSetupPartner(const CdSetupImage*, int count, int i) { return !otherCase ? 0 : count > 1 ? 1 - i : -1; }
+int cdSetupPick(const CdSetupImage*, int count, const char*, int* first, int* other) {
+    if (!besideCase || count == 0) return 0;
+    *first = 0;
+    *other = count > 1 ? 1 : -1;
+    return 1;
+}
+int cdSetupFindBios(const char* dir, char* out, size_t size) {
+    if (!besideCase) return 0;
+    printf("bios_search\t%s\n", dir);
+    for (const std::string& file : biosFiles) {
+        const size_t cut = file.find_last_of("/\\");
+        if (file.substr(0, cut ? cut : 1) != dir) continue;
+        snprintf(out, size, "%s", file.c_str());
+        return 1;
+    }
+    return 0;
+}
+int cdInsertDisc(const char*) { return besideCase; }
+int cdSwapSetOther(const char* path) {
+    if (otherCase) { // saved, as the real one does
+        settingsSet("disc2", path);
+        settingsSave();
+    }
+    return besideCase;
+}
 int kromSetBios(const char* path) {
     if (biosAction) printf("bios_call\t%s\n", path);
     if (strcmp(path, "none") && !cdSetupIsBios(path)) return 0;
     settingsSet("bios", path);
     return 1;
 }
-const char* cdSwapPath(int disc) { return disc == 0 ? "test-disc.cue" : nullptr; }
+const char* cdSwapPath(int disc) { return disc == 0 ? fixtureDisc : driveOther; }
 const PortDataReport* portDataReport(void) { static PortDataReport report{}; return &report; }
 // Battle voices: synthetic Japanese-disc discovery and settings-backed regional setters that log each call.
-int regionalSourceFoundBeside(int, const char*) { return fixtureJapaneseDiscs; }
+// In the "found" cases it answers as cd/regional.c: a path set is verified alone, else a disc beside the starting one.
+int regionalSourceFoundBeside(int disc, const char* startingImage) {
+    if (!foundCase) return fixtureJapaneseDiscs;
+    discLooks++;
+    const char* configured = settingsGet(disc == 1 ? "japanese_disc1" : "japanese_disc2");
+    CdImageInfo info;
+    char path[4096], why[64];
+    if (configured && *configured)
+        return cdVerifyImage(configured, &info, why, sizeof why) && !strcmp(info.region, "JP") && info.disc == disc;
+    return cdFindImageBeside(startingImage, "JP", disc, path, sizeof path);
+}
 int regionalBattleEnabled(void) { return settingsInt("japanese_battle_voices", 0); }
 void regionalSetBattle(int on) {
     printf("call\tregionalSetBattle(%d)\n", on);
@@ -1863,6 +2299,14 @@ static void wizardFrame(int step, const char* button) {
     printf("frame\t%d\t%d\t%d\t%d\t%s\n", nextSection, configureCalls, closeCalls,
            menu::discSetupAccepted(), wizardDraw.c_str());
     clickButton = nullptr;
+}
+
+// Step 1 as it is drawn, and what its two BIOS rows show.
+static void biosFrame(const char* phase) {
+    biosHint.clear();
+    biosShown.clear();
+    wizardFrame(0, nullptr);
+    printf("bios_rows\t%s\t%s\t%s\t%s\n", phase, menu::setup.biosDir, biosHint.c_str(), biosShown.c_str());
 }
 
 // Draw F1's real row with the wizard's settings-backed BIOS validation.
@@ -1918,6 +2362,106 @@ int main(int argc, char** argv) {
             wizardFrame(0, nullptr);
             clickCombo = clickItem = nullptr;
             return 0;
+        }
+        if (!strcmp(argv[1], "beside") && argc >= 6) {
+            // The setup opened with the disc in the drive ("drive") or without one, a disc folder given ("-": none),
+            // then Next and Start Game. The arguments after the folder are the BIOS images there are.
+            besideCase = validDisc = true;
+            fixtureDisc = argv[4];
+            biosFiles.assign(argv + 6, argv + argc);
+            menu::discSetupOpened(fixtureRegion, strcmp(argv[3], "drive") != 0, false);
+            biosFrame("opened");
+            if (strcmp(argv[5], "-")) {
+                menu::discSetupCommand("setup-folder", argv[5]);
+                biosFrame("folder");
+            }
+            wizardFrame(0, "Next");
+            wizardFrame(1, "Start Game");
+            return 0;
+        }
+        if (!strcmp(argv[1], "other") && argc >= 7) {
+            // The setup opened with the disc in the drive ("drive") or without one, the other disc the drive has and
+            // the one in the folder ("-": none), then steps of two arguments, and Next and Start Game. A step is a
+            // setup command and its argument, or on the Discs page "type" (Other image's text) or "found" (a click).
+            besideCase = otherCase = validDisc = true;
+            fixtureDisc = argv[4];
+            driveOther = strcmp(argv[5], "-") ? argv[5] : nullptr;
+            folderOther = strcmp(argv[6], "-") ? argv[6] : nullptr;
+            menu::discSetupOpened(fixtureRegion, strcmp(argv[3], "drive") != 0, false);
+            for (int i = 7; i + 1 < argc; i += 2) {
+                const bool type = !strcmp(argv[i], "type");
+                chooseFound = !strcmp(argv[i], "found");
+                if (type) otherInput = argv[i + 1];
+                if (type || chooseFound) menu::setupDiscs();
+                else menu::discSetupCommand(argv[i], argv[i + 1]);
+                if (otherInput || chooseFound) return 2; // the page has no such row
+                printf("other_step\t%s\t%s\t%s\n", argv[i], argv[i + 1], menu::setup.other);
+            }
+            wizardFrame(0, "Next");
+            wizardFrame(1, "Start Game");
+            return 0;
+        }
+        if (!strcmp(argv[1], "folder") && argc >= 6) {
+            // The setup opened with the disc in the drive ("drive") or without one, and the other release's disc there
+            // is, then step 1 drawn once for each step of two arguments: "type" a path in Disc folder, "enter" one (with
+            // Enter), "browse" to one, or "draw" alone. The folders searched are logged after their step.
+            using namespace menu;
+            besideCase = folderCase = validDisc = true;
+            fixtureDisc = argv[4];
+            otherRelease = argv[5];
+            discSetupOpened(fixtureRegion, strcmp(argv[3], "drive") != 0, false);
+            for (int i = 6; i + 1 < argc; i += 2) {
+                printf("folder_step\t%s\t%s\n", argv[i], argv[i + 1]);
+                folderEnter = !strcmp(argv[i], "enter");
+                if (folderEnter || !strcmp(argv[i], "type")) folderInput = argv[i + 1];
+                if (!strcmp(argv[i], "browse")) {
+                    if (!beginDialog(42)) return 2;
+                    const char* const paths[] = {argv[i + 1], nullptr};
+                    dialogDone(nullptr, paths, 0);
+                }
+                wizardFrame(0, nullptr);
+                if (folderInput || dialogOpen() || !dialog.ready.empty()) return 2; // the page has no such row
+            }
+            return 0;
+        }
+        if (!strcmp(argv[1], "found") && argc >= 4) {
+            // The setup opened with the disc in the drive, then steps of two arguments: "put" an image where none was,
+            // "enter" a path in Disc folder (with Enter), or "draw" alone. The last two draw step 1 once.
+            using namespace menu;
+            besideCase = foundCase = validDisc = true;
+            fixtureDisc = argv[3];
+            discSetupOpened(fixtureRegion, false, false);
+            for (int i = 4; i + 1 < argc; i += 2) {
+                if (!strcmp(argv[i], "put")) {
+                    foundImages.push_back(argv[i + 1]);
+                    continue;
+                }
+                folderEnter = !strcmp(argv[i], "enter");
+                if (folderEnter) folderInput = argv[i + 1];
+                discLooks = 0;
+                wizardFrame(0, nullptr);
+                printf("disc_looks\t%d\n", discLooks);
+                if (folderInput) return 2; // the page has no such row
+            }
+            return 0;
+        }
+        if (!strcmp(argv[1], "typed") && argc == 6) {
+            // A BIOS image and a translation's two discs typed, neither used nor verified: then Use this translation,
+            // and Start. The BIOS is there by the text typed and by its whole path.
+            using namespace menu;
+            startFolder = "/start/";
+            validDisc = true;
+            fixtureDisc = "/games/xeno/disc1.cue";
+            biosFiles = {argv[3], std::string(startFolder) + argv[3]};
+            discSetupOpened(fixtureRegion, true, false);
+            discSetupCommand("setup-first", fixtureDisc);
+            copyPath(setup.bios, argv[3]);
+            copyPath(setup.translation[0], argv[4]);
+            copyPath(setup.translation[1], argv[5]);
+            snprintf(setup.translationName, sizeof setup.translationName, "Typed");
+            setup.enteringTranslation = true;
+            wizardFrame(0, "Use this translation");
+            return discSetupCommand("setup-start", "") ? 0 : 2;
         }
         bool returning = !strcmp(argv[1], "returning");
         validDisc = returning;
@@ -2981,6 +3525,258 @@ def wizard_render_scale_checks(fixtures: fx.Fixtures, work: Path, ver: str, chec
     wizard_mode_checks(exe, work, ver, check)
     wizard_battle_voices_checks(exe, work, ver, check)
     bios_row_checks(exe, work, check)
+    wizard_bios_search_checks(exe, work, ver, check)
+    wizard_other_disc_checks(exe, work, ver, check)
+    wizard_typed_folder_checks(exe, work, ver, check)
+    wizard_found_disc_checks(exe, work, ver, check)
+    wizard_typed_path_checks(exe, work, ver, check)
+
+
+def wizard_typed_path_checks(exe: Path, work: Path, ver: str, check) -> None:
+    """Setup: a short path typed and not used or verified first is whole when it is saved (the start folder is
+    /start/, nothing is read). One in "C:" cdSetupPath refuses; the translation's fields hold 4095 bytes."""
+    fits = "t" * (4095 - len("/start/") - 4) + ".cue"
+    for name, bios, discs, saved, used in (
+        ("short paths", "my.bin", ("t1.cue", "t2.cue"), "/start/my.bin", ("/start/t1.cue", "/start/t2.cue")),
+        ("one short disc", "sub/my.bin", ("", "t2.cue"), "/start/sub/my.bin", ("", "/start/t2.cue")),
+        ("whole paths", "/bios/my.bin", ("/t/t1.cue", "/t/t2.cue"), "/bios/my.bin", ("/t/t1.cue", "/t/t2.cue")),
+        ("refused paths", "C:my.bin", ("C:t1.cue", "C:t2.cue"), "C:my.bin", ("C:t1.cue", "C:t2.cue")),
+        ("a disc that just fits and one too long", "/bios/my.bin", (fits, "t" + fits), "/bios/my.bin",
+         ("/start/" + fits, "t" + fits)),
+    ):
+        ini = work / "wizard-typed.ini"
+        ini.write_text("menu_mode=simple\n", encoding="utf-8")
+        p = fx.run([exe, "typed", ver.upper(), bios, *discs], 120, env={"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"})
+        if p.returncode != 0:
+            raise fx.Broken(f"wizard typed paths ({name}): exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        calls = [line.split("\t")[1:] for line in p.stdout.splitlines() if line.startswith("translation\t")]
+        stored = fx.keys(ini).get("bios")
+        check(stored == saved, f"Setup typed ({name}): Start saves the BIOS as {saved}", repr(stored))
+        check(calls == [["Typed", *used]], f"Setup typed ({name}): Use this translation gets the discs "
+              + ("whole" if used != discs else "as typed"), repr(calls)[:300])
+
+
+def wizard_bios_search_checks(exe: Path, work: Path, ver: str, check) -> None:
+    """Setup wizard: a BIOS beside the disc, found when the setup opens and when a disc folder is given. The disc and
+    BIOS paths are synthetic (nothing is read); each case ends with Next and Start Game and reads the saved INI."""
+    disc, beside, above = "/games/xeno/disc1.cue", "/games/xeno/scph5501.bin", "/games/scph5501.bin"
+    gone, kept = "/old/bios/scph5501.bin", "/kept/scph1001.bin"
+    optional = "Optional PS1 BIOS for save titles and scrolling scene text."
+    refused = "No PS1 BIOS image (scph5501.bin, scph1001.bin... 512 KB) in /old/bios."
+    blank, lost = ("", optional, "None"), ("/old/bios", refused, "Not found")
+    # The settings before; the disc in the drive or not, its path and the disc folder given; the BIOS images there
+    # are; the BIOS folder, its hint and the BIOS row when opened and after the folder; the bios saved; the folders
+    # looked in, where the case is about them.
+    for name, saved, start, image, folder, files, opened, given, bios, searched in (
+        ("no bios set, one beside the disc", {}, "empty", disc, "/games/xeno", [beside],
+         blank, ("/games/xeno", optional, "scph5501.bin"), beside, None),
+        ("no bios set, one in the folder above", {}, "empty", disc, "/games/xeno", [above],
+         blank, ("/games", optional, "scph5501.bin"), above, None),
+        ("a missing bios, one beside the disc", {"disc": "/old/disc1.cue", "bios": gone}, "empty", disc, "/games",
+         [beside], lost, ("/games/xeno", optional, "scph5501.bin"), beside, None),
+        ("a missing bios, one in the folder above", {"disc": "/old/disc1.cue", "bios": gone}, "empty", disc, "/games",
+         [above], lost, ("/games", optional, "scph5501.bin"), above, None),
+        ("disc in the drive, a missing bios, one beside the disc", {"disc": disc, "bios": gone}, "drive", disc, "-",
+         [beside], ("/games/xeno", optional, "scph5501.bin"), None, beside, None),
+        ("disc in the drive, no bios set, one in the folder above", {"disc": disc}, "drive", disc, "-", [above],
+         ("/games", optional, "scph5501.bin"), None, above, None),
+        ("disc in the drive, a missing bios, none anywhere", {"disc": disc, "bios": gone}, "drive", disc, "-", [],
+         lost, None, "none", None),
+        ("a missing bios, none beside the disc given", {"bios": gone}, "empty", disc, "/games/xeno", [],
+         lost, lost, "none", None),
+        ("disc in the drive, no bios set, none anywhere", {"disc": disc}, "drive", disc, "-", [],
+         ("/games/xeno", optional, "None"), None, "none", None),
+        ("no bios set, none anywhere", {}, "empty", disc, "/games/xeno", [], blank, blank, "none", None),
+        ("bios=none saved, one beside the disc", {"disc": disc, "bios": "none"}, "drive", disc, "/games/xeno",
+         [beside], ("/games/xeno", optional, "None"), ("/games/xeno", optional, "None"), "none", []),
+        ("a valid bios, another beside the disc", {"bios": kept}, "empty", disc, "/games/xeno", [beside, kept],
+         ("/kept", optional, "scph1001.bin"), ("/kept", optional, "scph1001.bin"), kept, []),
+        ("a disc in the root folder, no BIOS", {}, "empty", "/disc1.cue", "/", [], blank, blank, "none", ["/"]),
+        ("a disc path without a folder, no BIOS", {"disc": "disc1.cue"}, "drive", "disc1.cue", "-", [],
+         ("disc1.cue", optional, "None"), None, "none", ["disc1.cue"]),
+        ("a disc path with backslashes", {}, "empty", "C:\\games\\xeno\\disc1.cue", "C:\\games", ["C:\\games\\bios.bin"],
+         blank, ("C:\\games", optional, "bios.bin"), "C:\\games\\bios.bin", None),
+    ):
+        ini = work / "wizard-bios.ini"
+        ini.write_text("".join(f"{key}={value}\n" for key, value in {"menu_mode": "simple", **saved}.items()),
+                       encoding="utf-8")
+        p = fx.run([exe, "beside", ver.upper(), start, image, folder, *files], 120,
+                   env={"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"})
+        if p.returncode != 0:
+            raise fx.Broken(f"wizard BIOS ({name}): exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        lines = [line.split("\t") for line in p.stdout.splitlines()]
+        rows = {line[1]: tuple(line[2:]) for line in lines if line[0] == "bios_rows"}
+        check(rows.get("opened") == opened, f"Setup wizard BIOS ({name}): opens with {opened[2]!r} and {opened[1]!r}",
+              repr(rows.get("opened")))
+        if given is not None:
+            check(rows.get("folder") == given, f"Setup wizard BIOS ({name}): the disc folder given, the row shows "
+                  f"{given[2]!r} and the BIOS folder {given[0]!r}", repr(rows.get("folder")))
+        frames = [line[1:5] for line in lines if line[0] == "frame"]
+        stored = fx.keys(ini)
+        check(frames[-2][0] == "1" and frames[-1][2:] == ["1", "1"]
+              and (stored.get("disc"), stored.get("bios")) == (image, bios),
+              f"Setup wizard BIOS ({name}): Next and Start Game save bios={bios}", repr((frames[-2:], stored)))
+        if searched is not None:
+            looked = [line[1] for line in lines if line[0] == "bios_search"]
+            check(looked == searched, f"Setup wizard BIOS ({name}): the folders looked in are {searched}", repr(looked))
+
+
+def wizard_other_disc_checks(exe: Path, work: Path, ver: str, check) -> None:
+    """Setup wizard: a saved disc2 stays when no other disc is found, unless it is another edition's or the player
+    emptied Other image. The paths are synthetic (nothing is read); each case ends with Next and Start Game and reads
+    the saved INI."""
+    disc, beside, usb = "/games/xeno/disc1.cue", "/games/xeno/disc2.cue", "/usb/disc2.cue"
+    modded, usb_modded, gone = "/games/xeno/disc1-mod.cue", "/usb/disc2-mod.cue", "/gone/disc2.cue"
+    search, nowhere = ("setup-folder", "/games/xeno"), ("setup-folder", "/empty")
+    fill, clear = ("setup-other", usb), ("setup-other", "")
+    old = "/old/disc1.cue"
+    # The disc and disc2 saved before; the disc in the drive or not, its path, the other disc the drive has and the
+    # one in the folder; the steps; the disc2 saved after (None: not in the INI).
+    for name, saved, disc2, start, image, drive, folder, steps, kept in (
+        ("1: no disc in the drive, Disc 1 only in the folder", old, usb, "empty", disc, "-", "-", [search], usb),
+        ("2: disc in the drive, Disc 1 only in the folder", disc, usb, "drive", disc, usb, "-", [search], usb),
+        ("3: both discs in the folder", old, usb, "empty", disc, "-", beside, [search], beside),
+        ("3: disc in the drive, both discs in the folder", disc, usb, "drive", disc, usb, beside, [search], beside),
+        ("4: another edition's disc2", old, usb_modded, "empty", disc, "-", "-", [search], ""),
+        ("4: disc in the drive, another edition's disc2", disc, usb_modded, "drive", disc, usb_modded, "-", [search], ""),
+        ("4: a mod's Disc 1, an unmodified disc2", old, usb, "empty", modded, "-", "-", [search], ""),
+        ("5: disc in the drive, Other image emptied", disc, usb, "drive", disc, usb, "-", [clear], ""),
+        ("Other image filled and emptied after a search", old, usb, "empty", disc, "-", "-", [search, fill, clear], ""),
+        ("Other image typed and emptied after a search", old, usb, "empty", disc, "-", "-",
+         [search, ("type", usb), ("type", "")], ""),
+        ("disc in the drive, Other image emptied after a search that found nothing", disc, usb, "drive", disc, usb, "-",
+         [nowhere, clear], ""),
+        ("a disc chosen in the Found list", old, usb, "empty", disc, "-", "-", [search, ("found", "0")], ""),
+        ("a mod's Disc 1 and disc2", old, usb_modded, "empty", modded, "-", "-", [search], usb_modded),
+        ("disc2 gone", old, gone, "empty", disc, "-", "-", [search], gone),
+        ("disc2 no pair", old, "/usb/disc1.cue", "empty", disc, "-", "-", [search], "/usb/disc1.cue"),
+        ("no disc2", old, None, "empty", disc, "-", "-", [search], None),
+        ("no disc in the drive, no search", disc, usb, "empty", disc, "-", "-", [], usb),
+        ("disc in the drive, disc2 gone, a search that found nothing", disc, gone, "drive", disc, "-", "-", [nowhere],
+         gone),
+    ):
+        ini = work / "wizard-other.ini"
+        ini.write_text(f"menu_mode=simple\nbios=none\ndisc={saved}\n" + (f"disc2={disc2}\n" if disc2 else ""),
+                       encoding="utf-8")
+        p = fx.run([exe, "other", ver.upper(), start, image, drive, folder, *(part for step in steps for part in step)],
+                   120, env={"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"})
+        if p.returncode != 0:
+            raise fx.Broken(f"wizard other disc ({name}): exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        lines = [line.split("\t") for line in p.stdout.splitlines()]
+        frames = [line[1:5] for line in lines if line[0] == "frame"]
+        shown = [line[3] for line in lines if line[0] == "other_step"]
+        stored = fx.keys(ini)
+        check(frames[-2][0] == "1" and frames[-1][2:] == ["1", "1"]
+              and (stored.get("disc"), stored.get("disc2")) == (image, kept),
+              f"Setup wizard other disc ({name}): Next and Start Game save disc2={kept}", repr((frames[-2:], shown, stored)))
+
+
+def wizard_typed_folder_checks(exe: Path, work: Path, ver: str, check) -> None:
+    """Setup wizard: a path being typed in Disc folder is not searched and saves nothing until Enter or Browse; the
+    folder of the disc the setup opened on is searched once. The paths are synthetic (nothing is read); each case
+    reads the saved INI."""
+    disc, new, old = "/games/xeno/disc1.cue", "/home/new/disc1.cue", "/home/old/other/disc1.cue"
+    below, deeper = "/home/new/other/disc1.cue", "/games/xeno/a/other/disc1.cue"
+    key = "japanese_disc1" if ver == "us" else "text_other_disc1"
+    idle = ("draw", "", None)
+    opened, typing = ("draw", "", "/games/xeno"), [("type", "/", None), ("type", "/home", None)]
+    # The disc saved before; the folder the other release's setup hands over (None: opened by itself); the disc in the
+    # drive or not, its path and the other release's disc; the steps, each with its path and the folder searched then,
+    # for the game's images and the text's (None: no search); the other release's disc saved after (None: nothing new
+    # in the INI).
+    for name, saved, handed, start, image, other, steps, kept in (
+        ("1: a saved disc, a path half typed", disc, None, "drive", disc, old, [opened, *typing, idle], None),
+        ("2: no folder yet, a path half typed", None, None, "empty", new, old, [idle, *typing, idle], None),
+        ("3: a saved disc, a path typed and Enter", disc, None, "empty", new, below,
+         [opened, *typing, ("enter", "/home/new", "/home/new"), idle], below),
+        ("3: no folder yet, a path typed and Enter", None, None, "empty", new, below,
+         [idle, *typing, ("enter", "/home/new", "/home/new"), idle], below),
+        ("3: a saved disc, a path half typed, then Browse", disc, None, "empty", new, below,
+         [opened, *typing, ("browse", "/home/new", "/home/new"), idle], below),
+        ("4: a saved disc, the other release's further down", disc, None, "drive", disc, deeper, [opened, idle, idle],
+         deeper),
+        ("4: a saved disc not in the drive, the other release's further down", disc, None, "empty", disc, deeper,
+         [opened, idle, idle], deeper),
+        ("4: a saved disc, a folder handed over", disc, "/games", "drive", disc, deeper,
+         [("draw", "", "/games"), idle, idle], deeper),
+    ):
+        ini = work / "wizard-folder.ini"
+        before = {"menu_mode": "simple", "bios": "none", **({"disc": saved} if saved else {})}
+        ini.write_text("".join(f"{k}={value}\n" for k, value in before.items()), encoding="utf-8")
+        p = fx.run([exe, "folder", ver.upper(), start, image, other, *(part for step in steps for part in step[:2])], 120,
+                   env={"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin",
+                        **({"XG_SETUP_FOLDER": handed} if handed else {})})
+        if p.returncode != 0:
+            raise fx.Broken(f"wizard disc folder ({name}): exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        searches = [[]]  # when the setup opened, then at each step
+        for line in (line.split("\t") for line in p.stdout.splitlines()):
+            if line[0] == "folder_step":
+                searches.append([])
+            elif line[0] == "folder_search":
+                searches[-1].append(tuple(line[1:]))
+        expected = [[]] + [[("images", folder), ("texts", folder)] if folder else [] for _, _, folder in steps]
+        folders = [folder for _, _, folder in steps if folder]
+        check(searches == expected, f"Setup wizard disc folder ({name}): the folders searched are {folders}, once each",
+              repr(searches))
+        stored = fx.keys(ini)
+        check(stored == {**before, **({key: kept} if kept else {})},
+              f"Setup wizard disc folder ({name}): the INI " + (f"gets {key}={kept}" if kept else "stays as it was"),
+              repr(stored))
+
+
+def wizard_found_disc_checks(exe: Path, work: Path, ver: str, check) -> None:
+    """Setup wizard: the other release's discs in the disc folder are used after a search of it: Battle voices is drawn
+    (US), and a saved path that is not that disc any more is replaced (JP: text_other_disc1). The setup is Advanced and
+    opens on a disc in the drive; the paths are synthetic (nothing is read) and each case reads the saved INI."""
+    own, other = ("us", "jp") if ver == "us" else ("jp", "us")
+    key = "japanese_disc1" if ver == "us" else "text_other_disc1"
+    folder = "/games/xeno"
+    disc, gone = f"{folder}/{own}-disc1.cue", f"/old/{other}/{other}-disc1.cue"
+    beside, beside2 = f"{folder}/{other}/{other}-disc1.cue", f"{folder}/{other}/{other}-disc2.cue"
+    deeper = f"{folder}/a/{other}/{other}-disc1.cue"
+    kept, translated = f"/kept/{other}-disc1.cue", f"/kept/{other}-disc1-mod.cue"
+    second, wrong = f"/kept/{other}-disc2.cue", f"/kept/{own}-disc1.cue"
+    # The path saved before; the images there are when the setup opens and those put there later; the path saved after;
+    # the draws with the US build's Battle voices row. The four draws: the one that searches the folder the setup opened
+    # on, one after the later images, one with Enter in Disc folder (the same folder), and one more.
+    always, later, never = [True] * 4, [False, False, True, True], [False] * 4
+    for name, saved, there, put, after, rows in (
+        ("1: discs put in the folder between two searches", None, [], [beside, beside2], None, later),
+        ("2: a saved path gone, a disc beside the starting one", gone, [beside], [], beside, always),
+        ("2: a saved path gone, a disc further down", gone, [deeper], [], deeper, always),
+        ("2: a saved path gone, a disc put in the folder between two searches", gone, [], [beside], beside, later),
+        ("2: a saved path of the other disc number", second, [second, beside], [], beside, always),
+        ("2: a saved path of this release's disc", wrong, [wrong, beside], [], beside, always),
+        ("3: a saved disc, another beside the starting one", kept, [kept, beside], [], kept, always),
+        ("3: a saved disc, another further down", kept, [kept, deeper], [], kept, always),
+        ("3: a translation's saved disc, another beside the starting one", translated, [translated, beside], [],
+         translated, always),
+        ("3: a saved path gone, no disc found", gone, [], [], gone, never),
+        ("3: a saved path gone, only Disc 2 found beside the starting one", gone, [beside2], [], gone, always),
+    ):
+        ini = work / "wizard-found.ini"
+        before = {"menu_mode": "advanced", "bios": "none", "disc": disc, **({key: saved} if saved else {})}
+        ini.write_text("".join(f"{k}={value}\n" for k, value in before.items()), encoding="utf-8")
+        steps = [*(("put", path) for path in there), ("draw", ""), *(("put", path) for path in put), ("draw", ""),
+                 ("enter", folder), ("draw", "")]
+        p = fx.run([exe, "found", ver.upper(), disc, *(part for step in steps for part in step)], 120,
+                   env={"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"})
+        if p.returncode != 0:
+            raise fx.Broken(f"wizard found discs ({name}): exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        lines = [line.split("\t") for line in p.stdout.splitlines()]
+        drawn = [set(line[5].split("|")) for line in lines if line[0] == "frame"]
+        shown = ["##wizard_battle_voices" in ids for ids in drawn]
+        if ver == "us":
+            check(shown == rows and all("##movie-language" in ids for ids in drawn),
+                  f"Setup wizard found discs ({name}): Battle voices is drawn {rows}", repr(shown))
+        stored = fx.keys(ini)
+        check(stored == {**before, **({key: after} if after else {})},
+              f"Setup wizard found discs ({name}): the INI " + (f"has {key}={after}" if after else "stays as it was"),
+              repr(stored))
+        looks = [int(line[1]) for line in lines if line[0] == "disc_looks"]
+        check(len(looks) == 4 and looks[0] > 0 and looks[2] > 0 and looks[1] == looks[3] == 0,
+              f"Setup wizard found discs ({name}): images are looked for at a search only, not on the draws between",
+              repr(looks))
 
 
 def bios_row_checks(exe: Path, work: Path, check) -> None:
@@ -3534,6 +4330,180 @@ def picker_length_checks(exe: Path, work: Path, check) -> None:
             check(len(warnings) == 2, f"{name} logs one warning per rejected path", repr(warnings))
 
 
+def typed_path_checks(exe: Path, work: Path, check) -> None:
+    """A path typed for a card, the BIOS or the other disc: the setter gets it whole (the start folder is /start/),
+    but "none", one cdSetupPath refuses (in "C:") and one too long whole for the field (1023 bytes) as typed."""
+    for field, button, name in (("card1", "Insert", "my.mcd"), ("bios", "Use", "my.bin"), ("disc2", "Use", "my.cue")):
+        fits = "m" * (1023 - len("/start/") - len(name)) + name
+        for case, action, typed, want in (
+            ("a short path", button, name, f"/start/{name}"),
+            ("a short path", "Enter", name, f"/start/{name}"),
+            ("a short path that just fits whole", button, fits, f"/start/{fits}"),
+            ("none", button, "none", "none"),
+            ("a whole path", button, f"/kept/{name}", f"/kept/{name}"),
+            ("a refused path", button, f"C:{name}", f"C:{name}"),
+            ("a short path too long whole", button, f"m{fits}", f"m{fits}"),
+        ):
+            what = f"Typed path {field} {action} ({case})"
+            env = {"XG_SETTINGS": str(work / "typed-path.ini"), "PATH": "/usr/bin:/bin"}
+            (work / "typed-path.ini").write_text("bios=prior.bin\ndisc2=prior.cue\n", encoding="utf-8")
+            p = fx.run([exe, "--typed-path", field, typed, action], 120, env=env)
+            if p.returncode != 0:
+                raise fx.Broken(f"{what}: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+            lines = [line.split("\t") for line in p.stdout.splitlines()]
+            calls = [line[-2:] for line in lines if line[0] in ("typed_set", "picker_set")]
+            held = [line[1] for line in lines if line[0] == "typed_field"]
+            check(calls == [[field, want]] and held == [want],
+                  f"{what}: the setter gets it once {'as typed' if want == typed else 'whole'}, as the field then holds it",
+                  repr((calls, held))[:300])
+
+
+def text_image_checks(exe: Path, work: Path, check) -> None:
+    """F1 > Language > Translation sources, the real gameTextRows. The start folder is /start/; a path ending in
+    "1.cue" or "2.cue" reads as that disc's image, short or whole (no file is read)."""
+    ini = work / "text-images.ini"
+    kept = {"text_image1": "/kept/german1.cue", "text_image2": "/kept/german2.cue"}
+
+    def play(saved: dict[str, str], *runs: list[str]) -> list[tuple[list[str], list[str], dict[str, str]]]:
+        """Each press of every run (a process of its own: a restart): the two fields, the texts drawn after it, and
+        the INI then on disk, the spaces at its values' ends kept."""
+        ini.write_text("".join(f"{key}={value}\n" for key, value in saved.items()), encoding="utf-8")
+        presses: list[tuple[list[str], list[str], dict[str, str]]] = []
+        for steps in runs:
+            p = fx.run([exe, "--text-images", *steps], 120, env={"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"})
+            if p.returncode != 0:
+                raise fx.Broken(f"translation sources {steps}: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+            for line in p.stdout.split("\n"):
+                kind, _, rest = line.partition("\t")
+                if kind == "text_step":
+                    _, disc1, disc2, *texts = rest.split("\t")
+                    presses.append(([disc1, disc2], texts, {}))
+                elif kind == "text_ini":
+                    key, _, value = rest.partition("=")
+                    presses[-1][2][key] = value
+        return presses
+
+    def unchanged(saved: dict[str, str]) -> bool:
+        """The file after the process ended, which saves what is pending."""
+        return ini.read_text(encoding="utf-8") == "".join(f"{key}={value}\n" for key, value in saved.items())
+
+    for disc in (1, 2):
+        refusal = f"Check the path for Disc {disc}."
+        for press, how in ((f"use{disc}", "Use"), (f"enter{disc}", "Enter")):
+            want = {**kept, f"text_image{disc}": f"/start/german{disc}.cue"}
+            got = play(kept, [f"{disc}=german{disc}.cue", press])
+            check(got == [(list(want.values()), [], want)],
+                  f"Translation sources {how}, Disc {disc}: a short good path is saved whole", repr(got))
+            for case, path in (("an unreadable path", "missing.cue"),
+                               ("the other disc's image", f"german{3 - disc}.cue")):
+                fields = list({**kept, f"text_image{disc}": f"/start/{path}"}.values())
+                got = play(kept, [f"{disc}={path}", press])
+                check(got == [(fields, [refusal], kept)] and unchanged(kept),
+                      f"Translation sources {how}, Disc {disc}: {case} saves nothing, stays in its field and draws "
+                      f"'{refusal}'", repr(got))
+    for press, how in (("use1", "Use"), ("remember", "Remember")):
+        got = play(kept, ["name=German", "1=missing.cue", press, "1=german1.cue", "use1"])
+        check([texts for _, texts, _ in got] == [["Check the path for Disc 1."], []],
+              f"Translation sources: a good Use clears what {how} said of the path before", repr(got))
+    want = {**kept, "text_image1": ""}
+    got = play(kept, ["1=", "use1"])
+    check(got == [(list(want.values()), [], want)], "Translation sources: Use of an empty path clears the setting",
+          repr(got))
+
+    def entry(slot: int, name: str, *discs: str) -> dict[str, str]:
+        return {f"text_library_{slot}_{field}": value for field, value in zip(("name", "disc1", "disc2"), (name, *discs))}
+
+    got = play({}, ["name=German", "1=german1.cue", "2=german2.cue", "remember"])
+    whole = ["/start/german1.cue", "/start/german2.cue"]
+    check(got == [(whole, ["Saved to Language."], entry(0, "German", *whole))],
+          "Translation sources: Remember saves short paths whole", repr(got))
+    german = entry(0, "German", "/kept/german1.cue", "/kept/german2.cue")
+    for press, how in (("remember", "Remember"), ("setup", "the setup's Use this translation")):
+        got = play({}, *([f"name={name}", "1=/kept/german1.cue", "2=/kept/german2.cue", press]
+                         for name in ("German ", "German ", " \tGerman")))
+        library = [{key: value for key, value in saved.items() if key.startswith("text_library_")} for *_, saved in got]
+        check(library == [german] * 3, f"Translation sources: 'German ' saved again after a restart ({how}) is one "
+              "entry, German", repr(library))
+    two = {**german, **entry(1, "French", "/kept/french1.cue", "/kept/french2.cue")}
+    got = play(two, ["name=German", "1=missing.cue", "remember", "name=   ", "1=german1.cue", "remember"])
+    check([(texts, saved) for _, texts, saved in got] == [(["Check the path for Disc 1."], two), ([], two)]
+          and unchanged(two), "Translation sources: a name of spaces saves nothing, and what was said before goes",
+          repr(got))
+    for slot, name in enumerate(("German", "French")):
+        got = play(two, [f"name={name}", "1=/new/disc1.cue", "remember"])
+        check([(texts, saved) for _, texts, saved in got]
+              == [(["Saved to Language."], {**two, **entry(slot, name, "/new/disc1.cue", "")})],
+              f"Translation sources: {name} updated by name with Disc 1 alone leaves the other entry as it was", repr(got))
+
+
+def japanese_disc_checks(exe: Path, work: Path, check) -> None:
+    """F1 > Audio > Japanese audio, the two discs' rows of the real audioSection. The start folder is /start/; a path
+    ending in "1.cue" or "2.cue" is taken as that disc's image (no file is read)."""
+    ini = work / "japanese-discs.ini"
+    kinds = ("set", "look", "field", "text")
+
+    def play(*steps: str) -> list[dict[str, list[list[str]]]]:
+        """Each step's records by kind (the fixture's japaneseDiscsProbe says what they are)."""
+        ini.write_text("menu_mode=advanced\n", encoding="utf-8")
+        p = fx.run([exe, "--japanese-discs", *steps], 120, env={"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"})
+        if p.returncode != 0:
+            raise fx.Broken(f"Japanese discs {steps}: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        played: list[dict[str, list[list[str]]]] = []
+        for line in p.stdout.splitlines():
+            kind, *values = line.split("\t")
+            if kind == "japanese_step":
+                played.append({kind: [] for kind in kinds})
+            elif kind.startswith("japanese_"):
+                played[-1][kind.removeprefix("japanese_")].append(values)
+        return played
+
+    keys = ("japanese_disc1", "japanese_disc2")
+    for disc, key in enumerate(keys, 1):
+        name = f"Japanese Disc {disc}"
+        old, new, wrong = f"/kept/old{disc}.cue", f"/start/new{disc}.cue", f"/start/new{3 - disc}.cue"
+        refusal = [key, f"Synthetic refusal of Disc {disc}"]
+        in_use = ["", ""]
+        in_use[disc - 1] = new
+        taken, after = play(f"use{disc}=new{disc}.cue", "page")
+        check(taken["set"] == [[str(disc), new]] and taken["look"] == [in_use] and after["look"] == [],
+              f"{name}: a disc that is taken is looked for once, when its path is in use", repr((taken, after)))
+        check(taken["field"] == [[key, new]] and taken["text"] == [[key, f"Synthetic Disc {disc} saved"]],
+              f"{name}: its row, listed alone by Search, says that the disc is saved", repr(taken))
+        _, refused, after = play(f"path{disc}={old}", f"use{disc}=new{3 - disc}.cue", "page")
+        check(refused["set"] == [[str(disc), wrong]] and refused["look"] == after["look"] == [],
+              f"{name}: a refused disc is not looked for", repr((refused, after)))
+        check([field[0] for field in refused["field"]] == [key] and refused["text"] == [refusal],
+              f"{name}: its row, listed alone by Search, says why the disc is refused", repr(refused))
+        check(refused["field"] == [[key, wrong]] and [key, wrong] in after["field"],
+              f"{name}: a refused typed path stays in the field", repr((refused, after)))
+        _, silent, after = play(f"use{disc}=new{3 - disc}.cue", f"use{disc}=C:new{disc}.cue", "page")
+        check(silent["set"] == [[str(disc), f"C:new{disc}.cue"]] and silent["look"] == []
+              and silent["text"] == after["text"] == [],
+              f"{name}: a refusal that gives no reason draws none", repr((silent, after)))
+        _, _, waiting, after = play(f"path{disc}={old}", f"open{disc}", f"use{disc}=new{disc}.cue", "page")
+        check(waiting["field"] == [[key, new]] and [key, new] in after["field"],
+              f"{name}: a path saved for the next launch stays in the field", repr((waiting, after)))
+        check(len(waiting["look"]) == 1 and waiting["text"] == [[key, f"Synthetic restart for Disc {disc}"]],
+              f"{name}: its row says that a saved path waits for the next launch", repr(waiting))
+        # As long as the field holds: 4095 bytes.
+        longest = f"/{'m' * (4095 - len('/1.cue'))}{disc}.cue"
+        shown = play(f"path{disc}={old}", f"path{disc}=/found/other{disc}.cue", f"path{disc}={longest}", f"path{disc}=",
+                     f"use{disc}=new{3 - disc}.cue", f"path{disc}={old}")
+        got = [[value for row, value in step["field"] if row == key] for step in shown]
+        check(got == [[old], [f"/found/other{disc}.cue"], [longest], [""], [wrong], [old]],
+              f"{name}: another path in use is in the field at the next draw", repr(got)[:300])
+        refused, after = play(f"use{disc}={longest[:-5]}x.cue", "page")
+        kept = [key, f"{longest[:-5]}x.cue"]
+        check(refused["field"] == [kept] and kept in after["field"] and refused["look"] == [],
+              f"{name}: a refused path of 4095 bytes stays in the field whole", repr((refused, after))[:300])
+    said = [[keys[0], "Synthetic refusal of Disc 1"], [keys[1], "Synthetic Disc 2 saved"]]
+    *_, both, reopened, after = play("use1=new2.cue", "use2=new2.cue", "page", "opened", "page")
+    check([field[0] for field in both["field"]] == list(keys) and both["text"] == said,
+          "Japanese discs: with both rows drawn, each disc's answer is in its own row", repr(both))
+    check([field[0] for field in reopened["field"]] == list(keys) and reopened["text"] == after["text"] == [],
+          "Japanese discs: no answer is left when the menu opens again", repr((reopened, after)))
+
+
 def search_recovery_checks(exe: Path, work: Path, check) -> None:
     ini = work / "search-recovery.ini"
     ini.write_text("menu_mode=advanced\n", encoding="utf-8")
@@ -4008,6 +4978,9 @@ def main() -> int:
         disc_search_checks(mode_exe, work, check)
         picker_checks(mode_exe, work, check)
         picker_length_checks(mode_exe, work, check)
+        typed_path_checks(mode_exe, work, check)
+        text_image_checks(mode_exe, work, check)
+        japanese_disc_checks(mode_exe, work, check)
         search_recovery_checks(mode_exe, work, check)
         card_image_path_checks(mode_exe, work, check)
         card_image_search_checks(mode_exe, work, check)

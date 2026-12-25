@@ -854,7 +854,7 @@ namespace {
 
 void pump() {
     SDL_Event e;
-    while (SDL_PollEvent(&e)) {
+    while (padPollEvent(&e)) { // (opened from the menu, this runs on the game's stack: pad.h)
         if (padDeviceEvent(&e)) continue;
         switch (e.type) {
         case SDL_EVENT_LOCALE_CHANGED:

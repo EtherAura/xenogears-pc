@@ -134,12 +134,11 @@ static struct {
     int anisotropy, anisotropyScale;
     float sceneZ;
     /* What the scene's polygons span (scene.c): the nearest and farthest depth
-     * a vertex carried (0: none yet), and of the scenery's vertices in the wide
-     * pass the four farthest out along the diagonals (wide target pixels): a
-     * flat picture's corners. */
-    float sceneNearest, sceneFarthest;
-    int sceneCorners;
-    float sceneCorner[4][2], sceneCornerKey[4];
+     * a vertex carried, on the screen or not (0: none yet); and, for a painted
+     * view, what those in its picture do (scene_span.h). */
+    SceneDepths sceneDepths;
+    SceneArea scenePicture;
+    SceneSpan sceneSpan;
     /* Complete face canvas for the current polygon, before raster clipping.
      * Upload history is bounded and can forget an otherwise unchanged face. */
     TextureRequest portraitSource;
@@ -993,21 +992,35 @@ static void sceneVertexZ(HiVertex* o, const PVertex* p) {
     if (!SCENE_Z_IS_DEPTH(o->z)) return;
     if (p->depth > 0) o->z = o->z < 0 ? -p->depth : p->depth;
     float z = fabsf(o->z);
-    if (gp.sceneNearest <= 0 || z < gp.sceneNearest) gp.sceneNearest = z;
-    if (z > gp.sceneFarthest) gp.sceneFarthest = z;
-    if (gp.wide && o->z >= 0) {
-        /* Top left, bottom right, top right, bottom left. */
-        float key[4] = {o->x + o->y, -(o->x + o->y), o->y - o->x, o->x - o->y};
-        for (int k = 0; k < 4; k++) {
-            if (gp.sceneCorners && key[k] >= gp.sceneCornerKey[k]) continue;
-            gp.sceneCornerKey[k] = key[k];
-            gp.sceneCorner[k][0] = o->x;
-            gp.sceneCorner[k][1] = o->y;
-        }
-        gp.sceneCorners = 1;
-    }
+    if (gp.sceneDepths.nearest <= 0 || z < gp.sceneDepths.nearest) gp.sceneDepths.nearest = z;
+    if (z > gp.sceneDepths.farthest) gp.sceneDepths.farthest = z;
     /* The primitive's mark, last: the span above is of the depth itself. */
     if (gp.primMark > 0) o->z *= gp.primMark;
+}
+
+/* A whole polygon for the span of the scene's picture (scene_span.h): in the
+ * wide pass alone, where the copy draws it, cut by the draw area as it is.
+ * Once for each and before its triangles are walked or recorded, so smooth
+ * motion, which records those outside the view too, changes nothing. */
+static void scenePolygon(const PVertex* v, int count, uint32_t mode, uint32_t tex) {
+    if (!gp.wide || !SCENE_Z_IS_DEPTH(gp.sceneZ) || gp.poseSkip) return;
+    if ((mode & DRAW_TEXTURED) && ((tex >> 7) & 3) >= 2) return; /* no depth of its own (hiVertex) */
+    int geometry = gp.pkt ? gp.pkt->geometry : 0;
+    if (geometry == PC_GEOMETRY_HIDE && hiresPrecision()) return; /* not in the copy (triangle) */
+    SceneVertex at[4];
+    int projected = 0;
+    for (int k = 0; k < count; k++) {
+        const PVertex* p = &v[k];
+        if (geometry == PC_GEOMETRY_ONLY && !p->precise) return;
+        if (p->depth > 0) projected = 1;
+        at[k] = (SceneVertex){p->precise ? p->preciseX : (float)p->x, p->precise ? p->preciseY : (float)p->y,
+                              p->depth > 0 ? p->depth : gp.sceneZ};
+    }
+    SceneArea drawn = {(float)gp.clipX0, (float)gp.clipY0, (float)gp.clipX1 + 1.0f, (float)gp.clipY1 + 1.0f};
+    /* A sprite, or what wideFigurePrim was told of: a Gear is a model and no sprite. */
+    int figure = gp.pkt != NULL && (gp.pkt->figure || (gp.pkt->classified && gp.pkt->texClass == PC_TEX_SPRITE));
+    sceneSpanAdd(&gp.sceneSpan, sceneAreaWithin(gp.scenePicture, drawn), at, count,
+                 figure ? SCENE_FIGURE : projected ? SCENE_SCENERY : SCENE_SKY);
 }
 
 static void hiSpriteCellUv(HiVertex* o, const PVertex* p) {
@@ -1038,18 +1051,18 @@ void gp0SceneDepth(int on, float z) {
         gp.sceneWetMarks = sceneWaterGlints() != 0;
         gp.primMark = 0;
         gp.scratchOn = gp.stagedCount = 0;
-        gp.sceneNearest = gp.sceneFarthest = 0;
-        gp.sceneCorners = 0;
+        gp.sceneDepths = (SceneDepths){0};
+        gp.sceneSpan = (SceneSpan){0};
     }
     gp.sceneOn = on;
     gp.sceneZ = on ? z : SCENE_Z_NONE;
 }
 
-void gp0SceneSpan(SceneSpan* out) {
-    out->nearest = gp.sceneNearest;
-    out->farthest = gp.sceneFarthest;
-    out->corners = gp.sceneCorners;
-    memcpy(out->corner, gp.sceneCorner, sizeof(out->corner));
+void gp0ScenePicture(SceneArea picture) { gp.scenePicture = picture; }
+
+void gp0SceneSpan(SceneDepths* all, SceneSpan* picture) {
+    *all = gp.sceneDepths;
+    *picture = gp.sceneSpan;
 }
 
 int gp0SceneRects(VRect* narrow, VRect* wide, int inset[2]) {
@@ -1155,6 +1168,7 @@ static void triangleReads(ReadSet* reads, const PVertex* a, const PVertex* b, co
                           uint32_t tpage, uint32_t clut, int* uv);
 static void recordPolygon(const PVertex* v, int count, uint32_t mode, uint32_t tex,
                           const GtePrecise* projected, unsigned piece) {
+    scenePolygon(v, count, mode, tex); /* every polygon comes by here whole, recorded or not */
     if (!interpolationRecording(gp.wide) || interpolationCaptureSample() || gp.poseSkip) return;
     if (gp.pkt && ((gp.pkt->geometry == PC_GEOMETRY_ONLY && !gvkHiScale()) ||
                    (gp.pkt->geometry == PC_GEOMETRY_HIDE && gvkHiScale() && hiresPrecision()))) return;
@@ -3102,6 +3116,11 @@ static int edgeTooLong(const PVertex* a, const PVertex* b) {
     return dx >= 1024 || dx <= -1024 || dy >= 512 || dy <= -512;
 }
 
+/* A quad's two triangles start at vertices 0 and 1. */
+static int triangleTooLarge(const PVertex* v) {
+    return edgeTooLong(&v[0], &v[1]) || edgeTooLong(&v[1], &v[2]) || edgeTooLong(&v[2], &v[0]);
+}
+
 /*
  * The extension rule (wide pass): a polygon from edge to edge of the draw
  * area (a fade, a flash, a clear, a band of sky) reaches the margins too.
@@ -3649,9 +3668,8 @@ static void polygon(void) {
         v[k].x = sext11(raw_[k]);
         v[k].y = sext11(raw_[k] >> 16);
     }
-    int firstInvalid = edgeTooLong(&v[0], &v[1]) || edgeTooLong(&v[1], &v[2]) || edgeTooLong(&v[2], &v[0]);
-    int secondInvalid = quad && (edgeTooLong(&v[1], &v[2]) || edgeTooLong(&v[1], &v[3]) ||
-                                 edgeTooLong(&v[3], &v[2]));
+    int firstInvalid = triangleTooLarge(v);
+    int secondInvalid = quad && triangleTooLarge(v + 1);
     int allInvalid = firstInvalid && (!quad || secondInvalid);
     int oversized = (firstInvalid || secondInvalid) && wideOversizedWanted(v, n);
     if (allInvalid && !oversized) return;
@@ -4461,12 +4479,13 @@ int ps1timeGpuOn;
 
 /* A triangle's area inside the drawing area (Sutherland-Hodgman, then the
  * shoelace formula), in pixels. */
-static double clippedTriangle(const double* x, const double* y) {
+static double clippedTriangle(const PVertex* v) {
+    if (triangleTooLarge(v)) return 0;
     double px[12], py[12], qx[12], qy[12];
     int n = 3;
     for (int k = 0; k < 3; k++) {
-        px[k] = x[k];
-        py[k] = y[k];
+        px[k] = v[k].x + gp.offX;
+        py[k] = v[k].y + gp.offY;
     }
     const double lim[4] = {gp.clipX0, gp.clipX1 + 1.0, gp.clipY0, gp.clipY1 + 1.0};
     for (int edge = 0; edge < 4 && n > 0; edge++) {
@@ -4546,14 +4565,14 @@ static void ps1timeCommand(uint32_t op) {
     if (op >= 0x20 && op < 0x40) {
         int gouraud = (op & 0x10) != 0, quad = (op & 0x08) != 0, textured = (op & 0x04) != 0;
         int n = quad ? 4 : 3, i = 1;
-        double x[4], y[4];
+        PVertex v[4];
         uint32_t tpage = 0;
         for (int k = 0; k < n; k++) {
             if (k > 0 && gouraud) {
                 i++; /* the vertex's colour */
             }
-            x[k] = sext11(c[i]) + gp.offX;
-            y[k] = sext11(c[i] >> 16) + gp.offY;
+            v[k].x = sext11(c[i]);
+            v[k].y = sext11(c[i] >> 16);
             i++;
             if (textured) {
                 if (k == 1) {
@@ -4562,9 +4581,9 @@ static void ps1timeCommand(uint32_t op) {
                 i++;
             }
         }
-        double pixels = clippedTriangle(x, y);
+        double pixels = clippedTriangle(v);
         if (quad) {
-            pixels += clippedTriangle(x + 1, y + 1);
+            pixels += clippedTriangle(v + 1);
         }
         int depth = (int)((tpage >> 7) & 3);
         int kind = !textured ? (gouraud ? PT_POLY_GOURAUD : PT_POLY_FLAT)

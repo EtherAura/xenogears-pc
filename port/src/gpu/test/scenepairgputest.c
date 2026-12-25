@@ -1,8 +1,15 @@
 /* Compare the two display copies with independent draws, lighting, depth
  * of field and particles. Read the complete words, including coverage,
  * mask and the pixels just outside the inset. */
+#include <math.h>
+
+#include "common.h"
+#include "psyq.h"
+#include "pc_interpolation.h"
 #include "gpu/vk_internal.h"
+#include "gpu/interpolation.h"
 #include "system/env.h"
+#include "system/speedup.h"
 #include "test/env.h"
 static int checks;
 #include "test/check.h"
@@ -310,6 +317,197 @@ static int moveUp(void) {
     return 0;
 }
 
+/* A painted view scaled up at its scene's end (scene.c coverPainting): four
+ * flat colours in the middle of a frame of the wide target, the scale, then a
+ * box drawn over them. The target round the frame holds other pictures. */
+enum { COVER_X = 8, COVER_Y = 5, COVER_W = 64, COVER_H = 40, COVER_HIDDEN = 4, COVER_TW = 88, COVER_TH = 56, COVER_N = 4 };
+enum { PAINT_X0 = 12, PAINT_X1 = 52, PAINT_Y0 = 8, PAINT_Y1 = 28, BOX_X0 = 4, BOX_X1 = 21, BOX_Y0 = 2, BOX_Y1 = 11 };
+typedef struct {
+    uint32_t hi[COVER_TW * COVER_TH * COVER_N * COVER_N];
+    uint16_t native[COVER_TW * COVER_TH];
+} CoverPicture;
+
+/* The painting at a point of the frame (its middle is at 32, 18): 15-bit words, black round it. */
+static uint16_t painting(float x, float y) {
+    if (x < PAINT_X0 || x >= PAINT_X1 || y < PAINT_Y0 || y >= PAINT_Y1) return 0;
+    return x < 32 ? (y < 18 ? 0x001F : 0x03E0) : (y < 18 ? 0x7C1F : 0x03FF);
+}
+
+static uint32_t expand(uint16_t c) {
+    return ((c & 31u) * 255u / 31u) | ((c >> 5 & 31u) * 255u / 31u) << 8 | ((c >> 10 & 31u) * 255u / 31u) << 16;
+}
+
+static void coverSquare(int x0, int y0, int x1, int y1, uint32_t rgb) {
+    HiVertex v[6];
+    for (int i = 0; i < 6; i++) {
+        v[i] = (HiVertex){
+            .x = COVER_X + ((i & 1) ? x1 : x0), .y = COVER_Y + (i == 2 || i >= 4 ? y1 : y0), .w = 1, .z = 100,
+            .r = rgb & 255, .g = rgb >> 8 & 255, .b = rgb >> 16 & 255, .mode = DRAW_SURFACE | DRAW_PRECISE,
+            .clipMin = COVER_X | COVER_Y << 16, .clipMax = (COVER_X + COVER_W - 1) | (COVER_Y + COVER_H - 1) << 16
+        };
+    }
+    gvkHiDrawWide(v, 6);
+}
+
+static int coverRender(int n, const SceneCover* cover, const SceneParams* effects, int box, CoverPicture* out) {
+    static uint16_t words[COVER_TW * COVER_TH];
+    VRect narrow = {0, 0, COVER_W - 17, COVER_H - 1};
+    VRect wide = {COVER_X, COVER_Y, COVER_X + COVER_W - 1, COVER_Y + COVER_H - 1};
+    for (int y = 0; y < COVER_TH; y++) for (int x = 0; x < COVER_TW; x++) {
+        int fx = x - COVER_X, fy = y - COVER_Y, in = fx >= 0 && fy >= 0 && fx < COVER_W && fy < COVER_H;
+        words[y * COVER_TW + x] = in ? painting(fx, fy) : (uint16_t)((y * COVER_TW + x) * 49157u);
+    }
+    gvkUploadWide((VRect){0, 0, COVER_TW - 1, COVER_TH - 1}, words, COVER_TW);
+    CHECK(gvkSceneBegin(narrow, &wide, 8, 0));
+    CHECK(vk.scene.targets == 2);
+    /* One part drawn by the scene itself, still pending when it ends. */
+    coverSquare(PAINT_X0, PAINT_Y0, 32, 18, expand(painting(PAINT_X0, PAINT_Y0)));
+    gvkSceneEnd(effects);
+    if (cover) CHECK(gvkSceneCover(cover));
+    if (box) coverSquare(BOX_X0, BOX_Y0, BOX_X1, BOX_Y1, 0xFF0000u);
+    memset(out, 0, sizeof(*out)); /* a smaller scale fills less of it than the one before */
+    CHECK(gvkHiRead(1, out->hi, 0, 0, COVER_TW * n, COVER_TH * n));
+    gvkReadWide(out->native, 0, 0, COVER_TW, COVER_TH);
+    return 0;
+}
+
+/* Whether a pixel lies beside an edge of the painting's colours, where the scale mixes two of them. */
+static int coverEdge(float x, float y, float by) {
+    const float ex[3] = {PAINT_X0, 32, PAINT_X1}, ey[3] = {PAINT_Y0, 18, PAINT_Y1};
+    for (int i = 0; i < 3; i++) if (fabsf(x - ex[i]) <= by || fabsf(y - ey[i]) <= by) return 1;
+    return 0;
+}
+
+static int coverScene(int n, int color) {
+    static CoverPicture plain, one, scaled, boxed, middle;
+    const float zoom = 1.25f;
+    const SceneParams none = {0};
+    hiresSetColor(color);
+    hiresSetUpscale(n);
+    CHECK(gvkHiConfigure(n, color) == n);
+    CHECK(coverRender(n, NULL, NULL, 0, &plain) == 0);
+    /* No painted view and a scale of 1 leave every word as it was. */
+    CHECK(coverRender(n, &(SceneCover){0, 0, COVER_HIDDEN}, NULL, 0, &one) == 0);
+    CHECK(!memcmp(&plain, &one, sizeof(plain)));
+    CHECK(coverRender(n, &(SceneCover){1, 0, COVER_HIDDEN}, NULL, 0, &one) == 0);
+    CHECK(!memcmp(&plain, &one, sizeof(plain)));
+    /* The scale does not ask which effects are on. */
+    CHECK(coverRender(n, &(SceneCover){zoom, 0, COVER_HIDDEN}, NULL, 1, &boxed) == 0);
+    CHECK(coverRender(n, &(SceneCover){zoom, 0, COVER_HIDDEN}, &none, 1, &scaled) == 0);
+    CHECK(!memcmp(&boxed, &scaled, sizeof(boxed)));
+    CHECK(coverRender(n, &(SceneCover){zoom, 0, COVER_HIDDEN}, NULL, 0, &scaled) == 0);
+    /* The 40 columns in the middle shown, black beside them. */
+    CHECK(coverRender(n, &(SceneCover){zoom, 20, COVER_HIDDEN}, NULL, 0, &middle) == 0);
+    int sure = 0;
+    for (int py = 0; py < COVER_TH * n; py++) for (int px = 0; px < COVER_TW * n; px++) {
+        int at = py * COVER_TW * n + px;
+        float x = ((float)px + 0.5f) / (float)n - COVER_X, y = ((float)py + 0.5f) / (float)n - COVER_Y;
+        if (x < 0 || y < 0 || x > COVER_W || y > COVER_H) {
+            CHECK(boxed.hi[at] == plain.hi[at] && scaled.hi[at] == plain.hi[at] && middle.hi[at] == plain.hi[at]);
+            continue;
+        }
+        if (x > BOX_X0 && x < BOX_X1 && y > BOX_Y0 && y < BOX_Y1) CHECK((boxed.hi[at] & 0xFFFFFFu) == 0xFF0000u);
+        else CHECK(boxed.hi[at] == scaled.hi[at]);
+        CHECK(middle.hi[at] == (x > 12 && x < 52 ? scaled.hi[at] : 0));
+        float sx = 32 + (x - 32) / zoom, sy = 18 + (y - 18) / zoom;
+        if (coverEdge(sx, sy, 1.01f / (float)n)) continue;
+        CHECK((scaled.hi[at] & 0xFFFFFFu) == expand(painting(sx, sy)));
+        sure++;
+    }
+    CHECK(sure > COVER_W * COVER_H * n * n / 2);
+    /* The 1x target, which a saved state keeps: the same scale, whole words. */
+    for (int y = 0; y < COVER_TH; y++) for (int x = 0; x < COVER_TW; x++) {
+        int at = y * COVER_TW + x, fx = x - COVER_X, fy = y - COVER_Y;
+        if (fx < 0 || fy < 0 || fx >= COVER_W || fy >= COVER_H) {
+            CHECK(scaled.native[at] == plain.native[at] && middle.native[at] == plain.native[at]);
+            continue;
+        }
+        CHECK(middle.native[at] == (fx >= 12 && fx < 52 ? scaled.native[at] : 0));
+        float sx = 32 + ((float)fx + 0.5f - 32) / zoom, sy = 18 + ((float)fy + 0.5f - 18) / zoom;
+        if (!coverEdge(sx, sy, 0.01f)) CHECK(scaled.native[at] == painting(sx, sy));
+    }
+    return 0;
+}
+
+/* A frame of a painted view for smooth motion: a red square, the scene's end
+ * with its scale, then a blue box of the interface. */
+static void coverFrame(int x, float zoom) {
+    static int owner;
+    static POLY_F4 scene, box;
+    SceneCover cover = {zoom, 0, 0};
+    RECT r = {0, 0, 320, 224};
+    pcInterpolationFrameBegin(8, 0, 0, 320, 224);
+    ClearImage(&r, 0, 0, 0);
+    SetPolyF4(&scene);
+    setRGB0(&scene, 248, 0, 0);
+    setXYWH(&scene, x, 40, 20, 20);
+    pcInterpolationObject(&owner, &scene);
+    pcInterpolationModel(&scene);
+    pcInterpolationPrim(&scene);
+    DrawPrim(&scene);
+    pcInterpolationObject(NULL, NULL);
+    interpolationSceneEnd(NULL);
+    interpolationSceneCover(&cover, (VRect){0, 0, 319, 223});
+    SetPolyF4(&box);
+    setRGB0(&box, 0, 0, 248);
+    setXYWH(&box, 150, 10, 20, 10);
+    DrawPrim(&box);
+    pcInterpolationFrameEnd();
+    interpolationPacketsDone();
+}
+
+/* The picture between two such frames has the scale between theirs, about the
+ * frame's middle, and the box where it was drawn. */
+enum { BETWEEN_AT = 60100, BETWEEN_N = 2 };
+static int coverBetween(const char* directory) {
+    static const struct { int x, y, red, blue; } points[] = {
+        /* The square, at 105 to 125 and 40 to 60, scaled by 1.3: 88.5 to 114.5 and 18.4 to 44.4. */
+        {90, 20, 1, 0}, {100, 30, 1, 0}, {113, 43, 1, 0}, {87, 30, 0, 0}, {116, 30, 0, 0}, {100, 17, 0, 0}, {115, 55, 0, 0},
+        {151, 11, 0, 1}, {168, 18, 0, 1}, {148, 15, 0, 0}, {171, 15, 0, 0}, {160, 8, 0, 0}, {160, 21, 0, 0}
+    };
+    GpuDisplay display = {.w = 320, .h = 224, .enabled = 1};
+    DRAWENV env;
+    char path[1200];
+    int before, after;
+    double alpha;
+    testSetEnv("XG_SPEEDUP", "1");
+    speedupRefresh();
+    CHECK(presentSetAspectText("1:1"));
+    presentSetExpandedVertical(0);
+    hiresSetColor(HIRES_COLOR_TRUE);
+    hiresSetUpscale(BETWEEN_N);
+    CHECK(gvkHiConfigure(BETWEEN_N, HIRES_COLOR_TRUE) == BETWEEN_N);
+    interpolationSetEnabled(1);
+    SetDefDrawEnv(&env, 0, 0, 320, 224);
+    PutDrawEnv(&env);
+    coverFrame(100, 1.2f);
+    coverFrame(100, 1.2f);
+    gvkPresent(&display, BETWEEN_AT);
+    coverFrame(110, 1.4f);
+    gvkPresent(&display, BETWEEN_AT + 2);
+    CHECK(interpolationPicture(&display, BETWEEN_AT + 3, &before, &after, &alpha) && alpha == 0.5);
+    gvkPresent(&display, BETWEEN_AT + 3);
+    snprintf(path, sizeof(path), "%spresent_%06d.png", directory, BETWEEN_AT + 3);
+    SDL_Surface* picture = SDL_LoadPNG(path);
+    for (int i = 0; i < 4; i++) {
+        snprintf(path, sizeof(path), "%spresent_%06d.png", directory, BETWEEN_AT + i);
+        SDL_RemovePath(path);
+    }
+    CHECK(picture && picture->w >= 320 && picture->h >= 224);
+    /* The frame fitted into the picture, in its middle. */
+    float fit = fminf((float)picture->w / 320.0f, (float)picture->h / 224.0f);
+    float left = 0.5f * ((float)picture->w - 320.0f * fit), top = 0.5f * ((float)picture->h - 224.0f * fit);
+    for (size_t i = 0; i < sizeof(points) / sizeof(points[0]); i++) {
+        Uint8 r, g, b, a;
+        int px = (int)(left + ((float)points[i].x + 0.5f) * fit), py = (int)(top + ((float)points[i].y + 0.5f) * fit);
+        CHECK(SDL_ReadSurfacePixel(picture, px, py, &r, &g, &b, &a));
+        CHECK((r > 200) == points[i].red && (b > 200) == points[i].blue && g < 8);
+    }
+    SDL_DestroySurface(picture);
+    interpolationSetEnabled(0);
+    return 0;
+}
+
 /* At 2x the lighting and blur share an extent. Take the smaller layers
  * first and check that neither can borrow the integer depth images. */
 static int preparedSceneLayers(void) {
@@ -454,6 +652,13 @@ int main(void) {
 #ifndef __ANDROID__
     CHECK(SDL_Init(SDL_INIT_VIDEO));
 #endif
+    /* coverBetween's pictures, beside the test and removed by it. */
+    const char* directory = SDL_GetBasePath();
+    CHECK(directory);
+    testSetEnv("XG_DUMP_PRESENT", directory);
+    testSetEnv("XG_DUMP_RANGE", "60100-60103");
+    testSetEnv("XG_SCALE", "fit");
+    testSetEnv("XG_PRESENT_FILTER", "nearest");
     CHECK(gpuInit(NULL));
     gvkWideTouch(639);
     CHECK(sceneMakeNow(1));
@@ -481,7 +686,12 @@ int main(void) {
     CHECK(vk.scene.lightPair != VK_NULL_HANDLE);
     CHECK(vk.scene.lightClearPair != VK_NULL_HANDLE);
     CHECK(vk.scene.lightDustPair != VK_NULL_HANDLE);
+    /* Before the first blur makes its images, then with them. */
+    CHECK(coverScene(2, HIRES_COLOR_TRUE) == 0);
     CHECK(compare(4, HIRES_COLOR_TRUE, MARGIN) == 0);
+    CHECK(coverScene(4, HIRES_COLOR_TRUE) == 0);
+    CHECK(coverScene(2, HIRES_COLOR_DITHER_1X) == 0);
+    CHECK(coverScene(4, HIRES_COLOR_DITHER_HI) == 0);
     /* Six source pixels are three whole dust groups at 4x, but shift
      * the 1x dither pattern by half its period. */
     CHECK(compare(4, HIRES_COLOR_DITHER_1X, MARGIN - 2) == 0);
@@ -496,6 +706,7 @@ int main(void) {
     CHECK(moveUp() == 0);
     /* The 12x VRAM images need a device with enough memory and extent. */
     if (envTestFlag("XG_TEST_SCENE_12X")) CHECK(compare(12, HIRES_COLOR_TRUE, MARGIN) == 0);
+    CHECK(coverBetween(directory) == 0);
     gpuShutdown();
     SDL_Quit();
     printf("scenepairgputest: %d checks passed\n", checks);

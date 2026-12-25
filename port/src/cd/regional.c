@@ -101,13 +101,22 @@ void regionalInit(void) {
         if (p && *p) snprintf(sources[i].path,sizeof sources[i].path,"%s",p);
     }
 }
-/* With no japanese_disc<n>, the Japanese disc beside the game's (its folder,
+/* Until the disc's image is tried, japanese_disc<n> as it is now: the setup
+ * screen saves it after regionalInit. It wins over a disc found beside the
+ * game's; one tried keeps its path until the next launch.
+ * With no japanese_disc<n>, the Japanese disc beside the game's (its folder,
  * the one above and the folders in that), never a path of the build tree:
  * an executable built in another checkout would look in that one. Searched
  * once the drive has an image, and only once. */
 static const char* sourcePath(int disc) {
     regionalInit();
     Source* s=&sources[disc-1];
+    const char* set=s->attempted ? NULL : settingsGet(sourceKey(disc));
+    /* Compared as far as path holds it: a longer setting is not a new one on every call. */
+    if (set && *set && strncmp(s->path,set,sizeof s->path-1)) {
+        snprintf(s->path,sizeof s->path,"%s",set);
+        s->found=0; s->status[0]='\0';
+    }
     const char* image=cdSwapPath(0);
     if (!s->path[0] && !s->searched && image && *image) {
         s->searched=1;

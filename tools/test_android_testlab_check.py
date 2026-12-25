@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import struct
 import subprocess
 import sys
 import tempfile
@@ -97,10 +98,15 @@ class Parsing(unittest.TestCase):
         base = "gs://test-lab-abc/xg-testlab-1/"
         listing = [base + "stallion-36-en-landscape/logcat",
                    base + "stallion-36-en-landscape/artifacts/data/local/tmp/xgcheck/shown.raw",
-                   base + "b0q-36-en-landscape/logcat",
-                   base + "b0qksx-36-en-landscape/logcat"]  # another model whose name starts the same
-        found = lab.device_folders(listing, [("stallion", "36"), ("b0q", "36"), ("a23xq", "34")])
-        self.assertEqual(found, {"stallion": base + "stallion-36-en-landscape/", "b0q": base + "b0q-36-en-landscape/"})
+                   base + "stallion-35-en-landscape/logcat",
+                   base + "b0qksx-36-en-landscape/logcat",  # another model whose name starts the same
+                   base + "b0q-36-en-landscape/logcat"]
+        devices = [("stallion", "35"), ("stallion", "36"), ("b0q", "36"), ("a23xq", "34")]
+        self.assertEqual(lab.device_folders(listing, devices), {
+            ("stallion", "35"): base + "stallion-35-en-landscape/",
+            ("stallion", "36"): base + "stallion-36-en-landscape/",
+            ("b0q", "36"): base + "b0q-36-en-landscape/",
+        })
 
 
 class Judgement(unittest.TestCase):
@@ -210,6 +216,7 @@ def scenario(number: int, robust: str, outcomes: dict[str, str], finish: bool = 
 class GpuTests(unittest.TestCase):
     OFF = "off (XG_VK_ROBUST=0)"
     ON = "as the game sets it"
+    PASSED = {"gputest": "exit 0", "transitiontest": "exit 0"}
 
     def test_startup_gpu_and_crash_build(self):
         log = "\n".join([
@@ -320,17 +327,14 @@ class GpuTests(unittest.TestCase):
                     self.assertEqual(cmd[cmd.index("--type") + 1], "game-loop")
                     self.assertEqual(cmd[cmd.index("--scenario-numbers") + 1], numbers)
 
-    def test_read_existing_results_without_submitting(self):
+    def check_results(self, flag, lines, expected):
         url = "gs://bucket/run/"
-        log = "\n".join([gl("Android build ABC.123"), gl("gputest: vulkan: device 0: Mali-G715, Vulkan 1.3"),
-                         gl("gputest: vulkan: driver 0x00001234 for Mali-G715")]
-                        + scenario(1, self.OFF, {"gputest": "exit 0"}) + scenario(2, self.ON, {"gputest": "exit 0"}))
 
         def storage(cmd, timeout):
             if cmd[1:3] == ["storage", "ls"]:
                 return subprocess.CompletedProcess(cmd, 0, url + "stallion-36-en-landscape/logcat\n", "")
             self.assertEqual(cmd[1:3], ["storage", "cp"])
-            Path(cmd[-1]).write_text(log)
+            Path(cmd[-1]).write_text("\n".join(lines))
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
         with tempfile.TemporaryDirectory() as root:
@@ -339,26 +343,101 @@ class GpuTests(unittest.TestCase):
                 z.writestr("lib/arm64-v8a/libxgtest_gputest.so", b"")
                 z.writestr("lib/arm64-v8a/libxgtest_transitiontest.so", b"")
 
-            def check(flag, expected):
-                args = ["check", "--apk", str(apk), flag, "--work", root, "--results", url]
-                with mock.patch.object(sys, "argv", args), mock.patch.object(asc, "launcher_of", return_value=(PKG, "")), \
-                        mock.patch.object(lab, "gcloud", return_value="gcloud"), mock.patch.object(lab, "run", storage), \
-                        mock.patch.object(asc, "say"), mock.patch.object(lab, "submit") as submit:
-                    self.assertEqual(lab.main(), 1 if expected else 0)
-                    submit.assert_not_called()
-                report = json.loads((Path(root) / "report.json").read_text())["stallion"]
-                self.assertEqual(report["problems"], expected)
-                return report
+            args = ["check", "--apk", str(apk), flag, "--work", root, "--results", url]
+            with mock.patch.object(sys, "argv", args), mock.patch.object(asc, "launcher_of", return_value=(PKG, "")), \
+                    mock.patch.object(lab, "gcloud", return_value="gcloud"), mock.patch.object(lab, "run", storage), \
+                    mock.patch.object(subprocess, "run", side_effect=AssertionError("unexpected subprocess")), \
+                    mock.patch.object(asc, "say") as say, mock.patch.object(lab, "submit") as submit:
+                self.assertEqual(lab.main(), 1 if expected else 0)
+                submit.assert_not_called()
+            report = json.loads((Path(root) / "report.json").read_text())["stallion"]
+            self.assertEqual(report["problems"], expected)
+            return report, [call.args[0] for call in say.call_args_list]
 
-            missing = [f"scenario {n} missing results for transitiontest" for n in (1, 2)]
-            report = check("--gpu-tests", missing)
-            self.assertEqual(report["vulkan_version"], "1.3")
-            self.assertEqual(report["driver_version"], "0x00001234")
-            self.assertEqual(report["android_build"], "ABC.123")
-            check("--gpu-defaults", ["scenario 2 missing results for transitiontest"])
-            log = "\n".join(scenario(2, self.ON, {"gputest": "exit 0", "transitiontest": "exit 0"}))
-            check("--gpu-defaults", [])
-            check("--gpu-tests", ["scenario 1 never started"])
+    def test_read_existing_results_without_submitting(self):
+        lines = ([gl("Android build ABC.123"), gl("gputest: vulkan: device 0: Mali-G715, Vulkan 1.3"),
+                  gl("gputest: vulkan: driver 0x00001234 for Mali-G715")]
+                 + scenario(1, self.OFF, {"gputest": "exit 0"}) + scenario(2, self.ON, {"gputest": "exit 0"}))
+        missing = [f"scenario {n} missing results for transitiontest" for n in (1, 2)]
+        report, _ = self.check_results("--gpu-tests", lines, missing)
+        self.assertEqual(report["vulkan_version"], "1.3")
+        self.assertEqual(report["driver_version"], "0x00001234")
+        self.assertEqual(report["android_build"], "ABC.123")
+        self.check_results("--gpu-defaults", lines, ["scenario 2 missing results for transitiontest"])
+        lines = scenario(2, self.ON, self.PASSED)
+        self.check_results("--gpu-defaults", lines, [])
+        self.check_results("--gpu-tests", lines, ["scenario 1 never started"])
+
+    def test_distinct_scenarios(self):
+        lines = scenario(1, self.OFF, self.PASSED) + scenario(2, self.ON, self.PASSED)
+        report, _ = self.check_results("--gpu-tests", lines, [])
+        self.assertEqual(report["scenarios"], {
+            str(n): {"robust": robust, "tests": self.PASSED, "tails": {}, "done": True, "lost": False,
+                     "summary": {"passed": 2, "failed": 0}} for n, robust in ((1, self.OFF), (2, self.ON))})
+
+    def test_failure_then_pass(self):
+        failed = scenario(2, self.ON, dict(self.PASSED, gputest="exit 1"), extra=["gputest: wrong pixel"])
+        passed = scenario(2, self.ON, self.PASSED)
+        report, messages = self.check_results("--gpu-defaults", failed + passed, [
+            "scenario 2 was repeated",
+            f"scenario 2 (robust access {self.ON}): failed gputest (exit 1)",
+        ])
+        sc = report["scenarios"]["2"]
+        self.assertEqual(sc["tests"]["gputest"], "exit 1")
+        self.assertIn("wrong pixel", sc["tails"]["gputest"])
+        self.assertEqual(sc["repeats"][0]["tails"], {})
+        self.assertIn("  scenario 2 gputest: " + " | ".join(sc["tails"]["gputest"]), messages)
+
+    def test_repeated_passes(self):
+        passed = scenario(2, self.ON, self.PASSED)
+        off = scenario(1, self.OFF, {"gputest": "exit 1"}, extra=["gputest: unrequested"])
+        _, messages = self.check_results("--gpu-defaults", passed + off + passed, ["scenario 2 was repeated"])
+        self.assertFalse(any("unrequested" in msg for msg in messages))
+
+    def test_unfinished_then_pass(self):
+        lines = scenario(2, self.ON, self.PASSED, finish=False) + scenario(2, self.ON, self.PASSED)
+        self.check_results("--gpu-defaults", lines, [
+            "scenario 2 was repeated",
+            "scenario 2 did not finish (Test Lab's timeout, or the activity ended)",
+        ])
+
+    def test_new_start_after_completion(self):
+        lines = scenario(2, self.ON, self.PASSED) + scenario(2, self.ON, {}, finish=False)
+        self.check_results("--gpu-defaults", lines, [
+            "scenario 2 was repeated",
+            "scenario 2 ran no test (an APK without --gpu-tests?)",
+            "scenario 2 did not finish (Test Lab's timeout, or the activity ended)",
+        ])
+
+    def test_conflicting_program_results(self):
+        for first, second in (("exit 1", "exit 0"), ("exit 0", "exit 1")):
+            with self.subTest(first=first):
+                lines = scenario(2, self.ON, dict(self.PASSED, gputest=second),
+                                 extra=["gputest: first output", f"gputest: {first} (1.0 s)", "gputest: second output"])
+                problems = [f"scenario 2: conflicting results for gputest ({first}, {second})",
+                            f"scenario 2 (robust access {self.ON}): failed gputest (exit 1)"]
+                if second == "exit 0":
+                    problems.append("scenario 2 summary disagrees with the logged test results")
+                report, _ = self.check_results("--gpu-defaults", lines, problems)
+                sc = report["scenarios"]["2"]
+                self.assertEqual(sc["tests"]["gputest"], "exit 1")
+                tail = sc["tails"]["gputest"]
+                self.assertEqual("first output" in tail, first == "exit 1")
+                self.assertEqual("second output" in tail, second == "exit 1")
+
+    def test_repeats_and_robust_off_alone(self):
+        off = scenario(1, self.OFF, {"gputest": "exit 1"})
+        failed = scenario(2, self.ON, {"gputest": "exit 1"}, extra=[f"gputest: vulkan: {lab.LOST}"])
+        passed = scenario(2, self.ON, {"gputest": "exit 0"})
+        for attempts in (failed + passed, passed + failed):
+            scs = lab.gpu_tests("\n".join(off + attempts))
+            self.assertEqual(lab.judge_gpu_tests(scs), [
+                f"scenario 1 (robust access {self.OFF}): failed gputest (exit 1)",
+                "scenario 2 was repeated",
+                f"scenario 2 (robust access {self.ON}): failed gputest (exit 1)",
+                "scenario 2: the graphics device was lost",
+            ])
+        self.assertEqual(lab.judge_gpu_tests(lab.gpu_tests("\n".join(off + off + passed)), (2,)), [])
 
     def test_robust_off_alone(self):
         log = "\n".join(scenario(1, self.OFF, {"gputest": "exit 1"}, extra=["gputest: line 352: direct()"])
@@ -406,6 +485,220 @@ class GpuTests(unittest.TestCase):
                         + scenario(1, self.OFF, {"gputest": "timed out after 900 s"}))
         scs = lab.gpu_tests(log)
         self.assertEqual(scs[1]["tests"], {"gputest": "timed out after 900 s"})
+
+
+class Results(unittest.TestCase):
+    def check_levels(self, logs, problems, *, gpu=False):
+        url = "gs://bucket/run/"
+        files = {}
+        for version, log in logs.items():
+            prefix = f"{url}stallion-{version}-en-landscape/"
+            files[prefix + "logcat"] = log.encode()
+            if not gpu:
+                # Two RGBA pixels, one lit on API 35 and both lit on API 36.
+                raw = struct.pack("<4I", 2, 1, 1, 0) + b"\xff" * 4
+                raw += b"\0" * 4 if version == "35" else b"\xff" * 4
+                for shot in lab.SHOTS:
+                    files[prefix + "artifacts" + lab.PULL_DIR + "/" + shot] = raw
+
+        def storage(cmd, timeout):
+            if cmd[1:3] == ["storage", "ls"]:
+                return subprocess.CompletedProcess(cmd, 0, "\n".join(files), "")
+            self.assertEqual(cmd[1:3], ["storage", "cp"])
+            source, dest = cmd[-2:]
+            copied.append(source)
+            self.assertEqual(Path(dest).parent.name, source.removeprefix(url).split("/")[0])
+            Path(dest).write_bytes(files[source])
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        for order in (("35", "36"), ("36", "35")):
+            with self.subTest(order=order), tempfile.TemporaryDirectory() as root:
+                apk = Path(root) / "test.apk"
+                with zipfile.ZipFile(apk, "w") as z:
+                    z.writestr("lib/arm64-v8a/libxgtest_gputest.so", b"")
+                args = ["check", "--apk", str(apk), "--work", root, "--results", url]
+                if gpu:
+                    args.append("--gpu-defaults")
+                for version in order:
+                    args += ["--device", f"stallion,{version}"]
+                copied = []
+                with mock.patch.object(sys, "argv", args), mock.patch.object(asc, "launcher_of", return_value=(PKG, "")), \
+                        mock.patch.object(lab, "gcloud", return_value="gcloud"), mock.patch.object(lab, "run", storage), \
+                        mock.patch.object(subprocess, "run", side_effect=AssertionError("unexpected subprocess")), \
+                        mock.patch.object(asc, "png_of", return_value=None), mock.patch.object(asc, "say") as say:
+                    self.assertEqual(lab.main(), 1 if problems else 0)
+                self.assertCountEqual(copied, files)
+                report = json.loads((Path(root) / "report.json").read_text())
+                self.assertEqual(set(report), {"stallion,35", "stallion,36"})
+                for version in order:
+                    record = report[f"stallion,{version}"]
+                    self.assertEqual(record["version"], version)
+                    self.assertEqual(record["problems"], problems.get(version, []))
+                    if not gpu and version in logs:
+                        self.assertEqual(record["lit"], [0.5 if version == "35" else 1.0] * len(lab.SHOTS))
+                messages = [call.args[0] for call in say.call_args_list]
+                for version in problems:
+                    phone = f"stallion (API {version})"
+                    self.assertTrue(any(msg.startswith(f"FAIL {phone}:") for msg in messages), messages)
+                    self.assertIn(f"1 failed: {phone}", messages[-1])
+
+    def test_first_start_by_api(self):
+        lost = GOOD + "\n" + line(1748, "xenogears", lab.LOST)
+        self.check_levels({"35": lost, "36": GOOD}, {"35": [lab.LOST]})
+
+    def test_gpu_by_api(self):
+        logs = {v: "\n".join(scenario(2, GpuTests.ON, {"gputest": outcome}))
+                for v, outcome in (("35", "exit 0"), ("36", "exit 1"))}
+        self.check_levels(logs, {"36": [f"scenario 2 (robust access {GpuTests.ON}): failed gputest (exit 1)"]}, gpu=True)
+
+    def test_missing_api(self):
+        self.check_levels({"36": GOOD}, {"35": ["no results"]})
+
+    def test_both_levels_pass(self):
+        self.check_levels({"35": GOOD, "36": GOOD}, {})
+
+
+class Collection(unittest.TestCase):
+    URL = "gs://bucket/run/"
+    PREFIX = URL + "stallion-36-en-landscape/"
+    LOG = PREFIX + "logcat"
+    SHOT = PREFIX + "artifacts" + lab.PULL_DIR + "/" + lab.SHOTS[-1]
+
+    def setUp(self):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.work = Path(root.name)
+        self.apk = self.work / "test.apk"
+        with zipfile.ZipFile(self.apk, "w") as z:
+            z.writestr("lib/arm64-v8a/libxgtest_transitiontest.so", b"")
+        self.results = ["--results", self.URL]
+        self.devices = ["stallion,36"]
+        self.files = {}
+        self.add_files(self.PREFIX)
+
+    def add_files(self, prefix, log=GOOD):
+        self.files[prefix + "logcat"] = log.encode()
+        raw = struct.pack("<4I", 1, 1, 1, 0) + b"\xff" * 4
+        for shot in lab.SHOTS:
+            self.files[prefix + "artifacts" + lab.PULL_DIR + "/" + shot] = raw
+
+    def check(self, status, target=None, result=None, mode=None):
+        def storage(cmd, timeout):
+            if cmd[1:3] == ["storage", "ls"]:
+                self.assertEqual(cmd[3:], ["-r", self.URL])
+                if target != self.URL:
+                    return subprocess.CompletedProcess(cmd, 0, "\n".join(self.files), "")
+            else:
+                self.assertEqual(cmd[1:3], ["storage", "cp"])
+                source, dest = cmd[-2:]
+                self.assertIn(source, self.files)
+                if source != target:
+                    Path(dest).write_bytes(self.files[source])
+                    return subprocess.CompletedProcess(cmd, 0, "", "")
+                if isinstance(result, subprocess.CompletedProcess) and result.returncode:
+                    Path(dest).write_bytes(b"partial")
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        args = ["check", "--apk", str(self.apk), "--work", str(self.work), *self.results]
+        for device in self.devices:
+            args += ["--device", device]
+        if mode:
+            args.append(mode)
+        with mock.patch.object(sys, "argv", args), mock.patch.object(asc, "launcher_of", return_value=(PKG, "")), \
+                mock.patch.object(lab, "gcloud", return_value="gcloud"), mock.patch.object(lab, "run", storage), \
+                mock.patch.object(subprocess, "run", side_effect=AssertionError("unexpected subprocess")), \
+                mock.patch.object(asc, "png_of", return_value=None), mock.patch.object(asc, "say") as say:
+            self.assertEqual(lab.main(), status)
+        messages = "\n".join(call.args[0] for call in say.call_args_list)
+        return json.loads((self.work / "report.json").read_text()), messages
+
+    def test_failed_listing(self):
+        cases = [(subprocess.CompletedProcess([], 1, out, "x" * 500 + "listing denied"), "listing denied")
+                 for out in ("", self.LOG, "\n".join(self.files))]
+        cases += [(subprocess.TimeoutExpired("gcloud", 300, stderr=b"still retrying"), "timed out"),
+                  (OSError("cannot start"), "cannot start")]
+        for result, reason in cases:
+            with self.subTest(result=result):
+                report, messages = self.check(2, self.URL, result)
+                error = report["stallion"]["collection_error"]
+                self.assertEqual(report, {"stallion": {"version": "36", "collection_error": error}})
+                self.assertIn(f"gcloud storage ls -r {self.URL}", error)
+                self.assertIn(reason, error)
+                if isinstance(result, subprocess.TimeoutExpired):
+                    self.assertIn("still retrying", error)
+                self.assertIn(error, messages)
+                self.assertNotIn("x" * 500, messages)
+                self.assertNotIn("no results", messages)
+                self.assertNotIn("every phone passed", messages)
+
+    def check_copy_error(self, target, result, reason, mode=None, key="stallion"):
+        report, messages = self.check(2, target, result, mode)
+        error = report[key]["collection_error"]
+        self.assertEqual(report[key], {"version": "36", "collection_error": error})
+        self.assertIn(f"gcloud storage cp {target}", error)
+        self.assertIn(reason, error)
+        self.assertIn(f"stallion (API 36): {error}", messages)
+        for text in ("FAIL stallion (API 36)", "folder picker", "no screenshot", "never started", "every phone passed"):
+            self.assertNotIn(text, messages)
+        return report, messages
+
+    def test_failed_copies(self):
+        for target in (self.LOG, self.SHOT):
+            with self.subTest(target=target, failure="partial"):
+                self.check_copy_error(target, subprocess.CompletedProcess([], 1, "", "copy denied"), "copy denied")
+            with self.subTest(target=target, failure="start"):
+                self.check_copy_error(target, OSError("cannot start"), "cannot start")
+            with self.subTest(target=target, failure="stale"):
+                self.check(0)  # Leave a valid file in --work before a copy that writes nothing.
+                self.check_copy_error(target, subprocess.CompletedProcess([], 0, "", ""), "no file")
+
+    def test_timeout_on_second_phone(self):
+        self.devices = ["stallion,35", "stallion,36", "b0q,36"]
+        self.add_files(self.URL + "stallion-35-en-landscape/")
+        self.add_files(self.URL + "b0q-36-en-landscape/")
+        passed, _ = self.check(0)
+        timeout = subprocess.TimeoutExpired("gcloud", 300)
+        report, messages = self.check_copy_error(self.SHOT, timeout, "timed out", key="stallion,36")
+        self.assertEqual(set(report), {"stallion,35", "stallion,36", "b0q"})
+        self.assertIn("pass stallion (API 35):", messages)
+        self.assertIn("pass b0q (API 36):", messages)
+        for key in ("stallion,35", "b0q"):
+            self.assertEqual(report[key], passed[key])
+
+    def test_phone_failure_and_copy_failure(self):
+        self.results = []  # Collect immediately after submission.
+        self.devices.insert(0, "b0q,36")
+        self.add_files(self.URL + "b0q-36-en-landscape/", GOOD + "\n" + line(1748, "xenogears", lab.LOST))
+        with mock.patch.object(lab, "submit", return_value=self.URL) as submit:
+            report, messages = self.check_copy_error(self.LOG, subprocess.CompletedProcess([], 1, "", "denied"), "denied")
+            submit.assert_called_once()
+        self.assertEqual(report["b0q"]["problems"], [lab.LOST])
+        self.assertIn(f"FAIL b0q (API 36): {lab.LOST}", messages)
+        self.assertIn("1 failed: b0q (API 36)", messages.splitlines()[-1])
+        self.assertIn("collection incomplete for stallion (API 36)", messages.splitlines()[-1])
+
+    def test_missing_results(self):
+        shot = self.files.pop(self.SHOT)
+        report, messages = self.check(1)
+        self.assertEqual(report["stallion"]["problems"], ["no screenshot"])
+        self.assertIn("FAIL stallion (API 36): no screenshot", messages)
+        self.files[self.SHOT] = shot
+        del self.files[self.LOG]
+        report, messages = self.check(1)
+        self.assertIn("folder picker", report["stallion"]["problems"][0])
+        self.assertNotIn("no screenshot", report["stallion"]["problems"])
+        self.assertIn("FAIL stallion (API 36): the app never saw the folder picker", messages)
+        self.files.clear()
+        report, messages = self.check(1)
+        self.assertEqual(report, {"stallion": {"version": "36", "problems": ["no results"]}})
+        self.assertIn(f"FAIL stallion (API 36): no results in {self.URL}", messages)
+
+    def test_gpu_copy_failure(self):
+        for flag in ("--gpu-tests", "--gpu-defaults", "--transition-tests"):
+            with self.subTest(flag=flag):
+                self.check_copy_error(self.LOG, subprocess.CompletedProcess([], 1, "", "denied"), "denied", flag)
 
 
 if __name__ == "__main__":

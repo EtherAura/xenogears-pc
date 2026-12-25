@@ -21,7 +21,7 @@ import tempfile
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from subprocess import CompletedProcess
+from subprocess import PIPE, CalledProcessError, CompletedProcess
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -309,30 +309,57 @@ def write_corpus(folder: Path, linux_sha: str, **changes) -> None:
 
 class Published:
     """gh and git as admit and stage_draft call them: the public release's view and downloads, the branch, the
-    registry's diff, the commit (recorded with the registry's text at that moment)."""
+    registry's diff, the commit (recorded with the registry's text at that moment).
 
-    def __init__(self, assets: dict, draft=False, branch="main", dirty=False, commit_code=0):
+    `faults` makes gh fail, for "view" or for the download of an asset by its name: an OSError (gh cannot be
+    started), or gh's (exit code, standard output, standard error). `notice` is what a gh that succeeds writes on its
+    standard error."""
+
+    VIEW = ["gh", "release", "view", TAG, "-R", ts.REPO, "--json", "tagName,isDraft,assets"]
+
+    def __init__(self, assets: dict, draft=False, branch="main", dirty=False, commit_code=0, faults=None, notice=""):
         self.assets, self.draft, self.branch, self.dirty, self.commit_code = assets, draft, branch, dirty, commit_code
+        self.faults, self.notice = faults or {}, notice
         self.views, self.downloads, self.commits, self.committed = 0, [], [], []
 
     def relative(self) -> str:
         return str(ts.LIST.relative_to(ts.ROOT))
 
+    def gh(self, what, answer, args, kwargs) -> CompletedProcess:
+        """What subprocess.run gives or raises for a gh command that answers `answer`, or ends with the fault set for
+        `what`: an output the caller did not ask for goes to the terminal, and is None in the result."""
+        fault = self.faults.get(what)
+        if isinstance(fault, OSError):
+            raise fault
+        code, *texts = fault or (0, answer, self.notice)
+        for at, name in enumerate(("stdout", "stderr")):
+            if not kwargs.get("capture_output") and kwargs.get(name) != PIPE:
+                getattr(sys, name).write(texts[at])
+                texts[at] = None
+        if code and kwargs.get("check"):
+            raise CalledProcessError(code, args, *texts)
+        return CompletedProcess(args, code, *texts)
+
     def check_output(self, args, **kwargs):
-        if args == ["gh", "release", "view", TAG, "-R", ts.REPO, "--json", "tagName,isDraft,assets"]:
-            self.views += 1
-            return json.dumps({"tagName": TAG, "isDraft": self.draft,
-                               "assets": [{"name": n, "size": len(d)} for n, d in self.assets.items()]})
+        if args == self.VIEW:
+            return self.run(args, stdout=PIPE, check=True, **kwargs).stdout
         if args == [*GIT, "branch", "--show-current"]:
             return self.branch + "\n"
         raise AssertionError(f"unexpected command: {args}")
 
     def run(self, args, **kwargs):
+        if args == self.VIEW:
+            self.views += 1
+            return self.gh("view", json.dumps({
+                "tagName": TAG, "isDraft": self.draft,
+                "assets": [{"name": n, "size": len(d)} for n, d in self.assets.items()]}), args, kwargs)
         if (len(args) == 10 and args[:4] == ["gh", "release", "download", TAG] and args[4:7] == ["-R", ts.REPO, "-p"]
                 and args[8] == "-D"):
             self.downloads.append(args[7])
-            (Path(args[9]) / args[7]).write_bytes(self.assets[args[7]])
-            return CompletedProcess(args, 0)
+            done = self.gh(args[7], "", args, kwargs)
+            if not done.returncode:
+                (Path(args[9]) / args[7]).write_bytes(self.assets[args[7]])
+            return done
         if args == [*GIT, "diff", "--quiet", "HEAD", "--", self.relative()]:
             return CompletedProcess(args, int(self.dirty))
         if args[:len(GIT) + 3] == [*GIT, "-c", "core.hooksPath=/dev/null", "commit"]:
@@ -629,6 +656,63 @@ def check_admit(tmp: Path):
         check(fake.commits == [], f"admit commits nothing for {what}")
         check(ts.LIST.read_bytes() == before, f"admit keeps the registry's bytes for {what}")
         check(staged.is_dir() and not canonical.exists(), f"admit leaves the corpus staged for {what}")
+
+    # A gh that fails: a SystemExit naming the tag and gh's reason, and nothing changed.
+    def failing(action, place, fake):
+        """The exception action(fake) ends in with a new corpus at place, which must change nothing."""
+        fresh(place)
+        manifest_bytes = (place / "manifest.json").read_bytes()
+        error = result(lambda: action(fake))
+        check(list(corpora.iterdir()) == [place] and (place / "manifest.json").read_bytes() == manifest_bytes,
+              f"a failed gh leaves the corpus in its place and unchanged ({fake.faults})")
+        check(ts.LIST.read_bytes() == before, f"a failed gh leaves the registry's bytes ({fake.faults})")
+        check(fake.commits == [], f"nothing is committed after a failed gh ({fake.faults})")
+        return error
+
+    def staging(fake):
+        return calling(fake, lambda: ts.stage_draft(TAG))
+
+    no_gh = FileNotFoundError(errno.ENOENT, "No such file or directory", "gh")
+    for command, action, place in (("stage-draft", staging, canonical), ("admit", admitting, staged),
+                                   ("admit of a canonical corpus", admitting, canonical)):
+        for what, fault, said in (
+            ("a release gh does not find", (1, "", "release not found\n"), "release not found"),
+            ("a long error", (1, "", "words before, " * 40 + "no network\n"), "no network"),
+            ("a gh that says nothing", (4, "", ""), "exit code 4"),
+            ("a gh that cannot be started", no_gh, str(no_gh)),
+            ("an answer that is not JSON", (0, "<html>", ""), "not JSON"),
+            ("an empty answer", (0, "", ""), "not JSON"),
+        ):
+            fake = Published(assets(), draft=place == canonical, faults={"view": fault})
+            error = failing(action, place, fake)
+            check(names_tag(error) and said in str(error.code),
+                  f"{command} ends in a SystemExit naming the tag and the error for {what} ({error!r:.300})")
+            check(fake.views == 1 and fake.downloads == [], f"{command} asks gh nothing more after {what}")
+
+    for what, asset, fault, said in (
+        ("a package's download", WINDOWS, (1, "", "connection reset\n"), "connection reset"),
+        ("a checksum's download", LINUX + ".sha256", (1, "", "HTTP 502\n"), "HTTP 502"),
+        ("a download that says nothing", LINUX, (4, "", ""), "exit code 4"),
+        ("a download whose gh cannot be started", LINUX, no_gh, str(no_gh)),
+    ):
+        fake = Published(assets(), faults={asset: fault})
+        error = failing(admitting, staged, fake)
+        check(names_tag(error) and f"{asset}: " in str(error.code) and said in str(error.code),
+              f"admit ends in a SystemExit naming the tag, the asset and the error for {what} ({error!r:.300})")
+        check(fake.downloads[-1:] == [asset], f"admit downloads nothing more after {what} ({fake.downloads})")
+
+    # The corpus a failed view left is admitted once gh works. What a gh that succeeds writes on its standard error
+    # still reaches the terminal, for the view and for each download.
+    failing(admitting, staged, Published(assets(), faults={"view": (1, "", "no network\n")}))
+    fake = Published(assets(), notice="a notice\n")
+    err = io.StringIO()
+    with redirect_stderr(err):
+        error = result(lambda: admitting(fake))
+    check(error is None, f"admit succeeds with a working gh after a failed view ({error!r})")
+    check(sorted(ts.read_list()) == sorted(want) and len(fake.commits) == 1,
+          "admit after a failed view registers the release's schemas and commits once")
+    check(canonical.is_dir() and not staged.exists(), "admit after a failed view moves the corpus to canonical")
+    check(err.getvalue() == "a notice\n" * 5, f"admit passes on what a working gh writes ({err.getvalue()!r})")
 
 
 def main() -> int:

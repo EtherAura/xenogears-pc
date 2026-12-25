@@ -832,7 +832,7 @@ int pcPadIsGlyph(unsigned type, unsigned id) {
 
 /* ---- SDL devices ---- */
 
-/* SDL_OpenGamepad and SDL_CloseGamepad on the thread's own stack, as pollEvent() below: a controller comes or
+/* SDL_OpenGamepad and SDL_CloseGamepad on the thread's own stack, as padPollEvent() below: a controller comes or
  * goes in the game's event pump, on the game's stack, and closing one can stop a rumble still running, on
  * Android a Java call, which CheckJNI refuses from a stack other than the thread's (xg-loou). Only the two
  * calls move: what surrounds them stays on the caller's stack, in the same order. The call's arguments are
@@ -1133,7 +1133,8 @@ static void menuButton(const SDL_GamepadButtonEvent* b) {
  * (main.c), so the poll is on the thread SDL asks for, but on the game's stack; SDL's pump runs Java on
  * Android (its input-device poll every few seconds: a binder call on the calling thread once a controller
  * came or went), which CheckJNI refuses from a stack other than the thread's (xg-loou). Only the poll moves:
- * each event is still handled on the game's stack, in the same order, at the same point of the vblank.
+ * each event is still handled on the caller's stack, in the same order, at the same point of its loop (the
+ * vblank's below; the Extras', extras/shell.cpp).
  * The call's arguments are the calling thread's (as rumble.c's): only the game thread polls. */
 static _Thread_local struct {
     SDL_Event* event;
@@ -1150,16 +1151,44 @@ static void pollNow(void) {
     pollCall.got = SDL_PollEvent(pollCall.event);
 }
 
-static bool pollEvent(SDL_Event* e) {
+bool padPollEvent(SDL_Event* e) {
     pollCall.event = e;
     gameStackOnHost(pollNow);
     return pollCall.got;
+}
+
+/* SDL_WaitEventTimeout the same way: it pumps too (the menu's wait while the app is in the background,
+ * ui/menu.cpp). It passes SDL no event, so it takes none: the next poll has what came. */
+static _Thread_local struct {
+    Sint32 timeoutMs;
+    bool got;
+#if XG_TEST_HOOKS
+    void (*probe)(void);
+#endif
+} waitCall;
+
+static void waitNow(void) {
+#if XG_TEST_HOOKS
+    if (waitCall.probe != NULL) waitCall.probe(); /* the pad test: where the wait runs */
+#endif
+    waitCall.got = SDL_WaitEventTimeout(NULL, waitCall.timeoutMs);
+}
+
+bool padWaitEvent(Sint32 timeoutMs) {
+    waitCall.timeoutMs = timeoutMs;
+    gameStackOnHost(waitNow);
+    return waitCall.got;
 }
 
 #if XG_TEST_HOOKS
 /* The pad test's: fn() runs just before each SDL_PollEvent, on the stack and thread that polls. */
 void padTestPollProbe(void (*fn)(void)) {
     pollCall.probe = fn;
+}
+
+/* And before each SDL_WaitEventTimeout. */
+void padTestWaitProbe(void (*fn)(void)) {
+    waitCall.probe = fn;
 }
 #endif
 
@@ -1168,7 +1197,7 @@ void padPumpEvents(void) {
     SDL_Event e;
 
     netplayIdle(); /* a netplay session: kept alive through the menu and pauses (netplay.c) */
-    while (pollEvent(&e)) {
+    while (padPollEvent(&e)) {
         if (padLog != NULL && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP)) {
             fprintf(padLog, "key %u %s %s%s\n", hwVSyncCount(), SDL_GetScancodeName(e.key.scancode),
                     e.key.down ? "down" : "up", e.key.repeat ? " repeat" : "");

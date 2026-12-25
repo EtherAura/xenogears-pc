@@ -515,6 +515,10 @@ typedef struct {
         int ditherX, ditherY;
         VkSampler sampler;
         VkPipeline dof, dofComposite, dofPair, dofOnly[DOF_PASS_COUNT];
+        /* A painted view's scale (gvkSceneCover): the copies' pipeline, the
+         * 1x wide target's, and that one's set (it and vk.scratch). */
+        VkPipeline cover, coverNative;
+        VkDescriptorSet coverSet;
         VkPipelineLayout dofLayout;
         VkDescriptorSetLayout dofSetLayout;
         VkDescriptorPool pool;
@@ -1091,6 +1095,10 @@ void sceneFilm(int primary, int x, int y, int w, int h, int second, int sx, int 
                int layerX, int layerY, int n, const LightParams* p);
 void sceneFilmRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x, int y, int w, int h, int second,
                      int sx, int sy, int sw, int sh, int layerX, int layerY, int n, const LightParams* p);
+/* A painted view's scale on target t's frame, after its effects: `color` is
+ * the target's image, and its depth is gone afterwards. */
+void sceneCoverRecord(VkCommandBuffer cmd, FrameCtx* ctx, int t, VkImage color, int x, int y, int w, int h, int n,
+                      const SceneCoverMap* m);
 
 /* ---- vk_interpolation.c, for the others ------------------------------------------ */
 

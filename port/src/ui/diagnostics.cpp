@@ -13,7 +13,8 @@
 //                            GPU time, the audio queue, the field and screen
 //                            kind) in perf-<date>-<time>.log beside
 //                            settings.ini, and a summary at its end (also
-//                            shown in the menu)
+//                            shown in the menu), when the game quits too: the
+//                            file is perflog.h's
 //   the diagnostic ZIP       a local export of runtime counters and settings,
 //                            with recent samples when timing is active
 //   the audio meter          the output's queue, target and underruns
@@ -57,6 +58,7 @@
 #include "l10n.h"
 #include "menu.h"
 #include "options.h"
+#include "perflog.h"
 #include "skin.h"
 #include "ui.h"
 #include "ui_buildinfo.h"
@@ -99,15 +101,6 @@ struct Sample {
     uint64_t gameLoads, celLate; // the pack's counts so far (TexturePackStats)
 };
 
-struct Column {
-    double sum = 0, worst = 0;
-    uint32_t worstVb = 0;
-    void add(double v, uint32_t vb) {
-        sum += v;
-        if (v > worst) worst = v, worstVb = vb;
-    }
-};
-
 struct State {
     bool init = false;
     unsigned keysRevision = ~0u;
@@ -117,22 +110,12 @@ struct State {
     bool gpuCollect = false;  // gvkGpuTimingCollect on
     Sample ring[RING];
     int ringPos = 0, ringCount = 0;
-    // the log
-    FILE* log = nullptr;
-    std::string logPath;
+    PerfLog log; // its path and summary are the last log's while none is open, for the menu
     uint64_t logStartNs = 0;
-    uint32_t logVblanks = 0, logLate1 = 0, logLateFrame = 0;
-    int logStarved = 0, logDry = 0, logCut = 0;
-    double logQueueSum = 0, logQueueMin = 0;
-    Column cols[CPU_KINDS + 7]; // the kinds, then wall cpu game runq idle late gpu
-    uint32_t gpuN = 0;
-    std::vector<std::string> summary; // the last log's, for the menu
     std::string logError;
 };
 State s;
 std::atomic_bool savingReport{false};
-
-enum { COL_WALL = CPU_KINDS, COL_CPU, COL_GAME, COL_RUNQ, COL_IDLE, COL_LATE, COL_GPU };
 
 void readKeys() {
     if (s.keysRevision == settingsRevision()) return;
@@ -143,7 +126,7 @@ void readKeys() {
 }
 
 void applyTiming() {
-    bool want = s.overlay || s.log != nullptr;
+    bool want = s.overlay || s.log.isOpen();
     if (want != s.timing) {
         if (want) s.ringCount = 0;
         cpuTimingRequest(want ? 1 : 0);
@@ -167,7 +150,7 @@ const char* modeName(int mode) {
 
 // cputime.c, at each vblank while its timing runs.
 void onFrame(const CpuTimingFrame* f) {
-    if ((s.overlay || s.log != nullptr) && !s.gpuCollect) s.gpuCollect = gvkGpuTimingCollect(1) != 0;
+    if ((s.overlay || s.log.isOpen()) && !s.gpuCollect) s.gpuCollect = gvkGpuTimingCollect(1) != 0;
     Sample& x = s.ring[s.ringPos];
     x.f = *f;
     x.field = currentField();
@@ -183,7 +166,7 @@ void onFrame(const CpuTimingFrame* f) {
     x.celLate = ts.celLate + ts.poseLate + ts.pageWaits + ts.pageNative;
     s.ringPos = (s.ringPos + 1) % RING;
     if (s.ringCount < RING) s.ringCount++;
-    if (s.log != nullptr) writeLine(x);
+    if (s.log.isOpen()) writeLine(x);
 }
 
 void init() {
@@ -278,34 +261,15 @@ std::string logDir() {
     return p;
 }
 
+void stopLog();
+
+// (A failed write stops the log here, inside cputime.c's listener call: the timing let go takes effect at the next
+// vblank, cpuTimingRequest.)
 void writeLine(const Sample& x) {
-    const CpuTimingFrame& f = x.f;
     SpuOutputLevels a;
     spuOutputLevels(&a);
-    fprintf(s.log, "%u %.3f %.3f %.3f", f.vblank, f.wall, f.cpu, f.game);
-    for (int k = 0; k < CPU_KINDS; k++) fprintf(s.log, " %.3f", f.ms[k]);
-    fprintf(s.log, " %.3f %.3f %.3f", f.runq, f.idle, f.late);
-    if (x.gpuValid) fprintf(s.log, " %.3f", x.gpu);
-    else fputs(" -", s.log);
-    fprintf(s.log, " %.1f %.1f %d %d %d %d %s\n", framesMs(a.queued), framesMs(a.target), f.dry, f.cut, f.starved, x.field,
-            x.mode >= 0 && x.mode < PC_WIDE_KINDS ? modeName(x.mode) : "?");
-    s.logVblanks++;
-    for (int k = 0; k < CPU_KINDS; k++) s.cols[k].add(f.ms[k], f.vblank);
-    s.cols[COL_WALL].add(f.wall, f.vblank);
-    s.cols[COL_CPU].add(f.cpu, f.vblank);
-    s.cols[COL_GAME].add(f.game, f.vblank);
-    s.cols[COL_RUNQ].add(f.runq, f.vblank);
-    s.cols[COL_IDLE].add(f.idle, f.vblank);
-    s.cols[COL_LATE].add(f.late, f.vblank);
-    if (x.gpuValid) s.cols[COL_GPU].add(x.gpu, f.vblank), s.gpuN++;
-    s.logLate1 += f.late > 1.0;
-    s.logLateFrame += f.late > 1000.0 / 59.94;
-    s.logStarved += f.starved;
-    s.logDry += f.dry;
-    s.logCut += f.cut;
-    double q = framesMs(a.queued);
-    s.logQueueSum += q;
-    if (s.logVblanks == 1 || q < s.logQueueMin) s.logQueueMin = q;
+    const char* mode = x.mode >= 0 && x.mode < PC_WIDE_KINDS ? modeName(x.mode) : "?";
+    if (!s.log.row({x.f, x.gpuValid, x.gpu, framesMs(a.queued), framesMs(a.target), x.field, mode})) stopLog();
 }
 
 // Only these runtime values go into a shareable report. Raw logs, settings
@@ -382,8 +346,13 @@ void saveDiagnosticReport() {
     SDL_ShowSaveFileDialog(reportChosen, new std::string(diagnosticReport()), window(), filter, 1, "xenogears-diagnostics.zip");
 }
 
+void logFailed() {
+    s.logError = "Cannot write " + s.log.path();
+    presentNoticeWhy(N_("The file cannot be written"), N_("No performance log"));
+}
+
 void startLog() {
-    if (s.log != nullptr) return;
+    if (s.log.isOpen()) return;
     time_t now = time(nullptr);
     struct tm tmv;
 #ifdef _WIN32
@@ -391,78 +360,28 @@ void startLog() {
 #else
     localtime_r(&now, &tmv);
 #endif
-    char name[64], stamp[32];
-    strftime(name, sizeof(name), "perf-%Y-%m-%d-%H%M%S.log", &tmv);
-    strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tmv);
-    s.logPath = logDir() + "/" + name;
-    s.log = fopen(s.logPath.c_str(), "w");
-    if (s.log == nullptr) {
-        s.logError = "Cannot write " + s.logPath;
-        presentNoticeWhy(N_("The file cannot be written"), N_("No performance log"));
+    char stamp[32], date[32];
+    strftime(stamp, sizeof(stamp), "%Y-%m-%d-%H%M%S", &tmv);
+    strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", &tmv);
+    const char* settings = settingsPath();
+    PerfLogStart start = {stamp, date, engineName(engineThis()), texturePackVersion(), settings != nullptr ? settings : "none", {}};
+    for (int k = 0; k < CPU_KINDS; k++) start.kinds[k] = cpuTimingKindName(k);
+    s.logStartNs = SDL_GetTicksNS();
+    if (!s.log.open(logDir(), start)) {
+        logFailed();
         return;
     }
     s.logError.clear();
-    s.summary.clear();
-    for (Column& c : s.cols) c = Column();
-    s.gpuN = 0;
-    s.logVblanks = s.logLate1 = s.logLateFrame = 0;
-    s.logStarved = s.logDry = s.logCut = 0;
-    s.logQueueSum = s.logQueueMin = 0;
-    s.logStartNs = SDL_GetTicksNS();
-    const char* settings = settingsPath();
-    fprintf(s.log, "# Xenogears performance log, %s: the %s engine, %s; settings %s\n", stamp, engineName(engineThis()),
-            texturePackVersion(), settings != nullptr ? settings : "none");
-    fprintf(s.log, "# A line per vblank. Times in ms since the vblank before (XG_CPU_TIMING's line, port/src/system/cputime.c):\n"
-                   "# wall, cpu (the game thread's), game (cpu less the timed parts), the timed parts (each exclusive),\n"
-                   "# runq (waiting for a core), idle, late (the vblank's delivery after its due time); gpu: the GPU time of\n"
-                   "# the passes whose results came back (about a vblank late; '-' without timestamps); queue, target: the\n"
-                   "# audio output's queue and target in ms; dry, cut, starved: audio events since the vblank before; field:\n"
-                   "# the game's field id; mode: what the game shows. The summary follows the last line.\n");
-    fputs("vb wall cpu game", s.log);
-    for (int k = 0; k < CPU_KINDS; k++) fprintf(s.log, " %s", cpuTimingKindName(k));
-    fputs(" runq idle late gpu queue target dry cut starved field mode\n", s.log);
     applyTiming();
-    presentNotice(N_("Performance log on\n%s"), name);
+    presentNotice(N_("Performance log on\n%s"), s.log.name().c_str());
 }
 
 void stopLog() {
-    if (s.log == nullptr) return;
-    double seconds = (double)(SDL_GetTicksNS() - s.logStartNs) * 1e-9;
-    std::vector<std::string>& out = s.summary;
-    out.clear();
-    char line[1024];
-    uint32_t n = s.logVblanks;
-    snprintf(line, sizeof(line), "%u vblanks in %.1f s (%.2f a second)", n, seconds, seconds > 0 ? n / seconds : 0.0);
-    out.push_back(line);
-    if (n > 0) {
-        auto col = [&](const char* name, const Column& c, uint32_t count) {
-            char part[96];
-            snprintf(part, sizeof(part), " %s %.3f/%.3f", name, count ? c.sum / count : 0.0, c.worst);
-            return std::string(part);
-        };
-        std::string a = "mean/worst ms:";
-        a += col("wall", s.cols[COL_WALL], n) + col("cpu", s.cols[COL_CPU], n) + col("game", s.cols[COL_GAME], n);
-        if (s.gpuN) a += col("gpu", s.cols[COL_GPU], s.gpuN);
-        a += col("idle", s.cols[COL_IDLE], n) + col("runq", s.cols[COL_RUNQ], n);
-        out.push_back(a);
-        std::string b = "parts:";
-        for (int k = 0; k < CPU_KINDS; k++)
-            if (s.cols[k].worst > 0) b += col(cpuTimingKindName(k), s.cols[k], n);
-        out.push_back(b);
-        snprintf(line, sizeof(line), "slowest vblank %u (wall %.3f ms); late vblanks: %u by more than 1 ms, %u by more "
-                 "than a frame (worst %.3f ms at vblank %u)", s.cols[COL_WALL].worstVb, s.cols[COL_WALL].worst,
-                 s.logLate1, s.logLateFrame, s.cols[COL_LATE].worst, s.cols[COL_LATE].worstVb);
-        out.push_back(line);
-        snprintf(line, sizeof(line), "audio: %d underruns, %d dry pushes, %d cuts; queue mean %.1f ms, least %.1f ms", s.logStarved,
-                 s.logDry, s.logCut, s.logQueueSum / n, s.logQueueMin);
-        out.push_back(line);
-    }
-    for (const std::string& l : out) fprintf(s.log, "# summary: %s\n", l.c_str());
-    fclose(s.log);
-    s.log = nullptr;
+    if (!s.log.isOpen()) return;
+    bool written = s.log.close((double)(SDL_GetTicksNS() - s.logStartNs) * 1e-9);
     applyTiming();
-    fprintf(stderr, "diagnostics: performance log %s: %u vblanks\n", s.logPath.c_str(), n);
-    presentNotice(N_("Performance log off"));
+    if (written) presentNotice(N_("Performance log off"));
+    else logFailed();
 }
 
 // ---- the menu's rows ----------------------------------------------------------------------
@@ -555,7 +474,7 @@ extern "C" int diagnosticsHotkey(int scancode, int mod) {
         return 1;
     }
     if (hotkeyMatches(s.logKey, scancode, mod)) {
-        if (s.log != nullptr) stopLog();
+        if (s.log.isOpen()) stopLog();
         else startLog();
         return 1;
     }
@@ -575,7 +494,7 @@ extern "C" int diagnosticsOverlayText(char* out, int size) {
     if (size <= 0) return 0;
     out[0] = '\0';
     bool hidden = !textureReplacementsShown();
-    if ((!s.overlay && !hidden && s.log == nullptr) || uiIsOpen()) return 0;
+    if ((!s.overlay && !hidden && !s.log.isOpen()) || uiIsOpen()) return 0;
     int at = 0;
 #define put(...) (void)(at < size ? at += snprintf(out + at, (size_t)(size - at), __VA_ARGS__) : 0)
     if (s.overlay) {
@@ -602,7 +521,7 @@ extern "C" int diagnosticsOverlayText(char* out, int size) {
         }
     }
     if (hidden) put("REPLACEMENTS HIDDEN (A/B)\n");
-    if (s.log != nullptr) put("PERF LOG %u VBLANKS\n", s.logVblanks);
+    if (s.log.isOpen()) put("PERF LOG %u VBLANKS\n", s.log.vblanks());
 #undef put
     if (at >= size) at = size - 1;
     while (at > 0 && out[at - 1] == '\n') out[--at] = '\0';
@@ -622,16 +541,16 @@ void diagnosticsPerfRows() {
     }
     if (opt::settingRow("perf_log_key")) {
         char label[96];
-        snprintf(label, sizeof(label), "%s###diag_log", s.log != nullptr ? tr("Stop recording") : tr("Start recording"));
+        snprintf(label, sizeof(label), "%s###diag_log", s.log.isOpen() ? tr("Stop recording") : tr("Start recording"));
         if (!opt::indexing() && ImGui::Button(label)) {
-            if (s.log != nullptr) stopLog();
+            if (s.log.isOpen()) stopLog();
             else startLog();
         }
-        if (s.log != nullptr) {
-            hint("Recording %u vblanks to %s", s.logVblanks, s.logPath.c_str());
-        } else if (!s.summary.empty()) {
-            hint("Written to %s:", s.logPath.c_str());
-            for (const std::string& l : s.summary) hint("%s", l.c_str());
+        if (s.log.isOpen()) {
+            hint("Recording %u vblanks to %s", s.log.vblanks(), s.log.path().c_str());
+        } else if (!s.log.summary().empty()) {
+            hint("Written to %s:", s.log.path().c_str());
+            for (const std::string& l : s.log.summary()) hint("%s", l.c_str());
         } else if (!s.logError.empty()) {
             hint("%s", s.logError.c_str());
         }

@@ -33,8 +33,10 @@ void runLogLine(const char* line, size_t len);
 /* Text as it is at the file's end, never trimmed: one system call, for a crash handler. */
 void runLogRaw(const char* text, size_t len);
 /* What the file holds so far, copied to path: system calls alone, for a crash handler. (A game started
- * beside this one has renamed the file: a copy by its name would be the other's.) */
-void runLogCopy(const char* path);
+ * beside this one has renamed the file: a copy by its name would be the other's.) Written to unfinished,
+ * a name in the same folder, which takes path's place once it is whole. 0: not copied, the file at path
+ * is as it was and none is left at unfinished. */
+int runLogCopy(const char* path, const char* unfinished);
 /* No more lines to the file (storage full, or gone: Android's logcat, a desktop's terminal only). */
 void runLogClose(void);
 /* Whether a file is open. */

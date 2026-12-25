@@ -268,10 +268,26 @@ def release(tags: list[str], cache: Path, repo: str) -> int:
     return 0
 
 
+def run_gh(failed: str, args: list[str], stdout: int | None = None) -> str | None:
+    """Run gh with these arguments and return its standard output (asked for with subprocess.PIPE). A gh that cannot
+    be started or fails is a SystemExit: `failed`, then the reason, which is the end of gh's standard error."""
+    try:
+        done = subprocess.run(["gh", *args], stdout=stdout, stderr=subprocess.PIPE, text=True, errors="replace")
+    except OSError as error:
+        raise SystemExit(f"{failed}: {error}") from error
+    if done.returncode:
+        raise SystemExit(f"{failed}: {done.stderr.strip()[-500:] or f'gh ended with exit code {done.returncode}'}")
+    sys.stderr.write(done.stderr)
+    return done.stdout
+
+
 def release_view(tag: str) -> dict:
-    return json.loads(subprocess.check_output(
-        ["gh", "release", "view", tag, "-R", REPO, "--json", "tagName,isDraft,assets"], text=True
-    ))
+    failed = f"{tag}: could not read the release on {REPO}"
+    answer = run_gh(failed, ["release", "view", tag, "-R", REPO, "--json", "tagName,isDraft,assets"], subprocess.PIPE)
+    try:
+        return json.loads(answer)
+    except json.JSONDecodeError as error:
+        raise SystemExit(f"{failed}: gh's answer is not JSON ({error})") from error
 
 
 def published_packages(tag: str, cache: Path) -> list[Path]:
@@ -290,7 +306,8 @@ def published_packages(tag: str, cache: Path) -> list[Path]:
     folder.mkdir(parents=True, exist_ok=True)
     for name in entries:
         if not (folder / name).exists():
-            subprocess.run(["gh", "release", "download", tag, "-R", REPO, "-p", name, "-D", str(folder)], check=True)
+            run_gh(f"{tag}: could not download {name}",
+                   ["release", "download", tag, "-R", REPO, "-p", name, "-D", str(folder)])
     paths = [folder / name for name in names]
     for path in paths:
         fields = (folder / (path.name + ".sha256")).read_text().split()

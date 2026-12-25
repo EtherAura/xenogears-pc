@@ -407,8 +407,9 @@ static const char* continuous(const HiVertex* a, const HiVertex* b, int w, int h
         !isfinite(b->x) || !isfinite(b->y) || !isfinite(b->w) || a->w <= 0 || b->w <= 0) return "invalid-projection";
     if (fabsf(a->x - b->x) > INTERP_MOTION || fabsf(a->y - b->y) > INTERP_MOTION) return "motion-bound";
     (void)w; (void)h; /* Replay clips each fragment to the owned viewport. */
+    /* DRAW_WALK_TEXELS is a note for the replay, not a way to draw: a face with it in one frame only still moves. */
     return a->u == b->u && a->v == b->v &&
-           a->mode == b->mode && (terrain ? (a->tex & 0xFFFFu) == (b->tex & 0xFFFFu) : a->tex == b->tex) && a->texWindow == b->texWindow &&
+           !((a->mode ^ b->mode) & ~DRAW_WALK_TEXELS) && (terrain ? (a->tex & 0xFFFFu) == (b->tex & 0xFFFFu) : a->tex == b->tex) && a->texWindow == b->texWindow &&
            a->clipMin == b->clipMin && a->clipMax == b->clipMax && (transition || (a->uvMin == b->uvMin && a->uvMax == b->uvMax)) ? NULL : "draw-attributes";
 }
 

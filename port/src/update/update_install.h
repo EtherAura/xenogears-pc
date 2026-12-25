@@ -24,10 +24,13 @@
  *      Android: the APK, as it is (XgActivity installs it);
  *   4. finishing (the game's thread): each installed file renamed to
  *      <name>.old, each .new to its name; a failure puts every one back and
- *      nothing has changed. Then the game quits and starts again in the new
- *      executable with the same arguments. Setup: the new setup.exe is
- *      started silently ("/S /UPDATE=<executable>": Windows asks for admin),
- *      the game quits, and the setup starts it again when it is done.
+ *      nothing has changed, or, when one cannot be put back (another program
+ *      holds it), leaves the old or the new file under each name where it can,
+ *      and the next start finishes the install. Then the game quits and starts
+ *      again in the new executable with the same arguments. Setup: the new
+ *      setup.exe is started silently ("/S /UPDATE=<executable>": Windows asks
+ *      for admin), the game quits, and the setup starts it again when it is
+ *      done.
  *      Android: the APK handed to XgActivity.updateInstall as a duplicate of
  *      the held file's descriptor, never by its path (a PackageInstaller
  *      session): Android asks the player, checks the APK's signing key is the
@@ -72,6 +75,8 @@ typedef struct {
     int keyCount;
     long long seen;       /* the newest manifest date this copy has read (updateSeenDate): an older one is refused */
     void (*hashed)(const char* path); /* the tests': called once the download at path is hashed, before its use */
+    int (*move)(const char* from, const char* to); /* the tests': step 4's renames and their undo, 1 when it
+                                                    * moved; NULL: SDL_RenamePath */
 } UpdateInstallPlace;
 
 typedef enum {
@@ -81,7 +86,7 @@ typedef enum {
     INSTALL_VERIFYING,
     INSTALL_UNPACKING,
     INSTALL_READY,  /* steps 1-3 done: updateInstallFinish */
-    INSTALL_FAILED, /* why says; nothing installed has changed */
+    INSTALL_FAILED, /* why says; nothing installed has changed, or the next start finishes a swap not undone */
 } UpdateInstallStage;
 
 typedef struct {
@@ -93,22 +98,28 @@ typedef struct {
 } UpdateInstallStatus;
 
 /* This process's place, or 0 with why: a copy that cannot install itself (a
- * development build, a package manager's, Android's for now), or whose folder
- * cannot be written (a zip unpacked into Program Files). */
+ * development build, a package manager's), or whose folder cannot be written
+ * (a zip unpacked into Program Files). */
 int updateInstallPlace(UpdateInstallPlace* place, char* why, size_t whySize);
 
 /* Steps 1-3 on their own thread, for place (copied). 0 when one is under way already. */
 int updateInstallStart(const UpdateInstallPlace* place);
-/* Stop steps 1-3 (the download within a second): the stage becomes FAILED, "cancelled". */
+/* Stop steps 1-3 (the download within a second), or a READY install the vblank has not taken yet: the stage
+ * becomes FAILED, "cancelled". Once updateInstallVBlank has taken it, nothing changes. */
 void updateInstallCancel(void);
+/* The process is ending (update_check.c updateShutdown): steps 1-3 under way are cancelled, and their thread
+ * waited for where the fetcher can stop (updateFetchAbort), else left to the process's end. An install that has
+ * finished is left as it is. */
+void updateInstallShutdown(void);
 /* The progress now (from any thread's point of view, the game's). */
 UpdateInstallStatus updateInstallStatus(void);
-/* Step 4, while READY: 1 when the files are in place (then updateInstallRestart), 0 with why when
- * nothing changed. Setup: 1 always (nothing to swap). */
+/* Step 4, while READY: 1 when the files are in place (then updateInstallRestart), 0 with why when not:
+ * nothing changed, or a file could not be put back and the next start finishes the install (the log
+ * says which). Setup: 1 always (nothing to swap). */
 int updateInstallFinish(char* why, size_t whySize);
 /* After updateInstallFinish: the game quits and starts again in the new executable (setup: the setup
  * starts first, Windows asking for admin). Returns only when that could not start, with why; the old
- * copy then still runs (a swap is undone). */
+ * copy then still runs (a swap is not undone: the new files stay in place for the next start). */
 void updateInstallRestart(char* why, size_t whySize);
 /* At the start (main.c): what an earlier install left, finished or undone, then deleted. */
 void updateInstallCleanup(void);
@@ -117,7 +128,9 @@ void updateInstallCleanup(void);
 int updateInstallAllowed(char* why, size_t whySize);
 /* The game's vblank (gpu/libgpu.c): an install updateInstallStart began and that is READY is
  * finished and the game restarted (outside the menu's frame: the quit shuts the menu down); when
- * that fails, a corner note says why and the game goes on. */
+ * that fails, a corner note says why, the stage becomes FAILED with it (the menu offers the install
+ * again) and the game goes on. Files in place whose new executable could not be started stay READY:
+ * they are installed, and the note says to start the game again. */
 void updateInstallVBlank(void);
 
 /* The steps themselves, blocking, for the tests (and the thread): 1-3 with place, the status kept in st;

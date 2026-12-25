@@ -65,6 +65,9 @@ body:
         anything else. Both are in the save folder: F1 > System > Advanced > Save folder, or
         %APPDATA%\xenogears on Windows and ~/.local/share/xenogears on Linux and FreeBSD. On Android: the
         crash report the app shows at the start after a crash, or, at any time, touch and hold the app's
-        icon and choose Report a problem; then Copy and paste it here. If it does not build: the end of
-        the build log.
+        icon and choose Report a problem; then Copy and paste it here. The log files are in
+        Android/data/io.github.etheraura.xgport/files/logs, and with a computer
+        `adb logcat -d -s xenogears` prints the newest lines. Read through any log before you post it: on
+        Android it can hold the names of your disc images and, after an online match, the other player's
+        network address. If it does not build: the end of the build log.
       render: text

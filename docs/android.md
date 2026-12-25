@@ -127,3 +127,35 @@ itself: **Copy** or **Share** the report and attach it to your
 If no report appears, or the game closes at every start, touch and hold the
 app's icon and choose **Report a problem**: it shows how the app last closed
 and the game's newest log, whether or not anything crashed.
+
+**The log files.** The app keeps the logs of the game's last three runs in
+`Android/data/io.github.etheraura.xgport/files/logs/`: `last-run.log` is the
+newest, `previous-run.log` the one before it and `older-run.log` the oldest.
+Online matches have files of their own there, with `-netplay` before `.log`.
+Older downloads keep two logs, `last-run.log` and `previous-run.log`, in the
+`files` folder itself. A file manager or a computer over USB may reach these
+folders, but some Android versions hide `Android/data` from file managers. If
+the device gives the app no such folder, the logs are in the app's internal
+storage, where other apps can't open them: use the report.
+
+**Before you post a log.** The report is usually enough, so prefer **Copy** or
+**Share**: from a long log it takes only the start and the end. A log file has
+more, and nothing private is taken out of either. They can name your disc
+images and, after an online match, hold the other player's network address.
+Read through the text before you post it.
+
+**With a computer.** With ADB set up as for
+[installing](#when-android-requires-developer-verification), this prints the
+app's lines from Android's own log. Android drops old lines, so run it soon
+after the problem:
+
+```sh
+adb logcat -d -s xenogears
+```
+
+Without `-d` it goes on printing while you play. Those lines can also name the
+folder your discs are in. This copies the log files to the computer:
+
+```sh
+adb pull /sdcard/Android/data/io.github.etheraura.xgport/files/logs
+```

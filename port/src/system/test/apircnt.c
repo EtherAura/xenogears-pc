@@ -352,8 +352,8 @@ static int testBadIndex(void) {
     return 0;
 }
 
-/* The audio clock's rate changed: counter 2 queued again at its next target,
- * with a new generation, only while it interrupts. */
+/* A rate change requeues counter 2 with a new generation only while it
+ * interrupts and the target is still ahead of the change. */
 static int testAudioClock(void) {
     reset();
     openEvents();
@@ -362,7 +362,7 @@ static int testAudioClock(void) {
     void* old = schedArg;
     double next = counters[2].nextIrq;
     uint32_t gen = counters[2].generation;
-    apiAudioClockChanged();
+    apiAudioClockChanged(now);
     EXPECTF(scheduled == 2, "%d queued", scheduled);
     EXPECT(counters[2].generation == gen + 1);
     EXPECT(schedFn == counterInterrupt && schedArg == argOf(2, gen + 1));
@@ -377,11 +377,29 @@ static int testAudioClock(void) {
     counterInterrupt(fresh);
     EXPECT(runs[2] == 1 && scheduled == 3);
 
+    /* A change exactly at the next target, then another before delivery.
+     * Both leave the one queued interrupt live. */
+    now = counters[2].nextIrq;
+    apiAudioClockChanged(now);
+    EXPECT(scheduled == 3 && counters[2].generation == gen + 1);
+    now += 0.001;
+    apiAudioClockChanged(now);
+    EXPECT(scheduled == 3 && counters[2].generation == gen + 1);
+    counterInterrupt(schedArg);
+    EXPECT(runs[2] == 2 && scheduled == 4);
+
+    /* A delay between the change and this call takes the clock to the
+     * target. It was still ahead at the anchor, so it must move. */
+    double anchor = now;
+    now = counters[2].nextIrq;
+    apiAudioClockChanged(anchor);
+    EXPECT(scheduled == 5 && counters[2].generation == gen + 2);
+
     /* Not started: nothing. */
     reset();
     SetRCnt(2, 0x44E8, 0x1000);
     gen = counters[2].generation;
-    apiAudioClockChanged();
+    apiAudioClockChanged(now);
     EXPECT(scheduled == 0 && counters[2].generation == gen);
 
     /* Started but no interrupt at target: nothing. */
@@ -389,7 +407,7 @@ static int testAudioClock(void) {
     SetRCnt(2, 0x44E8, 0);
     StartRCnt(2);
     gen = counters[2].generation;
-    apiAudioClockChanged();
+    apiAudioClockChanged(now);
     EXPECT(scheduled == 0 && counters[2].generation == gen);
 
     /* Stopped: nothing. */
@@ -399,14 +417,14 @@ static int testAudioClock(void) {
     StopRCnt(2);
     gen = counters[2].generation;
     int before = scheduled;
-    apiAudioClockChanged();
+    apiAudioClockChanged(now);
     EXPECT(scheduled == before && counters[2].generation == gen);
 
     /* Counter 0 interrupting is not counter 2. */
     reset();
     SetRCnt(0, 250, 0x1000);
     StartRCnt(0);
-    apiAudioClockChanged();
+    apiAudioClockChanged(now);
     EXPECT(scheduled == 1);
     return 0;
 }

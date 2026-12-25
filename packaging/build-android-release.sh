@@ -178,7 +178,8 @@ if [ "$START_CHECK" = 1 ]; then
         validation=()
         echo "build-android-release.sh: --no-validation: the APKs are started without the validation layer" >&2
     fi
-    "$PY" -B tools/android_start_check.py --apk "$apks/app-x86_64-release.apk" \
+    # --end-with-parent: a time limit on this build may kill this shell alone. The check then stops its emulator and ends.
+    "$PY" -B tools/android_start_check.py --end-with-parent "$$" --apk "$apks/app-x86_64-release.apk" \
         --twin "$apks/app-arm64-v8a-release.apk" --disc us="${disc1[us]}" --disc jp="${disc1[jp]}" ${validation[@]+"${validation[@]}"} \
         || die "the APKs did not pass the start check (tools/android_start_check.py above); nothing written to --out"
 else

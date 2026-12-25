@@ -20,6 +20,10 @@ target_link_libraries(platform PRIVATE Vulkan::Headers)
 
 set(XG_GPU_DIR "${CMAKE_CURRENT_LIST_DIR}")
 xg_port_test(interpolationtest src/gpu/test/interpolationtest.c PORT src/gpu/interpolation_core.c LIBS m)
+# A painted view's scale (scene_cover.h, xg-2vsas): the painting's edges and a text box on wide screens. No device needed.
+xg_port_test(scenecovertest src/gpu/test/scenecovertest.c LIBS m)
+# What a painted view is told by (scene_span.h, xg-2vsas): only the polygons in the picture count. No device needed.
+xg_port_test(scenespantest src/gpu/test/scenespantest.c LIBS m)
 # TV colour's matrices (tvcolor.c, xg-bdf9): no device needed.
 xg_port_test(tvcolortest src/gpu/test/tvcolortest.c PORT src/gpu/tvcolor.c LIBS m)
 # The ordered passes' bounds, estimate, band planner and rectangle check (ordered.c, xg-trmx8): no device needed.
@@ -121,6 +125,9 @@ xg_gpu_shader(hires.frag hires_wide_coarse_depth_msaa.frag -DINTERLOCK -DMSAA -D
 xg_gpu_shader(dof.comp dof.comp)
 xg_gpu_shader(dof.comp dof_composite.comp -DDOF_COMPOSITE)
 xg_gpu_shader(dof.comp dof_pair.comp -DDOF_COMPOSITE -DPAIR_COMPOSITE)
+# A painted view's scale at its scene's end, for the hi-res copies and the 1x wide target.
+xg_gpu_shader(scene_cover.comp scene_cover.comp)
+xg_gpu_shader(scene_cover.comp scene_cover_native.comp -DNATIVE)
 xg_gpu_shader(light.comp light.comp)
 xg_gpu_shader(light.comp light_pair.comp -DPAIR_COMPOSITE)
 xg_gpu_shader(hires_util.frag hires_util.frag)
@@ -292,7 +299,8 @@ endif()
 
 # Test programs (not part of `all`): the GPU layer with a minimal clock.
 #   gputest      primitives with known results (test/gputest.c)
-#   scenepairgputest  paired and independent scene draws, dust, blur, particles and pass statistics
+#   scenepairgputest  paired and independent scene draws, dust, blur, particles, pass statistics and a
+#                painted view's scale
 #   gpucase      a GP0 operation list (the black-box measurements' workloads)
 #   gpureplay    a LIBGPU call trace recorded in PCSX-Redux, compared with its VRAM
 #   presenttest  every display mode at several window sizes through the

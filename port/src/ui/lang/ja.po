@@ -10538,6 +10538,11 @@ msgstr "ゲームが今このカードを使っています: ゲームにもど�
 
 #: port/src/ui/sections.cpp
 #, c-format
+msgid "The card in slot %d was changed or taken out; nothing exported."
+msgstr "スロット %d のカードが替わったか抜かれています。何も書き出していません。"
+
+#: port/src/ui/sections.cpp
+#, c-format
 msgid ""
 "Replace all saves in slot %d with this backup? The current card will be "
 "kept in its backup history."

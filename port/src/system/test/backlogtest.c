@@ -13,14 +13,17 @@
  *     the extras' worlds not; the port's own prompts never;
  *   - captions: each new one once;
  *   - portraits: a field window's face kept with its text, pixel for pixel
- *     from a synthetic VRAM page and CLUT (mirrored when drawn on the right),
- *     copied once per portrait and reused, none without one, cleared with
- *     the backlog; a portrait set's picture in VRAM's place (not with the
- *     texture pack appearance or replacements withheld); after the player
- *     switches the set, the face made again from the new one, in place;
+ *     from a synthetic VRAM page and CLUT (mirrored when drawn on the right,
+ *     from the texel after the quad's u0, the first it draws), copied once
+ *     per portrait and reused, none without one, cleared with the backlog; a
+ *     portrait set's picture in VRAM's place (not with the texture pack
+ *     appearance or replacements withheld); after the player switches the
+ *     set, or turns its pictures off or on by either of those two, the face
+ *     made again, in place;
  *   - a battle's portraits: kept from the battle's one place in VRAM and its
- *     CLUT, though the next line's picture is uploaded over it; mirrored; none
- *     for a line without one; the same id on the field a face of its own;
+ *     CLUT, though the next line's picture is uploaded over it; mirrored (from
+ *     u0 itself); none for a line without one; the same id on the field a face
+ *     of its own;
  *   - the newest BACKLOG_ENTRIES kept; off forgets them;
  *   - the controls: Select+Square (not with Start), H, and Select held as
  *     the port's chord button where text is kept, including when ownership
@@ -42,6 +45,8 @@
 #include "system/statepad.h"
 
 static int checks;
+static const char* context = ""; /* which turn of a loop a failure is from */
+#define CHECK_CONTEXT fputs(context, stderr)
 #include "test/check.h"
 
 /* What backlog.c reads of the game and the port. */
@@ -65,10 +70,12 @@ void gpuReadVram(uint16_t* dst) {
 
 /* A portrait set (port/src/gpu/portrait_pack.c) as the backlog asks it: the
  * keys stand in as the request's place and CLUT (the real ones hash the same
- * VRAM), one picture at 2x for portrait (u 0x80, v 0x80, CLUT row 0xE2),
+ * VRAM), one picture at 2x for portrait (u packU, v 0x80, CLUT row 0xE2),
  * none for the rest; the texture pack appearance and the A/B comparison as
  * set here. */
 static int packOn, usePack, shown = 1, packAsks;
+static unsigned packU = 0x80;
+static int askedU = -1; /* the last request's u */
 static uint8_t packRgba[128 * 128 * 4];
 /* The sets' generation, moved by a switch or reload (portraitPackReload). */
 static uint64_t packGeneration = 1;
@@ -79,6 +86,7 @@ void portraitPackStats(PortraitPackStats* out) {
 int textureUsePack(int k) { return k == PC_TEX_PORTRAIT && usePack; }
 int textureReplacementsShown(void) { return shown; }
 uint64_t textureTexelKeyIn(const uint16_t* v, TextureRequest r) {
+    askedU = r.u;
     return v == NULL || r.w != 64 || r.h != 64 || (r.tpage & 0x180) != 0x80 ? 0 : (uint64_t)r.u << 8 | (uint64_t)r.v;
 }
 uint64_t texturePaletteKeyIn(const uint16_t* v, uint16_t clut, int size) {
@@ -87,7 +95,7 @@ uint64_t texturePaletteKeyIn(const uint16_t* v, uint16_t clut, int size) {
 int portraitPackImage(uint64_t texel, uint64_t palette, PortraitImage* out) {
     packAsks++;
     memset(out, 0, sizeof *out);
-    if (!packOn || texel != (0x80u << 8 | 0x80u) || palette != (0xE2u << 6)) return 0;
+    if (!packOn || texel != (packU << 8 | 0x80u) || palette != (0xE2u << 6)) return 0;
     *out = (PortraitImage){packRgba, 128, 2, 1};
     return 1;
 }
@@ -392,10 +400,11 @@ int main(void) {
     text(&fa, 2, 2, 1);
     CHECK(backlogCount() == 3 && newest(&e) && e.portrait == 0x12 && e.face == first12);
     CHECK(vramReads == 1 && backlogFaceCount() == 1);
-    /* The same portrait drawn on the window's right (mirrored, the other CLUT half): its own copy. */
-    pcBacklogPortrait(&fb, 0x12, 0x00, 0x40, FACE_CLUT(0xE4), FACE_TPAGE, 1);
+    /* The same portrait drawn on the window's right (mirrored, the other CLUT half): its own copy. The
+     * quad's u0 is its right edge, 64 pixels from u0 + 64 at its left: it draws texels 64 to 127. */
+    pcBacklogPortrait(&fb, 0x12, 63, 0x40, FACE_CLUT(0xE4), FACE_TPAGE, 1);
     text(&fb, 1, 2, 2);
-    CHECK(newest(&e) && e.portrait == 0x12 && e.face != first12 && faceMatches(e.face, 0x00, 0x40, 0xE4, 1));
+    CHECK(newest(&e) && e.portrait == 0x12 && e.face != first12 && faceMatches(e.face, 64, 0x40, 0xE4, 1));
     CHECK(vramReads == 2 && backlogFaceCount() == 2);
     /* The same words with and without the face are two texts. */
     pcBacklogPortrait(&fa, -1, 0, 0, 0, FACE_TPAGE, 0);
@@ -440,6 +449,7 @@ int main(void) {
     text(&ba, 1, 2, 2);
     CHECK(newest(&e) && e.kind == BACKLOG_BATTLE && e.portrait == 0x12 && e.face != battle12);
     CHECK(battleFaceMatches(e.face, 2, 1) && !battleFaceMatches(e.face, 2, 0) && battleFaceMatches(battle12, 1, 0));
+    CHECK(askedU == 0); /* the battle's mirrored quad starts at u0 itself: a set's picture is asked for there */
     CHECK(vramReads == battleReads + 2 && backlogFaceCount() == 2);
     /* The next line without one (-1): none, not the last one's. */
     pcBacklogPortrait(&ba, -1, 0, 0, BATTLE_CLUT, BATTLE_TPAGE, 0);
@@ -488,9 +498,14 @@ int main(void) {
     text(&fa, 1, 1, 2);
     CHECK(newest(&e) && e.portrait == 0x21 && packAsks == 1 && packMatches(e.face, 0));
     CHECK(e.face[0] == 0 && (e.face[BACKLOG_FACE] >> 24) == 255); /* the pack's clear texels stay clear */
-    pcBacklogPortrait(&fb, 0x21, 0x80, 0x80, FACE_CLUT(0xE2), FACE_TPAGE, 1);
+    CHECK(askedU == 0x80);
+    /* Mirrored: asked for by the first texel the quad draws, the one after its u0. */
+    packU = 64;
+    pcBacklogPortrait(&fb, 0x21, 63, 0x80, FACE_CLUT(0xE2), FACE_TPAGE, 1);
     text(&fb, 1, 2, 2);
     CHECK(newest(&e) && e.portrait == 0x21 && packAsks == 2 && packMatches(e.face, 1));
+    CHECK(askedU == 64);
+    packU = 0x80;
     /* A face the set lacks: VRAM's, as before. */
     pcBacklogPortrait(&fa, 0x22, 0x40, 0x00, FACE_CLUT(0xE1), FACE_TPAGE, 0);
     text(&fa, 1, 3, 2);
@@ -546,6 +561,41 @@ int main(void) {
     packOn = 1;
     packGeneration++;
     CHECK(backlogCount() == 5 && vramReads == reads + 3 && packAsks == asks + 3); /* (the last made asked the originals) */
+    /* The set's pictures turned off and on again, by each of the two switches
+     * the window's draw asks: portraits from the texture pack, and
+     * replacements withheld (the A/B comparison). The set stays, so its
+     * generation does not move. The next text shows the face as its window
+     * does, made again in its own memory; while the switch stays, the face
+     * is reused, VRAM not read again. */
+    fillPack(0);
+    static int* const switches[] = {&usePack, &shown};
+    static const char* const switchNames[] = {"portraits from the texture pack: ", "replacements withheld: "};
+    for (int i = 0; i < 2; i++) {
+        context = switchNames[i];
+        backlogClear();
+        reads = vramReads;
+        asks = packAsks;
+        pcBacklogPortrait(&fa, 0x21, 0x80, 0x80, FACE_CLUT(0xE2), FACE_TPAGE, 0);
+        text(&fa, 1, 1, 2);
+        CHECK(newest(&e) && e.portrait == 0x21 && packMatches(e.face, 0));
+        CHECK(vramReads == reads + 1 && packAsks == asks + 1 && backlogFaceCount() == 1);
+        const uint32_t* kept = e.face;
+        *switches[i] = !*switches[i]; /* off: VRAM's face, at the next text and not before */
+        CHECK(vramReads == reads + 1 && packMatches(kept, 0));
+        text(&fa, 1, 2, 2);
+        CHECK(newest(&e) && e.face == kept && faceMatches(e.face, 0x80, 0x80, 0xE2, 0));
+        CHECK(vramReads == reads + 2 && packAsks == asks + 1 && backlogFaceCount() == 1);
+        CHECK(backlogGet(0, &old) && old.face == kept); /* the first text's entry: a good pointer still */
+        text(&fa, 1, 3, 2); /* still off: reused */
+        CHECK(newest(&e) && e.face == kept && vramReads == reads + 2 && backlogFaceCount() == 1);
+        *switches[i] = !*switches[i]; /* on again: the set's picture */
+        text(&fa, 1, 4, 2);
+        CHECK(newest(&e) && e.face == kept && packMatches(e.face, 0));
+        CHECK(vramReads == reads + 3 && packAsks == asks + 2 && backlogFaceCount() == 1);
+        text(&fa, 1, 5, 2); /* still on: reused */
+        CHECK(newest(&e) && e.face == kept && vramReads == reads + 3 && packAsks == asks + 2 && backlogFaceCount() == 1);
+    }
+    context = "";
     packOn = 0;
     backlogClear();
 

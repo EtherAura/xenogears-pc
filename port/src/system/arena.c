@@ -1208,7 +1208,18 @@ int pcArenaApplyMatchParty(void) {
     return 1;
 }
 
+/* A match boots straight into its field, with no opening movie before it. The field makes its first picture from the
+ * movie's last frame, 320x224 24-bit pixels in VRAM columns 0-479 (convert24BitScreenTo15Bit), and fades it out
+ * over the room. The restart clears columns 0-383 (kernelMain); the others still hold the textures of the game the
+ * match was asked in, which that picture would show as a strip 64 pixels wide. Black, as from power-on. The kept
+ * game has its own VRAM (savestate.c), and the field loads its textures after this. */
+static void clearMovieColumns(void) {
+    RECT rest = {384, 0, 96, 224};
+    ClearImage(&rest, 0, 0, 0);
+}
+
 static void versusStart(int kind, const int party[3], int table, int config, int hasRecord, int fromSave) {
+    clearMovieColumns();
     gameState.m1930_fieldVarsBackup[0] = 0;
     gameState.m231A_fieldID = VERSUS_FIELD;
     if (!hasRecord) {
@@ -1239,6 +1250,7 @@ int pcArenaBattlingModeAsked(int* comLevel) {
 /* options.c portStartState: the match's start, applied to the fresh game. */
 int pcArenaStartState(void) {
     if (S.kind == ARENA_MATCH_MINIGAME && matchOnline()) {
+        clearMovieColumns();
         pcMinigameStartState(S.table, S.config, NULL); /* no kept game: the same start on both machines */
         return 1;
     }
@@ -1263,6 +1275,7 @@ int pcArenaStartState(void) {
                    battlingEntryGear2, battlingEntryWinsNeeded, M.rematch ? 0 : M.table, M.config);
         M.rematch = 0;
     } else if (M.kind == ARENA_MATCH_MINIGAME) {
+        clearMovieColumns();
         pcMinigameStartState(M.table, M.config, M.fromSave ? &keptState : NULL);
         /* player 2's keyboard, if chosen (off again as the match returns) */
         pcArenaKeyboard(pcMinigameSeat(M.table, M.config, 1) == MINIGAME_SEAT_PLAYER);

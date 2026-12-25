@@ -146,6 +146,7 @@ struct State {
     ImGuiID lastNav;    // the item the cursor was on last frame (a move sounds)
     int arrowEntry;     // the list entry the red arrow is on (-1: none)
     int arcTop;         // the first entry shown on the commands' arc when the window holds fewer than all
+    float arcWheel;     // fractional rows left to scroll on this page (positive moves down)
     int shownSection;   // the section the pane showed last frame
     bool currentBlockTall; // the cursor's block in the pane is taller than the pane (an open licence)
     bool groupAtTop;       // the cursor went to a group (L2/R2): its block goes to the pane's top
@@ -564,7 +565,7 @@ const NavButton navButtons[] = {
 };
 #define NAV_BUTTONS (int)IM_COUNTOF(navButtons)
 
-bool keyHeld[SDL_SCANCODE_COUNT]; // every key, from the events (open or not)
+bool keyHeld[SDL_SCANCODE_COUNT]; // keys held for game buttons, from the events (open or not)
 bool bindKeyHeld[SDL_SCANCODE_COUNT]; // Bind took the keydown, so its repeats must not reach ImGui.
 static std::string netplayNotice;
 static Uint64 netplayNoticeUntil;
@@ -689,7 +690,12 @@ bool buttonHeld(int b, bool typing) {
 void feedButtons(bool quiet) {
     ImGuiIO& io = ImGui::GetIO();
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
-    bool typing = io.WantTextInput;
+    // EndFrame has already requested text for a newly active field. NewFrame
+    // copies that request to io.WantTextInput after we queue the buttons.
+    const bool typing = io.WantTextInput || GImGui->WantTextInputNextFrame == 1;
+    // Release the keyboard's buttons until a fresh keydown. Otherwise a key
+    // still held when typing ends would press its button on the new row.
+    if (typing) std::fill_n(keyHeld, SDL_SCANCODE_COUNT, false);
     st.padInput = padMenuInput(st.padQuiet);
     // Bind owns presses through the sample that sees the new mapping. Record
     // held buttons in navDown and squareDown, but only send releases, so a
@@ -1595,7 +1601,9 @@ void drawArc(const Arc& arc, const Layout& L, ImDrawList* dl, int commandFocus, 
     st.arcTop = std::clamp(st.arcTop, 0, maxTop);
     if (maxTop > 0 && !popupOpen() && !capturing()) {
         if (io.MouseWheel != 0.0f) {
-            st.arcTop = std::clamp(st.arcTop - (int)lroundf(io.MouseWheel), 0, maxTop);
+            float rows;
+            st.arcWheel = modff(st.arcWheel - io.MouseWheel, &rows);
+            st.arcTop = (int)std::clamp(st.arcTop + rows, 0.0f, (float)maxTop);
         }
         float rstick = ImGui::GetKeyData(ImGuiKey_GamepadRStickDown)->AnalogValue -
                        ImGui::GetKeyData(ImGuiKey_GamepadRStickUp)->AnalogValue;
@@ -1609,6 +1617,8 @@ void drawArc(const Arc& arc, const Layout& L, ImDrawList* dl, int commandFocus, 
         } else {
             arcStickWait = 0;
         }
+    } else {
+        st.arcWheel = 0;
     }
     if (commandFocus >= 0) {
         if (commandFocus < st.arcTop) st.arcTop = commandFocus;
@@ -1644,6 +1654,8 @@ void drawArc(const Arc& arc, const Layout& L, ImDrawList* dl, int commandFocus, 
             ImGui::PopItemFlag();
         }
     }
+    // Drop motion past an end even when the stick, focus or an arrow took us there.
+    if ((st.arcTop == 0 && st.arcWheel < 0) || (st.arcTop == maxTop && st.arcWheel > 0)) st.arcWheel = 0;
     int arrowWas = st.arrowEntry;
     st.arrowEntry = -1;
     for (int slot = 0; slot < vis; slot++) {
@@ -1657,6 +1669,7 @@ void drawArc(const Arc& arc, const Layout& L, ImDrawList* dl, int commandFocus, 
             st.section = arc.order[i];
             st.enterContent = true;
             st.opened = true;
+            st.arcWheel = 0;
             sfx::play(sfx::CHOOSE);
         }
         if (focused && ImGui::GetCurrentContext()->NavCursorVisible) {
@@ -1759,6 +1772,7 @@ int paneHeader(const ImRect& pane, float u, float headH, const PaneTitle& t) {
 // open), its cursor put where the row asks or on the first control. The page is drawn into the
 // returned window, then finishRows and endPane.
 ImGuiWindow* beginPane(const ImRect& pane, float u, float rightStick, const PaneTitle& title, int* headerStep) {
+    st.arcWheel = 0;
     float headH = std::max(16.0f * u, skin::rowHeight());
     ImGui::SetCursorScreenPos(ImVec2(pane.Min.x + 8 * u, pane.Min.y + headH + 2 * u));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2((kListText - 8) * u, (kListTop - 2) * u));
@@ -2112,7 +2126,10 @@ void drawWizardScreen() {
 void drawSettingsScreen() {
     const float u = skin::unit();
     Arc arc = screenArc(SECTION_COUNT, st.preGameSettings ? 1 : 3);
-    auto leavePage = [] { opt::clearSubmenu(st.section); }; // another section: this one's submenu closes
+    auto leavePage = [] {
+        opt::clearSubmenu(st.section);
+        st.arcWheel = 0;
+    };
     auto stepBack = [] {
         if (!popSubmenu()) backToArc();
     };
@@ -2541,7 +2558,7 @@ void suspend(bool menuOpen) {
         padPumpEvents(); // the window's events, quitting too
         scriptedResume();
         hwPausedFrame(); // (the stall watchdog: waiting here is no stall)
-        SDL_WaitEventTimeout(NULL, 50);
+        padWaitEvent(50); // (SDL's wait pumps too, and this can be the game's stack: pad.h)
     }
     if (!menuOpen) {
         spuOutputPause(0);
@@ -2572,6 +2589,7 @@ bool initializeOpen() {
     st.shownSection = -1;
     st.arrowEntry = -1;
     st.arcTop = 0; // the cursor starts on the first section
+    st.arcWheel = 0;
     st.focusSections = !st.wizard;
     st.enterContent = st.wizard;
     st.inContent = false;
@@ -2598,9 +2616,20 @@ bool initializeOpen() {
     return resume;
 }
 
+void stopTextInput(SDL_Window* window) {
+    // Release the backend's input window. NewFrame copies PlatformImeData for
+    // comparison, so even an unchanged caret requests input again on reopen.
+    ImGuiContext& g = *GImGui;
+    g.PlatformImeData = {};
+    if (auto setIme = g.PlatformIO.Platform_SetImeDataFn)
+        setIme(&g, ImGui::GetMainViewport(), &g.PlatformImeData);
+    if (SDL_TextInputActive(window)) SDL_StopTextInput(window);
+}
+
 void finishClose() {
     cancelMenuTouch();
     st.open = false;
+    st.arcWheel = 0;
     if (!st.setup && !st.backlog && !st.ask) {
         st.left = {true, st.section, st.opened || opt::inSubmenu(st.section), st.arcTop};
     }
@@ -2716,7 +2745,7 @@ void run() {
     runScript(false, st.frames, true);
     releaseButtons();
     // Nothing of the menu's left on the window: text input, mouse capture, its cursor shape.
-    SDL_StopTextInput(presentWindow());
+    stopTextInput(presentWindow());
     SDL_CaptureMouse(false);
     closeCursorVisible = cursorWasVisible;
     gameStackForJava(closeCursor);
@@ -2778,6 +2807,7 @@ int searchTestToggleFrame(SDL_Window* window) {
         // Draw the settled menu without waiting for the opening animation.
         st.frames += menuMotion::OPENING_FRAMES;
     } else if (st.closing) {
+        stopTextInput(window);
         finishClose();
         return -1;
     }
@@ -2800,6 +2830,10 @@ bool searchTestClosing() {
 
 bool searchTestResetWanted() {
     return st.resetWanted;
+}
+
+int searchTestArcTop() {
+    return st.arcTop;
 }
 
 ImGuiID searchTestQueryId() {
@@ -3195,7 +3229,7 @@ extern "C" int uiEvent(const SDL_Event* e) {
     const bool keyEvent = (e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_KEY_UP) &&
                           e->key.scancode < SDL_SCANCODE_COUNT;
     if (keyEvent) {
-        keyHeld[e->key.scancode] = e->key.down;
+        if (!e->key.repeat) keyHeld[e->key.scancode] = e->key.down;
         if (!e->key.down) bindKeyHeld[e->key.scancode] = false;
     }
     if (netplayNoticeModal) {

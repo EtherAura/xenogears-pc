@@ -57,6 +57,10 @@ static struct {
     unsigned revision; /* settingsRevision */
 } st;
 
+/* settingsReplaced. Its caller may be another thread and nothing here has a lock: it sets this and touches nothing
+ * else, and settingsSave works out what it means. */
+static SDL_AtomicInt folderFileReplaced;
+
 static const char* pinned(const char* key) {
     for (int i = 0; i < st.pinCount; i++) {
         if (strcmp(st.pins[i].key, key) == 0) {
@@ -476,6 +480,20 @@ void settingsAbandon(void) {
     st.none = 1;
 }
 
+void settingsReplaced(void) {
+    SDL_SetAtomicInt(&folderFileReplaced, 1);
+}
+
+/* Whether that was the file in use: XG_SETTINGS may name another one. */
+static int replacedOutside(void) {
+    if (!SDL_GetAtomicInt(&folderFileReplaced)) {
+        return 0;
+    }
+    userFolderResolve();
+    size_t n = strlen(uf.path);
+    return strncmp(st.path, uf.path, n) == 0 && strcmp(st.path + n, "settings.ini") == 0;
+}
+
 static Line* find(const char* key) {
     for (int i = st.count - 1; i >= 0; i--) {
         if (st.lines[i].key != NULL && strcmp(st.lines[i].key, key) == 0) {
@@ -705,7 +723,7 @@ void settingsDescribe(const char* key, const char* comment) {
 
 int settingsSave(void) {
     load();
-    if (st.none || st.unreadable) {
+    if (st.none || st.unreadable || replacedOutside()) {
         return 0;
     }
     if (!st.dirty) {

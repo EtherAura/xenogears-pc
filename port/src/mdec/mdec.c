@@ -180,7 +180,7 @@ static int endBlock(void) {
  * with the 64th coefficient or when a run passes it. A colour macroblock is
  * six blocks (Cr, Cb, Y1-Y4), a monochrome one a single Y block. Returns 1
  * when a macroblock is done. */
-static int putHalf(uint16_t v) {
+static int putHalf(uint16_t v, uint32_t* terms) {
     int k;
 
     if (coefIndex == 0) {
@@ -195,6 +195,7 @@ static int putHalf(uint16_t v) {
         return endBlock();
     }
     putTerm(k, v);
+    (*terms)++;
     if (k == 63) {
         return endBlock();
     }
@@ -415,7 +416,10 @@ uint32_t mdecMacroblockSize(void) {
     return sizes[depth];
 }
 
-uint32_t mdecDecode(uint8_t* out) {
+uint32_t mdecDecodeWithTerms(uint8_t* out, uint32_t* acTerms) {
+    uint32_t terms = 0;
+
+    *acTerms = 0;
     if (kind != CMD_DECODE && !highNext) {
         return 0;
     }
@@ -432,16 +436,22 @@ uint32_t mdecDecode(uint8_t* out) {
             highNext = 1;
             half = (uint16_t)word;
         }
-        if (putHalf(half)) {
+        if (putHalf(half, &terms)) {
             if (colour) {
                 emitColour(out);
             } else {
                 emitMono(out);
             }
             endCommand();
+            *acTerms = terms;
             return mdecMacroblockSize();
         }
     }
+}
+
+uint32_t mdecDecode(uint8_t* out) {
+    uint32_t terms;
+    return mdecDecodeWithTerms(out, &terms);
 }
 
 void mdecSkipPadding(void) {

@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-static int checks;
+static int checks, failures;
 #include "test/check.h"
 
 static InterpFrame a, b;
@@ -20,6 +20,46 @@ static void frame(InterpFrame* f, int dx) {
         triangle[i].r = 248;
     }
     interpFrameDraw(f, triangle, 3, 123, 17, 42);
+}
+static void toggleMode(InterpFrame* f, uint32_t bits) {
+    for (int i = 0; i < 3; i++) f->vertices[i].mode ^= bits;
+}
+static int heldByAttributes(void) {
+    const char* reason = interpDrawMismatch(&a, &b, 0);
+    return reason && !strcmp(reason, "draw-attributes");
+}
+/* DRAW_WALK_TEXELS is a note for the replay, not a way to draw: a face that has it in one frame only
+ * still moves. Every other mode bit holds the face, whether the mark differs too or not. Takes
+ * diagnostics()'s frames, one face 10 pixels apart, and leaves them as they were. */
+static int walkMark(void) {
+    static const char* const names[] = {"earlier", "later"};
+    InterpFrame* const frames[] = {&a, &b};
+    for (int m = 0; m < 2; m++) {
+        toggleMode(frames[m], DRAW_WALK_TEXELS);
+        const char* reason = interpDrawMismatch(&a, &b, 0);
+        EXPECTF(!reason, "mark in the %s frame: %s", names[m], reason ? reason : "");
+        EXPECTF(interpFramesMove(&a, &b), "mark in the %s frame", names[m]);
+        EXPECTF(interpFrameVertices(&a, &b, 0.5, output, 12) == 3, "mark in the %s frame", names[m]);
+        for (int i = 0; i < 3; i++) {
+            EXPECTF(output[i].x == a.vertices[i].x + 5 && output[i].y == a.vertices[i].y,
+                    "mark in the %s frame: vertex %d at %g", names[m], i, (double)output[i].x);
+            /* the replay draws the earlier frame's face, its mark (or none) with it */
+            EXPECTF(output[i].mode == a.vertices[i].mode, "mark in the %s frame: vertex %d", names[m], i);
+        }
+        toggleMode(frames[m], DRAW_WALK_TEXELS);
+    }
+    for (int bit = 0; bit < 32; bit++) {
+        if (1u << bit == DRAW_WALK_TEXELS) continue;
+        toggleMode(&b, 1u << bit);
+        EXPECTF(heldByAttributes(), "mode bit %d", bit);
+        for (int m = 0; m < 2; m++) {
+            toggleMode(frames[m], DRAW_WALK_TEXELS);
+            EXPECTF(heldByAttributes(), "mode bit %d, mark in the %s frame", bit, names[m]);
+            toggleMode(frames[m], DRAW_WALK_TEXELS);
+        }
+        toggleMode(&b, 1u << bit);
+    }
+    return failures;
 }
 static int diagnostics(void) {
     uint8_t rgba[1003*4];
@@ -68,6 +108,7 @@ static int diagnostics(void) {
     b.vertices[0].x = 100; CHECK(!strcmp(interpFramesMismatch(&a, &b), "motion-bound")); b.vertices[0].x = 50;
     b.vertices[0].w = 0; CHECK(!strcmp(interpFramesMismatch(&a, &b), "invalid-projection")); b.vertices[0].w = 1;
     b.vertices[0].u++; CHECK(!strcmp(interpDrawMismatch(&a, &b, 0), "draw-attributes")); b.vertices[0].u--;
+    CHECK(!walkMark());
     /* Depth-cued terrain: a palette step (material, the texture word's top
      * half) keeps the face moving; its texture page or UVs still hold it. */
     a.draws[0].kind = b.draws[0].kind = PC_INTERP_TERRAIN;

@@ -13,8 +13,8 @@
  *             the whole body at once
  *   others    libcurl, loaded when first needed (libcurl.so.4; on macOS
  *             libcurl.4.dylib): none installed, no check. Its option numbers
- *             are libcurl's public ABI (curl/curl.h), written out so that no
- *             build needs its headers.
+ *             are libcurl's public ABI (curl/curl.h, curl/multi.h), written out
+ *             so that no build needs its headers.
  *
  * Each platform's request() writes the body through a Sink: into memory (a
  * fetch) or into a file, with the progress (a download). */
@@ -62,6 +62,13 @@ static int putMemory(Sink* s, const uint8_t* data, size_t n) {
     return 1;
 }
 
+/* The progress told: 0 when it cancels the request (why set). */
+static int tellProgress(Sink* s) {
+    if (s->progress == NULL || s->progress(s->user, s->got, s->max)) return 1;
+    say(s->why, s->whySize, "cancelled");
+    return 0;
+}
+
 static int putFile(Sink* s, const uint8_t* data, size_t n) {
     if (s->got + n > s->max) {
         say(s->why, s->whySize, "longer than the manifest says (%llu bytes)", (unsigned long long)s->max);
@@ -72,11 +79,7 @@ static int putFile(Sink* s, const uint8_t* data, size_t n) {
         return 0;
     }
     s->got += n;
-    if (s->progress != NULL && !s->progress(s->user, s->got, s->max)) {
-        say(s->why, s->whySize, "cancelled");
-        return 0;
-    }
-    return 1;
+    return tellProgress(s);
 }
 
 static int sinkPut(Sink* s, const uint8_t* data, size_t n) {
@@ -334,12 +337,11 @@ int updateFetchAbort(void) {
 
 #else
 
-/* libcurl's public ABI (curl/curl.h): option numbers are a type's base plus the option's own. */
+/* libcurl's public ABI (curl/curl.h, curl/multi.h): option numbers are a type's base plus the option's own. */
 enum {
     CURLOPT_TIMEOUT = 13,
     CURLOPT_LOW_SPEED_LIMIT = 19,
     CURLOPT_LOW_SPEED_TIME = 20,
-    CURLOPT_NOPROGRESS = 43,
     CURLOPT_FAILONERROR = 45,
     CURLOPT_FOLLOWLOCATION = 52,
     CURLOPT_MAXREDIRS = 68,
@@ -355,27 +357,47 @@ enum {
     CURLOPT_PROTOCOLS_STR = 10318,       /* 7.85.0 */
     CURLOPT_REDIR_PROTOCOLS_STR = 10319, /* 7.85.0 */
     CURLOPT_WRITEFUNCTION = 20011,
-    CURLOPT_XFERINFOFUNCTION = 20219,
     CURLINFO_RESPONSE_CODE = 0x200002,
     CURLE_OK = 0,
     CURLE_HTTP_RETURNED_ERROR = 22,
+    CURLM_OK = 0,
+    CURLMSG_DONE = 1,
     CURL_GLOBAL_DEFAULT = 3,
     CURL_ERROR_SIZE = 256,
     CURLPROTO_HTTPS = 1 << 1,
 };
 
 typedef void CURL;
+typedef void CURLM;
+typedef struct {
+    int msg; /* CURLMSG_DONE: data.result is the transfer's CURLcode */
+    CURL* easy_handle;
+    union {
+        void* whatever;
+        int result;
+    } data;
+} CURLMsg;
+
 static struct {
     int tried;
     SDL_SharedObject* lib;
     int (*globalInit)(long flags);
     CURL* (*init)(void);
     int (*setopt)(CURL* curl, int option, ...);
-    int (*perform)(CURL* curl);
     int (*getinfo)(CURL* curl, int info, ...);
     void (*cleanup)(CURL* curl);
     const char* (*strerror)(int code);
     const char* (*version)(void);
+    /* The multi interface: each int is a CURLMcode. extra (a struct curl_waitfd array) is always NULL here. */
+    CURLM* (*multiInit)(void);
+    int (*multiAdd)(CURLM* multi, CURL* curl);
+    int (*multiRemove)(CURLM* multi, CURL* curl);
+    int (*multiPerform)(CURLM* multi, int* running);
+    int (*multiPoll)(CURLM* multi, void* extra, unsigned extraCount, int ms, int* ready); /* 7.66.0; else NULL */
+    int (*multiWait)(CURLM* multi, void* extra, unsigned extraCount, int ms, int* ready);
+    CURLMsg* (*multiInfo)(CURLM* multi, int* left);
+    int (*multiCleanup)(CURLM* multi);
+    const char* (*multiStrerror)(int code);
     char name[160];
 } C;
 
@@ -396,14 +418,24 @@ static void loadCurl(void) {
     SYM(globalInit, "curl_global_init");
     SYM(init, "curl_easy_init");
     SYM(setopt, "curl_easy_setopt");
-    SYM(perform, "curl_easy_perform");
     SYM(getinfo, "curl_easy_getinfo");
     SYM(cleanup, "curl_easy_cleanup");
     SYM(strerror, "curl_easy_strerror");
     SYM(version, "curl_version");
+    SYM(multiInit, "curl_multi_init");
+    SYM(multiAdd, "curl_multi_add_handle");
+    SYM(multiRemove, "curl_multi_remove_handle");
+    SYM(multiPerform, "curl_multi_perform");
+    SYM(multiPoll, "curl_multi_poll");
+    SYM(multiWait, "curl_multi_wait");
+    SYM(multiInfo, "curl_multi_info_read");
+    SYM(multiCleanup, "curl_multi_cleanup");
+    SYM(multiStrerror, "curl_multi_strerror");
 #undef SYM
-    if (C.globalInit == NULL || C.init == NULL || C.setopt == NULL || C.perform == NULL || C.getinfo == NULL ||
-        C.cleanup == NULL || C.strerror == NULL || C.version == NULL || C.globalInit(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
+    if (C.globalInit == NULL || C.init == NULL || C.setopt == NULL || C.getinfo == NULL || C.cleanup == NULL ||
+        C.strerror == NULL || C.version == NULL || C.multiInit == NULL || C.multiAdd == NULL ||
+        C.multiRemove == NULL || C.multiPerform == NULL || C.multiWait == NULL || C.multiInfo == NULL ||
+        C.multiCleanup == NULL || C.multiStrerror == NULL || C.globalInit(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
         snprintf(C.name, sizeof C.name, "libcurl is not usable");
         SDL_UnloadObject(C.lib);
         C.lib = NULL;
@@ -417,19 +449,66 @@ static size_t curlWrite(const char* data, size_t size, size_t count, void* user)
     return sinkPut((Sink*)user, (const uint8_t*)data, n) ? n : 0; /* 0: CURLE_WRITE_ERROR */
 }
 
-/* updateFetchAbort: libcurl calls this about once a second, or sooner, while a request runs; non-zero
- * ends it (CURLE_ABORTED_BY_CALLBACK). */
+/* updateFetchAbort: set by the thread that quits, looked at by the request's thread before each step. */
 static SDL_AtomicInt aborting;
 
-static int progress(void* user, int64_t total, int64_t now, int64_t upTotal, int64_t upNow) {
-    (void)user, (void)total, (void)now, (void)upTotal, (void)upNow;
-    return SDL_GetAtomicInt(&aborting) != 0;
+/* Until libcurl has something to do, at most 100 ms: a CURLMcode. curl_multi_wait returns at once when there is
+ * no descriptor to wait on, so nothing ready is followed by a short sleep. */
+static int waitForMore(CURLM* multi) {
+    int ready = 0;
+    if (C.multiPoll != NULL) return C.multiPoll(multi, NULL, 0, 100, &ready);
+    int m = C.multiWait(multi, NULL, 0, 80, &ready);
+    if (m == CURLM_OK && ready == 0) SDL_Delay(20);
+    return m;
+}
+
+/* The transfer has ended: its CURLcode, or -1 with why. */
+static int transferResult(CURLM* multi, CURL* curl, char* why, size_t whySize) {
+    int left = 0;
+    for (CURLMsg* msg; (msg = C.multiInfo(multi, &left)) != NULL;) {
+        if (msg->msg == CURLMSG_DONE && msg->easy_handle == curl) return msg->data.result;
+    }
+    say(why, whySize, "libcurl gave no result");
+    return -1;
+}
+
+/* curl's transfer, step by step, so that this thread sees a quit or the player's cancel between two steps, also
+ * while libcurl connects (it calls no progress callback then). Its CURLcode, or -1 with why: stopped, cancelled,
+ * or the multi interface failed. One that has ended keeps its result: nothing is looked at after that. */
+static int transfer(CURLM* multi, CURL* curl, Sink* sink, char* why, size_t whySize) {
+    int code = -1;
+    int m = C.multiAdd(multi, curl);
+    int added = m == CURLM_OK;
+    while (m == CURLM_OK) {
+        if (SDL_GetAtomicInt(&aborting)) {
+            say(why, whySize, "stopped");
+            break;
+        }
+        int running = 0;
+        m = C.multiPerform(multi, &running);
+        if (m != CURLM_OK) break;
+        if (running == 0) {
+            code = transferResult(multi, curl, why, whySize);
+            break;
+        }
+        if (!tellProgress(sink)) break;
+        m = waitForMore(multi);
+    }
+    if (m != CURLM_OK) say(why, whySize, "the request failed: %s", C.multiStrerror(m));
+    if (added) C.multiRemove(multi, curl);
+    return code;
 }
 
 static long request(const char* url, Sink* sink, int download, char* why, size_t whySize) {
     CURL* curl = C.init();
     if (curl == NULL) {
         say(why, whySize, "curl_easy_init failed");
+        return -1;
+    }
+    CURLM* multi = C.multiInit();
+    if (multi == NULL) {
+        say(why, whySize, "curl_multi_init failed");
+        C.cleanup(curl);
         return -1;
     }
     char error[CURL_ERROR_SIZE] = "";
@@ -450,19 +529,18 @@ static long request(const char* url, Sink* sink, int download, char* why, size_t
     C.setopt(curl, CURLOPT_ERRORBUFFER, error);
     C.setopt(curl, CURLOPT_WRITEFUNCTION, curlWrite);
     C.setopt(curl, CURLOPT_WRITEDATA, sink);
-    C.setopt(curl, CURLOPT_NOPROGRESS, 0L);
-    C.setopt(curl, CURLOPT_XFERINFOFUNCTION, progress);
     if (C.setopt(curl, CURLOPT_PROTOCOLS_STR, "https") != CURLE_OK ||
         C.setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "https") != CURLE_OK) {
         C.setopt(curl, CURLOPT_PROTOCOLS, (long)CURLPROTO_HTTPS); /* a libcurl before 7.85.0 */
         C.setopt(curl, CURLOPT_REDIR_PROTOCOLS, (long)CURLPROTO_HTTPS);
     }
-    int code = C.perform(curl);
+    int code = transfer(multi, curl, sink, why, whySize);
     long status = 0;
     C.getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-    C.cleanup(curl);
+    C.cleanup(curl); /* transfer has taken it out of multi */
+    C.multiCleanup(multi);
     if (code == CURLE_OK) return (long)sink->got;
-    if (sink->stopped) return -1; /* the sink's reason */
+    if (code < 0 || sink->stopped) return -1; /* transfer's reason, or the sink's */
     if (code == CURLE_HTTP_RETURNED_ERROR) {
         say(why, whySize, "HTTP %ld", status);
         return status == 404 ? -2 : -1;
@@ -477,8 +555,9 @@ UpdateFetch updatePlatformFetch(const char** name) {
     return C.lib != NULL ? fetchMemory : NULL;
 }
 
-/* The process is ending: a request under way gives up within a second, before exit() runs libcurl's
- * TLS library's exit handlers under it. */
+/* The process is ending: a request under way gives up at its next step (transfer: 100 ms at most between two),
+ * and a later one before it connects, so that exit() does not run the exit handlers of libcurl's TLS library
+ * under it. libcurl's own clean-up can take longer: one that looks names up on a thread may wait for it. */
 int updateFetchAbort(void) {
     SDL_SetAtomicInt(&aborting, 1);
     return 1;

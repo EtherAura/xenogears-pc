@@ -52,6 +52,13 @@ typedef struct {
 static Event events[MAX_EVENTS];
 static int testMisses;
 
+/* A reset can leave the card menu before it closes its events. Drop the
+ * slots and their pending deliveries. Queued counter interrupts still need
+ * their generations, and ResetCallback leaves softReboot's critical section. */
+void apiSoftReset(void) {
+    memset(events, 0, sizeof events);
+}
+
 static Event* eventOf(u32 ev) {
     u32 i = ev & 0xFFFF;
     if ((ev & 0xFFFF0000u) != EV_DESC || i >= MAX_EVENTS || events[i].status == EVST_UNUSED) {
@@ -271,13 +278,13 @@ static void reprogram(int n) {
     }
 }
 
-/* hw.c: the audio clock's rate changed (battle speed). Counter 2's next
- * target stays at its audio time, queued again at the game's time that now
- * reaches it (the old entry is left to find its generation stale). */
-void apiAudioClockChanged(void) {
+/* Only a future target needs a new game time at the new rate. A tick due
+ * at or before the change already has its place among pending interrupts.
+ * Use the anchor from hwSetGameSpeed as the real clock can advance here. */
+void apiAudioClockChanged(double audioAnchor) {
     RootCounter* c = &counters[2];
 
-    if (c->irqEnabled && (c->mode & 0x10)) {
+    if (c->irqEnabled && (c->mode & 0x10) && c->nextIrq > audioAnchor) {
         c->generation++;
         hwScheduleAt(counterEventAt(2, c->nextIrq), counterInterrupt, (void*)(((uptr)c->generation << 2) | (uptr)2));
     }

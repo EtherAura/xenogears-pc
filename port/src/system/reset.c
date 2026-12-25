@@ -5,10 +5,10 @@
  * kernelMain. Main's data keeps what the game wrote into it, as on the PS1.
  *
  * On the PC, startKernel unwinds to main() (port/src/main.c), which calls
- * portSoftReset and then kernelMain again. The PsyQ libraries keep their
- * state in main's BSS on the PS1; here the platform layer holds it, and what
- * the game's re-initialisation expects to find cleared is cleared too:
- * LIBETC's, so ResetCallback starts afresh (callbacks, the vblank count).
+ * portSoftReset and then kernelMain again. After regionalMovieEnd and
+ * main's reset, etcSoftReset lets ResetCallback start afresh (callbacks,
+ * the vblank count) and apiSoftReset frees the previous game's events.
+ * Then come portStartPrepare, pcArenaSoftReset and transitionSpeedReset.
  * The hardware (VRAM, SPU RAM, the drive, the clock) carries on, as it does
  * on the PS1.
  */
@@ -37,6 +37,7 @@ void portSoftReset(void) {
         portClearModuleBss("main");
     }
     etcSoftReset();
+    apiSoftReset();
     portStartPrepare();
     if (pcArenaSoftReset != NULL) {
         pcArenaSoftReset();

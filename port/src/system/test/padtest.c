@@ -103,6 +103,16 @@ static void deviceProbe(int opening) {
     deviceOffMain += !SDL_IsMainThread();
     pollMarker = here;
 }
+/* And where the wait runs: just before each SDL_WaitEventTimeout. */
+static int waitRuns, waitOnGame, waitOffMain;
+void padTestWaitProbe(void (*fn)(void)); /* pad.c */
+static void waitProbe(void) {
+    volatile int here = 0;
+    waitRuns++;
+    waitOnGame += onGameStack((const void*)&here);
+    waitOffMain += !SDL_IsMainThread();
+    pollMarker = here;
+}
 #endif
 int uiEvent(const SDL_Event* e) {
     volatile int here = 0;
@@ -464,8 +474,52 @@ static int deviceGame(void) {
     return 0;
 }
 
+/* The poll the Extras share and the menu's background wait (padPollEvent, padWaitEvent; xg-loou), called from
+ * the game's stack: SDL's calls run off it, on SDL's main thread, and give what SDL gives. */
+static int eventGame(void) {
+    volatile int here = 0;
+    int data = 0;
+    SDL_Event e, sent;
+    CHECK(gameStackActive() && onGameStack((const void*)&here) && SDL_IsMainThread());
+    const Uint32 type = SDL_RegisterEvents(1);
+    CHECK(type != 0);
+    while (padPollEvent(&e)) {} /* what the vblanks above left */
+    padTestPollProbe(pollProbe);
+    padTestWaitProbe(waitProbe);
+    pollRuns = pollOnGame = pollOffMain = 0;
+    SDL_zero(sent);
+    sent.type = type;
+    sent.user.windowID = 7;
+    sent.user.code = 0x1234;
+    sent.user.data1 = &data;
+    sent.user.data2 = &checks;
+    CHECK(SDL_PushEvent(&sent));
+
+    CHECK(padWaitEvent(50)); /* an event is there: the wait says so, */
+    CHECK(waitRuns == 1 && waitOnGame == 0 && waitOffMain == 0); /* off the game's stack, on the main thread, */
+    CHECK(gameStackActive() && onGameStack((const void*)&here)); /* the game back on its own, */
+    CHECK(SDL_PeepEvents(NULL, 0, SDL_PEEKEVENT, type, type) == 1); /* and takes none */
+
+    SDL_zero(e);
+    CHECK(padPollEvent(&e)); /* the poll takes it, as it was pushed */
+    CHECK(pollRuns == 1 && pollOnGame == 0 && pollOffMain == 0);
+    CHECK(gameStackActive() && onGameStack((const void*)&here));
+    CHECK(e.type == type && e.user.windowID == 7 && e.user.code == 0x1234);
+    CHECK(e.user.data1 == &data && e.user.data2 == &checks);
+    CHECK(SDL_PeepEvents(NULL, 0, SDL_PEEKEVENT, type, type) == 0);
+
+    CHECK(!padPollEvent(&e)); /* and an empty queue gives none */
+    CHECK(pollRuns == 2 && pollOnGame == 0 && pollOffMain == 0);
+    CHECK(waitRuns == 1);
+    CHECK(gameStackActive() && onGameStack((const void*)&here));
+    padTestPollProbe(NULL);
+    padTestWaitProbe(NULL);
+    pollMarker = here;
+    return 0;
+}
+
 static void pollEntry(void) {
-    pollFailed = pollGame() || deviceGame();
+    pollFailed = pollGame() || deviceGame() || eventGame();
 }
 #endif
 
@@ -1971,8 +2025,8 @@ int main(int argc, char** argv) {
         testSelectChord = false;
         fixtureKeys = NULL;
 #if XG_TEST_HOOKS
-        /* The same from the game's stack: the poll off it (pollGame), and a controller's open and close
-         * (deviceGame). */
+        /* The same from the game's stack: the poll off it (pollGame), a controller's open and close
+         * (deviceGame), and the poll and the wait other files call (eventGame). */
         pollPad = xj;
         pollFirst = first;
         pollSecond = second;

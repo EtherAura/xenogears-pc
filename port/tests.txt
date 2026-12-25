@@ -3,7 +3,18 @@
 #
 # A new test needs no line here (xg-msqgs). Add its source and port/tests.d/<target>.cmake, with the line
 # "# test: <how> [extras]" (the words below) and the target's xg_port_test call; see port/CMakeLists.txt,
-# "The port's unit tests".
+# "The port's unit tests". A test that takes arguments says its runs in that file too, one line each, in order:
+#
+#   # test: planned
+#   # run: cardtest {scratch}
+#   # run: cardtest-write write {scratch:saved}/settings.ini
+#   # run: cardtest-read read {scratch:saved}/settings.ini
+#
+# "# run: <name> [arguments...]" is split like a shell's line (no shell runs it). The name is the one the run is
+# reported under and -k picks it by: no other run's, letters, digits and _, with . and - between them. {scratch} is
+# an empty directory of the run's own, {scratch:<group>} one that the file's runs naming that group share (one writes
+# it, the next reads it); no other braces. Only a planned or a plain test has such lines (a plain one runs once
+# without arguments too).
 #
 # The configuration stops when a test target is neither here nor in port/tests.d, is in both, or a name in one
 # of them is no target (port/CMakeLists.txt, at its end). tools/port_tests.py builds every one and runs them as
@@ -13,7 +24,9 @@
 #   <target> <how> [extras]
 #     plain      tools/port_tests.py runs it with no arguments (and may run it with some as well)
 #     settings   tools/port_tests.py runs DIR check, then DIR write and DIR read in another DIR
-#     planned    tools/port_tests.py's plan runs it with arguments or an environment of its own (Runner.plan)
+#     planned    it runs with arguments, which its file's "# run:" lines say, or as tools/port_tests.py's plan says
+#                (Runner.plan_own): a run with an environment of its own, a timeout, a disc image or an output to
+#                match, and the tests listed here
 #     elsewhere  another tool runs it (the comment says which); tools/port_tests.py only builds it
 #     extras     declared only in a build with the extras (XG_EXTRAS)
 
@@ -100,6 +113,7 @@ extras_scenefacestest       plain extras
 extras_soundfiletest        plain
 extras_spritecataloguetest  plain extras
 extras_versuslisttest       plain extras
+extras_viewunitstest        plain extras
 extras_worldlandmarktest    plain extras
 extras_worldstagestest      plain extras
 extras_modelpackettest      plain extras
@@ -297,10 +311,11 @@ safeaudittest               plain
 safestarttest               plain
 scene_dusttest              plain
 scene_envtest               plain
+scenecovertest              plain
 scenepairgputest            plain
+scenespantest               plain
 seamreusetest               plain
 settingstest                settings
-shaderpresettest            planned
 shapetransferarenatest      plain
 slangptest                  plain
 slangtest                   planned

@@ -23,6 +23,7 @@
  *             then the blocks; import only, recognised by its size.
  */
 
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,13 +54,16 @@ static int openCard(const char* which) {
         return 0;
     }
     if (!cardLoadFile(which, image, CARD_SIZE)) {
-        FILE* f = fopen(which, "rb");
-        if (f != NULL) {
-            fclose(f);
+        int error = cardOpenError(which);
+        if (error == 0) {
             fprintf(stderr, "%s: not a 128 KB memory card image\n", which);
             return 0;
         }
-        cardFormatImage(image); /* a new image */
+        if (error != ENOENT) {
+            fprintf(stderr, "%s: cannot read (%s)\n", which, strerror(error));
+            return 0;
+        }
+        cardFormatImage(image); /* a missing file: a new image */
     }
     return 1;
 }

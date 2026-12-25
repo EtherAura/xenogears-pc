@@ -5,7 +5,10 @@
  * APPNOTE.TXT: local headers, the central directory, its end record).
  * Restoring reads every entry and checks its CRC before it writes any file,
  * so a damaged or foreign archive changes nothing; names that would leave
- * the save folder (absolute, "..") are refused.
+ * the save folder (absolute, "..") are refused. It then writes them all
+ * beside the old files before it replaces the first, so a full disk changes
+ * nothing either. Backing up lists every file before it opens the archive,
+ * and says which files it had to leave out.
  */
 
 #include <stdio.h>
@@ -17,37 +20,145 @@
 #include "settings.h"
 
 #define MAX_ENTRY (1024u * 1024u * 1024u) /* 1 GB: far above any save file */
-#define MAX_FILES 4096
+#define MAX_FILES 65535 /* the archive counts its files in 16 bits */
+#define NAME_ROOM 1024  /* backupRead's buffer for a name, its ending 0 included */
+
+static int fail(char* why, size_t size, const char* fmt, const char* what) {
+    snprintf(why, size, fmt, what != NULL ? what : "");
+    return 0;
+}
 
 /* ---- the save folder's files --------------------------------------------------------- */
 
 typedef struct {
-    char* names[MAX_FILES];
-    int count;
-    const char* root;
-    size_t rootLen;
+    char** names; /* below root, '/' between folders; backupWrite frees them */
+    int count, room;
+    const char* root;   /* the save folder, with its '/' */
+    const char* folder; /* the one being listed, below root: "" or "states/" */
+    char* why;
+    size_t size;
+    int refused; /* *why says why there is no list */
 } FileList;
 
+static int refuse(FileList* l, const char* reason) {
+    l->refused = 1;
+    return fail(l->why, l->size, "%s", reason);
+}
+
+/* a and b as one text (SDL_free it), NULL when the memory runs out. */
+static char* join(const char* a, const char* b) {
+    char* text = NULL;
+    return SDL_asprintf(&text, "%s%s", a, b) < 0 ? NULL : text;
+}
+
+typedef struct {
+    const char* name;
+    int found;
+} Look;
+
+static SDL_EnumerationResult SDLCALL lookOne(void* user, const char* dirname, const char* fname) {
+    (void)dirname;
+    Look* look = user;
+    look->found = strcmp(fname, look->name) == 0;
+    return look->found ? SDL_ENUM_SUCCESS : SDL_ENUM_CONTINUE;
+}
+
+/* Whether `name` (below root, a folder's without its last '/') is still there. SDL_GetPathInfo fails alike for
+ * a file that is gone and for one it cannot look at (a link to nothing, a folder without permission), so then its
+ * folder's listing tells. A folder that cannot be listed counts as holding it, unless that folder is gone too. */
+static int stillThere(const char* root, const char* name) {
+    char* path = join(root, name);
+    if (path == NULL) return 1;
+    int there = SDL_GetPathInfo(path, NULL);
+    if (!there) {
+        const char* slash = strrchr(name, '/');
+        char* folder = path + strlen(root);
+        folder[slash != NULL ? slash - name : 0] = '\0';
+        Look look = {slash != NULL ? slash + 1 : name, 0};
+        if (SDL_EnumerateDirectory(path, lookOne, &look)) there = look.found;
+        else there = folder[0] == '\0' || stillThere(root, folder);
+    }
+    SDL_free(path);
+    return there;
+}
+
+/* Takes `name`: the list's from now on, or freed. */
+static int addName(FileList* l, char* name) {
+    if (l->count == MAX_FILES) {
+        SDL_free(name);
+        return refuse(l, "the save folder holds more than 65535 files, too many for one backup");
+    }
+    if (l->count == l->room) {
+        int room = l->room ? 2 * l->room : 64;
+        char** names = SDL_realloc(l->names, (size_t)room * sizeof *names);
+        if (names == NULL) { /* (the old block stays the list's) */
+            SDL_free(name);
+            return refuse(l, "out of memory");
+        }
+        l->names = names;
+        l->room = room;
+    }
+    l->names[l->count++] = name;
+    return 1;
+}
+
+static SDL_EnumerationResult SDLCALL listOne(void* user, const char* dirname, const char* fname);
+
+/* Adds the files in `folder` (below root: "" or "states/") and in its subfolders. 0 and *why when one of them
+ * cannot be listed; a subfolder that is gone by now is no error. */
+static int listFolder(FileList* l, const char* folder) {
+    char* path = join(l->root, folder);
+    if (path == NULL) return refuse(l, "out of memory");
+    const char* outer = l->folder;
+    l->folder = folder;
+    int ok = SDL_EnumerateDirectory(path, listOne, l);
+    l->folder = outer;
+    if (!ok && !l->refused) { /* (refused: listOne stopped it) */
+        char error[512]; /* before stillThere's calls replace it */
+        snprintf(error, sizeof error, "%s", SDL_GetError());
+        if (folder[0] != '\0') {
+            path[strlen(path) - 1] = '\0';
+            ok = !stillThere(l->root, path + strlen(l->root));
+        }
+        if (!ok) {
+            l->refused = 1;
+            snprintf(l->why, l->size, "cannot list the save folder%s%s: %s", folder[0] != '\0' ? "'s " : "", folder, error);
+        }
+    }
+    SDL_free(path);
+    return ok;
+}
+
+/* Every name but a folder's goes into the list, one that SDL_GetPathInfo fails for too: backupWrite finds out
+ * whether it can be read. The names are made from l->folder: dirname ends in '\\' on Windows, and backupRead
+ * refuses that in a name. */
 static SDL_EnumerationResult SDLCALL listOne(void* user, const char* dirname, const char* fname) {
+    (void)dirname;
     FileList* l = user;
-    char path[4096];
-    snprintf(path, sizeof path, "%s%s", dirname, fname);
+    char* name = join(l->folder, fname);
+    char* path = name != NULL ? join(l->root, name) : NULL;
+    if (path == NULL) {
+        SDL_free(name);
+        refuse(l, "out of memory");
+        return SDL_ENUM_FAILURE;
+    }
     SDL_PathInfo info;
-    if (!SDL_GetPathInfo(path, &info)) return SDL_ENUM_CONTINUE;
-    if (info.type == SDL_PATHTYPE_DIRECTORY) {
+    if (!SDL_GetPathInfo(path, &info)) info.type = SDL_PATHTYPE_NONE;
+    SDL_free(path);
+    int ok = 1;
+    if (info.type != SDL_PATHTYPE_FILE && l->folder[0] == '\0' && strcmp(fname, "cache") == 0) {
         /* The save folder's cache/ is what the program can make again (the Vulkan pipelines' cache,
          * gpu/vk_pipelinecache.c: megabytes that only this device and driver can use): not a save. */
-        if (strlen(dirname) == l->rootLen && strcmp(fname, "cache") == 0) return SDL_ENUM_CONTINUE;
-        size_t n = strlen(path);
-        if (n + 1 < sizeof path) {
-            path[n] = '/';
-            path[n + 1] = '\0';
-            SDL_EnumerateDirectory(path, listOne, l);
-        }
-    } else if (info.type == SDL_PATHTYPE_FILE && l->count < MAX_FILES && strlen(path) > l->rootLen) {
-        l->names[l->count++] = SDL_strdup(path + l->rootLen);
+        SDL_free(name);
+    } else if (info.type == SDL_PATHTYPE_DIRECTORY) {
+        char* folder = join(name, "/");
+        ok = folder != NULL ? listFolder(l, folder) : refuse(l, "out of memory");
+        SDL_free(folder);
+        SDL_free(name);
+    } else {
+        ok = addName(l, name);
     }
-    return SDL_ENUM_CONTINUE;
+    return ok ? SDL_ENUM_CONTINUE : SDL_ENUM_FAILURE;
 }
 
 static int byName(const void* a, const void* b) {
@@ -69,11 +180,6 @@ static unsigned get16(const Uint8* p) {
 }
 static Uint32 get32(const Uint8* p) {
     return get16(p) | (Uint32)get16(p + 2) << 16;
-}
-
-static int fail(char* why, size_t size, const char* fmt, const char* what) {
-    snprintf(why, size, fmt, what != NULL ? what : "");
-    return 0;
 }
 
 /* ---- writing ----------------------------------------------------------------------- */
@@ -159,42 +265,81 @@ int backupWriteReport(const char* zip, const char* report, size_t n) {
     return ok;
 }
 
-int backupWrite(const char* dir, const char* zip, int* files, char* why, size_t size) {
-    FileList* l = calloc(1, sizeof *l);
-    Written* w = calloc(MAX_FILES, sizeof *w);
-    if (l == NULL || w == NULL) {
-        free(l);
-        free(w);
-        return fail(why, size, "out of memory", NULL);
+static int safeName(const char* name);
+
+/* A file's contents (SDL_free them) and its info. NULL and *reason when it cannot be opened or read to its end,
+ * or is above MAX_ENTRY. (Not SDL_LoadFile: it returns what came before a read error, and even SDL_LoadFile_IO's
+ * stream does not always tell of one, /proc/self/mem's for one. A read that returns nothing sets the status.) */
+static void* readWhole(const char* path, size_t* n, SDL_PathInfo* info, const char** reason) {
+    *reason = "it cannot be read";
+    if (!SDL_GetPathInfo(path, info) || info->type != SDL_PATHTYPE_FILE) return NULL; /* (opening a pipe would wait) */
+    SDL_IOStream* in = SDL_IOFromFile(path, "rb");
+    if (in == NULL) return NULL;
+    Sint64 length = SDL_GetIOSize(in); /* (below 0 when the system does not tell) */
+    int large = length > (Sint64)MAX_ENTRY;
+    size_t room = length > 0 && !large ? (size_t)length + 1 : 4096; /* (1 more: the last read finds the end) */
+    Uint8* data = large ? NULL : SDL_malloc(room);
+    int more = data != NULL;
+    *n = 0;
+    while (more) {
+        if (*n == room) { /* (a log can grow while it is read) */
+            Uint8* grown = SDL_realloc(data, 2 * room);
+            if (grown == NULL) break;
+            data = grown;
+            room *= 2;
+        }
+        size_t got = SDL_ReadIO(in, data + *n, room - *n);
+        *n += got;
+        large = *n > MAX_ENTRY;
+        more = got > 0 && !large;
     }
+    int whole = data != NULL && !more && !large && SDL_GetIOStatus(in) == SDL_IO_STATUS_EOF && (Sint64)*n >= length;
+    SDL_CloseIO(in);
+    if (whole) return data;
+    if (large) *reason = "it is too large";
+    SDL_free(data);
+    return NULL;
+}
+
+int backupWrite(const char* dir, const char* zip, int* files, char* why, size_t size) {
     char root[4096];
     snprintf(root, sizeof root, "%s%s", dir, dir[0] != '\0' && dir[strlen(dir) - 1] != '/' ? "/" : "");
-    l->root = root;
-    l->rootLen = strlen(root);
-    SDL_EnumerateDirectory(root, listOne, l);
-    qsort(l->names, (size_t)l->count, sizeof l->names[0], byName);
-    SDL_IOStream* out = SDL_IOFromFile(zip, "wb");
-    int ok = out != NULL;
-    if (!ok) fail(why, size, "cannot write the backup: %s", SDL_GetError());
+    FileList l = {.root = root, .folder = "", .why = why, .size = size};
+    int ok = listFolder(&l, "");
+    if (l.count > 1) qsort(l.names, (size_t)l.count, sizeof l.names[0], byName);
+    Written* w = calloc(l.count > 0 ? (size_t)l.count : 1, sizeof *w);
+    if (ok && w == NULL) ok = fail(why, size, "out of memory", NULL);
+    /* Opened only now: a refusal above leaves an older archive as it was. */
+    SDL_IOStream* out = ok ? SDL_IOFromFile(zip, "wb") : NULL;
+    if (ok && out == NULL) ok = fail(why, size, "cannot write the backup: %s", SDL_GetError());
     Uint64 at = 0;
-    int written = 0;
-    for (int i = 0; ok && i < l->count; i++) {
-        char path[4096];
-        snprintf(path, sizeof path, "%s%s", root, l->names[i]);
+    int written = 0, left = 0;
+    const char *first = NULL, *firstReason = NULL; /* of the files left out */
+    for (int i = 0; ok && i < l.count; i++) {
+        const char* name = l.names[i];
+        char path[sizeof root + NAME_ROOM];
         size_t n = 0;
-        void* data = SDL_LoadFile(path, &n);
-        if (data == NULL || n > MAX_ENTRY) {
-            SDL_free(data);
-            continue; /* gone meanwhile, or not a save */
-        }
         SDL_PathInfo info;
+        void* data = NULL;
+        const char* reason = "its name cannot be restored";
+        if (strlen(name) < NAME_ROOM && safeName(name)) {
+            snprintf(path, sizeof path, "%s%s", root, name);
+            data = readWhole(path, &n, &info, &reason);
+        }
+        if (data == NULL) {
+            if (stillThere(root, name) && left++ == 0) {
+                first = name;
+                firstReason = reason;
+            }
+            continue; /* (gone meanwhile: nothing to report) */
+        }
         SDL_DateTime t;
         unsigned time = 0, date = 0x21; /* 1980-01-01 */
-        if (SDL_GetPathInfo(path, &info) && SDL_TimeToDateTime(info.modify_time, &t, true) && t.year >= 1980) {
+        if (SDL_TimeToDateTime(info.modify_time, &t, true) && t.year >= 1980) {
             time = (unsigned)(t.hour << 11 | t.minute << 5 | t.second / 2);
             date = (unsigned)((t.year - 1980) << 9 | t.month << 5 | t.day);
         }
-        ok = zipEntry(out, &w[written], &at, l->names[i], data, n, time, date);
+        ok = zipEntry(out, &w[written], &at, name, data, n, time, date);
         SDL_free(data);
         if (at >= 0xFFFFFFFFull) {
             ok = fail(why, size, "the save folder is too large for one backup (4 GB)", NULL);
@@ -206,10 +351,15 @@ int backupWrite(const char* dir, const char* zip, int* files, char* why, size_t 
     }
     if (ok && !zipFinish(out, w, (unsigned)written, at)) ok = fail(why, size, "cannot write the backup: %s", SDL_GetError());
     if (out != NULL && !SDL_CloseIO(out) && ok) ok = fail(why, size, "cannot write the backup: %s", SDL_GetError());
-    for (int i = 0; i < l->count; i++) SDL_free(l->names[i]);
-    free(l);
+    if (ok) {
+        /* (the number first: a long name is cut, not the number) */
+        if (left > 0) snprintf(why, size, "%d left out%s %s (%s)", left, left > 1 ? ", first" : ":", first, firstReason);
+        else if (size > 0) why[0] = '\0';
+        if (files != NULL) *files = written;
+    }
+    for (int i = 0; i < l.count; i++) SDL_free(l.names[i]);
+    SDL_free(l.names);
     free(w);
-    if (ok && files != NULL) *files = written;
     return ok;
 }
 
@@ -250,7 +400,64 @@ static Uint8* entryData(SDL_IOStream* in, const Uint8* central, Uint32* n, char*
     return data;
 }
 
+/* Where the directory entry c goes, and the file beside that place which it is written to first. */
+static void entryPaths(const char* dir, const Uint8* c, char path[4096], char temp[4100]) {
+    snprintf(path, 4096, "%s/%.*s", dir, (int)get16(c + 28), (const char*)c + 46);
+    snprintf(temp, 4100, "%s.new", path);
+}
+
+/* Whether one of the entries at made[from] to made[to - 1] has this name of n bytes. */
+static int named(const Uint8* central, const Uint32* made, int from, int to, const char* name, unsigned n, int anyCase) {
+    for (int i = from; i < to; i++) {
+        const Uint8* c = central + made[i];
+        const char* other = (const char*)c + 46;
+        if (get16(c + 28) == n && (anyCase ? SDL_strncasecmp(other, name, n) : memcmp(other, name, n)) == 0) return 1;
+    }
+    return 0;
+}
+
+/* Removes the .new files of the entries at made[from] to made[to - 1]. */
+static void removeNew(const char* dir, const Uint8* central, const Uint32* made, int from, int to) {
+    char path[4096], temp[4100];
+    for (int i = from; i < to; i++) {
+        entryPaths(dir, central + made[i], path, temp);
+        SDL_RemovePath(temp);
+    }
+}
+
+/* Renames the .new files of the entries at made[0] to made[count - 1] into their places, in that order. When one
+ * cannot be, 0 and *why, and the .new files left are removed. *files as backupRead's. */
+static int replaceFiles(const char* dir, const Uint8* central, const Uint32* made, int count, int* files, char* why,
+                        size_t size) {
+    char path[4096], temp[4100];
+    int replaced = 0, doubles = 0, ok = 1;
+    for (int i = 0; ok && i < count; i++) {
+        const Uint8* c = central + made[i];
+        const char* name = (const char*)c + 46;
+        unsigned n = get16(c + 28);
+        entryPaths(dir, c, path, temp);
+        if (n > 4 && memcmp(name + n - 4, ".new", 4) == 0 && named(central, made, i + 1, count, name, n - 4, 0)) {
+            /* Its place is the .new file of a later entry, which has yet to move: that one's bytes come first
+             * (backupWrite's order never does this; an archive packed by hand can). */
+            SDL_RemovePath(temp);
+            doubles++;
+        } else if (SDL_RenamePath(temp, path)) {
+            replaced++;
+        } else if (!SDL_GetPathInfo(temp, NULL) && named(central, made, 0, i, name, n, 1)) {
+            /* The archive names the file twice (or in capitals too, one file on Windows and macOS): both were
+             * written to one .new file, the last copy's bytes, and it has moved already. */
+            doubles++;
+        } else {
+            ok = fail(why, size, "cannot write %s", path);
+            removeNew(dir, central, made, i, count);
+        }
+    }
+    if (files != NULL) *files = ok ? replaced + doubles : replaced;
+    return ok;
+}
+
 int backupRead(const char* zip, const char* dir, int* files, char* why, size_t size) {
+    if (files != NULL) *files = 0;
     SDL_IOStream* in = SDL_IOFromFile(zip, "rb");
     if (in == NULL) return fail(why, size, "cannot read the backup: %s", SDL_GetError());
     Sint64 total = SDL_GetIOSize(in);
@@ -273,7 +480,11 @@ int backupRead(const char* zip, const char* dir, int* files, char* why, size_t s
     int ok = central != NULL && (Sint64)dirAt + dirSize <= total && SDL_SeekIO(in, dirAt, SDL_IO_SEEK_SET) >= 0 &&
              SDL_ReadIO(in, central, dirSize) == dirSize;
     if (!ok) fail(why, size, "the backup is damaged (its directory)", NULL);
-    /* Every entry first: its name, its header, its CRC. */
+    /* The entries whose .new file this restore made, by their place in the directory. */
+    Uint32* made = malloc((count ? count : 1) * sizeof *made);
+    int written = 0;
+    if (ok && made == NULL) ok = fail(why, size, "out of memory", NULL);
+    /* Every entry first: its name, its header, its CRC. Then every file, as <name>.new. */
     int settings = 0;
     for (int pass = 0; ok && pass < 2; pass++) {
         Uint32 at = 0;
@@ -310,25 +521,39 @@ int backupRead(const char* zip, const char* dir, int* files, char* why, size_t s
             }
             if (pass == 1) {
                 char path[4096], temp[4100];
-                snprintf(path, sizeof path, "%s/%s", dir, name);
-                snprintf(temp, sizeof temp, "%s.new", path);
+                entryPaths(dir, c, path, temp);
                 char* slash = strrchr(path, '/');
                 *slash = '\0';
                 SDL_CreateDirectory(path);
                 *slash = '/';
-                SDL_IOStream* out = SDL_IOFromFile(temp, "wb");
+                /* (a folder in the file's place would stop the rename, after others had been done) */
+                SDL_PathInfo info;
+                int folder = SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_DIRECTORY;
+                SDL_IOStream* out = folder ? NULL : SDL_IOFromFile(temp, "wb");
+                if (out != NULL) made[written++] = (Uint32)(c - central); /* (not opened: not ours to remove) */
                 ok = out != NULL && SDL_WriteIO(out, data, n) == n;
-                ok = out != NULL && SDL_CloseIO(out) && ok && SDL_RenamePath(temp, path);
+                ok = out != NULL && SDL_CloseIO(out) && ok;
                 if (!ok) fail(why, size, "cannot write %s", path);
-                else if (files != NULL) (*files)++;
             }
             free(data);
         }
         if (ok && pass == 0 && !settings) ok = fail(why, size, "not a backup of this game's saves (no settings.ini)", NULL);
-        if (pass == 0 && files != NULL) *files = 0;
     }
+    if (ok) ok = replaceFiles(dir, central, made, written, files, why, size);
+    else removeNew(dir, central, made, 0, written);
+    free(made);
     free(central);
     SDL_CloseIO(in);
+    return ok;
+}
+
+int backupRestore(const char* zip, int* files, char* why, size_t size) {
+    int replaced = 0; /* (counted here: files may be NULL) */
+    char* pref = userFolder();
+    int ok = pref != NULL ? backupRead(zip, pref, &replaced, why, size) : fail(why, size, "no save folder: %s", SDL_GetError());
+    if (replaced > 0) settingsReplaced();
+    if (files != NULL) *files = replaced;
+    SDL_free(pref);
     return ok;
 }
 
@@ -351,20 +576,22 @@ static void setStatus(int error, const char* text) {
 static int SDLCALL work(void* arg) {
     char* zip = arg;
     char* pref = userFolder();
-    char why[1100], text[1200];
+    char why[1100] = "", text[1200];
     int files = 0, ok = 0;
     if (pref == NULL) {
         snprintf(text, sizeof text, "No save folder: %s", SDL_GetError());
     } else if (exporting) {
         ok = backupWrite(pref, zip, &files, why, sizeof why);
-        if (ok) snprintf(text, sizeof text, "Backed up %d files", files);
-        else snprintf(text, sizeof text, "Backup failed: %s", why);
+        if (!ok) snprintf(text, sizeof text, "Backup failed: %s", why);
+        else if (why[0] != '\0') snprintf(text, sizeof text, "Backed up %d files, %s", files, why);
+        else snprintf(text, sizeof text, "Backed up %d files", files);
     } else {
-        ok = backupRead(zip, pref, &files, why, sizeof why);
+        ok = backupRestore(zip, &files, why, sizeof why);
         if (ok) snprintf(text, sizeof text, "Restored %d files: quit and start the game again to use them", files);
+        else if (files > 0) snprintf(text, sizeof text, "Restored only %d files: %s", files, why);
         else snprintf(text, sizeof text, "Nothing restored: %s", why);
     }
-    setStatus(!ok, text);
+    setStatus(!ok || why[0] != '\0', text); /* (files left out show as an error too) */
     SDL_free(pref);
     SDL_free(zip);
     return 0;

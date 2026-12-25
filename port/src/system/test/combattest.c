@@ -81,6 +81,7 @@ void removeBattleCursorDuringAttack(u8 attacker);
 u8 executeMonsterScriptUpper(sBattleScriptExecutionContext*, u8);
 void skipScriptIfFalse(sBattleScriptExecutionContext*);
 #ifdef PLATFORM_PC
+u8 getBattleSlotLayout(u8);
 void monsterBattleOpcode_addByteVar(sBattleScriptExecutionContext*, u8);
 void monsterBattleOpcode_subByteVar(sBattleScriptExecutionContext*, u8);
 void monsterBattleOpcode_mulByteVar(sBattleScriptExecutionContext*, u8);
@@ -2854,6 +2855,123 @@ static int formationRowIs(int row, int count, int mask) {
     return 0;
 }
 
+enum { GEAR_KO_QUEUE = 5 };
+
+static int checkGearSlot(int slot, u16 hp, s32 gearHp, u16 status, u16 gearStatus) {
+    const sBattleEntity* e = &battleEntities.m0_entities[slot];
+    CHECK(e->m0_base.m4C_HP == hp);
+    CHECK(e->mA4_gear.m60_hp == gearHp);
+    CHECK(e->m0_base.m7C_statusFlags[0] == status);
+    CHECK(e->mA4_gear.m7C_statusFlags == gearStatus);
+    return 0;
+}
+
+static int checkGearKnockouts(void) {
+    const struct {
+        u8 slot, position, index;
+        u16 hp, gearHp, status, gearStatus;
+        u8 type;
+        u16 amount;
+    } hits[] = {
+        /* Slot, position, index, pilot/Gear HP, pilot/Gear status, type, damage. */
+        { 2, 1, 0, 101, 40, 0x0001, 0x0002, 5, 40},
+        { 6, 3, 0, 102, 50, 0x8004, 0x0008, 7, 51}, /* Only the pilot is down. */
+        { 8, 4, 0, 103, 60, 0x0010, 0x0020, 8, 61}, /* Empty despite the queued hit. */
+        {10, 5, 1, 104, 70, 0x0040, 0x0080, 0, 90},
+    };
+    const u8 changed[2][11] = {{ [2] = 1, [10] = 1 }, {0}};
+    sBattleSlotLayout expected[32] = {
+        [0x01] = {2, 3}, [0x05] = {1, 1}, /* Party on foot */
+        [0x09] = {1, 1}, [0x0D] = {3, 7}, /* Enemies on foot */
+        [0x11] = {1, 1}, [0x15] = {1, 1}, /* Party Gears */
+        [0x19] = {3, 7}, [0x1B] = {1, 1}, [0x1D] = {3, 7}, /* Enemy Gears */
+    };
+    sBattleVar48* entry = &battleCurrentDamages[GEAR_KO_QUEUE];
+    sBattleVar48* amounts = &battleBssBlock.m138_currentDamages[GEAR_KO_QUEUE];
+    for (int i = 0; i < PC_CHEAT_COUNT; i++) CHECK(pcGameplayCheatSetting(i) == 0);
+    isBattleSlotFilled = (BattleBss_800D2DCC){ .m0_isBattleSlotFilled = { [2] = 1, [6] = 1, [10] = 1 } };
+    battleBssBlock.mA38_performAttackSub3_var0 = 0x0200; /* Slot 9 was already recorded. */
+    *entry = (sBattleVar48){0};
+    *amounts = (sBattleVar48){0};
+    memset(entry->m18_damageType, 0xFF, sizeof(entry->m18_damageType));
+    memset(amounts->m18_damageType, 0xFF, sizeof(amounts->m18_damageType));
+    for (unsigned i = 0; i < sizeof(hits) / sizeof(*hits); i++) {
+        int slot = hits[i].slot;
+        battleEntities.m0_entities[slot] = (sBattleEntity){
+            .m0_base = { .m4C_HP = hits[i].hp, .m7C_statusFlags = {hits[i].status} },
+            .mA4_gear = { .m60_hp = hits[i].gearHp, .m7C_statusFlags = hits[i].gearStatus },
+        };
+        apConfigArray[slot].m1_gearState = 1;
+        battleBssBlock.m4_visualEntities[slot] = (sBattleVisualEntity){ .m4_isGear = 0x80 };
+        battleVisualEntities[slot] = (sBattleVisualEntity){
+            .m0_positionSlot = hits[i].position, .m1_indexInSlot = hits[i].index,
+        };
+        entry->m18_damageType[slot] = hits[i].type;
+        amounts->m0_damageValue[slot] = hits[i].amount;
+    }
+    memcpy(battleSlotLayout, expected, sizeof(expected));
+    /* Slot 10 vacates the middle position. Replaying the entry must leave both neighbours. */
+    expected[0x1D] = (sBattleSlotLayout){2, 5};
+    for (int pass = 0; pass < 2; pass++) {
+        memset(battleVar2->m2EB_hpChanged, 0, sizeof(battleVar2->m2EB_hpChanged));
+        applyChangeToHpOrMp(GEAR_KO_QUEUE);
+        CHECK(memcmp(battleVar2->m2EB_hpChanged, changed[pass], sizeof(changed[pass])) == 0);
+        CHECK(battleBssBlock.mA38_performAttackSub3_var0 == 0x0644);
+        CHECK(checkGearSlot(2, 101, 0, 0x8001, 0x8002) == 0);
+        CHECK(checkGearSlot(6, 102, 50, 0x8004, 0x0008) == 0);
+        CHECK(checkGearSlot(8, 103, 60, 0x0010, 0x0020) == 0);
+        CHECK(checkGearSlot(10, 104, 0, 0x8040, 0x8080) == 0);
+        CHECK(getBattleSlotLayout(2) == 3);
+        CHECK(getBattleSlotLayout(10) == 2);
+        for (int row = 0; row < 32; row++) {
+            CHECK(formationRowIs(row, expected[row].m0_count, expected[row].m1_mask));
+            CHECK(battleSlotLayout[row].m2 == 0 && battleSlotLayout[row].m3 == 0);
+        }
+    }
+    return 0;
+}
+
+static int nativeGearKnockouts(void) {
+    sBattleVar2 vars = {0};
+    sBattleVar2* savedVars = battleVar2;
+    TestRoster savedRoster = testRoster;
+    int savedArena = arenaRosterActive;
+    BattleBss_800D2DCC savedFilled = isBattleSlotFilled;
+    sBattleVar48 savedDamage = battleCurrentDamages[GEAR_KO_QUEUE];
+    sBattleVar48 savedAmounts = battleBssBlock.m138_currentDamages[GEAR_KO_QUEUE];
+    u16 savedMask = battleBssBlock.mA38_performAttackSub3_var0;
+    sBattleEntity savedEntities[11];
+    sBattleVisualEntity savedVisuals[11], savedBssVisuals[11];
+    sApStruct savedConfig[11];
+    sBattleSlotLayout savedLayout[32];
+    memcpy(savedEntities, battleEntities.m0_entities, sizeof(savedEntities));
+    memcpy(savedVisuals, battleVisualEntities, sizeof(savedVisuals));
+    memcpy(savedBssVisuals, battleBssBlock.m4_visualEntities, sizeof(savedBssVisuals));
+    memcpy(savedConfig, apConfigArray, sizeof(savedConfig));
+    memcpy(savedLayout, battleSlotLayout, sizeof(savedLayout));
+
+    for (int i = 0; i < PC_CHEAT_COUNT; i++) settingsPin(pcGameplayCheatKey(i), "0");
+    battleVar2 = &vars;
+    testRoster = ROSTER_STORY;
+    arenaRosterActive = 0;
+    int failed = checkGearKnockouts();
+
+    arenaRosterActive = savedArena;
+    testRoster = savedRoster;
+    battleVar2 = savedVars;
+    memcpy(battleSlotLayout, savedLayout, sizeof(savedLayout));
+    memcpy(apConfigArray, savedConfig, sizeof(savedConfig));
+    memcpy(battleBssBlock.m4_visualEntities, savedBssVisuals, sizeof(savedBssVisuals));
+    memcpy(battleVisualEntities, savedVisuals, sizeof(savedVisuals));
+    memcpy(battleEntities.m0_entities, savedEntities, sizeof(savedEntities));
+    battleBssBlock.mA38_performAttackSub3_var0 = savedMask;
+    battleBssBlock.m138_currentDamages[GEAR_KO_QUEUE] = savedAmounts;
+    battleCurrentDamages[GEAR_KO_QUEUE] = savedDamage;
+    isBattleSlotFilled = savedFilled;
+    settingsUnpinAll();
+    return failed;
+}
+
 static int formationRelease(void) {
     enum { PARTY = 0, ENEMY = 8, ENEMY_GEAR = 0x18, P1_SECOND = 4, P2_SECOND = 6 };
     loadFormation(ROSTER_ENEMY_TEAMS, 4, -1);
@@ -3313,6 +3431,7 @@ int main(int argc, char** argv) {
         CHECK(scriptStatAdds() == 0);
         CHECK(scriptArithmetic() == 0);
         CHECK(nativeResourceChanges() == 0);
+        CHECK(nativeGearKnockouts() == 0);
         CHECK(endOfTurnLosses() == 0);
 #endif
         CHECK(nativeHp() == 0);

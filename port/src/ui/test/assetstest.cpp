@@ -7,7 +7,8 @@
 // Then load() again after a read that failed (xg-95oer), on a disc with a
 // made-up menu file too: the memory it holds, the search, and the good read
 // after it. And that menu file with damaged sizes in it (xg-i9ejq): refused,
-// not read outside the file.
+// not read outside the file. And U+2019, the curly apostrophe, drawn as '
+// (xg-n5q2n).
 
 // Every standard header first: the counting calloc and free below are for assets.cpp and this file only.
 #include <stdint.h>
@@ -228,6 +229,7 @@ static bool readFrom(const std::vector<uint8_t>& font) {
     free(assets::font);
     assets::font = nullptr;
     fontFile = packed(font);
+    menuFile.clear();
     assets::load(); // false: this disc has no pictures for the menu
     return assets::font != nullptr && assets::fontSize == (int)font.size() &&
            memcmp(assets::font, font.data(), font.size()) == 0;
@@ -718,7 +720,40 @@ static void sizesAccepted() {
     }
 }
 
-// (19) Good files after a failure: the look is there, the Japanese image is looked for once. The last case:
+// ---- the curly apostrophe --------------------------------------------------------------------
+
+// (19) U+2019 with the US font: the font's own ', a narrow glyph.
+static void usCurlyApostrophe() {
+    EXPECT(readFrom(usFontData()));
+    int code = assets::fontCode(0x2019);
+    EXPECTF(code == 0x10 + 76, "U+2019 is 0x%x", (unsigned)code);
+    EXPECT(code == assets::fontCode('\''));
+    EXPECT(draws(code, 76, 8));
+}
+
+// (20) With the Japanese font, which has no ': the port's drawing of it.
+static void japaneseCurlyApostrophe() {
+    EXPECT(readFrom(japaneseFontData()));
+    int code = assets::fontCode(0x2019);
+    EXPECTF(portsDrawing(code), "U+2019 is 0x%x", (unsigned)code);
+    EXPECT(code == assets::fontCode('\''));
+}
+
+// (21) What that leaves alone: ' itself, U+2018 (neither font has it), and a font of another layout.
+static void curlyApostropheOthers() {
+    EXPECT(readFrom(usFontData()));
+    EXPECT(assets::fontCode('\'') == 0x10 + 76);
+    EXPECT(draws(assets::fontCode('\''), 76, 8));
+    EXPECT(assets::fontCode(0x2018) == -1);
+    EXPECT(readFrom(japaneseFontData()));
+    int code = assets::fontCode('\'');
+    EXPECTF(portsDrawing(code) && assets::extra[code - 0x100].c == '\'', "' is 0x%x", (unsigned)code);
+    EXPECT(assets::fontCode(0x2018) == -1);
+    EXPECT(readFrom(makeFont(0xFE, 70, 299)));
+    EXPECT(assets::fontCode(0x2019) == assets::fallbackFontCode(0x2019));
+}
+
+// (22) Good files after a failure: the look is there, the Japanese image is looked for once. The last case:
 // load() reads nothing after it.
 static void retryGood() {
     Scratch scratch;
@@ -775,7 +810,10 @@ int main() {
         {"(16) damaged CLUT lengths", damagedClutLength},
         {"(17) damaged picture sizes", damagedPictureSize},
         {"(18) sizes accepted", sizesAccepted},
-        {"(19) again with good files", retryGood},
+        {"(19) US font, the curly apostrophe", usCurlyApostrophe},
+        {"(20) Japanese font, the curly apostrophe", japaneseCurlyApostrophe},
+        {"(21) what the curly apostrophe leaves alone", curlyApostropheOthers},
+        {"(22) again with good files", retryGood},
     };
     for (const auto& c : cases) {
         int checked = checks, failed = failures;

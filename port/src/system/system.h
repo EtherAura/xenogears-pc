@@ -27,6 +27,9 @@ void hwSetVideoStandard(int pal);
 void etcVBlank(void);
 void etcSoftReset(void);      /* LIBETC's state as the PS1's cleared BSS leaves it */
 
+/* libapi.c: release the events left open by the previous boot. */
+void apiSoftReset(void);
+
 /* reset.c: the soft reset (startKernel unwinds to main(), which calls this). */
 void portSoftReset(void);
 
@@ -44,6 +47,9 @@ void quitNow(void);           /* shut down and exit (game thread) */
 void quitAndStart(const char* exe); /* the same, starting exe once shut down (an update: engine.c) */
 void quitRequestStart(const char* exe); /* quitAndStart at the game thread's next safe point (engine.c engineRestart) */
 void quitShutdown(int gpu);   /* quitNow's shutdown without the exit, for main's returns (main.c mainEnd) */
+/* The watchdog's rule (its thread's alone; quittest drives it), asked at each of its polls with the time in
+ * ms: the step of the quit that is stuck, to end the process for, or NULL to go on. */
+const char* quitStuckStep(uint64_t nowMs);
 
 /* stall.c: notices a game thread that reaches no safe point (a game loop
  * that waits for an interrupt and calls nothing) and reports it. */

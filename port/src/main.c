@@ -336,10 +336,12 @@ static void startCrashLog(int netplay) {
 #endif
 }
 
-/* The run before ended in a crash: where its file is, for a report. */
+/* The run before ended in a crash: where its file is, for a report, if it could be written. */
 static void noticeCrash(void) {
-    if (crashLogLastCrashed()) {
+    if (crashLogCopied()) {
         presentNoticeWhy(N_("last-crash.log is in the save folder"), N_("The last run ended in a crash"));
+    } else if (crashLogLastCrashed()) {
+        presentNotice(N_("The last run ended in a crash"));
     }
 }
 

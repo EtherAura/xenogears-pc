@@ -1033,25 +1033,45 @@ class PeImage:
 
     def __init__(self, exe: Path):
         self.data = data = exe.read_bytes()
+        if len(data) < 64:
+            raise SystemExit(f"state_schema: {exe}: truncated image (DOS header)")
         pe = struct.unpack_from("<I", data, 0x3C)[0]
+        if pe + 24 > len(data):
+            raise SystemExit(f"state_schema: {exe}: truncated image (PE/COFF header)")
         if data[:2] != b"MZ" or data[pe:pe + 4] != b"PE\0\0":
             raise SystemExit(f"state_schema: {exe}: not a PE image")
         nsec, _, symptr, nsym, optsize = struct.unpack_from("<HIIIH", data, pe + 6)
         opt = pe + 24
+        self.table = opt + optsize  # the section table, 40 bytes a section
+        if optsize < 40 or self.table > len(data):  # through FileAlignment
+            raise SystemExit(f"state_schema: {exe}: truncated image (PE optional header)")
         if struct.unpack_from("<H", data, opt)[0] != 0x20B:
             raise SystemExit(f"state_schema: {exe}: not a PE32+ (64-bit) image")
         self.base = struct.unpack_from("<Q", data, opt + 24)[0]
         self.file_alignment = struct.unpack_from("<I", data, opt + 36)[0]
-        self.table = opt + optsize  # the section table, 40 bytes a section
-        strtab = symptr + nsym * 18 if symptr else None
+        if self.table + 40 * nsec > len(data):
+            raise SystemExit(f"state_schema: {exe}: truncated image (PE section table)")
+        strtab = symptr + nsym * 18
+        strend = None
         self.sections = []
         for i in range(nsec):
-            raw, vsize, rva, rawsize, rawptr = struct.unpack_from("<8sIIII", data, opt + optsize + 40 * i)
-            flags = struct.unpack_from("<I", data, opt + optsize + 40 * i + 36)[0]
+            pos = self.table + 40 * i
+            raw, vsize, rva, rawsize, rawptr = struct.unpack_from("<8sIIII", data, pos)
+            flags = struct.unpack_from("<I", data, pos + 36)[0]
             name = raw.rstrip(b"\0")
-            if name.startswith(b"/") and strtab is not None and name[1:].isdigit():
+            if symptr and name.startswith(b"/") and name[1:].isdigit():
+                if strend is None:  # Short names need none of the string table.
+                    if strtab + 4 > len(data):
+                        raise SystemExit(f"state_schema: {exe}: truncated image (COFF string table)")
+                    size, = struct.unpack_from("<I", data, strtab)
+                    strend = min(strtab + size, len(data))
                 at = strtab + int(name[1:])
-                name = data[at:data.index(b"\0", at)]
+                if not strtab + 4 <= at < strend:
+                    raise SystemExit(f"state_schema: {exe}: section name offset out of range in COFF string table")
+                end = data.find(b"\0", at, strend)
+                if end < 0:
+                    raise SystemExit(f"state_schema: {exe}: unterminated section name in COFF string table")
+                name = data[at:end]
             self.sections.append({"name": name.decode(errors="replace"), "rva": rva, "lo": self.base + rva,
                                   "vsize": vsize, "rawsize": rawsize, "rawptr": rawptr, "flags": flags})
 
@@ -1135,7 +1155,12 @@ def read_only(exe: Path) -> list[list[int]]:
             f = sec["flags"]
             if f & PeImage.INITIALIZED and not f & (PeImage.CODE | PeImage.EXECUTE | PeImage.DISCARDABLE) and \
                     sec["rawsize"] and sec["vsize"]:
-                out.append([sec["lo"], sec["lo"] + min(sec["vsize"], sec["rawsize"]), sec["rawptr"]])
+                lo, fo = sec["lo"], sec["rawptr"]
+                size = min(sec["vsize"], sec["rawsize"])
+                if fo + size > len(img.data):
+                    raise SystemExit(f"state_schema: {exe}: read-only range [{lo:#x}, {lo + size:#x}), "
+                                     f"file offsets [{fo:#x}, {fo + size:#x}): data missing from file")
+                out.append([lo, lo + size, fo])
         return out
     for line in subprocess.run(["readelf", "-SW", str(exe)], capture_output=True, text=True).stdout.splitlines():
         m = re.match(r"\s*\[\s*\d+\]\s+(\S+)\s+(\S+)\s+([0-9a-f]+)\s+([0-9a-f]+)\s+([0-9a-f]+)\s+\S+\s+(\S*)", line)
@@ -1174,25 +1199,41 @@ def id_mix(ab: list[int], data: bytes) -> None:
     ab[1] = state_hash(data, ab[1] ^ 0x5851F42D4C957F2D)
 
 
-def elf_identity(exe: Path) -> bytes:
-    """statefile.c computeImageId for ELF: every allocated section's name, address, size, type and flags in
-    the section table's order, and the code (executable PROGBITS) itself; the build id of the image at its
-    link addresses (no load bias), from the file. Stripping keeps all of it."""
+def elf_sections(exe: Path) -> tuple[bytes, list[tuple], bytes]:
+    """The ELF image, its section headers in file order and their name table."""
     data = exe.read_bytes()
-    if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+    if data.startswith(b"\x7fELF") and len(data) < 64:
+        raise SystemExit(f"state_schema: {exe}: truncated image (ELF header)")
+    if not data.startswith(b"\x7fELF\x02\x01"):
         raise SystemExit(f"state_schema: {exe}: not a 64-bit little-endian ELF")
     shoff, = struct.unpack_from("<Q", data, 0x28)
     shentsize, shnum, shstrndx = struct.unpack_from("<HHH", data, 0x3A)
     if shentsize != 64 or not shnum or shstrndx >= shnum:
-        raise SystemExit(f"state_schema: {exe}: no section table")
-    heads = [struct.unpack_from("<IIQQQQIIQQ", data, shoff + 64 * i) for i in range(shnum)]
+        return data, [], b""
+    if shoff > len(data):
+        raise SystemExit(f"state_schema: {exe}: section offset out of range (ELF section table)")
+    if shoff + shentsize * shnum > len(data):
+        raise SystemExit(f"state_schema: {exe}: truncated image (ELF section table)")
+    heads = [struct.unpack_from("<IIQQQQIIQQ", data, shoff + shentsize * i) for i in range(shnum)]
     strs = heads[shstrndx]
-    names = data[strs[4]:strs[4] + strs[5]] + b"\0"
+    names = data[strs[4]:strs[4] + strs[5]]
+    if any(h[0] and h[0] >= len(names) for h in heads):  # 0 means no name.
+        raise SystemExit(f"state_schema: {exe}: invalid image section table (ELF section name offset out of range)")
+    return data, heads, names + b"\0"
+
+
+def elf_identity(exe: Path) -> bytes:
+    """statefile.c computeImageId for ELF: every allocated section's name, address, size, type and flags in
+    the section table's order, and the code (executable PROGBITS) itself; the build id of the image at its
+    link addresses (no load bias), from the file. Stripping keeps all of it."""
+    data, heads, names = elf_sections(exe)
+    if not heads:
+        raise SystemExit(f"state_schema: {exe}: no section table")
     ab = list(ID_SEEDS)
     for name, typ, flags, addr, off, size, *_ in heads:
         if not flags & 0x2:  # SHF_ALLOC
             continue
-        text = names[name:names.index(b"\0", name)] if name < len(names) - 1 else b""
+        text = names[name:names.index(b"\0", name)]
         id_mix(ab, text)
         id_mix(ab, struct.pack("<4Q", addr, size, typ, flags))
         if flags & 0x4 and typ == 1:  # SHF_EXECINSTR, SHT_PROGBITS
@@ -1443,16 +1484,7 @@ def debug_sections(exe: Path) -> list[str]:
     its string table)."""
     if is_pe(exe):
         return [sec["name"] for sec in PeImage(exe).sections if pe_debug(sec["name"])]
-    data = exe.read_bytes()
-    if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
-        raise SystemExit(f"state_schema: {exe}: not a 64-bit little-endian ELF")
-    shoff, = struct.unpack_from("<Q", data, 0x28)
-    shentsize, shnum, shstrndx = struct.unpack_from("<HHH", data, 0x3A)
-    if not shnum or shstrndx >= shnum:
-        return []
-    heads = [struct.unpack_from("<IIQQQQIIQQ", data, shoff + 64 * i) for i in range(shnum)]
-    strs = heads[shstrndx]
-    table = data[strs[4]:strs[4] + strs[5]] + b"\0"
+    _, heads, table = elf_sections(exe)
     names = [table[h[0]:table.index(b"\0", h[0])].decode(errors="replace") for h in heads]
     return [n for n in names if n.startswith((".debug", ".zdebug"))]
 
@@ -1474,7 +1506,8 @@ def strings_of(value, out: list[str]) -> list[str]:
     return out
 
 
-def verify(shipped: Path, image: Path, stripped: bool, portable: bool = False) -> int:
+def verify(shipped: Path, image: Path, stripped: bool, portable: bool = False, *,
+           schema_label: str | None = None, image_label: str | None = None) -> int:
     """--verify: a schema to hand out against the image it ships with; --portable: one whose states convert."""
     problems = []
     data = shipped.read_bytes()
@@ -1482,8 +1515,12 @@ def verify(shipped: Path, image: Path, stripped: bool, portable: bool = False) -
         if data[:8] != sc.SCHEMA_MAGIC:
             raise ValueError("not the packed form (XGSCHEMA)")
         schema = json.loads(sc.schema_text(data))
+        if not isinstance(schema, dict):
+            kind = {list: "array", str: "string", type(None): "null", bool: "boolean",
+                    int: "number", float: "number"}[type(schema)]
+            raise ValueError(f"schema JSON is not an object (got {kind})")
     except ValueError as e:
-        print(f"state_schema: {shipped}: {e}", file=sys.stderr)
+        print(f"state_schema: {schema_label or shipped}: {e}", file=sys.stderr)
         return 1
     want = image_identity(image)
     if schema.get("image") != want:
@@ -1496,11 +1533,11 @@ def verify(shipped: Path, image: Path, stripped: bool, portable: bool = False) -
     if paths:
         problems.append(f"{len(paths)} absolute paths in it: {', '.join(paths[:3])}")
     if stripped and (left := debug_sections(image)):
-        problems.append(f"{image.name} still has debug information ({', '.join(left[:4])})")
+        problems.append(f"{image_label or image.name} still has debug information ({', '.join(left[:4])})")
     if portable and schema.get("portable") is False:
         problems.append(f"its states cannot convert to other builds: {schema.get('portable_why', '(no reason given)')}")
     for p_ in problems:
-        print(f"state_schema: {shipped.name}: {p_}", file=sys.stderr)
+        print(f"state_schema: {schema_label or shipped.name}: {p_}", file=sys.stderr)
     if not problems:
         print(f"state-schema: {shipped.name} ({len(data)} bytes, {len(sc.schema_text(data))} as JSON) describes "
               f"{image.name} (image {want['format']} {want['id']}){', stripped' if stripped else ''}")
@@ -1509,30 +1546,68 @@ def verify(shipped: Path, image: Path, stripped: bool, portable: bool = False) -
 
 def verify_apk(apk: Path, portable: bool = False) -> int:
     """--verify-apk: each game library of an APK with its schema in the APK's assets."""
-    import tempfile, zipfile
-    with zipfile.ZipFile(apk) as z, tempfile.TemporaryDirectory() as tmp:
+    import tempfile, zipfile, zlib
+    try:
+        z = zipfile.ZipFile(apk)
+    except (OSError, zipfile.BadZipFile, NotImplementedError, UnicodeDecodeError, OverflowError) as e:
+        why = e.strerror if isinstance(e, OSError) and e.strerror else str(e)
+        print(f"state_schema: {apk}: {why}", file=sys.stderr)
+        return 1
+
+    # zipfile uses RuntimeError for encryption and unsupported methods. Each codec has its own errors.
+    read_errors = (zipfile.BadZipFile, OSError, EOFError, RuntimeError, UnicodeDecodeError, OverflowError, zlib.error)
+    if getattr(zipfile, "lzma", None):
+        read_errors += (zipfile.lzma.LZMAError,)
+    if getattr(zipfile, "zstd", None):  # Python 3.14+
+        read_errors += (zipfile.zstd.ZstdError,)
+
+    problems = 0
+
+    def bad_member(member, why):
+        nonlocal problems
+        print(f"state_schema: {apk.name}: {member}: {why}", file=sys.stderr)
+        problems += 1
+
+    with z, tempfile.TemporaryDirectory() as tmp:
         names = set(z.namelist())
         libs = sorted(n for n in names if re.fullmatch(r"lib/[^/]+/libxenogears[^/]*\.so", n))
         want = {f"assets/schemas/{n.split('/')[1]}/{Path(n).stem}.xgschema": n for n in libs}
-        problems = sum(1 for n in sorted(names) if n.startswith("assets/schemas/") and not n.endswith("/")
-                       and n not in want)
         for n in sorted(names):
             if n.startswith("assets/schemas/") and not n.endswith("/") and n not in want:
                 print(f"state_schema: {apk.name}: {n} is no game library's", file=sys.stderr)
+                problems += 1
         if not libs:
             print(f"state_schema: {apk.name}: no game library (lib/<abi>/libxenogears*.so)", file=sys.stderr)
             problems += 1
-        for asset, lib in want.items():
+        for i, (asset, lib) in enumerate(want.items()):
             if asset not in names:
                 print(f"state_schema: {apk.name}: {lib} has no state schema ({asset})", file=sys.stderr)
                 problems += 1
                 continue
-            folder = Path(tmp) / lib.split("/")[1]
-            folder.mkdir(exist_ok=True)
+            folder = Path(tmp) / str(i)  # Keep the ABI in the diagnostics, out of the temporary path.
+            folder.mkdir()
             image, packed = folder / Path(lib).name, folder / Path(asset).name
-            image.write_bytes(z.read(lib))
-            packed.write_bytes(z.read(asset))
-            problems += verify(packed, image, True, portable)
+            try:
+                for member, path in ((lib, image), (asset, packed)):
+                    path.write_bytes(z.read(member))
+            except read_errors as e:
+                bad_member(member, str(e) or "unexpected end of member")
+                continue
+            try:
+                problems += verify(packed, image, True, portable,
+                                   schema_label=f"{apk.name}: {asset}", image_label=lib)
+            except SystemExit as e:  # The image readers name the temporary file.
+                bad_member(lib, str(e).removeprefix(f"state_schema: {image}: "))
+            except (struct.error, IndexError):
+                bad_member(lib, "truncated image header or section table")
+            except OverflowError:
+                bad_member(lib, "section offset out of range")
+            except ValueError as e:
+                bad_member(lib, f"invalid image section table: {e}")
+            except ZeroDivisionError:
+                bad_member(lib, "zero PE file alignment")
+            except RecursionError:
+                bad_member(asset, "schema JSON nested too deeply")
     if not problems:
         print(f"state-schema: {apk.name}: {len(want)} game libraries, each with its schema")
     return 1 if problems else 0

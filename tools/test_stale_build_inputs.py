@@ -28,11 +28,11 @@ class StaleBuildInputs(unittest.TestCase):
         path.write_text(contents)
         return path
 
-    def run_tool(self, *args, env=None):
+    def run_tool(self, *args, env=None, stderr=subprocess.STDOUT):
         return subprocess.run(
             [str(ROOT / "tools/yield.sh"), *map(str, args)], cwd=self.tree,
             env={**(os.environ if env is None else env), "GIT_OPTIONAL_LOCKS": "0"},
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60,
+            stdout=subprocess.PIPE, stderr=stderr, text=True, timeout=60,
         )
 
     def test_release_refuses_reused_off_cache_and_names_the_cure(self):
@@ -228,6 +228,14 @@ set_target_properties(xenogears_game PROPERTIES OUTPUT_NAME xenogears-us)
 
         shutil.copyfile(ROOT / "tools/gates.sh", self.tree / "tools/gates.sh")
         shutil.copyfile(ROOT / "tools/android_payload_current.py", self.tree / "tools/android_payload_current.py")
+        for args in ((), (lib,)):
+            with self.subTest(args=args):
+                result = self.run_tool(sys.executable, "tools/android_payload_current.py", *args,
+                                       stderr=subprocess.PIPE)
+                self.assertNotEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("Traceback", result.stdout + result.stderr)
+                self.assertEqual(result.stderr, "usage: tools/android_payload_current.py <library> <scratch-dir>\n")
+
         self.write("tools/payloadcheck.py", f"""\
 import os
 import sys
@@ -253,11 +261,14 @@ print("payload ok")
             self.assertEqual(before, snapshot(), "freshness probe modified the build")
             return result, (out / "payload-android.txt").read_text()
 
-        result, log = gate()
-        self.assertEqual(result.returncode, 0, result.stdout + log)
-        self.assertIn("ok    payload-android", result.stdout)
-        self.assertIn("payload ok", log)
+        def accepts():
+            result, log = gate()
+            self.assertEqual(result.returncode, 0, result.stdout + log)
+            self.assertIn("ok    payload-android", result.stdout)
+            self.assertIn("fixture payload checker reached", log)
+            self.assertIn("payload ok", log)
 
+        accepts()
         result, log = gate(fail=True)
         self.assertNotEqual(result.returncode, 0, result.stdout + log)
         self.assertIn("FAIL  payload-android", result.stdout)
@@ -272,6 +283,27 @@ print("payload ok")
                 self.assertNotIn("fixture payload checker reached", log)
                 self.assertNotIn("payload ok", log)
                 self.assertIn(diagnostic, log)
+
+        manifest = self.tree / build / "build.ninja"
+        stamp = manifest.stat()
+        contents = manifest.read_text()
+
+        def rejects_manifest(old, new, diagnostic):
+            changed = contents.replace(old, new, 1)
+            self.assertNotEqual(changed, contents, old)
+            try:
+                manifest.write_text(changed)
+                rejects(old, diagnostic)
+            finally:
+                manifest.write_text(contents)
+                os.utime(manifest, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            accepts()
+
+        rejects_manifest("-DVERSION=US", "-DVERSION", "malformed ui_buildinfo definition '-DVERSION'")
+        for name in ("ui_buildinfo", "netplay_compat"):
+            rejects_manifest(f"build CMakeFiles/{name} gen/{name}.h",
+                             f"build gen/{name}.h CMakeFiles/{name}",
+                             f"unrecognized Ninja {name} edge")
 
         for path, producer in ((license_file, "ui_buildinfo"), (netplay_input, "netplay_compat")):
             original = path.read_bytes()

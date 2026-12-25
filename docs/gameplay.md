@@ -141,7 +141,7 @@ update downloads and logs.
 |---|---|
 | Windows | `%APPDATA%\xenogears\` |
 | Linux and FreeBSD | `~/.local/share/xenogears/` |
-| Android | the app's own storage (Saves > Backup copies it to a `.zip` file) |
+| Android | the app's own storage (Saves > Backup copies it to a `.zip` file); the logs are in another folder, named below |
 
 **F1 > System > Advanced > Save folder** shows where it is, with a button that
 opens it. The game writes nothing in its install folder or the registry, and
@@ -166,9 +166,11 @@ game's logs for a bug report: `last-crash.log` is the run that crashed, with
 where it did at the end, `last-run.log` the newest run and `previous-run.log`
 the one before it. Nothing is sent by itself: attach `last-crash.log` to your
 [issue](https://github.com/EtherAura/xenogears-pc/issues), or `last-run.log`
-for any other problem. The logs show your home folder as `~` and leave out
+for any other problem. These logs show your home folder as `~` and leave out
 network addresses; read through them before you post. On Android the app shows
-its own [crash report](android.md#if-the-app-closes-unexpectedly).
+its own [crash report](android.md#if-the-app-closes-unexpectedly) and keeps its
+logs in `Android/data/io.github.etheraura.xgport/files/logs/`; those can hold
+network addresses.
 
 ## Gauntlet
 

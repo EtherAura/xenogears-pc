@@ -75,15 +75,17 @@ uint32_t hwVSyncCount(void) __attribute__((weak));
 static const char crashMark[] = "xenogears: the game crashed: ";
 static const char endMark[] = "xenogears: the end of the crash\n";
 static const char crashFor[] = ": this run's messages, for a report\n";
+static const char notCopied[] = "xenogears: last-crash.log could not be written\n"; /* in the log too: no path */
 
 static struct {
     int on;
-    int lastCrashed;
+    int lastCrashed, noCopy; /* noCopy: last-crash.log does not hold that crash */
     char previous[1024], crash[1024];
+    char unfinished[1024 + 64]; /* crash until it is whole */
     char home[1024];
     size_t homeSize, name; /* name: where the folder's own name starts in home */
     char hidden[256];
-    size_t hiddenSize;
+    size_t hiddenSize, host, hostSize; /* host: where the host alone starts in hidden */
     char about[256];
     uint64_t started;
 } run;
@@ -115,7 +117,9 @@ static size_t folderAt(const char* s, size_t n, const char* folder, size_t size)
 }
 
 /* What follows a folder of players' folders (written: the text so far): the length of a player's name, or 0.
- * Under Wine the player's folder is another than the one the game's paths go through (Z:/home/<name>). */
+ * Under Wine the player's folder is another than the one the game's paths go through (Z:/home/<name>). A name may
+ * hold spaces and apostrophes: they are of it where a separator ends the whole, without a space right before it.
+ * At a path's end such a name cannot be told from the words after it: there it ends at the first of them. */
 static size_t playerAt(const char* s, size_t n, const char* written, size_t size) {
     static const char* const folders[] = {"/home/", "/users/"};
     for (size_t i = 0; i < sizeof folders / sizeof folders[0]; i++) {
@@ -128,7 +132,10 @@ static size_t playerAt(const char* s, size_t n, const char* written, size_t size
         }
         if (folders[i][k] != '\0') continue;
         for (k = 0; k < n && nameCharacter(s[k]);) k++;
-        return k;
+        if (k == 0) return 0;
+        size_t end = k;
+        while (end < n && (nameCharacter(s[end]) || s[end] == ' ' || s[end] == '\'')) end++;
+        return end < n && (s[end] == '/' || s[end] == '\\') && s[end - 1] != ' ' ? end : k;
     }
     return 0;
 }
@@ -156,8 +163,17 @@ static size_t addressAt(const char* s, size_t n) {
     return i + 1 < n && s[i + 1] >= '0' && s[i + 1] <= '9' ? i : 0;
 }
 
-/* in as the file keeps it, in out (as long as in at most): the length. */
-static size_t forFile(char* out, const char* in, size_t n) {
+/* The hidden text's host alone at in + i (n: all of in), as a word of its own: its length, or 0. */
+static size_t hostAt(const char* in, size_t i, size_t n) {
+    size_t size = run.hostSize;
+    if (size == 0 || n - i < size || memcmp(in + i, run.hidden + run.host, size) != 0) return 0;
+    if ((i > 0 && nameCharacter(in[i - 1])) || (n - i > size && nameCharacter(in[i + size]))) return 0;
+    return size;
+}
+
+/* in as the file keeps it, in out (as long as in at most): the length. hosts: leave out the host alone too. Not
+ * in a crash's own lines: they never hold it, and one called "pc" would blank a word of each call ("#00 pc "). */
+static size_t forFile(char* out, const char* in, size_t n, int hosts) {
     size_t k = 0;
     char before = ' ';
     for (size_t i = 0; i < n;) {
@@ -171,8 +187,9 @@ static size_t forFile(char* out, const char* in, size_t n) {
             instead = '*';
             if (run.hiddenSize > 0 && n - i >= run.hiddenSize && memcmp(in + i, run.hidden, run.hiddenSize) == 0) {
                 skip = run.hiddenSize;
-            } else if (before != '.' && (before < '0' || before > '9')) {
-                skip = addressAt(in + i, n - i);
+            } else {
+                if (hosts) skip = hostAt(in, i, n);
+                if (skip == 0 && before != '.' && (before < '0' || before > '9')) skip = addressAt(in + i, n - i);
             }
         }
         before = out[k++] = skip > 0 ? instead : in[i];
@@ -183,7 +200,7 @@ static size_t forFile(char* out, const char* in, size_t n) {
 
 static void endLine(int raw) {
     static char kept[sizeof line + 1];
-    size_t n = forFile(kept, line, lineSize);
+    size_t n = forFile(kept, line, lineSize, 1);
     lineSize = 0;
     if (raw) {
         kept[n++] = '\n';
@@ -387,7 +404,7 @@ static void crashOut(void) {
     static char kept[sizeof crashLine];
     crashLine[crashSize++] = '\n';
     toTerminal(crashLine, crashSize);
-    runLogRaw(kept, forFile(kept, crashLine, crashSize));
+    runLogRaw(kept, forFile(kept, crashLine, crashSize, 0));
     crashSize = 0;
 }
 
@@ -426,7 +443,11 @@ static void crashEnd(void) {
     toTerminal(endMark, sizeof endMark - 1);
     if (!runLogIsOpen()) return;
     runLogRaw(endMark, sizeof endMark - 1);
-    runLogCopy(run.crash);
+    if (!runLogCopy(run.crash, run.unfinished)) {
+        toTerminal(notCopied, sizeof notCopied - 1);
+        runLogRaw(notCopied, sizeof notCopied - 1);
+        return;
+    }
     toTerminal(run.crash, strlen(run.crash));
     toTerminal(crashFor, sizeof crashFor - 1);
 }
@@ -823,7 +844,8 @@ static long processId(void) {
 }
 
 /* The run before ended in a crash: its lines are at the end of its file. A handler that did not come to
- * its last line made no last-crash.log: it is made here. */
+ * its last line, or could not write last-crash.log, made none: it is made here. (SDL_CopyFile may leave
+ * anything at its target when it fails: a second name first, here too.) */
 static void lookBack(void) {
     static char tail[64 << 10];
     FILE* f = fopen(run.previous, "rb");
@@ -840,7 +862,10 @@ static void lookBack(void) {
     const char* crash = strstr(tail, crashMark);
     if (crash == NULL) return;
     run.lastCrashed = 1;
-    if (strstr(crash, endMark) == NULL) SDL_CopyFile(run.previous, run.crash);
+    const char* end = strstr(crash, endMark);
+    if (end != NULL && strstr(end, notCopied) == NULL) return;
+    run.noCopy = !SDL_CopyFile(run.previous, run.unfinished) || !SDL_RenamePath(run.unfinished, run.crash);
+    if (run.noCopy) SDL_RemovePath(run.unfinished);
 }
 
 static int filePath(char* path, size_t size, const char* folder, const char* name, const char* part) {
@@ -875,6 +900,8 @@ void crashLogStart(const char* folder, const char* part, const char* about) {
     }
     if (folder != NULL && filePath(run.previous, sizeof run.previous, folder, "previous-run", part) &&
         filePath(run.crash, sizeof run.crash, folder, "last-crash", "")) {
+        /* each part's own: two that crash at once do not write in one file */
+        snprintf(run.unfinished, sizeof run.unfinished, "%s%s%s.tmp", run.crash, part[0] != '\0' ? "-" : "", part);
         if (envInt("XG_RUN_LOG_PASS", -1) == processId()) {
             passVariable("");
             runLogResume(folder, part);
@@ -886,7 +913,9 @@ void crashLogStart(const char* folder, const char* part, const char* about) {
     }
     if (OWN_HANDLERS) handlersStart();
     fprintf(stderr, "xenogears: %s\n", about);
-    if (run.lastCrashed) fprintf(stderr, "xenogears: the run before this one crashed: %s\n", run.crash);
+    if (run.lastCrashed) {
+        fprintf(stderr, "xenogears: the run before this one crashed: %s\n", run.noCopy ? run.previous : run.crash);
+    }
 }
 
 void crashLogPass(void) {
@@ -905,10 +934,21 @@ void crashLogHide(const char* text) {
     if (n > sizeof run.hidden) n = sizeof run.hidden;
     memcpy(run.hidden, text, n);
     run.hiddenSize = n;
+    /* the host, as net.c netResolveHostPort takes it: "host:port", one colon, or "[ipv6]:port" */
+    const char* all = run.hidden;
+    size_t from = n > 0 && all[0] == '[', end = from;
+    while (end < n && all[end] != (from > 0 ? ']' : ':')) end++;
+    int port = from > 0 ? end + 1 < n && all[end + 1] == ':' : end < n && memchr(all + end + 1, ':', n - end - 1) == NULL;
+    run.host = from;
+    run.hostSize = port ? end - from : 0;
 }
 
 int crashLogLastCrashed(void) {
     return run.lastCrashed;
+}
+
+int crashLogCopied(void) {
+    return run.lastCrashed && !run.noCopy;
 }
 
 void crashLogSay(const char* text) {

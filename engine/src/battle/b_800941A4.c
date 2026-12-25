@@ -1347,7 +1347,7 @@ s8 startBattleAttackAnimationVar8_2Sub0(u8 chance, u8 type, u16 mask) {
     case 5:
     case 7:
     case 9:
-        startBattleAttackAnimationVar5->m0_base.m7C_statusFlags[type - 1] |= mask;
+        startBattleAttackAnimationVar5->m0_base.m84_statusFlags2[type - 5] |= mask;
         break;
     }
     setStatusEffectMessage(type, mask);

@@ -55,6 +55,11 @@ uint32_t mdecMacroblockSize(void);
  * ends first (a partly read block is kept for the next mdecFeed). */
 uint32_t mdecDecode(uint8_t* out);
 
+/* Like mdecDecode, also writing the number of AC terms decoded by this
+ * call to *acTerms. A call returning 0 reports 0 terms. A resumed decode
+ * counts only the terms read after resuming. */
+uint32_t mdecDecodeWithTerms(uint8_t* out, uint32_t* acTerms);
+
 /* Read FE00h halfwords waiting at a block start (padding the MDEC skips
  * without producing output), as the hardware does while it waits. */
 void mdecSkipPadding(void);

@@ -18,6 +18,17 @@
  *     that fails half-way undone (POSIX: a folder made read-only); a swap a
  *     crash interrupted, finished at the next start; a setup only downloaded;
  *     the thread's progress, and a cancelled download;
+ *   - a swap that fails and whose undo is refused a rename: no name left empty
+ *     where a copy can be put there, the list kept at swapping, the swap
+ *     finished at the next start; a file there only as its .old put back;
+ *   - at the game's vblank: a swap that fails leaves the stage FAILED with why
+ *     (never READY, which the menu shows as starting), and the next install
+ *     goes in; a setup that does not start (here: not on Windows) the same;
+ *   - a cancel after the download: while it is checked, or once READY and before
+ *     the vblank takes it: FAILED, "cancelled", nothing installed or left behind;
+ *     after the vblank took it: nothing changes;
+ *   - the game quit during the download (not on Windows): the install stopped
+ *     and its thread over once updateShutdown returns;
  *   - the bytes hashed are the bytes used: an archive replaced on disk after
  *     its hash is not what is unpacked; a setup replaced or changed after its
  *     hash is refused just before its use (Windows: it cannot be, while held);
@@ -41,6 +52,7 @@
 #include <SDL3/SDL.h>
 
 #include "monocypher-ed25519.h"
+#include "test/env.h"
 #include "update/update_archive.h"
 #include "update/update_install.h"
 
@@ -607,6 +619,26 @@ static void changeDownload(const char* path) {
     SDL_CloseIO(io);
 }
 
+#ifndef _WIN32
+/* The player's cancel while the menu says "Checking the download...". */
+static void cancelChecked(const char* path) {
+    (void)path;
+    updateInstallCancel();
+}
+
+/* A download that never ends by itself: it says it has begun, then waits for its progress to stop it. */
+static SDL_AtomicInt downloadBegun;
+
+static int endlessDownload(const char* url, const char* path, uint64_t size, UpdateProgress progress, void* user,
+                           char* why, size_t whySize) {
+    (void)url, (void)path;
+    SDL_SetAtomicInt(&downloadBegun, 1);
+    while (progress(user, 1, size)) SDL_Delay(5);
+    snprintf(why, whySize, "cancelled");
+    return 0;
+}
+#endif
+
 static void writeText(const char* rel, const char* text) {
     char path[1024], folder[1024];
     snprintf(path, sizeof path, "%s%s", work, rel);
@@ -703,6 +735,17 @@ static int unchanged(void) {
     return textIs("copy/bin/xenogears", "old game") && textIs("copy/share/doc/xenogears-pc/COPYING", "old licence") &&
            !there("copy/bin/xenogears.new") && !there("copy/bin/xenogears-enhanced") && !there("pref/update/files.txt") &&
            textIs("copy/disc.cue", "the player's own");
+}
+
+/* An install on its thread, begun and waited for: READY or FAILED (5 seconds at most). */
+static UpdateInstallStatus installed(const UpdateInstallPlace* p) {
+    CHECK(updateInstallStart(p));
+    UpdateInstallStatus now = updateInstallStatus();
+    for (int i = 0; i < 500 && now.stage != INSTALL_READY && now.stage != INSTALL_FAILED; i++) {
+        SDL_Delay(10);
+        now = updateInstallStatus();
+    }
+    return now;
 }
 
 static void installTests(void) {
@@ -1066,6 +1109,283 @@ static void installTests(void) {
     CHECK(now.stage == INSTALL_FAILED && strstr(now.why, "cancelled") != NULL && unchanged());
     CHECK(!updateInstallFinish(why, sizeof why));
     S.slow = 0;
+
+    /* At the vblank, a swap that fails (COPYING.old a folder with a file in it: not removed, whoever runs this):
+     * FAILED with why, every file as it was, so the menu offers the install again. */
+    tarballCopy(&p);
+    writeText("copy/share/doc/xenogears-pc/COPYING.old/kept.txt", "in the way");
+    serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
+    CHECK(installed(&p).stage == INSTALL_READY);
+    updateInstallVBlank();
+    now = updateInstallStatus();
+    CHECK(now.stage == INSTALL_FAILED && strstr(now.why, "COPYING.old") != NULL);
+    CHECK(textIs("copy/bin/xenogears", "old game") && textIs("copy/share/doc/xenogears-pc/COPYING", "old licence"));
+    {
+        /* Nothing in the way any more: the next install goes in. READY still, as the files are in place (this
+         * test has no quitAndStart, so the new executable is not started). */
+        char old[1024];
+        snprintf(old, sizeof old, "%scopy/share/doc/xenogears-pc/COPYING.old", work);
+        removeTree(old);
+        CHECK(installed(&p).stage == INSTALL_READY);
+        updateInstallVBlank();
+        CHECK(textIs("copy/bin/xenogears", "new game") && textIs("copy/share/doc/xenogears-pc/COPYING", "new licence"));
+        CHECK(updateInstallStatus().stage == INSTALL_READY);
+    }
+#ifndef _WIN32
+    /* A setup that does not start: FAILED with why. */
+    {
+        tarballCopy(&p);
+        p.kind = RELEASE_SETUP;
+        snprintf(p.platform, sizeof p.platform, "windows-x64");
+        Buf setup = {0};
+        put(&setup, "MZ a setup", 10);
+        serve("2026.12.03.0", "setup", "windows-x64", "xenogears-pc-2026.12.03.0-windows-x64-setup.exe", setup);
+        CHECK(installed(&p).stage == INSTALL_READY);
+        updateInstallVBlank();
+        now = updateInstallStatus();
+        CHECK(now.stage == INSTALL_FAILED && strstr(now.why, "the setup can only run on Windows") != NULL);
+    }
+
+    /* A setup cancelled while it is checked (0), or once READY (1): never started, the held file given up and
+     * the download removed. */
+    for (int ready = 0; ready < 2; ready++) {
+        tarballCopy(&p);
+        p.kind = RELEASE_SETUP;
+        snprintf(p.platform, sizeof p.platform, "windows-x64");
+        p.hashed = ready ? NULL : cancelChecked;
+        Buf setup = {0};
+        put(&setup, "MZ a setup", 10);
+        serve("2026.12.03.0", "setup", "windows-x64", "xenogears-pc-2026.12.03.0-windows-x64-setup.exe", setup);
+        CHECK(installed(&p).stage == (ready ? INSTALL_READY : INSTALL_FAILED));
+        if (ready) updateInstallCancel();
+        updateInstallVBlank();
+        now = updateInstallStatus();
+        CHECK(now.stage == INSTALL_FAILED && strcmp(now.why, "cancelled") == 0);
+        CHECK(!there("pref/update/xenogears-pc-2026.12.03.0-windows-x64-setup.exe") && unchanged());
+        CHECK(!updateInstallCheckHeld(why, sizeof why) && strstr(why, "no checked download is held") != NULL);
+    }
+#endif
+
+    /* An unpacked archive cancelled before the vblank takes it: nothing installed, nothing left. */
+    tarballCopy(&p);
+    serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
+    CHECK(installed(&p).stage == INSTALL_READY && textIs("copy/bin/xenogears.new", "new game"));
+    updateInstallCancel();
+    updateInstallVBlank();
+    now = updateInstallStatus();
+    CHECK(now.stage == INSTALL_FAILED && strcmp(now.why, "cancelled") == 0);
+    CHECK(unchanged() && !there("pref/update/" TARBALL_NAME) && !there("pref/update/files.txt"));
+    CHECK(!there("copy/bin/xenogears.new") && !there("copy/bin/xenogears-enhanced.new"));
+    CHECK(!there("copy/share/xenogears-pc/release.txt.new") && !there("copy/share/doc/xenogears-pc/COPYING.new"));
+    updateInstallVBlank(); /* given up: a later vblank installs nothing */
+    CHECK(updateInstallStatus().stage == INSTALL_FAILED && unchanged());
+
+    /* The same without the cancel: installed. A cancel after that changes nothing. */
+    CHECK(installed(&p).stage == INSTALL_READY);
+    updateInstallVBlank();
+    CHECK(textIs("copy/bin/xenogears", "new game") && textIs("copy/share/doc/xenogears-pc/COPYING", "new licence"));
+    CHECK(updateInstallStatus().stage == INSTALL_READY);
+    updateInstallCancel();
+    updateInstallVBlank();
+    CHECK(textIs("copy/bin/xenogears", "new game") && textIs("copy/bin/xenogears.old", "old game"));
+    CHECK(updateInstallStatus().stage == INSTALL_READY && there("pref/update/files.txt"));
+
+    /* Cancelled while update/files.txt names another folder: no file there removed, the list left as it is. */
+    tarballCopy(&p);
+    CHECK(installed(&p).stage == INSTALL_READY);
+    {
+        char list[1400];
+        writeText("victim/notes.txt.new", "something else");
+        snprintf(list, sizeof list, "root=%svictim/\nstate=unpacked\nfile=notes.txt\n", work);
+        writeText("pref/update/files.txt", list);
+        updateInstallCancel();
+        updateInstallVBlank();
+        now = updateInstallStatus();
+        CHECK(now.stage == INSTALL_FAILED && strcmp(now.why, "cancelled") == 0);
+        CHECK(textIs("victim/notes.txt.new", "something else") && textIs("pref/update/files.txt", list));
+        CHECK(textIs("copy/bin/xenogears", "old game"));
+    }
+
+#ifndef _WIN32
+    /* The game quit during the download: the install is over once updateShutdown returns, with no wait here
+     * (Windows lets the thread go instead). */
+    tarballCopy(&p);
+    serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
+    p.download = endlessDownload;
+    CHECK(updateInstallStart(&p));
+    for (int i = 0; i < 500 && SDL_GetAtomicInt(&downloadBegun) == 0; i++) SDL_Delay(10);
+    CHECK(SDL_GetAtomicInt(&downloadBegun) == 1);
+    updateShutdown();
+    now = updateInstallStatus();
+    CHECK(now.stage == INSTALL_FAILED && strcmp(now.why, "cancelled") == 0);
+    if (now.stage != INSTALL_FAILED) printf("  after the shutdown: stage %d, not %d\n", now.stage, INSTALL_FAILED);
+    CHECK(unchanged());
+    updateInstallCancel(); /* one the shutdown left running ends here, so the test does too */
+    for (int i = 0; i < 500 && now.stage != INSTALL_FAILED; i++) {
+        SDL_Delay(10);
+        now = updateInstallStatus();
+    }
+#endif
+    removeTree(work);
+}
+
+/* ---- a swap whose undo fails too --------------------------------------------------------------------- */
+
+#define EXE "copy/bin/xenogears"
+#define ENHANCED "copy/bin/xenogears-enhanced"
+#define LICENCE "copy/share/doc/xenogears-pc/COPYING"
+
+/* A rename refused to the swap and its undo, as Windows refuses one while another program holds the file. */
+typedef struct {
+    const char *from, *to; /* in work */
+    int times;             /* how often it is refused */
+} Refusal;
+
+static Refusal refusals[2];
+
+static int moveUnlessRefused(const char* from, const char* to) {
+    size_t n = strlen(work); /* every file of the copy is in it */
+    for (int i = 0; i < 2; i++) {
+        Refusal* r = &refusals[i];
+        if (r->times > 0 && strcmp(from + n, r->from) == 0 && strcmp(to + n, r->to) == 0) {
+            r->times--;
+            SDL_SetError("refused by the test");
+            return 0;
+        }
+    }
+    return SDL_RenamePath(from, to);
+}
+
+static const Refusal NONE = {NULL, NULL, 0};
+static const Refusal EXE_TO_NEW = {EXE, EXE ".new", 9}, EXE_FROM_OLD = {EXE ".old", EXE, 9};
+
+/* A fresh copy's install, prepared, then swapped with a and b refused: it fails, with needle in why. inTheWay:
+ * COPYING.old is a folder with a file in it (not removed, whoever runs this) until the swap has failed. */
+static void failSwap(UpdateInstallPlace* p, Refusal a, Refusal b, int inTheWay, const char* needle) {
+    UpdateInstallStatus st;
+    char why[256] = "", old[1024];
+    tarballCopy(p);
+    if (inTheWay) writeText(LICENCE ".old/kept.txt", "in the way");
+    serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
+    CHECK(updateInstallPrepare(p, &st) && st.stage == INSTALL_READY);
+    refusals[0] = a;
+    refusals[1] = b;
+    p->move = moveUnlessRefused;
+    CHECK(!updateInstallSwap(p, why, sizeof why) && strstr(why, needle) != NULL);
+    p->move = NULL;
+    snprintf(old, sizeof old, "%s" LICENCE ".old", work);
+    if (inTheWay) removeTree(old);
+}
+
+static int listSays(const char* state) {
+    char path[1100], line[32];
+    snprintf(path, sizeof path, "%spref/update/files.txt", work);
+    snprintf(line, sizeof line, "\nstate=%s\n", state);
+    char* t = (char*)SDL_LoadFile(path, NULL);
+    int says = t != NULL && strstr(t, line) != NULL;
+    if (!says) printf("  files.txt: %s\n", t != NULL ? t : "none");
+    SDL_free(t);
+    return says;
+}
+
+/* No .new, no .old and no list. */
+static int nothingLeft(void) {
+    static const char* const FILES[] = {EXE, ENHANCED, "copy/share/xenogears-pc/release.txt", LICENCE};
+    char path[256];
+    for (size_t i = 0; i < sizeof FILES / sizeof FILES[0]; i++) {
+        snprintf(path, sizeof path, "%s.new", FILES[i]);
+        if (there(path)) return 0;
+        snprintf(path, sizeof path, "%s.old", FILES[i]);
+        if (there(path)) return 0;
+    }
+    return !there("pref/update/files.txt");
+}
+
+/* Every file the new release's, and nothing else of the install left. */
+static int allNew(void) {
+    return textIs(EXE, "new game") && textIs(ENHANCED, "new enhanced") && textIs(LICENCE, "new licence") &&
+           textIs("copy/share/xenogears-pc/release.txt", NEW_TARBALL_RELEASE) && nothingLeft() &&
+           textIs("copy/disc.cue", "the player's own");
+}
+
+static void failedUndoTests(void) {
+    UpdateInstallPlace p;
+    UpdateInstallStatus st;
+
+    /* Every undo works: as before the swap, the new files still ready. */
+    failSwap(&p, NONE, NONE, 1, "COPYING.old");
+    CHECK(listSays("unpacked"));
+    CHECK(textIs(EXE, "old game") && textIs(EXE ".new", "new game") && !there(EXE ".old"));
+    CHECK(textIs(LICENCE, "old licence") && !there(ENHANCED));
+
+    /* The new executable neither back to .new nor its .old to its name: left as they are, for the next start. */
+    failSwap(&p, EXE_TO_NEW, EXE_FROM_OLD, 1, "COPYING.old");
+    CHECK(listSays("swapping"));
+    CHECK(textIs(EXE, "new game") && textIs(EXE ".old", "old game"));
+    updateInstallTidy(&p);
+    CHECK(allNew());
+
+    /* Only the .old refused: the new executable under its name again, never none. */
+    failSwap(&p, EXE_FROM_OLD, NONE, 1, "COPYING.old");
+    CHECK(listSays("swapping"));
+    CHECK(textIs(EXE, "new game") && textIs(EXE ".old", "old game"));
+    updateInstallTidy(&p);
+    CHECK(allNew());
+
+    /* Only the way back to .new refused: the .old not put over the new file, its only copy. */
+    failSwap(&p, EXE_TO_NEW, NONE, 1, "COPYING.old");
+    CHECK(listSays("swapping"));
+    CHECK(textIs(EXE, "new game") && textIs(EXE ".old", "old game"));
+    updateInstallTidy(&p);
+    CHECK(allNew());
+
+    /* The file the swap fails at: its .old put back; when that is refused, its .new tried once more; when that
+     * is too, both kept beside the empty name. */
+    Refusal in = {LICENCE ".new", LICENCE, 1}, back = {LICENCE ".old", LICENCE, 9};
+    failSwap(&p, in, NONE, 0, "in place");
+    CHECK(listSays("unpacked") && textIs(EXE, "old game"));
+    CHECK(textIs(LICENCE, "old licence") && textIs(LICENCE ".new", "new licence") && !there(LICENCE ".old"));
+    failSwap(&p, in, back, 0, "in place");
+    CHECK(listSays("swapping") && textIs(EXE, "old game"));
+    CHECK(textIs(LICENCE, "new licence") && textIs(LICENCE ".old", "old licence"));
+    updateInstallTidy(&p);
+    CHECK(allNew());
+    in.times = 9;
+    failSwap(&p, in, back, 0, "in place");
+    CHECK(listSays("swapping") && textIs(EXE, "old game"));
+    CHECK(textIs(LICENCE ".new", "new licence") && textIs(LICENCE ".old", "old licence"));
+    updateInstallTidy(&p);
+    CHECK(allNew());
+
+    /* A swap interrupted, and COPYING there only as its .old: put back, the other files new. */
+    {
+        char list[1400], from[1024], to[1024];
+        tarballCopy(&p);
+        CHECK(updateInstallPrepare(&p, &st));
+        snprintf(list, sizeof list,
+                 "root=%s\nstate=swapping\nfile=bin/xenogears\nfile=bin/xenogears-enhanced\n"
+                 "file=share/xenogears-pc/release.txt\nfile=share/doc/xenogears-pc/COPYING\n",
+                 p.root);
+        writeText("pref/update/files.txt", list);
+        snprintf(from, sizeof from, "%s" LICENCE, work);
+        snprintf(to, sizeof to, "%s" LICENCE ".old", work);
+        CHECK(SDL_RenamePath(from, to));
+        snprintf(from, sizeof from, "%s" LICENCE ".new", work);
+        CHECK(SDL_RemovePath(from));
+#ifndef _WIN32
+        if (geteuid() != 0) { /* not put back yet (its folder read-only): kept, and tried again at the next start */
+            char doc[1024];
+            snprintf(doc, sizeof doc, "%scopy/share/doc/xenogears-pc", work);
+            chmod(doc, 0555);
+            updateInstallTidy(&p);
+            chmod(doc, 0755);
+            CHECK(listSays("swapping") && textIs(LICENCE ".old", "old licence"));
+        }
+#endif
+        updateInstallTidy(&p);
+        CHECK(textIs(LICENCE, "old licence"));
+        CHECK(textIs(EXE, "new game") && textIs(ENHANCED, "new enhanced") && nothingLeft());
+    }
     removeTree(work);
 }
 
@@ -1091,11 +1411,13 @@ int main(int argc, char** argv) {
         printf("usage: updateinstalltest [--unpack ARCHIVE]\n");
         return 2;
     }
+    testSetEnv("XG_SETTINGS", "none"); /* updateInstallVBlank keeps the manifest's date in the settings */
     char* here = SDL_GetCurrentDirectory();
     snprintf(work, sizeof work, "%supdateinstalltest-work/", here != NULL ? here : "");
     SDL_free(here);
     keys();
     archiveTests();
+    failedUndoTests();
     installTests();
     free(S.asset.b);
     if (failures) {

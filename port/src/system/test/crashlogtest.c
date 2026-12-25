@@ -106,6 +106,10 @@ static int child(const char* mode, const char* folder) {
         fprintf(stderr, "another: %sson/disc 1.cue\n", home());
         fprintf(stderr, "wine: Z:/home/someone/games/disc 1.cue\n");
         fprintf(stderr, "windows: C:\\Users\\someone\\disc 1.cue, /home/ and /homes/x\n");
+        fprintf(stderr, "mount: /mnt/windows/Users/First Last/Games/disc 1.cue\n");
+        fprintf(stderr, "mount: C:\\Users\\Someone O'Name\\disc 1.cue\n");
+        fprintf(stderr, "moved: /home/someone to /home/another\n");
+        fprintf(stderr, "gone: /home/someone: no such folder /x\n");
         fprintf(stderr, "player 2 is 203.0.113.7:4242\n");
         fprintf(stderr, "player 2 is [2001:db8::17]:4242\n");
         fprintf(stderr, "driver 32.0.101.5972, version 26.1.2: fine\n");
@@ -113,6 +117,30 @@ static int child(const char* mode, const char* folder) {
         fprintf(stderr, "joining play.example.net as player 2\n");
         fputs("in ", stderr);
         fputs("pieces\n", stderr);
+        /* (crashLogSay: what was said before is in the file, on Windows too, as the text changes) */
+        crashLogSay("");
+        crashLogHide("play.example.net:7461");
+        fprintf(stderr, "cannot resolve play.example.net\n");
+        fprintf(stderr, "joining play.example.net:7461 as player 2\n");
+        crashLogSay("");
+        crashLogHide("[fe80::1%nowhere]:7461");
+        fprintf(stderr, "cannot resolve %s\n", "fe80::1%nowhere");
+        crashLogSay("");
+        crashLogHide("pc:7461");
+        fprintf(stderr, "joining pc:7461: pcsx and /mnt/pc-disc stay\n");
+        fprintf(stderr, "the ones before, play.example.net and %s, stay\n", "fe80::1%nowhere");
+        char longest[261]; /* the host's end is the last character kept */
+        memset(longest, 'a', 255);
+        memcpy(longest + 255, ":7461", 6);
+        crashLogSay("");
+        crashLogHide(longest);
+        fprintf(stderr, "a long one: %.255s\n", longest);
+        static const char* const odd[] = {":7461", "[]:5", "[fe80::1", "[", ""};
+        for (size_t i = 0; i < SDL_arraysize(odd); i++) {
+            crashLogSay("");
+            crashLogHide(odd[i]);
+            fprintf(stderr, "odd %d: fe80::1 and a : stay\n", (int)i);
+        }
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "through SDL");
         fputs("without its end", stderr);
         crashLogSay("\nsaid last\n");
@@ -133,6 +161,19 @@ static int child(const char* mode, const char* folder) {
         if (!SDL_RenamePath(last, previous) || !SDL_SaveFile(last, "the second run\n", 15)) fprintf(stderr, "no rename\n");
         crashHere();
     }
+    if (strcmp(mode, "joined") == 0) {
+        crashLogHide("pc:7461");
+        fputs("cannot resolve pc", stderr);
+        crashHere();
+    }
+#ifndef _WIN32
+    if (strcmp(mode, "full") == 0) { /* messages, then no room for a copy of them */
+        for (int i = 0; i < 400; i++) fprintf(stderr, "%099d\n", i);
+        struct rlimit room = {20000, 20000};
+        if (signal(SIGXFSZ, SIG_IGN) == SIG_ERR || setrlimit(RLIMIT_FSIZE, &room) != 0) return 1;
+        crashHere();
+    }
+#endif
     if (strcmp(mode, "crash") == 0 || strcmp(mode, "part") == 0 || strcmp(mode, "nofile") == 0) crashHere();
     if (strcmp(mode, "stack") == 0) gameStackRun(crashHere);
     if (strcmp(mode, "nothing") == 0) gameStackRun(callNothing);
@@ -179,6 +220,25 @@ static int look(const char* name) {
     snprintf(file, sizeof file, "%s", text != NULL ? text : "");
     SDL_free(text);
     return text != NULL;
+}
+
+/* The folder's files that are none of a run's: a copy not finished. */
+static int strays(void) {
+    static const char* const known[] = {"last-run.log", "previous-run.log", "last-crash.log", "last-run-netplay.log",
+                                        "previous-run-netplay.log"};
+    int n = 0, others = 0;
+    char** names = SDL_GlobDirectory(folder, NULL, 0, &n);
+    if (names == NULL) return -1;
+    for (int i = 0; i < n; i++) {
+        size_t k = 0;
+        while (k < SDL_arraysize(known) && strcmp(names[i], known[k]) != 0) k++;
+        if (k == SDL_arraysize(known)) {
+            fprintf(stderr, "crashlogtest: left in the folder: %s\n", names[i]);
+            others++;
+        }
+    }
+    SDL_free(names);
+    return others;
 }
 
 static int run(const char* mode) {
@@ -281,6 +341,13 @@ int main(int argc, char** argv) {
         at(path, sizeof path, files[i]);
         SDL_RemovePath(path);
     }
+    int left = 0; /* a run of this test cut short: a copy not finished */
+    char** unfinished = SDL_GlobDirectory(folder, "last-crash*", 0, &left);
+    for (int i = 0; unfinished != NULL && i < left; i++) {
+        at(path, sizeof path, unfinished[i]);
+        SDL_RemovePath(path);
+    }
+    SDL_free(unfinished);
 #ifndef _WIN32
     SDL_setenv_unsafe("HOME", "/srv/players/one", 1);
 #endif
@@ -299,9 +366,25 @@ int main(int argc, char** argv) {
     EXPECT(has(file, "\nanother: /srv/players/oneson/disc 1.cue\nwine: "));
 #endif
     EXPECT(has(file, "\nwine: Z:/home/~/games/disc 1.cue\nwindows: C:\\Users\\~\\disc 1.cue, /home/ and /homes/x\n"));
+    /* another player's name with a space or an apostrophe, and words after a name that are not of it */
+    EXPECT(has(said, "\nmount: /mnt/windows/Users/First Last/Games/disc 1.cue\n"));
+    EXPECT(has(file, "\nmount: /mnt/windows/Users/~/Games/disc 1.cue\n"));
+    EXPECT(has(said, "\nmount: C:\\Users\\Someone O'Name\\disc 1.cue\n"));
+    EXPECT(has(file, "\nmount: C:\\Users\\~\\disc 1.cue\n"));
+    EXPECT(has(said, "\nmoved: /home/someone to /home/another\n") && has(file, "\nmoved: /home/~ to /home/~\n"));
+    EXPECT(has(said, "\ngone: /home/someone: no such folder /x\n") && has(file, "\ngone: /home/~: no such folder /x\n"));
     EXPECT(has(said, "player 2 is 203.0.113.7:4242\n") && has(said, "[2001:db8::17]:4242\n"));
     EXPECT(has(file, "\nplayer 2 is *:4242\nplayer 2 is *:4242\ndriver 32.0.101.5972, version 26.1.2: fine\n"));
     EXPECT(has(said, "joining play.example.net as player 2\n") && has(file, "\njoining * as player 2\nin pieces\n"));
+    /* the address typed to join, and its host alone as a word of its own */
+    EXPECT(has(said, "cannot resolve play.example.net\n") && has(file, "\nin pieces\ncannot resolve *\n"));
+    EXPECT(has(said, "joining play.example.net:7461 as player 2\n") && has(file, "\njoining * as player 2\ncannot resolve "));
+    EXPECT(has(said, "cannot resolve fe80::1%nowhere\n") && has(file, " as player 2\ncannot resolve *\n"));
+    EXPECT(has(said, "joining pc:7461: pcsx and /mnt/pc-disc stay\n") && has(file, "\njoining *: pcsx and /mnt/pc-disc stay\n"));
+    EXPECT(has(file, "\nthe ones before, play.example.net and fe80::1%nowhere, stay\n"));
+    EXPECT(has(said, "a long one: aaaa") && has(file, "\na long one: *\n"));
+    EXPECT(has(file, "\nodd 0: fe80::1 and a : stay\nodd 1: fe80::1 and a : stay\nodd 2: fe80::1 and a : stay\n"
+                     "odd 3: fe80::1 and a : stay\nodd 4: fe80::1 and a : stay\n"));
     EXPECT(has(said, "through SDL") && has(file, "through SDL\n"));
     EXPECT(has(said, "without its end\nsaid last\n") && has(file, "\nwithout its end\n") && has(file, "\nsaid last\n"));
     EXPECT(!look("last-crash.log") && !look("previous-run.log"));
@@ -359,6 +442,13 @@ int main(int argc, char** argv) {
         }
         if (failures > before) show(crashes[i].mode);
     }
+    /* a joined host with a name that the crash's own lines use ("#00 pc "): left out of the message that the
+     * crash cut short, not of those lines */
+    before = failures;
+    CHECK(run("joined") && look("last-crash.log"));
+    EXPECT(has(file, "\ncannot resolve *\nxenogears: the game crashed: "));
+    EXPECT(crashed(file, BAD_ACCESS, ", on the game's thread", 0, "crashHere"));
+    if (failures > before) show("joined");
 #if defined(__linux__) && defined(__x86_64__)
     before = failures;
     CHECK(run("wild") && look("last-crash.log"));
@@ -429,6 +519,48 @@ int main(int argc, char** argv) {
     CHECK(run("end"));
     EXPECT(has(said, "crashed before: 1\n") && look("last-crash.log") && has(file, "    half a"));
     if (failures > before) show("a crash cut short");
+
+    /* last-crash.log cannot be written (a folder has its name): the crash does not name it for a report, the next
+     * start names the run's own file */
+    before = failures;
+    at(path, sizeof path, "last-crash.log");
+    CHECK(SDL_RemovePath(path) && SDL_CreateDirectory(path));
+    CHECK(run("crash"));
+    EXPECT(has(said, "xenogears: the end of the crash\n") && !has(said, "for a report") && ACCESS_ENDS);
+    EXPECT(look("last-run.log") && crashed(file, BAD_ACCESS, ", on the game's thread", 0, "crashHere"));
+    EXPECT(has(file, "xenogears: the end of the crash\nxenogears: last-crash.log could not be written\n"));
+    EXPECT(strays() == 0);
+    if (failures > before) show("no copy");
+    before = failures;
+    CHECK(run("end"));
+    EXPECT(has(said, "crashed before: 1\n"));
+    const char* named = strstr(said, "xenogears: the run before this one crashed: ");
+    EXPECT(named != NULL && has(named, "/previous-run.log\n") && !has(named, "last-crash.log"));
+    EXPECT(strays() == 0);
+    if (failures > before) show("no copy, the next start");
+
+    /* it can be written again: the next start makes it */
+    before = failures;
+    CHECK(run("crash") && SDL_RemovePath(path) && run("end"));
+    EXPECT(has(said, "crashed before: 1\n") && has(said, "/last-crash.log\n"));
+    EXPECT(look("last-crash.log") && crashed(file, BAD_ACCESS, ", on the game's thread", 0, "crashHere"));
+    EXPECT(strays() == 0);
+    if (failures > before) show("the copy made later");
+
+#ifndef _WIN32
+    /* no room for the whole copy: the older crash's file stays as it was */
+    before = failures;
+    static const char older[] = "xenogears log: process 1, started then\nan older crash\n";
+    CHECK(SDL_SaveFile(path, older, sizeof older - 1));
+    CHECK(run("full"));
+    EXPECT(has(said, "xenogears: the end of the crash\n") && !has(said, "for a report") && ACCESS_ENDS);
+    size_t size = 0;
+    char* now = SDL_LoadFile(path, &size);
+    EXPECT(now != NULL && size == sizeof older - 1 && memcmp(now, older, size) == 0);
+    SDL_free(now);
+    EXPECT(strays() == 0);
+    if (failures > before) look("last-crash.log"), show("no room for the copy");
+#endif
 
     if (failures > 0) return 1;
     printf("crashlogtest: %d checks passed\n", checks);

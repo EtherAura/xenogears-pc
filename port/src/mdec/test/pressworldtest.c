@@ -3,22 +3,25 @@
  * mdec.h "a world of its own"): a fresh world is LIBPRESS at power-on,
  * DecDCTReset leaves LIBETC alone inside it, the callbacks and the staged
  * pixels of each side stay with that side, and a world left with a grown
- * staging buffer is destroyed cleanly.
+ * staging buffer is destroyed cleanly. Saves made with DMA1 running, its
+ * interrupt waiting or part of a macroblock left over replay in fresh worlds.
  *
  *   mdec_pressworldtest
  *
  * The platform layer is faked here: one virtual clock the test moves (hwNow),
  * and an event queue per world (hwScheduleAt, hwSafePoint, hwYield), as
  * system/world.h gives the extras' world its own queue. The bitstreams are
- * the test's own (flat blocks, psx-spx "MDEC Data Format"); the expected
- * pixels are what the same input decodes to without a world in between.
+ * the test's own (psx-spx "MDEC Data Format"). The expected pixels come
+ * from decoding the same input without interruption.
  */
 
 #include "common.h"
 #include "mdec/mdec.h"
 #include "mdec/vlc.h"
 #include "system/hw.h"
+#include "system/savestate.h"
 
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -144,21 +147,54 @@ static int pending(int world) {
     return n;
 }
 
-/* The save-state calls pressStateIo makes (never called here). */
-typedef struct XgState XgState;
+/* The save-state calls pressStateIo and mdecStateIo make. Keep the tag
+ * (including its terminator), size and bytes of each chunk in order. */
+struct XgState {
+    int loading;
+    size_t pos, used;
+    u8 bytes[32 * 1024];
+};
+
 int xgStateLoading(const XgState* s) {
-    (void)s;
-    return 0;
+    return s->loading;
 }
+
+static u8* stateSpace(XgState* s, const char* tag, size_t n) {
+    size_t limit = s->loading ? s->used : sizeof(s->bytes);
+    if (s->pos > limit || n > limit - s->pos) {
+        EXPECTF(0, "state overrun at %s (%zu bytes)", tag, n);
+        exit(EXIT_FAILURE);
+    }
+    u8* p = s->bytes + s->pos;
+    s->pos += n;
+    return p;
+}
+
 void xgStateIo(XgState* s, const char* tag, void* p, size_t n) {
-    (void)s;
-    (void)tag;
-    (void)p;
-    (void)n;
+    size_t len = strlen(tag) + 1;
+    u8* name = stateSpace(s, tag, len);
+    u8* size = stateSpace(s, tag, sizeof(n));
+    u8* data = stateSpace(s, tag, n);
+    if (s->loading) {
+        if (memcmp(name, tag, len) || memcmp(size, &n, sizeof(n))) {
+            EXPECTF(0, "expected state chunk %s (%zu bytes)", tag, n);
+            exit(EXIT_FAILURE);
+        }
+        if (n) {
+            memcpy(p, data, n);
+        }
+    } else {
+        memcpy(name, tag, len);
+        memcpy(size, &n, sizeof(n));
+        if (n) {
+            memcpy(data, p, n);
+        }
+        s->used = s->pos;
+    }
 }
+
 size_t xgStateLen(XgState* s, const char* tag, size_t n) {
-    (void)s;
-    (void)tag;
+    xgStateIo(s, tag, &n, sizeof(n));
     return n;
 }
 
@@ -222,7 +258,309 @@ static void flush(void) {
     hwSafePoint();
 }
 
+/* ---- two movie slices chained by the OUT callback ---- */
+
+#define SLICE_BYTES (14 * GAME_BYTES)
+
+/* The first slice takes 169 halfwords. The high half of its last word
+ * already holds the next slice's first DC. */
+static void makeSliceInput(u32 in[1 + 192]) {
+    u16 halves[2 * 192];
+    int n = 0;
+    for (int m = 1; m <= 28; m++) {
+        for (int b = 0; b < 6; b++) {
+            halves[n++] = 1 << 10; /* q_scale 1, DC 0 */
+            if (m == 14 && b == 5) {
+                halves[n++] = 1; /* run 0, level 1 */
+            }
+            halves[n++] = 0xFE00;
+        }
+    }
+    while (n < 2 * 192) {
+        halves[n++] = 0xFE00;
+    }
+    in[0] = 0x30000000u | 192; /* 24bpp */
+    memcpy(in + 1, halves, sizeof(halves));
+}
+
+static double dmaStart;
+static struct {
+    u8 dst[2][SLICE_BYTES];
+    int inCalls, outCalls;
+} slices;
+
+static void expectCycles(const char* event, double expected) {
+    double cycles = (hwNow() - dmaStart) * HW_CPU_HZ;
+    EXPECTF(fabs(cycles - expected) < 0.01, "%s at %.3f cycles, expected %.3f", event, cycles, expected);
+}
+
+static void sliceIn(void) {
+    EXPECT(slices.outCalls == 1);
+    slices.inCalls++;
+    expectCycles("IN", 95016 + 4.0 / 3);
+}
+
+static void sliceOut(void) {
+    if (++slices.outCalls == 1) {
+        EXPECT(slices.inCalls == 0);
+        expectCycles("first OUT", 47508 + 4.0 / 3);
+        DecDCTout(slices.dst[1], SLICE_BYTES / 4);
+    } else {
+        EXPECT(slices.inCalls == 1);
+        expectCycles("second OUT", 95016 + 4.0 / 3);
+    }
+}
+
+static void testSliceTiming(void) {
+    u32 in[1 + 192];
+    u8 expected[2 * SLICE_BYTES];
+    u8 untouched[SLICE_BYTES];
+
+    /* Keep the large staging buffer and callbacks out of the swap tests. */
+    MdecWorld* w = mdecWorldCreate();
+    EXPECT(w != NULL);
+    if (w == NULL) {
+        return;
+    }
+    mdecWorldSwap(w);
+    curWorld = 1;
+    DecDCTReset(0);
+    while (pending(1)) {
+        hwYield();
+    }
+
+    /* Decode directly with the uploaded tables before starting either DMA. */
+    makeSliceInput(in);
+    mdecCommand(in[0]);
+    mdecFeed(in + 1, 192);
+    for (int m = 0; m < 28; m++) {
+        EXPECT(mdecDecode(expected + m * GAME_BYTES) == GAME_BYTES);
+    }
+    mdecSkipPadding();
+    EXPECT(!mdecBusy());
+
+    memset(untouched, 0x55, sizeof(untouched));
+    memset(slices.dst, 0x55, sizeof(slices.dst));
+    DecDCTinCallback(sliceIn);
+    DecDCToutCallback(sliceOut);
+    dmaStart = hwNow();
+    DecDCTin(in, 1);
+    DecDCTout(slices.dst[0], SLICE_BYTES / 4);
+
+    for (int i = 0; i < 2; i++) {
+        double end = (i == 0 ? 43008 : 90516) + 4.0 / 3;
+        now = dmaStart + (end - 0.01) / HW_CPU_HZ;
+        hwSafePoint();
+        EXPECT(memcmp(slices.dst[i], untouched, SLICE_BYTES) == 0);
+        hwYield(); /* DMA1 completion */
+        expectCycles(i == 0 ? "first DMA1" : "second DMA1", end);
+        EXPECT(memcmp(slices.dst[i], expected + i * SLICE_BYTES, SLICE_BYTES) == 0);
+        EXPECT(slices.inCalls == 0 && slices.outCalls == i);
+        hwYield(); /* callbacks */
+        EXPECT(slices.outCalls == i + 1);
+    }
+    EXPECT(slices.inCalls == 1 && slices.outCalls == 2);
+    EXPECT(pending(1) == 0);
+    mdecWorldSwap(w);
+    curWorld = 0;
+    mdecWorldDestroy(w);
+    EXPECT(pending(0) == 0);
+}
+
+/* ---- save and replay three DMA1 transfers chained by OUT ---- */
+
+/* The first takes two macroblocks, leaving 640 bytes. The second takes
+ * just 128 of those. The last needs the other 512 and one more macroblock. */
+static const struct {
+    int words, end, irq;
+} transfers[] = {
+    {224, 6144, 10644},
+    {32, 10676, 15176},
+    {320, 18248, 22748},
+};
+
+/* Caller memory stays in place across loads. Leave room past every DMA,
+ * even if the displaced transfer's full length were used by mistake. */
+typedef u8 ReplayBuffer[WORLD_BYTES + 16];
+static ReplayBuffer replayRef[3];
+static struct {
+    u32 in[1 + 32];
+    ReplayBuffer dst[3];
+    int inCalls, outCalls;
+} replay;
+
+static void replayIn(void) {
+    EXPECT(replay.inCalls == 0 && replay.outCalls == 2);
+    expectCycles("IN", 22748);
+    replay.inCalls++;
+}
+
+static void replayOut(void) {
+    int i = replay.outCalls++;
+    EXPECT(i < 3);
+    if (i >= 3) {
+        return;
+    }
+    EXPECT(replay.inCalls == (i == 2)); /* the last interrupt calls IN first */
+    expectCycles("OUT", transfers[i].irq);
+    if (i < 2) {
+        DecDCTout(replay.dst[i + 1], transfers[i + 1].words);
+    }
+}
+
+static void displacedCallback(void) {
+    EXPECTF(0, "callback from the displaced decode");
+}
+
+static void replayIo(XgState* s) {
+    /* Restore the caller (including the next OUT's place in the chain),
+     * clock and sequenced interrupts before the parts that refer to them. */
+    XG_STATE_VAR(s, replay);
+    XG_STATE_VAR(s, now);
+    XG_STATE_VAR(s, events);
+    XG_STATE_VAR(s, nextSeq);
+    pressStateIo(s);
+    mdecStateIo(s);
+}
+
+static void saveAt(XgState* s, int cycle) {
+    double at = dmaStart + cycle / HW_CPU_HZ;
+    int i;
+    /* OUT starts the next DMA at the interrupt, even between saves. */
+    while ((i = earliest()) >= 0 && events[i].at <= at) {
+        hwYield();
+    }
+    now = at;
+    replayIo(s);
+}
+
+static MdecWorld* startReplayWorld(void) {
+    MdecWorld* w = mdecWorldCreate();
+    EXPECT(w != NULL);
+    if (w != NULL) {
+        mdecWorldSwap(w);
+        curWorld = 1;
+        DecDCTReset(0);
+        while (pending(1)) {
+            hwYield();
+        }
+    }
+    return w;
+}
+
+static void endReplayWorld(MdecWorld* w) {
+    EXPECT(pending(1) == 0);
+    mdecWorldSwap(w);
+    curWorld = 0;
+    mdecWorldDestroy(w);
+    EXPECT(pending(0) == 0);
+}
+
+static int filledWith(const u8* p, size_t n, u8 value) {
+    for (size_t i = 0; i < n; i++) {
+        if (p[i] != value) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void replayFrom(XgState* s, int cycle, int stageBytes) {
+    MdecWorld* w = startReplayWorld();
+    if (w == NULL) {
+        return;
+    }
+
+    /* Change generation and both callbacks. The fresh world's first DMA1
+     * sets its stage capacity and is still running when the load replaces it. */
+    u32 other[1 + 32];
+    ReplayBuffer displaced;
+    memset(&replay, 0, sizeof(replay));
+    memset(displaced, 0x33, sizeof(displaced));
+    DecDCTReset(1);
+    DecDCTinCallback(displacedCallback);
+    DecDCToutCallback(displacedCallback);
+    makeInput(other, 3, 91);
+    DecDCTin(other, 1);
+    DecDCTout(displaced, stageBytes / 4);
+    EXPECT(pending(1) == 2);
+
+    s->loading = 1;
+    s->pos = 0;
+    replayIo(s);
+    EXPECT(s->pos == s->used);
+    expectCycles("load", cycle);
+    EXPECT(mdecFedLeft() == 20); /* two macroblocks of six words read */
+    EXPECT(replay.inCalls == 0 && replay.outCalls == (cycle >= transfers[0].irq));
+    EXPECT(filledWith(displaced, sizeof(displaced), 0x33));
+
+    for (int i = 0; i < 3; i++) {
+        if (cycle < transfers[i].end) {
+            EXPECT(pending(1) == 2);
+            now = dmaStart + (transfers[i].end - 0.01) / HW_CPU_HZ;
+            hwSafePoint();
+            EXPECT(filledWith(replay.dst[i], sizeof(replay.dst[i]), 0x55));
+            hwYield();
+            expectCycles("DMA1", transfers[i].end);
+        }
+        /* Include the guard bytes and transfers already landed at the save. */
+        EXPECTF(memcmp(replay.dst[i], replayRef[i], sizeof(replay.dst[i])) == 0,
+                "DMA1 %d after load at %d over %d bytes", i + 1, cycle, stageBytes);
+        if (cycle < transfers[i].irq) {
+            EXPECT(pending(1) == 1);
+            EXPECT(replay.inCalls == 0 && replay.outCalls == i);
+            hwYield();
+            EXPECT(replay.inCalls == (i == 2) && replay.outCalls == i + 1);
+        }
+    }
+    EXPECT(mdecFedLeft() == 0 && !mdecBusy());
+    EXPECT(memcmp(replay.dst, replayRef, sizeof(replay.dst)) == 0);
+    EXPECT(filledWith(displaced, sizeof(displaced), 0x33));
+    endReplayWorld(w);
+}
+
+static void testStateReplay(void) {
+    XgState running = {0}, delayed = {0}, spill = {0};
+    MdecWorld* w = startReplayWorld();
+    if (w == NULL) {
+        return;
+    }
+
+    /* Take all three saves on one uninterrupted run. */
+    makeInput(replay.in, 3, 5);
+    memset(replay.dst, 0x55, sizeof(replay.dst));
+    DecDCTinCallback(replayIn);
+    DecDCToutCallback(replayOut);
+    dmaStart = hwNow();
+    DecDCTin(replay.in, 1);
+    DecDCTout(replay.dst[0], transfers[0].words);
+    saveAt(&running, 3000);
+    saveAt(&delayed, 7000);
+    saveAt(&spill, 11000);
+    while (pending(1)) {
+        hwYield();
+    }
+    EXPECT(replay.inCalls == 1 && replay.outCalls == 3);
+    for (int i = 0; i < 3; i++) {
+        int bytes = 4 * transfers[i].words;
+        EXPECT(!filledWith(replay.dst[i], bytes, 0x55));
+        EXPECT(filledWith(replay.dst[i] + bytes, sizeof(replay.dst[i]) - bytes, 0x55));
+    }
+    memcpy(replayRef, replay.dst, sizeof(replayRef));
+    endReplayWorld(w);
+
+    /* The saved 896 bytes must fit after growing a one-macroblock stage
+     * and when reusing a two-macroblock one. */
+    replayFrom(&running, 3000, GAME_BYTES);
+    replayFrom(&running, 3000, WORLD_BYTES);
+    replayFrom(&delayed, 7000, GAME_BYTES);
+    replayFrom(&spill, 11000, GAME_BYTES);
+}
+
 int main(void) {
+    testSliceTiming();
+    testStateReplay();
+
     /* Outside a world DecDCTReset(0) resets LIBETC (libpress.c:390-391), and
      * mode 1 does not (it only stops the MDEC). */
     DecDCTReset(0);

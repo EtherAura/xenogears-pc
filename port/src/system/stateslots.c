@@ -51,8 +51,8 @@ static SDL_AtomicInt jobGivenUp; /* the quit stopped waiting for the job (stateW
 static char jobNote[400];
 static int jobSaved, jobOutOfMemory; /* how the last write ended: its notice (finishJob) */
 
-/* How long quitting waits for a write under way (stateWriteQuit): inside quit.c's QUIT_GRACE_MS (3 s)
- * for the whole shutdown, with time to spare for the rest of it. */
+/* How long quitting waits for a write under way (stateWriteQuit): inside quit.c's QUIT_GRACE_MS (3 s),
+ * which each step of the shutdown has to itself, with time to spare for the rest of this step. */
 #define QUIT_WAIT_MS 2000
 
 /* The state the last save over a slot replaced ("before the last save", STATE_REPLACED): one

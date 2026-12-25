@@ -149,6 +149,11 @@ xg_port_test(extras_maplinetest src/extras/test/maplinetest.c INCLUDES "${XG_EXT
 # fields and for the world map (orbit_axes.h; xg-jkngh).
 xg_port_test(extras_orbitaxestest src/extras/test/orbitaxestest.c INCLUDES "${XG_EXTRAS_DIR}" LIBS m)
 
+# The model viewer's units for a small field model, and points the GTE projects
+# in them (view_units.h; xg-66csl).
+xg_port_test(extras_viewunitstest src/extras/test/viewunitstest.c PORT src/gte/gte.c src/gte/precision.c
+    INCLUDES "${XG_EXTRAS_DIR}" LIBS m)
+
 # The map viewer's scene export: a trigger zone's two triangles face up
 # (scene_faces.h; xg-tjfvc).
 xg_port_test(extras_scenefacestest src/extras/test/scenefacestest.c INCLUDES "${XG_EXTRAS_DIR}")

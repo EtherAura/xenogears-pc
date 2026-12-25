@@ -19,8 +19,10 @@ int cdSetupInteractive(void);
 
 /* Discovery (the setup screen's folder search, and cdSetupFirst):
  * the valid Xenogears images in `dir` and in the folders in it, three levels
- * down (a folder per disc, per release, per game), at most `max`: the .cue sheets of
- * each folder, or its raw .bin images where it has no .cue. Sorted by
+ * down (a folder per disc, per release, per game), at most `max` (those the
+ * fewest levels down are kept): the .cue sheets of each folder, or its .bin,
+ * .iso and .img images where it has no .cue, and either way its .chd and .pbp
+ * files (each disc of a .pbp of several, "<file>#2" its second). Sorted by
  * region, then disc. Returns how many. */
 typedef struct {
     char path[4096];
@@ -30,8 +32,13 @@ int cdSetupFindImages(const char* dir, CdSetupImage* out, int max);
 /* The same search for images to read text from (cdVerifyTextImage): a
  * translation's discs too, those that cannot start the game included. */
 int cdSetupFindTextImages(const char* dir, CdSetupImage* out, int max);
+/* Of those, the other disc of found[i]'s edition: the same release and the
+ * same mod (or none), its path the most like found[i]'s (a folder for each
+ * disc, or both in one); the first of equals. -1: none. */
+int cdSetupPartner(const CdSetupImage* found, int count, int i);
 /* Of those, the starting image (the region's Disc 1, else its Disc 2; region
- * NULL: any) and the other disc of the same release (-1: none). 0: none. */
+ * NULL: any) and its other disc (cdSetupPartner; where its edition has none,
+ * the first other disc of the same release; -1: none). 0: none. */
 int cdSetupPick(const CdSetupImage* found, int count, const char* region, int* first, int* other);
 /* A valid image of the region in the folders near the given paths (each
  * path's folder, the folder above it, and the folders directly in those),

@@ -3,7 +3,7 @@
 
     python tools/android_start_check.py --apk APP-x86_64.apk [--twin APP-arm64-v8a.apk]
         --disc us=DISC1.bin [--disc jp=DISC1.bin] [--avd NAME=SYSTEM_IMAGE[=load|game] ...]
-        [--runs us:original,jp:enhanced] [--quit-at N] [--validation] [--work DIR]
+        [--runs us:original,jp:enhanced] [--quit-at N] [--validation] [--work DIR] [--end-with-parent PID]
 
 A release's APK once died in its activity's onCreate on every device (xg-vei1), and nothing in the
 release build had started it: the payload audit, the 16 KB alignment, the state schemas and the
@@ -54,12 +54,15 @@ taken and restored for the first run:
                 (XG_STATE_SAVE; an older file there is removed first) and quits at STATE_SAVE_QUIT.
   state restore only after a passed save, a new start that loads that file at the boot's first VSync
                 (XG_STATE_LOAD) and quits at STATE_LOAD_QUIT: its log must say the state was loaded from that
-                path, at the vblank the first start logged for it, and after that the end at XG_QUIT_AT's vblank.
+                path, at the vblank the first start logged for it (the number in the file's header), then that the
+                game's own vblank count stands there after the load (the counter it goes on with), and after that
+                the end at XG_QUIT_AT's vblank.
 
 The state is made on the emulator by the check and goes with the app. Both starts ask the loader for one fixed
 address (XG_LOAD_ADDRESS, STATE_ADDRESS): a state saved to a file holds for the library at that address only, and
 the system's choice moves between starts. A player's slot, which converts for another address, is not what this
-restores. With no such AVD among the chosen ones, or no run, the check cannot run (exit 2).
+restores. Under --validation each of the two is judged by the layer's messages too, as any game run. With no such
+AVD among the chosen ones, or no run, the check cannot run (exit 2).
 
 The default AVDs: xg-check-a11 (Android 11, the app's minimum: load), xg-check-a13 (Android 13, the
 first with the typed extras and RECEIVER_NOT_EXPORTED the app takes from there on, and whose emulated GPU
@@ -75,13 +78,14 @@ code, LAYER_CONTEXT, for the app to load it with SELinux enforcing), and injecte
 processes alone (the global settings enable_gpu_debug_layers, gpu_debug_app and gpu_debug_layers),
 the release APK included: the APK is not changed and the game is not asked for it. The layer's own
 settings (system properties debug.vulkan.khronos_validation.*, LAYER_SETTINGS) turn on
-synchronisation validation and best practices. Every load and game run then also fails on an error
-of the layer's, or a synchronisation hazard (SYNC-HAZARD-*), in the app's processes, each distinct
-one listed by its id and first message, unless VALIDATION_ALLOW names it with the reason it is not
-the game's; and on the layer not being active in the game (its status line at vkCreateInstance, with
-synchronisation validation on). Warnings, performance warnings and best practices are reported, not
-failed. On a game AVD one more run plays the first region and engine at 4x (XG_UPSCALE=4). Each
-run's messages, every distinct one with its count, go to --work beside its log (*-validation.txt).
+synchronisation validation and best practices. Every load and game run, and each of --state-restore's
+two starts, then also fails on an error of the layer's, or a synchronisation hazard (SYNC-HAZARD-*),
+in the app's processes, each distinct one listed by its id and first message, unless VALIDATION_ALLOW
+names it with the reason it is not the game's; and on the layer not being active in the game (its
+status line at vkCreateInstance, with synchronisation validation on). Warnings, performance warnings
+and best practices are reported, not failed. On a game AVD one more run plays the first region and
+engine at 4x (XG_UPSCALE=4). Each run's messages, every distinct one with its count, go to --work
+beside its log (*-validation.txt).
 The layer and its settings are taken off again after the runs (and before them, in case an earlier
 check was stopped before it could).
 
@@ -95,12 +99,20 @@ stopped after it (its own port; nothing else on the machine is touched). The pac
 before it is installed: these AVDs are the check's own. Logs go to --work (default
 build/android/start-check), one per AVD and run.
 
+SIGTERM or SIGHUP ends the check as a failure inside it would: the emulator it started, which is in a
+session of its own and gets no signal sent to the check's process group, is stopped first. A SIGHUP
+that was ignored when the check was started (nohup) stays ignored. --end-with-parent PID, for a script
+that runs the check and may be killed alone (PID is the script's own, $$ in a shell), ends it in the
+same way when that parent ends; without it the check goes on, as one left in the background should.
+
 Exit 0 when every start passed, 1 when one failed, 2 when the check could not run (no SDK, image,
-KVM or disc, or no AVD for --state-restore).
+KVM or disc, or no AVD for --state-restore), 128 and the signal's number when one ended it.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
+import ctypes
 import grp
 import os
 import pwd
@@ -220,6 +232,95 @@ class PickerStuck(Exception):
     remaining runs are not started (Check.on)."""
 
 
+class Ended(SystemExit):
+    """SIGTERM or SIGHUP came (Ending): raised wherever the check is, so that it unwinds and stops its emulator."""
+
+    def __init__(self, signum: int):
+        super().__init__(128 + signum)
+        self.signum = signum
+
+
+class Ending:
+    """SIGTERM and SIGHUP while main runs (install to restore). The first raises Ended, once: a later one cannot
+    cut short the unwinding it started. Never inside subprocess (held): that could leave the lock of a process
+    taken, and the next wait for it would not see its end."""
+
+    def __init__(self):
+        self.signum, self.raised, self.holding = 0, False, False
+        self.command: subprocess.Popen | None = None  # the one run waits for
+        self.before: dict[int, object] = {}  # the handlers install replaced
+
+    def install(self) -> None:
+        self.__init__()  # nothing left of an earlier main's
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            if signum != signal.SIGHUP or signal.getsignal(signum) != signal.SIG_IGN:  # ignored: nohup's
+                self.before[signum] = signal.signal(signum, self.came)
+
+    def restore(self) -> None:
+        for signum, handler in self.before.items():
+            signal.signal(signum, handler)
+
+    def came(self, signum: int, frame) -> None:
+        self.signum = self.signum or signum
+        if self.command is not None and not self.raised:
+            self.command.kill()
+        self.end()
+
+    def end(self) -> None:
+        if self.signum and not self.raised and not self.holding:
+            self.raised = True
+            raise Ended(self.signum)
+
+    @contextlib.contextmanager
+    def held(self):
+        """A signal that comes inside raises Ended at the end of it. Not a blocked signal mask: a process started
+        inside would inherit that, and SIGTERM would not end it."""
+        self.holding = True
+        try:
+            yield
+        finally:
+            self.holding = False
+            self.end()
+
+    def run(self, cmd: list[str], timeout: float, input: str | None = None, **kw) -> subprocess.CompletedProcess:
+        """subprocess.run with the output captured and a signal held: the first one kills the command, whatever
+        its timeout, and raises Ended after it. The commands of the unwinding run to their end."""
+        with self.held():
+            with subprocess.Popen(cmd, stdin=None if input is None else subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, **kw) as child:
+                self.command = child
+                try:
+                    if self.signum and not self.raised:  # it came as the command started
+                        child.kill()
+                    out, err = child.communicate(input, timeout=timeout)
+                except BaseException:
+                    child.kill()
+                    raise
+                finally:
+                    self.command = None
+            done = subprocess.CompletedProcess(cmd, child.returncode, out, err)
+            del child  # while held: an exception raised in its finalizer would be lost
+        return done
+
+
+ENDING = Ending()
+PR_SET_PDEATHSIG = 1  # prctl(2)
+
+
+def end_with_parent(parent: int) -> None:
+    """SIGTERM to this process when PARENT, the process that started it, ends (Linux). A process this one starts
+    does not inherit the setting. The kernel sends nothing for a parent that had ended before, whose place another
+    process has taken by then: which one differs (init, or a service manager of the user's), so the caller names
+    its own, and the signal is sent here."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(PR_SET_PDEATHSIG, ctypes.c_ulong(signal.SIGTERM)) != 0:
+        raise SetupError(f"--end-with-parent: {os.strerror(ctypes.get_errno())}")
+    if os.getppid() != parent:
+        with contextlib.suppress(OSError):  # who read this may have ended too
+            say(f"--end-with-parent: the parent, {parent}, has ended already")
+        os.kill(os.getpid(), signal.SIGTERM)
+
+
 def say(text: str) -> None:
     print(f"android_start_check: {text}", flush=True)
 
@@ -232,7 +333,7 @@ def tool(*parts: str) -> Path:
 
 
 def run(cmd: list[str], timeout: float = 120, check: bool = False, **kw) -> subprocess.CompletedProcess:
-    proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout, **kw)
+    proc = ENDING.run(cmd, timeout, text=True, errors="replace", **kw)
     if check and proc.returncode != 0:
         raise SetupError(f"{shlex.join(cmd)}: exit {proc.returncode}: {(proc.stdout + proc.stderr).strip()[-300:]}")
     return proc
@@ -418,6 +519,7 @@ def is_report(component: str | None) -> bool:
 
 # The state's sequence (--state-restore; port/src/system/stateslots.c, savestate.c and quit_at.c print the lines).
 GAME_TAG = "xenogears"  # the logcat tag of the game's and the loader's output (xgloader.c TAG)
+LIVE_COUNT = re.compile(r"state: live vblank count after the load: (\d+)")  # the running game's counter, not the file's
 
 
 def restores_state(image: str, mode: str) -> bool:
@@ -481,7 +583,9 @@ def save_problems(lines: list[str], path: str, asked: int, quit_at: int) -> tupl
 
 def restore_problems(lines: list[str], path: str, vblank: int, quit_at: int) -> list[str]:
     """What is wrong with the restoring start: it must log the state loaded from path at the vblank it was saved
-    at, and after that its end. savestate.c names the path, with " (converted)" after it when it converted."""
+    at, then that the game itself stands there, and after that its end. savestate.c (serveLoad) names the path,
+    with " (converted)" after it when it converted, and the vblank of the file's header, which says nothing of the
+    game that now runs; the next line, LIVE_COUNT, gives that game's own counter."""
     half = next((line for line in lines if line.startswith("state: load failed half way (")), None)
     if half:
         return [f"the load failed half way: \"{half}\""]
@@ -496,6 +600,12 @@ def restore_problems(lines: list[str], path: str, vblank: int, quit_at: int) -> 
         return [f"the state was loaded only after the end at vblank {quit_at} (XG_QUIT_AT)"]
     got = int(loaded.fullmatch(lines[at]).group(1))
     problems = [] if got == vblank else [f"the state was loaded at vblank {got}, not at the {vblank} it was saved at"]
+    live = next((m for m in map(LIVE_COUNT.fullmatch, lines[at + 1:]) if m), None)
+    if live is None:
+        problems.append("no line after the load says where the restored game stands "
+                        "(\"state: live vblank count after the load: N\")")
+    elif int(live.group(1)) != vblank:
+        problems.append(f"the restored game stands at vblank {live.group(1)}, not at the {vblank} it was saved at")
     return problems + end_problems(lines[at:], quit_at)
 
 
@@ -794,11 +904,11 @@ class Emulator:
     def __enter__(self) -> "Emulator":
         cmd = [str(tool("emulator", "emulator")), "-avd", self.name, "-port", str(self.port), "-no-window",
                "-no-audio", "-no-snapshot", "-no-boot-anim", "-no-metrics", "-gpu", RENDERER]
-        log = open(self.work / f"{self.name}-emulator.log", "wb")
-        self.proc = subprocess.Popen(with_kvm(cmd), stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                     start_new_session=True)
-        log.close()
         try:
+            # Held: a signal between the emulator's start and self.proc would leave one that stop does not know.
+            with open(self.work / f"{self.name}-emulator.log", "wb") as log, ENDING.held():
+                self.proc = subprocess.Popen(with_kvm(cmd), stdout=log, stderr=subprocess.STDOUT,
+                                             stdin=subprocess.DEVNULL, start_new_session=True)
             self.wait_boot()
             self.adb_run("root", timeout=60)
             self.adb_run("wait-for-device", timeout=60)
@@ -825,7 +935,7 @@ class Emulator:
     def wait_boot(self) -> None:
         start = time.time()
         while time.time() - start < BOOT_TIMEOUT:
-            if self.proc is not None and self.proc.poll() is not None:
+            if self.proc is not None and self.ended(0):
                 raise SetupError(f"the emulator of {self.name} ended (exit {self.proc.returncode}): "
                                  f"{self.work / (self.name + '-emulator.log')}")
             if self.shell("getprop sys.boot_completed", timeout=15).stdout.strip() == "1":
@@ -924,20 +1034,30 @@ class Emulator:
             self.shell(shlex.join(["setprop", LAYER_PROPERTY + key, ""]))
         self.shell(f"rm -f {LAYER_DIR}/{LAYER_FILE}; rmdir {LAYER_DIR} 2>/dev/null; true")
 
+    def ended(self, timeout: float) -> bool:
+        """Whether the emulator's process ends within timeout seconds."""
+        with ENDING.held():
+            try:
+                self.proc.wait(timeout=timeout)
+                return True
+            except subprocess.TimeoutExpired:
+                return False
+
     def stop(self) -> None:
+        """The emulator told to end over adb, and killed when it does not, or when adb hangs or cannot run."""
         if self.proc is None:
             return
-        run([str(self.adb), "-s", self.serial, "emu", "kill"], timeout=30)
         try:
-            self.proc.wait(timeout=60)
-        except subprocess.TimeoutExpired:
+            run([str(self.adb), "-s", self.serial, "emu", "kill"], timeout=30)
+            asked = True
+        except (OSError, subprocess.TimeoutExpired):
+            asked = False
+        if not (asked and self.ended(60)):
             for sig in (signal.SIGTERM, signal.SIGKILL):
-                try:
+                with contextlib.suppress(ProcessLookupError):
                     os.killpg(self.proc.pid, sig)
-                    self.proc.wait(timeout=20)
+                if self.ended(20):
                     break
-                except (ProcessLookupError, subprocess.TimeoutExpired):
-                    continue
         self.proc = None
 
     def adb_run(self, *args: str, timeout: float = 120) -> subprocess.CompletedProcess:
@@ -966,8 +1086,7 @@ class Emulator:
     def screen(self) -> bytes:
         """The screen as `screencap` gives it raw (screen_pixels), empty when it did not."""
         try:
-            proc = subprocess.run([str(self.adb), "-s", self.serial, "exec-out", "screencap"],
-                                  capture_output=True, timeout=SCREEN_TIMEOUT)
+            proc = ENDING.run([str(self.adb), "-s", self.serial, "exec-out", "screencap"], SCREEN_TIMEOUT)
         except subprocess.TimeoutExpired:
             return b""
         return proc.stdout if proc.returncode == 0 else b""
@@ -1029,6 +1148,7 @@ class Check:
         self.files = f"/sdcard/Android/data/{self.package}/files"
         self.failed: list[str] = []
         self.layer = layer
+        self.emulator: Emulator | None = None  # the last one started (on)
         # Every distinct validation message of every run: id -> (failing, severity or reason, first text, runs)
         self.findings: dict[str, tuple[bool, str, str, list[str]]] = {}
 
@@ -1079,7 +1199,8 @@ class Check:
             return closed, problems
         log = emu.log()
         judged, pids = self.judge(log, {pid, emu.pid(self.package)})
-        self.result(avd, what, problems + (earlier or []) + self.gone(pid, pids) + judged, log)
+        layer, note = self.validated(avd, what, log, pids)
+        self.result(avd, what, problems + (earlier or []) + self.gone(pid, pids) + judged + layer, log, note)
         emu.shell(f"am force-stop {self.package}")
         raise PickerStuck(problems[0])
 
@@ -1401,9 +1522,10 @@ class Check:
         return not problems
 
     def state_run(self, emu: Emulator, avd: str, region: str, engine: str, what: str, quit_at: int,
-                  **more: str) -> tuple[str, list[str], list[str]] | None:
-        """One start of the state's sequence, at STATE_ADDRESS, to its end: its log, the game's lines, and what
-        went wrong whatever the start was for. None when its options were not written (WHAT's failure)."""
+                  **more: str) -> tuple[str, list[str], list[str], str] | None:
+        """One start of the state's sequence, at STATE_ADDRESS, to its end: its log, the game's lines, what went
+        wrong whatever the start was for (the validation layer's errors with it, under --validation), and the
+        layer's note. None when its options were not written (WHAT's failure)."""
         options = self.env(engine, region, XG_DISC=self.disc_path(region), XG_QUIT_AT=str(quit_at),
                            XG_LOAD_ADDRESS=STATE_ADDRESS, **more)
         if not self.options(emu, avd, what, options):
@@ -1420,7 +1542,8 @@ class Check:
         if running:
             problems.append(f"still running after {RUN_TIMEOUT} s")
         problems += address_problems(lines) + picker + missing(log, begin_wants(library(region, engine)))
-        return log, lines, problems
+        layer, note = self.validated(avd, what, log, pids)
+        return log, lines, problems + layer, note
 
     def save_run(self, emu: Emulator, avd: str, region: str, engine: str, path: str) -> int | None:
         """The start that saves the state to path, where nothing may be left of an earlier one: the vblank it
@@ -1434,10 +1557,11 @@ class Check:
         ran = self.state_run(emu, avd, region, engine, what, STATE_SAVE_QUIT, XG_STATE_SAVE=f"{STATE_SAVE_AT}:{path}")
         if ran is None:
             return None
-        log, lines, others = ran
+        log, lines, others, note = ran
         vblank, problems = save_problems(lines, path, STATE_SAVE_AT, STATE_SAVE_QUIT)
         problems += others
-        self.result(avd, what, problems, log, f"saved at vblank {vblank}, quit at vblank {STATE_SAVE_QUIT}")
+        self.result(avd, what, problems, log, f"saved at vblank {vblank}, quit at vblank {STATE_SAVE_QUIT}"
+                    + (f"; {note}" if note else ""))
         return None if problems else vblank
 
     def restore_run(self, emu: Emulator, avd: str, region: str, engine: str, path: str, vblank: int) -> None:
@@ -1446,9 +1570,9 @@ class Check:
         ran = self.state_run(emu, avd, region, engine, what, STATE_LOAD_QUIT, XG_STATE_LOAD=path)
         if ran is None:
             return
-        log, lines, others = ran
+        log, lines, others, note = ran
         self.result(avd, what, restore_problems(lines, path, vblank, STATE_LOAD_QUIT) + others, log,
-                    f"loaded at vblank {vblank}, quit at vblank {STATE_LOAD_QUIT}")
+                    f"loaded at vblank {vblank}, quit at vblank {STATE_LOAD_QUIT}" + (f"; {note}" if note else ""))
 
     def state_restore(self, emu: Emulator, avd: str, region: str, engine: str) -> None:
         if not self.page_size(emu, avd):
@@ -1461,7 +1585,8 @@ class Check:
     def on(self, avd: str, mode: str, restore: bool = False) -> None:
         """The AVD's runs; restore: --state-restore's sequence after the game runs."""
         say(f"{avd}: booting")
-        with Emulator(avd, self.work) as emu:
+        self.emulator = Emulator(avd, self.work)
+        with self.emulator as emu:
             release = emu.shell("getprop ro.build.version.release").stdout.strip()
             sdk = emu.shell("getprop ro.build.version.sdk").stdout.strip()
             say(f"{avd}: Android {release} (API {sdk}), {emu.serial}, {mode} runs")
@@ -1528,8 +1653,14 @@ def main() -> int:
     ap.add_argument("--state-restore", action="store_true",
                     help="on game AVDs of a 16 KB page image, the system's page size, then a state saved by one start "
                          "of the first run and restored by the next")
+    ap.add_argument("--end-with-parent", type=int, metavar="PID",
+                    help="end, the emulator stopped, when the process PID that started the check ends ($$ in a shell)")
     a = ap.parse_args()
+    check = None
     try:
+        ENDING.install()
+        if a.end_with_parent is not None:
+            end_with_parent(a.end_with_parent)
         if not a.apk.is_file():
             raise SetupError(f"no APK {a.apk}")
         if a.twin is not None:
@@ -1592,6 +1723,15 @@ def main() -> int:
     except SetupError as exc:
         say(f"cannot run: {exc}")
         return 2
+    except Ended as exc:
+        # Stopped by the unwinding already, unless the signal came as Emulator.stop was called or while it ran.
+        if check is not None and check.emulator is not None:
+            check.emulator.stop()
+        with contextlib.suppress(OSError):  # who read this may have ended too
+            say(f"ended by {signal.Signals(exc.signum).name}")
+        return exc.code
+    finally:
+        ENDING.restore()
     check.validation_summary()
     if check.failed:
         say(f"{len(check.failed)} failed: {', '.join(check.failed)}")

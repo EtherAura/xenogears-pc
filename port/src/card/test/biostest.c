@@ -28,9 +28,140 @@ void* func_80040594(void* dir);
 s32 func_800405A4(char* oldPath, char* newPath);
 s32 func_800405B4(char* path);
 
-static int checks;
+static int checks, failures;
 #define CHECK_DETAIL SDL_GetError()
 #include "test/check.h"
+
+/* A game save against the card's backup history, on slot 2 with images of its
+ * own. The game writes a one-block save in 32 pieces of 0x100 bytes. */
+enum { PIECES = 32, PIECE = 0x100 };
+
+/* Piece i of save `save` (0 to 5): no two pieces of any saves are alike, and none is blank. */
+static void savePiece(int save, int i, uint8_t* out) {
+    memset(out, 1 + save * PIECES + i, PIECE);
+}
+
+static int holdsSave(const uint8_t* image, int save) {
+    uint8_t piece[PIECE];
+    int block = cardFindFile(image, "SAVE");
+    for (int i = 0; block > 0 && i < PIECES; i++) {
+        savePiece(save, i, piece);
+        if (memcmp(image + block * CARD_BLOCK + i * PIECE, piece, PIECE) != 0) return 0;
+    }
+    return block > 0;
+}
+
+/* A new card in slot 2, without a history: blank, or with save 0 on it. */
+static int insertCard(const char* dir, const char* file, int saved) {
+    Card* c = &cards[1];
+    memset(c, 0, sizeof(*c));
+    snprintf(c->path, sizeof(c->path), "%s/%s", dir, file);
+    c->present = 1;
+    cardFormatImage(c->data);
+    if (saved) {
+        int block = cardCreateFile(c->data, "SAVE", 1, NULL);
+        for (int i = 0; i < PIECES; i++) savePiece(0, i, c->data + block * CARD_BLOCK + i * PIECE);
+    }
+    return cardSaveImage(c->path, c->data);
+}
+
+/* The game's calls for a save (src/menu/m_801C8D78.c), over SAVE if it is on
+ * the card. With fewer than all pieces it stops there, before the rename; the
+ * file is closed then too, as no file is open after a restart. */
+static int gameSave(int save, int pieces) {
+    uint8_t piece[PIECE];
+    int ok = cardFindFile(cards[1].data, "SAVE") == 0 || func_800405B4("bu10:SAVE");
+    func_800405B4("bu10:__tmp_file"); /* one left behind, if any */
+    int fd = func_80040534("bu10:__tmp_file", 0x10200);
+    ok = ok && fd >= 2 && func_80040564(fd) == fd;
+    fd = func_80040534("bu10:__tmp_file", 2);
+    for (int i = 0; ok && i < pieces; i++) {
+        savePiece(save, i, piece);
+        ok = func_80040554(fd, piece, PIECE) == PIECE;
+    }
+    ok = func_80040564(fd) == fd && ok;
+    return ok && (pieces < PIECES || func_800405A4("bu10:__tmp_file", "bu10:SAVE"));
+}
+
+static int loadVersion(const char* name, uint8_t* out) {
+    char path[1200];
+    snprintf(path, sizeof(path), "%s.backups/%s", cards[1].path, name);
+    return cardLoadFile(path, out, CARD_SIZE);
+}
+
+/* The newest version holding save `save` (0: the latest), or -1; *count: how many versions there are. */
+static int versionWithSave(int save, int* count) {
+    static uint8_t version[CARD_SIZE];
+    CardBackup history[CARD_BACKUPS];
+    *count = cardListBackups(1, history, CARD_BACKUPS);
+    for (int i = 0; i < *count; i++) {
+        if (loadVersion(history[i].name, version) && holdsSave(version, save)) return i;
+    }
+    return -1;
+}
+
+static int versionIs(int i, const uint8_t* image) {
+    static uint8_t version[CARD_SIZE];
+    CardBackup history[CARD_BACKUPS];
+    return cardListBackups(1, history, CARD_BACKUPS) > i && loadVersion(history[i].name, version) &&
+           memcmp(version, image, CARD_SIZE) == 0;
+}
+
+static int restoreVersion(int i) {
+    CardBackup history[CARD_BACKUPS];
+    char err[1200];
+    return cardListBackups(1, history, CARD_BACKUPS) > i && cardRestoreBackup(1, history[i].name, err, sizeof(err));
+}
+
+static int saveHistory(const char* dir) {
+    static uint8_t disk[CARD_SIZE], unfinished[CARD_SIZE], pending[CARD_SIZE];
+    Card* c = &cards[1];
+    int count, at;
+
+    /* A new save adds one version. */
+    CHECK(insertCard(dir, "new.mcd", 0));
+    CHECK(gameSave(0, PIECES) && cardLoadFile(c->path, disk, CARD_SIZE) && holdsSave(disk, 0));
+    versionWithSave(0, &count);
+    EXPECTF(count == 1, "a new save: %d versions", count);
+
+    /* A save over a save adds two, one of them with the old save. */
+    CHECK(insertCard(dir, "over.mcd", 1));
+    CHECK(gameSave(1, PIECES) && cardLoadFile(c->path, disk, CARD_SIZE) && holdsSave(disk, 1));
+    at = versionWithSave(0, &count);
+    EXPECTF(count == 2 && at >= 0, "a save over a save: %d versions, the old save in version %d", count, at);
+
+    /* Four more saves leave the first one in the history. */
+    for (int save = 2; save <= 5; save++) CHECK(gameSave(save, PIECES));
+    CHECK(cardLoadFile(c->path, disk, CARD_SIZE) && holdsSave(disk, 5));
+    at = versionWithSave(0, &count);
+    EXPECTF(at >= 0, "five saves over the first: %d versions, the first save in version %d", count, at);
+
+    /* A save that stops part of the way, by a quit or a crash. */
+    CHECK(insertCard(dir, "stopped.mcd", 1));
+    CHECK(gameSave(1, 20) && cardFlush(1) && cardLoadFile(c->path, unfinished, CARD_SIZE));
+    CHECK(cardFindFile(unfinished, "__tmp_file") > 0 && cardFindFile(unfinished, "SAVE") == 0);
+    at = versionWithSave(0, &count);
+    EXPECTF(at >= 0, "a save stopped after 20 writes: %d versions, the old save in version %d", count, at);
+
+    /* Restore brings the old save back and keeps the unfinished image it replaces. */
+    CHECK(at >= 0 && restoreVersion(at));
+    CHECK(cardLoadFile(c->path, disk, CARD_SIZE) && holdsSave(disk, 0) && memcmp(disk, c->data, CARD_SIZE) == 0);
+    CHECK(versionIs(0, unfinished));
+
+    /* So does an import from the menu ... */
+    CHECK(restoreVersion(0) && memcmp(c->data, unfinished, CARD_SIZE) == 0 && versionIs(0, disk));
+    CHECK(cardCreateFile(c->data, "IMPORT", 1, NULL) > 0 && cardChangedByMenu(1) && versionIs(0, unfinished));
+    /* ... the command line, which writes through cardSaveImage ... */
+    CHECK(restoreVersion(0) && !versionIs(0, unfinished));
+    CHECK(cardSaveImage(c->path, disk) && versionIs(0, unfinished));
+    /* ... and a Restore while a change waits to be written: both are kept. */
+    CHECK(restoreVersion(0) && versionIs(0, disk));
+    CHECK(cardCreateFile(c->data, "PENDING", 1, NULL) > 0);
+    c->dirty = 1;
+    memcpy(pending, c->data, CARD_SIZE);
+    CHECK(restoreVersion(0) && holdsSave(c->data, 0) && versionIs(0, pending) && versionIs(1, unfinished));
+    return failures != 0;
+}
 
 int main(int argc, char** argv) {
     if (argc != 2) return 2;
@@ -151,6 +282,7 @@ int main(int argc, char** argv) {
     CHECK(!c->dirty && cardLoadFile(c->path, disk, CARD_SIZE));
     CHECK(memcmp(disk, original, CARD_SIZE) == 0 && memcmp(c->data, original, CARD_SIZE) == 0);
     CHECK(func_80040584("bu00:", dir) == NULL);
+    if (saveHistory(argv[1])) return 1;
     printf("card BIOS: %d checks passed\n", checks);
     return 0;
 }

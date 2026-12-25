@@ -21,6 +21,8 @@
 /* system/netplay.c, gpu/present.c (weak: the tests have neither). */
 int netplayActive(void) __attribute__((weak));
 void presentNotice(const char* fmt, ...) __attribute__((weak, format(printf, 1, 2)));
+/* update_install.c (weak: updatechecktest links no install). */
+void updateInstallShutdown(void) __attribute__((weak));
 
 #define REPO_TAG_PAGE "https://github.com/EtherAura/xenogears-pc/releases/tag/v"
 #define LOOK_VBLANKS 3600 /* the daily rule looked at about once a minute in a long session */
@@ -471,6 +473,7 @@ void updateVBlank(void) {
 }
 
 void updateShutdown(void) {
+    if (updateInstallShutdown != NULL) updateInstallShutdown(); /* also when no check runs */
     if (U.thread == NULL) return;
     if (updateFetchAbort()) {
         SDL_WaitThread(U.thread, NULL);
