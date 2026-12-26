@@ -46,6 +46,7 @@ void win32AttachConsole(void);
 #endif
 
 /* quit.c: window close, SIGINT, SIGTERM and (not on Windows) SIGHUP end the game at its next safe point. */
+#define RESTART_PATH_SIZE 4096
 void quitInit(void);          /* signal handlers and the watchdog */
 void quitRequest(void);       /* ask for a quit (any thread) */
 int quitRequested(void);

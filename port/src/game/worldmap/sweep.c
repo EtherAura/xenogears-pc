@@ -1,10 +1,11 @@
 /*
- * The world map's per-frame state for the 60 Hz oracle (XG_SWEEP_LOG, written
- * by port/src/system/sweeplog.c; docs/ENGINE_PLAN.md "60 Hz world map"). The
- * Enhanced engine's worldmapMainLoop (engine/src/worldmap/w_80070CFC.c) calls
+ * The world map's per-frame state for the 60 Hz oracle and save-state checks
+ * (XG_SWEEP_LOG, written by port/src/system/sweeplog.c; docs/ENGINE_PLAN.md
+ * "60 Hz world map"). Both engines' worldmapMainLoop call
  * portWorldmapSweepFrame on every frame once the frame's input is collected,
- * before its tasks run, and the ground task calls portWorldmapSweepRender
- * once the frame's picture is set up. The Original never calls either.
+ * before its tasks run (the Original with frame 0, tick 1), and the Enhanced
+ * engine's ground task also calls portWorldmapSweepRender once the frame's
+ * picture is set up.
  *
  *   W <vblank> frame tick mode gearMode seed in1 in2 in3
  *     radar(x y z) radar3(x y z) rot(x y z) dist eye(x y z)

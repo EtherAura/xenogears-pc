@@ -16,7 +16,10 @@
  * cannot put a written file in its place says how many it replaced.
  *
  * A restore into the run's own save folder (backupRestore): its settings.ini stays the backup's, whatever this run
- * sets and saves after it; after one that replaced nothing, settings are saved as before. */
+ * sets and saves after it; after one that replaced nothing, settings are saved as before.
+ *
+ * On Linux, quit or restart while the worker is partway through an export or restore, and quit with
+ * the file picker still open. Only the worker must delay the quit. */
 #include <stdio.h>
 #include <string.h>
 
@@ -26,13 +29,20 @@
 #include <unistd.h>
 #endif
 #ifdef __linux__
+#include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <stdatomic.h>
+#include <sys/wait.h>
 #endif
 
 #include <SDL3/SDL.h>
 
 #include "system/backup.h"
 #include "system/settings.h"
+#ifdef __linux__
+#include "system/system.h"
+#endif
 #include "test/env.h"
 
 static int failures;
@@ -589,6 +599,215 @@ static void restoredSettings(const char* base) {
     CHECK(setting("fixture", "before") && setting("fixture_pending", "1") && setting("fixture_later", "2"));
 }
 
+#if defined(__linux__) && !defined(__ANDROID__)
+/* ---- quitting with the picker or the worker still up --------------------------------- */
+
+typedef enum { NO_PAUSE, EXPORT, IMPORT, OPEN_PICKER, LATE_ANSWER, RESTART } QuitCase;
+static QuitCase action;
+static SDL_DialogFileCallback picked;
+static void* pickerData;
+static int events, resume, late;
+static atomic_int paused;
+static unsigned atQuit;
+
+void SDLCALL __wrap_SDL_ShowSaveFileDialog(SDL_DialogFileCallback callback, void* data, SDL_Window* window,
+                                           const SDL_DialogFileFilter* filters, int n, const char* location) {
+    (void)window;
+    (void)filters;
+    (void)n;
+    (void)location;
+    picked = callback;
+    pickerData = data;
+}
+
+void SDLCALL __wrap_SDL_ShowOpenFileDialog(SDL_DialogFileCallback callback, void* data, SDL_Window* window,
+                                           const SDL_DialogFileFilter* filters, int n, const char* location, bool many) {
+    (void)many;
+    __wrap_SDL_ShowSaveFileDialog(callback, data, window, filters, n, location);
+}
+
+static void answer(const char* zip) {
+    const char* paths[] = {zip, NULL};
+    if (!picked) _exit(2);
+    picked(pickerData, paths, 0);
+    picked = NULL;
+}
+
+/* Catch even an attempt to start work after shutdown, before the child can exit and hide it. */
+SDL_Thread* SDLCALL __real_SDL_CreateThreadRuntime(SDL_ThreadFunction, const char*, void*, SDL_FunctionPointer,
+                                                   SDL_FunctionPointer);
+SDL_Thread* SDLCALL __wrap_SDL_CreateThreadRuntime(SDL_ThreadFunction fn, const char* name, void* data,
+                                                   SDL_FunctionPointer begin, SDL_FunctionPointer end) {
+    if (late) _exit(3);
+    return __real_SDL_CreateThreadRuntime(fn, name, data, begin, end);
+}
+
+/* The worker tells the game thread when to quit, then waits for the parent to close its pipe. */
+static void pauseWorker(void) {
+    char byte;
+    paused = 1;
+    if (read(resume, &byte, 1) != 0) _exit(4);
+}
+
+size_t SDLCALL __real_SDL_WriteIO(SDL_IOStream*, const void*, size_t);
+size_t SDLCALL __wrap_SDL_WriteIO(SDL_IOStream* stream, const void* data, size_t n) {
+    size_t wrote = __real_SDL_WriteIO(stream, data, n);
+    if ((action == EXPORT || action == RESTART) && wrote == n && n == sizeof oldCard - 1 &&
+        memcmp(data, oldCard, n) == 0) pauseWorker();
+    return wrote;
+}
+
+bool SDLCALL __real_SDL_RenamePath(const char*, const char*);
+bool SDLCALL __wrap_SDL_RenamePath(const char* from, const char* to) {
+    bool ok = __real_SDL_RenamePath(from, to);
+    const char* name = strrchr(from, '/');
+    if (action == IMPORT && ok && name && strcmp(name, "/card1.mcd.new") == 0) pauseWorker();
+    return ok;
+}
+
+/* The parent sees the first step of shutdown, and the handoff to the next program, if any. */
+void stateWriteQuit(void) {
+    atQuit = backupProgress();
+    if (write(events, "Q", 1) != 1) _exit(5);
+}
+void secondWindowClose(void) {
+    /* The real worker reported progress both before the pause and after its release. */
+    if (paused && (!atQuit || backupProgress() == atQuit)) _exit(11);
+}
+void gpuShutdown(void) {}
+void rumbleStopAll(void) {}
+int engineStartAfter(const char* exe) {
+    char text[128];
+    int error;
+    if (strcmp(exe, "next") != 0 || backupStatus(text, sizeof text, &error) || error ||
+        write(events, "S", 1) != 1) _exit(6);
+    return 1;
+}
+
+static void quitChild(QuitCase which, const char* dir, const char* zip) {
+    char path[1400];
+    snprintf(path, sizeof path, "%s/settings.ini", dir);
+    if (testSetEnv("XG_SETTINGS", "") || testSetEnv("XG_DATA_DIR", dir) ||
+        !settingsPath() || strcmp(settingsPath(), path) != 0 || !setting("older", "1")) _exit(7);
+    quitInit(); /* the real watchdog */
+    if (which == RESTART) {
+        /* Also exercise a second backup in one run. Remove the first so it cannot pass for the second. */
+        char text[128];
+        int error;
+        backupExport(NULL);
+        answer(zip);
+        while (backupStatus(text, sizeof text, &error)) SDL_Delay(1);
+        if (error || !SDL_RemovePath(zip)) _exit(8);
+    }
+    action = which;
+    if (which == IMPORT) backupImport(NULL);
+    else backupExport(NULL);
+    if (!picked) _exit(9);
+    if (which == LATE_ANSWER) {
+        quitShutdown(0);
+        late = 1;
+        answer(zip);
+        exit(0);
+    }
+    if (which != OPEN_PICKER) {
+        settingsSet("pending", "1"); /* a real save at shutdown unless the restore supersedes it */
+        answer(zip);
+        while (!paused) SDL_Delay(1);
+        if (which == RESTART) {
+            quitAndStart("next");
+            _exit(10);
+        }
+    }
+    quitRequest();
+    quitPoll(0);
+    _exit(10);
+}
+
+static void quitCase(const char* base, const char* name, QuitCase which) {
+    static const char* const names[] = {"card1.mcd", "settings.ini"};
+    static const char* const texts[] = {"a restored card", "fixture=backup\n"};
+    char dir[1200], zip[1200], to[1200], why[1200] = "";
+    int before = failures;
+    olderFolder(dir, sizeof dir, base, name);
+    snprintf(zip, sizeof zip, "%s/%s.zip", base, name);
+    if (which == IMPORT) putZip(zip, 2, names, texts);
+
+    int eventPipe[2], releasePipe[2];
+    if (pipe(eventPipe) != 0) {
+        CHECK(0);
+        return;
+    }
+    if (pipe(releasePipe) != 0) {
+        CHECK(0);
+        close(eventPipe[0]);
+        close(eventPipe[1]);
+        return;
+    }
+    fflush(NULL);
+    pid_t child = fork(); /* before the parent's first settings call, with no other threads */
+    if (child == 0) {
+        close(eventPipe[0]);
+        close(releasePipe[1]);
+        events = eventPipe[1];
+        resume = releasePipe[0];
+        quitChild(which, dir, zip);
+    }
+    close(eventPipe[1]);
+    close(releasePipe[0]);
+    CHECK(child > 0);
+    if (child > 0) {
+        struct pollfd event = {eventPipe[0], POLLIN, 0};
+        char byte;
+        int begun = poll(&event, 1, 5000) == 1 && read(event.fd, &byte, 1) == 1 && byte == 'Q';
+        CHECK(begun);
+        if (begun && (which == EXPORT || which == IMPORT || which == RESTART)) {
+            /* A handoff or an exit (pipe closed) here is too soon. Outwait the normal 3 s grace once. */
+            CHECK(poll(&event, 1, which == EXPORT ? 3500 : 200) == 0);
+        }
+    }
+    close(releasePipe[1]);
+    if (child > 0) {
+        int status = 0;
+        pid_t done;
+        Uint64 deadline = SDL_GetTicks() + 2000;
+        do {
+            done = waitpid(child, &status, WNOHANG);
+            if (done == child) break;
+            SDL_Delay(5);
+        } while (SDL_GetTicks() < deadline);
+        if (done != child) {
+            kill(child, SIGKILL);
+            while (waitpid(child, &status, 0) == -1 && errno == EINTR) {}
+        }
+        CHECK(done == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+        if (which == RESTART) {
+            char byte;
+            CHECK(read(eventPipe[0], &byte, 1) == 1 && byte == 'S');
+        }
+        if (failures != before) printf("%s: child status %d\n", name, status);
+    }
+    close(eventPipe[0]);
+
+    if (which == IMPORT) {
+        CHECK(holds(dir, names[0], texts[0]));
+        CHECK(holds(dir, names[1], texts[1]));
+    } else if (which == EXPORT || which == RESTART) {
+        int files = -1;
+        snprintf(to, sizeof to, "%s/%s-to", base, name);
+        CHECK(SDL_CreateDirectory(to));
+        CHECK(backupRead(zip, to, &files, why, sizeof why) && files == 2);
+        CHECK(holds(to, names[0], oldCard));
+        CHECK(holds(to, names[1], oldIni));
+        CHECK(countNew(to) == 0);
+        CHECK(holds(dir, names[1], "speedup=1\nolder=1\npending=1\n"));
+    } else {
+        CHECK(!SDL_GetPathInfo(zip, NULL));
+    }
+    CHECK(countNew(dir) == 0);
+    if (failures != before) printf("%s failed: %s\n", name, why);
+}
+#endif
+
 #ifdef __linux__
 /* A file that is a link: it is left out, named, and a restore makes no file of it. */
 static void leftOutLink(const char* base, const char* folder, const char* target, const char* name) {
@@ -929,6 +1148,13 @@ int main(int argc, char** argv) {
     namedTwice(base);
     leftoverNew(base);
     localOnlyFiles(base);
+#if defined(__linux__) && !defined(__ANDROID__)
+    quitCase(base, "quit-export", EXPORT);
+    quitCase(base, "quit-import", IMPORT);
+    quitCase(base, "quit-picker", OPEN_PICKER);
+    quitCase(base, "quit-late", LATE_ANSWER);
+    quitCase(base, "quit-restart", RESTART);
+#endif
     restoredSettings(base);
     manyFiles(base);
     missingFolder(base, zip);

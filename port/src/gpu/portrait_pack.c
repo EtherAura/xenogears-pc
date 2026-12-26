@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "pack_png.h"
+#include "pack_text.h"
 #include "portrait_pack.h"
 #include "texture.h"
 #include "system/settings.h"
@@ -29,9 +31,7 @@ static uint64_t serial, tick, generation;
 typedef struct { uint64_t texel,palette,used; int category; PortraitImage image; size_t bytes; } Entry;
 static Entry entries[SLOTS];
 static int validId(const char* s) {
-    if (!s || !*s || strlen(s)>=sizeof(selected) || !strcmp(s,".") || !strcmp(s,"..")) return 0;
-    for (;*s;++s) if (!isalnum((unsigned char)*s) && *s!='-' && *s!='_' && *s!='.') return 0;
-    return 1;
+    return s && strlen(s)<sizeof(selected) && packSetName(s,1);
 }
 static char* trim(char* s) {
     while (isspace((unsigned char)*s)) ++s;
@@ -42,25 +42,41 @@ static int metadata(const char* path, PortraitSet* set) {
     size_t bytes=0; SDL_PathInfo info;
     if (!SDL_GetPathInfo(path,&info) || info.type!=SDL_PATHTYPE_FILE || info.size>8192) return 0;
     char* data=SDL_LoadFile(path,&bytes); if (!data) return 0;
-    for (char* line=data;line && *line;) {
-        char* next=strchr(line,'\n'); if(next) *next++=0;
+    char* cursor=packTextStart(data,bytes), *line;
+    while ((line=packTextLine(&cursor))) {
         char* s=trim(line), *eq=strchr(s,'=');
         if (*s!='#' && *s!=';' && eq) {
             *eq++=0;
             if (!strcmp(trim(s),"name")) SDL_strlcpy(set->name,trim(eq),sizeof(set->name));
             else if (!strcmp(s,"author")) SDL_strlcpy(set->author,trim(eq),sizeof(set->author));
         }
-        line=next;
     }
     SDL_free(data); return 1;
 }
-static SDL_EnumerationResult scan(void* userdata, const char* dirname, const char* name) {
+static int selectedId(const char* id) {
+    return !strcmp(id,selected) || !strcmp(id,menuSelected) || !strcmp(id,battleSelected);
+}
+static SDL_EnumerationResult SDLCALL scan(void* userdata, const char* dirname, const char* name) {
     (void)userdata;
-    if (count>=SETS || !validId(name) || !strcmp(name,"original") || !strcmp(name,PORTRAIT_TEXTURE_PACK)) return SDL_ENUM_CONTINUE;
+    if (!validId(name) || !strcmp(name,"original") || !strcmp(name,PORTRAIT_TEXTURE_PACK)) return SDL_ENUM_CONTINUE;
+    /* At capacity only the greatest unselected ID can lose its place. An
+     * installed selection always wins it, otherwise the lower ID wins. */
+    int slot=count;
+    if (count==SETS) {
+        slot=-1;
+        for (int i=1;i<count;++i) {
+            if (selectedId(sets[i].id)) continue;
+            if (slot<0 || strcmp(sets[i].id,sets[slot].id)>0) slot=i;
+        }
+        if (slot<0 || (!selectedId(name) && strcmp(name,sets[slot].id)>=0)) return SDL_ENUM_CONTINUE;
+    }
     char path[sizeof(dir)+32];
     snprintf(path,sizeof(path),"%s%s/portrait.ini",dirname,name);
     PortraitSet set={0}; SDL_strlcpy(set.id,name,sizeof(set.id)); SDL_strlcpy(set.name,name,sizeof(set.name));
-    if (metadata(path,&set)) sets[count++]=set;
+    if (metadata(path,&set)) {
+        sets[slot]=set;
+        if (slot==count) ++count;
+    }
     return SDL_ENUM_CONTINUE;
 }
 static int order(const void* a,const void* b) { return strcmp(((const PortraitSet*)a)->id,((const PortraitSet*)b)->id); }
@@ -77,7 +93,7 @@ static int configureSet(const char* id,char* path,size_t pathBytes,char* message
     if (!strcmp(id,PORTRAIT_TEXTURE_PACK)) { SDL_strlcpy(message,N_("The texture pack's pictures"),messageBytes); return 0; }
     int found=0; for(int i=1;i<count;++i) if(!strcmp(id,sets[i].id)) found=1;
     if (!found) { SDL_strlcpy(message,N_("Selected set unavailable; using originals"),messageBytes); return 0; }
-    char set[sizeof(root)+64]; snprintf(set,sizeof(set),"%s/%s",root,id);
+    char set[sizeof(root)+sizeof(selected)]; snprintf(set,sizeof(set),"%s/%s",root,id);
     if (!texturePackVersionDir(set,path,pathBytes)) {
         SDL_strlcpy(message,N_("Regional set unavailable; using originals"),messageBytes); return 0;
     }
@@ -85,6 +101,9 @@ static int configureSet(const char* id,char* path,size_t pathBytes,char* message
 }
 static void load(void) { if (!loaded) portraitPackReload(); }
 void portraitPackReload(void) {
+    portraitPackReloadWith(SDL_EnumerateDirectory);
+}
+void portraitPackReloadWith(PackEnumerate enumerate) {
     if (!loaded) {
         loaded=1;
         settingsDescribe("portrait_packs","Folder containing independent named portrait sets; default beside executable/portrait-packs");
@@ -105,7 +124,7 @@ void portraitPackReload(void) {
     memset(sets,0,sizeof(sets));
     SDL_strlcpy(sets[0].id,"original",sizeof(sets[0].id));
     SDL_strlcpy(sets[0].name,"Original",sizeof(sets[0].name)); count=1;
-    if (root[0]) SDL_EnumerateDirectory(root,scan,NULL);
+    if (root[0]) enumerate(root,scan,NULL);
     qsort(sets+1,(size_t)(count-1),sizeof(sets[0]),order);
     stats.enabled=configureSet(selected,dir,sizeof(dir),stats.message,sizeof(stats.message));
     stats.menuEnabled=configureSet(menuSelected,menuDir,sizeof(menuDir),stats.menuMessage,sizeof(stats.menuMessage));
@@ -163,11 +182,11 @@ static int imageForSize(uint64_t texel,uint64_t palette,int size,int thumbnail,P
         stats.bytes-=e->bytes; if(e->used) --stats.entries;
         free((void*)e->image.rgba); memset(e,0,sizeof(*e));
         e->texel=texel; e->palette=palette; e->category=category; e->used=++tick; ++stats.entries;
-        char path[sizeof(dir)+64];
-        snprintf(path,sizeof(path),"%s/%016" PRIx64 "-%016" PRIx64 ".png",menu?menuDir:battle?battleDir:dir,texel,palette);
-        int scale=0,found=0;
+        char path[sizeof(dir)+64]; SDL_PathInfo info;
+        int scale=0;
         CPU_TIME_BEGIN(CPU_LOAD);
-        SDL_Surface* png=texturePackReadPng(path,size,size,&scale,&found);
+        int found=packPngPair(path,sizeof(path),menu?menuDir:battle?battleDir:dir,texel,palette,"",&info);
+        SDL_Surface* png=found>0?texturePackDecodePng(path,&info,size,size,&scale):NULL;
         CPU_TIME_END(CPU_LOAD);
         if(!png) {
             if(found) ++stats.invalid; else { ++stats.misses; ++stats.kindMisses[kind]; }
@@ -211,8 +230,7 @@ static int known(uint64_t texel,uint64_t palette,int size,int thumbnail) {
         if(entries[i].used && entries[i].texel==texel && entries[i].palette==palette && entries[i].category==category)
             return entries[i].image.rgba!=NULL;
     char path[sizeof(dir)+64]; SDL_PathInfo info;
-    snprintf(path,sizeof(path),"%s/%016" PRIx64 "-%016" PRIx64 ".png",menu?menuDir:battle?battleDir:dir,texel,palette);
-    return SDL_GetPathInfo(path,&info) && info.type==SDL_PATHTYPE_FILE;
+    return packPngPair(path,sizeof(path),menu?menuDir:battle?battleDir:dir,texel,palette,"",&info)>0;
 }
 /* A face the game samples a texel or a few off its picture (xg-g0ra.9): the menu's portrait slide draws the 48 px
  * face from a row low or a column right for some frames (US menu: Fei's 34defcd11fcc5e04 at VRAM 896,0 sampled at

@@ -30,7 +30,7 @@ typedef struct {
     /* 0x24 */ s32 m24_primSize;
 } PrimTypeDef; /* 0x28 */
 
-extern PrimTypeDef polyRenderDefs[17];
+extern PrimTypeDef polyRenderDefs[17] PORT_ALIAS;
 
 s32 pcModelPrimBufferSize(u8* meshBlocks, s32 numMeshBlocks) {
     MeshBlock* mb;

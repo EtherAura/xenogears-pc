@@ -5,16 +5,18 @@
 #include "system/engine.h"
 #include <ctype.h>
 #include <inttypes.h>
-#include <unistd.h>
 #ifdef __linux__
 #include <fcntl.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
+#include <unistd.h>
 #endif
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "pack_png.h"
+#include "pack_text.h"
 #include "pngfast.h"
 #include "texture.h"
 #include "system/settings.h"
@@ -228,6 +230,39 @@ static char* trim(char* s) {
     while (end > s && isspace((unsigned char)end[-1])) --end;
     *end = 0; return s;
 }
+/* Stream the indexes and pose files in blocks. Keep a CR's pending LF across
+ * blocks and consume the rest of a long line before starting another record. */
+typedef struct {
+    FILE* file;
+    char data[4096], *next, *end;
+    int skipLF;
+} PackReader;
+static int packReaderOpen(PackReader* r, const char* path) {
+    r->file=fopen(path,"rb");
+    r->next=r->end=NULL; r->skipLF=0;
+    return r->file!=NULL;
+}
+static int packReadLine(PackReader* r, char* line, size_t size) {
+    size_t n=0;
+    for (;;) {
+        if (r->next==r->end) {
+            size_t bytes=fread(r->data,1,sizeof(r->data),r->file);
+            if (!bytes) {
+                if (!n || ferror(r->file)) return 0;
+                break;
+            }
+            r->next=r->end ? r->data : packTextStart(r->data,bytes);
+            r->end=r->data+bytes;
+            continue;
+        }
+        char c=*r->next++;
+        if (r->skipLF) { r->skipLF=0; if (c=='\n') continue; }
+        if (c=='\r' || c=='\n') { r->skipLF=c=='\r'; break; }
+        if (n+1<size) line[n++]=c;
+    }
+    line[n]=0;
+    return 1;
+}
 static void metadata(void) {
     char path[sizeof(dir)+32], data[8193];
     snprintf(path,sizeof(path),"%s/pack.ini",dir);
@@ -239,9 +274,8 @@ static void metadata(void) {
         SDL_CloseIO(io); return;
     }
     SDL_CloseIO(io); data[size] = 0;
-    char* line = data;
-    while (line && *line) {
-        char* next = strchr(line,'\n'); if (next) *next++ = 0;
+    char* cursor = packTextStart(data,(size_t)size), *line;
+    while ((line=packTextLine(&cursor))) {
         char* s = trim(line), *eq = strchr(s,'=');
         if (*s != '#' && *s != ';' && eq) {
             *eq++ = 0;
@@ -257,7 +291,6 @@ static void metadata(void) {
                 cropLimit = (size_t)(mb < 96 ? 96 : mb > 1024 ? 1024 : mb) * 1024u * 1024u;
             }
         }
-        line = next;
     }
 }
 static void beetleNamesFree(void);
@@ -373,21 +406,22 @@ static int poseCornersValid(const SpritePose* p) {
 /* One pose's files (any thread: spriteDir is fixed while the loaders run). */
 static void poseRead(uint64_t key, PoseRead* r) {
     memset(r,0,sizeof(*r));
-    char path[sizeof(spriteDir)+64], line[160];
-    snprintf(path,sizeof(path),"%s/poses/%016" PRIx64 ".pose",spriteDir,key);
-    FILE* f=fopen(path,"r");
-    if (!f) return;
+    char path[sizeof(spriteDir)+64], line[160], name[17];
+    snprintf(name,sizeof(name),"%016" PRIx64,key);
+    snprintf(path,sizeof(path),"%s/poses/%s.pose",spriteDir,name);
+    PackReader in;
+    if (!packReaderOpen(&in,path)) return;
     SpritePose p={0}; int got=0;
-    while (fgets(line,sizeof(line),f)) {
+    while (packReadLine(&in,line,sizeof(line))) {
         if (sscanf(line,"size %d %d",&p.w,&p.h)==2) got|=1;
         else if (sscanf(line,"quad %f %f %f %f %f %f",&p.a[0],&p.b[0],&p.a[1],&p.b[1],&p.a[2],&p.b[2])==6) got|=2;
     }
-    fclose(f);
+    fclose(in.file);
     r->status=-1;
     if (got!=3 || p.w<1 || p.h<1 || p.w>256 || p.h>256 || !poseCornersValid(&p)) { fprintf(stderr,"sprite pose: invalid %s\n",path); return; }
-    snprintf(path,sizeof(path),"%s/poses/%016" PRIx64 ".indices.png",spriteDir,key);
-    int found=0;
-    SDL_Surface* image=texturePackReadPng(path,p.w,p.h,&p.scale,&found);
+    SDL_PathInfo info;
+    int found=packPngFile(path,sizeof(path),spriteDir,"/poses/",name,".indices",&info);
+    SDL_Surface* image=found>0?texturePackDecodePng(path,&info,p.w,p.h,&p.scale):NULL;
     if (!image) { fprintf(stderr,"sprite pose: %s %s\n",found?"invalid":"missing",path); return; }
     size_t count=(size_t)image->w*image->h;
     uint8_t* idx=malloc(count); int ok=idx!=NULL;
@@ -571,8 +605,9 @@ static void warmPacks(const char* const* dirs, int count) {
 static void spriteMetadata(void) {
     char path[sizeof(spriteRoot)+16], line[256];
     snprintf(path,sizeof(path),"%s/pack.ini",spriteRoot);
-    FILE* f=fopen(path,"r"); if (!f) return;
-    while (fgets(line,sizeof(line),f)) {
+    PackReader in;
+    if (!packReaderOpen(&in,path)) return;
+    while (packReadLine(&in,line,sizeof(line))) {
         char* s=trim(line), *eq=strchr(s,'=');
         if (*s=='#' || *s==';' || !eq) continue;
         *eq++=0;
@@ -581,7 +616,7 @@ static void spriteMetadata(void) {
             poseLimit=(size_t)(mb<64?64:mb>4096?4096:mb)*1024u*1024u;
         }
     }
-    fclose(f);
+    fclose(in.file);
 }
 static void beetleReload(void);
 void texturePackReload(void) {
@@ -595,11 +630,6 @@ void texturePackReload(void) {
         rootChosen=s!=NULL;
         if (s && strlen(s) < sizeof(root)) snprintf(root,sizeof(root),"%s",s);
         else if (s) fprintf(stderr,"texture pack: root path too long\n");
-        else { /* beside this or the other engine's executable, as the sprite and glyph libraries */
-            char packRoot[PATH_BYTES]; enginePackDir("texture-packs",packRoot,sizeof(packRoot));
-            char version[PATH_BYTES+32];
-            if (texturePackVersionDir(packRoot,version,sizeof(version)) && strlen(packRoot)<sizeof(root)) snprintf(root,sizeof(root),"%s",packRoot);
-        }
     }
     loaderStop();   /* its finished loads would name entries dropped here */
     cropsReset();
@@ -644,10 +674,15 @@ void texturePackReload(void) {
         warmPacks(warm,4);
     }
     beetleReload();
+    /* A default library may have been installed beside either engine since the last reload. */
+    if (!rootChosen) {
+        enginePackDir("texture-packs",root,sizeof(root));
+        if (!texturePackVersionDir(root,dir,sizeof(dir))) root[0]=dir[0]=0;
+    }
     if (!root[0] || !SDL_strcasecmp(root,"none")) {
         snprintf(stats.message,sizeof(stats.message),"Disabled"); return;
     }
-    if (!texturePackVersionDir(root,dir,sizeof(dir))) {
+    if (rootChosen && !texturePackVersionDir(root,dir,sizeof(dir))) {
         snprintf(stats.message,sizeof(stats.message),"Version directory unavailable; using original textures");
         fprintf(stderr,"texture pack: %s: %s\n",dir,stats.message); return;
     }
@@ -701,7 +736,10 @@ SDL_Surface* texturePackReadPng(const char* path, int w, int h, int* scale, int*
     SDL_PathInfo info;
     if (!SDL_GetPathInfo(path,&info)) return NULL;
     *found=1;
-    if (info.type != SDL_PATHTYPE_FILE || info.size > PNG_BYTES) return NULL;
+    return texturePackDecodePng(path,&info,w,h,scale);
+}
+SDL_Surface* texturePackDecodePng(const char* path, const SDL_PathInfo* info, int w, int h, int* scale) {
+    if (info->type != SDL_PATHTYPE_FILE || info->size > PNG_BYTES) return NULL;
     SDL_IOStream* io=SDL_IOFromFile(path,"rb"); if (!io) return NULL;
     uint8_t head[33];
     int ok=SDL_ReadIO(io,head,sizeof(head))==sizeof(head) &&
@@ -1064,20 +1102,16 @@ static int packFile(char* path, size_t size, uint64_t texel, uint64_t palette, i
         snprintf(path,size,"%s/%s",beetleDir,name);
         return SDL_GetPathInfo(path,info) && info->type==SDL_PATHTYPE_FILE;
     }
-    if (indexed==WIDE_L_KIND || indexed==WIDE_R_KIND) {
-        snprintf(path,size,"%s/%016" PRIx64 "-%016" PRIx64 ".%s.png",dir,texel,palette,
-                 indexed==WIDE_L_KIND?"wideL":"wideR");
-        return SDL_GetPathInfo(path,info) && info->type==SDL_PATHTYPE_FILE;
+    if (!isIndexMap(indexed)) {
+        const char* tag=indexed==WIDE_L_KIND?".wideL":indexed==WIDE_R_KIND?".wideR":"";
+        return packPngPair(path,size,dir,texel,palette,tag,info)>0;
     }
-    const char* base=indexed==4?spriteDir:indexed==3?glyphDir:dir; const char* sub=indexed==2||indexed==3?"glyphs/":"";
-    if (indexed) snprintf(path,size,"%s/%s%016" PRIx64 ".indices.png",base,sub,texel);
-    else snprintf(path,size,"%s/%016" PRIx64 "-%016" PRIx64 ".png",dir,texel,palette);
-    int there=SDL_GetPathInfo(path,info) && info->type==SDL_PATHTYPE_FILE;
-    if (indexed && !there) {   /* the short index filename is accepted too; dumped names take priority */
-        snprintf(path,size,"%s/%s%016" PRIx64 ".png",base,sub,texel);
-        there=SDL_GetPathInfo(path,info) && info->type==SDL_PATHTYPE_FILE;
-    }
-    return there;
+    const char* base=indexed==4?spriteDir:indexed==3?glyphDir:dir;
+    const char* sub=indexed==2 || indexed==3?"/glyphs/":"/";
+    char key[17]; snprintf(key,sizeof(key),"%016" PRIx64,texel);
+    /* Every spelling of the dumped name precedes the short name. */
+    return packPngFile(path,size,base,sub,key,".indices",info)>0 ||
+           packPngFile(path,size,base,sub,key,"",info)>0;
 }
 static Entry* lookupKey(uint64_t texel, uint64_t palette, int indexed, int w, int h, int limit) {
     poll();
@@ -1148,12 +1182,13 @@ static int poseKeyOrder(const void* x, const void* y) {
 static int spritePosesRead(void) {
     char path[sizeof(spriteRoot)+16], line[256], name[SPRITE_PART_NAME];
     snprintf(path,sizeof(path),"%s/poses.tsv",spriteRoot);
-    FILE* f=fopen(path,"r"); if (!f) return 0;
+    PackReader in;
+    if (!packReaderOpen(&in,path)) return 0;
     int cap=0, bad=0;
     SpritePoseRow* rows=NULL; int n=0;
-    while (fgets(line,sizeof(line),f)) {
+    while (packReadLine(&in,line,sizeof(line))) {
         unsigned long long key; int w,h,scale,member;
-        if (line[0]=='#' || line[0]=='\n') continue;
+        if (line[0]=='#' || !line[0]) continue;
         if (sscanf(line,"%47s %llx %d %d %d %d",name,&key,&w,&h,&scale,&member)!=6 || !key || w<1 || h<1 || w>256 || h>256 || scale<1 || scale>8) { ++bad; continue; }
         int part=spritePartIndex(name,1); if (part<0) { ++bad; continue; }
         if (n==cap) {
@@ -1163,7 +1198,7 @@ static int spritePosesRead(void) {
         }
         rows[n++]=(SpritePoseRow){(uint64_t)key,part,w,h,scale,member};
     }
-    fclose(f);
+    fclose(in.file);
     /* counting sort by part, keeping the file's order within a part */
     SpritePoseRow* sorted=n?malloc((size_t)n*sizeof(*sorted)):NULL;
     int* byKey=n?malloc((size_t)n*sizeof(*byKey)):NULL;
@@ -1184,12 +1219,13 @@ static int spritePosesRead(void) {
 static void spriteIndexRead(void) {
     spriteIndexFree();
     char path[sizeof(spriteRoot)+16], line[256], name[SPRITE_PART_NAME];
+    PackReader in;
     int cap=0, bad=0;
     snprintf(path,sizeof(path),"%s/parts.tsv",spriteRoot);
-    FILE* f=fopen(path,"r");   /* absent: no cels listed, the poses and slots still may be */
-    while (f && fgets(line,sizeof(line),f)) {
+    packReaderOpen(&in,path);   /* absent: no cels listed, the poses and slots still may be */
+    while (in.file && packReadLine(&in,line,sizeof(line))) {
         unsigned long long key; int w,h,depth;
-        if (line[0]=='#' || line[0]=='\n') continue;
+        if (line[0]=='#' || !line[0]) continue;
         if (sscanf(line,"%47s %llx %d %d %d",name,&key,&w,&h,&depth)!=5 || !key || w<1 || h<1 || w>256 || h>256 || (depth!=4 && depth!=8)) { ++bad; continue; }
         int part=spritePartIndex(name,1); if (part<0) { ++bad; continue; }
         if (spriteCelCount==cap) {
@@ -1199,14 +1235,14 @@ static void spriteIndexRead(void) {
         }
         spriteCels[spriteCelCount++]=(SpriteCel){(uint64_t)key,part,w,h,depth==4?16:256};
     }
-    if (f) fclose(f);
+    if (in.file) fclose(in.file);
     bad+=spritePosesRead();
     snprintf(path,sizeof(path),"%s/npcs.tsv",spriteRoot);
-    f=fopen(path,"r"); cap=0;
-    if (f) {
-        while (fgets(line,sizeof(line),f)) {
+    cap=0;
+    if (packReaderOpen(&in,path)) {
+        while (packReadLine(&in,line,sizeof(line))) {
             int disc,field,npc;
-            if (line[0]=='#' || line[0]=='\n') continue;
+            if (line[0]=='#' || !line[0]) continue;
             if (sscanf(line,"%d %d %d %47s",&disc,&field,&npc,name)!=4 || field<0 || npc<0) { ++bad; continue; }
             int part=spritePartIndex(name,0); if (part<0) { ++bad; continue; }   /* a part with no cels */
             if (spriteNpcCount==cap) {
@@ -1216,7 +1252,7 @@ static void spriteIndexRead(void) {
             }
             spriteNpcs[spriteNpcCount++]=(SpriteNpc){disc,field,npc,part};
         }
-        fclose(f);
+        fclose(in.file);
     }
     if (bad) fprintf(stderr,"sprite packs: %d lines of parts.tsv/npcs.tsv/poses.tsv ignored\n",bad);
     if (!spriteNpcCount && !spritePoseCount) spriteIndexFree();   /* nothing a field could ask for */
@@ -1317,14 +1353,15 @@ int gpuTextureField(void);
 static void roomsRead(void) {
     roomCount=0; roomField=-2;
     char path[sizeof(dir)+16]; snprintf(path,sizeof(path),"%s/rooms.txt",dir);
-    FILE* f=fopen(path,"r"); if (!f) return;
+    PackReader in;
+    if (!packReaderOpen(&in,path)) return;
     char line[160];
-    while (roomCount<ROOM_PAGES && fgets(line,sizeof(line),f)) {
+    while (roomCount<ROOM_PAGES && packReadLine(&in,line,sizeof(line))) {
         int field,w,h,limit; unsigned long long key;
         if (sscanf(line,"%d %llx %d %d %d",&field,&key,&w,&h,&limit)==5 && w>0 && h>0 && w<=256 && h<=256 && limit>0 && limit<=256)
             roomPages[roomCount++]=(__typeof__(roomPages[0])){field,w,h,limit,(uint64_t)key};
     }
-    fclose(f);
+    fclose(in.file);
 }
 /* include/pc_wide.h (the screen kind: 3 the world map); weak, standalone GPU tests have none */
 int pcWideGetMode(void) __attribute__((weak));
@@ -1389,9 +1426,10 @@ static void animatedFree(void) {
 static void animatedRead(void) {
     animatedFree();
     char path[sizeof(dir)+16]; snprintf(path,sizeof(path),"%s/animated.txt",dir);
-    FILE* f=fopen(path,"r"); if (!f) return;
+    PackReader in;
+    if (!packReaderOpen(&in,path)) return;
     char line[4096]; int cap=0, bad=0;
-    while (fgets(line,sizeof(line),f)) {
+    while (packReadLine(&in,line,sizeof(line))) {
         char* s=trim(line);
         if (!*s || *s=='#') continue;
         unsigned long long key; int used=0;
@@ -1415,7 +1453,7 @@ static void animatedRead(void) {
         for (int i=0;i<roomCount;++i) animPages[animPageCount].rooms+=roomPages[i].texel==(uint64_t)key;
         ++animPageCount;
     }
-    fclose(f);
+    fclose(in.file);
     if (animPageCount || bad) fprintf(stderr,"texture pack: animated.txt: %d pages with an animated region%s\n",animPageCount,bad?" (some lines unreadable, skipped)":"");
 }
 /* The pages to try in the room the pack preloads now (roomField): those rooms.txt lists for it, and
@@ -1821,8 +1859,8 @@ const SpritePose* texturePoseGet(uint64_t key) {
  * of the cell on any side as the cell's fractional position varies, so a
  * part was found one vblank and not the next. On a miss the cells up to a
  * texel larger on each side are probed by their texel key, nearest first,
- * without touching the texture cache (a stat per candidate, remembered by
- * key), and the one the library holds is decoded. */
+ * without touching the texture cache (the result remembered by key), and
+ * the one the library holds is decoded. */
 /* XG_TEXTURE_LOG, read once: every sprite part's draw asked the environment. */
 static int spriteLogOn(void) {
     static int on=-1;
@@ -1832,9 +1870,9 @@ static int spriteLogOn(void) {
 static int cellKnown(uint64_t key) {
     unsigned slot=(unsigned)((key^(key>>29))*UINT64_C(0x9E3779B97F4A7C15)>>40)&(CELL_MEMO-1);
     if (!cellMemo[slot].valid || cellMemo[slot].key!=key) {
-        char path[sizeof(spriteDir)+40];
-        snprintf(path,sizeof(path),"%s/%016" PRIx64 ".indices.png",spriteDir,key);
-        cellMemo[slot].key=key; cellMemo[slot].valid=1; cellMemo[slot].found=access(path,R_OK)==0;
+        char path[sizeof(spriteDir)+40]; SDL_PathInfo info;
+        cellMemo[slot].key=key; cellMemo[slot].valid=1;
+        cellMemo[slot].found=packFile(path,sizeof(path),key,0,4,&info);
     }
     return cellMemo[slot].found;
 }

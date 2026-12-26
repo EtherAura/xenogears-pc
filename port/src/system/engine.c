@@ -35,6 +35,12 @@
  * runs the same engine. Read and set through the C library, not SDL's copy
  * of the environment: main has no SDL.
  *
+ * With both releases, a restart into the other release's setup carries
+ * --setup alone. XG_RELEASE_PICK chooses the release and XG_SETUP_FOLDER
+ * keeps the search folder. XG_RELEASE_DISC and XG_RELEASE_DISC2 replace
+ * the old disc overrides for this start, even if settings.ini could not
+ * be written. Only the part that stays takes them into its settings.
+ *
  * Android (xg-mrj.3.21) has no executables: the app's loader picks the game
  * library of the engine the setting asks for (port/android/loader/xgloader.c:
  * libxenogears-<region>.so or libxenogears-enhanced-<region>.so) and says
@@ -42,6 +48,9 @@
  * asked for (XG_ANDROID_ENGINE_ASKED). A change of engine restarts the app:
  * a new process, whose loader then loads the other library.
  */
+#if defined(__linux__) && !defined(__ANDROID__)
+#define _DEFAULT_SOURCE 1 /* syscall */
+#endif
 #define _POSIX_C_SOURCE 200809L
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -54,6 +63,11 @@
 #include <signal.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <poll.h>
+#include <stdint.h>
+#include <sys/syscall.h>
+#endif
 #endif
 
 #include "engine.h"
@@ -84,7 +98,7 @@ static int restartInto = -1;  /* engineRestart: the engine the quit then starts 
 static int restartSetup;      /* engineRestartRelease: the other release's setup screen, on this folder */
 static char restartFolder[4096];
 static char note[1024];
-static char found[4096];
+static char found[RESTART_PATH_SIZE];
 
 int engineThis(void) {
     return XG_ENGINE_ENHANCED ? ENGINE_ENHANCED : ENGINE_ORIGINAL;
@@ -117,19 +131,28 @@ static int exists(const char* path) {
     return SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE;
 }
 
+#if defined(__linux__) && !defined(__ANDROID__)
+static int executable(const char* path) {
+    return exists(path) && access(path, X_OK) == 0;
+}
+#endif
+
 #if defined(XG_ENGINE_BOTH) && !defined(__ANDROID__)
-/* This executable's own file: both engines are in it (and with XG_BOTH_RELEASES both releases). By its real name where the system has one
- * (Linux: /proc/self/exe's target; started as /proc/self/exe the process would be called "exe"). */
+/* Both engines (and with XG_BOTH_RELEASES both releases) are in this file. Prefer
+ * its real name: started as /proc/self/exe the process would be called "exe".
+ * A move can invalidate the name cached during setup. Even without execute
+ * permission the file still holds both parts, so only a restart needs to fail. */
 static const char* selfExecutable(void) {
-    static char self[4096];
-    if (self[0] != '\0') return self;
+    static char self[RESTART_PATH_SIZE];
 #if defined(__linux__)
-    ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
-    if (n > 0) {
+    if (self[0] != '\0' && executable(self)) return self;
+    ssize_t n = readlink("/proc/self/exe", self, sizeof self);
+    if (n > 0 && (size_t)n < sizeof self) {
         self[n] = '\0';
         if (exists(self)) return self;
     }
-    self[0] = '\0';
+#else
+    if (self[0] != '\0') return self;
 #endif
     if (!netSelfPath(self, sizeof self)) self[0] = '\0';
     return self[0] != '\0' ? self : NULL;
@@ -367,7 +390,7 @@ int engineStartAfter(const char* exe) {
     androidRestart(); /* the app again, in a new process: this one ends there */
     return 0;
 #else
-    /* The other release's setup screen (engineRestartRelease): --setup alone, its starting disc saved. */
+    /* The other release's setup screen (engineRestartRelease): --setup alone, the discs in the environment. */
     static char* const setupArgs[] = {"xenogears", "--setup"};
     const char** args = restartSetup ? argumentsFor(exe, setupArgs, 2) : argumentsFor(exe, carryArgs, carryCount);
     if (args == NULL) return 0;
@@ -389,6 +412,14 @@ int engineStartAfter(const char* exe) {
         if (restartInto >= 0) SDL_SetEnvironmentVariable(env, "XG_ENGINE_PICK", engineName(restartInto), true);
 #endif
         if (restartSetup) {
+            /* switchRelease set both keys in memory. Its settingsSet dropped the overrides
+             * here, but a fresh settings store would see them again. */
+            const char* disc = settingsGet("disc");
+            const char* disc2 = settingsGet("disc2");
+            SDL_UnsetEnvironmentVariable(env, "XG_DISC");
+            SDL_UnsetEnvironmentVariable(env, "XG_DISC2");
+            SDL_SetEnvironmentVariable(env, "XG_RELEASE_DISC", disc ? disc : "", true);
+            SDL_SetEnvironmentVariable(env, "XG_RELEASE_DISC2", disc2 ? disc2 : "", true);
             SDL_SetEnvironmentVariable(env, "XG_RELEASE_PICK", OTHER_RELEASE, true);
             if (restartFolder[0]) SDL_SetEnvironmentVariable(env, "XG_SETUP_FOLDER", restartFolder, true);
         }
@@ -410,6 +441,45 @@ int engineStartAfter(const char* exe) {
 #endif
 }
 
+#if defined(__linux__) && !defined(__ANDROID__)
+static int64_t monotonicMs(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void waitForLinuxStarter(pid_t pid) {
+    int64_t deadline = monotonicMs() + 15000;
+#ifdef SYS_pidfd_open
+    /* A launcher can leave the starter unreaped while it drains our output. With
+     * flags 0, the pidfd becomes readable when the last thread exits, even if
+     * the main thread exited earlier and kill(pid, 0) still succeeds. */
+    int fd;
+    do {
+        fd = (int)syscall(SYS_pidfd_open, pid, 0);
+    } while (fd < 0 && errno == EINTR && monotonicMs() < deadline);
+    if (fd >= 0) {
+        struct pollfd starter = {fd, POLLIN, 0};
+        int ready;
+        do {
+            int ms = (int)(deadline - monotonicMs());
+            ready = ms > 0 ? poll(&starter, 1, ms) : 0;
+        } while (ready < 0 && errno == EINTR);
+        close(fd);
+        if (ready == 0 || (ready > 0 && (starter.revents & (POLLIN | POLLHUP)))) return;
+    }
+#endif
+    /* Older kernels and sandboxes: keep waiting for the PID to disappear,
+     * counting time already spent in poll against the same limit. */
+    while (kill(pid, 0) == 0 || errno == EPERM) {
+        int ms = (int)(deadline - monotonicMs());
+        if (ms <= 0) break;
+        struct timespec delay = {0, (ms < 50 ? ms : 50) * 1000000L};
+        nanosleep(&delay, NULL);
+    }
+}
+#endif
+
 void engineWaitForStarter(void) {
     long pid = envInt("XG_WAIT_FOR_PID", -1);
     if (pid < 0) return;
@@ -421,10 +491,14 @@ void engineWaitForStarter(void) {
     }
     _putenv_s("XG_WAIT_FOR_PID", "");
 #else
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (pid > 1) waitForLinuxStarter((pid_t)pid);
+#else
     for (int i = 0; i < 300 && pid > 1 && (kill((pid_t)pid, 0) == 0 || errno == EPERM); i++) {
         struct timespec ms50 = {0, 50000000};
         nanosleep(&ms50, NULL);
     }
+#endif
     unsetenv("XG_WAIT_FOR_PID");
 #endif
 }
@@ -495,9 +569,50 @@ int engineReleasePass(void) {
 #endif
 }
 
+/* Later children inherit the process environment. SDL_getenv reads a separate snapshot. */
+static void clearHandoff(const char* name) {
+#ifdef _WIN32
+    _putenv_s(name, "");
+#else
+    unsetenv(name);
+#endif
+    SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), name);
+}
+
+void engineTakeReleaseDiscs(void) {
+    const char* disc = envTextOf(SDL_getenv("XG_RELEASE_DISC"));
+    if (disc == NULL) return;
+    /* The starting image marks a complete choice. An empty or absent partner clears any saved one. */
+    const char* disc2 = envTextOf(SDL_getenv("XG_RELEASE_DISC2"));
+    settingsSet("disc", disc);
+    settingsSet("disc2", disc2 ? disc2 : "");
+    clearHandoff("XG_RELEASE_DISC");
+    clearHandoff("XG_RELEASE_DISC2");
+}
+
+/* Check before changing settings or what the quit will start. On Linux the
+ * /proc/self/exe fallback for an unlinked file must pass the same check. */
+static int canRestart(const char* exe) {
+    if (exe == NULL || quitRequestStart == NULL) {
+        fprintf(stderr, "engine: cannot restart, %s\n", exe == NULL ? "target not found" : "quit unavailable");
+        return 0;
+    }
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (strlen(exe) >= RESTART_PATH_SIZE) { /* quit.c's startAfter needs room for the terminator */
+        fprintf(stderr, "engine: cannot restart, executable path too long\n");
+        return 0;
+    }
+    if (!executable(exe)) {
+        fprintf(stderr, "engine: cannot restart, %s is not an executable file\n", exe);
+        return 0;
+    }
+#endif
+    return 1;
+}
+
 int engineRestartRelease(const char* setupFolder) {
     const char* exe = engineOtherRelease();
-    if (exe == NULL || quitRequestStart == NULL) return 0;
+    if (!canRestart(exe)) return 0;
     settingsSave();
     fprintf(stderr, "engine: the %s release's setup, %s\n", OTHER_RELEASE, exe);
     restartSetup = 1;
@@ -508,11 +623,7 @@ int engineRestartRelease(const char* setupFolder) {
 
 int engineRestart(int e) {
     const char* exe = engineExecutable(e);
-    if (exe == NULL || quitRequestStart == NULL) {
-        fprintf(stderr, "engine: the %s engine cannot be started from here; running the %s engine\n", engineTitle(e),
-                engineTitle(engineThis()));
-        return 0;
-    }
+    if (!canRestart(exe)) return 0;
     engineSetSetting(e);
     settingsSave(); /* now: should the quit not come, the choice still holds at the next launch */
     fprintf(stderr, "engine: restarting into the %s engine, %s\n", engineTitle(e), exe);

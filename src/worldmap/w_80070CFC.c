@@ -451,6 +451,9 @@ void worldmapMainLoop(void) {
             worldmapInput3_0 |= newPadButtonForField;
             worldmapInput3_1 |= newPadButtonForField2;
         }
+#ifdef PLATFORM_PC
+        portWorldmapSweepFrame(0, 1); /* XG_SWEEP_LOG (port/src/game/worldmap/sweep.c) */
+#endif
         while (loadWorldmapChunk() == 3) {
             VSync(0);
         }

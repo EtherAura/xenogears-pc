@@ -843,12 +843,13 @@ def check_load(reader: Build, corpus: Path, rec: dict, work: Path, discs: Path |
     refused = re.search(r"state: Cannot load slot 1: [^\n]*", log)
     loaded = re.search(r"state: Loaded slot 1[^\n]*", log)
     how = ""
+    same = False
     if refused:
         problems.append("refused: " + refused.group(0)[len("state: "):])
     elif not loaded:
         problems.append(f"no load ({state_failure_detail(log, code)})")
     else:
-        how = "converted" if ", converted from " in loaded.group(0) else "raw"
+        how = "converted" if (", converted from " in loaded.group(0) or re.search(r"(?m)^state: converting ", log)) else "raw"
         image_id = reader.image_id()
         same = image_id == rec.get("image_id", rec["build"])
         if same and how != "raw" and "image_id" not in rec:
@@ -883,6 +884,15 @@ def check_load(reader: Build, corpus: Path, rec: dict, work: Path, discs: Path |
         got = log_rows(work / f"{what}.log", v, end)
         counts.append(len(ref))
         if loaded and not refused:
+            if what == "sweep" and not same and reader.engine == "original":
+                # Releases up to v2026.12.24.0 wrote no world map W rows in the Original engine
+                # (xg-htn.60.20.9). Across two Original builds where only one side writes W rows,
+                # compare the remaining sweep rows; when both write W rows, compare every row.
+                ref_w = any(line.startswith("W ") for line in ref)
+                got_w = any(line.startswith("W ") for line in got)
+                if ref_w != got_w:
+                    ref = [line for line in ref if not line.startswith("W ")]
+                    got = [line for line in got if not line.startswith("W ")]
             d = first_difference(ref, got, tolerate)
             if d:
                 problems.append(f"{what}: {d}")

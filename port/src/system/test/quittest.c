@@ -39,15 +39,18 @@ static void note(const char* what) {
     strncat(record, what, sizeof record - strlen(record) - 1);
 }
 
-#define HOOKS "state rewind parcopy workers update settings second"
+#define THROUGH_BACKUP "state rewind parcopy workers backup"
+#define HOOKS THROUGH_BACKUP " update settings second"
 
 /* The watchdog's cases */
 #define GRACE_MS 3000 /* quit.c's QUIT_GRACE_MS */
+#define BACKUP_GRACE_MS 30000 /* the backup's time without progress */
 #define POLL_MS 100   /* quit.c's WATCH_PERIOD_MS */
 #define CASE_OK 10    /* a case's process: as it should be */
 
-/* What takes time in a case. The rewind and the copy helpers are one step of the shutdown. */
-enum { STATE, REWIND, PARCOPY, WORKERS, UPDATE, SETTINGS, GPU, RUMBLE, START, HANDLERS, WORK_N };
+/* The rewind and the copy helpers are one step. A backup can finish three blocks (BLOCK ms
+ * each) and then spend BACKUP ms without any further progress. */
+enum { STATE, REWIND, PARCOPY, WORKERS, BLOCK, BACKUP, UPDATE, SETTINGS, GPU, RUMBLE, START, HANDLERS, WORK_N };
 
 typedef enum {
     CLOSE,      /* the window closed: quitNow, nothing requested */
@@ -64,13 +67,16 @@ typedef struct {
     unsigned takes[WORK_N]; /* ms */
     const char* ended;      /* the step the watchdog ends the process in; NULL: it never does */
     const char* record;
+    size_t pathLength;      /* ASK: generate and check a path of this many bytes instead of "x" */
 } Case;
 
 static const Case cases[] = {
     {"main window closed behind another close", PUMP_CLOSE, {0}, NULL, "queued " HOOKS " gpu rumble"},
     {"window close, the first step stuck", CLOSE, {[STATE] = 60000}, "save state write", "state"},
+    {"window close, backup stuck after progress", CLOSE, {[BLOCK] = 20000, [BACKUP] = 60000},
+     "saves backup", THROUGH_BACKUP},
     {"window close, the update check stuck", CLOSE, {[STATE] = 1950, [UPDATE] = 60000}, "update check shutdown",
-     "state rewind parcopy workers update"},
+     THROUGH_BACKUP " update"},
     {"window close, slow before the settings' save", CLOSE,
      {[STATE] = 2000, [REWIND] = 1000, [PARCOPY] = 1000, [WORKERS] = 2000, [UPDATE] = 2000}, NULL,
      HOOKS " gpu rumble"},
@@ -80,6 +86,8 @@ static const Case cases[] = {
     {"window close, the exit handlers stuck", CLOSE, {[HANDLERS] = 60000}, "exit handlers", HOOKS " gpu rumble"},
     {"request, slow steps", ASK, {[STATE] = 1950, [REWIND] = 500, [WORKERS] = 300, [UPDATE] = 500}, NULL,
      HOOKS " gpu rumble start:x"},
+    {"request, backup still progressing", ASK, {[BLOCK] = 20000, [BACKUP] = 20000}, NULL,
+     HOOKS " gpu rumble start:x"},
     {"request, the workers stuck", ASK, {[STATE] = 1950, [WORKERS] = 60000}, "workers shutdown",
      "state rewind parcopy workers"},
     {"request, the GPU stuck", ASK, {[GPU] = 60000}, "GPU shutdown", HOOKS " gpu"},
@@ -87,12 +95,18 @@ static const Case cases[] = {
     {"main's return, every step stuck a while", MAIN,
      {[STATE] = 9000, [REWIND] = 9000, [PARCOPY] = 9000, [WORKERS] = 9000, [UPDATE] = 9000, [SETTINGS] = 9000,
       [RUMBLE] = 9000}, NULL, HOOKS " rumble"},
+    {"main's return without a request, backup stuck", MAIN, {[BACKUP] = 60000}, "saves backup", THROUGH_BACKUP},
     {"main's return with a request, slow steps", MAIN_ASKED,
      {[STATE] = 1950, [REWIND] = 500, [WORKERS] = 300, [UPDATE] = 500}, NULL, HOOKS " rumble"},
     {"main's return with a request, the first step stuck", MAIN_ASKED, {[STATE] = 60000}, "save state write", "state"},
+    {"request, 2047-byte path", ASK, {0}, NULL, HOOKS " gpu rumble start:path", 2047},
+    {"request, 2048-byte path", ASK, {0}, NULL, HOOKS " gpu rumble start:path", 2048},
+    {"request, 4095-byte path", ASK, {0}, NULL, HOOKS " gpu rumble start:path", 4095},
 };
 
 static const Case* the;            /* the case this process runs; NULL in the test's own */
+static char expectedPath[4096];
+static int starts;
 static uint64_t clockMs = 5000;    /* the watchdog's clock */
 static uint64_t pollMs = 5030;     /* its next poll */
 static uint64_t begunMs;           /* when what takes the time now began */
@@ -101,9 +115,10 @@ static uint64_t quitMs;            /* when the quit began; 0 before it */
 /* The end of a case's process: the watchdog's, in the step stuck, or its own (NULL). */
 static void verdict(const char* stuck) {
     unsigned long long took = clockMs - begunMs;
+    unsigned grace = stuck && strcmp(stuck, "saves backup") == 0 ? BACKUP_GRACE_MS : GRACE_MS;
     int ok = quitMs != 0 && strcmp(record, the->record) == 0 &&
-             (stuck != NULL ? the->ended != NULL && strcmp(stuck, the->ended) == 0 && took > GRACE_MS &&
-                                  took <= GRACE_MS + 2 * POLL_MS
+             (stuck != NULL ? the->ended != NULL && strcmp(stuck, the->ended) == 0 && took > grace &&
+                                  took <= grace + 2 * POLL_MS
                             : the->ended == NULL);
     if (!ok) {
         fprintf(stderr, "quittest: %s: ", the->name);
@@ -116,8 +131,9 @@ static void verdict(const char* stuck) {
         fprintf(stderr, " (record \"%s\"); want ended in: %s (record \"%s\")\n", record,
                 the->ended != NULL ? the->ended : "none", the->record);
     }
+    if (the->pathLength) EXPECTF(starts == 1, "%s: %d starts", the->name, starts);
     fflush(NULL);
-    _exit(ok ? CASE_OK : 1);
+    _exit(ok && failures == 0 ? CASE_OK : 1);
 }
 
 /* ms go by, with the watchdog's polls in them */
@@ -153,6 +169,18 @@ void stateWriteQuit(void) { note("state"); work(STATE); }
 void rewindShutdown(void) { note("rewind"); work(REWIND); }
 void parCopyShutdown(void) { note("parcopy"); work(PARCOPY); }
 void workersShutdown(void) { note("workers"); work(WORKERS); }
+static unsigned blocks;
+unsigned backupProgress(void) { return blocks; }
+void backupShutdown(void) {
+    note("backup");
+    if (the && the->takes[BLOCK]) {
+        for (int i = 0; i < 3; i++) {
+            work(BLOCK);
+            blocks++;
+        }
+    }
+    work(BACKUP);
+}
 void updateShutdown(void) { note("update"); work(UPDATE); }
 int settingsSave(void) {
     note("settings");
@@ -179,6 +207,13 @@ void gpuShutdown(void) {
 }
 void rumbleStopAll(void) { note("rumble"); work(RUMBLE); }
 int engineStartAfter(const char* exe) {
+    if (the && the->pathLength) {
+        starts++;
+        size_t n = strlen(exe);
+        EXPECTF(n == the->pathLength && !memcmp(exe, expectedPath, n), "%s: received %zu bytes", the->name, n);
+        EXPECT(!SDL_WasInit(SDL_INIT_EVENTS));
+        exe = "path"; /* Only a marker goes into the short record. */
+    }
     char s[256];
     snprintf(s, sizeof s, "start:%s", exe);
     note(s);
@@ -255,7 +290,17 @@ static int runCase(const char* number) {
     case PUMP_CLOSE:
         return pumpClose();
     case ASK:
-        quitRequestStart("x");
+        if (the->pathLength) {
+            CHECK(SDL_Init(SDL_INIT_EVENTS)); /* the start must follow SDL_Quit too */
+            CHECK(the->pathLength < sizeof expectedPath);
+            for (size_t i = 0; i < the->pathLength; i++) {
+                expectedPath[i] = i % 200 == 0 ? '/' : (char)('a' + i % 26);
+            }
+            expectedPath[the->pathLength] = '\0';
+            quitRequestStart(expectedPath);
+        } else {
+            quitRequestStart("x");
+        }
         pass(250);
         quitPoll(0);
         break;

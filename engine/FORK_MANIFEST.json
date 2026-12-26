@@ -1,5 +1,11 @@
 {
- "drift_allow": [],
+ "drift_allow": [
+  {
+   "hunk": "79ad07a9a1",
+   "path": "src/worldmap/w_80070CFC.c",
+   "reason": "engine/ already calls portWorldmapSweepFrame(pcWm60Frame, tick) in worldmapMainLoop (xg-htn.60.20.9)"
+  }
+ ],
  "files": {
   "include/battle/battle.h": "5515604febdd8fe88729aed596462a3be2e15fc1",
   "include/battle/pc_wide_fx.h": "a18abc6f8130616cbf60be15a2343e3449f3e8c7",

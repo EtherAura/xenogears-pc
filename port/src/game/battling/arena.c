@@ -93,7 +93,7 @@ extern u8 battlingRubberBandMode;
 extern BattlingGear battlingGear1;
 extern BattlingGear battlingGear2;
 extern BattlingSettings battlingSettings;
-extern BattlingMenu battlingMenus[8];
+extern BattlingMenu battlingMenus[8] PORT_ALIAS;
 extern BattlingGearEntry battlingGearEntries[49];
 extern BattlingGearEntry** battlingGearList; /* the Gears to choose from: battlingGearListCount, room for all 49 */
 extern s32 battlingGearListCount;

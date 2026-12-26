@@ -37,6 +37,7 @@ Use images from your own PlayStation discs: US, Japanese, or patched ones such a
 
 The port reads game data from your images. No game data is included, and the port does not bypass disc copy protection.
 The extras are optional, and default settings preserve the PlayStation presentation.
+Optional gameplay settings include random encounter rates (off, or 0% to 400%, in **F1 > Gameplay**; see [Gameplay](docs/gameplay.md)), and patched discs including Perfect Works Build 0.11.4 and 0.12.1 work from your own patched images (see [FAQ](docs/faq.md)).
 GitHub CI covers checks that need no game data; full builds and retail checks run locally.
 
 <a id="original-work"></a>

@@ -20,6 +20,10 @@ void backupExport(SDL_Window* window);
 void backupImport(SDL_Window* window);
 /* The last result ("" while nothing happened); error: it failed, or files were left out. 1 while one runs. */
 int backupStatus(char* text, size_t size, int* error);
+/* On the game thread before settingsSave and SDL_Quit: ignore further picker answers and join any worker. */
+void backupShutdown(void);
+/* For the quit watchdog: changes as the worker gets through the files and blocks of data. */
+unsigned backupProgress(void);
 
 /* The work itself, for tests: the folder `dir` into/from the zip at `zip`. 0 and *why on failure.
  *

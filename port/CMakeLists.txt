@@ -297,8 +297,10 @@ endif()
 # Windows release (the zip and the setup: a high-entropy random base; under
 # Wine, moved above 4 GB, a field, a battle, Battling and the world map
 # converted their slots between two addresses and loaded them raw at their
-# own, frames and logs equal). FreeBSD keeps its fixed layout for now.
-if(XG_DIST AND (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32) AND NOT ANDROID)
+# own, frames and logs equal). So is the FreeBSD package (xg-htn.60.20.9):
+# at its former fixed place, from 0x200000 on, some of the game's numbers were
+# addresses of its texts, and a state read them as such.
+if(XG_DIST AND (CMAKE_SYSTEM_NAME MATCHES "^(Linux|FreeBSD)$" OR WIN32) AND NOT ANDROID)
     set(XG_PIE ON)
 endif()
 if(XG_PIE)

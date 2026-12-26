@@ -26,6 +26,16 @@ static int rawFile(const char* path, const void* p, size_t n) {
     SDL_IOStream* io=SDL_IOFromFile(path,"wb"); if (!io) return 0;
     int ok=SDL_WriteIO(io,p,n)==n; return SDL_CloseIO(io) && ok;
 }
+typedef struct { const char *label, *bom, *end; } TextFormat;
+static const TextFormat formats[]={
+    {"LF","","\n"}, {"CRLF","","\r\n"}, {"BOM+CRLF","\xEF\xBB\xBF","\r\n"}, {"CR","","\r"}
+};
+/* A real first record, a blank line and a last record without a line end. */
+static int textPair(const char* dir, const char* name, const TextFormat* fmt, const char* first, const char* last) {
+    char path[3600], text[512]; snprintf(path,sizeof(path),"%s/%s",dir,name);
+    int n=snprintf(text,sizeof(text),"%s%s%s%s%s",fmt->bom,first,fmt->end,fmt->end,last);
+    return n>0 && (size_t)n<sizeof(text) && rawFile(path,text,(size_t)n);
+}
 /* wide.c's ordering tables drawn (the pose cache keeps the last two tables' poses): none here, the test's own count */
 static unsigned testSerial;
 unsigned widePoseSerial(void) { return testSerial; }
@@ -48,8 +58,68 @@ static int poseFiles(const char* root, uint64_t key, int w, int h, int scale, in
     int ok=sf && SDL_SavePNG(sf,path); SDL_DestroySurface(sf); free(px); return ok;
 }
 static void waitPreloads(void) { for (int i=0;i<4000 && texturePackPreloadPending();++i) SDL_Delay(5); }
+#ifdef XG_TEST_PACK_DIR
+/* Both passes look for default libraries only in the test's scratch folder. */
+static const char* packBase;
+char* __wrap_enginePackDir(const char* name, char* out, unsigned long size) {
+    snprintf(out,size,"%s/%s",packBase,name);
+    return out;
+}
+static int defaultPackReload(void) {
+    CHECK(SDL_unsetenv_unsafe("XG_TEXTURE_PACK")==0);
+    CHECK(SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(),"XG_TEXTURE_PACK"));
+    settingsUnset("texture_pack");
+    CHECK(settingsSave() && !settingsGet("texture_pack"));
+    char lib[3400]; snprintf(lib,sizeof(lib),"%s/texture-packs",packBase);
+    CHECK(!SDL_GetPathInfo(lib,NULL));
+    texturePackPrepare();
+    CHECK(!texturePackEnabled());
+
+    /* Install after startup, then reload in the same session. */
+    DecodedTexture page={0}; page.request=(TextureRequest){0,0,0,0,0,1,1,0,0}; page.texelKey=0x51ac;
+    uint8_t pixels[]={255,0,0,255, 0,255,0,255, 0,0,255,255, 255,255,255,255};
+    CHECK(packDir(lib) && packPng(lib,&page,0,2,2,pixels));
+    texturePackReload();
+    CHECK(texturePackEnabled());
+    CHECK(!texturePackChosen() && !settingsGet("texture_pack"));
+    TextureSample s;
+    CHECK(texturePackSample(&page,page.request,0,&s));
+    CHECK(s.scale==2 && s.rgba && !memcmp(s.rgba,pixels,sizeof(pixels)));
+
+    /* A library already there at startup stays a default across reloads. */
+    texturePackShutdown(); texturePackPrepare();
+    CHECK(texturePackEnabled() && !texturePackChosen());
+    texturePackReload();
+    CHECK(texturePackEnabled() && !texturePackChosen() && !settingsGet("texture_pack"));
+    CHECK(texturePackSample(&page,page.request,0,&s) && s.scale==2);
+
+    /* The default stays on disk while the user disables it or picks another root. */
+    texturePackSetRoot("none"); texturePackReload();
+    CHECK(!texturePackEnabled() && !strcmp(texturePackRoot(),"none"));
+    texturePackSetRoot(packBase); texturePackReload();
+    CHECK(texturePackEnabled() && texturePackChosen() && !strcmp(texturePackRoot(),packBase));
+    CHECK(!texturePackSample(&page,page.request,0,&s));
+
+    /* Disable keeps the menu's empty root this run and saves "none" for the next. */
+    texturePackSetRoot(""); texturePackReload();
+    CHECK(!texturePackEnabled() && !texturePackRoot()[0]);
+    texturePackShutdown(); texturePackPrepare(); texturePackReload();
+    CHECK(!texturePackEnabled() && !strcmp(texturePackRoot(),"none"));
+
+    /* An unusable setting still rules out the default library. */
+    texturePackShutdown();
+    char tooLong[3400]; memset(tooLong,'x',sizeof(tooLong)-1); tooLong[sizeof(tooLong)-1]=0;
+    settingsSet("texture_pack",tooLong);
+    texturePackPrepare(); texturePackReload();
+    CHECK(!texturePackEnabled() && !texturePackRoot()[0]);
+    return 0;
+}
+#endif
 int main(int argc, char** argv) {
     CHECK(argc>=3); CHECK(testSetEnv("XG_SETTINGS",argv[2])==0);
+#ifdef XG_TEST_PACK_DIR
+    packBase=argv[1];
+#endif
     if (argc<=3) CHECK(testSetEnv("XG_TEXTURE_PACK","none")==0); /* the first pass: not the default library beside the executable */
     CHECK(SDL_Init(0));
     /* no room page waits but where the room pages' checks ask for them: big replacements load in the
@@ -62,6 +132,15 @@ int main(int argc, char** argv) {
     }
     CHECK(!texturePackEnabled()); CHECK(packDir(argv[1]));
     texturePackSetRoot(argv[1]); CHECK(texturePackEnabled());
+    int failures=0;
+    char versionDir[3400]; snprintf(versionDir,sizeof(versionDir),"%s/%s",argv[1],texturePackVersion());
+    for (size_t i=0;i<SDL_arraysize(formats);++i) {
+        CHECK(textPair(versionDir,"pack.ini",&formats[i],"name = Procedural fixture","author = GPU tests"));
+        texturePackReload();
+        TexturePackStats info; texturePackStats(&info);
+        EXPECTF(!strcmp(info.name,"Procedural fixture") && !strcmp(info.author,"GPU tests"),
+                "%s: name '%s', author '%s'",formats[i].label,info.name,info.author);
+    }
     char path[3400]; snprintf(path,sizeof(path),"%s/%s/pack.ini",argv[1],texturePackVersion());
     const char meta[]="# user pack\nname = Procedural fixture\nauthor = GPU tests\n";
     CHECK(rawFile(path,meta,sizeof(meta)-1)); texturePackReload();
@@ -125,6 +204,39 @@ int main(int argc, char** argv) {
     char shortPath[3400]; snprintf(shortPath,sizeof(shortPath),"%s/%s/%016" PRIx64 ".png",argv[1],texturePackVersion(),d.texelKey);
     packPath(path,sizeof(path),argv[1],&d,1); CHECK(SDL_RenamePath(path,shortPath));
     texturePackReload(); CHECK(texturePackSample(&d,d.request,2,&s) && s.scale==2);
+    /* An index map under its full name still wins over that short name. */
+    snprintf(path,sizeof(path),"%s/%016" PRIX64 ".indices.PNG",versionDir,d.texelKey);
+    CHECK(packPngAt(path,8,2,pixels)); texturePackReload();
+    EXPECT(texturePackSample(&d,d.request,0,&s) && s.scale==2);
+    CHECK(SDL_RemovePath(path));
+    {
+        const uint8_t* indices; int scale;
+        snprintf(path,sizeof(path),"%s/glyphs",versionDir); CHECK(SDL_CreateDirectory(path));
+        snprintf(path,sizeof(path),"%s/glyphs/%016" PRIX64 ".PNG",versionDir,d.texelKey);
+        CHECK(packPngAt(path,4,1,pixels)); texturePackReload();
+        EXPECT(texturePackGlyph(d.texelKey,4,1,16,&indices,&scale) && scale==1 && indices[0]==1);
+    }
+    /* Key and extension case vary independently. On a case-sensitive volume both
+     * names can exist, and the original spelling must win. */
+    {
+        DecodedTexture page={0}; page.request=(TextureRequest){0,0,0,0,0,1,1,0,0};
+        page.texelKey=0xabcd; page.paletteKey=0xefab;
+        uint8_t alt[]={17,0,0,255}, exact[]={31,0,0,255};
+        const char* names[]={"000000000000ABCD-000000000000EFAB.png","000000000000abcd-000000000000efab.PNG",
+                             "000000000000ABCD-000000000000EFAB.PNG"};
+        char other[3500]; packPath(path,sizeof(path),argv[1],&page,0);
+        for (size_t i=0;i<SDL_arraysize(names);++i) {
+            snprintf(other,sizeof(other),"%s/%s",versionDir,names[i]);
+            CHECK(packPngAt(other,1,1,alt)); texturePackReload();
+            EXPECTF(texturePackSample(&page,page.request,0,&s) && s.rgba[0]==17,"%s",names[i]);
+            if (!SDL_GetPathInfo(path,NULL)) {
+                CHECK(packPng(argv[1],&page,0,1,1,exact)); texturePackReload();
+                EXPECTF(texturePackSample(&page,page.request,0,&s) && s.rgba[0]==31,"exact over %s",names[i]);
+                CHECK(SDL_RemovePath(path));
+            }
+            CHECK(SDL_RemovePath(other));
+        }
+    }
     /* Stable regions: with no image for the region, a patch still finds the
      * image a pack made before stable regions has under the patch's own
      * key; pack.ini rect_keys=no skips that second look-up. */
@@ -322,7 +434,76 @@ int main(int argc, char** argv) {
             CHECK(!textureSpriteCelCorners(blankPart,blank,0,&got));
             textureReplacementsShow(0); CHECK(!textureSpriteCelCorners(scaled,cell,0,&got)); textureReplacementsShow(1);
             CHECK(textureSpriteCelCorners(scaled,cell,0,&got));
+
+            /* A directory is no cel. The negative probe lasts until reload. */
+            packPath(path,sizeof(path),sprites,&lib,1);
+            CHECK(SDL_RemovePath(path) && SDL_CreateDirectory(path)); texturePackReload();
+            EXPECT(!textureSpriteCelKnown(lib.texelKey));
+            CHECK(SDL_RemovePath(path));
+            snprintf(shortPath,sizeof(shortPath),"%s/%s/%016" PRIx64 ".png",sprites,texturePackVersion(),lib.texelKey);
+            CHECK(packPngAt(shortPath,16,20,ones));
+            EXPECT(!textureSpriteCelKnown(lib.texelKey));
+            texturePackReload();
+            EXPECT(textureSpriteCelSample(textureCacheGet(cell),cell,0,&s) && s.scale==2);
+            EXPECT(textureSpriteCelSample(textureCacheGet(oneX),oneX,0,&s) && s.w==8 && s.h==10 && s.scale==2);
+            EXPECT(textureSpriteCelCorners(scaled,cell,0,&got) && got.u==40 && got.w==8 && got.h==10 &&
+                   textureSpriteCelSample(textureCacheGet(got),scaled,0,&s) && s.scale==2);
+            TexturePackImage image; texturePackReload();
+            EXPECT(texturePackFind(TEXTURE_FIND_CEL,lib.texelKey,0,8,10,16,&image)==1 && image.scale==2 && image.indices && image.indices[0]==1);
+            /* The full name wins at 1x over the short name at 2x, with either extension. */
+            CHECK(packPngAt(path,8,10,ones)); texturePackReload();
+            EXPECT(textureSpriteCelSample(textureCacheGet(cell),cell,0,&s) && s.scale==1);
+            CHECK(SDL_RemovePath(path));
+            snprintf(path,sizeof(path),"%s/%s/%016" PRIx64 ".indices.PNG",sprites,texturePackVersion(),lib.texelKey);
+            CHECK(packPngAt(path,8,10,ones)); texturePackReload();
+            EXPECT(textureSpriteCelSample(textureCacheGet(cell),cell,0,&s) && s.scale==1);
+            CHECK(SDL_RemovePath(shortPath)); texturePackReload();
+            EXPECT(textureSpriteCelKnown(lib.texelKey) && textureSpriteCelSample(textureCacheGet(cell),cell,0,&s) && s.scale==1);
         }
+        /* Two slots share a cel and a pose. Reload between fields so each has to queue its own row. */
+        char poses[3600]; snprintf(poses,sizeof(poses),"%s/%s/poses",sprites,texturePackVersion());
+        CHECK(SDL_CreateDirectory(poses)); CHECK(poseFiles(sprites,0xa1,4,6,2,3));
+        for (size_t i=0;i<SDL_arraysize(formats);++i) {
+            const TextFormat* fmt=&formats[i];
+            CHECK(textPair(sprites,"pack.ini",fmt,"cache_mb=64","name=Sprite fixture"));
+            CHECK(textPair(sprites,"parts.tsv",fmt,"part-a\tabcdef0123456789\t4\t6\t4","part-b\tabcdef0123456789\t4\t6\t4"));
+            CHECK(textPair(sprites,"poses.tsv",fmt,"part-a\t00000000000000a1\t4\t6\t2\t-1","part-b\t00000000000000a1\t4\t6\t2\t-1"));
+            CHECK(textPair(sprites,"npcs.tsv",fmt,"1\t7\t2\tpart-a","1\t8\t2\tpart-b"));
+            CHECK(textPair(poses,"00000000000000a1.pose",fmt,"size 4 6","quad -1 -2 3 -2 -1 4"));
+            for (int field=7;field<=8;++field) {
+                texturePackReload();
+                size_t bytes,peak,limit; texturePackPoseCache(&bytes,&peak,&limit);
+                EXPECTF(limit==64u*1024u*1024u,"%s: %zu MiB",fmt->label,limit>>20);
+                pcSpritePackPreload(field,2); texturePackStats(&stats);
+                EXPECTF(stats.celPreloads==1 && stats.posePreloads==1,"%s field %d: %" PRIu64 " cels, %" PRIu64 " poses",
+                        fmt->label,field,stats.celPreloads,stats.posePreloads);
+                waitPreloads(); CHECK(!texturePackPreloadPending());
+                const SpritePose* pose=texturePoseGet(0xa1);
+                EXPECTF(pose && pose->w==4 && pose->h==6 && pose->scale==2 && pose->indices[0]==3,"%s field %d",fmt->label,field);
+                texturePackStats(&stats);
+                EXPECTF(stats.poseLoader==1 && !stats.poseSync,"%s field %d",fmt->label,field);
+            }
+        }
+        /* The same pose map on a loader and on the game thread. */
+        char map[sizeof(poses)+32];
+        snprintf(map,sizeof(map),"%s/00000000000000a1.indices.png",poses);
+        CHECK(SDL_RemovePath(map));
+        snprintf(map,sizeof(map),"%s/00000000000000a1.indices.PNG",poses);
+        CHECK(packPngAt(map,8,12,grey)); texturePackReload();
+        pcSpritePackPreload(7,2); waitPreloads();
+        const SpritePose* loadedPose=texturePoseGet(0xa1); texturePackStats(&stats);
+        EXPECT(loadedPose && loadedPose->indices[0]==1 && stats.poseLoader==1);
+        texturePackReload(); loadedPose=texturePoseGet(0xa1);
+        EXPECT(loadedPose && loadedPose->indices[0]==1);
+        /* CR at the end of a 4096-byte block, LF at the start of the next.
+         * A mark on a later line must stay part of the key. */
+        char mixed[4200];
+        int n=snprintf(mixed,sizeof(mixed),"%-4095s\r\nname=Sprites\rcache_mb=64\r\xEF\xBB\xBF" "cache_mb=128","cache_mb=256");
+        snprintf(tsv,sizeof(tsv),"%s/pack.ini",sprites);
+        CHECK(n>0 && (size_t)n<sizeof(mixed) && rawFile(tsv,mixed,(size_t)n));
+        texturePackReload();
+        size_t bytes,peak,limit; texturePackPoseCache(&bytes,&peak,&limit);
+        CHECK(limit==64u*1024u*1024u);
         settingsSet("sprite_packs","none"); texturePackReload();
     }
     /* The room's poses (xg-hbc.26): poses.tsv beside the sprite pack's pack.ini names each part's poses
@@ -475,6 +656,25 @@ int main(int argc, char** argv) {
         CHECK(texturePackSample(&an,above,0,&s) && s.keep && s.indices && !s.rgba);
         CHECK(texturePackSample(&an,across,0,&s) && !s.keep && s.indices && !s.rgba && s.indices[0]==1 && s.indices[8*32]==5);
         texturePackSetGpu(0);
+        char first[80], last[80];
+        snprintf(first,sizeof(first),"7 %016" PRIx64 " 16 16 16",still);
+        snprintf(last,sizeof(last),"8 %016" PRIx64 " 16 16 16",still);
+        snprintf(line,sizeof(line),"%016" PRIx64 " 16 16 4 0,12,16,4",still);
+        for (size_t i=0;i<SDL_arraysize(formats);++i) {
+            CHECK(textPair(versionDir,"rooms.txt",&formats[i],first,last));
+            CHECK(textPair(versionDir,"animated.txt",&formats[i],line,"# end"));
+            texturePackReload();
+            for (int field=7;field<=8;++field) {
+                testField=field;
+                EXPECTF(texturePackSample(&an,above,0,&s) && s.scale==2 && s.rgba && s.rgba[0]==255,
+                        "%s field %d",formats[i].label,testField);
+            }
+            /* A page missing from rooms.txt altogether would appear in field 9 too. */
+            testField=9;
+            EXPECTF(!texturePackSample(&an,above,0,&s),"%s field 9",formats[i].label);
+        }
+        testField=-1;
+        snprintf(path,sizeof(path),"%s/rooms.txt",versionDir); CHECK(SDL_RemovePath(path));
         CHECK(SDL_RemovePath(list)); packPath(path,sizeof(path),argv[1],&named,1); CHECK(SDL_RemovePath(path));
         texturePackReload(); CHECK(!texturePackSample(&an,above,0,&s));
     }
@@ -521,6 +721,15 @@ int main(int argc, char** argv) {
         CHECK(texturePackSample(&w, w.request, 0, &s) && s.scale == 2 && s.revision != revBase && s.revision != revLeft && s.rgba[2] == 240);
         texturePackSetVariant(0);
         CHECK(texturePackSample(&w, w.request, 0, &s) && s.revision == revBase && s.rgba[0] == 200);
+        /* Uppercase hex leaves the variant tag alone. */
+        ++w.texelKey;
+        for (int side=1;side<=2;++side) {
+            snprintf(wp,sizeof(wp),"%s/%016" PRIX64 "-%016" PRIX64 ".wide%c.PNG",versionDir,w.texelKey,w.paletteKey,side==1?'L':'R');
+            CHECK(packPngAt(wp,8,4,side==1?leftPx:rightPx));
+            texturePackSetVariant(side);
+            EXPECT(texturePackSample(&w,w.request,0,&s) && s.rgba[side]==(side==1?220:240));
+        }
+        texturePackSetVariant(0);
     }
     /* The pixel budget: at cache_mb = 32 eight 4 MiB PNGs fill it, and more evict actual pixel storage. At
      * the default all ten stay, each decoded once however often a screen draws them (xg-tyhga). */
@@ -544,5 +753,13 @@ int main(int argc, char** argv) {
     texturePackStats(&stats); CHECK(stats.entries==TEXTURE_PACK_SLOTS);
     textureDumpSetRoot(argv[1]); CHECK(textureDumpEnabled());
     textureDumpShutdown(); texturePackShutdown(); textureSampleReset();
+#ifdef XG_TEST_PACK_DIR
+    int result=defaultPackReload();
+    /* Restore the override and saved root for the readback pass even if a check failed. */
+    CHECK(testSetEnv("XG_TEXTURE_PACK","none")==0);
+    texturePackSetRoot(argv[1]); texturePackShutdown();
+    if (result) return result;
+#endif
+    CHECK(!failures);
     printf("CPU texture packs: %d checks passed\n",checks); SDL_Quit(); return 0;
 }

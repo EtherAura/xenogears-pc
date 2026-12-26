@@ -11,6 +11,7 @@
  * and says which files it had to leave out.
  */
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +23,47 @@
 #define MAX_ENTRY (1024u * 1024u * 1024u) /* 1 GB: far above any save file */
 #define MAX_FILES 65535 /* the archive counts its files in 16 bits */
 #define NAME_ROOM 1024  /* backupRead's buffer for a name, its ending 0 included */
+
+/* Only this worker can extend the quit's grace. The diagnostic report uses the same zip writer
+ * on another thread. No data travels with the counter, the watchdog only compares two polls. */
+static _Thread_local int inWorker;
+static atomic_uint progress;
+
+unsigned backupProgress(void) {
+    return atomic_load_explicit(&progress, memory_order_relaxed);
+}
+
+static void advanced(void) {
+    if (inWorker) atomic_fetch_add_explicit(&progress, 1, memory_order_relaxed);
+}
+
+/* One large state can itself take longer than the watchdog waits. Count each block as it
+ * finishes, still returning a short read or write to the caller on the first one. */
+#define IO_BLOCK (64u * 1024u)
+
+static size_t readBlocks(SDL_IOStream* in, void* data, size_t n) {
+    size_t at = 0;
+    while (at < n) {
+        size_t block = SDL_min(n - at, IO_BLOCK);
+        size_t got = SDL_ReadIO(in, (Uint8*)data + at, block);
+        if (got) advanced();
+        at += got;
+        if (got != block) break;
+    }
+    return at;
+}
+
+static size_t writeBlocks(SDL_IOStream* out, const void* data, size_t n) {
+    size_t at = 0;
+    while (at < n) {
+        size_t block = SDL_min(n - at, IO_BLOCK);
+        size_t wrote = SDL_WriteIO(out, (const Uint8*)data + at, block);
+        if (wrote) advanced();
+        at += wrote;
+        if (wrote != block) break;
+    }
+    return at;
+}
 
 static int fail(char* why, size_t size, const char* fmt, const char* what) {
     snprintf(why, size, fmt, what != NULL ? what : "");
@@ -146,6 +188,7 @@ static SDL_EnumerationResult SDLCALL listOne(void* user, const char* dirname, co
     }
     SDL_PathInfo info;
     if (!SDL_GetPathInfo(path, &info)) info.type = SDL_PATHTYPE_NONE;
+    advanced();
     SDL_free(path);
     int ok = 1;
     if (info.type != SDL_PATHTYPE_FILE && l->folder[0] == '\0' && strcmp(fname, "cache") == 0) {
@@ -213,8 +256,8 @@ static int zipEntry(SDL_IOStream* out, Written* e, Uint64* at, const char* name,
     put16(h + 26, (unsigned)nameLen);
     put16(h + 28, 0);
     *at += sizeof h + nameLen + n;
-    return SDL_WriteIO(out, h, sizeof h) == sizeof h && SDL_WriteIO(out, name, nameLen) == nameLen &&
-           SDL_WriteIO(out, data, n) == n;
+    return writeBlocks(out, h, sizeof h) == sizeof h && writeBlocks(out, name, nameLen) == nameLen &&
+           writeBlocks(out, data, n) == n;
 }
 
 static int zipFinish(SDL_IOStream* out, const Written* entries, unsigned count, Uint64 at) {
@@ -235,7 +278,7 @@ static int zipFinish(SDL_IOStream* out, const Written* entries, unsigned count, 
         put16(h + 28, (unsigned)nameLen);
         put32(h + 38, 0100644u << 16); /* rw-r--r-- */
         put32(h + 42, e->offset);
-        if (SDL_WriteIO(out, h, sizeof h) != sizeof h || SDL_WriteIO(out, e->name, nameLen) != nameLen) return 0;
+        if (writeBlocks(out, h, sizeof h) != sizeof h || writeBlocks(out, e->name, nameLen) != nameLen) return 0;
         at += sizeof h + nameLen;
     }
     Uint8 end[22] = {0};
@@ -244,7 +287,7 @@ static int zipFinish(SDL_IOStream* out, const Written* entries, unsigned count, 
     put16(end + 10, count);
     put32(end + 12, (Uint32)(at - directory));
     put32(end + 16, (Uint32)directory);
-    return SDL_WriteIO(out, end, sizeof end) == sizeof end;
+    return writeBlocks(out, end, sizeof end) == sizeof end;
 }
 
 int backupWriteReport(const char* zip, const char* report, size_t n) {
@@ -294,13 +337,16 @@ static void* readWhole(const char* path, size_t* n, SDL_PathInfo* info, const ch
             data = grown;
             room *= 2;
         }
-        size_t got = SDL_ReadIO(in, data + *n, room - *n);
+        /* Stop on the very read that returned nothing, with its EOF or error status intact. */
+        size_t got = SDL_ReadIO(in, data + *n, SDL_min(room - *n, IO_BLOCK));
+        if (got) advanced();
         *n += got;
         large = *n > MAX_ENTRY;
         more = got > 0 && !large;
     }
     int whole = data != NULL && !more && !large && SDL_GetIOStatus(in) == SDL_IO_STATUS_EOF && (Sint64)*n >= length;
     SDL_CloseIO(in);
+    advanced();
     if (whole) return data;
     if (large) *reason = "it is too large";
     SDL_free(data);
@@ -337,6 +383,7 @@ int backupWrite(const char* dir, const char* zip, int* files, char* why, size_t 
                 first = name;
                 firstReason = reason;
             }
+            advanced();
             continue; /* (gone meanwhile: nothing to report) */
         }
         SDL_DateTime t;
@@ -421,13 +468,13 @@ static Uint8* entryData(SDL_IOStream* in, const Uint8* central, Uint32* n, char*
         fail(why, size, "the backup holds a compressed entry (not one of this game's backups)", NULL);
         return NULL;
     }
-    if (*n > MAX_ENTRY || SDL_SeekIO(in, offset, SDL_IO_SEEK_SET) < 0 || SDL_ReadIO(in, h, sizeof h) != sizeof h ||
+    if (*n > MAX_ENTRY || SDL_SeekIO(in, offset, SDL_IO_SEEK_SET) < 0 || readBlocks(in, h, sizeof h) != sizeof h ||
         get32(h) != 0x04034b50 || SDL_SeekIO(in, get16(h + 26) + get16(h + 28), SDL_IO_SEEK_CUR) < 0) {
         fail(why, size, "the backup is damaged (a file's header)", NULL);
         return NULL;
     }
     Uint8* data = malloc(*n ? *n : 1);
-    if (data == NULL || SDL_ReadIO(in, data, *n) != *n || SDL_crc32(0, data, *n) != get32(central + 16)) {
+    if (data == NULL || readBlocks(in, data, *n) != *n || SDL_crc32(0, data, *n) != get32(central + 16)) {
         free(data);
         fail(why, size, "the backup is damaged (a file's contents)", NULL);
         return NULL;
@@ -457,6 +504,7 @@ static void removeNew(const char* dir, const Uint8* central, const Uint32* made,
     for (int i = from; i < to; i++) {
         entryPaths(dir, central + made[i], path, temp);
         SDL_RemovePath(temp);
+        advanced();
     }
 }
 
@@ -486,6 +534,7 @@ static int replaceFiles(const char* dir, const Uint8* central, const Uint32* mad
             ok = fail(why, size, "cannot write %s", path);
             removeNew(dir, central, made, i, count);
         }
+        advanced();
     }
     if (files != NULL) *files = ok ? replaced + doubles : replaced;
     return ok;
@@ -500,7 +549,7 @@ int backupRead(const char* zip, const char* dir, int* files, char* why, size_t s
     Sint64 tailLen = total < (Sint64)sizeof tail ? total : (Sint64)sizeof tail;
     const Uint8* end = NULL;
     if (tailLen >= 22 && SDL_SeekIO(in, total - tailLen, SDL_IO_SEEK_SET) >= 0 &&
-        SDL_ReadIO(in, tail, (size_t)tailLen) == (size_t)tailLen) {
+        readBlocks(in, tail, (size_t)tailLen) == (size_t)tailLen) {
         for (Sint64 i = tailLen - 22; i >= 0 && end == NULL; i--) {
             if (get32(tail + i) == 0x06054b50) end = tail + i;
         }
@@ -513,7 +562,7 @@ int backupRead(const char* zip, const char* dir, int* files, char* why, size_t s
     Uint32 dirSize = get32(end + 12), dirAt = get32(end + 16);
     Uint8* central = dirSize <= 64u * 1024 * 1024 ? malloc(dirSize ? dirSize : 1) : NULL;
     int ok = central != NULL && (Sint64)dirAt + dirSize <= total && SDL_SeekIO(in, dirAt, SDL_IO_SEEK_SET) >= 0 &&
-             SDL_ReadIO(in, central, dirSize) == dirSize;
+             readBlocks(in, central, dirSize) == dirSize;
     if (!ok) fail(why, size, "the backup is damaged (its directory)", NULL);
     /* The entries whose .new file this restore made, by their place in the directory. */
     Uint32* made = malloc((count ? count : 1) * sizeof *made);
@@ -566,8 +615,9 @@ int backupRead(const char* zip, const char* dir, int* files, char* why, size_t s
                 int folder = SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_DIRECTORY;
                 SDL_IOStream* out = folder ? NULL : SDL_IOFromFile(temp, "wb");
                 if (out != NULL) made[written++] = (Uint32)(c - central); /* (not opened: not ours to remove) */
-                ok = out != NULL && SDL_WriteIO(out, data, n) == n;
+                ok = out != NULL && writeBlocks(out, data, n) == n;
                 ok = out != NULL && SDL_CloseIO(out) && ok;
+                advanced();
                 if (!ok) fail(why, size, "cannot write %s", path);
             }
             free(data);
@@ -596,19 +646,19 @@ int backupRestore(const char* zip, int* files, char* why, size_t size) {
 
 static SDL_SpinLock lock;
 static char status[1200];
-static int statusError, running;
-static int exporting;
+static int statusError, running, stopping;
+static int exporting; /* set before the picker opens, unchanged until the worker clears running */
+static SDL_Thread* worker; /* joinable until the next start or shutdown, NULL for a picker alone */
 
-static void setStatus(int error, const char* text) {
-    SDL_LockSpinlock(&lock);
+/* With lock held. */
+static void setStatusLocked(int error, const char* text) {
     snprintf(status, sizeof status, "%s", text);
     statusError = error;
     running = 0;
-    SDL_UnlockSpinlock(&lock);
-    fprintf(stderr, "backup: %s\n", text);
 }
 
 static int SDLCALL work(void* arg) {
+    inWorker = 1;
     char* zip = arg;
     char* pref = userFolder();
     char why[1100] = "", text[1200];
@@ -626,43 +676,73 @@ static int SDLCALL work(void* arg) {
         else if (files > 0) snprintf(text, sizeof text, "Restored only %d files: %s", files, why);
         else snprintf(text, sizeof text, "Nothing restored: %s", why);
     }
-    setStatus(!ok || why[0] != '\0', text); /* (files left out show as an error too) */
     SDL_free(pref);
     SDL_free(zip);
+    fprintf(stderr, "backup: %s\n", text);
+    SDL_LockSpinlock(&lock);
+    setStatusLocked(!ok || why[0] != '\0', text); /* (files left out show as an error too) */
+    SDL_UnlockSpinlock(&lock);
     return 0;
 }
 
+/* SDL may answer on another thread, even after shutdown. Check before using any of SDL's
+ * services and keep the lock through publication of the handle so shutdown cannot miss it. */
 static void SDLCALL chosen(void* user, const char* const* list, int filter) {
     (void)user;
     (void)filter;
+    SDL_LockSpinlock(&lock);
+    if (stopping) {
+        SDL_UnlockSpinlock(&lock);
+        return;
+    }
     char text[1200];
     if (list == NULL || list[0] == NULL) {
         if (list == NULL) snprintf(text, sizeof text, "No file dialog: %s", SDL_GetError());
         else text[0] = '\0'; /* cancelled */
-        setStatus(list == NULL, text);
-        return;
-    }
-    SDL_Thread* t = hostThreadCreate(work, "backup", SDL_strdup(list[0]));
-    if (t == NULL) {
-        snprintf(text, sizeof text, "No backup thread: %s", SDL_GetError());
-        setStatus(1, text);
+        setStatusLocked(list == NULL, text);
     } else {
-        SDL_DetachThread(t);
+        char* zip = SDL_strdup(list[0]);
+        worker = zip != NULL ? hostThreadCreate(work, "backup", zip) : NULL;
+        if (worker != NULL) {
+            SDL_UnlockSpinlock(&lock);
+            return;
+        }
+        snprintf(text, sizeof text, "No backup thread: %s", SDL_GetError());
+        SDL_free(zip);
+        setStatusLocked(1, text);
     }
+    SDL_UnlockSpinlock(&lock);
+    fprintf(stderr, "backup: %s\n", text);
 }
 
 static const SDL_DialogFileFilter zipFilter[] = {{"Zip archive", "zip"}};
 
+/* Both on the game thread. Take the handle once under the lock and join outside it:
+ * the worker needs the lock to post its result. */
+void backupShutdown(void) {
+    SDL_LockSpinlock(&lock);
+    stopping = 1;
+    SDL_Thread* t = worker;
+    worker = NULL;
+    if (t == NULL) running = 0; /* an unanswered picker */
+    SDL_UnlockSpinlock(&lock);
+    if (t != NULL) SDL_WaitThread(t, NULL);
+}
+
 static int start(int write) {
     SDL_LockSpinlock(&lock);
-    int busy = running;
-    if (!busy) {
-        running = 1;
-        exporting = write;
-        status[0] = '\0';
+    if (running || stopping) {
+        SDL_UnlockSpinlock(&lock);
+        return 0;
     }
+    SDL_Thread* done = worker;
+    worker = NULL;
+    running = 1;
+    exporting = write;
+    status[0] = '\0';
     SDL_UnlockSpinlock(&lock);
-    return !busy;
+    if (done != NULL) SDL_WaitThread(done, NULL);
+    return 1;
 }
 
 void backupExport(SDL_Window* window) {

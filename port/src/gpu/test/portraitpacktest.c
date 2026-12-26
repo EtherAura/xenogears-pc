@@ -7,6 +7,7 @@
 #include <string.h>
 #include "test/env.h"
 #include "pack_fixture.h"
+#include "gpu/pack_text.h"
 #include "gpu/portrait_pack.h"
 #include "pc_wide.h"
 static int checks;
@@ -39,6 +40,126 @@ static int setDir(const char* root,const char* set) {
     snprintf(path,sizeof(path),"%s/%s/portrait.ini",root,set);
     const char meta[]="name=Test artwork\nauthor=Procedural tests\n"; return writeFile(path,meta,sizeof(meta)-1);
 }
+static const struct { const char* id; int color; } named[]={
+    {"My Set",60}, {"[HD]",90}, {"\xC3\x89" "t" "\xC3\xA9",120}, {"Test_01 (v1.0)",150}
+};
+static const struct { int size,kind; } faces[]={
+    {64,PC_TEX_PORTRAIT}, {48,PC_TEX_MENU_PORTRAIT}, {24,PC_TEX_BATTLE_PORTRAIT}
+};
+/* A fresh process reads settings.ini, including the '[' in portrait_set=[HD].
+ * Shutting down just the pack leaves the settings store in memory. */
+static int readNamedSet(int i) {
+    CHECK(i>=0 && i<(int)SDL_arraysize(named));
+    const char* id=named[i].id;
+    CHECK(!strcmp(portraitPackSelected(),id) && portraitPackEnabled());
+    CHECK(!strcmp(portraitMenuPackSelected(),id) && portraitPackSizeEnabled(48));
+    CHECK(!strcmp(portraitBattlePackSelected(),id) && portraitBattlePackEnabled());
+    for(size_t j=0;j<SDL_arraysize(faces);++j) {
+        DecodedTexture face={0}; TextureSample sample;
+        face.depth=8; face.texelKey=faces[j].size;
+        face.request.w=face.request.h=faces[j].size;
+        CHECK(portraitPackClassSample(&face,face.request,faces[j].kind,&sample));
+        CHECK(sample.rgba && sample.rgba[4*3]==named[i].color);
+    }
+    return 0;
+}
+static int namedSets(const char* exe,const char* root,const char* settings) {
+    char dir[3200]; snprintf(dir,sizeof(dir),"%s/names",root);
+    CHECK(setDir(dir,"original") && setDir(dir,PORTRAIT_TEXTURE_PACK));
+    for(size_t i=0;i<SDL_arraysize(named);++i) {
+        CHECK(setDir(dir,named[i].id));
+        for(size_t j=0;j<SDL_arraysize(faces);++j) {
+            int size=faces[j].size;
+            CHECK(image(dir,named[i].id,size,0,size*2,named[i].color));
+        }
+    }
+    portraitPackSetRoot(dir);
+    int failures=0;
+    for(size_t i=0;i<SDL_arraysize(named);++i) {
+        const char* id=named[i].id;
+        int listed=0;
+        for(int j=1;j<portraitPackCount();++j) if(!strcmp(portraitPackSet(j)->id,id)) ++listed;
+        EXPECTF(listed==1,"folder '%s'",id);
+        EXPECTF(portraitPackSelect(id),"dialogue '%s'",id);
+        EXPECTF(portraitMenuPackSelect(id),"menu '%s'",id);
+        EXPECTF(portraitBattlePackSelect(id),"battle '%s'",id);
+        char index[16]; snprintf(index,sizeof(index),"%d",(int)i);
+        const char* args[]={exe,dir,settings,"read-set",index,NULL};
+        SDL_Process* child=SDL_CreateProcess(args,false); CHECK(child);
+        int code;
+        EXPECTF(SDL_WaitProcess(child,true,&code) && code==0,"reload '%s'",id);
+        SDL_DestroyProcess(child);
+    }
+    CHECK(!failures);
+    CHECK(portraitPackCount()==1+(int)SDL_arraysize(named)); /* both reserved folders ignored */
+    CHECK(portraitPackSelect("original") && portraitMenuPackSelect("original") && portraitBattlePackSelect("original"));
+    return 0;
+}
+/* Visit real folders in a known order, including the trailing separator SDL supplies. */
+static int folders,descending;
+static bool SDLCALL orderedSets(const char* path,SDL_EnumerateDirectoryCallback visit,void* data) {
+    char dir[3300],id[16]; snprintf(dir,sizeof(dir),"%s/",path);
+    for(int i=0;i<folders;++i) {
+        snprintf(id,sizeof(id),"s%02d",descending?folders-1-i:i);
+        if(visit(data,dir,id)!=SDL_ENUM_CONTINUE) return false;
+    }
+    return true;
+}
+static int cappedSets(const char* root) {
+    char dir[3200],id[16]; snprintf(dir,sizeof(dir),"%s/capped",root);
+    for(int i=0;i<64;++i) {
+        snprintf(id,sizeof(id),"s%02d",i);
+        CHECK(setDir(dir,id));
+    }
+    CHECK(image(dir,"s63",64,0,128,163));
+    portraitPackSetRoot(dir);
+    CHECK(portraitPackSelect("s63"));
+    int failures=0;
+    CHECK(portraitPackCount()==64);
+    EXPECT(!strcmp(portraitPackSet(1)->id,"s00"));
+    EXPECT(!strcmp(portraitPackSet(63)->id,"s63"));
+    EXPECT(!strcmp(portraitPackSelected(),"s63") && portraitPackEnabled());
+    DecodedTexture face={0}; TextureSample sample;
+    face.depth=8; face.texelKey=64; face.request.w=face.request.h=64;
+    EXPECT(portraitPackClassSample(&face,face.request,PC_TEX_PORTRAIT,&sample) &&
+           sample.rgba && sample.rgba[4*3]==163);
+
+    /* Each expected list starts with Original and 'low' consecutive IDs from s00. */
+    CHECK(setDir(dir,"s64") && setDir(dir,"s65") && setDir(dir,"s66"));
+    static const struct {
+        int total; const char *dialogue,*menu,*battle; int low; const char* tail[3];
+    } cases[]={
+        {64,"original","original","original",63,{NULL}},
+        {64,"s63","original","original",62,{"s63"}},
+        {64,"original","s63","original",62,{"s63"}},
+        {64,"original","original","s63",62,{"s63"}},
+        {64,"s63","s63","s63",62,{"s63"}},
+        {64,"missing",PORTRAIT_TEXTURE_PACK,"original",63,{NULL}},
+        {67,"s66","s63","s65",60,{"s63","s65","s66"}}
+    };
+    for(size_t i=0;i<SDL_arraysize(cases);++i) {
+        CHECK(portraitPackSelect(cases[i].dialogue));
+        CHECK(portraitMenuPackSelect(cases[i].menu));
+        CHECK(portraitBattlePackSelect(cases[i].battle));
+        folders=cases[i].total;
+        for(descending=0;descending<=1;++descending) {
+            portraitPackReloadWith(orderedSets);
+            CHECK(portraitPackCount()==64);
+            CHECK(!strcmp(portraitPackSet(0)->id,"original") && !strcmp(portraitPackSet(0)->name,"Original"));
+            for(int j=0,before=failures;j<63 && failures==before;++j) {
+                snprintf(id,sizeof(id),"s%02d",j);
+                const char* expected=j<cases[i].low?id:cases[i].tail[j-cases[i].low];
+                const char* got=portraitPackSet(j+1)->id;
+                EXPECTF(!strcmp(got,expected),"%s/%s/%s %s slot %d: got %s, expected %s",
+                        cases[i].dialogue,cases[i].menu,cases[i].battle,descending?"descending":"ascending",j+1,got,expected);
+            }
+        }
+    }
+    portraitPackSetRoot(root);
+    CHECK(portraitPackSelect("amber") && portraitMenuPackSelect("amber") && portraitBattlePackSelect("zebra"));
+    CHECK(!failures);
+    return 0;
+}
 static int catalog(int argc,char** argv) {
     CHECK(argc==6); CHECK(testSetEnv("XG_SETTINGS","none")==0); CHECK(SDL_Init(0));
     portraitPackSetRoot(argv[3]); CHECK(portraitPackSelect(argv[4])); CHECK(portraitPackEnabled());
@@ -62,6 +183,11 @@ int main(int argc,char** argv) {
     CHECK(argc>=3); CHECK(testSetEnv("XG_SETTINGS",argv[2])==0);
     CHECK(testSetEnv("XG_TEXTURE_PACK","none")==0); /* not the texture library installed beside the executable */
     CHECK(SDL_Init(0));
+    if(argc==5 && !strcmp(argv[3],"read-set")) {
+        CHECK(!strcmp(portraitPackRoot(),argv[1]));
+        CHECK(readNamedSet(atoi(argv[4]))==0);
+        portraitPackShutdown(); texturePackShutdown(); SDL_Quit(); return 0;
+    }
     if(argc>3) {
         CHECK(!strcmp(portraitPackRoot(),argv[1])); CHECK(!strcmp(portraitPackSelected(),"amber"));
         CHECK(portraitPackEnabled()); CHECK(!texturePackEnabled());
@@ -72,13 +198,43 @@ int main(int argc,char** argv) {
     CHECK(!strcmp(portraitPackSelected(),"original")); CHECK(!portraitPackEnabled());
     CHECK(!strcmp(portraitBattlePackSelected(),"original") && !portraitBattlePackEnabled());
     CHECK(!strcmp(portraitMenuPackSelected(),"original") && !portraitPackSizeEnabled(48));
+    CHECK(namedSets(argv[0],argv[1],argv[2])==0);
     CHECK(setDir(argv[1],"zebra")); CHECK(setDir(argv[1],"amber"));
     portraitPackSetRoot(argv[1]); CHECK(portraitPackCount()==3);
     CHECK(!strcmp(portraitPackSet(0)->id,"original")); CHECK(!strcmp(portraitPackSet(1)->id,"amber"));
     CHECK(!strcmp(portraitPackSet(2)->id,"zebra")); CHECK(!portraitPackSet(-1) && !portraitPackSet(3));
     CHECK(!strcmp(portraitPackSet(1)->author,"Procedural tests"));
+    static const struct { const char *label,*text; } variants[]={
+        {"LF","name=Test artwork\nauthor=Procedural tests"},
+        {"CRLF","name=Test artwork\r\nauthor=Procedural tests"},
+        {"BOM+CRLF","\xEF\xBB\xBF" "name=Test artwork\r\nauthor=Procedural tests"},
+        {"CR","name=Test artwork\rauthor=Procedural tests"}
+    };
+    char ini[3500]; snprintf(ini,sizeof(ini),"%s/amber/portrait.ini",argv[1]);
+    int failures=0;
+    for(size_t i=0;i<SDL_arraysize(variants);++i) {
+        CHECK(writeFile(ini,variants[i].text,strlen(variants[i].text)));
+        portraitPackReload();
+        const PortraitSet* set=portraitPackSet(1);
+        CHECK(set && !strcmp(set->id,"amber"));
+        EXPECTF(!strcmp(set->name,"Test artwork") && !strcmp(set->author,"Procedural tests"),
+                "%s: name '%s', author '%s'",variants[i].label,set->name,set->author);
+    }
     CHECK(!portraitPackSelect("../amber")); CHECK(!strcmp(portraitPackSelected(),"original"));
     CHECK(!portraitPackSelect("/amber")); CHECK(!portraitPackSelect(""));
+    static const char* const bad[]={
+        ".", "..", "a/b", "a\\b", "a:b", "a\tb", "a\x7F", "a\xC2\x85", " amber", "amber ",
+        "a\x80", "a\xC3", "a\xC3x", "\xC0\xAF", "\xED\xA0\x80", "\xF4\x90\x80\x80"
+    };
+    for(size_t i=0;i<SDL_arraysize(bad);++i) {
+        CHECK(!portraitPackSelect(bad[i]));
+        CHECK(!portraitMenuPackSelect(bad[i]));
+        CHECK(!portraitBattlePackSelect(bad[i]));
+    }
+    /* The last character fits exactly at 127 bytes, but cannot be cut to fit. */
+    char limit[129]; memset(limit,'a',126); memcpy(limit+126,"\xC3\xA9",3);
+    CHECK(!portraitPackSelect(limit) && !portraitMenuPackSelect(limit) && !portraitBattlePackSelect(limit));
+    CHECK(portraitPackSelect(limit+1) && !strcmp(portraitPackSelected(),limit+1));
     CHECK(portraitPackSelect("amber")); CHECK(portraitPackEnabled()); CHECK(!texturePackEnabled());
     uint8_t tim[4640]={0}; put32(tim,16); put32(tim+4,9); put32(tim+8,524);
     put16(tim+16,256); put16(tim+18,1); put16(tim+22,31);
@@ -137,7 +293,7 @@ int main(int argc,char** argv) {
         char path[3600]; snprintf(path,sizeof(path),"%s/amber/%s/%016" PRIx64 "-%016" PRIx64 ".png",argv[1],texturePackVersion(),faceKey,facePal);
         SDL_Surface* f=SDL_CreateSurface(192,192,SDL_PIXELFORMAT_RGBA32); CHECK(f);
         for(int y=0;y<192;++y) for(int x=0;x<192;++x) { uint8_t* q=(uint8_t*)f->pixels+(size_t)y*f->pitch+x*4; q[0]=(uint8_t)(y/4*5); q[1]=7; q[2]=9; q[3]=255; }
-        CHECK(SDL_SavePNG(f,path)); SDL_DestroySurface(f); portraitPackReload();
+        CHECK(SDL_SavePNG(f,path)); portraitPackReload();
         const DecodedTexture* slid=textureCacheGet(low);
         CHECK(slid && slid->texelKey!=faceKey && slid->paletteKey==facePal);
         PortraitPackStats before; portraitPackStats(&before);
@@ -157,8 +313,18 @@ int main(int argc,char** argv) {
         /* no shift explains a texture: drawn native, and not searched again */
         TextureRequest far=at; far.v=30; const DecodedTexture* other=textureCacheGet(far);
         CHECK(other && !portraitPackClassSample(other,other->request,PC_TEX_MENU_PORTRAIT,&sample));
+        /* Probe the shifted face first so discovery must find the .PNG on disk. */
+        CHECK(SDL_RemovePath(path));
+        memcpy(path+strlen(path)-3,"PNG",3);
+        CHECK(SDL_SavePNG(f,path)); SDL_DestroySurface(f); portraitPackReload();
+        EXPECT(portraitPackClassSample(slid,slid->request,PC_TEX_MENU_PORTRAIT,&sample) && sample.scale==4 && sample.rgba[0]==5);
+        EXPECT(portraitPackClassSample(own,own->request,PC_TEX_MENU_PORTRAIT,&sample) && sample.scale==4 && sample.rgba[0]==0);
+        portraitPackStats(&stats);
+        EXPECT(stats.shifted==1 && stats.loads==1 && !stats.misses && !stats.invalid);
     }
     CHECK(!strcmp(portraitPackSelected(),"amber") && portraitPackEnabled());
     portraitPackShutdown(); CHECK(!strcmp(portraitPackSelected(),"amber")); CHECK(portraitPackEnabled());
+    CHECK(!failures);
+    CHECK(cappedSets(argv[1])==0);
     portraitPackShutdown(); texturePackShutdown(); SDL_Quit(); printf("portraitpacktest: %d checks\n",checks); return 0;
 }

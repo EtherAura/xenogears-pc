@@ -428,6 +428,9 @@ int main(int argc, char** argv) {
      * launch arguments, when it is wanted and found. Nothing with effects comes before this. */
     if (enginePass()) return ENGINE_PASS; /* both engines in this executable: its main calls the other's entry */
     engineRedirect();
+#ifdef XG_BOTH_RELEASES
+    engineTakeReleaseDiscs();
+#endif
     startCrashLog(netplay);
 #if defined(__linux__) && !defined(__ANDROID__)
     /* debug_attach=1 (XG_DEBUG_ATTACH=1 for one run; default off): a debugger

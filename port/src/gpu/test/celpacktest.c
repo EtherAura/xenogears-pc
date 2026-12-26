@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "test/env.h"
+#include "gpu/pack_text.h"
 #include "gpu/texture.h"
 static int checks;
 #define CHECK_DETAIL SDL_GetError()
@@ -42,6 +43,55 @@ static DecodedTexture texture(uint8_t* texels,int tpage,int u,int v,int w,int h,
     memset(texels,index,(size_t)w*h);
     DecodedTexture d={0}; d.request=(TextureRequest){(uint16_t)tpage,0,0,u,v,w,h,0,0};
     d.depth=4; d.paletteSize=16; d.texels=texels; return d;
+}
+static int descending;
+static bool SDLCALL orderedLanguages(const char* dir,SDL_EnumerateDirectoryCallback visit,void* data) {
+    for(int i=0;i<16;++i) {
+        char name[16]; snprintf(name,sizeof(name),"l%02d",descending?15-i:i);
+        if(visit(data,dir,name)!=SDL_ENUM_CONTINUE) return false;
+    }
+    return true;
+}
+static int label(const char* dir,int native,int art) {
+    return writeFile(dir,"4 2560 256 4 4 label\n") &&
+           grey(dir,"label.native.png",4,4,native) && grey(dir,"label.indices.png",8,8,art);
+}
+static int cappedLanguages(const char* root) {
+    char path[3200],dir[3400],sub[3600]; snprintf(path,sizeof(path),"%s/capped",root);
+    CHECK(set(path,2,dir,sizeof(dir)));
+    for(int i=0;i<16;++i) {
+        snprintf(sub,sizeof(sub),"%s/l%02d",dir,i);
+        CHECK(SDL_CreateDirectory(sub) && label(sub,i,(i+1)&15));
+    }
+    int failures=0;
+    for(descending=0;descending<=1;++descending) {
+        PackLanguages sets=packLanguages(dir,orderedLanguages);
+        CHECK(sets.count==15);
+        for(int i=0;i<sets.count;++i) {
+            char expected[16]; snprintf(expected,sizeof(expected),"l%02d",i);
+            EXPECTF(!strcmp(sets.names[i],expected),"%s slot %d: got %s, expected %s",
+                    descending?"descending":"ascending",i,sets.names[i],expected);
+            SDL_free(sets.names[i]);
+        }
+    }
+    /* All 16 native indices occupy the same rectangle. Only l15 should miss. */
+    textureCelSetRoot(path);
+    CHECK(!strncmp(textureCelStatus(),"15 cel sprite variants ready",28));
+    uint8_t texels[16]; TextureSample s;
+    for(int i=0;i<15;++i) {
+        DecodedTexture d=texture(texels,26,0,0,4,4,i);
+        EXPECTF(textureCelSample(&d,d.request,2,&s) && s.indices && s.indices[0]==i+1,"l%02d",i);
+    }
+    DecodedTexture d=texture(texels,26,0,0,4,4,15);
+    EXPECT(!textureCelSample(&d,d.request,2,&s));
+    /* The base set now matches l00's native sprite, but replaces it with 12 instead of 1. */
+    CHECK(label(dir,0,12));
+    textureCelReload();
+    CHECK(!strncmp(textureCelStatus(),"16 cel sprite variants ready",28));
+    d=texture(texels,26,0,0,4,4,0);
+    EXPECT(textureCelSample(&d,d.request,2,&s) && s.indices && s.indices[0]==12);
+    CHECK(!failures);
+    return 0;
 }
 int main(int argc,char** argv) {
     CHECK(argc==2); CHECK(testSetEnv("XG_SETTINGS","none")==0); CHECK(SDL_Init(0));
@@ -103,6 +153,29 @@ int main(int argc,char** argv) {
     d=texture(texels,26,0,0,4,4,1); CHECK(textureCelSample(&d,d.request,2,&s) && s.indices[0]==2);  /* English */
     d=texture(texels,26,0,0,4,4,3); CHECK(textureCelSample(&d,d.request,2,&s) && s.indices[0]==4);  /* French */
     d=texture(texels,26,0,0,4,4,5); CHECK(!textureCelSample(&d,d.request,2,&s));                    /* neither */
+    /* Folder names can be translated. The sprite basename inside each list still has its own rules. */
+    static const struct { const char* folder; int native,art; } languages[]={
+        {"My Set",6,7}, {"[HD]",8,9}, {"\xC3\x89" "t" "\xC3\xA9",10,11}, {"Test_01 (HD)",12,13}
+    };
+    char sub[3600];
+    for(size_t i=0;i<SDL_arraysize(languages);++i) {
+        snprintf(sub,sizeof(sub),"%s/%s",dir,languages[i].folder);
+        CHECK(SDL_CreateDirectory(sub));
+        CHECK(writeFile(sub,"4 2560 256 4 4 label\n4 2560 256 4 4 [HD]\n"));
+        CHECK(grey(sub,"label.native.png",4,4,languages[i].native));
+        CHECK(grey(sub,"label.indices.png",8,8,languages[i].art));
+    }
+    snprintf(sub,sizeof(sub),"%s/v1.0",dir);
+    CHECK(SDL_CreateDirectory(sub) && writeFile(sub,"4 2560 256 4 4 dotted\n"));
+    textureCelReload();
+    int failures=0;
+    for(size_t i=0;i<SDL_arraysize(languages);++i) {
+        d=texture(texels,26,0,0,4,4,languages[i].native);
+        EXPECTF(textureCelSample(&d,d.request,2,&s) && s.indices && s.indices[0]==languages[i].art,
+                "folder '%s'",languages[i].folder);
+    }
+    CHECK(!failures);
+    CHECK(!strcmp(textureCelStatus(),"6 cel sprite variants ready; unmatched graphics keep native pixels. 4 sprites.txt lines ignored"));
     /* Texture-windowed sprites (field dialog borders and cursors): tiled
      * 8x16 border drawn across 256px and 12x8 cursor in a 16x8 window. */
     char wdir[3200]; snprintf(wdir,sizeof(wdir),"%s/windowed",argv[1]);
@@ -121,6 +194,16 @@ int main(int argc,char** argv) {
     CHECK(textureCelSample(&d,d.request,2,&s) && s.window && s.u==96 && s.v==192 && s.w==12 && s.h==8 && s.indices[0]==8);
     d=texture(texels,26,128,192,12,8,9); d.request.window=waitTw;
     CHECK(!textureCelSample(&d,d.request,2,&s)); /* changed pixels rejected */
+    /* Both maps use the extension as saved on a case-insensitive volume. */
+    CHECK(set(wdir,4,dir,sizeof(dir)));
+    CHECK(writeFile(dir,"4 2560 256 4 4 Label\n"));
+    CHECK(grey(dir,"Label.native.PNG",4,4,1) && grey(dir,"Label.indices.PNG",16,16,3));
+    textureCelReload();
+    d=texture(texels,26,0,0,4,4,1);
+    int matched=textureCelSample(&d,d.request,4,&s);
+    CHECK(!strstr(textureCelStatus(),"unreadable"));
+    CHECK(matched && s.indices && s.scale==4 && s.indices[0]==3);
+    CHECK(cappedLanguages(argv[1])==0);
     textureCelShutdown(); texturePackShutdown(); SDL_Quit();
     printf("celpacktest: %d checks\n",checks); return 0;
 }

@@ -8,8 +8,8 @@
  * interrupt callback, with interrupts masked, in a movie or a load. A closed
  * window needs no request: the game thread's own event pump finds it and quits
  * there. The quit finishes a save state being written, stops the helper
- * threads, writes the settings, shuts the GPU down, quits SDL (which closes
- * the audio output) and exits with status 0.
+ * threads, finishes any saves backup or restore, writes the settings, shuts
+ * the GPU down, quits SDL (which closes the audio output) and exits with status 0.
  *
  * Where no safe point comes (the game stuck in a loop that calls nothing), a
  * watchdog thread ends the process QUIT_GRACE_MS after the request, and names
@@ -17,7 +17,8 @@
  * from its first step to the exit handlers, and each step gets as long again
  * (a loaded machine can take a while to write a state or to idle the GPU): one
  * stuck step ends the process, a slow quit whose steps all end does not. A
- * second signal (half a second or more after the first) ends it at once.
+ * backup or restore on slow storage gets a longer grace after each advance.
+ * A second signal (half a second or more after the first) ends it at once.
  *
  * The watchdog keeps its own clock: SDL_Quit resets SDL's tick count, and an
  * SDL_GetTicksNS difference taken across it wrapped around and forced exit 1
@@ -60,7 +61,8 @@ extern void __cxa_finalize(void* dso);
 extern void* __dso_handle;
 #endif
 
-#define QUIT_GRACE_MS 3000 /* request to forced exit, and again for each step of the shutdown */
+#define QUIT_GRACE_MS 3000 /* request to forced exit, and again for each ordinary step */
+#define BACKUP_GRACE_MS 30000 /* without progress on a backup or restore */
 #define WATCH_PERIOD_MS 100
 #define PUMP_PERIOD_NS 50000000ull   /* window events while vblanks are held back */
 #define SECOND_SIGNAL_MS 500         /* a signal this soon after the first is the same request */
@@ -69,6 +71,8 @@ void rewindShutdown(void) __attribute__((weak));
 void parCopyShutdown(void) __attribute__((weak)); /* system/parcopy.h: the captures' copy helpers */
 void stateWriteQuit(void) __attribute__((weak)); /* stateslots.c: a save's file still being written */
 void workersShutdown(void) __attribute__((weak)); /* workers.c: the helper threads, before SDL_Quit */
+void backupShutdown(void) __attribute__((weak)); /* backup.c: the saves backup or restore, before settingsSave */
+unsigned backupProgress(void) __attribute__((weak));
 void updateShutdown(void) __attribute__((weak));  /* update/update_check.c (XG_UPDATER): its check's thread */
 extern int settingsSave(void) __attribute__((weak)); /* settings.c, absent from standalone tests */
 extern SDL_Window* presentWindow(void) __attribute__((weak));
@@ -78,11 +82,12 @@ const char* gpuShutdownStage(void) __attribute__((weak)); /* libgpu.c, absent fr
 void crashLogSay(const char* text) __attribute__((weak)); /* crashlog.h; none on Android */
 
 int engineStartAfter(const char* exe); /* engine.c */
-static volatile sig_atomic_t requested; /* 0, or the signal number (-1: the window) */
-static char startAfter[2048];           /* quitAndStart, quitRequestStart: started once the rest has shut down */
+static _Atomic sig_atomic_t requested;  /* 0, or the signal number (-1: the window) */
+static char startAfter[RESTART_PATH_SIZE]; /* quitAndStart, quitRequestStart: started once the rest has shut down */
 static volatile sig_atomic_t quitting;  /* the shutdown has come to the settings' save: no quitNow begins another */
 static atomic_int endsNext;             /* the shutdown has begun and the process ends after it: for the watchdog */
 static uint64_t lastPump;
+static const char backupStep[] = "saves backup";
 static const char gpuStep[] = "GPU shutdown";
 static _Atomic(const char*) step = "the game thread reaching a safe point"; /* for the watchdog's message */
 
@@ -129,22 +134,24 @@ static void onSignal(int sig) {
 #endif
 }
 
-/* The watchdog's rule (system.h): a step found at one poll and still there more than QUIT_GRACE_MS
- * later is stuck. The time is the caller's, and ending the process too. */
+/* The watchdog's rule (system.h): a step that outlasts its grace is stuck. For a backup that
+ * grace runs from the last progress seen. The time is the caller's, and ending the process too. */
 const char* quitStuckStep(uint64_t nowMs) {
     static const char* watched; /* the step the grace runs for; NULL before anything is watched */
-    static uint64_t since;      /* the poll that found it */
+    static uint64_t since;
+    static unsigned lastProgress;
 
-    if (requested == 0 && !endsNext) {
-        return NULL;
-    }
+    int active = requested != 0 || endsNext;
     const char* current = step;
-    if (current != watched) {
-        watched = current; /* the request or the shutdown seen, or its next step: a grace of its own */
+    if (!active && current != backupStep) return NULL;
+    unsigned progress = current == backupStep && backupProgress ? backupProgress() : 0;
+    if (current != watched || progress != lastProgress) {
+        watched = current;
+        lastProgress = progress;
         since = nowMs;
         return NULL;
     }
-    return nowMs - since > QUIT_GRACE_MS ? watched : NULL;
+    return nowMs - since > (current == backupStep ? BACKUP_GRACE_MS : QUIT_GRACE_MS) ? watched : NULL;
 }
 
 static int watchdog(void* arg) {
@@ -261,13 +268,13 @@ static void androidLeave(void) {
 }
 #endif
 
-/* The shutdown, in this order: a save state's file still being written finished; rewind's packing,
- * the save states' copy helpers (parcopy), the helper threads and the update check's thread
- * stopped; the changed settings written; the GPU shut down (gpu: it was started); no pad left
- * vibrating; then SDL quit, which closes the window and the audio output. The other steps do
- * nothing for what never started.
+/* Finish a save state's write, stop rewind's packing, the copy helpers (parcopy) and the helper
+ * threads, finish a saves backup or restore and stop the update check. Then save the settings,
+ * close the second window, shut down the GPU (gpu: it was started), stop rumble and quit SDL,
+ * which closes the window and the audio output. The steps do nothing for what never started.
  * ending: the process ends next (quitNow), so the watchdog times every step from the first on, each
- * with a grace of its own. Without it (quitShutdown) it times them only while a request is pending. */
+ * with a grace of its own. On main's return (quitShutdown) only the backup is timed unless a
+ * request is pending. */
 static void shutdownAll(int gpu, int ending) {
     step = "save state write";
     if (ending) endsNext = 1; /* (after the step: the watchdog's first look finds this one) */
@@ -277,6 +284,9 @@ static void shutdownAll(int gpu, int ending) {
     if (parCopyShutdown) parCopyShutdown();
     step = "workers shutdown";
     if (workersShutdown) workersShutdown();
+    /* A restore must reach settingsReplaced before this run tries to save its settings. */
+    step = backupStep;
+    if (backupShutdown) backupShutdown();
     step = "update check shutdown";
     if (updateShutdown) updateShutdown();
     if (ending) {

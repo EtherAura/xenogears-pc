@@ -257,6 +257,10 @@ endif()
 set(XG_GPU_PACK_TEST_PORT src/gpu/texture.c src/gpu/vram.c src/gpu/texture_pack.c src/gpu/texture_beetle.c
     src/gpu/texture_dump.c src/gpu/pngfast.c src/system/settings.c src/system/engine.c src/system/cputime.c)
 xg_port_test(texturepacktest src/gpu/test/texturepacktest.c PORT ${XG_GPU_PACK_TEST_PORT} LIBS SDL3::SDL3)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_compile_definitions(texturepacktest PRIVATE XG_TEST_PACK_DIR)
+    target_link_options(texturepacktest PRIVATE -Wl,--wrap=enginePackDir)
+endif()
 xg_port_test(portraitpacktest src/gpu/test/portraitpacktest.c PORT ${XG_GPU_PACK_TEST_PORT} src/gpu/portrait_pack.c
     LIBS SDL3::SDL3)
 # Beetle PSX HW packs without a GPU: upload names, ownership, palettes, the folder's rules,

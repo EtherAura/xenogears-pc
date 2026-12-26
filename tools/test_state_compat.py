@@ -1214,7 +1214,7 @@ class CheckLoadTest(TestCase):
     def run_load(self, log: str, code: int = 0, inv: str | None = None, reader_id: str = "bb" * 16,
                  writer_image_id: str | None = None, runs: list[tuple[str, int, str | None]] | None = None,
                  same_install: bool = False, writer_sweep: str | None = None, reader_invariants: bool = True,
-                 require_relocation: bool = False):
+                 require_relocation: bool = False, engine: str = "original"):
         """runs: the game's (port log, exit code, sweep log) for each run in turn, instead of log and code.
         A sweep log of None means the reader never creates the file; reader_invariants False, the same of
         its invariants.log.
@@ -1257,7 +1257,7 @@ class CheckLoadTest(TestCase):
                 return run_code
 
             with patch.object(cs, "run_game", side_effect=fake), patch.object(cs, "image_id", return_value=reader_id):
-                reader = cs.Build("us", "original", Path("/x/xenogears"), None)
+                reader = cs.Build("us", engine, Path("/x/xenogears"), None)
                 return cs.check_load(reader, corpus, rec, root / "w", same_install=same_install,
                                      require_relocation=require_relocation)
 
@@ -1356,6 +1356,49 @@ class CheckLoadTest(TestCase):
         self.assertFalse(got.ok)
         self.assertEqual((got.how, got.lines), ("converted", (2, 2)))
         self.assertEqual(got.problems, ["sweep: line 2 of 2/2: writer 'F 1600 1', reader 'F 1600 9'"])
+
+    def test_original_worldmap_w_rows_cross_release(self):
+        # Older Original releases wrote no world map W rows (xg-htn.60.20.9): across two Original builds where
+        # only one side has W rows, non-W rows are still compared; when both have W rows (or on Enhanced /
+        # same-build), W rows are compared strictly so a camera distance drift fails.
+        old_sweep = "F 1200 1\n"
+        new_sweep = "W 1001 0 1 2621440\nF 1200 1\n"
+        # Old Original writer (no W) -> new Original reader (with W): ok when F matches, fails when F differs.
+        got = self.run_load(self.LOADED, runs=[(self.LOADED, 0, new_sweep)], writer_sweep=old_sweep)
+        self.assertTrue(got.ok, got.problems)
+        got = self.run_load(self.LOADED, runs=[(self.LOADED, 0, new_sweep.replace("F 1200 1", "F 1200 9"))],
+                            writer_sweep=old_sweep)
+        self.assertFalse(got.ok)
+        self.assertEqual(got.problems, ["sweep: line 1 of 1/1: writer 'F 1200 1', reader 'F 1200 9'"])
+        # New Original writer (with W) -> old Original reader (no W): ok when F matches.
+        got = self.run_load(self.LOADED, runs=[(self.LOADED, 0, old_sweep)], writer_sweep=new_sweep)
+        self.assertTrue(got.ok, got.problems)
+        # Both sides have W rows: camera distance mismatch is caught.
+        got = self.run_load(self.LOADED, runs=[(self.LOADED, 0, new_sweep.replace("2621440", "4000000"))],
+                            writer_sweep=new_sweep)
+        self.assertFalse(got.ok)
+        self.assertIn("2621440", got.problems[0])
+        # Same-build load: missing W row is NOT excused.
+        got = self.run_load("state: Loaded slot 1 (World map)\n", runs=[("state: Loaded slot 1 (World map)\n", 0, old_sweep)],
+                            writer_sweep=new_sweep, reader_id="aa" * 16)
+        self.assertFalse(got.ok)
+        self.assertTrue(any(p.startswith("sweep:") for p in got.problems))
+        # Enhanced engine: missing W row is NOT excused across builds either.
+        got = self.run_load(self.LOADED, runs=[(self.LOADED, 0, old_sweep)], writer_sweep=new_sweep, engine="enhanced")
+        self.assertFalse(got.ok)
+        self.assertTrue(any(p.startswith("sweep:") for p in got.problems))
+
+    def test_relocation_replay_accepts_plain_same_build_log(self):
+        # A PIE build loading its own MAC'd slot at a different ASLR load bias (xg-htn.60.20.11) logs
+        # "state: converting ..." and the plain "Loaded slot 1 (...)" line without ", converted from ...".
+        reloc_log = (
+            f"state: schema 24ef9ea016cfdd2b (/x/xenogears.xgschema, image {'aa' * 16}, load bias 193fb7819000) read in 40 ms\n"
+            "state: converting /x/slot1.xgs: saved by this build ...\n"
+            "state: Loaded slot 1 (World map)\n"
+        )
+        got = self.run_load(reloc_log, reader_id="aa" * 16, writer_image_id="aa" * 16, require_relocation=True)
+        self.assertTrue(got.ok, got.problems)
+        self.assertEqual(got.how, "converted")
 
     def test_pass_from_a_release(self):
         # a release's slot read by another release names the writer's version (stateportable.c

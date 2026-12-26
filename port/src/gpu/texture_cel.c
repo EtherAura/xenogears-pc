@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "pack_png.h"
+#include "pack_text.h"
 #include "texture.h"
 #include "system/hw.h"
 #include "system/settings.h"
@@ -14,9 +16,10 @@
 
 #define CEL_SPRITES 1024 /* across the 2x, 4x and 8x sets and their language sets: a 57-sprite library is 171 lines */
 #define CEL_BYTES (32u*1024u*1024u)
+#define CEL_PATH_BYTES 3300
 typedef struct {
     int depth,x,y,w,h,scale,checked;
-    char path[3300];
+    char path[CEL_PATH_BYTES];
     uint8_t *native,*art;
     uint64_t revision;
 } CelSprite;
@@ -50,7 +53,7 @@ void textureCelShutdown(void) {
  * counted in the status rather than dropped silently (xg-j85.14). `dir` is
  * the set's folder: cel-<scale>x/<version>, or one of its language sets. */
 static void readList(int scale,const char* dir) {
-    char path[3300];snprintf(path,sizeof(path),"%s/sprites.txt",dir);
+    char path[CEL_PATH_BYTES];snprintf(path,sizeof(path),"%s/sprites.txt",dir);
     SDL_IOStream* f=SDL_IOFromFile(path,"rb");if(!f)return;
     Sint64 n=SDL_GetIOSize(f);if(n<0 || n>32768){SDL_CloseIO(f);++badFiles;return;}
     char data[32769];int ok=SDL_ReadIO(f,data,(size_t)n)==(size_t)n;SDL_CloseIO(f);if(!ok){++badFiles;return;}data[n]=0;
@@ -64,9 +67,9 @@ static void readList(int scale,const char* dir) {
         CelSprite a={0};char name[81],tail;
         if(count<CEL_SPRITES && sscanf(line,"%d %d %d %d %d %80s %c",&a.depth,&a.x,&a.y,&a.w,&a.h,name,&tail)==6 &&
            (a.depth==4 || a.depth==8) && a.x>=0 && a.x<=4096 && a.y>=0 && a.y<=512 && a.w>0 && a.w<=256 && a.h>0 && a.h<=256 &&
-           a.x+a.w<=1024*(16/a.depth) && a.y+a.h<=512 && safeName(name)) {
-            a.scale=scale;snprintf(a.path,sizeof(a.path),"%s/%s",dir,name);
-            sprites[count++]=a;
+           a.x+a.w<=1024*(16/a.depth) && a.y+a.h<=512 && safeName(name) &&
+           (size_t)snprintf(a.path,sizeof(a.path),"%s/%s",dir,name)<sizeof(a.path)) {
+            a.scale=scale;sprites[count++]=a;
         } else ++ignored;
         line=next;
     }
@@ -76,27 +79,43 @@ static void readList(int scale,const char* dir) {
  * hold sprites at one place; each is authenticated by its native indices (textureCelSample takes the first that
  * matches what the game uploaded), so the set whose text is on screen is the one drawn, with no setting. */
 static SDL_EnumerationResult SDLCALL languageSet(void* data,const char* dir,const char* name) {
-    char** found=data;
+    if(!packSetName(name,0))return SDL_ENUM_CONTINUE;
+    PackLanguages* found=data;
     size_t n=strlen(dir);const char* sep=n && (dir[n-1]=='/' || dir[n-1]=='\\')?"":"/";
-    char path[3400];snprintf(path,sizeof(path),"%s%s%s/sprites.txt",dir,sep,name);
+    /* Keep the complete path within readList's buffer, even for long language names. */
+    char path[CEL_PATH_BYTES];int len=snprintf(path,sizeof(path),"%s%s%s/sprites.txt",dir,sep,name);
     SDL_PathInfo info;
-    if(safeName(name) && SDL_GetPathInfo(path,&info) && info.type==SDL_PATHTYPE_FILE) {
-        int k=0;while(found[k])k++;
-        if(k<15)found[k]=SDL_strdup(name);
+    if(len<=0 || (size_t)len>=sizeof(path) || !SDL_GetPathInfo(path,&info) || info.type!=SDL_PATHTYPE_FILE)
+        return SDL_ENUM_CONTINUE;
+    /* At capacity a smaller name displaces the greatest one. */
+    int slot=found->count;
+    if(slot==(int)SDL_arraysize(found->names)) {
+        slot=0;
+        for(int i=1;i<found->count;++i)
+            if(strcmp(found->names[i],found->names[slot])>0)slot=i;
+        if(strcmp(name,found->names[slot])>=0)return SDL_ENUM_CONTINUE;
     }
+    char* copy=SDL_strdup(name);
+    if(!copy)return SDL_ENUM_CONTINUE;
+    if(slot==found->count)++found->count;
+    else SDL_free(found->names[slot]);
+    found->names[slot]=copy;
     return SDL_ENUM_CONTINUE;
 }
 static int byName(const void* a,const void* b){return strcmp(*(char* const*)a,*(char* const*)b);}
+PackLanguages packLanguages(const char* dir,PackEnumerate enumerate) {
+    PackLanguages sets={0};
+    enumerate(dir,languageSet,&sets);
+    qsort(sets.names,(size_t)sets.count,sizeof(*sets.names),byName);
+    return sets;
+}
 static void readSet(int scale) {
     char dir[3200];snprintf(dir,sizeof(dir),"%s/cel-%dx/%s",root,scale,texturePackVersion());
     readList(scale,dir);
-    char* sets[16]={0};
-    SDL_EnumerateDirectory(dir,languageSet,sets);
-    int n=0;while(sets[n])n++;
-    qsort(sets,(size_t)n,sizeof(*sets),byName);
-    for(int i=0;i<n;i++) {
-        char sub[3300];snprintf(sub,sizeof(sub),"%s/%s",dir,sets[i]);
-        readList(scale,sub);SDL_free(sets[i]);
+    PackLanguages sets=packLanguages(dir,SDL_EnumerateDirectory);
+    for(int i=0;i<sets.count;i++) {
+        char sub[CEL_PATH_BYTES];snprintf(sub,sizeof(sub),"%s/%s",dir,sets.names[i]);
+        readList(scale,sub);SDL_free(sets.names[i]);
     }
 }
 void textureCelReload(void) {
@@ -142,8 +161,12 @@ void textureCelSetRoot(const char* s) {
     load();if(!s || strlen(s)>=sizeof(root))return;
     memmove(root,s,strlen(s)+1);settingsSet("ui_packs",root);settingsSave();textureCelReload();
 }
-static uint8_t* indices(const char* path,int w,int h,int scale,int limit) {
-    int got,found;CPU_TIME_BEGIN(CPU_LOAD);SDL_Surface* png=texturePackReadPng(path,w,h,&got,&found);CPU_TIME_END(CPU_LOAD);
+static uint8_t* indices(const CelSprite* s,const char* tag,int scale) {
+    char path[sizeof(s->path)+16];SDL_PathInfo info;int got,limit=1<<s->depth;
+    CPU_TIME_BEGIN(CPU_LOAD);
+    int found=packPngFile(path,sizeof(path),s->path,"","",tag,&info);
+    SDL_Surface* png=found>0?texturePackDecodePng(path,&info,s->w,s->h,&got):NULL;
+    CPU_TIME_END(CPU_LOAD);
     if(!png)return NULL;
     if(got!=scale){SDL_DestroySurface(png);return NULL;}
     if(bytes+(size_t)png->w*png->h>CEL_BYTES){SDL_DestroySurface(png);++capped;return NULL;}
@@ -159,11 +182,10 @@ static int readSprite(CelSprite* s) {
     if(s->checked)return s->art!=NULL;
     s->checked=1;
     int before=capped;
-    char path[3340];snprintf(path,sizeof(path),"%s.native.png",s->path);
-    s->native=indices(path,s->w,s->h,1,1<<s->depth);
+    s->native=indices(s,".native",1);
     if(s->native) {
         bytes+=(size_t)s->w*s->h;
-        snprintf(path,sizeof(path),"%s.indices.png",s->path);s->art=indices(path,s->w,s->h,s->scale,1<<s->depth);
+        s->art=indices(s,".indices",s->scale);
     }
     if(!s->art) {
         /* Nothing of a sprite without artwork stays allocated or counted. */

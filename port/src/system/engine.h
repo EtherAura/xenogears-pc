@@ -64,7 +64,8 @@ int enginePass(void);
  * as the setting, then the game quits as it does from its menu, at the game thread's next safe point
  * (quit.c: a save state being written finishes, the settings and memory cards are written, the GPU,
  * window and audio are released), and engine e starts with the carry list (engineStartAfter). 1 when
- * that quit is asked for; 0 when engine e cannot be started (no executable). */
+ * that quit is asked for. 0 if the restart is unavailable (including a file without execute
+ * permission on Linux), with no change to settings or the pending quit. */
 int engineRestart(int e);
 
 /* The end of a quit that starts something (quit.c, once the rest has shut down): an update's
@@ -79,7 +80,8 @@ void engineWaitForStarter(void);
 /* The other release (the US release's is the Japanese one, and the other way round): each part plays only
  * its own release's discs (the game C is compiled for one), so an executable with both releases
  * (XG_BOTH_RELEASES, port/src/launcher/engines.c) holds both releases' parts. engineOtherRelease: this
- * file, when it holds the other release too; NULL otherwise (a build of one release, Android). */
+ * file, when it holds the other release too, even if it cannot be started again. NULL otherwise
+ * (a build of one release, Android). */
 const char* engineOtherRelease(void);
 /* main, at the start, when the starting disc is the other release's: 1 when this executable holds that
  * release and nothing picked this one on purpose (XG_RELEASE_PICK); main then returns RELEASE_PASS and the
@@ -87,10 +89,15 @@ const char* engineOtherRelease(void);
  * settingsAbandon). 0 otherwise: this release's setup says the disc is not its own. */
 #define RELEASE_PASS 0x58475250
 int engineReleasePass(void);
-/* The setup screen chose a starting disc of the other release (saved as disc and disc2): the game quits
- * as engineRestart's does, and this file starts again as the other release (XG_RELEASE_PICK) on its setup
- * screen (--setup alone) on setupFolder (XG_SETUP_FOLDER). 0 when it does not hold the other release. */
+/* Setup chose the other release. Quit as for engineRestart and start this file as that release
+ * (XG_RELEASE_PICK) with --setup alone, on setupFolder (XG_SETUP_FOLDER). Carry disc and disc2
+ * (empty for no partner) from memory even if the save failed, replacing any XG_DISC and XG_DISC2
+ * in the child. 1 when the quit is requested. 0 if this file lacks the other release or the
+ * restart is unavailable, with no change to settings or the pending quit. */
 int engineRestartRelease(const char* setupFolder);
+/* After enginePass and engineRedirect, before reading disc, take the pair into the running part's
+ * settings and remove it from the environment so a later choice can replace it. */
+void engineTakeReleaseDiscs(void);
 
 #ifdef __cplusplus
 }
