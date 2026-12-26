@@ -127,7 +127,7 @@ static s32 groundTri(POLY_FT3** pp, OTag* ot, u32 word, u32 uv0, u32 uv1, u32 uv
     *(u16*)&p->u2 = uv2;
     *(u32*)&p->u0 = clut << 16 | uv0;
     *(u32*)&p->u1 = tpage << 16 | uv1;
-    if (groundChunk >= 0) {
+    if (groundChunk >= 0 && groundChunk < 256) {
         pcInterpolationKeyType(&worldmapChunks[groundChunk], &worldmapChunks[groundChunk], part, p, PC_INTERP_TERRAIN);
     }
     linkPrim(entry, p, 7);

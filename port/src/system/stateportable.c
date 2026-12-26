@@ -42,7 +42,7 @@ static struct {
     int known;           /* path worked out (statePortableOn, on the main thread) */
     char path[1100];     /* "": none (none there, XG_STATE_SCHEMA=none, no base path) */
     char looked[1100];   /* where it was looked for (the messages) */
-    SDL_InitState init;  /* read (ownSchema) */
+    SDL_InitState init;  /* read (statePortableSchema) */
     StateSchema* schema; /* NULL: none or unusable (why) */
     uint64_t hash;       /* stateHash of the file's bytes */
     int filed;           /* filed in the save folder (or found there) */
@@ -115,17 +115,22 @@ static uint8_t* readSchema(const char* path, size_t* n) {
         return NULL;
     }
     uint8_t* text = NULL;
+    if (size > STATE_SCHEMA_MOST + (1u << 16)) {
+        SDL_free(data);
+        return NULL;
+    }
     if (size >= 16 && memcmp(data, "XGSCHEMA", 8) == 0) {
         uint64_t raw = 0;
         for (int i = 7; i >= 0; i--) raw = raw << 8 | data[8 + i];
-        text = raw < (1ull << 31) ? malloc((size_t)raw + 1) : NULL;
+        int fit = raw <= STATE_SCHEMA_MOST && raw / STATE_PACK_RATIO <= (uint64_t)(size - 16);
+        text = fit ? malloc((size_t)raw + 1) : NULL;
         if (text != NULL && stateUnpack(data + 16, size - 16, text, (size_t)raw)) {
             size = (size_t)raw;
         } else {
             free(text);
             text = NULL;
         }
-    } else if ((text = malloc(size + 1)) != NULL) { /* (SDL's memory freed by SDL: a copy of ours) */
+    } else if (size <= STATE_SCHEMA_MOST && (text = malloc(size + 1)) != NULL) { /* (SDL's memory freed by SDL: a copy of ours) */
         memcpy(text, data, size);
     }
     SDL_free(data);
@@ -169,6 +174,15 @@ static int describesThis(const StateSchema* s, char* why, size_t size) {
             return 0;
         }
     }
+    for (int32_t i = 0; i < stateSchemaConstantCount(s); i++) {
+        uint64_t lo, hi;
+        stateSchemaConstantAt(s, i, &lo, &hi);
+        if (!stateImageReadable(lo, hi)) {
+            snprintf(why, size, "its constant range %llx-%llx is not in this executable", (unsigned long long)lo,
+                     (unsigned long long)hi);
+            return 0;
+        }
+    }
     int sections = 0;
     for (int i = 0; i < portModuleCount; i++) {
         const PortModule* m = &portModules[i];
@@ -204,7 +218,7 @@ static int describesThis(const StateSchema* s, char* why, size_t size) {
     return 1;
 }
 
-static const StateSchema* ownSchema(char* why, size_t size) {
+const StateSchema* statePortableSchema(char* why, size_t size) {
 #ifdef XG_PORTABLE_SLOTS_OFF
     /* A release before canonical states' compatibility phase: its slots load in it alone, and it
      * converts none (port/CMakeLists.txt XG_PORTABLE_SLOTS; docs/CANONICAL_STATES.md 17). */
@@ -387,16 +401,17 @@ static void filedRefusal(Filed found, const char* writer, uint64_t hash, char* w
     snprintf(why, size, formats[found], writer, (unsigned long long)hash);
 }
 
-/* The read-only ranges as this process has them (the schema rebased by its load bias: its own addresses). */
+/* The constant data a state's pointers may name, as this process has it (the schema rebased by its load bias:
+ * its own addresses): where a conversion finds its strings. */
 static StateRoStrings* liveStrings(const StateSchema* s, StateRoSegment** segments) {
-    int32_t n = stateSchemaReadOnlyCount(s);
+    int32_t n = stateSchemaConstantCount(s);
     StateRoSegment* seg = calloc((size_t)n + 1, sizeof(*seg));
     if (seg == NULL) {
         return NULL;
     }
     for (int32_t i = 0; i < n; i++) {
-        uint64_t lo, hi, fo;
-        stateSchemaReadOnlyAt(s, i, &lo, &hi, &fo);
+        uint64_t lo, hi;
+        stateSchemaConstantAt(s, i, &lo, &hi);
         seg[i].lo = lo;
         seg[i].hi = hi;
         seg[i].bytes = (const uint8_t*)(uintptr_t)lo; /* (describesThis: in this image) */
@@ -474,7 +489,7 @@ static int fileSchema(char* why, size_t size) {
 
 int statePortableMake(const uint8_t* body, size_t size, StatePortable* out, char* why, size_t whySize) {
     memset(out, 0, sizeof(*out));
-    const StateSchema* s = ownSchema(why, whySize);
+    const StateSchema* s = statePortableSchema(why, whySize);
     if (s == NULL) {
         return 0;
     }
@@ -536,26 +551,32 @@ void statePortableWriter(const StateHeader* h, char* out, size_t size) {
     }
 }
 
-int statePortableCanLoad(const StateHeader* h, const char* path, char* why, size_t whySize) {
+int statePortableOwnSchema(uint64_t schemaHash) {
+    char err[64];
+    return statePortableSchema(err, sizeof err) != NULL && schemaHash == own.hash;
+}
+
+int statePortableCanLoad(const StateHeader* h, const StateFileImage* file, const char* path, char* why,
+                         size_t whySize) {
     char writer[64], err[300];
     statePortableWriter(h, writer, sizeof writer);
-    StatePortable p;
     if (!(h->flags & STATE_FLAG_PORTABLE)) {
         snprintf(why, whySize, "saved by %s, which this one cannot read: it was saved during a movie, a prompt or a "
                  "card access, or by a build that cannot convert", writer);
         return 0;
     }
-    if (!stateFileReadPortable(path, &p, err, sizeof err)) {
+    uint64_t hash = 0;
+    int got = file != NULL ? stateFileImagePortableHeader(file, &hash, NULL, err, sizeof err)
+                           : stateFileReadPortableHeader(path, &hash, NULL, err, sizeof err);
+    if (!got) {
         snprintf(why, whySize, "saved by %s, which this one cannot read: %s", writer, err);
         return 0;
     }
-    uint64_t hash = p.schemaHash;
-    statePortableFree(&p);
     if (!statePortableOn()) {
         snprintf(why, whySize, "saved by %s: this build has no state schema, so it cannot convert states", writer);
         return 0;
     }
-    if (ownSchema(err, sizeof err) == NULL) { /* (the log has why) */
+    if (statePortableSchema(err, sizeof err) == NULL) { /* (the log has why) */
         snprintf(why, whySize, "saved by %s: this build's state schema cannot be used, so it cannot convert states",
                  writer);
         return 0;
@@ -577,29 +598,45 @@ static void logWarnings(const char* side, const StateConvertWarning* w, int32_t 
     }
 }
 
-int statePortableConvert(const StateHeader* h, const uint8_t* body, const char* path, const uint8_t* now,
-                         size_t nowSize, StateConvertResult* out, char* why, size_t whySize) {
+int statePortableConvert(const StateHeader* h, const uint8_t* body, const StateFileImage* file, const char* path,
+                         const uint8_t* now, size_t nowSize, StateConvertResult* out, char* why, size_t whySize) {
     char writer[64], err[300];
     memset(out, 0, sizeof(*out));
-    if (!statePortableCanLoad(h, path, why, whySize)) {
+    statePortableWriter(h, writer, sizeof writer);
+    if (!(h->flags & STATE_FLAG_PORTABLE)) {
+        snprintf(why, whySize, "saved by %s, which this one cannot read: it was saved during a movie, a prompt or a "
+                 "card access, or by a build that cannot convert", writer);
         return 0;
     }
-    statePortableWriter(h, writer, sizeof writer);
-    const StateSchema* mine = ownSchema(err, sizeof err); /* (there: statePortableCanLoad) */
     uint64_t t0 = SDL_GetTicksNS();
     StatePortable p;
+    int got = file != NULL ? stateFileImagePortable(file, &p, err, sizeof err)
+                           : stateFileReadPortable(path, &p, err, sizeof err);
+    if (!got) {
+        snprintf(why, whySize, "saved by %s, which this one cannot read: %s", writer, err);
+        return 0;
+    }
+    if (!statePortableOn()) {
+        snprintf(why, whySize, "saved by %s: this build has no state schema, so it cannot convert states", writer);
+        statePortableFree(&p);
+        return 0;
+    }
+    const StateSchema* mine = statePortableSchema(err, sizeof err);
+    if (mine == NULL) {
+        snprintf(why, whySize, "saved by %s: this build's state schema cannot be used, so it cannot convert states",
+                 writer);
+        statePortableFree(&p);
+        return 0;
+    }
     uint8_t* json = NULL;
     size_t n = 0;
     StateSchema* theirs = NULL; /* at the writer's addresses: its link addresses plus the bias its header records */
     const char* notPortable = "";
-    if (!stateFileReadPortable(path, &p, err, sizeof err)) {
-        snprintf(why, whySize, "saved by %s, which this one cannot read: %s", writer, err);
-        return 0;
-    }
     const char* trust = NULL;
     Filed found;
     if (p.schemaHash == own.hash) {
         /* this build's own: from where this build has it, never the folder's copy */
+        snprintf(writer, sizeof writer, "this build");
         json = readSchema(ownPath(), &n);
         if (json == NULL || stateHash(json, n, 0) != own.hash) {
             snprintf(why, whySize, "saved by %s: this build's schema (%s) changed since it was read", writer, ownPath());

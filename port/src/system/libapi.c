@@ -450,6 +450,16 @@ void apiWorldPartSwap(void* blob) {
 void apiStateIo(XgState* s) {
     XG_STATE_VAR(s, events);
     XG_STATE_VAR(s, testMisses);
+    XG_STATE_RANGE(s, testMisses, 0, 63);
     XG_STATE_VAR(s, counters);
+    for (int i = 0; xgStateLoading(s) && i < (int)(sizeof counters / sizeof counters[0]); i++) {
+        double now = counterNow(i); /* the state's: its clock came before (savestate.c parts) */
+        XG_STATE_REAL(s, counters[i].base, now < 0 ? now : 0, now); /* (a count is never less than none: GetRCnt) */
+        XG_STATE_REAL(s, counters[i].nextIrq, 0, now + 60);
+        if (!XG_STATE_LEFT(s) && (counters[i].mode & 0x10) && counterPeriod(i) / counterRate(i) < 1e-4) {
+            xgStateStrange("counters[i].target"); /* an interrupt every few ticks: the game would do nothing else */
+            counters[i].target = 0;               /* (the whole count: 65536 ticks) */
+        }
+    }
     XG_STATE_VAR(s, critical);
 }

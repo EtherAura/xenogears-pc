@@ -97,6 +97,11 @@ static void complete(void* arg) {
     Access* a = &accesses[slot];
     Card* c = &cards[slot];
 
+    if (a->state != ACC_BUSY) {
+        /* Such a queue again: the game waits for each access it starts, so none is under way, and what `a` holds is the
+         * state's own. It would go to any sector of the player's card, or past its end. */
+        return;
+    }
     cardLog(2, "  slot %d %s %d -> %d", slot + 1, a->op == OP_INFO ? "info" : a->op == OP_READ ? "read" : "write",
          a->sector, a->result);
 
@@ -724,7 +729,10 @@ void cardStateIo(XgState* s) {
     XG_STATE_VAR(s, files);
     XG_STATE_VAR(s, search);
     XG_STATE_VAR(s, powerOnScanDone);
-    if (!xgStateLoading(s)) {
+    if (xgStateLoading(s)) {
+        instant = fast;
+    }
+    if (XG_STATE_LEFT(s)) {
         return;
     }
     int badTurn = turn != 0 && turn != 1;
@@ -733,7 +741,6 @@ void cardStateIo(XgState* s) {
         fprintf(stderr, "card: the state's card driver is not between accesses (turn %d, timeout slot %d, "
                 "search %d:%d): reset\n", turn, timeoutSlot, search.slot, search.next);
     }
-    instant = fast;
     accesses[0].state = accesses[1].state = ACC_IDLE;
     closeAll();
     timeoutSlot = -1;

@@ -40,6 +40,7 @@ void SetPolyG3(void* p);
 void SetPolyFT3(void* p);
 void AddPrims(void* ot, void* p0, void* p1);
 OTag* ClearOTag(OTag* ot, s32 n);
+void DrawOTagEnv(void* ot, DRAWENV* env);
 void SetPriority(void* p, s32 pbc, s32 pbw);
 s32 MargePrim(void* p0, void* p1);
 u16 LoadClut2(u32* clut, s32 x, s32 y);
@@ -1420,6 +1421,48 @@ static void testLibgpuClear(void) {
     expect("aligned clear fill wraps vertically", 964, 0, 0);
 }
 
+static void testDrawEnvCode(void) {
+    DRAWENV env;
+    memset(&env, 0xA5, sizeof env);
+    SetDefDrawEnv(&env, 0, 0, 320, 224);
+    PutDrawEnv(&env);
+    const uint32_t* code = gpuLastDrawEnvCode();
+    for (int i = 6; i < 15; i++) {
+        checks++;
+        if (code[i] != 0) {
+            failures++;
+            printf("FAIL drawEnvCode non-bg word %d = %08x, want 0\n", i, code[i]);
+        }
+    }
+    /* A bg clear fills words 6..8; a later non-bg PutDrawEnv on the same DRAWENV keeps them, as PS1
+     * LIBGPU's SetDrawEnv2 does (skybox battles clear isbg after the battle-start transition). */
+    env.isbg = 1;
+    PutDrawEnv(&env);
+    checks++;
+    if (code[8] != 0x00E00140u) {
+        failures++;
+        printf("FAIL drawEnvCode bg code[8] = %08x, want 00e00140\n", code[8]);
+    }
+    env.isbg = 0;
+    PutDrawEnv(&env);
+    checks++;
+    if (code[8] != 0x00E00140u) {
+        failures++;
+        printf("FAIL drawEnvCode bg->non-bg code[8] = %08x, want 00e00140\n", code[8]);
+    }
+    OTag ot;
+    ClearOTagR(&ot, 1);
+    memset(&env, 0x5A, sizeof env);
+    SetDefDrawEnv(&env, 0, 0, 320, 224);
+    DrawOTagEnv(&ot, &env);
+    checks++;
+    if (code[8] != 0) {
+        failures++;
+        printf("FAIL DrawOTagEnv non-bg code[8] = %08x, want 0\n", code[8]);
+    }
+    fullEnv();
+}
+
 static void testOffsetOverflow(void) {
     DRAWENV env;
     POLY_F4 q;
@@ -2255,6 +2298,7 @@ int main(int argc, char** argv) {
     testCopyOrdering();
     testMeasuredOrder();
     testLibgpuClear();
+    testDrawEnvCode();
     testSync();
     testWideRestore();
     testAnchorReadback();

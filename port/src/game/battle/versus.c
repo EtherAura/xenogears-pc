@@ -183,10 +183,13 @@ int pcVersusRandom(int lo, int hi, int* out) {
         return 1;
     }
     if (opDraws == 0) {
-        k = drawAt++;
-        if (k < MAX_DRAWS) {
+        s32 limit = planLen < 0 ? 0 : planLen > MAX_DRAWS ? MAX_DRAWS : planLen;
+        if (drawAt >= 0 && drawAt < MAX_DRAWS) {
+            k = drawAt++;
             drawLo[k] = lo;
             drawHi[k] = hi;
+        } else {
+            k = MAX_DRAWS;
         }
         if (planMode == PLAN_SAMPLE) {
             /* the AI's own draw (randomInRange's), kept as the plan's value */
@@ -195,14 +198,16 @@ int pcVersusRandom(int lo, int hi, int* out) {
                 plan[k] = v;
             }
         } else {
-            v = k < planLen ? plan[k] : lo;
+            v = k < limit ? plan[k] : lo;
         }
         opBase = v < lo ? lo : v > hi ? hi : v;
         v = opBase;
     } else {
-        v = lo + ((opBase - lo) + opDraws) % (hi - lo + 1);
+        u32 span = (u32)(hi - lo) + 1u;
+        u32 step = (u32)(opBase - lo) + (u32)opDraws;
+        v = lo + (s32)(span != 0 ? step % span : 0);
     }
-    opDraws++;
+    opDraws = (s32)((u32)opDraws + 1u);
     *out = v;
     return 1;
 }
@@ -787,7 +792,8 @@ static void actionLabel(u8* out, s32 entity, const sBattleScriptContext* c) {
     unsigned int targets = 0;
     out[0] = 0;
     if (!name) {
-        for (k = 0; k < outcomeCount; k++) {
+        s32 limit = outcomeCount < 0 ? 0 : outcomeCount > MAX_OUTCOMES ? MAX_OUTCOMES : outcomeCount;
+        for (k = 0; k < limit; k++) {
             int sibling;
             if (!sameTechnique(c, outcomes[k].ctx)) continue;
             sibling = moveNameIndex(entity, outcomes[k].ctx);
@@ -983,14 +989,17 @@ static s32 comEnemyPick(u8 entity) {
     monstersScriptsEntities[m] = probeVars;
     __builtin_memcpy(own, battleScriptContext, sizeof(own));
     __builtin_memset(battleScriptContext, 0, sizeof(battleScriptContext));
-    for (i = 0; i < outcomeCount; i++) {
-        if (!outcomes[i].technique && __builtin_memcmp(outcomes[i].ctx, own, sizeof(own)) == 0) {
-            return i;
+    {
+        s32 limit = outcomeCount < 0 ? 0 : outcomeCount > MAX_OUTCOMES ? MAX_OUTCOMES : outcomeCount;
+        for (i = 0; i < limit; i++) {
+            if (!outcomes[i].technique && __builtin_memcmp(outcomes[i].ctx, own, sizeof(own)) == 0) {
+                return i;
+            }
         }
-    }
-    for (i = 0; i < outcomeCount; i++) {
-        if (!outcomes[i].technique && sameAction(outcomes[i].ctx, own) && targetMask(outcomes[i].ctx) == targetMask(own)) {
-            return i;
+        for (i = 0; i < limit; i++) {
+            if (!outcomes[i].technique && sameAction(outcomes[i].ctx, own) && targetMask(outcomes[i].ctx) == targetMask(own)) {
+                return i;
+            }
         }
     }
     return -1;
@@ -2548,7 +2557,7 @@ static void promptUpdate(const u8* result) {
     s32 p;
     s32 changed = 0;
 
-    if (!shown || pcArenaPromptState(pick, ready, &players) != 1 || !(window.m10_flags & 8)) {
+    if (!shown || pcArenaPromptState(pick, ready, &players) != 1 || players < 0 || players > 2 || !(window.m10_flags & 8)) {
         return;
     }
     for (p = 0; p < players; p++) {

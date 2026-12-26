@@ -195,7 +195,7 @@ void pcGearPoseAfter(const sLoadedMechas* m) {
  * reached (shiftX/Z, whole units; engine/src/field). At k == parts without a
  * shift: the game's matrices. */
 void pcGearPoseFieldAfter(const sLoadedMechas* m, s32 shiftX, s32 shiftZ, s32 k, s32 parts) {
-    if (!fieldMode || (k >= parts && shiftX == 0 && shiftZ == 0)) return;
+    if (!fieldMode || parts <= 0 || (k >= parts && shiftX == 0 && shiftZ == 0)) return;
     build(m, slotFor(m, 0), shiftX, shiftZ, k, parts);
 }
 static s32 partAngle(s16 from, s16 to, s16* out, s32 k, s32 parts) {
@@ -217,7 +217,7 @@ static void build(const sLoadedMechas* m, s32 s, s32 shiftX, s32 shiftZ, s32 k, 
     s32 n;
     s32 tick;
 
-    if (s < 0 || b == NULL || b->mA_numBones != slots[s].n) return;
+    if (s < 0 || s >= GEAR_SLOTS || b == NULL || b->mA_numBones <= 0 || b->mA_numBones > GEAR_BONES || b->mA_numBones != slots[s].n) return;
     if (fieldMode ? slots[s].kept != frame : slots[s].saved != frame) return;
     tick = slots[s].saved == frame;
     n = slots[s].n;
@@ -283,11 +283,11 @@ s32 pcGearPoseFor(const sLoadedMechas* m) {
 }
 
 MATRIX* pcGearPoseRoot(s32 s, MATRIX* game) {
-    return s >= 0 ? &slots[s].root : game;
+    return s >= 0 && s < GEAR_SLOTS ? &slots[s].root : game;
 }
 
 MATRIX* pcGearPoseFinal(s32 s, s32 bone, MATRIX* game) {
-    return s >= 0 && bone < slots[s].n ? &slots[s].final[bone] : game;
+    return s >= 0 && s < GEAR_SLOTS && bone >= 0 && bone < slots[s].n && bone < GEAR_BONES ? &slots[s].final[bone] : game;
 }
 
 /* An attached mecha (a part on a Gear's bone): placed again from its
@@ -303,7 +303,7 @@ void pcGearPoseAttach(const sLoadedMechas* m, const sLoadedMechas* parent) {
     s32 k;
 
     if (s < 0 || slots[s].built != frame) return;
-    if (p < 0 || slots[p].built != frame || bone >= slots[p].n || m->m34_visible == 0) {
+    if (p < 0 || slots[p].built != frame || bone < 0 || bone >= slots[p].n || bone >= GEAR_BONES || m->m34_visible == 0) {
         slots[s].built = 0;
         return;
     }

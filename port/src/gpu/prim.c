@@ -301,7 +301,12 @@ TIM_IMAGE* ReadTIM(TIM_IMAGE* tim) {
 }
 
 /* Save states (system/savestate.h): where the TIM reader stands (game
- * memory). */
+ * memory). ReadTIM reads three words there (the id, the flags, a block's
+ * length), and what those say is the file's. */
 void primStateIo(XgState* s) {
     XG_STATE_VAR(s, timCursor);
+    if (timCursor != NULL && !xgStatePoints(s, timCursor, 12)) {
+        xgStateStrange("timCursor");
+        timCursor = NULL;
+    }
 }

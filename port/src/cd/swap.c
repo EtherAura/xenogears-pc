@@ -40,6 +40,7 @@
  * next request.
  */
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -359,4 +360,5 @@ void swapStateIo(XgState* s) {
     XG_STATE_VAR(s, afterStop);
     XG_STATE_VAR(s, polls);
     XG_STATE_VAR(s, pending);
+    XG_STATE_RANGE(s, polls, 0, INT_MAX / 2); /* it counts for as long as the game waits */
 }

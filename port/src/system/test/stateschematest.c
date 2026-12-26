@@ -8,6 +8,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include "../json.h"
 #include "../statecodec.h"
@@ -414,6 +418,19 @@ static void schemaChecks(void) {
         stateSchemaFree(s);
     }
 
+    {
+        /* variables whose span wraps past the last address must be refused */
+        const char* text =
+            "{\"types\": {\"20\": {\"k\": \"int\", \"size\": 4}},"
+            " \"variables\": [{\"name\": \"a\", \"addr\": -16, \"size\": 4352, \"tid\": \"20\"},"
+            " {\"name\": \"b\", \"addr\": -9, \"size\": 8, \"tid\": \"20\"}]}";
+        err[0] = '\0';
+        s = stateSchemaParseAt(text, strlen(text), 0, err, sizeof err);
+        check(s == NULL && strstr(err, "variable a") != NULL,
+              "a schema with a variable wrapping across the last address is refused");
+        stateSchemaFree(s);
+    }
+
     /* the save folder's form: "XGSCHEMA", the JSON's size, the JSON packed by statePack */
     size_t len = strlen(SCHEMA);
     uint8_t* packed = malloc(statePackBound(len) + 16);
@@ -579,8 +596,25 @@ static void functionAliasChecks(void) {
     stateSchemaFree(s);
 }
 
+/* A schema of n types, each an array of the next, down to a struct with an int. */
+static StateSchema* chainOfTypes(int n, char* err, size_t errSize) {
+    char* text = malloc((size_t)n * 64 + 256);
+    if (!text) return NULL;
+    size_t at = (size_t)sprintf(text, "{\"types\": {");
+    for (int i = 0; i < n; i++) {
+        at += (size_t)sprintf(text + at, "\"%d\": {\"k\": \"arr\", \"of\": \"%d\", \"n\": 1, \"size\": 4}, ", i, i + 1);
+    }
+    sprintf(text + at, "\"%d\": {\"k\": \"struct\", \"size\": 4, \"fields\": [{\"name\": \"m0\", \"off\": 0, \"type\": \"none\"},"
+                       " {\"name\": \"m4\", \"off\": 0, \"type\": \"x\"}]}, \"x\": {\"k\": \"int\", \"size\": 4}}}",
+            n);
+    StateSchema* s = stateSchemaParse(text, strlen(text), err, errSize);
+    free(text);
+    return s;
+}
+
 /* A type that contains itself by value (through a field or an array's element) is refused, with the type named;
- * one that holds a pointer to itself still loads, and so does a long chain of types without a cycle. */
+ * one that holds a pointer to itself still loads. Types nested by value load as deep as the converter follows
+ * them on the C stack (64), and are refused past that, however long the chain. */
 static void typeCycleChecks(void) {
     static const char* const cyclic[] = {
         "{\"types\": {\"10\": {\"k\": \"struct\", \"size\": 4, \"fields\": [{\"name\": \"m0\", \"off\": 0, \"type\": \"10\"}]}}}",
@@ -608,25 +642,16 @@ static void typeCycleChecks(void) {
     check(s != NULL, "a struct holding pointers to itself loads");
     stateSchemaFree(s);
 
-    /* a long acyclic chain: type i is an array of type i+1, the last a struct with an int and the first's element */
-    enum { CHAIN = 100000 };
-    char* text = malloc((size_t)CHAIN * 64 + 256);
-    if (!text) {
-        check(0, "memory for a long chain of types");
-        return;
-    }
-    size_t at = (size_t)sprintf(text, "{\"types\": {");
-    for (int i = 0; i < CHAIN; i++) {
-        at += (size_t)sprintf(text + at, "\"%d\": {\"k\": \"arr\", \"of\": \"%d\", \"n\": 1, \"size\": 4}, ", i, i + 1);
-    }
-    sprintf(text + at, "\"%d\": {\"k\": \"struct\", \"size\": 4, \"fields\": [{\"name\": \"m0\", \"off\": 0, \"type\": \"%d\"},"
-                       " {\"name\": \"m4\", \"off\": 0, \"type\": \"x\"}]}, \"x\": {\"k\": \"int\", \"size\": 4}}}",
-            CHAIN, CHAIN + 1);
-    s = stateSchemaParse(text, strlen(text), err, sizeof err);
-    free(text);
-    check(s != NULL, "a long chain of types without a cycle loads");
+    s = chainOfTypes(62, err, sizeof err); /* with the struct and its int: 64 */
+    check(s != NULL, "types nested 64 deep load");
     if (!s) printf("  %s\n", err);
     stateSchemaFree(s);
+    static const int deep[] = {63, 100000};
+    for (size_t i = 0; i < sizeof deep / sizeof deep[0]; i++) {
+        s = chainOfTypes(deep[i], err, sizeof err);
+        check(s == NULL && strstr(err, "nested over 64 deep") != NULL, "types nested deeper are refused");
+        stateSchemaFree(s);
+    }
 }
 
 /* A type's size or count, or a field's offset, bit or width out of range is refused before any narrowing cast,
@@ -665,15 +690,259 @@ static void typeRangeChecks(void) {
         if (s == NULL && strstr(err, bad[i].named) == NULL) printf("  err: %s\n", err);
         stateSchemaFree(s);
     }
-    /* the limits themselves still load: width 64, size and count up to the stated limit (1 GiB) */
+    /* the limits themselves still load: width 64, size and count up to the stated limit (32 MiB) */
     const char* edge = "{\"types\": {\"30\": {\"k\": \"struct\", \"size\": 8, \"fields\": [{\"name\": \"m0\", \"off\": 0,"
                        " \"type\": \"31\", \"bits\": 64, \"bit\": 0}]}, \"31\": {\"k\": \"int\", \"size\": 8},"
-                       " \"32\": {\"k\": \"arr\", \"of\": \"33\", \"n\": 1073741824, \"size\": 1073741824},"
+                       " \"32\": {\"k\": \"arr\", \"of\": \"33\", \"n\": 33554432, \"size\": 33554432},"
                        " \"33\": {\"k\": \"int\", \"size\": 1}}}";
     StateSchema* s = stateSchemaParse(edge, strlen(edge), err, sizeof err);
     check(s != NULL, "a schema at the range limits loads");
     if (!s) printf("  %s\n", err);
     stateSchemaFree(s);
+
+    const char* over = "{\"types\": {\"32\": {\"k\": \"arr\", \"of\": \"33\", \"n\": 33554433, \"size\": 33554433},"
+                       " \"33\": {\"k\": \"int\", \"size\": 1}}}";
+    s = stateSchemaParse(over, strlen(over), err, sizeof err);
+    check(s == NULL && strstr(err, "type 32") != NULL, "a type over 32 MiB is refused");
+    stateSchemaFree(s);
+}
+
+/* What a schema may make the reader keep and search: more than several times the largest schema's is refused. */
+static void sizeChecks(void) {
+    static const struct {
+        const char* key;
+        int most;
+        const char* entry; /* %d: which */
+        char open, close;
+    } lists[] = {
+        {"variables", 65536, "{\"name\": \"v%d\", \"tid\": \"x\"}", '[', ']'},
+        {"sections", 1024, "\"s%d.data\": [4096, 8192]", '{', '}'},
+        {"regions", 64, "\"r%d\": [4096, 8192]", '{', '}'},
+        {"ro", 4096, "[%d, 8192, 0]", '[', ']'},
+        {"constants", 4096, "[%d, 8192]", '[', ']'},
+        {"parts", 1024, "\"p%d\": \"system/p.c\"", '{', '}'},
+    };
+    char err[200], what[200];
+    char* text = malloc(8 << 20);
+    if (!text) {
+        check(0, "memory for a long list");
+        return;
+    }
+    for (size_t i = 0; i < sizeof lists / sizeof lists[0]; i++) {
+        for (int over = 0; over < 2; over++) {
+            size_t at = (size_t)sprintf(text, "{\"types\": {\"x\": {\"k\": \"int\", \"size\": 4}}, \"%s\": %c", lists[i].key,
+                                        lists[i].open);
+            for (int k = 0; k < lists[i].most + over; k++) {
+                if (k) text[at++] = ',';
+                at += (size_t)sprintf(text + at, lists[i].entry, k);
+            }
+            sprintf(text + at, "%c}", lists[i].close);
+            err[0] = '\0';
+            StateSchema* s = stateSchemaParse(text, strlen(text), err, sizeof err);
+            snprintf(what, sizeof what, "%d %s: %s", lists[i].most + over, lists[i].key, over ? "refused" : "loaded");
+            check(over ? s == NULL && strstr(err, lists[i].key) != NULL : s != NULL, what);
+            stateSchemaFree(s);
+        }
+    }
+    for (int over = 0; over < 2; over++) { /* a name of 4095 bytes, and one more */
+        size_t at = (size_t)sprintf(text, "{\"types\": {}, \"functions\": [{\"addr\": 4096, \"name\": \"");
+        memset(text + at, 'n', (size_t)(4095 + over));
+        strcpy(text + at + 4095 + over, "\"}]}");
+        StateSchema* s = stateSchemaParse(text, strlen(text), err, sizeof err);
+        const StFunc* f = s ? stateSchemaFuncAtAddress(s, 4096) : NULL;
+        check(over ? !s && strstr(err, "4095") != NULL : f && strlen(f->name) == 4095,
+              over ? "a longer name: the schema refused" : "a name of 4095 bytes");
+        stateSchemaFree(s);
+    }
+    size_t at = (size_t)sprintf(text, "{\"types\": {}, \"more\": [0");
+    for (int k = 1; k < 3 << 20; k++) {
+        text[at++] = ',';
+        text[at++] = '0';
+    }
+    strcpy(text + at, "]}");
+    StateSchema* s = stateSchemaParse(text, strlen(text), err, sizeof err);
+    check(s != NULL, "a text of 3 million values loads");
+    stateSchemaFree(s);
+    free(text);
+    size_t n = (5u << 20) * 2 + 8;
+    text = malloc(n + 1);
+    if (text) {
+        text[0] = '[';
+        for (size_t k = 1; k + 2 < n; k += 2) memcpy(text + k, "0,", 2);
+        strcpy(text + n - 2, "0]");
+        s = stateSchemaParse(text, strlen(text), err, sizeof err);
+        check(s == NULL && strstr(err, "too many values") != NULL, "a text of 5 million values is refused");
+        stateSchemaFree(s);
+    }
+    free(text);
+    n = (64u << 20) + 1;
+    text = malloc(n);
+    if (text) {
+        memset(text, ' ', n);
+        memcpy(text, "{}", 2);
+        s = stateSchemaParse(text, n, err, sizeof err);
+        check(s == NULL && strstr(err, "too large") != NULL, "a text of over 64 MB is refused");
+        stateSchemaFree(s);
+    }
+    free(text);
+}
+
+/* A variable or a range of addresses over 32 MiB long, wrapping around, or ending before it starts, is refused. */
+static void spanChecks(void) {
+    static const struct {
+        const char* json;
+        const char* named; /* NULL: it loads */
+    } spans[] = {
+        {"\"variables\": [{\"name\": \"v\", \"addr\": 4096, \"size\": 33554432, \"tid\": \"x\"}]", NULL},
+        {"\"variables\": [{\"name\": \"v\", \"addr\": 4096, \"size\": 33554433, \"tid\": \"x\"}]", "variable v"},
+        {"\"variables\": [{\"name\": \"v\", \"addr\": 4096, \"size\": -1, \"tid\": \"x\"}]", "variable v"},
+        {"\"sections\": {\"a.data\": [4096, 33558528]}", NULL},
+        {"\"sections\": {\"a.data\": [4096, 33558529]}", "section a.data"},
+        {"\"sections\": {\"a.data\": [4096, 4095]}", "section a.data"},
+        {"\"regions\": {\"r\": [4096, 33558528]}", NULL},
+        {"\"regions\": {\"r\": [-4096, 9223372036854775807]}", "region r"},
+        {"\"regions\": {\"r\": [4096, 0]}", "region r"},
+        {"\"ro\": [[4096, 33558528, 0]]", NULL},
+        {"\"ro\": [[4096, 33558529, 0]]", "read-only range"},
+        {"\"ro\": [[4096, 4096, 0], [4096, 4000, 0]]", "read-only range"},
+        {"\"constants\": [[4096, 33558528]]", NULL},
+        {"\"constants\": [[0, 9223372036854775807]]", "range of constants"},
+        {"\"constants\": [[4096, 4095]]", "range of constants"},
+        {"\"ro\": [[4096, 8192, 0]], \"symbols\": [[\"big\", 4096, 33554433, \"r\"]]", "symbol big"},
+    };
+    char text[400], err[200], what[500];
+    for (size_t i = 0; i < sizeof spans / sizeof spans[0]; i++) {
+        for (int moved = 0; moved < 2; moved++) { /* (an image where the system put it moves both ends) */
+            snprintf(text, sizeof text, "{\"types\": {\"x\": {\"k\": \"int\", \"size\": 4}}, %s}", spans[i].json);
+            err[0] = '\0';
+            StateSchema* s = stateSchemaParseAt(text, strlen(text), moved ? UINT64_C(0x7F0000000000) : 0, err, sizeof err);
+            snprintf(what, sizeof what, "%s: %s", spans[i].named ? "a span that is refused, by its name" : "a span of 32 MiB loads",
+                     spans[i].json);
+            check(spans[i].named ? !s && strstr(err, spans[i].named) != NULL : s != NULL, what);
+            stateSchemaFree(s);
+        }
+    }
+    /* Wrapping pcSoundArena and wrapping ro symbol at bias 0 are refused. */
+    const char* wrapArena = "{\"types\": {\"x\": {\"k\": \"int\", \"size\": 4}},"
+                            " \"variables\": [{\"name\": \"pcSoundArena\", \"addr\": -16, \"size\": 32, \"tid\": \"x\"}]}";
+    err[0] = '\0';
+    StateSchema* s = stateSchemaParseAt(wrapArena, strlen(wrapArena), 0, err, sizeof err);
+    check(s == NULL && strstr(err, "variable pcSoundArena") != NULL, "a wrapping pcSoundArena variable is refused");
+    stateSchemaFree(s);
+
+    const char* wrapSym = "{\"ro\": [[-32, -1, 0]], \"symbols\": [[\"wrap\", -8, 16, \"r\"]]}";
+    err[0] = '\0';
+    s = stateSchemaParseAt(wrapSym, strlen(wrapSym), 0, err, sizeof err);
+    check(s == NULL && strstr(err, "symbol wrap") != NULL, "a wrapping read-only symbol is refused");
+    stateSchemaFree(s);
+
+    /* A load bias that rebases a non-zero address to zero is refused. */
+    const char* rebased = "{\"types\": {\"x\": {\"k\": \"int\", \"size\": 4}},"
+                          " \"variables\": [{\"name\": \"v\", \"addr\": 4096, \"size\": 4, \"tid\": \"x\"}]}";
+    err[0] = '\0';
+    s = stateSchemaParseAt(rebased, strlen(rebased), UINT64_C(0) - 4096, err, sizeof err);
+    check(s == NULL && strstr(err, "bias") != NULL, "a bias that rebases a non-zero address to zero is refused");
+    stateSchemaFree(s);
+}
+
+/* A counted type's rule names its type and its array, or the schema is refused. A field's PS1 offset that no struct
+ * has is as none. */
+static void missingWordChecks(void) {
+    static const char types[] = "{\"types\": {\"n\": {\"k\": \"int\", \"size\": 4},"
+                                " \"t\": {\"k\": \"struct\", \"size\": 8, \"name\": \"T\", \"fields\": ["
+                                "{\"name\": \"a\", \"off\": 0, \"type\": \"n\", \"retail\": %s},"
+                                "{\"name\": \"b\", \"off\": 4, \"type\": \"n\", \"retail\": 33554432}]}}%s}";
+    static const struct {
+        const char* more;
+        int loads;
+        const char* what;
+    } rules[] = {{"", 1, "no rule"},
+                 {", \"counted\": {\"t\": {\"name\": \"T\", \"array\": \"b\", \"count\": \"a\"}}", 1, "a counted type's rule"},
+                 {", \"counted\": {\"t\": {\"name\": \"T\", \"array\": \"b\"}}", 1, "... whose count is in the array's own words"},
+                 {", \"counted\": {\"t\": {\"name\": \"T\", \"count\": \"a\"}}", 0, "a counted type's rule without its array"},
+                 {", \"counted\": {\"t\": {\"array\": \"b\", \"count\": \"a\"}}", 0, "... without its type's name"},
+                 {", \"unions\": {\"t\": {\"name\": \"T\", \"views\": [\"a\", \"b\"]}}", 1, "a union's rule"},
+                 {", \"unions\": {\"t\": {\"name\": \"T\", \"views\": [\"a\", 7]}}", 1, "... with a view that names no field: as if there were none"}};
+    char text[800], err[200];
+    for (size_t i = 0; i < sizeof rules / sizeof rules[0]; i++) {
+        snprintf(text, sizeof text, types, "0", rules[i].more);
+        StateSchema* s = stateSchemaParse(text, strlen(text), err, sizeof err);
+        check((s != NULL) == rules[i].loads, rules[i].what);
+        stateSchemaFree(s);
+    }
+    static const struct {
+        const char* retail;
+        int64_t is;
+    } offsets[] = {{"12", 12}, {"null", ST_NO_RETAIL}, {"-1", ST_NO_RETAIL}, {"33554433", ST_NO_RETAIL}, {"9223372036854775807", ST_NO_RETAIL}};
+    for (size_t i = 0; i < sizeof offsets / sizeof offsets[0]; i++) {
+        snprintf(text, sizeof text, types, offsets[i].retail, "");
+        StateSchema* s = stateSchemaParse(text, strlen(text), err, sizeof err);
+        const StType* t = s ? stateSchemaTypeAt(s, stateSchemaType(s, "t")) : NULL;
+        check(t && t->fieldCount == 2 && t->fields[0].retail == offsets[i].is && t->fields[1].retail == 1 << 25, offsets[i].retail);
+        stateSchemaFree(s);
+    }
+}
+
+static void hardeningChecks(void) {
+    char err[200];
+    /* A struct with more than 4096 fields is refused. */
+    char* big = malloc(256 << 10);
+    if (big) {
+        size_t at = (size_t)sprintf(big, "{\"types\": {\"n\": {\"k\": \"int\", \"size\": 1}, \"s\": {\"k\": \"struct\", \"size\": 4097, \"fields\": [");
+        for (int i = 0; i < 4097; i++) {
+            if (i) big[at++] = ',';
+            at += (size_t)sprintf(big + at, "{\"name\": \"f%d\", \"off\": %d, \"type\": \"n\"}", i, i);
+        }
+        strcpy(big + at, "]}}}");
+        err[0] = '\0';
+        StateSchema* s = stateSchemaParse(big, strlen(big), err, sizeof err);
+        check(s == NULL && strstr(err, "fields") != NULL, "a struct with 4097 fields is refused");
+        stateSchemaFree(s);
+        free(big);
+    }
+    /* rules.list above its cap (16384) is refused. */
+    char* rules = malloc(512 << 10);
+    if (rules) {
+        size_t at = (size_t)sprintf(rules, "{\"rules\": {\"language\": 1, \"revision\": 1, \"list\": [");
+        for (int i = 0; i < 16385; i++) {
+            if (i) rules[at++] = ',';
+            at += (size_t)sprintf(rules + at, "{}");
+        }
+        strcpy(rules + at, "]}}");
+        err[0] = '\0';
+        StateSchema* s = stateSchemaParse(rules, strlen(rules), err, sizeof err);
+        check(s == NULL && strstr(err, "rules") != NULL, "rules.list over 16384 entries is refused");
+        stateSchemaFree(s);
+        free(rules);
+    }
+#ifndef _WIN32
+    /* stateSchemaLoadAt refuses a FIFO without blocking and refuses a symlink. */
+    const char* fifo = "stateschematest.fifo";
+    unlink(fifo);
+    if (mkfifo(fifo, 0600) == 0) {
+        err[0] = '\0';
+        StateSchema* s = stateSchemaLoadAt(fifo, 0, err, sizeof err);
+        check(s == NULL && err[0] != '\0', "stateSchemaLoadAt refuses a FIFO without blocking");
+        stateSchemaFree(s);
+        unlink(fifo);
+    }
+    const char* target = "stateschematest.real.json";
+    const char* link = "stateschematest.link.json";
+    unlink(link);
+    FILE* f = fopen(target, "wb");
+    if (f) {
+        fputs("{}", f);
+        fclose(f);
+        if (symlink(target, link) == 0) {
+            err[0] = '\0';
+            StateSchema* s = stateSchemaLoadAt(link, 0, err, sizeof err);
+            check(s == NULL && err[0] != '\0', "stateSchemaLoadAt refuses a symlink");
+            stateSchemaFree(s);
+            unlink(link);
+        }
+        unlink(target);
+    }
+#endif
 }
 
 static void readOnlyRecordChecks(void) {
@@ -820,7 +1089,11 @@ int main(int argc, char** argv) {
     ruleChecks();
     functionAliasChecks();
     typeCycleChecks();
+    sizeChecks();
     typeRangeChecks();
+    spanChecks();
+    missingWordChecks();
+    hardeningChecks();
     readOnlyRecordChecks();
     if (failures == 0) {
         printf("stateschematest: all checks passed\n");

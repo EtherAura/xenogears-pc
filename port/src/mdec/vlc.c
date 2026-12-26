@@ -46,6 +46,7 @@
 /* Every SDK entry point is a safe point; weak so the tests link without it. */
 #pragma weak hwSafePoint
 #pragma weak hwBusy
+#pragma weak hwInWorld
 static inline void safePoint(void) {
     if (hwSafePoint) {
         hwSafePoint();
@@ -56,7 +57,7 @@ static inline void safePoint(void) {
 #define HALF_CYCLES 5.0    /* and per run-length halfword written */
 
 static void cpuTime(const VlcState* s, const u16* from) {
-    if (hwBusy) {
+    if (hwBusy && from != NULL && s->dst != NULL && s->dst >= from) {
         hwBusy((s->lookups * LOOKUP_CYCLES + (double)(s->dst - from) * HALF_CYCLES) / HW_CPU_HZ);
     }
 }
@@ -224,24 +225,61 @@ static uint32_t tableWord(const u16* t, uint32_t at) {
     return t[at] | (uint32_t)t[at + 1] << 16;
 }
 
-/* Shift out n bits (at most 16) and refill the window to 16 or more. */
-static inline void consume(VlcState* s, uint32_t n) {
+#define VLC_LIMIT_MAX 0x40000u /* more halfwords than any PS1 MDEC frame produces */
+
+/* Shift out n bits (at most 16) and refill the window to 16 or more. Returns 0
+ * when reading would pass srcEnd (a resumed state's memory bound). */
+static inline int consume(VlcState* s, uint32_t n, const u16* srcEnd) {
     s->bits <<= n & 31;
     s->used += n;
     if (s->used & 16) {
         s->used &= 15;
+        if (srcEnd != NULL && s->src >= srcEnd) {
+            return 0;
+        }
         s->bits |= (uint32_t)*s->src++ << s->used;
     }
+    return 1;
 }
+
+#ifndef XG_STATE_UNHELD
+/* Halfwords of game memory available from p, up to maxHalfwords. */
+static size_t vlcRoom(const void* p, size_t maxHalfwords) {
+    if (xgStateMemory(p, maxHalfwords * sizeof(u16))) {
+        return maxHalfwords;
+    }
+    if (!xgStateMemory(p, sizeof(u16))) {
+        return 0;
+    }
+    size_t lo = 1, hi = maxHalfwords;
+    while (lo + 1 < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (xgStateMemory(p, mid * sizeof(u16))) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+#endif
 
 s32 vlcDecode(VlcState* s, u32 limit, u32* bs, u32* buf, const u16* table) {
     u16* dst;
     u16* base;
+    const u16* srcEnd = NULL;
+    u16* dstEnd = NULL;
     uint32_t w0, w1;
     u16 code;
 
+    if (table == NULL) {
+        return 0;
+    }
     s->lookups = 0;
     if (bs != NULL) {
+        if (buf == NULL) {
+            return 0;
+        }
         const u16* in = (const u16*)bs;
         dst = (u16*)buf;
         dst[0] = in[0]; /* MDEC(1) command: size, 3800h */
@@ -256,8 +294,18 @@ s32 vlcDecode(VlcState* s, u32 limit, u32* bs, u32* buf, const u16* table) {
         dst += 2;
         goto block;
     }
+    if (s->src == NULL || s->dst == NULL) {
+        return 0;
+    }
     dst = s->dst;
     base = dst;
+#ifndef XG_STATE_UNHELD
+    if (XG_STATE_HAVE(xgStateMemory) && (!hwInWorld || !hwInWorld())) {
+        size_t maxDst = (limit > VLC_LIMIT_MAX ? (size_t)VLC_LIMIT_MAX : (size_t)limit) + 65;
+        srcEnd = s->src + vlcRoom(s->src, VLC_LIMIT_MAX);
+        dstEnd = dst + vlcRoom(dst, maxDst);
+    }
+#endif
     goto ac;
 
 block:
@@ -267,7 +315,12 @@ block:
         if (dc == 0x1FF) {
             goto end;
         }
-        consume(s, 10);
+        if (!consume(s, 10, srcEnd)) {
+            goto stop;
+        }
+        if (dstEnd != NULL && dst >= dstEnd) {
+            goto stop;
+        }
         *dst = (u16)(s->quant | dc);
     } else {
         if ((s->bits >> 22) == 0x3FF) {
@@ -290,10 +343,16 @@ block:
         s->used += len;
         if (s->used & 16) {
             s->used &= 15;
+            if (srcEnd != NULL && s->src >= srcEnd) {
+                goto stop;
+            }
             s->bits |= (uint32_t)*s->src++ << s->used;
         }
         s32* pred = &s->dc[s->block < 3 ? s->block - 1 : 2];
         *pred += diff;
+        if (dstEnd != NULL && dst >= dstEnd) {
+            goto stop;
+        }
         *dst = (u16)(((uint32_t)*pred << 2 & 0x3FF) | s->quant);
         if (++s->block == 7) {
             s->block = 1;
@@ -314,15 +373,22 @@ ac:
         if (w0 != 0) {
             w1 = tableWord(table, TAB_AC + idx * 4 + 2);
         } else {
-            consume(s, 8);
+            if (!consume(s, 8, srcEnd)) {
+                goto stop;
+            }
             w0 = tableWord(table, TAB_AC_LONG + (s->bits >> 23) * 2);
             w1 = 0;
         }
-        consume(s, w0 & 0xFF);
+        if (!consume(s, w0 & 0xFF, srcEnd)) {
+            goto stop;
+        }
 
         code = (u16)(w0 >> 16);
         if (code == CODE_ESCAPE) {
             goto escape;
+        }
+        if (dstEnd != NULL && dst >= dstEnd) {
+            goto stop;
         }
         *dst = code;
         if (code == CODE_EOB) {
@@ -337,6 +403,9 @@ ac:
         if (code == CODE_ESCAPE) {
             goto escape;
         }
+        if (dstEnd != NULL && dst >= dstEnd) {
+            goto stop;
+        }
         *dst = code;
         if (code == CODE_EOB) {
             dst++;
@@ -350,6 +419,9 @@ ac:
         if (code == CODE_ESCAPE) {
             goto escape;
         }
+        if (dstEnd != NULL && dst >= dstEnd) {
+            goto stop;
+        }
         *dst = code;
         if (code == CODE_EOB) {
             dst++;
@@ -360,14 +432,24 @@ ac:
 
     escape:
         /* 16 raw bits: run and level as the MDEC takes them. */
+        if (dstEnd != NULL && dst >= dstEnd) {
+            goto stop;
+        }
         *dst++ = (u16)(s->bits >> 16);
+        if (srcEnd != NULL && s->src >= srcEnd) {
+            goto stop;
+        }
         s->bits = s->bits << 16 | (uint32_t)*s->src++ << s->used;
     }
 
 end:
     for (int i = 0; i <= 64; i++) {
+        if (dstEnd != NULL && dst >= dstEnd) {
+            break;
+        }
         *dst++ = CODE_EOB;
     }
+stop:
     s->dst = dst;
     return 0;
 }
@@ -445,6 +527,39 @@ void vlcPartSwap(void* blob) {
     *p = mine;
 }
 
+static void vlcHoldState(const XgState* s, VlcState* v, const char* srcName, const char* dstName) {
+    XG_STATE_RANGE(s, v->used, 0, 15);
+    XG_STATE_RANGE(s, v->block, 0, 6);
+    if (XG_STATE_LEFT(s)) {
+        return;
+    }
+    if (v->src != NULL && (((uintptr_t)v->src & (sizeof(*v->src) - 1)) != 0 || !xgStatePoints(s, v->src, sizeof(*v->src)))) {
+        xgStateStrange(srcName);
+        v->src = NULL;
+    }
+    if (v->dst != NULL &&
+        (((uintptr_t)v->dst & (sizeof(*v->dst) - 1)) != 0 || !xgStatePoints(s, v->dst, 65 * sizeof(*v->dst)))) {
+        /* Resuming a split decode writes up to 65 EOB halfwords even on an immediate end. */
+        xgStateStrange(dstName);
+        v->dst = NULL;
+    }
+    if (v->src == NULL || v->dst == NULL) {
+        v->src = NULL;
+        v->dst = NULL;
+    }
+}
+
+static void vlcHoldLimit(const XgState* s, u32* limit, const char* name) {
+    if (XG_STATE_LEFT(s)) {
+        return;
+    }
+    /* 0xFFFFFF is DecDCTvlcSize's "no limit" sentinel; any explicit limit fits in a PS1 frame. */
+    if (*limit != 0xFFFFFF && (*limit < 4 || *limit > VLC_LIMIT_MAX)) {
+        xgStateStrange(name);
+        *limit = VLC_LIMIT_MAX;
+    }
+}
+
 /* Save states (system/savestate.h): DecDCTvlc's place in a frame it decodes
  * in pieces (src and dst point into game memory). */
 void vlcStateIo(XgState* s) {
@@ -452,4 +567,8 @@ void vlcStateIo(XgState* s) {
     XG_STATE_VAR(s, state2);
     XG_STATE_VAR(s, limit1);
     XG_STATE_VAR(s, limit2);
+    vlcHoldState(s, &state1, "state1.src", "state1.dst");
+    vlcHoldState(s, &state2, "state2.src", "state2.dst");
+    vlcHoldLimit(s, &limit1, "limit1");
+    vlcHoldLimit(s, &limit2, "limit2");
 }

@@ -66,6 +66,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -83,14 +84,19 @@ typedef struct XgState XgState;
  * port/CMakeLists.txt XG_ENGINE=both). */
 #if defined(__GNUC__) && !defined(XG_STATE_DEFINE)
 #define XG_STATE_WEAK __attribute__((weak))
+#define XG_STATE_HAVE(fn) ((fn) != NULL)
 #else
 #define XG_STATE_WEAK
+#define XG_STATE_HAVE(fn) 1
 #endif
 
 /* Whether this pass restores, or saves (a load first checks the whole state
  * in a pass that does neither: side effects belong under xgStateLoading). */
 int xgStateLoading(const XgState* s) XG_STATE_WEAK;
 int xgStateSaving(const XgState* s) XG_STATE_WEAK;
+/* Whether this loading pass restores a state converted from another build or
+ * installation (1), vs a raw same-build load or rewind (0). */
+int xgStateConverted(const XgState* s) XG_STATE_WEAK;
 /* Whether this saving pass is a rewind capture's list: its chunks are compared later, the game
  * going on, so what a module keeps aside for it stays until the list after next (xgStateIoAside).
  * A save's body has copied its bytes by the time the pass returns. */
@@ -109,6 +115,58 @@ size_t xgStateLen(XgState* s, const char* tag, size_t n) XG_STATE_WEAK;
  * queued behind the frame and lands later (1); otherwise 0: read them now. */
 int xgStateLate(XgState* s, int wide, int x, int y, int w, int h, uint16_t* dst, int pitch) XG_STATE_WEAK;
 #define XG_STATE_VAR(s, v) xgStateIo((s), #v, (void*)&(v), sizeof(v))
+
+/* What a state may say (docs/CANONICAL_STATES.md 20). A state made on another device, or a damaged file, may hold any
+ * number at all, so a part holds each one it uses as an index, a count, a size, a shift or a divisor to the range its
+ * own code keeps it in, at once after reading it: XG_STATE_RANGE(s, v, lo, hi) (0 for one outside, or lo where 0 is
+ * outside too), XG_STATE_REAL for a float or a double. A state of a game saved here is always inside: they change
+ * nothing then. They do nothing while a state is saved or checked. */
+#define XG_STATE_RANGE(s, v, lo, hi) ((v) = xgStateWithin((s), #v, (int64_t)(v), (int64_t)(lo), (int64_t)(hi)))
+#define XG_STATE_REAL(s, v, lo, hi) ((v) = xgStateReal((s), #v, (double)(v), (lo), (hi)))
+/* The state is no good: refused in the checking pass, before anything of it is in place. */
+void xgStateRefuse(XgState* s, const char* why) XG_STATE_WEAK;
+/* Whether n bytes from p are the game's own memory: a module's data, its heap, the scratchpad (xgStatePoints). */
+int xgStateMemory(const void* p, size_t n) XG_STATE_WEAK;
+
+static inline void xgStateStrange(const char* name) {
+    fprintf(stderr, "savestate: %s: the state's value is outside what this build keeps there: not taken\n", name);
+}
+
+#ifdef XG_STATE_UNHELD /* a test's control: what the parts do with numbers nothing holds (tools/test_state_parts.py) */
+#define XG_STATE_LEFT(s) 1
+#else
+#define XG_STATE_LEFT(s) (!XG_STATE_HAVE(xgStateLoading) || !xgStateLoading(s)) /* (weak: a test may link a part with xgStateIo alone) */
+#endif
+
+static inline int64_t xgStateWithin(const XgState* s, const char* name, int64_t v, int64_t lo, int64_t hi) {
+    if (XG_STATE_LEFT(s) || (v >= lo && v <= hi)) return v;
+    xgStateStrange(name);
+    return lo <= 0 && hi >= 0 ? 0 : lo;
+}
+
+static inline double xgStateReal(const XgState* s, const char* name, double v, double lo, double hi) {
+    if (XG_STATE_LEFT(s) || (v >= lo && v <= hi)) return v; /* (not a number: neither) */
+    xgStateStrange(name);
+    return lo <= 0 && hi >= 0 ? 0 : lo;
+}
+
+/* Whether the pointer p a state brought back has n bytes from there in the game's own memory: what the port goes on to
+ * read or write by it. (The guard over a state from elsewhere sees to it that p names something of the game's.) */
+static inline int xgStatePoints(const XgState* s, const void* p, size_t n) {
+    return XG_STATE_LEFT(s) || !XG_STATE_HAVE(xgStateMemory) || xgStateMemory(p, n);
+}
+
+/* xgStateLen of what can be `most` at the most: a state with more is refused. */
+static inline size_t xgStateLenMost(XgState* s, const char* tag, size_t n, size_t most) {
+    size_t v = xgStateLen(s, tag, n);
+#ifndef XG_STATE_UNHELD
+    if (v > most) {
+        if (XG_STATE_HAVE(xgStateRefuse)) xgStateRefuse(s, tag);
+        return 0;
+    }
+#endif
+    return v;
+}
 
 /* Each file's game-visible statics (savestate.c's parts[] has the order). */
 void hwStateIo(XgState* s);

@@ -40,6 +40,10 @@ extern "C" {
  * thread before a save's worker runs. */
 int statePortableOn(void);
 
+/* This build's schema, read at the first call and kept (statePortableOn was called before, on the main thread);
+ * NULL with why (none here, or not this executable's). */
+const struct StateSchema* statePortableSchema(char* why, size_t whySize);
+
 /* A slot's trailer, made from its body (on the save's worker thread,
  * stateslots.c): the converter's encoding of the body with this build's
  * schema names every string the state's pointers reach (read from this
@@ -48,26 +52,31 @@ int statePortableOn(void);
  * this build only; the note says why). */
 int statePortableMake(const uint8_t* body, size_t size, StatePortable* out, char* why, size_t whySize);
 
-/* Whether another build's state (h, in the file at path) converts here, as the
- * slot list says it: its trailer is whole, this build's schema is usable, and
- * the writer's is in the save folder, undamaged and trusted (this
- * installation filed it, or a published release's). A schema found good is
- * not read again while its file stays as it is: the list asks often.
- * statePortableConvert reads the files again and can still refuse: here the
- * body is not looked at, nor whether this build understands a newer
+/* Whether another build's state (h, in file if already read else path)
+ * converts here, as the slot list says it: its trailer header is whole, this
+ * build's schema is usable, and the writer's is in the save folder, undamaged
+ * and trusted (this installation filed it, or a published release's). A schema
+ * found good is not read again while its file stays as it is: the list asks
+ * often. statePortableConvert reads the files again and can still refuse: here
+ * the body is not looked at, nor whether this build understands a newer
  * version's schema. 0 with why (a sentence part beginning "saved by ..."). */
-int statePortableCanLoad(const StateHeader* h, const char* path, char* why, size_t whySize);
+int statePortableCanLoad(const StateHeader* h, const StateFileImage* file, const char* path, char* why,
+                         size_t whySize);
 
-/* The conversion: another build's state (h, body, from path) as this
- * build's, stackless (the game starts again at its safe point), `now` (this
- * build's running state) giving its chunks. Warnings go to the log. 0 with
- * why. */
-int statePortableConvert(const StateHeader* h, const uint8_t* body, const char* path, const uint8_t* now,
-                         size_t nowSize, StateConvertResult* out, char* why, size_t whySize);
+/* The conversion: another build's state (h, body, from file if already read
+ * else path) as this build's, stackless (the game starts again at its safe
+ * point), `now` (this build's running state) giving its chunks. Warnings go
+ * to the log. 0 with why. */
+int statePortableConvert(const StateHeader* h, const uint8_t* body, const StateFileImage* file, const char* path,
+                         const uint8_t* now, size_t nowSize, StateConvertResult* out, char* why, size_t whySize);
 
 /* How a state's writer is named in messages: "version 1.2" or "another build
  * of the port". */
 void statePortableWriter(const StateHeader* h, char* out, size_t size);
+
+/* Whether schemaHash names this build's own schema (the same build, possibly
+ * at another load address). 0 when this build has no usable schema. */
+int statePortableOwnSchema(uint64_t schemaHash);
 
 #ifdef __cplusplus
 }

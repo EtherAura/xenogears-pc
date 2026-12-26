@@ -196,8 +196,17 @@ int stateSchemaReadOnly(const StateSchema* s, uint64_t addr, uint64_t* fileOffse
 /* The file-backed read-only ranges themselves (statecanon Schema.ro, in its order): (lo, hi, file offset). */
 int32_t stateSchemaReadOnlyCount(const StateSchema* s);
 void stateSchemaReadOnlyAt(const StateSchema* s, int32_t i, uint64_t* lo, uint64_t* hi, uint64_t* fileOffset);
+/* Whether addr is constant data a state's pointer may name (the schema's "constants": what the program cannot
+ * write, and the modules' own data, where the game's strings and tables are; not the port's other data, which
+ * the read-only ranges above have too), and those ranges. A schema without them, one from before: the read-only
+ * ranges. */
+int stateSchemaConstant(const StateSchema* s, uint64_t addr);
+int32_t stateSchemaConstantCount(const StateSchema* s);
+void stateSchemaConstantAt(const StateSchema* s, int32_t i, uint64_t* lo, uint64_t* hi);
 /* Whether a symbol name is defined (statecanon sym_addr), and its first address: a symbol at 0 is found too. */
 int stateSchemaSymbolFind(const StateSchema* s, const char* name, uint64_t* addr);
+/* The symbol itself, with its size (0 where unknown: a PE's have none) and kind (nm's letter); NULL if none. */
+const StSymbol* stateSchemaSymbolNamed(const StateSchema* s, const char* name);
 /* Whether an identity has an address in this build (statecanon fn_address is not None), and which. */
 int stateSchemaFnFind(const StateSchema* s, const char* identity, uint64_t* addr);
 /* The executable the schema describes (its "exe": where statecanon reads the strings), "" if none. */
@@ -235,6 +244,10 @@ int stateSchemaSigFits(const char* want, const char* have);
 /* statecanon Schema.sigs_at: whether the code at addr fits signature want: the function there, or, for code known
  * by its symbols alone, one of its names' signatures ("symbol_sigs"). */
 int stateSchemaSigFitsAt(const StateSchema* s, uint64_t addr, const char* want);
+/* Whether a state's pointer may name the function at addr: one of the game's own, or a callback the
+ * platform layer keeps where a state holds it (the schema's "state_functions"; 1 for all of a schema
+ * without the list, one from before it). */
+int stateSchemaStateFunction(const StateSchema* s, uint64_t addr);
 /* The signature "symbol_sigs" gives a symbol's name (code known by its symbols alone); NULL if none. */
 const char* stateSchemaSymbolSig(const StateSchema* s, const char* name);
 

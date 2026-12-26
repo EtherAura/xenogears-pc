@@ -27,6 +27,11 @@ void battlePreviewEnemy(s32 id, s32 gear) {
     previewEnemyId = id;
     previewEnemyGear = gear;
 }
+/* Host-side extras sandbox marker (port/src/extras/sandbox.c, outside saved
+ * battle.bss): live battles must never run preview hooks or callbacks. */
+struct XgSandbox;
+struct XgSandbox *xgSandboxCurrent(void);
+
 static s32 previewLoading, previewOwned, previewActor, previewFull, previewAbility = -1;
 static u8 previewVisibility[32];
 static void (*previewCapture)(void *, s32, s32);
@@ -37,6 +42,8 @@ void battlePreviewCapture(void (*capture)(void *, s32, s32), void *data) {
 }
 void battlePreviewBeginFrame(void) {
     s32 i;
+    if (xgSandboxCurrent() == NULL)
+        return;
     if (previewOwned && !previewFull)
         for (i = 0; i < 32; i++)
             if (i != previewActor && battleMechas[i])
@@ -45,7 +52,9 @@ void battlePreviewBeginFrame(void) {
         previewCapture(previewCaptureData, 0, 0);
 }
 void battlePreviewEndFrame(void) {
-    if (previewCapture)
+    if (xgSandboxCurrent() == NULL)
+        return;
+    if (previewCapture && battleBssBlock.m8C50_currentRenderStruct != NULL)
         previewCapture(previewCaptureData, 1, battleBssBlock.m8C50_currentRenderStruct->m0_drawEnv.ofs[1]);
 }
 void initGraphicsForBattle(void);
@@ -67,20 +76,30 @@ extern u8 battleTickMain_var0;
 extern u16 entitiesHitInCurrentAttackBF[];
 
 s32 battlePreviewAbilityLimit(s32 value) {
+    if (xgSandboxCurrent() == NULL)
+        return value;
     if (previewOwned && previewAbility >= 0) {
-        if (previewActor >= 3)
+        if (previewActor < 0 || previewActor >= 3)
             return 0;
         return abilityAnimationTable1[battleBssBlock.m4_visualEntities[previewActor].m2_characterId];
     }
     return value;
 }
 s32 battlePreviewAbility(s32 value) {
+    if (xgSandboxCurrent() == NULL)
+        return value;
     return previewOwned && previewAbility >= 0 ? previewAbility : value;
 }
 s32 battlePreviewHide(SpriteActorCore *core) {
-    return previewOwned && !previewFull && core != battleBssBlock.m8C8C_spriteActorCores[previewActor];
+    if (xgSandboxCurrent() == NULL || !previewOwned || previewFull)
+        return 0;
+    if (previewActor < 0 || previewActor >= 11)
+        return 1;
+    return core != battleBssBlock.m8C8C_spriteActorCores[previewActor];
 }
 s32 battlePreviewLoading(void) {
+    if (xgSandboxCurrent() == NULL)
+        return 0;
     return previewLoading;
 }
 s32 battlePreviewStart(s32 character, s32 arena, s32 enemySet, s32 gear) {
@@ -331,14 +350,19 @@ s32 battlePreviewActive(void) {
 }
 
 s32 battlePreviewFrame(void) {
-    if (!previewFull)
+    if (!previewFull && previewActor >= 0 && previewActor < 32)
         setCameraVisibleEntities(1 << previewActor);
     battleRender();
     return battleBssBlock.m8C50_currentRenderStruct->m0_drawEnv.ofs[1];
 }
 
 void battlePreviewDump(void) {
-    SpriteActorCore *c = battleBssBlock.m8C8C_spriteActorCores[previewActor];
+    SpriteActorCore *c;
+    if (previewActor < 0 || previewActor >= 11)
+        return;
+    c = battleBssBlock.m8C8C_spriteActorCores[previewActor];
+    if (!c)
+        return;
     printf("battle state: actor %d pos %d %d %d step %d %d %d anim %d controller %d index %d camera %d\n",
            previewActor, c->m0_position.vx >> 16, c->m0_position.vy >> 16, c->m0_position.vz >> 16,
            c->mC_step.vx, c->mC_step.vy, c->mC_step.vz, (s8)c->mAF_animationId,

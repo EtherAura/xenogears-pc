@@ -34,6 +34,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -47,6 +48,7 @@
 #include "viewer.h"
 #include "replace.h"
 #include "export_provenance.h"
+#include "bookmark_path.h"
 #include "bookmark_source.h"
 #include "bookmark_words.h"
 
@@ -74,6 +76,7 @@ const unsigned browserLibraries = XG_REPLACE_PACK | XG_REPLACE_CELS;
 struct Blob {
     std::vector<uint8_t> data; // size + PADDING
     int size = 0;
+    int skippedBytes = 0;      // nonzero only for an entry too large to load
     std::string crumb;         // the line at the top: "04/0B8", "LZSS", "member 3"
     std::string name;          // for exports: "us1/04_0b8_lzss_m3"
     XgKind kind = XG_KIND_UNKNOWN;
@@ -126,6 +129,7 @@ struct State {
     std::string modelWhy;
     int sound = 0;
     std::vector<int16_t> pcm;
+    unsigned pcmFor = 0; // the item that supplied the samples, even after Back
     int scrollTo = -1;
     // The focused view (viewer.h): the file chosen, its tabs across the area.
     bool focused = false, focusWanted = false;
@@ -259,6 +263,7 @@ void push(Blob b) {
                  : top.kind == XG_KIND_WDS || top.kind == XG_KIND_SEDS  ? TAB_SOUND
                                                                         : TAB_INFO;
     S->sound = 0;
+    S->pcm.clear(); // Returning to the parent must not reuse its samples with this reset number.
 }
 
 void pop() {
@@ -293,16 +298,18 @@ bool openFile(int dir, int file) {
     snprintf(name, sizeof(name), "%s/%02x_%03x", discTag().c_str(), dir, file);
     int size = 0;
     uint8_t* data = nullptr;
-    if (e.size > MAX_READ) {
-        status("%s: %d bytes, too large to show whole (a movie stream?)", crumb, e.size);
-    } else if (e.size != 0) {
+    if (e.size != 0 && e.size <= MAX_READ) {
         data = xgDiscReadEntry(d, index, &size);
+        if (data == nullptr) {
+            error("%s: cannot read it from the image", crumb);
+            return false;
+        }
     }
-    if (data == nullptr && e.size != 0 && e.size <= MAX_READ) {
-        error("%s: cannot read it from the image", crumb);
-        return false;
+    Blob b = makeBlob(data != nullptr ? data : (const uint8_t*)"", size, crumb, name);
+    if (e.size > MAX_READ) {
+        b.skippedBytes = e.size;
+        status("%s: %d bytes, too large to show whole (a movie stream?)", crumb, e.size);
     }
-    Blob b = makeBlob(data != nullptr ? data : (const uint8_t*)"", data != nullptr ? size : 0, crumb, name);
     if (dir == 4 && file >= 0xB8 && file < 0xB8 + 2 * 730 && (file - 0xB8) % 2 == 0)
         b.field = (file - 0xB8) / 2;
     free(data);
@@ -385,18 +392,57 @@ std::vector<ExportSource> exportSources() {
     return {exportSource(disc(), S->selDir, S->selFile, "asset", S->stack.back().field, section, members)};
 }
 
-void exportRaw() {
+bool exportRaw() {
+    namespace fs = std::filesystem;
     const Blob& b = S->stack.back();
-    std::string path = exportPath((b.name + ".bin").c_str());
-    FILE* f = path.empty() ? nullptr : fopen(path.c_str(), "wb");
-    if (f == nullptr || fwrite(b.data.data(), 1, (size_t)b.size, f) != (size_t)b.size) {
-        error("Cannot write %s", path.c_str());
-    } else {
-        if (recordExport(path, "browser", exportSources())) status("Exported %s", path.c_str());
+    if (b.skippedBytes) {
+        error("%s: %d bytes, too large to show whole (a movie stream?)", b.crumb.c_str(), b.skippedBytes);
+        return false;
     }
-    if (f != nullptr) {
-        fclose(f);
+    std::string name = b.name + ".bin";
+    std::string path = exportPath(name.c_str());
+
+    // Keep the old BIN until its new manifest is in place. Reserve our own directory
+    // so even a partial copy on a filesystem without hard links is ours to remove.
+    auto dest = bookmarkPath(path), dir = bookmarkPath(path + ".previous"), old = dir / "bin";
+    std::error_code ec;
+    bool replacing = fs::exists(dest, ec);
+    if (path.empty() || ec || (replacing && !fs::create_directory(dir, ec))) {
+        error("Cannot write %s", path.empty() ? name.c_str() : path.c_str());
+        return false;
     }
+    if (replacing) {
+        fs::create_hard_link(dest, old, ec);
+        if (ec) fs::copy_file(dest, old, ec);
+    }
+    auto discard = [&] {
+        if (!replacing) return;
+        std::error_code ignored;
+        fs::remove(old, ignored);
+        fs::remove(dir, ignored);
+    };
+    if (ec || !xgRawWrite(path.c_str(), b.data.data(), (size_t)b.size)) {
+        error("Cannot write %s: %s", path.c_str(), ec ? ec.message().c_str() : xgWriterError());
+        discard();
+        return false;
+    }
+    ExportManifest manifest;
+    recordExport(path, "browser", exportSources(), {}, &manifest);
+    std::string why;
+    if (!manifest.write(path + ".manifest.json", why)) {
+        if (replacing) fs::rename(old, dest, ec);
+        else fs::remove(dest, ec);
+        if (ec) { // Recovery failed too. Leave the previous BIN available.
+            error("Export saved; manifest unavailable: %s", why.c_str());
+            return false;
+        }
+        discard();
+        error("Cannot write %s: %s", path.c_str(), why.c_str());
+        return false;
+    }
+    discard();
+    status("Exported %s", path.c_str());
+    return true;
 }
 
 bool exportPicture(int clut, ExportManifest* batch = nullptr) {
@@ -421,7 +467,7 @@ bool exportPicture(int clut, ExportManifest* batch = nullptr) {
 }
 
 void exportSound() {
-    if (S->pcm.empty()) {
+    if (S->stack.empty() || S->pcm.empty() || S->pcmFor != S->stack.back().id) {
         error("Play a sound first");
         return;
     }
@@ -853,6 +899,7 @@ void play(int n) {
     }
     S->pcm.resize((size_t)frames * 2);
     if (frames > 0) {
+        S->pcmFor = b.id;
         xgPreviewPlay(S->pcm.data(), frames);
         status("Sound %d: %.2f s (on an SPU of its own)", n, frames / (double)XG_PREVIEW_RATE);
     } else {
@@ -1275,7 +1322,7 @@ const char* const exportIds[] = {"raw", "png", "pngall", "wav"};
 bool exportVerb(const Args& a) {
     if (S->stack.empty()) return false;
     if (a.i() == 0) {
-        exportRaw();
+        return exportRaw();
     } else if (a.i() == 1) {
         exportPicture(S->stack.back().clut);
     } else if (a.i() == 2) {

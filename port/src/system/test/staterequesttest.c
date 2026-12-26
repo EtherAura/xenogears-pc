@@ -173,20 +173,25 @@ void presentNoticeWhy(const char* why, const char* fmt, ...) {
     presentNoticeText(fmt, why);
 }
 
-/* What a slot's load says (stateThisVersions has its own test, stateusabletest.c). */
+/* What a slot's load says and logs (stateThisVersions has its own test, stateusabletest.c). */
 static int ownVersion;
 int stateThisVersions(const StateHeader* h) {
     (void)h;
     return ownVersion;
 }
-static void checkLoadedNotice(int how, int own, const char* why) {
-    const StateHeader h = {0};
+static void checkLoadedReport(int how, int ownMoved, int own, const char* writer, int earlier, int64_t dropped,
+                              const char* why, const char* expectedLog) {
+    StateHeader h = {0};
+    snprintf(h.label, sizeof h.label, "Field 10");
+    char line[300];
     notices = 0;
     ownVersion = own;
-    loadedNotice(&h, how);
+    loadedSlotLog(line, sizeof line, 2, &h, how, ownMoved, writer, earlier, dropped);
+    loadedNotice(&h, how, ownMoved);
     CHECK(notices == 1);
     CHECK(strcmp(notice, "Loaded slot %d") == 0);
     CHECK(strcmp(reason, why) == 0);
+    CHECK(strcmp(line, expectedLog) == 0);
     notices = 0;
 }
 
@@ -1253,9 +1258,28 @@ int main(void) {
     const int saveSlot = 2, loadSlot = 3;
     checkLateRead(MODE_LIST, GVK_LATE_LIST, 0);
     checkLateRead(MODE_SAVE, GVK_LATE_BODY, 1);
-    checkLoadedNotice(LOADS_RAW, 1, "");
-    checkLoadedNotice(LOADS_CONVERTED, 1, ""); /* (converted, but no other version's) */
-    checkLoadedNotice(LOADS_CONVERTED, 0, "Converted from another version");
+    checkLoadedReport(LOADS_RAW, 0, 1, "this build", -1, 0, "", "Loaded slot 2 (Field 10)");
+    /* Case 1: same build at another address (PIE release and dev builds), plain note and plain log. */
+    checkLoadedReport(LOADS_CONVERTED, 1, 1, "this build", -1, 0, "", "Loaded slot 2 (Field 10)");
+    checkLoadedReport(LOADS_CONVERTED, 1, 0, "this build", -1, 0, "", "Loaded slot 2 (Field 10)");
+    checkLoadedReport(LOADS_CONVERTED, 1, 1, "this build", 4, 0, "",
+                      "Loaded slot 2 (Field 10), 4 s before it was saved");
+    checkLoadedReport(LOADS_CONVERTED, 1, 1, "this build", -1, 2, "",
+                      "Loaded slot 2 (Field 10): 2 values not carried (the log lists them)");
+    /* Case 2: another version keeps its notice and versioned log. */
+    checkLoadedReport(LOADS_CONVERTED, 0, 0, "version 2026.12.20.0", -1, 0, "Converted from another version",
+                      "Loaded slot 2 (Field 10), converted from version 2026.12.20.0");
+    checkLoadedReport(LOADS_CONVERTED, 0, 0, "version 2026.12.20.0", 3, 5, "Converted from another version",
+                      "Loaded slot 2 (Field 10), converted from version 2026.12.20.0, 3 s before it was saved: "
+                      "5 values not carried (the log lists them)");
+    /* Case 3: another build of the same version (and unversioned another build) keeps its converted log. */
+    checkLoadedReport(LOADS_CONVERTED, 0, 1, "another build of the port", -1, 0, "",
+                      "Loaded slot 2 (Field 10), converted from another build of the port");
+    checkLoadedReport(LOADS_CONVERTED, 0, 0, "another build of the port", -1, 0, "Converted from another version",
+                      "Loaded slot 2 (Field 10), converted from another build of the port");
+    /* Same build without this installation's MAC (e.g. another machine or relocation check). */
+    checkLoadedReport(LOADS_CONVERTED, 0, 1, "this version, not saved by this installation", -1, 0, "",
+                      "Loaded slot 2 (Field 10), converted from this version, not saved by this installation");
     CHECK(SDL_unsetenv_unsafe("XG_SLOWDOWN") == 0);
     CHECK(stateSlotsPortable());
     CHECK(!stateBusy());

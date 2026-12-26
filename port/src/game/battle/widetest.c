@@ -88,6 +88,9 @@ void portBattleWideTest(void) {
     if (!loaded) {
         parse();
     }
+    if (count < 0 || count > WIDETEST_MAX) {
+        count = 0;
+    }
     /* Nothing else without the switches: even VSync(-1) is a safe point that
      * may deliver an interrupt earlier than the PS1 build would. */
     if (count == 0 && !hudLog) {
@@ -126,9 +129,11 @@ void portBattleWideTest(void) {
             createFxCircleWarp();
         } else if (named(tests[i].name, "combo")) {
             s32 k;
-            for (k = 0; k < 3; k++) {
-                apConfigArray[k].m0_storedAP = 0x1C;
-                battleVar2->m0_entityMenus[k].m1C_isCommandEnabled[5] = 0;
+            if (battleVar2 != NULL) {
+                for (k = 0; k < 3; k++) {
+                    apConfigArray[k].m0_storedAP = 0x1C;
+                    battleVar2->m0_entityMenus[k].m1C_isCommandEnabled[5] = 0;
+                }
             }
         } else if (named(tests[i].name, "win")) {
             s32 k;

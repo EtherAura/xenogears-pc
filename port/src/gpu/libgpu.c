@@ -737,8 +737,15 @@ DRAWENV* GetDrawEnv(DRAWENV* env) {
     return env;
 }
 
+const uint32_t* gpuLastDrawEnvCode(void) {
+    return g.drawEnv.dr_env.code;
+}
+
 DRAWENV* SetDefDrawEnv(DRAWENV* env, s32 x, s32 y, s32 w, s32 h) {
     hwSafePoint();
+    /* Zero the embedded packet (the PS1's boot stack and BSS start zeroed; on the PC a stack DRAWENV
+     * with isbg=0 otherwise copies uninitialized bytes into g.drawEnv.dr_env.code[6..14]). */
+    memset(&env->dr_env, 0, sizeof(env->dr_env));
     env->clip.x = (s16)x;
     env->clip.y = (s16)y;
     env->clip.w = (s16)w;
@@ -1381,6 +1388,18 @@ void gpuStateIo(XgState* s) {
     XG_STATE_VAR(s, g.drawEnv);
     XG_STATE_VAR(s, g.dispEnv);
     XG_STATE_VAR(s, g.display);
+    /* What displayArea makes of any DISPENV, NTSC or PAL; all 0 before the first. The picture's layout divides by most
+     * of these (present.c), and the present filter multiplies destination coordinates by the display size in 32-bit
+     * integers. */
+    XG_STATE_RANGE(s, g.display.x, 0, VRAM_W - 1);
+    XG_STATE_RANGE(s, g.display.y, 0, VRAM_H - 1);
+    XG_STATE_RANGE(s, g.display.clocks, g.display.clocks != 0 ? 4 : 0, 10);
+    XG_STATE_RANGE(s, g.display.rows, g.display.clocks != 0, 2);
+    XG_STATE_RANGE(s, g.display.frameLines, g.display.clocks != 0 ? 240 : 0, 288);
+    XG_STATE_RANGE(s, g.display.w, g.display.w != 0 ? 4 : 0, 696);
+    XG_STATE_RANGE(s, g.display.h, 0, g.display.rows ? 296 * g.display.rows : 592);
+    XG_STATE_RANGE(s, g.display.tvClock, -108, 2682);
+    XG_STATE_RANGE(s, g.display.tvLine, -3, 291);
     XG_STATE_VAR(s, g.drawSyncCallback);
     XG_STATE_VAR(s, g.drawPending);
     XG_STATE_VAR(s, g.callbackScheduled);

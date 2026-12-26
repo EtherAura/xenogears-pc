@@ -140,7 +140,9 @@ static void advance(void) {
     double now = hwNow();
 
     if (outBusy && now >= outEndAt) {
-        memcpy(outDst, stage, outBytes);
+        if (outBytes > 0) {
+            memcpy(outDst, stage, outBytes);
+        }
         outBusy = 0;
         outEndAt = INFINITY;
         stageFill = 0;
@@ -206,6 +208,8 @@ static void service(void) {
     uint32_t blocks = 0;
     uint32_t terms = 0;
     double now = hwNow();
+
+    memset(mb, 0, sizeof(mb));
 
     if (!outBusy || outEndAt != INFINITY) {
         return;
@@ -340,6 +344,9 @@ static void mdecIn(const u32* addr, s32 size) {
     }
     service();
 }
+
+/* The most a DMA1 moves: 65,535 blocks of 32 words. */
+#define OUT_MOST (0xFFFFu * 32 * 4)
 
 static void mdecOut(u32* addr, s32 size) {
     waitWhile(outSyncBusy, "MDEC_out_sync");
@@ -603,7 +610,25 @@ void pressStateIo(XgState* s) {
     XG_STATE_VAR(s, generation);
     XG_STATE_VAR(s, inAddr);
     XG_STATE_VAR(s, outAddr);
-    u32 fill = (u32)xgStateLen(s, "stageFill", stageFill);
+    XG_STATE_RANGE(s, outBytes, 0, OUT_MOST);
+    XG_STATE_RANGE(s, spillLen, 0, sizeof(spill));
+    XG_STATE_RANGE(s, spillPos, 0, spillLen);
+    if (!XG_STATE_LEFT(s)) {
+        double now = hwNow();
+        double hi = now >= 0.0 && now <= 1e9 ? now + 60.0 : 60.0;
+        XG_STATE_REAL(s, decodeAt, 0.0, hi);
+        if (cmdEndAt != INFINITY) {
+            XG_STATE_REAL(s, cmdEndAt, 0.0, hi);
+        }
+        if (outEndAt != INFINITY) {
+            XG_STATE_REAL(s, outEndAt, 0.0, hi);
+        }
+    }
+    if (outBusy && !xgStatePoints(s, outDst, outBytes)) {
+        xgStateStrange("outDst"); /* the running DMA1 would write there */
+        outBusy = 0;
+    }
+    u32 fill = (u32)xgStateLenMost(s, "stageFill", stageFill, OUT_MOST);
     if (xgStateLoading(s)) {
         u32 need = fill > outBytes ? fill : outBytes;
         if (need > stageCap) {
@@ -614,7 +639,18 @@ void pressStateIo(XgState* s) {
             }
             stageCap = need;
         }
-        stageFill = fill;
     }
     xgStateIo(s, "stage", stage, fill);
+    if (xgStateLoading(s)) {
+        if (!XG_STATE_LEFT(s) && stage != NULL && outBytes > fill) {
+            memset(stage + fill, 0, outBytes - fill);
+        }
+        stageFill = fill;
+        XG_STATE_RANGE(s, stageFill, 0, outBytes);
+        if (!XG_STATE_LEFT(s) && outBusy && outEndAt != INFINITY && stageFill < outBytes) {
+            xgStateStrange("outEndAt"); /* completion time is only set once the whole transfer is staged */
+            outBusy = 0;
+            outEndAt = INFINITY;
+        }
+    }
 }

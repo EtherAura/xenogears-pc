@@ -30,6 +30,13 @@ void etcSoftReset(void);      /* LIBETC's state as the PS1's cleared BSS leaves 
 /* libapi.c: release the events left open by the previous boot. */
 void apiSoftReset(void);
 
+/* memory.c: the overlays as the PS1 loads them (retailmem.c). */
+int portGameMode(void);       /* the mode bootGame started last (kernel.c's numbers), -1 before the first */
+int portModuleLoaded(int i);  /* the i-th overlay loaded since the mode started, the latest first: its place in
+                               * portModules; -1 past the mode's own, the last */
+uint32_t portModuleChanges(void); /* raised by every overlay load and mode start */
+void memorySoftReset(void);   /* forget the last mode and overlays on a soft reset (reset.c) */
+
 /* reset.c: the soft reset (startKernel unwinds to main(), which calls this). */
 void portSoftReset(void);
 

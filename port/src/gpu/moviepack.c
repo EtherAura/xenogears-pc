@@ -27,6 +27,7 @@
 #include "moviepack.h"
 
 #include <SDL3/SDL.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -759,6 +760,7 @@ void moviePackStateIo(XgState* s) {
     XG_STATE_VAR(s, disc);
     XG_STATE_VAR(s, stream);
     XG_STATE_VAR(s, want);
+    XG_STATE_RANGE(s, want, 0, INT_MAX / 2); /* a movie's frames count from 1; the readers look ahead of it */
     if (!xgStateLoading(s)) {
         return;
     }

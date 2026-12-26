@@ -22,8 +22,13 @@
  *      release.txt is found to name that version and this copy's kind, and the
  *      running executable is found in it; setup: nothing;
  *      Android: the APK, as it is (XgActivity installs it);
- *   4. finishing (the game's thread): each installed file renamed to
- *      <name>.old, each .new to its name; a failure puts every one back and
+ *   4. finishing (the game's thread): wait for the install thread and check
+ *      the manifest date again. If another check has saved a newer date,
+ *      discard the download and staged files. Otherwise, for a tarball or
+ *      zip, each installed file renamed to
+ *      <name>.old, each .new to its name. The copy's release.txt is copied
+ *      aside (also on undo and recovery) and replaced in one rename, so a
+ *      restart can always find the root. A failure puts every one back and
  *      nothing has changed, or, when one cannot be put back (another program
  *      holds it), leaves the old or the new file under each name where it can,
  *      and the next start finishes the install. Then the game quits and starts
@@ -38,6 +43,15 @@
  *      failure comes back as a corner note (XgActivity.updateInstallState);
  *   5. at the next start (updateInstallCleanup): the .old files and the
  *      download deleted.
+ *
+ * On POSIX, where supported, steps 1-4 hold an exclusive lock on the download
+ * folder from before reading the list, including while READY. The install
+ * thread releases it on failure or cancellation. After joining that thread,
+ * the game releases it when giving up the install or completing the swap
+ * (including any undo), before restarting. Android keeps it until refusal
+ * or process exit. Step 5 takes the same lock for the whole cleanup. If
+ * another copy holds the lock, an install fails with a reason to retry and
+ * cleanup skips live work, both without waiting. A crash drops the lock.
  *
  * Steps 1-3 run on a thread of their own, F1 > System > Updates showing their
  * progress; the player can cancel them, and nothing installed has changed
@@ -75,7 +89,7 @@ typedef struct {
     int keyCount;
     long long seen;       /* the newest manifest date this copy has read (updateSeenDate): an older one is refused */
     void (*hashed)(const char* path); /* the tests': called once the download at path is hashed, before its use */
-    int (*move)(const char* from, const char* to); /* the tests': step 4's renames and their undo, 1 when it
+    int (*move)(const char* from, const char* to); /* the tests': swap, undo and recovery renames, 1 when it
                                                     * moved; NULL: SDL_RenamePath */
 } UpdateInstallPlace;
 
@@ -93,7 +107,7 @@ typedef struct {
     UpdateInstallStage stage;
     uint64_t done, total; /* the download's bytes */
     char version[16];     /* the release being installed */
-    long long date;       /* its manifest's date= (update_manifest_date keeps it once READY) */
+    long long date;       /* date the vblank may save (0 if undated or trusted only by the test build's fixture key) */
     char why[256];
 } UpdateInstallStatus;
 
@@ -111,7 +125,7 @@ void updateInstallCancel(void);
  * waited for where the fetcher can stop (updateFetchAbort), else left to the process's end. An install that has
  * finished is left as it is. */
 void updateInstallShutdown(void);
-/* The progress now (from any thread's point of view, the game's). */
+/* On the game's thread: the progress now. READY or FAILED waits for the install thread to end. */
 UpdateInstallStatus updateInstallStatus(void);
 /* Step 4, while READY: 1 when the files are in place (then updateInstallRestart), 0 with why when not:
  * nothing changed, or a file could not be put back and the next start finishes the install (the log
@@ -135,15 +149,19 @@ typedef struct {
 /* said: what follows "failed:" in XgActivity.updateInstallState, either "developer-verification:<reason>" or
  * Android's own words. Used on Android only (updateInstallVBlank), built everywhere for the tests. */
 void updateInstallRefusal(const char* said, UpdateInstallRefusal* r);
-/* The game's vblank (gpu/libgpu.c): an install updateInstallStart began and that is READY is
- * finished and the game restarted (outside the menu's frame: the quit shuts the menu down); when
- * that fails, a corner note says why, the stage becomes FAILED with it (the menu offers the install
- * again) and the game goes on. Files in place whose new executable could not be started stay READY:
- * they are installed, and the note says to start the game again. */
+/* The game's vblank (gpu/libgpu.c): once READY, take a last look for a cancel and wait for the
+ * install thread. Stop before any swap or handoff if cancelled or if the manifest's date is now
+ * older than updateSeenDate() (an undated one is older than any dated one). Otherwise finish and
+ * restart outside the menu's frame (the quit shuts the menu down). A failure sets FAILED with why
+ * so the menu offers the install again. A corner note says why unless cancelled. Files in place
+ * whose new executable could not be started stay READY: they are installed, and the note says to
+ * start the game again. */
 void updateInstallVBlank(void);
 
-/* The steps themselves, blocking, for the tests (and the thread): 1-3 with place, the status kept in st;
- * 4 and 5 on the files update/files.txt in place->downloads lists. */
+/* The steps themselves, called serially by the tests (and prepare by the install thread): 1-3 with place,
+ * the status kept in st; 4 and 5 on the files update/files.txt in place->downloads lists. A tarball or zip
+ * refuses to prepare an update while that list names another copy's folder. Tidy after prepare imitates a
+ * restart, reusing and then releasing this process's lock. */
 int updateInstallPrepare(const UpdateInstallPlace* place, UpdateInstallStatus* st);
 int updateInstallSwap(const UpdateInstallPlace* place, char* why, size_t whySize);
 void updateInstallTidy(const UpdateInstallPlace* place);

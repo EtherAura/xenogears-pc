@@ -33,6 +33,7 @@
 extern "C" {
 #include "disc.h"
 #include "tables.h"
+#include "writers.h"
 }
 
 namespace {
@@ -363,31 +364,47 @@ void compareWith(const std::string& path) {
 
 // ---- export -------------------------------------------------------------------------------------
 
-bool exportPage(int page) {
+bool exportPage(int page, bool announce = true) {
     const Table& t = page == P_COMPARE ? S->tables[P_COMPARE] : table(page);
     std::string region = S->region.empty() ? std::string("disc") : S->region;
     for (char& c : region) {
         c = (char)tolower((unsigned char)c);
     }
     std::string path = exportPath(fmt("%s1/tables/%s.tsv", region.c_str(), pages[page].id).c_str());
-    FILE* f = path.empty() ? nullptr : fopen(path.c_str(), "wb");
-    if (f == nullptr) {
-        error("Cannot write %s", path.empty() ? pages[page].id : path.c_str());
+    if (path.empty()) {
+        error("Cannot write %s", pages[page].id);
         return false;
     }
-    for (size_t i = 0; i < t.head.size(); i++) {
-        fprintf(f, "%s%s", i ? "\t" : "", l10nPlain(t.head[i].c_str())); // in English, as the rows are
-    }
-    fprintf(f, "\n");
-    for (const Row& r : t.rows) {
-        for (size_t i = 0; i < r.size(); i++) {
-            fprintf(f, "%s%s", i ? "\t" : "", r[i].c_str());
+    std::string tsv;
+    auto appendRow = [&](const Row& row, bool header) {
+        for (size_t i = 0; i < row.size(); i++) {
+            if (i) tsv += '\t';
+            const char* cell = row[i].c_str();
+            tsv += header ? l10nPlain(cell) : cell;
         }
-        fprintf(f, "\n");
+        tsv += '\n';
+    };
+    appendRow(t.head, true); // in English, as the rows are
+    for (const Row& row : t.rows) {
+        appendRow(row, false);
     }
-    fclose(f);
-    status("Exported %s", path.c_str());
+    if (!xgRawWrite(path.c_str(), tsv.data(), tsv.size())) {
+        error("Cannot write %s: %s", path.c_str(), xgWriterError());
+        return false;
+    }
+    if (announce) status("Exported %s", path.c_str());
     return true;
+}
+
+bool exportAll() {
+    bool ok = true;
+    for (int p = 0; p < P_COUNT; p++) {
+        if (p == P_COMPARE && S->tables[P_COMPARE].rows.empty()) continue;
+        // A later success would replace the error in the viewer's message area.
+        if (!exportPage(p, false)) ok = false;
+    }
+    if (ok) status("Exported every table to %s", exportDir());
+    return ok;
 }
 
 // ---- drawing --------------------------------------------------------------------------------------
@@ -486,17 +503,8 @@ void pagesPane(ImVec2 min, ImVec2 max) {
                 sound(2);
             }
         }
-        if (ImGui::Button(tr("Export all"))) {
-            bool ok = true;
-            for (int p = 0; p < P_COUNT; p++) {
-                if (p != P_COMPARE || !S->tables[P_COMPARE].rows.empty()) {
-                    ok = exportPage(p) && ok;
-                }
-            }
-            if (ok) {
-                status("Exported every table to %s", exportDir());
-                sound(2);
-            }
+        if (ImGui::Button(tr("Export all")) && exportAll()) {
+            sound(2);
         }
         if (ImGui::Button(tr("Export folder"))) {
             openExportDir();
@@ -709,12 +717,7 @@ bool selectVerb(const Args& a) {
 
 bool exportVerb(const Args& a) {
     if (strcmp(a.text, "all") == 0) {
-        for (int p = 0; p < P_COUNT; p++) {
-            if (p != P_COMPARE || !S->tables[P_COMPARE].rows.empty()) {
-                exportPage(p);
-            }
-        }
-        return true;
+        return exportAll();
     }
     int p = pageByName(a.text);
     return p >= 0 && exportPage(p);

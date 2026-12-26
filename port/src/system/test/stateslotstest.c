@@ -344,6 +344,15 @@ static void checkExactSlotNotice(int slot, const char* path, int sameBuild) {
     stateSelectSlot(previous);
     usablePath = NULL;
     CHECK(SDL_RemovePath(path));
+
+    /* A crafted moment with moment.vblank < safe.vblank must clamp earlier to 0, never underflow. */
+    moment.vblank = safe.vblank - 60;
+    CHECK(stateFileWriteExact(path, &safe, NULL, body, &trailer, &moment, body, why, sizeof why));
+    usablePath = path;
+    CHECK(stateSlotInfo(slot, &info) == 1 && info.earlier == 0);
+    stateInfoFree(&info);
+    usablePath = NULL;
+    CHECK(SDL_RemovePath(path));
 }
 
 static void checkSlotMetadata(const char* slotA, const char* slotB, const char* keptB) {
@@ -701,6 +710,7 @@ int main(void) {
     char slotC[100], newC[120], keptC[120], slotD[100], newD[120], keptD[120];
     char slotE[100], newE[120], keptE[120], slotF[100], newF[120], keptF[120];
     char slotG[100], newG[120], keptG[120], slotH[100], newH[120], keptH[120];
+    char slotI[100], newI[120], keptI[120];
     char exactNoBody[120], exactNoCapture[120];
     snprintf(dir, sizeof dir, "xg-stateslotstest-%llu", (unsigned long long)SDL_GetTicksNS());
     snprintf(exactNoBody, sizeof exactNoBody, "%s/exact-no-body.xgs", dir);
@@ -716,13 +726,15 @@ int main(void) {
     size_t junkSlotESize = 0;
     void* originalG = NULL;
     void* portableBytes = NULL;
+    void* originalI = NULL;
+    void* untrustedI = NULL;
     if (SDL_setenv_unsafe("XG_STATE_DIR", dir, 1) != 0 ||
         SDL_setenv_unsafe("XG_STATE_KEY", key, 1) != 0 ||
         !stateSlotPath(1, slotA, sizeof slotA) || !stateSlotPath(2, slotB, sizeof slotB) ||
         !stateSlotPath(3, slotC, sizeof slotC) || !stateSlotPath(4, slotD, sizeof slotD) ||
         !stateSlotPath(5, slotE, sizeof slotE) || !stateSlotPath(6, slotF, sizeof slotF) ||
         !stateSlotPath(7, slotG, sizeof slotG) || !stateSlotPath(8, slotH, sizeof slotH) ||
-        !stateSlotPath(STATE_UNDO, undo, sizeof undo)) {
+        !stateSlotPath(9, slotI, sizeof slotI) || !stateSlotPath(STATE_UNDO, undo, sizeof undo)) {
         CHECK(0 && "configure test directory");
         CHECK(SDL_RemovePath(dir));
         return 1;
@@ -756,22 +768,37 @@ int main(void) {
     snprintf(keptG, sizeof keptG, "%s/slot7.replaced.xgs", dir);
     snprintf(newH, sizeof newH, "%s.new", slotH);
     snprintf(keptH, sizeof keptH, "%s/slot8.replaced.xgs", dir);
+    snprintf(newI, sizeof newI, "%s.new", slotI);
+    snprintf(keptI, sizeof keptI, "%s/slot9.replaced.xgs", dir);
 
     uint8_t oldA[BODY_SIZE] = {1}, oldB[BODY_SIZE] = {2};
     uint8_t nextA[BODY_SIZE] = {3}, nextB[BODY_SIZE] = {4};
     uint8_t oldC[BODY_SIZE] = {5}, nextC[BODY_SIZE] = {6}, nextD[BODY_SIZE] = {7};
     uint8_t oldE[BODY_SIZE] = {8}, oldF[BODY_SIZE] = {9}, nextF[BODY_SIZE] = {10}, keptOldF[BODY_SIZE] = {11};
     uint8_t oldG[BODY_SIZE] = {12}, oldH[BODY_SIZE] = {13}, nextPortable[BODY_SIZE] = {14};
+    uint8_t oldI[BODY_SIZE] = {15}, nextI[BODY_SIZE] = {16};
     if (!writeSave(slotA, oldA, "old A") || !writeSave(newA, nextA, "new A") ||
         !writeSave(slotB, oldB, "old B") || !writeSave(newB, nextB, "new B") ||
         !writeSave(keptC, oldC, "old C") || !writeSave(newC, nextC, "new C") ||
         !writeSave(slotE, oldE, "old E") ||
         !writeSave(slotF, oldF, "old F") || !writeSave(newF, nextF, "new F") ||
         !writeSave(keptF, keptOldF, "older F") ||
-        !writeSave(slotG, oldG, "old G") || !writeSave(slotH, oldH, "old H")) {
+        !writeSave(slotG, oldG, "old G") || !writeSave(slotH, oldH, "old H") ||
+        !writeSave(slotI, oldI, "old I") || !writeSave(newI, nextI, "new I")) {
         failures++;
         goto cleanup;
     }
+    /* Slot I: a valid-format .new whose MAC tag is tampered (untrusted) must NOT be promoted over slot 9. */
+    size_t originalISize = 0, untrustedISize = 0;
+    originalI = SDL_LoadFile(slotI, &originalISize);
+    untrustedI = SDL_LoadFile(newI, &untrustedISize);
+    if (originalI == NULL || untrustedI == NULL || untrustedISize < 256 + 56) {
+        CHECK(0 && "load slot I fixtures");
+        goto cleanup;
+    }
+    ((uint8_t*)untrustedI)[256 + 16] ^= 0xFF; /* flip first byte of the XGMAC tag (no thumbnail, so MAC is at 256) */
+    CHECK(SDL_SaveFile(newI, untrustedI, untrustedISize));
+    CHECK(!stateFileTrusted(newI));
     size_t originalSize, stagedSize;
     original = SDL_LoadFile(slotB, &originalSize);
     staged = SDL_LoadFile(newB, &stagedSize);
@@ -851,8 +878,11 @@ int main(void) {
     statePortableFree(&trailer);
     CHECK(bodyIs(keptH, oldH));
     CHECK(!SDL_GetPathInfo(newH, NULL));
-    /* Clear these slots, including any unexpected kept G, before the undo checks below. */
-    const char* recovered[] = {slotE, newE, slotF, keptF, slotG, newG, keptG, slotH, keptH};
+    CHECK(fileIs(slotI, originalI, originalISize));
+    CHECK(fileIs(newI, untrustedI, untrustedISize));
+    CHECK(!SDL_GetPathInfo(keptI, NULL));
+    /* Clear these slots, including any unexpected kept G or I, before the undo checks below. */
+    const char* recovered[] = {slotE, newE, slotF, keptF, slotG, newG, keptG, slotH, keptH, slotI, newI, keptI};
     for (size_t i = 0; i < sizeof recovered / sizeof recovered[0]; i++) {
         CHECK(SDL_RemovePath(recovered[i]));
     }
@@ -882,6 +912,8 @@ int main(void) {
     checkSlotMetadata(slotA, slotB, keptB);
 
 cleanup:
+    SDL_free(untrustedI);
+    SDL_free(originalI);
     SDL_free(portableBytes);
     SDL_free(originalG);
     SDL_free(junkSlotE);
@@ -889,7 +921,8 @@ cleanup:
     SDL_free(original);
     const char* files[] = {slotA, newA, keptA, asideA, slotB, newB, keptB, asideB, slotC, newC, keptC,
                            slotD, newD, keptD, slotE, newE, keptE, slotF, newF, keptF, slotG, newG, keptG,
-                           slotH, newH, keptH, partA, partB, partUndo, undo, key, exactNoBody, exactNoCapture};
+                           slotH, newH, keptH, slotI, newI, keptI, partA, partB, partUndo, undo, key,
+                           exactNoBody, exactNoCapture};
     for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
         if (SDL_GetPathInfo(files[i], NULL)) {
             CHECK(SDL_RemovePath(files[i]));

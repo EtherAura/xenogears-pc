@@ -1966,6 +1966,16 @@ void padStateIo(XgState* s) {
     XG_STATE_VAR(s, actuator);
     XG_STATE_VAR(s, padStarted);
     if (xgStateLoading(s)) {
+        for (int i = 0; i < 2; i++) { /* (4 bytes are a pad's answer, 3 what the motors are set by: rumble.c) */
+            if (padBuffer[i] != NULL && !xgStatePoints(s, padBuffer[i], 4)) {
+                xgStateStrange("padBuffer");
+                padBuffer[i] = NULL;
+            }
+            if (actuator[i] != NULL && !xgStatePoints(s, actuator[i], 3)) {
+                xgStateStrange("actuator");
+                actuator[i] = NULL;
+            }
+        }
 #if XG_ENGINE_ENHANCED
         pcFirstPersonEnd();
 #endif

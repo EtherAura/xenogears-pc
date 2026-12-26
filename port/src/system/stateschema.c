@@ -5,6 +5,9 @@
  * reference decide alike.
  */
 
+#ifndef _WIN32
+#define _GNU_SOURCE 1 /* O_CLOEXEC, O_NOFOLLOW (fcntl.h) */
+#endif
 #include "stateschema.h"
 
 #include <stdarg.h>
@@ -12,10 +15,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef _WIN32
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 #include "json.h"
 #include "statecodec.h"
 
 /* ---- an arena for the strings and arrays -------------------------------------------------------- */
+
+/* Total memory one schema's arena may claim: far above any real schema (~10 MB). */
+#define ST_MAX_ARENA ((size_t)128u << 20)
 
 typedef struct Chunk {
     struct Chunk* next;
@@ -23,15 +36,22 @@ typedef struct Chunk {
     char data[];
 } Chunk;
 
-static void* arenaAlloc(Chunk** arena, size_t n) {
+static void* arenaAlloc(Chunk** arena, size_t* arenaBytes, size_t n) {
+    if (n > ST_MAX_ARENA - 15) {
+        return NULL;
+    }
     n = (n + 15) & ~(size_t)15;
     Chunk* c = *arena;
     if (!c || c->used + n > c->size) {
         size_t size = n > (1u << 20) ? n : (1u << 20);
+        if (size > ST_MAX_ARENA || size > ST_MAX_ARENA - *arenaBytes) {
+            return NULL;
+        }
         Chunk* fresh = malloc(sizeof *fresh + size);
         if (!fresh) {
             return NULL;
         }
+        *arenaBytes += size;
         fresh->next = c;
         fresh->used = 0;
         fresh->size = size;
@@ -44,14 +64,8 @@ static void* arenaAlloc(Chunk** arena, size_t n) {
     return p;
 }
 
-static const char* arenaString(Chunk** arena, const char* s) {
-    size_t n = strlen(s) + 1;
-    char* p = arenaAlloc(arena, n);
-    if (p) {
-        memcpy(p, s, n);
-    }
-    return p;
-}
+/* As long as a schema's names may be (the longest today is under 700 bytes): each is hashed at every lookup. */
+#define ST_MAX_NAME 4096
 
 /* ---- maps: strings or integers to an index ------------------------------------------------------ */
 
@@ -63,19 +77,30 @@ typedef struct {
     uint32_t used;
 } Map;
 
-static uint64_t hashString(const char* s) {
-    uint64_t h = 1469598103934665603ull;
+static uint64_t mix(uint64_t k) {
+    k ^= k >> 33;
+    k *= 0xff51afd7ed558ccdull;
+    k ^= k >> 33;
+    return k;
+}
+
+/* Where a key's search starts depends on where the map is in memory too, which nobody who writes a schema knows:
+ * none can be made whose keys all start in one place (each lookup would then walk them all). */
+static uint64_t mapSalt(const Map* m) { return mix((uint64_t)(uintptr_t)m); }
+
+static uint32_t mapStart(const Map* m, uint64_t key, uint32_t cap) {
+    return (uint32_t)mix(key ^ mapSalt(m)) & (cap - 1);
+}
+
+static uint64_t hashOn(uint64_t h, const char* s) {
     for (; *s; s++) {
         h = (h ^ (uint8_t)*s) * 1099511628211ull;
     }
     return h;
 }
 
-static uint64_t mix(uint64_t k) {
-    k ^= k >> 33;
-    k *= 0xff51afd7ed558ccdull;
-    k ^= k >> 33;
-    return k;
+static uint64_t hashString(const Map* m, const char* s) {
+    return hashOn(1469598103934665603ull ^ mapSalt(m), s);
 }
 
 static int mapGrow(Map* m, int strings) {
@@ -96,7 +121,7 @@ static int mapGrow(Map* m, int strings) {
         if (m->values[i] == ST_NONE) {
             continue;
         }
-        uint32_t j = (uint32_t)mix(m->keys[i]) & (cap - 1);
+        uint32_t j = mapStart(m, m->keys[i], cap);
         while (values[j] != ST_NONE) {
             j = (j + 1) & (cap - 1);
         }
@@ -118,7 +143,7 @@ static int mapGrow(Map* m, int strings) {
 
 /* The slot of key (empty or holding it). */
 static uint32_t mapSlot(const Map* m, uint64_t key, const char* name) {
-    uint32_t j = (uint32_t)mix(key) & (m->cap - 1);
+    uint32_t j = mapStart(m, key, m->cap);
     while (m->values[j] != ST_NONE) {
         if (m->keys[j] == key && (!name || strcmp(m->names[j], name) == 0)) {
             break;
@@ -155,11 +180,25 @@ static int32_t mapGet(const Map* m, uint64_t key, const char* name) {
 }
 
 static int putName(Map* m, const char* name, int32_t value, int overwrite) {
-    return mapPut(m, hashString(name), name, value, overwrite);
+    return mapPut(m, hashString(m, name), name, value, overwrite);
 }
 
 static int32_t getName(const Map* m, const char* name) {
-    return mapGet(m, hashString(name), name);
+    return mapGet(m, hashString(m, name), name);
+}
+
+/* The value of the key "a\nb" of a map of strings. (No key is made for it: a lookup that ran out of memory would
+ * say there is none.) */
+static int32_t getPair(const Map* m, const char* a, const char* b) {
+    uint64_t key = hashOn(hashOn(hashString(m, a), "\n"), b);
+    size_t n = strlen(a);
+    for (uint32_t j = m->cap ? mapStart(m, key, m->cap) : 0; m->cap && m->values[j] != ST_NONE; j = (j + 1) & (m->cap - 1)) {
+        if (m->keys[j] == key && strncmp(m->names[j], a, n) == 0 && m->names[j][n] == '\n' &&
+            strcmp(m->names[j] + n + 1, b) == 0) {
+            return m->values[j];
+        }
+    }
+    return ST_NONE;
 }
 
 static void mapFree(Map* m) {
@@ -179,7 +218,10 @@ typedef struct {
 
 struct StateSchema {
     Chunk* arena;
+    size_t arenaBytes;
     uint64_t bias;    /* added to every address the JSON gives (stateSchemaParseAt) */
+    int badBias;      /* bias moved a non-zero link address to 0 */
+    int lost;         /* a string of it could not be kept (keepString) */
     const char* version;
     int portable;            /* whether states may convert to or from this build ("portable"; absent: 1) */
     const char* portableWhy; /* why not ("portable_why"), "" otherwise */
@@ -191,6 +233,7 @@ struct StateSchema {
     Map typeNames;    /* type_names: name -> type */
     const char** tidName; /* per type: statecanon tid_name, NULL if none */
     StVar* vars;
+    uint64_t* varReach; /* the furthest address a variable up to each one holds: how far back one can hold an address */
     int32_t varCount;
     Map varById, varByName, varPlatform; /* the last keyed by "file\nname" */
     StRange* scratch;
@@ -239,6 +282,10 @@ struct StateSchema {
     int64_t signatures; /* the format of its "sig"s (ST_SIG_FORMAT), 0: a schema from before them */
     const char** symbolSigs; /* "symbol_sigs": the signatures of code known by its symbols alone */
     Map symbolSigByName;
+    uint64_t* stateFns; /* "state_functions", sorted: the functions a state's pointers may name; NULL: any */
+    int32_t stateFnCount;
+    uint64_t (*constants)[2]; /* "constants": the constant data they may name (lo, hi); NULL: ro's */
+    int32_t constantCount;
 };
 
 #define FN_AMBIGUOUS (-2)
@@ -259,9 +306,31 @@ static int64_t intOr(const JsonDoc* d, JsonRef obj, const char* key, int64_t non
     return t == JSON_INT || t == JSON_REAL ? jsonInt(d, r) : none;
 }
 
-static const char* stringOr(Chunk** arena, const JsonDoc* d, JsonRef obj, const char* key) {
+/* Add the load bias to a link address; moving a non-zero address to 0 is refused in spansFit. */
+static uint64_t rebaseAddr(StateSchema* s, uint64_t raw) {
+    uint64_t a = raw + s->bias;
+    if (s->bias != 0 && raw != 0 && a == 0) {
+        s->badBias = 1;
+    }
+    return a;
+}
+
+/* A copy of text in the schema's memory; NULL, and the schema refused at the end of its parse, when it is longer than
+ * a name may be or memory ran out: what it lacks would read as what it never said. */
+static const char* keepString(StateSchema* s, const char* text) {
+    size_t n = strlen(text) + 1;
+    char* p = n <= ST_MAX_NAME ? arenaAlloc(&s->arena, &s->arenaBytes, n) : NULL;
+    if (!p) {
+        s->lost = 1;
+        return NULL;
+    }
+    return memcpy(p, text, n);
+}
+
+/* obj's string by that key, NULL where it has none. */
+static const char* stringOr(StateSchema* s, const JsonDoc* d, JsonRef obj, const char* key) {
     JsonRef r = jsonGet(d, obj, key);
-    return jsonType(d, r) == JSON_STRING ? arenaString(arena, jsonString(d, r)) : NULL;
+    return jsonType(d, r) == JSON_STRING ? keepString(s, jsonString(d, r)) : NULL;
 }
 
 static int32_t typeRef(const StateSchema* s, const JsonDoc* d, JsonRef obj, const char* key) {
@@ -269,10 +338,11 @@ static int32_t typeRef(const StateSchema* s, const JsonDoc* d, JsonRef obj, cons
     return jsonType(d, r) == JSON_STRING ? getName(&s->typeByTid, jsonString(d, r)) : ST_NONE;
 }
 
-/* The largest type size, array count, field offset or bitfield start (in bits) a schema may give: 1 GiB, 64 times
+/* The largest type size, array count, field offset or bitfield start (in bits) a schema may give: 32 MiB, twice
  * the largest the generator writes today (tools/state_schema.py: 16 MiB sizes and counts), small enough that a size
  * times a count fits int64_t and a bit position fits int32_t. */
-#define ST_MAX_EXTENT ((int64_t)1 << 30)
+#define ST_MAX_EXTENT ((int64_t)32 << 20)
+#define ST_MAX_FIELDS (1 << 12)
 
 /* A type's or field's number read as intOr reads it, or refused (*bad set, err naming the type and the field,
  * if any) when it is below 0 or above hi: checked on the int64_t value (a real past int64's range clamped to it),
@@ -295,11 +365,11 @@ static int64_t rangedOr(const JsonDoc* d, JsonRef obj, const char* key, int64_t 
 /* 1 loaded; 0 refused (*bad set, err says why) or out of memory. */
 static int loadTypes(StateSchema* s, const JsonDoc* d, JsonRef types, int* bad, char* err, size_t errSize) {
     s->typeCount = jsonCount(d, types);
-    s->types = arenaAlloc(&s->arena, (size_t)s->typeCount * sizeof *s->types + 1);
+    s->types = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)s->typeCount * sizeof *s->types + 1);
     if (!s->types) return 0;
     int32_t i = 0;
     for (JsonRef r = jsonFirst(d, types); r != JSON_NONE; r = jsonNext(d, r), i++) {
-        s->types[i].tid = arenaString(&s->arena, jsonKey(d, r));
+        s->types[i].tid = keepString(s, jsonKey(d, r));
         if (!s->types[i].tid || !putName(&s->typeByTid, s->types[i].tid, i, 1)) return 0;
     }
     i = 0;
@@ -307,12 +377,12 @@ static int loadTypes(StateSchema* s, const JsonDoc* d, JsonRef types, int* bad, 
         StType* t = &s->types[i];
         JsonRef k = jsonGet(d, r, "k");
         t->kind = (uint8_t)kindOf(jsonString(d, k));
-        const char* name = stringOr(&s->arena, d, r, "name");
+        const char* name = stringOr(s, d, r, "name");
         t->name = name ? name : "";
         t->size = rangedOr(d, r, "size", ST_MAX_EXTENT, t, NULL, bad, err, errSize);
         t->isSigned = jsonType(d, jsonGet(d, r, "signed")) == JSON_TRUE;
         t->fn = jsonType(d, jsonGet(d, r, "fn")) == JSON_TRUE;
-        t->sig = stringOr(&s->arena, d, r, "sig");
+        t->sig = stringOr(s, d, r, "sig");
         t->to = typeRef(s, d, r, "to");
         t->of = typeRef(s, d, r, "of");
         t->n = rangedOr(d, r, "n", ST_MAX_EXTENT, t, NULL, bad, err, errSize);
@@ -328,16 +398,24 @@ static int loadTypes(StateSchema* s, const JsonDoc* d, JsonRef types, int* bad, 
         JsonRef fields = jsonGet(d, r, "fields");
         if (jsonType(d, fields) == JSON_ARRAY) {
             t->fieldCount = jsonCount(d, fields);
-            t->fields = arenaAlloc(&s->arena, (size_t)t->fieldCount * sizeof *t->fields + 1);
+            if (t->fieldCount > ST_MAX_FIELDS) {
+                *bad = 1;
+                if (err && errSize) {
+                    snprintf(err, errSize, "type %s: %ld fields, more than %d", t->tid, (long)t->fieldCount, ST_MAX_FIELDS);
+                }
+                return 0;
+            }
+            t->fields = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)t->fieldCount * sizeof *t->fields + 1);
             if (!t->fields) return 0;
             int32_t j = 0;
             for (JsonRef f = jsonFirst(d, fields); f != JSON_NONE; f = jsonNext(d, f), j++) {
                 StField* sf = &t->fields[j];
-                const char* fname = stringOr(&s->arena, d, f, "name");
+                const char* fname = stringOr(s, d, f, "name");
                 sf->name = fname ? fname : "";
                 sf->off = rangedOr(d, f, "off", ST_MAX_EXTENT, t, sf->name, bad, err, errSize);
                 sf->type = typeRef(s, d, f, "type");
                 sf->retail = intOr(d, f, "retail", ST_NO_RETAIL);
+                if (sf->retail < 0 || sf->retail > ST_MAX_EXTENT) sf->retail = ST_NO_RETAIL;
                 sf->bits = (int32_t)rangedOr(d, f, "bits", 64, t, sf->name, bad, err, errSize);
                 sf->bit = (int32_t)rangedOr(d, f, "bit", ST_MAX_EXTENT, t, sf->name, bad, err, errSize);
             }
@@ -346,6 +424,39 @@ static int loadTypes(StateSchema* s, const JsonDoc* d, JsonRef types, int* bad, 
     }
     return 1;
 }
+
+/* The lists the schema parser keeps and the converter searches: as long as each may be, several times what the
+ * largest schema has. */
+static int listsFit(const JsonDoc* d, JsonRef root, char* err, size_t errSize) {
+    static const struct {
+        const char* key;
+        int32_t most;
+    } lists[] = {
+        {"types", 1 << 17},       {"type_names", 1 << 17},  {"variables", 1 << 16},
+        {"functions", 1 << 17},   {"symbols", 1 << 18},     {"sections", 1 << 10},
+        {"regions", 1 << 6},      {"ro", 1 << 12},          {"constants", 1 << 12},
+        {"parts", 1 << 10},       {"heap_types", 1 << 14},  {"counted", 1 << 12},
+        {"unions", 1 << 12},      {"symbol_sigs", 1 << 17}, {"state_functions", 1 << 17},
+    };
+    for (size_t i = 0; i < sizeof lists / sizeof lists[0]; i++) {
+        int32_t n = jsonCount(d, jsonGet(d, root, lists[i].key));
+        if (n <= lists[i].most) continue;
+        if (err && errSize) snprintf(err, errSize, "%ld %s, more than %ld", (long)n, lists[i].key, (long)lists[i].most);
+        return 0;
+    }
+    JsonRef rules = jsonGet(d, root, "rules");
+    if (jsonType(d, rules) == JSON_OBJECT) {
+        int32_t n = jsonCount(d, jsonGet(d, rules, "list"));
+        if (n > (1 << 14)) {
+            if (err && errSize) snprintf(err, errSize, "%ld rules.list, more than %ld", (long)n, (long)(1 << 14));
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* How deep types may hold types by value (today 11): the converter follows them on the C stack. */
+#define ST_MAX_NEST 64
 
 /* The by-value edge k of type t (a struct's or union's field, an array's element; a pointer's target is not one),
  * ST_NONE where there is none or it names no type; *more set while there could be another after it. */
@@ -359,12 +470,12 @@ static int32_t byValueEdge(const StType* t, int32_t k, int* more) {
     return ST_NONE;
 }
 
-/* A type that contains itself by value, by an explicit depth-first walk (a long legitimate chain does not reach
- * the C stack): its index, ST_NONE where there is none; -2 out of memory. A real C type cannot, but a damaged
- * schema could, and the converter's walks recurse through such a type without end. */
+/* A type that contains itself by value, or types nested past ST_MAX_NEST, by an explicit depth-first walk (which
+ * the C stack bounds not): its index, ST_NONE where there is none; -2 out of memory. A real C type does neither,
+ * but a damaged schema could, and the converter's walks recurse through such a type without end. */
 static int32_t typeCycle(const StateSchema* s) {
     if (s->typeCount <= 0) return ST_NONE;
-    uint8_t* mark = calloc((size_t)s->typeCount, 1); /* 0 unvisited, 1 on the walk, 2 done */
+    uint8_t* mark = calloc((size_t)s->typeCount, 1); /* 0 unvisited, 1 on the walk, else 1 + how deep it nests */
     int32_t(*stack)[2] = malloc((size_t)s->typeCount * sizeof *stack); /* a type, its next edge */
     int32_t found = ST_NONE;
     if (!mark || !stack) found = -2;
@@ -379,7 +490,12 @@ static int32_t typeCycle(const StateSchema* s) {
             int32_t to = byValueEdge(&s->types[t], k, &more);
             if (to == ST_NONE || to < 0 || to >= s->typeCount) {
                 if (!more) {
-                    mark[t] = 2;
+                    int nest = 1;
+                    for (int32_t i = 0; (to = byValueEdge(&s->types[t], i, &more)) != ST_NONE || more; i++) {
+                        if (to >= 0 && to < s->typeCount && mark[to] > nest) nest = mark[to];
+                    }
+                    if (nest > ST_MAX_NEST) found = t;
+                    mark[t] = (uint8_t)(1 + nest);
                     depth--;
                 }
             } else if (mark[to] == 1) {
@@ -409,13 +525,13 @@ static int byTypeName(const void* a, const void* b) {
  * else the first name in that order */
 static int loadTypeNames(StateSchema* s, const JsonDoc* d, JsonRef names) {
     int32_t n = jsonCount(d, names);
-    s->tidName = arenaAlloc(&s->arena, (size_t)s->typeCount * sizeof *s->tidName + 1);
+    s->tidName = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)s->typeCount * sizeof *s->tidName + 1);
     if (!s->tidName) return 0;
     NamedType* rows = malloc((size_t)(n ? n : 1) * sizeof *rows);
     if (!rows) return 0;
     int32_t m = 0;
     for (JsonRef r = jsonFirst(d, names); r != JSON_NONE; r = jsonNext(d, r)) {
-        const char* name = arenaString(&s->arena, jsonKey(d, r));
+        const char* name = keepString(s, jsonKey(d, r));
         int32_t t = jsonType(d, r) == JSON_STRING ? getName(&s->typeByTid, jsonString(d, r)) : ST_NONE;
         if (!name || (t != ST_NONE && !putName(&s->typeNames, name, t, 1))) {
             free(rows);
@@ -446,25 +562,22 @@ static int byAddrVar(const void* a, const void* b) {
     return (x->addr > y->addr) - (x->addr < y->addr);
 }
 
-/* The schema owns stored keys. With no arena, the caller frees the lookup key. */
-static char* formatVarKey(Chunk** arena, const char* format, ...) {
+/* A key in the schema's memory; NULL when it ran out. */
+static char* formatVarKey(StateSchema* s, const char* format, ...) {
     va_list args;
     va_start(args, format);
     int n = vsnprintf(NULL, 0, format, args);
     va_end(args);
-    if (n < 0) return NULL;
-    size_t size = (size_t)n + 1;
-    char* key = arena ? arenaAlloc(arena, size) : malloc(size);
+    char* key = n < 0 ? NULL : arenaAlloc(&s->arena, &s->arenaBytes, (size_t)n + 1);
     if (!key) return NULL;
     va_start(args, format);
-    int written = vsnprintf(key, size, format, args);
+    int written = vsnprintf(key, (size_t)n + 1, format, args);
     va_end(args);
-    if (written != n) {
-        if (!arena) free(key);
-        return NULL;
-    }
-    return key;
+    return written == n ? key : NULL;
 }
+
+/* How many bytes a variable holds an address in: its size, one at least. */
+static uint64_t varSpan(const StVar* v) { return v->size > 1 ? (uint64_t)v->size : 1; }
 
 static int loadVars(StateSchema* s, const JsonDoc* d, JsonRef vars) {
     int32_t n = jsonCount(d, vars);
@@ -478,13 +591,13 @@ static int loadVars(StateSchema* s, const JsonDoc* d, JsonRef vars) {
             continue;
         }
         StVar v = {0};
-        v.name = stringOr(&s->arena, d, r, "name");
-        v.addr = (uint64_t)intOr(d, r, "addr", 0) + s->bias;
+        v.name = stringOr(s, d, r, "name");
+        v.addr = rebaseAddr(s, (uint64_t)intOr(d, r, "addr", 0));
         v.size = intOr(d, r, "size", 0);
-        v.module = stringOr(&s->arena, d, r, "module");
-        v.section = stringOr(&s->arena, d, r, "section");
+        v.module = stringOr(s, d, r, "module");
+        v.section = stringOr(s, d, r, "section");
         v.retail = intOr(d, r, "retail", ST_NO_RETAIL);
-        v.platform = stringOr(&s->arena, d, r, "platform");
+        v.platform = stringOr(s, d, r, "platform");
         v.type = getName(&s->typeByTid, jsonString(d, tid));
         v.isConst = jsonType(d, jsonGet(d, r, "const")) == JSON_TRUE;
         if (!v.name) v.name = "";
@@ -503,7 +616,7 @@ static int loadVars(StateSchema* s, const JsonDoc* d, JsonRef vars) {
     }
     mapFree(&seen);
     qsort(all, (size_t)m, sizeof *all, byAddrVar);
-    s->vars = arenaAlloc(&s->arena, (size_t)m * sizeof *s->vars + 1);
+    s->vars = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)m * sizeof *s->vars + 1);
     if (!s->vars) {
         free(all);
         return 0;
@@ -511,20 +624,27 @@ static int loadVars(StateSchema* s, const JsonDoc* d, JsonRef vars) {
     memcpy(s->vars, all, (size_t)m * sizeof *all);
     free(all);
     s->varCount = m;
+    s->varReach = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)m * sizeof *s->varReach + 1);
+    if (!s->varReach) return 0;
+    for (int32_t i = 0; i < m; i++) {
+        uint64_t last = s->vars[i].addr + (varSpan(&s->vars[i]) - 1);
+        if (last < s->vars[i].addr) last = UINT64_MAX;
+        s->varReach[i] = i && s->varReach[i - 1] > last ? s->varReach[i - 1] : last;
+    }
     Map taken = {0};
     for (int32_t i = 0; i < m; i++) {
         StVar* v = &s->vars[i];
         if (v->module) {
             if (v->retail != ST_NO_RETAIL) {
-                v->id = formatVarKey(&s->arena, "%s:%08llx", v->module, (unsigned long long)v->retail);
+                v->id = formatVarKey(s, "%s:%08llx", v->module, (unsigned long long)v->retail);
             } else {
-                v->id = formatVarKey(&s->arena, "%s:pc:%s", v->module, v->name);
+                v->id = formatVarKey(s, "%s:pc:%s", v->module, v->name);
             }
         } else {
-            v->id = formatVarKey(&s->arena, "pc:%s:%s", v->platform ? v->platform : "None", v->name);
+            v->id = formatVarKey(s, "pc:%s:%s", v->platform ? v->platform : "None", v->name);
         }
         if (v->id && getName(&taken, v->id) != ST_NONE) { /* an alias at one retail address */
-            v->id = formatVarKey(&s->arena, "%s:%s", v->id, v->name);
+            v->id = formatVarKey(s, "%s:%s", v->id, v->name);
         }
         if (!v->id || !putName(&taken, v->id, i, 1) || !putName(&s->varById, v->id, i, 1) ||
             !putName(&s->varByName, v->name, i, 0)) {
@@ -532,7 +652,7 @@ static int loadVars(StateSchema* s, const JsonDoc* d, JsonRef vars) {
             return 0;
         }
         if (v->platform) {
-            const char* key = formatVarKey(&s->arena, "%s\n%s", v->platform, v->name);
+            const char* key = formatVarKey(s, "%s\n%s", v->platform, v->name);
             if (!key || !putName(&s->varPlatform, key, i, 1)) {
                 mapFree(&taken);
                 return 0;
@@ -541,7 +661,7 @@ static int loadVars(StateSchema* s, const JsonDoc* d, JsonRef vars) {
     }
     mapFree(&taken);
     /* scratch64 variables (through arrays) */
-    s->scratch = arenaAlloc(&s->arena, (size_t)m * sizeof *s->scratch + 1);
+    s->scratch = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)m * sizeof *s->scratch + 1);
     if (!s->scratch) return 0;
     for (int32_t i = 0; i < m; i++) {
         int32_t t = s->vars[i].type;
@@ -569,7 +689,7 @@ static int putFuncId(StateSchema* s, const char* id, uint64_t addr) {
     if (getName(&s->funcById, id) != ST_NONE) {
         return 1; /* setdefault: the first */
     }
-    const char* key = arenaString(&s->arena, id);
+    const char* key = keepString(s, id);
     if (!key) return 0;
     s->funcIdAddr[s->funcIdCount] = addr;
     if (!putName(&s->funcById, key, s->funcIdCount, 0)) return 0;
@@ -579,20 +699,20 @@ static int putFuncId(StateSchema* s, const char* id, uint64_t addr) {
 
 static int loadFuncs(StateSchema* s, const JsonDoc* d, JsonRef funcs) {
     int32_t n = jsonCount(d, funcs);
-    s->funcs = arenaAlloc(&s->arena, (size_t)n * sizeof *s->funcs + 1);
-    s->funcIdAddr = arenaAlloc(&s->arena, (size_t)n * 2 * sizeof *s->funcIdAddr + 1);
+    s->funcs = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)n * sizeof *s->funcs + 1);
+    s->funcIdAddr = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)n * 2 * sizeof *s->funcIdAddr + 1);
     if (!s->funcs || !s->funcIdAddr) return 0;
     char buf[512];
     int32_t i = 0;
     for (JsonRef r = jsonFirst(d, funcs); r != JSON_NONE; r = jsonNext(d, r), i++) {
         StFunc* f = &s->funcs[i];
-        const char* name = stringOr(&s->arena, d, r, "name");
+        const char* name = stringOr(s, d, r, "name");
         f->name = name ? name : "";
-        f->addr = (uint64_t)intOr(d, r, "addr", 0) + s->bias;
+        f->addr = rebaseAddr(s, (uint64_t)intOr(d, r, "addr", 0));
         f->retail = intOr(d, r, "retail", ST_NO_RETAIL);
-        f->sig = stringOr(&s->arena, d, r, "sig");
+        f->sig = stringOr(s, d, r, "sig");
         funcIdentity(f->name, f->retail, buf, sizeof buf);
-        f->id = arenaString(&s->arena, buf);
+        f->id = keepString(s, buf);
         if (!f->id || !mapPut(&s->funcByAddr, f->addr, NULL, i, 1) || !putName(&s->retailByName, f->name, i, 1)) {
             return 0;
         }
@@ -651,19 +771,19 @@ static int startsWith(const char* s, const char* p) {
 
 static int loadSymbols(StateSchema* s, const JsonDoc* d, JsonRef syms) {
     int32_t n = jsonCount(d, syms);
-    s->symbols = arenaAlloc(&s->arena, (size_t)n * sizeof *s->symbols + 1);
-    s->byAddr = arenaAlloc(&s->arena, (size_t)n * sizeof *s->byAddr + 1);
-    s->roNamed = arenaAlloc(&s->arena, (size_t)n * sizeof *s->roNamed + 1);
-    s->text = arenaAlloc(&s->arena, (size_t)n * sizeof *s->text + 1);
-    s->textNames = arenaAlloc(&s->arena, (size_t)n * sizeof *s->textNames + 1);
+    s->symbols = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)n * sizeof *s->symbols + 1);
+    s->byAddr = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)n * sizeof *s->byAddr + 1);
+    s->roNamed = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)n * sizeof *s->roNamed + 1);
+    s->text = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)n * sizeof *s->text + 1);
+    s->textNames = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)n * sizeof *s->textNames + 1);
     if (!s->symbols || !s->byAddr || !s->roNamed || !s->text || !s->textNames) return 0;
     int32_t i = 0;
     for (JsonRef r = jsonFirst(d, syms); r != JSON_NONE; r = jsonNext(d, r), i++) {
         StSymbol* y = &s->symbols[i];
         JsonRef e = jsonFirst(d, r);
-        y->name = arenaString(&s->arena, jsonString(d, e));
+        y->name = keepString(s, jsonString(d, e));
         e = jsonNext(d, e);
-        y->addr = (uint64_t)jsonInt(d, e) + s->bias;
+        y->addr = rebaseAddr(s, (uint64_t)jsonInt(d, e));
         e = jsonNext(d, e);
         y->size = (uint64_t)jsonInt(d, e);
         e = jsonNext(d, e);
@@ -738,14 +858,14 @@ static int loadSymbols(StateSchema* s, const JsonDoc* d, JsonRef syms) {
 
 static int loadRanges(StateSchema* s, const JsonDoc* d, JsonRef obj, StRange** out, int32_t* count) {
     int32_t n = jsonCount(d, obj);
-    *out = arenaAlloc(&s->arena, (size_t)n * sizeof **out + 1);
+    *out = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)n * sizeof **out + 1);
     if (!*out) return 0;
     int32_t i = 0;
     for (JsonRef r = jsonFirst(d, obj); r != JSON_NONE; r = jsonNext(d, r), i++) {
         JsonRef e = jsonFirst(d, r);
-        (*out)[i].name = arenaString(&s->arena, jsonKey(d, r));
-        (*out)[i].lo = (uint64_t)jsonInt(d, e) + s->bias;
-        (*out)[i].hi = (uint64_t)jsonInt(d, jsonNext(d, e)) + s->bias;
+        (*out)[i].name = keepString(s, jsonKey(d, r));
+        (*out)[i].lo = rebaseAddr(s, (uint64_t)jsonInt(d, e));
+        (*out)[i].hi = rebaseAddr(s, (uint64_t)jsonInt(d, jsonNext(d, e)));
         if (!(*out)[i].name) return 0;
     }
     *count = n;
@@ -754,7 +874,7 @@ static int loadRanges(StateSchema* s, const JsonDoc* d, JsonRef obj, StRange** o
 
 static int loadHeapTypes(StateSchema* s, const JsonDoc* d, JsonRef obj, int* bad, char* err, size_t errSize) {
     int32_t n = jsonCount(d, obj);
-    s->heapTypes = arenaAlloc(&s->arena, (size_t)n * sizeof *s->heapTypes + 1);
+    s->heapTypes = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)n * sizeof *s->heapTypes + 1);
     if (!s->heapTypes) return 0;
     int32_t i = 0;
     for (JsonRef r = jsonFirst(d, obj); r != JSON_NONE; r = jsonNext(d, r), i++) {
@@ -771,7 +891,7 @@ static int loadHeapTypes(StateSchema* s, const JsonDoc* d, JsonRef obj, int* bad
             return 0;
         }
         h->hash = (uint32_t)strtoul(key, NULL, 16);
-        h->name = stringOr(&s->arena, d, r, "name");
+        h->name = stringOr(s, d, r, "name");
         h->type = ST_NONE;
         JsonRef spec = jsonGet(d, r, "spec");
         if (jsonType(d, spec) == JSON_OBJECT) {
@@ -802,18 +922,19 @@ static int loadHeapTypes(StateSchema* s, const JsonDoc* d, JsonRef obj, int* bad
 
 static int loadCounted(StateSchema* s, const JsonDoc* d, JsonRef obj) {
     int32_t n = jsonCount(d, obj);
-    s->counted = arenaAlloc(&s->arena, (size_t)n * sizeof *s->counted + 1);
+    s->counted = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)n * sizeof *s->counted + 1);
     if (!s->counted) return 0;
     int32_t i = 0;
     for (JsonRef r = jsonFirst(d, obj); r != JSON_NONE; r = jsonNext(d, r), i++) {
         StCounted* c = &s->counted[i];
         c->type = getName(&s->typeByTid, jsonKey(d, r));
-        c->name = stringOr(&s->arena, d, r, "name");
-        c->array = stringOr(&s->arena, d, r, "array");
-        c->count = stringOr(&s->arena, d, r, "count");
+        c->name = stringOr(s, d, r, "name");
+        c->array = stringOr(s, d, r, "array");
+        c->count = stringOr(s, d, r, "count");
         c->extra = intOr(d, r, "extra", 0);
-        const char* tid = arenaString(&s->arena, jsonKey(d, r));
-        if (!c->name || !tid || !putName(&s->countedByType, tid, i, 1) ||
+        if (c->extra < -ST_MAX_EXTENT || c->extra > ST_MAX_EXTENT) c->extra = 0;
+        const char* tid = keepString(s, jsonKey(d, r));
+        if (!c->name || !c->array || !tid || !putName(&s->countedByType, tid, i, 1) ||
             !putName(&s->countedByName, c->name, i, 1)) {
             return 0;
         }
@@ -824,24 +945,25 @@ static int loadCounted(StateSchema* s, const JsonDoc* d, JsonRef obj) {
 
 static int loadUnions(StateSchema* s, const JsonDoc* d, JsonRef obj) {
     int32_t n = jsonCount(d, obj);
-    s->unions = arenaAlloc(&s->arena, (size_t)n * sizeof *s->unions + 1);
+    s->unions = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)n * sizeof *s->unions + 1);
     if (!s->unions) return 0;
     int32_t i = 0;
     for (JsonRef r = jsonFirst(d, obj); r != JSON_NONE; r = jsonNext(d, r), i++) {
         StUnion* u = &s->unions[i];
         u->type = getName(&s->typeByTid, jsonKey(d, r));
-        u->name = stringOr(&s->arena, d, r, "name");
-        u->member = stringOr(&s->arena, d, r, "member");
-        u->selector = stringOr(&s->arena, d, r, "selector");
+        u->name = stringOr(s, d, r, "name");
+        u->member = stringOr(s, d, r, "member");
+        u->selector = stringOr(s, d, r, "selector");
         JsonRef views = jsonGet(d, r, "views");
         u->viewCount = jsonCount(d, views);
-        u->views = arenaAlloc(&s->arena, (size_t)u->viewCount * sizeof *u->views + 1);
+        u->views = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)u->viewCount * sizeof *u->views + 1);
         if (!u->name || !u->views) return 0;
         int32_t j = 0;
         for (JsonRef v = jsonFirst(d, views); v != JSON_NONE; v = jsonNext(d, v), j++) {
-            u->views[j] = arenaString(&s->arena, jsonString(d, v));
+            u->views[j] = keepString(s, jsonString(d, v));
+            if (!u->views[j]) return 0;
         }
-        const char* tid = arenaString(&s->arena, jsonKey(d, r));
+        const char* tid = keepString(s, jsonKey(d, r));
         if (!tid || !putName(&s->unionByType, tid, i, 1) || !putName(&s->unionByName, u->name, i, 1)) {
             return 0;
         }
@@ -859,11 +981,11 @@ static int stringList(StateSchema* s, const JsonDoc* d, JsonRef r, const char***
         if (jsonType(d, e) != JSON_STRING) return 0;
     }
     *n = jsonCount(d, r);
-    *out = arenaAlloc(&s->arena, (size_t)*n * sizeof **out + 1);
+    *out = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)*n * sizeof **out + 1);
     if (!*out) return -1;
     int32_t i = 0;
     for (JsonRef e = jsonFirst(d, r); e != JSON_NONE; e = jsonNext(d, e), i++) {
-        (*out)[i] = arenaString(&s->arena, jsonString(d, e));
+        (*out)[i] = keepString(s, jsonString(d, e));
         if (!(*out)[i]) return -1;
     }
     return 1;
@@ -881,7 +1003,7 @@ static int loadRule(StateSchema* s, const JsonDoc* d, JsonRef r, StRule* out) {
                                     {ST_ON_VAR, ST_ON_FIELD, -1},
                                     {ST_ON_FIELD, -1}};
     memset(out, 0, sizeof *out);
-    out->at = stringOr(&s->arena, d, r, "at");
+    out->at = stringOr(s, d, r, "at");
     if (!isType(d, r, JSON_OBJECT)) return 1;
     JsonRef k = jsonGet(d, r, "kind");
     out->kind = -1;
@@ -909,20 +1031,20 @@ static int loadRule(StateSchema* s, const JsonDoc* d, JsonRef r, StRule* out) {
         if (ok <= 0) return ok < 0 ? 0 : 1;
     } else {
         if (!isType(d, target, JSON_STRING)) return 1;
-        out->name = arenaString(&s->arena, jsonString(d, target));
+        out->name = keepString(s, jsonString(d, target));
         if (!out->name) return 0;
     }
     if (out->on == ST_ON_FIELD || out->on == ST_ON_FIELDS) {
         int ok = stringList(s, d, jsonGet(d, r, "tids"), &out->tids, &out->tidCount);
         if (ok <= 0) return ok < 0 ? 0 : 1;
-        out->types = arenaAlloc(&s->arena, (size_t)out->tidCount * sizeof *out->types + 1);
+        out->types = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)out->tidCount * sizeof *out->types + 1);
         if (!out->types) return 0;
         for (int32_t i = 0; i < out->tidCount; i++) out->types[i] = getName(&s->typeByTid, out->tids[i]);
     }
     if (out->kind == ST_RULE_WAS) {
         JsonRef old = jsonGet(d, r, "old");
         if (!isType(d, old, JSON_STRING)) return 1;
-        out->old = arenaString(&s->arena, jsonString(d, old));
+        out->old = keepString(s, jsonString(d, old));
         if (!out->old) return 0;
     }
     if (out->kind == ST_RULE_VALUES) {
@@ -936,7 +1058,7 @@ static int loadRule(StateSchema* s, const JsonDoc* d, JsonRef r, StRule* out) {
             }
         }
         out->mapCount = jsonCount(d, map);
-        out->map = arenaAlloc(&s->arena, (size_t)out->mapCount * sizeof *out->map + 1);
+        out->map = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)out->mapCount * sizeof *out->map + 1);
         if (!out->map) return 0;
         int32_t i = 0;
         for (JsonRef e = jsonFirst(d, map); e != JSON_NONE; e = jsonNext(d, e), i++) {
@@ -964,7 +1086,7 @@ static int loadRules(StateSchema* s, const JsonDoc* d, JsonRef obj) {
     if (isType(d, rev, JSON_INT)) s->revision = jsonInt(d, rev);
     if (!isType(d, list, JSON_ARRAY)) return 1;
     int32_t n = jsonCount(d, list);
-    s->rules = arenaAlloc(&s->arena, (size_t)n * sizeof *s->rules + 1);
+    s->rules = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)n * sizeof *s->rules + 1);
     if (!s->rules) return 0;
     int32_t i = 0;
     for (JsonRef r = jsonFirst(d, list); r != JSON_NONE; r = jsonNext(d, r), i++) {
@@ -977,15 +1099,96 @@ static int loadRules(StateSchema* s, const JsonDoc* d, JsonRef obj) {
 /* "symbol_sigs": {symbol name: signature} of code known by its symbols alone; absent before signatures. */
 static int loadSymbolSigs(StateSchema* s, const JsonDoc* d, JsonRef obj) {
     int32_t n = jsonType(d, obj) == JSON_OBJECT ? jsonCount(d, obj) : 0;
-    s->symbolSigs = arenaAlloc(&s->arena, (size_t)n * sizeof *s->symbolSigs + 1);
+    s->symbolSigs = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)n * sizeof *s->symbolSigs + 1);
     if (!s->symbolSigs) return 0;
     int32_t k = 0;
     for (JsonRef r = n ? jsonFirst(d, obj) : JSON_NONE; r != JSON_NONE; r = jsonNext(d, r)) {
         if (jsonType(d, r) != JSON_STRING) continue; /* (statecanon sigs_at: a string, or none) */
-        const char* name = arenaString(&s->arena, jsonKey(d, r));
-        s->symbolSigs[k] = arenaString(&s->arena, jsonString(d, r));
+        const char* name = keepString(s, jsonKey(d, r));
+        s->symbolSigs[k] = keepString(s, jsonString(d, r));
         if (!name || !s->symbolSigs[k] || !putName(&s->symbolSigByName, name, k, 1)) return 0;
         k++;
+    }
+    return 1;
+}
+
+static int byAddress(const void* a, const void* b) {
+    uint64_t x = *(const uint64_t*)a, y = *(const uint64_t*)b;
+    return (x > y) - (x < y);
+}
+
+/* "state_functions": [address] of the functions a state's pointers may name; absent before them. */
+static int loadStateFunctions(StateSchema* s, const JsonDoc* d, JsonRef list) {
+    if (!isType(d, list, JSON_ARRAY)) return 1;
+    int32_t n = jsonCount(d, list);
+    s->stateFns = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)n * sizeof *s->stateFns + 1);
+    if (!s->stateFns) return 0;
+    for (JsonRef r = n ? jsonFirst(d, list) : JSON_NONE; r != JSON_NONE; r = jsonNext(d, r)) {
+        if (jsonType(d, r) == JSON_INT) s->stateFns[s->stateFnCount++] = rebaseAddr(s, (uint64_t)jsonInt(d, r));
+    }
+    qsort(s->stateFns, (size_t)s->stateFnCount, sizeof *s->stateFns, byAddress);
+    return 1;
+}
+
+/* "constants": [[lo, hi]] of the constant data a state's pointers may name; absent before them. */
+static int loadConstants(StateSchema* s, const JsonDoc* d, JsonRef list) {
+    if (!isType(d, list, JSON_ARRAY)) return 1;
+    int32_t n = jsonCount(d, list);
+    s->constants = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)n * sizeof *s->constants + 1);
+    if (!s->constants) return 0;
+    for (JsonRef r = n ? jsonFirst(d, list) : JSON_NONE; r != JSON_NONE; r = jsonNext(d, r)) {
+        JsonRef lo = isType(d, r, JSON_ARRAY) ? jsonFirst(d, r) : JSON_NONE;
+        JsonRef hi = lo != JSON_NONE ? jsonNext(d, lo) : JSON_NONE;
+        if (!isType(d, lo, JSON_INT) || !isType(d, hi, JSON_INT)) continue;
+        s->constants[s->constantCount][0] = rebaseAddr(s, (uint64_t)jsonInt(d, lo));
+        s->constants[s->constantCount++][1] = rebaseAddr(s, (uint64_t)jsonInt(d, hi));
+    }
+    return 1;
+}
+
+static int spanRefused(const char* what, const char* name, uint64_t lo, uint64_t hi, char* err, size_t errSize) {
+    if (hi >= lo && hi - lo <= (uint64_t)ST_MAX_EXTENT) return 0;
+    if (err && errSize) snprintf(err, errSize, "%s %s does not end within 32 MiB of its start", what, name);
+    return 1;
+}
+
+/* Whether every variable and range of addresses is of a size there can be: what an address in one is from its start
+ * is then a number that can be added to and multiplied. 0 with err. */
+static int spansFit(const StateSchema* s, char* err, size_t errSize) {
+    if (s->badBias) {
+        if (err && errSize) snprintf(err, errSize, "load bias moves an address to 0");
+        return 0;
+    }
+    for (int32_t i = 0; i < s->varCount; i++) {
+        const StVar* v = &s->vars[i];
+        if (v->size < 0 || (uint64_t)v->size > (uint64_t)ST_MAX_EXTENT || (uint64_t)v->size > UINT64_MAX - v->addr) {
+            if (err && errSize) snprintf(err, errSize, "variable %s does not end within 32 MiB of its start", v->name);
+            return 0;
+        }
+    }
+    for (int32_t i = 0; i < s->symbolCount; i++) {
+        const StSymbol* y = &s->symbols[i];
+        if ((y->kind == 'r' || y->kind == 'R') && y->size && !startsWith(y->name, ".L") &&
+            !startsWith(y->name, "xgsrc_")) {
+            if (y->size > (uint64_t)ST_MAX_EXTENT || y->size > UINT64_MAX - y->addr) {
+                if (err && errSize) {
+                    snprintf(err, errSize, "constant symbol %s does not end within 32 MiB of its start", y->name);
+                }
+                return 0;
+            }
+        }
+    }
+    for (int32_t i = 0; i < s->sectionCount; i++) {
+        if (spanRefused("section", s->sections[i].name, s->sections[i].lo, s->sections[i].hi, err, errSize)) return 0;
+    }
+    for (int32_t i = 0; i < s->regionCount; i++) {
+        if (spanRefused("region", s->regions[i].name, s->regions[i].lo, s->regions[i].hi, err, errSize)) return 0;
+    }
+    for (int32_t i = 0; i < s->roCount; i++) {
+        if (spanRefused("read-only range", "", s->ro[i][0], s->ro[i][1], err, errSize)) return 0;
+    }
+    for (int32_t i = 0; i < s->constantCount; i++) {
+        if (spanRefused("range of constants", "", s->constants[i][0], s->constants[i][1], err, errSize)) return 0;
     }
     return 1;
 }
@@ -998,18 +1201,19 @@ StateSchema* stateSchemaParseAt(const char* json, size_t n, uint64_t bias, char*
     StateSchema* s = calloc(1, sizeof *s);
     JsonRef root = jsonRoot(d);
     int ok = s && jsonType(d, root) == JSON_OBJECT;
-    int refused = 0; /* err already says why */
+    int refused = ok && !listsFit(d, root, err, errSize); /* err already says why */
+    ok = ok && !refused;
     if (ok) {
         s->bias = bias; /* before anything is indexed by address: the indexes are those of the rebased addresses */
-        const char* v = stringOr(&s->arena, d, root, "version");
+        const char* v = stringOr(s, d, root, "version");
         s->version = v ? v : "";
         JsonRef portable = jsonGet(d, root, "portable");
         s->portable = jsonType(d, portable) != JSON_FALSE;
-        const char* why = stringOr(&s->arena, d, root, "portable_why");
+        const char* why = stringOr(s, d, root, "portable_why");
         s->portableWhy = why ? why : "";
-        const char* exe = stringOr(&s->arena, d, root, "exe");
+        const char* exe = stringOr(s, d, root, "exe");
         s->exe = exe ? exe : "";
-        const char* image = stringOr(&s->arena, d, jsonGet(d, root, "image"), "id");
+        const char* image = stringOr(s, d, jsonGet(d, root, "image"), "id");
         s->imageId = image ? image : "";
         JsonRef sigs = jsonGet(d, root, "signatures");
         s->signatures = isType(d, sigs, JSON_INT) ? jsonInt(d, sigs) : 0;
@@ -1021,7 +1225,9 @@ StateSchema* stateSchemaParseAt(const char* json, size_t n, uint64_t bias, char*
              loadHeapTypes(s, d, jsonGet(d, root, "heap_types"), &refused, err, errSize) &&
              loadCounted(s, d, jsonGet(d, root, "counted")) &&
              loadUnions(s, d, jsonGet(d, root, "unions")) && loadRules(s, d, jsonGet(d, root, "rules")) &&
-             loadSymbolSigs(s, d, jsonGet(d, root, "symbol_sigs"));
+             loadSymbolSigs(s, d, jsonGet(d, root, "symbol_sigs")) &&
+             loadStateFunctions(s, d, jsonGet(d, root, "state_functions")) &&
+             loadConstants(s, d, jsonGet(d, root, "constants"));
     }
     if (ok) {
         int32_t cycle = typeCycle(s);
@@ -1030,7 +1236,8 @@ StateSchema* stateSchemaParseAt(const char* json, size_t n, uint64_t bias, char*
             refused = 1;
             if (err && errSize) {
                 if (cycle >= 0) {
-                    snprintf(err, errSize, "type %s contains itself by value", s->types[cycle].tid);
+                    snprintf(err, errSize, "type %s contains itself by value, or types nested over %d deep",
+                             s->types[cycle].tid, ST_MAX_NEST);
                 } else {
                     snprintf(err, errSize, "out of memory");
                 }
@@ -1040,7 +1247,7 @@ StateSchema* stateSchemaParseAt(const char* json, size_t n, uint64_t bias, char*
     if (ok) {
         JsonRef ro = jsonGet(d, root, "ro");
         s->roCount = jsonCount(d, ro);
-        s->ro = arenaAlloc(&s->arena, (size_t)s->roCount * sizeof *s->ro + 1);
+        s->ro = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)s->roCount * sizeof *s->ro + 1);
         ok = s->ro != NULL;
         int32_t i = 0;
         for (JsonRef r = jsonFirst(d, ro); ok && r != JSON_NONE; r = jsonNext(d, r), i++) {
@@ -1054,30 +1261,34 @@ StateSchema* stateSchemaParseAt(const char* json, size_t n, uint64_t bias, char*
                 if (err && errSize) snprintf(err, errSize, "invalid read-only (ro) record: expected at least three integers");
                 break;
             }
-            s->ro[i][0] = (uint64_t)jsonInt(d, lo) + s->bias;
-            s->ro[i][1] = (uint64_t)jsonInt(d, hi) + s->bias;
+            s->ro[i][0] = rebaseAddr(s, (uint64_t)jsonInt(d, lo));
+            s->ro[i][1] = rebaseAddr(s, (uint64_t)jsonInt(d, hi));
             s->ro[i][2] = (uint64_t)jsonInt(d, offset);
+        }
+        if (ok && !spansFit(s, err, errSize)) {
+            ok = 0;
+            refused = 1;
         }
         JsonRef parts = jsonGet(d, root, "parts");
         s->partCount = jsonCount(d, parts);
-        s->parts = arenaAlloc(&s->arena, (size_t)s->partCount * sizeof *s->parts + 1);
-        s->partFiles = arenaAlloc(&s->arena, (size_t)s->partCount * sizeof *s->partFiles + 1);
-        s->partMore = arenaAlloc(&s->arena, (size_t)s->partCount * sizeof *s->partMore + 1);
+        s->parts = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)s->partCount * sizeof *s->parts + 1);
+        s->partFiles = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)s->partCount * sizeof *s->partFiles + 1);
+        s->partMore = arenaAlloc(&s->arena, &s->arenaBytes, (size_t)s->partCount * sizeof *s->partMore + 1);
         ok = ok && s->parts && s->partFiles && s->partMore;
         JsonRef more = jsonGet(d, root, "part_more"); /* (absent in a schema from before it: no other files) */
         i = 0;
         for (JsonRef r = jsonFirst(d, parts); ok && r != JSON_NONE; r = jsonNext(d, r), i++) {
-            s->parts[i].name = arenaString(&s->arena, jsonKey(d, r));
-            s->partFiles[i] = arenaString(&s->arena, jsonString(d, r));
+            s->parts[i].name = keepString(s, jsonKey(d, r));
+            s->partFiles[i] = keepString(s, jsonString(d, r));
             JsonRef files = jsonType(d, more) == JSON_OBJECT && s->parts[i].name ?
                                 jsonGet(d, more, s->parts[i].name) : JSON_NONE;
             int32_t n = jsonType(d, files) == JSON_ARRAY ? jsonCount(d, files) : 0;
-            s->partMore[i] = arenaAlloc(&s->arena, ((size_t)n + 1) * sizeof **s->partMore);
-            ok = s->partMore[i] != NULL;
+            s->partMore[i] = arenaAlloc(&s->arena, &s->arenaBytes, ((size_t)n + 1) * sizeof **s->partMore);
+            ok = s->parts[i].name && s->partFiles[i] && s->partMore[i];
             int32_t k = 0;
             for (JsonRef f = n ? jsonFirst(d, files) : JSON_NONE; ok && f != JSON_NONE; f = jsonNext(d, f)) {
                 if (jsonType(d, f) != JSON_STRING) continue; /* (statecanon: strings only) */
-                s->partMore[i][k] = arenaString(&s->arena, jsonString(d, f));
+                s->partMore[i][k] = keepString(s, jsonString(d, f));
                 ok = s->partMore[i][k++] != NULL;
             }
             if (ok) s->partMore[i][k] = NULL;
@@ -1085,6 +1296,10 @@ StateSchema* stateSchemaParseAt(const char* json, size_t n, uint64_t bias, char*
         if (!ok && !refused && err && errSize) snprintf(err, errSize, "out of memory");
     } else if (s && !refused && err && errSize) {
         snprintf(err, errSize, "not a state schema, or out of memory");
+    }
+    if (s && s->lost && !refused) {
+        ok = 0;
+        if (err && errSize) snprintf(err, errSize, "a name of over %d characters, or out of memory", ST_MAX_NAME - 1);
     }
     jsonFree(d);
     if (!ok) {
@@ -1099,9 +1314,34 @@ StateSchema* stateSchemaParse(const char* json, size_t n, char* err, size_t errS
 }
 
 #define PACKED_MAGIC "XGSCHEMA"
+#define MAX_FILE (JSON_MAX_TEXT + (1 << 16)) /* a schema's text, or that packed (statePackBound) */
+
+static FILE* openRegularRead(const char* path) {
+#if !defined(_WIN32) && !defined(XG_STATE_FUZZ_IO)
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return NULL;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        close(fd);
+        errno = EISDIR;
+        return NULL;
+    }
+    int fl = fcntl(fd, F_GETFL);
+    if (fl >= 0) fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
+    FILE* f = fdopen(fd, "rb");
+    if (!f) {
+        int e = errno;
+        close(fd);
+        errno = e;
+    }
+    return f;
+#else
+    return fopen(path, "rb");
+#endif
+}
 
 StateSchema* stateSchemaLoadAt(const char* path, uint64_t bias, char* err, size_t errSize) {
-    FILE* f = fopen(path, "rb");
+    FILE* f = openRegularRead(path);
     if (!f) {
         if (err && errSize) snprintf(err, errSize, "cannot open %s", path);
         return NULL;
@@ -1109,7 +1349,7 @@ StateSchema* stateSchemaLoadAt(const char* path, uint64_t bias, char* err, size_
     fseek(f, 0, SEEK_END);
     long size = ftell(f);
     fseek(f, 0, SEEK_SET);
-    char* data = size > 0 ? malloc((size_t)size) : NULL;
+    char* data = size > 0 && (size_t)size <= MAX_FILE ? malloc((size_t)size) : NULL;
     if (!data || fread(data, 1, (size_t)size, f) != (size_t)size) {
         fclose(f);
         free(data);
@@ -1121,7 +1361,9 @@ StateSchema* stateSchemaLoadAt(const char* path, uint64_t bias, char* err, size_
     if ((size_t)size >= 16 && memcmp(data, PACKED_MAGIC, 8) == 0) {
         uint64_t raw;
         memcpy(&raw, data + 8, 8);
-        char* text = raw < ((uint64_t)1 << 32) ? malloc((size_t)raw + 1) : NULL;
+        char* text = raw <= JSON_MAX_TEXT && raw / STATE_PACK_RATIO <= (uint64_t)((size_t)size - 16)
+                         ? malloc((size_t)raw + 1)
+                         : NULL;
         if (text && stateUnpack((const uint8_t*)data + 16, (size_t)size - 16, (uint8_t*)text, (size_t)raw)) {
             s = stateSchemaParseAt(text, (size_t)raw, bias, err, errSize);
         } else if (err && errSize) {
@@ -1181,11 +1423,7 @@ const StVar* stateSchemaVarAt(const StateSchema* s, int32_t i) {
 int32_t stateSchemaVarById(const StateSchema* s, const char* id) { return getName(&s->varById, id); }
 int32_t stateSchemaVarNamed(const StateSchema* s, const char* name) { return getName(&s->varByName, name); }
 int32_t stateSchemaPlatformVar(const StateSchema* s, const char* file, const char* name) {
-    char* key = formatVarKey(NULL, "%s\n%s", file, name);
-    if (!key) return ST_NONE;
-    int32_t i = getName(&s->varPlatform, key);
-    free(key);
-    return i;
+    return getPair(&s->varPlatform, file, name);
 }
 
 /* statecanon Schema.var_at: the spans are the variables' (address, address + max(size, 1)) */
@@ -1199,9 +1437,11 @@ int32_t stateSchemaVarHolding(const StateSchema* s, uint64_t addr) {
     /* Every variable before lo starts at or below addr. */
     for (int32_t i = lo - 1; i >= 0;) {
         uint64_t distance = addr - s->vars[i].addr;
-        uint64_t span = s->vars[i].size > 1 ? s->vars[i].size : 1;
-        if (distance < span) {
+        if (distance < varSpan(&s->vars[i])) {
             return i;
+        }
+        if (i > 0 && s->varReach[i - 1] < addr) { /* none before it reaches as far */
+            break;
         }
         if (i < s->varCount - 1 && distance > (UINT64_C(1) << 24)) {
             break;
@@ -1289,12 +1529,17 @@ uint64_t stateSchemaSymbolAddress(const StateSchema* s, const char* name) {
 }
 
 int stateSchemaSymbolFind(const StateSchema* s, const char* name, uint64_t* addr) {
-    int32_t i = getName(&s->symAddr, name);
-    if (i == ST_NONE) {
+    const StSymbol* y = stateSchemaSymbolNamed(s, name);
+    if (!y) {
         return 0;
     }
-    *addr = s->symbols[i].addr;
+    *addr = y->addr;
     return 1;
+}
+
+const StSymbol* stateSchemaSymbolNamed(const StateSchema* s, const char* name) {
+    int32_t i = getName(&s->symAddr, name);
+    return i == ST_NONE ? NULL : &s->symbols[i];
 }
 
 const char* stateSchemaExe(const StateSchema* s) { return s->exe; }
@@ -1342,6 +1587,20 @@ void stateSchemaReadOnlyAt(const StateSchema* s, int32_t i, uint64_t* lo, uint64
     *lo = s->ro[i][0];
     *hi = s->ro[i][1];
     *fileOffset = s->ro[i][2];
+}
+
+int stateSchemaConstant(const StateSchema* s, uint64_t addr) {
+    for (int32_t i = 0; i < s->constantCount; i++) {
+        if (s->constants[i][0] <= addr && addr < s->constants[i][1]) return 1;
+    }
+    return !s->constants && stateSchemaReadOnly(s, addr, NULL);
+}
+
+int32_t stateSchemaConstantCount(const StateSchema* s) { return s->constants ? s->constantCount : s->roCount; }
+
+void stateSchemaConstantAt(const StateSchema* s, int32_t i, uint64_t* lo, uint64_t* hi) {
+    *lo = s->constants ? s->constants[i][0] : s->ro[i][0];
+    *hi = s->constants ? s->constants[i][1] : s->ro[i][1];
 }
 
 static StRange findRange(const StRange* r, int32_t n, const char* name) {
@@ -1401,6 +1660,10 @@ const StUnion* stateSchemaUnionNamed(const StateSchema* s, const char* name) {
 
 int64_t stateSchemaRulesLanguage(const StateSchema* s) { return s->rulesLanguage; }
 int64_t stateSchemaSignatures(const StateSchema* s) { return s->signatures; }
+
+int stateSchemaStateFunction(const StateSchema* s, uint64_t addr) {
+    return !s->stateFns || bsearch(&addr, s->stateFns, (size_t)s->stateFnCount, sizeof addr, byAddress) != NULL;
+}
 
 /* ---- signatures (statecanon sig_type_end, sig_parts, sig_class, sig_fits; tools/state_schema.py fn_sig) ---- */
 

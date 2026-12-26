@@ -12,6 +12,7 @@ system/engine.c * host the engine choice's arguments, note and executable path (
 system/backup.c * host the menu's saves backup: its status and its worker (files on disk, never in a state)
 
 system/invariants.c * host the XG_INVARIANT_LOG file (tools/engine_diff.py): never in a state
+system/retailmem.c * host where the reads by PS1 address find their bytes, looked up again after a load (retailMemForget)
 
 system/gamedata.c retailHeapStarts host original boot-header boundaries from the current disc image
 system/gamedata.c report host what the disc in use changes from the release (the start notice, xg-mrj.4.9)
@@ -501,6 +502,7 @@ system/gauntlet.c launch host restart and return control, with the starting part
 system/gauntlet.c path host records file path, autostart
 system/gauntlet.c picks derived scratch
 system/gauntlet.c when host records file path, autostart
+system/http.c * host HTTPS requests (libcurl loaded at run time)
 system/hw.c audioBaseA state the audio clock's anchor (battle speed)
 system/hw.c audioBaseV state the audio clock's anchor (battle speed)
 system/hw.c clockRate host real-time clock and host side
@@ -563,6 +565,8 @@ system/memory.c portBattlingSandbox host the 60 Hz Battling's sandbox (between.c
 system/memory.c portBattlingSandboxState host whether that sandbox is set up (between.c), once per process
 system/memory.c pcScratchpad state the PS1 scratchpad (include/common.h PSX_SCRATCH): part "scratchpad" (savestate.c)
 system/memory.c pristineData host pristine module data, the copy's place
+system/memory.c loadedModules state
+system/memory.c moduleChanges host counts loads for retailmem.c, which looks its places up again after a load
 system/memory.c savedModule state the gear shop's copy of field_mecha
 system/memory.c savedModuleOnHeap host pristine module data, the copy's place
 system/minigame.c * host the local player's mark (display point and vblank) and the harness's XG_MINIGAME_END
@@ -654,7 +658,7 @@ system/stateslots.c * host save states: the writer thread and the slots' files (
 system/stateusable.c * host save states: why the last one asked about does not load (never in a state)
 system/release.c * host which release this copy is and how it was installed (its release.txt, read once at start)
 update/update_check.c * host the update check (XG_UPDATER): its setting's state, the check thread and what it found
-update/update_fetch.c * host the update check's fetcher (libcurl loaded at run time)
+update/update_fetch.c * host the update check's fetcher (told to stop when the process ends)
 update/update_manifest.c * host the update manifest's reader (no writable statics today)
 update/update_install.c * host the one-click update: its thread, its progress, the copy it installs into
 update/update_archive.c * host the release archive's reader (its CRC table)

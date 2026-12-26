@@ -734,7 +734,7 @@ xg_port_test(updatemanifesttest src/update/test/updatemanifesttest.c PORT src/up
 # rule, a manifest judged (newer, latest, skipped, switched off, untrusted), no request when off.
 # With "--fetch URL" it fetches through this system's own fetcher (update_fetch.c) instead.
 xg_port_test(updatechecktest src/update/test/updatechecktest.c PORT src/update/update_check.c
-    src/update/update_fetch.c src/update/update_manifest.c src/system/release.c src/system/settings.c
+    src/update/update_fetch.c src/update/update_manifest.c src/system/http.c src/system/release.c src/system/settings.c
     third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher" LIBS SDL3::SDL3 m $<$<BOOL:${WIN32}>:winhttp>)
 # The one-click update (update/update_install.c, update_archive.c with puff, xg-4oq.14.4): zip and
@@ -743,7 +743,7 @@ xg_port_test(updatechecktest src/update/test/updatechecktest.c PORT src/update/u
 # "--unpack ARCHIVE" lists an archive as the updater reads it (tools/test_update_install.py).
 xg_port_test(updateinstalltest src/update/test/updateinstalltest.c PORT src/update/update_install.c
     src/update/update_archive.c src/update/update_check.c src/update/update_fetch.c src/update/update_manifest.c
-    src/system/release.c src/system/settings.c src/system/engine.c third_party/puff/puff.c
+    src/system/http.c src/system/release.c src/system/settings.c src/system/engine.c third_party/puff/puff.c
     third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/puff"
     LIBS SDL3::SDL3 m)
@@ -1780,8 +1780,8 @@ xg_port_test(ui_skintest src/ui/test/skintest.cpp src/ui/skin.cpp ${XG_IMGUI_TES
 xg_port_test(updatequestiontest src/ui/test/updatequestiontest.cpp src/ui/updates.cpp
     ${XG_IMGUI_TEST_SOURCES} CXX DEFINES XG_UPDATER=1
     PORT src/update/update_check.c src/update/update_fetch.c src/update/update_manifest.c src/update/update_install.c
-    src/update/update_archive.c src/system/release.c src/system/settings.c src/system/engine.c third_party/puff/puff.c
-    third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c
+    src/update/update_archive.c src/system/http.c src/system/release.c src/system/settings.c src/system/engine.c
+    third_party/puff/puff.c third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c
     INCLUDES "${XG_IMGUI_DIR}" LIBS SDL3::SDL3 m)
 if(WIN32)
     target_link_libraries(updatequestiontest PRIVATE winhttp ole32)
@@ -1819,7 +1819,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 target_link_libraries(ui PRIVATE SDL3::SDL3 Vulkan::Headers)
 # The opt-in update check (port/src/update, xg-4oq.14.3): the question before the game, F1 >
-# System > Updates, the system's own HTTPS (update_fetch.c: WinHTTP, Android's HttpURLConnection,
+# System > Updates, the system's own HTTPS (system/http.c: WinHTTP, Android's HttpURLConnection,
 # libcurl loaded at run time). On in every build to hand out (XG_DIST: each release's packages,
 # Linux, Windows, Arch and Gentoo; the Android APK by tools/build_android.sh --updater) since the
 # first canonical release, whose save states load both ways with every later one's (xg-4oq.14.7);
@@ -2423,8 +2423,8 @@ if(WIN32)
                    "${CMAKE_CURRENT_BINARY_DIR}/xenogears.exe.payload.json"
         VERBATIM)
     target_link_libraries(xenogears PRIVATE ws2_32) # netplay's UDP (system/net.c)
+    target_link_libraries(xenogears PRIVATE winhttp) # HTTPS (system/http.c)
     if(XG_UPDATER)
-        target_link_libraries(xenogears PRIVATE winhttp) # the update check's HTTPS (update/update_fetch.c)
         target_link_libraries(xenogears PRIVATE ole32) # COM on the thread that starts the setup (update_install.c)
     endif()
     # The program icon and manifest (UTF-8 process code page, long paths).

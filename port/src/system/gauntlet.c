@@ -424,22 +424,34 @@ static void writeRecord(uint32_t vblanks) {
     size_t cap = 512 + (size_t)R.count * 32, len = 0;
     char* rec = malloc(cap);
     if (rec == NULL) return;
-    len += (size_t)snprintf(rec + len, cap - len,
-                            "{\"gauntlet\":\"%s\",\"fights\":%d,\"skipped\":%d,\"retries\":%d,\"vblanks\":%u,"
-                            "\"seconds\":%.1f,\"recovery\":\"%s\",\"difficulty\":\"%s\",\"when\":\"%s\",\"bosses\":[",
-                            R.name, R.count, R.skipped, R.retries, vblanks, vblanks / 59.94, recoveryNames[R.recovery],
-                            difficulty(), when);
-    for (int i = 0; i < R.count; i++) {
-        len += (size_t)snprintf(rec + len, cap - len, "%s\"%s\"", i ? "," : "", R.fights[i].key);
+    int wrote = snprintf(rec + len, cap - len,
+                         "{\"gauntlet\":\"%s\",\"fights\":%d,\"skipped\":%d,\"retries\":%d,\"vblanks\":%u,"
+                         "\"seconds\":%.1f,\"recovery\":\"%s\",\"difficulty\":\"%s\",\"when\":\"%s\",\"bosses\":[",
+                         R.name, R.count, R.skipped, R.retries, vblanks, vblanks / 59.94, recoveryNames[R.recovery],
+                         difficulty(), when);
+    len += wrote > 0 && (size_t)wrote < cap - len ? (size_t)wrote : cap - len - 1;
+    for (int i = 0; i < R.count && len + 1 < cap; i++) {
+        wrote = snprintf(rec + len, cap - len, "%s\"%s\"", i ? "," : "", R.fights[i].key);
+        len += wrote > 0 && (size_t)wrote < cap - len ? (size_t)wrote : cap - len - 1;
     }
-    len += (size_t)snprintf(rec + len, cap - len, "],\"parties\":[");
-    for (int i = 0; i < R.count; i++) {
+    if (len + 1 < cap) {
+        wrote = snprintf(rec + len, cap - len, "],\"parties\":[");
+        len += wrote > 0 && (size_t)wrote < cap - len ? (size_t)wrote : cap - len - 1;
+    }
+    for (int i = 0; i < R.count && len + 1 < cap; i++) {
         const unsigned char* p = R.fights[i].party;
-        len += (size_t)snprintf(rec + len, cap - len, "%s[", i ? "," : "");
-        for (int k = 0; k < 3 && p[k] != 0xFF; k++) len += (size_t)snprintf(rec + len, cap - len, "%s%d", k ? "," : "", p[k]);
-        len += (size_t)snprintf(rec + len, cap - len, "]");
+        wrote = snprintf(rec + len, cap - len, "%s[", i ? "," : "");
+        len += wrote > 0 && (size_t)wrote < cap - len ? (size_t)wrote : cap - len - 1;
+        for (int k = 0; k < 3 && p[k] != 0xFF && len + 1 < cap; k++) {
+            wrote = snprintf(rec + len, cap - len, "%s%d", k ? "," : "", p[k]);
+            len += wrote > 0 && (size_t)wrote < cap - len ? (size_t)wrote : cap - len - 1;
+        }
+        if (len + 1 < cap) {
+            wrote = snprintf(rec + len, cap - len, "]");
+            len += wrote > 0 && (size_t)wrote < cap - len ? (size_t)wrote : cap - len - 1;
+        }
     }
-    snprintf(rec + len, cap - len, "]}");
+    if (len + 1 < cap) snprintf(rec + len, cap - len, "]}");
     char* old = readAll(path);
     char* end = old != NULL ? strrchr(old, ']') : NULL;
     char temp[4200];
@@ -768,6 +780,32 @@ void pcGauntletPoll(void) {
 
 /* ---- save states (savestate.h) ---- */
 
+static void gauntletBoundText(const XgState* s, char* text, size_t size, const char* name) {
+    if (!XG_STATE_LEFT(s) && memchr(text, '\0', size) == NULL) {
+        text[size - 1] = '\0';
+        xgStateStrange(name);
+    }
+}
+
+/* Text written verbatim into gauntlets.json string literals (R.name, R.fights.key):
+ * must be NUL-terminated printable ASCII with no quotes or backslashes. */
+static void gauntletBoundJsonText(const XgState* s, char* text, size_t size, const char* name) {
+    if (XG_STATE_LEFT(s)) return;
+    int bad = 0;
+    if (memchr(text, '\0', size) == NULL) {
+        text[size - 1] = '\0';
+        bad = 1;
+    }
+    for (size_t i = 0; i < size && text[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)text[i];
+        if (c < 0x20 || c >= 0x7F || c == '"' || c == '\\') {
+            text[i] = '_';
+            bad = 1;
+        }
+    }
+    if (bad) xgStateStrange(name);
+}
+
 /* The run in progress (no pointers); whether XG_GAUNTLET_AUTOSTART already
  * started one stays this process's. The records file is never rolled back. */
 void gauntletStateIo(XgState* s) {
@@ -775,4 +813,28 @@ void gauntletStateIo(XgState* s) {
     R.autostarted = 0; /* not in the state */
     XG_STATE_VAR(s, R);
     R.autostarted = autostarted;
+    if (!XG_STATE_LEFT(s)) {
+        XG_STATE_RANGE(s, R.state, PC_GAUNTLET_IDLE, PC_GAUNTLET_RUNNING);
+        XG_STATE_RANGE(s, R.count, 0, PC_GAUNTLET_MAX);
+        if (R.count == 0 && R.state != PC_GAUNTLET_IDLE) {
+            R.state = PC_GAUNTLET_IDLE;
+            xgStateStrange("R.state");
+        }
+        XG_STATE_RANGE(s, R.current, 0, R.count);
+        XG_STATE_RANGE(s, R.retries, 0, 0x3FFFFFFF);
+        XG_STATE_RANGE(s, R.recovery, 0, PC_GAUNTLET_RECOVERIES - 1);
+        gauntletBoundJsonText(s, R.name, sizeof R.name, "R.name");
+        for (int i = 0; i < R.count; i++) {
+            XG_STATE_RANGE(s, R.fights[i].config, 0, PC_GAUNTLET_TABLE / 0x20 - 1);
+            for (int k = 0; k < 3; k++) {
+                unsigned char id = R.fights[i].party[k];
+                if (id != 0xFF && id >= CARD_SAVE_MEMBERS) {
+                    R.fights[i].party[k] = k == 0 ? 0 : 0xFF;
+                    xgStateStrange("R.fights.party");
+                }
+            }
+            gauntletBoundJsonText(s, R.fights[i].key, sizeof R.fights[i].key, "R.fights.key");
+            gauntletBoundText(s, R.fights[i].name, sizeof R.fights[i].name, "R.fights.name");
+        }
+    }
 }

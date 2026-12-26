@@ -19,9 +19,11 @@
  * lengths, and in its JSON the buffer's length, the escaped name, the node
  * hierarchy, the interpolations, the animation times' ranges and the morph
  * targets, weights and channel; test_align.glb's buffer view offsets, padding
- * and positions, and that a morph target without weights is not written. The
- * PNG and the WAV are not read back. Temporary GIFs are decoded here and
- * removed after the comparison.
+ * and positions, and that a morph target without weights is not written.
+ * On POSIX a file size limit tests failed PNG, WAV and GLB exports with
+ * and without a previous file. We compare the bytes before and after a
+ * successful retry. Temporary GIFs are decoded here and removed after the
+ * comparison.
  */
 
 #include <math.h>
@@ -282,23 +284,89 @@ static int exists(const char* path) {
 }
 
 #ifndef _WIN32
+typedef struct {
+    struct rlimit saved;
+    void (*previous)(int);
+} FileLimit;
+
+static int limitFileSize(FileLimit* l) {
+    if (getrlimit(RLIMIT_FSIZE, &l->saved) != 0) return 0;
+    struct rlimit limit = l->saved;
+    limit.rlim_cur = 32;
+    l->previous = signal(SIGXFSZ, SIG_IGN);
+    if (l->previous == SIG_ERR) return 0;
+    if (setrlimit(RLIMIT_FSIZE, &limit) == 0) return 1;
+    signal(SIGXFSZ, l->previous);
+    return 0;
+}
+
+static int restoreFileSize(const FileLimit* l) {
+    int restored = setrlimit(RLIMIT_FSIZE, &l->saved) == 0;
+    return signal(SIGXFSZ, l->previous) != SIG_ERR && restored;
+}
+
 /* Leave room for just the header. On buffered streams even a successful
  * trailer write now has to report failure when close flushes the file. */
 static int closeWithoutRoom(XgGif* g) {
-    struct rlimit saved;
-    if (getrlimit(RLIMIT_FSIZE, &saved) != 0) {
+    FileLimit limit;
+    if (!limitFileSize(&limit)) {
         xgGifCancel(g);
         return 0;
     }
-    struct rlimit limit = saved;
-    limit.rlim_cur = 32;
-    void (*previous)(int) = signal(SIGXFSZ, SIG_IGN);
-    int limited = previous != SIG_ERR && setrlimit(RLIMIT_FSIZE, &limit) == 0;
-    int failed = limited && !xgGifClose(g) && *xgWriterError();
-    if (!limited) xgGifCancel(g);
-    int restored = !limited || setrlimit(RLIMIT_FSIZE, &saved) == 0;
-    if (previous != SIG_ERR) signal(SIGXFSZ, previous);
-    return failed && restored;
+    int failed = !xgGifClose(g) && *xgWriterError();
+    return restoreFileSize(&limit) && failed;
+}
+
+typedef int (*WriteSample)(const char* path, int replacement);
+
+static int writePng(const char* path, int replacement) {
+    uint32_t pixel = replacement ? 0xff112233 : 0xff445566;
+    return xgPngWrite(path, &pixel, 1, 1);
+}
+
+static int writeWav(const char* path, int replacement) {
+    /* Enough samples to fill the stream buffer before close. */
+    static const int16_t pcm[8192] = {1, -1};
+    return xgWavWrite(path, pcm, 8192, 1, replacement ? 44100 : 22050);
+}
+
+static int writeGlb(const char* path, int replacement) {
+    XgGltf* g = xgGltfCreate();
+    int ok = g && xgGltfAddNode(g, replacement ? "new" : "old", -1, -1, NULL, NULL, NULL) >= 0 &&
+             xgGltfWriteGlb(g, path);
+    xgGltfDestroy(g);
+    return ok;
+}
+
+static int writeWithoutRoom(const char* path, WriteSample write) {
+    FileLimit limit;
+    if (!limitFileSize(&limit)) return 0;
+    int failed = !write(path, 1) && *xgWriterError();
+    return restoreFileSize(&limit) && failed;
+}
+
+static void testReplacement(const char* dir, const char* ext, WriteSample write) {
+    char path[1024], other[1024], part[1030];
+    snprintf(path, sizeof(path), "%s/replace.%s", dir, ext);
+    snprintf(other, sizeof(other), "%s/reference.%s", dir, ext);
+    snprintf(part, sizeof(part), "%s.part", path);
+
+    remove(path);
+    EXPECTF(!exists(path), "%s", path);
+    EXPECTF(writeWithoutRoom(path, write), "%s", path);
+    EXPECTF(!exists(path), "%s", path);
+    EXPECTF(!exists(part), "%s", part);
+
+    EXPECTF(write(path, 0) && write(other, 0) && sameFiles(path, other), "%s", path);
+    EXPECTF(writeWithoutRoom(path, write), "%s", path);
+    EXPECTF(sameFiles(path, other), "%s", path);
+    EXPECTF(!exists(part), "%s", part);
+
+    EXPECTF(write(path, 1) && exists(path) && !sameFiles(path, other), "%s", path);
+    EXPECTF(write(other, 1) && sameFiles(path, other), "%s", path);
+    EXPECTF(!exists(part), "%s", part);
+    remove(other);
+    remove(path);
 }
 #endif
 
@@ -508,6 +576,11 @@ int main(int argc, char** argv) {
     free(align.data);
     xgGltfDestroy(g2);
 
+#ifndef _WIN32
+    testReplacement(dir, "png", writePng);
+    testReplacement(dir, "wav", writeWav);
+    testReplacement(dir, "glb", writeGlb);
+#endif
     testGif(dir);
     failed += failures;
     printf("writertest: %s (%s), %d checks\n", failed ? "FAILED" : "written", dir, checks);

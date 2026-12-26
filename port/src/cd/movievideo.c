@@ -500,7 +500,20 @@ void movieVideoPartInit(void* blob) {
 }
 void movieVideoPartSwap(void* blob) { CD_SWAP(mv, *(MovieVideo*)blob); }
 
+/* What a state may say of a movie: a place of 24 bits (the file table's), the sectors of a file of 31 bits, and a place
+ * so far on from one. Their sums fit an int. */
+#define STATE_SECTORS (INT_MAX / XA_FORM2)
+#define STATE_PLACE (0xFFFFFF + STATE_SECTORS)
+
 /* The sources are this process's files, reopened from the settings. */
 void movieVideoStateIo(XgState* s) {
     xgStateIo(s, "movie", &mv, sizeof(mv));
+    XG_STATE_RANGE(s, mv.base, 0, 0xFFFFFF);
+    XG_STATE_RANGE(s, mv.sectors, 0, STATE_SECTORS);
+    XG_STATE_RANGE(s, mv.srcBegin, 0, 0xFFFFFF);
+    XG_STATE_RANGE(s, mv.srcSectors, 0, STATE_SECTORS);
+    XG_STATE_RANGE(s, mv.fallback, 0, STATE_PLACE);
+    XG_STATE_RANGE(s, mv.runLba, -1, STATE_PLACE);
+    XG_STATE_RANGE(s, mv.runSrc, 0, STATE_PLACE);
+    XG_STATE_RANGE(s, mv.lastLba, -1, STATE_PLACE);
 }

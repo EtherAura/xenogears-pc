@@ -59,6 +59,7 @@ static void noteName(const char* prefix, const char* name) {
 void regionalMovieEnd(void) { note("movie"); }
 void portClearModuleBss(const char* name) { noteName("bss", name); }
 void portResetModule(const char* name) { noteName("reset", name); }
+void memorySoftReset(void) { note("memory"); }
 void etcSoftReset(void) { note("etc"); }
 int pcWideSetMode(int kind) {
     note(kind == PC_WIDE_KERNEL ? "kernel" : "other");
@@ -70,6 +71,7 @@ void portStartPrepare(void) { note("start"); }
 int netplayActive(void) { return online; }
 void pcArenaSoftReset(void) { note("arena"); }
 void transitionSpeedReset(void) { note("transition"); }
+void retailMemForget(void) { note("retail"); }
 
 static void runReset(int netplay) {
     record[0] = '\0';
@@ -162,12 +164,12 @@ int main(void) {
 
     /* The hooks' order, both ways */
     runReset(0);
-    if (strcmp(record, "movie bss:main etc kernel start arena transition") != 0) {
+    if (strcmp(record, "movie bss:main memory etc kernel start arena transition retail") != 0) {
         fprintf(stderr, "resettest: offline order \"%s\"\n", record);
         orderFailures++;
     }
     runReset(1);
-    if (strcmp(record, "movie reset:main etc kernel start arena transition") != 0) {
+    if (strcmp(record, "movie reset:main memory etc kernel start arena transition retail") != 0) {
         fprintf(stderr, "resettest: online order \"%s\"\n", record);
         orderFailures++;
     }

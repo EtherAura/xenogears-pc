@@ -424,4 +424,18 @@ void portStartKeepMusic(int music) {
 /* Save states (savestate.h): a start asked for or applied by this boot. */
 void optionsStateIo(XgState* s) {
     XG_STATE_VAR(s, start);
+    if (!XG_STATE_LEFT(s)) {
+        XG_STATE_RANGE(s, start.request.variableCount, 0, PORT_START_VARIABLES);
+        for (int i = 0; i < start.request.variableCount; i++) {
+            XG_STATE_RANGE(s, start.request.variables[i].index, 0,
+                           (int)(sizeof gameState.m1930_fieldVarsBackup / sizeof gameState.m1930_fieldVarsBackup[0]) - 1);
+        }
+        for (int i = 0; i < 3; i++) {
+            int id = start.request.party[i];
+            if (id != 255 && (id < 0 || id > START_PARTY_MAX)) {
+                xgStateStrange("start.request.party");
+                start.request.party[i] = i == 0 ? 0 : 255;
+            }
+        }
+    }
 }

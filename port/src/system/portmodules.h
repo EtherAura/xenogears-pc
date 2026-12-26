@@ -21,6 +21,12 @@ typedef struct {
     char* dataEnd;
     char* bssStart;
     char* bssEnd;
+    /* PS1 addresses (config/<version>/<module>.yaml): the image's first byte, its first variable (code and
+     * constants come before; 0: the module has none in its image) and the image's end. main's end is where the
+     * overlays load; an overlay's variables may go on past its image. */
+    unsigned int retailStart;
+    unsigned int retailData;
+    unsigned int retailEnd;
 } PortModule;
 
 extern PortModule portModules[];

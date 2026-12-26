@@ -1143,6 +1143,91 @@ def apk_checks(base: Path, check) -> None:
     refused("damaged deflate stream", (lib, "invalid block type"))
 
 
+def state_functions_hardening_checks(base: Path, check) -> None:
+    """Battling coroutine switching primitives in port/src/game/battling/thread.c are never allowed in
+    state_functions, while pcBattlingMainTask/recordBattlingGpuTime remain allowed; HW_EVENT_HANDLER
+    is scoped to its defining file so a generic static name in another file cannot collide under LTO."""
+    d = base / "sfn_harden"
+    (d / "port/src/game/battling").mkdir(parents=True)
+    (d / "port/src/system").mkdir(parents=True)
+    (d / "CMakeCache.txt").write_text("XG_VERSION:STRING=US\n")
+    (d / "port/src/game/battling/thread.c").write_text("""
+volatile int threadSink;
+__attribute__((noinline)) void func_8008BB1C(void) { threadSink += 1; }
+__attribute__((noinline)) void yieldBattlingThread(void) { threadSink += 2; }
+__attribute__((noinline)) void resumeBattlingThread(void) { threadSink += 3; }
+__attribute__((noinline)) void initBattlingThread(void) { threadSink += 4; }
+__attribute__((noinline)) void pcBattlingThreadRestart(void) { threadSink += 5; }
+__attribute__((noinline)) void portBattlingSwitch(void) { threadSink += 6; }
+__attribute__((noinline)) void pcBattlingMainTask(void) { threadSink += 7; }
+__attribute__((noinline)) void recordBattlingGpuTime(void) { threadSink += 8; }
+""")
+    (d / "port/src/system/hw.c").write_text("""
+#define HW_EVENT_HANDLER(fn)
+extern volatile int threadSink;
+__attribute__((noinline)) static int complete(int x) { threadSink += x + 11; return 1; }
+HW_EVENT_HANDLER(complete)
+int (*hwHandler)(int) = complete;
+""")
+    (d / "port/src/system/other.c").write_text("""
+extern volatile int threadSink;
+__attribute__((noinline)) static void complete(void) { threadSink += 22; }
+void (*otherHandler)(void) = complete;
+""")
+    (d / "main.c").write_text("""
+__attribute__((section("xgdata_testmod"), used)) int dummyData = 1;
+extern void func_8008BB1C(void);
+extern void yieldBattlingThread(void);
+extern void resumeBattlingThread(void);
+extern void initBattlingThread(void);
+extern void pcBattlingThreadRestart(void);
+extern void portBattlingSwitch(void);
+extern void pcBattlingMainTask(void);
+extern void recordBattlingGpuTime(void);
+extern int (*hwHandler)(int);
+extern void (*otherHandler)(void);
+void (*volatile keep[])(void) = {
+    func_8008BB1C, yieldBattlingThread, resumeBattlingThread, initBattlingThread,
+    pcBattlingThreadRestart, portBattlingSwitch, pcBattlingMainTask, recordBattlingGpuTime,
+};
+int main(void) { otherHandler(); return hwHandler(3) + (keep[0] != 0); }
+""")
+    srcs = [
+        str(d / "port/src/game/battling/thread.c"),
+        str(d / "port/src/system/hw.c"),
+        str(d / "port/src/system/other.c"),
+        str(d / "main.c"),
+    ]
+    cmd = ["cc", "-g", "-O2", "-w", "-o", str(d / "xenogears"), *srcs]
+    if subprocess.run(cmd[:2] + ["-flto"] + cmd[2:], capture_output=True).returncode != 0:
+        subprocess.run(cmd, check=True)
+    r = subprocess.run([sys.executable, str(ROOT / "tools/state_schema.py"), str(d), "--source", str(d)],
+                       capture_output=True, text=True)
+    check(r.returncode == 0, f"state_functions hardening: schema builds ({r.stdout[-800:]}{r.stderr[-800:]})")
+    schema = json.load(gzip.open(d / "state_schema.json.gz", "rt"))
+    allowed = set(schema.get("state_functions", []))
+    by_name = {}
+    for f in schema["functions"]:
+        by_name.setdefault(f["name"], []).append(f)
+    forbidden = ("func_8008BB1C", "yieldBattlingThread", "resumeBattlingThread",
+                 "initBattlingThread", "pcBattlingThreadRestart", "portBattlingSwitch")
+    for fn in forbidden:
+        addrs = [f["addr"] for f in by_name.get(fn, [])]
+        check(addrs and not (set(addrs) & allowed),
+              f"state_functions excludes thread.c primitive {fn} ({addrs})")
+    for fn in ("pcBattlingMainTask", "recordBattlingGpuTime"):
+        addrs = [f["addr"] for f in by_name.get(fn, [])]
+        check(addrs and set(addrs) <= allowed,
+              f"state_functions keeps allowed thread.c function {fn} ({addrs})")
+    hw_complete = [f["addr"] for f in by_name.get("complete", []) if f.get("sig") == "i4(i4)"]
+    other_complete = [f["addr"] for f in by_name.get("complete", []) if f.get("sig") == "v()"]
+    check(hw_complete and set(hw_complete) <= allowed,
+          f"state_functions keeps hw.c's HW_EVENT_HANDLER(complete) ({hw_complete})")
+    check(other_complete and not (set(other_complete) & allowed),
+          f"state_functions does not admit unrelated other.c's static complete ({other_complete})")
+    shutil.rmtree(d)
+
+
 def main() -> int:
     sdk = Path(os.environ.get("ANDROID_HOME") or Path.home() / "Android/sdk")
     if not shutil.which("cc") or not (shutil.which("llvm-dwarfdump") or list(sdk.glob("ndk/*"))):
@@ -1245,6 +1330,7 @@ def main() -> int:
         shared_object_checks(d, check)
         rules_checks(d, check)
         sig_checks(d, check)
+        state_functions_hardening_checks(d, check)
         statics_checks(d, check)
         shadows_checks(d, check)
         bitfield_checks(d, check)

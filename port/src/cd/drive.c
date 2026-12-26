@@ -1222,6 +1222,17 @@ void drivePartSwap(void* blob) {
 
 /* ---- save states (system/savestate.h) ---- */
 
+/* What a state may say of the drive's times and places. An event lies at most
+ * a few seconds ahead (the longest, a seek across the disc with the motor off:
+ * under 3 s; the replay holds a sector up to 10 s) and as far behind as the PC
+ * stalled. Further off, the drive would answer nothing for good, or read the
+ * rest of the disc in one go. A sector is one Setloc can name (00:00:00 is
+ * -150) or one the head came to: a number of 24 bits, as the game's file table
+ * has them. */
+#define STATE_NEAR 60.0
+#define STATE_LBA_MIN (-150)
+#define STATE_LBA_MAX 0xFFFFFF
+
 /* The drive: its timeline (absolute virtual times; eventSeq goes on, so a
  * stale queued cookie never meets a new event), modes, motor and lid, the
  * head and the sector FIFO. The disc in it is not saved: savestate.c checks
@@ -1230,10 +1241,6 @@ void driveStateIo(XgState* s) {
     double speed = speedFactor;
     XG_STATE_VAR(s, events);
     XG_STATE_VAR(s, eventCount);
-    if (xgStateLoading(s) && (eventCount < 0 || eventCount > MAX_EVENTS)) {
-        fprintf(stderr, "cd: the state's drive has %d events queued (at most %d): none kept\n", eventCount, MAX_EVENTS);
-        eventCount = 0;
-    }
     XG_STATE_VAR(s, eventSeq);
     XG_STATE_VAR(s, speed);
     XG_STATE_VAR(s, motorOn);
@@ -1262,6 +1269,20 @@ void driveStateIo(XgState* s) {
     XG_STATE_VAR(s, lastAckAt);
     XG_STATE_VAR(s, replayDone);
     XG_STATE_VAR(s, replayFirst);
+    XG_STATE_RANGE(s, eventCount, 0, MAX_EVENTS);
+    double now = hwNow(); /* the state's: its clock came before (savestate.c parts) */
+    for (int i = 0; xgStateLoading(s) && i < eventCount; i++) {
+        XG_STATE_REAL(s, events[i].at, now - STATE_NEAR, now + STATE_NEAR);
+        XG_STATE_REAL(s, events[i].due, 0, now + STATE_NEAR);
+    }
+    XG_STATE_RANGE(s, setlocTarget, STATE_LBA_MIN, STATE_LBA_MAX);
+    XG_STATE_RANGE(s, headLba, STATE_LBA_MIN, STATE_LBA_MAX);
+    XG_STATE_RANGE(s, seekTarget, STATE_LBA_MIN, STATE_LBA_MAX);
+    XG_STATE_RANGE(s, lastReadLba, -1, STATE_LBA_MAX);
+    XG_STATE_RANGE(s, fifoStart, 0, CD_RAW_SECTOR);
+    XG_STATE_RANGE(s, fifoSize, 0, CD_RAW_SECTOR - (int64_t)fifoStart);
+    XG_STATE_RANGE(s, fifoPos, 0, fifoSize);
+    XG_STATE_REAL(s, lastAckAt, 0, now + STATE_NEAR);
     if (xgStateLoading(s) && speed != speedFactor) {
         fprintf(stderr, "cd: the state was saved at XG_CD_SPEED %g, this run has %g: its timing differs\n", speed,
                 speedFactor);

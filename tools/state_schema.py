@@ -96,6 +96,115 @@ FIELD_TAG = re.compile(r"^m([0-9A-Fa-f]+)(?:_|$)")  # m1C_actor, and m15D8 (no n
 ADDR_NAME = re.compile(r"^[DF]_([0-9A-Fa-f]{8})$")  # splat labels carry their retail address
 
 
+# The port's functions a state's pointers may name beside the game's own code: the callbacks the platform layer
+# keeps where a state holds them, each tied to its defining file under port/src/. (The event queue's handlers name
+# themselves: HW_EVENT_HANDLER, system/hw.h.)
+STATE_CALLBACKS = {
+    "vblankInterrupt": frozenset({"system/hw.c"}),             # system/hw.c: the queue's vblank
+    "defaultSync": frozenset({"cd/libcd.c"}),                  # cd/libcd.c: what the library calls until the game sets its own
+    "defaultReady": frozenset({"cd/libcd.c"}),
+    "defaultRead": frozenset({"cd/libcd.c"}),
+    "streamReady": frozenset({"cd/stream.c"}),                 # cd/stream.c: a movie's sectors
+}
+
+# Coroutine stack-switching primitives in port/src/game/battling/thread.c must never appear in state_functions:
+# only pcBattlingMainTask and recordBattlingGpuTime are real saved callbacks there.
+THREAD_ALLOWED_FUNCTIONS = frozenset({"pcBattlingMainTask", "recordBattlingGpuTime"})
+STATE_FORBIDDEN_FUNCTIONS = frozenset({
+    "func_8008BB00", "func_8008BB1C", "yieldBattlingThread", "resumeBattlingThread",
+    "initBattlingThread", "pcBattlingThreadRestart", "portBattlingSwitch", "portBattlingEntry",
+    "battlingThreadStart", "newStack", "pcThreadOf",
+})
+
+
+@functools.lru_cache(maxsize=None)
+def game_code(path: str) -> bool:
+    """Whether a source file, as an image's DWARF names it, holds the game's code: its C (src/, engine/, include/)
+    or the PC's functions in its modules (port/src/game/)."""
+    for mark, home in (("/port/src/game/", "port/src/game"), ("/engine/", "engine"), ("/src/", "src"),
+                       ("/include/", "include")):
+        at = path.find(mark)
+        while at >= 0:
+            if (ROOT / home / path[at + len(mark):]).is_file():
+                return True
+            at = path.find(mark, at + 1)
+    return False
+
+
+def state_handlers(extra_roots: tuple[Path, ...] = ()) -> dict[str, frozenset[str]]:
+    """STATE_CALLBACKS and the event queue's handlers, each mapped to its defining file(s) under port/src/."""
+    by_name: dict[str, set[str]] = {name: set(files) for name, files in STATE_CALLBACKS.items()}
+    port_roots = [ROOT / "port/src"]
+    for root in extra_roots:
+        sub = root / "port/src"
+        if sub.is_dir() and sub.resolve() != (ROOT / "port/src").resolve():
+            port_roots.append(sub)
+    for port_src in port_roots:
+        for path in port_src.rglob("*.c"):
+            if "test" in path.parts:
+                continue
+            rel = path.relative_to(port_src).as_posix()
+            for name in re.findall(r"^HW_EVENT_HANDLER\((\w+)\)", path.read_text(errors="replace"), re.M):
+                by_name.setdefault(name, set()).add(rel)
+    return {name: frozenset(files) for name, files in by_name.items()}
+
+
+def in_extra_source(path: str, extra_roots: tuple[Path, ...]) -> bool:
+    """Whether a DWARF source path belongs to an explicit --source test root (excluding non-game port/src/)."""
+    if not path or not extra_roots:
+        return False
+    if "/port/src/" in path and "/port/src/game/" not in path:
+        return False
+    p = Path(path)
+    for root in extra_roots:
+        if p == root or root in p.parents:
+            return True
+    return False
+
+
+def state_functions(dies: dict, resolved, text_names: dict, handlers: dict[str, frozenset[str]],
+                    extra_roots: tuple[Path, ...] = ()) -> list[int]:
+    """The addresses of the functions a state's pointers may name (statecanon.py Decoder.unfit): the game's own and
+    the handlers above. No other: the port's own functions (files, windows, the network) are nothing the game's
+    memory names, and a state comes from elsewhere. Coroutine stack-switching primitives in battling/thread.c are
+    excluded. A function LTO left without an entry of its own matches by symbol name only when that name is not
+    shared with any non-game/non-handler function and the address has no non-held DWARF entry."""
+    at, names, non_held, entries = set(), set(), set(), set()
+    for d in dies.values():
+        if d["tag"] != "DW_TAG_subprogram" or d["attrs"].get("DW_AT_declaration"):
+            continue
+        a = resolved(d)
+        name, path = a.get("DW_AT_name"), str(a.get("DW_AT_decl_file", ""))
+        if not isinstance(name, str):
+            continue
+        norm = path.replace("\\", "/")
+        if name in STATE_FORBIDDEN_FUNCTIONS or (norm.endswith("/port/src/game/battling/thread.c") and
+                                                 name not in THREAD_ALLOWED_FUNCTIONS):
+            held = False
+        else:
+            in_game = game_code(norm) or (bool(extra_roots) and in_extra_source(norm, extra_roots))
+            handler_files = handlers.get(name)
+            in_handler = bool(handler_files) and any(norm.endswith("/port/src/" + rel) for rel in handler_files)
+            held = in_game or in_handler
+        if "DW_AT_low_pc" in d["attrs"]:
+            entries.add(d["attrs"]["DW_AT_low_pc"])
+            if held:
+                at.add(d["attrs"]["DW_AT_low_pc"])
+            else:
+                non_held.add(name)
+        elif held:
+            names.add(name)
+        else:
+            non_held.add(name)
+    safe_names = (names - non_held) - STATE_FORBIDDEN_FUNCTIONS
+    for addr, symbols_ in text_names.items():
+        if addr not in at and addr not in entries and any(
+                not CLONE_NAME.search(n) and re.sub(r"\.lto_priv\.\d+$", "", n) in safe_names
+                for n in symbols_):
+            at.add(addr)
+    return sorted(a for a in at if a not in (0, (1 << 64) - 1))
+
+
 def type_id(name: str) -> int:
     """A heap type's identity, as the PC computes it (port/src/game/main/statetypes.c pcStateTypeId): FNV-1a
     (32 bits) of the name without its blanks; 0 means untyped, so 0 becomes 1."""
@@ -1054,6 +1163,7 @@ class PeImage:
     section table, each section's name resolved (a long name, "/n", is an offset into the COFF string
     table after the symbols: GNU ld writes long names when the image has debug information)."""
     DISCARDABLE, CODE, INITIALIZED, EXECUTE, READ = 0x02000000, 0x00000020, 0x00000040, 0x20000000, 0x40000000
+    WRITE = 0x80000000
 
     def __init__(self, exe: Path):
         self.data = data = exe.read_bytes()
@@ -1167,11 +1277,10 @@ def loaded_ranges(exe: Path) -> list[tuple[int, int]]:
     return sorted(out)
 
 
-def read_only(exe: Path) -> list[list[int]]:
-    """The file-backed data that does not change: [start, end, file offset] of .rodata and the writable
-    .data sections that hold the game's string tables (allocated PROGBITS, not code). PE: the sections of
-    initialised data that stay loaded (not code, not discardable: no debug sections, no .reloc), each to
-    the end of its raw data."""
+def data_sections(exe: Path) -> list[tuple[int, int, int, bool]]:
+    """An image's file-backed data: (start, end, file offset, whether the program may write it) of its allocated
+    PROGBITS sections that are not code. PE: the sections of initialised data that stay loaded (not code, not
+    discardable: no debug sections, no .reloc), each to the end of its raw data."""
     out = []
     if is_pe(exe):
         img = PeImage(exe)
@@ -1184,13 +1293,34 @@ def read_only(exe: Path) -> list[list[int]]:
                 if fo + size > len(img.data):
                     raise SystemExit(f"state_schema: {exe}: read-only range [{lo:#x}, {lo + size:#x}), "
                                      f"file offsets [{fo:#x}, {fo + size:#x}): data missing from file")
-                out.append([lo, lo + size, fo])
+                out.append((lo, lo + size, fo, bool(f & PeImage.WRITE)))
         return out
     for line in subprocess.run(["readelf", "-SW", str(exe)], capture_output=True, text=True).stdout.splitlines():
         m = re.match(r"\s*\[\s*\d+\]\s+(\S+)\s+(\S+)\s+([0-9a-f]+)\s+([0-9a-f]+)\s+([0-9a-f]+)\s+\S+\s+(\S*)", line)
         if m and m.group(2) == "PROGBITS" and "A" in m.group(6) and "X" not in m.group(6) and int(m.group(3), 16):
             lo = int(m.group(3), 16)
-            out.append([lo, lo + int(m.group(5), 16), int(m.group(4), 16)])
+            out.append((lo, lo + int(m.group(5), 16), int(m.group(4), 16), "W" in m.group(6)))
+    return out
+
+
+def read_only(exe: Path) -> list[list[int]]:
+    """The file-backed data that does not change: [start, end, file offset] of .rodata and the writable
+    .data sections that hold the game's string tables (data_sections: every one, the port's own .data too)."""
+    return [[lo, hi, fo] for lo, hi, fo, _ in data_sections(exe)]
+
+
+def state_constants(exe: Path, modsec: list) -> list[list[int]]:
+    """The constant data a state's pointers may name (statecanon.py Decoder.address): what the program cannot write,
+    and the modules' own data, where the module link keeps the game's strings and tables (tools/pc_srcdata.py).
+    Not the port's other data, which read_only has too: a state comes from elsewhere, and nothing of the game's
+    points there."""
+    out = []
+    for lo, hi in sorted([(lo, hi) for lo, hi, _, written in data_sections(exe) if not written] +
+                         [(lo, hi) for lo, hi, _, kind in modsec if kind == "data"]):
+        if out and lo <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], hi)
+        else:
+            out.append([lo, hi])
     return out
 
 
@@ -2319,6 +2449,8 @@ def main() -> int:
             sigs = abstract.get(re.sub(r"\.lto_priv\.\d+$", "", n), set())
             if not CLONE_NAME.search(n) and len(sigs) == 1 and None not in sigs:
                 symbol_sigs[n] = next(iter(sigs))
+    extra_roots = tuple(r.resolve() for r in args.source) if args.source else ()
+    pointable = state_functions(dies, resolved, text_names, state_handlers(extra_roots), extra_roots)
     # ---- the state rules (include/pc_state.h; docs/CANONICAL_STATES.md 17.2) ---------------------------------
     # each struct's schema entries by its names (its own, its typedefs'), one entry per compile unit
     struct_keys = defaultdict(set)
@@ -2362,6 +2494,10 @@ def main() -> int:
         "signatures": SIG_FORMAT,
         # the signatures of functions known by their symbols alone (LTO left them no entry of their own), by name
         "symbol_sigs": symbol_sigs,
+        # the functions a state's pointers may name (state_functions): a conversion carries no other
+        "state_functions": pointable,
+        # the constant data they may name (state_constants), beside the variables and the blocks
+        "constants": state_constants(exe, modsec),
         # PC_HEAP_OF and PC_STATE_AT's types by the hash a block's header (HeapBlock mC_pcType) or a range keeps
         "heap_types": heap_types, "counted": counted,
         # a union member's live view by another member's value (PC_STATE_UNION): struct tid -> rule
@@ -2380,6 +2516,7 @@ def main() -> int:
           f"{sum(f.get('sig', '').endswith('(?)') for f in funcs)} functions); {len(symbol_sigs)} of the "
           f"{sum(len(v) for k, v in text_names.items() if k not in in_funcs)} names of code without an entry of its "
           "own, by their abstract entries")
+    print(f"  functions a state's pointers may name: {len(pointable)}")
     report.close()
     text = json.dumps(schema).encode()  # (json.dumps: the C encoder; the same bytes as json.dump)
     write_new(out, gzip.compress(text, mtime=0))

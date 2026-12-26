@@ -516,6 +516,7 @@ void battleSpeedStateIo(XgState* s) {
     XG_STATE_VAR(s, seenCdAudio);
     XG_STATE_VAR(s, sinceShown);
     XG_STATE_VAR(s, hidden);
+    XG_STATE_RANGE(s, sinceShown, 0, HW_GAME_SPEED_MAX - 1);
     if (xgStateLoading != NULL && xgStateLoading(s)) {
         /* A scripted battle's own speed is not in a state: the battle loaded
          * may be another one, so it is at 1x again (a note when that slows it). */

@@ -386,7 +386,10 @@ static int candidate(VRect r) {
     /* Not taller than the display (a clear over both buffers of a 218-line
      * mode would join them into one, whose margins the next frame clears). */
     int dh = wd.disp.h > 256 ? wd.disp.h : 256;
-    return r.x0 == (wd.disp.w > 0 ? wd.disp.x : 0) && (w == dw || w == 320) && h >= 192 && h <= dh && w <= 640;
+    /* Inside VRAM: a clear drawn as a tile comes as the game wrote it
+     * (gp0ClearImage), and the copies of a frame buffer go by its corners. */
+    return r.x0 == (wd.disp.w > 0 ? wd.disp.x : 0) && (w == dw || w == 320) && h >= 192 && h <= dh && w <= 640 &&
+           r.y0 >= 0 && r.x1 < VRAM_W && r.y1 < VRAM_H;
 }
 
 static WideFb* findFb(VRect r, int create) {
@@ -461,6 +464,22 @@ static int overFb(VRect r) {
     }
     return 0;
 }
+
+/* Why a frame is shown 4:3 (WideFb.why), and why a display shows no wide
+ * picture (noneWhy): a saved reason is one of these (reasonHold). */
+enum { WHY_CAPTURE, WHY_FRAME, WHY_RGB24, WHY_MOVIE, WHY_EFFECT, WHY_OPTOUT, WHY_WIDTH, WHY_NOT_DRAWN, WHY_MARGIN, WHYS };
+static const char* const whyText[WHYS] = {
+    [WHY_CAPTURE] = "textured from a screen capture",
+    [WHY_FRAME] = "textured from a frame buffer",
+    [WHY_RGB24] = "24-bit display (a movie)",
+    [WHY_MOVIE] = "blocked: movie",
+    [WHY_EFFECT] = "blocked: effect",
+    [WHY_OPTOUT] = "blocked: opt-out",
+    [WHY_WIDTH] = "display width out of range",
+    [WHY_NOT_DRAWN] = "no frame buffer drawn at the display",
+    [WHY_MARGIN] = "frame buffer drawn without this margin",
+};
+static char kindWhy[PC_WIDE_KINDS][48]; /* ... or that its kind is not ready */
 
 static void unclean(WideFb* f, const char* why) {
     if (f->clean && wd.log) {
@@ -625,6 +644,12 @@ void wideNoteDraw(VRect r) {
 /* f, ready for drawing in this frame; NULL when the frame is not wide. */
 static WideFb* drawing(WideFb* f) {
     if (f == NULL || !wideActive()) {
+        return NULL;
+    }
+    if (fbWidth(f) + 2 * wd.m > WIDE_W) {
+        /* A wider mode's, left over (findFb): the target has no room for it
+         * beside so wide a margin. */
+        f->used = 0;
         return NULL;
     }
     if (f->needBegin || !f->active || f->m != wd.m) {
@@ -1197,7 +1222,7 @@ uint32_t wideTexture(const WideDraw* d, uint32_t tpage, int u0, int u1, int v0, 
             /* A capture with black margins: the wide picture draws what VRAM
              * does, and the margins stay what the frame has there. */
             if (!handled && !s->narrow) {
-                unclean(f, "textured from a screen capture");
+                unclean(f, whyText[WHY_CAPTURE]);
             }
             if (s->shifted) {
                 shiftedAll(f);
@@ -1214,7 +1239,7 @@ uint32_t wideTexture(const WideDraw* d, uint32_t tpage, int u0, int u1, int v0, 
         if (g->used && g->active && overlaps(gr, t)) {
             if (!g->vertical && !handled) f->vertical = 0;
             if (!handled) {
-                unclean(f, "textured from a frame buffer");
+                unclean(f, whyText[WHY_FRAME]);
             }
             return WIDE_TEX(g->m - g->r.x0 + texDx, g->dy + texDy);
         }
@@ -1446,30 +1471,29 @@ void wideMove(VRect src, VRect dst) {
 
 /* Why display d shows no wide picture (f: the frame buffer it shows). */
 static const char* noneWhy(const GpuDisplay* d, const WideFb* f) {
-    static char kindWhy[PC_WIDE_KINDS][48];
     if (d->rgb24) {
-        return "24-bit display (a movie)";
+        return whyText[WHY_RGB24];
     }
     if (!(wd.ready & (1u << wd.kind))) {
         snprintf(kindWhy[wd.kind], sizeof(kindWhy[0]), "kind %s not ready", kindNames[wd.kind]);
         return kindWhy[wd.kind];
     }
     if (wd.block & PC_WIDE_BLOCK_MOVIE) {
-        return "blocked: movie";
+        return whyText[WHY_MOVIE];
     }
     if (wd.block & PC_WIDE_BLOCK_EFFECT) {
-        return "blocked: effect";
+        return whyText[WHY_EFFECT];
     }
     if (wd.block & PC_WIDE_BLOCK_OPTOUT) {
-        return "blocked: opt-out";
+        return whyText[WHY_OPTOUT];
     }
     if (d->w < 256 || d->w > 640) {
-        return "display width out of range";
+        return whyText[WHY_WIDTH];
     }
     if (f == NULL) {
-        return "no frame buffer drawn at the display";
+        return whyText[WHY_NOT_DRAWN];
     }
-    return "frame buffer drawn without this margin";
+    return whyText[WHY_MARGIN];
 }
 
 void wideVBlank(const GpuDisplay* d) {
@@ -1497,7 +1521,8 @@ void wideVBlank(const GpuDisplay* d) {
              * from now on (not by an earlier screen, or before the aspect
              * changed), and as wide as the display. */
             f->needBegin = 1;
-            v->has = f->active && (f->m > 0 || f->top > 0 || f->bottom > 0) && (f->m == wd.m || f->m == next) && fbWidth(f) >= d->w;
+            v->has = f->active && (f->m > 0 || f->top > 0 || f->bottom > 0) && (f->m == wd.m || f->m == next) && fbWidth(f) >= d->w &&
+                     d->x - f->r.x0 + d->w + 2 * f->m <= WIDE_W; /* and all of it inside the target */
         }
         shown = f;
         if (!v->has && next > 0 && d->w + 2 * next <= WIDE_W && d->h <= WIDE_H - WIDE_VIEW_Y) {
@@ -1559,7 +1584,11 @@ void wideVBlank(const GpuDisplay* d) {
             }
             v->why = f->why;
             if (f->vertical && f->clean && verticalFor(d) && d->y == f->r.y0) {
-                v->top = d->tvLine;
+                /* No higher than the target's first row: a frame drawn for a
+                 * display that began higher on the TV (the field's, while the
+                 * world map's is set already) has fewer rows above it than
+                 * this display leaves, and those stay black. */
+                v->top = d->tvLine < v->y ? d->tvLine : v->y;
                 v->bottom = 240 - d->tvLine - d->h;
                 v->y -= v->top;
                 v->h += v->top + v->bottom;
@@ -2068,6 +2097,104 @@ int wideStateNeedsFallback(void) {
     return 0;
 }
 
+/* Whether a frame buffer, used or not, is one this file makes: inside VRAM,
+ * and its picture with the margins and the extra rows (begin) on the wide
+ * target's first VRAM_H rows. What is owed to it (dirty) and where it is
+ * shifted (mask) may lie below it: findFb shortens one. */
+static int fbSound(const WideFb* f) {
+    VRect r = f->r, d = f->dirty;
+    if (r.x0 < 0 || r.x0 > r.x1 || r.x1 >= VRAM_W || r.y0 < 0 || r.y0 > r.y1 || r.y1 >= VRAM_H || fbWidth(f) > 640) return 0;
+    if (f->m < 0 || f->m > (WIDE_W - fbWidth(f)) / 2 || f->dy < -VRAM_H || f->dy > VRAM_H) return 0;
+    if (f->top < 0 || f->top > r.y0 + f->dy || f->bottom < 0 || f->bottom > VRAM_H - 1 - r.y1 - f->dy) return 0;
+    if (f->hasDirty && (d.x0 < r.x0 || d.x0 > d.x1 || d.x1 > r.x1 || d.y0 < r.y0 || d.y0 > d.y1 || d.y1 >= VRAM_H ||
+                        d.y1 + f->dy >= VRAM_H)) return 0;
+    if (f->nMask < 0 || f->nMask > WIDE_MASKS) return 0;
+    for (int i = 0; i < f->nMask; i++) {
+        VRect m = f->mask[i];
+        if (m.x0 < 0 || m.x0 > m.x1 || m.x1 >= VRAM_W || m.y0 < 0 || m.y0 > m.y1 || m.y1 >= VRAM_H) return 0;
+    }
+    return 1;
+}
+
+/* Whether capture k with its margins and extra rows lies in its own slot.
+ * Its place in VRAM is only compared and added up. */
+static int slotSound(const WideSlot* c, int k) {
+    VRect r = c->r;
+    if (r.x0 < -0x10000 || r.x0 > r.x1 || r.x1 > 0x10000 || r.y0 < -0x10000 || r.y0 > r.y1 || r.y1 > 0x10000) return 0;
+    return c->m >= 0 && c->m <= WIDE_W && r.x1 - r.x0 + 1 + 2 * c->m <= WIDE_W - WIDE_SLOT_X && c->top >= 0 &&
+           c->top <= WIDE_SLOT_H && c->bottom >= 0 && c->bottom <= WIDE_SLOT_H &&
+           r.y1 - r.y0 + 1 + c->top + c->bottom <= WIDE_SLOT_H && c->row == WIDE_SLOT_Y + k * WIDE_SLOT_H + c->top;
+}
+
+/* Whether the picture on show lies in the wide target, for the present pass
+ * and the dumps. The 4:3 picture uses none of these. */
+static int viewSound(const WideView* v) {
+    if (!v->has && !v->wide) return 1;
+    if (v->w < 1 || v->w > WIDE_W || v->x < 0 || v->x > WIDE_W - v->w || v->h < 1 || v->h > WIDE_H || v->y < 0 ||
+        v->y > WIDE_H - v->h || v->m < 0 || v->m > v->w / 2 || v->top < 0 || v->top > v->h || v->bottom < 0 ||
+        v->bottom > v->h || v->nMask < -1 || v->nMask > WIDE_MASKS) return 0;
+    for (int i = 0; i < v->nMask; i++) {
+        VRect m = v->mask[i];
+        if (m.x0 < 0 || m.x0 > m.x1 || m.x1 >= VRAM_W || m.y0 < 0 || m.y0 > m.y1 || m.y1 >= VRAM_H) return 0;
+    }
+    return 1;
+}
+
+/* A reason is one of this file's own texts, and printed. Another build's lie
+ * elsewhere, and a state from elsewhere may name anything: not taken. */
+static void reasonHold(const char** why) {
+    for (int i = 0; i < WHYS; i++) {
+        if (*why == whyText[i]) return;
+    }
+    for (int k = 0; k < PC_WIDE_KINDS; k++) {
+        if (*why == kindWhy[k]) return;
+    }
+    *why = NULL;
+}
+
+/* The loaded head's numbers in the ranges this file keeps them in: every one
+ * that places something in the wide target, counts, or picks from a table.
+ * The display's are libgpu.c's (displayArea). */
+static void headHold(XgState* s) {
+    XG_STATE_RANGE(s, wd.kind, 0, PC_WIDE_KINDS - 1);
+    XG_STATE_RANGE(s, wd.disp.x, 0, VRAM_W - 1);
+    XG_STATE_RANGE(s, wd.disp.y, 0, VRAM_H - 1);
+    XG_STATE_RANGE(s, wd.disp.w, 0, 696);
+    XG_STATE_RANGE(s, wd.disp.h, 0, 592);
+    XG_STATE_RANGE(s, wd.disp.tvLine, -3, 291);
+    XG_STATE_RANGE(s, wd.disp.clocks, 0, 10);
+    /* marginFor's own: no frame buffer drawn beside it is wider than the
+     * display, or than 320. */
+    XG_STATE_RANGE(s, wd.m, 0, (WIDE_W - (wd.disp.w > 320 ? wd.disp.w : 320)) / 2);
+    if (XG_STATE_LEFT(s)) return;
+    for (int i = 0; i < MAX_FBS; i++) {
+        if (!fbSound(&wd.fb[i])) {
+            xgStateStrange("wide.fb");
+            memset(&wd.fb[i], 0, sizeof(wd.fb[i]));
+        }
+        reasonHold(&wd.fb[i].why);
+    }
+    for (int k = 0; k < WIDE_SLOTS; k++) {
+        if (wd.slot[k].used && !slotSound(&wd.slot[k], k)) {
+            xgStateStrange("wide.slot");
+            memset(&wd.slot[k], 0, sizeof(wd.slot[k]));
+        }
+    }
+    if (!viewSound(&wd.view)) { /* the 4:3 picture until the next vertical blank */
+        xgStateStrange("wide.view");
+        memset(&wd.view, 0, sizeof(wd.view));
+    }
+    reasonHold(&wd.view.why);
+    reasonHold(&wd.view.none);
+}
+
+/* A packet's moves in the wide picture stay sums of places, and its private
+ * blend mode one of the GPU's four. */
+static int packetSound(const WidePacket* p) {
+    return p->dx >= -0x10000 && p->dx <= 0x10000 && p->texDx >= -0x10000 && p->texDx <= 0x10000 && p->texDy >= -0x10000 &&
+           p->texDy <= 0x10000 && p->geometryAbr >= 0 && p->geometryAbr <= 4;
+}
+
 static void wideStateIoImpl(XgState* s, int fallback) {
     int guard = wd.guard, noShift = wd.noShift, logMoves = wd.logMoves, log = wd.log;
     unsigned ready = wd.ready;
@@ -2095,11 +2222,9 @@ static void wideStateIoImpl(XgState* s, int fallback) {
         for (int i = 0; i < liveCount; i++) {
             wd.key[wd.used[i]] = NULL;
         }
+        headHold(s);
     }
-    int count = (int)xgStateLen(s, "wd.count", (size_t)liveCount);
-    if (count < 0 || count > PACKETS) {
-        count = 0;
-    }
+    int count = (int)xgStateLenMost(s, "wd.count", (size_t)liveCount, PACKETS);
     /* The live entries in one chunk (a rewind capture compares chunk by chunk:
      * their number changes from frame to frame). */
     typedef struct {
@@ -2118,40 +2243,62 @@ static void wideStateIoImpl(XgState* s, int fallback) {
         /* Older states recorded a bucket hashed from the full pointer.
          * Rebuild the table with today's hash, keeping the same disk layout. */
         wd.count = 0;
+        int strange = 0;
         for (int i = 0; live != NULL && i < count; i++) {
+            if (!XG_STATE_LEFT(s) && !packetSound(&live[i].val)) {
+                strange = 1;
+                continue;
+            }
             WidePacket* p = packetSlot((void*)live[i].key);
             if (p) *p = live[i].val;
         }
+        if (strange) xgStateStrange("wd.packets");
     }
     free(live);
     XG_STATE_VAR(s, wd.arena);
+    XG_STATE_RANGE(s, wd.arena, 0, ARENAS - 1);
     for (int a = 0; a < ARENAS; a++) {
         /* The old converter reuses the last record of a given tag. Only the current arena
          * can have packets pending DrawOTag. Give each occurrence its size and contents. */
         int source = fallback ? wd.arena : a;
-        size_t used = xgStateLen(s, "wd.arenaUsed", wd.arenaUsed[source]);
-        used = used <= ARENA_BYTES ? used : 0;
+        size_t used = xgStateLenMost(s, "wd.arenaUsed", wd.arenaUsed[source], ARENA_BYTES);
         xgStateIo(s, "wd.arenaMem", wd.arenaMem[source], used);
         if (xgStateLoading(s)) {
-            wd.arenaUsed[a] = used;
+            wd.arenaUsed[a] = XG_STATE_LEFT(s) ? used : (used + 15) & ~(size_t)15; /* packetAlloc's: the next packet is aligned */
         }
     }
     XG_STATE_VAR(s, pcWideView);
     XG_STATE_VAR(s, pcWideCull);
     XG_STATE_VAR(s, pcVerticalCull);
     XG_STATE_VAR(s, pcWideOnlyScope);
+    /* The game's own loops go to these (pcWideCull is only added and
+     * compared). */
+    XG_STATE_RANGE(s, pcWideView, 0, wd.m);
+    XG_STATE_RANGE(s, pcVerticalCull, 0, 32);
     int slots = fallback ? 0 : wideSlotsLive;
     xgStateIo(s, "wideSlotsLive", &slots, sizeof slots);
     if (xgStateLoading(s)) wideSlotsLive = slots;
 
     size_t strip = (size_t)WIDE_W * STATE_WIDE_STRIP;
     int saving = xgStateSaving(s);
-    size_t rows = xgStateLen(s, "wide.rows", saving && !fallback && (wideActive() || wideSlotsLive) ? STATE_WIDE_ROWS : 0);
+    size_t rows = xgStateLenMost(s, "wide.rows", saving && !fallback && (wideActive() || wideSlotsLive) ? STATE_WIDE_ROWS : 0,
+                                 STATE_WIDE_ROWS);
+#ifndef XG_STATE_UNHELD
+    if (!saving && rows != 0 && rows != STATE_WIDE_ROWS) {
+        if (XG_STATE_HAVE(xgStateRefuse)) xgStateRefuse(s, "wide.rows");
+        rows = 0;
+    }
+#endif
     int columns = fallback ? 0 : gvkWideUsedWidth();
     xgStateIo(s, STATE_WIDE_COLUMNS, &columns, sizeof columns);
+    XG_STATE_RANGE(s, columns, 0, WIDE_W);
     if (xgStateLoading(s)) gvkRestoreWideState(columns, rows == STATE_WIDE_ROWS ? STATE_WIDE_ROWS : 0);
-    uint16_t* px = rows > 0 ? malloc(strip * sizeof(uint16_t)) : NULL;
-    for (size_t y = 0; y < rows && y < STATE_WIDE_ROWS; y += STATE_WIDE_STRIP) {
+    size_t loadRows = rows;
+#ifndef XG_STATE_UNHELD
+    if (loadRows != STATE_WIDE_ROWS) loadRows = 0;
+#endif
+    uint16_t* px = loadRows > 0 ? malloc(strip * sizeof(uint16_t)) : NULL;
+    for (size_t y = 0; y < loadRows && y < STATE_WIDE_ROWS; y += STATE_WIDE_STRIP) {
         if (px != NULL && saving && !xgStateLate(s, 1, 0, (int)y, WIDE_W, STATE_WIDE_STRIP, px, WIDE_W)) {
             gvkReadWide(px, 0, (int)y, WIDE_W, STATE_WIDE_STRIP);
         }

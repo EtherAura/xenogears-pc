@@ -14,6 +14,7 @@
 #include "common.h"
 #include "pc_state.h"
 #include "battling/battling.h"
+#include "pc_host.h"
 #include "pc_game.h"
 
 static struct {
@@ -57,9 +58,22 @@ void pcBattlingSafePoint(BattlingThread* thread, u32 prev) {
     pcSafePoint(arena.site ? PC_SAFE_BATTLING : PC_SAFE_NONE);
 }
 
+static BattlingThread fallbackThread;
+
 /* battlingMain's entry after a stackless load: its coroutine, to start again */
 BattlingThread* pcBattlingRestart(u32* prev) {
+    BattlingThread* t = arena.thread;
+    u8* lo = portHeapStart();
+    u8* hi = portHeapEnd();
+
     *prev = arena.prev;
-    pcBattlingThreadRestart(arena.thread);
-    return arena.thread;
+    if (t == NULL ||
+        (t != &fallbackThread &&
+         (((uptr)t & (sizeof(uptr) - 1)) != 0 || (uptr)t < (uptr)lo || (uptr)t > (uptr)hi ||
+          (uptr)hi - (uptr)t < sizeof(*t)))) {
+        t = &fallbackThread;
+        arena.thread = t;
+    }
+    pcBattlingThreadRestart(t);
+    return t;
 }

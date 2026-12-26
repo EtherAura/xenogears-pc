@@ -256,6 +256,10 @@ void etcStateIo(XgState* s) {
     XG_STATE_VAR(s, callbacks);
     XG_STATE_VAR(s, countBase);
     XG_STATE_VAR(s, lastVSync);
+    /* VSync(n) waits for the nth vblank from there. One still to come, or so far back that the difference turns over,
+     * would keep it for years. (The count and the time are the state's already: savestate.c parts.) */
+    XG_STATE_RANGE(s, lastVSync, (int64_t)hwVSyncCount() - 0x40000000, hwVSyncCount());
     XG_STATE_VAR(s, lastVSyncTime);
+    XG_STATE_REAL(s, lastVSyncTime, hwNow() - 1e5, hwNow() + 60); /* (its lines fit an int) */
     XG_STATE_VAR(s, videoMode);
 }

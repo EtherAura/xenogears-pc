@@ -97,7 +97,7 @@ void StCdInterrupt(void) {
     if (ring == NULL) {
         return;
     }
-    u8 result[8];
+    u8 result[8] = {0}; /* (CdReady leaves it alone when no interrupt waits) */
     if (CdReady(1, result) == 5 || (result[0] & CDS_SEEKERROR)) {
         return;
     }
@@ -259,12 +259,17 @@ u32 StFreeRing(u32* base) {
     if (ring == NULL) {
         return 1;
     }
-    int index = (int)(((u8*)base - slotData(0)) / ST_DATA);
+    /* The pointer is the game's, and so is the ring's memory: a save state may say anything there. */
+    uintptr_t off = (uintptr_t)base - (uintptr_t)slotData(0);
+    if (off >= (uintptr_t)ringSize * ST_DATA) {
+        return 1;
+    }
+    int index = (int)(off / ST_DATA), left = (int)ringSize - 1 - index;
     StSlot* slot = &ring[index];
     if (slot->m0_status != 4) {
         return 1;
     }
-    int n = slot->m6_nSectors;
+    int n = slot->m6_nSectors < left ? slot->m6_nSectors : left; /* (a frame leaves a slot free behind it: StCdInterrupt) */
     clearSlots(index, n);
     readSlot = index + n;
     return 0;
@@ -356,4 +361,17 @@ void streamStateIo(XgState* s) {
     XG_STATE_VAR(s, headerless);
     XG_STATE_VAR(s, lastLoc);
     XG_STATE_VAR(s, lastFrame);
+    if (XG_STATE_LEFT(s)) {
+        return;
+    }
+    if (ring != NULL && (ringSize == 0 || !xgStatePoints(s, ring, (size_t)ringSize * (ST_HEADER + ST_DATA)))) {
+        xgStateStrange("ring"); /* sectors would go past the game's memory: no stream, as before StSetRing */
+        ring = NULL;
+    }
+    if (ring != NULL) {
+        XG_STATE_RANGE(s, writeSlot, 0, ringSize); /* (the end: a frame that never ended) */
+        XG_STATE_RANGE(s, frameStart, 0, writeSlot < (int)ringSize ? writeSlot : (int)ringSize - 1);
+        XG_STATE_RANGE(s, readSlot, 0, (int64_t)ringSize - 1);
+    }
+    XG_STATE_RANGE(s, expectSector, 0, 0xFFFF);
 }

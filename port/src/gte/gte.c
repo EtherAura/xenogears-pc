@@ -342,6 +342,13 @@ static void precisionDataWrite(int reg) {
     }
 }
 
+/* Whether a fractional position is its screen word's own: within 4 pixels of it, with a positive finite depth.
+ * Every one that is kept is, and the display goes by that (gp0.c turns them into whole pixels and divides by z). */
+static int preciseNear(const GtePrecise* p) {
+    double dx = p->x - halfLo(p->word), dy = p->y - halfHi(p->word);
+    return dx >= -4 && dx <= 4 && dy >= -4 && dy <= 4 && p->z >= 1e-6 && p->z <= 1e9;
+}
+
 /* RTPS/RTPT hook, once per vertex, right after the vertex's screen XY word has
  * been pushed into SXY2. It moves the metadata with the FIFO and, when the
  * vertex can be trusted, records its fractional position in precise[2]:
@@ -376,8 +383,7 @@ static void precisionProjected(u32 sxy2, const s64 row[3], s64 sx, s64 sy, int s
         double ratio = (double)h / p->z;
         p->x = (double)ofx / 65536.0 + ((double)row[0] / 4096.0 + off[0]) * ratio;
         p->y = (double)ofy / 65536.0 + ((double)row[1] / 4096.0 + off[1]) * ratio;
-        double dx = p->x - (s16)(u16)p->word, dy = p->y - (s16)(u16)(p->word >> 16);
-        p->valid = dx >= -4 && dx <= 4 && dy >= -4 && dy <= 4;
+        p->valid = preciseNear(p);
         for (int i = 0; i < 3; i++) p->local[i] = (s16)local[i];
         p->screen = (u16)h;
         p->center[0] = ofx;
@@ -840,9 +846,16 @@ void gteCommand(u32 command) {
 
 /* ---- save states (system/savestate.h) ---- */
 
-/* The registers (flag, cmdShift and cmdIrMin only live inside a command). */
+/* The registers (flag, cmdShift and cmdIrMin only live inside a command): any number may stand in one, as on the
+ * PS1. */
 void gteStateIo(XgState* s) {
     XG_STATE_VAR(s, dataRegs);
     XG_STATE_VAR(s, ctrlRegs);
     XG_STATE_VAR(s, precise);
+    for (int i = 0; !XG_STATE_LEFT(s) && i < 3; i++) {
+        if (precise[i].valid && !preciseNear(&precise[i])) {
+            xgStateStrange("precise");
+            precise[i].valid = 0;
+        }
+    }
 }

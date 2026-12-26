@@ -205,9 +205,9 @@ u8 openGearMenu(void) {
 void initStatusMenu(void);
 void initStatusMenu(void) {
     initStatusMenuSub0(1);
-    gMenuContext->m358_selectedInfoCard = allocateHeap(PC_HEAP_OF(MenuContext_358, PC_HEAP_SIZED(sizeof(MenuContext_358), 0x2af0)), 0);
+    gMenuContext->m358_selectedInfoCard = allocateHeap(PC_HEAP_OF(MenuContext_358, PC_HEAP_SIZED(sizeof(MenuContext_358), MENU_CONTEXT_358_SIZE)), 0);
     bzero(gMenuContext->m358_selectedInfoCard, sizeof(MenuContext_358));
-    gMenuContext->m35C_selectedStats = allocateHeap(PC_HEAP_OF(MenuContext_35C, PC_HEAP_SIZED(sizeof(MenuContext_35C), 0x32f4)), 0);
+    gMenuContext->m35C_selectedStats = allocateHeap(PC_HEAP_OF(MenuContext_35C, PC_HEAP_SIZED(sizeof(MenuContext_35C), MENU_CONTEXT_35C_SIZE)), 0);
     bzero(gMenuContext->m35C_selectedStats, sizeof(MenuContext_35C));
     gMenuContext->m360_equipment = allocateHeap(PC_HEAP_OF(struct MenuContext_360, PC_HEAP_SIZED((s32)sizeof(struct MenuContext_360), (s32)0x2ac)), 0);
     bzero(gMenuContext->m360_equipment, (s32)sizeof(struct MenuContext_360));

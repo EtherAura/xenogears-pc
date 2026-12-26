@@ -23,6 +23,9 @@ extern "C" {
 
 const char* xgWriterError(void);
 
+/* Raw bytes, including an empty file. Replace the destination only after a successful close. */
+int xgRawWrite(const char* path, const void* data, size_t size);
+
 /* A picture as PNG (RGBA bytes, 8 bits each, rows top to bottom). */
 int xgPngWrite(const char* path, const uint32_t* rgba, int w, int h);
 /* The same into memory (malloc'd; *size bytes); NULL on failure. */

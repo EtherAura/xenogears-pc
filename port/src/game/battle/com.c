@@ -959,19 +959,23 @@ static u8 stepAttack(int e) {
     /* A hit counts once its AP are spent: the battle takes no input while it is busy inside a
      * frame of its own (Billy's ammo window opening, the jump to the target), and a press made
      * then is lost. The same button again until it is taken. */
+    if (T.pressCount > (u8)sizeof T.presses) {
+        T.pressCount = (u8)sizeof T.presses;
+    }
     if (T.pending) {
         if (battleVar2->m2D4_remainingAP < T.apBefore) {
             T.pending = 0;
             T.retry = 0;
             T.pressAt++;
         } else if (++T.retry > 120) {
-            pcArenaLog("COM: entity %d: attack button %d was not taken", e, T.presses[T.pressAt]);
+            pcArenaLog("COM: entity %d: attack button %d was not taken", e,
+                       T.pressAt < sizeof T.presses ? T.presses[T.pressAt] : B_NONE);
             T.pending = 0;
             T.bail = 1;
             return B_NONE;
         }
     }
-    if (T.pressAt < T.pressCount) {
+    if (T.pressAt < T.pressCount && T.pressAt < sizeof T.presses) {
         T.pending = 1;
         T.apBefore = battleVar2->m2D4_remainingAP;
         return press(T.presses[T.pressAt]);
@@ -1152,7 +1156,7 @@ static u8 stepBail(int e) {
 u8 pcComBattleButton(u8 button) {
     int e = T.entity;
 
-    if (!T.on || button == B_OVER || button == B_PAUSE) {
+    if (!T.on || T.entity > 10 || button == B_OVER || button == B_PAUSE) {
         return button;
     }
     if (battleVar2->m2DB_turnEnded != 0 || battleVar2->m2DE_actionDone != 0) {

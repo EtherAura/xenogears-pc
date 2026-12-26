@@ -22,6 +22,10 @@ Identities (docs/CANONICAL_STATES.md section 2):
 P1 keeps the heap, the stack, the scratchpad, the stack protector and the hardware chunks raw ("same
 build only"): the round trip checks the encoding of everything else, which a later version can then load.
 
+This is the reference for the rules, for states of our own. It has neither the guard over a conversion's result
+nor the limits on what a state and its schema may ask for: those are the game's converter's alone
+(port/src/system/stateconvert.c stateConvertGuard, docs/CANONICAL_STATES.md 20). Give it no stranger's state.
+
 The canonical file (.xgc) is gzipped JSON: {"format", "header", "records": [...], "raw": [...]}.
 
 A schema holds its build's link addresses; a state holds the addresses of the process that saved it, which
@@ -212,7 +216,8 @@ def state_bias(state: Path) -> int:
 
 def rebase(s: dict, bias: int) -> None:
     """A schema's JSON with every address plus bias (modulo 2^64, as the C reader's uint64_t addresses):
-    variables, functions, symbols, sections, regions and the read-only ranges (not their file offsets)."""
+    variables, functions, symbols, sections, regions, the read-only ranges (not their file offsets), and what the C
+    converter's guard goes by (constants, state_functions)."""
     if not bias:
         return
     for v in s["variables"]:
@@ -225,6 +230,10 @@ def rebase(s: dict, bias: int) -> None:
         s["symbols"] = [[n, (a + bias) & MASK64, size, kind] for n, a, size, kind in s["symbols"]]
     if s.get("ro"):
         s["ro"] = [[(lo + bias) & MASK64, (hi + bias) & MASK64, fo] for lo, hi, fo in s["ro"]]
+    if s.get("constants"):
+        s["constants"] = [[(lo + bias) & MASK64, (hi + bias) & MASK64] for lo, hi in s["constants"]]
+    if s.get("state_functions"):
+        s["state_functions"] = [(a + bias) & MASK64 for a in s["state_functions"]]
 
 
 class Schema:
@@ -850,7 +859,9 @@ class Encoder:
         if k == "addr":  # an integer that holds an address (uptr, sptr): moved as a pointer when it is one
             v = int.from_bytes(mem[off:off + t["size"]], "little")
             p = self.pointer(v, quiet=True) if v else None
-            if p is None or "raw" in p:
+            # constant data is none: the game keeps its tables in variables, and in an executable loaded low a number
+            # such as the world map camera's distance, 0x280000, falls into the port's texts
+            if p is None or "raw" in p or "ro" in p or "str" in p:
                 return v  # zero, or a number after all (an offset, a count)
             return {"a": p}
         if k == "scratch":
@@ -970,6 +981,7 @@ class Decoder:
         self.rules = rules if rules is not None and rules.active else None
         self.warn = Counter()
         self.applied = Counter()  # what the rules and the type changes did (not losses: those are warnings)
+        self.stackless = False  # without the game's frames: nothing points among the reader's (decode)
         self.heap = None  # the target layout's blocks (decode_heap_layout)
         self.arena = None  # the sound arena's (decode_arena_layout)
         self._defaults = {}
@@ -1017,6 +1029,10 @@ class Decoder:
             self.carry_bytes(tid, val, buf, off, wt)
             return True
         self.warn["value of another type in the state (not carried)"] += 1
+        sz = self.s.size(tid)
+        if 0 <= off < len(buf) and sz > 0:
+            end = min(off + sz, len(buf))
+            buf[off:end] = bytes(end - off)
         self.put_defaults(tid, buf, off)
         return False
 
@@ -1229,7 +1245,9 @@ class Decoder:
             return base + p["e"] * 8 + p.get("b", 0)
         for name, key in (("heapArena", "heap"), ("gameStack", "stack"), ("pcScratchpad", "scratchpad")):
             if key in p:
-                return self.s.regions[name][0] + p[key]
+                # The frames are not in a stackless state: what pointed among them points at the stack's far end,
+                # which no frame reaches and which reads as zeros, never among the loading game's.
+                return self.s.regions[name][0] + (0 if key == "stack" and self.stackless else p[key])
         if "ro" in p:
             a = self.s.sym_addr.get(p["ro"])
             if a is None:
@@ -1265,6 +1283,16 @@ class Decoder:
             self.warn["pointer path not in this build"] += 1
             o = 0
         return var["addr"] + o + p.get("b", 0)
+
+    def link(self, p, end: int) -> int:
+        """A primitive's or an ordering table's link, whose list ends with the word end. In a conversion it ends there
+        too where the link names nothing known (a primitive's leftover from a frame long drawn)."""
+        if p == "end":
+            return end
+        if self.w is not None and p is not None and "raw" in p:
+            self.warn["link to nothing known (the list ends there)"] += 1
+            return end
+        return self.pointer(p) & end
 
     def unfit(self, t, p, a):
         """Why a converted pointer of the reader's type t (canonical p, the reader's address a) is not carried
@@ -1321,8 +1349,7 @@ class Decoder:
             buf[off:off + t["size"]] = bytes(t["size"])
         elif k == "otag":
             bits = 8 * t["size"] - 8
-            link = (1 << bits) - 1 if val["l"] == "end" else self.pointer(val["l"]) & ((1 << bits) - 1)
-            buf[off:off + t["size"]] = ((val["n"] << bits) | link).to_bytes(t["size"], "little")
+            buf[off:off + t["size"]] = ((val["n"] << bits) | self.link(val["l"], (1 << bits) - 1)).to_bytes(t["size"], "little")
         elif k == "ptr":
             a = self.pointer(val) & MASK64
             if a and val is not None and self.w is not None:  # a conversion: its pointers bounded (unfit)
@@ -1394,16 +1421,18 @@ class Decoder:
                     buf[off + base:off + base + span] = raw.to_bytes(span, "little")
                     continue
                 if isinstance(child, dict) and "sel" in child:
-                    v = child; n = self.s.size(f["type"]); x = bytes.fromhex(v["x"])[:n]
-                    buf[off + f["off"]:off + f["off"] + len(x)] = x
+                    v = child; n = self.s.size(f["type"])
                     sel = v["sel"]
                     if R is not None:  # the writer's view by the reader's name
                         wut = self.writer_type(cwt)
                         sel = R.field_target(f["type"], cwt, sel) if wut is not None else sel
                     view = next((m for m in self.s.types.get(f["type"], {}).get("fields", []) if m["name"] == sel), None)
                     if view is None:
+                        x = bytes.fromhex(v["x"])[:n]
+                        buf[off + f["off"]:off + f["off"] + len(x)] = x
                         self.warn["union view not in this build (bytes kept)"] += 1
                     else:
+                        buf[off + f["off"]:off + f["off"] + n] = bytes(n)
                         if sel != v["sel"]:
                             self.applied["renamed by a state rule"] += 1
                         wv = next((m for m in (self.writer_type(cwt) or {}).get("fields", []) if m["name"] == v["sel"]), None)
@@ -1618,6 +1647,14 @@ def safe_point_of(doc: dict) -> int:
 def var_lost(dec: "Decoder", v: dict, buf, off: int, why: str) -> None:
     """A reader's variable the state does not carry (why: "missing", "reset", "type"): a newer writer's removed
     value, else its default or those inside it, else zero."""
+    if 0 <= off < len(buf) and v["size"] > 0:
+        end = min(off + v["size"], len(buf))
+        if why != "type":
+            buf[off:end] = bytes(end - off)
+        else:
+            sz = max(0, dec.s.size(v["tid"]))
+            if off + sz < end:
+                buf[off + sz:end] = bytes(end - (off + sz))
     R = dec.rules
     whole = {"off": 0, "type": v["tid"]}
     if R is not None and why == "missing" and R.backward and v["id"] in R.removed_vars:
@@ -1686,6 +1723,7 @@ def decode(doc: dict, schema: Schema, template: Path, stackless: bool = False,
     same_bias(template, th, schema)
     rules = Rules(writer.rules, schema.rules) if writer is not None else None
     dec = Decoder(schema, writer, rules)
+    dec.stackless = stackless
     if rules is not None and rules.unknown:
         dec.warn["state rule this build cannot read (ignored)"] += rules.unknown
     R = dec.rules
@@ -1730,6 +1768,10 @@ def decode(doc: dict, schema: Schema, template: Path, stackless: bool = False,
                         buf[o:o + n] = bytes(n)
             elif source in raws:
                 b = base64.b64decode(raws[source]["b64"]); buf[:len(b)] = b[:size]
+                for v in schema.vars:
+                    if v.get("module") == m.group(1) and lo <= v["addr"] < hi:
+                        o = v["addr"] - lo; n = max(0, min(o + v["size"], size) - o)
+                        buf[o:o + n] = bytes(n)
             for v in schema.vars:
                 if v.get("module") == m.group(1) and lo <= v["addr"] < hi:
                     if v.get("const"):  # this build's own constant, as the template has it
@@ -2222,8 +2264,7 @@ def put_prims(dec: "Decoder", val, buf, off: int, size: int):
         if "z" in p:
             buf[off + o:off + o + p["z"]] = bytes(p["z"]); o += p["z"]
             continue
-        link = PRIM_LINK if p["l"] == "end" else dec.pointer(p["l"]) & PRIM_LINK
-        buf[off + o:off + o + 8] = ((p["n"] << 56) | link).to_bytes(8, "little")
+        buf[off + o:off + o + 8] = ((p["n"] << 56) | dec.link(p["l"], PRIM_LINK)).to_bytes(8, "little")
         w = bytes.fromhex(p["w"]); buf[off + o + 8:off + o + 8 + len(w)] = w
         o += 8 + len(w)
     x = bytes.fromhex(val["x"]); buf[off + o:off + o + len(x)] = x[:max(0, size - o)]
@@ -2302,9 +2343,9 @@ def layout_part(schema: Schema, mem, off, room, spec, count=None):
     them). A dict with the part's size, its elements' offsets and sizes, or None when nothing fits."""
     if spec in ("ptrs", "otags"):
         n = room // 8 if count is None else min(count, room // 8)
-        return {"spec": spec, "size": 8 * n, "n": n} if n else None
+        return {"spec": spec, "size": 8 * n, "n": n} if n > 0 else None
     if spec == "prims":
-        return {"spec": spec, "size": room} if room else None
+        return {"spec": spec, "size": room} if room > 0 else None
     if not isinstance(spec, dict) or spec["tid"] not in schema.types:
         return None
     tid = spec["tid"]; es0 = schema.size(tid)
@@ -2332,7 +2373,8 @@ def block_layout(schema: Schema, mem, off: int, size: int, spec, ranges) -> list
     bytes between and after; a block of primitives (a bump arena's: the shape transfers') has primitives in
     every stretch the ranges leave. Each part: {"off", "size", "spec", ...} (spec None: bytes)."""
     parts = []; cur = 0
-    starts = sorted(ranges)
+    starts = sorted((ro, rspec, n) for ro, rspec, n in ranges
+                    if rspec is not False and rspec is not None and n > 0 and 0 <= ro < size)
 
     def gap(a, b):
         if spec == "prims":
@@ -2729,12 +2771,14 @@ def decode_arena_layout(arena: dict, schema: Schema, var: dict, dec: "Decoder") 
 def put_arena(dec: "Decoder", arena: dict, buf, off: int, size: int) -> None:
     buf[off:off + size] = bytes(size)
     blocks = dec.arena["blocks"]
+    def fits(b: dict) -> bool:
+        return b["hdr"] >= 0 and b["size"] >= 0 and b["hdr"] + ARENA_HEADER + b["size"] <= size
     for j, b in enumerate(blocks):
         h = off + b["hdr"]; r = b["rec"]
-        if b["hdr"] + ARENA_HEADER + b["size"] > size:
+        if not fits(b):
             dec.warn["sound arena block past the arena's end (left out)"] += 1
             continue
-        nxt = dec.arena["base"] + blocks[j + 1]["hdr"] if j + 1 < len(blocks) else 0
+        nxt = next((dec.arena["base"] + blocks[k]["hdr"] for k in range(j + 1, len(blocks)) if fits(blocks[k])), 0)
         buf[h:h + 8] = (r["f"].to_bytes(2, "little") + r["m2"].to_bytes(2, "little") +
                         (r["m4"] & 0xFFFFFFFF).to_bytes(4, "little"))
         buf[h + 8:h + 16] = (b["data"] + b["size"]).to_bytes(8, "little")

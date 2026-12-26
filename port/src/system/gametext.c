@@ -680,6 +680,7 @@ static int logOn = -1; /* XG_TEXT_LOG: each table asked about, each text made */
  * is an entry of no bytes (the disc's is used). Kept for the run: a window
  * may still show a text after the source changed. */
 #define ARENA_BYTES (16u << 20)
+#define ARENA_END 16u /* the last bytes stay 0: a state's text that has no end code still ends in the arena */
 #define ARENA_TEXTS (1u << 17)
 typedef struct {
     uint64_t key;
@@ -694,7 +695,10 @@ static int arenaFull;
 
 static void arenaHashAdd(uint32_t i) {
     uint32_t h = (uint32_t)(arenaTexts[i].key ^ arenaTexts[i].key >> 32) & (ARENA_TEXTS * 2 - 1);
-    while (arenaHash[h] != 0) h = (h + 1) & (ARENA_TEXTS * 2 - 1);
+    while (arenaHash[h] != 0) {
+        if (arenaTexts[arenaHash[h] - 1].key == arenaTexts[i].key) return;
+        h = (h + 1) & (ARENA_TEXTS * 2 - 1);
+    }
     arenaHash[h] = i + 1;
 }
 
@@ -711,7 +715,7 @@ static u8* arenaFind(uint64_t key) {
 
 /* Add the text (n bytes; 0: the disc's): its place, KEPT_TEXT for none. */
 static u8* arenaAdd(uint64_t key, const uint8_t* text, int n, const GtLayout* layout) {
-    if (arenaCount >= ARENA_TEXTS || arenaUsed + (uint32_t)(n > 0 ? n : 0) > ARENA_BYTES) {
+    if (arenaCount >= ARENA_TEXTS || arenaUsed + (uint32_t)(n > 0 ? n : 0) > ARENA_BYTES - ARENA_END) {
         if (!arenaFull) fprintf(stderr, "gametext: %u texts, %u bytes: no room for more (the disc's text)\n",
                                 arenaCount, arenaUsed);
         arenaFull = 1;
@@ -1213,16 +1217,34 @@ static void gtFontsReady(void) {
     }
 }
 
+/* How many of a state's texts are where arenaAdd puts them, each behind the one before, all in the bytes used: their
+ * places are pointers the game is given. The rest are not taken, and the next text goes behind the last that is. */
+static uint32_t textsInPlace(uint32_t count, uint32_t* used) {
+    uint32_t at = 0, i = 0;
+    for (; i < count && arenaTexts[i].at == at && arenaTexts[i].length <= *used - at; i++) at += arenaTexts[i].length;
+    if (i < count || at != *used) xgStateStrange("texts");
+    *used = at;
+    return i;
+}
+
 /* What the game holds of this file: the texts it was given and the
  * proportional print's pens. The sources, packs and caches are the host's. */
 void gametextStateIo(XgState* s) {
-    uint32_t used = (uint32_t)xgStateLen(s, "used", arenaUsed);
-    uint32_t count = (uint32_t)xgStateLen(s, "count", arenaCount);
-    if (used > ARENA_BYTES || count > ARENA_TEXTS) used = count = 0;
+    uint32_t used = (uint32_t)xgStateLenMost(s, "used", arenaUsed, ARENA_BYTES - ARENA_END);
+    uint32_t count = (uint32_t)xgStateLenMost(s, "count", arenaCount, ARENA_TEXTS);
     xgStateIo(s, "bytes", arenaBytes, used);
     xgStateIo(s, "texts", arenaTexts, count * sizeof(arenaTexts[0]));
     XG_STATE_VAR(s, printing);
+    for (int i = 0; i < 16; i++) {
+        /* A pen gives the game its next cursor, 16 bits: never before the line, and at most some way past its end
+         * (a line is up to 1024 pixels). */
+        XG_STATE_RANGE(s, printing[i].pen.px, 0, 0x4000);
+        XG_STATE_RANGE(s, printing[i].pen.end, 0, 0x4000);
+        XG_STATE_RANGE(s, printing[i].spacing, 0, 0xFF); /* (from an ArenaText's bytes) */
+        XG_STATE_RANGE(s, printing[i].space, 0, 0xFF);
+    }
     XG_STATE_VAR(s, printingAge);
+    if (!XG_STATE_LEFT(s)) count = textsInPlace(count, &used);
     if (xgStateLoading(s)) {
         /* the game may never set its text up again after a load (pcGameTextInit) */
         gameTextInit();

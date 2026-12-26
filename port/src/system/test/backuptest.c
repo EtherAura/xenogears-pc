@@ -402,8 +402,7 @@ static void namedTwice(const char* base) {
     CHECK(countNew(dir) == 0);
 }
 
-/* A backup of a folder with a leftover card1.mcd.new, the name the restore writes card1.mcd under first: both come
- * back with their own bytes. In an archive packed by hand the leftover may come first: the card is still the card. */
+/* A leftover card1.mcd.new beside card1.mcd is a local temporary file: excluded on backup and skipped on restore. */
 static void leftoverNew(const char* base) {
     static const char* const names[] = {"settings.ini", "card1.mcd.new", "card1.mcd"};
     static const char* const texts[] = {"speedup=0\n", "a cut", "a whole card"};
@@ -415,14 +414,16 @@ static void leftoverNew(const char* base) {
         put(path, texts[i], strlen(texts[i]));
     }
     int files = -1;
-    CHECK(backupWrite(c.from, c.zip, &files, why, sizeof why) && files == 3);
+    CHECK(backupWrite(c.from, c.zip, &files, why, sizeof why) && files == 2 && why[0] == '\0');
     files = -1;
     int restored = backupRead(c.zip, c.to, &files, why, sizeof why);
     if (!restored) printf("leftover: not restored, why \"%s\"\n", why);
     CHECK(restored);
-    CHECK(files == 3);
-    for (int i = 0; i < 3; i++) CHECK(holds(c.to, names[i], texts[i]));
-    CHECK(countNew(c.to) == 1);
+    CHECK(files == 2);
+    CHECK(holds(c.to, "settings.ini", texts[0]));
+    CHECK(holds(c.to, "card1.mcd", texts[2]));
+    CHECK(!there(c.to, "card1.mcd.new"));
+    CHECK(countNew(c.to) == 0);
 
     olderFolder(dir, sizeof dir, base, "leftoverfirst");
     putZip(c.zip, 3, names, texts);
@@ -430,9 +431,99 @@ static void leftoverNew(const char* base) {
     restored = backupRead(c.zip, dir, &files, why, sizeof why);
     if (!restored) printf("leftover first: not restored, why \"%s\"\n", why);
     CHECK(restored);
-    CHECK(files == 3);
+    CHECK(files == 2);
     CHECK(holds(dir, "card1.mcd", texts[2]));
     CHECK(holds(dir, "settings.ini", texts[0]));
+    CHECK(!there(dir, "card1.mcd.new"));
+    CHECK(countNew(dir) == 0);
+}
+
+/* Local trust anchors and temporary files are never exported in a backup and never created or overwritten on restore
+ * (case-insensitively). */
+static void localOnlyFiles(const char* base) {
+    static const char* const localNames[] = {
+        "state.key",
+        "devices",
+        "states-own",
+        "pending-load.bin",
+        "states/US/schemas/0123456789abcdef.xgschema.mac",
+        "states/US/slot1.xgs.tmp",
+        "states/US/slot1.xgs.new",
+    };
+    Case c;
+    char path[1300], why[1200] = "";
+    makeCase(&c, base, "localonly");
+    snprintf(path, sizeof path, "%s/states/US/schemas", c.from);
+    CHECK(SDL_CreateDirectory(path));
+    for (size_t i = 0; i < sizeof localNames / sizeof localNames[0]; i++) {
+        snprintf(path, sizeof path, "%s/%s", c.from, localNames[i]);
+        put(path, "secret-local", 12);
+    }
+    snprintf(path, sizeof path, "%s/states/US/schemas/0123456789abcdef.xgschema", c.from);
+    put(path, "schema-bytes", 12);
+    int files = -1;
+    CHECK(backupWrite(c.from, c.zip, &files, why, sizeof why));
+    CHECK(files == 2 && why[0] == '\0'); /* settings.ini + .xgschema only */
+    files = -1;
+    CHECK(backupRead(c.zip, c.to, &files, why, sizeof why) && files == 2);
+    CHECK(holds(c.to, "states/US/schemas/0123456789abcdef.xgschema", "schema-bytes"));
+    for (size_t i = 0; i < sizeof localNames / sizeof localNames[0]; i++) {
+        CHECK(!there(c.to, localNames[i]));
+    }
+
+    /* A hand-packed archive holding local-only entries (mixed case too) must not create or overwrite them. */
+    char dest[1200];
+    olderFolder(dest, sizeof dest, base, "localdest");
+    snprintf(path, sizeof path, "%s/states/US/schemas", dest);
+    CHECK(SDL_CreateDirectory(path));
+    snprintf(path, sizeof path, "%s/state.key", dest);
+    put(path, "own-key-bytes", 13);
+    snprintf(path, sizeof path, "%s/states/US/schemas/a.xgschema.mac", dest);
+    put(path, "own-mac-bytes", 13);
+    static const char* const mixedCases[][4] = {
+        {"settings.ini", "state.key", "STATE.KEY", "states/US/schemas/a.xgschema.mac"},
+        {"settings.ini", "devices", "Devices", "states/US/schemas/b.xgschema.MAC"},
+        {"settings.ini", "states-own", "pending-load.bin", "PENDING-LOAD"},
+        {"settings.ini", "slot1.xgs.tmp", "SLOT1.XGS.TMP", "slot1.xgs.NEW"},
+    };
+    static const char* const payloads[4] = {"speedup=0\n", "attacker-1", "attacker-2", "attacker-3"};
+    for (size_t k = 0; k < sizeof mixedCases / sizeof mixedCases[0]; k++) {
+        putZip(c.zip, 4, mixedCases[k], payloads);
+        files = -1;
+        CHECK(backupRead(c.zip, dest, &files, why, sizeof why) && files == 1);
+    }
+    CHECK(holds(dest, "settings.ini", "speedup=0\n"));
+    CHECK(holds(dest, "state.key", "own-key-bytes"));
+    CHECK(holds(dest, "states/US/schemas/a.xgschema.mac", "own-mac-bytes"));
+    CHECK(!there(dest, "STATE.KEY"));
+    CHECK(!there(dest, "devices"));
+    CHECK(!there(dest, "Devices"));
+    CHECK(!there(dest, "states-own"));
+    CHECK(!there(dest, "pending-load.bin"));
+    CHECK(!there(dest, "PENDING-LOAD"));
+    CHECK(!there(dest, "states/US/schemas/b.xgschema.MAC"));
+    CHECK(!there(dest, "slot1.xgs.tmp"));
+    CHECK(!there(dest, "SLOT1.XGS.TMP"));
+    CHECK(!there(dest, "slot1.xgs.NEW"));
+
+    /* Windows strips trailing dots and spaces on rename: archives carrying such names must be refused cleanly
+     * without touching state.key or creating alternate files. */
+    static const char* const trailingBad[] = {
+        "state.key.",
+        "state.key ",
+        "devices.",
+        "states/US/schemas/a.xgschema.mac.",
+        "states/US/slot1.xgs. ",
+    };
+    for (size_t k = 0; k < sizeof trailingBad / sizeof trailingBad[0]; k++) {
+        const char* pair[2] = {"settings.ini", trailingBad[k]};
+        const char* body[2] = {"speedup=0\n", "attacker"};
+        putZip(c.zip, 2, pair, body);
+        files = -1;
+        CHECK(!backupRead(c.zip, dest, &files, why, sizeof why));
+        CHECK(holds(dest, "state.key", "own-key-bytes"));
+        CHECK(holds(dest, "states/US/schemas/a.xgschema.mac", "own-mac-bytes"));
+    }
 }
 
 /* ---- the settings of the run that restores ---------------------------------------------- */
@@ -837,6 +928,7 @@ int main(int argc, char** argv) {
     renameFails(base);
     namedTwice(base);
     leftoverNew(base);
+    localOnlyFiles(base);
     restoredSettings(base);
     manyFiles(base);
     missingFolder(base, zip);

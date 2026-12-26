@@ -26,8 +26,12 @@ static s32 menuChild;
 
 void pcMenuKeep(s32 sub, s32 n, ...) {
     __builtin_va_list ap;
-    u8* out = screenLocals[sub];
+    u8* out;
     s32 used = 0;
+    if (sub < 0 || sub >= PC_SAFE_SUB_COUNT) {
+        return;
+    }
+    out = screenLocals[sub];
     __builtin_va_start(ap, n);
     while (n-- > 0) {
         u8* p = __builtin_va_arg(ap, u8*);
@@ -46,8 +50,12 @@ void pcMenuKeep(s32 sub, s32 n, ...) {
 
 void pcMenuTake(s32 sub, s32 n, ...) {
     __builtin_va_list ap;
-    const u8* in = screenLocals[sub];
+    const u8* in;
     s32 used = 0;
+    if (sub < 0 || sub >= PC_SAFE_SUB_COUNT) {
+        return;
+    }
+    in = screenLocals[sub];
     __builtin_va_start(ap, n);
     while (n-- > 0) {
         u8* p = __builtin_va_arg(ap, u8*);
@@ -69,5 +77,5 @@ void pcMenuChild(s32 sub) {
 }
 
 s32 pcMenuChildNow(void) {
-    return menuChild;
+    return menuChild >= 0 && menuChild < PC_SAFE_SUB_COUNT ? menuChild : 0;
 }

@@ -652,6 +652,17 @@ typedef struct MenuContext_34C {
     /* 0x2DBD */ u8 m2DBD[3];
 } MenuContext_34C; /* 0x2DC0 (JP 0x2C80) */
 
+/* The three structs' bytes on the PS1 (the PC heap's model of its addresses) */
+#if VERSION_JP
+#define MENU_CONTEXT_358_SIZE 0x2930
+#define MENU_CONTEXT_35C_SIZE 0x2954
+#define MENU_CONTEXT_34C_SIZE 0x2C80
+#else
+#define MENU_CONTEXT_358_SIZE 0x2AF0
+#define MENU_CONTEXT_35C_SIZE 0x32F4
+#define MENU_CONTEXT_34C_SIZE 0x2DC0
+#endif
+
 /* Noah: sMenuContext_3A8, one memory card block tile (memoryCardTiles.h);
  * size 0x158 */
 typedef struct MenuContext_3A8 {

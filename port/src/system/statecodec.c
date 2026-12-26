@@ -334,22 +334,57 @@ static uint64_t lane(uint64_t acc, uint64_t w) {
     return rotl(acc + w * P2, 31) * P1;
 }
 
-uint64_t stateHash(const void* data, size_t n, uint64_t seed) {
+void stateHashBegin(StateHasher* hs, uint64_t seed) {
+    hs->a = seed + P1 + P2;
+    hs->b = seed + P2;
+    hs->c = seed;
+    hs->d = seed - P1;
+    hs->total = 0;
+    hs->tailLen = 0;
+}
+
+void stateHashUpdate(StateHasher* hs, const void* data, size_t n) {
+    if (n == 0) return;
     const uint8_t* p = data;
-    uint64_t a = seed + P1 + P2, b = seed + P2, c = seed, d = seed - P1;
+    hs->total += (uint64_t)n;
+    if (hs->tailLen > 0) {
+        size_t need = 32 - hs->tailLen;
+        if (n < need) {
+            memcpy(hs->tail + hs->tailLen, p, n);
+            hs->tailLen += n;
+            return;
+        }
+        memcpy(hs->tail + hs->tailLen, p, need);
+        hs->a = lane(hs->a, read64(hs->tail));
+        hs->b = lane(hs->b, read64(hs->tail + 8));
+        hs->c = lane(hs->c, read64(hs->tail + 16));
+        hs->d = lane(hs->d, read64(hs->tail + 24));
+        p += need;
+        n -= need;
+        hs->tailLen = 0;
+    }
+    while (n >= 32) {
+        hs->a = lane(hs->a, read64(p));
+        hs->b = lane(hs->b, read64(p + 8));
+        hs->c = lane(hs->c, read64(p + 16));
+        hs->d = lane(hs->d, read64(p + 24));
+        p += 32;
+        n -= 32;
+    }
+    if (n > 0) {
+        memcpy(hs->tail, p, n);
+        hs->tailLen = n;
+    }
+}
+
+uint64_t stateHashFinish(const StateHasher* hs) {
+    uint64_t h = rotl(hs->a, 1) + rotl(hs->b, 7) + rotl(hs->c, 12) + rotl(hs->d, 18) + hs->total;
     size_t i = 0;
-    for (; i + 32 <= n; i += 32) {
-        a = lane(a, read64(p + i));
-        b = lane(b, read64(p + i + 8));
-        c = lane(c, read64(p + i + 16));
-        d = lane(d, read64(p + i + 24));
+    for (; i + 8 <= hs->tailLen; i += 8) {
+        h = rotl(h ^ lane(0, read64(hs->tail + i)), 27) * P1 + P3;
     }
-    uint64_t h = rotl(a, 1) + rotl(b, 7) + rotl(c, 12) + rotl(d, 18) + (uint64_t)n;
-    for (; i + 8 <= n; i += 8) {
-        h = rotl(h ^ lane(0, read64(p + i)), 27) * P1 + P3;
-    }
-    for (; i < n; i++) {
-        h = rotl(h ^ (p[i] * P3), 11) * P1;
+    for (; i < hs->tailLen; i++) {
+        h = rotl(h ^ (hs->tail[i] * P3), 11) * P1;
     }
     h ^= h >> 33;
     h *= P2;
@@ -357,4 +392,11 @@ uint64_t stateHash(const void* data, size_t n, uint64_t seed) {
     h *= P3;
     h ^= h >> 32;
     return h;
+}
+
+uint64_t stateHash(const void* data, size_t n, uint64_t seed) {
+    StateHasher hs;
+    stateHashBegin(&hs, seed);
+    stateHashUpdate(&hs, data, n);
+    return stateHashFinish(&hs);
 }

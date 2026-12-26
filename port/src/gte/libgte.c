@@ -976,4 +976,5 @@ void SetFogNearFar(s32 a, s32 b, s32 h) {
 void libgteStateIo(XgState* s) {
     XG_STATE_VAR(s, matrixStack);
     XG_STATE_VAR(s, matrixStackTop);
+    XG_STATE_RANGE(s, matrixStackTop, 0, MATRIX_STACK_DEPTH);
 }

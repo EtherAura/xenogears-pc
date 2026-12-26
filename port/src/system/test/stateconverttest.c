@@ -537,6 +537,126 @@ static void scratchpadPointerChecks(const StateSchema* sa, const StateSchema* sb
     free(t.p);
 }
 
+/* The schema with "wild" an integer in which the game keeps a number or an address (sptr). */
+static StateSchema* wildNumberSchema(uint64_t shift, int layoutB) {
+    char err[300] = {0};
+    char* json = insertAfter(schemaText(shift, layoutB), " \"types\": {",
+                             "\"85\": {\"k\": \"int\", \"size\": 8, \"signed\": true, \"name\": \"sptr\"},");
+    char* wild = json ? strstr(json, "{\"name\": \"wild\"") : NULL;
+    char* tid = wild ? strstr(wild, "\"tid\": \"30\"") : NULL;
+    if (tid) memcpy(tid + 8, "85", 2);
+    StateSchema* s = tid ? stateSchemaParse(json, strlen(json), err, sizeof err) : NULL;
+    if (!s) printf("  %s\n", err);
+    free(json);
+    return s;
+}
+
+/* An integer that may hold an address moves with what it names, a variable, a block or a function; a number that falls
+ * into the saving program's texts or constants, or into the middle of a function, stays the number it is (the world
+ * map camera's distance, 0x280000, in an executable loaded at 0x200000). */
+static void numberChecks(void) {
+    static const struct {
+        uint64_t word;
+        int moves;
+        const char* what;
+    } some[] = {{0x1000, 1, "an integer that holds a variable's address"},
+                {0x10018, 1, "an integer that holds an address in a block"},
+                {0x30010, 1, "an integer that holds a scratchpad address"},
+                {0x400000, 1, "an integer that holds a function's address"},
+                {0x400008, 0, "a number that falls into a function"},
+                {0x2000, 0, "a number that falls on a text"},
+                {0x2003, 0, "a number that falls into a text"},
+                {0x2080, 0, "a number that falls into constant data"},
+                {0x640, 0, "a number that falls nowhere"},
+                {0xFFFFFFFFFFFFF000, 0, "a number below zero"}};
+    StateSchema *sa = wildNumberSchema(0, 0), *sb = wildNumberSchema(SHIFT, 1);
+    check(sa && sb, "the schemas with an integer that may hold an address parse");
+    uint8_t ro[0x100 + 4096] = {0};
+    memcpy(ro, "hello", 6);
+    StateRoSegment segA = {0x2000, 0x2100, ro, sizeof ro}, segB = {0x2000 + SHIFT, 0x2100 + SHIFT, ro, sizeof ro};
+    StateRoStrings *stra = stateRoStringsNew(&segA, 1), *strb = stateRoStringsNew(&segB, 1);
+    for (size_t i = 0; sa && sb && i < sizeof some / sizeof some[0]; i++) {
+        Bytes a = {0}, t = {0};
+        stateBody(&a, 0, 5);
+        stateBody(&t, 1, 0);
+        const size_t from = 1 + strlen("mem.main.data") + 4 + 80, to = (1 + strlen("zz.raw") + 4 + 5) + from;
+        put64(a.p + from, some[i].word);
+        StateConvertSide wa = {a.p, a.n, sa, stateRoStrings(stra)};
+        StateConvertSide wb = {t.p, t.n, sb, stateRoStrings(strb)};
+        StateConvertResult r;
+        char err[300] = {0};
+        int ok = stateConvert(&wa, &wb, 1, &r, err, sizeof err);
+        check(ok && get64(r.body + to) == some[i].word + (some[i].moves ? SHIFT : 0), some[i].what);
+        if (!ok) printf("  %s\n", err);
+        stateConvertResultFree(&r);
+        free(a.p);
+        free(t.p);
+    }
+    stateRoStringsFree(stra);
+    stateRoStringsFree(strb);
+    stateSchemaFree(sa);
+    stateSchemaFree(sb);
+}
+
+/* A counted array whose count is eight bytes of the state, as a damaged description has it: a count that no block has
+ * room for, however large, or below zero, converts as one that is only too large. */
+static void hugeCountChecks(void) {
+    static const int64_t counts[] = {INT64_C(1) << 30, INT64_MAX, INT64_MAX / 2, INT64_MAX / 2 + 2, INT64_C(1) << 62};
+    static const char from[] = "\"name\": \"count\", \"off\": 0, \"type\": \"20\"", last[] = "\"count\": \"count\"}";
+    for (int more = 0; more < 2; more++) {
+        char err[300] = {0};
+        StateSchema* s[2] = {NULL, NULL};
+        for (int b = 0; b < 2; b++) {
+            char* wide = insertAfter(schemaText(b ? SHIFT : 0, b), " \"types\": {",
+                                     "\"85\": {\"k\": \"int\", \"size\": 8, \"signed\": true, \"name\": \"s64\"},");
+            char* at = wide ? strstr(wide, from) : NULL;
+            if (at) memcpy(at + sizeof from - 4, "85", 2);
+            at = at && more ? strstr(wide, last) : at;
+            char* json = at && more ? insertAfter(wide, "\"count\": \"count\"", ", \"extra\": 3") : wide;
+            s[b] = json && at ? stateSchemaParse(json, strlen(json), err, sizeof err) : NULL;
+            free(json);
+        }
+        check(s[0] && s[1], "the descriptions with a count of eight bytes parse");
+        uint8_t* first = NULL;
+        size_t size = 0;
+        for (size_t i = 0; s[0] && s[1] && i < sizeof counts / sizeof counts[0]; i++) {
+            Bytes a = {0}, t = {0};
+            uint8_t data[0x100] = {0}, heap[0x100] = {0};
+            put32(data + 48, 5);       /* safePointId */
+            put64(data + 56, 0x10010); /* heapFirstBlockData */
+            put64(heap, 0x10030);
+            put32(heap + 8, 2u << 21);
+            put32(heap + 12, SAMPLES_HASH);
+            put64(heap + 16, (uint64_t)counts[i]);
+            put32(heap + 40, 1u << 21); /* end marker */
+            chunk(&a, "mem.main.data", data, sizeof data);
+            chunk(&a, "mem.heap", heap, sizeof heap);
+            chunk(&t, "mem.main.data", data, sizeof data);
+            chunk(&t, "mem.heap", heap, sizeof heap);
+            StateConvertSide wa = {a.p, a.n, s[0], {0}}, wb = {t.p, t.n, s[1], {0}};
+            StateConvertResult r;
+            int ok = stateConvert(&wa, &wb, 1, &r, err, sizeof err);
+            check(ok, "a state whose array counts more than its block has room for converts");
+            if (!ok) printf("  %s\n", err);
+            size_t count = t.n - sizeof heap + 16; /* the count itself, wherever the block's bytes went as they are */
+            if (ok && r.size >= count + 8) memset(r.body + count, 0, 8);
+            if (ok && !i) {
+                first = malloc(size = r.size);
+                if (first) memcpy(first, r.body, size);
+            } else if (ok) {
+                check(first && r.size == size && memcmp(first, r.body, size) == 0,
+                      "a count beyond every number of elements is as one that is only too large");
+            }
+            stateConvertResultFree(&r);
+            free(a.p);
+            free(t.p);
+        }
+        free(first);
+        stateSchemaFree(s[0]);
+        stateSchemaFree(s[1]);
+    }
+}
+
 /* Neither slot is in hw.c. Only the helper's link is a pointer. */
 static void partMorePointerChecks(void) {
     static const char types[] =
@@ -770,6 +890,38 @@ static void countedHeapChecks(const StateSchema* sa, const StateSchema* sb) {
     free(t.p);
 }
 
+/* A state whose block names a next one that is not there: refused at once, whatever the size it claims. */
+static void heapChainChecks(const StateSchema* sa, const StateSchema* sb) {
+    static const struct {
+        uint64_t next;
+        const char* what;
+    } wrong[] = {{0x10000 + 0x100 + 16, "a next block whose header is past the memory's end"},
+                 {0x10010 + (UINT64_C(1) << 49), "a block of 2^49 bytes"},
+                 {0x10010 - 16, "a next block before this one"},
+                 {UINT64_C(0xFFFFFFFFFFFFFFF0), "a next block at the end of all"}};
+    Bytes t = {0};
+    stateBody(&t, 1, 0);
+    for (size_t i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
+        Bytes a = {0};
+        uint8_t data[0x100] = {0}, heap[0x100] = {0};
+        put32(data + 48, 5);
+        put64(data + 56, 0x10010); /* heapFirstBlockData */
+        put64(heap, wrong[i].next);
+        put32(heap + 8, 2u << 21);
+        put32(heap + 12, SAMPLES_HASH); /* a type that counts its items */
+        put32(heap + 16, 0x7FFFFFFF);
+        chunk(&a, "mem.main.data", data, sizeof data);
+        chunk(&a, "mem.heap", heap, sizeof heap);
+        StateConvertSide wa = {a.p, a.n, sa, {0}}, wb = {t.p, t.n, sb, {0}};
+        StateConvertResult r;
+        char err[300] = "";
+        check(!stateConvert(&wa, &wb, 1, &r, err, sizeof err) && strstr(err, "past its memory's end"), wrong[i].what);
+        stateConvertResultFree(&r);
+        free(a.p);
+    }
+    free(t.p);
+}
+
 /* A free block keeps its place and allocator flags, even with bytes left from a previous allocation. */
 static void freeHeapChecks(const StateSchema* sa, const StateSchema* sb) {
     const uint32_t flags = (1u << 25) | (0x2Du << 26);
@@ -842,6 +994,7 @@ static void convertChecks(void) {
     stringRelocationChecks(sa, sb, stateRoStrings(stra));
     scratchpadPointerChecks(sa, sb);
     countedHeapChecks(sa, sb);
+    heapChainChecks(sa, sb);
     freeHeapChecks(sa, sb);
 
     for (int stackless = 1; stackless >= 0; stackless--) {
@@ -1138,8 +1291,11 @@ static void convertChecks(void) {
         StateConvertSide wb = {t.p, t.n, sb, stateRoStrings(strb)};
         StateConvertResult r;
         int ok = sq && stateConvert(&wa, &wb, 0, &r, err, sizeof err);
+        put64(a.p + a.n - 8, 0); /* A's address there: nothing of B's, whose element holds a pointer (the guard) */
         check(ok && r.size == a.n && memcmp(r.body, a.p, a.n) == 0,
-              "a pointed-at array with zero-sized writer elements: the whole raw chunk is preserved");
+              "a pointed-at array with zero-sized writer elements: the raw chunk, without the writer's address");
+        check(ok && warningCount(r.decodeWarnings, r.decodeWarningCount, "pointer to nothing known (not carried)") == 1,
+              "the writer's address taken out is counted");
         if (ok) stateConvertResultFree(&r);
         free(a.p);
         free(t.p);
@@ -2027,11 +2183,338 @@ static void convertOptionChecks(void) {
     }
 }
 
+/* Security regressions for converter hardening: negative range counts, negative arena hdr,
+ * partial defaults over BSS gaps, selected union tail zeroing, huge 0-field struct gapsOf/putStruct,
+ * ST_FLOAT clamp, and NULL part tid in stateConvertTemplate. */
+static void securityHardeningChecks(void) {
+    char err[300];
+    StateStrings none = {0};
+
+    /* 1. Out-of-order sound arena block whose reader offset l->hdr becomes negative must NOT write before pcSoundArena. */
+    {
+        static const char writerJson[] =
+            "{\"version\": \"us\", \"sections\": {\"main.bss\": [4096, 4608]},"
+            " \"regions\": {\"heapArena\": [65536, 65600]},"
+            " \"types\": {"
+            "   \"10\": {\"k\": \"int\", \"size\": 4, \"name\": \"u32\"},"
+            "   \"15\": {\"k\": \"ptr\", \"size\": 8, \"fn\": false},"
+            "   \"20\": {\"k\": \"arr\", \"of\": \"10\", \"n\": 120, \"size\": 480},"
+            "   \"30\": {\"k\": \"struct\", \"size\": 64, \"name\": \"BigRec\", \"owner\": \"port\", \"fields\": ["
+            "     {\"name\": \"a\", \"off\": 0, \"type\": \"10\"}]}},"
+            " \"type_names\": {\"BigRec\": \"30\"},"
+            " \"variables\": ["
+            "   {\"name\": \"sentinelBefore\", \"addr\": 4096, \"size\": 16, \"module\": \"main\", \"section\": \"bss\", \"retail\": null, \"tid\": \"10\"},"
+            "   {\"name\": \"heapFirstBlockData\", \"addr\": 4112, \"size\": 8, \"module\": \"main\", \"section\": \"bss\", \"retail\": null, \"tid\": \"15\"},"
+            "   {\"name\": \"pcSoundArena\", \"addr\": 4128, \"size\": 480, \"module\": \"main\", \"section\": \"bss\", \"retail\": null, \"tid\": \"20\"}],"
+            " \"heap_types\": {\"11111111\": {\"name\": \"BigRec\", \"spec\": {\"tid\": \"30\"}}}}";
+        /* Reader has BigRec shrunk from 64 to 16 bytes -> Block 1's negative gap pushes l[1].hdr < 0! */
+        static const char readerJson[] =
+            "{\"version\": \"us\", \"sections\": {\"main.bss\": [4096, 4608]},"
+            " \"regions\": {\"heapArena\": [65536, 65600]},"
+            " \"types\": {"
+            "   \"10\": {\"k\": \"int\", \"size\": 4, \"name\": \"u32\"},"
+            "   \"15\": {\"k\": \"ptr\", \"size\": 8, \"fn\": false},"
+            "   \"20\": {\"k\": \"arr\", \"of\": \"10\", \"n\": 120, \"size\": 480},"
+            "   \"30\": {\"k\": \"struct\", \"size\": 16, \"name\": \"BigRec\", \"owner\": \"port\", \"fields\": ["
+            "     {\"name\": \"a\", \"off\": 0, \"type\": \"10\"}]}},"
+            " \"type_names\": {\"BigRec\": \"30\"},"
+            " \"variables\": ["
+            "   {\"name\": \"sentinelBefore\", \"addr\": 4096, \"size\": 16, \"module\": \"main\", \"section\": \"bss\", \"retail\": null, \"tid\": \"10\"},"
+            "   {\"name\": \"heapFirstBlockData\", \"addr\": 4112, \"size\": 8, \"module\": \"main\", \"section\": \"bss\", \"retail\": null, \"tid\": \"15\"},"
+            "   {\"name\": \"pcSoundArena\", \"addr\": 4128, \"size\": 480, \"module\": \"main\", \"section\": \"bss\", \"retail\": null, \"tid\": \"20\"}],"
+            " \"heap_types\": {\"11111111\": {\"name\": \"BigRec\", \"spec\": {\"tid\": \"30\"}}}}";
+        StateSchema* ws = stateSchemaParse(writerJson, strlen(writerJson), err, sizeof err);
+        StateSchema* rs = stateSchemaParse(readerJson, strlen(readerJson), err, sizeof err);
+        check(ws && rs, "parse out-of-order sound arena schemas");
+        if (ws && rs) {
+            uint8_t wbss[512] = {0}, tbss[512] = {0}, heap[64] = {0};
+            put32(wbss, 0xCAFEBABE); /* sentinelBefore at 4096 (off 0) */
+            put64(wbss + 16, 65536 + 16); /* heapFirstBlockData -> end marker at heap[0] */
+            put32(heap + 8, 1u << 21);    /* heap end marker */
+            /* Block 0 at hdr=0, size=64 (1 BigRec -> prevEnd=96), next=hdr 32 (gap = 32 - 96 = -64).
+             * In reader BigRec shrinks to 16 -> prevEnd=48 -> l[1].hdr = 48 - 64 = -16 < 0! */
+            uint8_t* a = wbss + 32;
+            put64(a + 0, 0x1111); /* tag/unused */
+            put64(a + 8, 4128 + 32 + 64); /* end of Block 0 (size = 64, 1 BigRec) */
+            put64(a + 16, 4128 + 32);     /* next = hdr 32 (out of order! gap = 32 - 96 = -64) */
+            put32(a + 24, 0x11111111u);   /* BigRec */
+            put32(a + 32, 0x12345678u);   /* Block 0 field a */
+            /* Block 1 at hdr=32: size=16 (end=4128+32+32+16=4208), next=0 */
+            put64(a + 32 + 8, 4128 + 32 + 32 + 16);
+            put64(a + 32 + 16, 0);
+            put32(a + 32 + 24, 0);
+            Bytes w = {0}, t = {0};
+            chunk(&w, "mem.main.bss", wbss, sizeof wbss);
+            chunk(&w, "mem.heap", heap, sizeof heap);
+            chunk(&t, "mem.main.bss", tbss, sizeof tbss);
+            chunk(&t, "mem.heap", heap, sizeof heap);
+            StateConvertSide wa = {w.p, w.n, ws, none}, wb = {t.p, t.n, rs, none};
+            StateConvertResult r;
+            int ok = stateConvert(&wa, &wb, 0, &r, err, sizeof err);
+            check(ok, "out-of-order sound arena with negative reader hdr converts safely");
+            if (ok) {
+                /* mem.main.bss is the first chunk: head is 1 + 12 + 4 = 17 bytes. */
+                const uint8_t* outBss = r.body + 17;
+                check(get32(outBss) == 0xCAFEBABE, "negative arena hdr does not overwrite preceding BSS variable");
+                check(warningCount(r.decodeWarnings, r.decodeWarningCount,
+                                   "sound arena block past the arena's end (left out)") == 1,
+                      "negative arena hdr is dropped with a decode warning");
+            }
+            stateConvertResultFree(&r);
+            free(w.p);
+            free(t.p);
+        }
+        stateSchemaFree(ws);
+        stateSchemaFree(rs);
+    }
+
+    /* 2. varLost partial default over a writer BSS gap zeroes all non-default fields of the new reader variable. */
+    {
+        static const char writerJson[] =
+            "{\"version\": \"us\", \"sections\": {\"main.bss\": [0, 16]},"
+            " \"types\": {\"20\": {\"k\": \"int\", \"size\": 4, \"name\": \"u32\"}},"
+            " \"variables\": [{\"name\": \"head\", \"addr\": 0, \"size\": 4, \"module\": \"main\", \"section\": \"bss\", \"retail\": null, \"tid\": \"20\"}]}";
+        static const char readerJson[] =
+            "{\"version\": \"us\", \"sections\": {\"main.bss\": [0, 16]},"
+            " \"types\": {\"20\": {\"k\": \"int\", \"size\": 4, \"name\": \"u32\"},"
+            "             \"10\": {\"k\": \"struct\", \"size\": 12, \"name\": \"PairDef\", \"owner\": \"port\", \"fields\": ["
+            "               {\"name\": \"a\", \"off\": 0, \"type\": \"20\", \"retail\": null},"
+            "               {\"name\": \"b\", \"off\": 4, \"type\": \"20\", \"retail\": null},"
+            "               {\"name\": \"c\", \"off\": 8, \"type\": \"20\", \"retail\": null}]}},"
+            " \"variables\": [{\"name\": \"head\", \"addr\": 0, \"size\": 4, \"module\": \"main\", \"section\": \"bss\", \"retail\": null, \"tid\": \"20\"},"
+            "                 {\"name\": \"added\", \"addr\": 4, \"size\": 12, \"module\": \"main\", \"section\": \"bss\", \"retail\": null, \"tid\": \"10\"}],"
+            " \"rules\": {\"language\": 1, \"revision\": 1, \"list\": ["
+            "   {\"kind\": \"default\", \"type\": \"PairDef\", \"tids\": [\"10\"], \"field\": \"pc:b\", \"value\": 42}]}}";
+        StateSchema* ws = stateSchemaParse(writerJson, strlen(writerJson), err, sizeof err);
+        StateSchema* rs = stateSchemaParse(readerJson, strlen(readerJson), err, sizeof err);
+        check(ws && rs, "parse partial-default BSS gap schemas");
+        if (ws && rs) {
+            uint8_t wbss[16], tbss[16];
+            memset(wbss, 0xAA, sizeof wbss);
+            put32(wbss, 0x11223344);
+            memset(tbss, 0xEE, sizeof tbss);
+            Bytes w = {0}, t = {0};
+            chunk(&w, "mem.main.bss", wbss, sizeof wbss);
+            chunk(&t, "mem.main.bss", tbss, sizeof tbss);
+            StateConvertSide wa = {w.p, w.n, ws, none}, wb = {t.p, t.n, rs, none};
+            StateConvertResult r;
+            int ok = stateConvert(&wa, &wb, 0, &r, err, sizeof err);
+            check(ok, "new BSS struct with partial default converts");
+            if (ok) {
+                const uint8_t* d = r.body + (t.n - sizeof tbss);
+                check(get32(d) == 0x11223344 && get32(d + 4) == 0 && get32(d + 8) == 42 && get32(d + 12) == 0,
+                      "new BSS struct zeroes non-default fields instead of keeping writer BSS gap bytes");
+            }
+            stateConvertResultFree(&r);
+            free(w.p);
+            free(t.p);
+        }
+        stateSchemaFree(ws);
+        stateSchemaFree(rs);
+    }
+
+    /* 3. AV_SEL selected union zeroes unused tail bytes when a smaller view is active. */
+    {
+        static const char json[] =
+            "{\"version\": \"us\", \"sections\": {\"main.data\": [0, 24]},"
+            " \"types\": {"
+            "   \"10\": {\"k\": \"int\", \"size\": 4, \"name\": \"u32\"},"
+            "   \"20\": {\"k\": \"arr\", \"of\": \"10\", \"n\": 4, \"size\": 16},"
+            "   \"30\": {\"k\": \"union\", \"size\": 16, \"name\": \"U\", \"owner\": \"port\", \"fields\": ["
+            "     {\"name\": \"small\", \"off\": 0, \"type\": \"10\"},"
+            "     {\"name\": \"big\", \"off\": 0, \"type\": \"20\"}]},"
+            "   \"40\": {\"k\": \"struct\", \"size\": 24, \"name\": \"Holder\", \"owner\": \"port\", \"fields\": ["
+            "     {\"name\": \"tag\", \"off\": 0, \"type\": \"10\"},"
+            "     {\"name\": \"u\", \"off\": 8, \"type\": \"30\"}]}},"
+            " \"variables\": [{\"name\": \"h\", \"addr\": 0, \"size\": 24, \"module\": \"main\", \"section\": \"data\", \"retail\": null, \"tid\": \"40\"}],"
+            " \"unions\": {\"40\": {\"name\": \"Holder\", \"selector\": \"tag\", \"member\": \"u\", \"views\": [\"small\", \"big\"]}}}";
+        StateSchema* ws = stateSchemaParse(json, strlen(json), err, sizeof err);
+        StateSchema* rs = stateSchemaParse(json, strlen(json), err, sizeof err);
+        check(ws && rs, "parse selected-union tail-zeroing schemas");
+        if (ws && rs) {
+            uint8_t wdata[24] = {0}, tdata[24];
+            put32(wdata + 0, 0);          /* tag = 0 -> view "small" (4 bytes) */
+            put32(wdata + 8, 0x12345678); /* small value */
+            put64(wdata + 12, UINT64_C(0xDEADBEEFCAFEBABE)); /* stale tail bytes from "big" */
+            put32(wdata + 20, 0x99887766);
+            memset(tdata, 0xEE, sizeof tdata);
+            Bytes w = {0}, t = {0};
+            chunk(&w, "mem.main.data", wdata, sizeof wdata);
+            chunk(&t, "mem.main.data", tdata, sizeof tdata);
+            StateConvertSide wa = {w.p, w.n, ws, none}, wb = {t.p, t.n, rs, none};
+            StateConvertResult r;
+            int ok = stateConvert(&wa, &wb, 0, &r, err, sizeof err);
+            check(ok, "selected union with smaller active view converts");
+            if (ok) {
+                const uint8_t* d = r.body + (t.n - sizeof tdata);
+                check(get32(d + 8) == 0x12345678 && get32(d + 12) == 0 && get32(d + 16) == 0 && get32(d + 20) == 0,
+                      "selected union zeroes unused tail bytes past active view");
+            }
+            stateConvertResultFree(&r);
+            free(w.p);
+            free(t.p);
+        }
+        stateSchemaFree(ws);
+        stateSchemaFree(rs);
+    }
+
+    /* 4. Huge 32 MiB 0-field struct in writer schema does not OOM in gapsOf or putStruct. */
+    {
+        static const char writerJson[] =
+            "{\"version\": \"us\", \"sections\": {\"main.data\": [0, 16]},"
+            " \"types\": {\"10\": {\"k\": \"struct\", \"size\": 33554432, \"name\": \"Huge\", \"owner\": \"port\", \"fields\": []}},"
+            " \"variables\": [{\"name\": \"v\", \"addr\": 0, \"size\": 16, \"module\": \"main\", \"section\": \"data\", \"retail\": null, \"tid\": \"10\"}]}";
+        static const char readerJson[] =
+            "{\"version\": \"us\", \"sections\": {\"main.data\": [0, 16]},"
+            " \"types\": {\"10\": {\"k\": \"struct\", \"size\": 16, \"name\": \"Huge\", \"owner\": \"port\", \"fields\": []}},"
+            " \"variables\": [{\"name\": \"v\", \"addr\": 0, \"size\": 16, \"module\": \"main\", \"section\": \"data\", \"retail\": null, \"tid\": \"10\"}]}";
+        StateSchema* ws = stateSchemaParse(writerJson, strlen(writerJson), err, sizeof err);
+        StateSchema* rs = stateSchemaParse(readerJson, strlen(readerJson), err, sizeof err);
+        check(ws && rs, "parse 32 MiB 0-field struct schemas");
+        if (ws && rs) {
+            uint8_t d[16] = {1, 2, 3, 4};
+            Bytes w = {0}, t = {0};
+            chunk(&w, "mem.main.data", d, sizeof d);
+            chunk(&t, "mem.main.data", d, sizeof d);
+            StateConvertSide wa = {w.p, w.n, ws, none}, wb = {t.p, t.n, rs, none};
+            StateConvertResult r;
+            int ok = stateConvert(&wa, &wb, 0, &r, err, sizeof err);
+            check(ok, "32 MiB 0-field writer struct converts without OOM in gapsOf/putStruct");
+            stateConvertResultFree(&r);
+            free(w.p);
+            free(t.p);
+        }
+        stateSchemaFree(ws);
+        stateSchemaFree(rs);
+    }
+
+    /* 5. stateConvertTemplate with an untyped part variable (NULL ty) does not crash. */
+    {
+        static const char json[] =
+            "{\"version\": \"us\", \"parts\": {\"hw\": \"system/hw.c\"},"
+            " \"variables\": [{\"name\": \"untyped\", \"addr\": 4096, \"size\": 8, \"platform\": \"system/hw.c\", \"tid\": \"missing\"}]}";
+        StateSchema* rs = stateSchemaParse(json, strlen(json), err, sizeof err);
+        check(rs != NULL, "parse schema with untyped platform variable");
+        if (rs) {
+            uint8_t a[1] = {0}, b[16] = {0};
+            Bytes now = {0}, w = {0};
+            chunk(&now, "hw.untyped", a, 0); /* 0 == tsize(ST_NONE): exercises ty(&c->b, pt.tid) != NULL guard */
+            chunk(&w, "hw.untyped", b, sizeof b);
+            uint8_t* tmpl = NULL;
+            size_t tmplSize = 0;
+            int ok = stateConvertTemplate(now.p, now.n, rs, w.p, w.n, &tmpl, &tmplSize, err, sizeof err);
+            check(ok && tmpl != NULL && tmplSize == w.n, "stateConvertTemplate handles NULL part tid safely");
+            free(tmpl);
+            free(now.p);
+            free(w.p);
+        }
+        stateSchemaFree(rs);
+    }
+
+    /* 6. putStruct hitting MAX_WORK mid-gap-loop with tb <= 256 must not overflow small[256]. */
+    {
+        /* 33x4000 + 1x2785 writer unions burn ~268.42M of MAX_WORK (2^28 = 268,435,456) before decodeBody(pad),
+         * leaving ~7.7k steps across 1500 Pad elements (~10.5k steps). Each Pad element spends 7 steps (odd: put +
+         * list step + 5 gap checks k=0..4) while each extra byte variable x spends 2 steps (gcd(2,7)=1), so
+         * padCount=0..6 hits every phase mod 7 and guarantees one run exhausts MAX_WORK at k=4 with any==1 and
+         * len==tb==12 (writer has 100x3=300 B of gaps > small[256]). */
+        size_t cap = 8 << 20;
+        char* wj = malloc(cap);
+        char* rj = malloc(cap);
+        uint8_t* wd = malloc(1700000);
+        uint8_t* rd = calloc(1, 64000);
+        if (wj && rj && wd && rd) {
+            memset(wd, 0x5A, 1700000);
+            int allOk = 1;
+            for (int padCount = 0; padCount < 7 && allOk; padCount++) {
+                int wn = snprintf(wj, cap,
+                                  "{\"version\":\"us\",\"sections\":{\"main.data\":[0,1700000]},"
+                                  "\"types\":{\"1\":{\"k\":\"int\",\"size\":1,\"signed\":false}");
+                int rn = snprintf(rj, cap,
+                                  "{\"version\":\"us\",\"sections\":{\"main.data\":[0,64000]},"
+                                  "\"types\":{\"1\":{\"k\":\"int\",\"size\":1,\"signed\":false}");
+                for (int u = 0; u < 34; u++) {
+                    int fields = u < 33 ? 4000 : 2785;
+                    wn += snprintf(wj + wn, cap - (size_t)wn,
+                                   ",\"u%d\":{\"k\":\"union\",\"size\":4,\"name\":\"U%d\",\"owner\":\"port\",\"fields\":[",
+                                   u, u);
+                    for (int i = 0; i < fields; i++) {
+                        wn += snprintf(wj + wn, cap - (size_t)wn, "%s{\"name\":\"f%d\",\"off\":0,\"type\":\"1\",\"retail\":null}",
+                                       i ? "," : "", i);
+                    }
+                    wn += snprintf(wj + wn, cap - (size_t)wn, "]}");
+                    rn += snprintf(rj + rn, cap - (size_t)rn,
+                                   ",\"u%d\":{\"k\":\"union\",\"size\":4,\"name\":\"U%d\",\"owner\":\"port\",\"fields\":["
+                                   "{\"name\":\"f0\",\"off\":0,\"type\":\"1\",\"retail\":null}]}",
+                                   u, u);
+                }
+                wn += snprintf(wj + wn, cap - (size_t)wn,
+                               ",\"p\":{\"k\":\"struct\",\"size\":400,\"name\":\"Pad\",\"owner\":\"port\",\"fields\":[");
+                for (int i = 0; i < 100; i++) {
+                    wn += snprintf(wj + wn, cap - (size_t)wn, "%s{\"name\":\"g%d\",\"off\":%d,\"type\":\"1\",\"retail\":null}",
+                                   i ? "," : "", i, i * 4);
+                }
+                wn += snprintf(wj + wn, cap - (size_t)wn,
+                               "]},\"pa\":{\"k\":\"arr\",\"of\":\"p\",\"n\":1500,\"size\":600000}},\"variables\":[");
+                rn += snprintf(rj + rn, cap - (size_t)rn,
+                               ",\"p\":{\"k\":\"struct\",\"size\":12,\"name\":\"Pad\",\"owner\":\"port\",\"fields\":[]},"
+                               "\"pa\":{\"k\":\"arr\",\"of\":\"p\",\"n\":1500,\"size\":18000}},\"variables\":[");
+                for (int u = 0; u < 34; u++) {
+                    wn += snprintf(wj + wn, cap - (size_t)wn,
+                                   "{\"name\":\"b%d\",\"addr\":%d,\"size\":4,\"module\":\"main\",\"section\":\"data\",\"retail\":null,\"tid\":\"u%d\"},",
+                                   u, u * 4, u);
+                    rn += snprintf(rj + rn, cap - (size_t)rn,
+                                   "{\"name\":\"b%d\",\"addr\":%d,\"size\":4,\"module\":\"main\",\"section\":\"data\",\"retail\":null,\"tid\":\"u%d\"},",
+                                   u, u * 4, u);
+                }
+                for (int x = 0; x < padCount; x++) {
+                    wn += snprintf(wj + wn, cap - (size_t)wn,
+                                   "{\"name\":\"x%d\",\"addr\":%d,\"size\":1,\"module\":\"main\",\"section\":\"data\",\"retail\":null,\"tid\":\"1\"},",
+                                   x, 200 + x);
+                    rn += snprintf(rj + rn, cap - (size_t)rn,
+                                   "{\"name\":\"x%d\",\"addr\":%d,\"size\":1,\"module\":\"main\",\"section\":\"data\",\"retail\":null,\"tid\":\"1\"},",
+                                   x, 200 + x);
+                }
+                wn += snprintf(wj + wn, cap - (size_t)wn,
+                               "{\"name\":\"pad\",\"addr\":256,\"size\":600000,\"module\":\"main\",\"section\":\"data\",\"retail\":null,\"tid\":\"pa\"}]}");
+                rn += snprintf(rj + rn, cap - (size_t)rn,
+                               "{\"name\":\"pad\",\"addr\":256,\"size\":18000,\"module\":\"main\",\"section\":\"data\",\"retail\":null,\"tid\":\"pa\"}]}");
+
+                StateSchema* ws = stateSchemaParse(wj, (size_t)wn, err, sizeof err);
+                StateSchema* rs = stateSchemaParse(rj, (size_t)rn, err, sizeof err);
+                if (!ws || !rs) {
+                    allOk = 0;
+                } else {
+                    Bytes w = {0}, t = {0};
+                    chunk(&w, "mem.main.data", wd, 1700000);
+                    chunk(&t, "mem.main.data", rd, 64000);
+                    StateConvertSide wa = {w.p, w.n, ws, none}, wb = {t.p, t.n, rs, none};
+                    StateConvertResult r;
+                    int ok = stateConvert(&wa, &wb, 0, &r, err, sizeof err);
+                    if (ok || strstr(err, "more to convert") == NULL) allOk = 0;
+                    stateConvertResultFree(&r);
+                    free(w.p);
+                    free(t.p);
+                }
+                stateSchemaFree(ws);
+                stateSchemaFree(rs);
+            }
+            check(allOk, "putStruct hitting MAX_WORK mid-gap-loop fails cleanly without stack overflow");
+        }
+        free(wd);
+        free(rd);
+        free(wj);
+        free(rj);
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && strcmp(argv[1], "convert") == 0) {
         return convertFiles(argc, argv);
     }
     convertChecks();
+    numberChecks();
+    hugeCountChecks();
     partMorePointerChecks();
     convertOptionChecks();
     noMemberUnionChecks();
@@ -2042,6 +2525,7 @@ int main(int argc, char** argv) {
     reshapeChecks();
     bssGapChecks();
     repeatedChunkChecks();
+    securityHardeningChecks();
     if (failures) {
         printf("stateconverttest: %d checks failed\n", failures);
         return 1;

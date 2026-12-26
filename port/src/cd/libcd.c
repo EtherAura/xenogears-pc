@@ -637,4 +637,7 @@ void libcdStateIo(XgState* s) {
     XG_STATE_VAR(s, irqDepth);
     XG_STATE_VAR(s, dmaPending);
     XG_STATE_VAR(s, mix);
+    /* None is saved from inside a handler; one that a callback left for good
+     * (longjmp: the restart after a fatal error) stays counted. */
+    XG_STATE_RANGE(s, irqDepth, 0, 64);
 }

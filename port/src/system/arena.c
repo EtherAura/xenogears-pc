@@ -1801,6 +1801,8 @@ void arenaStateIo(XgState* s) {
     XG_STATE_VAR(s, versusTable);
     XG_STATE_VAR(s, versusConfig);
     XG_STATE_VAR(s, versusMirror);
+    XG_STATE_RANGE(s, versusTable, 0, 252);
+    XG_STATE_RANGE(s, versusConfig, 0, 15);
     if (xgStateLoading(s)) {
         pcArenaKeyboard(pcArenaSession() == PC_ARENA_IN);
     }

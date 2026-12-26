@@ -31,16 +31,50 @@ const char* xgWriterError(void) {
     return lastError;
 }
 
-static int writeFile(const char* path, const void* data, size_t size) {
-    FILE* f = fopen(path, "wb");
-    if (f == NULL) {
-        return fail("cannot write %s", path);
+/* Create the sibling .part exclusively so we never truncate or remove
+ * another writer's temporary file. */
+static FILE* openPart(const char* path, char** part) {
+    static const char suffix[] = ".part";
+    size_t len = path ? strlen(path) : 0;
+    if (!len || len > SIZE_MAX - sizeof(suffix)) {
+        fail("invalid export path");
+        return NULL;
     }
-    size_t n = fwrite(data, 1, size, f);
-    if (fclose(f) != 0 || n != size) {
-        return fail("cannot write %s", path);
+    char* name = malloc(len + sizeof(suffix));
+    if (!name) {
+        fail("out of memory");
+        return NULL;
     }
-    return 1;
+    memcpy(name, path, len);
+    memcpy(name + len, suffix, sizeof(suffix));
+    FILE* f = fopen(name, "wbx");
+    if (!f) {
+        fail("cannot open %s: %s", name, strerror(errno));
+        free(name);
+        return NULL;
+    }
+    *part = name;
+    return f;
+}
+
+static int finishPart(const char* path, char* part, FILE* f, int ok) {
+    if (ferror(f)) ok = 0;
+    if (fclose(f) != 0 || !ok) { /* the last buffered write can fail */
+        ok = fail("cannot write %s", path);
+    } else if (!SDL_RenamePath(part, path)) {
+        ok = fail("cannot replace %s: %s", path, SDL_GetError());
+    }
+    if (!ok) remove(part);
+    free(part);
+    return ok;
+}
+
+int xgRawWrite(const char* path, const void* data, size_t size) {
+    char* part;
+    FILE* f = openPart(path, &part);
+    if (!f) return 0;
+    int ok = !size || (data && fwrite(data, 1, size, f) == size);
+    return finishPart(path, part, f, ok);
 }
 
 /* ---- PNG ------------------------------------------------------------------------------------ */
@@ -179,7 +213,7 @@ int xgPngWrite(const char* path, const uint32_t* rgba, int w, int h) {
     if (png == NULL) {
         return 0;
     }
-    int ok = writeFile(path, png, size);
+    int ok = xgRawWrite(path, png, size);
     free(png);
     return ok;
 }
@@ -213,20 +247,16 @@ int xgWavWrite(const char* path, const int16_t* samples, int frames, int channel
     le16(h + 34, 16);
     memcpy(h + 36, "data", 4);
     le32(h + 40, data);
-    FILE* f = fopen(path, "wb");
-    if (f == NULL) {
-        return fail("cannot write %s", path);
-    }
+    char* part;
+    FILE* f = openPart(path, &part);
+    if (!f) return 0;
     int ok = fwrite(h, 1, 44, f) == 44;
     for (int i = 0; ok && i < frames * channels; i++) {
         uint8_t s[2];
         le16(s, (uint16_t)samples[i]); /* little-endian whatever the host */
         ok = fwrite(s, 1, 2, f) == 2;
     }
-    if (fclose(f) != 0 || !ok) {
-        return fail("cannot write %s", path);
-    }
-    return 1;
+    return finishPart(path, part, f, ok);
 }
 
 /* ---- GIF89a --------------------------------------------------------------------------------- */
@@ -1143,7 +1173,7 @@ int xgGltfWriteGlb(XgGltf* g, const char* path) {
         memcpy(b + 8, g->bin, g->binSize);
     }
     free(t.p);
-    int ok = writeFile(path, out, total);
+    int ok = xgRawWrite(path, out, total);
     free(out);
     return ok;
 }

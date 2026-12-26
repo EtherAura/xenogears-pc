@@ -55,6 +55,7 @@
 #include "parcopy.h"
 #include "rewind.h"
 #include "stateportable.h"
+#include "retailmem.h"
 #include "system.h"
 #include "wide_room_note.h"
 #include "world.h"
@@ -72,7 +73,6 @@
 unsigned char* portHeapStart(void);
 unsigned char* portHeapEnd(void);
 int portSavedModuleOnHeap(void);
-int portGameMode(void);
 int32_t portOverlayCd(void);
 void cardImageStateIo(XgState* s);
 extern u8 g_playTimeHours, g_playTimeMinutes, g_playTimeSeconds;
@@ -112,6 +112,7 @@ struct XgState {
     char why[256];
     int late; /* LIST, or a SAVE into the anchor: device reads may be queued (xgStateLate) */
     int wideFull; /* SAVE: include a compatible wide snapshot for older readers */
+    int converted; /* LOAD: restored from a converted state (not a raw same-build load or rewind) */
     /* SAVE, a whole capture (copyLater): the large chunks of static memory, whose bytes are put into out
      * after the walk by several threads at once (copiesFinish) */
     int later;
@@ -125,6 +126,10 @@ struct XgState {
 
 int xgStateLoading(const XgState* s) {
     return s->mode == MODE_LOAD;
+}
+
+int xgStateConverted(const XgState* s) {
+    return s->converted;
 }
 
 int xgStateSaving(const XgState* s) {
@@ -578,6 +583,23 @@ size_t xgStateLen(XgState* s, const char* name, size_t n) {
     return s->failed ? 0 : (size_t)saved;
 }
 
+void xgStateRefuse(XgState* s, const char* why) {
+    fail(s, "%s.%s: more than this build has room for", s->part, why);
+}
+
+static int inside(const void* p, size_t n, const void* from, const void* to) {
+    uintptr_t at = (uintptr_t)p, lo = (uintptr_t)from, hi = (uintptr_t)to;
+    return at >= lo && at <= hi && n <= hi - at;
+}
+
+int xgStateMemory(const void* p, size_t n) {
+    for (int i = 0; i < portModuleCount; i++) {
+        const PortModule* m = &portModules[i];
+        if (inside(p, n, m->dataStart, m->dataEnd) || inside(p, n, m->bssStart, m->bssEnd)) return 1;
+    }
+    return inside(p, n, portHeapStart(), portHeapEnd()) || inside(p, n, SCRATCHPAD, SCRATCHPAD + SCRATCHPAD_SIZE);
+}
+
 /* ---- the contents ----------------------------------------------------------------------- */
 
 typedef struct {
@@ -998,6 +1020,7 @@ static void loadedHooks(uint64_t dumpFrames) {
     spuOutputStateLoaded(dumpFrames);
     gpuStateLoaded();
     dumpStateLoaded();
+    retailMemForget();
 }
 
 static int putDiscIn(int disc) {
@@ -1112,12 +1135,13 @@ int stateRestoreChunks(const StateChunkRef* chunks, int count, int disc, uint64_
     return 1;
 }
 
-static void restore(const StateHeader* h, const uint8_t* body) {
+static void restore(const StateHeader* h, const uint8_t* body, int converted) {
     XgState s;
     stateLateFinish();
     stateAnchorDrop(); /* (a raw load takes the slot's own, a converted one none: serveLoad) */
     memset(&s, 0, sizeof s);
     s.mode = MODE_LOAD;
+    s.converted = converted;
     stateChunkBegin(&s.in, body, (size_t)h->bodySize);
     putDiscIn((int)h->disc);
     walk(&s);
@@ -1162,7 +1186,7 @@ int stateBootAvailable(void) {
 void stateRestoreBoot(void) {
     uint8_t* raw = malloc(bootRawSize);
     if (!raw || !stateUnpack(bootPacked, bootPackedSize, raw, bootRawSize)) abort();
-    restore(&bootHeader, raw);
+    restore(&bootHeader, raw, 0);
     free(raw);
     stackless = 0; /* the caller starts kernelMain on its fresh stack */
 }
@@ -1322,7 +1346,7 @@ static void serveReturn(void) {
     uint8_t* body = kept.body;
     kept.body = NULL; /* (stateAvailable while the hooks run) */
     stackless = 0;
-    restore(&kept.header, body);
+    restore(&kept.header, body, 0);
     free(body);
     if (stackless) {
         gameStackRestart(pcResumeGame); /* (cannot happen: the kept game has its frames) */
@@ -1622,10 +1646,38 @@ static void loadRefused(const char* reason) {
     }
 }
 
-/* A slot's state loaded (serveLoad), how as stateUsable said: its notice. One of this version's own converts too
- * (another computer's, or an earlier run's where the addresses move): no other version made it. */
-static void loadedNotice(const StateHeader* h, int how) {
-    if (how == LOADS_CONVERTED && !stateThisVersions(h)) {
+/* A slot's state loaded (serveLoad), how as stateUsable said: its log line and
+ * notice. ownMoved: this build's own state from an earlier run at another load
+ * address (same schema and this installation's MAC, converted only because the
+ * image moved): plain note and plain log line, as on a fixed-address build.
+ * Another version keeps both its notice and "converted from version ...";
+ * another build of the same version keeps "converted from another build of the
+ * port" in the log (and its notice when unversioned: no other version made a
+ * same-version state). */
+static void loadedSlotLog(char* out, size_t size, int slot, const StateHeader* h, int how, int ownMoved,
+                          const char* writer, int earlier, int64_t dropped) {
+    char from[64] = "";
+    if (how == LOADS_CONVERTED && earlier >= 0) {
+        snprintf(from, sizeof from, ", %d s before it was saved", earlier);
+    }
+    int noteConverted = how == LOADS_CONVERTED && !ownMoved;
+    if (noteConverted && dropped > 0) {
+        snprintf(out, size, "Loaded slot %d (%s), converted from %s%s: %lld values not carried (the log lists them)",
+                 slot, h->label, writer, from, (long long)dropped);
+    } else if (noteConverted) {
+        snprintf(out, size, "Loaded slot %d (%s), converted from %s%s", slot, h->label, writer, from);
+    } else if (how == LOADS_CONVERTED && dropped > 0) {
+        snprintf(out, size, "Loaded slot %d (%s)%s: %lld values not carried (the log lists them)", slot, h->label,
+                 from, (long long)dropped);
+    } else if (how == LOADS_CONVERTED && from[0] != '\0') {
+        snprintf(out, size, "Loaded slot %d (%s)%s", slot, h->label, from);
+    } else {
+        snprintf(out, size, "Loaded slot %d (%s)", slot, h->label);
+    }
+}
+
+static void loadedNotice(const StateHeader* h, int how, int ownMoved) {
+    if (how == LOADS_CONVERTED && !ownMoved && !stateThisVersions(h)) {
         presentNoticeWhy(N_("Converted from another version"), N_("Loaded slot %d"), req.slot);
     } else {
         presentNotice(N_("Loaded slot %d"), req.slot);
@@ -1670,10 +1722,12 @@ static void serveLoad(void) {
      * other build or installation the safe point before it (the file's state). */
     int exact = 0, earlier = -1;
     if (file.hasExact) {
-        earlier = (int)((file.exact.vblank - file.header.vblank + 59) / 60);
+        earlier = file.exact.vblank > file.header.vblank
+                      ? (int)(((uint64_t)(file.exact.vblank - file.header.vblank) + 59) / 60)
+                      : 0;
         if (trusted && memcmp(file.exact.buildId, stateBuildId(), 16) == 0 &&
             stateFileImageBody(&file, 1, &h, &body, why, sizeof why)) {
-            if (stateUsable(&h, body, req.path, 1, why, sizeof why) == LOADS_RAW) {
+            if (stateUsableImage(&h, body, &file, req.path, 1, why, sizeof why) == LOADS_RAW) {
                 exact = 1;
             } else {
                 free(body);
@@ -1687,7 +1741,7 @@ static void serveLoad(void) {
         stateFileImageFree(&file);
         return;
     }
-    int how = exact ? LOADS_RAW : stateUsable(&h, body, req.path, trusted, why, sizeof why);
+    int how = exact ? LOADS_RAW : stateUsableImage(&h, body, &file, req.path, trusted, why, sizeof why);
     if (how == LOADS_NOT) {
         stateLog("Cannot load %s: %s", what, why);
         loadRefused(stateUsableRefusal());
@@ -1695,9 +1749,18 @@ static void serveLoad(void) {
         stateFileImageFree(&file);
         return;
     }
+    int sameBuild = memcmp(h.buildId, stateBuildId(), 16) == 0;
+    if (!sameBuild && how == LOADS_CONVERTED) {
+        uint64_t schemaHash = 0;
+        char ignored[64];
+        if (stateFileImagePortableHeader(&file, &schemaHash, NULL, ignored, sizeof ignored)) {
+            sameBuild = statePortableOwnSchema(schemaHash);
+        }
+    }
+    int ownMoved = how == LOADS_CONVERTED && sameBuild && trusted;
     if (how == LOADS_RAW) {
         fprintf(stderr, "state: %s carries this installation's MAC: loaded as it is\n", req.path);
-    } else if (memcmp(h.buildId, stateBuildId(), 16) == 0) {
+    } else if (sameBuild && !trusted) {
         fprintf(stderr, "state: %s is this build's without this installation's MAC: converted\n", req.path);
     }
     /* The game as it is now becomes "before the last load" (Shift+F8); for another build's state it
@@ -1710,8 +1773,10 @@ static void serveLoad(void) {
     memset(&conv, 0, sizeof conv);
     char writer[64];
     statePortableWriter(&h, writer, sizeof writer);
-    if (how == LOADS_CONVERTED && memcmp(h.buildId, stateBuildId(), 16) == 0) {
+    if (how == LOADS_CONVERTED && sameBuild && !trusted) {
         snprintf(writer, sizeof writer, "this version, not saved by this installation");
+    } else if (ownMoved) {
+        snprintf(writer, sizeof writer, "this build");
     }
     if (how == LOADS_CONVERTED) {
         now = stateCapture(&nowSize, 0);
@@ -1722,7 +1787,7 @@ static void serveLoad(void) {
             stateFileImageFree(&file);
             return;
         }
-        if (!statePortableConvert(&h, body, req.path, now, nowSize, &conv, why, sizeof why)) {
+        if (!statePortableConvert(&h, body, &file, req.path, now, nowSize, &conv, why, sizeof why)) {
             stateLog("Cannot load %s: %s", what, why);
             loadRefused(strcmp(why, "out of memory") == 0 ? N_("Out of memory") : N_("This version cannot convert it"));
             free(now);
@@ -1753,7 +1818,7 @@ static void serveLoad(void) {
         free(now);
     }
     stackless = 0;
-    restore(&h, body);
+    restore(&h, body, how == LOADS_CONVERTED);
     free(body);
     if (stackless) {
         gameStackRestart(pcResumeGame); /* a state without the game's frames: from its safe point */
@@ -1769,20 +1834,11 @@ static void serveLoad(void) {
         dropped += conv.decodeWarnings[i].count;
     }
     stateConvertResultFree(&conv);
-    char from[64] = "";
-    if (how == LOADS_CONVERTED && earlier >= 0) {
-        snprintf(from, sizeof from, ", %d s before it was saved", earlier);
-    }
-    if (req.slot > 0 && how == LOADS_CONVERTED && dropped > 0) {
-        stateLog("Loaded slot %d (%s), converted from %s%s: %lld values not carried (the log lists them)", req.slot,
-             h.label, writer, from, (long long)dropped);
-        loadedNotice(&h, how);
-    } else if (req.slot > 0 && how == LOADS_CONVERTED) {
-        stateLog("Loaded slot %d (%s), converted from %s%s", req.slot, h.label, writer, from);
-        loadedNotice(&h, how);
-    } else if (req.slot > 0) {
-        stateLog("Loaded slot %d (%s)", req.slot, h.label);
-        loadedNotice(&h, how);
+    if (req.slot > 0) {
+        char line[384];
+        loadedSlotLog(line, sizeof line, req.slot, &h, how, ownMoved, writer, earlier, dropped);
+        stateLog("%s", line);
+        loadedNotice(&h, how, ownMoved);
     } else if (req.slot == STATE_UNDO) {
         stateLog("Back to the game before the last load (Shift+F8 again: forward)");
         presentNotice(N_("Load undone"));

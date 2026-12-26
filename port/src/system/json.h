@@ -7,7 +7,8 @@
  * follow it; jsonNext skips a node and everything under it. Strings come
  * back decoded (escapes and \u sequences as UTF-8) and NUL-terminated;
  * numbers without a fraction or exponent are read exactly as 64-bit
- * integers.
+ * integers. A text over 64 MB, of over 4 million values or nested over 256
+ * deep is refused: a schema may come from another device.
  */
 
 #include <stddef.h>
@@ -22,6 +23,7 @@ enum { JSON_NULL, JSON_FALSE, JSON_TRUE, JSON_INT, JSON_REAL, JSON_STRING, JSON_
 typedef struct JsonDoc JsonDoc;
 typedef int32_t JsonRef; /* a node; JSON_NONE for none */
 #define JSON_NONE (-1)
+#define JSON_MAX_TEXT ((size_t)64 << 20) /* the longest text read */
 
 /* Parses n bytes; NULL on an error, described in err (with its byte offset). */
 JsonDoc* jsonParse(const char* text, size_t n, char* err, size_t errSize);

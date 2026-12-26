@@ -700,6 +700,59 @@ def number_checks(states, a, b, doc, check) -> None:
     check(dec.warn.get(why) == 1, f"a number in a pointer to another type: not carried ({dict(dec.warn)})")
 
 
+def hardening_checks(a, check) -> None:
+    """Parity hardening checks in statecanon.py: negative ptrs/otags count, negative arena hdr, AV_SEL tail zeroing."""
+    # 1. layout_part with negative count on ptrs/otags returns None (never negative size).
+    mem = bytes(64)
+    for spec in ("ptrs", "otags"):
+        check(cn.layout_part(a, mem, 0, 64, spec, -1) is None,
+              f"layout_part({spec}, count=-1) returns None")
+        check(cn.layout_part(a, mem, 0, 64, spec, 0) is None,
+              f"layout_part({spec}, count=0) returns None")
+
+    # 2. put_arena drops blocks with negative hdr, leaves bytes before off untouched, and clears next link.
+    dec = cn.Decoder(a, a)
+    dec.arena = {
+        "base": 0x10000,
+        "blocks": [
+            {"hdr": 0, "data": 0x10020, "size": 16, "parts": [],
+             "rec": {"f": 1, "m2": 2, "m4": 3, "pct": 0, "parts": []}},
+            {"hdr": -16, "data": 0x10010, "size": 16, "parts": [],
+             "rec": {"f": 4, "m2": 5, "m4": 6, "pct": 0, "parts": []}},
+        ],
+    }
+    buf = bytearray(b"\xAA" * 32 + b"\xBB" * 128)
+    cn.put_arena(dec, {"blocks": []}, buf, 32, 128)
+    check(buf[:32] == b"\xAA" * 32, "put_arena: negative hdr does not overwrite bytes before pcSoundArena")
+    check(int.from_bytes(buf[32 + 16:32 + 24], "little") == 0,
+          "put_arena: block 0 next pointer does not point to dropped negative-hdr block 1")
+    check(dec.warn.get("sound arena block past the arena's end (left out)", 0) == 1,
+          f"put_arena: negative hdr emits decode warning ({dict(dec.warn)})")
+
+    # 3. AV_SEL selected union zeroes unused tail bytes when a smaller view is active.
+    s = copy.deepcopy(a)
+    s.types["u_int"] = {"k": "int", "size": 4, "signed": False, "name": "u32"}
+    s.types["u_arr"] = {"k": "arr", "of": "u_int", "n": 4, "size": 16}
+    s.types["u_uni"] = {
+        "k": "union", "size": 16, "name": "SmallBig", "owner": "port",
+        "fields": [
+            {"name": "small", "off": 0, "type": "u_int"},
+            {"name": "big", "off": 0, "type": "u_arr"},
+        ],
+    }
+    s.types["u_holder"] = {
+        "k": "struct", "size": 16, "name": "SelHolder", "owner": "port",
+        "fields": [
+            {"name": "u", "off": 0, "type": "u_uni", "retail": None},
+        ],
+    }
+    dec2 = cn.Decoder(s, s)
+    ubuf = bytearray(b"\xDD" * 16)
+    dec2.put("u_holder", {"pc:u": {"sel": "small", "v": 0x12345678}}, ubuf, 0, "u_holder")
+    check(ubuf[:4] == struct.pack("<I", 0x12345678) and ubuf[4:] == bytes(12),
+          f"selected union zeroes tail bytes past active view ({ubuf.hex()})")
+
+
 def main() -> int:
     if not shutil.which("cc"):
         print("statecanon tests: skipped (no C compiler)")
@@ -778,6 +831,7 @@ def main() -> int:
         write_state_checks(d, check)
         rules_checks(d, check)
         chunk_checks(d, a, check)
+        hardening_checks(a, check)
     print(f"statecanon tests: {checks} checks passed")
     return 0
 

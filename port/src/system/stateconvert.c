@@ -347,6 +347,8 @@ typedef struct {
     CRules R;
     Warns notes; /* what the rules and the type changes did (statecanon Decoder.applied) */
     int self;    /* > 0: a writer's value laid out by its own schema (writer_bytes): no rules, types or warnings */
+    int stackless; /* without the game's frames: nothing points among the reader's */
+    struct Guard* guard; /* the body read is a conversion's result, whose pointers are held (stateConvertGuard) */
     int8_t* plainA; /* plain() per type of each side: -1 not yet, 2 deciding */
     int8_t* plainB;
     uint8_t* defaultsState; /* defaults_in per reader type: 0 not yet, 1 deciding, 2 done */
@@ -364,6 +366,7 @@ typedef struct {
     BLayout bheap, barena;
     Warns enc, dec;
     PoolChunk* pool;
+    int64_t work, memory; /* done and kept so far: spend, poolAlloc */
     char* err;
     size_t errSize;
     int failed;
@@ -380,12 +383,55 @@ static void fail(Ctx* c, const char* fmt, ...) {
     }
 }
 
+/* What a conversion may do and keep. A state and its schema can ask for far more than their size suggests (an
+ * array of 2^30 elements is one line of a schema): past many times what a real one needs (up to 15 million steps
+ * and 2.5 MB kept, of the corpus), it is a damaged one. (test/statefuzz.c is built with lower ones.) */
+#ifndef MAX_WORK
+#define MAX_WORK (INT64_C(1) << 28)
+#endif
+#ifndef MAX_MEMORY
+#define MAX_MEMORY (INT64_C(1) << 27)
+#endif
+#ifndef MAX_BUFFER
+#define MAX_BUFFER (INT64_C(1) << 27) /* as a state file's body (statefile.c headerUnpack) */
+#endif
+#ifndef MAX_BLOCK
+#define MAX_BLOCK (INT64_C(1) << 28)  /* a heap or sound-arena block; the heap's memory is 16 MB */
+#endif
+
+/* n more steps: 0 when they are more than a conversion may take. */
+static int spend(Ctx* c, int64_t n) {
+    if (c->failed) return 0;
+    if (n > MAX_WORK - c->work) {
+        fail(c, "more to convert than any state has (a damaged state)");
+        return 0;
+    }
+    if (n > 0) c->work += n;
+    return 1;
+}
+
+/* bytes more to keep: 0 when they are more than a conversion may. */
+static int keep(Ctx* c, int64_t bytes) {
+    if (c->failed) return 0;
+    if (bytes > MAX_MEMORY - c->memory) {
+        fail(c, "more to keep than any state has (a damaged state)");
+        return 0;
+    }
+    if (bytes > 0) c->memory += bytes;
+    return 1;
+}
+
+static void drop(Ctx* c, int64_t bytes) {
+    if (bytes > 0) c->memory = c->memory > bytes ? c->memory - bytes : 0;
+}
+
 static void* poolAlloc(Ctx* c, size_t n) {
     n = (n + 15) & ~(size_t)15;
     if (n == 0) n = 16;
     PoolChunk* k = c->pool;
     if (!k || k->used + n > k->size) {
         size_t size = n > (1u << 20) ? n : (1u << 20);
+        if (!keep(c, (int64_t)size)) return NULL;
         PoolChunk* fresh = malloc(sizeof *fresh + size);
         if (!fresh) {
             fail(c, "out of memory");
@@ -403,6 +449,11 @@ static void* poolAlloc(Ctx* c, size_t n) {
     return p;
 }
 
+/* memcpy, which may be asked for no bytes from nowhere (an empty chunk, a list never filled). */
+static void copyTo(void* to, const void* from, int64_t n) {
+    if (n > 0) memcpy(to, from, (size_t)n);
+}
+
 static const char* poolString(Ctx* c, const char* s, size_t n) {
     char* p = poolAlloc(c, n + 1);
     if (p) {
@@ -414,10 +465,17 @@ static const char* poolString(Ctx* c, const char* s, size_t n) {
 
 static int bufGrow(Ctx* c, Buf* b, int64_t need) {
     if (need <= b->cap) return 1;
-    int64_t cap = b->cap ? b->cap : 64;
-    while (cap < need) cap *= 2;
+    if (need > MAX_BUFFER) {
+        fail(c, "a part of %lld bytes (a damaged state)", (long long)need);
+        return 0;
+    }
+    int64_t cap = b->cap ? b->cap : (need > 64 ? need : 64);
+    while (cap < need) cap = cap > MAX_BUFFER / 2 ? MAX_BUFFER : cap * 2;
+    int64_t add = cap - b->cap;
+    if (!keep(c, add)) return 0;
     uint8_t* p = realloc(b->p, (size_t)cap);
     if (!p) {
+        drop(c, add);
         fail(c, "out of memory");
         return 0;
     }
@@ -426,12 +484,19 @@ static int bufGrow(Ctx* c, Buf* b, int64_t need) {
     return 1;
 }
 
+static void bufFree(Ctx* c, Buf* b) {
+    drop(c, b->cap);
+    free(b->p);
+    b->p = NULL;
+    b->n = b->cap = 0;
+}
+
 /* A zeroed buffer of n bytes: bytearray(n). */
 static int bufZero(Ctx* c, Buf* b, int64_t n) {
     b->n = 0;
     if (n < 0) n = 0;
     if (!bufGrow(c, b, n)) return 0;
-    memset(b->p, 0, (size_t)n);
+    if (n) memset(b->p, 0, (size_t)n);
     b->n = n;
     return 1;
 }
@@ -444,19 +509,23 @@ static void bufSet(Ctx* c, Buf* b, int64_t a, int64_t e, const uint8_t* data, in
     if (m < 0) m = 0;
     if (m != e - a) {
         int64_t tail = b->n - e;
+        if (!spend(c, tail / 64)) return;
         if (!bufGrow(c, b, a + m + tail)) return;
-        memmove(b->p + a + m, b->p + e, (size_t)tail);
+        if (tail) memmove(b->p + a + m, b->p + e, (size_t)tail);
         b->n = a + m + tail;
     }
+    if (m == 0) return;
     if (data) memcpy(b->p + a, data, (size_t)m);
     else memset(b->p + a, 0, (size_t)m);
 }
 
-static void warn(Ctx* c, Warns* w, const char* text) {
+/* A warning, met times over. */
+static void warnTimes(Ctx* c, Warns* w, const char* text, int64_t times) {
     if (c->self && w != &c->enc) return; /* a writer's value laid out by its own schema: its decoder's, unkept */
+    if (!spend(c, w->n)) return;
     for (int32_t i = 0; i < w->n; i++) {
         if (strcmp(w->rows[i].text, text) == 0) {
-            w->rows[i].count++;
+            w->rows[i].count += times;
             return;
         }
     }
@@ -478,9 +547,11 @@ static void warn(Ctx* c, Warns* w, const char* text) {
     }
     memcpy(t, text, n + 1);
     w->rows[w->n].text = t;
-    w->rows[w->n].count = 1;
+    w->rows[w->n].count = times;
     w->n++;
 }
+
+static void warn(Ctx* c, Warns* w, const char* text) { warnTimes(c, w, text, 1); }
 
 static int tagIs(const uint8_t* tag, int n, const char* s) {
     return (size_t)n == strlen(s) && memcmp(tag, s, (size_t)n) == 0;
@@ -543,6 +614,7 @@ static const char* const* keysOf(Ctx* c, Side* s, int32_t tid) {
     if (s->keys[tid]) return s->keys[tid];
     const StType* t = ty(s, tid);
     int32_t n = t->fieldCount;
+    if (!spend(c, (int64_t)n * n / 8 + 1)) return NULL;
     const char** k = poolAlloc(c, (size_t)(n + 1) * sizeof *k);
     if (!k) return NULL;
     char buf[KEY_MAX];
@@ -575,6 +647,7 @@ static int32_t lastKey(Ctx* c, Side* s, int32_t tid, const char* key, int32_t hi
     if (!k) return -1;
     int32_t n = ty(s, tid)->fieldCount;
     if (!s->keysDup[tid] && hint >= 0 && hint < n && strcmp(k[hint], key) == 0) return hint;
+    spend(c, n / 8 + 1);
     for (int32_t i = n - 1; i >= 0; i--) {
         if (strcmp(k[i], key) == 0) return i;
     }
@@ -586,6 +659,7 @@ static int32_t firstKey(Ctx* c, Side* s, int32_t tid, const char* key) {
     const char* const* k = keysOf(c, s, tid);
     if (!k) return -1;
     int32_t n = ty(s, tid)->fieldCount;
+    spend(c, n / 8 + 1);
     for (int32_t i = 0; i < n; i++) {
         if (strcmp(k[i], key) == 0) return i;
     }
@@ -639,40 +713,45 @@ static const Rules* rulesOf(Side* s, int32_t tid) {
     return r;
 }
 
+/* A sum of bytes, held to what no real type reaches (a damaged schema's could pass an int64). */
+static int64_t held(int64_t bytes) { return bytes < (INT64_C(1) << 32) ? bytes : (INT64_C(1) << 32); }
+
 /* raw_bytes and typed_bytes: how much of a type is plain scalar arrays, and how much typed beyond them. */
-static int64_t rawBytes(const Side* s, int32_t tid, int depth) {
+static int64_t rawBytes(Ctx* c, const Side* s, int32_t tid, int depth) {
     const StType* t = ty(s, tid);
-    if (!t || depth > 16) return 0;
+    if (!t || depth > 16 || !spend(c, 1)) return 0;
     if (t->kind == ST_ARR) {
         const StType* et = ty(s, t->of);
         if (!et || et->kind == ST_INT) return t->size;
-        return t->n * rawBytes(s, t->of, depth + 1);
+        int64_t one = rawBytes(c, s, t->of, depth + 1);
+        return one ? held(t->n < (INT64_C(1) << 32) / one ? t->n * one : INT64_MAX) : 0;
     }
     if (t->kind == ST_STRUCT) {
         int64_t sum = 0;
-        for (int32_t i = 0; i < t->fieldCount; i++) sum += rawBytes(s, t->fields[i].type, depth + 1);
+        for (int32_t i = 0; i < t->fieldCount; i++) sum = held(sum + rawBytes(c, s, t->fields[i].type, depth + 1));
         return sum;
     }
     return 0;
 }
 
-static int64_t typedBytes(const Side* s, int32_t tid, int depth) {
+static int64_t typedBytes(Ctx* c, const Side* s, int32_t tid, int depth) {
     const StType* t = ty(s, tid);
-    if (!t || depth > 16) return 0;
+    if (!t || depth > 16 || !spend(c, 1)) return 0;
     if (t->kind == ST_PTR) return 8;
     if (t->kind == ST_ARR) {
         const StType* et = ty(s, t->of);
         if (!et || et->kind == ST_INT) return 0;
-        return t->n * typedBytes(s, t->of, depth + 1);
+        int64_t one = typedBytes(c, s, t->of, depth + 1);
+        return one ? held(t->n < (INT64_C(1) << 32) / one ? t->n * one : INT64_MAX) : 0;
     }
     if (t->kind == ST_STRUCT) {
         int64_t sum = 0;
         for (int32_t i = 0; i < t->fieldCount; i++) {
             const StType* ft = ty(s, t->fields[i].type);
             if (ft && (ft->kind == ST_ARR || ft->kind == ST_STRUCT || ft->kind == ST_PTR || ft->kind == ST_UNION)) {
-                sum += typedBytes(s, t->fields[i].type, depth + 1);
+                sum = held(sum + typedBytes(c, s, t->fields[i].type, depth + 1));
             } else {
-                sum += tsize(s, t->fields[i].type);
+                sum = held(sum + tsize(s, t->fields[i].type));
             }
         }
         return sum;
@@ -699,8 +778,9 @@ static const int32_t* viewsOf(Ctx* c, Side* s, int32_t tid, int32_t* n) {
     int32_t m = 0;
     for (int32_t i = 0; i < t->fieldCount; i++) {
         if (t->fields[i].type == ST_NONE) continue;
-        int64_t k0 = -rawBytes(s, t->fields[i].type, 0), k1 = typedBytes(s, t->fields[i].type, 0);
+        int64_t k0 = -rawBytes(c, s, t->fields[i].type, 0), k1 = typedBytes(c, s, t->fields[i].type, 0);
         int32_t j = m;
+        spend(c, m);
         while (j > 0 && (key[2 * (j - 1)] > k0 || (key[2 * (j - 1)] == k0 && key[2 * (j - 1) + 1] > k1))) {
             v[j] = v[j - 1];
             key[2 * j] = key[2 * (j - 1)];
@@ -719,19 +799,47 @@ static const int32_t* viewsOf(Ctx* c, Side* s, int32_t tid, int32_t* n) {
     return v;
 }
 
-/* Schema.gaps: a struct's bytes outside every field, as (lo, hi) pairs. */
+typedef struct {
+    int64_t lo, hi;
+} GapSpan;
+
+static int byGapSpan(const void* a, const void* b) {
+    const GapSpan* x = a;
+    const GapSpan* y = b;
+    if (x->lo != y->lo) return (x->lo > y->lo) - (x->lo < y->lo);
+    return (x->hi > y->hi) - (x->hi < y->hi);
+}
+
+/* Schema.gaps: a struct's bytes outside every field, as (lo, hi) pairs (O(F log F), independent of size). */
 static const int64_t* gapsOf(Ctx* c, Side* s, int32_t tid, int32_t* n, int64_t* total) {
     if (s->ngaps[tid] < 0) {
         const StType* t = ty(s, tid);
         int64_t size = t->size > 0 ? t->size : 0;
-        uint8_t* cover = calloc((size_t)size + 1, 1);
-        if (!cover) {
-            fail(c, "out of memory");
+        if (!spend(c, (int64_t)t->fieldCount + 1)) {
             *n = 0;
             *total = 0;
             return NULL;
         }
-        for (int32_t i = 0; i < t->fieldCount; i++) {
+        int32_t fc = t->fieldCount;
+        GapSpan* spans = NULL;
+        int64_t spanBytes = (int64_t)fc * (int64_t)sizeof *spans;
+        if (fc > 0) {
+            if (!keep(c, spanBytes)) {
+                *n = 0;
+                *total = 0;
+                return NULL;
+            }
+            spans = malloc((size_t)spanBytes);
+            if (!spans) {
+                drop(c, spanBytes);
+                fail(c, "out of memory");
+                *n = 0;
+                *total = 0;
+                return NULL;
+            }
+        }
+        int32_t ns = 0;
+        for (int32_t i = 0; i < fc; i++) {
             const StField* f = &t->fields[i];
             int64_t lo, hi;
             if (f->bits) {
@@ -743,35 +851,48 @@ static const int64_t* gapsOf(Ctx* c, Side* s, int32_t tid, int32_t* n, int64_t* 
             }
             if (lo < 0) lo = 0;
             if (hi > size) hi = size;
-            for (int64_t k = lo; k < hi; k++) cover[k] = 1;
-        }
-        int32_t m = 0;
-        for (int64_t i = 0; i < size;) {
-            if (cover[i]) {
-                i++;
-                continue;
+            if (hi > lo) {
+                spans[ns].lo = lo;
+                spans[ns].hi = hi;
+                ns++;
             }
-            while (i < size && !cover[i]) i++;
-            m++;
         }
+        if (ns > 1) qsort(spans, (size_t)ns, sizeof *spans, byGapSpan);
+        int64_t cur = 0;
+        int32_t m = 0;
+        for (int32_t i = 0; i < ns; i++) {
+            if (spans[i].lo > cur) m++;
+            if (spans[i].hi > cur) cur = spans[i].hi;
+        }
+        if (cur < size) m++;
         int64_t* g = poolAlloc(c, (size_t)(2 * m + 1) * sizeof *g);
         int64_t sum = 0;
-        m = 0;
-        for (int64_t i = 0; g && i < size;) {
-            if (cover[i]) {
-                i++;
-                continue;
+        if (g) {
+            cur = 0;
+            m = 0;
+            for (int32_t i = 0; i < ns; i++) {
+                if (spans[i].lo > cur) {
+                    g[2 * m] = cur;
+                    g[2 * m + 1] = spans[i].lo;
+                    sum += spans[i].lo - cur;
+                    m++;
+                }
+                if (spans[i].hi > cur) cur = spans[i].hi;
             }
-            int64_t j = i;
-            while (j < size && !cover[j]) j++;
-            g[2 * m] = i;
-            g[2 * m + 1] = j;
-            sum += j - i;
-            m++;
-            i = j;
+            if (cur < size) {
+                g[2 * m] = cur;
+                g[2 * m + 1] = size;
+                sum += size - cur;
+                m++;
+            }
         }
-        free(cover);
-        if (!g) return NULL;
+        free(spans);
+        drop(c, spanBytes);
+        if (!g) {
+            *n = 0;
+            *total = 0;
+            return NULL;
+        }
         s->gaps[tid] = g;
         s->ngaps[tid] = m;
         s->gapsTotal[tid] = sum;
@@ -821,6 +942,7 @@ typedef struct {
 } CPtr;
 
 static const char* const REGIONS[3] = {"heapArena", "gameStack", "pcScratchpad"};
+enum { REGION_STACK = 1 };
 
 /* Encoder.path_of: the field path from a value of type tid to the scalar at byte off, and the rest. */
 static int64_t pathOf(Ctx* c, int32_t tid, int64_t off, CPtr* p) {
@@ -880,7 +1002,8 @@ static int blockPointer(Ctx* c, int arena, uint64_t v, CPtr* p) {
     const ABlock* blocks = arena ? c->arena.b : c->heap.b;
     int32_t n = arena ? c->arena.n : c->heap.n;
     int64_t head = arena ? ARENA_HEADER : HEAP_HEADER;
-    int32_t i = bisectU(arena ? c->arena.lo : c->heap.starts, n, v + (uint64_t)head) - 1;
+    uint64_t key = v > UINT64_MAX - (uint64_t)head ? UINT64_MAX : v + (uint64_t)head;
+    int32_t i = bisectU(arena ? c->arena.lo : c->heap.starts, n, key) - 1;
     if (i < 0) return 0;
     const ABlock* b = &blocks[i];
     int64_t off = (int64_t)(v - b->data);
@@ -921,6 +1044,7 @@ static int blockPointer(Ctx* c, int arena, uint64_t v, CPtr* p) {
             }
             p->steps[0].kind = S_KEY;
             p->steps[0].s = arrayKey(c, &c->a, pt->tid, r->ca);
+            if (!p->steps[0].s) return 1; /* (failed) */
             p->steps[1].kind = S_INT;
             p->steps[1].i = floorDiv(rel - a->off, es);
             p->nsteps = 2;
@@ -950,7 +1074,7 @@ static void encPointer(Ctx* c, uint64_t v, int quiet, CPtr* p) {
     p->nsteps = 0;
     p->b = p->o = p->e = 0;
     p->name = NULL;
-    if (v == 0) return;
+    if (v == 0 || !spend(c, 8)) return;
     const StateSchema* s = c->a.s;
     if (c->heap.present && c->heap.lo <= v && v <= c->heap.hi) {
         if (blockPointer(c, 0, v, p)) return;
@@ -1026,7 +1150,7 @@ static int offsetOf(Ctx* c, int32_t tid, const Step* steps, int32_t n, int64_t* 
             wtid = wv >= 0 ? wtt->fields[wv].type : ST_NONE;
         } else if (steps[k].kind == S_INT) {
             if (t->kind != ST_ARR) return 0;
-            off += steps[k].i * tsize(s, t->of);
+            off = (int64_t)((uint64_t)off + (uint64_t)steps[k].i * (uint64_t)tsize(s, t->of));
             tid = t->of;
             wtid = wtt && wtt->kind == ST_ARR ? wtt->of : ST_NONE;
         } else {
@@ -1078,8 +1202,8 @@ static uint64_t decPointer(Ctx* c, const CPtr* p) {
                 warn(c, &c->dec, "heap pointer path not in this build");
                 o = 0;
             }
-            int64_t eo = p->e < lay->neo ? lay->eo[p->e] : p->e * tsize(&c->b, lay->tid);
-            return base + (uint64_t)eo + (uint64_t)o + (uint64_t)p->b;
+            uint64_t eo = p->e < lay->neo ? (uint64_t)lay->eo[p->e] : (uint64_t)p->e * (uint64_t)tsize(&c->b, lay->tid);
+            return base + eo + (uint64_t)o + (uint64_t)p->b;
         }
         return base + (uint64_t)(p->e * 8) + (uint64_t)p->b;
     }
@@ -1089,6 +1213,9 @@ static uint64_t decPointer(Ctx* c, const CPtr* p) {
             fail(c, "the reader's schema has no region %s", REGIONS[p->region]);
             return 0;
         }
+        /* The frames are not in a stackless state: what pointed among them points at the stack's far end,
+         * which no frame reaches and which reads as zeros, never among the loading game's. */
+        if (p->region == REGION_STACK && c->stackless) return r.lo;
         return r.lo + (uint64_t)p->o;
     }
     case P_RO: {
@@ -1153,6 +1280,19 @@ static uint64_t movePointer(Ctx* c, uint64_t v) {
     return decPointer(c, &p);
 }
 
+/* Decoder.link: a primitive's or an ordering table's link, whose list ends with the word end. In a conversion it
+ * ends there too where the link names nothing known (a primitive's leftover from a frame long drawn). */
+static uint64_t moveLink(Ctx* c, uint64_t v, uint64_t end) {
+    CPtr p;
+    if (v == end) return end;
+    encPointer(c, v, 1, &p);
+    if (p.kind == P_RAW && !c->self) {
+        warn(c, &c->dec, "link to nothing known (the list ends there)");
+        return end;
+    }
+    return decPointer(c, &p) & end;
+}
+
 /* ---- the writer's values (Encoder.value) ------------------------------------------------------- */
 
 enum { AV_NONE, AV_INT, AV_FLOAT, AV_ADDR, AV_Z, AV_OTAG, AV_PTR, AV_HEX, AV_LIST, AV_STRUCT, AV_UNION, AV_SEL };
@@ -1185,6 +1325,12 @@ struct AVal {
 };
 
 static void makeVal(Ctx* c, int32_t tid, const Mem* m, int64_t off, int warnOn, AVal* v);
+
+/* What a word that holds an address is to the guard (guardWord): a pointer of a type; an integer the game keeps an
+ * address or a number in; a word of a block of pointers; a link of a list of primitives. */
+enum { GUARD_PTR, GUARD_ADDR, GUARD_WORD, GUARD_LINK };
+static void guardWord(Ctx* c, const Mem* m, int64_t off, int64_t size, int kind, const StType* t, uint64_t v);
+static void guardViews(Ctx* c, int enter);
 
 /* selected_view: the union member's view its selector names (PC_STATE_UNION): its field index in the
  * member's type, -1 for None. */
@@ -1258,7 +1404,7 @@ static void makeVal(Ctx* c, int32_t tid, const Mem* m, int64_t off, int warnOn, 
     v->off = off;
     v->tid = tid;
     const StType* t = ty(&c->a, tid);
-    if (!t) return;
+    if (!t || !spend(c, 1)) return;
     switch (t->kind) {
     case ST_INT:
         if (t->size > 8) {
@@ -1274,12 +1420,15 @@ static void makeVal(Ctx* c, int32_t tid, const Mem* m, int64_t off, int warnOn, 
         return;
     case ST_ADDR: { /* an integer that holds an address: moved as a pointer when it is one */
         uint64_t w = memU(m, off, t->size > 8 ? 8 : t->size);
+        if (c->guard && warnOn) guardWord(c, m, off, t->size, GUARD_ADDR, NULL, w);
         v->kind = AV_INT;
         v->num = pyUint(w);
         if (w) {
             CPtr p;
             encPointer(c, w, 1, &p);
-            if (p.kind != P_RAW) {
+            /* Constant data is none: the game keeps its tables in variables, and in an executable loaded low a number
+             * such as the world map camera's distance, 0x280000, falls into the port's texts. */
+            if (p.kind != P_RAW && p.kind != P_RO && p.kind != P_STR) {
                 v->kind = AV_ADDR;
                 v->word = w;
             }
@@ -1301,6 +1450,7 @@ static void makeVal(Ctx* c, int32_t tid, const Mem* m, int64_t off, int warnOn, 
         v->num = pyUint(tag >> bits);
         v->word = tag & mask;
         v->end = v->word == mask;
+        if (c->guard && warnOn) guardWord(c, m, off, t->size - 1, GUARD_LINK, NULL, v->end ? 0 : v->word);
         if (!v->end && warnOn) {
             CPtr p;
             encPointer(c, v->word, 0, &p);
@@ -1309,6 +1459,7 @@ static void makeVal(Ctx* c, int32_t tid, const Mem* m, int64_t off, int warnOn, 
     }
     case ST_PTR: {
         uint64_t w = memU(m, off, 8);
+        if (c->guard && warnOn) guardWord(c, m, off, 8, GUARD_PTR, t, w);
         if (w == 0) return; /* None */
         v->kind = AV_PTR;
         v->word = w;
@@ -1375,19 +1526,24 @@ static void makeVal(Ctx* c, int32_t tid, const Mem* m, int64_t off, int warnOn, 
     }
 }
 
-/* Every value under v, as encode evaluates them, for its warnings. */
+/* Every value under v, as encode evaluates them, for its warnings (and, in a conversion's result, the guard). */
 static void walk(Ctx* c, const AVal* v) {
     if (c->failed) return;
     AVal e;
     if (v->kind == AV_LIST) {
-        for (int64_t i = 0; i < v->n; i++) {
+        for (int64_t i = 0; i < v->n && !c->failed; i++) {
             makeVal(c, v->tid, v->m, v->off + i * v->es, 1, &e);
             walk(c, &e);
         }
     } else if (v->kind == AV_STRUCT) {
         const StType* t = ty(&c->a, v->tid);
-        for (int32_t i = 0; i < t->fieldCount; i++) {
+        const char* const* keys = v->nov ? keysOf(c, &c->a, v->tid) : NULL;
+        for (int32_t i = 0; i < t->fieldCount && !c->failed; i++) {
             if (t->fields[i].bits) continue;
+            if (keys && strcmp(keys[i], v->ov[0].key) == 0) { /* a counted array: as many as it counts */
+                walk(c, v->ov[0].val);
+                continue;
+            }
             fieldVal(c, v, i, 1, &e);
             if (e.kind == AV_SEL) {
                 AVal sv;
@@ -1401,11 +1557,13 @@ static void walk(Ctx* c, const AVal* v) {
         const StType* t = ty(&c->a, v->tid);
         int32_t nv;
         const int32_t* views = viewsOf(c, &c->a, v->tid, &nv);
-        for (int32_t k = 0; k < nv; k++) {
+        if (c->guard) guardViews(c, 1);
+        for (int32_t k = 0; k < nv && !c->failed; k++) {
             const StField* f = &t->fields[views[k]];
             makeVal(c, f->type, v->m, v->off + f->off, 1, &e);
             walk(c, &e);
         }
+        if (c->guard) guardViews(c, 0);
     }
 }
 
@@ -1497,12 +1655,12 @@ static int fieldAdd(Ctx* c, FieldList* l, FieldEntry e) {
         int32_t cap = l->cap ? l->cap * 2 : 16;
         FieldEntry* more = poolAlloc(c, (size_t)cap * sizeof *more);
         if (!more) return 0;
-        if (l->n) memcpy(more, l->e, (size_t)l->n * sizeof *more);
+        copyTo(more, l->e, l->n * (int64_t)sizeof *more);
         l->e = more;
         l->cap = cap;
     }
     l->e[l->n++] = e;
-    return 1;
+    return spend(c, l->n / 4); /* (each is searched for among them) */
 }
 
 static int nameAdd(Ctx* c, NameList* l, NameEntry e) {
@@ -1510,12 +1668,12 @@ static int nameAdd(Ctx* c, NameList* l, NameEntry e) {
         int32_t cap = l->cap ? l->cap * 2 : 16;
         NameEntry* more = poolAlloc(c, (size_t)cap * sizeof *more);
         if (!more) return 0;
-        if (l->n) memcpy(more, l->e, (size_t)l->n * sizeof *more);
+        copyTo(more, l->e, l->n * (int64_t)sizeof *more);
         l->e = more;
         l->cap = cap;
     }
     l->e[l->n++] = e;
-    return 1;
+    return spend(c, l->n / 4); /* (each is searched for among them) */
 }
 
 /* dict.setdefault: the first entry of (tid, key) */
@@ -1579,7 +1737,7 @@ static void rulesInit(Ctx* c) {
             R->unknown++;
         } else if (ruleIsHistory(r) && R->older < r->rev && r->rev <= newerRev) {
             int32_t j = nh++; /* a stable sort by revision */
-            while (j > 0 && hist[j - 1]->rev > r->rev) {
+            while (j > 0 && hist[j - 1]->rev > r->rev && spend(c, 1)) {
                 hist[j] = hist[j - 1];
                 j--;
             }
@@ -1590,7 +1748,7 @@ static void rulesInit(Ctx* c) {
         const StRule* r = hist[i];
         if (r->kind == ST_RULE_WAS) {
             if (r->on == ST_ON_FIELD) {
-                for (int32_t k = 0; k < r->tidCount; k++) {
+                for (int32_t k = 0; k < r->tidCount && !c->failed; k++) {
                     if (r->types[k] == ST_NONE || fieldFirst(&R->fieldWas, r->types[k], r->name)) continue;
                     FieldEntry e = {r->types[k], r->name, r->old, r, 0};
                     fieldAdd(c, &R->fieldWas, e);
@@ -1606,7 +1764,7 @@ static void rulesInit(Ctx* c) {
             }
         } else if (r->kind == ST_RULE_VALUES || r->kind == ST_RULE_RESET) {
             if (r->on == ST_ON_FIELD) {
-                for (int32_t k = 0; k < r->tidCount; k++) {
+                for (int32_t k = 0; k < r->tidCount && !c->failed; k++) {
                     if (r->types[k] == ST_NONE) continue;
                     FieldEntry e = {r->types[k], r->name, NULL, r, 0};
                     fieldAdd(c, &R->fieldHist, e);
@@ -1618,14 +1776,14 @@ static void rulesInit(Ctx* c) {
             }
         } else if (r->kind == ST_RULE_REMOVED) {
             if (r->on == ST_ON_VARS) {
-                for (int32_t k = 0; k < r->nameCount; k++) {
+                for (int32_t k = 0; k < r->nameCount && !c->failed; k++) {
                     if (nameFirst(&R->removedVars, r->names[k])) continue;
                     NameEntry e = {r->names[k], NULL, r, r->value};
                     nameAdd(c, &R->removedVars, e);
                 }
             } else {
                 for (int32_t k = 0; k < r->tidCount; k++) {
-                    for (int32_t q = 0; q < r->nameCount && r->types[k] != ST_NONE; q++) {
+                    for (int32_t q = 0; q < r->nameCount && r->types[k] != ST_NONE && !c->failed; q++) {
                         if (fieldFirst(&R->removedFields, r->types[k], r->names[q])) continue;
                         FieldEntry e = {r->types[k], r->names[q], NULL, r, r->value};
                         fieldAdd(c, &R->removedFields, e);
@@ -1798,11 +1956,11 @@ static int ruleValues(Ctx* c, const StRule* const* rs, int32_t n, const AVal* va
         uint8_t* p = poolAlloc(c, (size_t)len + 1);
         Mem* m = poolAlloc(c, sizeof *m);
         if (!p || !m) return 0;
-        memcpy(p, x, (size_t)len);
-        for (int64_t i = 0; i + w <= len; i += w) {
+        copyTo(p, x, len);
+        for (int64_t i = 0; i + w <= len && spend(c, 1); i += w) {
             PyInt e = bytesInt(p + i, w, sign);
             for (int32_t k = 0; k < n; k++) {
-                if (rs[k]->kind == ST_RULE_VALUES) e = mapValue(e, rs[k], c->R.forward);
+                if (rs[k]->kind == ST_RULE_VALUES && spend(c, rs[k]->mapCount / 8)) e = mapValue(e, rs[k], c->R.forward);
             }
             intOut(e, p + i, w);
         }
@@ -1872,6 +2030,7 @@ static int plainType(Ctx* c, const Side* s, int32_t tid) {
     const StType* t = ty(s, tid);
     if (!t) return 0;
     int8_t* memo = s == &c->a || s->s == c->a.s ? c->plainA : c->plainB;
+    if (!memo) return 0;
     if (memo[tid] == 2) return 0;
     if (memo[tid] >= 0) return memo[tid];
     memo[tid] = 2;
@@ -1937,7 +2096,7 @@ static void carryBytes(Ctx* c, int32_t tid, const AVal* val, Buf* buf, int64_t o
     int64_t n = b.n < tsize(&c->b, tid) ? b.n : tsize(&c->b, tid);
     if (n < 0) n = 0;
     bufSet(c, buf, off, off + n, b.p, n);
-    free(b.p);
+    bufFree(c, &b);
     warn(c, &c->notes, "value of another type carried as its bytes");
 }
 
@@ -1960,7 +2119,7 @@ static void putBits(Ctx* c, Buf* buf, int64_t off, int32_t bit, int32_t nbits, P
     uint8_t raw[16] = {0};
     int64_t a = off + base, e = off + base + span;
     pySlice(buf->n, &a, &e);
-    memcpy(raw, buf->p + a, (size_t)(e - a));
+    copyTo(raw, buf->p + a, e - a);
     int sh = bit % 8;
     for (int32_t k = 0; k < nbits; k++) {
         int64_t at = sh + k;
@@ -1990,7 +2149,7 @@ static void putInt(Ctx* c, int32_t owner, int32_t field, int32_t tid, int64_t va
     if (!t) return;
     if (t->kind == ST_ARR) {
         int64_t es = tsize(&c->b, t->of);
-        for (int64_t i = 0; es > 0 && es <= (int64_t)sizeof b && i < t->n && !c->failed; i++) {
+        for (int64_t i = 0; es > 0 && es <= (int64_t)sizeof b && i < t->n && spend(c, 1); i++) {
             intOut(v, b, es);
             bufSet(c, buf, at + i * es, at + (i + 1) * es, b, es);
         }
@@ -2075,6 +2234,11 @@ static int reshape(Ctx* c, int32_t tid, const AVal* val, Buf* buf, int64_t off, 
         return 0;
     }
     warn(c, &c->dec, "value of another type in the state (not carried)");
+    int64_t sz = tsize(&c->b, tid);
+    if (off >= 0 && off < buf->n && sz > 0) {
+        int64_t n = sz < buf->n - off ? sz : buf->n - off;
+        bufSet(c, buf, off, off + n, NULL, n);
+    }
     putDefaults(c, tid, buf, off);
     return 1;
 }
@@ -2098,9 +2262,10 @@ static int retailCarry(Ctx* c, const StField* f, const AVal* val, int32_t wt, Bu
     int64_t lo = f->retail, size = tsize(&c->b, f->type), hi = lo + size;
     if (size <= 0) return 0;
     const char* const* keys = keysOf(c, &c->a, wt);
+    if (!keys || !keep(c, size * 2)) return 0;
     uint8_t* got = calloc((size_t)size, 2);
-    if (!got || !keys) {
-        free(got);
+    if (!got) {
+        drop(c, size * 2);
         fail(c, "out of memory");
         return 0;
     }
@@ -2125,7 +2290,7 @@ static int retailCarry(Ctx* c, const StField* f, const AVal* val, int32_t wt, Bu
             cover[k - lo] = 1;
         }
     }
-    free(gb.p);
+    bufFree(c, &gb);
     int any = 0;
     for (int64_t i = 0; i < size && !any; i++) any = cover[i];
     if (any) {
@@ -2143,6 +2308,7 @@ static int retailCarry(Ctx* c, const StField* f, const AVal* val, int32_t wt, Bu
         warn(c, &c->notes, "carried by its PS1 bytes");
     }
     free(got);
+    drop(c, size * 2);
     return any;
 }
 
@@ -2178,6 +2344,18 @@ static void fieldLost(Ctx* c, int32_t tid, int32_t wt, const char* key, int32_t 
 
 /* var_lost: a reader's variable the state does not carry. */
 static void varLost(Ctx* c, const StVar* v, Buf* buf, int64_t off, int why) {
+    /* Always zero the whole variable first so neither raw BSS gaps nor stale bytes survive beside a partial default.
+     * For LOST_TYPE, reshape already zeroed tsize(v->type) and applied inner defaults; only clear any trailing bytes. */
+    if (off >= 0 && off < buf->n && v->size > 0) {
+        int64_t size = v->size < buf->n - off ? v->size : buf->n - off;
+        if (why != LOST_TYPE) {
+            bufSet(c, buf, off, off + size, NULL, size);
+        } else {
+            int64_t sz = tsize(&c->b, v->type);
+            if (sz < 0) sz = 0;
+            if (sz < size) bufSet(c, buf, off + sz, off + size, NULL, size - sz);
+        }
+    }
     CRules* R = rulesOn(c);
     if (R && why == LOST_MISSING && R->backward) {
         const NameEntry* e = nameFirst(&R->removedVars, v->id);
@@ -2196,11 +2374,6 @@ static void varLost(Ctx* c, const StVar* v, Buf* buf, int64_t off, int why) {
         n = putDefaults(c, v->type, buf, off);
     }
     if (why == LOST_MISSING) {
-        /* A gap restored from the writer's BSS can overlap this new variable. */
-        if (!n && off >= 0 && off < buf->n && v->size > 0) {
-            int64_t size = v->size < buf->n - off ? v->size : buf->n - off;
-            bufSet(c, buf, off, off + size, NULL, size);
-        }
         warn(c, &c->dec, n ? "variable not in the state (given its default)" : "variable not in the state (left zero)");
     } else if (why == LOST_RESET) {
         warn(c, &c->dec, "variable reset by a state rule (not carried)");
@@ -2242,31 +2415,50 @@ static void putStruct(Ctx* c, int32_t tid, const StType* t, const AVal* val, Buf
         int64_t ta, tb;
         const int64_t* ga = gapsOf(c, &c->a, val->tid, &na, &ta);
         const int64_t* gb = gapsOf(c, &c->b, tid, &nb, &tb);
-        if (na && ga && gb) {
-            uint8_t small[256];
-            uint8_t* pad = ta <= (int64_t)sizeof small ? small : malloc((size_t)ta);
-            if (!pad) {
-                fail(c, "out of memory");
-                return;
-            }
+        if (na && nb && ga && gb && tb > 0) {
             int64_t len = 0;
             int any = 0;
-            for (int32_t k = 0; k < na; k++) {
+            for (int32_t k = 0; k < na && spend(c, 1); k++) {
                 const uint8_t* p;
                 int64_t n = memSlice(val->m, val->off + ga[2 * k], val->off + ga[2 * k + 1], &p);
-                memcpy(pad + len, p, (size_t)n);
+                if (n > tb - len) {
+                    len = tb + 1;
+                    break;
+                }
                 for (int64_t i = 0; i < n && !any; i++) any = p[i] != 0;
                 len += n;
             }
-            if (any && tb == len) {
+            if (!c->failed && any && len == tb) {
+                uint8_t small[256];
+                uint8_t* pad = small;
+                if (tb > (int64_t)sizeof small) {
+                    if (!keep(c, tb)) return;
+                    pad = malloc((size_t)tb);
+                    if (!pad) {
+                        drop(c, tb);
+                        fail(c, "out of memory");
+                        return;
+                    }
+                }
+                int64_t pos = 0;
+                for (int32_t k = 0; k < na; k++) {
+                    const uint8_t* p;
+                    int64_t n = memSlice(val->m, val->off + ga[2 * k], val->off + ga[2 * k + 1], &p);
+                    if (n > tb - pos) break;
+                    copyTo(pad + pos, p, n);
+                    pos += n;
+                }
                 int64_t at = 0;
                 for (int32_t k = 0; k < nb; k++) {
                     int64_t lo = gb[2 * k], hi = gb[2 * k + 1];
                     bufSet(c, buf, off + lo, off + hi, pad + at, hi - lo);
                     at += hi - lo;
                 }
+                if (pad != small) {
+                    free(pad);
+                    drop(c, tb);
+                }
             }
-            if (pad != small) free(pad);
         }
     }
     const char* const* keys = keysOf(c, &c->b, tid);
@@ -2314,18 +2506,26 @@ static void putStruct(Ctx* c, int32_t tid, const StType* t, const AVal* val, Buf
             continue;
         }
         if (child.kind == AV_SEL) {
-            const uint8_t* x;
-            int64_t nx = hexBytes(&child, &x), n = tsize(&c->b, f->type);
-            if (nx > n) nx = n < 0 ? 0 : n;
-            bufSet(c, buf, off + f->off, off + f->off + nx, x, nx);
+            int64_t n = tsize(&c->b, f->type);
+            if (n < 0) n = 0;
             const char* sel = child.sel;
             const StType* wut = c->self ? NULL : ty(&c->a, cwt);
             if (R && wut) sel = fieldTarget(R, f->type, cwt, sel); /* the writer's view by the reader's name */
             int32_t view = sel ? fieldNamed(ty(&c->b, f->type), sel) : -1;
             if (view < 0) {
-                warn(c, &c->dec, "union view not in this build (bytes kept)");
+                if (plainType(c, &c->b, f->type)) {
+                    const uint8_t* x;
+                    int64_t nx = hexBytes(&child, &x);
+                    if (nx > n) nx = n;
+                    bufSet(c, buf, off + f->off, off + f->off + nx, x, nx);
+                    warn(c, &c->dec, "union view not in this build (bytes kept)");
+                } else {
+                    bufSet(c, buf, off + f->off, off + f->off + n, NULL, n);
+                    warn(c, &c->dec, "union view not in this build (left zero)");
+                }
                 continue;
             }
+            bufSet(c, buf, off + f->off, off + f->off + n, NULL, n);
             if (strcmp(sel, child.sel) != 0) warn(c, &c->notes, "renamed by a state rule");
             int32_t wv = wut ? fieldNamed(wut, child.sel) : -1;
             const StField* vf = &ty(&c->b, f->type)->fields[view];
@@ -2362,7 +2562,7 @@ static void putList(Ctx* c, const StType* at, const AVal* v, int64_t n, Buf* buf
 /* Decoder.put: the reader's bytes of the writer's value as type tid; wt: the writer's type of the value
  * (ST_NONE: unknown). 1 when a value of another kind was not carried. */
 static int put(Ctx* c, int32_t tid, const AVal* val, Buf* buf, int64_t off, int32_t wt) {
-    if (c->failed) return 0;
+    if (!spend(c, 1)) return 0;
     const StType* t = ty(&c->b, tid);
     if (!t) return 0;
     if (c->self) wt = ST_NONE;
@@ -2390,6 +2590,8 @@ static int put(Ctx* c, int32_t tid, const AVal* val, Buf* buf, int64_t off, int3
         }
         const uint8_t* p;
         int64_t n = hexBytes(val, &p);
+        if (n > t->size) n = t->size;
+        if (n < 0) n = 0;
         bufSet(c, buf, off, off + n, p, n);
         return 0;
     }
@@ -2421,7 +2623,7 @@ static int put(Ctx* c, int32_t tid, const AVal* val, Buf* buf, int64_t off, int3
         }
         int bits = (int)(8 * t->size - 8);
         uint64_t mask = MASK_BITS(bits);
-        uint64_t link = val->end ? mask : movePointer(c, val->word) & mask;
+        uint64_t link = val->end ? mask : moveLink(c, val->word, mask);
         if (val->num.neg || (val->num.v >> 8) != 0) {
             fail(c, "an OT tag's count does not fit");
             return 0;
@@ -2455,7 +2657,7 @@ static int put(Ctx* c, int32_t tid, const AVal* val, Buf* buf, int64_t off, int3
                 const StType* we = wtt->kind == ST_ARR ? ty(&c->a, wtt->of) : NULL;
                 int sign = we && we->isSigned;
                 int64_t m = floorDiv(n, w) < t->n ? floorDiv(n, w) : t->n;
-                for (int64_t i = 0; i < m && !c->failed; i++) {
+                for (int64_t i = 0; i < m && spend(c, 1); i++) {
                     intOut(bytesInt(p + i * w, w < 8 ? w : 8, sign && w <= 8), b, es);
                     bufSet(c, buf, off + i * es, off + (i + 1) * es, b, es);
                 }
@@ -2481,7 +2683,7 @@ static int put(Ctx* c, int32_t tid, const AVal* val, Buf* buf, int64_t off, int3
             const int32_t* va = viewsOf(c, &c->a, val->tid, &na);
             const StType* at = ty(&c->a, val->tid);
             CRules* R = rulesOn(c);
-            for (int32_t k = 0; k < nb && !c->failed; k++) {
+            for (int32_t k = 0; k < nb && spend(c, na / 8 + (wtt ? wtt->fieldCount / 8 : 0)); k++) {
                 const StField* f = &t->fields[vb[k]];
                 const char* name = R ? fieldSource(R, tid, wt, f->name) : f->name;
                 int32_t hit = -1; /* the dict comprehension keeps the last view of a name */
@@ -2572,7 +2774,7 @@ static int heapBlocks(Ctx* c) {
     }
     for (int32_t it = 0; it < (1 << 18); it++) {
         int64_t o = diffU(data, HEAP_HEADER, arena.lo);
-        if (!(0 <= o && o <= heap->n - HEAP_HEADER)) break;
+        if (!(0 <= o && o <= heap->n - HEAP_HEADER) || (o & 7) != 0) break;
         if (n == cap) {
             ABlock* more = realloc(b, (size_t)cap * 2 * sizeof *b);
             if (!more) {
@@ -2596,6 +2798,11 @@ static int heapBlocks(Ctx* c) {
             break;
         }
         k->size = diffU(nxt, HEAP_HEADER, data);
+        if (k->size < 0 || (k->size & 7) != 0 || o + HEAP_HEADER + k->size > heap->n - HEAP_HEADER) { /* (the next one's header too) */
+            free(b);
+            fail(c, "a memory block past its memory's end, or out of order");
+            return 0;
+        }
         k->pinned = (int)((bits >> 25) & 1);
         k->type = (int)((bits >> 26) & 0x3F);
         k->pctype = (uint32_t)memU(heap, o + 12, 4);
@@ -2604,8 +2811,10 @@ static int heapBlocks(Ctx* c) {
     c->heap.b = poolAlloc(c, (size_t)(n + 1) * sizeof *b);
     c->heap.starts = poolAlloc(c, (size_t)(n + 1) * sizeof *c->heap.starts);
     if (c->heap.b && c->heap.starts) {
-        memcpy(c->heap.b, b, (size_t)n * sizeof *b);
+        copyTo(c->heap.b, b, n * (int64_t)sizeof *b);
         for (int32_t i = 0; i < n; i++) c->heap.starts[i] = b[i].data;
+    } else {
+        n = 0;
     }
     free(b);
     c->heap.n = n;
@@ -2633,11 +2842,12 @@ static int arenaBlocks(Ctx* c) {
     }
     int64_t o = 0;
     for (int it = 0; it < (1 << 12); it++) {
+        if (v->size < ARENA_HEADER || o < 0 || o > v->size - ARENA_HEADER || (o & 7) != 0) break;
         int64_t h = base + o;
         uint64_t end = memU(mem, h + 8, 8), nxt = memU(mem, h + 16, 8);
         uint64_t data = a0 + (uint64_t)o + ARENA_HEADER;
         int64_t size = end ? diffU(end, data, 0) : 0;
-        if (!(0 <= o + ARENA_HEADER + size && o + ARENA_HEADER + size <= v->size)) size = 0;
+        if (size < 0 || size > v->size - ARENA_HEADER - o) size = 0;
         if (n == cap) {
             ABlock* more = realloc(b, (size_t)cap * 2 * sizeof *b);
             if (!more) {
@@ -2658,14 +2868,16 @@ static int arenaBlocks(Ctx* c) {
         k->m2 = (uint32_t)memU(mem, h + 2, 2);
         k->m4 = memInt(mem, h + 4, 4, 1);
         k->pctype = (uint32_t)memU(mem, h + 24, 4);
-        if (!nxt || nxt < a0 || nxt - a0 > (uint64_t)(v->size - ARENA_HEADER) || v->size < ARENA_HEADER) break;
+        if (!nxt || nxt < a0 || nxt - a0 > (uint64_t)(v->size - ARENA_HEADER) || ((nxt - a0) & 7) != 0) break;
         o = (int64_t)(nxt - a0);
     }
     c->arena.b = poolAlloc(c, (size_t)(n + 1) * sizeof *b);
     c->arena.lo = poolAlloc(c, (size_t)(n + 1) * sizeof *c->arena.lo);
     if (c->arena.b && c->arena.lo) {
-        memcpy(c->arena.b, b, (size_t)n * sizeof *b);
+        copyTo(c->arena.b, b, n * (int64_t)sizeof *b);
         for (int32_t i = 0; i < n; i++) c->arena.lo[i] = b[i].data;
+    } else {
+        n = 0;
     }
     free(b);
     c->arena.n = n;
@@ -2727,7 +2939,7 @@ static int layoutPart(Ctx* c, const Mem* mem, int64_t off, int64_t room, RSpec s
     if (spec.kind == RS_PTRS || spec.kind == RS_OTAGS) {
         int64_t n = floorDiv(room, 8);
         if (hasCount && count < n) n = count;
-        if (!n) return 0;
+        if (n <= 0) return 0;
         if (n > MAX_ELEMENTS) {
             fail(c, "a heap part of %lld pointers (a damaged state)", (long long)n);
             return 0;
@@ -2737,7 +2949,7 @@ static int layoutPart(Ctx* c, const Mem* mem, int64_t off, int64_t room, RSpec s
         return 1;
     }
     if (spec.kind == RS_PRIMS) {
-        if (!room) return 0;
+        if (room <= 0) return 0;
         out->spec = PS_PRIMS;
         out->size = room;
         return 1;
@@ -2752,18 +2964,22 @@ static int layoutPart(Ctx* c, const Mem* mem, int64_t off, int64_t room, RSpec s
     const Rules* r = rulesOf(&c->a, tid);
     const StType* t = ty(&c->a, tid);
     int32_t cap = 16, n = 0;
+    int64_t tempBytes = 2 * (int64_t)cap * (int64_t)sizeof(int64_t);
+    if (!keep(c, tempBytes)) return 0;
     int64_t* eo = malloc((size_t)cap * sizeof *eo);
     int64_t* cnt = malloc((size_t)cap * sizeof *cnt);
     if (!eo || !cnt) {
         free(eo);
         free(cnt);
+        drop(c, tempBytes);
         fail(c, "out of memory");
         return 0;
     }
     int64_t o = 0;
-    while (o < room && (!hasCount || n < count)) {
+    while (o < room && (!hasCount || n < count) && spend(c, 1)) {
         /* element_size: the type's size, or with a counted array its count of elements */
         int64_t es, en = -1;
+        int countedHasPtr = 0, badCount = 0;
         if (!r->cr) {
             es = es0;
         } else {
@@ -2773,20 +2989,33 @@ static int layoutPart(Ctx* c, const Mem* mem, int64_t off, int64_t room, RSpec s
                 fail(c, "a counted array that is not an array");
                 break;
             }
+            if (c->guard) countedHasPtr = !plainType(c, &c->a, tid) || !plainType(c, &c->a, at->of);
             int64_t aes = tsize(&c->a, at->of);
             if (r->cc < 0) {
                 en = aes ? floorDiv(room - o - a->off, aes) : 0;
             } else {
                 const StField* cf = &t->fields[r->cc];
                 int64_t cs = tsize(&c->a, cf->type);
-                PyInt k = memInt(mem, off + o + cf->off, cs > 8 ? 8 : cs, 1);
-                en = (int64_t)k.v + r->cr->extra;
+                /* A count the block has no room for is held to one element more than fit: es says the same then. */
+                int64_t said = (int64_t)memInt(mem, off + o + cf->off, cs > 8 ? 8 : cs, 1).v;
+                int64_t most = room / (aes > 0 ? aes : 1) + 1, more = r->cr->extra;
+                if (said < -more) badCount = 1;
+                en = said < -more ? 0 : said > most - more ? most : said + more;
             }
             if (en < 0) en = 0;
             es = a->off + en * aes;
         }
+        if (badCount && countedHasPtr && c->guard) {
+            fail(c, "a counted array with a negative count");
+            break;
+        }
         if (es <= 0) break;
         if (o + es > room) {
+            if (en >= 0 && countedHasPtr && c->guard) {
+                /* Never fall back to raw unchecked bytes for an overflowing pointer-bearing counted struct. */
+                fail(c, "a counted array past its block's end");
+                break;
+            }
             if (!n && en < 0 && es0 > room) { /* a T's first fields only (allocateHeap(offsetof(T, m))) */
                 out->spec = PS_TYPE;
                 out->tid = tid;
@@ -2798,6 +3027,7 @@ static int layoutPart(Ctx* c, const Mem* mem, int64_t off, int64_t room, RSpec s
                 if (out->cnt) out->cnt[0] = -1;
                 free(eo);
                 free(cnt);
+                drop(c, tempBytes);
                 return !c->failed;
             }
             break;
@@ -2807,6 +3037,12 @@ static int layoutPart(Ctx* c, const Mem* mem, int64_t off, int64_t room, RSpec s
             break;
         }
         if (n == cap) {
+            if (!keep(c, tempBytes)) {
+                free(eo);
+                free(cnt);
+                drop(c, tempBytes);
+                return 0;
+            }
             int64_t* m1 = realloc(eo, (size_t)cap * 2 * sizeof *eo);
             if (m1) eo = m1;
             int64_t* m2 = m1 ? realloc(cnt, (size_t)cap * 2 * sizeof *cnt) : NULL;
@@ -2814,10 +3050,12 @@ static int layoutPart(Ctx* c, const Mem* mem, int64_t off, int64_t room, RSpec s
             if (!m1 || !m2) {
                 free(eo);
                 free(cnt);
+                drop(c, tempBytes * 2);
                 fail(c, "out of memory");
                 return 0;
             }
             cap *= 2;
+            tempBytes *= 2;
         }
         eo[n] = o;
         cnt[n] = en;
@@ -2828,6 +3066,7 @@ static int layoutPart(Ctx* c, const Mem* mem, int64_t off, int64_t room, RSpec s
     if (!n || c->failed) {
         free(eo);
         free(cnt);
+        drop(c, tempBytes);
         return 0;
     }
     out->spec = PS_TYPE;
@@ -2838,11 +3077,12 @@ static int layoutPart(Ctx* c, const Mem* mem, int64_t off, int64_t room, RSpec s
     out->eo = poolAlloc(c, (size_t)n * sizeof *eo);
     out->cnt = poolAlloc(c, (size_t)n * sizeof *cnt);
     if (out->eo && out->cnt) {
-        memcpy(out->eo, eo, (size_t)n * sizeof *eo);
-        memcpy(out->cnt, cnt, (size_t)n * sizeof *cnt);
+        copyTo(out->eo, eo, n * (int64_t)sizeof *eo);
+        copyTo(out->cnt, cnt, n * (int64_t)sizeof *cnt);
     }
     free(eo);
     free(cnt);
+    drop(c, tempBytes);
     return !c->failed;
 }
 
@@ -2884,10 +3124,19 @@ static void layoutGap(Ctx* c, Parts* ps, RSpec spec, const Mem* mem, int64_t off
  * recorded in it, bytes between and after (in a block of primitives: primitives). */
 static void blockLayout(Ctx* c, ABlock* blk, const Mem* mem, int64_t off, int64_t size, RSpec spec, Range* r,
                         int32_t nr) {
+    /* Filter out invalid/empty ranges before computing `first`, so a bogus entry cannot hide the block's type. */
+    int32_t valid = 0;
+    for (int32_t i = 0; i < nr; i++) {
+        if (r[i].spec.kind == RS_FALSE || r[i].spec.kind == RS_NONE || r[i].n <= 0 || r[i].ro < 0 || r[i].ro >= size) {
+            continue;
+        }
+        r[valid++] = r[i];
+    }
+    nr = valid;
     for (int32_t i = 1; i < nr; i++) { /* sorted(ranges): stable */
         Range x = r[i];
         int32_t j = i;
-        while (j > 0) {
+        while (j > 0 && spend(c, 1)) {
             int k = rangeCmp(&x, &r[j - 1]);
             if (k == -2) {
                 fail(c, "two typed ranges of different types at one offset (the reference cannot sort them)");
@@ -2910,6 +3159,7 @@ static void blockLayout(Ctx* c, ABlock* blk, const Mem* mem, int64_t off, int64_
     for (int32_t i = 0; i < nr && !c->failed; i++) {
         if (r[i].ro < cur || r[i].spec.kind == RS_FALSE || r[i].spec.kind == RS_NONE) continue;
         int64_t nxt = size;
+        spend(c, nr / 8);
         for (int32_t j = 0; j < nr; j++) {
             if (r[j].ro > r[i].ro) {
                 nxt = r[j].ro;
@@ -2927,7 +3177,7 @@ static void blockLayout(Ctx* c, ABlock* blk, const Mem* mem, int64_t off, int64_
     blk->parts = poolAlloc(c, (size_t)(ps.n + 1) * sizeof *ps.p);
     blk->partLo = poolAlloc(c, (size_t)(ps.n + 1) * sizeof *blk->partLo);
     if (blk->parts && blk->partLo) {
-        memcpy(blk->parts, ps.p, (size_t)ps.n * sizeof *ps.p);
+        copyTo(blk->parts, ps.p, ps.n * (int64_t)sizeof *ps.p);
         for (int32_t i = 0; i < ps.n; i++) blk->partLo[i] = ps.p[i].off;
     }
     free(ps.p);
@@ -2961,10 +3211,13 @@ static void bindPart(Ctx* c, APart* p, const Mem* mem, int64_t moff) {
     int64_t n = len + (es - keep);
     uint8_t* tmp = poolAlloc(c, (size_t)(n > 0 ? n : 1));
     if (!tmp) return;
-    memcpy(tmp, src, (size_t)len);
+    copyTo(tmp, src, len);
     p->tmp.p = tmp;
     p->tmp.n = n;
 }
+
+/* As many typed ranges as a state may have recorded (statetypes.c keeps 4,096). */
+#define MAX_RANGES (1 << 16)
 
 /* state_ranges: the typed ranges the game recorded (PC_STATE_AT, pcStateRanges): (at, type hash,
  * count), and whether some were not recorded. */
@@ -3008,6 +3261,10 @@ static Recorded* stateRanges(Ctx* c, int32_t* count, uint32_t* over) {
     *over = (uint32_t)memU(data, base + t->fields[fo].off, 4);
     if (n > arr->n) n = arr->n;
     if (n <= 0) return NULL;
+    if (n > MAX_RANGES) {
+        fail(c, "more than %d typed ranges", MAX_RANGES);
+        return NULL;
+    }
     Recorded* out = malloc((size_t)n * sizeof *out);
     if (!out) {
         fail(c, "out of memory");
@@ -3071,6 +3328,7 @@ static int encodeHeap(Ctx* c) {
     for (int32_t i = 0; i < c->heap.n && !c->failed; i++) {
         ABlock* b = &c->heap.b[i];
         if (!b->user || b->end) continue;
+        spend(c, nr / 8);
         int32_t m = 0;
         for (int32_t k = 0; k < nr; k++) {
             if (where[k] != i) continue;
@@ -3146,22 +3404,28 @@ static void elementVal(Ctx* c, const APart* p, int32_t j, AVal* v, AVal* ov) {
     }
     v->ov[0].key = arrayKey(c, &c->a, p->tid, r->ca);
     v->ov[0].val = ov;
-    v->nov = 1;
+    v->nov = v->ov[0].key != NULL; /* (failed) */
 }
+
+static void guardPart(Ctx* c, const APart* p);
 
 /* encode_part's evaluation of a part, for its warnings and the strings its pointers reach. */
 static void walkPart(Ctx* c, const APart* p) {
     AVal v, ov;
+    if (c->guard && p->spec != PS_OTAGS) {
+        guardPart(c, p);
+        return;
+    }
     if (p->spec == PS_PTRS) {
         CPtr ptr;
-        for (int64_t k = 0; k < p->size && !c->failed; k += 8) {
+        for (int64_t k = 0; k < p->size && spend(c, 1); k += 8) {
             uint64_t word = memU(p->mem, p->moff + k, 8);
             if (word) encPointer(c, word, 1, &ptr); /* quiet, as in movePointer */
         }
         return;
     }
     if (p->spec == PS_OTAGS) {
-        for (int64_t k = 0; k < p->size; k += 8) makeVal(c, c->a.otag, p->mem, p->moff + k, 1, &v);
+        for (int64_t k = 0; k < p->size && !c->failed; k += 8) makeVal(c, c->a.otag, p->mem, p->moff + k, 1, &v);
         return;
     }
     if (p->spec != PS_TYPE) return; /* bytes and primitives */
@@ -3265,6 +3529,7 @@ static int64_t partSize(Ctx* c, const APart* p, int32_t tid, LPart* lay) {
         } else {
             o += tsize(&c->b, tid);
         }
+        if (o > MAX_BLOCK) fail(c, "a heap part of %lld bytes (a damaged state)", (long long)o);
     }
     return o;
 }
@@ -3280,6 +3545,7 @@ static LPart* layoutParts(Ctx* c, const ABlock* rec, int64_t* total) {
         out[i].tid = tid;
         out[i].size = partSize(c, p, tid, &out[i]);
         o += out[i].size;
+        if (o > MAX_BLOCK) fail(c, "a heap block of %lld bytes (a damaged state)", (long long)o);
     }
     *total = o;
     return out;
@@ -3443,9 +3709,8 @@ static void putPrims(Ctx* c, const APart* p, Buf* buf, int64_t off) {
         }
         uint64_t n = tag >> 56, link = tag & PRIM_LINK;
         int64_t step = (int64_t)((8 + 4 * n + 7) & ~UINT64_C(7));
-        if (n > 16 || oa + step > size) break;
-        uint64_t moved = link == PRIM_LINK ? PRIM_LINK : movePointer(c, link) & PRIM_LINK;
-        intOut(pyUint((n << 56) | moved), b, 8);
+        if (n > 16 || oa + step > size || !spend(c, 1)) break;
+        intOut(pyUint((n << 56) | moveLink(c, link, PRIM_LINK)), b, 8);
         bufSet(c, buf, off + ob, off + ob + 8, b, 8);
         const uint8_t* w;
         int64_t nw = memSlice(m, p->moff + oa + 8, p->moff + oa + step, &w);
@@ -3471,7 +3736,7 @@ static void putParts(Ctx* c, const ABlock* rec, const LPart* lay, Buf* buf, int6
             int64_t n = memSlice(p->mem, p->moff, p->moff + p->size, &x);
             bufSet(c, buf, off, off + n, x, n);
         } else if (p->spec == PS_PTRS) {
-            for (int64_t k = 0; k < p->size && !c->failed; k += 8) {
+            for (int64_t k = 0; k < p->size && spend(c, 1); k += 8) {
                 intOut(pyUint(movePointer(c, memU(p->mem, p->moff + k, 8))), b, 8);
                 bufSet(c, buf, off + k, off + k + 8, b, 8);
             }
@@ -3493,7 +3758,7 @@ static void putParts(Ctx* c, const ABlock* rec, const LPart* lay, Buf* buf, int6
                 int64_t a = 0, e = l->size;
                 pySlice(tmp.n, &a, &e);
                 bufSet(c, buf, off, off + l->size, tmp.p + a, e - a);
-                free(tmp.p);
+                bufFree(c, &tmp);
                 continue;
             }
             int32_t n = l->neo < p->neo ? l->neo : p->neo;
@@ -3513,7 +3778,7 @@ static void decodeHeap(Ctx* c, Buf* buf, int64_t size) {
     for (int32_t k = 0; k < c->bheap.n && !c->failed; k++) {
         const LBlock* l = &c->bheap.b[k];
         int64_t hdr = (int64_t)(l->data - HEAP_HEADER - lo);
-        if (hdr < 0 || hdr + HEAP_HEADER > size) {
+        if (hdr < 0 || hdr > size - HEAP_HEADER) {
             warn(c, &c->dec, "heap block outside the arena");
             continue;
         }
@@ -3539,7 +3804,13 @@ static void decodeHeap(Ctx* c, Buf* buf, int64_t size) {
         intOut(pyUint(remapHash(c, rec->pctype)), b, 4);
         bufSet(c, buf, hdr + 12, hdr + 16, b, 4);
         putParts(c, rec, l->parts, buf, (int64_t)(l->data - lo));
+        if (buf->n > size) fail(c, "its memory blocks do not fit this version's memory");
     }
+}
+
+static int arenaBlockFits(const LBlock* l, int64_t size) {
+    return l->hdr >= 0 && size >= ARENA_HEADER && l->hdr <= size - ARENA_HEADER && l->size >= 0 &&
+           l->size <= size - ARENA_HEADER - l->hdr;
 }
 
 static void putArena(Ctx* c, Buf* buf, int64_t off, int64_t size) {
@@ -3549,11 +3820,17 @@ static void putArena(Ctx* c, Buf* buf, int64_t off, int64_t size) {
         const LBlock* l = &c->barena.b[j];
         const ABlock* r = l->rec;
         int64_t h = off + l->hdr;
-        if (l->hdr + ARENA_HEADER + l->size > size) {
+        if (!arenaBlockFits(l, size)) {
             warn(c, &c->dec, "sound arena block past the arena's end (left out)");
             continue;
         }
-        uint64_t nxt = j + 1 < c->barena.n ? c->barena.base + (uint64_t)c->barena.b[j + 1].hdr : 0;
+        uint64_t nxt = 0;
+        for (int32_t k = j + 1; k < c->barena.n; k++) {
+            if (arenaBlockFits(&c->barena.b[k], size)) {
+                nxt = c->barena.base + (uint64_t)c->barena.b[k].hdr;
+                break;
+            }
+        }
         intOut(pyUint(r->flags), b, 2);
         intOut(pyUint(r->m2), b + 2, 2);
         intOut(r->m4, b + 4, 4);
@@ -3668,7 +3945,7 @@ static int32_t pointedStruct(const Side* s, int32_t tid) {
 static ARec* addRec(Ctx* c) {
     if (c->nrec == c->recCap) {
         int32_t cap = c->recCap ? c->recCap * 2 : 1024;
-        ARec* more = realloc(c->recs, (size_t)cap * sizeof *more);
+        ARec* more = keep(c, (int64_t)cap * (int64_t)sizeof *more) ? realloc(c->recs, (size_t)cap * sizeof *more) : NULL;
         if (!more) {
             fail(c, "out of memory");
             return NULL;
@@ -3684,8 +3961,8 @@ static ARec* addRec(Ctx* c) {
 /* The bytes of a section's chunk outside every variable of its module: the raw entry encode keeps. */
 static int gapBytes(Ctx* c, int32_t ci, const char* module, uint64_t lo, uint64_t hi, Buf* out) {
     const Mem* m = &c->acMem[ci];
-    if (!bufGrow(c, out, m->n)) return 0;
-    memcpy(out->p, m->p, (size_t)m->n);
+    if (!spend(c, stateSchemaVarCount(c->a.s) / 4 + m->n / 64) || !bufGrow(c, out, m->n)) return 0;
+    copyTo(out->p, m->p, m->n);
     out->n = m->n;
     const StateSchema* s = c->a.s;
     for (int32_t i = 0; i < stateSchemaVarCount(s); i++) {
@@ -3800,7 +4077,7 @@ static void encodeRecords(Ctx* c) {
         }
         addRaw(c, ci, 0, NULL, 0, 0);
     }
-    free(gaps.p);
+    bufFree(c, &gaps);
 }
 
 /* safe_point_of: the first record whose id ends ":pc:safePointId", its value if an int. */
@@ -3825,6 +4102,9 @@ static int64_t safePointOf(Ctx* c) {
 
 /* ---- decode: the reader's body, chunk by chunk in the template's order -------------------------- */
 
+/* As many chunks as a state may have (one has a few hundred): its lists are searched for each. */
+#define MAX_CHUNKS 4096
+
 static int parseChunks(Ctx* c, const uint8_t* body, size_t size, Chunk** out, int32_t* count) {
     int32_t cap = 512, n = 0;
     Chunk* k = malloc((size_t)cap * sizeof *k);
@@ -3836,6 +4116,11 @@ static int parseChunks(Ctx* c, const uint8_t* body, size_t size, Chunk** out, in
     StateChunk chunk;
     stateChunkBegin(&it, body, size);
     while (stateChunkNext(&it, &chunk)) {
+        if (n == MAX_CHUNKS) {
+            free(k);
+            fail(c, "more than %d chunks", MAX_CHUNKS);
+            return 0;
+        }
         if (n == cap) {
             Chunk* more = realloc(k, (size_t)cap * 2 * sizeof *k);
             if (!more) {
@@ -3866,7 +4151,7 @@ static void emit(Ctx* c, Buf* out, const uint8_t* tag, int tagLen, const uint8_t
     int64_t at = out->n, head = (int64_t)STATE_CHUNK_HEAD(tagLen);
     if (!bufGrow(c, out, at + head + n)) return;
     stateChunkHead(out->p + at, tag, tagLen, (size_t)n);
-    if (n) memcpy(out->p + at + head, data, (size_t)n);
+    copyTo(out->p + at + head, data, n);
     out->n = at + head + n;
 }
 
@@ -3946,8 +4231,7 @@ static void decodeBody(Ctx* c, const uint8_t* tbody, size_t tsize_, int stackles
     int32_t ntc = 0;
     if (!parseChunks(c, tbody, tsize_, &tc, &ntc)) return;
     if (c->R.unknown) { /* rules a later build may know: ignored, never refused */
-        warn(c, &c->dec, "state rule this build cannot read (ignored)");
-        c->dec.rows[c->dec.n - 1].count += c->R.unknown - 1;
+        warnTimes(c, &c->dec, "state rule this build cannot read (ignored)", c->R.unknown);
     }
     CRules* R = rulesOn(c);
     if (c->heap.present) decodeHeapLayout(c);
@@ -4007,6 +4291,13 @@ static void decodeBody(Ctx* c, const uint8_t* tbody, size_t tsize_, int stackles
                 }
             } else if (source >= 0 && (raw = rawForChunk(c, source)) != NULL) {
                 applyRaw(c, raw, &buf, &scratch);
+                for (int32_t i = 0; i < stateSchemaVarCount(s); i++) {
+                    const StVar* v = stateSchemaVarAt(s, i);
+                    if (!v->module || strcmp(v->module, module) != 0 || v->addr < sec.lo || v->addr >= sec.hi) continue;
+                    int64_t o = (int64_t)(v->addr - sec.lo), e = o + v->size;
+                    if (e > k->size) e = k->size;
+                    if (e > o) bufSet(c, &buf, o, e, NULL, e - o);
+                }
             }
             for (int32_t i = 0; i < stateSchemaVarCount(s) && !c->failed; i++) {
                 const StVar* v = stateSchemaVarAt(s, i);
@@ -4062,8 +4353,8 @@ static void decodeBody(Ctx* c, const uint8_t* tbody, size_t tsize_, int stackles
         }
         emit(c, out, k->tag, k->tagLen, buf.p, buf.n);
     }
-    free(buf.p);
-    free(scratch.p);
+    bufFree(c, &buf);
+    bufFree(c, &scratch);
     free(tc);
 }
 
@@ -4117,6 +4408,8 @@ static void ctxFree(Ctx* c) {
     free(c);
 }
 
+static void guardParts(Ctx* c, struct Guard* g);
+
 /* statecanon's Encoder over the writer's body: its chunks, the heap with its blocks' parts, the records. */
 static void encodeWriter(Ctx* c, const StateConvertSide* writer) {
     if (!parseChunks(c, writer->body, writer->size, &c->ac, &c->nac)) return;
@@ -4129,6 +4422,7 @@ static void encodeWriter(Ctx* c, const StateConvertSide* writer) {
         c->acMem[i].n = c->ac[i].size;
     }
     for (int32_t i = 0; !c->failed && i < stateSchemaVarCount(writer->schema); i++) c->byVar[i] = -1;
+    if (c->guard && !c->failed) guardParts(c, c->guard);
     int32_t hi = c->failed ? -1 : lastChunk(c, "mem.heap");
     if (hi >= 0) { /* encode_heap, before the records: their pointers reach its blocks */
         c->heap.present = 1;
@@ -4140,6 +4434,276 @@ static void encodeWriter(Ctx* c, const StateConvertSide* writer) {
         }
     }
     if (!c->failed) encodeRecords(c);
+}
+
+/* ---- the guard over a conversion's result (docs/CANONICAL_STATES.md 20) ------------------------------------ */
+
+/* A state comes from elsewhere, and so does the schema that says what its bytes are. Whatever the two hold, each word
+ * the reader's game takes for an address names an object of the reader's: the result is read once more, as a state
+ * of the reader's own, by the reader's schema alone, and a word that names nothing it may name is taken out. A
+ * state a game saved has none (tools/statecanon.py, the converter's reference, has no guard for that reason). What it
+ * does not hold to anything is what the game itself never checks: that a pointer's object is of the pointer's type (the
+ * game's own disagree: what is left of freed blocks, unions, void*), its indexes and its scripts. */
+
+/* No process has memory below this: a number so small stays where the game keeps one in a pointer's place. */
+#define SMALL_NUMBER 0x10000
+
+typedef struct {
+    uint8_t* at; /* the word, in the result */
+    int64_t n;   /* its bytes there */
+    int kind;
+    const char* why; /* why it may not stay, NULL: it may */
+} GuardedWord;
+
+typedef struct Guard {
+    uint64_t (*saved)[2]; /* the platform's own memory a state holds (its parts' variables): lo, hi */
+    int32_t nsaved;
+    int views;            /* inside a union: its words are judged at its end, for one view is enough */
+    GuardedWord* words;
+    int32_t n, cap;
+} Guard;
+
+static const char NOTHING_KNOWN[] = "pointer to nothing known (not carried)";
+static const char NOT_THE_GAMES[] = "pointer to what is not the game's (not carried)";
+
+static int savedByPart(const Guard* g, uint64_t v) {
+    for (int32_t i = 0; i < g->nsaved; i++) {
+        if (g->saved[i][0] <= v && v < g->saved[i][1]) return 1;
+    }
+    return 0;
+}
+
+/* Why the word v may not stay in the reader's memory; NULL when it may. */
+static const char* guardRefuses(Ctx* c, int kind, const StType* t, uint64_t v) {
+    const StateSchema* s = c->b.s;
+    CPtr p;
+    if (v == 0) return NULL;
+    if (t && t->fn) {
+        p.kind = stateSchemaFnIdentity(s, v, p.fn, sizeof p.fn) ? P_FN : P_RAW;
+    } else {
+        encPointer(c, v, 1, &p);
+    }
+    switch (p.kind) {
+    case P_BLOCK:
+        return t && t->fn ? NOTHING_KNOWN : NULL;
+    case P_REGION: /* without the frames: the stack's far end alone (decPointer) */
+        return p.region == REGION_STACK && c->stackless && p.o ? NOT_THE_GAMES : NULL;
+    case P_VAR: { /* a module's, or what a part saves of the platform's (the sound chip's registers) */
+        const StVar* var = stateSchemaVarAt(s, stateSchemaVarHolding(s, v));
+        return var->module || savedByPart(c->guard, v) ? NULL : NOT_THE_GAMES;
+    }
+    case P_FN:
+        if (kind == GUARD_LINK || !stateSchemaStateFunction(s, v)) return NOT_THE_GAMES;
+        return t ? unfit(c, t, &p, v) : NULL;
+    default: /* constant data, or nothing known */
+        if (kind == GUARD_ADDR && (v <= UINT32_MAX || v >= (uint64_t)INT32_MIN)) return NULL; /* the PS1's 32 bits */
+        if (stateSchemaConstant(s, v)) return kind == GUARD_LINK || (t && t->fn) ? NOT_THE_GAMES : NULL;
+        if (p.kind != P_RAW) return NOT_THE_GAMES;
+        if (kind == GUARD_PTR) return unfit(c, t, &p, v);
+        return kind == GUARD_WORD && v < SMALL_NUMBER ? NULL : NOTHING_KNOWN;
+    }
+}
+
+static void guardTakeOut(Ctx* c, const GuardedWord* w) {
+    warn(c, &c->dec, w->kind == GUARD_LINK ? "link to nothing known (the list ends there)" : w->why);
+    memset(w->at, w->kind == GUARD_LINK ? 0xFF : 0, (size_t)w->n);
+}
+
+static int byPlace(const void* a, const void* b) {
+    const GuardedWord* x = a;
+    const GuardedWord* y = b;
+    return (x->at > y->at) - (x->at < y->at);
+}
+
+/* A word of the result that holds an address, v (0: none, which may always stay): taken out unless it may stay. */
+static void guardWord(Ctx* c, const Mem* m, int64_t off, int64_t size, int kind, const StType* t, uint64_t v) {
+    Guard* g = c->guard;
+    if (c->failed || (v == 0 && !g->views) || off < 0 || off >= m->n) return;
+    /* (the result is the converter's own buffer: stateConvertGuard) */
+    GuardedWord w = {(uint8_t*)(uintptr_t)m->p + off, size, kind, guardRefuses(c, kind, t, v)};
+    if (size > m->n - off) { /* cut short by its chunk's end, where the mark of a list's end does not fit */
+        w.n = m->n - off;
+        if (kind == GUARD_LINK) w.kind = GUARD_WORD;
+    }
+    if (!g->views) {
+        if (w.why) guardTakeOut(c, &w);
+        return;
+    }
+    if (g->n == g->cap) {
+        int32_t cap = g->cap ? g->cap * 2 : 64;
+        GuardedWord* more = realloc(g->words, (size_t)cap * sizeof *more);
+        if (!more) {
+            fail(c, "out of memory");
+            return;
+        }
+        g->words = more;
+        g->cap = cap;
+    }
+    g->words[g->n++] = w;
+}
+
+/* A union's views: one of them holds what is there, so a word stays where one of them may have the whole of it (a link
+ * is a byte short of a pointer, its list's count, with which it names no address). One that none may have is taken
+ * out as the widest of them has it (a pointer among links: zero, which ends no list but is no address either). */
+static void guardViews(Ctx* c, int enter) {
+    Guard* g = c->guard;
+    if (enter) {
+        g->views++;
+        return;
+    }
+    if (--g->views) return;
+    if (g->n) qsort(g->words, (size_t)g->n, sizeof *g->words, byPlace);
+    for (int32_t i = 0, next; i < g->n; i = next) {
+        GuardedWord w = {g->words[i].at, 0, GUARD_LINK, NULL};
+        int64_t may = 0; /* as much of it as a view may have */
+        for (next = i; next < g->n && g->words[next].at == w.at; next++) {
+            const GuardedWord* view = &g->words[next];
+            if (view->n > w.n) w.n = view->n;
+            if (!view->why && view->n > may) may = view->n;
+            if (view->why && (!w.why || w.kind == GUARD_LINK)) w.why = view->why;
+            if (view->kind != GUARD_LINK) w.kind = view->kind;
+        }
+        if (w.why && may < w.n - 1) guardTakeOut(c, &w);
+    }
+    g->n = 0;
+}
+
+/* The words of a heap or sound-arena block's part (its ordering tables: walkPart). */
+static void guardPart(Ctx* c, const APart* p) {
+    if (p->spec == PS_PTRS) {
+        for (int64_t k = 0; k < p->size && spend(c, 1); k += 8) {
+            guardWord(c, p->mem, p->moff + k, 8, GUARD_WORD, NULL, memU(p->mem, p->moff + k, 8));
+        }
+    } else if (p->spec == PS_PRIMS) { /* as putPrims reads them */
+        int64_t o = 0;
+        while (o + 8 <= p->size && spend(c, 1)) {
+            uint64_t tag = memU(p->mem, p->moff + o, 8), n = tag >> 56, link = tag & PRIM_LINK;
+            int64_t step = tag ? (int64_t)((8 + 4 * n + 7) & ~UINT64_C(7)) : 8;
+            if (n > 16 || o + step > p->size) break;
+            if (link != PRIM_LINK) guardWord(c, p->mem, p->moff + o, 7, GUARD_LINK, NULL, link);
+            o += step;
+        }
+        if (o < p->size && !c->failed) {
+            const uint8_t* tail;
+            int64_t nt = memSlice(p->mem, p->moff + o, p->moff + p->size, &tail);
+            int any = 0;
+            for (int64_t i = 0; i < nt && !any; i++) any = tail[i] != 0;
+            if (any) {
+                warn(c, &c->dec, "trailing bytes of a primitive block (left zero)");
+                memset((uint8_t*)(uintptr_t)tail, 0, (size_t)nt);
+            }
+        }
+    } else if (p->spec == PS_TYPE) {
+        for (int32_t j = 0; j < p->neo && spend(c, 1); j++) {
+            AVal v, ov;
+            elementVal(c, p, j, &v, &ov);
+            if (v.kind == AV_STRUCT || v.kind == AV_LIST || v.kind == AV_UNION) walk(c, &v);
+            else makeVal(c, p->tid, v.m, v.off, 1, &v);
+        }
+        if (p->partial) { /* (read from its copy, tmp: back to its place) */
+            const uint8_t* q;
+            int64_t n = memSlice(p->mem, p->moff, p->moff + p->size, &q);
+            copyTo((uint8_t*)(uintptr_t)q, p->tmp.p, n < p->tmp.n ? n : p->tmp.n);
+        }
+    }
+}
+
+/* The heap's chain to its end (heapBlocks: each block after the one before it, inside its memory), and the sound
+ * arena's, each block after the one before it. */
+static void guardChains(Ctx* c) {
+    if (c->stackless) {
+        for (int32_t i = 0; !c->failed && i < c->nac; i++) {
+            const Chunk* k = &c->ac[i];
+            if (tagIs(k->tag, k->tagLen, "mem.stack.sp")) {
+                if (k->size != 8 || memU(&c->acMem[i], 0, 8) != 0) {
+                    fail(c, "a stackless state has a live stack pointer");
+                }
+            } else if (tagIs(k->tag, k->tagLen, "mem.stack")) {
+                if (k->size != 0) {
+                    fail(c, "a stackless state holds stack frames");
+                }
+            }
+        }
+    }
+    const AHeap* h = &c->heap;
+    if (h->present && !c->failed) {
+        if (h->n == 0 || !h->b[h->n - 1].end || (h->first & 7) != 0) {
+            fail(c, "its memory blocks do not fit this version's memory");
+        }
+        for (int32_t i = 0; !c->failed && i < h->n; i++) {
+            if (((h->b[i].data - h->lo) & 7) != 0) fail(c, "a memory block is not aligned");
+        }
+        if (!c->failed) {
+            const ABlock* end = &h->b[h->n - 1];
+            guardWord(c, &h->mem, (int64_t)(end->data - HEAP_HEADER - h->lo), 8, GUARD_WORD, NULL, end->next);
+        }
+    }
+    const AArena* a = &c->arena;
+    for (int32_t i = 0; a->present && i < a->n && !c->failed; i++) {
+        int64_t at = a->off + a->b[i].hdr, past = a->b[i].hdr + ARENA_HEADER + a->b[i].size;
+        uint64_t end = memU(&a->mem, at + 8, 8), next = memU(&a->mem, at + 16, 8);
+        if ((a->b[i].hdr & 7) != 0) fail(c, "a sound block is not aligned");
+        if (end != (a->base + (uint64_t)past) && end != 0) fail(c, "a sound block past its memory's end");
+        if (i + 1 < a->n ? a->b[i + 1].hdr < past : next != 0) fail(c, "its sound blocks are out of order");
+    }
+}
+
+/* What a part's chunk saves of the platform's variables, and a chunk of another size than its variable's type
+ * (which the walk could not read): where that type holds an address, nothing of it stays. */
+static void guardParts(Ctx* c, Guard* g) {
+    g->saved = malloc((size_t)(c->nac + 1) * sizeof *g->saved);
+    if (!g->saved) {
+        fail(c, "out of memory");
+        return;
+    }
+    for (int32_t i = 0; i < c->nac; i++) {
+        const Chunk* k = &c->ac[i];
+        PartTarget pt;
+        if ((k->tagLen >= 4 && memcmp(k->tag, "mem.", 4) == 0) || !partTarget(&c->a, k->tag, k->tagLen, &pt)) continue;
+        const StType* t = ty(&c->a, pt.tid);
+        int64_t size = tsize(&c->a, pt.tid);
+        if (size == k->size) {
+            uint64_t at = stateSchemaVarAt(c->a.s, pt.var)->addr + (uint64_t)pt.off;
+            g->saved[g->nsaved][0] = at;
+            g->saved[g->nsaved++][1] = at + (uint64_t)size;
+            continue;
+        }
+        int32_t et = pointedStruct(&c->a, pt.tid);
+        if (et != ST_NONE && k->size % tsize(&c->a, et) == 0) continue; /* an array a pointer points at: walked */
+        if (plainType(c, &c->a, t && t->kind == ST_PTR && !t->fn ? t->to : pt.tid) || !spend(c, k->size / 64)) continue;
+        uint8_t* p = (uint8_t*)(uintptr_t)c->acMem[i].p;
+        int64_t set = 0;
+        while (set < k->size && !p[set]) set++;
+        if (set < k->size) {
+            warn(c, &c->dec, "part of another size than its type's (left zero)");
+            memset(p, 0, (size_t)k->size);
+        }
+    }
+}
+
+int stateConvertGuard(uint8_t* body, size_t size, const StateSchema* reader, int stackless, StateConvertResult* out,
+                      char* err, size_t errSize) {
+    memset(out, 0, sizeof *out);
+    Ctx* c = ctxNew(err, errSize);
+    if (!c) return 0;
+    Guard g = {0};
+    StateStrings none = {NULL, NULL, NULL}; /* (a string is constant data like the rest: guardRefuses) */
+    StateConvertSide own = {body, size, reader, none};
+    c->stackless = stackless;
+    if (sideInit(c, &c->a, reader, none) && sideInit(c, &c->b, reader, none)) {
+        c->plainA = malloc((size_t)c->a.ntypes + 1);
+        if (c->plainA) memset(c->plainA, -1, (size_t)c->a.ntypes + 1);
+        else fail(c, "out of memory");
+        c->guard = &g;
+        if (!c->failed) encodeWriter(c, &own);
+    }
+    if (!c->failed) guardChains(c);
+    int ok = !c->failed;
+    if (ok) takeWarnings(&c->dec, &out->decodeWarnings, &out->decodeWarningCount);
+    free(g.saved);
+    free(g.words);
+    ctxFree(c);
+    return ok;
 }
 
 int stateConvert(const StateConvertSide* writer, const StateConvertSide* reader, int stackless,
@@ -4163,6 +4727,7 @@ int stateConvert(const StateConvertSide* writer, const StateConvertSide* reader,
         }
         if (!c->failed) encodeWriter(c, writer);
     }
+    c->stackless = stackless;
     if (!c->failed) {
         out->safePoint = safePointOf(c);
         if (stackless && !out->safePoint) {
@@ -4172,6 +4737,14 @@ int stateConvert(const StateConvertSide* writer, const StateConvertSide* reader,
     /* the reader's body is about the template's size: room for it at once, not by doubling */
     if (!c->failed && bufGrow(c, &body, (int64_t)reader->size + (1 << 16))) {
         decodeBody(c, reader->body, reader->size, stackless, &body);
+    }
+    if (!c->failed) {
+        StateConvertResult held;
+        if (!stateConvertGuard(body.p, (size_t)body.n, reader->schema, stackless, &held, err, errSize)) c->failed = 1;
+        for (int32_t i = 0; i < held.decodeWarningCount && !c->failed; i++) {
+            warnTimes(c, &c->dec, held.decodeWarnings[i].text, held.decodeWarnings[i].count);
+        }
+        stateConvertResultFree(&held);
     }
     int ok = !c->failed;
     if (ok) {
@@ -4226,9 +4799,11 @@ int stateConvertTemplate(const uint8_t* reader, size_t readerSize, const StateSc
             int64_t size = k->size;
             PartTarget pt;
             /* a variable of the reader's whose type fills the chunk is decoded at the reader's size; the rest
-             * is bytes, an array a pointer points at among them (gp0's cachePend; hw.queue is resized by its
-             * count anyway) */
-            int typed = partTarget(&c->b, k->tag, k->tagLen, &pt) && tsize(&c->b, pt.tid) == k->size;
+             * is bytes, an array a pointer points at among them (gp0's cachePend, even where as much of it is
+             * saved as a pointer has; hw.queue is resized by its count anyway) */
+            int typed = partTarget(&c->b, k->tag, k->tagLen, &pt) && ty(&c->b, pt.tid) != NULL &&
+                        tsize(&c->b, pt.tid) == k->size &&
+                        (ty(&c->b, pt.tid)->kind != ST_PTR || source < 0 || wc[source].size == k->size);
             if (source >= 0 && !(k->tagLen >= 4 && memcmp(k->tag, "mem.", 4) == 0) && !typed) {
                 size = wc[source].size;
             }
@@ -4237,7 +4812,7 @@ int stateConvertTemplate(const uint8_t* reader, size_t readerSize, const StateSc
             stateChunkHead(body.p + at, k->tag, k->tagLen, (size_t)size);
             uint8_t* data = body.p + at + head;
             if (size == k->size) {
-                if (size) memcpy(data, reader + k->off, (size_t)size);
+                copyTo(data, reader + k->off, size);
             } else {
                 memset(data, 0, (size_t)size);
             }

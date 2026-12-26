@@ -71,13 +71,19 @@ static TextRecord* recordFor(const u8* addr) {
 /* port/src/gpu/libgpu.c: every LoadImage. An image's upload is what its block
  * holds once it is freed. */
 void pcTextImageUploaded(const void* data, s32 bytes) {
-    TextRecord* r = recordFor(data);
+    TextRecord* r;
 
+    if (bytes <= 0) {
+        return;
+    }
+    r = recordFor(data);
     if (r->addr != data) {
         if ((u8*)data < portHeapStart() || (u8*)data >= portHeapEnd() || bytes > MAX_IMAGE) {
             return;
         }
         r->addr = (u8*)data;
+        r->size = 0;
+    } else if (r->size < 0 || r->size > MAX_IMAGE) {
         r->size = 0;
     }
     if (bytes > r->size) {
@@ -107,13 +113,17 @@ static void keepEarlierImages(u8* image, s32 n) {
         }
         after = next->order;
         {
+            s32 shadow = next->shadow > MAX_IMAGE ? MAX_IMAGE : next->shadow;
             u8* lo = next->addr > image ? next->addr : image;
-            u8* hi = next->addr + next->shadow < image + n ? next->addr + next->shadow : image + n;
+            u8* hi = next->addr + shadow < image + n ? next->addr + shadow : image + n;
             u8* p;
             /* Blocks are word aligned: a word that differs was overwritten since. */
             for (p = lo; p + 4 <= hi; p += 4) {
-                if (*(u32*)p == *(u32*)(next->data + (p - next->addr))) {
-                    *(u32*)(kept + (p - image)) = *(u32*)p;
+                u32 cur, prev;
+                memcpy(&cur, p, sizeof cur);
+                memcpy(&prev, next->data + (p - next->addr), sizeof prev);
+                if (cur == prev) {
+                    memcpy(kept + (p - image), &cur, sizeof cur);
                 }
             }
         }

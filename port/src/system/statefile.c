@@ -23,6 +23,7 @@
 #include "env.h"
 
 #include <SDL3/SDL.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,6 +48,11 @@
 
 #define MAGIC "XGSTATE"
 #define HEADER_SIZE 256
+#define STATE_BODY_MAX (128ull << 20)
+#define STATE_FILE_MAX (128ull << 20)
+#define STATE_THUMB_MAX_W 320
+#define STATE_THUMB_MAX_H 240
+#define STATE_SCHEMA_FILE_MAX (STATE_SCHEMA_MOST + (1u << 16))
 
 /* ---- the build id ---------------------------------------------------------------- */
 
@@ -481,31 +487,91 @@ static void headerPack(const StateHeader* h, uint32_t thumbPacked, uint64_t body
     out[H_APPVERSION + sizeof(h->appVersion) - 1] = 0;
 }
 
+/* Printable ASCII alone (region, serial, appVersion). */
+static void headerAscii(char* out, const uint8_t* in, size_t n) {
+    size_t i = 0;
+    for (; i + 1 < n && in[i] != 0; i++) {
+        unsigned char c = in[i];
+        out[i] = c >= 0x20 && c < 0x7F ? (char)c : '?';
+    }
+    out[i] = '\0';
+}
+
+static int isUtf8Cont(uint8_t b) {
+    return (b & 0xC0u) == 0x80u;
+}
+
+/* A text of a header into its field of n bytes. Lists, questions and messages show it, whoever made the file:
+ * ASCII controls, C1 controls, Unicode directional controls and invalid UTF-8 become '?'. */
+static void headerText(char* out, const uint8_t* in, size_t n) {
+    size_t len = 0;
+    while (len + 1 < n && in[len] != 0) {
+        len++;
+    }
+    size_t i = 0, o = 0;
+    while (i < len) {
+        uint8_t c0 = in[i];
+        if (c0 < 0x80) {
+            out[o++] = c0 >= 0x20 && c0 != 0x7F ? (char)c0 : '?';
+            i++;
+        } else if (c0 >= 0xC2 && c0 <= 0xDF && i + 1 < len && isUtf8Cont(in[i + 1])) {
+            uint32_t cp = ((uint32_t)(c0 & 0x1Fu) << 6) | (uint32_t)(in[i + 1] & 0x3Fu);
+            if ((cp >= 0x80 && cp <= 0x9F) || cp == 0x061C) {
+                out[o++] = '?';
+            } else {
+                out[o++] = (char)c0;
+                out[o++] = (char)in[i + 1];
+            }
+            i += 2;
+        } else if (c0 >= 0xE0 && c0 <= 0xEF && i + 2 < len && isUtf8Cont(in[i + 1]) && isUtf8Cont(in[i + 2]) &&
+                   (c0 != 0xE0 || in[i + 1] >= 0xA0) && (c0 != 0xED || in[i + 1] <= 0x9F)) {
+            uint32_t cp = ((uint32_t)(c0 & 0x0Fu) << 12) | ((uint32_t)(in[i + 1] & 0x3Fu) << 6) |
+                          (uint32_t)(in[i + 2] & 0x3Fu);
+            if (cp == 0x200E || cp == 0x200F || (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2066 && cp <= 0x2069)) {
+                out[o++] = '?';
+            } else {
+                out[o++] = (char)c0;
+                out[o++] = (char)in[i + 1];
+                out[o++] = (char)in[i + 2];
+            }
+            i += 3;
+        } else if (c0 >= 0xF0 && c0 <= 0xF4 && i + 3 < len && isUtf8Cont(in[i + 1]) && isUtf8Cont(in[i + 2]) &&
+                   isUtf8Cont(in[i + 3]) && (c0 != 0xF0 || in[i + 1] >= 0x90) && (c0 != 0xF4 || in[i + 1] <= 0x8F)) {
+            out[o++] = (char)c0;
+            out[o++] = (char)in[i + 1];
+            out[o++] = (char)in[i + 2];
+            out[o++] = (char)in[i + 3];
+            i += 4;
+        } else {
+            out[o++] = '?';
+            i++;
+        }
+    }
+    out[o] = '\0';
+}
+
 static int headerUnpack(const uint8_t in[HEADER_SIZE], StateHeader* h, uint32_t* thumbPacked, uint64_t* bodyPacked) {
     if (memcmp(in, MAGIC, 8) != 0 || get32(in + 8) != STATE_FORMAT || get32(in + 12) != HEADER_SIZE) {
         return 0;
     }
     memset(h, 0, sizeof(*h));
     memcpy(h->buildId, in + H_BUILD, 16);
-    memcpy(h->region, in + H_REGION, 4);
-    h->region[3] = 0;
+    headerAscii(h->region, in + H_REGION, sizeof(h->region));
     h->disc = get32(in + H_DISC);
-    memcpy(h->serial, in + H_SERIAL, 16);
-    h->serial[15] = 0;
+    headerAscii(h->serial, in + H_SERIAL, sizeof(h->serial));
     h->sectors = get32(in + H_SECTORS);
     h->vblank = get32(in + H_VBLANK);
     h->savedAt = (int64_t)get64(in + H_SAVED);
     h->playTime = get32(in + H_PLAY);
     h->mode = (int32_t)get32(in + H_MODE);
     h->place = (int32_t)get32(in + H_PLACE);
-    memcpy(h->label, in + H_LABEL, sizeof(h->label));
-    h->label[sizeof(h->label) - 1] = 0;
     const uint8_t* tail = in + H_LABEL + STATE_LABEL_SHOWN + 1;
-    if (h->label[STATE_LABEL_SHOWN] == 0 && memcmp(tail, DISC_MAGIC, 4) == 0) {
+    if (in[H_LABEL + STATE_LABEL_SHOWN] == 0 && memcmp(tail, DISC_MAGIC, 4) == 0) {
+        headerText(h->label, in + H_LABEL, STATE_LABEL_SHOWN + 1);
         h->discId = get64(tail + 4);
-        memcpy(h->discName, tail + 12, sizeof(h->discName) - 1);
-        h->discName[sizeof(h->discName) - 1] = 0;
-        memset(h->label + STATE_LABEL_SHOWN, 0, sizeof(h->label) - STATE_LABEL_SHOWN);
+        headerText(h->discName, tail + 12, sizeof(h->discName));
+    } else {
+        headerText(h->label, in + H_LABEL, sizeof(h->label));
     }
     h->flags = get32(in + H_FLAGS);
     h->dumpFrames = get64(in + H_DUMP);
@@ -516,10 +582,10 @@ static int headerUnpack(const uint8_t in[HEADER_SIZE], StateHeader* h, uint32_t*
     *thumbPacked = get32(in + H_THUMBPACKED);
     h->engine = get32(in + H_ENGINE);
     *bodyPacked = get64(in + H_BODYPACKED);
-    memcpy(h->appVersion, in + H_APPVERSION, sizeof(h->appVersion));
-    h->appVersion[sizeof(h->appVersion) - 1] = 0;
+    headerAscii(h->appVersion, in + H_APPVERSION, sizeof(h->appVersion));
     h->imageBias = get64(in + H_IMAGE);
-    if (h->thumbW > 1024 || h->thumbH > 1024 || h->bodySize > (1ull << 31)) {
+    if (h->thumbW > 1024 || h->thumbH > 1024 || h->bodySize > STATE_BODY_MAX ||
+        *bodyPacked > statePackBound((size_t)h->bodySize)) {
         return 0;
     }
     return 1;
@@ -529,6 +595,64 @@ static int headerUnpack(const uint8_t in[HEADER_SIZE], StateHeader* h, uint32_t*
  * refused: cut, it would name another file or folder. */
 static int pathWhole(int n, size_t size) {
     return n >= 0 && (size_t)n < size;
+}
+
+/* Opens a regular file for reading without blocking on a FIFO or following a symlink. */
+static FILE* openRegularRead(const char* path, int* errOut) {
+#if !defined(_WIN32) && !defined(XG_STATE_FUZZ_IO)
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        if (errOut != NULL) *errOut = errno;
+        return NULL;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0) {
+        int e = errno;
+        close(fd);
+        if (errOut != NULL) *errOut = e;
+        return NULL;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        close(fd);
+        if (errOut != NULL) *errOut = EINVAL;
+        return NULL;
+    }
+    int flags = fcntl(fd, F_GETFL);
+    if (flags >= 0) {
+        (void)fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
+    }
+    FILE* f = fdopen(fd, "rb");
+    if (f == NULL) {
+        int e = errno;
+        close(fd);
+        if (errOut != NULL) *errOut = e;
+    }
+    return f;
+#else
+    FILE* f = fopen(path, "rb");
+    if (f == NULL && errOut != NULL) {
+        *errOut = errno;
+    }
+    return f;
+#endif
+}
+
+/* Creates a fresh temporary file for writing without following an existing symlink. */
+static FILE* openTempWrite(const char* tmp) {
+#if !defined(_WIN32) && !defined(XG_STATE_FUZZ_IO)
+    (void)unlink(tmp);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) {
+        return NULL;
+    }
+    FILE* f = fdopen(fd, "wb");
+    if (f == NULL) {
+        close(fd);
+    }
+    return f;
+#else
+    return fopen(tmp, "wb");
+#endif
 }
 
 /* ---- writing to disk: flushed before a file takes its name ------------------------------ */
@@ -774,7 +898,7 @@ static void keyLoad(void) {
         } else if (randomBytes(mac.key, KEY_SIZE)) {
             char tmp[1150];
             snprintf(tmp, sizeof tmp, "%s.%lu.tmp", path, (unsigned long)GetCurrentProcessId());
-            FILE* f = fopen(tmp, "wb");
+            FILE* f = openTempWrite(tmp);
             int ok = f != NULL && fwrite(mac.key, 1, KEY_SIZE, f) == KEY_SIZE;
             ok = f != NULL && flushClose(f) && ok;
             mac.persistent = ok && SDL_RenamePath(tmp, path);
@@ -1092,7 +1216,7 @@ int stateFileWriteExact(const char* path, const StateHeader* h, const uint8_t* t
             size_t sizes[] = {HEADER_SIZE, tp, exactSize, MAC_SECTION, bp, trailerSize};
             macOf(key, MAC_STATE, parts, sizes, 6, macSection + MAC_TAG_AT);
         }
-        FILE* f = fopen(tmp, "wb");
+        FILE* f = openTempWrite(tmp);
         ok = f != NULL && fwrite(head, 1, HEADER_SIZE, f) == HEADER_SIZE && fwrite(packedThumb, 1, tp, f) == tp &&
              (section == NULL || fwrite(section, 1, exactSize, f) == exactSize) &&
              fwrite(macSection, 1, macSize, f) == macSize && fwrite(packedBody, 1, bp, f) == bp &&
@@ -1185,12 +1309,14 @@ static int layoutRead(const Src* s, Layout* L) {
         if (n >= EXACT_HEAD + HEADER_SIZE + EXACT_FOOT && n <= end - HEADER_SIZE && srcAt(s, end - n, b, EXACT_HEAD) &&
             memcmp(b, EXACT_MAGIC, 8) == 0 && get32(b + 8) == EXACT_VERSION &&
             get64(b + 16) == n - EXACT_HEAD - EXACT_FOOT && srcAt(s, end - n + EXACT_HEAD, eh, HEADER_SIZE) &&
-            headerUnpack(eh, &L->exactH, &tp2, &bp2) &&
-            (uint64_t)EXACT_HEAD + HEADER_SIZE + tp2 + bp2 + EXACT_FOOT == n) {
-            L->exact = 1;
-            L->exactBodyAt = end - n + EXACT_HEAD + HEADER_SIZE + tp2;
-            L->exactBp = bp2;
-            end -= n;
+            headerUnpack(eh, &L->exactH, &tp2, &bp2)) {
+            uint64_t inner = n - EXACT_HEAD - HEADER_SIZE - EXACT_FOOT;
+            if ((uint64_t)tp2 <= inner && bp2 == inner - (uint64_t)tp2) {
+                L->exact = 1;
+                L->exactBodyAt = end - n + EXACT_HEAD + HEADER_SIZE + (uint64_t)tp2;
+                L->exactBp = bp2;
+                end -= n;
+            }
         }
     }
     L->thumbOwn = (uint32_t)(end - HEADER_SIZE);
@@ -1213,15 +1339,25 @@ static int macValid(const uint8_t* p, uint64_t n, const Layout* L) {
 }
 
 /* A state's body, bp packed bytes at `at`, checked against its header. stored: as it is in the
- * file (a wide snapshot's older chunks left in). */
+ * file (a wide snapshot's older chunks left in). Its sizes are the file's own word: no memory is
+ * asked for more than the bytes that are there can fill. */
 static int readBody(const Src* s, uint64_t at, uint64_t bp, StateHeader* h, uint8_t** body, int stored, char* why,
                     size_t whySize) {
+    uint64_t size = srcSize(s);
+    if (at > size || bp > size - at) {
+        snprintf(why, whySize, "the file is cut short");
+        return 0;
+    }
+    if (h->bodySize / STATE_PACK_RATIO > bp) {
+        snprintf(why, whySize, "the file is damaged");
+        return 0;
+    }
     uint8_t* packed = s->p == NULL ? malloc(bp ? (size_t)bp : 1) : NULL;
     uint8_t* raw = malloc(h->bodySize ? (size_t)h->bodySize : 1);
     const uint8_t* in = s->p != NULL ? s->p + at : packed;
-    int ok = raw != NULL && (s->p != NULL ? at <= s->n && bp <= s->n - at : packed != NULL && srcAt(s, at, packed, (size_t)bp));
+    int ok = raw != NULL && (s->p != NULL || (packed != NULL && srcAt(s, at, packed, (size_t)bp)));
     if (!ok) {
-        snprintf(why, whySize, raw == NULL ? "out of memory" : "the file is cut short");
+        snprintf(why, whySize, raw == NULL || (s->p == NULL && packed == NULL) ? "out of memory" : "the file is cut short");
     } else if (!stateUnpack(in, (size_t)bp, raw, (size_t)h->bodySize) ||
                stateHash(raw, (size_t)h->bodySize, 0) != h->bodyHash) {
         snprintf(why, whySize, "the file is damaged");
@@ -1247,9 +1383,9 @@ static int readBody(const Src* s, uint64_t at, uint64_t bp, StateHeader* h, uint
 
 /* A file opened for reading, its layout read; NULL with why. */
 static FILE* openLayout(const char* path, Layout* L, char* why, size_t whySize) {
-    FILE* f = fopen(path, "rb");
+    int openError = 0;
+    FILE* f = openRegularRead(path, &openError);
     if (f == NULL) {
-        const int openError = errno;
         snprintf(why, whySize, "%s",
                  openError == ENOENT ? "there is no such file" : "the file cannot be read");
         return NULL;
@@ -1273,9 +1409,14 @@ int stateFileReadHeader(const char* path, StateHeader* h, uint8_t** thumb) {
     *h = L.h;
     if (thumb != NULL) {
         Src s = {f, NULL, 0};
-        size_t raw = (size_t)h->thumbW * h->thumbH * 3;
-        uint8_t* packed = malloc(L.thumbOwn ? L.thumbOwn : 1);
-        *thumb = raw ? malloc(raw) : NULL;
+        size_t raw = h->thumbW <= STATE_THUMB_MAX_W && h->thumbH <= STATE_THUMB_MAX_H
+                         ? (size_t)h->thumbW * h->thumbH * 3
+                         : 0;
+        /* (as readBody: the header's sizes are the file's word) */
+        int there = raw > 0 && HEADER_SIZE + (uint64_t)L.thumbOwn <= srcSize(&s) &&
+                    L.thumbOwn <= statePackBound(raw) && raw / STATE_PACK_RATIO <= L.thumbOwn;
+        uint8_t* packed = there ? malloc(L.thumbOwn ? L.thumbOwn : 1) : NULL;
+        *thumb = there ? malloc(raw) : NULL;
         if (*thumb != NULL && (packed == NULL || !srcAt(&s, HEADER_SIZE, packed, L.thumbOwn) ||
                                !stateUnpack(packed, L.thumbOwn, *thumb, raw))) {
             free(*thumb);
@@ -1307,6 +1448,65 @@ int stateFileRead(const char* path, StateHeader* h, uint8_t** body, char* why, s
 
 int stateFileReadStored(const char* path, StateHeader* h, uint8_t** body, char* why, size_t whySize) {
     return readMain(path, h, body, 1, why, whySize);
+}
+
+int stateFileCheckStored(const char* path, char* why, size_t whySize) {
+    Layout L;
+    FILE* f = openLayout(path, &L, why, whySize);
+    if (f == NULL) {
+        return 0;
+    }
+    Src s = {f, NULL, 0};
+    uint64_t bodyAt = HEADER_SIZE + (uint64_t)L.tp, end = srcSize(&s);
+    if (bodyAt > end || L.bp > end - bodyAt) {
+        snprintf(why, whySize, "the file is cut short");
+        fclose(f);
+        return 0;
+    }
+    uint8_t* packed = malloc(8 + STATE_PACK_BLOCK);
+    uint8_t* raw = malloc(STATE_PACK_BLOCK);
+    if (packed == NULL || raw == NULL) {
+        free(packed);
+        free(raw);
+        snprintf(why, whySize, "out of memory");
+        fclose(f);
+        return 0;
+    }
+    StateHasher hs;
+    stateHashBegin(&hs, 0);
+    uint64_t ip = 0, op = 0;
+    int ok = 1;
+    while (ok && ip < L.bp) {
+        if (L.bp - ip < 8 || !srcAt(&s, bodyAt + ip, packed, 8)) {
+            ok = 0;
+            break;
+        }
+        uint32_t rlen = get32(packed);
+        uint32_t plen = get32(packed + 4);
+        if (rlen > STATE_PACK_BLOCK || plen > rlen || plen > L.bp - ip - 8 || rlen > L.h.bodySize - op) {
+            ok = 0;
+            break;
+        }
+        if (plen > 0 && !srcAt(&s, bodyAt + ip + 8, packed + 8, plen)) {
+            ok = 0;
+            break;
+        }
+        if (!stateUnpack(packed, (size_t)plen + 8, raw, rlen)) {
+            ok = 0;
+            break;
+        }
+        stateHashUpdate(&hs, raw, rlen);
+        ip += 8 + (uint64_t)plen;
+        op += rlen;
+    }
+    free(packed);
+    free(raw);
+    fclose(f);
+    if (!ok || op != L.h.bodySize || stateHashFinish(&hs) != L.h.bodyHash) {
+        snprintf(why, whySize, "the file is damaged");
+        return 0;
+    }
+    return 1;
 }
 
 int stateFileReadExactHeader(const char* path, StateHeader* exact) {
@@ -1349,7 +1549,12 @@ static int readPortable(const Src* s, const Layout* L, StatePortable* out, char*
         snprintf(why, whySize, "it has no trailer");
         return 0;
     }
-    uint64_t at = HEADER_SIZE + (uint64_t)L->tp + L->bp, end = srcSize(s);
+    uint64_t bodyAt = HEADER_SIZE + (uint64_t)L->tp, end = srcSize(s);
+    if (bodyAt > end || L->bp > end - bodyAt) {
+        snprintf(why, whySize, "its trailer is damaged");
+        return 0;
+    }
+    uint64_t at = bodyAt + L->bp;
     size_t n = end > at && end - at < (1ull << 26) ? (size_t)(end - at) : 0;
     uint8_t* data = n ? malloc(n) : NULL;
     int ok = data != NULL && srcAt(s, at, data, n) && trailerUnpack(data, n, out);
@@ -1358,6 +1563,53 @@ static int readPortable(const Src* s, const Layout* L, StatePortable* out, char*
         snprintf(why, whySize, "its trailer is damaged");
     }
     return ok;
+}
+
+static int readPortableHeader(const Src* s, const Layout* L, uint64_t* schemaHash, int32_t* safePoint, char* why,
+                              size_t whySize) {
+    if (schemaHash != NULL) *schemaHash = 0;
+    if (safePoint != NULL) *safePoint = 0;
+    if (!(L->h.flags & STATE_FLAG_PORTABLE)) {
+        snprintf(why, whySize, "it has no trailer");
+        return 0;
+    }
+    uint64_t bodyAt = HEADER_SIZE + (uint64_t)L->tp, end = srcSize(s);
+    if (bodyAt > end || L->bp > end - bodyAt) {
+        snprintf(why, whySize, "its trailer is damaged");
+        return 0;
+    }
+    uint64_t at = bodyAt + L->bp;
+    uint64_t n = end - at;
+    uint8_t head[40];
+    if (n < TRAILER_HEAD + 24 || n >= (1ull << 26) || !srcAt(s, at, head, sizeof head) ||
+        memcmp(head, TRAILER_MAGIC, 8) != 0 || get32(head + 8) != TRAILER_VERSION ||
+        get64(head + 16) != n - TRAILER_HEAD) {
+        snprintf(why, whySize, "its trailer is damaged");
+        return 0;
+    }
+    StateHasher hs;
+    stateHashBegin(&hs, 0);
+    stateHashUpdate(&hs, head, sizeof head);
+    uint8_t buf[4096];
+    uint64_t off = at + sizeof head, rem = n - 8 - sizeof head;
+    while (rem > 0) {
+        size_t take = rem > sizeof buf ? sizeof buf : (size_t)rem;
+        if (!srcAt(s, off, buf, take)) {
+            snprintf(why, whySize, "its trailer is damaged");
+            return 0;
+        }
+        stateHashUpdate(&hs, buf, take);
+        off += take;
+        rem -= take;
+    }
+    uint8_t tail[8];
+    if (!srcAt(s, at + n - 8, tail, sizeof tail) || get64(tail) != stateHashFinish(&hs)) {
+        snprintf(why, whySize, "its trailer is damaged");
+        return 0;
+    }
+    if (schemaHash != NULL) *schemaHash = get64(head + 24);
+    if (safePoint != NULL) *safePoint = (int32_t)get32(head + 32);
+    return 1;
 }
 
 int stateFileReadPortable(const char* path, StatePortable* out, char* why, size_t whySize) {
@@ -1373,6 +1625,21 @@ int stateFileReadPortable(const char* path, StatePortable* out, char* why, size_
     return ok;
 }
 
+int stateFileReadPortableHeader(const char* path, uint64_t* schemaHash, int32_t* safePoint, char* why,
+                                size_t whySize) {
+    Layout L;
+    if (schemaHash != NULL) *schemaHash = 0;
+    if (safePoint != NULL) *safePoint = 0;
+    FILE* f = openLayout(path, &L, why, whySize);
+    if (f == NULL) {
+        return 0;
+    }
+    Src s = {f, NULL, 0};
+    int ok = readPortableHeader(&s, &L, schemaHash, safePoint, why, whySize);
+    fclose(f);
+    return ok;
+}
+
 /* ---- a state file read whole: the load ------------------------------------------------ */
 
 struct StateFileImageParts {
@@ -1381,29 +1648,54 @@ struct StateFileImageParts {
 
 int stateFileImageRead(const char* path, StateFileImage* f, char* why, size_t whySize) {
     memset(f, 0, sizeof(*f));
-    FILE* in = fopen(path, "rb");
+    int openError = 0;
+    FILE* in = openRegularRead(path, &openError);
     if (in == NULL) {
-        const int openError = errno;
         snprintf(why, whySize, "%s",
                  openError == ENOENT ? "there is no such file" : "the file cannot be read");
         return 0;
     }
     long size = fseek(in, 0, SEEK_END) == 0 ? ftell(in) : -1;
-    if (size >= 0x7fffffffL) {
+    if (size < 0) {
+        fclose(in);
+        snprintf(why, whySize, "the file cannot be read");
+        return 0;
+    }
+    if ((uint64_t)size > STATE_FILE_MAX) {
         fclose(in);
         snprintf(why, whySize, "the file is too large");
         return 0;
     }
-    uint8_t* bytes = size >= HEADER_SIZE ? malloc((size_t)size) : NULL;
-    int ok = bytes != NULL && fseek(in, 0, SEEK_SET) == 0 && fread(bytes, 1, (size_t)size, in) == (size_t)size;
+    if (size < HEADER_SIZE) {
+        fclose(in);
+        snprintf(why, whySize, "it is no save state of this format");
+        return 0;
+    }
+    uint8_t head[HEADER_SIZE];
+    if (fseek(in, 0, SEEK_SET) != 0 || fread(head, 1, HEADER_SIZE, in) != HEADER_SIZE) {
+        fclose(in);
+        snprintf(why, whySize, "the file cannot be read");
+        return 0;
+    }
+    StateHeader h0;
+    uint32_t tp0;
+    uint64_t bp0;
+    if (!headerUnpack(head, &h0, &tp0, &bp0)) {
+        fclose(in);
+        snprintf(why, whySize, "it is no save state of this format");
+        return 0;
+    }
+    uint8_t* bytes = malloc((size_t)size);
+    size_t rem = (size_t)size - HEADER_SIZE;
+    int ok = bytes != NULL && (memcpy(bytes, head, HEADER_SIZE), rem == 0 || fread(bytes + HEADER_SIZE, 1, rem, in) == rem);
     fclose(in);
     f->parts = ok ? calloc(1, sizeof(*f->parts)) : NULL;
     Src s = {NULL, bytes, ok ? (uint64_t)size : 0};
     if (f->parts == NULL || !layoutRead(&s, &f->parts->L)) {
         const char* what = "it is no save state of this format";
-        if (size < 0 || (size >= HEADER_SIZE && bytes != NULL && !ok)) {
+        if (bytes != NULL && !ok) {
             what = "the file cannot be read";
-        } else if (size >= HEADER_SIZE && (bytes == NULL || (ok && f->parts == NULL))) {
+        } else if (bytes == NULL || (ok && f->parts == NULL)) {
             what = "out of memory";
         }
         snprintf(why, whySize, "%s", what);
@@ -1448,6 +1740,12 @@ int stateFileImageStored(const StateFileImage* f, StateHeader* h, uint8_t** body
 int stateFileImagePortable(const StateFileImage* f, StatePortable* out, char* why, size_t whySize) {
     Src s = {NULL, f->bytes, f->size};
     return readPortable(&s, &f->parts->L, out, why, whySize);
+}
+
+int stateFileImagePortableHeader(const StateFileImage* f, uint64_t* schemaHash, int32_t* safePoint, char* why,
+                                 size_t whySize) {
+    Src s = {NULL, f->bytes, f->size};
+    return readPortableHeader(&s, &f->parts->L, schemaHash, safePoint, why, whySize);
 }
 
 void stateFileImageFree(StateFileImage* f) {
@@ -1541,7 +1839,8 @@ static int schemaMacWrite(const char* path, const uint8_t* bytes, size_t n) {
     const uint8_t* key = stateKey();
     char macPath[1120], tmp[1130];
     uint8_t out[SCHEMA_MAC_SIZE];
-    if (key == NULL) {
+    if (key == NULL || !pathWhole(snprintf(macPath, sizeof macPath, "%s.mac", path), sizeof macPath) ||
+        !pathWhole(snprintf(tmp, sizeof tmp, "%s.tmp", macPath), sizeof tmp)) {
         return 0;
     }
     memset(out, 0, sizeof out);
@@ -1550,9 +1849,7 @@ static int schemaMacWrite(const char* path, const uint8_t* bytes, size_t n) {
     const uint8_t* parts[] = {bytes};
     size_t sizes[] = {n};
     macOf(key, MAC_SCHEMA, parts, sizes, 1, out + 16);
-    snprintf(macPath, sizeof macPath, "%s.mac", path);
-    snprintf(tmp, sizeof tmp, "%s.tmp", macPath);
-    FILE* f = fopen(tmp, "wb");
+    FILE* f = openTempWrite(tmp);
     int ok = f != NULL && fwrite(out, 1, sizeof out, f) == sizeof out;
     ok = f != NULL && flushClose(f) && ok;
     ok = ok && SDL_RenamePath(tmp, macPath);
@@ -1566,11 +1863,10 @@ static int schemaMacValid(const char* path, const uint8_t* bytes, size_t n) {
     const uint8_t* key = stateKey();
     char macPath[1120];
     uint8_t in[SCHEMA_MAC_SIZE], tag[STATE_MAC_SIZE];
-    if (key == NULL) {
+    if (key == NULL || !pathWhole(snprintf(macPath, sizeof macPath, "%s.mac", path), sizeof macPath)) {
         return 0;
     }
-    snprintf(macPath, sizeof macPath, "%s.mac", path);
-    FILE* f = fopen(macPath, "rb");
+    FILE* f = openRegularRead(macPath, NULL);
     int ok = f != NULL && fread(in, 1, sizeof in, f) == sizeof in && fgetc(f) == EOF;
     if (f != NULL) {
         fclose(f);
@@ -1613,7 +1909,7 @@ int stateSchemaFileWrite(const char* path, const uint8_t* json, size_t n, char* 
     memcpy(packed, SCHEMA_MAGIC, 8);
     put64(packed + 8, n);
     size_t size = 16 + statePack(json, n, packed + 16);
-    FILE* f = fopen(tmp, "wb");
+    FILE* f = openTempWrite(tmp);
     int ok = f != NULL && fwrite(packed, 1, size, f) == size;
     if (f != NULL && !flushClose(f)) {
         ok = 0;
@@ -1647,18 +1943,24 @@ int stateSchemaFileReadTrusted(const char* path, uint8_t** json, size_t* n, int*
     if (trusted != NULL) {
         *trusted = 0;
     }
-    FILE* f = fopen(path, "rb");
+    int openError = 0;
+    FILE* f = openRegularRead(path, &openError);
     if (f == NULL) {
-        snprintf(why, whySize, "there is no such file");
+        snprintf(why, whySize, "%s",
+                 openError == ENOENT ? "there is no such file" : "the file cannot be read");
         return 0;
     }
     long size = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
-    uint8_t* data = size >= 16 && size < (1l << 30) ? malloc((size_t)size) : NULL;
-    int ok = data != NULL && fseek(f, 0, SEEK_SET) == 0 && fread(data, 1, (size_t)size, f) == (size_t)size &&
-             memcmp(data, SCHEMA_MAGIC, 8) == 0;
+    uint8_t head[16];
+    int headOk = size >= 16 && (uint64_t)size <= STATE_SCHEMA_FILE_MAX && fseek(f, 0, SEEK_SET) == 0 &&
+                 fread(head, 1, sizeof head, f) == sizeof head && memcmp(head, SCHEMA_MAGIC, 8) == 0;
+    uint64_t raw = headOk ? get64(head + 8) : 0;
+    headOk = headOk && raw <= STATE_SCHEMA_MOST && raw / STATE_PACK_RATIO <= (uint64_t)(size - 16);
+    uint8_t* data = headOk ? malloc((size_t)size) : NULL;
+    size_t rem = headOk ? (size_t)size - sizeof head : 0;
+    int ok = data != NULL && (memcpy(data, head, sizeof head), rem == 0 || fread(data + sizeof head, 1, rem, f) == rem);
     fclose(f);
-    uint64_t raw = ok ? get64(data + 8) : 0;
-    uint8_t* text = ok && raw < (1ull << 31) ? malloc((size_t)raw + 1) : NULL;
+    uint8_t* text = ok ? malloc((size_t)raw + 1) : NULL;
     ok = text != NULL && stateUnpack(data + 16, (size_t)size - 16, text, (size_t)raw);
     if (ok && trusted != NULL) {
         *trusted = schemaMacValid(path, data, (size_t)size);

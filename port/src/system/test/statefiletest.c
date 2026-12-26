@@ -1000,6 +1000,105 @@ static void cutBodyCheck(const char* base, const StateHeader* h, const uint8_t* 
     CHECK(SDL_RemovePath(path));
 }
 
+/* A body the file cannot hold, whichever way it is read: refused, and why. */
+static void refusedBody(const char* path, const char* expected) {
+    char why[256] = "";
+    StateHeader r;
+    uint8_t* body = (uint8_t*)1;
+    CHECK(!stateFileRead(path, &r, &body, why, sizeof why) && body == NULL && strcmp(why, expected) == 0);
+    StateFileImage image;
+    int held = stateFileImageRead(path, &image, why, sizeof why);
+    CHECK(held);
+    if (!held) return;
+    body = (uint8_t*)1;
+    why[0] = '\0';
+    CHECK(!stateFileImageBody(&image, 0, &r, &body, why, sizeof why) && body == NULL && strcmp(why, expected) == 0);
+    stateFileImageFree(&image);
+}
+
+/* A header somebody else wrote: its texts show as characters only, and the sizes it gives for its body and its
+ * thumbnail are held against the file's own before there is memory for them (docs/CANONICAL_STATES.md 20). */
+static void hostileHeaderCheck(const char* base, const uint8_t* file, size_t size) {
+    enum { REGION = 32, SERIAL = 40, LABEL = 84, THUMB_W_AT = 192, BODY = 200, THUMB_PACKED = 216, BODY_PACKED = 224,
+           APP_VERSION = 240, DISC_NAME = LABEL + STATE_LABEL_SHOWN + 1 + 12 };
+    char path[1100];
+    snprintf(path, sizeof path, "%s-hostile.xgs", base);
+    uint8_t* bad = malloc(size);
+    CHECK(bad != NULL);
+    if (bad == NULL) return;
+
+    memcpy(bad, file, size);
+    memcpy(bad + REGION, "U\n", 3);
+    memcpy(bad + SERIAL, "SL\rUS", 6);
+    memcpy(bad + LABEL, "Lahan\n\033[2JYours\177 \xE6\x9D\x91", sizeof "Lahan\n\033[2JYours\177 \xE6\x9D\x91");
+    memcpy(bad + DISC_NAME, "a\001disc", 7);
+    memcpy(bad + APP_VERSION, "v1\t\0", 4);
+    put(path, bad, size);
+    StateHeader r;
+    CHECK(stateFileReadHeader(path, &r, NULL));
+    CHECK(strcmp(r.region, "U?") == 0 && strcmp(r.serial, "SL?US") == 0 && strcmp(r.appVersion, "v1?") == 0);
+    CHECK(strcmp(r.label, "Lahan??[2JYours? \xE6\x9D\x91") == 0 && strcmp(r.discName, "a?disc") == 0);
+
+    /* Non-ASCII in region/serial/appVersion, plus C1 controls, BiDi overrides and invalid UTF-8 in label/discName. */
+    memcpy(bad, file, size);
+    memcpy(bad + REGION, "U\x9B\0", 3);
+    memcpy(bad + SERIAL, "SL\x80US\0", 6);
+    memcpy(bad + APP_VERSION, "v1\xC2\x9B\0", 5);
+    static const char bidiLabel[] = "A\x9B" "B\xC2\x9B" "C\xE2\x80\xAE" "D\xE2\x81\xA6" "E\xFF\xFE\xE6\x9D\x91";
+    memcpy(bad + LABEL, bidiLabel, sizeof bidiLabel);
+    static const char bidiDisc[] = "X\xE2\x80\x8E\xD8\x9C\xE6\x9D\x91";
+    memcpy(bad + DISC_NAME, bidiDisc, sizeof bidiDisc);
+    put(path, bad, size);
+    CHECK(stateFileReadHeader(path, &r, NULL));
+    CHECK(strcmp(r.region, "U?") == 0 && strcmp(r.serial, "SL?US") == 0 && strcmp(r.appVersion, "v1??") == 0);
+    CHECK(strcmp(r.label, "A?B?C?D?E??\xE6\x9D\x91") == 0 && strcmp(r.discName, "X??\xE6\x9D\x91") == 0);
+
+    memcpy(bad, file, size);
+    put64(bad + BODY, UINT64_C(1) << 27); /* 128 MiB out of a few hundred bytes */
+    put(path, bad, size);
+    refusedBody(path, "the file is damaged");
+    memcpy(bad, file, size);
+    put64(bad + BODY, (UINT64_C(1) << 27) + 1); /* over 128 MiB cap: refused at header */
+    put(path, bad, size);
+    CHECK(!stateFileReadHeader(path, &r, NULL));
+    memcpy(bad, file, size);
+    put64(bad + BODY_PACKED, (uint64_t)size);
+    put(path, bad, size);
+    refusedBody(path, "the file is cut short");
+    put64(bad + BODY_PACKED, UINT64_MAX);
+    put(path, bad, size);
+    CHECK(!stateFileReadHeader(path, &r, NULL));
+    put64(bad + BODY_PACKED, UINT64_MAX - 100);
+    put(path, bad, size);
+    CHECK(!stateFileReadHeader(path, &r, NULL));
+
+    for (int k = 0; k < 2; k++) { /* a picture of 3 MB out of four bytes; one past the file's end */
+        memcpy(bad, file, size);
+        const uint32_t side = 1024, packed = k ? UINT32_MAX : 4;
+        for (int i = 0; i < 4; i++) {
+            bad[THUMB_W_AT + i] = bad[THUMB_W_AT + 4 + i] = (uint8_t)(side >> 8 * i);
+            bad[THUMB_PACKED + i] = (uint8_t)(packed >> 8 * i);
+        }
+        put(path, bad, size);
+        uint8_t* thumb = (uint8_t*)1;
+        CHECK(stateFileReadHeader(path, &r, &thumb) && r.thumbW == side && thumb == NULL);
+    }
+    /* A 1x1 thumbnail claiming more packed bytes than statePackBound(3) must not allocate/unpack. */
+    {
+        memcpy(bad, file, size);
+        const uint32_t side = 1, packed = 100;
+        for (int i = 0; i < 4; i++) {
+            bad[THUMB_W_AT + i] = bad[THUMB_W_AT + 4 + i] = (uint8_t)(side >> 8 * i);
+            bad[THUMB_PACKED + i] = (uint8_t)(packed >> 8 * i);
+        }
+        put(path, bad, size);
+        uint8_t* thumb = (uint8_t*)1;
+        CHECK(stateFileReadHeader(path, &r, &thumb) && r.thumbW == 1 && thumb == NULL);
+    }
+    free(bad);
+    CHECK(SDL_RemovePath(path));
+}
+
 static void checkOpenFailure(const char* path, const char* expected) {
     StateHeader header;
     uint8_t sentinel = 0;
@@ -1561,6 +1660,7 @@ int main(int argc, char** argv) {
     CHECK(bodyBack != NULL && memcmp(bodyBack, body, BODY_SIZE) == 0);
     free(bodyBack);
     cutBodyCheck(base, &h, thumb, file, size);
+    hostileHeaderCheck(base, file, size);
 
     /* With no thumbnail, the writer clears the fixture's nonzero dimensions. */
     {
@@ -1601,16 +1701,19 @@ int main(int argc, char** argv) {
         CHECK(SDL_RemovePath(noThumb) || !wrote);
     }
 
-    /* A 1 MiB codec block ends partway through a row of this RGB888 preview. */
+    /* Previews up to 320x240 unpack verbatim; larger previews (e.g. 513x700) are ignored by stateFileReadHeader
+     * while the header and body still read cleanly. */
     {
-        enum { PREVIEW_W = 513, PREVIEW_H = 700 };
-        static uint8_t preview[PREVIEW_W * PREVIEW_H * 3];
-        for (size_t y = 0; y < PREVIEW_H; y++) {
-            for (size_t x = 0; x < PREVIEW_W; x++) {
-                size_t pixel = (y * PREVIEW_W + x) * 3;
-                preview[pixel] = (uint8_t)x;
-                preview[pixel + 1] = (uint8_t)y;
-                preview[pixel + 2] = (uint8_t)((x >> 8) | ((y >> 8) << 2));
+        enum { OK_W = 320, OK_H = 240, BIG_W = 513, BIG_H = 700 };
+        static uint8_t okPreview[OK_W * OK_H * 3];
+        static uint8_t bigPreview[BIG_W * BIG_H * 3];
+        for (size_t i = 0; i < sizeof okPreview; i++) okPreview[i] = (uint8_t)(i * 17 + 5);
+        for (size_t y = 0; y < BIG_H; y++) {
+            for (size_t x = 0; x < BIG_W; x++) {
+                size_t pixel = (y * BIG_W + x) * 3;
+                bigPreview[pixel] = (uint8_t)x;
+                bigPreview[pixel + 1] = (uint8_t)y;
+                bigPreview[pixel + 2] = (uint8_t)((x >> 8) | ((y >> 8) << 2));
             }
         }
 
@@ -1619,26 +1722,30 @@ int main(int argc, char** argv) {
         uint8_t taggedBody[64];
         size_t taggedSize = appendChunk(taggedBody, "test.slot", "original slot body", sizeof "original slot body" - 1);
         StateHeader previewHeader = h;
-        previewHeader.thumbW = PREVIEW_W;
-        previewHeader.thumbH = PREVIEW_H;
+        previewHeader.thumbW = OK_W;
+        previewHeader.thumbH = OK_H;
         previewHeader.bodySize = taggedSize;
         previewHeader.bodyHash = stateHash(taggedBody, taggedSize, 0);
-        int wrote = stateFileWrite(previewPath, &previewHeader, preview, taggedBody, why, sizeof why);
+        int wrote = stateFileWrite(previewPath, &previewHeader, okPreview, taggedBody, why, sizeof why);
         CHECK(wrote);
         if (wrote) {
             StateHeader decoded = {0};
             uint8_t* previewBack = NULL;
             int headerRead = stateFileReadHeader(previewPath, &decoded, &previewBack);
-            CHECK(headerRead);
-            if (headerRead) {
-                CHECK(decoded.thumbW == PREVIEW_W);
-                CHECK(decoded.thumbH == PREVIEW_H);
-                CHECK(previewBack != NULL);
-                if (previewBack != NULL && decoded.thumbW == PREVIEW_W && decoded.thumbH == PREVIEW_H) {
-                    CHECK(memcmp(previewBack, preview, sizeof preview) == 0);
-                }
-            }
+            CHECK(headerRead && decoded.thumbW == OK_W && decoded.thumbH == OK_H && previewBack != NULL &&
+                  memcmp(previewBack, okPreview, sizeof okPreview) == 0);
             free(previewBack);
+        }
+
+        previewHeader.thumbW = BIG_W;
+        previewHeader.thumbH = BIG_H;
+        wrote = stateFileWrite(previewPath, &previewHeader, bigPreview, taggedBody, why, sizeof why);
+        CHECK(wrote);
+        if (wrote) {
+            StateHeader decoded = {0};
+            uint8_t* previewBack = (uint8_t*)1;
+            int headerRead = stateFileReadHeader(previewPath, &decoded, &previewBack);
+            CHECK(headerRead && decoded.thumbW == BIG_W && decoded.thumbH == BIG_H && previewBack == NULL);
 
             StateHeader whole = {0};
             uint8_t* loaded = NULL;
@@ -1669,6 +1776,8 @@ int main(int argc, char** argv) {
     put64(field, 1025);
     refused("preview width 1025", badLimits, file, size, H_THUMBW, field, 4);
     refused("preview height 1025", badLimits, file, size, H_THUMBH, field, 4);
+    put64(field, (1ull << 27) + 1);
+    refused("decoded body size 128 MiB plus one", badLimits, file, size, H_BODY, field, sizeof field);
     put64(field, (1ull << 31) + 1);
     refused("decoded body size 2 GiB plus one", badLimits, file, size, H_BODY, field, sizeof field);
 
@@ -1893,6 +2002,71 @@ int main(int argc, char** argv) {
     CHECK(SDL_RemovePath(tmp));
     snprintf(schemaPath, sizeof schemaPath, "%s-schemas", base);
     CHECK(SDL_RemovePath(schemaPath));
+
+    /* Portable header reader (lightweight, 40 bytes) and POSIX special-file/symlink defenses. */
+    {
+        char phPath[1100];
+        snprintf(phPath, sizeof phPath, "%s-phead.xgs", base);
+        StatePortable pp = {.schemaHash = UINT64_C(0xFEDCBA9876543210), .safePoint = 0x222};
+        CHECK(stateFileWritePortable(phPath, &h, NULL, body, &pp, why, sizeof why));
+        uint64_t sh = 0;
+        int32_t sp = 0;
+        CHECK(stateFileReadPortableHeader(phPath, &sh, &sp, why, sizeof why) &&
+              sh == UINT64_C(0xFEDCBA9876543210) && sp == 0x222);
+        StateFileImage img;
+        CHECK(stateFileImageRead(phPath, &img, why, sizeof why));
+        sh = 0;
+        sp = 0;
+        CHECK(stateFileImagePortableHeader(&img, &sh, &sp, why, sizeof why) &&
+              sh == UINT64_C(0xFEDCBA9876543210) && sp == 0x222);
+        stateFileImageFree(&img);
+        /* Plain state without portable flag is refused cleanly. */
+        CHECK(!stateFileReadPortableHeader(path, &sh, &sp, why, sizeof why) && strcmp(why, "it has no trailer") == 0);
+        CHECK(SDL_RemovePath(phPath));
+    }
+#ifndef _WIN32
+    {
+        /* A FIFO must not block any reader; a symlink must not be followed on read or .tmp write. */
+        char fifo[1100], slink[1100], victim[1100], target[1100], tmpLink[1110];
+        snprintf(fifo, sizeof fifo, "%s-fifo.xgs", base);
+        snprintf(slink, sizeof slink, "%s-slink.xgs", base);
+        snprintf(victim, sizeof victim, "%s-victim.txt", base);
+        snprintf(target, sizeof target, "%s-write.xgs", base);
+        snprintf(tmpLink, sizeof tmpLink, "%s.tmp", target);
+        unlink(fifo);
+        if (mkfifo(fifo, 0600) == 0) {
+            StateHeader fh;
+            StateFileImage fimg;
+            uint8_t* j = NULL;
+            size_t jn = 0;
+            CHECK(!stateFileReadHeader(fifo, &fh, NULL));
+            CHECK(!stateFileImageRead(fifo, &fimg, why, sizeof why) && strcmp(why, "the file cannot be read") == 0);
+            CHECK(!stateSchemaFileRead(fifo, &j, &jn, why, sizeof why) && j == NULL);
+            unlink(fifo);
+        }
+        unlink(slink);
+        if (symlink(path, slink) == 0) {
+            StateHeader fh;
+            StateFileImage fimg;
+            CHECK(!stateFileReadHeader(slink, &fh, NULL));
+            CHECK(!stateFileImageRead(slink, &fimg, why, sizeof why) && strcmp(why, "the file cannot be read") == 0);
+            unlink(slink);
+        }
+        static const char guardBytes[] = "DO_NOT_OVERWRITE";
+        put(victim, guardBytes, sizeof guardBytes - 1);
+        unlink(tmpLink);
+        if (symlink(victim, tmpLink) == 0) {
+            CHECK(stateFileWrite(target, &h, NULL, body, why, sizeof why));
+            size_t vn = 0;
+            void* vd = SDL_LoadFile(victim, &vn);
+            CHECK(vd != NULL && vn == sizeof guardBytes - 1 && memcmp(vd, guardBytes, vn) == 0);
+            SDL_free(vd);
+            SDL_RemovePath(target);
+            unlink(tmpLink);
+        }
+        SDL_RemovePath(victim);
+    }
+#endif
 
     SDL_free(file);
     macChecks(path, base, argv[0], &h, thumb, body);

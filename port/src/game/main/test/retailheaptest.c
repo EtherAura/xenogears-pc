@@ -121,6 +121,59 @@ static void unit(void) {
     CHECK(retailHeap.synced && !mappingAt(b));
 }
 
+/* The live blocks as a list, and the count that says when it changed. */
+static void blockList(void) {
+    static PcHeapBlock list[PC_HEAP_BLOCK_LIMIT];
+    void* a = host(0x1234), *b = host(0x4321);
+    u32 changes = pcHeapChanges();
+    pcHeapStartRetail(0x8006FAF0u);
+    CHECK(pcHeapChanges() != changes && pcHeapBlocks(list) == 0);
+    changes = pcHeapChanges();
+    pcHeapAllocated(a, 112, 92, 0);
+    pcHeapAllocated(b, 96, PC_HEAP_NATIVE_ONLY, 0); /* the PS1 has no such block */
+    CHECK(pcHeapChanges() != changes && pcHeapBlocks(list) == 1);
+    CHECK(list[0].native == a && list[0].address == pcHeapAddress(a) && list[0].retailSize == 92 && list[0].nativeSize == 112);
+    changes = pcHeapChanges();
+    pcHeapPin(a, 1); pcHeapPin(a, 0);
+    CHECK(pcHeapChanges() == changes);
+    pcHeapFreed(a);
+    CHECK(pcHeapChanges() != changes && pcHeapBlocks(list) == 0);
+    pcHeapAllocated(a, 64, 64, 0);
+    changes = pcHeapChanges();
+    pcHeapShrink(a, 16);
+    CHECK(pcHeapChanges() != changes && pcHeapBlocks(list) == 1 && list[0].retailSize == 16);
+    changes = pcHeapChanges();
+    pcHeapResetRetail(0x80070000u);
+    CHECK(pcHeapChanges() != changes && pcHeapBlocks(list) == 0);
+    /* pcHeapInvalidate() bumps pcHeapChanges() and drops all mappings. */
+    pcHeapAllocated(a, 32, 32, 0);
+    changes = pcHeapChanges();
+    pcHeapInvalidate();
+    CHECK(pcHeapChanges() != changes && pcHeapBlocks(list) == 0);
+    /* Reuse without free drops the stale mapping and bumps pcHeapChanges(). */
+    changes = pcHeapChanges();
+    pcHeapStartRetail(0x8006FAF0u);
+    CHECK(pcHeapChanges() != changes);
+    pcHeapAllocated(a, 16, 16, 0);
+    changes = pcHeapChanges();
+    pcHeapAllocated(a, 32, 32, 0);
+    CHECK(pcHeapChanges() != changes && !retailHeap.synced && pcHeapBlocks(list) == 0 && !pcHeapAddress(a));
+    /* Reset failure path: unpinned blocks freed before the guard still clear their mappings and bump changes. */
+    pcHeapStartRetail(0x8006FAF0u);
+    pcHeapAllocated(a, 64, 64, 0);
+    pcHeapAllocated(b, 32, 32, 0);
+    pcHeapPin(a, 1); /* blocks[0].owner != 0 trips the guard */
+    changes = pcHeapChanges();
+    pcHeapResetRetail(0x80070000u);
+    CHECK(!retailHeap.synced && pcHeapChanges() != changes);
+    CHECK(pcHeapAddress(a) != 0 && !pcHeapAddress(b) && pcHeapBlocks(list) == 1 && list[0].native == a);
+    pcHeapStartRetail(0x8006FAF0u);
+    pcHeapAllocated(b, 32, 32, 0);
+    changes = pcHeapChanges();
+    pcHeapResetRetail(RETAIL_END); /* out-of-range start trips the guard */
+    CHECK(!retailHeap.synced && pcHeapChanges() != changes && !pcHeapAddress(b) && pcHeapBlocks(list) == 0);
+}
+
 static void trace(const char* path) {
     FILE* f = fopen(path, "r");
     char line[512], name[80];
@@ -183,6 +236,7 @@ static void trace(const char* path) {
 int main(int argc, char** argv) {
     int i;
     unit();
+    blockList();
     for (i = 1; i < argc; i++) trace(argv[i]);
     printf("retailheaptest: %d checks, %d failures\n", checks, failures);
     return failures != 0;

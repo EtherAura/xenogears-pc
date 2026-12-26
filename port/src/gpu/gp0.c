@@ -4873,6 +4873,21 @@ void gp0StateFlush(void) {
     gp0Flush();
 }
 
+/* Whether the walks owed (cacheDefer's records, used words of them) are what cacheCatchUp can go through: whole records
+ * one after the other, each row empty or inside VRAM's width. */
+static int cachePendSound(int used) {
+    for (int i = 0; i < used;) {
+        int rows = cachePend[i];
+        if (rows < 1 || rows > VRAM_H || used - i < 5 + 4 * rows) return 0;
+        for (int r = 0; r < rows; r++) {
+            const int32_t* row = &cachePend[i + 5 + r * 4];
+            if (row[0] <= row[1] && (row[0] < 0 || row[1] >= VRAM_W)) return 0;
+        }
+        i += 5 + 4 * rows;
+    }
+    return 1;
+}
+
 /* The drawing environment, a command or an image load in progress (at most
  * loadPos halfwords of loadBuf matter), the emulated texture and CLUT
  * caches. The batch's tile sets are the device's (cleared: the batch ended). */
@@ -4904,8 +4919,29 @@ void gp0StateIo(XgState* s) {
     XG_STATE_VAR(s, gp.loadH);
     XG_STATE_VAR(s, gp.loadPos);
     XG_STATE_VAR(s, gp.loadTotal);
-    size_t loaded = xgStateLen(s, "loadBuf", gp.loading ? (size_t)gp.loadPos : 0);
-    xgStateIo(s, "loadBuf", gp.loadBuf, loaded <= sizeof(gp.loadBuf) / 2 ? loaded * 2 : 0);
+    /* What a command's bits can say: a corner of the drawing area, the drawing offset, a line's end and its colour, a
+     * transfer's place and size (loadBuf has room for the last word's second half). */
+    XG_STATE_RANGE(s, gp.clipX0, 0, VRAM_W - 1);
+    XG_STATE_RANGE(s, gp.clipY0, 0, VRAM_H - 1);
+    XG_STATE_RANGE(s, gp.clipX1, 0, VRAM_W - 1);
+    XG_STATE_RANGE(s, gp.clipY1, 0, VRAM_H - 1);
+    XG_STATE_RANGE(s, gp.offX, -1024, 1023);
+    XG_STATE_RANGE(s, gp.offY, -1024, 1023);
+    XG_STATE_RANGE(s, gp.count, 0, 15);
+    XG_STATE_RANGE(s, gp.needed, 0, 16);
+    XG_STATE_RANGE(s, gp.polyPrev.x, -1024, 1023);
+    XG_STATE_RANGE(s, gp.polyPrev.y, -1024, 1023);
+    XG_STATE_RANGE(s, gp.polyPrev.r, 0, 255);
+    XG_STATE_RANGE(s, gp.polyPrev.g, 0, 255);
+    XG_STATE_RANGE(s, gp.polyPrev.b, 0, 255);
+    XG_STATE_RANGE(s, gp.loadX, 0, VRAM_W - 1);
+    XG_STATE_RANGE(s, gp.loadY, 0, VRAM_H - 1);
+    XG_STATE_RANGE(s, gp.loadW, gp.loading != 0, VRAM_W);
+    XG_STATE_RANGE(s, gp.loadH, gp.loading != 0, VRAM_H);
+    XG_STATE_RANGE(s, gp.loadPos, 0, VRAM_W * VRAM_H);
+    XG_STATE_RANGE(s, gp.loadTotal, 0, VRAM_W * VRAM_H);
+    size_t loaded = xgStateLenMost(s, "loadBuf", gp.loading ? (size_t)gp.loadPos : 0, VRAM_W * VRAM_H);
+    xgStateIo(s, "loadBuf", gp.loadBuf, loaded * 2);
     XG_STATE_VAR(s, gp.tex);
     XG_STATE_VAR(s, gp.texKey);
     XG_STATE_VAR(s, gp.clut);
@@ -4914,11 +4950,9 @@ void gp0StateIo(XgState* s) {
     XG_STATE_VAR(s, cacheTiles);
     XG_STATE_VAR(s, cacheMaybeStale);
     XG_STATE_VAR(s, cacheMaybeStaleCount);
+    XG_STATE_RANGE(s, cacheMaybeStaleCount, 0, 256);
     /* The texture-cache walks still owed, as they are. */
-    size_t owed = xgStateLen(s, "cachePendUsed", (size_t)cachePendUsed);
-    if (owed > CACHE_PEND_INTS) {
-        owed = 0;
-    }
+    size_t owed = xgStateLenMost(s, "cachePendUsed", (size_t)cachePendUsed, CACHE_PEND_INTS);
     if (xgStateLoading(s) && owed > 0 && cachePend == NULL &&
         (cachePend = malloc(CACHE_PEND_INTS * sizeof(int32_t))) == NULL) {
         fprintf(stderr, "gp0: out of memory\n");
@@ -4928,5 +4962,9 @@ void gp0StateIo(XgState* s) {
     if (xgStateLoading(s)) {
         cachePendUsed = (int)owed;
         batchClear(0);
+    }
+    if (!XG_STATE_LEFT(s) && !cachePendSound(cachePendUsed)) {
+        xgStateStrange("cachePend");
+        cachePendUsed = 0;
     }
 }

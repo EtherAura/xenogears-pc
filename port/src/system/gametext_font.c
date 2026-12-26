@@ -143,9 +143,18 @@ const u16* pcGameTextGlyph(const u8* s, u16* width) {
 }
 
 void gametextFontStateIo(XgState* s) {
-    size_t count = xgStateLen(s, "count", glyphSnapshotCount);
-    if (count > SNAPSHOT_GLYPHS) count = 0;
+    size_t count = xgStateLenMost(s, "count", glyphSnapshotCount, SNAPSHOT_GLYPHS);
     xgStateIo(s, "glyphs", glyphSnapshots, count * sizeof(glyphSnapshots[0]));
+    if (!XG_STATE_LEFT(s)) {
+        /* The printer moves its cursor, 16 bits, by the width: bankCode's 2 or 3. */
+        int strange = 0;
+        for (size_t i = 0; i < count; i++) {
+            if (glyphSnapshots[i].width == 2 || glyphSnapshots[i].width == 3) continue;
+            glyphSnapshots[i].width = 2;
+            strange = 1;
+        }
+        if (strange) xgStateStrange("glyphs");
+    }
     if (xgStateLoading(s)) {
         glyphSnapshotCount = (uint32_t)count;
         memset(glyphSnapshotHash, 0, sizeof(glyphSnapshotHash));

@@ -191,6 +191,9 @@ int stateFileImageBody(const StateFileImage* f, int exact, StateHeader* h, uint8
 int stateFileImageStored(const StateFileImage* f, StateHeader* h, uint8_t** body, char* why, size_t whySize);
 /* Its trailer, as stateFileReadPortable gives it. */
 int stateFileImagePortable(const StateFileImage* f, StatePortable* out, char* why, size_t whySize);
+/* Its trailer's fixed header alone (schemaHash and safePoint, without unpacking its strings). */
+int stateFileImagePortableHeader(const StateFileImage* f, uint64_t* schemaHash, int32_t* safePoint, char* why,
+                                 size_t whySize);
 void stateFileImageFree(StateFileImage* f);
 /* Whether the file at path carries this installation's MAC (it is read whole). */
 int stateFileTrusted(const char* path);
@@ -207,6 +210,10 @@ int stateFileReadExact(const char* path, StateHeader* exact, uint8_t** body, cha
 /* A state's trailer, sorted, into *out (statePortableFree); 0 with why when
  * the file has none (no STATE_FLAG_PORTABLE) or it is damaged. */
 int stateFileReadPortable(const char* path, StatePortable* out, char* why, size_t whySize);
+/* The trailer's fixed header alone (schemaHash and safePoint, without unpacking its strings);
+ * 0 with why when the file has none or its header is damaged. */
+int stateFileReadPortableHeader(const char* path, uint64_t* schemaHash, int32_t* safePoint, char* why,
+                                size_t whySize);
 /* Reads a state's header (and its thumbnail, malloc'd, when thumb is not
  * NULL); 0 if it is no state file. */
 int stateFileReadHeader(const char* path, StateHeader* h, uint8_t** thumb);
@@ -218,6 +225,9 @@ int stateFileRead(const char* path, StateHeader* h, uint8_t** body, char* why, s
 /* The same with the body as the file holds it (a wide snapshot's older chunks left in, the
  * header's size and hash the file's): what a save writes again as it was. */
 int stateFileReadStored(const char* path, StateHeader* h, uint8_t** body, char* why, size_t whySize);
+/* Checks that a state file's stored body unpacks cleanly and matches its header hash,
+ * streaming one block at a time (at most 2 * STATE_PACK_BLOCK bytes allocated). 0 with why. */
+int stateFileCheckStored(const char* path, char* why, size_t whySize);
 
 /* The slots' folder (XG_STATE_DIR, else beside settings.ini: states/<US|JP>),
  * created on first use; NULL with XG_SETTINGS=none and no XG_STATE_DIR. NULL
@@ -236,6 +246,7 @@ int stateSlotPath(int slot, char* out, size_t size);
  * stateSchemaLoad reads it too. 0 without a slots' folder, or when the name
  * does not fit out's size (out is then not to be used). */
 int stateSchemaFilePath(uint64_t hash, char* out, size_t size);
+#define STATE_SCHEMA_MOST (1u << 26) /* the longest JSON of a schema (json.h JSON_MAX_TEXT) */
 /* Writes it atomically (a .tmp flushed and renamed over path, the folder made), with this
  * installation's MAC beside it (<path>.mac: older builds read the schema file as before). 0 with
  * why, a path longer than 1099 bytes included. */

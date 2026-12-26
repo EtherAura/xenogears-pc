@@ -82,6 +82,9 @@ enum { LOADS_NOT, LOADS_RAW, LOADS_CONVERTED };
  * carries this installation's MAC (statefile.h): a raw state is the game's memory and stack as they
  * were, as trusted as a program, so the raw path takes no other (xg-89ft.5). */
 int stateUsable(const StateHeader* h, const uint8_t* body, const char* path, int trusted, char* why, size_t size);
+/* The same with an already-read StateFileImage (serveLoad: reads the file once). */
+int stateUsableImage(const StateHeader* h, const uint8_t* body, const StateFileImage* file, const char* path,
+                     int trusted, char* why, size_t size);
 /* The last LOADS_NOT's reason in a few words, marked N_() (a notice's second line). */
 const char* stateUsableRefusal(void);
 /* The same for a state's file that could not be read (why: statefile.h's). */

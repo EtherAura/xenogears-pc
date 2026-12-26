@@ -150,6 +150,7 @@ XG_GRADLE                         tool      path   build_android.sh: the Gradle 
 XG_HEADLESS                       developer flag   no window, no dialogs and no gamepads (tests and tools)
 XG_HIRES_STATS                    developer flag   with XG_GPU_TIMING, report submitted triangles, shared pairs and native sampling for each hi-res pass
 XG_HOST_STEP                      developer flag   records the host's display grid on the stepped clock (presentation dumps)
+XG_HTTP_LOCAL                     test      flag   requests to http://127.0.0.1 allowed (system/http.c): a test's own server
 XG_INVARIANT_LOG                  developer path   the game state's invariants written to this file (tools/engine_diff.py)
 XG_L10N_MISSING                   developer path   the menu's strings with no translation appended to this file
 XG_LANG_DIR                       player    path   the menu's player catalogs from this folder instead of <save folder>/lang
@@ -209,6 +210,9 @@ XG_REDUX_TOKEN                    tool      text   redux.py: the session token i
 XG_RELEASE_CACHE                  tool      path   state_corpus.py: the release tarballs' cache
 XG_RELEASE_FILE                   developer path   the release file, instead of the one beside the executable (none: none)
 XG_RELEASE_PICK                   handoff   text   the launcher or a restart: the release to start (us, jp) in an executable carrying both (XG_BOTH_RELEASES)
+XG_RETAIL_DUMP                    developer path   the game's memory as the PlayStation lays it out, once: <vblank>:<file>, 2 MB, and <file>.mask for the bytes answered (tools/retail_watch.py)
+XG_RETAIL_LIST                    developer path   the PlayStation addresses XG_RETAIL_LOG writes ("<hex address> <size> <name>" a line; tools/retail_watch.py plan)
+XG_RETAIL_LOG                     developer path   the values at those addresses at every vblank (tools/retail_watch.py)
 XG_REWIND_AT                      developer text   <vblank>:<captures>[,...]: rewind that many captures at that vblank
 XG_REWIND_HOLD                    developer text   <vblank>:<frames>: hold the rewind input from that vblank
 XG_REWIND_LOG                     developer flag   rewind's captures and steps logged

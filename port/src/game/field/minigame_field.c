@@ -873,6 +873,10 @@ static void openWindow(s32 chars, s32 lines, s32 y) {
     s32 x = (SCREEN_W - (units * 4 + 0x10)) / 2;
 
     window = allocateDialogWindow();
+    if (window < 0 || window >= 4) {
+        window = 0;
+        return;
+    }
     gDialogWindows[window].m40C_flags = 1;
     /* placed (mode 3), by the field's first actor, with no portrait (2) and never closed for its speaker (1) */
     createDialogWindow(x, y + 8, 0, window, units, lines, 0, 0, 3, 3, 0);
@@ -949,21 +953,31 @@ static s32 openScore(void) {
 
 static void closeNotice(void) {
     if (notice) {
-        releaseDialogWindow(window);
+        if (window >= 0 && window < 4) {
+            releaseDialogWindow(window);
+        }
         notice = 0;
     }
 }
 
 /* The port's window is open and its last text printed: a new text may go in. */
 static s32 printed(void) {
+    if (window < 0 || window >= 4) {
+        return 0;
+    }
     return gDialogWindows[window].m408_openAnimationCounter == 0 && (gDialogWindows[window].m18_text.m10_flags & 8) != 0;
 }
 
 /* The port's window with `text` as it is now, at once (the story above). */
 static void printAgain(void) {
-    DialogWindow18* p = &gDialogWindows[window].m18_text;
+    DialogWindow18* p;
     OTag scratch = 0; /* the steps' sprites go here; the frame's draw links them again */
     s32 i;
+
+    if (window < 0 || window >= 4) {
+        return;
+    }
+    p = &gDialogWindows[window].m18_text;
 
     resetDialogWindow18(p);
     if (p->m82_queueCount == 0) {
@@ -1213,6 +1227,10 @@ static s32 cardsCom(void) {
         cardsComFrames = 0;
     }
     if (cardsComDoes == 1) {
+        if (cardsComPlace < 0 || cardsComPlace >= 4) {
+            cardsComDoes = 0;
+            return 0;
+        }
         d = cardX[cardsComPlace] - x;
         if (d > CARDS_COM_NEAR || d < -CARDS_COM_NEAR || getVariable(CARDS_STOOD_AT) != 6 + cardsComPlace) {
             if (++cardsComFrames > CARDS_COM_LOST) {
@@ -1379,7 +1397,7 @@ static void rpsThrowTick(sFieldScriptEntity* husband) {
     } else if (two && rpsPick[0] >= 0) {
         setVar(RPS_THROW, (rpsPick[0] + 1) % 3);
     }
-    if (notice) {
+    if (notice && window >= 0 && window < 4) {
         gDialogWindows[window].m40A_waitIconDelay = 0x40; /* (no press closes this window: no wait icon) */
         if (rpsShown != ((rpsPick[0] >= 0) | (rpsPick[1] >= 0) << 1) && printed()) {
             buildThrowText();
@@ -1418,7 +1436,9 @@ static void rpsTick(void) {
         return;
     }
     if (rps == 2) {
-        gDialogWindows[window].m40A_waitIconDelay = 0x40; /* (no press closes this window: no wait icon) */
+        if (window >= 0 && window < 4) {
+            gDialogWindows[window].m40A_waitIconDelay = 0x40;
+        } /* (no press closes this window: no wait icon) */
         if (--rpsFrames <= 0) {
             closeNotice();
             rps = 0;
@@ -1532,6 +1552,7 @@ static void metroTurns(sFieldScriptEntity* bank, const s32* confirm) {
     s32 choice = matchChoice(); /* the bank's question */
     s32 i;
 
+    metroTurn = metroTurn != 0;
     if (choice < 0) {
         return;
     }
@@ -1554,16 +1575,16 @@ static void metroTurns(sFieldScriptEntity* bank, const s32* confirm) {
         openTurn(metroNext < 2 ? metroNext : -1);
         return;
     }
-    if (++metroAsks <= METRO_ASK_FRAMES || !(metroNext < 2 ? confirm[metroNext] : confirm[0] | confirm[1])) {
+    if (++metroAsks <= METRO_ASK_FRAMES || !(metroNext >= 0 && metroNext < 2 ? confirm[metroNext] : confirm[0] | confirm[1])) {
         return;
     }
     /* the answer, as a confirm on its line gives it (addDialogWindowsToOT) */
-    bank->m81_selectedMultichoiceLine = metroNext < 2 ? METRO_ONCE_MORE : METRO_ASKS;
+    bank->m81_selectedMultichoiceLine = metroNext >= 0 && metroNext < 2 ? METRO_ONCE_MORE : METRO_ASKS;
     gDialogWindows[choice].m37C_cursor.m0_state = -1;
     addDialogWindowsToOTSub1(&gDialogWindows[choice].m18_text);
     closeNotice();
     padButtonForDialogs &= ~PAD_CONFIRM; /* (the press is used) */
-    if (metroNext < 2 && metroNext != metroTurn) {
+    if (metroNext >= 0 && metroNext < 2 && metroNext != metroTurn) {
         metroTurn = metroNext;
         for (i = 0; i < 3; i++) {
             setVar(vars[i], metroKept[metroTurn][i]);
@@ -1649,6 +1670,7 @@ static void metronomeTick(void) {
     g_padButtonForField &= ~(PAD_MENU | PAD_MAP);
     if (two) {
         /* the confirm is the player's whose turn it is: the stop, and the pages of what the bank says to it */
+        metroTurn = metroTurn != 0;
         confirm[0] = padButtonForDialogs & PAD_CONFIRM;
         confirm[1] = padButtonForDialogs2 & PAD_CONFIRM;
         padButtonForDialogs = (padButtonForDialogs & ~PAD_CONFIRM) | confirm[metroTurn];
@@ -1888,7 +1910,7 @@ void pcMinigameScriptRun(int actor, int runs) {
     s32 at;
     s32 i;
 
-    if (cardsNear > 0 && actor == cardsNear && pcMinigameMatch(NULL) == MINIGAME_CARDS) {
+    if (cardsNear > 0 && cardsNear < g_totalActors && actor == cardsNear && pcMinigameMatch(NULL) == MINIGAME_CARDS) {
         /* A card player's look on the leader's actor (the story above). */
         e = fieldSceneState.m290_actorArray[actor].m4C_scriptEntity;
         if (runs) {
@@ -1953,6 +1975,7 @@ void pcMinigameScriptRun(int actor, int runs) {
     }
     held = getVariable(BALLOONS_HELD) & 0xFFFF;
     returned = getVariable(BALLOONS_RETURNED) & 0xFFFF;
+    fairSwapped = fairSwapped != 0;
     if (held != fairHolding[fairSwapped]) {
         if (held != 0) {
             pcArenaLog("minigame: player %d caught balloon %d, at vblank %u", fairSwapped + 1, held, hwVSyncCount());
@@ -2121,6 +2144,9 @@ static s32 fairComChooses(s32 side, s32 best, s32 level) {
     sFieldScriptEntity* e;
     s32 was = fairComFor[side];
 
+    if (fairComLeft[side] < 0 || fairComLeft[side] >= g_totalActors) {
+        fairComLeft[side] = 0;
+    }
     if (fairComLeft[side] != 0 &&
         (fieldSceneState.m290_actorArray[fairComLeft[side]].m4C_scriptEntity->m0_fieldScriptFlags & 1)) {
         fairComLeft[side] = 0; /* the one it gave up is gone: its next flight is another matter */
@@ -2135,7 +2161,7 @@ static s32 fairComChooses(s32 side, s32 best, s32 level) {
     }
     fairComFor[side] = best;
     fairComFrames[side] = 0;
-    if (was != 0 && rests[level] != 0) {
+    if (was > 0 && was < g_totalActors && rests[level] != 0) {
         e = fieldSceneState.m290_actorArray[was].m4C_scriptEntity;
         if ((e->m0_fieldScriptFlags & 1) || isScriptAlreadyRunning(e, 2) == -1 || isScriptAlreadyRunning(e, 3) == -1) {
             fairComRest[side] = rests[level] + comDraw(rests[level] + 1);
@@ -2423,7 +2449,7 @@ static s32 balloonsCom(s32 side) {
         fairComRest[side] = level == 2 ? 0 : level == 1 ? 6 + comDraw(7) : 20 + comDraw(21);
         return held;
     }
-    if (++fairComFrames[side] > FAIR_COM_LOST) {
+    if (fairComChild[side] <= 0 || fairComChild[side] >= g_totalActors || ++fairComFrames[side] > FAIR_COM_LOST) {
         fairComChild[side] = own; /* not its balloon, or it has not come near: the right child now */
         fairComFrames[side] = 0;
     }
@@ -2613,7 +2639,7 @@ static void cardsNearStep(void) {
     s32 dx;
     s32 dz;
 
-    if (cardsNear <= 0 || cardsNearLogged == 2) {
+    if (cardsNear <= 0 || cardsNear >= g_totalActors || fieldSceneState.m290_actorArray == NULL || cardsNearLogged == 2) {
         return;
     }
     e = fieldSceneState.m290_actorArray[cardsNear].m4C_scriptEntity;
@@ -2727,7 +2753,9 @@ void pcMinigameFieldTick(void) {
         }
         over = 2;
     }
-    gDialogWindows[window].m40A_waitIconDelay = 0x40; /* the wait icon's delay never runs out: no press closes this window */
+    if (window >= 0 && window < 4) {
+        gDialogWindows[window].m40A_waitIconDelay = 0x40; /* the wait icon's delay never runs out: no press closes this window */
+    }
     promptUpdate();
     d = pcArenaPromptStep(&sound); /* (the field's own choices make no sound either) */
     if (d == PC_PROMPT_REMATCH) {

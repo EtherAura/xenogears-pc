@@ -952,7 +952,7 @@ void pcBattleEnemyInfo(void) {
     /* Rendered text is kept from frame to frame only while the window is
      * drawn every frame: after a gap (hidden, another battle: its names are
      * other strings at the same index) everything is rendered again. */
-    if (g_playTimeInVsync - lastDrawn > 4 || g_playTimeInVsync < lastDrawn) {
+    if ((u32)g_playTimeInVsync - (u32)lastDrawn > 4 || g_playTimeInVsync < lastDrawn) {
         for (i = 0; i < BATTLE_SLOTS; i++) {
             texts[i].nameId = NO_NAME;
             texts[i].statusCount = 0;
@@ -987,7 +987,7 @@ void pcBattleEnemyInfo(void) {
         r = &rows[count++];
         r->slot = (u8)slot;
         nameId = versus ? (u8)pcVersusInfoName(slot) : battleMonsterMapping[slot];
-        if (t->nameId != nameId) {
+        if (t->nameId != nameId || t->nameWidth < 0 || t->nameWidth > STRIDE * 4) {
             t->nameId = nameId;
             u8* name = (pcArenaRosterMixed() ? slot >= pcArenaRosterFirstEnemy() : pcArenaRosterEnemyTeams())
                            ? pcVersusEnemyText(slot, -1)
@@ -996,7 +996,8 @@ void pcBattleEnemyInfo(void) {
         }
         n = collectStatuses(e, ids);
         for (j = 0; j < n; j++) {
-            if (j >= t->statusCount || t->statusIds[j] != ids[j]) {
+            if (j >= t->statusCount || t->statusIds[j] != ids[j] || t->statusWidth[j] < 0 ||
+                t->statusWidth[j] > STRIDE * 4) {
                 t->statusIds[j] = ids[j];
                 t->statusWidth[j] = renderLine(getDialogParamPointer(battleAttackNameStrings, ids[j]), t->statusImage[j]);
             }
@@ -1021,7 +1022,7 @@ void pcBattleEnemyInfo(void) {
     if (count == 0) {
         return;
     }
-    if (epLines != 0 && epWidth < 0) {
+    if (epLines != 0 && (epWidth < 0 || epWidth > STRIDE * 4)) {
         u8 word[VERSUS_LABEL];
         pcVersusWord(word, "EP");
         epWidth = renderLine(word, epImage);

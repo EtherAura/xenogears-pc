@@ -54,23 +54,23 @@ const char* stateUnreadable(const char* why) {
 }
 
 /* A state that does not load as it is: LOADS_CONVERTED, or LOADS_NOT with why. */
-static int conversion(const StateHeader* h, const char* path, char* why, size_t size) {
-    if (statePortableCanLoad(h, path, why, size)) {
+static int conversion(const StateHeader* h, const StateFileImage* file, const char* path, char* why, size_t size) {
+    if (statePortableCanLoad(h, file, path, why, size)) {
         return LOADS_CONVERTED;
     }
     if (h->flags & STATE_FLAG_PORTABLE) {
-        StatePortable trailer;
         char err[100];
-        if (stateFileReadPortable(path, &trailer, err, sizeof err)) {
-            statePortableFree(&trailer);
-        } else {
+        int ok = file != NULL ? stateFileImagePortableHeader(file, NULL, NULL, err, sizeof err)
+                              : stateFileReadPortableHeader(path, NULL, NULL, err, sizeof err);
+        if (!ok) {
             refusal = stateUnreadable(err); /* (its trailer damaged: no version converts it) */
         }
     }
     return LOADS_NOT;
 }
 
-int stateUsable(const StateHeader* h, const uint8_t* body, const char* path, int trusted, char* why, size_t size) {
+int stateUsableImage(const StateHeader* h, const uint8_t* body, const StateFileImage* file, const char* path,
+                     int trusted, char* why, size_t size) {
     refusal = NULL;
     otherVersionOnly = 0;
     if (h->engine != (uint32_t)engineThis()) {
@@ -101,7 +101,7 @@ int stateUsable(const StateHeader* h, const uint8_t* body, const char* path, int
         }
     }
     if (memcmp(h->buildId, stateBuildId(), 16) != 0) {
-        int how = conversion(h, path, why, size);
+        int how = conversion(h, file, path, why, size);
         /* Without a trailer no version ever converts it. What else refuses it may pass (its version's schema
          * put back in the save folder, this build's own there again). */
         otherVersionOnly = how == LOADS_NOT && !(h->flags & STATE_FLAG_PORTABLE) && !stateThisVersions(h);
@@ -115,7 +115,7 @@ int stateUsable(const StateHeader* h, const uint8_t* body, const char* path, int
                      "during a movie, a prompt or a card access");
             return LOADS_NOT;
         }
-        return conversion(h, path, why, size);
+        return conversion(h, file, path, why, size);
     }
     if (body != NULL) {
         char fit[300];
@@ -125,4 +125,8 @@ int stateUsable(const StateHeader* h, const uint8_t* body, const char* path, int
         }
     }
     return LOADS_RAW;
+}
+
+int stateUsable(const StateHeader* h, const uint8_t* body, const char* path, int trusted, char* why, size_t size) {
+    return stateUsableImage(h, body, NULL, path, trusted, why, size);
 }

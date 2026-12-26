@@ -129,6 +129,8 @@ static int listFolder(FileList* l, const char* folder) {
     return ok;
 }
 
+static int localOnly(const char* name);
+
 /* Every name but a folder's goes into the list, one that SDL_GetPathInfo fails for too: backupWrite finds out
  * whether it can be read. The names are made from l->folder: dirname ends in '\\' on Windows, and backupRead
  * refuses that in a name. */
@@ -149,6 +151,10 @@ static SDL_EnumerationResult SDLCALL listOne(void* user, const char* dirname, co
     if (info.type != SDL_PATHTYPE_FILE && l->folder[0] == '\0' && strcmp(fname, "cache") == 0) {
         /* The save folder's cache/ is what the program can make again (the Vulkan pipelines' cache,
          * gpu/vk_pipelinecache.c: megabytes that only this device and driver can use): not a save. */
+        SDL_free(name);
+    } else if (localOnly(name)) {
+        /* Local trust anchors (state.key, devices, states-own, pending-load*, *.mac) and temporary write
+         * files (*.tmp, *.new) belong to this installation alone: never exported in a backup. */
         SDL_free(name);
     } else if (info.type == SDL_PATHTYPE_DIRECTORY) {
         char* folder = join(name, "/");
@@ -365,13 +371,42 @@ int backupWrite(const char* dir, const char* zip, int* files, char* why, size_t 
 
 /* ---- reading ----------------------------------------------------------------------- */
 
-/* A name that stays inside the save folder. */
+/* Local trust anchors and temporary files that belong only to this installation: excluded from exports and
+ * skipped on restore (case-insensitive for Windows and macOS; trailing dots/spaces stripped for Windows). */
+static int localOnly(const char* name) {
+    for (const char* p = name; *p != '\0';) {
+        const char* slash = strchr(p, '/');
+        size_t n = slash != NULL ? (size_t)(slash - p) : strlen(p);
+        while (n > 0 && (p[n - 1] == '.' || p[n - 1] == ' ')) {
+            n--;
+        }
+        if ((n == 9 && SDL_strncasecmp(p, "state.key", 9) == 0) ||
+            (n == 7 && SDL_strncasecmp(p, "devices", 7) == 0) ||
+            (n == 10 && SDL_strncasecmp(p, "states-own", 10) == 0) ||
+            (n >= 12 && SDL_strncasecmp(p, "pending-load", 12) == 0)) {
+            return 1;
+        }
+        if (slash == NULL) {
+            if ((n >= 4 && SDL_strncasecmp(p + n - 4, ".mac", 4) == 0) ||
+                (n >= 4 && SDL_strncasecmp(p + n - 4, ".tmp", 4) == 0) ||
+                (n >= 4 && SDL_strncasecmp(p + n - 4, ".new", 4) == 0)) {
+                return 1;
+            }
+            break;
+        }
+        p = slash + 1;
+    }
+    return 0;
+}
+
+/* A name that stays inside the save folder (also rejecting trailing dots/spaces Windows strips on rename). */
 static int safeName(const char* name) {
     if (name[0] == '\0' || name[0] == '/' || strchr(name, '\\') != NULL || strchr(name, ':') != NULL) return 0;
     for (const char* p = name; *p != '\0';) {
         const char* slash = strchr(p, '/');
         size_t n = slash != NULL ? (size_t)(slash - p) : strlen(p);
-        if (n == 0 || (n == 2 && p[0] == '.' && p[1] == '.') || (n == 1 && p[0] == '.')) return 0;
+        if (n == 0 || (n == 2 && p[0] == '.' && p[1] == '.') || (n == 1 && p[0] == '.') ||
+            p[n - 1] == '.' || p[n - 1] == ' ') return 0;
         p += n + (slash != NULL);
     }
     return name[strlen(name) - 1] != '/';
@@ -519,7 +554,7 @@ int backupRead(const char* zip, const char* dir, int* files, char* why, size_t s
                 ok = 0;
                 break;
             }
-            if (pass == 1) {
+            if (pass == 1 && !localOnly(name)) {
                 char path[4096], temp[4100];
                 entryPaths(dir, c, path, temp);
                 char* slash = strrchr(path, '/');

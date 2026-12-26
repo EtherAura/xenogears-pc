@@ -363,7 +363,19 @@ int spuRunHeadphones(int16_t* out, uint32_t frames, SpuHeadphones* h, int enable
     return raised;
 }
 
-/* Save states (system/savestate.h): RAM, voices, reverb, the clock. */
+/* Save states (system/savestate.h): RAM, voices, reverb, the clock. The addresses are masked where they are used; what
+ * is held here is an index as it stands (a voice's place in its block, the capture buffers') or a level, 16 bits, that
+ * the mix multiplies by another. */
 void spuCoreStateIo(XgState* s) {
     XG_STATE_VAR(s, spu);
+    for (int i = 0; i < 24; i++) {
+        XG_STATE_RANGE(s, spu.voices[i].counter, 0, (SPU_BLOCK_SAMPLES << 12) - 1);
+        XG_STATE_RANGE(s, spu.voices[i].level, -0x8000, 0x7FFF);
+        XG_STATE_RANGE(s, spu.voices[i].volume[0].level, -0x8000, 0x7FFF);
+        XG_STATE_RANGE(s, spu.voices[i].volume[1].level, -0x8000, 0x7FFF);
+    }
+    XG_STATE_RANGE(s, spu.mainVolume[0].level, -0x8000, 0x7FFF);
+    XG_STATE_RANGE(s, spu.mainVolume[1].level, -0x8000, 0x7FFF);
+    XG_STATE_RANGE(s, spu.captureIndex, 0, 0x1FF);
+    XG_STATE_RANGE(s, spu.noiseTimer, 0, 0x20000);
 }

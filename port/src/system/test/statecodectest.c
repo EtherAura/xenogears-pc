@@ -613,6 +613,20 @@ int main(void) {
     /* This value pins the on-disk checksum format. Changing it breaks existing save bodies. */
     check(stateHash(bytes, 41, seed) == 0x245ab6bd1de25dd5ull,
           "hash: fixed 41-byte vector gives the pinned value");
+    /* Streaming StateHasher must equal one-shot stateHash across arbitrary chunk splits. */
+    for (size_t len = 0; len <= 100; len++) {
+        uint64_t want = stateHash(mem, len, seed);
+        static const size_t steps[] = {1, 3, 7, 15, 31, 32, 33, 64};
+        for (size_t s = 0; s < sizeof steps / sizeof steps[0]; s++) {
+            StateHasher hs;
+            stateHashBegin(&hs, seed);
+            for (size_t off = 0; off < len; off += steps[s]) {
+                size_t take = len - off < steps[s] ? len - off : steps[s];
+                stateHashUpdate(&hs, mem + off, take);
+            }
+            check(stateHashFinish(&hs) == want, "streaming StateHasher matches one-shot stateHash");
+        }
+    }
     free(mem);
     if (failures == 0) {
         printf("statecodectest: all checks passed\n");

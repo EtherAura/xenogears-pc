@@ -11,6 +11,9 @@
 #include <string.h>
 
 #define MAX_DEPTH 256
+/* Room for several times the largest schema (9 MB, 640,000 values), and no more memory than that needs (the text:
+ * JSON_MAX_TEXT). */
+#define MAX_NODES (1 << 22)
 
 typedef struct {
     int32_t next;  /* the node after this one and everything under it */
@@ -50,6 +53,10 @@ static void fail(Parser* ps, const char* what) {
 
 static int32_t addNode(Parser* ps, int type, int32_t key, int32_t parent) {
     JsonDoc* d = ps->d;
+    if (d->count == MAX_NODES) {
+        fail(ps, "too many values");
+        return JSON_NONE;
+    }
     if (d->count == d->cap) {
         int32_t cap = d->cap ? d->cap * 2 : 4096;
         Node* n = realloc(d->nodes, (size_t)cap * sizeof *n);
@@ -351,7 +358,9 @@ JsonDoc* jsonParse(const char* text, size_t n, char* err, size_t errSize) {
         return NULL;
     }
     Parser ps = {text, text + n, text, d, err, errSize, 0};
-    if (reserve(&ps, 1)) {
+    if (n > JSON_MAX_TEXT) {
+        fail(&ps, "document too large");
+    } else if (reserve(&ps, 1)) {
         d->strings[0] = 0; /* offset 0: "" (no key) */
         d->used = 1;
     }

@@ -81,6 +81,7 @@ void spuSync(double now) { (void)now; }
 void regionalMovieEnd(void) {}
 void portClearModuleBss(const char* name) { (void)name; }
 void portResetModule(const char* name) { (void)name; }
+void memorySoftReset(void) {}
 void etcSoftReset(void) {}
 void apiSoftReset(void) {}
 void portStartPrepare(void) {}

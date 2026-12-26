@@ -50,6 +50,8 @@
 #include "pc_host.h"
 #include "env.h"
 
+/* retailmem.c: the game's memory by PS1 address, logged for the emulator comparisons (weak, like the GPU's). */
+extern void retailMemVBlank(uint32_t ended) __attribute__((weak));
 /* port/src/gpu: presents the display area at each vblank (weak: the GPU layer
  * may not be in the build). */
 extern void gpuVBlank(void) __attribute__((weak));
@@ -470,6 +472,23 @@ void hwEventHandler(HwEvent fn) {
     atomic_flag_clear_explicit(&handlerLock, memory_order_release);
 }
 
+/* The queue a min-heap again, whatever order its entries are in; one that is a heap already stays as it is. */
+static void heapify(void) {
+    for (int top = queueCount / 2 - 1; top >= 0; top--) { /* (Floyd's: sift each parent down) */
+        Pending p = queue[top];
+        int i = top;
+        for (;;) {
+            int child = i * 2 + 1;
+            if (child >= queueCount) break;
+            if (child + 1 < queueCount && before(&queue[child + 1], &queue[child])) child++;
+            if (!before(&queue[child], &p)) break;
+            queue[i] = queue[child];
+            i = child;
+        }
+        queue[i] = p;
+    }
+}
+
 /* A state's queue as loaded, without the entries of a function that is no handler (none, or any other function a
  * converted state named): the rest a min-heap again. How many were dropped. */
 static int dropStrangers(void) {
@@ -481,19 +500,7 @@ static int dropStrangers(void) {
     }
     int dropped = queueCount - kept;
     queueCount = kept;
-    for (int top = dropped ? kept / 2 - 1 : -1; top >= 0; top--) { /* (Floyd's: sift each parent down) */
-        Pending p = queue[top];
-        int i = top;
-        for (;;) {
-            int child = i * 2 + 1;
-            if (child >= kept) break;
-            if (child + 1 < kept && before(&queue[child + 1], &queue[child])) child++;
-            if (!before(&queue[child], &p)) break;
-            queue[i] = queue[child];
-            i = child;
-        }
-        queue[i] = p;
-    }
+    if (dropped) heapify();
     return dropped;
 }
 
@@ -825,6 +832,10 @@ void hwUnmaskInterrupts(void) {
 static void vblankInterrupt(void* arg) {
     double now = hwNow();
 
+    /* First of all: what the ending vblank left is what an emulator shows when its frame is over. */
+    if (retailMemVBlank != NULL) {
+        retailMemVBlank(vblankCount);
+    }
     vblankCount++;
     nextVBlank += hwVSyncPeriod();
     if (nextVBlank < now - MAX_BACKLOG * gameSpeed) {
@@ -1096,6 +1107,38 @@ void hwWorldRun(double seconds) {
 
 /* ---- save states (savestate.h) ---- */
 
+/* What a state may say of the time. The next vblank, a counter's tick, a device's answer all come within a few seconds
+ * of `now`: with one further off, or at a time that is no number, the game would wait for good, or work off hours of
+ * interrupts in one go. */
+#define STATE_NEAR 60.0    /* seconds */
+#define STATE_LATEST 1e9   /* (31 years of playing: a double still tells microseconds apart there) */
+#define STATE_EVENTS 65536 /* a game has a few dozen queued */
+
+/* A state's queue held to that, and to one vblank, at nextVBlank: with none no wait in the game ever ends, and every
+ * other one would go on queueing its next. Whether the one is there. */
+static int holdQueue(double now) {
+    int kept = 0, blank = 0, strange = 0;
+    for (int i = 0; i < queueCount; i++) {
+        Pending p = queue[i];
+        if (!(fabs(p.at - now) <= STATE_NEAR)) { /* (not a number: neither) */
+            p.at = now;
+            strange = 1;
+        }
+        if (p.fn == vblankInterrupt) {
+            if (blank || p.at != nextVBlank) {
+                strange = 1;
+                continue;
+            }
+            blank = 1;
+        }
+        queue[kept++] = p;
+    }
+    queueCount = kept;
+    heapify(); /* (a queue saved here is one already: nothing moves) */
+    if (strange || !blank) xgStateStrange("queue");
+    return blank;
+}
+
 /* The machine's time and pending interrupts. The queue's entries are saved
  * (their functions are code and their arguments integers or pointers into
  * statics, the same in every run of a build) and loaded into the live array,
@@ -1104,22 +1147,35 @@ void hwWorldRun(double seconds) {
  * clock loads with either. */
 void hwStateIo(XgState* s) {
     double now = hwNow();
+    int blank = 1; /* the queue has the vblank */
     XG_STATE_VAR(s, now);
+    XG_STATE_REAL(s, now, 0, STATE_LATEST);
     XG_STATE_VAR(s, clockDeferred); /* (hwClockDefer: a park in the 60 Hz world map's frame between owes the tick's) */
+    XG_STATE_REAL(s, clockDeferred, 0, STATE_NEAR);
     XG_STATE_VAR(s, vblankCount);
     XG_STATE_VAR(s, nextVBlank);
+    XG_STATE_REAL(s, nextVBlank, now - STATE_NEAR, now + 1); /* (never more than a frame ahead) */
     XG_STATE_VAR(s, palVideo);
     XG_STATE_VAR(s, interlacedVideo);
     XG_STATE_VAR(s, dotClocks);
+    XG_STATE_RANGE(s, dotClocks, 4, 10); /* (the 640 and the 256 pixel mode's) */
+    /* The game parks between two frames, no interrupt running and none masked. A state that says otherwise would leave
+     * it without another vblank, and without another park to load a state at. (A program without that park may well
+     * save a masked machine.) */
     XG_STATE_VAR(s, maskDepth);
+    XG_STATE_RANGE(s, maskDepth, 0, stateVBlankPoint == NULL);
     XG_STATE_VAR(s, delivering);
+    XG_STATE_RANGE(s, delivering, 0, 0);
     XG_STATE_VAR(s, deliveringFrame);
     XG_STATE_VAR(s, gameSpeed); /* (battle speed: the audio clock's anchor and rate) */
+    XG_STATE_RANGE(s, gameSpeed, 1, HW_GAME_SPEED_MAX);
     XG_STATE_VAR(s, audioBaseV);
+    XG_STATE_REAL(s, audioBaseV, 0, now + STATE_NEAR);
     XG_STATE_VAR(s, audioBaseA);
+    XG_STATE_REAL(s, audioBaseA, 0, now + STATE_NEAR);
     lockQueue();
     XG_STATE_VAR(s, queueSeq);
-    int count = (int)xgStateLen(s, "queueCount", (size_t)queueCount);
+    int count = (int)xgStateLenMost(s, "queueCount", (size_t)queueCount, STATE_EVENTS);
     if (xgStateLoading(s) && count > queueCap) {
         queueCap = count;
         queue = realloc(queue, (size_t)queueCap * sizeof(*queue));
@@ -1137,9 +1193,11 @@ void hwStateIo(XgState* s) {
         if (dropped) {
             fprintf(stderr, "hw: %d of the state's %d queued events name no event handler: dropped\n", dropped, count);
         }
+        if (!XG_STATE_LEFT(s)) blank = holdQueue(now);
         noteEarliest();
     }
     unlockQueue();
+    if (!blank) hwScheduleAt(nextVBlank, vblankInterrupt, NULL);
     if (xgStateLoading(s)) {
         if (gpuHostReset) gpuHostReset();
         if (stepClock) {

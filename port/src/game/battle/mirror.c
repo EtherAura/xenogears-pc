@@ -289,7 +289,9 @@ static u8 hudSavedIds[3];  /* hudIn: the party's boxes' visual ids, its layout *
 static u8 hudSavedLayout;
 
 const u8* pcVersusSavedPortrait(int entity, const u16** palette) {
-    int character = entity < 3 ? battleCharacters[entity] : mirrorChar[entity - 3];
+    int character;
+    if (entity < 0 || entity >= 6) return NULL;
+    character = entity < 3 ? battleCharacters[entity] : mirrorChar[entity - 3];
     if (character >= PORTRAITS) return NULL;
     const u8* tim = portraitFile + character * PORTRAIT_BYTES;
     *palette = (const u16*)(tim + 20);
@@ -314,7 +316,7 @@ static struct {
 static void swapBytes(u8* a, u8* b, s32 n);
 
 int pcVersusMirrorSlot(s32 entity) {
-    return mirrorOn && entity >= 3 && entity < 6 && mirrorChar[entity - 3] != 0x7F;
+    return mirrorOn && entity >= 3 && entity < 6 && mirrorChar[entity - 3] < 11;
 }
 
 int pcVersusGearPartSlot(int owner, int part) {
@@ -442,9 +444,10 @@ u32 pcVersusPartyHash(void) {
  * and the saved Gear kept when the match uses it. */
 static void partyRecordRows(void) {
     s32 k;
+    s32 n = p2Count <= 3 ? p2Count : 3;
     u8 c;
 
-    for (k = 0; k < p2Count; k++) {
+    for (k = 0; k < n; k++) {
         c = p2Record[PC_PARTY_MEMBERS + k];
         __builtin_memcpy(&p2Party[k], p2Record + PC_PARTY_CHARACTERS + k * sizeof(GameStateCharacter),
                          sizeof(p2Party[k]));
@@ -495,6 +498,7 @@ void pcVersusMirrorSetup(void) {
         if (r != NULL) {
             __builtin_memcpy(p2Record, r, sizeof(p2Record));
             p2Count = p2Record[PC_PARTY_COUNT];
+            if (p2Count > 3) p2Count = 3;
             p2Layout = p2Count ? p2Count - 1 : 0; /* none: mixed teams, player 2's side enemies only */
             partyOn = 1;
             partyRecordRows();
@@ -552,11 +556,12 @@ void pcVersusPartyFiles(u8** reloc) {
     u8* p;
     u32 n;
     s32 k;
+    s32 count = p2Count <= 3 ? p2Count : 3;
 
     if (!partyOn) {
         return;
     }
-    for (k = 0; k < p2Count; k++) {
+    for (k = 0; k < count; k++) {
         u8* footFile = reloc[p2Record[PC_PARTY_MEMBERS + k] + 5];
         n = *(u32*)footFile;
         p = mallocAndDecompress(footFile, 1);
@@ -584,7 +589,7 @@ static void swapRows(void) {
 
     for (k = 0; k < 3; k++) {
         c = mirrorChar[k];
-        if (c == 0x7F) {
+        if (c >= 11) {
             continue;
         }
         swapBytes((u8*)&gameState.m26C_party[c], (u8*)&p2Party[k], sizeof(p2Party[k]));
@@ -633,11 +638,15 @@ static void partyLogBilly(void) {
         }
     }
     if (p1 != NULL || p2 != NULL) {
+        s32 p2a = p2 != NULL && p2->m6F_equipment[0] >= 0x32 && p2->m6F_equipment[0] - 0x32 < (s32)sizeof(p2Ammo)
+                      ? p2Ammo[p2->m6F_equipment[0] - 0x32]
+                      : -1;
+        s32 p2b = p2 != NULL && p2->m6F_equipment[3] >= 0x32 && p2->m6F_equipment[3] - 0x32 < (s32)sizeof(p2Ammo)
+                      ? p2Ammo[p2->m6F_equipment[3] - 0x32]
+                      : -1;
         pcArenaLog("party vs party: Billy's rounds: P1 %d %d, P2 %d %d",
                    p1 != NULL ? gameStateAmmoByWeaponItem[p1->m6F_equipment[0]] : -1,
-                   p1 != NULL ? gameStateAmmoByWeaponItem[p1->m6F_equipment[3]] : -1,
-                   p2 != NULL ? p2Ammo[p2->m6F_equipment[0] - 0x32] : -1,
-                   p2 != NULL ? p2Ammo[p2->m6F_equipment[3] - 0x32] : -1);
+                   p1 != NULL ? gameStateAmmoByWeaponItem[p1->m6F_equipment[3]] : -1, p2a, p2b);
     }
 }
 
@@ -672,7 +681,7 @@ static void partyBuild(void) {
     for (k = 0; k < 3; k++) {
         c = mirrorChar[k];
         battleCharacters[k] = c;
-        if (c == 0x7F) {
+        if (c >= 11) {
             continue;
         }
         __builtin_memset(&battleEntities.m0_entities[k], 0, sizeof(sBattleEntity));
@@ -685,7 +694,7 @@ static void partyBuild(void) {
     initPartyBattleStats();
     for (k = 0; k < 3; k++) {
         c = mirrorChar[k];
-        if (c == 0x7F) {
+        if (c >= 11) {
             continue;
         }
         e = 3 + k;
@@ -755,7 +764,7 @@ static void buildNames(void) {
     for (k = 0; k < NAMES; k++) {
         *(u16*)(mirrorStrings + 4 + 2 * k) = (u16)at;
         c = k == 0 ? 0x7F : k < NAME_PARTY ? mirrorChar[k - 1] : battleCharacters[k - NAME_PARTY];
-        if (c == 0x7F) {
+        if (c >= 11) {
             mirrorStrings[at++] = 0;
             continue;
         }
@@ -924,7 +933,7 @@ void pcVersusMirrorSprites(void) {
     for (k = 0; k < 3; k++) {
         e = 3 + k;
         c = mirrorChar[k];
-        if (c == 0x7F) {
+        if (c >= 11) {
             continue;
         }
         /* The stage's jump paths are ready by the time the sprites load. */
@@ -997,7 +1006,7 @@ static void hudIn(void) {
             battleBssBlock.m4_visualEntities[k].m2_characterId = mirrorChar[k];
         }
         hudSavedLayout = battlePartyLayoutType;
-        battlePartyLayoutType = p2Layout;
+        battlePartyLayoutType = p2Layout < 3 ? p2Layout : 0;
     }
     hudPass = 1;
 }
@@ -1005,8 +1014,12 @@ static void hudIn(void) {
 static void hudOut(void) {
     s32 k;
 
-    battleVar0 = hudSaved0;
-    battleVar1 = hudSaved1;
+    if (hudSaved0 != NULL) {
+        battleVar0 = hudSaved0;
+    }
+    if (hudSaved1 != NULL) {
+        battleVar1 = hudSaved1;
+    }
     if (partyOn) {
         for (k = 0; k < 3; k++) {
             battleBssBlock.m4_visualEntities[k].m2_characterId = hudSavedIds[k];
@@ -1134,17 +1147,22 @@ static void scratchLoad(const HudScratch* s) {
  * 1 when player 2's is the bar to show (drawn here, the party's not), else
  * 0 (the party's drawn by the caller). */
 void pcVersusMirrorGearHud(int slot, int inGear) {
-    if (p2HudReady)
+    if (p2HudReady && slot >= 3 && slot < 6)
         p2Hud0.m835C_apFuelLabels[slot - 3].m1E1_barMode = inGear && mirrorChar[slot - 3] != 7 ? 2 : 1;
 }
 
 static void drawRosterTurnGauge(void) {
     int i;
+    int marks;
+    int odd;
     if (pcVersusPrivateSelection()) return;
     battleRenderPolyArray(battleVar0->m2E08_timeBars[3][0], battleVar1->m74_timeBarsLengths[3],
                           battleVar1->m84_timeBarsOddOrEven[3]);
-    for (i = 0; i < battleVar1->m97_apMarkCount; i++) {
-        AddPrim(D_800CCB04.m0_pCurrentBattleOT + 1, &battleVar0->m908_apMarks[battleVar1->m98_apMarksOddOrEven + i * 2]);
+    marks = battleVar1->m97_apMarkCount;
+    if (marks > 6) marks = 6;
+    odd = battleVar1->m98_apMarksOddOrEven & 1;
+    for (i = 0; i < marks; i++) {
+        AddPrim(D_800CCB04.m0_pCurrentBattleOT + 1, &battleVar0->m908_apMarks[odd + i * 2]);
     }
 }
 
@@ -1552,9 +1570,14 @@ int pcVersusMirrorTurn(u8 entity) {
     /* its portrait's highlight in player 2's bar, where battleTickMain puts
      * the party's (its pulse: pcVersusViewTick) */
     hudReady();
-    setXYWH(&p2Hud0.m63C8_portraitHighlight[D_800CCB04.m30_battleOddOrEven],
-            k * 0x60 + 0x10 + partyMemberSpritesOffset[(partyOn ? p2Layout : battlePartyLayoutType) * 3 + k], 8, 0x18,
-            0x18);
+    {
+        u8 layout = partyOn ? p2Layout : battlePartyLayoutType;
+        if (layout >= 3) {
+            layout = 0;
+        }
+        setXYWH(&p2Hud0.m63C8_portraitHighlight[D_800CCB04.m30_battleOddOrEven],
+                k * 0x60 + 0x10 + partyMemberSpritesOffset[layout * 3 + k], 8, 0x18, 0x18);
+    }
     p2Hud0.m6414_highlightOddOrEven = D_800CCB04.m30_battleOddOrEven;
     p2Hud0.m6415_drawHighlight = 1;
     int inGear = apConfigArray[entity].m1_gearState != 0;

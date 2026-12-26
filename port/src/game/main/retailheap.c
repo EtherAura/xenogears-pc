@@ -10,7 +10,7 @@
 #include "common.h"
 #include "pc_retail_heap.h"
 
-#define BLOCK_LIMIT 4096
+#define BLOCK_LIMIT PC_HEAP_BLOCK_LIMIT
 #define RETAIL_HEADER 8u
 #define RETAIL_END 0x801FC000u
 
@@ -31,6 +31,7 @@ static struct {
     const void* unknownPins[BLOCK_LIMIT];
     s32 unknownPinCount, allFreed;
 } retailHeap;
+static u32 mappingChanges; /* saved like the rest: who remembers a count forgets it after a load */
 
 void pcHeapUnsupported(void) {
     retailHeap.synced = 0;
@@ -49,6 +50,7 @@ void pcHeapInvalidate(void) {
     retailHeap.pending = PC_HEAP_UNKNOWN;
     retailHeap.unsupported = 0;
     retailHeap.unknownPinCount = retailHeap.allFreed = 0;
+    mappingChanges++;
     for (i = 0; i < BLOCK_LIMIT; i++) {
         retailHeap.mappings[i].native = 0;
     }
@@ -96,6 +98,7 @@ void pcHeapOwner(s32 owner) {
 
 static s32 blockAt(u32 address) {
     s32 i;
+    if (retailHeap.count < 2 || retailHeap.count > BLOCK_LIMIT) return -1;
     for (i = 0; i < retailHeap.count - 1; i++) {
         if (retailHeap.blocks[i].data == address) return i;
     }
@@ -112,6 +115,10 @@ static NativeMapping* mappingAt(const void* pointer) {
 
 static void merge(void) {
     s32 i = 0, j;
+    if (retailHeap.count < 2 || retailHeap.count > BLOCK_LIMIT) {
+        pcHeapUnsupported();
+        return;
+    }
     while (i < retailHeap.count - 1) {
         if (!retailHeap.blocks[i].owner && !retailHeap.blocks[i + 1].owner) {
             retailHeap.blocks[i].next = retailHeap.blocks[i + 1].next;
@@ -128,7 +135,7 @@ void pcHeapMerge(void) {
 
 static s32 insert(s32 i, RetailBlock block) {
     s32 j;
-    if (retailHeap.count == BLOCK_LIMIT) {
+    if (retailHeap.count < 0 || retailHeap.count >= BLOCK_LIMIT || i < 0 || i > retailHeap.count) {
         pcHeapUnsupported();
         return 0;
     }
@@ -144,7 +151,8 @@ static u32 allocateRetail(u32 size, s32 mode) {
     RetailBlock* b;
     RetailBlock after;
     if (!retailHeap.synced) return 0;
-    if (size > 0x7FFFFFFCu || retailHeap.owner < 2 || retailHeap.owner > 15 || mode < 0 || mode > 2) {
+    if (retailHeap.count < 2 || retailHeap.count > BLOCK_LIMIT ||
+        size > 0x7FFFFFFCu || retailHeap.owner < 2 || retailHeap.owner > 15 || mode < 0 || mode > 2) {
         pcHeapUnsupported();
         return 0;
     }
@@ -197,6 +205,7 @@ void pcHeapAllocated(void* pointer, s32 nativeSize, s32 retailSize, s32 mode) {
         /* Reuse without an observed free is an unsupported lifetime, rather
          * than permission to predict another retail allocation. */
         m->native = 0;
+        mappingChanges++;
         pcHeapUnsupported();
     }
     if (nativeSize < 0) { pcHeapUnsupported(); return; }
@@ -216,6 +225,7 @@ void pcHeapAllocated(void* pointer, s32 nativeSize, s32 retailSize, s32 mode) {
     for (i = 0; i < BLOCK_LIMIT; i++) {
         if (!retailHeap.mappings[i].native) {
             retailHeap.mappings[i] = (NativeMapping){ pointer, address, (u32)retailSize, nativeSize, 0 };
+            mappingChanges++;
             return;
         }
     }
@@ -226,6 +236,7 @@ void pcHeapFreed(void* pointer) {
     NativeMapping* m = mappingAt(pointer);
     s32 i;
     if (!m) return; /* no proven lifetime for this native block */
+    mappingChanges++;
     if (!m->address) { m->native = 0; return; }
     i = blockAt(m->address);
     if (i < 0 || retailHeap.blocks[i].pinned) pcHeapUnsupported();
@@ -238,6 +249,11 @@ void pcHeapPin(void* pointer, s32 pinned) {
     s32 i;
     retailHeap.allFreed = 0;
     if (!m) {
+        if (retailHeap.unknownPinCount < 0 || retailHeap.unknownPinCount > BLOCK_LIMIT) {
+            retailHeap.unknownPinCount = 0;
+            pcHeapUnsupported();
+            return;
+        }
         for (i = 0; i < retailHeap.unknownPinCount; i++) if (retailHeap.unknownPins[i] == pointer) break;
         if (pinned && i == retailHeap.unknownPinCount) {
             if (i == BLOCK_LIMIT) { pcHeapUnsupported(); return; }
@@ -270,21 +286,26 @@ void pcHeapResetRetail(u32 start) {
         retailHeap.unsupported = 0;
     }
     retailHeap.allFreed = 0;
+    if (retailHeap.count < 2 || retailHeap.count > BLOCK_LIMIT) {
+        pcHeapUnsupported();
+        return;
+    }
     for (i = 0; i < retailHeap.count - 1; i++) {
         if (!retailHeap.blocks[i].pinned) retailHeap.blocks[i].owner = 0;
     }
     merge();
+    mappingChanges++;
+    for (i = 0; i < BLOCK_LIMIT; i++) {
+        NativeMapping* m = &retailHeap.mappings[i];
+        s32 b = m->native ? blockAt(m->address) : -1;
+        if (m->address && (b < 0 || !retailHeap.blocks[b].owner)) m->native = 0;
+    }
     start = (start & ~3u) + RETAIL_HEADER;
     if (retailHeap.blocks[0].owner || start < 0x80000008u || start > retailHeap.blocks[0].next - RETAIL_HEADER) {
         pcHeapUnsupported();
         return;
     }
     retailHeap.blocks[0].data = start;
-    for (i = 0; i < BLOCK_LIMIT; i++) {
-        NativeMapping* m = &retailHeap.mappings[i];
-        s32 b = m->native ? blockAt(m->address) : -1;
-        if (m->address && (b < 0 || !retailHeap.blocks[b].owner)) m->native = 0;
-    }
 }
 
 void pcHeapShrink(void* pointer, u32 size) {
@@ -294,6 +315,7 @@ void pcHeapShrink(void* pointer, u32 size) {
     RetailBlock after;
     if (!m) return;
     if (!m->address) return;
+    mappingChanges++;
     if (!retailHeap.synced) { pcHeapUnsupported(); return; }
     /* Only byte-identical allocations are currently classified for shrink. */
     if (size & 3 || (u32)m->nativeSize != m->retailSize) {
@@ -317,6 +339,17 @@ u32 pcHeapAddress(const void* pointer) {
     NativeMapping* m = mappingAt(pointer);
     return m ? m->address : 0;
 }
+
+s32 pcHeapBlocks(PcHeapBlock* out) {
+    s32 i, count = 0;
+    for (i = 0; i < BLOCK_LIMIT; i++) {
+        const NativeMapping* m = &retailHeap.mappings[i];
+        if (m->native && m->address) out[count++] = (PcHeapBlock){ m->native, m->address, m->retailSize, m->nativeSize };
+    }
+    return count;
+}
+
+u32 pcHeapChanges(void) { return mappingChanges; }
 
 /* Original usable extent includes the retail allocator's four-byte slack,
  * independently of the host allocator's larger grain and header. */

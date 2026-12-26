@@ -28,6 +28,9 @@ extern "C" {
 
 /* The most a packed stream of n bytes can take. */
 size_t statePackBound(size_t n);
+/* A packed stream unpacks to less than this many times its size (a length's byte adds 255 at most): what says it
+ * holds more is damaged, before any memory is asked for. */
+#define STATE_PACK_RATIO 256
 /* Packs n bytes into out (statePackBound(n) bytes); returns the packed size. */
 size_t statePack(const uint8_t* in, size_t n, uint8_t* out);
 /* Unpacks a stream of `size` bytes into out, which takes exactly rawSize;
@@ -83,8 +86,20 @@ int stateChunkIs(const StateChunk* c, const char* tag);
  * Returns the resulting body size, or 0 if the extension is damaged or absent. */
 size_t stateUnwrapWideBody(uint8_t* body, size_t size);
 
-/* A 64-bit hash of n bytes (the state body's checksum, the build id). */
+/* A 64-bit hash of n bytes (the state body's checksum, the build id), and its
+ * streaming form (stateHashBegin / Update / Finish: identical to stateHash). */
 uint64_t stateHash(const void* data, size_t n, uint64_t seed);
+
+typedef struct {
+    uint64_t a, b, c, d;
+    uint64_t total;
+    uint8_t tail[32];
+    size_t tailLen;
+} StateHasher;
+
+void stateHashBegin(StateHasher* hs, uint64_t seed);
+void stateHashUpdate(StateHasher* hs, const void* data, size_t n);
+uint64_t stateHashFinish(const StateHasher* hs);
 
 #ifdef __cplusplus
 }

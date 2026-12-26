@@ -94,6 +94,32 @@ int portModuleRange(const char* name, void** dataStart, void** dataEnd, void** b
     return 0;
 }
 
+/* The overlays loaded since the mode started, the latest first, each once, the mode's own the oldest: the PS1's
+ * memory holds the last one read to an address (retailmem.c). By a hash of the name, 0 for none: a state is
+ * read by builds whose module tables have another order. */
+#define LOADED_MODULES 16
+static uint32_t loadedModules[LOADED_MODULES];
+static uint32_t moduleChanges; /* loads and mode starts so far */
+
+static uint32_t moduleHash(const char* name) {
+    uint32_t h = 2166136261u;
+    for (; *name != '\0'; name++) {
+        h = (h ^ (uint8_t)*name) * 16777619u;
+    }
+    return h;
+}
+
+static void moduleLoaded(const char* name) {
+    uint32_t hash = moduleHash(name);
+    int at = 0;
+    while (at < LOADED_MODULES - 1 && loadedModules[at] != 0 && loadedModules[at] != hash) {
+        at++;
+    }
+    memmove(&loadedModules[1], &loadedModules[0], (size_t)at * sizeof loadedModules[0]);
+    loadedModules[0] = hash;
+    moduleChanges++;
+}
+
 /* Where the PS1 loads an overlay: its data and BSS as a fresh load leaves them. */
 void portResetModule(const char* name) {
     for (int i = 0; i < portModuleCount; i++) {
@@ -107,6 +133,7 @@ void portResetModule(const char* name) {
         if (m->bssStart != NULL && m->bssEnd > m->bssStart) {
             memset(m->bssStart, 0, (size_t)(m->bssEnd - m->bssStart));
         }
+        moduleLoaded(name);
         return;
     }
     fprintf(stderr, "portResetModule: no module %s\n", name);
@@ -137,10 +164,18 @@ static int gameModeNow = -1; /* the mode bootGame started last (a save state's l
 
 void portResetGameMode(int mode) {
     gameModeNow = mode;
+    memset(loadedModules, 0, sizeof loadedModules);
+    moduleChanges++;
     slowdownModeEntry(mode);
     if (mode >= 0 && mode < 7 && gameModeOverlays[mode] != NULL) {
         portResetModule(gameModeOverlays[mode]);
     }
+}
+
+void memorySoftReset(void) {
+    gameModeNow = -1;
+    memset(loadedModules, 0, sizeof loadedModules);
+    moduleChanges++;
 }
 
 /* A copy of a module's data and BSS, and putting it back: the PS1 copies an
@@ -150,6 +185,8 @@ void portResetGameMode(int mode) {
  * whole shop, so a save state taken there holds it (savestate.h). A module
  * too large for it gets a host copy, and save states wait until it is back. */
 #define SAVED_MODULE_MAX (64 * 1024)
+#define SAVED_MODULE_HEAP 1
+#define SAVED_MODULE_FOREIGN 2
 static _Alignas(16) unsigned char savedModule[SAVED_MODULE_MAX];
 static int savedModuleOnHeap;
 
@@ -164,7 +201,12 @@ void* portSaveModule(const char* name) {
         unsigned char* copy = savedModule;
         if (data + bss > sizeof(savedModule)) {
             copy = malloc(data + bss + 1);
-            savedModuleOnHeap = 1;
+            if (copy == NULL) {
+                return NULL;
+            }
+            savedModuleOnHeap |= SAVED_MODULE_HEAP;
+        } else {
+            savedModuleOnHeap &= ~SAVED_MODULE_FOREIGN;
         }
         if (data > 0) {
             memcpy(copy, m->dataStart, data);
@@ -179,6 +221,16 @@ void* portSaveModule(const char* name) {
 }
 
 void portRestoreModule(const char* name, void* copy) {
+    if (copy == savedModule && (savedModuleOnHeap & SAVED_MODULE_FOREIGN)) {
+        /* A converted state's raw module bytes hold native pointers that were not translated or checked. */
+        fprintf(stderr, "portRestoreModule: %s: copy came from a converted state: it stays as it is\n", name);
+        return;
+    }
+    if (copy != savedModule && !(savedModuleOnHeap & SAVED_MODULE_HEAP)) {
+        /* None that portSaveModule made: the game keeps the pointer, so a state from elsewhere may say anything. */
+        if (copy != NULL) fprintf(stderr, "portRestoreModule: %s: no copy of it there: it stays as it is\n", name);
+        return;
+    }
     for (int i = 0; copy != NULL && i < portModuleCount; i++) {
         PortModule* m = &portModules[i];
         if (strcmp(m->name, name) != 0) {
@@ -186,24 +238,42 @@ void portRestoreModule(const char* name, void* copy) {
         }
         size_t data = m->dataEnd > m->dataStart ? (size_t)(m->dataEnd - m->dataStart) : 0;
         size_t bss = m->bssEnd > m->bssStart ? (size_t)(m->bssEnd - m->bssStart) : 0;
+        if (copy == savedModule && data + bss > sizeof(savedModule)) {
+            fprintf(stderr, "portRestoreModule: %s: module larger than the saved buffer: it stays as it is\n", name);
+            return;
+        }
         if (data > 0) {
             memcpy(m->dataStart, copy, data);
         }
         if (bss > 0) {
             memcpy(m->bssStart, (unsigned char*)copy + data, bss);
         }
+        moduleLoaded(name);
         break;
     }
     if (copy != savedModule) {
         free(copy);
-        savedModuleOnHeap = 0;
+        savedModuleOnHeap &= ~SAVED_MODULE_HEAP;
     }
+}
+
+int portModuleLoaded(int i) {
+    for (int k = 0; i < LOADED_MODULES && loadedModules[i] != 0 && k < portModuleCount; k++) {
+        if (moduleHash(portModules[k].name) == loadedModules[i]) {
+            return k;
+        }
+    }
+    return -1;
+}
+
+uint32_t portModuleChanges(void) {
+    return moduleChanges;
 }
 
 /* ---- save states (savestate.h) ---- */
 
 int portSavedModuleOnHeap(void) {
-    return savedModuleOnHeap;
+    return (savedModuleOnHeap & SAVED_MODULE_HEAP) != 0;
 }
 
 int portGameMode(void) {
@@ -215,4 +285,20 @@ int portGameMode(void) {
 void memoryStateIo(XgState* s) {
     XG_STATE_VAR(s, savedModule);
     XG_STATE_VAR(s, gameModeNow);
+    XG_STATE_VAR(s, loadedModules);
+    if (XG_STATE_HAVE(xgStateLoading) && xgStateLoading(s)) {
+        moduleChanges++;
+        if (loadedModules[0] == 0 && gameModeNow >= 0 && gameModeNow < 7 &&
+            gameModeOverlays[gameModeNow] != NULL) {
+            moduleLoaded(gameModeOverlays[gameModeNow]); /* a state from before the list names the mode only */
+        }
+    }
+    if (!XG_STATE_LEFT(s)) {
+        if (!XG_STATE_HAVE(xgStateConverted) || xgStateConverted(s)) {
+            memset(savedModule, 0, sizeof(savedModule));
+            savedModuleOnHeap |= SAVED_MODULE_FOREIGN;
+        } else {
+            savedModuleOnHeap &= ~SAVED_MODULE_FOREIGN;
+        }
+    }
 }

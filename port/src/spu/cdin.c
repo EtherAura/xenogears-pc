@@ -191,4 +191,8 @@ void spuCdStateIo(XgState* s) {
     XG_STATE_VAR(s, taken);
     XG_STATE_VAR(s, lead);
     XG_STATE_VAR(s, frac);
+    XG_STATE_RANGE(s, queueHead, 0, QUEUE_FRAMES - 1);
+    XG_STATE_RANGE(s, queueCount, 0, QUEUE_FRAMES);
+    XG_STATE_RANGE(s, lead, -RING, RING); /* (-4 to 2: resample takes what it needs, then steps under one sample) */
+    XG_STATE_RANGE(s, frac, 0, 6);
 }

@@ -68,6 +68,11 @@ __asm__(".text\n"
         "    ret\n"
         ".size portBattlingSwitch, . - portBattlingSwitch\n");
 
+/* Saved frame popped by portBattlingSwitch (regs + control words + return)
+ * and required stack-pointer alignment for each host ABI. */
+#define SWITCH_FRAME_SIZE 64
+#define SWITCH_SP_ALIGN 8
+
 /* A stack whose first switch "returns" into start(), as if called. */
 static void* newStack(u8* base, uptr size, void (*start)(void)) {
     u64* sp = (u64*)(((uptr)base + size) & ~(uptr)15);
@@ -143,6 +148,9 @@ __asm__(".text\n"
         "    popq %rbx\n"
         "    popq %rbp\n"
         "    ret\n");
+
+#define SWITCH_FRAME_SIZE 256
+#define SWITCH_SP_ALIGN 8
 
 void portStackEntry(void); /* gamestack.c: calls the function in rbx, the frame a crash's report needs */
 
@@ -220,6 +228,9 @@ __asm__(".text\n"
         "    blr x19\n"
         "    brk #0\n"
         ".size portBattlingEntry, . - portBattlingEntry\n");
+#define SWITCH_FRAME_SIZE 176
+#define SWITCH_SP_ALIGN 16
+
 void portBattlingEntry(void);
 
 /* A stack whose first switch "returns" into portBattlingEntry, which calls
@@ -239,6 +250,8 @@ static void* newStack(u8* base, uptr size, void (*start)(void)) {
     return sp;
 }
 #elif defined(XG_PS1_LAYOUT)
+#define SWITCH_FRAME_SIZE 64
+#define SWITCH_SP_ALIGN 8
 /* tools/pc_link.py's PS1-layout probe compiles this file for 32-bit x86 only
  * to size the data it names; no switch is built or run there. */
 static void* newStack(u8* base, uptr size, void (*start)(void)) {
@@ -271,24 +284,49 @@ static s32 nextPcThread;
 static void* resumerSp;                /* battlingThreadResumeSp: the last resumer */
 static BattlingThread* currentThread;  /* battlingCurrentThread */
 
-/* A thread's first resume enters here. On the PS1 the thread starts with $ra
- * set to its entry, so an entry that returns starts over. */
-static void battlingThreadStart(void) {
-    BattlingThread* t = currentThread;
-    void (*entry)(s32) = (void (*)(s32))t->m0_regs[31];
+static void pcBattlingMainTask(void);
 
+/* A thread's first resume enters here. Battling only runs pcBattlingMainTask,
+ * so the entry is fixed rather than read from saved register words. */
+static void battlingThreadStart(void) {
     for (;;) {
-        entry((s32)t->m0_regs[4]);
+        pcBattlingMainTask();
     }
 }
 
-void resumeBattlingThread(BattlingThread* t) {
-    PcThread* pc = (PcThread*)t->m0_regs[0];
+/* The PC stack t waits on: one of the two, its stack pointer aligned and with
+ * room for a full switch frame inside it. NULL for a thread that has none yet,
+ * and for words no thread left there (m0_regs[0] and sp may be a save state's
+ * from elsewhere: nothing else is switched to). */
+static PcThread* pcThreadOf(const BattlingThread* t) {
+    s32 i;
 
+    if (t == NULL) {
+        return NULL;
+    }
+    for (i = 0; i < STACK_COUNT; i++) {
+        PcThread* pc = &pcThreads[i];
+        uptr sp = (uptr)pc->sp, base = (uptr)pc->stack;
+
+        if (t->m0_regs[0] == (uptr)pc && (sp & (SWITCH_SP_ALIGN - 1)) == 0 &&
+            sp >= base && sp <= base + STACK_SIZE - SWITCH_FRAME_SIZE) {
+            return pc;
+        }
+    }
+    return NULL;
+}
+
+void resumeBattlingThread(BattlingThread* t) {
+    PcThread* pc;
+
+    if (t == NULL) {
+        return;
+    }
+    pc = pcThreadOf(t);
     currentThread = t;
     if (pc == NULL) {
-        pc = &pcThreads[nextPcThread];
-        nextPcThread = (nextPcThread + 1) % STACK_COUNT;
+        pc = &pcThreads[(u32)nextPcThread % STACK_COUNT];
+        nextPcThread = ((u32)nextPcThread + 1) % STACK_COUNT;
         pc->sp = newStack((u8*)pc->stack, STACK_SIZE, battlingThreadStart);
         t->m0_regs[0] = (uptr)pc;
     }
@@ -296,16 +334,19 @@ void resumeBattlingThread(BattlingThread* t) {
 }
 
 void yieldBattlingThread(void) {
-    PcThread* pc = (PcThread*)currentThread->m0_regs[0];
+    PcThread* pc;
 
+    if (currentThread == NULL || resumerSp == NULL) {
+        VSync(0);
+        return;
+    }
+    pc = (PcThread*)currentThread->m0_regs[0];
+    if (pc != &pcThreads[0] && pc != &pcThreads[1]) {
+        VSync(0);
+        return;
+    }
     portBattlingSwitch(&pc->sp, resumerSp);
     pcBattlingYielded(); /* going on: the next yield is a safe point's only if it says so (resume.c) */
-}
-
-/* A stackless load (resume.c): the thread's PC stack is not in the state, so
- * its next resume starts the entry again on a fresh one. */
-void pcBattlingThreadRestart(BattlingThread* t) {
-    t->m0_regs[0] = 0;
 }
 
 /* Save and restore the resumer and the current thread (around a nested
@@ -334,6 +375,19 @@ static void pcBattlingMainTask(void) {
 }
 
 void* battlingMainTaskTable[1] = { (void*)pcBattlingMainTask };
+
+/* A stackless load (resume.c): the thread's PC stack is not in the state, so
+ * clear every saved stack pointer and let the next resume build a fresh one. */
+void pcBattlingThreadRestart(BattlingThread* t) {
+    s32 i;
+
+    for (i = 0; i < STACK_COUNT; i++) {
+        pcThreads[i].sp = NULL;
+    }
+    if (t != NULL) {
+        t->m0_regs[0] = 0;
+    }
+}
 
 /* The PS1 passes &battlingMainTaskTable[1] (this code) to DrawSyncCallback. */
 void recordBattlingGpuTime(void) {

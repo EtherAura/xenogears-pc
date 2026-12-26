@@ -27,10 +27,10 @@ void battleFxScreenViewStart(void) {
     viewFrames = 0xA4;
     viewRipple = createBattleStartEffect();
 }
-s32 battleFxScreenViewActive(void) { return viewFrames != 0; }
+s32 battleFxScreenViewActive(void) { return viewFrames > 0 && viewRipple != NULL; }
 s32 battleFxScreenViewState(void) { return viewFrames; }
 void battleFxScreenViewStep(OTag* ot, s32 parity, s32 advance) {
-    if (!viewFrames) return;
+    if (viewFrames <= 0 || viewRipple == NULL) return;
     fxScreenRippleOT = ot;
     battleBssBlock.m8C84_oddOrEven = parity;
     if (advance) fxScreenRipple_update((TaskHeader*)viewRipple);

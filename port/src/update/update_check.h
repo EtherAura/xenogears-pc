@@ -46,9 +46,9 @@
  * (stderr, "update: ...") and kept from the game: the menu's status line says
  * what happened, nothing pops up.
  *
- * The fetchers are the system's (update_fetch.c): WinHTTP on Windows, Java's
- * HttpURLConnection on Android (the activity, XgActivity.updateFetch), libcurl
- * loaded at run time elsewhere (libcurl.so.4; libcurl.4.dylib on macOS):
+ * The fetchers (update_fetch.c) are the system's (system/http.h): WinHTTP on
+ * Windows, Java's HttpURLConnection on Android (XgHttp.java), libcurl loaded
+ * at run time elsewhere (libcurl.so.4; libcurl.4.dylib on macOS):
  * without it no check can run, and the menu says so. https only, GitHub's
  * redirect to its download host followed. */
 

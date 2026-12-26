@@ -667,8 +667,25 @@ void spuRegsPutBack(void) {
     *REGS = keptRegs;
 }
 
+/* Whether the headphones' history holds what the mix never puts there (24 voices of 16 bits, left and right together:
+ * under 22 bits; more overflows the filter's sums), or their fade is at no place of its own (below 0 it never ends). */
+static int headphonesStrange(void) {
+    const SpuHeadphones* h = &headphones;
+    int most = 1 << 22, strange = h->blend < 0 || h->blend > BINAURAL_FADE;
+
+    for (int i = 0; i < 2 * BINAURAL_TAPS; i++) {
+        strange |= h->front[i] < -most || h->front[i] > most || h->sum[i] < -most || h->sum[i] > most ||
+                   h->difference[i] < -most || h->difference[i] > most;
+    }
+    return strange;
+}
+
 void spuStateIo(XgState* s) {
     XG_STATE_VAR(s, headphones);
+    if (!XG_STATE_LEFT(s) && headphonesStrange()) {
+        xgStateStrange("headphones");
+        memset(&headphones, 0, sizeof headphones); /* plain stereo */
+    }
     /* A saved fade-out continues sample for sample. Loading an enabled mix
      * after switching the preference off resumes ordinary stereo immediately. */
     if (xgStateLoading(s) && headphones.enabled && !spuHeadphonesEnabled())
@@ -676,6 +693,9 @@ void spuStateIo(XgState* s) {
     XG_STATE_VAR(s, portSpuRegisters);
     XG_STATE_VAR(s, powered);
     XG_STATE_VAR(s, lastSample);
+    /* Never past the clock's own sample (hw.c has read the clock): the SPU would stand still until that comes. */
+    int64_t most = (int64_t)floor(hwAudioTime(hwNow()) * SPU_RATE) + MAX_ADVANCE;
+    XG_STATE_RANGE(s, lastSample, -1, most < -1 ? -1 : most);
     XG_STATE_VAR(s, started);
     XG_STATE_VAR(s, spuEvent);
     XG_STATE_VAR(s, transferAddr);

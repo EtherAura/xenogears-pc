@@ -51,6 +51,10 @@ u32 pcHeapTakeType(void) {
 void pcStateAt(const void* at, const char* name, s32 count) {
     u32 type = pcStateTypeId(name);
     s32 i;
+    if (pcStateRanges.count < 0 || pcStateRanges.count > RANGE_LIMIT) {
+        pcStateRanges.count = 0;
+        pcStateRanges.overflow = 1;
+    }
     for (i = 0; i < pcStateRanges.count; i++) {
         if (pcStateRanges.ranges[i].at == at) {
             pcStateRanges.ranges[i].type = type;
@@ -71,6 +75,11 @@ void pcStateAt(const void* at, const char* name, s32 count) {
 void pcStateForget(const void* start, const void* end) {
     s32 i;
     s32 n = 0;
+    if (pcStateRanges.count < 0 || pcStateRanges.count > RANGE_LIMIT) {
+        pcStateRanges.count = 0;
+        pcStateRanges.overflow = 1;
+        return;
+    }
     for (i = 0; i < pcStateRanges.count; i++) {
         const u8* at = pcStateRanges.ranges[i].at;
         if (at >= (const u8*)start && at < (const u8*)end) continue;
@@ -132,7 +141,10 @@ void pcMenuHost(s32 mode) {
 }
 
 s32 pcMenuSafeId(s32 sub) {
-    return menuHost < 0 ? PC_SAFE_NONE : (menuHost << 8) | sub;
+    if (menuHost < 0 || menuHost > 0xFF) {
+        return PC_SAFE_NONE;
+    }
+    return (s32)(((u32)menuHost << 8) | ((u32)sub & 0xFF));
 }
 
 s32 pcResumeMenu(void) {

@@ -43,7 +43,7 @@ class GameHostImports(unittest.TestCase):
             pc_link, ROOT=self.root,
             load_images=lambda ver: ({}, {}), scan_data_labels=lambda ver: {},
             sdk_functions=lambda root: set(), disc_files=lambda ver: {},
-            module_bss=lambda ver: {}, module_images=lambda ver: EXTENTS,
+            module_bss=lambda ver: {}, module_images=lambda ver: EXTENTS, module_retail=lambda ver: {},
             ps1_c_objects=lambda *args: [], array_alignment_promise=lambda objs: 0,
             nm=DEFAULT,
         ))["nm"]
@@ -431,6 +431,27 @@ class Tails(unittest.TestCase):
         shorter = [("battle", "table", 0x80080000, 0x4, 0x20)]
         placed = [("battle", "start", 0x80080004, 4, "")]
         self.assertEqual(short_tails(shorter, placed, {}, EXTENTS), [])
+
+
+class RetailBounds(unittest.TestCase):
+    def test_from_the_configs(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = root / "config/us"
+        config.mkdir(parents=True)
+        (config / "disc.yaml").write_text("  - {name: main, vram: 0x80010000}\n  - {name: shop, vram: 0x801C5000}\n"
+                                          "  - {name: effect, vram: 0x801FC000}\n")
+        segment = "    start: {}\n    vram: {}\n{}    subsegments:\n      - [{}, c, a]\n{}  - [{}]\n"
+        (config / "main.yaml").write_text(segment.format("0x800", "0x80010000", "    bss_size: 0x40\n", "0x800",
+                                                         "      - [0x900, .sdata, a]\n      - [0x980, data, b]\n", "0xA00"))
+        (config / "shop.yaml").write_text(segment.format("0x0", "0x801C5000", "", "0x0", "      - [0x20, data, data]\n", "0x90"))
+        (config / "effect.yaml").write_text(segment.format("0x0", "0x801FC000", "", "0x0", "", "0x90"))
+        with patch.object(pc_link, "ROOT", root):
+            bounds = pc_link.module_retail("us")
+        self.assertEqual({"main": (0x80010000, 0x80010100, 0x80010240), "shop": (0x801C5000, 0x801C5020, 0x801C5090),
+                          "effect": (0x801FC000, 0, 0x801FC090)}, bounds)
+        table = "\n".join(pc_link.module_bounds(["shop", "field"], False, "portmodules.h", bounds))
+        self.assertIn(".retailStart = 0x801C5000u, .retailData = 0x801C5020u, .retailEnd = 0x801C5090u}", table)
+        self.assertIn(".retailStart = 0x00000000u", table)
 
 
 if __name__ == "__main__":

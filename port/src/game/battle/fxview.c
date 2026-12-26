@@ -21,6 +21,11 @@ void setupBattleDrawEnvs(u8*, u8*);
 void rebuildBattleEnvironmentVramBuffer(void);
 void lookAtNoDivide(MATRIX*, SVECTOR*, SVECTOR*, SVECTOR*);
 void updateBattleCamera(void);
+/* Host-side extras sandbox marker (port/src/extras/sandbox.c, outside saved
+ * battle.bss): live battles must never run effect-viewer hooks or callbacks. */
+struct XgSandbox;
+struct XgSandbox* xgSandboxCurrent(void);
+
 static s32 fxViewEnabled, fxViewCommands, fxViewWobbles;
 static void (*fxViewCapture)(void*);
 static void* fxViewCaptureData;
@@ -31,7 +36,7 @@ static MATRIX fxViewColour;
 void battleFxViewInitActor(SpriteActorCore* actor) {
     /* Retail actor setup leaves scratch fields and colour bytes untouched.
      * An isolated preview must not inherit host pointers from a freed task. */
-    if (fxViewEnabled) __builtin_memset(actor, 0, sizeof(*actor));
+    if (xgSandboxCurrent() != NULL && fxViewEnabled) __builtin_memset(actor, 0, sizeof(*actor));
 }
 void battleFxViewModels(s32 (*command)(void*, s32, s32)) { fxViewModelCommand = command; }
 void battleFxViewArguments(s32 (*bounds)(void*, const void*, s32)) { fxViewBounds = bounds; }
@@ -79,7 +84,7 @@ void battleFxViewBackground(u8* rgb) {
 /* The viewer owns every module here. Keep type-specific native helpers
  * away from plain controller actors and replace only the nested frame loop. */
 s32 battleFxViewCommand(SpriteActorCore* actor, s32 op, u8* args) {
-    if (fxViewEnabled) {
+    if (xgSandboxCurrent() != NULL && fxViewEnabled) {
         fxViewCommands++;
         fxViewWobbles += op == 0x19;
         switch (op) {
@@ -108,6 +113,7 @@ s32 battleFxViewCommand(SpriteActorCore* actor, s32 op, u8* args) {
              * is null for native children with inline sub-sprites. */
             SubSprite* sub = actor->m20_object->m30_subSprites;
             s32 i;
+            if (sub == NULL) return 1;
             for (i = 0; i < actor->m40_draw.bits.x2_subSpriteCount; i++, sub++) {
                 s32 x = (sub->mC_clut & 63) + args[0];
                 s32 y = ((sub->mC_clut >> 6) & 511) + args[1];

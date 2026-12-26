@@ -72,6 +72,10 @@ file = "test_spv_header.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_retail_watch.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_split_c.py"
 run = "tool-tests"
 
@@ -443,6 +447,10 @@ run = "tool-tests"
 needs = ["cc"]
 
 [[test]]
+file = "test_android_http.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_android_loader_dlclose.py"
 run = "tool-tests"
 
@@ -452,6 +460,20 @@ run = "tool-tests"
 args = ["--ver", "us"]
 needs = ["cc"]
 timeout = 1200
+
+[[test]]
+file = "test_state_fuzz.py"
+run = "tool-tests"
+args = ["--ver", "us"]
+needs = ["cc", "sdl3"]
+timeout = 1800
+
+[[test]]
+file = "test_state_parts.py"
+run = "tool-tests"
+args = ["--ver", "us"]
+needs = ["cc", "sdl3"]
+timeout = 1800
 
 [[test]]
 file = "test_texture_png_fuzz.py"

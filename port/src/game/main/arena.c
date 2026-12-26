@@ -154,11 +154,11 @@ int pcVersusSession(void) {
 }
 
 int pcVersusTable(void) {
-    return versusTable;
+    return versusTable < 0 || versusTable > 252 ? 0 : versusTable;
 }
 
 int pcVersusConfig(void) {
-    return versusConfig;
+    return versusConfig < 0 || versusConfig > 15 ? 0 : versusConfig;
 }
 
 int pcVersusMirror(void) {
@@ -278,15 +278,16 @@ int pcArenaPromptActive(void) {
 
 int pcArenaPromptStep(int* sound) {
     s32 p;
+    s32 players = promptPlayers < 0 ? 0 : promptPlayers > 2 ? 2 : promptPlayers;
     s32 held;
     s32 pressed;
     s32 ready;
 
     *sound = PC_PROMPT_SOUND_NONE;
-    if (prompt != 1) {
+    if (prompt != 1 || players == 0) {
         return PC_PROMPT_WAIT;
     }
-    for (p = 0; p < promptPlayers; p++) {
+    for (p = 0; p < players; p++) {
         held = pcPadHeldRemappedPort(p);
         if (promptSolo && isControllerConnected(1)) {
             held |= pcPadHeldRemappedPort(1); /* whoever holds a pad (a COM's side has no player) */
@@ -310,7 +311,7 @@ int pcArenaPromptStep(int* sound) {
     }
     promptFrames++;
     ready = 1;
-    for (p = 0; p < promptPlayers; p++) {
+    for (p = 0; p < players; p++) {
         if (promptReady[p] && promptPick[p]) {
             prompt = 2;
             return PC_PROMPT_LEAVE;
@@ -331,7 +332,7 @@ int pcArenaPromptState(int* pick, int* ready, int* players) {
         pick[p] = promptPick[p];
         ready[p] = promptReady[p];
     }
-    *players = promptPlayers;
+    *players = promptPlayers < 0 ? 0 : promptPlayers > 2 ? 2 : promptPlayers;
     return prompt;
 }
 
@@ -388,8 +389,9 @@ int pcArenaPromptChars(void) {
 int pcArenaPromptLines(unsigned char* out, int size) {
     s32 n = 0;
     s32 p;
+    s32 players = promptPlayers < 0 ? 0 : promptPlayers > 2 ? 2 : promptPlayers;
 
-    for (p = 0; p < promptPlayers && n < size - 1; p++) {
+    for (p = 0; p < players && n < size - 1; p++) {
         out[n++] = 1;
         n += pcArenaPromptWord(out + n, size - n, p == 0 ? LINE_P1 : LINE_P2);
         n += pcArenaPromptWord(out + n, size - n, promptPick[p] == 0 ? "  [" LINE_REMATCH "]  " : "   " LINE_REMATCH "  [");

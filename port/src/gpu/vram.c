@@ -1254,13 +1254,21 @@ void vramStateIo(XgState* s) {
     XG_STATE_VAR(s, generation);
     XG_STATE_VAR(s, uploads);
     XG_STATE_VAR(s, uploadNext);
+    XG_STATE_RANGE(s, uploadNext, 0, 63);
+    for (int i = 0; !XG_STATE_LEFT(s) && i < 64; i++) {
+        /* An upload's rectangle is VRAM's: its tiles are looked up (vramUploadCoverAt). */
+        VRect r = uploads[i].r;
+        if (uploads[i].generation != 0 && (r.x0 < 0 || r.y0 < 0 || r.x1 >= VRAM_W || r.y1 >= VRAM_H)) {
+            xgStateStrange("uploads");
+            uploads[i].generation = 0;
+        }
+    }
     XG_STATE_VAR(s, captures);
     XG_STATE_VAR(s, captureAge);
     for (int i = 0; i < 2; ++i) {
-        size_t count = xgStateLen(s, i ? "capture1Size" : "capture0Size", captureSize[i]);
-        /* A damaged length must fail the state's size check, never exceed
-         * storage, including in the checking pass before a load. */
-        if (count > VRAM_W * VRAM_H) count = 0;
+        /* A damaged length must never exceed storage, including in the
+         * checking pass before a load: the state is refused there. */
+        size_t count = xgStateLenMost(s, i ? "capture1Size" : "capture0Size", captureSize[i], VRAM_W * VRAM_H);
         xgStateIo(s, i ? "capture1Pixels" : "capture0Pixels", capturePixels[i], count * sizeof(uint16_t));
         if (xgStateLoading(s)) captureSize[i] = count;
     }

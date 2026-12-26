@@ -568,6 +568,25 @@ void mdecStateIo(XgState* s) {
     XG_STATE_VAR(s, qscale);
     XG_STATE_VAR(s, coef);
     XG_STATE_VAR(s, planes);
+    XG_STATE_RANGE(s, kind, CMD_NONE, CMD_NOFUNC);
+    XG_STATE_RANGE(s, highNext, 0, kind == CMD_DECODE ? 1 : 0);
+    XG_STATE_RANGE(s, tableIndex, 0, kind == CMD_SCALE ? 63 : 127);
+    XG_STATE_RANGE(s, depth, 0, 3);
+    XG_STATE_RANGE(s, colour, kind == CMD_DECODE && depth >= 2, depth >= 2);
+    XG_STATE_RANGE(s, coefIndex, 0, 63);
+    XG_STATE_RANGE(s, blockNo, 0, colour ? 5 : 0);
+    XG_STATE_RANGE(s, qscale, 0, 63);
+    if (!XG_STATE_LEFT(s)) {
+        for (int i = 0; i < 64; i++) {
+            coef[i] = (int16_t)coef[i]; /* what termValue and signed10 leave: the transform's sums fit */
+        }
+        if (feedLeft != 0 &&
+            (((uintptr_t)feed & (sizeof(*feed) - 1)) != 0 || !xgStatePoints(s, feed, (size_t)feedLeft * sizeof(*feed)))) {
+            xgStateStrange("feedLeft"); /* (a table's upload, from LIBPRESS's own words, leaves none) */
+            feed = NULL;
+            feedLeft = 0;
+        }
+    }
     if (xgStateLoading(s) && !zagzigReady) {
         makeZagzig(); /* a block may be under way: its order table first */
     }

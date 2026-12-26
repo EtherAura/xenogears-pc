@@ -124,10 +124,12 @@ void quitAtStateIo(XgState* s) {
     if (!xgStateLoading(s) || quitAt == 0) {
         return;
     }
+    double next = hwVBlankToTime((double)hwVSyncCount() + 1);
     if (queued) {
+        XG_STATE_REAL(s, at, 0, next + 60.0);
         queuedAt = at;
     } else {
-        queuedAt = hwVBlankToTime((double)hwVSyncCount() + 1);
+        queuedAt = next;
         hwScheduleAt(queuedAt, endEvent, NULL);
     }
 }

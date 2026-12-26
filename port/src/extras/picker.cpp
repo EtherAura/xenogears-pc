@@ -95,28 +95,35 @@ std::string parentOf(const std::string& dir) {
     return at == 0 ? d.substr(0, 1) : d.substr(0, at + (d[at - 1] == ':' ? 1 : 0));
 }
 
+SDL_EnumerationResult SDLCALL listOne(void*, const char* dir, const char* name) noexcept {
+    if (name[0] == '.') {
+        return SDL_ENUM_CONTINUE; /* hidden */
+    }
+    try {
+        SDL_PathInfo info;
+        std::string path = std::string(dir) + name; // SDL supplies the trailing separator.
+        if (!SDL_GetPathInfo(path.c_str(), &info)) {
+            return SDL_ENUM_CONTINUE;
+        }
+        bool isFolder = info.type == SDL_PATHTYPE_DIRECTORY;
+        if (isFolder || (!pk.folders && wanted(name))) {
+            pk.entries.push_back({name, isFolder});
+        }
+    } catch (...) {
+        return SDL_ENUM_FAILURE;
+    }
+    return SDL_ENUM_CONTINUE;
+}
+
 void list(const std::string& folder) {
     pk.folder = folder;
     pk.entries.clear();
     pk.selected = 0;
     snprintf(pk.typed, sizeof(pk.typed), "%s", folder.c_str());
-    int count = 0;
-    char** names = SDL_GlobDirectory(folder.c_str(), NULL, 0, &count);
-    for (int i = 0; names != nullptr && i < count; i++) {
-        if (names[i][0] == '.') {
-            continue; /* hidden */
-        }
-        SDL_PathInfo info;
-        std::string path = join(folder, names[i]);
-        if (!SDL_GetPathInfo(path.c_str(), &info)) {
-            continue;
-        }
-        bool isFolder = info.type == SDL_PATHTYPE_DIRECTORY;
-        if (isFolder || (!pk.folders && wanted(names[i]))) {
-            pk.entries.push_back({names[i], isFolder});
-        }
+    // SDL_GlobDirectory with a null pattern would walk the whole tree.
+    if (!SDL_EnumerateDirectory(folder.c_str(), listOne, nullptr)) {
+        pk.entries.clear();
     }
-    SDL_free(names);
     std::sort(pk.entries.begin(), pk.entries.end(), [](const Entry& a, const Entry& b) {
         return a.folder != b.folder ? a.folder : SDL_strcasecmp(a.name.c_str(), b.name.c_str()) < 0;
     });

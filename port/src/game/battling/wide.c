@@ -421,7 +421,7 @@ void pcWideBattlingFire(OTag* ot, s32 c, s32 tpage) {
     if (!seam) {
         return;
     }
-    buf ^= 1;
+    buf = (buf ^ 1) & 1;
     SetDrawTPage(&modes[buf][1], 0, 1, tpage); /* as the quad left it */
     AddPrim(ot, &modes[buf][1]);
     for (k = 0; k < FIRE_SHOWN_COLS; k++) {
@@ -458,7 +458,7 @@ static RECT* pauseRect(void) {
 /* captureBattlingScreen, after its MoveImage: keep the wide copy. */
 void pcWideBattlingCapture(void) {
     pause.m = pcWideView != 0 ? pcWideCaptureRead(pauseRect(), pause.buf, PAUSE_W * PAUSE_H) : 0;
-    if (pause.m != 0) pause.buf[(320 + 2 * pause.m) * PAUSE_H] = 0;
+    if (pause.m > 0 && pause.m <= (PAUSE_W - 320) / 2) pause.buf[(320 + 2 * pause.m) * PAUSE_H] = 0;
     pcHiresBattlingCapture(pauseRect());
 }
 
@@ -481,7 +481,7 @@ void pcWideBattlingBlur(const u16* game) {
     u32 d;
     u16* p = pause.buf;
 
-    if (m == 0 || m != pcWideView || game == NULL) {
+    if (m <= 0 || m > (PAUSE_W - 320) / 2 || m != pcWideView || game == NULL) {
         if (game != NULL) pcHiresBattlingBlur(pauseRect());
         return;
     }

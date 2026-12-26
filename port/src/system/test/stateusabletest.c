@@ -26,13 +26,12 @@ static int testSchemaRead(const char* path, uint8_t** json, size_t* n, int* trus
     return ok;
 }
 
-static int testBodyRead(const char* path, StateHeader* h, uint8_t** body, char* why, size_t whySize) {
+static int testBodyCheck(const char* path, char* why, size_t whySize) {
     if (unread == BODY) {
-        *body = NULL;
         snprintf(why, whySize, "the file cannot be read");
         return 0;
     }
-    return stateFileReadStored(path, h, body, why, whySize);
+    return stateFileCheckStored(path, why, whySize);
 }
 
 static int testTrusted(const char* path) {
@@ -40,12 +39,12 @@ static int testTrusted(const char* path) {
 }
 
 #define stateSchemaFileReadTrusted testSchemaRead
-#define stateFileReadStored testBodyRead
+#define stateFileCheckStored testBodyCheck
 #define stateFileTrusted testTrusted
 #include "../stateportable.c"
 #include "../stateslots.c"
 #undef stateSchemaFileReadTrusted
-#undef stateFileReadStored
+#undef stateFileCheckStored
 #undef stateFileTrusted
 
 #include "../../cd/cd.h"

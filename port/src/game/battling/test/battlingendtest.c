@@ -229,11 +229,77 @@ static void words(void) {
     players = 1;
 }
 
+/* Hostile restored values (Gear IDs >= 49, full/invalid Gear list count, NULL list, buffer index >= 2)
+ * must not index past battlingGearEntries, battlingGearList, or promptGlyphs. */
+static void hostile(void) {
+    static BattlingGearEntry* list[49];
+    POLY_FT4 sentinel;
+    int i;
+
+    for (i = 0; i < 49; i++) {
+        battlingGearEntries[i].m0_id = (u8)i;
+        list[i] = &battlingGearEntries[i];
+    }
+    /* Out-of-range Gear IDs with a full 49-entry list must not overflow either table. */
+    battlingGearList = list;
+    battlingGearListCount = 49;
+    battlingEntryGear1 = 200;
+    battlingEntryGear2 = 49;
+    pcArenaBattlingRematchGears();
+    EXPECT(battlingSelectedGear1 == 0 && battlingSelectedGear2 == 0);
+    EXPECT(battlingGearListCount == 49);
+
+    /* Unlisted valid Gear when list is already full (49) must not append past slot 48. */
+    battlingGearEntries[48].m0_id = 0;
+    battlingEntryGear1 = 48;
+    battlingEntryGear2 = 200;
+    pcArenaBattlingRematchGears();
+    EXPECT(battlingSelectedGear1 == 0 && battlingSelectedGear2 == 0);
+    EXPECT(battlingGearListCount == 49);
+    battlingGearEntries[48].m0_id = 48;
+
+    /* Negative or oversized count, or NULL list, must clamp cleanly. */
+    battlingGearListCount = -5;
+    battlingEntryGear1 = 3;
+    battlingEntryGear2 = 250;
+    pcArenaBattlingRematchGears();
+    EXPECT(battlingSelectedGear1 == 0 && battlingSelectedGear2 == 0);
+    EXPECT(battlingGearListCount == 1 && list[0] == &battlingGearEntries[3]);
+
+    battlingGearListCount = 999;
+    battlingEntryGear1 = 200;
+    battlingEntryGear2 = 200;
+    pcArenaBattlingRematchGears();
+    EXPECT(battlingSelectedGear1 == 0 && battlingSelectedGear2 == 0);
+
+    battlingGearList = NULL;
+    battlingGearListCount = 10;
+    battlingEntryGear1 = 5;
+    battlingEntryGear2 = 200;
+    pcArenaBattlingRematchGears();
+    EXPECT(battlingSelectedGear1 == 0 && battlingSelectedGear2 == 0);
+
+    /* Hostile battlingGear1/2.m909_gearId on rematch clamps to 0; buffer index >= 2 stays in 0..1. */
+    battlingGameMode = P1_VS_COM;
+    match = 1;
+    decision = PC_PROMPT_REMATCH;
+    battlingGear1.m909_gearId = 200;
+    battlingGear2.m909_gearId = 49;
+    battlingBufferIndex = 201;
+    battlingGlyphPolys[1] = &sentinel;
+    battlingGlyphCount = 0;
+    EXPECT(pcArenaBattlingVictory() == 1);
+    EXPECT(battlingEntryGear1 == 0 && battlingEntryGear2 == 0);
+    EXPECT(battlingGlyphPolys[1] == &sentinel);
+    battlingBufferIndex = 0;
+}
+
 int main(void) {
     winner();
     answers();
     gears();
     words();
+    hostile();
     if (failures) {
         fprintf(stderr, "battlingendtest: %d of %d checks failed\n", failures, checks);
         return 1;

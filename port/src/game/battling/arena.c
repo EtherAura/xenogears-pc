@@ -201,7 +201,8 @@ static void promptDraw(void) {
     s32 top;
     s32 p;
     s32 i;
-    POLY_FT4* polys = battlingGlyphPolys[battlingBufferIndex];
+    s32 buf = battlingBufferIndex & 1;
+    POLY_FT4* polys = battlingGlyphPolys[buf];
     s32 count = battlingGlyphCount;
     s32 scale = battlingTextScale;
     s16 x = battlingTextX;
@@ -213,7 +214,7 @@ static void promptDraw(void) {
     if (pcArenaPromptState(pick, ready, &players) != 1) {
         return;
     }
-    battlingGlyphPolys[battlingBufferIndex] = promptGlyphs[battlingBufferIndex];
+    battlingGlyphPolys[buf] = promptGlyphs[buf];
     battlingGlyphCount = 0;
     setBattlingTextScale(0x1C0); /* the result's: the screen is 640 wide */
     top = players == 2 && battlingGameMode == MODE_PVC ? 0x06 : PROMPT_TOP;
@@ -221,11 +222,16 @@ static void promptDraw(void) {
         /* two players (online) after PLAYER1 VS COM: higher and closer, as its result starts a line higher (LEVEL) */
         promptPlayer(top + p * (3 * ROW + (battlingGameMode == MODE_PVC ? 4 : 8)), p, pick[p], ready[p]);
     }
+    if (battlingGlyphCount < 0) {
+        battlingGlyphCount = 0;
+    } else if (battlingGlyphCount > PROMPT_GLYPHS) {
+        battlingGlyphCount = PROMPT_GLYPHS;
+    }
     pcWideBattlingGlyphs(0, battlingGlyphCount, 0); /* true widescreen: to the left edge, with the result */
     for (i = 0; i < battlingGlyphCount; i++) {
-        AddPrim(battlingCurrentOt, &promptGlyphs[battlingBufferIndex][i]);
+        AddPrim(battlingCurrentOt, &promptGlyphs[buf][i]);
     }
-    battlingGlyphPolys[battlingBufferIndex] = polys;
+    battlingGlyphPolys[buf] = polys;
     battlingGlyphCount = count;
     battlingTextScale = scale;
     battlingTextX = x;
@@ -254,17 +260,31 @@ void pcArenaBattlingOpenMode(void) {
  * chosen) is put at its end. */
 static s32 gearPlace(s32 id) {
     s32 i;
+    s32 count;
 
-    for (i = 0; i < battlingGearListCount; i++) {
-        if (battlingGearList[i]->m0_id == id) {
+    if (battlingGearList == NULL) {
+        return 0;
+    }
+    count = battlingGearListCount;
+    if (count < 0) {
+        count = 0;
+    } else if (count > 49) {
+        count = 49;
+    }
+    for (i = 0; i < count; i++) {
+        if (battlingGearList[i] != NULL && battlingGearList[i]->m0_id == id) {
             return i;
         }
+    }
+    if (id < 0 || id >= 49 || count >= 49) {
+        return 0;
     }
     if (id == GEAR_ARGENTO) {
         battlingBonusGearUnlocked = 1; /* listed now: not a second time */
     }
-    battlingGearList[battlingGearListCount++] = &battlingGearEntries[id];
-    return i;
+    battlingGearList[count] = &battlingGearEntries[id];
+    battlingGearListCount = count + 1;
+    return count;
 }
 
 /* battlingMainTask, a rematch's start. */
@@ -307,8 +327,8 @@ int pcArenaBattlingVictory(void) {
     if (d == PC_PROMPT_REMATCH) {
         battlingEntryParams = battlingRubberBandMode ? ENTRY_REMATCH_BAND : ENTRY_REMATCH;
         battlingEntryMatchType = battlingGameMode == MODE_PVP ? MATCH_PVP : battlingGameMode == MODE_PVC ? MATCH_PVC : MATCH_CVC;
-        battlingEntryGear1 = battlingGear1.m909_gearId;
-        battlingEntryGear2 = battlingGear2.m909_gearId;
+        battlingEntryGear1 = battlingGear1.m909_gearId < 49 ? battlingGear1.m909_gearId : 0;
+        battlingEntryGear2 = battlingGear2.m909_gearId < 49 ? battlingGear2.m909_gearId : 0;
         battlingEntryWinsNeeded = battlingSettings.m7_winsNeeded;
         battlingEntryComLevel = battlingSettings.m0_comLevel;
         pcArenaLog("rematch: mode %d, Gears %d and %d, %d wins needed, COM level %d%s", battlingGameMode,

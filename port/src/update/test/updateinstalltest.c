@@ -21,19 +21,28 @@
  *   - a swap that fails and whose undo is refused a rename: no name left empty
  *     where a copy can be put there, the list kept at swapping, the swap
  *     finished at the next start; a file there only as its .old put back;
+ *   - release.txt names the old or new release after every rename, even
+ *     during an undo and when finishing an interrupted swap;
  *   - at the game's vblank: a swap that fails leaves the stage FAILED with why
  *     (never READY, which the menu shows as starting), and the next install
  *     goes in; a setup that does not start (here: not on Windows) the same;
  *   - a cancel after the download: while it is checked, or once READY and before
  *     the vblank takes it: FAILED, "cancelled", nothing installed or left behind;
  *     after the vblank took it: nothing changes;
+ *   - Check now reads a newer manifest during an install: the vblank gives up
+ *     the staged update without restarting. An equal date still installs;
  *   - the game quit during the download (not on Windows): the install stopped
  *     and its thread over once updateShutdown returns;
  *   - the bytes hashed are the bytes used: an archive replaced on disk after
  *     its hash is not what is unpacked; a setup replaced or changed after its
  *     hash is refused just before its use (Windows: it cannot be, while held);
  *   - update/files.txt naming another folder than the copy's: never acted on
- *     (no file there moved or deleted, the list left as it is);
+ *     (no file there moved or deleted, the list left as it is). A second copy
+ *     sharing the downloads cannot install until the first finishes its swap
+ *     and tidies up.
+ *   - POSIX: another process cannot tidy or replace a live download or a
+ *     READY install. After cancellation, failure, swap or an abrupt exit,
+ *     the next process can install or clean up at once.
  *   - Android's answers in the player's words (updateInstallRefusal), the corner
  *     note's and the menu's: a refusal by developer verification says what to do,
  *     never that the player cancelled, and neither text is cut; the other
@@ -45,6 +54,7 @@
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
 #endif
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,12 +66,31 @@
 #include <SDL3/SDL.h>
 
 #include "monocypher-ed25519.h"
+#include "system/settings.h"
 #include "test/env.h"
 #include "update/update_archive.h"
 #include "update/update_install.h"
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
+
+#define NOTICE_MAX 160 /* the note's English line with its end (gpu/present.c pr.note), the smallest it passes through */
+static int restarts, notices;
+static char lastNotice[NOTICE_MAX];
+
+/* Count the request and return, as when the new executable cannot start. */
+void quitAndStart(const char* exe) {
+    (void)exe;
+    restarts++;
+}
+
+void presentNotice(const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(lastNotice, sizeof lastNotice, fmt, args);
+    va_end(args);
+    notices++;
+}
 
 /* ---- archives made here -------------------------------------------------------------------------- */
 
@@ -515,15 +544,39 @@ static void base64(const uint8_t* in, size_t n, char* out) {
     out[o] = '\0';
 }
 
+typedef struct {
+    char manifest[2048], sig[256];
+} Response;
+
+static void signResponse(Response* r) {
+    uint8_t sig[64];
+    char b64[96];
+    crypto_ed25519_sign(sig, secretKey, (const uint8_t*)r->manifest, strlen(r->manifest));
+    base64(sig, 64, b64);
+    snprintf(r->sig, sizeof r->sig, "ed25519 %02x%02x%02x%02x%02x%02x%02x%02x %s\n", publicKey[0], publicKey[1],
+             publicKey[2], publicKey[3], publicKey[4], publicKey[5], publicKey[6], publicKey[7], b64);
+}
+
+static long respond(const Response* r, const char* url, char* buf, size_t max) {
+    const char* body = strstr(url, ".sig") != NULL ? r->sig : r->manifest;
+    size_t n = strlen(body);
+    if (n > max) return -1;
+    memcpy(buf, body, n);
+    return (long)n;
+}
+
 /* What the fake fetcher and download serve. */
 static struct {
-    char manifest[2048], sig[256];
+    Response reply;
     Buf asset;
+    int downloads;
     int slow; /* the download in small pieces, a pause between */
+    void (*halfway)(void); /* while the first half is on disk and the file still open */
     char down[128]; /* a folder (URL prefix) whose requests fail */
 } S;
 
 #define MADE 1796083200LL /* the served manifests' date= (seconds since 1970) */
+#define LATER 1796169600LL
 
 static void serveWith(const char* version, const char* kind, const char* platform, const char* name, Buf asset,
                       long long date, const char* min) {
@@ -544,16 +597,11 @@ static void serveWith(const char* version, const char* kind, const char* platfor
     if (date > 0) snprintf(names + at, sizeof names - at, "date=%lld\n", date);
     at = strlen(names);
     if (min != NULL) snprintf(names + at, sizeof names - at, "min=%s\n", min);
-    snprintf(S.manifest, sizeof S.manifest,
+    snprintf(S.reply.manifest, sizeof S.reply.manifest,
              "format=1\n%spage=https://github.com/EtherAura/xenogears-pc/releases/tag/v%s\n"
              "download=https://example.invalid/download/v%s/\nupdates=on\nasset=%s %s %zu %s %s\n",
              names, version, version, kind, platform, asset.n, hex, name);
-    uint8_t sig[64];
-    char b64[96];
-    crypto_ed25519_sign(sig, secretKey, (const uint8_t*)S.manifest, strlen(S.manifest));
-    base64(sig, 64, b64);
-    snprintf(S.sig, sizeof S.sig, "ed25519 %02x%02x%02x%02x%02x%02x%02x%02x %s\n", publicKey[0], publicKey[1],
-             publicKey[2], publicKey[3], publicKey[4], publicKey[5], publicKey[6], publicKey[7], b64);
+    signResponse(&S.reply);
 }
 
 static void serve(const char* version, const char* kind, const char* platform, const char* name, Buf asset) {
@@ -565,22 +613,24 @@ static long fakeFetch(const char* url, char* buf, size_t max, char* why, size_t 
         snprintf(why, whySize, "Could not resolve host");
         return -1;
     }
-    const char* body = strstr(url, ".sig") != NULL ? S.sig : S.manifest;
-    size_t n = strlen(body);
-    if (n > max) return -1;
-    memcpy(buf, body, n);
-    return (long)n;
+    return respond(&S.reply, url, buf, max);
 }
 
 static int fakeDownload(const char* url, const char* path, uint64_t size, UpdateProgress progress, void* user,
                         char* why, size_t whySize) {
     (void)url;
+    S.downloads++;
     SDL_IOStream* io = SDL_IOFromFile(path, "wb");
     if (io == NULL) return 0;
     size_t piece = S.slow ? 128 : S.asset.n;
+    if (S.halfway != NULL) piece = (S.asset.n + 1) / 2;
     for (size_t at = 0; at < S.asset.n; at += piece) {
         size_t n = S.asset.n - at < piece ? S.asset.n - at : piece;
         SDL_WriteIO(io, S.asset.b + at, n);
+        if (at == 0 && S.halfway != NULL) {
+            CHECK(SDL_FlushIO(io));
+            S.halfway();
+        }
         if (S.slow) SDL_Delay(20);
         if (!progress(user, at + n, size)) {
             SDL_CloseIO(io);
@@ -692,13 +742,10 @@ static void removeTree(const char* path) {
 }
 
 /* A tarball copy of 2026.11.27 in work/copy/, its pref folder work/pref/. */
-static void tarballCopy(UpdateInstallPlace* p) {
-    removeTree(work);
-    SDL_CreateDirectory(work);
-    writeText("copy/bin/xenogears", "old game");
-    writeText("copy/share/xenogears-pc/release.txt", "version=2026.11.27\nkind=tarball\n");
-    writeText("copy/share/doc/xenogears-pc/COPYING", "old licence");
-    writeText("copy/disc.cue", "the player's own");
+#define MARKER "copy/share/xenogears-pc/release.txt"
+#define OLD_TARBALL_RELEASE "version=2026.11.27\nkind=tarball\n"
+
+static void tarballPlace(UpdateInstallPlace* p) {
     memset(p, 0, sizeof *p);
     snprintf(p->root, sizeof p->root, "%scopy/", work);
     snprintf(p->exe, sizeof p->exe, "bin/xenogears");
@@ -711,6 +758,16 @@ static void tarballCopy(UpdateInstallPlace* p) {
     p->download = fakeDownload;
     p->keys = (const uint8_t (*)[32])trusted;
     p->keyCount = 1;
+}
+
+static void tarballCopy(UpdateInstallPlace* p) {
+    removeTree(work);
+    SDL_CreateDirectory(work);
+    writeText("copy/bin/xenogears", "old game");
+    writeText("copy/share/xenogears-pc/release.txt", OLD_TARBALL_RELEASE);
+    writeText("copy/share/doc/xenogears-pc/COPYING", "old licence");
+    writeText("copy/disc.cue", "the player's own");
+    tarballPlace(p);
 }
 
 /* A day release's tarball names it as packaging/linux_release.py does: version= the legacy form (what the
@@ -741,15 +798,70 @@ static int unchanged(void) {
            textIs("copy/disc.cue", "the player's own");
 }
 
-/* An install on its thread, begun and waited for: READY or FAILED (5 seconds at most). */
-static UpdateInstallStatus installed(const UpdateInstallPlace* p) {
-    CHECK(updateInstallStart(p));
+/* An install on its thread: READY or FAILED (5 seconds at most). */
+static UpdateInstallStatus waitInstall(void) {
     UpdateInstallStatus now = updateInstallStatus();
     for (int i = 0; i < 500 && now.stage != INSTALL_READY && now.stage != INSTALL_FAILED; i++) {
         SDL_Delay(10);
         now = updateInstallStatus();
     }
     return now;
+}
+
+static UpdateInstallStatus installed(const UpdateInstallPlace* p) {
+    CHECK(updateInstallStart(p));
+    return waitInstall();
+}
+
+static void checkDuringInstall(ReleaseKind kind, long long installDate, long long checkDate);
+
+/* Even when the folder's name is too long, the player gets the advice and as much of the name as fits. */
+static void checkConflict(const UpdateInstallStatus* st, const char* root) {
+    CHECK(st->stage == INSTALL_FAILED);
+    CHECK(strstr(st->why, "another copy") != NULL && strstr(st->why, "unfinished update") != NULL);
+    CHECK(strstr(st->why, "Start that copy once") != NULL && strstr(st->why, "try again") != NULL);
+    const char* folder = strstr(st->why, "Its folder is ");
+    CHECK(folder != NULL);
+    if (folder == NULL) return;
+    folder += strlen("Its folder is ");
+    size_t room = sizeof st->why - 1 - (size_t)(folder - st->why);
+    CHECK(room > 0 && strncmp(folder, root, room) == 0);
+}
+
+/* A start after any rename must still be able to find this copy's root. */
+static struct {
+    char path[1024];
+    ReleaseKind kind;
+    int installed, restored;
+    int interrupt, refused;
+} marker;
+
+static void watchMarker(ReleaseKind kind) {
+    memset(&marker, 0, sizeof marker);
+    marker.kind = kind;
+    snprintf(marker.path, sizeof marker.path, "%s%s", work, kind == RELEASE_ZIP ? "copy/release.txt" : MARKER);
+}
+
+static int moveWatchingMarker(const char* from, const char* to) {
+    if (marker.interrupt && (marker.refused || strcmp(to, marker.path) == 0)) {
+        if (!marker.refused) CHECK(strcmp(from + strlen(work), MARKER ".new") == 0);
+        marker.refused++; /* the replacement, then every rename of the undo */
+        return SDL_SetError("interrupted by the test");
+    }
+    if (!SDL_RenamePath(from, to)) return 0;
+    char version[16];
+    ReleaseKind kind;
+    char* text = SDL_LoadFile(marker.path, NULL);
+    int parsed = releaseParse(text, version, sizeof version, &kind);
+    SDL_free(text);
+    int old = strcmp(version, "2026.11.27") == 0, fresh = strcmp(version, "2026.12.03.0") == 0;
+    if (!parsed) printf("  no release after %s -> %s\n", from, to);
+    CHECK(parsed && kind == marker.kind && (old || fresh));
+    if (strcmp(to, marker.path) == 0) {
+        marker.installed += fresh;
+        marker.restored += old;
+    }
+    return 1;
 }
 
 static void installTests(void) {
@@ -888,6 +1000,8 @@ static void installTests(void) {
         snprintf(other.root, sizeof other.root, "%sanother-copy/", work);
         CHECK(!updateInstallSwap(&other, why, sizeof why) && strstr(why, "names another folder") != NULL);
         updateInstallTidy(&other);
+        CHECK(!updateInstallPrepare(&other, &st));
+        checkConflict(&st, p.root);
         CHECK(textIs("copy/bin/xenogears", "old game") && textIs("copy/bin/xenogears.new", "new game"));
         CHECK(there("pref/update/files.txt") && there("pref/update/" TARBALL_NAME)); /* left for its copy */
         other.root[0] = '\0'; /* a copy that does not install itself */
@@ -1029,12 +1143,28 @@ static void installTests(void) {
              0, 0},
         };
         serve("2026.12.03.0", "zip", "windows-x64", "xenogears-pc-2026.12.03.0-windows-x64.zip", zip(NEW_ZIP, 3, 0));
+        watchMarker(p.kind);
+        p.move = moveWatchingMarker;
         CHECK(updateInstallPrepare(&p, &st) && updateInstallSwap(&p, why, sizeof why));
+        CHECK(marker.installed == 1 && textIs("copy/release.txt.old", "version=2026.11.27\nkind=zip\n"));
         CHECK(textIs("copy/xenogears.exe", "new exe") && textIs("copy/xenogears.exe.old", "old exe"));
         CHECK(textIs("copy/SDL3.dll", "new dll") &&
               textIs("copy/release.txt", "version=2026.12.300\nrelease=2026.12.03.0\nkind=zip\n"));
         updateInstallTidy(&p);
+        CHECK(!there("copy/release.txt.old") && !there("copy/release.txt.new"));
+        CHECK(!there("copy/release.txt.update-tmp") && !there("pref/update/files.txt"));
         CHECK(!there("copy/xenogears.exe.old") && !there("copy/SDL3.dll.old"));
+
+        /* Another zip's folder may be on a drive that is not mounted. */
+        char root[900], list[1024];
+        snprintf(root, sizeof root, "%soffline/%0150d/%0150d/", work, 0, 0);
+        snprintf(list, sizeof list, "root=%s\nstate=unpacking\nfile=xenogears.exe\n", root);
+        writeText("pref/update/files.txt", list);
+        int downloads = S.downloads;
+        CHECK(!updateInstallPrepare(&p, &st));
+        checkConflict(&st, root);
+        CHECK(S.downloads == downloads);
+        CHECK(textIs("pref/update/files.txt", list) && !there("copy/xenogears.exe.new"));
     }
 
     /* A setup copy: the setup only downloaded and checked. */
@@ -1125,8 +1255,9 @@ static void installTests(void) {
     CHECK(now.stage == INSTALL_FAILED && strstr(now.why, "COPYING.old") != NULL);
     CHECK(textIs("copy/bin/xenogears", "old game") && textIs("copy/share/doc/xenogears-pc/COPYING", "old licence"));
     {
-        /* Nothing in the way any more: the next install goes in. READY still, as the files are in place (this
-         * test has no quitAndStart, so the new executable is not started). */
+        /* Nothing in the way any more: the next install goes in. READY still, as the files are in place
+         * even though quitAndStart returned. */
+        int before = restarts;
         char old[1024];
         snprintf(old, sizeof old, "%scopy/share/doc/xenogears-pc/COPYING.old", work);
         removeTree(old);
@@ -1134,7 +1265,14 @@ static void installTests(void) {
         updateInstallVBlank();
         CHECK(textIs("copy/bin/xenogears", "new game") && textIs("copy/share/doc/xenogears-pc/COPYING", "new licence"));
         CHECK(updateInstallStatus().stage == INSTALL_READY);
+        CHECK(restarts == before + 1);
     }
+
+    checkDuringInstall(RELEASE_TARBALL, MADE, LATER);
+    checkDuringInstall(RELEASE_TARBALL, MADE, MADE);
+    checkDuringInstall(RELEASE_TARBALL, LATER, MADE);
+    checkDuringInstall(RELEASE_TARBALL, 0, LATER);
+    checkDuringInstall(RELEASE_TARBALL, 0, 0);
 #ifndef _WIN32
     /* A setup that does not start: FAILED with why. */
     {
@@ -1153,6 +1291,7 @@ static void installTests(void) {
     /* A setup cancelled while it is checked (0), or once READY (1): never started, the held file given up and
      * the download removed. */
     for (int ready = 0; ready < 2; ready++) {
+        int before = notices;
         tarballCopy(&p);
         p.kind = RELEASE_SETUP;
         snprintf(p.platform, sizeof p.platform, "windows-x64");
@@ -1165,12 +1304,15 @@ static void installTests(void) {
         updateInstallVBlank();
         now = updateInstallStatus();
         CHECK(now.stage == INSTALL_FAILED && strcmp(now.why, "cancelled") == 0);
+        CHECK(notices == before);
         CHECK(!there("pref/update/xenogears-pc-2026.12.03.0-windows-x64-setup.exe") && unchanged());
         CHECK(!updateInstallCheckHeld(why, sizeof why) && strstr(why, "no checked download is held") != NULL);
     }
+    checkDuringInstall(RELEASE_SETUP, MADE, LATER);
 #endif
 
     /* An unpacked archive cancelled before the vblank takes it: nothing installed, nothing left. */
+    int beforeCancel = notices;
     tarballCopy(&p);
     serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
     CHECK(installed(&p).stage == INSTALL_READY && textIs("copy/bin/xenogears.new", "new game"));
@@ -1178,6 +1320,7 @@ static void installTests(void) {
     updateInstallVBlank();
     now = updateInstallStatus();
     CHECK(now.stage == INSTALL_FAILED && strcmp(now.why, "cancelled") == 0);
+    CHECK(notices == beforeCancel);
     CHECK(unchanged() && !there("pref/update/" TARBALL_NAME) && !there("pref/update/files.txt"));
     CHECK(!there("copy/bin/xenogears.new") && !there("copy/bin/xenogears-enhanced.new"));
     CHECK(!there("copy/share/xenogears-pc/release.txt.new") && !there("copy/share/doc/xenogears-pc/COPYING.new"));
@@ -1257,7 +1400,7 @@ static int moveUnlessRefused(const char* from, const char* to) {
             return 0;
         }
     }
-    return SDL_RenamePath(from, to);
+    return moveWatchingMarker(from, to);
 }
 
 static const Refusal NONE = {NULL, NULL, 0};
@@ -1274,6 +1417,7 @@ static void failSwap(UpdateInstallPlace* p, Refusal a, Refusal b, int inTheWay, 
     CHECK(updateInstallPrepare(p, &st) && st.stage == INSTALL_READY);
     refusals[0] = a;
     refusals[1] = b;
+    watchMarker(p->kind);
     p->move = moveUnlessRefused;
     CHECK(!updateInstallSwap(p, why, sizeof why) && strstr(why, needle) != NULL);
     p->move = NULL;
@@ -1292,7 +1436,7 @@ static int listSays(const char* state) {
     return says;
 }
 
-/* No .new, no .old and no list. */
+/* No .new, .old, temporary copy or list. */
 static int nothingLeft(void) {
     static const char* const FILES[] = {EXE, ENHANCED, "copy/share/xenogears-pc/release.txt", LICENCE};
     char path[256];
@@ -1302,7 +1446,7 @@ static int nothingLeft(void) {
         snprintf(path, sizeof path, "%s.old", FILES[i]);
         if (there(path)) return 0;
     }
-    return !there("pref/update/files.txt");
+    return !there(MARKER ".update-tmp") && !there("pref/update/files.txt.tmp") && !there("pref/update/files.txt");
 }
 
 /* Every file the new release's, and nothing else of the install left. */
@@ -1312,15 +1456,31 @@ static int allNew(void) {
            textIs("copy/disc.cue", "the player's own");
 }
 
+/* The file and both its neighbours, NULL where there must be no file. */
+static int fileIs(const char* rel, const char* now, const char* old, const char* fresh) {
+    char path[256];
+    snprintf(path, sizeof path, "%s.old", rel);
+    if (!textIs(path, old)) return 0;
+    snprintf(path, sizeof path, "%s.new", rel);
+    return textIs(path, fresh) && textIs(rel, now);
+}
+
 static void failedUndoTests(void) {
     UpdateInstallPlace p;
     UpdateInstallStatus st;
+    char why[256] = "";
 
     /* Every undo works: as before the swap, the new files still ready. */
     failSwap(&p, NONE, NONE, 1, "COPYING.old");
     CHECK(listSays("unpacked"));
     CHECK(textIs(EXE, "old game") && textIs(EXE ".new", "new game") && !there(EXE ".old"));
     CHECK(textIs(LICENCE, "old licence") && !there(ENHANCED));
+    CHECK(marker.installed == 1 && marker.restored == 1);
+    CHECK(fileIs(MARKER, OLD_TARBALL_RELEASE, NULL, NEW_TARBALL_RELEASE) && !there(MARKER ".update-tmp"));
+    p.move = moveWatchingMarker;
+    CHECK(updateInstallSwap(&p, why, sizeof why) && marker.installed == 2);
+    updateInstallTidy(&p);
+    CHECK(allNew());
 
     /* The new executable neither back to .new nor its .old to its name: left as they are, for the next start. */
     failSwap(&p, EXE_TO_NEW, EXE_FROM_OLD, 1, "COPYING.old");
@@ -1393,9 +1553,444 @@ static void failedUndoTests(void) {
     removeTree(work);
 }
 
-/* ---- Android's answers in words ---------------------------------------------------------------------- */
+/* ---- Check now during an install --------------------------------------------------------------------- */
 
-#define NOTICE_MAX 160 /* the note's English line with its end (gpu/present.c pr.note), the smallest it passes through */
+static char* replaceEnv(const char* name, const char* value) {
+    const char* given = getenv(name);
+    char* saved = given != NULL ? SDL_strdup(given) : NULL;
+    CHECK(testSetEnv(name, value) == 0);
+    return saved;
+}
+
+static void restoreEnv(const char* name, char* saved) {
+    if (saved != NULL) {
+        CHECK(testSetEnv(name, saved) == 0);
+        SDL_free(saved);
+    } else {
+#ifdef _WIN32
+        CHECK(_putenv_s(name, "") == 0);
+        CHECK(SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), name));
+#else
+        CHECK(SDL_unsetenv_unsafe(name) == 0);
+#endif
+    }
+}
+
+static Response checkReply;
+static SDL_AtomicInt fetchEntered, releaseFetch;
+
+static long checkFetch(const char* url, char* buf, size_t max, char* why, size_t whySize) {
+    (void)why, (void)whySize;
+    return respond(&checkReply, url, buf, max);
+}
+
+/* Hold the install's manifest until the game thread has taken the check's answer. */
+static long pausedFetch(const char* url, char* buf, size_t max, char* why, size_t whySize) {
+    if (strstr(url, ".sig") == NULL) {
+        SDL_SetAtomicInt(&fetchEntered, 1);
+        for (int i = 0; i < 1000 && !SDL_GetAtomicInt(&releaseFetch); i++) SDL_Delay(10);
+        if (!SDL_GetAtomicInt(&releaseFetch)) {
+            snprintf(why, whySize, "timed out waiting for Check now");
+            return -1;
+        }
+    }
+    return fakeFetch(url, buf, max, why, whySize);
+}
+
+static void checkDuringInstall(ReleaseKind kind, long long installDate, long long checkDate) {
+    static const char* const SETTINGS[] = {"update_check", "update_last", "update_skip", "update_available",
+                                           "update_page", "update_manifest_date"};
+    char* saved[SDL_arraysize(SETTINGS)];
+    updateReset();
+    for (size_t i = 0; i < SDL_arraysize(SETTINGS); i++) {
+        const char* old = settingsGet(SETTINGS[i]);
+        saved[i] = old != NULL ? SDL_strdup(old) : NULL;
+        settingsUnset(SETTINGS[i]);
+    }
+    settingsSet("update_check", "on");
+    UpdateInstallPlace p;
+    tarballCopy(&p);
+    char path[1024], why[256] = "";
+    snprintf(path, sizeof path, "%s" MARKER, work);
+    char* release = replaceEnv("XG_RELEASE_FILE", path);
+    char* launcher = replaceEnv("RECOMPLAUNCHER", "0");
+    char* headless = replaceEnv("XG_HEADLESS", "0");
+    releaseForget();
+    CHECK(updateBlocked() == NULL && updateSetting() == UPDATE_ON);
+
+    if (kind == RELEASE_SETUP) {
+        p.kind = kind;
+        snprintf(p.platform, sizeof p.platform, "windows-x64");
+        Buf setup = {0};
+        put(&setup, "MZ a setup", 10);
+        serveWith("2026.12.03.0", "setup", p.platform, "setup.exe", setup, installDate, NULL);
+    } else {
+        serveWith("2026.12.03.0", "tarball", p.platform, TARBALL_NAME, targz(NEW_TARBALL, 5, NULL), installDate, NULL);
+    }
+    char date[32] = "";
+    if (checkDate) snprintf(date, sizeof date, "date=%lld\n", checkDate);
+    snprintf(checkReply.manifest, sizeof checkReply.manifest,
+             "format=1\nversion=2026.12.04.0\n%spage=https://example.invalid/\nupdates=on\n", date);
+    signResponse(&checkReply);
+    updateTestWith(checkFetch, p.keys, p.keyCount);
+
+    int starts = restarts, notes = notices;
+    SDL_SetAtomicInt(&fetchEntered, 0);
+    SDL_SetAtomicInt(&releaseFetch, 0);
+    p.fetch = pausedFetch;
+    p.seen = updateSeenDate();
+    CHECK(p.seen == 0);
+    CHECK(updateInstallStart(&p));
+    for (int i = 0; i < 500 && !SDL_GetAtomicInt(&fetchEntered); i++) SDL_Delay(10);
+    CHECK(SDL_GetAtomicInt(&fetchEntered));
+    CHECK(updateStart(1) == 1);
+    for (int i = 0; i < 500 && updateStatus()->running; i++) SDL_Delay(10);
+    const UpdateStatus* check = updateStatus();
+    CHECK(!check->running && check->forced && check->outcome == UPDATE_NEWER);
+    CHECK(strcmp(check->version, "2026.12.04.0") == 0 && check->date == checkDate);
+    CHECK(updateSeenDate() == checkDate);
+    CHECK(updateInstallStatus().stage == INSTALL_CHECKING);
+    SDL_SetAtomicInt(&releaseFetch, 1);
+
+    UpdateInstallStatus now = waitInstall();
+    CHECK(now.stage == INSTALL_READY && strcmp(now.version, "2026.12.03.0") == 0);
+    if (kind == RELEASE_SETUP) {
+        CHECK(there("pref/update/setup.exe") && updateInstallCheckHeld(why, sizeof why));
+    } else {
+        CHECK(listSays("unpacked") && there("pref/update/" TARBALL_NAME) && textIs(EXE ".new", "new game"));
+    }
+    for (int v = 0; v < 2; v++) { /* the next vblank must do nothing */
+        updateInstallVBlank();
+        now = updateInstallStatus();
+        if (installDate < checkDate) {
+            CHECK(now.stage == INSTALL_FAILED);
+            CHECK(strstr(now.why, "newer update manifest") != NULL && strstr(now.why, "out of date") != NULL);
+            CHECK(notices == notes + 1 && strstr(lastNotice, "The update stopped\n") == lastNotice &&
+                  strstr(lastNotice, now.why) != NULL);
+            CHECK(updateSeenDate() == checkDate);
+            CHECK(restarts == starts);
+            CHECK(unchanged() && textIs(MARKER, OLD_TARBALL_RELEASE));
+            CHECK(nothingLeft());
+            CHECK(!there("pref/update/" TARBALL_NAME));
+            if (kind == RELEASE_SETUP) {
+                CHECK(!there("pref/update/setup.exe"));
+                CHECK(!updateInstallCheckHeld(why, sizeof why) && strstr(why, "no checked download is held") != NULL);
+            }
+        } else {
+            CHECK(now.stage == INSTALL_READY && restarts == starts + 1);
+            CHECK(updateSeenDate() == installDate);
+            CHECK(fileIs(EXE, "new game", "old game", NULL) && textIs(ENHANCED, "new enhanced"));
+            CHECK(textIs(MARKER, NEW_TARBALL_RELEASE) && textIs(LICENCE, "new licence"));
+        }
+    }
+
+    updateReset();
+    updateTestWith(NULL, NULL, 0);
+    restoreEnv("XG_HEADLESS", headless);
+    restoreEnv("RECOMPLAUNCHER", launcher);
+    restoreEnv("XG_RELEASE_FILE", release);
+    releaseForget();
+    for (size_t i = 0; i < SDL_arraysize(SETTINGS); i++) {
+        if (saved[i] != NULL) settingsSet(SETTINGS[i], saved[i]);
+        else settingsUnset(SETTINGS[i]);
+        SDL_free(saved[i]);
+    }
+    removeTree(work);
+}
+
+/* ---- the release file across a restart --------------------------------------------------------------- */
+
+static void markerTests(void) {
+    UpdateInstallPlace p;
+    UpdateInstallStatus st;
+    char why[256] = "";
+    tarballCopy(&p);
+    serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
+    CHECK(updateInstallPrepare(&p, &st));
+    watchMarker(p.kind);
+    p.move = moveWatchingMarker;
+    marker.interrupt = 1;
+    CHECK(!updateInstallSwap(&p, why, sizeof why) && strstr(why, "interrupted by the test") != NULL);
+    CHECK(marker.refused > 1 && listSays("swapping"));
+    CHECK(fileIs(MARKER, OLD_TARBALL_RELEASE, OLD_TARBALL_RELEASE, NEW_TARBALL_RELEASE));
+
+    /* The next start knows the layout. Finish in the same root, then read the release afresh. */
+    char* saved = replaceEnv("XG_RELEASE_FILE", marker.path);
+    releaseForget();
+    p.kind = releaseKind();
+    CHECK(p.kind == RELEASE_TARBALL && strcmp(releaseVersion(), "2026.11.27") == 0);
+    marker.interrupt = 0;
+    updateInstallTidy(&p);
+    releaseForget();
+    CHECK(releaseKind() == RELEASE_TARBALL && strcmp(releaseVersion(), "2026.12.03.0") == 0);
+    CHECK(marker.installed == 1);
+    CHECK(allNew() && !there("pref/update/" TARBALL_NAME));
+
+    CHECK(SDL_RemovePath(marker.path));
+    releaseForget();
+    CHECK(releaseKind() == RELEASE_DEV);
+    writeText(MARKER ".old", OLD_TARBALL_RELEASE);
+    writeText(MARKER ".new", NEW_TARBALL_RELEASE);
+    releaseForget();
+    CHECK(releaseKind() == RELEASE_DEV); /* neither neighbour is a release file */
+    restoreEnv("XG_RELEASE_FILE", saved);
+    releaseForget();
+
+    /* The backup cannot be written. The old release is still live and the swap can be tried again. */
+    tarballCopy(&p);
+    CHECK(updateInstallPrepare(&p, &st));
+    watchMarker(p.kind);
+    p.move = moveWatchingMarker;
+    writeText(MARKER ".update-tmp/kept.txt", "in the way");
+    CHECK(!updateInstallSwap(&p, why, sizeof why) && strstr(why, "cannot back up") != NULL);
+    CHECK(listSays("unpacked") && fileIs(MARKER, OLD_TARBALL_RELEASE, NULL, NEW_TARBALL_RELEASE));
+
+    /* Refuse the rename to .old and an earlier file's undo. Leave a short copy as a crash could. */
+    Refusal backup = {MARKER ".update-tmp", MARKER ".old", 1};
+    failSwap(&p, backup, EXE_TO_NEW, 0, "refused by the test");
+    CHECK(listSays("swapping") && fileIs(MARKER, OLD_TARBALL_RELEASE, NULL, NEW_TARBALL_RELEASE));
+    writeText(MARKER ".update-tmp", "version=2");
+    CHECK(textIs(MARKER ".update-tmp", "version=2"));
+    p.move = moveWatchingMarker;
+    updateInstallTidy(&p);
+    CHECK(marker.installed == 1 && allNew());
+
+    /* Interrupted while recreating .new on undo. Only the live file holds the new release. */
+    Refusal fresh = {MARKER ".update-tmp", MARKER ".new", 1};
+    failSwap(&p, fresh, NONE, 1, "COPYING.old");
+    CHECK(listSays("swapping") && fileIs(MARKER, NEW_TARBALL_RELEASE, OLD_TARBALL_RELEASE, NULL));
+    writeText(MARKER ".update-tmp", "version=2");
+    CHECK(textIs(MARKER ".update-tmp", "version=2"));
+    p.move = moveWatchingMarker;
+    updateInstallTidy(&p);
+    CHECK(allNew());
+
+    /* The new copy made, but .old cannot replace the live file. Both releases are complete. */
+    Refusal restore = {MARKER ".old", MARKER, 1};
+    failSwap(&p, restore, NONE, 1, "COPYING.old");
+    CHECK(listSays("swapping") && fileIs(MARKER, NEW_TARBALL_RELEASE, OLD_TARBALL_RELEASE, NEW_TARBALL_RELEASE));
+    p.move = moveWatchingMarker;
+    updateInstallTidy(&p);
+    CHECK(allNew());
+    removeTree(work);
+}
+
+/* ---- two copies sharing the pref folder -------------------------------------------------------------- */
+
+/* The executable moved aside and its replacement put in place, then no more renames, even to undo it. */
+static int movesLeft;
+
+static int moveFirstFile(const char* from, const char* to) {
+    if (movesLeft == 0) return SDL_SetError("refused by the test");
+    movesLeft--;
+    return SDL_RenamePath(from, to);
+}
+
+static void checkOtherCopy(int updated) {
+    CHECK(fileIs("other/bin/xenogears", updated ? "new game" : "old game", NULL, NULL));
+    CHECK(fileIs("other/bin/xenogears-enhanced", updated ? "new enhanced" : NULL, NULL, NULL));
+    const char* release = updated ? NEW_TARBALL_RELEASE : OLD_TARBALL_RELEASE;
+    CHECK(fileIs("other/share/xenogears-pc/release.txt", release, NULL, NULL));
+    CHECK(fileIs("other/share/doc/xenogears-pc/COPYING", updated ? "new licence" : "old licence", NULL, NULL));
+    CHECK(textIs("other/disc.cue", "the player's own"));
+}
+
+/* A stopped after the first file or after the whole swap. B is still as it was. */
+static void checkPending(int swapped, const char* list) {
+    CHECK(textIs("pref/update/files.txt", list));
+    char path[1024];
+    snprintf(path, sizeof path, "%spref/update/" TARBALL_NAME, work);
+    size_t n = 0;
+    void* archive = SDL_LoadFile(path, &n);
+    CHECK(archive != NULL && n == S.asset.n && memcmp(archive, S.asset.b, n) == 0);
+    SDL_free(archive);
+    CHECK(!there("pref/update/" TARBALL_NAME ".part"));
+
+    CHECK(fileIs(EXE, "new game", "old game", NULL));
+    if (swapped) {
+        CHECK(fileIs(ENHANCED, "new enhanced", NULL, NULL));
+        CHECK(fileIs("copy/share/xenogears-pc/release.txt", NEW_TARBALL_RELEASE, OLD_TARBALL_RELEASE, NULL));
+        CHECK(fileIs(LICENCE, "new licence", "old licence", NULL));
+    } else {
+        CHECK(fileIs(ENHANCED, NULL, NULL, "new enhanced"));
+        CHECK(fileIs("copy/share/xenogears-pc/release.txt", OLD_TARBALL_RELEASE, NULL, NEW_TARBALL_RELEASE));
+        CHECK(fileIs(LICENCE, "old licence", NULL, "new licence"));
+    }
+    CHECK(textIs("copy/disc.cue", "the player's own"));
+    checkOtherCopy(0);
+}
+
+static void sharedDownloads(int swapped) {
+    UpdateInstallPlace a;
+    UpdateInstallStatus st;
+    char why[256] = "", path[1024];
+    tarballCopy(&a);
+    UpdateInstallPlace b = a;
+    snprintf(b.root, sizeof b.root, "%sother/", work);
+    writeText("other/bin/xenogears", "old game");
+    writeText("other/share/xenogears-pc/release.txt", OLD_TARBALL_RELEASE);
+    writeText("other/share/doc/xenogears-pc/COPYING", "old licence");
+    writeText("other/disc.cue", "the player's own");
+
+    serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
+    CHECK(updateInstallPrepare(&a, &st) && st.stage == INSTALL_READY);
+    if (!swapped) {
+        movesLeft = 2;
+        a.move = moveFirstFile;
+    }
+    CHECK(updateInstallSwap(&a, why, sizeof why) == swapped);
+    a.move = NULL;
+    CHECK(listSays(swapped ? "swapped" : "swapping"));
+    snprintf(path, sizeof path, "%spref/update/files.txt", work);
+    char* list = (char*)SDL_LoadFile(path, NULL);
+    CHECK(list != NULL && strstr(list, a.root) != NULL);
+    int downloads = S.downloads;
+    checkPending(swapped, list);
+    updateInstallTidy(&b);
+    checkPending(swapped, list);
+    CHECK(!updateInstallPrepare(&b, &st));
+    checkConflict(&st, a.root);
+    CHECK(S.downloads == downloads);
+    checkPending(swapped, list);
+    SDL_free(list);
+
+    updateInstallTidy(&a);
+    CHECK(allNew() && !there("pref/update/" TARBALL_NAME));
+    checkOtherCopy(0);
+    CHECK(updateInstallPrepare(&b, &st) && st.stage == INSTALL_READY);
+    CHECK(S.downloads == downloads + 1);
+    CHECK(updateInstallSwap(&b, why, sizeof why));
+    updateInstallTidy(&b);
+    checkOtherCopy(1);
+    CHECK(allNew() && !there("pref/update/" TARBALL_NAME));
+    removeTree(work);
+}
+
+#ifndef _WIN32
+/* Start this test again so the other game has its own updater state and opens the lock for itself. */
+static const char* program;
+
+static int anotherGame(const char* mode) {
+    const char* args[] = {program, "--game", mode, NULL};
+    SDL_Process* game = SDL_CreateProcess(args, false);
+    if (game == NULL) return 0;
+    int code = -1;
+    SDL_WaitProcess(game, true, &code);
+    SDL_DestroyProcess(game);
+    return code == 0;
+}
+
+static void quitHalfway(void) {
+    _exit(0);
+}
+
+static int game(const char* mode) {
+    alarm(10); /* a blocking lock would wait forever for the parent, which is waiting for us */
+    UpdateInstallPlace p;
+    tarballPlace(&p);
+    if (strcmp(mode, "tidy") == 0 || strcmp(mode, "tidy-other") == 0) {
+        if (strcmp(mode, "tidy-other") == 0) snprintf(p.root, sizeof p.root, "%sother/", work);
+        updateInstallTidy(&p);
+        return 0;
+    }
+    serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
+    if (strcmp(mode, "quit-halfway") == 0) S.halfway = quitHalfway;
+    UpdateInstallStatus st;
+    int ready = updateInstallPrepare(&p, &st);
+    if (strcmp(mode, "quit-ready") == 0 && ready && st.stage == INSTALL_READY) _exit(0);
+    if (strcmp(mode, "busy") == 0) {
+        CHECK(!ready && st.stage == INSTALL_FAILED && strstr(st.why, "another copy") && strstr(st.why, "try again"));
+        CHECK(S.downloads == 0);
+        return failures != 0;
+    }
+    return 1; /* a quit that never reached its point */
+}
+
+static int downloaded(int half) {
+    char path[1024];
+    snprintf(path, sizeof path, "%spref/update/" TARBALL_NAME "%s", work, half ? ".part" : "");
+    size_t n = 0;
+    void* bytes = SDL_LoadFile(path, &n);
+    int same = bytes != NULL && n == (half ? (S.asset.n + 1) / 2 : S.asset.n) && memcmp(bytes, S.asset.b, n) == 0;
+    SDL_free(bytes);
+    return same;
+}
+
+static void tidyHalfway(void) {
+    CHECK(downloaded(1));
+    CHECK(anotherGame("tidy-other"));
+    CHECK(downloaded(1));
+    CHECK(anotherGame("tidy"));
+    CHECK(downloaded(1));
+}
+
+static void checkReady(void) {
+    CHECK(listSays("unpacked") && downloaded(0) && !there("pref/update/" TARBALL_NAME ".part"));
+    CHECK(fileIs(EXE, "old game", NULL, "new game"));
+    CHECK(fileIs(ENHANCED, NULL, NULL, "new enhanced"));
+    CHECK(fileIs(MARKER, OLD_TARBALL_RELEASE, NULL, NEW_TARBALL_RELEASE));
+    CHECK(fileIs(LICENCE, "old licence", NULL, "new licence"));
+}
+
+static void liveInstallTests(void) {
+    UpdateInstallPlace p;
+    UpdateInstallStatus st;
+    char why[256] = "";
+    tarballCopy(&p);
+    serve("2026.12.03.0", "tarball", "linux-x86_64", TARBALL_NAME, targz(NEW_TARBALL, 5, NULL));
+    S.halfway = tidyHalfway;
+    CHECK(updateInstallPrepare(&p, &st) && st.stage == INSTALL_READY);
+    S.halfway = NULL;
+    checkReady();
+    CHECK(updateInstallSwap(&p, why, sizeof why));
+    CHECK(anotherGame("tidy") && allNew());
+
+    /* A cancel at the vblank lets another game prepare immediately. It dies at READY. */
+    tarballCopy(&p);
+    CHECK(installed(&p).stage == INSTALL_READY);
+    updateInstallCancel();
+    updateInstallVBlank();
+    st = updateInstallStatus();
+    CHECK(st.stage == INSTALL_FAILED && strcmp(st.why, "cancelled") == 0 && unchanged() && nothingLeft());
+    CHECK(!there("pref/update/" TARBALL_NAME));
+    CHECK(anotherGame("quit-ready"));
+    checkReady();
+    updateInstallTidy(&p);
+    CHECK(unchanged() && textIs(MARKER, OLD_TARBALL_RELEASE) && nothingLeft() && !there("pref/update/" TARBALL_NAME));
+
+    /* The same after a failure, this time with the other game's partial download still open at exit. */
+    S.asset.b[0] ^= 1;
+    st = installed(&p);
+    S.asset.b[0] ^= 1;
+    CHECK(st.stage == INSTALL_FAILED && strstr(st.why, "SHA-512") && !there("pref/update/" TARBALL_NAME ".part"));
+    CHECK(anotherGame("quit-halfway"));
+    CHECK(downloaded(1) && !there("pref/update/files.txt"));
+    updateInstallTidy(&p);
+    CHECK(unchanged() && textIs(MARKER, OLD_TARBALL_RELEASE) && nothingLeft());
+    CHECK(!there("pref/update/" TARBALL_NAME ".part"));
+
+    /* READY survives another install attempt and both starts. The successor can tidy the swap. */
+    CHECK(installed(&p).stage == INSTALL_READY);
+    CHECK(anotherGame("busy"));
+    checkReady();
+    CHECK(anotherGame("tidy-other"));
+    checkReady();
+    CHECK(anotherGame("tidy"));
+    checkReady();
+    CHECK(updateInstallFinish(why, sizeof why));
+    CHECK(listSays("swapped") && textIs(EXE ".old", "old game"));
+    CHECK(anotherGame("tidy"));
+    CHECK(allNew() && !there("pref/update/" TARBALL_NAME));
+
+    /* A failed swap leaves its staging for a retry or the next start. */
+    failSwap(&p, NONE, NONE, 1, "COPYING.old");
+    CHECK(listSays("unpacked") && anotherGame("tidy"));
+    CHECK(unchanged() && nothingLeft() && !there("pref/update/" TARBALL_NAME));
+    removeTree(work);
+}
+#endif
+
+/* ---- Android's answers in words ---------------------------------------------------------------------- */
 
 /* The corner note's English text and the menu's reason for what Android said; 0 when either is cut. */
 static int refusalSays(const char* said, char notice[512], char why[256]) {
@@ -1488,18 +2083,28 @@ int main(int argc, char** argv) {
         printf("top %s\n", top);
         return 0;
     }
-    if (argc != 1) {
-        printf("usage: updateinstalltest [--unpack ARCHIVE]\n");
-        return 2;
-    }
     testSetEnv("XG_SETTINGS", "none"); /* updateInstallVBlank keeps the manifest's date in the settings */
     char* here = SDL_GetCurrentDirectory();
     snprintf(work, sizeof work, "%supdateinstalltest-work/", here != NULL ? here : "");
     SDL_free(here);
     keys();
+#ifndef _WIN32
+    if (argc == 3 && strcmp(argv[1], "--game") == 0) return game(argv[2]);
+    program = argv[0];
+#endif
+    if (argc != 1) {
+        printf("usage: updateinstalltest [--unpack ARCHIVE]\n");
+        return 2;
+    }
     archiveTests();
     refusalTests();
+    markerTests();
     failedUndoTests();
+    sharedDownloads(0);
+    sharedDownloads(1);
+#ifndef _WIN32
+    liveInstallTests();
+#endif
     installTests();
     launcherTests();
     free(S.asset.b);

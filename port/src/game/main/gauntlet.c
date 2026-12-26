@@ -106,7 +106,7 @@ void pcGauntletBattleSetup(void) {
     }
     s32 fight = pcGauntletCurrent();
     s32 config = pcGauntletFight(fight, battleConfigs, party, &gear);
-    if (config < 0) {
+    if (config < 0 || config >= (s32)(sizeof(battleConfigs) / sizeof(sBattleConfig))) {
         return;
     }
     sBattleConfig* encounter = (sBattleConfig*)(battleConfigs + config * sizeof(*encounter));

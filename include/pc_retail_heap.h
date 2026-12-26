@@ -22,6 +22,15 @@ void pcHeapFreed(void* pointer);
 void pcHeapPin(void* pointer, s32 pinned);
 void pcHeapShrink(void* pointer, u32 size);
 u32 pcHeapAddress(const void* pointer);
+/* Every live block with a known PS1 address (up to PC_HEAP_BLOCK_LIMIT, in no order); returns how many. */
+enum { PC_HEAP_BLOCK_LIMIT = 4096 };
+typedef struct {
+    const void* native;
+    u32 address, retailSize;
+    s32 nativeSize;
+} PcHeapBlock;
+s32 pcHeapBlocks(PcHeapBlock* out);
+u32 pcHeapChanges(void); /* raised whenever that list changes */
 s32 pcHeapSize(const void* pointer);
 s32 pcHeapReservation(const void* top, u32 destination);
 u32 pcHeapElement(const void* base, const void* element, s32 count, s32 nativeStride, s32 retailStride);

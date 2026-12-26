@@ -1210,7 +1210,7 @@ void initMenuContext34C(void);
 void initMenuContext34C(void) {
     RECT unused; /* never used; retail's frame keeps its 8 bytes */
 
-    gMenuContext->m34C_saveScreen = allocateHeap(PC_HEAP_OF(MenuContext_34C, PC_HEAP_SIZED(sizeof(MenuContext_34C), 0x2dc0)), 0);
+    gMenuContext->m34C_saveScreen = allocateHeap(PC_HEAP_OF(MenuContext_34C, PC_HEAP_SIZED(sizeof(MenuContext_34C), MENU_CONTEXT_34C_SIZE)), 0);
     bzero(gMenuContext->m34C_saveScreen, sizeof(MenuContext_34C));
     initMenuContext34C_polys();
     initMenuContext34C_polys2();

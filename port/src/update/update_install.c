@@ -27,6 +27,7 @@
 #else
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -51,6 +52,7 @@ void presentNotice(const char* fmt, ...) __attribute__((weak, format(printf, 1, 
 
 #define LIST_NAME "files.txt"
 #define RELEASE_FILE_MAX 4096 /* a release file is two lines (release.c's own limit) */
+#define RELEASE_TMP ".update-tmp"
 #define REL_MAX 400
 
 static void say(char* why, size_t size, const char* fmt, ...) {
@@ -64,6 +66,49 @@ static void say(char* why, size_t size, const char* fmt, ...) {
 static int exists(const char* path) {
     SDL_PathInfo info;
     return SDL_GetPathInfo(path, &info);
+}
+
+/* Lock update/ itself. removeDownloads empties it but never unlinks it, so all copies lock the same inode.
+ * The install thread owns the descriptor until it fails or is joined at READY. Shutdown never closes it
+ * under a detached thread. Startup tidy runs before any install thread. */
+#ifndef _WIN32
+static int downloadsFd = -1;
+#endif
+
+static void unlockDownloads(void) {
+#ifndef _WIN32
+    if (downloadsFd >= 0) close(downloadsFd);
+    downloadsFd = -1;
+#endif
+}
+
+/* NULL on success. Swap and a tidy by the owner itself (a restart in the tests) use the open descriptor.
+ * A second open would conflict with our own flock. */
+static const char* lockDownloads(const char* downloads) {
+#ifndef _WIN32
+    if (downloadsFd >= 0) {
+        struct stat held, dir;
+        if (fstat(downloadsFd, &held) == 0 && stat(downloads, &dir) == 0 &&
+            held.st_dev == dir.st_dev && held.st_ino == dir.st_ino) return NULL;
+        unlockDownloads(); /* the tests can replace the whole folder between installs */
+    }
+    int fd = open(downloads, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0) {
+        downloadsFd = fd;
+        return NULL;
+    }
+    int error = errno;
+    if (fd >= 0) close(fd);
+    if (error == EWOULDBLOCK || error == EAGAIN) return "another copy of the game is updating. Please try again later";
+    fprintf(stderr, "update: cannot lock %s: %s\n", downloads, strerror(error));
+    /* Keep the old behaviour where flock is unsupported (including filesystems requiring a writable
+     * descriptor for an exclusive lock). Other errors might hide a live owner. */
+    if (fd < 0 || (error != EOPNOTSUPP && error != ENOTSUP && error != ENOSYS && error != EBADF))
+        return "cannot lock the update folder. Please try again later";
+#else
+    (void)downloads;
+#endif
+    return NULL;
 }
 
 /* ---- update/files.txt -------------------------------------------------------------------------- */
@@ -107,7 +152,11 @@ static int listWrite(const char* downloads, const FileList* l) {
                           l->root, l->state) > 0;
     for (int i = 0; ok && i < l->count; i++) ok = SDL_IOprintf(io, "file=%s\n", l->rel[i]) > 0;
     ok = SDL_CloseIO(io) && ok;
-    return ok && SDL_RenamePath(tmp, path);
+    if (ok && SDL_RenamePath(tmp, path)) return 1;
+#ifndef _WIN32
+    SDL_RemovePath(tmp);
+#endif
+    return 0;
 }
 
 /* 1 when downloads holds a list for the copy in root; -1 when its root= is another folder (another copy's,
@@ -144,6 +193,12 @@ static void listRemove(const char* downloads) {
 
 static void join(char* out, size_t size, const char* root, const char* rel, const char* suffix) {
     snprintf(out, size, "%s%s%s", root, rel, suffix);
+}
+
+static const char* releaseRel(ReleaseKind kind) {
+    if (kind == RELEASE_TARBALL) return "share/xenogears-pc/release.txt";
+    if (kind == RELEASE_ZIP) return "release.txt";
+    return "";
 }
 
 /* ---- the place --------------------------------------------------------------------------------- */
@@ -377,10 +432,11 @@ static struct {
     SDL_Thread* thread;
     SDL_AtomicInt stage, done, total, cancel;
     int wanted; /* updateInstallStart: finished and restarted at the vblank once READY */
-    UpdateInstallStatus st; /* the thread's: version and why, complete before stage is set to READY or FAILED */
+    UpdateInstallStatus st; /* the install thread's until joined, even when the stage already says READY or FAILED */
+    long long manifestDate; /* signed date for the last check, even when a test build must not save it */
     UpdateInstallPlace place;
     char setup[1300];       /* setup, android: the downloaded setup.exe or APK, run or installed as it is */
-    char archive[1300];     /* tarball, zip: the downloaded archive, which a cancel removes (cancelReady) */
+    char archive[1300];     /* tarball, zip: the downloaded archive, removed by stopReady */
     Held held;              /* setup, android: that file, held open from its hash to its use */
     int watch, ticks;       /* android: Android's answer looked at (XgActivity.updateInstallState) */
     SDL_Thread* asker;      /* setup: the setup's start, which waits for Windows' admin prompt */
@@ -398,6 +454,10 @@ static int fail(UpdateInstallStatus* st, const char* fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(st->why, sizeof st->why, fmt, ap);
     va_end(ap);
+#ifndef _WIN32
+    if (I.archive[0]) SDL_RemovePath(I.archive); /* failed while unpacking */
+    unlockDownloads();
+#endif
     stage(st, INSTALL_FAILED);
     fprintf(stderr, "update: install: %s\n", st->why);
     return 0;
@@ -527,6 +587,25 @@ int updateInstallPrepare(const UpdateInstallPlace* p, UpdateInstallStatus* st) {
     heldClose(&I.held); /* an earlier download's, given up */
     /* 1: the manifest, and this copy's asset in it */
     stage(st, INSTALL_CHECKING);
+#ifndef _WIN32
+    I.archive[0] = '\0';
+    if (!exists(p->downloads) && !SDL_CreateDirectory(p->downloads)) {
+        return fail(st, "cannot make %s: %s", p->downloads, SDL_GetError());
+    }
+    const char* busy = lockDownloads(p->downloads);
+    if (busy != NULL) return fail(st, "%s", busy);
+#endif
+    /* Even after a swap, the other copy needs its list to clean up its .old files. */
+    if (p->kind == RELEASE_TARBALL || p->kind == RELEASE_ZIP) {
+        FileList l;
+        if (listRead(p->downloads, p->root, &l) < 0) {
+            fail(st, "another copy of the game has an unfinished update. Start that copy once to finish it, "
+                     "then try again. Its folder is %s", l.root);
+            listFree(&l);
+            return 0;
+        }
+        listFree(&l);
+    }
     UpdateStatus check;
     memset(&check, 0, sizeof check);
     static UpdateManifest m; /* the one install thread's */
@@ -538,7 +617,8 @@ int updateInstallPrepare(const UpdateInstallPlace* p, UpdateInstallStatus* st) {
                                                         : check.why);
     }
     snprintf(st->version, sizeof st->version, "%s", m.version);
-    st->date = check.date; /* the manifest's date= (a test build's fixture-signed one: none) */
+    I.manifestDate = m.date;
+    st->date = check.date; /* what may be saved (a test build's fixture key alone: 0) */
     const UpdateAsset* a = updateManifestAsset(&m, p->kind, p->platform);
     if (a == NULL) return fail(st, "release %s has no %s for %s", m.version, releaseKindName(p->kind), p->platform);
     if (a->size == 0 || a->size > UPDATE_ARCHIVE_MAX) return fail(st, "release %s's %s is too large", m.version, a->name);
@@ -549,9 +629,11 @@ int updateInstallPrepare(const UpdateInstallPlace* p, UpdateInstallStatus* st) {
     st->total = a->size;
     SDL_SetAtomicInt(&I.total, (int)a->size);
     char path[1300], part[1310], url[700], why[256] = "";
+#ifdef _WIN32
     if (!exists(p->downloads) && !SDL_CreateDirectory(p->downloads)) {
         return fail(st, "cannot make %s: %s", p->downloads, SDL_GetError());
     }
+#endif
     snprintf(path, sizeof path, "%s%s", p->downloads, a->name);
     snprintf(part, sizeof part, "%s.part", path);
     snprintf(url, sizeof url, "%s%s", m.download, a->name);
@@ -617,8 +699,7 @@ int updateInstallPrepare(const UpdateInstallPlace* p, UpdateInstallStatus* st) {
         SDL_free(bytes);
         return fail(st, "cannot keep the list of files (%s%s): %s", p->downloads, LIST_NAME, SDL_GetError());
     }
-    Unpack u = {p, &list, m.version, p->kind == RELEASE_TARBALL ? "share/xenogears-pc/release.txt" : "release.txt", 0,
-                0};
+    Unpack u = {p, &list, m.version, releaseRel(p->kind), 0, 0};
     char top[256];
     why[0] = '\0';
     int ok = updateArchiveRead(bytes, n, unpackVisit, &u, top, sizeof top, why, sizeof why);
@@ -648,7 +729,7 @@ static int SDLCALL installThread(void* unused) {
     (void)unused;
     UpdateInstallStatus st;
     updateInstallPrepare(&I.place, &st);
-    I.st = st; /* then the stage, which the game thread reads first */
+    I.st = st; /* prepare may already have shown READY or FAILED */
     SDL_SetAtomicInt(&I.stage, (int)st.stage);
     return 0;
 }
@@ -712,9 +793,26 @@ void updateInstallShutdown(void) {
 
 /* ---- step 4 ------------------------------------------------------------------------------------ */
 
-/* A rename of the swap or its undo. */
+/* A rename of the swap, its undo or its completion at the next start. */
 static int moveFile(const UpdateInstallPlace* p, const char* from, const char* to) {
     return p->move != NULL ? p->move(from, to) : SDL_RenamePath(from, to);
+}
+
+/* The next start needs release.txt to find this copy's root. Leave it in place until replaced,
+ * and give its copy the .old (undo: .new) name only once it is whole. */
+static int saveAside(const UpdateInstallPlace* p, const char* rel, const char* target, const char* saved,
+                     char* why, size_t whySize) {
+    if (strcmp(rel, releaseRel(p->kind)) != 0) {
+        if (moveFile(p, target, saved)) return 1;
+        say(why, whySize, "cannot move %s aside: %s", target, SDL_GetError());
+        return 0;
+    }
+    char tmp[1520];
+    snprintf(tmp, sizeof tmp, "%s" RELEASE_TMP, target);
+    if (SDL_CopyFile(target, tmp) && moveFile(p, tmp, saved)) return 1;
+    say(why, whySize, "cannot back up %s: %s", target, SDL_GetError());
+    SDL_RemovePath(tmp);
+    return 0;
 }
 
 /* A swapped file back as it was: the new one back to .new, its .old (if the old release had it) to its name. 0
@@ -722,12 +820,12 @@ static int moveFile(const UpdateInstallPlace* p, const char* from, const char* t
  * file that cannot leave its name stays there with its .old beside it, which is never put over it (that would
  * destroy the only new copy); when the .old cannot go back, the .new takes the empty name again if it can. */
 static int undoOne(const UpdateInstallPlace* p, const char* root, const char* rel) {
-    char target[1500], fresh[1500], old[1500];
+    char target[1500], fresh[1500], old[1500], why[1800];
     join(target, sizeof target, root, rel, "");
     join(fresh, sizeof fresh, root, rel, ".new");
     join(old, sizeof old, root, rel, ".old");
-    if (exists(target) && !exists(fresh) && !moveFile(p, target, fresh)) {
-        fprintf(stderr, "update: cannot move %s back: %s\n", target, SDL_GetError());
+    if (exists(target) && !exists(fresh) && !saveAside(p, rel, target, fresh, why, sizeof why)) {
+        fprintf(stderr, "update: %s\n", why);
         return 0;
     }
     if (!exists(old) || moveFile(p, old, target)) return 1;
@@ -736,7 +834,7 @@ static int undoOne(const UpdateInstallPlace* p, const char* root, const char* re
     return 0;
 }
 
-int updateInstallSwap(const UpdateInstallPlace* p, char* why, size_t whySize) {
+static int swapFiles(const UpdateInstallPlace* p, char* why, size_t whySize) {
     FileList l;
     int found = listRead(p->downloads, p->root, &l);
     if (found < 0) {
@@ -765,10 +863,7 @@ int updateInstallSwap(const UpdateInstallPlace* p, char* why, size_t whySize) {
             say(why, whySize, "cannot remove %s (still in use?): %s", old, SDL_GetError());
             break;
         }
-        if (exists(target) && !moveFile(p, target, old)) {
-            say(why, whySize, "cannot move %s aside: %s", target, SDL_GetError());
-            break;
-        }
+        if (exists(target) && !saveAside(p, l.rel[i], target, old, why, whySize)) break;
         if (!moveFile(p, fresh, target)) {
             say(why, whySize, "cannot put %s in place: %s", target, SDL_GetError());
             undone = undoOne(p, l.root, l.rel[i]);
@@ -795,6 +890,17 @@ int updateInstallSwap(const UpdateInstallPlace* p, char* why, size_t whySize) {
     fprintf(stderr, "update: install: %d files in place in %s\n", l.count, l.root);
     listFree(&l);
     return 1;
+}
+
+int updateInstallSwap(const UpdateInstallPlace* p, char* why, size_t whySize) {
+    const char* busy = lockDownloads(p->downloads); /* already held after prepare, taken anew on a retry */
+    if (busy != NULL) {
+        say(why, whySize, "%s", busy);
+        return 0;
+    }
+    int ok = swapFiles(p, why, whySize);
+    unlockDownloads();
+    return ok;
 }
 
 int updateInstallFinish(char* why, size_t whySize) {
@@ -867,6 +973,10 @@ void updateInstallRestart(char* why, size_t whySize) {
         if (!setupStart(why, whySize)) return;
         fprintf(stderr, "update: install: %s started; the game quits for it\n", I.setup);
         if (quitNow != NULL) quitNow();
+#else
+        heldClose(&I.held);
+        SDL_RemovePath(I.setup);
+        unlockDownloads();
 #endif
         say(why, whySize, "the setup can only run on Windows");
         return;
@@ -892,18 +1002,14 @@ int updateInstallAllowed(char* why, size_t whySize) {
     return 1;
 }
 
-/* Step 4 or the setup's start failed, or a READY install was cancelled, on the game's thread
- * (updateInstallFinish or cancelReady has waited for the install's thread, so I.st is no one else's): why, then
- * the stage, and the menu offers the install again. */
+/* On the game's thread after the install thread has ended: why, then the stage, so the menu offers it again. */
 static void finishFailed(const char* why) {
     snprintf(I.st.why, sizeof I.st.why, "%s", why);
     SDL_SetAtomicInt(&I.stage, INSTALL_FAILED);
 }
 
-/* A READY install the player cancelled after the install's thread last looked, on the game's thread, before
- * anything is swapped, started or handed over: the download and what was unpacked removed. */
-static void cancelReady(void) {
-    (void)updateInstallStatus(); /* READY is set before the thread's last writes (I.st, the stage): waits for its end */
+/* Cancelled, out of date or refused by Android. */
+static void stopReady(const char* why) {
     if (I.place.kind == RELEASE_SETUP || I.place.kind == RELEASE_ANDROID) {
         heldClose(&I.held); /* first: Windows removes no file held without delete sharing */
         SDL_RemovePath(I.setup);
@@ -916,8 +1022,9 @@ static void cancelReady(void) {
         listFree(&l);
         SDL_RemovePath(I.archive);
     }
-    finishFailed("cancelled");
-    fprintf(stderr, "update: install: cancelled\n");
+    unlockDownloads();
+    finishFailed(why);
+    fprintf(stderr, "update: install: %s\n", why);
 }
 
 /* XgActivity.updateInstallState's failure when Android's developer verification blocked the install, its reason
@@ -984,8 +1091,7 @@ void updateInstallVBlank(void) {
             UpdateInstallRefusal r;
             updateInstallRefusal(said, &r);
             if (presentNotice != NULL) presentNotice(r.notice, r.detail);
-            snprintf(I.st.why, sizeof I.st.why, "%s", r.why);
-            SDL_SetAtomicInt(&I.stage, INSTALL_FAILED); /* the menu offers it again */
+            stopReady(r.why);
         }
     }
 #endif
@@ -1010,11 +1116,20 @@ void updateInstallVBlank(void) {
 #endif
     if (!I.wanted || SDL_GetAtomicInt(&I.stage) != INSTALL_READY) return;
     I.wanted = 0;
-    if (cancelled()) { /* the last look, for every kind: from here on a cancel changes nothing */
-        cancelReady();
+    int cancel = cancelled(); /* the last look, for every kind: from here on a cancel changes nothing */
+    (void)updateInstallStatus(); /* READY can precede the thread's last writes to I.st and the stage */
+    if (cancel) {
+        stopReady("cancelled");
         return;
     }
-    updateSawDate(I.st.date); /* the manifest the install read: newer ones only from now on */
+    /* Check now may have advanced the date since updateInstallPlace took its copy. */
+    if (I.manifestDate < updateSeenDate()) {
+        stopReady("a newer update manifest was read during this install. This release is out of date. "
+                  "Choose Install and restart again");
+        if (presentNotice != NULL) presentNotice(N_("The update stopped\n%s"), I.st.why);
+        return;
+    }
+    updateSawDate(I.st.date);
 #ifdef __ANDROID__
     if (I.place.kind == RELEASE_ANDROID) { /* Android installs it, asking the player; this process then ends */
         /* Checked once more through the file held since its hash, then handed over as that very file, never
@@ -1037,11 +1152,8 @@ void updateInstallVBlank(void) {
             }
         }
         if (fd < 0) {
-            fprintf(stderr, "update: install: %s\n", why);
             if (presentNotice != NULL) presentNotice(N_("The update stopped\n%s"), why);
-            snprintf(I.st.why, sizeof I.st.why, "%s", why);
-            heldClose(&I.held);
-            SDL_SetAtomicInt(&I.stage, INSTALL_FAILED); /* the menu offers it again */
+            stopReady(why);
             return;
         }
         I.watch = 1;
@@ -1086,7 +1198,7 @@ static void removeDownloads(const char* downloads) {
     SDL_free(names);
 }
 
-void updateInstallTidy(const UpdateInstallPlace* p) {
+static void tidyFiles(const UpdateInstallPlace* p) {
     FileList l;
     int found = listRead(p->downloads, p->root, &l);
     if (found < 0) { /* not this copy's: left for the copy it names (moved or renamed nothing elsewhere) */
@@ -1108,7 +1220,7 @@ void updateInstallTidy(const UpdateInstallPlace* p) {
             join(fresh, sizeof fresh, l.root, l.rel[i], ".new");
             join(old, sizeof old, l.root, l.rel[i], ".old");
             if (!exists(fresh)) { /* done, or its .new is lost: then its .old, the only copy, goes back */
-                if (!exists(target) && exists(old) && !SDL_RenamePath(old, target)) {
+                if (!exists(target) && exists(old) && !moveFile(p, old, target)) {
                     fprintf(stderr, "update: cannot put %s back: %s\n", old, SDL_GetError());
                     failed = 1;
                 }
@@ -1120,15 +1232,16 @@ void updateInstallTidy(const UpdateInstallPlace* p) {
                     failed = 1;
                     continue;
                 }
-                if (!SDL_RenamePath(target, old)) {
-                    fprintf(stderr, "update: cannot move %s aside: %s\n", target, SDL_GetError());
+                char why[1800];
+                if (!saveAside(p, l.rel[i], target, old, why, sizeof why)) {
+                    fprintf(stderr, "update: %s\n", why);
                     failed = 1;
                     continue;
                 }
             }
-            if (!SDL_RenamePath(fresh, target)) {
+            if (!moveFile(p, fresh, target)) {
                 fprintf(stderr, "update: cannot put %s in place: %s\n", target, SDL_GetError());
-                if (exists(old) && !exists(target)) SDL_RenamePath(old, target); /* never its only copy lost */
+                if (exists(old) && !exists(target)) moveFile(p, old, target); /* never its only copy lost */
                 failed = 1;
             }
         }
@@ -1147,6 +1260,10 @@ void updateInstallTidy(const UpdateInstallPlace* p) {
         const char* suffix = strcmp(l.state, "swapped") == 0 ? ".old" : ".new";
         join(target, sizeof target, l.root, l.rel[i], suffix);
         if (exists(target) && !SDL_RemovePath(target)) left++; /* the old process still ending (Windows) */
+        if (strcmp(l.rel[i], releaseRel(p->kind)) == 0) {
+            join(target, sizeof target, l.root, l.rel[i], RELEASE_TMP);
+            if (exists(target) && !SDL_RemovePath(target)) left++; /* interrupted while copying */
+        }
     }
     if (left == 0) {
         removeDownloads(p->downloads);
@@ -1154,6 +1271,16 @@ void updateInstallTidy(const UpdateInstallPlace* p) {
                 "unfinished", l.count);
     }
     listFree(&l);
+}
+
+void updateInstallTidy(const UpdateInstallPlace* p) {
+    const char* busy = lockDownloads(p->downloads);
+    if (busy != NULL) {
+        fprintf(stderr, "update: skipping cleanup: %s\n", busy);
+        return;
+    }
+    tidyFiles(p);
+    unlockDownloads();
 }
 
 #if defined(XG_ENGINE_BOTH) && !defined(__ANDROID__)
@@ -1191,8 +1318,8 @@ void updateInstallCleanup(void) {
 #endif
     UpdateInstallPlace p;
     memset(&p, 0, sizeof p);
-    ReleaseKind kind = releaseKind();
-    if (kind == RELEASE_TARBALL || kind == RELEASE_ZIP) copyRoot(kind, p.root, sizeof p.root); /* what unpacks */
+    p.kind = releaseKind();
+    if (p.kind == RELEASE_TARBALL || p.kind == RELEASE_ZIP) copyRoot(p.kind, p.root, sizeof p.root); /* what unpacks */
     char* pref = userFolder();
     if (pref == NULL) return;
     snprintf(p.downloads, sizeof p.downloads, "%supdate%c", pref, pref[strlen(pref) - 1]);

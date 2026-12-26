@@ -25,6 +25,7 @@ void portResetModule(const char* name);
 int netplayActive(void) __attribute__((weak));
 void portStartPrepare(void); /* options.c: a start the extras asked for (its disc) */
 void pcArenaSoftReset(void) __attribute__((weak)); /* arena.c: a Battle arena match starts again (its disc) */
+void retailMemForget(void) __attribute__((weak)); /* retailmem.c: the reads by PS1 address */
 void transitionSpeedReset(void) __attribute__((weak)); /* fieldspeed.c: Speedup transitions' marks */
 
 void portSoftReset(void) {
@@ -38,6 +39,7 @@ void portSoftReset(void) {
     } else {
         portClearModuleBss("main");
     }
+    memorySoftReset();
     etcSoftReset();
     apiSoftReset();
     pcWideSetMode(PC_WIDE_KERNEL); /* Field speed must not hurry the loads or the boot logo. */
@@ -47,5 +49,8 @@ void portSoftReset(void) {
     }
     if (transitionSpeedReset != NULL) {
         transitionSpeedReset(); /* a reset inside a marked transition never reaches the game's end of it */
+    }
+    if (retailMemForget != NULL) {
+        retailMemForget();
     }
 }

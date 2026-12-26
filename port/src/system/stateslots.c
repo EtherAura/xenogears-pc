@@ -147,7 +147,9 @@ static int workerMain(void* arg) {
             /* The moment loads where this build's addresses are: in this run alone when they move (and
              * any later start loads the safe point before it, as another version does). Each fits the
              * corner note's 63 characters (present.c). */
-            int earlier = (int)((j->exactHeader.vblank - j->header.vblank + 59) / 60);
+            int earlier = j->exactHeader.vblank > j->header.vblank
+                              ? (int)(((uint64_t)(j->exactHeader.vblank - j->header.vblank) + 59) / 60)
+                              : 0;
             if (stateAddressesMove()) {
                 snprintf(jobNote, sizeof jobNote, "State saved (%s). A restart loads it from %d s earlier", j->what,
                          earlier);
@@ -372,24 +374,34 @@ void stateWriteFinish(int wait) {
  * from another slot (the next save over a slot drops it). 1 when the slot changed. */
 static int recoverSlot(int slot) {
     char path[1100], fresh[1110], kept[1100];
-    StateHeader h;
     if (!stateSlotPath(slot, path, sizeof path) || !replacedName(slot, kept, sizeof kept)) {
         return 0;
     }
     snprintf(fresh, sizeof fresh, "%s.new", path);
-    if (!SDL_GetPathInfo(fresh, NULL) || !stateFileReadHeader(fresh, &h, NULL)) {
+    if (!SDL_GetPathInfo(fresh, NULL)) {
         return 0;
     }
-    uint8_t* body;
+    StateFileImage img;
     char why[300];
-    int ok = stateFileReadStored(fresh, &h, &body, why, sizeof why);
+    if (!stateFileImageRead(fresh, &img, why, sizeof why)) {
+        return 0;
+    }
+    if (!img.trusted) {
+        fprintf(stderr, "state: %s: not saved by this installation, left aside\n", fresh);
+        stateFileImageFree(&img);
+        return 0;
+    }
+    StateHeader h;
+    uint8_t* body = NULL;
+    int ok = stateFileImageStored(&img, &h, &body, why, sizeof why);
     free(body);
     /* The stored body ends before the trailer needed for conversion. */
     if (ok && (h.flags & STATE_FLAG_PORTABLE)) {
         StatePortable trailer;
-        ok = stateFileReadPortable(fresh, &trailer, why, sizeof why);
+        ok = stateFileImagePortable(&img, &trailer, why, sizeof why);
         statePortableFree(&trailer);
     }
+    stateFileImageFree(&img);
     if (!ok) {
         fprintf(stderr, "state: %s: cannot finish the save a crash cut short: %s\n", fresh, why);
         return 0;
@@ -454,7 +466,8 @@ typedef struct {
     char path[1100];
     int64_t size;
     SDL_Time modified;
-    int trusted, whole; /* trustedFile, wholeFile */
+    int trusted, whole; /* trustedFile, wholeFile: whole 0 unknown, 1 intact, -1 damaged */
+    char wholeWhy[160];
 } FileSeen;
 
 static FileSeen fileSeen[STATE_SLOTS + 2];
@@ -483,6 +496,7 @@ static FileSeen* seenFile(const char* path) {
     s->size = (int64_t)info.size;
     s->modified = info.modify_time;
     s->trusted = s->whole = 0;
+    s->wholeWhy[0] = '\0';
     return s;
 }
 
@@ -495,18 +509,26 @@ static int trustedFile(const char* path) {
     return s != NULL && s->trusted;
 }
 
-/* Whether its body is there and undamaged; 0 with why. */
+/* Whether its body is there and undamaged; 0 with why. Checks streaming one block
+ * at a time so untrusted non-portable slots never allocate a 128 MiB body buffer,
+ * and caches deterministic format/damage refusals while the file stays as it is. */
 static int wholeFile(const char* path, char* why, size_t size) {
     FileSeen* s = seenFile(path);
-    if (s != NULL && s->whole) {
+    if (s != NULL && s->whole == 1) {
         return 1;
     }
-    StateHeader h;
-    uint8_t* body = NULL;
-    int whole = stateFileReadStored(path, &h, &body, why, size);
-    free(body);
+    if (s != NULL && s->whole < 0) {
+        snprintf(why, size, "%s", s->wholeWhy);
+        return 0;
+    }
+    int whole = stateFileCheckStored(path, why, size);
     if (s != NULL) {
-        s->whole = whole;
+        if (whole) {
+            s->whole = 1;
+        } else if (strcmp(why, "the file cannot be read") != 0 && strcmp(why, "out of memory") != 0) {
+            s->whole = -1;
+            snprintf(s->wholeWhy, sizeof s->wholeWhy, "%s", why);
+        }
     }
     return whole;
 }
@@ -519,7 +541,7 @@ static int selectSlotMoment(const char* path, StateHeader* h, int trusted, int* 
         return 0;
     }
     if (earlier != NULL) {
-        *earlier = (int)((moment.vblank - h->vblank + 59) / 60);
+        *earlier = moment.vblank > h->vblank ? (int)(((uint64_t)(moment.vblank - h->vblank) + 59) / 60) : 0;
     }
     if (!trusted || memcmp(moment.buildId, stateBuildId(), sizeof moment.buildId) != 0) {
         return 0;

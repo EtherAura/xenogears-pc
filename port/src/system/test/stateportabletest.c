@@ -113,7 +113,7 @@ static int checkEmptyRefusal(const StateHeader* h, const uint8_t* body, const ch
     const unsigned char empty[sizeof result] = {0};
     memset(&result, 0xff, sizeof result);
     why[0] = '\0';
-    if (statePortableConvert(h, body, path, now, n, &result, why, size) != 0) {
+    if (statePortableConvert(h, body, NULL, path, now, n, &result, why, size) != 0) {
         snprintf(why, size, "statePortableConvert accepted the state");
         stateConvertResultFree(&result);
         return 0;
@@ -174,12 +174,13 @@ static int checkOwnConvert(const char* path, int truncateWriter, char* why, size
     putChunk(now, "mem.test.data", &current, sizeof current);
     uint8_t* body = NULL;
     StateConvertResult result = {0};
-    int ok = stateFileRead(path, &h, &body, why, size) && statePortableCanLoad(&h, path, why, size) == 1;
+    int ok = statePortableOwnSchema(trailer.schemaHash) == 1 && statePortableOwnSchema(trailer.schemaHash ^ 1) == 0 &&
+             stateFileRead(path, &h, &body, why, size) && statePortableCanLoad(&h, NULL, path, why, size) == 1;
     if (ok && truncateWriter) {
         ok = checkEmptyRefusal(&h, body, path, now, n, why, size) && strstr(why, "a damaged state body") != NULL &&
              strstr(why, "this build's own state") == NULL;
     } else if (ok) {
-        ok = statePortableConvert(&h, body, path, now, n, &result, why, size) == 1;
+        ok = statePortableConvert(&h, body, NULL, path, now, n, &result, why, size) == 1;
     }
     own.init = savedInit;
     own.schema = savedSchema;
@@ -213,6 +214,70 @@ static int checkOwnConvert(const char* path, int truncateWriter, char* why, size
     return ok;
 }
 
+/* Single-read guarantee: once loaded into StateFileImage, neither CanLoad nor Convert re-reads path from disk. */
+static int checkHeldImageNoReRead(const char* path, char* why, size_t size) {
+    static const char schema[] =
+        "{\"version\":\"" SCHEMA_VERSION "\",\"types\":{\"1\":{\"k\":\"int\",\"size\":4,\"signed\":true}},"
+        "\"sections\":{\"test.data\":[4096,4100]},"
+        "\"variables\":[{\"name\":\"safePointId\",\"addr\":4096,\"size\":4,\"module\":\"test\","
+        "\"section\":\"data\",\"retail\":null,\"tid\":\"1\"}]}";
+    StatePortable trailer = {.schemaHash = stateHash(schema, sizeof schema - 1, 0), .safePoint = 7};
+    uint32_t point = SDL_Swap32LE((uint32_t)trailer.safePoint);
+    uint8_t sp[8] = {1, 2, 3, 4, 5, 6, 7, 8}, frames[16] = {9, 10, 11, 12};
+    uint8_t now[128];
+    size_t n = putChunk(now, "mem.test.data", &point, sizeof point);
+    n += putChunk(now + n, "mem.stack.sp", sp, sizeof sp);
+    n += putChunk(now + n, "mem.stack", frames, sizeof frames);
+    StateHeader h = {0};
+#ifdef VERSION_JP
+    memcpy(h.region, "JP", 3);
+#else
+    memcpy(h.region, "US", 3);
+#endif
+    h.bodySize = n;
+    h.bodyHash = stateHash(now, n, 0);
+    why[0] = '\0';
+    if (!SDL_SaveFile(ownPath(), schema, sizeof schema - 1) ||
+        !stateFileWritePortable(path, &h, NULL, now, &trailer, why, size)) {
+        return 0;
+    }
+    StateFileImage img;
+    uint8_t* body = NULL;
+    if (!stateFileImageRead(path, &img, why, size) || !stateFileImageBody(&img, 0, &h, &body, why, size)) {
+        stateFileImageFree(&img);
+        return 0;
+    }
+    /* Clobber the file on disk before calling CanLoad and Convert. */
+    if (!SDL_SaveFile(path, "clobbered", 9)) {
+        free(body);
+        stateFileImageFree(&img);
+        return 0;
+    }
+    StateSchema* reader = stateSchemaParseAt(schema, sizeof schema - 1, stateImageBias(), why, size);
+    if (reader == NULL) {
+        free(body);
+        stateFileImageFree(&img);
+        return 0;
+    }
+    SDL_InitState savedInit = own.init;
+    StateSchema* savedSchema = own.schema;
+    own.schema = reader;
+    own.hash = trailer.schemaHash;
+    own.filed = 0;
+    SDL_SetInitialized(&own.init, true);
+    StateConvertResult result = {0};
+    int ok = statePortableCanLoad(&h, &img, path, why, size) == 1 &&
+             statePortableConvert(&h, body, &img, path, now, n, &result, why, size) == 1 &&
+             result.safePoint == trailer.safePoint;
+    own.init = savedInit;
+    own.schema = savedSchema;
+    stateSchemaFree(reader);
+    stateConvertResultFree(&result);
+    free(body);
+    stateFileImageFree(&img);
+    return ok;
+}
+
 /* The reader schema and saved body for the foreign-writer fixtures. */
 static const uint8_t schema[] = "{\"regions\":[]}";
 static const uint8_t body[64] = {0};
@@ -241,7 +306,7 @@ static void readerOut(void) {
 /* The slot list's answer with that reader; -1 without one. */
 static int canLoad(const StateHeader* h, const char* path, char* why, size_t size) {
     if (!readerIn(why, size)) return -1;
-    int loads = statePortableCanLoad(h, path, why, size);
+    int loads = statePortableCanLoad(h, NULL, path, why, size);
     readerOut();
     return loads;
 }
@@ -548,12 +613,33 @@ int main(void) {
     snprintf(plain, sizeof plain, "%s/plain.xgs", dir);
     snprintf(portable, sizeof portable, "%s/portable.xgs", dir);
     if (ok) {
-        stage = "name a writer with no app version";
-        writer[0] = '\0';
-        statePortableWriter(&h, writer, sizeof writer);
-        if (strstr(writer, "another build of the port") == NULL) {
-            snprintf(why, sizeof why, "statePortableWriter named an unversioned writer \"%s\"", writer);
-            ok = 0;
+        stage = "name writers: unversioned, same version, and another version";
+        ok = SDL_setenv_unsafe("XG_APP_VERSION", "2026.12.24.0", 1) == 0;
+        if (ok) {
+            writer[0] = '\0';
+            statePortableWriter(&h, writer, sizeof writer);
+            if (strcmp(writer, "another build of the port") != 0) {
+                snprintf(why, sizeof why, "statePortableWriter named an unversioned writer \"%s\"", writer);
+                ok = 0;
+            }
+        }
+        if (ok) {
+            StateHeader sameVer = h;
+            snprintf(sameVer.appVersion, sizeof sameVer.appVersion, "2026.12.24.0");
+            statePortableWriter(&sameVer, writer, sizeof writer);
+            if (strcmp(writer, "another build of the port") != 0) {
+                snprintf(why, sizeof why, "statePortableWriter named a same-version writer \"%s\"", writer);
+                ok = 0;
+            }
+        }
+        if (ok) {
+            StateHeader otherVer = h;
+            snprintf(otherVer.appVersion, sizeof otherVer.appVersion, "2026.12.20.0");
+            statePortableWriter(&otherVer, writer, sizeof writer);
+            if (strcmp(writer, "version 2026.12.20.0") != 0) {
+                snprintf(why, sizeof why, "statePortableWriter named another version \"%s\"", writer);
+                ok = 0;
+            }
         }
     }
     if (ok) {
@@ -562,7 +648,7 @@ int main(void) {
         ok = stateFileWrite(plain, &h, NULL, body, why, sizeof why);
         if (ok) {
             why[0] = '\0';
-            if (statePortableCanLoad(&h, plain, why, sizeof why)) {
+            if (statePortableCanLoad(&h, NULL, plain, why, sizeof why)) {
                 snprintf(why, sizeof why, "statePortableCanLoad took a state without STATE_FLAG_PORTABLE");
                 ok = 0;
             } else if (strstr(why, "saved by another build of the port") == NULL) {
@@ -575,7 +661,7 @@ int main(void) {
         StateHeader flagged = h;
         flagged.flags |= STATE_FLAG_PORTABLE;
         why[0] = '\0';
-        if (statePortableCanLoad(&flagged, plain, why, sizeof why)) {
+        if (statePortableCanLoad(&flagged, NULL, plain, why, sizeof why)) {
             snprintf(why, sizeof why, "statePortableCanLoad took a portable header without a trailer");
             ok = 0;
         } else if (strstr(why, "cannot read") == NULL) {
@@ -647,7 +733,7 @@ int main(void) {
             } else if (statePortableOn() != 0) {
                 snprintf(why, sizeof why, "statePortableOn is on with XG_STATE_SCHEMA=none");
                 ok = 0;
-            } else if (statePortableCanLoad(&read, portable, why, sizeof why) != 0) {
+            } else if (statePortableCanLoad(&read, NULL, portable, why, sizeof why) != 0) {
                 snprintf(why, sizeof why, "statePortableCanLoad took a state with no reader schema");
                 ok = 0;
             } else if (strstr(why, "this build has no state schema") == NULL ||
@@ -665,7 +751,7 @@ int main(void) {
         StateHeader read;
         why[0] = '\0';
         ok = stateFileReadHeader(portable, &read, NULL);
-        if (ok && statePortableCanLoad(&read, portable, why, sizeof why) != 0) { /* (own.json names no image) */
+        if (ok && statePortableCanLoad(&read, NULL, portable, why, sizeof why) != 0) { /* (own.json names no image) */
             snprintf(why, sizeof why, "statePortableCanLoad took a state this build cannot convert");
             ok = 0;
         } else if (ok) {
@@ -828,6 +914,25 @@ int main(void) {
         }
     }
     if (ok) {
+        stage = "refuse a packed schema whose raw/packed ratio exceeds STATE_PACK_RATIO";
+        size_t n = 12345;
+        why[0] = '\0';
+        uint8_t bomb[32];
+        memset(bomb, 0, sizeof bomb);
+        memcpy(bomb, "XGSCHEMA", 8);
+        uint64_t rawBomb = STATE_SCHEMA_MOST; /* 64 MiB claimed from 16 packed bytes */
+        for (int i = 0; i < 8; i++) bomb[8 + i] = (uint8_t)(rawBomb >> (8 * i));
+        ok = SDL_SaveFile(hugePath, bomb, sizeof bomb);
+        if (ok) {
+            uint8_t* text = readSchema(hugePath, &n);
+            if (text != NULL || n != 12345) {
+                snprintf(why, sizeof why, "readSchema accepted a ratio bomb");
+                ok = 0;
+            }
+            free(text);
+        }
+    }
+    if (ok) {
         stage = "refuse a schema file that does not exist";
         size_t n = 12345;
         why[0] = '\0';
@@ -842,6 +947,10 @@ int main(void) {
         }
     }
     free(packed);
+    if (ok) {
+        stage = "convert from a held StateFileImage without re-reading disk";
+        ok = checkHeldImageNoReRead(portable, why, sizeof why);
+    }
     if (ok) {
         stage = "refuse a zero safe point without leaving a trailer or filing a schema";
         ok = checkMake(dir, 0, why, sizeof why);

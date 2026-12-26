@@ -8,6 +8,7 @@
 #include "pc_pwbattle.h"
 #include "pc_speedup.h"
 #include "common.h"
+#include "pc_retail_heap.h"
 #include "psyq.h"
 #include "main/filesystem.h"
 #include "main/memory.h"
@@ -240,6 +241,13 @@ static void pcBestiaryBattle(s32 end) {
     }
 }
 
+/* sBattleVar0's bytes on the PS1 (the PC heap's model of its addresses) */
+#if VERSION_JP
+#define BATTLE_VAR0_SIZE 0xA5D4
+#else
+#define BATTLE_VAR0_SIZE 0xA2B4
+#endif
+
 void battleMain(void) {
     s32 i;
     s32 pcChained; /* a battle event (op 0x24) or the selector chained this battle */
@@ -260,9 +268,9 @@ void battleMain(void) {
     if (pcResumeAt() == PC_SAFE_BATTLE_TURN) {
         goto battleTurn; /* on to a player's turn (setupTurnRenderLoop), whatever the time bar does */
     }
-    battleVar0 = (sBattleVar0*)allocateBattleHeap(PC_HEAP_OF(sBattleVar0, sizeof(sBattleVar0)), 0);
-    battleVar1 = (sBattleVar1*)allocateBattleHeap(0x10C, 0);
-    battleVar2 = (sBattleVar2*)allocateBattleHeap(0x2F8, 0);
+    battleVar0 = (sBattleVar0*)allocateBattleHeap(PC_HEAP_OF(sBattleVar0, PC_HEAP_SIZED(sizeof(sBattleVar0), BATTLE_VAR0_SIZE)), 0);
+    battleVar1 = (sBattleVar1*)allocateBattleHeap(PC_HEAP_BYTES(0x10C), 0);
+    battleVar2 = (sBattleVar2*)allocateBattleHeap(PC_HEAP_BYTES(0x2F8), 0);
     bzero(battleVar0, sizeof(sBattleVar0));
     bzero(battleVar1, 0x10C);
     bzero(battleVar2, 0x2F8);

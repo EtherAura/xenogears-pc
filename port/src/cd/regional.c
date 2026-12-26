@@ -686,4 +686,7 @@ void regionalPartSwap(void* blob) { CD_SWAP(movie,*(RegionalMovie*)blob); }
 /* The voice bundles' files are this process's. */
 void regionalStateIo(XgState* s) {
     xgStateIo(s, "movie", &movie, sizeof movie);
+    /* (entryLba: the file table's numbers have 24 bits) */
+    XG_STATE_RANGE(s,movie.baseLba,0,0xffffff);
+    XG_STATE_RANGE(s,movie.sourceLba,0,0xffffff);
 }

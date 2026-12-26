@@ -185,10 +185,13 @@ void gpuOverlayAdd(const GpuOverlay* overlay);
  * (SDL_GetTicksNS) the hi-res canvas's latest burst of work took (seconds; 0
  * when it ended before ns); displaylock.c, the vblank lock turned on or off
  * (a new swapchain at the next picture); sweeplog.c, a marker line in the
- * XG_GPU_TRACE trace (libgpu.c). */
+ * XG_GPU_TRACE trace (libgpu.c); retailmem.c, the 15 words of the last
+ * drawing environment's packet, as LIBGPU keeps them (all ones before the
+ * first one). */
 double gpuStallSince(uint64_t ns);
 void gvkPresentModeChanged(void);
 void gpuTraceNote(const char* text);
+const uint32_t* gpuLastDrawEnvCode(void);
 
 /* The keep around the 60 Hz Battling's picture between (vram.c; the game's
  * port/src/game/battling/between.c drives it, savestate.c asks about it):

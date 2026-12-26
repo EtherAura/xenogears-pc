@@ -278,13 +278,14 @@ void pcSceneryFade(int feetX, int feetY, int headX, int headY, int ot) {
      * beside or before its feet hold none of them and stay as drawn: faded, they darkened the
      * floor around the party as it walked. */
     s32 i, k, px[3], py[3];
+    s32 limit = sceneryCount < 0 ? 0 : sceneryCount > SCENERY_MAX ? SCENERY_MAX : sceneryCount;
     static const s32 at[3] = {15, 40, 65}; /* percent of the way from head to feet */
     for (k = 0; k < 3; k++) {
         px[k] = headX + (feetX - headX) * at[k] / 100;
         py[k] = headY + (feetY - headY) * at[k] / 100;
     }
-    for (i = 0; i < sceneryCount; i++) {
-        if (scenery[i].ot >= ot - 1) continue;          /* not in front of the party */
+    for (i = 0; i < limit; i++) {
+        if (scenery[i].prim == NULL || scenery[i].ot >= ot - 1) continue; /* not in front of the party */
         for (k = 0; k < 3; k++) {
             if (primCovers(scenery[i].prim, px[k], py[k])) {
                 pcFadePrim(scenery[i].prim);
@@ -299,7 +300,7 @@ static void linkPrim(const Loop* l, u32 z, u8* prim, u32 len) {
     OTag* entry = &l->ot[(s32)z >> (l->shift & 31)];
     OTag next = *entry;
 
-    if (pcSceneryScope && sceneryCount < SCENERY_MAX) {
+    if (pcSceneryScope && sceneryCount >= 0 && sceneryCount < SCENERY_MAX) {
         scenery[sceneryCount].prim = prim;
         scenery[sceneryCount++].ot = (s32)z >> (l->shift & 31);
     }
@@ -1342,8 +1343,8 @@ void patchSelfModifyingCode(s32 shiftU, s32 shiftV, s32 offsetU, s32 offsetV) {
 /* One vertex's texture coordinates: its normal rotated by the rotation
  * matrix (MVMVA RT * V0, sf=1), MAC1/MAC2 shifted down (logically) and offset. */
 static void envUV(u8* u, u8* v) {
-    *u = (gteMfc2(GTE_MAC1) >> envShiftU) + envOffsetU;
-    *v = (gteMfc2(GTE_MAC2) >> envShiftV) + envOffsetV;
+    *u = (gteMfc2(GTE_MAC1) >> (envShiftU & 31)) + envOffsetU;
+    *v = (gteMfc2(GTE_MAC2) >> (envShiftV & 31)) + envOffsetV;
 }
 
 /* FT3 with environment-mapped UVs from the model's vertex normals. */

@@ -276,11 +276,17 @@ void pcWideBattlingGroundCells(OTag* ot, s32 camX, s32 camZ, const u8* wideStart
     for (row = 0; row < 0x7F && ok; row++) {
         we = wideEnd[row];
         ws = wideStart[row];
+        if (we > 0x7F) {
+            we = 0x7F;
+        }
         if (we == 0 || ws == 0xFF || ws >= we) {
             continue;
         }
         ge = SCRATCH[row];
         gs = SCRATCH[0x80 + row];
+        if (ge > 0x7F) {
+            ge = 0x7F;
+        }
         if (ge == 0 || gs == 0xFF || gs >= ge) {
             ok = wideCells(ot, row, ws, we, camX, camZ);
             continue;
