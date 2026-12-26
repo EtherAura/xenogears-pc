@@ -33,7 +33,7 @@
 | [**ゲームプレイ**](docs/gameplay-ja.md) | [**おまけ**](docs/extras-ja.md) |
 | ![速度設定を変えられる、森でのバトル](docs/img/gameplay.png) | ![自由カメラで見て回れるマップビューアー](docs/img/extras.png) |
 
-移植版はゲームデータをお手元のディスクイメージから読み込みます。ゲームデータは何も同梱しておらず、ディスクのコピー保護も回避しません。追加機能はすべて任意で、標準設定では PlayStation 版の見た目と演出を保ちます。ゲームプレイの任意設定では、エンカウント率の調整（オフ、または 0% から 400%。**F1 → ゲームプレイ（Gameplay）**。[ゲームプレイ](docs/gameplay-ja.md) を参照）などを使え、Perfect Works Build 0.11.4 および 0.12.1 を含むパッチ済みディスクも、ご自身でパッチを当てたイメージから動作します（[FAQ](docs/faq-ja.md) を参照）。GitHub の CI ではゲームデータを必要としない検査だけを行い、完全なビルドと製品版との照合はローカルで行います。
+移植版はゲームデータをお手元のディスクイメージから読み込みます。ゲームデータは何も同梱しておらず、ディスクのコピー保護も回避しません。追加機能はすべて任意で、標準設定では PlayStation 版の見た目と演出を保ちます。ゲームプレイの任意設定では、エンカウント率の調整（オフ、または 0% から 400%。**F1 → バトル（Battles） → エンカウントと報酬（Encounters and rewards）**。[ゲームプレイ](docs/gameplay-ja.md) を参照）などを使え、Perfect Works Build 0.11.4 および 0.12.1 を含むパッチ済みディスクも、ご自身でパッチを当てたイメージから動作します（[FAQ](docs/faq-ja.md) を参照）。GitHub の CI ではゲームデータを必要としない検査だけを行い、完全なビルドと製品版との照合はローカルで行います。
 
 <a id="original-work"></a>
 **独自の成果物。** 移植版のゲームロジックには、本プロジェクトが独立してクリーンルーム方式で進めている[逆コンパイル](https://github.com/EtherAura/xenogears)の成果を使っています。移植版のコードは、AI（Claude）の支援を受けながら、文書化されたハードウェアの動作と私たち自身の計測をもとに、このプロジェクトのために書いたものです。エミュレーターやほかのプロジェクトは、事実を調べるためだけに参照しました。実際に動かして出力を比べましたが、そのコード、テーブル、定数は移植版に一切取り込んでいません。`port/third_party/` のライブラリは、それぞれのライセンスに従います。
@@ -41,7 +41,7 @@
 ## 対応プラットフォーム
 
 - **Android 11 以降、arm64 と x86-64。** すべての[リリース](https://github.com/EtherAura/xenogears-pc/releases/latest)に、それぞれ向けの署名済み APK があります。どちらを使うかとインストール方法は [Android のページ](docs/android-ja.md)にあります。Pixel 10 Pro XL（arm64）と、Android 11 と Android 17 の x86-64 エミュレーターでテストしました。
-- **FreeBSD 15 amd64。** どの[リリース](https://github.com/EtherAura/xenogears-pc/releases/latest)にも、北米版と日本版の両方のディスクに対応するネイティブパッケージが 1 つあります。`pkg install ./xenogears-pc-<バージョン>-freebsd15-amd64.pkg` でインストールします。起動コマンド `xenogears-pc` とデスクトップエントリーは北米版のビルドを起動し、`xenogears-pc --jp` は日本版のビルドを起動します。`--jp` はほかのオプションより先に書いてください。このオプションはこの FreeBSD の起動コマンドだけのものです。パッケージには地域版ごとに 1 つずつ実行ファイルがあり、どちらでも両方のエンジンが動きます。オリジナルエンジン（Original）か強化エンジン（Enhanced）を、初回起動時のセットアップ画面か **F1 → システム（System） → エンジン（Engine）** で選びます。以前、ソフトウェア Vulkan を使う VM 上の FreeBSD 15.1 amd64 で、インストールと起動を確認しました。
+- **FreeBSD 15 amd64。** どの[リリース](https://github.com/EtherAura/xenogears-pc/releases/latest)にも、北米版と日本版の両方のディスクに対応するネイティブパッケージが 1 つあります。`pkg install ./xenogears-pc-<バージョン>-freebsd15-amd64.pkg` でインストールします。起動コマンド `xenogears-pc` とデスクトップエントリーは北米版のビルドを起動し、`xenogears-pc --jp` は日本版のビルドを起動します。`--jp` はほかのオプションより先に書いてください。このオプションはこの FreeBSD の起動コマンドだけのものです。パッケージには地域版ごとに 1 つずつ実行ファイルがあり、どちらでも両方のエンジンが動きます。オリジナルエンジン（Original）か強化エンジン（Enhanced）を、初回起動時のセットアップ画面か **F1 → システム（System） → エンジンとアップデート（Engine and updates） → エンジン（Engine）** で選びます。以前、ソフトウェア Vulkan を使う VM 上の FreeBSD 15.1 amd64 で、インストールと起動を確認しました。
 - **Linux x86-64 と Windows x64。** [ダウンロード](https://github.com/EtherAura/xenogears-pc/releases/latest)を公開しています。
 - **Steam Deck（SteamOS 3.8 以降）。** v2026.12.24.0 より新しいリリースには、必要なライブラリを同梱した専用のダウンロード `steamdeck-x86_64` があります。[準備のしかた](docs/building-ja.md#desktop-release-packages)。ソフトウェア Vulkan を使う VM 上の SteamOS 3.8.14 では、インストールと起動を確認しました。Steam Deck の実機では未確認です。
 - **アップデート。** 初回に尋ねられたときに許可した場合に限り、リリースは新しいリリースを確認し、アプリが自分のファイルを管理している形態では自分でインストールします。`.deb` には APT リポジトリがあります。[アップデート](docs/building-ja.md#updates)を参照してください。

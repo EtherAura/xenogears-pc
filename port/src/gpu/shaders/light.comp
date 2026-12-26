@@ -64,6 +64,10 @@
 //   18     the fog's colour: one group sums the grid into the frame's block;
 //   22, 23 light shafts, on the quarter grid: their sources, then each
 //          quarter pixel gathers them back toward the sun;
+//   28, 29 the light water throws: where water is, then what its light
+//          reaches (a pool's bed, a wall over it, a sprite standing in it),
+//          into `shadowImg`, which the shadows are done with; the composite
+//          lays the moving pattern on that;
 //   19     composite at the copy's resolution. Top light, shade and bounce
 //          are read from the grid pixels around: filtered where those lie on
 //          the pixel's own surface (their filtered depth is the pixel's),
@@ -74,7 +78,9 @@
 // Cloud shadows (xg-rgcf.5.17) are made in the composite, with the cast
 // shadows: each pixel's place in the room, carried up along the sun to a
 // cloud layer of drifting noise fixed to the room; the cloud and the cast
-// shadow keep the same sun off, so the darker of the two counts.
+// shadow keep the same sun off, so the darker of the two counts. In a forest
+// the layer is one of leaves instead (xg-rgcf.5.36), laid on the finished
+// picture (leafed below).
 // Fog and the colour grade (docs/PORT_HD2D.md section 27) come last, on the
 // shown colour: fog thickens past the focus by depth toward a colour from
 // the room's own farthest scenery; the grade cools the shadows and warms the
@@ -95,6 +101,14 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(constant_id = 0) const int ONLY_PASS = -1;
 // One paired variant for scenes without moving cloud shadows or sun glare.
 layout(constant_id = 1) const bool CLEAR_PAIR = false;
+// The light water throws (WATER_SLOT): only in the pipelines of a scene that has it. Its code in all of them would cost
+// every picture registers.
+layout(constant_id = 2) const bool WATER_LIGHT = false;
+// Particles by place (PLACE_SLOT): only in the pipelines of a scene that has them (18, 25, 20, 21).
+layout(constant_id = 3) const bool PARTICLE_PLACE = false;
+// Dedicated composite variants with lamp halos/shadows enabled (xg-rgcf.5.37, .38):
+// off by default so the ordinary composite pipelines stay untouched to the bit.
+layout(constant_id = 4) const bool USE_LAMPS = false;
 
 layout(set = 0, binding = 0, r32ui) uniform uimage2D color;
 layout(set = 0, binding = 1, r32ui) uniform readonly uimage2D depth;
@@ -163,7 +177,7 @@ const uint DEPTH_FIGURE = 0x40000000u;
 // hires.frag's marks (a primitive the game lights itself; a blended one over what is drawn), and the depth without any.
 const uint DEPTH_LIT = 0x20000000u, DEPTH_WET = 0x10000000u, DEPTH_VALUE = 0x0FFFFFFFu;
 const int DEBUG = 1, ALL = 2, CHARACTERS = 4; // CHARACTERS: the sprites take the lighting too (xg-rgcf.5.19)
-const int HDR_HIGHLIGHTS = 8, SAME_DITHER = 16;
+const int HDR_HIGHLIGHTS = 8, SAME_DITHER = 16, WATER_FOUND = 32; // WATER_FOUND: what the water's light reaches, as colours
 
 // A depth code fits a 16-bit float: the view depth for scenery, its negative
 // for a figure, 0 where there is none (nothing drawn, or a kept picture).
@@ -276,13 +290,22 @@ const vec2 GLARE_CORE = vec2(0.5, 0.3), GLARE_TAIL = vec2(0.03, 1.2);
 // prototypes): their settings' place in the block
 // (x: how much of the sun a cloud takes, 0 none; y: a cloud's size, view
 // units; zw: the drift, in cloud sizes; then xyz: the room's origin in view
-// space, w: 1 where the far backdrop is a painting, vk.c lightBlock). The
+// space, w: 1 where the far backdrop is a painting; 2 and more where it is one
+// and leaves take the clouds' place, leafTint; vk.c lightBlock). The
 // cover is a noise of four octaves whose spread is CLOUD_SPREAD about its
 // mean of 0.5: a cloud stands where it is CLOUD_EDGE spreads above the mean
 // (40% of the ground under cloud), its edge CLOUD_SOFT spreads each way; the
 // sun's height is taken as at least CLOUD_LOW_SUN when a point is carried up
 // to the clouds.
 const int CLOUD_SLOT = 4 + MAX_FIGURES;
+// Leaf shadows (xg-rgcf.5.36, sharp noise that sways and drifts): they come
+// with the clouds' settings, the size a patch's. The cover is a noise of
+// three octaves, none up to LEAF_EDGE.x (a quarter of the ground) and whole
+// from LEAF_EDGE.y (two fifths of it). The wind moves a patch by about
+// LEAF_SWAY of its size, in gusts, neighbours within LEAF_WIND sizes nearly
+// together.
+const vec2 LEAF_EDGE = vec2(0.40, 0.54);
+const float LEAF_SWAY = 1.6 / 22.0, LEAF_WIND = 60.0 / 22.0;
 // Flickering firelight (xg-rgcf.5.20): its settings' place in the block (x:
 // how deep the flicker goes, 0 none; y: the frame's time in seconds; z: its
 // speed, flickers a second; w: how irregular it is, 0..1); fires nearer than
@@ -367,7 +390,39 @@ const vec3 GLINT_COLOUR = vec3(1.0, 0.96, 0.85);
 // below the horizon may be the open sea (the host: the world map, a field outdoors whose fill is a sea), for water
 // glints.
 const int KEEP_SLOT = SURFACE_SLOT + 1;
+// The world map's sky centre in view space (the player's origin, where the sky dome and horizon panels are centred,
+// whereas CLOUD_SLOT + 1 holds the map's own origin; equal outside the world map).
+const int REACH_SLOT = KEEP_SLOT + 1;
 const vec2 TOP_MEAN_MOST = vec2(0.8, 1.3);
+// The light water throws (xg-rgcf.5.39), with the water glints from Medium up: a pattern of bright lines, moving as
+// light under waves does, on a pool's bed, on walls standing in water or over it, and on a character who stands in it.
+// After the sky's origin (REACH_SLOT) in the block, two vec4s. The first is the host's: x its strength (0: none), y the WATER_* bits,
+// z a cell of the pattern, w how far up a wall it reaches (view units). In the second, pass 28 sets x (as a word)
+// where it finds any water, so a view without water is left alone, and counts the level water of pools in z (as a word);
+// y is a character's height (view units).
+// Water: in a room at sea (WATER_SEA, field_places.h) the sea, where nothing is drawn below the horizon or level
+// scenery is blue; anywhere a pool, what the game draws blended (DEPTH_WET) where the result is blue, teal or a grey
+// green, if enough of it lies level. At sea what is blended is foam: it lights walls and is no bed.
+// On a bed the light keeps the bed's mean (the pattern's is WATER_MEAN): brighter lines, darker between. On a wall it
+// is added, fading by e every WATER_FADE characters' heights over the waterline. By day it is half the sun's colour, and
+// a cast shadow takes it from a bed and a character (a cloud does not: one covers a whole pool, and the lines were gone
+// from it while it passed); else it is mostly the water's own, WATER_NIGHT as strong, less in a dark room and from dark
+// water.
+const int WATER_SLOT = KEEP_SLOT + 2;
+const int WATER_DAY = 1, WATER_SEA = 2, WATER_FIGURES = 4;
+const float WATER_BED = 0.7, WATER_WALL = 4.0, WATER_FIGURE = 3.0, WATER_NIGHT = 0.55, WATER_MEAN = 0.177;
+const float WATER_FADE = 0.6;
+const int WATER_STEPS = 16;
+// Particles by place (xg-rgcf.5.35): after the water light's two in the block (slot 145). x: the kind (PLACE_*),
+// y: the share of snow on the world map's ground (1 in fields, -1 on the world map until pass 18 writes it),
+// zw: extra origin offset in view units (0 on the world map, where roomTrans already carries the map's origin).
+const int PLACE_SLOT = WATER_SLOT + 2;
+const int PLACE_SNOW = 1, PLACE_FIREFLIES = 2, PLACE_SAND = 3, PLACE_SPRAY = 4;
+const float PLACE_SNOW_OUT = 0.15, PLACE_SNOW_MID = 0.25, PLACE_SNOW_IN = 0.35;
+// Lamps (xg-rgcf.5.37, .38): x halo gain, y lamp shadow darkness, z pool
+// strength, w flicker depth; +1 x a character's height (view units); then
+// 2 * MAX_FIGURES vec4s for the lamps picked per character.
+const int LAMP_SLOT = KEEP_SLOT + 5;
 const float RANGE_TAIL = 0.02;
 const vec3 FOG_NEUTRAL = vec3(0.66, 0.70, 0.76);
 // The vignette starts darkening this far from the middle (of the way to the corners).
@@ -755,6 +810,7 @@ void quarterSources(ivec2 q) {
 // The sources are few, so a pixel then visits only those, row by row and
 // left to right: the same ones in the same order as a scan of every quarter
 // pixel, so the sum is the same to the bit (and the reads far fewer).
+#ifndef LAMP_PASSES
 const int GATHER_SPAN = 8 + 2 * BOUNCE_SCAN;
 shared uint gatherBits[GATHER_SPAN][2];
 
@@ -820,6 +876,7 @@ void gather(ivec2 q, ivec2 base) {
     }
     imageStore(quarterPool, q, vec4(sum, z));
 }
+#endif
 
 // The glow's narrow spread across, then down with the wide spreads added.
 void glowAcross(ivec2 t) {
@@ -942,6 +999,10 @@ void silhouettes(ivec2 t) {
         vec3 f = block[b + 2 + closest].xyz;
         float way = max(dot(q - f, along), 0.0) / max(cot, 1.0e-3); // the height that lands here
         float fade = mix(1.0, FIGURE_FADE_TO, clamp(way / (FIGURE_FADE * f.z / pc.view.w), 0.0, 1.0));
+#ifndef NO_LAMPS
+        if (block[b + LAMP_SLOT].y > 0.0)
+            fade *= 1.0 - block[b + LAMP_SLOT + 3 + 2 * closest].x;
+#endif
         // The darker of this and the scenery's shadow there (pass 14), so a
         // faded end never lightens a wall's shadow it falls in.
         float was = imageLoad(shadowImg, g).r;
@@ -955,17 +1016,18 @@ void castBlur(ivec2 t, ivec2 axis, bool second) {
     vec4 own = second ? imageLoad(tempB, t) : imageLoad(shadowImg, t);
     if (own.b != 0.0) {
         float z = abs(own.b);
-        float sum = 0.0, total = 0.0;
+        vec2 sum = vec2(0.0);
+        float total = 0.0;
         for (int d = -2; d <= 2; d++) {
             ivec2 s = t + axis * d;
             if (s.x < 0 || s.y < 0 || s.x >= pc.work.x || s.y >= pc.work.y) continue;
             vec4 v = second ? imageLoad(tempB, s) : imageLoad(shadowImg, s);
             if (v.b == 0.0 || (v.b > 0.0) != (own.b > 0.0)) continue;
             float w = exp(-float(d * d) / 2.0) * exp(-abs(abs(v.b) - z) / (0.02 * z));
-            sum += v.r * w;
+            sum += v.rg * w;
             total += w;
         }
-        if (total > 0.0) own.r = sum / total;
+        if (total > 0.0) own.rg = sum / total;
     }
     if (second) {
         // The shadow and the surface terms use the same depth (geo.a).
@@ -973,9 +1035,40 @@ void castBlur(ivec2 t, ivec2 axis, bool second) {
         // Shadows can run on their own, without passes 7-9.
         bool surface = pc.strength.x > 0.0 || pc.strength.y > 0.0 || (pc.flags & ALL) != 0;
         vec2 light = surface ? imageLoad(terms, t).rg : vec2(0.0);
-        imageStore(terms, t, vec4(light, own.b, own.r));
+        float castShadow = own.r;
+#ifndef NO_LAMPS
+        int b = int(pc.lens.w);
+        float lamp = b >= 0 ? block[b + LAMP_SLOT].y : 0.0;
+        if (lamp > 0.0) {
+            float sun = block[b].w;
+            castShadow = max(own.r * sun, own.g * lamp) / max(sun, lamp);
+        }
+#endif
+        imageStore(terms, t, vec4(light, own.b, castShadow));
     } else imageStore(tempB, t, own);
 }
+
+#ifndef NO_LAMPS
+// Lamp pool cut by lamp shadow (tempC, pass 47): four neighbours weighted by
+// depth and position, as lightAt does, so the pool stops cleanly at outlines.
+vec3 lampPoolAt(vec2 at, float code) {
+    vec2 f = at - 0.5;
+    ivec2 t0 = ivec2(floor(f));
+    vec2 w = f - vec2(t0);
+    vec3 sum = vec3(0.0);
+    float total = 0.0;
+    for (int k = 0; k < 4; k++) {
+        ivec2 o = ivec2(k & 1, k >> 1);
+        vec4 v = imageLoad(tempC, inside(t0 + o));
+        if (v.a <= 0.0) continue;
+        float weight = (o.x == 1 ? w.x : 1.0 - w.x) * (o.y == 1 ? w.y : 1.0 - w.y);
+        weight = (weight + 0.02) * exp(-abs(v.a - code) / (0.02 * code));
+        sum += v.rgb * weight;
+        total += weight;
+    }
+    return total > 1.0e-5 ? sum / total : vec3(0.0);
+}
+#endif
 
 // Top light, shade and cast shadow. Inside a surface a single filtered
 // read suffices. At an outline weight the four neighbours by depth as
@@ -1019,8 +1112,13 @@ vec3 brighten(vec3 c, vec3 factor) {
 vec2 glarePoint(int b);
 float cloudAt(vec2 at, float z, int b);
 float skyKept(uint raw, uint word, int b);
-float cloudReach(vec3 rel, float z, int b);
+float cloudReach(vec3 p, float z, int b);
+#ifndef NO_LEAVES
+bool leavesLie(int b);
+float leafAt(vec2 at, float z, int b);
+#endif
 
+#ifndef LAMP_PASSES
 shared vec4 fogFar[64], fogAll[64];
 // The light kept (KEEP_SLOT): over the scenery in view, its light L as the game drew it (x), L under the
 // clouds (y: L s^2, s the light a cloud leaves), the part of that the give-back reaches (z: L s^2 times
@@ -1028,6 +1126,9 @@ shared vec4 fogFar[64], fogAll[64];
 shared vec4 keepSum[64];
 shared vec3 fillVote[64];
 shared vec2 glareSum[64];
+#ifndef NO_PARTICLE_PLACE
+shared vec2 snowSum[64];
+#endif
 // Two majority votes joined (x: the colour ahead, as its 24-bit word; y: by
 // how many; z: how many voted): the same colour adds up, another cancels one
 // for one. What is ahead by y has at least y votes of its own.
@@ -1046,6 +1147,15 @@ void fogColour(bool partial) {
     int b = int(pc.lens.w);
     bool glare = b >= 0 && block[b + SHAFT_SLOT].z > 0.0;
     float cloudDark = b >= 0 ? block[b + CLOUD_SLOT].x : 0.0;
+#ifndef NO_LEAVES
+    float leafDark = cloudDark > 0.0 && leavesLie(b) ? cloudDark : 0.0;
+    if (leafDark > 0.0) cloudDark = 0.0;
+#endif
+#ifndef NO_PARTICLE_PLACE
+    vec2 snow = vec2(0.0);
+    bool measureSnow = PARTICLE_PLACE && b >= 0 && int(block[b + PLACE_SLOT].x) == PLACE_SNOW &&
+                       block[b + PLACE_SLOT].y < 0.0;
+#endif
     const bool asked = true; // what the fill is (every effect that tells the scenery from it asks)
     vec2 sunAt = glare ? glarePoint(b) : vec2(0.0);
     // A run of FOG_RUN of the invocation's pixels along the row is read at
@@ -1059,6 +1169,9 @@ void fogColour(bool partial) {
         far = block[at];
         every = block[at + 1];
         open = block[at + 2].xy;
+#ifndef NO_PARTICLE_PLACE
+        if (measureSnow) snow = block[at + 2].zw;
+#endif
         fill = block[at + 3].xyz;
         keep = block[at + 4];
     } else for (int y = group.y * 8 + int(gl_LocalInvocationID.y); y < pc.work.y; y += stride)
@@ -1094,14 +1207,32 @@ void fogColour(bool partial) {
                 if (cloudDark > 0.0) {
                     float s = 1.0 - clamp(cloudDark * cloudAt(vec2(t) + 0.5, code, b), 0.0, SHADOW_MOST);
                     s2 = s * s;
-                    reach = cloudReach(place(vec2(t) + 0.5, code) - block[b + CLOUD_SLOT + 1].xyz, code, b);
+                    reach = cloudReach(place(vec2(t) + 0.5, code), code, b);
                 }
+#ifndef NO_LEAVES
+                if (leafDark > 0.0) { // leaves take of the shown colour, not of the light: no square
+                    s2 = 1.0 - clamp(leafDark * leafAt(vec2(t) + 0.5, code, b), 0.0, SHADOW_MOST);
+                    reach = backdropFade(code);
+                }
+#endif
                 if (pc.strength.x > 0.0) {
                     float top = imageLoad(terms, t).r;
                     f = 1.0 + pc.strength.x * (top > 0.0 ? TOP_UP : TOP_DOWN) * top;
                     f *= f;
                 }
                 keep += (1.0 - skyKept(depthRun[k], ownRun[k], b)) * vec4(L, L * s2, L * s2 * reach, L * f);
+#ifndef NO_PARTICLE_PLACE
+                if (measureSnow) {
+                    vec3 p = place(vec2(t) + 0.5, code);
+                    if (cloudReach(p, code, b) > 0.5) {
+                        float lum = dot(shown, vec3(0.299, 0.587, 0.114));
+                        float hi = max(shown.r, max(shown.g, shown.b)), lo = min(shown.r, min(shown.g, shown.b));
+                        float sat = (hi - lo) / max(hi, 1.0e-4);
+                        bool white = lum > 0.55 && sat < 0.25 && shown.b >= shown.r - 0.02;
+                        snow += vec2(white ? 1.0 : 0.0, 1.0);
+                    }
+                }
+#endif
             }
         }
     fogFar[i] = far;
@@ -1109,11 +1240,17 @@ void fogColour(bool partial) {
     fillVote[i] = fill;
     glareSum[i] = open;
     keepSum[i] = keep;
+#ifndef NO_PARTICLE_PLACE
+    if (PARTICLE_PLACE) snowSum[i] = snow;
+#endif
     barrier();
     for (uint s = 32u; s > 0u; s >>= 1) {
         if (i < s) {
             fogFar[i] += fogFar[i + s]; fogAll[i] += fogAll[i + s]; glareSum[i] += glareSum[i + s];
             keepSum[i] += keepSum[i + s];
+#ifndef NO_PARTICLE_PLACE
+            if (PARTICLE_PLACE) snowSum[i] += snowSum[i + s];
+#endif
             fillVote[i] = joinVotes(fillVote[i], fillVote[i + s]);
         }
         barrier();
@@ -1123,7 +1260,11 @@ void fogColour(bool partial) {
             int at = pc.layer.x + 5 * (group.y * 8 + group.x);
             block[at] = fogFar[0];
             block[at + 1] = fogAll[0];
+#ifndef NO_PARTICLE_PLACE
+            block[at + 2] = vec4(glareSum[0], PARTICLE_PLACE ? snowSum[0] : vec2(0.0));
+#else
             block[at + 2] = vec4(glareSum[0], 0.0, 0.0);
+#endif
             block[at + 3] = vec4(fillVote[0], 0.0);
             block[at + 4] = keepSum[0];
         }
@@ -1158,8 +1299,13 @@ void fogColour(bool partial) {
         float topMean = k.x > 1.0e-4 ? k.w / k.x : 1.0;
         block[int(pc.lens.w) + KEEP_SLOT].xy = vec2(clamp(give, 1.0, CLOUD_GIVE_MOST),
                                                     clamp(topMean, TOP_MEAN_MOST.x, TOP_MEAN_MOST.y));
+#ifndef NO_PARTICLE_PLACE
+        if (measureSnow)
+            block[b + PLACE_SLOT].y = snowSum[0].y > 0.0 ? snowSum[0].x / snowSum[0].y : 0.0;
+#endif
     }
 }
+#endif
 
 // Light shafts: the way light travels across the screen, from the room's sun
 // (view space, toward the sun: x right, y down), down when the sun is
@@ -1284,6 +1430,55 @@ float cloudCover(vec2 p) {
     return smoothstep(CLOUD_EDGE - CLOUD_SOFT, CLOUD_EDGE + CLOUD_SOFT, (total / sum - 0.5) / CLOUD_SPREAD);
 }
 
+#ifndef NO_LEAVES
+// The angle of a swaying that goes round `turns` times an hour, at time t (seconds, over an hour that repeats: with
+// whole turns nothing jumps there).
+float windAngle(float t, float turns) { return 6.2831853 * fract(t * (turns / 3600.0)); }
+
+// How much leaf covers a point of the leaf layer (in patches) at time t: the wind moves the place, more or less in
+// each part of the room, then it drifts and is warped a little as the clouds' is.
+float leafCover(vec2 p, vec2 drift, float t) {
+    float phase = 6.2831853 * cloudNoise(p / LEAF_WIND, 72u);
+    float gust = 0.6 + 0.4 * sin(windAngle(t, 258.0)) * sin(windAngle(t, 132.0) + 1.0);
+    p += drift + LEAF_SWAY * gust * vec2(sin(windAngle(t, 974.0) + phase) + 0.35 * sin(windAngle(t, 2349.0) + 2.0 * phase),
+                                         0.6 * sin(windAngle(t, 745.0) + 1.7 * phase));
+    p += 0.35 * vec2(cloudNoise(p * 0.5, 91u), cloudNoise(p * 0.5 + vec2(5.0, 0.0), 92u));
+    float cover = (cloudNoise(p, 93u) + 0.5 * cloudNoise(p * 2.0, 94u) + 0.25 * cloudNoise(p * 4.0, 95u)) / 1.75;
+    return clamp((cover - LEAF_EDGE.x) / (LEAF_EDGE.y - LEAF_EDGE.x), 0.0, 1.0);
+}
+
+// Leaves take their part of the finished picture, not of the light as clouds do: on the light, Keep contrast's line
+// (RANGE_SLOT), steep below the picture's middle, took their shade in a dark forest to black. Some of that picture the
+// game takes off again with a tint of its own (night on the mountain path, Fei's memories), and shade under it went to
+// black too: so they lie on what the tint will leave of it.
+bool leavesLie(int b) { return block[b + CLOUD_SLOT].x > 0.0 && block[b + CLOUD_SLOT + 1].w > 1.5; }
+
+// What the game's tint will take off the shown colour (scene_tint.h): seven bits a channel, over the 2 that says leaves.
+vec3 leafTint(int b) {
+    int bits = int(block[b + CLOUD_SLOT + 1].w) - 2;
+    return vec3(bits & 127, bits >> 7 & 127, bits >> 14) / 127.0;
+}
+
+// The factor on a finished pixel at view depth z under a leaf (its strength times its cover). A cast shadow there (what
+// it took of the shown colour) keeps the same sun off, so the darker of the two counts; what the leaves take is given
+// back to all they can fall on (KEEP_SLOT x), so the ground between them is lit.
+float leafFactor(float leaf, float shadow, float z, int b) {
+    float lit = 1.0 - clamp(shadow, 0.0, SHADOW_MOST);
+    return min(1.0 - clamp(leaf, 0.0, SHADOW_MOST), lit) / lit * mix(1.0, block[b + KEEP_SLOT].x, backdropFade(z));
+}
+
+// The shown colour by that factor: what the tint leaves of it, as a share of the most it can leave, so that brighten's
+// shoulder ends there (a white face in Fei's memories went past white); and back again, for the picture's measure.
+vec3 leafed(vec3 shown, float k, int b) {
+    vec3 tint = leafTint(b), most = max(1.0 - tint, 0.004), seen = max(shown - tint, 0.0) / most;
+    return shown + most * ((k > 1.0 ? brighten(seen, vec3(k)) : seen * k) - seen);
+}
+vec3 unleafed(vec3 shown, float k, int b) {
+    vec3 tint = leafTint(b), most = max(1.0 - tint, 0.004), seen = max(shown - tint, 0.0) / most;
+    return shown + most * ((k > 1.0 ? seen / (k - (k - 1.0) * seen) : seen / k) - seen);
+}
+#endif
+
 // Flickering firelight (xg-rgcf.5.20): how fire-coloured a light (squared
 // colour) is, 0 to 1: red leading, well above blue (a flame's core is near
 // white: the callers judge it with the halo around it);
@@ -1319,10 +1514,11 @@ float flicker(vec3 p) {
     return max(1.0 + s.x * mix(wave, noise, 0.5 * s.w), 0.0);
 }
 
-// How far the clouds' shadows reach a point (rel: from the room's origin, view space; z its view depth), 1 whole:
-// not a field's far backdrop, a painting, nor the world map's sky (CLOUD_AWAY, CLOUD_UP).
-float cloudReach(vec3 rel, float z, int b) {
+// How far the clouds' shadows reach a point (p: view space; z its view depth), 1 whole:
+// not a field's far backdrop, a painting, nor the world map's sky (CLOUD_AWAY, CLOUD_UP, round the player).
+float cloudReach(vec3 p, float z, int b) {
     if (block[b + CLOUD_SLOT + 1].w > 0.0) return backdropFade(z);
+    vec3 rel = p - block[b + REACH_SLOT].xyz;
     float height = dot(rel, pc.view.xyz);
     return (1.0 - smoothstep(CLOUD_AWAY.x, CLOUD_AWAY.y, length(rel - height * pc.view.xyz))) *
            (1.0 - smoothstep(CLOUD_UP.x, CLOUD_UP.y, height));
@@ -1341,13 +1537,32 @@ float cloudAt(vec2 at, float z, int b) {
     if (length2 < 1.0e-6) along = cross(up, abs(up.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0));
     along = normalize(along);
     vec3 across = cross(up, along);
-    vec3 rel = place(at, z) - o.xyz;
+    vec3 p = place(at, z);
+    vec3 rel = p - o.xyz;
     float height = dot(rel, up);
     float sunUp = max(dot(sun, up), CLOUD_LOW_SUN);
     vec2 g = vec2(dot(rel, along) - height * dot(sun, along) / sunUp, dot(rel, across)) / max(s.y, 1.0) + s.zw;
-    float reach = cloudReach(rel, z, b);
+    float reach = cloudReach(p, z, b);
     return reach > 0.0 ? reach * cloudCover(g) : 0.0;
 }
+
+#ifndef NO_LEAVES
+// The leaves there: each point reaches their layer along the sun, as the clouds'. Its arithmetic is its own on purpose:
+// where it had a product in common with the clouds', a driver put theirs together in another way as well, and some of
+// their pixels came out a step apart.
+float leafAt(vec2 at, float z, int b) {
+    float reach = backdropFade(z);
+    if (reach <= 0.0) return 0.0;
+    vec3 up = pc.view.xyz, sun = block[b].xyz;
+    vec3 along = sun - up * dot(sun, up);
+    if (dot(along, along) < 1.0e-6) along = cross(up, abs(up.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0));
+    along = normalize(along);
+    vec3 rel = place(at, z) - block[b + CLOUD_SLOT + 1].xyz;
+    rel -= sun * (dot(rel, up) / max(dot(sun, up), CLOUD_LOW_SUN));
+    vec2 p = vec2(dot(rel, along), dot(rel, cross(up, along))) / max(block[b + CLOUD_SLOT].y, 1.0);
+    return reach * leafCover(p, block[b + CLOUD_SLOT].zw, block[b + SURFACE_SLOT].w);
+}
+#endif
 
 // Sun glare: the glare's sun just outside the edge the room's sun lies beyond
 // (its view x and y: the way toward it across the screen).
@@ -1418,6 +1633,7 @@ vec2 dustFoot(vec4 p) { return p.xy * pc.view.w / p.z + pc.lens.xy; }
 // one of the group's pixels, each invocation testing one puff's box against
 // the group's (with a little to spare), so a pixel goes through only those,
 // in the same order (DUST_MAX is under 64).
+#ifndef LAMP_PASSES
 shared uint dustNear[2];
 
 #ifdef PAIR_COMPOSITE
@@ -1510,8 +1726,8 @@ vec3 areaLean(vec3 c, vec3 mean, float k) {
     return clamp(o, 0.0, 1.0);
 }
 
-// NO_GLINTS and NO_SHEEN (below) leave out all of water glints' and metal sheen's code: only
-// port/tests.d/scene_effects_offtest.cmake builds with them, what the effects at Off are compared with.
+// NO_GLINTS, NO_SHEEN (below) and NO_LEAVES (above) leave out all of water glints', metal sheen's and leaf shadows'
+// code: only port/tests.d/scene_effects_offtest.cmake builds with them, what the effects at Off are compared with.
 #ifndef NO_GLINTS
 // Water glints: how brightly the water at a pixel sparkles this frame (0: no water there, or no glint).
 float glintAt(vec2 at, uint raw, float code, uint word, int b) {
@@ -1566,6 +1782,295 @@ float glintAt(vec2 at, uint raw, float code, uint word, int b) {
 }
 #endif
 
+// NO_WATER_LIGHT leaves out all of the light water throws, as NO_GLINTS above.
+#ifndef NO_WATER_LIGHT
+// Whether a shown colour is the sea's: blue, as glintAt asks it.
+float seaColour(vec3 own) {
+    return clamp((max(own.b, 0.5 * (own.g + own.b)) - own.r - 0.04) / 0.10, 0.0, 1.0) *
+           clamp(max(own.r, max(own.g, own.b)) / 0.08, 0.0, 1.0);
+}
+
+// Whether it is a pool's: blue, teal or a grey green, by its share of red, so that dark water counts too, but no pure
+// green (the game's own markers: their blue is a third of the green, the darkest pool's six tenths).
+float poolColour(vec3 own) {
+    float most = max(own.g, own.b);
+    return clamp((0.92 - own.r / max(most, 0.02)) / 0.10, 0.0, 1.0) * clamp(max(own.r, most) / 0.08, 0.0, 1.0) *
+           clamp((own.b / max(own.g, 0.02) - 0.40) / 0.10, 0.0, 1.0);
+}
+
+// Pass 28, into tempB: x how much a PS1 pixel is water, y 1 with a depth of its own or 2 where nothing is drawn (the
+// open sea), z how level it lies. Into the block (WATER_SLOT): whether there is any, and how much of it is level.
+void waterFind(ivec2 t) {
+    int b = int(pc.lens.w);
+    bool sea = (int(block[b + WATER_SLOT].y) & WATER_SEA) != 0;
+    uint raw = imageLoad(depth, middle(t)).r;
+    vec3 up = pc.view.xyz, own = sqrt(max(imageLoad(base, t).rgb, 0.0)), water = vec3(0.0);
+    if (raw == DEPTH_FAR) {
+        float down = -dot(normalize(vec3(middleAt(t) - pc.lens.xy, pc.view.w)), up); // above 0: below the horizon
+        if (sea) water = vec3(seaColour(own) * clamp((down - 0.02) / 0.03, 0.0, 1.0), 2.0, 1.0);
+    } else if (raw != DEPTH_SHARP && (raw & DEPTH_FIGURE) == 0u) {
+        float level = abs(dot(imageLoad(geo, t).xyz, up));
+        if ((raw & DEPTH_WET) != 0u) water = vec3(poolColour(own), 1.0, clamp((level - 0.6) / 0.2, 0.0, 1.0));
+        else if (sea) water = vec3(seaColour(own) * clamp((level - 0.8) / 0.1, 0.0, 1.0), 1.0, 1.0);
+    }
+    imageStore(tempB, t, vec4(water, 0.0));
+    uint found = uint(b + WATER_SLOT + 1) * 4u;
+    if (water.x > 0.3 && words[found] == 0u) atomicOr(words[found], 1u);
+    if (water.y == 1.0 && water.x * water.z > 0.3 && all(equal(t & 7, ivec2(0)))) atomicAdd(words[found + 2u], 1u);
+}
+
+// How much a drawn pixel is a pool's: its colour, if a pool is in view at all. The level pixels of one tell it (one of
+// 64 is counted): the few at the foot of a light beam are none, and the upright side of a deep basin, seen through the
+// water, is one (the snowfield hideout's, 695; Aveh's waterway, 133). A room at sea needs none.
+float poolAt(ivec2 t) {
+    int b = int(pc.lens.w);
+    bool sea = (int(block[b + WATER_SLOT].y) & WATER_SEA) != 0;
+    float inView = sea ? 1.0 : clamp((float(words[uint(b + WATER_SLOT + 1) * 4u + 2u]) - 1.0) / 4.0, 0.0, 1.0);
+    return imageLoad(tempB, t).x * inView;
+}
+
+// The PS1 pixel a place in view space is seen at; outside the picture where it is behind the eye.
+ivec2 seenAt(vec3 q) { return q.z <= 1.0 ? ivec2(-1) : ivec2(floor(q.xy * pc.view.w / q.z + pc.lens.xy)); }
+bool within(ivec2 s) { return all(greaterThanEqual(s, ivec2(0))) && all(lessThan(s, pc.work)); }
+
+float levelWater(ivec2 s) {
+    if (!within(s)) return 0.0;
+    vec4 v = imageLoad(tempB, s);
+    return v.x * v.z > 0.3 ? 1.0 : 0.0;
+}
+
+// How much of what lies round a pixel is level water: a Gaussian of 4 PS1 pixels in 13 samples.
+float waterRound(ivec2 t) {
+    float cover = 0.10 * levelWater(t);
+    for (int k = 0; k < 6; k++) {
+        vec2 d = vec2(cos(1.0471976 * float(k)), sin(1.0471976 * float(k)));
+        cover += 0.092 * levelWater(t + ivec2(round(3.5 * d))) + 0.058 * levelWater(t + ivec2(round(7.0 * d.yx)));
+    }
+    return cover;
+}
+
+// How much water there is at a place q in view space, looked for at the pixel s: a pool at about its depth, or the sea.
+// The open sea has no depth and is taken to lie on the glints' plane, and enough of it has to show: a gap between a
+// bridge's planks does not light the wall over it.
+float waterAtPlace(ivec2 s, vec3 q) {
+    if (!within(s)) return 0.0;
+    vec4 v = imageLoad(tempB, s);
+    if (v.x <= 0.3) return 0.0;
+    if (v.y == 2.0) {
+        vec3 ray = normalize(vec3(middleAt(s) - pc.lens.xy, pc.view.w));
+        if (GLINT_SEA * pc.lens.z / max(-dot(ray, pc.view.xyz), 1.0e-3) * ray.z > 2.5 * q.z) return 0.0;
+        return v.x * clamp((waterRound(s) - 0.3) / 0.2, 0.0, 1.0);
+    }
+    float z = imageLoad(geo, s).a;
+    return z > 0.8 * q.z && z < 1.6 * q.z ? poolAt(s) : 0.0;
+}
+
+// How far under p the water begins, between a dry place and a wet one: whole steps showed as bands up a wall.
+float waterline(vec3 p, ivec2 beside, float dry, float wet) {
+    for (int j = 0; j < 3; j++) {
+        float mid = 0.5 * (dry + wet);
+        ivec2 s = seenAt(p - pc.view.xyz * mid) + beside;
+        if (within(s) && imageLoad(tempB, s).x > 0.3) wet = mid;
+        else dry = mid;
+    }
+    return 0.5 * (dry + wet);
+}
+
+// The light on a place p of an upright surface (its normal n) over water. Steps straight down, to as far as the light
+// reaches: the first water at about the step's depth is the waterline, dry level ground there ends the way (the wall
+// stands on land). The steps lie at fixed heights in the room, the same for every pixel over one another: counted from
+// the pixel, only some of them met a narrow piece of water, and a wall was lit in dots. Where something nearer hides the
+// place (a rope, a character) the water beside it is taken. from: the water's light.
+float wallOverWater(vec3 p, vec3 n, vec4 set, float tall, inout vec4 from) {
+    const int BESIDE[5] = int[5](0, 4, -4, 12, -12);
+    int b = int(pc.lens.w);
+    vec3 up = pc.view.xyz;
+    float pace = set.w / float(WATER_STEPS), first = pace * fract(dot(p - block[b + CLOUD_SLOT + 1].xyz, up) / pace);
+    for (int i = 0; i < WATER_STEPS; i++) {
+        float h = first + pace * float(i);
+        vec3 q = p - up * h;
+        ivec2 s = seenAt(q);
+        if (!within(s)) return 0.0;
+        vec4 g = imageLoad(geo, s);
+        bool hidden = g.a != 0.0 && abs(g.a) < (g.a > 0.0 ? 0.9 : 1.0) * q.z;
+        for (int k = 0; k < (hidden ? 5 : 1); k++) {
+            ivec2 beside = ivec2(BESIDE[k], 0);
+            float water = waterAtPlace(s + beside, q);
+            if (water <= 0.3) continue;
+            from = imageLoad(base, s + beside);
+            // By day it is the sun's light, thrown up from the water away from the sun.
+            float facing = 1.0;
+            if ((int(set.y) & WATER_DAY) != 0)
+                facing = 0.4 + 0.6 * clamp(-dot(n, reflect(-normalize(block[b].xyz), up)), 0.0, 1.0);
+            return water * facing * exp(-waterline(p, beside, max(h - pace, 0.0), h) / (WATER_FADE * tall));
+        }
+        if (g.a > 0.0 && dot(g.xyz, up) > 0.6 && abs(g.a - q.z) < 0.25 * q.z) return 0.0;
+    }
+    return 0.0;
+}
+
+// The light on a place p of a sprite whose actor stands in water: there is water in a ring on the ground round the point
+// the game lays the actor's shadow at, just outside the boots, on more than half of what shows of it (that much a
+// character has who stands at a pool's edge). It fades up the sprite from there. (The water seen under a sprite's pixel
+// says nothing: an arm held out over a pool behind the character is not in it.)
+float figureInWater(vec3 p, float tall, inout vec4 from) {
+    int b = int(pc.lens.w), count = min(int(block[b + 1].x), MAX_FIGURES), best = -1;
+    vec3 up = pc.view.xyz, right = normalize(vec3(1.0, 0.0, 0.0) - up.x * up), away = cross(up, right);
+    float nearest = 1.0e9, high = 0.0;
+    for (int k = 0; k < count; k++) { // the actor this pixel belongs to
+        vec3 f = block[b + 2 + k].xyz, d = p - f;
+        float h = dot(d, up), w = abs(dot(d, right));
+        if (f.z <= 1.0 || h < -0.1 * tall || h > 2.0 * tall || w > 0.8 * tall || abs(d.z) > FIGURE_DEPTH * f.z) continue;
+        if (w < nearest) { nearest = w; best = k; high = max(h, 0.0); }
+    }
+    if (best < 0) return 0.0;
+    float wet = 0.0, shows = 0.0;
+    vec4 light = vec4(0.0);
+    for (int k = 0; k < 8; k++) {
+        float a = 0.785398 * float(k);
+        vec3 q = block[b + 2 + best].xyz + 0.26 * tall * (cos(a) * right + sin(a) * away);
+        ivec2 s = seenAt(q);
+        if (!within(s)) continue;
+        float z = imageLoad(geo, s).a; // the bed's, under the water the actor stands in
+        if (z < 0.95 * q.z) continue;  // hidden: by the actor's own legs, mostly
+        shows += 1.0;
+        if (z > 1.3 * q.z) continue;
+        float here = clamp(poolAt(s) / 0.3, 0.0, 1.0);
+        wet += here;
+        light += here * imageLoad(base, s);
+    }
+    if (shows < 3.0 || wet <= 0.0) return 0.0;
+    from = light / wet;
+    return clamp((wet / shows - 0.5) / 0.25, 0.0, 1.0) * exp(-high / (WATER_FADE * tall));
+}
+
+// Pass 29, into shadowImg: x how much of the light, y on what (1 a bed, 2 a wall, 3 a sprite), zw the water's hue (its
+// red, and its green less its blue, over the brighter of green and blue).
+void waterReach(ivec2 t) {
+    int b = int(pc.lens.w);
+    vec4 set = block[b + WATER_SLOT], g = imageLoad(geo, t), from = imageLoad(base, t);
+    float weight = 0.0, kind = 0.0;
+    if (words[uint(b + WATER_SLOT + 1) * 4u] != 0u && g.a != 0.0) {
+        int bits = int(set.y);
+        float z = abs(g.a), tall = block[b + WATER_SLOT + 1].y, fade = backdropFade(z), upright = dot(g.xyz, pc.view.xyz);
+        vec3 p = place(middleAt(t), z);
+        float pool = g.a > 0.0 ? poolAt(t) : 0.0;
+        if (g.a < 0.0) {
+            kind = 3.0;
+            if ((bits & WATER_FIGURES) != 0) weight = figureInWater(p, tall, from);
+        } else if (pool > 0.0) {
+            // (falling water and splashes are near white: they are no bed)
+            vec3 shown = sqrt(max(from.rgb, 0.0));
+            kind = 1.0;
+            if ((bits & WATER_SEA) == 0)
+                weight = pool * fade * clamp((0.78 - max(shown.r, max(shown.g, shown.b))) / 0.2, 0.0, 1.0);
+        } else if (upright < 0.6 && fade > 0.0) {
+            kind = 2.0;
+            weight = wallOverWater(p, g.xyz, set, tall, from) * clamp((0.6 - upright) / 0.2, 0.0, 1.0) * fade;
+        }
+        if ((bits & WATER_DAY) == 0) {
+            float room = block[b + FOG_SLOT].w; // how bright the room is shown (pass 18)
+            weight *= WATER_NIGHT * clamp(1.4 * room * room / 0.12, 0.3, 1.0) *
+                      clamp(sqrt(max(from.a, 0.0)) / 0.35, 0.3, 1.2);
+        }
+    }
+    vec3 c = max(from.rgb, 0.0);
+    float m = max(max(c.g, c.b), 1.0e-4);
+    imageStore(shadowImg, t, weight > 0.0 ? vec4(weight, kind, min(c.r / m, 1.0), (c.g - c.b) / m) : vec4(0.0));
+}
+
+// The light under a surface of seven waves, at p (in cells): bright along the lines where the bent light folds.
+float underWaves(vec2 p, float time) {
+    // A wave's way (radians a cell), its speed and its start; then how it bends the surface along p.x, p.y and both.
+    const vec4 WAVE[7] = vec4[7](vec4(1.440000, 0.000000, 0.9, 0.0), vec4(0.943480, 1.853711, 1.1, 1.7),
+        vec4(-1.066042, 1.193128, 0.8, 3.4), vec4(-2.629691, -0.695072, 1.4, 5.1), vec4(-1.130985, -3.501896, 1.8, 6.8),
+        vec4(1.861358, -1.515040, 1.2, 8.5), vec4(3.829557, 2.619941, 2.1, 10.2));
+    const vec3 BEND[7] = vec3[7](vec3(0.990000, 0.0, 0.0), vec3(0.203692, 0.786308, 0.400206),
+        vec3(0.439484, 0.550516, -0.491877), vec3(0.925352, 0.064648, 0.244586), vec3(0.093509, 0.896491, 0.289534),
+        vec3(0.595487, 0.394513, -0.484693), vec3(0.674367, 0.315633, 0.461359));
+    vec3 h = vec3(0.0);
+    for (int k = 0; k < 7; k++) {
+        float a = dot(WAVE[k].xy, p) - WAVE[k].z * time + WAVE[k].w;
+        h -= sin(6.2831853 * fract(a * 0.15915494)) * BEND[k]; // (fract: a sine is exact only for small angles)
+    }
+    float det = (1.0 + h.x) * (1.0 + h.y) - h.z * h.z;
+    return clamp((1.0 / max(abs(det), 0.04) - 1.5) / 6.0, 0.0, 1.0);
+}
+
+// The same on an upright surface, squeezed in height: along whichever of the room's two level axes it runs nearer to,
+// both near 45 degrees. (Along the surface's own way a degree of noise in its normal would move the pattern by half a
+// cell, so far from the room's origin.)
+float wavesUpright(vec3 rel, vec3 n, vec3 along, vec3 across, float cell, float time) {
+    float a = abs(dot(n, along)), c = abs(dot(n, across));
+    float turned = smoothstep(0.42, 0.58, a / max(a + c, 1.0e-4)), v = 1.8 * dot(rel, pc.view.xyz) / cell, p = 0.0;
+    if (turned < 1.0) p += (1.0 - turned) * underWaves(vec2(dot(rel, along) / cell, v), time);
+    if (turned > 0.0) p += turned * underWaves(vec2(dot(rel, across) / cell, v), time);
+    return p;
+}
+
+int waterKind(uint raw, float code) { return code < 0.0 ? 3 : (raw & DEPTH_WET) != 0u ? 1 : 2; }
+
+// What pass 29 found at a pixel, from the four grid pixels around of its own kind, by place and by depth as lightAt: x
+// how much of the water's light, yz the water's hue as stored there.
+vec3 waterAt(vec2 at, uint raw, float code) {
+    vec2 f = at - 0.5;
+    ivec2 t0 = ivec2(floor(f));
+    vec2 w = f - vec2(t0);
+    vec4 around[4];
+    float some = 0.0;
+    for (int k = 0; k < 4; k++) {
+        around[k] = imageLoad(shadowImg, inside(t0 + ivec2(k & 1, k >> 1)));
+        some += around[k].x;
+    }
+    if (some <= 0.0) return vec3(0.0);
+    int kind = waterKind(raw, code);
+    float z = abs(code), sum = 0.0, total = 0.0;
+    vec2 hue = vec2(0.0);
+    for (int k = 0; k < 4; k++) {
+        ivec2 o = ivec2(k & 1, k >> 1);
+        float there = imageLoad(geo, inside(t0 + o)).a;
+        if (there == 0.0 || (there > 0.0) != (code > 0.0)) continue;
+        float weight = (o.x == 1 ? w.x : 1.0 - w.x) * (o.y == 1 ? w.y : 1.0 - w.y);
+        weight = (weight + 0.02) * exp(-abs(abs(there) - z) / (0.02 * z));
+        total += weight;
+        if (int(around[k].y + 0.5) != kind) continue;
+        sum += weight * around[k].x;
+        hue += weight * around[k].x * around[k].zw;
+    }
+    return sum > 0.0 ? vec3(sum / total, hue / sum) : vec3(0.0);
+}
+
+// A pixel's light c with the light water throws on it. shadow: how much of the sun a cast shadow takes there.
+vec3 waterLit(vec3 c, vec2 at, uint raw, float code, float shadow, int b) {
+    vec3 found = waterAt(at, raw, code);
+    if (found.x <= 0.0) return c;
+    vec4 set = block[b + WATER_SLOT];
+    int kind = waterKind(raw, code);
+    bool day = (int(set.y) & WATER_DAY) != 0;
+    vec3 hue = vec3(found.y, 1.0 + min(found.z, 0.0), 1.0 - max(found.z, 0.0));
+    // Cells smaller than a pixel and a half of the copy fade out.
+    float z = abs(code), cell = set.z, time = block[b + SURFACE_SLOT].w;
+    float amount = set.x * found.x * clamp((cell * pc.view.w / z * float(pc.n) - 1.5) / 2.5, 0.0, 1.0);
+    if (day && kind != 2) amount *= 1.0 - shadow;
+    if (amount <= 0.0) return c;
+    // The room's level axes, fixed in it as the sun is (as the glints').
+    vec3 up = pc.view.xyz, sun = normalize(block[b].xyz), along = sun - up * dot(sun, up);
+    if (dot(along, along) < 1.0e-6) along = cross(up, abs(up.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0));
+    along = normalize(along);
+    vec3 across = cross(up, along), rel = place(at, z) - block[b + CLOUD_SLOT + 1].xyz;
+    vec3 n = kind == 3 ? vec3(0.0, 0.0, -1.0) : imageLoad(geo, inside(ivec2(at))).xyz;
+    if (kind == 1) {
+        float p = abs(dot(n, up)) > 0.5 ? underWaves(vec2(dot(rel, along), dot(rel, across)) / cell, time)
+                                        : wavesUpright(rel, n, along, across, cell, time);
+        vec3 colour = day ? 0.6 * SUN_COLOUR + 0.4 * hue : 0.3 + 0.7 * hue;
+        return c + max(min(c, vec3(0.22)) * (WATER_BED * amount * (p - WATER_MEAN) / WATER_MEAN) * colour, -0.45 * c);
+    }
+    vec3 colour = day ? 0.5 * SUN_COLOUR + 0.5 * hue : 0.25 + 0.75 * hue;
+    amount *= kind == 3 ? WATER_FIGURE : WATER_WALL;
+    return c + (c + 0.04) * (amount * wavesUpright(rel, n, along, across, cell, time)) * colour;
+}
+#endif
+
 vec3 finish(vec3 c, uint raw, float code, uint word, vec2 at, vec3 halo, float painted, int b,
             out vec3 shafts, out vec3 glare, out float vignette);
 
@@ -1597,6 +2102,9 @@ uint compositeWord(vec2 at, uint word, uint raw) {
 
     bool all = (pc.flags & (DEBUG | ALL)) != 0;
     float dark = b >= 0 ? block[b].w : 0.0;
+#ifndef NO_LAMPS
+    if (USE_LAMPS && b >= 0) dark = max(dark, block[b + LAMP_SLOT].y);
+#endif
     bool shadowed = code != 0.0 && b >= 0 && (all || dark > 0.0);
     bool lit = all || pc.strength.x > 0.0 || pc.strength.y > 0.0;
     bool figure = code < 0.0 && (pc.flags & CHARACTERS) != 0 && lit;
@@ -1631,15 +2139,57 @@ uint compositeWord(vec2 at, uint word, uint raw) {
     }
     vec3 halo = all || pc.strength.w > 0.0 ? textureLod(glowLayer, uv, 0.0).rgb : vec3(0.0);
     float cloudDark = !CLEAR_PAIR && b >= 0 ? block[b + CLOUD_SLOT].x : 0.0;
+#ifndef NO_LEAVES
+    // Leaves take the clouds' place and wait for the finished picture (leafed, below). None where nothing is drawn, nor
+    // on the painted backdrop.
+    bool leaves = false;
+    float leaf = 0.0;
+    if (cloudDark > 0.0 && leavesLie(b)) {
+        leaves = backdropFade(abs(code)) > 0.0;
+        leaf = cloudDark * leafAt(at, abs(code), b);
+        cloudDark = 0.0;
+    }
+#endif
     float cloud = code != 0.0 && cloudDark > 0.0 ? cloudAt(at, abs(code), b) : 0.0;
 
     if ((pc.flags & DEBUG) != 0) {
-        // Red: shade, cast shadows and clouds; green: top light around a middle; blue: glow and bounce.
+#ifndef NO_LAMPS
+        if (USE_LAMPS && b >= 0 && (block[b + LAMP_SLOT].x > 0.0 || block[b + LAMP_SLOT].y > 0.0)) {
+            // Lamp finder debug picture (XG_LIGHT_DEBUG=1 with a lamp effect on):
+            // the game's picture dimmed to 0.35, with found lamps in green.
+            vec4 src = imageLoad(quarterGlow, clamp(ivec2(at) / 4, ivec2(0), quarters() - 1));
+            vec3 shown = ownColour(word) * 0.35;
+            if (src.a != 0.0 && max(src.r, max(src.g, src.b)) > 0.02) {
+                vec3 mine = ownColour(word);
+                float peak = max(mine.r, max(mine.g, mine.b));
+                if (code > 0.0 && peak > 0.78) shown = src.a < 0.0 ? vec3(0.4, 1.0, 0.2) : vec3(0.2, 1.0, 0.2);
+                else shown = mix(shown, vec3(0.1, 0.5, 0.1), 0.35);
+            }
+            uvec3 o = uvec3(clamp(shown, 0.0, 1.0) * 255.0 + 0.5);
+            return (word & 0xFF000000u) | o.r | o.g << 8 | o.b << 16;
+        }
+#endif
+        // Red: shade, cast shadows and clouds or leaves; green: top light around a middle; blue: glow and bounce.
+#ifndef NO_LEAVES
+        cloud = max(cloud, leaf);
+#endif
         vec3 shown = vec3(clamp(max(max(shade * SHADE_GAIN, shadow), cloud), 0.0, 1.0), 0.5 + 0.5 * top,
                           clamp(dot(halo + pool, vec3(0.3333)), 0.0, 1.0));
         uvec3 o = uvec3(clamp(shown, 0.0, 1.0) * 255.0 + 0.5);
         return (word & 0xFF000000u) | o.r | o.g << 8 | o.b << 16;
     }
+#ifndef NO_WATER_LIGHT
+    bool water = WATER_LIGHT && code != 0.0 && words[uint(b + WATER_SLOT + 1) * 4u] != 0u;
+    if (WATER_LIGHT && (pc.flags & WATER_FOUND) != 0) {
+        // What the water's light reaches, over the picture in a dim grey: a bed blue, a wall orange, a sprite green.
+        const vec3 COLOURS[3] = vec3[3](vec3(0.1, 0.5, 1.0), vec3(1.0, 0.55, 0.1), vec3(0.2, 1.0, 0.3));
+        float found = water ? waterAt(at, raw, code).x : 0.0;
+        vec3 shown = vec3(0.35 * sqrt(dot(c, vec3(0.2126, 0.7152, 0.0722))));
+        if (found > 0.0) shown = mix(shown, COLOURS[waterKind(raw, code) - 1], 0.3 + 0.7 * clamp(found, 0.0, 1.0));
+        uvec3 o = uvec3(shown * 255.0 + 0.5);
+        return (word & 0xFF000000u) | o.r | o.g << 8 | o.b << 16;
+    }
+#endif
 
     // With the firelight (xg-rgcf.5.21), a painted light (a lamp, a fire, a
     // see-through flame over a wall) keeps its brightness under the top
@@ -1690,10 +2240,20 @@ uint compositeWord(vec2 at, uint word, uint raw) {
         float s = 1.0 - clamp(sunOff, 0.0, SHADOW_MOST);
         c *= s * s;
     }
+#ifndef NO_LAMPS
+    if (USE_LAMPS && b >= 0 && code > 0.0 && block[b + LAMP_SLOT].z > 0.0) {
+        vec3 poolTint = c / max(max(c.r, max(c.g, c.b)), 0.02);
+        c += lampPoolAt(at, code) * (0.5 + 0.5 * poolTint) * (1.0 - clamp(c, 0.0, 1.0));
+    }
+#endif
     if (code != 0.0 && cloudDark > 0.0) {
-        float under = cloudReach(place(at, abs(code)) - block[b + CLOUD_SLOT + 1].xyz, abs(code), b); // as cloudAt fades them
+        float under = cloudReach(place(at, abs(code)), abs(code), b); // as cloudAt fades them
         c = brighten(c, vec3(mix(1.0, block[b + KEEP_SLOT].x, under)));
     }
+#ifndef NO_WATER_LIGHT
+    // The light water throws, over what the shadows and the clouds leave.
+    if (water) c = waterLit(c, at, raw, code, shadow, b);
+#endif
     // Share the finish code. Only a pixel close to the sky's colour evaluates it a second time.
     vec3 shafts, glare, shown;
     float vignette;
@@ -1708,6 +2268,9 @@ uint compositeWord(vec2 at, uint word, uint raw) {
             shafts = mix(shafts, passShafts, open);
             glare = mix(glare, passGlare, open);
         } else {
+#ifndef NO_LEAVES
+            if (leaves) passShown = leafed(passShown, leafFactor(leaf, sunOff, abs(code), b), b);
+#endif
             shown = passShown;
             shafts = passShafts;
             glare = passGlare;
@@ -1724,7 +2287,7 @@ uint compositeWord(vec2 at, uint word, uint raw) {
 }
 
 uint compositeDither(uint lit, uint word, ivec2 p) {
-    if (((lit ^ word) & 0xFFFFFFu) == 0u || (pc.flags & DEBUG) != 0) return lit;
+    if (((lit ^ word) & 0xFFFFFFu) == 0u || (pc.flags & (WATER_LIGHT ? DEBUG | WATER_FOUND : DEBUG)) != 0) return lit;
     uvec3 rgb = uvec3(lit, lit >> 8, lit >> 16) & 255u;
     uvec3 o = sceneColorMode(rgb, p, pc.n, pc.color, pc.ditherOrigin);
     return (lit & 0xFF000000u) | o.r | o.g << 8 | o.b << 16;
@@ -1789,6 +2352,7 @@ void composite(ivec2 l) {
     }
 #endif
 }
+#endif
 
 // The sky keeps its colour (xg-rgcf.5.34): how much of a sky a pixel is, 0..1. With the Enhanced preset's effects a
 // blue sky came out pale and its white clouds cream: the fog is thickest there, the sun glare lies over it, and what
@@ -1815,6 +2379,7 @@ float skyKept(uint raw, uint word, int b) {
                      smoothstep(KEPT_WHITE.x, KEPT_WHITE.y, min(own.r, min(own.g, own.b))));
 }
 
+#ifndef LAMP_PASSES
 // The composite's last steps, on a pixel's light c taken as drawn at depth `raw` (its code `code`): the glow, then
 // on the shown colour the fog, the grade and its lean, footstep dust, water glints, light shafts, the sun glare,
 // the vignette and the range kept. shafts and glare: what those two added; vignette: its factor (HDR highlights).
@@ -1851,6 +2416,23 @@ vec3 finish(vec3 c, uint raw, float code, uint word, vec2 at, vec3 halo, float p
         if (sparkle > 0.0) {
             vec3 lit = shown * shown;
             shown = sqrt(lit + block[b + SURFACE_SLOT].y * sparkle * GLINT_COLOUR * (1.0 - lit));
+        }
+    }
+#endif
+#ifndef NO_LAMPS
+    if (USE_LAMPS && b >= 0 && block[b + LAMP_SLOT].x > 0.0 && raw != DEPTH_SHARP) {
+        vec3 mine = ownColour(word);
+        bool empty = raw == DEPTH_FAR && !beyond && max(mine.r, max(mine.g, mine.b)) <= SKY_DARK; // the void: no mist
+        vec4 air = textureLod(wideLayer, quarterUv(at, wideLayer), 0.0);
+        float share = dot(air.rgb, vec3(0.2126, 0.7152, 0.0722));
+        if (!empty && share > 1.0e-5) {
+            float reach = 10.0 * pc.lens.z / pc.view.w;
+            float lampZ = 16.0 * air.a / share;
+            float pixelZ = raw == DEPTH_FAR ? 1.0e9 : min(float(raw & DEPTH_VALUE) / 16.0, DEPTH_LIMIT);
+            float past = raw == DEPTH_FAR ? 1.0e9 : pixelZ + reach - lampZ;
+            float cut = clamp(atan(past / (0.6 * reach)) / 3.14159265 + 0.5, 0.0, 1.0);
+            vec3 lit = shown * shown;
+            shown = sqrt(lit + air.rgb * cut * (1.0 - lit));
         }
     }
 #endif
@@ -1910,7 +2492,7 @@ vec3 finish(vec3 c, uint raw, float code, uint word, vec2 at, vec3 halo, float p
 // their order, those nearer than what is drawn there. Nothing over a pixel
 // where nothing or a kept picture is drawn.
 const int PARTICLES_MAX = 2048, PARTICLE_EMBERS = 1536; // embers from this index on
-const int PART_SLOT = 8 + MAX_FIGURES + 1 + 2 * 48 + 5;   // after footstep dust's puffs, the range's three, the surfaces' and the light kept (vk.c LIGHT_BLOCK_BYTES)
+const int PART_SLOT = LAMP_SLOT + 2 + 2 * MAX_FIGURES; // after LAMP_SLOT (vk_internal.h LIGHT_BLOCK_BYTES)
 const int PART_REC = PART_SLOT + 5, PART_MASK = PART_REC + 3 * PARTICLES_MAX;
 const int PARTICLE_TILES = 64 * 16;
 const int MASK_WORDS = PARTICLES_MAX / 32;
@@ -1960,6 +2542,10 @@ void particleRecord(int i) {
     vec3 span = vec3(1.1 * 1.6 * focus0 * vec2(pc.work) / pc.view.w, 1.25 * focus0);
     float grey = block[b + FOG_SLOT].w; // how bright the room is shown
     float weight = ember ? 1.0 - smoothstep(0.10, 0.24, grey) : smoothstep(0.08, 0.22, grey);
+#ifndef NO_PARTICLE_PLACE
+    if (PARTICLE_PLACE && int(block[b + PLACE_SLOT].x) == PLACE_SNOW)
+        weight *= 1.0 - smoothstep(PLACE_SNOW_OUT, PLACE_SNOW_MID, block[b + PLACE_SLOT].y);
+#endif
     if (weight <= 0.0) return;
 
     vec3 r0 = block[b + PART_SLOT].xyz, r1 = block[b + PART_SLOT + 1].xyz, r2 = block[b + PART_SLOT + 2].xyz;
@@ -2082,6 +2668,238 @@ void particleRecord(int i) {
         }
 }
 
+#ifndef NO_PARTICLE_PLACE
+// Wrapped sine: Vulkan only guarantees sine accuracy for small arguments, and times here run up to 3600 s.
+float placeSin(float turns) { return sin(6.2831853 * fract(turns)); }
+
+// Particles by place (xg-rgcf.5.35): snow on the world map's snowfields, fireflies in night forests, blowing sand
+// in the desert, and fine spray near ships at sea. The whole grid moves with the common wind or fall so fast kinds
+// travel smoothly without wrapping mid-air; only each particle's speed difference wraps inside its cell, faded at
+// both ends.
+void placeRecord(int i) {
+    // Per kind: count at Medium, maximum count (fits the 2048 budget in 4:3 without a hole), cell size (fraction of
+    // the first focus), and base particle radius (PS1 pixels at focus0; sand and spray use ~1.3x larger grains to
+    // keep the prototype's visual density within the 2048-record budget).
+    const vec4 PLACE_LOOK[5] = vec4[5](
+        vec4(0.0),
+        vec4(2900.0, 3700.0, 0.25, 1.1),
+        vec4(1750.0, 2200.0, 0.25, 0.8),
+        vec4(2900.0, 3300.0, 0.1666667, 0.48),
+        vec4(2900.0, 3300.0, 0.1666667, 0.58)
+    );
+    const float INV_TAU = 0.15915494;
+    int b = int(pc.lens.w);
+    int rec = b + PART_REC + 3 * i;
+    vec4 setting = block[b + PART_SLOT + 3]; // box, time (s), size, level
+    vec4 lens = block[b + PART_SLOT + 4];    // dof band, gain, radius (PS1 px); w: tilt-shift
+    vec4 placeSet = block[b + PLACE_SLOT];   // kind, snow share, world map origin (xz)
+    int level = int(setting.w), kind = int(placeSet.x);
+    block[rec + 1] = vec4(0.0);
+    if (level <= 0 || kind <= 0 || kind > PLACE_SPRAY) return;
+
+    vec4 look = PLACE_LOOK[kind];
+    float count = min(look.x * (level == 1 ? 0.6 : level == 2 ? 1.0 : 1.4), look.y);
+    float grey = block[b + FOG_SLOT].w;
+    float weight = kind == PLACE_SNOW ? smoothstep(PLACE_SNOW_MID, PLACE_SNOW_IN, placeSet.y) : 1.0;
+    if (kind == PLACE_FIREFLIES) weight *= smoothstep(0.004, 0.015, grey);
+    if (weight <= 0.0) return;
+
+    float focus = pc.lens.z, box = setting.x, time = setting.y;
+    float focus0 = box / 2.5;
+    float unit = focus0 / pc.view.w;
+    float metre = 27.0 * unit;
+    float cell = look.z * focus0, spare = 0.87 * cell;
+    vec3 span = vec3(1.1 * 1.6 * focus0 * vec2(pc.work) / pc.view.w, 1.25 * focus0);
+
+    vec3 r0 = block[b + PART_SLOT].xyz, r1 = block[b + PART_SLOT + 1].xyz, r2 = block[b + PART_SLOT + 2].xyz;
+    vec3 trans = vec3(block[b + PART_SLOT].w, block[b + PART_SLOT + 1].w, block[b + PART_SLOT + 2].w);
+    mat3 toRoom = mat3(r0, r1, r2);
+    mat3 toView = transpose(toRoom);
+
+    vec3 up = toRoom * pc.view.xyz, sun = toRoom * block[b].xyz;
+    vec3 levelDir = sun - up * dot(sun, up);
+    if (dot(levelDir, levelDir) < 1.0e-6)
+        levelDir = cross(up, abs(up.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0));
+    levelDir = normalize(levelDir);
+    vec3 wind = 0.857 * levelDir + 0.515 * cross(up, levelDir); // right to left and a little away at room start
+    vec3 across = cross(wind, up);
+    vec3 flow = kind == PLACE_SNOW ? metre * (-0.15 * wind - 0.9 * up)
+              : kind == PLACE_SAND ? 7.0 * metre * wind
+              : kind == PLACE_SPRAY ? -2.5 * metre * wind
+              : vec3(0.0);
+    mat3 grid = kind >= PLACE_SAND ? mat3(wind, up, across) : mat3(1.0);
+    mat3 toGrid = transpose(grid);
+    vec3 shift = toGrid * (flow * time - vec3(placeSet.z, 0.0, placeSet.w)) / cell;
+    vec3 whole = floor(shift), part = shift - whole;
+
+    float perCell = 0.57 * count * cell * cell * cell / (span.x * span.y * span.z);
+    float near = 0.35 * focus0, far = 1.6 * focus0;
+    vec2 sideLo = -pc.lens.xy / pc.view.w, sideHi = (vec2(pc.work) - pc.lens.xy) / pc.view.w;
+    vec3 gmin = vec3(1.0e30), gmax = vec3(-1.0e30);
+    for (int c = 0; c < 8; c++) {
+        float z = (c & 1) != 0 ? far : near;
+        vec2 xy = vec2((c & 2) != 0 ? sideHi.x : sideLo.x, (c & 4) != 0 ? sideHi.y : sideLo.y) * z;
+        vec3 corner = toGrid * (toRoom * (vec3(xy, z) - trans));
+        gmin = min(gmin, corner);
+        gmax = max(gmax, corner);
+    }
+    ivec3 c0 = ivec3(floor((gmin - spare) / cell - part));
+    ivec3 c1 = ivec3(floor((gmax + spare) / cell - part));
+    uint salt = 0x517CC1B7u ^ (uint(kind) * 0x9E3779B9u);
+    ivec3 wholeI = ivec3(whole);
+    int seen = 0, slot = -1;
+    ivec3 home = ivec3(0);
+    for (int z = c0.z; z <= c1.z && slot < 0; z++)
+        for (int y = c0.y; y <= c1.y && slot < 0; y++)
+            for (int x = c0.x; x <= c1.x && slot < 0; x++) {
+                ivec3 cc = ivec3(x, y, z);
+                vec3 vc = toView * (grid * ((vec3(cc) + part + 0.5) * cell)) + trans;
+                if (vc.z < near - spare || vc.z > far + spare) continue;
+                if (vc.x < sideLo.x * vc.z - spare || vc.x > sideHi.x * vc.z + spare ||
+                    vc.y < sideLo.y * vc.z - spare || vc.y > sideHi.y * vc.z + spare) continue;
+                int n = int(perCell) + (float(particleCell(cc - wholeI, salt) >> 8) / 16777216.0 < fract(perCell) ? 1 : 0);
+                if (i < seen + n) {
+                    home = cc;
+                    slot = i - seen;
+                }
+                seen += n;
+            }
+    if (slot < 0) return;
+
+    uint id = particleCell(home - wholeI, salt ^ (uint(slot + 1) * 0x27D4EB2Du));
+    vec3 at0 = vec3(particleRandom(id, 0u), particleRandom(id, 1u), particleRandom(id, 2u));
+    float r3 = particleRandom(id, 3u), r4 = particleRandom(id, 4u), r5 = particleRandom(id, 5u);
+    float r6 = particleRandom(id, 6u), r7 = particleRandom(id, 7u), r8 = particleRandom(id, 8u);
+    float r9 = particleRandom(id, 9u);
+
+    float ends = 1.0, speedDiff = 0.0;
+    if (kind != PLACE_FIREFLIES) {
+        int way = kind == PLACE_SNOW ? 1 : 0;
+        speedDiff = 0.6 * (r6 - 0.5);
+        float run = fract(at0[way] + speedDiff * length(flow) * time / cell);
+        ends = smoothstep(0.0, 0.12, run) * (1.0 - smoothstep(0.88, 1.0, run));
+        at0[way] = run;
+    }
+
+    vec3 basePlaced = grid * ((vec3(home) + part + at0) * cell);
+    vec3 sway = vec3(0.0);
+    float fireflyGate = 1.0;
+    if (kind == PLACE_SNOW) {
+        sway = 0.25 * metre * (wind * placeSin(1.3 * time * INV_TAU + r3) + across * placeSin(0.9 * time * INV_TAU + r4));
+    } else if (kind == PLACE_FIREFLIES) {
+        // Keep fireflies near scenery based on their home position so wandering never pops them across edges.
+        vec3 hv = toView * basePlaced + trans;
+        if (hv.z < 0.3 * focus0) return;
+        vec2 hat = hv.xy * pc.view.w / hv.z + pc.lens.xy;
+        if (hat.x < 0.0 || hat.y < 0.0 || hat.x >= float(pc.work.x) || hat.y >= float(pc.work.y)) return;
+        float behind = abs(imageLoad(geo, ivec2(hat)).a);
+        if (behind <= 0.0) return;
+        float gap = (behind - hv.z) / max(focus, 1.0);
+        fireflyGate = smoothstep(0.0, 0.01, gap) * (1.0 - smoothstep(0.12, 0.18, gap));
+        if (fireflyGate <= 0.0) return;
+        float period = 2.5 + 2.0 * r7;
+        float q = fract(time / period + r8) / 0.4;
+        if (q >= 1.0) return;
+        float blink = sin(3.14159265 * q);
+        fireflyGate *= blink * blink;
+        if (fireflyGate < 0.01) return;
+        sway = 0.6 * metre * (
+            wind * (placeSin(0.7 * time * INV_TAU + r3) + 0.4 * placeSin(1.9 * time * INV_TAU + r4)) +
+            up * (0.6 * placeSin(0.5 * time * INV_TAU + r5) + 0.3 * placeSin(1.3 * time * INV_TAU + r6)) +
+            across * (0.5 * placeSin(0.4 * time * INV_TAU + r9)));
+    } else if (kind == PLACE_SAND) {
+        sway = up * (0.25 * metre * abs(placeSin(2.2 * time * (0.7 + r4) * INV_TAU + r5)));
+    } else { // PLACE_SPRAY
+        sway = up * (0.3 * metre * placeSin(1.5 * time * INV_TAU + r4));
+    }
+
+    vec3 placed = basePlaced + sway;
+    vec3 v = toView * placed + trans;
+    if (v.z < 0.3 * focus0) return;
+    vec2 at = v.xy * pc.view.w / v.z + pc.lens.xy;
+    if (any(isnan(at)) || any(isinf(at))) return;
+    if (at.x < -30.0 || at.y < -30.0 || at.x >= float(pc.work.x) + 30.0 || at.y >= float(pc.work.y) + 30.0) return;
+
+    float sizeScale = setting.z / 0.45;
+    float baseRad = look.w * (kind == PLACE_SNOW ? (0.6 + 0.8 * r7) : 1.0);
+    float own = baseRad * sizeScale * unit * pc.view.w / v.z;
+    float u = v.z > focus ? 1.0 - focus / v.z : v.z / focus - 1.0;
+    float coc = lens.z > 0.0 ? clamp((abs(u) - lens.x) * lens.y, 0.0, lens.z) : 0.0;
+    float radius = max(own, coc);
+    float dim = 1.0;
+    if (lens.w > 0.0) {
+        int packed = int(lens.w);
+        float most = float(packed >> 10) / 16.0;
+        dim = radius / max(radius, most * tiltRamp(at, vec2(float(pc.work.x), float(pc.work.y - (packed & 1023)))));
+    }
+
+    vec3 colour = vec3(1.0);
+    float alpha = 0.0, glow = 0.0, glowShare = 0.0;
+    vec2 tail = vec2(0.0);
+    if (kind == PLACE_SNOW) {
+        vec2 atIn = clamp(at, vec2(0.0), vec2(pc.work) - 1.0);
+        float lum = sqrt(max(textureLod(surround, quarterUv(atIn, surround), 0.0).r, 0.0));
+        colour = vec3(0.98, 0.99, 1.0) * (0.8 + 0.2 * clamp(2.0 * lum, 0.0, 1.0));
+        alpha = 0.75 * pow(own / radius, 1.2) * dim * ends * weight;
+    } else if (kind == PLACE_FIREFLIES) {
+        colour = vec3(0.78, 1.0, 0.38);
+        glow = max(radius * 4.5, 2.0);
+        glowShare = 0.3;
+        alpha = 2.2 * fireflyGate * pow(own / radius, 0.8) * dim * weight;
+    } else if (kind == PLACE_SAND) {
+        ivec2 g = clamp(ivec2(at), ivec2(0), pc.work - 1);
+        float behind = abs(imageLoad(geo, g).a);
+        float low = behind > 0.0 ? clamp(1.0 - (behind - v.z) / (0.8 * max(focus, 1.0)), 0.15, 1.0) : 0.35;
+        vec3 sandCol = vec3(1.16, 1.02, 0.78) * (0.38 + 0.72 * grey);
+        colour = clamp(sandCol * (0.72 + 0.45 * r7), 0.0, 1.0);
+        alpha = 0.85 * low * pow(own / radius, 1.1) * dim * ends * weight;
+        vec3 vel = flow * (1.0 + speedDiff);
+        vec3 v2 = toView * (placed + vel * (0.6 / 30.0)) + trans;
+        if (v2.z > 0.1 * focus0) tail = v2.xy * pc.view.w / v2.z + pc.lens.xy - at;
+    } else { // PLACE_SPRAY: only near the ship's hull
+        ivec2 g = clamp(ivec2(at), ivec2(0), pc.work - 1);
+        float nearHull = 0.0;
+        float centerZ = imageLoad(geo, g).a;
+        if (centerZ > 0.0 && centerZ > v.z && centerZ - v.z < 0.3 * focus) nearHull += 2.0;
+        for (int k = 0; k < 8; k++) {
+            float ang = 0.78539816 * float(k);
+            ivec2 s = clamp(ivec2(at + 25.0 * vec2(cos(ang), sin(ang))), ivec2(0), pc.work - 1);
+            float hz = imageLoad(geo, s).a;
+            if (hz > 0.0 && abs(hz - v.z) < 0.3 * focus) nearHull += 1.0;
+        }
+        nearHull = clamp(nearHull / 2.0, 0.0, 1.0);
+        if (nearHull <= 0.0) return;
+        colour = vec3(0.90, 0.95, 1.0);
+        alpha = 0.65 * nearHull * pow(own / radius, 1.1) * dim * ends * weight;
+        vec3 vel = flow * (1.0 - speedDiff);
+        vec3 v2 = toView * (placed + vel * (0.18 / 30.0)) + trans;
+        if (v2.z > 0.1 * focus0) tail = v2.xy * pc.view.w / v2.z + pc.lens.xy - at;
+    }
+    float tailLen = length(tail);
+    if (tailLen > 12.0) { tail *= 12.0 / tailLen; tailLen = 12.0; }
+    if (alpha < 1.0 / 512.0) return;
+
+    float reach = glow > 0.0 ? 3.0 * glow : 2.6 * radius + tailLen + 1.0;
+    if (at.x + reach < 0.0 || at.y + reach < 0.0 || at.x - reach >= float(pc.work.x) || at.y - reach >= float(pc.work.y))
+        return;
+    block[rec] = vec4(at, v.z, radius);
+    block[rec + 1] = vec4(colour, alpha);
+    block[rec + 2] = vec4(glow, glowShare, tail);
+    ivec3 tilesGrid = particleTiles();
+    ivec2 tiles = tilesGrid.xy;
+    float side = float(tilesGrid.z);
+    ivec2 lo = clamp(ivec2(floor(clamp(at - reach, vec2(-1.0), vec2(pc.work)) / side)), ivec2(0), tiles - 1);
+    ivec2 hi = clamp(ivec2(floor(clamp(at + reach, vec2(-1.0), vec2(pc.work)) / side)), ivec2(0), tiles - 1);
+    uint w = uint(i) >> 5;
+    for (int ty = lo.y; ty <= hi.y; ty++)
+        for (int tx = lo.x; tx <= hi.x; tx++) {
+            uint tile = uint(ty * tiles.x + tx);
+            atomicOr(words[uint(b + PART_MASK) * 4u + tile * MASK_WORDS + w], 1u << uint(i & 31));
+            atomicOr(words[uint(b + PART_SUMMARY) * 4u + tile * 2u + (w >> 5)], 1u << (w & 31u));
+        }
+}
+#endif
+
 ivec2 particleTileAt(vec2 at, ivec3 grid) { return clamp(ivec2(floor(at / float(grid.z))), ivec2(0), grid.xy - 1); }
 // A paired dispatch starts on the wide grid. pc.layer then locates
 // the inset, instead of translating a separate dispatch into that grid.
@@ -2138,6 +2956,63 @@ uint particleWord(uint word, ivec2 p, vec3 add, vec3 emberLight) {
     return upper | o.r | o.g << 8 | o.b << 16;
 }
 
+#ifndef NO_PARTICLE_PLACE
+vec3 particlesAtPlace(vec2 at, uint raw, uint mask, uvec2 activeWords, bool laid, out vec3 emberLight, out float cover) {
+    emberLight = vec3(0.0);
+    cover = 0.0;
+    if (raw == DEPTH_SHARP) return vec3(0.0);
+    int b = int(pc.lens.w);
+    float z;
+    if (raw == DEPTH_FAR) {
+        if (!laid || block[b + 1].y < 0.0) return vec3(0.0);
+        z = 1.0e30; // open sky or sea (never the black void around a cutaway room)
+    } else {
+        z = abs(depthCode(raw));
+    }
+    float least = 0.6 / float(pc.n);
+    vec3 add = vec3(0.0);
+    for (int half_ = 0; half_ < 2; half_++)
+    for (uint used = activeWords[half_]; used != 0u; ) {
+        int w = half_ * 32 + findLSB(used);
+        used &= used - 1u;
+        uint m = words[mask + w];
+        while (m != 0u) {
+            int i = w * 32 + findLSB(m);
+            m &= m - 1u;
+            vec4 place = block[b + PART_REC + 3 * i];
+            if (place.z >= z) continue;
+            vec4 colour = block[b + PART_REC + 3 * i + 1];
+            vec4 glow = block[b + PART_REC + 3 * i + 2];
+            vec2 d = at - place.xy;
+            vec2 tail = glow.zw;
+            float tail2 = dot(tail, tail);
+            vec2 ds = tail2 > 1.0e-6 ? d - tail * clamp(dot(d, tail) / tail2, -1.0, 1.0) : d;
+            float sigma = max(place.w * 0.6, least);
+            float s = exp(-0.5 * dot(ds, ds) / (sigma * sigma));
+            if (glow.x > 0.0) s += glow.y * exp(-0.5 * dot(d, d) / (glow.x * glow.x));
+            float a = s * colour.a;
+            vec3 contribution = a * colour.rgb;
+            add += contribution;
+            cover += a;
+            if ((pc.flags & HDR_HIGHLIGHTS) != 0 && !laid) emberLight += contribution;
+        }
+    }
+    return add;
+}
+
+uint particleWordOver(uint word, ivec2 p, vec3 add, float cover) {
+    uint upper = word & 0xFF000000u;
+    vec3 shown = vec3(float(word & 255u), float((word >> 8) & 255u), float((word >> 16) & 255u)) / 255.0;
+    vec3 col = clamp(add / max(cover, 1.0e-6), 0.0, 1.0);
+    shown = mix(shown, col, min(cover, 0.95));
+    uvec3 o = uvec3(shown * 255.0 + 0.5);
+    uint packed = o.r | o.g << 8 | o.b << 16;
+    if (packed == (word & 0xFFFFFFu)) return packed | upper;
+    o = sceneColorMode(o, p, pc.n, pc.color, pc.ditherOrigin);
+    return upper | o.r | o.g << 8 | o.b << 16;
+}
+#endif
+
 void particlesDraw(ivec2 l) {
     vec2 at = (vec2(l) + 0.5) / float(pc.n) + particleLayer();
     int b = int(pc.lens.w);
@@ -2149,9 +3024,43 @@ void particlesDraw(ivec2 l) {
     uvec2 activeWords = uvec2(words[summary], words[summary + 1u]);
     if ((activeWords.x | activeWords.y) == 0u) return;
     uint raw = imageLoad(depth, l).r;
+    const vec3 threshold = vec3(0.5 / 255.0);
+#ifndef NO_PARTICLE_PLACE
+    if (PARTICLE_PLACE) {
+        int kind = int(block[b + PLACE_SLOT].x);
+        bool placeOn = kind > 0 && block[b + PLACE_SLOT].y > PLACE_SNOW_MID;
+        if (placeOn) {
+            bool laid = kind != PLACE_FIREFLIES;
+            vec3 embers;
+            float cover;
+            vec3 add = particlesAtPlace(at, raw, mask, activeWords, laid, embers, cover);
+            if (laid ? cover >= 0.5 / 255.0 : any(greaterThanEqual(add, threshold))) {
+                ivec2 p = pc.origin + l;
+                uint word = imageLoad(color, p).r;
+                uint result = laid ? particleWordOver(word, p, add, cover) : particleWord(word, p, add, embers);
+                if (result != word) imageStore(color, p, uvec4(result));
+            }
+#ifdef PAIR_COMPOSITE
+            ivec2 other = l - pc.layer * pc.n;
+            if (all(greaterThanEqual(other, ivec2(0))) && all(lessThan(other, unpackPair(pc.taps)))) {
+                uint z = imageLoad(otherDepth, other).r;
+                vec2 otherAt = (vec2(other) + 0.5) / float(pc.n) + vec2(pc.layer);
+                if (z != raw || any(notEqual(at, otherAt)))
+                    add = particlesAtPlace(otherAt, z, mask, activeWords, laid, embers, cover);
+                if (laid ? cover >= 0.5 / 255.0 : any(greaterThanEqual(add, threshold))) {
+                    ivec2 p = unpackPair(pc.pass) + other;
+                    uint word = imageLoad(otherColor, p).r;
+                    uint result = laid ? particleWordOver(word, p, add, cover) : particleWord(word, p, add, embers);
+                    if (result != word) imageStore(otherColor, p, uvec4(result));
+                }
+            }
+#endif
+            return;
+        }
+    }
+#endif
     vec3 embers;
     vec3 add = particlesAt(at, raw, mask, activeWords, embers);
-    const vec3 threshold = vec3(0.5 / 255.0);
     if (any(greaterThanEqual(add, threshold))) {
         ivec2 p = pc.origin + l;
         uint word = imageLoad(color, p).r;
@@ -2206,6 +3115,20 @@ float rangeAt(int first, float want) {
     }
     return 1.0;
 }
+#ifndef NO_LEAVES
+// The light shown at PS1 pixel t without the leaves over it: they lie on about half the ground, so with them the
+// picture's middle would be in their shade, and the line that brings it back would lift every shadow in the picture.
+float unleafedLight(ivec2 t, int b) {
+    vec3 shown = ownColour(imageLoad(color, pc.origin + middle(t)).r);
+    float code = abs(depthCode(imageLoad(depth, middle(t)).r));
+    if (backdropFade(code) > 0.0) {
+        float leaf = block[b + CLOUD_SLOT].x * leafAt(vec2(t) + 0.5, code, b);
+        float shadow = block[b].w > 0.0 ? block[b].w * imageLoad(terms, t).a : 0.0;
+        shown = unleafed(shown, leafFactor(leaf, shadow, code, b), b);
+    }
+    return dot(shown * shown, vec3(0.2126, 0.7152, 0.0722));
+}
+#endif
 void rangeEnds() {
     uint i = gl_LocalInvocationIndex;
     bool partial = pc.layer.y != 0;
@@ -2221,6 +3144,9 @@ void rangeEnds() {
         ivec2 first = (partial ? ivec2(gl_WorkGroupID.xy) * 8 : ivec2(0)) + ivec2(gl_LocalInvocationID.xy);
         int stride = partial ? 64 : 8;
         vec3 fill = pc.lens.w < 0.0 ? vec3(-1.0) : block[int(pc.lens.w) + 1].yzw; // the open sky's colour (x < 0: none)
+#ifndef NO_LEAVES
+        bool leaves = pc.lens.w >= 0.0 && leavesLie(int(pc.lens.w));
+#endif
         for (int y = first.y; y < pc.work.y; y += stride)
             for (int x = first.x; x < pc.work.x; x += stride) {
                 ivec2 t = ivec2(x, y);
@@ -2229,8 +3155,14 @@ void rangeEnds() {
                 // Nothing drawn there, or a cloud's quad that repeats the fill: not the picture.
                 if (own <= 0.0 || imageLoad(depth, middle(t)).r == DEPTH_FAR) continue;
                 if (fill.x >= 0.0 && all(lessThanEqual(abs(sqrt(mean.rgb) - fill), vec3(SKY_SAME)))) continue;
-                vec3 c = light(imageLoad(color, pc.origin + middle(t)).r);
                 h[rangeBin(own)] += 1.0;
+#ifndef NO_LEAVES
+                if (leaves) { // a path of its own, as leafAt: joined with the other, a colour on a bin's edge changed its bin
+                    h[RANGE_BINS + rangeBin(unleafedLight(t, int(pc.lens.w)))] += 1.0;
+                    continue;
+                }
+#endif
+                vec3 c = light(imageLoad(color, pc.origin + middle(t)).r);
                 h[RANGE_BINS + rangeBin(dot(c, vec3(0.2126, 0.7152, 0.0722)))] += 1.0;
             }
     }
@@ -2360,7 +3292,16 @@ void main() {
     }
     if (pass == 20) {
         int i = int(gl_WorkGroupID.x) * 64 + int(gl_LocalInvocationIndex); // groups of 8x8: 64 particles each
-        if (i < PARTICLES_MAX) particleRecord(i);
+        if (i < PARTICLES_MAX) {
+#ifndef NO_PARTICLE_PLACE
+            int b = int(pc.lens.w);
+            if (PARTICLE_PLACE && b >= 0 && int(block[b + PLACE_SLOT].x) > 0 &&
+                block[b + PLACE_SLOT].y > PLACE_SNOW_MID)
+                placeRecord(i);
+            else
+#endif
+                particleRecord(i);
+        }
         return;
     }
     if (pass == 21) {
@@ -2419,7 +3360,16 @@ void main() {
     case 14: shadowMarch(t); break;
     case 15: silhouettes(t); break;
     case 16: castBlur(t, ivec2(1, 0), false); break;
+#ifndef NO_WATER_LIGHT
+    case 28: if (WATER_LIGHT) waterFind(t); break;
+    case 29: if (WATER_LIGHT) waterReach(t); break;
+#else
+    case 28: case 29: break;
+#endif
     default: castBlur(t, ivec2(0, 1), true); break;
     }
 #endif
 }
+#else
+#include "lamps.glsl"
+#endif

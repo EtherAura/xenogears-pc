@@ -42,7 +42,8 @@
  *      then one INPUT marked paused, and the next vblank's is not
  *   q  the peer paused, its INPUT coming every 100 ms for 1.5 s: one paused note, one back note at its end, no other
  *
- * Another player, another region, another disc. In s and t the host's answer is made by the host's own code:
+ * Another player, another region, another disc, another port. In s, t and v the host's answer is made by the host's
+ * own code:
  *
  *   r  a HELLO from another address during a session, the only datagram since the peer's last INPUT: a host answers
  *      that address, and no other, that it is busy, with the HELLO's nonce; a joiner answers nothing. The session keeps
@@ -53,6 +54,20 @@
  *      its region
  *   u  the peer's first INPUT, at vblank 1, has another disc's hash: the session ends there, saying so; with the same
  *      hash, or with none on this side, it plays on
+ *   v  the second SETTINGS page lost, the joiner's next HELLO comes from another port: the same WELCOME and both
+ *      pages go there, the joiner takes the host's terms, and both play on at the new port with the right pads, even
+ *      after a late HELLO from the old one
+ *
+ * A name with two addresses, one IPv6 and one IPv4:
+ *
+ *   w  the first takes datagrams but never answers, in either order: the next HELLO goes to the second. Its second
+ *      SETTINGS page lost, the HELLO goes there again, every HELLO of every version with the one nonce
+ *   x  neither answers. The system refuses sends to zero, one or both addresses. Both are tried until the
+ *      deadline. Any version of the HELLO counts, even when lost on the way. A party page alone does not
+ *   y  IPv6 first, on an IPv4 socket or with its sends refused: the joiner reaches the IPv4 address
+ *   z  both reach one host, party vs party, the host's own code answering. Its first answer to get through is a
+ *      SETTINGS page over IPv4, then a late WELCOME over IPv6: the HELLO and party go again over IPv4. The host
+ *      keeps its IPv6 peer until the first INPUT, then both play over IPv4 with the right pads
  *
  * In a-d every INPUT is compared whole with one laid out here by the offsets in netplay_core.c's header comment. An
  * input's value follows from its frame, so a wrong or a missing one shows.
@@ -94,6 +109,8 @@ static uint32_t at;              /* ... and the vblank */
 #define SETTINGS (NP_PAGE + 3)      /* ... the host's settings: two pages */
 #define HELLOS (NP_VERSION - NP_VERSION_OLDEST + 1) /* ... the datagrams of one HELLO: one a version */
 #define MS_NS 1000000ull
+#define JOIN_RETRY_NS (HELLO_AGAIN_NS + 50 * MS_NS) /* x: the first 50 ms step past the interval */
+#define JOIN_BURSTS (1 + (int)(JOIN_WAIT_NS / JOIN_RETRY_NS))
 #define WAIT_AT (SHORT_DELAY + 1)        /* l-o, q: the vblank that waits */
 #define STEP_NS (2 * MS_NS)              /* ... npFrame's netWait */
 #define AGAIN_NS (18 * MS_NS)            /* ... from one INPUT to the next: the first step past 16 ms */
@@ -167,14 +184,16 @@ static uint64_t wireNs;          /* a datagram's way, each way */
 static int losing;               /* what the session sends now is lost */
 
 /* What the session sent since sentCount was last set to 0, lost or not (the first few kept). */
-static Datagram sent[16];
+static Datagram sent[4 * HELLOS]; /* w, x: the first HELLOs in every version */
 static uint64_t sentNs[256]; /* ... and the clock at each (more of them kept) */
 static int sentCount;
 
-static int haveV6;                  /* the sockets netOpen gives have IPv6 too, else IPv4 alone */
-static int refusing;                /* how many of the next netSend calls fail */
-static int calls;                   /* the netSend calls of the case, those that failed too ... */
-static uint64_t callNs[2 * HELLOS]; /* ... and the clock at the first ones */
+static int haveV6;              /* the sockets netOpen gives have IPv6 too, else IPv4 alone */
+static int refusing;            /* how many of the next netSend calls fail */
+static const NetAddr* refuseAt; /* every send to this address fails */
+static int calls;               /* the netSend calls of the case, those that failed too */
+static uint64_t callNs[JOIN_BURSTS * HELLOS];
+static NetAddr callAddr[JOIN_BURSTS * HELLOS];
 
 static void put(Queue* q, const NetAddr* addr, const void* data, int size) {
     if (q->count == QUEUE || size > NP_PACKET) {
@@ -268,11 +287,13 @@ static void peerStart(int lockstep) {
     peer.on = 1;
 }
 
-/* ---- the host a joiner asks (h-k), scripted: it answers every HELLO of this version, from the address the HELLO
- * went to. ---- */
+/* ---- the host a joiner asks (h-k, w, y), scripted: it answers a HELLO of this version from the address the HELLO
+ * went to, unless silent there. ---- */
 
 static NpSession H;   /* the host's side: its key, terms and settings */
 static int hostThere; /* it answers */
+static const NetAddr* silentAt;
+static int loseSettings; /* lose the second page of the next answer */
 
 static void hostAnswers(void) {
     const Datagram* d;
@@ -283,6 +304,7 @@ static void hostAnswers(void) {
             faults++;
             continue;
         }
+        if (silentAt != NULL && netAddrEqual(&d->addr, silentAt)) continue;
         uint64_t nonce = number(d->data + 16, 8);
         lay(p + 8, 8, H.compatId);
         lay(p + 16, 8, nonce);
@@ -290,6 +312,10 @@ static void hostAnswers(void) {
         npSeal(&H, p, NP_WELCOME); /* its byte 25 is 0: not refused */
         put(&incoming, &d->addr, p, NP_PACKET);
         for (int page = 0; page < npPages(&H); page++) {
+            if (loseSettings && page == 1) {
+                loseSettings = 0;
+                continue;
+            }
             npPutSettings(&H, p, page, nonce);
             npSeal(&H, p, NP_SETTINGS);
             put(&incoming, &d->addr, p, NP_PACKET);
@@ -345,12 +371,16 @@ int netSend(NetSocket* s, const NetAddr* to, const void* data, int size) {
         faults++;
         return 0;
     }
-    if (calls < (int)SDL_arraysize(callNs)) callNs[calls] = clockNs;
+    if (calls < (int)SDL_arraysize(callNs)) {
+        callNs[calls] = clockNs;
+        callAddr[calls] = *to;
+    }
     calls++;
     if (refusing > 0) {
         refusing--;
         return 0;
     }
+    if (refuseAt != NULL && netAddrEqual(to, refuseAt)) return 0;
     if (!s->v6 && !netAddrIsV4(to)) return 0; /* an IPv4 socket never sends there */
     if (sentCount < (int)SDL_arraysize(sent)) {
         sent[sentCount].addr = *to;
@@ -427,6 +457,9 @@ static void reset(uint64_t wire) {
     wireNs = wire;
     losing = sentCount = waits = faults = 0;
     hostThere = refusing = calls = 0;
+    refuseAt = NULL;
+    silentAt = NULL;
+    loseSettings = 0;
     noteCount = 0;
     turnNs = 0;
     haveV6 = 1;
@@ -693,6 +726,7 @@ static int noV6(void) {
     CHECK(!npJoin(&S, &hostV6, JOIN_WAIT_NS));
     CHECK(S.over && S.reason == NP_END_NO_ANSWER);
     CHECK(strstr(S.why, "IPv6") != NULL);
+    CHECK(strcmp(S.why, "the host's address is IPv6, and this system has no IPv6") == 0);
     CHECK(calls == 0);
     CHECK(clockNs == START_NS && waits == 0 && faults == 0);
     npClose(&S);
@@ -718,6 +752,109 @@ static int firstSendsFail(void) {
     for (int i = 0; i < HELLOS; i++) CHECK(callNs[i] == START_NS);
     CHECK(againNs > START_NS + HELLO_AGAIN_NS);
     if (joined(&peerAddr, againNs)) return 1;
+    npClose(&S);
+    return 0;
+}
+
+/* w. The first address accepts every send. The second answers twice, the first answer short one page. */
+static int silentFirst(int v6First) {
+    NetAddr hosts[] = {v6First ? hostV6 : peerAddr, v6First ? peerAddr : hostV6};
+    if (startJoin(1)) return 1;
+    uint64_t nonce = S.nonce;
+    silentAt = v6First ? &hostV6 : &peerAddr;
+    loseSettings = 1;
+    CHECK(npJoinAny(&S, hosts, 2, JOIN_WAIT_NS));
+    CHECK(!S.over && S.token == nonce && netAddrEqual(&S.peer, &hosts[1]));
+    CHECK(!loseSettings && memcmp(S.terms.settings, H.terms.settings, sizeof S.terms.settings) == 0);
+    CHECK(calls == 3 * HELLOS && sentCount == calls);
+    for (int i = 0; i < sentCount; i++) {
+        CHECK(netAddrEqual(&sent[i].addr, i < HELLOS ? &hosts[0] : &hosts[1]));
+        CHECK(sent[i].data[4] == NP_VERSION - i % HELLOS && sent[i].data[5] == NP_HELLO);
+        CHECK(number(sent[i].data + 16, 8) == nonce);
+    }
+    CHECK(sentNs[0] == START_NS && sentNs[HELLOS] == againNs);
+    CHECK(againNs > START_NS + HELLO_AGAIN_NS && againNs <= START_NS + HELLO_AGAIN_NS + 50 * MS_NS);
+    CHECK(sentNs[2 * HELLOS] > againNs + HELLO_AGAIN_NS && clockNs == sentNs[2 * HELLOS] + 2 * JOIN_WIRE_NS);
+    CHECK(clockNs < START_NS + JOIN_WAIT_NS && faults == 0);
+    npClose(&S);
+    return 0;
+}
+
+/* x. The first `refused` addresses refuse every send. The last burst goes to the first address. */
+static int bothSilent(int refused) {
+    NetAddr hosts[] = {hostV6, peerAddr};
+    if (startJoin(1)) return 1;
+    losing = 1;
+    if (refused == 1) refuseAt = &hostV6;
+    if (refused == 2) refusing = JOIN_BURSTS * HELLOS;
+    CHECK(!npJoinAny(&S, hosts, 2, JOIN_WAIT_NS));
+    CHECK(clockNs == START_NS + JOIN_WAIT_NS + 50 * MS_NS && faults == 0);
+    CHECK(calls == JOIN_BURSTS * HELLOS && refusing == 0);
+    for (int i = 0; i < calls; i++) {
+        CHECK(callNs[i] == START_NS + (i / HELLOS) * JOIN_RETRY_NS);
+        CHECK(netAddrEqual(&callAddr[i], &hosts[(i / HELLOS) % 2]));
+    }
+    if (refused == 2) {
+        CHECK(sentCount == 0);
+        CHECK(S.over && S.reason == NP_END_SEND_FAILED);
+        CHECK(strcmp(S.why, "This computer could not send to the host. Check your network connection.") == 0);
+    } else {
+        CHECK(S.over && S.reason == NP_END_NO_ANSWER && strstr(S.why, "no answer") != NULL);
+        CHECK(strcmp(S.why, "no answer (the address, the port, a firewall, or the code)") == 0);
+        if (refused == 1) {
+            CHECK(sentCount == JOIN_BURSTS / 2 * HELLOS);
+            CHECK(netAddrEqual(&sent[0].addr, &peerAddr));
+        } else {
+            CHECK(sentCount >= 4 * HELLOS && calls == sentCount);
+            CHECK(netAddrEqual(&sent[0].addr, &hostV6) && netAddrEqual(&sent[HELLOS].addr, &peerAddr));
+            CHECK(netAddrEqual(&sent[2 * HELLOS].addr, &hostV6) && netAddrEqual(&sent[3 * HELLOS].addr, &peerAddr));
+        }
+    }
+    npClose(&S);
+    return 0;
+}
+
+/* x. One burst, only its last datagram accepted: a party page or the oldest HELLO. */
+static int lastAccepted(int party) {
+    uint8_t record[] = {1};
+    if (startJoin(1)) return 1;
+    if (party) CHECK(npSetParty(&S, record, sizeof record));
+    losing = 1;
+    refusing = HELLOS + party - 1;
+    CHECK(!npJoin(&S, &peerAddr, HELLO_AGAIN_NS));
+    CHECK(calls == HELLOS + party && sentCount == 1 && faults == 0);
+    if (party) {
+        CHECK(sent[0].data[5] == NP_PARTY);
+        CHECK(S.over && S.reason == NP_END_SEND_FAILED);
+    } else {
+        CHECK(sent[0].data[5] == NP_HELLO && sent[0].data[4] == NP_VERSION_OLDEST);
+        CHECK(S.over && S.reason == NP_END_NO_ANSWER);
+    }
+    npClose(&S);
+    return 0;
+}
+
+/* x. The test loses every HELLO on the way. */
+static int lostHellos(int blackout) {
+    if (startJoin(1)) return 1;
+    if (blackout) npTestBlackout(&S, JOIN_WAIT_NS + 50 * MS_NS);
+    else S.testDrop = 1;
+    CHECK(!npJoin(&S, &peerAddr, JOIN_WAIT_NS));
+    CHECK(calls == 0 && faults == 0);
+    CHECK(clockNs == START_NS + JOIN_WAIT_NS + 50 * MS_NS);
+    CHECK(S.over && S.reason == NP_END_NO_ANSWER);
+    npClose(&S);
+    return 0;
+}
+
+/* y. No call at all for IPv6 without it, otherwise the first HELLO's calls all fail. */
+static int firstUnavailable(int v6) {
+    NetAddr hosts[] = {hostV6, peerAddr};
+    if (startJoin(v6)) return 1;
+    if (v6) refusing = HELLOS;
+    CHECK(npJoinAny(&S, hosts, 2, JOIN_WAIT_NS));
+    CHECK(refusing == 0 && calls == (v6 ? 2 : 1) * HELLOS);
+    if (joined(&peerAddr, v6 ? againNs : START_NS)) return 1;
     npClose(&S);
     return 0;
 }
@@ -964,8 +1101,8 @@ static int helloInSession(int host) {
     return 0;
 }
 
-/* s, t: startJoin's joiner, and H a host whose own code answers in the script's place, on the same two queues: one of
- * them runs at a time. */
+/* s, t, v, z: startJoin's joiner, and H a host whose own code answers in the script's place, on the same two queues.
+ * One of them runs at a time. */
 static int startBoth(void) {
     if (startJoin(1)) return 1;
     hostThere = 0;
@@ -1066,6 +1203,184 @@ static int discs(uint64_t mine, uint64_t theirs, int ends) {
     return 0;
 }
 
+/* v. The same HELLO from another port gets the first answer there, leaving the peer and lastHeard alone. */
+static int repeatHello(const uint8_t* hello, const NetAddr* from, const Datagram* first) {
+    NetAddr peerBefore = H.peer;
+    uint64_t heard = H.lastHeard;
+    int before = noteCount;
+    put(&incoming, from, hello, NP_PACKET);
+    clockTo(clockNs + JOIN_WIRE_NS);
+    sentCount = 0;
+    npIdle(&H);
+    CHECK(incoming.count == 0 && !answerIs(0, from, S.nonce, NP_REFUSE_BUSY));
+    CHECK(sentCount == 3);
+    for (int i = 0; i < 3; i++) {
+        CHECK(netAddrEqual(&sent[i].addr, from));
+        CHECK(sent[i].size == NP_PACKET && memcmp(sent[i].data, first[i].data, NP_PACKET) == 0);
+    }
+    CHECK(netAddrEqual(&H.peer, &peerBefore) && H.token == S.nonce);
+    CHECK(H.lastHeard == heard && noteCount == before);
+    return 0;
+}
+
+/* v, z. H played vblank 0 before the joiner had the whole answer. From the joiner's first INPUT both play at
+ * the new address. */
+static int movedFrame(NetAddr moved, uint32_t n, uint32_t delay) {
+    unsigned port1, port2;
+    sentCount = 0;
+    CHECK(npFrame(&S, n, inputFor(0, n + delay), hashOf(n), &port1, &port2));
+    CHECK(padsRight(n, port1, port2));
+    CHECK(sentCount == 1 && sent[0].data[5] == NP_INPUT && netAddrEqual(&sent[0].addr, &peerAddr));
+    put(&incoming, &moved, sent[0].data, sent[0].size);
+    sentCount = 0;
+    if (n == 0) {
+        npTestResend(&H); /* take the joiner's first INPUT and send vblank 0's again */
+    } else {
+        CHECK(npFrame(&H, n, inputFor(1, n + delay), hashOf(n), &port1, &port2));
+        CHECK(padsRight(n, port1, port2));
+    }
+    CHECK(netAddrEqual(&H.peer, &moved));
+    CHECK(sentCount == 1 && sent[0].data[5] == NP_INPUT && netAddrEqual(&sent[0].addr, &moved));
+    put(&incoming, &peerAddr, sent[0].data, sent[0].size);
+    npIdle(&S);
+    return 0;
+}
+
+/* v. H plays vblank 0 while the joiner is still waiting for the second page. Its first INPUT went to the old port. */
+static int helloNewPort(void) {
+    _Static_assert(HELLOS < SDL_arraysize(sent), "sent[] keeps the second HELLO's first datagram");
+    uint8_t hello[NP_PACKET];
+    Datagram first[3];
+    NetAddr moved = joinerAddr;
+    unsigned port1, port2;
+    moved.port = 7464;
+    if (startBoth()) return 1;
+    layHello(hello, S.nonce, 'U');
+    put(&incoming, &joinerAddr, hello, NP_PACKET);
+    CHECK(npHost(&H, JOIN_WAIT_NS));
+    CHECK(netAddrEqual(&H.peer, &joinerAddr) && H.token == S.nonce && H.token != 0);
+    CHECK(sentCount == 3 && answerIs(0, &joinerAddr, S.nonce, NP_REFUSE_NONE));
+    for (int i = 1; i < 3; i++) {
+        CHECK(netAddrEqual(&sent[i].addr, &joinerAddr) && npValid(&S, sent[i].data, sent[i].size));
+        CHECK(sent[i].data[5] == NP_SETTINGS && sent[i].data[16] == i - 1);
+    }
+    memcpy(first, sent, sizeof first);
+    NpTerms terms = H.terms;
+    uint32_t delay = (uint32_t)terms.delay;
+    CHECK(npFrame(&H, 0, inputFor(1, delay), hashOf(0), &port1, &port2));
+    CHECK(port1 == 0 && port2 == 0);
+    clockTo(clockNs + HELLO_AGAIN_NS);
+    if (repeatHello(hello, &moved, first)) return 1;
+
+    /* Only the first two datagrams get through, then the whole answer after npJoin sends its HELLO again. */
+    for (int i = 0; i < 2; i++) put(&incoming, &peerAddr, first[i].data, first[i].size);
+    wireNs = HELLO_AGAIN_NS + 2 * JOIN_WIRE_NS;
+    for (int i = 0; i < 3; i++) put(&incoming, &peerAddr, sent[i].data, sent[i].size);
+    sentCount = 0;
+    CHECK(npJoin(&S, &peerAddr, JOIN_WAIT_NS));
+    CHECK(sentCount == 2 * HELLOS && incoming.count == 0);
+    for (int i = 0; i < sentCount; i += HELLOS) {
+        CHECK(netAddrEqual(&sent[i].addr, &peerAddr));
+        CHECK(sent[i].size == NP_PACKET && memcmp(sent[i].data, hello, NP_PACKET) == 0);
+    }
+    CHECK(!S.over && S.token == H.token && netAddrEqual(&S.peer, &peerAddr));
+    CHECK(S.terms.delay == terms.delay && S.terms.progress == terms.progress && S.terms.mode == terms.mode);
+    CHECK(S.terms.table == terms.table && S.terms.config == terms.config);
+    CHECK(memcmp(S.terms.party, terms.party, sizeof terms.party) == 0);
+    CHECK(memcmp(S.terms.settings, terms.settings, sizeof terms.settings) == 0);
+
+    wireNs = 0;
+    uint64_t startNs = clockNs;
+    for (uint32_t n = 0; n <= 2 * delay; n++) {
+        at = n;
+        clockTo(startNs + n * VBLANK_NS);
+        if (movedFrame(moved, n, delay)) return 1;
+        if (n == delay && repeatHello(hello, &joinerAddr, first)) return 1;
+    }
+    CHECK(noteCount == 1 && noteIs(0, NP_NOTE_MOVED, startNs) && faults == 0);
+    npClose(&H);
+    npClose(&S);
+    return 0;
+}
+
+/* z. On each HELLO, give the host the whole burst from the joiner's address of that family. Its first answer
+ * is held back. From the second, give the joiner one SETTINGS page, then the first answer's late WELCOME. */
+static const NetAddr joinerV6 = {{0x20, 0x01, 0x0D, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3}, 7463};
+static int bursts;
+
+static int answerBurst(void) {
+    const NetAddr* to = bursts == 0 ? &hostV6 : &peerAddr;
+    const NetAddr* from = bursts == 0 ? &joinerV6 : &joinerAddr;
+    const Datagram* d;
+    CHECK(bursts < 3 && outgoing.count == HELLOS + npPartyPages(S.partyBytes));
+    while ((d = take(&outgoing)) != NULL) {
+        CHECK(netAddrEqual(&d->addr, to));
+        CHECK(number(d->data + (d->data[5] == NP_HELLO ? 16 : 8), 8) == S.nonce);
+        put(&incoming, from, d->data, d->size);
+    }
+    if (bursts == 0) {
+        unsigned port1, port2;
+        CHECK(npHost(&H, JOIN_WAIT_NS));
+        CHECK(H.peerPartyBytes == S.partyBytes && memcmp(H.peerParty, S.party, S.partyBytes) == 0);
+        CHECK(npFrame(&H, 0, inputFor(1, H.terms.delay), hashOf(0), &port1, &port2));
+        CHECK(port1 == 0 && port2 == 0);
+    } else {
+        npIdle(&H);
+    }
+    CHECK(netAddrEqual(&H.peer, &joinerV6) && H.token == S.nonce && noteCount == 0);
+    int replies = 0;
+    while ((d = take(&outgoing)) != NULL) {
+        if (d->data[5] == NP_INPUT) {
+            CHECK(netAddrEqual(&d->addr, &joinerV6));
+            continue;
+        }
+        CHECK(netAddrEqual(&d->addr, from) && replies <= H.pageCount);
+        CHECK(memcmp(d->data, replies == 0 ? H.welcome : H.pages[replies - 1], NP_PACKET) == 0);
+        if (bursts == 1 && replies == 1) {
+            CHECK(d->data[5] == NP_SETTINGS);
+            put(&incoming, &peerAddr, d->data, d->size);
+            put(&incoming, &hostV6, H.welcome, NP_PACKET);
+        }
+        if (bursts == 2) put(&incoming, &peerAddr, d->data, d->size);
+        replies++;
+    }
+    CHECK(replies == 1 + npPages(&H) + npPartyPages(H.partyBytes));
+    bursts++;
+    return 0;
+}
+
+static void pollBoth(void) {
+    if (!faults && arrived(&outgoing) && answerBurst()) faults++;
+}
+
+static int bothReachHost(void) {
+    NetAddr hosts[] = {hostV6, peerAddr};
+    uint8_t hostParty[NP_PARTY_DATA + 1] = {1}, joinParty[NP_PARTY_DATA + 2] = {2};
+    if (startBoth()) return 1;
+    H.terms.mode = NP_MODE_PARTY;
+    CHECK(npSetParty(&H, hostParty, sizeof hostParty));
+    CHECK(npSetParty(&S, joinParty, sizeof joinParty));
+    wireNs = 0;
+    bursts = 0;
+    S.poll = pollBoth;
+    CHECK(npJoinAny(&S, hosts, 2, JOIN_WAIT_NS));
+    S.poll = NULL;
+    CHECK(bursts == 3 && faults == 0 && S.token == H.token && netAddrEqual(&S.peer, &peerAddr));
+    CHECK(S.peerPartyBytes == sizeof hostParty && memcmp(S.peerParty, hostParty, sizeof hostParty) == 0);
+    CHECK(memcmp(S.terms.settings, H.terms.settings, sizeof S.terms.settings) == 0);
+    uint64_t startNs = clockNs;
+    uint32_t delay = (uint32_t)H.terms.delay;
+    for (uint32_t n = 0; n <= 2 * delay; n++) {
+        at = n;
+        clockTo(startNs + n * VBLANK_NS);
+        if (movedFrame(joinerAddr, n, delay)) return 1;
+    }
+    CHECK(noteCount == 1 && noteIs(0, NP_NOTE_MOVED, startNs) && faults == 0);
+    npClose(&H);
+    npClose(&S);
+    return 0;
+}
+
 int main(void) {
     int failed = 0;
     running = "a";
@@ -1124,8 +1439,34 @@ int main(void) {
     failed += discs(DISC, DISC, 0);
     running = "u, no hash here";
     failed += discs(0, OTHER_DISC, 0);
+    running = "v";
+    failed += helloNewPort();
+    running = "w, IPv6 silent";
+    failed += silentFirst(1);
+    running = "w, IPv4 silent";
+    failed += silentFirst(0);
+    running = "x";
+    failed += bothSilent(0);
+    running = "x, first address refuses sends";
+    failed += bothSilent(1);
+    running = "x, all sends refused";
+    failed += bothSilent(2);
+    running = "x, only a party page sent";
+    failed += lastAccepted(1);
+    running = "x, only the oldest HELLO sent";
+    failed += lastAccepted(0);
+    running = "x, every HELLO dropped";
+    failed += lostHellos(0);
+    running = "x, blackout";
+    failed += lostHellos(1);
+    running = "y, IPv4 socket";
+    failed += firstUnavailable(0);
+    running = "y, sends refused";
+    failed += firstUnavailable(1);
+    running = "z";
+    failed += bothReachHost();
     if (failed) {
-        fprintf(stderr, "netplay_queuetest: %d of 28 runs failed (%d checks)\n", failed, checks);
+        fprintf(stderr, "netplay_queuetest: %d of 41 runs failed (%d checks)\n", failed, checks);
         return 1;
     }
     printf("netplay_queuetest: %d checks, 0 failed\n", checks);

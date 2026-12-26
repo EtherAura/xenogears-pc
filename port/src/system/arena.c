@@ -163,6 +163,7 @@
 #include "netplay.h"
 #include "pc_arena.h"
 #include "pc_minigame.h"
+#include "pc_photo.h"
 #include "pc_wide.h"
 #include "savestate.h"
 #include "settings.h"
@@ -658,6 +659,7 @@ void pcArenaLog(const char* fmt, ...) {
     static int on = -1;
     va_list ap;
 
+    if (pcPhotoDrawing()) return;
     if (on < 0) {
         on = envFlag("XG_ARENA_LOG");
     }
@@ -847,6 +849,7 @@ int pcArenaBattleIntroHidden(void) {
 }
 
 void pcArenaGlassShatterStarted(void) {
+    if (pcPhotoDrawing()) return;
     if (!holdMenuIntro) return;
     if (--holdMenuIntro == 0) {
         pcArenaLog("arena intro: showing the glass shatter at vblank %u", hwVSyncCount());
@@ -1140,6 +1143,7 @@ static void sessionEntryBytes(int keep) {
 }
 
 void pcArenaMatchRematch(void) {
+    if (pcPhotoDrawing()) return;
     pcArenaLog("rematch at vblank %u", hwVSyncCount());
     if (matchOnline()) {
         sessionEntryKept = portGameMode() == 4;
@@ -1150,6 +1154,7 @@ void pcArenaMatchRematch(void) {
 }
 
 void pcArenaMatchLeave(void) {
+    if (pcPhotoDrawing()) return;
     pcArenaLog("leave at vblank %u", hwVSyncCount());
     if (matchOnline()) {
         if (netplayLeave != NULL) netplayLeave();

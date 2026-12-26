@@ -26,6 +26,7 @@ int netplayActive(void) __attribute__((weak));
 void portStartPrepare(void); /* options.c: a start the extras asked for (its disc) */
 void pcArenaSoftReset(void) __attribute__((weak)); /* arena.c: a Battle arena match starts again (its disc) */
 void retailMemForget(void) __attribute__((weak)); /* retailmem.c: the reads by PS1 address */
+void achievementsReset(void) __attribute__((weak)); /* achievements.c: reset runtime counts on soft reset */
 void transitionSpeedReset(void) __attribute__((weak)); /* fieldspeed.c: Speedup transitions' marks */
 
 void portSoftReset(void) {
@@ -52,5 +53,8 @@ void portSoftReset(void) {
     }
     if (retailMemForget != NULL) {
         retailMemForget();
+    }
+    if (achievementsReset != NULL) {
+        achievementsReset();
     }
 }

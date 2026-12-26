@@ -74,7 +74,7 @@
 static int failures;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
 
-#define NOTICE_MAX 160 /* the note's English line with its end (gpu/present.c pr.note), the smallest it passes through */
+#define NOTICE_MAX 160 /* the note's English line with its end (gpu/notice.h Notice), the smallest it passes through */
 static int restarts, notices;
 static char lastNotice[NOTICE_MAX];
 
@@ -82,6 +82,16 @@ static char lastNotice[NOTICE_MAX];
 void quitAndStart(const char* exe) {
     (void)exe;
     restarts++;
+}
+
+unsigned presentNoticeInTurn(int seconds, const char* why, const char* fmt, ...) {
+    (void)seconds, (void)why;
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(lastNotice, sizeof lastNotice, fmt, args);
+    va_end(args);
+    notices++;
+    return 1;
 }
 
 void presentNotice(const char* fmt, ...) {
@@ -1996,7 +2006,7 @@ static void liveInstallTests(void) {
 static int refusalSays(const char* said, char notice[512], char why[256]) {
     UpdateInstallRefusal r;
     updateInstallRefusal(said, &r);
-    int n = snprintf(notice, 512, r.notice, r.detail); /* as presentNotice formats it */
+    int n = snprintf(notice, 512, r.notice, r.detail); /* as presentNoticeInTurn formats it */
     snprintf(why, 256, "%s", r.why);
     int whole = n + 1 < NOTICE_MAX && strlen(why) < sizeof r.why - 1; /* + 1: the log joins the lines with ": " */
     if (!whole) printf("  cut: %s\n  or: %s\n", notice, why);

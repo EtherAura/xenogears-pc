@@ -157,6 +157,26 @@ static void badOffsets(GtImage* im) {
     }
 }
 
+/* Two slots with different code lengths. A zero second byte is part of a
+ * glyph. A missing terminator or out-of-range code invalidates just its slot. */
+static void initialNames(void) {
+    uint8_t state[GT_PARTY_MEMBERS * 20] = {1, 0, 2, 0, 15, 0, [20] = 2, 0, 15, 0};
+    uint8_t kernel[128] = {29, [120] = 0, 0x27, 0, 0x38, 0xFA, 0};
+    uint8_t names[GT_PARTY_MEMBERS][GT_PARTY_BYTES];
+    put32(kernel + 28 * 4, 120);
+    put32(kernel + 29 * 4, 126);
+    partyNames(state, sizeof state, kernel, sizeof kernel, names);
+    EXPECT(!memcmp(names[0], "\x38\xFA\0", 4));
+    EXPECT(!memcmp(names[1], "\xFA\0", 3));
+    EXPECT(!names[2][0]);
+    state[0] = 3;
+    partyNames(state, sizeof state, kernel, sizeof kernel, names);
+    EXPECT(!names[0][0] && names[1][0] == 0xFA);
+    put32(kernel + 29 * 4, 0xFFFFFFFF);
+    partyNames(state, sizeof state, kernel, sizeof kernel, names);
+    EXPECT(!names[1][0]);
+}
+
 int main(void) {
     char why[256] = "";
     build();
@@ -166,6 +186,7 @@ int main(void) {
     goodSection(whole);
     noFont(bare);
     smallFont(whole);
+    initialNames();
     badOffsets(whole);
     gtImageClose(whole);
     gtImageClose(bare);

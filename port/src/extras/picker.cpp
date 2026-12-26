@@ -16,6 +16,7 @@
 #include "viewer.h"
 
 extern "C" {
+#include "system/openurl.h"
 #include "system/settings.h"
 }
 
@@ -218,10 +219,11 @@ const char* exportDir() {
     return dir.c_str();
 }
 
-void setExportDir(const char* path) {
+bool setExportDir(const char* path) {
     settingsDescribe("extras_export", "extras_export: where the extras write their exports (empty: the default)");
-    settingsSet("extras_export", path);
+    if (!settingsSetPath("extras_export", path)) return false;
     settingsSave();
+    return true;
 }
 
 std::string exportPath(const char* name) {
@@ -244,12 +246,7 @@ std::string exportPath(const char* name) {
 bool openExportDir() {
     std::string dir = exportDir();
     SDL_CreateDirectory(dir.c_str());
-    std::string url = "file://";
-#ifdef _WIN32
-    url += "/";
-#endif
-    url += dir;
-    return SDL_OpenURL(url.c_str());
+    return openFolder(dir.c_str()) != 0;
 }
 
 void openPicker(const char* id, const char* title, const char* startFolder, const char* extensions, bool folders) {

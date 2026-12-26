@@ -69,11 +69,12 @@
  * order above), F6 wide fill, F11 or Alt+Enter fullscreen; the settings menu
  * (F1, port/src/ui) sets the same through presentSet*. Each change is written
  * to settings.ini at once and shown as a notice (gpu.h presentNotice, also
- * every other module's: save states, speeds, discs ...): about 2 s in the
- * window's top-left corner, the game's message window that the settings
- * menu's overlay draws (ui/menu.cpp drawNotice), else, without the disc's
- * art, one English line drawn by the present pass with the font below; never
- * in VRAM, never in the game's picture or its XG_DUMP_FRAMES dumps.
+ * every other module's: save states, speeds, discs ...): 2 to 6 s in the
+ * window's top-left corner, one after the other (notice.h), the game's
+ * message window that the settings menu's overlay draws (ui/menu.cpp
+ * drawNotice), else, without the disc's art, one English line drawn by the
+ * present pass with the font below; never in VRAM, never in the game's
+ * picture or its XG_DUMP_FRAMES dumps.
  *
  * The settings menu's performance overlay (port/src/ui/diagnostics.cpp,
  * perf_overlay) is drawn by the present pass too, a panel of lines in that
@@ -89,6 +90,7 @@
 #include <string.h>
 
 #include "gpu_internal.h"
+#include "notice.h"
 #include "present_map.h"
 #include "system/settings.h"
 #include "system/env.h"
@@ -96,7 +98,7 @@
 #include "system/uihooks.h" /* the settings menu: diagnosticsOverlayText */
 #include "tvcolor.h"
 
-#define NOTE_VBLANKS 120
+#define NOTE_PICTURE_NS 16666667 /* the bitmap line's time for each picture shown: 120 in 2 s */
 #define NOTE_PAD 2      /* font pixels around the text */
 #define NOTE_MARGIN 4   /* font pixels from the window's corner */
 #define MATCH_TOLERANCE 0.02
@@ -128,8 +130,6 @@ static struct {
     uint64_t createdNs;     /* ... and when: the compositor's own size for it is declined once */
     int sizeAsserted;
     int fill; /* widefill: FILL_* */
-    char note[160]; /* the notice's English line: the corner's bitmap without the disc's art */
-    int noteLeft;   /* vblanks */
     /* The last picture and target, for the hotkeys' notes. */
     GpuDisplay last;
     int lastTargetW, lastTargetH;
@@ -764,19 +764,27 @@ static int rasterLines(const char* text, int maxChars, uint32_t* bits, int cap, 
 /* ui/l10n.cpp: the menu's language (weak: the GPU's tests have no menu). */
 const char* l10nText(const char* english) __attribute__((weak, format_arg(1)));
 
-/* What the settings menu's overlay draws (presentNoticeGet), posted from any
- * thread; pr.note is its English line, the corner's bitmap without the
- * disc's art. */
+/* The notes (notice.h has the rules), posted from any thread: the settings
+ * menu's overlay draws them (presentNoticeGet), or without the disc's art the
+ * present pass their English line in the corner's bitmap font. */
 static struct {
     SDL_SpinLock lock;
-    char text[256], why[256]; /* in the menu's language */
-    uint64_t openedNs, postedNs;
+    NoticeQueue q;
+    uint64_t pictures; /* presentVBlank's count */
     /* Only the game thread uses these fields, before handing off the picture. */
     int uiDraws; /* presentNoticeDrawer */
     int below;   /* bottom of the performance panel, for the notice window and title */
     int noteBottom; /* bottom of a bitmap note drawn alone, for the title only */
     uint64_t cardUntilMs;
+    uint64_t achUntilMs;
 } nt;
+
+/* The window opens and closes in real time (the open menu's too, the game
+ * paused under it). The bitmap line goes by the pictures shown, so that a run
+ * on the stepped clock has it on the same ones every time. */
+static uint64_t noticeNow(void) {
+    return nt.uiDraws ? SDL_GetTicksNS() : nt.pictures * NOTE_PICTURE_NS;
+}
 
 /* English text without an NC_() context ("context\004text"). */
 static const char* plain(const char* english) {
@@ -791,91 +799,116 @@ static const char* translated(const char* english) {
 
 /* text and why as the window shows them (why NULL: text's second line, after
  * its first '\n', if any); english the same in English, its lines joined by
- * ": " (why appended), for the log and the bitmap. The same line again while
- * it shows (a rewind held) keeps it up without a new log line. */
-static void post(char* text, const char* why, char* english, const char* englishWhy) {
+ * ": " (why appended), for the log and the bitmap. waits: it waits its turn,
+ * for seconds of its own (0: by its length); else an answer (notice.h). The
+ * same line again while it shows (a rewind held) keeps it up without a new log
+ * line. Returns its number (presentNoticeEnd), or 0 when it is no new note. */
+static unsigned post(int waits, int seconds, char* text, const char* why, char* english, const char* englishWhy) {
     char* second = strchr(text, '\n');
     if (second != NULL) {
         *second = '\0';
         if (why == NULL) why = second + 1;
     }
-    char line[sizeof(pr.note)];
+    Notice n = {.waits = waits, .lengthNs = (uint64_t)seconds * 1000000000u};
     char* englishSecond = strchr(english, '\n');
     if (englishSecond != NULL) {
         *englishSecond = '\0';
         if (englishWhy == NULL) englishWhy = englishSecond + 1;
     }
     if (englishWhy != NULL && englishWhy[0] != '\0') {
-        snprintf(line, sizeof(line), "%s: %s", english, englishWhy);
+        snprintf(n.line, sizeof(n.line), "%s: %s", english, englishWhy);
     } else {
-        snprintf(line, sizeof(line), "%s", english);
+        snprintf(n.line, sizeof(n.line), "%s", english);
     }
-    uint64_t now = SDL_GetTicksNS();
+    snprintf(n.text, sizeof(n.text), "%s", text);
+    snprintf(n.why, sizeof(n.why), "%s", why != NULL ? why : "");
     SDL_LockSpinlock(&nt.lock);
-    int up = nt.postedNs != 0 && now - nt.postedNs < PRESENT_NOTICE_NS;
-    int same = up && pr.noteLeft > 0 && strcmp(pr.note, line) == 0;
-    snprintf(pr.note, sizeof(pr.note), "%s", line);
-    pr.noteLeft = NOTE_VBLANKS;
-    snprintf(nt.text, sizeof(nt.text), "%s", text);
-    snprintf(nt.why, sizeof(nt.why), "%s", why != NULL ? why : "");
-    if (!up) nt.openedNs = now;
-    nt.postedNs = now;
+    nt.q.undrawn = pr.headless; /* (what a dump at a given vblank shows does not depend on the dumps before it) */
+    int posted = noticePost(&nt.q, &n, noticeNow());
+    unsigned number = posted == NOTICE_POSTED ? nt.q.numbers : 0;
     SDL_UnlockSpinlock(&nt.lock);
-    if (!same) fprintf(stderr, "present: %s\n", line);
+    if (posted != NOTICE_AGAIN) fprintf(stderr, "present: %s\n", n.line);
+    return number;
 }
 
-static void noticeV(const char* why, const char* fmt, va_list ap) {
+static unsigned noticeV(int waits, int seconds, const char* why, const char* fmt, va_list ap) {
     char english[240], text[256];
     va_list again;
     va_copy(again, ap);
     vsnprintf(english, sizeof(english), plain(fmt), ap);
     vsnprintf(text, sizeof(text), l10nText != NULL ? l10nText(fmt) : plain(fmt), again);
     va_end(again);
-    post(text, why != NULL ? translated(why) : NULL, english, plain(why));
+    return post(waits, seconds, text, why != NULL ? translated(why) : NULL, english, plain(why));
 }
 
 void presentNotice(const char* fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    noticeV(NULL, fmt, ap);
+    noticeV(0, 0, NULL, fmt, ap);
     va_end(ap);
 }
 
 void presentNoticeWhy(const char* why, const char* fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    noticeV(why, fmt, ap);
+    noticeV(0, 0, why, fmt, ap);
     va_end(ap);
+}
+
+unsigned presentNoticeInTurn(int seconds, const char* why, const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    unsigned number = noticeV(1, seconds, why, fmt, ap);
+    va_end(ap);
+    return number;
+}
+
+void presentNoticeEnd(unsigned number) {
+    SDL_LockSpinlock(&nt.lock);
+    noticeEnd(&nt.q, number, noticeNow());
+    SDL_UnlockSpinlock(&nt.lock);
 }
 
 void presentNoticeText(const char* text, const char* why) {
     char shown[256], english[240];
     snprintf(shown, sizeof(shown), "%s", translated(text));
     snprintf(english, sizeof(english), "%s", plain(text));
-    post(shown, why != NULL ? translated(why) : NULL, english, plain(why));
+    post(0, 0, shown, why != NULL ? translated(why) : NULL, english, plain(why));
 }
 
 void presentShowNote(const char* text) {
     char shown[256], english[240];
     snprintf(shown, sizeof(shown), "%s", text);
     snprintf(english, sizeof(english), "%s", text);
-    post(shown, NULL, english, NULL);
+    post(0, 0, shown, NULL, english, NULL);
 }
 
 int presentNoticeGet(PresentNotice* out) {
-    uint64_t now = SDL_GetTicksNS();
     SDL_LockSpinlock(&nt.lock);
-    int on = nt.postedNs != 0 && now - nt.postedNs < PRESENT_NOTICE_NS + PRESENT_NOTICE_CLOSE_NS;
-    if (on && out != NULL) {
-        snprintf(out->text, sizeof(out->text), "%s", nt.text);
-        snprintf(out->why, sizeof(out->why), "%s", nt.why);
-        out->openedNs = nt.openedNs;
-        out->postedNs = nt.postedNs;
-        out->nowNs = now;
-        out->below = nt.below;
+    uint64_t now = noticeNow();
+    int on;
+    if (out == NULL) {
+        on = noticeThere(&nt.q, now);
+    } else {
+        const Notice* n = noticeDraw(&nt.q, now);
+        on = n != NULL;
+        if (on) {
+            snprintf(out->text, sizeof(out->text), "%s", n->text);
+            snprintf(out->why, sizeof(out->why), "%s", n->why);
+            out->openedNs = nt.q.openedNs;
+            out->endNs = nt.q.endNs;
+            out->nowNs = now;
+            out->below = nt.below;
+        }
     }
     SDL_UnlockSpinlock(&nt.lock);
     return on;
+}
+
+void presentNoticeHidden(void) {
+    SDL_LockSpinlock(&nt.lock);
+    noticeHidden(&nt.q, noticeNow());
+    SDL_UnlockSpinlock(&nt.lock);
 }
 
 int presentNoticeActive(void) {
@@ -883,6 +916,7 @@ int presentNoticeActive(void) {
      * The first picture after expiry therefore draws once, without the card,
      * and becomes the new held copy. */
     if (nt.cardUntilMs && SDL_GetTicks() < nt.cardUntilMs) return 1;
+    if (nt.achUntilMs && SDL_GetTicks() < nt.achUntilMs) return 1;
     return nt.uiDraws && presentNoticeGet(NULL);
 }
 
@@ -890,26 +924,35 @@ void presentTitleCardUntil(uint64_t untilMs) {
     nt.cardUntilMs = untilMs;
 }
 
+void presentAchievementsUntil(uint64_t untilMs) {
+    nt.achUntilMs = untilMs;
+}
+
 int presentPanelBottom(void) {
     return nt.below ? nt.below : nt.noteBottom;
 }
 
 void presentNoticeDrawer(int ui) {
-    nt.uiDraws = ui != 0;
+    SDL_LockSpinlock(&nt.lock);
+    if (nt.uiDraws != (ui != 0)) {
+        nt.uiDraws = ui != 0;
+        noticeRestart(&nt.q, noticeNow());
+    }
+    SDL_UnlockSpinlock(&nt.lock);
 }
 
 void presentNoticeValue(const char* fmt, const char* value, const char* why) {
     char english[240], text[256];
     snprintf(english, sizeof(english), plain(fmt), plain(value));
     snprintf(text, sizeof(text), translated(fmt), translated(value));
-    post(text, why != NULL ? translated(why) : NULL, english, plain(why));
+    post(0, 0, text, why != NULL ? translated(why) : NULL, english, plain(why));
 }
 
 void presentVBlank(void) {
     loadOptions();
-    if (pr.noteLeft > 0) {
-        pr.noteLeft--;
-    }
+    SDL_LockSpinlock(&nt.lock);
+    nt.pictures++;
+    SDL_UnlockSpinlock(&nt.lock);
 }
 
 /* ---- the present pass's constants ------------------------------------------------------- */
@@ -1096,16 +1139,17 @@ int presentConstants(const GpuDisplay* d, int W, int H, PresentConstants* pc, ui
 
     /* The notice's line, unless the settings menu's overlay draws it (the
      * game's message window: presentNoticeDrawer). */
-    char line[sizeof(pr.note)] = "";
-    if (bits != NULL) {
+    char line[sizeof(nt.q.now.line)] = "";
+    if (bits != NULL) { /* (the target's pass, not a size query's) */
         /* Size queries leave the target's corner measurements alone. */
-        nt.below = nt.noteBottom = 0;
+        nt.below = nt.noteBottom = 0; /* the panel's and lone bitmap note's, drawn below */
+        SDL_LockSpinlock(&nt.lock);
+        const Notice* n = nt.uiDraws ? NULL : noticeDraw(&nt.q, noticeNow());
+        if (n != NULL && noticeNow() < nt.q.endNs) { /* (no window to close) */
+            memcpy(line, n->line, sizeof(line));
+        }
+        SDL_UnlockSpinlock(&nt.lock);
     }
-    SDL_LockSpinlock(&nt.lock);
-    if (!nt.uiDraws && pr.noteLeft > 0) {
-        memcpy(line, pr.note, sizeof(line));
-    }
-    SDL_UnlockSpinlock(&nt.lock);
     if (bits != NULL && cap > 0) {
         char panel[1024];
         int at = 0;

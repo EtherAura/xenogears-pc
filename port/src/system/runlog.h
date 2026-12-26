@@ -22,12 +22,15 @@
 #define LOG_HEAD_LINES 40
 #define LOG_HEAD_MAX (16 << 10)
 
-/* The file in folder (none when folder is NULL), the one there before moved to previous-run.log.
- * part: "" for the game's main process. */
+/* Move last-run.log to previous-run.log and create a new last-run.log. On a first start the name is
+ * already free. If the old file cannot move, leave it intact and log only to the terminal or logcat,
+ * as when folder is NULL. Use "" for the game's main process. */
 void runLogOpen(const char* folder, const char* part);
-/* The file as this process left it, to write on at its end: the process's other half goes on (one
- * executable with both releases, port/src/launcher/engines.c). */
-void runLogResume(const char* folder, const char* part);
+/* The other half of one executable (port/src/launcher/engines.c) writes on in last-run.log, or in
+ * previous-run.log if another start moved it, only if the first line names this process and part.
+ * Which file it resumed, or RUN_LOG_NONE if neither. */
+enum RunLogFile { RUN_LOG_NONE, RUN_LOG_LAST, RUN_LOG_PREVIOUS };
+enum RunLogFile runLogResume(const char* folder, const char* part);
 /* A line (without its newline) at the file's end, trimmed first at LOG_CAP. */
 void runLogLine(const char* line, size_t len);
 /* Text as it is at the file's end, never trimmed: one system call, for a crash handler. */

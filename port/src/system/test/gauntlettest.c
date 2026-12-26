@@ -2,12 +2,15 @@
  * the game's side (port/src/game/main/gauntlet.c) with synthetic game state:
  * the parties, the skips, the chain from fight to fight, a retry, the run's
  * end putting everything back, the recoveries and the items carried. */
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "common.h"
 #include "main/game_state.h"
 #include "pc_gameplay.h"
+#include "pc_photo.h"
+#include "system/gameplay.h"
 #include "system/gauntlet.h"
 #include "system/settings.h"
 #include "system/stateimage.h"
@@ -18,9 +21,13 @@ static int checks;
 #include "test/check.h"
 
 static uint32_t clock_;
-uint32_t hwVSyncCount(void) { return clock_; }
+static unsigned clockReads;
+static int drawing;
+int pcPhotoDrawing(void) { return drawing; }
+uint32_t hwVSyncCount(void) { clockReads++; return clock_; }
 /* The boss scan (extras/gauntlet_bosses.c) is not linked here: it finds no disc. */
-XgGauntletScan* xgGauntletScanBegin(void) { return NULL; }
+static int scans;
+XgGauntletScan* xgGauntletScanBegin(void) { scans++; return NULL; }
 int xgGauntletScanStep(XgGauntletScan* s, int budget) {
     (void)s, (void)budget;
     return 1;
@@ -39,6 +46,18 @@ int pcGauntletGameRoster(unsigned char* ids, unsigned char* hasGear, unsigned ch
 #endif
 
 #ifndef _WIN32
+#include "statehostile.h" /* the waiting game's gauntlet state, loaded unchanged */
+
+static int notices;
+static char notice[128];
+void presentNotice(const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(notice, sizeof notice, fmt, ap);
+    va_end(ap);
+    notices++;
+}
+
 GameState gameState;
 u8 overlayStateSaveBlock[0x8000];
 #if !VERSION_JP
@@ -166,6 +185,10 @@ static int run(int recovery) {
     clock_ = 1000;
     CHECK(pcGauntletStartBattle());
     CHECK(pcGauntletState() == 2 && requestedBattleConfig == 2 && battleConfigs[0] == 0x10 && battleInitVar1 == 0);
+    drawing = 1;
+    pcGauntletFinish(1);
+    drawing = 0;
+    CHECK(pcGauntletState() == PC_GAUNTLET_RUNNING); /* records() checks the file too */
     CHECK(pcGauntletFightMusic(0) == 29 && pcGauntletFightMusic(1) == -1 && pcGauntletFightMusic(2) == -1);
     CHECK(!pcGauntletStartBattle()); /* once */
     /* The field saves itself for the battle; battleMain sets the fight up. */
@@ -306,8 +329,8 @@ static int records(const char* dir) {
     return 0;
 }
 
-#define BEST_REC(g, f, s, v, r, d, w)                                                                                  \
-    "{\"gauntlet\":\"" g "\",\"fights\":" #f ",\"skipped\":" #s ",\"retries\":0,\"vblanks\":" #v                       \
+#define BEST_REC(g, f, s, t, v, r, d, w)                                                                               \
+    "{\"gauntlet\":\"" g "\",\"fights\":" #f ",\"skipped\":" #s ",\"retries\":" #t ",\"vblanks\":" #v                  \
     ",\"seconds\":1.0,\"recovery\":\"" r "\",\"difficulty\":\"" d "\",\"when\":\"" w "\",\"bosses\":[],\"parties\":[]}"
 
 static int writeText(const char* path, const char* text) {
@@ -329,7 +352,7 @@ static int bestTimes(const char* dir, const char* records_) {
     char path[1200];
     snprintf(path, sizeof path, "%s/best.json", dir);
     testSetEnv("XG_GAUNTLET_RECORDS", path);
-    PcGauntletRecord best[8];
+    PcGauntletRecord best[16];
     remove(path);
     CHECK(pcGauntletBestTimes(best, 8) == 0); /* no file */
     if (writeText(path, "")) return 1;
@@ -337,33 +360,148 @@ static int bestTimes(const char* dir, const char* records_) {
     if (writeText(path, "[\n]\n")) return 1;
     CHECK(pcGauntletBestTimes(best, 8) == 0); /* no records */
     if (writeText(path, "[\n"
-                        BEST_REC("story", 2, 0, 1000, "full", "normal", "A") ",\n"
-                        BEST_REC("story", 2, 0, 1200, "full", "normal", "slower") ",\n"
-                        BEST_REC("story", 2, 0, 900, "full", "normal", "B") ",\n"
-                        BEST_REC("story", 2, 0, 900, "full", "normal", "tie") ",\n"
-                        BEST_REC("story", 2, 1, 500, "full", "normal", "skipped") ",\n"
-                        BEST_REC("story", 2, 0, 1500, "full", "hard", "C") ",\n"
-                        BEST_REC("story", 2, 0, 800, "none", "normal", "D") ",\n"
+                        BEST_REC("story", 2, 0, 0, 1000, "full", "normal", "A") ",\n"
+                        BEST_REC("story", 2, 0, 0, 1200, "full", "normal", "slower") ",\n"
+                        BEST_REC("story", 2, 0, 3, 900, "full", "normal", "B") ",\n"
+                        BEST_REC("story", 2, 0, 0, 900, "full", "normal", "tie") ",\n"
+                        BEST_REC("story", 2, 1, 0, 500, "full", "normal", "skipped") ",\n"
+                        BEST_REC("story", 2, 0, 0, 1500, "full", "hard", "C") ",\n"
+                        BEST_REC("story", 2, 0, 0, 800, "none", "normal", "D") ",\n"
                         "{garbage\n"
                         "not a record\n"
-                        BEST_REC("story", 3, 0, 2000, "full", "normal", "E") ",\n"
-                        BEST_REC("gear", 1, 2, 100, "50", "custom", "skipped") ",\n"
-                        BEST_REC("custom", 2, 0, 700, "revive", "normal", "F") ",\n"
-                        BEST_REC("gear", 1, 0, 300, "50", "custom", "G") ",\n"
-                        BEST_REC("gear", 1, 0, 350, "50", "custom", "slower") "\n"
+                        BEST_REC("story", 3, 0, 0, 2000, "full", "normal", "E") ",\n"
+                        BEST_REC("gear", 1, 2, 0, 100, "50", "custom", "skipped") ",\n"
+                        BEST_REC("custom", 2, 0, 0, 700, "revive", "normal", "F") ",\n"
+                        BEST_REC("gear", 1, 0, 0, 300, "50", "custom", "G") ",\n"
+                        BEST_REC("gear", 1, 0, 0, 350, "50", "custom", "slower") "\n"
                         "]\n")) return 1;
     CHECK(pcGauntletRecords(best, 8) == 8); /* the Cleared list reads the same file as before */
     CHECK(pcGauntletBestTimes(best, 8) == 6);
-    CHECK(bestIs(&best[0], "custom", 2, 700, "revive", "normal", "F"));
-    CHECK(bestIs(&best[1], "gear", 1, 300, "50", "custom", "G"));
+    CHECK(bestIs(&best[0], "story", 2, 900, "full", "normal", "B"));
+    CHECK(best[0].retries == 3); /* the later tie had no retries */
+    CHECK(bestIs(&best[1], "story", 3, 2000, "full", "normal", "E"));
     CHECK(bestIs(&best[2], "story", 2, 1500, "full", "hard", "C"));
-    CHECK(bestIs(&best[3], "story", 2, 900, "full", "normal", "B")); /* the faster repeat, the tie's earlier run */
-    CHECK(bestIs(&best[4], "story", 3, 2000, "full", "normal", "E"));
-    CHECK(bestIs(&best[5], "story", 2, 800, "none", "normal", "D"));
+    CHECK(bestIs(&best[3], "story", 2, 800, "none", "normal", "D"));
+    CHECK(bestIs(&best[4], "gear", 1, 300, "50", "custom", "G"));
+    CHECK(bestIs(&best[5], "custom", 2, 700, "revive", "normal", "F"));
+    memset(best, 0, sizeof best);
     CHECK(pcGauntletBestTimes(best, 3) == 3); /* the first in that order */
-    CHECK(bestIs(&best[0], "custom", 2, 700, "revive", "normal", "F"));
+    CHECK(bestIs(&best[0], "story", 2, 900, "full", "normal", "B"));
+    CHECK(bestIs(&best[1], "story", 3, 2000, "full", "normal", "E"));
     CHECK(bestIs(&best[2], "story", 2, 1500, "full", "hard", "C"));
     CHECK(pcGauntletBestTimes(best, 0) == 0 && pcGauntletBestTimes(NULL, 8) == 0);
+
+    /* The menu's run comes first. Unknown names sort last within each choice, by their bytes. */
+    if (writeText(path, "[\n"
+                        BEST_REC("saved-story-two", 1, 0, 0, 100, "full", "normal", "two") ",\n"
+                        BEST_REC("arcade", 1, 0, 0, 100, "full", "normal", "arcade") ",\n"
+                        BEST_REC("custom", 1, 0, 0, 100, "full", "normal", "custom") ",\n"
+                        BEST_REC("gear", 1, 0, 0, 100, "full", "normal", "gear") ",\n"
+                        BEST_REC("character", 1, 0, 0, 100, "full", "normal", "character") ",\n"
+                        BEST_REC("story", 1, 0, 0, 100, "full", "normal", "story") ",\n"
+                        BEST_REC("saved-story", 1, 0, 0, 100, "all", "normal", "all") ",\n"
+                        BEST_REC("saved-story", 1, 0, 0, 100, "revive", "normal", "revive") ",\n"
+                        BEST_REC("saved-story", 1, 0, 0, 100, "50", "normal", "50") ",\n"
+                        BEST_REC("saved-story", 1, 0, 0, 100, "25", "normal", "25") ",\n"
+                        BEST_REC("saved-story", 1, 0, 0, 100, "none", "normal", "none") ",\n"
+                        BEST_REC("saved-story", 1, 0, 0, 100, "full", "easy", "easy") ",\n"
+                        BEST_REC("saved-story", 1, 0, 0, 100, "full", "custom", "custom") ",\n"
+                        BEST_REC("saved-story", 1, 0, 0, 100, "full", "hard", "hard") ",\n"
+                        BEST_REC("saved-story", 1, 0, 0, 100, "full", "normal", "normal") "\n]\n")) return 1;
+    CHECK(pcGauntletBestTimes(best, 16) == 15);
+    CHECK(bestIs(&best[0], "saved-story", 1, 100, "full", "normal", "normal"));
+    CHECK(bestIs(&best[1], "saved-story", 1, 100, "full", "hard", "hard"));
+    CHECK(bestIs(&best[2], "saved-story", 1, 100, "full", "custom", "custom"));
+    CHECK(bestIs(&best[3], "saved-story", 1, 100, "full", "easy", "easy"));
+    CHECK(bestIs(&best[4], "saved-story", 1, 100, "none", "normal", "none"));
+    CHECK(bestIs(&best[5], "saved-story", 1, 100, "25", "normal", "25"));
+    CHECK(bestIs(&best[6], "saved-story", 1, 100, "50", "normal", "50"));
+    CHECK(bestIs(&best[7], "saved-story", 1, 100, "revive", "normal", "revive"));
+    CHECK(bestIs(&best[8], "saved-story", 1, 100, "all", "normal", "all"));
+    CHECK(bestIs(&best[9], "story", 1, 100, "full", "normal", "story"));
+    CHECK(bestIs(&best[10], "character", 1, 100, "full", "normal", "character"));
+    CHECK(bestIs(&best[11], "gear", 1, 100, "full", "normal", "gear"));
+    CHECK(bestIs(&best[12], "custom", 1, 100, "full", "normal", "custom"));
+    CHECK(bestIs(&best[13], "arcade", 1, 100, "full", "normal", "arcade"));
+    CHECK(bestIs(&best[14], "saved-story-two", 1, 100, "full", "normal", "two"));
+    remove(path);
+    testSetEnv("XG_GAUNTLET_RECORDS", records_);
+    return 0;
+}
+
+static int clock(const char* dir, const char* records_) {
+    char path[1200];
+    snprintf(path, sizeof path, "%s/clock.json", dir);
+    testSetEnv("XG_GAUNTLET_RECORDS", path);
+    if (writeText(path, "[\n"
+                        BEST_REC("story", 2, 0, 0, 1000, "full", "normal", "slower") ",\n"
+                        BEST_REC("story", 2, 0, 0, 900, "full", "normal", "best") ",\n"
+                        BEST_REC("story", 2, 1, 0, 100, "full", "normal", "skipped") ",\n"
+                        BEST_REC("story", 2, 0, 0, 500, "full", "hard", "hard") ",\n"
+                        BEST_REC("story", 2, 0, 0, 800, "none", "normal", "none") ",\n"
+                        BEST_REC("story", 3, 0, 0, 700, "full", "normal", "three") ",\n"
+                        BEST_REC("custom", 2, 0, 0, 400, "full", "normal", "custom") "\n]\n")) return 1;
+
+    PcGauntletRoster r;
+    int picks[] = {0, 1, 3};
+    unsigned elapsed, best;
+    world();
+    pcGauntletRoster(&r);
+    pcGauntletSetRecovery(PC_GAUNTLET_FULL);
+    pcGauntletSetTimer(1);
+    CHECK(!pcGauntletClock(&elapsed, &best)); /* idle */
+    CHECK(pcGauntletBegin("story", bosses, picks, 2, &r) == 2);
+    CHECK(!pcGauntletClock(&elapsed, &best)); /* waiting */
+    clock_ = 1000;
+    CHECK(pcGauntletTakeStart());
+    CHECK(pcGauntletClock(&elapsed, NULL) && elapsed == 0);
+    pcGauntletSetTimer(0);
+    CHECK(!pcGauntletClock(&elapsed, &best));
+    clock_ += 240;
+    pcGauntletRetried();
+    clock_ += 360;
+    pcGauntletSetTimer(1);
+    pcGauntletSetRecovery(PC_GAUNTLET_NONE); /* for the next run */
+    CHECK(pcGauntletClock(NULL, NULL));
+    CHECK(pcGauntletClock(&elapsed, &best) && elapsed == 600 && best == 900);
+    clock_ -= 120; /* the hardware count can go back with a rewind */
+    CHECK(pcGauntletClock(&elapsed, NULL) && elapsed == 480);
+    clock_ += 120;
+    pcGameplaySetHardMode(1);
+    CHECK(pcGauntletClock(NULL, &best) && best == 500);
+    pcGauntletSetAuto(1);
+    CHECK(pcGauntletClock(&elapsed, &best) && elapsed == 600 && best == 0);
+    pcGauntletSetAuto(0);
+    CHECK(pcGauntletClock(NULL, &best) && best == 500);
+    pcGameplaySetCheat(PC_CHEAT_KEEP_ITEMS, 1);
+    CHECK(pcGauntletClock(NULL, &best) && best == 0);
+    pcGameplaySetCheat(PC_CHEAT_KEEP_ITEMS, 0);
+    CHECK(pcGauntletClock(NULL, &best) && best == 500);
+
+    /* Cache a miss as well as a hit. Only a different group or a record
+     * written by the game makes the clock read the file again. */
+    pcGameplaySetHardMode(0);
+    pcGameplaySetEnemyMultiplier(GAMEPLAY_ENEMY_HP, 150);
+    CHECK(pcGauntletClock(NULL, &best) && best == 0);
+    if (writeText(path, "[\n"
+                        BEST_REC("story", 2, 0, 0, 200, "full", "custom", "new") ",\n"
+                        BEST_REC("story", 2, 0, 0, 850, "full", "normal", "new") "\n]\n")) return 1;
+    CHECK(pcGauntletClock(NULL, &best) && best == 0);
+    pcGameplaySetEnemyMultiplier(GAMEPLAY_ENEMY_HP, 100);
+    CHECK(pcGauntletClock(NULL, &best) && best == 850);
+    if (writeText(path, "[\n" BEST_REC("story", 2, 0, 0, 450, "full", "normal", "faster") "\n]\n")) return 1;
+    CHECK(pcGauntletClock(NULL, &best) && best == 850);
+    pcGauntletFinish(1);
+    CHECK(!pcGauntletClock(&elapsed, &best));
+    pcGauntletSetRecovery(PC_GAUNTLET_FULL);
+    CHECK(pcGauntletBegin("story", bosses, picks, 2, &r) == 2 && pcGauntletTakeStart());
+    CHECK(pcGauntletClock(NULL, &best) && best == 450);
+    pcGauntletFinish(0);
+    CHECK(!pcGauntletClock(NULL, NULL));
+    CHECK(pcGauntletBegin("story", bosses, picks, 3, &r) == 2 && pcGauntletTakeStart());
+    CHECK(pcGauntletClock(NULL, &best) && best == 0); /* same group, but boss 3 was skipped */
+    pcGauntletFinish(0);
+    pcGauntletSetTimer(0);
     remove(path);
     testSetEnv("XG_GAUNTLET_RECORDS", records_);
     return 0;
@@ -410,11 +548,109 @@ static int launchFromMenu(void) {
     restart = 0;
     world();
     CHECK(pcGauntletStartState());
+    pcGauntletSetTimer(1);
+    CHECK(pcGauntletClock(NULL, NULL));
     pcGauntletLeave();
+    CHECK(!pcGauntletClock(NULL, NULL));
+    pcGauntletSetTimer(0);
     CHECK(resume && pcGauntletLaunchActive());
     kept = resume = 0;
     pcGauntletVBlank();
     CHECK(!pcGauntletLaunchActive() && pcGauntletLastResult() == 0);
+    return 0;
+}
+
+static int clearNotices(const char* dir, const char* records_) {
+    char path[1200];
+    snprintf(path, sizeof path, "%s/notices.json", dir);
+    testSetEnv("XG_GAUNTLET_RECORDS", path);
+    remove(path);
+    pcGauntletSetRecovery(PC_GAUNTLET_FULL);
+    pcGauntletSetTimer(1);
+    notices = 0;
+
+    /* The autostart path has no waiting game. Its slower time belongs
+     * to another group and must not make the first menu clear a best. */
+    PcGauntletRoster r;
+    int pick = 0;
+    world();
+    pcGauntletRoster(&r);
+    CHECK(pcGauntletBegin("story", bosses, &pick, 1, &r) == 1 && pcGauntletTakeStart());
+    clock_ += 215784;
+    unsigned reads = clockReads;
+    pcGauntletFinish(1);
+    CHECK(clockReads == reads + 1);
+    CHECK(notices == 1 && !strcmp(notice, "Cleared in 1:00:00"));
+    pcGauntletVBlank();
+    CHECK(notices == 1);
+
+    enum { CLEAR, COM, CHEAT, SKIP, LEAVE, LOSS, QUIT, TIMER_OFF };
+    static const struct {
+        int kind;
+        unsigned vblanks;
+        const char* text;
+    } runs[] = {
+        {CLEAR, 45195, "Cleared in 0:12:34"},
+        {CLEAR, 215784, "Cleared in 1:00:00"},
+        {CLEAR, 45195, "Cleared in 0:12:34"}, /* tie */
+        {CLEAR, 38422, "New best time: 0:10:41"},
+        {CLEAR, 38421, "New best time: 0:10:41"}, /* one vblank faster */
+        {LEAVE, 600, NULL},
+        {COM, 540, "Cleared in 0:00:09"},
+        {CHEAT, 480, "Cleared in 0:00:08"},
+        {SKIP, 420, "Cleared in 0:00:07"},
+        {LOSS, 360, NULL},
+        {QUIT, 300, NULL}, /* even on the last fight, which still counts as cleared */
+        {TIMER_OFF, 240, NULL},
+    };
+    unsigned char block[0x2000] = {1, 97, 0, 1};
+    block[CARD_SAVE_PARTY + 4 * sizeof(GameStateCharacter) + offsetof(GameStateCharacter, mA0_gearNum)] = 0xFF;
+    PcGauntletRecord rec[1 + sizeof runs / sizeof runs[0]];
+    int written = 1;
+    CHECK(pcGauntletRecords(rec, 1) == 1 && rec[0].vblanks == 215784);
+    for (size_t i = 0; i < sizeof runs / sizeof runs[0]; i++) {
+        int kind = runs[i].kind;
+        int before = notices;
+        pcGauntletSetTimer(kind != TIMER_OFF);
+        pcGauntletSetAuto(kind == COM);
+        pcGameplaySetCheat(PC_CHEAT_KEEP_ITEMS, kind == CHEAT);
+        block[2] = kind == SKIP ? 10 : 0; /* also reach boss 1, with no Gear to fight it */
+        CHECK(pcGauntletLaunch(bosses, 4, block) == 1 && restart);
+        hostileTake(gauntletStateIo);
+        kept = 1;
+        restart = 0;
+        world();
+        CHECK(pcGauntletStartState());
+        pcGauntletBattleSetup();
+        clock_ += runs[i].vblanks;
+        if (kind == LEAVE) {
+            pcGauntletLeave();
+        } else {
+            if (kind == QUIT) pcGauntletCancel();
+            CHECK(pcGauntletOver(kind == LOSS ? 0x81 : 1, 0, 0, 0));
+            CHECK(pcGauntletBattleEnd() == 1);
+        }
+        CHECK(resume && notices == before);
+        int recorded = kind == CLEAR || kind == SKIP || kind == QUIT || kind == TIMER_OFF;
+        written += recorded;
+        CHECK(pcGauntletRecords(rec, sizeof rec / sizeof rec[0]) == written);
+        if (recorded) {
+            CHECK(rec[0].vblanks == runs[i].vblanks && rec[0].skipped == (kind == SKIP));
+        }
+        pcGauntletVBlank();
+        CHECK(pcGauntletLaunchActive() && notices == before);
+        CHECK(hostileLoad(gauntletStateIo, 0));
+        clock_ = 1000; /* the waiting game's clock */
+        kept = resume = 0;
+        pcGauntletVBlank();
+        int expected = before + (runs[i].text != NULL);
+        CHECK(!pcGauntletLaunchActive() && notices == expected);
+        if (runs[i].text) CHECK(!strcmp(notice, runs[i].text));
+        pcGauntletVBlank();
+        CHECK(notices == expected);
+    }
+    remove(path);
+    testSetEnv("XG_GAUNTLET_RECORDS", records_);
     return 0;
 }
 
@@ -451,9 +687,12 @@ int main(int argc, char** argv) {
         pcGauntletSetPreset(PC_GAUNTLET_GEAR);
         pcGauntletSetRecovery(PC_GAUNTLET_50);
         CHECK(settingsSave());
+        pcGauntletSetTimer(1);
     } else if (!strcmp(argv[2], "read")) {
         CHECK(pcGauntletPreset() == PC_GAUNTLET_GEAR && pcGauntletRecoverySetting() == PC_GAUNTLET_50);
+        CHECK(pcGauntletTimerSetting());
     } else {
+        CHECK(!pcGauntletTimerSetting());
         CHECK(pcGauntletPreset() == PC_GAUNTLET_STORY && pcGauntletRecoverySetting() == PC_GAUNTLET_FULL);
         testSetEnv("XG_GAUNTLET_RECOVERY", "revive");
         CHECK(pcGauntletRecoverySetting() == PC_GAUNTLET_REVIVE);
@@ -463,6 +702,14 @@ int main(int argc, char** argv) {
         CHECK(pcGauntletPreset() == PC_GAUNTLET_CUSTOM);
 #ifndef _WIN32
         remove(records_);
+        testSetEnv("XG_GAUNTLET_AUTOSTART", "0");
+        pcGauntletSetTimer(1);
+        CHECK(!pcGauntletClock(NULL, NULL) && scans == 0); /* looking must not poll the test start */
+        pcGauntletSetTimer(0);
+        drawing = 1;
+        CHECK(pcGauntletState() == PC_GAUNTLET_IDLE && scans == 0);
+        drawing = 0;
+        CHECK(pcGauntletState() == PC_GAUNTLET_IDLE && scans == 1);
         boss(0, 1, 2, 2, 0, 0x10);
         boss(1, 1, 20, 5, 1, 0x11);
         boss(2, 1, 24, 15, 0, 0x12);
@@ -473,7 +720,9 @@ int main(int argc, char** argv) {
             if (run(k)) return 1;
         }
         if (ended(0x81) || ended(0x40)) return 1;
-        if (records(argv[1]) || bestTimes(argv[1], records_) || carry() || launchFromMenu()) return 1;
+        if (records(argv[1]) || bestTimes(argv[1], records_) || clock(argv[1], records_)) return 1;
+        if (carry() || launchFromMenu()) return 1;
+        if (clearNotices(argv[1], records_)) return 1;
 #endif
     }
     printf("gauntlets %s: %d checks passed\n", argv[2], checks);

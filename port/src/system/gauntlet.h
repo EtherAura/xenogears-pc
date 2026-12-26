@@ -95,6 +95,10 @@ int pcGauntletRecoverySetting(void);
 void pcGauntletSetRecovery(int recovery);
 int pcGauntletAutoSetting(void); /* gauntlet_auto: the COM fights with the party (xg-9rjj.3) */
 void pcGauntletSetAuto(int on);
+int pcGauntletTimerSetting(void); /* gauntlet_timer: show the stopwatch during a run */
+void pcGauntletSetTimer(int on);
+/* 1 while the timer shows. Either output may be NULL. A best of 0 means no comparable clear. */
+int pcGauntletClock(unsigned* vblanks, unsigned* best);
 /* The preset's bosses (indexes into bosses), the custom one from
  * gauntlet_custom; returns the count (at most max). */
 int pcGauntletSelect(int preset, const PcGauntletBoss* bosses, int count, int* out, int max);
@@ -137,8 +141,9 @@ typedef struct {
 } PcGauntletRecord;
 const char* pcGauntletRecordsPath(void);
 int pcGauntletRecords(PcGauntletRecord* out, int max); /* the newest first */
-/* The fastest run (fewest vblanks) of each gauntlet, recovery, difficulty and number of fights, of the runs with no
- * fight skipped; a tie keeps the earlier run. Ordered by gauntlet, recovery, difficulty (by name), then fights. */
+/* Fastest clear (fewest vblanks, no skips) per gauntlet, recovery, difficulty and fight count.
+ * A tie keeps the earlier run and its retries. Sorted in menu order by gauntlet ("saved-story" first),
+ * recovery and difficulty, then by increasing fight count. Unknown names come last in byte order. */
 int pcGauntletBestTimes(PcGauntletRecord* out, int max);
 
 /* The game side (port/src/game/main/gauntlet.c), for the menu. */

@@ -24,8 +24,8 @@ namespace menu {
     NC_("movie pack format", "pictures"),
 };
 
-// The Packs section's rows (options.h): the two settings' rows from the options table, what the
-// last movie found after them.
+// Packs > Pack folders: the setting's row from the options table (options.h), what the last movie
+// found after it.
 void moviePackRows() {
     MoviePackStats s;
     moviePackStats(&s);
@@ -61,9 +61,14 @@ void moviePackRows() {
              "original frames there.",
              texturePackVersion(), movieVideoAvailable() ? "" : ": not in this build");
     }
-    if (opt::specRow("dump_png_uncompressed") && s.dumped > 0) {
-        hint("%llu movie frames written by discovery.", (unsigned long long)s.dumped);
-    }
+}
+
+// Packs > For pack makers, after Discovery: how it writes its PNGs, and the movie frames among them.
+void discoveryPngRow() {
+    if (!opt::specRow("dump_png_uncompressed")) return;
+    MoviePackStats s;
+    moviePackStats(&s);
+    if (s.dumped > 0) hint("%llu movie frames written by discovery.", (unsigned long long)s.dumped);
 }
 
 } // namespace menu

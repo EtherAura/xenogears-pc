@@ -1248,6 +1248,37 @@ static void convertChecks(void) {
         free(want.p);
     }
 
+    /* Optional achievements.progress chunk: omitted when converting an older state without it,
+     * and carried raw at the writer's size when both states include it. */
+    {
+        Bytes reader = {0}, writer = {0}, want = {0};
+        const uint8_t raw[] = {11, 12};
+        const uint8_t liveProg[] = {1, 2, 3, 4, 5, 6};
+        const uint8_t savedProg[] = {9, 8, 7};
+        chunk(&reader, "zz.raw", raw, sizeof raw);
+        chunk(&reader, "achievements.progress", liveProg, sizeof liveProg);
+        chunk(&writer, "zz.raw", raw, sizeof raw);
+        chunk(&want, "zz.raw", raw, sizeof raw);
+
+        uint8_t* tp = NULL;
+        size_t tn = 0;
+        int ok = stateConvertTemplate(reader.p, reader.n, sb, writer.p, writer.n, &tp, &tn, err, sizeof err);
+        check(ok == 1 && tn == want.n && memcmp(tp, want.p, want.n) == 0,
+              "older state without achievements.progress omits the optional chunk from the template");
+        free(tp);
+
+        chunk(&writer, "achievements.progress", savedProg, sizeof savedProg);
+        uint8_t zeros3[3] = {0};
+        chunk(&want, "achievements.progress", zeros3, sizeof zeros3);
+        ok = stateConvertTemplate(reader.p, reader.n, sb, writer.p, writer.n, &tp, &tn, err, sizeof err);
+        check(ok == 1 && tn == want.n && memcmp(tp, want.p, want.n) == 0,
+              "state with achievements.progress keeps the optional chunk at the writer's size");
+        free(tp);
+        free(reader.p);
+        free(writer.p);
+        free(want.p);
+    }
+
     {
         Bytes reader = {0}, writer = {0};
         const uint8_t raw[] = {1, 2, 3};

@@ -369,6 +369,15 @@ final class CrashReport {
            .append(Build.VERSION.SECURITY_PATCH).append(", build ").append(Build.ID).append('\n');
     }
 
+    /** The app's version as a player knows it ("2026.12.24.0" in a release). */
+    static String version(Context context) {
+        try {
+            return context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "version unknown";
+        }
+    }
+
     private static void app(Context context, StringBuilder out) {
         out.append("App: ");
         try {

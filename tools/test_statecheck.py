@@ -616,6 +616,40 @@ class ExactSectionTest(TestCase):
         with self.assertRaises(ValueError):
             statecheck.exact_section(data)
 
+    def test_with_sign_and_mac(self):
+        moment = statecheck.HEADER_SIZE * b"m" + b"packed moment"
+        exact = b"XGEXACT\0" + struct.pack("<IIQ", 1, 0, len(moment)) + moment
+        exact += struct.pack("<Q", len(exact) + 8)
+        sign = b"XGSIGN\0\0" + struct.pack("<II", 1, 5) + 32 * b"p" + 32 * b"d" + struct.pack("<Q", 0)
+        sign += 64 * b"s" + struct.pack("<Q", 160)
+        mac = b"XGMAC\0\0\0" + struct.pack("<II", 1, 0) + 32 * b"t" + struct.pack("<Q", 56)
+        thumb = b"thumbnail"
+        head = bytearray(statecheck.HEADER_SIZE)
+        head[:8] = b"XGSTATE\0"
+        struct.pack_into("<I", head, 180, statecheck.FLAG_EXACT | statecheck.FLAG_PORTABLE | statecheck.FLAG_SIGNED)
+        struct.pack_into("<I", head, 216, len(thumb) + len(exact) + len(sign) + len(mac))
+        data = bytes(head) + thumb + exact + sign + mac + b"BODY"
+        self.assertIsNotNone(statecheck.sign_section(data))
+        self.assertEqual(statecheck.exact_state(data), moment)
+        anchor = statecheck.without_exact(data)
+        self.assertIsNone(statecheck.sign_section(anchor))
+        self.assertIsNone(statecheck.mac_section(anchor))
+        self.assertEqual(struct.unpack_from("<I", anchor, 180)[0], statecheck.FLAG_PORTABLE)
+        self.assertEqual(anchor[statecheck.HEADER_SIZE:], b"thumbnailBODY")
+
+    def test_ed25519_rfc8032_and_devices_file(self):
+        # RFC 8032 Test 1 seed -> pk
+        seed = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+        want_pk = bytes.fromhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+        self.assertEqual(statecheck.ed25519_public_key(seed), want_pk)
+        with TemporaryDirectory() as td:
+            key = bytes(range(32))
+            p = statecheck.write_devices_file(Path(td), key, [(want_pk, 5, "2026.12.26.0", "-".join(("2026", "12", "26")))])
+            text = p.read_text(encoding="utf-8")
+            self.assertTrue(text.startswith("XGDEVICES 1\n"))
+            self.assertIn(f"{want_pk.hex()}\t5\t2026.12.26.0\t2026-12-26\n", text)
+            self.assertIn("\nMAC ", text)
+
 
 class StateOutputTest(TestCase):
     def setUp(self):

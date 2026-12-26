@@ -155,7 +155,7 @@ XG_INVARIANT_LOG                  developer path   the game state's invariants w
 XG_L10N_MISSING                   developer path   the menu's strings with no translation appended to this file
 XG_LANG_DIR                       player    path   the menu's player catalogs from this folder instead of <save folder>/lang
 XG_LIGHTING_GAIN                  developer number the lighting multiplied by this
-XG_LIGHT_DEBUG                    developer flag   the lighting's debug picture
+XG_LIGHT_DEBUG                    developer level  the lighting's debug picture: 1 its parts, 2 what the light near water reaches
 XG_LIGHT_GAIN                     developer number the light's gain
 XG_LIGHT_RANGE_GROUPS             developer flag   0: Keep contrast measures the picture with one compute group, as before (64 groups by default)
 XG_LLVM_BIN                       tool      path   android_symbolize.py: the folder of llvm-symbolizer and llvm-objcopy, before the newest NDK's
@@ -191,6 +191,7 @@ XG_PAD_SCRIPT2                    developer path   scripted input for the second
 XG_PARTY                          developer text   a,b,c: the party at a development start (character ids 0-10, 255 an empty slot)
 XG_PERF_HINT_LOG                  developer flag   Android's performance hints logged
 XG_PERF_HINT_MS                   developer number Android's performance hints: the target work time in ms (default 4)
+XG_PHOTO_AT                       developer text   <vblank>:<pictures>: draw one moment repeatedly as photo_<n>.png, then resume
 XG_PORT_TESTS_OUT                 tool      path   port_tests.py: its output folder
 XG_PRECISE_CAMERA                 developer flag   the field camera's precise look-at (on unless 0)
 XG_PRESENT_LOG                    developer flag   a line per vblank and every stall recovery of the presentation
@@ -350,6 +351,9 @@ XG_VK_TILE_NATIVE_ONLY            developer flag   the tile image only on native
 XG_VK_VALIDATION                  developer flag   the Vulkan validation layers
 XG_VSYNC_BETWEEN                  developer flag   the game's work between vblanks drawn (on unless 0)
 XG_WAIT_FOR_PID                   handoff   int    the process that started this one: wait for it to end first
+XG_WATER_LIGHT_CELL               developer number a cell of the light near water's pattern, in PS1 pixels (default 10)
+XG_WATER_LIGHT_GAIN               developer number the light near water multiplied by this
+XG_WATER_LIGHT_REACH              developer number how far up a wall the light near water reaches, in characters' heights (default 2)
 XG_WIDE_GUARD                     developer int    the wide cull margin's guard band (default 128)
 XG_WIDE_LOG                       developer flag   wide-screen decisions logged
 XG_WIDE_MODES                     developer text   all, none or the kinds that may go wide (kernel, field...)

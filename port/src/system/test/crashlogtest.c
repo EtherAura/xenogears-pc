@@ -7,15 +7,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <process.h>
+#include <sys/utime.h>
 #else
 #include <signal.h>
 #include <sys/resource.h>
 #include <unistd.h>
+#include <utime.h>
 #ifdef __linux__
 #include <sys/prctl.h>
 #endif
@@ -24,6 +27,7 @@
 #include "pc_wide.h"
 #include "system/crashlog.h"
 #include "system/gamestack.h"
+#include "system/runlog.h"
 
 static int checks, failures;
 #include "test/check.h"
@@ -85,6 +89,25 @@ static void sayWhere(const char* name, void (*function)(void)) {
 #endif
 }
 
+/* Each name starts differently and runs past the 100 bytes net.c quotes. Only a lookup error drops the
+ * opening bracket. */
+#define LONG_DOMAIN ".xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" \
+                    ".yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy.example.net"
+static const struct {
+    const char* typed;
+    size_t from;
+    const char* error;
+} quotes[] = {
+    {"plain-lookup" LONG_DOMAIN ":7461", 0, "cannot resolve %.100s\n"},
+    {"[bracket-lookup" LONG_DOMAIN "]:7461", 1, "cannot resolve %.100s\n"},
+    {"missing-port" LONG_DOMAIN, 0, "%.100s: expected host:port or [ipv6]:port\n"},
+    {"plain-port" LONG_DOMAIN ":0", 0, "%.100s: bad port\n"},
+    {"[bracket-port" LONG_DOMAIN "]:x", 0, "%.100s: bad port\n"},
+};
+
+static const char uncopied[] = "xenogears: the game crashed: SIGSEGV\n    before rotation\n";
+static const char secondRun[] = "xenogears log: process 1, started then\nthe second run\n";
+
 static int child(const char* mode, const char* folder) {
 #ifdef _WIN32
     SetErrorMode(SEM_NOGPFAULTERRORBOX | SEM_FAILCRITICALERRORS); /* no box, no debugger */
@@ -95,8 +118,18 @@ static int child(const char* mode, const char* folder) {
     prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
 #endif
 #endif
-    crashLogStart(strcmp(mode, "nofile") == 0 ? NULL : folder, strcmp(mode, "part") == 0 ? "netplay" : "", "the test build, Nowhere");
+    int blocked = strcmp(mode, "blocked") == 0;
+    if (blocked) {
+        /* Give the old log this process's own pid, as if the system had reused it. */
+        runLogOpen(folder, "");
+        runLogRaw(uncopied, sizeof uncopied - 1);
+        runLogClose();
+    }
+    int netplay = strcmp(mode, "part") == 0 || strcmp(mode, "part-end") == 0;
+    crashLogStart(strcmp(mode, "nofile") == 0 ? NULL : folder, netplay ? "netplay" : "", "the test build, Nowhere");
     fprintf(stderr, "crashed before: %d\n", crashLogLastCrashed());
+    fprintf(stderr, "copied: %d\n", crashLogCopied());
+    fprintf(stderr, "newest crash: <%s>\n", crashLogFile());
     sayWhere("crashHere", crashHere);
     sayWhere("callNothing", callNothing);
     if (strcmp(mode, "messages") == 0) {
@@ -146,9 +179,14 @@ static int child(const char* mode, const char* folder) {
         crashLogSay("\nsaid last\n");
         _exit(3);
     }
-    if (strcmp(mode, "pass") == 0) {
+    if (strcmp(mode, "pass") == 0 || blocked) {
         fprintf(stderr, "the first half\n");
         crashLogPass();
+        if (blocked) { /* Even if the obstruction clears, the other half must not start a new run. */
+            char previous[1200];
+            snprintf(previous, sizeof previous, "%s/previous-run.log", folder);
+            if (!SDL_RemovePath(previous)) return 1;
+        }
         crashLogStart(folder, "", "the other half");
         fprintf(stderr, "the second half%s\n", SDL_getenv_unsafe("XG_RUN_LOG_PASS") != NULL ? ", and its variable is left" : "");
         crashHere();
@@ -161,9 +199,37 @@ static int child(const char* mode, const char* folder) {
         if (!SDL_RenamePath(last, previous) || !SDL_SaveFile(last, "the second run\n", 15)) fprintf(stderr, "no rename\n");
         crashHere();
     }
+    int gap = strcmp(mode, "gap") == 0, live = strcmp(mode, "live") == 0;
+    if (strcmp(mode, "overlap") == 0 || gap || live) {
+        char last[1200], previous[1200];
+        snprintf(last, sizeof last, "%s/last-run.log", folder);
+        snprintf(previous, sizeof previous, "%s/previous-run.log", folder);
+        if (live) fprintf(stderr, "%s", uncopied); /* a message that looks like a crash */
+        fprintf(stderr, "the first half\n");
+        CHECK(SDL_RenamePath(last, previous));
+        if (!gap) CHECK(SDL_SaveFile(last, secondRun, sizeof secondRun - 1));
+        crashLogPass();
+        if (!live) { /* the first half, including the exact process line, before resume */
+            char start[1200];
+            snprintf(start, sizeof start, "%s/first-half.log", folder);
+            CHECK(SDL_CopyFile(previous, start));
+        }
+        crashLogStart(folder, "", "the test build, Nowhere");
+        fprintf(stderr, "the second half\n");
+        if (live) return crashLogLastCrashed();
+        crashHere();
+    }
     if (strcmp(mode, "joined") == 0) {
         crashLogHide("pc:7461");
         fputs("cannot resolve pc", stderr);
+        crashHere();
+    }
+    if (strcmp(mode, "quotes") == 0) {
+        for (size_t i = 0; i < SDL_arraysize(quotes); i++) {
+            crashLogSay(""); /* let the Windows pipe finish the previous message before changing the text */
+            crashLogHide(quotes[i].typed);
+            fprintf(stderr, quotes[i].error, quotes[i].typed + quotes[i].from);
+        }
         crashHere();
     }
 #ifndef _WIN32
@@ -209,6 +275,27 @@ static int status;
 
 static void at(char* path, size_t size, const char* name) {
     snprintf(path, size, "%s/%s", folder, name);
+}
+
+/* Give the logs a definite order even on a file system that keeps only whole seconds. */
+static int setTime(const char* name, time_t when) {
+    char path[1200];
+    at(path, sizeof path, name);
+#ifdef _WIN32
+    struct _utimbuf times = {when, when};
+    return _utime(path, &times) == 0;
+#else
+    struct utimbuf times = {when, when};
+    return utime(path, &times) == 0;
+#endif
+}
+
+static int unchanged(const char* path, const char* saved, size_t size) {
+    size_t n = 0;
+    char* now = SDL_LoadFile(path, &n);
+    int same = now != NULL && n == size && memcmp(now, saved, size) == 0;
+    SDL_free(now);
+    return same;
 }
 
 /* A file of the folder in file: 1, or 0 with "" when there is none. */
@@ -358,6 +445,7 @@ int main(int argc, char** argv) {
     EXPECT(status == 3);
     EXPECT(SDL_strncmp(file, "xenogears log: process ", 23) == 0);
     EXPECT(has(file, "\nxenogears: the test build, Nowhere\ncrashed before: 0\n"));
+    EXPECT(has(said, "/last-crash.log>\n")); /* its name, though there is none yet */
     EXPECT(has(said, "/games/disc 1.cue\n") && !has(said, "~"));
     EXPECT(has(file, "\ndisc: ~/games/disc 1.cue\nhome: ~\nstick: /run/media/~/stick/disc 1.cue\nanother: "));
 #ifdef _WIN32
@@ -449,6 +537,33 @@ int main(int argc, char** argv) {
     EXPECT(has(file, "\ncannot resolve *\nxenogears: the game crashed: "));
     EXPECT(crashed(file, BAD_ACCESS, ", on the game's thread", 0, "crashHere"));
     if (failures > before) show("joined");
+
+    /* Both files must keep all five errors in order, even where two read alike without the name. */
+    CHECK(run("quotes"));
+    EXPECT(ACCESS_ENDS);
+    EXPECT(crashed(said, BAD_ACCESS, ", on the game's thread", 0, "crashHere"));
+    for (size_t i = 0; i < SDL_arraysize(quotes); i++) {
+        char original[160];
+        snprintf(original, sizeof original, quotes[i].error, quotes[i].typed + quotes[i].from);
+        EXPECTF(has(said, original), "stderr missing %s", original);
+    }
+    static const char* const logs[] = {"last-run.log", "last-crash.log"};
+    for (size_t i = 0; i < SDL_arraysize(logs); i++) {
+        CHECK(look(logs[i]));
+        EXPECTF(has(file, "\ncannot resolve *\ncannot resolve *\n*: expected host:port or [ipv6]:port\n"
+                          "*: bad port\n*: bad port\n"), "%s", logs[i]);
+        EXPECTF(!has(file, "xxxxxxxx") && !has(file, "yyyyyyyy") && !has(file, "example.net"), "%s", logs[i]);
+        for (size_t k = 0; k < SDL_arraysize(quotes); k++) {
+            const char* host = quotes[k].typed + (quotes[k].typed[0] == '[');
+            char name[32];
+            snprintf(name, sizeof name, "%.*s", (int)strcspn(host, "."), host);
+            EXPECTF(!has(file, name), "%s kept %s", logs[i], name);
+        }
+        EXPECTF(crashed(file, BAD_ACCESS, ", on the game's thread", 0, "crashHere"), "%s", logs[i]);
+#ifdef __linux__
+        EXPECTF(has(file, "crashlogtest (") && has(file, " (BuildId: "), "%s", logs[i]);
+#endif
+    }
 #if defined(__linux__) && defined(__x86_64__)
     before = failures;
     CHECK(run("wild") && look("last-crash.log"));
@@ -489,7 +604,7 @@ int main(int argc, char** argv) {
     before = failures;
     CHECK(run("nofile"));
     EXPECT(has(said, "xenogears: the game crashed: ") && has(said, "xenogears: the end of the crash\n") && ACCESS_ENDS);
-    EXPECT(!has(said, "for a report"));
+    EXPECT(!has(said, "for a report") && has(said, "\nnewest crash: <>\n"));
     EXPECT(look("last-crash.log") && has(file, " (netplay), started "));
     if (failures > before) show("nofile");
 
@@ -500,8 +615,51 @@ int main(int argc, char** argv) {
     EXPECT(status == 0 && has(said, "crashed before: 1\n") && has(said, "the end\n"));
     EXPECT(look("last-crash.log") && has(file, "xenogears: the game crashed: "));
     CHECK(run("end"));
-    EXPECT(has(said, "crashed before: 0\n"));
+    EXPECT(has(said, "crashed before: 0\n") && has(said, "/last-crash.log>\n"));
     if (failures > before) show("end");
+
+    /* At the handoff previous-run.log is still live. Its messages must not prompt recovery. */
+    before = failures;
+    at(path, sizeof path, "last-crash.log");
+    CHECK(SDL_RemovePath(path) && run("live"));
+    EXPECT(status == 0 && !has(said, "the run before this one crashed"));
+    EXPECT(!look("last-crash.log"));
+    EXPECT(look("previous-run.log") && has(file, uncopied) && has(file, "\nthe second half\n"));
+    if (failures > before) show("live");
+
+    /* A second start has moved the first half, with or without a new last-run.log yet. */
+    static const char* const handoffs[] = {"overlap", "gap"};
+    for (size_t i = 0; i < SDL_arraysize(handoffs); i++) {
+        before = failures;
+        at(path, sizeof path, "last-crash.log");
+        if (look("last-crash.log")) CHECK(SDL_RemovePath(path));
+        CHECK(run(handoffs[i]));
+        at(path, sizeof path, "first-half.log");
+        size_t size = 0;
+        char* start = SDL_LoadFile(path, &size);
+        CHECK(start != NULL && SDL_RemovePath(path));
+        EXPECT(strncmp(start, "xenogears log: process ", 23) == 0 && has(start, "\nthe first half\n"));
+        at(path, sizeof path, "last-run.log");
+        if (strcmp(handoffs[i], "gap") == 0) EXPECT(!look("last-run.log"));
+        else EXPECT(unchanged(path, secondRun, sizeof secondRun - 1));
+        EXPECT(ACCESS_ENDS && has(said, "/last-crash.log: this run's messages, for a report\n"));
+        EXPECT(look("last-crash.log") && crashed(file, BAD_ACCESS, ", on the game's thread", 0, "crashHere"));
+        EXPECT(strncmp(file, start, size) == 0);
+        SDL_free(start);
+        EXPECT(has(file, "\nthe first half\nxenogears: the test build, Nowhere\nthe second half\n"));
+        EXPECT(!has(file, "process 1, started then") && !has(file, "the second run"));
+        const char* crash = strstr(file, "xenogears: the game crashed: ");
+        const char* end = strstr(file, "xenogears: the end of the crash\n");
+        EXPECT(crash != NULL && !has(crash + 1, "xenogears: the game crashed: "));
+        EXPECT(end != NULL && strcmp(end, "xenogears: the end of the crash\n") == 0);
+        at(path, sizeof path, "previous-run.log");
+        EXPECT(unchanged(path, file, strlen(file)));
+        /* Neither name belongs to the parent. */
+        runLogResume(folder, "");
+        EXPECT(!runLogIsOpen());
+        runLogClose();
+        if (failures > before) show(handoffs[i]);
+    }
 
     /* a second game started meanwhile has taken last-run.log: the file for a report is still this run's */
     before = failures;
@@ -511,13 +669,32 @@ int main(int argc, char** argv) {
     EXPECT(look("last-run.log") && strcmp(file, "the second run\n") == 0);
     if (failures > before) show("beside");
 
-    /* a handler that did not come to its end: the next start makes the file for a report */
+    /* No file for either half when rotation fails, even with a reused pid. The next start recovers the crash. */
+    before = failures;
+    at(path, sizeof path, "last-run.log");
+    CHECK(SDL_RemovePath(path));
+    at(path, sizeof path, "previous-run.log");
+    CHECK(SDL_RemovePath(path) && SDL_CreateDirectory(path));
+    CHECK(run("blocked") && look("last-run.log"));
+    EXPECT(ACCESS_ENDS && has(said, "the first half\n") && has(said, "the second half\n") && !has(said, "for a report"));
+    const char* first = strchr(file, '\n');
+    EXPECT(first != NULL && strcmp(first + 1, uncopied) == 0);
+    if (failures > before) show("blocked");
+    time_t copied = time(NULL), earlier = copied - 120, later = copied - 60;
+    CHECK(setTime("last-crash.log", earlier) && setTime("last-run.log", later));
+    CHECK(run("end"));
+    EXPECT(has(said, "crashed before: 1\n") && look("last-crash.log") && has(file, uncopied));
+    EXPECT(has(said, "copied: 1\n") && has(said, "/last-crash.log\n"));
+
+    /* A handler cut short: the next start makes the copy even when the two file times are equal. */
     before = failures;
     at(path, sizeof path, "last-run.log");
     static const char cut[] = "xenogears log: process 1, started then\nxenogears: the game crashed: SIGSEGV\n    half a";
     CHECK(SDL_SaveFile(path, cut, sizeof cut - 1));
+    CHECK(setTime("last-crash.log", later) && setTime("last-run.log", later));
     CHECK(run("end"));
     EXPECT(has(said, "crashed before: 1\n") && look("last-crash.log") && has(file, "    half a"));
+    EXPECT(has(said, "copied: 1\n") && has(said, "/last-crash.log\n"));
     if (failures > before) show("a crash cut short");
 
     /* last-crash.log cannot be written (a folder has its name): the crash does not name it for a report, the next
@@ -534,8 +711,9 @@ int main(int argc, char** argv) {
     before = failures;
     CHECK(run("end"));
     EXPECT(has(said, "crashed before: 1\n"));
+    EXPECT(has(said, "copied: 0\n"));
     const char* named = strstr(said, "xenogears: the run before this one crashed: ");
-    EXPECT(named != NULL && has(named, "/previous-run.log\n") && !has(named, "last-crash.log"));
+    EXPECT(named != NULL && has(named, "/previous-run.log\n") && has(named, "/previous-run.log>\n") && !has(named, "last-crash.log"));
     EXPECT(strays() == 0);
     if (failures > before) show("no copy, the next start");
 
@@ -543,9 +721,58 @@ int main(int argc, char** argv) {
     before = failures;
     CHECK(run("crash") && SDL_RemovePath(path) && run("end"));
     EXPECT(has(said, "crashed before: 1\n") && has(said, "/last-crash.log\n"));
+    EXPECT(has(said, "copied: 1\n"));
     EXPECT(look("last-crash.log") && crashed(file, BAD_ACCESS, ", on the game's thread", 0, "crashHere"));
     EXPECT(strays() == 0);
     if (failures > before) show("the copy made later");
+
+    /* Netplay could not make its copy. By its next start the main process has left a newer crash. */
+    before = failures;
+    CHECK(SDL_RemovePath(path) && SDL_CreateDirectory(path));
+    CHECK(run("part") && ACCESS_ENDS && look("last-run-netplay.log"));
+    EXPECT(has(file, " (netplay), started ") && has(file, "xenogears: last-crash.log could not be written\n"));
+    CHECK(SDL_RemovePath(path) && run("crash") && ACCESS_ENDS);
+    CHECK(setTime("last-run-netplay.log", earlier) && setTime("last-run.log", later) && setTime("last-crash.log", copied));
+    size_t bytes = 0;
+    char* saved = SDL_LoadFile(path, &bytes);
+    CHECK(saved != NULL && !has(saved, " (netplay), started ") && has(saved, BAD_ACCESS));
+    CHECK(run("part-end") && status == 0);
+    EXPECT(has(said, "crashed before: 1\ncopied: 0\n"));
+    EXPECT(has(said, "/previous-run-netplay.log\n") && !has(said, "/last-crash.log\n"));
+    EXPECT(unchanged(path, saved, bytes) && strays() == 0);
+    if (failures > before) look("last-crash.log"), show("netplay after a newer crash");
+    CHECK(run("end") && status == 0);
+    EXPECT(has(said, "crashed before: 1\ncopied: 1\n") && has(said, "/last-crash.log\n"));
+    EXPECT(unchanged(path, saved, bytes));
+    SDL_free(saved);
+
+    /* Both made a copy, netplay last. The main process must name its own previous log. */
+    before = failures;
+    CHECK(run("crash") && ACCESS_ENDS && look("last-crash.log"));
+    EXPECT(has(said, "/last-crash.log: this run's messages, for a report\n"));
+    EXPECT(!has(file, " (netplay), started ") && has(file, BAD_ACCESS));
+    CHECK(run("part") && ACCESS_ENDS);
+    CHECK(setTime("last-run.log", earlier) && setTime("last-run-netplay.log", later) && setTime("last-crash.log", copied));
+    saved = SDL_LoadFile(path, &bytes);
+    CHECK(saved != NULL && has(saved, " (netplay), started ") && has(saved, BAD_ACCESS));
+    CHECK(run("end") && status == 0);
+    EXPECT(has(said, "crashed before: 1\ncopied: 0\n"));
+    EXPECT(has(said, "/previous-run.log\n") && !has(said, "/last-crash.log\n"));
+    EXPECT(unchanged(path, saved, bytes) && strays() == 0);
+    if (failures > before) look("last-crash.log"), show("main after a newer netplay crash");
+
+    /* A directory blocks the temporary file during recovery. The older report stays whole. */
+    before = failures;
+    char retry[1200];
+    at(retry, sizeof retry, "last-run.log");
+    CHECK(SDL_SaveFile(retry, cut, sizeof cut - 1));
+    CHECK(setTime("last-crash.log", earlier) && setTime("last-run.log", later));
+    at(retry, sizeof retry, "last-crash.log.tmp");
+    CHECK(SDL_CreateDirectory(retry) && run("end") && status == 0);
+    EXPECT(has(said, "crashed before: 1\ncopied: 0\n") && has(said, "/previous-run.log\n"));
+    EXPECT(unchanged(path, saved, bytes) && strays() == 0);
+    SDL_free(saved);
+    if (failures > before) look("last-crash.log"), show("failed recovery");
 
 #ifndef _WIN32
     /* no room for the whole copy: the older crash's file stays as it was */

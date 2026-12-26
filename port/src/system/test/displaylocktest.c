@@ -12,8 +12,12 @@ static int checks;
 static double period;         /* the game's vblank period */
 static double clockRate = 1;  /* the last rate asked for; the clock starts at 1 */
 static int rateCalls;
+static int stepped;
+static int online;
 
 double hwVSyncPeriod(void) { return period; }
+int hwSteppedClock(void) { return stepped; }
+int netplayActive(void) { return online; }
 void hwSetClockRate(double rate) {
     clockRate = rate;
     rateCalls++;
@@ -121,6 +125,82 @@ int main(void) {
     CHECK(state(1, 60 / 59.94, 9));
     vblanks(1);
     CHECK(state(0, 1, 10));
+
+    /* Live status (displayLockStatus) for 240-line NTSC (~59.826 Hz):
+     * 60.00, 59.94, 59.83 and 144 Hz at tolerance 0.05 and 0.20, plus off,
+     * unknown refresh, stepped clock, online session and the 0.4% rate cap. */
+    period = 1.0 / 59.826;
+    DisplayLockStatus st;
+
+    settingsPin("display_lock", "0");
+    setEnv("XG_DISPLAY_HZ", "60");
+    displayLockStatus(&st);
+    CHECK(st.state == DISPLAY_LOCK_OFF);
+
+    settingsPin("display_lock", "1");
+    settingsPin("display_lock_tolerance", "0.05");
+
+    /* 60.00 Hz: 0.174 Hz away -> not locked at 0.05 (needs 0.20), locked at 0.20. */
+    setEnv("XG_DISPLAY_HZ", "60.00");
+    displayLockStatus(&st);
+    CHECK(st.state == DISPLAY_LOCK_TOO_FAR && fabs(st.displayHz - 60.00) < 1e-9 &&
+          fabs(st.diffHz - 0.174) < 1e-6 && fabs(st.neededTolerance - 0.20) < 1e-9);
+    settingsPin("display_lock_tolerance", "0.20");
+    displayLockStatus(&st);
+    CHECK(st.state == DISPLAY_LOCK_LOCKED && fabs(st.displayHz - 60.00) < 1e-9 &&
+          fabs(st.rate - 60.00 / 59.826) < 1e-12);
+
+    /* 59.94 Hz: 0.114 Hz away -> not locked at 0.05 (needs 0.15), locked at 0.20. */
+    setEnv("XG_DISPLAY_HZ", "59.94");
+    settingsPin("display_lock_tolerance", "0.05");
+    displayLockStatus(&st);
+    CHECK(st.state == DISPLAY_LOCK_TOO_FAR && fabs(st.displayHz - 59.94) < 1e-9 &&
+          fabs(st.diffHz - 0.114) < 1e-6 && fabs(st.neededTolerance - 0.15) < 1e-9);
+    settingsPin("display_lock_tolerance", "0.20");
+    displayLockStatus(&st);
+    CHECK(st.state == DISPLAY_LOCK_LOCKED && fabs(st.displayHz - 59.94) < 1e-9);
+
+    /* 59.83 Hz: 0.004 Hz away -> locked at both 0.05 and 0.20. */
+    setEnv("XG_DISPLAY_HZ", "59.83");
+    settingsPin("display_lock_tolerance", "0.05");
+    displayLockStatus(&st);
+    CHECK(st.state == DISPLAY_LOCK_LOCKED && fabs(st.displayHz - 59.83) < 1e-9);
+    settingsPin("display_lock_tolerance", "0.20");
+    displayLockStatus(&st);
+    CHECK(st.state == DISPLAY_LOCK_LOCKED && fabs(st.displayHz - 59.83) < 1e-9);
+
+    /* 144 Hz: too far to lock at any offered tolerance (0.05 or 0.20). */
+    setEnv("XG_DISPLAY_HZ", "144");
+    settingsPin("display_lock_tolerance", "0.05");
+    displayLockStatus(&st);
+    CHECK(st.state == DISPLAY_LOCK_TOO_FAR && fabs(st.displayHz - 144.0) < 1e-9 &&
+          fabs(st.diffHz - (144.0 - 59.826)) < 1e-6 && st.neededTolerance == 0.0);
+    settingsPin("display_lock_tolerance", "0.20");
+    displayLockStatus(&st);
+    CHECK(st.state == DISPLAY_LOCK_TOO_FAR && st.neededTolerance == 0.0);
+
+    /* Within 0.24 Hz difference but past the 0.4% rate cap (0.2393 Hz at 59.826): no tolerance works. */
+    setEnv("XG_DISPLAY_HZ", "60.066");
+    displayLockStatus(&st);
+    CHECK(st.state == DISPLAY_LOCK_TOO_FAR && st.neededTolerance == 0.0);
+
+    /* Refresh rate unknown: DISPLAY_LOCK_UNKNOWN. */
+    setEnv("XG_DISPLAY_HZ", NULL);
+    displayLockStatus(&st);
+    CHECK(st.state == DISPLAY_LOCK_UNKNOWN);
+
+    /* Stepped clock and online session stand aside even when display Hz would match. */
+    setEnv("XG_DISPLAY_HZ", "59.83");
+    stepped = 1;
+    displayLockStatus(&st);
+    CHECK(st.state == DISPLAY_LOCK_STEPPED);
+    online = 1;
+    displayLockStatus(&st);
+    CHECK(st.state == DISPLAY_LOCK_ONLINE);
+    online = 0;
+    stepped = 0;
+    displayLockStatus(&st);
+    CHECK(st.state == DISPLAY_LOCK_LOCKED);
 
     printf("display lock: %d checks passed\n", checks);
     return 0;

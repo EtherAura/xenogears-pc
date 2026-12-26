@@ -30,9 +30,15 @@ double hwNow(void) {
     return 0.0;
 }
 
-/* The test clock never ticks. MinGW cannot resolve the weak fallback in texture.c from other objects. */
+/* Only a test can advance the clock or start a photo. */
+uint32_t testVblank;
+int testPhoto;
+int pcPhotoDrawing(void) { return testPhoto; }
+int photoActive(void) { return testPhoto; }
+
+/* MinGW cannot resolve the weak fallback in texture.c from other objects. */
 uint32_t hwVSyncCount(void) {
-    return 0;
+    return testVblank;
 }
 
 void hwScheduleAt(double at, HwEvent fn, void* arg) {
@@ -78,6 +84,9 @@ int diagnosticsOverlayText(char* out, int size) {
     (void)size;
     return 0;
 }
+
+/* No start of the game either (system/startnotes.h). */
+void startNotesPicture(void) {}
 
 #ifdef __ANDROID__
 #include <dirent.h>

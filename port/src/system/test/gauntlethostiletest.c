@@ -17,6 +17,7 @@ static const char* caseName = "fuzz";
 #include "test/check.h"
 
 static uint32_t vsync = 100;
+int pcPhotoDrawing(void) { return 0; }
 uint32_t hwVSyncCount(void) { return vsync; }
 const char* settingsPath(void) { return "settings.ini"; }
 const char* settingsGet(const char* key) { (void)key; return NULL; }

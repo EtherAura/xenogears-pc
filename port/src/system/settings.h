@@ -20,7 +20,7 @@
  *   XG_SETTINGS=file another settings file; XG_SETTINGS=none reads and writes
  *                    none (every key at its default unless overridden).
  *
- * The file is read on first use and written by settingsSave() (the display
+ * The file is loaded on first use and saved by settingsSave() (the display
  * hotkeys call it). What changed since (the window's size and position) is
  * written at a quit, before the GPU's shutdown (quit.c shutdownAll), and
  * again at exit if something is still unsaved.
@@ -40,6 +40,10 @@ int settingsBool(const char* key, int def);
 /* Change a key for this run and for the file's next write. */
 void settingsSet(const char* key, const char* value);
 void settingsSetInt(const char* key, int value);
+/* Store a chosen path (including "") as with settingsSet. Return 0 without
+ * changes if the reader would split or trim it, or the key is pinned.
+ * A NULL key checks the text alone, before any other changes are made. */
+int settingsSetPath(const char* key, const char* path);
 /* Remove a key from this run and the file (its default applies again; an
  * XG_<KEY> override no longer does). */
 void settingsUnset(const char* key);
@@ -53,6 +57,10 @@ int settingsPinned(const char* key);
 /* Every pin let go (a session's end): each key reads as before it again. */
 void settingsUnpinAll(void);
 
+/* The file's keys, each with its value there: not an override's or a pin's. (Of a key that is in it twice the last
+ * counts: it comes last.) */
+void settingsEach(void (*each)(void* user, const char* key, const char* value), void* user);
+
 /* Changes with every settingsSet and settingsPin (not with the environment,
  * which is read as it is): a module that keeps a value it reads on a hot path
  * reads it again when this differs (speedup.c). */
@@ -61,13 +69,21 @@ unsigned settingsRevision(void);
 /* One comment line written above a key when it is first added to the file. */
 void settingsDescribe(const char* key, const char* comment);
 
-/* Write the file now if a key changed since it was read or last written.
- * Returns 0 when it could not be written. A file that is there but could not
- * be read (no permission, a disk error) is left as it is for the whole run,
- * at exit too: this returns 0 each time, changed keys hold in memory only,
- * and settingsPath still names the file. So is one that settingsReplaced
- * says was replaced, from then on. */
+/* Save changes since the first read or last successful save. Other keys keep
+ * their current values on disk, including another window's changes. Numbered
+ * shader presets and the text image library each save as a whole list. The
+ * running game's values stay as they were. A missing file gets all of them.
+ * Returns 1 on success (also with nothing to save), 0 on failure. A read or
+ * write failure at save time leaves changes pending for the next attempt.
+ * A file unreadable on first use, or one reported by settingsReplaced, is
+ * left alone for the rest of the run, even at exit. settingsPath still names it. */
 int settingsSave(void);
+/* 1 when a save attempt could not be written (and no later save succeeded);
+ * 0 with XG_SETTINGS=none or after settingsReplaced/settingsAbandon. */
+int settingsSaveFailed(void);
+/* 1 when the file existed at startup but could not be read (saves stay off
+ * for the whole run so the player's file is not replaced). */
+int settingsUnreadable(void);
 /* The save folder's settings.ini was replaced from outside (a restored backup,
  * system/backup.c), and this run still holds the settings of the old one: it
  * is not written again in this run, so the next start reads the new one.
@@ -80,11 +96,15 @@ void settingsAbandon(void);
 
 /* The file's path, or NULL with XG_SETTINGS=none or no pref path. */
 const char* settingsPath(void);
+/* 1 when the file was not there, or held no key but those a start writes by
+ * itself (system/startnotes.h; main.c setup_request_seen), as this run read it:
+ * a new player. 0 also where none is kept, or it could not be read. */
+int settingsFirstRun(void);
 
 /*
  * The folder the game writes its own files in: settings.ini, the memory
  * cards, save states, caches, update downloads (the "save folder"; the menu's
- * System > Advanced > Save folder shows it). Every module asks here, never
+ * Memory cards > Save folder shows it). Every module asks here, never
  * SDL_GetPrefPath, so a portable copy keeps nothing anywhere else:
  *
  *   XG_DATA_DIR=folder  that folder

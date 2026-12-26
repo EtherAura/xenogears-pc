@@ -157,6 +157,11 @@ const char* textureCelStatus(void) {
     }
     return status;
 }
+int textureCelCount(int scale) {
+    load();int n=0;
+    for(int i=0;i<count;i++)n+=scale==0 || sprites[i].scale==scale;
+    return n;
+}
 void textureCelSetRoot(const char* s) {
     load();if(!s || strlen(s)>=sizeof(root))return;
     memmove(root,s,strlen(s)+1);settingsSet("ui_packs",root);settingsSave();textureCelReload();

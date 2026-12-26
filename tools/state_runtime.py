@@ -128,6 +128,33 @@ def guest_state_key(env: dict, destination: str) -> tuple[dict, Path | None]:
     return {**env, "XG_STATE_KEY": destination}, source
 
 
+def guest_devices_file(key: Path | None) -> Path | None:
+    """Return the sibling MAC-authenticated devices file beside state.key when present."""
+    if key is None:
+        return None
+    devices = key.with_name("devices")
+    return devices if devices.is_file() else None
+
+
+@contextmanager
+def target_session(target: str, config: dict):
+    """Run optional per-target start/stop lifecycle commands so only one guest or emulator runs at a time."""
+    start_cmd = config.get("start")
+    stop_cmd = config.get("stop")
+    if start_cmd:
+        proc = subprocess.run(start_cmd, capture_output=True, text=True,
+                              timeout=int(config.get("start_timeout", 600)), check=False)
+        if proc.returncode:
+            detail = (proc.stderr or proc.stdout).strip()[-600:]
+            raise cs.CorpusError(f"{target}: start command failed ({proc.returncode}): {detail}")
+    try:
+        yield
+    finally:
+        if stop_cmd:
+            subprocess.run(stop_cmd, capture_output=True, text=True,
+                           timeout=int(config.get("stop_timeout", 180)), check=False)
+
+
 class Windows:
     """Run the unmodified Windows ZIP in a Windows x64 guest over OpenSSH."""
 
@@ -209,6 +236,9 @@ Expand-Archive -Force -LiteralPath {self.literal(archive)} -DestinationPath {sel
                         archive.add(path, arcname=name)
                     if key is not None:
                         archive.add(key, arcname="state.key")
+                        devices = guest_devices_file(key)
+                        if devices is not None:
+                            archive.add(devices, arcname="devices")
                 self.transfer(str(inputs), self.remote(job / "inputs.tar"))
                 result = self.powershell(f"""
 Set-Location -LiteralPath {self.literal(job)}
@@ -286,6 +316,10 @@ class FreeBSD:
             if key is not None:
                 self.ssh("sh", "-c", 'cat > "$1"', "sh", env["XG_STATE_KEY"], data=key.read_bytes())
                 self.ssh("chmod", "600", env["XG_STATE_KEY"])
+                devices = guest_devices_file(key)
+                if devices is not None:
+                    self.ssh("sh", "-c", 'cat > "$1"', "sh", str(job / "devices"), data=devices.read_bytes())
+                    self.ssh("chmod", "600", str(job / "devices"))
             disc2 = Path(env["XG_DISC2"])
             options = {**env, "XG_HEADLESS": "1", "XG_CLOCK": "step", "XG_SETTINGS": "none",
                        "XG_QUIT_AT": str(quit_at), "XG_CARD_DIR": str(job / "cards"), "SDL_AUDIO_DRIVER": "dummy",
@@ -318,6 +352,7 @@ class Android:
         self.command = [str(Path(config.get("adb", default_adb)).expanduser()),
                         "-s", config["serial"]]
         self.timeout = int(config.get("timeout", 900))
+        self.picker_gone = float(config["picker_gone"]) if "picker_gone" in config else None
         self.installed: Path | None = None
         self.discs: set[Path] = set()
         self.root = f"/data/user/0/{ANDROID_PACKAGE}/files/xg-state-gate"
@@ -350,7 +385,13 @@ class Android:
         if self.installed == apk:
             return
         self.shell("am", "force-stop", ANDROID_PACKAGE)
-        self.adb("install", "--no-incremental", "--abi", self.abi, "-r", "-d", str(apk), timeout=300)
+        try:
+            self.adb("install", "--no-incremental", "--abi", self.abi, "-r", "-d", str(apk), timeout=300)
+        except cs.CorpusError as error:
+            if "INSTALL_FAILED_UPDATE_INCOMPATIBLE" not in str(error):
+                raise
+            self.adb("uninstall", ANDROID_PACKAGE, check=False)
+            self.adb("install", "--no-incremental", "--abi", self.abi, "-r", "-d", str(apk), timeout=300)
         details = self.shell("dumpsys", "package", ANDROID_PACKAGE)
         abi = re.search(r"(?m)^\s*primaryCpuAbi=(\S+)", details)
         uid = re.search(r"(?m)^\s*(?:userId|appId)=(\d+)", details)
@@ -370,13 +411,24 @@ class Android:
         """The app started as the launcher starts it, with no extras (a release build takes none but region:
         the run's options are xenogears.env's), and the system's folder picker it opens at each start (no disc
         folder is ever chosen on this device) closed with Back, so that the game starts."""
-        launched = self.shell("am", "start", "-W", "-n", ANDROID_ACTIVITY)
-        if "Status: ok" not in launched:
-            raise cs.CorpusError(f"{self.command[-1]}: Android did not launch: {launched.strip()}")
-        _, problems = asc.close_picker(self.top, self.back, ANDROID_PACKAGE)
-        # Not in front because the game has already ended (a short case) is for finish to judge, not a setup fault.
-        if problems and self.shell("pidof", ANDROID_PACKAGE, check=False).strip():
-            raise cs.CorpusError(f"{self.command[-1]}: {'; '.join(problems)}")
+        picker_gone = getattr(self, "picker_gone", None)
+        kw = {"gone": picker_gone, "timeout": max(6.0, picker_gone + 2.0)} if picker_gone is not None else {}
+        for attempt in (1, 2):
+            self._last_pid = ""
+            launched = self.shell("am", "start", "-W", "-n", ANDROID_ACTIVITY)
+            if "Status: ok" not in launched and "Status: timeout" not in launched:
+                raise cs.CorpusError(f"{self.command[-1]}: Android did not launch: {launched.strip()}")
+            started = self.shell("pidof", ANDROID_PACKAGE, check=False).strip().split()
+            if started and started[0].isdecimal():
+                self._last_pid = started[0]
+            _, problems = asc.close_picker(self.top, self.back, ANDROID_PACKAGE, **kw)
+            # Not in front because the game has already ended (a short case) is for finish to judge, not a setup fault.
+            if not problems or not self.shell("pidof", ANDROID_PACKAGE, check=False).strip():
+                return
+            if attempt == 2:
+                raise cs.CorpusError(f"{self.command[-1]}: {'; '.join(problems)}")
+            self.shell("am", "force-stop", ANDROID_PACKAGE, check=False)
+            time.sleep(2)
 
     def files_owner(self) -> str | None:
         """UID:GID of the app's own files folder (ANDROID_FILES), None while it does not exist."""
@@ -451,6 +503,10 @@ class Android:
                 if key is not None:
                     self.adb("push", str(key), env["XG_STATE_KEY"])
                     self.shell("chmod", "600", env["XG_STATE_KEY"])
+                    devices = guest_devices_file(key)
+                    if devices is not None:
+                        self.adb("push", str(devices), f"{raw}/devices")
+                        self.shell("chmod", "600", f"{raw}/devices")
                 self.prepare_guest_files()
                 options = {**env, "XG_ENGINE": engine, "XG_REGION": region, "XG_HEADLESS": "1", "XG_CLOCK": "step",
                            "XG_SETTINGS": "none", "XG_QUIT_AT": str(quit_at), "XG_BIOS": "none",
@@ -460,6 +516,7 @@ class Android:
                            "XG_DISC2": self.disc(Path(env["XG_DISC2"]))}
                 self.write_env(options, Path(temporary))
                 self.shell("am", "force-stop", ANDROID_PACKAGE)
+                self.adb("logcat", "-c", check=False)
                 self.launch()
                 pid, log = self.finish()
                 (out / "port.log").write_text(log)
@@ -493,17 +550,24 @@ class Android:
 
     def finish(self) -> tuple[str, str]:
         deadline = time.monotonic() + self.timeout
-        pid = ""
+        pid = getattr(self, "_last_pid", "")
         log = ""
         while time.monotonic() < deadline:
-            active = self.shell("pidof", ANDROID_PACKAGE, check=False).strip()
-            if active.isdecimal() and not pid:
-                pid = active
+            active = self.shell("pidof", ANDROID_PACKAGE, check=False).strip().split()
+            active_pid = active[0] if active and active[0].isdecimal() else ""
+            if active_pid and not pid:
+                pid = active_pid
+            if not pid and not active_pid:
+                # A fast run can finish before pidof is polled; recover its PID from logcat since logcat -c.
+                brief = self.adb("logcat", "-d", "-v", "brief", "-s", "xenogears:V", check=False)
+                pids = re.findall(r"xenogears\(\s*(\d+)\):", brief)
+                if pids:
+                    pid = pids[-1]
             if pid:
                 log = self.adb("logcat", "-d", "--pid", pid, "-v", "raw", "-s", "xenogears:V")
                 if "loader: the game returned " in log or unread_options(log):
                     return pid, log
-                if active != pid:
+                if active_pid != pid:
                     # The library can exit before the final buffered log
                     # messages are visible to the logcat reader.
                     time.sleep(0.5)

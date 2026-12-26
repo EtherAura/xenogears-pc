@@ -2,16 +2,79 @@
 #include <SDL3/SDL.h>
 
 #include "gpu/secondwindow.h"
+#include "main/game_state.h"
 #include "system/secondscreen.h"
 #include "system/settings.h"
 #include "test/env.h"
+#include "ui/secondpanel.h"
 
-static int checks;
+static int checks, failures;
 #define CHECK_DETAIL SDL_GetError()
 #include "test/check.h"
 
 static SDL_Window* game;
 SDL_Window* presentWindow(void) { return game; }
+
+/* For the fullscreen checks, give the game a synthetic display so SDL's
+ * real dummy display is the other one. */
+static SDL_DisplayID gameDisplay;
+static SDL_DisplayID* testDisplays(int* count) {
+    if (!gameDisplay) return SDL_GetDisplays(count);
+    SDL_DisplayID* ids = SDL_calloc(3, sizeof(*ids));
+    if (ids) {
+        ids[0] = gameDisplay;
+        ids[1] = SDL_GetPrimaryDisplay();
+    }
+    if (count) *count = ids ? 2 : 0;
+    return ids;
+}
+
+static SDL_DisplayID testDisplayForWindow(SDL_Window* w) {
+    return gameDisplay && w == game ? gameDisplay : SDL_GetDisplayForWindow(w);
+}
+
+static enum { REFUSE_FULLSCREEN, REFUSE_POSITION } refuse;
+static SDL_Window* positioned;
+static int fullscreenRequests;
+
+static bool testPosition(SDL_Window* w, int x, int y) {
+    int center = SDL_WINDOWPOS_CENTERED_DISPLAY(SDL_GetPrimaryDisplay());
+    EXPECT(w != game && (SDL_GetWindowFlags(w) & SDL_WINDOW_HIDDEN));
+    EXPECT(x == center && y == center);
+    positioned = w;
+    /* Let SDL record the display even when the backend refuses the move. */
+    return SDL_SetWindowPosition(w, x, y) && refuse != REFUSE_POSITION;
+}
+
+static bool testFullscreen(SDL_Window* w, bool on) {
+    EXPECT(on && w == positioned && (SDL_GetWindowFlags(w) & SDL_WINDOW_HIDDEN));
+    positioned = NULL;
+    fullscreenRequests++;
+    return refuse != REFUSE_FULLSCREEN && SDL_SetWindowFullscreen(w, on);
+}
+
+#define SDL_GetDisplays testDisplays
+#define SDL_GetDisplayForWindow testDisplayForWindow
+#define SDL_SetWindowPosition testPosition
+#define SDL_SetWindowFullscreen testFullscreen
+#include "../secondwindow.c"
+#undef SDL_SetWindowFullscreen
+#undef SDL_SetWindowPosition
+#undef SDL_GetDisplayForWindow
+#undef SDL_GetDisplays
+
+/* No disc or game. drawing() supplies the pictures for readback. */
+GameState gameState;
+u8 g_playTimeHours, g_playTimeMinutes, g_playTimeSeconds;
+int cdDiscSectorCount(void) { return 0; }
+int pcArenaGameLoaded(void) { return 0; }
+int l10nSerial(void) { return 0; }
+void secondPanelLoad(void) {}
+int secondPanelReady(void) { return 0; }
+void secondPanelDraw(uint32_t* rgba, int scale, const SecondPanelValues* values) {
+    (void)values;
+    SDL_memset(rgba, 0, SECOND_PANEL_WIDTH * SECOND_PANEL_HEIGHT * scale * scale * sizeof(*rgba));
+}
 
 static int windows(int count, SDL_Window** other) {
     int n;
@@ -27,15 +90,51 @@ static int windows(int count, SDL_Window** other) {
     return 0;
 }
 
+static int fullscreen(void) {
+    SDL_DisplayID target = SDL_GetPrimaryDisplay();
+    CHECK(target);
+    gameDisplay = target + 1;
+    refuse = REFUSE_FULLSCREEN;
+    secondScreenSetMode(SECOND_SCREEN_FULLSCREEN);
+    secondScreenAfterEvents();
+    CHECK(fullscreenRequests == 1 && !secondScreenOpen() && windows(1, NULL) == 0);
+    CHECK(secondScreenMode() == SECOND_SCREEN_FULLSCREEN);
+
+    /* No retry until the next change. This time only positioning fails. */
+    refuse = REFUSE_POSITION;
+    secondScreenVBlank();
+    CHECK(fullscreenRequests == 1 && !secondScreenOpen());
+    SDL_Event added = {.type = SDL_EVENT_DISPLAY_ADDED};
+    CHECK(!secondWindowEvent(&added));
+    secondScreenAfterEvents();
+    SDL_Window* other;
+    CHECK(secondScreenOpen() && windows(2, &other) == 0);
+    CHECK(fullscreenRequests == 2 && SDL_GetDisplayForWindow(other) == target);
+    CHECK((SDL_GetWindowFlags(other) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_HIDDEN)) == SDL_WINDOW_FULLSCREEN);
+    CHECK(!(SDL_GetWindowFlags(game) & SDL_WINDOW_FULLSCREEN));
+    secondScreenSetMode(SECOND_SCREEN_OFF);
+    secondScreenAfterEvents();
+    CHECK(!secondScreenOpen() && windows(1, NULL) == 0);
+    gameDisplay = 0;
+    return 0;
+}
+
 /* Run for the game alone, then for each window with both open. CLOSE is
  * checked separately because it changes the window count or the event. */
 static int events(SDL_WindowID id, int other) {
+    SDL_Event displays[] = {{.type = SDL_EVENT_DISPLAY_ADDED}, {.type = SDL_EVENT_DISPLAY_REMOVED}};
+    for (int i = 0; i < (int)SDL_arraysize(displays); i++) {
+        Uint32 type = displays[i].type;
+        CHECK(!secondWindowEvent(&displays[i]) && displays[i].type == type);
+        CHECK(secondWindowTakeDisplayChange() && !secondWindowTakeDisplayChange());
+    }
     for (Uint32 type = SDL_EVENT_WINDOW_FIRST; type <= SDL_EVENT_WINDOW_LAST; type++) {
         if (type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) continue;
         SDL_Event e = {.window = {.type = type, .windowID = id}};
         int focus = type == SDL_EVENT_WINDOW_FOCUS_GAINED || type == SDL_EVENT_WINDOW_FOCUS_LOST;
         CHECK(secondWindowEvent(&e) == (other && !focus));
         CHECK(e.type == type);
+        CHECK(secondWindowTakeDisplayChange() == (!other && type == SDL_EVENT_WINDOW_DISPLAY_CHANGED));
     }
     SDL_Event pointer[] = {
         {.motion = {.type = SDL_EVENT_MOUSE_MOTION, .windowID = id}},
@@ -168,15 +267,38 @@ int main(int argc, char** argv) {
     close.window.windowID = SDL_GetWindowID(other);
     CHECK(secondWindowEvent(&close));
     CHECK(!secondScreenOpen() && !SDL_strcmp(settingsGet("second_screen"), "off"));
+    CHECK(secondScreenMode() == SECOND_SCREEN_OFF);
     char* saved = SDL_LoadFile(argv[1], NULL);
     CHECK(saved && SDL_strstr(saved, "# second_screen:") && SDL_strstr(saved, "second_screen=off"));
+    CHECK(SDL_strstr(saved, "fullscreen"));
     SDL_free(saved);
     secondScreenVBlank();
     CHECK(windows(1, NULL) == 0);
+
+    /* The dummy driver has only the game's display. Switch in both
+     * directions, checking SDL's window list after each choice. */
+    secondScreenSetMode(SECOND_SCREEN_WINDOW);
+    secondScreenAfterEvents();
+    CHECK(secondScreenOpen() && windows(2, &other) == 0);
+    secondScreenSetMode(SECOND_SCREEN_FULLSCREEN);
+    secondScreenAfterEvents();
+    CHECK(!secondScreenOpen() && windows(1, NULL) == 0);
+    CHECK(secondScreenMissingDisplay() && secondScreenMode() == SECOND_SCREEN_FULLSCREEN);
+    CHECK(!(SDL_GetWindowFlags(game) & SDL_WINDOW_FULLSCREEN));
+    CHECK(events(id, 0) == 0);
+    secondScreenSetMode(SECOND_SCREEN_WINDOW);
+    secondScreenVBlank();
+    CHECK(secondScreenOpen() && windows(2, &other) == 0);
+    CHECK(!(SDL_GetWindowFlags(other) & SDL_WINDOW_FULLSCREEN));
+    secondScreenSetMode(SECOND_SCREEN_OFF);
+    secondScreenVBlank();
+    CHECK(!secondScreenOpen() && windows(1, NULL) == 0);
+    CHECK(fullscreen() == 0);
+
     settingsSet("second_screen", "window");
     secondScreenVBlank();
     CHECK(secondScreenOpen() && windows(2, &other) == 0);
-    CHECK(secondWindowOpen() && windows(2, &other) == 0); /* open twice, one second window */
+    CHECK(secondWindowOpen(0) && windows(2, &other) == 0); /* open twice, one second window */
     secondWindowClose();
     CHECK(windows(1, NULL) == 0);
     CHECK(!SDL_strcmp(settingsGet("second_screen"), "window")); /* shutdown keeps the choice */
@@ -184,12 +306,13 @@ int main(int argc, char** argv) {
     /* A renderer failure cleans up the new window. Even a working driver
      * later in this run must not cause another attempt. */
     CHECK(SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "missing-renderer", SDL_HINT_OVERRIDE));
-    CHECK(!secondWindowOpen() && !secondScreenOpen() && windows(1, NULL) == 0);
+    CHECK(!secondWindowOpen(0) && !secondScreenOpen() && windows(1, NULL) == 0);
     CHECK(SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "software", SDL_HINT_OVERRIDE));
-    CHECK(!secondWindowOpen() && windows(1, NULL) == 0);
+    CHECK(!secondWindowOpen(0) && windows(1, NULL) == 0);
     CHECK(!SDL_strcmp(settingsGet("second_screen"), "window"));
     SDL_DestroyWindow(game);
     SDL_Quit();
+    if (failures) return 1;
     printf("secondwindowtest: %d checks passed\n", checks);
     return 0;
 }

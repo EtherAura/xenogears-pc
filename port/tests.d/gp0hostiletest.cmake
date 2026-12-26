@@ -3,4 +3,4 @@
 # tools/test_state_parts.py builds it with the memory checkers too.
 # test: plain
 xg_port_test(gp0hostiletest src/gpu/test/gp0hostiletest.c PORT src/gpu/libgpu.c src/gpu/vram.c src/gpu/wide.c
-    src/gpu/prim.c src/gpu/present.c LIBS SDL3::SDL3 m)
+    src/gpu/prim.c src/gpu/present.c src/gpu/notice.c LIBS SDL3::SDL3 m)

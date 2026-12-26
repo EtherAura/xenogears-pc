@@ -8,6 +8,9 @@
 #include "main/memory.h"
 #include "main/filesystem.h"
 #include "main/game_state.h"
+#ifdef PLATFORM_PC
+#include "pc_gametext.h"
+#endif
 
 s32 renderString(u8* text, u16* image, s16 width, s32 odd);
 s32 getCdromFnd(void);
@@ -253,8 +256,14 @@ void renderCharacterNameInVram(u8 slot, u8 pos) {
     image = ALLOC_TEXT_IMAGE(0x3F6);
     bzero(image, 0x3F6);
     if (slot != 0xFF) {
+#ifdef PLATFORM_PC
+        s32 first = slot / 2 * 2;
+        renderString(pcGameTextPartyName(first, gameState.m0_names[first]), image, 0x24, 0);
+        renderString(pcGameTextPartyName(first + 1, gameState.m0_names[first + 1]), image, 0x24, 1);
+#else
         renderString(gameState.m0_names[slot / 2 * 2], image, 0x24, 0);
         renderString(gameState.m0_names[slot / 2 * 2 + 1], image, 0x24, 1);
+#endif
     }
     rect.x = infocardNameU[pos / 2] + 0x180;
     rect.y = infocardNameV[pos / 2];

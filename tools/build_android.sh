@@ -28,6 +28,7 @@
 #                                          # (port/android/app/src/gputests;
 #                                          # tools/android_testlab_check.py --gpu-tests); never a release
 #   tools/build_android.sh --gpu-tests=scene  # just the paired scene and depth-of-field checks
+#   tools/build_android.sh --gpu-tests=bench  # offscreen rendering times at 1x, 2x and 4x
 #                                             # (tools/android_testlab_check.py --gpu-defaults)
 #   XG_ANDROID_OUT=DIR tools/build_android.sh ...   # build in DIR instead of build/android
 #   XG_YIELD_JOBS=N tools/build_android.sh ...   # cap concurrent native audits
@@ -113,6 +114,7 @@ while [ $# -gt 0 ]; do
     --updater-test) UPDATER=ON; UPDATER_TEST=ON ;;
     --gpu-tests) GPU_TESTS=on ;;
     --gpu-tests=scene) GPU_TESTS=on; GPU_TEST_PROGRAMS=(scenepairgputest) ;;
+    --gpu-tests=bench) GPU_TESTS=on; GPU_TEST_PROGRAMS=(renderbench) ;;
     -h | --help) sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     *) echo "build_android.sh: unknown option $1" >&2; exit 2 ;;
     esac
@@ -384,17 +386,18 @@ cp -f port/COPYING "$licences/COPYING-GPL-3.0.txt"
 cp -f "$SDL3_SOURCE/LICENSE.txt" "$licences/LICENSE-SDL3.txt"
 cp -f port/third_party/imgui/LICENSE.txt "$licences/LICENSE-Dear-ImGui.txt"
 cp -f port/third_party/libchdr/LICENSES.txt "$licences/LICENSE-libchdr.txt"
+cp -f port/third_party/rcheevos/LICENSE "$licences/LICENSE-rcheevos.txt"
 cp -f port/third_party/jukebox-font/LICENSE.txt "$licences/LICENSE-Jukebox-font-Noto-Sans-CJK.txt"
 cp -f port/third_party/llvm-libcxx/LICENSE.txt "$licences/LICENSE-LLVM-libcxx-libunwind.txt"
 cat > "$licences/README.txt" <<'NOTICE'
 Xenogears PC port for Android: its code is under the GNU General Public
 License, version 3 or later (COPYING-GPL-3.0.txt). It contains SDL 3 (zlib
 licence), Dear ImGui (MIT), libchdr with Zstandard, miniz, the LZMA SDK and
-dr_flac (BSD, MIT and public domain; the .chd reader), a Japanese font subset of
-Noto Sans CJK (SIL Open Font Licence 1.1) and the Android NDK's LLVM libc++ and
-libunwind (Apache 2.0 with LLVM exceptions); their licences are beside this
-file. The game's own data is read from the player's discs and is not part of
-this app.
+dr_flac (BSD, MIT and public domain; the .chd reader), rcheevos (MIT), a
+Japanese font subset of Noto Sans CJK (SIL Open Font Licence 1.1) and the
+Android NDK's LLVM libc++ and libunwind (Apache 2.0 with LLVM exceptions);
+their licences are beside this file. The game's own data is read from the
+player's discs and is not part of this app.
 NOTICE
 
 # The APKs, one per ABI: SDL's Java glue from its source, the libraries above. The variant's

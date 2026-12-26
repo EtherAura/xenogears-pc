@@ -33,6 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "port/src/system"
 MARK = b"[... lines left out: this file keeps the start of the run and its newest lines ...]\n"
 FIRST = re.compile(rb"^xenogears log: process (\d+), started \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC\n")
+CRASH = b"xenogears: the game crashed: SIGSEGV before the copy"
 
 # Lines from standard input to the log in the folder argv[1], of the part argv[2] ("": the main process), a line
 # "!resume" by the process's other half and "!raw TEXT" as a crash handler writes; then the limits, for the checks.
@@ -156,6 +157,39 @@ class RunLog(unittest.TestCase):
         two = self.run_log([b"the second run"])
         self.assertEqual((self.folder / "previous-run.log").read_bytes(), one)
         self.assertTrue(two.endswith(b"\nthe second run\n"))
+
+    def test_blocked_rotation(self):
+        crash = self.run_log([b"!raw " + CRASH])
+        previous = self.folder / "previous-run.log"
+        previous.mkdir()
+        self.assertEqual(self.run_log([b"a new run"]), crash)
+        previous.rmdir()
+        data = self.run_log([b"the next run"])
+        self.assertEqual(previous.read_bytes(), crash)
+        self.assertEqual(self.split(data)[1], [b"the next run"])
+
+    def test_blocked_rotation_on_resume(self):
+        crash = self.run_log([b"!raw " + CRASH])
+        (self.folder / "previous-run.log").mkdir()
+        self.assertEqual(self.run_log([b"first half", b"!resume", b"second half"]), crash)
+
+    def test_first_start(self):
+        previous = self.folder / "previous-run.log"
+        self.assertEqual(self.split(self.run_log([b"first"]))[1], [b"first"])
+        self.assertFalse(previous.exists())
+        (self.folder / "last-run.log").unlink()
+        previous.mkdir()
+        self.assertEqual(self.split(self.run_log([b"also first"]))[1], [b"also first"])
+        self.assertTrue(previous.is_dir())
+
+    def test_writable_log_in_read_only_folder(self):
+        if os.geteuid() == 0:
+            self.skipTest("root can still rename the file")
+        crash = self.run_log([b"!raw " + CRASH])
+        self.addCleanup(self.folder.chmod, self.folder.stat().st_mode)
+        self.folder.chmod(0o500)
+        self.assertTrue(os.access(self.folder / "last-run.log", os.W_OK))
+        self.assertEqual(self.run_log([b"a new run"]), crash)
 
     def test_unwritable_folder(self):
         # No file where none can be made: the lines go on to logcat or the terminal alone, and nothing fails.
@@ -318,6 +352,25 @@ class AndroidRunLogs(unittest.TestCase):
         self.assertEqual(self.ends(self.logs),
                          {"last-run.log": b"four", "previous-run.log": b"three", "older-run.log": b"two"})
         self.assertEqual(self.files(self.folder), {}, "nothing in the folder itself")
+
+    def test_blocked_rotation(self):
+        crash = self.put(self.logs / "last-run.log", CRASH, 100)
+        previous = self.logs / "previous-run.log"
+        previous.mkdir()
+        self.start([b"a new run"])
+        self.assertEqual(self.logcat, [b"a new run"])
+        self.assertEqual(self.files(self.logs), {"last-run.log": crash})
+        previous.rmdir()
+        self.assertEqual(self.head(lines=[b"the next run"]), HEADER + b"the next run\n")
+        self.assertEqual(previous.read_bytes(), crash)
+
+    def test_blocked_older_run_keeps_both_newer_files(self):
+        last = self.put(self.logs / "last-run.log", CRASH, 100)
+        previous = self.put(self.logs / "previous-run.log", b"the run before", 200)
+        (self.logs / "older-run.log").mkdir()
+        self.start([b"a new run"])
+        self.assertEqual(self.logcat, [b"a new run"])
+        self.assertEqual(self.files(self.logs), {"last-run.log": last, "previous-run.log": previous})
 
     def test_update_moves_the_old_files(self):
         # The second time both were written in the same second, as a file system with coarse times has them.

@@ -30,7 +30,7 @@
 //
 // The game's menu calls chooseDiscFolder, discFolder, copyPack, packCopyStatus,
 // cancelPackCopy, chooseBiosFile, useFolderBios, useNoBios, biosAskOff,
-// takeBios, biosName, chooseDiscImage, takeDisc and keepDisc
+// takeBios, biosName, chooseDiscImage, takeDisc, keepDisc and reportProblem
 // (port/src/system/android.c); a new disc folder applies at
 // the next start. The update check (a build with the updater: port/src/update)
 // fetches with http. The game itself starts before the picker returns (SDL starts
@@ -47,7 +47,8 @@
 // (xg-kj77p), the next start shows a report first, before SDL: the device, the crash and the end
 // of the game's log, for the player to copy or share (CrashReport, CrashReportActivity, onCreate).
 // The launcher icon's Report a problem (published at each start: CrashReport.publishShortcut)
-// shows the report itself, crash or none, without this activity.
+// shows the report itself, crash or none, without this activity; the menu's does through it
+// (reportProblem).
 //
 // SDL's message boxes, the game's and the loader's, show in the game's look (MenuLook), not as
 // Android's dialogs (messageboxCreateAndShow, xg-yop1v).
@@ -79,6 +80,8 @@
 package io.github.etheraura.xgport;
 
 import android.app.Dialog;
+import android.app.UiModeManager;
+import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
@@ -86,6 +89,7 @@ import android.content.SharedPreferences;
 import android.content.UriPermission;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Rect;
 import android.net.Uri;
@@ -123,6 +127,9 @@ public class XgActivity extends SDLActivity {
     private static final int PICK_PACK = 0x5848;
     private static final int PICK_BIOS = 0x5849;
     private static final int PICK_DISC = 0x584A;
+    private static final int SAVE_STATE_AS = 0x584B;
+    private static final int IMPORT_STATE = 0x584C;
+    private static final long STATE_IMPORT_MAX_BYTES = 64L * 1024L * 1024L; /* 64 MiB hard cap */
     private static final String PREFS = "xgport";
     private static final String DISC_DOC = "discDoc"; // the other disc chosen in the game: its URI (or a test's path)
     private static final String DISC_NAME = "discName";
@@ -142,6 +149,8 @@ public class XgActivity extends SDLActivity {
     // "cancel|", or "" while nothing is owed; and the file given, until the game keeps it (keepDisc).
     private final AtomicReference<String> discAnswer = new AtomicReference<>("");
     private volatile String discGiven, discGivenName;
+    private final AtomicReference<String> stateImportAnswer = new AtomicReference<>("");
+    private volatile File pendingSaveAsFile;
     private String packKind = "texture";
     // The game started with no disc image from the chosen folder (getArguments, on SDL's thread).
     private volatile boolean startedWithoutDisc;
@@ -162,6 +171,7 @@ public class XgActivity extends SDLActivity {
             System.exit(0);
         }
         super.onCreate(savedInstanceState);
+        cleanStateShareCaches();
         readDevExtras();
         requestGameRefreshRate();
         readUpdateAllowed();
@@ -804,6 +814,187 @@ public class XgActivity extends SDLActivity {
         });
     }
 
+    /** Device kind for XGSIGN v1 (1 phone, 2 tablet, 3 Android TV). */
+    public String deviceKind() {
+        UiModeManager uiMode = (UiModeManager) getSystemService(Context.UI_MODE_SERVICE);
+        if (uiMode != null && uiMode.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) {
+            return "3";
+        }
+        int sw = getResources().getConfiguration().smallestScreenWidthDp;
+        return sw >= 600 ? "2" : "1";
+    }
+
+    /** Private staging folder inside getCacheDir() for shared save states (never getFilesDir()). */
+    public String stateShareCacheDir() {
+        File dir = new File(getCacheDir(), "shared-states");
+        if (!dir.exists()) dir.mkdirs();
+        return dir.getAbsolutePath();
+    }
+
+    private void cleanStateShareCaches() {
+        StateShareProvider.clearTokens();
+        for (String sub : new String[] {"shared-states", "saveas-states", "import-states"}) {
+            File dir = new File(getCacheDir(), sub);
+            File[] files = dir.listFiles();
+            if (files != null) {
+                for (File f : files) {
+                    if (f.isFile()) f.delete();
+                }
+            }
+        }
+    }
+
+    /** Shares a scrubbed save state staged inside cacheDir/shared-states/ via Android's share sheet. */
+    public void shareState(String stagedPath, String displayName) {
+        runOnUiThread(() -> {
+            try {
+                File staged = new File(stagedPath);
+                // Delete any older staged files except this one.
+                File dir = new File(getCacheDir(), "shared-states").getCanonicalFile();
+                File canon = staged.getCanonicalFile();
+                File[] files = dir.listFiles();
+                if (files != null) {
+                    for (File f : files) {
+                        if (f.isFile() && !f.getCanonicalFile().equals(canon)) f.delete();
+                    }
+                }
+                Uri uri = StateShareProvider.register(this, canon, displayName);
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("application/octet-stream");
+                send.putExtra(Intent.EXTRA_STREAM, uri);
+                send.setClipData(ClipData.newRawUri(displayName, uri));
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(Intent.createChooser(send, displayName));
+            } catch (Exception e) {
+                Log.w(TAG, "share state failed", e);
+                toast("Could not share save state.");
+            }
+        });
+    }
+
+    /** Saves a scrubbed staged save state to a location chosen with ACTION_CREATE_DOCUMENT. */
+    public void saveStateAs(String stagedPath, String displayName) {
+        runOnUiThread(() -> {
+            if (pendingSaveAsFile != null) {
+                pendingSaveAsFile.delete();
+                pendingSaveAsFile = null;
+            }
+            File src = new File(stagedPath);
+            File saveAsDir = new File(getCacheDir(), "saveas-states");
+            if (!saveAsDir.exists()) saveAsDir.mkdirs();
+            File moved = new File(saveAsDir, src.getName());
+            if (src.renameTo(moved)) {
+                pendingSaveAsFile = moved;
+            } else {
+                pendingSaveAsFile = src;
+            }
+            Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            create.addCategory(Intent.CATEGORY_OPENABLE);
+            create.setType("application/octet-stream");
+            create.putExtra(Intent.EXTRA_TITLE, displayName != null && !displayName.isEmpty()
+                    ? displayName : "Xenogears.xgs");
+            try {
+                startActivityForResult(create, SAVE_STATE_AS);
+            } catch (Exception e) {
+                Log.w(TAG, "save state as failed", e);
+                if (pendingSaveAsFile != null) pendingSaveAsFile.delete();
+                pendingSaveAsFile = null;
+                toast("No file picker available.");
+            }
+        });
+    }
+
+    /** Prompts for an external .xgs file using ACTION_OPEN_DOCUMENT (no persistable grant). */
+    public void importState() {
+        runOnUiThread(() -> {
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            pick.setType("*/*");
+            pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            try {
+                startActivityForResult(pick, IMPORT_STATE);
+            } catch (Exception e) {
+                Log.w(TAG, "import state failed", e);
+                stateImportAnswer.set("error|No file picker available.");
+            }
+        });
+    }
+
+    public String takeImportedState() {
+        return stateImportAnswer.getAndSet("");
+    }
+
+    private void finishSaveStateAs(Uri dest) {
+        File src = pendingSaveAsFile;
+        pendingSaveAsFile = null;
+        if (src == null) return;
+        if (dest == null) {
+            src.delete();
+            return;
+        }
+        new Thread(() -> {
+            try (java.io.InputStream in = new java.io.FileInputStream(src);
+                 java.io.OutputStream out = getContentResolver().openOutputStream(dest, "wt")) {
+                if (out == null) throw new java.io.IOException("cannot open destination");
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+                out.flush();
+                toast("Save state saved.");
+            } catch (Exception e) {
+                Log.w(TAG, "save state as stream failed", e);
+                toast("Could not save file.");
+            } finally {
+                src.delete();
+            }
+        }, "xg-state-saveas").start();
+    }
+
+    /** Streams a user-chosen document into cacheDir/import-states/ enforcing a hard 64 MiB byte cap,
+     *  ignoring OpenableColumns.SIZE and DISPLAY_NAME (hostile DocumentsProvider defense, T-14). */
+    private void finishImportState(Uri src) {
+        if (src == null) {
+            stateImportAnswer.set("cancel|");
+            return;
+        }
+        new Thread(() -> {
+            File dir = new File(getCacheDir(), "import-states");
+            if (!dir.exists()) dir.mkdirs();
+            File staged = null;
+            try {
+                staged = File.createTempFile("import-", ".xgs", dir);
+                long total = 0;
+                try (java.io.InputStream in = getContentResolver().openInputStream(src);
+                     java.io.OutputStream out = new java.io.FileOutputStream(staged)) {
+                    if (in == null) {
+                        staged.delete();
+                        stateImportAnswer.set("error|This file could not be read.");
+                        return;
+                    }
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        total += n;
+                        if (total > STATE_IMPORT_MAX_BYTES) {
+                            staged.delete();
+                            stateImportAnswer.set("error|This save state file is too large.");
+                            return;
+                        }
+                        out.write(buf, 0, n);
+                    }
+                    out.flush();
+                }
+                stateImportAnswer.set("ok|" + staged.getAbsolutePath());
+            } catch (Exception e) {
+                Log.w(TAG, "import state stream failed", e);
+                if (staged != null) staged.delete();
+                stateImportAnswer.set("error|This file could not be read.");
+            }
+        }, "xg-state-import").start();
+    }
+
     /** The disc folder as the player knows it ("" when none is chosen). */
     public String discFolder() {
         String dir = devDiscsDir;
@@ -931,6 +1122,20 @@ public class XgActivity extends SDLActivity {
         runOnUiThread(() -> sendBroadcast(new Intent(XgNetplayActivity.STOP).setPackage(getPackageName())));
     }
 
+    // The menu's Report a problem: the report screen (CrashReportActivity) over the game, with the
+    // bug report form's address as the game filled it in. In a cleared task: a report screen still
+    // open would only come to the front, with the report and the address it had. On the UI thread,
+    // as the other actions (restartApp).
+    public void reportProblem(String form) {
+        runOnUiThread(() -> {
+            Intent report = new Intent(CrashReportActivity.REPORT).setClass(this, CrashReportActivity.class);
+            report.putExtra(CrashReportActivity.FORM, form);
+            report.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            Log.i(TAG, "report: asked for in the menu");
+            startActivity(report);
+        });
+    }
+
     // A change of engine (port/src/system/engine.c, xg-mrj.3.21): the app starts again in a
     // new process, whose loader loads the other engine's library. RestartActivity, in a process
     // of its own, ends this one and starts this activity with the same extras (a development
@@ -952,9 +1157,9 @@ public class XgActivity extends SDLActivity {
     }
 
     // One request over the network (port/src/system/http.c, which calls this on the request's own
-    // thread, never the UI thread, never the game's stack, and waits for the XgHttp's end). Needs the
-    // INTERNET permission, which only a build with the updater asks for
-    // (app/src/updater/AndroidManifest.xml).
+    // thread, never the UI thread, never the game's stack, and waits for the XgHttp's end). Uses
+    // the INTERNET permission declared in app/src/main/AndroidManifest.xml (shared with online
+    // play, achievements, and updates).
     public XgHttp http(String method, String url, String agent, String type, byte[] body, int limit,
                        boolean redirects, boolean local) {
         XgHttp request = new XgHttp(method, url, agent, type, body, limit, redirects, local);
@@ -1142,6 +1347,14 @@ public class XgActivity extends SDLActivity {
         }
         if (requestCode == PICK_DISC) {
             discPicked(resultCode == RESULT_OK && data != null ? data.getData() : null);
+            return;
+        }
+        if (requestCode == SAVE_STATE_AS) {
+            finishSaveStateAs(resultCode == RESULT_OK && data != null ? data.getData() : null);
+            return;
+        }
+        if (requestCode == IMPORT_STATE) {
+            finishImportState(resultCode == RESULT_OK && data != null ? data.getData() : null);
             return;
         }
         if (requestCode != PICK_DISC_FOLDER) {

@@ -19,6 +19,7 @@ std::string spelling;
 std::string discSpelling = "Test";
 int choice;
 int buzzes;
+int group;
 
 void check(bool ok, const char* message) {
     if (ok) return;
@@ -27,7 +28,7 @@ void check(bool ok, const char* message) {
 }
 
 struct Fixture {
-    explicit Fixture(const char* initial) {
+    explicit Fixture(const char* initial, int which = GT_NAMES_PEOPLE) {
         ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.IniFilename = nullptr;
@@ -35,6 +36,7 @@ struct Fixture {
         io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
         io.Fonts->Build();
         spelling = initial;
+        group = which;
         choice = GT_NAME_DISC;
         buzzes = 0;
         menu::nameEntryOpen(0);
@@ -100,6 +102,12 @@ struct Fixture {
 
 extern "C" {
 int gtNamesCount() { return 1; }
+int gtNameGroup(int) { return group; }
+int gtPartyNameFits(const char* value) {
+    int width = 0;
+    while (*value) width += gtNextUtf8(&value) < 128 ? 8 : 12;
+    return width <= 72;
+}
 const char* gtNameCustom(int) { return spelling.c_str(); }
 const char* gtNameSpelling(int, int) { return discSpelling.c_str(); }
 void gtNameLabel(int, char* out, size_t size) { std::snprintf(out, size, "Test"); }
@@ -138,6 +146,33 @@ void pointer(ImDrawList*, ImVec2) {}
 }
 
 int main() {
+    {
+        Fixture f("あああああ", GT_NAMES_PARTY);
+        f.type("あA");
+        f.save("ああああああ", "typing exceeded the party name's six wide characters");
+        check(buzzes == 1, "the keystroke past the party name limit did not buzz once");
+    }
+    {
+        Fixture f("ABCDEFG", GT_NAMES_PARTY);
+        f.chord(ImGuiMod_Shift, ImGuiKey_LeftArrow);
+        f.paste("ああB");
+        f.save("ABCDEFああ", "a mixed-width paste did not account for the selection and pending letters");
+        check(buzzes == 1, "the pasted letter past the party name limit did not buzz once");
+    }
+    {
+        Fixture f("ABCDEFGH", GT_NAMES_PARTY);
+        f.press(ImGuiKey_GamepadFaceDown);
+        f.press(ImGuiKey_GamepadFaceDown);
+        f.save("ABCDEFGHA", "controller input exceeded the party name's nine narrow characters");
+        check(buzzes == 1, "the controller input past the party name limit did not buzz once");
+    }
+    {
+        Fixture f("ABCDEFGHIJ", GT_NAMES_PARTY);
+        f.press(ImGuiKey_GamepadStart);
+        check(buzzes == 1, "an oversized spelling from settings was accepted");
+        f.press(ImGuiKey_GamepadFaceRight);
+        f.save("ABCDEFGHI", "the oversized spelling could not be shortened");
+    }
     {
         Fixture f("Aé");
         ImGuiIO& io = ImGui::GetIO();

@@ -94,6 +94,7 @@ void stateRequestReturn(void) {}
 
 uint32_t hwVSyncCount(void) { return 1; }
 int portGameMode(void) { return PC_WIDE_FIELD; }
+int pcPhotoDrawing(void) { return 0; }
 int netplayActive(void) { return 0; }
 int pcWideGetMode(void) { return PC_WIDE_FIELD; }
 int pcArenaSession(void) { return PC_ARENA_IDLE; }

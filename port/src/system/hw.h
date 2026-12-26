@@ -109,6 +109,11 @@ void hwClockHold(int on);
  * which spends it (and delivers what came due). Nests. */
 void hwClockDefer(int on);
 void hwClockSettle(void);
+/* Abandoning a photo draw also unwinds any clock scopes opened on its
+ * stack. These nesting depths are outside the machine's saved time. */
+typedef struct { int hold, defer; } HwClockDepth;
+HwClockDepth hwClockDepth(void);
+void hwClockRestore(HwClockDepth depth);
 /* Optional display opportunity in a game busy wait for the next vblank
  * (VSync(-1) polled until the count changes): the host may present until
  * that vblank. No clock or event changes, and no work during stepped

@@ -36,6 +36,10 @@ static int byteOf(unsigned cp) {
 static int decode(void* ctx, const uint8_t* s, int* length) {
     (void)ctx;
     *length = 1;
+    if (s[0] == 0xFF && s[1] == 0xC0) { /* a borrowed glyph: the third byte names its picture here */
+        *length = 3;
+        s += 2;
+    }
     if (s[0] >= 0x80) return s[0] - 0x80 < otherCount ? (int)others[s[0] - 0x80] : -1;
     return s[0] >= 0x20 ? s[0] : 0;
 }
@@ -89,13 +93,13 @@ static const Fake fakes[] = {
     {"relic",
      {{"Relik", "Anima Relik", "Anima Reliks", "Anima Relik"},
       {"Vesel", "Vesel of Anima", "Vesels of Anima", "Anima Dungen"},
-      {"ハコ", "アニマの箱", "アニマの箱", "アニマの箱ダン"}}},
+      {"箱", "アニマの箱", "アニマの箱", "アニマの箱ダン"}}},
     {"renk", {{"Ronk"}, {"Rook"}, {"ロンク"}}},
     {"vind", {{"Vond"}, {"Wand"}, {"ヴォンド"}}},
     {"kelvena", {{"Kelvana", "Kelvani"}, {"Cherubana", "Cherubana"}, {"ケルバナ", "ケルバナ"}}},
     {"nortune", {{"Nortane", "Nortana"}, {"Noatan", "Noatana"}, {"ノアタン", "ノアタン"}}},
     {"wels", {{"Wols"}, {"Verua"}, {"ウォルス"}}},
-    {"ethos", {{"Ethas"}, {"Chorch"}, {"キョウ"}}},
+    {"ethos", {{"Ethas"}, {"Chorch"}, {"礼拝"}}},
 };
 
 static int discs[GT_RELEASES] = {1, 1, 1}; /* each release's discs there */
@@ -172,7 +176,8 @@ const uint8_t* gtNamesEntry(int release, const GtSpot* spot, GtNamesCodec* out) 
         char plain[400];
         int n = 0;
         for (int w = 0; w < spot->word; w++) n += snprintf(plain + n, sizeof plain - (size_t)n, "w ");
-        n += snprintf(plain + n, sizeof plain - (size_t)n, "%s%s, the end.", spelling, spot->chars ? "ミサ" : "");
+        if (spot->kind == GT_SPOT_PARTY) snprintf(plain, sizeof plain, "%s", spelling);
+        else snprintf(plain + n, sizeof plain - (size_t)n, "%s%s, the end.", spelling, spot->chars ? "ミサ" : "");
         snprintf(text, sizeof text, "%s", coded(plain));
         *out = codec;
         return (const uint8_t*)text;
@@ -224,7 +229,7 @@ static int table(void) {
                     if (s == NULL) continue;
                     snprintf(why, sizeof why, "%s form %d release %d spot %d", gtNameKey(i), f, r, k);
                     CHECK(spotCount < (int)(sizeof spots / sizeof spots[0]));
-                    CHECK(s->disc >= 1 && s->disc <= 2 && s->kind <= GT_SPOT_FIELD && (s->words >= 1 || s->chars > 0));
+                    CHECK(s->disc >= 1 && s->disc <= 2 && s->kind <= GT_SPOT_PARTY && (s->words >= 1 || s->chars > 0));
                     const char* fake = fakeOf(i, f, r, s);
                     CHECK(s->chars > 0 || words(fake) == s->words);
                     spots[spotCount].spot = s;
@@ -544,11 +549,72 @@ static int usText(void) {
     CHECK(same("Kriel and Kariel", ALL, "Bob and Kariel"));
     gtNameSetChoice(wels, GT_NAME_DISC);
     gtNamesSetAll(GT_NAME_DISC);
-    /* another text (a translation's, the Japanese version's): no names change */
+    /* An unsupported text: no names change. */
     gtNamesSetDisc(-1);
     gtNamesSetAll(GT_NAME_JAPANESE);
     CHECK(!gtNamesActive() && !gtNamesOffered(GT_NAME_JAPANESE) && gtNameSpelling(0, GT_NAME_DISC)[0] == 0);
     CHECK(same("Kriel", ALL, "Kriel"));
+    gtNamesSetAll(GT_NAME_DISC);
+    gtNamesSetDisc(GT_RELEASE_RETRANSLATED);
+    return 0;
+}
+
+/* The Japanese release, including names next to particles, speaker labels, names inside other words,
+ * and the other release's text in either direction. */
+static int jpText(void) {
+    gtNamesSetDisc(GT_RELEASE_JP);
+    int k = named("krelian");
+    CHECK(gtNamesDisc() == GT_RELEASE_JP);
+    CHECK(gtNamesOffered(GT_NAME_CUSTOM) && gtNamesOffered(GT_NAME_ORIGINAL) && !gtNamesOffered(GT_NAME_JAPANESE));
+    CHECK(!strcmp(gtNameSpelling(k, GT_NAME_DISC), "カリエル") && !gtNameSpelling(k, GT_NAME_JAPANESE)[0]);
+    CHECK(same("カリエルが", GT_SCOPE_FIELD, "カリエルが"));
+    gtNamesSetAll(GT_NAME_JAPANESE);
+    CHECK(!gtNamesActive());
+    gtNamesSetAll(GT_NAME_ORIGINAL);
+    CHECK(gtNamesActive());
+    CHECK(same("とカリエルがカリエを", GT_SCOPE_FIELD, "とKrielがKrieを"));
+    CHECK(same("カリエル\x01「オヴァ！」", GT_SCOPE_FIELD, "Kriel\x01「Ovah！」"));
+    CHECK(same("カリエルドとアカリエル", GT_SCOPE_FIELD, "カリエルドとアカリエル"));
+    /* A literal after a <name 0> reference changes independently of that reference. */
+    const char* name = coded("カリエル");
+    uint8_t line[] = {0x0F, 0x05, 0, (uint8_t)name[0], (uint8_t)name[1], (uint8_t)name[2], (uint8_t)name[3], 0};
+    uint8_t out[64];
+    CHECK(gtNamesApply(line, GT_SCOPE_FIELD, &codec, out, sizeof out) == 9);
+    CHECK(!memcmp(out, "\x0F\x05\x00" "Kriel", 9));
+    CHECK(same("ロンクはロンク！", GT_SCOPE_FIELD, "ロンクはロンク！"));
+    CHECK(same("ロンク\x01「ヴォンド！", GT_SCOPE_FIELD, "Ronk\x01「Vond！"));
+    CHECK(same("と礼拝で礼拝堂", GT_SCOPE_FIELD, "とEthasで礼拝堂"));
+    CHECK(same("アニマの箱を", GT_SCOPE_FIELD, "Anima Relikを"));
+    CHECK(same("アニマの箱ダン", GT_SCOPE_WORLD, "Anima Relik"));
+    CHECK(same("「箱」と木箱とその箱を", GT_SCOPE_FIELD, "「Relik」と木箱とその箱を"));
+    int g = named("gungany");
+    char text[96], want[96];
+    snprintf(text, sizeof text, "%sミサ", gtNameSpelling(g, GT_NAME_DISC));
+    snprintf(want, sizeof want, "%sミサ", gtNameSpelling(g, GT_NAME_ORIGINAL));
+    CHECK(same(text, GT_SCOPE_FIELD, want)); /* this spot is the prefix of a compound */
+
+    discs[GT_RELEASE_US] = 0;
+    gtNamesForget();
+    CHECK(!gtNamesActive() && !gtNamesOffered(GT_NAME_ORIGINAL));
+    gtNameSetCustom(k, "Bob");
+    gtNameSetChoice(k, GT_NAME_CUSTOM);
+    CHECK(gtNamesActive() && same("カリエルとカリエ", GT_SCOPE_FIELD, "Bobとカリエ"));
+    discs[GT_RELEASE_US] = 1;
+    gtNamesForget();
+    CHECK(same("Kriel said", GT_SCOPE_FIELD | GT_SCOPE_OTHER, "Bob said"));
+    CHECK(same("Kriel said", GT_SCOPE_FIELD, "Kriel said"));
+
+    gtNamesSetDisc(GT_RELEASE_US);
+    CHECK(same("カリエルが", GT_SCOPE_FIELD | GT_SCOPE_OTHER, "Bobが"));
+    CHECK(same("カリエルが", GT_SCOPE_FIELD, "カリエルが"));
+    /* Borrowed glyphs from the other release are decoded, but other sources' glyphs stay opaque. */
+    name = coded("カリエル");
+    uint8_t bank[] = {0xFF, 0xC0, (uint8_t)name[0], (uint8_t)name[1], (uint8_t)name[2], (uint8_t)name[3], 0};
+    CHECK(gtNamesApply(bank, GT_SCOPE_FIELD | GT_SCOPE_OTHER, &codec, out, sizeof out) == 4 && !memcmp(out, "Bob", 4));
+    CHECK(!gtNamesApply(bank, GT_SCOPE_FIELD, &codec, out, sizeof out));
+    gtNameSetChoice(k, GT_NAME_JAPANESE);
+    CHECK(!gtNamesApply(bank, GT_SCOPE_FIELD | GT_SCOPE_OTHER, &codec, out, sizeof out)); /* already Japanese */
+    gtNameSetCustom(k, "");
     gtNamesSetAll(GT_NAME_DISC);
     gtNamesSetDisc(GT_RELEASE_RETRANSLATED);
     return 0;
@@ -625,6 +691,43 @@ static int missingDiscs(void) {
     return 0;
 }
 
+static int party(void) {
+    gtNamesSetDisc(GT_RELEASE_US);
+    gtNamesSetAll(GT_NAME_DISC);
+    int count = 0;
+    for (int i = 0; i < gtNamesCount(); i++) {
+        if (gtNameGroup(i) != GT_NAMES_PARTY) continue;
+        const GtSpot* spot = gtNameSpot(i, 0, GT_RELEASE_US, 0);
+        CHECK(spot && spot->kind == GT_SPOT_PARTY && spot->entry < GT_PARTY_MEMBERS);
+        CHECK(!gtPartyName(spot->entry)[0]);
+        gtNameSetChoice(i, GT_NAME_JAPANESE);
+        CHECK(!strcmp(gtPartyName(spot->entry), gtNameSpelling(i, GT_NAME_JAPANESE)));
+        gtNameSetCustom(i, "Rin");
+        gtNameSetChoice(i, GT_NAME_CUSTOM);
+        CHECK(!strcmp(gtPartyName(spot->entry), "Rin"));
+        CHECK(same(gtNameSpelling(i, GT_NAME_DISC), GT_SCOPE_FIELD, "Rin"));
+        CHECK(!strcmp(gtPartyName(9), gtPartyName(2)) && !strcmp(gtPartyName(10), gtPartyName(6)));
+        gtNameSetChoice(i, GT_NAME_DISC);
+        count++;
+    }
+    CHECK(count == GT_PARTY_MEMBERS && !gtPartyName(-1)[0] && !gtPartyName(11)[0]);
+    int first = named("fei");
+    CHECK(gtPartyNameFits("123456789") && !gtPartyNameFits("1234567890"));
+    CHECK(gtPartyNameFits("アイウエオカ") && !gtPartyNameFits("アイウエオカキ"));
+    CHECK(gtPartyNameFits("アイウエ123") && !gtPartyNameFits("アイウエ1234"));
+    CHECK(gtPartyNameFits("アイウエｱｴﾘ") && !gtPartyNameFits("アイウエｱｴﾘ1"));
+    gtNameSetCustom(first, "1234567890");
+    CHECK(!strcmp(gtNameCustom(first), "Rin"));
+    gtNamesSetDisc(GT_RELEASE_JP);
+    gtNameSetChoice(first, GT_NAME_ORIGINAL);
+    CHECK(!strcmp(gtPartyName(0), gtNameSpelling(first, GT_NAME_ORIGINAL)));
+    gtNameSetChoice(first, GT_NAME_CUSTOM);
+    CHECK(!strcmp(gtPartyName(0), "Rin"));
+    gtNamesSetAll(GT_NAME_DISC);
+    CHECK(!gtPartyName(0)[0]);
+    return 0;
+}
+
 int main(void) {
     /* The environment supplies the stored choices and raw spelling before the first load. */
     const char trimmed[] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -668,9 +771,11 @@ int main(void) {
     if (!bad) bad = malformedCustom();
     if (!bad) bad = japaneseNames();
     if (!bad) bad = usText();
+    if (!bad) bad = jpText();
     if (!bad) bad = savedChoiceAcrossReleases();
     if (!bad) bad = lazyId();
     if (!bad) bad = missingDiscs();
+    if (!bad) bad = party();
     printf("gametext_namestest: %d checks, %s\n", checks, bad || failures ? "FAILED" : "ok");
     return bad || failures ? 1 : 0;
 }

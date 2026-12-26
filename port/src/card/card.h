@@ -13,9 +13,10 @@
  *                        for the default image; the settings menu changes
  *                        them during the run (cardSetSlot: a card swap)
  *   XG_CARD_DIR          directory of the default images card1.mcd and
- *                        card2.mcd (default: SDL's per-user data directory,
- *                        e.g. ~/.local/share/xenogears/ on Linux,
- *                        %APPDATA%\xenogears\ on Windows)
+ *                        card2.mcd (default: the save folder, usually
+ *                        ~/.local/share/xenogears/ on Linux,
+ *                        %APPDATA%\xenogears\ on Windows). With no save
+ *                        folder and no XG_CARD_DIR the default slots are empty.
  *
  * A missing image is a freshly formatted card, written to disk the first time
  * the game changes it; a file that is no card, or that cannot be opened, is
@@ -123,6 +124,12 @@ int cardExportSave(const uint8_t* data, const char* name, const char* path, char
 /* An .mcs (or 54-byte header) save into an image: 1 done, 0 failed, -1 a save
  * of that name is there and replace is 0. err gets a message either way. */
 int cardImportSave(uint8_t* data, const char* path, int replace, char* err, size_t errSize);
+/* The same import in two steps for callers that must check the file before
+ * replacing. Read at most one byte beyond the largest save. The caller frees
+ * the bytes. Pass NULL on a read failure. path is only used for messages. */
+uint8_t* cardReadSaveFile(const char* path, size_t* size);
+int cardImportSaveBytes(uint8_t* data, const char* path, const uint8_t* buf, size_t size, int replace,
+                        char* err, size_t errSize);
 
 /* The settings menu (port/src/ui), while the game is paused. */
 int cardBusy(int slot);           /* bu.c: the game is in an access or has a file open on the slot */

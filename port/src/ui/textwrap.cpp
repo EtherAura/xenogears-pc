@@ -133,3 +133,27 @@ const char* textWrapCut(const char* text, const char* end, float width, float (*
     }
     return end;
 }
+
+const char* textWrapPathCut(const char* text, const char* end, float width, float (*advance)(unsigned c, void* ctx),
+                            void* ctx) {
+    const char* breakAt = nullptr; // right after the last separator that fits, after a name character
+    bool seenName = false;
+    float used = 0.0f;
+    for (const char* s = text; s < end;) {
+        int n;
+        unsigned c = decode(s, end, &n);
+        if (c == '\n') return s;
+        float w = advance(c, ctx);
+        if (used + w > width && s > text) {
+            return breakAt != nullptr ? breakAt : textWrapCut(text, end, width, advance, ctx);
+        }
+        used += w;
+        if (c == '/' || c == '\\') {
+            if (seenName) breakAt = s + n;
+        } else {
+            seenName = true;
+        }
+        s += n;
+    }
+    return end;
+}

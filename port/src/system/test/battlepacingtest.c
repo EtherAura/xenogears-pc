@@ -68,6 +68,9 @@ void ps1timeMode(int mode) { (void)mode; }
 void hwPresentPoll(void) { presents++; }
 int hwVBlankIdle(void) { return 0; }
 int netplayActive(void) { return online; }
+int photoPoll(void) { return 0; }
+static int drawing;
+int pcPhotoDrawing(void) { return drawing; }
 /* Record each hold call: the current state, the count and the sequence
  * ('1'/'0', last eight calls) that pcVSyncBetween's draw sits inside. */
 static int holdOn, holdCalls;
@@ -338,6 +341,9 @@ static int betweenContract(void) {
     /* 1. Once, inside a VSync(2) that waited, at exactly lastVSync + 1, with
      * the clock held around the draw only. */
     pcVSyncBetween(probeDraw);
+    drawing = 1;
+    pcVSyncBetween(NULL); /* the picture leaves the game's draw in place */
+    drawing = 0;
     holdReset();
     start = count;
     beforeWaits = waits;
@@ -461,6 +467,9 @@ static int flipMarkCatchUp(void) {
     count++;
     pcVSyncFlipMark();
     count++;
+    drawing = 1;
+    pcVSyncFlipMark(); /* the picture reached now, the game's mark is earlier */
+    drawing = 0;
     beforeWaits = waits;
     beforeCatchups = catchups;
     pcFieldVSync();

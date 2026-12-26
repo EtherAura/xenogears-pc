@@ -265,6 +265,44 @@ uint8_t* gtImageFont(GtImage* im, int* size) {
     return out;
 }
 
+/* loadInitialGameState reads ten u16 character codes per slot from 10/03, terminated by 15.
+ * Member 28 of the kernel (01/07) maps a code to one or two bytes in this release's font.
+ * It is a raw code table, not a table of strings like the other members. */
+static void partyNames(const uint8_t* state, int bytes, const uint8_t* kernel, int size,
+                       uint8_t out[GT_PARTY_MEMBERS][GT_PARTY_BYTES]) {
+    memset(out, 0, GT_PARTY_MEMBERS * GT_PARTY_BYTES);
+    if (!state || bytes < GT_PARTY_MEMBERS * 20 || !kernel || size < 30 * 4) return;
+    uint32_t count = le32(kernel), start = le32(kernel + 28 * 4), end = le32(kernel + 29 * 4);
+    if (count < 29 || count > 512 || start < (count + 1) * 4 || start >= end || end > (uint32_t)size) return;
+    for (int member = 0; member < GT_PARTY_MEMBERS; member++) {
+        uint8_t name[GT_PARTY_BYTES];
+        int n = 0;
+        for (int i = 0; i < 10; i++) {
+            unsigned code = le16(state + member * 20 + i * 2);
+            if (code == 15) {
+                memcpy(out[member], name, (size_t)n);
+                break;
+            }
+            if (code >= (end - start) / 2) break;
+            const uint8_t* glyph = kernel + start + code * 2;
+            if ((glyph[0] ? glyph[0] : glyph[1]) < 0x10 || glyph[0] == 0xFF) break;
+            if (glyph[0]) name[n++] = glyph[0];
+            name[n++] = glyph[1];
+        }
+    }
+}
+
+void gtImagePartyNames(GtImage* image, uint8_t out[GT_PARTY_MEMBERS][GT_PARTY_BYTES]) {
+    int bytes, packedSize, size;
+    uint8_t* state = gtImageFile(image, 0x10, 3, &bytes);
+    uint8_t* packed = gtImageFile(image, 1, 7, &packedSize);
+    uint8_t* kernel = gtLzss(packed, packedSize, &size);
+    partyNames(state, bytes, kernel, size, out);
+    free(kernel);
+    free(packed);
+    free(state);
+}
+
 /* ---- text tables ------------------------------------------------------------------------- */
 
 /* Entries: the header's u16 + 1 when the offsets hold that many, else as

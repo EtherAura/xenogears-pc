@@ -93,4 +93,19 @@ static int fieldOpenSky(int field) {
     return 0;
 }
 
+/* Of the outdoor fields, the forests, where the shadows of leaves lie in place
+ * of the clouds' (xg-rgcf.5.36): the mountain path under the trees (15),
+ * Citan's garden (17), Blackmoon Forest by day (22 to 24) and the clearing of
+ * Fei's memories (664). */
+static const unsigned short forestFields[] = {
+    15, 17, 22, 23, 24, 664,
+};
+
+/* Whether field `field` is a forest (a search of the list). */
+static int fieldForest(int field) {
+    for (int i = 0; i < (int)(sizeof(forestFields) / sizeof(forestFields[0])); i++)
+        if (forestFields[i] == field) return 1;
+    return 0;
+}
+
 #endif

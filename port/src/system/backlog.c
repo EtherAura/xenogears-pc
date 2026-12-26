@@ -32,6 +32,7 @@
 #include "gpu/texture.h"       /* its keys */
 #include "main/dialog.h"
 #include "pc_backlog.h"
+#include "pc_photo.h"
 #include "pc_wide.h"
 #include "settings.h"
 #include "system.h"
@@ -340,6 +341,7 @@ static const uint32_t* face(const Portrait* p, int kind) {
 }
 
 void pcBacklogPortrait(const void* window, int portrait, int u, int v, unsigned clut, unsigned tpage, int mirrored) {
+    if (pcPhotoDrawing()) return;
     Track* t = track(window, backlogChosen());
     if (t == NULL) return;
     t->ignored = 0; /* a window opened anew is the game's again (a prompt in one of the field's says so after) */
@@ -359,6 +361,7 @@ void backlogClear(void) {
 }
 
 void pcBacklogIgnore(const void* window) {
+    if (pcPhotoDrawing()) return;
     Track* t = track(window, 1);
     if (t != NULL) {
         t->ignored = 1;
@@ -379,6 +382,7 @@ static int screenKind(void) {
 }
 
 void pcBacklogText(const void* window) {
+    if (pcPhotoDrawing()) return;
     Track* t = track(window, backlogChosen());
     if (t == NULL) return;
     finish(t->entry);
@@ -403,6 +407,7 @@ static int grow(Entry* e, int rows) {
 #define MAX_ROWS 256 /* a text's: past it, the rest is not kept */
 
 void pcBacklogLine(const void* window, const void* image, int stride, int x, int width, int line, int odd) {
+    if (pcPhotoDrawing()) return;
     if (image == NULL || stride <= 0 || stride > 256 || x < 0 || width <= 0 || x + width > stride) return;
     Track* t = track(window, 0);
     if (t == NULL || t->kind < 0 || !backlogChosen()) return;
@@ -480,6 +485,7 @@ int backlogKey(int scancode, int mod) {
 static char lastCaption[512];
 
 void backlogCaption(const char* utf8) {
+    if (pcPhotoDrawing()) return;
     if (utf8 == NULL || utf8[0] == '\0') {
         lastCaption[0] = '\0';
         return;

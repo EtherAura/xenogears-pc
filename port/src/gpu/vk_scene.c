@@ -42,6 +42,7 @@
 #include "light.comp.spv.h"
 #define lightCompSpv xgSpv_light_comp
 #include "light_pair.comp.spv.h"
+#include "light_lamps.comp.spv.h"
 #include "scene_cover.comp.spv.h"
 #include "scene_cover_native.comp.spv.h"
 
@@ -99,7 +100,7 @@ typedef struct {
 } LightConstants;
 
 /* light.comp flags. A highlight mark belongs only to the display copy. */
-enum { LIGHT_DEBUG = 1, LIGHT_ALL = 2, LIGHT_CHARACTERS = 4, LIGHT_HDR = 8, LIGHT_SAME_DITHER = 16 };
+enum { LIGHT_DEBUG = 1, LIGHT_ALL = 2, LIGHT_CHARACTERS = 4, LIGHT_HDR = 8, LIGHT_SAME_DITHER = 16, LIGHT_WATER_FOUND = 32 };
 static int sceneHdrFlag(void) {
     return gpuHdrActive() && vk.hdrHeadroom > 1.0f ? LIGHT_HDR : 0;
 }
@@ -126,10 +127,27 @@ void sceneDestroy(void) {
     if (vk.scene.lightPair) vkDestroyPipeline(vk.device, vk.scene.lightPair, NULL);
     if (vk.scene.lightDustPair) vkDestroyPipeline(vk.device, vk.scene.lightDustPair, NULL);
     if (vk.scene.lightClearPair) vkDestroyPipeline(vk.device, vk.scene.lightClearPair, NULL);
+    if (vk.scene.lightWater) vkDestroyPipeline(vk.device, vk.scene.lightWater, NULL);
+    if (vk.scene.lightWaterPair) vkDestroyPipeline(vk.device, vk.scene.lightWaterPair, NULL);
+    if (vk.scene.lightLampComposite) vkDestroyPipeline(vk.device, vk.scene.lightLampComposite, NULL);
+    if (vk.scene.lightLampPair) vkDestroyPipeline(vk.device, vk.scene.lightLampPair, NULL);
+    if (vk.scene.lightLampDustPair) vkDestroyPipeline(vk.device, vk.scene.lightLampDustPair, NULL);
+    if (vk.scene.lightLampClearPair) vkDestroyPipeline(vk.device, vk.scene.lightLampClearPair, NULL);
+    if (vk.scene.lightWaterLamp) vkDestroyPipeline(vk.device, vk.scene.lightWaterLamp, NULL);
+    if (vk.scene.lightWaterLampPair) vkDestroyPipeline(vk.device, vk.scene.lightWaterLampPair, NULL);
+    if (vk.scene.lightFogPlace) vkDestroyPipeline(vk.device, vk.scene.lightFogPlace, NULL);
+    if (vk.scene.lightFogPartialPlace) vkDestroyPipeline(vk.device, vk.scene.lightFogPartialPlace, NULL);
+    if (vk.scene.particlePlace) vkDestroyPipeline(vk.device, vk.scene.particlePlace, NULL);
+    if (vk.scene.particleDrawPlace) vkDestroyPipeline(vk.device, vk.scene.particleDrawPlace, NULL);
+    if (vk.scene.particlePairPlace) vkDestroyPipeline(vk.device, vk.scene.particlePairPlace, NULL);
     if (vk.scene.particlePair) vkDestroyPipeline(vk.device, vk.scene.particlePair, NULL);
     for (int k = 0; k < LIGHT_PASS_COUNT; k++) {
         if (vk.scene.lightOnly[k]) vkDestroyPipeline(vk.device, vk.scene.lightOnly[k], NULL);
         vk.scene.lightOnly[k] = VK_NULL_HANDLE;
+    }
+    for (int k = 0; k < LAMP_PASS_COUNT; k++) {
+        if (vk.scene.lamp[k]) vkDestroyPipeline(vk.device, vk.scene.lamp[k], NULL);
+        vk.scene.lamp[k] = VK_NULL_HANDLE;
     }
     if (vk.scene.lightLayout) vkDestroyPipelineLayout(vk.device, vk.scene.lightLayout, NULL);
     if (vk.scene.pool) vkDestroyDescriptorPool(vk.device, vk.scene.pool, NULL);
@@ -137,11 +155,18 @@ void sceneDestroy(void) {
     if (vk.scene.lightSetLayout) vkDestroyDescriptorSetLayout(vk.device, vk.scene.lightSetLayout, NULL);
     vk.scene.light = VK_NULL_HANDLE; vk.scene.lightPair = VK_NULL_HANDLE;
     vk.scene.lightDustPair = vk.scene.lightClearPair = vk.scene.particlePair = VK_NULL_HANDLE;
+    vk.scene.lightWater = vk.scene.lightWaterPair = VK_NULL_HANDLE;
+    vk.scene.lightLampComposite = vk.scene.lightLampPair = vk.scene.lightLampDustPair = vk.scene.lightLampClearPair = VK_NULL_HANDLE;
+    vk.scene.lightWaterLamp = vk.scene.lightWaterLampPair = VK_NULL_HANDLE;
+    vk.scene.lightFogPlace = vk.scene.lightFogPartialPlace = VK_NULL_HANDLE;
+    vk.scene.particlePlace = vk.scene.particleDrawPlace = vk.scene.particlePairPlace = VK_NULL_HANDLE;
     vk.scene.lightLayout = VK_NULL_HANDLE; vk.scene.lightSetLayout = VK_NULL_HANDLE;
     for (int i = 0; i < SCENE_LIGHT_IMAGES; i++) destroyImage(&vk.scene.lightWork[i], &vk.scene.lightMemory[i], &vk.scene.lightView[i]);
     vk.scene.lightW = vk.scene.lightH = 0;
     if (vk.scene.sampler) vkDestroySampler(vk.device, vk.scene.sampler, NULL);
     vk.scene.sampler = VK_NULL_HANDLE;
+    if (vk.scene.dofSampler) vkDestroySampler(vk.device, vk.scene.dofSampler, NULL);
+    vk.scene.dofSampler = VK_NULL_HANDLE;
     vk.scene.dof = VK_NULL_HANDLE; vk.scene.dofComposite = VK_NULL_HANDLE;
     vk.scene.dofPair = VK_NULL_HANDLE; vk.scene.dofLayout = VK_NULL_HANDLE;
     vk.scene.pool = VK_NULL_HANDLE; vk.scene.dofSetLayout = VK_NULL_HANDLE;
@@ -181,8 +206,12 @@ void sceneDestroy(void) {
  * with the game thread's. */
 typedef struct {
     VkPipeline dof, dofComposite, dofPair, light, lightPair, lightDustPair, lightClearPair, particlePair;
+    VkPipeline lightWater, lightWaterPair;
+    VkPipeline lightLampComposite, lightLampPair, lightLampDustPair, lightLampClearPair;
+    VkPipeline lightWaterLamp, lightWaterLampPair;
+    VkPipeline lightFogPlace, lightFogPartialPlace, particlePlace, particleDrawPlace, particlePairPlace;
     VkPipeline cover, coverNative;
-    VkPipeline lightOnly[LIGHT_PASS_COUNT], dofOnly[DOF_PASS_COUNT], draw[2][2][2];
+    VkPipeline lightOnly[LIGHT_PASS_COUNT], lamp[LAMP_PASS_COUNT], dofOnly[DOF_PASS_COUNT], draw[2][2][2];
     VkResult refused; /* the first pipeline the driver refused (VK_SUCCESS: none) */
 } ScenePipelines;
 static struct {
@@ -200,6 +229,38 @@ static VkPipeline sceneSpecialize(VkComputePipelineCreateInfo ci, uint32_t id, i
 
 static VkPipeline scenePassPipeline(VkComputePipelineCreateInfo ci, int32_t pass) {
     return sceneSpecialize(ci, 0, pass); /* ONLY_PASS */
+}
+
+typedef struct {
+    int32_t pass;
+    VkBool32 clear, water, lamps;
+} LightSpecData;
+
+static VkPipeline sceneLightSpec(VkComputePipelineCreateInfo ci, int32_t pass, VkBool32 clear, VkBool32 water, VkBool32 lamps) {
+    LightSpecData data = {pass, clear, water, lamps};
+    VkSpecializationMapEntry entries[4] = {
+        {0, offsetof(LightSpecData, pass), sizeof(data.pass)},
+        {1, offsetof(LightSpecData, clear), sizeof(data.clear)},
+        {2, offsetof(LightSpecData, water), sizeof(data.water)},
+        {4, offsetof(LightSpecData, lamps), sizeof(data.lamps)},
+    };
+    VkSpecializationInfo spec = {4, entries, sizeof(data), &data};
+    ci.stage.pSpecializationInfo = &spec;
+    return computePipeline(&ci);
+}
+
+/* A pass of light.comp with the light water throws, which no other pipeline has. */
+static VkPipeline sceneWaterPipeline(VkComputePipelineCreateInfo ci, int32_t pass) {
+    return sceneLightSpec(ci, pass, VK_FALSE, VK_TRUE, VK_FALSE);
+}
+
+/* A pass of light.comp with particles by place, which no other pipeline has. */
+static VkPipeline scenePlacePipeline(VkComputePipelineCreateInfo ci, int32_t pass) {
+    const int32_t values[] = {pass, VK_TRUE}; /* ONLY_PASS, PARTICLE_PLACE */
+    const VkSpecializationMapEntry entries[] = {{0, 0, sizeof(int32_t)}, {3, sizeof(int32_t), sizeof(int32_t)}};
+    VkSpecializationInfo spec = {2, entries, sizeof(values), values};
+    ci.stage.pSpecializationInfo = &spec;
+    return computePipeline(&ci);
 }
 
 static void sceneCompile(ScenePipelines* p) {
@@ -236,7 +297,9 @@ static void sceneCompile(ScenePipelines* p) {
      * 3070 Ti, xg-rgcf.5.26): the fog's colour (18), the composite (19) and
      * the particles over the copy (21). The others ran no faster so (0, 7,
      * 11, 14 tried). Without one of those, the general one. The film (27),
-     * a pass over every pixel of the copy as the composite, has one too. */
+     * a pass over every pixel of the copy as the composite, has one too. The
+     * light water throws is only in pipelines of its own: its passes (28 and
+     * 29), a composite and a paired one. The others hold nothing of it. */
     ci.stage.module = shaderModule(lightCompSpv, sizeof(lightCompSpv));
     ci.layout = vk.scene.lightLayout;
     p->light = computePipeline(&ci);
@@ -248,17 +311,34 @@ static void sceneCompile(ScenePipelines* p) {
         if (specialize < 0)
             specialize = (pass >= 4 && pass <= 6) || pass == 12 || pass == 13 ||
                          (pass > LIGHT_SHADOWS && pass < LIGHT_FOG) || pass == 24;
-        if (!specialize && pass != LIGHT_FOG && pass != LIGHT_FOG_PARTIAL && pass != LIGHT_COMPOSITE && pass != 21 &&
+        int water = pass == LIGHT_WATER || pass == LIGHT_WATER + 1;
+        if (!specialize && !water && pass != LIGHT_FOG && pass != LIGHT_FOG_PARTIAL && pass != LIGHT_COMPOSITE && pass != 21 &&
             pass != LIGHT_RANGE && pass != LIGHT_FILM)
             continue;
-        p->lightOnly[pass] = scenePassPipeline(ci, pass);
+        p->lightOnly[pass] = water ? sceneWaterPipeline(ci, pass) : scenePassPipeline(ci, pass);
     }
+    p->lightWater = sceneWaterPipeline(ci, LIGHT_COMPOSITE);
+    p->lightLampComposite = sceneLightSpec(ci, LIGHT_COMPOSITE, VK_FALSE, VK_FALSE, VK_TRUE);
+    p->lightWaterLamp = sceneLightSpec(ci, LIGHT_COMPOSITE, VK_FALSE, VK_TRUE, VK_TRUE);
+    p->lightFogPlace = scenePlacePipeline(ci, LIGHT_FOG);
+    p->lightFogPartialPlace = scenePlacePipeline(ci, LIGHT_FOG_PARTIAL);
+    p->particlePlace = scenePlacePipeline(ci, 20);
+    p->particleDrawPlace = scenePlacePipeline(ci, 21);
     vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     ci.stage.module = shaderModule(xgSpv_light_pair_comp, sizeof(xgSpv_light_pair_comp));
     p->lightPair = computePipeline(&ci);
     p->lightDustPair = scenePassPipeline(ci, LIGHT_COMPOSITE);
     p->lightClearPair = sceneSpecialize(ci, 1, VK_TRUE); /* CLEAR_PAIR */
+    p->lightWaterPair = sceneWaterPipeline(ci, LIGHT_COMPOSITE);
+    p->lightLampPair = sceneLightSpec(ci, -1, VK_FALSE, VK_FALSE, VK_TRUE);
+    p->lightLampDustPair = sceneLightSpec(ci, LIGHT_COMPOSITE, VK_FALSE, VK_FALSE, VK_TRUE);
+    p->lightLampClearPair = sceneLightSpec(ci, -1, VK_TRUE, VK_FALSE, VK_TRUE);
+    p->lightWaterLampPair = sceneLightSpec(ci, LIGHT_COMPOSITE, VK_FALSE, VK_TRUE, VK_TRUE);
     p->particlePair = scenePassPipeline(ci, 21);
+    p->particlePairPlace = scenePlacePipeline(ci, 21);
+    vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
+    ci.stage.module = shaderModule(xgSpv_light_lamps_comp, sizeof(xgSpv_light_lamps_comp));
+    for (int32_t k = 0; k < LAMP_PASS_COUNT; k++) p->lamp[k] = scenePassPipeline(ci, LIGHT_LAMPS + k);
     vkDestroyShaderModule(vk.device, ci.stage.module, NULL);
     /* [wide][coarse][unordered]: as the copy's own eight pipelines (gvkInit). */
 #define SCENE_PIPELINE(w, c, u, vs, fsLocked, fsPlain) \
@@ -297,8 +377,22 @@ static int sceneFinish(const ScenePipelines* p) {
     vk.scene.lightPair = p->lightPair;
     vk.scene.lightDustPair = p->lightDustPair;
     vk.scene.lightClearPair = p->lightClearPair;
+    vk.scene.lightWater = p->lightWater;
+    vk.scene.lightWaterPair = p->lightWaterPair;
+    vk.scene.lightLampComposite = p->lightLampComposite;
+    vk.scene.lightLampPair = p->lightLampPair;
+    vk.scene.lightLampDustPair = p->lightLampDustPair;
+    vk.scene.lightLampClearPair = p->lightLampClearPair;
+    vk.scene.lightWaterLamp = p->lightWaterLamp;
+    vk.scene.lightWaterLampPair = p->lightWaterLampPair;
+    vk.scene.lightFogPlace = p->lightFogPlace;
+    vk.scene.lightFogPartialPlace = p->lightFogPartialPlace;
+    vk.scene.particlePlace = p->particlePlace;
+    vk.scene.particleDrawPlace = p->particleDrawPlace;
+    vk.scene.particlePairPlace = p->particlePairPlace;
     vk.scene.particlePair = p->particlePair;
     memcpy(vk.scene.lightOnly, p->lightOnly, sizeof(vk.scene.lightOnly));
+    memcpy(vk.scene.lamp, p->lamp, sizeof(vk.scene.lamp));
     memcpy(vk.scene.draw, p->draw, sizeof(vk.scene.draw));
     int ok = vk.scene.dof != VK_NULL_HANDLE && vk.scene.light != VK_NULL_HANDLE;
     for (int w = 0; w < 2; w++) for (int c = 0; c < 2; c++) for (int u = 0; u < 2; u++)
@@ -361,6 +455,10 @@ int sceneMakeNow(int now) {
     si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     if (vkCreateSampler(vk.device, &si, NULL, &vk.scene.sampler) != VK_SUCCESS) goto fail;
+    /* The blur composite samples single-level 2D layers at explicit LOD 0.
+     * Keep its positions in texels. Lighting still uses normalized coordinates. */
+    si.unnormalizedCoordinates = VK_TRUE;
+    if (vkCreateSampler(vk.device, &si, NULL, &vk.scene.dofSampler) != VK_SUCCESS) goto fail;
     VkDescriptorSetLayoutBinding b[10];
     for (uint32_t i = 0; i < 10; i++) /* 9: bokeh's image (dof.comp) */
         b[i] = (VkDescriptorSetLayoutBinding){i, i < 7 || i == 9 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
@@ -691,7 +789,7 @@ void sceneSets(FrameCtx* f, int t) {
     VkWriteDescriptorSet w[11];
     for (int i = 0; i < 9; i++) {
         /* 7, 8: the far and near layers again, filtered (dof.comp's composite). */
-        ii[i] = (VkDescriptorImageInfo){i < 7 ? VK_NULL_HANDLE : vk.scene.sampler, want[i < 7 ? i : i - 5], VK_IMAGE_LAYOUT_GENERAL};
+        ii[i] = (VkDescriptorImageInfo){i < 7 ? VK_NULL_HANDLE : vk.scene.dofSampler, want[i < 7 ? i : i - 5], VK_IMAGE_LAYOUT_GENERAL};
         w[i] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         w[i].dstSet = f->sceneDofSet[t]; w[i].dstBinding = (uint32_t)i; w[i].descriptorCount = 1;
         w[i].descriptorType = i < 7 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -968,7 +1066,8 @@ void sceneBlurRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x, int
 int lightNeedsBlock(const LightParams* p) {
     return p->all || p->shadow > 0 || p->fogMost > 0 || p->particles > 0 || p->shafts > 0 || p->clouds > 0 ||
            p->figureLight || p->flicker > 0 || (p->gradeArea > 0 && p->grade > 0) || p->dustCount > 0 || p->glare > 0 ||
-           p->rangeOn || p->rangeMeasure || p->sheen > 0 || p->glints > 0 || p->top > 0;
+           p->rangeOn || p->rangeMeasure || p->sheen > 0 || p->glints > 0 || p->waterLight > 0 || p->top > 0 ||
+           p->lampHalo > 0 || p->lampShadow > 0;
 }
 
 /* The bytes lightBlock takes for these parameters (with its alignment). */
@@ -976,10 +1075,20 @@ size_t lightBlockBytes(const LightParams* p) {
     return 16 + LIGHT_BLOCK_BYTES + (p->particles > 0 ? PARTICLE_BLOCK_BYTES : 0);
 }
 
+/* What the clouds' layer is (light.comp CLOUD_SLOT): 1 where the far backdrop is a painting; where leaves take the
+ * clouds' place there (xg-rgcf.5.36), 2 and over it the game's own tint, seven bits a channel (whole and below 2^24: a
+ * float holds it exactly). */
+static float cloudLayer(const LightParams* p) {
+    if (!p->leaves) return p->cloudFar ? 1.0f : 0.0f;
+    int tint = 0;
+    for (int k = 0; k < 3; k++) tint |= (int)(p->leafTint[k] * 127.0f + 0.5f) << 7 * k;
+    return (float)(2 + tint);
+}
+
 /* The shadows' block for a scene, at the end of the frame's span buffer:
  * returns where it starts, in vec4s, or -1 when the buffer has no room (the
  * callers make room first). */
-static int32_t lightBlock(FrameCtx* ctx, const LightParams* p) {
+static int32_t lightBlock(FrameCtx* ctx, const LightParams* p, int lampHaloMade, int lampShadowMade) {
     size_t at = (ctx->spanUsed + 15) & ~(size_t)15;
     size_t bytes = LIGHT_BLOCK_BYTES + (p->particles > 0 ? PARTICLE_BLOCK_BYTES : 0);
     if (at + bytes > SPAN_BYTES) return -1;
@@ -993,10 +1102,11 @@ static int32_t lightBlock(FrameCtx* ctx, const LightParams* p) {
     b[4 * (3 + SCENE_FIGURES) + 3] = 0;
     /* Cloud shadows' settings (light.comp CLOUD_SLOT, xg-rgcf.5.17): how much
      * of the sun a cloud takes, a cloud's size, the drift; then the room's
-     * origin in view space and whether the far backdrop is a painting. */
+     * origin in view space and what the layer is (cloudLayer). */
     float* cl = b + 4 * (4 + SCENE_FIGURES);
     cl[0] = p->clouds; cl[1] = p->cloudSize; cl[2] = p->cloudDrift[0]; cl[3] = p->cloudDrift[1];
-    cl[4] = p->roomTrans[0]; cl[5] = p->roomTrans[1]; cl[6] = p->roomTrans[2]; cl[7] = p->cloudFar ? 1.0f : 0.0f;
+    cl[4] = p->roomTrans[0]; cl[5] = p->roomTrans[1]; cl[6] = p->roomTrans[2];
+    cl[7] = cloudLayer(p);
     /* Firelight's settings (light.comp FLICKER_SLOT, xg-rgcf.5.20). */
     float* fl = b + 4 * (6 + SCENE_FIGURES);
     fl[0] = p->flicker; fl[1] = p->flickerTime; fl[2] = p->flickerSpeed; fl[3] = p->flickerIrregular;
@@ -1024,6 +1134,31 @@ static int32_t lightBlock(FrameCtx* ctx, const LightParams* p) {
     rg[16] = rg[17] = 1.0f;
     rg[18] = (float)p->keepSky; /* KEEP_SLOT z: the sky keeps its colour */
     rg[19] = p->glintSea ? 1.0f : 0; /* KEEP_SLOT w: the open sea may be where nothing is drawn (water glints) */
+    /* The world map's sky centre in view space (light.comp REACH_SLOT): the
+     * player's origin, equal to roomTrans outside the world map. */
+    for (int i = 0; i < 3; i++) rg[20 + i] = p->roomTrans[i] + p->roomOffset[i];
+    rg[23] = 0.0f;
+    /* The light water throws (light.comp WATER_SLOT, xg-rgcf.5.39); its pass 28 sets rg[28] where it finds water and
+     * counts a pool's level pixels in rg[30]. */
+    rg[24] = p->waterLight;
+    rg[25] = (float)((p->waterDay ? 1 : 0) | (p->waterSea ? 2 : 0) | (p->waterFigures ? 4 : 0));
+    rg[26] = p->waterCell; rg[27] = p->waterReach;
+    rg[28] = 0; rg[29] = p->waterTall; rg[30] = rg[31] = 0;
+    /* Particles by place (light.comp PLACE_SLOT, slot 145, xg-rgcf.5.35): x kind, y share of snow
+     * (1 in fields, -1 on the world map until pass 18 writes it), zw extra origin offset (view units). */
+    rg[32] = (float)p->placeKind;
+    rg[33] = p->placeMeasure ? -1.0f : 1.0f;
+    rg[34] = p->placeOrigin[0];
+    rg[35] = p->placeOrigin[1];
+    /* Slot 146 on (rg[36..]) is LAMP_SLOT (2 + 2 * SCENE_FIGURES vec4s). */
+    memset(rg + 36, 0, (2 + 2 * SCENE_FIGURES) * 16);
+    if (lampHaloMade) rg[36] = p->lampHalo;
+    if (lampShadowMade) {
+        rg[37] = p->lampShadow;
+        rg[38] = p->lampPool;
+        rg[40] = p->lampHeight;
+    }
+    if (lampHaloMade || lampShadowMade) rg[39] = p->lampFlicker;
     for (int k = 0; k < count; k++) {
         b[8 + 4 * k] = p->figure[k][0]; b[9 + 4 * k] = p->figure[k][1]; b[10 + 4 * k] = p->figure[k][2]; b[11 + 4 * k] = 0;
     }
@@ -1076,11 +1211,27 @@ static void lightPipeline(VkCommandBuffer cmd, int pass, VkPipeline* bound) {
     }
 }
 
+/* The composite's, with optional water light and/or lamp halos/shadows. */
+static void compositePipeline(VkCommandBuffer cmd, int water, int lamps, VkPipeline* bound) {
+    VkPipeline want = water && lamps ? vk.scene.lightWaterLamp
+                    : water          ? vk.scene.lightWater
+                    : lamps          ? vk.scene.lightLampComposite
+                                     : VK_NULL_HANDLE;
+    if (!want) {
+        lightPipeline(cmd, LIGHT_COMPOSITE, bound);
+        return;
+    }
+    if (*bound != want) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, want);
+        *bound = want;
+    }
+}
+
 /* All pixels contribute to the room colour and glare. Let 64 groups gather
  * them concurrently, then reduce their totals in the original final group.
  * Both passes use this frame's span buffer. A full buffer can still use the
  * single-group calculation without interrupting a recorded scene. */
-static void recordFog(VkCommandBuffer cmd, FrameCtx* ctx, LightConstants c, VkPipeline* bound) {
+static void recordFog(VkCommandBuffer cmd, FrameCtx* ctx, LightConstants c, VkPipeline* bound, int placeMeasure) {
     enum { groups = 8, bytes = groups * groups * 5 * 16 }; /* five vec4s a group: light.comp fogColour */
     size_t at = (ctx->spanUsed + 15) & ~(size_t)15;
     c.layerX = 0;
@@ -1088,13 +1239,23 @@ static void recordFog(VkCommandBuffer cmd, FrameCtx* ctx, LightConstants c, VkPi
         ctx->spanUsed = at + bytes;
         c.layerX = (int32_t)(at / 16);
         c.pass = LIGHT_FOG_PARTIAL;
-        lightPipeline(cmd, c.pass, bound);
+        if (placeMeasure) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightFogPartialPlace);
+            *bound = vk.scene.lightFogPartialPlace;
+        } else {
+            lightPipeline(cmd, c.pass, bound);
+        }
         vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
         vkCmdDispatch(cmd, groups, groups, 1);
         lightingPassBarrier(cmd);
     }
     c.pass = LIGHT_FOG;
-    lightPipeline(cmd, c.pass, bound);
+    if (placeMeasure) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightFogPlace);
+        *bound = vk.scene.lightFogPlace;
+    } else {
+        lightPipeline(cmd, c.pass, bound);
+    }
     vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
     vkCmdDispatch(cmd, 1, 1, 1);
 }
@@ -1117,10 +1278,25 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
     int area = p->gradeArea > 0 && p->grade > 0, dust = p->dustCount > 0, glare = p->glare > 0;
     int range = p->rangeOn || p->rangeMeasure;
     int surfaces = p->sheen > 0 || p->glints > 0; /* metal sheen, water glints */
+    /* The light water throws, by pipelines of its own (sceneWaterPipeline). */
+    int water = p->waterLight > 0 && vk.scene.lightOnly[LIGHT_WATER] && vk.scene.lightOnly[LIGHT_WATER + 1] && vk.scene.lightWater;
+    int placeMeasure = particles && p->placeKind > 0 && p->placeMeasure && vk.scene.lightFogPlace && vk.scene.lightFogPartialPlace;
     int top = p->top > 0; /* the top light keeps the picture's brightness: its mean, the fog pass's (xg-rgcf.5.33) */
-    int32_t block = lightNeedsBlock(p) ? lightBlock(ctx, p) : -1;
-    if (block < 0) shadows = fog = particles = shafts = clouds = figures = dust = glare = range = surfaces = top = 0; /* no room for the block: none of these here */
-    int flags = (p->debug ? LIGHT_DEBUG : 0) | (p->all ? LIGHT_ALL : 0) | (figures ? LIGHT_CHARACTERS : 0) | sceneHdrFlag();
+    int lampFinderMade = vk.scene.lightLampComposite != VK_NULL_HANDLE &&
+                         vk.scene.lamp[0] != VK_NULL_HANDLE && vk.scene.lamp[1] != VK_NULL_HANDLE &&
+                         vk.scene.lamp[2] != VK_NULL_HANDLE;
+    int lampHaloMade = lampFinderMade && vk.scene.lamp[3] != VK_NULL_HANDLE;
+    int lampShadowMade = lampFinderMade &&
+                         vk.scene.lamp[4] != VK_NULL_HANDLE && vk.scene.lamp[5] != VK_NULL_HANDLE &&
+                         vk.scene.lamp[6] != VK_NULL_HANDLE && vk.scene.lamp[7] != VK_NULL_HANDLE;
+    int lampHalos = lampHaloMade && p->lampHalo > 0;
+    int lampShadows = lampShadowMade && p->lampShadow > 0;
+    int lamps = lampHalos || lampShadows;
+    if (water && lamps && !vk.scene.lightWaterLamp) water = 0;
+    int32_t block = lightNeedsBlock(p) ? lightBlock(ctx, p, lampHaloMade, lampShadowMade) : -1;
+    if (block < 0) shadows = fog = particles = shafts = clouds = figures = dust = glare = range = surfaces = water = placeMeasure = top = lampHalos = lampShadows = lamps = 0; /* no room for the block: none of these here */
+    int flags = (p->debug == 1 ? LIGHT_DEBUG : p->debug == 2 && water ? LIGHT_WATER_FOUND : 0) | (p->all ? LIGHT_ALL : 0) |
+                (figures ? LIGHT_CHARACTERS : 0) | sceneHdrFlag();
     LightConstants c = {0, n, n < 3 ? n : 3, flags, x * n, y * n, w * n,
                         h * n, w, h, 0, 0, {p->up[0], p->up[1], p->up[2]}, p->screenZ, centerX, centerY, p->focus,
                         (float)block, p->top, p->shade, p->bounce, p->glow};
@@ -1135,32 +1311,39 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
     int surface = shade || p->top > 0;
     /* With particles alone the composite would change nothing: not run. */
     int composite = p->all || surface || glow || bounce || shadows || fog || p->grade > 0 || p->vignette > 0 || shafts ||
-                    clouds || dust || glare || (range && p->rangeOn) || surfaces;
+                    clouds || dust || glare || (range && p->rangeOn) || surfaces || water || lamps;
     /* Dust is culled per 8x8 group. Translating by a whole number of
      * groups gives the same puff candidates in both views. At 8x keep
      * the original rounding except on the verified RADV devices. */
-    VkPipeline pair = vk.scene.lightPair;
-    if (dust && n != 8) {
-        int aligned = (layerX * n) % 8 == 0 && (layerY * n) % 8 == 0;
-        pair = aligned ? vk.scene.lightDustPair : VK_NULL_HANDLE;
+    VkPipeline pair = lamps ? vk.scene.lightLampPair : vk.scene.lightPair;
+    VkPipeline dustPair = lamps ? vk.scene.lightLampDustPair : vk.scene.lightDustPair;
+    VkPipeline clearPair = lamps ? vk.scene.lightLampClearPair : vk.scene.lightClearPair;
+    int aligned = (layerX * n) % 8 == 0 && (layerY * n) % 8 == 0;
+    if (water) {
+        /* The light water throws: one variant for all of these, made as the dust's (and one with lamps). */
+        VkPipeline wp = lamps ? vk.scene.lightWaterLampPair : vk.scene.lightWaterPair;
+        pair = !dust || aligned ? wp : VK_NULL_HANDLE;
+    } else if (dust && n != 8) {
+        pair = aligned ? dustPair : VK_NULL_HANDLE;
         /* Removing unused cloud noise and glare rings saves registers.
          * This variant shares the dust shader's single calculation. The
          * ordinary paired shader rounds a few colours differently. */
-        if (pair && !clouds && !glare && vk.scene.lightClearPair) pair = vk.scene.lightClearPair;
-    } else if (n == 8 && vk.env.polaris && pair && !clouds && !glare && vk.scene.lightClearPair) {
-        pair = vk.scene.lightClearPair;
+        if (pair && !clouds && !glare && clearPair) pair = clearPair;
+    } else if (n == 8 && vk.env.polaris && pair && !clouds && !glare && clearPair) {
+        pair = clearPair;
     }
     int paired = composite && pair &&
         sceneLightPair(ctx, primary, w, h, second, sx, sy, sw, sh, layerX, layerY, n);
     for (int pass = 0; pass <= LIGHT_COMPOSITE; pass++) {
         int needed = pass == 0 || (pass == LIGHT_COMPOSITE && composite) ||
-                     (pass >= 1 && pass <= 3 && (glow || bounce || particles)) || /* the surroundings (the particles' light too), the glow's wide spreads */
+                     (pass >= 1 && pass <= 3 && (glow || bounce || particles || lamps)) || /* the surroundings (the particles' light and lamps too), the glow's wide spreads */
                      ((pass == 4 || pass == 10 || pass == 11) && bounce) ||
                      (pass >= 5 && pass <= 7 && surface) ||                   /* normals, top light, shade */
                      ((pass == 8 || pass == 9) && shade) ||
                      ((pass == 12 || pass == 13) && glow) ||
-                     (pass >= LIGHT_SHADOWS && pass < LIGHT_FOG && shadows) ||  /* cast shadows */
-                     (pass == LIGHT_FOG && (fog || particles || shafts || area || glare || clouds || top)); /* the fog's colour; the room's brightness and colour; the glare's openness; the light kept */
+                     ((pass == LIGHT_SHADOWS || pass == LIGHT_SHADOWS + 1) && shadows) || /* sun shadows: march, silhouettes */
+                     ((pass == LIGHT_SHADOWS + 2 || pass == LIGHT_SHADOWS + 3) && (shadows || lampShadows)) || /* castBlur */
+                     (pass == LIGHT_FOG && (fog || particles || shafts || area || glare || clouds || water || top)); /* the fog's colour; the room's brightness and colour; the glare's openness; the light kept */
         /* The sprites in the light (xg-rgcf.5.19): after the shade is
          * smoothed (9), each sprite pixel's part, on the PS1's grid. */
         static int perPass = -1; /* XG_GPU_TIMING_PASSES: each pass its own kind (lp<n>) */
@@ -1174,6 +1357,48 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
             lightingPassBarrier(cmd);
             if (perPass) { gtStop(cmd, pq); q = gtStart(cmd, GT_LIGHT); }
         }
+        /* The lamps' finder, halo, cell summary, lamp pick and ground pool
+         * (light_lamps.comp, passes 40-46), after bounce (11) and glow (13) are
+         * done with quarterB/E/Glow/Wide and before silhouettes (15) reads the
+         * picked lamps and light shafts (22-23) reuse quarterB/E. */
+        if (pass == LIGHT_SHADOWS && lamps) {
+            int qw = (w + 3) / 4, qh = (h + 3) / 4;
+            int cw = (qw + 3) / 4, ch = (qh + 3) / 4;
+            int figs = p->figures < 0 ? 0 : p->figures > SCENE_FIGURES ? SCENE_FIGURES : p->figures;
+            for (int s = 0; s < 7; s++) {
+                if (s == 3 && !lampHalos) continue;
+                if (s >= 4 && !lampShadows) continue;
+                if (s == 5 && figs <= 0) continue;
+                if (s == 6 && (p->lampPool <= 0 || p->debug == 1)) continue;
+                if (perPass) { gtStop(cmd, q); q = gtStart(cmd, GT_LP_LAMP0 + s); }
+                c.pass = LIGHT_LAMPS + s;
+                if (bound != vk.scene.lamp[s]) {
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lamp[s]);
+                    bound = vk.scene.lamp[s];
+                }
+                vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
+                if (s == 4) vkCmdDispatch(cmd, (uint32_t)(cw + 7) / 8, (uint32_t)(ch + 7) / 8, 1);
+                else if (s == 5) vkCmdDispatch(cmd, (uint32_t)figs, 1, 1);
+                else vkCmdDispatch(cmd, (uint32_t)(qw + 7) / 8, (uint32_t)(qh + 7) / 8, 1);
+                lightingPassBarrier(cmd);
+            }
+            if (perPass) { gtStop(cmd, q); q = gtStart(cmd, GT_LIGHT); }
+        }
+        /* Each character's lamp shadow and the ground pool cut by it (pass 47),
+         * after shadowMarch/silhouettes (14-15) wrote shadowImg.r and before
+         * castBlur (16-17) smooths both channels into terms.a. */
+        if (pass == LIGHT_SHADOWS + 2 && lampShadows) {
+            if (perPass) { gtStop(cmd, q); q = gtStart(cmd, GT_LP_LAMP0 + 7); }
+            c.pass = LIGHT_LAMPS + 7;
+            if (bound != vk.scene.lamp[7]) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lamp[7]);
+                bound = vk.scene.lamp[7];
+            }
+            vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
+            vkCmdDispatch(cmd, (uint32_t)(w + 7) / 8, (uint32_t)(h + 7) / 8, 1);
+            lightingPassBarrier(cmd);
+            if (perPass) { gtStop(cmd, q); q = gtStart(cmd, GT_LIGHT); }
+        }
         if (!needed) continue;
         /* Light shafts (xg-rgcf.5.16), on the quarter grid before the
          * composite: their sources, then the gather toward the sun. */
@@ -1185,6 +1410,19 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
             vkCmdDispatch(cmd, (uint32_t)((w + 3) / 4 + 7) / 8, (uint32_t)((h + 3) / 4 + 7) / 8, 1);
             lightingPassBarrier(cmd);
         }
+        /* The light water throws (xg-rgcf.5.39), on the PS1's grid before the
+         * composite: where water is, then what its light reaches. */
+        if (pass == LIGHT_COMPOSITE && water) {
+            gtStop(cmd, q);
+            q = gtStart(cmd, GT_WATER); /* ("water"; the composite's timer below ends it) */
+            for (int s = LIGHT_WATER; s <= LIGHT_WATER + 1; s++) {
+                c.pass = s;
+                lightPipeline(cmd, c.pass, &bound);
+                vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
+                vkCmdDispatch(cmd, (uint32_t)(w + 7) / 8, (uint32_t)(h + 7) / 8, 1);
+                lightingPassBarrier(cmd);
+            }
+        }
         c.pass = pass;
         if (pass == LIGHT_COMPOSITE) { /* XG_GPU_TIMING: the composite on its own ("composite") */
             gtStop(cmd, q);
@@ -1194,14 +1432,15 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
             q = gtStart(cmd, GT_LP0 + pass);
         }
         if (pass == LIGHT_FOG) {
-            recordFog(cmd, ctx, c, &bound);
+            recordFog(cmd, ctx, c, &bound, placeMeasure);
             lightingPassBarrier(cmd);
             continue;
         }
         if (paired && pass == LIGHT_COMPOSITE) {
             bindScenePair(cmd, ctx, pair, c, sx, sy, sw, sh, layerX, layerY);
         } else {
-            lightPipeline(cmd, c.pass, &bound);
+            if (pass == LIGHT_COMPOSITE) compositePipeline(cmd, water, lamps, &bound);
+            else lightPipeline(cmd, c.pass, &bound);
             vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
         }
         /* The PS1's grid, a quarter of it (the surroundings' brightness and
@@ -1258,7 +1497,7 @@ int32_t sceneLightRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x,
         ctx->rangeSeq = p->rangeSeq;
     }
     if (!paired && second >= 0 && sw > 0 && sh > 0 && composite) {
-        lightPipeline(cmd, LIGHT_COMPOSITE, &bound);
+        compositePipeline(cmd, water, lamps, &bound);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightLayout, 0, 1, &ctx->sceneLightSet[second], 0, NULL);
         c.pass = LIGHT_COMPOSITE;
         c.originX = sx * n; c.originY = sy * n; c.sizeW = sw * n; c.sizeH = sh * n;
@@ -1284,7 +1523,8 @@ void sceneParticlesRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x
     vk.needBarrier = 0;
     int q = gtStart(cmd, GT_PLACE); /* placing them ("place"), then each pixel's ("particles") */
     VkPipeline bound = VK_NULL_HANDLE;
-    lightPipeline(cmd, brightness ? LIGHT_FOG : 20, &bound);
+    int place = p->placeKind > 0 && vk.scene.particlePlace && vk.scene.particleDrawPlace;
+    int placeMeasure = place && p->placeMeasure && vk.scene.lightFogPlace && vk.scene.lightFogPartialPlace;
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.lightLayout, 0, 1, &ctx->sceneLightSet[primary], 0, NULL);
     LightConstants c = {20, n, n < 3 ? n : 3, sceneHdrFlag(), x * n, y * n, w * n, h * n, w, h, 0, 0,
                         {p->up[0], p->up[1], p->up[2]}, p->screenZ, centerX, centerY, p->focus, (float)block,
@@ -1294,23 +1534,34 @@ void sceneParticlesRecord(VkCommandBuffer cmd, FrameCtx* ctx, int primary, int x
     if (brightness) {
         /* A block of this frame's own (sceneParticlesDraw): the room's
          * brightness again (the fog's pass), from the lighting's layers. */
-        recordFog(cmd, ctx, c, &bound);
+        recordFog(cmd, ctx, c, &bound, placeMeasure);
         rasterBarrier(cmd);
     }
-    lightPipeline(cmd, 20, &bound);
+    if (place) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.particlePlace);
+        bound = vk.scene.particlePlace;
+    } else {
+        lightPipeline(cmd, 20, &bound);
+    }
     vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
     vkCmdDispatch(cmd, PARTICLES_MAX / 64, 1, 1); /* one invocation a particle */
     rasterBarrier(cmd);
     gtStop(cmd, q);
     q = gtStart(cmd, GT_PARTICLES);
     /* The paired shader checks both depth and the rounded sample position. */
-    int paired = vk.scene.particlePair &&
+    VkPipeline pair = place ? vk.scene.particlePairPlace : vk.scene.particlePair;
+    int paired = pair &&
         sceneLightPair(ctx, primary, w, h, second, sx, sy, sw, sh, layerX, layerY, n);
     if (paired) {
-        bindScenePair(cmd, ctx, vk.scene.particlePair, c, sx, sy, sw, sh, layerX, layerY);
+        bindScenePair(cmd, ctx, pair, c, sx, sy, sw, sh, layerX, layerY);
     } else {
         c.pass = 21;
-        lightPipeline(cmd, 21, &bound);
+        if (place) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.scene.particleDrawPlace);
+            bound = vk.scene.particleDrawPlace;
+        } else {
+            lightPipeline(cmd, 21, &bound);
+        }
         vkCmdPushConstants(cmd, vk.scene.lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
     }
     vkCmdDispatch(cmd, (uint32_t)(w * n + 7) / 8, (uint32_t)(h * n + 7) / 8, 1);
@@ -1365,7 +1616,7 @@ static void sceneParticlesDraw(int primary, int x, int y, int w, int h, int seco
         /* Another frame since the lighting: a block in this one, the
          * lighting's layers (images) still hold what it made. */
         if (ctx->spanUsed + lightBlockBytes(p) > SPAN_BYTES) return;
-        block = lightBlock(ctx, p);
+        block = lightBlock(ctx, p, 0, 0);
         if (block < 0) return;
     }
     sceneLightSets(ctx, primary);

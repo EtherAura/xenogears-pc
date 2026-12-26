@@ -212,7 +212,7 @@ GPU = {
     "scenepairgputest",
     "orderedgputest", "cpueffecttest", "highrefreshtest", "autoresolutiontest", "interpolationgputest", "distortion-replay", "transitiontest",
     "distortiontest", "driverfiltergputest", "geometrytest", "glyphgputest", "gputest",
-    "moviepacktest", "pipelinecachegputest", "presentfiltertest", "presenttest", "promptgputest", "slangtest", "texturefiltertest",
+    "moviepacktest", "pipelinecachegputest", "presentfiltertest", "presenttest", "promptgputest", "scene_effects_offtest", "scene_lamptest", "slangtest", "texturefiltertest",
     "textureedgetest", "texturepackgputest", "portraitgputest", "texturetest", "verticaltest", "xenogears",
 }
 
@@ -1026,9 +1026,11 @@ class Runner:
         d = self.scratch("pad_mouse_state_load", "pad_profiletest-mouse-state-load")
         self.run("pad_profiletest-mouse-state-load", b / "pad_profiletest", d, "mouse-state-load",
                  target="pad_profiletest")
-        # Pad 1 follows the controller played last, outside two-player play (xenogears-pc #17).
+        # Pad 1 follows the controller played last, outside two-player play (xenogears-pc #17); the log names it by
+        # its kind and USB ids, not by its own name.
         d = self.scratch("pad_follow", "pad_profiletest-follow")
-        self.run("pad_profiletest-follow", b / "pad_profiletest", d, "follow", target="pad_profiletest")
+        self.run("pad_profiletest-follow", b / "pad_profiletest", d, "follow", target="pad_profiletest",
+                 expect=r"pad: port 1 is xboxone \(c0de:0002\), played last")
         d = self.scratch("pad_keyboard", "pad_profiletest-keyboard")
         self.run("pad_profiletest-keyboard", b / "pad_profiletest", d, "keyboard", target="pad_profiletest")
         for case in ("single", "pair", "transfer"):

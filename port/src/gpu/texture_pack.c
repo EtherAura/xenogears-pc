@@ -622,9 +622,8 @@ static void beetleReload(void);
 void texturePackReload(void) {
     memset(cellMemo,0,sizeof(cellMemo)); memset(probeMemo,0,sizeof(probeMemo)); posesClear(); /* another library root: probe again */
     ++generation;
-    /* Load settings only once; a UI edit remains authoritative this run. */
-    if (!loaded) {
-        loaded=1;
+    {   /* read again too, as the libraries' folders below are: another folder, or a pack put there since */
+        loaded=1; root[0]=0;
         settingsDescribe("texture_pack","PNG pack root (contains SLUS-00664 or SLPS-01160); default texture-packs beside the executable (3D textures -> Cel 8x: the field texture library); none disables; enhanced display only");
         const char* s=settingsGet("texture_pack");
         rootChosen=s!=NULL;
@@ -692,6 +691,8 @@ void texturePackReload(void) {
     metadata();
     roomsRead();
     animatedRead();
+    char sub[PATH_BYTES+64]; snprintf(sub,sizeof(sub),"%s/glyphs",dir); stats.glyphs=isDirectory(sub);
+    snprintf(sub,sizeof(sub),"%s/%s/movies",root,texturePackVersion()); stats.movies=isDirectory(sub); /* (moviepack.c: its own disc's) */
     fprintf(stderr,"texture pack: %s%s%s%s\n",dir,stats.name[0]?" - ":"",stats.name,roomCount?" (room preload)":"");
 #else
     snprintf(stats.message,sizeof(stats.message),"PNG packs require SDL 3.4");
@@ -719,8 +720,7 @@ void texturePackSetRoot(const char* s) {
     if (strlen(s) >= sizeof(root)) {
         snprintf(stats.message,sizeof(stats.message),"Root path too long; previous selection kept"); return;
     }
-    memmove(root,s,strlen(s)+1); rootChosen=1;
-    settingsSet("texture_pack",root[0]?root:"none"); settingsSave(); texturePackReload();
+    settingsSet("texture_pack",s[0]?s:"none"); settingsSave(); texturePackReload();
 }
 static uint32_t be32(const uint8_t* p) {
     return (uint32_t)p[0]<<24 | (uint32_t)p[1]<<16 | (uint32_t)p[2]<<8 | p[3];

@@ -189,6 +189,9 @@ xg_port_test(extras_battleshowntest src/extras/test/battleshowntest.cpp CXX INCL
 # The battle preview's grouped moves, enemy list and first load on made-up labels.
 xg_port_test(extras_battlelisttest src/extras/test/battlelisttest.cpp CXX INCLUDES "${XG_EXTRAS_DIR}")
 
+# The Attack viewer's playback speeds and the hold before a repeat.
+xg_port_test(extras_battleclocktest src/extras/test/battleclocktest.cpp CXX INCLUDES "${XG_EXTRAS_DIR}")
+
 # The model viewer's Play button: a program that ended with Loop off starts
 # over (play_press.h; xg-n5kez).
 xg_port_test(extras_playpresstest src/extras/test/playpresstest.c INCLUDES "${XG_EXTRAS_DIR}")

@@ -16,11 +16,12 @@
 #include "system/settings.h"
 #include "system/cores.h"
 #include "system/env.h"
-#include "system/l10n.h" /* N_: the notice (presentNotice) */
+#include "system/l10n.h" /* N_: the notice (presentNoticeInTurn) */
 
 /* system/netplay.c, gpu/present.c (weak: the tests have neither). */
 int netplayActive(void) __attribute__((weak));
-void presentNotice(const char* fmt, ...) __attribute__((weak, format(printf, 1, 2)));
+unsigned presentNoticeInTurn(int seconds, const char* why, const char* fmt, ...)
+    __attribute__((weak, format(printf, 3, 4)));
 /* update_install.c (weak: updatechecktest links no install). */
 void updateInstallShutdown(void) __attribute__((weak));
 
@@ -309,6 +310,13 @@ static void tagPage(char* out, size_t size, const char* version) {
     snprintf(out, size, REPO_TAG_PAGE "%s", version);
 }
 
+const char* updateOwnPage(void) {
+    static char page[sizeof U.status.page];
+    page[0] = '\0';
+    if (releaseKind() != RELEASE_DEV) tagPage(page, sizeof page, releaseVersion());
+    return page;
+}
+
 static void init(void) {
     if (U.inited) return;
     U.inited = 1;
@@ -370,11 +378,11 @@ static void apply(const UpdateStatus* r) {
             tagPage(s->availablePage, sizeof s->availablePage, r->version);
         }
         settingsDescribe("update_available", "update_available, update_page: a newer version the update check "
-                                             "found, and its release page (shown in F1 > System > Updates)");
+                                             "found, and its release page (shown in F1 > System > Engine and updates)");
         settingsSet("update_available", s->available);
         settingsSet("update_page", s->availablePage);
-        if (!r->forced && presentNotice != NULL) {
-            presentNotice(N_("Version %s is out\nF1 > System > Updates"), r->version);
+        if (!r->forced && presentNoticeInTurn != NULL) {
+            presentNoticeInTurn(0, NULL, N_("Version %s is out\nF1 > System > Engine and updates"), r->version);
         }
         break;
     case UPDATE_LATEST:

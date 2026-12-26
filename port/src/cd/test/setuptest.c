@@ -209,6 +209,7 @@ static int leftOutOf(const char* path, const char* name, const char* region, cha
     if (lseek(fd, 0, SEEK_CUR) != 0 || close(fd) != 0) return -1;
     return strstr(out, "/proc/") || strstr(out, "as-stored") ? -1 : left;
 }
+#endif
 
 /* A .pbp of two discs (container.c's layout: a header, PSTITLEIMG000000, two PSISOIMG0000 with their blocks stored),
  * the first of zero-filled sectors and the second US Disc 2. */
@@ -244,6 +245,7 @@ static int pbpOfTwo(const char* path) {
     return fclose(f) == 0 && ok;
 }
 
+#ifdef __linux__
 /* Files through their descriptors: root/given/files/as-stored.bin, each case written over the last. */
 static int leftOutFileChecks(const char* root) {
     char dir[1024], path[1100], out[4096], why[256];
@@ -317,6 +319,164 @@ static int leftOutFileChecks(const char* root) {
     return 0;
 }
 #endif
+
+/* ---- names in a copied cue sheet or playlist ---- */
+
+static int writeCue(const char* cue, const char* name) {
+    char body[256];
+    snprintf(body, sizeof body, "FILE \"%s\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n", name);
+    return text(cue, body);
+}
+
+/* The same name in a sheet and in both playlist orders. Disc 0 means neither should accept it. */
+static int namedDisc(const char* cue, const char* list, const char* name, const char* other, const char* region,
+                     int disc) {
+    CdImageInfo info;
+    CdPlaylist pair;
+    char why[1024], body[256];
+    CHECK(writeCue(cue, name));
+    int ok = cdVerifyImage(cue, &info, why, sizeof why);
+    EXPECTF(disc ? ok && info.disc == disc && !strcmp(info.region, region) : !ok,
+            "cue %s, expected disc %d, got %d", name, disc, info.disc);
+    for (int i = 0; i < 2; i++) {
+        snprintf(body, sizeof body, "%s\n%s\n", i ? other : name, i ? name : other);
+        CHECK(text(list, body));
+        ok = cdResolvePlaylist(list, region, &pair);
+        EXPECTF(disc ? ok && pair.info[i].disc == disc && pair.info[1 - i].disc == 3 - disc : !ok,
+                "playlist %s at entry %d with %s, expected disc %d", name, i + 1, other, disc);
+    }
+    return 0;
+}
+
+static int copiedNameChecks(const char* root) {
+    static const char* const names[][2] = {
+        {"Tracks/Moon.bin", "Tracks/Sun.bin"},
+        {"Tracks\\Moon.bin", "Tracks\\Sun.bin"},
+        {"Tracks/MOON.BIN", "Tracks/SUN.BIN"},
+        {"tracks\\MOON.BIN", "tracks\\SUN.BIN"},
+        {".\\Tracks/../tracks\\MOON.BIN", "./Tracks\\SUN.BIN"},
+    };
+    char dir[1024], cue[1100], list[1100], path[1100];
+    snprintf(dir, sizeof dir, "%s/copied", root);
+    snprintf(cue, sizeof cue, "%s/disc.cue", dir);
+    snprintf(list, sizeof list, "%s/pair.m3u8", dir);
+    snprintf(path, sizeof path, "%s/Tracks", dir); CHECK(SDL_CreateDirectory(path));
+    for (int i = 0; i < 2; i++) {
+        fixture(i + 1, 0);
+        snprintf(path, sizeof path, "%s/%s", dir, names[0][i]); CHECK(save(path, sizeof image));
+    }
+    for (size_t i = 0; i < SDL_arraysize(names); i++)
+        if (namedDisc(cue, list, names[i][0], names[i][1], "US", 1)) return 1;
+
+    fixture(1, 0);
+    snprintf(path, sizeof path, "%s/data.bin", dir); CHECK(save(path, sizeof image));
+    if (namedDisc(cue, list, "DATA.BIN", "Tracks/Sun.bin", "US", 1)) return 1;
+    snprintf(path, sizeof path, "%s/Data.bin", dir);
+    if (!SDL_GetPathInfo(path, NULL)) { /* this folder distinguishes case */
+        fixture(2, 0);
+        CHECK(save(path, sizeof image));
+        /* Try both partners so a guessed disc cannot hide behind a duplicate disc number refusal. */
+        for (int i = 0; i < 2; i++)
+            if (namedDisc(cue, list, "DATA.BIN", names[0][i], "US", 0)) return 1;
+        fixture(1, 1);
+        snprintf(path, sizeof path, "%s/DATA.BIN", dir); CHECK(save(path, sizeof image));
+        fixture(2, 1);
+        snprintf(path, sizeof path, "%s/other.bin", dir); CHECK(save(path, sizeof image));
+        if (namedDisc(cue, list, "DATA.BIN", "other.bin", "JP", 1)) return 1;
+        CHECK(SDL_RemovePath(path));
+        snprintf(path, sizeof path, "%s/DATA.BIN", dir); CHECK(SDL_RemovePath(path));
+        snprintf(path, sizeof path, "%s/Data.bin", dir); CHECK(SDL_RemovePath(path));
+
+        snprintf(path, sizeof path, "%s/TRACKS", dir); CHECK(SDL_CreateDirectory(path));
+        fixture(1, 0);
+        snprintf(path, sizeof path, "%s/TRACKS/Moon.bin", dir); CHECK(save(path, sizeof image));
+        if (namedDisc(cue, list, "tracks/Moon.bin", "Tracks/Sun.bin", "US", 0)) return 1;
+        if (namedDisc(cue, list, "Tracks/MOON.BIN", "Tracks/Sun.bin", "US", 1)) return 1;
+        CHECK(SDL_RemovePath(path));
+        snprintf(path, sizeof path, "%s/TRACKS", dir); CHECK(SDL_RemovePath(path));
+#ifndef _WIN32
+        /* A literal backslash names Disc 2, the nested file Disc 1. */
+        fixture(2, 0);
+        snprintf(path, sizeof path, "%s/Tracks\\Moon.bin", dir); CHECK(save(path, sizeof image));
+        if (namedDisc(cue, list, "Tracks\\Moon.bin", "Tracks/Moon.bin", "US", 2)) return 1;
+        CHECK(SDL_RemovePath(path));
+#endif
+    }
+
+    CdImageInfo info;
+    char why[1024];
+    fixture(1, 0);
+    for (int i = 0; i < 80; i++) memmove(image + i * 2048, sector(i), 2048);
+    snprintf(path, sizeof path, "%s/Tracks/Cooked.iso", dir); CHECK(save(path, 80 * 2048));
+    CHECK(writeCue(cue, "tracks\\COOKED.ISO"));
+    EXPECT(!cdVerifyImage(cue, &info, why, sizeof why) && cdRefusedImageKind(cue) == CD_REFUSED_COOKED);
+    CHECK(SDL_RemovePath(path));
+    CHECK(writeCue(cue, "tracks\\Missing.bin"));
+    EXPECT(!cdVerifyImage(cue, &info, why, sizeof why) && strstr(why, "cd: cannot open ") &&
+           strstr(why, "/copied/tracks\\Missing.bin"));
+
+    CdPlaylist pair;
+    snprintf(path, sizeof path, "%s/Tracks/Two.pbp", dir); CHECK(pbpOfTwo(path));
+    CHECK(text(list, "tracks\\TWO.PBP#2\nTracks/Moon.bin\n"));
+    EXPECT(cdResolvePlaylist(list, "US", &pair) && pair.info[0].disc == 2 && pair.info[1].disc == 1 &&
+           strstr(pair.paths[0], "#2"));
+#ifdef __linux__
+    /* Two.pbp fits exactly in the reader's file buffer after splitting off #2. A missing file with
+     * the same first 2047 bytes must not open that disc. */
+    char longList[2200];
+    size_t pad = 2047 - strlen(path);
+    memset(longList, '/', pad);
+    longList[0] = '.';
+    snprintf(longList + pad, sizeof longList - pad, "Tracks/Two.pbp#2\nTracks/Moon.bin\n");
+    CHECK(text(list, longList));
+    EXPECT(cdResolvePlaylist(list, "US", &pair) && pair.info[0].disc == 2 && pair.info[1].disc == 1);
+    snprintf(longList + pad, sizeof longList - pad, "Tracks/Two.pbp-copy.pbp#2\nTracks/Moon.bin\n");
+    CHECK(text(list, longList));
+    EXPECT(!cdResolvePlaylist(list, "US", &pair));
+#endif
+    CHECK(SDL_RemovePath(path));
+    CHECK(SDL_RemovePath(cue) && SDL_RemovePath(list));
+    const char* files[] = {"data.bin", "Tracks/Moon.bin", "Tracks/Sun.bin", "Tracks"};
+    for (size_t i = 0; i < SDL_arraysize(files); i++) {
+        snprintf(path, sizeof path, "%s/%s", dir, files[i]); CHECK(SDL_RemovePath(path));
+    }
+    CHECK(SDL_RemovePath(dir));
+    CHECK(failures == 0);
+    return 0;
+}
+
+/* Give the pair its own parent because cdFindImageBeside also searches there and in the folders beside the pair. */
+static int cueFolderChecks(const char* root) {
+    static CdSetupImage found[3];
+    char parent[1040], dir[1050], folder[1100], opening[1100], end[1100], cue[1100], out[4096];
+    snprintf(parent, sizeof parent, "%s/loose", root);
+    snprintf(dir, sizeof dir, "%s/pair", parent);
+    snprintf(folder, sizeof folder, "%s/Extract.CuE", dir); CHECK(SDL_CreateDirectory(folder));
+    fixture(1, 0);
+    snprintf(opening, sizeof opening, "%s/opening.bin", dir); CHECK(save(opening, sizeof image));
+    fixture(2, 0);
+    snprintf(end, sizeof end, "%s/end.img", dir); CHECK(save(end, sizeof image));
+
+    int n = cdSetupFindImages(dir, found, 3);
+    EXPECTF(n == 2, "found %d loose images beside Extract.CuE", n);
+    if (n == 2) {
+        EXPECT(!strcmp(found[0].info.region, "US") && found[0].info.disc == 1 && !strcmp(found[0].path, opening));
+        EXPECT(!strcmp(found[1].info.region, "US") && found[1].info.disc == 2 && !strcmp(found[1].path, end));
+    }
+    EXPECT(cdSetupSkipped(NULL, NULL) == 0);
+    int paired = cdFindImageBeside(opening, "US", 2, out, sizeof out);
+    EXPECTF(paired == 1 && !strcmp(out, end), "expected end.img, found %s", paired ? out : "nothing");
+
+    /* A sheet for Disc 1 hides both loose images, leaving no Disc 2 to pair. */
+    snprintf(cue, sizeof cue, "%s/opening.cue", dir); CHECK(writeCue(cue, "opening.bin"));
+    n = cdSetupFindImages(dir, found, 3);
+    EXPECT(n == 1 && !strcmp(found[0].info.region, "US") && found[0].info.disc == 1 && !strcmp(found[0].path, cue));
+    EXPECT(cdFindImageBeside(opening, "US", 2, out, sizeof out) == 0);
+
+    CHECK(SDL_RemovePath(cue) && SDL_RemovePath(opening) && SDL_RemovePath(end));
+    CHECK(SDL_RemovePath(folder) && SDL_RemovePath(dir) && SDL_RemovePath(parent));
+    return failures != 0;
+}
 
 /* ---- the other disc of an edition ---- */
 
@@ -582,6 +742,7 @@ int main(int argc, char** argv) {
     CHECK(cdSetupFindImages(dir, found, 1) == 1);
     snprintf(dir, sizeof dir, "%s/other", root); /* a sheet made where names ignore case, two levels down */
     CHECK(cdSetupFindImages(dir, found, 8) == 1 && strstr(found[0].path, "case/c.cue"));
+    if (copiedNameChecks(root) != 0) return 1;
     snprintf(dir, sizeof dir, "%s/empty", root);
     CHECK(cdSetupFindImages(dir, found, 8) == 0);
     CHECK(cdSetupFindImages("/no/such/folder", found, 8) == 0);
@@ -831,6 +992,7 @@ int main(int argc, char** argv) {
     CHECK(failures == 0); /* (after all of them, so that one run names every wrong one) */
 
     if (crowdChecks(root) != 0) return 1;
+    if (cueFolderChecks(root) != 0) return 1;
 
     /* Hidden names (a leading dot) are left out of the search, files and folders alike: root/hidden/{visible.bin
      * (a valid US Disc 1), .hidden.bin (a valid US Disc 2), .cache/{c.cue + c.bin} (a valid JP Disc 1)}. Only

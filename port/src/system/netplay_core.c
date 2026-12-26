@@ -45,14 +45,19 @@
  * which a host as new leaves (its own HELLO comes in its own version) and an
  * older one refuses as another build; so both ends say "another version"
  * where they would otherwise wait for nothing.
- * Anything else (another size, magic, version or kind, a wrong tag, another
- * address than the other player's) is dropped unread; but an INPUT or BYE
- * with the session's token (the joiner's nonce) is the other player at a new
- * address (a NAT's new port, another network), who is followed there, a
- * WELCOME or SETTINGS with the joiner's nonce during the join is the host,
- * answering from another of its addresses than the one called (the joiner
- * goes on with that one), and a HELLO from someone else during a session gets
- * "busy".
+ * Anything else (another size, magic, version or kind, a wrong tag) is
+ * dropped unread. With several addresses the joiner tries one per HELLO
+ * interval, in order and around again, with one nonce and one deadline.
+ * All versions of a HELLO and the party it announces go to the same address.
+ * The first WELCOME or SETTINGS with that nonce picks the host's address,
+ * even if it is not one called. Only that address gets further HELLOs.
+ * During a session, packets from a new address (a NAT's new port, another
+ * network) are ignored with two exceptions. An INPUT or BYE with the
+ * session's non-zero token (the joiner's nonce) moves the peer there.
+ * The host answers a HELLO from a new address with the same WELCOME and
+ * pages if its nonce is that token, and with "busy" otherwise. Such a
+ * HELLO can be late, so it neither moves the peer nor counts as hearing
+ * from it.
  *
  * A short drop: neither side gets ahead of the other by more than the delay,
  * so a lost connection stops both; each side's INPUT says which of the other's
@@ -300,7 +305,7 @@ int npAssemblyTake(NpAssembly* a, const uint8_t* p, int* done) {
     return 1;
 }
 
-static void send(NpSession* s, const NetAddr* to, const uint8_t* p);
+static int send(NpSession* s, const NetAddr* to, const uint8_t* p);
 
 /* This side's record's pages to `to` (the tests: last to first, each twice,
  * a decoy's between them). */
@@ -322,10 +327,11 @@ static void sendParty(NpSession* s, const NetAddr* to, uint64_t nonce) {
     }
 }
 
-static void send(NpSession* s, const NetAddr* to, const uint8_t* p) {
-    if (s->testDrop != 0 && ++s->testSent % s->testDrop == 0) return; /* the test's lost datagram */
-    if (s->testBlackoutUntil != 0 && SDL_GetTicksNS() < s->testBlackoutUntil) return; /* the test's outage */
-    netSend(s->s, to, p, NP_PACKET);
+/* The test's losses happen after the system accepts the datagram. */
+static int send(NpSession* s, const NetAddr* to, const uint8_t* p) {
+    if (s->testDrop != 0 && ++s->testSent % s->testDrop == 0) return 1;
+    if (s->testBlackoutUntil != 0 && SDL_GetTicksNS() < s->testBlackoutUntil) return 1;
+    return netSend(s->s, to, p, NP_PACKET);
 }
 
 static void note(NpSession* s, int what, const char* text) {
@@ -534,9 +540,10 @@ int npHost(NpSession* s, uint64_t waitNs) {
 }
 
 /* Joiner: this side's HELLO, in its version and (marked) in each older one,
- * then its party's pages. */
-static void sendHello(NpSession* s) {
+ * then its party's pages. Return 1 if any version of the HELLO went out. */
+static int sendHello(NpSession* s) {
     uint8_t p[NP_PACKET];
+    int sent = 0;
     for (int version = NP_VERSION; version >= NP_VERSION_OLDEST; version--) {
         memset(p, 0, sizeof p);
         put64(p + 8, s->compatId);
@@ -554,9 +561,10 @@ static void sendHello(NpSession* s) {
         }
         p[SENDER_VERSION] = NP_VERSION;
         npSealVersion(s, p, NP_HELLO, version);
-        send(s, &s->peer, p);
+        sent |= send(s, &s->peer, p);
     }
     if (s->partyBytes > 0) sendParty(s, &s->peer, s->nonce);
+    return sent;
 }
 
 /* Joiner: the host refused this side's HELLO (WELCOME's byte 25). */
@@ -590,28 +598,47 @@ static int answersJoin(const NpSession* s, const uint8_t* p) {
 }
 
 int npJoin(NpSession* s, const NetAddr* host, uint64_t waitNs) {
+    return npJoinAny(s, host, 1, waitNs);
+}
+
+int npJoinAny(NpSession* s, const NetAddr* hosts, int count, uint64_t waitNs) {
     uint8_t p[NP_PACKET];
     NetAddr from;
     uint64_t until = SDL_GetTicksNS() + waitNs, last = 0;
+    const NetAddr* usable[NET_ADDR_MAX];
+    int n = 0, next = 0, helloSent = 0, answered = 0;
     int welcomed = 0, partyDone = 0, receiveRecord = 0;
     unsigned pages = 0, all = (1u << npPages(s)) - 1;
     NpTerms t = s->terms;
     NpAssembly a; /* the host's party */
 
     memset(&a, 0, sizeof a);
-    s->peer = *host;
-    /* An IPv4 socket never sends to an IPv6 address: no HELLO would go out. A netSend that fails otherwise can work
-     * the next time, so that does not end the join: the HELLO is sent again below. */
-    if (!netSocketV6(s->s) && !netAddrIsV4(host)) {
+    if (count > 0) s->peer = hosts[0];
+    /* Only the socket's family rules an address out. A failed send can work on the next turn around the list. */
+    int v6 = netSocketV6(s->s);
+    for (int i = 0; i < count && i < NET_ADDR_MAX; i++) {
+        if (v6 || netAddrIsV4(&hosts[i])) usable[n++] = &hosts[i];
+    }
+    if (n == 0) {
         return end(s, NP_END_NO_ANSWER, "the host's address is IPv6, and this system has no IPv6");
     }
     for (;;) {
         uint64_t now = SDL_GetTicksNS();
         if (s->cancel != NULL && s->cancel()) return end(s, NP_END_ERROR, "lobby closed");
-        if (now > until) return end(s, NP_END_NO_ANSWER, "no answer (the address, the port, a firewall, or the code)");
+        if (now > until) {
+            if (!helloSent) {
+                return end(s, NP_END_SEND_FAILED,
+                           "This computer could not send to the host. Check your network connection.");
+            }
+            return end(s, NP_END_NO_ANSWER, "no answer (the address, the port, a firewall, or the code)");
+        }
         if (s->poll != NULL) s->poll();
         if (now - last > HELLO_EVERY_NS) {
-            sendHello(s);
+            if (!answered) {
+                s->peer = *usable[next];
+                if (++next == n) next = 0;
+            }
+            helloSent |= sendHello(s);
             last = now;
         }
         if (!netWait(s->s, 50)) continue;
@@ -623,13 +650,15 @@ int npJoin(NpSession* s, const NetAddr* host, uint64_t waitNs) {
             }
             continue;
         }
-        if (!netAddrEqual(&from, &s->peer)) {
-            /* A host with two addresses answers from the one its system picks, not always the one called: that one is
-             * the host's from here on. Its PARTY pages that came before this answer were left out: they come again
-             * with the next HELLO's answer. */
+        if (!answered) {
+            /* The system may pick another address for the reply. A PARTY page alone cannot pick it. */
             if (!answersJoin(s, p)) continue;
             s->peer = from;
+            answered = 1;
         }
+        int welcome = p[5] == NP_WELCOME && rd64(p + 16) == s->nonce;
+        if (welcome && p[25] != NP_REFUSE_NONE) return refused(s, p);
+        if (!netAddrEqual(&from, &s->peer)) continue; /* a late answer on another path */
         if (p[5] == NP_SETTINGS && rd64(p + 8) == s->nonce) {
             int page;
             if (npGetSettings(s, p, &t, &page)) pages |= 1u << page;
@@ -638,8 +667,7 @@ int npJoin(NpSession* s, const NetAddr* host, uint64_t waitNs) {
             int done = 0;
             if (npAssemblyTake(&a, p, &done) && done) partyDone = 1;
         }
-        if (p[5] == NP_WELCOME && rd64(p + 16) == s->nonce) {
-            if (p[25] != NP_REFUSE_NONE) return refused(s, p);
+        if (welcome) {
             NpTerms w = t;
             if (npGetTerms(p, &w)) { /* out of range: not ours */
                 if (!wanted(want(s), w.mode)) {
@@ -696,6 +724,12 @@ static void compareHash(NpSession* s, uint32_t frame) {
     }
 }
 
+/* A repeated HELLO: our WELCOME or some of its pages were lost. */
+static void resendWelcome(NpSession* s, const NetAddr* to) {
+    send(s, to, s->welcome);
+    for (int i = 0; i < s->pageCount; i++) send(s, to, s->pages[i]);
+}
+
 static void receive(NpSession* s) {
     uint8_t p[NP_PACKET];
     NetAddr from;
@@ -706,14 +740,10 @@ static void receive(NpSession* s) {
         if (size < 0) break;
         if (!npValid(s, p, size)) continue; /* nobody's */
         if (!netAddrEqual(&from, &s->peer)) {
-            uint64_t token = p[5] == NP_INPUT ? rd64(p + 56) : p[5] == NP_BYE ? rd64(p + 16) : 0;
-            if (token != 0 && token == s->token) { /* the other player at a new address */
-                char text[64];
-                s->peer = from;
-                netAddrText(&from, text, sizeof text);
-                note(s, NP_NOTE_MOVED, text);
-            } else {
-                if (p[5] == NP_HELLO && s->host) { /* someone else with the code: busy */
+            if (p[5] == NP_HELLO && s->host) {
+                if (s->token != 0 && rd64(p + 16) == s->token) {
+                    resendWelcome(s, &from);
+                } else { /* someone else with the code: busy */
                     uint8_t busy[NP_PACKET] = {0};
                     put64(busy + 8, s->compatId);
                     memcpy(busy + 16, p + 16, 8);
@@ -724,6 +754,12 @@ static void receive(NpSession* s) {
                 }
                 continue;
             }
+            uint64_t token = p[5] == NP_INPUT ? rd64(p + 56) : p[5] == NP_BYE ? rd64(p + 16) : 0;
+            if (token == 0 || token != s->token) continue;
+            char text[64];
+            s->peer = from;
+            netAddrText(&from, text, sizeof text);
+            note(s, NP_NOTE_MOVED, text);
         }
         s->lastHeard = SDL_GetTicksNS();
         if (s->lost) {
@@ -732,10 +768,7 @@ static void receive(NpSession* s) {
         }
         switch (p[5]) {
         case NP_HELLO:
-            if (s->host) { /* our WELCOME was lost (or its pages) */
-                send(s, &from, s->welcome);
-                for (int i = 0; i < s->pageCount; i++) send(s, &from, s->pages[i]);
-            }
+            if (s->host) resendWelcome(s, &from);
             break;
         case NP_INPUT: {
             uint32_t first = get32(p + 8);

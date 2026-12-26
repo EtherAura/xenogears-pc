@@ -11,7 +11,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../../third_party/monocypher/monocypher.h"
 #include "gamestack.h"
+#include "l10n.h"
 #include "savestate.h"
 #include "statecodec.h"
 #include "stateschema.h"
@@ -45,13 +47,35 @@ static struct {
     SDL_InitState init;  /* read (statePortableSchema) */
     StateSchema* schema; /* NULL: none or unusable (why) */
     uint64_t hash;       /* stateHash of the file's bytes */
+    uint8_t digest[STATE_MAC_SIZE]; /* BLAKE2b-256 of uncompressed JSON */
     int filed;           /* filed in the save folder (or found there) */
     char why[300];
 } own;
 
-static int isRegularFile(const char* path) {
+/* On Android, SDL_GetPathInfo and SDL_LoadFile on APK assets touch Java
+ * (PrepareAPK / AssetManager), which CheckJNI refuses on the 8 MB game stack
+ * (gamestack.h gameStackForJava). Run both on the thread's own stack. */
+static _Thread_local struct {
+    const char* path;
+    int regular;
+    void* data;
+    size_t size;
+} schemaFileCall;
+
+static void checkRegularFileNow(void) {
     SDL_PathInfo info;
-    return SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE;
+    schemaFileCall.regular = SDL_GetPathInfo(schemaFileCall.path, &info) && info.type == SDL_PATHTYPE_FILE;
+}
+
+static void loadSchemaFileNow(void) {
+    schemaFileCall.data = SDL_LoadFile(schemaFileCall.path, &schemaFileCall.size);
+}
+
+static int isRegularFile(const char* path) {
+    schemaFileCall.path = path;
+    schemaFileCall.regular = 0;
+    gameStackForJava(checkRegularFileNow);
+    return schemaFileCall.regular;
 }
 
 /* Where this build's schema is: XG_STATE_SCHEMA (a file, or "none"), else the first of these that is there
@@ -109,8 +133,12 @@ int statePortableOn(void) {
  * size, the JSON packed by statePack: what a package ships, as the save folder keeps it) unpacked. Its hash
  * (stateHash of the JSON) names the schema in either form. */
 static uint8_t* readSchema(const char* path, size_t* n) {
-    size_t size = 0;
-    uint8_t* data = SDL_LoadFile(path, &size); /* (SDL's file API: on Android also the APK's assets) */
+    schemaFileCall.path = path;
+    schemaFileCall.data = NULL;
+    schemaFileCall.size = 0;
+    gameStackForJava(loadSchemaFileNow); /* (SDL's file API: on Android also the APK's assets) */
+    size_t size = schemaFileCall.size;
+    uint8_t* data = (uint8_t*)schemaFileCall.data;
     if (data == NULL) {
         return NULL;
     }
@@ -237,6 +265,7 @@ const StateSchema* statePortableSchema(char* why, size_t size) {
         } else {
             uint64_t t0 = SDL_GetTicksNS();
             own.hash = stateHash(json, n, 0);
+            stateDigest(json, n, own.digest);
             /* at this process's addresses: its link addresses plus its load bias (a position-independent
              * build's, Android's library's; 0 at the link addresses) */
             own.schema = stateSchemaParseAt((const char*)json, n, (uint64_t)stateImageBias(), err, sizeof err);
@@ -296,11 +325,9 @@ static const ReleasedSchema released[] = {
 };
 
 /* Why a writer's schema (its JSON, named hash) may be read, or NULL when it may not: a published
- * release's, or one this installation filed (filed: its MAC is valid). */
+ * release's (checked first so a local .mac can never shadow a published release), or one this
+ * installation filed (filed: its MAC is valid). */
 static const char* schemaTrusted(uint64_t hash, const uint8_t* json, size_t n, int filed) {
-    if (filed) {
-        return "filed by this installation";
-    }
     uint8_t d[STATE_MAC_SIZE];
     char hex[2 * STATE_MAC_SIZE + 1];
     stateDigest(json, n, d);
@@ -312,11 +339,49 @@ static const char* schemaTrusted(uint64_t hash, const uint8_t* json, size_t n, i
             return "a published release's";
         }
     }
+    if (filed) {
+        return "filed by this installation";
+    }
     return NULL;
 }
 
 /* A writer's schema in the save folder: there, whole, and one of those above. */
 typedef enum { FILED_OK, FILED_MISSING, FILED_DAMAGED, FILED_UNTRUSTED } Filed;
+
+/* A signed state's schema from disk (synced folders): tries schemas/<64-hex-schemaDigest>.xgschema
+ * first, then legacy schemas/<16-hex-schemaHash>.xgschema. Authenticated by exact BLAKE2b-256
+ * schemaDigest from XGSIGN (and stateHash == hash); no local .mac is required. */
+static Filed diskSchemaByDigest(const uint8_t digest[STATE_MAC_SIZE], uint64_t hash, uint8_t** json, size_t* n) {
+    *json = NULL;
+    *n = 0;
+    char paths[2][1100];
+    int nPaths = 0;
+    if (stateSchemaFilePathDigest(digest, paths[nPaths], sizeof paths[0]) && isRegularFile(paths[nPaths])) {
+        nPaths++;
+    }
+    if (stateSchemaFilePath(hash, paths[nPaths], sizeof paths[0]) && isRegularFile(paths[nPaths])) {
+        if (nPaths == 0 || strcmp(paths[0], paths[1]) != 0) nPaths++;
+    }
+    if (nPaths == 0) {
+        return FILED_MISSING;
+    }
+    char err[200];
+    for (int i = 0; i < nPaths; i++) {
+        uint8_t* text = NULL;
+        size_t len = 0;
+        if (stateSchemaFileRead(paths[i], &text, &len, err, sizeof err)) {
+            uint8_t got[STATE_MAC_SIZE];
+            stateDigest(text, len, got);
+            if (crypto_verify32(got, digest) == 0 && stateHash(text, len, 0) == hash) {
+                *json = text;
+                *n = len;
+                return FILED_OK;
+            }
+            free(text);
+        }
+    }
+    return FILED_DAMAGED;
+}
 
 /* The schema named hash read from the save folder, and why it may be read (schemaTrusted): its JSON (malloc'd)
  * with FILED_OK alone. */
@@ -461,8 +526,18 @@ static int fileSchema(char* why, size_t size) {
         size_t thereSize = 0;
         int trusted = 0;
         char err[200];
-        int ok = stateSchemaFileReadTrusted(path, &there, &thereSize, &trusted, err, sizeof err) && trusted &&
-                 stateHash(there, thereSize, 0) == own.hash;
+        int ok = 0;
+        if (stateSchemaFileReadTrusted(path, &there, &thereSize, &trusted, err, sizeof err)) {
+            static const uint8_t zeroDigest[STATE_MAC_SIZE];
+            uint8_t got[STATE_MAC_SIZE];
+            stateDigest(there, thereSize, got);
+            int digestOk = memcmp(own.digest, zeroDigest, STATE_MAC_SIZE) == 0 ||
+                           crypto_verify32(got, own.digest) == 0;
+            int matches = stateHash(there, thereSize, 0) == own.hash && digestOk;
+            /* Already filed with exact matching BLAKE2b-256 digest and either a valid local MAC or
+             * a published release's digest: leave untouched (avoids synced-folder conflict loops). */
+            ok = matches && schemaTrusted(own.hash, there, thereSize, trusted) != NULL;
+        }
         free(there);
         if (ok) {
             own.filed = 1;
@@ -525,6 +600,7 @@ int statePortableMake(const uint8_t* body, size_t size, StatePortable* out, char
     if (ok) {
         statePortableSortStrings(out);
         out->schemaHash = own.hash;
+        memcpy(out->schemaDigest, own.digest, STATE_MAC_SIZE);
         out->safePoint = (int32_t)r.safePoint;
         ok = fileSchema(why, whySize);
     }
@@ -556,6 +632,11 @@ int statePortableOwnSchema(uint64_t schemaHash) {
     return statePortableSchema(err, sizeof err) != NULL && schemaHash == own.hash;
 }
 
+const uint8_t* statePortableOwnDigest(void) {
+    char err[64];
+    return statePortableSchema(err, sizeof err) != NULL ? own.digest : NULL;
+}
+
 int statePortableCanLoad(const StateHeader* h, const StateFileImage* file, const char* path, char* why,
                          size_t whySize) {
     char writer[64], err[300];
@@ -581,9 +662,57 @@ int statePortableCanLoad(const StateHeader* h, const StateFileImage* file, const
                  writer);
         return 0;
     }
-    if (hash == own.hash) {
-        return 1; /* this build's schema: its own copy, not the folder's */
+    int isSigned = file != NULL && file->signStatus == STATE_SIGN_VALID;
+    /* Priority 1: own build's schema (for signed files, also require matching BLAKE2b-256 schemaDigest). */
+    if (hash == own.hash && (!isSigned || crypto_verify32(own.digest, file->schemaDigest) == 0)) {
+        return 1;
     }
+    /* Priority 2: embedded signed schema inside XGSIGN (preferred over disk). */
+    if (isSigned && file->signSchemaLen > 0) {
+        uint8_t* embJson = NULL;
+        size_t embLen = 0;
+        if (!stateFileImageEmbeddedSchema(file, &embJson, &embLen, NULL, NULL, err, sizeof err) ||
+            stateHash(embJson, embLen, 0) != hash) {
+            free(embJson);
+            snprintf(why, whySize, "saved by %s: its embedded schema is damaged", writer);
+            return 0;
+        }
+        free(embJson);
+        return 1;
+    }
+    /* Priority 3: synced signed slot (n == 0). For this installation's own state (file->trusted),
+     * prefer the cached local .mac/released check first and fall back to schemaDigest verification
+     * only if local .mac is absent while preserving FILED_UNTRUSTED on mismatch. For foreign signed
+     * states, verify disk schema directly against XGSIGN.schemaDigest without requiring local .mac. */
+    if (isSigned) {
+        if (file->trusted) {
+            Filed local = filedFound(hash);
+            if (local == FILED_OK) {
+                return 1;
+            }
+            if (local == FILED_UNTRUSTED) {
+                uint8_t* diskJson = NULL;
+                size_t diskLen = 0;
+                Filed byDig = diskSchemaByDigest(file->schemaDigest, hash, &diskJson, &diskLen);
+                free(diskJson);
+                if (byDig == FILED_OK) {
+                    return 1;
+                }
+            }
+            filedRefusal(local, writer, hash, why, whySize);
+            return 0;
+        }
+        uint8_t* diskJson = NULL;
+        size_t diskLen = 0;
+        Filed found = diskSchemaByDigest(file->schemaDigest, hash, &diskJson, &diskLen);
+        free(diskJson);
+        if (found != FILED_OK) {
+            filedRefusal(found, writer, hash, why, whySize);
+            return 0;
+        }
+        return 1;
+    }
+    /* Priority 4: legacy unsigned state (released[] BLAKE2b-256 first, else local .mac). */
     Filed found = filedFound(hash);
     if (found != FILED_OK) {
         filedRefusal(found, writer, hash, why, whySize);
@@ -598,8 +727,9 @@ static void logWarnings(const char* side, const StateConvertWarning* w, int32_t 
     }
 }
 
-int statePortableConvert(const StateHeader* h, const uint8_t* body, const StateFileImage* file, const char* path,
-                         const uint8_t* now, size_t nowSize, StateConvertResult* out, char* why, size_t whySize) {
+int statePortableConvertEx(const StateHeader* h, const uint8_t* body, const StateFileImage* file, const char* path,
+                           const uint8_t* now, size_t nowSize, int cacheEmbedded, StateConvertResult* out, char* why,
+                           size_t whySize) {
     char writer[64], err[300];
     memset(out, 0, sizeof(*out));
     statePortableWriter(h, writer, sizeof writer);
@@ -633,8 +763,16 @@ int statePortableConvert(const StateHeader* h, const uint8_t* body, const StateF
     StateSchema* theirs = NULL; /* at the writer's addresses: its link addresses plus the bias its header records */
     const char* notPortable = "";
     const char* trust = NULL;
+    const uint8_t* embeddedPacked = NULL;
+    size_t embeddedPackedLen = 0;
     Filed found;
-    if (p.schemaHash == own.hash) {
+    int isSigned = file != NULL && file->signStatus == STATE_SIGN_VALID;
+    /* Strict Step 5 schema priority order (SHARING.md §3.4):
+     * 1. Own build's schema (if schemaHash matches AND, when signed, schemaDigest matches).
+     * 2. Embedded signed schema inside XGSIGN (preferred over disk so corrupted schemas/ cannot DoS).
+     * 3. Disk schema for synced signed slot verified by schemaDigest (no .mac required).
+     * 4. Legacy unsigned state: released[] BLAKE2b-256 first, else local .mac. */
+    if (p.schemaHash == own.hash && (!isSigned || crypto_verify32(own.digest, file->schemaDigest) == 0)) {
         /* this build's own: from where this build has it, never the folder's copy */
         snprintf(writer, sizeof writer, "this build");
         json = readSchema(ownPath(), &n);
@@ -642,6 +780,33 @@ int statePortableConvert(const StateHeader* h, const uint8_t* body, const StateF
             snprintf(why, whySize, "saved by %s: this build's schema (%s) changed since it was read", writer, ownPath());
         } else {
             trust = "this build's";
+        }
+    } else if (isSigned && file->signSchemaLen > 0) {
+        if (!stateFileImageEmbeddedSchema(file, &json, &n, &embeddedPacked, &embeddedPackedLen, err, sizeof err) ||
+            stateHash(json, n, 0) != p.schemaHash) {
+            free(json);
+            json = NULL;
+            n = 0;
+            snprintf(why, whySize, "saved by %s: its embedded schema is damaged", writer);
+        } else {
+            trust = "embedded in signed state";
+        }
+    } else if (isSigned) {
+        if (file->trusted) {
+            found = filedSchema(p.schemaHash, &json, &n, &trust);
+            if (found == FILED_UNTRUSTED) {
+                if (diskSchemaByDigest(file->schemaDigest, p.schemaHash, &json, &n) == FILED_OK) {
+                    found = FILED_OK;
+                    trust = "matched signed state's schema digest";
+                }
+            }
+            if (found != FILED_OK) {
+                filedRefusal(found, writer, p.schemaHash, why, whySize);
+            }
+        } else if ((found = diskSchemaByDigest(file->schemaDigest, p.schemaHash, &json, &n)) != FILED_OK) {
+            filedRefusal(found, writer, p.schemaHash, why, whySize);
+        } else {
+            trust = "matched signed state's schema digest";
         }
     } else if ((found = filedSchema(p.schemaHash, &json, &n, &trust)) != FILED_OK) {
         filedRefusal(found, writer, p.schemaHash, why, whySize); /* (the file changed since the list's look at it) */
@@ -678,6 +843,16 @@ int statePortableConvert(const StateHeader* h, const uint8_t* body, const StateF
             snprintf(why, whySize, "saved by %s, and converting it failed: %s", writer, err);
         }
     }
+    if (ok && cacheEmbedded && embeddedPacked != NULL && embeddedPackedLen > 0) {
+        /* Cache verified foreign schema by full 64-hex BLAKE2b-256 digest only when the user chose
+         * "Always accept this device" (never on "Load once", never overwrites, never writes .mac). */
+        char cachePath[1100], cacheErr[200];
+        if (stateSchemaFilePathDigest(file->schemaDigest, cachePath, sizeof cachePath)) {
+            if (!stateSchemaFileWriteForeign(cachePath, embeddedPacked, embeddedPackedLen, cacheErr, sizeof cacheErr)) {
+                fprintf(stderr, "state: could not cache shared schema: %s\n", cacheErr);
+            }
+        }
+    }
     if (ok) {
         fprintf(stderr,
                 "state: converting %s: saved by build %02x%02x%02x%02x... (schema %016llx, %s, safe point 0x%x, "
@@ -693,5 +868,129 @@ int statePortableConvert(const StateHeader* h, const uint8_t* body, const StateF
     free(tmpl);
     stateSchemaFree(theirs);
     statePortableFree(&p);
+    return ok;
+}
+
+int statePortableConvert(const StateHeader* h, const uint8_t* body, const StateFileImage* file, const char* path,
+                         const uint8_t* now, size_t nowSize, StateConvertResult* out, char* why, size_t whySize) {
+    return statePortableConvertEx(h, body, file, path, now, nowSize, 0, out, why, whySize);
+}
+
+static void scrubModuleCb(void* ctx, const char* secName, uint8_t* data, size_t len) {
+    const StateSchema* s = (const StateSchema*)ctx;
+    StRange r = stateSchemaSection(s, secName);
+    if (r.name != NULL && r.hi > r.lo) {
+        stateSchemaScrubBuffer(s, r.lo, r.hi, data, len);
+    }
+}
+
+int statePortableExport(const StateFileImage* src, const char* destPath, char* why, size_t whySize) {
+    if (src == NULL || destPath == NULL || destPath[0] == '\0') {
+        snprintf(why, whySize, "%s", N_("This file is not a valid save state for this version of the game."));
+        return 0;
+    }
+    if (src->signMalformed || src->signStatus == STATE_SIGN_INVALID) {
+        snprintf(why, whySize, "%s",
+                 N_("This save state is damaged or was changed after it was saved, and cannot be loaded."));
+        return 0;
+    }
+    if (!src->trusted) {
+        if (src->signStatus == STATE_SIGN_VALID) {
+            if (stateFileIsCleanShared(src)) {
+                char ioErr[256] = "";
+                if (stateFileWriteRawBytes(destPath, src->bytes, src->size, ioErr, sizeof ioErr)) {
+                    return 1;
+                }
+                fprintf(stderr, "state: export failed: %s\n", ioErr);
+                snprintf(why, whySize, "%s",
+                         strcmp(ioErr, "out of memory") == 0 ? N_("Out of memory")
+                                                             : N_("Could not share this save state."));
+                return 0;
+            }
+            snprintf(why, whySize, "%s",
+                     N_("This save state was saved on another device without sharing it. Share it from that device "
+                        "instead."));
+            return 0;
+        }
+        snprintf(why, whySize, "%s",
+                 N_("This save state was made on another device and cannot be shared from here."));
+        return 0;
+    }
+    if (!(src->header.flags & STATE_FLAG_PORTABLE)) {
+        snprintf(why, whySize, "%s", N_("This save state was made by an older version and cannot be shared."));
+        return 0;
+    }
+    StatePortable trailer;
+    char err[300];
+    if (!stateFileImagePortable(src, &trailer, err, sizeof err)) {
+        snprintf(why, whySize, "%s",
+                 N_("This save state is damaged or was changed after it was saved, and cannot be loaded."));
+        return 0;
+    }
+    /* Load writer's schema JSON: own schema if matching, else locally verified/released schema. */
+    uint8_t* schemaJson = NULL;
+    size_t schemaLen = 0;
+    if (statePortableSchema(err, sizeof err) != NULL && trailer.schemaHash == own.hash) {
+        schemaJson = readSchema(ownPath(), &schemaLen);
+        if (schemaJson != NULL && stateHash(schemaJson, schemaLen, 0) != own.hash) {
+            free(schemaJson);
+            schemaJson = NULL;
+            schemaLen = 0;
+        }
+    }
+    if (schemaJson == NULL) {
+        const char* trust = NULL;
+        if (filedSchema(trailer.schemaHash, &schemaJson, &schemaLen, &trust) != FILED_OK) {
+            statePortableFree(&trailer);
+            snprintf(why, whySize, "%s", N_("This save state was made by an older version and cannot be shared."));
+            return 0;
+        }
+    }
+    stateDigest(schemaJson, schemaLen, trailer.schemaDigest);
+    StateSchema* writerSchema = stateSchemaParseAt((const char*)schemaJson, schemaLen, src->header.imageBias, err, sizeof err);
+    if (writerSchema == NULL) {
+        free(schemaJson);
+        statePortableFree(&trailer);
+        snprintf(why, whySize, "%s", N_("This save state was made by an older version and cannot be shared."));
+        return 0;
+    }
+    uint8_t* packedSchema = NULL;
+    size_t packedSchemaLen = 0;
+    int packedOk = stateSchemaPack(schemaJson, schemaLen, &packedSchema, &packedSchemaLen);
+    free(schemaJson);
+    if (!packedOk || packedSchemaLen > STATE_SIGN_SCHEMA_MAX) {
+        free(packedSchema);
+        stateSchemaFree(writerSchema);
+        statePortableFree(&trailer);
+        snprintf(why, whySize, "%s", packedOk ? N_("This save state file is too large.") : N_("Out of memory"));
+        return 0;
+    }
+    StateHeader storedH;
+    uint8_t* body = NULL;
+    uint8_t* scrubbed = NULL;
+    size_t scrubbedSize = 0;
+    uint8_t* thumb = NULL;
+    char ioErr[256] = "";
+    int ok = stateFileImageStored(src, &storedH, &body, ioErr, sizeof ioErr) &&
+             stateFileScrubBody(body, (size_t)storedH.bodySize, scrubModuleCb, writerSchema, &scrubbed, &scrubbedSize,
+                                ioErr, sizeof ioErr);
+    free(body);
+    stateSchemaFree(writerSchema);
+    if (ok) {
+        (void)stateFileImageThumb(src, &thumb);
+        storedH.bodySize = scrubbedSize;
+        storedH.bodyHash = stateHash(scrubbed, scrubbedSize, 0);
+        ok = stateFileWriteShared(destPath, &storedH, thumb, scrubbed, &trailer, packedSchema, packedSchemaLen, ioErr,
+                                  sizeof ioErr);
+    }
+    if (!ok) {
+        fprintf(stderr, "state: export failed: %s\n", ioErr);
+        snprintf(why, whySize, "%s",
+                 strcmp(ioErr, "out of memory") == 0 ? N_("Out of memory") : N_("Could not share this save state."));
+    }
+    free(thumb);
+    free(scrubbed);
+    free(packedSchema);
+    statePortableFree(&trailer);
     return ok;
 }

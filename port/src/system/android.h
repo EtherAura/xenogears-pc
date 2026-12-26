@@ -95,6 +95,17 @@ void androidBiosAsk(SDL_Window* window);
 /* Once per vblank on the game thread: its work since the last one, reported to
  * Android's performance hint session (performance_hints; android.c). */
 void androidPerfVBlank(void);
+/* Cross-device save-state sharing (xg-htn.60.20.4): device kind (1 phone, 2 tablet, 3 TV),
+ * cache staging directory for shared states, Android share sheet (ACTION_SEND via StateShareProvider),
+ * Save as file (ACTION_CREATE_DOCUMENT), and streaming import (ACTION_OPEN_DOCUMENT, <= 64 MiB cap). */
+int androidDeviceKind(void);
+int androidShareCacheDir(char* out, size_t size);
+int androidShareState(const char* stagedPath, const char* displayName);
+int androidSaveStateAs(const char* stagedPath, const char* displayName);
+void androidImportState(void);
+/* Returns 1 with staged file path in outPath (caller deletes after import), -1 with error message
+ * in outMsg, 2 if cancelled, 0 while nothing has arrived yet. */
+int androidStateImportTake(char* outPath, size_t pathSize, char* outMsg, size_t msgSize);
 #endif
 
 #ifdef __cplusplus

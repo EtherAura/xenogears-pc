@@ -37,7 +37,7 @@ Use images from your own PlayStation discs: US, Japanese, or patched ones such a
 
 The port reads game data from your images. No game data is included, and the port does not bypass disc copy protection.
 The extras are optional, and default settings preserve the PlayStation presentation.
-Optional gameplay settings include random encounter rates (off, or 0% to 400%, in **F1 > Gameplay**; see [Gameplay](docs/gameplay.md)), and patched discs including Perfect Works Build 0.11.4 and 0.12.1 work from your own patched images (see [FAQ](docs/faq.md)).
+Optional gameplay settings include random encounter rates (off, or 0% to 400%, in **F1 > Battles > Encounters and rewards**; see [Gameplay](docs/gameplay.md)), and patched discs including Perfect Works Build 0.11.4 and 0.12.1 work from your own patched images (see [FAQ](docs/faq.md)).
 GitHub CI covers checks that need no game data; full builds and retail checks run locally.
 
 <a id="original-work"></a>
@@ -46,7 +46,7 @@ GitHub CI covers checks that need no game data; full builds and retail checks ru
 ## Platforms
 
 - **Android 11 or later, arm64 and x86-64.** Every [release](https://github.com/EtherAura/xenogears-pc/releases/latest) has a signed APK for each; the [Android page](docs/android.md) says which to take and how to install it. Tested on a Pixel 10 Pro XL (arm64) and in Android 11 and Android 17 x86-64 emulators.
-- **FreeBSD 15 amd64.** Every [release](https://github.com/EtherAura/xenogears-pc/releases/latest) has one native package that supports US and Japanese discs. Install it with `pkg install ./xenogears-pc-<version>-freebsd15-amd64.pkg`. Its launcher, `xenogears-pc`, starts the US build, and so does its desktop entry; `xenogears-pc --jp` starts the Japanese build. Put `--jp` first, before any other option. It belongs to this FreeBSD launcher only. The package holds one executable per region, and each runs both engines. Choose Original or Enhanced on the first-run setup screen or under **F1 > System > Engine**. Install and launch previously passed on FreeBSD 15.1 amd64 in a VM with software Vulkan.
+- **FreeBSD 15 amd64.** Every [release](https://github.com/EtherAura/xenogears-pc/releases/latest) has one native package that supports US and Japanese discs. Install it with `pkg install ./xenogears-pc-<version>-freebsd15-amd64.pkg`. Its launcher, `xenogears-pc`, starts the US build, and so does its desktop entry; `xenogears-pc --jp` starts the Japanese build. Put `--jp` first, before any other option. It belongs to this FreeBSD launcher only. The package holds one executable per region, and each runs both engines. Choose Original or Enhanced on the first-run setup screen or under **F1 > System > Engine and updates > Engine**. Install and launch previously passed on FreeBSD 15.1 amd64 in a VM with software Vulkan.
 - **Linux x86-64 and Windows x64.** [Public downloads](https://github.com/EtherAura/xenogears-pc/releases/latest) are available.
 - **Steam Deck, SteamOS 3.8 or later.** Releases newer than v2026.12.24.0 have a download of its own, `steamdeck-x86_64`, with the libraries it needs. [How to set it up](docs/building.md#desktop-release-packages). It installs and starts on SteamOS 3.8.14 in a VM with software Vulkan; it has not been tested on a Deck itself.
 - **Updates.** Releases can check for new ones, only if you allow it when first asked, and install them where the app owns its files; the `.deb` has an APT repository. See [Updates](docs/building.md#updates).

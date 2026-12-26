@@ -68,6 +68,8 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "statefile.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -114,6 +116,13 @@ size_t xgStateLen(XgState* s, const char* tag, size_t n) XG_STATE_WEAK;
  * dst, pitch in pixels, before dst is saved: in a rewind capture the copy is
  * queued behind the frame and lands later (1); otherwise 0: read them now. */
 int xgStateLate(XgState* s, int wide, int x, int y, int w, int h, uint16_t* dst, int pitch) XG_STATE_WEAK;
+/* An optional trailing blob chunk (achievements.c):
+ *   SAVE / LIST: writes a chunk of saveSize bytes if saveSize > 0 (omits it if 0).
+ *   VERIFY:      consumes the chunk if present and <= maxSize (*loadSize = size, or 0 if absent).
+ *   LOAD:        if present, allocates/copies into *loadData (caller frees) and sets *loadSize.
+ * An absent chunk at the end of a state or rewind capture is valid (backward compatibility). */
+int xgStateOptionalIo(XgState* s, const char* name, const void* saveData, size_t saveSize, size_t maxSize,
+                      uint8_t** loadData, size_t* loadSize) XG_STATE_WEAK;
 #define XG_STATE_VAR(s, v) xgStateIo((s), #v, (void*)&(v), sizeof(v))
 
 /* What a state may say (docs/CANONICAL_STATES.md 20). A state made on another device, or a damaged file, may hold any
@@ -210,6 +219,7 @@ void gametextStateIo(XgState* s);
 void gametextFontStateIo(XgState* s);
 void moviePackStateIo(XgState* s);
 void battleSpeedStateIo(XgState* s);
+void achievementsStateIo(XgState* s);
 
 /* Before a save: the device's drawing read back into the CPU copy of VRAM,
  * owed texture-cache walks done (gp0.c; output-identical). */
@@ -222,6 +232,7 @@ void rumbleGameStateLoaded(void);
 void spuOutputStateLoaded(uint64_t dumpFrames);
 void gpuStateLoaded(void);
 void dumpStateLoaded(void);
+void achievementsStateLoaded(void);
 /* spu/output.c: frames written to XG_AUDIO_DUMP so far (a state keeps it). */
 uint64_t spuOutputDumpFrames(void);
 
@@ -235,6 +246,14 @@ void stateVBlankPoint(void);
 void stateSafePark(void);
 /* gamestack.c, on the host side of a park. */
 void stateServe(void);
+
+/* A photo asks only at the start of a frame. A request already waiting
+ * gets its usual park first. Only the host side touches the copy. */
+enum { STATE_PHOTO_BUSY = -1, STATE_PHOTO_REFUSED, STATE_PHOTO_PARKED };
+int statePhotoPark(void);
+int statePhotoTake(void);
+void statePhotoPutBack(void);
+void statePhotoDrop(void);
 /* Quitting (at exit; a shutdown step before SDL_Quit may call it first): a save's file still being
  * written is waited for, a bounded time, so that its slot holds the whole new state or still the one
  * before (stateslots.c). */
@@ -251,6 +270,11 @@ void stateWriteQuit(void);
 void stateRequestSave(int slot) XG_STATE_WEAK;         /* 1..STATE_SLOTS */
 void stateRequestLoad(int slot) XG_STATE_WEAK;         /* 1..STATE_SLOTS, or STATE_UNDO */
 void stateRequestLoadFile(const char* path) XG_STATE_WEAK;
+/* Explicit CLI --state FILE: allows a symlink at path (still blocking FIFOs and device nodes). */
+void stateRequestLoadFileCli(const char* path) XG_STATE_WEAK;
+/* Startup handoff after an engine restart (main.c statePendingConsume): one-shot approval pinned to
+ * the raw BLAKE2b-256 file digest so TOCTOU cannot swap the file across the restart. */
+void stateRequestApprovedLoad(const StatePendingLoad* pending) XG_STATE_WEAK;
 int stateSelectedSlot(void) XG_STATE_WEAK;
 void stateSelectSlot(int slot) XG_STATE_WEAK;          /* wraps around (F9 past 10 is 1) */
 void stateNoteSlot(void) XG_STATE_WEAK;                /* a corner note: the selected slot's contents */
@@ -260,6 +284,40 @@ int stateAvailable(const char** why);
  * save or load asked is refused with a note (a restart or the return to the kept game is never replaced;
  * a restart replaces a pending save or load, saying so). */
 int stateBusy(void);
+
+/* A trust, damaged-signature, or other-engine restart prompt raised by serveLoad() for uiVBlank(). */
+typedef enum {
+    STATE_PROMPT_NONE = 0,
+    STATE_PROMPT_SIGNED = 1,       /* valid XGSIGN from an unknown device */
+    STATE_PROMPT_UNSIGNED = 2,     /* unsigned foreign state */
+    STATE_PROMPT_DAMAGED = 3,      /* invalid XGSIGN or malformed STATE_FLAG_SIGNED */
+    STATE_PROMPT_OTHER_ENGINE = 4  /* trusted state saved by the other engine: ask to restart */
+} StatePromptKind;
+
+typedef struct {
+    int kind;             /* StatePromptKind */
+    int slot;             /* 1..STATE_SLOTS, STATE_UNDO, or -1 for explicit path */
+    char path[1100];
+    int targetEngine;     /* STATE_PROMPT_OTHER_ENGINE: ENGINE_ORIGINAL or ENGINE_ENHANCED */
+    uint32_t deviceKind;  /* StateDeviceKind (0..7) */
+    uint8_t devicePk[STATE_PK_SIZE];
+    char appVersion[16];  /* releaseVersionValid() version, or "" */
+    char safePlace[64];   /* numeric-derived place from mode & place (never raw header.label) */
+    uint32_t playTime;    /* seconds */
+    int thumbW, thumbH;
+    const unsigned char* thumb; /* RGB888, owned by savestate.c while prompt is active; NULL if none */
+} StatePrompt;
+
+/* 1 if a load prompt is waiting for the player (fills *out if non-NULL), 0 otherwise. */
+int statePromptPending(StatePrompt* out) XG_STATE_WEAK;
+/* Resolves the active prompt. accept == 0 cancels ("Do not load" / "Cancel" / "Back").
+ * For signed trust prompts, alwaysAccept == 1 persists the device to MAC'd devices and caches any
+ * embedded schema on load; alwaysAccept == 0 loads once without persisting. For OTHER_ENGINE,
+ * accept == 1 writes MAC'd pending-load.bin and calls engineRestart(targetEngine). */
+void statePromptDecide(int accept, int alwaysAccept) XG_STATE_WEAK;
+
+/* Numeric-derived place text from header.mode and header.place (never raw untrusted header.label). */
+void stateFormatSafePlace(int32_t mode, int32_t place, char* out, size_t size);
 
 /* A slot as F1 > States shows it. thumb: RGB888 thumbW x thumbH, malloc'd. */
 typedef struct {
@@ -272,6 +330,7 @@ typedef struct {
     uint32_t vblank;
     uint32_t playTime; /* seconds, the game's own clock */
     char label[96];
+    char safePlace[64]; /* numeric-derived place (shown for untrusted slots instead of raw label) */
     int thumbW, thumbH;
     unsigned char* thumb;
     int otherBuild;        /* saved by another build (an update, a rebuild), or by this build elsewhere (another
@@ -288,9 +347,32 @@ typedef struct {
     int portable;          /* saved at a safe point: other builds convert it (else this build only) */
     int exact;             /* saved between safe points by this build: it loads that very moment */
     int earlier;           /* ... and another build the safe point before it: this many seconds earlier (else 0) */
+    int ownMac;            /* valid XGMAC from this installation */
+    int signStatus;        /* StateSignStatus */
+    uint32_t deviceKind;   /* StateDeviceKind */
+    uint8_t devicePk[STATE_PK_SIZE];
+    int deviceAccepted;    /* valid XGSIGN from a device in MAC-verified devices */
+    int otherEngine;       /* saved by the other engine (Original vs Enhanced) */
+    int canSwitchEngine;   /* otherEngine && portable && other engine executable available */
+    int canShare;          /* own portable slot OR clean foreign shared file safe to forward */
 } XgStateInfo;
 int stateSlotInfo(int slot, XgStateInfo* out); /* 1 if a file is there */
 void stateInfoFree(XgStateInfo* info);
+/* Sanitized cross-platform filename for sharing a slot (e.g. "Xenogears - Field 14, 3h12.xgs"). */
+void stateSuggestedFilename(const XgStateInfo* info, char* out, size_t size);
+/* Exports slot (1..STATE_SLOTS) to destPath, scrubbing host-private chunks and embedding its schema
+ * (or forwarding verbatim if already a clean foreign shared file). 0 with plain why on failure. */
+int stateSlotExport(int slot, const char* destPath, char* why, size_t whySize);
+/* Background export worker (desktop save dialog or Android Share / Save as file).
+ * androidAction: 0 desktop, 1 Android Share, 2 Android Save as file. */
+int stateSlotExportStart(int slot, const char* destPath, int androidAction, const char* displayName);
+int stateSlotExportStatus(char* text, size_t size, int* error);
+void stateSlotExportClear(void);
+/* Validates and copies an external .xgs file into targetSlot (or first free slot when targetSlot == 0,
+ * returning the chosen slot in *outSlot). Never loads automatically and never trusts the device. */
+int stateSlotImport(const char* srcPath, int targetSlot, int* outSlot, char* why, size_t whySize);
+/* Invalidates cached per-slot device trust after devices changes and bumps stateSerial(). */
+void stateSlotsInvalidateTrust(void);
 /* After an update from version `before` to `now`: how many of the slots' states (and the kept one) only another
  * version loads (otherVersionOnly), with what to tell the player of them in `out` ("" when there are none:
  * every other state loads as before). translate: the interface's language (ui/l10n.h l10nText), or NULL for

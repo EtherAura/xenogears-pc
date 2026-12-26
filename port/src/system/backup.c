@@ -11,14 +11,28 @@
  * and says which files it had to leave out.
  */
 
+#ifndef _WIN32
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE 1
+#endif
+#endif
+
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
+#include "../../third_party/monocypher/monocypher.h"
 #include "backup.h"
 #include "cores.h"
+#include "release.h"
 #include "settings.h"
+#include "statefile.h"
 
 #define MAX_ENTRY (1024u * 1024u * 1024u) /* 1 GB: far above any save file */
 #define MAX_FILES 65535 /* the archive counts its files in 16 bits */
@@ -173,6 +187,13 @@ static int listFolder(FileList* l, const char* folder) {
 
 static int localOnly(const char* name);
 
+/* The save folder's own folders that hold no save: cache/ is what the program can make again (the Vulkan
+ * pipelines' cache, gpu/vk_pipelinecache.c: megabytes that only this device and driver can use), reports/ the ZIPs
+ * made for bug reports. */
+static int holdsNoSave(const char* folder) {
+    return strcmp(folder, "cache") == 0 || strcmp(folder, "reports") == 0;
+}
+
 /* Every name but a folder's goes into the list, one that SDL_GetPathInfo fails for too: backupWrite finds out
  * whether it can be read. The names are made from l->folder: dirname ends in '\\' on Windows, and backupRead
  * refuses that in a name. */
@@ -191,13 +212,12 @@ static SDL_EnumerationResult SDLCALL listOne(void* user, const char* dirname, co
     advanced();
     SDL_free(path);
     int ok = 1;
-    if (info.type != SDL_PATHTYPE_FILE && l->folder[0] == '\0' && strcmp(fname, "cache") == 0) {
-        /* The save folder's cache/ is what the program can make again (the Vulkan pipelines' cache,
-         * gpu/vk_pipelinecache.c: megabytes that only this device and driver can use): not a save. */
+    if (info.type != SDL_PATHTYPE_FILE && l->folder[0] == '\0' && holdsNoSave(fname)) {
         SDL_free(name);
     } else if (localOnly(name)) {
-        /* Local trust anchors (state.key, devices, states-own, pending-load*, *.mac) and temporary write
-         * files (*.tmp, *.new) belong to this installation alone: never exported in a backup. */
+        /* Local trust anchors (state.key, devices, states-own, pending-load*, *.mac), private
+         * achievements credentials/pending queue/badge cache, and temporary write files (*.tmp, *.new)
+         * belong to this installation alone: never exported in a backup. */
         SDL_free(name);
     } else if (info.type == SDL_PATHTYPE_DIRECTORY) {
         char* folder = join(name, "/");
@@ -290,8 +310,15 @@ static int zipFinish(SDL_IOStream* out, const Written* entries, unsigned count, 
     return writeBlocks(out, end, sizeof end) == sizeof end;
 }
 
-int backupWriteReport(const char* zip, const char* report, size_t n) {
-    if (n > MAX_ENTRY) return SDL_SetError("The diagnostic report is too large");
+#define REPORT_FILES 8 /* more than any report has */
+
+int backupWriteReportFiles(const char* zip, const BackupReportFile* files, int count) {
+    size_t room = MAX_ENTRY;
+    if (count > REPORT_FILES) return SDL_SetError("The diagnostic report has too many files");
+    for (int i = 0; i < count; i++) {
+        if (files[i].size > room) return SDL_SetError("The diagnostic report is too large");
+        room -= files[i].size;
+    }
     /* A native document picker can return a document URI on Android. Its
      * grant only applies to that document, so there is no sibling to rename. */
     char* tmp = NULL;
@@ -302,9 +329,13 @@ int backupWriteReport(const char* zip, const char* report, size_t n) {
         SDL_free(tmp);
         return 0;
     }
-    Written entry;
+    Written entries[REPORT_FILES];
     Uint64 at = 0;
-    int ok = zipEntry(out, &entry, &at, "report.txt", report, n, 0, 0x21) && zipFinish(out, &entry, 1, at);
+    int ok = 1;
+    for (int i = 0; i < count && ok; i++) {
+        ok = zipEntry(out, &entries[i], &at, files[i].name, files[i].data, files[i].size, 0, 0x21);
+    }
+    ok = ok && zipFinish(out, entries, (unsigned)count, at);
     ok = SDL_CloseIO(out) && ok;
     if (tmp != NULL) {
         if (ok) ok = SDL_RenamePath(tmp, zip);
@@ -312,6 +343,11 @@ int backupWriteReport(const char* zip, const char* report, size_t n) {
         SDL_free(tmp);
     }
     return ok;
+}
+
+int backupWriteReport(const char* zip, const char* report, size_t n) {
+    const BackupReportFile file = {"report.txt", report, n};
+    return backupWriteReportFiles(zip, &file, 1);
 }
 
 static int safeName(const char* name);
@@ -430,7 +466,12 @@ static int localOnly(const char* name) {
         if ((n == 9 && SDL_strncasecmp(p, "state.key", 9) == 0) ||
             (n == 7 && SDL_strncasecmp(p, "devices", 7) == 0) ||
             (n == 10 && SDL_strncasecmp(p, "states-own", 10) == 0) ||
-            (n >= 12 && SDL_strncasecmp(p, "pending-load", 12) == 0)) {
+            (n >= 12 && SDL_strncasecmp(p, "pending-load", 12) == 0) ||
+            (n == 16 && SDL_strncasecmp(p, "achievements.key", 16) == 0) ||
+            (n >= 17 && SDL_strncasecmp(p, "achievements.key.", 17) == 0) ||
+            (n == 24 && SDL_strncasecmp(p, "achievements-pending.txt", 24) == 0) ||
+            (n >= 25 && SDL_strncasecmp(p, "achievements-pending.txt.", 25) == 0) ||
+            (n == 19 && SDL_strncasecmp(p, "achievements-badges", 19) == 0)) {
             return 1;
         }
         if (slash == NULL) {
@@ -457,6 +498,17 @@ static int safeName(const char* name) {
         p += n + (slash != NULL);
     }
     return name[strlen(name) - 1] != '/';
+}
+
+static int isStateEntry(const char* name) {
+    size_t n = strlen(name);
+    return n >= 4 && SDL_strncasecmp(name + n - 4, ".xgs", 4) == 0;
+}
+
+static int pkEqual(const uint8_t a[32], const uint8_t b[32]) {
+    uint8_t d = 0;
+    for (int i = 0; i < 32; i++) d |= (uint8_t)(a[i] ^ b[i]);
+    return d == 0;
 }
 
 /* Entry i's data (a malloc'd copy), checked against its CRC. */
@@ -540,11 +592,70 @@ static int replaceFiles(const char* dir, const Uint8* central, const Uint32* mad
     return ok;
 }
 
-int backupRead(const char* zip, const char* dir, int* files, char* why, size_t size) {
+static int hashStreamDigest(SDL_IOStream* in, Sint64 total, uint8_t out[STATE_MAC_SIZE]) {
+    if (total < 0 || SDL_SeekIO(in, 0, SDL_IO_SEEK_SET) < 0) return 0;
+    crypto_blake2b_ctx ctx;
+    crypto_blake2b_init(&ctx, STATE_MAC_SIZE);
+    Uint8 buf[IO_BLOCK];
+    Sint64 rem = total;
+    while (rem > 0) {
+        size_t take = rem > (Sint64)sizeof buf ? sizeof buf : (size_t)rem;
+        if (readBlocks(in, buf, take) != take) return 0;
+        crypto_blake2b_update(&ctx, buf, take);
+        rem -= (Sint64)take;
+    }
+    crypto_blake2b_final(&ctx, out);
+    return 1;
+}
+
+static int writeTempNoFollow(const char* temp, const Uint8* data, size_t n) {
+#ifndef _WIN32
+    (void)unlink(temp);
+    int fd = open(temp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return 0;
+    size_t at = 0;
+    int ok = 1;
+    while (at < n) {
+        size_t chunk = n - at > IO_BLOCK ? IO_BLOCK : n - at;
+        ssize_t w = write(fd, data + at, chunk);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            ok = 0;
+            break;
+        }
+        if (w == 0) {
+            ok = 0;
+            break;
+        }
+        advanced();
+        at += (size_t)w;
+    }
+    if (close(fd) != 0) ok = 0;
+    if (!ok) (void)unlink(temp);
+    return ok;
+#else
+    SDL_IOStream* out = SDL_IOFromFile(temp, "wb");
+    if (out == NULL) return 0;
+    int ok = writeBlocks(out, data, n) == n;
+    ok = SDL_CloseIO(out) && ok;
+    if (!ok) SDL_RemovePath(temp);
+    return ok;
+#endif
+}
+
+static int backupReadChecked(const char* zip, const char* dir, const uint8_t* expectedDigest, int* files, char* why,
+                             size_t size) {
     if (files != NULL) *files = 0;
     SDL_IOStream* in = SDL_IOFromFile(zip, "rb");
     if (in == NULL) return fail(why, size, "cannot read the backup: %s", SDL_GetError());
     Sint64 total = SDL_GetIOSize(in);
+    if (expectedDigest != NULL) {
+        uint8_t gotDigest[STATE_MAC_SIZE];
+        if (!hashStreamDigest(in, total, gotDigest) || crypto_verify32(gotDigest, expectedDigest) != 0) {
+            SDL_CloseIO(in);
+            return fail(why, size, "the backup file changed since it was checked", NULL);
+        }
+    }
     Uint8 tail[22 + 65535];
     Sint64 tailLen = total < (Sint64)sizeof tail ? total : (Sint64)sizeof tail;
     const Uint8* end = NULL;
@@ -604,6 +715,22 @@ int backupRead(const char* zip, const char* dir, int* files, char* why, size_t s
                 break;
             }
             if (pass == 1 && !localOnly(name)) {
+                int skipBadState = 0;
+                if (isStateEntry(name)) {
+                    StateFileImage img;
+                    char imgWhy[128];
+                    if (stateFileImageReadMemory(data, n, &img, imgWhy, sizeof imgWhy)) {
+                        if (img.signMalformed || img.signStatus == STATE_SIGN_INVALID) {
+                            fprintf(stderr, "backup: skipping %s: damaged or invalid signature\n", name);
+                            skipBadState = 1;
+                        }
+                        stateFileImageFree(&img);
+                    }
+                }
+                if (skipBadState) {
+                    free(data);
+                    continue;
+                }
                 char path[4096], temp[4100];
                 entryPaths(dir, c, path, temp);
                 char* slash = strrchr(path, '/');
@@ -613,10 +740,8 @@ int backupRead(const char* zip, const char* dir, int* files, char* why, size_t s
                 /* (a folder in the file's place would stop the rename, after others had been done) */
                 SDL_PathInfo info;
                 int folder = SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_DIRECTORY;
-                SDL_IOStream* out = folder ? NULL : SDL_IOFromFile(temp, "wb");
-                if (out != NULL) made[written++] = (Uint32)(c - central); /* (not opened: not ours to remove) */
-                ok = out != NULL && writeBlocks(out, data, n) == n;
-                ok = out != NULL && SDL_CloseIO(out) && ok;
+                ok = !folder && writeTempNoFollow(temp, data, n);
+                if (ok) made[written++] = (Uint32)(c - central);
                 advanced();
                 if (!ok) fail(why, size, "cannot write %s", path);
             }
@@ -632,14 +757,138 @@ int backupRead(const char* zip, const char* dir, int* files, char* why, size_t s
     return ok;
 }
 
-int backupRestore(const char* zip, int* files, char* why, size_t size) {
+int backupRead(const char* zip, const char* dir, int* files, char* why, size_t size) {
+    return backupReadChecked(zip, dir, NULL, files, why, size);
+}
+
+static int backupScanStatesDigest(const char* zip, BackupStateScan* out, uint8_t digestOut[STATE_MAC_SIZE], char* why,
+                                  size_t size) {
+    memset(out, 0, sizeof(*out));
+    SDL_IOStream* in = SDL_IOFromFile(zip, "rb");
+    if (in == NULL) return fail(why, size, "cannot read the backup: %s", SDL_GetError());
+    Sint64 total = SDL_GetIOSize(in);
+    if (digestOut != NULL && !hashStreamDigest(in, total, digestOut)) {
+        SDL_CloseIO(in);
+        return fail(why, size, "cannot read the backup: %s", SDL_GetError());
+    }
+    Uint8 tail[22 + 65535];
+    Sint64 tailLen = total < (Sint64)sizeof tail ? total : (Sint64)sizeof tail;
+    const Uint8* end = NULL;
+    if (tailLen >= 22 && SDL_SeekIO(in, total - tailLen, SDL_IO_SEEK_SET) >= 0 &&
+        readBlocks(in, tail, (size_t)tailLen) == (size_t)tailLen) {
+        for (Sint64 i = tailLen - 22; i >= 0 && end == NULL; i--) {
+            if (get32(tail + i) == 0x06054b50) end = tail + i;
+        }
+    }
+    if (end == NULL) {
+        SDL_CloseIO(in);
+        return fail(why, size, "not a .zip backup", NULL);
+    }
+    unsigned count = get16(end + 10);
+    Uint32 dirSize = get32(end + 12), dirAt = get32(end + 16);
+    Uint8* central = dirSize <= 64u * 1024 * 1024 ? malloc(dirSize ? dirSize : 1) : NULL;
+    int ok = central != NULL && (Sint64)dirAt + dirSize <= total && SDL_SeekIO(in, dirAt, SDL_IO_SEEK_SET) >= 0 &&
+             readBlocks(in, central, dirSize) == dirSize;
+    if (!ok) fail(why, size, "the backup is damaged (its directory)", NULL);
+    int settings = 0;
+    uint8_t seenPks[64][32];
+    int seenCount = 0;
+    Uint32 at = 0;
+    for (unsigned i = 0; ok && i < count; i++) {
+        if (at + 46 > dirSize || get32(central + at) != 0x02014b50) {
+            ok = fail(why, size, "the backup is damaged (its directory)", NULL);
+            break;
+        }
+        const Uint8* c = central + at;
+        unsigned nameLen = get16(c + 28);
+        Uint32 next = at + 46 + nameLen + get16(c + 30) + get16(c + 32);
+        if (next > dirSize) {
+            ok = fail(why, size, "the backup is damaged (its directory)", NULL);
+            break;
+        }
+        char name[1024];
+        snprintf(name, sizeof name, "%.*s", (int)nameLen, (const char*)c + 46);
+        at = next;
+        if (nameLen >= sizeof name) {
+            ok = fail(why, size, "the backup names a file outside the save folder: %s", name);
+            break;
+        }
+        if (nameLen > 0 && name[nameLen - 1] == '/') continue;
+        if (strlen(name) != nameLen || !safeName(name)) {
+            ok = fail(why, size, "the backup names a file outside the save folder: %s", name);
+            break;
+        }
+        settings |= strcmp(name, "settings.ini") == 0;
+        if (localOnly(name) || !isStateEntry(name)) continue;
+        Uint32 n;
+        Uint8* data = entryData(in, c, &n, why, size);
+        if (data == NULL) {
+            ok = 0;
+            break;
+        }
+        StateFileImage img;
+        char imgWhy[128];
+        if (stateFileImageReadMemory(data, n, &img, imgWhy, sizeof imgWhy)) {
+            if (img.signMalformed || img.signStatus == STATE_SIGN_INVALID) {
+                out->badSigCount++;
+            } else if (img.trusted) {
+                out->ownCount++;
+            } else if (img.signStatus == STATE_SIGN_VALID) {
+                int match = -1;
+                for (int k = 0; k < seenCount; k++) {
+                    if (pkEqual(seenPks[k], img.signPk)) {
+                        match = k;
+                        break;
+                    }
+                }
+                if (match < 0) {
+                    if (seenCount < 64) {
+                        memcpy(seenPks[seenCount], img.signPk, 32);
+                        seenCount++;
+                    }
+                    out->signerCount++;
+                    if (out->signerCount == 1) {
+                        out->singleKind = img.signKind;
+                        memcpy(out->singlePk, img.signPk, 32);
+                        if (img.header.appVersion[0] != '\0' && releaseVersionValid(img.header.appVersion)) {
+                            snprintf(out->singleVersion, sizeof out->singleVersion, "%s", img.header.appVersion);
+                        }
+                        out->alreadyAccepted = stateDevicesHas(img.signPk);
+                    }
+                }
+                if (out->signerCount == 1 && pkEqual(out->singlePk, img.signPk)) {
+                    out->singleSignerStates++;
+                }
+            } else {
+                out->unsignedCount++;
+            }
+            stateFileImageFree(&img);
+        }
+        free(data);
+    }
+    if (ok && !settings) ok = fail(why, size, "not a backup of this game's saves (no settings.ini)", NULL);
+    free(central);
+    SDL_CloseIO(in);
+    return ok;
+}
+
+int backupScanStates(const char* zip, BackupStateScan* out, char* why, size_t size) {
+    return backupScanStatesDigest(zip, out, NULL, why, size);
+}
+
+static int backupRestoreChecked(const char* zip, const uint8_t* expectedDigest, int* files, char* why, size_t size) {
     int replaced = 0; /* (counted here: files may be NULL) */
     char* pref = userFolder();
-    int ok = pref != NULL ? backupRead(zip, pref, &replaced, why, size) : fail(why, size, "no save folder: %s", SDL_GetError());
+    int ok = pref != NULL ? backupReadChecked(zip, pref, expectedDigest, &replaced, why, size)
+                          : fail(why, size, "no save folder: %s", SDL_GetError());
     if (replaced > 0) settingsReplaced();
     if (files != NULL) *files = replaced;
     SDL_free(pref);
     return ok;
+}
+
+int backupRestore(const char* zip, int* files, char* why, size_t size) {
+    return backupRestoreChecked(zip, NULL, files, why, size);
 }
 
 /* ---- the menu's actions ------------------------------------------------------------ */
@@ -648,6 +897,10 @@ static SDL_SpinLock lock;
 static char status[1200];
 static int statusError, running, stopping;
 static int exporting; /* set before the picker opens, unchanged until the worker clears running */
+static int pendingPrompt, pendingConfirmed, pendingAccept, devicesChanged;
+static char* pendingZip;
+static uint8_t pendingZipDigest[STATE_MAC_SIZE];
+static BackupStateScan pendingScan;
 static SDL_Thread* worker; /* joinable until the next start or shutdown, NULL for a picker alone */
 
 /* With lock held. */
@@ -671,7 +924,37 @@ static int SDLCALL work(void* arg) {
         else if (why[0] != '\0') snprintf(text, sizeof text, "Backed up %d files, %s", files, why);
         else snprintf(text, sizeof text, "Backed up %d files", files);
     } else {
-        ok = backupRestore(zip, &files, why, sizeof why);
+        if (!pendingConfirmed) {
+            BackupStateScan scan;
+            uint8_t digest[STATE_MAC_SIZE];
+            if (backupScanStatesDigest(zip, &scan, digest, why, sizeof why) && scan.signerCount == 1 &&
+                scan.unsignedCount == 0 && scan.badSigCount == 0 && scan.singleSignerStates > 0 &&
+                !scan.alreadyAccepted) {
+                SDL_free(pref);
+                SDL_LockSpinlock(&lock);
+                if (!stopping) {
+                    SDL_free(pendingZip);
+                    pendingZip = zip;
+                    memcpy(pendingZipDigest, digest, STATE_MAC_SIZE);
+                    pendingScan = scan;
+                    pendingPrompt = 1;
+                    running = 0;
+                } else {
+                    SDL_free(zip);
+                    running = 0;
+                }
+                SDL_UnlockSpinlock(&lock);
+                return 0;
+            }
+        }
+        ok = backupRestoreChecked(zip, pendingConfirmed ? pendingZipDigest : NULL, &files, why, sizeof why);
+        if (ok && pendingConfirmed && pendingAccept) {
+            if (stateDevicesAdd(pendingScan.singlePk, pendingScan.singleKind, pendingScan.singleVersion)) {
+                SDL_LockSpinlock(&lock);
+                devicesChanged = 1;
+                SDL_UnlockSpinlock(&lock);
+            }
+        }
         if (ok) snprintf(text, sizeof text, "Restored %d files: quit and start the game again to use them", files);
         else if (files > 0) snprintf(text, sizeof text, "Restored only %d files: %s", files, why);
         else snprintf(text, sizeof text, "Nothing restored: %s", why);
@@ -680,6 +963,7 @@ static int SDLCALL work(void* arg) {
     SDL_free(zip);
     fprintf(stderr, "backup: %s\n", text);
     SDL_LockSpinlock(&lock);
+    pendingConfirmed = pendingAccept = 0;
     setStatusLocked(!ok || why[0] != '\0', text); /* (files left out show as an error too) */
     SDL_UnlockSpinlock(&lock);
     return 0;
@@ -724,14 +1008,18 @@ void backupShutdown(void) {
     stopping = 1;
     SDL_Thread* t = worker;
     worker = NULL;
+    char* zip = pendingZip;
+    pendingZip = NULL;
+    pendingPrompt = 0;
     if (t == NULL) running = 0; /* an unanswered picker */
     SDL_UnlockSpinlock(&lock);
     if (t != NULL) SDL_WaitThread(t, NULL);
+    SDL_free(zip);
 }
 
 static int start(int write) {
     SDL_LockSpinlock(&lock);
-    if (running || stopping) {
+    if (running || stopping || pendingPrompt) {
         SDL_UnlockSpinlock(&lock);
         return 0;
     }
@@ -739,10 +1027,71 @@ static int start(int write) {
     worker = NULL;
     running = 1;
     exporting = write;
+    pendingConfirmed = pendingAccept = 0;
     status[0] = '\0';
     SDL_UnlockSpinlock(&lock);
     if (done != NULL) SDL_WaitThread(done, NULL);
     return 1;
+}
+
+int backupPendingPrompt(BackupStateScan* out) {
+    SDL_LockSpinlock(&lock);
+    int p = pendingPrompt;
+    if (p && out != NULL) *out = pendingScan;
+    SDL_UnlockSpinlock(&lock);
+    return p;
+}
+
+void backupConfirmPrompt(int acceptDevice) {
+    SDL_LockSpinlock(&lock);
+    if (!pendingPrompt || pendingZip == NULL || stopping) {
+        SDL_UnlockSpinlock(&lock);
+        return;
+    }
+    SDL_Thread* done = worker;
+    worker = NULL;
+    char* zip = pendingZip;
+    pendingZip = NULL;
+    pendingPrompt = 0;
+    pendingConfirmed = 1;
+    pendingAccept = acceptDevice ? 1 : 0;
+    exporting = 0;
+    running = 1;
+    status[0] = '\0';
+    SDL_UnlockSpinlock(&lock);
+    if (done != NULL) SDL_WaitThread(done, NULL);
+    SDL_Thread* t = hostThreadCreate(work, "backup", zip);
+    SDL_LockSpinlock(&lock);
+    if (t != NULL) {
+        if (stopping) {
+            SDL_UnlockSpinlock(&lock);
+            SDL_WaitThread(t, NULL);
+            return;
+        }
+        worker = t;
+    } else {
+        SDL_free(zip);
+        pendingConfirmed = pendingAccept = 0;
+        setStatusLocked(1, "No backup thread");
+    }
+    SDL_UnlockSpinlock(&lock);
+}
+
+void backupCancelPrompt(void) {
+    SDL_LockSpinlock(&lock);
+    char* zip = pendingZip;
+    pendingZip = NULL;
+    pendingPrompt = 0;
+    SDL_UnlockSpinlock(&lock);
+    SDL_free(zip);
+}
+
+int backupTakeDevicesChanged(void) {
+    SDL_LockSpinlock(&lock);
+    int c = devicesChanged;
+    devicesChanged = 0;
+    SDL_UnlockSpinlock(&lock);
+    return c;
 }
 
 void backupExport(SDL_Window* window) {

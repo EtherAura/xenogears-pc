@@ -17,20 +17,29 @@ struct SettingsLegendPart {
 };
 
 struct SettingsLegend {
-    SettingsLegendPart variants[5][6];
+    static constexpr int VARIANTS = 7;
+    static constexpr int PARTS = 7;
+    SettingsLegendPart variants[VARIANTS][PARTS];
 
+    // Parts in order: choose, back/close, move/scroll, section, category, reset, paging.
+    // On a controller, PageUp/PageDown never shows. When room is short, drop move first,
+    // then PageUp/PageDown, then reset, before section or category.
     SettingsLegend(const char* choose, const char* back, const char* move, const char* section,
-                   const char* reset, bool paging, const char* const actions[6]) {
-        const char* keys[] = {choose, back, move, section, reset, paging ? settingsPageKeyLabel : ""};
-        const bool show[5][6] = {
-            {true, true, true, true, true, true},
-            {true, true, true, false, true, true},
-            {true, true, false, false, true, false},
-            {true, true, false, false, false, false},
-            {true, false, false, false, false, false},
+                   const char* category, const char* reset, bool paging, bool controller,
+                   const char* const actions[PARTS]) {
+        const char* keys[PARTS] = {choose, back, move, section, category, reset,
+                                   paging && !controller ? settingsPageKeyLabel : ""};
+        const bool show[VARIANTS][PARTS] = {
+            {true, true, true, true, true, true, true},
+            {true, true, false, true, true, true, true},
+            {true, true, false, true, true, true, false},
+            {true, true, false, true, true, false, false},
+            {true, true, false, true, false, false, false},
+            {true, true, false, false, false, false, false},
+            {true, false, false, false, false, false, false},
         };
-        for (int v = 0; v < 5; v++) {
-            for (int i = 0; i < 6; i++) {
+        for (int v = 0; v < VARIANTS; v++) {
+            for (int i = 0; i < PARTS; i++) {
                 if (show[v][i] && keys[i][0])
                     std::snprintf(variants[v][i].text, sizeof(variants[v][i].text), "%s: %s", keys[i], actions[i]);
             }
@@ -39,7 +48,7 @@ struct SettingsLegend {
 
     int fit(float room) {
         const float gap = ImGui::CalcTextSize("  ").x;
-        for (int v = 0; v < 5; v++) {
+        for (int v = 0; v < VARIANTS; v++) {
             float width = 0;
             for (SettingsLegendPart& part : variants[v]) {
                 if (!part.text[0]) continue;
@@ -49,23 +58,9 @@ struct SettingsLegend {
             }
             if (width <= room) return v;
         }
-        return 4;
+        return VARIANTS - 1;
     }
 };
-
-// The help line for the jump between a page's groups (keys: L2/R2's glyphs, or Ctrl and the arrows).
-inline void appendSettingsGroupHelp(std::string& text, bool paging, const char* keys, const char* action) {
-    if (paging) {
-        text += '\n';
-        text += keys;
-        text += ": ";
-        text += action;
-    }
-}
-
-inline void appendSettingsPagingHelp(std::string& text, bool paging, const char* action) {
-    appendSettingsGroupHelp(text, paging, settingsPageKeyLabel, action);
-}
 
 class SettingsPaging {
 public:

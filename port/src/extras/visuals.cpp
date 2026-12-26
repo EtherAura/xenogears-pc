@@ -42,7 +42,7 @@ constexpr int count = sizeof(sections) / sizeof(*sections);
 struct State {
     const Viewer* engines[6]{};
     int section = 0;
-    bool index = true, focusIndex = true;
+    bool index = true, focusIndex = true, direct = false;
     std::vector<int> history;
     ViewerTarget pending;
     std::string image;
@@ -83,6 +83,7 @@ void index() {
     // The cursor back on the page left (S->section), as the game's menus
     // come back to the entry chosen.
     S->index = S->focusIndex = true;
+    S->direct = false;
     S->history.clear();
     S->image.clear();
     resetViewerPosition();
@@ -96,6 +97,23 @@ void closed() {
     S = nullptr;
 }
 bool command(const char*, const char*);
+bool stepPage(int delta) {
+    if (S->index || delta == 0) return false;
+    if (viewerCommand(engine(), "page", delta > 0 ? "1" : "-1")) return true;
+    // L1/R1 change the open page's tabs (the gallery's, the map
+    // viewer's), never the library page (xg-htn.35.93: a player
+    // expecting tabs was taken out of the gallery). The effects'
+    // sources are that page's tabs: one engine, three sections.
+    int e = sections[S->section].engine, next = S->section;
+    do next = (next + delta + count) % count;
+    while (sections[next].engine != e);
+    if (next != S->section) {
+        select(next);
+        sound(1);
+        return true;
+    }
+    return false;
+}
 void draw(const Area& area) {
     if (!S->pending.viewer.empty()) {
         ViewerTarget target = std::move(S->pending);
@@ -168,18 +186,8 @@ void draw(const Area& area) {
             }
             if (delta || vertical) viewerCommand(engine(), "character", std::to_string(delta ? delta : vertical).c_str());
             if (horizontal) viewerCommand(engine(), "cycle", std::to_string(horizontal).c_str());
-        } else if (delta && !viewerCommand(engine(), "page", delta > 0 ? "1" : "-1")) {
-            // L1/R1 change the open page's tabs (the gallery's, the map
-            // viewer's), never the library page (xg-htn.35.93: a player
-            // expecting tabs was taken out of the gallery). The effects'
-            // sources are that page's tabs: one engine, three sections.
-            int e = sections[S->section].engine, next = S->section;
-            do next = (next + delta + count) % count;
-            while (sections[next].engine != e);
-            if (next != S->section) {
-                select(next);
-                sound(1);
-            }
+        } else if (delta) {
+            stepPage(delta);
         }
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false) || ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
             viewerCommand(engine(), "toggle", "");
@@ -190,7 +198,7 @@ void draw(const Area& area) {
                 g.NavActivateId = g.NavActivateDownId = g.NavActivatePressedId = 0;
             }
         }
-        if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false))
+        if (visualUsesTriangle() && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false))
             viewerCommand(engine(), "step", "1");
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadR3, false))
             viewerCommand(engine(), "fit", "");
@@ -208,7 +216,10 @@ bool back() {
         int previous = S->history.back();
         S->history.pop_back();
         select(previous);
-    } else index();
+        return true;
+    }
+    if (S->direct) return false;
+    index();
     return true;
 }
 bool indexVerb(const Args&) { index(); return true; }
@@ -262,10 +273,12 @@ bool passOn(const char* cmd, const char* arg) {
         S->image = arg;
     return viewerCommand(engine(), cmd, arg);
 }
+bool pageVerb(const Args& a) { return stepPage(a.i()); }
 const Verb verbs[] = {
     {verbSpec("index", noArgs), indexVerb},     // the library's index
     {verbSpec("section", anyText), sectionVerb}, // a page by its id
     {verbSpec("family", args(word(ids))), familyVerb},
+    {verb::page, pageVerb},
 };
 void suspended() { if (!S->index) suspend(); }
 void resumed() {
@@ -295,6 +308,16 @@ XG_EXTRAS_VIEWER(viewer);
 namespace extras {
 const char* visualFamily() { return S && !S->index ? ids[sections[S->section].engine] : ""; }
 const char* visualTitle() { return S && !S->index ? sections[S->section].name : N_("Visual library"); } // tr() where shown
+bool visualUsesTriangle() {
+    if (!S || S->index) return false;
+    int e = sections[S->section].engine;
+    if (e == 4) return false;
+    if (e == 5) return galleryUsesTriangle();
+    return true;
+}
+void visualSetDirect(bool direct) {
+    if (S) S->direct = direct;
+}
 bool visualReturn() {
     if (!S || S->history.empty())
         return false;

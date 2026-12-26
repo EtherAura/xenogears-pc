@@ -66,19 +66,20 @@ static int failures;
 /* The two hooks update_check.c declares weak (system/netplay.c, gpu/present.c), called on this thread only: an
  * online session while the test sets one, and the corner notices counted, the last one's text kept. */
 int netplayActive(void);
-void presentNotice(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+unsigned presentNoticeInTurn(int seconds, const char* why, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
 
 static int online;
 int netplayActive(void) { return online; }
 
 static int notices;
 static char noticeText[256];
-void presentNotice(const char* fmt, ...) {
+unsigned presentNoticeInTurn(int seconds, const char* why, const char* fmt, ...) {
+    (void)seconds; (void)why;
     va_list args;
     va_start(args, fmt);
     vsnprintf(noticeText, sizeof noticeText, fmt, args);
     va_end(args);
-    notices++;
+    return (unsigned)++notices;
 }
 
 /* The C library's environment (getenv: settings.c, release.c) and SDL's copy of it (SDL_getenv:
@@ -682,6 +683,11 @@ int main(int argc, char** argv) {
     CHECK(!updateDue(now));
     serve("2026.12.03.0", 1);
     CHECK(!updateStart(0) && !updateStart(1) && F.calls == 0);
+    CHECK(updateOwnPage()[0] == '\0');
+
+    /* The version that runs has its page under its tag, spelled in the day form. */
+    useRelease(path, "version=2026.12.2400\nrelease=2026.12.24.0\nkind=tarball\n");
+    CHECK(strcmp(updateOwnPage(), "https://github.com/EtherAura/xenogears-pc/releases/tag/v2026.12.24.0") == 0);
 
     useRelease(path, "version=2026.11.27\nkind=tarball\n");
     onlineSession(now);

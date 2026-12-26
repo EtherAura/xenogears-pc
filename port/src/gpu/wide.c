@@ -69,6 +69,7 @@
 #include "gpu_internal.h"
 #include "../system/savestate.h"
 #include "../system/env.h"
+#include "../system/photo.h"
 #include "../system/statecodec.h" /* the wide part's tags, which the state readers find */
 #include "texture.h"
 #include "pc_wide.h"
@@ -1897,15 +1898,30 @@ void pcSpritePoseSpace(void* prim, int x0, int y0, int x1, int y1, int x2, int y
     part->space = 1;
 }
 
-static unsigned poseSerial;
-unsigned widePoseSerial(void) { return poseSerial; }
+/* The cache protects the last two actual draws, even across a put-back. */
+static unsigned poseCacheSerial;
+static unsigned poseSerial, heldPoseSerial;
+unsigned widePoseSerial(void) { return poseCacheSerial; }
+unsigned widePoseTime(void) { return poseSerial; }
+
+void wideHold(int put) {
+    if (!put) {
+        heldPoseSerial = poseSerial;
+    } else {
+        poseSerial = heldPoseSerial;
+        poseGroupCount = 0; /* no part or borrowed pose from an abandoned picture */
+    }
+}
 
 PoseGroup* widePoseGroup(int group) {
     return group >= 1 && group <= poseGroupCount ? &poseGroups[group - 1] : NULL;
 }
 
 void widePacketsDone(void) {
-    if (poseGroupCount) ++poseSerial;
+    if (poseGroupCount) {
+        ++poseSerial;
+        ++poseCacheSerial;
+    }
     poseGroupCount = 0;
     for (int i = 0; i < wd.count; i++) {
         wd.key[wd.used[i]] = NULL;

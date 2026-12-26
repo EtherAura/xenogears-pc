@@ -10,6 +10,7 @@
 #ifndef PORT_UI_SKIN_H
 #define PORT_UI_SKIN_H
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -64,8 +65,8 @@ float unit();
 int unitFor(int w, int h);
 
 // The menu's size (settings.ini menu_scale, percent, default 100): the
-// base unit times this (menuUnitFor: what menu.cpp uses; unitFor
-// stays the whole-pixel unit, as the extras use it). Read each frame.
+// base unit times this (menuUnitFor: what menu.cpp and the extras use;
+// unitFor stays the whole-pixel unit). Read each frame.
 enum { SCALE_MIN = 50, SCALE_MAX = 200, SCALE_DEFAULT = 100 };
 int scalePercent();
 void setScalePercent(int percent); // also written to settings.ini
@@ -129,9 +130,10 @@ void hideUnopened(ImDrawList* original, ImDrawList* copy);
 void pushOptionText(bool selected);
 void popOptionText();
 bool selectable(const char* label, bool selected, ImGuiSelectableFlags flags = 0, ImVec2 size = ImVec2(0, 0));
-// An item inside an attached dropdown (beginCombo): no backdrop; the focused/hovered
-// (or selected) item uses Xenogears purple text.
+// An attached dropdown's cursor colors one entry purple, falling back to the selected entry.
 bool comboItem(const char* label, bool selected);
+bool comboItemHighlighted(); // whether the last combo item was drawn in purple
+bool comboButton(const char* label); // a small action button beside a choice
 // The two for a name from the disk: shown whole ("##" too), and told apart by its index from others
 // alike in the list.
 bool selectableName(const char* name, int index, bool selected);
@@ -139,10 +141,24 @@ bool comboItemName(const char* name, int index, bool selected);
 // A pixel-art checkbox on the game's grid: PS1 metallic bevel box with an outlined red check mark.
 bool checkbox(const char* label, bool* v);
 
+// A decimal field with a hidden label and repeatable minus/plus buttons (Ctrl for the fast step).
+void inputInt(const char* id, int* value, int min, int max, int step, int fastStep);
+
 // Left and Right adjust a focused slider directly. Keep ImGui's dragging and text input.
+// snap: a step lands on the next multiple of `step` in its direction, clamping at min/max.
 bool sliderInt(const char* label, int* value, int min, int max, const char* format = "%d",
-               ImGuiSliderFlags flags = 0, int step = 1);
+               ImGuiSliderFlags flags = 0, int step = 1, bool snap = false);
 bool sliderFloat(const char* label, float* value, float min, float max, const char* format, float step);
+
+// Touch-activated slider tracking (menu.cpp cancelScrollClick / cancelMenuTouch):
+// vertical touch drag releases the slider and restores its pre-touch value on the next draw.
+bool isTouchSlider(ImGuiID id);
+void cancelTouchSlider(ImGuiID id);
+void clearTouchSlider();
+
+// Touch-only label-tap forwarding (options.cpp rowWithHint -> controls in column 1).
+void setRowTap(bool tapped);
+bool consumeRowTap();
 
 // The purple selection band behind this window's keyboard/gamepad cursor.
 // Call after Begin/BeginChild and its background, before its controls.
@@ -172,7 +188,14 @@ void scrollBar(ImDrawList* dl, ImVec2 top, float height, float thumbTop, float t
 void pointer(ImDrawList* dl, ImVec2 at);
 // A setting's value: every drop-down (and slider) the same width, as wide as fits up to that.
 void setRowAvail(float avail);
+// Auto-stacking hook (options.cpp): when a combo or slider needs more room than column 1 has,
+// calling this stacks the row onto a full-width 1-column line and updates rowAvail.
+void setRowFit(void (*fn)(float need));
 float valueWidth();
+// Distance from a drop-down's right edge to where its value text ends (arrow + inner padding).
+inline float valueRightInset(float u) {
+    return std::max(ImGui::GetFrameHeight(), 15.0f * u) + ImGui::GetStyle().FramePadding.x;
+}
 // The settings row differs from its default (options.cpp, each row): the value of its drop-down or its
 // slider in the cursor's purple, unless it is greyed.
 void setRowChanged(bool changed);

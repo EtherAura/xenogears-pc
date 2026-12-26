@@ -1,0 +1,11 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/usr/lib/libSystem.B.dylib'
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ dyld_stub_binder, ___stack_chk_fail, ___stack_chk_guard, ___stderrp,
+               _abort, _abs, _bzero, _calloc, _exit, _fclose, _fgetc, _fopen, _fprintf,
+               _free, _fseek, _getsegmentdata, _malloc, _memcmp, _memcpy, _memmove,
+               _memset, _printf, _strcmp ]
+...

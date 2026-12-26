@@ -19,7 +19,9 @@
  * sets and saves after it; after one that replaced nothing, settings are saved as before.
  *
  * On Linux, quit or restart while the worker is partway through an export or restore, and quit with
- * the file picker still open. Only the worker must delay the quit. */
+ * the file picker still open. Only the worker must delay the quit.
+ *
+ * A bug report's ZIP holds the texts given and nothing else, and is no backup. */
 #include <stdio.h>
 #include <string.h>
 
@@ -40,6 +42,9 @@
 
 #include "system/backup.h"
 #include "system/settings.h"
+#include "system/statecodec.h"
+#include "system/statefile.h"
+#include "../third_party/monocypher/monocypher-ed25519.h"
 #ifdef __linux__
 #include "system/system.h"
 #endif
@@ -149,6 +154,29 @@ static unsigned char* endRecord(unsigned char* z, size_t n) {
         if (rd32(z + i) == 0x06054b50) return z + i;
     }
     return NULL;
+}
+
+/* 1 when the archive holds these texts and nothing else, in this order: by its directory, and by the header and the
+ * stored bytes that each entry there points to. */
+static int zipHolds(const char* zip, const BackupReportFile* files, int count) {
+    size_t size = 0;
+    unsigned char* z = SDL_LoadFile(zip, &size);
+    unsigned char* end = z != NULL ? endRecord(z, size) : NULL;
+    int ok = end != NULL && rd16(end + 10) == (unsigned)count;
+    const unsigned char* entry = ok ? z + rd32(end + 16) : NULL;
+    for (int i = 0; ok && i < count; i++) {
+        const BackupReportFile* f = &files[i];
+        size_t name = strlen(f->name);
+        const unsigned char* local = z + rd32(entry + 42);
+        ok = rd32(entry) == 0x02014b50 && rd16(entry + 28) == name && memcmp(entry + 46, f->name, name) == 0 &&
+             rd32(entry + 24) == f->size && rd32(entry + 16) == SDL_crc32(0, f->data, f->size) &&
+             rd32(local) == 0x04034b50 && rd16(local + 26) == name && memcmp(local + 30, f->name, name) == 0 &&
+             rd32(local + 14) == rd32(entry + 16) && memcmp(local + 30 + name, f->data, f->size) == 0;
+        entry += 46 + name;
+    }
+    ok = ok && entry == end;
+    SDL_free(z);
+    return ok;
 }
 
 static int emptyFolder(const char* dir) {
@@ -911,6 +939,162 @@ static void tooManyFiles(const char* base, const char* good) {
 }
 #endif
 
+/* Helper: build a valid foreign signed .xgs state (n=0, no XGMAC) signed by seed[32]. */
+static unsigned char* makeForeignSignedState(const uint8_t seed[32], uint32_t kind, const char* version,
+                                             size_t* outSize) {
+    uint8_t sk[64], pk[32];
+    uint8_t sCopy[32];
+    memcpy(sCopy, seed, 32);
+    crypto_ed25519_key_pair(sk, pk, sCopy);
+    uint8_t body[64] = {0x42, 0x13, 0x37, 0x01};
+    uint8_t packedBody[128];
+    size_t packedBodyLen = statePack(body, sizeof body, packedBody);
+    size_t signLen = 160;
+    size_t total = 256 + signLen + packedBodyLen;
+    unsigned char* buf = calloc(1, total);
+    if (buf == NULL) return NULL;
+    memcpy(buf, "XGSTATE\0", 8);
+    buf[8] = STATE_FORMAT;
+    buf[12] = 0;
+    buf[13] = 1; /* headerSize = 256 */
+    memcpy(buf + 32, "US", 2);
+    buf[36] = 1; /* disc = 1 */
+    uint32_t fl = STATE_FLAG_SIGNED;
+    for (int i = 0; i < 4; i++) buf[180 + i] = (uint8_t)(fl >> (8 * i));
+    uint64_t bsz = sizeof body;
+    uint64_t bh = stateHash(body, sizeof body, 0);
+    for (int i = 0; i < 8; i++) {
+        buf[200 + i] = (uint8_t)(bsz >> (8 * i));
+        buf[208 + i] = (uint8_t)(bh >> (8 * i));
+    }
+    for (int i = 0; i < 4; i++) buf[216 + i] = (uint8_t)(signLen >> (8 * i));
+    for (int i = 0; i < 8; i++) buf[224 + i] = (uint8_t)(packedBodyLen >> (8 * i));
+    snprintf((char*)(buf + 240), 16, "%s", version);
+    uint8_t* sg = buf + 256;
+    memcpy(sg, "XGSIGN\0\0", 8);
+    sg[8] = 1; /* version = 1 */
+    for (int i = 0; i < 4; i++) sg[12 + i] = (uint8_t)(kind >> (8 * i));
+    memcpy(sg + 16, pk, 32);
+    /* schemaDigest = 0 (non-portable), n = 0 */
+    uint64_t sl = signLen;
+    for (int i = 0; i < 8; i++) sg[152 + i] = (uint8_t)(sl >> (8 * i));
+    memcpy(buf + 256 + signLen, packedBody, packedBodyLen);
+
+    /* Sign SIGN_STATE_DOMAIN (28 bytes incl. NUL) || BLAKE2b-256(whole file with sig[64] zeroed). */
+    static const char domain[] = "xenogears-pc shared state 1";
+    uint8_t fileDigest[STATE_MAC_SIZE];
+    stateDigest(buf, total, fileDigest); /* sg[88..152) is already zero */
+    uint8_t msg[28 + STATE_MAC_SIZE];
+    memcpy(msg, domain, 28);
+    memcpy(msg + 28, fileDigest, STATE_MAC_SIZE);
+    crypto_ed25519_sign(sg + 88, sk, msg, sizeof msg);
+    *outSize = total;
+    return buf;
+}
+
+/* Restore signer scan (T-08) and bad-signature .xgs skip in backupRead(). */
+static void signerScanChecks(const char* base) {
+    char dirA[1200], zip[1200], dst[1200], why[1200] = "", sOwn[1300];
+    olderFolder(dirA, sizeof dirA, base, "scanA");
+    olderFolder(dst, sizeof dst, base, "scandst");
+    snprintf(sOwn, sizeof sOwn, "%s/slot1.xgs", dirA);
+
+    uint8_t body[64] = {1, 2, 3, 4};
+    StateHeader h = {0};
+    memcpy(h.region, "US", 3);
+    h.disc = 1;
+    snprintf(h.appVersion, sizeof h.appVersion, "2026.12.26.0");
+    h.bodySize = sizeof body;
+    h.bodyHash = stateHash(body, sizeof body, 0);
+    CHECK(stateFileWrite(sOwn, &h, NULL, body, why, sizeof why));
+
+    size_t nOwn = 0;
+    unsigned char* bOwn = SDL_LoadFile(sOwn, &nOwn);
+    uint8_t seedA[32], seedB[32];
+    memset(seedA, 0x31, 32);
+    memset(seedB, 0x52, 32);
+    size_t nA = 0, nB = 0;
+    unsigned char* bA = makeForeignSignedState(seedA, STATE_DEVICE_ANDROID_PHONE, "2026.12.26.0", &nA);
+    unsigned char* bB = makeForeignSignedState(seedB, STATE_DEVICE_WINDOWS, "2026.12.26.1", &nB);
+    CHECK(bOwn != NULL && bA != NULL && bB != NULL);
+    if (bOwn && bA && bB) {
+        /* 1. Single foreign signer (2 states from A) -> signerCount == 1, singleSignerStates == 2. */
+        static const char ini[] = "speedup=0\n";
+        const char* names1[3] = {"settings.ini", "states/US/slot1.xgs", "states/US/slot2.xgs"};
+        size_t nl1[3] = {12, 19, 19};
+        const char* pl1[3] = {ini, (const char*)bA, (const char*)bA};
+        size_t ll1[3] = {sizeof ini - 1, nA, nA};
+        unsigned char* zbuf = malloc(nOwn + 2 * nA + nB + 8192);
+        CHECK(zbuf != NULL);
+        if (zbuf != NULL) {
+            size_t zn = storedZip(zbuf, 3, names1, nl1, pl1, ll1);
+            snprintf(zip, sizeof zip, "%s/scan-single.zip", base);
+            put(zip, zbuf, zn);
+            BackupStateScan scan;
+            CHECK(backupScanStates(zip, &scan, why, sizeof why));
+            CHECK(scan.signerCount == 1 && scan.singleSignerStates == 2 && scan.unsignedCount == 0 &&
+                  scan.badSigCount == 0 && scan.singleKind == STATE_DEVICE_ANDROID_PHONE &&
+                  strcmp(scan.singleVersion, "2026.12.26.0") == 0);
+
+            /* 2. Two distinct foreign signers (A + B) -> signerCount == 2 (no bulk accept). */
+            const char* pl2[3] = {ini, (const char*)bA, (const char*)bB};
+            size_t ll2[3] = {sizeof ini - 1, nA, nB};
+            zn = storedZip(zbuf, 3, names1, nl1, pl2, ll2);
+            snprintf(zip, sizeof zip, "%s/scan-two.zip", base);
+            put(zip, zbuf, zn);
+            CHECK(backupScanStates(zip, &scan, why, sizeof why));
+            CHECK(scan.signerCount == 2 && scan.unsignedCount == 0 && scan.badSigCount == 0);
+
+            /* 3. Own + bad-signature foreign state -> backupScanStates counts badSigCount == 1 and
+             * backupRead skips the tampered .xgs while restoring settings.ini and slot1.xgs. */
+            unsigned char* bBad = malloc(nA);
+            CHECK(bBad != NULL);
+            if (bBad != NULL) {
+                memcpy(bBad, bA, nA);
+                bBad[nA - 1] ^= 1;
+                const char* pl3[3] = {ini, (const char*)bOwn, (const char*)bBad};
+                size_t ll3[3] = {sizeof ini - 1, nOwn, nA};
+                zn = storedZip(zbuf, 3, names1, nl1, pl3, ll3);
+                snprintf(zip, sizeof zip, "%s/scan-bad.zip", base);
+                put(zip, zbuf, zn);
+                CHECK(backupScanStates(zip, &scan, why, sizeof why));
+                CHECK(scan.ownCount == 1 && scan.badSigCount == 1 && scan.signerCount == 0);
+                int files = -1;
+                CHECK(backupRead(zip, dst, &files, why, sizeof why));
+                CHECK(files == 2);
+                CHECK(there(dst, "settings.ini"));
+                CHECK(there(dst, "states/US/slot1.xgs"));
+                CHECK(!there(dst, "states/US/slot2.xgs"));
+#ifndef _WIN32
+                /* 4. Pre-existing symlink at <name>.new must never be followed by backupRead(). */
+                {
+                    char victim[1300], newLink[1300];
+                    snprintf(victim, sizeof victim, "%s/symlink-victim.txt", base);
+                    snprintf(newLink, sizeof newLink, "%s/settings.ini.new", dst);
+                    static const char sentinel[] = "UNTOUCHED";
+                    put(victim, sentinel, sizeof sentinel - 1);
+                    unlink(newLink);
+                    if (symlink(victim, newLink) == 0) {
+                        int files2 = -1;
+                        CHECK(backupRead(zip, dst, &files2, why, sizeof why));
+                        size_t vn = 0;
+                        void* vd = SDL_LoadFile(victim, &vn);
+                        CHECK(vd != NULL && vn == sizeof sentinel - 1 && memcmp(vd, sentinel, vn) == 0);
+                        SDL_free(vd);
+                    }
+                    SDL_RemovePath(victim);
+                }
+#endif
+                free(bBad);
+            }
+            free(zbuf);
+        }
+    }
+    SDL_free(bOwn);
+    free(bA);
+    free(bB);
+}
+
 int main(int argc, char** argv) {
     char base[1024], from[1100], to[1100], zip[1100], path[1200], other[1200], why[1200];
     snprintf(base, sizeof base, "%s/xg-backuptest-%u", argc > 1 ? argv[1] : SDL_GetCurrentDirectory(),
@@ -938,12 +1122,28 @@ int main(int argc, char** argv) {
     CHECK(SDL_CreateDirectory(path));
     snprintf(path, sizeof path, "%s/cache/vulkan-pipelines.bin", from);
     put(path, state, 4096);
+    /* Nor are the bug reports' ZIPs in its reports/. */
+    snprintf(path, sizeof path, "%s/reports", from);
+    CHECK(SDL_CreateDirectory(path));
+    snprintf(path, sizeof path, "%s/reports/xenogears-report.zip", from);
+    put(path, state, 4096);
+    /* Private sign-in credentials, transient pending queue, and badge cache must never enter a save backup. */
+    const char fakeKey[] = "v1\ntester\nsecret-token-never-backup\n";
+    snprintf(path, sizeof path, "%s/achievements.key", from);
+    put(path, fakeKey, sizeof fakeKey - 1);
+    const char fakePending[] = "# achievements pending 1\n11111111111111111111111111111111 101 1700000000 tester\n";
+    snprintf(path, sizeof path, "%s/achievements-pending.txt", from);
+    put(path, fakePending, sizeof fakePending - 1);
+    snprintf(path, sizeof path, "%s/achievements-badges", from);
+    CHECK(SDL_CreateDirectory(path));
+    snprintf(path, sizeof path, "%s/achievements-badges/00101.png", from);
+    put(path, "\x89PNG\r\n\x1a\n", 8);
 
     int files = -1;
     snprintf(why, sizeof why, "an older text");
     CHECK(backupWrite(from, zip, &files, why, sizeof why));
     CHECK(files == 4);
-    CHECK(why[0] == '\0'); /* (nothing left out, cache/ not reported as such) */
+    CHECK(why[0] == '\0'); /* (nothing left out: cache/, reports/, and achievements files are not reported as such) */
     files = -1;
     CHECK(backupRead(zip, to, &files, why, sizeof why));
     CHECK(files == 4);
@@ -955,7 +1155,34 @@ int main(int argc, char** argv) {
     }
     snprintf(other, sizeof other, "%s/cache", to);
     CHECK(!SDL_GetPathInfo(other, NULL)); /* (not in the archive, so not restored) */
+    snprintf(other, sizeof other, "%s/reports", to);
+    CHECK(!SDL_GetPathInfo(other, NULL));
+    snprintf(other, sizeof other, "%s/achievements.key", to);
+    CHECK(!SDL_GetPathInfo(other, NULL)); /* (token file never enters the archive) */
+    snprintf(other, sizeof other, "%s/achievements-pending.txt", to);
+    CHECK(!SDL_GetPathInfo(other, NULL)); /* (pending queue never enters the archive) */
+    snprintf(other, sizeof other, "%s/achievements-badges", to);
+    CHECK(!SDL_GetPathInfo(other, NULL)); /* (re-downloadable badge cache never enters the archive) */
     CHECK(countNew(to) == 0);
+
+    /* Even a hand-crafted archive carrying achievements.key or badge cache must never restore them. */
+    {
+        static const char* const handNames[] = {"settings.ini", "achievements.key", "achievements-pending.txt",
+                                                "achievements-badges/00101.png"};
+        static const char* const handTexts[] = {"speedup=0\n", "v1\nevil\nstolen-token\n", "# pending\n", "png"};
+        char handZip[1200], handTo[1200];
+        snprintf(handZip, sizeof handZip, "%s/hand-cred.zip", base);
+        snprintf(handTo, sizeof handTo, "%s/hand-cred-to", base);
+        CHECK(SDL_CreateDirectory(handTo));
+        putZip(handZip, 4, handNames, handTexts);
+        int handFiles = -1;
+        CHECK(backupRead(handZip, handTo, &handFiles, why, sizeof why));
+        CHECK(handFiles == 1);
+        CHECK(holds(handTo, "settings.ini", "speedup=0\n"));
+        CHECK(!there(handTo, "achievements.key"));
+        CHECK(!there(handTo, "achievements-pending.txt"));
+        CHECK(!there(handTo, "achievements-badges/00101.png"));
+    }
 
     /* A damaged copy: one byte of the card changed. Nothing is written. */
     size_t n = 0;
@@ -1156,6 +1383,7 @@ int main(int argc, char** argv) {
     quitCase(base, "quit-restart", RESTART);
 #endif
     restoredSettings(base);
+    signerScanChecks(base);
     manyFiles(base);
     missingFolder(base, zip);
 #ifndef _WIN32
@@ -1170,24 +1398,23 @@ int main(int argc, char** argv) {
     tooManyFiles(base, zip);
 #endif
 
-    /* A diagnostic export contains only the caller's text and cannot be imported as saves. */
-    const char report[] = "engine=enhanced\nfield=285\n";
-    snprintf(zip, sizeof zip, "%s/diagnostic.zip", base);
+    /* A bug report's ZIP: one text, then three, one of them empty, over it. */
+    static const char report[] = "engine=enhanced\nfield=285\n", log[] = "xenogears: a message\n";
+    const BackupReportFile texts[9] = {{"report.txt", report, sizeof report - 1}, {"last-run.log", log, sizeof log - 1},
+                                       {"last-crash.log", "", 0}};
+    snprintf(zip, sizeof zip, "%s/report.zip", base);
     CHECK(backupWriteReport(zip, report, sizeof report - 1));
-    size_t diagnosticSize = 0;
-    unsigned char* diagnostic = SDL_LoadFile(zip, &diagnosticSize);
-    CHECK(diagnostic != NULL && diagnosticSize >= 30 + 10 + sizeof report - 1 + 46 + 10 + 22);
-    if (diagnostic != NULL && diagnosticSize >= 30 + 10 + sizeof report - 1 + 46 + 10 + 22) {
-        unsigned char* end = endRecord(diagnostic, diagnosticSize);
-        CHECK(end != NULL && rd16(end + 10) == 1);
-        CHECK(rd32(diagnostic) == 0x04034b50 && rd16(diagnostic + 26) == 10);
-        CHECK(memcmp(diagnostic + 30, "report.txt", 10) == 0);
-        CHECK(memcmp(diagnostic + 40, report, sizeof report - 1) == 0);
-        CHECK(rd32(diagnostic + 14) == SDL_crc32(0, report, sizeof report - 1));
-    }
-    SDL_free(diagnostic);
-    CHECK(!backupRead(zip, to, &files, why, sizeof why));
-    CHECK(!backupWriteReport(other, report, sizeof report - 1));
+    CHECK(zipHolds(zip, texts, 1));
+    CHECK(backupWriteReportFiles(zip, texts, 3));
+    CHECK(zipHolds(zip, texts, 3));
+    CHECK(!backupRead(zip, to, &files, why, sizeof why)); /* (no saves in it) */
+    /* One that cannot be written leaves what is there: with too many texts, or too much in all of them together
+     * (that is known before any is read). */
+    const BackupReportFile large[2] = {{"report.txt", report, 600u << 20}, {"last-run.log", log, 600u << 20}};
+    CHECK(!backupWriteReportFiles(zip, texts, 9) && zipHolds(zip, texts, 3));
+    CHECK(!backupWriteReportFiles(zip, large, 2) && zipHolds(zip, texts, 3));
+    snprintf(other, sizeof other, "%s/clash", base);
+    CHECK(!backupWriteReportFiles(other, texts, 3));
     CHECK(SDL_GetPathInfo(other, &info) && info.type == SDL_PATHTYPE_DIRECTORY);
 
     removeAll(base);

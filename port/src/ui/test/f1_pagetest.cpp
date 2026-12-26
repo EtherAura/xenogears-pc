@@ -247,71 +247,92 @@ void checkHeldDpadDown() {
     }
 }
 
-void checkLegendAndHelp() {
+void checkLegend() {
     Fixture f(100);
     ImGui::NewFrame();
     ImGui::Begin("settings");
-    const char* const actions[] = {"choose", "back", "move", "section", "reset", "page up/down"};
-    menu::SettingsLegend legend("Enter", "Esc", "Arrows", "L1/R1", "", true, actions);
+    const char* const actions[] = {"choose", "back", "move", "section", "category", "reset", "page up/down"};
     auto end = [](const menu::SettingsLegendPart& part) {
         return part.offset + ImGui::CalcTextSize(part.text).x;
     };
     const float gap = ImGui::CalcTextSize("  ").x;
-    check(legend.fit(640) == 0, "wide footer did not use the full variant");
-    check(legend.variants[0][5].text[0] && legend.variants[0][5].offset == end(legend.variants[0][3]) + gap,
-          "wide footer lacks the gap after section");
-    check(legend.fit(end(legend.variants[0][5]) - 1) == 1, "next width did not use the compact variant");
-    check(legend.variants[1][5].text[0] && legend.variants[1][5].offset == end(legend.variants[1][2]) + gap,
-          "compact footer lacks the gap after move");
-    const int narrow = legend.fit(end(legend.variants[0][1]));
-    check(narrow == 2 && !legend.variants[narrow][5].text[0], "narrow footer should fall back to Help");
 
-    for (const auto& parts : legend.variants) {
-        check(!parts[4].text[0], "an empty reset key should leave the reset part empty in every variant");
-    }
+    // Drop order when room is short: move first, then PageUp/PageDown, then reset,
+    // never section or category before those, then category, then section, then back.
+    menu::SettingsLegend full("Enter", "Esc", "Arrows", "Q/E", "1/3", "Delete", true, false, actions);
+    check(full.fit(0) == 6, "zero-width footer should fall back to the choose-only variant");
+    check(full.fit(960) == 0, "wide footer should use the full variant");
+    check(full.variants[0][6].text[0] && full.variants[0][6].offset == end(full.variants[0][5]) + gap,
+          "wide footer places PageUp/PageDown last after reset");
 
-    // A reset binding makes variant 2 wider than variant 3.
-    menu::SettingsLegend legendWithReset("Enter", "Esc", "Arrows", "L1/R1", "Backspace", true, actions);
-    // This visits every variant and populates its offsets before measuring it.
-    check(legendWithReset.fit(0) == 4, "zero-width footer should fall back to the choose-only variant");
-    const auto& chooseAndBack = legendWithReset.variants[3];
-    check(legendWithReset.fit(end(chooseAndBack[1])) == 3, "choose-and-back width should select variant 3");
-    check(chooseAndBack[0].text[0] && chooseAndBack[1].text[0] &&
-          !chooseAndBack[2].text[0] && !chooseAndBack[3].text[0] &&
-          !chooseAndBack[4].text[0] && !chooseAndBack[5].text[0],
-          "variant 3 should contain only choose and back");
-    check(chooseAndBack[1].offset == end(chooseAndBack[0]) + gap,
-          "variant 3 should place back one gap after choose");
+    // Variant 1 drops move first while keeping section, category, reset and paging.
+    check(full.fit(end(full.variants[0][6]) - 1) == 1, "first narrowing drops move");
+    const auto& noMove = full.variants[1];
+    check(noMove[0].text[0] && noMove[1].text[0] && !noMove[2].text[0] && noMove[3].text[0] &&
+          noMove[4].text[0] && noMove[5].text[0] && noMove[6].text[0],
+          "variant 1 drops only move");
+    check(noMove[3].offset == end(noMove[1]) + gap, "variant 1 closes the gap where move was");
 
-    const auto& chooseOnly = legendWithReset.variants[4];
-    check(legendWithReset.fit(end(chooseOnly[0])) == 4, "choose-only width should select variant 4");
+    // Variant 2 drops PageUp/PageDown second while keeping section, category and reset.
+    check(full.fit(end(noMove[6]) - 1) == 2, "second narrowing drops PageUp/PageDown");
+    const auto& noPaging = full.variants[2];
+    check(noPaging[0].text[0] && noPaging[1].text[0] && !noPaging[2].text[0] && noPaging[3].text[0] &&
+          noPaging[4].text[0] && noPaging[5].text[0] && !noPaging[6].text[0],
+          "variant 2 drops move and PageUp/PageDown");
+
+    // Variant 3 drops reset third while keeping section and category.
+    check(full.fit(end(noPaging[5]) - 1) == 3, "third narrowing drops reset");
+    const auto& noReset = full.variants[3];
+    check(noReset[0].text[0] && noReset[1].text[0] && !noReset[2].text[0] && noReset[3].text[0] &&
+          noReset[4].text[0] && !noReset[5].text[0] && !noReset[6].text[0],
+          "variant 3 keeps section and category after dropping reset");
+
+    // Variant 4 drops category, variant 5 drops section (choose and back only), variant 6 keeps choose alone.
+    check(full.fit(end(noReset[4]) - 1) == 4, "fourth narrowing drops category");
+    const auto& sectionOnly = full.variants[4];
+    check(sectionOnly[0].text[0] && sectionOnly[1].text[0] && sectionOnly[3].text[0] &&
+          !sectionOnly[4].text[0] && !sectionOnly[5].text[0] && !sectionOnly[6].text[0],
+          "variant 4 keeps choose, back and section");
+
+    check(full.fit(end(sectionOnly[3]) - 1) == 5, "fifth narrowing keeps choose and back");
+    const auto& chooseAndBack = full.variants[5];
+    check(chooseAndBack[0].text[0] && chooseAndBack[1].text[0] && !chooseAndBack[2].text[0] &&
+          !chooseAndBack[3].text[0] && !chooseAndBack[4].text[0] && !chooseAndBack[5].text[0] &&
+          !chooseAndBack[6].text[0],
+          "variant 5 keeps choose and back only");
+    check(chooseAndBack[1].offset == end(chooseAndBack[0]) + gap, "variant 5 places back one gap after choose");
+
+    check(full.fit(end(chooseAndBack[0])) == 6, "choose-only width selects variant 6");
+    const auto& chooseOnly = full.variants[6];
     check(chooseOnly[0].text[0] && !chooseOnly[1].text[0] && !chooseOnly[2].text[0] &&
-          !chooseOnly[3].text[0] && !chooseOnly[4].text[0] && !chooseOnly[5].text[0],
-          "variant 4 should contain only choose");
-    check(chooseOnly[0].offset == 0, "variant 4 should place choose at offset zero");
+          !chooseOnly[3].text[0] && !chooseOnly[4].text[0] && !chooseOnly[5].text[0] && !chooseOnly[6].text[0],
+          "variant 6 keeps choose only");
+    check(chooseOnly[0].offset == 0, "variant 6 places choose at offset zero");
 
-    menu::SettingsLegend legendWithoutPaging("Enter", "Esc", "Arrows", "L1/R1", "Backspace", false, actions);
-    check(legendWithoutPaging.fit(640) == 0, "wide footer without paging should use the full variant");
-    const auto& full = legendWithoutPaging.variants[0];
-    check(std::strcmp(full[0].text, "Enter: choose") == 0, "footer without paging lacks the choose shortcut");
-    check(std::strcmp(full[1].text, "Esc: back") == 0, "footer without paging lacks the back shortcut");
-    check(std::strcmp(full[2].text, "Arrows: move") == 0, "footer without paging lacks the move shortcut");
-    check(std::strcmp(full[3].text, "L1/R1: section") == 0, "footer without paging lacks the section shortcut");
-    check(std::strcmp(full[4].text, "Backspace: reset") == 0, "footer without paging lacks the reset shortcut");
-    for (const auto& parts : legendWithoutPaging.variants) {
-        check(!parts[5].text[0], "disabled paging should leave the paging part empty in every variant");
+    // Disabled paging and empty keys leave their slots empty in every variant.
+    menu::SettingsLegend noPage("Enter", "Esc", "", "Q/E", "1/3", "", false, false, actions);
+    check(noPage.fit(640) == 0, "wide footer without paging uses variant 0");
+    check(std::strcmp(noPage.variants[0][0].text, "Enter: choose") == 0, "choose text");
+    check(std::strcmp(noPage.variants[0][1].text, "Esc: back") == 0, "back text");
+    check(std::strcmp(noPage.variants[0][3].text, "Q/E: section") == 0, "section text");
+    check(std::strcmp(noPage.variants[0][4].text, "1/3: category") == 0, "category text");
+    for (const auto& parts : noPage.variants) {
+        check(!parts[2].text[0], "empty move leaves slot 2 empty");
+        check(!parts[5].text[0], "empty reset leaves slot 5 empty");
+        check(!parts[6].text[0], "disabled paging leaves slot 6 empty");
     }
 
-    std::string help = "A described, unchanged setting.";
-    menu::appendSettingsPagingHelp(help, false, actions[5]);
-    check(help == "A described, unchanged setting.", "unsupported view advertised paging");
-    menu::appendSettingsPagingHelp(help, true, actions[5]);
-    std::string groups = "x";
-    menu::appendSettingsGroupHelp(groups, false, "L2/R2", "previous/next group");
-    menu::appendSettingsGroupHelp(groups, true, "L2/R2", "previous/next group");
-    check(groups == "x\nL2/R2: previous/next group", "group help line");
-    check(help == "A described, unchanged setting.\nPageUp/PageDown: page up/down",
-          "the help box must retain the description and show the paging hint");
+    // With a controller, the word PageUp never shows even when paging is enabled.
+    menu::SettingsLegend pad("Cross", "Circle", "D-pad", "L1/R1", "L2/R2", "Start", true, true, actions);
+    check(pad.fit(960) == 0, "wide controller footer uses variant 0");
+    check(std::strcmp(pad.variants[0][3].text, "L1/R1: section") == 0, "controller footer has section");
+    check(std::strcmp(pad.variants[0][4].text, "L2/R2: category") == 0, "controller footer has category");
+    for (const auto& parts : pad.variants) {
+        for (const auto& part : parts) {
+            check(std::strstr(part.text, "PageUp") == nullptr, "controller footer never shows PageUp");
+        }
+    }
+
     ImGui::End();
     ImGui::EndFrame();
 }
@@ -360,7 +381,7 @@ int main() {
         Fixture f(60, 0, 0);
         f.press(ImGuiKey_PageDown, -1, false);
     }
-    checkLegendAndHelp();
+    checkLegend();
     checkGroups();
     checkGroupCancellation();
     checkPageDownPriority();

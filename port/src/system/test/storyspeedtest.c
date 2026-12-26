@@ -38,6 +38,9 @@ static const char* section = "start";
 int cpuTimingOn; /* (hw.c's weak data reference: PE links need a definition) */
 int16_t musicStatusFlag;
 void etcVBlank(void) {}
+static int drawing, held;
+int pcPhotoDrawing(void) { return drawing; }
+int photoActive(void) { return held; }
 void padInit(void) {}
 void padVBlank(void) {}
 void quitInit(void) {}
@@ -304,6 +307,15 @@ static int sequences(void) {
     CHECK(scriptedStart(7, 0) && run(10, 0, 0) == 1);
     CHECK(battleSpeedStep() == 1 && battleSpeedStep() == 1 && run(10, 0, 0) == 4);
     stateSave(&stateA); /* scripted battle A, stepped to 4x */
+    held = drawing = 1;
+    n = notes;
+    battleSpeedBattleStart();
+    battleSpeedBattleFrame(1, 1);
+    CHECK(story.speed == 4 && story.noted && notes == n && !battleWait && !battleText);
+    drawing = 0;
+    stateLoad(&stateA);
+    held = 0;
+    CHECK(story.speed == 4 && story.noted && notes == n);
     CHECK(battleSpeedStep() == 1 && story.speed == 1);
     stateSave(&stateT); /* the same moment at another speed of its own: the same bytes */
     CHECK(stateT.at == stateA.at && memcmp(stateT.bytes, stateA.bytes, stateA.at) == 0);

@@ -760,5 +760,88 @@ void androidPerfVBlank(void) {
     }
 }
 
+/* ---- cross-device save-state sharing (xg-htn.60.20.4) -------------------------------- */
+
+int androidDeviceKind(void) {
+    char text[16];
+    androidActivityText("deviceKind", text, sizeof text);
+    int k = atoi(text);
+    return (k >= 1 && k <= 3) ? k : 1;
+}
+
+int androidShareCacheDir(char* out, size_t size) {
+    androidActivityText("stateShareCacheDir", out, size);
+    return out[0] != '\0';
+}
+
+static _Thread_local struct {
+    const char *method, *a, *b;
+    int ok;
+} twoTextCall;
+
+static void twoTextNow(void) {
+    JNIEnv* env = (JNIEnv*)SDL_GetAndroidJNIEnv();
+    jobject activity = (jobject)SDL_GetAndroidActivity();
+    if (env == NULL || activity == NULL) return;
+    jclass c = (*env)->GetObjectClass(env, activity);
+    jmethodID m = c != NULL ? (*env)->GetMethodID(env, c, twoTextCall.method, "(Ljava/lang/String;Ljava/lang/String;)V")
+                            : NULL;
+    if (m != NULL) {
+        jstring sa = (*env)->NewStringUTF(env, twoTextCall.a);
+        jstring sb = (sa != NULL && !(*env)->ExceptionCheck(env)) ? (*env)->NewStringUTF(env, twoTextCall.b) : NULL;
+        if (sa != NULL && sb != NULL && !(*env)->ExceptionCheck(env)) {
+            (*env)->CallVoidMethod(env, activity, m, sa, sb);
+            twoTextCall.ok = !(*env)->ExceptionCheck(env);
+        }
+        if (sa != NULL) (*env)->DeleteLocalRef(env, sa);
+        if (sb != NULL) (*env)->DeleteLocalRef(env, sb);
+    }
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (c != NULL) (*env)->DeleteLocalRef(env, c);
+    (*env)->DeleteLocalRef(env, activity);
+}
+
+int androidShareState(const char* stagedPath, const char* displayName) {
+    twoTextCall.method = "shareState";
+    twoTextCall.a = stagedPath;
+    twoTextCall.b = displayName;
+    twoTextCall.ok = 0;
+    gameStackOnHost(twoTextNow);
+    return twoTextCall.ok;
+}
+
+int androidSaveStateAs(const char* stagedPath, const char* displayName) {
+    twoTextCall.method = "saveStateAs";
+    twoTextCall.a = stagedPath;
+    twoTextCall.b = displayName;
+    twoTextCall.ok = 0;
+    gameStackOnHost(twoTextNow);
+    return twoTextCall.ok;
+}
+
+static int stateImportPending;
+
+void androidImportState(void) {
+    stateImportPending = 1;
+    androidActivityAction("importState");
+}
+
+int androidStateImportTake(char* outPath, size_t pathSize, char* outMsg, size_t msgSize) {
+    outPath[0] = outMsg[0] = '\0';
+    if (!stateImportPending) return 0;
+    char text[1200];
+    androidActivityText("takeImportedState", text, sizeof text);
+    if (text[0] == '\0') return 0;
+    stateImportPending = 0;
+    if (strncmp(text, "ok|", 3) == 0) {
+        snprintf(outPath, pathSize, "%s", text + 3);
+        return 1;
+    }
+    if (strncmp(text, "error|", 6) == 0) {
+        snprintf(outMsg, msgSize, "%s", text + 6);
+        return -1;
+    }
+    return 2;
+}
 
 #endif

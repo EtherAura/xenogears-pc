@@ -763,6 +763,10 @@ static void testMcs(void) {
         }
         remove(wild);
     }
+    size_t size;
+    uint8_t* bytes = cardReadSaveFile(path, &size);
+    CHECK(bytes != NULL && size == CARD_FRAME + CARD_BLOCK && memcmp(bytes + CARD_FRAME, save, CARD_BLOCK) == 0);
+    CHECK(cardImportSaveBytes(copy, path, bytes, size, 0, err, sizeof(err)) == -1);
     FILE* f = fopen(path, "ab");
     static const uint8_t more[CARD_BLOCK];
     for (int i = 0; f != NULL && i < 128; i++) fwrite(more, 1, sizeof(more), f); /* 1 MB more */
@@ -770,6 +774,11 @@ static void testMcs(void) {
     memcpy(card, copy, CARD_SIZE);
     CHECK(cardImportSave(copy, path, 1, err, sizeof(err)) == 0 && strstr(err, "not a single save") != NULL);
     CHECK(memcmp(card, copy, CARD_SIZE) == 0); /* the card untouched */
+    /* The bytes read before the append still import. The path is for messages only. */
+    copy[at * CARD_BLOCK + 2] ^= 1;
+    CHECK(cardImportSaveBytes(copy, path, bytes, size, 1, err, sizeof(err)) == 1);
+    CHECK(memcmp(card, copy, CARD_SIZE) == 0);
+    free(bytes);
     CHECK(cardImportSave(copy, "card_savestest-none.mcs", 1, err, sizeof(err)) == 0);
     remove(path);
 }

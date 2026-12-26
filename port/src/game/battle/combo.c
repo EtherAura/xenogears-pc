@@ -1,5 +1,5 @@
 /*
- * Uninterrupted combos (F1 > Gameplay, uninterrupted_combos; xg-htn.35.155).
+ * Uninterrupted combos (F1 > Battles, uninterrupted_combos; xg-htn.35.155).
  *
  * The Combo command (useCombo, b_8008B478.c) queues the chosen deathblows one
  * after another (queue animations 7-13: deathblow 0-6) and sets the combo

@@ -12,37 +12,43 @@ The boss camera fix is on by default. Other gameplay options default to the orig
 
 The same battle at 1x and 4x. Turns, damage and random rolls are the same,
 only sooner; music keeps its tempo. Menus, target selection and dialogue
-stay at 1x. F1 > Gameplay > Battle speed: Off, 1x, 2x, 4x.
+stay at 1x. F1 > Gameplay > Speed > Battle speed: Off, 1x, 2x, 4x.
 
 ![Battle speed stepped to 2x](img/gameplay.png)
 
 In a battle, Tab (or Select + R2) steps 1x, 2x, 4x, with a note in the corner.
+Space toggles Battle speed and Field speed together.
 
 ## Battles
 
-![F1 > Gameplay > Battles](img/gameplay-menu-battles.png)
+![F1 > Battles](img/gameplay-menu-battles.png)
 
-F1 > Gameplay > Battles. Advanced has a multiplier for each enemy stat (25% to
-400%) and for EXP and gold, random and scripted battles apart (0% to 1000%).
+F1 > Battles. **Difficulty** sets Normal or Hard, Retry lost battles and, in
+Advanced settings, a multiplier for each enemy stat (25% to 400%).
+**Encounters and rewards** sets Random encounters and multipliers for EXP and
+gold, random and story battles apart (0% to 1000%). **In battle** holds Enemy
+info, Deathblow learning, Uninterrupted combos and Disable battle flashes.
 
 ![Enemy info at Normal and Hard](img/gameplay-enemy-info.png)
 
 Enemy info: a lone Select press shows each enemy's name, HP and statuses.
-Here the same enemy at Normal and at Hard. F1 > Gameplay > Enemy info
-(Off, Always, HP once beaten) and Difficulty (Normal, Hard).
+Here the same enemy at Normal and at Hard. F1 > Battles > In battle > Enemy
+info (Off, Always, HP once beaten) and F1 > Battles > Difficulty > Difficulty
+(Normal, Hard).
 
 ![EXP at 100% and 400%](img/gameplay-rewards.png)
 
-The same battle with Random EXP at 100% and 400%.
-F1 > Gameplay > Advanced > Random EXP.
+The same battle with EXP from random battles at 100% and 400%.
+F1 > Battles > Encounters and rewards > EXP from random battles.
 
 ![Retry or Game over](img/gameplay-retry.webp)
 
 Retry lost battles: fight again from the battle's start, with the items, HP
-and Gears you had. F1 > Gameplay > Retry lost battles.
+and Gears you had. F1 > Battles > Difficulty > Retry lost battles.
 
-Random encounters: Off, Reduced, Normal, Increased, or 0% to 400%. Story
-battles still happen. F1 > Gameplay > Random encounters.
+Random encounters: a slider from 0% (off) to 400% (100% is the original rate).
+Story battles still happen. F1 > Battles > Encounters and rewards > Random
+encounters.
 
 Cheats, each off by default: Invincible party (no damage on foot or in a
 Gear, and no status knocks anyone out), Infinite EP and Infinite Gear fuel
@@ -114,17 +120,35 @@ to it or delete it; New save takes the first empty slot, or the oldest when
 all are full. On a gamepad, with Save state buttons on there, Select+R1 saves
 to the selected slot and Select+L1 loads it.
 
-To move a portable slot between devices, copy the slot's `.xgs` file and its
-save folder's `schemas/` directory. Use the same disc region and engine in
-the destination build. Slots marked **This version only** need the original
-build. Ordinary memory card saves travel as a single `.mcd` or `.mcr` image.
+**Sharing between devices.** To move a portable slot to another device, open
+F1 > Save states, pick the slot, and choose **Share save state...** (on
+Android, **Share** or **Save as file**). This writes one self-contained `.xgs`
+file with host-specific details removed. On the other device, choose **Bring
+in a save state...** to copy it into an empty slot without loading it. Both
+devices must use the same disc region; if the state was made with the other
+engine (Original or Enhanced), the game offers to switch engines, restart, and
+load it after you accept it. Slots marked **This version only** need the build
+that saved them. If you sync files between your own devices with a sync tool,
+sync only `states/`, `schemas/`, and `card*.mcd` — never share `state.key` or
+`devices` between devices.
 
-A save state is a snapshot of the game's memory, so loading one is as trusted
-as running a program. The port loads states saved by your own installation
-exactly as they were. A state from anywhere else (another computer, an older
-install, a download) is converted and resumes from the last safe point before
-it was saved; one that cannot be converted (saved during a movie, a prompt or
-a memory card access) is refused.
+**Trust and safety.** The first time you load a save state from another device,
+the game shows its device kind and version as reported in the file and asks
+whether to **Do not load**, **Load once**, or **Always accept this device**.
+You can remove accepted devices at any time under **F1 > Save states >
+Accepted devices**. States saved by your own installation load exactly as they
+were; states from another device or version are checked and converted to resume
+from the last safe point before they were saved (one saved during a movie, a
+prompt or a memory card access cannot be converted and is refused).
+
+Before you choose to load a shared save state, the port checks the file,
+signature and layout carefully. Once you choose to load it, however, the
+original 1998 game engine resumes directly on that file's memory and scripts; a
+deliberately crafted save state can crash the game or harm your computer (or
+your data inside the app on Android). Treat a `.xgs` save state from someone
+else like an untrusted program: load save states only from your own devices or
+people you trust. To share progress with people you do not know, share a memory
+card save (`.mcs`) instead.
 
 ![Rewind](img/clip-rewind.webp)
 
@@ -141,13 +165,16 @@ update downloads and logs.
 |---|---|
 | Windows | `%APPDATA%\xenogears\` |
 | Linux and FreeBSD | `~/.local/share/xenogears/` |
-| Android | the app's own storage (Saves > Backup copies it to a `.zip` file); the logs are in another folder, named below |
+| Android | the app's own storage (F1 > Memory cards > Backup copies it to a `.zip` file); the logs are in another folder, named below |
 
-**F1 > System > Advanced > Save folder** shows where it is, with a button that
+**F1 > Memory cards > Save folder** shows where it is, with a button that
 opens it. The game writes nothing in its install folder or the registry, and
-uninstalling leaves the save folder alone. To start again as on the first run,
-quit the game and rename or delete the save folder. To keep your saves, copy
-`card1.mcd` and `card2.mcd` somewhere else first.
+uninstalling leaves the save folder alone. To go through the first-run setup
+again without touching your saves, choose **Run the setup again...** under
+**F1 > System > Discs and BIOS > Setup** (on desktop), or start with
+`--setup`. To start again with an empty save folder, quit the game and rename
+or delete it (copy `card1.mcd` and `card2.mcd` somewhere else first if you
+want to keep your saves).
 
 **Portable copy.** An empty file named `portable.txt` beside `xenogears.exe`
 (on Linux, beside `bin/xenogears` from the `.tar.gz`) makes the game keep
@@ -178,27 +205,33 @@ network addresses too.
 
 ![Boss gauntlet setup](img/gameplay-gauntlet.png)
 
-The story's bosses one after another, with the party you pick for each fight.
-Afterwards the game is put back as it was. Choose Boss gauntlet from Battle
-modes in F1 > Extras. Set **Party fights by** to COM to watch the COM fight
-with your party; its clears are not kept as records.
+The bosses of the story one after another, up to where a save of yours stands,
+with that save's party. Afterwards the game is put back as it was. Choose Boss
+gauntlet from Battle modes in F1 > Extras. Set **Party fights by** to COM to
+watch the COM fight with your party; its clears are not kept as records.
 
-![A Gear gauntlet's first fight](img/gameplay-gauntlet-fight.webp)
+**Show the timer** puts a stopwatch in the corner: the time since the run
+began, with your best time for the same run beside it.
+At the end a note gives your time, or says it is a new best.
 
-Bosses: every one in story order, the Character bosses, the Gear bosses, or a
-list of your own. Recovery between fights: full, 25%, 50%, revive only or none.
-A lost fight can be retried, and every run is recorded. Here the Gear bosses'
-first fight, Weltall against the Musha Mk100s.
+![Weltall against the Musha Mk100s](img/gameplay-gauntlet-fight.webp)
+
+Recovery between fights: full, 25%, 50%, revive only or none. A lost fight can
+be retried. Every cleared run is recorded, and **Best times** shows your
+fastest for each recovery, difficulty and number of fights, with its retries.
+Here a Gear fight, Weltall against the Musha Mk100s.
 
 ## Controls and audio
 
 ![F1 > Controls](img/gameplay-controls.png)
 
-Japanese controls in the US version (Circle confirms) or US controls in the
-Japanese version, key and gamepad bindings, mouse.
-F1 > Controls. The first setup asks which buttons confirm and cancel, starting
-on Circle for Japanese discs or a Japanese system; presets leave your choice
-alone.
+**Control scheme** (F1 > Controls > Controller > Control scheme) switches
+between US (Cross confirms) and Japanese (Circle confirms) buttons; key and
+gamepad bindings, vibration and mouse settings are in F1 > Controls. The first
+setup asks which buttons confirm and cancel, starting on Circle for Japanese
+discs or a Japanese system; presets leave your choice alone. In the F1 menu
+the mouse starts off; clicking or scrolling with it asks once whether to turn
+it on, and **F1 > Controls > Mouse > Mouse in F1 menu** changes it later.
 
 With two controllers, the one you last pressed a button on is pad 1, the pad
 the game reads; the other is pad 2. While a second player plays (Battling's
@@ -227,29 +260,34 @@ you use a controller or a keyboard; Android's default). Layout: Buttons, or
 Buttons and sticks. On a computer the rows show with a touchscreen, or once
 `touch_pad` is set in `settings.ini`.
 
-With the Enhanced engine (F1 → System → Engine), turn on **First-person look** under
-**F1 → Controls → Camera and vibration**. In a field or while travelling the
-world map on foot, in a Gear or aboard the Yggdrasil, press **V**, or hold **L2** and click **L3**.
-Look with the right stick, **J/L** and **I/K**, or a right mouse drag.
+With the Enhanced engine (F1 → System → Engine and updates → Engine), turn on
+**First-person look** under **F1 → Camera → View**. In a field or while
+travelling the world map on foot, in a Gear or aboard the Yggdrasil, press
+**V**, or hold **L2** and click **L3**. Look with the right stick, **J/L** and
+**I/K**, or a right mouse drag.
 
-Turn on **Move in first-person view** to walk forward, back or sideways relative
+Turn on **First-person move** to walk forward, back or sideways relative
 to where you look. In flight, the Yggdrasil keeps its usual steering and throttle,
 and the view follows the ship as it turns. With that option off, stand still to look and move to leave.
 Press the shortcut again to return to the previous view. Both options start off.
 Dialogue, scripted shots and fixed-view rooms use the game camera.
 
-**Free camera in fields**, in the same group (Enhanced engine): turn and tilt the
-camera around the party with the right stick, and hold L2 and move the stick up or
-down to zoom (keys: J/L turn, I/K tilt, U/O zoom). R3 or Home returns to the
-game's view. Scenes and rooms with a fixed camera keep the game's.
+**Free camera**, in the same group (on the world map with either engine, in
+fields with the Enhanced engine): turn and tilt the camera around the party
+with the right stick, and hold L2 and move the stick up or down to zoom
+(keys: J/L turn, I/K tilt, U/O zoom). R3 or Home returns to the game's view.
+Scenes and rooms with a fixed camera keep the game's.
 
-**Vibration**, in the same group: Off; The game's, as on a DualShock (Xenogears
-itself vibrates only in the Battling arena, with the arena's Vibration option on);
-or Enhanced, which adds hits taken and dealt, knock-outs, Gear impacts, deathblows
-and the camera shakes of battles and fields. Strength sets how strong, and Test
-plays a short pulse. It needs a controller with motors on pad 1.
+**Vibration** (**F1 → Controls → Vibration**): Off; The game's, as on a
+DualShock (Xenogears itself vibrates only in the Battling arena, with the
+arena's Vibration option on); or Enhanced, which adds hits taken and dealt,
+knock-outs, Gear impacts, deathblows and the camera shakes of battles and
+fields. Strength sets how strong, and Test plays a short pulse. It needs a
+controller with motors on pad 1.
 
-**F1 > Audio > Sound > Binaural (headphones)** places instruments and panned sound effects across a frontal soundstage. Switch it on or off while playing to compare. Movie audio keeps its stereo mix.
+**F1 > Audio > Sound > Binaural audio** places instruments and panned sound
+effects across a frontal soundstage. Switch it on or off while playing to
+compare. Movie audio keeps its stereo mix.
 
 ![F1 > Audio](img/gameplay-audio.png)
 
@@ -268,7 +306,7 @@ F1 > Audio > Japanese audio.
 | Original-game bug fixes | Fixes a list of bugs in the original game: [Bug fixes](bugfixes.md) |
 | Boss camera fix | Prevents a camera stall during one late-game boss attack |
 | Text speed | Original, 2x, 3x, 4x, 8x, Instant |
-| Hold to show text | Holding confirm shows the rest of a page |
+| Text speed while holding confirm | Holding confirm shows the rest of a page faster, or at once |
 | Auto-advance text | A finished page goes on by itself after 1 to 8 s |
 | Deathblow learning | Practice per attack, 0% to 1000% |
 | Uninterrupted combos | A Combo's deathblows back to back: no charge-up pose before each after the first, and the jump back into the ready stance only where a deathblow needs it (to start on the enemy's far side, or well away from where the last one ended) |

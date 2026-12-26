@@ -133,7 +133,7 @@
  * Sessions use the game's own cutscene audio, with no memory cards
  * (card1/card2 none) or free camera (its heading is game state, its stick is
  * not in the pads). Each player keeps their own text: a translation chosen
- * under F1 > Language, or a disc with a translation patched in, plays against
+ * under F1 > Language & text, or a disc with a translation patched in, plays against
  * the release and any other translation (user xg-mrj.4.10). Only a
  * mod known to change how the game plays (cd/verify.c modPlays: Perfect Works)
  * needs the very same disc on the other side (discHash); any other difference
@@ -154,6 +154,7 @@
  * won; notminigame: a minigame was asked for and the host plays none;
  * minigame: the host plays one and this side asked for none; disc1: the
  * minigame is played from disc 1, and this side has no image of it at hand;
+ * start <text> reports a local failure to send a HELLO to the host, or
  * start no such minigame match online: this side hosts a minigame match that
  * is not offered online; mode: Gear Battling was asked for and the host plays
  * another mode; pick: the host lets player 2 choose the formation, and this
@@ -475,8 +476,9 @@ static void status(const char* fmt, ...) {
 static const char* endWord(const NpSession* s) {
     static const char* const words[] = {"error",  "error",   "nobody",       "noanswer", "build",
                                         "region", "busy",    "pick",         "desync",   "disc",
-                                        "left",   "silent",  "noparty",      "partyrefused", "peerparty", "mode"};
-    _Static_assert(sizeof words / sizeof words[0] == NP_END_REFUSED_MODE + 1, "a word for every NP_END_* reason");
+                                        "left",   "silent",  "noparty",      "partyrefused", "peerparty",
+                                        "mode",   "start"};
+    _Static_assert(sizeof words / sizeof words[0] == NP_END_SEND_FAILED + 1, "a word for every NP_END_* reason");
     return s->reason >= 0 && s->reason < (int)(sizeof words / sizeof words[0]) ? words[s->reason] : "error";
 }
 
@@ -488,6 +490,8 @@ static int memberId(const int ids[3], int place) {
 static void statusEnd(const NpSession* s) {
     if (s->reason == NP_END_DESYNC) {
         status("over desync %u", s->endFrame);
+    } else if (s->reason == NP_END_SEND_FAILED) {
+        status("over %s %s", endWord(s), s->why);
     } else if (s->reason == NP_END_SILENT && !N.synchronized) {
         status("over startingtimeout");
     } else if (s->reason == NP_END_REFUSED_MODE && !N.battlingOnly) {
@@ -1113,16 +1117,17 @@ static int negotiate(void) {
         netAddrText(&s->peer, text, sizeof text);
         say("player 2 is %s", text);
     } else {
-        NetAddr host;
+        NetAddr hosts[NET_ADDR_MAX];
         if (crashLogHide != NULL) crashLogHide(N.joinTo); /* (a report is public: crashlog.h) */
-        if (!netResolveHostPort(N.joinTo, &host)) {
+        int count = netResolveHostPortAll(N.joinTo, hosts);
+        if (count == 0) {
             say("%s", netError());
             status("over address");
             return 0;
         }
         say("joining %s as player 2", N.joinTo);
         status("joining %s", N.joinTo);
-        if (!npJoin(s, &host, WAIT_WELCOME_NS)) {
+        if (!npJoinAny(s, hosts, count, WAIT_WELCOME_NS)) {
             say("%s: %s", N.joinTo, s->why);
             statusEnd(s);
             return 0;

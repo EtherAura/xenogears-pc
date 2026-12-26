@@ -1888,8 +1888,8 @@ class ReleaseTests(unittest.TestCase):
                                *map(str, args)], capture_output=True, text=True)
 
     ONE_STAGE = ("xenogears.exe", "SDL3.dll", "COPYING.txt", "README.txt", "LICENSE-SDL3.txt", "LICENSE-imgui.txt",
-                 "LICENSE-libchdr.txt", "LICENSE-Jukebox-font.txt", "LICENSE-glslang.txt", "LICENSE-dav1d.txt",
-                 "xenogears.xgschema", "xenogears-enhanced.xgschema")
+                 "LICENSE-libchdr.txt", "LICENSE-rcheevos.txt", "LICENSE-Jukebox-font.txt", "LICENSE-glslang.txt",
+                 "LICENSE-dav1d.txt", "xenogears.xgschema", "xenogears-enhanced.xgschema")
     JP_SCHEMAS = ("xenogears-jp.xgschema", "xenogears-enhanced-jp.xgschema")
 
     def test_windows_zip_stage_takes_the_japanese_schemas_from_a_four_part_build_only(self):

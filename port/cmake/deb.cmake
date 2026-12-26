@@ -172,6 +172,9 @@ install(FILES "${XG_IMGUI_DIR}/LICENSE.txt" DESTINATION ${XG_DOC_DIR} RENAME LIC
 # libchdr and its decoders (the .chd reader), compiled into the executable.
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libchdr/LICENSES.txt" DESTINATION ${XG_DOC_DIR}
     RENAME LICENSE-libchdr.txt)
+# rcheevos (achievements runtime), compiled into the executable.
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/LICENSE" DESTINATION ${XG_DOC_DIR}
+    RENAME LICENSE-rcheevos.txt)
 # As in the Windows install: their licences beside the port's whenever linked
 # (a distribution's glslang may be static libraries, compiled into the executable).
 if(XG_GLSLANG_LIBS)
@@ -205,7 +208,7 @@ set(CPACK_DEBIAN_PACKAGE_PRIORITY optional)
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 # SDL3 opens the Vulkan loader at run time (dlopen), which shlibdeps cannot see.
 set(CPACK_DEBIAN_PACKAGE_DEPENDS libvulkan1)
-# The update check (XG_UPDATER) opens libcurl.so.4 at run time too; without it System > Updates
+# The update check (XG_UPDATER) opens libcurl.so.4 at run time too; without it System > Engine and updates
 # says no check is possible. Recommends, not Depends: apt installs it by default, and a player
 # who leaves it out still has the game (xg-4oq.14.7).
 if(XG_UPDATER)

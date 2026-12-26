@@ -112,7 +112,8 @@ final class XgHttp extends Thread {
             if (body != null) {
                 c.setDoOutput(true);
                 c.setRequestProperty("Content-Type", type);
-                c.setFixedLengthStreamingMode(body.length); // sent once, never again by itself
+                // Avoid setFixedLengthStreamingMode: HttpURLConnection throws HttpRetryException on HTTP 401 in
+                // streaming mode and drops getErrorStream(), losing JSON auth/token error bodies.
                 try (OutputStream out = c.getOutputStream()) {
                     out.write(body);
                 }

@@ -90,7 +90,8 @@ typedef struct {
     const SpritePose* pose;
 } PoseGroup;
 PoseGroup* widePoseGroup(int group); /* WidePacket.poseGroup */
-unsigned widePoseSerial(void);        /* ordering tables drawn so far (pose hold times) */
+unsigned widePoseSerial(void);        /* tables drawn, including photos (cache lifetime) */
+unsigned widePoseTime(void);          /* the game's tables (pose hold times) */
 void textureCacheStats(TextureStats* out);
 
 /* Borrowed decoded pixels or a cached, patch-clamped 2x edge variant.

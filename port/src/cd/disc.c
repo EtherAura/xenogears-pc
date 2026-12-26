@@ -266,20 +266,74 @@ static int finishFile(CdDisc* disc, Sheet* s) {
     return ok;
 }
 
-/* A sheet made on a system whose file names ignore case may name its file in another case than the file has
- * (Megera's Russian discs name "....BIN" for their ".bin"): where that name is not found, the one file in the
- * sheet's folder whose name differs from it only in case. */
+/* A name copied from a file system that ignores case must identify just one entry in this folder. */
 typedef struct {
     const char* want;
-    char found[1024];
-} CaseMatch;
+    char* found;
+    int count;
+} Component;
 
-static SDL_EnumerationResult SDLCALL matchCase(void* user, const char* dirname, const char* fname) {
+static SDL_EnumerationResult SDLCALL componentOne(void* user, const char* dirname, const char* fname) {
     (void)dirname;
-    CaseMatch* m = user;
-    if (SDL_strcasecmp(fname, m->want) != 0) return SDL_ENUM_CONTINUE;
-    snprintf(m->found, sizeof m->found, "%s", fname);
-    return SDL_ENUM_SUCCESS;
+    Component* m = user;
+    if (!SDL_strcasecmp(fname, m->want) && ++m->count == 1) m->found = SDL_strdup(fname);
+    return SDL_ENUM_CONTINUE;
+}
+
+int cdResolveImagePath(const char* source, const char* name, char* path, size_t size) {
+    int absolute = name[0] == '/';
+    const char* slash = strrchr(source, '/');
+#ifdef _WIN32
+    absolute |= name[0] == '\\' || (isalpha((unsigned char)name[0]) && name[1] == ':');
+    const char* back = strrchr(source, '\\');
+    if (back && (!slash || back > slash)) slash = back;
+#endif
+    if (absolute) return SDL_strlcpy(path, name, size) < size;
+    size_t prefix = slash ? (size_t)(slash + 1 - source) : 0;
+#ifdef _WIN32
+    if (!prefix && source[0] && source[1] == ':') prefix = 2;
+#endif
+    size_t len = strlen(name);
+    if (prefix >= size || len >= size - prefix) return 0;
+    memcpy(path, source, prefix);
+    memcpy(path + prefix, name, len + 1);
+    /* On systems where a backslash can be part of the file name, the literal name wins. */
+    if (SDL_GetPathInfo(path, NULL)) return 1;
+
+    size_t used = prefix;
+    const char* p = name;
+    while (*p) {
+        size_t n = strcspn(p, "/\\");
+        if (n >= size - used) return 0;
+        char* part = path + used;
+        memcpy(part, p, n);
+        part[n] = '\0';
+        if (n && strcmp(part, ".") && strcmp(part, "..") && !SDL_GetPathInfo(path, NULL)) {
+            char* dir = used ? SDL_strndup(path, used) : SDL_strdup(".");
+            if (!dir) return 0;
+            Component m = {.want = part};
+            int ok = SDL_EnumerateDirectory(dir, componentOne, &m);
+            SDL_free(dir);
+            if (!ok || !m.count) {
+                SDL_free(m.found);
+                /* Let the ordinary open report the name as written, not a partly corrected path. */
+                memcpy(path + prefix, name, len + 1);
+                return 1;
+            }
+            ok = m.count == 1 && m.found && SDL_strlcpy(part, m.found, size - used) < size - used;
+            SDL_free(m.found);
+            if (!ok) return 0;
+        }
+        used += strlen(part);
+        p += n;
+        if (*p) {
+            if (used && used + 1 >= size) return 0;
+            if (used) path[used++] = '/';
+            p++;
+        }
+    }
+    path[used] = '\0';
+    return 1;
 }
 
 static int parseCue(CdDisc* disc, const char* cuePath) {
@@ -288,24 +342,10 @@ static int parseCue(CdDisc* disc, const char* cuePath) {
         imageError("cd: cannot open %s: %s\n", cuePath, strerror(errno));
         return 0;
     }
-    char dir[1024];
-    if (strlen(cuePath) >= sizeof dir) {
+    if (strlen(cuePath) >= 1024) {
         imageError("cd: cue path is longer than 1023 bytes");
         fclose(fp);
         return 0;
-    }
-    snprintf(dir, sizeof dir, "%s", cuePath);
-    char* slash = strrchr(dir, '/');
-#ifdef _WIN32
-    char* bslash = strrchr(dir, '\\');
-    if (bslash != NULL && (slash == NULL || bslash > slash)) {
-        slash = bslash;
-    }
-#endif
-    if (slash != NULL) {
-        slash[1] = '\0';
-    } else {
-        dir[0] = '\0';
     }
 
     Sheet s = { .file = -1 };
@@ -316,39 +356,31 @@ static int parseCue(CdDisc* disc, const char* cuePath) {
     while (ok && fgets(line, sizeof line, fp) != NULL) {
         lineNo++;
         char* cursor = line;
+        if (lineNo == 1 && !strncmp(line, "\xEF\xBB\xBF", 3)) cursor += 3;
         char* cmd = nextToken(&cursor);
         if (cmd == NULL) {
             continue;
         }
-        if (strcmp(cmd, "FILE") == 0) {
+        if (SDL_strcasecmp(cmd, "FILE") == 0) {
             char* name = nextToken(&cursor);
             char* kind = nextToken(&cursor);
-            if (name == NULL || (kind != NULL && strcmp(kind, "BINARY") != 0)) {
+            if (name == NULL || (kind != NULL && SDL_strcasecmp(kind, "BINARY") != 0)) {
                 imageError("cd: %s:%d: only BINARY files are supported\n", cuePath, lineNo);
                 ok = 0;
                 break;
             }
             ok = finishFile(disc, &s);
             char path[2048];
-            int absolute = name[0] == '/';
-#ifdef _WIN32
-            absolute |= name[0] == '\\' || (isalpha((unsigned char)name[0]) && name[1] == ':');
-#endif
-            if (absolute) {
-                snprintf(path, sizeof path, "%s", name);
-            } else {
-                snprintf(path, sizeof path, "%s%s", dir, name);
-                CaseMatch m = {name, ""};
-                if (!SDL_GetPathInfo(path, NULL) && strpbrk(name, "/\\") == NULL &&
-                    SDL_EnumerateDirectory(dir[0] ? dir : ".", matchCase, &m) && m.found[0]) {
-                    snprintf(path, sizeof path, "%s%s", dir, m.found);
-                }
+            if (!cdResolveImagePath(cuePath, name, path, sizeof path)) {
+                imageError("cd: %s:%d: cannot resolve %s (ambiguous or overlong path)", cuePath, lineNo, name);
+                ok = 0;
+                break;
             }
             s.file = addFile(disc, path);
             s.sectors = 0; /* its first TRACK says how big its sectors are */
             s.consumed = 0;
             ok = ok && s.file >= 0;
-        } else if (strcmp(cmd, "TRACK") == 0) {
+        } else if (SDL_strcasecmp(cmd, "TRACK") == 0) {
             char* num = nextToken(&cursor);
             char* type = nextToken(&cursor);
             if (num == NULL || type == NULL || disc->trackCount >= MAX_TRACKS || s.file < 0) {
@@ -356,12 +388,15 @@ static int parseCue(CdDisc* disc, const char* cuePath) {
                 ok = 0;
                 break;
             }
-            int audio = strcmp(type, "AUDIO") == 0;
-            int bytes = audio || !strcmp(type, "MODE2/2352") || !strcmp(type, "MODE1/2352") ? CD_RAW_SECTOR
-                        : !strcmp(type, "MODE2/2336")                                       ? 2336
-                        : !strcmp(type, "MODE1/2048") || !strcmp(type, "MODE2/2048")        ? 2048
-                                                                                            : 0;
-            if (bytes == 0) {
+            int audio = SDL_strcasecmp(type, "AUDIO") == 0;
+            int bytes;
+            if (audio || !SDL_strcasecmp(type, "MODE2/2352") || !SDL_strcasecmp(type, "MODE1/2352")) {
+                bytes = CD_RAW_SECTOR;
+            } else if (!SDL_strcasecmp(type, "MODE2/2336")) {
+                bytes = 2336;
+            } else if (!SDL_strcasecmp(type, "MODE1/2048") || !SDL_strcasecmp(type, "MODE2/2048")) {
+                bytes = 2048;
+            } else {
                 imageError("cd: %s:%d: track type %s not supported (2352-, 2336- or 2048-byte sectors)\n", cuePath,
                            lineNo, type);
                 ok = 0;
@@ -376,7 +411,7 @@ static int parseCue(CdDisc* disc, const char* cuePath) {
             *track = (Track){ atoi(num), audio, -1, -1 };
             s.pregap = 0;
             s.pendingIndex0 = -1;
-        } else if (strcmp(cmd, "PREGAP") == 0) {
+        } else if (SDL_strcasecmp(cmd, "PREGAP") == 0) {
             int len = parseMsf(nextToken(&cursor));
             if (track == NULL || len < 0) {
                 imageError("cd: %s:%d: bad PREGAP\n", cuePath, lineNo);
@@ -384,7 +419,7 @@ static int parseCue(CdDisc* disc, const char* cuePath) {
                 break;
             }
             s.pregap = len;
-        } else if (strcmp(cmd, "POSTGAP") == 0) {
+        } else if (SDL_strcasecmp(cmd, "POSTGAP") == 0) {
             int len = parseMsf(nextToken(&cursor));
             if (track == NULL || len < 0) {
                 imageError("cd: %s:%d: bad POSTGAP\n", cuePath, lineNo);
@@ -392,7 +427,7 @@ static int parseCue(CdDisc* disc, const char* cuePath) {
                 break;
             }
             s.postgap = len;
-        } else if (strcmp(cmd, "INDEX") == 0) {
+        } else if (SDL_strcasecmp(cmd, "INDEX") == 0) {
             char* num = nextToken(&cursor);
             int pos = parseMsf(nextToken(&cursor));
             if (track == NULL || num == NULL || pos < 0 || pos > s.sectors) {
@@ -507,10 +542,16 @@ static int openContainer(CdDisc* disc, const char* file, int number) {
  * (into file and *number). -1 (an error said) for a disc number of a file that is not a container. */
 static int containerOf(const char* path, char* file, size_t size, int* number) {
     *number = 1;
-    snprintf(file, size, "%s", path);
     FILE* fp = fopen(path, "rb");
+    if (fp == NULL) *number = cdImagePathDisc(path, file, size);
+    else SDL_strlcpy(file, path, size);
+    /* One extra byte lets us detect truncation after splitting off a disc selector. Never open a prefix. */
+    if (strlen(file) == size - 1) {
+        if (fp) fclose(fp);
+        imageError("cd: disc image path is too long");
+        return -1;
+    }
     if (fp == NULL) {
-        *number = cdImagePathDisc(path, file, size);
         if (strcmp(file, path) == 0) return CD_CONTAINER_NONE;
         fp = fopen(file, "rb");
         if (fp == NULL) return CD_CONTAINER_NONE; /* addFile says why */
@@ -537,7 +578,7 @@ CdDisc* discOpen(const char* path) {
         return NULL;
     }
     int ok, number, kind = CD_CONTAINER_NONE;
-    char file[2048];
+    char file[2048 + 1]; /* containerOf checks the extra byte */
     if (endsWith(path, ".cue")) {
         ok = parseCue(disc, path);
     } else if ((kind = containerOf(path, file, sizeof file, &number)) != CD_CONTAINER_NONE) {

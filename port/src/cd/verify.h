@@ -1,6 +1,7 @@
 #ifndef PORT_CD_VERIFY_H
 #define PORT_CD_VERIFY_H
 #include <stddef.h>
+#include <stdint.h>
 typedef struct {
     int disc, sectors, entries;
     char region[3], boot[32];
@@ -22,7 +23,14 @@ int cdVerifyImage(const char* path, CdImageInfo* info, char* why, size_t size);
 /* The same as a text source (system/gametext.h). Every known translation's own discs start
  * the game too, so both accept the same images. */
 int cdVerifyTextImage(const char* path, CdImageInfo* info, char* why, size_t size);
-int cdVerifyPair(const char* first, const char* other, const char* region, CdImageInfo info[2], char* why, size_t size);
+int cdVerifyPair(const char* first, const char* other, const char* region, CdImageInfo info[2], char* why,
+                 size_t size);
+/* MD5 fingerprint of a disc image (32 lowercase hex digits + NUL), using the
+ * PS1 boot executable algorithm (cd.h cdDiscFingerprint). Returns 1 on success. */
+int cdImageFingerprint(const char* path, char out[33]);
+/* Same algorithm over a caller-provided raw 2352-byte sector reader. */
+int cdFingerprintSectors(int (*readRaw)(void* ctx, int lba, uint8_t out[2352]), void* ctx, int sectors,
+                         char out[33]);
 /* `path` with its disc number exchanged (1 and 2) into `out`: every "Disc N" in it, and the file name's last
  * delimited "cdN"/"discN" (either case, after '-', '_' or ' ', no letter or digit after it). 0 when there is none,
  * or `out`'s `size` cannot hold it. */

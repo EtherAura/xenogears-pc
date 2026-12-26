@@ -19,6 +19,7 @@ extern "C" void pcFirstPersonNavigationSet(int on);
 #include <algorithm>
 #include <map>
 #include <math.h>
+#include <memory>
 #include <string>
 #include <vector>
 #include <stdarg.h>
@@ -31,6 +32,7 @@ extern "C" void pcFirstPersonNavigationSet(int on);
 #include "imgui_internal.h" // FocusItem: the browser's cursor on its first entry
 #include "browse_path.h"
 #include "diagnostics.h"
+#include "hotkey.h"
 #include "menu.h"
 #include "options.h"
 #include "sfx.h"
@@ -54,14 +56,20 @@ extern "C" {
 #include "gpu/portrait_pack.h"
 #include "pc_wide.h"
 #include "spu/output.h"
+#include "system/displaylock.h"
 #include "system/engine.h"
 #include "system/env.h"
 #include "system/gamedata.h"
+#include "system/keyname.h"
+#include "system/netplay.h"
+#include "system/openurl.h"
 #include "system/perfectworks.h"
 #include "system/perfectworks_internal.h"
 #include "system/pad.h"
 #include "system/release.h"
+#include "system/secondscreen.h"
 #include "system/settings.h"
+#include "system/sysinfo.h"
 #include "system/system.h"
 #include "system/gameplay.h"
 #include "system/gametext.h"
@@ -75,7 +83,10 @@ extern "C" {
 #include "system/rumble.h"
 #include "system/android.h"
 #include "system/backup.h"
+#include "system/savestate.h"
 #include "system/touch.h"
+#include "extras/extras.h"
+int extrasSearchPages(const ExtrasSearchPage** out) __attribute__((weak));
 }
 
 #define CAPTURE_TIMEOUT_NS 8000000000ull // a capture gives up after 8 s
@@ -185,6 +196,7 @@ int choice(const char* id, const char* const* names, int count, int value) {
     return listChoice(id, names, count, value);
 }
 
+#ifdef __ANDROID__
 // The next button on this line if it fits, else on the next.
 void sameLineFor(const char* label, float extra = 0) {
     float w = ImGui::CalcTextSize(tr(label), NULL, true).x + ImGui::GetStyle().FramePadding.x * 2 + extra;
@@ -193,17 +205,7 @@ void sameLineFor(const char* label, float extra = 0) {
         ImGui::NewLine();
     }
 }
-
-// Buttons that are one choice (N_() labels): true when they all fit side by side on the line
-// left; else each goes on a line of its own (no row of two with the third alone below it).
-bool buttonsFitOneRow(std::initializer_list<const char*> labels) {
-    const ImGuiStyle& style = ImGui::GetStyle();
-    float w = 0;
-    for (const char* label : labels) {
-        w += ImGui::CalcTextSize(tr(label), NULL, true).x + style.FramePadding.x * 2 + style.ItemSpacing.x;
-    }
-    return w - style.ItemSpacing.x <= ImGui::GetContentRegionAvail().x;
-}
+#endif
 
 // A wrapped line in the game's gold.
 void warning(const char* fmt, ...) IM_FMTARGS(1);
@@ -230,6 +232,10 @@ bool beginModal(const char* name) {
     return open;
 }
 
+bool dialogCancelPressed() {
+    return ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
+}
+
 // A table's header row as plain text: TableHeadersRow's cells take the
 // cursor (they sort), which only gets in the way here.
 void headers(const char* const* names, int count) {
@@ -244,23 +250,46 @@ void headers(const char* const* names, int count) {
 struct Message {
     char text[1200];
     bool error;
-    void set(bool failed, const char* fmt, ...) IM_FMTARGS(3) {
-        va_list ap;
-        va_start(ap, fmt);
+    int serial; // l10nSerial() when `text` was formatted
+    void clear() {
+        text[0] = '\0';
+        error = false;
+        serial = 0;
+    }
+    bool stale() const { return text[0] != '\0' && serial != l10nSerial(); }
+    void clearIfStale() {
+        if (stale()) clear();
+    }
+    void vset(bool failed, bool quiet, const char* fmt, va_list ap) {
         char log[sizeof(text)];
         va_list again;
         va_copy(again, ap);
         vsnprintf(log, sizeof(log), fmt, again); // the log in English (scripts read it)
         va_end(again);
         vsnprintf(text, sizeof(text), tr(fmt), ap); // the screen in the menu's language
-        va_end(ap);
         error = failed;
-        fprintf(stderr, "ui: %s\n", log);
-        if (failed) {
-            sfx::play(sfx::BUZZ); // the game's sound for a choice it refuses
+        serial = l10nSerial();
+        if (!quiet) {
+            fprintf(stderr, "ui: %s\n", log);
+            if (failed) {
+                sfx::play(sfx::BUZZ); // the game's sound for a choice it refuses
+            }
         }
     }
-    void draw() const {
+    void set(bool failed, const char* fmt, ...) IM_FMTARGS(3) {
+        va_list ap;
+        va_start(ap, fmt);
+        vset(failed, false, fmt, ap);
+        va_end(ap);
+    }
+    void setQuiet(bool failed, const char* fmt, ...) IM_FMTARGS(3) {
+        va_list ap;
+        va_start(ap, fmt);
+        vset(failed, true, fmt, ap);
+        va_end(ap);
+    }
+    void draw() {
+        clearIfStale();
         if (text[0] != '\0') {
             ImGui::PushStyleColor(ImGuiCol_Text, error ? skin::textError : skin::textGood);
             wrappedText("%s", text);
@@ -279,14 +308,22 @@ const char* shownPath(const char* path) {
 #endif
 }
 
+} // namespace
+
 void pathText(const char* path, const char* none) {
+    opt::leftAlign();
+    ImGui::AlignTextToFramePadding();
     path = shownPath(path);
     if (path != NULL && path[0] != '\0') {
-        wrappedText("%s", path);
+        wrappedPath(path);
     } else {
-        ImGui::TextDisabled("%s", tr(none));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        wrappedText("%s", tr(none));
+        ImGui::PopStyleColor();
     }
 }
+
+namespace {
 
 // ---- file dialogs (SDL3): their answer may come on another thread ---------------------------
 
@@ -559,7 +596,6 @@ void drawBrowser() {
     std::string go; // a folder to list next (with goSet: "" is the drives on Windows)
     bool goSet = false;
     const char* done = nullptr;
-    bool cancel = false;
     textLines(browser.dir.empty() ? tr("Drives") : browser.dir.c_str());
     std::string here = browser.dir;
     if (!browser.files) {
@@ -612,7 +648,8 @@ void drawBrowser() {
     }
     ImGui::EndChild();
     if (!picked.empty()) done = picked.c_str();
-    if (ImGui::Button(tr("System dialog..."))) {
+    const int pick = dialogButtons({{tr("System dialog...")}, {tr("Cancel")}});
+    if (pick == 0) {
         // The desktop's own (its answer comes through dialogDone).
         ImGui::CloseCurrentPopup();
         browser.open = false;
@@ -625,9 +662,7 @@ void drawBrowser() {
         ImGui::EndPopup();
         return;
     }
-    ImGui::SameLine();
-    if (ImGui::Button(tr("Cancel")) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) cancel = true;
-    if (done != nullptr || cancel) {
+    if (done != nullptr || pick == 1 || dialogCancelPressed()) {
         browserDone(done);
         ImGui::CloseCurrentPopup();
         browser.open = false;
@@ -720,22 +755,12 @@ bool folderField(const char* id, char* buf, size_t size, int tag, const char* us
                  PathScroll* scroll = nullptr) {
     if (opt::indexing()) return false;
     ImGui::PushID(id);
-    float padding = ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetStyle().ItemSpacing.x;
-    float buttons = ImGui::CalcTextSize(tr("Browse...")).x + padding;
-    if (use != nullptr) buttons += ImGui::CalcTextSize(tr(use)).x + padding;
-    ImGui::SetNextItemWidth(wide ? -1.0f : -buttons);
-    skin::pushFieldText("##folder");
-    bool go = scroll ? scrollingFolderInput(buf, size, *scroll)
-                     : ImGui::InputText("##folder", buf, size, ImGuiInputTextFlags_EnterReturnsTrue);
-    skin::popOptionText();
-    if (!wide) ImGui::SameLine();
-    ImGui::BeginDisabled(dialogOpen());
-    if (ImGui::Button(tr("Browse..."))) browseFolder(tag, buf[0] ? buf : NULL);
-    ImGui::EndDisabled();
-    if (use != nullptr) {
-        ImGui::SameLine();
-        go |= ImGui::Button(tr(use));
-    }
+    auto scrollFn = [](char* b, size_t n, void* ctx) { return scrollingFolderInput(b, n, *static_cast<PathScroll*>(ctx)); };
+    const opt::PathLineResult line = opt::pathLine("##folder", buf, size, ImGuiInputTextFlags_EnterReturnsTrue,
+                                                   N_("Browse..."), dialogOpen(), use, nullptr, wide, true,
+                                                   nullptr, 0.0f, scroll != nullptr ? +scrollFn : nullptr, scroll);
+    if (line.browse) browseFolder(tag, buf[0] ? buf : NULL);
+    bool go = line.enter || line.use;
     go |= browsed(tag, buf, size);
     dialogFailureLine(tag);
     ImGui::PopID();
@@ -743,8 +768,8 @@ bool folderField(const char* id, char* buf, size_t size, int tag, const char* us
 }
 
 // A path field's text as the player edits it, taken again from the module whenever the module's
-// path changes by another way (F1 > Diagnostics' pack libraries, a Disable or None button): the
-// field never shows, and its Use never applies again, a path that is no longer set (xg-89ft.37).
+// path changes by another way (a button beside it, another page): the field never shows, and its
+// Use never applies again, a path that is no longer set (xg-89ft.37).
 template <size_t N>
 struct PathText {
     char text[N] = "";
@@ -795,18 +820,12 @@ bool pathField(const char* id, char* buf, size_t size, int tag, bool save, const
     searchTestFilters[tag] = {filters, count};
 #endif
     ImGui::PushID(id);
-    float buttons = ImGui::CalcTextSize(tr("Browse...")).x + ImGui::CalcTextSize(tr(use)).x +
-                    ImGui::GetStyle().FramePadding.x * 4 + ImGui::GetStyle().ItemSpacing.x * 2;
-    ImGui::SetNextItemWidth(wide ? -1.0f : -buttons);
-    bool go = ImGui::InputText("##path", buf, size, ImGuiInputTextFlags_EnterReturnsTrue) && enterUses;
-    if (!wide) ImGui::SameLine();
-    ImGui::BeginDisabled(dialogOpen());
-    if (ImGui::Button(tr("Browse..."))) {
+    const opt::PathLineResult line = opt::pathLine("##path", buf, size, ImGuiInputTextFlags_EnterReturnsTrue,
+                                                   N_("Browse..."), dialogOpen(), use, nullptr, wide, false);
+    if (line.browse) {
         browse(tag, save, filters, count, buf[0] != '\0' ? buf : NULL);
     }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    go |= ImGui::Button(tr(use));
+    bool go = (line.enter && enterUses) || line.use;
     if (go) makeWhole(buf, size);
     go |= browsed(tag, buf, size); // (whole already)
     dialogFailureLine(tag);
@@ -856,7 +875,7 @@ bool fullscreenRow(SDL_Window* win, bool wizard = false) {
 }
 
 void resolutionRow(bool wizard = false) {
-    if (!(wizard ? row("Render scale") : opt::settingRow("upscale"))) return;
+    if (!(wizard ? row("Resolution") : opt::settingRow("upscale"))) return;
 
     // The table uses the setting values as indices. Show the size-based modes together.
     constexpr int choices[] = {1, HIRES_UPSCALE_FIT, HIRES_UPSCALE_AUTO, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
@@ -873,7 +892,7 @@ void resolutionRow(bool wizard = false) {
     if (wizard) {
         hint("1x uses the PS1 resolution. Fit to display adapts to the window size.");
     } else if (up == 1) {
-        hint(hiresPrecision() ? "PS1 resolution, with subpixel geometry in the displayed picture."
+        hint(hiresPrecision() ? "PS1 resolution, with Steady 3D (subpixel) in the displayed picture."
                              : "The PS1's picture pixel for pixel, as it always was.");
     } else {
         hint("Drawn at %dx the PS1's resolution in a copy of the picture the game never reads. Movies stay "
@@ -881,6 +900,7 @@ void resolutionRow(bool wizard = false) {
         if (up == HIRES_UPSCALE_AUTO) hint("Fits the window and can reduce the scale to meet the Auto GPU limit.");
         if (up == HIRES_UPSCALE_FIT) hint("Fits the window within the GPU's resolution limits.");
     }
+    hint("The higher, the more work for the graphics card: the first setting to lower when the game is slow.");
     overrideNote("upscale");
 }
 
@@ -922,6 +942,7 @@ void tvColorRows() {
             }
         }
         int picked = listChoice("##tv_look", names, (int)IM_COUNTOF(tvLooks), now);
+        for (const TvLook& l : tvLooks) opt::offers(l.name, l.about);
         if (picked >= 0 && picked != now) {
             const TvLook& l = tvLooks[picked];
             presentSetTvWhite(l.white);
@@ -932,7 +953,7 @@ void tvColorRows() {
             presentSetTvColorOn(1);
         }
         if (now >= 0) hint("%s", tr(tvLooks[now].about));
-        else hint("Sets the settings below at once (and turns TV colour on).");
+        else hint("Sets the TV colour settings at once (and turns TV colour on).");
     }
     ImGui::BeginDisabled(!on);
     if (opt::settingRow("tv_white")) {
@@ -1010,6 +1031,7 @@ void displaySection() {
             if (skin::comboItem(customName, current == ASPECT_COUNT)) {
                 customOpen = true;
             }
+            if (current == ASPECT_COUNT) ImGui::SetItemDefaultFocus();
             skin::endCombo();
         }
         if (current < ASPECT_COUNT) {
@@ -1027,17 +1049,33 @@ void displaySection() {
             sscanf(now, "%d:%d", &customW, &customH);
             customOpen = true;
         }
-        ImGui::SetNextItemWidth(58.0f * scale());
-        ImGui::InputInt("##cw", &customW, 1, 4);
-        ImGui::SameLine();
+        opt::leftAlign();
+        const float gap = ImGui::GetStyle().ItemSpacing.x;
+        const char* useLabel = tr("Use##aspect");
+        const float useW = ceilf(ImGui::CalcTextSize(useLabel, ImGui::FindRenderedTextEnd(useLabel)).x) +
+                           ImGui::GetStyle().FramePadding.x * 2.0f;
+        const float sepW = ceilf(ImGui::CalcTextSize(":").x);
+        const float avail = ImGui::GetContentRegionAvail().x;
+        const float oneLineFields = avail - sepW - useW - gap * 3.0f;
+        const bool oneLine = avail <= 0.0f || oneLineFields >= 96.0f * scale();
+        const float pairAvail = oneLine ? oneLineFields : avail - sepW - gap * 2.0f;
+        const float w1 = avail > 0.0f ? floorf(pairAvail * 0.5f) : 58.0f * scale();
+        const float w2 = avail > 0.0f ? pairAvail - w1 : 58.0f * scale();
+        ImGui::SetNextItemWidth(w1);
+        skin::inputInt("##cw", &customW, 1, 100, 1, 4);
+        ImGui::SameLine(0.0f, gap);
         ImGui::TextUnformatted(":");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(58.0f * scale());
-        ImGui::InputInt("##ch", &customH, 1, 4);
-        customW = customW < 1 ? 1 : customW > 100 ? 100 : customW;
-        customH = customH < 1 ? 1 : customH > 100 ? 100 : customH;
-        ImGui::SameLine();
-        if (ImGui::Button(tr("Use##aspect"))) {
+        ImGui::SameLine(0.0f, gap);
+        ImGui::SetNextItemWidth(w2);
+        skin::inputInt("##ch", &customH, 1, 100, 1, 4);
+        bool use = false;
+        if (oneLine) {
+            ImGui::SameLine(0.0f, gap);
+            use = opt::actionButton(useLabel, avail > 0.0f ? useW : 0.0f);
+        } else {
+            use = opt::actionRow({{useLabel}}) == 0;
+        }
+        if (use) {
             char text[32];
             snprintf(text, sizeof(text), "%d:%d", customW, customH);
             if (presentSetAspectText(text)) {
@@ -1046,6 +1084,7 @@ void displaySection() {
                 aspectMsg.set(true, "%s is narrower than 4:3: wide shapes only (or 1:1)", text);
             }
         }
+        hint("Any shape 4:3 or wider, such as 32:9 (or 1:1). Type it, then choose Use.");
         if (aspectMsg.text[0] != '\0') hint("%s", aspectMsg.text);
     }
 
@@ -1101,23 +1140,45 @@ void displaySection() {
         overrideNote("window_height");
     }
     if (customWindowOpen && row("Custom size", nullptr, opt::SIMPLE)) {
+        opt::leftAlign();
         ImGui::BeginDisabled(full);
-        ImGui::SetNextItemWidth(68.0f * scale());
-        ImGui::InputInt("##ww", &windowW, 16, 160);
-        ImGui::SameLine();
+        const float gap = ImGui::GetStyle().ItemSpacing.x;
+        const char* setLabel = tr(NC_("button", "Set##size"));
+        const float setW = ceilf(ImGui::CalcTextSize(setLabel, ImGui::FindRenderedTextEnd(setLabel)).x) +
+                           ImGui::GetStyle().FramePadding.x * 2.0f;
+        const float sepW = ceilf(ImGui::CalcTextSize(tr("x")).x);
+        const float avail = ImGui::GetContentRegionAvail().x;
+        const float oneLineFields = avail - sepW - setW - gap * 3.0f;
+        const bool oneLine = avail <= 0.0f || oneLineFields >= 112.0f * scale();
+        const float pairAvail = oneLine ? oneLineFields : avail - sepW - gap * 2.0f;
+        const float w1 = avail > 0.0f ? floorf(pairAvail * 0.5f) : 68.0f * scale();
+        const float w2 = avail > 0.0f ? pairAvail - w1 : 68.0f * scale();
+        ImGui::SetNextItemWidth(w1);
+        skin::inputInt("##ww", &windowW, 320, 16384, 16, 160);
+        ImGui::SameLine(0.0f, gap);
         ImGui::TextUnformatted(tr("x"));
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(68.0f * scale());
-        ImGui::InputInt("##wh", &windowH, 16, 160);
-        windowW = windowW < 320 ? 320 : windowW > 16384 ? 16384 : windowW;
-        windowH = windowH < 240 ? 240 : windowH > 16384 ? 16384 : windowH;
-        ImGui::SameLine();
-        if (ImGui::Button(tr(NC_("button", "Set##size")))) {
+        ImGui::SameLine(0.0f, gap);
+        ImGui::SetNextItemWidth(w2);
+        skin::inputInt("##wh", &windowH, 240, 16384, 16, 160);
+        bool apply = false;
+        if (oneLine) {
+            ImGui::SameLine(0.0f, gap);
+            apply = opt::actionButton(setLabel, avail > 0.0f ? setW : 0.0f);
+        } else {
+            apply = opt::actionRow({{setLabel}}) == 0;
+        }
+        if (apply) {
             presentSetWindowSize(windowW, windowH);
         }
         ImGui::EndDisabled();
         hint("Enter width and height in window coordinates, then choose Set.");
     }
+#endif
+    opt::specRow("pause_minimized");
+
+#ifndef __ANDROID__
+    opt::group(N_("Second screen"));
+    if (opt::specRow("second_screen") && secondScreenMissingDisplay()) hint("No other display is connected.");
 #endif
 
     // ---- HDR output and its brightness
@@ -1130,7 +1191,7 @@ void displaySection() {
     if (opt::settingRow("hdr_paper_white")) {
         int nits = gpuHdrPaperWhite();
         ImGui::BeginDisabled(!gpuHdrRequested());
-        ImGui::SetNextItemWidth(78.0f * scale());
+        ImGui::SetNextItemWidth(sliderWidth());
         if (skin::sliderInt("##hdr_paper_white", &nits, GPU_HDR_PAPER_WHITE_MIN, GPU_HDR_PAPER_WHITE_MAX,
                             tr("%d nits"), ImGuiSliderFlags_AlwaysClamp, 5))
             gpuSetHdrPaperWhite(nits);
@@ -1141,8 +1202,8 @@ void displaySection() {
     if (opt::settingRow("hdr_highlights")) {
         int strength = gpuHdrHighlightStrength();
         ImGui::BeginDisabled(!gpuHdrRequested());
-        ImGui::SetNextItemWidth(78.0f * scale());
-        if (skin::sliderInt("##hdr_highlights", &strength, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp))
+        ImGui::SetNextItemWidth(sliderWidth());
+        if (skin::sliderInt("##hdr_highlights", &strength, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp, 5, true))
             gpuSetHdrHighlightStrength(strength);
         ImGui::EndDisabled();
         hint("Extra brightness for effects. At zero, all content stays at or below paper white.");
@@ -1172,11 +1233,13 @@ void displaySection() {
         }
         int value = listChoice("##scene_msaa", opt::sceneMsaaNames, IM_COUNTOF(opt::sceneMsaaNames), selected, disabled);
         if (value != selected) hiresSetSceneMsaa(value * 2);
+        hint("Smooths the jagged edges of scenery and 3D models; 4x more than 2x. Needs Resolution above 1x. Costs speed on a weak graphics card, 2x as much as 4x.");
         if (const char* status = hiresSceneMsaaStatus()) hint("%s", tr(status));
-        else if (disabled == 6) hint("Scene MSAA is unavailable on this renderer.");
-        else if (hiresSceneEdgesNow()) hint("This GPU smooths scene edges from the geometry. Advanced has Exact scene MSAA.");
+        else if (disabled == 6) hint("Smooth edges (MSAA) is unavailable on this renderer.");
+        else if (hiresSceneEdgesNow()) hint("This GPU smooths scene edges from the geometry. Display > Quality (in Advanced settings) also has Exact smooth edges (MSAA).");
         overrideNote("scene_msaa");
     }
+    opt::specRow("scene_msaa_exact", hiresSceneMsaa() == 0);
 
     if (opt::specRow("texture_anisotropy")) {
         if (const char* status = hiresAnisotropyStatus()) hint("%s", tr(status));
@@ -1194,6 +1257,8 @@ void displaySection() {
         if (nc != c) {
             hiresSetColor(nc);
         }
+        const char* const* names = opt::namesOf("upscale_color", nullptr);
+        for (int i = 0; i < (int)IM_COUNTOF(about); i++) opt::offers(names[i], about[i]);
         if (nc < 0 || nc >= (int)IM_COUNTOF(about)) nc = 0;
         hint("%s%s", tr(about[nc]), hiresUpscale() == 1 && !hiresPrecision() ? tr(" (when the resolution is above 1x)") : "");
         overrideNote("upscale_color");
@@ -1205,10 +1270,13 @@ void displaySection() {
             hint("Integer scale keeps it sharp (nearest).");
         }
     }
-    // The PS1's wobbling geometry and warped textures, made steady (Perspective textures needs Subpixel geometry).
+    // The PS1's wobbling geometry and warped textures, made steady (Straight textures needs Steady 3D).
     opt::specRow("geometry_precision");
     const bool precise = hiresPrecision();
     opt::specRow("perspective_textures", !precise);
+    opt::specRow("geometry_slivers", !precise);
+    opt::specRow("geometry_seam_guard", !precise);
+    opt::specRow("upscale_cpu_effects");
 
     // ---- each kind of picture's appearance: filtered, upscaled, redrawn
     opt::group(N_("Textures and art"));
@@ -1218,27 +1286,37 @@ void displaySection() {
         // the first three of them, then their art sets).
         int appearanceCount = 0;
         const char* const* names = opt::namesOf("texture_style_3d", &appearanceCount);
-        auto appearanceRow = [&](const char* key, const char* more, int kind, int portrait) {
+        auto appearanceRow = [&](const char* key, const char* more, int kind, int portrait, const char* about) {
             if (!opt::settingRow(key, more) || appearanceCount < 10) return;
             ImGui::PushID(kind);
             auto selectedSet=[&]() {return portrait==1?portraitBattlePackSelected():portrait==2?portraitMenuPackSelected():portraitPackSelected();};
             auto selectSet=[&](const char* id) {if(portrait==1)portraitBattlePackSelect(id);else if(portrait==2)portraitMenuPackSelect(id);else portraitPackSelect(id);};
             int mode=portrait<0?textureAppearance(kind):textureFilter(kind);
+            // A choice with nothing installed for it says so after its name, in the list and once chosen.
+            auto named=[&](const char* name,bool there) {return there?std::string(name):std::string(name)+" "+tr("(no pack)");};
+            bool there=portrait>=0 || packFor(kind,mode);
             const char* currentName=mode>=0 && mode<10?tr(names[mode]):tr("Original");
             bool artwork=portrait>=0 && strcmp(selectedSet(),"original");
             if(artwork) {
                 currentName=selectedSet();
                 for(int i=1;i<portraitPackCount();i++)if(!strcmp(portraitPackSet(i)->id,selectedSet()))currentName=portraitPackSet(i)->name;
-                if(!strcmp(selectedSet(),PORTRAIT_TEXTURE_PACK))currentName=tr("Texture pack");
+                there=portraitPackClassEnabled(kind);
+                if(!strcmp(selectedSet(),PORTRAIT_TEXTURE_PACK)) {currentName=tr("Texture pack");there=packFor(kind,5);}
             }
-            ImGui::SetNextItemWidth(comboWidth(names, 10, currentName));
-            if(skin::beginCombo("##appearance",currentName)) {
+            const std::string shownName=named(currentName,there);
+            ImGui::SetNextItemWidth(comboWidth(names, 10, shownName.c_str()));
+            // (Tall enough for every choice: the cursor skips grey ones, so it could not scroll to the last.)
+            const bool open=skin::beginCombo("##appearance",shownName.c_str(),ImGuiComboFlags_HeightLarge);
+            if(open || opt::indexing()) { // (indexing: only what it offers)
                 auto option=[&](int value) {
-                    bool selected=!artwork && mode==value;
-                    if(skin::comboItem(tr(names[value]),selected)) {
+                    if(!open) {opt::offers(names[value]);return;}
+                    bool selected=!artwork && mode==value,installed=packFor(kind,value);
+                    ImGui::BeginDisabled(!installed);
+                    if(skin::comboItem(named(tr(names[value]),installed).c_str(),selected)) {
                         if(portrait>=0) {selectSet("original");textureSetFilter(kind,value);}
                         else textureSetAppearance(kind,value);
                     }
+                    ImGui::EndDisabled();
                     if(selected)ImGui::SetItemDefaultFocus();
                 };
                 for(int i=0;i<3;i++)option(i);
@@ -1250,35 +1328,49 @@ void displaySection() {
                 } else {
                     for(int i=1;i<portraitPackCount();i++) {
                         const PortraitSet* set=portraitPackSet(i);
-                        bool selected=artwork && !strcmp(set->id,selectedSet());
-                        if(skin::comboItemName(set->name,i,selected)) {selectSet(set->id);textureSetFilter(kind,0);}
+                        if(!open) {if(set->hasVersionDir)opt::offers(set->name);continue;}
+                        bool selected=artwork && !strcmp(set->id,selectedSet()),installed=set->hasVersionDir!=0;
+                        ImGui::BeginDisabled(!installed);
+                        if(skin::comboItemName(named(set->name,installed).c_str(),i,selected)) {selectSet(set->id);textureSetFilter(kind,0);}
+                        ImGui::EndDisabled();
                         if(selected)ImGui::SetItemDefaultFocus();
                     }
                     /* the texture pack's pictures of the faces (a Beetle PSX HW pack's, or the user's pack) */
-                    bool packSelected=artwork && !strcmp(selectedSet(),PORTRAIT_TEXTURE_PACK);
-                    if(skin::comboItem(tr("Texture pack"),packSelected)) {selectSet(PORTRAIT_TEXTURE_PACK);textureSetFilter(kind,0);}
-                    if(packSelected)ImGui::SetItemDefaultFocus();
+                    if(!open) {
+                        opt::offers("Texture pack");
+                    } else {
+                        bool packSelected=artwork && !strcmp(selectedSet(),PORTRAIT_TEXTURE_PACK),installed=packFor(kind,5);
+                        ImGui::BeginDisabled(!installed);
+                        if(skin::comboItem(named(tr("Texture pack"),installed).c_str(),packSelected)) {selectSet(PORTRAIT_TEXTURE_PACK);textureSetFilter(kind,0);}
+                        ImGui::EndDisabled();
+                        if(packSelected)ImGui::SetItemDefaultFocus();
+                    }
                 }
-                skin::endCombo();
+                if(open)skin::endCombo();
             }
             ImGui::PopID();
+            if(!there)hint("No pack for this choice: the game's own pictures show. Packs > Pack folders says what is missing.");
+            hint("%s",tr(about));
+            hint("Applies with upscaling or Steady 3D (subpixel). Missing pack images use the originals.");
+            if (portrait < 0 && kind != PC_TEX_TEXT)
+                hint("Cel 2x/4x/8x uses faithful cel redraws of the original HUD and icons. Upscaled 2x/4x retains the original pixel artwork. Sprites -> Cel 8x uses the field sprite cel library (Packs > Pack folders > Sprite packs): redrawn sprites through the game's own palettes. 3D textures -> Cel 8x uses the field texture library (Packs > Pack folders > Texture pack): repainted scenery at 8x.");
             overrideNote(textureFilterKey(kind));
-            hint("Each category uses its selected filter, faithful native upscale or artwork pack. Text controls labels and numbers. Battle portraits also cover results; menu portraits reuse the dialogue artwork.");
-            hint("Applies with upscaling or subpixel geometry. Missing pack images use the originals.");
-            hint("Cel 2x/4x/8x uses faithful cel redraws of the original HUD and icons. Upscaled 2x/4x retains the original pixel artwork. Sprites -> Cel 8x uses the field sprite cel library (Packs > Sprite packs): redrawn sprites through the game\'s own palettes. 3D textures -> Cel 8x uses the field texture library (Packs > Texture pack): repainted scenery at 8x.");
             if (more != nullptr) overrideNote(more);
             if (kind == PC_TEX_TEXT) overrideNote("text_glyphs");
         };
-        appearanceRow("texture_style_3d",nullptr,PC_TEX_3D,-1);
-        appearanceRow("texture_style_sprite",nullptr,PC_TEX_SPRITE,-1);
-        appearanceRow("texture_style_hud",nullptr,PC_TEX_HUD,-1);
-        appearanceRow("texture_style_battle_hud",nullptr,PC_TEX_BATTLE_HUD,-1);
+        appearanceRow("texture_style_3d",nullptr,PC_TEX_3D,-1,N_("The look of walls, floors and 3D models."));
+        appearanceRow("texture_style_sprite",nullptr,PC_TEX_SPRITE,-1,N_("The look of the characters and other flat figures."));
+        appearanceRow("texture_style_hud",nullptr,PC_TEX_HUD,-1,N_("The look of the on-screen display outside battle."));
+        appearanceRow("texture_style_battle_hud",nullptr,PC_TEX_BATTLE_HUD,-1,N_("The look of the on-screen display in battle."));
         opt::specRow("texture_filter_interface");
-        appearanceRow("texture_style_text",nullptr,PC_TEX_TEXT,-1);
-        appearanceRow("texture_style_icon",nullptr,PC_TEX_ICON,-1);
-        appearanceRow("texture_filter_portrait","portrait_set",PC_TEX_PORTRAIT,0);
-        appearanceRow("texture_filter_menu_portrait","menu_portrait_set",PC_TEX_MENU_PORTRAIT,2);
-        appearanceRow("texture_filter_battle_portrait","battle_portrait_set",PC_TEX_BATTLE_PORTRAIT,1);
+        appearanceRow("texture_style_text",nullptr,PC_TEX_TEXT,-1,N_("The look of the game's letters and numbers."));
+        appearanceRow("texture_style_icon",nullptr,PC_TEX_ICON,-1,N_("The look of the icons in battle."));
+        appearanceRow("texture_filter_portrait","portrait_set",PC_TEX_PORTRAIT,0,
+                      N_("The faces beside dialogue: the game's own, smoothed, or from a portrait pack."));
+        appearanceRow("texture_filter_menu_portrait","menu_portrait_set",PC_TEX_MENU_PORTRAIT,2,
+                      N_("The faces in the menu: the game's own, smoothed, or from a portrait pack."));
+        appearanceRow("texture_filter_battle_portrait","battle_portrait_set",PC_TEX_BATTLE_PORTRAIT,1,
+                      N_("The faces in battle and on the results: the game's own, smoothed, or from a portrait pack."));
 
         opt::specRow("text_smooth", textureAppearance(PC_TEX_TEXT) != 6);
     }
@@ -1296,8 +1388,8 @@ void displaySection() {
     opt::group(N_("TV colour"));
     tvColorRows();
 
-    // ---- what most players never change: the GPU's budget and ordering, the display's timing, geometry
-    opt::group(N_("Advanced"), opt::NO_MAIN);
+    // ---- what most players never change: the GPU's budget and ordering, the measurements, the display's timing
+    opt::group(N_("Performance"), opt::NO_MAIN);
     if (opt::settingRow("upscale_gpu_ms")) {
         ImGui::BeginDisabled(hiresUpscale() != HIRES_UPSCALE_AUTO);
         int gpuBudget = hiresGpuBudget();
@@ -1321,13 +1413,10 @@ void displaySection() {
         hint("The budget covers GPU work per video frame. CPU or display waits can still limit speed.");
     }
     if (opt::specRow("upscale_large", hiresSceneScale() != 0) && hiresSceneScale()) {
-        hint("Available when Scene render scale is set to Match Resolution.");
+        hint("Available when 3D scene resolution is set to Match Resolution.");
     }
     // ===== INTEGRATION POINT: port/src/ui/diagnostics.cpp (diagnostics.h) =====
-    // (rows of settings: the section list counts them, the full page of the help reads them)
-    if (diagnosticsPerfRows && (opt::plain() || opt::previewing() || opt::reading())) {
-        diagnosticsPerfRows();
-    }
+    if (diagnosticsPerfRows) diagnosticsPerfRows();
     // ===== end of the integration point =====
 
     if (opt::specRow("gpu_ordered_batches")) {
@@ -1344,15 +1433,75 @@ void displaySection() {
     }
 
     opt::specRow("vsync_wait");
-    opt::specRow("display_lock");
-    opt::specRow("display_lock_tolerance", settingsInt("display_lock", 0) == 0);
-    opt::specRow("upscale_cpu_effects");
-
-    opt::specRow("geometry_slivers", !precise);
-    opt::specRow("geometry_seam_guard", !precise);
-    opt::specRow("scene_msaa_exact", hiresSceneMsaa() == 0);
+    auto displayLockHint = [] {
+        if (opt::indexing() && !opt::reading()) return;
+        DisplayLockStatus st{};
+        displayLockStatus(&st);
+        switch (st.state) {
+        case DISPLAY_LOCK_OFF:
+            return;
+        case DISPLAY_LOCK_LOCKED:
+            hint("Locked at %.2f Hz.", st.displayHz);
+            return;
+        case DISPLAY_LOCK_TOO_FAR:
+            if (st.neededTolerance > 0) {
+                hint("Not locked: display %.2f Hz, %.2f Hz away. Set Lock tolerance to %.2f Hz.",
+                     st.displayHz, st.diffHz, st.neededTolerance);
+            } else {
+                hint("Not locked: display %.2f Hz, %.2f Hz away, too far to lock.",
+                     st.displayHz, st.diffHz);
+            }
+            return;
+        case DISPLAY_LOCK_ONLINE:
+            hint("Not locked during an online session.");
+            return;
+        case DISPLAY_LOCK_STEPPED:
+            hint("Not locked: stepped clock.");
+            return;
+        case DISPLAY_LOCK_UNKNOWN:
+            hint("Not locked.");
+            return;
+        }
+    };
+    if (opt::specRow("display_lock")) displayLockHint();
+    if (opt::specRow("display_lock_tolerance", settingsInt("display_lock", 0) == 0)) displayLockHint();
 
     opt::endPage();
+}
+
+// On the Original engine, the first row of a page of what the Enhanced engine has: the engine that runs and a
+// button to the other one, which asks first over a running game (menu.h askEngineRestart). Before a game the button
+// keeps the choice for Start; in an online session, which a restart would end, for the next launch, and then takes
+// it back. about: what the engine means for the page (N_).
+void enhancedEngineRow(const char* about) {
+    if (engineThis() == ENGINE_ENHANCED || !row("Engine", nullptr, opt::SIMPLE | opt::PAGE_ONLY)) return;
+    const bool there = engineExecutable(ENGINE_ENHANCED) != nullptr;
+    const bool chosen = there && engineSetting() == ENGINE_ENHANCED;
+    const bool game = lookAvailable(), online = netplayActive() != 0, asks = game && !online;
+    char state[160];
+    snprintf(state, sizeof state, "%s%s", tr(engineTitle(chosen ? ENGINE_ENHANCED : ENGINE_ORIGINAL)),
+             chosen && game ? tr(" (at the next launch)") : "");
+    if (!there) {
+        opt::plainValue(state);
+    } else {
+        // One id for its labels: the cursor stays on the button when they change.
+        const char* what = !chosen ? N_("Switch to Enhanced") : online ? N_("Cancel") : N_("Restart now");
+        const std::string label = std::string(tr(what)) + (asks ? "..." : "") + "###enhanced";
+        opt::stackIfTooWide({label.c_str()});
+        ImGui::AlignTextToFramePadding();
+        wrappedText("%s", state);
+        if (opt::actionRow({{label.c_str()}}) == 0) {
+            if (asks) {
+                askEngineRestart(ENGINE_ENHANCED, chosen ? EngineAsk::BUTTON : EngineAsk::SWITCH);
+            } else if (chosen && !online) {
+                engineRestart(ENGINE_ENHANCED);
+            } else {
+                engineSetSetting(chosen ? ENGINE_ORIGINAL : ENGINE_ENHANCED);
+                settingsSave();
+            }
+        }
+    }
+    hint("%s", tr(about));
 }
 
 // ---- Effects (HD-2D scene lighting, depth of field and atmosphere: gpu/scene.c) --------
@@ -1362,9 +1511,10 @@ void displaySection() {
 int vignetteFor(int level) { return level == 0 ? 0 : level == 3 ? 2 : 1; }
 
 int allEffectsLevel() {
-    static const char* const core[] = {"depth_of_field", "tilt_shift", "lighting", "glow", "shadows",
-                                       "cloud_shadows", "light_shafts", "sun_glare", "fog", "color_grade",
-                                       "contrast_keep", "bokeh", "metal_sheen", "water_glints", "particles"};
+    static const char* const core[] = {"depth_of_field", "tilt_shift", "lighting", "glow", "lamp_halos",
+                                       "shadows", "lamp_shadows", "cloud_shadows", "leaf_shadows", "light_shafts",
+                                       "sun_glare", "fog", "color_grade", "contrast_keep", "bokeh", "metal_sheen",
+                                       "water_glints", "particles"};
     int matched = sceneLevelSetting(core[0]);
     for (const char* key : core) {
         if (sceneLevelSetting(key) != matched) return -1;
@@ -1389,13 +1539,17 @@ void effectsSection() {
     // (sceneLevelSetting), not as drawn: the Original engine draws none, and its disabled rows
     // show what the Enhanced engine will draw (xg-89ft.67).
 
+    const char* const drawnBy = N_("The Enhanced engine draws these effects; the Original engine is running.");
+
     // Quick preset row at the top of Effects so players can switch the whole HD-2D stack in one click.
     opt::group(N_("HD-2D preset"));
     const int matched = allEffectsLevel();
     if (opt::previewing())
         opt::mainValue(tr(matched >= 0 && matched < IM_COUNTOF(levels) ? levels[matched] : N_("Custom")),
-                       "depth_of_field tilt_shift lighting glow shadows cloud_shadows light_shafts sun_glare fog "
-                       "color_grade vignette contrast_keep bokeh metal_sheen water_glints particles");
+                       "depth_of_field tilt_shift lighting glow lamp_halos shadows lamp_shadows cloud_shadows "
+                       "leaf_shadows light_shafts sun_glare fog color_grade vignette contrast_keep bokeh metal_sheen "
+                       "water_glints particles");
+    enhancedEngineRow(drawnBy);
     if (row("All effects", nullptr, opt::ENHANCED | opt::SIMPLE)) {
         skin::setRowChanged(matched != 0); // (no setting of its own to mark: they are Off by default)
         ImGui::BeginDisabled(engineThis() != ENGINE_ENHANCED);
@@ -1406,8 +1560,11 @@ void effectsSection() {
             sceneSetTiltShift(chosen);
             sceneSetLighting(chosen);
             sceneSetGlow(chosen);
+            sceneSetLampHalos(chosen);
             sceneSetShadows(chosen);
+            sceneSetLampShadows(chosen);
             sceneSetCloudShadows(chosen);
+            sceneSetLeafShadows(chosen);
             sceneSetLightShafts(chosen);
             sceneSetSunGlare(chosen);
             sceneSetFog(chosen);
@@ -1420,34 +1577,45 @@ void effectsSection() {
             sceneSetParticles(chosen);
             settingsSave();
         }
-        hint("Sets every HD-2D effect together (depth of field, tilt-shift, lighting, glow, shadows, cloud shadows, "
-             "light shafts, sun glare, fog, colour grade, vignette, keep contrast, bokeh, metal sheen, water glints "
-             "and particles). Each effect has its own row below.");
+        hint("Sets every HD-2D effect together (depth of field, tilt-shift, lighting, glow, lamp halos, shadows, "
+             "lamp shadows, cloud shadows, leaf shadows, light shafts, sun glare, fog, colour grade, vignette, keep "
+             "contrast, bokeh, metal sheen, water glints and particles). Each effect has its own row in the other "
+             "categories.");
+        hint("All effects together can take more work than the rest of the picture, and Subtle takes as much as "
+             "Strong: on a weak graphics card, turn off those you can do without.");
     }
 
     opt::group(N_("Depth of field"));
+    enhancedEngineRow(drawnBy);
     if (opt::specRow("depth_of_field", engineThis() != ENGINE_ENHANCED) && sceneDofStatus() != nullptr)
         hint("Not shown now: %s.", tr(sceneDofStatus()));
     opt::specRow("depth_of_field_focus", sceneDof() == 0);
     opt::specRow("depth_of_field_dialogue", sceneDof() == 0);
     opt::specRow("tilt_shift", engineThis() != ENGINE_ENHANCED);
+    opt::specRow("bokeh", engineThis() != ENGINE_ENHANCED);
 
     opt::group(N_("Lighting and shadows"));
+    enhancedEngineRow(drawnBy);
     if (opt::specRow("lighting", engineThis() != ENGINE_ENHANCED) && (sceneLighting() || sceneGlow()) &&
         sceneLightingStatus() != nullptr)
         hint("Not shown now: %s.", tr(sceneLightingStatus()));
-    opt::specRow("lighting_firelight", sceneLighting() == 0 && sceneGlow() == 0);
-    opt::specRow("lighting_characters", sceneLighting() == 0);
+    opt::specRow("lighting_firelight", sceneLighting() == 0 && sceneGlow() == 0 && sceneLampHalos() == 0 &&
+                                           sceneLampShadows() == 0);
+    opt::specRow("lighting_characters", sceneLighting() == 0 && sceneWaterGlints() < 2);
     opt::specRow("glow", engineThis() != ENGINE_ENHANCED);
+    opt::specRow("lamp_halos", engineThis() != ENGINE_ENHANCED);
     if (opt::specRow("shadows", engineThis() != ENGINE_ENHANCED) && !sceneLighting() && !sceneGlow() &&
         sceneLightingStatus() != nullptr)
         hint("Not shown now: %s.", tr(sceneLightingStatus()));
+    opt::specRow("lamp_shadows", engineThis() != ENGINE_ENHANCED);
     opt::specRow("cloud_shadows", engineThis() != ENGINE_ENHANCED);
+    opt::specRow("leaf_shadows", engineThis() != ENGINE_ENHANCED);
     opt::specRow("light_shafts", engineThis() != ENGINE_ENHANCED);
     opt::specRow("sun_glare", engineThis() != ENGINE_ENHANCED);
 
     opt::group(N_("Atmosphere and colour"));
     opt::mainValue(tr("Off")); // (each is, unless some changed)
+    enhancedEngineRow(drawnBy);
     if (opt::specRow("fog", engineThis() != ENGINE_ENHANCED) && !sceneLighting() && !sceneGlow() && !sceneShadows() &&
         sceneLightingStatus() != nullptr)
         hint("Not shown now: %s.", tr(sceneLightingStatus()));
@@ -1459,44 +1627,77 @@ void effectsSection() {
     opt::specRow("contrast_keep", engineThis() != ENGINE_ENHANCED);
     opt::specRow("matte", engineThis() != ENGINE_ENHANCED);
     opt::specRow("film_grain", engineThis() != ENGINE_ENHANCED);
-    opt::specRow("bokeh", engineThis() != ENGINE_ENHANCED);
     opt::specRow("metal_sheen", engineThis() != ENGINE_ENHANCED);
     opt::specRow("water_glints", engineThis() != ENGINE_ENHANCED);
     opt::specRow("particles", engineThis() != ENGINE_ENHANCED);
     opt::specRow("particle_size", engineThis() != ENGINE_ENHANCED || sceneParticles() == 0);
     opt::specRow("particles_footsteps", sceneParticles() == 0);
+    opt::specRow("particles_place", engineThis() != ENGINE_ENHANCED || sceneParticles() == 0);
 
     opt::endPage();
 }
 
 // ---- Packs ------------------------------------------------------------------------------
 
-// A pack library's folder kept in settings.ini as it is given ("none": no
-// library; unset: the default folder beside the executable), read again with
-// the packs (texturePackReload). defaultName and about: N_() text.
-void packLibraryRow(const char* key, int tag, const char* defaultName, const char* about) {
-    if (!opt::settingRow(key)) return;
+// A pack's row (packs.cpp): its folder, Off and On, and first in its help what became of it.
+// tag: folderField's, no two the same modulo 8. reload (N_()): the button that reads it again.
+void packRow(const char* key, int tag, const char* reload = nullptr) {
     static FolderText texts[8];
+    static Message messages[8];
+    static int refocus; // the row whose switch is to get the cursor
     FolderText& text = texts[tag % 8];
-    char* buf = text.sync(settingsGet(key));
+    Message& message = messages[tag % 8];
+    const std::string folder = packFieldFolder(key);
+    char* buf = text.sync(folder.c_str());
+    const bool unused = packUnused(key);
+    opt::stackIfTooWide({tr("Browse..."), tr("Use"), reload != nullptr ? tr(reload) : nullptr,
+                         unused ? tr("Use it for all pictures") : nullptr});
     ImGui::PushID(key);
-    if (folderField(key, buf, sizeof text.text, tag, "Use") && buf[0] != '\0') {
-        settingsSet(key, buf);
-        settingsSave();
-        texturePackReload();
+    if (folderField(key, buf, sizeof text.text, tag, "Use")) {
+        if (packUse(key, buf)) message.text[0] = '\0';
+        else message.set(true, "Cannot save this folder name.");
     }
-    if (ImGui::Button(tr("None"))) {
-        settingsSet(key, "none");
-        settingsSave();
-        texturePackReload();
+    // Off and On: where every value ends, sharing the line cleanly with Reload when both fit.
+    static const char* const names[] = {N_("Off"), N_("On")};
+    const float gap = ImGui::GetStyle().ItemSpacing.x;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const float onOffW = ceilf(std::max(ImGui::CalcTextSize(tr("Off")).x, ImGui::CalcTextSize(tr("On")).x) +
+                               ImGui::GetStyle().FramePadding.x + skin::valueRightInset(scale()));
+    const int now = packFolder(key).empty() ? 0 : 1;
+    // (On is grey with no folder to look in: a Beetle PSX pack has none beside the executable.)
+    const unsigned dis = folder.empty() ? 2u : 0u;
+    int chosen = now;
+    if (reload != nullptr) {
+        const char* reloadTr = tr(reload);
+        const float reloadNeed = ceilf(ImGui::CalcTextSize(reloadTr, ImGui::FindRenderedTextEnd(reloadTr)).x) +
+                                 ImGui::GetStyle().FramePadding.x * 2.0f;
+        if (avail > 0.0f && reloadNeed + gap + onOffW <= avail) {
+            if (opt::actionButton(reloadTr, avail - gap - onOffW)) packReload(key);
+            ImGui::SameLine(0.0f, gap);
+            chosen = listChoice("##on", names, 2, now, dis, onOffW);
+        } else {
+            if (opt::actionRow({{reloadTr}}) == 0) packReload(key);
+            const float comboW = skin::valueWidth();
+            if (avail > comboW) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + floorf(avail - comboW));
+            chosen = listChoice("##on", names, 2, now, dis);
+        }
+    } else {
+        const float comboW = skin::valueWidth();
+        if (avail > comboW) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + floorf(avail - comboW));
+        chosen = listChoice("##on", names, 2, now, dis);
     }
+    if (chosen != now) packSwitch(key, chosen == 1);
+    if (refocus == tag && !opt::indexing()) {
+        ImGui::FocusItem();
+        refocus = 0;
+    }
+    if (unused && opt::actionRow({{tr("Use it for all pictures")}}) == 0) {
+        packUseForAll(key);
+        refocus = tag; // (this button goes)
+    }
+    if (!opt::indexing()) message.draw();
     ImGui::PopID();
-    const char* v = settingsGet(key);
-    if (v == NULL) hint("Now: %s (the default).", tr(defaultName));
-    else if (SDL_strcasecmp(v, "none") == 0) hint("Now: none, the game's own.");
-    else hint("Now: %s", v);
-    hint("%s", tr(about));
-    overrideNote(key);
+    packStatus(key);
 }
 
 #ifdef __ANDROID__
@@ -1505,9 +1706,10 @@ void packLibraryRow(const char* key, int tag, const char* defaultName, const cha
 // System > Discs and BIOS: the folder the activity reads the images from.
 void androidDiscRow() {
     if (!row("Disc folder", nullptr, opt::SIMPLE)) return;
+    opt::stackIfTooWide({tr("Choose the disc folder")});
     char shown[1024];
     pathText(androidActivityText("discFolder", shown, sizeof shown), "None chosen");
-    if (ImGui::Button(tr("Choose the disc folder"))) androidActivityAction("chooseDiscFolder");
+    if (opt::actionRow({{tr("Choose the disc folder")}}) == 0) androidActivityAction("chooseDiscFolder");
     hint("The folder that holds your disc images (and a BIOS image), read where it is: nothing is copied. "
          "A new folder applies at the next start.");
 }
@@ -1536,15 +1738,14 @@ void androidPacksRow() {
     int used = 0;
     if (sscanf(status, "%d|%lld|%lld|%d|%n", &running, &done, &total, &failed, &used) < 4) used = 0;
     const char* message = used > 0 ? status + used : "";
-    ImGui::BeginDisabled(running != 0);
-    if (ImGui::Button(tr("Choose its folder"))) androidActivityActionText("copyPack", ids[kind]);
-    ImGui::EndDisabled();
     if (running) {
-        sameLineFor("Cancel##copy");
-        if (ImGui::Button(tr("Cancel##copy"))) androidActivityAction("cancelPackCopy");
+        const int pick = opt::actionRow({{tr("Choose its folder"), true}, {tr("Cancel##copy")}});
+        if (pick == 1) androidActivityAction("cancelPackCopy");
         char label[64];
         snprintf(label, sizeof label, "%lld / %lld MB", done >> 20, total >> 20);
         ImGui::ProgressBar(total > 0 ? (float)((double)done / (double)total) : 0.0f, ImVec2(-1, 0), label);
+    } else if (opt::actionRow({{tr("Choose its folder")}}) == 0) {
+        androidActivityActionText("copyPack", ids[kind]);
     }
     if (message[0] != '\0') {
         ImGui::PushStyleColor(ImGuiCol_Text, failed ? skin::textError : skin::textGood);
@@ -1553,7 +1754,8 @@ void androidPacksRow() {
     }
     hint("Copies the pack into %s: a texture pack's, sprite pack's or glyph pack's folder holds SLUS-00664 or "
          "SLPS-01160, HUD artwork's cel-2x, cel-4x or cel-8x, a portrait set's portrait.ini. A computer can put "
-         "packs there over USB too. Packs copied in are used from the next start.", androidPacksRoot());
+         "packs there over USB too. Use Reload (in Pack folders or For pack makers) or start the game again to "
+         "load packs copied in.", androidPacksRoot());
 
     // The packs there, each with Remove (asked first, below); read again when a copy ends.
     static AndroidPack packs[64];
@@ -1601,31 +1803,31 @@ void androidPacksModal() {
         wrappedText(tr("Remove %s/%s from the app's packs folder? Its files are deleted; a copy elsewhere is "
                               "not touched."), packList[packRemoveAt].library, packList[packRemoveAt].name);
     }
-    ImGui::BeginDisabled(!there);
-    if (ImGui::Button(tr("Remove the pack"))) {
+    const int pick = dialogButtons({{tr("Remove the pack"), !there}, {tr("Cancel")}});
+    if (pick == 0) {
         snprintf(packRemoveName, sizeof packRemoveName, "%s/%s", packList[packRemoveAt].library,
                  packList[packRemoveAt].name);
         packRemoveDone = androidRemovePack(packList[packRemoveAt].library, packList[packRemoveAt].name);
         ImGui::CloseCurrentPopup();
+    } else if (pick == 1) {
+        ImGui::CloseCurrentPopup();
     }
-    ImGui::EndDisabled();
-    sameLineFor("Cancel");
-    if (ImGui::Button(tr("Cancel"))) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
 
-// Saves > Backup: the save folder as one .zip file, and back.
+// Memory cards > Backup: the save folder as one .zip file, and back.
 void androidBackupRows() {
     opt::group(N_("Backup"));
     if (!row("Saves backup")) return;
+    if (backupTakeDevicesChanged()) {
+        stateSlotsInvalidateTrust();
+    }
     char text[1200];
     int error = 0;
     bool busy = backupStatus(text, sizeof text, &error) != 0;
-    ImGui::BeginDisabled(busy);
-    if (ImGui::Button(tr("Back up to a file"))) backupExport(window());
-    sameLineFor("Restore from a file");
-    if (ImGui::Button(tr("Restore from a file"))) backupImport(window());
-    ImGui::EndDisabled();
+    const int pick = opt::actionRow({{tr("Back up to a file"), busy}, {tr("Restore from a file"), busy}});
+    if (pick == 0) backupExport(window());
+    else if (pick == 1) backupImport(window());
     if (text[0] != '\0') {
         ImGui::PushStyleColor(ImGuiCol_Text, error ? skin::textError : skin::textGood);
         wrappedText("%s", text);
@@ -1633,87 +1835,163 @@ void androidBackupRows() {
     }
     hint("The memory cards, their earlier versions, the save states and the settings, as one .zip file where you "
          "choose. Uninstalling the app deletes its own copies; a backup stays.");
+    BackupStateScan scan{};
+    static uint64_t backupAskOpenedMs = 0;
+    static bool backupAskKeyQuiet = false;
+    static bool backupAskWasOpen = false;
+    const bool hasPending = !opt::indexing() && backupPendingPrompt(&scan);
+    if (hasPending) {
+        if (!ImGui::IsPopupOpen("##backup-device-ask")) {
+            ImGui::OpenPopup("##backup-device-ask");
+            backupAskOpenedMs = SDL_GetTicks();
+            backupAskKeyQuiet = statesAnyConfirmKeyDown();
+        }
+    }
+    if (beginModal("##backup-device-ask")) {
+        backupAskWasOpen = true;
+        if (backupAskKeyQuiet) backupAskKeyQuiet = statesAnyConfirmKeyDown();
+        const bool debounce = (SDL_GetTicks() - backupAskOpenedMs) < 300ull || backupAskKeyQuiet;
+        const float u = scale();
+        const ImVec2 btnSize = statesModalButtonSize(u);
+        char q[512];
+        const char* kind = statesDeviceKindName(scan.singleKind);
+        if (scan.singleVersion[0] != '\0') {
+            if (scan.singleSignerStates == 1) {
+                snprintf(q, sizeof q,
+                         tr("This backup includes 1 save state from another device (reported as %s, version %s). "
+                            "Accept future states from this device?"),
+                         kind, scan.singleVersion);
+            } else {
+                snprintf(q, sizeof q,
+                         tr("This backup includes %d save states from another device (reported as %s, version %s). "
+                            "Accept future states from this device?"),
+                         scan.singleSignerStates, kind, scan.singleVersion);
+            }
+        } else {
+            if (scan.singleSignerStates == 1) {
+                snprintf(q, sizeof q,
+                         tr("This backup includes 1 save state from another device (reported as %s, unknown version). "
+                            "Accept future states from this device?"),
+                         kind);
+            } else {
+                snprintf(q, sizeof q,
+                         tr("This backup includes %d save states from another device (reported as %s, unknown "
+                            "version). Accept future states from this device?"),
+                         scan.singleSignerStates, kind);
+            }
+        }
+        textLines(q);
+        ImGui::Spacing();
+        if (ImGui::Button(tr("Restore only"), btnSize)) {
+            sfx::play(sfx::CHOOSE);
+            backupConfirmPrompt(0);
+            backupAskWasOpen = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SetItemDefaultFocus();
+#ifdef __ANDROID__
+        ImGui::Dummy(ImVec2(0, 8 * u));
+#else
+        sameLineFor("Restore and accept this device");
+#endif
+        ImGui::BeginDisabled(debounce);
+        if (ImGui::Button(tr("Restore and accept this device"), btnSize)) {
+            sfx::play(sfx::CHOOSE);
+            backupConfirmPrompt(1);
+            backupAskWasOpen = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndDisabled();
+#ifdef __ANDROID__
+        ImGui::Dummy(ImVec2(0, 8 * u));
+#else
+        sameLineFor("Cancel");
+#endif
+        if (ImGui::Button(tr("Cancel"), btnSize) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+            ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
+            sfx::play(sfx::BACK);
+            backupCancelPrompt();
+            backupAskWasOpen = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    } else if (backupAskWasOpen) {
+        backupAskWasOpen = false;
+        if (hasPending) backupCancelPrompt();
+    }
 }
 #endif
 
 // A library is in use though the player chose no folder: one beside the executable.
 bool defaultPacksFound() {
+    bool portraits = false;
+    for (int i = 1; i < portraitPackCount(); ++i) {
+        if (portraitPackSet(i)->hasVersionDir) {
+            portraits = true;
+            break;
+        }
+    }
     return texturePackActive() || textureSpritePackRoot()[0] != '\0' || textureGlyphPackDir()[0] != '\0' ||
-           portraitPackCount() > 1 || atoi(textureCelStatus()) > 0; // ("%d cel sprite variants ready")
+           portraits || atoi(textureCelStatus()) > 0; // ("%d cel sprite variants ready")
 }
 
 void packsSection() {
     opt::beginPage("packs", PACKS);
     opt::categories(); // its groups listed, one opened at a time
     opt::group(N_("Pack folders"), opt::COUNT_FILES);
+    opt::setPathCols(opt::pathCols(N_("Browse..."), {N_("Use")}));
     if (opt::previewing()) opt::mainValue(tr(defaultPacksFound() ? NC_("value", "Defaults") : N_("None")));
 #ifdef __ANDROID__
     androidPacksRow();
 #endif
     if (opt::settingRow("texture_pack")) {
-        static FolderText packFolder;
-#ifdef XG_UI_SEARCH_TEST
-        char* packPath=packFolder.sync("");
-#else
-        char* packPath=packFolder.sync(texturePackRoot());
-#endif
-        if (folderField("texture_pack",packPath,sizeof(packFolder.text),901,"Use")) {textureFreezeAppearances();texturePackSetRoot(packPath);}
-        if (ImGui::Button(tr("Reload pack"))) texturePackReload();
-        ImGui::SameLine();
-        if (ImGui::Button(tr("Disable pack"))) texturePackSetRoot("");
-#ifdef XG_UI_SEARCH_TEST
-        TexturePackStats pack{};
-        pack.enabled = true;
-#else
+        hint("Shows a pack's redrawn textures in place of the game's.");
+        packRow("texture_pack", 901, N_("Reload pack"));
         TexturePackStats pack;
         texturePackStats(&pack);
-#endif
         if (pack.name[0]) wrappedText("%s%s%s",pack.name,pack.author[0]?tr(" by "):"",pack.author);
-        hint("%s: %s",texturePackVersion(),pack.message);
-        if (pack.enabled) hint("%llu PNG loads, %llu replacement draws, %llu missing keys, %llu invalid files; %.1f MiB cached",
-            (unsigned long long)pack.loads,(unsigned long long)pack.draws,(unsigned long long)pack.misses,
-            (unsigned long long)pack.invalid,(double)pack.bytes/(1024*1024));
-        hint("Choose the folder containing %s. Packs apply with upscaling or subpixel geometry. Reload after editing PNGs. Edge keeps authored detail above 1x. Display > Textures and art chooses where each kind of picture uses it.",texturePackVersion());
+        hint("Choose the folder that holds %s. Needs Resolution above 1x or Steady 3D (subpixel). Display > Textures and art chooses where each kind of picture uses it. Reload after editing PNGs. Edge keeps authored detail above 1x.",texturePackVersion());
+        if (pack.enabled) {
+            hint("%s: %s",texturePackVersion(),pack.message);
+            hint("%llu PNG loads, %llu replacement draws, %llu missing keys, %llu invalid files; %.1f MiB cached",
+                (unsigned long long)pack.loads,(unsigned long long)pack.draws,(unsigned long long)pack.misses,
+                (unsigned long long)pack.invalid,(double)pack.bytes/(1024*1024));
+        }
         overrideNote("texture_pack");
     }
 
     /* A Beetle PSX HW replacement folder (the community's HD packs), beside the texture pack. */
     if (opt::settingRow("beetle_pack", "beetle_pack_order")) {
-        static FolderText beetleFolder;
-        char* beetlePath=beetleFolder.sync(texturePackBeetleRoot());
-        if (folderField("beetle_pack",beetlePath,sizeof(beetleFolder.text),908,"Use")) {textureFreezeAppearances();texturePackBeetleSetRoot(beetlePath);}
-        if (ImGui::Button(tr("Reload##beetle"))) texturePackReload();
-        ImGui::SameLine();
-        if (ImGui::Button(tr("Disable##beetle"))) texturePackBeetleSetRoot("");
+        packRow("beetle_pack", 908, N_("Reload##beetle"));
+        const float avail = ImGui::GetContentRegionAvail().x, comboW = skin::valueWidth();
+        if (avail > comboW) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + floorf(avail - comboW)); // (under Off and On)
         int first=texturePackBeetleFirst();
         int v=opt::valueChoice("beetle_pack_order",first);
         if (v!=first) texturePackBeetleSetFirst(v);
+        hint("A Beetle PSX HW replacement folder (<game>-texture-replacements, its <upload>-<palette>.png files). It applies where Display > Textures and art uses the texture pack (portraits: their Texture pack choice). Textures already in VRAM when it is chosen show it once the game loads them again.");
         BeetlePackStats beetle;
         texturePackBeetleStats(&beetle);
-        hint("%s",beetle.message);
-        if (beetle.enabled) hint("%llu PNG loads, %llu missing, %llu invalid files since the last reload",
-            (unsigned long long)beetle.loads,(unsigned long long)beetle.misses,(unsigned long long)beetle.invalid);
-        hint("A Beetle PSX HW replacement folder (<game>-texture-replacements, its <upload>-<palette>.png files). It applies where Display > Textures and art uses the texture pack (portraits: their Texture pack choice). Textures already in VRAM when it is chosen show it once the game loads them again.");
+        if (beetle.enabled) {
+            hint("%s",beetle.message);
+            hint("%llu PNG loads, %llu missing, %llu invalid files since the last reload",
+                (unsigned long long)beetle.loads,(unsigned long long)beetle.misses,(unsigned long long)beetle.invalid);
+        }
         overrideNote("beetle_pack");
         overrideNote("beetle_pack_order");
     }
 
     if (opt::settingRow("ui_packs")) {
-        static FolderText celFolder;
-        char* celPath=celFolder.sync(textureCelRoot());
-        if(folderField("ui_packs",celPath,sizeof(celFolder.text),905,"Use"))textureCelSetRoot(celPath);
-        if(ImGui::Button(tr("Reload HUD artwork")))textureCelReload();
+        hint("Shows a pack's redrawn windows, gauges and icons.");
+        packRow("ui_packs", 905, N_("Reload HUD artwork"));
+        hint("Choose a folder holding cel-2x, cel-4x or cel-8x, each with a %s folder in it. Display > Textures and art chooses where each kind of picture uses it.",texturePackVersion());
         hint("%s",textureCelStatus());overrideNote("ui_packs");
     }
 
     if (opt::settingRow("portrait_packs")) {
-        static FolderText portraitFolder;
-        char* portraitPath=portraitFolder.sync(portraitPackRoot());
-        if (folderField("portrait_packs",portraitPath,sizeof(portraitFolder.text),904,"Use")) portraitPackSetRoot(portraitPath);
-        if(ImGui::Button(tr("Reload portrait sets"))) portraitPackReload();
+        packRow("portrait_packs", 904, N_("Reload portrait sets"));
         PortraitPackStats portraits; portraitPackStats(&portraits);
-        hint("%s",tr(portraits.message));
         hint("Display > Textures and art selects dialogue, menu and battle artwork independently. Original is the default for each.");
+        hint("Dialogue portraits: %s",tr(portraits.message));
         hint("Menu portraits: %s",tr(portraits.menuMessage));
         hint("Battle portraits: %s",tr(portraits.battleMessage));
         if (portraits.enabled || portraits.menuEnabled || portraits.battleEnabled)
@@ -1725,43 +2003,49 @@ void packsSection() {
         overrideNote("portrait_packs"); overrideNote("portrait_set"); overrideNote("battle_portrait_set");
     }
 
-    packLibraryRow("sprite_packs", 906, N_("sprite-packs beside the executable"),
-                   N_("The field sprite cel library (Display > Textures and art > Sprites -> Cel 8x): a folder holding a "
-                      "version folder (SLUS-00664 or SLPS-01160). None keeps the game's sprites. Read again at once."));
-    packLibraryRow("glyph_packs", 907, N_("glyph-packs beside the executable"),
-                   N_("The HD lettering library (Display > Textures and art > Text -> Enhanced text): a folder holding a "
-                      "version folder. None keeps the game's own letters. Read again at once."));
+    if (opt::settingRow("sprite_packs")) {
+        packRow("sprite_packs", 906);
+        hint("The field sprite cel library (Display > Textures and art > Sprites -> Cel 8x): a folder holding a "
+             "version folder (SLUS-00664 or SLPS-01160). Off keeps the game's sprites.");
+        overrideNote("sprite_packs");
+    }
+    if (opt::settingRow("glyph_packs")) {
+        packRow("glyph_packs", 907);
+        hint("The HD lettering library (Display > Textures and art > Text -> Enhanced text): a folder holding a "
+             "version folder. Off keeps the game's own letters.");
+        overrideNote("glyph_packs");
+    }
 
     moviePackRows(); // movies.cpp: Pack movies
 
-    opt::group(N_("Advanced"), opt::NO_MAIN);
+    opt::group(N_("Memory"), opt::NO_MAIN);
     opt::specRow("sprite_preload");
     opt::specRow("texture_pack_gpu_mb");
+
+    opt::group(N_("For pack makers"), opt::NO_MAIN);
+    opt::setPathCols(opt::pathCols(N_("Browse..."), {N_("Start")}));
     if (opt::settingRow("texture_dump")) {
         static FolderText dumpFolder;
         char* dumpPath=dumpFolder.sync(textureDumpRoot());
+        opt::stackIfTooWide({tr("Browse..."), tr("Start"), tr("Stop discovery")});
         if (folderField("texture_dump",dumpPath,sizeof(dumpFolder.text),902,"Start")) textureDumpSetRoot(dumpPath);
-        ImGui::BeginDisabled(!textureDumpEnabled());
-        if (ImGui::Button(tr("Stop discovery"))) textureDumpSetRoot("");
-        ImGui::EndDisabled();
+        if (opt::actionRow({{tr("Stop discovery"), !textureDumpEnabled()}}) == 0) textureDumpSetRoot("");
         hint("%s",textureDumpStatus());
         hint("Writes original textures and stable filenames into a version folder for pack editing. RGBA images match one palette; index maps follow the game's live palette.");
         overrideNote("texture_dump");
     }
+    discoveryPngRow(); // movies.cpp
 
 #ifdef __ANDROID__
-    if (!opt::indexing()) {
+    if (!opt::rowsOnly()) {
         opt::plain(); // the modal outside the rows' table
         androidPacksModal();
     }
 #endif
     // ===== INTEGRATION POINT: port/src/ui/diagnostics.cpp (diagnostics.h) =====
-    // The diagnostics' packs page: every library, what it holds, on and off,
+    // The replacements off and on, and every library: what it holds, on and off,
     // reload. A weak symbol, so the menu links without diagnostics.cpp.
-    if (diagnosticsPacksPage) {
-        opt::group(N_("Diagnostics"));
-        if (opt::plain()) diagnosticsPacksPage();
-    }
+    if (diagnosticsPacksPage) diagnosticsPacksPage();
     // ===== end of the integration point =====
     opt::endPage();
 }
@@ -1774,10 +2058,10 @@ const SDL_DialogFileFilter japaneseFilters[] = {{"Japanese Xenogears discs", "cu
                                                 {"All files", "*"}};
 
 // A slider of milliseconds kept in settings.ini (the output reads it at once).
-void audioSlider(const char* id, const char* key, int def, int lo, int hi) {
+void audioSlider(const char* id, const char* key, int def, int lo, int hi, int step) {
     int ms = settingsInt(key, def);
     ImGui::SetNextItemWidth(sliderWidth());
-    if (skin::sliderInt(id, &ms, lo, hi, "%d ms", ImGuiSliderFlags_AlwaysClamp)) {
+    if (skin::sliderInt(id, &ms, lo, hi, "%d ms", ImGuiSliderFlags_AlwaysClamp, step, true)) {
         settingsSetInt(key, ms);
         spuOutputApplySettings();
     }
@@ -1808,7 +2092,7 @@ void audioSection() {
     if (opt::settingRow("volume")) {
         int volume = settingsInt("volume", 100);
         ImGui::SetNextItemWidth(sliderWidth());
-        if (skin::sliderInt("##volume", &volume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
+        if (skin::sliderInt("##volume", &volume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp, 5, true)) {
             settingsSetInt("volume", volume);
             spuOutputApplySettings();
         }
@@ -1816,21 +2100,21 @@ void audioSection() {
             settingsSave();
         }
         hint("The game's sound is paused while this menu is open: a change is heard when it goes on.");
-        hint("Sliders: choose one, then ← and →; choose or back again when done.");
+        hint("Sliders: ← and → move them directly; choose one for finer steps.");
         overrideNote("volume");
     }
 
     opt::specRow("binaural_headphones");
 
     if (opt::settingRow("audio_latency")) {
-        audioSlider("##latency", "audio_latency", 40, 10, 250);
+        audioSlider("##latency", "audio_latency", 40, 10, 250, 5);
         hint("How far ahead the sound is queued for the device: lower answers sooner, higher is safer if the sound "
              "crackles. 40 ms by default.");
         overrideNote("audio_latency");
     }
 
     if (opt::settingRow("audio_latency_max")) {
-        audioSlider("##latency_max", "audio_latency_max", 150, 40, 500);
+        audioSlider("##latency_max", "audio_latency_max", 150, 40, 500, 10);
         hint("How far the queue may grow by itself after the sound ran dry (an underrun): it grows a little each "
              "time, up to this, then shrinks back to Latency. 150 ms by default; higher for a busy machine or "
              "streaming software.");
@@ -1838,42 +2122,48 @@ void audioSection() {
     }
     if (row("Output")) {
         const char* driver = SDL_GetCurrentAudioDriver();
-        ImGui::AlignTextToFramePadding();
-        wrappedText(tr("SDL audio driver: %s"), driver != NULL ? driver : tr("none"));
+        char text[128];
+        snprintf(text, sizeof text, tr("SDL audio driver: %s"), driver != NULL ? driver : tr("none"));
+        opt::plainValue(text);
         hint("The system's sound driver the game plays through (SDL_AUDIO_DRIVER chooses another).");
     }
 
-    bool battle = settingsBool("japanese_battle_voices", 0);
-    bool movies = regionalMovieEnabled();
-    const bool look = !opt::previewing(); // (not for the section list: the discs' images are opened)
-    bool japanese1 = look && regionalSourceFound(1) != 0, japanese2 = look && regionalSourceFound(2) != 0;
-    bool japanese = japanese1 || japanese2;
-    opt::group(N_("Japanese audio"));
-    // On already, either can still be turned off.
-    if (opt::specRow("japanese_battle_voices", !japanese && !battle)) {
-        battle = settingsBool("japanese_battle_voices", 0);
-        japaneseDiscsNote(battle, japanese1, japanese2);
-        if (battle != (regionalBattleEnabled() != 0)) warning("Saved for the next launch.");
-    }
-    if (opt::specRow("japanese_cutscene_audio", !japanese && !movies)) {
-        movies = regionalMovieEnabled();
-        japaneseDiscsNote(movies, japanese1, japanese2);
-    }
-    for (int disc = 1; disc <= 2; ++disc) {
-        if (!opt::settingRow(disc == 1 ? "japanese_disc1" : "japanese_disc2")) continue;
-        ImGui::PushID(disc);
-        char* path = japanesePaths[disc-1].sync(regionalSourcePath(disc));
-        if (pathField("japanese-image", path, sizeof japanesePaths[0].text, 60+disc,
-                      false, japaneseFilters, 2, "Use")) {
-            char why[1200] = ""; // a path cdSetupPath refuses leaves it as it is
-            bool ok = regionalSetSource(disc, path, why, sizeof why);
-            regionalMsg[disc-1].set(!ok, "%s", why);
-            if (ok) gameTextOtherDiscs(); // the names and Japanese text look for the discs again
+    // On the Japanese release the four Japanese audio rows do nothing (cd/regional.c): hide the category there.
+    const char* otherRelease = gameTextOtherRegion();
+    if (otherRelease == nullptr || strcmp(otherRelease, "US") != 0) {
+        bool battle = settingsBool("japanese_battle_voices", 0);
+        bool movies = regionalMovieEnabled();
+        const bool look = !opt::previewing(); // (not for the section list: the discs' images are opened)
+        bool japanese1 = look && regionalSourceFound(1) != 0, japanese2 = look && regionalSourceFound(2) != 0;
+        bool japanese = japanese1 || japanese2;
+        opt::group(N_("Japanese audio"));
+        opt::setPathCols(opt::pathCols(N_("Browse..."), {N_("Use")}));
+        // On already, either can still be turned off.
+        if (opt::specRow("japanese_battle_voices", !japanese && !battle)) {
+            battle = settingsBool("japanese_battle_voices", 0);
+            japaneseDiscsNote(battle, japanese1, japanese2);
+            if (battle != (regionalBattleEnabled() != 0)) warning("Saved for the next launch.");
         }
-        if (battle || movies) hint("%s", regionalSourceStatus(disc));
-        hint("Your Japanese disc's image, for its battle voices and cutscene audio.");
-        regionalMsg[disc-1].draw();
-        ImGui::PopID();
+        if (opt::specRow("japanese_cutscene_audio", !japanese && !movies)) {
+            movies = regionalMovieEnabled();
+            japaneseDiscsNote(movies, japanese1, japanese2);
+        }
+        for (int disc = 1; disc <= 2; ++disc) {
+            if (!opt::settingRow(disc == 1 ? "japanese_disc1" : "japanese_disc2")) continue;
+            ImGui::PushID(disc);
+            char* path = japanesePaths[disc-1].sync(regionalSourcePath(disc));
+            if (pathField("japanese-image", path, sizeof japanesePaths[0].text, 60+disc,
+                          false, japaneseFilters, 2, "Use")) {
+                char why[1200] = ""; // a path cdSetupPath refuses leaves it as it is
+                bool ok = regionalSetSource(disc, path, why, sizeof why);
+                regionalMsg[disc-1].set(!ok, "%s", why);
+                if (ok) gameTextOtherDiscs(); // the names and Japanese text look for the discs again
+            }
+            if (battle || movies) hint("%s", regionalSourceStatus(disc));
+            hint("Your Japanese disc's image, for its battle voices and cutscene audio.");
+            regionalMsg[disc-1].draw();
+            ImGui::PopID();
+        }
     }
     opt::endPage();
 }
@@ -1899,15 +2189,15 @@ const char* keyLabel(SDL_Scancode key) {
     if (key == SDL_SCANCODE_UNKNOWN) {
         return "-";
     }
-    const char* name = SDL_GetScancodeName(key);
+    const char* name = padKeyDisplayName(key);
     return name != NULL && name[0] != '\0' ? trc("key", name) : "?";
 }
 
 /* SDL's names of the keys that are words (SDL_GetScancodeName), for the
  * catalogs: shown with trc("key", ...) here (keyLabel) and in menu.cpp's
  * legend (buttonKeyName). A one-character name ("A", "1", "/") and F1..F24
- * have no entry. Again, Cancel, Clear and Stop are here because the catalogs
- * have each as a plain word too (trc would show that word for the key). */
+ * have no entry. Again, Cancel, Clear, Help and Stop are here because the
+ * catalogs have each as a plain word too (trc would show that word for the key). */
 [[maybe_unused]] const char* const keyLabels[] = {
     NC_("key", "Return"),       NC_("key", "Escape"),       NC_("key", "Backspace"),    NC_("key", "Tab"),
     NC_("key", "Space"),        NC_("key", "CapsLock"),     NC_("key", "PrintScreen"),  NC_("key", "ScrollLock"),
@@ -1921,7 +2211,7 @@ const char* keyLabel(SDL_Scancode key) {
     NC_("key", "Application"),  NC_("key", "Menu"),         NC_("key", "Left Ctrl"),    NC_("key", "Left Shift"),
     NC_("key", "Left Alt"),     NC_("key", "Left GUI"),     NC_("key", "Right Ctrl"),   NC_("key", "Right Shift"),
     NC_("key", "Right Alt"),    NC_("key", "Right GUI"),    NC_("key", "Again"),        NC_("key", "Cancel"),
-    NC_("key", "Clear"),        NC_("key", "Stop")};
+    NC_("key", "Clear"),        NC_("key", "Help"),         NC_("key", "Stop")};
 
 /* pad.c's labels, for the catalogs: the pad's buttons (padButtonLabel) and a
  * gamepad's inputs as its kind names them (padInputLabel), shown with
@@ -2004,16 +2294,15 @@ void capturePopup() {
     if (cap.note[0] != '\0') {
         warning("%s", cap.note);
     }
-    if (ImGui::Button(tr("Clear")) && cap.active) {
+    const int pick = dialogButtons({{tr("Clear")}, {tr("Cancel")}});
+    if (pick == 0 && cap.active) {
         if (cap.gamepad) {
             padSetGamepadInput(cap.button, PAD_INPUT_NONE);
         } else {
             padSetKey(cap.button, cap.slot, SDL_SCANCODE_UNKNOWN);
         }
         cap.active = false;
-    }
-    ImGui::SameLine();
-    if (ImGui::Button(tr("Cancel"))) {
+    } else if (pick == 1) {
         cap.active = false;
     }
     ImGui::EndPopup();
@@ -2324,7 +2613,7 @@ void touchRows() {
         int opacity = touchOpacityPercent();
         ImGui::BeginDisabled(off);
         ImGui::SetNextItemWidth(sliderWidth());
-        if (skin::sliderInt("##touch_opacity", &opacity, 10, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
+        if (skin::sliderInt("##touch_opacity", &opacity, 10, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp, 5, true)) {
             touchSetOpacityPercent(opacity);
             preview = !off;
         }
@@ -2336,7 +2625,7 @@ void touchRows() {
         int size = touchSizePercent();
         ImGui::BeginDisabled(off);
         ImGui::SetNextItemWidth(sliderWidth());
-        if (skin::sliderInt("##touch_size", &size, 60, 140, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
+        if (skin::sliderInt("##touch_size", &size, 60, 140, "%d%%", ImGuiSliderFlags_AlwaysClamp, 5, true)) {
             touchSetSizePercent(size);
             preview = !off;
         }
@@ -2356,7 +2645,7 @@ void touchRows() {
     } else if (preview) {
         previewUntil = frame + 75; // and a little over a second after
     }
-    if (!off && frame < previewUntil && !touchShown()) { // shown, menu.cpp frame() draws it
+    if (!opt::rowsOnly() && !off && frame < previewUntil && !touchShown()) { // shown, menu.cpp frame() draws it
         const ImVec2 screen = ImGui::GetIO().DisplaySize;
         touchpadDraw(ImGui::GetForegroundDrawList(), screen.x, screen.y);
     }
@@ -2366,14 +2655,18 @@ void controlsSection() {
     opt::beginPage("controls", CONTROLS);
     opt::categories(); // its groups listed, one opened at a time
     opt::group(N_("Controller"), opt::NO_MAIN);
-    if (padDiscJapaneseControls() && (!opt::indexing() || opt::previewing() || opt::reading())) {
-        // A disc that comes with the Japanese buttons (pad.h padDiscJapaneseControls): the buttons in use; Off
-        // plays it with the US ones (disc_controls 0), On with its own. Its reset gives the disc's back.
-        if (opt::settingRow("jp_controls_us", "disc_controls")) {
+    // Control scheme: the running release's setting. The other release's does nothing here (system/pad.c regionalSwap).
+    const char* otherRelease = gameTextOtherRegion();
+    if (otherRelease != nullptr && strcmp(otherRelease, "US") == 0) {
+        opt::specRow("us_controls_jp");
+    } else if (padDiscJapaneseControls() && (!opt::indexing() || opt::previewing() || opt::reading())) {
+        // A disc that comes with the Japanese buttons (pad.h padDiscJapaneseControls): the buttons in use. The US
+        // ones are disc_controls 0, its own 1; its reset gives the disc's back.
+        if (opt::settingRow("disc_controls")) {
             int count = 0;
-            const char* const* names = opt::namesOf("jp_controls_us", &count);
+            const char* const* names = opt::namesOf("disc_controls", &count);
             const int now = padJapaneseControls() ? 1 : 0;
-            const int chosen = opt::listChoice("##jp_controls_us", names, count, now);
+            const int chosen = opt::listChoice("##disc_controls", names, count, now);
             if (chosen >= 0 && chosen != now) {
                 padSetDiscControlsFollowed(chosen == 1);
                 if (chosen == 0) padSetRegionalControls(0, 0);
@@ -2384,16 +2677,16 @@ void controlsSection() {
     } else {
         opt::specRow("jp_controls_us");
     }
-    opt::specRow("us_controls_jp");
     opt::specRow("auto_run");
     if (row("Controller profile")) {
-        int profile = padProfilePort();
+        const int profile = padProfilePort();
         const char* preview = profile < 0 ? tr(padProfileName(profile)) : padProfileName(profile);
         ImGui::SetNextItemWidth(comboWidth(nullptr, 0, preview));
         if (skin::beginCombo("##profile", preview)) {
             if (skin::comboItem(tr("Default mapping"), profile < 0)) {
                 padSelectProfile(-1);
             }
+            if (profile < 0) ImGui::SetItemDefaultFocus();
             for (int p = 0; p < 2; p++) {
                 if (padProfileDevice(p) != 0) {
                     ImGui::PushID(p);
@@ -2402,6 +2695,7 @@ void controlsSection() {
                     if (skin::comboItem(label, profile == p)) {
                         padSelectProfile(p);
                     }
+                    if (profile == p) ImGui::SetItemDefaultFocus();
                     ImGui::PopID();
                 }
             }
@@ -2435,7 +2729,7 @@ void controlsSection() {
         int deadzone = padStickDeadzone();
         ImGui::BeginDisabled(!stick);
         ImGui::SetNextItemWidth(sliderWidth());
-        if (skin::sliderInt("##deadzone", &deadzone, 0, 95, "%d%%")) {
+        if (skin::sliderInt("##deadzone", &deadzone, 0, 95, "%d%%", 0, 5, true)) {
             padSetStickDeadzone(deadzone);
         }
         ImGui::EndDisabled();
@@ -2455,22 +2749,32 @@ void controlsSection() {
         SDL_Gamepad* pad = SDL_GetGamepadFromID(padProfileDevice(0));
         bool motors = rumblePadHasMotors(pad) != 0;
         int strength = rumbleStrength();
+        opt::leftAlign();
         ImGui::BeginDisabled(rumbleNow == RUMBLE_OFF);
-        float testW = ImGui::CalcTextSize(tr("Test")).x + ImGui::GetStyle().FramePadding.x * 2 +
-                      ImGui::GetStyle().ItemSpacing.x;
-        ImGui::SetNextItemWidth(sliderWidth(testW));
-        if (skin::sliderInt("##vibration_strength", &strength, 0, 100, "%d%%")) {
+        const float gap = ImGui::GetStyle().ItemSpacing.x;
+        const float testW = ceilf(ImGui::CalcTextSize(tr("Test")).x) + ImGui::GetStyle().FramePadding.x * 2.0f;
+        const float minSliderW = std::max(48.0f * scale(), ceilf(ImGui::CalcTextSize("100%").x) + 24.0f * scale());
+        float avail = ImGui::GetContentRegionAvail().x;
+        if (avail > 0.0f && (avail < minSliderW || testW > avail)) {
+            opt::fullWidth();
+            avail = ImGui::GetContentRegionAvail().x;
+        }
+        const bool beside = avail <= 0.0f || avail - gap - testW >= minSliderW;
+        ImGui::SetNextItemWidth(beside ? (avail > 0.0f ? avail - gap - testW : sliderWidth(testW + gap)) : avail);
+        if (skin::sliderInt("##vibration_strength", &strength, 0, 100, "%d%%", 0, 5, true)) {
             rumbleSetStrength(strength);
         }
         if (ImGui::IsItemDeactivatedAfterEdit()) {
             settingsSave();
         }
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!motors);
-        if (ImGui::Button(tr("Test"))) {
-            rumbleTest(pad);
+        if (beside) {
+            ImGui::SameLine(0.0f, gap);
+            ImGui::BeginDisabled(!motors);
+            if (opt::actionButton(tr("Test"), avail > 0.0f ? testW : 0.0f)) rumbleTest(pad);
+            ImGui::EndDisabled();
+        } else {
+            if (opt::actionRow({{tr("Test"), !motors}}) == 0) rumbleTest(pad);
         }
-        ImGui::EndDisabled();
         ImGui::EndDisabled();
         if (pad == NULL) {
             hint("No controller on pad 1. Vibration needs a controller with motors.");
@@ -2484,9 +2788,7 @@ void controlsSection() {
 
     opt::group(N_("Mouse"));
     opt::mainRow("mouse_game");
-    if (opt::specRow("menu_mouse")) {
-        hint("Use the mouse for menus, battle targets, camera rotation and the F1 menu.");
-    }
+    opt::specRow("menu_mouse");
     opt::specRow("menu_pointer");
     opt::specRow("mouse_game");
     bool mouse = mouseGameEnabled() != 0;
@@ -2497,7 +2799,7 @@ void controlsSection() {
 
     if (touchRowsWanted()) touchRows(); // (its own Touch pad group)
     opt::endPage();
-    if (!opt::indexing()) capturePopup();
+    if (!opt::rowsOnly()) capturePopup();
 }
 
 // ---- Camera -----------------------------------------------------------------------------------
@@ -2510,7 +2812,9 @@ void cameraSection() {
         opt::mainValue(tr(pcFreeCameraEnabled() ? N_("Free camera") : pcFirstPersonEnabled() ? N_("First-person look")
                                                                                              : N_("Off")),
                        "free_camera first_person_look");
-    if (opt::specRow("free_camera") && touchRowsWanted())
+    enhancedEngineRow(N_("The Original engine is running: Free camera works on the world map only, and the other "
+                         "settings of this page need the Enhanced engine."));
+    if (opt::specRow("free_camera") && engineThis() == ENGINE_ENHANCED && touchRowsWanted()) // (else no right stick: pad.c)
         hint("By touch: the touch pad's Buttons and sticks layout (Controls > Touch pad); its right stick is the camera's.");
     opt::specRow("free_camera_wall_transparency");
     if (opt::specRow("first_person_look") && touchRowsWanted())
@@ -2526,7 +2830,7 @@ void cameraSection() {
     if (opt::settingRow("camera_turn_speed", nullptr, true, turnHint)) {
         int turn = padCameraTurnSpeed();
         ImGui::SetNextItemWidth(sliderWidth());
-        if (skin::sliderInt("##camera_turn_speed", &turn, 25, 300, "%d%%")) padSetCameraTurnSpeed(turn);
+        if (skin::sliderInt("##camera_turn_speed", &turn, 25, 300, "%d%%", 0, 5, true)) padSetCameraTurnSpeed(turn);
         if (ImGui::IsItemDeactivatedAfterEdit()) settingsSave();
         hint(turnHint);
         overrideNote("camera_turn_speed");
@@ -2536,7 +2840,7 @@ void cameraSection() {
     if (opt::settingRow("camera_tilt_speed", nullptr, true, tiltHint)) {
         int tilt = padCameraTiltSpeed();
         ImGui::SetNextItemWidth(sliderWidth());
-        if (skin::sliderInt("##camera_tilt_speed", &tilt, 25, 300, "%d%%")) padSetCameraTiltSpeed(tilt);
+        if (skin::sliderInt("##camera_tilt_speed", &tilt, 25, 300, "%d%%", 0, 5, true)) padSetCameraTiltSpeed(tilt);
         if (ImGui::IsItemDeactivatedAfterEdit()) settingsSave();
         hint(tiltHint);
         overrideNote("camera_tilt_speed");
@@ -2544,7 +2848,7 @@ void cameraSection() {
     if (opt::settingRow("camera_stick_deadzone")) {
         int dead = padCameraDeadzone();
         ImGui::SetNextItemWidth(sliderWidth());
-        if (skin::sliderInt("##camera_stick_deadzone", &dead, 0, 60, "%d%%")) padSetCameraDeadzone(dead);
+        if (skin::sliderInt("##camera_stick_deadzone", &dead, 0, 60, "%d%%", 0, 5, true)) padSetCameraDeadzone(dead);
         if (ImGui::IsItemDeactivatedAfterEdit()) settingsSave();
         hint("How far the right stick must move before the camera does (the left stick's dead zone, under Controls, "
              "is the D-pad's). Default: 20%%.");
@@ -2573,44 +2877,64 @@ void hotkeysSection() {
     snprintf(helpKeys, sizeof(helpKeys), "%s%sH", select != NULL ? select : "", select != NULL ? "/" : "");
     snprintf(resetKeys, sizeof(resetKeys), "%s%s%s", start != NULL ? start : "", start != NULL ? "/" : "",
              tr(NC_("key", "Delete")));
-    auto drawHotkeyTable = [](const char* id, const char* const rows[][2], int count) {
+    auto drawHotkeyTable = [](const char* id, const std::vector<std::pair<const char*, const char*>>& rows) {
         if (ImGui::BeginTable(id, 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-            for (int i = 0; i < count; i++) {
+            for (const auto& [keys, what] : rows) {
                 ImGui::TableNextRow(0, ROW * scale());
                 ImGui::TableSetColumnIndex(0);
-                wrappedText("%s", tr(rows[i][0])); // (wrapped: a narrow pane cuts nothing)
+                wrappedText("%s", keys); // (wrapped: a narrow pane cuts nothing)
                 ImGui::TableSetColumnIndex(1);
-                wrappedText("%s", tr(rows[i][1]));
+                wrappedText("%s", tr(what));
             }
             ImGui::EndTable();
         }
     };
     opt::group(N_("This menu"));
     if (row("Menu controls", nullptr, opt::SIMPLE)) {
-        const char* const menuKeys[][2] = {
-            {"F1", N_("this menu (the game pauses)")},
-            {N_("Guide / both stick clicks"), N_("this menu")},
-            {backKeys, N_("back; from the list, leave this menu")},
+        const std::vector<std::pair<const char*, const char*>> menuKeys = {
+            {tr("F1; Guide or both stick clicks"), N_("open or close this menu (the game pauses)")},
+            {backKeys, N_("back one level; from the list of sections, close this menu (Start does that too, only there)")},
             {chooseKeys, N_("choose")},
-            {N_("← at an option's start"), N_("back to the section list")},
+            {tr("Left and Right"), N_("move a slider")},
             {"L1/R1", N_("the previous and next section")},
-            {helpKeys, N_("the whole description of what the cursor is on")},
-            {resetKeys, N_("reset the setting the cursor is on (purple: changed)")},
-            {start != NULL ? start : trc("pad", "Start"), N_("from the section list, leave this menu")},
+            {"L2/R2, Ctrl+Up/Down", N_("the previous and next category")},
+            {"PageUp/PageDown", N_("a page up or down")},
+            {resetKeys, N_("put the setting the cursor is on back to its default (purple: changed)")},
+            {helpKeys, N_("the whole description of what the cursor is on, as a page")},
             {"Ctrl+F", N_("search the settings")},
         };
-        drawHotkeyTable("menu_hotkeys", menuKeys, IM_COUNTOF(menuKeys));
+        drawHotkeyTable("menu_hotkeys", menuKeys);
         hint("The keys and buttons that navigate this menu.");
     }
     opt::group(N_("In the game"));
     if (row("Shortcuts", nullptr, opt::SIMPLE)) {
-        const char* const gameKeys[][2] = {
+        const HotkeyLabel shaderNext = hotkeyLabel(parseHotkey(settingsGet("present_shader_next_key"), "Shift+F5"));
+        const HotkeyLabel shaderPrev = hotkeyLabel(parseHotkey(settingsGet("present_shader_prev_key"), "Ctrl+F5"));
+        const HotkeyLabel overlayKey = hotkeyLabel(parseHotkey(settingsGet("perf_overlay_key"), "F10"));
+        const HotkeyLabel logKey = hotkeyLabel(parseHotkey(settingsGet("perf_log_key"), "Shift+F10"));
+        const HotkeyLabel abKey = hotkeyLabel(parseHotkey(settingsGet("replacements_ab_key"), "F12"));
+        const HotkeyLabel speedKey = hotkeyLabel(parseHotkey(settingsGet("speed_key"), "Space"));
+        const Hotkey battleSpeedHk = parseHotkey(settingsGet("battle_speed_key"), "Tab");
+        const Hotkey fieldSpeedHk = parseHotkey(settingsGet("field_speed_key"), "Tab");
+        char shaderKeys[280], battleSpeedKeys[160], fieldSpeedKeys[160], camKeys[128];
+        snprintf(shaderKeys, sizeof shaderKeys, "%s, %s", shaderNext.text, shaderPrev.text);
+        if (battleSpeedHk.key != SDL_SCANCODE_UNKNOWN)
+            snprintf(battleSpeedKeys, sizeof battleSpeedKeys, "%s, Select+R2", hotkeyLabel(battleSpeedHk).text);
+        else
+            snprintf(battleSpeedKeys, sizeof battleSpeedKeys, "Select+R2");
+        if (fieldSpeedHk.key != SDL_SCANCODE_UNKNOWN)
+            snprintf(fieldSpeedKeys, sizeof fieldSpeedKeys, "%s, Select+R2", hotkeyLabel(fieldSpeedHk).text);
+        else
+            snprintf(fieldSpeedKeys, sizeof fieldSpeedKeys, "Select+R2");
+        snprintf(camKeys, sizeof camKeys, "J/L, I/K, U/O, %s", trc("key", "Home"));
+        std::vector<std::pair<const char*, const char*>> gameKeys = {
             {"F2", N_("swap discs (when the game asks for one)")},
+            {"Shift+F2", N_("save a diagnostic ZIP: your system and settings, without logs")},
             {"F3", N_("aspect: 4:3 TV, 4:3 fill, 1:1, 16:9, 16:10, 21:9, 32:9")},
             {"F4", N_("scale: fit, integer, stretch")},
             {"Shift+F4", N_("resolution: exact 1x, or back to the upscaled choice (auto at first)")},
             {"F5", N_("filter: nearest, linear, sharp, bicubic, xbr")},
-            {"Shift+F5, Ctrl+F5", N_("the next and the previous shader preset in the shader folder (present_shader_next_key, present_shader_prev_key)")},
+            {shaderKeys, N_("the next and the previous shader preset in the shader folder")},
             {"F6", N_("wide fill: bars, zoom, blur")},
             {"F7", N_("save a state to the selected slot")},
             {"Shift+F7", N_("undo the last save over a slot")},
@@ -2619,16 +2943,28 @@ void hotkeysSection() {
             {"F9, Shift+F9", N_("the next and the previous save state slot")},
             {"Select+R1, Select+L1", N_("save a state to the selected slot, and load it (Save states > Save state buttons on)")},
             {"R, Select+L2", N_("held: rewind (Save states > Rewind on)")},
-            {"F10", N_("performance overlay (perf_overlay_key)")},
-            {"Shift+F10", N_("start or stop the performance log (perf_log_key)")},
-            {"F12", N_("replacements A/B: the original art shown in place (replacements_ab_key)")},
-            {"F11, Alt+Enter", "fullscreen"},
+            {overlayKey.text, N_("performance overlay")},
+            {logKey.text, N_("start or stop the performance log")},
+            {abKey.text, N_("replacements A/B: the original art shown in place")},
+            {"F11, Alt+Enter", N_("fullscreen")},
             {"Start+Select+L1+R1", N_("the game's own soft reset")},
-            {"Tab, Select+R2", N_("in a battle: battle speed 1x, 2x, 4x (Gameplay > Battle speed on)")},
-            {"Tab, Select+R2", N_("on the field and the world map: field speed 1x, 2x, 4x (Gameplay > Field speed on)")},
+            {speedKey.text, N_("toggle Battle speed and Field speed together")},
+            {battleSpeedKeys, N_("in a battle: battle speed 1x, 2x, 4x (Gameplay > Battle speed on)")},
+            {fieldSpeedKeys, N_("on the field and the world map: field speed 1x, 2x, 4x (Gameplay > Field speed on)")},
             {"H, Select+Square", N_("the dialogue backlog: the text shown so far (Language & text > Dialogue backlog on)")},
         };
-        drawHotkeyTable("game_hotkeys", gameKeys, IM_COUNTOF(gameKeys));
+        if (engineThis() == ENGINE_ENHANCED) {
+            gameKeys.push_back({"V, L2+L3", N_("first-person look (Camera > View > First-person look on)")});
+            gameKeys.push_back(
+                {camKeys, N_("free camera: turn, tilt, zoom and return to the game's view (Camera > View > Free camera on)")});
+        }
+        drawHotkeyTable("game_hotkeys", gameKeys);
+        ImGui::Dummy(ImVec2(0, 4 * scale()));
+        ImGui::PushStyleColor(ImGuiCol_Text, skin::textHint);
+        wrappedText(tr("Some of these keys can be changed in settings.ini: %s."),
+                    "speed_key, battle_speed_key, field_speed_key, present_shader_next_key, present_shader_prev_key, "
+                    "perf_overlay_key, perf_log_key, replacements_ab_key");
+        ImGui::PopStyleColor();
         hint("Hotkeys and button chords that work while the game runs.");
     }
     opt::endPage();
@@ -2651,8 +2987,14 @@ int exportSlot;
 char exportName[CARD_NAME_MAX + 1], exportImage[1024];
 Message cardMsg;
 Message imageMsg; // the Image row's own, drawn in it: Search can show that row alone
-char replaceFrom[1024]; // an import waiting for "replace?"
-bool replaceAsk;        // ... its popup is still to be opened (outside the table)
+using SaveBytes = std::unique_ptr<uint8_t, decltype(&free)>;
+struct {
+    int slot;
+    std::string path;
+    SaveBytes bytes{nullptr, free};
+    size_t size;
+    bool ask; // open the popup outside the table
+} pendingImport;
 CardBackup backups[CARD_BACKUPS];
 int backupCount, backupPick = -1, backupSlot = -1;
 char backupImage[1024], restoreName[32], restoreImage[1024];
@@ -2670,17 +3012,30 @@ void importSave(int slot, const char* path, bool replace) {
         return;
     }
 #endif
+    // The rollback copy also identifies the card while Replace is open.
     static Card previous;
     char msg[1200];
     if (cardBusy(slot)) {
         cardMsg.set(true, "The game is using this card; try again in a moment.");
         return;
     }
-    previous = cards[slot];
-    int r = cardImportSave(cards[slot].data, path, replace, msg, sizeof(msg));
+    Card& card = cards[slot];
+    size_t size;
+    SaveBytes bytes(cardReadSaveFile(path, &size), free);
+    if (replace) {
+        const bool sameCard = card.present && strcmp(card.path, previous.path) == 0 &&
+                              memcmp(card.data, previous.data, CARD_SIZE) == 0;
+        const bool sameFile = bytes && pendingImport.bytes && size == pendingImport.size &&
+                              memcmp(bytes.get(), pendingImport.bytes.get(), size) == 0;
+        if (!sameCard || !sameFile) {
+            cardMsg.set(true, "Nothing imported");
+            return;
+        }
+    }
+    previous = card;
+    const int r = cardImportSaveBytes(card.data, path, bytes.get(), size, replace, msg, sizeof(msg));
     if (r < 0) {
-        snprintf(replaceFrom, sizeof(replaceFrom), "%s", path);
-        replaceAsk = true;
+        pendingImport = {slot, path, std::move(bytes), size, true};
         cardMsg.text[0] = '\0';
         return;
     }
@@ -2722,6 +3077,7 @@ void cardsSection() {
     cardImagesInit(); // read by now unless the game has not reached its card code yet
     static const char* const slots[] = {"Slot 1", "Slot 2"};
     opt::group(N_("Memory cards"));
+    opt::setPathCols(opt::pathCols(N_("Browse..."), {N_("Insert"), N_("Import")}));
     if (row("Card in")) {
         int s = choice("slot", slots, 2, cardSlot);
         if (s != cardSlot) {
@@ -2729,7 +3085,7 @@ void cardsSection() {
             opt::invalidateSearchIndex(); // Image keeps its label but now names the other slot's key.
             cardMsg.text[0] = imageMsg.text[0] = '\0';
         }
-        hint("The memory card slot the rows below show.");
+        hint("The memory card slot this page shows.");
     }
     if (cardMsg.text[0] != '\0') imageMsg.text[0] = '\0'; // set after it (insertImage): one result is shown at a time
     Card* c = &cards[cardSlot];
@@ -2738,6 +3094,7 @@ void cardsSection() {
     char msg[1200];
 
     if (opt::settingRow(cardSlot == 0 ? "card1" : "card2")) {
+    opt::stackIfTooWide({tr("Browse..."), tr("Insert"), tr("Default image"), tr("No card")});
     pathText(c->present ? c->path : NULL, "No card in this slot");
     if (imagePath[cardSlot][0] == '\0' && c->present) {
         snprintf(imagePath[cardSlot], sizeof(imagePath[cardSlot]), "%s", c->path);
@@ -2753,11 +3110,10 @@ void cardsSection() {
                   "Insert")) {
         insertImage(cardSlot, imagePath[cardSlot]);
     }
-    if (ImGui::Button(tr("Default image")) && insertImage(cardSlot, "")) {
+    const int cardAction = opt::actionRow({{tr("Default image")}, {tr("No card")}});
+    if (cardAction == 0 && insertImage(cardSlot, "")) {
         snprintf(imagePath[cardSlot], sizeof(imagePath[cardSlot]), "%s", cards[cardSlot].path);
-    }
-    sameLineFor("No card");
-    if (ImGui::Button(tr("No card"))) {
+    } else if (cardAction == 1) {
         cardMsg.text[0] = '\0'; // as insertImage
         if (cardSetSlot(cardSlot, "none", msg, sizeof(msg))) {
             imageMsg.set(false, "Slot %d is empty", cardSlot + 1);
@@ -2774,6 +3130,7 @@ void cardsSection() {
 
     const bool backupsShown = row("Backups");
     if (backupsShown) {
+    opt::stackIfTooWide({tr("Restore selected backup"), tr("Refresh backups")});
     if (backupSlot != cardSlot || strcmp(backupImage, c->path) != 0) {
         backupSlot = cardSlot;
         snprintf(backupImage, sizeof(backupImage), "%s", c->path);
@@ -2783,7 +3140,10 @@ void cardsSection() {
     if (backupCount < 0) {
         warning("Cannot read this card's backup history.");
     } else if (backupCount == 0) {
-        ImGui::TextDisabled(tr("No previous versions yet"));
+        opt::leftAlign();
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        wrappedText("%s", tr("No previous versions yet"));
+        ImGui::PopStyleColor();
     } else if (ImGui::BeginTable("backups", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("Version", ImGuiTableColumnFlags_WidthFixed, 76 * scale());
         ImGui::TableSetupColumn("Saved");
@@ -2810,16 +3170,14 @@ void cardsSection() {
         ImGui::EndTable();
     }
     markPagingRow();
-    ImGui::BeginDisabled(busy || !c->present || backupPick < 0);
-    if (ImGui::Button(tr("Restore selected backup"))) {
+    const int backupAction = opt::actionRow({{tr("Restore selected backup"), busy || !c->present || backupPick < 0},
+                                             {tr("Refresh backups")}});
+    if (backupAction == 0) {
         restoreSlot = cardSlot;
         snprintf(restoreName, sizeof(restoreName), "%s", backups[backupPick].name);
         snprintf(restoreImage, sizeof(restoreImage), "%s", c->path);
         restoreAsk = true;
-    }
-    ImGui::EndDisabled();
-    sameLineFor("Refresh backups");
-    if (ImGui::Button(tr("Refresh backups"))) {
+    } else if (backupAction == 1) {
         backupSlot = -1;
     }
     hint("Keeps the last ten previous card versions beside its image. Restore replaces the whole card and keeps "
@@ -2838,12 +3196,14 @@ void cardsSection() {
     }
     if (row("Saves")) {
     if (n == -2) {
-        ImGui::TextDisabled("-");
+        opt::plainValue("-", true);
     } else if (n < 0) {
-        ImGui::TextDisabled(tr("Not formatted (the game formats it when it saves)"));
+        opt::plainValue(tr("Not formatted (the game formats it when it saves)"), true);
     } else {
-        ImGui::Text(tr("%d save%s, %d free block%s"), n, n == 1 ? "" : "s", cardFreeBlocks(c->data),
-                    cardFreeBlocks(c->data) == 1 ? "" : "s");
+        char summary[128];
+        snprintf(summary, sizeof summary, tr("%d save%s, %d free block%s"), n, n == 1 ? "" : "s", cardFreeBlocks(c->data),
+                 cardFreeBlocks(c->data) == 1 ? "" : "s");
+        opt::plainValue(summary);
         if (n > 0 && ImGui::BeginTable("saves", 3,
                                        ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
                                            ImGuiTableFlags_SizingStretchProp)) {
@@ -2874,40 +3234,39 @@ void cardsSection() {
             ImGui::EndTable();
         }
     }
-    hint("The saves on this card: choose one to export it below.");
+    hint("The saves on this card: choose one to export it under Single save.");
     } // Saves
 
     const bool singleSaveShown = row("Single save");
     if (singleSaveShown) {
+    opt::stackIfTooWide({tr("Browse..."), tr("Import"), tr("Export to this file"), tr("Export to...")});
     ImGui::BeginDisabled(busy || !c->present || n < 0);
     // The field's own button imports from it; Export writes to it (or asks for a file).
     if (pathField("mcs", savePath, sizeof(savePath), 20, false, importFilters, IM_COUNTOF(importFilters), "Import",
-                  false)) {
+                  false) && !pendingImport.bytes) { // a late picker answer cannot change an open question
         importSave(cardSlot, savePath, false);
     }
     const bool chosen = pick[0] != '\0';
-    ImGui::BeginDisabled(!chosen);
-    if (ImGui::Button(tr("Export to this file")) && chosen) {
+    const int saveAction = opt::actionRow({{tr("Export to this file"), !chosen}, {tr("Export to..."), !chosen}});
+    if (saveAction == 0 && chosen) {
         exportSave(cardSlot, pick);
-    }
-    sameLineFor("Export to...");
-    if (ImGui::Button(tr("Export to...")) && chosen &&
-        browse(21, true, saveFilters, saveFilterCount, savePath[0] != '\0' ? savePath : NULL)) {
+    } else if (saveAction == 1 && chosen &&
+               browse(21, true, saveFilters, saveFilterCount, savePath[0] != '\0' ? savePath : NULL)) {
         // (Its answer may be there already: it is taken below, after this.)
         exportSlot = cardSlot;
         snprintf(exportName, sizeof(exportName), "%s", pick);
         snprintf(exportImage, sizeof(exportImage), "%s", c->path);
     }
     ImGui::EndDisabled();
-    ImGui::EndDisabled();
     dialogFailureLine(21);
-    hint("Choose a save above to export it as an .mcs file; Import puts an .mcs save from the file on this card.");
+    hint("Choose a save under Saves to export it as an .mcs file; Import puts an .mcs save from the file on this card.");
     if (busy) {
         warning("The game is using this card right now: go back to the game and try again in a moment.");
     }
     } // Single save
     if (opt::indexing()) return;
     if (backupsShown || singleSaveShown) cardMsg.draw();
+    if (opt::rowsOnly()) return;
 
     // An export chosen in the desktop's dialog (its answer may come later): the save it was asked for,
     // whatever the menu shows by now.
@@ -2933,8 +3292,8 @@ void cardsSection() {
         if (unavailable) {
             warning("The card changed or is in use. Cancel and select its backup again.");
         }
-        ImGui::BeginDisabled(unavailable);
-        if (ImGui::Button(tr("Restore whole card"))) {
+        const int pick = dialogButtons({{tr("Restore whole card"), unavailable}, {tr("Cancel")}});
+        if (pick == 0) {
             int ok = cardRestoreBackup(restoreSlot, restoreName, msg, sizeof(msg));
             cardMsg.set(!ok, "%s", msg);
             if (ok) {
@@ -2942,38 +3301,62 @@ void cardsSection() {
                 backupSlot = -1;
             }
             ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndDisabled();
-        sameLineFor("Cancel");
-        if (ImGui::Button(tr("Cancel"))) {
+        } else if (pick == 1 || dialogCancelPressed()) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
     }
 
-    if (replaceAsk) {
+    if (pendingImport.ask) {
         ImGui::OpenPopup("Replace");
-        replaceAsk = false;
+        pendingImport.ask = false;
     }
     if (beginModal("Replace")) {
         wrappedText(tr("A save of that name is on the card in slot %d already. Replace it with the one in the file?"),
-                           cardSlot + 1);
-        if (ImGui::Button(tr("Replace"))) {
-            importSave(cardSlot, replaceFrom, true);
-            ImGui::CloseCurrentPopup();
-        }
-        sameLineFor("Keep the one on the card");
-        if (ImGui::Button(tr("Keep the one on the card"))) {
-            cardMsg.set(false, "Nothing imported");
+                    pendingImport.slot + 1);
+        const int pick = dialogButtons({{tr("Replace")}, {tr("Keep the one on the card")}});
+        if (pick >= 0 || dialogCancelPressed()) {
+            if (pick == 0) {
+                importSave(pendingImport.slot, pendingImport.path.c_str(), true);
+            } else {
+                cardMsg.set(false, "Nothing imported");
+            }
+            pendingImport = {};
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
     }
 }
 
+void saveFolderRow() {
+    if (opt::plain()) ImGui::Dummy(ImVec2(0, 6 * scale())); // apart from the card's own rows
+    if (row("Save folder", nullptr, opt::SIMPLE)) {
+        char* folder = userFolder(); // (settings.h: XG_DATA_DIR, a portable copy's, or the usual one)
+#ifndef __ANDROID__
+        if (folder != nullptr) opt::stackIfTooWide({tr("Open the folder")});
+#endif
+        pathText(folder, "None: nothing is kept");
+#ifndef __ANDROID__ // the app's own folder: no file manager opens it
+        if (folder != nullptr && opt::actionRow({{tr("Open the folder")}}) == 0) openFolder(folder);
+#endif
+        SDL_free(folder);
+        char why[2600];
+        if (userFolderMode(why, sizeof why) == USER_FOLDER_PORTABLE_FAILED) {
+            ImGui::PushStyleColor(ImGuiCol_Text, skin::textError);
+            wrappedText(tr("portable.txt is beside the game, but its folder cannot be used: %s"), why);
+            ImGui::PopStyleColor();
+        }
+#ifndef __ANDROID__
+        hint("Settings, memory cards, save states and caches. A file named portable.txt beside the game keeps them "
+             "in a userdata folder there instead, for a portable copy.");
+#endif
+    }
+}
+
 void cardsPageSection() {
     opt::beginPage("cards", CARDS);
     cardsSection();
+    saveFolderRow();
 #ifdef __ANDROID__
     androidBackupRows();
 #endif
@@ -2982,55 +3365,34 @@ void cardsPageSection() {
 
 void statesPageSection() {
     opt::beginPage("states", STATES);
-    statesSection(); // states.cpp: the Save states group and its Advanced group
+    statesSection(); // states.cpp: the Save states group and the Rewind group
     opt::endPage();
 }
 
 // ---- Gameplay -----------------------------------------------------------------------------------
 
-// A 60 Hz mode's row: the Enhanced engine's switch, or why it is not here (about, original: N_() text).
-void hz60Row(const char* key, int (*get)(void), void (*set)(int), const char* about, const char* original) {
-    if (!opt::settingRow(key)) return;
-    if (engineThis() == ENGINE_ENHANCED) {
-        int on = get() != 0 ? 1 : 0;
-        int chosen = opt::valueChoice(key, on);
-        if (chosen != on) set(chosen);
-        hint("%s", tr(about));
-        overrideNote(key);
-    } else {
-        ImGui::TextDisabled("%s", tr("Enhanced engine only (System > Engine)."));
-        hint("%s", tr(original));
-    }
-}
-
 void gameplaySection() {
     opt::beginPage("gameplay", GAMEPLAY);
     opt::categories(); // its groups listed, one opened at a time
     opt::group(N_("Speed"), opt::NO_MAIN);
-    opt::specRow("speedup");
     opt::specRow("battle_speed");
     opt::specRow("field_speed");
+    opt::specRow("speedup");
     opt::specRow("speedup_transitions");
-    opt::specRow("ps1_frame_rate");
+    if (engineThis() == ENGINE_ORIGINAL) opt::specRow("ps1_frame_rate");
+    else opt::noChoiceRow("ps1_frame_rate", N_("Original engine only"));
     // ---- every 60 Hz mode, and the motion between pictures
     opt::group(N_("60 Hz & motion"));
-    if (engineThis() != ENGINE_ENHANCED) opt::mainValue(tr("Enhanced engine only (System > Engine)."), "field60"); // (hz60Row's)
-    hz60Row("field60", pcGameplayField60, pcGameplaySetField60,
-            N_("Fields run their logic every vblank: input every vblank, the player, sprites and camera moving every "
-               "frame at their authored speed, scripts, dialogue, random encounters and effects at their authored "
-               "cadence. Fields authored at 20 or 15 frames per second keep that. Takes effect at once."),
-            N_("The Original engine runs fields as the PlayStation did, at 30 frames per second."));
-    opt::specRow("field60slow", engineThis() == ENGINE_ENHANCED && !pcGameplayField60());
-    hz60Row("worldmap60", pcGameplayWorldmap60, pcGameplaySetWorldmap60,
-            N_("The world map draws every vblank: the party, vehicles, camera, clouds and dust move every frame, "
-               "and the game itself (input, random encounters, the rest) runs at its authored cadence, exactly as "
-               "on the PlayStation. Story scenes on the world map keep 30 frames per second. Takes effect at once."),
-            N_("The Original engine runs the world map as the PlayStation did, at 30 frames per second."));
-    hz60Row("battle60", pcGameplayBattle60, pcGameplaySetBattle60,
-            N_("Battles move every vblank: the Gears' animation, which the game steps every other frame, and what "
-               "follows it, while the battle itself (turns, damage, random rolls) runs exactly as on the PlayStation. "
-               "Takes effect at once."),
-            N_("The Original engine runs battles as the PlayStation did."));
+    const bool enhanced = engineThis() == ENGINE_ENHANCED;
+    if (!enhanced) opt::mainValue(tr("Enhanced engine only"), "field60");
+    if (enhanced) opt::specRow("field60");
+    else opt::noChoiceRow("field60", N_("Enhanced engine only"));
+    if (enhanced) opt::specRow("field60slow", !pcGameplayField60());
+    else opt::noChoiceRow("field60slow", N_("Enhanced engine only"));
+    if (enhanced) opt::specRow("worldmap60");
+    else opt::noChoiceRow("worldmap60", N_("Enhanced engine only"));
+    if (enhanced) opt::specRow("battle60");
+    else opt::noChoiceRow("battle60", N_("Enhanced engine only"));
     if (opt::specRow("interpolation", !speedupEnabled()) && interpolationSetting() && interpolationStandsAside())
         hint("Standing aside: the 60 Hz fields and world map already draw every vblank, so at 60 Hz or the native rate the game's own pictures are shown, with no added delay. Higher motion display rates still add pictures between.");
     if (opt::specRow("interpolation_hz", !interpolationSetting())) {
@@ -3065,24 +3427,78 @@ void gameplaySection() {
 void battlesSection() {
     opt::beginPage("battles", BATTLES);
     opt::categories(); // its groups listed, one opened at a time
-    opt::group(N_("Battles"));
+    opt::group(N_("Difficulty"));
     opt::specRow("difficulty");
     opt::specRow("battle_retry");
-    opt::specRow("enemy_info");
+    for (int stat = 0; stat < GAMEPLAY_ENEMY_STAT_COUNT; stat++) {
+        if (!opt::settingRow(pcGameplayEnemyKey(stat))) continue;
+        ImGui::PushID(stat);
+        int percent = pcGameplayEnemyMultiplier(stat);
+        ImGui::SetNextItemWidth(sliderWidth());
+        if (skin::sliderInt("##enemy_stat", &percent, 25, 400, "%d%%", ImGuiSliderFlags_AlwaysClamp, 10, true)) {
+            pcGameplaySetEnemyMultiplier(stat, percent);
+        }
+        overrideNote(pcGameplayEnemyKey(stat));
+        ImGui::PopID();
+        hint("Multipliers apply on top of Normal or Hard, in character and Gear battles. Stats stop at their native "
+             "limits; agility stops at 16. Normal with every multiplier at 100%% keeps the original balance.");
+    }
+    if (row("Reset difficulty")) {
+        if (opt::actionRow({{tr("Reset difficulty")}}) == 0) {
+            pcGameplaySetHardMode(0);
+            for (int stat = 0; stat < GAMEPLAY_ENEMY_STAT_COUNT; stat++) pcGameplaySetEnemyMultiplier(stat, 100);
+        }
+        hint("Normal, and every enemy multiplier at 100%%.");
+    }
+
+    opt::group(N_("Encounters and rewards"), opt::NO_MAIN);
     if (opt::settingRow("encounter_rate")) {
         int rate = pcGameplayEncounterRate();
         ImGui::SetNextItemWidth(sliderWidth());
-        if (skin::sliderInt("##encounter_rate", &rate, 0, 400, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
+        if (skin::sliderInt("##encounter_rate", &rate, 0, 400, "%d%%", ImGuiSliderFlags_AlwaysClamp, 10, true)) {
             pcGameplaySetEncounterRate(rate);
         }
         hint("Applies while walking in fields and on the world map. 0%% turns random encounters off; 100%% is the "
              "original rate. Story battles still occur.");
         overrideNote("encounter_rate");
     }
+    static const char* const rewardHints[GAMEPLAY_REWARD_COUNT] = {
+        N_("How much EXP random battles give: 100% is the original, 200% double, 0% none."),
+        N_("How much gold random battles give: 100% is the original, 200% double, 0% none."),
+        N_("How much EXP bosses, story battles and enemies you walk into give: 100% is the original, 0% none."),
+        N_("How much gold bosses, story battles and enemies you walk into give: 100% is the original, 0% none."),
+    };
+    for (int reward = 0; reward < GAMEPLAY_REWARD_COUNT; reward++) {
+        if (!opt::settingRow(pcGameplayRewardKey(reward))) continue;
+        ImGui::PushID(100 + reward);
+        int percent = pcGameplayRewardMultiplier(reward);
+        ImGui::SetNextItemWidth(sliderWidth());
+        if (skin::sliderInt("##reward", &percent, 0, 1000, "%d%%", ImGuiSliderFlags_AlwaysClamp, 25, true)) {
+            pcGameplaySetRewardMultiplier(reward, percent);
+        }
+        overrideNote(pcGameplayRewardKey(reward));
+        ImGui::PopID();
+        hint("%s", tr(rewardHints[reward]));
+        if (reward == GAMEPLAY_REWARD_EXP || reward == GAMEPLAY_REWARD_GOLD) {
+            hint("With fewer encounters raise it to keep up: 200%% with 50%% encounters, 400%% with 25%%.");
+        }
+        if (reward == GAMEPLAY_REWARD_EXP || reward == GAMEPLAY_REWARD_SCRIPTED_EXP) {
+            hint("EXP includes ether EXP and reserve characters.");
+        }
+    }
+    if (row("Reset rewards")) {
+        if (opt::actionRow({{tr("Reset rewards")}}) == 0) {
+            for (int reward = 0; reward < GAMEPLAY_REWARD_COUNT; reward++) pcGameplaySetRewardMultiplier(reward, 100);
+        }
+        hint("Every reward multiplier at 100%%.");
+    }
+
+    opt::group(N_("In battle"), opt::NO_MAIN);
+    opt::specRow("enemy_info");
     if (opt::settingRow("deathblow_learning")) {
         int practice = pcGameplayDeathblowLearning();
         ImGui::SetNextItemWidth(sliderWidth());
-        if (skin::sliderInt("##deathblow_learning", &practice, 0, 1000, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
+        if (skin::sliderInt("##deathblow_learning", &practice, 0, 1000, "%d%%", ImGuiSliderFlags_AlwaysClamp, 25, true)) {
             pcGameplaySetDeathblowLearning(practice);
         }
         hint("Practice each normal attack gives toward new deathblows. 100%% is original; 0%% adds none. "
@@ -3092,57 +3508,11 @@ void battlesSection() {
     opt::specRow("uninterrupted_combos");
     opt::specRow("disable_battle_flashes");
 
-    opt::group(N_("More battles"));
-    opt::group(N_("Enemy stats"), opt::NO_MAIN);
-    for (int stat = 0; stat < GAMEPLAY_ENEMY_STAT_COUNT; stat++) {
-        if (!opt::settingRow(pcGameplayEnemyKey(stat))) continue;
-        ImGui::PushID(stat);
-        int percent = pcGameplayEnemyMultiplier(stat);
-        ImGui::SetNextItemWidth(sliderWidth());
-        if (skin::sliderInt("##enemy_stat", &percent, 25, 400, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
-            pcGameplaySetEnemyMultiplier(stat, percent);
-        }
-        overrideNote(pcGameplayEnemyKey(stat));
-        ImGui::PopID();
-        hint("Multipliers apply on top of Normal or Hard, in character and Gear battles. Stats stop at their native "
-             "limits; agility stops at 16. Normal with every multiplier at 100%% keeps the original balance.");
-    }
-    if (row("Reset difficulty")) {
-        if (ImGui::Button(tr("Reset difficulty"))) {
-            pcGameplaySetHardMode(0);
-            for (int stat = 0; stat < GAMEPLAY_ENEMY_STAT_COUNT; stat++) pcGameplaySetEnemyMultiplier(stat, 100);
-        }
-        hint("Normal, and every enemy multiplier at 100%%.");
-    }
-
-    opt::group(N_("Rewards"), opt::NO_MAIN);
-    for (int reward = 0; reward < GAMEPLAY_REWARD_COUNT; reward++) {
-        if (!opt::settingRow(pcGameplayRewardKey(reward))) continue;
-        ImGui::PushID(100 + reward);
-        int percent = pcGameplayRewardMultiplier(reward);
-        ImGui::SetNextItemWidth(sliderWidth());
-        if (skin::sliderInt("##reward", &percent, 0, 1000, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
-            pcGameplaySetRewardMultiplier(reward, percent);
-        }
-        overrideNote(pcGameplayRewardKey(reward));
-        ImGui::PopID();
-        hint("Random battles are the ones the encounter rate controls, while walking in fields and on the world map. "
-             "Scripted battles are every other fight: bosses, story battles and enemies you walk into. 100%% is "
-             "original, 0%% gives none. EXP includes ether EXP and reserve characters. To make up for fewer "
-             "encounters, raise the random-battle rewards: try 200%% with 50%% encounters, or 400%% with 25%%.");
-    }
-    if (row("Reset rewards")) {
-        if (ImGui::Button(tr("Reset rewards"))) {
-            for (int reward = 0; reward < GAMEPLAY_REWARD_COUNT; reward++) pcGameplaySetRewardMultiplier(reward, 100);
-        }
-        hint("Every reward multiplier at 100%%.");
-    }
-
     opt::group(N_("Cheats"));
     opt::mainValue(tr("Off")); // (each is, unless some changed)
     for (int cheat = 0; cheat < PC_CHEAT_COUNT; cheat++) opt::specRow(pcGameplayCheatKey(cheat));
     if (row("Turn cheats off", nullptr, opt::SIMPLE)) {
-        if (ImGui::Button(tr("Turn cheats off"))) {
+        if (opt::actionRow({{tr("Turn cheats off")}}) == 0) {
             for (int cheat = 0; cheat < PC_CHEAT_COUNT; cheat++) pcGameplaySetCheat(cheat, 0);
         }
         hint("Cheats apply to the party in battle, and never in a versus match. Online, both players use the host's.");
@@ -3183,19 +3553,21 @@ void languageSection() {
         opt::mainValue(interfaceLanguageWords(words, sizeof words));
     }
     interfaceLanguageRow();
-    translationReloadRow();
-    gameTextRows(); // gametext.cpp: Game text language, plus collapsed Individual text settings & Translation sources
-    nameRows();     // gametext.cpp: Names (the original English release's or a fan retranslation's spellings)
+    gameTextLanguageRow(); // gametext.cpp
 
-    opt::group(N_("Text"));
+    opt::group(N_("Subtitles"));
+    if (opt::previewing()) opt::mainValue(subtitlesInUse(), "cutscene_subtitles");
+    subtitleRows();
+
+    opt::group(N_("Text speed and backlog"));
     opt::specRow("text_speed");
     opt::specRow("text_hold_fast");
     opt::specRow("text_auto_advance");
     opt::specRow("dialogue_backlog");
 
-    opt::group(N_("Subtitles"));
-    if (opt::previewing()) opt::mainValue(subtitlesInUse(), "cutscene_subtitles");
-    subtitleRows();
+    gameTextRows();         // gametext.cpp: Individual text settings and Translation sources
+    translationReloadRow(); // (the last of Translation sources)
+    nameRows();             // gametext.cpp: party names and names in the script
     opt::endPage();
 }
 
@@ -3207,15 +3579,16 @@ void languageSection() {
 // the setting names at start (engine.c enginePass). A choice other than the
 // running engine takes effect at the next launch, or now from the settings
 // menu (the game ends and this same file starts again as the chosen engine,
-// XG_ENGINE_PICK). A build of one engine alone starts the other engine's
-// executable (xenogears or xenogears-enhanced) found beside it instead.
-void engineRow(int* engine, bool live) {
-    if (!(live ? opt::settingRow("engine") : row("Engine", nullptr, opt::SIMPLE))) return;
+// XG_ENGINE_PICK; over a running game after a question, menu.h askEngineRestart).
+// A build of one engine alone starts the other engine's executable (xenogears
+// or xenogears-enhanced) found beside it instead.
+void engineRow(int* engine) {
+    if (!opt::settingRow("engine")) return;
     *engine = opt::valueChoice("engine", *engine);
-    hint("Original: the game exactly as the PlayStation ran it, validated frame for frame. Enhanced: the port's "
-         "own engine, which may change timing, pictures and loading on purpose. Saves on the memory cards are "
-         "shared; save states and rewinds belong to the engine that made them.");
-    if (!live) return;
+    hint("Original plays as the PlayStation did. Enhanced moves at 60 frames per second and adds the Effects page "
+         "and the free camera.");
+    hint("Enhanced may change timing, pictures and loading on purpose. Memory card saves are shared; save states "
+         "and rewinds belong to the engine that made them.");
     hint("Running: the %s engine.", tr(engineTitle(engineThis())));
     if (*engine != engineThis()) {
         const char* exe = engineExecutable(*engine);
@@ -3228,12 +3601,15 @@ void engineRow(int* engine, bool live) {
             warning("The %s engine's executable was not found beside this one (%s).", tr(engineTitle(*engine)),
                     *engine == ENGINE_ENHANCED ? "xenogears-enhanced" : "xenogears");
 #endif
+        } else if (netplayActive()) {
+            warning("Saved for the next launch."); // (no button: a restart would end the online session)
         } else {
             warning("Saved for the next launch.");
-            char label[160];
-            snprintf(label, sizeof label, tr("Restart into the %s engine now"), tr(engineTitle(*engine)));
-            if (ImGui::Button(label)) {
-                engineRestart(*engine);
+            const bool asks = lookAvailable(); // over a running game; in the settings before it nothing is lost
+            const std::string restartLabel = std::string(tr("Restart now")) + (asks ? "..." : "");
+            if (opt::actionRow({{restartLabel.c_str()}}) == 0) {
+                if (asks) askEngineRestart(*engine, EngineAsk::BUTTON);
+                else engineRestart(*engine);
             }
 #ifdef __ANDROID__
             hint("Ends this game now: anything not saved to a memory card is lost. Then the app starts again in "
@@ -3304,21 +3680,20 @@ struct DiscSetup {
     bool searched, valid;
     bool searchOpened; // opened on an image: the wizard searches the folder it starts with, once (setupWizardStep1)
     bool keepOther; // `other` is empty because none was found, not by the player: a saved disc2 stays (keepSavedOther)
+    enum MessageKind { MSG_NONE, MSG_VERIFY, MSG_NO_IMAGES } messageKind;
     Message message, biosMessage;
     bool accepted, noDisc, startupMenu, withoutBios, biosOk, askBios, chooseMode;
     char chosen[4096];
-    int engine; // system/engine.h: synced with engineSetting()
 } setup;
 
 void presetsSection() {
+    const bool beforeGame = setup.region[0] && !setup.accepted; // (the setup's Settings)
     opt::beginPage("presets", PRESETS);
-    opt::group(N_("Presets"));
-    const bool simple = simpleSettings();
-    opt::presetRows(simple, setup.valid && !setup.accepted ? setup.first : nullptr);
-    if (!simple) {
-        opt::group(N_("Reset"));
-        opt::resetAllRow();
-    }
+    opt::group(N_("Presets"), opt::SIMPLE_GROUP);
+    // (Not the pre-game menu's: it asks for no voices, so a preset changes them there as in the game.)
+    opt::presetRows(false, beforeGame ? (setup.valid ? setup.first : "") : nullptr, beforeGame && !setup.startupMenu);
+    opt::group(N_("Reset"), opt::SIMPLE_GROUP);
+    opt::resetAllRow();
     opt::endPage();
 }
 
@@ -3351,6 +3726,7 @@ bool verifySetup(bool allowSwitch = false) {
     char why[1024];
     char first[4096], other[4096];
     if (!cdSetupPath(setup.first, first, sizeof first) || !cdSetupPath(setup.other, other, sizeof other)) {
+        setup.messageKind = DiscSetup::MSG_VERIFY;
         setup.message.set(true, "Cannot resolve the image path. Use a complete path within 4095 bytes.");
         return setup.valid = false;
     }
@@ -3359,11 +3735,13 @@ bool verifySetup(bool allowSwitch = false) {
     setup.valid = cdVerifyPair(setup.first, setup.other, setup.region[0] ? setup.region : NULL,
                                setup.info, why, sizeof why) != 0;
     if (setup.valid) {
+        setup.messageKind = DiscSetup::MSG_VERIFY;
         setup.message.set(false, "Image identity and file-table checks passed%s", setup.other[0] ? tr(" for both discs") : "");
         // A translation's discs chosen to start the game: its text and movie captions now, so Game text language
         // shows it and a choice made after it stays (system/gametext.h)
         gameTextFollowDisc(setup.info[0].mod, setup.info[0].language);
     } else if (!allowSwitch || !switchStartingImage()) {
+        setup.messageKind = DiscSetup::MSG_VERIFY;
         setup.message.set(true, "%s", why);
     }
     return setup.valid;
@@ -3499,35 +3877,84 @@ bool searchImages() {
         copyPath(setup.other, other >= 0 ? setup.found[other].path : "");
         if (verifySetup()) searchBiosByDisc();
         rememberOtherDiscs();
+        setup.keepOther = !setup.other[0];
     }
-    setup.keepOther = !setup.other[0];
     return picked;
 }
 
-void noSetupImages() {
+void noSetupImages(bool quiet = false) {
     const char* dir = setup.imageDir;
+    setup.messageKind = DiscSetup::MSG_NO_IMAGES;
+    auto put = [&](const char* fmt, auto... args) {
+        if (quiet) setup.message.setQuiet(true, fmt, args...);
+        else setup.message.set(true, fmt, args...);
+    };
     if (const char* translated = translationOnly()) {
         if (!strcmp(setup.region, "JP"))
-            setup.message.set(true, "Only a translation's discs are in %s (%s). Put your unpatched Japanese discs in "
-                                    "this folder too: the game starts from them, and the translation is chosen "
-                                    "under Game text language.", dir, translated);
+            put(N_("Only a translation's discs are in %s (%s). Put your unpatched Japanese discs in "
+                   "this folder too: the game starts from them, and the translation is chosen "
+                   "under Game text language."), dir, translated);
         else
-            setup.message.set(true, "Only a translation's discs are in %s (%s). Put your unpatched US discs in this "
-                                    "folder too: the game starts from them, and the translation is chosen under "
-                                    "Game text language.", dir, translated);
+            put(N_("Only a translation's discs are in %s (%s). Put your unpatched US discs in this "
+                   "folder too: the game starts from them, and the translation is chosen under "
+                   "Game text language."), dir, translated);
     } else {
-        setup.message.set(true, setup.foundCount > 0 ? "No %s Xenogears image in %s or the folders in it (only "
-                                                       "another release's)."
-                                                     : "No%s Xenogears image in %s or the folders in it.",
-                          setup.region[0] && setup.foundCount > 0 ? setup.region : "", dir[0] ? dir : tr("that folder"));
+        put(setup.foundCount > 0 ? N_("No %s Xenogears image in %s or the folders in it (only "
+                                      "another release's).")
+                                 : N_("No%s Xenogears image in %s or the folders in it."),
+            setup.region[0] && setup.foundCount > 0 ? setup.region : "", dir[0] ? dir : tr("that folder"));
     }
+}
+
+// Re-translate setup status/error lines after a language switch without buzzing or logging again,
+// and drop stale transient errors.
+void refreshSetupMessages() {
+    if (setup.message.stale()) {
+        if (setup.messageKind == DiscSetup::MSG_VERIFY && setup.first[0]) {
+            char why[1024], first[4096], other[4096];
+            CdImageInfo info[2];
+            if (!cdSetupPath(setup.first, first, sizeof first) || !cdSetupPath(setup.other, other, sizeof other)) {
+                setup.message.setQuiet(true, "Cannot resolve the image path. Use a complete path within 4095 bytes.");
+            } else if (cdVerifyPair(first, other, setup.region[0] ? setup.region : NULL, info, why, sizeof why) != 0) {
+                setup.message.setQuiet(false, "Image identity and file-table checks passed%s",
+                                       other[0] ? tr(" for both discs") : "");
+            } else {
+                setup.message.setQuiet(true, "%s", why);
+            }
+        } else if (setup.messageKind == DiscSetup::MSG_NO_IMAGES) {
+            noSetupImages(true);
+        } else {
+            setup.message.clear();
+            setup.messageKind = DiscSetup::MSG_NONE;
+        }
+    }
+    if (setup.biosMessage.stale()) {
+        if (setup.biosOk && setup.bios[0]) {
+            setup.biosMessage.setQuiet(false, "BIOS image: %s", setup.bios);
+        } else if (setup.bios[0]) {
+            setup.biosMessage.setQuiet(true, "%s is not a 512 KB PS1 BIOS image.", setup.bios);
+        } else {
+            setup.biosMessage.setQuiet(true, "No PS1 BIOS image (scph5501.bin, scph1001.bin... 512 KB) in %s.",
+                                       setup.biosDir[0] ? setup.biosDir : tr("that folder"));
+        }
+    }
+    setup.translationMessage.clearIfStale();
+    setup.japaneseMessage.clearIfStale();
 }
 
 bool switchToOnlyRelease();
 
 // Only a search the player requested can close the menu for the other release.
 void searchDiscFolder() {
-    if (!searchImages() && !switchToOnlyRelease()) noSetupImages();
+    if (!searchImages() && !switchToOnlyRelease()) {
+        if (setup.noDisc) {
+            setup.first[0] = setup.other[0] = '\0';
+            setup.valid = false;
+            memset(setup.info, 0, sizeof setup.info);
+            setup.keepOther = true;
+        }
+        noSetupImages();
+    }
 }
 
 void checkBios() {
@@ -3575,11 +4002,13 @@ bool acceptSetup() {
         if (!keepSavedOther()) settingsSet("disc2", setup.other);
     } else {
         if (!cdInsertDisc(setup.first)) {
+            setup.messageKind = DiscSetup::MSG_NONE;
             setup.message.set(true, "Cannot reopen the starting image. Check its files and try again.");
             return false;
         }
         cdSwapInit(setup.first); // (reads disc2)
         if (!keepSavedOther() && !cdSwapSetOther(setup.other)) {
+            setup.messageKind = DiscSetup::MSG_NONE;
             setup.message.set(true, "Cannot use the other image. Check its files and try again.");
             return false;
         }
@@ -3590,7 +4019,10 @@ bool acceptSetup() {
         setup.biosMessage.set(true, "%s is not a 512 KB PS1 BIOS image.", setup.bios);
         return false;
     }
-    if (!settingsSave()) setup.message.set(true, "Starting with these images; settings could not be saved.");
+    if (!settingsSave()) {
+        setup.messageKind = DiscSetup::MSG_NONE;
+        setup.message.set(true, "Starting with these images; settings could not be saved.");
+    }
     setup.accepted = true;
     return true;
 }
@@ -3608,15 +4040,22 @@ void interfaceLanguageRow() {
     if (opt::settingRow("ui_language")) {
         int count = l10nLanguageCount(), now = l10nLanguage();
         bool automatic = l10nIsAutomatic();
+        for (int i = 0; i < count; i++) opt::offers(l10nLanguageName(i));
         char words[160];
         if (skin::beginCombo("##ui_language", interfaceLanguageWords(words, sizeof words), ImGuiComboFlags_HeightLarge)) {
-            if (skin::comboItem(tr("Automatic"), automatic) && !automatic) l10nSetLanguage(L10N_AUTOMATIC);
+            if (skin::comboItem(tr("Automatic"), automatic) && !automatic) {
+                l10nSetLanguage(L10N_AUTOMATIC);
+                refreshSetupMessages();
+            }
             if (automatic) ImGui::SetItemDefaultFocus();
             for (int i = 0; i < count; i++) {
                 const char* name = l10nLanguageName(i);
                 bool selected = !automatic && now == i;
                 ImGui::PushID(i);
-                if (skin::comboItem(name, selected) && !selected) l10nSetLanguage(i);
+                if (skin::comboItem(name, selected) && !selected) {
+                    l10nSetLanguage(i);
+                    refreshSetupMessages();
+                }
                 if (selected) ImGui::SetItemDefaultFocus();
                 ImGui::PopID();
             }
@@ -3628,8 +4067,11 @@ void interfaceLanguageRow() {
 }
 
 void translationReloadRow() {
-    if (row("Translations", nullptr, opt::SIMPLE)) {
-        if (ImGui::Button(tr("Reload"))) l10nReload();
+    if (row("Menu translation files")) {
+        if (opt::actionRow({{tr("Reload")}}) == 0) {
+            l10nReload();
+            refreshSetupMessages();
+        }
         hint("Your own translations: a gettext .po file in the save folder's lang folder (tools/l10n.py makes one). "
              "Reload reads them again after an edit.");
     }
@@ -3725,33 +4167,72 @@ void settingsModeRow() {
     ImGui::BeginDisabled(opt::indexing() || opt::filtering());
     const int chosen = opt::listChoice("##settings_mode", settingsModeNames, 2, current);
     ImGui::EndDisabled();
+    hint("Simple shows the settings most players change, Advanced shows every one. What you have set stays either "
+         "way.");
     if (chosen != current && !opt::indexing() && !opt::filtering()) {
         saveSettingsMode(chosen);
         opt::opened();
     }
-    hint("Simple shows the settings most players need, Advanced every one. A setting not shown keeps its value.");
 }
+
+#ifndef __ANDROID__ // the app's restart takes no options (system/engine.h)
+// The first setup again: the game starts again with it. Not in an online session, and not on the setup screen or
+// before a game, which have its pages themselves.
+void setupAgainRow() {
+    if (!lookAvailable() || netplayActive() || engineExecutable(engineThis()) == nullptr) return;
+    if (!row("Setup", nullptr, opt::SIMPLE)) return;
+    if (opt::actionRow({{tr("Run the setup again...")}}) == 0) ImGui::OpenPopup("##setup-question");
+    if (beginModal("##setup-question")) {
+        textLines("Start the game again with the setup? Progress since your last save is lost. Your settings, memory "
+                  "cards and save states stay.");
+        ImGui::Spacing();
+        const int pick = dialogButtons({{tr("Restart now")}, {tr("Cancel")}});
+        if (pick == 0) {
+            sfx::play(engineRestartSetup() ? sfx::CHOOSE : sfx::BUZZ);
+            ImGui::CloseCurrentPopup();
+        } else if (pick == 1 || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+                   ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
+            sfx::play(sfx::BACK);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    hint("Runs the first setup once more: your discs, the BIOS, the languages and a preset. The game starts "
+         "again.");
+}
+#endif
 
 void systemSection() {
     opt::beginPage("system", SYSTEM);
     opt::categories(); // its groups listed, one opened at a time
 
-    opt::group(N_("Engine"));
+    opt::group(N_("Engine and updates"));
     int engine = engineSetting() >= 0 ? engineSetting() : engineThis();
     int chosenEngine = engine;
-    engineRow(&chosenEngine, true);
+    engineRow(&chosenEngine);
     if (chosenEngine != engine) engineSetSetting(chosenEngine);
 
 #ifdef XG_UPDATER
     updatesRows(); // updates.cpp: a newer version, the update check's setting, its last check
 #endif
+    achievementsRows(); // achievements.cpp: casual-only setting, account sign-in and status
 
     opt::group(N_("This menu"));
     opt::mainValue(tr(settingsModeNames[simpleSettings() ? 0 : 1]));
     settingsModeRow();
     menuLookRows();
+    if (row("Settings file")) {
+        pathText(settingsPath(), "None (XG_SETTINGS=none): nothing is kept");
+        if (settingsSaveFailed() || settingsUnreadable()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, skin::textError);
+            wrappedText("%s", tr("The file cannot be written"));
+            ImGui::PopStyleColor();
+        }
+        hint("Every change here is written to it at once. XG_<KEY> in the environment overrides a key for one run.");
+    }
 
     opt::group(N_("Discs and BIOS"));
+    opt::setPathCols(opt::pathCols(N_("Browse..."), {N_("Use")}));
     if (opt::previewing()) {
         const int other = cdSwapOtherNumber();
         char disc[32];
@@ -3760,73 +4241,7 @@ void systemSection() {
     }
 #ifdef __ANDROID__
     androidDiscRow();
-    // The activity holds the choice and opens the file (XgActivity: a file chosen here, else none
-    // when so chosen, else the disc folder's), read where it is (system/android.c).
-    if (opt::settingRow("bios")) {
-        char shown[1024], taken[1024];
-        androidActivityText("biosName", shown, sizeof shown);
-        pathText(kromPath() == NULL ? NULL : shown[0] ? shown : kromPath(),
-                 "None read: the save titles on the memory card screens and the text that scrolls over some "
-                 "scenes are blank");
-        int answer = androidBiosTake(taken, sizeof taken);
-        if (answer == 1) {
-            biosMsg.set(false, "Kanji glyphs from %s", taken);
-        } else if (answer == -1) {
-            char* arg = strchr(taken, '|');
-            if (arg != NULL) *arg++ = '\0';
-            else arg = taken + strlen(taken); // ""
-            if (!strcmp(taken, "notbios")) biosMsg.set(true, "%s is not a 512 KB PS1 BIOS image", arg);
-            else if (!strcmp(taken, "nofolder")) biosMsg.set(true, "No BIOS image (a 512 KB .bin) in the disc folder %s", arg);
-            else if (!strcmp(taken, "open")) biosMsg.set(true, "%s cannot be opened", arg);
-            else biosMsg.set(true, "The system has no file picker");
-        }
-        if (ImGui::Button(tr("Choose a BIOS file"))) androidBiosChoose();
-        sameLineFor("Use the disc folder's");
-        if (ImGui::Button(tr("Use the disc folder's"))) androidBiosFromFolder();
-        sameLineFor("None##bios");
-        if (ImGui::Button(tr("None##bios"))) {
-            androidBiosNone();
-            biosMsg.set(false, "No BIOS: the kanji glyphs are blank");
-        }
-        biosMsg.draw();
-        hint("Only the font in the BIOS image is used (save titles, some text over movies): a file chosen here, else "
-             "a 512 KB .bin in the disc folder. It is read where it is and never copied.");
-    }
-#else
-    const char* const biosHint =
-        N_("Only the font in the BIOS image is used (save titles, some text over movies). The image is read where it "
-           "is and never copied.");
-    if (opt::settingRow("bios", nullptr, true, biosHint)) {
-        const char* const noBiosMessage = N_("No BIOS: the kanji glyphs are blank");
-        pathText(kromPath(), "None read: the save titles on the memory card screens and the text that scrolls over some "
-                             "scenes are blank");
-        if (pathField("bios", biosPath, sizeof(biosPath), 30, false, biosFilters, 2, "Use")) {
-            if (!kromSetBios(biosPath)) {
-                biosMsg.set(true, "%s is not a 512 KB PS1 BIOS image", biosPath);
-            } else if (strcmp(biosPath, "none") == 0) {
-                biosMsg.set(false, noBiosMessage);
-            } else {
-                biosMsg.set(false, "Kanji glyphs from %s", biosPath);
-            }
-        }
-        if (ImGui::Button(tr("Look beside the disc"))) {
-            if (kromSetBios("")) {
-                biosMsg.set(false, "Kanji glyphs from %s", kromPath());
-            } else {
-                biosMsg.set(true, "No BIOS image beside the disc or in the save folder");
-            }
-        }
-        sameLineFor("None##bios");
-        if (ImGui::Button(tr("None##bios"))) {
-            kromSetBios("none");
-            biosMsg.set(false, noBiosMessage);
-        }
-        biosMsg.draw();
-        hint(biosHint);
-        overrideNote("bios");
-    }
 #endif
-
     if (row("Current disc", nullptr, opt::SIMPLE)) {
         pathText(cdSwapPath(0), "-");
         hint("The disc image in the drive now.");
@@ -3847,11 +4262,18 @@ void systemSection() {
            "at the end of disc 1, and for the other disc when a save from it is loaded. A swap at any other time would "
            "break the game, as opening the lid mid-game does on a PS1.");
     if (opt::settingRow("disc2", "disc_swap", true, otherDiscHint)) {
+#ifdef __ANDROID__
+        opt::stackIfTooWide({tr("Choose its image..."), tr("Swap discs now")});
+#else
+        opt::stackIfTooWide({tr("Browse..."), tr("Use"), tr("Default##disc2"), tr("Swap discs now")});
+#endif
         pathText(cdSwapPath(1), "None found: set the other disc's image");
+        const bool swapDisabled = cdSwapPath(1) == NULL || !cdSwapWanted();
 #ifdef __ANDROID__
         // The activity opens the file (the folder's images come from the loader; there is no
         // image "beside" a descriptor, so no Default here).
-        if (ImGui::Button(tr("Choose its image..."))) androidDiscChoose();
+        const int discAction = opt::actionRow({{tr("Choose its image...")}, {tr("Swap discs now"), swapDisabled}});
+        if (discAction == 0) androidDiscChoose();
         char chosen[64];
         if (androidDiscTaken(discMsg, chosen, sizeof chosen)) {
             if (cdSwapSetOther(chosen)) discMsg.set(false, "Other disc: %s", shownPath(chosen));
@@ -3866,22 +4288,20 @@ void systemSection() {
                 otherDiscRefused(discMsg, disc2Path);
             }
         }
-        if (ImGui::Button(tr("Default##disc2"))) {
+        const int discAction = opt::actionRow({{tr("Default##disc2")}, {tr("Swap discs now"), swapDisabled}});
+        if (discAction == 0) {
             cdSwapSetOther("");
             discMsg.set(false, cdSwapPath(1) != NULL ? "Other disc: the image beside the first one"
                                                      : "No image beside the first one");
         }
 #endif
-        sameLineFor("Swap discs now");
-        ImGui::BeginDisabled(cdSwapPath(1) == NULL || !cdSwapWanted());
-        if (ImGui::Button(tr("Swap discs now"))) {
+        if (discAction == 1) {
             if (cdSwapRequest() > 0) {
                 discMsg.set(false, "Swapped: the drive has %s", shownPath(cdSwapPath(0)));
             } else {
                 discMsg.set(true, "Could not swap discs");
             }
         }
-        ImGui::EndDisabled();
         discMsg.draw();
         hint(otherDiscHint);
 #ifdef __ANDROID__
@@ -3899,38 +4319,77 @@ void systemSection() {
              "to choose it.");
 #endif
     }
+#ifdef __ANDROID__
+    // The activity holds the choice and opens the file (XgActivity: a file chosen here, else none
+    // when so chosen, else the disc folder's), read where it is (system/android.c).
+    if (opt::settingRow("bios")) {
+        char shown[1024], taken[1024];
+        androidActivityText("biosName", shown, sizeof shown);
+        pathText(kromPath() == NULL ? NULL : shown[0] ? shown : kromPath(),
+                 "None read: the save titles on the memory card screens and the text that scrolls over some "
+                 "scenes are blank");
+        int answer = androidBiosTake(taken, sizeof taken);
+        if (answer == 1) {
+            biosMsg.set(false, "Kanji glyphs from %s", taken);
+        } else if (answer == -1) {
+            char* arg = strchr(taken, '|');
+            if (arg != NULL) *arg++ = '\0';
+            else arg = taken + strlen(taken); // ""
+            if (!strcmp(taken, "notbios")) biosMsg.set(true, "%s is not a 512 KB PS1 BIOS image", arg);
+            else if (!strcmp(taken, "nofolder")) biosMsg.set(true, "No BIOS image (a 512 KB .bin) in the disc folder %s", arg);
+            else if (!strcmp(taken, "open")) biosMsg.set(true, "%s cannot be opened", arg);
+            else biosMsg.set(true, "The system has no file picker");
+        }
+        const int biosAction =
+            opt::actionRow({{tr("Choose a BIOS file")}, {tr("Use the disc folder's")}, {tr("None##bios")}});
+        if (biosAction == 0) androidBiosChoose();
+        else if (biosAction == 1) androidBiosFromFolder();
+        else if (biosAction == 2) {
+            androidBiosNone();
+            biosMsg.set(false, "No BIOS: the kanji glyphs are blank");
+        }
+        biosMsg.draw();
+        hint("Only the font in the BIOS image is used (save titles, some text over movies): a file chosen here, else "
+             "a 512 KB .bin in the disc folder. It is read where it is and never copied.");
+    }
+#else
+    const char* const biosHint =
+        N_("Only the font in the BIOS image is used (save titles, some text over movies). The image is read where it "
+           "is and never copied.");
+    if (opt::settingRow("bios", nullptr, true, biosHint)) {
+        const char* const noBiosMessage = N_("No BIOS: the kanji glyphs are blank");
+        opt::stackIfTooWide({tr("Browse..."), tr("Use"), tr("Look beside the disc"), tr("None##bios")});
+        pathText(kromPath(), "None read: the save titles on the memory card screens and the text that scrolls over some "
+                             "scenes are blank");
+        if (pathField("bios", biosPath, sizeof(biosPath), 30, false, biosFilters, 2, "Use")) {
+            if (!kromSetBios(biosPath)) {
+                biosMsg.set(true, "%s is not a 512 KB PS1 BIOS image", biosPath);
+            } else if (strcmp(biosPath, "none") == 0) {
+                biosMsg.set(false, noBiosMessage);
+            } else {
+                biosMsg.set(false, "Kanji glyphs from %s", biosPath);
+            }
+        }
+        const int biosAction = opt::actionRow({{tr("Look beside the disc")}, {tr("None##bios")}});
+        if (biosAction == 0) {
+            if (kromSetBios("")) {
+                biosMsg.set(false, "Kanji glyphs from %s", kromPath());
+            } else {
+                biosMsg.set(true, "No BIOS image beside the disc or in the save folder");
+            }
+        } else if (biosAction == 1) {
+            kromSetBios("none");
+            biosMsg.set(false, noBiosMessage);
+        }
+        biosMsg.draw();
+        hint(biosHint);
+        overrideNote("bios");
+    }
+    setupAgainRow();
+#endif
 
-    opt::group(N_("Advanced"), opt::NO_MAIN);
-    opt::specRow("pause_minimized");
-    if (row("Settings file")) {
-        pathText(settingsPath(), "None (XG_SETTINGS=none): nothing is kept");
-        hint("Every change here is written to it at once. XG_<KEY> in the environment overrides a key for one run.");
-    }
-    if (row("Save folder")) {
-        char* folder = userFolder(); // (settings.h: XG_DATA_DIR, a portable copy's, or the usual one)
-        pathText(folder, "None: nothing is kept");
-#ifndef __ANDROID__ // the app's own folder: no file manager opens it
-        if (folder != nullptr && ImGui::Button(tr("Open the folder"))) {
-            std::string url = "file://";
-#ifdef _WIN32
-            url += "/";
-#endif
-            url += folder;
-            SDL_OpenURL(url.c_str());
-        }
-#endif
-        SDL_free(folder);
-        char why[2600];
-        if (userFolderMode(why, sizeof why) == USER_FOLDER_PORTABLE_FAILED) {
-            ImGui::PushStyleColor(ImGuiCol_Text, skin::textError);
-            wrappedText(tr("portable.txt is beside the game, but its folder cannot be used: %s"), why);
-            ImGui::PopStyleColor();
-        }
-#ifndef __ANDROID__
-        hint("Settings, memory cards, save states and caches. A file named portable.txt beside the game keeps them "
-             "in a userdata folder there instead, for a portable copy.");
-#endif
-    }
+    opt::group(N_("Report a problem"));
+    reportRows(); // report.cpp
 
     opt::group(N_("About"), opt::STACKED);
     if (opt::previewing()) opt::mainValue(releaseVersion()[0] ? releaseVersion() : tr("a development build"));
@@ -3939,8 +4398,6 @@ void systemSection() {
 }
 
 // ---- About (System's About group) ---------------------------------------------------------------
-
-char deviceLine[320] = "-";
 
 // A licence's text as paragraphs: its hard line breaks joined, so it wraps
 // to the pane (blank lines and numbered clauses stay).
@@ -3974,10 +4431,12 @@ void aboutRows() {
         wrappedText(tr("Xenogears PC port, %s"), game);
         wrappedText(tr("Build %s, %s, %s"), XG_BUILD_REV, XG_BUILD_DAY, XG_BUILD_TYPE);
         // How this copy was installed (system/release.h): what an update of it would replace.
-        static const char* const kindTitle[RELEASE_KINDS] = {
-            N_("a development build"), N_("Linux tarball"),  N_("Windows zip"),    N_("Windows installer"),
-            N_("Android app"),         N_("Ubuntu package"), N_("Arch package"),   N_("Gentoo package"),
+        static const char* const kindTitle[] = {
+            N_("a development build"), N_("Linux tarball"),  N_("Windows zip"),  N_("Windows installer"),
+            N_("Android app"),         N_("Ubuntu package"), N_("Arch package"), N_("Gentoo package"),
+            N_("FreeBSD package"),
         };
+        static_assert(SDL_arraysize(kindTitle) == RELEASE_KINDS, "every kind of release has its name here");
         if (releaseKind() == RELEASE_DEV) {
             wrappedText("%s", tr("Not a release: a development build"));
         } else {
@@ -4000,7 +4459,8 @@ void aboutRows() {
                     SDL_VERSIONNUM_MINOR(sdl), SDL_VERSIONNUM_MICRO(sdl), SDL_MAJOR_VERSION, SDL_MINOR_VERSION,
                     SDL_MICRO_VERSION, SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "-",
                     SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "-");
-        wrappedText(tr("Vulkan: %s"), deviceLine);
+        wrappedText(tr("Vulkan: %s"), sysinfoGpu());
+        wrappedText(tr("Driver: %s"), sysinfoDriver());
         wrappedText(tr("Dear ImGui %s"), ImGui::GetVersion());
         hint("The game's code is rebuilt from the original as C (a matching decompilation); its data is read from "
              "your own disc. Keep this build for your own use.");
@@ -4057,6 +4517,28 @@ void aboutRows() {
             }
             ImGui::PushTextWrapPos(0);
             ImGui::TextUnformatted(chdText);
+            ImGui::PopTextWrapPos();
+        }
+        markBlock();
+#ifndef __ANDROID__ // its Report a problem draws no QR code (report.cpp)
+        if (ImGui::CollapsingHeader(tr("QR Code generator library (MIT licence)"))) {
+            static char qrcodegenText[sizeof(xgLicenseQrcodegen)];
+            if (qrcodegenText[0] == '\0') {
+                reflow(xgLicenseQrcodegen, qrcodegenText, sizeof(qrcodegenText));
+            }
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextUnformatted(qrcodegenText);
+            ImGui::PopTextWrapPos();
+        }
+        markBlock();
+#endif
+        if (ImGui::CollapsingHeader(tr("rcheevos (MIT licence)"))) {
+            static char rcheevosText[sizeof(xgLicenseRcheevos)];
+            if (rcheevosText[0] == '\0') {
+                reflow(xgLicenseRcheevos, rcheevosText, sizeof(rcheevosText));
+            }
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextUnformatted(rcheevosText);
             ImGui::PopTextWrapPos();
         }
         markBlock();
@@ -4194,9 +4676,9 @@ bool drawDiscQuestion() {
     textLines("It is not in your disc folder. Choose its image (the .bin file): it goes in at once and is used "
               "again at the next starts.");
     ImGui::Spacing();
-    if (ImGui::Button(tr("Choose its image..."))) androidDiscChoose();
-    sameLineFor("Not now");
-    later = ImGui::Button(tr("Not now"));
+    const int pick = dialogButtons({{tr("Choose its image...")}, {tr("Not now")}});
+    if (pick == 0) androidDiscChoose();
+    later = pick == 1;
     char chosen[64];
     if (androidDiscTaken(discAskMsg, chosen, sizeof chosen)) {
         done = discAskPut(chosen);
@@ -4209,12 +4691,10 @@ bool drawDiscQuestion() {
               "used again at the next starts.");
     ImGui::Spacing();
     ImGui::BeginDisabled(dialogOpen());
-    bool row = buttonsFitOneRow({"Choose its image...", "Search a folder...", "Not now"});
-    if (ImGui::Button(tr("Choose its image..."))) browse(DISC_ASK_IMAGE, false, discFilters, 2, cdSwapPath(0));
-    if (row) ImGui::SameLine();
-    if (ImGui::Button(tr("Search a folder..."))) browseFolder(DISC_ASK_FOLDER, cdSwapPath(0));
-    if (row) ImGui::SameLine();
-    later = ImGui::Button(tr("Not now"));
+    const int pick = dialogButtons({{tr("Choose its image...")}, {tr("Search a folder...")}, {tr("Not now")}});
+    if (pick == 0) browse(DISC_ASK_IMAGE, false, discFilters, 2, cdSwapPath(0));
+    else if (pick == 1) browseFolder(DISC_ASK_FOLDER, cdSwapPath(0));
+    later = pick == 2;
     ImGui::EndDisabled();
     char chosen[4096];
     if (browsed(DISC_ASK_IMAGE, chosen, sizeof chosen) && discAskUse(chosen)) done = true;
@@ -4258,9 +4738,16 @@ void sectionsOpened(bool keepPlace) {
     cap.active = false;
     touchKeptOpen = false;
     backupSlot = -1;
+    pendingImport = {}; // reopening the menu dismisses any question left open
     cardMsg.text[0] = imageMsg.text[0] = biosMsg.text[0] = discMsg.text[0] = aspectMsg.text[0] = '\0';
     regionalMsg[0].text[0] = regionalMsg[1].text[0] = '\0';
-    if (GImGui != nullptr) statesOpened(); // Only a live menu context can have Save states popups to close.
+    if (GImGui != nullptr) { // Only a live menu context can have popups to close.
+        statesOpened();
+#ifndef __ANDROID__
+        reportOpened();
+#endif
+    }
+    achievementsMenuOpened();
 }
 
 // The system's first language is Japanese (SDL's preferred locales, as Automatic's interface language reads them).
@@ -4279,14 +4766,11 @@ void discSetupOpened(const char* region, bool noDisc, bool startupMenu) {
     setup.startupMenu = startupMenu;
     // Existing profiles may predate the mode preference. Release hand-offs
     // also have a settings file, since the departing setup saves the disc.
-    const char* profile = settingsPath();
-    setup.chooseMode = !startupMenu && (!profile || !SDL_GetPathInfo(profile, nullptr)) &&
-                       !settingsGet("menu_mode");
-    setup.engine = engineSetting() >= 0 ? engineSetting() : engineThis();
+    setup.chooseMode = !startupMenu && (!settingsPath() || settingsFirstRun()) && !settingsGet("menu_mode");
     const char* first = noDisc ? settingsGet("disc") : cdSwapPath(0);
     snprintf(setup.first, sizeof setup.first, "%s", first ? first : "");
     snprintf(setup.other, sizeof setup.other, "%s", !noDisc && cdSwapPath(1) ? cdSwapPath(1) : "");
-    setup.keepOther = noDisc;
+    setup.keepOther = !setup.other[0];
     snprintf(setup.region, sizeof setup.region, "%s", region ? region : "");
     // The folders: the starting image's (or its folder's folder: one a disc).
     std::string where = parentDir(setup.first);
@@ -4360,8 +4844,8 @@ const char* const wizardStepNames[WIZARD_STEPS] = {N_("Discs and languages"), N_
 // some scenes (the field's EX BEh lines, getScrollingTextGlyph).
 const char* const biosFeatures[] = {N_("Save titles on the memory card screens"), N_("Text that scrolls over some scenes")};
 
-void startupMenuRow(const char* id, bool wizard = false) {
-    if (wizard ? row("Startup menu") : opt::settingRow("menu_on_startup")) {
+void startupMenuRow(const char* id) {
+    if (row("Startup menu")) {
         bool on = settingsBool("menu_on_startup", 0) != 0;
         if (offOnList(id, &on)) {
             settingsDescribe("menu_on_startup",
@@ -4369,10 +4853,7 @@ void startupMenuRow(const char* id, bool wizard = false) {
             settingsSetInt("menu_on_startup", on ? 1 : 0);
             settingsSave();
         }
-        if (wizard) hint("Show the pre-game menu on every launch.");
-        else hint("On: open the pre-game menu (Presets, Settings, Discs, BIOS, Start) on every launch. Off (default): "
-                  "boot straight into the game next time. Change this anytime in Settings (F1 > System > This menu > "
-                  "Startup menu), or pass --menu to open it once.");
+        hint("Show the pre-game menu on every launch.");
     }
 }
 
@@ -4452,6 +4933,7 @@ void switchRelease(const CdSetupImage& f, const char* partner) {
     settingsSave();
     fprintf(stderr, "ui: %s Disc %d starts the other release: %s\n", f.info.region, f.info.disc, f.path);
     setup.message = {}; // no earlier error on the closing frame
+    setup.messageKind = DiscSetup::MSG_NONE;
     setup.releaseSwitch = true;
     closeMenu();
 }
@@ -4525,8 +5007,7 @@ void setupStartingDisc() {
         snprintf(value, sizeof value, "%s", setup.searched ? tr(NC_("starting disc", "Not found")) : tr(NC_("starting disc", "None")));
     std::string shown = now >= 0 ? startingLabel(choices, now) : std::string(value);
     if (choices.empty()) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(shown.c_str());
+        opt::plainValue(shown.c_str());
     } else if (skin::beginCombo("##starting-disc", shown.c_str())) {
         for (int i : choices) {
             ImGui::PushID(i);
@@ -4545,11 +5026,25 @@ void setupStartingDisc() {
     }
 }
 
+float wizardButtonWidth(const char* label) {
+    return ImGui::CalcTextSize(tr(label)).x + ImGui::GetStyle().FramePadding.x * 2;
+}
+
 bool wizardButton(const char* label) {
-    const char* text = tr(label);
-    float width = ImGui::CalcTextSize(text).x + ImGui::GetStyle().FramePadding.x * 2;
+    const float width = wizardButtonWidth(label);
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - width));
-    return ImGui::Button(text);
+    return ImGui::Button(tr(label));
+}
+
+// Why Next is grey, on its own line to the left of it: nothing moves when it goes.
+void whyNoNext(const char* next) {
+    const float room = ImGui::GetContentRegionAvail().x - wizardButtonWidth(next) - ImGui::GetStyle().ItemSpacing.x;
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + room);
+    ImGui::AlignTextToFramePadding();
+    if (setup.message.error && setup.message.text[0]) setup.message.draw();
+    else wrappedText("%s", tr("Choose the folder your disc images are in."));
+    ImGui::PopTextWrapPos();
+    ImGui::SameLine();
 }
 
 void translationRow();
@@ -4577,8 +5072,8 @@ void controlSchemeRow() {
     }
     if (disc) hint("This disc comes with the Japanese buttons: Circle confirms, Cross cancels. The US ones can be "
                    "chosen instead; button pictures in the disc's own text may still show the Japanese ones.");
-    hint("Which button confirms and which cancels, with Triangle and Square to match. F1 > Controls changes it "
-         "later.");
+    hint("Which button confirms and which cancels, with Triangle and Square to match."); // (as F1's row says it)
+    hint("F1 > Controls changes it later.");
 }
 
 // The button symbols at the first setup (pad.h button_symbols, F1 > Controls; the same names and hint).
@@ -4608,6 +5103,10 @@ void setupWizardStep1() {
                 showSetupSection(0);
             }
         }
+        ImGui::Spacing();
+        textLines("Simple: the settings most players change, and a short setup.");
+        textLines("Advanced: every setting. The setup also asks about voices, subtitles and controls.");
+        hint("You can switch at any time in System > This menu.");
         return;
     }
     // The folder's images, when the setup started from an image rather than from a search: the game's for the
@@ -4623,6 +5122,7 @@ void setupWizardStep1() {
         setup.searched = true;
     }
     opt::beginPage("setup-wiz-1", -1);
+    opt::setPathCols(opt::pathCols(N_("Browse..."), {}));
     interfaceLanguageRow();
     if (row("Disc folder")) {
         if (folderField("setup-folder", setup.imageDir, sizeof setup.imageDir, 42, nullptr, false, &setup.imageScroll)) {
@@ -4657,9 +5157,8 @@ void setupWizardStep1() {
         else hint("Optional PS1 BIOS for save titles and scrolling scene text.");
     }
     if (row("BIOS")) {
-        ImGui::AlignTextToFramePadding();
-        if (setup.biosOk) wrappedText("%s", setupFileName(setup.bios));
-        else ImGui::TextDisabled("%s", setup.biosMessage.text[0] ? tr(NC_("BIOS", "Not found")) : tr(NC_("BIOS", "None")));
+        if (setup.biosOk) opt::plainValue(setupFileName(setup.bios));
+        else opt::plainValue(setup.biosMessage.text[0] ? tr(NC_("BIOS", "Not found")) : tr(NC_("BIOS", "None")), true);
     }
     // The languages: the game's text (a translation found in the folder by name), the movies' voices and the
     // port's subtitles with what they show, and the battle voices.
@@ -4673,14 +5172,16 @@ void setupWizardStep1() {
         battleVoicesRow(setup.first);
         controlSchemeRow();
         buttonSymbolsRow();
-        startupMenuRow("##setup_wizard_menu_on_startup", true);
+        startupMenuRow("##setup_wizard_menu_on_startup");
     }
     opt::endPage();
 
     ImGui::Spacing();
     markBlock();
+    const char* const next = NC_("setup wizard", "Next");
+    if (!setup.valid) whyNoNext(next);
     ImGui::BeginDisabled(!setup.valid);
-    if (wizardButton(NC_("setup wizard", "Next"))) {
+    if (wizardButton(next)) {
         sfx::play(sfx::CHOOSE);
         showSetupSection(1);
     }
@@ -4774,7 +5275,7 @@ void battleVoicesRow(const char* startingImage) {
     if (!setup.noDisc && on != (regionalBattleEnabled() != 0)) warning("Saved for the next launch.");
     const bool voices = on || regionalMovieEnabled();
     if (!japanese[0] && !japanese[1]) {
-        const char* ask = N_("Japanese voices need your unpatched Japanese discs: put them in the disc folder above, "
+        const char* ask = N_("Japanese voices need your unpatched Japanese discs: put them in Disc folder, "
                              "or add them later under F1 > Audio > Japanese audio.");
         if (voices) warning("%s", tr(ask));
         else hint("%s", tr(ask));
@@ -4791,6 +5292,7 @@ void battleVoicesRow(const char* startingImage) {
     // Japanese voices chosen and a disc not found: its image, wherever it is. Checked and saved as F1 > Audio >
     // Japanese audio does (regionalSetSource), but without starting the regional audio before the game, which
     // fixes the battle voices when it starts (cd/regional.c regionalInit).
+    opt::setPathCols(opt::pathCols(N_("Browse..."), {N_("Use")}));
     for (int disc = 1; disc <= 2; disc++) {
         if (japanese[disc - 1] || !row(disc == 1 ? "Japanese Disc 1" : "Japanese Disc 2")) continue;
         ImGui::PushID(disc);
@@ -4944,6 +5446,8 @@ std::vector<FoundTranslation> foundTranslations() {
 // the disc folder or entered, then saved under a name and made the game's text (gameTextUseTranslation).
 void translationRow() {
     if (!setup.enteringTranslation || !row("Translation")) return;
+    opt::setPathCols(opt::pathCols(N_("Browse..."), {N_("Verify")}));
+    opt::stackIfTooWide({tr("Browse..."), tr("Verify"), tr("Use this translation")});
     for (int d = 0; d < 2; d++) {
         ImGui::PushID(70 + d);
         char label[32];
@@ -4967,8 +5471,8 @@ void translationRow() {
     ImGui::SetNextItemWidth(-1);
     ImGui::InputTextWithHint("##translation-name", tr("Translation name"), setup.translationName,
                              sizeof setup.translationName);
-    ImGui::BeginDisabled(!setup.translationName[0] || (!setup.translation[0][0] && !setup.translation[1][0]));
-    if (ImGui::Button(tr("Use this translation"))) {
+    if (opt::actionRow({{tr("Use this translation"),
+                         !setup.translationName[0] || (!setup.translation[0][0] && !setup.translation[1][0])}}) == 0) {
         char why[256] = "";
         for (auto& path : setup.translation) makeWhole(path, sizeof path); // (typed, not verified yet)
         if (gameTextUseTranslation(setup.translationName, setup.translation[0], setup.translation[1], why, sizeof why)) {
@@ -4977,7 +5481,6 @@ void translationRow() {
         } else
             setup.translationMessage.set(true, "%s", why);
     }
-    ImGui::EndDisabled();
     setup.translationMessage.draw();
     hint("A translation's discs, or copies of your discs with its patch applied. The game still starts from your "
          "unpatched discs: these give only its text, font and labels. Game text language lists it once it is used.");
@@ -4987,18 +5490,34 @@ void setupWizardStep2() {
     const bool simple = simpleSettings();
     opt::beginPage("setup-wiz-2", simple ? (int)PRESETS : -1);
     opt::filterSimple(simple);
-    opt::presetRows(true, setup.first);
+    opt::presetRows(true, setup.first, true);
     opt::filterSimple(false);
+    // Simple settings' setup has no row for the voices: the Undub presets are its way to them, with both discs.
+    if (simple && !strcmp(gameTextOtherRegion(), "JP")) {
+        const bool* japanese = japaneseDiscsBeside(setup.first);
+        if (japanese[0] && japanese[1]) {
+            ImGui::PushStyleColor(ImGuiCol_Text, skin::textHint);
+            textLines("Your Japanese discs were found: the Undub presets play their voices.");
+            ImGui::PopStyleColor();
+        }
+    }
     fullscreenRow(window(), true);
     resolutionRow(true);
     if (!simple && row("Settings")) {
-        if (ImGui::Button(tr("Configure"))) openPreGameSettings();
+        if (opt::actionRow({{tr("Configure")}}) == 0) openPreGameSettings();
         hint("Open the full F1 settings menu.");
     }
     opt::endPage();
 
     ImGui::Spacing();
     markBlock();
+    // How to come back to these settings, for what the player uses now (the legend's keys or buttons).
+    const bool touch = touchShown() && !SDL_HasGamepad();
+    textLines(!menuUsesPad() ? "F1 opens the settings while you play: picture, speed, save states and more."
+              : touch ? "The touch pad's menu button (three bars) opens the settings while you play: picture, speed, "
+                        "save states and more."
+                      : "Click both sticks, or press Guide, to open the settings while you play: picture, speed, save "
+                        "states and more.");
     if (wizardButton(N_("Start Game"))) {
         // None found: started without one. A start that is refused leaves the flag as it was, so the BIOS of a disc
         // folder given after it is found (searchBiosByDisc).
@@ -5018,14 +5537,13 @@ void setupPresets() {
     opt::beginPage("setup-presets", -1);
     opt::group(N_("Presets"));
     opt::presetRows(false, setup.first);
-    opt::group(N_("Startup"));
-    startupMenuRow("##setup_menu_on_startup");
     opt::endPage();
 }
 
 void setupDiscs() {
     opt::beginPage("setup-discs", -1, true);
-    row("Image folder");
+    opt::setPathCols(opt::pathCols(N_("Browse..."), {NC_("button", "Search"), N_("Verify")}));
+    row("Disc folder");
     if (folderField("setup-folder", setup.imageDir, sizeof setup.imageDir, 42, NC_("button", "Search"), true))
         searchDiscFolder();
     hint("The folder your Xenogears images are in: it and the folders in it are searched, three levels down (a "
@@ -5050,12 +5568,12 @@ void setupDiscs() {
         hint("Choose the disc to start on; the other disc of the same release goes with it.%s",
              ownOnly ? tr(" This build plays its own release's images only.") : "");
     }
-    row("Starting image");
+    row("Starting disc");
     if (pathField("setup-first", setup.first, sizeof setup.first, 40, false, discFilters, 2, "Verify", true, true)) {
         if (verifySetup(true)) searchBiosByDisc();
     }
     hint("Your Disc 1 or Disc 2 .cue sheet (its BINARY files beside it), or a .bin, .iso, .chd or .pbp image.");
-    row("Other image");
+    row("Other disc");
     if (pathField("setup-other", setup.other, sizeof setup.other, 41, false, discFilters, 2, "Verify", true, true)) {
         verifySetup();
     }
@@ -5069,19 +5587,12 @@ void setupDiscs() {
         }
     }
     hint("Start saves these and plays. XG_DISC and XG_DISC2 override them for one run.");
-    int engine = engineSetting() >= 0 ? engineSetting() : engineThis();
-    int chosenEngine = engine;
-    engineRow(&chosenEngine, false);
-    if (chosenEngine != engine) {
-        engineSetSetting(chosenEngine);
-        settingsSave();
-    }
-    setup.engine = chosenEngine;
     opt::endPage();
 }
 
 void setupBios() {
     opt::beginPage("setup-bios", -1, true);
+    opt::setPathCols(opt::pathCols(N_("Browse..."), {NC_("button", "Search"), N_("Use")}));
     row("BIOS folder");
     if (folderField("setup-biosdir", setup.biosDir, sizeof setup.biosDir, 43, NC_("button", "Search"), true)) searchBios();
     hint("A folder with your PS1 BIOS image (scph5501.bin, scph1001.bin and the like: 512 KB). It is read where it "
@@ -5131,6 +5642,7 @@ void setupBios() {
 }
 
 void drawSetupSection(int section, bool wizard) {
+    refreshSetupMessages();
     // Before the first start the menu has ImGui's plain look: nothing is in
     // the drive to read the game's from. Once the images check out, the
     // game's own look is read from the starting image (menu.h gameLookFrom).
@@ -5161,13 +5673,12 @@ void drawSetupModals() {
         textLines("No BIOS image is set. Everything works without one but the save titles on the memory card "
                   "screens and the text that scrolls over some scenes, which stay blank. A BIOS can be set later in "
                   "the settings menu (F1, System).");
-        if (ImGui::Button(tr("Play without a BIOS"))) {
+        const int pick = dialogButtons({{tr("Play without a BIOS")}, {tr("Choose a BIOS")}});
+        if (pick == 0) {
             setup.withoutBios = true;
             ImGui::CloseCurrentPopup();
             if (acceptSetup()) closeMenu();
-        }
-        sameLineFor("Choose a BIOS");
-        if (ImGui::Button(tr("Choose a BIOS")) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        } else if (pick == 1 || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
             ImGui::CloseCurrentPopup();
             showSetupSection(SETUP_BIOS);
         }
@@ -5230,17 +5741,25 @@ void drawPage(int section) {
         packsSection();
         break;
     case CARDS:
-        if (setup.noDisc && !opt::indexing()) {
-            markBlock();
-            textLines("Memory cards become available once a disc image is selected.");
+        if (setup.noDisc) {
+            if (!opt::indexing() && !opt::filtering()) {
+                markBlock();
+                textLines("Memory cards become available once a disc image is selected.");
+            }
+            opt::beginPage("cards", CARDS); // (the save folder is there without a card)
+            opt::group(N_("Memory cards"));
+            saveFolderRow();
+            opt::endPage();
         } else {
             cardsPageSection();
         }
         break;
     case STATES:
-        if (setup.noDisc && !opt::indexing()) {
-            markBlock();
-            textLines("Save states become available once the game is running.");
+        if (setup.noDisc) {
+            if (!opt::indexing() && !opt::filtering()) {
+                markBlock();
+                textLines("Save states become available once the game is running.");
+            }
         } else {
             statesPageSection();
         }
@@ -5248,9 +5767,46 @@ void drawPage(int section) {
     case SYSTEM:
         systemSection();
         break;
+    case EXTRAS:
+        if ((opt::indexing() || opt::filtering()) && !opt::previewing() && !setup.noDisc && !netplayActive() &&
+            extrasSearchPages != nullptr) {
+            const ExtrasSearchPage* pages = nullptr;
+            const int count = extrasSearchPages(&pages);
+            if (count > 0 && pages != nullptr) {
+                opt::beginPage("extras", EXTRAS);
+                const char* group = nullptr;
+                for (int i = 0; i < count; ++i) {
+                    const ExtrasSearchPage& p = pages[i];
+                    if (group == nullptr || strcmp(group, p.group) != 0) {
+                        group = p.group;
+                        opt::group(group);
+                    }
+                    bool shown = opt::row(p.name, nullptr, opt::SIMPLE, p.blurb);
+                    opt::searchWords(p.keywords);
+                    opt::rowTarget(p.id);
+                    if (!shown) continue;
+                    ImGui::PushID(p.id);
+                    std::string action = std::string(tr("Open")) + "  >";
+                    if (skin::selectable(action.c_str(), false, 0, ImGui::CalcTextSize(action.c_str()))) {
+                        opt::jumpToExtras(p.id);
+                    }
+                    ImGui::PopID();
+                    hint("%s", tr(p.blurb));
+                }
+                opt::endPage();
+            }
+        }
+        break;
     default:
         break;
     }
+}
+
+void drawSearchPage(int section) {
+    const bool simple = simpleSettings();
+    opt::filterSimple(simple && !simpleGameplayPane(section));
+    drawPage(section);
+    opt::filterSimple(simple);
 }
 
 } // namespace
@@ -5262,7 +5818,7 @@ bool simpleSettings() {
 
 void drawSection(int section) {
     // Simple settings: every section, each with its Simple rows (Spec::simple, opt::SIMPLE); these
-    // panes keep their existing controls. Simple Search indexes the Simple rows.
+    // panes keep their existing controls. Simple Search indexes those rows too.
     opt::filterSimple(simpleSettings() && !simpleGameplayPane(section));
     if (section == EXTRAS) {
         // The menu normally opens the Extras hub directly. This pane covers
@@ -5274,7 +5830,7 @@ void drawSection(int section) {
             arenaFallback(closeMenu);
         }
     } else if (section == SEARCH) {
-        opt::searchPage(drawPage, SECTION_COUNT);
+        opt::searchPage(drawSearchPage, SECTION_COUNT);
     } else {
         drawPage(section);
     }
@@ -5586,10 +6142,33 @@ void finishSearchTestImport() {
 }
 #endif
 
+// What the device's driver calls itself, with its version: "radv, Mesa 25.3.1". Only Vulkan 1.2 has that to ask
+// for (gpu/vk.c deviceIdentity); without it, and when the driver's words hold no version, the number it goes by.
+static std::string driverText(VkPhysicalDevice device, const VkPhysicalDeviceProperties& p,
+                              PFN_vkGetPhysicalDeviceProperties2 props2) {
+    std::string text;
+    if (p.apiVersion >= VK_API_VERSION_1_2 && props2 != nullptr) {
+        VkPhysicalDeviceDriverProperties driver = {};
+        driver.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
+        VkPhysicalDeviceProperties2 all = {};
+        all.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        all.pNext = &driver;
+        props2(device, &all);
+        text = driver.driverName;
+        if (driver.driverInfo[0] != '\0') text += std::string(", ") + driver.driverInfo;
+    }
+    if (text.find_first_of("0123456789") == std::string::npos) {
+        char number[32];
+        snprintf(number, sizeof number, "%sdriver 0x%08x", text.empty() ? "" : ", ", p.driverVersion);
+        text += number;
+    }
+    return text;
+}
+
 void sectionsVulkan(void* physical, void* getInstanceProcAddr, void* instance) {
-    PFN_vkGetPhysicalDeviceProperties props = (PFN_vkGetPhysicalDeviceProperties)((PFN_vkGetInstanceProcAddr)
-                                                                                     getInstanceProcAddr)(
-        (VkInstance)instance, "vkGetPhysicalDeviceProperties");
+    PFN_vkGetInstanceProcAddr load = (PFN_vkGetInstanceProcAddr)getInstanceProcAddr;
+    PFN_vkGetPhysicalDeviceProperties props =
+        (PFN_vkGetPhysicalDeviceProperties)load((VkInstance)instance, "vkGetPhysicalDeviceProperties");
     if (props == NULL) {
         return;
     }
@@ -5597,13 +6176,13 @@ void sectionsVulkan(void* physical, void* getInstanceProcAddr, void* instance) {
     props((VkPhysicalDevice)physical, &p);
     // A device below 1.3 (vk_compat.c): how it takes the renderer's 1.3 calls, for a player's report.
     const char* compat = gpuVulkanCompat();
-    snprintf(deviceLine, sizeof(deviceLine), "%.160s, Vulkan %u.%u.%u%s%.80s", p.deviceName,
+    char device[320];
+    snprintf(device, sizeof(device), "%.160s, Vulkan %u.%u.%u%s%.80s", p.deviceName,
              VK_API_VERSION_MAJOR(p.apiVersion), VK_API_VERSION_MINOR(p.apiVersion), VK_API_VERSION_PATCH(p.apiVersion),
              compat[0] ? "; " : "", compat);
-}
-
-const char* sectionsVulkanDevice() {
-    return deviceLine;
+    PFN_vkGetPhysicalDeviceProperties2 props2 =
+        (PFN_vkGetPhysicalDeviceProperties2)load((VkInstance)instance, "vkGetPhysicalDeviceProperties2");
+    sysinfoSetGpu(device, driverText((VkPhysicalDevice)physical, p, props2).c_str());
 }
 
 } // namespace menu

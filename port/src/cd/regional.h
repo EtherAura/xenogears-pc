@@ -41,7 +41,7 @@ int pcRegionalFieldMovieSound(int field, int stream);
 /* Before the movie op: the JP scene's silent score loads its WDS samples
  * and reverb through the normal field music loader; -1 preserves the cue. */
 int pcRegionalFieldMovieMusic(int field, int stream);
-/* Subtitles (F1 > Audio; settings.ini). Each applies only with a track on:
+/* Subtitles (F1 > Language & text; settings.ini). Each applies only with a track on:
  *   cutscene_subtitles          0 off, 1 US dialogue, 2 Japanese translation, 5 text pack
  *                               (legacy 3 or 4: track 1 or 2 with all sounds)
  *   cutscene_sound_captions     0 none, 1 voices ([screams]), 2 all sounds

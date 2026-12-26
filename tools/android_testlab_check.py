@@ -52,6 +52,9 @@ when both scenarios ran to their end, every test packed in the APK exited 0 and 
 never lost. A test that fails with robust access off alone is named. No disc: the tests draw their own primitives.
 --gpu-defaults runs every packed GPU test in scenario 2 alone, with the game's robust access setting.
 Use the same flag with --results to check a saved scenario 2 run.
+With tools/build_android.sh --gpu-tests=bench, find timings in report.json under each scenario's
+renderbench, by program. Wall percentiles are milliseconds per offscreen frame including the fence.
+GPU pass timing is optional. Neither timing measures game speed or display pacing.
 --transition-tests runs just transitiontest on the Pixel 7 by default. Scenarios 3–8 compare
 the game's default robust access against robust access off with several Vulkan paths and dump ranges.
 
@@ -271,6 +274,23 @@ def graphics_info(log: str, tests: bool) -> dict[str, str]:
             "driver_version": driver, "android_build": build}
 
 
+def render_sample(text: str) -> dict | None:
+    """One complete renderbench line. A missing timestamp is different from zero time."""
+    m = re.fullmatch(
+        r"renderbench pass=(\d+) scale=(\d+) frames=(\d+) hash=([0-9a-f]{8}) "
+        r"wall_ms_mean=(\d+\.\d+) p50=(\d+\.\d+) p95=(\d+\.\d+) p99=(\d+\.\d+) "
+        r"over_16ms67=(\d+) gpu_samples=(\d+)(?: gpu_pass_ms_mean=(\d+\.\d+))?(?: rgb=([0-9a-f]{8}))?", text)
+    if not m:
+        return None
+    frames, over, valid = int(m[3]), int(m[9]), int(m[10])
+    if not frames or max(over, valid) > frames or bool(valid) != bool(m[11]):
+        return None
+    return {"pass": int(m[1]), "scale": int(m[2]), "frames": frames, "hash": m[4], "rgb": m[12],
+            "wall_ms_mean": float(m[5]), "wall_ms_p50": float(m[6]), "wall_ms_p95": float(m[7]),
+            "wall_ms_p99": float(m[8]), "over_60hz_budget": over, "gpu_samples": valid,
+            "gpu_pass_ms_mean": float(m[11]) if valid else None}
+
+
 def gpu_tests(log: str) -> dict[int, dict]:
     """Each scenario's first attempt from logcat, with later attempts in "repeats" if any.
     Each attempt records robust access, tests by name, failure tails, done, lost and the summary
@@ -299,6 +319,10 @@ def gpu_tests(log: str) -> dict[int, dict]:
                 current["summary"] = {"passed": int(m[2]), "failed": int(m[3])}
             continue
         name, _, rest = text.partition(": ")
+        if rest.startswith("renderbench pass="):
+            samples = current.setdefault("renderbench", {}).setdefault(name, [])
+            if (sample := render_sample(rest)) is not None:
+                samples.append(sample)
         m = re.match(r"(exit -?\d+|timed out after \d+ s|not started: .*|interrupted) \(\d+\.\d s\)$", rest)
         if m:
             outcome = m[1]
@@ -347,6 +371,18 @@ def judge_gpu_tests(scenarios: dict[int, dict], expected: tuple[int, ...] = GPU_
             failed = [f"{name} ({outcome})" for name, outcome in sc["tests"].items() if outcome != "exit 0"]
             if failed:
                 problems.append(f"scenario {number} (robust access {sc['robust']}): failed {', '.join(failed)}")
+            # A successful process exit can survive lost logcat lines. Require both sweeps,
+            # without making the speed of this particular phone a correctness gate.
+            timings = sc.get("renderbench", {})
+            for name, outcome in sc["tests"].items():
+                if outcome == "exit 0" and (name == "renderbench" or name in timings):
+                    rows = timings.get(name, [])
+                    order = [(r["pass"], r["scale"]) for r in rows]
+                    if order != [(1, 1), (1, 2), (1, 4), (2, 4), (2, 2), (2, 1)]:
+                        problems.append(f"scenario {number}: incomplete or repeated timings for {name}")
+                    elif len({r["frames"] for r in rows}) != 1 or any(
+                            (a["hash"], a["rgb"]) != (b["hash"], b["rgb"]) for a, b in zip(rows[:3], reversed(rows))):
+                        problems.append(f"scenario {number}: inconsistent benchmark runs for {name}")
             if sc["lost"]:
                 problems.append(f"scenario {number}: the graphics device was lost")
             if not sc["done"]:

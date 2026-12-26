@@ -12,6 +12,7 @@
 #include "pc_gameplay.h"
 #include "pollhost.h"
 #include "main/game_state.h"
+#include "pc_gametext.h"
 #include "main/dialog.h"
 #include "main/memory.h"
 #include "main/filesystem.h"
@@ -1231,8 +1232,9 @@ void renderCharacterNamePairInVram(u8 slot, u8 row) {
 
     buf = ALLOC_TEXT_IMAGE(0x3F6);
     bzero(buf, 0x3F6);
-    renderString(gameState.m0_names[slot / 2 * 2], buf, 0x24, 0);
-    renderString(gameState.m0_names[slot / 2 * 2 + 1], buf, 0x24, 1);
+    s32 first = slot / 2 * 2;
+    renderString(pcGameTextPartyName(first, gameState.m0_names[first]), buf, 0x24, 0);
+    renderString(pcGameTextPartyName(first + 1, gameState.m0_names[first + 1]), buf, 0x24, 1);
     rect.x = partyMenuInfocardNameU[row / 2] + 0x180;
     rect.y = partyMenuInfocardNameV[row / 2];
     rect.w = 0x28;
@@ -1562,6 +1564,10 @@ u8 swapPartyMember(u8 side, s32 row, s32 scroll, u8 prevSide, s32 prevRow, s32 p
         reserveOk = 0;
     }
     if (partyOk && reserveOk) {
+        u8 party[3];
+        __builtin_memcpy(party, gMenuContext->m33C_drawFlags->m30_partyMemberId, sizeof(party));
+        party[member] = gMenuContext->m1E14_reserve[reserve];
+        if (!pcFieldPartyChangeCanSwap(party)) return 0;
         tmp = gMenuContext->m33C_drawFlags->m30_partyMemberId[member];
         gMenuContext->m33C_drawFlags->m30_partyMemberId[member] = gMenuContext->m1E14_reserve[reserve];
         gMenuContext->m1E14_reserve[reserve] = tmp;

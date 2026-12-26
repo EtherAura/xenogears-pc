@@ -26,6 +26,7 @@
 #include "gpu/shaders/prompt.glsl"
 #include "pc_perfectworks.h"
 #include "pc_pad.h"
+#include "pc_gameplay.h"
 #include "pc_wide.h"
 
 static uint32_t testVSyncCount;
@@ -63,6 +64,7 @@ void statePad(unsigned buttons) {
 static int testPwJpControls;
 int pcPerfectWorks(int feature) { return feature == PW_JP_CONTROLS && testPwJpControls; }
 int perfectWorksJapaneseControlsData(void) { return testPwJpControls; }
+extern int padCameraFeatures(void);
 
 static int fixtureReplay, fixtureMissed;
 static int64_t fixtureReplayOffset;
@@ -132,6 +134,11 @@ int uiIsOpen(void) { return 0; }
 int diagnosticsHotkey(int scancode, int mod) { return 0; }
 int shaderPresetHotkey(int scancode, int mod) { return 0; }
 void quitNow(void) { exit(3); }
+static int inPhoto, deferredQuit;
+void quitRequest(void) { deferredQuit++; }
+SDL_Window* presentWindow(void) { return NULL; }
+void photoTick(void) {}
+int photoActive(void) { return inPhoto; }
 int cdSwapRequest(void) { return 0; }
 void presentShowNote(const char* s) {}
 void presentNotice(const char* fmt, ...) {}
@@ -1096,6 +1103,29 @@ static int touchRestore(void) {
     StartPAD();
     testSelectChord = true;
     CHECK(touchSample(first, 0, 0));
+
+    /* A picture uses up Home. Overwrite the axes too so that putting
+     * back just the button would not suffice. */
+    bool keys[SDL_SCANCODE_COUNT] = {
+        [SDL_SCANCODE_HOME] = true, [SDL_SCANCODE_L] = true, [SDL_SCANCODE_K] = true, [SDL_SCANCODE_O] = true,
+    };
+    float turn, tilt, zoom;
+    int recenter;
+    fixtureKeys = keys;
+    padVBlank();
+    fixtureKeys = NULL;
+    padCameraHold(0);
+    padCameraInput(&turn, &tilt, &zoom, &recenter);
+    CHECK(turn == 1 && tilt == -1 && zoom == 1 && recenter == 1);
+    padVBlank();
+    padCameraInput(&turn, &tilt, &zoom, &recenter);
+    CHECK(!turn && !tilt && !zoom && !recenter);
+    padCameraHold(1);
+    padCameraInput(&turn, &tilt, &zoom, &recenter);
+    CHECK(turn == 1 && tilt == -1 && zoom == 1 && recenter == 1);
+    padCameraInput(&turn, &tilt, &zoom, &recenter);
+    CHECK(turn == 1 && tilt == -1 && zoom == 1 && !recenter);
+
     padStateIo(&state);
     CHECK(state.cursor > 0);
     state.capacity = state.cursor;
@@ -1138,6 +1168,18 @@ static int touchRestore(void) {
     CHECK(touchSample(first, 0, 0));
     CHECK(pushFinger(window, SDL_EVENT_FINGER_DOWN, TOUCH_CIRCLE));
     CHECK(touchSample(first, BTN_CIRCLE, BTN_CIRCLE));
+
+    /* While a picture is up, releases must not leave a finger stuck,
+     * hotkeys cannot load a game and closing the window only requests
+     * shutdown. quitNow above would exit the test immediately. */
+    inPhoto = 1;
+    SDL_Event key = {.key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_F8}};
+    SDL_Event close = {.type = SDL_EVENT_QUIT};
+    CHECK(pushFinger(window, SDL_EVENT_FINGER_UP, TOUCH_CIRCLE));
+    CHECK(SDL_PushEvent(&key) && SDL_PushEvent(&close));
+    padPumpEvents();
+    CHECK(touchFaceButtons() == 0 && loadRequests == 0 && deferredQuit == 1);
+    inPhoto = 0;
 
     testSelectChord = false;
     SDL_DestroyWindow(window);
@@ -1214,6 +1256,78 @@ static int touchSampling(const char* dir) {
     SDL_DestroyWindow(window);
     SDL_Quit();
     printf("pad touch sampling: %d checks passed\n", checks);
+    return 0;
+}
+
+static int partyInputSamples(const uint8_t* first) {
+    bool keys[SDL_SCANCODE_COUNT] = {0};
+    fixtureKeys = keys;
+    testSelectChord = true;
+    padVBlank();
+    pcPadTakePartyChangeInput();
+
+    /* L2 first. A one-vblank Select is invisible in the game's packet. */
+    keys[SDL_SCANCODE_1] = true;
+    padVBlank();
+    keys[SDL_SCANCODE_BACKSPACE] = true;
+    padVBlank();
+    CHECK(first[2] == 0xff && first[3] == 0xfe);
+    keys[SDL_SCANCODE_BACKSPACE] = false;
+    padVBlank();
+    PcPartyChangeInput input = pcPadTakePartyChangeInput();
+    CHECK(input.sampled && input.first == 1 && input.last == 1 && !input.elapsed);
+    CHECK(input.buttons == 0x101 && input.released == 0x100 && !input.cameraInUse);
+    CHECK(input.chorded == 0x101);
+    CHECK(!pcPadTakePartyChangeInput().sampled);
+
+    /* The final button follows a release or briefly overlaps it. All the
+     * other fields agree, even after a long run of identical samples. */
+    for (int overlap = 0; overlap <= 1; overlap++) {
+        padPartyChangeSample(0x8002, 0);
+        padPartyChangeSample(0x8000, 0);
+        padPartyChangeSample(overlap ? 0x8020 : 0, 0);
+        for (int n = 0; n <= 65536; n++) padPartyChangeSample(0x20, 0);
+        input = pcPadTakePartyChangeInput();
+        CHECK(input.sampled && input.first == 0x8002 && input.last == 0x20);
+        CHECK(input.buttons == 0x8022 && input.released == 0x8002 && !input.cameraInUse);
+        CHECK(input.elapsed == 65536 && input.chorded == (overlap ? 0x8022 : 0x8002));
+    }
+
+    padVBlank();
+    keys[SDL_SCANCODE_1] = false;
+    keys[SDL_SCANCODE_O] = true;
+    padVBlank();
+    keys[SDL_SCANCODE_O] = false;
+    keys[SDL_SCANCODE_1] = true;
+    padVBlank();
+    input = pcPadTakePartyChangeInput();
+    CHECK(input.first == 1 && input.last == 1 && input.buttons == 1 && input.released == 1 && input.cameraInUse);
+    CHECK(!input.chorded); /* the camera moved only while L2 was up */
+
+    testMenuClosed = 1;
+    padVBlank();
+    padVBlank();
+    keys[SDL_SCANCODE_1] = false;
+    padVBlank();
+    input = pcPadTakePartyChangeInput();
+    CHECK(input.sampled && !input.buttons && !input.released && !input.cameraInUse);
+    keys[SDL_SCANCODE_1] = true;
+    padVBlank();
+    padVBlank();
+    input = pcPadTakePartyChangeInput();
+    CHECK(input.buttons == 1 && input.elapsed == 1);
+    keys[SDL_SCANCODE_HOME] = keys[SDL_SCANCODE_I] = true;
+    padVBlank();
+    CHECK(pcPadTakePartyChangeInput().cameraInUse);
+    float turn, tilt, zoom;
+    int recenter;
+    padCameraInput(&turn, &tilt, &zoom, &recenter);
+    CHECK(!turn && tilt == 1 && !zoom && recenter);
+    padCameraInput(&turn, &tilt, &zoom, &recenter);
+    CHECK(!recenter);
+    fixtureKeys = NULL;
+    testSelectChord = false;
+    padVBlank();
     return 0;
 }
 
@@ -1795,6 +1909,7 @@ int main(int argc, char** argv) {
         const uint8_t triggerActions = l2 | r2 | cross;
         CHECK((first[3] & triggerActions) == (l2 | r2));
         CHECK((second[3] & triggerActions) == cross);
+        CHECK(pcPadTakePartyChangeInput().buttons == cross); /* the remapped trigger on port 1 */
 
         CHECK(SDL_SetJoystickVirtualAxis(pj, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MIN));
         CHECK(SDL_SetJoystickVirtualAxis(xj, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MIN));
@@ -1815,6 +1930,7 @@ int main(int argc, char** argv) {
         InitPAD(first, sizeof(first), second, sizeof(second));
         StartPAD();
         CHECK(padProfileDevice(0) == ps);
+        CHECK(!partyInputSamples(first));
 #define NEAR(a, b) ((a) > (b) - 0.002f && (a) < (b) + 0.002f)
 #define STICK(x, y)                                                     \
     (SDL_SetJoystickVirtualAxis(pj, SDL_GAMEPAD_AXIS_RIGHTX, x),        \
@@ -1822,6 +1938,8 @@ int main(int argc, char** argv) {
      padCameraInput(&turn, &tilt, &zoom, &recenter))
         CHECK(padCameraTurnSpeed() == 100 && padCameraTiltSpeed() == 100 && padCameraDeadzone() == 20);
         CHECK(!padCameraInvertX() && !padCameraInvertY());
+        /* freecam.c is not linked into pad_profiletest: weak pcFreeCameraEnabled stays NULL. */
+        CHECK(padCameraFeatures() == 0);
         STICK(16384, -16384); /* half right, half up: (0.5 - 0.2) / 0.8 */
         CHECK(NEAR(turn, 0.375f) && NEAR(tilt, 0.375f) && zoom == 0);
         STICK(6000, 6000); /* inside the dead zone */
@@ -1835,8 +1953,12 @@ int main(int argc, char** argv) {
         STICK(16384, -16384);
         CHECK(NEAR(turn, -0.375f) && NEAR(tilt, -0.375f) && setting("camera_invert_y", "1"));
         SDL_SetJoystickVirtualAxis(pj, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_JOYSTICK_AXIS_MAX); /* L2: zoom */
+        pcPadTakePartyChangeInput();
         STICK(0, 16384);
         CHECK(tilt == 0 && NEAR(zoom, 0.375f));
+        PcPartyChangeInput zoomInput = pcPadTakePartyChangeInput();
+        CHECK(zoomInput.cameraInUse && zoomInput.buttons == 1);
+        CHECK(zoomInput.chorded == 1);
         STICK(16384, 16384);
         CHECK(NEAR(turn, -0.375f) && tilt == 0 && NEAR(zoom, 0.375f));
         SDL_SetJoystickVirtualAxis(pj, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
@@ -2203,7 +2325,9 @@ int main(int argc, char** argv) {
              * and 13, each landing on its own last due row (not 0x0010/0x0020 or 0x0100),
              * and neither takes its future row (15 and 14). */
             testVSyncCount = 13;
+            pcPadTakePartyChangeInput();
             padVBlank();
+            CHECK(pcPadTakePartyChangeInput().buttons == 1); /* only the first script */
             CHECK(first[0] == 0x00 && first[1] == 0x41 && first[2] == 0xff && first[3] == 0xfe);
             CHECK(second[0] == 0x00 && second[1] == 0x41 && second[2] == 0xff && second[3] == 0xf7);
 
@@ -2222,6 +2346,7 @@ int main(int argc, char** argv) {
             testVSyncCount = 2;
             XgState state = {.loading = 1};
             padStateIo(&state);
+            CHECK(!pcPadTakePartyChangeInput().sampled);
             for (size_t i = 0; i < SDL_arraysize(samples); i++) {
                 testVSyncCount = samples[i].tick;
                 padVBlank();

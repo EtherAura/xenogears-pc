@@ -1,4 +1,5 @@
 #include "gpu/gpu.h"
+#include "system/engine.h"
 #include "system/l10n.h"
 #include "system/savestate.h"
 #include "system/savestate_internal.h"
@@ -52,13 +53,26 @@ uint8_t* stateCapture(size_t* size, uint32_t flags) {
     }
     abort();
 }
+int engineThis(void) { return ENGINE_ORIGINAL; }
+const char* engineExecutable(int e) {
+    (void)e;
+    return NULL;
+}
 int statePortableMake(const uint8_t* body, size_t size, StatePortable* out, char* why, size_t whySize) { abort(); }
+int statePortableExport(const StateFileImage* src, const char* destPath, char* why, size_t whySize) {
+    if (src == NULL || destPath == NULL) {
+        snprintf(why, whySize, "bad export");
+        return 0;
+    }
+    return stateFileWriteRawBytes(destPath, src->bytes, src->size, why, whySize);
+}
 static const char* usablePath;
 static const char* refusedPath;
 static const char refusalReason[] = "sentinel refusal reason";
 static const char missingDisc[] = "It needs the other disc";
 static int lastTrusted;
 int stateUsable(const StateHeader* h, const uint8_t* body, const char* path, int trusted, char* why, size_t size) {
+    (void)body;
     lastTrusted = trusted;
     if (refusedPath != NULL && strcmp(path, refusedPath) == 0) {
         snprintf(why, size, "%s", h->disc == 2 ? missingDisc : refusalReason);
@@ -68,6 +82,20 @@ int stateUsable(const StateHeader* h, const uint8_t* body, const char* path, int
         abort();
     }
     return LOADS_RAW;
+}
+int stateUsableImage(const StateHeader* h, const uint8_t* body, const StateFileImage* image, const char* path,
+                     int trusted, char* why, size_t size) {
+    (void)image;
+    return stateUsable(h, body, path, trusted, why, size);
+}
+int stateUsableHeaderOnly(const StateHeader* h, char* why, size_t size) {
+    (void)why;
+    (void)size;
+    return (h->flags & STATE_FLAG_PORTABLE) ? LOADS_CONVERTED : LOADS_NOT;
+}
+int stateUsableForOtherEngine(const StateHeader* h) {
+    (void)h;
+    return 0;
 }
 const char* stateUsableRefusal(void) { return missingDisc; }
 int stateUsableOtherVersionOnly(void) { return 0; } /* (stateusabletest.c has it) */
@@ -702,6 +730,108 @@ static void checkWriteExactOutOfMemory(const char* path, const char* path2, cons
     }
 }
 
+static void checkSharingSlots(const char* dir) {
+    char place[64], name[128], why[256] = "";
+    stateFormatSafePlace(1, 14, place, sizeof place);
+    CHECK(strcmp(place, "Field 14") == 0);
+    stateFormatSafePlace(2, -1, place, sizeof place);
+    CHECK(strcmp(place, "Battle") == 0);
+    stateFormatSafePlace(99, 0, place, sizeof place);
+    CHECK(strcmp(place, "Unknown") == 0);
+
+    XgStateInfo info;
+    memset(&info, 0, sizeof info);
+    snprintf(info.safePlace, sizeof info.safePlace, "Field 14");
+    info.playTime = 3 * 3600 + 12 * 60 + 5;
+    stateSuggestedFilename(&info, name, sizeof name);
+    CHECK(strcmp(name, "Xenogears - Field 14, 3h12.xgs") == 0);
+    info.playTime = 40000000u; /* >= 10000h -> omit play time */
+    stateSuggestedFilename(&info, name, sizeof name);
+    CHECK(strcmp(name, "Xenogears - Field 14.xgs") == 0);
+
+    /* Import into first free slot; refuse bad-sig and wrong-region files. */
+    char extGood[1100], extBadSig[1100], extJp[1100], outSlotPath[1100];
+    snprintf(extGood, sizeof extGood, "%s/ext-good.xgs", dir);
+    snprintf(extBadSig, sizeof extBadSig, "%s/ext-badsig.xgs", dir);
+    snprintf(extJp, sizeof extJp, "%s/ext-jp.xgs", dir);
+    uint8_t body[BODY_SIZE] = {0x77, 0x88, 0x99};
+    CHECK(writeSave(extGood, body, "imported"));
+
+    /* Wrong region (JP) refused on US build. */
+    StateHeader jpH = {0};
+    memcpy(jpH.region, "JP", 3);
+    jpH.bodySize = BODY_SIZE;
+    jpH.bodyHash = stateHash(body, BODY_SIZE, 0);
+    CHECK(stateFileWrite(extJp, &jpH, NULL, body, why, sizeof why));
+    int outSlot = -1;
+    CHECK(!stateSlotImport(extJp, 0, &outSlot, why, sizeof why) && outSlot == 0);
+
+    /* Bad signature and truncated body both refused on import. */
+    size_t gn = 0;
+    uint8_t* gb = SDL_LoadFile(extGood, &gn);
+    CHECK(gb != NULL && gn > 260);
+    if (gb != NULL && gn > 260) {
+        gb[gn - 1] ^= 1;
+        CHECK(SDL_SaveFile(extBadSig, gb, gn));
+        outSlot = -1;
+        CHECK(!stateSlotImport(extBadSig, 0, &outSlot, why, sizeof why) && outSlot == 0 &&
+              strstr(why, "damaged") != NULL);
+        /* Truncated body (header intact, body cut off) refused on import. */
+        CHECK(SDL_SaveFile(extBadSig, gb, 256));
+        outSlot = -1;
+        CHECK(!stateSlotImport(extBadSig, 0, &outSlot, why, sizeof why) && outSlot == 0 &&
+              strstr(why, "damaged") != NULL);
+        SDL_free(gb);
+    }
+
+    /* Untrusted slot with bogus appVersion has appVersion cleared by stateSlotInfo(). */
+    {
+        char slot5[1100];
+        if (stateSlotPath(5, slot5, sizeof slot5)) {
+            uint8_t raw[256 + BODY_SIZE + 64];
+            memset(raw, 0, sizeof raw);
+            memcpy(raw, "XGSTATE\0", 8);
+            raw[8] = STATE_FORMAT;
+            raw[13] = 1; /* headerSize = 256 */
+            memcpy(raw + 32, "US", 2);
+            raw[36] = 1;
+            uint8_t packed[BODY_SIZE + 64];
+            size_t pn = statePack(body, BODY_SIZE, packed);
+            uint64_t bsz = BODY_SIZE, bh = stateHash(body, BODY_SIZE, 0);
+            for (int i = 0; i < 8; i++) {
+                raw[200 + i] = (uint8_t)(bsz >> (8 * i));
+                raw[208 + i] = (uint8_t)(bh >> (8 * i));
+                raw[224 + i] = (uint8_t)(pn >> (8 * i));
+            }
+            snprintf((char*)(raw + 240), 16, "evil-ver!");
+            memcpy(raw + 256, packed, pn);
+            CHECK(SDL_SaveFile(slot5, raw, 256 + pn));
+            XgStateInfo badVer;
+            CHECK(stateSlotInfo(5, &badVer) && !badVer.ownMac && badVer.appVersion[0] == '\0');
+            stateInfoFree(&badVer);
+            CHECK(SDL_RemovePath(slot5));
+        }
+    }
+
+    /* Valid import lands in first free slot (slot 5 is empty at this point). */
+    int serialBefore = stateSerial();
+    outSlot = 0;
+    CHECK(stateSlotImport(extGood, 0, &outSlot, why, sizeof why) && outSlot >= 1 && outSlot <= STATE_SLOTS);
+    CHECK(stateSerial() > serialBefore);
+    if (outSlot >= 1 && outSlot <= STATE_SLOTS && stateSlotPath(outSlot, outSlotPath, sizeof outSlotPath)) {
+        CHECK(bodyIs(outSlotPath, body));
+        CHECK(SDL_RemovePath(outSlotPath));
+    }
+
+    int s2 = stateSerial();
+    stateSlotsInvalidateTrust();
+    CHECK(stateSerial() > s2);
+
+    SDL_RemovePath(extGood);
+    SDL_RemovePath(extBadSig);
+    SDL_RemovePath(extJp);
+}
+
 int main(void) {
     checkSlotSelection();
 
@@ -796,7 +926,10 @@ int main(void) {
         CHECK(0 && "load slot I fixtures");
         goto cleanup;
     }
-    ((uint8_t*)untrustedI)[256 + 16] ^= 0xFF; /* flip first byte of the XGMAC tag (no thumbnail, so MAC is at 256) */
+    size_t tpI = (size_t)((uint8_t*)untrustedI)[216] | ((size_t)((uint8_t*)untrustedI)[217] << 8) |
+                 ((size_t)((uint8_t*)untrustedI)[218] << 16) | ((size_t)((uint8_t*)untrustedI)[219] << 24);
+    CHECK(tpI >= 56 && 256 + tpI <= untrustedISize);
+    ((uint8_t*)untrustedI)[256 + tpI - 56 + 16] ^= 0xFF; /* flip first byte of XGMAC tag (after XGSIGN) */
     CHECK(SDL_SaveFile(newI, untrustedI, untrustedISize));
     CHECK(!stateFileTrusted(newI));
     size_t originalSize, stagedSize;
@@ -910,6 +1043,7 @@ int main(void) {
     checkRedoWithNewerKept(dir, slotB, keptB, asideB, oldB, nextB);
     checkWriteExactOutOfMemory(exactNoBody, exactNoCapture, nextD);
     checkSlotMetadata(slotA, slotB, keptB);
+    checkSharingSlots(dir);
 
 cleanup:
     SDL_free(untrustedI);

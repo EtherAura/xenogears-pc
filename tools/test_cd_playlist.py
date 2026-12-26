@@ -123,8 +123,8 @@ def run_cases(work, exe):
     verify("a" * 4096 + ".m3u", code=1, reason="playlist path is too long")
 
     def launch(path, *, region="US", saved="", mode="auto", first=None, other=None,
-               disc=1, reason=None, handoff=False):
-        result = subprocess.run([str(exe), "launch", region, str(saved), mode, str(path)],
+               disc=1, reason=None, handoff=False, setup=False):
+        result = subprocess.run([str(exe), "setup" if setup else "launch", region, str(saved), mode, str(path)],
                                 cwd=work, timeout=10, capture_output=True, encoding="utf-8")
         if reason:
             assert result.returncode == 1 and reason in result.stderr, result
@@ -133,6 +133,9 @@ def run_cases(work, exe):
         assert result.returncode == 0, result
         automatic = mode == "auto"
         rows = ["release handoff"] if handoff else []
+        if setup:  # its screen has the pair, and what it starts afterwards leaves the command line's disc out
+            rows += [f"setup screen {region} 0", f"first {first}", f"other {other}", "command line's disc forgotten",
+                     "restart 1"]
         rows += [f"startup 1, drive {disc}", f"first {first}", f"other {other}", f"data {first}",
                  f"other number {3 - disc}, automatic {int(automatic)}",
                  f"after polls {3 - disc if automatic else disc}", f"after swap {3 - disc}",
@@ -152,7 +155,14 @@ def run_cases(work, exe):
     launch(utf8, first=guess_first, other=second)
     launch(guess_first.relative_to(work), first=guess_first, other=guess_other)
     launch(first.relative_to(work), saved=guess_other, first=first, other=guess_other)
+    # --setup opens on the same discs: a playlist's two, an image and its other disc (of a playlist of the other
+    # release's, on what is found beside it).
+    launch(utf8, first=guess_first, other=second, setup=True)
+    launch(m3u.relative_to(work), saved=saved_first, first=second.relative_to(work), other=first.relative_to(work),
+           disc=2, setup=True)
+    launch(guess_first.relative_to(work), first=guess_first, other=guess_other, setup=True)
     utf8.write_bytes(b"arrival.bin\nimport.bin\n")
+    launch(utf8, saved=second, first=first, other=second, setup=True)
     launch(utf8, region="JP", first=japanese_first, other=japanese)
     launch(utf8, region="handoff", first=japanese_first, other=japanese, handoff=True)
     launch(utf8, reason="requires US images")
@@ -609,7 +619,8 @@ def build_containers(work):
     """The .chd and .pbp readers' libraries (port/CMakeLists.txt XG_CHDR_SOURCES, puff), as vendored: no warnings."""
     third = CD.parent.parent / "third_party"
     chdr = third / "libchdr"
-    sources = [third / "puff/puff.c", *sorted((chdr / "src").glob("*.c")), chdr / "deps/lzma-26.02/src/LzmaDec.c",
+    sources = [third / "puff/puff.c", third / "rcheevos/src/rhash/md5.c",
+               *sorted((chdr / "src").glob("*.c")), chdr / "deps/lzma-26.02/src/LzmaDec.c",
                chdr / "deps/miniz-3.1.2/miniz.c", chdr / "deps/zstd-1.6.0/zstddeclib.c"]
     objects = []
     for source in sources:

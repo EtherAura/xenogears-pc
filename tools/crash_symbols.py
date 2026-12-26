@@ -15,6 +15,10 @@ its file and its address in that file:
 Only on 64-bit Linux can a development build name the game's own functions. On Windows and FreeBSD the game's
 calls are bare even in a development build. `name --exe` names them from that build's executable.
 
+The bug report form's text, which the game fills in (port/src/ui/reportform.h), has the same lines in short: one space
+or none before them, addresses without their zeros, and a file's BuildId on the first of its calls only. It is named
+as well.
+
 A release's executable is stripped. `keep` (packaging/build_release.py) takes the names and addresses of the
 functions from the executables before they are stripped, as one small file for each system,
 DIR/VERSION/linux.txt.gz and DIR/VERSION/windows.txt.gz. `name` prints the report (REPORT, or - for stdin) with the
@@ -207,11 +211,13 @@ def name_report(text: str, symbols: Path | None, exe: Path | None) -> str:
             build_id, found = read(path)
         else:
             why = f"no names were kept for {runs['version']} on {runs['system']} ({path})"
-    out = []
+    out, ids = [], {}  # ids: each file's, from the first of its calls that has one on
     for line in text.splitlines(keepends=True):
         call = FRAME.match(line)
+        if call and call["id"]:
+            ids[call["file"]] = call["id"].lower()
         if not why and call and call["file"] in GAME and not call["name"]:
-            report_id = (call["id"] or "").lower()
+            report_id = ids.get(call["file"], "")
             if report_id == build_id:
                 name = named(found, int(call["pc"], 16))
                 if name:

@@ -85,6 +85,12 @@ int stateUsable(const StateHeader* h, const uint8_t* body, const char* path, int
 /* The same with an already-read StateFileImage (serveLoad: reads the file once). */
 int stateUsableImage(const StateHeader* h, const uint8_t* body, const StateFileImage* file, const char* path,
                      int trusted, char* why, size_t size);
+/* Header-only check for untrusted slots in the slot list (T-04): checks engine, region, disc,
+ * discId, and STATE_FLAG_PORTABLE without reading the XGCANON trailer or any schema file. */
+int stateUsableHeaderOnly(const StateHeader* h, char* why, size_t size);
+/* Whether a state of the other engine passes region, disc and discId checks (so switching engines
+ * to load it makes sense). */
+int stateUsableForOtherEngine(const StateHeader* h);
 /* The last LOADS_NOT's reason in a few words, marked N_() (a notice's second line). */
 const char* stateUsableRefusal(void);
 /* The same for a state's file that could not be read (why: statefile.h's). */

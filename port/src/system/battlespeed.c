@@ -59,6 +59,8 @@
 #include "spu/spu.h"
 #include "system.h"
 #include "pc_host.h"
+#include "pc_photo.h"
+#include "photo.h"
 #include "env.h"
 #include "l10n.h" /* N_: the notices */
 
@@ -148,6 +150,7 @@ static void storyNote(void) {
 }
 
 void battleSpeedBattleStart(void) {
+    if (pcPhotoDrawing()) return;
     story.speed = 1;
     story.noted = 0;
 }
@@ -187,6 +190,7 @@ static int logChecked;
 static int loggedFactor = 1;
 
 void battleSpeedBattleFrame(int wait, unsigned text) {
+    if (pcPhotoDrawing()) return;
     if (hwInWorld()) {
         return; /* the extras' battle scenes (a world of their own): not the game's battle */
     }
@@ -520,8 +524,10 @@ void battleSpeedStateIo(XgState* s) {
     if (xgStateLoading != NULL && xgStateLoading(s)) {
         /* A scripted battle's own speed is not in a state: the battle loaded
          * may be another one, so it is at 1x again (a note when that slows it). */
-        if (story.speed > 1) story.noted = 0;
-        story.speed = 1;
+        if (!photoActive()) {
+            if (story.speed > 1) story.noted = 0;
+            story.speed = 1;
+        }
     }
     if (fieldSpeedStateIo != NULL) {
         fieldSpeedStateIo(s); /* the field's movie flag (fieldspeed.c) */

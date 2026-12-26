@@ -165,6 +165,7 @@ u8 battlingEntryParams, battlingEntryMatchType, battlingEntryGear1, battlingEntr
 u8 battlingEntryWinsNeeded, battlingEntryComLevel;
 void portStartKeepMusic(int music) { (void)music; }
 uint32_t hwVSyncCount(void) { return vblank; }
+int pcPhotoDrawing(void) { return 0; }
 int netplayActive(void) { return 0; }
 int pcArenaSession(void) { return PC_ARENA_IDLE; }
 int pcVersusSession(void) { return PC_VERSUS_IDLE; }

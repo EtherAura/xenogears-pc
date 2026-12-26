@@ -3,8 +3,8 @@
 // written below it with its blinking cursor, the buttons' legend beside it), with the menu stepped aside
 // (menu.cpp st.naming). The same sizes in game pixels on the same 320 x 240 screen, at a whole number of window
 // pixels a game pixel; the game's font and windows (skin.h). Nothing of the overlay runs: it needs a field and
-// keeps a party member's name (nine letters); this one writes any name, of at most 16 letters and
-// GT_NAME_CUSTOM_MAX bytes.
+// writes a name into the save. This screen sets the displayed spelling, at most 16 letters and
+// GT_NAME_CUSTOM_MAX bytes. Party names also have to fit their fixed space in the game menus.
 //
 // A controller as the game's: the directions move the cursor over the letters (round at the edges, over the
 // blanks), confirm writes the letter (or on END finishes), cancel takes back the letter before the cursor
@@ -142,10 +142,10 @@ void setText(const char* spelling) {
     ne.text[length] = 0;
 }
 
-// What a paste has had accepted so far this frame, none of it in the field yet.
-struct Pending {
-    int letters = 0, bytes = 0;
-};
+bool fits(const std::string& text) {
+    return text.size() <= GT_NAME_CUSTOM_MAX && letters(text.c_str()) <= MAX_LETTERS &&
+           (gtNameGroup(ne.name) != GT_NAMES_PARTY || gtPartyNameFits(text.c_str()));
+}
 
 // The hidden field's callback: what the controller and clicks ask, and the letters a keyboard types filtered.
 int fieldCallback(ImGuiInputTextCallbackData* d) {
@@ -161,13 +161,10 @@ int fieldCallback(ImGuiInputTextCallbackData* d) {
         const int from = std::clamp(std::min(d->SelectionStart, d->SelectionEnd), 0, field->TextLen);
         const int to = std::clamp(std::max(d->SelectionStart, d->SelectionEnd), 0, field->TextLen);
         kept.erase((size_t)from, (size_t)(to - from));
-        Pending& pending = *static_cast<Pending*>(d->UserData);
-        const int length = (int)strlen(letter);
-        const int count = letters(kept.c_str()) + (queued ? 0 : pending.letters);
-        const int bytes = (int)kept.size() + (queued ? 0 : pending.bytes);
-        const bool ok = d->EventChar >= 0x20 && d->EventChar != 0x7F && fontHas(letter) && count < MAX_LETTERS &&
-                        bytes + length <= GT_NAME_CUSTOM_MAX;
-        if (ok && !queued) pending.letters++, pending.bytes += length;
+        auto& pending = *static_cast<std::string*>(d->UserData);
+        if (!queued) kept += pending;
+        const bool ok = d->EventChar >= 0x20 && d->EventChar != 0x7F && fontHas(letter) && fits(kept + letter);
+        if (ok && !queued) pending += letter;
         if (!ok) sfx::play(sfx::BUZZ);
         return ok ? 0 : 1;
     }
@@ -185,7 +182,7 @@ int fieldCallback(ImGuiInputTextCallbackData* d) {
         }
         ne.erase = 0; // at the start there is nothing to take back
         if (!ne.insert.empty()) {
-            if (letters(d->Buf) < MAX_LETTERS && d->BufTextLen + (int)ne.insert.size() <= GT_NAME_CUSTOM_MAX) {
+            if (fits(d->Buf + ne.insert)) {
                 d->InsertChars(d->CursorPos, ne.insert.c_str());
                 sfx::play(sfx::CHOOSE);
             } else {
@@ -350,7 +347,7 @@ bool nameEntryFrame() {
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.0f);
     ImGui::SetNextItemWidth(160 * u);
     if (!ImGui::IsAnyItemActive() && !ne.finish && !ne.leave) ImGui::SetKeyboardFocusHere();
-    Pending pending;
+    std::string pending; // accepted letters of a paste, before ImGui inserts them
     bool enter = ImGui::InputText("##name-entry-text", ne.text, sizeof ne.text,
                                   ImGuiInputTextFlags_CallbackAlways | ImGuiInputTextFlags_CallbackCharFilter |
                                       ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_NoUndoRedo,
@@ -358,16 +355,11 @@ bool nameEntryFrame() {
     ImGui::PopStyleVar();
     if (enter) ne.finish = true;
 
-    float x = 28;
-    for (const char* p = ne.text; *p; p += utf8Length((unsigned char)*p)) {
-        std::string letter(p, (size_t)utf8Length((unsigned char)*p));
-        letterAt(letter.c_str(), at(x, nameTop + 28), white);
-        x += 8;
-    }
-    int cursorLetter = 0;
-    for (int i = 0; i < ne.cursor && ne.text[i]; i += utf8Length((unsigned char)ne.text[i])) cursorLetter++;
-    if (ne.frames % 61 < 30 && cursorLetter < MAX_LETTERS) {
-        ImVec2 a = at(28 + cursorLetter * 8, nameTop + 44);
+    // Kana use wider cells than the Latin alphabet in the grid. Follow the font's advances for the caret too.
+    dl->AddText(font, size, at(28, nameTop + 28), white, ne.text);
+    if (ne.frames % 61 < 30 && (ne.text[ne.cursor] != 0 || letters(ne.text) < MAX_LETTERS)) {
+        const float before = font->CalcTextSizeA(size, FLT_MAX, 0, ne.text, ne.text + ne.cursor).x;
+        ImVec2 a = at(28 + before / u, nameTop + 44);
         dl->AddRectFilled(a, ImVec2(a.x + 8 * u, a.y + u), IM_COL32(0, 128, 0, 255));
     }
 
@@ -383,6 +375,12 @@ bool nameEntryFrame() {
         snprintf(line2, sizeof line2, "%s: %s", tr(NC_("key", "Esc")), tr("Cancel"));
     }
     ImFont* face = ImGui::GetFont(); // the interface's (its language's letters, the buttons' pictures)
+    if (gtNameGroup(ne.name) == GT_NAMES_PARTY) {
+        const char* limit = tr("Up to 9 narrow or 6 wide characters.");
+        const float width = face->CalcTextSizeA(12 * u, FLT_MAX, 0, limit).x;
+        const float scale = std::min(1.0f, 304 * u / width);
+        dl->AddText(face, 12 * u * scale, at(160 - width * scale / (2 * u), 16), white, limit);
+    }
     dl->AddText(face, 12 * u, at(216, nameTop + 28), white, line1);
     dl->AddText(face, 12 * u, at(216, nameTop + 44), white, line2);
     if (pio.DrawCallback_SetSamplerLinear != nullptr) dl->AddCallback(pio.DrawCallback_SetSamplerLinear, nullptr);
@@ -391,8 +389,8 @@ bool nameEntryFrame() {
     ImGui::GetStyle() = oldStyle;
 
     if (ne.finish) {
-        if (ne.text[strspn(ne.text, " ")] == 0) {
-            ne.finish = false; // as the game's: no name (or one of spaces only), no END
+        if (ne.text[strspn(ne.text, " ")] == 0 || (gtNameGroup(ne.name) == GT_NAMES_PARTY && !gtPartyNameFits(ne.text))) {
+            ne.finish = false; // empty, spaces only, or an oversized name from a hand-edited settings file
             sfx::play(sfx::BUZZ);
         } else {
             gtNameSetCustom(ne.name, ne.text);

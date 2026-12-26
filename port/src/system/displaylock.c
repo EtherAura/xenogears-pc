@@ -30,17 +30,18 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
+#include "displaylock.h"
 #include "system.h"
 #include "settings.h"
 #include "env.h"
-#ifdef __ANDROID__
-#include "netplay.h"
-#endif
 
 /* port/src/gpu (weak: the GPU layer may not be in the build). */
 extern SDL_Window* presentWindow(void) __attribute__((weak));
 extern void gvkPresentModeChanged(void) __attribute__((weak));
+/* system/netplay.c (weak: displaylocktest builds without it). */
+int netplayActive(void) __attribute__((weak));
 
 #define CHECK_VBLANKS 30   /* the display and the settings looked at again this often */
 #define MAX_RATE_OFFSET 0.004
@@ -79,6 +80,73 @@ int displayLockFifo(void) {
     return lk.locked;
 }
 
+static void evaluateLock(double period, DisplayLockStatus* out) {
+    memset(out, 0, sizeof *out);
+    out->rate = 1.0;
+    if (!settingsInt("display_lock", 0)) {
+        out->state = DISPLAY_LOCK_OFF;
+        return;
+    }
+    const char* t = settingsGet("display_lock_tolerance");
+    double tolerance = t != NULL && t[0] != '\0' ? atof(t) : 0.05;
+    tolerance = tolerance < 0 ? 0 : tolerance > MAX_TOLERANCE ? MAX_TOLERANCE : tolerance;
+    out->tolerance = tolerance;
+
+    if (netplayActive != NULL && netplayActive()) {
+        out->state = DISPLAY_LOCK_ONLINE;
+        return;
+    }
+    if (hwSteppedClock()) {
+        out->state = DISPLAY_LOCK_STEPPED;
+        return;
+    }
+    if (period <= 0) {
+        out->state = DISPLAY_LOCK_UNKNOWN;
+        return;
+    }
+    double hz = displayHz(), vblankHz = 1.0 / period;
+#ifdef __ANDROID__
+    /* SDL can report the panel's 120 Hz while the Android game surface
+     * requests 60 Hz. A vblank can line up with every second refresh. The
+     * same tolerance below applies to this cadence, and online keeps its
+     * own clock. */
+    if (hz > 1.5 * vblankHz) {
+        hz /= round(hz / vblankHz);
+    }
+#endif
+    out->displayHz = hz;
+    out->vblankHz = vblankHz;
+    if (hz <= 0) {
+        out->state = DISPLAY_LOCK_UNKNOWN;
+        return;
+    }
+    double diff = fabs(hz - vblankHz);
+    double rate = hz * period;
+    out->diffHz = diff;
+    if (diff <= tolerance && fabs(rate - 1.0) <= MAX_RATE_OFFSET) {
+        out->state = DISPLAY_LOCK_LOCKED;
+        out->rate = rate;
+        return;
+    }
+    out->state = DISPLAY_LOCK_TOO_FAR;
+    if (fabs(rate - 1.0) <= MAX_RATE_OFFSET) {
+        static const double choices[] = {0.01, 0.02, 0.05, 0.10, 0.15, 0.20, 0.24};
+        for (size_t i = 0; i < sizeof(choices) / sizeof(choices[0]); i++) {
+            if (diff <= choices[i]) {
+                out->neededTolerance = choices[i];
+                break;
+            }
+        }
+    }
+}
+
+void displayLockStatus(DisplayLockStatus* out) {
+    if (out == NULL) {
+        return;
+    }
+    evaluateLock(hwVSyncPeriod(), out);
+}
+
 static void setLocked(int on, double rate, double hz, double vblankHz) {
     if (on != lk.locked) {
         if (on) {
@@ -115,28 +183,11 @@ void displayLockVBlank(void) {
     }
     lk.countdown = CHECK_VBLANKS;
     lk.period = period;
-    if (!settingsInt("display_lock", 0)) {
-        setLocked(0, 1, 0, 0);
-        return;
-    }
-    const char* t = settingsGet("display_lock_tolerance");
-    double tolerance = t != NULL && t[0] != '\0' ? atof(t) : 0.05;
-    tolerance = tolerance < 0 ? 0 : tolerance > MAX_TOLERANCE ? MAX_TOLERANCE : tolerance;
-    double hz = displayHz(), vblankHz = 1.0 / period;
-#ifdef __ANDROID__
-    /* SDL can report the panel's 120 Hz while the Android game surface
-     * requests 60 Hz. A vblank can line up with every second refresh. The
-     * same tolerance below applies to this cadence, and online keeps its
-     * own clock. */
-    if (!netplayActive() && hz > 1.5 * vblankHz) {
-        hz /= round(hz / vblankHz);
-    }
-#endif
-    /* Virtual seconds per real second for one vblank per refresh. */
-    double rate = hz * period;
-    if (hz > 0 && fabs(hz - vblankHz) <= tolerance && fabs(rate - 1) <= MAX_RATE_OFFSET) {
-        setLocked(1, rate, hz, vblankHz);
+    DisplayLockStatus st;
+    evaluateLock(period, &st);
+    if (st.state == DISPLAY_LOCK_LOCKED) {
+        setLocked(1, st.rate, st.displayHz, st.vblankHz);
     } else {
-        setLocked(0, 1, hz, vblankHz);
+        setLocked(0, 1, st.displayHz, st.vblankHz);
     }
 }

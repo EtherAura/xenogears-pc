@@ -7,9 +7,13 @@
 #include "common.h"
 #include "psyq.h"
 #include "pc_interpolation.h"
+#include "pc_scene.h"
+#include "gte_pc.h"
+#include "gpu/field_places.h"
 #include "gpu/vk_internal.h"
 #include "gpu/interpolation.h"
 #include "system/env.h"
+#include "system/photo.h"
 #include "system/speedup.h"
 #include "test/env.h"
 static int checks;
@@ -21,6 +25,102 @@ typedef struct {
     uint32_t narrow[SIDE * SIDE * MAX_SCALE * MAX_SCALE];
     uint32_t wide[WIDTH * SIDE * MAX_SCALE * MAX_SCALE];
 } Picture;
+
+extern int testPhoto;
+extern uint32_t testVblank;
+
+static void viewParams(SceneParams* p, int room, int focus, int shift) {
+    static const short identity[3][3] = {{4096, 0, 0}, {0, 4096, 0}, {0, 0, 4096}};
+    static OTag table[2], ui;
+    pcSceneView(identity, (int[3]){shift, 0, 0}, 40, SIDE / 2 + shift, SIDE / 2, room);
+    pcSceneDepth(table, 2, NULL, 0, 16, &ui, focus, -1);
+    sceneParams(p);
+}
+
+static const float contrast[RANGE_MEASURES] = {0.1f, 0.9f, 0.3f, 0.7f, 0.35f, 0.5f};
+
+/* Completed readbacks still in their frame contexts, before device startup.
+ * Two centre reads straddle the end of the queue. Their order matters. */
+static int photoMeasures(void) {
+    int lighting = sceneLighting(), keep = sceneContrastKeep();
+    int particles = sceneParticles(), dust = sceneFootstepDust();
+    sceneSetLighting(2);
+    sceneSetContrastKeep(3);
+    sceneSetParticles(3);
+    sceneSetFootstepDust(1);
+    testVblank = 60;
+    SceneParams game, photo;
+    viewParams(&game, 7, 120, 0);
+    CHECK(game.light.rangeMeasure && game.light.rangeGen >= 0 && game.light.rangeSeq == 1);
+    int gen = game.light.rangeGen;
+    sceneRangeMeasured(contrast, (float[4]){0}, gen, 1);
+    for (int i = 0; i < 3; i++) {
+        testVblank += 2;
+        pcSceneFigure(-60 + 30 * i, 18, 90);
+        viewParams(&game, 7, PC_SCENE_FOCUS_CENTRE, 0);
+    }
+    CHECK(game.measureFocus && game.dof.focus == 120 && game.light.rangeOn);
+    CHECK(game.light.dustCount == 1);
+    float puff[6];
+    memcpy(puff, game.light.dust[0], sizeof puff);
+    float target = game.light.rangeTarget;
+    vk.cur = FRAMES - 1;
+    FrameCtx* first = frame();
+    FrameCtx* second = &vk.frames[0];
+    uint32_t depths[2][FOCUS_SPAN * FOCUS_SPAN] = {{300 * 16}, {600 * 16}};
+    first->focusRead.map = (uint8_t*)depths[0];
+    second->focusRead.map = (uint8_t*)depths[1];
+    first->focusPending = second->focusPending = first->focusN = second->focusN = 1;
+    first->rangePending = 1;
+    first->rangeGen = gen;
+    first->rangeSeq = 2;
+    first->spans.map = (uint8_t*)contrast;
+    sceneHold(0);
+    CHECK(!first->focusPending && !second->focusPending && !first->rangePending);
+    first->focusRead.map = second->focusRead.map = first->spans.map = NULL;
+    vk.cur = 0;
+    testPhoto = 1;
+    for (int i = 0; i < 10; i++) {
+        pcSceneLoaded();
+        sceneHold(1);
+        CHECK(sceneWalkOn);
+        pcSceneLoaded();
+        viewParams(&photo, 9, PC_SCENE_FOCUS_CENTRE, 4);
+        CHECK(!photo.measureFocus && photo.centreX == 20 && photo.centreY == 16);
+        CHECK(photo.dof.focus == 320); /* 120 -> 180 -> 320 */
+        CHECK(photo.light.rangeOn && photo.light.rangeTarget == target);
+        CHECK(photo.light.rangeMeasure && photo.light.rangeGen == -1);
+        CHECK(photo.light.rangeSeq == game.light.rangeSeq && !photo.light.dustCount);
+        sceneFocusMeasured(900);
+        sceneWalkOn = 0;
+    }
+    testPhoto = 0;
+    pcSceneLoaded();
+    sceneHold(1);
+    CHECK(sceneWalkOn);
+    /* The next room's number is already given, but no room has loaded.
+     * A late photo measure would change the line again on frame seven. */
+    sceneRangeMeasured(contrast, (float[4]){0}, photo.light.rangeGen, photo.light.rangeSeq);
+    viewParams(&game, 9, PC_SCENE_FOCUS_CENTRE, 0);
+    CHECK(game.measureFocus && game.dof.focus == 320);
+    CHECK(game.light.dustCount == 1 && !memcmp(puff, game.light.dust[0], sizeof puff));
+    CHECK(game.light.rangeGen == gen && game.light.rangeSeq == 5 && game.light.rangeTarget < target);
+    target = game.light.rangeTarget;
+    viewParams(&game, 9, 120, 0);
+    viewParams(&game, 9, 120, 0);
+    CHECK(game.light.rangeSeq == 7 && game.light.rangeTarget == target);
+    pcSceneLoaded();
+    viewParams(&game, 9, 120, 0);
+    CHECK(game.light.rangeGen != gen && game.light.rangeSeq == 1 && !game.light.rangeOn);
+    sceneSetFootstepDust(dust);
+    sceneSetParticles(particles);
+    sceneSetContrastKeep(keep);
+    sceneSetLighting(lighting);
+    testVblank = 0;
+    pcSceneDepth(NULL, 0, NULL, 0, 0, NULL, 0, -1);
+    sceneWalkBegin();
+    return 0;
+}
 
 static void square(int x, int y, int offset, int index, int wide, int different) {
     static const int corners[6][2] = {{0, 0}, {2, 0}, {0, 2}, {2, 0}, {2, 2}, {0, 2}};
@@ -44,7 +144,125 @@ static void square(int x, int y, int offset, int index, int wide, int different)
     else gvkHiDraw(v, 6);
 }
 
-static int render(int n, int offset, int paired, int particles, int dust, Picture* result) {
+enum { PHOTO_SCALE = 2, PHOTO_SIDE = SIDE * PHOTO_SCALE };
+typedef uint32_t PhotoPixels[PHOTO_SIDE * PHOTO_SIDE];
+
+static int picture(const SceneParams* p, PhotoPixels pixels) {
+    CHECK(gvkSceneBegin((VRect){0, 0, SIDE - 1, SIDE - 1}, NULL, 0, 0));
+    for (int i = 0; i < GRID * GRID; i++) square(i % GRID * 2, i / GRID * 2, 0, i, 0, testPhoto ? 2 : 0);
+    gvkSceneEnd(p);
+    CHECK(gvkHiRead(0, pixels, 0, 0, PHOTO_SIDE, PHOTO_SIDE));
+    return 0;
+}
+
+/* A running foot has raised dust. The speaker is coming into focus and
+ * the contrast line is still moving. Compare both following pictures. */
+static int heldPictures(void) {
+    int lighting = sceneLighting(), keep = sceneContrastKeep(), dof = sceneDof();
+    int particles = sceneParticles(), dust = sceneFootstepDust(), dialogue = sceneDofDialogue();
+    hiresSetUpscale(PHOTO_SCALE);
+    hiresSetColor(HIRES_COLOR_TRUE);
+    CHECK(gvkHiConfigure(PHOTO_SCALE, HIRES_COLOR_TRUE) == PHOTO_SCALE);
+    sceneSetLighting(2);
+    sceneSetContrastKeep(3);
+    sceneSetDof(3);
+    sceneSetDofDialogue(1);
+    sceneSetParticles(3);
+    sceneSetFootstepDust(1);
+    SceneParams p, effects;
+    PhotoPixels control[2], pixels;
+    pcSceneLoaded();
+    for (int i = 0; i < 4; i++) {
+        testVblank = 100 + i * 2;
+        pcSceneFigure(i < 2 ? -60 + 30 * i : 0, 18, 90);
+        viewParams(&p, 7, 120, 0);
+        sceneRangeMeasured(contrast, (float[4]){0}, p.light.rangeGen, p.light.rangeSeq);
+    }
+    sceneHold(0);
+    for (int run = 0; run < 2; run++) {
+        if (run) {
+            testPhoto = 1;
+            testVblank = 120;
+            for (int i = 0; i < 10; i++) {
+                pcSceneLoaded();
+                sceneHold(1);
+                pcSceneLoaded();
+                pcSceneScripted(1);
+                viewParams(&p, 9, PC_SCENE_FOCUS_CENTRE, i + 1);
+                CHECK(!p.measureFocus && p.light.rangeGen == -1 && !p.light.dustCount);
+                CHECK(!picture(&p, pixels));
+                CHECK(memcmp(pixels, control[0], sizeof pixels));
+            }
+            testPhoto = 0;
+            pcSceneLoaded();
+            sceneHold(1);
+        }
+        for (int i = 0; i < 2; i++) {
+            testVblank = 120 + i * 2;
+            pcSceneSpeaker(80);
+            viewParams(&p, 7, 120, 0);
+            CHECK(p.light.rangeOn && p.light.dustCount == 1 && p.dof.focus < 120);
+            CHECK(!picture(&p, pixels));
+            if (!run) {
+                if (!i) effects = p;
+                memcpy(control[i], pixels, sizeof pixels);
+            } else CHECK(!memcmp(control[i], pixels, sizeof pixels));
+            gvkSceneRangeFetch(p.light.rangeGen, p.light.rangeSeq);
+        }
+    }
+    CHECK(memcmp(control[0], control[1], sizeof pixels));
+    /* Each effect under test has to contribute pixels. */
+    effects.light.rangeMeasure = 0;
+    for (int i = 0; i < 5; i++) {
+        p = effects;
+        if (i == 0) p.light.dustCount = 0;
+        if (i == 1) p.light.rangeOn = 0;
+        if (i == 2) p.light.particles = 0;
+        if (i == 3) p.dof.focus = 120;
+        if (i == 4) p.light.top = p.light.shade = p.light.bounce = 0;
+        CHECK(!picture(&p, pixels));
+        CHECK(memcmp(control[0], pixels, sizeof pixels));
+    }
+    sceneSetFootstepDust(dust);
+    sceneSetParticles(particles);
+    sceneSetDofDialogue(dialogue);
+    sceneSetDof(dof);
+    sceneSetContrastKeep(keep);
+    sceneSetLighting(lighting);
+    testVblank = 0;
+    pcSceneDepth(NULL, 0, NULL, 0, 0, NULL, 0, -1);
+    sceneWalkBegin();
+    return 0;
+}
+
+/* For the light water throws: level ground over the squares, below the horizon (the picture's middle) and WATER_EYE
+ * under the eye, a pool on it, and a wall and a sprite that stand in the pool. */
+enum { WATER_EYE = 25, WATER_PIECES = 4, WATER_FOOT = 27 };
+static float waterDepth(int y) { return (float)(WATER_EYE * 40) / (float)(y - SIDE / 2); }
+static void waterPiece(int piece, int offset, int wide) {
+    const struct { int x0, y0, x1, y1; float top, bottom; uint8_t rgb[3]; uint32_t mode; } pieces[WATER_PIECES] = {
+        {2, 19, 28, SIDE, waterDepth(19), waterDepth(SIDE), {110, 100, 80}, 0},
+        {4, 20, 26, 31, waterDepth(20) * SCENE_Z_WET, waterDepth(31) * SCENE_Z_WET, {20, 120, 220}, DRAW_SEMI},
+        {6, 12, 12, 25, waterDepth(25), waterDepth(25), {130, 130, 130}, 0},
+        {17, 16, 20, WATER_FOOT, -waterDepth(WATER_FOOT), -waterDepth(WATER_FOOT), {160, 128, 96}, 0}
+    }, *p = &pieces[piece];
+    static const int corners[6][2] = {{0, 0}, {1, 0}, {0, 1}, {1, 0}, {1, 1}, {0, 1}};
+    HiVertex v[6];
+    for (int i = 0; i < 6; i++) {
+        v[i] = (HiVertex){
+            .x = (corners[i][0] ? p->x1 : p->x0) + (wide ? offset : 0), .y = corners[i][1] ? p->y1 : p->y0,
+            .r = p->rgb[0], .g = p->rgb[1], .b = p->rgb[2], .mode = DRAW_SURFACE | DRAW_PRECISE | p->mode,
+            .clipMax = (wide ? WIDTH - 1 : SIDE - 1) | (SIDE - 1) << 16,
+            .rasterShift = wide ? 0 : (uint32_t)offset, .w = 1.0f, .z = corners[i][1] ? p->bottom : p->top
+        };
+    }
+    if (wide) gvkHiDrawWide(v, 6);
+    else gvkHiDraw(v, 6);
+}
+
+/* water: < 0 no pool, else the strength of the light it throws. place: PLACE_* (0: dust and embers). */
+static int render(int n, int offset, int paired, int particles, int dust, int leaves, float water, float halos,
+                  float lampShadows, int place, Picture* result) {
     VRect narrow = {0, 0, SIDE - 1, SIDE - 1}, wide = {0, 0, WIDTH - 1, SIDE - 1};
     uint16_t zero[WIDTH * SIDE] = {0};
     gvkUpload(narrow, zero, WIDTH);
@@ -62,22 +280,36 @@ static int render(int n, int offset, int paired, int particles, int dust, Pictur
         square(x, y, offset, i, 1, 0);
         if (paired) gvkHiPacketEnd();
     }
+    for (int i = 0; water >= 0 && i < WATER_PIECES; i++) {
+        if (paired) gvkHiPacketBegin();
+        waterPiece(i, offset, 0);
+        waterPiece(i, offset, 1);
+        if (paired) gvkHiPacketEnd();
+    }
     /* Cover the last column of the wide target, outside the inset. */
     square(WIDTH - 2, 0, 0, 7, 1, 0);
-    VkPipeline blur = vk.scene.dofPair, particle = vk.scene.particlePair;
-    VkPipeline light = vk.scene.lightPair, dusty = vk.scene.lightDustPair;
+    VkPipeline blur = vk.scene.dofPair, particle = vk.scene.particlePair, particlePlace = vk.scene.particlePairPlace;
+    VkPipeline light = vk.scene.lightPair, dusty = vk.scene.lightDustPair, wet = vk.scene.lightWaterPair;
+    VkPipeline lampPair = vk.scene.lightLampPair, lampDust = vk.scene.lightLampDustPair, wetLamp = vk.scene.lightWaterLampPair;
     if (!paired) {
-        vk.scene.dofPair = vk.scene.particlePair = VK_NULL_HANDLE;
-        vk.scene.lightPair = vk.scene.lightDustPair = VK_NULL_HANDLE;
+        vk.scene.dofPair = vk.scene.particlePair = vk.scene.particlePairPlace = VK_NULL_HANDLE;
+        vk.scene.lightPair = vk.scene.lightDustPair = vk.scene.lightWaterPair = VK_NULL_HANDLE;
+        vk.scene.lightLampPair = vk.scene.lightLampDustPair = vk.scene.lightWaterLampPair = VK_NULL_HANDLE;
     }
     SceneParams scene = {
         .dof = {.focus = 100, .gain = 2, .radius = 2, .tilt = 1, .bokeh = 0.5f},
         .light = {.on = 1, .up = {0, -1, 0}, .screenZ = 40, .centerX = SIDE / 2, .centerY = SIDE / 2,
                   .sun = {0.6f, -0.8f, 0}, .shadow = 0.4f, .top = 0.3f, .shade = 0.5f, .figureLight = 1,
                   .focus = 100, .particles = particles, .particleSize = 1, .particleTime = 1, .particleBox = 250,
+                  .placeKind = place,
                   /* Overlapping puffs from both words of the visibility mask. */
                   .dustCount = dust ? 33 : 0, .dustSize = 48, .dustCover = 0.9f,
                   .dust = {{-12, 15, 90, 0.3f, 1, 0.2f}, [32] = {15, 20, 95, 0.4f, 1, 0.7f}},
+                  .clouds = leaves ? 0.62f : 0, .cloudSize = 55, .cloudFar = 1, .leaves = leaves, .surfaceTime = 1,
+                  .figures = lampShadows > 0 ? 1 : 0, .figure = {{(12.0f - SIDE / 2.0f) * 100.0f / 40.0f, (12.0f - SIDE / 2.0f) * 100.0f / 40.0f, 100.0f}},
+                  .lampHalo = halos, .lampShadow = lampShadows, .lampPool = lampShadows > 0 ? 0.35f : 0,
+                  .lampHeight = lampShadows > 0 ? 30.0f : 0, .lampFlicker = (halos > 0 || lampShadows > 0) ? 0.4f : 0,
+                  .flickerTime = 1.0f, .flickerSpeed = 1.8f, .flickerIrregular = 0.6f,
                   .roomRot = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}
     };
     if (!particles && !dust) {
@@ -85,11 +317,27 @@ static int render(int n, int offset, int paired, int particles, int dust, Pictur
         scene.light.top = scene.light.shade = 0;
         scene.light.figureLight = 0;
     }
+    if (water > 0) {
+        const float foot = waterDepth(WATER_FOOT);
+        scene.light.waterLight = water;
+        scene.light.waterCell = 12; scene.light.waterReach = 60; scene.light.waterTall = 30;
+        scene.light.waterFigures = 1;
+        scene.light.surfaceTime = 1;
+        scene.light.figures = 1;
+        scene.light.figure[0][0] = 2.5f * foot / 40;
+        scene.light.figure[0][1] = WATER_EYE;
+        scene.light.figure[0][2] = foot;
+    }
     gvkSceneEnd(&scene);
     vk.scene.dofPair = blur;
     vk.scene.particlePair = particle;
+    vk.scene.particlePairPlace = particlePlace;
     vk.scene.lightPair = light;
     vk.scene.lightDustPair = dusty;
+    vk.scene.lightWaterPair = wet;
+    vk.scene.lightLampPair = lampPair;
+    vk.scene.lightLampDustPair = lampDust;
+    vk.scene.lightWaterLampPair = wetLamp;
     /* A shared triangle is submitted once for two targets. Check the
      * accounting on devices with timestamps, including the ordered path. */
     if (frame() == ctx && ctx->queryUsed > start) {
@@ -103,20 +351,22 @@ static int render(int n, int offset, int paired, int particles, int dust, Pictur
             CHECK(!stats->native || vk.hiColor == HIRES_COLOR_TRUE);
             total += stats->tris + stats->pairs;
         }
-        CHECK(total == 4 * GRID * GRID + 2);
+        CHECK(total == 4 * (GRID * GRID + (water >= 0 ? WATER_PIECES : 0)) + 2);
     }
     CHECK(gvkHiRead(0, result->narrow, 0, 0, SIDE * n, SIDE * n));
     CHECK(gvkHiRead(1, result->wide, 0, 0, WIDTH * n, SIDE * n));
     return 0;
 }
 
-/* The general and specialized shaders must agree with independent draws. */
-static int compareLight(int n, int offset, int particles, int dust, const Picture* reference, Picture* paired) {
-    VkPipeline clear = vk.scene.lightClearPair;
-    for (int full = 0; full <= 1; ++full) {
-        if (full) vk.scene.lightClearPair = VK_NULL_HANDLE;
-        CHECK(render(n, offset, 1, particles, dust, paired) == 0);
+/* The general and specialized shaders must agree with independent draws (the light water throws has one). */
+static int compareLight(int n, int offset, int particles, int dust, int leaves, float water, float halos,
+                        float lampShadows, int place, const Picture* reference, Picture* paired) {
+    VkPipeline clear = vk.scene.lightClearPair, lampClear = vk.scene.lightLampClearPair;
+    for (int full = 0; full <= (water <= 0); ++full) {
+        if (full) vk.scene.lightClearPair = vk.scene.lightLampClearPair = VK_NULL_HANDLE;
+        CHECK(render(n, offset, 1, particles, dust, leaves, water, halos, lampShadows, place, paired) == 0);
         vk.scene.lightClearPair = clear;
+        vk.scene.lightLampClearPair = lampClear;
         CHECK(!memcmp(reference->narrow, paired->narrow, SIDE * SIDE * n * n * sizeof(uint32_t)));
         CHECK(!memcmp(reference->wide, paired->wide, WIDTH * SIDE * n * n * sizeof(uint32_t)));
     }
@@ -128,17 +378,57 @@ static int compare(int n, int color, int offset) {
     hiresSetColor(color);
     hiresSetUpscale(n);
     CHECK(gvkHiConfigure(n, color) == n);
-    CHECK(render(n, offset, 0, 1, 1, &reference) == 0);
-    CHECK(compareLight(n, offset, 1, 1, &reference, &paired) == 0);
+    CHECK(render(n, offset, 0, 1, 1, 0, -1, 0, 0, 0, &reference) == 0);
+    CHECK(compareLight(n, offset, 1, 1, 0, -1, 0, 0, 0, &reference, &paired) == 0);
     CHECK(paired.narrow[(SIDE - 2) * n * SIDE * n + (SIDE - 6) * n] & 0x1000000u);
     if (color == HIRES_COLOR_TRUE) {
-        CHECK(render(n, offset, 0, 0, 1, &reference) == 0);
+        CHECK(render(n, offset, 0, 0, 1, 0, -1, 0, 0, 0, &reference) == 0);
         CHECK(memcmp(reference.narrow, paired.narrow, SIDE * SIDE * n * n * sizeof(uint32_t)));
-        CHECK(render(n, offset, 0, 1, 0, &reference) == 0);
+        CHECK(render(n, offset, 0, 1, 0, 0, -1, 0, 0, 0, &reference) == 0);
         CHECK(memcmp(reference.narrow, paired.narrow, SIDE * SIDE * n * n * sizeof(uint32_t)));
-        CHECK(compareLight(n, offset, 1, 0, &reference, &paired) == 0);
-        CHECK(render(n, offset, 0, 0, 0, &reference) == 0);
-        CHECK(compareLight(n, offset, 0, 0, &reference, &paired) == 0);
+        CHECK(compareLight(n, offset, 1, 0, 0, -1, 0, 0, 0, &reference, &paired) == 0);
+        /* Particles by place: snow, fireflies, sand and spray, paired vs apart. */
+        static Picture plainParticles;
+        CHECK(render(n, offset, 0, 3, 0, 0, -1, 0, 0, 0, &plainParticles) == 0);
+        for (int kind = PLACE_SNOW; kind <= PLACE_SPRAY; kind++) {
+            CHECK(render(n, offset, 0, 3, 0, 0, -1, 0, 0, kind, &reference) == 0);
+            CHECK(memcmp(plainParticles.narrow, reference.narrow, SIDE * SIDE * n * n * sizeof(uint32_t)));
+            CHECK(compareLight(n, offset, 3, 0, 0, -1, 0, 0, kind, &reference, &paired) == 0);
+        }
+        CHECK(render(n, offset, 0, 0, 0, 0, -1, 0, 0, 0, &reference) == 0);
+        CHECK(compareLight(n, offset, 0, 0, 0, -1, 0, 0, 0, &reference, &paired) == 0);
+        /* Leaf shadows, alone over the cast ones, then under the dust. */
+        CHECK(render(n, offset, 0, 0, 0, 1, -1, 0, 0, 0, &reference) == 0);
+        CHECK(memcmp(reference.narrow, paired.narrow, SIDE * SIDE * n * n * sizeof(uint32_t)));
+        CHECK(compareLight(n, offset, 0, 0, 1, -1, 0, 0, 0, &reference, &paired) == 0);
+        CHECK(render(n, offset, 0, 0, 1, 1, -1, 0, 0, 0, &reference) == 0);
+        CHECK(compareLight(n, offset, 0, 1, 1, -1, 0, 0, 0, &reference, &paired) == 0);
+        /* Lamp halos and lamp shadows: paired and unpaired agree, with and without dust. */
+        CHECK(render(n, offset, 0, 0, 0, 0, -1, 0.11f, 0, 0, &reference) == 0);
+        CHECK(compareLight(n, offset, 0, 0, 0, -1, 0.11f, 0, 0, &reference, &paired) == 0);
+        CHECK(render(n, offset, 0, 0, 1, 0, -1, 0.11f, 0, 0, &reference) == 0);
+        CHECK(compareLight(n, offset, 0, 1, 0, -1, 0.11f, 0, 0, &reference, &paired) == 0);
+        CHECK(render(n, offset, 0, 0, 0, 0, -1, 0, 0.6f, 0, &reference) == 0);
+        CHECK(compareLight(n, offset, 0, 0, 0, -1, 0, 0.6f, 0, &reference, &paired) == 0);
+        CHECK(render(n, offset, 0, 0, 1, 0, -1, 0.11f, 0.6f, 0, &reference) == 0);
+        CHECK(compareLight(n, offset, 0, 1, 0, -1, 0.11f, 0.6f, 0, &reference, &paired) == 0);
+        /* The light water throws: on the pool, on the wall and on the sprite,
+         * and combined with lamp halos, lamp shadows and place particles on the same frame. */
+        CHECK(render(n, offset, 0, 1, 1, 0, 1, 0, 0, 0, &reference) == 0);
+        CHECK(compareLight(n, offset, 1, 1, 0, 1, 0, 0, 0, &reference, &paired) == 0);
+        CHECK(render(n, offset, 0, 3, 1, 0, 1, 0.11f, 0.6f, PLACE_SPRAY, &reference) == 0);
+        CHECK(compareLight(n, offset, 3, 1, 0, 1, 0.11f, 0.6f, PLACE_SPRAY, &reference, &paired) == 0);
+        CHECK(render(n, offset, 0, 0, 0, 0, 1, 0, 0, 0, &reference) == 0);
+        CHECK(compareLight(n, offset, 0, 0, 0, 1, 0, 0, 0, &reference, &paired) == 0);
+        CHECK(render(n, offset, 0, 0, 0, 0, 0, 0, 0, 0, &reference) == 0);
+        static const int lit[][2] = {{13, 22}, {6, 16}, {17, 22}};
+        for (int i = 0; i < 3 && !vk.orderedEnabled; i++) {
+            int differ = 0;
+            for (int y = lit[i][1] * n; y < (lit[i][1] + 5) * n; y++)
+                for (int x = lit[i][0] * n; x < (lit[i][0] + 3) * n; x++)
+                    differ += reference.narrow[y * SIDE * n + x] != paired.narrow[y * SIDE * n + x];
+            CHECK(differ > 0);
+        }
     }
     return 0;
 }
@@ -220,6 +510,13 @@ static int blurTiles(void) {
     CHECK(plain[(CROP / 2 - 1) * CROP + CROP / 2 - 1] & 0xFFFFFFu);
     CHECK(highlight(1, 1, 2, 0, shifted) == 0);
     CHECK(sameHighlight(plain, shifted));
+    /* An earlier, larger frame can leave the same grid in a padded image.
+     * Changing the backing dimensions must not move either blur layer. */
+    CHECK(sceneWorkImages(vk.scene.workW + 3, vk.scene.workH + 5, 1));
+    CHECK(highlight(0, 1, 2, 0, shifted) == 0);
+    CHECK(sameHighlight(plain, shifted));
+    CHECK(highlight(0, 0, 3.25f, 1, shifted) == 0);
+    CHECK(sameHighlight(lit, shifted));
     return 0;
 }
 
@@ -665,6 +962,156 @@ static int captureImages(int n, int split, int rows) {
     return 0;
 }
 
+/* World map cloud shadows (xg-rgcf.5.53): draw the ground and a distant sky
+ * panel through scene.c (pcSceneView, pcSceneOrigin, pcScenePlace, DrawOTag)
+ * from two player places, unrotated and rotated, and find the cloud's edge at
+ * the same place on the ground while the sky panel stays unshadowed. */
+enum { WM_W = 320, WM_H = 224, WM_N = 2, WM_HORIZON = 60, WM_SCREEN = 256, WM_FLOOR = 320, WM_STRIPS = 8 };
+static int worldCloudsDraw(const short rot[3][3], int ox, int oz, uint32_t* out) {
+    static OTag ot[16];
+    static POLY_F4 ground[WM_STRIPS], sky;
+    const int trans[3] = {0, 0, 1500};
+    DRAWENV env;
+    SetDefDrawEnv(&env, 0, 0, WM_W, WM_H);
+    PutDrawEnv(&env);
+    RECT clear = {0, 0, WM_W, WM_H};
+    ClearImage(&clear, 0, 0, 0);
+    ClearOTagR(ot, 16);
+    /* Horizon sky panel 4200 view units in front of the player (> CLOUD_AWAY). */
+    SetPolyF4(&sky);
+    setRGB0(&sky, 80, 140, 220);
+    s16* sxy[] = {&sky.x0, &sky.x1, &sky.x2, &sky.x3};
+    for (int k = 0; k < 4; k++) {
+        sxy[k][0] = (s16)((k & 1) ? WM_W : 0);
+        sxy[k][1] = (s16)(k < 2 ? 10 : 44);
+        GtePrecise at = {.valid = 1, .x = (double)sxy[k][0], .y = (double)sxy[k][1], .z = 5700.0};
+        memcpy(&at.word, sxy[k], sizeof(at.word));
+        gtePrecisionRecord(sxy[k], &at);
+    }
+    AddPrim(&ot[12], &sky);
+    /* Level ground at y = WM_FLOOR in horizontal strips with exact view depths. */
+    for (int i = 0; i < WM_STRIPS; i++) {
+        POLY_F4* p = &ground[i];
+        SetPolyF4(p);
+        setRGB0(p, 180, 180, 180);
+        int y0 = 100 + i * 15, y1 = y0 + 15;
+        s16* xy[] = {&p->x0, &p->x1, &p->x2, &p->x3};
+        for (int k = 0; k < 4; k++) {
+            int row = k < 2 ? y0 : y1;
+            xy[k][0] = (s16)((k & 1) ? WM_W : 0);
+            xy[k][1] = (s16)row;
+            GtePrecise at = {.valid = 1, .x = (double)xy[k][0], .y = (double)row,
+                             .z = (double)(WM_FLOOR * WM_SCREEN) / (double)(row - WM_HORIZON)};
+            memcpy(&at.word, xy[k], sizeof(at.word));
+            gtePrecisionRecord(xy[k], &at);
+        }
+        AddPrim(&ot[4], p);
+    }
+    pcSceneView(rot, trans, WM_SCREEN, WM_W / 2, WM_HORIZON, 0x20000);
+    pcSceneOrigin(ox << 12, oz << 12);
+    pcScenePlace(PC_SCENE_WORLDMAP);
+    pcSceneDepth(ot, 16, NULL, 0, 16, &ot[0], 1500, -1);
+    DrawOTag(&ot[15]);
+    DrawSync(0);
+    CHECK(gvkHiRead(0, out, 0, 0, WM_W * WM_N, WM_H * WM_N));
+    return 0;
+}
+
+static float worldSample(const uint32_t* img, float x, float y) {
+    int px = (int)floorf(x * WM_N), py = (int)floorf(y * WM_N);
+    if (px < 0) px = 0;
+    if (px >= WM_W * WM_N) px = WM_W * WM_N - 1;
+    if (py < 0) py = 0;
+    if (py >= WM_H * WM_N) py = WM_H * WM_N - 1;
+    uint32_t w = img[py * (WM_W * WM_N) + px];
+    return ((float)(w & 255u) + (float)(w >> 8 & 255u) + (float)(w >> 16 & 255u)) / 3.0f;
+}
+
+static int worldClouds(void) {
+    static uint32_t picA[WM_W * WM_H * WM_N * WM_N], picB[WM_W * WM_H * WM_N * WM_N];
+    int savedClouds = sceneCloudShadows(), savedPrec = hiresPrecision();
+    /* Two yaw views: straight ahead (0 deg) and turned (~35 deg). */
+    const short rots[2][3][3] = {
+        {{4096, 0, 0}, {0, 4096, 0}, {0, 0, 4096}},
+        {{3355, 0, 2349}, {0, 4096, 0}, {-2349, 0, 3355}},
+    };
+    hiresSetColor(HIRES_COLOR_TRUE);
+    hiresSetUpscale(WM_N);
+    hiresSetPrecision(1);
+    CHECK(gvkHiConfigure(WM_N, HIRES_COLOR_TRUE) == WM_N);
+    sceneSetCloudShadows(3);
+    CHECK(sceneCloudShadows() == 3);
+    for (int v = 0; v < 2; v++) {
+        /* Locate a realistic large world-map origin with a strong cloud edge on the ground. */
+        int ox = 15000, oz = -10000;
+        float spread = 0;
+        for (int tries = 0; tries < 20; tries++, ox += 350) {
+            CHECK(worldCloudsDraw(rots[v], ox, oz, picA) == 0);
+            float lo = 255.0f, hi = 0.0f;
+            for (int y = 115; y <= 205; y += 6) for (int x = 20; x <= 300; x += 8) {
+                float s = worldSample(picA, (float)x + 0.5f, (float)y + 0.5f);
+                if (s < lo) lo = s;
+                if (s > hi) hi = s;
+            }
+            spread = hi - lo;
+            if (spread >= 45.0f) break;
+        }
+        CHECK(spread >= 45.0f);
+        /* Move the player along both X and Z on the map and draw again. */
+        const int dx = 220, dz = 110;
+        CHECK(worldCloudsDraw(rots[v], ox + dx, oz + dz, picB) == 0);
+        /* Both frames' sky horizon panels keep their exact 5-bit blue (cloudReach stays centred on the player). */
+        for (int f = 0; f < 2; f++) {
+            const uint32_t* img = f ? picB : picA;
+            for (int y = 18; y <= 36; y += 6) for (int x = 32; x <= 288; x += 16) {
+                uint32_t w = img[(y * WM_N + 1) * (WM_W * WM_N) + (x * WM_N + 1)];
+                CHECK(abs((int)(w & 255u) - 82) <= 1 && abs((int)(w >> 8 & 255u) - 140) <= 1 &&
+                      abs((int)(w >> 16 & 255u) - 222) <= 1);
+            }
+        }
+        /* Compare each ground point (mx, mz) at its projected pixel in A vs B, and against staying put on screen. */
+        float c = (float)rots[v][0][0] / 4096.0f, s = (float)rots[v][0][2] / 4096.0f;
+        float sumA = 0, sumB = 0;
+        int count = 0;
+        struct { float ax, ay, bx, by, sA, sB; } samples[512];
+        for (int y = 116; y <= 206; y += 6) for (int x = 24; x <= 296; x += 12) {
+            float vzA = (float)(WM_FLOOR * WM_SCREEN) / ((float)y + 0.5f - (float)WM_HORIZON);
+            float vxA = ((float)x + 0.5f - (float)(WM_W / 2)) * vzA / (float)WM_SCREEN;
+            float rxA = c * vxA - s * (vzA - 1500.0f);
+            float rzA = s * vxA + c * (vzA - 1500.0f);
+            /* The same map point after the player stepped by (dx, dz): room -= (dx, dz). */
+            float rxB = rxA - (float)dx, rzB = rzA - (float)dz;
+            float vxB = c * rxB + s * rzB;
+            float vzB = -s * rxB + c * rzB + 1500.0f;
+            if (vzB < 400.0f) continue;
+            float bx = (float)(WM_W / 2) + vxB * (float)WM_SCREEN / vzB;
+            float by = (float)WM_HORIZON + (float)(WM_FLOOR * WM_SCREEN) / vzB;
+            if (bx < 12.0f || bx > WM_W - 12.0f || by < 108.0f || by > 214.0f) continue;
+            float sa = worldSample(picA, (float)x + 0.5f, (float)y + 0.5f);
+            float sb = worldSample(picB, bx, by);
+            samples[count].ax = (float)x + 0.5f; samples[count].ay = (float)y + 0.5f;
+            samples[count].bx = bx; samples[count].by = by;
+            samples[count].sA = sa; samples[count].sB = sb;
+            sumA += sa; sumB += sb;
+            if (++count >= 512) break;
+        }
+        CHECK(count >= 80);
+        float scale = sumB / sumA; /* cancels the per-frame give-back factor (KEEP_SLOT x) */
+        float maxAnchored = 0, maxUnshifted = 0;
+        for (int i = 0; i < count; i++) {
+            float anchored = fabsf(samples[i].sB - scale * samples[i].sA);
+            float unshifted = fabsf(worldSample(picB, samples[i].ax, samples[i].ay) - scale * samples[i].sA);
+            if (anchored > maxAnchored) maxAnchored = anchored;
+            if (unshifted > maxUnshifted) maxUnshifted = unshifted;
+        }
+        CHECK(maxAnchored <= 4.0f);
+        CHECK(maxUnshifted >= 15.0f);
+    }
+    sceneSetCloudShadows(savedClouds);
+    hiresSetPrecision(savedPrec);
+    return 0;
+}
+
 int main(void) {
     testSetEnv("XG_SETTINGS", "none");
     testSetEnv("XG_GPU_TIMING", "1");
@@ -683,6 +1130,8 @@ int main(void) {
     testSetEnv("XG_DUMP_RANGE", "60100-60103");
     testSetEnv("XG_SCALE", "fit");
     testSetEnv("XG_PRESENT_FILTER", "nearest");
+    CHECK(photoMeasures() == 0);
+    puts("Scene photo focus and contrast readbacks passed");
     CHECK(gpuInit(NULL));
     gvkWideTouch(639);
     CHECK(sceneMakeNow(1));
@@ -710,6 +1159,7 @@ int main(void) {
     CHECK(vk.scene.lightPair != VK_NULL_HANDLE);
     CHECK(vk.scene.lightClearPair != VK_NULL_HANDLE);
     CHECK(vk.scene.lightDustPair != VK_NULL_HANDLE);
+    CHECK(vk.scene.lightWaterPair != VK_NULL_HANDLE);
     /* Before the first blur makes its images, then with them. */
     CHECK(coverScene(2, HIRES_COLOR_TRUE) == 0);
     CHECK(compare(4, HIRES_COLOR_TRUE, MARGIN) == 0);
@@ -728,6 +1178,8 @@ int main(void) {
     CHECK(ditherRamp() == 0);
     CHECK(flatLayers() == 0);
     CHECK(moveUp() == 0);
+    CHECK(heldPictures() == 0);
+    CHECK(worldClouds() == 0);
     /* The 12x VRAM images need a device with enough memory and extent. */
     if (envTestFlag("XG_TEST_SCENE_12X")) CHECK(compare(12, HIRES_COLOR_TRUE, MARGIN) == 0);
     CHECK(coverBetween(directory) == 0);

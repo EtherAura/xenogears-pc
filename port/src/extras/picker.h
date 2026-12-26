@@ -20,7 +20,7 @@
 namespace extras {
 
 const char* exportDir();
-void setExportDir(const char* path); // also written to settings.ini; "" for the default
+bool setExportDir(const char* path); // "" for the default, false if settings.ini cannot keep the name
 // The full path of an export: `name` may hold '/' for sub-folders, which are
 // made. Empty when the folder cannot be made.
 std::string exportPath(const char* name);

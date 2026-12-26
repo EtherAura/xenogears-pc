@@ -3,12 +3,12 @@
 //   - the question before the game (ui.h uiAskUpdates; menu.cpp runs it as a
 //     screen of its own): once a day, or never; the cancel button or Esc
 //     leaves it for the next start;
-//   - System's Updates group (sections.cpp): a newer version found (its
-//     release page, skip it), the setting, the last check and Check now.
+//   - its rows in System > Engine and updates (sections.cpp): a newer version
+//     found (its release page, skip it), the setting, the last check and
+//     Check now, and this version's own release page.
 
 #ifdef XG_UPDATER
 
-#include <SDL3/SDL.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -18,11 +18,11 @@
 #include "l10n.h"
 #include "menu.h"
 #include "options.h"
-#include "system/gamestack.h"
 #include "sfx.h"
 #include "skin.h"
 
 extern "C" {
+#include "system/openurl.h"
 #include "system/release.h"
 #include "system/settings.h"
 #include "update/update_check.h"
@@ -33,26 +33,11 @@ namespace menu {
 
 namespace {
 
-// The release page to open, and whether it opened (openPageNow: on Android on the thread's own stack).
-const char* openPage;
-bool openedPage;
-
-void openPageNow(void) {
-    openedPage = SDL_OpenURL(openPage);
-}
-
 // A wrapped line in a colour (the menu's warning gold, its dimmed grey).
 void colouredText(const ImVec4& colour, const char* text) {
     ImGui::PushStyleColor(ImGuiCol_Text, colour);
     wrappedText("%s", text);
     ImGui::PopStyleColor();
-}
-
-// The next button on this line if it fits, else on the next (as sections.cpp's).
-void sameLineFor(const char* label) {
-    float w = ImGui::CalcTextSize(tr(label), NULL, true).x + ImGui::GetStyle().FramePadding.x * 2;
-    ImGui::SameLine();
-    if (ImGui::GetContentRegionAvail().x < w) ImGui::NewLine();
 }
 
 // A time as the player's clock shows it ("YYYY-MM-DD HH:MM").
@@ -107,7 +92,7 @@ void installRows(const UpdateStatus* s) {
                       : now.stage == INSTALL_UNPACKING ? "Unpacking..."
                                                        : "Downloading...");
         }
-        if (ImGui::Button(tr("Cancel the install"))) updateInstallCancel();
+        if (opt::actionRow({{tr("Cancel the install")}}) == 0) updateInstallCancel();
         return;
     }
     if (now.stage == INSTALL_READY) {
@@ -139,7 +124,7 @@ void installRows(const UpdateStatus* s) {
         wrappedText("%s", tr(inst.ask));
         ImGui::PopStyleColor();
     }
-    if (ImGui::Button(tr("Install and restart")) && !opt::indexing()) ImGui::OpenPopup("##install-question");
+    if (opt::actionRow({{tr("Install and restart")}}) == 0 && !opt::indexing()) ImGui::OpenPopup("##install-question");
     if (beginModal("##install-question")) {
         char text[700];
         snprintf(text, sizeof text,
@@ -159,7 +144,8 @@ void installRows(const UpdateStatus* s) {
                  s->available);
         textLines(text);
         ImGui::Spacing();
-        if (ImGui::Button(tr("Install and restart##go"))) {
+        const int pick = dialogButtons({{tr("Install and restart##go")}, {tr("Cancel##install")}});
+        if (pick == 0) {
             UpdateInstallPlace again; // looked at again: the folder, the fetcher
             char why[256];
             inst.ask[0] = '\0';
@@ -180,8 +166,7 @@ void installRows(const UpdateStatus* s) {
             }
             ImGui::CloseCurrentPopup();
         }
-        sameLineFor("Cancel##install");
-        if (ImGui::Button(tr("Cancel##install")) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+        if (pick == 1 || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
             ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
             ImGui::CloseCurrentPopup();
         }
@@ -216,21 +201,19 @@ bool drawUpdateQuestion() {
     ImGui::Spacing();
     textLines("The game would ask GitHub for the latest release's small signed file, or the project's site "
               "(exodus.agartha.digital) if GitHub does not answer; nothing about you is sent. A new version shows in "
-              "a corner note and in F1, System, Updates, where this can be changed.");
+              "a corner note and in F1 > System > Engine and updates, where this can be changed.");
     ImGui::Spacing();
-    if (ImGui::Button(tr("Once a day"))) {
+    const int pick = dialogButtons({{tr("Once a day")}, {tr("Never")}, {tr("Cancel")}});
+    if (pick == 0) {
         updateSetSetting(UPDATE_ON);
         fprintf(stderr, "update: the player chose once a day\n");
         done = true;
-    }
-    sameLineFor("Never");
-    if (ImGui::Button(tr("Never"))) {
+    } else if (pick == 1) {
         updateSetSetting(UPDATE_OFF);
         fprintf(stderr, "update: the player chose never\n");
         done = true;
     }
-    sameLineFor("Cancel");
-    bool cancel = ImGui::Button(tr("Cancel"));
+    bool cancel = pick == 2;
     if (!done && (cancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
                  ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))) {
         fprintf(stderr, "update: the question is left for the next start\n");
@@ -244,10 +227,9 @@ bool drawUpdateQuestion() {
     return done;
 }
 
-// ---- System > Updates (sections.cpp) ------------------------------------------------------------
+// ---- System > Engine and updates, after the engine's row (sections.cpp) --------------------------
 
 void updatesRows() {
-    opt::group(N_("Updates"));
     const UpdateStatus* s = updateStatus();
     const char* blocked = updateBlocked();
     const char* fetcher = nullptr;
@@ -260,13 +242,9 @@ void updatesRows() {
         wrappedText(tr("Xenogears PC port %s is out (this is %s)."), s->available,
                            releaseVersion()[0] ? releaseVersion() : tr("a development build"));
         ImGui::PopStyleColor();
-        if (ImGui::Button(tr("Open the release page"))) {
-            openPage = s->availablePage;
-            gameStackForJava(openPageNow); // (SDL_OpenURL starts an activity: gamestack.h)
-            if (!openedPage) fprintf(stderr, "update: cannot open %s: %s\n", s->availablePage, SDL_GetError());
-        }
-        sameLineFor("Skip this version");
-        if (ImGui::Button(tr("Skip this version"))) updateSkip(s->available);
+        const int pick = opt::actionRow({{tr("Open the release page")}, {tr("Skip this version")}});
+        if (pick == 0) openWebAddress(s->availablePage);
+        else if (pick == 1) updateSkip(s->available);
         if (releaseKind() == RELEASE_ANDROID) {
             installRows(s);
             hint("Install and restart downloads it and checks it against the signed manifest; Android installs it "
@@ -333,10 +311,15 @@ void updatesRows() {
                 colouredText(skin::textDimmed, s->why); // the system's words, as the log has them
             }
         }
-        ImGui::BeginDisabled(setting != UPDATE_ON || blocked != nullptr || !canFetch || s->running);
-        if (ImGui::Button(tr("Check now"))) updateStart(1);
-        ImGui::EndDisabled();
+        if (opt::actionRow({{tr("Check now"), setting != UPDATE_ON || blocked != nullptr || !canFetch || s->running}}) == 0)
+            updateStart(1);
         hint("Check now looks at once, whenever the last check was. Only while checks are on.");
+    }
+
+    // The version that runs: what the note after an update names (system/startnotes.c).
+    if (releaseKind() != RELEASE_DEV && opt::row("What changed", nullptr, opt::SIMPLE)) {
+        if (opt::actionRow({{tr("Open the release page##own")}}) == 0) openWebAddress(updateOwnPage());
+        hint("The page of this version, %s, lists what is new.", releaseVersion());
     }
 }
 

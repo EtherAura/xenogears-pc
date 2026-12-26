@@ -1870,6 +1870,7 @@ int shaderChainSetPath(const char* path) {
         snprintf(sc.path, sizeof(sc.path), "%s", p);
         settingsSet("present_shader", sc.path);
     }
+    sc.native = nativeEntry(settingsGet(NATIVE_KEY), sc.path) != NULL; /* (none in use: 0) */
     if (!sc.ready) {
         return 0;
     }
@@ -1937,7 +1938,9 @@ const SlangParam* shaderChainParam(int i) {
 }
 
 static void saveParams(void) {
-    char text[16384]; /* every changed parameter, name=value; */
+    /* Each name with its '=', each value (sign, nine digits, point and
+     * exponent) with its ';' or the end. */
+    static char text[SLANG_MAX_PARAMS * (SLANG_NAME + 32)];
     slangParamsText(&sc.preset, text, sizeof(text));
     settingsSet(sc.paramsKey, text);
 }

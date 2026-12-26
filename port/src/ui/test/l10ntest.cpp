@@ -114,8 +114,8 @@ int main(int argc, char** argv) {
     // Japanese: built-in, the player's correction over it, id suffixes kept.
     EXPECT(!std::strcmp(tr("Audio"), "サウンド"));
     EXPECT(!std::strcmp(tr("Speedup"), "高速化"));
-    EXPECT(!std::strcmp(tr("Reduces card/loading waits and field/battle stalls, and enables smooth field motion at 60 Hz by default. Gameplay, animation events, movies and audio stay at normal speed. Off keeps original timing and frame cadence."),
-                       "カード・読み込み・フィールド・戦闘の待ち時間を減らし、標準で 60 Hz のなめらかなフィールド表示を有効にします。ゲーム進行・アニメのイベント・ムービー・音声の速度は変わりません。オフで原作のタイミングとフレーム周期に戻ります。"));
+    EXPECT(!std::strcmp(tr("Removes the white flash when a battle starts and the screen shatters, and the full-screen flashes when performing attacks. Fades to and from black stay as they are. Off: the original."),
+                       "バトル開始時に画面が割れるときの白いフラッシュと、攻撃時の画面全体のフラッシュをなくします。黒へのフェードアウト・フェードインはそのままです。オフで原作どおりです。"));
     EXPECT(!std::strcmp(tr("Display"), "表示"));
     EXPECT(!std::strcmp(tr("Back##help"), "もどる##help"));
     EXPECT(!std::strcmp(tr("Back###stable"), "もどる###stable"));
@@ -264,7 +264,11 @@ int main(int argc, char** argv) {
     }
     SDL_SetHint(SDL_HINT_PREFERRED_LOCALES, "zz_ZZ");
     l10nLocaleChanged();
+#ifdef VERSION_JP
+    EXPECT(l10nLanguage() == language("ja")); // test build's default
+#else
     EXPECT(l10nLanguage() == language("en")); // test build's default
+#endif
     SDL_SetHint(SDL_HINT_PREFERRED_LOCALES, "fr_FR");
     l10nLocaleChanged();
     EXPECT(l10nLanguage() == fr);

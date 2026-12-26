@@ -14,10 +14,13 @@
 #include "common.h"
 #include "main/game_state.h"
 #include "pc_gameplay.h"
+#include "pc_photo.h"
 #include "card/card.h"
 #include "card/saves.h"
 #include "system/gameplay.h"
+#include "system/gauntlet_clock.h"
 #include "system/hw.h"
+#include "system/l10n.h"
 #include "system/savestate.h"
 #include "system/stateimage.h"
 #include "system/settings.h"
@@ -47,6 +50,8 @@ static GauntletRun R = {.lastResult = -1};
 enum { LAUNCH_IDLE, LAUNCH_PENDING, LAUNCH_PLAYING, LAUNCH_RETURNING };
 static struct {
     int phase;
+    enum { TIME_NONE, TIME_CLEAR, TIME_BEST } notice;
+    uint32_t clearVblanks;
     GauntletRun run;
     unsigned char save[CARD_BLOCK];
 } launch;
@@ -317,7 +322,7 @@ int pcGauntletTakeStart(void) {
     if (R.state != PC_GAUNTLET_WAITING) return 0;
     R.state = PC_GAUNTLET_RUNNING;
     R.started = hwVSyncCount();
-    fprintf(stderr, "gauntlet: fight 1 of %d: %s\n", R.count, R.fights[0].name);
+    if (!pcPhotoDrawing()) fprintf(stderr, "gauntlet: fight 1 of %d: %s\n", R.count, R.fights[0].name);
     return 1;
 }
 
@@ -339,14 +344,14 @@ int pcGauntletCurrent(void) {
 
 void pcGauntletNext(void) {
     R.current++;
-    if (R.current < R.count) {
+    if (R.current < R.count && !pcPhotoDrawing()) {
         fprintf(stderr, "gauntlet: fight %d of %d: %s\n", R.current + 1, R.count, R.fights[R.current].name);
     }
 }
 
 void pcGauntletRetried(void) {
     R.retries++;
-    fprintf(stderr, "gauntlet: retry %d (fight %d)\n", R.retries, R.current + 1);
+    if (!pcPhotoDrawing()) fprintf(stderr, "gauntlet: retry %d (fight %d)\n", R.retries, R.current + 1);
 }
 
 int pcGauntletRecovery(void) {
@@ -410,13 +415,33 @@ void pcGauntletSetAuto(int on) {
     settingsSave();
 }
 
+int pcGauntletTimerSetting(void) {
+    settingsDescribe("gauntlet_timer", "Boss gauntlet: show the elapsed time and best time (0/1)");
+    return settingsBool("gauntlet_timer", 0);
+}
+
+void pcGauntletSetTimer(int on) {
+    settingsSetInt("gauntlet_timer", on != 0);
+    settingsSave();
+}
+
+/* Only the player's own clears, made without cheats. A clear with skips still
+ * goes in the history, but never counts towards a best time. */
+static int canRecord(void) {
+    if (pcGauntletAutoSetting()) return 0;
+    for (int i = 0; i < PC_CHEAT_COUNT; i++) {
+        if (pcGameplayCheatSetting(i)) return 0;
+    }
+    return 1;
+}
+
+/* The clock keeps one group, even when it has no time yet. Like the file,
+ * this stays with the host across a rewind or a state load. */
+static PcGauntletRecord clockBest;
+
 static void writeRecord(uint32_t vblanks) {
     const char* path = pcGauntletRecordsPath();
-    if (path == NULL) return;
-    if (pcGauntletAutoSetting()) return; /* the records are the player's own clears */
-    for (int i = 0; i < PC_CHEAT_COUNT; i++) {
-        if (pcGameplayCheatSetting(i)) return; /* ... made without cheats (xg-htn.35.170) */
-    }
+    if (path == NULL || !canRecord()) return;
     char when[24];
     time_t t = time(NULL);
     struct tm* tm = localtime(&t);
@@ -469,6 +494,7 @@ static void writeRecord(uint32_t vblanks) {
         if (ok) {
             remove(path); /* Windows' rename does not replace */
             ok = rename(temp, path) == 0;
+            if (ok) clockBest.fights = 0; /* every run has at least one fight */
         }
         fprintf(stderr, "gauntlet: record %s %s\n", ok ? "written to" : "not written to", path);
     }
@@ -540,18 +566,36 @@ static int sameGroup(const PcGauntletRecord* a, const PcGauntletRecord* b) {
            strcmp(a->difficulty, b->difficulty) == 0 && a->fights == b->fights;
 }
 
-/* The best times' order: gauntlet, recovery, difficulty (each by its name's bytes), then fights, fewest first.
- * The four are the group, so no two best times compare equal. */
+/* The first name found in the menu wins. Two unknown names compare by their bytes. */
+static int nameOrder(const char* a, const char* b, const char* const* names, int count) {
+    int bytes = strcmp(a, b);
+    if (bytes == 0) return 0;
+    for (int i = 0; i < count; i++) {
+        if (strcmp(a, names[i]) == 0) return -1;
+        if (strcmp(b, names[i]) == 0) return 1;
+    }
+    return bytes;
+}
+
+/* Menu order by gauntlet ("saved-story" before the presets), recovery and difficulty, then fewest fights.
+ * All four group keys must agree for a tie, even when a name is unknown. */
 static int bestOrder(const void* pa, const void* pb) {
+    static const char* const difficultyNames[] = {"normal", "hard", "custom"};
     const PcGauntletRecord *a = pa, *b = pb;
-    int c = strcmp(a->gauntlet, b->gauntlet);
-    if (c == 0) c = strcmp(a->recovery, b->recovery);
-    if (c == 0) c = strcmp(a->difficulty, b->difficulty);
+    int savedA = strcmp(a->gauntlet, "saved-story") == 0;
+    int savedB = strcmp(b->gauntlet, "saved-story") == 0;
+    if (savedA != savedB) return savedA ? -1 : 1;
+    int c = nameOrder(a->gauntlet, b->gauntlet, presetNames, PC_GAUNTLET_PRESETS);
+    if (c == 0) c = nameOrder(a->recovery, b->recovery, recoveryNames, PC_GAUNTLET_RECOVERIES);
+    if (c == 0) {
+        c = nameOrder(a->difficulty, b->difficulty, difficultyNames, sizeof difficultyNames / sizeof *difficultyNames);
+    }
     if (c == 0) c = (a->fights > b->fights) - (a->fights < b->fights);
     return c;
 }
 
-int pcGauntletBestTimes(PcGauntletRecord* out, int max) {
+/* All groups for the records list, or just the clock's group. */
+static int readBestTimes(PcGauntletRecord* out, int max, const PcGauntletRecord* group) {
     const char* path = pcGauntletRecordsPath();
     char* s = path ? readAll(path) : NULL;
     PcGauntletRecord* best = NULL;
@@ -561,7 +605,8 @@ int pcGauntletBestTimes(PcGauntletRecord* out, int max) {
         if (next) *next++ = '\0';
         PcGauntletRecord r;
         /* a time counts with every fight fought; a line without a gauntlet, fights or time is no time */
-        if (parseRecord(line, &r) && r.skipped == 0 && r.gauntlet[0] != '\0' && r.fights > 0 && r.vblanks > 0) {
+        if (parseRecord(line, &r) && r.skipped == 0 && r.gauntlet[0] != '\0' && r.fights > 0 && r.vblanks > 0 &&
+            (group == NULL || sameGroup(group, &r))) {
             int i = 0;
             while (i < n && !sameGroup(&best[i], &r)) i++;
             if (i < n) {
@@ -586,11 +631,52 @@ int pcGauntletBestTimes(PcGauntletRecord* out, int max) {
     return count;
 }
 
+int pcGauntletBestTimes(PcGauntletRecord* out, int max) {
+    return readBestTimes(out, max, NULL);
+}
+
+static unsigned bestForRun(void) {
+    PcGauntletRecord group = {.fights = R.count};
+    snprintf(group.gauntlet, sizeof group.gauntlet, "%s", R.name);
+    snprintf(group.recovery, sizeof group.recovery, "%s", recoveryNames[R.recovery]);
+    snprintf(group.difficulty, sizeof group.difficulty, "%s", difficulty());
+    if (!sameGroup(&clockBest, &group) && !readBestTimes(&clockBest, 1, &group)) clockBest = group;
+    return clockBest.vblanks;
+}
+
+int pcGauntletClock(unsigned* vblanks, unsigned* best) {
+    /* Presentation only observes the run. pcGauntletState can start one. */
+    if (pcGauntletStatus(NULL, NULL, NULL, NULL, NULL) != PC_GAUNTLET_RUNNING || !pcGauntletTimerSetting()) return 0;
+    if (vblanks) *vblanks = hwVSyncCount() - R.started;
+    if (best) *best = R.skipped == 0 && canRecord() ? bestForRun() : 0;
+    return 1;
+}
+
+/* gpu/present.c (weak for tests without a window). */
+void presentNotice(const char* fmt, ...) __attribute__((weak, format(printf, 1, 2)));
+
+static void postClearTime(void) {
+    if (launch.notice != TIME_NONE && presentNotice) {
+        char time[32];
+        presentNotice(launch.notice == TIME_BEST ? N_("New best time: %s") : N_("Cleared in %s"),
+                      gauntletTimeText(launch.clearVblanks, time, sizeof time));
+    }
+    launch.notice = TIME_NONE;
+}
+
 void pcGauntletFinish(int completed) {
+    if (pcPhotoDrawing()) return;
     if (R.state == PC_GAUNTLET_IDLE) return;
     uint32_t vblanks = hwVSyncCount() - R.started;
     fprintf(stderr, "gauntlet: %s after %d of %d fights, %d retries, %u vblanks\n", completed ? "cleared" : "ended",
             completed ? R.count : R.current, R.count, R.retries, vblanks);
+    /* Ask for the previous best while the clock still runs, before the
+     * record changes it. The return to the waiting game replaces R. */
+    unsigned best;
+    if (completed && !R.quitting && pcGauntletClock(NULL, &best)) {
+        launch.notice = best != 0 && vblanks < best ? TIME_BEST : TIME_CLEAR;
+        launch.clearVblanks = vblanks;
+    }
     if (completed) writeRecord(vblanks);
     R.lastResult = completed != 0;
     R.state = PC_GAUNTLET_IDLE;
@@ -598,6 +684,8 @@ void pcGauntletFinish(int completed) {
         launch.run.lastResult = R.lastResult;
         launch.phase = LAUNCH_RETURNING;
         stateRequestReturn();
+    } else {
+        postClearTime();
     }
 }
 
@@ -723,6 +811,7 @@ void pcGauntletVBlank(void) {
     if (launch.phase == LAUNCH_RETURNING && !stateKept()) {
         R.lastResult = launch.run.lastResult;
         launch.phase = LAUNCH_IDLE;
+        postClearTime();
     } else if (launch.phase == LAUNCH_PENDING && !stateBusy() && !stateKept()) {
         launch.phase = LAUNCH_IDLE;
     }
@@ -739,6 +828,7 @@ void pcGauntletRoster(PcGauntletRoster* out) {
 void pcGauntletPoll(void) {
     static int checked;
     static uint32_t when;
+    if (pcPhotoDrawing()) return; /* autostart is taken only once per process */
     if (!checked) {
         long at = envInt("XG_GAUNTLET_AUTOSTART", -1);
         checked = 1;

@@ -194,8 +194,8 @@ static void expectEnd(const NpTestEnd* with, const char* want) {
 }
 
 static void endLines(void) {
-    /* A reason's line, [with a roster][synchronized]. NP_END_REFUSED_MODE's goes by what
-     * this side asked for: modeLines. */
+    /* A reason's line, [with a roster][synchronized]. NP_END_REFUSED_MODE alone
+     * goes by [battlingOnly][minigameOnly]. */
     static const struct {
         int reason;
         const char* line[2][2];
@@ -216,13 +216,12 @@ static void endLines(void) {
         {NP_END_NO_PARTY, {{"over noparty", "over noparty"}, {"over loadout", "over loadout"}}},
         {NP_END_PARTY_REFUSED, {{"over partyrefused 10 5", "over partyrefused 10 5"}, {"over loadout", "over loadout"}}},
         {NP_END_PEER_PARTY, {{"over peerparty 10 8", "over peerparty 10 8"}, {"over loadout", "over loadout"}}},
+        {NP_END_REFUSED_MODE, {{"over minigame", "over notminigame"}, {"over mode", "over mode"}}},
+        {NP_END_SEND_FAILED, {{"over start detail", "over start detail"}, {"over start detail", "over start detail"}}},
     };
-    static const char* const modeLines[2][2] = { /* [battlingOnly][minigameOnly] */
-        {"over minigame", "over notminigame"},
-        {"over mode", "over mode"},
-    };
-    EXPECT(COUNT(ends) == NP_END_REFUSED_MODE); /* every reason before it */
+    EXPECT(COUNT(ends) == NP_END_SEND_FAILED + 1);
     memset(&session, 0, sizeof session);
+    snprintf(session.why, sizeof session.why, "detail");
     session.endFrame = 3000000000u;
     session.partyReason = XG_PARTY_BAD_HP; /* 10 */
     session.partyMember = 1;
@@ -233,12 +232,14 @@ static void endLines(void) {
         for (int e = 0; e < COUNT(ends); e++) {
             EXPECT(ends[e].reason == e);
             session.reason = ends[e].reason;
-            expectEnd(&with, ends[e].line[with.roster][with.synchronized]);
+            if (session.reason == NP_END_REFUSED_MODE) {
+                expectEnd(&with, ends[e].line[with.battlingOnly][with.minigameOnly]);
+            } else {
+                expectEnd(&with, ends[e].line[with.roster][with.synchronized]);
+            }
         }
-        session.reason = NP_END_REFUSED_MODE;
-        expectEnd(&with, modeLines[with.battlingOnly][with.minigameOnly]);
         /* no reason of the protocol's */
-        session.reason = NP_END_REFUSED_MODE + 1;
+        session.reason = NP_END_SEND_FAILED + 1;
         expectEnd(&with, "over error");
         session.reason = -1;
         expectEnd(&with, "over error");

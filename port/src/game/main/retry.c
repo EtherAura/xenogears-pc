@@ -1,5 +1,5 @@
 /*
- * Retry a lost battle (F1 > Gameplay > Retry lost battles, off by default:
+ * Retry a lost battle (F1 > Battles > Retry lost battles, off by default:
  * pcGameplayBattleRetry, port/src/system/gameplay.c; xg-htn.35.89).
  *
  * A checkpoint in memory only, taken as each battle starts (battleMain,

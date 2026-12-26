@@ -77,7 +77,8 @@ int slangLoad(SlangPreset* p, const char* path);
 void slangFree(SlangPreset* p);
 /* The preset's parameter values from "name=value;..." (present_shader_params). */
 void slangApplyParams(SlangPreset* p, const char* text);
-/* The parameters that differ from their defaults, as "name=value;..." (cap bytes). */
+/* The parameters that differ from their defaults, as "name=value;..." with
+ * enough digits to recover each float. Whole items only, ended if cap > 0. */
 void slangParamsText(const SlangPreset* p, char* out, size_t cap);
 /* The texture whose size the uniform `member` is, its name written to texture
  * (cap bytes): what stands before "Size" (SourceSize: Source), and a numbered

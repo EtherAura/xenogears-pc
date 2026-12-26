@@ -1675,6 +1675,10 @@ void spriteOptions() {
             controls();
             lookOptions(spriteLibraries, lookCovered(S->view.get(), spriteLibraries), true, N_("No sprite pack installed"));
         }
+        if (ImGui::Button(tr("Extras controls"))) {
+            ImGui::CloseCurrentPopup();
+            openHelp();
+        }
         ImGui::EndPopup();
     }
 }

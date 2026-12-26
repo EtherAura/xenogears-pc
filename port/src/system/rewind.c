@@ -1463,7 +1463,7 @@ static void offForMemory(void) {
     SDL_SetAtomicInt(&outOfMemory, 0); /* (the player may turn it on again: a fresh start) */
     cfg.on = 0;
     fprintf(stderr, "rewind: out of memory: rewind is off for this run (its history dropped)\n");
-    presentNoticeWhy(N_("Out of memory"), N_("Rewind is off"));
+    presentNoticeInTurn(0, N_("Out of memory"), N_("Rewind is off"));
 }
 
 int rewindWanted(uint32_t vblank) {

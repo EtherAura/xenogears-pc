@@ -13,12 +13,14 @@
 #include "common.h"
 #include "psyq.h"
 #include "system.h"
+#include "photo.h"
 #include "savestate.h"
 #include "settings.h"
 #include "speedup.h"
 #include "netplay.h"
 #include "ps1time.h"
 #include "pc_host.h"
+#include "pc_photo.h"
 #include "pc_speedup.h"
 
 void ExitCriticalSection(void);
@@ -138,6 +140,7 @@ void pcFieldVSync(void) {
  * the two (a mark after a state load that lies outside lastVSync..now is
  * ignored). The stepped clock never catches up (hwWaitVSyncSince). */
 void pcVSyncFlipMark(void) {
+    if (pcPhotoDrawing()) return;
     flipMark = hwVSyncCount();
 }
 
@@ -164,6 +167,7 @@ const char* portOption(const char* name); /* options.c */
 static int betweenChecked, betweenOff; /* XG_VSYNC_BETWEEN=0: none (the oracle's comparison run) */
 
 void pcVSyncBetween(void (*draw)(void)) {
+    if (pcPhotoDrawing()) return;
     if (!betweenChecked) {
         const char* e = portOption("XG_VSYNC_BETWEEN");
         betweenChecked = 1;
@@ -173,6 +177,9 @@ void pcVSyncBetween(void (*draw)(void)) {
 }
 
 static s32 vsyncWork(s32 mode, int catchUp) {
+    /* A draw can read the frozen count. No callbacks, lastVSync update,
+     * replay work or second vblank for an authored wait. */
+    if (photoPoll()) return mode < 0 ? (s32)(hwVSyncCount() - countBase) : 0;
     hwSafePoint();
     slowdownVSync(mode);
     ps1timeVSync(mode);

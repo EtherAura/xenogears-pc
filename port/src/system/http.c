@@ -299,7 +299,7 @@ static jobject startRequest(Exchange* x, JNIEnv* env, jobject activity) {
     jstring type = NULL;
     jbyteArray body = NULL;
     if (isPost(r)) {
-        type = (*env)->NewStringUTF(env, r->type);
+        type = (*env)->NewStringUTF(env, r->type != NULL ? r->type : "application/octet-stream");
         body = (*env)->NewByteArray(env, (jsize)r->bodySize);
         if (body != NULL && r->bodySize > 0) {
             (*env)->SetByteArrayRegion(env, body, 0, (jsize)r->bodySize, (const jbyte*)r->body);
@@ -326,6 +326,10 @@ static int readAnswer(Exchange* x, JNIEnv* env, jobject request, jclass c) {
         return 0;
     }
     jbyteArray body = (jbyteArray)(*env)->GetObjectField(env, request, (*env)->GetFieldID(env, c, "answer", "[B"));
+    if (body == NULL) {
+        say(x, "the request gave no body");
+        return 0;
+    }
     jsize n = (*env)->GetArrayLength(env, body);
     jbyte* bytes = (*env)->GetByteArrayElements(env, body, NULL);
     if (bytes == NULL) {

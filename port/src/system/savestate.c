@@ -49,10 +49,12 @@
 #include "cputime.h"
 #include "gamedata.h"
 #include "gamestack.h"
+#include "release.h"
 #include "statecodec.h"
 #include "statefile.h"
 #include "stateimage.h"
 #include "parcopy.h"
+#include "photo.h"
 #include "rewind.h"
 #include "stateportable.h"
 #include "retailmem.h"
@@ -60,6 +62,12 @@
 #include "wide_room_note.h"
 #include "world.h"
 #include "cores.h"
+
+static int digestEqual32(const uint8_t a[STATE_MAC_SIZE], const uint8_t b[STATE_MAC_SIZE]) {
+    uint8_t diff = 0;
+    for (int i = 0; i < STATE_MAC_SIZE; i++) diff |= (uint8_t)(a[i] ^ b[i]);
+    return diff == 0;
+}
 
 #ifdef VERSION_JP
 #define REGION "JP"
@@ -600,6 +608,75 @@ int xgStateMemory(const void* p, size_t n) {
     return inside(p, n, portHeapStart(), portHeapEnd()) || inside(p, n, SCRATCHPAD, SCRATCHPAD + SCRATCHPAD_SIZE);
 }
 
+int xgStateOptionalIo(XgState* s, const char* name, const void* saveData, size_t saveSize, size_t maxSize,
+                      uint8_t** loadData, size_t* loadSize) {
+    if (loadData != NULL) *loadData = NULL;
+    if (loadSize != NULL) *loadSize = 0;
+    if (s == NULL || s->failed) return 0;
+
+    if (s->mode == MODE_SAVE || s->mode == MODE_LIST) {
+        if (saveData == NULL || saveSize == 0) return 1;
+        xgStateIo(s, name, (void*)saveData, saveSize);
+        return !s->failed;
+    }
+
+    char tag[256];
+    int len = tagOf(s, name, tag);
+    if (s->chunks != NULL) {
+        if (s->chunk >= s->chunkCount) return 1;
+        const StateChunkRef* c = &s->chunks[s->chunk];
+        if (c->tagLen != len || memcmp(c->tag, tag, (size_t)len) != 0) return 1;
+        if (c->size > maxSize) {
+            fail(s, "%s: %zu bytes exceeds limit %zu", tag, c->size, maxSize);
+            return 0;
+        }
+        if (s->mode == MODE_LOAD && loadData != NULL && c->size > 0) {
+            uint8_t* copy = (uint8_t*)malloc(c->size);
+            if (copy == NULL) {
+                fail(s, "out of memory");
+                return 0;
+            }
+            memcpy(copy, c->data, c->size);
+            *loadData = copy;
+        }
+        if (loadSize != NULL) *loadSize = c->size;
+        s->chunk++;
+        return 1;
+    }
+
+    if (s->in.pos >= s->in.size) return 1;
+    size_t savedPos = s->in.pos;
+    int savedDamaged = s->in.damaged;
+    StateChunk c;
+    if (!stateChunkNext(&s->in, &c)) {
+        if (s->in.damaged) {
+            fail(s, "the state is damaged at %s", tag);
+            return 0;
+        }
+        return 1;
+    }
+    if (c.tagLen != len || memcmp(c.tag, tag, (size_t)len) != 0) {
+        s->in.pos = savedPos;
+        s->in.damaged = savedDamaged;
+        return 1;
+    }
+    if (c.size > maxSize) {
+        fail(s, "%s: %zu bytes exceeds limit %zu", tag, c.size, maxSize);
+        return 0;
+    }
+    if (s->mode == MODE_LOAD && loadData != NULL && c.size > 0) {
+        uint8_t* copy = (uint8_t*)malloc(c.size);
+        if (copy == NULL) {
+            fail(s, "out of memory");
+            return 0;
+        }
+        memcpy(copy, c.data, c.size);
+        *loadData = copy;
+    }
+    if (loadSize != NULL) *loadSize = c.size;
+    return 1;
+}
+
 /* ---- the contents ----------------------------------------------------------------------- */
 
 typedef struct {
@@ -620,7 +697,7 @@ static const Part parts[] = {
     {"gpu", gpuStateIo},         {"vram", vramStateIo},       {"gp0", gp0StateIo},
     {"wide", wideStateIo},       {"prim", primStateIo},       {"quitat", quitAtStateIo},
     {"gametext", gametextStateIo}, {"gametextfont", gametextFontStateIo}, {"moviepack", moviePackStateIo},
-    {"battlespeed", battleSpeedStateIo},
+    {"battlespeed", battleSpeedStateIo}, {"achievements", achievementsStateIo},
 };
 
 /* The stack protector's guard value: random per process. Linux's C libraries
@@ -1021,6 +1098,7 @@ static void loadedHooks(uint64_t dumpFrames) {
     gpuStateLoaded();
     dumpStateLoaded();
     retailMemForget();
+    achievementsStateLoaded();
 }
 
 static int putDiscIn(int disc) {
@@ -1138,7 +1216,9 @@ int stateRestoreChunks(const StateChunkRef* chunks, int count, int disc, uint64_
 static void restore(const StateHeader* h, const uint8_t* body, int converted) {
     XgState s;
     stateLateFinish();
-    stateAnchorDrop(); /* (a raw load takes the slot's own, a converted one none: serveLoad) */
+    /* A picture returns to the same moment with the same anchor. A raw
+     * load takes the slot's own, a converted one none (serveLoad). */
+    if (!photoActive()) stateAnchorDrop();
     memset(&s, 0, sizeof s);
     s.mode = MODE_LOAD;
     s.converted = converted;
@@ -1193,13 +1273,14 @@ void stateRestoreBoot(void) {
 
 /* ---- requests ----------------------------------------------------------------------------- */
 
-enum { REQ_NONE, REQ_SAVE, REQ_LOAD, REQ_REWIND, REQ_RESTART, REQ_RETURN, REQ_ANCHOR };
+enum { REQ_NONE, REQ_SAVE, REQ_LOAD, REQ_REWIND, REQ_RESTART, REQ_RETURN, REQ_ANCHOR, REQ_PHOTO };
 
 static struct {
     int kind;
     int slot;            /* 1..10, STATE_UNDO, -1: path */
     char path[1100];
     int sync;            /* write before going on (the harness) */
+    int followSymlink;   /* 1 ONLY for explicit CLI --state FILE */
     int rewind;          /* REQ_REWIND: REWIND_CAPTURE or REWIND_BACK */
     int safe;            /* REQ_SAVE: only at a safe point (stateSafePark: a canonical state's) */
     int exact;           /* ... a slot's, taken now between safe points with the anchor (stateVBlankPoint) */
@@ -1209,6 +1290,107 @@ static struct {
     void (*entry)(void); /* REQ_RESTART: where the game starts again */
 } req;
 
+/* One-shot load approval pinned to exact raw file BLAKE2b-256 (from pending-load.bin at startup,
+ * or from the UI trust prompt). Consumed once by serveLoad(). */
+static struct {
+    int active;
+    uint8_t fileDigest[STATE_MAC_SIZE];
+    int cacheSchema; /* 1 when "Always accept this device" was chosen */
+} approvedLoad;
+
+/* Pending interactive modal prompt raised by serveLoad() and drawn by uiVBlank(). */
+static struct {
+    StatePrompt info;
+    uint8_t rawDigest[STATE_MAC_SIZE];
+    int followSymlink;
+    uint8_t* ownedThumb;
+} promptState;
+
+static void clearPrompt(void) {
+    free(promptState.ownedThumb);
+    memset(&promptState, 0, sizeof promptState);
+}
+
+int statePromptPending(StatePrompt* out) {
+    if (promptState.info.kind == STATE_PROMPT_NONE) {
+        return 0;
+    }
+    if (out != NULL) {
+        *out = promptState.info;
+    }
+    return 1;
+}
+
+static int request(int kind, int slot, const char* path);
+
+void statePromptDecide(int accept, int alwaysAccept) {
+    if (promptState.info.kind == STATE_PROMPT_NONE) {
+        return;
+    }
+    int kind = promptState.info.kind;
+    int slot = promptState.info.slot;
+    int follow = promptState.followSymlink;
+    int targetEngine = promptState.info.targetEngine;
+    char path[1100];
+    snprintf(path, sizeof path, "%s", promptState.info.path);
+    uint8_t rawDigest[STATE_MAC_SIZE];
+    memcpy(rawDigest, promptState.rawDigest, STATE_MAC_SIZE);
+    uint32_t deviceKind = promptState.info.deviceKind;
+    uint8_t devicePk[STATE_PK_SIZE];
+    memcpy(devicePk, promptState.info.devicePk, STATE_PK_SIZE);
+    char appVersion[16];
+    snprintf(appVersion, sizeof appVersion, "%s", promptState.info.appVersion);
+    clearPrompt();
+
+    if (!accept || kind == STATE_PROMPT_DAMAGED) {
+        if (kind == STATE_PROMPT_SIGNED || kind == STATE_PROMPT_UNSIGNED) {
+            stateLog("Not loaded (%s): player chose not to load the untrusted save state", path);
+        } else if (kind == STATE_PROMPT_OTHER_ENGINE) {
+            stateLog("Not loaded (%s): player cancelled switching to the %s engine", path, engineTitle(targetEngine));
+        }
+        return;
+    }
+    if (kind == STATE_PROMPT_OTHER_ENGINE) {
+        char why[256];
+        uint32_t pendingSlot = (slot >= 1 && slot <= STATE_SLOTS) ? (uint32_t)slot : 0u;
+        if (!statePendingWrite((uint32_t)targetEngine, pendingSlot, path, rawDigest, why, sizeof why)) {
+            stateLog("Cannot prepare restart to load %s: %s", path, why);
+            presentNoticeWhy(N_("The file cannot be written"), N_("Cannot load the state"));
+            return;
+        }
+        if (!engineRestart(targetEngine)) {
+            statePendingClear();
+            stateLog("Cannot switch to the %s engine to load %s", engineTitle(targetEngine), path);
+            presentNoticeWhy(N_("Saved by the other engine"), N_("Cannot load the state"));
+        }
+        return;
+    }
+    /* Trust prompt accepted (STATE_PROMPT_SIGNED or STATE_PROMPT_UNSIGNED). */
+    int cacheSchema = 0;
+    if (kind == STATE_PROMPT_SIGNED && alwaysAccept) {
+        if (stateDevicesAdd(devicePk, deviceKind, appVersion)) {
+            stateSlotsInvalidateTrust();
+            cacheSchema = 1;
+        } else {
+            fprintf(stderr, "state: could not save accepted device; loading once\n");
+        }
+    }
+    int queued = 0;
+    if (slot >= 0 && slot <= STATE_SLOTS) {
+        queued = request(REQ_LOAD, slot, NULL);
+    } else if (follow) {
+        queued = request(REQ_LOAD, -1, path);
+        if (queued) req.followSymlink = 1;
+    } else {
+        queued = request(REQ_LOAD, -1, path);
+    }
+    if (queued) {
+        approvedLoad.active = 1;
+        memcpy(approvedLoad.fileDigest, rawDigest, STATE_MAC_SIZE);
+        approvedLoad.cacheSchema = cacheSchema;
+    }
+}
+
 /* The game kept in memory while a Battle arena match runs (stateimage.h,
  * system/arena.c): a whole state, as a save writes it, never on disk. */
 static struct {
@@ -1216,10 +1398,38 @@ static struct {
     StateHeader header;
 } kept;
 
+/* A picture of a match must leave the game kept for its return alone. */
+static struct {
+    uint8_t* body;
+    StateHeader header;
+} photoCopy;
+
+int statePhotoTake(void) {
+    size_t size;
+    rewindSettle(); /* finish the previous capture's reads before using its scratch space */
+    photoCopy.body = stateCapture(&size, 0);
+    if (!photoCopy.body) return 0;
+    stateFillHeader(&photoCopy.header, size, photoCopy.body);
+    return 1;
+}
+
+void statePhotoPutBack(void) {
+    restore(&photoCopy.header, photoCopy.body, 0);
+}
+
+void statePhotoDrop(void) {
+    free(photoCopy.body);
+    photoCopy.body = NULL;
+}
+
 /* Show a note after two seconds of waiting for a safe point. */
 #define SAFE_WAIT 120
 
 int stateAvailable(const char** why) {
+    if (req.kind == REQ_PHOTO) {
+        if (why) *why = "Save states are off";
+        return 0;
+    }
     if (netplayActive != NULL && netplayActive()) {
         /* Both players' games must stay the same: neither side jumps alone. */
         if (why) *why = "Save states are off during an online session";
@@ -1280,6 +1490,7 @@ int stateRestartAvailable(const char** why) {
 static const char* pendingWhat(void);
 
 void stateRequestRestart(int keep, void (*entry)(void)) {
+    if (req.kind == REQ_PHOTO) return;
     /* A restart or the return to the kept game already pending is never replaced (its caller
      * waits for it: netplay.c's startingMenuBattle, the arena's launch); a save or load the
      * player asked for gives way to it, with a note. */
@@ -1288,6 +1499,10 @@ void stateRequestRestart(int keep, void (*entry)(void)) {
         return;
     }
     if (req.kind == REQ_SAVE || req.kind == REQ_LOAD) {
+        if (req.kind == REQ_LOAD) {
+            approvedLoad.active = 0;
+            approvedLoad.cacheSchema = 0;
+        }
         stateLog("%s dropped: the game is changing mode", pendingWhat());
         presentNoticeWhy(N_("The game is changing mode"), req.kind == REQ_SAVE ? N_("Not saved") : N_("Not loaded"));
     }
@@ -1297,6 +1512,7 @@ void stateRequestRestart(int keep, void (*entry)(void)) {
 }
 
 void stateRequestReturn(void) {
+    if (req.kind == REQ_PHOTO) return;
     if (kept.body == NULL) {
         return;
     }
@@ -1305,6 +1521,10 @@ void stateRequestReturn(void) {
         return;
     }
     if (req.kind == REQ_SAVE || req.kind == REQ_LOAD) {
+        if (req.kind == REQ_LOAD) {
+            approvedLoad.active = 0;
+            approvedLoad.cacheSchema = 0;
+        }
         stateLog("%s dropped: the game is changing mode", pendingWhat());
         presentNoticeWhy(N_("The game is changing mode"), req.kind == REQ_SAVE ? N_("Not saved") : N_("Not loaded"));
     }
@@ -1422,6 +1642,7 @@ static int request(int kind, int slot, const char* path) {
     req.kind = kind;
     req.slot = slot;
     req.sync = 0;
+    req.followSymlink = 0;
     req.safe = 0;
     req.exact = 0;
     req.notifyPending = 0;
@@ -1430,6 +1651,10 @@ static int request(int kind, int slot, const char* path) {
     } else if (!stateSlotPath(slot, req.path, sizeof req.path)) {
         stateLog("No folder for save states (XG_SETTINGS=none): set XG_STATE_DIR");
         presentNotice(N_("No folder for save states"));
+        if (req.kind == REQ_LOAD) {
+            approvedLoad.active = 0;
+            approvedLoad.cacheSchema = 0;
+        }
         req.kind = REQ_NONE;
         return 0;
     }
@@ -1497,6 +1722,25 @@ void stateRequestLoadFile(const char* path) {
     request(REQ_LOAD, -1, path);
 }
 
+void stateRequestLoadFileCli(const char* path) {
+    if (request(REQ_LOAD, -1, path)) {
+        req.followSymlink = 1;
+    }
+}
+
+void stateRequestApprovedLoad(const StatePendingLoad* pending) {
+    if (pending == NULL || pending->path[0] == '\0') return;
+    int slot = (pending->slot >= 1 && pending->slot <= STATE_SLOTS) ? (int)pending->slot : -1;
+    int queued = slot > 0 ? request(REQ_LOAD, slot, pending->path) : request(REQ_LOAD, -1, pending->path);
+    if (!queued) return;
+    if (slot <= 0) {
+        req.followSymlink = 1;
+    }
+    approvedLoad.active = 1;
+    memcpy(approvedLoad.fileDigest, pending->fileDigest, STATE_MAC_SIZE);
+    approvedLoad.cacheSchema = 0;
+}
+
 /* The harness's (stateharness.c): written or loaded before the game goes on. */
 int stateRequestFile(int load, const char* path, int safe) {
     if (!request(load ? REQ_LOAD : REQ_SAVE, -1, path)) {
@@ -1521,6 +1765,7 @@ void safeAuditVBlank(void);       /* safeaudit.c: XG_SAFE_AUDIT */
 void safeAuditSafePoint(void);
 
 void stateVBlankPoint(void) {
+    if (req.kind == REQ_PHOTO) return;
     safeAuditVBlank();
     stateWriteFinish(0);
     stateHarnessCheck(hwVSyncCount());
@@ -1560,7 +1805,8 @@ static int parkAllowed(void) {
     if (hwWorldCurrent() != NULL || !gameStackActive()) {
         return 0; /* not the game's own world: later */
     }
-    int quiet = req.kind == REQ_REWIND || req.kind == REQ_ANCHOR; /* nothing the player asked for */
+    /* A photo gives its own notice, including for a busy card. */
+    int quiet = req.kind == REQ_REWIND || req.kind == REQ_ANCHOR || req.kind == REQ_PHOTO;
     if (envText("XG_SLOWDOWN") != NULL || portOverlayCd() || (netplayActive != NULL && netplayActive())) {
         if (!quiet) {
             stateLog("Save states are off during the slowdown replay, XG_OVERLAY_CD and online sessions");
@@ -1569,6 +1815,10 @@ static int parkAllowed(void) {
             } else {
                 presentNoticeWhy(N_("Not during the slowdown replay or with XG_OVERLAY_CD"), N_("Save states are off"));
             }
+        }
+        if (req.kind == REQ_LOAD) {
+            approvedLoad.active = 0;
+            approvedLoad.cacheSchema = 0;
         }
         req.kind = REQ_NONE;
         return 0;
@@ -1593,7 +1843,21 @@ static int parkAllowed(void) {
     return 1;
 }
 
+int statePhotoPark(void) {
+    /* Keep the wish outside req until its own park. A held rewind may
+     * already be due even before the next stateVBlankPoint sees it. */
+    if (req.kind != REQ_NONE || rewindWanted(hwVSyncCount()) == REWIND_BACK) return STATE_PHOTO_BUSY;
+    req.kind = REQ_PHOTO;
+    if (!parkAllowed()) {
+        req.kind = REQ_NONE;
+        return STATE_PHOTO_REFUSED;
+    }
+    gameStackPark();
+    return STATE_PHOTO_PARKED;
+}
+
 void stateSafePark(void) {
+    if (req.kind == REQ_PHOTO) return;
     safeAuditSafePoint();
     int due = stateAnchorSafePoint();
     if (req.kind == REQ_SAVE && req.safe) {
@@ -1684,6 +1948,13 @@ static void loadedNotice(const StateHeader* h, int how, int ownMoved) {
     }
 }
 
+/* Exact 6-step load pipeline (SHARING.md §3.4):
+ * 1. Bounded single read & framing check (refuse malformed STATE_FLAG_SIGNED immediately).
+ * 2. Region check & cryptographic auth (own XGMAC vs strict Ed25519 XGSIGN vs unsigned).
+ * 3. Offline trust check (one-shot digest approval -> MAC'd devices -> interactive prompt; fail closed headless).
+ * 4. Engine check & restart handoff (strictly AFTER trust).
+ * 5. Unpack body & XGCANON trailer from memory; schema resolution in strict priority order.
+ * 6. Convert, guard, stateVerified, restore & pcResumeGame. */
 static void serveLoad(void) {
     StateHeader h;
     uint8_t* body = NULL;
@@ -1702,9 +1973,13 @@ static void serveLoad(void) {
         snprintf(name, sizeof name, "slot %d", req.slot);
         what = name;
     }
-    /* The file read once, whole: its MAC is checked on the bytes that load (xg-89ft.5). */
+
+    /* Step 1: Bounded single read & framing check. */
     StateFileImage file;
-    if (!stateFileImageRead(req.path, &file, why, sizeof why)) {
+    int readOk = req.followSymlink ? stateFileImageReadFollow(req.path, &file, why, sizeof why)
+                                   : stateFileImageRead(req.path, &file, why, sizeof why);
+    if (!readOk) {
+        approvedLoad.active = 0;
         if (req.slot > 0 && strcmp(why, "there is no such file") == 0) {
             stateLog("Slot %d is empty", req.slot);
             presentNotice(N_("Slot %d: Empty"), req.slot);
@@ -1717,7 +1992,122 @@ static void serveLoad(void) {
         }
         return;
     }
+
+    int headless = envFlag("XG_HEADLESS") || presentWindow() == NULL;
+
+    /* Step 1b & Step 2: Refuse malformed/invalid XGSIGN immediately (never prompt, never unpack body/thumb). */
+    if (file.signMalformed || file.signStatus == STATE_SIGN_INVALID) {
+        approvedLoad.active = 0;
+        stateLog("Cannot load %s: damaged or invalid signature", what);
+        if (headless) {
+            loadRefused(N_("The file is damaged"));
+        } else {
+            clearPrompt();
+            promptState.info.kind = STATE_PROMPT_DAMAGED;
+            promptState.info.slot = req.slot;
+            snprintf(promptState.info.path, sizeof promptState.info.path, "%s", req.path);
+        }
+        stateFileImageFree(&file);
+        return;
+    }
+
+    /* Step 1c: Framing bounds check before any trust prompt. */
+    if (!stateFileImageBoundsOk(&file)) {
+        approvedLoad.active = 0;
+        stateLog("Cannot load %s: the file is cut short", what);
+        loadRefused(N_("The file is damaged"));
+        stateFileImageFree(&file);
+        return;
+    }
+
+    /* Step 2b: Region check before any trust prompt. */
+    if (strcmp(file.header.region, REGION) != 0) {
+        approvedLoad.active = 0;
+        stateLog("Cannot load %s: a %s state; this is the %s build", what, file.header.region, REGION);
+        loadRefused(strcmp(file.header.region, "JP") == 0 ? N_("Saved by the Japanese version")
+                                                          : N_("Saved by the US version"));
+        stateFileImageFree(&file);
+        return;
+    }
+
+    /* Step 3: Trust decision BEFORE any XGCANON, schema, or body decompression. */
     int trusted = file.trusted;
+    int cacheSchema = 0;
+    int accepted = trusted;
+    if (approvedLoad.active) {
+        int match = digestEqual32(approvedLoad.fileDigest, file.rawDigest);
+        int wantCache = approvedLoad.cacheSchema;
+        approvedLoad.active = 0;
+        approvedLoad.cacheSchema = 0;
+        if (!match) {
+            stateLog("Cannot load %s: file changed since confirmation", what);
+            loadRefused(N_("The file is damaged"));
+            stateFileImageFree(&file);
+            return;
+        }
+        accepted = 1;
+        cacheSchema = wantCache;
+    }
+    if (!accepted && file.signStatus == STATE_SIGN_VALID && stateDevicesHas(file.signPk)) {
+        accepted = 1;
+        cacheSchema = 1;
+    }
+    if (!accepted) {
+        if (headless) {
+            stateLog("Cannot load %s: untrusted save state from another device refused in headless mode", what);
+            loadRefused(N_("From another device"));
+            stateFileImageFree(&file);
+            return;
+        }
+        clearPrompt();
+        promptState.info.kind = file.signStatus == STATE_SIGN_VALID ? STATE_PROMPT_SIGNED : STATE_PROMPT_UNSIGNED;
+        promptState.info.slot = req.slot;
+        snprintf(promptState.info.path, sizeof promptState.info.path, "%s", req.path);
+        promptState.followSymlink = req.followSymlink;
+        memcpy(promptState.rawDigest, file.rawDigest, STATE_MAC_SIZE);
+        promptState.info.deviceKind = file.signStatus == STATE_SIGN_VALID ? file.signKind : STATE_DEVICE_OTHER;
+        if (file.signStatus == STATE_SIGN_VALID) {
+            memcpy(promptState.info.devicePk, file.signPk, STATE_PK_SIZE);
+        }
+        if (file.header.appVersion[0] != '\0' && releaseVersionValid(file.header.appVersion)) {
+            snprintf(promptState.info.appVersion, sizeof promptState.info.appVersion, "%s", file.header.appVersion);
+        }
+        stateFormatSafePlace(file.header.mode, file.header.place, promptState.info.safePlace,
+                             sizeof promptState.info.safePlace);
+        promptState.info.playTime = file.header.playTime;
+        uint8_t* thumb = NULL;
+        if (stateFileImageThumb(&file, &thumb)) {
+            promptState.ownedThumb = thumb;
+            promptState.info.thumb = thumb;
+            promptState.info.thumbW = (int)file.header.thumbW;
+            promptState.info.thumbH = (int)file.header.thumbH;
+        }
+        stateFileImageFree(&file);
+        return;
+    }
+
+    /* Step 4: Engine check & restart handoff (STRICTLY AFTER trust acceptance). */
+    if (file.header.engine != (uint32_t)engineThis()) {
+        int other = file.header.engine <= 1 ? (int)file.header.engine : -1;
+        if (other < 0 || engineExecutable(other) == NULL || !(file.header.flags & STATE_FLAG_PORTABLE) || headless) {
+            stateLog("Cannot load %s: saved by the %s engine: load it there (F1 > System > Engine)", what,
+                     other >= 0 ? engineTitle(other) : "unknown");
+            loadRefused(N_("Saved by the other engine"));
+            stateFileImageFree(&file);
+            return;
+        }
+        clearPrompt();
+        promptState.info.kind = STATE_PROMPT_OTHER_ENGINE;
+        promptState.info.slot = req.slot;
+        promptState.info.targetEngine = other;
+        snprintf(promptState.info.path, sizeof promptState.info.path, "%s", req.path);
+        promptState.followSymlink = req.followSymlink;
+        memcpy(promptState.rawDigest, file.rawDigest, STATE_MAC_SIZE);
+        stateFileImageFree(&file);
+        return;
+    }
+
+    /* Step 5: Unpack body & XGCANON trailer from memory; check usability. */
     /* A slot saved between safe points: this installation's own loads the moment of the save, any
      * other build or installation the safe point before it (the file's state). */
     int exact = 0, earlier = -1;
@@ -1778,6 +2168,7 @@ static void serveLoad(void) {
     } else if (ownMoved) {
         snprintf(writer, sizeof writer, "this build");
     }
+    /* Step 6: Convert, guard, stateVerified, restore & pcResumeGame. */
     if (how == LOADS_CONVERTED) {
         now = stateCapture(&nowSize, 0);
         if (now == NULL) {
@@ -1787,7 +2178,7 @@ static void serveLoad(void) {
             stateFileImageFree(&file);
             return;
         }
-        if (!statePortableConvert(&h, body, &file, req.path, now, nowSize, &conv, why, sizeof why)) {
+        if (!statePortableConvertEx(&h, body, &file, req.path, now, nowSize, cacheSchema, &conv, why, sizeof why)) {
             stateLog("Cannot load %s: %s", what, why);
             loadRefused(strcmp(why, "out of memory") == 0 ? N_("Out of memory") : N_("This version cannot convert it"));
             free(now);
@@ -1856,6 +2247,16 @@ static void serveLoad(void) {
 
 void stateServe(void) {
     if (req.kind == REQ_NONE) {
+        return;
+    }
+    if (req.kind == REQ_PHOTO) {
+        /* This request owns the pause across all its parks. A close
+         * reaches shutdown only after the original game is back. */
+        photoServe();
+        if (!photoActive()) {
+            req.kind = REQ_NONE;
+            hwPausedFrame();
+        }
         return;
     }
     if (req.kind == REQ_ANCHOR) {

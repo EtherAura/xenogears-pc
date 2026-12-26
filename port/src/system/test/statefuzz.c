@@ -38,6 +38,7 @@
 #include <sys/stat.h>
 
 #include "stateprogram.h"
+#include "../../../third_party/monocypher/monocypher-ed25519.h"
 
 /* The readers' own files and memory (the build's -D): what a target reads, and memory that runs out. */
 #undef fopen
@@ -294,6 +295,24 @@ static int runFile(const uint8_t* d, size_t n) {
     statePortableFree(&p);
     statePortableFree(&q);
     HOLD(stateFileTrusted(THE_FILE) == f.trusted);
+    if (!f.signMalformed && f.signStatus != STATE_SIGN_INVALID) {
+        uint8_t* imgThumb = NULL;
+        (void)stateFileImageThumb(&f, &imgThumb);
+        free(imgThumb);
+    }
+    if (f.signStatus == STATE_SIGN_VALID && f.signSchemaLen > 0) {
+        uint8_t* emb = NULL;
+        size_t embN = 0;
+        if (stateFileImageEmbeddedSchema(&f, &emb, &embN, NULL, NULL, why, sizeof why)) {
+            HOLD(emb != NULL && embN > 0);
+            free(emb);
+        }
+    }
+    StateFileImage memImg;
+    int memOk = stateFileImageReadMemory(d, n, &memImg, whyToo, sizeof whyToo);
+    HOLD(memOk == 1 && sameHeader(&f.header, &memImg.header) && f.signStatus == memImg.signStatus &&
+         f.signMalformed == memImg.signMalformed && f.signSchemaLen == memImg.signSchemaLen);
+    if (memOk) stateFileImageFree(&memImg);
     stateFileImageFree(&f);
     return bodies;
 }
@@ -1301,6 +1320,103 @@ static void fileSeed(int thumb, int exact, int portable, const Bytes* body, uint
     free(trailer.p);
 }
 
+static void signedFileSeed(int embedSchema, int withMac, const Bytes* body, const char* schemaJson) {
+    Bytes* f = seedNew('F');
+    Bytes packed = {0}, picture = {0}, trailer = {0}, schemaPacked = {0};
+    uint8_t head[HEADER_SIZE] = {0};
+    uint8_t seed[32], sk[64], pk[32], schemaDigest[STATE_MAC_SIZE] = {0};
+    memset(seed, embedSchema ? 0x41 : 0x42, sizeof seed);
+    crypto_ed25519_key_pair(sk, pk, seed);
+
+    packed.p = malloc(statePackBound(body->n));
+    ALWAYS(packed.p);
+    packed.n = statePack(body->p, body->n, packed.p);
+
+    if (embedSchema && schemaJson != NULL) {
+        size_t slen = strlen(schemaJson);
+        stateDigest((const uint8_t*)schemaJson, slen, schemaDigest);
+        uint8_t* tmp = NULL;
+        size_t tmpLen = 0;
+        ALWAYS(stateSchemaPack((const uint8_t*)schemaJson, slen, &tmp, &tmpLen));
+        bytesAdd(&schemaPacked, tmp, tmpLen);
+        free(tmp);
+    } else if (schemaJson != NULL) {
+        stateDigest((const uint8_t*)schemaJson, strlen(schemaJson), schemaDigest);
+    }
+
+    memcpy(head, "XGSTATE\0", 8);
+    put32(head + 8, STATE_FORMAT);
+    put32(head + 12, HEADER_SIZE);
+    memcpy(head + 32, "US", 2);
+    put32(head + 36, 1);
+    put64(head + 200, body->n);
+    put64(head + 208, stateHash(body->p, body->n, 0));
+    put64(head + 224, packed.n);
+    put32(head + 180, STATE_FLAG_PORTABLE | STATE_FLAG_SIGNED);
+    snprintf((char*)(head + 240), 16, "2026.12.26.0");
+
+    uint8_t rawThumb[16 * 12 * 3];
+    for (size_t i = 0; i < sizeof rawThumb; i++) rawThumb[i] = (uint8_t)(i * 3);
+    picture.p = malloc(statePackBound(sizeof rawThumb));
+    ALWAYS(picture.p);
+    picture.n = statePack(rawThumb, sizeof rawThumb, picture.p);
+    put32(head + 192, 16);
+    put32(head + 196, 12);
+
+    uint8_t w[8];
+    bytesAdd(&trailer, "XGCANON\0\1\0\0\0\0\0\0\0", 16);
+    bytesAdd(&trailer, w, 8);
+    put64(w, schemaJson ? stateHash(schemaJson, strlen(schemaJson), 0) : UINT64_C(0x1122334455667788));
+    bytesAdd(&trailer, w, 8);
+    put32(w, 5);
+    put32(w + 4, 0);
+    bytesAdd(&trailer, w, 8);
+    put64(trailer.p + 16, trailer.n + 8 - 24);
+    put64(w, stateHash(trailer.p, trailer.n, 0));
+    bytesAdd(&trailer, w, 8);
+
+    size_t signSize = 88 + schemaPacked.n + 64 + 8;
+    size_t macSize = withMac ? 56 : 0;
+    put32(head + 216, (uint32_t)(picture.n + signSize + macSize));
+
+    size_t baseOff = f->n;
+    bytesAdd(f, head, HEADER_SIZE);
+    bytesAdd(f, picture.p, picture.n);
+    uint8_t sh[88] = {0};
+    memcpy(sh, "XGSIGN\0\0", 8);
+    put32(sh + 8, 1);
+    put32(sh + 12, STATE_DEVICE_LINUX);
+    memcpy(sh + 16, pk, 32);
+    memcpy(sh + 48, schemaDigest, 32);
+    put64(sh + 80, schemaPacked.n);
+    bytesAdd(f, sh, 88);
+    bytesAdd(f, schemaPacked.p, schemaPacked.n);
+    size_t sigOff = f->n;
+    uint8_t sigFoot[72] = {0};
+    put64(sigFoot + 64, signSize);
+    bytesAdd(f, sigFoot, 72);
+    if (withMac) {
+        uint8_t macSec[56] = {0};
+        memcpy(macSec, "XGMAC\0\0\0", 8);
+        put32(macSec + 8, 1);
+        put64(macSec + 48, 56);
+        bytesAdd(f, macSec, 56);
+    }
+    bytesAdd(f, packed.p, packed.n);
+    bytesAdd(f, trailer.p, trailer.n);
+
+    uint8_t fileDigest[STATE_MAC_SIZE], msg[28 + STATE_MAC_SIZE];
+    stateDigest(f->p + baseOff, f->n - baseOff, fileDigest);
+    memcpy(msg, "xenogears-pc shared state 1", 28);
+    memcpy(msg + 28, fileDigest, STATE_MAC_SIZE);
+    crypto_ed25519_sign(f->p + sigOff, sk, msg, sizeof msg);
+
+    free(picture.p);
+    free(packed.p);
+    free(trailer.p);
+    free(schemaPacked.p);
+}
+
 #define WRITER_BIAS UINT64_C(0x7F0000000000)
 
 static void makeSeeds(void) {
@@ -1369,6 +1485,8 @@ static void makeSeeds(void) {
     fileSeed(1, 0, 1, &pairs[PROGRAM_PAIR].writerBody, 0);
     fileSeed(1, 1, 1, &pairs[0].writerBody, 0);
     fileSeed(1, 0, 1, &wide, STATE_FLAG_WIDE_FULL);
+    signedFileSeed(0, 1, &pairs[0].writerBody, a);
+    signedFileSeed(1, 0, &pairs[PROGRAM_PAIR].writerBody, program);
 
     /* Additional sound seeds covering 2-block sound arena, WORDS/TAGS ranges, stackless chunks,
      * and a 32 MiB 0-field struct schema so mutations exercise those paths directly. */

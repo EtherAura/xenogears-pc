@@ -58,6 +58,9 @@
 #include "env.h"
 #include "uihooks.h" /* the settings menu: uiIsOpen, uiRequestToggle */
 
+/* port/src/extras/shell.cpp: weak, so tests and -DXG_EXTRAS=OFF link without it. */
+extern int extrasIsOpen(void) __attribute__((weak));
+extern void extrasRequestClose(void) __attribute__((weak));
 /* port/src/system/pad.c: weak, so tests link this file alone. */
 extern void padHotkey(int scancode, int mod) __attribute__((weak));
 extern int padCameraFeatures(void) __attribute__((weak)); /* 1 the free camera, 2 the first-person view allowed, 4 on */
@@ -543,8 +546,9 @@ static void fingerDown(SDL_FingerID id, float x, float y) {
     fingers[f].hotkey = i >= 0 ? cs[i].hotkey : 0;
     fingers[f].x = x;
     fingers[f].y = y;
-    /* at the touch, as a key; not while the settings menu is open (the game's camera) */
-    if (i >= 0 && cs[i].kind == TOUCH_VIEW && padFirstPerson != NULL && !uiIsOpen()) {
+    /* at the touch, as a key; not while the settings menu or extras are open (the game's camera) */
+    if (i >= 0 && cs[i].kind == TOUCH_VIEW && padFirstPerson != NULL && !uiIsOpen() &&
+        !(extrasIsOpen != NULL && extrasIsOpen())) {
         padFirstPerson();
     }
 }
@@ -576,7 +580,11 @@ static void fingerUp(SDL_FingerID id, float x, float y, int cancelled) {
         int i = hit(cs, n, x, y, 0);
         if (i < 0 || cs[i].kind != k || cs[i].hotkey != fingers[f].hotkey) continue; /* lifted elsewhere */
         if (k == TOUCH_MENU) {
-            uiRequestToggle();
+            if (extrasIsOpen != NULL && extrasIsOpen()) {
+                if (extrasRequestClose != NULL) extrasRequestClose();
+            } else {
+                uiRequestToggle();
+            }
         } else if (k == TOUCH_HOTKEYS) {
             rowOpen = !rowOpen;
         } else if (k == TOUCH_HOTKEY && padHotkey != NULL) {
@@ -756,7 +764,7 @@ static void runScript(void) {
         e.tfinger.fingerID = (SDL_FingerID)(s->finger + 1);
         e.tfinger.x = s->x;
         e.tfinger.y = s->y;
-        if (uiIsOpen()) continue; /* the menu takes its own script (XG_UI_SCRIPT) */
+        if (uiIsOpen() || (extrasIsOpen != NULL && extrasIsOpen())) continue; /* the menu/extras take their own script */
         touchEvent(&e);
     }
 }

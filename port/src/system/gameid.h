@@ -9,6 +9,10 @@ extern "C" {
 #endif
 unsigned portGameId(void);
 int portGameFresh(void);
+/* Whether the running game was cleared: set at its end, kept in its saves (the
+ * clear record in the free tail) and in save states; a new game is not. */
+int portGameCleared(void);
+void pcGameIdSetCleared(int cleared);
 /* A record keeper's hook (weak, the extras' bestiary): the game changed
  * (a new game, a loaded save, a save state), or the running game was just
  * given its id (assigned 1): its records move under that id. Weak for the

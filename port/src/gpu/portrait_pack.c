@@ -74,6 +74,9 @@ static SDL_EnumerationResult SDLCALL scan(void* userdata, const char* dirname, c
     snprintf(path,sizeof(path),"%s%s/portrait.ini",dirname,name);
     PortraitSet set={0}; SDL_strlcpy(set.id,name,sizeof(set.id)); SDL_strlcpy(set.name,name,sizeof(set.name));
     if (metadata(path,&set)) {
+        char setRoot[sizeof(root)+sizeof(selected)], verDir[sizeof(dir)];
+        snprintf(setRoot,sizeof(setRoot),"%s/%s",root,name);
+        set.hasVersionDir=texturePackVersionDir(setRoot,verDir,sizeof(verDir))!=0;
         sets[slot]=set;
         if (slot==count) ++count;
     }
@@ -123,7 +126,8 @@ void portraitPackReloadWith(PackEnumerate enumerate) {
     clear(); count=0; dir[0]=0;
     memset(sets,0,sizeof(sets));
     SDL_strlcpy(sets[0].id,"original",sizeof(sets[0].id));
-    SDL_strlcpy(sets[0].name,"Original",sizeof(sets[0].name)); count=1;
+    SDL_strlcpy(sets[0].name,"Original",sizeof(sets[0].name));
+    sets[0].hasVersionDir=1; count=1;
     if (root[0]) enumerate(root,scan,NULL);
     qsort(sets+1,(size_t)(count-1),sizeof(sets[0]),order);
     stats.enabled=configureSet(selected,dir,sizeof(dir),stats.message,sizeof(stats.message));

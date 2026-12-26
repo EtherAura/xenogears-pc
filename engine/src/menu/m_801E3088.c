@@ -10,6 +10,7 @@
 #include "main/game_state.h"
 #include "main/memory.h"
 #include "pc_gameplay.h"
+#include "pc_gametext.h"
 #include "pc_glyph.h"
 #include "pc_perfectworks.h"
 #include "pc_pwrules.h"
@@ -1451,7 +1452,7 @@ void renderSaveSlotNameImage(u8 slot, MenuSaveSummary* info, s32 cardSlot) {
     decodeCharacterCodes((u16*)name, text, i / 2);
     image = ALLOC_TEXT_IMAGE(0x3F6);
     bzero(image, 0x3F6);
-    renderString(text, image, 0x24, 0);
+    renderString(pcGameTextPartyName(info->m1C_partyMemberId[slot], text), image, 0x24, 0);
     rect.x = infocardNameU[slot + 6] + 0x180;
     rect.y = infocardNameV[slot + 6];
     rect.w = 0x28;

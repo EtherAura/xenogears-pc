@@ -62,6 +62,8 @@ static const char* section = "start";
 int cpuTimingOn; /* (hw.c's weak data reference) */
 int16_t musicStatusFlag;
 void etcVBlank(void) {}
+int pcPhotoDrawing(void) { return 0; }
+int photoActive(void) { return 0; }
 void padInit(void) {}
 void padVBlank(void) {}
 void quitInit(void) {}

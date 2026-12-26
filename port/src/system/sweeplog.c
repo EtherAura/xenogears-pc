@@ -19,6 +19,7 @@
 
 #include "system.h"
 #include "pc_host.h"
+#include "pc_photo.h"
 #include "env.h"
 #include "../gpu/gpu.h"
 
@@ -55,6 +56,7 @@ int portSweepEnabled(void) {
 }
 
 void portSweepLog(const char* tag, const int* values, int count) {
+    if (pcPhotoDrawing()) return;
     if (!portSweepEnabled()) {
         return;
     }

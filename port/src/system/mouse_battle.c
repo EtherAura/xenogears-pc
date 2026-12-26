@@ -35,6 +35,8 @@
 #include "mouse.h"
 #include "savestate.h"
 #include "pc_game.h"
+#include "pc_photo.h"
+#include "photo.h"
 #include "pc_arena.h"
 #include "pc_host.h"
 
@@ -86,6 +88,7 @@ static int step(int mode, int s, int d) {
  * the GTE's registers put back after (gteSave/gteLoad) and no safe point
  * (libgte's RotTransPers has one): the game goes on exactly as it would. */
 void pcMouseBattleSprite(const void* actor, SVECTOR* v) {
+    if (pcPhotoDrawing()) return;
     if (!choosing() || !mouseTargetEnabled()) {
         return;
     }
@@ -211,5 +214,6 @@ int mouseBattleCheck(int target) {
 
 /* Save states (savestate.h): the actors seen are the old timeline's. */
 void mouseBattleStateLoaded(void) {
+    if (photoActive()) return; /* the same actors are back */
     __builtin_memset(seen, 0, sizeof(seen));
 }

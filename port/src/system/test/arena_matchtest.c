@@ -52,6 +52,8 @@ static struct {
 
 static uint32_t vblank;
 uint32_t hwVSyncCount(void) { return vblank; }
+static int drawing;
+int pcPhotoDrawing(void) { return drawing; }
 
 /* The save-state dispatcher: a request waits (busy), then a game is kept. */
 static int busy, kept;
@@ -387,6 +389,9 @@ static void battlingRematch(void) {
     startMatch();
     EXPECT(entryIs(mainMenu));
     setEntry(left);
+    drawing = 1;
+    pcArenaMatchRematch();
+    drawing = 0;
     pcArenaSoftReset();
     boot();
     EXPECT(entryIs(mainMenu)); /* the player's own reset */

@@ -388,8 +388,9 @@ static void otherReasons(void) {
         {NP_END_PARTY_REFUSED, "over partyrefused 0 0"},
         {NP_END_PEER_PARTY, "over peerparty 0 0"},
         {NP_END_REFUSED_MODE, "over minigame"},
+        {NP_END_SEND_FAILED, "over start " WHY},
     };
-    _Static_assert(sizeof reasons / sizeof reasons[0] == NP_END_REFUSED_MODE - 1, "every reason but NP_END_LEFT");
+    _Static_assert(sizeof reasons / sizeof reasons[0] == NP_END_SEND_FAILED - 1, "every reason but NP_END_LEFT");
     for (int how = 0; how < WAYS; how++) {
         for (int i = 0; i < COUNT(reasons); i++) {
             char name[64];

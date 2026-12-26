@@ -42,6 +42,11 @@ int main() {
         CHECK(old.viewer == id && old.commands.size() == 2);
     }
     CHECK(visualTarget({"maps", {{"field", "120"}}}).viewer == "visuals");
+    {
+        auto gallery = visualTarget({"gallery", {}});
+        CHECK(gallery.viewer == "visuals" && gallery.commands.size() == 1);
+        CHECK(gallery.commands[0].name == "family" && gallery.commands[0].argument == "gallery");
+    }
     for (const auto& pair : std::vector<std::pair<ViewerTarget, std::string>>{
         {{"sprites", {{"image", "disc.cue"}, {"source", "npc 1 0"}}}, "npc"},
         {{"models", {{"image", "disc.cue"}, {"field", "1 0"}}}, "fields"},

@@ -100,15 +100,6 @@ static void aboutLines(const RunLogAbout* about) {
 
 static LogHidden typed; /* the address the player typed to join */
 
-/* What net.c's errors quote of a longer address ("cannot resolve %.100s"): the start of the typed one, or of its
- * host, at s (n characters left): its length, or 0. */
-static size_t quotedAt(const char* s, size_t n) {
-    enum { QUOTED = 100 };
-    if (n < QUOTED) return 0;
-    if (typed.size > QUOTED && memcmp(s, typed.text, QUOTED) == 0) return QUOTED;
-    return typed.hostSize > QUOTED && memcmp(s, typed.text + typed.host, QUOTED) == 0 ? QUOTED : 0;
-}
-
 /* Where the game's word of what to leave out starts in a line, or len. (Another thread may have written the start
  * of a message before it.) */
 static size_t markAt(const char* line, size_t len) {
@@ -129,7 +120,6 @@ long runLogMessage(const char* line, size_t len) {
         char last = ' ';
         for (size_t i = 0; i < message;) {
             size_t skip = logAddressAt(&typed, line, i, message, last, 1);
-            if (skip == 0) skip = quotedAt(line + i, message - i);
             last = kept[n++] = skip > 0 ? LOG_ADDRESS_LEFT_OUT : line[i];
             i += skip > 0 ? skip : 1;
         }
@@ -151,7 +141,10 @@ void runLogStart(const char* folder, const char* part, const RunLogAbout* about)
     if (n <= 0 || n >= (int)sizeof logs) return;
     mkdir(logs, 0770); /* there already, or not to be made: then nothing below finds a place in it */
     moveOldFiles(folder, logs, part);
-    makeRoom(logs, 0, part);
+    if (!makeRoom(logs, 0, part)) {
+        runLogClose();
+        return; /* runLogOpen could replace a previous-run.log that could not move */
+    }
     runLogOpen(logs, part);
     aboutLines(about);
 }

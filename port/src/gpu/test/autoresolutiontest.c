@@ -2,8 +2,8 @@
  * query lifecycle. GPU performance itself is measured separately in replays. */
 #include "common.h"
 #include "psyq.h"
-#include "gpu/gpu_internal.h"
-#include "gpu/autores.h"
+#include "gpu/vk_internal.h"
+#include "system/photo.h"
 #include "system/settings.h"
 #include "test/env.h"
 #include <math.h>
@@ -118,6 +118,105 @@ static void draw(void) {
     DrawPrim(&t);
 }
 
+extern int testPhoto;
+
+/* Exercise the policy even without a device. With one, leave the last
+ * game recording open and the last photo time in flight. */
+static int heldAuto(int device) {
+    GpuDisplay view = {.w = 320, .h = 224, .enabled = 1, .clocks = 8, .rows = 1, .frameLines = 240};
+    if (!device) {
+        hiresSetGpuBudget(12);
+        hiresSetUpscale(HIRES_UPSCALE_AUTO);
+        autoTime.available = 1;
+        hiresVBlank(&view, 960, 720);
+        autoTime.scale = 1;
+        autoTime.readyFrames = 60;
+        autoTime.readyMs = 180;
+        hiresVBlank(&view, 960, 720);
+        autoTime.readyFrames = 7;
+        autoTime.readyMs = 21;
+        hiresVBlank(&view, 960, 720);
+        CHECK(hiresPolicy().automatic.count == 7);
+        autoTime.readyFrames = 2;
+        autoTime.readyMs = 9;
+    } else {
+        gvkSubmit();
+        gvkGpuTimeReset();
+        recording();
+        gvkSubmit();
+        autoTime.frame++;
+        recording();
+    }
+    HiresPolicy before = hiresPolicy();
+    int n = gvkHiScale(), fail = vk.hiFailN, reads = factorReads;
+    CHECK(before.timingActive == autoTime.available);
+    sceneHold(0);
+    hiresHold(0);
+    GvkAutoTime time = autoTime;
+    if (time.on) {
+        CHECK(time.readyFrames == (device ? 1u : 2u));
+        if (device) CHECK(time.have && time.sumFrame == time.frame);
+    }
+    testPhoto = 1;
+    for (int i = 0; i <= 10; ++i) {
+        if (i) {
+            hiresVBlank(&view, 320, 240);
+            CHECK(factorReads == reads && autoTime.readyFrames == time.readyFrames);
+            if (device) {
+                gvkSubmit();
+                autoTime.frame++;
+                recording();
+                CHECK(!time.on || frame()->autoRecorded);
+                gvkSubmit();
+                if (i == 1 && n) gvkHiConfigure(0, vk.hiColor);
+            }
+            vk.hiFailN = 1;
+        }
+        hiresStateLoaded();
+        uint64_t epoch = autoTime.epoch;
+        sceneHold(1);
+        hiresHold(1);
+        HiresPolicy after = hiresPolicy();
+        CHECK(after.timingActive == before.timingActive);
+        CHECK(!memcmp(&after.automatic, &before.automatic, sizeof(before.automatic)));
+        CHECK(after.pending == before.pending && after.pendingFor == before.pendingFor);
+        CHECK(after.failedAt == before.failedAt && after.bare == before.bare);
+        CHECK(gvkHiScale() == n && vk.hiFailN == fail);
+        CHECK(autoTime.epoch != epoch && autoTime.frame == time.frame && autoTime.on == time.on);
+        CHECK(autoTime.readyFrames == time.readyFrames && autoTime.readyMs == time.readyMs);
+    }
+    testPhoto = 0;
+    if (device) {
+        gvkSubmit();
+        for (int i = 0; i < FRAMES; i++) {
+            recording();
+            gvkSubmit();
+        }
+        CHECK(autoTime.sumFrame == time.sumFrame && autoTime.sum == time.sum);
+        CHECK(autoTime.readyFrames == time.readyFrames && autoTime.readyMs == time.readyMs);
+    }
+    hiresStateLoaded(); /* a player's load */
+    CHECK(!hiresPolicy().timingActive && !hiresPolicy().automatic.ceiling);
+    CHECK(!autoTime.on && !autoTime.readyFrames && !autoTime.have);
+    if (!device) {
+        /* Back to the exact picture after a photo, with a failed scale. */
+        vk.hiN = 0;
+        vk.hiFailN = 4;
+        gvkHiresHold(0);
+        vk.hiN = 2;
+        vk.hiFailN = 0;
+        gvkHiresHold(1);
+        CHECK(vk.hiFailN == 4);
+        vk.hiN = n; /* without a device hiConfigure leaves the scale alone */
+        vk.hiFailN = fail;
+        autoTime = (GvkAutoTime){0};
+        hiresSetGpuBudget(0);
+        hiresSetUpscale(1);
+        factorReads = 0;
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc == 3) {
         testSetEnv("XG_SETTINGS", argv[2]);
@@ -135,6 +234,8 @@ int main(int argc, char** argv) {
     testSetEnv("XG_SETTINGS", "none");
     CHECK(hiresUpscale() == 1); CHECK(hiresGpuBudget() == 0);
     hiresSetGpuBudget(-1); hiresSetGpuBudget(51); CHECK(hiresGpuBudget() == 0);
+    CHECK(!heldAuto(0));
+    puts("Auto photo policy and player load passed");
     CHECK(SDL_Init(SDL_INIT_VIDEO)); CHECK(gpuInit(NULL));
     hiresSetPrecision(0);
     DRAWENV env; SetDefDrawEnv(&env, 0, 0, 320, 224); PutDrawEnv(&env);
@@ -146,7 +247,9 @@ int main(int argc, char** argv) {
     CHECK(factorReads == 0); /* ... and the game speed */
     double ms; unsigned frames; int scale;
     CHECK(!gvkGpuTimeTake(&ms, &frames, &scale));
+    CHECK(hiresHasCopy());
     hiresSetUpscale(1); gpuVBlank(); CHECK(gvkHiScale() == 0);
+    CHECK(!hiresHasCopy()); /* art packs have nothing to draw into, and the menu says so */
     CHECK(!gvkGpuTimeTake(&ms, &frames, &scale));
 
     hiresSetUpscale(HIRES_UPSCALE_FIT);
@@ -158,6 +261,10 @@ int main(int argc, char** argv) {
     hiresVBlank(view, 640, 480); CHECK(gvkHiScale() == 3); /* The new size settles first. */
     for (int i = 0; i < 40; ++i) hiresVBlank(view, 640, 480);
     CHECK(gvkHiScale() == 2);
+    /* A window less than twice the picture's size: Fit is 1x there, with no copy (subpixel geometry is off). */
+    CHECK(hiresHasCopy());
+    hiresVBlank(view, 320, 240); CHECK(gvkHiScale() == 0 && !hiresHasCopy());
+    hiresVBlank(view, 640, 480); CHECK(gvkHiScale() == 2 && hiresHasCopy());
     CHECK(factorReads == 0 && !gvkGpuTimeTake(&ms, &frames, &scale));
     factorNow = 1;
 
@@ -193,6 +300,8 @@ int main(int argc, char** argv) {
     hiresSetGpuBudget(0); gpuVBlank(); CHECK(!gvkGpuTimeTake(&ms, &frames, &scale));
     gpuVBlank(); CHECK(factorReads == reads); /* no budget: no timing, no speed */
     CHECK(hiresGpuBudget() == 0 && hiresUpscale() == 0);
+    hiresSetGpuBudget(50); gpuVBlank();
+    CHECK(!heldAuto(1));
     gpuShutdown(); SDL_Quit();
     printf("Auto resolution: %d checks passed\n", checks);
     return 0;

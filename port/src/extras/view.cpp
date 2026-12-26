@@ -1177,7 +1177,7 @@ void View::draw(ImVec2 size) {
     };
     if (v.hovered && v.interactive) {
         ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
-        if (io.MouseWheel != 0) {
+        if (io.MouseWheel != 0 && io.MouseSource != ImGuiMouseSource_TouchScreen) {
             zoomAt(io.MousePos, powf(1.2f, io.MouseWheel));
         }
         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
@@ -1193,9 +1193,12 @@ void View::draw(ImVec2 size) {
             v.fitNow();
         }
     }
-    if (v.interactive && ImGui::IsItemActive() && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0)) {
-        v.cx -= io.MouseDelta.x / v.zoom;
-        v.cy -= io.MouseDelta.y / v.zoom;
+    if (v.interactive && ImGui::IsItemActive()) {
+        touchKeepDrag();
+        if (io.MouseDelta.x != 0 || io.MouseDelta.y != 0) {
+            v.cx -= io.MouseDelta.x / v.zoom;
+            v.cy -= io.MouseDelta.y / v.zoom;
+        }
     }
     // The gamepad: the right stick pans, the triggers zoom.
     float sx = ImGui::GetKeyData(ImGuiKey_GamepadRStickRight)->AnalogValue -

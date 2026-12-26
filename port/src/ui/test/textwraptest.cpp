@@ -60,6 +60,25 @@ static void expect(const char* text, float width, const char* want) {
     require(got == want, what);
 }
 
+static auto wrapPathCut(const char* text, float width) {
+    return [text, width](const char* p, const char* lineEnd) {
+        const char* cut = textWrapPathCut(p, lineEnd, width, advance, nullptr);
+        if (cut <= p) {
+            char what[512];
+            std::snprintf(what, sizeof what, "path \"%s\" at %g makes progress", text, width);
+            require(false, what);
+        }
+        return cut;
+    };
+}
+
+static void expectPath(const char* text, float width, const char* want) {
+    std::string got = joined(linesOf(text, text + std::strlen(text), wrapPathCut(text, width)));
+    char what[512];
+    std::snprintf(what, sizeof what, "path \"%s\" at %g: got \"%s\", want \"%s\"", text, width, got.c_str(), want);
+    require(got == want, what);
+}
+
 // The one text wrappedText would draw.
 static void expectJoined(const char* text, float width, const char* want) {
     std::string got = textJoinLines(text, text + std::strlen(text), wrapCut(text, width));
@@ -193,6 +212,22 @@ int main() {
         std::snprintf(what, sizeof what, "width %d keeps every character", w);
         require(got == want, what);
     }
+    // Path wrapping: break after / or \ where one fits, never mid-name ("setting|s.ini"
+    // or "/home/player/.|local"), falling back to word/CJK/char wrap for segments wider than the line.
+    expectPath("/var/games/xenogears/saves/settings.ini", 34, "/var/games/xenogears/saves/|settings.ini");
+    expectPath("/var/games/xenogears/saves/settings.ini", 40, "/var/games/xenogears/saves/settings.ini");
+    expectPath("/home/player/.local/share/Xenogears/discs/Xenogears (USA) (Disc 1)/Xenogears (USA) (Disc 1).cue",
+               34,
+               "/home/player/.local/share/|Xenogears/discs/|Xenogears (USA) (Disc 1)/|Xenogears (USA) (Disc 1).cue");
+    expectPath("/home/player/.local/settings.ini", 14, "/home/player/|.local/|settings.ini");
+    expectPath("C:\\Users\\player\\Documents\\settings.ini", 20, "C:\\Users\\player\\|Documents\\|settings.ini");
+    // A leading separator alone is not a break point: a huge first segment wraps normally.
+    expectPath("/superlongfoldername/a.bin", 10, "/superlong|foldername|/a.bin");
+    // A filename with spaces wider than the line breaks at spaces once no separator fits.
+    expectPath("/a/Xenogears (USA) (Disc 1).cue", 18, "/a/|Xenogears (USA)|(Disc 1).cue");
+    // CJK path breaks at / where in reach, and falls back to CJK wrap inside a long folder name.
+    expectPath("/home/ゼノギアス/ディスク.cue", 16, "/home/|ゼノギアス/|ディスク.cue");
+
     std::printf("textwraptest: %d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }

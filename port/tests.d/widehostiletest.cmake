@@ -3,4 +3,4 @@
 # memory checkers too.
 # test: plain
 xg_port_test(widehostiletest src/gpu/test/widehostiletest.c PORT src/gpu/libgpu.c src/gpu/vram.c src/gpu/gp0.c
-    src/gpu/prim.c src/gpu/present.c LIBS SDL3::SDL3 m)
+    src/gpu/prim.c src/gpu/present.c src/gpu/notice.c LIBS SDL3::SDL3 m)

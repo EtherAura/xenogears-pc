@@ -11,6 +11,7 @@
 #include "../cd/verify.h"
 #include "engine.h"
 #include "l10n.h" /* N_: the refusals (gpu.h presentNoticeWhy) */
+#include "release.h"
 #include "savestate_internal.h"
 #include "statefile.h"
 #include "stateportable.h"
@@ -69,12 +70,73 @@ static int conversion(const StateHeader* h, const StateFileImage* file, const ch
     return LOADS_NOT;
 }
 
-int stateUsableImage(const StateHeader* h, const uint8_t* body, const StateFileImage* file, const char* path,
-                     int trusted, char* why, size_t size) {
+int stateUsableForOtherEngine(const StateHeader* h) {
+    if (strcmp(h->region, REGION) != 0 || !discAvailable((int)h->disc)) {
+        return 0;
+    }
+    if (h->discId != 0) {
+        uint64_t here = stateDiscIdentity(cdBootDiscNumber() == (int)h->disc ? NULL : cdSwapPath(1));
+        if (here != 0 && here != h->discId) {
+            return 0;
+        }
+    }
+    return (h->flags & STATE_FLAG_PORTABLE) != 0;
+}
+
+int stateUsableHeaderOnly(const StateHeader* h, char* why, size_t size) {
     refusal = NULL;
     otherVersionOnly = 0;
     if (h->engine != (uint32_t)engineThis()) {
         snprintf(why, size, "saved by the %s engine: load it there (F1 > System > Engine)",
+                 engineTitle((int)h->engine));
+        refusal = N_("Saved by the other engine");
+        return LOADS_NOT;
+    }
+    if (strcmp(h->region, REGION) != 0) {
+        snprintf(why, size, "a %s state: this is the %s build", h->region, REGION);
+        refusal = strcmp(h->region, "JP") == 0 ? N_("Saved by the Japanese version") : N_("Saved by the US version");
+        return LOADS_NOT;
+    }
+    if (!discAvailable((int)h->disc)) {
+        snprintf(why, size, "it is on Disc %u: choose that disc's image in F1 > System", h->disc);
+        refusal = N_("It needs the other disc");
+        return LOADS_NOT;
+    }
+    if (h->discId != 0) {
+        uint64_t here = stateDiscIdentity(cdBootDiscNumber() == (int)h->disc ? NULL : cdSwapPath(1));
+        if (here != 0 && here != h->discId) {
+            snprintf(why, size, "it was made on another disc image: start the game from that one to load it");
+            refusal = N_("Made on another disc image");
+            return LOADS_NOT;
+        }
+    }
+    if (!(h->flags & STATE_FLAG_PORTABLE)) {
+        if (memcmp(h->buildId, stateBuildId(), 16) == 0) {
+            snprintf(why, size, "it was not saved by this installation, and it cannot be converted: it was saved "
+                     "during a movie, a prompt or a card access");
+        } else if (h->appVersion[0] != '\0' && releaseVersionValid(h->appVersion)) {
+            snprintf(why, size, "saved by version %s, which this one cannot read: it was saved during a movie, a "
+                     "prompt or a card access, or by a build that cannot convert", h->appVersion);
+        } else {
+            snprintf(why, size, "saved by another build of the port, which this one cannot read: it was saved during "
+                     "a movie, a prompt or a card access, or by a build that cannot convert");
+        }
+        return LOADS_NOT;
+    }
+    return LOADS_CONVERTED;
+}
+
+int stateUsableImage(const StateHeader* h, const uint8_t* body, const StateFileImage* file, const char* path,
+                     int trusted, char* why, size_t size) {
+    refusal = NULL;
+    otherVersionOnly = 0;
+    if (file != NULL && (file->signMalformed || file->signStatus == STATE_SIGN_INVALID)) {
+        snprintf(why, size, "This save state is damaged or was changed after it was saved, and cannot be loaded.");
+        refusal = N_("The file is damaged");
+        return LOADS_NOT;
+    }
+    if (h->engine != (uint32_t)engineThis()) {
+        snprintf(why, size, "saved by the %s engine: load it there (F1 > System > Engine and updates)",
                  engineTitle((int)h->engine));
         refusal = N_("Saved by the other engine");
         return LOADS_NOT;

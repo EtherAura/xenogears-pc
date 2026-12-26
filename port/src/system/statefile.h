@@ -32,15 +32,23 @@
  *
  * A state this installation wrote carries its MAC (xg-89ft.5), the last
  * thing in what the header gives as the packed thumbnail's size (after the
- * exact moment's section when there is one; a reader that knows nothing of
- * it skips it on its way to the body, and shows the slot without a picture):
+ * exact moment's section and XGSIGN when present; a reader that knows nothing
+ * of it skips it on its way to the body, and shows the slot without a picture):
  *   "XGMAC\0\0\0", u32 version (1), u32 0, the tag (32 bytes), u64 the
  *   section's size (56).
- * The tag is keyed BLAKE2b over every byte of the file, the tag's own as
- * zeros, with this installation's key (statefile.c: state.key in the
- * settings folder). Only a state with a valid tag loads raw: a raw state is
- * the game's memory and stack as they were, as trusted as a program. Any
- * other converts (stateportable.h) or is refused.
+ *
+ * A state written with a persistent installation key also carries XGSIGN v1
+ * immediately before XGMAC (or at the end of thumbPacked on a shared export
+ * without XGMAC):
+ *   "XGSIGN\0\0", u32 version (1), u32 kind (StateDeviceKind), 32-byte Ed25519
+ *   publicKey, 32-byte BLAKE2b-256 schemaDigest (zeros only if not portable),
+ *   u64 n (0 on local slots, 1..STATE_SIGN_SCHEMA_MAX on shared exports),
+ *   n bytes packed "XGSCHEMA" blob, 64-byte Ed25519 signature, u64 sectionSize
+ *   (160 + n).
+ *
+ * Only a state with a valid own XGMAC loads raw: a raw state is the game's
+ * memory and stack as they were, as trusted as a program. Any other converts
+ * (stateportable.h) after offline device/user trust acceptance, or is refused.
  */
 
 #include <stddef.h>
@@ -52,8 +60,48 @@ extern "C" {
 
 #define STATE_FORMAT 1
 #define STATE_MAC_SIZE 32 /* a MAC's tag, and stateDigest's */
+#define STATE_PK_SIZE 32
+#define STATE_SIG_SIZE 64
 #define STATE_THUMB_W 160
 #define STATE_THUMB_H 120
+#define STATE_FILE_MAX (64u << 20)        /* 64 MiB maximum .xgs file size read whole */
+#define STATE_BODY_MAX (128ull << 20)     /* 128 MiB maximum uncompressed bodySize */
+#define STATE_SIGN_SCHEMA_MAX (16u << 20) /* 16 MiB maximum embedded packed schema */
+#define STATE_DEVICES_MAX 256
+
+typedef enum {
+    STATE_DEVICE_OTHER = 0,
+    STATE_DEVICE_ANDROID_PHONE = 1,
+    STATE_DEVICE_ANDROID_TABLET = 2,
+    STATE_DEVICE_ANDROID_TV = 3,
+    STATE_DEVICE_WINDOWS = 4,
+    STATE_DEVICE_LINUX = 5,
+    STATE_DEVICE_STEAM_DECK = 6,
+    STATE_DEVICE_FREEBSD = 7,
+    STATE_DEVICE_COUNT = 8
+} StateDeviceKind;
+
+typedef enum {
+    STATE_SIGN_NONE = 0,   /* no XGSIGN section and !STATE_FLAG_SIGNED */
+    STATE_SIGN_VALID = 1,  /* XGSIGN present, well-formed, strict Ed25519 verified */
+    STATE_SIGN_INVALID = 2 /* bad signature, or STATE_FLAG_SIGNED with missing/malformed XGSIGN */
+} StateSignStatus;
+
+typedef struct {
+    uint8_t pk[STATE_PK_SIZE];
+    uint32_t kind;       /* StateDeviceKind (0..7) */
+    char version[16];    /* releaseVersionValid() version or "" */
+    char acceptedAt[12]; /* UTC "YYYY-MM-DD" */
+} StateDeviceEntry;
+
+typedef struct {
+    uint32_t targetEngine;
+    uint32_t slot; /* 1..10 for slot load, 0 for explicit path */
+    uint32_t starterPid;
+    int64_t createdAt;
+    uint8_t fileDigest[STATE_MAC_SIZE];
+    char path[1100];
+} StatePendingLoad;
 
 typedef struct {
     uint8_t buildId[16];
@@ -90,6 +138,7 @@ typedef struct {
 #define STATE_FLAG_PORTABLE 2u /* a trailer follows the body (StatePortable): another build converts it */
 #define STATE_FLAG_WIDE_FULL 4u /* wide chunks for older readers followed by their exact replacement */
 #define STATE_FLAG_EXACT 8u /* the moment of the save follows the thumbnail (the body is the safe point before) */
+#define STATE_FLAG_SIGNED 16u /* an XGSIGN section is present in thumbPacked (no silent downgrade) */
 
 /* One string of a trailer's table: the text at addr in the writer's read-only data, to its NUL. */
 typedef struct {
@@ -107,8 +156,9 @@ typedef struct {
  * strings in the writer's read-only data that the state's pointers reach,
  * which the converter needs from the writer (stateconvert.h StateStrings). */
 typedef struct {
-    uint64_t schemaHash;  /* stateHash of the writer's state_schema.json */
-    int32_t safePoint;    /* statetypes.c safePointId at the save */
+    uint64_t schemaHash;                  /* stateHash of the writer's state_schema.json */
+    uint8_t schemaDigest[STATE_MAC_SIZE]; /* BLAKE2b-256 of writer's uncompressed schema JSON (for XGSIGN) */
+    int32_t safePoint;                    /* statetypes.c safePointId at the save */
     uint32_t stringCount;
     StateString* strings; /* by address, one per address (statePortableSortStrings) */
     uint8_t* pool;
@@ -168,22 +218,61 @@ int stateFileWritePortable(const char* path, const StateHeader* h, const uint8_t
 int stateFileWriteExact(const char* path, const StateHeader* h, const uint8_t* thumb, const uint8_t* body,
                         const StatePortable* portable, const StateHeader* exact, const uint8_t* exactBody, char* why,
                         size_t whySize);
+/* Writes a scrubbed, self-contained shared save state with embedded packed "XGSCHEMA" inside XGSIGN
+ * (n > 0), no XGEXACT, no XGMAC, zeroed dumpFrames, and preserved writer imageBias. Requires a
+ * persistent installation key (stateDevicePublicKey). 0 with why on failure. */
+int stateFileWriteShared(const char* path, const StateHeader* h, const uint8_t* thumb, const uint8_t* body,
+                         const StatePortable* portable, const uint8_t* packedSchema, size_t packedSchemaLen,
+                         char* why, size_t whySize);
+/* Writes raw bytes atomically via openTempWrite + flushClose + SDL_RenamePath + stateFileSyncFolder. */
+int stateFileWriteRawBytes(const char* path, const uint8_t* data, size_t size, char* why, size_t whySize);
+/* Scrubs host-private data from a stored body for cross-device export: empties mem.stack, zeroes
+ * mem.stack.sp/low/guard and cardimage.hash, and invokes scrubModule(ctx, secName, bytes, len) on
+ * every mem.<module>.data/.bss chunk so schema ST_SCRATCH ranges are zeroed too. 0 with why. */
+int stateFileScrubBody(const uint8_t* body, size_t bodySize,
+                       void (*scrubModule)(void* ctx, const char* secName, uint8_t* data, size_t len), void* ctx,
+                       uint8_t** outBody, size_t* outSize, char* why, size_t whySize);
 /* A state file read whole, for a load: what is checked is what is loaded (one read). The header
- * of its state, the moment of the save when it holds one, and whether it carries this
- * installation's MAC (trusted: the raw path is open to it). */
+ * of its state, the moment of the save when it holds one, whether it carries this installation's
+ * MAC (trusted: the raw path is open to it), and its XGSIGN verification status. */
 typedef struct {
     uint8_t* bytes;
     size_t size;
     StateHeader header; /* the file's state (the safe point's, for a slot saved between them) */
     int hasExact;       /* the moment of the save is there (STATE_FLAG_EXACT) */
     StateHeader exact;
-    int trusted;
+    int trusted;        /* valid own XGMAC */
+    int hasMac;         /* XGMAC section present (whether ours or another installation's) */
+    int signStatus;     /* StateSignStatus */
+    int signMalformed;  /* STATE_FLAG_SIGNED with missing/malformed/wrong-version XGSIGN */
+    uint32_t signKind;  /* StateDeviceKind (unknown > 7 mapped to STATE_DEVICE_OTHER) */
+    uint8_t signPk[STATE_PK_SIZE];
+    uint8_t schemaDigest[STATE_MAC_SIZE];
+    size_t signSchemaLen; /* > 0 iff an embedded packed schema is inside XGSIGN */
+    uint8_t rawDigest[STATE_MAC_SIZE]; /* BLAKE2b-256 of exact raw file bytes */
     struct StateFileImageParts* parts;
 } StateFileImage;
 /* 0 with why ("there is no such file" for ENOENT, "the file cannot be read" for
  * other open failures, "it is no save state of this format", ...). The body and
  * trailer readers that take a path report the same open failures. */
 int stateFileImageRead(const char* path, StateFileImage* f, char* why, size_t whySize);
+/* Same as stateFileImageRead, allowing a symlink at path (still blocking FIFOs and devices):
+ * ONLY for explicit CLI --state FILE. */
+int stateFileImageReadFollow(const char* path, StateFileImage* f, char* why, size_t whySize);
+/* Parses and verifies an already-loaded byte buffer (copies bytes into f->bytes so stateFileImageFree works). */
+int stateFileImageReadMemory(const uint8_t* data, size_t size, StateFileImage* f, char* why, size_t whySize);
+/* Whether the header's tp/bp bounds (and portable trailer presence) fit within f->size. */
+int stateFileImageBoundsOk(const StateFileImage* f);
+/* Unpacks the thumbnail from an already-read StateFileImage (refuses damaged/invalid XGSIGN;
+ * caps untrusted thumbnails to STATE_THUMB_W x STATE_THUMB_H). 1 if unpacked (*thumb malloc'd), 0 otherwise. */
+int stateFileImageThumb(const StateFileImage* f, uint8_t** thumb);
+/* Unpacks and verifies the embedded "XGSCHEMA" inside XGSIGN against f->schemaDigest.
+ * packedOut/packedLenOut (optional) point into f->bytes. 0 with why. */
+int stateFileImageEmbeddedSchema(const StateFileImage* f, uint8_t** json, size_t* n, const uint8_t** packedOut,
+                                 size_t* packedLenOut, char* why, size_t whySize);
+/* Whether a validly signed foreign StateFileImage is already a clean shared file (n > 0, no XGEXACT,
+ * no XGMAC, empty mem.stack, zero stack.sp/low/guard) safe to forward verbatim. */
+int stateFileIsCleanShared(const StateFileImage* f);
 /* The body of its state (exact 0) or of the moment (exact 1), as stateFileRead gives it. */
 int stateFileImageBody(const StateFileImage* f, int exact, StateHeader* h, uint8_t** body, char* why,
                        size_t whySize);
@@ -201,6 +290,29 @@ int stateFileTrusted(const char* path);
 void stateFileSyncFolder(const char* path);
 /* BLAKE2b-256 of n bytes, unkeyed: a schema's identity that cannot be forged (stateportable.c). */
 void stateDigest(const uint8_t* data, size_t n, uint8_t out[STATE_MAC_SIZE]);
+
+/* This device's kind (StateDeviceKind) and Ed25519 public key (1 when this installation has a
+ * persistent signing key, 0 when ephemeral or XG_SETTINGS=none without XG_STATE_KEY). */
+uint32_t stateDeviceKind(void);
+int stateDevicePublicKey(uint8_t pk[STATE_PK_SIZE]);
+/* Non-security 8-hex display ID (first 4 bytes of pk, lowercase) for the Accepted devices page. */
+void stateDeviceIdHex(const uint8_t pk[STATE_PK_SIZE], char out[9]);
+/* Strict RFC 8032 Ed25519 checks: canonical point encoding, non-small-order public key, s < L. */
+int stateEd25519PublicKeyValid(const uint8_t pk[STATE_PK_SIZE]);
+int stateEd25519Verify(const uint8_t sig[STATE_SIG_SIZE], const uint8_t pk[STATE_PK_SIZE], const uint8_t* msg,
+                       size_t len);
+
+/* Accepted devices store (<settings-dir>/devices, MAC-authenticated under state.key, fail-closed). */
+int stateDevicesLoad(StateDeviceEntry* out, int max, int* countOut, int* corruptOut);
+int stateDevicesHas(const uint8_t pk[STATE_PK_SIZE]);
+int stateDevicesAdd(const uint8_t pk[STATE_PK_SIZE], uint32_t kind, const char* version);
+int stateDevicesRemove(const uint8_t pk[STATE_PK_SIZE]);
+
+/* Single-use, 60 s expiring, MAC-authenticated engine-restart handoff (<settings-dir>/pending-load.bin). */
+int statePendingWrite(uint32_t targetEngine, uint32_t slot, const char* path,
+                      const uint8_t fileDigest[STATE_MAC_SIZE], char* why, size_t whySize);
+int statePendingConsume(StatePendingLoad* out);
+void statePendingClear(void);
 
 /* The moment a slot was saved at, when its file holds one (STATE_FLAG_EXACT): its header
  * alone, or the whole state as stateFileRead gives one. 0 (with why) when it has none or it
@@ -246,11 +358,18 @@ int stateSlotPath(int slot, char* out, size_t size);
  * stateSchemaLoad reads it too. 0 without a slots' folder, or when the name
  * does not fit out's size (out is then not to be used). */
 int stateSchemaFilePath(uint64_t hash, char* out, size_t size);
+/* Path for a foreign schema keyed by its full 64-hex BLAKE2b-256 digest: schemas/<digest>.xgschema. */
+int stateSchemaFilePathDigest(const uint8_t digest[STATE_MAC_SIZE], char* out, size_t size);
 #define STATE_SCHEMA_MOST (1u << 26) /* the longest JSON of a schema (json.h JSON_MAX_TEXT) */
+/* Packs schema JSON into a malloc'd "XGSCHEMA" blob ("XGSCHEMA" + u64 rawSize + statePack(json)). */
+int stateSchemaPack(const uint8_t* json, size_t n, uint8_t** out, size_t* outLen);
 /* Writes it atomically (a .tmp flushed and renamed over path, the folder made), with this
  * installation's MAC beside it (<path>.mac: older builds read the schema file as before). 0 with
  * why, a path longer than 1099 bytes included. */
 int stateSchemaFileWrite(const char* path, const uint8_t* json, size_t n, char* why, size_t whySize);
+/* Writes an already-packed foreign "XGSCHEMA" blob atomically without a .mac file and without
+ * overwriting an existing file at path. 1 if written or already present, 0 on error. */
+int stateSchemaFileWriteForeign(const char* path, const uint8_t* packed, size_t packedLen, char* why, size_t whySize);
 /* Its JSON back (malloc'd, NUL after it); 0 with why when absent or damaged. trusted (may be NULL):
  * whether this installation's MAC beside it is valid (the installation filed it). */
 int stateSchemaFileRead(const char* path, uint8_t** json, size_t* n, char* why, size_t whySize);

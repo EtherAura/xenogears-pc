@@ -45,6 +45,8 @@ int slowdownLogVBlank(int64_t* vblank) { return (void)vblank, 0; }
 void ps1timeVSync(int32_t arg) { (void)arg; }
 void ps1timeVSyncDone(int32_t arg) { (void)arg; }
 int netplayActive(void) { return 0; }
+int photoPoll(void) { return 0; }
+int pcPhotoDrawing(void) { return 0; }
 int settingsBool(const char* key, int def) { return (void)key, def; }
 const char* portOption(const char* name) { return (void)name, NULL; }
 static int speedup;

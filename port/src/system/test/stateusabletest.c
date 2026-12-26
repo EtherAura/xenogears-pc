@@ -38,14 +38,26 @@ static int testTrusted(const char* path) {
     return unread != STATE_MAC && stateFileTrusted(path);
 }
 
+static int testImageRead(const char* path, StateFileImage* f, char* why, size_t whySize) {
+    if (!stateFileImageRead(path, f, why, whySize)) {
+        return 0;
+    }
+    if (unread == STATE_MAC) {
+        f->trusted = 0;
+    }
+    return 1;
+}
+
 #define stateSchemaFileReadTrusted testSchemaRead
 #define stateFileCheckStored testBodyCheck
 #define stateFileTrusted testTrusted
+#define stateFileImageRead testImageRead
 #include "../stateportable.c"
 #include "../stateslots.c"
 #undef stateSchemaFileReadTrusted
 #undef stateFileCheckStored
 #undef stateFileTrusted
+#undef stateFileImageRead
 
 #include "../../cd/cd.h"
 #include "../../cd/verify.h"
@@ -97,6 +109,7 @@ int stateVerified(const StateHeader* h, const uint8_t* body, char* why, size_t s
 void stateRequestDropSave(int slot) {}
 int engineThis(void) { return ENGINE_ORIGINAL; }
 const char* engineTitle(int e) { return e == ENGINE_ENHANCED ? "Enhanced" : "Original"; }
+const char* engineExecutable(int e) { (void)e; return NULL; }
 
 /* The drive has the release's Disc 1; its Disc 2 can be put in when discTwo is set. */
 enum { DISC_ONE = 0x11, DISC_TWO = 0x22, DISC_MOD = 0x33 };
@@ -189,6 +202,12 @@ static int put(const Case* c) {
     h.bodySize = BODY_SIZE;
     h.bodyHash = stateHash(body, BODY_SIZE, 0);
     StatePortable trailer = {.schemaHash = schemaHash[c->schema], .safePoint = 2};
+    if (c->schema != NONE) {
+        /* Give portable test states a non-zero schemaDigest so XGSIGN covers them cleanly. */
+        uint8_t tag[8];
+        for (int i = 0; i < 8; i++) tag[i] = (uint8_t)(trailer.schemaHash >> (8 * i));
+        stateDigest(tag, sizeof tag, trailer.schemaDigest);
+    }
     casePath(c, path, sizeof path);
     int ok = stateFileWritePortable(path, &h, NULL, body, c->schema != NONE ? &trailer : NULL, why, sizeof why);
     if (ok && c->then != AS_WRITTEN) {
@@ -198,10 +217,25 @@ static int put(const Case* c) {
         if (ok && c->then == LAST_BYTE) {
             bytes[n - 1] ^= 1;
         } else if (ok && c->then == NOT_OURS) {
-            size_t at = 0;
-            while (at + 5 < n && memcmp(bytes + at, "Label", 5) != 0) at++;
-            ok = at + 5 < n;
-            if (ok) bytes[at] = 'l';
+            /* Strip XGMAC, XGSIGN and STATE_FLAG_SIGNED to model an unsigned foreign file from another install. */
+            uint32_t tp = (uint32_t)bytes[216] | ((uint32_t)bytes[217] << 8) | ((uint32_t)bytes[218] << 16) |
+                          ((uint32_t)bytes[219] << 24);
+            size_t strip = 0;
+            if (tp >= 56 && 256 + tp <= n && memcmp(bytes + 256 + tp - 56, "XGMAC\0\0\0", 8) == 0) strip += 56;
+            if (tp - strip >= 160 && 256 + tp - strip <= n &&
+                memcmp(bytes + 256 + tp - strip - 160, "XGSIGN\0\0", 8) == 0) {
+                strip += 160;
+            }
+            if (strip > 0) {
+                uint32_t flags = (uint32_t)bytes[180] | ((uint32_t)bytes[181] << 8) | ((uint32_t)bytes[182] << 16) |
+                                 ((uint32_t)bytes[183] << 24);
+                flags &= ~STATE_FLAG_SIGNED;
+                for (int i = 0; i < 4; i++) bytes[180 + i] = (uint8_t)(flags >> (8 * i));
+                uint32_t tp2 = tp - (uint32_t)strip;
+                for (int i = 0; i < 4; i++) bytes[216 + i] = (uint8_t)(tp2 >> (8 * i));
+                memmove(bytes + 256 + tp2, bytes + 256 + tp, n - (256 + tp));
+                n -= strip;
+            }
         }
         ok = ok && SDL_SaveFile(path, bytes, c->then == CUT_SHORT ? n - 1 : n);
         SDL_free(bytes);
@@ -230,10 +264,11 @@ static void look(const Case* c) {
     }
     char first[200], date[32];
     stateDateText(info.savedAt, date, sizeof date);
+    const char* shown = (info.ownMac || info.deviceAccepted) ? info.label : info.safePlace;
     if (c->usable) {
-        snprintf(first, sizeof first, "Slot %d: %s\n%s", c->slot, info.label, date);
+        snprintf(first, sizeof first, "Slot %d: %s\n%s", c->slot, shown, date);
     } else {
-        snprintf(first, sizeof first, NC_("save state", "Slot %d: %s"), c->slot, info.label);
+        snprintf(first, sizeof first, NC_("save state", "Slot %d: %s"), c->slot, shown);
     }
     const char* second = c->usable ? "" : c->refusal != NULL ? c->refusal : "This version cannot convert it";
     stateSelectSlot(c->slot);
@@ -259,7 +294,7 @@ static const Case together[] = {
      .refusal = "It needs the other disc"},
     {7, "a state of another disc image", .version = BEFORE, .discId = DISC_MOD, .why = "disc image (a mod)",
      .refusal = "Made on another disc image"},
-    {8, "a damaged state", .version = BEFORE, .then = LAST_BYTE, .why = "the file is damaged",
+    {8, "a damaged state", .version = BEFORE, .then = LAST_BYTE, .why = "damaged",
      .refusal = "The file is damaged"},
     {9, "a state whose schema is missing", .version = BEFORE, .schema = MISSING,
      .why = "missing from the save folder"},
@@ -277,10 +312,10 @@ static const Case alone[] = {
      .then = NOT_OURS, .usable = 1},
     {3, "the same without a safe point", .ownBuild = 1, .version = NOW, .then = NOT_OURS,
      .why = "not saved by this installation"},
-    {3, "a state cut short", .version = BEFORE, .then = CUT_SHORT, .why = "the file is cut short",
+    {3, "a state cut short", .version = BEFORE, .then = CUT_SHORT, .why = "damaged",
      .refusal = "The file is damaged"},
     {3, "a state with a damaged trailer", .version = BEFORE, .schema = FILED, .then = LAST_BYTE,
-     .why = "its trailer is damaged", .refusal = "The file is damaged"},
+     .why = "damaged", .refusal = "The file is damaged"},
     {3, "a state whose schema's file holds another", .version = BEFORE, .schema = MISNAMED,
      .why = ".xgschema) is damaged"},
     /* the longest name of a writer: XgStateInfo.why holds the whole sentence */

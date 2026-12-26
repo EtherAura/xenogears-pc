@@ -16,18 +16,19 @@ inline bool emulated(SDL_MouseID id) {
     return id == SDL_TOUCH_MOUSEID || id == scriptId;
 }
 
-inline bool accept(SDL_MouseID id, bool& emulatedMouse) {
+inline bool accept(SDL_MouseID id, bool& emulatedMouse, bool mouseEnabled = skin::menuMouse()) {
     const bool isEmulated = emulated(id);
-    if (!isEmulated && !skin::menuMouse()) return false;
+    if (!isEmulated && !mouseEnabled) return false;
     emulatedMouse = isEmulated;
     return true;
 }
 
 inline void processEvent(const SDL_Event& event, float pixelsPerUnit,
-                         ImVec2& mouse, bool& emulatedMouse) {
+                         ImVec2& mouse, bool& emulatedMouse,
+                         bool mouseEnabled = skin::menuMouse()) {
     switch (event.type) {
     case SDL_EVENT_MOUSE_MOTION: {
-        if (!accept(event.motion.which, emulatedMouse)) return;
+        if (!accept(event.motion.which, emulatedMouse, mouseEnabled)) return;
         // ImGui works in window pixels.
         SDL_Event motion = event;
         motion.motion.x *= pixelsPerUnit;
@@ -38,7 +39,7 @@ inline void processEvent(const SDL_Event& event, float pixelsPerUnit,
     }
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
-        if (!accept(event.button.which, emulatedMouse)) return;
+        if (!accept(event.button.which, emulatedMouse, mouseEnabled)) return;
         if (event.button.button == SDL_BUTTON_RIGHT) {
             // The right button goes back through the menu, as Esc.
             ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, event.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
@@ -46,7 +47,7 @@ inline void processEvent(const SDL_Event& event, float pixelsPerUnit,
         }
         break;
     case SDL_EVENT_MOUSE_WHEEL:
-        if (!accept(event.wheel.which, emulatedMouse)) return;
+        if (!accept(event.wheel.which, emulatedMouse, mouseEnabled)) return;
         break;
     default:
         return;

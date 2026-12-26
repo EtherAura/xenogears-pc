@@ -13,6 +13,9 @@ system/backup.c * host the menu's saves backup: its status and its worker (files
 
 system/invariants.c * host the XG_INVARIANT_LOG file (tools/engine_diff.py): never in a state
 system/retailmem.c * host where the reads by PS1 address find their bytes, looked up again after a load (retailMemForget)
+system/achievements.c * host the achievements client, its worker thread and queued HTTP calls (never in a state)
+
+system/startnotes.c * host the start's notes on a new version and on how to open the settings
 
 system/gamedata.c retailHeapStarts host original boot-header boundaries from the current disc image
 system/gamedata.c report host what the disc in use changes from the release (the start notice, xg-mrj.4.9)
@@ -136,9 +139,9 @@ cd/setup.c skipped host setup screen's list of images left out of the last searc
 cd/setup.c skippedCount host number of entries in skipped
 cd/setup.c skippedMore host skipped images beyond the list's capacity
 cd/swap.c afterStop state
+cd/swap.c images host verified disc identities in image path order
 cd/swap.c manualOnly host image paths, settings
 cd/swap.c missing host the menu's question for a missing disc (a load during a wait looks and asks again)
-cd/swap.c numbers host image paths' disc numbers
 cd/swap.c openingPlaylist host borrowed startup playlist during the drive open
 cd/swap.c paths host image paths, settings
 cd/swap.c pending state
@@ -202,7 +205,9 @@ gpu/gp0.c exactOn host the XG_BATCH_EXACT switch
 gpu/gp0.c log host debug switches
 gpu/gp0.c scratch derived per-primitive scratch
 gpu/gp0.c poseActors derived sprite pose timing for in-betweens, rebuilt as frames draw
+gpu/gp0.c heldPoseActors host actor pose keys and times across a photo
 gpu/hires.c detailKept derived the copy's detail marks under the displayed buffer kept across one Battling picture between (hiresDetailKeep/PutBack)
+gpu/hires.c heldPolicy host Auto policy across a photo
 gpu/hires.c hr derived settings, display-only Auto GPU policy and hi-res bookkeeping: timing, detail, stash and CPU-effect sources reset on load (hiresStateLoaded)
 gpu/jpeg.c * host JPEG decoder (shader preset pictures): constant tables
 gpu/libgpu.c capture host capture, traces, logging
@@ -211,6 +216,7 @@ gpu/libgpu.c drawQuiet derived set around the Battling between's DrawOTagEnv and
 gpu/libgpu.c faceStripClut derived the CLUT row LoadImage last sent to 0,511, read by the face-button strip the same image uploads next
 gpu/libgpu.c faceStripClutLoaded derived with faceStripClut
 gpu/libgpu.c g state environments, display, DrawSync callback and flags, vblanks (ready, externalVBlank, nextVBlank kept)
+gpu/libgpu.c holdDrawn host vblanks to leave the final photo on screen until the next display change
 gpu/libgpu.c moving derived only inside gpuMove
 gpu/libgpu.c rects derived gpuMove scratch
 gpu/libgpu.c seen host capture, traces, logging
@@ -238,7 +244,15 @@ gpu/texture_pack.c * host texture packs
 gpu/portrait_pack.c * host independent portrait library, selection and derived cache
 gpu/texture_cel.c * host optional cel HUD artwork cache
 gpu/vk.c * host Vulkan (wideExtent serialized by wideStateIo)
-gpu/scene.c * derived the depth of field: its settings, and the scene one DrawOTag registers, draws and blurs (display copy only; nothing outlives the walk, and states are taken between frames)
+gpu/vk.c heldHi host Auto timings, scale and allocation limit across a photo
+gpu/scene.c sc derived display settings, scene registration and the effects' history (a photo puts it back)
+gpu/scene.c dust derived footstep history and puffs for the display copy
+gpu/scene.c heldSc host scene and effect history across a photo
+gpu/scene.c heldDust host footstep history and puffs across a photo
+gpu/scene.c sceneWalkOn derived a scene is armed or being drawn
+gpu/scene.c sceneWalkEnvTag derived draw environment of this walk
+gpu/scene.c walkEnvTag derived draw environment of this walk
+gpu/scene.c walkPending derived waiting for this walk's draw environment
 gpu/vram.c bins derived scratch of a stability scan
 gpu/vram.c captureAge state
 gpu/vram.c capturePixels state live prefixes of two native StoreImage captures
@@ -291,6 +305,8 @@ gpu/wide.c wideStashedPoses derived pcWideStash: empty between frames
 gpu/wide.c poseGroupCount derived sprite pose groups of the frame being drawn
 gpu/wide.c poseGroups derived sprite pose groups of the frame being drawn
 gpu/wide.c poseSerial derived counts drawn ordering tables for pose timing
+gpu/wide.c heldPoseSerial host the game's pose time across a photo
+gpu/wide.c poseCacheSerial host actual draws including photos, for the lifetime of cached poses
 gte/gte.c cmdIrMin derived only inside a command
 gte/gte.c cmdShift derived only inside a command
 gte/gte.c ctrlRegs state
@@ -430,7 +446,7 @@ system/battlespeed.c loggedFactor host XG_BATTLE_SPEED_LOG
 system/battlespeed.c seenBattle state
 system/battlespeed.c seenCdAudio state
 system/battlespeed.c sinceShown state
-system/battlespeed.c story host a scripted battle's own speed and note (the control's; over at the next battle start or load)
+system/battlespeed.c story host a scripted battle's own speed and note (over at the next battle start or player load, kept across a photo)
 system/battlespeed.c textHold state
 system/fieldspeed.c fieldChosen host the field_speed setting
 system/fieldspeed.c fieldChosenRevision host the field_speed setting
@@ -466,6 +482,7 @@ system/gameplay.c autoSince state
 
 system/gameid.c gameId state the running game's identity (its records follow it)
 system/gameid.c gameFresh state
+system/gameid.c gameCleared state the running game was cleared (its saves carry the clear record)
 system/gameid.c serial host a nonce for new ids (newId's)
 system/gameplay.c autoWaiting state
 system/gameplay.c battleClass state
@@ -498,7 +515,8 @@ system/gametext_names.c * host the player's spellings of names (settings.ini) an
 system/gametext_picture.c * host the discs' pictures with text (what the game gets is copied into its heap)
 system/gauntlet.c R state the run (autostarted stays the process's)
 system/gauntlet.c checked host records file path, autostart
-system/gauntlet.c launch host restart and return control, with the starting party and run for the extra mode
+system/gauntlet.c clockBest host the timer's group and best time from the records file
+system/gauntlet.c launch host restart and return control, starting party and run, pending clear time notice
 system/gauntlet.c path host records file path, autostart
 system/gauntlet.c picks derived scratch
 system/gauntlet.c when host records file path, autostart
@@ -571,10 +589,11 @@ system/memory.c savedModule state the gear shop's copy of field_mecha
 system/memory.c savedModuleOnHeap host pristine module data, the copy's place
 system/minigame.c * host the local player's mark (display point and vblank) and the harness's XG_MINIGAME_END
 system/mouse.c * host live mouse input (cleared on load)
-system/mouse_battle.c seen derived actors seen: cleared on load
+system/mouse_battle.c seen derived actors seen: cleared on load except when putting back a photo
 system/net.c * host networking (netplay)
 system/netplay.c * host netplay: an input source, like the pads' devices
 system/netplay_launch.c * host netplay: the session the menu started, a process of its own
+system/openurl.c * host a page or folder being opened outside the game
 system/options.c softResetPending host the live F1 reset request
 system/options.c session host an online session's start (netplay.c): the session's terms, never a state's (states are off in a session)
 system/options.c start state
@@ -584,6 +603,7 @@ system/pad.c bind host devices, bindings, scripts (re-positioned on load)
 system/pad.c gamepads host devices, bindings, scripts (re-positioned on load)
 system/pad.c gamepadHeld host each pad's controller's buttons at the last vblank (the controller played last takes pad 1): live, never loaded
 system/pad.c heldAfterMenu host devices, bindings, scripts (re-positioned on load)
+system/pad.c partyInput host port 1 since the last field frame, discarded on load
 system/pad.c keyboardPort derived set from the restored arena session on load
 system/pad.c padBuffer state
 system/pad.c padLength state
@@ -600,6 +620,7 @@ system/pad.c scriptKeys host devices, bindings, scripts (re-positioned on load)
 system/pad.c selectedProfile host devices, bindings, scripts (re-positioned on load)
 system/pad.c strings host devices, bindings, scripts (re-positioned on load)
 system/pad.c camIn host the free camera's stick and keys this frame
+system/pad.c heldCamIn host the sample kept for a photo
 system/pad.c camSet host the player's camera settings (settings.ini camera_*), read again when a setting changes
 system/pad.c symbolsSet host the player's Button symbols (settings.ini button_symbols), read again when a setting changes
 system/pad.c cameraScript host XG_CAMERA_SCRIPT's lines (a harness script, found by the vblank count)
@@ -612,6 +633,7 @@ system/pad.c padOwner host which process's window owns the gamepads now (focus a
 system/pad.c sessionWindowOpen host whether a separate session window is open now (padSessionWindow): live, never loaded
 system/quit.c * host quitting
 system/quit_at.c * host XG_QUIT_AT (its event handled by quitAtStateIo)
+system/photo.c * host the wish, held picture, step function and draw deadline
 system/rewind.c * host rewind's history: captures of the game kept by the host, never in a state
 system/wide_room_note.c loadedRoom host a note of the room on screen, never in a state, cleared after a load
 system/workers.c * host helper threads for work the game thread splits into parts (the Battling between's page compares), never in a state
@@ -622,7 +644,7 @@ system/safeaudit.c au host XG_SAFE_AUDIT counters and backtraces for the running
 system/savestate.c * host save states
 system/selectchord.c hold host a live Select kept from the game for a chord of the port's (the player's hands, as pad.c's edges)
 system/settings.c * host settings
-system/secondscreen.c * host the second screen's setting and picture
+system/secondscreen.c * host the second screen's setting, last displayed values, host clock and RGBA pixels
 system/slowdown.c * host the slowdown replay (states refused while it runs)
 system/speedup.c * host the Speedup setting's cached value (settings)
 system/spu.c binauralEnabled host headphone preference from settings
@@ -649,6 +671,7 @@ system/stall.c * host the stall watchdog
 system/runlog.c * host the run's log file (last-run.log)
 system/crashlog.c * host the log file's lines and what a crash's handler needs
 system/symbols.c * host the executable's own symbol table, mapped
+system/sysinfo.c * host the names of the system, the graphics chip and its driver, for a bug report
 system/stateanchor.c * host save states: the anchor, the last safe point's state kept in memory (never in a state)
 system/statefile.c * host save state files
 system/stateharness.c * host save states: the headless harness's requests (XG_STATE_SAVE ...)
@@ -670,14 +693,17 @@ system/freecam.c fc host the free camera's view (the player's, not the game's)
 system/freecam.c fixedRooms host the XG_FREECAM_FIXED switch
 system/freecam.c limits host the XG_FREECAM_LIMITS switch
 system/freecam.c on host the XG_PRECISE_CAMERA switch
-system/freecam.c field host log state
+system/freecam.c field host roomBand's cached field number
+system/freecam.c heldFc host the field camera kept for a photo
+system/freecam.c heldLook host the first-person view kept for a photo
+system/freecam.c heldSw host the camera sweep kept for a photo
+system/freecam.c heldWc host the world map camera kept for a photo
 system/freecam.c look host the first-person view (the player's, not the game's), as fc
-system/freecam.c row host log state
+system/freecam.c row host roomBand's cached row for that field
 system/freecam.c sw host the XG_FREECAM_SWEEP tool's state
 system/freecam.c trace host the XG_FREECAM_TRACE switch
 system/freecam.c walls host the XG_FREECAM_WALLS switch
-system/freecam.c wc host the world map free camera's tilt and zoom (the player's view)
-system/freecam.c start host the XG_WORLDCAM test start
+system/freecam.c wc host the world map free camera's view and XG_WORLDCAM test start
 
 system/ps1time.c * derived the PS1 frame rate's stretch of work under way and its GPU deadline (restarted when the clock goes back: clockCheck), cost caches, the setting's cached value and the XG_PS1TIME_* logs
 gpu/gp0.c ps1timeGpu derived the PS1 time model's primitive counters (ps1time.c takes differences)

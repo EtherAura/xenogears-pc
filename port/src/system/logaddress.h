@@ -30,8 +30,9 @@ static inline int nameCharacter(char c) {
 /* text ("" for none; as much of it as fits) in place of the one before: host:port or [ipv6]:port as typed. */
 void logHiddenSet(LogHidden* hidden, const char* text);
 
-/* The address to leave out at in + i (n: all of in): its length, or 0. The hidden text, or its host alone as a
- * word of its own (hosts: 0 for lines where that word may be another), or a numeric address with its port.
+/* The address to leave out at in + i (n: all of in): its length, or 0. The hidden text or a numeric address
+ * with its port. With hosts set, also the host alone as a word and the first 100 bytes of a longer text or
+ * host as quoted by net.c. A crash's own lines use hosts = 0.
  * before: the character before it as the file has it, ' ' at a line's start. */
 size_t logAddressAt(const LogHidden* hidden, const char* in, size_t i, size_t n, char before, int hosts);
 

@@ -555,12 +555,125 @@ static void libcSeedRoundTrip(void) {
     free(save.out);
 }
 
+/* Verify xgStateOptionalIo across SAVE, VERIFY, LOAD and rewind chunk lists (both present and absent). */
+static void optionalBlobRoundTrip(void) {
+    static const uint8_t payload[] = {0x52, 0x43, 0x48, 0x56, 0x11, 0x22, 0x33, 0x44};
+    uint32_t marker = 0xCAFEBABEu, loadedMarker = 0;
+
+    /* 1. Absent optional chunk writes 0 extra bytes and loads cleanly as absent. */
+    XgState saveEmpty = {.mode = MODE_SAVE, .part = "libc"};
+    xgStateIo(&saveEmpty, "seed", &marker, sizeof marker);
+    saveEmpty.part = "achievements";
+    check(xgStateOptionalIo(&saveEmpty, "progress", NULL, 0, 4096, NULL, NULL) == 1 && !saveEmpty.failed,
+          "optional: SAVE with 0 bytes omits chunk");
+
+    XgState verifyEmpty = {.mode = MODE_VERIFY, .part = "libc"};
+    stateChunkBegin(&verifyEmpty.in, saveEmpty.out, saveEmpty.size);
+    xgStateIo(&verifyEmpty, "seed", &loadedMarker, sizeof loadedMarker);
+    verifyEmpty.part = "achievements";
+    size_t gotSize = 99;
+    check(xgStateOptionalIo(&verifyEmpty, "progress", NULL, 0, 4096, NULL, &gotSize) == 1 && !verifyEmpty.failed &&
+              gotSize == 0 && verifyEmpty.in.pos == saveEmpty.size,
+          "optional: VERIFY accepts older state with absent trailing chunk");
+
+    XgState loadEmpty = {.mode = MODE_LOAD, .part = "libc"};
+    stateChunkBegin(&loadEmpty.in, saveEmpty.out, saveEmpty.size);
+    xgStateIo(&loadEmpty, "seed", &loadedMarker, sizeof loadedMarker);
+    loadEmpty.part = "achievements";
+    uint8_t* loadedData = NULL;
+    gotSize = 99;
+    check(xgStateOptionalIo(&loadEmpty, "progress", NULL, 0, 4096, &loadedData, &gotSize) == 1 && !loadEmpty.failed &&
+              loadedMarker == marker && loadedData == NULL && gotSize == 0 && loadEmpty.in.pos == saveEmpty.size,
+          "optional: LOAD accepts older state with absent trailing chunk");
+    free(saveEmpty.out);
+
+    /* 2. Present optional chunk round-trips via body and via rewind chunk list. */
+    XgState saveFull = {.mode = MODE_SAVE, .part = "libc"};
+    xgStateIo(&saveFull, "seed", &marker, sizeof marker);
+    saveFull.part = "achievements";
+    check(xgStateOptionalIo(&saveFull, "progress", payload, sizeof payload, 4096, NULL, NULL) == 1 && !saveFull.failed,
+          "optional: SAVE with payload writes chunk");
+
+    XgState verifyFull = {.mode = MODE_VERIFY, .part = "libc"};
+    stateChunkBegin(&verifyFull.in, saveFull.out, saveFull.size);
+    xgStateIo(&verifyFull, "seed", &loadedMarker, sizeof loadedMarker);
+    verifyFull.part = "achievements";
+    gotSize = 0;
+    check(xgStateOptionalIo(&verifyFull, "progress", NULL, 0, 4096, NULL, &gotSize) == 1 && !verifyFull.failed &&
+              gotSize == sizeof payload && verifyFull.in.pos == saveFull.size,
+          "optional: VERIFY reads present chunk size");
+
+    /* Oversized optional chunk is refused cleanly. */
+    XgState verifyTooBig = {.mode = MODE_VERIFY, .part = "libc"};
+    stateChunkBegin(&verifyTooBig.in, saveFull.out, saveFull.size);
+    xgStateIo(&verifyTooBig, "seed", &loadedMarker, sizeof loadedMarker);
+    verifyTooBig.part = "achievements";
+    check(xgStateOptionalIo(&verifyTooBig, "progress", NULL, 0, 4, NULL, &gotSize) == 0 && verifyTooBig.failed,
+          "optional: VERIFY rejects chunk larger than maxSize");
+
+    XgState loadFull = {.mode = MODE_LOAD, .part = "libc"};
+    stateChunkBegin(&loadFull.in, saveFull.out, saveFull.size);
+    loadedMarker = 0;
+    xgStateIo(&loadFull, "seed", &loadedMarker, sizeof loadedMarker);
+    loadFull.part = "achievements";
+    loadedData = NULL;
+    gotSize = 0;
+    check(xgStateOptionalIo(&loadFull, "progress", NULL, 0, 4096, &loadedData, &gotSize) == 1 && !loadFull.failed &&
+              loadedMarker == marker && loadedData != NULL && gotSize == sizeof payload &&
+              memcmp(loadedData, payload, sizeof payload) == 0 && loadFull.in.pos == saveFull.size,
+          "optional: LOAD restores present chunk bytes");
+    free(loadedData);
+    free(saveFull.out);
+
+    /* 3. Rewind chunk-list mode (MODE_LIST -> VERIFY/LOAD with chunks != NULL). */
+    XgState list = {.mode = MODE_LIST, .part = "libc"};
+    xgStateIo(&list, "seed", &marker, sizeof marker);
+    list.part = "achievements";
+    check(xgStateOptionalIo(&list, "progress", payload, sizeof payload, 4096, NULL, NULL) == 1 && !list.failed &&
+              list.listCount == 2,
+          "optional: LIST appends optional chunk");
+    StateChunkRef refs[2];
+    for (int i = 0; i < 2; i++) {
+        refs[i].tag = (const char*)list.out + list.list[i].tagOff;
+        refs[i].tagLen = list.list[i].tagLen;
+        refs[i].data = list.list[i].data != NULL ? list.list[i].data : list.out + list.list[i].dataOff;
+        refs[i].size = list.list[i].size;
+        refs[i].late = 0;
+        refs[i].stable = 1;
+    }
+    XgState loadList = {.mode = MODE_LOAD, .chunks = refs, .chunkCount = 2, .part = "libc"};
+    loadedMarker = 0;
+    xgStateIo(&loadList, "seed", &loadedMarker, sizeof loadedMarker);
+    loadList.part = "achievements";
+    loadedData = NULL;
+    gotSize = 0;
+    check(xgStateOptionalIo(&loadList, "progress", NULL, 0, 4096, &loadedData, &gotSize) == 1 && !loadList.failed &&
+              loadedMarker == marker && loadedData != NULL && gotSize == sizeof payload &&
+              memcmp(loadedData, payload, sizeof payload) == 0 && loadList.chunk == 2,
+          "optional: chunk-list LOAD restores optional chunk");
+    free(loadedData);
+
+    /* Chunk-list LOAD with only 1 chunk (optional absent) also succeeds cleanly. */
+    XgState loadShort = {.mode = MODE_LOAD, .chunks = refs, .chunkCount = 1, .part = "libc"};
+    loadedMarker = 0;
+    xgStateIo(&loadShort, "seed", &loadedMarker, sizeof loadedMarker);
+    loadShort.part = "achievements";
+    loadedData = NULL;
+    gotSize = 99;
+    check(xgStateOptionalIo(&loadShort, "progress", NULL, 0, 4096, &loadedData, &gotSize) == 1 && !loadShort.failed &&
+              loadedMarker == marker && loadedData == NULL && gotSize == 0 && loadShort.chunk == 1,
+          "optional: chunk-list LOAD accepts absent optional chunk");
+    free(list.out);
+    free(list.list);
+}
+
 int main(void) {
     chunks();
     savedLength();
     wrongLengthSize();
     savedStackBounds();
     libcSeedRoundTrip();
+    optionalBlobRoundTrip();
     backReferences();
     distanceEightTail();
     pinnedStream();

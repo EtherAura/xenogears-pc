@@ -99,6 +99,41 @@ class Tree(unittest.TestCase):
         self.assertEqual(status, 1, out)
         self.assertIn("1 untranslated", out)
 
+    def test_place_words_in_menu(self):
+        # A menu string using "above" or "below" about a place fails check even when translated.
+        bad = "See the setting below."
+        (self.root / "port/src/ui/place.cpp").write_text(f'void p() {{ hint("{bad}"); }}\n', encoding="utf-8")
+        entries = {m: "x " + m for m in IN_SOURCES + [bad]}
+        status, out = self.check(catalog(entries))
+        self.assertEqual(status, 1, out)
+        self.assertIn("place word ('above'/'below') in menu text: 'See the setting below.'", out)
+        self.assertIn("1 menu strings use 'above' or 'below'", out)
+
+        # Numeric "above <N>x" scales pass without being in PLACE_WORD_ALLOW.
+        numeric = "Available above 1x Resolution (and above 2x)."
+        (self.root / "port/src/ui/place.cpp").write_text(f'void p() {{ hint("{numeric}"); }}\n', encoding="utf-8")
+        entries = {m: "x " + m for m in IN_SOURCES + [numeric]}
+        status, out = self.check(catalog(entries))
+        self.assertEqual(status, 0, out)
+
+        # Having "above 1x" does not excuse another "above" or "below" in the same string.
+        mixed = "Available above 1x; pick it below."
+        (self.root / "port/src/ui/place.cpp").write_text(f'void p() {{ hint("{mixed}"); }}\n', encoding="utf-8")
+        entries = {m: "x " + m for m in IN_SOURCES + [mixed]}
+        status, out = self.check(catalog(entries))
+        self.assertEqual(status, 1, out)
+        self.assertIn(mixed, out)
+
+        # Fixed-layout extras viewers (port/src/extras/) are outside the settings menu check.
+        (self.root / "port/src/ui/place.cpp").unlink()
+        (self.root / "port/src/extras").mkdir(parents=True, exist_ok=True)
+        (self.root / "port/src/extras/view.cpp").write_text(
+            '#include "ui/l10n.h"\nvoid v() { status("Choose one below."); }\n', encoding="utf-8"
+        )
+        entries = {m: "x " + m for m in IN_SOURCES + ["Choose one below."]}
+        status, out = self.check(catalog(entries))
+        self.assertEqual(status, 0, out)
+
     def test_layout_refused_by_check(self):
         # check compares each catalog with its committed copy (stubbed here): a reorder is an error.
         base = catalog({m: "x " + m for m in IN_SOURCES})
@@ -597,6 +632,12 @@ class ThisTree(unittest.TestCase):
         for want in ("port/src/ui/*.cpp", "port/src/extras/*.cpp", "port/src/extras/*.h", "port/src/gpu/*.c"):
             self.assertIn(want, patterns)
         self.assertFalse([p for p in patterns if "/test/" in p or p.startswith("port/src/test/")])
+
+    def test_no_place_words_in_menu(self):
+        found = l10n.extract()
+        self.assertEqual(l10n.place_word_problems(found), [])
+        texts = {k.split(l10n.CONTEXT_END, 1)[-1] for k in found}
+        self.assertEqual(sorted(l10n.PLACE_WORD_ALLOW - texts), [])
 
 
 if __name__ == "__main__":

@@ -97,6 +97,23 @@ void pcGameplaySetAutoRun(int enabled) {
     settingsSave();
 }
 
+int pcGameplayPartyChangeAnywhereSetting(void) {
+    return settingsBool("party_change_anywhere", 0);
+}
+
+int pcGameplayPartyChangeAnywhere(void) {
+    return pcGameplayPartyChangeAnywhereSetting() && !(netplayActive != NULL && netplayActive());
+}
+
+void pcGameplaySetPartyChangeAnywhere(int enabled) {
+    settingsDescribe("party_change_anywhere",
+                     "party_change_anywhere=1 (experimental). Hold L2 alone for half a second on foot to open "
+                     "Party Change. Some rooms or story moments with a fixed party may not be recognised yet. "
+                     "Default 0, always off online.");
+    settingsSetInt("party_change_anywhere", enabled != 0);
+    settingsSave();
+}
+
 int pcGameplayDeusCameraFix(void) {
     return settingsBool("deus_camera_fix", 1);
 }
@@ -183,8 +200,16 @@ void pcGameplayRandomBattle(int config) {
  * but keeps the class of the battle it repeats. */
 static int retryKeepsClass;
 
+/* Optional hooks for memory translation and achievements across battle retry
+ * (weak: standalone gameplay tests link this file without them). */
+extern void retailMemForget(void) __attribute__((weak));
+extern void achievementsBattleCheckpoint(int enabled) __attribute__((weak));
+extern void achievementsBattleRetry(void) __attribute__((weak));
+
 void pcGameplayBattleRetryClass(void) {
     retryKeepsClass = 1;
+    if (retailMemForget != NULL) retailMemForget();
+    if (achievementsBattleRetry != NULL) achievementsBattleRetry();
 }
 
 static void enemyScriptForget(void);
@@ -202,6 +227,7 @@ void pcGameplayBattleStart(int config, int chained) {
         pendingRandomConfig = -1;
         return;
     }
+    if (achievementsBattleCheckpoint != NULL) achievementsBattleCheckpoint(pcGameplayBattleRetry() != 0);
     battleClass = !chained && pendingRandomConfig >= 0 && config == pendingRandomConfig ? GAMEPLAY_BATTLE_RANDOM
                                                                                          : GAMEPLAY_BATTLE_SCRIPTED;
     pendingRandomConfig = -1;
@@ -700,8 +726,8 @@ void gameplayStateIo(XgState* s) {
  * ENGINE_PLAN.md). field60 (XG_FIELD60 for one run) runs a field's logic every
  * vblank instead of every second one, with movement, sprite animation and the
  * camera at their authored speed and scripts, dialogue, RNG and effects at
- * their authored cadence; fields on the slower 3- and 4-vblank schedules keep
- * theirs. On by default in the Enhanced engine; the Original never asks. */
+ * their authored cadence; fields on the slower 3- and 4-vblank schedules go by
+ * field60slow. On by default in the Enhanced engine; the Original never asks. */
 static int field60Checked, field60On;
 static void field60Read(void) {
     if (!field60Checked) {

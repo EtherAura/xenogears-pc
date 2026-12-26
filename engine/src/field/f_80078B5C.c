@@ -604,12 +604,14 @@ void openFieldMenu(void) {
     s32 i;
     void* mechaState = NULL;
     u32 sfxLoops = 0;
+    int freePlayPartyChange;
 
     if (PC_SAFE_MODE(pcResumeAt()) == PC_SAFE_MODE(PC_SAFE_FIELD) && pcResumeMenu()) {
         goto menuResume;
     }
     walkMeshCopy = NULL;
     if (g_menuIdToOpen == 0x80 && g_menuDisabled != 0) {
+        pcFieldPartyChangeReturn();
         return;
     }
     PC_ONLY(pcTransitionMenu((g_menuIdToOpen & 0x7F) == 0)); /* Speedup transitions: the main menu's way in */
@@ -729,6 +731,7 @@ void openFieldMenu(void) {
         }
         pcMenuHost(PC_SAFE_MODE(PC_SAFE_FIELD));
         enterMenu();
+        freePlayPartyChange = pcFieldPartyChangeReturn();
         pcMenuHost(-1);
         pcFieldWideMenu(0);
         pcWideSetMode(wideKind);
@@ -837,7 +840,9 @@ void openFieldMenu(void) {
     SetGeomOffset(0xA0, 0x70);
     SetGeomScreen(sceneSCRZ);
     allocatePartyCharacterBuffers();
-    if (g_menuIdToOpen == 1) {
+    if (freePlayPartyChange && pcFieldPartyChangeSwap()) {
+        flushFrame();
+    } else if (g_menuIdToOpen == 1 && !freePlayPartyChange) {
         asyncPartyCharacterLoadingTable[0] = asyncPartyCharacterLoadingTable[1] = asyncPartyCharacterLoadingTable[2] = 0xFF;
         fieldRequestedGears = 0;
         typeOfPlayableCharacterLoaded = 0;
@@ -856,13 +861,17 @@ void openFieldMenu(void) {
                 freeHeap(buf);
             }
         }
-        runMenuReturnScript();
+        /* Free play resumes the same actors without running director script 3. */
+        if (!freePlayPartyChange) {
+            runMenuReturnScript();
+        }
         flushFrame();
     }
     /* The menu's sounds cut the field's looping ones on their channel;
      * start them again unless the menu leaves the field (a loaded game, the
-     * load menu's new game, the party menu's field change). */
-    if (sfxLoops != 0 && menuReturnState0 != 2 && (g_menuIdToOpen & 0x7F) != 1 && (g_menuIdToOpen & 0x7F) != 2) {
+     * load menu's new game, a scripted party menu's field change). */
+    if (sfxLoops != 0 && menuReturnState0 != 2 && ((g_menuIdToOpen & 0x7F) != 1 || freePlayPartyChange) &&
+        (g_menuIdToOpen & 0x7F) != 2) {
         pcFieldSfxRestore(sfxLoops);
     }
     g_menuIdToOpen = 0xFF;

@@ -222,20 +222,22 @@ static int rosterLobbyRun(void* unused) {
     session.silentNs = 5000000000ull;
 
     const char* failure = NULL;
-    NetAddr address;
     int connected = 0, agreed = 0;
     if (!npOpen(&session, start.host ? start.port : 0)) {
         failure = session.why;
     } else {
         const uint64_t wait = 300000000000ull;
-        if (!start.host) {
+        if (start.host) {
+            connected = npHost(&session, wait);
+        } else {
+            NetAddr hosts[NET_ADDR_MAX];
             uint8_t packet[ARENA_ROSTER_PACKET];
             int bytes = pcArenaRosterPack(start.roster, start.mixedRoster ? &start.record : NULL, NULL, packet);
             npSetParty(&session, packet, bytes);
+            int count = netResolveHostPortAll(start.address, hosts);
+            if (count) connected = npJoinAny(&session, hosts, count, wait);
+            else failure = netError();
         }
-        if (start.host) connected = npHost(&session, wait);
-        else if (netResolveHostPort(start.address, &address)) connected = npJoin(&session, &address, wait);
-        else failure = netError();
         if (connected && session.terms.mode == NP_MODE_ROSTER) {
             agreed = reviewFinalRoster(&session);
             if (agreed) {

@@ -1076,6 +1076,44 @@ static void dump(const char* path, uint64_t bias) {
     stateSchemaFree(s);
 }
 
+static void scrubBufferChecks(void) {
+    static const char json[] =
+        "{\"types\":{"
+        " \"1\":{\"k\":\"int\",\"size\":4,\"name\":\"u32\"},"
+        " \"2\":{\"k\":\"scratch\",\"size\":8,\"name\":\"scratch64\"},"
+        " \"3\":{\"k\":\"arr\",\"of\":\"2\",\"n\":4,\"size\":32},"
+        " \"4\":{\"k\":\"struct\",\"size\":40,\"name\":\"Thread\",\"fields\":["
+        "   {\"name\":\"sp\",\"off\":0,\"type\":\"1\"},"
+        "   {\"name\":\"stack\",\"off\":4,\"type\":\"3\"},"
+        "   {\"name\":\"flag\",\"off\":36,\"type\":\"1\"}]},"
+        " \"5\":{\"k\":\"arr\",\"of\":\"4\",\"n\":2,\"size\":80}},"
+        " \"sections\":{\"battling.bss\":[4096,4184]},"
+        " \"variables\":["
+        "   {\"name\":\"keep\",\"addr\":4096,\"size\":4,\"module\":\"battling\",\"section\":\"bss\",\"tid\":\"1\"},"
+        "   {\"name\":\"pcThreads\",\"addr\":4100,\"size\":80,\"module\":\"battling\",\"section\":\"bss\",\"tid\":\"5\"}]}";
+    char err[200];
+    StateSchema* s = stateSchemaParse(json, sizeof json - 1, err, sizeof err);
+    check(s != NULL, "scrub schema parses");
+    if (!s) return;
+    uint8_t buf[88];
+    memset(buf, 0xA5, sizeof buf);
+    stateSchemaScrubBuffer(s, 4096, 4184, buf, sizeof buf);
+    /* keep [0..3], thread 0 sp [4..7], thread 0 flag [40..43], thread 1 sp [44..47], thread 1 flag [80..83] stay 0xA5;
+     * both thread stacks [8..39] and [48..79] are zeroed. */
+    int keptOk = 1, zeroOk = 1;
+    for (size_t i = 0; i < sizeof buf; i++) {
+        int isStack = (i >= 8 && i < 40) || (i >= 48 && i < 80);
+        if (isStack) {
+            if (buf[i] != 0) zeroOk = 0;
+        } else {
+            if (buf[i] != 0xA5) keptOk = 0;
+        }
+    }
+    check(zeroOk, "stateSchemaScrubBuffer zeroes nested ST_SCRATCH arrays");
+    check(keptOk, "stateSchemaScrubBuffer preserves non-scratch fields");
+    stateSchemaFree(s);
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         dump(argv[1], argc > 2 ? strtoull(argv[2], NULL, 16) : 0);
@@ -1095,6 +1133,7 @@ int main(int argc, char** argv) {
     missingWordChecks();
     hardeningChecks();
     readOnlyRecordChecks();
+    scrubBufferChecks();
     if (failures == 0) {
         printf("stateschematest: all checks passed\n");
     }

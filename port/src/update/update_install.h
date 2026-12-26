@@ -53,7 +53,7 @@
  * another copy holds the lock, an install fails with a reason to retry and
  * cleanup skips live work, both without waiting. A crash drops the lock.
  *
- * Steps 1-3 run on a thread of their own, F1 > System > Updates showing their
+ * Steps 1-3 run on a thread of their own, F1 > System > Engine and updates showing their
  * progress; the player can cancel them, and nothing installed has changed
  * before step 4. update/files.txt in the pref folder lists the files of steps
  * 3-5 with the copy's folder, so a start after a crash finishes or undoes
@@ -142,7 +142,7 @@ void updateInstallCleanup(void);
 int updateInstallAllowed(char* why, size_t whySize);
 /* Why Android did not install the update, in the player's words. */
 typedef struct {
-    const char* notice; /* the corner note's message (presentNotice), translated there */
+    const char* notice; /* the corner note's message (presentNoticeInTurn), translated there */
     const char* detail; /* its %s, in English ("" when it has none); may point into said */
     char why[sizeof(((UpdateInstallStatus*)0)->why)]; /* the status's why, which the menu shows */
 } UpdateInstallRefusal;

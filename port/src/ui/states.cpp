@@ -2,7 +2,7 @@
 // xg-dv76): the ten slots as a grid of their pictures, each chosen to load it,
 // save to it or delete it; a save to the next free slot; the undo of the last
 // load and of the last save over a slot; the gamepad's buttons; and rewind's
-// settings: the Save states group and its Advanced group (options.h rows).
+// settings: the Save states group and the Rewind group (options.h rows).
 
 #include <math.h>
 #include <stdio.h>
@@ -23,12 +23,31 @@
 #include "state_slot_actions.h"
 
 extern "C" {
+#include "system/engine.h"
+#include "system/pad.h"
 #include "system/rewind.h"
 #include "system/savestate.h"
 #include "system/statepad.h"
+#ifdef __ANDROID__
+#include "system/android.h"
+#endif
 }
 
 namespace menu {
+
+const char* statesDeviceKindName(uint32_t kind) {
+    static const char* const names[STATE_DEVICE_COUNT] = {
+        N_("another device"),
+        N_("Android phone"),
+        N_("Android tablet"),
+        N_("Android TV"),
+        N_("Windows PC"),
+        N_("Linux PC"),
+        N_("Steam Deck"),
+        N_("FreeBSD PC"),
+    };
+    return tr(kind < STATE_DEVICE_COUNT ? names[kind] : names[STATE_DEVICE_OTHER]);
+}
 
 namespace {
 
@@ -55,8 +74,170 @@ struct {
     bool actions = false; // the chosen slot's box (Load, Save, Delete) is to open
     int cursor = 0;       // the slot the cursor or the mouse is on (its details are the description)
     int focus = 0;        // frames left in which the cursor is put on the selected slot (the page just opened)
-    char message[200] = "";
+    char message[256] = "";
+    bool messageError = false;
+    StateDeviceEntry devices[STATE_DEVICES_MAX]{};
+    int deviceCount = 0;
+    int devicesCorrupt = 0;
+    bool devicesLoaded = false;
 } S;
+
+struct {
+    bool focusWindow = false;
+    bool focusFirst = false;
+    uint64_t openedMs = 0;
+    bool keyConfirmQuiet = false;
+    bool thumbUploaded = false;
+    int thumbW = 0;
+    int thumbH = 0;
+    ImTextureData* thumbTex = nullptr;
+} statesPromptUi;
+
+#ifndef __ANDROID__
+struct {
+    SDL_Mutex* lock = nullptr;
+    bool open = false;
+    bool ready = false;
+    bool tooLong = false;
+    int slot = 0; // 0: import, 1..STATE_SLOTS: export
+    char path[1100] = "";
+} statesDialog;
+
+void SDLCALL statesDialogDone(void* userdata, const char* const* filelist, int filter) {
+    (void)filter;
+    int slot = (int)(intptr_t)userdata;
+    if (statesDialog.lock == nullptr) return;
+    SDL_LockMutex(statesDialog.lock);
+    statesDialog.open = false;
+    if (filelist != nullptr && filelist[0] != nullptr && filelist[0][0] != '\0') {
+        if (strlen(filelist[0]) >= sizeof statesDialog.path) {
+            statesDialog.path[0] = '\0';
+            statesDialog.tooLong = true;
+            statesDialog.slot = slot;
+            statesDialog.ready = true;
+        } else {
+            snprintf(statesDialog.path, sizeof statesDialog.path, "%s", filelist[0]);
+            statesDialog.tooLong = false;
+            statesDialog.slot = slot;
+            statesDialog.ready = true;
+        }
+    }
+    SDL_UnlockMutex(statesDialog.lock);
+}
+
+bool statesDialogBusy() {
+    if (statesDialog.lock == nullptr) return false;
+    SDL_LockMutex(statesDialog.lock);
+    bool open = statesDialog.open;
+    SDL_UnlockMutex(statesDialog.lock);
+    return open;
+}
+
+void statesOpenDesktopDialog(int slot, const char* suggested) {
+    if (statesDialog.lock == nullptr) statesDialog.lock = SDL_CreateMutex();
+    if (statesDialog.lock == nullptr) return;
+    SDL_LockMutex(statesDialog.lock);
+    if (statesDialog.open) {
+        SDL_UnlockMutex(statesDialog.lock);
+        return;
+    }
+    statesDialog.open = true;
+    statesDialog.ready = false;
+    statesDialog.tooLong = false;
+    statesDialog.path[0] = '\0';
+    SDL_UnlockMutex(statesDialog.lock);
+    static const SDL_DialogFileFilter filter[1] = {{"Save state", "xgs"}};
+    if (slot > 0) {
+        SDL_ShowSaveFileDialog(statesDialogDone, (void*)(intptr_t)slot, window(), filter, 1, suggested);
+    } else {
+        SDL_ShowOpenFileDialog(statesDialogDone, (void*)(intptr_t)0, window(), filter, 1, nullptr, false);
+    }
+}
+#endif
+
+std::string statesFormatPlace(const char* safePlace) {
+    if (safePlace == nullptr || safePlace[0] == '\0') return tr("Unknown");
+    if (strncmp(safePlace, "Field ", 6) == 0) {
+        char buf[64];
+        snprintf(buf, sizeof buf, tr("Field %s"), safePlace + 6);
+        return buf;
+    }
+    return tr(safePlace);
+}
+
+void statesUploadPromptThumb(const StatePrompt& prompt) {
+    statesPromptUi.thumbW = 0;
+    statesPromptUi.thumbH = 0;
+    if (prompt.thumb == nullptr || prompt.thumbW <= 0 || prompt.thumbH <= 0 ||
+        prompt.thumbW > STATE_THUMB_W || prompt.thumbH > STATE_THUMB_H) {
+        return;
+    }
+    bool created = statesPromptUi.thumbTex == nullptr;
+    if (created) {
+        statesPromptUi.thumbTex = IM_NEW(ImTextureData)();
+        statesPromptUi.thumbTex->Create(ImTextureFormat_RGBA32, STATE_THUMB_W, STATE_THUMB_H);
+    }
+    unsigned char* px = (unsigned char*)statesPromptUi.thumbTex->GetPixels();
+    memset(px, 0, (size_t)STATE_THUMB_W * (size_t)STATE_THUMB_H * 4u);
+    for (int y = 0; y < prompt.thumbH; y++) {
+        for (int x = 0; x < prompt.thumbW; x++) {
+            const unsigned char* src = prompt.thumb + ((size_t)y * (size_t)prompt.thumbW + (size_t)x) * 3u;
+            unsigned char* dst = px + ((size_t)y * (size_t)STATE_THUMB_W + (size_t)x) * 4u;
+            dst[0] = src[0];
+            dst[1] = src[1];
+            dst[2] = src[2];
+            dst[3] = 255;
+        }
+    }
+    if (created) {
+        statesPromptUi.thumbTex->SetStatus(ImTextureStatus_WantCreate);
+        ImGui::RegisterUserTexture(statesPromptUi.thumbTex);
+    } else if (statesPromptUi.thumbTex->Status == ImTextureStatus_OK) {
+        ImTextureRect all = {0, 0, (unsigned short)STATE_THUMB_W, (unsigned short)STATE_THUMB_H};
+        statesPromptUi.thumbTex->Updates.push_back(all);
+        statesPromptUi.thumbTex->UpdateRect = all;
+        statesPromptUi.thumbTex->SetStatus(ImTextureStatus_WantUpdates);
+    }
+    statesPromptUi.thumbW = prompt.thumbW;
+    statesPromptUi.thumbH = prompt.thumbH;
+}
+
+void statesLoadDevices() {
+    S.deviceCount = 0;
+    S.devicesCorrupt = 0;
+    stateDevicesLoad(S.devices, STATE_DEVICES_MAX, &S.deviceCount, &S.devicesCorrupt);
+    S.devicesLoaded = true;
+}
+
+void statesStartExport(int slot, int androidAction) {
+    char suggested[128];
+    stateSuggestedFilename(&S.slot[slot].info, suggested, sizeof suggested);
+#ifdef __ANDROID__
+    char dir[1024];
+    if (!androidShareCacheDir(dir, sizeof dir)) {
+        snprintf(S.message, sizeof S.message, "%s", tr("Could not prepare a file for sharing."));
+        S.messageError = true;
+        return;
+    }
+    char staged[1100];
+    snprintf(staged, sizeof staged, "%s/slot%d-%llu.xgs", dir, slot, (unsigned long long)SDL_GetTicks());
+    if (!stateSlotExportStart(slot, staged, androidAction, suggested)) {
+        snprintf(S.message, sizeof S.message, "%s", tr("Another share is already in progress."));
+        S.messageError = true;
+    }
+#else
+    (void)androidAction;
+    statesOpenDesktopDialog(slot, suggested);
+#endif
+}
+
+void statesStartImport() {
+#ifdef __ANDROID__
+    androidImportState();
+#else
+    statesOpenDesktopDialog(0, nullptr);
+#endif
+}
 
 // The slot's picture as a texture of the menu's (ImGui's own Vulkan backend
 // uploads it), made once and updated in place.
@@ -106,6 +287,75 @@ void readSlots() {
     S.replacedSlot = stateReplacedSlot();
     S.serial = S.listedSerial = stateSerial();
     S.listed = STATE_SLOTS + 1;
+    S.devicesLoaded = false;
+}
+
+void statesPollSharing() {
+    char exportMsg[256] = "";
+    int exportErr = 0;
+    bool busy = stateSlotExportStatus(exportMsg, sizeof exportMsg, &exportErr) != 0;
+    if (!busy && exportMsg[0] != '\0') {
+        snprintf(S.message, sizeof S.message, "%s", tr(exportMsg));
+        S.messageError = exportErr != 0;
+        stateSlotExportClear();
+    }
+#ifdef __ANDROID__
+    char staged[1100] = "", msg[256] = "";
+    int got = androidStateImportTake(staged, sizeof staged, msg, sizeof msg);
+    if (got == 1 && staged[0] != '\0') {
+        int outSlot = 0;
+        char why[256] = "";
+        int ok = stateSlotImport(staged, 0, &outSlot, why, sizeof why);
+        SDL_RemovePath(staged);
+        if (ok) {
+            snprintf(S.message, sizeof S.message, tr("Save state brought into slot %d."), outSlot);
+            S.messageError = false;
+            readSlots();
+        } else {
+            snprintf(S.message, sizeof S.message, "%s", tr(why));
+            S.messageError = true;
+        }
+    } else if (got < 0 && msg[0] != '\0') {
+        snprintf(S.message, sizeof S.message, "%s", tr(msg));
+        S.messageError = true;
+    }
+#else
+    if (statesDialog.lock != nullptr) {
+        char path[1100] = "";
+        int slot = -1;
+        bool tooLong = false;
+        SDL_LockMutex(statesDialog.lock);
+        if (statesDialog.ready) {
+            snprintf(path, sizeof path, "%s", statesDialog.path);
+            slot = statesDialog.slot;
+            tooLong = statesDialog.tooLong;
+            statesDialog.ready = false;
+            statesDialog.tooLong = false;
+            statesDialog.path[0] = '\0';
+        }
+        SDL_UnlockMutex(statesDialog.lock);
+        if (tooLong) {
+            snprintf(S.message, sizeof S.message, "%s", tr("The file's path is too long"));
+            S.messageError = true;
+        } else if (slot > 0 && path[0] != '\0') {
+            if (!stateSlotExportStart(slot, path, 0, nullptr)) {
+                snprintf(S.message, sizeof S.message, "%s", tr("Another share is already in progress."));
+                S.messageError = true;
+            }
+        } else if (slot == 0 && path[0] != '\0') {
+            int outSlot = 0;
+            char why[256] = "";
+            if (stateSlotImport(path, 0, &outSlot, why, sizeof why)) {
+                snprintf(S.message, sizeof S.message, tr("Save state brought into slot %d."), outSlot);
+                S.messageError = false;
+                readSlots();
+            } else {
+                snprintf(S.message, sizeof S.message, "%s", tr(why));
+                S.messageError = true;
+            }
+        }
+    }
+#endif
 }
 
 bool filled(int i) {
@@ -124,10 +374,10 @@ int newestSlot() {
 void picture(const Slot& s, float w, float h) {
     ImVec2 at = ImGui::GetCursorScreenPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (s.known && s.tex != nullptr && s.info.exists) {
+    if (s.known && s.tex != nullptr && s.info.exists && s.info.signStatus != STATE_SIGN_INVALID) {
         ImTextureRef ref;
         ref._TexData = s.tex;
-        ImU32 tint = s.info.usable ? IM_COL32_WHITE : IM_COL32(110, 110, 110, 255);
+        ImU32 tint = (s.info.usable || s.info.canSwitchEngine) ? IM_COL32_WHITE : IM_COL32(110, 110, 110, 255);
         dl->AddImage(ref, at, ImVec2(at.x + w, at.y + h), ImVec2(0, 0), ImVec2(1, 1), tint);
     } else {
         dl->AddRectFilled(at, ImVec2(at.x + w, at.y + h), IM_COL32(0, 0, 0, 96));
@@ -144,17 +394,45 @@ std::string details(int i, bool newest) {
     if (!filled(i)) {
         return out + ": " + tr("Empty");
     }
+    const bool trusted = s.info.ownMac != 0 || s.info.deviceAccepted != 0;
     char date[32];
     stateDateText(s.info.savedAt, date, sizeof date);
     out += std::string(": ") + date;
     if (newest) out += std::string(" (") + tr("Newest") + ")";
-    snprintf(line, sizeof line, tr("Disc %d  %s"), s.info.disc, s.info.label);
+    std::string placeStr = (trusted && s.info.label[0] != '\0') ? std::string(s.info.label)
+                                                                : statesFormatPlace(s.info.safePlace);
+    snprintf(line, sizeof line, tr("Disc %d  %s"), s.info.disc, placeStr.c_str());
     out += std::string("\n") + line;
     uint32_t t = s.info.playTime;
-    snprintf(line, sizeof line, tr("Play time %u:%02u:%02u"), t / 3600, t / 60 % 60, t % 60);
+    if (t < 36000000u) {
+        snprintf(line, sizeof line, tr("Play time %u:%02u:%02u"), t / 3600, t / 60 % 60, t % 60);
+    } else {
+        snprintf(line, sizeof line, "%s", tr("Play time unknown"));
+    }
     out += std::string("\n") + line;
-    // Label older build-only saves and identify the version that wrote a convertible save.
-    if (s.info.otherBuild && s.info.appVersion[0] != '\0') {
+    if (!s.info.ownMac) {
+        if (s.info.signStatus == STATE_SIGN_VALID) {
+            const char* kind = statesDeviceKindName(s.info.deviceKind);
+            if (s.info.deviceAccepted) {
+                if (s.info.appVersion[0] != '\0') {
+                    snprintf(line, sizeof line, tr("From an accepted device (reported as %s, version %s)"), kind,
+                             s.info.appVersion);
+                } else {
+                    snprintf(line, sizeof line, tr("From an accepted device (reported as %s, unknown version)"), kind);
+                }
+            } else {
+                if (s.info.appVersion[0] != '\0') {
+                    snprintf(line, sizeof line, tr("From another device (reported as %s, version %s)"), kind,
+                             s.info.appVersion);
+                } else {
+                    snprintf(line, sizeof line, tr("From another device (reported as %s, unknown version)"), kind);
+                }
+            }
+            out += std::string("\n") + line;
+        } else if (s.info.signStatus == STATE_SIGN_NONE) {
+            out += std::string("\n") + tr("From another device (unsigned)");
+        }
+    } else if (s.info.otherBuild && s.info.appVersion[0] != '\0') {
         snprintf(line, sizeof line, tr("Version %s's"), s.info.appVersion);
         out += std::string("  ") + line;
     } else if (s.info.otherBuild) {
@@ -169,8 +447,13 @@ std::string details(int i, bool newest) {
         snprintf(line, sizeof line, tr("Loads from %d s earlier"), s.info.earlier);
         out += std::string("  ") + line;
     }
-    if (!s.info.usable) {
-        snprintf(line, sizeof line, tr("Slot %d cannot be loaded: %s."), i, s.info.why);
+    if (s.info.canSwitchEngine) {
+        int targetEng = engineThis() == ENGINE_ORIGINAL ? ENGINE_ENHANCED : ENGINE_ORIGINAL;
+        snprintf(line, sizeof line, tr("Saved with the %s engine (loading asks to restart)."),
+                 tr(engineTitle(targetEng)));
+        out += std::string("\n") + line;
+    } else if (!s.info.usable) {
+        snprintf(line, sizeof line, tr("Slot %d cannot be loaded: %s."), i, tr(s.info.why));
         out += std::string("\n") + line;
     }
     return out;
@@ -198,10 +481,10 @@ bool slotCell(int i, bool selected, bool newest, float w, float h, StateSlotPrev
     }
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 end(at.x + w, at.y + h);
-    if (filled(i) && s.tex != nullptr) {
+    if (filled(i) && s.tex != nullptr && s.info.signStatus != STATE_SIGN_INVALID) {
         ImTextureRef ref;
         ref._TexData = s.tex;
-        ImU32 tint = s.info.usable ? IM_COL32_WHITE : IM_COL32(110, 110, 110, 255);
+        ImU32 tint = (s.info.usable || s.info.canSwitchEngine) ? IM_COL32_WHITE : IM_COL32(110, 110, 110, 255);
         dl->AddImage(ref, at, end, ImVec2(0, 0), ImVec2(1, 1), tint);
     } else {
         dl->AddRectFilled(at, end, IM_COL32(0, 0, 0, 96));
@@ -226,21 +509,19 @@ bool slotCell(int i, bool selected, bool newest, float w, float h, StateSlotPrev
     return pressed;
 }
 
-// Rewind (port/src/system/rewind.h): on or off (the Save states group), how
-// far back, how often, how much memory (its Advanced group, greyed while it
-// is off): the options table's rows, what rewind keeps now after the first.
-void rewindRow(const RewindStats& st) {
-    if (!opt::specRow("rewind")) return;
-    if (st.on) {
-        hint("Kept now: %.1f s in %.0f MB; a capture takes %.1f ms of the game's time (at worst %.1f).", st.kept,
-             (double)st.bytes / 1048576.0, st.captureMs, st.worstMs);
-    } else {
-        hint("Off: nothing is kept and the game runs as without it. On, each capture costs a few milliseconds.");
+// Rewind (port/src/system/rewind.h): on or off, and what it keeps now; then how
+// far back, how often, how much memory (greyed while it is off): the options
+// table's rows, a group of their own.
+void rewindRows(const RewindStats& st) {
+    opt::group(N_("Rewind"));
+    if (opt::specRow("rewind")) {
+        if (st.on) {
+            hint("Kept now: %.1f s in %.0f MB; a capture takes %.1f ms of the game's time (at worst %.1f).", st.kept,
+                 (double)st.bytes / 1048576.0, st.captureMs, st.worstMs);
+        } else {
+            hint("Off: nothing is kept and the game runs as without it. On, each capture costs a few milliseconds.");
+        }
     }
-}
-
-void rewindSettings(const RewindStats& st) {
-    opt::group("Advanced");
     opt::specRow("rewind_seconds", !st.on);
     opt::specRow("rewind_interval", !st.on);
     opt::specRow("rewind_budget", !st.on);
@@ -275,18 +556,309 @@ bool beginModal(const char* name) {
 
 } // namespace
 
+bool statesAnyConfirmKeyDown() {
+    if (ImGui::GetCurrentContext() != nullptr) {
+        if (padHeld("confirm") || padHeld("cross") || padHeld("circle")) return true;
+        if (ImGui::IsKeyDown(ImGuiKey_Enter) || ImGui::IsKeyDown(ImGuiKey_KeypadEnter) ||
+            ImGui::IsKeyDown(ImGuiKey_Space) || ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown)) {
+            return true;
+        }
+    }
+    int num = 0;
+    const bool* keys = SDL_GetKeyboardState(&num);
+    if (keys == nullptr || num <= 0) return false;
+    static const SDL_Scancode confirmKeys[] = {
+        SDL_SCANCODE_RETURN, SDL_SCANCODE_KP_ENTER, SDL_SCANCODE_SPACE,
+        SDL_SCANCODE_Z,      SDL_SCANCODE_X,        SDL_SCANCODE_C,
+    };
+    for (SDL_Scancode sc : confirmKeys) {
+        if ((int)sc < num && keys[sc]) return true;
+    }
+    for (int btn = 0; btn < PAD_BUTTONS; btn++) {
+        const char* bn = padButtonName(btn);
+        if (bn == nullptr || (strcmp(bn, "cross") != 0 && strcmp(bn, "circle") != 0)) continue;
+        for (int slot = 0; slot < PAD_KEYS; slot++) {
+            SDL_Scancode sc = padKey(btn, slot);
+            if (sc != SDL_SCANCODE_UNKNOWN && (int)sc < num && keys[sc]) return true;
+        }
+    }
+    return false;
+}
+
+ImVec2 statesModalButtonSize(float u) {
+#ifdef __ANDROID__
+    float dpScale = 1.0f;
+    if (window() != nullptr) {
+        float s = SDL_GetWindowDisplayScale(window());
+        if (s > 0.5f) dpScale = s;
+    }
+    return ImVec2(-FLT_MIN, fmaxf(44.0f * dpScale, 28.0f * u));
+#else
+    (void)u;
+    return ImVec2(0, 0);
+#endif
+}
+
+#ifdef XG_UI_SEARCH_TEST
+struct {
+    bool active = false;
+    StatePrompt prompt{};
+    int* decidedCount = nullptr;
+    int* decidedAccept = nullptr;
+    int* decidedAlways = nullptr;
+} searchTestPrompt;
+
+void searchTestSetStatePrompt(const StatePrompt* prompt, int* decidedCount, int* decidedAccept, int* decidedAlways) {
+    if (prompt != nullptr) {
+        searchTestPrompt.active = true;
+        searchTestPrompt.prompt = *prompt;
+        searchTestPrompt.decidedCount = decidedCount;
+        searchTestPrompt.decidedAccept = decidedAccept;
+        searchTestPrompt.decidedAlways = decidedAlways;
+    } else {
+        searchTestPrompt = {};
+    }
+}
+#endif
+
+void statePromptOpened() {
+    statesPromptUi.focusWindow = true;
+    statesPromptUi.focusFirst = true;
+    statesPromptUi.openedMs = SDL_GetTicks();
+    statesPromptUi.keyConfirmQuiet = statesAnyConfirmKeyDown();
+    statesPromptUi.thumbUploaded = false;
+    statesPromptUi.thumbW = 0;
+    statesPromptUi.thumbH = 0;
+}
+
+bool drawStatePrompt() {
+    StatePrompt prompt{};
+#ifdef XG_UI_SEARCH_TEST
+    auto decide = [&](int accept, int always) {
+        if (searchTestPrompt.active) {
+            if (searchTestPrompt.decidedCount != nullptr) (*searchTestPrompt.decidedCount)++;
+            if (searchTestPrompt.decidedAccept != nullptr) *searchTestPrompt.decidedAccept = accept;
+            if (searchTestPrompt.decidedAlways != nullptr) *searchTestPrompt.decidedAlways = always;
+            searchTestPrompt.active = false;
+            return;
+        }
+        if (XG_STATE_HAVE(statePromptDecide)) statePromptDecide(accept, always);
+    };
+    if (searchTestPrompt.active) {
+        prompt = searchTestPrompt.prompt;
+    } else
+#else
+    auto decide = [&](int accept, int always) {
+        if (XG_STATE_HAVE(statePromptDecide)) statePromptDecide(accept, always);
+    };
+#endif
+    if (!XG_STATE_HAVE(statePromptPending) || !statePromptPending(&prompt)) {
+        return true;
+    }
+    if (statesPromptUi.keyConfirmQuiet) {
+        statesPromptUi.keyConfirmQuiet = statesAnyConfirmKeyDown();
+    }
+    const bool debounce = (SDL_GetTicks() - statesPromptUi.openedMs) < 300ull || statesPromptUi.keyConfirmQuiet;
+    if (!statesPromptUi.thumbUploaded) {
+        statesUploadPromptThumb(prompt);
+        statesPromptUi.thumbUploaded = true;
+    }
+    if (statesPromptUi.focusWindow) {
+        ImGui::SetNextWindowFocus();
+        statesPromptUi.focusWindow = false;
+    }
+    float u = scale();
+    bool done = false;
+    nextModal();
+    ImGui::Begin("##state-prompt", nullptr,
+                 ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar |
+                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
+    modalStyleEnd();
+    skin::frameWindow(true);
+
+    const bool cancelPressed =
+        ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
+    const ImVec2 btnSize = statesModalButtonSize(u);
+
+    if (prompt.kind == STATE_PROMPT_DAMAGED) {
+        textLines("This save state is damaged or was changed after it was saved, and cannot be loaded.");
+        ImGui::Spacing();
+        if (ImGui::Button(tr("Back"), btnSize) || cancelPressed) {
+            sfx::play(sfx::BACK);
+            decide(0, 0);
+            done = true;
+        }
+        ImGui::SetItemDefaultFocus();
+        if (statesPromptUi.focusFirst) {
+            ImGui::SetKeyboardFocusHere(-1);
+            statesPromptUi.focusFirst = false;
+        }
+    } else if (prompt.kind == STATE_PROMPT_OTHER_ENGINE) {
+        char body[300];
+        const char* eng = tr(engineTitle(prompt.targetEngine));
+        snprintf(body, sizeof body,
+                 tr("This save state was made with the %s engine. Switch to the %s engine, restart, and load it?"), eng,
+                 eng);
+        textLines(body);
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Text, skin::textDimmed);
+        textLines("Restarting clears the undo state: Shift+F8 cannot undo this load.");
+        ImGui::PopStyleColor();
+        ImGui::Spacing();
+        if (ImGui::Button(tr("Cancel"), btnSize) || cancelPressed) {
+            sfx::play(sfx::BACK);
+            decide(0, 0);
+            done = true;
+        }
+        ImGui::SetItemDefaultFocus();
+        if (statesPromptUi.focusFirst) {
+            ImGui::SetKeyboardFocusHere(-1);
+            statesPromptUi.focusFirst = false;
+        }
+#ifdef __ANDROID__
+        ImGui::Dummy(ImVec2(0, 8 * u));
+#else
+        ImGui::SameLine();
+#endif
+        ImGui::BeginDisabled(debounce);
+        if (!done && ImGui::Button(tr("Restart and load"), btnSize)) {
+            sfx::play(sfx::CHOOSE);
+            decide(1, 0);
+            done = true;
+        }
+        ImGui::EndDisabled();
+    } else {
+        const bool isSigned = prompt.kind == STATE_PROMPT_SIGNED;
+        ImGui::PushStyleColor(ImGuiCol_Text, skin::textWarning);
+        textLines(isSigned ? "Save state from another device" : "Unsigned save state");
+        ImGui::PopStyleColor();
+        ImGui::Spacing();
+
+        // Thumbnail (<= 160x120) beside strictly numeric-derived place and play time.
+        float tw = 64 * u, th = 48 * u;
+        ImVec2 at = ImGui::GetCursorScreenPos();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        if (statesPromptUi.thumbTex != nullptr && statesPromptUi.thumbW > 0 && statesPromptUi.thumbH > 0) {
+            ImTextureRef ref;
+            ref._TexData = statesPromptUi.thumbTex;
+            ImVec2 uv1((float)statesPromptUi.thumbW / (float)STATE_THUMB_W,
+                       (float)statesPromptUi.thumbH / (float)STATE_THUMB_H);
+            dl->AddImage(ref, at, ImVec2(at.x + tw, at.y + th), ImVec2(0, 0), uv1, IM_COL32_WHITE);
+        } else {
+            dl->AddRectFilled(at, ImVec2(at.x + tw, at.y + th), IM_COL32(0, 0, 0, 96));
+        }
+        ImGui::Dummy(ImVec2(tw, th));
+        ImGui::SameLine(0, 8 * u);
+        ImGui::BeginGroup();
+        std::string placeStr = statesFormatPlace(prompt.safePlace);
+        char timeBuf[32];
+        if (prompt.playTime < 36000000u) {
+            snprintf(timeBuf, sizeof timeBuf, "%u:%02u:%02u", prompt.playTime / 3600u, (prompt.playTime / 60u) % 60u,
+                     prompt.playTime % 60u);
+        } else {
+            snprintf(timeBuf, sizeof timeBuf, "%s", tr("unknown"));
+        }
+        char meta[192];
+        snprintf(meta, sizeof meta, tr("%s - Play time %s"), placeStr.c_str(), timeBuf);
+        textLines(meta);
+        ImGui::EndGroup();
+        ImGui::Spacing();
+
+        char body[320];
+        if (isSigned) {
+            const char* kind = statesDeviceKindName(prompt.deviceKind);
+            if (prompt.appVersion[0] != '\0') {
+                snprintf(body, sizeof body,
+                         tr("This save state is from another device (reported as %s, version %s)."), kind,
+                         prompt.appVersion);
+            } else {
+                snprintf(body, sizeof body,
+                         tr("This save state is from another device (reported as %s, unknown version)."), kind);
+            }
+        } else {
+            snprintf(body, sizeof body, "%s",
+                     tr("This save state is from another device and is not signed (made by an older version or "
+                        "changed by hand)."));
+        }
+        textLines(body);
+        ImGui::PushStyleColor(ImGuiCol_Text, skin::textWarning);
+#ifdef __ANDROID__
+        textLines(isSigned
+                      ? "Load it only if it is yours or from someone you trust. A crafted save state can crash the "
+                        "game or harm your data."
+                      : "Load it only if you made it yourself or got it from someone you trust. A crafted save state "
+                        "can crash the game or harm your data.");
+#else
+        textLines(isSigned
+                      ? "Load it only if it is yours or from someone you trust. A crafted save state can crash the "
+                        "game or harm your computer."
+                      : "Load it only if you made it yourself or got it from someone you trust. A crafted save state "
+                        "can crash the game or harm your computer.");
+#endif
+        ImGui::PopStyleColor();
+        if (isSigned) {
+            ImGui::PushStyleColor(ImGuiCol_Text, skin::textDimmed);
+            textLines("You can remove accepted devices later in F1 > Save states > Accepted devices.");
+            ImGui::PopStyleColor();
+        }
+        ImGui::Spacing();
+
+        if (ImGui::Button(tr("Do not load"), btnSize) || cancelPressed) {
+            sfx::play(sfx::BACK);
+            decide(0, 0);
+            done = true;
+        }
+        ImGui::SetItemDefaultFocus();
+        if (statesPromptUi.focusFirst) {
+            ImGui::SetKeyboardFocusHere(-1);
+            statesPromptUi.focusFirst = false;
+        }
+#ifdef __ANDROID__
+        ImGui::Dummy(ImVec2(0, 8 * u));
+#else
+        ImGui::SameLine();
+#endif
+        ImGui::BeginDisabled(debounce);
+        if (!done && ImGui::Button(tr("Load once"), btnSize)) {
+            sfx::play(sfx::CHOOSE);
+            decide(1, 0);
+            done = true;
+        }
+        if (isSigned) {
+#ifdef __ANDROID__
+            ImGui::Dummy(ImVec2(0, 8 * u));
+#else
+            ImGui::SameLine();
+#endif
+            if (!done && ImGui::Button(tr("Always accept this device"), btnSize)) {
+                sfx::play(sfx::CHOOSE);
+                decide(1, 1);
+                done = true;
+            }
+        }
+        ImGui::EndDisabled();
+    }
+
+    ImGui::End();
+    return done;
+}
+
 void statesOpened() {
     S.ask = StateDeletePrompt::None;
     S.askSlot = 0;
     S.actions = false;
     S.message[0] = '\0';
+    S.messageError = false;
     S.serial = -1; // the slots are read again: ImGui's frame count may not have moved since the menu closed
     S.listed = 1;
+    S.devicesLoaded = false;
     // ImGui keeps a popup open while the menu is closed; not drawn over the commands, it would block them.
+    // (The question before the setup too: sections.cpp setupAgainRow.)
     const auto& popups = GImGui->OpenPopupStack;
     for (int i = 0; i < popups.Size; i++) {
         const ImGuiWindow* box = popups[i].Window;
-        if (box != nullptr && (strcmp(box->Name, "##stateslot") == 0 || strcmp(box->Name, "##stateask") == 0)) {
+        if (box != nullptr && (strcmp(box->Name, "##stateslot") == 0 || strcmp(box->Name, "##stateask") == 0 ||
+                               strcmp(box->Name, "##setup-question") == 0)) {
             ImGui::ClosePopupToLevel(i, true);
             break;
         }
@@ -320,7 +892,15 @@ bool statesPreview(std::vector<PreviewLine>& lines) {
     for (int i : newest) {
         char slot[32];
         snprintf(slot, sizeof slot, tr("Slot %d"), i);
-        lines.push_back({slot, none ? tr("Empty") : S.slot[i].info.label});
+        if (none) {
+            lines.push_back({slot, tr("Empty")});
+        } else {
+            const Slot& s = S.slot[i];
+            const bool trusted = s.info.ownMac != 0 || s.info.deviceAccepted != 0;
+            std::string shown = (trusted && s.info.label[0] != '\0') ? std::string(s.info.label)
+                                                                     : statesFormatPlace(s.info.safePlace);
+            lines.push_back({slot, shown});
+        }
     }
     return true;
 }
@@ -337,20 +917,37 @@ void statesSection() {
         return;
     }
     int frame = ImGui::GetFrameCount();
-    if (!opt::previewing() && (frame != S.lastFrame + 1 || S.serial != stateSerial())) {
-        readSlots(); // opened again, or a state was written meanwhile
+    // (Not for the Search page's index: it needs no slot, and Search opens without waiting for their files.)
+    if (!opt::previewing() && !opt::indexing()) {
+        statesPollSharing();
+        if ((frame != S.lastFrame && frame != S.lastFrame + 1) || S.serial != stateSerial()) {
+            readSlots(); // opened again, or a state was written meanwhile
+        }
+        if (!S.devicesLoaded) {
+            statesLoadDevices();
+        }
     }
+    const bool exportBusy = stateSlotExportStatus(nullptr, 0, nullptr) != 0;
+#ifndef __ANDROID__
+    const bool dialogBusy = statesDialogBusy();
+#else
+    const bool dialogBusy = false;
+#endif
     if (enteredSection() && !opt::indexing() && !opt::filtering()) {
         // The page just opened: the cursor on the selected slot, not on the page's first control
         // (this frame's request and the next's, after the pane's own).
         S.focus = 2;
         S.cursor = 0;
     }
-    if (!opt::previewing()) S.lastFrame = frame;
+    if (!opt::indexing()) S.lastFrame = frame;
     StateSlotActions slotActions(stateSelectedSlot());
     int newest = newestSlot();
     char label[96], date[32];
 
+    const bool pad = (!opt::indexing() || opt::reading()) && menuUsesPad();
+    const bool padBtns = stateButtonsOn() != 0;
+    const char* const saveStateIntro =
+        N_("A save state saves the game at any moment; loading it goes right back there.");
     const char* const newSaveHint =
         N_("F7 saves to the selected slot and F8 loads it; F9 and Shift+F9 choose the slot. Shift+F7 undoes the "
            "last save over a slot, Shift+F8 the last load.");
@@ -358,18 +955,25 @@ void statesSection() {
         const NewStateSave newSave(STATE_SLOTS, filled, [](int slot) { return S.slot[slot].info.savedAt; });
         const int next = newSave.destination();
         snprintf(label, sizeof label, tr("Save to slot %d"), next);
-        if (ImGui::Button(label)) {
+        if (opt::actionRow({{label}}) == 0) {
             sfx::play(sfx::CHOOSE);
             newSave.activate(stateSelectSlot, stateRequestSave);
             closeMenu(); // taken as the game goes on: the picture under the menu
         }
+        hint(saveStateIntro);
         if (filled(next)) {
             hint("Every slot is full: this saves over the oldest state, in slot %d. Undo the last save brings that "
                  "one back.", next);
         } else {
             hint("Saves to the first empty slot, slot %d, and makes it the selected slot.", next);
         }
-        hint(newSaveHint);
+        if (pad) {
+            hint(padBtns ? N_("Select+R1 saves to the selected slot and Select+L1 loads it.")
+                         : N_("Turn on Save state buttons to save to the selected slot with Select+R1 and load it "
+                              "with Select+L1."));
+        } else {
+            hint(newSaveHint);
+        }
     }
 
     if (opt::plain()) {
@@ -387,42 +991,49 @@ void statesSection() {
                 int row = (i - 1) / GRID_COLUMNS;
                 int shown = preview.shownInRow(row, GRID_COLUMNS);
                 hint("%s", details(shown, shown == newest).c_str());
-                hint("Choose a slot to load it, save to it or delete it. The framed slot is the selected one, which "
-                     "F7 saves to and F8 loads; the gold corner marks the newest state.");
+                hint(saveStateIntro);
+                hint(pad ? (padBtns
+                                ? N_("Choose a slot to load it, save to it or delete it. The framed slot is the "
+                                     "selected one, which Select+R1 saves to and Select+L1 loads; the gold corner "
+                                     "marks the newest state.")
+                                : N_("Choose a slot to load it, save to it or delete it. The framed slot is the "
+                                     "selected one (turn on Save state buttons to save with Select+R1 and load with "
+                                     "Select+L1); the gold corner marks the newest state."))
+                         : N_("Choose a slot to load it, save to it or delete it. The framed slot is the selected "
+                              "one, which F7 saves to and F8 loads; the gold corner marks the newest state."));
                 // Portable slots (a build with a state schema, system/stateportable.h): others convert them.
                 // A state is the game's memory: only this installation's own load as they are (savestate.c,
                 // its key); every other is converted or refused (xg-89ft.5, xg-89ft.7). Where the image moves
                 // at every start (stateAddressesMove, xg-89ft.12), only those of this run.
                 const bool moves = stateAddressesMove() != 0;
                 hint(stateSlotsPortable()
-                         ? (moves ? "A save state is the whole game at a moment: loading it goes back there exactly. "
-                                    "Loading never changes the memory cards: saves made since stay on them, and the "
-                                    "game reads the cards again. A slot saves at once, anywhere. A state saved since "
-                                    "the game was started loads exactly as it was. One saved before that, or anywhere "
-                                    "else (another computer, another version, a download), is converted and resumes "
-                                    "from the last point it can, a little earlier (in a movie or a long scene: from "
-                                    "before it), or is refused if it cannot be converted: a state is as trusted as a "
-                                    "program. A slot that cannot be loaded says why. Keep long-term progress on "
-                                    "memory cards."
-                                  : "A save state is the whole game at a moment: loading it goes back there exactly. "
-                                    "Loading never changes the memory cards: saves made since stay on them, and the "
-                                    "game reads the cards again. A slot saves at once, anywhere. A state this "
-                                    "installation saved loads exactly as it was. One from anywhere else (another "
-                                    "computer, another version, a download) is converted and resumes from the last "
-                                    "point it can, a little earlier (in a movie or a long scene: from before it), or "
-                                    "is refused if it cannot be converted: a state is as trusted as a program. A slot "
-                                    "that cannot be loaded says why. Keep long-term progress on memory cards.")
-                         : (moves ? "A save state is the whole game at a moment: loading it goes back there exactly. "
-                                    "Loading never changes the memory cards: saves made since stay on them, and the "
-                                    "game reads the cards again. States load only until the game is closed: after "
-                                    "that they are refused, and so is a state from another computer or a download (a "
-                                    "state is as trusted as a program). Keep long-term progress on memory cards."
-                                  : "A save state is the whole game at a moment: loading it goes back there exactly. "
-                                    "Loading never changes the memory cards: saves made since stay on them, and the "
-                                    "game reads the cards again. States load only in the installation and build of "
-                                    "the port that saved them: after the port is updated or rebuilt, older states are "
-                                    "refused, and so is a state from another computer or a download (a state is as "
-                                    "trusted as a program). Keep long-term progress on memory cards."));
+                         ? (moves ? N_("Loading never changes the memory cards: saves made since stay on them, and "
+                                       "the game reads the cards again. A slot saves at once, anywhere. A state saved "
+                                       "since the game was started loads exactly as it was. One saved before that, or "
+                                       "anywhere else (another computer, another version, a download), is converted "
+                                       "and resumes from the last point it can, a little earlier (in a movie or a long "
+                                       "scene: from before it), or is refused if it cannot be converted: a state is "
+                                       "as trusted as a program. A slot that cannot be loaded says why. Keep "
+                                       "long-term progress on memory cards.")
+                                  : N_("Loading never changes the memory cards: saves made since stay on them, and "
+                                       "the game reads the cards again. A slot saves at once, anywhere. A state this "
+                                       "installation saved loads exactly as it was. One from anywhere else (another "
+                                       "computer, another version, a download) is converted and resumes from the last "
+                                       "point it can, a little earlier (in a movie or a long scene: from before it), "
+                                       "or is refused if it cannot be converted: a state is as trusted as a program. "
+                                       "A slot that cannot be loaded says why. Keep long-term progress on memory "
+                                       "cards."))
+                         : (moves ? N_("Loading never changes the memory cards: saves made since stay on them, and "
+                                       "the game reads the cards again. States load only until the game is closed: "
+                                       "after that they are refused, and so is a state from another computer or a "
+                                       "download (a state is as trusted as a program). Keep long-term progress on "
+                                       "memory cards.")
+                                  : N_("Loading never changes the memory cards: saves made since stay on them, and "
+                                       "the game reads the cards again. States load only in the installation and "
+                                       "build of the port that saved them: after the port is updated or rebuilt, "
+                                       "older states are refused, and so is a state from another computer or a "
+                                       "download (a state is as trusted as a program). Keep long-term progress on "
+                                       "memory cards.")));
                 ImGui::SetCursorPosX(ImGui::GetCursorPosX() + left);
             } else {
                 ImGui::SameLine(0, gap);
@@ -437,8 +1048,23 @@ void statesSection() {
         S.cursor = preview.nextCursor();
         if (S.focus > 0) S.focus--;
         if (S.message[0] != '\0') {
+            if (S.messageError) ImGui::PushStyleColor(ImGuiCol_Text, skin::textError);
             textLines(S.message);
+            if (S.messageError) ImGui::PopStyleColor();
         }
+    }
+
+    const char* const importHint =
+        N_("Copies a shared save state file (.xgs) into an empty slot without loading it. You will be asked before "
+           "it is loaded.");
+    if (opt::row("Import", nullptr, 0, importHint)) {
+        if (opt::actionRow({{tr("Bring in a save state..."), exportBusy || dialogBusy}}) == 0) {
+            sfx::play(sfx::CHOOSE);
+            S.message[0] = '\0';
+            S.messageError = false;
+            statesStartImport();
+        }
+        hint(importHint);
     }
 
     const char* const lastLoadHint =
@@ -447,17 +1073,22 @@ void statesSection() {
         const Slot& undo = S.slot[STATE_UNDO];
         const UndoLastStateLoad lastLoad(undo.known, undo.info.exists != 0, undo.info.usable != 0);
         const bool canUndo = lastLoad.available();
-        ImGui::BeginDisabled(!canUndo);
-        if (ImGui::Button(tr("Undo the last load"))) {
+        if (opt::actionRow({{tr("Undo the last load"), !canUndo}}) == 0) {
             sfx::play(sfx::CHOOSE);
             lastLoad.activate([] { stateRequestLoad(STATE_UNDO); });
             closeMenu();
         }
-        ImGui::EndDisabled();
         if (canUndo) {
             stateDateText(undo.info.savedAt, date, sizeof date);
-            hint("Back to the game as it was when a state was last loaded (%s, %s). Shift+F8.", date,
-                 undo.info.label);
+            const bool undoTrusted = undo.info.ownMac != 0 || undo.info.deviceAccepted != 0;
+            std::string undoPlace = (undoTrusted && undo.info.label[0] != '\0')
+                                        ? std::string(undo.info.label)
+                                        : statesFormatPlace(undo.info.safePlace);
+            hint(pad ? N_("Back to the game as it was when a state was last loaded (%s, %s).")
+                     : N_("Back to the game as it was when a state was last loaded (%s, %s). Shift+F8."),
+                 date, undoPlace.c_str());
+        } else if (pad) {
+            hint("Loading a state keeps the game as it was just before; this goes back to it.");
         } else {
             hint(lastLoadHint);
         }
@@ -469,8 +1100,7 @@ void statesSection() {
         const Slot& kept = S.slot[STATE_REPLACED];
         const UndoLastStateSave undo(S.replacedSlot, kept.known, kept.info.exists != 0);
         const bool canUndo = undo.available();
-        ImGui::BeginDisabled(!canUndo);
-        if (ImGui::Button(tr("Undo the last save"))) {
+        if (opt::actionRow({{tr("Undo the last save"), !canUndo}}) == 0) {
             sfx::play(sfx::CHOOSE);
             int slot = undo.activate(stateUndoSave);
             if (slot > 0) {
@@ -480,11 +1110,20 @@ void statesSection() {
             }
             readSlots();
         }
-        ImGui::EndDisabled();
         if (canUndo) {
             stateDateText(kept.info.savedAt, date, sizeof date);
-            hint("Puts back the state that the last save over slot %d replaced (%s, %s). The same again brings "
-                 "the newer state back. Shift+F7.", S.replacedSlot, date, kept.info.label);
+            const bool keptTrusted = kept.info.ownMac != 0 || kept.info.deviceAccepted != 0;
+            std::string keptPlace = (keptTrusted && kept.info.label[0] != '\0')
+                                        ? std::string(kept.info.label)
+                                        : statesFormatPlace(kept.info.safePlace);
+            hint(pad ? N_("Puts back the state that the last save over slot %d replaced (%s, %s). The same again "
+                          "brings the newer state back.")
+                     : N_("Puts back the state that the last save over slot %d replaced (%s, %s). The same again "
+                          "brings the newer state back. Shift+F7."),
+                 S.replacedSlot, date, keptPlace.c_str());
+        } else if (pad) {
+            hint("A save over a slot keeps the state it replaces, until the next such save. This puts that "
+                 "state back in its slot.");
         } else {
             hint(lastSaveHint);
         }
@@ -493,10 +1132,14 @@ void statesSection() {
 #if defined(__ANDROID__) || defined(XG_UI_SEARCH_TEST) // (the page's test has the row everywhere)
     // An update keeps the earlier versions' states, and this version converts them. The few that only the
     // version that made them loads are deleted here on request (system/android.c says so once after the update).
+#ifdef __ANDROID__
+    if ((S.others > 0 || opt::indexing()) && opt::row("Other versions' states")) { // (the index reads no slot)
+#else
     if (S.others > 0 && opt::row("Other versions' states")) {
+#endif
         if (S.others == 1) snprintf(label, sizeof label, "%s", tr("Delete 1 that loads only there"));
         else snprintf(label, sizeof label, tr("Delete %d that load only there"), S.others);
-        if (ImGui::Button(label)) {
+        if (opt::actionRow({{label}}) == 0) {
             sfx::play(sfx::CHOOSE);
             S.ask = StateDeletePrompt::OtherVersions;
         }
@@ -508,10 +1151,62 @@ void statesSection() {
 
     RewindStats rs;
     rewindStats(&rs);
-    rewindRow(rs);
-    rewindSettings(rs);
+    rewindRows(rs);
 
-    if (opt::indexing()) return;
+    opt::group("Accepted devices");
+    if (opt::row("This device")) {
+        uint8_t ownPk[STATE_PK_SIZE];
+        if (stateDevicePublicKey(ownPk)) {
+            char idHex[9];
+            stateDeviceIdHex(ownPk, idHex);
+            char devLine[160];
+            snprintf(devLine, sizeof devLine, tr("This device: %s - ID %s"),
+                     statesDeviceKindName(stateDeviceKind()), idHex);
+            textLines(devLine);
+        } else {
+            textLines("This device does not have a persistent sharing key in this run.");
+        }
+        hint("Share save states from a slot's menu. Other devices show this device's kind and version when they ask "
+             "whether to accept it.");
+    }
+    if (opt::row("Accepted devices")) {
+        if (S.devicesCorrupt) {
+            ImGui::PushStyleColor(ImGuiCol_Text, skin::textWarning);
+            textLines("The accepted devices list could not be verified and has been cleared for safety.");
+            ImGui::PopStyleColor();
+        }
+        if (S.deviceCount == 0) {
+            textLines("No other devices accepted yet.");
+        } else {
+            for (int i = 0; i < S.deviceCount; i++) {
+                const StateDeviceEntry& e = S.devices[i];
+                char idHex[9], devRow[256];
+                stateDeviceIdHex(e.pk, idHex);
+                if (e.version[0] != '\0') {
+                    snprintf(devRow, sizeof devRow, tr("%s - version %s - accepted %s - ID %s"),
+                             statesDeviceKindName(e.kind), e.version, e.acceptedAt, idHex);
+                } else {
+                    snprintf(devRow, sizeof devRow, tr("%s - accepted %s - ID %s"), statesDeviceKindName(e.kind),
+                             e.acceptedAt, idHex);
+                }
+                ImGui::PushID(i);
+                ImGui::TextUnformatted(devRow);
+                ImGui::SameLine();
+                if (ImGui::Button(tr("Remove"))) {
+                    sfx::play(sfx::CHOOSE);
+                    stateDevicesRemove(e.pk);
+                    stateSlotsInvalidateTrust();
+                    S.devicesLoaded = false;
+                    readSlots();
+                }
+                ImGui::PopID();
+            }
+        }
+        hint("Devices you chose Always accept this device for load without asking again. Removing a device makes its "
+             "save states ask before loading next time.");
+    }
+
+    if (opt::rowsOnly()) return;
     opt::plain(); // (the table closed: the popups outside it)
     // The chosen slot's box: what to do with it. A save over a state asks nothing: the state it
     // replaces is kept (Undo the last save).
@@ -523,7 +1218,8 @@ void statesSection() {
     if (beginModal("##stateslot")) {
         const Slot& cur = S.slot[selected];
         const auto availability = slotActions.availability([](int slot) {
-            return StateSlotAvailability{filled(slot), S.slot[slot].info.usable != 0};
+            return StateSlotAvailability{filled(slot),
+                                         S.slot[slot].info.usable != 0 || S.slot[slot].info.canSwitchEngine != 0};
         });
         auto activate = [&](StateSlotAction action) {
             return slotActions.activate(action, availability, S.ask, S.askSlot, stateRequestLoad, stateRequestSave);
@@ -535,35 +1231,62 @@ void statesSection() {
         textLines(details(selected, selected == newest).c_str());
         ImGui::EndGroup();
         bool loads = availability.allows(StateSlotAction::Load);
-        ImGui::BeginDisabled(!loads);
-        if (ImGui::Button(tr("Load"))) {
+        const bool canShare = filled(selected) && cur.info.canShare != 0 && !exportBusy && !dialogBusy;
+        const int pick = dialogButtons({{tr("Load"), !loads, loads},
+                                        {tr("Save"), false, !loads},
+                                        {tr("Delete"), !availability.allows(StateSlotAction::Delete)},
+                                        {tr("Back")}});
+#ifdef __ANDROID__
+        const int sharePick = dialogButtons({{tr("Share"), !canShare}, {tr("Save as file"), !canShare}});
+#else
+        const int sharePick = dialogButtons({{tr("Share save state..."), !canShare}});
+#endif
+        if (pick == 0) {
             sfx::play(sfx::CHOOSE);
             activate(StateSlotAction::Load);
             closeMenu();
             ImGui::CloseCurrentPopup();
-        }
-        if (loads) ImGui::SetItemDefaultFocus();
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (ImGui::Button(tr("Save"))) {
+        } else if (pick == 1) {
             sfx::play(sfx::CHOOSE);
             activate(StateSlotAction::Save);
             closeMenu(); // taken as the game goes on: the picture under the menu
             ImGui::CloseCurrentPopup();
-        }
-        if (!loads) ImGui::SetItemDefaultFocus();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!availability.allows(StateSlotAction::Delete));
-        if (ImGui::Button(tr("Delete")) && activate(StateSlotAction::Delete)) {
+        } else if (pick == 2 && activate(StateSlotAction::Delete)) {
             sfx::play(sfx::CHOOSE);
             ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (ImGui::Button(tr("Back")) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
-            ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
+        } else if (pick == 3 || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+                   ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
             sfx::play(sfx::BACK);
             ImGui::CloseCurrentPopup();
+#ifdef __ANDROID__
+        } else if (sharePick == 0 && canShare) {
+            sfx::play(sfx::CHOOSE);
+            statesStartExport(selected, 1);
+            ImGui::CloseCurrentPopup();
+        } else if (sharePick == 1 && canShare) {
+            sfx::play(sfx::CHOOSE);
+            statesStartExport(selected, 2);
+            ImGui::CloseCurrentPopup();
+#else
+        } else if (sharePick == 0 && canShare) {
+            sfx::play(sfx::CHOOSE);
+            statesStartExport(selected, 0);
+            ImGui::CloseCurrentPopup();
+#endif
+        }
+        if (filled(selected) && !cur.info.canShare) {
+            ImGui::PushStyleColor(ImGuiCol_Text, skin::textDimmed);
+            if (cur.info.signStatus == STATE_SIGN_INVALID) {
+                textLines("This save state is damaged or was changed after it was saved, and cannot be loaded.");
+            } else if (!cur.info.ownMac && cur.info.signStatus == STATE_SIGN_VALID) {
+                textLines("This save state was saved on another device without sharing it. Share it from that device "
+                          "instead.");
+            } else if (!cur.info.ownMac) {
+                textLines("This save state was made on another device and cannot be shared from here.");
+            } else {
+                textLines("This save state was made by an older version and cannot be shared.");
+            }
+            ImGui::PopStyleColor();
         }
         ImGui::EndPopup();
     } else if (S.ask != StateDeletePrompt::None) {
@@ -577,7 +1300,8 @@ void statesSection() {
                 snprintf(S.message, sizeof S.message, tr("Slot %d deleted."), deletedSlot);
             });
         };
-        if (ImGui::Button(tr("Yes"))) {
+        const int pick = dialogButtons({{tr("Yes")}, {tr("No")}});
+        if (pick == 0) {
             sfx::play(sfx::CHOOSE);
             if (S.ask == StateDeletePrompt::OtherVersions) {
                 const int gone = stateDeleteOtherVersions();
@@ -589,10 +1313,8 @@ void statesSection() {
                 slotActions.resolveDelete(true, S.ask, S.askSlot, deleteSlot);
             }
             ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button(tr("No")) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
-            ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
+        } else if (pick == 1 || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+                   ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
             sfx::play(sfx::BACK);
             if (S.ask == StateDeletePrompt::OtherVersions) {
                 S.ask = StateDeletePrompt::None;

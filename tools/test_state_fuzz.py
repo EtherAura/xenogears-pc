@@ -38,7 +38,8 @@ SYSTEM = ROOT / "port/src/system"
 MONOCYPHER = ROOT / "port/third_party/monocypher"
 HARNESS = SYSTEM / "test/statefuzz.c"
 SOURCES = [SYSTEM / f"{name}.c" for name in ("statefile", "statecodec", "stateconvert", "stateschema", "json",
-                                             "settings", "release")] + [MONOCYPHER / "monocypher.c"]
+                                             "settings", "release")] + [MONOCYPHER / "monocypher.c",
+                                                                        MONOCYPHER / "monocypher-ed25519.c"]
 REPRO_DIR = ROOT / "work/statefuzz"
 # what the readers call in the harness's place of the C library's, and the converter's limits
 HOOKS = ["XG_STATE_FUZZ_IO", "fopen=stateFuzzOpen", "malloc=stateFuzzMalloc", "calloc=stateFuzzCalloc",

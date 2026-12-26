@@ -91,17 +91,23 @@
  * off); XG_DOF_RADIUS=<r>, XG_DOF_GAIN=<g>, XG_TILT_RADIUS=<r>: the
  * largest radius (PS1 pixels), its rise per unit of relative depth past the
  * range, and the tilt-shift's radius at the edges (when it is on), for
- * comparing looks; XG_LIGHTING_GAIN=<x>, XG_GLOW_GAIN=<x>, XG_SHAFTS_GAIN=<x>:
- * the lighting's top light, shade and bounce, the glow, the light shafts
- * times x (comparing looks); XG_DOF_LOG=1: a line per scene; XG_DOF_LOOKAT=1: the focus
+ * comparing looks; XG_LIGHTING_GAIN=<x>, XG_GLOW_GAIN=<x>, XG_SHAFTS_GAIN=<x>,
+ * XG_WATER_LIGHT_GAIN=<x>: the lighting's top light, shade and bounce, the
+ * glow, the light shafts, the light water throws times x; XG_WATER_LIGHT_CELL=<c>,
+ * XG_WATER_LIGHT_REACH=<r>: a cell of that light's pattern (PS1 pixels at the
+ * focus) and how far up a wall it reaches (characters' heights; all comparing
+ * looks); XG_DOF_LOG=1: a line per scene; XG_DOF_LOOKAT=1: the focus
  * stays the look-at point's where nothing is drawn that near (focusOnNearest); XG_LIGHT_GAIN=<x>: every lighting
  * strength times x (0: the lighting's whole path runs and must change
  * nothing); XG_LIGHT_DEBUG=1: the lighting's parts as colours (red shade,
- * green top light, blue glow and bounce); XG_SCENE_TEST_FAIL=1 and
+ * green top light, blue glow and bounce); 2: what the light water throws
+ * reaches (a pool's bed blue, a wall orange, a character green, over the
+ * picture in grey); XG_SCENE_TEST_FAIL=1 and
  * XG_SCENE_TEST_FAIL_LIGHT=1 (vk.c, for the checks): the device cannot do any
  * of it, or has no room for the lighting's images.
  */
 
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -111,17 +117,21 @@
 #include "common.h"
 #include "psyq.h"
 
+#include "field_places.h"
 #include "gpu_internal.h"
 #include "interpolation.h"
 #include "outdoor_fields.h"
+#include "pc_photo.h"
 #include "pc_scene.h"
 #include "pc_wide.h"
 #include "scene_dust.h"
 #include "scene_env.h"
 #include "scene_room.h"
+#include "scene_tint.h"
 #include "system/engine.h"
 #include "system/env.h"
 #include "system/hw.h"
+#include "system/photo.h"
 #include "system/settings.h"
 
 #define TABLES 2
@@ -205,6 +215,15 @@ static const float bokehStrength[] = {0, 2.0f, 4.0f, 7.0f};
 static const float sheenStrength[] = {0, 0.22f, 0.42f, 0.7f};
 static const float glintStrength[] = {0, 0.6f, 1.0f, 1.5f};
 static const float glintDensity[] = {0, 0.6f, 1.0f, 1.6f};
+/* The light water throws, with the water glints (xg-rgcf.5.39; light.comp,
+ * Medium from the prototypes on in-game captures): none at Subtle, which has
+ * the glints alone. A cell of its pattern (PS1 pixels at the focus, where a
+ * character is WATER_CHARACTER tall) and how far up a wall it reaches
+ * (characters' heights). */
+static const float waterLightAmount[] = {0, 0, 1.0f, 1.7f};
+#define WATER_CHARACTER 36.0f
+#define WATER_CELL 10.0
+#define WATER_REACH 2.0
 #define RANGE_GAP 30u
 /* A frame's measure moves the line RANGE_DELAY measured frames later, in frame
  * order, whenever the device happened to finish it (it is waited for if it
@@ -226,12 +245,26 @@ static const float cloudDark[] = {0, 0.24f, 0.38f, 0.52f};
 #define CLOUD_PICTURE 432.0f
 #define CLOUD_DRIFT_ALONG 0.016
 #define CLOUD_DRIFT_ACROSS 0.012
-#define CLOUD_PERIOD 512.0
+#define CLOUD_PERIOD SCENE_CLOUD_PERIOD
+/* Leaf shadows (xg-rgcf.5.36): the forests by day have leaves on the clouds'
+ * layer (light.comp leafCover). How much a leaf takes of the shown colour per
+ * level (Medium the prototype that was chosen, which left (1 - 0.38)^2 of it;
+ * the others so from the clouds' levels), a patch's width (PS1 pixels, at the
+ * focus distance when the room starts) and the drift, in patches a second. */
+static const float leafDark[] = {0, 0.42f, 0.62f, 0.77f};
+#define LEAF_PICTURE 22.0f
+#define LEAF_DRIFT_ALONG (0.35 / 22.0)
+#define LEAF_DRIFT_ACROSS (0.15 / 22.0)
 /* Flickering firelight (xg-rgcf.5.20): how deep per level of Lighting (or
  * of Glow, when Lighting is off), and its character: "Torch", from
  * the prototypes, about two flickers a second,
  * somewhat irregular. */
 static const float flickerDepth[] = {0, 0.25f, 0.4f, 0.6f};
+/* Lamp halos (xg-rgcf.5.37) and lamp shadows with pool (xg-rgcf.5.38): gains
+ * and darkness per level (Medium from the prototypes on in-game captures). */
+static const float lampHaloGain[] = {0, 0.06f, 0.11f, 0.18f};
+static const float lampDark[] = {0, 0.4f, 0.6f, 0.75f};
+static const float lampPoolGain[] = {0, 0.23f, 0.35f, 0.5f};
 #define FLICKER_SPEED 1.8f
 /* Footstep dust (xg-rgcf.5.23, the lingering "clouds", a step
  * paler than the ground, from in-game prototypes; its steps: scene_dust.h):
@@ -244,8 +277,8 @@ static const float glareAmount[] = {0, 0.5f, 1.0f, 1.6f};
 #define DUST_COVER 0.9f
 #define FLICKER_IRREGULAR 0.6f
 /* The focus a room starts with is not yet its own (a field's first frame
- * carries a default): a cloud's size follows the focus for this many vblanks
- * of a room (its fade-in), then stays. */
+ * carries a default): a cloud's or a leaf's size follows the focus for this
+ * many vblanks of a room (its fade-in), then stays. */
 #define CLOUD_SETTLE 90u
 /* The sun: this far above the ground, from the camera's left and a little
  * from beyond the scene, when the room starts. */
@@ -274,6 +307,7 @@ static struct {
     int haveBand;
     float radiusOverride, gainOverride, tiltOverride; /* XG_DOF_RADIUS, XG_DOF_GAIN, XG_TILT_RADIUS; < 0 none */
     float lightingTimes, glowTimes, shaftsTimes; /* XG_LIGHTING_GAIN, XG_GLOW_GAIN, XG_SHAFTS_GAIN (1: as set) */
+    float waterTimes, waterCell, waterReach; /* XG_WATER_LIGHT_GAIN (1: as set), XG_WATER_LIGHT_CELL, XG_WATER_LIGHT_REACH */
     int lighting, glow, shadows, fog, grade; /* levels, 0 off */
     int particles, particleSize;             /* particles' level (0 off) and size (0 small .. 2 large) */
     int vignette;                            /* the vignette's level, 0 off */
@@ -292,9 +326,13 @@ static struct {
     int tiltShift;                           /* the tilt-shift's level, 0 off */
     int shafts;                              /* light shafts' level, 0 off */
     int clouds;                              /* cloud shadows' level, 0 off */
+    int leaves;                              /* leaf shadows' level, 0 off */
+    int lampHalos;                           /* lamp halos' level, 0 off */
+    int lampShadows;                         /* lamp shadows' level, 0 off */
     int firelightPart;                       /* lighting_firelight: fires flicker, as part of lighting */
     int gradeAreaPart;                       /* color_grade_area: the grade leans into the room's colour */
     int dustPart;                            /* particles_footsteps: footstep dust, as part of particles */
+    int placePart;                           /* particles_place: the place's own particles, as part of particles */
     int glare;                               /* sun glare's level, 0 off */
     float viewScale;                         /* view units per room unit (the field's matrix's scale) */
     int frameRows;                           /* the scene's frame's rows (its drawing area) */
@@ -325,10 +363,11 @@ static struct {
     /* The particles' box (view units), set from the focus when the room changes. */
     int particleRoomId, particleBoxSet;
     float particleBox;
-    /* A cloud's size (view units), from the focus as the room starts. */
+    /* A cloud's or a leaf's size (view units) comes from the focus and the
+     * projection distance as the room starts. */
     int cloudRoomId, cloudSizeSet;
     uint32_t cloudRoomStart; /* the vblank the room started */
-    float cloudSize;
+    float cloudFocus, cloudScreen;
     /* Ground points pcSceneFigure gave this frame (room space), and the vblank they belong to. */
     int figureCount;
     uint32_t figureVblank; /* the last point's */
@@ -365,7 +404,7 @@ static struct {
     const char* status;  /* why the last armed scene showed nothing, or NULL */
     const char* lightStatus; /* why it was not lit though it was drawn, or NULL */
     unsigned scenes;
-} sc;
+} sc, heldSc;
 
 int sceneWalkOn;
 
@@ -420,6 +459,9 @@ static void load(void) {
     sc.lightingTimes = (float)sceneEnvNumber(envNumber("XG_LIGHTING_GAIN", 1.0), 1.0);
     sc.glowTimes = (float)sceneEnvNumber(envNumber("XG_GLOW_GAIN", 1.0), 1.0);
     sc.shaftsTimes = (float)sceneEnvNumber(envNumber("XG_SHAFTS_GAIN", 1.0), 1.0);
+    sc.waterTimes = (float)sceneEnvNumber(envNumber("XG_WATER_LIGHT_GAIN", 1.0), 1.0);
+    sc.waterCell = (float)sceneEnvNumber(envNumber("XG_WATER_LIGHT_CELL", WATER_CELL), WATER_CELL);
+    sc.waterReach = (float)sceneEnvNumber(envNumber("XG_WATER_LIGHT_REACH", WATER_REACH), WATER_REACH);
 
     settingsDescribe("lighting", "lighting: off (default), subtle, medium or strong: light from above, shade in "
                                  "corners and light from bright spots on the scenery in fields (the Enhanced engine)");
@@ -446,6 +488,10 @@ static void load(void) {
                                             "walk and run on dusty ground, as part of particles");
     s = settingsGet("particles_footsteps");
     sc.dustPart = !(s != NULL && (strcmp(s, "off") == 0 || strcmp(s, "0") == 0));
+    settingsDescribe("particles_place", "particles_place: off (default) or on: in some places the particles are the "
+                                        "place's own (snow over snowfields, fireflies in forests at night, sand in the "
+                                        "desert, spray round a ship at sea), as part of particles");
+    sc.placePart = settingsBool("particles_place", 0);
     settingsDescribe("color_grade_area", "color_grade_area: on (default) or off: the colour grade also leans into the "
                                          "room's own colour (a sandy place warmer, a green one greener, a dark one bluer)");
     s = settingsGet("color_grade_area");
@@ -476,7 +522,9 @@ static void load(void) {
                                     "sun on what the game lights itself, Gears and ships (the Enhanced engine)");
     sc.sheen = levelOf("metal_sheen");
     settingsDescribe("water_glints", "water_glints: off (default), subtle, medium or strong: the open sea and pools "
-                                     "sparkle toward the room's sun (the Enhanced engine)");
+                                     "sparkle toward the room's sun; at medium and strong the water also throws a "
+                                     "moving light on the walls beside it, on a pool's bed and on characters who stand "
+                                     "in it (the Enhanced engine)");
     sc.glints = levelOf("water_glints");
     settingsDescribe("tilt_shift", "tilt_shift: off (default), subtle, medium or strong: the picture blurred toward "
                                    "its edges, in fields and on the world map (the Enhanced engine)");
@@ -489,6 +537,17 @@ static void load(void) {
                                       "clouds drifting over the ground, on the world map and in fields outdoors (the "
                                       "Enhanced engine)");
     sc.clouds = levelOf("cloud_shadows");
+    settingsDescribe("leaf_shadows", "leaf_shadows: off (default), subtle, medium or strong: the shadows of leaves "
+                                     "swaying and drifting over the ground in forests by day, in place of the clouds' "
+                                     "shadows (the Enhanced engine)");
+    sc.leaves = levelOf("leaf_shadows");
+    settingsDescribe("lamp_halos", "lamp_halos: off (default), subtle, medium or strong: a small halo in the air round "
+                                   "lamps, lit windows and fires, indoors, at night and in battles (the Enhanced engine)");
+    sc.lampHalos = levelOf("lamp_halos");
+    settingsDescribe("lamp_shadows", "lamp_shadows: off (default), subtle, medium or strong: a character's shadow "
+                                     "falls away from a lamp or a fire near it, indoors, at night and in battles (the "
+                                     "Enhanced engine)");
+    sc.lampShadows = levelOf("lamp_shadows");
     s = settingsGet("particle_size");
     sc.particleSize = s != NULL && strcmp(s, "medium") == 0 ? 1 : s != NULL && strcmp(s, "large") == 0 ? 2 : 0;
     s = settingsGet("lighting_shade");
@@ -503,7 +562,8 @@ static void load(void) {
                                             "too (the sun on their sunward side, shade at their feet, glow), as part of lighting");
     s = settingsGet("lighting_characters");
     sc.characterPart = !(s != NULL && (strcmp(s, "off") == 0 || strcmp(s, "0") == 0));
-    sc.lightDebug = envFlag("XG_LIGHT_DEBUG");
+    long shown = envLevel("XG_LIGHT_DEBUG");
+    sc.lightDebug = shown == 2 ? 2 : shown != 0;
     double gain = sceneEnvNumber(envNumber("XG_LIGHT_GAIN", -1.0), -1.0); /* NaN, inf, negative: unset */
     if (gain != -1.0) {
         sc.lightGain = (float)gain;
@@ -525,6 +585,7 @@ static const struct {
     {"vignette", &sc.vignette},    {"contrast_keep", &sc.keep},   {"matte", &sc.matte},
     {"film_grain", &sc.grain},     {"bokeh", &sc.bokeh},          {"metal_sheen", &sc.sheen},
     {"water_glints", &sc.glints},  {"light_shafts", &sc.shafts},  {"cloud_shadows", &sc.clouds},
+    {"leaf_shadows", &sc.leaves},  {"lamp_halos", &sc.lampHalos}, {"lamp_shadows", &sc.lampShadows},
 };
 
 int sceneLevelSetting(const char* key) {
@@ -647,6 +708,18 @@ void sceneSetFootstepDust(int on) {
     settingsSave();
 }
 
+int sceneParticlesPlace(void) {
+    load();
+    return sc.placePart;
+}
+
+void sceneSetParticlesPlace(int on) {
+    load();
+    sc.placePart = on != 0;
+    settingsSet("particles_place", sc.placePart ? "on" : "off");
+    settingsSave();
+}
+
 int sceneGradeArea(void) {
     load();
     return sc.gradeAreaPart;
@@ -730,10 +803,36 @@ static void rangeApply(const float m[RANGE_MEASURES], const float used[4]) {
 /* A frame's measure, whenever the device is done with it: kept until its turn. */
 void sceneRangeMeasured(const float measured[RANGE_MEASURES], const float used[4], int gen, int seq) {
     if (gen != sc.rangeGen) return; /* a frame of the room before, or from before the line started over */
-    if (seq <= sc.rangeApplied || seq > sc.rangeApplied + RANGE_RING) return;
+    if (seq <= sc.rangeApplied || seq - sc.rangeApplied > RANGE_RING) return;
     memcpy(sc.rangeRing[seq % RANGE_RING].measured, measured, RANGE_MEASURES * sizeof(float));
     memcpy(sc.rangeRing[seq % RANGE_RING].used, used, 4 * sizeof(float));
     sc.rangeRing[seq % RANGE_RING].have = 1;
+}
+
+static void rangeStep(int keep) {
+    uint32_t now = hwVSyncCount();
+    if (!keep || sc.rangeRoomId != sc.sunRoomId || sc.rangePlace != sc.place ||
+        now - sc.rangeVblank > RANGE_GAP || sc.rangeSeq == INT_MAX) {
+        sc.range.valid = 0;
+        sc.rangeGen = sc.rangeGen == INT_MAX ? 0 : sc.rangeGen + 1;
+        sc.rangeSeq = sc.rangeApplied = 0;
+        memset(sc.rangeRing, 0, sizeof(sc.rangeRing));
+    }
+    sc.rangeRoomId = sc.sunRoomId;
+    sc.rangePlace = sc.place;
+    sc.rangeVblank = now;
+    if (!keep) return;
+    sc.rangeSeq++;
+    /* The measures whose turn has come, in order. */
+    while (sc.rangeApplied < sc.rangeSeq - RANGE_DELAY) {
+        int turn = sc.rangeApplied + 1;
+        if (!sc.rangeRing[turn % RANGE_RING].have) gvkSceneRangeFetch(sc.rangeGen, turn);
+        sc.rangeApplied = turn; /* after the fetch: older measures are refused */
+        if (sc.rangeRing[turn % RANGE_RING].have) {
+            sc.rangeRing[turn % RANGE_RING].have = 0;
+            rangeApply(sc.rangeRing[turn % RANGE_RING].measured, sc.rangeRing[turn % RANGE_RING].used);
+        }
+    }
 }
 
 int sceneTiltShift(void) {
@@ -756,6 +855,27 @@ int sceneCloudShadows(void) {
 }
 
 void sceneSetCloudShadows(int level) { setLevel("cloud_shadows", &sc.clouds, level); }
+
+int sceneLeafShadows(void) {
+    load();
+    return engineThis() == ENGINE_ENHANCED ? sc.leaves : 0;
+}
+
+void sceneSetLeafShadows(int level) { setLevel("leaf_shadows", &sc.leaves, level); }
+
+int sceneLampHalos(void) {
+    load();
+    return engineThis() == ENGINE_ENHANCED ? sc.lampHalos : 0;
+}
+
+void sceneSetLampHalos(int level) { setLevel("lamp_halos", &sc.lampHalos, level); }
+
+int sceneLampShadows(void) {
+    load();
+    return engineThis() == ENGINE_ENHANCED ? sc.lampShadows : 0;
+}
+
+void sceneSetLampShadows(int level) { setLevel("lamp_shadows", &sc.lampShadows, level); }
 
 int sceneFirelight(void) {
     load();
@@ -784,7 +904,8 @@ void sceneSetParticleSize(int size) {
 
 const char* sceneLightingStatus(void) {
     if (!sceneLighting() && !sceneGlow() && !sceneShadows() && !sceneFog() && !sceneGrade() && !sceneParticles() &&
-        !sceneVignette() && !sceneMetalSheen() && !sceneWaterGlints())
+        !sceneVignette() && !sceneMetalSheen() && !sceneWaterGlints() && !sceneLeafShadows() && !sceneLampHalos() &&
+        !sceneLampShadows())
         return NULL;
     return sc.status != NULL ? sc.status : sc.lightStatus;
 }
@@ -793,18 +914,44 @@ int sceneWantsCopy(void) {
     return sceneDof() != 0 || sceneLighting() != 0 || sceneGlow() != 0 || sceneShadows() != 0 || sceneFog() != 0 ||
            sceneGrade() != 0 || sceneParticles() != 0 || sceneVignette() != 0 || sceneTiltShift() != 0 ||
            sceneMetalSheen() != 0 || sceneWaterGlints() != 0 ||
-           sceneLightShafts() != 0 || sceneCloudShadows() != 0 || sceneSunGlare() != 0 ||
-           sceneMatte() != 0 || sceneFilmGrain() != 0;
+           sceneLightShafts() != 0 || sceneCloudShadows() != 0 || sceneLeafShadows() != 0 || sceneLampHalos() != 0 ||
+           sceneLampShadows() != 0 || sceneSunGlare() != 0 || sceneMatte() != 0 || sceneFilmGrain() != 0;
 }
+
+const float* sceneUp(void) { return sc.viewArmed ? sc.up : NULL; }
+
+int sceneIsBattle(void) { return sc.place == PC_SCENE_BATTLE; }
 
 static void normalize3(float v[3]) {
     float length = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
     if (length > 0) for (int i = 0; i < 3; i++) v[i] /= length;
 }
 
-static SceneDust dust; /* footstep dust */
+static SceneDust dust, heldDust; /* footstep dust */
 
-static void params(SceneParams* p) {
+void sceneHold(int put) {
+    if (!put) {
+        gvkSceneFocusFetch();
+        /* Collect the game's measures without moving the contrast line. */
+        for (int seq = sc.rangeApplied; seq < sc.rangeSeq;) {
+            seq++;
+            if (!sc.rangeRing[seq % RANGE_RING].have) gvkSceneRangeFetch(sc.rangeGen, seq);
+        }
+        heldSc = sc;
+        heldDust = dust;
+    } else {
+        sc = heldSc;
+        dust = heldDust;
+        sceneWalkOn = sc.armed;
+    }
+}
+
+void sceneParams(SceneParams* p) {
+    int photo = pcPhotoDrawing();
+    p->measureFocus = sc.focusCentre && !photo;
+    p->centreX = sc.centerX;
+    p->centreY = sc.centerY;
+    p->cover = (SceneCover){0}; /* showCover's, for smooth motion */
     DofParams* d = &p->dof;
     d->focus = (float)sc.focusZ;
     d->band = sc.haveBand ? sc.bandOverride : focusBand[sc.focus];
@@ -849,16 +996,21 @@ static void params(SceneParams* p) {
      * a field's room is its number, pcSceneView). */
     int outdoors = sc.place == PC_SCENE_WORLDMAP || (sc.place == PC_SCENE_FIELD && fieldOutdoors(sc.sunRoomId));
     int painted = sc.place == PC_SCENE_FIELD && fieldPainted(sc.sunRoomId); /* no ground there for a shadow to lie on */
-    int clouds = outdoors && !painted ? sceneCloudShadows() : 0;
+    /* Leaf shadows: the forests, in place of the clouds' (xg-rgcf.5.36). */
+    int leaves = sc.place == PC_SCENE_FIELD && fieldForest(sc.sunRoomId) ? sceneLeafShadows() : 0;
+    int clouds = outdoors && !painted && !leaves ? sceneCloudShadows() : 0;
     sc.lightStatus = NULL;
-    /* Firelight: it flickers the bounce light and the glow, so it goes with
-     * them, as deep as the stronger of the two is set. */
-    int firelight = sceneFirelight() ? (lighting > glow ? lighting : glow) : 0;
     /* Only where it is dim: fields indoors or at night (not on the outdoor
      * list, which is by day) and battles. In daylight a warm, bright surface
      * (Lahan's roofs and sunlit walls on the world map) would pass for a
      * flame, and a fire's flicker would not show in the sun anyway. */
-    if (sc.place == PC_SCENE_WORLDMAP || (sc.place == PC_SCENE_FIELD && fieldOutdoors(sc.sunRoomId))) firelight = 0;
+    int dim = sc.place != PC_SCENE_WORLDMAP && !(sc.place == PC_SCENE_FIELD && fieldOutdoors(sc.sunRoomId));
+    /* Firelight: it flickers the bounce light and the glow, so it goes with
+     * them, as deep as the stronger of the two is set. */
+    int firelight = dim && sceneFirelight() ? (lighting > glow ? lighting : glow) : 0;
+    /* Lamp halos (xg-rgcf.5.37) and lamp shadows (xg-rgcf.5.38): only where the firelight runs. */
+    int halos = dim ? sceneLampHalos() : 0;
+    int lampShadows = dim ? sceneLampShadows() : 0;
     /* Sun glare: outdoors by day (the world map and the outdoor fields). */
     int glare = sc.place == PC_SCENE_WORLDMAP || (sc.place == PC_SCENE_FIELD && fieldOutdoors(sc.sunRoomId)) ? sceneSunGlare() : 0;
     /* Metal sheen: wherever the game lights a model. Water glints: fields and the world map. */
@@ -874,8 +1026,8 @@ static void params(SceneParams* p) {
     int keepSky = 0;
     if (sc.place == PC_SCENE_FIELD && fieldOutdoors(sc.sunRoomId)) keepSky = fieldPainted(sc.sunRoomId) ? 2 : 1;
     if (sc.place == PC_SCENE_BATTLE) keepSky = (sc.count[0] - 2) * sc.zPerSlot;
-    if (!lighting && !glow && !shadows && !fog && !grade && !particles && !vignette && !shafts && !clouds && !glare &&
-        !sheen && !glints)
+    if (!lighting && !glow && !shadows && !fog && !grade && !particles && !vignette && !shafts && !clouds && !leaves &&
+        !halos && !lampShadows && !glare && !sheen && !glints)
         return;
     if (!sc.viewArmed || sc.screenZ <= 0) {
         sc.lightStatus = "the game gave no view for this scene";
@@ -883,7 +1035,7 @@ static void params(SceneParams* p) {
     }
     float gain = sc.haveLightGain ? sc.lightGain : 1.0f;
     l->on = 1;
-    l->all = sc.haveLightGain || sc.lightDebug;
+    l->all = sc.haveLightGain || sc.lightDebug == 1;
     l->top = lightTop[lighting] * gain * sc.lightingTimes;
     l->shade = sc.shadePart ? lightShade[lighting] * gain * sc.lightingTimes : 0;
     l->bounce = sc.bouncePart ? lightBounce[lighting] * gain * sc.lightingTimes : 0;
@@ -907,30 +1059,25 @@ static void params(SceneParams* p) {
     l->keepSky = keepSky;
     l->glintDensity = glintDensity[glints];
     l->surfaceTime = (float)(hwVSyncCount() % 216000u) / 60.0f; /* seconds, over an hour that repeats */
+    /* The light water throws: fields (there is no room on the world map to
+     * lay its pattern in, nor a list of its waters). */
+    if (sc.place == PC_SCENE_FIELD) {
+        float character = DUST_HEIGHT * sc.viewScale; /* one's height in view units */
+        l->waterLight = fieldDry(sc.sunRoomId) ? 0 : waterLightAmount[glints] * gain * sc.waterTimes;
+        l->waterCell = sc.waterCell / WATER_CHARACTER * character;
+        l->waterReach = sc.waterReach * character;
+        l->waterTall = character;
+        l->waterDay = outdoors;
+        l->waterSea = fieldSeaRoom(sc.sunRoomId);
+        l->waterFigures = sc.characterPart; /* 'Light on characters' */
+    }
     /* Keep contrast: this frame is measured, and shown with the line so far. */
     int keep = sceneContrastKeep();
-    uint32_t rangeNow = hwVSyncCount();
-    if (!keep || sc.rangeRoomId != sc.sunRoomId || sc.rangePlace != sc.place || rangeNow - sc.rangeVblank > RANGE_GAP) {
-        sc.range.valid = 0;
-        sc.rangeGen++;
-        sc.rangeSeq = sc.rangeApplied = 0;
-        memset(sc.rangeRing, 0, sizeof(sc.rangeRing));
-    }
-    sc.rangeRoomId = sc.sunRoomId; sc.rangePlace = sc.place; sc.rangeVblank = rangeNow;
+    if (!photo) rangeStep(keep);
     if (keep) {
         l->rangeMeasure = 1;
-        l->rangeGen = sc.rangeGen;
-        l->rangeSeq = ++sc.rangeSeq;
-        /* The measures whose turn has come, in order. */
-        while (sc.rangeApplied < sc.rangeSeq - RANGE_DELAY) {
-            int turn = sc.rangeApplied + 1;
-            if (!sc.rangeRing[turn % RANGE_RING].have) gvkSceneRangeFetch(sc.rangeGen, turn);
-            sc.rangeApplied = turn; /* (after the fetch: a measure at or under it is refused as late) */
-            if (sc.rangeRing[turn % RANGE_RING].have) {
-                sc.rangeRing[turn % RANGE_RING].have = 0;
-                rangeApply(sc.rangeRing[turn % RANGE_RING].measured, sc.rangeRing[turn % RANGE_RING].used);
-            }
-        }
+        l->rangeGen = photo ? -1 : sc.rangeGen;
+        l->rangeSeq = sc.rangeSeq;
         if (sc.range.valid) {
             float share = keepShare[keep];
             l->rangeOn = 1;
@@ -942,29 +1089,43 @@ static void params(SceneParams* p) {
     }
     l->shafts = shaftAmount[shafts] * sc.shaftsTimes;
     l->shaftTime = (float)(hwVSyncCount() % 216000u) / 60.0f; /* seconds, over an hour that repeats */
-    if (firelight) {
-        l->flicker = flickerDepth[firelight];
+    int lampLevel = halos > lampShadows ? halos : lampShadows;
+    int lampFire = lampLevel && sceneFirelight() ? lampLevel : 0;
+    if (firelight || lampFire) {
         l->flickerTime = (float)(hwVSyncCount() % 216000u) / 60.0f;
         l->flickerSpeed = FLICKER_SPEED;
         l->flickerIrregular = FLICKER_IRREGULAR;
     }
-    if (clouds) {
-        /* A cloud's size from the focus as the room starts (CLOUD_SETTLE),
-         * then kept, so a moving camera does not change it. */
+    if (firelight) l->flicker = flickerDepth[firelight];
+    if (halos || lampShadows) {
+        l->lampHalo = lampHaloGain[halos] * gain;
+        l->lampShadow = lampDark[lampShadows] * gain;
+        l->lampPool = lampPoolGain[lampShadows] * gain;
+        l->lampFlicker = lampFire ? flickerDepth[lampFire] : 0;
+        /* In fields a character's height comes from the view's scale; in battles
+         * pass 45 measures the sprites themselves (0 tells lampPool to use those). */
+        l->lampHeight = sc.place == PC_SCENE_FIELD ? DUST_HEIGHT * sc.viewScale : 0.0f;
+    }
+    if (clouds || leaves) {
+        /* A cloud's or a leaf's size from the focus as the room starts
+         * (CLOUD_SETTLE), then kept, so a moving camera does not change it. */
         uint32_t now = hwVSyncCount();
         if (!sc.cloudSizeSet || sc.cloudRoomId != sc.sunRoomId) {
             sc.cloudRoomId = sc.sunRoomId;
             sc.cloudSizeSet = 1;
             sc.cloudRoomStart = now;
         }
-        if (now - sc.cloudRoomStart < CLOUD_SETTLE)
-            sc.cloudSize = CLOUD_PICTURE * (float)(sc.focusZ > 0 ? sc.focusZ : 3000) / sc.screenZ;
+        if (now - sc.cloudRoomStart < CLOUD_SETTLE) {
+            sc.cloudFocus = (float)(sc.focusZ > 0 ? sc.focusZ : 3000);
+            sc.cloudScreen = sc.screenZ;
+        }
         double seconds = (double)now / 60.0;
-        l->clouds = cloudDark[clouds] * gain;
-        l->cloudSize = sc.cloudSize;
-        l->cloudDrift[0] = (float)fmod(seconds * CLOUD_DRIFT_ALONG, CLOUD_PERIOD);
-        l->cloudDrift[1] = (float)fmod(seconds * CLOUD_DRIFT_ACROSS, CLOUD_PERIOD);
+        l->clouds = (leaves ? leafDark[leaves] : cloudDark[clouds]) * gain;
+        l->cloudSize = (leaves ? LEAF_PICTURE : CLOUD_PICTURE) * sc.cloudFocus / sc.cloudScreen;
+        l->cloudDrift[0] = (float)fmod(seconds * (leaves ? LEAF_DRIFT_ALONG : CLOUD_DRIFT_ALONG), CLOUD_PERIOD);
+        l->cloudDrift[1] = (float)fmod(seconds * (leaves ? LEAF_DRIFT_ACROSS : CLOUD_DRIFT_ACROSS), CLOUD_PERIOD);
         l->cloudFar = sc.place == PC_SCENE_FIELD; /* a field's far backdrop is a painting */
+        l->leaves = leaves != 0;
     }
     if (sc.sunSet) {
         /* The room's sun in this frame's view. */
@@ -1017,12 +1178,27 @@ static void params(SceneParams* p) {
         l->blurRadius = d->radius;
         l->blurTilt = d->tilt;
         l->blurTiltHidden = d->tiltHidden;
+        if (sc.placePart && sc.place == PC_SCENE_FIELD) l->placeKind = fieldPlaceKind(sc.sunRoomId);
+        if (sc.placePart && sc.place == PC_SCENE_WORLDMAP) {
+            l->placeKind = PLACE_SNOW;
+            l->placeMeasure = 1;
+        }
+        /* On the world map roomTrans already carries the map's origin (xg-rgcf.5.53),
+         * so placeOrigin stays 0 here. */
     }
     memcpy(l->up, sc.up, sizeof(l->up));
     /* The room in this view: the clouds' shadows, the water's glints, the firelight's rhythm and the particles keep
-     * their places in it. In every lit scene, so a picture between two (vk_interpolation.c) can move it. */
+     * their places in it. In every lit scene, so a picture between two (vk_interpolation.c) can move it. On the world
+     * map the render origin follows the player (pcSceneOrigin), so take the map's own origin turned into view space
+     * instead and keep the player's offset for the sky dome's reach. */
     memcpy(l->roomRot, sc.rot, sizeof(l->roomRot));
     memcpy(l->roomTrans, sc.trans, sizeof(l->roomTrans));
+    if (sc.place == PC_SCENE_WORLDMAP) {
+        for (int i = 0; i < 3; i++) {
+            l->roomOffset[i] = (sc.matrix[i][0] * sc.origin[0] + sc.matrix[i][2] * sc.origin[1]) / 4096.0f;
+            l->roomTrans[i] = sc.trans[i] - l->roomOffset[i];
+        }
+    }
     l->screenZ = sc.screenZ;
     l->centerX = sc.centerX;
     l->centerY = sc.centerY;
@@ -1429,11 +1605,8 @@ static void finish(int reached) {
     focusOnNearest(&all, &span, painting);
     coverPainting(&span, painting);
     SceneParams p;
-    params(&p);
-    p.measureFocus = sc.focusCentre;
-    p.centreX = sc.centerX;
-    p.centreY = sc.centerY;
-    p.cover = (SceneCover){0}; /* (showCover's, for smooth motion) */
+    sceneParams(&p);
+    if (reached && p.light.leaves) sceneTintAhead(sc.uiTag, p.light.leafTint);
     /* A walk that never reached the UI tag drew something else: no effect. */
     gvkSceneEnd(reached ? &p : NULL);
     interpolationSceneEnd(reached ? &p : NULL);
@@ -1461,6 +1634,10 @@ static void finish(int reached) {
                    sc.scenes, p.light.top, p.light.shade, p.light.bounce, p.light.glow, p.light.fogMost, p.light.grade,
                    p.light.up[0], p.light.up[1], p.light.up[2], p.light.screenZ, p.light.figures, sc.sunRoomId);
         if (p.light.shafts > 0) gpuLog("scene: %u light shafts %.2f time %.2f", sc.scenes, p.light.shafts, p.light.shaftTime);
+        if (p.light.waterLight > 0)
+            gpuLog("scene: %u light from water %.2f cell %.0f reach %.0f character %.0f%s%s%s", sc.scenes, p.light.waterLight,
+                   p.light.waterCell, p.light.waterReach, p.light.waterTall, p.light.waterDay ? " by day" : "",
+                   p.light.waterSea ? " at sea" : "", p.light.waterFigures ? " on characters" : "");
         if (p.light.matte > 0 || p.light.grain > 0)
             gpuLog("scene: %u film matte %.2f grain %.3f", sc.scenes, p.light.matte, p.light.grain);
         if (sceneFootstepDust() && sceneParticles())
@@ -1474,12 +1651,20 @@ static void finish(int reached) {
                    q[2] > 0 ? q[1] * sc.screenZ / q[2] + sc.centerY : -1.0, sc.centerX, sc.centerY, sc.screenZ);
         }
         if (p.light.clouds > 0)
-            gpuLog("scene: %u cloud shadows %.2f size %.0f drift %.3f %.3f", sc.scenes, p.light.clouds, p.light.cloudSize,
-                   p.light.cloudDrift[0], p.light.cloudDrift[1]);
+            gpuLog("scene: %u %s shadows %.2f size %.0f drift %.3f %.3f", sc.scenes, p.light.leaves ? "leaf" : "cloud",
+                   p.light.clouds, p.light.cloudSize, p.light.cloudDrift[0], p.light.cloudDrift[1]);
+        if (p.light.leaves)
+            gpuLog("scene: %u the game's tint takes %.2f %.2f %.2f", sc.scenes, p.light.leafTint[0], p.light.leafTint[1],
+                   p.light.leafTint[2]);
+        if (p.light.lampHalo > 0)
+            gpuLog("scene: %u lamp halos %.3f flicker %.2f", sc.scenes, p.light.lampHalo, p.light.lampFlicker);
+        if (p.light.lampShadow > 0)
+            gpuLog("scene: %u lamp shadows %.2f pool %.2f height %.1f flicker %.2f", sc.scenes, p.light.lampShadow,
+                   p.light.lampPool, p.light.lampHeight, p.light.lampFlicker);
         if (p.light.particles > 0)
-            gpuLog("scene: %u particles %d size %.2f time %.2f box %.0f blur %.3f %.2f %.2f", sc.scenes, p.light.particles,
-                   p.light.particleSize, p.light.particleTime, p.light.particleBox, p.light.blurBand, p.light.blurGain,
-                   p.light.blurRadius);
+            gpuLog("scene: %u particles %d size %.2f time %.2f box %.0f blur %.3f %.2f %.2f place %d%s", sc.scenes,
+                   p.light.particles, p.light.particleSize, p.light.particleTime, p.light.particleBox, p.light.blurBand,
+                   p.light.blurGain, p.light.blurRadius, p.light.placeKind, p.light.placeMeasure ? " (measure snow)" : "");
     }
 }
 

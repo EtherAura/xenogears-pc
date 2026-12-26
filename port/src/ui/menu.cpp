@@ -40,16 +40,24 @@ extern "C" {
 #include "cd/setup.h"
 #include "spu/output.h"
 #include "system/arena.h"
+#include "system/engine.h"
 #include "system/env.h"
+#include "system/gauntlet.h"
+#include "system/gauntlet_clock.h"
+#include "system/keyname.h"
 #include "system/mouse.h"
 #include "system/netplay.h"
 #include "system/pad.h"
 #include "system/rumble.h"
+#include "system/savestate.h"
 #include "system/settings.h"
+#include "system/startnotes.h"
+#include "system/sysinfo.h"
 #include "system/touch.h"
 #include "system/system.h"
 #include "ui/ui.h"
 int extrasOpenFromMenu(void) __attribute__((weak));
+int extrasOpenFromMenuAt(const char* target) __attribute__((weak));
 void extrasJukeboxTick(void) __attribute__((weak));
 void extrasJukeboxEnd(void) __attribute__((weak));
 void portRequestSoftReset(void); /* options.c: the game's checkSoftReboot does the soft reset at its safe point */
@@ -64,12 +72,6 @@ const char* const sectionNames[SECTION_COUNT] = {
     N_("Hotkeys"),       N_("Gameplay"),     N_("Battles"), N_("Language & text"), N_("Packs"),
     N_("Memory cards"),  N_("Save states"),  N_("System"),  N_("Extras"),   N_("Search"),
     N_("Presets")};
-// The section list's names on the commands' arc.
-const char* const listNames[SECTION_COUNT] = {
-    N_("Display"),       N_("Effects"),      N_("Audio"),   N_("Controls"), N_("Camera"),
-    N_("Hotkeys"),       N_("Gameplay"),     N_("Battles"), N_("Language"), N_("Packs"),
-    N_("Memory cards"),  N_("Save states"),  N_("System"),  N_("Extras"),   N_("Search"),
-    N_("Presets")};
 // What each is for, below the preview beside the list (drawPreview): true in Simple settings too.
 const char* const listLines[SECTION_COUNT] = {
     N_("The picture: shape, sharpness, screen shaders, TV colours, HDR, redrawn art and movies."),
@@ -79,10 +81,10 @@ const char* const listLines[SECTION_COUNT] = {
     N_("Free camera, first-person view and the camera stick."),
     N_("The keys and buttons that work in this menu and in the game."),
     N_("Speed, 60 Hz and motion smoothing, and fixes to the original game."),
-    N_("Difficulty, encounters, EXP and gold, and cheats."),
+    N_("Difficulty, encounters, EXP and gold, help in battle, and cheats."),
     N_("Menu and game language, translations, text speed and subtitles."),
     N_("Folders of replacement art: textures, HUD, portraits, sprites, letters and movies."),
-    N_("The game's own saves: two cards, their backups, and saves to import or export."),
+    N_("The game's own saves: two cards, their backups, saves to import or export, and the save folder."),
     N_("Save or load the game anywhere: ten slots with pictures, and an undo."),
 #ifdef XG_UPDATER
     N_("Engine, updates, this menu's size, discs and BIOS, version information."),
@@ -91,7 +93,7 @@ const char* const listLines[SECTION_COUNT] = {
 #endif
     N_("Galleries, music, battle modes, minigames and tools."),
     N_("Find a setting by its name or what it does, or list the ones you changed."),
-    N_("Ready-made setups that change many settings at once.")};
+    N_("Ready-made setups that change many settings at once, with an undo and a reset of everything.")};
 
 namespace {
 
@@ -107,7 +109,7 @@ struct Step {
 struct Release {
     unsigned long at;
     bool onVBlank;
-    int kind; // 0 key (SDL scancode), 1 ImGui gamepad key, 2 virtual gamepad button, 3 its axis, 4 left mouse button, 5 right
+    int kind; // 0 key (SDL scancode), 1 ImGui gamepad key, 2 virtual gamepad button, 3 its axis, 4 left mouse button, 5 right, 6 real left mouse button
     int code;
 };
 
@@ -115,11 +117,14 @@ struct State {
     bool want;       // asked to open (F1, Guide, L3+R3)
     bool wantBacklog; // asked to open as the dialogue backlog (H, Select+Square: system/backlog.h)
     bool backlog;    // open as the dialogue backlog (backlog.cpp), not the settings
-    bool ask;        // open as a question: the update check's (updates.cpp; ui.h uiAskUpdates), or
-    bool askDisc;    // the missing disc's (sections.cpp drawDiscQuestion; cd.h cdSwapTakeMissing)
+    bool ask;        // open as a question: the update check's (updates.cpp; ui.h uiAskUpdates),
+    bool askDisc;    // the missing disc's (sections.cpp drawDiscQuestion; cd.h cdSwapTakeMissing),
+    bool askState;   // a foreign/other-engine save state's (states.cpp drawStatePrompt; savestate.h), or
+    bool askCrash;   // the crash's of the run before (report.cpp drawCrashQuestion; ui.h uiAskCrash)
     bool open;
     bool closing;    // asked to close: the loop ends after this frame
     bool ready;      // ImGui context and the SDL backend
+    bool imeOwned;   // menu::begin() owns Platform_SetImeDataFn (text input kind + properties)
     bool haveDevice; // vk.c gave us its device
     bool vkReady;    // the Vulkan backend
     bool rendered;   // this frame's draw data is ready for uiRecord
@@ -134,10 +139,12 @@ struct State {
     int initialEntry = -1; // initial arc entry to focus (-1: st.section)
     bool preGameSettings; // true while browsing full Settings from the pre-game / setup screen
     bool extrasFailed;    // the Extras hub could not initialize this time
+    std::string extrasTarget; // viewer target when opened from Search ("jukebox", "gallery", ...)
     bool startupMenu;    // opened via UI_SETUP_STARTUP (menu_on_startup / --menu)
     bool wizard;         // first-launch step-by-step setup wizard (when !startupMenu)
     bool helpWanted, backWanted; // the legend's help and back, clicked
     bool resetScroll;    // reset content pane scroll on submenu transition
+    bool paneHadPopup;   // a popup was open before this frame's pane ran (avoid clicking header on popup close)
     bool restoreContent;         // a click on nothing took the cursor out of the section: back to it
     bool pointing;               // the full page of the help opened with the cursor hidden, the mouse in use: so it is again after it
     bool suspendWanted;  // the system put the program in the background (or minimised it: pause_minimized)
@@ -181,8 +188,13 @@ struct State {
     ImGuiID lastContentNav;  // the pane's cursor item last frame (scrollToBlock)
     double motionFrame = menuMotion::OPENING_FRAMES; // same pose for drawing, pointer and text input
     bool leaving;
-    bool resetWanted, quitWanted; // a Reset or Quit chosen on the arc and confirmed: act on it once the menu closes
+    bool resetWanted, quitWanted; // Restart game or Quit chosen on the arc and confirmed: act on it once the menu closes
     bool resetAsk, quitAsk;       // their confirmation is open (##reset-ask, ##quit-ask)
+    bool mouseAsk, mouseAskOpen;  // first real click/wheel while menu_mouse is unset opens ##mouse-ask
+    bool saveWarned;              // warned once on F1 close when settings.ini could not be written
+    bool engineAsk;               // the engine's restart is to be asked about (##engine-ask, askEngineRestart):
+    int engineAskFor;             // the engine it would start, and what asked
+    EngineAsk engineAskBy;
     ImVec2 centre;           // the opening's projection centre
     int modalStyles;         // nextModal's pushed style variables
     unsigned playsSeen;      // sfx::plays() after the last frame's sounds
@@ -208,9 +220,14 @@ struct State {
 
 State st;
 
-// What the screen is open as (the log).
+// What the screen is open as (the log; report.cpp crashQuestionWanted looks for the crash question's lines).
 const char* openedAs() {
-    return st.backlog ? "dialogue backlog" : !st.ask ? "settings menu" : st.askDisc ? "disc question" : "update question";
+    return st.backlog  ? "dialogue backlog"
+           : !st.ask   ? "settings menu"
+           : st.askState ? "save state question"
+           : st.askDisc  ? "disc question"
+           : st.askCrash ? "crash question"
+                         : "update question";
 }
 
 bool canOpenExtras() {
@@ -394,32 +411,34 @@ void runStep(Step& s) {
         }
         SDL_SetJoystickVirtualButton(st.vpad, b, true);
         release(s, 2, b);
-    } else if (strcmp(s.cmd, "mouse") == 0 || strcmp(s.cmd, "click") == 0) {
+    } else if (strcmp(s.cmd, "mouse") == 0 || strcmp(s.cmd, "click") == 0 || strcmp(s.cmd, "realclick") == 0) {
         // The mouse, in window coordinates (as SDL gives them): moved there,
-        // or a left click there.
+        // or a left click there. realclick uses a physical mouse id so scripts can test the mouse-off prompt.
+        const bool real = s.cmd[0] == 'r';
+        const SDL_MouseID id = real ? (SDL_MouseID)1 : uiPointer::scriptId;
         float x = 0, y = 0;
         sscanf(s.arg, "%f %f", &x, &y);
         SDL_Event e = {};
         e.type = SDL_EVENT_MOUSE_MOTION;
         e.motion.timestamp = SDL_GetTicksNS();
         e.motion.windowID = presentWindow() != NULL ? SDL_GetWindowID(presentWindow()) : 0;
-        e.motion.which = uiPointer::scriptId;
+        e.motion.which = id;
         e.motion.x = x;
         e.motion.y = y;
         SDL_PushEvent(&e);
-        if (s.cmd[0] == 'c') {
+        if (s.cmd[0] == 'c' || real) {
             SDL_Event b = {};
             b.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
             b.button.timestamp = SDL_GetTicksNS();
             b.button.windowID = e.motion.windowID;
-            b.button.which = uiPointer::scriptId;
+            b.button.which = id;
             b.button.button = SDL_BUTTON_LEFT;
             b.button.down = true;
             b.button.clicks = 1;
             b.button.x = x;
             b.button.y = y;
             SDL_PushEvent(&b);
-            release(s, 4, 0);
+            release(s, real ? 6 : 4, 0);
         }
     } else if (strcmp(s.cmd, "text") == 0) {
         // Typed text, into the field being edited (s.arg lives as long as the script).
@@ -444,10 +463,9 @@ void runStep(Step& s) {
             return;
         }
         // A section by (the start of) its English name; earlier names too:
-        // saves, cards (Memory cards), states (Save states), text (Language), about (System).
+        // saves, cards (Memory cards), states (Save states), text (Language & text), about (System).
         for (int i = 0; i < SECTION_COUNT; i++) {
             if (SDL_strncasecmp(s.arg, sectionNames[i], strlen(s.arg)) == 0 ||
-                SDL_strncasecmp(s.arg, listNames[i], strlen(s.arg)) == 0 ||
                 (i == CARDS && (SDL_strcasecmp(s.arg, "cards") == 0 || SDL_strcasecmp(s.arg, "saves") == 0 ||
                                 SDL_strcasecmp(s.arg, "memory cards") == 0)) ||
                 (i == STATES && (SDL_strcasecmp(s.arg, "states") == 0 || SDL_strcasecmp(s.arg, "save states") == 0)) ||
@@ -469,6 +487,7 @@ void runStep(Step& s) {
     } else if (strcmp(s.cmd, "preset") == 0) {
         if (strcmp(s.arg, "save") == 0) opt::saveMySetup();
         else if (strcmp(s.arg, "reset") == 0) opt::resetAllToDefaults();
+        else if (strcmp(s.arg, "undo") == 0) opt::undoLast();
         else opt::applyPresetNamed(s.arg);
     } else if (strcmp(s.cmd, "wheel") == 0) {
         // The mouse wheel, notches (positive: up), over the window.
@@ -542,13 +561,13 @@ void runScript(bool onVBlank, unsigned long now, bool all = false) {
             SDL_SetJoystickVirtualButton(st.vpad, r.code, false);
         } else if (r.kind == 3 && st.vpad != NULL) {
             SDL_SetJoystickVirtualAxis(st.vpad, r.code, restingAxis(r.code));
-        } else if (r.kind == 4 || r.kind == 5) {
+        } else if (r.kind == 4 || r.kind == 5 || r.kind == 6) {
             SDL_Event b = {};
             b.type = SDL_EVENT_MOUSE_BUTTON_UP;
             b.button.timestamp = SDL_GetTicksNS();
             b.button.windowID = presentWindow() != NULL ? SDL_GetWindowID(presentWindow()) : 0;
-            b.button.which = uiPointer::scriptId;
-            b.button.button = r.kind == 4 ? SDL_BUTTON_LEFT : SDL_BUTTON_RIGHT;
+            b.button.which = r.kind == 6 ? (SDL_MouseID)1 : uiPointer::scriptId;
+            b.button.button = r.kind == 5 ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
             SDL_PushEvent(&b);
         }
         st.releases[i] = st.releases[--st.releaseCount];
@@ -597,7 +616,7 @@ const NavButton navButtons[] = {
 #define NAV_BUTTONS (int)IM_COUNTOF(navButtons)
 
 bool keyHeld[SDL_SCANCODE_COUNT]; // keys held for game buttons, from the events (open or not)
-bool bindKeyHeld[SDL_SCANCODE_COUNT]; // Bind took the keydown, so its repeats must not reach ImGui.
+bool consumedKeyHeld[SDL_SCANCODE_COUNT]; // Bind or the closing menu took the keydown, including its repeats.
 static std::string netplayNotice;
 static Uint64 netplayNoticeUntil;
 static bool netplayNoticeModal;
@@ -612,9 +631,13 @@ static ImDrawList* noticeList;
 // frameWindow: from its middle, 32 game pixels wider and taller a frame, what
 // it holds two frames after it is whole) and closes the other way, its text
 // gone first; a frame is 1/60 s. Its reason, when it has one, is a second
-// line, smaller. Sizes in game pixels at the menu's whole-pixel unit.
-// Return the bottom of the whole frame, including its glow, so a title
-// below it stays still while the notice opens and closes.
+// line: smaller, but not in a small window (a unit of two window pixels),
+// where that is half the size and hard to read; the notice may be wider there,
+// so that most reasons still take one line. While the touch pad shows it ends
+// at the window's middle: the pad's menu button, which one of them names, is
+// right of that. Sizes in game pixels at the menu's whole-pixel unit. Return
+// the bottom of the whole frame, including its glow, so a title below it stays
+// still while the notice opens and closes.
 int drawNotice(ImDrawList* dl, int w, int h, const PresentNotice& n) {
     ImFont* font = skin::dialogueFont();
     if (font == nullptr || n.text[0] == '\0') return n.below;
@@ -624,8 +647,9 @@ int drawNotice(ImDrawList* dl, int w, int h, const PresentNotice& n) {
     ImGuiStyle oldStyle = ImGui::GetStyle();
     float u = float(skin::unitFor(w, h));
     skin::setUnit(u);
-    float size = 14 * u, whySize = 14 * std::max(1.0f, floorf(u * 3 / 4));
-    float wrap = std::max(32 * u, std::min(264 * u, w - 56 * u));
+    const bool compact = u < 3;
+    float size = 14 * u, whySize = compact ? size : 14 * floorf(u * 3 / 4);
+    float wrap = std::max(32 * u, std::min((compact ? 336 : 264) * u, (touchShown() ? w / 2 : w - 16 * u) - 40 * u));
     ImVec2 text = font->CalcTextSizeA(size, FLT_MAX, wrap, n.text);
     ImVec2 why = n.why[0] ? font->CalcTextSizeA(whySize, FLT_MAX, wrap, n.why) : ImVec2(0, 0);
     float gap = n.why[0] ? 2 * u : 0;
@@ -636,7 +660,7 @@ int drawNotice(ImDrawList* dl, int w, int h, const PresentNotice& n) {
     ImVec2 min(16 * u, std::max(16 * u, ceilf((n.below + 16 * u) / u) * u));
     float whole = std::max(boxW, boxH), k;
     bool contents = false;
-    int64_t closing = int64_t(n.nowNs - n.postedNs) - int64_t(PRESENT_NOTICE_NS);
+    int64_t closing = int64_t(n.nowNs - n.endNs);
     if (closing >= 0) {
         k = whole - floorf(float(closing / frameNs) + 1) * 32 * u;
     } else {
@@ -753,6 +777,17 @@ void feedButtons(bool quiet) {
     io.AddKeyAnalogEvent(ImGuiKey_GamepadRStickDown, stick > 0, stick > 0 ? stick : 0.0f);
 }
 
+// Keep the cursor visible as the menu turns away. Disabling navigation would
+// hide it and still let direct key reads (e.g. Delete) change a setting.
+void discardClosingPresses() {
+    auto& queue = GImGui->InputEventsQueue;
+    for (int i = queue.Size - 1; i >= 0; --i) {
+        ImGuiInputEvent& e = queue[i];
+        if (e.Type == ImGuiInputEventType_Text || (e.Type == ImGuiInputEventType_Key && e.Key.Down))
+            queue.erase(&e);
+    }
+}
+
 // A cancelled touch can lose its mouse up. Release it in the SDL backend too.
 void cancelMenuTouch() {
     if (!st.touch.window) return;
@@ -771,10 +806,14 @@ void cancelMenuTouch() {
         if (e.Type == ImGuiInputEventType_MouseButton && e.MouseButton.MouseSource == ImGuiMouseSource_TouchScreen &&
             e.MouseButton.Button == ImGuiMouseButton_Left && e.MouseButton.Down) {
             g.InputEventsQueue.erase(&e);
+            skin::clearTouchSlider();
             return;
         }
     }
-    if (g.ActiveIdSource == ImGuiInputSource_Mouse && g.IO.MouseDown[ImGuiMouseButton_Left]) ImGui::ClearActiveID();
+    if (g.ActiveIdSource == ImGuiInputSource_Mouse && g.IO.MouseDown[ImGuiMouseButton_Left]) {
+        if (skin::isTouchSlider(g.ActiveId)) skin::cancelTouchSlider(g.ActiveId);
+        ImGui::ClearActiveID();
+    }
 }
 
 // Extras took the window's events, including releases that F1 never saw.
@@ -811,7 +850,7 @@ const char* buttonKeyName(const char* button) {
     for (int slot = 0; b >= 0 && slot < PAD_KEYS; slot++) {
         SDL_Scancode k = ::padKey(b, slot);
         if (k != SDL_SCANCODE_UNKNOWN && !keyboardOwn(k)) {
-            const char* name = SDL_GetScancodeName(k);
+            const char* name = padKeyDisplayName(k);
             return name != NULL && name[0] != '\0' ? trc("key", name) : NULL;
         }
     }
@@ -863,9 +902,115 @@ PFN_vkVoidFunction loadVk(const char* name, void* user) {
     return f;
 }
 
-// ImGui works in window pixels (frame()); SDL's text input area is in window
-// coordinates.
-void (*sdlSetImeData)(ImGuiContext*, ImGuiViewport*, ImGuiPlatformImeData*);
+// Text input / soft-keyboard state (SDL3 + Android). Replaces ImGui_ImplSDL3's
+// plain SDL_StartTextInput() so credential inputs pass SDL3 text-input
+// properties (username / hidden password, no autocorrect or capitalization, and
+// Android NO_SUGGESTIONS) and cleanly restart the Android soft keyboard when
+// focus switches directly between fields of different kinds.
+struct {
+    SDL_Window* window = nullptr;
+    ImGuiPlatformImeData data = {};
+    bool dirty = false;
+    TextInputKind frameKind = TextInputKind::Default;
+    TextInputKind wantedKind = TextInputKind::Default;
+    TextInputKind activeKind = TextInputKind::Default;
+    bool restartPending = false;
+    int restartWaitFrames = 0;
+} ime;
+
+thread_local struct {
+    SDL_Window* window;
+    SDL_PropertiesID props;
+} imeCall;
+
+void imeStartPlainNow(void) { SDL_StartTextInput(imeCall.window); }
+void imeStartPropsNow(void) { SDL_StartTextInputWithProperties(imeCall.window, imeCall.props); }
+void imeStopNow(void) { SDL_StopTextInput(imeCall.window); }
+
+void imeStart(SDL_Window* win, TextInputKind kind) {
+    if (win == nullptr) return;
+    imeCall.window = win;
+    if (kind == TextInputKind::Default) {
+        imeCall.props = 0;
+        gameStackForJava(imeStartPlainNow);
+        return;
+    }
+    SDL_PropertiesID props = SDL_CreateProperties();
+    if (props == 0) {
+        gameStackForJava(imeStartPlainNow);
+        return;
+    }
+    fillTextInputProperties(props, kind);
+    imeCall.props = props;
+    gameStackForJava(imeStartPropsNow);
+    SDL_DestroyProperties(props);
+    imeCall.props = 0;
+}
+
+void imeStop(SDL_Window* win) {
+    if (win == nullptr) return;
+    imeCall.window = win;
+    gameStackForJava(imeStopNow);
+}
+
+void imeUpdate() {
+    SDL_Window* win = SDL_GetKeyboardFocus();
+    const ImGuiPlatformImeData& data = ime.data;
+    const bool want = data.WantVisible || data.WantTextInput;
+    TextInputKind kind = ime.frameKind;
+    if (want && kind == TextInputKind::Default && GImGui != nullptr) {
+        if (const ImGuiInputTextState* edit = ImGui::GetInputTextState(GImGui->ActiveId)) {
+            if ((edit->Flags & ImGuiInputTextFlags_Password) != 0) kind = TextInputKind::Password;
+        }
+    }
+    ime.wantedKind = want ? kind : TextInputKind::Default;
+
+    if ((!want || ime.window != win) && ime.window != nullptr) {
+        imeStop(ime.window);
+        ime.window = nullptr;
+        ime.activeKind = TextInputKind::Default;
+        ime.restartPending = false;
+        ime.restartWaitFrames = 0;
+    }
+    if (!want || win == nullptr) return;
+
+    if (ime.dirty || ime.window != win) {
+        ime.dirty = false;
+        if (data.WantVisible) {
+            SDL_Rect r = {(int)data.InputPos.x, (int)data.InputPos.y, 1, (int)data.InputLineHeight};
+            SDL_SetTextInputArea(win, &r, 0);
+        }
+        ime.window = win;
+    }
+
+    // Switching directly between fields with different input kinds (for example
+    // Username -> Password) must stop text input first so SDL3 re-sends the
+    // Android soft keyboard InputType instead of keeping the previous keyboard.
+    if (SDL_TextInputActive(win) && ime.activeKind != ime.wantedKind) {
+        imeStop(win);
+        ime.activeKind = TextInputKind::Default;
+        ime.restartPending = true;
+        ime.restartWaitFrames = 0;
+    }
+
+    // On Android, SDL_StopTextInput hides the soft keyboard asynchronously on
+    // the UI thread. Wait for SDL_ScreenKeyboardShown to clear before calling
+    // SDL_StartTextInputWithProperties so Android_ShowScreenKeyboard actually
+    // runs with the new InputType (0 frames on desktop or hardware keyboards).
+    if (ime.restartPending) {
+        if (SDL_ScreenKeyboardShown(win) && ime.restartWaitFrames < 15) {
+            ime.restartWaitFrames++;
+            return;
+        }
+        ime.restartPending = false;
+        ime.restartWaitFrames = 0;
+    }
+
+    if (!SDL_TextInputActive(win)) {
+        imeStart(win, ime.wantedKind);
+        ime.activeKind = ime.wantedKind;
+    }
+}
 
 // The clipboard through SDL (ImGui's text fields), on the thread's own stack where Java runs it
 // (system/gamestack.h gameStackForJava): Android's ClipboardManager calls are binder calls on the calling
@@ -892,18 +1037,20 @@ void setClipboard(ImGuiContext* ctx, const char* text) {
     gameStackForJava(clipboardSetNow);
 }
 
-void setImeData(ImGuiContext* ctx, ImGuiViewport* vp, ImGuiPlatformImeData* data) {
+void setImeData(ImGuiContext*, ImGuiViewport*, ImGuiPlatformImeData* data) {
     ImGuiPlatformImeData d = *data;
     if (st.open && !st.leaving && st.motionFrame < menuMotion::OPENING_FRAMES) {
         auto view = menuMotion::opening(st.centre, skin::unit(), st.motionFrame);
-        ImVec2 bottom = view.project(ImVec2(d.InputPos.x, d.InputPos.y+d.InputLineHeight));
+        ImVec2 bottom = view.project(ImVec2(d.InputPos.x, d.InputPos.y + d.InputLineHeight));
         d.InputPos = view.project(d.InputPos);
-        d.InputLineHeight = fabsf(bottom.y-d.InputPos.y);
+        d.InputLineHeight = fabsf(bottom.y - d.InputPos.y);
     }
     float k = st.pixelsPerUnit > 0 ? 1.0f / st.pixelsPerUnit : 1.0f;
     d.InputPos = ImVec2(d.InputPos.x * k, d.InputPos.y * k);
     d.InputLineHeight *= k;
-    sdlSetImeData(ctx, vp, &d);
+    ime.data = d;
+    ime.dirty = true;
+    imeUpdate();
 }
 
 bool begin() {
@@ -930,10 +1077,10 @@ bool begin() {
     ImGui_ImplSDL3_InitForVulkan(presentWindow());
     // The gamepads are read here, by the game's bindings (feedButtons).
     ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, NULL, 0);
-    // The text cursor's place for input methods, in window coordinates again.
+    // The text cursor's place and soft-keyboard properties for input methods.
     ImGuiPlatformIO& pio = ImGui::GetPlatformIO();
-    sdlSetImeData = pio.Platform_SetImeDataFn;
     pio.Platform_SetImeDataFn = setImeData;
+    st.imeOwned = true;
     sdlGetClipboard = pio.Platform_GetClipboardTextFn;
     pio.Platform_GetClipboardTextFn = getClipboard;
     sdlSetClipboard = pio.Platform_SetClipboardTextFn;
@@ -947,7 +1094,9 @@ bool begin() {
     info.Device = (VkDevice)st.dev.device;
     info.QueueFamily = st.dev.queueFamily;
     info.Queue = (VkQueue)st.dev.queue;
-    info.DescriptorPoolSize = 16;
+    // Covers font atlas, save-state thumbnails, dialogue backlog, and up to
+    // kAchievementsMaxBadgeTextures badges with headroom.
+    info.DescriptorPoolSize = kUiVulkanDescriptorPoolSize;
     info.MinImageCount = 2;
     info.ImageCount = IMAGE_COUNT;
     info.UseDynamicRendering = true; // the pipeline comes with the first target's format (uiRecord)
@@ -1064,7 +1213,8 @@ void scrollToBlock(ImGuiWindow* w, float endY) {
     bool last = y1 == endY - origin;
     float view = w->Size.y - w->WindowPadding.y * 2;
     st.currentBlockTall = y1 - y0 > view;
-    float scroll = w->Scroll.y, want = scroll;
+    // Judge against smooth.target, not the transient w->Scroll.y while the page still glides.
+    float scroll = smooth.w == w ? smooth.target : w->Scroll.y, want = scroll;
     if (groupAtTop) {
         // A group reached by L2/R2: its heading at the top (above the cursor's row when the group's
         // first rows cannot take the cursor), its rows below.
@@ -1146,12 +1296,13 @@ ImVec2 arcPoint(int slot, int slots, float colH) {
 }
 
 int arcVisibleSlots(int total, float colH) {
-    for (int vis = total; vis > 7; vis--) {
+    const float minPitch = std::max(14.0f, ceilf(13.0f * skin::fontScale()) + 1.0f);
+    for (int vis = total; vis > 4; vis--) {
         float y0 = arcPoint(0, vis, colH).y;
         float y1 = arcPoint(1, vis, colH).y;
-        if (y1 - y0 >= 14.0f) return vis;
+        if (y1 - y0 >= minPitch) return vis;
     }
-    return std::min(total, 7);
+    return std::min(total, 4);
 }
 // From a command's point (the menu file's sprite table, placed at 0xA0,0x96
 // as setupMainMenuWithConfig does): its ball (sprites 0x109 + k, red 0x116 + k)
@@ -1187,7 +1338,7 @@ struct Layout {
 // The touch pad drawn over the menu (frame()) has its Select and Start in the
 // middle of the window's bottom edge, where the legend goes: their top (window
 // pixels), the lowest the panel may reach. With no pad shown, the window's bottom.
-float touchPadFloor() {
+float touchPadFloorImpl() {
     ImGuiIO& io = ImGui::GetIO();
     float bottom = io.DisplaySize.y;
     if (!touchShown()) return bottom;
@@ -1204,11 +1355,28 @@ Layout layout(int totalEntries) {
     Layout L;
     L.u = skin::unit();
     float u = L.u;
+    // The touch pad drawn over the menu (frame()) has its Select and Start in the
+    // middle of the window's bottom edge, where the legend goes: their top (window
+    // pixels) is the lowest the panel may reach. Other controls beside the help box
+    // (D-pad, sticks, face buttons) narrow L.help between the two halves.
+    TouchControl touchCs[32];
+    int touchN = 0;
+    float floorY = io.DisplaySize.y;
+    if (touchShown()) {
+        touchN = touchControls(touchCs, 32, io.DisplaySize.x, io.DisplaySize.y);
+        for (int i = 0; i < touchN; i++) {
+            if (touchCs[i].kind == TOUCH_SELECT || touchCs[i].kind == TOUCH_START)
+                floorY = std::min(floorY, touchCs[i].y - touchCs[i].h / 2);
+        }
+        floorY = std::max(floorY, 0.0f);
+    }
     // Up to 580 x 340 game pixels. Root shows the commands' arc and, beside it, what is in the
     // section under the cursor (drawPreview; user the arc alone until then);
     // entering any section or submenu switches to a full-width screen.
-    const int footH = 17, edge = 8, gap = 8;
-    int cw = (int)(io.DisplaySize.x / u), ch = (int)(touchPadFloor() / u);
+    const float fs = skin::fontScale();
+    const int footH = std::max(17, (int)ceilf(13.0f * fs) + 4), edge = 8, gap = 8;
+    const int arcReserve = std::max(24, (int)ceilf(13.0f * fs) + 11);
+    int cw = (int)(io.DisplaySize.x / u), ch = (int)(floorY / u);
     int pw = cw - 2 * edge < 580 ? cw - 2 * edge : 580, ph = ch - 2 * edge < 340 ? ch - 2 * edge : 340;
     const int helpH = ph < 280 ? kMessageHeight - 16 : kMessageHeight;
     ImVec2 o(floorf((cw - pw) / 2.0f) * u, floorf((ch - ph) / 2.0f) * u);
@@ -1216,7 +1384,29 @@ Layout layout(int totalEntries) {
     L.sheet = ImRect(at(edge, edge), at(pw - edge, ph - edge - footH - gap - helpH - gap));
     L.help = ImRect(at(edge, ph - edge - footH - gap - helpH), at(pw - edge, ph - edge - footH - gap));
     L.foot = ImRect(at(edge, ph - edge - footH), at(pw - edge, ph - edge));
-    L.colH = (float)std::max(120, ph - 2 * edge - footH - gap - 24);
+    if (touchN > 0) {
+        float padLeftMax = 0.0f;
+        float padRightMin = io.DisplaySize.x;
+        const float glow = 8.0f * u;
+        for (int i = 0; i < touchN; i++) {
+            const TouchControl& c = touchCs[i];
+            if (c.kind == TOUCH_SELECT || c.kind == TOUCH_START) continue;
+            if (c.y + c.h * 0.5f <= L.help.Min.y - glow || c.y - c.h * 0.5f >= L.help.Max.y + glow) continue;
+            if (c.x < io.DisplaySize.x * 0.5f) padLeftMax = std::max(padLeftMax, c.x + c.w * 0.5f);
+            else padRightMin = std::min(padRightMin, c.x - c.w * 0.5f);
+        }
+        const float margin = 8.0f * u;
+        const float clearL = padLeftMax > 0.0f ? std::max(L.help.Min.x, ceilf((padLeftMax + margin) / u) * u)
+                                               : L.help.Min.x;
+        const float clearR = padRightMin < io.DisplaySize.x
+                                 ? std::min(L.help.Max.x, floorf((padRightMin - margin) / u) * u)
+                                 : L.help.Max.x;
+        if (clearR - clearL >= 100.0f * u) {
+            L.help.Min.x = clearL;
+            L.help.Max.x = clearR;
+        }
+    }
+    L.colH = (float)std::max(120, ph - 2 * edge - footH - gap - arcReserve);
     L.origin = ImVec2(o.x + edge * u, o.y + (edge + 12) * u);
     L.visibleCommands = arcVisibleSlots(totalEntries, L.colH);
     return L;
@@ -1232,7 +1422,8 @@ bool listEntry(int index, const char* name, bool chosen, ImVec2 point, bool dimm
     ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
-    bool pressed = ImGui::Selectable("##entry", false, 0, ImVec2(width, 16 * u));
+    bool pressed = ImGui::Selectable("##entry", false, 0,
+                                     ImVec2(width, std::max(16.0f * u, ImGui::GetTextLineHeight())));
     ImGui::PopStyleColor(3);
     ImGui::PopID();
     *focused = ImGui::IsItemFocused();
@@ -1258,9 +1449,8 @@ bool stepped(ImGuiKey key) {
 
 // ---- the input in use -----------------------------------------------------------------
 
-// The legend (and the help box's key lines) shows one way of playing: the
-// keyboard and mouse, or a controller, whichever was last used deliberately
-// (xg-htn.35.19). Deliberate: a key pressed (not a repeat, not a modifier
+// The legend shows one way of playing: the keyboard and mouse, or a controller,
+// whichever was last used deliberately (xg-htn.35.19). Deliberate: a key pressed (not a repeat, not a modifier
 // alone), a mouse button or wheel, the mouse moved some way (12 window
 // coordinates within a quarter of a second, over two events at least: not
 // the one motion a window gets when it appears under the cursor); a
@@ -1280,17 +1470,17 @@ bool modifierKey(SDL_Scancode k) {
            k == SDL_SCANCODE_APPLICATION;
 }
 
-void noteInput(const SDL_Event* e) {
+void noteInputImpl(const SDL_Event* e, bool mouseEnabled) {
     switch (e->type) {
     case SDL_EVENT_KEY_DOWN:
         if (!e->key.repeat && !modifierKey(e->key.scancode)) inputUse.note(LegendInputEvent::KeyboardMouse);
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        if (e->button.which != SDL_TOUCH_MOUSEID && (st.open ? skin::menuMouse() : mouseGameEnabled() != 0))
+        if (e->button.which != SDL_TOUCH_MOUSEID && mouseEnabled)
             inputUse.note(LegendInputEvent::KeyboardMouse);
         break;
     case SDL_EVENT_MOUSE_WHEEL:
-        if (e->wheel.which != SDL_TOUCH_MOUSEID && (st.open ? skin::menuMouse() : mouseGameEnabled() != 0))
+        if (e->wheel.which != SDL_TOUCH_MOUSEID && mouseEnabled)
             inputUse.note(LegendInputEvent::KeyboardMouse);
         break;
     case SDL_EVENT_FINGER_DOWN:
@@ -1298,8 +1488,7 @@ void noteInput(const SDL_Event* e) {
         break;
     case SDL_EVENT_MOUSE_MOTION: {
         bool touchMouse = e->motion.which == SDL_TOUCH_MOUSEID;
-        bool mouseEnabled = !touchMouse && (st.open ? skin::menuMouse() : mouseGameEnabled() != 0);
-        inputUse.note(LegendInputEvent::MouseMotion, mouseEnabled, touchMouse,
+        inputUse.note(LegendInputEvent::MouseMotion, !touchMouse && mouseEnabled, touchMouse,
                       e->motion.timestamp, e->motion.xrel, e->motion.yrel);
         break;
     }
@@ -1342,7 +1531,8 @@ constexpr size_t LEGEND_KEYS = 104;
 // shows them (its bindings, the controller's own symbols), or the keys bound
 // now with Enter, Esc and the arrows (pad.h; a rebinding shows at once).
 struct Legend {
-    char choose[LEGEND_KEYS], back[LEGEND_KEYS], move[LEGEND_KEYS], section[LEGEND_KEYS], help[LEGEND_KEYS];
+    char choose[LEGEND_KEYS], back[LEGEND_KEYS], move[LEGEND_KEYS], section[LEGEND_KEYS], category[LEGEND_KEYS],
+        help[LEGEND_KEYS];
 };
 
 // A button's glyph, or without the game's font pad.c's label in the menu's language.
@@ -1372,6 +1562,7 @@ Legend legend(bool fullPage = false) {
         }
         join(l.move, directions.c_str(), nullptr);
         join(l.section, footerPadLabel("l1"), footerPadLabel("r1"));
+        join(l.category, footerPadLabel("l2"), footerPadLabel("r2"));
         join(l.help, footerPadLabel("select"), nullptr);
     } else {
         // Enter and Esc: the keys' labels in the catalog (msgctxt "key", as Delete).
@@ -1381,6 +1572,9 @@ Legend legend(bool fullPage = false) {
         const char* arrows = fullPage ? "\xe2\x86\x91\xe2\x86\x93" : "\xe2\x86\x91\xe2\x86\x93\xe2\x86\x90\xe2\x86\x92";
         snprintf(l.move, sizeof(l.move), "%s", skin::native() ? arrows : tr("Arrows"));
         join(l.section, buttonKeyName("l1"), buttonKeyName("r1"));
+        join(l.category, buttonKeyName("l2"), buttonKeyName("r2"));
+        if (l.category[0] == '\0')
+            snprintf(l.category, sizeof(l.category), "Ctrl+%s", skin::native() ? "\xe2\x86\x91/\xe2\x86\x93" : "Up/Down");
         snprintf(l.help, sizeof(l.help), "H");
     }
     return l;
@@ -1426,7 +1620,7 @@ void settingsClickRestore(ImGuiWindow* content) {
 // The window shows one of three screens a frame (drawFrame): the setup screen before a game
 // (ui.h uiDiscSetup, opened as the pre-game menu: its pages, then Settings, Start and Quit on
 // the commands' arc), the first-launch wizard (uiDiscSetup otherwise: its steps one at a time),
-// or the settings: F1 over a running game (every section, then Back, Reset and Quit) or the
+// or the settings: F1 over a running game (every section, then Back, Restart game and Quit) or the
 // setup screen's Settings before a game (every section, then Back to start). Each screen is a
 // function below over the same pieces: the commands' arc, or a page's pane across the panel
 // with its header bar and scroll bar, the help box under it, the message boxes and the legend.
@@ -1540,8 +1734,9 @@ bool startPressed(bool pad) {
 }
 
 // Start or Delete on an option (not while a control or a text field has the keys).
+// NewFrame may already have closed a drop-down on Escape or Back.
 bool resetPressed(bool pad) {
-    return !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive() &&
+    return st.escapeFree && !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive() &&
            (startPressed(pad) || (!capturing() && !popupOpen() && ImGui::IsKeyPressed(ImGuiKey_Delete, false)));
 }
 
@@ -1557,10 +1752,16 @@ int pageStep(bool pad) {
 }
 
 // The page `step` before or after on the arc (L1/R1, the header's < and >): with a pane open
-// the cursor goes to its first control, else onto the arc.
+// the cursor goes to its first control, else onto the arc. An open pane passes the Extras by: opened,
+// they start at once, which only choosing them on the arc should do.
 void changePage(const Arc& arc, int step) {
-    st.section = arc.order[(arc.place[st.section] + step + arc.sections) % arc.sections];
-    if (st.opened || st.inContent) {
+    const bool pane = st.opened || st.inContent;
+    int at = arc.place[st.section];
+    do {
+        at = (at + step + arc.sections) % arc.sections;
+    } while (pane && arc.order[at] == EXTRAS); // (the setup's own pages are fewer: never there)
+    st.section = arc.order[at];
+    if (pane) {
         st.enterContent = true;
     } else {
         st.focusSections = true;
@@ -1572,10 +1773,12 @@ void changePage(const Arc& arc, int step) {
 void searchKeys() {
     ImGuiIO& io = ImGui::GetIO();
     int jumpTo = 0;
-    if (opt::takeJump(&jumpTo)) {
+    std::string extrasTarget;
+    if (opt::takeJump(&jumpTo, &extrasTarget)) {
         st.section = jumpTo;
         st.opened = true;
         st.jumpFocus = true;
+        st.extrasTarget = std::move(extrasTarget);
     }
     if (!capturing() && !popupOpen() && !io.WantTextInput && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) {
         opt::clearSubmenu(st.section);
@@ -1695,7 +1898,9 @@ void drawArc(const Arc& arc, const Layout& L, ImDrawList* dl, int commandFocus, 
         }
         if (st.arcTop + vis < arc.entries) {
             ImVec2 botPt = L.command(vis - 1);
-            float cx = botPt.x + 18 * u, cy = botPt.y + 15 * u;
+            float cx = botPt.x + 18 * u;
+            float cy = std::min(L.foot.Min.y - 5.0f * u,
+                                botPt.y + std::max(15.0f * u, ImGui::GetTextLineHeight() + 1.0f * u));
             dl->PushClipRectFullScreen();
             skin::scrollArrow(dl, ImVec2(cx, cy), false);
             dl->PopClipRect();
@@ -1721,6 +1926,7 @@ void drawArc(const Arc& arc, const Layout& L, ImDrawList* dl, int commandFocus, 
         } else if (listEntry(i, entry, st.section == arc.order[i], L.command(slot), st.inContent, &focused)) {
             if (st.section != arc.order[i]) leavePage();
             st.section = arc.order[i];
+            st.extrasTarget.clear();
             st.enterContent = true;
             st.opened = true;
             st.arcWheel = 0;
@@ -1802,36 +2008,82 @@ ImRect drawPreview(const Arc& arc, const Layout& L, ImDrawList* dl, Name name) {
     if (!menuPreview() || L.sheet.Max.x - left < 120 * u) return ImRect();
     if (at < arc.sections)
         previewBox(dl, ImRect(left, L.sheet.Min.y, L.sheet.Max.x, L.sheet.Max.y), u, name(at), sectionPreview(arc.order[at]));
-    return ImRect(left, L.help.Min.y, L.help.Max.x, L.help.Max.y);
+    const float helpL = std::max(left, L.help.Min.x);
+    const float helpR = L.help.Max.x;
+    if (helpR - helpL >= 100.0f * u) return ImRect(helpL, L.help.Min.y, helpR, L.help.Max.y);
+    return ImRect(left, L.help.Min.y, L.sheet.Max.x, L.help.Max.y);
 }
 
 // What a pane's header bar says: its back control, its title, and on the right the section
-// steppers (at a section's or a setup page's top) or the wizard's step count.
+// steppers (at a section's or a setup page's top), the category steppers ("< 3/8 >"), or the wizard's step count.
 struct PaneTitle {
     const char* back;     // "< Back", "< Quit"
     const char* title;    // the page's name
     const char* subTitle; // its submenu's (nullptr: at its top)
     const char* steps;    // the wizard's "step/steps" (nullptr: the steppers, at the top)
     int changed = 0;      // steps is "3 changed", in purple (the full page of a section's help)
+    int stepAt = 0;       // open category's 1-based index (0: none)
+    int stepCount = 0;    // shown categories in this section
 };
 
+#ifdef XG_UI_SEARCH_TEST
+struct HeaderInfo {
+    std::string title, count;
+    ImRect prev, next;
+    bool prevDim = false, nextDim = false;
+    float titleRight = 0, countLeft = 0;
+};
+HeaderInfo searchTestLastHeader;
+#endif
+
 // The header bar at the top of the pane: the clickable back (< Back: st.backWanted), the
-// breadcrumb title, and the clickable < and > section steppers on the right (hidden on a
-// submenu's screen and in the wizard, which shows its step there). The steppers' click: -1, 1.
-int paneHeader(const ImRect& pane, float u, float headH, const PaneTitle& t) {
+// breadcrumb title, and on the right either the clickable < 3/8 > category steppers (in an
+// open category), the clickable < and > section steppers (at a page's top), or the wizard's
+// step count. A stepper click returns -1 or 1.
+int paneHeader(const ImRect& pane, float u, float headH, const PaneTitle& t, bool hadPopup = false) {
     ImGuiIO& io = ImGui::GetIO();
     int step = 0;
     float hy = pane.Min.y + kListTop * u;
     float hx = pane.Min.x + kListText * u;
     ImVec2 bsz = ImGui::CalcTextSize(t.back);
     ImRect br(ImVec2(hx - 2 * u, hy - u), ImVec2(hx + bsz.x + 4 * u, hy + bsz.y + u));
-    const bool canHover = !st.leaving && !popupOpen() && ImGui::IsMousePosValid();
+    const bool canHover = !st.leaving && !hadPopup && !popupOpen() && ImGui::IsMousePosValid();
     bool bHov = canHover && br.Contains(io.MousePos);
     st.paneDrawList->AddText(ImVec2(hx, hy), ImGui::GetColorU32(bHov ? skin::textWarning : skin::textHint), t.back);
     if (bHov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) st.backWanted = true;
     hx += bsz.x + 10 * u;
     float titleMaxX = pane.Max.x - (t.changed > 0 ? 12 : 10) * u; // (that number above the values of its page)
-    if (t.subTitle == nullptr && t.steps == nullptr) {
+#ifdef XG_UI_SEARCH_TEST
+    HeaderInfo info;
+#endif
+    if (t.stepAt > 0 && t.stepCount > 0) {
+        const char* prevTxt = "<";
+        const char* nextTxt = ">";
+        char countTxt[24];
+        snprintf(countTxt, sizeof countTxt, "%d/%d", t.stepAt, t.stepCount);
+        ImVec2 psz = ImGui::CalcTextSize(prevTxt), csz = ImGui::CalcTextSize(countTxt), nsz = ImGui::CalcTextSize(nextTxt);
+        const bool canPrev = t.stepAt > 1, canNext = t.stepAt < t.stepCount;
+        float rx = pane.Max.x - 10 * u;
+        ImRect nr(ImVec2(rx - nsz.x - 5 * u, hy - 2 * u), ImVec2(rx + 4 * u, hy + nsz.y + 2 * u));
+        bool nHov = canHover && nr.Contains(io.MousePos);
+        st.paneDrawList->AddText(
+            ImVec2(rx - nsz.x, hy),
+            ImGui::GetColorU32(!canNext ? skin::textDimmed : nHov ? skin::textWarning : skin::textHint), nextTxt);
+        if (nHov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) step = 1;
+        rx -= nsz.x + 6 * u;
+        st.paneDrawList->AddText(ImVec2(rx - csz.x, hy), ImGui::GetColorU32(skin::textHint), countTxt);
+        rx -= csz.x + 6 * u;
+        ImRect pr(ImVec2(rx - psz.x - 5 * u, hy - 2 * u), ImVec2(rx + 4 * u, hy + psz.y + 2 * u));
+        bool pHov = canHover && pr.Contains(io.MousePos);
+        st.paneDrawList->AddText(
+            ImVec2(rx - psz.x, hy),
+            ImGui::GetColorU32(!canPrev ? skin::textDimmed : pHov ? skin::textWarning : skin::textHint), prevTxt);
+        if (pHov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) step = -1;
+        titleMaxX = rx - psz.x - 8 * u;
+#ifdef XG_UI_SEARCH_TEST
+        info = {"", countTxt, pr, nr, !canPrev, !canNext, 0, rx - psz.x};
+#endif
+    } else if (t.subTitle == nullptr && t.steps == nullptr) {
         const char* prevTxt = "<";
         const char* nextTxt = ">";
         ImVec2 psz = ImGui::CalcTextSize(prevTxt), nsz = ImGui::CalcTextSize(nextTxt);
@@ -1869,38 +2121,46 @@ int paneHeader(const ImRect& pane, float u, float headH, const PaneTitle& t) {
         text += std::string(" > ") + t.subTitle;
         if (hx + ImGui::CalcTextSize(text.c_str()).x > titleMaxX) text = t.subTitle;
     }
-    st.paneDrawList->AddText(ImVec2(hx, hy), IM_COL32_WHITE, cutText(text.c_str(), titleMaxX - hx).c_str());
+    std::string drawnTitle = cutText(text.c_str(), titleMaxX - hx);
+    st.paneDrawList->AddText(ImVec2(hx, hy), IM_COL32_WHITE, drawnTitle.c_str());
+#ifdef XG_UI_SEARCH_TEST
+    info.title = drawnTitle;
+    info.titleRight = hx + ImGui::CalcTextSize(drawnTitle.c_str()).x;
+    if (info.countLeft == 0) info.countLeft = titleMaxX;
+    searchTestLastHeader = info;
+#endif
     return step;
 }
 
-// A page's pane across the panel (a section, a setup page or a wizard step): its box and header
-// bar (paneHeader: *headerStep, its steppers' click), and its child window, scrolled to the top
-// when the page changes, by the right stick when its description fits (or a long licence block is
-// open), its cursor put where the row asks or on the first control. The page is drawn into the
-// returned window, then finishRows and endPane.
-ImGuiWindow* beginPane(const ImRect& pane, float u, float rightStick, const PaneTitle& title, int* headerStep) {
+// A page's pane across the panel (a section, a setup page or a wizard step): its box and its
+// child window, scrolled to the top when the page changes, by the right stick when its
+// description fits (or a long licence block is open), its cursor put where the row asks or on
+// the first control. The page is drawn into the returned window, then finishRows and endPane
+// (which draws the header bar once the page's active category and count are known).
+ImGuiWindow* beginPane(const ImRect& pane, float u, float rightStick) {
     st.arcWheel = 0;
     float headH = std::max(16.0f * u, skin::rowHeight());
-    ImGui::SetCursorScreenPos(ImVec2(pane.Min.x + 8 * u, pane.Min.y + headH + 2 * u));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2((kListText - 8) * u, (kListTop - 2) * u));
+    ImGui::SetCursorScreenPos(ImVec2(pane.Min.x + 12 * u, pane.Min.y + headH + 2 * u));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2((kListText - 12) * u, (kListTop - 2) * u));
     smoothScrollBegin();
-    ImGui::BeginChild("content", ImVec2(pane.GetWidth() + 4 * u, pane.GetHeight() - headH - 4 * u),
+    ImGui::BeginChild("content", ImVec2(pane.GetWidth() - 4 * u, pane.GetHeight() - headH - 4 * u),
                       ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar);
     ImGui::PopStyleVar();
     ImGuiWindow* content = ImGui::GetCurrentWindow();
     smoothScrollEnd(content);
     settingsClickRestore(content);
-    // The box, its header bar and the scrolled contents in this draw list.
+    st.paneHadPopup = popupOpen();
+    // The box behind the scrolled contents in this draw list; endPane draws the header bar after the page.
     st.paneDrawList = content->DrawList;
     st.paneDrawList->PushClipRectFullScreen();
     skin::box(st.paneDrawList, pane.Min, pane.Max);
-    *headerStep = paneHeader(pane, u, headH, title);
     st.paneDrawList->PopClipRect();
     skin::focusWindow(); // the JP game's cursor band (none in the US game)
     if (st.shownSection != st.section || st.resetScroll) {
         settingsHelp.reset();
         st.currentBlockTall = false;
         ImGui::SetScrollY(0.0f); // each section/submenu from its top (one child shows them all)
+        smooth.target = 0.0f;
         smooth.snap = true;
         st.shownSection = st.section;
         st.resetScroll = false;
@@ -1945,15 +2205,21 @@ void finishRows(ImGuiWindow* content, bool resets) {
     opt::finishPage(y, resets && resetPressed(navPad()));
 }
 
-// The pane's end: scrolled to the cursor's block, and whether the cursor is in it.
-void endPane(ImGuiWindow* content, float u) {
+// The pane's end: scrolled to the cursor's block, its header bar drawn, and whether the cursor is in it.
+void endPane(ImGuiWindow* content, const ImRect& pane, float u, const PaneTitle& title, int* headerStep) {
     ImGui::Dummy(ImVec2(0, 2 * u));
     scrollToBlock(content, ImGui::GetCursorScreenPos().y);
     scrollPastControls(content);
+    float headH = std::max(16.0f * u, skin::rowHeight());
+    st.paneDrawList->PushClipRectFullScreen();
+    *headerStep = paneHeader(pane, u, headH, title, st.paneHadPopup);
+    st.paneDrawList->PopClipRect();
     st.inContent = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
     ImGui::EndChild();
     st.contentId = ImGui::GetItemID();
 }
+
+ImGuiID lastDescScrollId = 0;
 
 void captureScrollbarTouch() {
     if (!ImGui::IsItemActivated() || ImGui::GetIO().MouseSource != ImGuiMouseSource_TouchScreen) return;
@@ -2033,13 +2299,21 @@ const char* helpTitle() {
     return tr(sectionNames[row.label.empty() ? st.section : row.section]);
 }
 
-// The help box under the pane (or the preview, drawPreview): the description at the cursor (helpText), and
-// `keys`, the lines of the page's own keys. Select, H, a click on the box or on the legend's help open the
-// full page (readingFrame), headed `title`; on the settings' list for the section under the cursor.
+#ifdef XG_UI_SEARCH_TEST
+std::string searchTestLastHelp;
+std::string searchTestLastLegend;
+#endif
+
+// The help box under the pane (or the preview, drawPreview): the description at the cursor (helpText)
+// alone. Select, H, a click on the box or on the legend's help open the full page (readingFrame),
+// headed `title`; on the settings' list for the section under the cursor.
 void helpBox(bool shown, const ImRect& help, float u, float rightStick, bool pad, const char* title,
-             int section = SECTION_COUNT, const std::string& keys = "") {
+             int section = SECTION_COUNT) {
     if (helpText.empty()) helpText = tr("Choose an option for its description.");
-    const bool clicked = shown && settingsHelp.draw(helpText + keys, help.Min, help.Max, u, st.currentBlockTall ? 0.0f : rightStick);
+#ifdef XG_UI_SEARCH_TEST
+    searchTestLastHelp = helpText;
+#endif
+    const bool clicked = shown && settingsHelp.draw(helpText, help.Min, help.Max, u, st.currentBlockTall ? 0.0f : rightStick);
     const bool wanted = clicked || st.helpWanted || (helpPressed(pad) && !ImGui::IsAnyItemActive());
     st.helpWanted = false;
     if (!wanted || st.closing || capturing() || popupOpen() || ImGui::GetIO().WantTextInput) return;
@@ -2059,13 +2333,12 @@ bool askBox(const char* id, bool* ask, const char* question, const char* choice,
     }
     if (!beginMessage(id)) return false;
     textLines(question);
-    bool chosen = ImGui::Button(choice);
+    const int pick = dialogButtons({{choice}, {tr("Cancel")}});
+    bool chosen = pick == 0;
     if (chosen) {
         sfx::play(sfx::CHOOSE);
         ImGui::CloseCurrentPopup();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button(tr("Cancel")) || messageCancelled(pad)) {
+    } else if (pick == 1 || messageCancelled(pad)) {
         sfx::play(sfx::BACK);
         ImGui::CloseCurrentPopup();
     }
@@ -2073,21 +2346,80 @@ bool askBox(const char* id, bool* ask, const char* question, const char* choice,
     return chosen;
 }
 
+// The question before the engine restarts (menu.h askEngineRestart). It waits for another box to close: a
+// preset's, whose Apply asked for it.
+void engineBox(bool pad) {
+    if (st.engineAsk && !popupOpen()) {
+        ImGui::OpenPopup("##engine-ask");
+        st.engineAsk = false;
+    }
+    if (!beginMessage("##engine-ask")) return;
+    char question[200];
+    snprintf(question, sizeof question, tr("Restart into the %s engine now?"), tr(engineTitle(st.engineAskFor)));
+    textLines(question);
+    textLines("The game starts again from the beginning. Progress since your last memory card save is lost. Save states "
+              "work only in the engine that made them.");
+    const bool cancel = st.engineAskBy == EngineAsk::SWITCH, cancelled = messageCancelled(pad);
+    const bool laterFocus = st.engineAskBy == EngineAsk::PRESET;
+    const int pick = cancel ? dialogButtons({{tr("Restart now")}, {tr("Later"), false, laterFocus}, {tr("Cancel")}})
+                            : dialogButtons({{tr("Restart now")}, {tr("Later"), false, laterFocus}});
+    if (pick == 0) {
+        sfx::play(sfx::CHOOSE);
+        engineRestart(st.engineAskFor); // the choice saved too; the game quits at its next safe point (quit.c)
+        ImGui::CloseCurrentPopup();
+    } else if (pick == 1 || (cancelled && !cancel)) {
+        sfx::play(sfx::BACK);
+        engineSetSetting(st.engineAskFor);
+        settingsSave();
+        ImGui::CloseCurrentPopup();
+    } else if (cancel && (pick == 2 || cancelled)) {
+        sfx::play(sfx::BACK);
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+// First real mouse click or wheel step while menu_mouse has never been set: ask once whether to turn it on.
+// While open, the pointer shows and works inside this box; Esc or Back leaves menu_mouse unset so it can ask again.
+void mouseBox(bool pad) {
+    drawMouseAskPopup(st.mouseAsk, st.mouseAskOpen, pad, true);
+}
+
+bool canAskMouse() {
+    return !st.backlog && !st.ask && !st.look && !st.naming && !st.reading && !st.leaving && !st.closing &&
+           !st.mouseAsk && !st.mouseAskOpen && !st.resetAsk && !st.quitAsk && !st.engineAsk && !popupOpen() &&
+           !skin::menuMouse() && settingsGet("menu_mouse") == nullptr;
+}
+
+struct LegendOptions {
+    bool close = false;    // back closes the menu instead of going back a level
+    bool move = false;     // show move (or scroll on fullPage)
+    bool section = false;  // L1/R1 change section here
+    bool category = false; // L2/R2 (1/3) change category here
+    bool changed = false;  // row under cursor differs from default (show reset)
+    bool paging = false;   // PageUp/PageDown work and page is longer than screen
+    bool fullPage = false; // full page of the help: no choose, no help, move says "scroll"
+};
+
 // The controls of the menu itself for the way of playing in use (legend()); shorter where the
-// window is narrow. pageKeys: L1/R1 change the page here; changed: the option under the cursor differs
-// from its default, and the reset keys join the legend (no Reset button on the row). fullPage: what works on
-// the full page of the help: back, the reset, and Up and Down when it `scrolls`.
-void drawLegend(const ImRect& foot, float u, bool pageKeys, bool changed, bool settingsPages = false,
-                bool fullPage = false, bool scrolls = false) {
+// window is narrow, naming only what works where the cursor is.
+void drawLegend(const ImRect& foot, float u, const LegendOptions& opt) {
     ImGuiIO& io = ImGui::GetIO();
     ImDrawList* fl = ImGui::GetWindowDrawList();
-    Legend keys = legend(fullPage);
-    if (fullPage) keys.choose[0] = keys.help[0] = '\0';
-    if (fullPage && !scrolls) keys.move[0] = '\0';
-    const char* const actions[] = {tr("choose"), tr("back"), tr(fullPage ? N_("scroll") : N_("move")), tr("section"),
-                                   tr("reset"), tr("page up/down")};
-    SettingsLegend layout(keys.choose, keys.back, keys.move, pageKeys ? keys.section : "", changed ? resetText() : "",
-                          settingsPages && st.inContent, actions);
+    const bool pad = usingPad();
+    Legend keys = legend(opt.fullPage);
+    if (opt.fullPage) keys.choose[0] = keys.help[0] = '\0';
+    const char* const actions[SettingsLegend::PARTS] = {
+        tr("choose"),
+        tr(opt.close ? N_("close") : N_("back")),
+        tr(opt.fullPage ? N_("scroll") : N_("move")),
+        tr("section"),
+        tr("category"),
+        tr("reset"),
+        tr("page up/down"),
+    };
+    SettingsLegend layout(keys.choose, keys.back, opt.move ? keys.move : "", opt.section ? keys.section : "",
+                          opt.category ? keys.category : "", opt.changed ? resetText() : "", opt.paging, pad, actions);
     char helpLabel[128];
     snprintf(helpLabel, sizeof(helpLabel), "%s%s", keys.help, keys.help[0] != '\0' ? tr(": help") : "");
     float helpWidth = ImGui::CalcTextSize(helpLabel).x;
@@ -2106,14 +2438,23 @@ void drawLegend(const ImRect& foot, float u, bool pageKeys, bool changed, bool s
     // translation): it is cut short of the help part, never drawn over it
     // (and at no letter's foot: a large font is higher than the foot's box).
     fl->PushClipRect(foot.Min, ImVec2(foot.Max.x - helpWidth - 12 * u, io.DisplaySize.y), true);
+#ifdef XG_UI_SEARCH_TEST
+    searchTestLastLegend.clear();
+#endif
     for (int i = 0; i < IM_COUNTOF(parts); i++) {
         const SettingsLegendPart& p = parts[i];
         ImVec2 at(x + p.offset, y);
         fl->AddText(at, ImGui::GetColorU32(ImGuiCol_Text), p.text);
+#ifdef XG_UI_SEARCH_TEST
+        if (p.text[0]) searchTestLastLegend += (searchTestLastLegend.empty() ? "" : "  ") + std::string(p.text);
+#endif
         if (i == 1 && clicked(at, p.text)) st.backWanted = true;
     }
     fl->PopClipRect();
     fl->AddText(ImVec2(foot.Max.x - helpWidth - 4*u, y), ImGui::GetColorU32(ImGuiCol_Text), helpLabel);
+#ifdef XG_UI_SEARCH_TEST
+    if (helpLabel[0]) searchTestLastLegend += (searchTestLastLegend.empty() ? "" : "  ") + std::string(helpLabel);
+#endif
     if (clicked(ImVec2(foot.Max.x - helpWidth - 4 * u, y), helpLabel)) st.helpWanted = true;
 }
 
@@ -2122,7 +2463,7 @@ float rightStickY() {
            ImGui::GetKeyData(ImGuiKey_GamepadRStickUp)->AnalogValue;
 }
 
-// What the setup screen and the wizard's help box say where the page says nothing at the cursor.
+// What the setup screen's help box says where the page says nothing at the cursor.
 std::string setupIdleHelp() {
     char text[256];
     snprintf(text, sizeof(text), "%s", tr("Choose Presets, Settings, Discs or BIOS, then Start. Quit leaves "
@@ -2192,13 +2533,12 @@ void drawSetupScreen() {
         helpText = setupIdleHelp();
     } else {
         int headerStep = 0;
-        ImGuiWindow* content =
-            beginPane(L.sheet, u, rightStick, {tr("< Back"), tr(setupSectionNames[st.section]), nullptr, nullptr}, &headerStep);
+        ImGuiWindow* content = beginPane(L.sheet, u, rightStick);
         drawSetupSection(st.section, false);
         helpText = settingsHelp.finish();
         finishRows(content, false);
         if (helpText.empty()) helpText = setupIdleHelp();
-        endPane(content, u);
+        endPane(content, L.sheet, u, {tr("< Back"), tr(setupSectionNames[st.section]), nullptr, nullptr}, &headerStep);
         if (headerStep != 0) {
             changePage(arc, headerStep);
             sfx::play(sfx::MOVE);
@@ -2207,8 +2547,9 @@ void drawSetupScreen() {
     }
     helpBox(showPane, L.help, u, rightStick, pad, showPane ? tr(setupSectionNames[st.section]) : "");
     drawSetupModals();
+    mouseBox(pad);
     noteSettingsClick();
-    drawLegend(L.foot, u, true, false);
+    drawLegend(L.foot, u, {!showPane, true, showPane});
     ImGui::End();
 }
 
@@ -2232,24 +2573,23 @@ void drawWizardScreen() {
     const bool choosingMode = st.section == 0 && setupWizardChoosingMode();
     const char* title = tr(choosingMode ? N_("Settings mode") : wizardStepNames[st.section]);
     int headerStep = 0; // (no steppers)
-    ImGuiWindow* content = beginPane(L.sheet, u, rightStick,
-                                     {st.section == 0 ? tr("< Quit") : tr("< Back"), title, nullptr, choosingMode ? "" : steps},
-                                     &headerStep);
+    ImGuiWindow* content = beginPane(L.sheet, u, rightStick);
     drawSetupSection(st.section, true);
     helpText = settingsHelp.finish();
     finishRows(content, false);
-    if (helpText.empty() && !choosingMode && !simpleSettings()) helpText = setupIdleHelp();
-    endPane(content, u);
+    endPane(content, L.sheet, u,
+            {st.section == 0 ? tr("< Quit") : tr("< Back"), title, nullptr, choosingMode ? "" : steps}, &headerStep);
     paneScrollBar(L.sheet, content, u);
     helpBox(true, L.help, u, rightStick, pad, title);
     drawSetupModals();
+    mouseBox(pad);
     noteSettingsClick();
-    drawLegend(L.foot, u, false, false);
+    drawLegend(L.foot, u, {st.section == 0, true});
     ImGui::End();
 }
 
 // The settings: F1 over a running game (its sections, the two used while playing first; then
-// Back, Reset and Quit, each asked once), or the setup screen's Settings before a game (the
+// Back, Restart game and Quit, the last two asked once), or the setup screen's Settings before a game (the
 // sections in their own order, then Back to start). Sections have submenus, Search (and Ctrl+F)
 // and resettable rows; the Extras section opens the extras where they can open.
 void drawSettingsScreen() {
@@ -2276,10 +2616,12 @@ void drawSettingsScreen() {
         else leaveOrReturn();
     }
     if (!st.opened && !opt::inSubmenu(st.section) && startPressed(pad)) leaveOrReturn();
-    if (!opt::inSubmenu(st.section)) {
+    // L1/R1 change section from inside a category too (only a real submenu holds them back).
+    if (!opt::inSubmenu(st.section) || opt::inCategory(st.section)) {
         if (int step = pageStep(pad)) {
             leavePage();
             changePage(arc, step);
+            opt::clearSubmenu(st.section);
         }
     }
     searchKeys();
@@ -2294,23 +2636,24 @@ void drawSettingsScreen() {
     ImRect help = L.help;
     const char* title = "";      // of the full page of the help (helpBox)
     int section = SECTION_COUNT; // the one under the cursor, on the list
-    std::string keys;            // the page's own keys, for the help box
+    bool pageScrolls = false;
+    int catAt = 0, catCount = 0;
     if (showPane) {
         st.arrowEntry = -1;
     } else {
         // Before a game, Back to start alone (st.preGameSettings as it is now).
         auto name = [&](int i) -> const char* {
-            if (i < arc.sections) return tr(listNames[arc.order[i]]);
+            if (i < arc.sections) return tr(sectionNames[arc.order[i]]);
             if (st.preGameSettings) return tr("Back to start"); // i == sections
             if (i == arc.sections) return tr("Back");
-            if (i == arc.sections + 1) return tr(NC_("the game", "Reset"));
+            if (i == arc.sections + 1) return tr("Restart game");
             return tr("Quit");
         };
         auto command = [&](int i) {
             if (st.preGameSettings || i == arc.sections) {
                 leaveOrReturn(); // Back to start, Back
             } else if (i == arc.sections + 1) {
-                st.resetAsk = true; // Reset: confirm first
+                st.resetAsk = true; // Restart game: confirm first
             } else {
                 st.quitAsk = true; // Quit: confirm first
             }
@@ -2326,15 +2669,14 @@ void drawSettingsScreen() {
         noPane();
     } else {
         int headerStep = 0;
-        ImGuiWindow* content = beginPane(
-            L.sheet, u, rightStick, {tr("< Back"), tr(sectionNames[st.section]), opt::submenuTitle(st.section), nullptr},
-            &headerStep);
+        ImGuiWindow* content = beginPane(L.sheet, u, rightStick);
         if (settingsPageKeys() && settingsPagingAllowed()) settingsPaging.begin(content);
         if (opt::inCategory(st.section)) {
             // Inside a category: L2/R2 and Ctrl+Up/Down open the category before or after it.
             if (int step = settingsPaging.groupStep()) {
                 settingsPaging.cancel();
                 if (opt::stepCategory(st.section, step)) sfx::play(sfx::MOVE);
+                else sfx::play(sfx::BUZZ);
             }
         }
         if (st.section != EXTRAS || !canOpenExtras()) drawSection(st.section);
@@ -2351,33 +2693,38 @@ void drawSettingsScreen() {
         }
         finishRows(content, true);
         if (helpText.empty()) {
-            Legend buttons = legend();
-            char text[256];
-            snprintf(text, sizeof(text), tr("Up and Down select a setting. Left and Right adjust sliders. %s returns to the commands."),
-                     buttons.back[0] != '\0' ? buttons.back : tr("Back"));
-            helpText = text;
+            helpText = tr("Up and Down select a setting. Left and Right adjust sliders.");
         }
-        appendSettingsPagingHelp(keys, settingsPageKeys(), tr("page up/down"));
-        char groupKeys[96]; // L2/R2 on a controller; Ctrl and the arrows on the keyboard
-        if (usingPad()) snprintf(groupKeys, sizeof groupKeys, "%s/%s", footerPadLabel("l2", "L2"), footerPadLabel("r2", "R2"));
-        else snprintf(groupKeys, sizeof groupKeys, "Ctrl+%s", skin::native() ? "\xe2\x86\x91/\xe2\x86\x93" : "Up/Down");
-        // (Not on a category page's list: there they move nothing.)
-        appendSettingsGroupHelp(keys, settingsPageKeys() && (!opt::categoryPage(st.section) || opt::inCategory(st.section)),
-                                groupKeys, tr("previous/next group"));
-        endPane(content, u);
+        opt::categoryPosition(st.section, &catAt, &catCount);
+        endPane(content, L.sheet, u,
+                {tr("< Back"), tr(sectionNames[st.section]), opt::submenuTitle(st.section), nullptr, 0, catAt, catCount},
+                &headerStep);
+        pageScrolls = content->ContentSize.y + content->WindowPadding.y * 2.0f > content->InnerRect.GetHeight() + 0.5f;
         if (headerStep != 0) {
-            leavePage();
-            changePage(arc, headerStep);
-            sfx::play(sfx::MOVE);
+            if (opt::inCategory(st.section)) {
+                if (opt::stepCategory(st.section, headerStep)) {
+                    opt::takeSubmenuEnter();
+                    st.resetScroll = true;
+                    st.enterContent = true;
+                    sfx::play(sfx::MOVE);
+                } else {
+                    sfx::play(sfx::BUZZ);
+                }
+            } else {
+                leavePage();
+                changePage(arc, headerStep);
+                opt::clearSubmenu(st.section);
+                sfx::play(sfx::MOVE);
+            }
         }
         paneScrollBar(L.sheet, content, u);
     }
-    helpBox(help.GetWidth() > 0, help, u, showPane ? rightStick : 0.0f, pad, title, section, keys); // (on the arc the stick scrolls that)
-    // Reset and Quit, chosen on the commands' arc: each asks once, as the game's message box does
+    helpBox(help.GetWidth() > 0, help, u, showPane ? rightStick : 0.0f, pad, title, section); // (on the arc the stick scrolls that)
+    // Restart game and Quit, chosen on the commands' arc: each asks once, as the game's message box does
     // (both lose progress since the last save).
     if (askBox("##reset-ask", &st.resetAsk,
-               tr("Reset the game now? It starts over from the beginning, and progress since your last save is lost."),
-               tr(NC_("the game", "Reset")), pad)) {
+               tr("Restart the game now? It starts over from the beginning, and progress since your last save is lost."),
+               tr("Restart game"), pad)) {
         st.resetWanted = true;
         st.closing = true;
     }
@@ -2386,8 +2733,19 @@ void drawSettingsScreen() {
         st.quitWanted = true;
         st.closing = true;
     }
+    engineBox(pad);
+    mouseBox(pad);
     noteSettingsClick();
-    drawLegend(L.foot, u, true, st.inContent && opt::cursorRowChanged(), showPane && settingsPageKeys());
+    const bool categoryList = showPane && opt::categoryPage(st.section) && !opt::inCategory(st.section);
+    const bool inCat = showPane && opt::inCategory(st.section);
+    const bool inRealSub = showPane && opt::inSubmenu(st.section) && !inCat;
+    drawLegend(L.foot, u,
+               {!showPane && !st.preGameSettings,
+                !showPane || categoryList,
+                showPane && !inRealSub,
+                inCat && catCount > 1,
+                showPane && st.inContent && opt::cursorRowChanged(),
+                showPane && settingsPageKeys() && pageScrolls});
     ImGui::End();
 }
 
@@ -2432,15 +2790,19 @@ void sounds() {
 }
 
 // ImGui can process the touch press, motion and wheel on different frames.
-// Drop a button's press as the wheel scrolls, leaving both scrollbar drags alone.
+// Drop a button's or slider's press as the wheel scrolls, leaving both scrollbar drags alone.
 void cancelScrollClick() {
     ImGuiContext& g = *GImGui;
+    const bool isSlider = g.ActiveId != 0 && skin::isTouchSlider(g.ActiveId) &&
+                          g.IO.MouseDown[ImGuiMouseButton_Left];
     if (g.IO.MouseSource != ImGuiMouseSource_TouchScreen || g.IO.MouseWheel == 0 ||
-        g.ActiveIdMouseButton != ImGuiMouseButton_Left || !g.ActiveIdWindow) return;
+        (g.ActiveIdMouseButton != ImGuiMouseButton_Left && !isSlider) || !g.ActiveIdWindow) return;
     const ImVec2 drag = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
     if (fabsf(drag.y) >= g.IO.MouseDragThreshold && fabsf(drag.y) > fabsf(drag.x) &&
-        g.ActiveId != g.ActiveIdWindow->GetID("##scroll") && g.ActiveId != g.ActiveIdWindow->GetID("##desc_scroll"))
+        g.ActiveId != g.ActiveIdWindow->GetID("##scroll") && g.ActiveId != g.ActiveIdWindow->GetID("##desc_scroll")) {
+        if (isSlider) skin::cancelTouchSlider(g.ActiveId);
         ImGui::ClearActiveID();
+    }
 }
 
 ImGuiID topPopupId() {
@@ -2469,6 +2831,7 @@ void releaseWheel() {
 }
 
 void frame(SDL_Window* window) {
+    ime.frameKind = TextInputKind::Default;
     if (extrasJukeboxTick) extrasJukeboxTick();
     for (ImDrawList* list : projectedLists) IM_DELETE(list);
     projectedLists.clear();
@@ -2483,12 +2846,13 @@ void frame(SDL_Window* window) {
     }
     updateScale(window);
     ImGuiIO& io = ImGui::GetIO();
-    const bool mouseEnabled = skin::menuMouse();
+    const bool mousePrompt = st.mouseAsk || st.mouseAskOpen;
+    const bool mouseEnabled = skin::menuMouse() || mousePrompt;
 #ifdef XG_UI_SEARCH_TEST
     if (io.BackendRendererUserData != nullptr)
 #endif
         ImGui_ImplVulkan_NewFrame();
-    uiPointer::newFrame(mouseEnabled);
+    uiPointer::newFrame(mouseEnabled, mousePrompt || skin::menuPointerVisible(mouseEnabled));
     {
         // ImGui in window pixels: each game pixel a whole block of them
         // (uiEvent brings the mouse into pixels too).
@@ -2552,13 +2916,21 @@ void frame(SDL_Window* window) {
     settingsPaging.reserve(pageFocus ? pagePane : nullptr);
     const ImGuiID popup = topPopupId();
     const bool wasReading = st.reading;
+    // Include the sampled buttons and anything queued alongside F1. Releases still reach ImGui.
+    if (st.leaving) discardClosingPresses();
     ImGui::NewFrame();
     cancelScrollClick();
     skin::beginFrame();
     if (st.backlog) {
         if (drawBacklog()) st.closing = true;
+    } else if (st.ask && st.askState) {
+        if (drawStatePrompt()) st.closing = true;
     } else if (st.ask && st.askDisc) {
         if (drawDiscQuestion()) st.closing = true;
+#ifndef __ANDROID__
+    } else if (st.ask && st.askCrash) {
+        if (drawCrashQuestion()) st.closing = true;
+#endif
 #ifdef XG_UPDATER
     } else if (st.ask) {
         if (drawUpdateQuestion()) st.closing = true;
@@ -2582,6 +2954,7 @@ void frame(SDL_Window* window) {
     sounds();
     skin::endFrame(st.listWindow);
     ImGui::Render();
+    if (st.imeOwned) imeUpdate();
     if (topPopupId() != popup || st.reading != wasReading) releaseWheel();
     ImDrawData* data = ImGui::GetDrawData();
     for (int i = 0; i < data->CmdLists.Size; i++) {
@@ -2597,7 +2970,7 @@ void frame(SDL_Window* window) {
     // The touch pad over everything, where it is over the game: still while
     // the menu comes in and goes (touch.c takes its fingers, uiEvent).
     // Changing its rows previews it whether it shows or not (sections.cpp).
-    if (touchShown()) {
+    if (touchShown() && !st.askState) {
         if (touchPadList == nullptr) touchPadList = IM_NEW(ImDrawList)(ImGui::GetDrawListSharedData());
         ImDrawList* pad = touchPadList;
         pad->_ResetForNewFrame();
@@ -2713,6 +3086,7 @@ void suspend(bool menuOpen) {
 }
 
 bool initializeOpen() {
+    skin::clearTouchSlider();
     st.open = true;
     mouseCancelInput(); // The menu or Extras can take a release the game will never see.
     st.closing = false;
@@ -2720,8 +3094,12 @@ bool initializeOpen() {
     st.motionFrame = menuMotion::OPENING_FRAMES;
     st.preGameSettings = false;
     st.extrasFailed = false;
+    st.extrasTarget.clear();
     st.resetWanted = st.quitWanted = false;
-    st.resetAsk = st.quitAsk = false;
+    st.resetAsk = st.quitAsk = st.engineAsk = st.mouseAsk = st.mouseAskOpen = false;
+    // Any question left open when the menu closed is over (ImGui keeps popups on its stack):
+    // otherwise the next key would answer it, or popupOpen() would stay true on the section list.
+    if (!GImGui->OpenPopupStack.empty()) ImGui::ClosePopupToLevel(0, true);
     st.resetScroll = false;
     st.look = false;
     st.naming = false;
@@ -2756,6 +3134,7 @@ bool initializeOpen() {
     if (!skin::menuMouse()) st.mouse = ImVec2(-FLT_MAX, -FLT_MAX);
     st.lastNav = 0;
     st.openedAt = st.frames;
+    if (!st.setup && !st.backlog && !st.ask) startNotesMenuOpened(); // the player knows how now
     return resume;
 }
 
@@ -2764,9 +3143,17 @@ void stopTextInput(SDL_Window* window) {
     // comparison, so even an unchanged caret requests input again on reopen.
     ImGuiContext& g = *GImGui;
     g.PlatformImeData = {};
+    ime.frameKind = TextInputKind::Default;
+    ime.wantedKind = TextInputKind::Default;
+    ime.restartPending = false;
+    ime.restartWaitFrames = 0;
     if (auto setIme = g.PlatformIO.Platform_SetImeDataFn)
         setIme(&g, ImGui::GetMainViewport(), &g.PlatformImeData);
-    if (SDL_TextInputActive(window)) SDL_StopTextInput(window);
+    ime.window = nullptr;
+    ime.data = {};
+    ime.dirty = false;
+    ime.activeKind = TextInputKind::Default;
+    if (window != nullptr && SDL_TextInputActive(window)) imeStop(window);
 }
 
 bool beginLeaving(bool turns) {
@@ -2776,6 +3163,7 @@ bool beginLeaving(bool turns) {
     // End a held drag before frame() hides the pointer. An active slider
     // would read the invalid mouse position as its minimum.
     ImGuiContext& g = *GImGui;
+    skin::clearTouchSlider();
     if (g.ActiveIdSource == ImGuiInputSource_Mouse && g.IO.MouseDown[ImGuiMouseButton_Left]) ImGui::ClearActiveID();
     st.leaving = true;
     st.motionFrame = 0;
@@ -2783,6 +3171,8 @@ bool beginLeaving(bool turns) {
 }
 
 void finishClose() {
+    // The last event pump and script step can run without another frame.
+    if (st.leaving) discardClosingPresses();
     cancelMenuTouch();
     st.open = false;
     st.arcWheel = 0;
@@ -2823,8 +3213,14 @@ void run() {
     sfx::opened();
     if (st.backlog) {
         backlogOpened();
+    } else if (st.ask && st.askState) {
+        statePromptOpened();
     } else if (st.ask && st.askDisc) {
         discQuestionOpened(); // as the update question's box (no sound)
+#ifndef __ANDROID__
+    } else if (st.ask && st.askCrash) {
+        crashQuestionOpened(); // the same
+#endif
 #ifdef XG_UPDATER
     } else if (st.ask) {
         updateQuestionOpened(); // the question's box opens as the game's message boxes (no sound)
@@ -2869,7 +3265,11 @@ void run() {
         if (!st.closing && !st.backlog && !st.ask && st.opened && st.section == EXTRAS && canOpenExtras()) {
             // Switch contexts after Render, before presenting the settings pane.
             st.rendered = false;
-            int result = extrasOpenFromMenu();
+            std::string target = std::move(st.extrasTarget);
+            st.extrasTarget.clear();
+            int result = !target.empty() && extrasOpenFromMenuAt != nullptr
+                             ? extrasOpenFromMenuAt(target.c_str())
+                             : extrasOpenFromMenu();
             if (result < 0) {
                 st.extrasFailed = true;
             } else {
@@ -2899,17 +3299,23 @@ void run() {
     releaseButtons();
     // Nothing of the menu's left on the window: text input, mouse capture, its cursor shape.
     stopTextInput(presentWindow());
+    achievementsMenuClosed();
     SDL_CaptureMouse(false);
     closeCursorVisible = cursorWasVisible;
     gameStackForJava(closeCursor);
     ImGui::GetIO().ConfigFlags &= ~(ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange);
     finishClose();
-    settingsSave();
+    if (settingsSave()) {
+        st.saveWarned = false;
+    } else if (settingsSaveFailed() && !st.saveWarned && !st.setup) {
+        st.saveWarned = true;
+        presentNoticeInTurn(0, N_("The file cannot be written"), N_("Settings not saved"));
+    }
     if (extrasJukeboxEnd) extrasJukeboxEnd();
     spuOutputPause(0);
     hwPause(0);
     fprintf(stderr, "ui: %s closed; the game goes on\n", openedAs());
-    // A Reset or Quit chosen and confirmed on the commands' arc: the game is
+    // Restart game or Quit chosen and confirmed on the commands' arc: the game is
     // un-paused and the menu is closed, so it is safe to hand over. The reset
     // is only requested here: the game's checkSoftReboot does it at its own
     // safe point, never inside a vblank callback where its longjmp would
@@ -2974,12 +3380,21 @@ int searchTestToggleFrame(SDL_Window* window) {
         st.frames += menuMotion::OPENING_FRAMES;
     } else if (st.closing) {
         stopTextInput(window);
+        achievementsMenuClosed();
         finishClose();
         return -1;
     }
     frame(window);
     ++st.frames;
     return st.section;
+}
+
+// Opens and closes the settings over the game, or one of the screens that share the menu.
+void searchTestOpenAs(bool setup, bool backlog, bool ask) {
+    st.setup = setup, st.backlog = backlog, st.ask = ask;
+    initializeOpen();
+    finishClose();
+    st.setup = st.backlog = st.ask = false;
 }
 
 // Step the settings menu's exit one vblank at a time before searchTestToggleFrame finishes it.
@@ -2996,6 +3411,12 @@ bool searchTestLeavingFrame(SDL_Window* window) {
 
 void searchTestSetReady(bool ready) {
     st.ready = ready;
+}
+
+// The first setup at one of its steps, as uiDiscSetup opens it (discSetupOpened comes first); -1: it is over.
+void searchTestSetup(int step) {
+    st.setup = st.wizard = st.want = step >= 0;
+    st.setupSection = std::max(step, 0);
 }
 
 bool searchTestTogglePending() {
@@ -3030,6 +3451,35 @@ ImVec2 searchTestScrollbarPoint(bool description) {
 
 LegendFamily searchTestLegendFamily() {
     return inputUse.family();
+}
+
+std::string searchTestLegendText() {
+    return searchTestLastLegend;
+}
+
+std::string searchTestHelpBoxText() {
+    return searchTestLastHelp;
+}
+
+std::string searchTestExtrasTarget() {
+    return st.extrasTarget;
+}
+
+bool searchTestOpened() {
+    return st.opened;
+}
+
+bool searchTestCategoryHeader(std::string* title, std::string* count, ImVec2* prev, ImVec2* next,
+                              bool* prevDim, bool* nextDim, float* titleRight, float* countLeft) {
+    if (title) *title = searchTestLastHeader.title;
+    if (count) *count = searchTestLastHeader.count;
+    if (prev) *prev = searchTestLastHeader.prev.GetCenter();
+    if (next) *next = searchTestLastHeader.next.GetCenter();
+    if (prevDim) *prevDim = searchTestLastHeader.prevDim;
+    if (nextDim) *nextDim = searchTestLastHeader.nextDim;
+    if (titleRight) *titleRight = searchTestLastHeader.titleRight;
+    if (countLeft) *countLeft = searchTestLastHeader.countLeft;
+    return !searchTestLastHeader.count.empty();
 }
 #endif
 
@@ -3074,6 +3524,16 @@ void textLines(const char* text) {
             ImGui::TextUnformatted(a, b);
         }
     });
+}
+
+void wrapText(const char* text, float width, char* out, size_t size) {
+    if (out == nullptr || size == 0) return;
+    if (text == nullptr || width <= 0.0f) {
+        snprintf(out, size, "%s", text != nullptr ? text : "");
+        return;
+    }
+    std::string lines = textJoinLines(text, text + strlen(text), lineCut(width));
+    snprintf(out, size, "%s", lines.c_str());
 }
 
 namespace {
@@ -3164,7 +3624,7 @@ bool readingFrame() {
     if (!stays) sfx::play(sfx::BACK);
 
     const Layout L = layout(0);
-    const ImRect box(L.sheet.Min, L.help.Max);
+    const ImRect box(L.sheet.Min, ImVec2(L.sheet.Max.x, L.help.Max.y));
     beginScreenWindow("Help");
     HelpPage& page = reading.page;
     page = {reading.title, "", {{reading.text}}};
@@ -3185,9 +3645,9 @@ bool readingFrame() {
     const float x0 = box.Min.x + kListText * u, x1 = box.Max.x - 12 * u;
     const std::vector<PreviewLine> rows = drawnLines(page.lines, x0, x1, true);
     const int fit = std::max(1, (int)((box.Max.y - kListTop * u - top) / pitch)); // whole rows, as the game's lists
-    ImGui::SetCursorScreenPos(ImVec2(box.Min.x + 8 * u, top));
+    ImGui::SetCursorScreenPos(ImVec2(box.Min.x + 12 * u, top));
     ImGui::SetNextWindowContentSize(ImVec2(0, rows.size() * pitch));
-    ImGui::BeginChild("text", ImVec2(box.GetWidth() - 8 * u, fit * pitch), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
+    ImGui::BeginChild("text", ImVec2(box.GetWidth() - 12 * u, fit * pitch), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
     ImGuiWindow* text = ImGui::GetCurrentWindow();
     if (ImGui::IsWindowAppearing()) text->Scroll.y = 0.0f; // each from its top
     const float at = text->Scroll.y, stick = rightStickY();
@@ -3211,7 +3671,7 @@ bool readingFrame() {
         drawLine(st.paneDrawList, rows[i], x0, x1, top + (i - first) * pitch);
     ImGui::EndChild();
     paneScrollBar(box, text, u);
-    drawLegend(L.foot, u, false, settings && page.changed, false, true, (int)rows.size() > fit);
+    drawLegend(L.foot, u, {false, (int)rows.size() > fit, false, false, settings && page.changed, false, true});
     ImGui::End();
     return stays;
 }
@@ -3235,6 +3695,49 @@ void modalStyleEnd() {
         ImGui::PopStyleVar(st.modalStyles);
         st.modalStyles = 0;
     }
+}
+
+int drawMouseAskPopup(bool& ask, bool& open, bool pad, bool opensAnimation) {
+    if (ask) {
+        ask = false;
+        if (!popupOpen()) ImGui::OpenPopup("##mouse-ask");
+    }
+    nextModal();
+    bool modal = ImGui::BeginPopupModal("##mouse-ask", nullptr,
+                                        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
+                                            ImGuiWindowFlags_NoSavedSettings);
+    modalStyleEnd();
+    if (!modal) {
+        open = false;
+        return -2;
+    }
+    skin::frameWindow(opensAnimation);
+    open = true;
+    textLines(N_("The mouse is off in this menu."));
+    const int pick = dialogButtons({{tr("Use the mouse")}, {tr("Keep it off")}});
+    int result = -2;
+    if (pick == 0) {
+        sfx::play(sfx::CHOOSE);
+        skin::setMenuMouse(true);
+        open = false;
+        result = 1;
+        ImGui::CloseCurrentPopup();
+    } else if (pick == 1) {
+        sfx::play(sfx::CHOOSE);
+        skin::setMenuMouse(false);
+        open = false;
+        result = 0;
+        ImGui::GetIO().ClearInputMouse();
+        ImGui::CloseCurrentPopup();
+    } else if (messageCancelled(pad)) {
+        sfx::play(sfx::BACK);
+        open = false;
+        result = -1;
+        ImGui::GetIO().ClearInputMouse();
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+    return result;
 }
 
 void bindingsReset() {
@@ -3347,6 +3850,7 @@ bool OptionHelp::draw(const std::string& text, ImVec2 min, ImVec2 max, float u, 
         ImGui::InvisibleButton("##desc_scroll", ImVec2(8 * u, trackH));
         ImGui::PopItemFlag();
         if (ImGui::IsItemActive()) {
+            lastDescScrollId = ImGui::GetItemID();
             captureScrollbarTouch();
             float at = (io.MousePos.y - help.Min.y - 8 * u - thumbH / 2) / fmaxf(1.0f, inner - thumbH);
             scroll = std::clamp(at * maxScroll, 0.0f, maxScroll);
@@ -3367,6 +3871,12 @@ void markBlock() {
     if (activeHelp && activeHelp->window == ImGui::GetCurrentWindow()) activeHelp->rows.push_back({y, {}, {}});
 }
 
+void markEnd() {
+    if (opt::indexing()) return;
+    if (activeHelp && activeHelp->window == ImGui::GetCurrentWindow() && !activeHelp->rows.empty())
+        activeHelp->rows.push_back({ImGui::GetCursorScreenPos().y, {}, {}});
+}
+
 void markRow(const HelpRow& row) {
     if (activeHelp && activeHelp->window == ImGui::GetCurrentWindow() && !activeHelp->rows.empty()) activeHelp->rows.back().row = row;
 }
@@ -3383,6 +3893,10 @@ void markGroupBlock() {
 
 SDL_Window* window() {
     return presentWindow();
+}
+
+void requestTextInputKind(TextInputKind kind) {
+    ime.frameKind = kind;
 }
 
 const char* resetKeysText() {
@@ -3414,8 +3928,28 @@ bool menuUsesPad() {
     return usingPad();
 }
 
+void noteInput(const SDL_Event* e, bool mouseEnabled) {
+    noteInputImpl(e, mouseEnabled);
+}
+
+float touchPadFloor() {
+    return touchPadFloorImpl();
+}
+
+ImGuiID descScrollActiveId() {
+    return lastDescScrollId;
+}
+
 bool lookAvailable() {
     return st.open && !st.setup && !st.preGameSettings && !st.backlog && !st.ask;
+}
+
+void askEngineRestart(int engine, EngineAsk by) {
+    if (!lookAvailable() || netplayActive() || engine < 0 || engine == engineThis() || engineExecutable(engine) == nullptr)
+        return;
+    st.engineAsk = true;
+    st.engineAskFor = engine;
+    st.engineAskBy = by;
 }
 
 bool padHeld(const char* button) {
@@ -3549,6 +4083,22 @@ void wrappedText(const char* fmt, ...) {
     ImGui::TextUnformatted(lines.data(), lines.data() + lines.size()); // one item, TextWrapped's line spacing
 }
 
+void wrappedPath(const char* path) {
+    if (path == nullptr) return;
+    const char* end = path + strlen(path);
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    float width = w != nullptr ? ImGui::CalcWrapWidthForPos(w->DC.CursorPos, w->DC.TextWrapPos < 0.0f ? 0.0f : w->DC.TextWrapPos)
+                               : 0.0f;
+    if (width <= 0.0f) {
+        ImGui::TextUnformatted(path, end);
+        return;
+    }
+    std::string lines = textJoinLines(path, end, [width, font = ImGui::GetFont()](const char* p, const char* lineEnd) {
+        return textWrapPathCut(p, lineEnd, width, glyphAdvance, font);
+    });
+    ImGui::TextUnformatted(lines.data(), lines.data() + lines.size());
+}
+
 // ---- ui.h ----------------------------------------------------------------------------------
 
 extern "C" void uiRequestToggle(void) {
@@ -3574,18 +4124,26 @@ extern "C" int uiIsOpen(void) {
     return st.open;
 }
 
+extern "C" int uiPlayerInput(void) {
+    if (touchShown()) return UI_INPUT_TOUCH;
+    int pads = 0; // counted: a touch counts as a controller in inputUse
+    SDL_free(SDL_GetGamepads(&pads));
+    if (pads > 0 && inputUse.family() != LegendFamily::KeyboardMouse) return UI_INPUT_PAD;
+    return touchMode() != 0 ? UI_INPUT_TOUCH : UI_INPUT_KEYS;
+}
+
 extern "C" int uiEvent(const SDL_Event* e) {
     if (e->type == SDL_EVENT_LOCALE_CHANGED) {
         l10nLocaleChanged();
         return 1;
     }
-    noteInput(e);
+    noteInput(e, st.open ? skin::menuMouse() : mouseGameEnabled() != 0);
     lifecycle(e);
     const bool keyEvent = (e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_KEY_UP) &&
                           e->key.scancode < SDL_SCANCODE_COUNT;
     if (keyEvent) {
         if (!e->key.repeat) keyHeld[e->key.scancode] = e->key.down;
-        if (!e->key.down) bindKeyHeld[e->key.scancode] = false;
+        if (!e->key.down) consumedKeyHeld[e->key.scancode] = false;
     }
     if (netplayNoticeModal) {
         if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat) {
@@ -3610,18 +4168,25 @@ extern "C" int uiEvent(const SDL_Event* e) {
         }
         return 0;
     }
-    if (capturing() && captureEvent(e)) {
+    // F1 can share this batch with a display hotkey. Keep it out of the game
+    // and keep repeats of any swallowed key out of the next menu.
+    const bool closing = st.closing && !st.setup && !st.backlog && !st.ask;
+    if (closing && keyEvent && e->key.down) {
+        consumedKeyHeld[e->key.scancode] = true;
+        return 1;
+    }
+    if (!closing && capturing() && captureEvent(e)) {
         // ImGui saw the press that opened Bind and still needs its release.
         if (e->type == SDL_EVENT_KEY_UP) feedMenuKey(e);
-        if (keyEvent && e->key.down && !e->key.repeat) bindKeyHeld[e->key.scancode] = true;
+        if (keyEvent && e->key.down && !e->key.repeat) consumedKeyHeld[e->key.scancode] = true;
         if (!capturing()) st.bindClosed = true;
         return 1;
     }
-    if (keyEvent && e->key.repeat && bindKeyHeld[e->key.scancode]) return 1;
+    if (keyEvent && e->key.repeat && consumedKeyHeld[e->key.scancode]) return 1;
     // The touch pad drawn over the menu (frame()): a finger on one of its
     // controls is the pad's, with its mouse, and moves about as a controller
     // does (buttonHeld); the other touches tap and drag the menu.
-    if (touchMenuEvent(e)) {
+    if (!st.askState && touchMenuEvent(e)) {
         return 1;
     }
     switch (e->type) {
@@ -3643,10 +4208,12 @@ extern "C" int uiEvent(const SDL_Event* e) {
             }
             return 1;
         }
-        // The display hotkeys and Alt+Enter work in the menu too (pad.c).
-        if ((e->key.scancode >= SDL_SCANCODE_F2 && e->key.scancode <= SDL_SCANCODE_F12) ||
-            ((e->key.scancode == SDL_SCANCODE_RETURN || e->key.scancode == SDL_SCANCODE_KP_ENTER) &&
-             (e->key.mod & SDL_KMOD_ALT))) {
+        // The display hotkeys and Alt+Enter work in the menu too (pad.c), except while a save-state
+        // confirmation modal owns input (avoid F7/F8/F9 hotkeys behind the prompt).
+        if (!st.askState &&
+            ((e->key.scancode >= SDL_SCANCODE_F2 && e->key.scancode <= SDL_SCANCODE_F12) ||
+             ((e->key.scancode == SDL_SCANCODE_RETURN || e->key.scancode == SDL_SCANCODE_KP_ENTER) &&
+              (e->key.mod & SDL_KMOD_ALT)))) {
             return 0;
         }
         feedMenuKey(e);
@@ -3654,11 +4221,31 @@ extern "C" int uiEvent(const SDL_Event* e) {
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
         if (e->button.which == SDL_TOUCH_MOUSEID && e->button.button == SDL_BUTTON_LEFT)
             st.touch = {e->button.windowID, 0, true};
-        [[fallthrough]];
-    case SDL_EVENT_MOUSE_MOTION:
-    case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (!uiPointer::emulated(e->button.which) && canAskMouse()) {
+            st.mouseAsk = true;
+            st.mouse = ImVec2(e->button.x * st.pixelsPerUnit, e->button.y * st.pixelsPerUnit);
+            st.emulatedMouse = false;
+            ImGui::GetIO().AddMousePosEvent(st.mouse.x, st.mouse.y);
+            return 1;
+        }
+        uiPointer::processEvent(*e, st.pixelsPerUnit, st.mouse, st.emulatedMouse, skin::menuMouse() || st.mouseAskOpen);
+        return 1;
     case SDL_EVENT_MOUSE_WHEEL:
-        uiPointer::processEvent(*e, st.pixelsPerUnit, st.mouse, st.emulatedMouse);
+        if (!uiPointer::emulated(e->wheel.which) && (e->wheel.x != 0.0f || e->wheel.y != 0.0f) && canAskMouse()) {
+            st.mouseAsk = true;
+            st.mouse = ImVec2(e->wheel.mouse_x * st.pixelsPerUnit, e->wheel.mouse_y * st.pixelsPerUnit);
+            st.emulatedMouse = false;
+            ImGui::GetIO().AddMousePosEvent(st.mouse.x, st.mouse.y);
+            return 1;
+        }
+        uiPointer::processEvent(*e, st.pixelsPerUnit, st.mouse, st.emulatedMouse, skin::menuMouse() || st.mouseAskOpen);
+        return 1;
+    case SDL_EVENT_MOUSE_MOTION:
+        uiPointer::processEvent(*e, st.pixelsPerUnit, st.mouse, st.emulatedMouse,
+                                skin::menuMouse() || st.mouseAsk || st.mouseAskOpen);
+        return 1;
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        uiPointer::processEvent(*e, st.pixelsPerUnit, st.mouse, st.emulatedMouse, skin::menuMouse() || st.mouseAskOpen);
         return 1;
     case SDL_EVENT_FINGER_MOTION: {
         if (st.touch.scrollbar && e->tfinger.fingerID == st.touch.finger) return 1;
@@ -3735,6 +4322,18 @@ extern "C" int uiVBlank(void) {
         }
         st.lastVBlankNs = now;
     }
+    // A trust, damaged-signature or other-engine restart prompt for a save state load (savestate.h).
+    if (XG_STATE_HAVE(statePromptPending) && statePromptPending(nullptr)) {
+        if (!netplayActive() && begin()) {
+            st.ask = st.askState = true;
+            run();
+            st.ask = st.askState = false;
+            st.want = false;
+            if (statePromptPending(nullptr) && XG_STATE_HAVE(statePromptDecide)) statePromptDecide(0, 0);
+            return 1;
+        }
+        if (XG_STATE_HAVE(statePromptDecide)) statePromptDecide(0, 0);
+    }
     // The game waits for the other disc and none was found (cd/swap.c): the question, once a
     // wait. Not in a run nobody watches, nor online (the other player's game would wait too).
     if (!st.want && !st.wantBacklog && cdSwapTakeMissing() && cdSetupInteractive() && !netplayActive() && begin()) {
@@ -3785,6 +4384,20 @@ extern "C" int uiDiscSetupReleaseSwitch(char* folder, unsigned long size) {
     return discSetupReleaseSwitch(folder, size) ? 1 : 0;
 }
 
+extern "C" int uiAskCrash(void) {
+#ifdef __ANDROID__
+    return 0; // the app itself tells of a crash (CrashReportActivity.java)
+#else
+    if (!crashQuestionWanted() || !begin()) return 0;
+    if (!st.scriptLoaded) { st.scriptLoaded = true; loadScript(); }
+    st.ask = st.askCrash = true;
+    run();
+    st.ask = st.askCrash = false;
+    st.want = false;
+    return 1;
+#endif
+}
+
 #ifdef XG_UPDATER
 extern "C" void uiAskUpdates(void) {
     if (!begin()) return;
@@ -3800,6 +4413,10 @@ extern "C" void uiVulkanReady(const UiVulkan* dev) {
     st.dev = *dev;
     st.haveDevice = true;
     sectionsVulkan(dev->physical, dev->getInstanceProcAddr, dev->instance);
+    // In every run's log, so that one a player adds to a bug report says what it ran on.
+    char system[1024];
+    sysinfoLine(system, sizeof(system));
+    fprintf(stderr, "ui: system: %s\n", system);
 }
 
 // The overlay's pipeline for a target of format f: the first target's, or a
@@ -3829,6 +4446,8 @@ extern "C" void uiPrepare(void) {
     if (touchMode() == 0 && SDL_getenv("XG_HEADLESS") != nullptr) return; // also the notices' (drawNotice)
     Uint64 from = SDL_GetTicksNS();
     if (!begin()) return;
+    noticeOwned = st.vkReady && skin::native(); // from the first picture on (uiRecord), the start's notices too
+    presentNoticeDrawer(noticeOwned);
     int format = gpuPresentFormat();
     if (format != 0) ensurePipeline((VkFormat)format);
     int w = 0, h = 0;
@@ -3900,6 +4519,38 @@ static void drawNetplayNotice(ImDrawList* dl, int w, int h) {
     skin::setUnit(oldUnit);
 }
 
+static void drawGauntletClock(ImDrawList* dl, int w, int h, unsigned elapsed, unsigned best,
+                              const TouchControl* controls, int count) {
+    ImFont* font = skin::dialogueFont();
+    if (font == nullptr) return;
+    int unit = skin::unitFor(w, h);
+    float size = float(gauntletClockSize(unit));
+    char time[32], line[192];
+    gauntletTimeText(elapsed, time, sizeof time);
+    int width = int(ceilf(font->CalcTextSizeA(size, FLT_MAX, 0, time).x));
+    int fullWidth = 0;
+    if (best) {
+        char record[32], label[128];
+        snprintf(label, sizeof label, tr("Best %s"), gauntletTimeText(best, record, sizeof record));
+        snprintf(line, sizeof line, "%s   %s", time, label);
+        fullWidth = int(ceilf(font->CalcTextSizeA(size, FLT_MAX, 0, line).x));
+    }
+    GauntletClockLayout at = gauntletClockPlace(w, h, unit, width, fullWidth, controls, count);
+    if (at.x < 0) return;
+    const char* text = at.best ? line : time;
+    // One font pixel of outline. Sample whole texels, as for a notice.
+    const ImGuiPlatformIO& pio = ImGui::GetPlatformIO();
+    if (pio.DrawCallback_SetSamplerNearest != nullptr) dl->AddCallback(pio.DrawCallback_SetSamplerNearest, nullptr);
+    float pixel = size / 14;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            if (x || y) dl->AddText(font, size, ImVec2(at.x + x * pixel, at.y + y * pixel), IM_COL32_BLACK, text);
+        }
+    }
+    dl->AddText(font, size, ImVec2(float(at.x), float(at.y)), IM_COL32_WHITE, text);
+    if (pio.DrawCallback_SetSamplerLinear != nullptr) dl->AddCallback(pio.DrawCallback_SetSamplerLinear, nullptr);
+}
+
 extern "C" void uiRecord(void* cmd, int w, int h, int format, const int* picture) {
     const bool notice = !netplayNotice.empty() && (netplayNoticeModal || SDL_GetTicks() < netplayNoticeUntil);
     // The notices are ours while the game's look is here: present.c leaves
@@ -3907,7 +4558,8 @@ extern "C" void uiRecord(void* cmd, int w, int h, int format, const int* picture
     // they change hands shows the bitmap alone, never both). Not ready yet
     // (uiPrepare skipped): made ready for the next, once.
     static bool tried;
-    if (!st.ready && !tried && SDL_getenv("XG_HEADLESS") == nullptr && (presentNoticeGet(nullptr) || titleCardShown())) {
+    if (!st.ready && !tried && SDL_getenv("XG_HEADLESS") == nullptr &&
+        (presentNoticeGet(nullptr) || titleCardShown() || achievementsOverlayActive())) {
         tried = true;
         begin();
     }
@@ -3915,16 +4567,20 @@ extern "C" void uiRecord(void* cmd, int w, int h, int format, const int* picture
     noticeOwned = st.ready && st.vkReady && skin::native();
     presentNoticeDrawer(noticeOwned);
     PresentNotice shown;
-    const bool gameNotice = owned && noticeOwned && presentNoticeGet(&shown);
+    const bool overGame = !st.open || notice; // else the menu's frame has it, or the extras hide it
+    const bool gameNotice = owned && noticeOwned && overGame && presentNoticeGet(&shown);
     int rect[4];
     const bool card = titlecard::ready(st.open, picture != nullptr) && presentPictureRect(rect);
-    if (!st.open || notice) {
+    const bool achOverlay = achievementsOverlayReady(st.open);
+    if (overGame) {
         // Over the game: a movie's captions, Perfect Works' movie subtitles (pwsubs.cpp), the touch pad
-        // (touchpad.cpp), a notice, a title.
+        // (touchpad.cpp), the gauntlet timer, a notice, a title, or achievement notices/indicators.
         const char* text = picture ? regionalSubtitle() : nullptr;
         bool pad = touchShown() != 0;
         bool pwSubs = pwSubsShown(picture);
-        if ((!text && !pad && !notice && !pwSubs && !gameNotice && !card) || !begin()) return;
+        unsigned elapsed, best;
+        const bool timer = pcGauntletClock(&elapsed, &best) != 0;
+        if ((!text && !pad && !notice && !pwSubs && !gameNotice && !timer && !card && !achOverlay) || !begin()) return;
         if (!skin::native()) text = nullptr;
         // Zoom may put the movie's edges outside the presentation target.
         // Captions belong to the visible picture, including after a resize.
@@ -3936,7 +4592,7 @@ extern "C" void uiRecord(void* cmd, int w, int h, int format, const int* picture
             visibleWidth=visibleMax.x-visibleMin.x, visibleHeight=visibleMax.y-visibleMin.y;
             if (visibleWidth<16 || visibleHeight<24) text = nullptr;
         }
-        if (!text && !pad && !notice && !pwSubs && !gameNotice && !card) return;
+        if (!text && !pad && !notice && !pwSubs && !gameNotice && !timer && !card && !achOverlay) return;
         ImGui_ImplVulkan_NewFrame();
         gameStackForJava(ImGui_ImplSDL3_NewFrame); // (its cursor calls: pointer.h)
         ImGuiIO& io = ImGui::GetIO();
@@ -3947,16 +4603,30 @@ extern "C" void uiRecord(void* cmd, int w, int h, int format, const int* picture
         if (pwSubs) pwSubsDraw(overlay, picture);
         if (text) skin::caption(overlay, text, visibleMin, visibleMax);
         if (pad) touchpadDraw(overlay, float(w), float(h));
+        TouchControl controls[32];
+        int count = pad && (timer || card || achOverlay) ? touchControls(controls, IM_COUNTOF(controls), float(w), float(h)) : 0;
+        if (timer) drawGauntletClock(overlay, w, h, elapsed, best, controls, count);
         if (notice) drawNetplayNotice(overlay, w, h);
         int below = gameNotice ? drawNotice(overlay, w, h, shown) : presentPanelBottom();
         if (card) {
             static const int look = envIntClamp(envInt("XG_TITLE_CARD_LOOK", 1), 1, 3);
-            TouchControl controls[32];
-            int count = pad ? touchControls(controls, IM_COUNTOF(controls), float(w), float(h)) : 0;
             titlecard::draw(overlay, look, rect, skin::unitFor(w, h), below, controls, count);
         }
+        if (achOverlay) {
+            int achRect[4] = {0, 0, w, h};
+            if (!presentPictureRect(achRect)) {
+                achRect[0] = 0;
+                achRect[1] = 0;
+                achRect[2] = w;
+                achRect[3] = h;
+            }
+            achievementsOverlayDraw(overlay, w, h, achRect, below, controls, count);
+        }
         ImGui::Render();
-    } else if (!st.rendered || !st.vkReady) return;
+    } else if (!st.rendered || !st.vkReady) {
+        presentNoticeHidden(); // the extras' picture
+        return;
+    }
     ImDrawData* dd = ImGui::GetDrawData();
     if (dd == NULL || dd->DisplaySize.x <= 0 || dd->DisplaySize.y <= 0) {
         return;
@@ -3984,5 +4654,6 @@ extern "C" void uiVulkanShutdown(void) {
         ImGui_ImplVulkan_Shutdown();
         st.vkReady = false;
     }
+    achievementsVulkanShutdown();
     st.haveDevice = false;
 }

@@ -1254,6 +1254,78 @@ static void checkLongFileRequests(int slot) {
     free(path);
 }
 
+/* The photo request arrives at its own frame point. An earlier request
+ * still parks at its original point, with its original slot or direction. */
+static void checkPhotoPriority(int slot) {
+    stackActive = 1;
+    parks = notices = 0;
+    CHECK(!stateBusy());
+    stateRequestSave(slot);
+    CHECK(statePhotoPark() == STATE_PHOTO_BUSY);
+    CHECK(!parks && req.kind == REQ_SAVE && req.slot == slot && req.safe);
+    stateVBlankPoint();
+    CHECK(!parks);
+    stateSafePark();
+    CHECK(parks == 1 && !notices);
+    stateRequestDropSave(slot);
+
+    stateRequestLoad(slot);
+    CHECK(statePhotoPark() == STATE_PHOTO_BUSY);
+    CHECK(parks == 1 && req.kind == REQ_LOAD && req.slot == slot);
+    stateVBlankPoint();
+    CHECK(parks == 2 && !notices);
+    dropPendingBySlowdown();
+
+    notices = 0;
+    rewindDue = REWIND_BACK;
+    CHECK(statePhotoPark() == STATE_PHOTO_BUSY);
+    CHECK(!stateBusy() && parks == 2);
+    stateVBlankPoint();
+    CHECK(statePhotoPark() == STATE_PHOTO_BUSY);
+    CHECK(parks == 3 && req.kind == REQ_REWIND && req.rewind == REWIND_BACK);
+    rewindDue = 0;
+    dropPendingBySlowdown();
+
+    /* A card access, world, intermediate picture or replay gets no
+     * pending request and no save-state notice. */
+    max_align_t world;
+    busyCard[1] = 1;
+    CHECK(statePhotoPark() == STATE_PHOTO_REFUSED);
+    busyCard[1] = 0;
+    currentWorld = (HwWorld*)&world;
+    CHECK(statePhotoPark() == STATE_PHOTO_REFUSED);
+    currentWorld = NULL;
+    bookkeepingHeld = 1;
+    CHECK(statePhotoPark() == STATE_PHOTO_REFUSED);
+    bookkeepingHeld = 0;
+    savedModuleOnHeap = 1;
+    CHECK(statePhotoPark() == STATE_PHOTO_REFUSED);
+    savedModuleOnHeap = 0;
+    online = 1;
+    CHECK(statePhotoPark() == STATE_PHOTO_REFUSED);
+    online = 0;
+    CHECK(SDL_setenv_unsafe("XG_SLOWDOWN", "1", 1) == 0);
+    CHECK(statePhotoPark() == STATE_PHOTO_REFUSED);
+    CHECK(SDL_unsetenv_unsafe("XG_SLOWDOWN") == 0);
+    CHECK(!stateBusy() && parks == 3 && !notices);
+
+    CHECK(statePhotoPark() == STATE_PHOTO_PARKED);
+    CHECK(req.kind == REQ_PHOTO && parks == 4 && !stateAvailable(NULL));
+    stateVBlankPoint();
+    stateSafePark();
+    CHECK(parks == 4 && req.kind == REQ_PHOTO);
+    req.kind = REQ_NONE; /* the stand-in leaves the park pending */
+    CHECK(stateAvailable(NULL));
+
+    kept.body = malloc(1);
+    CHECK(stateKept());
+    CHECK(statePhotoPark() == STATE_PHOTO_PARKED);
+    stateRequestReturn();
+    CHECK(parks == 5 && req.kind == REQ_PHOTO && stateKept());
+    req.kind = REQ_NONE;
+    stateKeptDrop();
+}
+
 int main(void) {
     const int saveSlot = 2, loadSlot = 3;
     checkLateRead(MODE_LIST, GVK_LATE_LIST, 0);
@@ -1493,6 +1565,8 @@ int main(void) {
 #if defined(__x86_64__) || defined(__aarch64__)
     checkInactiveStackRequests(saveSlot);
 #endif
+
+    checkPhotoPriority(saveSlot);
 
     /* Run last because the park stub leaves the restart queued. */
     checkRestartWaitsForActiveVBlank();

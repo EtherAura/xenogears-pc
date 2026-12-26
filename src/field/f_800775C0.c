@@ -454,6 +454,9 @@ void fieldEntryPoint(void) {
         particleCreationSetup.m0_configs[0].m6_maxParticles = 0x10;
     }
     bootField();
+#ifdef PLATFORM_PC
+    pcFieldPartyChangeReset();
+#endif
     firstFrame = 0;
     fieldTransitionCompleted = 1;
 
@@ -508,6 +511,7 @@ void fieldEntryPoint(void) {
         updateAndRenderField();
         renderFullScreenTransitionEffect();
 #ifdef PLATFORM_PC
+        pcFieldPartyChangeTick();
         if (g_frameOddOrEven == 1 && playMusicAuthorized == 0 && isFieldTransitionPermittedByLoading() == 0 && isFieldBattlePrevented() == 0 &&
             !pcFieldBattleWaitsForLanding()) {
 #else

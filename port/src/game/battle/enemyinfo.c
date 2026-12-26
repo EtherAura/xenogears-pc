@@ -1,5 +1,5 @@
 /*
- * Optional enemy information window (F1 > Gameplay > Enemy info, off by
+ * Optional enemy information window (F1 > Battles > Enemy info, off by
  * default: pcGameplayEnemyInfo, port/src/system/gameplay.c). drawBattleMode1
  * calls this first each frame, under PLATFORM_PC; with the option off it
  * returns at once and the battle is the PS1's.

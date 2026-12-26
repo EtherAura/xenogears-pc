@@ -30,8 +30,8 @@ typedef struct {
 } RunLogAbout;
 
 /* This run's file in folder/logs (made when missing), after the files there have moved on, with about's lines
- * after its first, where a trim keeps them. No folder (NULL), or none that can be written: no file, and the
- * older ones stay where they are. part: as runLogOpen's. */
+ * after its first, where a trim keeps them. If a file cannot move, keep it and the newer files intact.
+ * This run then goes to logcat alone, as when folder is NULL or unwritable. Use part as for runLogOpen. */
 void runLogStart(const char* folder, const char* part, const RunLogAbout* about);
 
 /* The longest line that runLogMessage takes: a longer one is cut there. */

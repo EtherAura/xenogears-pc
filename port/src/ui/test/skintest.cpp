@@ -11,6 +11,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -83,6 +84,87 @@ static constexpr const char* slider = "Menu size";
 
 static bool drawTestSlider(int& value) {
     return skin::sliderInt(slider, &value, 0, 10, "%d", ImGuiSliderFlags_None, 3);
+}
+
+static void checkSnappedSliders() {
+    ImGuiIO& io = ImGui::GetIO();
+    auto checkCase = [&](int min, int max, int step, int start, ImGuiKey key, int expected, bool expectEdited) {
+        int value = start;
+        auto draw = [&](bool focus) {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(io.DisplaySize);
+            ImGui::Begin("snapped slider", nullptr, ImGuiWindowFlags_NoDecoration);
+            if (focus) {
+                ImGui::SetFocusID(ImGui::GetID("##snap"), ImGui::GetCurrentWindow());
+                ImGui::SetNavCursorVisible(true);
+            }
+            bool edited = skin::sliderInt("##snap", &value, min, max, "%d", ImGuiSliderFlags_AlwaysClamp, step, true);
+            ImGui::End();
+            ImGui::Render();
+            finishTextures();
+            return edited;
+        };
+        EXPECT(!draw(true));
+        io.AddKeyEvent(key, true);
+        bool edited = draw(false);
+        EXPECTF(edited == expectEdited && value == expected,
+                "snap [%d..%d] step %d start %d %s: got %d (edited %d), expected %d (edited %d)",
+                min, max, step, start, ImGui::GetKeyName(key), value, edited, expected, expectEdited);
+        io.AddKeyEvent(key, false);
+        EXPECT(!draw(false) && value == expected);
+    };
+
+    // Landing on multiples from a non-multiple (103 -> 105/110/125 up, 100 down).
+    checkCase(0, 400, 5, 103, ImGuiKey_RightArrow, 105, true);
+    checkCase(0, 400, 5, 103, ImGuiKey_LeftArrow, 100, true);
+    checkCase(25, 400, 10, 103, ImGuiKey_RightArrow, 110, true);
+    checkCase(25, 400, 10, 103, ImGuiKey_LeftArrow, 100, true);
+    checkCase(0, 1000, 25, 103, ImGuiKey_RightArrow, 125, true);
+    checkCase(0, 1000, 25, 103, ImGuiKey_LeftArrow, 100, true);
+    checkCase(0, 1000, 25, 100, ImGuiKey_GamepadDpadRight, 125, true);
+    checkCase(0, 1000, 25, 100, ImGuiKey_GamepadDpadLeft, 75, true);
+
+    // Non-multiple range ends stay reachable and clamp cleanly (enemy stats begin at 25).
+    checkCase(25, 400, 10, 30, ImGuiKey_LeftArrow, 25, true);
+    checkCase(25, 400, 10, 25, ImGuiKey_LeftArrow, 25, false);
+    checkCase(25, 400, 10, 25, ImGuiKey_RightArrow, 30, true);
+    checkCase(0, 95, 10, 90, ImGuiKey_RightArrow, 95, true);
+    checkCase(0, 95, 10, 95, ImGuiKey_RightArrow, 95, false);
+    checkCase(0, 95, 10, 95, ImGuiKey_LeftArrow, 90, true);
+
+    // Negative values step toward the next multiple in the direction of travel.
+    checkCase(-45, 45, 5, -13, ImGuiKey_RightArrow, -10, true);
+    checkCase(-45, 45, 5, -13, ImGuiKey_LeftArrow, -15, true);
+
+    // Choosing (activating) the slider keeps ImGui's finer movement (1 on a 0..100 range).
+    {
+        int value = 50;
+        auto frame = [&](ImGuiKey key, bool down, bool focus = false) {
+            if (key != ImGuiKey_None) io.AddKeyEvent(key, down);
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(io.DisplaySize);
+            ImGui::Begin("snapped grabbed", nullptr, ImGuiWindowFlags_NoDecoration);
+            if (focus) {
+                ImGui::SetFocusID(ImGui::GetID("##snap"), ImGui::GetCurrentWindow());
+                ImGui::SetNavCursorVisible(true);
+            }
+            bool edited = skin::sliderInt("##snap", &value, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp, 5, true);
+            ImGui::End();
+            ImGui::Render();
+            finishTextures();
+            return edited;
+        };
+        frame(ImGuiKey_None, false, true);
+        frame(ImGuiKey_Space, true);
+        frame(ImGuiKey_Space, false);
+        frame(ImGuiKey_RightArrow, true);
+        frame(ImGuiKey_RightArrow, false);
+        EXPECTF(value == 51, "activated snapped slider moves by 1 (got %d)", value);
+        frame(ImGuiKey_Escape, true);
+        frame(ImGuiKey_Escape, false);
+    }
 }
 
 static void checkGrabbedShaderSlider(bool pad) {
@@ -300,11 +382,11 @@ static const NameItem nameItems[] = {
 };
 
 template <typename Draw>
-static void nameFrame(Draw draw) {
+static void widgetFrame(Draw draw) {
     ImGui::NewFrame();
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
-    ImGui::Begin("names", nullptr, ImGuiWindowFlags_NoDecoration);
+    ImGui::Begin("widgets", nullptr, ImGuiWindowFlags_NoDecoration);
     draw();
     ImGui::End();
     ImGui::Render();
@@ -324,7 +406,7 @@ static DrawnItem drawItem(Item item, bool hovered = false, bool beside = false) 
     ImGuiIO& io = ImGui::GetIO();
     io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
     for (int frame = 0; frame < 4; frame++) {
-        nameFrame([&] {
+        widgetFrame([&] {
             if (beside) {
                 ImGui::Button("Beside");
                 ImGui::SameLine();
@@ -353,7 +435,7 @@ static void checkNamesAlike(const NameItem& item) {
     ImVec2 middle[2];
     auto frame = [&](bool focusFirst = false) {
         int pressed = 0;
-        nameFrame([&] {
+        widgetFrame([&] {
             for (int i = 0; i < 2; i++) {
                 if (item.name("My set", i, false)) pressed |= 1 << i;
                 if (focusFirst && i == 0) ImGui::FocusItem();
@@ -438,7 +520,7 @@ static void checkNameLikeLabel(const NameItem& item) {
     }
 }
 
-static void checkNameItems() {
+static ImGuiContext* widgetContext() {
     ImGuiContext* ctx = ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
@@ -448,10 +530,182 @@ static void checkNameItems() {
     io.DisplaySize = ImVec2(560, 336);
     io.DeltaTime = 1.0f / 60.0f;
     skin::setUnit(1.0f);
+    return ctx;
+}
+
+static void checkNameItems() {
+    ImGuiContext* ctx = widgetContext();
     for (const NameItem& item : nameItems) {
         checkWholeNames(item);
         checkNameLikeLabel(item);
         checkNamesAlike(item);
+    }
+    ImGui::DestroyContext(ctx);
+}
+
+// A plain dropdown: the selected row, the mouse and the keyboard can all be on different rows.
+static void checkComboHighlight() {
+    ImGuiContext* ctx = widgetContext();
+    ImGuiIO& io = ImGui::GetIO();
+    const char* labels[] = {"One", "Two", "Three", "Four"};
+    ImVec2 button, rows[IM_COUNTOF(labels)];
+    auto frame = [&] {
+        std::string colors;
+        widgetFrame([&] {
+            if (!skin::beginCombo("##numbers", labels[1])) {
+                button = GImGui->LastItemData.Rect.GetCenter();
+                return;
+            }
+            const auto& vertices = ImGui::GetWindowDrawList()->VtxBuffer;
+            for (int i = 0; i < IM_COUNTOF(labels); ++i) {
+                const int start = vertices.Size;
+                skin::comboItem(labels[i], i == 1);
+                if (i == 1) ImGui::SetItemDefaultFocus();
+                rows[i] = GImGui->LastItemData.Rect.GetCenter();
+                bool purple = false, white = false;
+                for (int j = start; j < vertices.Size; ++j) {
+                    const ImU32 col = vertices[j].col;
+                    purple |= col == IM_COL32(255, 48, 255, 255);
+                    white |= col == ImGui::GetColorU32(ImGuiCol_Text);
+                }
+                colors += purple == white ? '?' : purple ? 'p' : 'w';
+            }
+            skin::endCombo();
+        });
+        return colors;
+    };
+    auto check = [&](const char* wanted, const char* what) {
+        frame(); // Let the popup position and hover settle.
+        const std::string seen = frame();
+        EXPECTF(seen == wanted, "%s: dropdown colors %s, expected %s", what, seen.c_str(), wanted);
+    };
+    frame();
+    io.AddMousePosEvent(button.x, button.y);
+    frame();
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    io.AddMouseButtonEvent(0, false);
+    check("wpww", "open by mouse");
+    io.AddMousePosEvent(rows[3].x, rows[3].y);
+    check("wwwp", "hover");
+    io.AddKeyEvent(ImGuiKey_DownArrow, true);
+    frame();
+    io.AddKeyEvent(ImGuiKey_DownArrow, false);
+    check("wwpw", "Down with the mouse parked");
+    io.AddMousePosEvent(rows[0].x, rows[0].y);
+    check("pwww", "move the mouse after Down");
+    ImGui::DestroyContext(ctx);
+}
+
+static void checkDecimalInputs() {
+    ImGuiContext* ctx = widgetContext();
+    ImGuiIO& io = ImGui::GetIO();
+    struct Field {
+        const char* id;
+        float width;
+        int min, max, step, fast, initial, normal;
+        int value = initial;
+        ImRect rect{};
+    } fields[] = {
+        {"##ww", 68, 320, 16384, 16, 160, 1280, 1920},
+        {"##wh", 68, 240, 16384, 16, 160, 720, 1080},
+        {"##cw", 58, 1, 100, 1, 4, 16, 21},
+        {"##ch", 58, 1, 100, 1, 4, 9, 11},
+        {"##netplay-port", -1, 1024, 65535, 1, 100, 7461, 8000},
+        {"##int-limits", -1, INT_MIN, INT_MAX, 16, 160, 1280, 1920},
+    };
+    // The first two pairs lose focus to Set or Use. Record what the button
+    // sees on that frame. The port and the full-range step test use Enter.
+    ImVec2 apply[2];
+    int applied[4] = {};
+    auto frame = [&] {
+        widgetFrame([&] {
+            for (int i = 0; i < IM_COUNTOF(fields); i++) {
+                Field& f = fields[i];
+                ImGui::SetNextItemWidth(f.width);
+                skin::inputInt(f.id, &f.value, f.min, f.max, f.step, f.fast);
+                f.rect = ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+                if (i < 4) ImGui::SameLine();
+                if (i == 1 || i == 3) {
+                    if (ImGui::Button(i == 1 ? "Set##size" : "Use##aspect")) {
+                        applied[i - 1] = fields[i - 1].value;
+                        applied[i] = f.value;
+                    }
+                    apply[i / 2] = ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()).GetCenter();
+                }
+            }
+        });
+    };
+    auto click = [&](ImVec2 at, bool ctrl = false) {
+        io.AddMousePosEvent(at.x, at.y);
+        if (ctrl) io.AddKeyEvent(ImGuiMod_Ctrl, true);
+        frame();
+        io.AddMouseButtonEvent(0, true);
+        frame();
+        io.AddMouseButtonEvent(0, false);
+        frame();
+        if (ctrl) {
+            io.AddKeyEvent(ImGuiMod_Ctrl, false);
+            frame();
+        }
+    };
+    auto tap = [&](ImGuiKey key) {
+        io.AddKeyEvent(key, true);
+        frame();
+        io.AddKeyEvent(key, false);
+        frame();
+    };
+
+    frame();
+    for (int i = 0; i < IM_COUNTOF(fields); i++) {
+        Field& f = fields[i];
+        const float y = f.rect.GetCenter().y;
+        auto edit = [&](const std::string& text, int expected) {
+            const int before = f.value;
+            click(ImVec2(f.rect.Min.x + 5, y));
+            if (text.empty()) tap(ImGuiKey_Backspace);
+            for (char c : text) {
+                io.AddInputCharacter(c);
+                frame();
+                EXPECTF(f.value == before, "%s changed while typing %s", f.id, text.c_str());
+            }
+            ImGuiInputTextState* state = ImGui::GetInputTextState(ImGui::GetActiveID());
+            EXPECTF(state && text == state->GetText(), "%s expected text '%s'", f.id, text.c_str());
+            if (i < 4) {
+                applied[i] = 0;
+                click(apply[i / 2]);
+                EXPECT(applied[i] == f.value);
+                EXPECT(fields[i ^ 1].value == fields[i ^ 1].initial);
+            } else {
+                tap(ImGuiKey_Enter);
+            }
+            EXPECTF(f.value == expected, "%s '%s' stored %d, expected %d", f.id, text.c_str(), f.value, expected);
+        };
+        edit("-4294959296", f.min); // A negative that wrapped to positive 8000.
+        for (const char* digits : {"4294968256", "4294967317", "4294975296", "18446744073709551616"}) {
+            edit(digits, f.max);
+            edit("-" + std::string(digits), f.min);
+        }
+        edit(std::to_string(f.normal), f.normal);
+        edit("", f.normal);
+
+        const float side = f.rect.GetHeight();
+        const ImVec2 plus(f.rect.Max.x - side / 2, y);
+        const ImVec2 minus(plus.x - side - ImGui::GetStyle().ItemInnerSpacing.x, y);
+        for (bool ctrl : {false, true}) {
+            click(plus, ctrl);
+            EXPECT(f.value == f.normal + (ctrl ? f.fast : f.step));
+            click(minus, ctrl);
+            EXPECT(f.value == f.normal);
+            f.value = f.max;
+            click(plus, ctrl);
+            EXPECT(f.value == f.max);
+            f.value = f.min;
+            click(minus, ctrl);
+            EXPECT(f.value == f.min);
+            f.value = f.normal;
+        }
+        f.value = f.initial;
     }
     ImGui::DestroyContext(ctx);
 }
@@ -466,6 +720,8 @@ static int checkMenuUnit() {
     EXPECTF(height <= 431.0f, "menu height %.3f exceeds 431 pixels", height);
     EXPECT(skin::menuUnitFor(640, 432) == 2.0f);
     EXPECT(skin::menuUnitFor(300, 200) == 1.0f);
+
+    checkDecimalInputs();
 
     std::printf("skintest unit: %d checks, %d failed\n", checks, failures);
     return failures != 0;
@@ -889,11 +1145,13 @@ int main(int argc, char** argv) {
         checkGrabbedShaderSlider(false);
         checkGrabbedShaderSlider(true);
         checkClippedFloatSlider();
+        checkSnappedSliders();
     }
 
     ImGui::DestroyContext(ctx);
 
     checkNameItems();
+    checkComboHighlight();
 
     SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
     CHECK(SDL_InitSubSystem(SDL_INIT_VIDEO));

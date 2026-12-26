@@ -6,8 +6,11 @@ English | [日本語](display-ja.md)
 
 Lahan at 16:9 and six times the PS1 resolution, with Expanded vertical framing.
 
-F1 opens the settings menu (on a gamepad: Guide, or both stick clicks).
-Changes apply at once and are saved to `settings.ini`.
+F1 opens the settings menu (on a gamepad: Guide, or both stick clicks). A
+preview pane beside the section list shows what each section holds, and
+changed values show in purple. The mouse is off in the menu by default;
+clicking or scrolling with it asks once whether to turn it on. Changes apply
+at once and are saved to `settings.ini`.
 
 ![F1 > Display](img/display-menu.png)
 
@@ -16,7 +19,7 @@ Changes apply at once and are saved to `settings.ini`.
 ![4:3 TV and 16:9](img/display-aspect.webp)
 
 4:3 TV and 16:9: the wide aspects draw more of the scene at the sides.
-F1 > Display > Aspect (also F3).
+F1 > Display > Picture > Aspect (also F3).
 
 ![21:9](img/display-ultrawide.webp)
 
@@ -26,17 +29,27 @@ F1 > Display > Aspect (also F3).
 
 Expanded draws the lines the game leaves black above and below its picture,
 in fields, battles and the world map.
-F1 > Display > Vertical framing.
+F1 > Display > Picture > Vertical framing.
 
 ![Bars, Zoom and Blur beside a movie](img/display-widefill.webp)
 
 Movies stay 4:3. Wide fill puts bars, a zoomed picture or a blurred one beside
-them. F1 > Display > Wide fill (also F6).
+them. F1 > Display > Picture > Wide fill (also F6).
+
+On a wide picture, Field compass places the field's compass at the screen's
+edge, inside a 4:3, 16:9 or 21:9 frame, or turns it off.
+F1 > Display > Picture > Field compass.
 
 ![Fit, Integer and Stretch](img/display-scale.webp)
 
 Fit, Integer and Stretch, here a 4:3 picture in a 16:9 window.
-F1 > Display > Scale (also F4).
+F1 > Display > Picture > Scale (also F4).
+
+## Second screen
+
+A second window can stay open beside the game, or fill another display.
+It shows the play time and your money. F1 > Display > Second screen.
+It starts off, and closing that window turns it off again.
 
 ## Resolution and filters
 
@@ -44,25 +57,25 @@ F1 > Display > Scale (also F4).
 
 The game drawn at 1x to 12x its resolution, or Auto (from the window's
 height). The game itself still works with its 1x picture.
-F1 > Display > Resolution (Shift+F4 toggles 1x).
+F1 > Display > Quality > Resolution (Shift+F4 toggles 1x).
 
 ![True colour, 15-bit, 15-bit fine and Raw 8-bit](img/display-colour.png)
 
 Above 1x: True colour drops the PS1's dither, 15-bit keeps it at PS1 size,
 15-bit fine at the higher resolution.
-F1 > Display > Colour.
+F1 > Display > Quality > Colour.
 
 ![Nearest, Linear, Sharp, Bicubic and xBR](img/display-filter.png)
 
 How the picture is scaled to the window: Nearest, Linear, Sharp, Bicubic or
-xBR (edges). F1 > Display > Filter (also F5).
+xBR (edges). F1 > Display > Quality > Filter (also F5).
 
 ![Movie shader None and Smooth](img/display-movie-shader.png)
 
 Movies can have a filter and a shader of their own. Smooth (built in)
 softens the movies' block edges; while the picture has a shader, the
-movies get that instead. F1 > Display > Movies, Movie shader.
-Shader takes a `.slangp` or `.slang` preset for the whole picture.
+movies get that instead. F1 > Display > Movies > Movie filter and Movie
+shader. Shader takes a `.slangp` or `.slang` preset for the whole picture.
 
 With a shader folder set (F1 > Display > Shaders > Shader folder:
 a `shaders_slang` collection or your own; an installed one is found by
@@ -98,14 +111,18 @@ In fields, battles and on the world map, scenery and characters behind
 and in front of the party soften, while dialogue, portraits and the HUD
 stay sharp. It is the first piece of an HD-2D-style look, and it changes
 only how the picture is shown: the game still works with its own. The
-Enhanced engine only (F1 > System > Engine).
-F1 > Display > Depth of field (Off, Subtle, Medium, Strong) and Focus range
-(Narrow, Normal, Wide: how deep the sharp range around the party is).
+Enhanced engine only (F1 > System > Engine and updates > Engine; on the
+Original engine each Effects category also starts with an Engine row and
+**Switch to Enhanced...**, and F1 > Effects > HD-2D preset > All effects sets
+every effect at once).
+F1 > Effects > Depth of field > Depth of field (Off, Subtle, Medium, Strong)
+and Focus range (Narrow, Normal, Wide: how deep the sharp range around the
+party is).
 
 In fields, while someone speaks, the focus moves to them and the sharp
 range narrows a little, so the room around them softens; it eases in and
-back out over half a second. F1 > Display > Dialogue focus (On by default)
-turns it off.
+back out over half a second. F1 > Effects > Depth of field > Dialogue focus
+(On by default) turns it off.
 
 In a scripted shot, where the game holds the camera and nobody is
 speaking, the characters stay sharp and only the scenery softens: the
@@ -118,7 +135,8 @@ faintly at first and most at the edge, so the scene looks like a
 miniature. It adds to the depth of field: where both blur, the stronger
 shows. Dialogue,
 portraits and the HUD stay sharp. The Enhanced engine only (F1 > System >
-Engine). F1 > Display > Tilt-shift (Off, Subtle, Medium, Strong).
+Engine and updates > Engine). F1 > Effects > Depth of field > Tilt-shift
+(Off, Subtle, Medium, Strong).
 
 ## Lighting and glow
 
@@ -130,24 +148,35 @@ near them. Glow makes bright areas glow softly. Both are made from the
 picture the game draws and its depth. The rooms carry almost no lights of
 their own, so the light comes from above in every room. Dialogue, portraits
 and the HUD are not touched, and the game still works with its own picture.
-The Enhanced engine only (F1 > System > Engine).
-F1 > Display > Lighting and Glow (each Off, Subtle, Medium, Strong).
+The Enhanced engine only (F1 > System > Engine and updates > Engine).
+F1 > Effects > Lighting and shadows > Lighting and Glow (each Off, Subtle,
+Medium, Strong).
 
 With Lighting on, the characters take it too: each is lit as if it were
 round, brighter on the side toward the sun with a thin warm edge there and
 darker on the far side, gets shade at its feet in a corner, and what is near
-white on it glows. F1 > Display > Light on characters (On by default) turns
-it off.
+white on it glows. F1 > Effects > Lighting and shadows > Character light
+(On by default) turns it off.
 
-With Lighting or Glow on, fires, torches and lamps flicker indoors, at night
-and in battles (not in daylight, where a sunlit roof could pass for a
-flame): the light they throw on what is around them and their glow rise and
-fall, each fire in its own rhythm, while windows, the sky and white or blue
-lights stay steady. They keep their painted brightness under the lighting's
-shade and fog, and so does a flame drawn see-through over a wall. Scenes the
-game redraws over itself, such as Lahan burning with its heat shimmer, take
-every effect too. F1 > Display > Firelight flicker (On by default) turns it
-off.
+With Lighting, Glow, Lamp halos or Lamp shadows on, fires, torches and lamps
+flicker indoors, at night and in battles (not in daylight, where a sunlit roof
+could pass for a flame): the light they throw on what is around them and their
+glow rise and fall, each fire in its own rhythm, while windows, the sky and
+white or blue lights stay steady. They keep their painted brightness under the
+lighting's shade and fog, and so does a flame drawn see-through over a wall.
+Scenes the game redraws over itself, such as Lahan burning with its heat
+shimmer, take every effect too. F1 > Effects > Lighting and shadows > Firelight
+(On by default) turns it off.
+
+## Lamp halos
+
+Indoors, at night and in battles, a small soft halo hangs in the air round
+lamps, lit windows and fires. What stands nearer the camera than the lamp
+hides it, and the black around a cut-away room gets none. A fire's halo
+flickers with it (F1 > Effects > Lighting and shadows > Firelight). Dialogue,
+portraits and the HUD are not touched. The Enhanced engine only (F1 > System
+> Engine and updates > Engine). F1 > Effects > Lighting and shadows > Lamp
+halos (Off, Subtle, Medium, Strong).
 
 ## Shadows
 
@@ -159,8 +188,18 @@ cast through the picture's depth; each character's sprite is laid on the
 ground away from the sun, beside the game's own shadow under it, darkest at
 the feet and fading toward the head's end. Painted
 lights such as windows and lamps stay as bright as they are painted. The
-Enhanced engine only (F1 > System > Engine).
-F1 > Display > Shadows (Off, Subtle, Medium, Strong).
+Enhanced engine only (F1 > System > Engine and updates > Engine).
+F1 > Effects > Lighting and shadows > Shadows (Off, Subtle, Medium, Strong).
+
+## Lamp shadows
+
+Indoors, at night and in battles, a character near a lamp or a fire casts
+its shadow away from that light instead of from the sun, the more so the
+more light reaches it. A fire's shadows flicker with it. Where the ground is
+painted dark, the lamp also lights a pool on it, which the shadow cuts.
+Gears cast none of these. Dialogue, portraits and the HUD are not touched.
+The Enhanced engine only (F1 > System > Engine and updates > Engine). F1 >
+Effects > Lighting and shadows > Lamp shadows (Off, Subtle, Medium, Strong).
 
 ## Fog and colour grade
 
@@ -171,13 +210,14 @@ Small rooms barely change. Colour grade makes shadows a little cool and
 highlights a little warm, with a touch more colour and contrast. In fields
 outdoors by day and in battles the sky keeps the game's own colour: no haze
 lies over it, and its clouds take no warm tint. Dialogue, portraits and the
-HUD are not touched. The Enhanced engine only (F1 > System > Engine). F1 >
-Display > Fog and Colour grade (each Off, Subtle, Medium, Strong).
+HUD are not touched. The Enhanced engine only (F1 > System > Engine and
+updates > Engine). F1 > Effects > Atmosphere and colour > Fog and Colour
+grade (each Off, Subtle, Medium, Strong).
 
 Colour grade also leans gently into each place's own colour, read from the
 scenery itself: a sandy place a little warmer, a green one a little greener,
-a dark one a little bluer in its shadows, characters included. F1 > Display >
-Adapt to the area (On by default) turns that off.
+a dark one a little bluer in its shadows, characters included. F1 > Effects >
+Atmosphere and colour > Adapt to the area (On by default) turns that off.
 
 ## Particles
 
@@ -186,22 +226,28 @@ In fields, battles and on the world map, fine dust drifts where the place is lit
 how bright the place is. Each stays at its place in the room as the camera
 moves, behind the scenery and the characters in front of it, and as blurred
 as the depth of field makes things at its distance. Dialogue, portraits and
-the HUD are not touched. The Enhanced engine only (F1 > System > Engine).
-F1 > Display > Particles (Off, Subtle, Medium, Strong) and Particle size
-(Small, Medium, Large).
+the HUD are not touched. The Enhanced engine only (F1 > System > Engine and
+updates > Engine). F1 > Effects > Atmosphere and colour > Particles (Off,
+Subtle, Medium, Strong) and Particle size (Small, Medium, Large).
 
 With Particles on, characters also kick up dust where they walk on sand, dirt
 or a dusty floor, more when they run: soft clouds a step paler than the
-ground, lingering a moment, none on grass, water or snow. F1 > Display >
-Footstep dust (On by default) turns it off.
+ground, lingering a moment, none on grass, water or snow. F1 > Effects >
+Atmosphere and colour > Footstep dust (On by default) turns it off.
+
+Some places can have particles of their own instead: snow over the world map's
+snowfields, fireflies in the forests at night, sand on the wind in the desert
+and spray round a ship at sea. In fields a short list says which; on the world
+map the snow is told by its colour. F1 > Effects > Atmosphere and colour >
+Particles by place (Off by default) turns it on, with Particles on.
 
 ## Vignette
 
 In fields, battles and on the world map, the picture's edges a little
 darker, drawing the eye to the middle: up to 12, 22 or 35% darker at the
 corners. Dialogue, portraits and the HUD are not touched. The Enhanced engine
-only (F1 > System > Engine). F1 > Display > Vignette (Off, Subtle, Medium,
-Strong).
+only (F1 > System > Engine and updates > Engine). F1 > Effects > Atmosphere
+and colour > Vignette (Off, Subtle, Medium, Strong).
 
 ## Keep contrast
 
@@ -211,7 +257,8 @@ measures the darkest and brightest parts of each picture, as the game drew it
 and as it is shown, and brings the shown ones back toward the game's own:
 part of the way (Subtle, Medium) or all of it (Strong), easing as the scene
 changes. With every effect off it does nothing. The Enhanced engine only (F1 >
-System > Engine). F1 > Display > Keep contrast (Off, Subtle, Medium, Strong).
+System > Engine and updates > Engine). F1 > Effects > Atmosphere and colour >
+Keep contrast (Off, Subtle, Medium, Strong).
 
 ## Matte and film grain
 
@@ -222,8 +269,9 @@ lays a fine grain over the picture that holds still: one pattern fixed to the
 screen, so it does not crawl or flicker, the same at every resolution. Both
 come after everything above, so the grain stays sharp where the picture is
 soft, and Keep contrast does not take the matte back. Dialogue, portraits and
-the HUD are not touched. The Enhanced engine only (F1 > System > Engine).
-F1 > Display > Matte and Film grain (each Off, Subtle, Medium, Strong).
+the HUD are not touched. The Enhanced engine only (F1 > System > Engine and
+updates > Engine). F1 > Effects > Atmosphere and colour > Matte and Film
+grain (each Off, Subtle, Medium, Strong).
 
 ## Bokeh
 
@@ -231,26 +279,38 @@ With the depth of field or the tilt-shift on, the lamps, windows and sparks
 in the blurred parts of the picture open into soft six-sided discs, as small
 lights do through a camera's lens. Only what stands out of its surroundings
 does: a bright wall or sky makes none, and neither do the characters. The
-Enhanced engine only (F1 > System > Engine). F1 > Display > Bokeh (Off,
-Subtle, Medium, Strong).
+Enhanced engine only (F1 > System > Engine and updates > Engine). F1 >
+Effects > Depth of field > Bokeh (Off, Subtle, Medium, Strong).
 
 ## Metal sheen
 
 Gears, ships and the other models the game lights itself take a highlight
 from the room's sun, as metal does. Painted scenery and the characters are
-not touched. The Enhanced engine only (F1 > System > Engine). F1 > Display >
-Metal sheen (Off, Subtle, Medium, Strong).
+not touched. The Enhanced engine only (F1 > System > Engine and updates >
+Engine). F1 > Effects > Atmosphere and colour > Metal sheen (Off, Subtle,
+Medium, Strong).
 
 ## Water glints
 
 The open sea round a ship and the pools in a room sparkle toward the room's
-sun: short glints that gather on the waves and twinkle. Water is found by
-what it is, not by a list of rooms: the far backdrop below the horizon where
-it is blue, and what the game draws see-through over level ground where the
-result is blue or green-blue. Dialogue, portraits and the HUD are not touched.
-With GPU ordering on (F1 > Display), only the sea sparkles. The Enhanced
-engine only (F1 > System > Engine). F1 > Display > Water glints (Off, Subtle,
-Medium, Strong).
+sun: short glints that gather on the waves and twinkle. The glints find water
+by what it is, not by a list of rooms: the far backdrop below the horizon
+where it is blue, and what the game draws see-through, lying as water lies,
+where the result is blue or green-blue. A beam of light, a glow, smoke or a
+character's shadow is none.
+
+At Medium and Strong the water also throws a moving light: rippling bright
+lines on the walls and hulls beside it, on the floor of a pool and on
+characters who stand in it, by day in the sun's colour, indoors in the
+water's own. Subtle has the glints alone. Pools are found the same way,
+except in places where lit glass or a screen would pass for one; the rooms at
+sea are a short list.
+
+Dialogue, portraits and the HUD are not touched. When GPU ordering (F1 >
+Display > Performance > GPU ordering: Auto, Split batches, Ordered fallback)
+uses the ordered compute fallback, only the sea sparkles and throws light.
+The Enhanced engine only (F1 > System > Engine and updates > Engine). F1 >
+Effects > Atmosphere and colour > Water glints (Off, Subtle, Medium, Strong).
 
 ## Light shafts
 
@@ -259,8 +319,9 @@ than the place around it (windows, openings, the sky behind), in soft bands
 along the sun's way, and gentle sunbeams slant down from the top of the
 picture over the scenery. Out in the open (at sea, up in the sky, in the
 desert and the snow, on the world map) there are none. Dialogue, portraits
-and the HUD are not touched. The Enhanced engine only (F1 > System >
-Engine). F1 > Display > Light shafts (Off, Subtle, Medium, Strong).
+and the HUD are not touched. The Enhanced engine only (F1 > System > Engine
+and updates > Engine). F1 > Effects > Lighting and shadows > Light shafts
+(Off, Subtle, Medium, Strong).
 
 ## Sun glare
 
@@ -270,8 +331,8 @@ with a few faint lens rings across it, as a camera facing the light would
 see. It shows only as far as sky or far scenery shows on that side: a wall or
 a cliff there blocks it. In fields it is fainter over the sky, which stays
 blue. Dialogue, portraits and the HUD are not touched. The Enhanced engine
-only (F1 > System > Engine). F1 > Display > Sun glare (Off, Subtle, Medium,
-Strong).
+only (F1 > System > Engine and updates > Engine). F1 > Effects > Lighting and
+shadows > Sun glare (Off, Subtle, Medium, Strong).
 
 ## Cloud shadows
 
@@ -280,8 +341,19 @@ clouds drift slowly over the ground, from the same sun as the shadows. They
 keep their places on the ground as the camera moves and slant across walls;
 where a cloud and a cast shadow meet, the darker of the two shows. Rooms,
 caves and scenes at night get none. Dialogue, portraits and the HUD are not
-touched. The Enhanced engine only (F1 > System > Engine). F1 > Display >
-Cloud shadows (Off, Subtle, Medium, Strong).
+touched. The Enhanced engine only (F1 > System > Engine and updates >
+Engine). F1 > Effects > Lighting and shadows > Cloud shadows (Off, Subtle,
+Medium, Strong).
+
+## Leaf shadows
+
+In forests by day, the shadows of leaves lie on the ground in place of the
+clouds': sharp patches that sway and drift slowly, from the same sun as the
+shadows. They keep their places on the ground as the camera moves; where one
+meets a cast shadow, the darker of the two shows. Dialogue, portraits and the
+HUD are not touched. The Enhanced engine only (F1 > System > Engine and
+updates > Engine). F1 > Effects > Lighting and shadows > Leaf shadows (Off,
+Subtle, Medium, Strong).
 
 ## Smoothed motion
 
@@ -291,10 +363,11 @@ The game runs at 30 fps in most scenes. Motion smoothing draws the
 in-between pictures of fields and the world map at 60, 120, 144 or 240 Hz.
 At 120, 144 and 240 Hz it also smooths Gear poses in fields and battles.
 Host replay adds one game frame of delay. Game logic and sound keep their timing.
-F1 > Gameplay > Speedup, Motion smoothing, Motion display rate.
+F1 > Gameplay > Speed > Speedup, and F1 > Gameplay > 60 Hz & motion > Motion
+smoothing and Motion display rate.
 
-The Enhanced engine (F1 > System > Engine) runs fields, the world map and
-battles at 60 fps instead.
+The Enhanced engine (F1 > System > Engine and updates > Engine) runs fields,
+the world map and battles at 60 fps instead.
 
 ## Performance overlay
 
@@ -310,6 +383,7 @@ Frame, CPU, GPU and audio timings. F10; Shift+F10 writes them to a log.
 | Vertical framing | Original |
 | Scale | Fit |
 | Wide fill | Bars |
+| Field compass | Screen edge |
 | Resolution | 1x |
 | Colour | True colour |
 | Filter | Nearest |
@@ -318,16 +392,19 @@ Frame, CPU, GPU and audio timings. F10; Shift+F10 writes them to a log.
 | Dialogue focus | On |
 | Tilt-shift | Off |
 | Lighting | Off |
-| Firelight flicker | On |
-| Light on characters | On |
+| Firelight | On |
+| Character light | On |
 | Glow | Off |
+| Lamp halos | Off |
 | Shadows | Off |
+| Lamp shadows | Off |
 | Fog | Off |
 | Colour grade | Off |
 | Adapt to the area | On |
 | Particles | Off |
 | Particle size | Small |
 | Footstep dust | On |
+| Particles by place | Off |
 | Vignette | Off |
 | Keep contrast | Off |
 | Matte | Off |
@@ -338,9 +415,13 @@ Frame, CPU, GPU and audio timings. F10; Shift+F10 writes them to a log.
 | Light shafts | Off |
 | Sun glare | Off |
 | Cloud shadows | Off |
+| Leaf shadows | Off |
 | Speedup | Off |
 | Motion display rate | 60 Hz |
 
-F11 or Alt+Enter: fullscreen. F1 > Display > Advanced has Geometry (Subpixel
-geometry, Perspective textures, Restore thin surfaces, Close surface gaps),
-Display lock and VSync wait.
+F11 or Alt+Enter: fullscreen. F1 > Display > Quality also has 3D scene
+resolution, Smooth edges (MSAA), Exact smooth edges (MSAA), Steady 3D
+(subpixel), Straight textures (perspective), Restore thin surfaces, Close
+surface gaps and Pause blur. F1 > Display > Performance has Auto GPU limit,
+GPU ordering, Display lock, VSync wait, the performance overlay and the
+performance log.

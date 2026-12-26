@@ -100,9 +100,9 @@ static int defaultPackReload(void) {
     CHECK(texturePackEnabled() && texturePackChosen() && !strcmp(texturePackRoot(),packBase));
     CHECK(!texturePackSample(&page,page.request,0,&s));
 
-    /* Disable keeps the menu's empty root this run and saves "none" for the next. */
+    /* Disable saves "none" and Reload reads it back right away as well as on the next run. */
     texturePackSetRoot(""); texturePackReload();
-    CHECK(!texturePackEnabled() && !texturePackRoot()[0]);
+    CHECK(!texturePackEnabled() && !strcmp(texturePackRoot(),"none"));
     texturePackShutdown(); texturePackPrepare(); texturePackReload();
     CHECK(!texturePackEnabled() && !strcmp(texturePackRoot(),"none"));
 
@@ -146,6 +146,16 @@ int main(int argc, char** argv) {
     CHECK(rawFile(path,meta,sizeof(meta)-1)); texturePackReload();
     TexturePackStats stats; texturePackStats(&stats);
     CHECK(!strcmp(stats.name,"Procedural fixture") && !strcmp(stats.author,"GPU tests"));
+    {   /* What else the pack holds. A reload reads the setting again: the menu's Off and On change it. */
+        char glyphs[3400], movies[3400];
+        CHECK(!stats.glyphs && !stats.movies);
+        snprintf(glyphs,sizeof(glyphs),"%s/%s/glyphs",argv[1],texturePackVersion()); CHECK(SDL_CreateDirectory(glyphs));
+        snprintf(movies,sizeof(movies),"%s/%s/movies",argv[1],texturePackVersion()); CHECK(SDL_CreateDirectory(movies));
+        settingsSet("texture_pack","none"); texturePackReload(); CHECK(!texturePackEnabled());
+        settingsSet("texture_pack",argv[1]); texturePackReload(); texturePackStats(&stats);
+        CHECK(texturePackEnabled() && texturePackChosen() && stats.glyphs && stats.movies);
+        CHECK(SDL_RemovePath(glyphs) && SDL_RemovePath(movies)); texturePackReload();
+    }
     DecodedTexture d={0}; d.request=(TextureRequest){0,0,0,7,8,4,1,0,0};
     d.texelKey=123; d.paletteKey=456; d.paletteSize=16;
     d.palette[0]=31; d.palette[1]=0; d.palette[2]=0x8000; d.palette[3]=0x83e0;
@@ -211,10 +221,12 @@ int main(int argc, char** argv) {
     CHECK(SDL_RemovePath(path));
     {
         const uint8_t* indices; int scale;
-        snprintf(path,sizeof(path),"%s/glyphs",versionDir); CHECK(SDL_CreateDirectory(path));
-        snprintf(path,sizeof(path),"%s/glyphs/%016" PRIX64 ".PNG",versionDir,d.texelKey);
+        char gdir[3400];
+        snprintf(gdir,sizeof(gdir),"%s/glyphs",versionDir); CHECK(SDL_CreateDirectory(gdir));
+        snprintf(path,sizeof(path),"%s/%016" PRIX64 ".PNG",gdir,d.texelKey);
         CHECK(packPngAt(path,4,1,pixels)); texturePackReload();
         EXPECT(texturePackGlyph(d.texelKey,4,1,16,&indices,&scale) && scale==1 && indices[0]==1);
+        CHECK(SDL_RemovePath(path) && SDL_RemovePath(gdir)); texturePackReload();
     }
     /* Key and extension case vary independently. On a case-sensitive volume both
      * names can exist, and the original spelling must win. */

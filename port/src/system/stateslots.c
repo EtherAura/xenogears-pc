@@ -23,8 +23,18 @@
 #include "cores.h"
 #include "engine.h"
 #include "l10n.h" /* N_: the notices (gpu.h presentNotice) */
+#include "release.h"
 #include "statecodec.h"
 #include "stateportable.h"
+#ifdef __ANDROID__
+#include "android.h"
+#endif
+
+#ifdef VERSION_JP
+#define SLOT_REGION "JP"
+#else
+#define SLOT_REGION "US"
+#endif
 
 static int selected = 1;
 
@@ -220,8 +230,11 @@ static void finishJob(int wait) {
  * file, its partial one goes (the worker's rename of it then fails, or came first and the slot is
  * whole; a .tmp left anyway, open on Windows or begun just after, goes at the next start:
  * stateSlotsRecover), and the slot keeps what it held. */
+static void exportQuitWait(void);
+
 void stateWriteQuit(void) {
     if (job == NULL) {
+        exportQuitWait();
         return;
     }
     if (SDL_GetAtomicInt(&jobDone) == 0) {
@@ -245,11 +258,13 @@ void stateWriteQuit(void) {
             }
             job = NULL; /* (the worker's until the process ends: never freed under it) */
             worker = NULL;
+            exportQuitWait();
             return;
         }
         fprintf(stderr, "state: %s written %llu ms into the quit\n", job->what, waited);
     }
     finishJob(1);
+    exportQuitWait();
 }
 
 static void finishAtExit(void) {
@@ -466,11 +481,29 @@ typedef struct {
     char path[1100];
     int64_t size;
     SDL_Time modified;
+    int scanned;        /* metadata populated from one StateFileImage read */
+    StateHeader h;
+    int hasExact;
+    StateHeader exact;
+    int hasMac;
+    int signStatus;
+    int signMalformed;
+    uint32_t signKind;
+    uint8_t signPk[STATE_PK_SIZE];
+    size_t signSchemaLen;
     int trusted, whole; /* trustedFile, wholeFile: whole 0 unknown, 1 intact, -1 damaged */
+    int trustEpoch;     /* devices cache epoch */
+    int deviceAccepted;
     char wholeWhy[160];
 } FileSeen;
 
 static FileSeen fileSeen[STATE_SLOTS + 2];
+static SDL_AtomicInt trustEpochCounter;
+
+void stateSlotsInvalidateTrust(void) {
+    SDL_AddAtomicInt(&trustEpochCounter, 1);
+    SDL_AddAtomicInt(&serial, 1);
+}
 
 /* The file's entry, nothing found yet when it is new or has changed; NULL when there is no file. */
 static FileSeen* seenFile(const char* path) {
@@ -492,21 +525,12 @@ static FileSeen* seenFile(const char* path) {
         }
     }
     FileSeen* s = &fileSeen[at < 0 ? 0 : at];
+    memset(s, 0, sizeof *s);
     snprintf(s->path, sizeof s->path, "%s", path);
     s->size = (int64_t)info.size;
     s->modified = info.modify_time;
-    s->trusted = s->whole = 0;
-    s->wholeWhy[0] = '\0';
+    s->trustEpoch = -1;
     return s;
-}
-
-/* Whether a state file carries this installation's MAC. */
-static int trustedFile(const char* path) {
-    FileSeen* s = seenFile(path);
-    if (s != NULL && !s->trusted) {
-        s->trusted = stateFileTrusted(path);
-    }
-    return s != NULL && s->trusted;
 }
 
 /* Whether its body is there and undamaged; 0 with why. Checks streaming one block
@@ -535,20 +559,19 @@ static int wholeFile(const char* path, char* why, size_t size) {
 
 /* Show the location and game clock of the moment this build loads. The slot list also
  * shows how much earlier the safe point is, even when only that safe point can load. */
-static int selectSlotMoment(const char* path, StateHeader* h, int trusted, int* earlier) {
-    StateHeader moment;
-    if (!(h->flags & STATE_FLAG_EXACT) || !stateFileReadExactHeader(path, &moment)) {
+static int selectSlotMoment(int hasExact, const StateHeader* moment, StateHeader* h, int trusted, int* earlier) {
+    if (!(h->flags & STATE_FLAG_EXACT) || !hasExact || moment == NULL) {
         return 0;
     }
     if (earlier != NULL) {
-        *earlier = moment.vblank > h->vblank ? (int)(((uint64_t)(moment.vblank - h->vblank) + 59) / 60) : 0;
+        *earlier = moment->vblank > h->vblank ? (int)(((uint64_t)(moment->vblank - h->vblank) + 59) / 60) : 0;
     }
-    if (!trusted || memcmp(moment.buildId, stateBuildId(), sizeof moment.buildId) != 0) {
+    if (!trusted || memcmp(moment->buildId, stateBuildId(), sizeof moment->buildId) != 0) {
         return 0;
     }
-    h->vblank = moment.vblank;
-    h->playTime = moment.playTime;
-    memcpy(h->label, moment.label, sizeof h->label);
+    h->vblank = moment->vblank;
+    h->playTime = moment->playTime;
+    memcpy(h->label, moment->label, sizeof h->label);
     return 1;
 }
 
@@ -565,6 +588,41 @@ void stateDateText(int64_t savedAt, char* out, size_t size) {
     }
 }
 
+void stateFormatSafePlace(int32_t mode, int32_t place, char* out, size_t size) {
+    static const char* const safeModes[7] = {
+        N_("Title"), N_("Field"), N_("Battle"), N_("World map"), N_("Gear arena"), N_("Menu"), N_("Movie"),
+    };
+    if (mode == 1 && place >= 0 && place <= 729) {
+        snprintf(out, size, "Field %d", (int)place);
+    } else if (mode >= 0 && mode < 7) {
+        snprintf(out, size, "%s", safeModes[mode]);
+    } else {
+        snprintf(out, size, "%s", N_("Unknown"));
+    }
+}
+
+void stateSuggestedFilename(const XgStateInfo* info, char* out, size_t size) {
+    char place[64] = "Save";
+    if (info != NULL && info->safePlace[0] != '\0') {
+        size_t o = 0;
+        for (const char* p = info->safePlace; *p != '\0' && o + 1 < sizeof place; p++) {
+            unsigned char c = (unsigned char)*p;
+            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == ' ' || c == '-') {
+                place[o++] = (char)c;
+            }
+        }
+        place[o] = '\0';
+        if (o == 0) snprintf(place, sizeof place, "Save");
+    }
+    if (info != NULL && info->playTime < 36000000u) {
+        unsigned h = info->playTime / 3600u;
+        unsigned m = (info->playTime / 60u) % 60u;
+        snprintf(out, size, "Xenogears - %s, %uh%02u.xgs", place, h, m);
+    } else {
+        snprintf(out, size, "Xenogears - %s.xgs", place);
+    }
+}
+
 /* The selected slot (the slot keys, pad.c): its place and when it was saved, or why it cannot load, as the
  * slot list has them, for its notice; the log has the whole. */
 static void describe(int slot) {
@@ -577,12 +635,13 @@ static void describe(int slot) {
     stateInfoFree(&s); /* (its picture is the list's) */
     char when[32];
     stateDateText(s.savedAt, when, sizeof when);
-    fprintf(stderr, "state: slot %d: %s, Disc %d, %s%s%s\n", slot, when, s.disc, s.label,
+    const char* shown = (s.ownMac || s.deviceAccepted) ? s.label : s.safePlace;
+    fprintf(stderr, "state: slot %d: %s, Disc %d, %s%s%s\n", slot, when, s.disc, shown,
             !s.usable ? ": cannot load: " : s.otherBuild ? ": it converts" : "", s.why);
     if (s.usable) {
-        presentNotice(N_("Slot %d: %s\n%s"), slot, s.label, when);
+        presentNotice(N_("Slot %d: %s\n%s"), slot, shown, when);
     } else {
-        presentNoticeWhy(s.refusal, NC_("save state", "Slot %d: %s"), slot, s.label); /* (a card's is another) */
+        presentNoticeWhy(s.refusal, NC_("save state", "Slot %d: %s"), slot, shown); /* (a card's is another) */
     }
 }
 
@@ -606,38 +665,366 @@ int stateSerial(void) {
 }
 
 int stateSlotInfo(int slot, XgStateInfo* out) {
-    char path[1100];
+    char path[1100], imgWhy[128];
     StateHeader h;
     memset(out, 0, sizeof(*out));
-    if (!slotFile(slot, path, sizeof path) || !stateFileReadHeader(path, &h, &out->thumb)) {
+    if (!slotFile(slot, path, sizeof path)) {
         return 0;
     }
-    out->exists = 1;
-    int same = memcmp(h.buildId, stateBuildId(), 16) == 0;
-    int trusted = same && trustedFile(path);
-    out->usable = stateUsable(&h, NULL, path, trusted, out->why, sizeof out->why) != LOADS_NOT;
-    if (!out->usable) {
-        out->refusal = stateUsableRefusal();
-        out->otherVersionOnly = slot != STATE_UNDO && stateUsableOtherVersionOnly();
-        if (out->otherVersionOnly && !wholeFile(path, out->why, sizeof out->why)) {
-            out->otherVersionOnly = 0; /* (its version cannot load it either: the file is why) */
-            out->refusal = stateUnreadable(out->why);
+    FileSeen* seen = seenFile(path);
+    StateFileImage img;
+    int haveImg = 0;
+    uint32_t thumbW = 0, thumbH = 0;
+    if (seen == NULL || !seen->scanned || (!seen->signMalformed && seen->signStatus == STATE_SIGN_VALID)) {
+        if (!stateFileImageRead(path, &img, imgWhy, sizeof imgWhy)) {
+            return 0;
+        }
+        haveImg = 1;
+        h = img.header;
+        if (seen != NULL) {
+            seen->h = img.header;
+            seen->hasExact = img.hasExact;
+            seen->exact = img.exact;
+            seen->hasMac = img.hasMac;
+            seen->trusted = img.trusted;
+            seen->signStatus = img.signStatus;
+            seen->signMalformed = img.signMalformed;
+            seen->signKind = img.signKind;
+            memcpy(seen->signPk, img.signPk, STATE_PK_SIZE);
+            seen->signSchemaLen = img.signSchemaLen;
+            seen->scanned = 1;
+        }
+        if (stateFileImageThumb(&img, &out->thumb)) {
+            thumbW = img.header.thumbW;
+            thumbH = img.header.thumbH;
+        }
+    } else {
+        h = seen->h;
+        if (!seen->signMalformed && seen->signStatus != STATE_SIGN_INVALID) {
+            StateHeader tmpH;
+            if (!stateFileReadHeader(path, &tmpH, &out->thumb)) {
+                return 0;
+            }
+            if (out->thumb != NULL) {
+                thumbW = tmpH.thumbW;
+                thumbH = tmpH.thumbH;
+            }
+            if (!seen->trusted && seen->hasMac) {
+                seen->trusted = stateFileTrusted(path);
+            }
         }
     }
+    out->exists = 1;
+    int signMalformed = haveImg ? img.signMalformed : seen->signMalformed;
+    int signStatus = haveImg ? img.signStatus : seen->signStatus;
+    int hasMac = haveImg ? img.hasMac : seen->hasMac;
+    int hasExact = haveImg ? img.hasExact : seen->hasExact;
+    const StateHeader* exactH = haveImg ? &img.exact : &seen->exact;
+    uint32_t signKind = haveImg ? img.signKind : seen->signKind;
+    const uint8_t* signPk = haveImg ? img.signPk : seen->signPk;
+    size_t signSchemaLen = haveImg ? img.signSchemaLen : seen->signSchemaLen;
+
+    int ownMac = haveImg ? img.trusted : seen->trusted;
+    int epoch = SDL_GetAtomicInt(&trustEpochCounter);
+    int deviceAccepted = 0;
+    if (!ownMac && signStatus == STATE_SIGN_VALID) {
+        if (seen != NULL && seen->trustEpoch == epoch) {
+            deviceAccepted = seen->deviceAccepted;
+        } else {
+            deviceAccepted = stateDevicesHas(signPk);
+            if (seen != NULL) {
+                seen->trustEpoch = epoch;
+                seen->deviceAccepted = deviceAccepted;
+            }
+        }
+    }
+    int same = memcmp(h.buildId, stateBuildId(), 16) == 0;
+    int trusted = same && ownMac;
+
+    out->ownMac = ownMac;
+    out->signStatus = signStatus;
+    out->deviceKind = signKind;
+    if (signStatus == STATE_SIGN_VALID) {
+        memcpy(out->devicePk, signPk, STATE_PK_SIZE);
+    }
+    out->deviceAccepted = deviceAccepted;
+    stateFormatSafePlace(h.mode, h.place, out->safePlace, sizeof out->safePlace);
+
+    if (signMalformed || signStatus == STATE_SIGN_INVALID) {
+        out->usable = 0;
+        out->otherVersionOnly = 0;
+        free(out->thumb);
+        out->thumb = NULL;
+        thumbW = 0;
+        thumbH = 0;
+        snprintf(out->why, sizeof out->why,
+                 "This save state is damaged or was changed after it was saved, and cannot be loaded.");
+        out->refusal = N_("The file is damaged");
+    } else if (ownMac || deviceAccepted) {
+        if (deviceAccepted && !haveImg) {
+            haveImg = stateFileImageRead(path, &img, imgWhy, sizeof imgWhy);
+        }
+        int how = haveImg ? stateUsableImage(&h, NULL, &img, path, trusted, out->why, sizeof out->why)
+                          : stateUsable(&h, NULL, path, trusted, out->why, sizeof out->why);
+        out->usable = how != LOADS_NOT;
+        if (!out->usable) {
+            out->refusal = stateUsableRefusal();
+            out->otherVersionOnly = ownMac && slot != STATE_UNDO && stateUsableOtherVersionOnly();
+            if (out->otherVersionOnly && !wholeFile(path, out->why, sizeof out->why)) {
+                out->otherVersionOnly = 0; /* (its version cannot load it either: the file is why) */
+                out->refusal = stateUnreadable(out->why);
+            }
+        }
+    } else {
+        /* Untrusted foreign slot (T-04): NEVER read XGCANON trailer or schema files in the slot list.
+         * Check header fields only; trailer/schema validation runs after user confirmation in serveLoad(). */
+        out->usable = stateUsableHeaderOnly(&h, out->why, sizeof out->why) != LOADS_NOT;
+        if (!out->usable) {
+            out->refusal = stateUsableRefusal();
+        }
+        out->otherVersionOnly = 0;
+    }
+
     /* A state of this build that this installation did not write converts as another build's does
      * (its list entry says so as for another build's) */
     out->otherBuild = !trusted;
     out->portable = (h.flags & STATE_FLAG_PORTABLE) != 0;
-    out->exact = selectSlotMoment(path, &h, trusted, &out->earlier);
-    snprintf(out->appVersion, sizeof out->appVersion, "%s", h.appVersion);
+    out->exact = selectSlotMoment(hasExact, exactH, &h, trusted, &out->earlier);
+    if (haveImg) {
+        stateFileImageFree(&img);
+    }
+    out->otherEngine = h.engine != (uint32_t)engineThis() && h.engine <= 1;
+    out->canSwitchEngine = out->otherEngine && !signMalformed && signStatus != STATE_SIGN_INVALID &&
+                           stateUsableForOtherEngine(&h) && engineExecutable((int)h.engine) != NULL;
+    out->canShare = !signMalformed && signStatus != STATE_SIGN_INVALID &&
+                    ((ownMac && out->portable) ||
+                     (!ownMac && signStatus == STATE_SIGN_VALID && signSchemaLen > 0 && !hasExact && !hasMac &&
+                      out->portable));
+    if (ownMac || (h.appVersion[0] != '\0' && releaseVersionValid(h.appVersion))) {
+        snprintf(out->appVersion, sizeof out->appVersion, "%s", h.appVersion);
+    } else {
+        out->appVersion[0] = '\0';
+    }
     out->savedAt = h.savedAt;
     out->disc = (int)h.disc;
     out->vblank = h.vblank;
     out->playTime = h.playTime;
-    snprintf(out->label, sizeof out->label, "%s", h.label);
-    out->thumbW = out->thumb != NULL ? (int)h.thumbW : 0;
-    out->thumbH = out->thumb != NULL ? (int)h.thumbH : 0;
+    if (ownMac || deviceAccepted) {
+        snprintf(out->label, sizeof out->label, "%s", h.label);
+    } else {
+        out->label[0] = '\0';
+    }
+    out->thumbW = out->thumb != NULL ? (int)thumbW : 0;
+    out->thumbH = out->thumb != NULL ? (int)thumbH : 0;
     return 1;
+}
+
+static int stateSlotExportNoJoin(int slot, const char* destPath, char* why, size_t whySize) {
+    char path[1100];
+    if (slot < 1 || slot > STATE_SLOTS || destPath == NULL || destPath[0] == '\0' ||
+        !slotFile(slot, path, sizeof path)) {
+        snprintf(why, whySize, "%s", N_("This file is not a valid save state for this version of the game."));
+        return 0;
+    }
+    StateFileImage img;
+    char err[256];
+    if (!stateFileImageRead(path, &img, err, sizeof err)) {
+        snprintf(why, whySize, "%s",
+                 N_("This save state is damaged or was changed after it was saved, and cannot be loaded."));
+        return 0;
+    }
+    int ok = statePortableExport(&img, destPath, why, whySize);
+    stateFileImageFree(&img);
+    return ok;
+}
+
+int stateSlotExport(int slot, const char* destPath, char* why, size_t whySize) {
+    finishJob(1);
+    return stateSlotExportNoJoin(slot, destPath, why, whySize);
+}
+
+typedef struct {
+    int slot;
+    int androidAction;
+    char destPath[1100];
+    char displayName[128];
+} ExportJob;
+
+static SDL_SpinLock exportLock;
+static SDL_Thread* exportWorker;
+static int exportRunning;
+static int exportError;
+static char exportText[256];
+
+static int SDLCALL exportWorkerMain(void* arg) {
+    ExportJob* ej = (ExportJob*)arg;
+    char why[256] = "";
+    int ok = stateSlotExportNoJoin(ej->slot, ej->destPath, why, sizeof why);
+#ifdef __ANDROID__
+    if (ok && ej->androidAction == 1) {
+        if (!androidShareState(ej->destPath, ej->displayName)) {
+            SDL_RemovePath(ej->destPath);
+            ok = 0;
+            snprintf(why, sizeof why, "%s", N_("Could not open Android's share sheet."));
+        }
+    } else if (ok && ej->androidAction == 2) {
+        if (!androidSaveStateAs(ej->destPath, ej->displayName)) {
+            SDL_RemovePath(ej->destPath);
+            ok = 0;
+            snprintf(why, sizeof why, "%s", N_("Could not open Android's file picker."));
+        }
+    }
+#endif
+    SDL_LockSpinlock(&exportLock);
+    exportError = !ok;
+    if (ok) {
+        snprintf(exportText, sizeof exportText, "%s",
+                 ej->androidAction == 0 ? N_("Save state shared.") : "");
+    } else {
+        snprintf(exportText, sizeof exportText, "%s", why[0] ? why : N_("Could not share this save state."));
+    }
+    exportRunning = 0;
+    SDL_UnlockSpinlock(&exportLock);
+    free(ej);
+    return 0;
+}
+
+static void exportQuitWait(void) {
+    SDL_LockSpinlock(&exportLock);
+    SDL_Thread* t = exportWorker;
+    exportWorker = NULL;
+    SDL_UnlockSpinlock(&exportLock);
+    if (t != NULL) {
+        SDL_WaitThread(t, NULL);
+    }
+}
+
+int stateSlotExportStart(int slot, const char* destPath, int androidAction, const char* displayName) {
+    if (slot < 1 || slot > STATE_SLOTS || destPath == NULL || destPath[0] == '\0' ||
+        strlen(destPath) >= sizeof(((ExportJob*)0)->destPath)) {
+        return 0;
+    }
+    /* Finish any pending slot write and lazy-init slot state on the main thread before spawning worker. */
+    finishJob(1);
+    stateSlotsRecover();
+    SDL_Thread* prev = NULL;
+    SDL_LockSpinlock(&exportLock);
+    if (exportRunning) {
+        SDL_UnlockSpinlock(&exportLock);
+        return 0;
+    }
+    prev = exportWorker;
+    exportWorker = NULL;
+    exportRunning = 1;
+    exportError = 0;
+    exportText[0] = '\0';
+    SDL_UnlockSpinlock(&exportLock);
+    if (prev != NULL) {
+        SDL_WaitThread(prev, NULL);
+    }
+    ExportJob* ej = calloc(1, sizeof(ExportJob));
+    if (ej == NULL) {
+        SDL_LockSpinlock(&exportLock);
+        exportRunning = 0;
+        exportError = 1;
+        snprintf(exportText, sizeof exportText, "%s", N_("Out of memory"));
+        SDL_UnlockSpinlock(&exportLock);
+        return 0;
+    }
+    ej->slot = slot;
+    ej->androidAction = androidAction;
+    snprintf(ej->destPath, sizeof ej->destPath, "%s", destPath);
+    if (displayName != NULL) snprintf(ej->displayName, sizeof ej->displayName, "%s", displayName);
+    SDL_Thread* t = hostThreadCreate(exportWorkerMain, "state export", ej);
+    if (t == NULL) {
+        exportWorkerMain(ej);
+        return 1;
+    }
+    SDL_LockSpinlock(&exportLock);
+    exportWorker = t;
+    SDL_UnlockSpinlock(&exportLock);
+    return 1;
+}
+
+int stateSlotExportStatus(char* text, size_t size, int* error) {
+    SDL_LockSpinlock(&exportLock);
+    if (text != NULL && size > 0) snprintf(text, size, "%s", exportText);
+    if (error != NULL) *error = exportError;
+    int r = exportRunning;
+    SDL_UnlockSpinlock(&exportLock);
+    return r;
+}
+
+void stateSlotExportClear(void) {
+    SDL_LockSpinlock(&exportLock);
+    if (!exportRunning) {
+        exportText[0] = '\0';
+        exportError = 0;
+    }
+    SDL_UnlockSpinlock(&exportLock);
+}
+
+int stateSlotImport(const char* srcPath, int targetSlot, int* outSlot, char* why, size_t whySize) {
+    if (outSlot != NULL) *outSlot = 0;
+    if (srcPath == NULL || srcPath[0] == '\0') {
+        snprintf(why, whySize, "%s", N_("This file is not a valid save state for this version of the game."));
+        return 0;
+    }
+    finishJob(1);
+    stateSlotsRecover();
+    StateFileImage img;
+    char err[256];
+    if (!stateFileImageRead(srcPath, &img, err, sizeof err)) {
+        if (strcmp(err, "the file is too large") == 0) {
+            snprintf(why, whySize, "%s", N_("This save state file is too large."));
+        } else {
+            snprintf(why, whySize, "%s", N_("This file is not a valid save state for this version of the game."));
+        }
+        return 0;
+    }
+    if (img.signMalformed || img.signStatus == STATE_SIGN_INVALID || !stateFileImageBoundsOk(&img)) {
+        stateFileImageFree(&img);
+        snprintf(why, whySize, "%s", N_("This save state is damaged or was changed after it was saved."));
+        return 0;
+    }
+    if (strcmp(img.header.region, SLOT_REGION) != 0) {
+        stateFileImageFree(&img);
+        snprintf(why, whySize, "%s", N_("This file is not a valid save state for this version of the game."));
+        return 0;
+    }
+    int chosen = targetSlot;
+    if (chosen < 1 || chosen > STATE_SLOTS) {
+        chosen = 0;
+        for (int s = 1; s <= STATE_SLOTS; s++) {
+            char p[1100];
+            if (stateSlotPath(s, p, sizeof p) && !SDL_GetPathInfo(p, NULL)) {
+                chosen = s;
+                break;
+            }
+        }
+        if (chosen == 0) {
+            stateFileImageFree(&img);
+            snprintf(why, whySize, "%s", N_("All save state slots are full. Delete a slot first."));
+            return 0;
+        }
+    }
+    char dest[1100];
+    if (!stateSlotPath(chosen, dest, sizeof dest)) {
+        stateFileImageFree(&img);
+        snprintf(why, whySize, "%s", N_("No folder for save states."));
+        return 0;
+    }
+    char writeErr[256] = "";
+    int ok = stateFileWriteRawBytes(dest, img.bytes, img.size, writeErr, sizeof writeErr);
+    stateFileImageFree(&img);
+    if (ok) {
+        if (outSlot != NULL) *outSlot = chosen;
+        SDL_AddAtomicInt(&serial, 1);
+    } else {
+        fprintf(stderr, "state: import write failed: %s\n", writeErr);
+        snprintf(why, whySize, "%s", N_("The file cannot be written"));
+    }
+    return ok;
 }
 
 void stateInfoFree(XgStateInfo* info) {

@@ -4,4 +4,4 @@
 xg_port_test(stateusabletest src/system/test/stateusabletest.c PORT src/system/stateusable.c
     src/system/statefile.c src/system/statecodec.c src/system/stateconvert.c src/system/stateschema.c
     src/system/json.c src/system/settings.c src/system/release.c third_party/monocypher/monocypher.c
-    LIBS SDL3::SDL3 m)
+    third_party/monocypher/monocypher-ed25519.c LIBS SDL3::SDL3 m)

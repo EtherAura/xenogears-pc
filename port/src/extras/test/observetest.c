@@ -1,11 +1,14 @@
 /* Synthetic glyph planes and VM events: no disc or renderer. */
 #include "observe.h"
 #include "pc_observe.h"
+#include "pc_photo.h"
 #include "sandbox.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 static int inside, checks;
+static int drawing;
+int pcPhotoDrawing(void) { return drawing; }
 XgSandbox* xgSandboxCurrent(void) { return inside ? (XgSandbox*)1 : NULL; }
 uint32_t hwVSyncCount(void) { return 1234; }
 uint16_t fontPalettes[32] = {0, 0x7fff, 0x42};
@@ -32,7 +35,16 @@ int main(void) {
     CHECK(xgHistoryGet(0,&h) && h.field==612 && h.actor==7 && h.dialog==10 && h.lines==1);
     CHECK(h.pixels[0]==1 && h.pixels[1]==2 && h.body==0x7fff && h.outline==0x42);
     CHECK(h.width==8 && h.pixels[8]==0); /* pixels beyond the visible sprite are stale */
+    /* A picture neither extends this entry nor starts the next one. */
+    drawing=1;
+    pcObserveOp(612,7,1,2,3,4,-1);
+    pcObserveLine(&window,pixels,16,0,2,1,1);
+    pcObserveWindow(&window,123,2,3);
+    pcObserveText(&window);
+    drawing=0;
+    CHECK(xgTraceCount()==1 && xgHistoryCount()==1 && xgHistoryGet(0,&h) && h.lines==1);
     pixels[0]=0x0084; pcObserveLine(&window,pixels,16,0,2,1,1);
+    CHECK(xgHistoryCount()==1);
     CHECK(xgHistoryGet(0,&h) && h.lines==2 && h.pixels[512*14]==1 && h.pixels[512*14+1]==2);
     CHECK(h.pixels[0]==1 && h.pixels[1]==2); /* previous even line survives */
     pcObserveLine(&window,pixels,16,2,2,1,1); CHECK(xgHistoryGet(0,&h) && h.lines==2);

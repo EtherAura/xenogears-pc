@@ -1,4 +1,6 @@
-/* Disposable-card integration checks. Pass a fresh output directory. */
+/* Disposable-card integration checks cover writes, backups, restores, slot
+ * changes, restarts, one image in both slots and a missing save folder.
+ * Pass a fresh output directory. */
 #include <SDL3/SDL.h>
 #include <errno.h>
 #include <stdio.h>
@@ -1269,8 +1271,99 @@ static int startChecks(const char* parent) {
     return 0;
 }
 
+/* Neither a new card nor one already in the working directory is a default
+ * without a save folder. Even a pending write must leave that directory alone. */
+static int noDefaultChecks(void (*load)(void), int existing) {
+    CHECK(heard(load, ".") == 0);
+    if (existing) CHECK(cards[0].data[CARD_BLOCK] != 1);
+    for (int slot = 0; slot < 2; slot++) {
+        cards[slot].data[CARD_BLOCK] = 9;
+        cards[slot].dirty = 1;
+        CHECK(cardFlush(slot));
+    }
+    if (existing) CHECK(holdsVersion("card1.mcd", 1));
+    else CHECK(!fileExists("card1.mcd"));
+    CHECK(!fileExists("card2.mcd"));
+    CHECK(!fileExists("card1.mcd.tmp") && !fileExists("card2.mcd.tmp"));
+    CHECK(!fileExists("card1.mcd.backups") && !fileExists("card2.mcd.backups"));
+    CHECK(userFolder() == NULL);
+    const char* why = SDL_GetError();
+    CHECK(strstr(why, "XG_DATA_DIR") != NULL);
+    for (int slot = 0; slot < 2; slot++) {
+        char message[1200];
+        CHECK(!cards[slot].present && cards[slot].path[0] == '\0');
+        snprintf(message, sizeof(message), "slot %d: no save folder (%s); slot left empty", slot + 1, why);
+        CHECK(strstr(said, message) != NULL);
+    }
+    return 0;
+}
+
+/* The folder choice and cardImagesInit each happen once, so this has its own run.
+ * A relative image and a relative XG_CARD_DIR are still the player's choice. */
+static int noFolderChecks(const char* parent) {
+    static Card before;
+    char dir[1024], err[1200], small[48];
+    CHECK(snprintf(dir, sizeof(dir), "%s/no-folder", parent) < (int)sizeof(dir));
+    char* cwd = SDL_GetCurrentDirectory();
+    CHECK(cwd != NULL && SDL_CreateDirectory(dir) && chdir(dir) == 0);
+    CHECK(writePattern("a-file", 1, 7));
+    CHECK(testSetEnv("XG_DATA_DIR", "a-file/below") == 0);
+    CHECK(SDL_unsetenv_unsafe("XG_SETTINGS") == 0);
+    CHECK(SDL_unsetenv_unsafe("XG_CARD1") == 0 && SDL_unsetenv_unsafe("XG_CARD2") == 0);
+#ifdef _WIN32
+    CHECK(testSetEnv("XG_CARD_DIR", "") == 0); /* clear the executable's CRT copy too */
+#endif
+    CHECK(SDL_unsetenv_unsafe("XG_CARD_DIR") == 0);
+    if (noDefaultChecks(cardImagesInit, 0)) return 1;
+
+    /* A refused menu change leaves even a pending write and the setting alone. */
+    CHECK(cardSaveFile("card1.mcd", versionImage(1), CARD_SIZE));
+    CHECK(cardSetSlot(0, "chosen.mcd", err, sizeof(err)));
+    CHECK(slotHolds(0, "chosen.mcd", 0));
+    cards[0].data[CARD_BLOCK] = 2;
+    cards[0].dirty = 1;
+    before = cards[0];
+    CHECK(!cardSetSlot(0, "", err, sizeof(err)));
+    CHECK(strstr(err, "slot 1") != NULL && strstr(err, "XG_DATA_DIR a-file/below") != NULL);
+    CHECK(!cardSetSlot(0, "", small, sizeof(small)));
+    CHECK(strstr(small, "slot 1") != NULL && strstr(small, "XG_DATA_DIR") != NULL);
+    CHECK(memcmp(&before, &cards[0], sizeof(before)) == 0 && !fileExists("chosen.mcd"));
+    CHECK(strcmp(settingsGet("card1"), "chosen.mcd") == 0);
+    settingsSet("card1", "");
+    if (noDefaultChecks(cardImagesReload, 1)) return 1;
+    CHECK(holdsVersion("chosen.mcd", 2));
+
+    CHECK(SDL_CreateDirectory("cards"));
+    CHECK(cardSaveFile("cards/card1.mcd", versionImage(3), CARD_SIZE));
+    CHECK(testSetEnv("XG_CARD_DIR", "cards") == 0);
+    CHECK(cardSetSlot(0, "", err, sizeof(err)));
+    CHECK(slotHolds(0, "cards/card1.mcd", 3));
+    cards[0].data[CARD_BLOCK] = 4;
+    cards[0].dirty = 1;
+    CHECK(cardFlush(0));
+    CHECK(holdsVersion("cards/card1.mcd", 4) && backupHolds(0, 3));
+    CHECK(holdsVersion("card1.mcd", 1) && !fileExists("card2.mcd"));
+    CHECK(removeHistory(0) && SDL_RemovePath("cards/card1.mcd") && SDL_RemovePath("cards"));
+    CHECK(SDL_RemovePath("chosen.mcd") && SDL_RemovePath("card1.mcd") && SDL_RemovePath("a-file"));
+    memset(cards, 0, sizeof(cards));
+    CHECK(chdir(cwd) == 0 && SDL_RemovePath(dir));
+    SDL_free(cwd);
+    printf("card history without a save folder: %d checks passed\n", checks);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2 || argc > 3) return 2;
+    if (argc == 3 && strcmp(argv[2], "no-folder") == 0) return noFolderChecks(argv[1]);
+    if (argc == 2) {
+        const char* args[] = {argv[0], argv[1], "no-folder", NULL};
+        SDL_Process* child = SDL_CreateProcess(args, false);
+        CHECK(child != NULL);
+        int code = -1;
+        bool exited = SDL_WaitProcess(child, true, &code);
+        SDL_DestroyProcess(child);
+        CHECK(exited && code == 0);
+    }
     testSetEnv("XG_SETTINGS", "none");
     if (argc == 3 && strcmp(argv[2], "start") == 0) return startChecks(argv[1]);
     testSetEnv("XG_CARD1", "none");

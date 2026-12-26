@@ -7,12 +7,26 @@
 #include "secondwindow.h"
 #include "system/settings.h"
 
+#ifndef __ANDROID__
 enum { WIDTH = 640, HEIGHT = 448 };
 
 static SDL_Window* window;
 static SDL_Renderer* renderer;
 static SDL_Texture* picture;
 static int failed;
+static int displaysChanged;
+
+SDL_DisplayID* secondWindowDisplays(SDL_DisplayID* game) {
+    SDL_Window* main = presentWindow();
+    *game = main ? SDL_GetDisplayForWindow(main) : 0;
+    return SDL_GetDisplays(NULL);
+}
+
+int secondWindowTakeDisplayChange(void) {
+    int changed = displaysChanged;
+    displaysChanged = 0;
+    return changed;
+}
 
 void secondWindowClose(void) {
     if (picture) SDL_DestroyTexture(picture);
@@ -44,7 +58,7 @@ static void position(SDL_PropertiesID props, SDL_Window* main) {
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, y);
 }
 
-int secondWindowOpen(void) {
+int secondWindowOpen(SDL_DisplayID display) {
     if (window) return 1;
     if (failed) return 0;
     SDL_PropertiesID props = SDL_CreateProperties();
@@ -52,8 +66,9 @@ int secondWindowOpen(void) {
         SDL_Window* main = presentWindow();
         if (main) {
             SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, SDL_GetWindowTitle(main));
-            position(props, main);
+            if (!display) position(props, main);
         }
+        if (display) SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN, true);
         SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, WIDTH);
         SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, HEIGHT);
         SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
@@ -61,6 +76,16 @@ int secondWindowOpen(void) {
         SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_FOCUSABLE_BOOLEAN, false);
         window = SDL_CreateWindowWithProperties(props);
         SDL_DestroyProperties(props);
+    }
+    if (window && display) {
+        /* SDL remembers the display even when Wayland refuses the move.
+         * Showing the hidden window applies the pending fullscreen request. */
+        int center = SDL_WINDOWPOS_CENTERED_DISPLAY(display);
+        SDL_SetWindowPosition(window, center, center);
+        if (!SDL_SetWindowFullscreen(window, true) || !SDL_ShowWindow(window)) {
+            secondWindowClose();
+            return 0; /* a display may have gone away, try again on a change */
+        }
     }
     if (window) renderer = SDL_CreateRenderer(window, NULL);
     if (!renderer || !SDL_SetRenderVSync(renderer, 0)) {
@@ -120,6 +145,14 @@ void secondWindowShow(const void* rgba, int w, int h) {
 }
 
 int secondWindowEvent(SDL_Event* e) {
+    if (e->type == SDL_EVENT_DISPLAY_ADDED || e->type == SDL_EVENT_DISPLAY_REMOVED) {
+        displaysChanged = 1;
+        return 0;
+    }
+    if (e->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED && SDL_GetWindowFromEvent(e) == presentWindow()) {
+        displaysChanged = 1;
+        return 0;
+    }
     if (!window) return 0;
     if ((e->type >= SDL_EVENT_MOUSE_MOTION && e->type <= SDL_EVENT_MOUSE_WHEEL) ||
         (e->type >= SDL_EVENT_FINGER_DOWN && e->type <= SDL_EVENT_FINGER_CANCELED)) {
@@ -151,3 +184,4 @@ int secondWindowEvent(SDL_Event* e) {
     }
     return 1;
 }
+#endif

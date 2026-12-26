@@ -4796,6 +4796,9 @@ int stateConvertTemplate(const uint8_t* reader, size_t readerSize, const StateSc
             const Chunk* k = &rc[i];
             if (tagIs(k->tag, k->tagLen, WIDE_TARGET)) continue;
             int32_t source = findChunk(wc, nw, k->tag, k->tagLen, chunkOccurrence(rc, i));
+            /* Optional achievements progress: omit when the saving state did not carry it
+             * so older states convert without spurious zero-filled progress or warnings. */
+            if (source < 0 && tagIs(k->tag, k->tagLen, "achievements.progress")) continue;
             int64_t size = k->size;
             PartTarget pt;
             /* a variable of the reader's whose type fills the chunk is decoded at the reader's size; the rest

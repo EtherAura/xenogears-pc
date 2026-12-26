@@ -1,4 +1,4 @@
-// F1 > System > the game's text (port/src/system/gametext.h, xg-htn.35.22):
+// F1 > Language & text: the game's text (port/src/system/gametext.h, xg-htn.35.22):
 // a source per category (dialogue, battle, menus, names and items), as the
 // user chose: the disc's, the other release's (Japanese text on the US
 // build, English on the JP build) or a text pack, with where it comes from;
@@ -219,6 +219,9 @@ void languageSelector(const char* startingImage = nullptr, const std::vector<Fou
         for (const auto& p : packs) if (p.id == gameTextPack(GT_DIALOGUE)) selected = p.name;
     }
     if (entering != nullptr && *entering) selected = tr("Another translation...");
+    for (const char* name : {native, other}) opt::offers(name);
+    for (const auto& p : images) opt::offers(p.name.c_str());
+    for (const auto& p : packs) opt::offers(p.name.c_str());
     if (skin::beginCombo("##game-language", selected.c_str())) {
         static int otherMask;
         if (ImGui::IsWindowAppearing() || !imagesRead) {
@@ -424,20 +427,34 @@ void captionLanguageRow(bool wizard) {
     };
     const char* now = regionalCaptionLanguage();
     std::string preview = !strcmp(now, "auto") ? tr("Interface language") : name(now);
+    for (const char* value : {N_("Interface language"), "English"}) opt::offers(value);
+    for (int i = 0; opt::indexing() && i < count; i++) opt::offers(name(regionalCaptionLanguageCode(i)).c_str());
     if (skin::beginCombo("##captionlanguage", preview.c_str())) {
-        if (skin::comboItem(tr("Interface language"), !strcmp(now, "auto"))) regionalSetCaptionLanguage("auto");
-        if (skin::comboItem("English", !strcmp(now, "en"))) regionalSetCaptionLanguage("en");
+        const char* chosen = nullptr;
+        auto option = [&](const char* label, const char* code) {
+            const bool selected = !strcmp(now, code);
+            if (skin::comboItem(label, selected)) chosen = code;
+            if (selected) ImGui::SetItemDefaultFocus();
+        };
+        option(tr("Interface language"), "auto");
+        option("English", "en");
         for (int i = 0; i < count; i++) {
             const char* code = regionalCaptionLanguageCode(i);
             ImGui::PushID(i);
-            if (skin::comboItem(name(code).c_str(), !strcmp(now, code))) regionalSetCaptionLanguage(code);
+            option(name(code).c_str(), code);
             ImGui::PopID();
         }
         skin::endCombo();
+        if (chosen) regionalSetCaptionLanguage(chosen);
     }
     hint("The Japanese translation track's language, its sound captions and song lyrics included. Interface "
          "language follows F1's language, English where there is no translated track.");
     overrideNote("cutscene_caption_language");
+}
+
+void gameTextLanguageRow() {
+    if (!packsRead && !opt::previewing()) readPacks();
+    languageSelector();
 }
 
 void gameTextLanguageRow(const char* startingImage, const std::vector<FoundTranslation>& found, bool* entering) {
@@ -459,8 +476,14 @@ void gameTextRows() {
     // Each category's setting (text_<gameTextCategoryKey>), in GT_* order: the options table has them.
     static const char* const sourceKeys[GT_CATEGORIES] = {"text_dialogue", "text_battle", "text_menus", "text_names"};
     if (!packsRead && !opt::previewing()) readPacks();
-    languageSelector();
     opt::group(N_("Individual text settings"), opt::COLLAPSED | opt::NO_MAIN);
+    static const char* const sourceHints[GT_CATEGORIES] = {
+        N_("Which words the dialogue in fields and on the world map uses: this disc's, the other release's, a text "
+           "image's or a pack's."),
+        N_("Which words battles use: this disc's, the other release's, a text image's or a pack's."),
+        N_("Which words the game's menus use: this disc's, the other release's, a text image's or a pack's."),
+        N_("Which words names, items and abilities use: this disc's, the other release's, a text image's or a pack's."),
+    };
     // The other release's language, in this menu's.
     const char* other = !strcmp(gameTextOtherRegion(), "JP") ? tr("Japanese") : tr("English");
     for (int c = 0; c < GT_CATEGORIES; c++) {
@@ -501,6 +524,7 @@ void gameTextRows() {
         }
         ImGui::PopID();
         ImGui::PopID();
+        hint("%s", tr(sourceHints[c]));
         if (now != 0) {
             hint("%s", gameTextStatus(c));
             int given = 0, kept = 0;
@@ -514,12 +538,11 @@ void gameTextRows() {
                 if (layout.windows == GT_WINDOWS_GROW) hint("The dialogue windows grow to fit the pack's text.");
             }
         }
-        overrideNote(sourceKeys[c]);
-        hint("The game's own text from the other release's disc or a text pack, per kind: field and world map "
-             "dialogue, battle names, the menu's words, item and ability names. A text that does not fit (a few "
-             "fields' scripts differ between the releases) keeps the disc's. Applies to texts shown from now on.");
+        hint("A text that does not fit (a few fields' scripts differ between the releases) keeps the disc's. Applies to "
+             "texts shown from now on.");
         hint("The other release's discs: text_other_disc1 and 2 in settings.ini, the Japanese discs of Audio (US "
              "build), or images beside the game's.");
+        overrideNote(sourceKeys[c]);
         // The category's pictures with text (the menus' and the battles'): the options table's row.
         if (now != 0 && gameTextHasPictures(c)) {
             opt::specRow(c == GT_BATTLE ? "text_battle_pictures" : "text_menus_pictures");
@@ -529,6 +552,7 @@ void gameTextRows() {
     // The text images: a translation patch the player applied to their own
     // image, read for its text only (system/gametext.h).
     opt::group(N_("Translation sources"), opt::COLLAPSED | opt::NO_MAIN | opt::COUNT_FILES);
+    opt::setPathCols(opt::pathCols(nullptr, {N_("Use")}));
     if (opt::settingRow("text_image1", "text_image2")) {
     if (!imagePathsRead) {
         for (int d = 0; d < 2; d++) {
@@ -539,19 +563,19 @@ void gameTextRows() {
         }
         imagePathsRead = true;
     }
+    opt::stackIfTooWide({tr("Use"), tr("Remember these images")});
+    char discLabels[2][32];
+    float prefixW = 0.0f;
+    for (int d = 0; d < 2; d++) {
+        snprintf(discLabels[d], sizeof discLabels[d], tr("Disc %d"), d + 1);
+        prefixW = std::max(prefixW, ImGui::CalcTextSize(discLabels[d]).x);
+    }
     for (int d = 0; d < 2; d++) {
         ImGui::PushID(100 + d);
-        char label[32];
-        snprintf(label, sizeof label, tr("Disc %d"), d + 1);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
-        ImGui::SameLine();
-        float use = ImGui::CalcTextSize(tr("Use")).x + ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetStyle().ItemSpacing.x;
-        ImGui::SetNextItemWidth(-use);
-        bool go = ImGui::InputText("##textimage", imagePaths[d], sizeof imagePaths[d], ImGuiInputTextFlags_EnterReturnsTrue);
-        ImGui::SameLine();
-        go |= ImGui::Button(tr("Use"));
-        if (go) {
+        const opt::PathLineResult line = opt::pathLine("##textimage", imagePaths[d], sizeof imagePaths[d],
+                                                       ImGuiInputTextFlags_EnterReturnsTrue, nullptr, false, N_("Use"),
+                                                       nullptr, false, false, discLabels[d], prefixW);
+        if (line.enter || line.use) {
             makeWhole(imagePaths[d], sizeof imagePaths[d]);
             ImagePair typed;
             typed.paths[d] = imagePaths[d];
@@ -571,35 +595,33 @@ void gameTextRows() {
     }
     ImGui::SetNextItemWidth(-1);
     ImGui::InputTextWithHint("##translation-name", tr("Translation name"), imageName, sizeof(imageName));
-    ImGui::BeginDisabled(!imageName[0] || (!imagePaths[0][0] && !imagePaths[1][0]));
-    if (ImGui::Button(tr("Remember these images"))) rememberImages();
-    ImGui::EndDisabled();
+    if (opt::actionRow({{tr("Remember these images"), !imageName[0] || (!imagePaths[0][0] && !imagePaths[1][0])}}) == 0)
+        rememberImages();
     if (imageMessage[0]) wrappedText("%s", imageMessage);
     hint("Use the same name to update a saved pair. You can also save a single disc.");
     hint("A translation patch (PPF, xdelta...) applied to your own image: the game keeps running from your verified "
-         "image; the patched one is only read for its text, window sizes and font, chosen above as Text image. A "
-         "patch's own code (a variable-width font, other window sizes) does not apply. Texts and fields the patch "
-         "changed beyond text keep the disc's.");
-    hint("With Pictures with text too, the patched image's word pictures as well.");
+         "image; the patched one is only read for its text, window sizes and font, chosen as Text image in "
+         "Language & text > Individual text settings. A patch's own code (a variable-width font, other window sizes) "
+         "does not apply. Texts and fields the patch changed beyond text keep the disc's.");
+    hint("The patched image's word pictures are used too while Battle pictures with text and Menu pictures with text "
+         "are on.");
     overrideNote("text_image1");
     overrideNote("text_image2");
     } // Text images
 
     if (!opt::row("Text packs")) return;
-    if (ImGui::Button(tr("Make a pack of this release's text"))) {
-        char id[64];
-        exportFailed = !gameTextExportPack(0, id, sizeof id, exportMessage, sizeof exportMessage);
-        readPacks();
-    }
-    if (ImGui::Button(tr("Make a pack of the other release's text"))) {
-        char id[64];
-        exportFailed = !gameTextExportPack(1, id, sizeof id, exportMessage, sizeof exportMessage);
-        readPacks();
-    }
-    if (ImGui::Button(tr("Make a pack of the text image's text"))) {
-        char id[64];
-        exportFailed = !gameTextExportPack(2, id, sizeof id, exportMessage, sizeof exportMessage);
-        readPacks();
+    const char* const packButtons[3] = {
+        tr("Make a pack of this release's text"),
+        tr("Make a pack of the other release's text"),
+        tr("Make a pack of the text image's text"),
+    };
+    opt::stackIfTooWide({packButtons[0], packButtons[1], packButtons[2]});
+    for (int kind = 0; kind < 3; ++kind) {
+        if (opt::actionRow({{packButtons[kind]}}) == 0) {
+            char id[64];
+            exportFailed = !gameTextExportPack(kind, id, sizeof id, exportMessage, sizeof exportMessage);
+            readPacks();
+        }
     }
     if (exportMessage[0] != '\0') {
         ImGui::PushStyleColor(ImGuiCol_Text, exportFailed ? skin::textError : skin::textGood);
@@ -607,14 +629,16 @@ void gameTextRows() {
         ImGui::PopStyleColor();
     }
     hint("A pack is the game's text as UTF-8 files (field.txt, kernel.txt, menu.txt, battle.txt, world.txt) in %s, "
-         "made from your own discs for your own use: edit it and choose it above. Tags such as <wait> and "
-         "<name 0> stand for the game's codes; <g:N> for a glyph with no known character.",
+         "made from your own discs for your own use: edit it, then choose it in Language & text > Individual text "
+         "settings. Tags such as <wait> and <name 0> stand for the game's codes; <g:N> for a glyph with no known "
+         "character.",
          gtPackDir() != nullptr ? gtPackDir() : tr("the save folder's packs folder"));
     hint("A pack of the text image's text keeps the patch's font (font.bin; font.png shows its glyphs, font.map "
          "their characters): glyphs the patch added are <g:N> until font.map gives them a character. The pack is "
          "yours to edit; the image is no longer needed.");
     hint("A pack of this release's text has its word pictures too (pictures/, a PNG for each in its own size and "
-         "colours): draw over them in the same places, then choose Pictures with text too.");
+         "colours): draw over them in the same places, then turn on Battle pictures with text and Menu pictures with "
+         "text.");
 }
 
 // Names as the player spells them (system/gametext.h "names"; xg-1p6wc, xg-c8cch): a preset for every name, then
@@ -624,9 +648,9 @@ void gameTextRows() {
 void nameRows() {
     const int disc = gameTextNamesRelease();
     if (!opt::previewing()) opt::nameLabelsRefresh();
-    opt::group(N_("Names"));
+    opt::group(N_("Names"), opt::SIMPLE_GROUP);
     if (disc < 0) {
-        hint("Names change in the US release's text and in a retranslated disc's: this disc keeps its own.");
+        hint("This disc uses its own names.");
         return;
     }
     static std::string keys; // every name's: the preset row's changed marker and Reset
@@ -656,22 +680,27 @@ void nameRows() {
         const int chosen = opt::listChoice("##names_preset", presets, count, now);
         if (chosen != now && chosen >= 0) gtNamesSetAll(presetChoice[chosen]);
         hint("Each name as the disc spells it, as the original English release or the Japanese release does (read "
-             "from those discs), or as you spell it yourself. Start from a preset, then change single names below.");
+             "from those discs), or as you spell it yourself. Start from a preset, then change any name on its own row.");
         if (english) hint("English: this disc's script with the original English release's names.");
-        else if (disc == GT_RELEASE_RETRANSLATED) hint("English names: with the original US discs in the disc folder.");
+        else if (disc != GT_RELEASE_US) hint("English names: with the original US discs in the disc folder.");
         hint("Applies to text shown from now on. A dialogue window widens for a longer name.");
         if (japanese)
             hint("Japanese: each name as the Japanese release spells it, in its own letters, read from your Japanese "
                  "discs (Audio > Japanese audio).");
-        else hint("Japanese names: with your Japanese discs (Audio > Japanese audio).");
+        else if (disc != GT_RELEASE_JP) hint("Japanese names: with your Japanese discs (Audio > Japanese audio).");
         hint("Custom: a spelling of your own, written on the game's name entry screen.");
     }
-    static const char* const headings[GT_NAMES_GROUPS] = {N_("People"), N_("Places"), N_("Groups and terms"),
-                                                          N_("Gears and monsters")};
-    for (int g = 0; g < GT_NAMES_GROUPS; g++) {
-        if (opt::plain()) textLines(tr(headings[g])); // a line between the rows (hint() would be help text)
+    static const struct {
+        int group;
+        const char* heading;
+    } groups[] = {{GT_NAMES_PARTY, N_("Party members")}, {GT_NAMES_PEOPLE, N_("People")},
+                  {GT_NAMES_PLACES, N_("Places")}, {GT_NAMES_TERMS, N_("Groups and terms")},
+                  {GT_NAMES_GEARS, N_("Gears and monsters")}};
+    for (const auto& group : groups) {
+        const bool party = group.group == GT_NAMES_PARTY;
+        if (opt::plain()) textLines(tr(group.heading)); // a line between the rows (hint() would be help text)
         for (int i = 0; i < gtNamesCount(); i++) {
-            if (gtNameGroup(i) != g) continue;
+            if (gtNameGroup(i) != group.group) continue;
             if (opt::previewing() && gtNameChoice(i) == GT_NAME_DISC) continue; // (only a changed one counts there)
             const char* discSpelling = gtNameSpelling(i, GT_NAME_DISC);
             if (!discSpelling[0]) continue; // not to be read off this disc: no row
@@ -687,7 +716,7 @@ void nameRows() {
             int choiceOf[4], count = 0;
             snprintf(disc, sizeof disc, tr("Disc (%s)"), discSpelling);
             values[count] = disc, choiceOf[count++] = GT_NAME_DISC;
-            if (english && englishSpelling[0] && strcmp(englishSpelling, discSpelling) != 0) {
+            if (english && englishSpelling[0] && (party || strcmp(englishSpelling, discSpelling) != 0)) {
                 snprintf(englishText, sizeof englishText, tr("English (%s)"), englishSpelling);
                 values[count] = englishText, choiceOf[count++] = GT_NAME_ORIGINAL;
             }
@@ -708,7 +737,8 @@ void nameRows() {
                 if (choiceOf[chosen] == GT_NAME_CUSTOM) nameEntryOpen(i);
                 else gtNameSetChoice(i, choiceOf[chosen]);
             }
-            hint("How the game's text spells this name.");
+            if (party) hint("Disc shows the name in your save. Changing the display here leaves your save untouched.");
+            else hint("How the game's text spells this name.");
             hint("Custom: a spelling of your own, written on the game's name entry screen.");
             overrideNote(key);
             if (now != GT_NAME_CUSTOM) continue;
@@ -717,7 +747,7 @@ void nameRows() {
             if (!opt::settingRow(key)) continue;
             const char* spelling = gtNameCustom(i);
             ImGui::PushID(i);
-            if (ImGui::Button(spelling[0] ? spelling : tr("Custom"))) nameEntryOpen(i);
+            if (opt::actionRow({{spelling[0] ? spelling : tr("Custom")}}) == 0) nameEntryOpen(i);
             ImGui::PopID();
             if (spelling[0] && gameTextFontSpells(spelling) == 0) {
                 ImGui::PushStyleColor(ImGuiCol_Text, skin::textError);
@@ -725,6 +755,7 @@ void nameRows() {
                 ImGui::PopStyleColor();
             }
             hint("Custom: a spelling of your own, written on the game's name entry screen.");
+            if (party) hint("Up to 9 narrow or 6 wide characters.");
             overrideNote(key);
         }
     }

@@ -40,9 +40,11 @@
 #include "system/gamestack.h"
 #include "system/savestate.h"
 #include "system/statefile.h"
+#include "system/achievements.h"
 #include "system/settings.h"
 #include "system/engine.h"
 #include "system/release.h"
+#include "system/startnotes.h"
 #include "system/android.h"
 #include "system/system.h"
 #include "gpu/gpu.h"
@@ -116,8 +118,10 @@ static int mainEnd(int code) {
 /* The setup screen or the pre-game menu chose the other engine (directly or through a preset): the
  * game quits here, as from its menu, and that engine starts (system/engine.h engineRestart). main is
  * the game thread at a safe point, so the quit engineRestart asks for comes now. Returns when the
- * other engine cannot be started: this one plays. */
+ * other engine cannot be started: this one plays. Either way the discs chosen are saved, and no start
+ * after this one goes back to the command line's. */
 static void startChosenEngine(void) {
+    engineForgetDisc();
     int want = engineSetting();
     if (want >= 0 && want != engineThis() && engineRestart(want)) {
         quitNow();
@@ -264,10 +268,12 @@ static void noticeModifiedDisc(SDL_Window* window) {
     }
     fprintf(stderr, "xenogears: %s\n", text);
     const PortDataReport* r = portDataReport();
-    if (r->mod[0]) {
-        presentNotice(N_("Playing %s"), r->mod);
-    } else {
-        presentNotice(N_("A mod that changes the game"));
+    if (!cdDiscCooked()) { /* (noticeCookedDisc's names the mod too) */
+        if (r->mod[0]) {
+            presentNoticeInTurn(0, NULL, N_("Playing %s"), r->mod);
+        } else {
+            presentNoticeInTurn(0, NULL, N_("A mod that changes the game"));
+        }
     }
     uint32_t h = 2166136261u;
     for (const char* p = text; *p; p++) {
@@ -289,11 +295,11 @@ static void noticeCookedDisc(void) {
         return;
     }
     if (!portDataNotice(text, sizeof text)) {
-        presentNoticeWhy(N_("Movie sound is partly filled in"), N_("A 2048-byte ISO image"));
+        presentNoticeInTurn(0, N_("Movie sound is partly filled in"), N_("A 2048-byte ISO image"));
     } else if (portDataReport()->mod[0]) {
-        presentNoticeWhy(N_("A 2048-byte ISO image"), N_("Playing %s"), portDataReport()->mod);
+        presentNoticeInTurn(0, N_("A 2048-byte ISO image"), N_("Playing %s"), portDataReport()->mod);
     } else {
-        presentNoticeWhy(N_("A 2048-byte ISO image"), N_("A mod that changes the game"));
+        presentNoticeInTurn(0, N_("A 2048-byte ISO image"), N_("A mod that changes the game"));
     }
 }
 
@@ -305,7 +311,7 @@ static void noticeUserFolder(SDL_Window* window) {
     if (userFolderMode(why, sizeof why) != USER_FOLDER_PORTABLE_FAILED) {
         return;
     }
-    presentNoticeWhy(N_("Settings and saves are in the usual folder"), N_("The portable folder cannot be used"));
+    presentNoticeInTurn(0, N_("Settings and saves are in the usual folder"), N_("The portable folder cannot be used"));
     if (!envFlagOf(SDL_getenv("XG_HEADLESS"))) {
         char* used = userFolder();
         snprintf(text, sizeof text,
@@ -432,6 +438,7 @@ int main(int argc, char** argv) {
     engineTakeReleaseDiscs();
 #endif
     startCrashLog(netplay);
+    startNotesBegin();
 #if defined(__linux__) && !defined(__ANDROID__)
     /* debug_attach=1 (XG_DEBUG_ATTACH=1 for one run; default off): a debugger
      * started by any program of the same user may attach to this process.
@@ -450,9 +457,11 @@ int main(int argc, char** argv) {
     int fromPlaylist = 0;
 #ifndef __ANDROID__
     CdPlaylist playlist;
-    fromPlaylist = argc > 1 && !setup && !extras && !netplay && cdIsPlaylist(disc);
+    /* --setup opens on the playlist's discs; on one this build cannot use, as on an image it cannot use. */
+    fromPlaylist = argc > 1 && !extras && !netplay && cdIsPlaylist(disc) &&
+                   (!setup || cdResolvePlaylist(disc, BUILD_REGION, &playlist));
     if (fromPlaylist) {
-        if (!cdResolvePlaylist(disc, NULL, &playlist)) return 1;
+        if (!setup && !cdResolvePlaylist(disc, NULL, &playlist)) return 1;
         if (SDL_strcmp(playlist.info[0].region, BUILD_REGION) != 0) {
             if (engineReleasePass()) {
                 crashLogPass();
@@ -619,7 +628,6 @@ int main(int argc, char** argv) {
     noticeModifiedDisc(window);
     noticeCookedDisc();
     noticeUserFolder(window);
-    noticeCrash();
     /* A translation's discs: the game's text and the movie captions follow them (once; system/gametext.h) */
     gameTextFollowDisc(portDataReport()->mod, portDataReport()->language);
     regionalInit();
@@ -632,6 +640,11 @@ int main(int argc, char** argv) {
     /* The activity holds the BIOS choice (the loader's XG_BIOS); without one, its notice. */
     androidBiosAsk(window);
 #endif
+    /* One start asks one question at most: after a crash whether to make a report of it, here, before the
+     * start menu and the game; else about the update check, below. A further question takes its place in
+     * this order. */
+    int asked = crashLogLastCrashed() && !extras && !netplay && cdSetupInteractive() && uiAskCrash();
+    if (!asked) noticeCrash();
     /* The startup and BIOS menus save the mounted pair on Start. An explicit
      * playlist is for this run only, so it goes straight to the game. */
     const char* bios = settingsGet("bios");
@@ -663,7 +676,7 @@ int main(int argc, char** argv) {
     /* The update check (update/update_check.h): asked once, here, before the game (right after the
      * setup screen's Start on a first run); then, when the player chose it, once a day in the
      * background (gpu/libgpu.c's vblank). */
-    if (updateShouldAsk()) {
+    if (!asked && updateShouldAsk()) {
         uiAskUpdates();
     }
 #endif
@@ -688,12 +701,31 @@ int main(int argc, char** argv) {
         }
         portStartPrepare();
     }
+    startNotesPost(!netplay && !extras && state == NULL);
+    uiAchievementsInit();
+    achievementsStartup();
 
     if (setjmp(kernelEntry) != 0) {
         portSoftReset();
     }
-    if (state != NULL) {
-        stateRequestLoadFile(state); /* at the game's first VSync, once the boot has set the machine up */
+    int pendingQueued = 0;
+    if (!netplay && !extras) {
+        StatePendingLoad pending;
+        if (statePendingConsume(&pending)) {
+            if (pending.targetEngine == (uint32_t)engineThis()) {
+                fprintf(stderr, "state: resuming pending cross-engine load (%s, from pid %u)\n", pending.path,
+                        (unsigned)pending.starterPid);
+                stateRequestApprovedLoad(&pending);
+                pendingQueued = 1;
+                state = NULL;
+            } else {
+                fprintf(stderr, "state: pending load was for the %s engine, not %s: ignored\n",
+                        engineTitle((int)pending.targetEngine), engineTitle(engineThis()));
+            }
+        }
+    }
+    if (!pendingQueued && state != NULL) {
+        stateRequestLoadFileCli(state); /* at the game's first VSync, once the boot has set the machine up */
         state = NULL;
     }
     texturePackPrepare(); /* the pack indexes now, while no sound plays (the first push opens it) */

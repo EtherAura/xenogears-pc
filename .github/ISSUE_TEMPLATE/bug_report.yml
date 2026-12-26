@@ -1,6 +1,9 @@
 name: Bug report
 description: The port crashes, shows or plays something wrong, or does not build.
 labels: [bug]
+# The game's Report a problem and the Android app's Report form open this form with its fields filled in, each
+# by its id. GitHub ignores an id it does not find, and fills in no dropdown: so never rename an id, and keep the
+# fields they fill in an input or a textarea (tools/test_report_form.py).
 body:
   - type: markdown
     attributes:
@@ -14,25 +17,32 @@ body:
       description: What you did, what you saw, and what you expected. Where in the game, if it matters.
     validations:
       required: true
-  - type: dropdown
+  - type: upload
+    id: files
+    attributes:
+      label: Files
+      description: >-
+        The ZIP the game saved, a log or a screenshot. A file is public as soon as you add it, before the
+        form is sent.
+    validations:
+      required: false
+      accept: ".zip,.log,.txt,.png,.jpg,.jpeg,.webp"
+  - type: input
     id: version
     attributes:
       label: Game release
-      options:
-        - US (SLUS-00664)
-        - Japanese (SLPS-01160)
+      description: US (SLUS-00664) or Japanese (SLPS-01160).
+      placeholder: "US (SLUS-00664), disc 1"
     validations:
       required: true
-  - type: dropdown
+  - type: input
     id: engine
     attributes:
       label: Engine
-      description: The engine chosen in F1 > System > Engine.
-      options:
-        - Original (the default)
-        - Enhanced
-        - both
-        - it does not build
+      description: >-
+        The engine chosen in F1 > System > Engine: Original (the default), Enhanced or both. Or: it does
+        not build.
+      placeholder: "Original"
     validations:
       required: true
   - type: input
@@ -47,7 +57,7 @@ body:
     id: commit
     attributes:
       label: Version
-      description: The release you run (F1 > About; on Android also Settings > Apps > the app), or the commit you built.
+      description: The release you run (F1 > System > About; on Android also Settings > Apps > the app), or the commit you built.
       placeholder: "the release's number, or a commit such as 451de04"
     validations:
       required: true
@@ -61,14 +71,14 @@ body:
     attributes:
       label: Output
       description: >-
-        On Windows, Linux and FreeBSD: the text of last-crash.log after a crash, or of last-run.log for
-        anything else. Both are in the save folder: F1 > System > Advanced > Save folder, or
-        %APPDATA%\xenogears on Windows and ~/.local/share/xenogears on Linux and FreeBSD. On Android: the
-        crash report the app shows at the start after a crash, or, at any time, touch and hold the app's
-        icon and choose Report a problem; then Copy and paste it here. The log files are in
-        Android/data/io.github.etheraura.xgport/files/logs, and with a computer
-        `adb logcat -d -s xenogears` prints the newest lines. Read through any log before you post it: on
-        Android it can hold the names of your disc images. After an online match, the lines adb prints, and
-        a log from an older release, can also hold the other player's network address. If it does not build:
-        the end of the build log.
+        Or add the log as a file above. On Windows, Linux and FreeBSD: the text of last-crash.log after a
+        crash, or of last-run.log for anything else. Both are in the save folder: F1 > System > Advanced >
+        Save folder, or %APPDATA%\xenogears on Windows and ~/.local/share/xenogears on Linux and FreeBSD. On
+        Android: the crash report the app shows at the start after a crash, or, at any time, touch and hold
+        the app's icon and choose Report a problem; then Copy and paste it here. The log files are in
+        Android/data/io.github.etheraura.xgport/files/logs, and with a computer `adb logcat -d -s xenogears`
+        prints the newest lines. Read through any log before you post it: it can name your disc images and
+        packs, and on Windows, Linux and FreeBSD also the folders they are in. After an online match, the
+        lines adb prints, and a log from an older release, can also hold the other player's network address.
+        If it does not build: the end of the build log.
       render: text

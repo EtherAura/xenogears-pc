@@ -49,6 +49,7 @@ int pcVersusSession(void) { return PC_VERSUS_IDLE; }
 int pcGauntletMenuIntroActive(void) { return 0; }
 int portStartVersus(int* table, int* config) { (void)table; (void)config; return 0; }
 int portGameMode(void) { return 1; } /* a field, not the title's: a game is loaded */
+int pcPhotoDrawing(void) { return 0; }
 int netplayActive(void) { return 0; }
 int pcWideGetMode(void) { return 0; }
 void settingsDescribe(const char* key, const char* comment) { (void)key; (void)comment; }

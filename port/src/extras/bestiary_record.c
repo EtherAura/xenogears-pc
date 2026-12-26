@@ -15,7 +15,9 @@
 #include "common.h"
 #include "main/game_state.h"
 #include "pc_bestiary.h"
+#include "pc_photo.h"
 #include "system/gameid.h"
+#include "system/photo.h"
 #include "system/settings.h"
 
 int getCurrentDiscNumber(void); /* src/main/filesystem.c: the loaded directory table's disc (1, 2) */
@@ -212,6 +214,8 @@ int xgBestiaryGameFresh(void) { return game.fresh; }
 
 /* gameid.c: the running game changed, or was just given its id. */
 void pcBestiaryGameChanged(unsigned id, int fresh, int assigned) {
+    /* Putting back a photo also reports the id. Keep a fresh game's unsaved record. */
+    if (photoActive()) return;
     if (assigned) {
         /* The record kept so far (in memory for a fresh game; the shared
          * file's keys for a game saved before ids) goes on under the id. */
@@ -251,6 +255,7 @@ void xgBestiaryCarry(unsigned id) {
 /* ---- the battle's reports ---------------------------------------------- */
 
 void pcBestiaryNote(int set, int type, int defeated) {
+    if (pcPhotoDrawing()) return;
     int bit = defeated ? XG_BESTIARY_DEFEATED : XG_BESTIARY_SEEN;
     load(&game);
     int disc = getCurrentDiscNumber();

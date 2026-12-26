@@ -28,7 +28,7 @@ matters is what it does with files that did not come from you:
   the same kind of input.
 - **Disc images** are yours, but a damaged or altered one must not do more than
   fail to load.
-- **Online sessions.** In a session (F1 > Extras > Battle arena > Online) the
+- **Online sessions.** In a session (F1 > Extras > Battle modes > Battle arena > Online play) the
   other player's packets reach the port over UDP, whatever program sent them.
   A packet that crashes the port in a way that corrupts memory, or makes it do
   more than refuse or end the session, is a vulnerability. The other player

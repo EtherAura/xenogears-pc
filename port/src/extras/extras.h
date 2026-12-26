@@ -60,8 +60,18 @@ int extrasMain(void);
 /* port/src/ui (the F1 menu's Extras section): runs them over the paused game
  * until they are left; the menu's ImGui context is current again after.
  * Returns 0 for Back, 1 to resume the game, or -1 if opening failed. */
+typedef struct {
+    const char* id;       /* target passed to extrasOpenFromMenuAt ("jukebox", "gallery", ...) */
+    const char* group;    /* N_() HomeGroup name ("Battle modes", "Minigames", "Media", "Reference", "Tools") */
+    const char* name;     /* N_() display label */
+    const char* blurb;    /* N_() description */
+    const char* keywords; /* comma-separated hidden English search terms (nullable) */
+} ExtrasSearchPage;
+int extrasSearchPages(const ExtrasSearchPage** out);
 int extrasOpenFromMenu(void);
+int extrasOpenFromMenuAt(const char* target);
 int extrasIsOpen(void);
+void extrasRequestClose(void);
 /* Private jukebox player, pumped by whichever paused menu owns the loop.
  * End before resuming the game's SPU, or shutting down the audio device. */
 void extrasJukeboxTick(void);

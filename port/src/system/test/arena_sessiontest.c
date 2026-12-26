@@ -36,6 +36,7 @@ u8 battlingEntryWinsNeeded, battlingEntryComLevel;
 void portStartKeepMusic(int music) { (void)music; }
 void ClearImage(RECT* rect, s32 r, s32 g, s32 b) { (void)rect; (void)r; (void)g; (void)b; }
 
+int pcPhotoDrawing(void) { return 0; }
 int netplayActive(void) { return online; }
 int pcArenaSession(void) { return PC_ARENA_IDLE; }
 int pcVersusSession(void) { return PC_VERSUS_IDLE; }

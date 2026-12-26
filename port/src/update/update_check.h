@@ -4,8 +4,8 @@
 /* The update check (xg-4oq.14.3), in a build made with XG_UPDATER: at most once
  * a day, when the player chose it, the latest release's signed manifest
  * (update_manifest.h) is fetched in the background and checked; a newer
- * version shows as a corner note and in F1 > System > Updates (ui/updates.cpp),
- * with its release page and "skip this version". Nothing about the player is
+ * version shows as a corner note and in F1 > System > Engine and updates
+ * (ui/updates.cpp), with its release page and "skip this version". Nothing about the player is
  * sent: two GETs of public files, with no version in them.
  *
  * The question (ui.h uiAskUpdates): asked once, before the game starts (right
@@ -175,6 +175,8 @@ const UpdateStatus* updateStatus(void);
 void updateVBlank(void);
 /* Skip the version a check found: no note and no notice for it. */
 void updateSkip(const char* version);
+/* The release page of the version that runs, "" for a development build. */
+const char* updateOwnPage(void);
 
 /* This platform's fetcher, or NULL (no libcurl); name: what it is, for the
  * log and the menu ("WinHTTP", "libcurl/8.11.1 ..."), or why there is none. */

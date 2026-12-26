@@ -40,8 +40,8 @@ The steps, each named in the failure message when it fails:
              (/usr/share/applications/xenogears.desktop) and icon, the
              licences in /usr/share/doc/xenogears-pc (COPYING,
              LICENSE-Jukebox-font.txt, LICENSE-imgui.txt, LICENSE-libchdr.txt,
-             LICENSE-glslang.txt when glslang is linked, and
-             LICENSE-dav1d.txt when dav1d is enabled and both its header
+             LICENSE-rcheevos.txt, LICENSE-glslang.txt when glslang is linked,
+             and LICENSE-dav1d.txt when dav1d is enabled and both its header
              and library are found),
              /usr/share/xenogears-pc/release.txt, exactly "version=<version>"
              and "kind=deb" (what the in-app updater reads), and the
@@ -111,7 +111,7 @@ DOC = "usr/share/doc/xenogears-pc"
 ICON = "usr/share/icons/hicolor/scalable/apps/xenogears.svg"
 EXE = "usr/bin/xenogears"  # the one executable, which holds both engines (port/CMakeLists.txt XG_ENGINE=both)
 DESKTOP = "usr/share/applications/xenogears.desktop"
-LICENCES = ("COPYING", "LICENSE-Jukebox-font.txt", "LICENSE-imgui.txt", "LICENSE-libchdr.txt")
+LICENCES = ("COPYING", "LICENSE-Jukebox-font.txt", "LICENSE-imgui.txt", "LICENSE-libchdr.txt", "LICENSE-rcheevos.txt")
 RELEASE = "usr/share/xenogears-pc/release.txt"  # port/cmake/deb.cmake: what the in-app updater reads
 # port/cmake/deb.cmake: the US release's two state schemas, the Original engine's and the Enhanced engine's, and
 # the Japanese release's two, which a four-part build (XG_BOTH_RELEASES) installs as well

@@ -1,4 +1,7 @@
 #include "cd/cd_internal.h"
+#ifndef __ANDROID__
+#include "cd/setup.h"
+#endif
 #include "system/settings.h"
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -72,6 +75,12 @@ static int save(const char* path) {
     if (!f)
         return 0;
     int ok = fwrite(image, 1, sizeof image, f) == sizeof image;
+    return fclose(f) == 0 && ok;
+}
+static int saveCue(const char* path, const char* text) {
+    FILE* f = fopen(path, "wb");
+    if (!f) return 0;
+    int ok = fputs(text, f) >= 0;
     return fclose(f) == 0 && ok;
 }
 /* A .pbp of the US discs 1 and 2 (container.c has the layout): a PSTITLEIMG000000 of two discs, each a PSISOIMG0000
@@ -209,6 +218,138 @@ static int crowdChecks(const char* dir) {
     return 0;
 }
 
+/* A fresh US pair for each attempt. Only after the game has accepted it
+ * does another image, if any, take the second one's place. */
+static int startPair(const char* first, const char* second, int replacement, int jp) {
+    fixture(2, 0);
+    if (!save(second)) return 0;
+    cdSwapInit(first);
+    cdSwapNoteCommand(CDC_PAUSE);
+    scheduled = driveCalls = 0;
+    if (!cdSwapPath(1) || strcmp(cdSwapPath(1), second) || cdSwapOtherNumber() != 2) return 0;
+    if (!replacement) return 1;
+    fixture(replacement, jp);
+    return save(second);
+}
+
+static void waitForDisc(void) {
+    cdSwapNoteCommand(CDC_STOP);
+    for (int i = 0; i < 4; i++) cdSwapNoteCommand(CDC_NOP);
+}
+
+#ifndef __ANDROID__
+static int openPlaylistDisc(const char* path) {
+    cdSwapInit(path);
+    return 1;
+}
+#endif
+
+static int recheckSwaps(const char* dir) {
+    /* The search beside these images stops at their own parent folder. */
+    char parent[1100], folder[1150], first[1200], second[1200];
+    snprintf(parent, sizeof parent, "%s/recheck", dir);
+    snprintf(folder, sizeof folder, "%s/pair", parent);
+    snprintf(first, sizeof first, "%s/one.bin", folder);
+    snprintf(second, sizeof second, "%s/two.bin", folder);
+    CHECK(SDL_CreateDirectory(folder));
+    fixture(1, 0);
+    CHECK(save(first));
+    settingsSet("disc2", second);
+    static const struct {
+        const char* name;
+        int disc, jp;
+    } replacements[] = {{"JP 2", 2, 1}, {"US 1", 1, 0}};
+    for (size_t i = 0; i < SDL_arraysize(replacements); i++) {
+        const char* name = replacements[i].name;
+        int disc = replacements[i].disc, jp = replacements[i].jp;
+        CHECK(startPair(first, second, disc, jp) && cdSwapAutomatic());
+        unsigned revision = settingsRevision();
+        waitForDisc();
+        EXPECTF(scheduled == 1 && driveCalls == 0 && cdSwapPath(1) == NULL, "automatic, %s", name);
+        EXPECT(!strcmp(cdSwapPath(0), first) && cdSwapOtherNumber() == 2 && settingsRevision() == revision);
+        EXPECT(cdSwapTakeMissing() == 1 && cdSwapTakeMissing() == 0);
+        for (int k = 0; k < 8; k++) cdSwapNoteCommand(CDC_NOP);
+        EXPECT(scheduled == 1 && driveCalls == 0 && !cdSwapTakeMissing());
+        /* The same wait resumes at the next poll when the player restores and chooses US 2. */
+        fixture(2, 0);
+        CHECK(save(second));
+        EXPECT(cdSwapSetOther(second) && driveCalls == 0);
+        cdSwapNoteCommand(CDC_NOP);
+        EXPECT(scheduled == 2 && driveCalls == 1 && !strcmp(cdSwapPath(0), second) && !cdSwapWanted());
+
+        cdSwapSetAutomatic(0);
+        CHECK(startPair(first, second, disc, jp) && !cdSwapAutomatic());
+        revision = settingsRevision();
+        waitForDisc();
+        EXPECTF(cdSwapRequest() == 0 && driveCalls == 0 && scheduled == 0 && cdSwapWanted(), "manual, %s", name);
+        EXPECT(!strcmp(cdSwapPath(0), first) && cdSwapOtherNumber() == 2 && settingsRevision() == revision);
+        EXPECT(cdSwapPath(1) && !strcmp(cdSwapPath(1), second) && !cdSwapTakeMissing());
+        cdSwapSetAutomatic(1);
+
+        CHECK(startPair(first, second, disc, jp));
+        revision = settingsRevision();
+        EXPECTF(cdSwapForReset() == 0 && driveCalls == 0, "reset, %s", name);
+        EXPECT(!strcmp(cdSwapPath(0), first) && cdSwapOtherNumber() == 2 && settingsRevision() == revision);
+        EXPECT(cdSwapPath(1) && !strcmp(cdSwapPath(1), second));
+    }
+
+    /* The original images still go in both ways, by all three routes. */
+    CHECK(startPair(first, second, 0, 0));
+    waitForDisc();
+    CHECK(driveCalls == 1 && !strcmp(cdSwapPath(0), second) && cdSwapOtherNumber() == 1);
+    waitForDisc();
+    CHECK(driveCalls == 2 && !strcmp(cdSwapPath(0), first) && cdSwapOtherNumber() == 2);
+    cdSwapSetAutomatic(0);
+    CHECK(startPair(first, second, 0, 0));
+    waitForDisc();
+    CHECK(cdSwapRequest() == 1 && driveCalls == 1 && !strcmp(cdSwapPath(0), second));
+    waitForDisc();
+    CHECK(cdSwapRequest() == 1 && driveCalls == 2 && !strcmp(cdSwapPath(0), first));
+    cdSwapSetAutomatic(1);
+    CHECK(startPair(first, second, 0, 0));
+    CHECK(cdSwapForReset() == 1 && driveCalls == 1 && !strcmp(cdSwapPath(0), second));
+    CHECK(cdSwapForReset() == 1 && driveCalls == 2 && !strcmp(cdSwapPath(0), first));
+
+    /* The drive still has US 1 open even if its path is gone. */
+    CHECK(startPair(first, second, 0, 0) && SDL_RemovePath(first));
+    waitForDisc();
+    CHECK(driveCalls == 1 && !strcmp(cdSwapPath(0), second) && cdSwapOtherNumber() == 1);
+    EXPECT(cdSwapForReset() == 0 && driveCalls == 1 && !strcmp(cdSwapPath(0), second)); /* no going back */
+#ifndef __ANDROID__
+    /* A playlist starts on JP 1. Even if both paths now hold a US pair, a
+     * new search or a new choice still has to pair with the open JP 1. */
+    CdPlaylist pair;
+    char why[256];
+    snprintf(pair.paths[0], sizeof pair.paths[0], "%s", first);
+    snprintf(pair.paths[1], sizeof pair.paths[1], "%s", second);
+    fixture(1, 1);
+    CHECK(save(first));
+    fixture(2, 1);
+    CHECK(save(second) && cdVerifyPair(first, second, "JP", pair.info, why, sizeof why));
+    CHECK(cdSwapOpenPlaylist(&pair, openPlaylistDisc));
+    cdSwapNoteCommand(CDC_PAUSE);
+    scheduled = driveCalls = 0;
+    fixture(1, 0);
+    CHECK(save(first));
+    fixture(2, 0);
+    CHECK(save(second));
+    waitForDisc();
+    EXPECT(driveCalls == 0 && cdSwapTakeMissing());
+    waitForDisc();
+    EXPECT(driveCalls == 0 && cdSwapTakeMissing() && !cdSwapSetOther(second));
+    fixture(2, 1);
+    CHECK(save(second));
+    EXPECT(cdSwapSetOther(second));
+    cdSwapNoteCommand(CDC_NOP);
+    EXPECT(driveCalls == 1 && !strcmp(cdSwapPath(0), second) && cdSwapOtherNumber() == 1);
+    CHECK(SDL_RemovePath(first));
+#endif
+    settingsSet("disc2", "");
+    CHECK(SDL_RemovePath(second) && SDL_RemovePath(folder) && SDL_RemovePath(parent));
+    CHECK(failures == 0); /* report both replacements on all three routes */
+    return 0;
+}
+
 int main(int argc, char** argv) {
     const char* dir = argc > 1 ? argv[1] : "build/pc/discverify-fixtures";
     CHECK(SDL_CreateDirectory(dir));
@@ -310,6 +451,55 @@ int main(int argc, char** argv) {
         CHECK(f && fprintf(f, "FILE \"us1 cooked.iso\" BINARY\n TRACK 01 MODE2/2336\n  INDEX 01 00:00:00\n") > 0 &&
               fclose(f) == 0);
         CHECK(discOpen(sheet) == NULL && strstr(discLastError(), "2336-byte sectors"));
+
+        /* The same disc under CRLF sheets. The ./ keeps the fallback name search from masking a change of case. */
+        char bin[1024];
+        snprintf(bin, sizeof bin, "%s/Disc One.Bin", dir);
+        snprintf(sheet, sizeof sheet, "%s/spelling.cue", dir);
+        CHECK(save(bin));
+        static const char* const variants[][2] = {
+            {"plain", "FILE \"./Disc One.Bin\" BINARY\r\n TRACK 01 MODE2/2352\r\n  INDEX 01 00:00:00\r\n"},
+            {"BOM", "\xEF\xBB\xBF" "FILE \"./Disc One.Bin\" BINARY\r\n TRACK 01 MODE2/2352\r\n  INDEX 01 00:00:00\r\n"},
+            {"lower", "file \"./Disc One.Bin\" binary\r\n track 01 mode2/2352\r\n  index 01 00:00:00\r\n"},
+            {"mixed", "FiLe \"./Disc One.Bin\" BiNaRy\r\n TrAcK 01 MoDe2/2352\r\n  InDeX 01 00:00:00\r\n"},
+            {"binary", "FILE \"./Disc One.Bin\" binary\r\n TRACK 01 MODE2/2352\r\n  INDEX 01 00:00:00\r\n"},
+            {"mode2/2352", "FILE \"./Disc One.Bin\" BINARY\r\n TRACK 01 mode2/2352\r\n  INDEX 01 00:00:00\r\n"},
+            {"index", "FILE \"./Disc One.Bin\" BINARY\r\n TRACK 01 MODE2/2352\r\n  index 01 00:00:00\r\n"},
+        };
+        for (size_t k = 0; k < SDL_arraysize(variants); k++) {
+            CHECK(saveCue(sheet, variants[k][1]));
+            int ok = cdVerifyImage(sheet, &info[0], why, sizeof why);
+            EXPECTF(ok && !strcmp(info[0].region, "US") && info[0].disc == 1 && info[0].sectors == 80,
+                    "%s: %s", variants[k][0], ok ? "wrong disc" : why);
+            if (!ok) continue;
+            CdDisc* d = discOpen(sheet);
+            uint8_t raw[2352];
+            int same = d != NULL;
+            for (int i = 0; same && i < 80; i++)
+                same = discRead(d, i, raw) && !memcmp(raw, image + i * 2352, sizeof raw);
+            EXPECTF(same, "%s", variants[k][0]);
+            discClose(d);
+        }
+        CHECK(saveCue(sheet, "FILE \"Disc One.Bin\" BINARY\r\n TRACK 01 mode1/2352\r\n  INDEX 01 00:00:00\r\n"
+                             "  PostGap 00:00:02\r\n TRACK 02 Audio\r\n  PreGap 00:00:03\r\n  INDEX 01 00:01:00\r\n"));
+        CdDisc* d = discOpen(sheet);
+        EXPECT(d && discTrackCount(d) == 2 && discTrackIsAudio(d, 1) && discTrackStart(d, 1) == 75 + 2 + 3);
+        discClose(d);
+        CHECK(saveCue(sheet, "FILE \"us1 2336.img\" BINARY\r\n TRACK 01 mode2/2336\r\n  INDEX 01 00:00:00\r\n"));
+        EXPECT(cdVerifyImage(sheet, &info[0], why, sizeof why));
+        /* Setup identifies a cooked file from the sheet even when opening the disc failed. */
+        CHECK(saveCue(sheet, "\xEF\xBB\xBF" "FILE \"us1 cooked.iso\" BINARY\r\n"
+                             " TRACK 01 MODE1/2048\r\n  INDEX 01 00:00:00\r\n"));
+        EXPECT(cdRefusedImageKind(sheet) == CD_REFUSED_COOKED);
+        CHECK(saveCue(sheet, "file \"us1 cooked.iso\" binary\r\n track 01 mode1/2048\r\n  index 01 00:00:00\r\n"));
+        EXPECT(cdRefusedImageKind(sheet) == CD_REFUSED_COOKED);
+        EXPECT(cdVerifyImage(sheet, &info[0], why, sizeof why));
+        CHECK(saveCue(sheet, "FILE \"us1 cooked.iso\" BINARY\r\n TRACK 01 mode2/2048\r\n  INDEX 01 00:00:00\r\n"));
+        EXPECT(cdVerifyImage(sheet, &info[0], why, sizeof why));
+        CHECK(saveCue(sheet, "\r\n\xEF\xBB\xBF" "FILE \"us1 cooked.iso\" BINARY\r\n"));
+        EXPECT(cdRefusedImageKind(sheet) == CD_REFUSED_OTHER);
+        CHECK(SDL_RemovePath(bin) && SDL_RemovePath(sheet));
+        CHECK(failures == 0);
         fixture(1, 0);
         CHECK(save(paths[0]));
     }
@@ -361,6 +551,10 @@ int main(int argc, char** argv) {
     CHECK(f && fclose(f) == 0 && wrote);
     static const char* const refused[][2] = {
         {"FILE \"mixed.bin\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n", "only BINARY files"},
+        {"FILE \"mixed.bin\" wave\r\nTRACK 01 AUDIO\r\nINDEX 01 00:00:00\r\n", "only BINARY files"},
+        {"FILE \"mixed.bin\" BINARY\r\nTRACK 01 cdg\r\nINDEX 01 00:00:00\r\n", "track type cdg not supported"},
+        {"FILE \"mixed.bin\" BINARY\r\nTRACK 01 MODE2/2352\r\n\xEF\xBB\xBF" "INDEX 01 00:00:00\r\n", "has no INDEX 01"},
+        {" \xEF\xBB\xBF" "FILE \"mixed.bin\" BINARY\r\nTRACK 01 MODE2/2352\r\nINDEX 01 00:00:00\r\n", "bad TRACK"},
         {"TRACK 01 MODE2/2352\nFILE \"mixed.bin\" BINARY\nINDEX 01 00:00:00\n", "bad TRACK"},
         {"FILE \"mixed.bin\" BINARY\nTRACK 01 MODE1/2340\nINDEX 01 00:00:00\n", "track type MODE1/2340 not supported"},
         {"FILE \"mixed.bin\" BINARY\nTRACK 01 CDG\nINDEX 01 00:00:00\n", "track type CDG not supported"},
@@ -757,6 +951,7 @@ int main(int argc, char** argv) {
     CHECK(cdSwapSetOther(paths[1]) && driveCalls == 1);
     cdSwapNoteCommand(CDC_NOP);
     CHECK(driveCalls == 2 && !strcmp(cdSwapPath(0), paths[1]) && !strcmp(cdSwapPath(1), paths[0]));
+    if (recheckSwaps(dir) != 0) return 1;
     driveCalls = 0;
     /* The other release's discs beside the game's (cd/regional.c's Japanese
      * audio, system/gametext.c): the image's folder, the one above and the
@@ -871,6 +1066,8 @@ int main(int argc, char** argv) {
         CHECK(cdSwapPath(1) == NULL || strcmp(cdSwapPath(1), bothSecond)); /* out of the search's reach */
         cdSwapInit(both); /* started on the .pbp: its other disc, both ways */
         CHECK(cdSwapPath(1) != NULL && !strcmp(cdSwapPath(1), bothSecond) && cdSwapOtherNumber() == 2);
+        CHECK(cdSwapForReset() == 1 && !strcmp(cdSwapPath(0), bothSecond));
+        CHECK(cdSwapDisc() == 1 && !strcmp(cdSwapPath(0), both));
         cdSwapInit(bothSecond);
         CHECK(cdSwapPath(1) != NULL && !strcmp(cdSwapPath(1), both) && cdSwapOtherNumber() == 1);
         snprintf(absent, sizeof absent, "%s/absent.bin", pbpFolders[1]); /* (its folder counts, not the file) */

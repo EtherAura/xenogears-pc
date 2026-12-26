@@ -209,13 +209,14 @@ struct State {
     bool streamTried = false;
     bool active = false; // the player renders (something plays, or a tail)
     int tailFrames = 0, silentFrames = 0; // rendered samples after the sequencer ends
-    int song = -1;       // the score playing (or last chosen)
+    int song = -1;       // the Jukebox score playing (or last chosen)
     MovieFeed movie;     // a movie's audio playing
     int bank = -1, effect = -1; // the effect bank open, the effect last played
     // Once, next until the list ends, repeat this score, repeat the list.
     int playback = 2;
     bool keepMenu = false, musicRun = false, fadingOnce = false;
-    bool preview = false; // a picker elsewhere plays this score quietly (extrasJukeboxPreview)
+    int previewSong = -1; // a picker borrows the player without changing song or select
+    bool resumeMusic = false; // kept music was playing before the first preview
     int volume = 80;
     uint32_t mute = 0, solo = 0;
     XgJbStatus st = {};
@@ -718,7 +719,7 @@ void setGain() {
         int v = settingsInt("volume", 100);
         v = v < 0 ? 0 : v > 100 ? 100 : v;
         float g = (float)(v * v) / 10000.0f * (float)(S->volume * S->volume) / 10000.0f;
-        if (S->preview) g *= PREVIEW_GAIN;
+        if (S->previewSong >= 0) g *= PREVIEW_GAIN;
         SDL_SetAudioStreamGain(S->stream, g);
     }
 }
@@ -731,7 +732,8 @@ uint32_t muteMask() {
     return m;
 }
 
-bool playSong(int i) {
+// Starting a preview or restarting the kept score must leave the list cursor alone.
+bool startSong(int i, bool preview = false) {
     if (i < 0 || i >= (int)S->songs.size() || S->player == nullptr) {
         return false;
     }
@@ -741,8 +743,10 @@ bool playSong(int i) {
         error("%s: cannot read %s", s.name.c_str(), placeName(s.at).c_str());
         return false;
     }
+    if (preview && S->previewSong < 0) S->resumeMusic = S->keepMenu && S->musicRun;
+    S->previewSong = preview ? i : -1;
     xgJbStop(S->player);
-    S->preview = false;
+    S->musicRun = false;
     if (!loadSongBanks(S->player, s)) {
         error("%s: a sample bank it uses is not on the discs", s.name.c_str());
         return false;
@@ -751,11 +755,7 @@ bool playSong(int i) {
         error("%s: the driver did not start it", s.name.c_str());
         return false;
     }
-    S->song = i;
-    S->select = i;
-    S->effect = -1;
     S->movie = MovieFeed();
-    S->showMovie = -1;
     S->fadingOnce = false;
     S->musicRun = true;
     xgJbMute(S->player, muteMask());
@@ -763,8 +763,18 @@ bool playSong(int i) {
     S->tailFrames = S->silentFrames = 0;
     if (stream() != nullptr) {
         SDL_ClearAudioStream(S->stream);
+        setGain();
     }
     status("Playing %s (%s, #%02d, %s)", songTitle(s), s.name.c_str(), s.ids[0], placeName(s.at).c_str());
+    return true;
+}
+
+bool playSong(int i) {
+    if (!startSong(i)) return false;
+    S->song = i;
+    S->select = i;
+    S->effect = -1;
+    S->showMovie = -1;
     return true;
 }
 
@@ -873,8 +883,8 @@ void pump() {
     }
     setGain();
     xgJbStatus(S->player, &S->st);
-    if (S->active && S->musicRun && S->song >= 0 && S->st.music && S->playback != 2 && !S->preview && !S->fadingOnce &&
-        S->st.loops >= 1) {
+    if (S->active && S->musicRun && S->song >= 0 && S->st.music && S->playback != 2 && S->previewSong < 0 &&
+        !S->fadingOnce && S->st.loops >= 1) {
         xgJbFade(S->player, FADE_ONCE);
         S->fadingOnce = true;
     }
@@ -888,7 +898,7 @@ void pump() {
             int next = S->song + 1;
             if (S->playback == 2) next = S->song; // a non-looping score
             if (S->playback == 3 && next == (int)S->songs.size()) next = 0;
-            if (S->playback != 0 && !S->preview && next < (int)S->songs.size()) playSong(next);
+            if (S->playback != 0 && S->previewSong < 0 && next < (int)S->songs.size()) playSong(next);
         }
     }
 }
@@ -2184,21 +2194,23 @@ extern "C" const char* extrasJukeboxSongTitle(int i, int* musicId) {
 extern "C" void extrasJukeboxPreview(int musicId) {
     if (!S) return;
     if (musicId < 0) {
-        if (S->preview) {
+        if (S->previewSong < 0) return;
+        S->previewSong = -1;
+        if (!S->resumeMusic || !startSong(S->song)) {
             stop();
-            fprintf(stderr, "extras: jukebox: the preview stops\n");
+            // Discard the preview's queued audio and tail before lifting its gain.
+            S->active = false;
+            if (S->stream) SDL_ClearAudioStream(S->stream);
+            setGain();
         }
-        S->preview = false;
+        fprintf(stderr, "extras: jukebox: the preview stops\n");
         return;
     }
     char ref[16];
     snprintf(ref, sizeof ref, "#%d", musicId);
     int i = findSong(ref);
-    if (i < 0 || (S->preview && S->song == i && S->musicRun)) return;
-    if (playSong(i)) {
-        S->preview = true;
-        setGain();
-    }
+    if (i < 0 || (S->previewSong == i && S->musicRun)) return;
+    startSong(i, true);
 }
 extern "C" void extrasJukeboxEnd(void) {
     if (!S) return;

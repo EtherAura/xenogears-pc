@@ -69,6 +69,19 @@ int statePortableCanLoad(const StateHeader* h, const StateFileImage* file, const
  * to the log. 0 with why. */
 int statePortableConvert(const StateHeader* h, const uint8_t* body, const StateFileImage* file, const char* path,
                          const uint8_t* now, size_t nowSize, StateConvertResult* out, char* why, size_t whySize);
+/* Same as statePortableConvert, optionally caching a verified embedded signed schema to
+ * schemas/<64-hex-schemaDigest>.xgschema (WITHOUT writing a .mac) when cacheEmbedded is 1
+ * ("Always accept this device" only; 0 for "Load once"). */
+int statePortableConvertEx(const StateHeader* h, const uint8_t* body, const StateFileImage* file, const char* path,
+                           const uint8_t* now, size_t nowSize, int cacheEmbedded, StateConvertResult* out, char* why,
+                           size_t whySize);
+
+/* Exports a state to destPath for sharing across devices (SHARING.md §6):
+ * - own XGMAC slot: scrubs host-private chunks & schema ST_SCRATCH ranges, preserves writer
+ *   imageBias, embeds writer's packed "XGSCHEMA", and signs with this device's Ed25519 key;
+ * - clean foreign shared file (n > 0, no XGEXACT/XGMAC, empty stack): forwards verbatim;
+ * - unshared synced foreign slot, unsigned foreign slot, or damaged file: refuses with why. */
+int statePortableExport(const StateFileImage* src, const char* destPath, char* why, size_t whySize);
 
 /* How a state's writer is named in messages: "version 1.2" or "another build
  * of the port". */
@@ -77,6 +90,8 @@ void statePortableWriter(const StateHeader* h, char* out, size_t size);
 /* Whether schemaHash names this build's own schema (the same build, possibly
  * at another load address). 0 when this build has no usable schema. */
 int statePortableOwnSchema(uint64_t schemaHash);
+/* This build's own schema BLAKE2b-256 digest (32 bytes), or NULL if unusable. */
+const uint8_t* statePortableOwnDigest(void);
 
 #ifdef __cplusplus
 }

@@ -1118,6 +1118,19 @@ int cdReadRawSector(int lba, uint8_t out[CD_RAW_SECTOR]) {
     return disc != NULL && discRead(disc, lba, out);
 }
 
+static int driveRawAdapter(void* ctx, int lba, uint8_t out[CD_RAW_SECTOR]) {
+    (void)ctx;
+    return cdReadRawSector(lba, out);
+}
+
+extern int cdFingerprintSectors(int (*readRaw)(void* ctx, int lba, uint8_t out[CD_RAW_SECTOR]), void* ctx,
+                                int sectors, char out[33]) __attribute__((weak));
+int cdDiscFingerprint(char out[33]) {
+    if (out != NULL) out[0] = '\0';
+    if (disc == NULL || cdFingerprintSectors == NULL) return 0;
+    return cdFingerprintSectors(driveRawAdapter, NULL, cdDiscSectorCount(), out);
+}
+
 extern int cdReadExeTables(CdDisc* d, uint8_t table[CD_FILE_TABLE_BYTES], uint8_t dirs[CD_EXE_DIRECTORY_BYTES])
     __attribute__((weak));
 int driveExeTables(uint8_t table[CD_FILE_TABLE_BYTES], uint8_t dirs[CD_EXE_DIRECTORY_BYTES]) {

@@ -99,6 +99,7 @@
 
 #include <SDL3/SDL.h>
 #include <ctype.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -107,11 +108,14 @@
 #include "common.h"
 #include "gamestack.h"
 #include "gpu/gpu.h"
+#include "keyname.h"
 #include "l10n.h" /* N_: the notices (gpu.h presentNotice) */
 #include "mouse.h"
 #include "pc_camera.h"
+#include "pc_gameplay.h"
 #include "rumble.h"
 #include "pad.h"
+#include "photo.h"
 #include "savestate.h"
 #include "settings.h"
 #include "netplay.h"
@@ -127,7 +131,12 @@ extern int pcPerfectWorks(int feature) __attribute__((weak));
 extern int perfectWorksJapaneseControlsData(void) __attribute__((weak));
 /* arena.c (weak, as above): pad 2 has a player of its own now */
 extern int pcArenaPad2Playing(void) __attribute__((weak));
-extern int secondWindowEvent(SDL_Event* e) __attribute__((weak)); /* GPU layer, absent from the pad test */
+/* freecam.c (weak, as above): the free camera works on the world map with either engine */
+extern int pcFreeCameraEnabled(void) __attribute__((weak));
+#ifndef __ANDROID__
+extern int secondWindowEvent(SDL_Event* e) __attribute__((weak)); /* absent from the pad test */
+extern void secondScreenAfterEvents(void) __attribute__((weak));
+#endif
 
 #define BTN_L2 0x0001
 #define BTN_R2 0x0002
@@ -755,7 +764,7 @@ static unsigned keyLabel(SDL_Scancode key) {
         {"Left Alt", "AL"}, {"Right Alt", "AL"}, {"Home", "HM"}, {"End", "ED"}, {"PageUp", "PU"},
         {"PageDown", "PD"}, {"Insert", "IN"}, {"Delete", "DL"},
     };
-    const char* name = key != SDL_SCANCODE_UNKNOWN ? SDL_GetScancodeName(key) : "";
+    const char* name = padKeyDisplayName(key);
     const char* label = NULL;
     for (size_t i = 0; i < SDL_arraysize(named); i++)
         if (!strcmp(name, named[i].name)) label = named[i].label;
@@ -899,6 +908,15 @@ void padTestDeviceProbe(void (*fn)(int opening)) {
 }
 #endif
 
+/* The log's line on the controller at a port: its kind and its USB ids ("ps5 (054c:0ce6)"). Not the name it gives
+ * itself: that can hold its owner's, and a player's log goes into public reports. */
+static void logGamepad(int port, const char* more) {
+    SDL_Gamepad* pad = gamepads[port];
+    const char* kind = SDL_GetGamepadStringForType(SDL_GetGamepadType(pad));
+    fprintf(stderr, "pad: port %d is %s (%04x:%04x)%s\n", port + 1, kind != NULL ? kind : "unknown",
+            SDL_GetGamepadVendor(pad), SDL_GetGamepadProduct(pad), more);
+}
+
 static void addGamepad(SDL_JoystickID id) {
     for (int i = 0; i < 2; i++) {
         if (gamepads[i] != NULL && SDL_GetGamepadID(gamepads[i]) == id) {
@@ -925,7 +943,7 @@ static void addGamepad(SDL_JoystickID id) {
                 }
                 loadProfile(i);
                 gamepadHeld[i] = 0xFFFF; /* what it holds as it connects is no press */
-                fprintf(stderr, "pad: port %d is %s\n", i + 1, SDL_GetGamepadName(gamepads[i]));
+                logGamepad(i, "");
             }
             return;
         }
@@ -971,7 +989,7 @@ static void followPlayedPad(int quiet) {
     if (selectedProfile >= 0) {
         selectedProfile ^= 1; /* the settings menu's profile stays its controller's */
     }
-    fprintf(stderr, "pad: port 1 is %s (played last)\n", SDL_GetGamepadName(gamepads[0]));
+    logGamepad(0, ", played last");
 }
 
 /* The lobby and battle are separate SDL processes. Polling a gamepad can see
@@ -1217,9 +1235,14 @@ void padTestWaitProbe(void (*fn)(void)) {
 void padPumpEvents(void) {
     SDL_Event e;
 
+    photoTick();
+    int held = photoActive();
+    if (held) touchCancelAll(); /* releases during the hold will not go to the game's pad */
     netplayIdle(); /* a netplay session: kept alive through the menu and pauses (netplay.c) */
     while (padPollEvent(&e)) {
+#ifndef __ANDROID__
         if (secondWindowEvent && secondWindowEvent(&e)) continue;
+#endif
         if (padLog != NULL && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP)) {
             fprintf(padLog, "key %u %s %s%s\n", hwVSyncCount(), SDL_GetScancodeName(e.key.scancode),
                     e.key.down ? "down" : "up", e.key.repeat ? " repeat" : "");
@@ -1228,11 +1251,23 @@ void padPumpEvents(void) {
         rumbleEvent(&e); /* the window's focus (rumble.c) */
         if (padDeviceEvent(&e)) continue;
         touchInputSeen(&e); /* a key or a controller hides an automatic touch pad */
-        if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-            menuButton(&e.gbutton);
-        }
         if (e.type == SDL_EVENT_KEY_UP && e.key.scancode == SDL_SCANCODE_RETURN) {
             returnTaken = 0; /* The menu takes the release if Alt came up first. */
+        }
+        if (held) {
+            /* Only the photo takes input. Leave shutdown to the host
+             * after it has restored the game, even with a second window. */
+            if (e.type == SDL_EVENT_QUIT ||
+                (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && presentWindow() &&
+                 e.window.windowID == SDL_GetWindowID(presentWindow()))) {
+                quitRequest();
+                return;
+            }
+            if (e.type >= SDL_EVENT_WINDOW_FIRST && e.type <= SDL_EVENT_WINDOW_LAST) presentWindowEvent(&e);
+            continue;
+        }
+        if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+            menuButton(&e.gbutton);
         }
         if (uiEvent(&e)) {
             continue;
@@ -1261,6 +1296,9 @@ void padPumpEvents(void) {
             break;
         }
     }
+#ifndef __ANDROID__
+    if (secondScreenAfterEvents) secondScreenAfterEvents();
+#endif
 }
 
 /* "<vsync> key [Alt+]<name>" */
@@ -1516,7 +1554,13 @@ static u16 readKeyboard(void) {
  * button recentres. As in Xenoblade (ZL + right stick), holding the game's L2 turns the
  * stick's up/down into zoom: up closer, down out. L2 still reaches the game (L2 + R2
  * together boards the Gear, as before). */
-static struct { float turn, tilt, zoom; int recenter; } camIn;
+static struct { float turn, tilt, zoom; int recenter; } camIn, heldCamIn;
+
+void padCameraHold(int put) {
+    if (put) camIn = heldCamIn;
+    else heldCamIn = camIn;
+}
+
 /* The camera's settings (xenogears-pc #5; pad.h), each read again when a setting changes:
  *   camera_invert_x=0, camera_invert_y=0  1: the right stick (a gamepad's, the touch pad's) and
  *       first-person mouse look turn (x) or tilt (y) the other way. The J/L and I/K keys keep
@@ -1629,7 +1673,7 @@ static const struct CameraLine* cameraScriptAt(int64_t vsync) {
     for (int i = 0; i < cameraScriptCount && cameraScript[i].vsync <= vsync; i++) at = &cameraScript[i];
     return at;
 }
-static void sampleCamera(int live, u16 held) {
+static int sampleCamera(int live, u16 held) {
     float turn = 0, tilt = 0, zoom = 0; int rc = 0;
     float scriptTurn = 0, scriptTilt = 0, scriptZoom = 0;
     loadCameraScript();
@@ -1681,19 +1725,22 @@ static void sampleCamera(int live, u16 held) {
     chordHeld = chord;
 #endif
     if (rc) camIn.recenter = 1;
+    /* Only this vblank's recentre. The camera owns the latched one. */
+    return camIn.turn || camIn.tilt || camIn.zoom || rc;
 }
 void padCameraInput(float* turn, float* tilt, float* zoom, int* recenter) {
     *turn = camIn.turn; *tilt = camIn.tilt; *zoom = camIn.zoom;
     *recenter = camIn.recenter; camIn.recenter = 0;
 }
 /* For the touch pad (touch.c): what its camera controls have to drive here (1 the free
- * camera, 2 the first-person view allowed, 4 that view showing; nothing in the Original
- * engine), and its first-person button, as the V key. */
+ * camera, 2 the first-person view allowed, 4 that view showing; the free camera works on
+ * the world map in the Original engine too), and its first-person button, as the V key. */
 int padCameraFeatures(void) {
 #if XG_ENGINE_ENHANCED
-    return (pcFreeCameraEnabled() ? 1 : 0) | (pcFirstPersonEnabled() ? 2 : 0) | (pcFirstPersonActive() ? 4 : 0);
+    return (pcFreeCameraEnabled != NULL && pcFreeCameraEnabled() ? 1 : 0) |
+           (pcFirstPersonEnabled() ? 2 : 0) | (pcFirstPersonActive() ? 4 : 0);
 #else
-    return 0;
+    return (pcFreeCameraEnabled != NULL && pcFreeCameraEnabled()) ? 1 : 0;
 #endif
 }
 void padFirstPerson(void) {
@@ -1814,6 +1861,31 @@ static void updateRumble(int port) {
     }
 }
 
+/* The vblank callback and the field loop both run on the game thread.
+ * Keep even a one-vblank chord or release between two field frames. */
+static PcPartyChangeInput partyInput;
+
+void padPartyChangeSample(unsigned buttons, int cameraInUse) {
+    if (!partyInput.sampled) partyInput.first = buttons;
+    /* Leave room for the next field tick in the unsigned time difference. */
+    if (!partyInput.sampled || partyInput.last != buttons) partyInput.elapsed = 0;
+    else if (partyInput.elapsed < INT_MAX) partyInput.elapsed++;
+    partyInput.sampled = 1;
+    partyInput.released |= partyInput.last & ~buttons;
+    partyInput.last = buttons;
+    partyInput.buttons |= buttons;
+    /* Only the field knows which raw button maps to L2. Mark every
+     * participant when at least two buttons are down, or the camera moves. */
+    if (cameraInUse || (buttons & (buttons - 1))) partyInput.chorded |= buttons;
+    partyInput.cameraInUse |= cameraInUse;
+}
+
+PcPartyChangeInput pcPadTakePartyChangeInput(void) {
+    PcPartyChangeInput input = partyInput;
+    partyInput = (PcPartyChangeInput){0};
+    return input;
+}
+
 void padVBlank(void) {
     padLogOpen();
     padPumpEvents();
@@ -1872,12 +1944,13 @@ void padVBlank(void) {
         connected2 = 1;
         live2 = 0;
     }
-    sampleCamera(!scripted && !heldAfterMenu, (u16)live1);
+    int cameraInUse = sampleCamera(!scripted && !heldAfterMenu, (u16)live1);
     if (heldAfterMenu) {
         /* What closed the menu (Return, Start, a stick click...) is not the game's. */
         heldAfterMenu = (live1 | live2) != 0;
         live1 = live2 = 0;
     }
+    padPartyChangeSample(port1 | live1, cameraInUse);
     if (battleSpeedPad != NULL) {
         battleSpeedPad((unsigned)(port1 | live1)); /* the speed controls' chords (battlespeed.c) */
     }
@@ -1966,6 +2039,7 @@ void padStateIo(XgState* s) {
     XG_STATE_VAR(s, actuator);
     XG_STATE_VAR(s, padStarted);
     if (xgStateLoading(s)) {
+        pcPadTakePartyChangeInput(); /* live input from before the load */
         for (int i = 0; i < 2; i++) { /* (4 bytes are a pad's answer, 3 what the motors are set by: rumble.c) */
             if (padBuffer[i] != NULL && !xgStatePoints(s, padBuffer[i], 4)) {
                 xgStateStrange("padBuffer");

@@ -133,6 +133,26 @@ int pcCheatShielded(int entity);
  * pcFieldRunHeld whether the character runs this frame. */
 int pcGameplayAutoRun(void);
 int pcFieldRunHeld(void);
+/* The optional on-foot Party Change shortcut is always off online. */
+int pcGameplayPartyChangeAnywhere(void);
+/* Raw port 1 before Select filtering, over all vblanks of a native field frame.
+ * buttons is their union, released the buttons let go within the frame, and
+ * chorded the buttons held alongside another button or camera input at least once. */
+typedef struct {
+    unsigned short first, last, buttons, released, chorded;
+    unsigned int elapsed; /* vblanks since the last button change in this frame, capped at INT_MAX */
+    int sampled, cameraInUse;
+} PcPartyChangeInput;
+PcPartyChangeInput pcPadTakePartyChangeInput(void);
+void pcFieldPartyChangeReset(void);
+void pcFieldPartyChangeTick(void);
+/* Check the proposed party without consuming the request. Scripted menus always allow it. */
+int pcFieldPartyChangeCanSwap(const unsigned char party[3]);
+/* Consume the request on every menu return. True only for free play. */
+int pcFieldPartyChangeReturn(void);
+/* After the slot buffers have been allocated again. True if the new
+ * party is loaded and bound, false to reload the opening files as usual. */
+int pcFieldPartyChangeSwap(void);
 /* A field channel's looping sound effect, which a menu's sounds cut, starts
  * again after the menu (port/src/game/field/sfxkeep.c): OP_C4SubSub1 notes
  * each start; openFieldMenu takes the mask before the menu, restores after. */

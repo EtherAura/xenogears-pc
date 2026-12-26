@@ -5,8 +5,10 @@
  * wrapped. gametext.c is included whole; the font, the field's table, the pack and the state are made up here, no
  * disc. */
 #define gtImageFont discFont /* the disc's font is the made-up one (below) */
+#define gtNamesEntry discNamesEntry
 #include "../gametext.c"
 #undef gtImageFont
+#undef gtNamesEntry
 
 static int checks, failures;
 #include "test/check.h"
@@ -162,6 +164,17 @@ static int setName(const char* name) {
     return 0;
 }
 
+/* The disc's default is deliberately different from the name in the save. */
+const uint8_t* gtNamesEntry(int release, const GtSpot* spot, GtNamesCodec* codec) {
+    static uint8_t codes[GT_PARTY_BYTES];
+    if (release != gtNamesDisc() || spot->kind != GT_SPOT_PARTY || spot->entry != 0) return NULL;
+    GtEncode enc = {.to = &fonts.running};
+    enc.toUni = gtFontUnicode(THIS_REGION, &enc.toUniCount);
+    if (gtPackEncode("Zed", &enc, codes, sizeof codes) <= 0) return NULL;
+    *codec = (GtNamesCodec){namesDecode, namesEncode, &fonts.running};
+    return codes;
+}
+
 /* ---- the checks --------------------------------------------------------------------------- */
 
 static int compareNames(void) {
@@ -206,6 +219,44 @@ static void expectSize(const char* what, int index, int width, int height) {
     printf("%s: %d x %d (expected %d x %d)\n", what, w, h, width, height);
     EXPECTF(w == width, "%s: width %d, not %d", what, w, width);
     EXPECTF(h == height, "%s: height %d, not %d", what, h, height);
+}
+
+static int partyOverride(void) {
+    static char disc;
+    retail.tried[0] = 1;
+    retail.image[0] = releaseSeen[0].image = (GtImage*)&disc;
+    strcpy(releaseSeen[0].region, THIS_REGION);
+    releaseSeen[0].is = 1;
+    CHECK(gameTextNamesRelease() >= 0);
+    int fei = 0;
+    while (fei < gtNamesCount() && strcmp(gtNameKey(fei), "fei")) fei++;
+    CHECK(fei < gtNamesCount());
+    CHECK(!strcmp(gtNameSpelling(fei, GT_NAME_DISC), "Zed"));
+    CHECK(setName("Abc") == 0);
+    u8* saved = gameState.m0_names[0];
+    u8 before[sizeof gameState.m0_names[0]];
+    memcpy(before, saved, sizeof before);
+    gtNameSetCustom(fei, "Abcdefgh");
+    gtNameSetChoice(fei, GT_NAME_CUSTOM);
+    u8* displayed = pcGameTextPartyName(0, saved);
+    CHECK(displayed != saved);
+    CHECK(pcGameTextPartyName(1, saved) == saved && pcGameTextPartyName(11, saved) == saved);
+    expectSize("party override", NAMED, UNITS * 8, 1);
+    CHECK(pcGameTextFitWidth(table, NAMED, UNITS * 3, 55) == UNITS * 8);
+    CHECK(pcGameTextFitWidth(table, NAMED, UNITS * 3, 12) == 12);
+    stateSave();
+    gtNameSetCustom(fei, "Def");
+    CHECK(pcGameTextPartyName(0, saved) != displayed);
+    stateLoad();
+    /* A printer can still be partway through the old name. */
+    char text[32];
+    CHECK(gtTextToUtf8(THIS_REGION, displayed, GT_PARTY_BYTES, text, sizeof text) && !strcmp(text, "Abcdefgh"));
+    gtNameSetChoice(fei, GT_NAME_DISC);
+    CHECK(pcGameTextPartyName(0, saved) == saved);
+    CHECK(!memcmp(before, saved, sizeof before));
+    CHECK(pcGameTextFitWidth(table, NAMED, UNITS * 3, 55) == UNITS * 3);
+    expectSize("saved name again", NAMED, UNITS * 3, 1);
+    return 0;
 }
 
 /* A text new after a load gets the address of the first one added after the save. */
@@ -385,6 +436,7 @@ static int allCases(void) {
     escapesMeasured();
     escapesCounted();
     escapesWrapped();
+    CHECK(partyOverride() == 0);
     return 0;
 }
 

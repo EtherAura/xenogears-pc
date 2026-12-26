@@ -57,6 +57,7 @@ int settingsSave(void) { return ++saves; }
 static int session = PC_ARENA_IDLE, versus = PC_VERSUS_IDLE, online;
 int pcArenaSession(void) { return session; }
 int pcVersusSession(void) { return versus; }
+int pcPhotoDrawing(void) { return 0; }
 int netplayActive(void) { return online; }
 int pcGauntletMenuIntroActive(void) { return 0; }
 int portStartVersus(int* table, int* config) { (void)table; (void)config; return 0; }

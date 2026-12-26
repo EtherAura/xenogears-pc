@@ -1410,7 +1410,7 @@ static void discAsImageSet(int on) {
 /* ---- what a text needs in a window (a pack's windows=grow) -------------------------------- */
 
 typedef struct {
-    int units, lines, line, page, prop, spacing, space;
+    int units, lines, line, page, prop, spacing, space, savedNames;
     GtPen pen;
 } Measure;
 
@@ -1471,6 +1471,7 @@ static void measureText(Measure* m, const u8* s, int depth) {
                 int member = s[2];
                 if (member >= 0x80) member = member - 0x80 < 3 ? gameState.m1D34_currentParty[member - 0x80] : 0xFF;
                 sub = member < 31 ? gameState.m0_names[member] : getDeathblowName(0x68 / 4, 0);
+                if (member < 11 && !m->savedNames) sub = pcGameTextPartyName(member, gameState.m0_names[member]);
                 break;
             }
             case 6: sub = getWeaponName(s[2]); break;
@@ -1628,7 +1629,9 @@ static u8* sourceString(u8* table, s32 index, unsigned* scope) {
         case GT_SOURCE_OTHER:
         case GT_SOURCE_IMAGE: {
             SourceTable* s = fieldSource(f, source == GT_SOURCE_OTHER ? SRC_OTHER : SRC_IMAGE);
-            return s != NULL ? sourceText(s, index, GT_DIALOGUE) : counted(GT_DIALOGUE, NULL);
+            u8* text = s != NULL ? sourceText(s, index, GT_DIALOGUE) : counted(GT_DIALOGUE, NULL);
+            if (text && source == GT_SOURCE_OTHER) *scope |= GT_SCOPE_OTHER;
+            return text;
         }
         case GT_SOURCE_PACK: {
             char key[64];
@@ -1655,7 +1658,9 @@ static u8* sourceString(u8* table, s32 index, unsigned* scope) {
     case GT_SOURCE_OTHER:
     case GT_SOURCE_IMAGE: {
         SourceTable* s = knownSource(k, source == GT_SOURCE_OTHER ? SRC_OTHER : SRC_IMAGE);
-        return s != NULL ? sourceText(s, index, k->category) : counted(k->category, NULL);
+        u8* text = s != NULL ? sourceText(s, index, k->category) : counted(k->category, NULL);
+        if (text && source == GT_SOURCE_OTHER) *scope |= GT_SCOPE_OTHER;
+        return text;
     }
     case GT_SOURCE_PACK:
         return tablePackString(&k->key, k->disc, k->category, index);
@@ -1673,6 +1678,22 @@ static u8* sourceString(u8* table, s32 index, unsigned* scope) {
 #endif
 
 static int namesDecode(void* ctx, const uint8_t* s, int* length) {
+    /* A line from the other release can mix native glyphs and snapshots of its own font.
+     * Recover a borrowed letter from its picture, without assigning meaning to a bank id
+     * that can change on a state load. */
+    if (s[0] == 0xFF && s[1] >= 0xC0) {
+        *length = 3;
+        u16 width;
+        const u16* glyph = pcGameTextGlyph(s, &width);
+        const GtFont* sourceFont = &fonts.src[SRC_OTHER].font;
+        if (glyph == NULL || sourceFont->bits == NULL) return 0;
+        int count;
+        const uint16_t* uni = gtFontUnicode(OTHER_REGION, &count);
+        for (int i = 0; i < count && i < sourceFont->count; i++) {
+            if (!memcmp(sourceFont->bits + i * 22, glyph, 22) && (gtFontWide(sourceFont, i) ? 3 : 2) == width) return uni[i];
+        }
+        return 0;
+    }
     int count, i = gtFontDecode((const GtFont*)ctx, s, length);
     const uint16_t* uni = gtFontUnicode(THIS_REGION, &count);
     return i < 0 ? -1 : uni != NULL && i < count ? uni[i] : 0;
@@ -1726,11 +1747,10 @@ static int releaseImage(GtImage* im, const char* region) {
     return is;
 }
 
-/* The running disc's text: the US release's, a retranslated disc's (the gameplay mod's discs: its script), or -1
- * (another: no names change; the Japanese version's, whose names have no word edges to find them by). */
+/* Match a known script only. Other patched images can change the font or the script. */
 static int namesRelease(void) {
 #ifdef VERSION_JP
-    return -1;
+    return releaseImage(retailImage(currentDisc()), "JP") ? GT_RELEASE_JP : -1;
 #else
     if (gameplayModOnDisc()) return GT_RELEASE_RETRANSLATED;
     return releaseImage(retailImage(currentDisc()), "US") ? GT_RELEASE_US : -1;
@@ -1808,7 +1828,8 @@ typedef struct {
     uint8_t* data;
     GtFont font;
     const uint16_t* uni;
-    int uniCount, ok;
+    int uniCount, ok, partyRead;
+    uint8_t party[GT_PARTY_MEMBERS][GT_PARTY_BYTES];
 } NamesFont;
 static struct {
     GtImage* image;
@@ -1850,6 +1871,15 @@ const uint8_t* gtNamesEntry(int release, const GtSpot* spot, GtNamesCodec* codec
     GtImage* im = spot != NULL ? namesImage(release, spot->disc) : NULL;
     NamesFont* font = im != NULL ? namesFont(im) : NULL;
     if (font == NULL) return NULL;
+    *codec = (GtNamesCodec){namesSpotDecode, namesSpotEncode, font};
+    if (spot->kind == GT_SPOT_PARTY) {
+        if (spot->entry >= GT_PARTY_MEMBERS) return NULL;
+        if (!font->partyRead) {
+            gtImagePartyNames(im, font->party);
+            font->partyRead = 1;
+        }
+        return font->party[spot->entry];
+    }
     int t = 0;
     while (t < namesTableCount && !(namesTables[t].image == im && namesTables[t].kind == spot->kind &&
                                     namesTables[t].file == spot->file && namesTables[t].member == spot->member))
@@ -1876,9 +1906,6 @@ const uint8_t* gtNamesEntry(int release, const GtSpot* spot, GtNamesCodec* codec
     int length;
     const uint8_t* s = gtTableEntry(&namesTables[t].table, spot->entry, &length);
     if (s == NULL || length <= 0 || memchr(s, 0, (size_t)length) == NULL) return NULL; /* no end code in it */
-    codec->decode = namesSpotDecode;
-    codec->encode = namesSpotEncode;
-    codec->ctx = font;
     return s;
 }
 
@@ -1926,6 +1953,40 @@ s32 pcGameTextCompare(const u8* a, const u8* b) {
     if (!na || !nb) return strncmp((const char*)a, (const char*)b, max);
     int order = memcmp(a, b, (size_t)(na < nb ? na : nb));
     return order ? order : na - nb;
+}
+
+/* The dialog printer can keep a pointer to a substring across frames and state loads.
+ * Keep overrides in the same arena as translated text, never in the save's name slots. */
+u8* pcGameTextPartyName(s32 member, u8* saved) {
+    if (!pcGameTextOn || (unsigned)member >= 11 || !gtNamesChosen() || gameTextNamesRelease() < 0) return saved;
+    const char* name = gtPartyName(member);
+    if (!name[0]) return saved;
+    const GtFont* f = runningFont();
+    if (f == NULL) return saved;
+    u8 codes[3 * GT_NAME_CUSTOM_MAX + 1];
+    int n = 0, units = 0;
+    for (const char* p = name; *p;) {
+        unsigned cp = gtNextUtf8(&p);
+        if (n + 3 >= (int)sizeof codes || cp == 0x110000) return saved;
+        int len = namesEncode((void*)f, cp, codes + n);
+        if (len <= 0) return saved;
+        if (len == 3) {
+            u16 width;
+            if (!pcGameTextGlyph(codes + n, &width)) return saved;
+            units += width;
+        } else {
+            int length, i = gtFontDecode(f, codes + n, &length);
+            if (i < 0) return saved;
+            units += gtFontWide(f, i) ? 3 : 2;
+        }
+        if (units > 18) return saved; /* the menu's 72-pixel name image */
+        n += len;
+    }
+    codes[n++] = 0;
+    uint64_t key = fnv(fnv(FNV_START, "party", 5), codes, (size_t)n);
+    u8* text = arenaFind(key);
+    if (!text) text = arenaAdd(key, codes, n, NULL);
+    return text == KEPT_TEXT ? saved : text;
 }
 
 /* The text with the player's spellings (made once for these choices, kept in the arena: the game keeps
@@ -2020,12 +2081,14 @@ s32 pcGameTextFitWidth(u8* table, s32 index, s32 width, s32 most) {
     unsigned scope;
     u8* s = sourceString(table, index, &scope);
     u8* text = s != NULL ? s : table + rd16(table + 4 + index * 2);
-    u8* named = namesText(text, GT_SCOPE_FIELD);
-    if (named == text) return width;
+    u8* named = namesText(text, scope);
     /* a longer name widens the window as much as it lengthens the text's longest line, no more: a text that ran
      * past its window (the printer breaks it) keeps doing so */
     GtLayout native = {0, GT_WINDOWS_NATIVE, 0, 0};
-    int was = measuredWidth(text, &native), now = measuredWidth(named, &native);
+    /* A <name> reference can grow even when no literal in the line changed. */
+    Measure original = {.savedNames = 1};
+    measureText(&original, text, 0);
+    int was = original.units, now = measuredWidth(named, &native);
     int want = SDL_min(now - SDL_max(0, was - width), most);
     if (want <= width) return width;
     if (logOn > 0)

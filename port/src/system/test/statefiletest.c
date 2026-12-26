@@ -712,18 +712,24 @@ static void exactChecks(const char* path, const StateHeader* h, const uint8_t* t
         CHECK(256 + tp + bp < size && stateUnpack(file + 256 + tp, bp, old, BODY_SIZE));
         CHECK(memcmp(old, body, BODY_SIZE) == 0);
         CHECK(memcmp(file + 256 + tp + bp, "XGCANON", 8) == 0);
-        /* the MAC's section last in what the header calls the packed thumbnail, the moment's before it */
+        /* the MAC's section last in thumbPacked, XGSIGN before it (when signed), the moment's before that */
         size_t macAt = 256 + tp - 56;
         CHECK(memcmp(file + macAt, "XGMAC\0\0", 8) == 0 && le32(file + 256 + tp - 8) == 56);
-        CHECK(memcmp(file + macAt - le32(file + macAt - 8), "XGEXACT", 8) == 0);
+        size_t exactEnd = macAt;
+        if ((r.flags & STATE_FLAG_SIGNED) != 0) {
+            size_t signSize = le32(file + macAt - 8);
+            CHECK(signSize >= 160 && signSize <= macAt - 256 && memcmp(file + macAt - signSize, "XGSIGN\0", 8) == 0);
+            exactEnd = macAt - signSize;
+        }
+        CHECK(memcmp(file + exactEnd - le32(file + exactEnd - 8), "XGEXACT", 8) == 0);
 
         /* Damage the first packed block's size while keeping the exact section readable. */
         enum { EXACT_HEAD = 24, EXACT_FOOT = 8, HEADER_SIZE = 256, THUMB_PACKED_OFFSET = 216,
                BLOCK_HEADER_SIZE = 8 };
-        size_t exactSize = le32(file + macAt - 8);
-        CHECK(exactSize <= macAt && exactSize >= EXACT_HEAD + HEADER_SIZE + BLOCK_HEADER_SIZE + EXACT_FOOT);
-        if (exactSize <= macAt && exactSize >= EXACT_HEAD + HEADER_SIZE + BLOCK_HEADER_SIZE + EXACT_FOOT) {
-            size_t exactHeaderAt = macAt - exactSize + EXACT_HEAD;
+        size_t exactSize = le32(file + exactEnd - 8);
+        CHECK(exactSize <= exactEnd && exactSize >= EXACT_HEAD + HEADER_SIZE + BLOCK_HEADER_SIZE + EXACT_FOOT);
+        if (exactSize <= exactEnd && exactSize >= EXACT_HEAD + HEADER_SIZE + BLOCK_HEADER_SIZE + EXACT_FOOT) {
+            size_t exactHeaderAt = exactEnd - exactSize + EXACT_HEAD;
             size_t exactTp = le32(file + exactHeaderAt + THUMB_PACKED_OFFSET);
             size_t afterHeader = exactSize - EXACT_HEAD - HEADER_SIZE - EXACT_FOOT;
             CHECK(exactTp <= afterHeader - BLOCK_HEADER_SIZE);
@@ -766,7 +772,7 @@ static void exactChecks(const char* path, const StateHeader* h, const uint8_t* t
         }
 
         /* The section's size damaged: no moment and no picture, the safe point's state as before. */
-        file[macAt - 8] ^= 0x40;
+        file[exactEnd - 8] ^= 0x40;
         put(path, file, size);
         CHECK(!stateFileReadExactHeader(path, &e));
         back = (uint8_t*)1;
@@ -991,13 +997,40 @@ static void cutBodyCheck(const char* base, const StateHeader* h, const uint8_t* 
         stateFileImageFree(&image);
     }
 
-    uint8_t* thumbBack = NULL;
+    uint8_t* thumbBack = (uint8_t*)1;
     CHECK(stateFileReadHeader(path, &r, &thumbBack) == 1);
     CHECK(strcmp(r.label, h->label) == 0);
     CHECK(r.thumbW == THUMB_W && r.thumbH == THUMB_H);
-    CHECK(thumbBack != NULL && memcmp(thumbBack, thumb, THUMB_W * THUMB_H * 3) == 0);
-    free(thumbBack);
+    /* Signed file cut in half has invalid XGSIGN: thumbnail MUST NOT be unpacked (T-04). */
+    CHECK(thumbBack == NULL);
     CHECK(SDL_RemovePath(path));
+
+    /* Unsigned legacy file cut in half still exposes its header and thumbnail before the cut. */
+    uint32_t tp = le32(file + THUMB_PACKED_OFFSET);
+    size_t strip = 0;
+    if (tp >= 56 && memcmp(file + HEADER_SIZE + tp - 56, "XGMAC\0\0\0", 8) == 0) strip += 56;
+    if (tp - strip >= 160 && memcmp(file + HEADER_SIZE + tp - strip - 160, "XGSIGN\0\0", 8) == 0) strip += 160;
+    if (strip > 0 && cut > HEADER_SIZE + tp) {
+        uint8_t* unsig = malloc(cut - strip);
+        CHECK(unsig != NULL);
+        if (unsig != NULL) {
+            memcpy(unsig, file, HEADER_SIZE + tp - strip);
+            memcpy(unsig + HEADER_SIZE + tp - strip, file + HEADER_SIZE + tp, cut - (HEADER_SIZE + tp));
+            uint32_t fl = le32(unsig + 180) & ~STATE_FLAG_SIGNED;
+            uint32_t tp2 = tp - (uint32_t)strip;
+            for (int i = 0; i < 4; i++) {
+                unsig[180 + i] = (uint8_t)(fl >> (8 * i));
+                unsig[THUMB_PACKED_OFFSET + i] = (uint8_t)(tp2 >> (8 * i));
+            }
+            put(path, unsig, cut - strip);
+            free(unsig);
+            thumbBack = NULL;
+            CHECK(stateFileReadHeader(path, &r, &thumbBack) == 1);
+            CHECK(thumbBack != NULL && memcmp(thumbBack, thumb, THUMB_W * THUMB_H * 3) == 0);
+            free(thumbBack);
+            CHECK(SDL_RemovePath(path));
+        }
+    }
 }
 
 /* A body the file cannot hold, whichever way it is read: refused, and why. */
@@ -1359,6 +1392,355 @@ static void longPathsRefused(const char* base, const char* self) {
 }
 #endif
 
+static void testScrubModuleCb(void* ctx, const char* secName, uint8_t* data, size_t len) {
+    int* calls = (int*)ctx;
+    if (strcmp(secName, "battling.bss") == 0 && len >= 12) {
+        memset(data + 4, 0, 8);
+        (*calls)++;
+    } else if (strcmp(secName, "a.bss") == 0 && len >= 4) {
+        memset(data, 0, 4);
+        (*calls)++;
+    }
+}
+
+static size_t appendTestChunk(uint8_t* out, const char* tag, const void* data, size_t size) {
+    size_t head = stateChunkHead(out, (const uint8_t*)tag, (int)strlen(tag), size);
+    if (size > 0) memcpy(out + head, data, size);
+    return head + size;
+}
+
+static void sharingChecks(const char* base, const StateHeader* h, const uint8_t* thumb, const uint8_t* body) {
+    char why[256] = "";
+    /* 1. Strict Ed25519 verification: RFC 8032 vectors 1 & 2, 8 small-order keys, non-canonical A/R, s >= L. */
+    static const uint8_t rfcPk1[32] = {
+        0xd7, 0x5a, 0x98, 0x01, 0x82, 0xb1, 0x0a, 0xb7, 0xd5, 0x4b, 0xfe, 0xd3, 0xc9, 0x64, 0x07, 0x3a,
+        0x0e, 0xe1, 0x72, 0xf3, 0xda, 0xa6, 0x23, 0x25, 0xaf, 0x02, 0x1a, 0x68, 0xf7, 0x07, 0x51, 0x1a,
+    };
+    static const uint8_t rfcSig1[64] = {
+        0xe5, 0x56, 0x43, 0x00, 0xc3, 0x60, 0xac, 0x72, 0x90, 0x86, 0xe2, 0xcc, 0x80, 0x6e, 0x82, 0x8a,
+        0x84, 0x87, 0x7f, 0x1e, 0xb8, 0xe5, 0xd9, 0x74, 0xd8, 0x73, 0xe0, 0x65, 0x22, 0x49, 0x01, 0x55,
+        0x5f, 0xb8, 0x82, 0x15, 0x90, 0xa3, 0x3b, 0xac, 0xc6, 0x1e, 0x39, 0x70, 0x1c, 0xf9, 0xb4, 0x6b,
+        0xd2, 0x5b, 0xf5, 0xf0, 0x59, 0x5b, 0xbe, 0x24, 0x65, 0x51, 0x41, 0x43, 0x8e, 0x7a, 0x10, 0x0b,
+    };
+    static const uint8_t rfcPk2[32] = {
+        0x3d, 0x40, 0x17, 0xc3, 0xe8, 0x43, 0x89, 0x5a, 0x92, 0xb7, 0x0a, 0xa7, 0x4d, 0x1b, 0x7e, 0xbc,
+        0x9c, 0x98, 0x2c, 0xcf, 0x2e, 0xc4, 0x96, 0x8c, 0xc0, 0xcd, 0x55, 0xf1, 0x2a, 0xf4, 0x66, 0x0c,
+    };
+    static const uint8_t rfcSig2[64] = {
+        0x92, 0xa0, 0x09, 0xa9, 0xf0, 0xd4, 0xca, 0xb8, 0x72, 0x0e, 0x82, 0x0b, 0x5f, 0x64, 0x25, 0x40,
+        0xa2, 0xb2, 0x7b, 0x54, 0x16, 0x50, 0x3f, 0x8f, 0xb3, 0x76, 0x22, 0x23, 0xeb, 0xdb, 0x69, 0xda,
+        0x08, 0x5a, 0xc1, 0xe4, 0x3e, 0x15, 0x99, 0x6e, 0x45, 0x8f, 0x36, 0x13, 0xd0, 0xf1, 0x1d, 0x8c,
+        0x38, 0x7b, 0x2e, 0xae, 0xb4, 0x30, 0x2a, 0xee, 0xb0, 0x0d, 0x29, 0x16, 0x12, 0xbb, 0x0c, 0x00,
+    };
+    static const uint8_t rfcMsg2[1] = {0x72};
+    CHECK(stateEd25519PublicKeyValid(rfcPk1));
+    CHECK(stateEd25519Verify(rfcSig1, rfcPk1, (const uint8_t*)"", 0));
+    CHECK(stateEd25519Verify(rfcSig2, rfcPk2, rfcMsg2, 1));
+    uint8_t badSig[64];
+    memcpy(badSig, rfcSig1, 64);
+    badSig[63] ^= 1;
+    CHECK(!stateEd25519Verify(badSig, rfcPk1, (const uint8_t*)"", 0));
+    /* Non-canonical s >= L rejected. */
+    static const uint8_t edL[32] = {
+        0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10,
+    };
+    memcpy(badSig, rfcSig1, 64);
+    memcpy(badSig + 32, edL, 32);
+    CHECK(!stateEd25519Verify(badSig, rfcPk1, (const uint8_t*)"", 0));
+    /* All 8 small-order public keys + non-canonical encodings rejected. */
+    static const uint8_t badPks[12][32] = {
+        {0x01}, /* identity */
+        {0xec, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+         0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f},
+        {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+        {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80},
+        {0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67, 0x0f,
+         0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac, 0x03, 0x7a},
+        {0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67, 0x0f,
+         0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac, 0x03, 0xfa},
+        {0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98, 0xf0,
+         0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53, 0xfc, 0x05},
+        {0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98, 0xf0,
+         0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53, 0xfc, 0x85},
+        /* Non-canonical: y = p, y = p+1, (y=1, sign=1), (y=p-1, sign=1). */
+        {0xed, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+         0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f},
+        {0xee, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+         0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f},
+        {0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80},
+        {0xec, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+         0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
+    };
+    for (size_t i = 0; i < sizeof badPks / sizeof badPks[0]; i++) {
+        CHECK(!stateEd25519PublicKeyValid(badPks[i]));
+        CHECK(!stateEd25519Verify(rfcSig1, badPks[i], (const uint8_t*)"", 0));
+    }
+    /* Non-canonical R in signature rejected. */
+    for (size_t i = 8; i < 12; i++) {
+        memcpy(badSig, badPks[i], 32);
+        memcpy(badSig + 32, rfcSig1 + 32, 32);
+        CHECK(!stateEd25519Verify(badSig, rfcPk1, (const uint8_t*)"", 0));
+    }
+
+    /* 2. XGSIGN n=0 local portable slot, STATE_FLAG_SIGNED downgrade refusal, and shared n>0 scrubbing export. */
+    uint8_t ownPk[32];
+    CHECK(stateDevicePublicKey(ownPk) == 1);
+    CHECK(stateEd25519PublicKeyValid(ownPk));
+    char idHex[9];
+    stateDeviceIdHex(ownPk, idHex);
+    CHECK(strlen(idHex) == 8);
+
+    static const char mockSchema[] = "{\"version\":\"us\",\"types\":{}}";
+    uint8_t* packedSchema = NULL;
+    size_t packedSchemaLen = 0;
+    CHECK(stateSchemaPack((const uint8_t*)mockSchema, sizeof mockSchema - 1, &packedSchema, &packedSchemaLen));
+    StatePortable sp = {.schemaHash = stateHash(mockSchema, sizeof mockSchema - 1, 0), .safePoint = 5};
+    stateDigest((const uint8_t*)mockSchema, sizeof mockSchema - 1, sp.schemaDigest);
+
+    char signedPath[1100], sharedPath[1100];
+    snprintf(signedPath, sizeof signedPath, "%s-signed.xgs", base);
+    snprintf(sharedPath, sizeof sharedPath, "%s-shared.xgs", base);
+    CHECK(stateFileWritePortable(signedPath, h, thumb, body, &sp, why, sizeof why));
+    StateFileImage img;
+    CHECK(stateFileImageRead(signedPath, &img, why, sizeof why));
+    CHECK(img.trusted == 1 && img.signStatus == STATE_SIGN_VALID && !img.signMalformed && img.signSchemaLen == 0);
+    CHECK(memcmp(img.signPk, ownPk, 32) == 0 && memcmp(img.schemaDigest, sp.schemaDigest, 32) == 0);
+    CHECK(stateFileIsCleanShared(&img) == 0); /* n == 0 and hasMac */
+    stateFileImageFree(&img);
+
+    /* Strip XGSIGN + XGMAC while keeping STATE_FLAG_SIGNED -> hard refusal (no downgrade to unsigned). */
+    size_t rawN = 0;
+    uint8_t* rawBytes = SDL_LoadFile(signedPath, &rawN);
+    CHECK(rawBytes != NULL && rawN > 256 + 216);
+    if (rawBytes != NULL && rawN > 256 + 216) {
+        uint32_t tp = le32(rawBytes + 216);
+        CHECK(tp >= 216);
+        uint8_t* downgraded = malloc(rawN - 216);
+        CHECK(downgraded != NULL);
+        if (downgraded != NULL) {
+            memcpy(downgraded, rawBytes, 256 + tp - 216);
+            memcpy(downgraded + 256 + tp - 216, rawBytes + 256 + tp, rawN - (256 + tp));
+            uint32_t tp2 = tp - 216;
+            for (int i = 0; i < 4; i++) downgraded[216 + i] = (uint8_t)(tp2 >> (8 * i));
+            CHECK(stateFileImageReadMemory(downgraded, rawN - 216, &img, why, sizeof why));
+            CHECK(img.signMalformed == 1 && img.signStatus == STATE_SIGN_INVALID && !img.trusted);
+            uint8_t* th = (uint8_t*)1;
+            CHECK(stateFileImageThumb(&img, &th) == 0 && th == NULL);
+            stateFileImageFree(&img);
+            /* Also clear STATE_FLAG_SIGNED -> genuinely unsigned legacy file. */
+            uint32_t fl = le32(downgraded + 180) & ~STATE_FLAG_SIGNED;
+            for (int i = 0; i < 4; i++) downgraded[180 + i] = (uint8_t)(fl >> (8 * i));
+            CHECK(stateFileImageReadMemory(downgraded, rawN - 216, &img, why, sizeof why));
+            CHECK(img.signStatus == STATE_SIGN_NONE && !img.signMalformed && !img.trusted);
+            stateFileImageFree(&img);
+            free(downgraded);
+        }
+    }
+    SDL_free(rawBytes);
+
+    /* 3. Scrubbing body + stateFileWriteShared (preserves imageBias, zeroes dumpFrames, embeds XGSCHEMA). */
+    uint8_t dirtyBody[512];
+    size_t dn = 0;
+    static const char secretStack[] = "/home/secret-user/.local/share/xenogears";
+    uint8_t ptrBytes[8] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
+    uint8_t cardHash[16];
+    memset(cardHash, 0xCC, sizeof cardHash);
+    uint8_t batBss[16];
+    memset(batBss, 0xDD, sizeof batBss);
+    uint8_t shortBss[4] = {0xAA, 0xBB, 0xCC, 0xDD};
+    uint8_t mainData[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    dn += appendTestChunk(dirtyBody + dn, "mem.stack", secretStack, sizeof secretStack);
+    dn += appendTestChunk(dirtyBody + dn, "mem.stack.sp", ptrBytes, 8);
+    dn += appendTestChunk(dirtyBody + dn, "mem.stack.low", ptrBytes, 8);
+    dn += appendTestChunk(dirtyBody + dn, "mem.guard", ptrBytes, 8);
+    dn += appendTestChunk(dirtyBody + dn, "cardimage.hash", cardHash, 16);
+    dn += appendTestChunk(dirtyBody + dn, "mem.battling.bss", batBss, 16);
+    dn += appendTestChunk(dirtyBody + dn, "mem.a.bss", shortBss, 4);
+    dn += appendTestChunk(dirtyBody + dn, "mem.main.data", mainData, 8);
+    uint8_t* cleanBody = NULL;
+    size_t cleanSize = 0;
+    int scrubCalls = 0;
+    CHECK(stateFileScrubBody(dirtyBody, dn, testScrubModuleCb, &scrubCalls, &cleanBody, &cleanSize, why, sizeof why));
+    CHECK(scrubCalls == 2 && cleanBody != NULL && cleanSize > 0);
+    if (cleanBody != NULL) {
+        StateChunkIter it;
+        StateChunk c;
+        uint8_t zeros[16] = {0};
+        int seen = 0;
+        for (stateChunkBegin(&it, cleanBody, cleanSize); stateChunkNext(&it, &c);) {
+            if (stateChunkIs(&c, "mem.stack")) { CHECK(c.size == 0); seen |= 1; }
+            else if (stateChunkIs(&c, "mem.stack.sp")) { CHECK(c.size == 8 && memcmp(c.data, zeros, 8) == 0); seen |= 2; }
+            else if (stateChunkIs(&c, "mem.stack.low")) { CHECK(c.size == 8 && memcmp(c.data, zeros, 8) == 0); seen |= 4; }
+            else if (stateChunkIs(&c, "mem.guard")) { CHECK(c.size == 8 && memcmp(c.data, zeros, 8) == 0); seen |= 8; }
+            else if (stateChunkIs(&c, "cardimage.hash")) { CHECK(c.size == 16 && memcmp(c.data, zeros, 16) == 0); seen |= 16; }
+            else if (stateChunkIs(&c, "mem.battling.bss")) {
+                CHECK(c.size == 16 && c.data[0] == 0xDD && memcmp(c.data + 4, zeros, 8) == 0 && c.data[12] == 0xDD);
+                seen |= 32;
+            } else if (stateChunkIs(&c, "mem.main.data")) {
+                CHECK(c.size == 8 && memcmp(c.data, mainData, 8) == 0);
+                seen |= 64;
+            } else if (stateChunkIs(&c, "mem.a.bss")) {
+                CHECK(c.size == 4 && memcmp(c.data, zeros, 4) == 0);
+                seen |= 128;
+            }
+        }
+        CHECK(seen == 255);
+
+        StateHeader sh = *h;
+        sh.imageBias = UINT64_C(0x555512340000);
+        sh.dumpFrames = 99999;
+        sh.bodySize = cleanSize;
+        sh.bodyHash = stateHash(cleanBody, cleanSize, 0);
+        CHECK(stateFileWriteShared(sharedPath, &sh, thumb, cleanBody, &sp, packedSchema, packedSchemaLen, why,
+                                   sizeof why));
+        CHECK(stateFileImageRead(sharedPath, &img, why, sizeof why));
+        CHECK(img.signStatus == STATE_SIGN_VALID && !img.signMalformed && !img.hasMac && !img.hasExact && !img.trusted);
+        CHECK(img.header.imageBias == UINT64_C(0x555512340000) && img.header.dumpFrames == 0);
+        CHECK(img.signSchemaLen == packedSchemaLen && stateFileIsCleanShared(&img) == 1);
+        uint8_t* embeddedJson = NULL;
+        size_t embeddedLen = 0;
+        CHECK(stateFileImageEmbeddedSchema(&img, &embeddedJson, &embeddedLen, NULL, NULL, why, sizeof why));
+        CHECK(embeddedJson != NULL && embeddedLen == sizeof mockSchema - 1 &&
+              memcmp(embeddedJson, mockSchema, embeddedLen) == 0);
+        free(embeddedJson);
+        stateFileImageFree(&img);
+        free(cleanBody);
+    }
+    free(packedSchema);
+
+    /* 4. MAC'd devices store (add, has, dedup, tamper fail-closed, remove, small-order refusal). */
+    StateDeviceEntry devs[8];
+    int count = -1, corrupt = -1;
+    CHECK(stateDevicesLoad(devs, 8, &count, &corrupt) == 1 && count == 0 && corrupt == 0);
+    CHECK(!stateDevicesAdd(badPks[0], STATE_DEVICE_ANDROID_PHONE, "2026.12.26.0"));
+    CHECK(stateDevicesAdd(rfcPk1, STATE_DEVICE_ANDROID_PHONE, "2026.12.26.0"));
+    CHECK(stateDevicesHas(rfcPk1) == 1 && stateDevicesHas(rfcPk2) == 0);
+    CHECK(stateDevicesAdd(rfcPk1, STATE_DEVICE_ANDROID_TABLET, "2026.12.26.1")); /* dedup update */
+    CHECK(stateDevicesLoad(devs, 8, &count, &corrupt) == 1 && count == 1 && corrupt == 0 &&
+          devs[0].kind == STATE_DEVICE_ANDROID_TABLET && strcmp(devs[0].version, "2026.12.26.1") == 0);
+    /* Tamper 1 bit in devices file -> fail closed. */
+    char devPath[1200];
+    snprintf(devPath, sizeof devPath, "%s", base);
+    char* sl = strrchr(devPath, '/');
+    if (sl != NULL) sl[1] = '\0';
+    else devPath[0] = '\0';
+    char devFile[1300];
+    snprintf(devFile, sizeof devFile, "%sdevices", devPath);
+    size_t devN = 0;
+    uint8_t* devBytes = SDL_LoadFile(devFile, &devN);
+    CHECK(devBytes != NULL && devN > 20);
+    if (devBytes != NULL && devN > 20) {
+        devBytes[devN - 5] ^= 1;
+        put(devFile, devBytes, devN);
+        CHECK(stateDevicesLoad(devs, 8, &count, &corrupt) == 0 && count == 0 && corrupt == 1);
+        CHECK(stateDevicesHas(rfcPk1) == 0);
+        SDL_free(devBytes);
+    }
+    CHECK(stateDevicesAdd(rfcPk1, STATE_DEVICE_LINUX, "2026.12.26.0"));
+    CHECK(stateDevicesAdd(rfcPk2, STATE_DEVICE_WINDOWS, "2026.12.26.1"));
+    /* max clamp: requesting max=1 into a 1-element buffer returns count == 1, never OOB. */
+    StateDeviceEntry oneDev[1];
+    count = -1;
+    CHECK(stateDevicesLoad(oneDev, 1, &count, &corrupt) == 1 && count == 1 && corrupt == 0);
+    CHECK(stateDevicesRemove(rfcPk2) == 1);
+    CHECK(stateDevicesHas(rfcPk1) == 1);
+    CHECK(stateDevicesRemove(rfcPk1) == 1);
+    CHECK(stateDevicesHas(rfcPk1) == 0);
+    CHECK(stateDevicesLoad(devs, 8, &count, &corrupt) == 1 && count == 0 && corrupt == 0);
+    SDL_RemovePath(devFile);
+
+    /* 5. MAC'd single-use pending-load.bin handoff + statePendingClear(). */
+    uint8_t dig[32];
+    memset(dig, 0x5A, sizeof dig);
+    CHECK(statePendingWrite(1, 3, sharedPath, dig, why, sizeof why));
+    statePendingClear();
+    StatePendingLoad pend;
+    CHECK(statePendingConsume(&pend) == 0);
+    CHECK(statePendingWrite(1, 3, sharedPath, dig, why, sizeof why));
+    CHECK(statePendingConsume(&pend) == 1 && pend.targetEngine == 1 && pend.slot == 3 &&
+          memcmp(pend.fileDigest, dig, 32) == 0 && strcmp(pend.path, sharedPath) == 0);
+    CHECK(statePendingConsume(&pend) == 0); /* single-use */
+
+    /* 5b. stateFileImageBoundsOk + non-portable non-zero schemaDigest refusal. */
+    {
+        size_t sn = 0;
+        uint8_t* sb = SDL_LoadFile(sharedPath, &sn);
+        CHECK(sb != NULL && sn > 300);
+        if (sb != NULL && sn > 300) {
+            CHECK(stateFileImageReadMemory(sb, sn, &img, why, sizeof why));
+            CHECK(stateFileImageBoundsOk(&img) == 1);
+            stateFileImageFree(&img);
+            /* Truncate body -> stateFileImageBoundsOk must return 0. */
+            uint32_t tp = le32(sb + 216);
+            if (256u + tp + 4u < sn) {
+                CHECK(stateFileImageReadMemory(sb, 256u + tp + 4u, &img, why, sizeof why));
+                CHECK(stateFileImageBoundsOk(&img) == 0);
+                stateFileImageFree(&img);
+            }
+            /* Clear STATE_FLAG_PORTABLE while XGSIGN carries a non-zero schemaDigest -> signMalformed. */
+            uint32_t fl = le32(sb + 180) & ~STATE_FLAG_PORTABLE;
+            for (int i = 0; i < 4; i++) sb[180 + i] = (uint8_t)(fl >> (8 * i));
+            CHECK(stateFileImageReadMemory(sb, sn, &img, why, sizeof why));
+            CHECK(img.signMalformed == 1 && img.signStatus == STATE_SIGN_INVALID);
+            stateFileImageFree(&img);
+            SDL_free(sb);
+        }
+    }
+    CHECK(statePendingWrite(1, 3, sharedPath, dig, why, sizeof why));
+    char pendFile[1300];
+    snprintf(pendFile, sizeof pendFile, "%spending-load.bin", devPath);
+    size_t pendN = 0;
+    uint8_t* pendBytes = SDL_LoadFile(pendFile, &pendN);
+    CHECK(pendBytes != NULL && pendN > 40);
+    if (pendBytes != NULL && pendN > 40) {
+        pendBytes[pendN - 1] ^= 1;
+        put(pendFile, pendBytes, pendN);
+        CHECK(statePendingConsume(&pend) == 0);
+        CHECK(!SDL_GetPathInfo(pendFile, NULL)); /* unlinked before verify */
+        SDL_free(pendBytes);
+    }
+
+    /* 6. headerText C1 (U+009B) and BiDi (U+202E) control stripping while preserving accented UTF-8. */
+    {
+        char bidiPath[1100];
+        snprintf(bidiPath, sizeof bidiPath, "%s-bidi.xgs", base);
+        StateHeader bh = *h;
+        snprintf(bh.label, sizeof bh.label, "A\xC2\x9B" "B\xE2\x80\xAE" "C\xC3\xA9");
+        CHECK(stateFileWrite(bidiPath, &bh, NULL, body, why, sizeof why));
+        StateHeader rh;
+        CHECK(stateFileReadHeader(bidiPath, &rh, NULL));
+        CHECK(strcmp(rh.label, "A?B?C\xC3\xA9") == 0);
+        SDL_RemovePath(bidiPath);
+    }
+
+#ifndef _WIN32
+    /* 7. stateFileImageReadFollow allows a symlink to a regular file, still blocks FIFOs. */
+    {
+        char slink[1100], fifo[1100];
+        snprintf(slink, sizeof slink, "%s-follow-link.xgs", base);
+        snprintf(fifo, sizeof fifo, "%s-follow-fifo.xgs", base);
+        unlink(slink);
+        if (symlink(sharedPath, slink) == 0) {
+            CHECK(!stateFileImageRead(slink, &img, why, sizeof why));
+            CHECK(stateFileImageReadFollow(slink, &img, why, sizeof why));
+            stateFileImageFree(&img);
+            unlink(slink);
+        }
+        unlink(fifo);
+        if (mkfifo(fifo, 0600) == 0) {
+            CHECK(!stateFileImageReadFollow(fifo, &img, why, sizeof why));
+            unlink(fifo);
+        }
+    }
+#endif
+
+    SDL_RemovePath(signedPath);
+    SDL_RemovePath(sharedPath);
+}
+
 int main(int argc, char** argv) {
 #if !defined(_WIN32) && !defined(__APPLE__)
     if (argc > 2 && strcmp(argv[1], "--no-folder") == 0) { /* longPathsRefused */
@@ -1538,7 +1920,7 @@ int main(int argc, char** argv) {
     CHECK(r.mode == h.mode);
     CHECK(r.place == h.place);
     CHECK(strcmp(r.label, h.label) == 0);
-    CHECK(r.flags == h.flags);
+    CHECK(r.flags == (h.flags | STATE_FLAG_SIGNED));
     CHECK(r.dumpFrames == h.dumpFrames);
     CHECK(r.thumbW == THUMB_W && r.thumbH == THUMB_H);
     CHECK(r.bodySize == BODY_SIZE);
@@ -1795,6 +2177,7 @@ int main(int argc, char** argv) {
     StatePortable port;
     memset(&port, 0, sizeof port);
     port.schemaHash = 0x0123456789ABCDEFull;
+    stateDigest((const uint8_t*)"test-schema-digest", 18, port.schemaDigest);
     port.safePoint = 0x10E;
     CHECK(statePortableString(&port, 0x9A0010, (const uint8_t*)"second", 6));
     CHECK(statePortableString(&port, 0x92D000, (const uint8_t*)"first", 5));
@@ -1816,19 +2199,21 @@ int main(int argc, char** argv) {
     h.flags = STATE_FLAG_STEPPED | STATE_FLAG_PORTABLE; /* (the writer sets the flag by the trailer, whatever h says) */
     CHECK(stateFileWrite(portPath, &h, thumb, body, why, sizeof why));
     StatePortable back;
-    CHECK(stateFileReadHeader(portPath, &r, NULL) && r.flags == STATE_FLAG_STEPPED); /* none written: no flag */
+    CHECK(stateFileReadHeader(portPath, &r, NULL) && r.flags == (STATE_FLAG_STEPPED | STATE_FLAG_SIGNED)); /* none written: no portable flag */
     CHECK(!stateFileReadPortable(portPath, &back, why, sizeof why) && strstr(why, "no trailer") != NULL);
     h.flags = STATE_FLAG_STEPPED;
     CHECK(stateFileWritePortable(portPath, &h, thumb, body, &port, why, sizeof why));
     size_t portSize = 0;
     uint8_t* portFile = SDL_LoadFile(portPath, &portSize);
     CHECK(portFile != NULL && portSize > size);
-    /* the same thumbnail and body (the MAC's tag apart: it covers the trailer too) */
-    size_t tagAt = 256 + le32(file + 216) - 56 + 16;
-    CHECK(portFile != NULL && memcmp(portFile + 256, file + 256, tagAt - 256) == 0 &&
-          memcmp(portFile + tagAt + 32, file + tagAt + 32, size - tagAt - 32) == 0);
+    /* the same packed thumbnail and body (XGSIGN and XGMAC cover the trailer and flags too) */
+    size_t thumbEnd = 256 + le32(file + 216);
+    size_t signAt = thumbEnd - 56 - 160;
+    CHECK(portFile != NULL && memcmp(portFile + 256, file + 256, signAt - 256) == 0 &&
+          memcmp(portFile + thumbEnd, file + thumbEnd, size - thumbEnd) == 0);
     CHECK(portFile != NULL && memcmp(portFile + size, "XGCANON", 8) == 0);           /* then the trailer */
-    CHECK(stateFileReadHeader(portPath, &r, NULL) && r.flags == (STATE_FLAG_STEPPED | STATE_FLAG_PORTABLE));
+    CHECK(stateFileReadHeader(portPath, &r, NULL) &&
+          r.flags == (STATE_FLAG_STEPPED | STATE_FLAG_PORTABLE | STATE_FLAG_SIGNED));
     bodyBack = NULL;
     CHECK(stateFileRead(portPath, &r, &bodyBack, why, sizeof why)); /* the plain reader: the body, the trailer unseen */
     CHECK(bodyBack != NULL && memcmp(bodyBack, body, BODY_SIZE) == 0);
@@ -1979,6 +2364,12 @@ int main(int argc, char** argv) {
             CHECK(stateSchemaFileReadTrusted(schemaPath, &jsonBack, &jsonSize, &trusted, why, sizeof why) && !trusted);
             free(jsonBack);
             mac[40] ^= 1;
+            /* Non-zero reserved bytes (12..15) in schema .mac must be rejected. */
+            mac[12] = 1;
+            put(macPath, mac, macSize);
+            CHECK(stateSchemaFileReadTrusted(schemaPath, &jsonBack, &jsonSize, &trusted, why, sizeof why) && !trusted);
+            free(jsonBack);
+            mac[12] = 0;
             put(macPath, mac, macSize);
         }
         SDL_free(mac);
@@ -2069,6 +2460,7 @@ int main(int argc, char** argv) {
 #endif
 
     SDL_free(file);
+    sharingChecks(base, &h, thumb, body);
     macChecks(path, base, argv[0], &h, thumb, body);
     compressedBodyCheck(path, &h, thumb);
     storedBodyCheck(path, base, &h, thumb);

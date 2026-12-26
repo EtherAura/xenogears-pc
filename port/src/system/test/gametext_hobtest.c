@@ -232,8 +232,8 @@ int testHobDescriptions(const char* scratch) {
             }
         }
     }
-    /* The same pack entries, now with a player spelling. JP has no word-based
-     * name substitutions. Switching the choice back must expose the original. */
+    /* Only the retranslated fixture supplies a recognized script here. The JP fixture
+     * has no retail disc. Switching the choice back must expose the original. */
     int name = 0;
     while (name < gtNamesCount() && strcmp(gtNameKey(name), "krelian") != 0) ++name;
     CHECK(name < gtNamesCount());

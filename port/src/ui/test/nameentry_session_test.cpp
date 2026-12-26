@@ -101,6 +101,8 @@ struct Fixture {
 
 extern "C" {
 int gtNamesCount() { return 1; }
+int gtNameGroup(int) { return GT_NAMES_PEOPLE; }
+int gtPartyNameFits(const char*) { return 1; }
 const char* gtNameCustom(int) { return spelling.c_str(); }
 const char* gtNameSpelling(int, int variant) {
     check(variant == GT_NAME_DISC, "editor requested the wrong fallback spelling");

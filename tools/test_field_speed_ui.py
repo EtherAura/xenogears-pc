@@ -95,7 +95,7 @@ HAND_STUBS = {
     "registry": "ImGui::BeginCombo, Selectable, Text, TextUnformatted, Button, GetIO (presets), "
                 "OpenPopup, BeginPopupModal, CloseCurrentPopup, "
                 "BeginDisabled, EndDisabled, IsKeyPressed, GetCursorScreenPos (bulk reset), "
-                "engine, aspect, vertical framing and Speedup settings adapters, "
+                "engine, aspect, vertical framing and Speedup settings adapters, rewindStats (zeroed), "
                 "gameTextSource and gameTextSetSource (dialogue), GImGui (zeroed), menu::hint, "
                 "menu::textLines, menu::scale, l10nText (English)",
     "capture": "gameStackOnHost (call directly), menu::scale, l10nText (English), "
@@ -123,12 +123,22 @@ void __wrap_fieldSpeedSetChosen(int v) { fieldSets++; fieldLast = v; __real_fiel
 void __real_battleSpeedSetChosen(int);
 void __wrap_battleSpeedSetChosen(int v) { battleSets++; __real_battleSpeedSetChosen(v); }
 const char* l10nText(const char* english) { return english; }
+const char* l10nPlain(const char* english) { // l10n.cpp: an NC_() string without its context
+    const char* end = strchr(english, '\004');
+    return end != nullptr ? end + 1 : english;
+}
 }
 static void stubsOut() {
     for (int i = 0; i < stubCount; i++) printf("stub\t%s\n", stubNames[i]);
     fflush(stdout);
 }
 namespace menu { float scale() { return 1.0f; } }
+namespace skin {
+float fontScale() { return 1.0f; }
+void setRowTap(bool) {}
+bool consumeRowTap() { return false; }
+void setRowFit(void (*)(float)) {}
+}
 """
 
 ROW_FX = COMMON + r"""
@@ -137,6 +147,7 @@ static struct {
     bool opening; // the first frame: the page lists its groups, Speed is chosen
     std::string id, preview, battlePreview, labels, keys, notes, before, last, hints, groups;
 } fx;
+ImGuiContext* GImGui;
 // The row the page is in (options.cpp's own record of it): Field speed's dropdown, lines and note are kept.
 static bool fieldRow() { return menu::opt::pg.rowLabel == "Field speed"; }
 namespace skin {
@@ -242,11 +253,12 @@ REGISTRY_FX = COMMON + INI_READER + r"""
 static struct {
     const char* pick;
     const char* resetAction;
-    bool apply, cancel, save, presetShown, resetShown, iniUnchanged, disabled;
+    const char* saveAction;
+    bool apply, cancel, save, presetShown, resetShown, saveShown, iniUnchanged, disabled;
     bool capturePresetRows, awaitingPresetStatus;
     std::string lines, presetRows;
 } fx;
-static bool presetPopupOpen, resetPopupOpen;
+static bool presetPopupOpen, resetPopupOpen, savePopupOpen;
 static int dialogueSets;
 
 int gameTextSource(int category) {
@@ -276,6 +288,8 @@ int presentExpandedVertical() { return settingsInt("expanded_vertical", 0); }
 void presentSetExpandedVertical(int v) { settingsSetInt("expanded_vertical", v); }
 int speedupEnabled() { return settingsInt("speedup", 0); }
 void speedupSetEnabled(int v) { settingsSetInt("speedup", v); }
+// (A generated stub leaves the struct as it was: settings that differ from one read to the next.)
+void rewindStats(RewindStats* out) { *out = {}; }
 
 namespace ImGui {
 void BeginDisabled(bool disabled) { fx.disabled = disabled; }
@@ -309,6 +323,8 @@ bool Button(const char* label, const ImVec2&) {
     if (strcmp(label, "Apply") == 0) return fx.presetShown && !fx.disabled && fx.apply;
     if (strcmp(label, "Cancel") == 0 && fx.presetShown) return fx.cancel;
     if (strncmp(label, "Save my current setup", 21) == 0) return fx.save;
+    if (fx.saveShown) return strcasecmp(label, fx.saveAction) == 0;
+    if (strncmp(label, "Undo: ", 6) == 0) return fx.resetAction != nullptr && strcmp(fx.resetAction, "undo") == 0;
     if (fx.resetAction != nullptr) {
         if (strcmp(label, "Reset all to defaults") == 0) return !fx.disabled && strcmp(fx.resetAction, "open") == 0;
         if (fx.resetShown) {
@@ -321,19 +337,23 @@ bool Button(const char* label, const ImVec2&) {
 bool OpenPopup(const char* id, ImGuiPopupFlags) {
     if (strcmp(id, "##presetask") == 0) presetPopupOpen = true;
     else if (strcmp(id, "##resetallask") == 0) resetPopupOpen = true;
+    else if (strcmp(id, "##savemineask") == 0) savePopupOpen = true;
     else return false;
     return true;
 }
 bool BeginPopupModal(const char* id, bool*, ImGuiWindowFlags) {
     if (strcmp(id, "##resetallask") == 0) return fx.resetShown = resetPopupOpen;
+    if (strcmp(id, "##savemineask") == 0) return fx.saveShown = savePopupOpen;
     if (strcmp(id, "##presetask") == 0) return fx.presetShown = presetPopupOpen;
     return false;
 }
 void CloseCurrentPopup() {
     if (fx.presetShown) presetPopupOpen = false;
     if (fx.resetShown) resetPopupOpen = false;
+    if (fx.saveShown) savePopupOpen = false;
 }
 bool IsKeyPressed(ImGuiKey key, bool) {
+    if (key == ImGuiKey_Escape && fx.saveShown) return strcmp(fx.saveAction, "escape") == 0;
     return key == ImGuiKey_Escape && fx.resetShown && fx.resetAction != nullptr &&
            strcmp(fx.resetAction, "escape") == 0;
 }
@@ -382,9 +402,13 @@ int main(int argc, char** argv) {
             latencyMax = settingsInt("audio_latency_max", -1);
             revisionUnchanged = settingsRevision() == revision;
             fx.iniUnchanged = iniBytes() == originalIni;
-        } else if (strcmp(op, "savemine") == 0) {
-            fx.save = true;
+        } else if (strcmp(op, "savemine") == 0 || strncmp(op, "saveframe=", 10) == 0) {
+            // savemine: pressed, and the question about a saved setup that differs answered with Save.
+            fx.save = !*arg || strcmp(arg, "press") == 0;
+            fx.saveAction = *arg ? arg : "save";
+            menu::opt::pg.groupOpen = true; // (the page's group: what was saved shows in it)
             menu::opt::presetRows();
+            fx.iniUnchanged = iniBytes() == originalIni;
         } else if (strcmp(op, "presetrows") == 0 || strcmp(op, "originalframing") == 0) {
             if (strcmp(op, "originalframing") == 0) settingsSetInt("expanded_vertical", 0);
             fx.capturePresetRows = true;
@@ -406,12 +430,14 @@ int main(int argc, char** argv) {
         }
         printf("op\top=%s\tresult=%d\tfound=%d\tlabel=%s\tnames=%s\tdefault=%s\tchangedF=%d\tchangedB=%d\tfield=%d\t"
                "battle=%d\tfieldSets=%d\tfieldLast=%d\tbattleSets=%d\tdialogueSets=%d\tchangedDialogue=%d\t"
-               "resetShown=%d\tresetOpen=%d\tpresetShown=%d\tpresetOpen=%d\tlatency=%d\tlatencyMax=%d\t"
+               "resetShown=%d\tresetOpen=%d\tpresetShown=%d\tpresetOpen=%d\tsaveShown=%d\tsaveOpen=%d\t"
+               "undoCount=%d\tlatency=%d\tlatencyMax=%d\t"
                "revisionUnchanged=%d\tiniUnchanged=%d\tlines=%s\tpresetRows=%s\n",
                op, result, s != nullptr, label.c_str(), names.c_str(), def.c_str(), menu::opt::changed("field_speed"),
                menu::opt::changed("battle_speed"), fieldSpeedChosen(), battleSpeedChosen(), fieldSets, fieldLast,
                battleSets, dialogueSets, menu::opt::changed("text_dialogue"), fx.resetShown, resetPopupOpen,
-               fx.presetShown, presetPopupOpen, latency, latencyMax, revisionUnchanged,
+               fx.presetShown, presetPopupOpen, fx.saveShown, savePopupOpen, menu::opt::undoCount(), latency, latencyMax,
+               revisionUnchanged,
                fx.iniUnchanged, fx.lines.c_str(), fx.presetRows.c_str());
     }
     stubsOut();
@@ -1180,6 +1206,26 @@ def registry_checks(exe: Path, work: Path, check, kind: str | None, row_keys: st
           "registry: resaving My setup stores exactly one field_speed=4 pair and keeps battle_speed=2",
           f"preset_mine has {[pair for pair in mine if 'speed' in pair]}")
 
+    # Saved again: at once while nothing differs from the saved setup, else asked first.
+    same, idle = play(exe, ini, ["saveframe=press", "saveframe=idle"], kind)
+    check(num(same, "saveShown", "saveOpen", "iniUnchanged") == (0, 0, 1) and num(idle, "saveShown") == (0,)
+          and "My setup saved: " in idle["lines"],
+          "registry: saving My setup again with nothing changed asks nothing", f"{same}; {idle}")
+    saved = ini.read_text()
+    ini.write_text(saved.replace("\nfield_speed=4\n", "\nfield_speed=1\n"))
+    frames = play(exe, ini, ["saveframe=" + frame for frame in
+                             ("press", "idle", "cancel", "idle", "press", "escape", "press", "save", "idle")], kind)
+    question = "Save over My setup? 1 setting changed since it was saved."
+    check([num(f, "saveShown", "saveOpen") for f in frames]
+          == [(1, 1), (1, 1), (1, 0), (0, 0), (1, 1), (1, 0), (1, 1), (1, 0), (0, 0)]
+          and all((question in f["lines"].split(";")) == (f["saveShown"] == "1") for f in frames)
+          and all(f["iniUnchanged"] == "1" for f in frames[:7]),
+          "registry: saving over a My setup that differs asks first; Cancel and Escape write nothing", repr(frames))
+    mine = keys(ini).get("preset_mine", "").split(";")
+    check(frames[7]["iniUnchanged"] == "0" and "field_speed=1" in mine and "field_speed=4" not in mine,
+          "registry: Save then replaces the saved setup", f"{frames[7]}; {[pair for pair in mine if 'speed' in pair]}")
+    ini.write_text(saved)
+
     ini.write_text(ini.read_text().replace("\nfield_speed=4\n", "\nfield_speed=1\n"))
     r = play(exe, ini, ["preset=My setup"], kind)[0]
     k = keys(ini)
@@ -1242,6 +1288,13 @@ def registry_checks(exe: Path, work: Path, check, kind: str | None, row_keys: st
     check(num(faithful, "presetShown", "presetOpen") == (1, 1)
           and "Latency: 80 ms -> 40 ms" in faithful["lines"].split(";"),
           "registry: Faithful opens and previews Latency: 80 ms -> 40 ms", str(faithful))
+    # What the preset is, in a sentence, before what it changes: its short text, or the only one it has.
+    check(faithful["lines"].split(";")[:2] == ["The PlayStation's picture, with a CRT television's colours.",
+                                               "Apply Faithful? It changes:"]
+          and streaming["lines"].split(";")[:2] == [
+              "More sound queued ahead (100 ms, growing up to 250 ms), so capture and streaming software and busy "
+              "machines do not make it crackle.", "Apply Streaming? It changes:"],
+          "registry: the question starts with the preset's short text", f"{faithful['lines'][:200]}; {streaming['lines']}")
     check(num(cancelled, "presetShown", "presetOpen") == (1, 0) and num(idle, "presetShown", "presetOpen") == (0, 0),
           "registry: Cancel closes the Faithful popup and it stays closed on the idle frame", f"{cancelled}; {idle}")
     check(num(streaming, "presetShown", "presetOpen") == (1, 1)
@@ -1281,8 +1334,10 @@ def registry_checks(exe: Path, work: Path, check, kind: str | None, row_keys: st
     applied, crisp, reframed = play(
         exe, ini, ["preset=Crisp Widescreen", "presetrows", "originalframing"], kind)
     check(num(applied, "presetShown", "presetOpen") == (1, 0)
-          and "Vertical framing: Original -> Expanded" in applied["lines"].split(";"),
-          "registry: applying Crisp Widescreen previews the framing change and closes the confirmation", str(applied))
+          and {"Vertical framing: Original -> Expanded", "Engine: Original -> Enhanced (at the next launch)"}
+          <= set(applied["lines"].split(";")),
+          "registry: applying Crisp Widescreen previews the framing and the engine's change and closes the confirmation",
+          str(applied))
     for frame, active, inactive, count in (
         (crisp, "Crisp Widescreen", "Enhanced 60 Hz", "(0 changes)"),
         (reframed, "Enhanced 60 Hz", "Crisp Widescreen", "(1 change)"),
@@ -1305,6 +1360,10 @@ def registry_checks(exe: Path, work: Path, check, kind: str | None, row_keys: st
                   for r in (opened, waiting)),
               f"registry: before {label}, the bulk reset popup opens and stays open with field speed and dialogue changed",
               f"{opened}; {waiting}")
+        check(all("Field speed: 4x -> Off" in r["lines"].split(";") and "Game text" not in r["lines"]
+                  for r in (opened, waiting)),
+              f"registry: before {label}, the question lists Field speed: 4x -> Off, and not the dialogue it leaves",
+              opened["lines"])
         check(num(acted, "resetShown", "resetOpen") == (1, 0) and num(closed, "resetShown", "resetOpen") == (0, 0),
               f"registry: {label} closes the bulk reset popup and it stays closed on the next frame",
               f"{acted}; {closed}")
@@ -1321,6 +1380,15 @@ def registry_checks(exe: Path, work: Path, check, kind: str | None, row_keys: st
                   and k.get("field_speed") == "0" and k.get("text_dialogue") == "other",
                   "registry: Reset all calls fieldSpeedSetChosen(0) once and saves field_speed=0, "
                   "leaving text_dialogue=other without calling its setter", f"{acted}; {closed}; INI {k}")
+    ini.write_bytes(b"# bulk reset fixture\nfield_speed=4\ntext_dialogue=other\n")
+    _, reset, undone, after = play(
+        exe, ini, ["bulkreset=open", "bulkreset=confirm", "bulkreset=undo", "saveframe=idle"], kind)
+    check(num(reset, "field", "undoCount", "iniUnchanged") == (0, 1, 0)
+          and num(undone, "field", "fieldSets", "fieldLast", "dialogueSets", "undoCount", "iniUnchanged")
+          == (4, 1, 4, 0, 0, 1)
+          and "Reset all to defaults undone: 1 setting put back." in after["lines"].split(";"),
+          "registry: Undo then sets field speed back to 4x through its setter and says so, and the INI is "
+          "byte-identical to before", f"{reset}; {undone}; {after}; INI {ini.read_text()!r}")
 
 
 def capture_checks(exe: Path, work: Path, check) -> None:

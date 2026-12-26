@@ -659,15 +659,16 @@ void imageBarrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImag
  * uploads (copy), motion replay draws (replay) and the present pass (present);
  * the effects: depth of field (dof), the lighting's passes on the PS1's grid (light), its
  * composite over the copy (composite), the particles' placing (place) and
- * drawing over the copy (particles), the matte and the grain (film). With
- * XG_GPU_TIMING_PASSES, each of the
+ * drawing over the copy (particles), the matte and the grain (film), what the
+ * water's light reaches (water). With XG_GPU_TIMING_PASSES, each of the
  * lighting's passes on its own (lp<n>, light.comp's pass numbers). At exit,
  * the run's mean and worst vblank. XG_GPU_TIMING=summary: only that. */
 
 static const char* const gtNames[GT_KINDS] = {"draw", "wide", "hires", "hiwide", "hiutil", "copy", "present", "dof", "light",
-                                                "prepass", "rotate", "composite", "place", "particles", "film",
+                                                "prepass", "rotate", "composite", "place", "particles", "film", "water",
     "lp0", "lp1", "lp2", "lp3", "lp4", "lp5", "lp6", "lp7", "lp8", "lp9", "lp10", "lp11", "lp12", "lp13", "lp14", "lp15", "lp16",
-    "lp17", "lp18", "lp19", "lp20", "lp21", "lp22", "lp23", "lp24", "replay"};
+    "lp17", "lp18", "lp19", "lp20", "lp21", "lp22", "lp23", "lp24",
+    "lp40", "lp41", "lp42", "lp43", "lp44", "lp45", "lp46", "lp47", "replay"};
 
 static struct {
     int on;       /* 1: a line per vblank; 2: the summary only */
@@ -2485,6 +2486,49 @@ static void hiFrameDone(int frame) {
         f->sceneLightViews[SCENE_WIDE][0] = VK_NULL_HANDLE;
         f->sceneLightPairViews[0] = VK_NULL_HANDLE;
         vk.hiSetsStale &= ~(1u << frame);
+    }
+}
+
+/* Before a photo, finish the game's reads in submission order, as on
+ * reuse of the contexts. The last scene can still be recording. */
+void gvkSceneFocusFetch(void) {
+    gvkSubmit();
+    for (int i = 0; i < FRAMES; i++) {
+        FrameCtx* f = &vk.frames[(vk.cur + i) % FRAMES];
+        if (!f->focusPending) continue;
+        waitFrame(f);
+        focusHarvest(f);
+    }
+}
+
+static struct {
+    GvkAutoTime time;
+    int n, failN;
+} heldHi;
+
+void gvkHiresHold(int put) {
+    if (!put) {
+        /* sceneHold has submitted the open recording. */
+        for (int i = 0; i < FRAMES; i++) {
+            FrameCtx* f = &vk.frames[(vk.cur + i) % FRAMES];
+            if (!f->autoRecorded || f->autoEpoch != autoTime.epoch) continue;
+            waitFrame(f);
+            autoTimeHarvest(f);
+        }
+        heldHi.time = autoTime;
+        heldHi.n = vk.hiN;
+        heldHi.failN = vk.hiFailN;
+    } else {
+        vk.hiFailN = heldHi.failN;
+        if (vk.hiN != heldHi.n) {
+            gvkHiConfigure(heldHi.n, vk.hiColor);
+            /* Undo the retry at 1x, keeping any new failure. */
+            if (heldHi.n == 0 && !vk.hiFailN) vk.hiFailN = heldHi.failN;
+        }
+        /* Neither a late photo query nor one from an earlier restore counts. */
+        uint64_t epoch = autoTime.epoch + 1;
+        autoTime = heldHi.time;
+        autoTime.epoch = epoch;
     }
 }
 

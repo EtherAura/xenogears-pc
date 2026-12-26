@@ -36,6 +36,7 @@ const Sound kSounds[] = {MOVE, CHOOSE, BACK, BUZZ, OPEN, CLOSE};
 struct State {
     bool tried;
     unsigned plays;
+    Sound last = MOVE;
     SDL_AudioStream* stream;
     Pcm sounds[SOUND_COUNT];
 };
@@ -110,8 +111,13 @@ unsigned plays() {
     return st.plays;
 }
 
+Sound last() {
+    return st.last;
+}
+
 void play(Sound s) {
     st.plays++;
+    st.last = s;
     if (envFlag("XG_UI_SOUND_LOG")) {
         fprintf(stderr, "ui: sound %#x\n", (unsigned)s); // (with XG_UI_SCRIPT shots: which frame)
     }

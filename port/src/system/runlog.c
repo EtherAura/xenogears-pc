@@ -22,13 +22,16 @@
 
 /* ---- the system's files ---- */
 
+enum FileMode { NEW_LOG, RESUME_LOG, WRITE_COPY };
+
 #ifdef _WIN32
 
 /* Renaming allowed while it is open, as elsewhere: a second game started beside this one moves this
  * one's file to previous-run.log, and both write on. */
-static int openFile(const char* path, int fresh) {
+static int openFile(const char* path, enum FileMode mode) {
+    DWORD how = mode == NEW_LOG ? CREATE_NEW : mode == WRITE_COPY ? CREATE_ALWAYS : OPEN_EXISTING;
     HANDLE h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                           NULL, fresh ? CREATE_ALWAYS : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+                           NULL, how, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) return -1;
     int fd = _open_osfhandle((intptr_t)h, _O_BINARY);
     if (fd < 0) CloseHandle(h);
@@ -74,9 +77,11 @@ static int utcNow(struct tm* out) {
 
 #else
 
-static int openFile(const char* path, int fresh) {
-    /* read back by trimLog */
-    return open(path, O_RDWR | O_CLOEXEC | (fresh ? O_CREAT | O_TRUNC : 0), 0600);
+static int openFile(const char* path, enum FileMode mode) {
+    int flags = O_RDWR | O_CLOEXEC; /* read back by trimLog */
+    if (mode == NEW_LOG) flags |= O_CREAT | O_EXCL;
+    if (mode == WRITE_COPY) flags |= O_CREAT | O_TRUNC;
+    return open(path, flags, 0600);
 }
 
 static int moveFile(const char* from, const char* to) {
@@ -137,6 +142,14 @@ static int logPath(char* out, size_t size, const char* folder, const char* run, 
     return n > 0 && (size_t)n < size;
 }
 
+/* With no time, just the part of the first line that identifies this process. */
+static int logHeader(char* out, size_t size, const char* part, const char* when) {
+    int n = snprintf(out, size, "xenogears log: process %ld%s%s%s, started %s%s", processId(),
+                     part[0] != '\0' ? " (" : "", part, part[0] != '\0' ? ")" : "",
+                     when != NULL ? when : "", when != NULL ? "\n" : "");
+    return n > 0 && (size_t)n < size ? n : 0;
+}
+
 void runLogOpen(const char* folder, const char* part) {
     char last[1024], previous[1024];
     if (folder == NULL || !logPath(last, sizeof last, folder, "last-run", part) ||
@@ -144,15 +157,15 @@ void runLogOpen(const char* folder, const char* part) {
         return;
     }
     runLogClose();
-    moveFile(last, previous); /* none at the first start */
-    logFile = openFile(last, 1);
+    /* The move fails on a first start too. Create only if the name is free. */
+    moveFile(last, previous);
+    logFile = openFile(last, NEW_LOG);
     if (logFile < 0) return;
     char when[32] = "?", header[160];
     struct tm utc;
     if (utcNow(&utc)) strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S UTC", &utc);
-    int n = snprintf(header, sizeof header, "xenogears log: process %ld%s%s%s, started %s\n", processId(),
-                     part[0] != '\0' ? " (" : "", part, part[0] != '\0' ? ")" : "", when);
-    if (n <= 0 || n >= (int)sizeof header || write(logFile, header, (unsigned)n) != n) {
+    int n = logHeader(header, sizeof header, part, when);
+    if (n == 0 || write(logFile, header, (unsigned)n) != n) {
         runLogClose();
         return;
     }
@@ -160,19 +173,36 @@ void runLogOpen(const char* folder, const char* part) {
     logHeadLines = 0;
 }
 
-void runLogResume(const char* folder, const char* part) {
-    char last[1024];
-    if (folder == NULL || !logPath(last, sizeof last, folder, "last-run", part)) return;
+/* Check the open file: another start can move it at any time. */
+static int openOwnLog(const char* folder, const char* run, const char* part) {
+    char path[1024], expected[160], found[sizeof expected];
+    if (!logPath(path, sizeof path, folder, run, part)) return -1;
+    int fd = openFile(path, RESUME_LOG);
+    if (fd < 0) return -1;
+    int n = logHeader(expected, sizeof expected, part, NULL);
+    if (n > 0 && getAt(fd, found, n, 0) == n && memcmp(found, expected, n) == 0) return fd;
+    close(fd);
+    return -1;
+}
+
+enum RunLogFile runLogResume(const char* folder, const char* part) {
+    if (folder == NULL) return RUN_LOG_NONE;
     runLogClose();
-    logFile = openFile(last, 0);
-    if (logFile < 0) return;
+    enum RunLogFile resumed = RUN_LOG_LAST;
+    logFile = openOwnLog(folder, "last-run", part);
+    if (logFile < 0) {
+        logFile = openOwnLog(folder, "previous-run", part);
+        if (logFile < 0) return RUN_LOG_NONE;
+        resumed = RUN_LOG_PREVIOUS;
+    }
     logSize = (long)lseek(logFile, 0, SEEK_END);
     if (logSize < 0) {
         runLogClose();
-        return;
+        return RUN_LOG_NONE;
     }
     logHead = logSize <= LOG_HEAD_MAX ? logSize : 0; /* its few lines so far are the start */
     logHeadLines = 0;
+    return resumed;
 }
 
 /* At LOG_CAP: the start, a line that says lines were left out, then the newest LOG_KEEP bytes
@@ -230,7 +260,7 @@ void runLogRaw(const char* text, size_t len) {
 int runLogCopy(const char* path, const char* unfinished) {
     static char part[16 << 10];
     if (logFile < 0) return 0;
-    int to = openFile(unfinished, 1), whole = 0;
+    int to = openFile(unfinished, WRITE_COPY), whole = 0;
     if (to >= 0) {
         long at = 0, n;
         while ((n = getAt(logFile, part, sizeof part, at)) > 0 && write(to, part, (unsigned)n) == n) at += n;

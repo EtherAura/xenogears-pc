@@ -380,13 +380,17 @@ static void flushAll(void) {
     cardFlush(1);
 }
 
-/* 0 when the path does not fit in out. */
+/* 1 on success, 0 when the path does not fit, -1 without a save folder
+ * (userFolder leaves the reason in SDL_GetError). */
 static int defaultPath(int slot, char* out, size_t size) {
     const char* dir = envText("XG_CARD_DIR");
     char* pref = NULL;
     if (dir == NULL) {
         pref = userFolder();
-        dir = pref != NULL ? pref : ".";
+        if (pref == NULL) {
+            return -1;
+        }
+        dir = pref;
     }
     size_t len = strlen(dir);
     const char* sep = len > 0 && (dir[len - 1] == '/' || dir[len - 1] == '\\') ? "" : "/";
@@ -401,8 +405,8 @@ static const char* slotKey(int slot) {
 }
 
 /* Slot `slot` from a card1/card2 value ("none", "" for the default image, or
- * a path) into *c. 0 (and a message) when the file is there but no card, or
- * cannot be opened, or the path is too long for c->path. Only a missing file
+ * a path) into *c. 0 with a message for a default image without a folder,
+ * an overlong path or an unreadable or invalid image. Only a missing file
  * is a new card. */
 static int loadSlot(int slot, const char* value, Card* c, char* err, size_t errSize) {
     memset(c, 0, sizeof(*c));
@@ -415,6 +419,10 @@ static int loadSlot(int slot, const char* value, Card* c, char* err, size_t errS
         fits = snprintf(c->path, sizeof(c->path), "%s", value) < (int)sizeof(c->path);
     } else {
         fits = defaultPath(slot, c->path, sizeof(c->path));
+        if (fits < 0) {
+            snprintf(err, errSize, "slot %d: no save folder (%s)", slot + 1, SDL_GetError());
+            return 0;
+        }
     }
     if (!fits) {
         /* Cut, the path could name another file, which would then be written. */

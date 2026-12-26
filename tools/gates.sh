@@ -234,9 +234,11 @@
 #               refuses: a date in code, a time of day with its zone, a personal detail
 #               (tools/publish_decomp.py check: the staging area; XG_PUBLISH_REV=disk, the
 #               working tree with its new files, for work that is not staged)
-#               fork-drift, fork-verify and publish-classes need this repository's own
-#               history and publisher: the public trees skip them, as they skip every
-#               gate whose tool is private
+#               fork-drift, fork-verify, publish-classes and menu-paths need this
+#               repository's own history and publisher: the public trees skip them,
+#               as they skip every gate whose tool is private
+#   menu-paths  every F1 menu direction written in the players' pages and port/src/
+#               names a real place in the menu (tools/check_menu_paths.py)
 #   l10n        the interface catalogs (port/src/ui/lang) against every source that
 #               uses ui/l10n.h: none new, stale or untranslated, a glyph for every
 #               character, no unchanged entry moved or rewrapped against HEAD
@@ -598,6 +600,8 @@ fi
 # Every tracked path is listed public or private for the public trees (tools/publish/paths-*.txt), and what
 # they publish loads and names only what they publish and has no line that the push would refuse.
 private_gate publish-classes "$PY" tools/publish_decomp.py check --rev "${XG_PUBLISH_REV:-index}"
+# Every F1 menu direction written in the players' pages and port/src/ names a real place in the menu.
+private_gate menu-paths "$PY" tools/check_menu_paths.py
 
 # The interface catalogs against the sources: no string new, stale or untranslated, a glyph for every character.
 gate l10n "$PY" tools/l10n.py check --glyphs

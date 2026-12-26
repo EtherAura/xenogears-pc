@@ -18,7 +18,8 @@
  *   i  rosterLobbyRun, connected as host and as guest, closed during the final review: one BYE (end 0) before
  *      the socket closes, and the lobby failed (xg-l72f7)
  *   j  the review agreed, the lobby closed (or the other player gone) in the closing half second: the same
- *   k  the review agreed and nothing closes the lobby: no BYE, and the lobby is ready
+ *   k  the review agreed and nothing closes the lobby: no BYE, and the lobby is ready. The guest gave both
+ *      addresses to the join, in the resolver's order
  *   l  no completed handshake (npHost or npJoin gives 0, no address, no socket): no BYE
  *   m  the review's own time limit passes with nobody ready: one BYE before the socket closes
  *   n  connected on terms of another kind of match: one BYE before the socket closes
@@ -111,14 +112,21 @@ static Script script;
 static struct {
     int frames, idles, closes;
     int byes, byeEnd, byeAfterClose;
+    int joins, allAddresses;
     int answer; /* the lobby's check, to the last HELLO (p-s) */
     int ready;  /* what npFrame was last given as this side's input */
 } seen;
 
-int netResolveHostPort(const char* text, NetAddr* out) {
+static const NetAddr resolved[] = {
+    {{0x20, 0x01, 0x0D, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}, 7461},
+    {{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 192, 0, 2, 1}, 7461},
+};
+
+int netResolveHostPortAll(const char* text, NetAddr out[NET_ADDR_MAX]) {
     (void)text;
-    if (script.resolves) memset(out, 0, sizeof *out);
-    return script.resolves;
+    if (!script.resolves) return 0;
+    memcpy(out, resolved, sizeof resolved);
+    return SDL_arraysize(resolved);
 }
 #define NO_NETWORK "no network in the test"
 const char* netError(void) { return NO_NETWORK; }
@@ -170,8 +178,10 @@ static int connected(NpSession* s) {
     return 1;
 }
 
-int npJoin(NpSession* s, const NetAddr* host, uint64_t waitNs) {
-    (void)host, (void)waitNs;
+int npJoinAny(NpSession* s, const NetAddr* hosts, int count, uint64_t waitNs) {
+    (void)waitNs;
+    seen.joins++;
+    seen.allAddresses = count == SDL_arraysize(resolved) && memcmp(hosts, resolved, sizeof resolved) == 0;
     return script.connects ? connected(s) : 0;
 }
 #define CLOSED "lobby closed"
@@ -656,6 +666,7 @@ static int agreedLobby(int host) {
     run(host ? "k, host: " : "k, guest: ", host,
         (Script){.resolves = 1, .connects = 1, .mode = NP_MODE_ROSTER, .bothReady = 1});
     CHECK(seen.idles > 0);
+    if (!host) CHECK(seen.joins == 1 && seen.allAddresses);
     CHECK(seen.byes == 0 && seen.closes == 1);
     CHECK(R.phase == NETPLAY_ROSTER_READY && R.detail[0] == 0);
     CHECK(!strcmp(R.start.roster, enemyCode));

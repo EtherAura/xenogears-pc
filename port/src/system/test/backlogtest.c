@@ -36,6 +36,7 @@
 #include <string.h>
 
 #include "pc_backlog.h"
+#include "pc_photo.h"
 #include "gpu/portrait_pack.h"
 #include "gpu/texture.h"
 #include "pc_wide.h"
@@ -52,6 +53,8 @@ static const char* context = ""; /* which turn of a loop a failure is from */
 /* What backlog.c reads of the game and the port. */
 uint16_t fontPalettes[32];
 static int kind = PC_WIDE_FIELD, world;
+static int drawing;
+int pcPhotoDrawing(void) { return drawing; }
 int pcWideGetMode(void) { return kind; }
 int hwInWorld(void) { return world; }
 static int requests;
@@ -242,8 +245,21 @@ int main(void) {
     CHECK(backlogChosen() == 1 && backlogHoldsSelect() == 1);
     pcBacklogText(&a);
     CHECK(backlogCount() == 0); /* nothing printed yet */
+    /* The photo sees the first line, then borrows the window for a prompt.
+     * Neither may reach the game's log or change the window's track. */
+    drawing = 1;
     glyph(&a, 0, 2, 0, 0, 1);
     glyph(&a, 2, 3, 0, 0, 2);
+    pcBacklogIgnore(&a);
+    backlogCaption("A caption");
+    drawing = 0;
+    CHECK(backlogCount() == 0);
+    glyph(&a, 0, 2, 0, 0, 1);
+    drawing = 1;
+    pcBacklogText(&a);
+    drawing = 0;
+    glyph(&a, 2, 3, 0, 0, 2);
+    CHECK(backlogCount() == 1 && newest(&e) && e.rows == 1 && e.width == 20);
     glyph(&a, 0, 1, 1, 1, 1); /* the next line: its pair's odd half */
     a.image[5 * STRIDE + 10] = 0xFFFF; /* stale pixels past the glyphs (an earlier text's) */
     glyph(&a, 1, 1, 1, 1, 1);
@@ -384,6 +400,9 @@ int main(void) {
     static Window fa, fb;
     CHECK(backlogFaceCount() == 0);
     pcBacklogPortrait(&fa, 0x12, 0x40, 0x00, FACE_CLUT(0xE1), FACE_TPAGE, 0);
+    drawing = 1;
+    pcBacklogPortrait(&fa, -1, 0, 0, 0, 0, 0);
+    drawing = 0;
     pcBacklogText(&fa);
     CHECK(vramReads == 0); /* not before the text prints */
     glyph(&fa, 0, 2, 0, 0, 1);

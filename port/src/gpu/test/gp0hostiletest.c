@@ -18,6 +18,50 @@ static int situation;
 
 enum { OWED, STALE, LOADING, STRIP, PACKET, WIDE, SITUATIONS };
 
+/* One actor and one part per table. The pack has just one in-between. */
+static const SpritePose* poseTable(uint64_t key, const SpritePose* pose) {
+    static int actor;
+    OTag packet = 0;
+    pcSpritePosePart(&actor, &packet, NULL, NULL, NULL, 0, 0, 0, 0, 4, 4);
+    const SpritePose* drawing = spritePoseTimed(&actor, key, pose);
+    widePacketsDone();
+    return drawing;
+}
+
+static void heldPoses(void) {
+    static const SpritePose a = {.revision = 1}, b = {.revision = 2}, tween = {.revision = 3};
+    hostileChanged = "pose timing";
+    gpuTweenKey = spritePoseTween(1, 2);
+    gpuTween = &tween;
+    for (int i = 0; i < 6; i++) EXPECT(poseTable(1, &a) == &a);
+    EXPECT(poseTable(2, &b) == &tween);
+    /* The first half of B's six tables uses the A-to-B drawing. */
+    unsigned time = widePoseTime();
+    wideHold(0);
+    gp0Hold(0);
+    const SpritePose* control[3];
+    for (int i = 0; i < 3; i++) control[i] = poseTable(2, &b);
+    EXPECT(control[0] == &tween && control[1] == &tween && control[2] == &b);
+    unsigned serial = widePoseSerial();
+    for (int i = 0; i <= 10; i++) {
+        wideHold(1);
+        gp0Hold(1);
+        EXPECT(widePoseTime() == time && widePoseSerial() == serial + i);
+        if (i < 10) EXPECT(poseTable(1, &a) == &a);
+    }
+    for (int i = 0; i < 3; i++) EXPECT(poseTable(2, &b) == control[i]);
+    /* Give up with a group still referring to a borrowed drawing. */
+    OTag packet = 0;
+    pcSpritePosePart(&a, &packet, NULL, NULL, NULL, 0, 0, 0, 0, 4, 4);
+    PoseGroup* group = widePoseGroup(1);
+    EXPECT(group != NULL);
+    if (group) group->pose = &a;
+    wideHold(1);
+    gp0Hold(1);
+    EXPECT(widePoseGroup(1) == NULL);
+    gpuTween = NULL;
+}
+
 /* What the game is at when the state is taken. */
 static void play(void) {
     static const uint32_t image[] = {0xA0000000, 100 << 16 | 330, 9 << 16 | 21, 0x11112222, 0x33334444, 0x55556666};
@@ -83,6 +127,7 @@ static void run(void) {
 }
 
 int main(void) {
+    heldPoses();
     hostileMemory(gpuPackets, sizeof gpuPackets);
     hostileMemory(gpuPixels, sizeof gpuPixels);
     hostilePointer("gp.cmdAddr", 0, 8);

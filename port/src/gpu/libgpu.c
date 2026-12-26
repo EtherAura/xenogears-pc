@@ -41,9 +41,10 @@
 #include "update/update_check.h"
 #include "update/update_install.h"
 #endif
-/* system/ps1time.c (weak: the GPU tests link this file without it). */
+/* system/ps1time.c, system/startnotes.c (weak: the GPU tests link this file without them). */
 void ps1timeDrawSync(void) __attribute__((weak));
 void ps1timeGpuQueued(char what) __attribute__((weak));
+void startNotesPicture(void) __attribute__((weak));
 static void queued(char what) {
     if (ps1timeGpuQueued != NULL) {
         ps1timeGpuQueued(what);
@@ -227,6 +228,12 @@ void androidDiscVBlank(void) __attribute__((weak));
 void secondScreenVBlank(void) __attribute__((weak)); /* system/secondscreen.c, absent from GPU tests */
 #endif
 
+static int holdDrawn;
+
+void gpuHoldDrawn(void) {
+    holdDrawn = 10;
+}
+
 static void vblank(void) {
     gtePrecisionNewFrame();
     g.vblanks++;
@@ -255,11 +262,19 @@ static void vblank(void) {
         gpuLog("gpu: SIGUSR1: VRAM at vblank %u written to %s/vram_%06u.png and .bin", g.vblanks, dumpDir(), g.vblanks);
     }
     CPU_TIME_BEGIN(CPU_PRESENT);
-    gvkPresent(&g.display, g.vblanks);
+    if (holdDrawn) {
+        /* The restored hi-res image holds plain pixels until the game
+         * draws again. Still submit the work of each vblank. */
+        holdDrawn--;
+        gvkSubmit();
+    } else {
+        gvkPresent(&g.display, g.vblanks);
+    }
     CPU_TIME_END(CPU_PRESENT);
 #ifndef __ANDROID__
     if (secondScreenVBlank && !envFlag("XG_HEADLESS")) secondScreenVBlank();
 #endif
+    if (g.display.enabled && g.display.w > 0 && startNotesPicture != NULL) startNotesPicture(); /* (no size before the game sets one) */
     if (g.otags + g.prims > 0) {
         g.lastDrawVBlank = g.vblanks;
     }
@@ -326,6 +341,13 @@ void gpuPresentMenu(const char* shot) {
     if (g.ready) {
         gvkPresentMenu(&g.display, g.vblanks, shot);
     }
+}
+
+void gpuPresentDrawn(DISPENV* shows, const char* shot) {
+    if (!g.ready) return;
+    PutDispEnv(shows);
+    wideVBlank(&g.display);
+    gpuPresentMenu(shot);
 }
 
 int gpuCaptureMenu15(uint16_t* pixels, int w, int h) {
@@ -607,6 +629,7 @@ DISPENV* PutDispEnv(DISPENV* env) {
     if (capture != NULL) {
         return env;
     }
+    holdDrawn = 0;
     g.dispEnvs++;
     if (traceOut() != NULL) {
         fprintf(traceFile, "S %d %d %d %d %d %d %d %d %d %d\n", env->disp.x, env->disp.y, env->disp.w, env->disp.h,

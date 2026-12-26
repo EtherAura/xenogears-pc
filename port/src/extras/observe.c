@@ -3,6 +3,7 @@
  * two-byte JP glyphs. It never decodes ahead or calls the text printer. */
 #define PC_OBSERVE_DEFINE /* this file defines them: not weak here (include/pc_observe.h) */
 #include "observe.h"
+#include "pc_photo.h"
 #include "sandbox.h"
 #include "system/hw.h"
 #include "system/env.h"
@@ -34,6 +35,7 @@ int xgTraceGet(int index, XgTrace* out) {
     return 1;
 }
 void pcObserveOp(int field, int actor, int slot, int routine, int pc, int op, int ext) {
+    if (pcPhotoDrawing()) return;
     configure();
     if (!traceOn || xgSandboxCurrent()) return;
     XgTrace* t = &trace[traceSerial % XG_TRACE_CAPACITY];
@@ -58,6 +60,7 @@ static Window* find(const void* window) {
     return NULL;
 }
 void pcObserveWindow(const void* window, int field, int actor, int dialog) {
+    if (pcPhotoDrawing()) return;
     configure();
     if (xgSandboxCurrent()) return;
     Window* w = find(window);
@@ -65,12 +68,14 @@ void pcObserveWindow(const void* window, int field, int actor, int dialog) {
     if (w) *w = (Window){window, field, actor, dialog, -1, -1, -1, 0};
 }
 void pcObserveText(const void* window) {
+    if (pcPhotoDrawing()) return;
     if (xgSandboxCurrent()) return;
     Window* w = find(window);
     if (!w) return;
     w->entry = 0; w->row = w->line = w->x = -1;
 }
 void pcObserveLine(const void* window, const void* image, int stride, int x, int width, int line, int odd) {
+    if (pcPhotoDrawing()) return;
     configure();
     if (!historyOn || xgSandboxCurrent() || !image || stride <= 0 || stride > 128 || x < 0 || width <= 0 || x >= stride || width >= stride - x) return;
     Window* w = find(window);

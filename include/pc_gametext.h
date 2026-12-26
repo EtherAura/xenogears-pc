@@ -19,6 +19,9 @@ void pcGameTextInit(void);
  * running font's codes; NULL: the table's own. */
 u8* pcGameTextString(u8* table, s32 index);
 
+/* Display spelling of a party member. The stored name is never modified. */
+u8* pcGameTextPartyName(s32 member, u8* saved);
+
 /* Compare names in the running release's codes, folding ASCII case in UTF-8.
  * Original bytes break ties and decide when either text cannot be decoded. */
 s32 pcGameTextCompare(const u8* a, const u8* b);

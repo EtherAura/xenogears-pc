@@ -249,7 +249,7 @@ void moveCamera(Orbit& o, const Orbit& home, float maxDistance, int mirrored, bo
     float panScale = o.distance / 600.0f;
     if (S->view->hovered()) {
         ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
-        if (io.MouseWheel != 0) {
+        if (io.MouseWheel != 0 && io.MouseSource != ImGuiMouseSource_TouchScreen) {
             o.distance = fmaxf(50.0f, fminf(o.distance * powf(0.85f, io.MouseWheel), maxDistance));
             changed = true;
         }
@@ -284,6 +284,7 @@ void moveCamera(Orbit& o, const Orbit& home, float maxDistance, int mirrored, bo
             changed = true;
         }
     }
+    if (ImGui::IsItemActive()) touchKeepDrag();
     bool dragging = ImGui::IsItemActive() && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0);
     if (dragging) {
         bool pan = io.KeyShift || ImGui::IsMouseDown(ImGuiMouseButton_Right) || ImGui::IsMouseDown(ImGuiMouseButton_Middle);

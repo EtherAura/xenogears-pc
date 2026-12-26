@@ -64,8 +64,13 @@ void SDLCALL onPick(void* user, const char* const* files, int filter) {
     PathField* f = (PathField*)user;
     SDL_LockMutex(pickLock);
     if (files != NULL && files[0] != NULL) {
-        snprintf(f->picked, sizeof(f->picked), "%s", files[0]);
-        f->pickedReady = true;
+        const size_t length = strlen(files[0]);
+        if (length < sizeof(f->picked)) {
+            memcpy(f->picked, files[0], length + 1);
+            f->pickedReady = true;
+        } else {
+            fprintf(stderr, "ui: file dialog: path too long\n");
+        }
     }
     f->dialogOpen = false;
     SDL_UnlockMutex(pickLock);
@@ -443,28 +448,17 @@ const char* recommendedLabel(int r) {
     return text;
 }
 
-// User names can contain ImGui's label delimiters. Draw them independently
-// of the selectable's ID, while keeping the whole row clickable.
-bool savedComboItem(const char* name, bool selected) {
-    ImVec2 pos = ImGui::GetCursorScreenPos();
-    ImVec2 size = ImGui::CalcTextSize(name);
-    bool pressed = ImGui::Selectable("##saved", selected, ImGuiSelectableFlags_SpanAvailWidth, size);
-    skin::pushOptionText(ImGui::IsItemHovered() || ImGui::IsItemFocused() || selected);
-    ImGui::RenderText(pos, name, nullptr, false);
-    skin::popOptionText();
-    return pressed;
-}
-
 void savedShaderControls(bool canSave, const SettingsShaderPreset* selected) {
     if (opt::indexing()) return;
     static std::vector<char> name;
     static std::string originalName;
     static bool rejected, writeFailed;
     const char* popup = "##save-slang-preset";
-    ImGui::BeginDisabled(!canSave);
-    bool save = ImGui::Button(tr("Save slang preset"));
-    bool modify = selected != nullptr && ImGui::Button(tr("Modify slang preset"));
-    ImGui::EndDisabled();
+    const int clicked = selected != nullptr
+                            ? opt::actionRow({{tr("Save slang preset"), !canSave}, {tr("Modify slang preset"), !canSave}})
+                            : opt::actionRow({{tr("Save slang preset"), !canSave}});
+    bool save = clicked == 0;
+    bool modify = clicked == 1;
     if (save || modify) {
         originalName = modify ? selected->name : "";
         name.assign(std::max(size_t{256}, originalName.size() + 1), '\0');
@@ -491,11 +485,9 @@ void savedShaderControls(bool canSave, const SettingsShaderPreset* selected) {
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
     bool submit = ImGui::InputText("##name", name.data(), name.size(), ImGuiInputTextFlags_EnterReturnsTrue);
     bool canSubmit = canSave && (!modifying || (selected != nullptr && originalName == selected->name));
-    ImGui::BeginDisabled(!canSubmit);
-    submit = ImGui::Button(tr("Save")) || submit;
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::Button(tr("Cancel"))) {
+    const int pick = dialogButtons({{tr("Save"), !canSubmit}, {tr("Cancel")}});
+    submit = (pick == 0) || submit;
+    if (pick == 1) {
         ImGui::CloseCurrentPopup();
     } else if (submit && canSubmit) {
         SaveShaderResult result = modifying ? modifyPictureShader(*selected, name.data())
@@ -533,9 +525,9 @@ void savedShaderDeleteDialog(const std::string& requested) {
     skin::frameWindow(true);
     textLines(N_("Delete this saved slang preset? The shader folder stays unchanged."));
     ImGui::TextUnformatted(name.c_str());
-    if (ImGui::Button(tr("Cancel"))) ImGui::CloseCurrentPopup();
-    ImGui::SameLine();
-    if (ImGui::Button(tr("Delete"))) {
+    const int pick = dialogButtons({{tr("Cancel")}, {tr("Delete")}});
+    if (pick == 0) ImGui::CloseCurrentPopup();
+    if (pick == 1) {
         bool deletingSelection = settingsShaderPresetSelected(name.c_str());
         result = deleteSavedShader(name.c_str());
         if (result == DeleteShaderResult::Deleted) {
@@ -581,6 +573,7 @@ void recommendedRow(bool available) {
     }
     int inUse = selected != nullptr ? -1 : recommendedInUse();
     skin::setRowChanged(inUse >= 0); // (the row of no setting shows Shader's)
+    for (const RecommendedShader& sh : shaders) opt::offers(sh.name, sh.about);
     ImGui::BeginDisabled(!available && saved.entries.empty());
     std::string deleteName;
     const char* preview = inUse >= 0 ? recommendedLabel(inUse) : tr(NC_("shader preset", "None chosen"));
@@ -616,17 +609,19 @@ void recommendedRow(bool available) {
             ImGui::PopID();
         }
         ImGui::PushID("saved");
-        int index = 0;
-        for (const auto& entry : saved.entries) {
-            ImGui::PushID(index++);
+        // Saved names stay out of the help page's choices.
+        for (int i = 0; !opt::reading() && i < (int)saved.entries.size(); ++i) {
+            const auto& entry = saved.entries[i];
             bool entrySelected = selected == &entry;
-            if (ImGui::SmallButton(tr("Delete"))) {
+            ImGui::PushID(i);
+            if (skin::comboButton(tr("Delete"))) {
                 deleteName = entry.name;
                 ImGui::CloseCurrentPopup();
             }
+            ImGui::PopID();
             ImGui::SameLine();
             ImGui::BeginDisabled(!available);
-            if (savedComboItem(entry.name, entrySelected) && available) {
+            if (skin::comboItemName(entry.name, i, entrySelected) && available) {
                 SavedShaderResult result = chooseSavedShader(folder, entry);
                 if (result != SavedShaderResult::Missing) {
                     savedFileMissing = false;
@@ -638,16 +633,13 @@ void recommendedRow(bool available) {
             }
             if (entrySelected) ImGui::SetItemDefaultFocus();
             ImGui::EndDisabled();
-            ImGui::PopID();
         }
         ImGui::PopID();
         skin::endCombo();
     }
     ImGui::EndDisabled();
     if (inUse >= 0 && !recommendedAsSet(inUse)) {
-        ImGui::BeginDisabled(!available);
-        if (ImGui::Button(tr("Use its settings"))) useRecommended(inUse); // (its own line, as the preset row's buttons)
-        ImGui::EndDisabled();
+        if (opt::actionRow({{tr("Use its settings"), !available}}) == 0) useRecommended(inUse); // (its own line, as the preset row's buttons)
     }
     savedShaderControls(available && pictureShaderInUse(), selected);
     savedShaderDeleteDialog(deleteName);
@@ -681,6 +673,9 @@ void folderRows(bool available) {
         snprintf(dirText, sizeof(dirText), "%s", set.c_str());
         dirSeen = set;
     }
+    // Both Shader folder and Shader (in Advanced settings) share Browse..., Use and Off's third column
+    // so their input fields end at the same place; Simple omits Shader, so no third column is reserved there.
+    opt::setPathCols(opt::pathCols(N_("Browse..."), {N_("Use")}, simpleSettings() ? nullptr : N_("Off")));
     if (opt::settingRow(DIR_KEY)) {
         ImGui::BeginDisabled(!available);
         if (folderPicker("shader_dir", dirText, sizeof(dirText), FOLDER_TAG, N_("Use"))) {
@@ -745,23 +740,22 @@ void folderRows(bool available) {
             }
             skin::endCombo();
         }
-        if (ImGui::Button("\u2190")) step(-1, g, false);
-        ImGui::SameLine();
-        if (ImGui::Button("\u2192")) step(1, g, false);
         if (lookAvailable()) {
-            const char* look = tr("See the picture");
-            ImGui::SameLine();
-            if (ImGui::GetContentRegionAvail().x < ImGui::CalcTextSize(look).x + ImGui::GetStyle().FramePadding.x * 2) {
-                ImGui::NewLine(); // (a narrow window: on a line of its own)
-            }
             static bool looked; // back from the picture: the cursor on this button again
-            if (ImGui::Button(look)) {
+            const int pick = opt::actionRow({{"\u2190"}, {"\u2192"}, {tr("See the picture")}});
+            if (pick == 0) step(-1, g, false);
+            else if (pick == 1) step(1, g, false);
+            else if (pick == 2) {
                 lookAtPicture();
                 looked = true;
             } else if (looked) {
                 ImGui::FocusItem();
                 looked = false;
             }
+        } else {
+            const int pick = opt::actionRow({{"\u2190"}, {"\u2192"}});
+            if (pick == 0) step(-1, g, false);
+            else if (pick == 1) step(1, g, false);
         }
         ImGui::EndDisabled();
         if (cur >= 0) hint("Preset %d of %d in the folder.", cur + 1, (int)lib.presets.size());
@@ -787,35 +781,26 @@ const char* pathRow(int which, const char* offLabel) {
         snprintf(f->seen, sizeof(f->seen), "%s", p);
         f->read = true;
     }
-    const char* browseLabel = tr("Browse...");
-    const char* useLabel = tr("Use");
-    offLabel = tr(offLabel);
-    float buttons = ImGui::CalcTextSize(browseLabel).x + ImGui::CalcTextSize(useLabel).x +
-                    ImGui::CalcTextSize(offLabel).x + ImGui::GetStyle().FramePadding.x * 6 +
-                    ImGui::GetStyle().ItemSpacing.x * 3;
-    ImGui::SetNextItemWidth(-buttons);
-    skin::pushFieldText("##path");
-    bool use = ImGui::InputText("##path", f->path, sizeof(f->path), ImGuiInputTextFlags_EnterReturnsTrue);
-    skin::popOptionText();
-    ImGui::SameLine();
     SDL_LockMutex(pickLock);
     bool open = f->dialogOpen;
+    bool use = false;
     if (f->pickedReady) {
         memcpy(f->path, f->picked, sizeof(f->path)); /* same size, terminated */
         f->pickedReady = false;
         use = true;
     }
     SDL_UnlockMutex(pickLock);
-    ImGui::BeginDisabled(open);
-    if (ImGui::Button(browseLabel)) {
+    const opt::PathLineResult line = opt::pathLine("##path", f->path, sizeof(f->path),
+                                                   ImGuiInputTextFlags_EnterReturnsTrue, N_("Browse..."), open,
+                                                   N_("Use"), offLabel, false, true);
+    if (line.browse) {
+        SDL_LockMutex(pickLock);
         f->dialogOpen = true;
+        SDL_UnlockMutex(pickLock);
         SDL_ShowOpenFileDialog(onPick, f, window(), shaderFilters, 2, f->path[0] != '\0' ? f->path : NULL, false);
     }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    use |= ImGui::Button(useLabel);
-    ImGui::SameLine();
-    if (ImGui::Button(offLabel)) {
+    use |= line.enter || line.use;
+    if (line.extra) {
         f->path[0] = '\0';
         use = true;
     }
@@ -877,7 +862,7 @@ void stateAndParams(int which, bool rowShown) {
         }
         ImGui::PopID();
     }
-    if (ImGui::Button(tr("Defaults"))) {
+    if (opt::actionRow({{tr("Defaults")}}) == 0) {
         shaderChainResetParams();
     }
     ImGui::PopID();
@@ -1093,6 +1078,7 @@ void movieShaderRows() {
         shown = i;
     }
     if (shown == 2) {
+        opt::setPathCols(opt::pathCols(N_("Browse..."), {N_("Use")}, N_("Clear")));
         const char* movie = pathRow(1, N_("Clear"));
         if (movie != NULL) {
             shaderChainEdit(1);

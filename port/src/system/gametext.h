@@ -121,6 +121,9 @@ uint8_t* gtImageFile(GtImage* image, int dir, int file, int* size); /* malloc'd;
 uint8_t* gtLzss(const uint8_t* src, int size, int* outSize);       /* malloc'd; NULL: no stream */
 uint8_t* gtFieldSection(GtImage* image, int field, int section, int* size);
 uint8_t* gtImageFont(GtImage* image, int* size); /* 01/06, decompressed (737's Chinese patch: its own, unpacked) */
+/* The nine distinct party names from the initial game state, in the disc font's codes. */
+enum { GT_PARTY_MEMBERS = 9, GT_PARTY_BYTES = 21 };
+void gtImagePartyNames(GtImage* image, uint8_t out[GT_PARTY_MEMBERS][GT_PARTY_BYTES]);
 uint8_t* gtFontUnpackJ2c(const uint8_t* packed, int size, int* outSize); /* 13-byte glyphs to 22; malloc'd */
 /* Member `member` (from 1) of an offset bundle file, as stored (malloc'd),
  * its size in *size; the GT_MEMBER_SLACK bytes after it in the file follow
@@ -354,7 +357,7 @@ int gameTextExportImage(GtImage* disc1, GtImage* disc2, const GtFont* base, cons
  * The names a fan retranslation spells otherwise than the original English
  * release, each as the player wants it (xg-1p6wc, xg-c8cch): per name the
  * disc's spelling (nothing changes), the original release's (settings.ini
- * name_<key> 1: where the text is a retranslation's), the Japanese release's
+ * name_<key> 1: on a retranslation or the Japanese release), the Japanese release's
  * (3: its letters, from its disc where the running font has none) or the
  * player's own (4, the spelling in name_<key>_custom). 2, which earlier
  * releases offered, is the disc's.
@@ -362,17 +365,17 @@ int gameTextExportImage(GtImage* disc1, GtImage* disc2, const GtFont* base, cons
  * No spelling is the port's own: each is read off a disc (gtNamesEntry), the
  * running one's from it, the original release's from its own US discs, the
  * Japanese release's from its discs; a choice whose discs are not there is
- * none (the disc's spelling stays). Names change only in the US release's
- * text and a retranslated disc's (gtNamesSetDisc). Whatever text the game is
- * given (the disc's, or a source's above) has the chosen spelling in place of
- * the name's: pcGameTextString, on the game's text tables only.
+ * none (the disc's spelling stays). pcGameTextString replaces literal names
+ * in text tables. Party names also appear as references to a character slot:
+ * pcGameTextPartyName resolves those at display time, leaving saves alone.
  */
-enum { GT_NAMES_PEOPLE, GT_NAMES_PLACES, GT_NAMES_TERMS, GT_NAMES_GEARS, GT_NAMES_GROUPS };
+enum { GT_NAMES_PEOPLE, GT_NAMES_PLACES, GT_NAMES_TERMS, GT_NAMES_GEARS, GT_NAMES_PARTY, GT_NAMES_GROUPS };
 enum { GT_NAME_DISC, GT_NAME_ORIGINAL, GT_NAME_RETRANSLATION, GT_NAME_JAPANESE, GT_NAME_CUSTOM, GT_NAME_CHOICES };
 #define GT_NAME_PRESETS GT_NAME_CUSTOM /* the choices a preset gives every name: all but the player's own */
 #define GT_NAME_CUSTOM_MAX 31          /* bytes of UTF-8 in a spelling of the player's own */
 /* The tables a spelling is changed in (a name the world map spells otherwise than the dialogue). */
-enum { GT_SCOPE_FIELD = 1, GT_SCOPE_WORLD = 2, GT_SCOPE_BATTLE = 4, GT_SCOPE_MENUS = 8, GT_SCOPE_NAMES = 16 };
+enum { GT_SCOPE_FIELD = 1, GT_SCOPE_WORLD = 2, GT_SCOPE_BATTLE = 4, GT_SCOPE_MENUS = 8, GT_SCOPE_NAMES = 16,
+       GT_SCOPE_OTHER = 32 }; /* the text came from the other release */
 /* The texts spellings are read from: the original US release's discs, a retranslated disc's, the Japanese
  * release's. */
 enum { GT_RELEASE_US, GT_RELEASE_RETRANSLATED, GT_RELEASE_JP, GT_RELEASES };
@@ -380,6 +383,8 @@ enum { GT_RELEASE_US, GT_RELEASE_RETRANSLATED, GT_RELEASE_JP, GT_RELEASES };
 int gtNamesCount(void);
 const char* gtNameKey(int name);               /* its setting is name_<key> */
 int gtNameGroup(int name);                     /* GT_NAMES_* */
+int gtPartyNameFits(const char* spelling);     /* fits the menu's 72-pixel name column */
+const char* gtPartyName(int member);           /* UTF-8 override for this slot, or "" to use the save */
 /* Its spelling as GT_NAME_DISC, GT_NAME_ORIGINAL or GT_NAME_JAPANESE gives it (read off that release's discs):
  * "" when they are not there (or a choice that needs none: the original's on the original's own text). */
 const char* gtNameSpelling(int name, int which);
@@ -397,8 +402,7 @@ const char* gtNameCustom(int name);
 void gtNameSetCustom(int name, const char* spelling);
 /* One choice for every name (a preset, below GT_NAME_PRESETS); the one every name has, or -1 (each its own). */
 void gtNamesSetAll(int choice);
-/* The running disc's text (gametext.c sets it): GT_RELEASE_US, GT_RELEASE_RETRANSLATED, or -1 (another text,
- * or none yet: no name changes). */
+/* The running disc's text (gametext.c sets it): GT_RELEASE_* or -1 (unsupported or none yet). */
 void gtNamesSetDisc(int release);
 int gtNamesDisc(void);
 /* Discs came or went (gametext.c): every spelling is read again when next asked for. */
@@ -413,9 +417,9 @@ void gameTextNamesChanged(void);               /* gametext.c: a choice changed *
 /* Where a spelling is in a release's text: a text entry (a field's dialogue or a table, GtKey), and from the
  * start of its word `word` (words are runs of one kind of letter: Latin, katakana, hiragana, kanji) `words` whole
  * words, or (chars > 0) that many characters. Numbers only: the spelling is the disc's. */
-enum { GT_SPOT_FIELD = GT_KINDS };
+enum { GT_SPOT_FIELD = GT_KINDS, GT_SPOT_PARTY };
 typedef struct {
-    uint8_t kind;   /* GT_KIND_*, GT_SPOT_FIELD */
+    uint8_t kind;   /* GT_KIND_*, GT_SPOT_FIELD, GT_SPOT_PARTY (entry = character id) */
     uint8_t disc;   /* 1 or 2 */
     uint16_t file;  /* the field, or the table's file in its kind's directory */
     uint8_t member; /* the bundle member (from 1) or 0 */

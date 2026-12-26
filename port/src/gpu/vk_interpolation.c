@@ -606,6 +606,109 @@ static int frozenWideColorSpans(const InterpFrame* f, const HiVertex* v) {
     return 1;
 }
 
+static int isOrthonormal3(const float m[3][3]) {
+    for (int i = 0; i < 3; i++) {
+        float len2 = m[i][0] * m[i][0] + m[i][1] * m[i][1] + m[i][2] * m[i][2];
+        if (fabsf(len2 - 1.0f) > 0.05f) return 0;
+        for (int j = i + 1; j < 3; j++) {
+            float d = m[i][0] * m[j][0] + m[i][1] * m[j][1] + m[i][2] * m[j][2];
+            if (fabsf(d) > 0.05f) return 0;
+        }
+    }
+    return 1;
+}
+
+static void orthonormalize3(float m[3][3]) {
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < i; j++) {
+            float d = m[i][0] * m[j][0] + m[i][1] * m[j][1] + m[i][2] * m[j][2];
+            for (int k = 0; k < 3; k++) m[i][k] -= d * m[j][k];
+        }
+        float len = sqrtf(m[i][0] * m[i][0] + m[i][1] * m[i][1] + m[i][2] * m[i][2]);
+        if (len > 1.0e-5f) for (int k = 0; k < 3; k++) m[i][k] /= len;
+    }
+}
+
+/* Blend the room's frame (roomRot, roomTrans), the world map's sky centre
+ * (roomOffset) and the live footstep dust puffs between two native frames.
+ * Interpolating camera position in map space (-R^T * t) avoids chord drift
+ * when turning far from the world map's origin and cleanly detects a map
+ * wrap or camera teleport (>= 2000 view units) without false positives from
+ * normal rotation; across a cut or wrap the room and dust snap instead of
+ * blending across the discontinuity. */
+static void blendSceneRoom(LightParams* lit, const LightParams* to, float a) {
+    float r0[3][3], t0[3], player0[3], player1[3];
+    memcpy(r0, lit->roomRot, sizeof(r0));
+    memcpy(t0, lit->roomTrans, sizeof(t0));
+    int hasOffset = lit->roomOffset[0] != 0 || lit->roomOffset[1] != 0 || lit->roomOffset[2] != 0 ||
+                    to->roomOffset[0] != 0 || to->roomOffset[1] != 0 || to->roomOffset[2] != 0;
+    for (int i = 0; i < 3; i++) {
+        player0[i] = t0[i] + lit->roomOffset[i];
+        player1[i] = to->roomTrans[i] + to->roomOffset[i];
+    }
+    if (isOrthonormal3(r0) && isOrthonormal3(to->roomRot)) {
+        float trace = 0;
+        for (int i = 0; i < 3; i++)
+            for (int j = 0; j < 3; j++) trace += r0[i][j] * to->roomRot[i][j];
+        if (trace < 1.5f) return; /* camera cut: keep the earlier frame's room and dust */
+        for (int i = 0; i < 3; i++)
+            for (int j = 0; j < 3; j++) lit->roomRot[i][j] = r0[i][j] + a * (to->roomRot[i][j] - r0[i][j]);
+        orthonormalize3(lit->roomRot);
+        float p0[3] = {0}, p1[3] = {0};
+        for (int j = 0; j < 3; j++) {
+            for (int i = 0; i < 3; i++) {
+                p0[j] -= r0[i][j] * t0[i];
+                p1[j] -= to->roomRot[i][j] * to->roomTrans[i];
+            }
+        }
+        int roomJump = fabsf(p1[0] - p0[0]) >= 2000.0f || fabsf(p1[1] - p0[1]) >= 2000.0f ||
+                       fabsf(p1[2] - p0[2]) >= 2000.0f;
+        float pMid[3], dp[3]; /* dp = p0 - pMid */
+        for (int j = 0; j < 3; j++) {
+            dp[j] = roomJump ? 0.0f : -a * (p1[j] - p0[j]);
+            pMid[j] = p0[j] - dp[j];
+        }
+        for (int i = 0; i < 3; i++) {
+            float t = 0;
+            for (int j = 0; j < 3; j++) t -= lit->roomRot[i][j] * pMid[j];
+            lit->roomTrans[i] = t;
+        }
+        for (int k = 0; k < lit->dustCount; k++) {
+            float q0[3] = {lit->dust[k][0], lit->dust[k][1], lit->dust[k][2]}, m[3] = {0};
+            for (int j = 0; j < 3; j++) {
+                for (int i = 0; i < 3; i++) m[j] += r0[i][j] * q0[i];
+                m[j] += dp[j];
+            }
+            for (int i = 0; i < 3; i++) {
+                float q = 0;
+                for (int j = 0; j < 3; j++) q += lit->roomRot[i][j] * m[j];
+                lit->dust[k][i] = q;
+            }
+        }
+        if (hasOffset) {
+            int playerJump = fabsf(player1[0] - player0[0]) >= 2000.0f || fabsf(player1[1] - player0[1]) >= 2000.0f ||
+                             fabsf(player1[2] - player0[2]) >= 2000.0f;
+            for (int i = 0; i < 3; i++) {
+                float playerMid = playerJump ? player0[i] : player0[i] + a * (player1[i] - player0[i]);
+                lit->roomOffset[i] = playerMid - lit->roomTrans[i];
+            }
+        }
+    } else {
+        int roomJump = fabsf(to->roomTrans[0] - t0[0]) >= 2000.0f || fabsf(to->roomTrans[1] - t0[1]) >= 2000.0f ||
+                       fabsf(to->roomTrans[2] - t0[2]) >= 2000.0f;
+        if (!roomJump) {
+            for (int i = 0; i < 3; i++) {
+                float dt = a * (to->roomTrans[i] - t0[i]);
+                lit->roomTrans[i] = t0[i] + dt;
+                for (int k = 0; k < lit->dustCount; k++) lit->dust[k][i] += dt;
+            }
+            if (hasOffset) {
+                for (int i = 0; i < 3; i++) lit->roomOffset[i] += a * (to->roomOffset[i] - lit->roomOffset[i]);
+            }
+        }
+    }
+}
+
 int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc, int sample) {
     if (!interpolationEnabled()) return 0;
     int before, after; double alpha;
@@ -713,19 +816,43 @@ int interpolationRender(const GpuDisplay* d, double vblank, PresentConstants* pc
                 lit.bounce += a * (to->bounce - lit.bounce); lit.glow += a * (to->glow - lit.glow);
                 lit.fogMost += a * (to->fogMost - lit.fogMost); lit.grade += a * (to->grade - lit.grade);
                 lit.shadow += a * (to->shadow - lit.shadow);
+                lit.lampHalo += a * (to->lampHalo - lit.lampHalo);
+                lit.lampShadow += a * (to->lampShadow - lit.lampShadow);
+                lit.lampPool += a * (to->lampPool - lit.lampPool);
+                lit.lampHeight += a * (to->lampHeight - lit.lampHeight);
+                lit.lampFlicker += a * (to->lampFlicker - lit.lampFlicker);
                 float sun[3]; length = 0;
                 for (int k = 0; k < 3; k++) { sun[k] = lit.sun[k] + a * (to->sun[k] - lit.sun[k]); length += sun[k] * sun[k]; }
                 length = sqrtf(length);
                 if (length > 1.0e-4f) for (int k = 0; k < 3; k++) lit.sun[k] = sun[k] / length;
-                /* The room moves with the view: what keeps its place in it (the clouds' shadows, the water's
-                 * glints, the firelight's rhythm, the particles) stays where it is on the ground. */
-                for (int i = 0; i < 3; i++) {
-                    for (int j = 0; j < 3; j++) lit.roomRot[i][j] += a * (to->roomRot[i][j] - lit.roomRot[i][j]);
-                    lit.roomTrans[i] += a * (to->roomTrans[i] - lit.roomTrans[i]);
-                }
-                /* The glints and the particles go on with the picture's time (not across the hour it repeats over). */
+                /* The room moves with the view: what keeps its place in it (the clouds' or the leaves' shadows, the
+                 * water's glints, the firelight's rhythm, the particles and the footstep dust) stays where it is on the
+                 * ground, without blending across a camera cut or world-map wrap. */
+                blendSceneRoom(&lit, to, a);
+                /* The leaves, the glints, the particles, the light shafts, the firelight and the clouds' drift go on
+                 * with the picture's time (times do not blend across the hour they repeat over; cloud drift wraps
+                 * cleanly). */
                 if (to->surfaceTime >= lit.surfaceTime) lit.surfaceTime += a * (to->surfaceTime - lit.surfaceTime);
                 if (to->particleTime >= lit.particleTime) lit.particleTime += a * (to->particleTime - lit.particleTime);
+                if (to->shaftTime >= lit.shaftTime) lit.shaftTime += a * (to->shaftTime - lit.shaftTime);
+                if (to->flickerTime >= lit.flickerTime) lit.flickerTime += a * (to->flickerTime - lit.flickerTime);
+                if (lit.clouds > 0 && to->clouds > 0) {
+                    const float period = (float)SCENE_CLOUD_PERIOD;
+                    for (int k = 0; k < 2; k++) {
+                        float d = to->cloudDrift[k] - lit.cloudDrift[k];
+                        if (d < -0.5f * period) d += period;
+                        if (d >= 0.0f && d < 0.5f * period) {
+                            lit.cloudDrift[k] += a * d;
+                            if (lit.cloudDrift[k] >= period) lit.cloudDrift[k] -= period;
+                        }
+                    }
+                }
+                if (lit.placeKind && to->placeKind == lit.placeKind &&
+                    fabsf(to->placeOrigin[0] - lit.placeOrigin[0]) < 2000.0f &&
+                    fabsf(to->placeOrigin[1] - lit.placeOrigin[1]) < 2000.0f) {
+                    lit.placeOrigin[0] += a * (to->placeOrigin[0] - lit.placeOrigin[0]);
+                    lit.placeOrigin[1] += a * (to->placeOrigin[1] - lit.placeOrigin[1]);
+                }
                 /* The actors' ground points move with them; their order is the actors'. */
                 if (to->figures == lit.figures)
                     for (int k = 0; k < lit.figures; k++)

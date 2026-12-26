@@ -4,8 +4,8 @@
 /*
  * The dialogue backlog (backlog.c; xg-htn.57): the text the game has shown,
  * kept so it can be read again (port/src/ui/backlog.cpp draws it). Off by
- * default; dialogue_backlog in settings.ini, F1 > Gameplay > Dialogue
- * backlog.
+ * default; dialogue_backlog in settings.ini, F1 > Language & text >
+ * Dialogue backlog.
  *
  * What is kept: every text the game's printer puts in a window on the field,
  * on the world map and in a battle's event dialogue (src/main/dialog.c, both

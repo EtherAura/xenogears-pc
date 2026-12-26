@@ -12,6 +12,10 @@
 
 typedef struct CdDisc CdDisc;
 
+/* Resolve a file named by a cue sheet or playlist, relative to that file's folder. A missing file keeps
+ * its original spelling for the open error. Return 0 for an ambiguous or overlong path. */
+int cdResolveImagePath(const char* source, const char* name, char* path, size_t size);
+
 enum { CD_FILE_TABLE_BYTES = 32768, CD_DIRECTORY_BYTES = 2048 };
 /* Return the validated index from the open reader. A text source can contain
  * recognized non-file data in otherwise unused slots. */

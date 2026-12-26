@@ -21,6 +21,8 @@ static int gameSpeed = 1;
 static int wideMode = PC_WIDE_BATTLE;
 
 uint32_t hwVSyncCount(void) { return vsync; }
+int pcPhotoDrawing(void) { return 0; }
+int photoActive(void) { return 0; }
 int hwInWorld(void) { return 0; }
 double hwNow(void) { return (double)vsync / 60.0; }
 double hwAudioTime(double now) { return now; }

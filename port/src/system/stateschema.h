@@ -172,6 +172,10 @@ int32_t stateSchemaVarHolding(const StateSchema* s, uint64_t addr);
 /* Ranges no state carries (scratch64 variables): count and each. */
 int32_t stateSchemaScratchCount(const StateSchema* s);
 StRange stateSchemaScratch(const StateSchema* s, int32_t i);
+/* Zeroes every ST_SCRATCH byte range inside variables in [secLo, secHi), recursing through
+ * arrays, structs and unions (such as struct PcThread.stack in battling.bss). buf maps [secLo,
+ * secLo + bufLen). Used when scrubbing a save state for cross-device export. */
+void stateSchemaScrubBuffer(const StateSchema* s, uint64_t secLo, uint64_t secHi, uint8_t* buf, size_t bufLen);
 
 int32_t stateSchemaFuncCount(const StateSchema* s);
 const StFunc* stateSchemaFuncAt(const StateSchema* s, int32_t i);

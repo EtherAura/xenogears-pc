@@ -14,6 +14,9 @@ static int checks, failures;
 u16 g_padButtonForField;
 static u16 queued[4];
 static int discards;
+static int partyWaits;
+
+void pcFieldPartyChangeWait(void) { partyWaits++; }
 
 void pcDiscardQueuedFieldStart(void) {
     int i;
@@ -40,6 +43,7 @@ static void reset(void) {
     parks = 0;
     savedId = 0;
     discards = 0;
+    partyWaits = 0;
     safePointId = 0;
     resumePoint = 0;
     menuHost = -1;
@@ -90,7 +94,9 @@ static void waitResumes(s32 kind, s32 playTime, s32 firstFrame, s32 comboHeld) {
     s32 wide = 11;
     reset();
     pcFieldSafePoint(firstFrame ^ 1, comboHeld + 1); /* the loop's top before the wait: other locals */
+    CHECK(!partyWaits);
     pcFieldWaitSafePoint(kind, playTime, firstFrame, comboHeld);
+    CHECK(partyWaits == 1);
     CHECK(parks == 2);
     CHECK(savedId == PC_SAFE_FIELD_WAIT);
     CHECK(safePointId == 0 && pcResumeAt() == 0); /* a save starts no resume */

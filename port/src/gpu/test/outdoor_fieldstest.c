@@ -60,15 +60,18 @@ int main(void) {
     CHECK(inOrder(LIST(noSeaFields)));
     CHECK(inOrder(LIST(paintedFields)));
     CHECK(inOrder(LIST(openFields)));
+    CHECK(inOrder(LIST(forestFields)));
 
     CHECK(goesBy(fieldOutdoors, LIST(outdoorFields)));
     CHECK(goesBy(fieldNoSea, LIST(noSeaFields)));
     CHECK(goesBy(fieldPainted, LIST(paintedFields)));
     CHECK(goesBy(fieldOpenSky, LIST(openFields)));
+    CHECK(goesBy(fieldForest, LIST(forestFields)));
 
     CHECK(allOutdoors(LIST(noSeaFields)));
     CHECK(allOutdoors(LIST(paintedFields)));
     CHECK(allOutdoors(LIST(openFields)));
+    CHECK(allOutdoors(LIST(forestFields)));
 
     /* Blackmoon Forest by day (its entrance, the large tree, the clearing), and its campsite at night. */
     CHECK(outdoors(22, 24) == 3);

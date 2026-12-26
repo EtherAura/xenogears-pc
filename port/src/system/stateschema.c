@@ -1457,6 +1457,85 @@ int32_t stateSchemaVarHolding(const StateSchema* s, uint64_t addr) {
 int32_t stateSchemaScratchCount(const StateSchema* s) { return s->scratchCount; }
 StRange stateSchemaScratch(const StateSchema* s, int32_t i) { return s->scratch[i]; }
 
+static int typeHasScratch(const StateSchema* s, int32_t tid, int depth) {
+    if (depth > ST_MAX_NEST || tid < 0 || tid >= s->typeCount) return 0;
+    const StType* t = &s->types[tid];
+    if (t->kind == ST_SCRATCH) return 1;
+    if (t->kind == ST_ARR) return t->n > 0 && typeHasScratch(s, t->of, depth + 1);
+    if (t->kind == ST_STRUCT || t->kind == ST_UNION) {
+        for (int32_t i = 0; i < t->fieldCount; i++) {
+            if (typeHasScratch(s, t->fields[i].type, depth + 1)) return 1;
+        }
+    }
+    return 0;
+}
+
+static void zeroRange(uint64_t lo, uint64_t len, uint64_t secLo, uint64_t limit, uint8_t* buf) {
+    if (len == 0) return;
+    uint64_t hi = len <= UINT64_MAX - lo ? lo + len : UINT64_MAX;
+    if (hi <= secLo || lo >= limit) return;
+    uint64_t a = lo > secLo ? lo : secLo;
+    uint64_t b = hi < limit ? hi : limit;
+    if (b > a) memset(buf + (a - secLo), 0, (size_t)(b - a));
+}
+
+static void scrubType(const StateSchema* s, int32_t tid, uint64_t base, uint64_t secLo, uint64_t limit, uint8_t* buf,
+                      int depth) {
+    if (depth > ST_MAX_NEST || tid < 0 || tid >= s->typeCount) return;
+    const StType* t = &s->types[tid];
+    if (t->kind == ST_SCRATCH) {
+        if (t->size > 0) zeroRange(base, (uint64_t)t->size, secLo, limit, buf);
+        return;
+    }
+    if (t->kind == ST_ARR) {
+        if (t->n <= 0 || t->of < 0 || t->of >= s->typeCount) return;
+        const StType* el = &s->types[t->of];
+        if (el->size <= 0) return;
+        uint64_t es = (uint64_t)el->size;
+        if (el->kind == ST_SCRATCH) {
+            uint64_t total = (uint64_t)t->n <= UINT64_MAX / es ? (uint64_t)t->n * es : UINT64_MAX;
+            zeroRange(base, total, secLo, limit, buf);
+            return;
+        }
+        if (!typeHasScratch(s, t->of, depth + 1)) return;
+        for (int64_t i = 0; i < t->n; i++) {
+            uint64_t off = (uint64_t)i <= UINT64_MAX / es ? (uint64_t)i * es : UINT64_MAX;
+            if (off > UINT64_MAX - base) break;
+            uint64_t ea = base + off;
+            if (ea >= limit) break;
+            scrubType(s, t->of, ea, secLo, limit, buf, depth + 1);
+        }
+        return;
+    }
+    if (t->kind == ST_STRUCT || t->kind == ST_UNION) {
+        for (int32_t j = 0; j < t->fieldCount; j++) {
+            const StField* f = &t->fields[j];
+            if (f->off < 0 || (uint64_t)f->off > UINT64_MAX - base) continue;
+            scrubType(s, f->type, base + (uint64_t)f->off, secLo, limit, buf, depth + 1);
+        }
+    }
+}
+
+void stateSchemaScrubBuffer(const StateSchema* s, uint64_t secLo, uint64_t secHi, uint8_t* buf, size_t bufLen) {
+    if (s == NULL || buf == NULL || bufLen == 0 || secHi <= secLo) return;
+    uint64_t bufEnd = (uint64_t)bufLen <= UINT64_MAX - secLo ? secLo + (uint64_t)bufLen : UINT64_MAX;
+    uint64_t limit = secHi < bufEnd ? secHi : bufEnd;
+    for (int32_t i = 0; i < s->varCount; i++) {
+        const StVar* v = &s->vars[i];
+        if (v->addr >= limit) break;
+        if (v->size <= 0) continue;
+        uint64_t vEnd = (uint64_t)v->size <= UINT64_MAX - v->addr ? v->addr + (uint64_t)v->size : UINT64_MAX;
+        if (vEnd <= secLo) continue;
+        if (typeHasScratch(s, v->type, 0)) {
+            scrubType(s, v->type, v->addr, secLo, limit, buf, 0);
+        }
+    }
+    for (int32_t i = 0; i < s->scratchCount; i++) {
+        StRange r = s->scratch[i];
+        if (r.hi > r.lo) zeroRange(r.lo, r.hi - r.lo, secLo, limit, buf);
+    }
+}
+
 int32_t stateSchemaFuncCount(const StateSchema* s) { return s->funcCount; }
 const StFunc* stateSchemaFuncAt(const StateSchema* s, int32_t i) {
     return i >= 0 && i < s->funcCount ? &s->funcs[i] : NULL;

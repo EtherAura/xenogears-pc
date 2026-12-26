@@ -30,6 +30,13 @@ bool textHasCjk(const char* text, const char* end);
 const char* textWrapCut(const char* text, const char* end, float width, float (*advance)(unsigned c, void* ctx),
                         void* ctx);
 
+// Where a file or folder path line starting at text ends: right after the last separator
+// ('/' or '\\') that fits within width (after at least one non-separator character, so a
+// leading "/" is never left alone), else falls back to textWrapCut when a single segment
+// is wider than the line.
+const char* textWrapPathCut(const char* text, const char* end, float width, float (*advance)(unsigned c, void* ctx),
+                            void* ctx);
+
 // The end of the UTF-8 character at s (s < end), at most end; a byte that starts no
 // whole character counts as one.
 const char* textCharEnd(const char* s, const char* end);

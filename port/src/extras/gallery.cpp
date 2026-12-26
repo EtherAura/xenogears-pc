@@ -222,6 +222,10 @@ int portraitCovered() {
 void pictureOptions(const char* id) {
     if (!commandPopup(id)) return;
     lookOptions(LOOK_PORTRAITS, portraitCovered(), true, N_("No portrait pack installed"));
+    if (ImGui::Button(tr("Extras controls"))) {
+        ImGui::CloseCurrentPopup();
+        openHelp();
+    }
     ImGui::EndPopup();
 }
 
@@ -598,8 +602,8 @@ std::string clock(int frames) {
     return buf;
 }
 
-// The movies' subtitles, as the game's cutscenes show them (F1, Audio,
-// Subtitles and Sound captions): the settings' track and sound level until
+// The movies' subtitles, as the game's cutscenes show them (F1 > Language &
+// text > Subtitles): the settings' track and sound level until
 // one is chosen here, then that one for this session (as a viewer's Stock /
 // Enhanced), never written to settings.ini. Song lyrics and the invented
 // language follow the settings.
@@ -736,6 +740,8 @@ void moviePane(ImVec2 min, ImVec2 max) {
         }
         // The seek bar: a drag (or a click) plays from the frame let go at.
         if (ImGui::Button(tr(NC_("action", "Bookmark")))) bookmarkSelection();
+        ImGui::SameLine();
+        if (ImGui::Button(tr("Help"))) openHelp();
         subtitleCombo(false);
         ImGui::SetNextItemWidth(-1);
         int f = frame;
@@ -989,7 +995,7 @@ void picturePane(ImVec2 min, ImVec2 max) {
             updatePortrait();
             if(!S->portraitSize) hint("No replacement in this set; showing the original.");
             hint("Also applies in dialogue.");
-            if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s",tr("Add sets in F1, Display, Portrait packs. Dialogue replacements require enhanced resolution or subpixel geometry."));
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s",tr("Add sets in F1 > Packs > Pack folders. Dialogue replacements require enhanced resolution or Steady 3D (subpixel)."));
         }
         ImVec2 avail = ImGui::GetContentRegionAvail();
         avail.y-=ImGui::GetTextLineHeightWithSpacing()*2.5f;
@@ -1312,13 +1318,16 @@ void zoomedImage(ImTextureRef tex, ImVec2 uv1, float w, float h, ImVec2 size, Im
     float factor = 1;
     if (ImGui::IsItemHovered()) {
         ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
-        if (io.MouseWheel != 0) factor = powf(1.2f, io.MouseWheel);
+        if (io.MouseWheel != 0 && io.MouseSource != ImGuiMouseSource_TouchScreen) factor = powf(1.2f, io.MouseWheel);
         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) S->zoom = 0, S->pan = ImVec2(0, 0), s = fit;
     }
     float zt = ImGui::GetKeyData(ImGuiKey_GamepadR2)->AnalogValue - ImGui::GetKeyData(ImGuiKey_GamepadL2)->AnalogValue;
     if (viewerShortcuts() && fabsf(zt) > .2f) factor = 1 + zt * .04f;
     if (factor != 1) S->zoom = s = fminf(64.f, fmaxf(.05f, s * factor));
-    if (ImGui::IsItemActive() && S->zoom > 0) S->pan = ImVec2(S->pan.x + io.MouseDelta.x, S->pan.y + io.MouseDelta.y);
+    if (ImGui::IsItemActive() && S->zoom > 0) {
+        touchKeepDrag();
+        S->pan = ImVec2(S->pan.x + io.MouseDelta.x, S->pan.y + io.MouseDelta.y);
+    }
     if (S->zoom <= 0) S->pan = ImVec2(0, 0);
     ImVec2 dim(w * s, h * s);
     ImVec2 p0(floorf(at.x + (size.x - dim.x) / 2 + S->pan.x), floorf(at.y + (size.y - dim.y) / 2 + S->pan.y));
@@ -1396,6 +1405,7 @@ void focusedMovie(const FocusLayout& f) {
     pictureZoom();
     if (focusButton("PNG")) exportFrame();
     if (focusButton("WAV")) exportAudio();
+    if (focusButton(N_("Help"))) openHelp();
     focusLook(LOOK_MOVIES, LOOK_NO_PACK, moviePackPresent() ? N_("Movie packs show in the game; here the disc's movie")
                                                             : N_("No movie pack installed"));
     endFocusBar();
@@ -1911,3 +1921,7 @@ const Viewer viewer = {"gallery", "Gallery", "Movies, portraits, event pictures 
 } // namespace
 
 XG_EXTRAS_VIEWER(viewer);
+
+namespace extras {
+bool galleryUsesTriangle() { return S != nullptr && S->tab == TAB_MOVIES && S->movieSel >= 0; }
+} // namespace extras

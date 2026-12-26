@@ -3,8 +3,8 @@
  *
  * A fan retranslation renames some of the original English release's people,
  * places and terms. Per name the player keeps the disc's spelling, or has the
- * original release's (on a retranslated disc, where its script has the
- * other), the Japanese release's or a spelling of their own.
+ * original English release's, the Japanese release's or a spelling of
+ * their own.
  *
  * No spelling is the port's: each is read off the player's own discs
  * (gametext.c gtNamesEntry), the running disc's from it, the original
@@ -23,13 +23,14 @@
  * another there, the release's own misspellings of a name, and ability names
  * the rebalance replaced.
  *
- * A spelling is matched as a word: not after a letter, and before no letter
+ * A Latin spelling is matched as a word: not after a letter, and before no letter
  * but a capital (the squeezed names of a menu: a name and the next word) or a
  * plural s; in capitals too where it has CAPS_MIN letters or more. The
  * longest spelling at a place wins (a name's longer form before the name). A
- * name the retranslation spells as an ordinary word changes back only where
- * it is the name: a speaker's label (LABEL: the name, a new line, its quote),
- * not the word (ONEWAY: the retranslation's spelling is never looked for). A
+ * Japanese name can touch particles without spaces. Match at changes of
+ * script, so a shorter name inside a run of katakana stays untouched. A
+ * name also used as an ordinary word changes only as a speaker's label
+ * (the name, a new line, the dialogue's opening quote). A
  * Japanese spelling is shown with the Japanese release's letters where the
  * running font has none (gametext.c namesEncode: that disc's font, as its
  * text is shown).
@@ -47,7 +48,7 @@
 #define LABEL 0x200  /* the name as a speaker's label: its spelling, a new line, the quote (no spots: the name's) */
 #define ALIAS 0x400  /* another spelling of the name (the release's misspelling): a custom spelling replaces it too */
 #define OWN 0x800    /* a form of its own (a short or long form): a custom spelling leaves it as the text has it */
-#define LABEL_END "\n\""
+#define JP_LABEL_ONLY 0x1000 /* the Japanese spelling also means a prisoner's rank */
 #define CAPS_MIN 3   /* a spelling this long matches in capitals too */
 
 /* Spots on Disc 1 (gametext.h GtSpot): a field's dialogue entry, a table's (the kernel's 01/07 members, the menus'
@@ -73,8 +74,14 @@ typedef struct {
     Form forms[FORMS];
 } Term;
 
+/* A party spelling is the entire name from the initial game state, including punctuation. */
+#define MEMBER(n) {GT_SPOT_PARTY, 1, 3, 0, n, 0, 1, 0}
+#define PARTY(key, n) {key, GT_NAMES_PARTY, {{0, {{MEMBER(n)}, {MEMBER(n)}, {MEMBER(n)}}}}}
+
 /* clang-format off */
 static const Term terms[] = {
+    PARTY("fei", 0), PARTY("elly", 1), PARTY("citan", 2), PARTY("bart", 3), PARTY("billy", 4),
+    PARTY("rico", 5), PARTY("emeralda", 6), PARTY("chuchu", 7), PARTY("maria", 8),
     {"krelian", GT_NAMES_PEOPLE, {{0, {{FIELD(273, 181, 0, 1), FIELD(674, 14, 0, 1)}, {FIELD(273, 181, 0, 1), FIELD(674, 14, 0, 1)}, {FIELD(674, 14, 0, 1), FIELD(273, 181, 0, 1)}}}, {OWN, {{FIELD(674, 13, 2, 1), FIELD(679, 0, 9, 1)}, {FIELD(674, 13, 2, 1), FIELD(674, 12, 12, 1)}, {FIELD(674, 13, 2, 1), FIELD(679, 0, 4, 1)}}}}},
     {"miang", GT_NAMES_PEOPLE, {{0, {{FIELD(273, 120, 0, 1), FIELD(179, 14, 0, 1)}, {FIELD(273, 120, 0, 1), FIELD(179, 14, 0, 1)}, {FIELD(179, 14, 0, 1), FIELD(273, 120, 0, 1)}}}}},
     {"kahr", GT_NAMES_PEOPLE, {{0, {{FIELD(287, 72, 1, 1), FIELD(288, 87, 9, 1)}, {FIELD(287, 72, 1, 1), FIELD(86, 81, 4, 1)}, {FIELD(287, 72, 1, 1), FIELD(288, 87, 10, 1)}}}, {OWN, {{FIELD(86, 81, 5, 1), FIELD(288, 63, 16, 1)}, {FIELD(86, 81, 5, 1), FIELD(288, 63, 16, 1)}, {FIELD(86, 81, 4, 1), FIELD(288, 63, 11, 1)}}}}},
@@ -96,7 +103,7 @@ static const Term terms[] = {
     {"martle", GT_NAMES_PEOPLE, {{0, {{FIELD(286, 24, 3, 1), FIELD(286, 10, 9, 1)}, {FIELD(286, 24, 3, 1), FIELD(286, 10, 9, 1)}, {FIELD(286, 24, 3, 1), FIELD(286, 26, 1, 1)}}}}},
     {"falkon", GT_NAMES_PEOPLE, {{0, {{FIELD(292, 35, 2, 1), FIELD(181, 0, 0, 1)}, {FIELD(181, 0, 0, 1), FIELD(292, 35, 2, 1)}, {FIELD(181, 0, 0, 1), FIELD(181, 1, 0, 1)}}}}},
     {"farrant", GT_NAMES_PEOPLE, {{0, {{FIELD(186, 12, 1, 1), FIELD(292, 35, 4, 1)}, {FIELD(186, 12, 1, 1), FIELD(292, 35, 4, 1)}, {FIELD(186, 12, 1, 1), FIELD(292, 35, 7, 1)}}}}},
-    {"renk", GT_NAMES_PEOPLE, {{ONEWAY, {{FIELD(80, 17, 0, 1), FIELD(80, 15, 0, 1)}, {FIELD(80, 17, 0, 1), FIELD(211, 88, 5, 1)}, {FIELD(80, 17, 0, 1), FIELD(211, 87, 2, 1)}}}, {LABEL, {{{0}}}}}},
+    {"renk", GT_NAMES_PEOPLE, {{ONEWAY | JP_LABEL_ONLY, {{FIELD(80, 17, 0, 1), FIELD(80, 15, 0, 1)}, {FIELD(80, 17, 0, 1), FIELD(211, 88, 5, 1)}, {FIELD(80, 17, 0, 1), FIELD(211, 87, 2, 1)}}}, {LABEL, {{{0}}}}}},
     {"vind", GT_NAMES_PEOPLE, {{ONEWAY, {{FIELD(186, 12, 2, 1)}, {KERNEL(18, 128, 0, 1), BATTLE(146, 0, 0, 1)}, {FIELD(186, 12, 2, 1)}}}, {LABEL, {{{0}}}}}},
     {"aveh", GT_NAMES_PLACES, {{0, {{WORLD(110, 11, 1, 1), WORLD(121, 11, 1, 1)}, {WORLD(110, 11, 1, 1), WORLD(121, 11, 1, 1)}, {WORLD(110, 11, 0, 1), WORLD(121, 11, 0, 1)}}}}},
     {"bledavik", GT_NAMES_PLACES, {{0, {{WORLD(110, 11, 0, 1), WORLD(121, 11, 0, 1)}, {WORLD(110, 11, 0, 1), WORLD(121, 11, 0, 1)}, {FIELD(273, 15, 0, 1), FIELD(80, 5, 2, 1)}}}}},
@@ -145,7 +152,7 @@ static int formIs(const Term* t, int f) { return f == 0 || (t->forms[f].flags & 
 static char spelled[GT_RELEASES][TERMS][FORMS][SPELLING_MAX];
 static int tried[GT_RELEASES], have[GT_RELEASES];
 static unsigned spellingsId = 1;
-static int disc = -1; /* the running disc's text: GT_RELEASE_US, GT_RELEASE_RETRANSLATED or -1 */
+static int disc = -1; /* the running disc's GT_RELEASE_* or -1 for unsupported text */
 static const char* const releaseNames[GT_RELEASES] = {"the US release's", "the retranslated", "the Japanese release's"};
 
 static int isUpper(unsigned c) { return (c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7); }
@@ -170,7 +177,7 @@ typedef struct {
     int at[TOKENS + 1]; /* where it starts in the text; at[count]: the end code */
     int count;
 } Tokens;
-static int tokenize(const uint8_t* s, const GtNamesCodec* codec, Tokens* t);
+static int tokenize(const uint8_t* s, const GtNamesCodec* codec, Tokens* t, int other);
 
 static int putUtf8(char* out, int n, int size, unsigned c) {
     int len = c < 0x80 ? 1 : c < 0x800 ? 2 : 3;
@@ -185,9 +192,13 @@ static int putUtf8(char* out, int n, int size, unsigned c) {
  * code of no character (a control code, a new line) in them. */
 static int spotSpelling(const uint8_t* text, const GtNamesCodec* codec, const GtSpot* spot, char* out, int size) {
     static Tokens t;
-    if (!tokenize(text, codec, &t)) return 0;
+    if (!tokenize(text, codec, &t, 0)) return 0;
     int word = -1, from = -1, to = -1;
-    for (int i = 0; i < t.count;) {
+    if (spot->kind == GT_SPOT_PARTY) {
+        from = 0;
+        to = t.count;
+    }
+    for (int i = 0; to < 0 && i < t.count;) {
         int kind = letterKind((unsigned)t.cp[i]), j = i + 1;
         if (kind == 0) {
             i++;
@@ -242,10 +253,6 @@ static void readRelease(int r) {
             if (!agree) to[0] = 0; /* another text at its spots: no spelling */
             read += to[0] != 0;
         }
-        for (int f = 1; f < FORMS && formIs(&terms[k], f); f++) {
-            if ((terms[k].forms[f].flags & LABEL) && spelled[r][k][0][0])
-                snprintf(spelled[r][k][f], SPELLING_MAX, "%s" LABEL_END, spelled[r][k][0]);
-        }
     }
     gtNamesEntriesDone();
     have[r] = read > 0;
@@ -270,17 +277,27 @@ static int loaded, active;
 static void settingKey(int name, char* out, size_t size) { snprintf(out, size, "name_%s", terms[name].key); }
 static void customKey(int name, char* out, size_t size) { snprintf(out, size, "name_%s_custom", terms[name].key); }
 
-/* The choice the text follows: none on a disc whose text has no names to change, nor where the disc's spelling
- * is not to be read; the original release's on a retranslated disc only (elsewhere the disc spells it so), with
- * the US discs there; the Japanese release's with its discs there; a custom choice with a spelling of its own;
- * anything else (2, the retranslation's earlier releases offered) the disc's. */
+/* Only substitute spellings read from the player's discs or entered by the player. A choice identical to
+ * the running release is kept for other releases, but leaves this one alone. */
 static int effective(int name) {
     int c = choices[name];
     if (disc < 0 || c == GT_NAME_DISC || c == GT_NAME_RETRANSLATION || !spelling(disc, name, 0)[0]) return GT_NAME_DISC;
     if (c == GT_NAME_ORIGINAL)
-        return disc == GT_RELEASE_RETRANSLATED && spelling(GT_RELEASE_US, name, 0)[0] ? c : GT_NAME_DISC;
-    if (c == GT_NAME_JAPANESE) return spelling(GT_RELEASE_JP, name, 0)[0] ? c : GT_NAME_DISC;
+        return disc != GT_RELEASE_US && spelling(GT_RELEASE_US, name, 0)[0] ? c : GT_NAME_DISC;
+    if (c == GT_NAME_JAPANESE) return disc != GT_RELEASE_JP && spelling(GT_RELEASE_JP, name, 0)[0] ? c : GT_NAME_DISC;
     return c == GT_NAME_CUSTOM && custom[name][0] != 0 ? c : GT_NAME_DISC;
+}
+
+int gtPartyNameFits(const char* spelling) {
+    int width = 0;
+    for (const char* p = spelling; p != NULL && *p;) {
+        unsigned c = gtNextUtf8(&p);
+        if (c == 0x110000 || c < 0x20) return 0;
+        /* The retail fonts' narrow glyphs are ASCII and halfwidth kana. */
+        width += c < 0x80 || (c >= 0xFF61 && c <= 0xFF9F) ? 8 : 12;
+        if (width > 72) return 0;
+    }
+    return 1;
 }
 
 /* A spelling as kept: one line (up to a control character), no spaces at its ends, at most GT_NAME_CUSTOM_MAX
@@ -318,8 +335,8 @@ static void load(void) {
         char key[40], comment[256];
         settingKey(i, key, sizeof key);
         snprintf(comment, sizeof comment,
-                 "%s: 0 as the disc spells it (default), 1 as the original English release does (a retranslated "
-                 "disc), 3 as the Japanese release does, 4 %s_custom",
+                 "%s: 0 as the disc spells it (default), 1 as the original English release does, "
+                 "3 as the Japanese release does, 4 %s_custom",
                  key, key);
         settingsDescribe(key, comment);
         int v = settingsInt(key, GT_NAME_DISC);
@@ -329,6 +346,7 @@ static void load(void) {
                  key, terms[i].key);
         settingsDescribe(key, comment);
         cleanSpelling(settingsGet(key), custom[i]);
+        if (terms[i].group == GT_NAMES_PARTY && !gtPartyNameFits(custom[i])) custom[i][0] = 0;
     }
     recount();
 }
@@ -336,6 +354,20 @@ static void load(void) {
 int gtNamesCount(void) { return TERMS; }
 const char* gtNameKey(int name) { return name >= 0 && name < TERMS ? terms[name].key : ""; }
 int gtNameGroup(int name) { return name >= 0 && name < TERMS ? terms[name].group : 0; }
+
+const char* gtPartyName(int member) {
+    /* The second versions of two party members keep the same spelling. */
+    if (member == 9) member = 2;
+    if (member == 10) member = 6;
+    if (member < 0 || member >= GT_PARTY_MEMBERS || !gtNamesActive()) return "";
+    for (int i = 0; i < TERMS; i++) {
+        if (terms[i].group != GT_NAMES_PARTY || terms[i].forms[0].at[0][0].entry != member) continue;
+        int choice = effective(i);
+        if (choice == GT_NAME_DISC) return "";
+        return choice == GT_NAME_CUSTOM ? custom[i] : gtNameSpelling(i, choice);
+    }
+    return "";
+}
 
 const GtSpot* gtNameSpot(int name, int form, int release, int k) {
     if (name < 0 || name >= TERMS || form < 0 || form >= FORMS || !formIs(&terms[name], form) || release < 0 ||
@@ -350,7 +382,7 @@ const char* gtNameSpelling(int name, int which) {
     case GT_NAME_DISC: return disc >= 0 ? spelling(disc, name, 0) : "";
     case GT_NAME_ORIGINAL: return disc != GT_RELEASE_US ? spelling(GT_RELEASE_US, name, 0) : "";
     case GT_NAME_RETRANSLATION: return disc == GT_RELEASE_RETRANSLATED ? spelling(disc, name, 0) : "";
-    case GT_NAME_JAPANESE: return spelling(GT_RELEASE_JP, name, 0);
+    case GT_NAME_JAPANESE: return disc != GT_RELEASE_JP ? spelling(GT_RELEASE_JP, name, 0) : "";
     default: return "";
     }
 }
@@ -366,8 +398,8 @@ int gtNamesOffered(int choice) {
     switch (choice) {
     case GT_NAME_DISC:
     case GT_NAME_CUSTOM: return 1;
-    case GT_NAME_ORIGINAL: return disc == GT_RELEASE_RETRANSLATED && (readRelease(GT_RELEASE_US), have[GT_RELEASE_US]);
-    case GT_NAME_JAPANESE: return readRelease(GT_RELEASE_JP), have[GT_RELEASE_JP];
+    case GT_NAME_ORIGINAL: return disc != GT_RELEASE_US && (readRelease(GT_RELEASE_US), have[GT_RELEASE_US]);
+    case GT_NAME_JAPANESE: return disc != GT_RELEASE_JP && (readRelease(GT_RELEASE_JP), have[GT_RELEASE_JP]);
     default: return 0;
     }
 }
@@ -395,7 +427,7 @@ static void changed(void) {
 
 void gtNamesSetDisc(int release) {
     load();
-    if (release < GT_RELEASE_US || release > GT_RELEASE_RETRANSLATED) release = -1;
+    if (release < GT_RELEASE_US || release >= GT_RELEASES) release = -1;
     if (release == disc) return;
     disc = release;
     recount();
@@ -429,6 +461,7 @@ void gtNameSetCustom(int name, const char* spelling) {
     if (name < 0 || name >= TERMS) return;
     char clean[GT_NAME_CUSTOM_MAX + 1], key[48];
     cleanSpelling(spelling, clean);
+    if (terms[name].group == GT_NAMES_PARTY && !gtPartyNameFits(clean)) return;
     if (strcmp(clean, custom[name]) == 0) return;
     memcpy(custom[name], clean, sizeof clean);
     customKey(name, key, sizeof key);
@@ -483,7 +516,7 @@ unsigned gtNamesId(void) {
 
 /* A text's characters as the font says, up to its end code: 0 when it holds a glyph the font does not know, or an
  * escape the printer never gets past (what follows it cannot be told). */
-static int tokenize(const uint8_t* s, const GtNamesCodec* codec, Tokens* t) {
+static int tokenize(const uint8_t* s, const GtNamesCodec* codec, Tokens* t, int other) {
     int at = 0;
     t->count = 0;
     while (s[at] != 0) {
@@ -492,8 +525,8 @@ static int tokenize(const uint8_t* s, const GtNamesCodec* codec, Tokens* t) {
         if (c == 0x0F) length = gtEscapeLength(s[at + 1]);
         else if (c == 0x01) cp = '\n';
         else if (c < 0x10) length = 1;
-        else if (c == 0xFF && s[at + 1] == 0xFF) length = 2;               /* the crossed box */
-        else if (c == 0xFF && s[at + 1] >= 0xC0 && s[at + 1] < 0xFF) length = 3; /* a glyph a source brought */
+        else if (c == 0xFF && s[at + 1] == 0xFF) length = 2;           /* the crossed box */
+        else if (!other && c == 0xFF && s[at + 1] >= 0xC0) length = 3; /* an opaque pack or image glyph */
         else if ((cp = codec->decode(codec->ctx, s + at, &length)) < 0 || length < 1) return 0;
         if (length == 0) return 0; /* the unknown escape: the walk would stay on it */
         t->cp[t->count] = cp;
@@ -506,7 +539,7 @@ static int tokenize(const uint8_t* s, const GtNamesCodec* codec, Tokens* t) {
 }
 
 /* How many tokens from i the spelling takes (its own capitals: caps), or 0. */
-static int match(const Tokens* t, int i, const char* spelling, int caps) {
+static int match(const Tokens* t, int i, const char* spelling, int caps, int prefix) {
     int n = 0;
     unsigned last = 0;
     for (const char* p = spelling; *p;) {
@@ -516,10 +549,20 @@ static int match(const Tokens* t, int i, const char* spelling, int caps) {
         last = want;
         n++;
     }
+    unsigned next = (unsigned)t->cp[i + n], after = (unsigned)t->cp[i + n + 1];
     if (isLetter(last)) {
-        unsigned next = (unsigned)t->cp[i + n], after = (unsigned)t->cp[i + n + 1];
         int plural = next == (caps ? 'S' : 's') && !isLetter(after);
         if (isLetter(next) && !plural && (caps || !isUpper(next))) return 0;
+    } else {
+        /* A FIELD_CHARS spot names the leading part of a compound explicitly. Other spellings must
+         * finish the run. A lone kanji has ordinary meanings too: accept it alone or in quotes. */
+        int kind = letterKind(last);
+        if (!prefix && kind && letterKind(next) == kind) return 0;
+        if (kind == 4 && n == 1 && t->count > 1) {
+            int prev = i ? t->cp[i - 1] : 0;
+            if (!((prev == 0x201C && next == 0x201D) || (prev == 0x300C && next == 0x300D) ||
+                  (prev == 0x300E && next == 0x300F))) return 0;
+        }
     }
     return n;
 }
@@ -531,57 +574,54 @@ static int put(uint8_t* out, int* used, int cap, const uint8_t* bytes, int n) {
     return 1;
 }
 
-/* What a custom spelling replaces of a name's form `f`, as the suffix it keeps after the spelling: the name itself
- * and another spelling of it (ALIAS: the release's misspelling) "", the name as a speaker's label its new line and
- * quote; NULL for a form of its own (OWN: a short or long form of the name), which stays as the text has it. */
-static const char* customSuffix(const Term* term, int f) {
-    unsigned flags = term->forms[f].flags;
-    return f == 0 || (flags & ALIAS) ? "" : (flags & LABEL) ? LABEL_END : NULL;
-}
-
 int gtNamesApply(const uint8_t* text, unsigned scope, const GtNamesCodec* codec, uint8_t* out, int cap) {
     static Tokens t;
-    static char customTo[GT_NAME_CUSTOM_MAX + 8]; /* a custom spelling and its form's suffix */
-    if (!gtNamesActive() || text == NULL || codec == NULL || !tokenize(text, codec, &t)) return 0;
+    const int other = (scope & GT_SCOPE_OTHER) != 0;
+    if (!gtNamesActive() || text == NULL || codec == NULL || !tokenize(text, codec, &t, other)) return 0;
+    const int source = other ? (disc == GT_RELEASE_JP ? GT_RELEASE_US : GT_RELEASE_JP) : disc;
+    const int retranslated = source == GT_RELEASE_RETRANSLATED;
+    const int quote = source == GT_RELEASE_JP ? 0x300C : '"';
     int used = 0, changes = 0;
     for (int i = 0; i < t.count;) {
         const char* to = NULL;
         int best = 0, bestCaps = 0;
-        if (isLetter((unsigned)t.cp[i]) && (i == 0 || !isLetter((unsigned)t.cp[i - 1]))) {
+        int kind = letterKind((unsigned)t.cp[i]);
+        if ((kind == 1 || (source == GT_RELEASE_JP && kind != 0)) &&
+            (i == 0 || letterKind((unsigned)t.cp[i - 1]) != kind)) {
             for (int k = 0; k < TERMS; k++) {
                 int choice = effective(k);
-                if (choice == GT_NAME_DISC) continue;
+                if (choice == GT_NAME_DISC || (choice == GT_NAME_ORIGINAL && source == GT_RELEASE_US) ||
+                    (choice == GT_NAME_JAPANESE && source == GT_RELEASE_JP)) continue;
                 for (int f = 0; f < FORMS && formIs(&terms[k], f); f++) {
                     const Form* form = &terms[k].forms[f];
                     if ((form->flags & 0xFF) != 0 && !(form->flags & scope)) continue;
-                    const char* suffix = choice == GT_NAME_CUSTOM ? customSuffix(&terms[k], f) : "";
-                    if (suffix == NULL) continue; /* a form of its own: as the text has it */
-                    const char* target = choice == GT_NAME_ORIGINAL   ? spelling(GT_RELEASE_US, k, f)
-                                         : choice == GT_NAME_JAPANESE ? spelling(GT_RELEASE_JP, k, f)
-                                                                      : "";
-                    if (choice != GT_NAME_CUSTOM && target[0] == 0) continue; /* not on its discs */
-                    /* the spellings this form is found by: the disc's (a retranslated disc's not where it is an
-                     * ordinary word: ONEWAY), and on a retranslated disc the original release's (its text keeps
-                     * some) but for that choice itself */
-                    const int retranslated = disc == GT_RELEASE_RETRANSLATED;
-                    const char* froms[2] = {retranslated && (form->flags & ONEWAY) ? NULL : spelling(disc, k, f),
-                                            retranslated && choice != GT_NAME_ORIGINAL ? spelling(GT_RELEASE_US, k, f)
-                                                                                      : NULL};
+                    if (choice == GT_NAME_CUSTOM && (form->flags & OWN)) continue;
+                    /* A label uses the primary form. Match the line break and quote but leave them in
+                     * the source's own encoding, including the Japanese opening bracket. */
+                    const int label = (form->flags & LABEL) != 0;
+                    const int variant = label ? 0 : f;
+                    const char* target = choice == GT_NAME_ORIGINAL   ? spelling(GT_RELEASE_US, k, variant)
+                                         : choice == GT_NAME_JAPANESE ? spelling(GT_RELEASE_JP, k, variant)
+                                                                      : custom[k];
+                    if (!target[0]) continue;
+                    /* A retranslated disc also keeps some original spellings. */
+                    int skip = (retranslated && (form->flags & ONEWAY)) ||
+                               (source == GT_RELEASE_JP && (form->flags & JP_LABEL_ONLY));
+                    const char* froms[2] = {
+                        skip ? NULL : spelling(source, k, variant),
+                        retranslated && choice != GT_NAME_ORIGINAL ? spelling(GT_RELEASE_US, k, variant) : NULL,
+                    };
                     for (int w = 0; w < 2; w++) {
                         const char* from = froms[w];
                         if (from == NULL || from[0] == 0) continue;
                         for (int caps = 0; caps < 2; caps++) {
-                            if (caps && strlen(from) < CAPS_MIN) break;
-                            int n = match(&t, i, from, caps);
+                            if (caps && (kind != 1 || strlen(from) < CAPS_MIN)) break;
+                            int n = match(&t, i, from, caps, form->at[source][0].chars != 0);
+                            if (label && (t.cp[i + n] != '\n' || t.cp[i + n + 1] != quote)) continue;
                             if (n > best) {
                                 best = n;
                                 bestCaps = caps;
-                                if (choice == GT_NAME_CUSTOM) {
-                                    snprintf(customTo, sizeof customTo, "%.*s%s", GT_NAME_CUSTOM_MAX, custom[k], suffix);
-                                    to = customTo;
-                                } else {
-                                    to = target;
-                                }
+                                to = target;
                             }
                         }
                     }

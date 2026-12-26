@@ -97,7 +97,13 @@ bool visualReturn();
 bool visualFollow(const ViewerTarget& target);
 const char* visualFamily(); // current visual-library engine, or empty when closed
 const char* visualTitle(); // current section's heading
+bool visualUsesTriangle(); // true while Triangle steps a frame in the active visual-library page
+bool galleryUsesTriangle(); // true while Gallery has a selected movie that Triangle steps
+void visualSetDirect(bool direct); // true when opened directly (e.g. Movies and pictures), so Back leaves visuals
+void openHelp();           // open the Extras controls help popup
 void resetViewerPosition(); // fresh focus and scroll when entering a menu/viewer
+// Mark the last submitted item as a touch-draggable view/picture so finger drags pan/orbit instead of scrolling.
+void touchKeepDrag();
 #define XG_EXTRAS_VIEWER(v) static ::extras::ViewerRegistration xgExtrasViewer_##v(v)
 
 // ---- what the shell gives viewers -------------------------------------------------------------

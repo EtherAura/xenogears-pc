@@ -24,6 +24,8 @@ static int checks;
 /* ---- the stubs ---- */
 
 static uint32_t vblank;
+static int drawing;
+int pcPhotoDrawing(void) { return drawing; }
 static int notes;
 static char lastNote[64];
 static int quits;
@@ -82,6 +84,9 @@ static int childLog(const char* path) {
     CHECK(portSweepPictureEnabled() == 0);
     CHECK(notes == 0 && quits == 0);
     static const int f[] = {7, -3, 12}, v[] = {1, 2}, v2[] = {-9}, vx[] = {5, 0};
+    drawing = 1;
+    CHECK(logLine("F", f, 3, 100, "", 0) == 0);
+    drawing = 0;
     CHECK(logLine("F", f, 3, 100, "F 7", 0) == 0);
     CHECK(logLine("V", v, 2, 101, "V 1", 0) == 0);
     CHECK(logLine("V", NULL, 0, 102, "", 0) == 0);

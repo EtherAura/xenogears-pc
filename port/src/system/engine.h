@@ -39,7 +39,7 @@ char* enginePackDir(const char* name, char* out, unsigned long size);
  *   one-shot   --setup and --menu: acted on by the engine that reads them
  * The start's hand-over (enginePass, engineRedirect: before main has read any of them) passes all of
  * them; a start after a quit (engineStartAfter: engineRestart's, an update's) passes the carried ones,
- * in their order. Android has no
+ * in their order (engineRestartSetup's with --setup before them, and without --netplay's). Android has no
  * command line: the app's arguments come from its intent, which a restart gives the new process again
  * (XgActivity.restartApp). */
 void engineInit(int argc, char** argv);
@@ -60,16 +60,23 @@ const char* engineNote(void);
 #define ENGINE_PASS 0x58474550
 int enginePass(void);
 
-/* The settings menu's restart (F1 > System > Engine), and the setup screen's (main.c): engine e saved
+/* The settings menu's restart (F1 > System > Engine and updates), and the setup screen's (main.c): engine e saved
  * as the setting, then the game quits as it does from its menu, at the game thread's next safe point
  * (quit.c: a save state being written finishes, the settings and memory cards are written, the GPU,
  * window and audio are released), and engine e starts with the carry list (engineStartAfter). 1 when
  * that quit is asked for. 0 if the restart is unavailable (including a file without execute
  * permission on Linux), with no change to settings or the pending quit. */
 int engineRestart(int e);
+/* The same into the setup screen, asked for in F1 (System > Discs and BIOS): this program again with --setup and
+ * the carry list, as the engine the setting asks for. 0 when it cannot be started again (engineExecutable of the
+ * running engine: NULL), and on Android, whose restart takes no options. */
+int engineRestartSetup(void);
+/* main, once the setup screen or the pre-game menu has saved the starting disc: the disc on the command line leaves
+ * the carry list, so a start after this one does not go back to it. */
+void engineForgetDisc(void);
 
 /* The end of a quit that starts something (quit.c, once the rest has shut down): an update's
- * executable (update/update_install.c, through quitAndStart) or the engine engineRestart chose. Start
+ * executable (update/update_install.c, through quitAndStart) or what engineRestart and its kin chose. Start
  * exe with the carry list and do not wait; the caller then ends. The new process (XG_WAIT_FOR_PID)
  * waits for this one to be gone, engineWaitForStarter at the top of main, so the exit handlers'
  * writes (the memory cards, settings.ini, a save state) are done before it reads anything. Android:

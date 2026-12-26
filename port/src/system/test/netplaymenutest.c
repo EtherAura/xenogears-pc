@@ -48,7 +48,7 @@ static struct {
     int joins, byes, closes, lines, restarts;
     int rosterClears;    /* the custom loadout let go */
     int end;             /* the last BYE's code, -1 none */
-    char line[64];       /* the last line */
+    char line[320];      /* the last line, as in status */
     int keep;            /* the last restart asked for */
     void (*entry)(void);
     int discAsked;       /* the minigame whose disc was asked for, -1 none */
@@ -221,6 +221,11 @@ static void leftOrFailed(void) {
     ends(-1, "over leave");
     menuSession("d: failed", -1, 0);
     ends(-1, NULL);
+    menuSession("d: no HELLO sent", -1, 0);
+    N.np.reason = NP_END_SEND_FAILED;
+    SDL_strlcpy(N.np.why, "This computer could not send to the host. Check your network connection.", sizeof N.np.why);
+    statusEnd(&N.np);
+    ends(-1, "over start This computer could not send to the host. Check your network connection.");
 }
 
 /* Connected in `mode`, this side's custom loadout being `code` ("": none). */

@@ -296,6 +296,10 @@ void sceneWalkTag(const void* tag) { (void)tag; }
 void sceneWalkEnd(void) {}
 int sceneMetalSheen(void) { return 0; }
 int sceneWaterGlints(void) { return 0; }
+const float* sceneUp(void) { return NULL; }
+int sceneLampHalos(void) { return 0; }
+int sceneLampShadows(void) { return 0; }
+int sceneIsBattle(void) { return 0; }
 
 int hiresScaleNow(void) { return gpuScale ? gpuScale : 1; }
 int hiresSceneScale(void) { return 0; }
@@ -386,7 +390,9 @@ const DecodedTexture* textureCacheGet(TextureRequest r) { return (void)r, NULL; 
 TextureRequest textureRequestSnap(TextureRequest r) { return r; }
 TextureRequest textureRequestSnapStable(TextureRequest r) { return r; }
 uint64_t textureTexelKey(TextureRequest r) { return r.tpage; }
-const SpritePose* texturePoseGet(uint64_t key) { return (void)key, NULL; }
+static uint64_t gpuTweenKey;
+static const SpritePose* gpuTween;
+const SpritePose* texturePoseGet(uint64_t key) { return key == gpuTweenKey ? gpuTween : NULL; }
 int textureFilter(int kind) { return (void)kind, 0; }
 int textureInterfaceFilter(void) { return 0; }
 int textureHudScale(int kind) { return (void)kind, 0; }

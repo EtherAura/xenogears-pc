@@ -11,6 +11,7 @@
 #include "pc_glyph.h"
 #include "pc_scene.h"
 #include "gte_pc.h"
+#include "gpu/field_places.h"
 #include "gpu/gpu.h"
 #include "gpu/gpu_internal.h"
 #include "gpu/vk_internal.h" /* vk.interpolatedPictures: the replays so far */
@@ -1304,20 +1305,56 @@ static int fullPackReplay(void) {
 }
 
 /* What the scene's effects keep in the room lies, in the picture between two frames, where a frame drawn there has
- * it: the clouds' shadows and the particles over the ground, the glints on the open sea round it. The eye moves to
- * the side, over a level ground of strips. ROOM_FLOOR: how far it lies under the eye; ROOM_STEP: the eye's way from
- * one frame to the next, 16 pixels at the ground's near edge. */
-enum { ROOM_HORIZON = 60, ROOM_FAR = 100, ROOM_NEAR = 220, ROOM_SCREEN = 256, ROOM_FLOOR = 512, ROOM_STRIPS = 10 };
+ * it: the clouds' and the leaves' shadows (and their drift), the glints on the open sea round it, the light the sea
+ * throws on a hull, the light shafts, the firelight's rhythm, the ambient particles and the footstep dust. The eye
+ * moves to the side, or turns, over a level ground of strips; for the hull they stand up from ROOM_FOOT. ROOM_FLOOR:
+ * how far the ground and the sea lie under the eye; ROOM_STEP: the eye's way from one frame to the next, 16 pixels at
+ * the ground's near edge. */
+enum { ROOM_HORIZON = 60, ROOM_FAR = 100, ROOM_FOOT = 160, ROOM_NEAR = 220, ROOM_SCREEN = 256, ROOM_FLOOR = 512, ROOM_STRIPS = 10 };
 #define ROOM_STEP 51.2f
 static int roomFull; /* 1: the span buffer is full as the scene ends, where its effects need room in it */
+static int roomHull; /* 1: the strips stand up out of the sea */
 
-/* A frame from `part` of the eye's way, at `time` seconds, with `effects` where its scene ends. */
-static int roomFrame(const LightParams* effects, float part, float time) {
-    static POLY_F4 strips[ROOM_STRIPS];
-    const float eye = part * ROOM_STEP, room[3] = {100 - eye, ROOM_FLOOR, 2000};
+/* A frame from `part` of the eye's way, yaw `yaw` (radians), world-map origin shift `worldX` (0 outside the world
+ * map), at `time` seconds, with `effects` where its scene ends. When `effects->dustCount > 0`, `effects->dust[k]`
+ * holds each puff's room-space ground point, transformed into this view here. */
+static int roomFrameAt(const LightParams* effects, float part, float time, float yaw, float worldX) {
+    static POLY_F4 strips[ROOM_STRIPS], flame, figure;
+    const float eye = part * ROOM_STEP, c = cosf(yaw), s = sinf(yaw);
+    const float rot[3][3] = {{c, 0, s}, {0, 1, 0}, {-s, 0, c}};
+    /* The camera's room-space offset turned into view space (so turning the
+     * camera rotates the room about the eye cleanly, as in a real view). */
+    const float roomPos[3] = {100 - eye, ROOM_FLOOR, 2000};
+    float player[3];
+    for (int i = 0; i < 3; i++)
+        player[i] = rot[i][0] * roomPos[0] + rot[i][1] * roomPos[1] + rot[i][2] * roomPos[2];
     SceneParams scene = {.light = *effects};
-    memcpy(scene.light.roomTrans, room, sizeof(room));
-    scene.light.surfaceTime = scene.light.particleTime = time;
+    int lampScene = effects->lampShadow != 0;
+    if (scene.light.lampShadow < 0) scene.light.lampShadow = 0;
+    memcpy(scene.light.roomRot, rot, sizeof(rot));
+    for (int i = 0; i < 3; i++) {
+        float off = rot[i][0] * worldX;
+        scene.light.roomOffset[i] = off;
+        scene.light.roomTrans[i] = player[i] - off;
+        scene.light.sun[i] = rot[i][0] * effects->sun[0] + rot[i][1] * effects->sun[1] + rot[i][2] * effects->sun[2];
+    }
+    scene.light.surfaceTime = scene.light.particleTime = scene.light.shaftTime = scene.light.flickerTime = time;
+    if (effects->clouds > 0) {
+        scene.light.cloudDrift[0] = fmodf(time, (float)SCENE_CLOUD_PERIOD);
+        scene.light.cloudDrift[1] = fmodf(time + 10.0f, (float)SCENE_CLOUD_PERIOD);
+    }
+    for (int k = 0; k < effects->dustCount; k++) {
+        const float* m = effects->dust[k];
+        for (int i = 0; i < 3; i++)
+            scene.light.dust[k][i] = rot[i][0] * m[0] + rot[i][1] * m[1] + rot[i][2] * m[2] + player[i];
+    }
+    if (lampScene) {
+        float fz = (float)(ROOM_FLOOR * ROOM_SCREEN) / (float)(160 - ROOM_HORIZON);
+        scene.light.figures = 1;
+        scene.light.figure[0][0] = 20.0f - eye;
+        scene.light.figure[0][1] = (float)ROOM_FLOOR;
+        scene.light.figure[0][2] = fz;
+    }
     pcInterpolationFrameBegin(8, 0, 0, 320, 224);
     RECT r = {0, 0, 320, 224}; ClearImage(&r, 24, 72, 152); /* the sea, where nothing is drawn */
     gp0Flush();
@@ -1326,12 +1363,13 @@ static int roomFrame(const LightParams* effects, float part, float time) {
     for (int i = 0; i < ROOM_STRIPS; i++) {
         POLY_F4* p = &strips[i];
         SetPolyF4(p);
-        if (i & 1) setRGB0(p, 176, 152, 112); else setRGB0(p, 136, 120, 88);
+        if (lampScene) setRGB0(p, i & 1 ? 26 : 20, i & 1 ? 22 : 18, i & 1 ? 18 : 14);
+        else if (effects->dustCount > 0 || (i & 1)) setRGB0(p, 176, 152, 112); else setRGB0(p, 136, 120, 88);
         s16* xy[] = {&p->x0, &p->x1, &p->x2, &p->x3};
         for (int k = 0; k < 4; k++) {
-            int row = k < 2 ? ROOM_FAR : ROOM_NEAR;
+            int row = k < 2 ? ROOM_FAR : roomHull ? ROOM_FOOT : ROOM_NEAR, foot = roomHull ? ROOM_FOOT : row;
             float x = (float)((i + (k & 1) - ROOM_STRIPS / 2) * 160) - eye;
-            GtePrecise at = {.valid = 1, .y = (float)row, .z = (float)(ROOM_FLOOR * ROOM_SCREEN) / (float)(row - ROOM_HORIZON)};
+            GtePrecise at = {.valid = 1, .y = (float)row, .z = (float)(ROOM_FLOOR * ROOM_SCREEN) / (float)(foot - ROOM_HORIZON)};
             at.x = 160 + x * ROOM_SCREEN / at.z;
             xy[k][0] = (s16)at.x; xy[k][1] = (s16)row;
             memcpy(&at.word, xy[k], sizeof(at.word));
@@ -1339,6 +1377,52 @@ static int roomFrame(const LightParams* effects, float part, float time) {
         }
         pcInterpolationKeyType(strips, strips, (unsigned)i, p, PC_INTERP_TERRAIN);
         DrawPrim(p);
+    }
+    if (effects->glow > 0) {
+        /* A warm fire source on the ground so firelight's flicker modulates its glow. */
+        SetPolyF4(&flame);
+        setRGB0(&flame, 255, 160, 24);
+        s16* xy[] = {&flame.x0, &flame.x1, &flame.x2, &flame.x3};
+        const float z = 1280.0f; /* row 162.4 */
+        const float cx = 160.0f - eye * ROOM_SCREEN / z;
+        for (int k = 0; k < 4; k++) {
+            GtePrecise at = {.valid = 1, .x = cx + ((k & 1) ? 14.0f : -14.0f),
+                             .y = (k < 2 ? 150.0f : 174.0f), .z = z};
+            xy[k][0] = (s16)at.x; xy[k][1] = (s16)at.y;
+            memcpy(&at.word, xy[k], sizeof(at.word));
+            gtePrecisionRecord(xy[k], &at);
+        }
+        pcInterpolationKeyType(&flame, &flame, 0, &flame, PC_INTERP_MODEL);
+        DrawPrim(&flame);
+    } else if (lampScene) {
+        /* An orange flame and a figure standing on the dark ground, fixed in the room. */
+        float fz = (float)(ROOM_FLOOR * ROOM_SCREEN) / (float)(160 - ROOM_HORIZON);
+        SetPolyF4(&flame); setRGB0(&flame, 255, 88, 16);
+        s16* fxy[] = {&flame.x0, &flame.x1, &flame.x2, &flame.x3};
+        for (int k = 0; k < 4; k++) {
+            float x = (k & 1 ? -110.0f : -190.0f) - eye;
+            float y = k < 2 ? 105.0f : 160.0f;
+            GtePrecise at = {.valid = 1, .x = 160.0f + x * ROOM_SCREEN / fz, .y = y, .z = fz};
+            fxy[k][0] = (s16)at.x; fxy[k][1] = (s16)at.y;
+            memcpy(&at.word, fxy[k], sizeof(at.word));
+            gtePrecisionRecord(fxy[k], &at);
+        }
+        pcInterpolationKeyType(&flame, &flame, 0, &flame, PC_INTERP_TERRAIN);
+        DrawPrim(&flame);
+        gp0Flush();
+        gp0SceneDepth(1, -ROOM_SCREEN);
+        SetPolyF4(&figure); setRGB0(&figure, 160, 80, 60);
+        s16* gxy[] = {&figure.x0, &figure.x1, &figure.x2, &figure.x3};
+        for (int k = 0; k < 4; k++) {
+            float x = (k & 1 ? 50.0f : -10.0f) - eye;
+            float y = k < 2 ? 100.0f : 160.0f;
+            GtePrecise at = {.valid = 1, .x = 160.0f + x * ROOM_SCREEN / fz, .y = y, .z = fz};
+            gxy[k][0] = (s16)at.x; gxy[k][1] = (s16)at.y;
+            memcpy(&at.word, gxy[k], sizeof(at.word));
+            gtePrecisionRecord(gxy[k], &at);
+        }
+        pcInterpolationKeyType(&figure, &figure, 0, &figure, PC_INTERP_SPRITE);
+        DrawPrim(&figure);
     }
     gp0Flush();
     gp0SceneDepth(0, SCENE_Z_NONE);
@@ -1362,16 +1446,50 @@ static int roomDiffer(const uint8_t* other) {
 static int roomBetween(SDL_Window* window) {
     const LightParams view = {.on = 1, .up = {0, -1, 0}, .sun = {0, -0.5f, 0.8660254f}, .screenZ = ROOM_SCREEN,
                               .centerX = 160, .centerY = ROOM_HORIZON, .focus = 1500, .roomRot = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
-    LightParams clouds = view, glints = view, particles = view;
+    LightParams clouds = view, leaves = view, glints = view, water = view, particles = view, snow = view, sand = view,
+                lamps = view, shafts = view, fire = view, dust = view;
     clouds.clouds = 0.8f; clouds.cloudSize = 300;
+    leaves.clouds = 0.62f; leaves.cloudSize = 129; leaves.cloudFar = leaves.leaves = 1;
     glints.glints = glints.glintDensity = 1; glints.glintSea = 1;
     particles.particles = 3; particles.particleSize = 1; particles.particleBox = 3750;
+    snow = particles; snow.placeKind = PLACE_SNOW;
+    sand = particles; sand.placeKind = PLACE_SAND;
+    water.waterLight = 1; water.waterCell = 60; water.waterReach = 420; water.waterTall = 210;
+    water.waterDay = water.waterSea = 1;
+    lamps.lampShadow = 0.6f; lamps.lampPool = 0.35f; lamps.lampHeight = 300.0f;
+    lamps.lampFlicker = 0.4f; lamps.flickerSpeed = 1.8f; lamps.flickerIrregular = 0.6f;
+    shafts.shafts = 0.8f;
+    fire.glow = 1.5f; fire.flicker = 0.9f; fire.flickerSpeed = 1.8f; fire.flickerIrregular = 0.6f;
+    dust.dustCount = 2; dust.dustSize = 96; dust.dustCover = 0.9f;
+    /* Room-space ground points (x, y, z) relative to player origin (100, 512, 2000). */
+    dust.dust[0][0] = -140; dust.dust[0][1] = 0; dust.dust[0][2] = -700;
+    dust.dust[0][3] = 0.35f; dust.dust[0][4] = 1.0f; dust.dust[0][5] = 0.25f;
+    dust.dust[1][0] = 60; dust.dust[1][1] = 0; dust.dust[1][2] = -550;
+    dust.dust[1][3] = 0.25f; dust.dust[1][4] = 1.0f; dust.dust[1][5] = 0.75f;
     /* The seconds of the two frames and of the picture between. Where the hour they repeat over starts again, it
-     * keeps the earlier frame's. */
-    const struct { const char* name; const LightParams* light; float from, to, between; } cases[] = {
-        {"cloud shadows", &clouds, 1, 1.5f, 1.25f},
-        {"water glints", &glints, 1, 1.5f, 1.25f}, {"water glints, a new hour", &glints, 3599.5f, 0.25f, 3599.5f},
-        {"particles", &particles, 1, 1.5f, 1.25f}, {"particles, a new hour", &particles, 3599.5f, 0.25f, 3599.5f}};
+     * keeps the earlier frame's; cloud drift wraps cleanly at SCENE_CLOUD_PERIOD. */
+    const struct { const char* name; const LightParams* light; float from, to, between, yaw0, yaw1, yawMid; } cases[] = {
+        {"cloud shadows", &clouds, 1, 1.5f, 1.25f, 0, 0, 0},
+        {"cloud shadows, drift wrap", &clouds, 511.75f, 0.25f, 0.0f, 0, 0, 0},
+        {"leaf shadows", &leaves, 1, 1.5f, 1.25f, 0, 0, 0},
+        {"leaf shadows, a new hour", &leaves, 3599.5f, 0.25f, 3599.5f, 0, 0, 0},
+        {"water glints", &glints, 1, 1.5f, 1.25f, 0, 0, 0},
+        {"water glints, a new hour", &glints, 3599.5f, 0.25f, 3599.5f, 0, 0, 0},
+        {"light from water", &water, 1, 1.5f, 1.25f, 0, 0, 0},
+        {"light from water, a new hour", &water, 3599.5f, 0.25f, 3599.5f, 0, 0, 0},
+        {"particles", &particles, 1, 1.5f, 1.25f, 0, 0, 0},
+        {"particles, a new hour", &particles, 3599.5f, 0.25f, 3599.5f, 0, 0, 0},
+        {"snow", &snow, 1, 1.5f, 1.25f, 0, 0, 0},
+        {"sand", &sand, 1, 1.5f, 1.25f, 0, 0, 0},
+        {"lamp shadows", &lamps, 1, 1.5f, 1.25f, 0, 0, 0},
+        {"lamp shadows, a new hour", &lamps, 3599.5f, 0.25f, 3599.5f, 0, 0, 0},
+        {"light shafts", &shafts, 1, 5.0f, 3.0f, 0, 0, 0},
+        {"light shafts, a new hour", &shafts, 3599.5f, 0.25f, 3599.5f, 0, 0, 0},
+        {"firelight", &fire, 0.0f, 0.25f, 0.125f, 0, 0, 0},
+        {"firelight, a new hour", &fire, 3599.5f, 0.25f, 3599.5f, 0, 0, 0},
+        {"footstep dust", &dust, 1, 1.5f, 1.25f, 0, 0, 0},
+        {"footstep dust, turning", &dust, 1, 1.5f, 1.25f, -0.06f, 0.06f, 0.0f},
+    };
     int color = hiresColor();
     CHECK(sceneMakeNow(1));
     CHECK(!resizeWindow(window, 1280, 896));
@@ -1388,26 +1506,84 @@ static int roomBetween(SDL_Window* window) {
         const LightParams* light = cases[i].light;
         const float from = cases[i].from, to = cases[i].to, middle = cases[i].between;
         int before, after, off = 0; double alpha;
+        roomHull = light == &water;
         base += 1000;
         interpolationSetEnabled(1);
-        CHECK(!roomFrame(light, 0, from) && !roomFrame(light, 0, from)); CHECK(shot(100));
-        CHECK(!roomFrame(light, 1, to)); CHECK(shot(102));
+        CHECK(!roomFrameAt(light, 0, from, cases[i].yaw0, 0) && !roomFrameAt(light, 0, from, cases[i].yaw0, 0)); CHECK(shot(100));
+        CHECK(!roomFrameAt(light, 1, to, cases[i].yaw1, 0)); CHECK(shot(102));
         CHECK(interpolationPicture(&display, base + 103, &before, &after, &alpha) && alpha == .5);
         CHECK(shot(103)); memcpy(between, picture, bytes);
         interpolationSetEnabled(0);
         for (roomFull = 0; roomFull < 2; roomFull++) {
-            CHECK(!roomFrame(light, 0.5f, middle)); CHECK(shot(110 + (unsigned)roomFull));
+            CHECK(!roomFrameAt(light, 0.5f, middle, cases[i].yawMid, 0)); CHECK(shot(110 + (unsigned)roomFull));
             off += roomDiffer(between);
         }
         roomFull = 0;
-        CHECK(!roomFrame(&view, 0.5f, middle)); CHECK(shot(112));
+        LightParams plain = view;
+        if (light->glow > 0) plain.glow = light->glow; /* keep the flame itself, without flicker */
+        if (light->lampShadow > 0) plain.lampShadow = -1.0f; /* same dark ground, flame and figure, without the effect */
+        CHECK(!roomFrameAt(&plain, 0.5f, middle, cases[i].yawMid, 0)); CHECK(shot(112));
+        int shown = roomDiffer(between);
+        int stale = 1000;
+        if (middle != from && (light->clouds > 0 || light->shafts > 0 || light->flicker > 0)) {
+            CHECK(!roomFrameAt(light, 0.5f, from, cases[i].yawMid, 0)); CHECK(shot(113));
+            stale = roomDiffer(between);
+        }
+        if (off || shown < 1000 || stale < 500)
+            fprintf(stderr, "%s: the picture between two frames has %d pixels unlike a frame drawn there, %d unlike one without the effect, %d unlike unblended time\n",
+                    cases[i].name, off, shown, stale);
+        wrong += off || shown < 1000 || stale < 500;
+    }
+    roomHull = 0;
+    /* World-map wrap boundary: across a jump of 49148 view units (>= 2000), cloud shadows and footstep dust snap to
+     * the earlier frame's map origin instead of blending to the bogus halfway point (24576), while sky reach stays on
+     * the player. */
+    {
+        LightParams wm = clouds;
+        wm.dustCount = dust.dustCount; wm.dustSize = dust.dustSize; wm.dustCover = dust.dustCover;
+        memcpy(wm.dust, dust.dust, sizeof(wm.dust));
+        int before, after; double alpha;
+        base += 1000;
+        interpolationSetEnabled(1);
+        CHECK(!roomFrameAt(&wm, 0, 1.0f, 0, 49150.0f) && !roomFrameAt(&wm, 0, 1.0f, 0, 49150.0f)); CHECK(shot(100));
+        CHECK(!roomFrameAt(&wm, 1, 1.0f, 0, 2.0f)); CHECK(shot(102));
+        CHECK(interpolationPicture(&display, base + 103, &before, &after, &alpha) && alpha == .5);
+        CHECK(shot(103)); memcpy(between, picture, bytes);
+        interpolationSetEnabled(0);
+        /* Snapped reference: frame 0's map origin (49150) and frame 0's dust, with blended player origin (part 0.5). */
+        LightParams snapped = wm;
+        snapped.dust[0][0] += 0.5f * ROOM_STEP; snapped.dust[1][0] += 0.5f * ROOM_STEP;
+        CHECK(!roomFrameAt(&snapped, 0.5f, 1.0f, 0, 49150.0f - 0.5f * ROOM_STEP)); CHECK(shot(110));
+        int off = roomDiffer(between);
+        /* Bogus interpolated midpoint (24576) would look completely different. */
+        CHECK(!roomFrameAt(&wm, 0.5f, 1.0f, 0, 24576.0f)); CHECK(shot(111));
+        int bogus = roomDiffer(between);
+        if (off || bogus < 1000)
+            fprintf(stderr, "world-map wrap snap: %d pixels unlike snapped frame, %d unlike bogus midpoint\n", off, bogus);
+        wrong += off || bogus < 1000;
+    }
+    /* Camera cut (> 75 deg turn): room and dust snap to the earlier frame instead of blending across the cut. */
+    {
+        int before, after; double alpha;
+        base += 1000;
+        interpolationSetEnabled(1);
+        CHECK(!roomFrameAt(&dust, 0, 1.0f, 0.0f, 0) && !roomFrameAt(&dust, 0, 1.0f, 0.0f, 0)); CHECK(shot(100));
+        CHECK(!roomFrameAt(&dust, 1, 1.0f, 2.0f, 0)); CHECK(shot(102));
+        CHECK(interpolationPicture(&display, base + 103, &before, &after, &alpha) && alpha == .5);
+        CHECK(shot(103)); memcpy(between, picture, bytes);
+        interpolationSetEnabled(0);
+        LightParams snapped = dust;
+        snapped.dust[0][0] += 0.5f * ROOM_STEP; snapped.dust[1][0] += 0.5f * ROOM_STEP;
+        CHECK(!roomFrameAt(&snapped, 0.5f, 1.0f, 0.0f, 0)); CHECK(shot(110));
+        int off = roomDiffer(between);
+        CHECK(!roomFrameAt(&view, 0.5f, 1.0f, 0.0f, 0)); CHECK(shot(111));
         int shown = roomDiffer(between);
         if (off || shown < 1000)
-            fprintf(stderr, "%s: the picture between two frames has %d pixels unlike a frame drawn there, and %d unlike one without the effect\n",
-                    cases[i].name, off, shown);
+            fprintf(stderr, "camera cut snap: %d pixels unlike snapped frame, %d unlike no-dust frame\n", off, shown);
         wrong += off || shown < 1000;
     }
     free(between);
+    roomHull = 0;
     hiresSetColor(color);
     CHECK(!wrong);
     return 0;
@@ -1709,7 +1885,7 @@ int main(int argc, char** argv) {
     if (argc != 2) return 1;
     snprintf(directory, sizeof(directory), "%s", argv[1]);
     testSetEnv("XG_SETTINGS", "none"); testSetEnv("XG_INTERPOLATION", "0"); testSetEnv("XG_DUMP_PRESENT", directory);
-    testSetEnv("XG_DUMP_RANGE", "0-60000"); testSetEnv("XG_ASPECT", "1:1");
+    testSetEnv("XG_DUMP_RANGE", "0-99999"); testSetEnv("XG_ASPECT", "1:1");
     testSetEnv("XG_SCALE", "fit"); testSetEnv("XG_PRESENT_FILTER", "nearest");
     CHECK(SDL_Init(SDL_INIT_VIDEO));
     SDL_Window* w = SDL_CreateWindow("interpolationgputest", 320, 224, SDL_WINDOW_HIDDEN);

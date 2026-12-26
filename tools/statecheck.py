@@ -84,6 +84,7 @@ HEADER_SIZE = 256
 FLAG_PORTABLE = 2  # statefile.h STATE_FLAG_PORTABLE
 FLAG_WIDE_FULL = 4  # statefile.h STATE_FLAG_WIDE_FULL
 FLAG_EXACT = 8  # statefile.h STATE_FLAG_EXACT
+FLAG_SIGNED = 16  # statefile.h STATE_FLAG_SIGNED
 
 
 # ---- the format ---------------------------------------------------------------------------
@@ -320,6 +321,118 @@ MAC_SECTION = 56
 MAC_TAG_AT = 16
 MAC_KEY_SIZE = 32
 MAC_STATE = b"xenogears-pc save state 1\0"  # statefile.c MAC_STATE, with its NUL
+SIGN_MAGIC = b"XGSIGN\0\0"
+SIGN_HEAD = 88
+SIGN_TRAILER = 72
+SIGN_MIN = SIGN_HEAD + SIGN_TRAILER  # 160
+KEY_DEVICE_SEED = b"xenogears-pc device key 1\0"
+SIGN_STATE_DOMAIN = b"xenogears-pc shared state 1\0"
+MAC_DEVICES = b"xenogears-pc trusted devices 1\0"
+
+
+# Pure-Python RFC 8032 Ed25519 public key derivation (matches monocypher-ed25519.c crypto_ed25519_key_pair).
+_ED_P = 2**255 - 19
+_ED_D = (-121665 * pow(121666, _ED_P - 2, _ED_P)) % _ED_P
+
+
+def _ed_xrecover(y: int) -> int:
+    xx = (y * y - 1) * pow(_ED_D * y * y + 1, _ED_P - 2, _ED_P) % _ED_P
+    x = pow(xx, (_ED_P + 3) // 8, _ED_P)
+    if (x * x - xx) % _ED_P != 0:
+        x = (x * pow(2, (_ED_P - 1) // 4, _ED_P)) % _ED_P
+    if x % 2 != 0:
+        x = _ED_P - x
+    return x
+
+
+_ED_BY = (4 * pow(5, _ED_P - 2, _ED_P)) % _ED_P
+_ED_BX = _ed_xrecover(_ED_BY)
+_ED_B = (_ED_BX, _ED_BY, 1, (_ED_BX * _ED_BY) % _ED_P)
+
+
+def _ed_add(p1: tuple[int, int, int, int], p2: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    x1, y1, z1, t1 = p1
+    x2, y2, z2, t2 = p2
+    a = ((y1 - x1) * (y2 - x2)) % _ED_P
+    b = ((y1 + x1) * (y2 + x2)) % _ED_P
+    c = (2 * _ED_D * t1 * t2) % _ED_P
+    d = (2 * z1 * z2) % _ED_P
+    e, f, g, h = (b - a) % _ED_P, (d - c) % _ED_P, (d + c) % _ED_P, (b + a) % _ED_P
+    return (e * f) % _ED_P, (g * h) % _ED_P, (f * g) % _ED_P, (e * h) % _ED_P
+
+
+def ed25519_public_key(seed: bytes) -> bytes:
+    """32-byte RFC 8032 Ed25519 public key from a 32-byte seed."""
+    if len(seed) != 32:
+        raise ValueError("Ed25519 seed must be 32 bytes")
+    h = bytearray(hashlib.sha512(seed).digest())
+    h[0] &= 248
+    h[31] &= 63
+    h[31] |= 64
+    s = int.from_bytes(h[:32], "little")
+    acc = (0, 1, 1, 0)
+    base = _ED_B
+    while s > 0:
+        if s & 1:
+            acc = _ed_add(acc, base)
+        base = _ed_add(base, base)
+        s >>= 1
+    zinv = pow(acc[2], _ED_P - 2, _ED_P)
+    x = (acc[0] * zinv) % _ED_P
+    y = (acc[1] * zinv) % _ED_P
+    enc = bytearray(y.to_bytes(32, "little"))
+    enc[31] |= (x & 1) << 7
+    return bytes(enc)
+
+
+def device_public_key(state_key: bytes) -> bytes:
+    """The 32-byte Ed25519 public key derived from a 32-byte installation state.key (statefile.c)."""
+    if len(state_key) != MAC_KEY_SIZE:
+        raise ValueError(f"state key must be {MAC_KEY_SIZE} bytes")
+    seed = hashlib.blake2b(KEY_DEVICE_SEED, key=state_key, digest_size=32).digest()
+    return ed25519_public_key(seed)
+
+
+def write_devices_file(dir_path: Path, reader_key: bytes,
+                       entries: list[tuple[bytes, int, str, str]]) -> Path:
+    """Write a MAC-authenticated <dir_path>/devices file matching statefile.c stateDevicesSave()."""
+    if len(reader_key) != MAC_KEY_SIZE:
+        raise ValueError(f"reader key must be {MAC_KEY_SIZE} bytes")
+    lines = ["XGDEVICES 1\n"]
+    for pk, kind, version, accepted_at in entries:
+        if len(pk) != 32:
+            raise ValueError("device public key must be 32 bytes")
+        ver = version if version else "-"
+        lines.append(f"{pk.hex()}\t{int(kind)}\t{ver}\t{accepted_at}\n")
+    body = "".join(lines).encode("utf-8")
+    mac = hashlib.blake2b(MAC_DEVICES + body, key=reader_key, digest_size=32).hexdigest()
+    content = body + f"MAC {mac}\n".encode("ascii")
+    out = dir_path / "devices"
+    out.write_bytes(content)
+    try:
+        out.chmod(0o600)
+    except OSError:
+        pass
+    return out
+
+
+def sign_section(data: bytes) -> tuple[int, int] | None:
+    """Where a state file's XGSIGN section is (before XGMAC when present); None when absent."""
+    if data[:8] != b"XGSTATE\0" or len(data) < HEADER_SIZE:
+        return None
+    mac = mac_section(data)
+    end = mac[0] if mac is not None else thumb_end(data)
+    if end > len(data) or end < HEADER_SIZE + SIGN_MIN:
+        return None
+    n = struct.unpack_from("<Q", data, end - 8)[0]
+    start = end - n
+    if n < SIGN_MIN or start < HEADER_SIZE or data[start:start + 8] != SIGN_MAGIC:
+        return None
+    ver = struct.unpack_from("<I", data, start + 8)[0]
+    schema_len = struct.unpack_from("<Q", data, start + 80)[0]
+    if ver != 1 or SIGN_MIN + schema_len != n:
+        return None
+    return start, end
 
 
 def thumb_end(data: bytes) -> int:
@@ -396,12 +509,13 @@ def test_key(path: Path) -> bytes:
 
 def exact_section(data: bytes) -> tuple[int, int] | None:
     """Where a state file's exact section is (statefile.h STATE_FLAG_EXACT): its start and end in the file
-    (before the MAC section, when there); None when the file has none. ValueError when it is damaged."""
+    (before XGSIGN and XGMAC, when there); None when the file has none. ValueError when it is damaged."""
     if data[:8] != b"XGSTATE\0" or not struct.unpack_from("<I", data, 180)[0] & FLAG_EXACT:
         return None
+    sg = sign_section(data)
     mac = mac_section(data)
-    end = mac[0] if mac is not None else thumb_end(data)
-    n = struct.unpack_from("<Q", data, end - 8)[0] if end <= len(data) else 0
+    end = sg[0] if sg is not None else (mac[0] if mac is not None else thumb_end(data))
+    n = struct.unpack_from("<Q", data, end - 8)[0] if end <= len(data) and end >= HEADER_SIZE + 8 else 0
     start = end - n
     if n < 24 + HEADER_SIZE + 8 or start < HEADER_SIZE or data[start:start + 8] != b"XGEXACT\0" or \
             struct.unpack_from("<II", data, start + 8) != (1, 0) or \
@@ -417,13 +531,13 @@ def exact_state(data: bytes) -> bytes | None:
 
 
 def without_exact(data: bytes) -> bytes:
-    """The file without its exact section: the portable slot of the safe point before. Its MAC goes too (it
-    signed the whole file): another installation's state, as far as the game can tell."""
+    """The file without its exact section: the portable slot of the safe point before. Its XGSIGN and XGMAC go too
+    (they covered the whole file): an unsigned state, as far as the game can tell."""
     at = exact_section(data)
     if at is None:
         return data
     head = bytearray(data[:HEADER_SIZE])
-    struct.pack_into("<I", head, 180, struct.unpack_from("<I", head, 180)[0] & ~FLAG_EXACT)
+    struct.pack_into("<I", head, 180, struct.unpack_from("<I", head, 180)[0] & ~(FLAG_EXACT | FLAG_SIGNED))
     struct.pack_into("<I", head, 216, at[0] - HEADER_SIZE)
     return bytes(head) + data[HEADER_SIZE:at[0]] + data[thumb_end(data):]
 

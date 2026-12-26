@@ -494,6 +494,10 @@ void fxOptions() {
             int yaw = S->camera.yaw;
             if (ImGui::SliderInt(tr("Orbit"), &yaw, 0, 4095)) { S->camera.yaw = yaw; refresh(); }
         }
+        if (ImGui::Button(tr("Extras controls"))) {
+            ImGui::CloseCurrentPopup();
+            openHelp();
+        }
         ImGui::EndPopup();
     }
 }

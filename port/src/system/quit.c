@@ -25,8 +25,8 @@
  * whenever the watchdog woke between SDL_Quit and the end of the process.
  *
  * A quit may start something once the rest has shut down (quitAndStart: an
- * update's executable; quitRequestStart: the other engine, engine.c
- * engineRestart). The shutdown itself is one sequence, which main's own
+ * update's executable; quitRequestStart: the game again, engine.c
+ * engineRestart and its kin). The shutdown itself is one sequence, which main's own
  * returns end with too (quitShutdown, main.c mainEnd).
  */
 
@@ -74,6 +74,7 @@ void workersShutdown(void) __attribute__((weak)); /* workers.c: the helper threa
 void backupShutdown(void) __attribute__((weak)); /* backup.c: the saves backup or restore, before settingsSave */
 unsigned backupProgress(void) __attribute__((weak));
 void updateShutdown(void) __attribute__((weak));  /* update/update_check.c (XG_UPDATER): its check's thread */
+void achievementsShutdown(void) __attribute__((weak)); /* achievements.c: its HTTP worker thread */
 extern int settingsSave(void) __attribute__((weak)); /* settings.c, absent from standalone tests */
 extern SDL_Window* presentWindow(void) __attribute__((weak));
 extern void secondWindowClose(void) __attribute__((weak));
@@ -289,6 +290,8 @@ static void shutdownAll(int gpu, int ending) {
     if (backupShutdown) backupShutdown();
     step = "update check shutdown";
     if (updateShutdown) updateShutdown();
+    step = "achievements shutdown";
+    if (achievementsShutdown) achievementsShutdown();
     if (ending) {
         quitting = 1;
         fprintf(stderr, "xenogears: quit\n");

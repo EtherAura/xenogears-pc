@@ -16,6 +16,7 @@ enum Sound { MOVE = 1, CHOOSE = 2, BACK = 3, BUZZ = 4, OPEN = 0x5B, CLOSE = 0x5C
 void opened();       // the menu opened
 void play(Sound s);  // one sound (again from its start if it is playing)
 unsigned plays();    // how many play() calls so far
+Sound last();        // the sound play() was last given (MOVE before any)
 
 } // namespace sfx
 

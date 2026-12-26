@@ -1143,6 +1143,7 @@ void cameraInput() {
     if (!viewerShortcuts() && !ImGui::IsItemActive()) return;
     ImGuiIO& io = ImGui::GetIO();
     bool held = ImGui::IsItemActive(); // the view's own item (draw()'s last)
+    if (held) touchKeepDrag();
     if (held && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         S->cam.yaw = (S->cam.yaw - (int)lrintf(io.MouseDelta.x * 6) + 8192) % 4096;
         S->cam.pitch = std::max(-1000, std::min(1000, S->cam.pitch + (int)lrintf(io.MouseDelta.y * 6)));
@@ -1161,7 +1162,7 @@ void cameraInput() {
     }
     if (ImGui::IsItemHovered()) {
         ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
-        if (io.MouseWheel != 0) {
+        if (io.MouseWheel != 0 && io.MouseSource != ImGuiMouseSource_TouchScreen) {
             S->cam.zoom = std::max(0.1f, std::min(S->cam.zoom * powf(1.15f, io.MouseWheel), 40.0f));
             S->dirty = true;
         }
@@ -1697,6 +1698,10 @@ void modelOptions() {
                 ImGui::BeginChild("##textures", ImVec2(0, 240 * unit())); texturesTab(); ImGui::EndChild();
             }
             S->wantTab = -1;
+        }
+        if (ImGui::Button(tr("Extras controls"))) {
+            ImGui::CloseCurrentPopup();
+            openHelp();
         }
         ImGui::EndPopup();
     }

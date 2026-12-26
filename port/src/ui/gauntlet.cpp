@@ -20,6 +20,7 @@
 extern "C" {
 #include "system/arena.h"
 #include "system/gauntlet.h"
+#include "system/gauntlet_clock.h"
 #include "system/gameplay.h"
 #include "cd/cd.h"
 }
@@ -67,11 +68,14 @@ void scanBosses() {
     G.scanned = true;
 }
 
-std::string timeText(unsigned vblanks) {
-    unsigned s = (unsigned)(vblanks / 59.94 + 0.5);
-    char t[32];
-    snprintf(t, sizeof t, "%u:%02u:%02u", s / 3600, s / 60 % 60, s % 60);
-    return t;
+void timerOption() {
+    bool on = pcGauntletTimerSetting() != 0;
+    if (skin::checkbox(tr("Show the timer"), &on)) {
+        sfx::play(sfx::CHOOSE);
+        pcGauntletSetTimer(on);
+    }
+    hint("The time since this run began, in the corner of the screen, with your best time for the same fights, "
+         "recovery and difficulty beside it.");
 }
 
 // A label, then its choices on one line as the game's menus show them (the
@@ -127,6 +131,7 @@ const char* difficultyText(const char* name) {
 
 // The records of the cleared runs.
 void records() {
+    char time[32];
     PcGauntletRecord list[6];
     int r = pcGauntletRecords(list, 6);
     if (r > 0) {
@@ -136,22 +141,23 @@ void records() {
             char line[256];
             snprintf(line, sizeof line, tr("%s: %d fights in %s, %d retries, recovery %s, %s (%s)"),
                      label(list[i].gauntlet), list[i].fights,
-                     timeText(list[i].vblanks).c_str(), list[i].retries, recoveryText(list[i].recovery),
+                     gauntletTimeText(list[i].vblanks, time, sizeof time), list[i].retries, recoveryText(list[i].recovery),
                      difficultyText(list[i].difficulty), list[i].when);
             ImGui::Bullet();
             textLines(line);
         }
     }
     // The fastest clear of each gauntlet, recovery, difficulty and number of fights (gauntlet.c).
-    PcGauntletRecord best[6];
-    int b = pcGauntletBestTimes(best, 6);
+    PcGauntletRecord best[32];
+    int b = pcGauntletBestTimes(best, 32);
     if (b > 0) {
         ImGui::Dummy(ImVec2(0, 4 * skin::unit()));
         ImGui::TextUnformatted(tr("Best times"));
         for (int i = 0; i < b; i++) {
             char line[256];
-            snprintf(line, sizeof line, tr("%s: %d fights in %s, recovery %s, %s"), label(best[i].gauntlet),
-                     best[i].fights, timeText(best[i].vblanks).c_str(), recoveryText(best[i].recovery),
+            snprintf(line, sizeof line, tr("%s: %d fights in %s, %d retries, recovery %s, %s"),
+                     label(best[i].gauntlet), best[i].fights,
+                     gauntletTimeText(best[i].vblanks, time, sizeof time), best[i].retries, recoveryText(best[i].recovery),
                      difficultyText(best[i].difficulty));
             ImGui::Bullet();
             textLines(line);
@@ -192,6 +198,7 @@ void gauntletSection(void (*resumeGame)()) {
         ImGui::Text(tr("%s: fight %d of %d"), label(pcGauntletName()), current + 1, count);
         textLines(pcGauntletFightName(current));
         ImGui::Text(tr("Retries: %d"), retries);
+        timerOption();
         if (quitting) {
             hint("The run ends after this fight; the game is then put back as it was before it.");
         } else if (ImGui::Button(tr("Quit after this fight"))) {
@@ -238,6 +245,7 @@ void gauntletSection(void (*resumeGame)()) {
         int showPicked = pick(N_("COM turns"), "##gauntlet_com_show", turns, 2, show);
         if (showPicked != show) pcArenaSetComShow(showPicked);
     }
+    timerOption();
     const char* why = nullptr;
     bool available = pcGauntletLaunchAvailable(&why) != 0;
     ImGui::BeginDisabled(!available || fights <= 0);

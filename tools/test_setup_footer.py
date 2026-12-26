@@ -67,6 +67,10 @@ static const char enterId[] = @ENTER_ID@, escId[] = @ESC_ID@;
 // With wordKey, Circle's key is Left Shift, words SDL names in English: its
 // name in the sense "key" (fr.po's, @WORD_TEXT@), as buttonKeyName looks it up.
 static bool wordKey;
+// With azerty, Circle is bound to physical Z (labeled W on AZERTY) and Cross
+// to physical Q (labeled A on AZERTY); with nonAsciiKey, Circle is bound to a
+// key whose layout name is non-ASCII UTF-8 (falls back to SDL_GetScancodeName).
+static bool azerty, nonAsciiKey;
 // With boundMoves the pad has the four directions, with fr.po's names; with
 // overlongMove, Up's is OVERLONG, letters of two bytes.
 static bool boundMoves, overlongMove;
@@ -85,6 +89,7 @@ void play(Sound) {}
 }
 namespace skin {
 bool native() { return nativeSkin; }
+float fontScale() { return 1.0f; }
 const char* actionGlyph(const char* button) {
     if (!strcmp(button, "circle")) return "glyph-circle";
     if (!strcmp(button, "cross")) return "glyph-cross";
@@ -143,12 +148,29 @@ const char* padButtonName(int button) {
 }
 SDL_Scancode padKey(int button, int slot) {
     if (slot != 0) return SDL_SCANCODE_UNKNOWN;
-    if (button == 1) return wordKey ? SDL_SCANCODE_LSHIFT : SDL_SCANCODE_C;
-    if (button == 2) return SDL_SCANCODE_V;
+    if (button == 1) return wordKey ? SDL_SCANCODE_LSHIFT : nonAsciiKey ? SDL_SCANCODE_2 : azerty ? SDL_SCANCODE_Z : SDL_SCANCODE_C;
+    if (button == 2) return azerty ? SDL_SCANCODE_Q : SDL_SCANCODE_V;
     return ownKey ? SDL_SCANCODE_RETURN : boundKey ? SDL_SCANCODE_X : SDL_SCANCODE_UNKNOWN;
+}
+SDL_Keycode SDLCALL SDL_GetKeyFromScancode(SDL_Scancode scancode, SDL_Keymod, bool) {
+    if (nonAsciiKey && scancode == SDL_SCANCODE_2) return 0x00E9u; // 'é'
+    if (azerty) {
+        if (scancode == SDL_SCANCODE_Z) return SDLK_W;
+        if (scancode == SDL_SCANCODE_Q) return SDLK_A;
+    }
+    return SDLK_UNKNOWN;
+}
+const char* SDLCALL SDL_GetKeyName(SDL_Keycode key) {
+    if (key == 0x00E9u) return "é";
+    if (key == SDLK_W) return "W";
+    if (key == SDLK_A) return "A";
+    return "";
 }
 const char* SDLCALL SDL_GetScancodeName(SDL_Scancode key) {
     if (key == SDL_SCANCODE_LSHIFT) return "Left Shift";
+    if (key == SDL_SCANCODE_Z) return "Z";
+    if (key == SDL_SCANCODE_Q) return "Q";
+    if (key == SDL_SCANCODE_2) return "2";
     return key == SDL_SCANCODE_X ? "X" : key == SDL_SCANCODE_C ? "C" : key == SDL_SCANCODE_V ? "V" : "";
 }
 SDL_JoystickID* SDLCALL SDL_GetGamepads(int* count) { *count = 0; return nullptr; }
@@ -322,6 +344,20 @@ int main() {
     expect("keyboard back without the catalog", labels.back, "Esc");
     expect("keyboard skips pad translation after key lookups", padLookups ? "lookup" : "none", "none");
 
+    // Non-US keyboard layout (AZERTY): physical Z -> W, physical Q -> A;
+    // multi-byte non-ASCII key names fall back to the scancode name.
+    boundMenuKeys = true;
+    azerty = true;
+    labels = legend();
+    expect("AZERTY keyboard choose (Z -> W)", labels.choose, "W/Enter");
+    expect("AZERTY keyboard back (Q -> A)", labels.back, "A/Esc");
+    nonAsciiKey = true;
+    labels = legend();
+    expect("non-ASCII layout key falls back to scancode name", labels.choose, "2/Enter");
+    nonAsciiKey = false;
+    azerty = false;
+    boundMenuKeys = false;
+
     st.wizard = true;
     st.section = 1; // Game setup
     st.closing = false;
@@ -378,6 +414,7 @@ static int padLookups;
 
 namespace skin {
 bool native() { return nativeSkin; }
+float fontScale() { return 1.0f; }
 const char* actionGlyph(const char* button) { return !strcmp(button, "cross") ? "glyph-cross" : "glyph-other"; }
 }
 extern "C" {

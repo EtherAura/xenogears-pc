@@ -50,6 +50,8 @@ static int checks;
 int cpuTimingOn; /* (hw.c's weak data reference: PE links need a definition) */
 int16_t musicStatusFlag;
 void etcVBlank(void) {}
+int pcPhotoDrawing(void) { return 0; }
+int photoActive(void) { return 0; }
 void padInit(void) {}
 void padVBlank(void) {
     if (fakeNs) {

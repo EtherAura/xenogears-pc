@@ -150,6 +150,7 @@ static GpuOverlayDevice overlayDevice(void) {
 /* port/src/system/battlespeed.c: this vblank's picture is withheld (a game
  * frame between two shown ones at 2x/4x battle speed; weak: GPU tests). */
 extern int battleSpeedHidden(void) __attribute__((weak));
+extern int pcGauntletClock(unsigned* vblanks, unsigned* best) __attribute__((weak));
 extern int pcArenaBattleIntroHidden(void) __attribute__((weak));
 
 /* Optional presentation diagnostics. Queue acceptance alone does not
@@ -2264,9 +2265,9 @@ static void presentPicture(const GpuDisplay* d, uint32_t vblank, int menu, const
     /* The compositor already holds this exact built-in picture. No image
      * write, layout/note change, interpolation or overlay needs a new one.
      * Animated shader presets and menus retain every presentation call, and
-     * so does a notice in the game's window (present.c: it opens and closes). */
+     * so do an opening or closing notice and the gauntlet's ticking clock. */
     int cacheable = !menu && !kind && !interpolated && !d->rgb24 && !shaderChainUse(d->rgb24) &&
-        !overlayOpen() && !presentNoticeActive();
+        !overlayOpen() && !presentNoticeActive() && !(pcGauntletClock != NULL && pcGauntletClock(NULL, NULL));
     PresentConstants heldPc; uint32_t heldBits[OSD_WORDS]; int heldWords=0, heldW=0, heldH=0;
     if (cacheable && vk.window) {
         SDL_GetWindowSizeInPixels(vk.window,&heldW,&heldH);

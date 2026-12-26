@@ -61,6 +61,20 @@ static int walkMark(void) {
     }
     return failures;
 }
+/* The scene's depth goes half way, with the mark both frames carry. Where one has another mark, or none, the depth stays
+ * the earlier frame's. walkMark's frames, left as they were. */
+static int depthMarks(void) {
+    static const float marks[] = {1, SCENE_Z_LIT, SCENE_Z_WET};
+    for (int i = 0; i < 9; i++) {
+        float from = marks[i / 3], to = marks[i % 3];
+        for (int k = 0; k < 3; k++) { a.vertices[k].z = 1000 * from; b.vertices[k].z = 3000 * to; }
+        CHECK(interpFrameVertices(&a, &b, 0.5, output, 12) == 3);
+        for (int k = 0; k < 3; k++)
+            EXPECTF(output[k].z == (from == to ? 2000 : 1000) * from, "marks %d: vertex %d at %g", i, k, (double)output[k].z);
+    }
+    for (int k = 0; k < 3; k++) a.vertices[k].z = b.vertices[k].z = 0;
+    return failures;
+}
 static int diagnostics(void) {
     uint8_t rgba[1003*4];
     uint8_t everyWord[65537*4];
@@ -109,6 +123,7 @@ static int diagnostics(void) {
     b.vertices[0].w = 0; CHECK(!strcmp(interpFramesMismatch(&a, &b), "invalid-projection")); b.vertices[0].w = 1;
     b.vertices[0].u++; CHECK(!strcmp(interpDrawMismatch(&a, &b, 0), "draw-attributes")); b.vertices[0].u--;
     CHECK(!walkMark());
+    CHECK(!depthMarks());
     /* Depth-cued terrain: a palette step (material, the texture word's top
      * half) keeps the face moving; its texture page or UVs still hold it. */
     a.draws[0].kind = b.draws[0].kind = PC_INTERP_TERRAIN;

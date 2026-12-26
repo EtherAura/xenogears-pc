@@ -57,6 +57,7 @@
 #include "imgui_internal.h"
 #include "picker.h"
 #include "shell.h"
+#include "ui/hotkey.h"
 #include "ui/sfx.h"
 #include "ui/menu.h"
 #include "ui/l10n.h"
@@ -82,12 +83,14 @@ extern "C" {
 #include "files.h"
 #include "gpu/gpu.h"
 #include "gpu/secondwindow.h"
+#include "system/secondscreen.h"
 #include "preview.h"
 #include "audiotap.h"
 #include "sandbox.h"
 #include "system/hw.h"
 #include "system/pad.h"
 #include "system/settings.h"
+#include "system/touch.h"
 #include "ui/ui.h"
 void quitNow(void); // port/src/system/quit.c
 }
@@ -131,7 +134,8 @@ enum class HomeGroup { Battle, Minigames, Media, Reference, Tools };
 HomeGroup homeGroup(const HomeEntry& entry) {
     if (!strcmp(entry.id, "minigames")) return HomeGroup::Minigames;
     if (entry.viewer && entry.viewer->gameOnly) return HomeGroup::Battle;
-    if (!strcmp(entry.id, "visuals") || !strcmp(entry.id, "jukebox")) return HomeGroup::Media;
+    if (!strcmp(entry.id, "visuals") || !strcmp(entry.id, "jukebox") || !strcmp(entry.id, "gallery"))
+        return HomeGroup::Media;
     if (!strcmp(entry.id, "browser") || !strcmp(entry.id, "scripts") || !strcmp(entry.id, "exports"))
         return HomeGroup::Tools;
     return HomeGroup::Reference;
@@ -184,7 +188,8 @@ struct State {
     ImGuiContext* ctx;
     ImGuiContext* menuCtx; // current when the extras opened (the menu's), restored after
     VkFormat pipelineFormat;
-    int unit;
+    float unit = 0.0f;
+    int fontScale = 0;
     float pixelsPerUnit;
     float menuUnit;
     float scriptStickX = 0, scriptStickY = 0;
@@ -234,6 +239,16 @@ struct State {
     std::vector<std::pair<std::string, int>> looks;
     bool lookNow = false, lookLast = false, lookToggle = false;
     unsigned lookWanted = 0; // what the open viewer's look covers (viewer.h LOOK_* / XG_REPLACE_*)
+    bool helpRequested = false;
+    bool mouseAsk = false, mouseAskOpen = false;
+    ImDrawList* touchPadList = nullptr;
+    struct {
+        SDL_WindowID window;
+        SDL_FingerID finger;
+        bool awaitingFinger;
+        bool scrollbar;
+    } touch = {};
+    ImGuiID touchDragId = 0, touchScrollbarId = 0;
 };
 
 State st;
@@ -275,13 +290,15 @@ void checkVk(VkResult r) {
     }
 }
 
-std::vector<HomeEntry> homeEntries() {
+const Viewer* findViewer(const std::string& id);
+
+std::vector<HomeEntry> homeEntries(bool includeGameOnly = st.fromMenu) {
     std::vector<HomeEntry> list;
     for (const Planned& p : planned) {
         list.push_back({p.id, p.name, p.blurb, p.order, nullptr});
     }
     for (const Viewer* v : registry()) {
-        if ((v->gameOnly && !st.fromMenu) || visualTarget({v->id, {}}).viewer != v->id) continue;
+        if ((v->gameOnly && !includeGameOnly) || visualTarget({v->id, {}}).viewer != v->id) continue;
         bool replaced = false;
         for (HomeEntry& e : list) {
             if (strcmp(e.id, v->id) == 0) {
@@ -293,11 +310,31 @@ std::vector<HomeEntry> homeEntries() {
             list.push_back({v->id, v->name, v->blurb, v->order, v});
         }
     }
+    if (const Viewer* visuals = findViewer("visuals")) {
+        list.push_back({"gallery", N_("Movies and pictures"),
+                        N_("Movies, portraits, event pictures and cutscenes"), 75, visuals});
+    }
     std::stable_sort(list.begin(), list.end(), [](const HomeEntry& a, const HomeEntry& b) {
         HomeGroup left = homeGroup(a), right = homeGroup(b);
         return left == right ? a.order < b.order : left < right;
     });
     return list;
+}
+
+const char* searchKeywords(const char* id) {
+    if (!strcmp(id, "gallery")) return "movies, pictures, gallery, cutscenes, portraits, fmv";
+    if (!strcmp(id, "jukebox")) return "music, ost, soundtrack, bgm, audio";
+    if (!strcmp(id, "bestiary")) return "enemies, monsters, drops";
+    if (!strcmp(id, "visuals")) return "sprites, models, animations, attack viewer, map viewer, maps, battle effects";
+    if (!strcmp(id, "minigames")) return "cards, kislev";
+    if (!strcmp(id, "battle-arena")) return "battling, gear arena, online";
+    if (!strcmp(id, "versus-battle")) return "online, pvp";
+    if (!strcmp(id, "boss-gauntlet")) return "bosses, boss rush";
+    if (!strcmp(id, "tables")) return "items, shops, weapons, data";
+    if (!strcmp(id, "browser")) return "files, hex, tim, disc, export";
+    if (!strcmp(id, "scripts")) return "dialogue, events";
+    if (!strcmp(id, "exports")) return "export folder";
+    return nullptr;
 }
 
 // ---- viewers ----------------------------------------------------------------------------------
@@ -397,6 +434,7 @@ bool openViewer(const char* id) {
             navigationHost.open(target.viewer);
             st.navigation.root(target.viewer);
             for (const auto& command : target.commands) navigationHost.command(command);
+            if (strcmp(id, "gallery") == 0) visualSetDirect(true);
             return true;
         }
     }
@@ -748,6 +786,7 @@ void runScript() {
 struct NavButton {
     const char* button; // pad.h's name
     ImGuiKey key;
+    SDL_Scancode except = SDL_SCANCODE_UNKNOWN;
 };
 #define BUTTON_CHOOSE padConfirmButton()
 #define BUTTON_BACK padCancelButton()
@@ -756,6 +795,7 @@ const NavButton navButtons[] = {
     {"right", ImGuiKey_GamepadDpadRight}, {"confirm", ImGuiKey_GamepadFaceDown}, {"cancel", ImGuiKey_GamepadFaceRight},
     {"l1", ImGuiKey_GamepadL1},           {"r1", ImGuiKey_GamepadR1},               {"l2", ImGuiKey_GamepadL2},
     {"r2", ImGuiKey_GamepadR2},           {"start", ImGuiKey_GamepadStart},
+    {"select", ImGuiKey_GamepadBack, SDL_SCANCODE_RSHIFT},
     {"square", ImGuiKey_GamepadFaceLeft}, {"triangle", ImGuiKey_GamepadFaceUp}, {"r3", ImGuiKey_GamepadR3},
 };
 #define NAV_BUTTONS (int)IM_COUNTOF(navButtons)
@@ -787,13 +827,16 @@ bool keyboardOwn(SDL_Scancode k) {
     }
 }
 
-bool buttonHeld(int b, bool typing, const PadMenuInput& input) {
+bool buttonHeld(int b, bool typing, const PadMenuInput& input, SDL_Scancode except = SDL_SCANCODE_UNKNOWN) {
     if (b < 0) {
         return false;
     }
+    if (touchButtonHeld(padButtonName(b))) {
+        return true;
+    }
     for (int slot = 0; slot < PAD_KEYS && !typing; slot++) {
         SDL_Scancode k = ::padKey(b, slot);
-        if (k != SDL_SCANCODE_UNKNOWN && !keyboardOwn(k) && keyHeld[k]) {
+        if (k != except && k != SDL_SCANCODE_UNKNOWN && !keyboardOwn(k) && keyHeld[k]) {
             return true;
         }
     }
@@ -807,18 +850,86 @@ void feedButtons(bool quiet) {
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
     bool typing = io.WantTextInput;
     const PadMenuInput input = padMenuInput(false);
+    float tx = 0.0f, ty = 0.0f;
+    int recentre = 0;
+    if (!st.scriptStick) touchCamera(&tx, &ty, &recentre);
     for (int i = 0; i < NAV_BUTTONS; i++) {
-        bool down = buttonHeld(padButtonIndex(navButtons[i].button), typing, input);
+        bool down = buttonHeld(padButtonIndex(navButtons[i].button), typing, input, navButtons[i].except);
+        if (navButtons[i].key == ImGuiKey_GamepadR3 && recentre != 0) down = true;
         menu::feedNavButton(io, navButtons[i].key, down, navDown[i], quiet, false);
     }
     float sx = input.rightX, sy = input.rightY;
-    if (st.scriptStick) { sx = st.scriptStickX; sy = st.scriptStickY; }
+    if (st.scriptStick) {
+        sx = st.scriptStickX;
+        sy = st.scriptStickY;
+    } else if (tx * tx + ty * ty > sx * sx + sy * sy) {
+        sx = tx;
+        sy = ty;
+    }
     sx = fabsf(sx) < 0.25f ? 0.0f : sx;
     sy = fabsf(sy) < 0.25f ? 0.0f : sy;
     io.AddKeyAnalogEvent(ImGuiKey_GamepadRStickLeft, sx < 0, sx < 0 ? -sx : 0.0f);
     io.AddKeyAnalogEvent(ImGuiKey_GamepadRStickRight, sx > 0, sx > 0 ? sx : 0.0f);
     io.AddKeyAnalogEvent(ImGuiKey_GamepadRStickUp, sy < 0, sy < 0 ? -sy : 0.0f);
     io.AddKeyAnalogEvent(ImGuiKey_GamepadRStickDown, sy > 0, sy > 0 ? sy : 0.0f);
+}
+
+// ---- touch scrolling ----------------------------------------------------------------------------
+
+bool touchKeepsDrag() {
+    ImGuiContext* g = GImGui;
+    if (g == nullptr || g->ActiveId == 0) return false;
+    if (g->ActiveId == st.touchDragId || g->ActiveId == st.touchScrollbarId) return true;
+    const ImGuiID descId = menu::descScrollActiveId();
+    return descId != 0 && g->ActiveId == descId;
+}
+
+void cancelExtrasTouch() {
+    if (!st.touch.window) return;
+    SDL_Event up{};
+    up.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    up.button.windowID = st.touch.window;
+    up.button.which = SDL_TOUCH_MOUSEID;
+    up.button.button = SDL_BUTTON_LEFT;
+    ImGui_ImplSDL3_ProcessEvent(&up);
+    st.touch = {};
+    ImGuiContext& g = *GImGui;
+    for (int i = g.InputEventsQueue.Size - 1; i >= 0; --i) {
+        ImGuiInputEvent& e = g.InputEventsQueue[i];
+        if (e.Type == ImGuiInputEventType_MouseButton && e.MouseButton.MouseSource == ImGuiMouseSource_TouchScreen &&
+            e.MouseButton.Button == ImGuiMouseButton_Left && e.MouseButton.Down) {
+            g.InputEventsQueue.erase(&e);
+            return;
+        }
+    }
+    if (g.ActiveIdSource == ImGuiInputSource_Mouse && g.IO.MouseDown[ImGuiMouseButton_Left]) ImGui::ClearActiveID();
+}
+
+bool stripQueuedTouchWheel() {
+    auto& queue = GImGui->InputEventsQueue;
+    for (int i = 0; i < queue.Size;) {
+        ImGuiInputEvent& e = queue[i];
+        if (e.Type == ImGuiInputEventType_MouseButton && e.MouseButton.Button == ImGuiMouseButton_Left) return false;
+        if (e.Type == ImGuiInputEventType_MouseWheel && e.MouseWheel.MouseSource == ImGuiMouseSource_TouchScreen)
+            queue.erase(&e);
+        else
+            ++i;
+    }
+    return true;
+}
+
+void captureScrollbarTouch() {
+    if (!ImGui::IsItemActivated() || ImGui::GetIO().MouseSource != ImGuiMouseSource_TouchScreen) return;
+    if (stripQueuedTouchWheel()) st.touch.scrollbar = true;
+}
+
+void cancelScrollClick() {
+    ImGuiContext& g = *GImGui;
+    if (g.IO.MouseSource != ImGuiMouseSource_TouchScreen || g.IO.MouseWheel == 0 ||
+        g.ActiveIdMouseButton != ImGuiMouseButton_Left || !g.ActiveIdWindow) return;
+    const ImVec2 drag = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
+    if (fabsf(drag.y) >= g.IO.MouseDragThreshold && fabsf(drag.y) > fabsf(drag.x) && !touchKeepsDrag())
+        ImGui::ClearActiveID();
 }
 
 void releaseButtons() {
@@ -853,11 +964,26 @@ extern "C" int diagnosticsReplacementsKey(int scancode, int mod) __attribute__((
 namespace extras {
 namespace {
 
+bool popupOpen();
+bool canAskMouse() {
+    return st.fromMenu && !st.leaving && !st.mouseAsk && !st.mouseAskOpen && !pickerOpen() && !popupOpen() &&
+           !st.mouseEnabled && settingsGet("menu_mouse") == nullptr;
+}
+
 void pump() {
     SDL_Event e;
     while (padPollEvent(&e)) { // (opened from the menu, this runs on the game's stack: pad.h)
+#ifndef __ANDROID__
         if (secondWindowEvent(&e)) continue;
+#endif
         if (padDeviceEvent(&e)) continue;
+        touchInputSeen(&e);
+        menu::noteInput(&e, st.mouseEnabled || st.mouseAskOpen);
+        if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND || e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+            cancelExtrasTouch();
+            touchCancelAll();
+        }
+        if (touchMenuEvent(&e)) continue;
         switch (e.type) {
         case SDL_EVENT_LOCALE_CHANGED:
             l10nLocaleChanged();
@@ -899,7 +1025,7 @@ void pump() {
             ImGui_ImplSDL3_ProcessEvent(&e);
             break;
         case SDL_EVENT_MOUSE_MOTION: {
-            if (!st.mouseEnabled && !uiPointer::emulated(e.motion.which)) break;
+            if (!st.mouseEnabled && !st.mouseAsk && !st.mouseAskOpen && !uiPointer::emulated(e.motion.which)) break;
             SDL_Event m = e; // into window pixels, as ImGui works
             m.motion.x *= st.pixelsPerUnit;
             m.motion.y *= st.pixelsPerUnit;
@@ -907,11 +1033,52 @@ void pump() {
             break;
         }
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            if (e.button.which == SDL_TOUCH_MOUSEID && e.button.button == SDL_BUTTON_LEFT)
+                st.touch = {e.button.windowID, 0, true, false};
+            if (!uiPointer::emulated(e.button.which) && canAskMouse()) {
+                st.mouseAsk = true;
+                ImGui::GetIO().AddMousePosEvent(e.button.x * st.pixelsPerUnit, e.button.y * st.pixelsPerUnit);
+                break;
+            }
+            if (st.mouseEnabled || st.mouseAskOpen || uiPointer::emulated(e.button.which))
+                ImGui_ImplSDL3_ProcessEvent(&e);
+            break;
         case SDL_EVENT_MOUSE_BUTTON_UP:
-            if (st.mouseEnabled || uiPointer::emulated(e.button.which)) ImGui_ImplSDL3_ProcessEvent(&e);
+            if (st.mouseEnabled || st.mouseAskOpen || uiPointer::emulated(e.button.which))
+                ImGui_ImplSDL3_ProcessEvent(&e);
             break;
         case SDL_EVENT_MOUSE_WHEEL:
-            if (st.mouseEnabled || uiPointer::emulated(e.wheel.which)) ImGui_ImplSDL3_ProcessEvent(&e);
+            if (!uiPointer::emulated(e.wheel.which) && (e.wheel.x != 0.0f || e.wheel.y != 0.0f) && canAskMouse()) {
+                st.mouseAsk = true;
+                ImGui::GetIO().AddMousePosEvent(e.wheel.mouse_x * st.pixelsPerUnit, e.wheel.mouse_y * st.pixelsPerUnit);
+                break;
+            }
+            if (st.mouseEnabled || st.mouseAskOpen || uiPointer::emulated(e.wheel.which))
+                ImGui_ImplSDL3_ProcessEvent(&e);
+            break;
+        case SDL_EVENT_FINGER_DOWN:
+            if (st.touch.awaitingFinger) {
+                st.touch.finger = e.tfinger.fingerID;
+                st.touch.awaitingFinger = false;
+            }
+            break;
+        case SDL_EVENT_FINGER_MOTION: {
+            if ((st.touch.scrollbar && e.tfinger.fingerID == st.touch.finger) || touchKeepsDrag()) break;
+            int w = 0, h = 0;
+            SDL_Window* win = SDL_GetWindowFromID(e.tfinger.windowID);
+            if (win != nullptr && SDL_GetWindowSizeInPixels(win, &w, &h) && h > 0) {
+                ImGuiIO& io = ImGui::GetIO();
+                io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
+                io.AddMouseWheelEvent(0, e.tfinger.dy * h / (40.0f * unit()));
+            }
+            break;
+        }
+        case SDL_EVENT_FINGER_UP:
+        case SDL_EVENT_FINGER_CANCELED:
+            if (e.tfinger.fingerID == st.touch.finger) {
+                if (e.type == SDL_EVENT_FINGER_CANCELED) cancelExtrasTouch();
+                else st.touch = {};
+            }
             break;
         case SDL_EVENT_GAMEPAD_ADDED:
         case SDL_EVENT_GAMEPAD_REMOVED:
@@ -932,21 +1099,25 @@ void pump() {
             break;
         }
     }
+#ifndef __ANDROID__
+    if (st.fromMenu) secondScreenAfterEvents();
+#endif
 }
 
 // ---- look ---------------------------------------------------------------------------------------
 
-// Whole window pixels per game pixel, as the settings menu has them (its
-// text size setting, skin.h unitFor).
+// Window pixels per game pixel, following Menu size and Font size (skin.h menuUnitFor).
 void updateScale() {
     int pw = 0, ph = 0, lw = 0, lh = 0;
     SDL_GetWindowSizeInPixels(presentWindow(), &pw, &ph);
     SDL_GetWindowSize(presentWindow(), &lw, &lh);
     st.pixelsPerUnit = lw > 0 ? (float)pw / (float)lw : 1.0f;
-    int s = skin::unitFor(pw, ph);
-    if (s != st.unit || skin::unit() != (float)s) {
+    float s = skin::menuUnitFor(pw, ph);
+    int fs = skin::fontScalePercent();
+    if (s != st.unit || skin::unit() != s || fs != st.fontScale) {
         st.unit = s;
-        skin::setUnit((float)s);
+        st.fontScale = fs;
+        skin::setUnit(s);
     }
     // Native lists show their cursor, not a coloured row or focus rectangle.
     ImGuiStyle& style = ImGui::GetStyle();
@@ -1185,6 +1356,11 @@ void drawHome(const Area& area) {
     }
 }
 
+void changeExportDir(const char* path) {
+    if (setExportDir(path)) status("Exports go to %s", exportDir());
+    else error("Cannot save this folder name.");
+}
+
 void drawExports(const Area& area) {
     static menu::OptionHelp help;
     drawOptions(area, "##exports", help, [] {
@@ -1195,10 +1371,7 @@ void drawExports(const Area& area) {
         }
         menu::hint("Exports go to %s", exportDir());
         menu::opt::row(N_("Default"));
-        if (ImGui::Button(tr("Reset"))) {
-            setExportDir("");
-            status("Exports go to %s", exportDir());
-        }
+        if (ImGui::Button(tr("Reset"))) changeExportDir("");
         menu::opt::row(N_("Open folder"));
         if (ImGui::Button(tr("Open")) && !openExportDir()) {
             error("Cannot open %s", exportDir());
@@ -1207,10 +1380,7 @@ void drawExports(const Area& area) {
         menu::opt::endPage();
     });
     std::string folder;
-    if (picker("export", &folder)) {
-        setExportDir(folder.c_str());
-        status("Exports go to %s", exportDir());
-    }
+    if (picker("export", &folder)) changeExportDir(folder.c_str());
 }
 
 const Viewer exportsViewer = {
@@ -1222,7 +1392,7 @@ XG_EXTRAS_VIEWER(exportsViewer);
 bool assetBrowser();
 
 void drawFooter(ImVec2 min, ImVec2 max) {
-    float u = (float)st.unit;
+    float u = unit();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float x = min.x + 4 * u, y = min.y + 2 * u;
     struct Clip { ImDrawList* d; Clip(ImDrawList* d, ImVec2 a, ImVec2 b): d(d) { d->PushClipRect(a,b,true); } ~Clip() { d->PopClipRect(); } } clip(dl,min,max);
@@ -1234,48 +1404,102 @@ void drawFooter(ImVec2 min, ImVec2 max) {
         ImGui::PopStyleColor();
         return;
     }
-    // The game's pad pictures keep the footer readable at its 320-pixel size.
-    auto action = [&](const char* button, const char* label, bool clickable = false) {
-        float left = x;
-        const char* glyph = skin::native() ? skin::actionGlyph(button) : padActionLabel(button);
-        if (!glyph) glyph=button;
-        else if (!skin::native()) glyph = trc("pad", glyph); // pad.c's label in the menu's language
-        dl->AddText(ImVec2(x,y),ImGui::GetColorU32(ImGuiCol_Text),glyph);
-        x += ImGui::CalcTextSize(glyph).x + 4*u;
+    // Keyboard- or gamepad-aware footer (menu::menuUsesPad / menu::menuButtonLegend).
+    const bool usePad = menu::menuUsesPad();
+    auto keyText = [](const char* b) -> const char* {
+        const char* s = menu::menuButtonLegend(b);
+        return s != nullptr ? s : "";
+    };
+    auto joinKeys = [](const char* a, const char* b) -> std::string {
+        const bool hasA = a != nullptr && a[0] != '\0';
+        const bool hasB = b != nullptr && b[0] != '\0';
+        if (hasA && hasB) return std::string(a) + "/" + b;
+        return hasA ? a : hasB ? b : "";
+    };
+    std::string helpText;
+    if (!usePad) {
+        helpText = std::string("H") + tr(": help");
+    } else if (!visualUsesTriangle()) {
+        const char* tri = keyText("triangle");
+        helpText = tri[0] != '\0' ? std::string(tri) + tr(": help") : tr("Help");
+    } else {
+        helpText = tr("Help");
+    }
+    const float helpW = ImGui::CalcTextSize(helpText.c_str()).x;
+    const float helpX = max.x - helpW - 4 * u;
+    const float leftLimit = fmaxf(min.x, helpX - 8 * u);
+    dl->AddText(ImVec2(helpX, y), ImGui::GetColorU32(ImGuiCol_Text), helpText.c_str());
+    if (viewerShortcuts() && ImRect(ImVec2(helpX - 2 * u, min.y), ImVec2(max.x, max.y)).Contains(ImGui::GetIO().MousePos) &&
+        ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        sound(2);
+        st.helpRequested = true;
+    }
+    dl->PushClipRect(min, ImVec2(leftLimit, max.y), true);
+    auto action = [&](const std::string& key, const char* label, bool enabled, auto onClick) {
+        const float left = x;
+        if (!key.empty()) {
+            dl->AddText(ImVec2(x, y), ImGui::GetColorU32(ImGuiCol_Text), key.c_str());
+            x += ImGui::CalcTextSize(key.c_str()).x + 4 * u;
+        }
         label = tr(label);
         dl->AddText(ImVec2(x, y), ImGui::GetColorU32(ImGuiCol_Text), label);
-        ImRect hit(ImVec2(left - 2 * u, min.y), ImVec2(x + ImGui::CalcTextSize(label).x + 2 * u, max.y));
-        if (clickable && st.escapeFree && !pickerOpen() && !popupOpen() && hit.Contains(ImGui::GetIO().MousePos) &&
+        const float right = x + ImGui::CalcTextSize(label).x;
+        ImRect hit(ImVec2(left - 2 * u, min.y), ImVec2(fminf(right + 2 * u, leftLimit), max.y));
+        if (enabled && hit.Max.x > hit.Min.x && hit.Contains(ImGui::GetIO().MousePos) &&
             ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-            sound(3);
-            viewerBack();
+            onClick();
         }
-        x += ImGui::CalcTextSize(label).x + 12 * u;
+        x = right + 12 * u;
     };
+    const std::string confirmKey =
+        usePad ? keyText("confirm") : joinKeys(keyText("confirm"), tr(NC_("key", "Enter")));
+    const std::string cancelKey =
+        usePad ? keyText("cancel") : joinKeys(keyText("cancel"), tr(NC_("key", "Esc")));
     // A focused view (viewer.h): Back returns to its list; in a list,
     // confirm opens the asset there.
-    if (!focusShown()) action(padConfirmButton(), assetBrowser() ? NC_("action", "View") : N_("Choose"));
-    action(padCancelButton(), focusShown() ? N_("List") : N_("Back"), st.viewer == nullptr);
+    if (!focusShown()) {
+        if (assetBrowser()) {
+            action(confirmKey, NC_("action", "View"), viewerShortcuts(),
+                   [&] { viewerCommand(st.viewer, "focus", ""); });
+        } else {
+            action(confirmKey, N_("Choose"), false, [] {});
+        }
+    }
+    action(cancelKey, focusShown() ? N_("List") : N_("Back"),
+           st.escapeFree && !pickerOpen() && !popupOpen(), [&] {
+               sound(3);
+               viewerBack();
+           });
     if (st.viewer && !strcmp(st.viewer->id, "visuals") && *visualFamily()) {
         const char* family = visualFamily();
         if (!strcmp(family, "maps")) {
-            dl->AddText(ImVec2(x, y), ImGui::GetColorU32(ImGuiCol_Text), tr("RS camera"));
-            x += 84 * u;
-        } else action("square", N_("Play"));
+            if (usePad) {
+                action("", N_("RS camera"), false, [] {});
+            } else {
+                action("WASD", N_("Camera"), false, [] {});
+            }
+        } else {
+            const std::string playKey = usePad ? keyText("square") : tr(NC_("key", "Space"));
+            action(playKey, N_("Play"), viewerShortcuts(), [&] { viewerCommand(st.viewer, "toggle", ""); });
+        }
         // The pages with tabs above their list (visuals.cpp's L1/R1).
         if (!strcmp(family, "gallery") || !strcmp(family, "maps") || !strcmp(family, "battlefx")) {
-            const char* l1 = skin::native() ? skin::actionGlyph("l1") : padActionLabel("l1");
-            if (l1 == nullptr) l1 = "l1";
-            else if (!skin::native()) l1 = trc("pad", l1); // as action() does
-            dl->AddText(ImVec2(x, y), ImGui::GetColorU32(ImGuiCol_Text), l1);
-            x += ImGui::CalcTextSize(l1).x + 2 * u;
-            action("r1", N_("Tab"));
+            const std::string tabKey = joinKeys(keyText("l1"), keyText("r1"));
+            action(tabKey, N_("Tab"), viewerShortcuts(), [&] { viewerCommand(st.viewer, "page", "1"); });
         }
     }
-    if (lookOffered()) action("select", look(st.lookWanted) == LOOK_STOCK ? N_("Enhanced") : N_("Stock"));
-    const char* help = tr("H help");
-    float helpX = max.x - ImGui::CalcTextSize(help).x - 4 * u;
-    if (helpX >= x) dl->AddText(ImVec2(helpX, y), ImGui::GetColorU32(ImGuiCol_Text), help);
+    if (lookOffered()) {
+        std::string lookKey;
+        if (usePad) {
+            lookKey = keyText("select");
+        } else {
+            menu::Hotkey h = menu::parseHotkey(settingsGet("replacements_ab_key"), "F12");
+            if (h.key != SDL_SCANCODE_UNKNOWN) lookKey = menu::hotkeyLabel(h).text;
+        }
+        action(lookKey, look(st.lookWanted) == LOOK_STOCK ? N_("Enhanced") : N_("Stock"),
+               viewerShortcuts(), [&] { lookStep(); });
+    }
+    dl->PopClipRect();
 
 }
 
@@ -1347,6 +1571,7 @@ void drawViewerHeader(ImVec2 headMin, ImVec2 headMax, float u) {
     bool visual = !strcmp(st.viewer->id, "visuals");
     const char* title = tr(visual ? visualTitle() : st.viewer->name);
     float buttonX = headMax.x - 4 * u;
+    const float btnH = std::max(15.0f * u, ImGui::GetTextLineHeight() + 2 * u);
     // The header's buttons are never where the cursor starts on a new screen
     // (resetViewerNav): that is the viewer's first item, else these.
     ImGui::PushItemFlag(ImGuiItemFlags_NoNavDefaultFocus, true);
@@ -1355,25 +1580,25 @@ void drawViewerHeader(ImVec2 headMin, ImVec2 headMax, float u) {
             float width = ImGui::CalcTextSize(tr("Options")).x + 8 * u;
             buttonX -= width;
             ImGui::SetCursorScreenPos(ImVec2(buttonX, headMin.y + u));
-            if (ImGui::Button(tr("Options"), ImVec2(width, 15 * u))) viewerCommand(st.viewer, "options", "");
+            if (ImGui::Button(tr("Options"), ImVec2(width, btnH))) viewerCommand(st.viewer, "options", "");
         }
         float width = ImGui::CalcTextSize(tr("Library")).x + 8 * u;
         buttonX -= width + 8 * u;
         ImGui::SetCursorScreenPos(ImVec2(buttonX, headMin.y + u));
-        if (ImGui::Button(tr("Library"), ImVec2(width, 15 * u))) { sound(3); viewerCommand(st.viewer, "index", ""); }
+        if (ImGui::Button(tr("Library"), ImVec2(width, btnH))) { sound(3); viewerCommand(st.viewer, "index", ""); }
     }
     if (findViewer(st.navigation.source())) {
         std::string label = tr("Return");
         float width = ImGui::CalcTextSize(label.c_str()).x + 12 * u;
         buttonX -= width;
         ImGui::SetCursorScreenPos(ImVec2(buttonX, headMin.y + u));
-        if (ImGui::Button(label.c_str(), ImVec2(width, 15 * u))) { sound(3); returnToSource(); }
+        if (ImGui::Button(label.c_str(), ImVec2(width, btnH))) { sound(3); returnToSource(); }
     } else if (st.viewer->gameOnly) {
         const char* label = tr("Back");
         float width = ImGui::CalcTextSize(label).x + 12 * u;
         buttonX -= width;
         ImGui::SetCursorScreenPos(ImVec2(buttonX, headMin.y + u));
-        if (ImGui::Button(label, ImVec2(width, 15 * u))) { sound(3); viewerBack(); }
+        if (ImGui::Button(label, ImVec2(width, btnH))) { sound(3); viewerBack(); }
     }
     ImGui::PopItemFlag();
     // The shop's heading is a small label window, independent of its list.
@@ -1389,7 +1614,7 @@ void drawViewerHeader(ImVec2 headMin, ImVec2 headMax, float u) {
 
 void drawShell() {
     ImGuiIO& io = ImGui::GetIO();
-    float u = (float)st.unit;
+    float u = unit();
     bool pad = (io.BackendFlags & ImGuiBackendFlags_HasGamepad) != 0;
 
     // Back: Esc or the cancel button when nothing in the extras takes it;
@@ -1438,10 +1663,12 @@ void drawShell() {
     const int opacity = st.viewer && st.viewer->opaqueBackground ? 255 : 200;
     ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 8, opacity));
 
-    const int edge = 12, bar = 17, gap = 12;
-    int cw = std::min((int)(io.DisplaySize.x / u), 560);
-    int ch = std::min((int)(io.DisplaySize.y / u), 360);
-    ImVec2 o(floorf((io.DisplaySize.x - cw * u) / 2), floorf((io.DisplaySize.y - ch * u) / 2));
+    const float floorY = menu::touchPadFloor();
+    const float edge = 12.0f, gap = 12.0f;
+    const float bar = std::max(17.0f, ceilf(skin::rowHeight() / u) + 1.0f);
+    float cw = std::min(floorf(io.DisplaySize.x / u), 560.0f);
+    float ch = std::min(floorf(floorY / u), 360.0f);
+    ImVec2 o(floorf((io.DisplaySize.x - cw * u) / 2.0f), floorf((floorY - ch * u) / 2.0f));
     ImVec2 headMin = at(o, edge + 8, edge), headMax = at(o, cw - edge, edge + bar);
     ImVec2 footMin = at(o, edge, ch - edge - bar), footMax = at(o, cw - edge, ch - edge);
     ImVec2 areaMin = at(o, edge, st.viewer ? edge + bar + gap : edge);
@@ -1473,19 +1700,31 @@ void drawShell() {
         drawHome({areaMin, areaMax, u});
     }
     moveBetweenPanes();
-    static bool helpRequested = false;
-    if (viewerShortcuts() && ImGui::IsKeyPressed(ImGuiKey_H, false)) helpRequested = true;
-    if (libraryOptions("extras-help", helpRequested, 336, 216)) {
+    if (viewerShortcuts() &&
+        (ImGui::IsKeyPressed(ImGuiKey_H, false) ||
+         (pad && !visualUsesTriangle() && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false)))) {
+        st.helpRequested = true;
+    }
+    bool openHelpNow = st.helpRequested && !popupOpen();
+    if (openHelpNow) st.helpRequested = false;
+    if (libraryOptions("extras-help", openHelpNow, 336, 232)) {
         ImGui::TextUnformatted(tr("Extras controls"));
         ImGui::Spacing();
         wrappedText(tr("Enter / confirm: open the asset full size. Esc / cancel: back to the list, then out. F1: return to the game menu."));
-        wrappedText(tr("Up/Down or L1/R1: character. Left/Right: animation. Square or Space: play/pause. Triangle: one frame. Start: Options."));
+        wrappedText(tr("Up/Down or L1/R1: character. Left/Right: animation. Square or Space: play/pause. Triangle: one frame (or this help elsewhere). Start: Options."));
         wrappedText(tr("Gallery, Map viewer, effects: L1/R1 change the tabs above the list."));
         wrappedText(tr("Select or F12: Stock / Enhanced, the assets as on the disc or with the installed replacement packs (in the viewers that offer it)."));
         wrappedText(tr("Right stick: camera. L2/R2: zoom (arena in the Attack viewer). R3: fit the picture."));
-        wrappedText(tr("Mouse: choose a row, drag to move the picture, wheel to zoom. Drag the red track to scroll a list."));
+        wrappedText(tr("Mouse and touch: tap or click a row or footer action, drag to move a picture or scroll a list, wheel to zoom. Drag the red track to scroll a list."));
         if (ImGui::Button(tr("Close"))) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
+    }
+    int mouseChoice = menu::drawMouseAskPopup(st.mouseAsk, st.mouseAskOpen, pad, false);
+    if (mouseChoice == 1) {
+        st.mouseEnabled = true;
+    } else if (mouseChoice == 0 || mouseChoice == -1) {
+        st.mouseEnabled = false;
+        uiPointer::discardQueuedMouse(st.ctx->InputEventsQueue, 0);
     }
     ImGui::End();
 }
@@ -1504,7 +1743,10 @@ void frame() {
     updateScale();
     viewsBeginFrame();
     ImGui_ImplVulkan_NewFrame();
-    uiPointer::newFrame(st.mouseEnabled, !st.fromMenu || skin::menuPointerVisible(st.mouseEnabled));
+    st.mouseEnabled = !st.fromMenu || skin::menuMouse();
+    const bool mousePrompt = st.mouseAsk || st.mouseAskOpen;
+    const bool mouseOn = st.mouseEnabled || mousePrompt;
+    uiPointer::newFrame(mouseOn, !st.fromMenu || mousePrompt || skin::menuPointerVisible(mouseOn));
     int pw = 0, ph = 0;
     SDL_GetWindowSizeInPixels(presentWindow(), &pw, &ph);
     ImGuiIO& io = ImGui::GetIO();
@@ -1518,6 +1760,7 @@ void frame() {
     }
     feedButtons(st.frames == 0 || !st.open);
     ImGui::NewFrame();
+    cancelScrollClick();
     skin::beginFrame();
     st.focusLast = st.focusNow;
     st.focusNow = false;
@@ -1530,6 +1773,23 @@ void frame() {
     ImGuiWindow* nav = ImGui::GetCurrentContext()->NavWindow;
     skin::endFrame(nav != nullptr && !nav->Active ? nav->ID : 0);
     ImGui::Render();
+    if (touchShown()) {
+        ImDrawData* data = ImGui::GetDrawData();
+        if (data != nullptr) {
+            if (st.touchPadList == nullptr)
+                st.touchPadList = IM_NEW(ImDrawList)(ImGui::GetDrawListSharedData());
+            ImDrawList* pad = st.touchPadList;
+            pad->_ResetForNewFrame();
+            pad->PushTexture(io.Fonts->TexRef);
+            pad->PushClipRect(ImVec2(0, 0), io.DisplaySize, false);
+            menu::touchpadDraw(pad, io.DisplaySize.x, io.DisplaySize.y);
+            pad->PopClipRect();
+            pad->PopTexture();
+            data->AddDrawList(pad);
+            data->TotalVtxCount += pad->VtxBuffer.Size;
+            data->TotalIdxCount += pad->IdxBuffer.Size;
+        }
+    }
     viewsEndFrame();
     saveBookmark();
     st.escapeFree = !popupOpen() && !ImGui::IsAnyItemActive() && !io.WantTextInput;
@@ -1537,7 +1797,7 @@ void frame() {
     menu::arenaFinishMenuFrame();
 }
 
-bool run(bool fromMenu) {
+bool run(bool fromMenu, const char* initialTarget = nullptr) {
     if (st.open || !begin()) {
         return false;
     }
@@ -1557,6 +1817,11 @@ bool run(bool fromMenu) {
     st.open = true;
     st.leaving = st.quitAfter = false;
     st.escapeFree = false;
+    st.helpRequested = false;
+    st.mouseAsk = st.mouseAskOpen = false;
+    if (!st.ctx->OpenPopupStack.empty()) ImGui::ClosePopupToLevel(0, true);
+    st.touch = {};
+    st.touchDragId = st.touchScrollbarId = 0;
     st.lastNav = 0;
     menu::opt::clearSubmenu(menu::EXTRAS);
     st.homeCategory.clear();
@@ -1581,10 +1846,12 @@ bool run(bool fromMenu) {
     }
     if (!st.openedOnce) {
         st.openedOnce = true;
-        const char* first = envText("XG_EXTRAS_OPEN");
+        const char* first = initialTarget != nullptr && initialTarget[0] != '\0' ? initialTarget : envText("XG_EXTRAS_OPEN");
         if (first != nullptr) {
             openViewer(first);
         }
+    } else if (initialTarget != nullptr && initialTarget[0] != '\0') {
+        openViewer(initialTarget);
     }
     ImGui::SetNavCursorVisible(true);
     {
@@ -1629,6 +1896,10 @@ bool run(bool fromMenu) {
     closeViewer();
     if (!fromMenu || st.intoGame) extrasJukeboxEnd();
     st.bookmarkSave = st.bookmarkOpen = false;
+    st.helpRequested = false;
+    st.mouseAsk = st.mouseAskOpen = false;
+    cancelExtrasTouch();
+    touchCancelAll();
     releaseButtons();
     st.scriptStick = false;
     SDL_StopTextInput(presentWindow());
@@ -1709,7 +1980,16 @@ float unit() {
     return st.unit > 0 ? (float)st.unit : 1.0f;
 }
 
+void openHelp() { st.helpRequested = true; }
+
 void resetViewerPosition() { resetViewerNav(); }
+
+void touchKeepDrag() {
+    st.touchDragId = ImGui::GetItemID();
+    if (ImGui::IsItemActivated() && ImGui::GetIO().MouseSource == ImGuiMouseSource_TouchScreen) {
+        stripQueuedTouchWheel();
+    }
+}
 
 static void message(bool isError, const char* fmt, va_list ap) {
     // On screen in the menu's language (ui/l10n.h); in the logs in English,
@@ -1868,9 +2148,11 @@ void endPane(bool scrollNested) {
         ImGui::SetCursorScreenPos(frame.min);
         ImGui::PushID(pane->ID);
         ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-        ImGui::InvisibleButton("##scroll", ImVec2(8 * u, height), ImGuiButtonFlags_FlattenChildren);
+        ImGui::InvisibleButton("##scroll", ImVec2(11 * u, height), ImGuiButtonFlags_FlattenChildren);
         ImGui::PopItemFlag();
         if (ImGui::IsItemActive()) {
+            captureScrollbarTouch();
+            st.touchScrollbarId = ImGui::GetItemID();
             float at = (ImGui::GetIO().MousePos.y - frame.min.y - 8 * u - thumb / 2) / fmaxf(1.f, inner - thumb);
             ImGui::SetScrollY(scrolling, std::clamp(at, 0.f, 1.f) * scrolling->ScrollMax.y);
         }
@@ -2294,15 +2576,34 @@ extern "C" int extrasMain(void) {
     return game ? 1 : 0;
 }
 
-extern "C" int extrasOpenFromMenu(void) {
-    if (!run(true)) return -1;
+extern "C" int extrasSearchPages(const ExtrasSearchPage** out) {
+    static std::vector<ExtrasSearchPage> pages;
+    pages.clear();
+    for (const HomeEntry& e : homeEntries(true)) {
+        if (e.viewer == nullptr) continue;
+        pages.push_back({e.id, homeGroupName(homeGroup(e)), e.name, e.blurb, searchKeywords(e.id)});
+    }
+    if (out != nullptr) *out = pages.empty() ? nullptr : pages.data();
+    return (int)pages.size();
+}
+
+extern "C" int extrasOpenFromMenuAt(const char* target) {
+    if (!run(true, target)) return -1;
     int game = st.intoGame;
     st.intoGame = false;
     return game;
 }
 
+extern "C" int extrasOpenFromMenu(void) {
+    return extrasOpenFromMenuAt(nullptr);
+}
+
 extern "C" int extrasIsOpen(void) {
     return st.open;
+}
+
+extern "C" void extrasRequestClose(void) {
+    if (st.open) st.leaving = true;
 }
 
 extern "C" void extrasVulkanReady(const UiVulkan* dev) {
@@ -2346,6 +2647,10 @@ extern "C" void extrasVulkanShutdown(void) {
     ImGuiContext* prev = ImGui::GetCurrentContext();
     if (st.ready) {
         ImGui::SetCurrentContext(st.ctx);
+        if (st.touchPadList != nullptr) {
+            IM_DELETE(st.touchPadList);
+            st.touchPadList = nullptr;
+        }
         st.bookmarkPicture.reset(); st.pictureKey.clear();
         viewsShutdown();
         ImGui_ImplVulkan_Shutdown();

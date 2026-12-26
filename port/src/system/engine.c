@@ -16,10 +16,11 @@
  * harness's timeouts and signals still land); Windows starts the other
  * executable with the launch arguments and inherited streams, waits for it and
  * exits with its code. A restart later (the setup screen, F1 > System >
- * Engine) is a quit (quit.c): what runs is shut down, the exit handlers write
- * what they keep, and the other engine starts as a new process that waits for
- * this one's end (engineStartAfter, engineWaitForStarter). What each passes on
- * is engine.h's carry list.
+ * Engine and updates, and Discs and BIOS > Setup) is a quit (quit.c): what
+ * runs is shut down, the exit handlers write what they keep, and the engine
+ * asked for starts as a new process that waits for this one's end
+ * (engineStartAfter, engineWaitForStarter). What each passes on is engine.h's
+ * carry list.
  *
  * One executable with both engines (port/CMakeLists.txt XG_ENGINE=both, the
  * build that is handed out; XG_ENGINE_BOTH here): each engine is a part of the
@@ -28,7 +29,7 @@
  * the Original's, whose main returns ENGINE_PASS at once when the setting
  * names the other engine (enginePass, before anything of the game has
  * started), and main then calls the Enhanced's: no second process. A change
- * of engine later (the setup screen, F1 > System > Engine's restart) starts
+ * of engine later (the setup screen, the engine's row in F1 > System) starts
  * this same file again with XG_ENGINE_PICK=original|enhanced, which main
  * obeys without asking. The engine that runs sets it in its own process too,
  * so what the game starts from there (netplay's child, an update's restart)
@@ -94,8 +95,10 @@ static int launchCount;       /* engineInit: the launch arguments as given (the 
 static char** launchArgs;
 static int carryCount;        /* the same without the one-shot options (a restart's) */
 static char** carryArgs;
-static int restartInto = -1;  /* engineRestart: the engine the quit then starts */
-static int restartSetup;      /* engineRestartRelease: the other release's setup screen, on this folder */
+static int carryDisc;         /* where the disc is among them, last; 0: none, or after --netplay's options */
+static int restartInto = -1;  /* engineRestart, engineRestartSetup: the engine the quit then starts */
+static int restartSetup;      /* engineRestartSetup, engineRestartRelease: on the setup screen (--setup) */
+static int restartRelease;    /* engineRestartRelease: the other release's, on this folder */
 static char restartFolder[4096];
 static char note[1024];
 static char found[RESTART_PATH_SIZE];
@@ -281,20 +284,27 @@ void engineInit(int argc, char** argv) {
             launchArgs[launchCount++] = argv[i];
         } else if (options && strcmp(argv[i], "--extras") != 0) {
             options = 0; /* the disc, or what main refuses */
+            carryDisc = carryCount;
         }
         carryArgs[carryCount++] = argv[i];
     }
 }
 
+void engineForgetDisc(void) {
+    if (carryDisc > 0) carryCount = carryDisc;
+}
+
 #ifndef __ANDROID__ /* the app's restart takes its arguments from its intent */
-/* A new process's argument list: exe, then args after its first (count in all); exe alone when
- * engineInit had none. NULL without memory; the caller frees it. */
-static const char** argumentsFor(const char* exe, char* const* args, int count) {
+/* A new process's argument list: exe, option (unless NULL), then args after its first (count in all;
+ * none when engineInit had none). NULL without memory; the caller frees it. */
+static const char** argumentsFor(const char* exe, const char* option, char* const* args, int count) {
     if (args == NULL) count = 1;
-    const char** list = calloc((size_t)count + 1, sizeof *list);
+    const char** list = calloc((size_t)count + 2, sizeof *list);
     if (list == NULL) return NULL;
-    list[0] = exe;
-    for (int i = 1; i < count; i++) list[i] = args[i];
+    int n = 0;
+    list[n++] = exe;
+    if (option != NULL) list[n++] = option;
+    for (int i = 1; i < count; i++) list[n++] = args[i];
     return list;
 }
 #endif
@@ -314,7 +324,7 @@ static void handOver(const char* exe, int e) {
     (void)exe;
     androidRestart(); /* the app again, in a new process: its loader picks the library */
 #elif defined(_WIN32)
-    const char** args = argumentsFor(exe, launchArgs, launchCount);
+    const char** args = argumentsFor(exe, NULL, launchArgs, launchCount);
     if (args == NULL) return;
     SDL_Environment* env = SDL_CreateEnvironment(true);
     SDL_PropertiesID props = SDL_CreateProperties();
@@ -341,7 +351,7 @@ static void handOver(const char* exe, int e) {
     SDL_DestroyProcess(p);
     exit(code);
 #else
-    const char** args = argumentsFor(exe, launchArgs, launchCount);
+    const char** args = argumentsFor(exe, NULL, launchArgs, launchCount);
     if (args == NULL) return;
     setenv("XG_ENGINE_LAUNCHED", "1", 1);
 #ifdef XG_ENGINE_BOTH
@@ -391,8 +401,7 @@ int engineStartAfter(const char* exe) {
     return 0;
 #else
     /* The other release's setup screen (engineRestartRelease): --setup alone, the discs in the environment. */
-    static char* const setupArgs[] = {"xenogears", "--setup"};
-    const char** args = restartSetup ? argumentsFor(exe, setupArgs, 2) : argumentsFor(exe, carryArgs, carryCount);
+    const char** args = argumentsFor(exe, restartSetup ? "--setup" : NULL, carryArgs, restartRelease ? 1 : carryCount);
     if (args == NULL) return 0;
     char pid[32];
 #ifdef _WIN32
@@ -411,7 +420,9 @@ int engineStartAfter(const char* exe) {
          * anything else started here runs this one (enginePass set it in this process). */
         if (restartInto >= 0) SDL_SetEnvironmentVariable(env, "XG_ENGINE_PICK", engineName(restartInto), true);
 #endif
-        if (restartSetup) {
+        /* The folder of a setup screen before this one, which this process may have been started with. */
+        if (restartSetup) SDL_UnsetEnvironmentVariable(env, "XG_SETUP_FOLDER");
+        if (restartRelease) {
             /* switchRelease set both keys in memory. Its settingsSet dropped the overrides
              * here, but a fresh settings store would see them again. */
             const char* disc = settingsGet("disc");
@@ -615,10 +626,30 @@ int engineRestartRelease(const char* setupFolder) {
     if (!canRestart(exe)) return 0;
     settingsSave();
     fprintf(stderr, "engine: the %s release's setup, %s\n", OTHER_RELEASE, exe);
-    restartSetup = 1;
+    restartSetup = restartRelease = 1;
     snprintf(restartFolder, sizeof restartFolder, "%s", setupFolder ? setupFolder : "");
     quitRequestStart(exe);
     return 1;
+}
+
+int engineRestartSetup(void) {
+#ifdef __ANDROID__
+    return 0;
+#else
+    /* As the engine the setting asks for (chosen in the menu for the next start), else as this one. */
+    int e = engineSetting() >= 0 && engineExecutable(engineSetting()) != NULL ? engineSetting() : engineThis();
+    const char* exe = engineExecutable(e);
+    if (!canRestart(exe)) return 0;
+    /* An online session given on the command line is over by now, and main takes no other option beside its. */
+    if (carryCount > 1 && strcmp(carryArgs[1], "--netplay") == 0) carryCount = 1;
+    settingsSave();
+    fprintf(stderr, "engine: restarting on the setup screen, %s\n", exe);
+    restartSetup = 1;
+    restartRelease = 0;
+    restartInto = e;
+    quitRequestStart(exe);
+    return 1;
+#endif
 }
 
 int engineRestart(int e) {

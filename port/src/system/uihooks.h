@@ -36,6 +36,11 @@ void titleCardShow(const char* text, int milliseconds);
 void titleCardDrop(void);
 int titleCardShown(void);
 
+/* ui/menu.cpp: how the player plays now (a controller connected counts until a
+ * key is pressed), for a text that names a control (system/startnotes.c). */
+enum { UI_INPUT_KEYS, UI_INPUT_PAD, UI_INPUT_TOUCH };
+int uiPlayerInput(void);
+
 /* ui/menu.cpp: online status on the last game picture, with native window art
  * (system/netplay.c). wait: show a confirmation before returning. NULL clears
  * a status. */

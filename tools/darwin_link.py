@@ -34,7 +34,6 @@ from __future__ import annotations
 import argparse
 import fcntl
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -92,30 +91,9 @@ def final_link(steps: Steps, cc: str, ld: Path, out: Path) -> None:
                                             "-fPIC", "-c", src, "-o", obj])
         objs.append(obj)
     objs += [out / "modules/field.o", out / "modules/battle.o"]
-    tbd = out / "sdk/libSystem.tbd"
-    tbd.parent.mkdir(exist_ok=True)
-
-    def link(symbols: set[str]) -> subprocess.CompletedProcess:
-        tbd.write_text("--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\n"
-                       "install-name: '/usr/lib/libSystem.B.dylib'\nexports:\n  - targets: [ arm64-macos ]\n"
-                       "    symbols: [ " + ", ".join(sorted(symbols)) + " ]\n...\n")
-        cmd = [ld, "-arch", "arm64", "-platform_version", "macos", "15.0", "15.0", "-L", tbd.parent,
-               "-lSystem", "-e", "_main", "-o", out / "darwin_module_check", *objs]
-        r = subprocess.run([str(c) for c in cmd], cwd=ROOT, capture_output=True, text=True)
-        with steps.log.open("a") as f:
-            f.write("$ " + " ".join(map(str, cmd)) + "\n" + r.stdout + r.stderr)
-        return r
-
-    # The stub exports what the first link finds undefined: libSystem's C library, which the
-    # reset test and memory.c use. Anything else undefined fails the second link.
-    r = link({"dyld_stub_binder"})
-    if r.returncode:
-        wanted = set(re.findall(r'^  "(\w+)", referenced from', r.stderr, re.M))
-        r = link({"dyld_stub_binder"} | wanted)
-    if r.returncode:
-        tail = r.stderr.strip().splitlines()[-12:]
-        print(f"{NAME}: the final link failed (log: {steps.log}):\n" + "\n".join("  " + line for line in tail))
-        sys.exit(1)
+    # Inferring libSystem exports from linker errors also masks missing game functions.
+    steps.run("the final link", [ld, "-arch", "arm64", "-platform_version", "macos", "15.0", "15.0",
+                                 SDK / "libSystem.tbd", "-e", "_main", "-o", out / "darwin_module_check", *objs])
     print("final link: darwin_module_check (arm64 Mach-O; not run here)")
 
 

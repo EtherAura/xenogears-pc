@@ -92,7 +92,7 @@ bool arenaEnemyStats(ArenaEnemyTeam& team, int i, const char* name) {
             int percent = team.multiplier[i][stat];
             ImGui::SetNextItemWidth(-1);
             ImGui::PushID(stat);
-            bool adjusted = ImGui::SliderInt("##multiplier", &percent, 25, 400, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+            bool adjusted = skin::sliderInt("##multiplier", &percent, 25, 400, "%d%%", ImGuiSliderFlags_AlwaysClamp, 10, true);
             ImGui::PopID();
             if (adjusted) {
                 team.multiplier[i][stat] = percent;
@@ -201,7 +201,7 @@ void musicPicker() {
         int highlighted = -2;
         if (skin::comboItem(tr("Game's default"), value == 0)) pcArenaSetMusic(0);
         if (value == 0) ImGui::SetItemDefaultFocus();
-        if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) highlighted = -1;
+        if (skin::comboItemHighlighted()) highlighted = -1;
         for (int i = 0; i < n; i++) {
             int id = -1;
             const char* t = extrasJukeboxSongTitle(i, &id);
@@ -211,7 +211,7 @@ void musicPicker() {
             bool chosen = value == id + 1;
             if (skin::comboItem(label, chosen)) pcArenaSetMusic(id + 1);
             if (chosen) ImGui::SetItemDefaultFocus();
-            if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) highlighted = id;
+            if (skin::comboItemHighlighted()) highlighted = id;
         }
         skin::endCombo();
         if (highlighted != -2 && highlighted != BM.previewing) {
@@ -708,7 +708,7 @@ void rosterBlock(bool online, void (*resumeGame)(), bool mixed = false, int ownS
                 if (mixedEnemiesOnly[player]) mixedEnemiesOnly[!player] = false;
                 changed = true;
             }
-            hint("This player brings no saved party: that side is the enemies added below, with the items "
+            hint("This player brings no saved party: that side is the enemies added for it, with the items "
                  "chosen for it.");
         }
         partyOk = mixedEnemiesOnly[0] || arenaSavesPanel(1, &record);
@@ -1539,7 +1539,7 @@ void onlineBlock(OnlineMatch mode) {
     if (O.host) {
         opt::row(N_("UDP port"));
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::InputInt("##netplay-port", &O.port)) O.port = std::clamp(O.port, 1024, 65535);
+        skin::inputInt("##netplay-port", &O.port, NETPLAY_PORT_MIN, NETPLAY_PORT_MAX, 1, 100);
         hint("Use a reachable UDP port. Play on the same network, over a VPN, or forward the port on the host's router.");
         opt::row(N_("Input delay"));
         ImGui::SetNextItemWidth(-1);
@@ -1922,18 +1922,19 @@ void minigamesMenu(void (*resumeGame)()) {
         seat[0] = pcMinigameSeatSetting(game, 0);
         seat[1] = pcMinigameSeatSetting(game, 1);
         int at[2] = {seat[0], seat[1]}; // (as the rows are drawn; a change shows from the next frame)
-        bool sides = pcMinigameSeat(game, pcMinigameTermsSeats(game, pcMinigameOpponentSetting(game), at[0], at[1]), 1) != MINIGAME_SEAT_NOBODY;
-        int choosers = pcMinigameChoosers(game, at[1] == MINIGAME_SEAT_NOBODY ? 1 : 2);
-        int named[2] = {pcMinigameCharacterSetting(game, 0), choosers == 2 ? pcMinigameCharacterSetting(game, 1) : -1};
-        if (named[1] == named[0]) named[1] = -1; // (the first side's choice stands; the second gets the party's next)
-        pcMinigameWho(game, pcMinigameTermsAs(game, pcMinigameTermsSeats(game, pcMinigameOpponentSetting(game), at[0], at[1]), named[0], named[1]),
-                      pcArenaGameLoaded(), who);
+        int terms = pcMinigameTermsSeats(game, pcMinigameOpponentSetting(game), at[0], at[1]);
+        bool sides = pcMinigameSeat(game, terms, 1) != MINIGAME_SEAT_NOBODY;
+        int choosers = pcMinigameChoosers(game, pcMinigamePlayers(terms));
         if (sides && (pcMinigameComSides(game) & 1)) {
             minigameSeatRow(game, 0, at[0], false);
             hint("Who plays the first side: Player 1, or the COM.");
         }
         bool coms = choosers == 2 && at[0] == MINIGAME_SEAT_COM && at[1] == MINIGAME_SEAT_COM; // a row each
+        // Rock-paper-scissors always plays Fei, but its terms cannot name a character.
         if (choosers > 0) {
+            int named[2] = {pcMinigameCharacterSetting(game, 0), choosers == 2 ? pcMinigameCharacterSetting(game, 1) : -1};
+            if (named[1] == named[0]) named[1] = -1; // (the first side's choice stands; the second gets the party's next)
+            pcMinigameWho(game, pcMinigameTermsAs(game, terms, named[0], named[1]), pcArenaGameLoaded(), who);
             minigameCharacterRow(0, who[0], who[1], false, at[0] == MINIGAME_SEAT_COM, pcMinigameLooks(game), coms);
         }
         minigameSeatRow(game, 1, at[1], false);
@@ -2021,7 +2022,7 @@ void minigamesMenu(void (*resumeGame)()) {
     bool available = pcArenaMatchAvailable(&why) != 0;
     ImGui::BeginDisabled(!available || !discAtHand);
     if (ImGui::Button(tr("Start"))) {
-        // with the characters the rows show (rock-paper-scissors has none to choose: Fei)
+        // with the characters the rows show
         int terms = pcMinigameTermsAs(game, pcMinigameTermsSeats(game, opponent, seat[0], seat[1]), who[0], who[1]);
         if (pcArenaMatchStart(ARENA_MATCH_MINIGAME, game, terms, nullptr, 1)) {
             sfx::play(sfx::CHOOSE);

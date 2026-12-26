@@ -13,7 +13,7 @@
  *
  * The settings menu (port/src/ui) lists, exports and imports saves on the
  * cards in the slots through the same functions (cardListSaves,
- * cardExportSave, cardImportSave).
+ * cardExportSave, cardReadSaveFile and cardImportSaveBytes).
  *
  * Formats (psx-spx "Memory Card Images"):
  *   .mcs      the first block's 128-byte directory frame, then the save's
@@ -238,11 +238,8 @@ static int cmdExport(const char* name, const char* out) {
  * (the 54-byte header of the other format is shorter). */
 #define SAVE_FILE_MAX (CARD_FRAME + (CARD_BLOCKS - 1) * CARD_BLOCK)
 
-/* A save file's bytes, up to SAVE_FILE_MAX (*tooLarge: there is more, so it
- * is no single save); NULL when it cannot be read. */
-static uint8_t* readAll(const char* path, size_t* size, int* tooLarge) {
+uint8_t* cardReadSaveFile(const char* path, size_t* size) {
     *size = 0;
-    *tooLarge = 0;
     FILE* f = fopen(path, "rb");
     if (f == NULL) {
         return NULL;
@@ -255,7 +252,6 @@ static uint8_t* readAll(const char* path, size_t* size, int* tooLarge) {
         free(buf);
         return NULL;
     }
-    *tooLarge = n > SAVE_FILE_MAX;
     *size = n;
     return buf;
 }
@@ -300,8 +296,14 @@ static int ownChain(const uint8_t* data, int first, const int* blocks, int n) {
 
 int cardImportSave(uint8_t* data, const char* path, int replace, char* err, size_t errSize) {
     size_t size;
-    int tooLarge;
-    uint8_t* buf = readAll(path, &size, &tooLarge);
+    uint8_t* buf = cardReadSaveFile(path, &size);
+    int result = cardImportSaveBytes(data, path, buf, size, replace, err, errSize);
+    free(buf);
+    return result;
+}
+
+int cardImportSaveBytes(uint8_t* data, const char* path, const uint8_t* buf, size_t size, int replace,
+                        char* err, size_t errSize) {
     if (buf == NULL) {
         say(err, errSize, "%s: cannot read", path);
         return 0;
@@ -309,7 +311,7 @@ int cardImportSave(uint8_t* data, const char* path, int replace, char* err, size
     char name[CARD_NAME_MAX + 1] = {0};
     const uint8_t* blocks = NULL;
     int nblocks = 0;
-    if (tooLarge) {
+    if (size > SAVE_FILE_MAX) {
         /* more than a card holds: no single save (below) */
     } else if (size > CARD_FRAME && (size - CARD_FRAME) % CARD_BLOCK == 0) {
         /* .mcs: the name and size from the directory frame */
@@ -327,14 +329,12 @@ int cardImportSave(uint8_t* data, const char* path, int replace, char* err, size
     }
     if (nblocks < 1 || nblocks > CARD_BLOCKS - 1 || name[0] == '\0' || blocks[0] != 'S' || blocks[1] != 'C') {
         say(err, errSize, "%s: not a single save (.mcs, or a 54-byte header and whole blocks)", path);
-        free(buf);
         return 0;
     }
     /* cardFindFile reads '?' and '*' as a pattern: such a name would replace
      * an unrelated save and leave a file every later lookup matches. */
     if (strchr(name, '?') != NULL || strchr(name, '*') != NULL) {
         say(err, errSize, "%s: refused, the save's name %s holds '?' or '*'", path, name);
-        free(buf);
         return 0;
     }
     /* A Xenogears save whose fields would index past the game's tables
@@ -342,18 +342,15 @@ int cardImportSave(uint8_t* data, const char* path, int replace, char* err, size
     char why[300];
     if (!cardSaveImportOk(name, blocks, nblocks, why, sizeof(why))) {
         say(err, errSize, "%s: refused, damaged: %s", path, why);
-        free(buf);
         return 0;
     }
     if (!cardIsFormatted(data)) {
         say(err, errSize, "the card is not formatted");
-        free(buf);
         return 0;
     }
     int old = cardFindFile(data, name);
     if (old != 0 && !replace) {
         say(err, errSize, "%s is already there", name);
-        free(buf);
         return -1;
     }
     /* Room first, so a failed replace leaves the old save; the old save's
@@ -364,12 +361,10 @@ int cardImportSave(uint8_t* data, const char* path, int replace, char* err, size
     int have = old != 0 ? cardFileBlocks(data, old, oldBlocks, CARD_BLOCKS) : 0;
     if (old != 0 && !ownChain(data, old, oldBlocks, have)) {
         say(err, errSize, "%s: refused, %s on the card has a damaged block chain", path, name);
-        free(buf);
         return 0;
     }
     if (cardFreeBlocks(data) + have < nblocks) {
         say(err, errSize, "%d free blocks, %s needs %d", cardFreeBlocks(data) + have, name, nblocks);
-        free(buf);
         return 0;
     }
     if (old != 0) {
@@ -378,7 +373,6 @@ int cardImportSave(uint8_t* data, const char* path, int replace, char* err, size
     int first = cardCreateFile(data, name, nblocks, NULL);
     if (first == 0) {
         say(err, errSize, "%d free blocks, %s needs %d", cardFreeBlocks(data), name, nblocks);
-        free(buf);
         return 0;
     }
     int chain[CARD_BLOCKS];
@@ -386,7 +380,6 @@ int cardImportSave(uint8_t* data, const char* path, int replace, char* err, size
     for (int i = 0; i < nblocks; i++) {
         memcpy(data + chain[i] * CARD_BLOCK, blocks + (size_t)i * CARD_BLOCK, CARD_BLOCK);
     }
-    free(buf);
     say(err, errSize, "imported %s (%d block%s) at block %d", name, nblocks, nblocks == 1 ? "" : "s", first);
     return 1;
 }

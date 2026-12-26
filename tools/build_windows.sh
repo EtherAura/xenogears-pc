@@ -184,7 +184,7 @@ case "$ENGINE" in
     both) engines="  $EXE holds both engines: the Original (the game as shipped) and
   the Enhanced (smoother field motion at 60 Hz, the half-resolution
   large-surfaces option, and more to come). Choose one on the first run's
-  setup screen, or later in the settings menu (F1 > System > Engine). The
+  setup screen, or later in the settings menu (F1 > System > Engine and updates). The
   choice is remembered, and a change of engine restarts the game." ;;
     original) engines="  This build holds the Original engine alone: the game as shipped." ;;
     enhanced) engines="  This build holds the Enhanced engine alone (smoother field motion at

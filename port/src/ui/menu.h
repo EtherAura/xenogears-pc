@@ -7,10 +7,14 @@
 #define PORT_UI_MENU_H
 
 #include <SDL3/SDL.h>
+#include <algorithm>
+#include <cmath>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
 #include "imgui_internal.h"
+#include "system/touch.h"
 
 namespace menu {
 
@@ -119,8 +123,7 @@ bool discSetupReleaseSwitch(char* folder, unsigned long size); // closed for the
 const char* discSetupChosen();   // without a disc open: the starting image chosen
 bool capturing();                // waiting for a key or button to bind (Esc and B are taken)
 bool captureEvent(const SDL_Event* e); // while capturing: every input event; true when used
-void sectionsVulkan(void* physical, void* getInstanceProcAddr, void* instance); // About's device line
-const char* sectionsVulkanDevice();
+void sectionsVulkan(void* physical, void* getInstanceProcAddr, void* instance); // sysinfo.h's device and driver
 
 // menu.cpp
 float scale();                   // window pixels per game pixel (sizes are in game pixels times this)
@@ -133,17 +136,60 @@ void touchpadDraw(ImDrawList* d, float w, float h);
 bool pwSubsShown(const int* picture);
 void pwSubsDraw(ImDrawList* d, const int* picture);
 void markBlock();                // an option's block starts here (at the cursor): scrolling shows it whole
+void markEnd();                  // a page's table ends here: nothing below it claims the last row's help
 // The row a block is of (options.cpp), as the full page of the help finds it again (options.h readHelp): where
-// it is, its label and its keys. A category's entry in its page's list has its group alone.
+// it is, its label, its keys and the part of its group. A category's entry in its page's list has its group alone.
 struct HelpRow {
     int section = SECTION_COUNT; // (of no row: a text, a slot, a button)
-    std::string submenu, group, label, keys;
+    std::string submenu, group, label, keys, part;
 };
 void markRow(const HelpRow& row); // the block just begun is this row's
 void markPagingRow();            // a selectable row inside a shared settings layout block
 void markGroupBlock();           // markBlock() at a group's heading: L2/R2 and Ctrl+Up/Down jump to it
 SDL_Window* window();
+// Soft-keyboard / IME input mode requested by an active text input widget
+// (Android / SDL3). Default keeps normal text entry; Username disables
+// autocorrect and auto-capitalization; Password uses a hidden password keyboard
+// with suggestions, autocorrect, and capitalization disabled so keyboards never
+// learn or display credentials.
+enum class TextInputKind { Default, Username, Password };
+void requestTextInputKind(TextInputKind kind);
+inline void fillTextInputProperties(SDL_PropertiesID props, TextInputKind kind,
+                                    bool androidInputType =
+#ifdef __ANDROID__
+                                        true
+#else
+                                        false
+#endif
+) {
+    if (props == 0 || kind == TextInputKind::Default) return;
+    const bool password = kind == TextInputKind::Password;
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTINPUT_TYPE_NUMBER,
+                          password ? SDL_TEXTINPUT_TYPE_TEXT_PASSWORD_HIDDEN : SDL_TEXTINPUT_TYPE_TEXT_USERNAME);
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTINPUT_CAPITALIZATION_NUMBER, SDL_CAPITALIZE_NONE);
+    SDL_SetBooleanProperty(props, SDL_PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, false);
+    SDL_SetBooleanProperty(props, SDL_PROP_TEXTINPUT_MULTILINE_BOOLEAN, false);
+    if (androidInputType) {
+        // Android InputType: TYPE_CLASS_TEXT | TYPE_TEXT_FLAG_NO_SUGGESTIONS, plus
+        // TYPE_TEXT_VARIATION_PASSWORD for password fields.
+        constexpr Sint64 kAndroidTypeClassText = 0x00000001;
+        constexpr Sint64 kAndroidTypeTextVariationPassword = 0x00000080;
+        constexpr Sint64 kAndroidTypeTextFlagNoSuggestions = 0x00080000;
+        SDL_SetNumberProperty(props, SDL_PROP_TEXTINPUT_ANDROID_INPUTTYPE_NUMBER,
+                              kAndroidTypeClassText | kAndroidTypeTextFlagNoSuggestions |
+                                  (password ? kAndroidTypeTextVariationPassword : 0));
+    }
+}
 void closeMenu();                // leave the menu at the end of this frame
+// The question before the engine restarts (menu.cpp engineBox), once no other box is open: "Restart now" does it,
+// "Later" (Esc and B too) keeps the choice for the next launch. Only over a running game, which a restart loses,
+// and never in an online session; nothing when that engine runs already or is not there.
+enum class EngineAsk {
+    BUTTON, // chosen on a button that names the restart
+    PRESET, // a preset changed the engine: the cursor starts on Later, as its Apply was just pressed
+    SWITCH, // the effects' Engine row: nothing is chosen yet, so it has Cancel too, which Esc and B then mean
+};
+void askEngineRestart(int engine, EngineAsk by);
 // This frame the cursor was put on the section's first control (the section just opened from the
 // arc, or stepped to): a page may put it on a control of its own instead.
 bool enteredSection();
@@ -166,6 +212,11 @@ void hint(const char* fmt, ...) IM_FMTARGS(1);
 // Text wrapped to the space left, its lines 16 game pixels apart as the
 // game's (ImGui's own wrapped text has them a font height, 13, apart).
 void textLines(const char* text);
+// Wrap `text` into lines fitting `width`, joining them with '\n' into `out`.
+void wrapText(const char* text, float width, char* out, size_t size);
+// A file or folder path (or `none` in disabled grey), starting at the column's
+// left edge on every line and wrapping at / or \ where one fits.
+void pathText(const char* path, const char* none);
 // Collect markBlock()/hint() calls from a settings pane, then draw the help
 // for the row under the cursor using the game's scrolling message box.
 class OptionHelp {
@@ -179,6 +230,7 @@ public:
 
 private:
     friend void markBlock();
+    friend void markEnd();
     friend void markRow(const HelpRow&);
     friend void hint(const char*, ...);
     struct Block { float y; std::string text; HelpRow row; };
@@ -211,9 +263,26 @@ std::string shaderInUseName(); // Off without one
 void lookAtPicture();
 bool lookAvailable();
 bool shaderLookFrame();
-// movies.cpp: the Packs section's movie pack row.
+// movies.cpp: the Packs section's movie pack row, and the row of how Discovery writes its PNGs.
 void moviePackRows();
-// gametext.cpp: System's game text sources.
+void discoveryPngRow();
+// packs.cpp: a pack by its settings key (texture_pack, sprite_packs, ...). Its folder: the one beside the
+// executable, the one it is looked for in now (settings.ini's, else that one; "" while the pack is off), and the
+// one its field shows (while it is off, the one On looks in).
+std::string packDefaultFolder(const char* key);
+std::string packFolder(const char* key);
+std::string packFieldFolder(const char* key);
+bool packUse(const char* key, const char* folder); // "" for the default, false leaves the pack alone
+void packSwitch(const char* key, bool on);         // off keeps the folder for on
+void packReload(const char* key);
+int packReloads();                                 // how often a pack was read again: what is kept of one is old
+bool packUnused(const char* key);                  // found, and no kind of picture comes from it
+bool packFor(int kind, int appearance);            // a choice of Display > Textures and art has a pack to show (or needs none)
+void packUseForAll(const char* key);               // every kind it has pictures for comes from it
+void packStatus(const char* key);                  // hint lines: found or not, and why it does not show
+// gametext.cpp: the game's text, for Language & text: its language, then a source for each kind of text and where
+// translations come from.
+void gameTextLanguageRow();
 void gameTextRows();
 // gametext.cpp: the names as the player spells them (system/gametext.h "names"): a preset, then each name.
 void nameRows();
@@ -224,9 +293,14 @@ void nameEntryOpen(int name);
 bool nameEntryFrame();
 void showNameEntry();
 // The legend's label of a PS1 button ("confirm", "cancel"...) for the way of playing in use (its glyph on a
-// controller, its key on a keyboard), and whether that way is a controller.
+// controller, its key on a keyboard), whether that way is a controller, and input tracking for other loops (Extras).
 const char* menuButtonLegend(const char* button);
 bool menuUsesPad();
+void noteInput(const SDL_Event* e, bool mouseEnabled);
+// The touch pad's Select/Start top edge in window pixels (or DisplaySize.y when no pad is shown).
+float touchPadFloor();
+// The active description scrollbar's ImGuiID (for touch-drag protection in loops sharing OptionHelp).
+ImGuiID descScrollActiveId();
 // gametext.cpp, for the setup wizard: the Game text language row with the other
 // release looked for beside `startingImage` (nothing is in the drive yet), the
 // translations `found` in the disc folder by name (chosen: saved and used), and
@@ -242,19 +316,60 @@ bool gameTextUseTranslation(const char* name, const char* disc1, const char* dis
 void subtitleTrackRow();
 std::string subtitlesInUse(); // the row's words
 void captionLanguageRow(bool wizard = false); // wizard: the setup wizard's (no setting keys)
-// updates.cpp (a build with the updater, XG_UPDATER): System's Updates group, and
+// updates.cpp (a build with the updater, XG_UPDATER): its rows in System > Engine and updates, and
 // the question before the game (ui.h uiAskUpdates): its opening, and each of its
 // frames (true to close).
 void updatesRows();
 void updateQuestionOpened();
 bool drawUpdateQuestion();
+// report.cpp: System's Report a problem group; the menu opened: no window of an earlier visit; and the question at the
+// start after a crash (ui.h uiAskCrash): whether to ask it (not again for a crash whose report was made), its opening,
+// each of its frames (true to close).
+void reportRows();
+void reportOpened();
+bool crashQuestionWanted();
+void crashQuestionOpened();
+bool drawCrashQuestion();
+// ImGui Vulkan descriptor pool capacity: font atlas, save-state thumbnails,
+// dialogue backlog, and up to kAchievementsMaxBadgeTextures badges with headroom.
+constexpr uint32_t kUiVulkanDescriptorPoolSize = 320;
+constexpr size_t kAchievementsMaxBadgeTextures = 256;
+
+// achievements.cpp: System's Achievements group, progress list, badge cache, and overlays.
+void achievementsRows();
+void achievementsMenuOpened();
+void achievementsMenuClosed();
+void achievementsVulkanShutdown();
+bool achievementsOverlayActive();
+bool achievementsOverlayReady(bool menuOpen);
+void achievementsOverlayDraw(ImDrawList* dl, int w, int h, const int picture[4], int below,
+                             const TouchControl* controls, int count);
+#if !defined(XG_TEST_HOOKS) || XG_TEST_HOOKS
+void achievementsSetClockForTest(uint64_t (*fn)());
+void achievementsResetUiForTest();
+void achievementsOpenSignInForTest();
+bool achievementsSignInOpenForTest();
+bool achievementsPasswordEmptyForTest();
+void achievementsOpenListForTest();
+bool achievementsListOpenForTest();
+int achievementsToastQueueCountForTest();
+bool achievementsHasProgressForTest();
+int achievementsChallengeCountForTest();
+int achievementsBadgeTextureCountForTest();
+bool achievementsBadgeHasTextureForTest(const char* key);
+#endif
 // sections.cpp: the question when the game waits for the other disc and no image of it was
 // found (cd.h cdSwapTakeMissing): its opening, and each of its frames (true to close).
 void discQuestionOpened();
 bool drawDiscQuestion();
-// states.cpp: the Saves section's save states group (system/savestate.h).
+// states.cpp: the Save states section's rows (system/savestate.h).
 void statesSection();
 void statesOpened(); // the menu opened: no box, question or line of an earlier visit, the slots read again
+void statePromptOpened();
+bool drawStatePrompt();
+const char* statesDeviceKindName(uint32_t kind);
+bool statesAnyConfirmKeyDown();
+ImVec2 statesModalButtonSize(float u);
 // The filled slots for the section list, the newest first, each with its place, or every slot while none is
 // filled: false while some are still to be read (some a frame, their files; `lines` stay as they were).
 bool statesPreview(std::vector<PreviewLine>& lines);
@@ -264,6 +379,52 @@ bool statesPreview(std::vector<PreviewLine>& lines);
 // right after the Begin, so it opens as the game's message box does.
 void nextModal();
 void modalStyleEnd();
+// One-time prompt on the first real mouse click/wheel while menu_mouse is unset:
+// returns 1 on "Use the mouse", 0 on "Keep it off", -1 on cancel (Esc/B), -2 while idle/open.
+int drawMouseAskPopup(bool& ask, bool& open, bool pad, bool opensAnimation);
+// Equal-width buttons for a dialogue/modal: side by side at the widest button's width when they
+// all fit in the modal's width, else stacked one under another at the modal's width. Returns the
+// clicked button's index, or -1.
+struct DialogButton {
+    const char* label;
+    bool disabled = false;
+    bool defaultFocus = false;
+};
+inline int dialogButtons(std::initializer_list<DialogButton> buttons) {
+    const float avail = ImGui::GetIO().DisplaySize.x > 0.0f ? ImGui::GetContentRegionAvail().x : 0.0f;
+    if (avail <= 0.0f) {
+        int clicked = -1, i = 0;
+        for (const DialogButton& b : buttons) {
+            if (i > 0) ImGui::SameLine();
+            if (b.disabled) ImGui::BeginDisabled(true);
+            if (ImGui::Button(b.label)) clicked = i;
+            if (b.defaultFocus) ImGui::SetItemDefaultFocus();
+            if (b.disabled) ImGui::EndDisabled();
+            ++i;
+        }
+        return clicked;
+    }
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float gap = style.ItemSpacing.x;
+    const int n = (int)buttons.size();
+    float maxW = 0.0f;
+    for (const DialogButton& b : buttons) {
+        const char* end = ImGui::FindRenderedTextEnd(b.label);
+        maxW = std::max(maxW, std::ceil(ImGui::CalcTextSize(b.label, end).x) + style.FramePadding.x * 2.0f);
+    }
+    const bool fit = n <= 1 || (maxW * (float)n + gap * (float)(n - 1) <= avail);
+    const float w = fit ? std::min(maxW, avail) : avail;
+    int clicked = -1, i = 0;
+    for (const DialogButton& b : buttons) {
+        if (i > 0 && fit) ImGui::SameLine(0.0f, gap);
+        if (b.disabled) ImGui::BeginDisabled(true);
+        if (ImGui::Button(b.label, ImVec2(w, 0.0f))) clicked = i;
+        if (b.defaultFocus) ImGui::SetItemDefaultFocus();
+        if (b.disabled) ImGui::EndDisabled();
+        ++i;
+    }
+    return clicked;
+}
 // A table row's least height: a line of the game's lists (13 of text, 16 apart).
 constexpr float ROW = 16;
 

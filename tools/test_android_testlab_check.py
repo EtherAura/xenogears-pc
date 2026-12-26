@@ -218,6 +218,33 @@ class GpuTests(unittest.TestCase):
     ON = "as the game sets it"
     PASSED = {"gputest": "exit 0", "transitiontest": "exit 0"}
 
+    def test_renderbench_needs_both_sweeps_even_after_exit_zero(self):
+        rows = [f"renderbench: renderbench pass={p} scale={scale} frames=240 hash={scale:08x} "
+                "wall_ms_mean=28.500 p50=21.500 p95=41.200 p99=50.000 over_16ms67=220 gpu_samples=0"
+                for p, scales in [(1, (1, 2, 4)), (2, (4, 2, 1))] for scale in scales]
+        rows[0] = rows[0].removesuffix("=0") + "=238 gpu_pass_ms_mean=2.100"
+        rows = [row + " rgb=10c0ffee" for row in rows]
+
+        def parse(extra):
+            log = scenario(2, self.ON, {"renderbench": "exit 0"}, extra=extra)
+            return lab.gpu_tests("\n".join(log))
+
+        sc = parse(rows)
+        self.assertEqual(lab.judge_gpu_tests(sc, (2,)), [])
+        samples = sc[2]["renderbench"]["renderbench"]
+        self.assertEqual(samples[0]["gpu_pass_ms_mean"], 2.1)
+        self.assertEqual(samples[0]["gpu_samples"], 238)
+        self.assertEqual(samples[0]["rgb"], "10c0ffee")
+        self.assertIsNone(samples[1]["gpu_pass_ms_mean"])
+        self.assertEqual(samples[1]["wall_ms_p95"], 41.2)
+        self.assertEqual(samples[1]["over_60hz_budget"], 220)
+        for bad in ([], rows[1:], rows + rows[:1], [rows[0].split(" gpu_pass")[0], *rows[1:]]):
+            self.assertIn("incomplete or repeated timings", lab.judge_gpu_tests(parse(bad), (2,))[0])
+        for old, new in (("hash=00000001", "hash=12345678"), ("rgb=10c0ffee", "rgb=01234567"),
+                         ("frames=240", "frames=241")):
+            bad = [*rows[:-1], rows[-1].replace(old, new)]
+            self.assertIn("inconsistent benchmark runs", lab.judge_gpu_tests(parse(bad), (2,))[0])
+
     def test_startup_gpu_and_crash_build(self):
         log = "\n".join([
             line(17, "another", "vulkan: using other, no interlock"),

@@ -49,6 +49,8 @@ RULES = [
     (r"port/src/(?!.*/test/|ui/lang/|update/)", f"envcheck l10n scratchpad busywait {PROGRAMS}"),
     (r"port/src/ui/lang/", "l10n port-tests"),
     (r"port/src/.*/test/", "envcheck port-tests"),
+    (r"port/src/game/(field|battle)/|port/src/system/test/macos_modules/", "darwin-plans darwin-link"),
+    (r"port/src/system/(memory\.c|savestate\.h|portmodules\.h)$|tools/darwin/sdk/", "darwin-link"),
     (r"port/src/update/", "envcheck l10n port-tests updater statevars-updater payload-updater"),
     (r"port/src/ui/updates\.cpp", "updater statevars-updater payload-updater"),
     (r"port/src/(system/(state|savestate)|game/main/state)", STATES),

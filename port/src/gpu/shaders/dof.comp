@@ -386,8 +386,10 @@ uint compositeWord(ivec2 p, vec2 at, uint word, uint raw) {
     // larger).
     int bits = tileBits(inside(ivec2(at * float(pc.scale))));
     float a = amount(raw, at);
-    vec2 uv = clamp(at * float(pc.scale), vec2(0.5), vec2(pc.work) - 0.5) / vec2(textureSize(nearBlurred, 0));
-    vec4 near = textureLod(nearBlurred, uv, 0.0);
+    // Normalizing by the scratch image size can round the same fractional
+    // offset differently after a whole-texel shift (xg-y74eh).
+    vec2 texel = clamp(at * float(pc.scale), vec2(0.5), vec2(pc.work) - 0.5);
+    vec4 near = textureLod(nearBlurred, texel, 0.0);
     // Twice the spread coverage: the whole blurred colour at the outline,
     // fading outside it, and no sharp copy of the object left under its edge.
     float mixNear = near.a > 1.0e-4 ? clamp(near.a * 2.0, 0.0, 1.0) : 0.0;
@@ -409,7 +411,7 @@ uint compositeWord(ivec2 p, vec2 at, uint word, uint raw) {
         return (word & 0xFF000000u) | packed;
     }
     if (a > 0.0) {
-        vec4 far = textureLod(farBlurred, uv, 0.0);
+        vec4 far = textureLod(farBlurred, texel, 0.0);
         // Wholly the far layer once the radius is a layer pixel (the layer's own least blur).
         if (far.a > 1.0e-4) c = mix(c, far.rgb / far.a, clamp(a * float(pc.scale), 0.0, 1.0));
         else if (mixNear <= 0.0) return word;

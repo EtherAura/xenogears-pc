@@ -18,7 +18,8 @@ A separate probe draws the normal Audio page with scripted sliders and an isolat
 What is not production code: by hand, the ImGui table and drop-down calls (scripted as above),
 ImGui::GetStyle (zeroed), menu::hint (dropped, but for Text sources) and overrideNote (dropped),
 l10nText (English), skin.cpp's
-menuPointerNames (its definition, read from skin.cpp, which is not linked), and a few
+menuPointerNames (its definition, read from skin.cpp, which is not linked), packs.cpp's folders
+(none: it is not linked either) and packFor (every choice has its pack), and a few
 module answers the pages ask before any row: presentAspectText ("4:3tv"), the portrait sets
 ("original"), and touchMode, gameplayModOnDisc and regionalCaptionsAvailable (1), so the touch
 pad's, Perfect Works' and the captions' rows are drawn too.
@@ -48,19 +49,20 @@ Checks:
            value and applies an edit without changing the ceiling. The ceiling slider reads and edits
            its own setting, the output apply callback sees the new ceiling and unchanged base,
            and the isolated INI is saved when the ceiling slider deactivates after the edit.
-  VSync    Display > Advanced previews and selects the saved wait mode, calls the setter once
+  VSync    Display > Performance previews and selects the saved wait mode, calls the setter once
            when changed, and reloads the synthetic preference written by the setter stub.
   Fullscreen  Simple Display reads the live window, dispatches each toggle once, and reads
               back the new live state on an idle draw while the saved preference stays Off.
-  Lock tolerance  Display > Advanced previews and selects the saved tolerance and saves an
+  Lock tolerance  Display > Performance previews and selects the saved tolerance and saves an
                   edit during the draw while preserving the neighboring settings.
   Vibration  Controls previews and selects The game's, saves Enhanced during the draw, and
              previews and selects Enhanced in a fresh process.
   TV colour  Display indexes the nine rows under a root heading in Advanced; Simple shows TV colour
              and Television only. Search jumps to and focuses each row. The prior layout fails the new route
              checks while neighboring rows keep their membership and routes.
-  Battles  Enemy stats and Rewards appear directly on the Battles page in Advanced. Search
-           focuses all twelve rows, including the resets. Simple shows Random EXP and gold only.
+  Battles  The enemy stats and the rewards appear directly in Difficulty and in Encounters and
+           rewards in Advanced. Search focuses all twelve rows, including the resets. Simple shows
+           Random EXP and gold only.
            A compiled prior layout checks membership, order and sensitivity to the extra submenu.
   Subtitles  An unavailable saved video source previews Off and is selected again when eligible,
              without changing any settings on either draw.
@@ -94,8 +96,10 @@ Checks:
                  Single save rolls back Slot 2 on a failed write and keeps the import on retry.
                  Search finds and focuses Image only by the current slot's key across both switches.
                  A narrowed Search heading focuses the surviving camera setting in its section.
-                 In both modes, Discs and BIOS has four Search rows. Only changed finds both
+                 In both modes, Discs and BIOS has five Search rows. Only changed finds both
                  manual swap rows until resetting Other disc, which keeps the two saved paths.
+                 Its last, Setup, asks before it restarts the game on the setup screen; it is left out
+                 before a game, in an online session and where the game cannot start itself again.
                  Other disc and BIOS keep separate picker answers while Search hides a row,
                  rebuilds the index and opens another file or folder picker.
                  Both pickers reject 1024-byte paths from either dialog, then take 1023 bytes
@@ -111,12 +115,14 @@ Checks:
                 without a format), no pictures in the pack. English prints the previous rows; ja and
                 de print their built-in catalogs' entries (msgctxt "movie pack status"); without
                 those entries the English shows.
-  Setup wizard  Performance sets render scale to 2x. Editing it to Fit to display persists
+  Setup wizard  Performance sets Resolution to 2x. Editing it to Fit to display persists
                 the choice while fullscreen stays On and its setter is never called.
                 Selecting Fullscreen Off dispatches once and reads back from the fake window
-                while render scale stays at 1x.
+                while Resolution stays at 1x.
                 The production wizard offers and saves both modes, keeps disc validation,
                 and preserves the long route for Advanced and direct entry for returning profiles.
+                While no disc is valid a line beside Next says why: no folder yet, or the search's error.
+                The last page says how to open the settings later: by F1, a controller or the touch pad.
                 Battle voices (step 1, returning Advanced profile, synthetic Japanese-disc discovery,
                 settings-backed regional stubs that log each call): US hides the row with no discs
                 and the setting off, shows it when the setting is on (English dispatches only
@@ -258,6 +264,7 @@ static void* fileUser;
 static bool clickCameraHeading, recordRowFocus;
 static int cameraHeadingOffers;
 static int modeClick = -1, modeItem;
+static bool reportModeHelp, modeHelp; // modeHelp: the drop-down is drawn, the row's help follows
 static std::string modePreview;
 static const char* pauseReadbackPhase;
 static bool pauseCombo;
@@ -314,6 +321,10 @@ static int extrasFallbackCalls;
 static std::vector<bool> paneDisabled;
 static const char* cardClick;
 static bool cardSlotCombo, restorePopup, cardProbe;
+// System > Discs and BIOS > Setup: a game runs behind the menu, in an online session or not, and its executable can
+// start again; the question about it open, and the page's rows and the question's texts printed.
+static bool gameRuns, online, executableFound = true;
+static bool setupQuestion, reportSetup;
 static bool recordCardText;
 static std::vector<std::string> cardText;
 struct RestoreCall {
@@ -360,6 +371,7 @@ bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
     if (subtitleCombo) subtitlePreview = preview;
     modeCombo = menu::opt::mode == menu::opt::MODE_NORMAL && !strcmp(id, "##settings_mode");
     if (modeCombo) modePreview = preview;
+    modeHelp = modeCombo && reportModeHelp;
     pauseCombo = pauseReadbackPhase && strcmp(id, "##pause_minimized") == 0;
     if (pauseCombo) printf("pause_preview\t%s\t%s\n", pauseReadbackPhase, preview);
     cardSlotCombo = cardClick && strcmp(id, "##slot") == 0 &&
@@ -377,7 +389,7 @@ bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
     waitCombo = drawn() && strcmp(id, "##vsync_wait") == 0;
     if (waitCombo) waitPreview = preview;
     lockToleranceCombo = lockToleranceProbe && drawn() && strcmp(id, "##display_lock_tolerance") == 0
-        && menu::opt::entries.back().section == menu::DISPLAY && menu::opt::entries.back().group == "Advanced";
+        && menu::opt::entries.back().section == menu::DISPLAY && menu::opt::entries.back().group == "Performance";
     if (lockToleranceCombo) printf("lock-tolerance\tpreview\t%s\t%s\n", id, preview);
     compassCombo = drawn() && strcmp(id, "##field_compass") == 0;
     if (compassCombo) compassPreview = preview;
@@ -466,7 +478,7 @@ bool selectable(const char* label, bool selected, ImGuiSelectableFlags, ImVec2) 
     return clickCameraHeading;
 }
 #endif
-bool sliderInt(const char* id, int* value, int lo, int hi, const char* format, ImGuiSliderFlags, int) {
+bool sliderInt(const char* id, int* value, int lo, int hi, const char* format, ImGuiSliderFlags, int, bool) {
     const bool isCeiling = audioProbe && !baseLatencyProbe && !volumeProbe && strcmp(id, "##latency_max") == 0;
     const bool isBase = baseLatencyProbe && strcmp(id, "##latency") == 0;
     const bool isVolume = volumeProbe && strcmp(id, "##volume") == 0;
@@ -529,6 +541,14 @@ void SetKeyboardFocusHere(int offset) {
         for (const auto* spec : rows.back().specs) printf("\t%s", spec->key.c_str());
     printf("\n");
 }
+void NavMoveRequestSubmit(ImGuiDir, ImGuiDir, ImGuiNavMoveFlags move_flags, ImGuiScrollFlags) {
+    if (!recordRowFocus || (move_flags & ImGuiNavMoveFlags_Activate) != 0) return;
+    const auto& rows = menu::opt::rowsNow;
+    printf("row_focus\t0");
+    if (!rows.empty())
+        for (const auto* spec : rows.back().specs) printf("\t%s", spec->key.c_str());
+    printf("\n");
+}
 bool InputTextWithHint(const char* id, const char*, char* buffer, size_t size, ImGuiInputTextFlags,
                        ImGuiInputTextCallback, void*) {
     if (textImages && textImages->name && !strcmp(id, "##translation-name"))
@@ -553,6 +573,8 @@ void TextUnformatted(const char* text, const char*) {
     if (reportPanes) printf("pane_text\t%s\n", text);
     // rowWithHint registers the row just before drawing its label. Keep even keyless results.
     using namespace menu::opt;
+    if (reportSetup && entryFor(pg.section, pg.submenu, pg.group, text))
+        printf("setup_row\t%s\t%s\n", pg.group.c_str(), text);
     if (discSearch && filtering() && !rowsNow.empty() && entryFor(pg.section, pg.submenu, pg.group, text)) {
         const auto& row = rowsNow.back();
         printf("disc_row\t%s\t%s\t%s\t%s", discSearch->phase, menu::sectionNames[pg.section], pg.group.c_str(), text);
@@ -591,16 +613,18 @@ bool Button(const char* label, const ImVec2&) {
     return clickCardControl(label);
 }
 bool OpenPopup(const char* id, ImGuiPopupFlags) {
+    if (!strcmp(id, "##setup-question")) return setupQuestion = true;
     if (strcmp(id, "Restore card") != 0) return false;
     restorePopup = true;
     return true;
 }
 bool BeginPopupModal(const char* id, bool*, ImGuiWindowFlags) {
     if (browserClick && !strcmp(id, "Browse")) return true;
+    if (!strcmp(id, "##setup-question")) return setupQuestion;
     return restorePopup && strcmp(id, "Restore card") == 0;
 }
 void CloseCurrentPopup() {
-    restorePopup = false;
+    restorePopup = setupQuestion = false;
 }
 ImGuiContext* GetCurrentContext() {
     static ImGuiContext* context = (ImGuiContext*)calloc(1, sizeof(ImGuiContext));
@@ -628,26 +652,36 @@ void wrappedText(const char* fmt, ...) {
     if (discText) printf("disc_text\t%s\t%s\n", discSearch->phase, text);
     if (japaneseDiscs) japaneseDiscs->texts.push_back(rowText(text));
 }
+void wrappedPath(const char* path) { wrappedText("%s", path); }
 #endif
 namespace menu {
 #ifdef MODE_PROBE
 void hint(const char* fmt, ...) {
-    if (!textSources) return;
+    const bool mode = modeHelp;
+    modeHelp = false;
+    if (!textSources && !mode) return;
     char text[256];
     va_list args;
     va_start(args, fmt);
     vsnprintf(text, sizeof text, fmt, args);
     va_end(args);
-    textSources->drawn.push_back("hint\t" + rowText(text));
+    if (mode) printf("mode_help\t%s\n", text);
+    else textSources->drawn.push_back("hint\t" + rowText(text));
 }
 #else
 void hint(const char*, ...) {}
 #endif
 void overrideNote(const char*) {}
+// (Of packs.cpp, which is not linked: a generated stub returns 0, not a string, and "(no pack)" after every name.)
+bool packFor(int, int) { return true; }
+std::string packFolder(const char*) { return {}; }
+std::string packFieldFolder(const char*) { return {}; }
 #ifdef MODE_PROBE
 void textLines(const char* text) {
     if (reportPanes) printf("pane_text\t%s\n", text);
+    if (setupQuestion) printf("setup_text\t%s\n", text);
 }
+bool lookAvailable() { return gameRuns; }
 void arenaFallback(void (*)()) { ++extrasFallbackCalls; }
 #endif
 }
@@ -724,6 +758,12 @@ int presentSetFullscreen(int fullscreen) {
     displayFullscreenCalls.push_back(fullscreen);
     if (fullscreen) displayWindowFlags |= SDL_WINDOW_FULLSCREEN;
     else displayWindowFlags &= ~SDL_WINDOW_FULLSCREEN;
+    return 1;
+}
+int netplayActive(void) { return online; }
+const char* engineExecutable(int) { return executableFound ? "fixture" : nullptr; }
+int engineRestartSetup(void) {
+    printf("setup_restart\n");
     return 1;
 }
 const char* padConfirmButton(void) { return "circle"; }
@@ -803,8 +843,16 @@ int cardListSaves(const uint8_t*, CardSave* out, int max) {
     return count;
 }
 int cardFreeBlocks(const uint8_t*) { return 15; }
-int cardImportSave(uint8_t* data, const char* path, int replace, char* msg, size_t size) {
-    if (!importStub) return 0;
+// The fixture's file holds its path so the import must get the bytes read for that path.
+uint8_t* cardReadSaveFile(const char* path, size_t* size) {
+    *size = strlen(path) + 1;
+    auto* buf = static_cast<uint8_t*>(malloc(*size));
+    if (buf) memcpy(buf, path, *size);
+    return buf;
+}
+int cardImportSaveBytes(uint8_t* data, const char* path, const uint8_t* buf, size_t length, int replace,
+                        char* msg, size_t size) {
+    if (!importStub || !buf || length != strlen(path) + 1 || memcmp(buf, path, length) != 0) return 0;
     const int slot = data == cards[0].data ? 0 : data == cards[1].data ? 1 : -1;
     printf("card_import\tsave\t%d\t%s\t%d\n", slot, path, replace);
     if (importStub->importResult > 0) {
@@ -908,6 +956,8 @@ int regionalSubtitlesEnabled(void) { return settingsInt("cutscene_subtitles", 0)
 void movieVideoSetMode(int) { ++videoModeCalls; }
 void movieVideoSetImages(const char*, const char*) { ++videoImageCalls; }
 void regionalSetSubtitles(int) { ++captionCalls; }
+#endif
+// (The release that runs, which says whose Control scheme the Controls page draws.)
 const char* gameTextOtherRegion(void) {
 #if defined(VERSION_US)
     return "JP";
@@ -915,7 +965,6 @@ const char* gameTextOtherRegion(void) {
     return "US";
 #endif
 }
-#endif
 // (System's Current disc row reads it: a generated stub's null would crash there.)
 const PortDataReport* portDataReport(void) { static PortDataReport report{}; return &report; }
 }
@@ -932,6 +981,7 @@ static void drawCategory(int section, const char* category) {
     menu::opt::sectionSubmenuLabel[section] = category;
     menu::drawSection(section);
 }
+ImGuiContext* GImGui;
 #ifdef MODE_PROBE
 static std::string iniBytes() {
     std::ifstream in(getenv("XG_SETTINGS"), std::ios::binary);
@@ -964,7 +1014,6 @@ static int drawEveryCategory(int section) {
     clearSubmenu(section);
     return rows;
 }
-ImGuiContext* GImGui;
 namespace menu {
 @SECTION_DATA@
 SDL_Window* window() { return presentWindow(); }
@@ -996,10 +1045,11 @@ const char* actionGlyph(const char* button) {
 
 static int hotkeysProbe() {
     // The rows that name a button of the pad's or its key.
-    static const char* const actions[] = {"back; from the list, leave this menu", "choose",
-                                          "the whole description of what the cursor is on",
-                                          "reset the setting the cursor is on (purple: changed)",
-                                          "from the section list, leave this menu"};
+    static const char* const actions[] = {
+        "back one level; from the list of sections, close this menu (Start does that too, only there)",
+        "choose",
+        "put the setting the cursor is on back to its default (purple: changed)",
+        "the whole description of what the cursor is on, as a page"};
     menu::setup.noDisc = true;
     for (int layout = 0; layout < 4; ++layout) {
         localizedPad = layout != 0;
@@ -1175,6 +1225,7 @@ static int discSearchProbe() {
     SearchWindow window;
     DiscSearch probe{};
     discSearch = &probe;
+    gameRuns = true;
     searchInput = "Discs and BIOS";
     auto frame = [&](const char* phase, const char* show, bool reset) {
         probe = {phase, -FLT_MAX};
@@ -1204,6 +1255,36 @@ static int discSearchProbe() {
     discSearch = nullptr;
     searchInput = searchShowClick = nullptr;
     searchRowY = 0;
+    return 0;
+}
+
+// Discs and BIOS over a running game ("game"), before one ("setup"), in an online session or without an executable to
+// start: its rows and whether Search has Setup. Over a game the question is then opened and answered twice.
+static int setupAgainProbe(const char* where) {
+    using namespace menu::opt;
+    gameRuns = strcmp(where, "setup") != 0;
+    online = !strcmp(where, "online");
+    executableFound = strcmp(where, "lost") != 0;
+    SearchWindow window;
+    search("Setup");
+    int indexed = 0;
+    for (const Entry& e : entries) indexed += e.label == "Setup" && e.section == menu::SYSTEM;
+    printf("setup_index\t%d\n", indexed);
+    auto draw = [](const char* click, bool rows = false) {
+        cardClick = click;
+        reportSetup = rows;
+        drawCategory(menu::SYSTEM, "Discs and BIOS");
+        reportSetup = false;
+        if (click) printf("setup_click\t%s\t%d\t%d\n", click, cardClick == nullptr, setupQuestion);
+        cardClick = nullptr;
+    };
+    draw(nullptr, true);
+    if (strcmp(where, "game")) return 0;
+    for (const char* answer : {"Cancel", "Restart now"}) {
+        draw("Run the setup again...");
+        draw(answer);
+    }
+    draw(nullptr);
     return 0;
 }
 
@@ -1338,6 +1419,7 @@ static int sectionSearchProbe(int target, const char* previousSubmenu, const cha
                               int argc, char** words) {
     using namespace menu;
     using namespace menu::opt;
+    SearchWindow window;
     for (int i = 0; i < argc; ++i) {
         // Search from a different submenu so a root jump must clear it.
         sectionSubmenu[target] = previousSubmenu;
@@ -1361,6 +1443,7 @@ static int sectionSearchProbe(int target, const char* previousSubmenu, const cha
 static void cameraHeadingProbe() {
     using namespace menu;
     using namespace menu::opt;
+    SearchWindow window;
     opened(false);
     snprintf(query, sizeof query, "camera_invert");
     drawSection(SEARCH);
@@ -1751,10 +1834,10 @@ static int pauseModeReadbackProbe() {
     using namespace menu::opt;
     auto readback = [](const char* phase) {
         search("pause_minimized");
-        int section = SYSTEM;
+        int section = DISPLAY;
         const bool pending = takeJump(&section);
-        printf("pause_search\t%s\t%d\t%d\t%d\n", phase, matches, pending, section == SYSTEM);
-        // With no jump, draw the System root to check what Simple actually shows.
+        printf("pause_search\t%s\t%d\t%d\t%d\n", phase, matches, pending, section == DISPLAY);
+        // With no jump, draw the category the last one opened (Picture) to check what Simple actually shows.
         pauseReadbackPhase = phase;
         drawSection(section);
         pauseReadbackPhase = nullptr;
@@ -1782,10 +1865,13 @@ static int pauseModeReadbackProbe() {
 static int modeProbe(int click) {
     using namespace menu;
     using namespace menu::opt;
+    gameRuns = true;
     search("audio_latency"); // Leave a jump to an Advanced-only row pending before switching.
     printf("before\t%d\t%d\n", simpleSettings(), jump.pending);
     modeClick = click;
+    reportModeHelp = true;
     drawCategory(SYSTEM, "This menu");
+    reportModeHelp = false;
     modeClick = -1;
     int section = -1;
     bool pending = takeJump(&section);
@@ -1796,7 +1882,8 @@ static int modeProbe(int click) {
     printf("text_search\t%d\t%d\n", matches, pending && section == LANGUAGE);
     search("pause_minimized");
     pending = takeJump(&section);
-    printf("system_search\t%d\t%d\n", matches, pending && section == SYSTEM && sectionSubmenu[SYSTEM] == "Advanced");
+    printf("picture_search\t%d\t%d\n", matches,
+           pending && section == DISPLAY && sectionSubmenu[DISPLAY] == "display\004Picture");
     for (const Entry& e : entries)
         printf("route\t%d\t%s\t%s\t%s\n", e.section, e.submenu.c_str(), e.label.c_str(), e.keys.c_str());
     search("other disc2");
@@ -1849,6 +1936,7 @@ int main(int argc, char** argv) {
     if (argc == 2 && strcmp(argv[1], "--pause-mode-readback") == 0) return pauseModeReadbackProbe();
     if (argc == 2 && strcmp(argv[1], "--search-reset") == 0) return searchResetProbe();
     if (argc == 2 && strcmp(argv[1], "--disc-search") == 0) return discSearchProbe();
+    if (argc == 3 && strcmp(argv[1], "--setup-again") == 0) return setupAgainProbe(argv[2]);
     if (argc == 4 && strcmp(argv[1], "--picker") == 0) return pickerProbe(atoi(argv[2]), argv[3]);
     if (argc == 5 && strcmp(argv[1], "--picker-length") == 0)
         return pickerLengthProbe(atoi(argv[2]), !strcmp(argv[3], "dialogDone"), argv[4]);
@@ -2113,8 +2201,15 @@ static std::vector<std::string> chosenImages;
 static const char* chosenText;
 static int choosePlace = -1, foundPlace;
 static const char* firstInput;
+// The Preset row's cases ("presets"): the entry of the open list the cursor is on, the Preset row's help and the lines
+// of the question are logged.
+static bool presetsCase;
+static const char* focusItem;
+static std::string lastItem;
 static int disabledDepth, nextSection, configureCalls, closeCalls;
-static std::string wizardDraw;
+static std::string wizardDraw, wizardHelp; // each control and text of a frame, in order, and the help box's texts
+static bool errorColour;
+static bool legendPad, touchPad, gamepad; // the last page's cases ("later"): what the player uses, and a controller there
 static std::vector<int> fullscreenCalls;
 static SDL_WindowFlags fakeWindowFlags = SDL_WINDOW_FULLSCREEN;
 static char windowToken;
@@ -2132,6 +2227,7 @@ bool beginCombo(const char* id, const char* preview, ImGuiComboFlags, float) {
     return true;
 }
 bool comboItem(const char* label, bool selected) {
+    lastItem = label;
     if (reportChoices && selected) printf("selected\t%s\t%s\n", activeCombo, label);
     if (choosePlace >= 0 && !strcmp(activeCombo, "##starting-disc")) return choosePlace-- == 0;
     return clickCombo && !strcmp(clickCombo, activeCombo) && !strcmp(clickItem, label);
@@ -2147,8 +2243,9 @@ bool selectable(const char* label, bool, ImGuiSelectableFlags, ImVec2) {
 }
 
 // A BIOS search case's text in the row `row`, without its translation context.
+static bool inTable;
 static void keepBiosText(const char* row, std::string& shown, const char* fmt, va_list args) {
-    if (!besideCase || menu::opt::pg.rowLabel != row) return;
+    if (!besideCase || !inTable || menu::opt::pg.rowLabel != row) return;
     char text[4096];
     vsnprintf(text, sizeof text, fmt, args);
     const char* context = strchr(text, '\004');
@@ -2163,7 +2260,8 @@ void TextDisabled(const char* fmt, ...) {
     keepBiosText("BIOS", biosShown, fmt, args);
     va_end(args);
 }
-bool BeginTable(const char*, int, ImGuiTableFlags, const ImVec2&, float) { return true; }
+bool BeginTable(const char*, int, ImGuiTableFlags, const ImVec2&, float) { return inTable = true; }
+void EndTable() { inTable = false; }
 ImGuiStyle& GetStyle() { return GImGui->Style; }
 ImGuiIO& GetIO() { return GImGui->IO; }
 ImVec2 GetContentRegionAvail() { return ImVec2(400, 300); }
@@ -2176,6 +2274,7 @@ bool BeginPopupModal(const char* id, bool*, ImGuiWindowFlags) {
     return presetPopup && !strcmp(id, "##presetask");
 }
 void CloseCurrentPopup() { presetPopup = false; }
+bool IsItemFocused() { return focusItem && lastItem == focusItem; }
 bool InputText(const char* id, char* buf, size_t size, ImGuiInputTextFlags flags, ImGuiInputTextCallback, void*) {
     if (otherInput && buf == menu::setup.other) {
         snprintf(buf, size, "%s", otherInput); // typed, neither Enter nor Verify pressed
@@ -2200,8 +2299,9 @@ bool InputText(const char* id, char* buf, size_t size, ImGuiInputTextFlags flags
 bool Button(const char* label, const ImVec2&) {
     if (const char* context = strchr(label, '\004')) label = context + 1;
     if (reportWizard) wizardDraw += std::string(label) + "|";
-    if (clickButton && !disabledDepth && !strcmp(label, clickButton)) {
-        if (biosAction || clickOnce) clickButton = nullptr; // Other disc also has a Use button.
+    const bool thisRow = !biosAction || menu::opt::pg.rowLabel == "BIOS (kanji)"; // Other disc has a Use button too.
+    if (clickButton && thisRow && !disabledDepth && !strcmp(label, clickButton)) {
+        if (biosAction || clickOnce) clickButton = nullptr;
         return true;
     }
     return presetPopup && applyPreset && !strcmp(label, "Apply");
@@ -2212,7 +2312,13 @@ void BeginDisabled(bool disabled) {
 void EndDisabled() { disabledDepth >>= 1; }
 void TextUnformatted(const char* text, const char*) {
     if (reportWizard) wizardDraw += std::string(text) + "|";
+    if (besideCase && inTable && menu::opt::pg.tail && menu::opt::pg.rowLabel == "BIOS" && text != nullptr) {
+        const char* context = strchr(text, '\004');
+        biosShown = context ? context + 1 : text;
+    }
 }
+void PushStyleColor(ImGuiCol, const ImVec4& colour) { errorColour = &colour == &skin::textError; }
+void PopStyleColor(int) { errorColour = false; }
 }
 void wrappedText(const char* fmt, ...) {
     va_list args;
@@ -2224,6 +2330,13 @@ void wrappedText(const char* fmt, ...) {
     keepBiosText("Status", status, fmt, args);
     va_end(args);
     if (!status.empty()) biosStatus.push_back(status);
+    if (reportWizard) {
+        char text[4096];
+        va_start(args, fmt);
+        vsnprintf(text, sizeof text, fmt, args);
+        va_end(args);
+        wizardDraw += std::string(errorColour ? "error: " : "") + text + "|";
+    }
     if (!biosAction || menu::opt::pg.rowLabel != "BIOS (kanji)") return;
     printf("bios_message\t%d\t", menu::biosMsg.error);
     va_start(args, fmt);
@@ -2232,6 +2345,7 @@ void wrappedText(const char* fmt, ...) {
     printf("\n");
 }
 namespace menu {
+@SECTION_DATA@
 SDL_Window* window() { return fakeWindow; }
 void hint(const char* fmt, ...) {
     va_list args;
@@ -2244,10 +2358,25 @@ void hint(const char* fmt, ...) {
         keepBiosText("BIOS folder", biosHint, fmt, args);
     }
     va_end(args);
+    if (reportWizard) {
+        char text[4096];
+        va_start(args, fmt);
+        vsnprintf(text, sizeof text, fmt, args);
+        va_end(args);
+        wizardHelp += std::string(text) + "|";
+    }
+    if (!presetsCase || opt::pg.rowLabel != "Preset") return;
+    printf("preset_help\t");
+    va_start(args, fmt);
+    vprintf(fmt, args);
+    va_end(args);
+    printf("\n");
 }
 void overrideNote(const char*) {}
 void textLines(const char* text) {
+    if (reportWizard) wizardDraw += std::string(text) + "|";
     if (besideCase && opt::pg.rowLabel == "Status") biosStatus.push_back(text);
+    if (presetsCase) printf("preset_line\t%s\n", text);
 }
 void gameTextLanguageRow(const char*, const std::vector<FoundTranslation>& found, bool*) {
     if (reportWizard) wizardDraw += "Game text language|";
@@ -2258,6 +2387,7 @@ void gameTextLanguageRow(const char*, const std::vector<FoundTranslation>& found
 void showSetupSection(int section) { nextSection = section; }
 void openPreGameSettings() { ++configureCalls; }
 void closeMenu() { ++closeCalls; }
+bool menuUsesPad() { return legendPad; }
 bool gameTextUseTranslation(const char* name, const char* disc1, const char* disc2, char*, size_t) {
     printf("translation\t%s\t%s\t%s\n", name, disc1, disc2);
     return true;
@@ -2265,6 +2395,8 @@ bool gameTextUseTranslation(const char* name, const char* disc1, const char* dis
 }
 extern "C" {
 const char* gameTextOtherRegion() { return !strcmp(fixtureRegion, "US") ? "JP" : "US"; }
+int touchShown(void) { return touchPad; }
+bool SDLCALL SDL_HasGamepad(void) { return gamepad; }
 """ + SETUP_PATH_FX + r"""
 static CdImageInfo chosenInfo(const std::string& path) {
     CdImageInfo info{};
@@ -2483,6 +2615,7 @@ const PortDataReport* portDataReport(void) { static PortDataReport report{}; ret
 // Battle voices: synthetic Japanese-disc discovery and settings-backed regional setters that log each call.
 // In the "found" cases it answers as cd/regional.c: a path set is verified alone, else a disc beside the starting one.
 int regionalSourceFoundBeside(int disc, const char* startingImage) {
+    if (presetsCase) return fixtureJapaneseDiscs >> (disc - 1) & 1; // (a bit for each disc)
     if (!foundCase) return fixtureJapaneseDiscs;
     discLooks++;
     const char* configured = settingsGet(disc == 1 ? "japanese_disc1" : "japanese_disc2");
@@ -2493,6 +2626,8 @@ int regionalSourceFoundBeside(int disc, const char* startingImage) {
     return cdFindImageBeside(startingImage, "JP", disc, path, sizeof path);
 }
 int regionalBattleEnabled(void) { return settingsInt("japanese_battle_voices", 0); }
+int regionalMovieEnabled(void) { return presetsCase && settingsInt("japanese_cutscene_audio", 0); }
+int regionalSubtitlesEnabled(void) { return presetsCase ? settingsInt("cutscene_subtitles", 0) : 0; }
 void regionalSetBattle(int on) {
     printf("call\tregionalSetBattle(%d)\n", on);
     settingsSetInt("japanese_battle_voices", on ? 1 : 0);
@@ -2534,11 +2669,13 @@ static void fullscreenFrame(const char* phase) {
 static void wizardFrame(int step, const char* button) {
     clickButton = button;
     wizardDraw.clear();
+    wizardHelp.clear();
     nextSection = -1;
     if (step == 0) menu::setupWizardStep1();
     else menu::setupWizardStep2();
     printf("frame\t%d\t%d\t%d\t%d\t%s\n", nextSection, configureCalls, closeCalls,
            menu::discSetupAccepted(), wizardDraw.c_str());
+    printf("help\t%s\n", wizardHelp.c_str());
     clickButton = nullptr;
 }
 
@@ -2602,6 +2739,16 @@ int main(int argc, char** argv) {
             }
             wizardFrame(0, nullptr);
             clickCombo = clickItem = nullptr;
+            return 0;
+        }
+        if (!strcmp(argv[1], "later") && argc == 4) {
+            // The last page as it is drawn for the keyboard, a "controller", the "touch" pad, or "both" of these.
+            validDisc = true;
+            menu::discSetupOpened(fixtureRegion, false, false);
+            legendPad = strcmp(argv[3], "keyboard") != 0;
+            touchPad = !strcmp(argv[3], "touch") || !strcmp(argv[3], "both");
+            gamepad = !strcmp(argv[3], "controller") || !strcmp(argv[3], "both");
+            wizardFrame(1, nullptr);
             return 0;
         }
         if (!strcmp(argv[1], "beside") && argc >= 6) {
@@ -2855,6 +3002,41 @@ int main(int argc, char** argv) {
             wizardFrame(0, "Use this translation");
             return discSetupCommand("setup-start", "") ? 0 : 2;
         }
+        if (!strcmp(argv[1], "presets") && argc == 4) {
+            // The last page: the Preset row's help with its list closed, then with the cursor on each entry, and each
+            // entry's question. None is applied. Then F1's page, which the setup's Settings show too: the questions of
+            // its own, in the setup and in the game, and those of the pre-game menu's page.
+            using namespace menu;
+            presetsCase = validDisc = true;
+            fixtureJapaneseDiscs = atoi(argv[3]);
+            discSetupOpened(fixtureRegion, false, false);
+            printf("preset_closed\n");
+            wizardFrame(1, nullptr);
+            clickCombo = "##preset";
+            for (const opt::Preset& preset : opt::presets()) {
+                clickItem = "";
+                focusItem = preset.name;
+                printf("preset_open\t%s\n", preset.name);
+                wizardFrame(1, nullptr);
+                clickItem = preset.name;
+                printf("preset_ask\t%s\n", preset.name);
+                wizardFrame(1, nullptr);
+                presetPopup = false;
+            }
+            clickCombo = nullptr;
+            for (const char* when : {"before", "pregame", "running"}) {
+                setup.startupMenu = !strcmp(when, "pregame");
+                setup.accepted = !strcmp(when, "running");
+                for (int i = 0; i < (int)opt::presets().size(); ++i) {
+                    printf("preset_f1\t%s\t%s\n", when, opt::presets()[i].name);
+                    opt::askPreset(i);
+                    if (setup.startupMenu) setupPresets();
+                    else presetsSection();
+                    presetPopup = false;
+                }
+            }
+            return 0;
+        }
         bool returning = !strcmp(argv[1], "returning");
         validDisc = returning;
         menu::discSetupOpened(fixtureRegion, !returning, false);
@@ -2904,7 +3086,9 @@ int main(int argc, char** argv) {
     return 0;
 }
 """
-fx.TEMPLATES["wizard"] = WIZARD_FX.replace("@SKIN_DATA@", SKIN_DATA.group(0) if SKIN_DATA else "#error no menuPointerNames")
+fx.TEMPLATES["wizard"] = WIZARD_FX.replace(
+    "@SKIN_DATA@", SKIN_DATA.group(0) if SKIN_DATA else "#error no menuPointerNames").replace(
+    "@SECTION_DATA@", SECTION_DATA.group(0) if SECTION_DATA else "#error no sectionNames")
 fx.SOURCES["wizard"] = [OPTIONS, SECTIONS]
 
 MENU_SIZE_FX = fx.COMMON + r"""
@@ -3629,7 +3813,7 @@ def checks(rec: Records, others: dict[str, list[str]], calls: list[Call], check)
     hold_names, hold_values = map(list, zip(*HOLD_CHOICES))
     check(hold.get("tracked") and not hold.get("text") and not hold.get("def") and hold.get("default") == "0"
           and hold.get("names") == hold_names and hold.get("values") == hold_values
-          and len(hold_rows) == 1 and hold_rows[0]["group"] == "Text" and hold_rows[0]["items"] == hold_names
+          and len(hold_rows) == 1 and hold_rows[0]["group"] == "Text speed and backlog" and hold_rows[0]["items"] == hold_names
           and rec.hold == ["Off", "Off", "0", ""],
           "hold dropdown: ordered F1 choices, stored values and Off default", str((hold, hold_rows, rec.hold)))
     hold_presets = {p["preset"]: p["value"] for p in rec.presets if p["key"] == "text_hold_fast"}
@@ -3688,7 +3872,7 @@ def audio_volume_checks(draw: list, seeded: bytes, check) -> None:
           repr(draw))
 
 
-def audio_checks(rec: Records, check) -> None:
+def audio_checks(rec: Records, ver: str, check) -> None:
     rows = [r for r in rec.rows if r["section"] == "Audio"]
     for r in rows:
         route = "/".join(part for part in ("Audio", r["submenu"]) if part)
@@ -3700,12 +3884,22 @@ def audio_checks(rec: Records, check) -> None:
     check(output == [""], "Audio index: Output appears exactly once at the root", repr(output))
     japanese_keys = {"japanese_battle_voices", "japanese_cutscene_audio", "japanese_disc1", "japanese_disc2"}
     japanese = sorted((key, r["submenu"], r["group"]) for r in rows for key in r["keys"] if key in japanese_keys)
-    check(japanese == sorted((key, "", "Japanese audio") for key in japanese_keys),
-          "Audio index: all four Japanese audio rows appear once, directly under Audio > Japanese audio",
-          repr(japanese))
+    if ver == "us":
+        check(japanese == sorted((key, "", "Japanese audio") for key in japanese_keys),
+              "Audio index: all four Japanese audio rows appear once, directly under Audio > Japanese audio",
+              repr(japanese))
+        voices = {r["keys"][0]: r["items"] for r in rows
+                  if r["keys"] and r["keys"][0] in ("japanese_battle_voices", "japanese_cutscene_audio")}
+        check(voices == {"japanese_battle_voices": ["English", "Japanese"],
+                         "japanese_cutscene_audio": ["English", "Japanese"]},
+              "Audio index: Battle voices and Cutscene audio offer English and Japanese", repr(voices))
+    else:
+        # On the Japanese release the four Japanese audio rows do nothing, so the category is hidden.
+        check(japanese == [] and not [r for r in rows if r["group"] == "Japanese audio"],
+              "Audio index (JP): Japanese audio category is hidden on the Japanese release", repr(rows))
 
 
-def controls_checks(rec: Records, check) -> None:
+def controls_checks(rec: Records, ver: str, check) -> None:
     rows = [r for r in rec.rows if r["section"] == "Controls"]
     mouse = [
         ("menu_mouse", "Mouse in F1 menu"),
@@ -3727,8 +3921,8 @@ def controls_checks(rec: Records, check) -> None:
     neighbors = [(r["submenu"], r["group"], r["label"], " ".join(r["keys"]))
                  for r in rows if r not in moved]
     check(neighbors == [
-        ("", "Controller", "JP controls (US)", "jp_controls_us"),
-        ("", "Controller", "US controls (JP)", "us_controls_jp"),
+        # One row, the running release's: the other release's setting does nothing in it (xg-zyrq1.1).
+        ("", "Controller", "Control scheme", "jp_controls_us" if ver == "us" else "us_controls_jp"),
         ("", "Controller", "Auto-run", "auto_run"),
         ("", "Controller", "Controller profile", ""),
         ("", "Controller", "Button symbols", "button_symbols"),
@@ -3742,6 +3936,15 @@ def controls_checks(rec: Records, check) -> None:
         ("", "Touch pad", "Touch opacity", "touch_pad_opacity"),
         ("", "Touch pad", "Touch size", "touch_pad_size"),
     ], "Controls index: neighboring rows keep their membership and routes", repr(neighbors))
+    # Off (0) is the release's own buttons, a disc's own disc_controls 1: the names say which, and no Off or On.
+    schemes = ["US: Cross confirms", "Japanese: Circle confirms"]
+    named = {key: (spec["label"], spec["names"], spec["values"], spec["default"]) for key, spec in rec.specs.items()
+             if key in ("jp_controls_us", "disc_controls", "us_controls_jp")}
+    check(named == {"jp_controls_us": ("Control scheme", schemes, ["0", "1"], "0"),
+                    "disc_controls": ("Control scheme", schemes, ["0", "1"], "1"),
+                    "us_controls_jp": ("Control scheme", schemes[::-1], ["0", "1"], "0")},
+          "Controls table: the three control settings share one name and the schemes' names, each from its own default",
+          repr(named))
 
 
 TV_COLOUR_ROWS = [
@@ -3811,7 +4014,7 @@ def tv_colour_checks(fixtures: fx.Fixtures, exe: Path, rec: Records, work: Path,
     source = SECTIONS.read_text(encoding="utf-8")
     heading = ('    opt::group(N_("TV colour"));\n'
                '    tvColorRows();\n\n')
-    next_submenu = "    // ---- what most players never change"  # Display's Advanced group
+    next_submenu = "    // ---- what most players never change"  # Display's Performance group
     toggle = ('    if (opt::specRow("tv_color"))\n'
               '        hint("The picture\'s colours as a CRT television showed them, with or without a shader.");')
     if any(source.count(anchor) != 1 for anchor in (heading, next_submenu, toggle)):
@@ -3844,20 +4047,18 @@ def no_disc_hotkeys_checks(exe: Path, work: Path, check) -> None:
     if p.returncode != 0:
         raise fx.Broken(f"no-disc Hotkeys probe: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
     lines = p.stdout.splitlines()
-    for layout, (case, choose, back, whole, reset, leave) in enumerate((
-        ("English fallback", "Back/Enter", "Circle/Esc", "Share/H", "Start/Delete", "Start"),
-        ("localized pad labels", "Bouton retour/Enter", "Rond/Esc", "Bouton partage/H", "Bouton démarrer/Delete",
-         "Bouton démarrer"),
-        ("native glyphs", "O/Enter", "X/Esc", "</H", ">/Delete", ">"),
-        ("no controller", "Enter", "Esc", "H", "Delete", "Bouton démarrer"),
+    for layout, (case, choose, back, reset, whole) in enumerate((
+        ("English fallback", "Back/Enter", "Circle/Esc", "Start/Delete", "Share/H"),
+        ("localized pad labels", "Bouton retour/Enter", "Rond/Esc", "Bouton démarrer/Delete", "Bouton partage/H"),
+        ("native glyphs", "O/Enter", "X/Esc", ">/Delete", "</H"),
+        ("no controller", "Enter", "Esc", "Delete", "H"),
     )):
         observed = [line for line in lines if line.startswith(f"{layout}\t")]
         check(observed == [
-            f"{layout}\tback; from the list, leave this menu\t{back}",
+            f"{layout}\tback one level; from the list of sections, close this menu (Start does that too, only there)\t{back}",
             f"{layout}\tchoose\t{choose}",
-            f"{layout}\tthe whole description of what the cursor is on\t{whole}",
-            f"{layout}\treset the setting the cursor is on (purple: changed)\t{reset}",
-            f"{layout}\tfrom the section list, leave this menu\t{leave}",
+            f"{layout}\tput the setting the cursor is on back to its default (purple: changed)\t{reset}",
+            f"{layout}\tthe whole description of what the cursor is on, as a page\t{whole}",
         ], f"No-disc Hotkeys {case}: the menu's buttons and keys", repr(observed))
 
 
@@ -3919,6 +4120,9 @@ def wizard_render_scale_checks(fixtures: fx.Fixtures, work: Path, ver: str, chec
           "Setup wizard: INI persists upscale=fit and fullscreen=1", repr(stored))
     wizard_fullscreen_checks(exe, work, check)
     wizard_mode_checks(exe, work, ver, check)
+    wizard_next_checks(exe, work, ver, check)
+    wizard_later_checks(exe, work, ver, check)
+    wizard_preset_checks(exe, work, ver, check)
     wizard_battle_voices_checks(exe, work, ver, check)
     bios_row_checks(exe, work, check)
     wizard_bios_search_checks(exe, work, ver, check)
@@ -4211,6 +4415,8 @@ def wizard_other_disc_checks(exe: Path, work: Path, ver: str, check) -> None:
          [search, ("type", usb), ("type", "")], ""),
         ("disc in the drive, Other image emptied after a search that found nothing", disc, usb, "drive", disc, usb, "-",
          [nowhere, clear], ""),
+        ("disc in the drive, Other image emptied before a search that found nothing", disc, usb, "drive", disc, usb, "-",
+         [clear, nowhere], ""),
         ("a disc chosen in the Found list", old, usb, "empty", disc, "-", "-", [search, ("found", "0")], ""),
         ("a mod's Disc 1 and disc2", old, usb_modded, "empty", modded, "-", "-", [search], usb_modded),
         ("disc2 gone", old, gone, "empty", disc, "-", "-", [search], gone),
@@ -4437,6 +4643,8 @@ def setup_release_checks(exe: Path, work: Path, ver: str, check) -> None:
           message="Fixture image missing")
     probe("own Starting image, invalid pair", mixed, "other", new2, "verify", own1, picked=(own1, new2),
           message="Fixture pair rejected")
+    probe("empty folder after valid disc clears stale selection", mixed, "enter", folder, "enter", "/empty",
+          picked=("", ""), message="No Xenogears image in /empty or the folders in it.")
 
 
 def wizard_typed_folder_checks(exe: Path, work: Path, ver: str, check) -> None:
@@ -4550,6 +4758,9 @@ def wizard_found_disc_checks(exe: Path, work: Path, ver: str, check) -> None:
 def bios_row_checks(exe: Path, work: Path, check) -> None:
     valid = "test-bios.bin"
     blank = "No BIOS: the kanji glyphs are blank"
+    # The row's own line comes first, wrapped as the messages are (kromPath names no image in this fixture).
+    none = ["0", "None read: the save titles on the memory card screens and the text that scrolls over some scenes are "
+                 "blank"]
     ini = work / "bios-row.ini"
     for action, path, prior, calls, saved, messages in (
         ("Enter", "none", valid, ["none"], "none", [["0", blank]]),
@@ -4571,7 +4782,7 @@ def bios_row_checks(exe: Path, work: Path, check) -> None:
         shown = [line[1:] for line in lines if line[0] == "bios_message"]
         check(actual == calls and stored == [f"bios={saved}"],
               f"{name} calls kromSetBios with {calls} and leaves bios={saved}", repr((actual, stored)))
-        check(shown == messages, f"{name} shows {messages}", repr(shown))
+        check(shown == [none, *messages], f"{name} shows {messages}", repr(shown))
 
 
 def wizard_battle_voices_checks(exe: Path, work: Path, ver: str, check) -> None:
@@ -4656,21 +4867,29 @@ def wizard_mode_checks(exe: Path, work: Path, ver: str, check) -> None:
         lines = [line.split("\t") for line in p.stdout.splitlines()]
         frames = [(fields[1:5], set(fields[5].split("|"))) for fields in lines if fields[0] == "frame"]
         modes = [fields[1] for fields in lines if fields[0] == "mode"]
-        return frames, modes
+        first = [fields[-1].split("|")[:-1] for fields in lines if fields[0] in ("frame", "help")][:2]
+        return frames, modes, first
 
     common = {"Disc folder", "Starting disc", "BIOS folder", "BIOS", "##ui_language", "Game text language", "Next"}
     advanced_rows = {"##movie-language", "##control_scheme", "##button_symbols", "##setup_wizard_menu_on_startup"}
     for choice in ("Simple", "Advanced"):
         simple = choice == "Simple"
         ini = work / f"wizard-{choice}.ini"
-        frames, modes = run(ini, choice)
+        if not simple:  # a new player who started with a disc before: only the start's own keys are saved (startnotes.h)
+            ini.write_text("menu_note=2\nversion_seen=2026.12.24.0\n", encoding="utf-8")
+        frames, modes, first = run(ini, choice)
+        check(first == [["Simple", "Advanced",
+                         "Simple: the settings most players change, and a short setup.",
+                         "Advanced: every setting. The setup also asks about voices, subtitles and controls."],
+                        ["You can switch at any time in System > This menu."]],
+              f"Wizard {choice}: the first screen says what the two modes are, and where to switch", repr(first))
         intro, invalid, valid, options, rejected, accepted = frames
         check(intro[0][0] == "0" and {"Simple", "Advanced"} <= intro[1] and not common & intro[1],
               f"Wizard {choice}: offers both modes before disc and language options", repr(intro))
         check(invalid[0][0] == "-1" and valid[0][0] == "1" and common <= valid[1] and
               (not advanced_rows & valid[1] if simple else advanced_rows <= valid[1]),
               f"Wizard {choice}: disc validation gates Next and the language and BIOS rows remain", repr(frames[1:3]))
-        check({"##preset", "##fullscreen", "##upscale", "Start Game"} <= options[1] and
+        check({"##preset", "Fullscreen", "##fullscreen", "Resolution", "##upscale", "Start Game"} <= options[1] and
               ("Configure" in options[1], "Save preset" in options[1], options[0][1]) ==
               (not simple, not simple, "0" if simple else "1"),
               f"Wizard {choice}: preset, fullscreen and scale with mode-specific shortcuts", repr(options))
@@ -4690,9 +4909,146 @@ def wizard_mode_checks(exe: Path, work: Path, ver: str, check) -> None:
     ):
         ini = work / "wizard-returning.ini"
         ini.write_text(saved, encoding="utf-8")
-        frames, _ = run(ini, "returning")
+        frames, _, _ = run(ini, "returning")
         check(common <= frames[0][1] and not {"Simple", "Advanced"} & frames[0][1],
               f"Wizard returning player ({case}): opens directly to setup", repr(frames))
+
+
+def wizard_next_checks(exe: Path, work: Path, ver: str, check) -> None:
+    # Page 1 with Next pressed and no disc folder yet, one given without a disc in it (then Next again), and one with
+    # the disc: what is drawn last, and the page Next went to (-1: none).
+    choose = "Choose the folder your disc images are in."
+    none = "error: No Xenogears image in /empty or the folders in it."
+    for mode in ("simple", "advanced"):
+        ini = work / "wizard-next.ini"
+        ini.write_text(f"menu_mode={mode}\n", encoding="utf-8")
+        p = fx.run([exe, "again", ver.upper(), "/games/xeno/disc1.cue", "next", "-", "enter", "/empty", "next", "-",
+                    "enter", "/games/xeno"], 120, env={"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"})
+        if p.returncode != 0:
+            raise fx.Broken(f"wizard Next: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        frames = [line.split("\t") for line in p.stdout.splitlines() if line.startswith("frame\t")][:5]
+        drawn = [frame[5].split("|")[:-1] for frame in frames]
+        before = [(frame[1], texts[-2:]) for frame, texts in zip(frames, drawn)]
+        check(before[:3] == [("-1", [choose, "Next"]), ("-1", [none, "Next"]), ("-1", [none, "Next"])]
+              and [page for page, _ in before[3:]] == ["-1", "1"]
+              and all(texts[-1] == "Next" and not {choose, none} & set(texts) for texts in drawn[3:]),
+              f"Wizard Next ({mode}): one line says why it cannot be chosen, and goes with a valid disc", repr(before))
+
+
+def wizard_later_checks(exe: Path, work: Path, ver: str, check) -> None:
+    # The last page's line on opening the settings later, for what the player uses, just before Start Game.
+    keys = "Click both sticks, or press Guide, to open the settings while you play: picture, speed, save states and more."
+    for used, line in (
+        ("keyboard", "F1 opens the settings while you play: picture, speed, save states and more."),
+        ("controller", keys),
+        ("touch", "The touch pad's menu button (three bars) opens the settings while you play: picture, speed, save "
+                  "states and more."),
+        ("both", keys),
+    ):
+        for mode in ("simple", "advanced"):
+            ini = work / "wizard-later.ini"
+            ini.write_text(f"menu_mode={mode}\n", encoding="utf-8")
+            p = fx.run([exe, "later", ver.upper(), used], 120, env={"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"})
+            if p.returncode != 0:
+                raise fx.Broken(f"wizard later: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+            drawn = [line.split("\t")[5].split("|")[:-1] for line in p.stdout.splitlines() if line.startswith("frame\t")]
+            check(len(drawn) == 1 and drawn[0][-2:] == [line, "Start Game"],
+                  f"Wizard Start Game ({used}, {mode}): how to open the settings later", repr(drawn))
+
+
+# The setup's Preset row: each preset in a sentence (options.cpp presetText), the entry's under the cursor alone while
+# the list is open, as the help box does not scroll then: three lines of its narrowest size, 960x720.
+PRESET_TEXTS = {
+    "Faithful": "The PlayStation's picture, with a CRT television's colours.",
+    "Enhanced (Normal Mode)": "Widescreen, high resolution, 60 Hz, light and depth effects, free camera. The original "
+                              "difficulty.",
+    "Enhanced (Hard Mode)": "The Enhanced look with harder battles: fewer of them, and three times the EXP and gold.",
+    "Enhanced (Normal Mode, Undub)": "Enhanced (Normal Mode) with Japanese battle voices, Japanese cutscene audio and "
+                                     "Japanese-translation subtitles.",
+    "Enhanced (Hard Mode, Undub)": "Enhanced (Hard Mode) with Japanese battle voices, Japanese cutscene audio and "
+                                   "Japanese-translation subtitles.",
+    "Crisp Widescreen": "Widescreen, high resolution and 60 Hz, without the light and depth effects.",
+    "Enhanced 60 Hz": "The Enhanced engine with every 60 Hz mode on: fields (with their 20 and 15 fps rooms), the world "
+                      "map and battles.",
+    # Performance now also turns Smooth edges (MSAA) off.
+    "Performance": "For handhelds and integrated graphics: 2x resolution, Smooth edges (MSAA) and light and depth "
+                   "effects off.",
+    "Streaming": "More sound queued ahead (100 ms, growing up to 250 ms), so capture and streaming software and busy "
+                 "machines do not make it crackle.",
+}
+
+
+def wizard_preset_checks(exe: Path, work: Path, ver: str, check) -> None:
+    found = "Your Japanese discs were found: the Undub presets play their voices."
+    for mode, discs, voices in (("simple", 3, 0), ("advanced", 3, 0), ("simple", 0, 0), ("advanced", 1, 0),
+                                ("simple", 1, 0), ("simple", 3, 1), ("advanced", 3, 1)):
+        ini = work / f"wizard-presets-{mode}-{discs}-{voices}.ini"
+        ini.write_text(f"menu_mode={mode}\n" + voices * "japanese_battle_voices=1\njapanese_cutscene_audio=1\n"
+                       "cutscene_subtitles=2\n", encoding="utf-8")
+        p = fx.run([exe, "presets", ver.upper(), str(discs)], 120, env={"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"})
+        if p.returncode != 0:
+            raise fx.Broken(f"wizard presets ({mode}): exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+        shown: dict[tuple[str, ...], dict[str, list[str]]] = {}
+        for line in (line.split("\t") for line in p.stdout.splitlines()):
+            if line[0] in ("preset_closed", "preset_open", "preset_ask", "preset_f1"):
+                now = shown[tuple(line)] = {"preset_help": [], "preset_line": []}
+            elif line[0] in ("preset_help", "preset_line"):
+                now[line[0]].append(line[1])
+        # The engine changes when the game starts, so only a running game says "at the next launch"; and a page names
+        # what it has itself to add the Japanese discs with.
+        questions = {("setup", key[1]): value["preset_line"] for key, value in shown.items() if key[0] == "preset_ask"}
+        questions |= {key[1:]: value["preset_line"] for key, value in shown.items() if key[0] == "preset_f1"}
+        changes = " -> Enhanced"
+        engine = {key: [line for line in lines if line.endswith((changes, changes + " (at the next launch)"))]
+                  for key, lines in questions.items()}
+        wrong = {key: lines for key, lines in engine.items()
+                 if lines != (["Engine: Original -> Enhanced" + " (at the next launch)" * (key[0] == "running")]
+                              if key[1].startswith(("Enhanced", "Crisp")) else [])}
+        check(len(questions) == 4 * len(PRESET_TEXTS) and not wrong,
+              f"Presets ({mode}, Japanese discs {discs}): only a running game's question says that the engine waits for "
+              "the next launch", repr(wrong))
+        asks = {"setup": "Put your Japanese discs in the disc folder on the page before.",
+                "f1": "Add the disc images in Audio > Japanese audio to apply this preset."}
+        wrong = {key: lines for key, lines in questions.items()
+                 if [line for line in lines if line in asks.values()]
+                 != ([asks["setup" if key[0] == "setup" else "f1"]] if "Undub" in key[1] and discs != 3 else [])}
+        check(not wrong, f"Presets ({mode}, Japanese discs {discs}): a missing disc's question says where to add it",
+              repr(wrong))
+        # The voices and subtitles that are on: in the setup, which asks for them, no preset switches them off; in the
+        # pre-game menu and in the game most do.
+        listed = {key: [line for line in lines if line.startswith(("Battle voices: ", "Cutscene audio: ", "Subtitles: "))]
+                  for key, lines in questions.items()}
+        # Battle voices and Cutscene audio now use English / Japanese everywhere (presets, F1, setup).
+        on = ["Battle voices: English -> Japanese", "Cutscene audio: English -> Japanese",
+              "Subtitles: Off -> Japanese translation"]
+        off = ["Battle voices: Japanese -> English", "Cutscene audio: Japanese -> English",
+               "Subtitles: Japanese translation -> Off"]
+        plain = ("Faithful", "Enhanced (Normal Mode)", "Enhanced (Hard Mode)")
+        wrong = {key: lines for key, lines in listed.items()
+                 if lines != (on if "Undub" in key[1] and not voices else
+                              off if key[0] in ("pregame", "running") and key[1] in plain and voices else [])}
+        check(not wrong, f"Presets ({mode}, Japanese voices {('off', 'on')[voices]}): the setup's questions do not switch "
+              "them off, the pre-game menu's and the game's do, and the Undub ones switch them on", repr(wrong))
+        settings_note = "F1 opens the settings while you play: picture, speed, save states and more."
+        lines = [line for line in shown.get(("preset_closed",), {}).get("preset_line", []) if line != settings_note]
+        check(lines == ([found] if mode == "simple" and discs == 3 and ver == "us" else []),
+              f"Setup wizard presets ({mode}, Japanese discs {discs}): only Simple with both Japanese discs says that "
+              "they were found",
+              repr(lines))
+        if discs != 3 or voices:
+            continue
+        closed = shown.get(("preset_closed",), {}).get("preset_help", [])
+        check(closed[-1:] == ["Choose a preset to review its changes."],
+              f"Setup wizard presets ({mode}): the closed list says that choosing one shows its changes", repr(closed))
+        opened = {key[1]: value["preset_help"] for key, value in shown.items() if key[0] == "preset_open"}
+        check(opened == {name: [text] for name, text in PRESET_TEXTS.items()} and
+              all(len(text) <= 170 for text in PRESET_TEXTS.values()),
+              f"Setup wizard presets ({mode}): the open list describes the entry under the cursor in one short text",
+              repr(opened))
+        asked = {key[1]: value["preset_line"] for key, value in shown.items() if key[0] == "preset_ask"}
+        check({name: lines[:1] for name, lines in asked.items()} == {name: [text] for name, text in PRESET_TEXTS.items()}
+              and all(name in lines[1] for name, lines in asked.items()),
+              f"Setup wizard presets ({mode}): each question starts with that text, then names the preset", repr(asked))
 
 
 def card_image_path_checks(exe: Path, work: Path, check) -> None:
@@ -4981,7 +5337,7 @@ def search_reset_checks(exe: Path, work: Path, check) -> None:
 
 def disc_search_checks(exe: Path, work: Path, check) -> None:
     swap_rows = [["Other disc", "disc2", "disc_swap"], ["Automatic disc swap", "disc_swap"]]
-    all_rows = [["BIOS (kanji)", "bios"], ["Current disc"], *swap_rows]
+    all_rows = [["Current disc"], *swap_rows, ["BIOS (kanji)", "bios"], ["Setup"]]
     for mode in ("advanced", "simple"):
         ini = work / f"disc-search-{mode}.ini"
         # Only the path strings exist. Each mode has a fresh process and its own scratch INI.
@@ -5019,6 +5375,33 @@ def disc_search_checks(exe: Path, work: Path, check) -> None:
             saved = [line[2] for line in lines if line[:2] == ["disc_ini", phase]]
             check(sorted(saved) == sorted([f"menu_mode={mode}", *paths, f"disc_swap={swap}"]),
                   f"{name} {phase} saves {swap} with both paths intact", repr(saved))
+
+
+def setup_again_checks(exe: Path, work: Path, check) -> None:
+    for mode in ("advanced", "simple"):
+        for where, shown in (("game", True), ("setup", False), ("online", False), ("lost", False)):
+            ini = work / "setup-again.ini"
+            ini.write_text(f"menu_mode={mode}\n", encoding="utf-8")
+            p = fx.run([exe, "--setup-again", where], 120, env={"XG_SETTINGS": str(ini), "PATH": "/usr/bin:/bin"})
+            if p.returncode != 0:
+                raise fx.Broken(f"{exe.parent.name}: exit {p.returncode}\n{p.stdout[-1600:]}{p.stderr[-800:]}")
+            lines = [line.split("\t") for line in p.stdout.splitlines()]
+            rows = [line[2] for line in lines if line[0] == "setup_row" and line[1] == "Discs and BIOS"]
+            indexed = [line[1:] for line in lines if line[0] == "setup_index"]
+            check(len(rows) == 4 + shown and (rows[-1] == "Setup") == shown and "Setup" not in rows[:-1]
+                  and indexed == [["1" if shown else "0"]],
+                  f"Setup again ({where}, {mode}): " + ("the last row of Discs and BIOS" if shown else "no such row"),
+                  repr((rows, indexed)))
+            if not shown:
+                continue
+            steps = [line for line in lines if line[0] in ("setup_click", "setup_text", "setup_restart")]
+            question = ["setup_text", "Start the game again with the setup? Progress since your last save is lost. Your "
+                                      "settings, memory cards and save states stay."]
+            opened = [question, ["setup_click", "Run the setup again...", "1", "1"], question]
+            check(steps == [*opened, ["setup_click", "Cancel", "1", "0"],
+                            *opened, ["setup_restart"], ["setup_click", "Restart now", "1", "0"]],
+                  f"Setup again ({mode}): the question first, Cancel starts nothing, Restart now starts it once",
+                  repr(steps))
 
 
 def picker_checks(exe: Path, work: Path, check) -> None:
@@ -5342,19 +5725,21 @@ def search_recovery_checks(exe: Path, work: Path, check) -> None:
 
 
 BATTLE_MULTIPLIER_ROWS = [
-    ("Enemy stats", "Enemy HP", "enemy_hp", "enemy_hp", 1),
-    ("Enemy stats", "Enemy attack", "enemy_attack", "enemy_attack", 1),
-    ("Enemy stats", "Enemy ether", "enemy_ether", "enemy_ether", 2),
-    ("Enemy stats", "Enemy defence", "enemy_defence", "enemy_defence", 1),
-    ("Enemy stats", "Enemy ether defence", "enemy_ether_defence", "enemy_ether_defence", 1),
-    ("Enemy stats", "Enemy agility", "enemy_agility", "enemy_agility", 1),
-    ("Enemy stats", "Reset difficulty", "", "reset difficulty", 1),
-    ("Rewards", "Random EXP", "exp_multiplier", "random exp", 1),
-    ("Rewards", "Random gold", "gold_multiplier", "random gold", 1),
-    ("Rewards", "Scripted EXP", "scripted_exp_multiplier", "scripted_exp_multiplier", 1),
-    ("Rewards", "Scripted gold", "scripted_gold_multiplier", "scripted_gold_multiplier", 1),
-    ("Rewards", "Reset rewards", "", "reset rewards", 1),
+    ("Difficulty", "Enemy HP", "enemy_hp", "enemy_hp", 1),
+    ("Difficulty", "Enemy attack", "enemy_attack", "enemy_attack", 1),
+    ("Difficulty", "Enemy ether", "enemy_ether", "enemy_ether", 2),
+    ("Difficulty", "Enemy defence", "enemy_defence", "enemy_defence", 1),
+    ("Difficulty", "Enemy ether defence", "enemy_ether_defence", "enemy_ether_defence", 1),
+    ("Difficulty", "Enemy agility", "enemy_agility", "enemy_agility", 1),
+    ("Difficulty", "Reset difficulty", "", "reset difficulty", 1),
+    ("Encounters and rewards", "EXP from random battles", "exp_multiplier", "random exp", 1),
+    ("Encounters and rewards", "Gold from random battles", "gold_multiplier", "random gold", 1),
+    ("Encounters and rewards", "EXP from story battles", "scripted_exp_multiplier", "scripted_exp_multiplier", 1),
+    ("Encounters and rewards", "Gold from story battles", "scripted_gold_multiplier", "scripted_gold_multiplier", 1),
+    ("Encounters and rewards", "Reset rewards", "", "reset rewards", 1),
 ]
+# The rows that share the two categories with them, and never were in the submenu.
+BATTLE_NEIGHBOURS = {"Difficulty", "Retry lost battles", "Random encounters"}
 
 
 def battle_rewards_checks(fixtures: fx.Fixtures, exe: Path, rec: Records, work: Path, check) -> None:
@@ -5382,8 +5767,8 @@ def battle_rewards_checks(fixtures: fx.Fixtures, exe: Path, rec: Records, work: 
 
     def moved(row):
         submenu, group, label, key = row
-        return (submenu == "multipliers" or group in ("Enemy stats", "Rewards")
-                or label in labels or key in keys)
+        return (submenu == "multipliers" or label in labels or key in keys
+                or group in ("Difficulty", "Encounters and rewards") and label not in BATTLE_NEIGHBOURS)
 
     def index_rows(submenu):
         return [[submenu, group, label, key] for group, label, key, _, _ in BATTLE_MULTIPLIER_ROWS]
@@ -5397,41 +5782,46 @@ def battle_rewards_checks(fixtures: fx.Fixtures, exe: Path, rec: Records, work: 
     def route_checks(result, check):
         rows, jumps, focus = result
         check([row for row in rows if moved(row)] == index_rows(""),
-              "Battles index: both groups and their resets appear once in order on the root page", repr(rows))
+              "Battles index: both groups' rows and their resets appear once in order on the root page", repr(rows))
         check(jumps == search_rows("") and focus == expected_focus,
               "Battles Search: every moved row receives focus on the root page", repr((jumps, focus)))
 
     advanced = probe(exe, False)
     route_checks(advanced, check)
     simple = probe(exe, True)
-    shown = {"Random EXP", "Random gold"}  # Simple rows; the scripted ones, enemy stats and resets: fine-tuning
+    shown = {"EXP from random battles", "Gold from random battles"}  # Simple rows; the story ones, enemy stats and resets: fine-tuning
     check([row for row in simple[0] if moved(row)] == [row for row in index_rows("") if row[2] in shown]
           and [jump[:4] for jump in simple[1]] == [[query, *(["1", "1", "1"] if label in shown else ["0", "0", "0"])]
                                                    for _, label, _, query, _ in BATTLE_MULTIPLIER_ROWS]
           and simple[2] == [focus for focus, row in zip(expected_focus, BATTLE_MULTIPLIER_ROWS) if row[1] in shown],
-          "Battles Simple: only Random EXP and gold show, and Search jumps only to them", repr(simple))
+          "Battles Simple: only EXP and gold from random battles show, and Search jumps only to them", repr(simple))
     specs = [(rec.specs[key]["label"], key, rec.specs[key]["default"])
              for key in sorted(keys) if key in rec.specs and rec.specs[key]["tracked"]]
     check(specs == sorted(((label, key, "100") for _, label, key, _, _ in BATTLE_MULTIPLIER_ROWS if key),
                           key=lambda spec: spec[1]),
           "Battles settings: same tracked keys, labels and defaults", repr(specs))
 
-    # Restore the old wrapper around the two groups in a compiled copy.
+    # Restore the old wrapper around the two groups' rows in a compiled copy.
     source = SECTIONS.read_text(encoding="utf-8")
-    start = '    opt::group(N_("More battles"));\n'
-    end = '\n    opt::group(N_("Cheats"));'  # the groups the submenu held, up to the page's later Cheats group
-    if source.count(start) != 1:
-        check(False, "control old-battle-rewards: More battles occurs once")
-        return
-    before, after = source.split(start)
-    groups, rest = after.split(end, 1)
     wrapper = ('    if (opt::beginSubmenu("multipliers", N_("Enemy stats & rewards"), nullptr,\n'
                '                          N_("Per-stat enemy multipliers (HP, attack, ether, defence, agility) '
                'and EXP/gold multipliers."))) {\n')
-    indented = "".join("    " + line if line.strip() else line for line in groups.splitlines(keepends=True))
+    for first, following in (  # a group's rows from the first multiplier to its reset, up to the next group
+            ('    for (int stat = 0; stat < GAMEPLAY_ENEMY_STAT_COUNT; stat++) {\n',
+             '\n    opt::group(N_("Encounters and rewards"), opt::NO_MAIN);'),
+            ('    for (int reward = 0; reward < GAMEPLAY_REWARD_COUNT; reward++) {\n',
+             '\n    opt::group(N_("In battle"), opt::NO_MAIN);')):
+        if source.count(first) != 1 or source.count(following) != 1:
+            check(False, "control old-battle-rewards: the multipliers' loops and the groups after them occur once")
+            return
+        before, after = source.split(first)
+        rows, rest = after.split(following, 1)
+        indented = "".join("    " + line if line.strip() else line
+                           for line in (first + rows).splitlines(keepends=True))
+        source = (before + wrapper + indented.rstrip("\n") + "\n        opt::endSubmenu();\n    }\n"
+                  + following + rest)
     copy = work / "old-battle-rewards-sections.cpp"
-    copy.write_text(before + start + wrapper + indented.rstrip("\n") + "\n        opt::endSubmenu();\n    }\n"
-                    + end + rest, encoding="utf-8")
+    copy.write_text(source, encoding="utf-8")
     old_exe, _ = fixtures.build("mode", "old-battle-rewards", {SECTIONS: copy})
     old = probe(old_exe, False)
     missed = []
@@ -5462,7 +5852,7 @@ def pause_mode_readback_checks(exe: Path, work: Path, check) -> None:
         expected = [] if simple else [["pause_preview", phase, "On"], ["pause_selected", phase, "On"]]
         search = [line[2] for line in lines if line[0] == "pause_search" and line[1] == phase]
         check(search == (["0\t0\t1"] if simple else ["1\t1\t1"]) and observed == expected,
-              f"Pause when minimised {phase}: Search and System dropdown readback", repr((search, observed)))
+              f"Pause when minimised {phase}: Search and Display > Picture dropdown readback", repr((search, observed)))
 
     for phase, mode in (("Simple", "simple"), ("restored Advanced", "advanced")):
         stored = {}
@@ -5501,21 +5891,24 @@ def display_fullscreen_checks(exe: Path, work: Path, check) -> None:
 SIMPLE_REQUIRED = {
     ("", "Fullscreen", "fullscreen"), ("", "Resolution", "upscale"), ("", "Interface language", "ui_language"),
     ("", "Game text language", "text_dialogue text_battle text_menus text_names"),
-    ("", "Preset", ""), ("", "Settings mode", ""), ("", "Current disc", ""), ("", "Other disc", "disc2 disc_swap"),
+    ("", "Settings mode", ""), ("", "Current disc", ""), ("", "Other disc", "disc2 disc_swap"), ("", "Setup", ""),
     ("", "Horizontal speed", "camera_turn_speed"), ("", "Vertical speed", "camera_tilt_speed"),
     ("", "Battle speed", "battle_speed battle_speed_key speed_key"),
     ("", "Field speed", "field_speed field_speed_key speed_key"),
     ("", "Invincible party", "cheat_invincible"), ("", "Infinite EP", "cheat_infinite_ep"),
     ("", "Infinite Gear fuel", "cheat_infinite_fuel"), ("", "Items not used up", "cheat_keep_items"),
-    ("", "One-hit kills", "cheat_one_hit_kills"), ("", "Turn cheats off", ""),
+    ("", "One-hit kills", "cheat_one_hit_kills"), ("", "Turn cheats off", ""), ("", "Save folder", ""),
+    ("", "Image", "card1"),  # Memory cards stays whole in Simple, so Simple Search indexes its Image row too
+    ("", "Mouse in F1 menu", "menu_mouse"),
 }
+# Presets is the same page in both (the drop-down is the setup's alone): its rows, all of them.
+PRESETS_ROUTES = {("", name, "") for name in (*PRESET_TEXTS, "Save my current setup", "Reset all to defaults")}
 SIMPLE_LEFT_OUT = {
     ("", "Pause when minimised", "pause_minimized"), ("", "VSync wait", "vsync_wait"),
-    ("", "Latency", "audio_latency"), ("", "Enemy HP", "enemy_hp"), ("", "Scripted EXP", "scripted_exp_multiplier"),
+    ("", "Latency", "audio_latency"), ("", "Enemy HP", "enemy_hp"), ("", "EXP from story battles", "scripted_exp_multiplier"),
     ("", "Right stick dead zone", "camera_stick_deadzone"), ("", "Dark mode", "menu_dark"),
+    ("", "Menu translation files", ""), ("", "Settings file", ""),
 }
-# Simple's own: Presets is one drop-down there (presetRows compact), the list in Advanced.
-SIMPLE_ONLY = {("", "Preset", "")}
 SETTINGS_SECTIONS = {"Display", "Effects", "Audio", "Controls", "Camera", "Hotkeys", "Gameplay", "Battles",
                      "Language & text", "Packs", "System", "Presets"}
 BINDINGS_CHECK = "Controls > Button bindings once, both keys, the gamepad's box and one Default keys, no capture, reset, bind or INI change"
@@ -5545,7 +5938,9 @@ def mode_checks(exe: Path, work: Path, check, simple_keys: set[str]) -> None:
                   "Search heading activation requests focus once for camera_invert_y only",
                   repr((heading, focus)))
         routes = [tuple(line[2:]) for line in lines if line[0] == "route"]
-        system = [tuple(line[2:]) for line in lines if line[0] == "route" and line[1] == "12"]  # (menu.h SYSTEM)
+        presets = [tuple(line[2:]) for line in lines if line[0] == "route" and line[1] == "15"]  # (menu.h PRESETS)
+        check(sorted(presets) == sorted(PRESETS_ROUTES),
+              f"mode {case}: Presets lists every preset, the save button and Reset all", repr(presets))
         sections = {line[1]: int(line[2]) for line in lines if line[0] == "section"}
         controls = {line[1] for line in lines if line[0] == "control"}
         old, new = str(int(before)), str(int(after))
@@ -5554,6 +5949,10 @@ def mode_checks(exe: Path, work: Path, check, simple_keys: set[str]) -> None:
               and fx.keys(ini) == (advanced_setting | ({} if stored is None else {"menu_mode": stored})),
               f"mode {case}: dropdown, saved preference, pending jump and preserved settings",
               str((rows.get("before"), rows.get("switch"), fx.keys(ini))))
+        help_text = [line[1:] for line in lines if line[0] == "mode_help"]
+        check(help_text == [["Simple shows the settings most players change, Advanced shows every one. What you have "
+                             "set stays either way."]],
+              f"mode {case}: the row says what the two modes are", repr(help_text))
         categories = [line[1] for line in lines if line[0] == "controls_category"]
         cells = [line[1] for line in lines if line[0] == "binding_box"]
         draws = [line[1:] for line in lines if line[0] == "binding_draw"]
@@ -5570,16 +5969,16 @@ def mode_checks(exe: Path, work: Path, check, simple_keys: set[str]) -> None:
             stranded = sorted(r for r in full - set(routes) if r[2] and r[2].split()[0] in simple_keys)
             # The disc's category (Search opened it): its index rows, every one.
             disc_pane = rows.get("disc_pane") or ["", "", ""]
-            check(set(routes) <= full | SIMPLE_ONLY and not wrong and not stranded
+            check(set(routes) <= full and not wrong and not stranded
                   and SIMPLE_REQUIRED <= set(routes) and not SIMPLE_LEFT_OUT & set(routes)
                   and set(sections) == SETTINGS_SECTIONS and all(sections.values())
                   and all(n <= full_sections[name] for name, n in sections.items())
                   and sum(sections.values()) < sum(full_sections.values())
                   and disc_pane[0] == disc_pane[1] != "0" and disc_pane[2] == "Discs and BIOS"
-                  and {"##fullscreen", "##upscale", "##ui_language", "##game-language", "##preset"} <= controls
-                  and not {"##field_compass", "##upscale_color", "##scene_render_scale"} & controls,
+                  and {"##fullscreen", "##upscale", "##ui_language", "##game-language"} <= controls
+                  and not {"##field_compass", "##upscale_color", "##scene_render_scale", "##preset"} & controls,
                   f"mode {case}: Simple index, pane controls and section navigation",
-                  str({"not in Advanced": sorted(set(routes) - full - SIMPLE_ONLY), "not Simple settings": wrong,
+                  str({"not in Advanced": sorted(set(routes) - full), "not Simple settings": wrong,
                        "stranded": stranded, "missing": sorted(SIMPLE_REQUIRED - set(routes)),
                        "fine-tuning shown": sorted(SIMPLE_LEFT_OUT & set(routes)), "sections": sections,
                        "disc category": disc_pane, "controls": sorted(controls)}))
@@ -5611,13 +6010,14 @@ def mode_checks(exe: Path, work: Path, check, simple_keys: set[str]) -> None:
               and "New save" not in panes.get(("restricted", "Save states"), [])
               and "Default image disabled=0" in panes.get(("running", "Memory cards"), [])
               and "Default image disabled=1" in panes.get(("restricted", "Memory cards"), [])
-              and all(panes.get(("no disc", name)) == [message, "0"] for name, message in (
-                  ("Save states", "Save states become available once the game is running."),
-                  ("Memory cards", "Memory cards become available once a disc image is selected."),
-                  ("Extras", "Extras become available once a disc image is selected."))),
+              # (without a disc the Memory cards page still has the save folder)
+              and all(panes.get(("no disc", name)) == [message, *rows_left, "0"] for name, message, rows_left in (
+                  ("Save states", "Save states become available once the game is running.", []),
+                  ("Memory cards", "Memory cards become available once a disc image is selected.", ["Save folder"]),
+                  ("Extras", "Extras become available once a disc image is selected.", []))),
               f"mode {case}: retained pane availability guards", repr(panes))
         visible = "0" if after else "1"  # Pause when minimised: fine-tuning (Text speed shows in both)
-        check(rows.get("text_search") == ["1", "1"] and rows.get("system_search") == [visible, visible]
+        check(rows.get("text_search") == ["1", "1"] and rows.get("picture_search") == [visible, visible]
               and rows.get("disc_search") == ["1", "1"]
               and rows.get("stale_submenu") == ["0", ""],  # (a category no page has: the list again)
               f"mode {case}: Search destinations and stale routes",
@@ -5690,8 +6090,8 @@ def main() -> int:
         print(f"      table fixture: production options.cpp, sections.cpp and rumble.c, {n} generated stubs")
         rec = records(exe)
         checks(rec, others, calls, check)
-        audio_checks(rec, check)
-        controls_checks(rec, check)
+        audio_checks(rec, args.ver, check)
+        controls_checks(rec, args.ver, check)
         ini = "vibration.ini"
         (work / ini).write_text("vibration=game\n", encoding="utf-8")
         written = records(exe, ini, "--vibration", "2").vibration
@@ -5793,12 +6193,14 @@ def main() -> int:
         display_fullscreen_checks(mode_exe, work, check)
         search_reset_checks(mode_exe, work, check)
         disc_search_checks(mode_exe, work, check)
+        setup_again_checks(mode_exe, work, check)
         picker_checks(mode_exe, work, check)
         picker_length_checks(mode_exe, work, check)
         typed_path_checks(mode_exe, work, check)
         text_image_checks(mode_exe, work, check)
         text_source_checks(mode_exe, work, check)
-        japanese_disc_checks(mode_exe, work, check)
+        if args.ver == "us":
+            japanese_disc_checks(mode_exe, work, check)
         search_recovery_checks(mode_exe, work, check)
         card_image_path_checks(mode_exe, work, check)
         card_image_search_checks(mode_exe, work, check)
@@ -5905,7 +6307,7 @@ def main() -> int:
             saved["display_lock_tolerance"] = value
             actual = (observed, fx.keys(work / ini))
             check(actual == (expected, saved),
-                  f"Lock tolerance {'edit' if click else 'idle'}: Display > Advanced selection and exact saved settings",
+                  f"Lock tolerance {'edit' if click else 'idle'}: Display > Performance selection and exact saved settings",
                   repr(actual))
         text = OPTIONS.read_text(encoding="utf-8")
         labels = ["Screen edge", "4:3 frame", "16:9 frame", "21:9 frame", "Off"]

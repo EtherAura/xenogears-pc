@@ -19,6 +19,18 @@
 #define PC_GAMEID_MAGIC_BYTES 4
 #define PC_GAMEID_ID_AT PC_GAMEID_MAGIC_BYTES                  /* the id, after the magic */
 
+/* The clear record, right after the id (block +0x1F08): 8 bytes, only in the
+ * saves of a game that was cleared: its magic, a version, the flags and two
+ * zero bytes. */
+#define PC_GAMEID_CLEAR_AT 8                                   /* in the tail */
+#define PC_GAMEID_CLEAR_BYTES 8
+#define PC_GAMEID_CLEAR_MAGIC "XGCL"
+#define PC_GAMEID_CLEAR_MAGIC_BYTES 4
+#define PC_GAMEID_CLEAR_VERSION_AT 4                           /* in the record */
+#define PC_GAMEID_CLEAR_VERSION 1
+#define PC_GAMEID_CLEAR_FLAGS_AT 5                             /* in the record */
+#define PC_GAMEID_CLEAR_FLAG_CLEARED 0x01
+
 void pcGameIdNewGame(void);              /* kernel boot: a fresh game, no id yet */
 void pcGameIdLoadTail(const u8* data);   /* a save's data (block +0x100) is loaded */
 void pcGameIdSaveTail(u8* data);         /* a save's data is about to be summed and written */

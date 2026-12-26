@@ -25,8 +25,11 @@ static int features, toggles;
 int padCameraFeatures(void) { return features; }
 void padFirstPerson(void) { toggles++; }
 static int menuOpen, menuToggles, hotkeyPresses;
+static int extrasOpen, extrasCloses;
 int uiIsOpen(void) { return menuOpen; }
 void uiRequestToggle(void) { menuToggles++; }
+int extrasIsOpen(void) { return extrasOpen; }
+void extrasRequestClose(void) { extrasCloses++; }
 void padHotkey(int scancode, int mod) {
     (void)scancode;
     (void)mod;
@@ -892,6 +895,26 @@ int main(void) {
             EXPECT(toggles == before);
         }
         menuOpen = 0;
+
+        /* over Extras (standalone or from F1): Menu button closes Extras instead of toggling F1,
+         * and View does not invoke first-person camera even when F1 is closed (--extras). */
+        snprintf(context, sizeof context, "extras touch routing");
+        extrasOpen = 1;
+        n = touchControls(cs, 32, W, H);
+        menu = find(cs, n, TOUCH_MENU);
+        view = find(cs, n, TOUCH_VIEW);
+        EXPECT(menu != NULL && view != NULL);
+        if (menu != NULL && view != NULL) {
+            int beforeMenu = menuToggles, beforeExtras = extrasCloses, beforeView = toggles;
+            EXPECT(menuFinger(SDL_EVENT_FINGER_DOWN, 0, menu->x, menu->y) == 1);
+            EXPECT(extrasCloses == beforeExtras && menuToggles == beforeMenu);
+            EXPECT(menuFinger(SDL_EVENT_FINGER_UP, 0, menu->x, menu->y) == 1);
+            EXPECT(extrasCloses == beforeExtras + 1 && menuToggles == beforeMenu);
+            EXPECT(menuFinger(SDL_EVENT_FINGER_DOWN, 0, view->x, view->y) == 1);
+            EXPECT(menuFinger(SDL_EVENT_FINGER_UP, 0, view->x, view->y) == 1);
+            EXPECT(toggles == beforeView);
+        }
+        extrasOpen = 0;
         context[0] = '\0';
     }
 

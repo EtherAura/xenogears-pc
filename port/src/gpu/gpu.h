@@ -214,6 +214,12 @@ unsigned long long vramKeepBytes(void);
  * last vblank's picture shown again with the menu over it. shot: also write
  * it as <shot>.png (XG_DUMP_PRESENT's directory). */
 void gpuPresentMenu(const char* shot);
+#ifdef PSYQ_H /* DISPENV is an anonymous typedef in the game's header */
+void gpuPresentDrawn(DISPENV* shows, const char* shot);
+#endif
+/* Leave the last picture on screen through the first display change, for
+ * at most ten vblanks while the restored game draws at full resolution. */
+void gpuHoldDrawn(void);
 int gpuCaptureMenu15(uint16_t* pixels, int w, int h);
 
 /* Game code run outside the game (the extras' sandbox, port/src/extras):
@@ -238,16 +244,26 @@ void gpuSetCapture(const GpuCapture* capture);
 /* The game's window, as settings.ini left it (size, position, fullscreen). */
 struct SDL_Window* presentCreateWindow(const char* title);
 
-/* A notice for about 2 s: the game's message window in the window's top-left
- * corner (the settings menu's overlay draws it with the disc's frame and
- * dialogue font, opening and closing as the game's windows do), else one
- * line of the corner's own bitmap font. fmt (printf) and why (a short reason
- * on a second line) are English, short, and translated: tools/l10n.py
- * extracts these functions' literals, the window shows them in the menu's
- * language, the log ("present: ...") and the bitmap in English. The same
- * notice again while it shows keeps it up (a held rewind). */
+/* A notice, 2 to 6 s by its length from the first picture it is on: the
+ * game's message window in the window's top-left corner (the settings menu's
+ * overlay draws it with the disc's frame and dialogue font, opening and
+ * closing as the game's windows do), else one line of the corner's own bitmap
+ * font. fmt (printf) and why (a short reason on a second line) are English,
+ * short, and translated: tools/l10n.py extracts these functions' literals, the
+ * window shows them in the menu's language, the log ("present: ...") and the
+ * bitmap in English. The same notice again while it shows keeps it up (a held
+ * rewind).
+ * These answer what the player just did (a hotkey, a state saved): shown at
+ * once, in the place of the one showing (notice.h). A notice that comes by
+ * itself is presentNoticeInTurn's. */
 void presentNotice(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 void presentNoticeWhy(const char* why, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
+/* One that comes by itself (at the start, from work in the background; why
+ * NULL: none): it waits while another shows, the oldest first, at most four
+ * of them. seconds: how long it shows, 0 by its length. Returns its number for
+ * presentNoticeEnd, which takes it back once it is of no use (0: no notice). */
+unsigned presentNoticeInTurn(int seconds, const char* why, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
+void presentNoticeEnd(unsigned number);
 /* fmt's second line (after a '\n'), when presentNotice has one, is the
  * reason's (a value in it: "Slot %d: %s\n%s"); NC_() text works too (the log
  * leaves its context out). presentNoticeText: text and why
@@ -258,19 +274,20 @@ void presentNoticeText(const char* text, const char* why);
 void presentNoticeValue(const char* fmt, const char* value, const char* why);
 /* One shown as it is: a name, or text already in the menu's language. */
 void presentShowNote(const char* text);
-/* For the settings menu's overlay (ui/menu.cpp): the notice as it shows,
- * 1 from its post until PRESENT_NOTICE_NS + PRESENT_NOTICE_CLOSE_NS after its
- * last (it closes in the second); presentNoticeDrawer(1) while the overlay
- * draws it (no bitmap line then), and the present pass's held picture is not
- * kept while one shows (presentNoticeActive). */
-#define PRESENT_NOTICE_NS 2000000000ull
-#define PRESENT_NOTICE_CLOSE_NS 250000000ull
+/* For the settings menu's overlay (ui/menu.cpp): 1 with the notice to draw
+ * now, whose time runs from the first such call (so only when it is drawn);
+ * from its endNs on it closes. With out NULL, whether there is one, drawn yet
+ * or not. presentNoticeHidden: a picture that covers the corner instead (the
+ * extras). presentNoticeDrawer(1) while the overlay draws it (no bitmap line
+ * then), and the present pass's held picture is not kept while there is one
+ * (presentNoticeActive). */
 typedef struct {
     char text[256], why[256];
-    uint64_t openedNs, postedNs, nowNs; /* SDL_GetTicksNS: shown first, posted last, now */
+    uint64_t openedNs, endNs, nowNs; /* SDL_GetTicksNS: its window opened, its time over, now */
     int below; /* performance panel bottom in target pixels (0 even with a bitmap note alone) */
 } PresentNotice;
 int presentNoticeGet(PresentNotice* out);
+void presentNoticeHidden(void);
 int presentNoticeActive(void);
 void presentNoticeDrawer(int ui);
 /* For the title card, the bottom of the performance panel or a lone bitmap
@@ -279,6 +296,9 @@ int presentPanelBottom(void);
 /* Game thread: keep presenting through a title's animation (SDL_GetTicks,
  * 0 clears it), even over a picture that does not change. */
 void presentTitleCardUntil(uint64_t untilMs);
+/* Game thread: keep presenting while an achievement toast or indicator animates
+ * (SDL_GetTicks, UINT64_MAX while held, 0 clears it). */
+void presentAchievementsUntil(uint64_t untilMs);
 
 /* Hotkeys (port/src/system/pad.c): each changes an option, writes
  * settings.ini and shows a notice (presentNotice). */
@@ -401,6 +421,7 @@ void hiresToggleUpscale(void);   /* Shift+F4: exact 1x <-> the upscaled choice (
 int hiresColor(void);            /* 0 true colour, 1 15-bit PS1 dither, 2 15-bit fine dither, 3 raw 8-bit */
 void hiresSetColor(int c);
 int hiresScaleNow(void);         /* the copy's N now; 1: the exact picture */
+int hiresHasCopy(void);          /* there is a copy, if only at 1x: art packs draw into nothing else */
 int hiresSceneScale(void);       /* 0 matches the copy, 1..12 caps the 3D scene's raster */
 void hiresSetSceneScale(int scale);
 int hiresSceneScaleNow(void);
@@ -463,6 +484,8 @@ int sceneSunGlare(void);         /* sun_glare: 0 off (default) .. 3 strong (outd
 void sceneSetSunGlare(int level);
 int sceneFootstepDust(void);     /* particles_footsteps: 1 on (default), 0 off: footstep dust, with particles */
 void sceneSetFootstepDust(int on);
+int sceneParticlesPlace(void);   /* particles_place: 0 off (default), 1 on: the place's own particles, with particles */
+void sceneSetParticlesPlace(int on);
 int sceneGradeArea(void);        /* color_grade_area: 1 on (default), 0 off: the grade leans into the room's colour */
 void sceneSetGradeArea(int on);
 int sceneParticles(void);        /* particles: 0 off (default) .. 3 strong (fields, battles, the world map) */
@@ -489,6 +512,12 @@ int sceneLightShafts(void);      /* light_shafts: 0 off (default) .. 3 strong (f
 void sceneSetLightShafts(int level);
 int sceneCloudShadows(void);     /* cloud_shadows: 0 off (default) .. 3 strong (the world map, fields outdoors) */
 void sceneSetCloudShadows(int level);
+int sceneLeafShadows(void);      /* leaf_shadows: 0 off (default) .. 3 strong (forests by day, in place of the clouds') */
+void sceneSetLeafShadows(int level);
+int sceneLampHalos(void);        /* lamp_halos: 0 off (default) .. 3 strong (indoors, at night and in battles) */
+void sceneSetLampHalos(int level);
+int sceneLampShadows(void);      /* lamp_shadows: 0 off (default) .. 3 strong (indoors, at night and in battles) */
+void sceneSetLampShadows(int level);
 int sceneFirelight(void);        /* lighting_firelight: 1 on (default), 0 off: fires flicker, with lighting and glow */
 void sceneSetFirelight(int on);
 const char* sceneLightingStatus(void);
@@ -517,12 +546,14 @@ int textureHudScale(int kind);
 int textureCelScale(int kind);
 const char* textureCelRoot(void);
 const char* textureCelStatus(void);
+int textureCelCount(int scale); /* the sprites its sprites.txt files name at 2, 4 or 8 times (0: at any) */
 void textureCelSetRoot(const char* root);
 void textureCelReload(void);
 int textureAppearance(int kind);
 int textureUseSpriteCel(int kind); /* Sprites -> Cel 8x: the field sprite cel library */
 int textureSetAppearance(int kind, int mode);
 void textureFreezeAppearances(void);
+void textureAppearanceReload(void); /* settings.ini's texture keys read again (the menu's Undo wrote them back) */
 int textureUsePack(int kind);
 int texturePackActive(void); /* the texture pack or a Beetle PSX HW pack is in use */
 int textureUseGlyphs(int kind);
@@ -531,6 +562,7 @@ int textureUseGlyphs(int kind);
  * actual lookups/loads since reload, not a directory-wide inventory. */
 typedef struct {
     int enabled, entries;
+    int glyphs, movies; /* it has a glyphs folder, a movies folder */
     size_t bytes;
     uint64_t loads, misses, invalid, draws, recolours, evictions;
     /* loads decoded on the game thread (the rest on the loader thread), of them sprite cels;

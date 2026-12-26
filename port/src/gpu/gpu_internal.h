@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "gpu.h"
+#include "autores.h"
 #include "scene_cover.h"
 #include "scene_range.h"
 #include "scene_span.h"
@@ -353,9 +354,9 @@ typedef struct {
  * depthWord): its vertices' depth times one of these, which leaves the
  * depth's place across the primitive as it was and is told apart by its size.
  * LIT: a primitive the game lights itself (a Gear, a ship: metal sheen,
- * xg-rgcf.5.30). WET: a blended primitive, which leaves the depth under it
- * and only marks it (water over its bed: water glints, xg-rgcf.5.28). Only
- * while those effects are on. */
+ * xg-rgcf.5.30). WET: a blended primitive that lies as water does (gp0.c
+ * liesAsWater), which leaves the depth under it and only marks it (water over
+ * its bed: water glints, xg-rgcf.5.28). Only while those effects are on. */
 #define SCENE_Z_LIT 16777216.0f       /* 2^24 */
 #define SCENE_Z_WET 281474976710656.0f /* 2^48 */
 /* A projected triangle with its seam fringe (gp0.c hiSeal: strips along the perimeter edges the
@@ -385,6 +386,7 @@ void gvkHiLimits(int* maxDim, uint64_t* heapBytes);
 int gvkGpuTimeEnable(int on);
 void gvkGpuTimeReset(void);
 int gvkGpuTimeTake(double* ms, unsigned* frames, int* scale);
+void gvkHiresHold(int put);
 /* Triangles into the copy of VRAM / of the wide target, with the batch. */
 /* Bracket a GP0 command so the enhanced copies can pair its triangles. */
 int gvkHiSharedEnabled(void);
@@ -444,6 +446,11 @@ void gvkWideTouch(int x1);
 void gvkPrepareWideCapture(int columns, int rows, int pictureW, int pictureH);
 
 /* hires.c */
+typedef struct {
+    AutoResolution automatic;
+    int timingActive, pending, pendingFor, failedAt, bare;
+} HiresPolicy;
+HiresPolicy hiresPolicy(void);
 /* At each vblank, after the present pass (target: the window's size). */
 void hiresVBlank(const GpuDisplay* d, int targetW, int targetH);
 int hiresStartupScale(void); /* fixed scale after device limits, or 0 until the window determines it */
@@ -512,7 +519,7 @@ typedef struct {
     float screenZ; /* the projection distance */
     float centerX, centerY; /* the projection centre in the game's frame, PS1 pixels */
     float focus;   /* the focus depth: lengths are PS1 pixels at this depth, and the backdrop is told by it */
-    int debug;     /* 1: the parts as colours instead (XG_LIGHT_DEBUG) */
+    int debug;     /* as colours instead: 1 the parts, 2 what the water's light reaches (XG_LIGHT_DEBUG) */
     float shadow;  /* how dark a full shadow makes what it falls on (0: no shadows) */
     float sun[3];  /* towards the room's sun, in view space */
     int figures;   /* the actors' ground points (view space) the characters' shadows start from */
@@ -539,6 +546,13 @@ typedef struct {
     /* The open sea may be where nothing is drawn below the horizon (glints
      * there): a field outdoors whose fill is a sea, or the world map. */
     int glintSea;
+    /* The light water throws (xg-rgcf.5.39): its strength (0: none), a cell
+     * of its pattern, how far up a wall it reaches and a character's height
+     * (view units); whether the room is outdoors by day, whether it is one at
+     * sea, and whether the characters take it. The pattern's place in the
+     * room and its time are roomTrans and surfaceTime. */
+    float waterLight, waterCell, waterReach, waterTall;
+    int waterDay, waterSea, waterFigures;
     /* The fog, the grade and the sun glare leave the sky its colour
      * (light.comp skyKept): 1 in a field outdoors, 2 in one that is a
      * painted view, in a battle the depth its backdrop lies at, 0 elsewhere. */
@@ -548,10 +562,15 @@ typedef struct {
     float shafts, shaftTime;
     /* Cloud shadows (xg-rgcf.5.17): how much of the sun a cloud takes (0:
      * none), a cloud's size (view units), the drift (cloud sizes, wrapped
-     * every scene.c CLOUD_PERIOD), and whether the far backdrop is a painting
-     * that takes none (fields); the room's origin is roomTrans. */
+     * every SCENE_CLOUD_PERIOD), and whether the far backdrop is a painting
+     * that takes none (fields); the room's origin is roomTrans. With leaves
+     * they are the shadows of leaves (xg-rgcf.5.36): how much a leaf takes of
+     * the shown colour, the size a patch's; they sway by surfaceTime, and lie
+     * on what the game's own tint will leave of the picture (leafTint: what
+     * it takes, 0..1 a channel, scene_tint.h). */
     float clouds, cloudSize, cloudDrift[2];
-    int cloudFar;
+    int cloudFar, leaves;
+    float leafTint[3];
     /* The sprites take the lighting too (xg-rgcf.5.19): their own sun, rim,
      * shade at their feet and glow (light.comp pass 24, CHARACTERS). */
     int figureLight;
@@ -559,6 +578,10 @@ typedef struct {
      * (seconds), the speed (flickers a second) and how irregular (0..1);
      * the room's origin is roomTrans. */
     float flicker, flickerTime, flickerSpeed, flickerIrregular;
+    /* Lamps (xg-rgcf.5.37, .38): the halo's gain, how dark a lamp's shadow is,
+     * its pool's strength (0: none), how deep lamps flicker, and a character's
+     * height (view units). */
+    float lampHalo, lampShadow, lampPool, lampFlicker, lampHeight;
     /* The colour grade adapting to the area (xg-rgcf.5.22): how much (0: none). */
     float gradeArea;
     /* Footstep dust (xg-rgcf.5.23): the live puffs, each its centre at the
@@ -576,11 +599,22 @@ typedef struct {
      * they fade as its blur would dim them. */
     int particles;
     float particleSize, particleTime, particleBox;
-    float roomRot[3][3], roomTrans[3]; /* every lit scene has them (scene.c params) */
+    float roomRot[3][3], roomTrans[3]; /* every lit scene has them (sceneParams) */
+    /* The player's render origin less roomTrans, in view space: non-zero on
+     * the world map, where roomTrans is the map's own origin and the sky dome
+     * and horizon panels stay centred on the player. */
+    float roomOffset[3];
     float blurBand, blurGain, blurRadius;
     float blurTilt;
     int blurTiltHidden;
+    /* Particles of the place (xg-rgcf.5.35): the kind (field_places.h, 0: dust
+     * and embers), whether pass 18 measures how much of the ground is snow
+     * (the world map), and the map's origin (view units; the world map is
+     * drawn about the player). */
+    int placeKind, placeMeasure;
+    float placeOrigin[2];
 } LightParams;
+#define SCENE_CLOUD_PERIOD 512.0
 /* What is done to a scene when it ends: the lighting, then the blur. */
 typedef struct {
     DofParams dof;
@@ -594,6 +628,7 @@ typedef struct {
     SceneCover cover;
     VRect coverFrame;
 } SceneParams;
+void sceneParams(SceneParams* p);
 /* libgpu.c's walk: a registered scene is being drawn (sceneWalkTag at each tag). */
 extern int sceneWalkOn;
 /* libgpu.c DrawOTagEnv: the draw environment's tag its walk starts at, for the
@@ -606,6 +641,10 @@ void sceneWalkEnd(void);
  * projected vertices for their view depths (hiresPrecisionTable sets it). */
 int sceneWantsCopy(void);
 void hiresPrecisionTable(void);
+/* The room's up in view space, of the scene being drawn; NULL: it came without a view. */
+const float* sceneUp(void);
+/* Whether the scene being drawn is a battle (PC_SCENE_BATTLE). */
+int sceneIsBattle(void);
 /* gp0.c: the depth of the packets that follow (SCENE_Z_*), while `on`. */
 void gp0SceneDepth(int on, float z);
 /* What the scene's polygons spanned since its walk started. all: the nearest
@@ -649,6 +688,7 @@ void sceneRangeMeasured(const float measured[RANGE_MEASURES], const float used[4
 /* The measure of frame `seq` of generation `gen`, if a frame context still
  * holds it: waited for and handed to sceneRangeMeasured (vk.c). */
 void gvkSceneRangeFetch(int gen, int seq);
+void gvkSceneFocusFetch(void);
 /* interpolation.c: the scene of the snapshot being recorded ended here. */
 void interpolationSceneEnd(const SceneParams* effects);
 /* ... and was scaled there by gvkSceneCover, in `frame` of the wide target. */

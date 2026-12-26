@@ -178,10 +178,12 @@ void presentNotice(const char* fmt, ...) {
     if (!heldRewind.enabled) notReached("presentNotice");
     heldRewind.notices++;
 }
-void presentNoticeWhy(const char* why, const char* fmt, ...) {
+unsigned presentNoticeInTurn(int seconds, const char* why, const char* fmt, ...) {
+    (void)seconds;
     (void)why;
     (void)fmt;
-    if (!heldRewind.enabled) notReached("presentNoticeWhy");
+    if (!heldRewind.enabled) notReached("presentNoticeInTurn");
+    return 0;
 }
 void presentNoticeText(const char* text, const char* why) {
     (void)why;

@@ -210,8 +210,8 @@ PFN_vkGetInstanceProcAddr gvkCompatInstanceProcAddr(void);
 
 /* light.comp's passes (its main): the shadows' (14-17), the fog's colour,
  * the composite at the copy's resolution, light shafts (22 and 23, before
- * the composite); 20 and 21 place the particles and draw them, 24 the
- * sprites' light. */
+ * the composite) and the light water throws (28 and 29, there too); 20 and 21
+ * place the particles and draw them, 24 the sprites' light. */
 #define LIGHT_SHADOWS 14
 #define LIGHT_FOG 18
 #define LIGHT_COMPOSITE 19
@@ -220,7 +220,13 @@ PFN_vkGetInstanceProcAddr gvkCompatInstanceProcAddr(void);
 #define LIGHT_RANGE 26 /* the ends of the picture's range, after the composite ('Keep contrast', xg-rgcf.5.32) */
 #define LIGHT_RANGE_GROUP_VEC4S 8 /* a group's bins for the one group to add up: light.comp 2 * RANGE_BINS floats */
 #define LIGHT_FILM 27 /* the matte and the grain, the scene's last step (xg-rgcf.5.41) */
-#define LIGHT_PASS_COUNT 28
+#define LIGHT_WATER 28 /* and 29: the light water throws, before the composite (xg-rgcf.5.39) */
+#define LIGHT_PASS_COUNT 30
+/* The lamps' shader module (light_lamps.comp, xg-rgcf.5.37, .38) counts its
+ * passes from LIGHT_LAMPS (40), leaving room below for the main module's. */
+#define LIGHT_LAMPS 40
+#define LAMP_PASS_COUNT 8
+#define LAMP_HALO_PASSES 4 /* 40 lampLight, 41 lampSpill, 42 lampJoin, 43 lampHalo */
 #define DOF_PASS_COUNT 10
 /* XG_GPU_TIMING=1: GPU time per kind of pass, from timestamp queries. */
 /* light.comp's working images: eight on the PS1's pixel grid, six on a quarter of it. */
@@ -241,7 +247,11 @@ static inline int sceneLightExtent(int layer, int pixels) {
  * puffs (DUST_SLOT: their count, then two vec4s each), and the range's three
  * (RANGE_SLOT: the line that keeps it, then its ends and its middles, which
  * pass 26 writes). */
-#define LIGHT_BLOCK_BYTES ((8 + SCENE_FIGURES + 1 + 2 * SCENE_DUST + 5) * 16) /* ... the surfaces' (SURFACE_SLOT: metal sheen, water glints) and the light kept (KEEP_SLOT) */
+/* ... the surfaces' (SURFACE_SLOT: metal sheen, water glints), the light kept
+ * (KEEP_SLOT), the sky's origin (REACH_SLOT), the light water throws
+ * (WATER_SLOT, two), the place's particles (PLACE_SLOT), and the lamps'
+ * (LAMP_SLOT: 2 + 2 * SCENE_FIGURES vec4s). */
+#define LIGHT_BLOCK_BYTES ((8 + SCENE_FIGURES + 1 + 2 * SCENE_DUST + 9 + 2 + 2 * SCENE_FIGURES) * 16)
 /* With ambient particles (xg-rgcf.5.10), after it: the room's frame and the
  * particles' settings (5 vec4s), a record of 3 vec4s per particle (light.comp
  * pass 20 writes them), and a 2048-bit mask per 16x16 PS1-pixel tile of the
@@ -257,7 +267,8 @@ static inline int sceneLightExtent(int layer, int pixels) {
  * 3.9 with the HD-2D effects on, xg-mrj.3.30); GT_ROTATE the pre-rotation's
  * turn, GT_PREPASS the picture prepass. */
 enum { GT_DRAW, GT_WIDE, GT_HIRES, GT_HIWIDE, GT_HIUTIL, GT_COPY, GT_PRESENT, GT_DOF, GT_LIGHT, GT_PREPASS, GT_ROTATE,
-       GT_COMPOSITE, GT_PLACE, GT_PARTICLES, GT_FILM, GT_LP0, GT_REPLAY = GT_LP0 + 25, GT_KINDS };
+       GT_COMPOSITE, GT_PLACE, GT_PARTICLES, GT_FILM, GT_WATER, GT_LP0, GT_LP_LAMP0 = GT_LP0 + 25,
+       GT_REPLAY = GT_LP_LAMP0 + LAMP_PASS_COUNT, GT_KINDS };
 #define GT_QUERIES 4096
 /* Auto resolution's GPU time per recording (vk.c gvkGpuTime*: two timestamps a
  * recording, apart from XG_GPU_TIMING's); frame counts the native vblanks. */
@@ -511,7 +522,7 @@ typedef struct {
          * 15-bit modes' dither (scene_color.glsl): smooth motion's canvas
          * sets it while its passes are recorded, the copies are at 0. */
         int ditherX, ditherY;
-        VkSampler sampler;
+        VkSampler sampler, dofSampler;
         VkPipeline dof, dofComposite, dofPair, dofOnly[DOF_PASS_COUNT];
         /* A painted view's scale (gvkSceneCover): the copies' pipeline, the
          * 1x wide target's, and that one's set (it and vk.scratch). */
@@ -523,10 +534,22 @@ typedef struct {
         /* The lighting (shaders/light.comp): its pipeline with the rest, its
          * working images at the first scene that is lit. */
         VkPipeline light, lightPair, lightDustPair, lightClearPair, particlePair;
+        /* The composite and the paired one with the light water throws, which no other pipeline has. */
+        VkPipeline lightWater, lightWaterPair;
+        /* Composite variants with USE_LAMPS = true (xg-rgcf.5.37), and with both WATER_LIGHT and USE_LAMPS:
+         * the ordinary composites above compile without either so Off stays exact. */
+        VkPipeline lightLampComposite, lightLampPair, lightLampDustPair, lightLampClearPair;
+        VkPipeline lightWaterLamp, lightWaterLampPair;
+        /* Particles by place (light.comp PARTICLE_PLACE, xg-rgcf.5.35): dedicated pipelines for the fog pass's
+         * world-map snow reading (18, 25), placing (20) and drawing (21, single and paired), so the default
+         * pipelines hold nothing of it. */
+        VkPipeline lightFogPlace, lightFogPartialPlace, particlePlace, particleDrawPlace, particlePairPlace;
         /* The passes that take the most time, each a pipeline made for
          * that pass alone (light.comp ONLY_PASS; sceneCompile's list);
          * VK_NULL_HANDLE: light's (lightPipeline). */
         VkPipeline lightOnly[LIGHT_PASS_COUNT];
+        /* The lamps' shader module (light_lamps.comp, passes LIGHT_LAMPS..). */
+        VkPipeline lamp[LAMP_PASS_COUNT];
         VkPipelineLayout lightLayout;
         VkDescriptorSetLayout lightSetLayout;
         VkImage lightWork[SCENE_LIGHT_IMAGES]; VkDeviceMemory lightMemory[SCENE_LIGHT_IMAGES]; VkImageView lightView[SCENE_LIGHT_IMAGES];

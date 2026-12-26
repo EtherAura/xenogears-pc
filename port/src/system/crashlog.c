@@ -135,8 +135,9 @@ static size_t playerAt(const char* s, size_t n, const char* written, size_t size
     return 0;
 }
 
-/* in as the file keeps it, in out (as long as in at most): the length. hosts: leave out the host alone too. Not
- * in a crash's own lines: they never hold it, and one called "pc" would blank a word of each call ("#00 pc "). */
+/* in as the file keeps it, in out (as long as in at most): the length. With hosts set, also leave out the host
+ * alone and net.c's shortened quotes. A crash's own lines hold neither, and a host called "pc" would blank a
+ * word of each call ("#00 pc "). */
 static size_t forFile(char* out, const char* in, size_t n, int hosts) {
     size_t k = 0;
     char before = ' ';
@@ -802,13 +803,13 @@ static long processId(void) {
 #endif
 }
 
-/* The run before ended in a crash: its lines are at the end of its file. A handler that did not come to
- * its last line, or could not write last-crash.log, made none: it is made here. (SDL_CopyFile may leave
- * anything at its target when it fails: a second name first, here too.) */
+/* A crash is at the end of the run's file. Its first line identifies the run even after trimming. */
 static void lookBack(void) {
     static char tail[64 << 10];
+    char header[160]; /* runlog.c, logHeader */
     FILE* f = fopen(run.previous, "rb");
     if (f == NULL) return;
+    if (fgets(header, sizeof header, f) == NULL) header[0] = '\0';
     fseek(f, 0, SEEK_END);
     long size = ftell(f);
     fseek(f, size > (long)sizeof tail - 1 ? size - ((long)sizeof tail - 1) : 0, SEEK_SET);
@@ -821,8 +822,22 @@ static void lookBack(void) {
     const char* crash = strstr(tail, crashMark);
     if (crash == NULL) return;
     run.lastCrashed = 1;
+
+    /* Keep a completed copy or a newer report. Either part can have written last-crash.log,
+     * so check its first line before naming it. */
     const char* end = strstr(crash, endMark);
-    if (end != NULL && strstr(end, notCopied) == NULL) return;
+    SDL_PathInfo saved, previous;
+    int haveReport = SDL_GetPathInfo(run.crash, &saved) && saved.type == SDL_PATHTYPE_FILE;
+    if ((end != NULL && strstr(end, notCopied) == NULL) ||
+        (haveReport && SDL_GetPathInfo(run.previous, &previous) && saved.modify_time > previous.modify_time)) {
+        char copy[sizeof header];
+        f = haveReport ? fopen(run.crash, "rb") : NULL;
+        run.noCopy = f == NULL || fgets(copy, sizeof copy, f) == NULL || strchr(copy, '\n') == NULL ||
+                     strcmp(header, copy) != 0;
+        if (f != NULL) fclose(f);
+        return;
+    }
+    /* SDL_CopyFile may leave anything at its target when it fails: a second name first, here too. */
     run.noCopy = !SDL_CopyFile(run.previous, run.unfinished) || !SDL_RenamePath(run.unfinished, run.crash);
     if (run.noCopy) SDL_RemovePath(run.unfinished);
 }
@@ -861,27 +876,33 @@ void crashLogStart(const char* folder, const char* part, const char* about) {
         filePath(run.crash, sizeof run.crash, folder, "last-crash", "")) {
         /* each part's own: two that crash at once do not write in one file */
         snprintf(run.unfinished, sizeof run.unfinished, "%s%s%s.tmp", run.crash, part[0] != '\0' ? "-" : "", part);
-        if (envInt("XG_RUN_LOG_PASS", -1) == processId()) {
+        long pass = envInt("XG_RUN_LOG_PASS", 0), pid = processId();
+        int checkPrevious = 1;
+        if (pass == pid || pass == -pid) {
             passVariable("");
-            runLogResume(folder, part);
+            /* After another start, previous-run.log may be our own live file. */
+            if (pass == pid) checkPrevious = runLogResume(folder, part) == RUN_LOG_LAST;
         } else {
             runLogOpen(folder, part);
         }
-        lookBack();
+        if (checkPrevious) lookBack();
         if (runLogIsOpen()) captureStart();
     }
     if (OWN_HANDLERS) handlersStart();
     fprintf(stderr, "xenogears: %s\n", about);
     if (run.lastCrashed) {
-        fprintf(stderr, "xenogears: the run before this one crashed: %s\n", run.noCopy ? run.previous : run.crash);
+        fprintf(stderr, "xenogears: the run before this one crashed: %s\n", crashLogFile());
     }
 }
 
 void crashLogPass(void) {
     if (!run.on) return;
-    char pid[32];
-    snprintf(pid, sizeof pid, "%ld", processId());
-    passVariable(pid);
+    /* A negative pid passes on a run without a file. The other half must neither rotate again
+     * nor resume a kept file that happens to have the same pid. */
+    char pass[32];
+    long pid = processId();
+    snprintf(pass, sizeof pass, "%ld", runLogIsOpen() ? pid : -pid);
+    passVariable(pass);
     if (OWN_HANDLERS) handlersStop();
     captureStop();
     runLogClose();
@@ -898,6 +919,10 @@ int crashLogLastCrashed(void) {
 
 int crashLogCopied(void) {
     return run.lastCrashed && !run.noCopy;
+}
+
+const char* crashLogFile(void) {
+    return run.lastCrashed && run.noCopy ? run.previous : run.crash;
 }
 
 void crashLogSay(const char* text) {

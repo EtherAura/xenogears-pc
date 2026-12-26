@@ -44,6 +44,7 @@
 
 #include "cputime.h"
 #include "invariants.h"
+#include "photo.h"
 #include "savestate.h"
 #include "system.h"
 #include "world.h"
@@ -52,6 +53,9 @@
 
 /* retailmem.c: the game's memory by PS1 address, logged for the emulator comparisons (weak, like the GPU's). */
 extern void retailMemVBlank(uint32_t ended) __attribute__((weak));
+/* achievements.c: per-vblank evaluation and pause idle (weak: standalone tests link hw.c alone). */
+extern void achievementsVBlank(uint32_t ended) __attribute__((weak));
+extern void achievementsIdle(void) __attribute__((weak));
 /* port/src/gpu: presents the display area at each vblank (weak: the GPU layer
  * may not be in the build). */
 extern void gpuVBlank(void) __attribute__((weak));
@@ -67,7 +71,10 @@ extern void coresHintVBlank(int realtime) __attribute__((weak));
 /* savestate.c: the game parks there for a save state or a rewind capture
  * (weak, like the GPU's: tests that link this file alone have none). */
 extern void stateVBlankPoint(void) __attribute__((weak));
-extern int portTakeSoftReset(void) __attribute__((weak)); /* options.c: the F1 menu's Reset */
+/* Tests of the clock alone have no photo loop. */
+#pragma weak photoActive
+#pragma weak photoPoll
+extern int portTakeSoftReset(void) __attribute__((weak)); /* options.c: the F1 menu's Restart game */
 extern void softReboot(void) __attribute__((weak));       /* the game's soft reset (kernel.c) */
 extern int16_t musicStatusFlag __attribute__((weak));    /* the game's sound driver (sound.c) */
 extern void gpuHostClock(int realtime) __attribute__((weak));
@@ -661,11 +668,31 @@ void hwClockHold(int on) {
  * nothing until then. On the real clock nothing changes. */
 static int clockDefer;
 static double clockDeferred;
+
+HwClockDepth hwClockDepth(void) {
+    return (HwClockDepth){clockHold, clockDefer};
+}
+
+void hwClockRestore(HwClockDepth depth) {
+    clockHold = depth.hold;
+    clockDefer = depth.defer;
+}
+
+static int photoPaused(void) {
+    return pausedAt && photoActive && photoActive();
+}
+
+static int photoWait(void) {
+    if (!photoPaused()) return 0;
+    if (photoPoll) photoPoll(); /* only the game's stack spends the poll budget */
+    return 1;
+}
+
 void hwClockDefer(int on) {
     clockDefer += on ? 1 : (clockDefer > 0 ? -1 : 0);
 }
 void hwClockSettle(void) {
-    if (clockDeferred > 0) {
+    if (clockDeferred > 0 && !photoPaused()) {
         stepNow += clockDeferred;
         clockDeferred = 0;
         if (!blocked()) {
@@ -682,6 +709,9 @@ uint32_t hwGameSafePoints;
 
 void hwSafePoint(void) {
     beat();
+    /* No interrupts (even ones already due), timing samples or shutdown
+     * in a disposable frame. The host checks for quit after restoring. */
+    if (photoPaused()) return;
     if (!inDelivery()) {
         hwGameSafePoints++;
     }
@@ -743,11 +773,12 @@ static void yieldFor(int vblankWait) {
 }
 
 void hwYield(void) {
+    if (photoWait()) return;
     yieldFor(0);
 }
 
 void hwBusy(double seconds) {
-    if (seconds <= 0 || inWorld || blocked()) {
+    if (seconds <= 0 || inWorld || blocked() || photoWait()) {
         return;
     }
     double end = hwNow() + seconds;
@@ -817,7 +848,10 @@ void hwPause(int on) {
 
 void hwPausedFrame(void) {
     beat();
-    quitPoll(0);
+    if (!photoPaused()) quitPoll(0);
+    if (achievementsIdle != NULL) {
+        achievementsIdle();
+    }
 }
 
 void hwUnmaskInterrupts(void) {
@@ -835,6 +869,9 @@ static void vblankInterrupt(void* arg) {
     /* First of all: what the ending vblank left is what an emulator shows when its frame is over. */
     if (retailMemVBlank != NULL) {
         retailMemVBlank(vblankCount);
+    }
+    if (achievementsVBlank != NULL) {
+        achievementsVBlank(vblankCount);
     }
     vblankCount++;
     nextVBlank += hwVSyncPeriod();
@@ -913,7 +950,7 @@ static uint32_t waitVSyncAfterSafePoint(void) {
         stateVBlankPoint();
     }
     invariantVBlank(); /* XG_INVARIANT_LOG: the state this vblank left (invariants.c) */
-    /* The F1 menu's Reset in loops that never call checkSoftReboot (the title
+    /* The F1 menu's Restart game in loops that never call checkSoftReboot (the title
      * menu). Nothing is being delivered here, but the CD boot waits for
      * vblanks before initSoundSystem. Since portTakeSoftReset clears the
      * request, leave it pending until the sound driver can be shut down. */
@@ -925,11 +962,13 @@ static uint32_t waitVSyncAfterSafePoint(void) {
 }
 
 uint32_t hwWaitVSync(void) {
+    if (photoWait()) return vblankCount;
     hwSafePoint();
     return waitVSyncAfterSafePoint();
 }
 
 uint32_t hwWaitVSyncSince(uint32_t previous) {
+    if (photoWait()) return vblankCount;
     /* Keep the original single safe point on deterministic/world clocks:
      * even one extra safe point advances a stepped-clock replay slightly. */
     if (stepClock || inWorld || blocked()) return hwWaitVSync();

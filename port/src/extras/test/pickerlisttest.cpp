@@ -18,7 +18,7 @@ namespace fs = std::filesystem;
 char* userFolder() { return nullptr; }
 const char* settingsGet(const char*) { return nullptr; }
 void settingsDescribe(const char*, const char*) {}
-void settingsSet(const char*, const char*) {}
+int settingsSetPath(const char*, const char*) { return 1; }
 int settingsSave() { return 0; }
 const char* l10nText(const char* text) { return text; }
 void skin::frameWindow(bool) {}

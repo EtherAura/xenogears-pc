@@ -16,18 +16,19 @@
  * "_disc1" and "_disc2": a patched image's preset kept, verify.h
  * cdImageSibling), else any image of the same release and the other disc
  * number near it, whatever its name (verify.h cdFindImageBeside: its folder,
- * the folder above and the folders in that). Each candidate must verify as
- * the pair of the disc in the drive (verify.h cdVerifyPair). Not on Android,
- * where the discs are descriptors (/proc/self/fd/N) the loader picked from
- * the player's disc folder by what is on them.
+ * the folder above and the folders in that). On Android the loader picks
+ * descriptors (/proc/self/fd/N) from the player's disc folder by what is
+ * on them. The other image must pair with the disc in the drive (same
+ * region, other disc number), both when chosen and again just before it
+ * goes in, including at a reset.
  *
  * When the swap happens:
  *   - automatically (disc_swap=auto in settings.ini or XG_DISC_SWAP, the
  *     default) while the game waits for the shell to open: a Stop, then only
  *     Getstat polls, from the AUTO_POLLS-th on. With no other disc then, it
- *     is looked for once more (the player may have put it there since); still
- *     none, and the wait is the player's to settle: cdSwapTakeMissing tells
- *     the settings menu (port/src/ui), which asks for the image. Another disc
+ *     is looked for once more (the player may have put it there since).
+ *     If none is found or the image fails to verify or open, cdSwapTakeMissing
+ *     tells the settings menu (port/src/ui) to ask for the image. Another disc
  *     chosen during the wait (that question, the menu, cdSwapSetOther) goes in
  *     at the game's next poll;
  *   - with the swap key (F2, pad.c) or the settings menu (port/src/ui), but
@@ -70,15 +71,18 @@ int cdSwapOpenPlaylist(const CdPlaylist* pair, int (*openDisc)(const char*)) {
 #define MAX_PATH_LEN 4096
 
 /* gpu/present.c: a notice (gpu.h; weak: the cd tests link this file without it). */
-void presentNotice(const char* fmt, ...) __attribute__((weak, format(printf, 1, 2)));
+unsigned presentNoticeInTurn(int seconds, const char* why, const char* fmt, ...)
+    __attribute__((weak, format(printf, 3, 4)));
+/* system/achievements.c: disc change notification (weak: the cd tests link this file without it). */
+void achievementsDiscChanged(void) __attribute__((weak));
 
 static char paths[2][MAX_PATH_LEN]; /* [0] the disc in the drive, [1] the other one ("" if none) */
-static int numbers[2]; /* their disc numbers (1, 2; 0 unknown) */
+static CdImageInfo images[2];       /* verified identities in path order (disc 0 means unknown) */
 static int manualOnly;
 static int afterStop;  /* the last command other than Getstat was Stop */
 static int polls;      /* Getstat polls since */
 static int pending;
-static int settled;    /* this wait: no other disc even after a new search; nothing more until one is set */
+static int settled;    /* no usable image this wait, so wait for the player to choose one */
 static int missing;    /* that, for the menu's question (cdSwapTakeMissing) */
 
 static int readable(const char* path) {
@@ -94,18 +98,38 @@ static int readable(const char* path) {
     return 1;
 }
 
+/* The drive still has its image open even if paths[0] was moved or replaced.
+ * Check only the incoming image against the identity we kept. */
+static int verifyOther(const char* path, const char* what) {
+    CdImageInfo other;
+    char why[1024];
+    if (cdVerifyImage(path, &other, why, sizeof why)) {
+        if (!strcmp(other.region, images[0].region) && other.disc != images[0].disc) {
+            images[1] = other;
+            return 1;
+        }
+        snprintf(why, sizeof why, "expected %s disc %d, found %s disc %d", images[0].region, 3 - images[0].disc,
+                 other.region, other.disc);
+    }
+    fprintf(stderr, "cd: %s %s ignored: %s\n", what, path, why);
+    return 0;
+}
+
 /* `other` as the other disc, if it is the pair of the disc in the drive (the
  * reason on stderr if not); `what` names where it came from. */
 static int takeOther(const char* other, const char* what) {
-    CdImageInfo info[2];
-    char why[1024];
-    if (!cdVerifyPair(paths[0], other, NULL, info, why, sizeof why)) {
-        fprintf(stderr, "cd: %s %s ignored: %s\n", what, other, why);
+    if (images[0].disc == 0) {
+        CdImageInfo pair[2];
+        char why[1024];
+        if (!cdVerifyPair(paths[0], other, NULL, pair, why, sizeof why)) {
+            fprintf(stderr, "cd: %s %s ignored: %s\n", what, other, why);
+            return 0;
+        }
+        memcpy(images, pair, sizeof images);
+    } else if (!verifyOther(other, what)) {
         return 0;
     }
     snprintf(paths[1], sizeof paths[1], "%s", other);
-    numbers[0] = info[0].disc;
-    numbers[1] = info[1].disc;
     return 1;
 }
 
@@ -153,7 +177,7 @@ static int otherInFile(void) {
 static int findOther(void) {
     char found[MAX_PATH_LEN];
     paths[1][0] = '\0';
-    numbers[1] = 0;
+    images[1] = (CdImageInfo){0};
     if (otherInFile()) {
         return 1;
     }
@@ -161,13 +185,10 @@ static int findOther(void) {
         return 1;
     }
 #ifndef __ANDROID__
-    CdImageInfo me;
-    char why[256];
-    if (cdVerifyImage(paths[0], &me, why, sizeof why) && (me.disc == 1 || me.disc == 2)) {
-        numbers[0] = me.disc;
-        if (cdFindImageBeside(paths[0], me.region, 3 - me.disc, found, sizeof found) && takeOther(found, "the image")) {
-            return 1;
-        }
+    int wanted = cdSwapOtherNumber();
+    if (wanted && cdFindImageBeside(paths[0], images[0].region, wanted, found, sizeof found) &&
+        takeOther(found, "the image")) {
+        return 1;
     }
 #endif
     return 0;
@@ -181,13 +202,12 @@ void cdSwapInit(const char* firstDisc) {
     manualOnly = how != NULL && strcmp(how, "manual") == 0;
     snprintf(paths[0], sizeof paths[0], "%s", firstDisc);
     paths[1][0] = '\0';
-    numbers[0] = numbers[1] = 0;
+    memset(images, 0, sizeof images);
     settled = missing = 0;
 #ifndef __ANDROID__
     if (openingPlaylist) {
         snprintf(paths[1], sizeof paths[1], "%s", openingPlaylist->paths[1]);
-        numbers[0] = openingPlaylist->info[0].disc;
-        numbers[1] = openingPlaylist->info[1].disc;
+        memcpy(images, openingPlaylist->info, sizeof images);
     } else
 #endif
     {
@@ -206,12 +226,11 @@ const char* cdSwapPath(int which) {
 }
 
 int cdSwapOtherNumber(void) {
-    if (numbers[0] == 0 && paths[0][0] != '\0') {
-        CdImageInfo me;
+    if (images[0].disc == 0 && paths[0][0] != '\0') {
         char why[256];
-        if (cdVerifyImage(paths[0], &me, why, sizeof why)) numbers[0] = me.disc;
+        if (!cdVerifyImage(paths[0], &images[0], why, sizeof why)) return 0;
     }
-    return numbers[0] == 1 || numbers[0] == 2 ? 3 - numbers[0] : 0;
+    return images[0].disc == 1 || images[0].disc == 2 ? 3 - images[0].disc : 0;
 }
 
 int cdSwapSetOther(const char* path) {
@@ -249,11 +268,14 @@ void cdSwapSetAutomatic(int on) {
 static void swapExchange(const char* next) {
     snprintf(paths[1], sizeof paths[1], "%s", paths[0]);
     snprintf(paths[0], sizeof paths[0], "%s", next);
-    int n = numbers[0];
-    numbers[0] = numbers[1];
-    numbers[1] = n;
+    CdImageInfo previous = images[0];
+    images[0] = images[1];
+    images[1] = previous;
     afterStop = 0;
     settled = missing = 0;
+    if (achievementsDiscChanged != NULL) {
+        achievementsDiscChanged();
+    }
 }
 
 int cdSwapDisc(void) {
@@ -264,6 +286,9 @@ int cdSwapDisc(void) {
         return 0;
     }
     snprintf(next, sizeof next, "%s", paths[1]);
+    if (!verifyOther(next, "the other disc")) {
+        return 0;
+    }
     if (!cdChangeDisc(next)) {
         fprintf(stderr, "cd: cannot use the disc image %s\n", next);
         return 0;
@@ -279,7 +304,7 @@ int cdSwapForReset(void) {
         return 0;
     }
     snprintf(next, sizeof next, "%s", paths[1]);
-    if (!cdInsertDisc(next)) {
+    if (!verifyOther(next, "the other disc") || !cdInsertDisc(next)) {
         return 0;
     }
     swapExchange(next);
@@ -318,16 +343,16 @@ static void swapEvent(void* arg) {
     }
     fprintf(stderr, "cd: the game asks for the other disc: %s\n", paths[1]);
     if (!cdSwapDisc()) {
-        paths[1][0] = '\0'; /* gone since: the player is asked for it */
-        numbers[1] = 0;
+        paths[1][0] = '\0'; /* ask the player for a usable image */
+        images[1] = (CdImageInfo){0};
         settled = missing = 1;
         return;
     }
-    if (presentNotice != NULL) {
-        if (numbers[0] == 1 || numbers[0] == 2) {
-            presentNotice(N_("Disc %d is in"), numbers[0]);
+    if (presentNoticeInTurn != NULL) {
+        if (images[0].disc == 1 || images[0].disc == 2) {
+            presentNoticeInTurn(0, NULL, N_("Disc %d is in"), images[0].disc);
         } else {
-            presentNotice(N_("The other disc is in"));
+            presentNoticeInTurn(0, NULL, N_("The other disc is in"));
         }
     }
 }

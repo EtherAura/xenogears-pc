@@ -175,6 +175,11 @@ run = "tool-tests"
 needs = ["cc"]
 
 [[test]]
+file = "test_party_change_rooms.py"
+run = "tool-tests"
+needs = ["cc"]
+
+[[test]]
 file = "test_xmodcheck.py"
 run = "tool-tests"
 
@@ -451,6 +456,10 @@ file = "test_android_http.py"
 run = "tool-tests"
 
 [[test]]
+file = "test_report_form.py"
+run = "tool-tests"
+
+[[test]]
 file = "test_android_loader_dlclose.py"
 run = "tool-tests"
 
@@ -467,6 +476,19 @@ run = "tool-tests"
 args = ["--ver", "us"]
 needs = ["cc", "sdl3"]
 timeout = 1800
+
+[[test]]
+file = "test_state_sharing.py"
+run = "tool-tests"
+args = ["--build", "{build}"]
+targets = ["xenogears"]
+needs = ["build", "disc", "gpu"]
+timeout = 1800
+
+[[test]]
+file = "test_state_platform_gate.py"
+run = "tool-tests"
+timeout = 120
 
 [[test]]
 file = "test_state_parts.py"
@@ -1011,6 +1033,17 @@ private = true
 [[test]]
 file = "test_check_mali_shaders.py"
 run = "tool-tests"
+private = true
+
+[[test]]
+file = "check_menu_paths.py"
+run = "gate:menu-paths"
+private = true
+
+[[test]]
+file = "test_check_menu_paths.py"
+run = "tool-tests"
+needs = ["publisher"]
 private = true
 
 [[test]]

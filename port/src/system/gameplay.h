@@ -89,6 +89,10 @@ void pcGameplaySetDisableBattleFlashes(int enabled);
 int pcGameplayAutoRunSetting(void);
 int pcGameplayAutoRun(void);
 void pcGameplaySetAutoRun(int enabled);
+/* Party Change on foot, stored preference and effective offline setting. */
+int pcGameplayPartyChangeAnywhereSetting(void);
+int pcGameplayPartyChangeAnywhere(void);
+void pcGameplaySetPartyChangeAnywhere(int enabled);
 /* The Enhanced engine's 60 Hz field (default on there; the Original never asks). */
 int pcGameplayField60(void);
 void pcGameplaySetField60(int on);

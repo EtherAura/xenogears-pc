@@ -25,6 +25,7 @@ static int settingsAbandoned;
 static int windowCalls;
 static int noWindow, noVulkan; /* the "window" command: what this PC lacks */
 static int playlistLaunch;
+static int setupLaunch; /* the "setup" command: the setup screen opens and starts, the other engine chosen on it */
 static const char* dataPath;
 
 /* No real settings store or window. The drive, resolver and swap code are
@@ -79,6 +80,12 @@ void gpuFailureMessage(char* out, size_t size, const char* (*translate)(const ch
 }
 void presentNotice(const char* fmt, ...) { (void)fmt; }
 void presentNoticeWhy(const char* why, const char* fmt, ...) { (void)why; (void)fmt; }
+unsigned presentNoticeInTurn(int seconds, const char* why, const char* fmt, ...) {
+    (void)seconds; (void)why; (void)fmt;
+    return 0;
+}
+void startNotesBegin(void) {}
+void startNotesPost(int plain) { (void)plain; }
 /* No save folder (so no player catalogs for l10n.cpp) or portable.txt. */
 UserFolderMode userFolderMode(char* why, size_t whySize) {
     if (whySize != 0) why[0] = '\0';
@@ -111,9 +118,17 @@ int engineReleasePass(void) {
 }
 void engineRedirect(void) {}
 void engineWaitForStarter(void) {}
-int engineSetting(void) { abort(); }
-int engineThis(void) { abort(); }
-int engineRestart(int engine) { (void)engine; abort(); }
+int engineSetting(void) { if (!setupLaunch) abort(); return ENGINE_ENHANCED; }
+int engineThis(void) { if (!setupLaunch) abort(); return ENGINE_ORIGINAL; }
+int engineRestart(int engine) {
+    if (!setupLaunch) abort();
+    printf("restart %d\n", engine);
+    return 0; /* no executable to start: the game goes on here */
+}
+void engineForgetDisc(void) {
+    if (!setupLaunch) abort();
+    puts("command line's disc forgotten");
+}
 int engineRestartRelease(const char* path) { (void)path; abort(); }
 int netplayArgs(int* argc, char*** argv) {
     char** args = *argv;
@@ -146,6 +161,10 @@ int uiIsOpen(void) { return 0; }
 void uiVulkanShutdown(void) {}
 int uiDiscSetup(const char* region, int flags, char* chosen, unsigned long size) {
     (void)chosen; (void)size;
+    if (setupLaunch) {
+        printf("setup screen %s %d\nfirst %s\nother %s\n", region, flags, cdSwapPath(0), cdSwapPath(1));
+        return 1;
+    }
     if (!setupRequest[0] && savedDisc) abort();
     printf("%s setup%s\n", region, flags & UI_SETUP_NO_DISC ? " empty" : "");
     return 0; /* close without starting */
@@ -165,6 +184,9 @@ void texturePackPrepare(void) {}
 int texturePackLibraries(void) { return 0; }
 void gpuPackPrepare(void) {}
 void uiPrepare(void) {}
+int uiAskCrash(void) { abort(); }
+void uiAchievementsInit(void) {}
+void achievementsStartup(void) {}
 void coresPinGameThread(void) {}
 void hwGameStart(void) {}
 void kernelMain(void) { abort(); }
@@ -219,14 +241,19 @@ static int start(int argc, char** argv) {
 }
 
 /* "image" is "launch" from a command line with no setup screen to fall back on
- * (headless): an explicit image the game cannot use ends the run. */
+ * (headless): an explicit image the game cannot use ends the run. "setup" is it with --setup. */
 static int launch(int argc, char** argv, const char* headless) {
     if (argc != 6) return 2;
     savedOther = argv[3];
     swapMode = argv[4];
     playlistLaunch = cdIsPlaylist(argv[5]);
-    char* args[] = {argv[0], argv[5], NULL};
-    int result = desktop(argv[2], headless, 2, args);
+    char* args[] = {argv[0], argv[5], NULL, NULL};
+    int count = 2;
+    if (setupLaunch) {
+        args[1] = "--setup";
+        args[count++] = argv[5];
+    }
+    int result = desktop(argv[2], headless, count, args);
     printf("startup %d, drive %d\n", windowCalls, driveNumber());
     if (result == 0) {
         if (!cdSwapPath(0) || !cdSwapPath(1) || !dataPath) abort();
@@ -281,6 +308,10 @@ int main(int argc, char** argv) {
     if (!strcmp(argv[1], "start")) return start(argc, argv);
     if (!strcmp(argv[1], "launch")) return launch(argc, argv, "0");
     if (!strcmp(argv[1], "image")) return launch(argc, argv, "1");
+    if (!strcmp(argv[1], "setup")) {
+        setupLaunch = 1;
+        return launch(argc, argv, "0");
+    }
     if (!strcmp(argv[1], "window")) return window(argc, argv);
     if (!strcmp(argv[1], "discover")) return discover(argc, argv);
     return cdVerifyCommand(argc - 2, argv + 2, strcmp(argv[1], "any") == 0 ? NULL : argv[1]);

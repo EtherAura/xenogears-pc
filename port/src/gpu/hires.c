@@ -74,7 +74,7 @@
 
 #include "gpu_internal.h"
 #include "interpolation.h"
-#include "autores.h"
+#include "system/photo.h"
 #include "gte_pc.h"
 #include "system/settings.h"
 #include "system/engine.h"
@@ -106,6 +106,7 @@ static struct {
     VRect effectKey;
     int pending, pendingFor;
     int failedAt; /* an N the device could not hold */
+    int bare;     /* the last picture was shown without a copy (Fit in a small window) */
     int gpuMs, timingActive;
     int autoStart; /* initial GPU-budgeted Auto limit, 0 for the window ceiling */
     int gpuMsDefault; /* upscale_gpu_ms unset: the device's default (hiresDeviceDefaults) */
@@ -285,6 +286,7 @@ void hiresSetUpscale(int v) {
     }
     hiresPrecisionTable();
     hr.failedAt = 0;
+    hr.bare = 0; /* the next picture says */
     char text[8];
     snprintf(text, sizeof(text), "%d", v);
     const char* value = text;
@@ -334,6 +336,11 @@ int hiresScaleNow(void) {
     return n > 0 ? n : 1;
 }
 
+int hiresHasCopy(void) {
+    load();
+    return hr.precision || sceneWantsCopy() || (hr.upscale != 1 && !hr.bare);
+}
+
 int hiresSceneScale(void) { load(); return hr.sceneScale; }
 
 void hiresSetSceneScale(int scale) {
@@ -352,7 +359,7 @@ void hiresSetSceneScale(int scale) {
 }
 
 const char* hiresSceneScaleStatus(void) {
-    if (!gvkOrderedWrites()) return N_("Reduced scene scale requires GPU ordering.");
+    if (!gvkOrderedWrites()) return N_("3D scene resolution requires GPU ordering.");
     return NULL;
 }
 
@@ -612,7 +619,28 @@ int hiresStartupScale(void) {
     return n ? n : 1;
 }
 
+static HiresPolicy heldPolicy;
+
+HiresPolicy hiresPolicy(void) {
+    return (HiresPolicy){hr.automatic, hr.timingActive, hr.pending, hr.pendingFor, hr.failedAt, hr.bare};
+}
+
+void hiresHold(int put) {
+    if (!put) {
+        heldPolicy = hiresPolicy();
+    } else {
+        hr.automatic = heldPolicy.automatic;
+        hr.timingActive = heldPolicy.timingActive;
+        hr.pending = heldPolicy.pending;
+        hr.pendingFor = heldPolicy.pendingFor;
+        hr.failedAt = heldPolicy.failedAt;
+        hr.bare = heldPolicy.bare;
+    }
+    gvkHiresHold(put);
+}
+
 void hiresVBlank(const GpuDisplay* d, int W, int H) {
+    if (photoActive()) return;
     load();
     int want = wanted(d, W, H);
     int now = gvkHiScale();
@@ -680,6 +708,7 @@ void hiresVBlank(const GpuDisplay* d, int W, int H) {
             hr.failedAt = want;
         }
     }
+    if (d->enabled && !d->rgb24 && d->w > 0 && d->h > 0) hr.bare = got == 0;
 }
 
 /* ---- what the copy has drawn ---------------------------------------------------- */

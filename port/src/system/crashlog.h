@@ -8,8 +8,8 @@
  *
  *   last-run.log       this run's messages, as they come (runlog.h: at 1 MB, its start and its end)
  *   previous-run.log   the run before's
- *   last-crash.log     the messages of the newest run that crashed, with the crash at the end: the one
- *                      file a report needs. It stays until another run crashes
+ *   last-crash.log     the copy for a report, shared by the main process and netplay. A start that
+ *                      recovers a missing copy leaves a newer file in place
  *
  * beside settings.ini. A report is public, so in the files the player's home folder reads "~", as does
  * any other folder of its name (/run/media/<name>) and every folder in /home or Users, and network
@@ -36,6 +36,7 @@ static inline void crashLogStart(const char* folder, const char* part, const cha
 static inline void crashLogPass(void) {}
 static inline int crashLogLastCrashed(void) { return 0; }
 static inline int crashLogCopied(void) { return 0; }
+static inline const char* crashLogFile(void) { return ""; }
 
 #else
 
@@ -49,11 +50,16 @@ void crashLogStart(const char* folder, const char* part, const char* about);
  * crashLogStart writes on in the same file. */
 void crashLogPass(void);
 
-/* Whether the run before this one crashed. */
+/* Whether this part's previous run crashed. */
 int crashLogLastCrashed(void);
 
-/* Whether last-crash.log holds that crash: 0 when it could not be written (previous-run.log has it). */
+/* Whether last-crash.log held that crash at the start. If the copy failed or belongs to the other
+ * process, this part's previous-run.log or previous-run-netplay.log has the crash. */
 int crashLogCopied(void);
+
+/* The file that holds the newest crash, if any run left one: last-crash.log, or previous-run.log for a crash that
+ * could not be copied. "" without a folder. */
+const char* crashLogFile(void);
 
 /* A message from where stdio is no use (a signal handler, the quit watchdog's last word): on stderr
  * and in the file by the time this returns. */

@@ -646,7 +646,11 @@ void updateDialogTextImage(DialogWindow18* p) {
                 if (member >= 0x80 && (member = gameState.m1D34_currentParty[member - 0x80]) == 0xFF) {
                     dialogSpecialCase9AndA_2(p, getDialogParamPointer(printDialogTextVar[0x68 / 4], 0));
                 } else {
+#ifdef PLATFORM_PC
+                    dialogSpecialCase9AndA_2(p, pcGameTextPartyName(member, gameState.m0_names[member]));
+#else
                     dialogSpecialCase9AndA_2(p, gameState.m0_names[member]);
+#endif
                 }
                 count++;
                 break;

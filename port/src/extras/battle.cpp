@@ -6,6 +6,7 @@
 #include "viewer.h"
 #include "replace.h"
 #include "view.h"
+#include "battle_clock.h"
 #include "battle_list.h"
 #include "battle_preview.h"
 #include "battle_shown.h"
@@ -55,9 +56,14 @@ struct Move {
     int category = M_RAW;
     bool gearTarget = false; // a Gear's deathblow or Infinity: the battle offers it against Gears only
 };
+struct MoveTiming {
+    bool hasSequence = false;
+    int sinceEnd = 0;
+};
 struct GifSave {
     XgBattlePreview *original = nullptr;
     int originalFrame = 0;
+    MoveTiming originalTiming;
     XgGif *writer = nullptr;
     std::string path;
     std::vector<uint32_t> pixels;
@@ -80,10 +86,13 @@ struct State {
     bool firstTried = false, sceneAsked = false;
     int slot = 0, target = 3, selected = -1, frame = 0, group = BattleMoves;
     bool playing = false, full = false, allAbilities = false, enemyActs = false, audio = true;
+    int speed = 2;
+    bool repeat = false;
+    BattleClock clock;
+    MoveTiming timing;
     bool focused = false; // the focused view (viewer.h): the battle alone across the area
     int pictureSize = 0;
     GifSave gif;
-    double clock = 0;
     char filter[96]{}, enemyFilter[96]{};
 };
 State *S;
@@ -106,14 +115,18 @@ void stopGif() {
     xgBattlePreviewDestroy(S->preview);
     S->preview = gif.original;
     S->frame = gif.originalFrame;
+    S->timing = gif.originalTiming;
     gif = {};
     refresh();
+}
+void updateAudio() {
+    xgBattlePreviewAudio(S->preview, S->playing && S->full && S->audio && S->speed == 2);
 }
 void pause() {
     stopGif();
     S->playing = false;
-    S->clock = 0;
-    xgBattlePreviewAudio(S->preview, 0);
+    S->clock = {};
+    updateAudio();
 }
 std::string printed(const char *fmt, ...) {
     char text[160];
@@ -331,7 +344,7 @@ bool build(Load load = Load::Requested) {
 // Start a move on the current scene: a turn (kind 6) runs its actions, the
 // target mask of each the target, or the enemy itself when its scripts aim
 // it at an enemy slot.
-bool start(int kind, int id, int program) {
+bool startNative(int kind, int id, int program) {
     auto move = std::find_if(S->moves.begin(), S->moves.end(), [&](const Move &m) {
         return m.kind == kind && m.id == id && m.program == program;
     });
@@ -363,6 +376,13 @@ bool start(int kind, int id, int program) {
     }
     return xgBattlePreviewTurn(S->preview, S->slot, S->target, actions[0], t.count, S->full);
 }
+bool start(int kind, int id, int program) {
+    bool started = startNative(kind, id, program);
+    // Sample before the first tick, even for a scripted move or a seek.
+    // A pose with no sequence cannot have ended.
+    S->timing = {started && xgBattlePreviewActive(S->preview), 0};
+    return started;
+}
 bool play(int index) {
     stopGif();
     if (index < 0 || index >= int(S->moves.size()))
@@ -384,14 +404,18 @@ bool play(int index) {
     }
     S->selected = int(found - S->moves.begin());
     S->frame = 0;
-    S->clock = 0;
+    S->clock = {};
     return true;
+}
+bool canRepeat() {
+    return S->repeat && S->selected >= 0 && S->timing.hasSequence && !xgBattlePreviewFailed(S->preview);
 }
 void step(int ticks) {
     if (!S->preview)
         return;
     ticks = std::clamp(ticks, 0, LIMIT - S->frame);
     if (ticks) {
+        S->timing.sinceEnd = 0;
         xgBattlePreviewStep(S->preview, ticks);
         S->frame += ticks;
         refresh();
@@ -400,7 +424,9 @@ void step(int ticks) {
             error("Move exceeded the preview limits");
         }
     }
-    if (S->frame == LIMIT && S->playing) // a paused export finishes on its last picture
+    // Only an ended sequence can hold its last picture at the limit.
+    // A paused export finishes on its own last picture.
+    if (S->frame == LIMIT && S->playing && (!canRepeat() || xgBattlePreviewActive(S->preview)))
         pause();
 }
 bool seek(int frame) {
@@ -418,8 +444,33 @@ void toggle() {
         pause();
     else {
         S->playing = true;
-        S->clock = 0;
-        xgBattlePreviewAudio(S->preview, S->full && S->audio);
+        S->clock = {};
+        updateAudio();
+    }
+}
+void advance(double seconds) {
+    double tickRate = xgSpriteTickRate(2);
+    int ticks = battleClockSteps(S->clock, seconds, tickRate, S->speed);
+    int hold = int(tickRate / 2 + 0.5);
+    while (ticks > 0 && S->playing) {
+        if (!canRepeat()) {
+            step(ticks);
+            return;
+        }
+        // Check before each tick so a batch crossing the end holds the
+        // final picture and counts only the ticks after the sequence.
+        bool active = xgBattlePreviewActive(S->preview);
+        if (active)
+            step(1);
+        else
+            ++S->timing.sinceEnd;
+        if (battleRepeatNow(S->repeat, S->playing, active, S->timing.sinceEnd, hold)) {
+            BattleClock clock = S->clock;
+            if (!seek(0)) return;
+            toggle();
+            S->clock = clock;
+        }
+        --ticks;
     }
 }
 bool background(int delta) {
@@ -555,10 +606,12 @@ bool startGif() {
     // destroys its predecessor and arm the save only after their pauses.
     XgBattlePreview *original = std::exchange(S->preview, nullptr);
     int frame = S->frame, selected = S->selected;
+    MoveTiming timing = S->timing;
     bool started = seek(0);
     auto &gif = S->gif;
     gif.original = original;
     gif.originalFrame = frame;
+    gif.originalTiming = timing;
     if (!started) {
         stopGif();
         catalog();
@@ -727,6 +780,59 @@ int moveList(int order) {
     return chosen;
 }
 
+// Measure the translated controls before sizing the list view's picture.
+// The focused view's bar already wraps and reserves its own space.
+enum class Controls { Measure, List, Focus };
+int playbackControls(Controls mode) {
+    const auto &style = ImGui::GetStyle();
+    float available = ImGui::GetContentRegionAvail().x;
+    float used = 0;
+    int rows = 1;
+    auto place = [&](const char *label, float width) {
+        width += ImGui::CalcTextSize(label).x;
+        if (mode == Controls::Focus) {
+            focusSpace(width);
+        } else if (used && used + width > available) {
+            ++rows;
+            used = 0;
+        } else if (used && mode == Controls::List) {
+            ImGui::SameLine();
+        }
+        used += width + style.ItemSpacing.x;
+        return mode != Controls::Measure;
+    };
+    auto button = [&](const char *label) {
+        return place(label, 2 * style.FramePadding.x) && ImGui::Button(label);
+    };
+    if (button(S->playing ? tr("Pause") : tr("Play")))
+        toggle();
+    if (button(tr("Step"))) {
+        pause();
+        step(1);
+    }
+    if (button(tr("Restart")))
+        seek(0);
+    if (mode != Controls::Focus && button(tr("Fit")))
+        S->view->fit();
+
+    const char *speeds[] = {"1/4", "1/2", "1x"};
+    float widest = 0;
+    for (const char *name : speeds)
+        widest = std::max(widest, ImGui::CalcTextSize(name).x);
+    float combo = widest + 2 * style.FramePadding.x + ImGui::GetFrameHeight();
+    if (place(tr("Speed"), combo + style.ItemInnerSpacing.x)) {
+        ImGui::SetNextItemWidth(combo);
+        if (ImGui::Combo(tr("Speed"), &S->speed, speeds, IM_ARRAYSIZE(speeds)))
+            updateAudio();
+        ImGui::SetItemTooltip("%s", tr("Slower than 1x plays without sound."));
+    }
+    if (place(tr("Repeat"), ImGui::GetFrameHeight() + style.ItemInnerSpacing.x)) {
+        skin::checkbox(tr("Repeat"), &S->repeat);
+        ImGui::SetItemTooltip("%s", tr("Start the move again when it ends."));
+    }
+    return rows;
+}
+
 void draw(const Area &a) {
     if (viewerShortcuts()) {
         int delta =
@@ -742,11 +848,7 @@ void draw(const Area &a) {
     if (S->gif.writer) {
         savePictures();
     } else if (S->playing) {
-        S->clock += std::min(.1f, ImGui::GetIO().DeltaTime) * xgSpriteTickRate(2);
-        int ticks = int(S->clock);
-        S->clock -= ticks;
-        if (ticks)
-            step(ticks);
+        advance(ImGui::GetIO().DeltaTime);
     }
     if (S->focused) {
         focusedView(a);
@@ -810,26 +912,15 @@ void draw(const Area &a) {
                 focus = true;
         }
         battleOptions();
-        float bottom = ImGui::GetFrameHeightWithSpacing() * 2 + 6 * a.unit;
+        int rows = playbackControls(Controls::Measure) + 1; // frame slider
+        float bottom = ImGui::GetFrameHeightWithSpacing() * rows + 6 * a.unit;
         S->view->setReplacements(lookLibraries(battleLibraries));
         if (S->preview)
             S->view->draw(ImVec2(ImGui::GetContentRegionAvail().x,
                                  std::max(1.f, ImGui::GetContentRegionAvail().y - bottom)));
         else
             ImGui::Dummy(ImVec2(1, std::max(1.f, ImGui::GetContentRegionAvail().y - bottom)));
-        if (ImGui::Button(S->playing ? tr("Pause") : tr("Play")))
-            toggle();
-        ImGui::SameLine();
-        if (ImGui::Button(tr("Step"))) {
-            pause();
-            step(1);
-        }
-        ImGui::SameLine();
-        if (ImGui::Button(tr("Restart")))
-            seek(0);
-        ImGui::SameLine();
-        if (ImGui::Button(tr("Fit")))
-            S->view->fit();
+        playbackControls(Controls::List);
         int frame = S->frame;
         ImGui::SetNextItemWidth(-1);
         if (ImGui::SliderInt("##frame", &frame, 0, LIMIT, tr("Frame %d")))
@@ -846,7 +937,7 @@ void battleOptions() {
         if (skin::checkbox(tr("Include all ability banks"), &S->allAbilities))
             catalog();
         if (skin::checkbox(tr("Battle audio"), &S->audio))
-            xgBattlePreviewAudio(S->preview, S->playing && S->full && S->audio);
+            updateAudio();
         lookOptions(battleLibraries, lookCovered(S->view.get(), battleLibraries));
         if (ImGui::Button(tr("Open disc image...")))
             openPicker("battledisc", "Open a disc image", "", ".cue;.bin;.chd;.pbp", false);
@@ -863,6 +954,10 @@ void battleOptions() {
         ImGui::EndDisabled();
         wrappedText(tr("Saves the move as a moving picture (GIF), without sound, up to 20 seconds."));
         wrappedText(tr("L2/R2: previous/next arena. Square: play/pause. Triangle: one frame. R3: fit."));
+        if (ImGui::Button(tr("Extras controls"))) {
+            ImGui::CloseCurrentPopup();
+            openHelp();
+        }
         ImGui::EndPopup();
     }
     std::string chosen;
@@ -904,12 +999,7 @@ void focusedView(const Area& a) {
             refresh();
         }
     }
-    if (focusButton(S->playing ? "Pause" : "Play")) toggle();
-    if (focusButton("Step")) {
-        pause();
-        step(1);
-    }
-    if (focusButton("Restart")) seek(0);
+    playbackControls(Controls::Focus);
     focusText(tr("Frame %d"), S->frame);
     focusZoom(S->view.get(), 1); // 1:1: one battle-screen pixel per window pixel
     focusLook(battleLibraries, lookCovered(S->view.get(), battleLibraries));
@@ -1019,6 +1109,15 @@ bool toggleVerb(const Args &) {
     toggle();
     return true;
 }
+bool speedVerb(const Args &a) {
+    S->speed = a.i();
+    updateAudio();
+    return true;
+}
+bool repeatVerb(const Args &a) {
+    S->repeat = a.on();
+    return true;
+}
 bool fitVerb(const Args &) {
     S->view->fit();
     return true;
@@ -1048,6 +1147,8 @@ const Verb verbs[] = {
     {verbSpec("catalog", noArgs), catalogVerb}, // the actor's moves, on stderr
     {verb::pause, pauseVerb},
     {verb::toggle, toggleVerb},
+    {verbSpec("speed", args(integer(0, 2))), speedVerb},
+    {verbSpec("repeat", args(boolean())), repeatVerb},
     {verb::fit, fitVerb},
     {verbSpec("export", anyText), exportVerb}, // the picture as PNG
     {verbSpec("exportgif", noArgs), exportGifVerb},

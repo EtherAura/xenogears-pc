@@ -223,12 +223,13 @@ with open("calls", "a") as log:
             with self.subTest(option=option):
                 self.assert_refused((option,), f"{option} requires a value")
 
-    def test_scene_test_is_debug_only(self):
-        for option in ("--release", "--updater", "--updater-test"):
-            with self.subTest(option=option):
-                # Check the mode conflict independently of release signing credentials.
-                self.assert_refused(("--native-only", "--gpu-tests=scene", option),
-                                    "--gpu-tests is a debug test build: not with --release or the updater")
+    def test_standalone_gpu_tests_are_debug_only(self):
+        for mode in ("--gpu-tests=scene", "--gpu-tests=bench"):
+            for option in ("--release", "--updater", "--updater-test"):
+                with self.subTest(mode=mode, option=option):
+                    # Check the mode conflict independently of release signing credentials.
+                    self.assert_refused(("--native-only", mode, option),
+                                        "--gpu-tests is a debug test build: not with --release or the updater")
 
     def test_unsupported_selections_exit_before_setup(self):
         for option, valid, invalid in (("--abi", "x86_64", "x86"), ("--region", "us", "eu")):
@@ -330,7 +331,7 @@ class AndroidBuilder:
 class NativeAudits(unittest.TestCase):
     def test_parallel_distribution_audits_gate_all_game_staging(self):
         for mode, failure in (("--release", ""), ("--release", "payload"), ("--release", "schema"),
-                              ("--gpu-tests", ""), ("--gpu-tests=scene", "")):
+                              ("--gpu-tests", ""), ("--gpu-tests=scene", ""), ("--gpu-tests=bench", "")):
             with self.subTest(mode=mode, failure=failure), tempfile.TemporaryDirectory(dir=ROOT) as tmp:
                 root = Path(tmp)
                 builder = AndroidBuilder(root)
@@ -392,9 +393,12 @@ if region == "jp" and os.environ["FIXTURE_FAILURE"] == "schema":
                 staged = [p.name for p in jni.glob("libxgtest_*.so")]
                 if mode == "--gpu-tests=scene":
                     self.assertEqual(staged, ["libxgtest_scenepairgputest.so"])
+                elif mode == "--gpu-tests=bench":
+                    self.assertEqual(staged, ["libxgtest_renderbench.so"])
                 elif mode == "--gpu-tests":
                     self.assertIn("libxgtest_gputest.so", staged)
                     self.assertNotIn("libxgtest_scenepairgputest.so", staged)
+                    self.assertNotIn("libxgtest_renderbench.so", staged)
                 else:
                     self.assertEqual(staged, [])
                 self.assertTrue((root / "schema-us").exists())
@@ -423,8 +427,8 @@ class AndroidBuild(unittest.TestCase):
         # The APK glob visits arm64 first, opposite to the Gradle invocations.
         self.verify = [["state_schema.py", "--verify-apk", str(apk), "--portable"] for apk in (self.arm, self.x86)]
         for name in ("sdl/LICENSE.txt", "port/COPYING", "port/third_party/imgui/LICENSE.txt",
-                     "port/third_party/libchdr/LICENSES.txt", "port/third_party/jukebox-font/LICENSE.txt",
-                     "port/third_party/llvm-libcxx/LICENSE.txt"):
+                     "port/third_party/libchdr/LICENSES.txt", "port/third_party/rcheevos/LICENSE",
+                     "port/third_party/jukebox-font/LICENSE.txt", "port/third_party/llvm-libcxx/LICENSE.txt"):
             builder.put(name)
         dummy = str(builder.put("dummy.keystore"))
         builder.env.update(XG_ANDROID_KEYSTORE=dummy, XG_ANDROID_KEY_ALIAS=dummy,

@@ -42,13 +42,14 @@
 #endif
 #include "system/cores.h"
 #include "system/env.h"
-#include "system/l10n.h" /* N_: the notices (presentNotice) */
+#include "system/l10n.h" /* N_: the notices (presentNoticeInTurn) */
 #include "system/settings.h"
 
 /* system/quit.c, gpu/present.c (weak: the tests have no game to quit, no picture). */
 void quitNow(void) __attribute__((weak));
 void quitAndStart(const char* exe) __attribute__((weak));
-void presentNotice(const char* fmt, ...) __attribute__((weak, format(printf, 1, 2)));
+unsigned presentNoticeInTurn(int seconds, const char* why, const char* fmt, ...)
+    __attribute__((weak, format(printf, 3, 4)));
 
 #define LIST_NAME "files.txt"
 #define RELEASE_FILE_MAX 4096 /* a release file is two lines (release.c's own limit) */
@@ -1033,7 +1034,7 @@ static void stopReady(const char* why) {
 
 /* Android's codes in words (PackageInstaller's status messages): the two a player meets, and developer
  * verification's refusal, which Android reports with the status of a cancelled install. The corner note shows for
- * about two seconds, and its English line holds 159 characters (gpu/present.c), so its words are the short ones;
+ * six seconds at most, and its English line holds 159 characters (gpu/notice.h), so its words are the short ones;
  * the menu's say the rest. */
 void updateInstallRefusal(const char* said, UpdateInstallRefusal* r) {
     const char* words = said;
@@ -1090,7 +1091,7 @@ void updateInstallVBlank(void) {
             fprintf(stderr, "update: install: Android did not install it: %s\n", said);
             UpdateInstallRefusal r;
             updateInstallRefusal(said, &r);
-            if (presentNotice != NULL) presentNotice(r.notice, r.detail);
+            if (presentNoticeInTurn != NULL) presentNoticeInTurn(0, NULL, r.notice, r.detail);
             stopReady(r.why);
         }
     }
@@ -1110,7 +1111,7 @@ void updateInstallVBlank(void) {
         }
         fprintf(stderr, "update: install: %s\n", I.askWhy);
         finishFailed(I.askWhy);
-        if (presentNotice != NULL) presentNotice(N_("The setup did not run\n%s"), I.askWhy);
+        if (presentNoticeInTurn != NULL) presentNoticeInTurn(0, NULL, N_("The setup did not run\n%s"), I.askWhy);
         return;
     }
 #endif
@@ -1126,7 +1127,7 @@ void updateInstallVBlank(void) {
     if (I.manifestDate < updateSeenDate()) {
         stopReady("a newer update manifest was read during this install. This release is out of date. "
                   "Choose Install and restart again");
-        if (presentNotice != NULL) presentNotice(N_("The update stopped\n%s"), I.st.why);
+        if (presentNoticeInTurn != NULL) presentNoticeInTurn(0, NULL, N_("The update stopped\n%s"), I.st.why);
         return;
     }
     updateSawDate(I.st.date);
@@ -1152,7 +1153,8 @@ void updateInstallVBlank(void) {
             }
         }
         if (fd < 0) {
-            if (presentNotice != NULL) presentNotice(N_("The update stopped\n%s"), why);
+            fprintf(stderr, "update: install: %s\n", why);
+            if (presentNoticeInTurn != NULL) presentNoticeInTurn(0, NULL, N_("The update stopped\n%s"), why);
             stopReady(why);
             return;
         }
@@ -1163,7 +1165,7 @@ void updateInstallVBlank(void) {
 #endif
     if (!updateInstallFinish(why, sizeof why)) {
         finishFailed(why);
-        if (presentNotice != NULL) presentNotice(N_("The update stopped\n%s"), why);
+        if (presentNoticeInTurn != NULL) presentNoticeInTurn(0, NULL, N_("The update stopped\n%s"), why);
     } else {
 #ifdef _WIN32
         if (I.place.kind == RELEASE_SETUP) { /* Windows asks for admin on the asker's thread */
@@ -1178,9 +1180,9 @@ void updateInstallVBlank(void) {
         fprintf(stderr, "update: install: %s\n", why);
         if (I.place.kind == RELEASE_SETUP) {
             finishFailed(why);
-            if (presentNotice != NULL) presentNotice(N_("The setup did not run\n%s"), why);
-        } else if (presentNotice != NULL) { /* the files are in place: READY still, it is installed */
-            presentNotice(N_("Version %s is installed\nStart the game again"), I.st.version);
+            if (presentNoticeInTurn != NULL) presentNoticeInTurn(0, NULL, N_("The setup did not run\n%s"), why);
+        } else if (presentNoticeInTurn != NULL) { /* the files are in place: READY still, it is installed */
+            presentNoticeInTurn(0, NULL, N_("Version %s is installed\nStart the game again"), I.st.version);
         }
     }
 }

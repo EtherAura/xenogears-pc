@@ -84,6 +84,7 @@ distortiontest              plain
 driverfiltergputest         planned
 driverfiltertest            plain
 envparsetest                plain
+extras_battleclocktest      plain extras
 extras_battleeffecttest     plain extras
 extras_battlefxtest         plain extras
 extras_battlelisttest       plain extras
@@ -175,6 +176,7 @@ gamedatatest                planned
 gamedata_noticetest         planned
 gameidtest                  plain
 gameplay_autoruntest        settings
+gameplay_partychangetest    settings
 gameplay_battlecuetest      plain
 gameplay_battlinggaugetest  plain
 gameplay_battlinginputqueuetest plain
@@ -315,6 +317,7 @@ quitattest                  plain
 quittest                    plain
 regional_audiotest          planned
 releasetest                 plain
+renderbench                 elsewhere         # tools/android_testlab_check.py --gpu-defaults with --gpu-tests=bench
 resettest                   plain
 retailheaptest              plain
 rewindpacktest              plain

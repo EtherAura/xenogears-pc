@@ -35,6 +35,7 @@
 #include "pc_geometry.h"
 #include "system/cputime.h"
 #include "../system/env.h"
+#include "../system/photo.h"
 #include "../system/savestate.h"
 #include "../system/ps1time.h"
 
@@ -129,7 +130,7 @@ static struct {
     int sceneRaster;
     /* The marks the scene's primitives carry (SCENE_Z_LIT, SCENE_Z_WET): which
      * are wanted this scene, and the one of the primitive being drawn (0: none). */
-    int sceneLitMarks, sceneWetMarks;
+    int sceneLitMarks, sceneCursorMarks, sceneWetMarks;
     float primMark;
     int anisotropy, anisotropyScale;
     float sceneZ;
@@ -1047,7 +1048,9 @@ static void hiSpriteCellUv(HiVertex* o, const PVertex* p) {
 void gp0SceneDepth(int on, float z) {
     if (!on && gp.sceneOn) gteLitNewScene(); /* the colours lit for this scene are spent */
     if (on && !gp.sceneOn) { /* a scene's walk starts: nothing staged or measured yet */
-        gp.sceneLitMarks = sceneMetalSheen() != 0;
+        int lamps = sceneLampHalos() != 0 || sceneLampShadows() != 0;
+        gp.sceneLitMarks = sceneMetalSheen() != 0 || lamps;
+        gp.sceneCursorMarks = lamps && sceneIsBattle();
         gp.sceneWetMarks = sceneWaterGlints() != 0;
         gp.primMark = 0;
         gp.scratchOn = gp.stagedCount = 0;
@@ -3462,7 +3465,7 @@ static uint64_t spritePoseKey(PoseGroup* g, FILE* dump) {
 /* In-between drawings: when an actor's pose changes from A to B, the
  * library's A-to-B drawing (its key spritePoseTween(A, B); its corners in
  * B's reference frame) stands for B over the first half of B's hold, the
- * hold measured as A's (ordering tables drawn, widePoseSerial): a walk
+ * hold measured as A's (ordering tables drawn, widePoseTime): a walk
  * cycle of n poses shows 2n drawings at the game's own timing. */
 static uint64_t spritePoseTween(uint64_t a, uint64_t b) {
     uint64_t h = fnvBytes(UINT64_C(0xcbf29ce484222325), "xgtween1", 8);
@@ -3470,8 +3473,15 @@ static uint64_t spritePoseTween(uint64_t a, uint64_t b) {
 }
 #define POSE_ACTORS 64
 static struct { const void* actor; uint64_t cur, prev; unsigned changed, hold, seen; } poseActors[POSE_ACTORS];
+static __typeof__(poseActors) heldPoseActors;
+
+void gp0Hold(int put) {
+    if (put) memcpy(poseActors, heldPoseActors, sizeof poseActors);
+    else memcpy(heldPoseActors, poseActors, sizeof poseActors);
+}
+
 static const SpritePose* spritePoseTimed(const void* actor, uint64_t key, const SpritePose* pose) {
-    unsigned now = widePoseSerial(), slot = POSE_ACTORS, oldest = 0;
+    unsigned now = widePoseTime(), slot = POSE_ACTORS, oldest = 0;
     for (unsigned i = 0; i < POSE_ACTORS; i++) {
         if (poseActors[i].actor == actor) { slot = i; break; }
         if (poseActors[i].seen < poseActors[oldest].seen) oldest = i;
@@ -3682,6 +3692,27 @@ static const GtePrecise* polygonProjection(const uint32_t* const* addresses, con
     return packetProjection + first;
 }
 
+/* Whether a polygon lies in the room as water does, by the corners the GTE gave it: level, or as the splash round the foot
+ * of a fall, which slants a little less than 45 degrees. A beam of light is steeper, and a puff of smoke or an explosion's
+ * glow faces the eye (all its corners at one depth): of those only what is seen from nearly straight above counts. */
+static int liesAsWater(const GtePrecise* p, int n) {
+    const float* up = sceneUp();
+    if (up == NULL || p->screen == 0) return 0;
+    double q[4][3];
+    for (int k = 0; k < n; k++) { /* its corners in view space */
+        double out = p[k].z / p[k].screen;
+        q[k][0] = (p[k].x - p[k].center[0] / 65536.0) * out;
+        q[k][1] = (p[k].y - p[k].center[1] / 65536.0) * out;
+        q[k][2] = p[k].z;
+    }
+    double a[3], b[3]; /* a quad's diagonals, two sides of a triangle */
+    for (int i = 0; i < 3; i++) { a[i] = q[n - 1][i] - q[0][i]; b[i] = q[2][i] - q[1][i]; }
+    const double normal[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+    double rise = normal[0] * up[0] + normal[1] * up[1] + normal[2] * up[2];
+    double least = fabs(a[2]) < 1 && fabs(b[2]) < 1 ? 0.75 : 0.52; /* the squared cosine of 30 and of 44 degrees */
+    return rise * rise > least * (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+}
+
 static void polygon(void) {
     gp.portraitSource = (TextureRequest){0};
     gp.glyphSource = (TextureRequest){0};
@@ -3695,9 +3726,13 @@ static void polygon(void) {
     PVertex v[4];
     uint32_t raw_[4];
     const uint32_t* addr[4];
-    /* A blended primitive marks what is under it; one the game stored a lit colour into is one it lights. */
+    /* A blended primitive marks what is under it, if it lies as water does (below); one the game stored a lit colour
+     * into is one it lights. In battles, the 3D enemy-target cursor (battleBlinkingPolyBuffer) is drawn with
+     * untextured opaque raw-bit triangles (0x21/0x31) and no GTE lighting; mark it the same way when a lamp effect
+     * is on so the lamp finder skips it too. */
+    int cursor = gp.sceneCursorMarks && !textured && !quad && raw;
     gp.primMark = !gp.sceneOn ? 0 : semi ? (gp.sceneWetMarks ? SCENE_Z_WET : 0)
-                              : gp.sceneLitMarks && gteLitLookup(gp.cmdAddr[0]) ? SCENE_Z_LIT : 0;
+                              : gp.sceneLitMarks && (cursor || gteLitLookup(gp.cmdAddr[0])) ? SCENE_Z_LIT : 0;
     uint32_t tpage = 0, clut = 0;
     int i = 0;
     for (int k = 0; k < n; k++) {
@@ -3817,6 +3852,7 @@ static void polygon(void) {
                 v[k].preciseY = preciseSnap(precise[k].y) + (float)(gp.offY + gp.wideShiftY);
             }
         }
+        if (gp.primMark == SCENE_Z_WET && !(complete && liesAsWater(precise, n))) gp.primMark = 0;
     }
     polygonWrap(v, n);
     if (quad && textured && !gp.texWindow && gp.pkt && gp.pkt->classified &&
@@ -4102,7 +4138,7 @@ static void rectCommand(void) {
     int textured = (op & 0x04) != 0;
     int semi = (op & 0x02) != 0;
     int raw = (op & 0x01) != 0;
-    gp.primMark = gp.sceneOn && semi && gp.sceneWetMarks ? SCENE_Z_WET : 0;
+    gp.primMark = 0; /* it has no place in the room: no water */
     PVertex c;
     decodeColor(&c, gp.cmd[0]);
     PVertex p;

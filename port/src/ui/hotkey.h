@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "l10n.h"
+#include "system/keyname.h"
 
 namespace menu {
 
@@ -72,7 +73,7 @@ inline HotkeyLabel hotkeyLabel(const Hotkey& h) {
     }
     const int mods = snprintf(label.text, sizeof(label.text), "%s%s%s", h.mods & HOTKEY_CTRL ? "Ctrl+" : "",
                               h.mods & HOTKEY_ALT ? "Alt+" : "", h.mods & HOTKEY_SHIFT ? "Shift+" : "");
-    SDL_utf8strlcpy(label.text + mods, trc("key", SDL_GetScancodeName(h.key)), sizeof(label.text) - (size_t)mods);
+    SDL_utf8strlcpy(label.text + mods, trc("key", padKeyDisplayName(h.key)), sizeof(label.text) - (size_t)mods);
     return label;
 }
 

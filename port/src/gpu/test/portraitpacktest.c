@@ -200,6 +200,27 @@ int main(int argc,char** argv) {
     CHECK(!strcmp(portraitMenuPackSelected(),"original") && !portraitPackSizeEnabled(48));
     CHECK(namedSets(argv[0],argv[1],argv[2])==0);
     CHECK(setDir(argv[1],"zebra")); CHECK(setDir(argv[1],"amber"));
+    /* A portrait set with portrait.ini but no version folder for this disc: listed with
+     * hasVersionDir == 0, and selecting it still reports regional unavailability. */
+    {
+        char brokenDir[3500], brokenIni[3600];
+        snprintf(brokenDir,sizeof(brokenDir),"%s/broken",argv[1]);
+        CHECK(SDL_CreateDirectory(brokenDir));
+        snprintf(brokenIni,sizeof(brokenIni),"%s/portrait.ini",brokenDir);
+        const char meta[]="name=Missing region\nauthor=Tests\n";
+        CHECK(writeFile(brokenIni,meta,sizeof(meta)-1));
+        portraitPackSetRoot(argv[1]);
+        CHECK(portraitPackCount()==4);
+        CHECK(portraitPackSet(0)->hasVersionDir==1);
+        CHECK(!strcmp(portraitPackSet(1)->id,"amber") && portraitPackSet(1)->hasVersionDir==1);
+        CHECK(!strcmp(portraitPackSet(2)->id,"broken") && portraitPackSet(2)->hasVersionDir==0);
+        CHECK(!strcmp(portraitPackSet(3)->id,"zebra") && portraitPackSet(3)->hasVersionDir==1);
+        CHECK(portraitPackSelect("broken") && !portraitPackEnabled());
+        PortraitPackStats st; portraitPackStats(&st);
+        CHECK(!strcmp(st.message,"Regional set unavailable; using originals"));
+        CHECK(portraitPackSelect("original"));
+        CHECK(SDL_RemovePath(brokenIni) && SDL_RemovePath(brokenDir));
+    }
     portraitPackSetRoot(argv[1]); CHECK(portraitPackCount()==3);
     CHECK(!strcmp(portraitPackSet(0)->id,"original")); CHECK(!strcmp(portraitPackSet(1)->id,"amber"));
     CHECK(!strcmp(portraitPackSet(2)->id,"zebra")); CHECK(!portraitPackSet(-1) && !portraitPackSet(3));

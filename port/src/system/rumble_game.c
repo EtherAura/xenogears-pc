@@ -39,7 +39,9 @@
 #include "battle/battle.h"
 #include "field/field.h"
 #include "main/battle.h"
+#include "pc_photo.h"
 #include "pc_wide.h"
+#include "photo.h"
 #include "rumble.h"
 #include "savestate.h"
 #include "pc_pad.h"
@@ -56,6 +58,7 @@ static float clamp01(float x) {
 
 /* The game shows HP damage (type 0, 5, 7 or 8) of value on an entity. */
 void pcRumbleBattleDamage(int entity, int type, int value) {
+    if (pcPhotoDrawing()) return;
     if (rumbleMode() != RUMBLE_ENHANCED || entity < 0 || entity >= 11 || value <= 0 ||
         !(type == 0 || type == 5 || type == 7 || type == 8)) {
         return;
@@ -135,6 +138,7 @@ void rumbleGamePoll(float* large, float* small) {
 /* Save states (savestate.h): no motor keeps running across a load, and the
  * port's own feedback starts from the restored battle. */
 void rumbleGameStateLoaded(void) {
+    if (photoActive()) return; /* the same battle, with the motors already stopped */
     __builtin_memset(knockedOut, 0, sizeof(knockedOut));
     deathblowWas = 0;
     rumbleStopAll();

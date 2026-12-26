@@ -34,7 +34,8 @@ msgctxt "context" and msgid "text"; here, as in the port, its key is
 
 check reports, per catalog: strings of the sources it has no entry for (new),
 entries whose msgid the sources no longer have (stale), translations that are
-empty or fuzzy (untranslated), printf conversions that differ, and characters
+empty or fuzzy (untranslated), printf conversions that differ, menu strings
+that say "above" or "below" about a place (place_word_problems), and characters
 the menu's font cannot draw (with --glyphs: every character must be ASCII, in
 the dialogue font's table (port/src/ui/japanese_codes.h) or in the pixel
 fallback (port/third_party/jukebox-font/glyphs.bin)). Its last line is the
@@ -163,6 +164,38 @@ INITIALIZERS = {
 CONTEXT_END = "\x04"  # l10n.h L10N_CONTEXT_END: "context\x04text" is the key of an NC_() string
 
 FORMAT = re.compile(r"%(?:%|[-+#0]*(?:\*|\d+)?(?:\.(?:\*|\d+))?(?:hh|h|ll|l|L|z|j|t)?[diouxXeEfFgGaAcspn])")
+
+# Menu texts (everything l10n extracts outside port/src/extras/) must name other rows or categories
+# instead of saying "above" or "below", which breaks when rows move. "above 1x" (any "<N>x" scale)
+# is numeric and passes without listing; the few non-place uses in the menu stay in PLACE_WORD_ALLOW.
+PLACE_WORD_NUMERIC = re.compile(r"\babove\s+\d+x\b", re.I)
+PLACE_WORD = re.compile(r"\b(?:above|below)\b", re.I)
+PLACE_WORD_ALLOW = frozenset({
+    "Expanded draws more above and below fields, battles and the world map, including menu backdrops. The title zooms to fill.",
+    "In fields, battles and on the world map, the scenery gets light from above, shade in corners and under overhangs, and light from bright spots such as lamps and fires. Dialogue, portraits and the HUD are not touched, and the PS1 picture itself is not changed. Off by default.",
+    "In rooms, woods and towns, light spills in shafts from windows and openings, and soft sunbeams slant down from above. Out in the open (at sea, in the desert, on the world map) there are none. Dialogue, portraits and the HUD are not touched. Off by default.",
+    "Extra brightness for effects. At zero, all content stays at or below paper white.",
+    "Xenogears PC port. Copyright (C) 2026 carl. This program is free software under the GNU General Public License, version 3 or any later version, and comes with ABSOLUTELY NO WARRANTY; see the licence below. The licence does not cover Xenogears itself: the game's data comes from your own discs.",
+    "The Aveh desert's dunes, below the sandfall and by the skeleton remains.",
+    "The underground landing below the lighthouse: a ruined city.",
+    "The Thames' card game. Walk to one of your cards: L1 plays it on the left pile, R1 on the right, if it is one above or below the pile's card. On an empty place, either button draws your next card. The first to play every card wins. Select quits.",
+})
+
+
+def place_word_problems(found: dict[str, list[str]]) -> list[tuple[str, str]]:
+    """Menu strings (outside port/src/extras/) that say 'above' or 'below' outside numeric
+    'above <N>x' scales and PLACE_WORD_ALLOW: [(source file, msgid), ...]."""
+    problems: list[tuple[str, str]] = []
+    for key, files in found.items():
+        menu_files = [f for f in files if not f.startswith("port/src/extras/")]
+        if not menu_files:
+            continue
+        text = key.split(CONTEXT_END, 1)[-1]
+        if text in PLACE_WORD_ALLOW:
+            continue
+        if PLACE_WORD.search(PLACE_WORD_NUMERIC.sub("", text)):
+            problems.append((menu_files[0], key))
+    return problems
 
 
 # ---- sources --------------------------------------------------------------------------------
@@ -791,6 +824,9 @@ def cmd_check(args) -> int:
     paths = [Path(p) for p in args.po] or sorted(LANG_DIR.glob("*.po"))
     found = extract()
     have = known_glyphs() if args.glyphs else set()
+    place_errors = place_word_problems(found)
+    for where, msgid in place_errors:
+        print(f"{where}: place word ('above'/'below') in menu text: {msgid.replace(CONTEXT_END, ' | ')!r}")
     failed = []  # the catalogs with something to fix
     for path in paths:
         text = path.read_text(encoding="utf-8")
@@ -848,9 +884,13 @@ def cmd_check(args) -> int:
               f"{stale} stale, {errors} errors")
         if untranslated or new or stale or errors:
             failed.append(path.name)
-    if failed:
-        print(f"l10n: {len(failed)} of {len(paths)} catalogs to fix ({', '.join(failed)}): each must have 0 "
-              f"untranslated, 0 new, 0 stale and 0 errors (-v names them; tools/l10n.py update and missing help)")
+    if failed or place_errors:
+        if failed:
+            print(f"l10n: {len(failed)} of {len(paths)} catalogs to fix ({', '.join(failed)}): each must have 0 "
+                  f"untranslated, 0 new, 0 stale and 0 errors (-v names them; tools/l10n.py update and missing help)")
+        if place_errors:
+            print(f"l10n: {len(place_errors)} menu strings use 'above' or 'below' "
+                  f"(name the row or setting instead; non-place uses go in PLACE_WORD_ALLOW)")
         return 1
     print(f"l10n: {len(paths)} catalogs, {len(found)} strings in the sources: every one translated, none stale")
     return 0

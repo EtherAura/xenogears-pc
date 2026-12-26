@@ -38,9 +38,9 @@
  *                           Start or the back button (from the section list)
  *                           close it too
  *
- * The commands' arc lists the sections, then Back, Reset and Quit. Back
- * returns to the game; Reset is its soft reset (Start+Select+L1+R1: back to
- * the boot screen); Quit leaves the game. Reset and Quit each ask once first
+ * The commands' arc lists the sections, then Back, Restart game and Quit. Back
+ * returns to the game; Restart game is its soft reset (Start+Select+L1+R1: back
+ * to the boot screen); Quit leaves the game. The last two each ask once first
  * (progress since the last save is lost). Beside the arc a box shows what is in
  * the section under the cursor (unless menu_preview is 0): its categories, each
  * with the value of its main setting (options.h previewPage), its save slots or
@@ -59,11 +59,11 @@
  * value changes only when chosen (a slider takes Left and Right once
  * chosen). The help line shows the buttons and their keys as bound now.
  *
- * The sections' rows are in groups, the rarely needed ones in a collapsed
- * Advanced group (options.h). A setting that differs from its default shows
+ * The sections' rows are in groups, in most sections categories opened one
+ * at a time (options.h). A setting that differs from its default shows
  * its value in purple (Start or Delete resets it). Search (Ctrl+F from any
  * section) filters every section's rows by the words typed, or shows only the
- * changed ones; System > Presets applies a set of values after listing them.
+ * changed ones; Presets applies a set of values after listing them.
  *
  * While it is open the game is paused: the vblank that opened it does not
  * return until it closes, so no game code runs and the virtual clock stands
@@ -91,10 +91,11 @@
  *   shot <name>             write the presented picture (the menu on it) as
  *                           <XG_DUMP_PRESENT or XG_DUMP_FRAMES dir>/<name>.png
  *   close                   close the menu
- *   preset <name>           apply a preset as its Apply button does (its
- *                           English name: Faithful, Enhanced (Hard Mode)...,
- *                           My setup); preset save: Save my current setup;
- *                           preset reset: Reset all to defaults
+ *   preset <name>           apply a preset as its Apply button does in the
+ *                           game (its English name: Faithful, Enhanced (Hard
+ *                           Mode)..., My setup); preset save: Save my current
+ *                           setup; preset reset: Reset all to defaults;
+ *                           preset undo: Undo of the last preset or reset
  *   background <ms>         the system's "to the background" (SDL's app
  *                           lifecycle events), and "back" ms later
  *   setup-folder <dir>      the setup screen: search a folder for images
@@ -154,11 +155,17 @@ int uiDiscSetup(const char* region, int flags, char* chosen, unsigned long size)
  * saved as disc and disc2, with the folder it searched in `folder` (main.c startChosenRelease). */
 int uiDiscSetupReleaseSwitch(char* folder, unsigned long size);
 
+/* Before kernelMain when the run before ended in a crash (crashlog.h crashLogLastCrashed): whether to make a
+ * report, in a window of the game's own (ui/report.cpp). 0 when nothing was asked: a report of this crash was
+ * made already (crash_reported in settings.ini), the crash is more than two weeks old or came in this very
+ * question, or no window can be drawn. */
+int uiAskCrash(void);
+
 /* Only in a build with the updater (XG_UPDATER; port/src/update/update_check.h): before
  * kernelMain while update_check is ask: the question, once, in a window of the
  * game's own (ui/updates.cpp): check for a new version once a day, or never. The
  * answer is written to settings.ini; Esc or the cancel button leaves it for the
- * next start. F1 > System > Updates changes it later. */
+ * next start. F1 > System > Engine and updates changes it later. */
 void uiAskUpdates(void);
 
 /* The menu as one of the GPU layer's overlays (gpu.h GpuOverlay; main.c adds
@@ -174,6 +181,10 @@ void uiVulkanShutdown(void);
  * its first picture needs (the menu's look, ImGui's device objects, the
  * overlay's pipeline, the font atlas) made now, not in that picture's vblank. */
 void uiPrepare(void);
+
+/* Subscribe the UI overlay to achievements events (unlock toasts, progress and
+ * challenge indicators, connection notices). Zero cost while achievements are off. */
+void uiAchievementsInit(void);
 
 #ifdef __cplusplus
 }

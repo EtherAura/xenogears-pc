@@ -35,6 +35,15 @@ static size_t hostAt(const LogHidden* hidden, const char* in, size_t i, size_t n
     return size;
 }
 
+/* net.c quotes the host alone in "cannot resolve %.100s" and the text as typed in syntax and port errors.
+ * Try these prefixes after the full matches so a longer address leaves no tail. */
+static size_t quotedAt(const LogHidden* hidden, const char* s, size_t n) {
+    enum { QUOTED = 100 };
+    if (n < QUOTED) return 0;
+    if (hidden->size > QUOTED && memcmp(s, hidden->text, QUOTED) == 0) return QUOTED;
+    return hidden->hostSize > QUOTED && memcmp(s, hidden->text + hidden->host, QUOTED) == 0 ? QUOTED : 0;
+}
+
 void logHiddenSet(LogHidden* hidden, const char* text) {
     size_t n = strlen(text);
     if (n > sizeof hidden->text) n = sizeof hidden->text;
@@ -53,5 +62,6 @@ size_t logAddressAt(const LogHidden* hidden, const char* in, size_t i, size_t n,
     if (hidden->size > 0 && n - i >= hidden->size && memcmp(in + i, hidden->text, hidden->size) == 0) return hidden->size;
     size_t size = hosts ? hostAt(hidden, in, i, n) : 0;
     if (size == 0 && before != '.' && (before < '0' || before > '9')) size = numericAt(in + i, n - i);
+    if (size == 0 && hosts) size = quotedAt(hidden, in + i, n - i);
     return size;
 }

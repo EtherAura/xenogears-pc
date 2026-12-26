@@ -83,7 +83,8 @@ BIOS. Without a BIOS only the save names on the memory card screens and some
 scrolling text stay blank. The same page sets the languages: the game's text
 or a translation, the movies' voices and subtitles, and the battle voices
 ([Translations and mods](translations.md#choose-a-translation)). Later starts
-use the saved paths.
+use the saved paths. To run setup again later, pass `--setup` or choose
+**Run the setup again...** under F1 > System > Discs and BIOS > Setup.
 
 Settings, memory cards and save states are kept in
 `~/.local/share/xenogears/` (Windows: `%APPDATA%\xenogears\`), or beside the
@@ -93,14 +94,15 @@ game in a portable copy ([Where your files are](gameplay.md#where-your-files-are
 
 The port has two engines: Original, the game as the PlayStation ran it, and
 Enhanced, the port's own. Every executable in a release package has both;
-the FreeBSD package has one per region. Choose the engine on the first run's setup screen or in F1 > System >
-Engine; a change restarts the game.
+the FreeBSD package has one per region. Choose the engine on the first run's
+setup screen or in F1 > System > Engine and updates > Engine; a change restarts
+the game.
 
 `-DXG_ENGINE=both` builds that executable. It builds both engines, so it
 takes about twice as long. For development, `-DXG_ENGINE=original` (the
 default, used in the steps above) and `-DXG_ENGINE=enhanced` each build one
 engine alone, as `xenogears` and `xenogears-enhanced`. Build the second into
-`build/pc/enhanced`, or put it beside `xenogears`, and F1 > System > Engine
+`build/pc/enhanced`, or put it beside `xenogears`, and F1 > System > Engine and updates > Engine
 switches between the two.
 
 ## Windows
@@ -159,7 +161,7 @@ and it must come first: `xenogears-pc --jp --setup` opens the Japanese build's
 setup screen, while a `--jp` after any other argument is passed to the US
 build unchanged. The package holds one executable per region, and each has
 both engines: choose Original or Enhanced on the first run's setup screen or
-in F1 > System > Engine. It needs a Vulkan driver as above.
+in F1 > System > Engine and updates > Engine. It needs a Vulkan driver as above.
 
 On a Linux x86-64 host, the release command needs bubblewrap, Python 3 and
 Docker. Docker prepares three cached build environments once: Ubuntu's for the
@@ -184,7 +186,7 @@ one `xenogears` executable with both engines.
 ## Updates
 
 Release packages can check for a new release. The first start asks whether
-to check; F1 > System > Updates changes the answer, and `update_check=off`
+to check; F1 > System > Engine and updates changes the answer, and `update_check=off`
 in `settings.ini` turns the check off. A check runs at most once a day and
 fetches two small files from the GitHub releases: the update list and its
 signature. The request carries nothing about you or your copy, and a list
@@ -192,11 +194,13 @@ whose signature does not verify is ignored. On Linux and FreeBSD the check
 uses the system's libcurl (`libcurl.so.4`; on FreeBSD the `curl` package);
 without it there is no check.
 
-When a new release is out, F1 > System > Updates offers it. The Android
+When a new release is out, F1 > System > Engine and updates offers it. The Android
 app, the Linux tarball, the Steam Deck's archive and the Windows installer and
 ZIP copies install it themselves (Install and restart). The `.deb`, Arch, Gentoo and FreeBSD
 packages only say that it is out; update them with the package manager (on
-FreeBSD, `pkg install` the new release's `.pkg`). Save state slots
+FreeBSD, `pkg install` the new release's `.pkg`). The first start after an
+update shows a short notice, and **What changed** in F1 > System > Engine and updates
+opens the release page for the running version. Save state slots
 from a release that checks for updates load in the other such releases, older
 and newer; a slot marked "This version only" loads only in the release that
 made it.

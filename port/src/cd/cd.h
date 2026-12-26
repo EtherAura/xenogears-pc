@@ -35,8 +35,10 @@ int cdChangeDisc(const char* cuePath);
 
 /* swap.c: the game's second disc. cdOpenDisc records the first disc and
  * finds the other one (XG_DISC2, else the other disc's image beside it,
- * found by what is on it); the game gets it when it waits for the shell to
- * open (XG_DISC_SWAP=auto, default), or cdSwapDisc puts it in at any time. */
+ * found by what is on it). Each swap, including a reset, checks the other
+ * image again against the mounted disc's region and number. The game gets
+ * it when it waits for the shell to open (XG_DISC_SWAP=auto, default), or
+ * cdSwapDisc puts it in at any time. */
 void cdSwapInit(const char* firstDisc);
 #ifndef __ANDROID__
 struct CdPlaylist;
@@ -48,9 +50,9 @@ int cdSwapDisc(void);                  /* open the shell, put in the other disc;
 int cdSwapWanted(void);                /* the game waits for a disc: it stopped the drive and polls the shell */
 int cdSwapRequest(void);               /* F2 and the menu: cdSwapDisc only while wanted; -1 when not wanted */
 /* The settings menu's question (port/src/ui): 1 once per wait when the game
- * waits for the other disc, swaps are automatic and no image of it was found
- * even after a new search; the player chooses one (cdSwapSetOther, then
- * cdSwapRequest), or the wait goes on. */
+ * waits for the other disc, swaps are automatic and the image failed to
+ * verify or open, or a new search found none. The player chooses one
+ * (cdSwapSetOther, then cdSwapRequest), or the wait goes on. */
 int cdSwapTakeMissing(void);
 int cdSwapOtherNumber(void);           /* the disc not in the drive: 1, 2; 0 if the one in it is unknown */
 /* The other disc put in for a reset (the extras' cutscene replay starts the
@@ -91,6 +93,12 @@ int cdDiscCooked(void);
 
 /* Read the raw 2352-byte sector at `lba`. Returns 1 on success. */
 int cdReadRawSector(int lba, uint8_t out[CD_RAW_SECTOR]);
+
+/* MD5 fingerprint of the mounted PS1 disc (32 lowercase hex digits + NUL):
+ * boot executable name from SYSTEM.CNF (fallback PSX.EXE) followed by its
+ * header+body bytes (u32@28 + 2048 for PS-X EXE, else whole file).
+ * Returns 1 on success, 0 if no disc is mounted or unreadable. */
+int cdDiscFingerprint(char out[33]);
 
 /* world.c: a drive of a world of its own, for the extras (the gallery plays
  * movies from a disc image of its own with the game's own video player). It

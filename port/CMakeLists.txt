@@ -395,11 +395,30 @@ set(XG_CHDR_SOURCES
     ${XG_CHDR_DIR}/deps/lzma-26.02/src/LzmaDec.c ${XG_CHDR_DIR}/deps/miniz-3.1.2/miniz.c
     ${XG_CHDR_DIR}/deps/zstd-1.6.0/zstddeclib.c)
 set_source_files_properties(third_party/puff/puff.c PROPERTIES COMPILE_OPTIONS "-w")
+set_source_files_properties(third_party/qrcodegen/qrcodegen.c PROPERTIES COMPILE_OPTIONS "-w")
 set_source_files_properties(${XG_CHDR_SOURCES} PROPERTIES COMPILE_OPTIONS "-w;-fno-lto")
 set_source_files_properties(${XG_CHDR_SOURCES} PROPERTIES COMPILE_DEFINITIONS
     "MINIZ_NO_ARCHIVE_APIS;MINIZ_NO_DEFLATE_APIS;MINIZ_NO_STDIO;MINIZ_NO_TIME")
+# Achievements runtime (port/src/system/achievements.c, casual mode only) and MD5 for the disc fingerprint
+# (port/src/cd/verify.c): rcheevos (port/third_party/rcheevos), unmodified. Warnings are for upstream, and
+# -fno-lto keeps its objects' read-only tables attributed to their own files in tools/payloadcheck.py.
+set(XG_RCHEEVOS_DIR third_party/rcheevos)
+set(XG_RCHEEVOS_MD5 ${XG_RCHEEVOS_DIR}/src/rhash/md5.c)
+set(XG_RCHEEVOS_SOURCES
+    ${XG_RCHEEVOS_DIR}/src/rc_client.c ${XG_RCHEEVOS_DIR}/src/rc_compat.c ${XG_RCHEEVOS_DIR}/src/rc_util.c
+    ${XG_RCHEEVOS_DIR}/src/rc_version.c ${XG_RCHEEVOS_DIR}/src/rapi/rc_api_common.c
+    ${XG_RCHEEVOS_DIR}/src/rapi/rc_api_info.c ${XG_RCHEEVOS_DIR}/src/rapi/rc_api_runtime.c
+    ${XG_RCHEEVOS_DIR}/src/rapi/rc_api_user.c ${XG_RCHEEVOS_DIR}/src/rcheevos/alloc.c
+    ${XG_RCHEEVOS_DIR}/src/rcheevos/condition.c ${XG_RCHEEVOS_DIR}/src/rcheevos/condset.c
+    ${XG_RCHEEVOS_DIR}/src/rcheevos/consoleinfo.c ${XG_RCHEEVOS_DIR}/src/rcheevos/format.c
+    ${XG_RCHEEVOS_DIR}/src/rcheevos/lboard.c ${XG_RCHEEVOS_DIR}/src/rcheevos/memref.c
+    ${XG_RCHEEVOS_DIR}/src/rcheevos/operand.c ${XG_RCHEEVOS_DIR}/src/rcheevos/richpresence.c
+    ${XG_RCHEEVOS_DIR}/src/rcheevos/runtime.c ${XG_RCHEEVOS_DIR}/src/rcheevos/runtime_progress.c
+    ${XG_RCHEEVOS_DIR}/src/rcheevos/trigger.c ${XG_RCHEEVOS_DIR}/src/rcheevos/value.c
+    ${XG_RCHEEVOS_MD5})
+set_source_files_properties(${XG_RCHEEVOS_SOURCES} PROPERTIES COMPILE_OPTIONS "-w;-fno-lto")
 # What a test that opens images links with disc.c (PORT ${XG_DISC_PORT}).
-set(XG_DISC_PORT src/cd/disc.c src/cd/container.c third_party/puff/puff.c ${XG_CHDR_SOURCES})
+set(XG_DISC_PORT src/cd/disc.c src/cd/container.c third_party/puff/puff.c ${XG_CHDR_SOURCES} ${XG_RCHEEVOS_MD5})
 
 # ---- The port's unit tests ------------------------------------------------------------------------------------
 # Every test is an executable of xg_port_test. To add one, add files only (xg-msqgs): the test's source, and
@@ -432,7 +451,8 @@ set(XG_DISC_PORT src/cd/disc.c src/cd/container.c third_party/puff/puff.c ${XG_C
 # expression go on the target after the call.
 add_library(port_test_code OBJECT EXCLUDE_FROM_ALL)
 target_include_directories(port_test_code PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/puff")
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/puff"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/include" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/src")
 target_compile_definitions(port_test_code PRIVATE PLATFORM_PC VERSION_${XG_VERSION})
 # (each function in its own section too, for the tests that link with GC)
 target_compile_options(port_test_code PRIVATE -fno-strict-aliasing ${XG_WIN32_LAYOUT_OPTIONS}
@@ -447,6 +467,9 @@ function(xg_port_test name)
     endif()
     get_property(compiled GLOBAL PROPERTY XG_PORT_TEST_CODE)
     set(objects)
+    if(T_PORT)
+        list(REMOVE_DUPLICATES T_PORT)
+    endif()
     foreach(file IN LISTS T_PORT)
         if(NOT file MATCHES "^(src|third_party)/.*\\.c$" OR file MATCHES "^src/(game|ui|launcher)/")
             message(FATAL_ERROR "xg_port_test(${name}): PORT ${file} is not a C file of the platform layer "
@@ -663,8 +686,8 @@ xg_port_test(netplaytest src/system/test/netplaytest.c PORT src/system/netplay_c
     src/system/settings.c LIBS SDL3::SDL3 $<$<BOOL:${WIN32}>:ws2_32>)
 # Its input queue against a scripted peer (system/netplay_core.c whole; net.h and the clock are the test's own).
 xg_port_test(netplay_queuetest src/system/test/netplay_queuetest.c LIBS SDL3::SDL3)
-# host:port parsing and the address text (system/net.c), numeric addresses only: no network.
-xg_port_test(nettest src/system/test/nettest.c PORT src/system/net.c LIBS SDL3::SDL3 $<$<BOOL:${WIN32}>:ws2_32>)
+# host:port parsing, the resolver's list and the address text (system/net.c whole, name lookup stubbed).
+xg_port_test(nettest src/system/test/nettest.c LIBS SDL3::SDL3 $<$<BOOL:${WIN32}>:ws2_32>)
 # Netplay's SETTINGS and WELCOME decoders against bad peer bytes, no socket (system/netplay_core.c).
 xg_port_test(netplay_packettest src/system/test/netplay_packettest.c PORT src/system/netplay_core.c src/system/net.c
     src/system/settings.c LIBS SDL3::SDL3 $<$<BOOL:${WIN32}>:ws2_32>)
@@ -716,17 +739,19 @@ xg_port_test(stateconverttest src/system/test/stateconverttest.c
 xg_port_test(rewindpacktest src/system/test/rewindpacktest.c PORT src/system/statecodec.c LIBS SDL3::SDL3 m)
 # The state file's header (the engine id, region, disc, app version), thumbnail and body round trip.
 xg_port_test(statefiletest src/system/test/statefiletest.c PORT src/system/statefile.c src/system/statecodec.c
-    src/system/settings.c src/system/release.c third_party/monocypher/monocypher.c LIBS SDL3::SDL3 m)
+    src/system/settings.c src/system/release.c third_party/monocypher/monocypher.c
+    third_party/monocypher/monocypher-ed25519.c LIBS SDL3::SDL3 m)
 xg_port_test(stateportabletest src/system/test/stateportabletest.c PORT src/system/statefile.c src/system/statecodec.c
     src/system/stateconvert.c src/system/stateschema.c src/system/json.c src/system/settings.c src/system/release.c
-    third_party/monocypher/monocypher.c LIBS SDL3::SDL3 m)
+    third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c LIBS SDL3::SDL3 m)
 xg_port_test(stateslotstest src/system/test/stateslotstest.c src/system/stateslots.c
     DEFINES XG_STATE_SLOTS_TEST PORT
     src/system/statefile.c src/system/statecodec.c src/system/settings.c src/system/release.c
-    third_party/monocypher/monocypher.c LIBS SDL3::SDL3 m)
+    third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c LIBS SDL3::SDL3 m)
 # Which release a copy is (release.c, xg-4oq.14.1): versions, release files, the state header's version.
 xg_port_test(releasetest src/system/test/releasetest.c PORT src/system/release.c src/system/statefile.c
-    src/system/statecodec.c src/system/settings.c third_party/monocypher/monocypher.c LIBS SDL3::SDL3 m)
+    src/system/statecodec.c src/system/settings.c third_party/monocypher/monocypher.c
+    third_party/monocypher/monocypher-ed25519.c LIBS SDL3::SDL3 m)
 # A release's update manifest and its Ed25519 signature (update/update_manifest.c, xg-4oq.14.2;
 # Monocypher, port/third_party/monocypher): RFC 8032's vectors, a signed fixture, refusals.
 xg_port_test(updatemanifesttest src/update/test/updatemanifesttest.c PORT src/update/update_manifest.c
@@ -1538,6 +1563,26 @@ xg_port_test(gameplay_mechabonestest src/system/test/mechabonestest.c
 xg_gameplay_code(gameplay_autorun_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/field/autorun.c")
 xg_gameplay_test(gameplay_autoruntest SOURCES src/system/test/autoruntest.c GAME gameplay_autorun_code)
 
+# Field Party Change with the field VM, actor binding and follower history.
+# Keep openFieldMenu's probes separate from the VM and renderer definitions.
+xg_gameplay_code(gameplay_partychange_code src/game/field/partyroom.c
+    "${XG_GAME_ROOT}/src/field/f_80078B5C.c" "${XG_GAME_ROOT}/src/field/f_80086D8C.c")
+target_compile_definitions(gameplay_partychange_code PRIVATE setVar=partyMenuSetVar
+    copyScreenToTransitionStrips=partyMenuCopyScreen runMenuReturnScript=partyMenuReturnScript
+    clearFieldOrderingTable=partyMenuClearOT initFontSystem=partyMenuInitFont)
+xg_gameplay_code(gameplay_partygraphics_code "${XG_GAME_ROOT}/src/field/f_80072140.c" "${XG_GAME_ROOT}/src/main/pad.c")
+xg_gameplay_test(gameplay_partychangetest SOURCES src/system/test/partychangetest.c
+    GAME gameplay_partychange_code gameplay_partygraphics_code fieldaction_code fieldflagbranch_code
+    HOST src/system/pad.c src/system/selectchord.c src/gte/libgte.c src/gte/gte.c src/gte/precision.c
+    src/system/statefile.c src/system/statecodec.c src/system/stateconvert.c src/system/stateschema.c
+    src/system/json.c src/system/release.c third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c)
+if(NOT WIN32)
+    # The safe point fixture also includes stateportable.c, which needs the host headers.
+    target_sources(gameplay_partychangetest PRIVATE src/game/field/test/partymenustate.c)
+    target_compile_definitions(gameplay_partychangetest PRIVATE pcDiscardQueuedFieldStart=partyMenuDiscardQueuedFieldStart)
+endif()
+target_link_libraries(gameplay_partychangetest PRIVATE m)
+
 # A jump pressed as a random battle comes (Original-game bug fixes).
 xg_gameplay_code(gameplay_battlejump_code "${CMAKE_CURRENT_SOURCE_DIR}/src/game/field/battlejump.c")
 xg_gameplay_test(gameplay_battlejumptest SOURCES src/system/test/battlejumptest.c GAME gameplay_battlejump_code)
@@ -1667,7 +1712,8 @@ file(GLOB XG_PLATFORM_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/card/*.c")
 add_library(platform OBJECT ${XG_PLATFORM_SOURCES})
 target_compile_features(platform PRIVATE c_std_11)
-target_include_directories(platform PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include")
+target_include_directories(platform PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_GAME_ROOT}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/include" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/src")
 # XG_ROOT, the repository's folder, only in a development build (XG_DIST above).
 set(XG_ROOT_DEFINE "XG_ROOT=\"${XG_ROOT}\"")
 if(XG_DIST)
@@ -1782,7 +1828,7 @@ xg_port_test(ui_skintest src/ui/test/skintest.cpp src/ui/skin.cpp ${XG_IMGUI_TES
 xg_port_test(updatequestiontest src/ui/test/updatequestiontest.cpp src/ui/updates.cpp
     ${XG_IMGUI_TEST_SOURCES} CXX DEFINES XG_UPDATER=1
     PORT src/update/update_check.c src/update/update_fetch.c src/update/update_manifest.c src/update/update_install.c
-    src/update/update_archive.c src/system/http.c src/system/release.c src/system/settings.c src/system/engine.c
+    src/update/update_archive.c src/system/http.c src/system/release.c src/system/settings.c src/system/engine.c src/system/openurl.c
     third_party/puff/puff.c third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c
     INCLUDES "${XG_IMGUI_DIR}" LIBS SDL3::SDL3 m)
 if(WIN32)
@@ -1808,7 +1854,7 @@ xg_port_test(ui_shader_presettest src/ui/test/shader_presettest.cpp CXX
     PORT src/system/settings.c LIBS SDL3::SDL3)
 
 target_include_directories(ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${XG_IMGUI_DIR}" "${XG_IMGUI_DIR}/backends"
-    "${CMAKE_BINARY_DIR}/gen" "${XG_GAME_ROOT}/include")
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/qrcodegen" "${CMAKE_BINARY_DIR}/gen" "${XG_GAME_ROOT}/include")
 # The Vulkan functions come from SDL's loader (as in vk.c); clipboard and the
 # shell through SDL on Windows too.
 target_compile_definitions(ui PRIVATE PLATFORM_PC VERSION_${XG_VERSION} XG_ENGINE_ENHANCED=${XG_ENGINE_ENHANCED} IMGUI_IMPL_VULKAN_NO_PROTOTYPES
@@ -1821,28 +1867,29 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 target_link_libraries(ui PRIVATE SDL3::SDL3 Vulkan::Headers)
 # The opt-in update check (port/src/update, xg-4oq.14.3): the question before the game, F1 >
-# System > Updates, the system's own HTTPS (system/http.c: WinHTTP, Android's HttpURLConnection,
+# System > Engine and updates, the system's own HTTPS (system/http.c: WinHTTP, Android's HttpURLConnection,
 # libcurl loaded at run time). On in every build to hand out (XG_DIST: each release's packages,
 # Linux, Windows, Arch and Gentoo; the Android APK by tools/build_android.sh --updater) since the
 # first canonical release, whose save states load both ways with every later one's (xg-4oq.14.7);
 # off in a development build. The check is still asked before it ever runs.
 # Without it nothing of it is built.
 option(XG_UPDATER "the opt-in update check (port/src/update)" ${XG_DIST})
-# Monocypher's BLAKE2b in every build: the save states' MAC (system/statefile.c, xg-89ft.5); the
-# updater adds its Ed25519 below.
-target_sources(platform PRIVATE third_party/monocypher/monocypher.c)
-set_source_files_properties(third_party/monocypher/monocypher.c PROPERTIES COMPILE_OPTIONS "-w")
+# Monocypher's BLAKE2b and Ed25519 in every build: save states' MAC and cross-device signatures
+# (system/statefile.c, xg-89ft.5, xg-htn.60.20.4), and the updater's release manifest signatures.
+target_sources(platform PRIVATE third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c)
+target_include_directories(platform PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher")
+set_source_files_properties(third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c
+    PROPERTIES COMPILE_OPTIONS "-w")
 # The .chd and .pbp readers' libraries (XG_CHDR_SOURCES above), in every build; puff serves the updater too.
-target_sources(platform PRIVATE ${XG_CHDR_SOURCES} third_party/puff/puff.c)
+target_sources(platform PRIVATE ${XG_CHDR_SOURCES} third_party/puff/puff.c ${XG_RCHEEVOS_SOURCES})
+# The QR code of the menu's Report a problem (ui/report.cpp). Android's app has a report screen of its own instead.
+if(NOT ANDROID)
+    target_sources(platform PRIVATE third_party/qrcodegen/qrcodegen.c)
+endif()
 if(XG_UPDATER)
     target_sources(platform PRIVATE src/update/update_check.c src/update/update_fetch.c
-        src/update/update_manifest.c src/update/update_install.c src/update/update_archive.c
-        third_party/monocypher/monocypher-ed25519.c)
-    target_include_directories(platform PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher"
-        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/puff")
-    # Vendored as they are (their READMEs): GCC's warnings there are for upstream, not for this build.
-    set_source_files_properties(third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c
-        PROPERTIES COMPILE_OPTIONS "-w")
+        src/update/update_manifest.c src/update/update_install.c src/update/update_archive.c)
+    target_include_directories(platform PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/puff")
     # A test build of the updater, never a release: the tests' FIXTURE key trusted too, and with
     # XG_UPDATE_TEST_DIR set, the release's files read from that folder instead of the network: an
     # install run end to end on files made locally (docs: port/src/update/update_check.c).
@@ -2330,10 +2377,15 @@ if(ANDROID)
     target_link_libraries(${XG_GAME_TARGET} PRIVATE android) # ANativeWindow_fromSurface (src/system/android.c)
 endif()
 # Use the production menu and platform, with a headless entry point. The
-# fixture includes options.cpp to inspect the index without a public test API.
+# fixture includes options.cpp to inspect the index and, with the player
+# callbacks stubbed, jukebox.cpp to seed its library without a public test API.
+set(xg_searchtest_cpp "menu|options|sections|states")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND XG_EXTRAS)
+    string(APPEND xg_searchtest_cpp "|jukebox")
+endif()
 xg_port_test(ui_searchtest src/ui/test/searchtest.cpp src/ui/menu.cpp src/ui/sections.cpp src/ui/states.cpp
     "$<FILTER:$<TARGET_OBJECTS:platform>,EXCLUDE,/src/main\\.c\\.(o|obj)$>"
-    "$<FILTER:$<TARGET_OBJECTS:ui>,EXCLUDE,/(menu|options|sections|states)\\.cpp\\.(o|obj)$>"
+    "$<FILTER:$<TARGET_OBJECTS:ui>,EXCLUDE,/(${xg_searchtest_cpp})\\.cpp\\.(o|obj)$>"
     ${XG_MODULE_OBJECTS} $<TARGET_OBJECTS:game_generated>
     CXX INCLUDES "${XG_IMGUI_DIR}" "${CMAKE_BINARY_DIR}/gen")
 target_compile_definitions(ui_searchtest PRIVATE XG_UI_SEARCH_TEST $<TARGET_PROPERTY:ui,COMPILE_DEFINITIONS>)
@@ -2341,11 +2393,25 @@ target_include_directories(ui_searchtest PRIVATE $<TARGET_PROPERTY:ui,INCLUDE_DI
 target_link_libraries(ui_searchtest PRIVATE Vulkan::Headers $<TARGET_PROPERTY:${XG_GAME_TARGET},LINK_LIBRARIES>)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_definitions(ui_searchtest PRIVATE XG_UI_SEARCH_SHADER_PROBE)
-    target_link_options(ui_searchtest PRIVATE
+    # platform's fat LTO objects would let the linker inline/clone wrapped calls
+    # (such as texture_pack.c -> enginePackDir) past -Wl,--wrap; link their plain code.
+    target_link_options(ui_searchtest PRIVATE -fno-lto
         -Wl,--wrap=shaderChainAvailable -Wl,--wrap=shaderChainEdit -Wl,--wrap=enginePackDir
+        -Wl,--wrap=shaderChainSetPath -Wl,--wrap=shaderChainPasses -Wl,--wrap=SDL_ShowOpenFileDialog
         -Wl,--wrap=regionalCaptionsAvailable
+        -Wl,--wrap=engineThis -Wl,--wrap=engineExecutable -Wl,--wrap=engineRestart -Wl,--wrap=netplayActive
+        -Wl,--wrap=pcArenaMatchAvailable -Wl,--wrap=pcArenaMinigameReady -Wl,--wrap=pcArenaMatchStart
+        -Wl,--wrap=extrasJukeboxSongCount -Wl,--wrap=extrasJukeboxSongTitle -Wl,--wrap=extrasJukeboxPreview
         -Wl,--wrap=_ZN4skin10beginComboEPKcS1_if -Wl,--wrap=_ZN4skin9comboItemEPKcb
+        -Wl,--wrap=_ZN4skin13comboItemNameEPKcib
         -Wl,--wrap=_ZN4skin8endComboEv)
+    if(XG_EXTRAS)
+        target_compile_definitions(ui_searchtest PRIVATE XG_UI_SEARCH_JUKEBOX)
+        target_link_options(ui_searchtest PRIVATE
+            -Wl,--wrap=xgDiscReadFile -Wl,--wrap=xgJbLoadBank -Wl,--wrap=xgJbMute
+            -Wl,--wrap=xgJbPlay -Wl,--wrap=xgJbStop -Wl,--wrap=xgJbDestroy
+            -Wl,--wrap=xgJbStatus -Wl,--wrap=xgJbRender)
+    endif()
 endif()
 if(TARGET xg_shared_data)
     target_sources(ui_searchtest PRIVATE $<TARGET_OBJECTS:xg_shared_data>)
@@ -2440,6 +2506,7 @@ if(WIN32)
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/jukebox-font/LICENSE.txt"
         DESTINATION . RENAME LICENSE-Jukebox-font.txt)
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libchdr/LICENSES.txt" DESTINATION . RENAME LICENSE-libchdr.txt)
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/LICENSE" DESTINATION . RENAME LICENSE-rcheevos.txt)
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/COPYING" DESTINATION . RENAME COPYING.txt)
     if(XG_GLSLANG_LIBS)
         install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/glslang/LICENSE.txt"

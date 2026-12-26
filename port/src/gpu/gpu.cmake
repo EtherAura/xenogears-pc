@@ -130,6 +130,7 @@ xg_gpu_shader(scene_cover.comp scene_cover.comp)
 xg_gpu_shader(scene_cover.comp scene_cover_native.comp -DNATIVE)
 xg_gpu_shader(light.comp light.comp)
 xg_gpu_shader(light.comp light_pair.comp -DPAIR_COMPOSITE)
+xg_gpu_shader(light.comp light_lamps.comp -DLAMP_PASSES)
 xg_gpu_shader(hires_util.frag hires_util.frag)
 xg_gpu_shader(pack_mip.comp pack_mip.comp)
 xg_gpu_shader(capture.frag capture.frag)
@@ -303,6 +304,7 @@ endif()
 
 # Test programs (not part of `all`): the GPU layer with a minimal clock.
 #   gputest      primitives with known results (test/gputest.c)
+#   renderbench  offscreen wall and GPU timings with generated textures (test/renderbench.c)
 #   scenepairgputest  paired and independent scene draws, dust, blur, particles, pass statistics and a
 #                painted view's scale
 #   gpucase      a GP0 operation list (the black-box measurements' workloads)
@@ -318,7 +320,7 @@ endif()
 #   pipelinecachegputest  the pipelines' cache on a device: its file written, taken again,
 #                and refused when it is not whole or not the device's
 #                (test/pipelinecachegputest.c)
-foreach(tool celgputest orderedgputest scenepairgputest driverfiltergputest pipelinecachegputest cpueffecttest highrefreshtest interpolationgputest gputest gpucase gpureplay presenttest presentfiltertest verticaltest distortiontest transitiontest geometrytest texturetest texturefiltertest textureedgetest texturepackgputest portraitgputest glyphgputest promptgputest slangtest moviepacktest autoresolutiontest)
+foreach(tool renderbench celgputest orderedgputest scenepairgputest driverfiltergputest pipelinecachegputest cpueffecttest highrefreshtest interpolationgputest gputest gpucase gpureplay presenttest presentfiltertest verticaltest distortiontest transitiontest geometrytest texturetest texturefiltertest textureedgetest texturepackgputest portraitgputest glyphgputest promptgputest slangtest moviepacktest autoresolutiontest)
     if(NOT XG_GPU_SOURCES OR NOT EXISTS "${XG_GPU_DIR}/test/${tool}.c")
         continue()
     endif()

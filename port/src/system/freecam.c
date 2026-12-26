@@ -60,6 +60,8 @@
 #include "hw.h"
 #include "pad.h"
 #include "pc_camera.h"
+#include "pc_photo.h"
+#include "photo.h"
 #include "settings.h"
 #include "freecam_limits.h"
 #include "pc_wide.h"
@@ -92,7 +94,7 @@ static struct {
     uint32_t vblank;
     int recentring;
     double clip;                   /* radians the walls lift the camera's pitch (wallClip) */
-} fc;
+} fc, heldFc;
 
 /* ---- walls: the camera kept inside the room (xg-ugy.3; off by default, XG_FREECAM_WALLS=1) ----
  *
@@ -210,7 +212,7 @@ static double wrap(double a) { return a >= -M_PI && a <= M_PI ? a : remainder(a,
 int pcFreeCameraEnabled(void) {
     if (!fc.read) {
         fc.read = 1;
-        settingsDescribe("free_camera", "free_camera: 1: a third-person camera in fields and on the world map (Enhanced engine), turned, tilted "
+        settingsDescribe("free_camera", "free_camera: 1: a third-person camera on the world map and in fields (there the Enhanced engine only), turned, tilted "
                                         "with the right stick, zoomed with L2 + stick up/down, or J/L, I/K, U/O; R3 or Home recentres");
         const char* s = envText("XG_FREECAM");
         if (s) {
@@ -259,7 +261,7 @@ static const double sweepZoom[] = {0.6, 1.0, 1.4};
 #define SWEEP_ZOOMS ((int)(sizeof(sweepZoom) / sizeof(sweepZoom[0])))
 #define SWEEP_HOLD 6
 #define SWEEP_LENGTH (SWEEP_HEADINGS * SWEEP_PITCHES * SWEEP_ZOOMS * SWEEP_HOLD)
-static struct { int read, on, first, gap, cycles, hid; } sw;
+static struct { int read, on, first, gap, cycles, hid; } sw, heldSw;
 
 /* The sweep's pose this vblank: 1 and the grid cell while a cycle runs, else 0. */
 static int sweepPose(uint32_t now, double* heading, double* pitch, double* zoom, int* chars) {
@@ -299,7 +301,7 @@ static struct {
     uint32_t vblank;
     s16 lastBearing;
     VECTOR feet;
-} look;
+} look, heldLook;
 
 void pcFirstPersonEnd(void) {
     look.active = look.toggle = 0;
@@ -378,9 +380,10 @@ void pcFirstPersonWorldFrame(int leader, s16 facing, int moving, int followBeari
         return;
     }
     if (leader < 0 || (moving && !(look.active ? look.navigation : pcFirstPersonNavigation()))) {
-        if (toggle) presentNoticeWhy(leader < 0 ? N_("Needs player control on the world map")
-                                                : N_("Stand still, with the player in control"),
-                                     N_("No first-person view now"));
+        if (toggle && !pcPhotoDrawing())
+            presentNoticeWhy(leader < 0 ? N_("Needs player control on the world map")
+                                        : N_("Stand still, with the player in control"),
+                             N_("No first-person view now"));
         pcFirstPersonEnd();
         return;
     }
@@ -405,7 +408,7 @@ int pcFirstPersonView(VECTOR* eye, VECTOR* at, s16* spriteHeading, int playerCon
     look.toggle = 0;
     if (toggle && look.active) { pcFirstPersonEnd(); return 0; }
     if (toggle && firstPersonFixedRoom(field)) {
-        presentNoticeWhy(N_("Not in this room"), N_("No first-person view now"));
+        if (!pcPhotoDrawing()) presentNoticeWhy(N_("Not in this room"), N_("No first-person view now"));
         return 0;
     }
     sFieldScriptEntity* e = fieldSceneState.m290_actorArray && actor >= 0 && actor < g_totalActors
@@ -417,9 +420,10 @@ int pcFirstPersonView(VECTOR* eye, VECTOR* at, s16* spriteHeading, int playerCon
          ((padButtonForScripts & 0xf000) || e->m30_stepVector.vx || e->m30_stepVector.vz ||
           (look.active && (e->m20_position.vx != look.feet.vx || e->m20_position.vy != look.feet.vy ||
                            e->m20_position.vz != look.feet.vz))))) {
-        if (toggle) presentNoticeWhy(pcFirstPersonNavigation() ? N_("Needs player control of the field camera")
-                                                               : N_("Stand still, with the player in control"),
-                                     N_("No first-person view now"));
+        if (toggle && !pcPhotoDrawing())
+            presentNoticeWhy(pcFirstPersonNavigation() ? N_("Needs player control of the field camera")
+                                                       : N_("Stand still, with the player in control"),
+                             N_("No first-person view now"));
         pcFirstPersonEnd();
         return 0;
     }
@@ -521,10 +525,12 @@ void pcFieldCamera(VECTOR* eye, VECTOR* at) {
         op9DVar1.m18_backgroundClearColor[0] = 255; op9DVar1.m18_backgroundClearColor[1] = 0;
         op9DVar1.m18_backgroundClearColor[2] = 255;
         if (posed || sw.hid) { renderCharsDisabled = posed && !chars; sw.hid = renderCharsDisabled; }
-        fprintf(stderr, "freecam sweep: vb %u field %d posed %d heading %.1f pitch %.0f zoom %.2f chars %d free %d "
-                        "at %d %d %d game %.1f %.1f dist %.0f\n", now, (int)fieldMapNumber, posed, posed ? sh * 180 / M_PI : 0,
-                posed ? sp * 180 / M_PI : 0, posed ? sz : 0, posed ? chars : 1, playerCamera(), (int)(at->vx >> 16),
-                (int)(at->vy >> 16), (int)(at->vz >> 16), gHeading * 180 / M_PI, gPitch * 180 / M_PI, gdist / 65536);
+        if (!pcPhotoDrawing())
+            fprintf(stderr, "freecam sweep: vb %u field %d posed %d heading %.1f pitch %.0f zoom %.2f chars %d free %d "
+                            "at %d %d %d game %.1f %.1f dist %.0f\n", now, (int)fieldMapNumber, posed,
+                    posed ? sh * 180 / M_PI : 0, posed ? sp * 180 / M_PI : 0, posed ? sz : 0, posed ? chars : 1,
+                    playerCamera(), (int)(at->vx >> 16), (int)(at->vy >> 16), (int)(at->vz >> 16),
+                    gHeading * 180 / M_PI, gPitch * 180 / M_PI, gdist / 65536);
         if (posed) {
             double dist = gdist * sz;
             eye->vx = at->vx + (int32_t)(dist * cos(sp) * cos(sh));
@@ -589,13 +595,14 @@ void pcFieldCamera(VECTOR* eye, VECTOR* at) {
     if (walls) wallClip(at, eye, dt);
     static int trace = -1;
     if (trace < 0) trace = envFlag("XG_FREECAM_TRACE");
-    if (trace)
+    if (trace && !pcPhotoDrawing()) {
         fprintf(stderr, "freecam trace: vb %u free %d blend %.3f turn %.2f pitch %.2f zoom %.3f clip %.2f game %.2f %.2f %.1f "
                         "eye %d %d %d at %d %d %d\n", now, free, fc.blend, fc.turn * 180 / M_PI, fc.pitch * 180 / M_PI, fc.zoom,
                 fc.clip * 180 / M_PI, gHeading * 180 / M_PI, gPitch * 180 / M_PI, gdist / 65536, (int)(eye->vx >> 16),
                 (int)(eye->vy >> 16), (int)(eye->vz >> 16), (int)(at->vx >> 16), (int)(at->vy >> 16), (int)(at->vz >> 16));
-    if (trace) fprintf(stderr, "freecam raw: vb %u eye %d %d %d at %d %d %d\n", now, (int)eye->vx, (int)eye->vy, (int)eye->vz,
-                       (int)at->vx, (int)at->vy, (int)at->vz);
+        fprintf(stderr, "freecam raw: vb %u eye %d %d %d at %d %d %d\n", now, (int)eye->vx, (int)eye->vy, (int)eye->vz,
+                (int)at->vx, (int)at->vy, (int)at->vz);
+    }
     /* the view's heading, as the game derives it from eye and target (ratan2 - 0x400). The
      * sprites' facing and the compass read m10E; walking (OP_UPDATE_CHARACTER) reads m10C, the
      * heading of the camera's target pair, which the game recomputes after movement each frame,
@@ -672,7 +679,25 @@ int pcFieldLookAtPrecise(MATRIX* m, double exactT[3], const VECTOR* eye, const V
 #define WORLD_TILT_MAX (0.45)    /* steeper */
 #define WORLD_ZOOM_MIN 0.5
 #define WORLD_ZOOM_MAX 1.8
-static struct { double tilt, zoom, turn; uint32_t vblank; int recentring; } wc = {0, 1, 0, 0, 0};
+static struct {
+    double tilt, zoom, turn;
+    uint32_t vblank;
+    int recentring, start;
+} wc = {.zoom = 1, .start = 1}, heldWc;
+
+void freecamHold(int put) {
+    if (put) {
+        fc = heldFc;
+        look = heldLook;
+        wc = heldWc;
+        sw = heldSw;
+    } else {
+        heldFc = fc;
+        heldLook = look;
+        heldWc = wc;
+        heldSw = sw;
+    }
+}
 
 void pcWorldCameraFrame(void) {
     float turn, tilt, zoom; int recenter;
@@ -680,8 +705,7 @@ void pcWorldCameraFrame(void) {
     double dt = wc.vblank && now - wc.vblank < 30 ? (now - wc.vblank) / 60.0 : 1 / 30.0;
     wc.vblank = now;
     wc.turn = 0;
-    static int start = 1;
-    if (start) {   /* XG_WORLDCAM=tilt,zoom (tests): degrees from the game's pitch, distance factor */
+    if (wc.start) {   /* XG_WORLDCAM=tilt,zoom (tests): degrees from the game's pitch, distance factor */
         const char* e = envText("XG_WORLDCAM");
         double t = 0, z = 1;
         if (e && sscanf(e, "%lf,%lf", &t, &z) >= 1) {
@@ -692,7 +716,7 @@ void pcWorldCameraFrame(void) {
             wc.tilt = fmax(WORLD_TILT_MIN, fmin(WORLD_TILT_MAX, t * M_PI / 180));
             wc.zoom = fmax(WORLD_ZOOM_MIN, fmin(WORLD_ZOOM_MAX, z));
         }
-        start = 0;
+        wc.start = 0;
     }
     if (look.active) return;
     if (!pcFreeCameraEnabled()) { wc.tilt = 0; wc.zoom = 1; return; }

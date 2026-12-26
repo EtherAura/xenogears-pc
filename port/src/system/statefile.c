@@ -27,11 +27,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
-#include "../../third_party/monocypher/monocypher.h" /* keyed BLAKE2b: the states' MAC */
+#include "../../third_party/monocypher/monocypher.h"         /* keyed BLAKE2b: the states' MAC */
+#include "../../third_party/monocypher/monocypher-ed25519.h" /* Ed25519: cross-device signatures */
 #include "release.h"
 #include "settings.h"
 #include "statecodec.h"
+#ifdef __ANDROID__
+#include "android.h"
+#endif
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -48,11 +53,11 @@
 
 #define MAGIC "XGSTATE"
 #define HEADER_SIZE 256
-#define STATE_BODY_MAX (128ull << 20)
-#define STATE_FILE_MAX (128ull << 20)
 #define STATE_THUMB_MAX_W 320
 #define STATE_THUMB_MAX_H 240
 #define STATE_SCHEMA_FILE_MAX (STATE_SCHEMA_MOST + (1u << 16))
+#define STATE_DEVICES_FILE_MAX (64u << 10)
+#define STATE_PENDING_FILE_MAX 4096u
 
 /* ---- the build id ---------------------------------------------------------------- */
 
@@ -443,7 +448,8 @@ enum {
     H_IMAGE = 232, H_APPVERSION = 240 /* 16 bytes, to the header's end */
 };
 
-static void headerPack(const StateHeader* h, uint32_t thumbPacked, uint64_t bodyPacked, uint8_t out[HEADER_SIZE]) {
+static void headerPackImpl(const StateHeader* h, uint32_t thumbPacked, uint64_t bodyPacked, int preserveImageBias,
+                           uint8_t out[HEADER_SIZE]) {
     memset(out, 0, HEADER_SIZE);
     memcpy(out, MAGIC, 8);
     put32(out + 8, STATE_FORMAT);
@@ -478,13 +484,16 @@ static void headerPack(const StateHeader* h, uint32_t thumbPacked, uint64_t body
     put32(out + H_THUMBPACKED, thumbPacked);
     put32(out + H_ENGINE, h->engine); /* system/engine.h; 0 in files from before it: the Original */
     put64(out + H_BODYPACKED, bodyPacked);
-    /* For tools (statecheck.py): the image's load bias, which the build id
-     * holds too (a PIE or a library at other addresses is another build to a
-     * state); 0 in files from before it. */
-    put64(out + H_IMAGE, (uint64_t)stateImageBias());
+    /* For tools (statecheck.py) and portable conversion: normally this process's load bias;
+     * on scrubbed export (preserveImageBias), keep the original writer's load bias intact. */
+    put64(out + H_IMAGE, preserveImageBias ? h->imageBias : (uint64_t)stateImageBias());
     /* The app's version (stateAppVersion); zeros in files from before it. */
     memcpy(out + H_APPVERSION, h->appVersion, sizeof(h->appVersion));
     out[H_APPVERSION + sizeof(h->appVersion) - 1] = 0;
+}
+
+static void headerPack(const StateHeader* h, uint32_t thumbPacked, uint64_t bodyPacked, uint8_t out[HEADER_SIZE]) {
+    headerPackImpl(h, thumbPacked, bodyPacked, 0, out);
 }
 
 /* Printable ASCII alone (region, serial, appVersion). */
@@ -597,10 +606,12 @@ static int pathWhole(int n, size_t size) {
     return n >= 0 && (size_t)n < size;
 }
 
-/* Opens a regular file for reading without blocking on a FIFO or following a symlink. */
-static FILE* openRegularRead(const char* path, int* errOut) {
-#if !defined(_WIN32) && !defined(XG_STATE_FUZZ_IO)
-    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+/* Opens a regular file for reading without blocking on a FIFO or (unless allowSymlink, used only
+ * for explicit CLI --state FILE) following a symlink. */
+static FILE* openRegularReadEx(const char* path, int allowSymlink, int* errOut) {
+#if !defined(_WIN32) && !defined(XG_STATE_FUZZ_IO) && !defined(fopen)
+    int oflags = O_RDONLY | O_NONBLOCK | O_CLOEXEC | (allowSymlink ? 0 : O_NOFOLLOW);
+    int fd = open(path, oflags);
     if (fd < 0) {
         if (errOut != NULL) *errOut = errno;
         return NULL;
@@ -629,6 +640,7 @@ static FILE* openRegularRead(const char* path, int* errOut) {
     }
     return f;
 #else
+    (void)allowSymlink;
     FILE* f = fopen(path, "rb");
     if (f == NULL && errOut != NULL) {
         *errOut = errno;
@@ -637,9 +649,13 @@ static FILE* openRegularRead(const char* path, int* errOut) {
 #endif
 }
 
+static FILE* openRegularRead(const char* path, int* errOut) {
+    return openRegularReadEx(path, 0, errOut);
+}
+
 /* Creates a fresh temporary file for writing without following an existing symlink. */
 static FILE* openTempWrite(const char* tmp) {
-#if !defined(_WIN32) && !defined(XG_STATE_FUZZ_IO)
+#if !defined(_WIN32) && !defined(XG_STATE_FUZZ_IO) && !defined(fopen)
     (void)unlink(tmp);
     int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) {
@@ -711,12 +727,25 @@ void stateFileSyncFolder(const char* path) {
 
 #define KEY_SIZE 32
 #define KEY_FILE "state.key"
+#define DEVICES_FILE "devices"
+#define PENDING_FILE "pending-load.bin"
+
+/* Centralized BLAKE2b domain-separation registry (all hashed with trailing NUL). */
+#define MAC_STATE "xenogears-pc save state 1"
+#define MAC_SCHEMA "xenogears-pc state schema 1"
+#define KEY_DEVICE_SEED "xenogears-pc device key 1"
+#define SIGN_STATE_DOMAIN "xenogears-pc shared state 1" /* 28 bytes incl. NUL */
+#define MAC_DEVICES "xenogears-pc trusted devices 1"
+#define MAC_PENDING "xenogears-pc pending load 1"
 
 static struct {
     SDL_InitState init;
     uint8_t key[KEY_SIZE];
-    int have;       /* a key (the file's, or this run's) */
-    int persistent; /* the key file's */
+    int have;        /* a key (the file's, or this run's) */
+    int persistent;  /* loaded from / saved to a key file */
+    int signAllowed; /* 1 when from XG_STATE_KEY=<path> or settingsPath(), 0 under XG_SETTINGS=none fallback */
+    int hasPublicKey;
+    uint8_t publicKey[STATE_PK_SIZE];
 } mac;
 
 /* n bytes from the system's random source; 0 when there is none. */
@@ -750,13 +779,35 @@ static int randomBytes(uint8_t* out, size_t n) {
 #endif
 }
 
-/* Where the key file is; 0 for none (XG_STATE_KEY=none, no folder, or a path too long for its buffer). */
-static int keyPath(char* out, size_t size) {
+static void dirOfPath(const char* src, char* dir, size_t size) {
+    if (src != dir) {
+        snprintf(dir, size, "%s", src);
+    }
+    char* slash = strrchr(dir, '/');
+#ifdef _WIN32
+    char* back = strrchr(dir, '\\');
+    if (back != NULL && (slash == NULL || back > slash)) {
+        slash = back;
+    }
+#endif
+    if (slash != NULL) {
+        slash[1] = '\0';
+    } else {
+        dir[0] = '\0';
+    }
+}
+
+/* Where the key file is; 0 for none (XG_STATE_KEY=none, no folder, or a path too long for its buffer).
+ * *signAllowed is 1 only when XG_STATE_KEY=<path> or settingsPath() is set (never under XG_SETTINGS=none
+ * falling back to userFolder()/state.key, so tests without XG_STATE_KEY never sign with the player's key). */
+static int keyPath(char* out, size_t size, int* signAllowed) {
+    if (signAllowed != NULL) *signAllowed = 0;
     const char* env = envText("XG_STATE_KEY");
     if (env != NULL) {
         if (strcmp(env, "none") == 0) {
             return 0;
         }
+        if (signAllowed != NULL) *signAllowed = 1;
         return pathWhole(snprintf(out, size, "%s", env), size);
     }
     char dir[1100] = "";
@@ -765,18 +816,8 @@ static int keyPath(char* out, size_t size) {
         if (!pathWhole(snprintf(dir, sizeof dir, "%s", settings), sizeof dir)) {
             return 0;
         }
-        char* slash = strrchr(dir, '/');
-#ifdef _WIN32
-        char* back = strrchr(dir, '\\');
-        if (back != NULL && (slash == NULL || back > slash)) {
-            slash = back;
-        }
-#endif
-        if (slash != NULL) {
-            slash[1] = '\0';
-        } else {
-            dir[0] = '\0';
-        }
+        dirOfPath(dir, dir, sizeof dir);
+        if (signAllowed != NULL) *signAllowed = 1;
     } else {
         char* pref = userFolder(); /* (made if missing) */
         if (pref == NULL) {
@@ -791,12 +832,30 @@ static int keyPath(char* out, size_t size) {
     return pathWhole(snprintf(out, size, "%s%s", dir, KEY_FILE), size);
 }
 
+/* Path for a private trust file beside state.key (devices, pending-load.bin). Refused when
+ * XG_SETTINGS=none and XG_STATE_KEY is unset so test runs never touch the player's real files. */
+static int privateFilePath(const char* name, char* out, size_t size) {
+    char dir[1100] = "";
+    const char* env = envText("XG_STATE_KEY");
+    if (env != NULL) {
+        if (strcmp(env, "none") == 0) return 0;
+        if (!pathWhole(snprintf(dir, sizeof dir, "%s", env), sizeof dir)) return 0;
+        dirOfPath(dir, dir, sizeof dir);
+        return pathWhole(snprintf(out, size, "%s%s", dir, name), size);
+    }
+    const char* settings = settingsPath();
+    if (settings == NULL || settings[0] == '\0') return 0;
+    if (!pathWhole(snprintf(dir, sizeof dir, "%s", settings), sizeof dir)) return 0;
+    dirOfPath(dir, dir, sizeof dir);
+    return pathWhole(snprintf(out, size, "%s%s", dir, name), size);
+}
+
 #ifndef _WIN32
 /* The key file's 32 bytes, when it is a regular file of the user's that no one else may read or
  * write. 1 read; 0 none there; -1 there but unusable (why); -2 shorter than a key (why): damaged,
  * or another process's that it is still writing (keyWrite's in-place way). */
 static int keyRead(const char* path, uint8_t key[KEY_SIZE], const char** why) {
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) {
         *why = errno == ENOENT ? "" : "it cannot be opened";
         return errno == ENOENT ? 0 : -1;
@@ -885,9 +944,13 @@ static int keyWrite(const char* path, const uint8_t key[KEY_SIZE], int replace) 
 }
 #endif
 
+static void macOf(const uint8_t* key, const char* what, const uint8_t* const* parts, const size_t* sizes, int count,
+                  uint8_t tag[STATE_MAC_SIZE]);
+
 static void keyLoad(void) {
     char path[1100];
-    if (keyPath(path, sizeof path)) {
+    int signAllowed = 0;
+    if (keyPath(path, sizeof path, &signAllowed)) {
 #ifdef _WIN32
         /* (the settings folder is the user's own: %APPDATA%) */
         size_t size = 0;
@@ -929,6 +992,15 @@ static void keyLoad(void) {
     }
     if (mac.persistent) {
         mac.have = 1;
+        mac.signAllowed = signAllowed;
+        if (mac.signAllowed) {
+            uint8_t seed[32], secretKey[64];
+            macOf(mac.key, KEY_DEVICE_SEED, NULL, NULL, 0, seed);
+            crypto_ed25519_key_pair(secretKey, mac.publicKey, seed);
+            crypto_wipe(seed, sizeof seed);
+            crypto_wipe(secretKey, sizeof secretKey);
+            mac.hasPublicKey = 1;
+        }
     } else if (randomBytes(mac.key, KEY_SIZE)) {
         mac.have = 1;
         fprintf(stderr, "state: no state key file: this run's saves load raw in this run only\n");
@@ -965,16 +1037,183 @@ void stateDigest(const uint8_t* data, size_t n, uint8_t out[STATE_MAC_SIZE]) {
     crypto_blake2b(out, STATE_MAC_SIZE, data, n);
 }
 
-#define MAC_STATE "xenogears-pc save state 1"
-#define MAC_SCHEMA "xenogears-pc state schema 1"
+static int isZero32(const uint8_t b[32]) {
+    uint8_t acc = 0;
+    for (int i = 0; i < 32; i++) acc |= b[i];
+    return acc == 0;
+}
+
+/* ---- strict Ed25519 verification & device identity (xg-htn.60.20.4) -------------------- */
+
+/* Canonical compressed Edwards25519 point encoding: rejects y >= 2^255 - 19 and both
+ * non-canonical x == 0 points with sign == 1 ((y = 1, sign = 1) and (y = p - 1, sign = 1)). */
+static int ed25519PointCanonical(const uint8_t p[32]) {
+    int allFF = (p[31] & 0x7Fu) == 0x7Fu;
+    for (int i = 1; i < 31 && allFF; i++) {
+        allFF = p[i] == 0xFFu;
+    }
+    if (allFF && p[0] >= 0xEDu) {
+        return 0; /* y >= 2^255 - 19 */
+    }
+    if (allFF && p[0] == 0xECu && (p[31] & 0x80u) != 0) {
+        return 0; /* y = p - 1, sign = 1 */
+    }
+    if (p[0] == 0x01u && p[31] == 0x80u) {
+        int zeros = 1;
+        for (int i = 1; i < 31 && zeros; i++) zeros = p[i] == 0;
+        if (zeros) return 0; /* y = 1, sign = 1 */
+    }
+    return 1;
+}
+
+/* Canonical Ed25519 scalar: rejects s >= L = 2^252 + 27742317777372353535851937790883648493. */
+static int ed25519ScalarCanonical(const uint8_t s[32]) {
+    static const uint8_t L[32] = {
+        0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10,
+    };
+    for (int i = 31; i >= 0; i--) {
+        if (s[i] < L[i]) return 1;
+        if (s[i] > L[i]) return 0;
+    }
+    return 0; /* s == L */
+}
+
+int stateEd25519PublicKeyValid(const uint8_t pk[STATE_PK_SIZE]) {
+    if (!ed25519PointCanonical(pk)) {
+        return 0;
+    }
+    /* All 8 canonical small-order (torsion, order dividing 8) points on Ed25519. */
+    static const uint8_t smallOrder[8][32] = {
+        /* Order 1 */
+        {0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+        /* Order 2 */
+        {0xec, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+         0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f},
+        /* Order 4 (x = +sqrt(-1), y = 0) */
+        {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+        /* Order 4 (x = -sqrt(-1), y = 0) */
+        {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80},
+        /* Order 8 (4 points) */
+        {0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98, 0xf0,
+         0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53, 0xfc, 0x05},
+        {0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98, 0xf0,
+         0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53, 0xfc, 0x85},
+        {0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67, 0x0f,
+         0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac, 0x03, 0x7a},
+        {0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67, 0x0f,
+         0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac, 0x03, 0xfa},
+    };
+    for (int i = 0; i < 8; i++) {
+        if (crypto_verify32(pk, smallOrder[i]) == 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int stateEd25519Verify(const uint8_t sig[STATE_SIG_SIZE], const uint8_t pk[STATE_PK_SIZE], const uint8_t* msg,
+                       size_t len) {
+    if (!stateEd25519PublicKeyValid(pk) || !ed25519PointCanonical(sig) || !ed25519ScalarCanonical(sig + 32)) {
+        return 0;
+    }
+    return crypto_ed25519_check(sig, pk, msg, len) == 0;
+}
+
+static int signStateMessage(const uint8_t msg[28 + STATE_MAC_SIZE], uint8_t sig[STATE_SIG_SIZE]) {
+    if (stateKey() == NULL || !mac.persistent || !mac.signAllowed || !mac.hasPublicKey) {
+        return 0;
+    }
+    uint8_t seed[32], secretKey[64], pub[32];
+    macOf(mac.key, KEY_DEVICE_SEED, NULL, NULL, 0, seed);
+    crypto_ed25519_key_pair(secretKey, pub, seed);
+    crypto_ed25519_sign(sig, secretKey, msg, 28 + STATE_MAC_SIZE);
+    crypto_wipe(seed, sizeof seed);
+    crypto_wipe(secretKey, sizeof secretKey);
+    return 1;
+}
+
+uint32_t stateDeviceKind(void) {
+#if defined(__ANDROID__)
+    int k = androidDeviceKind();
+    return (k >= 0 && k < STATE_DEVICE_COUNT) ? (uint32_t)k : STATE_DEVICE_ANDROID_PHONE;
+#elif defined(_WIN32)
+    return STATE_DEVICE_WINDOWS;
+#elif defined(__FreeBSD__)
+    return STATE_DEVICE_FREEBSD;
+#elif defined(__linux__)
+    static int kind = -1;
+    if (kind < 0) {
+        kind = STATE_DEVICE_LINUX;
+        const char* sd = SDL_getenv("SteamDeck");
+        if (sd != NULL && strcmp(sd, "1") == 0) {
+            kind = STATE_DEVICE_STEAM_DECK;
+        } else {
+            FILE* f = fopen("/sys/devices/virtual/dmi/id/product_name", "rb");
+            if (f != NULL) {
+                char buf[64] = "";
+                size_t n = fread(buf, 1, sizeof buf - 1, f);
+                fclose(f);
+                buf[n] = '\0';
+                while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r' || buf[n - 1] == ' ')) buf[--n] = '\0';
+                if (strcmp(buf, "Jupiter") == 0 || strcmp(buf, "Galileo") == 0) {
+                    kind = STATE_DEVICE_STEAM_DECK;
+                }
+            }
+        }
+    }
+    return (uint32_t)kind;
+#else
+    return STATE_DEVICE_OTHER;
+#endif
+}
+
+int stateDevicePublicKey(uint8_t pk[STATE_PK_SIZE]) {
+    if (stateKey() == NULL || !mac.persistent || !mac.signAllowed || !mac.hasPublicKey) {
+        return 0;
+    }
+    memcpy(pk, mac.publicKey, STATE_PK_SIZE);
+    return 1;
+}
+
+void stateDeviceIdHex(const uint8_t pk[STATE_PK_SIZE], char out[9]) {
+    snprintf(out, 9, "%02x%02x%02x%02x", pk[0], pk[1], pk[2], pk[3]);
+}
 
 /* A state file's MAC section, in what the header calls the packed thumbnail, after it and after
- * the exact moment's section (statefile.h): "XGMAC\0\0\0", u32 version (1), u32 0, the tag
- * (32 bytes), u64 the section's size (56). */
+ * the exact moment's and XGSIGN sections (statefile.h): "XGMAC\0\0\0", u32 version (1), u32 0,
+ * the tag (32 bytes), u64 the section's size (56). */
 #define MAC_MAGIC "XGMAC\0\0"
 #define MAC_VERSION 1u
 #define MAC_SECTION 56
 #define MAC_TAG_AT 16
+
+/* XGSIGN v1 section: "XGSIGN\0\0" (8), u32 version (1), u32 kind, pk (32), schemaDigest (32),
+ * u64 n, n bytes packed schema, signature (64), u64 sectionSize (160 + n). */
+#define SIGN_MAGIC "XGSIGN\0"
+#define SIGN_VERSION 1u
+#define SIGN_HEAD 88u
+#define SIGN_FOOT 8u
+#define SIGN_FIXED (SIGN_HEAD + STATE_SIG_SIZE + SIGN_FOOT) /* 160 */
+
+static void digestParts(const uint8_t* const* parts, const size_t* sizes, int count, uint8_t out[STATE_MAC_SIZE]) {
+    crypto_blake2b_ctx ctx;
+    crypto_blake2b_init(&ctx, STATE_MAC_SIZE);
+    for (int i = 0; i < count; i++) {
+        if (sizes[i] > 0) {
+            crypto_blake2b_update(&ctx, parts[i], sizes[i]);
+        }
+    }
+    crypto_blake2b_final(&ctx, out);
+}
+
+static void signMessageFromDigest(const uint8_t fileDigest[STATE_MAC_SIZE], uint8_t msg[28 + STATE_MAC_SIZE]) {
+    memcpy(msg, SIGN_STATE_DOMAIN, 28);
+    memcpy(msg + 28, fileDigest, STATE_MAC_SIZE);
+}
 
 /* ---- the trailer of a portable slot ----------------------------------------------- */
 
@@ -1171,6 +1410,32 @@ static uint8_t* exactPack(const StateHeader* h, const uint8_t* body, size_t* siz
     return out;
 }
 
+/* Writes raw bytes atomically via openTempWrite + flushClose + SDL_RenamePath + stateFileSyncFolder. */
+int stateFileWriteRawBytes(const char* path, const uint8_t* data, size_t size, char* why, size_t whySize) {
+    char tmp[1100 + sizeof ".tmp" - 1];
+    if (!pathWhole(snprintf(tmp, sizeof tmp, "%s.tmp", path), sizeof tmp)) {
+        snprintf(why, whySize, "the save path is too long");
+        return 0;
+    }
+    FILE* f = openTempWrite(tmp);
+    int ok = f != NULL && (size == 0 || fwrite(data, 1, size, f) == size);
+    if (f != NULL && !flushClose(f)) {
+        ok = 0;
+    }
+    if (!ok) {
+        snprintf(why, whySize, "cannot write %s", tmp);
+    } else if (!SDL_RenamePath(tmp, path)) {
+        snprintf(why, whySize, "cannot replace %s: %s", path, SDL_GetError());
+        ok = 0;
+    } else {
+        stateFileSyncFolder(path);
+    }
+    if (!ok) {
+        SDL_RemovePath(tmp);
+    }
+    return ok;
+}
+
 int stateFileWriteExact(const char* path, const StateHeader* h, const uint8_t* thumb, const uint8_t* body,
                         const StatePortable* portable, const StateHeader* exact, const uint8_t* exactBody, char* why,
                         size_t whySize) {
@@ -1194,31 +1459,76 @@ int stateFileWriteExact(const char* path, const StateHeader* h, const uint8_t* t
         (exact == NULL || section != NULL)) {
         size_t tp = thumbRaw ? statePack(thumb, thumbRaw, packedThumb) : 0;
         size_t bp = statePack(body, (size_t)h->bodySize, packedBody);
+        int wantSign = key != NULL && mac.persistent && mac.signAllowed && mac.hasPublicKey &&
+                       (portable == NULL || !isZero32(portable->schemaDigest));
+        size_t signSize = wantSign ? SIGN_FIXED : 0;
         size_t macSize = key != NULL ? MAC_SECTION : 0;
+        uint64_t tpTotal = (uint64_t)tp + exactSize + signSize + macSize;
+        uint64_t totalSize = HEADER_SIZE + tpTotal + bp + trailerSize;
+        if (tpTotal > UINT32_MAX || totalSize > STATE_FILE_MAX) {
+            snprintf(why, whySize, "the save state is too large");
+            free(packedThumb);
+            free(packedBody);
+            free(trailer);
+            free(section);
+            return 0;
+        }
         StateHeader copy = *h;
         if (thumb == NULL) {
             copy.thumbW = copy.thumbH = 0;
         }
         copy.flags = portable != NULL ? copy.flags | STATE_FLAG_PORTABLE : copy.flags & ~STATE_FLAG_PORTABLE;
         copy.flags = exact != NULL ? copy.flags | STATE_FLAG_EXACT : copy.flags & ~STATE_FLAG_EXACT;
+        copy.flags = wantSign ? copy.flags | STATE_FLAG_SIGNED : copy.flags & ~STATE_FLAG_SIGNED;
         uint8_t head[HEADER_SIZE];
         /* The sections lie in what the header calls the packed thumbnail: a reader that knows
-         * nothing of them skips them on its way to the body. */
-        headerPack(&copy, (uint32_t)(tp + exactSize + macSize), bp, head);
+         * nothing of them skips them on its way to the body. Order: thumb, XGEXACT, XGSIGN, XGMAC. */
+        headerPack(&copy, (uint32_t)tpTotal, bp, head);
+        uint8_t signSection[SIGN_FIXED];
+        memset(signSection, 0, sizeof signSection);
+        if (wantSign) {
+            memcpy(signSection, SIGN_MAGIC, 8);
+            put32(signSection + 8, SIGN_VERSION);
+            put32(signSection + 12, stateDeviceKind());
+            memcpy(signSection + 16, mac.publicKey, STATE_PK_SIZE);
+            if (portable != NULL) {
+                memcpy(signSection + 48, portable->schemaDigest, STATE_MAC_SIZE);
+            }
+            put64(signSection + 80, 0); /* n = 0 on local slots */
+            put64(signSection + SIGN_FIXED - 8, SIGN_FIXED);
+        }
         /* The MAC over every byte of the file, its own tag as zeros (statefile.h). */
         uint8_t macSection[MAC_SECTION];
         memset(macSection, 0, sizeof macSection);
         memcpy(macSection, MAC_MAGIC, 8);
         put32(macSection + 8, MAC_VERSION);
         put64(macSection + MAC_SECTION - 8, MAC_SECTION);
+        /* Sign BEFORE computing XGMAC: XGSIGN hashes with both its signature and XGMAC.tag zeroed;
+         * then XGMAC authenticates the now-signed XGSIGN section as well. */
+        if (wantSign) {
+            const uint8_t* parts[] = {head, packedThumb, section, signSection, macSection, packedBody, trailer};
+            size_t sizes[] = {HEADER_SIZE, tp, exactSize, signSize, macSize, bp, trailerSize};
+            uint8_t fileDigest[STATE_MAC_SIZE], msg[28 + STATE_MAC_SIZE];
+            digestParts(parts, sizes, 7, fileDigest);
+            signMessageFromDigest(fileDigest, msg);
+            if (!signStateMessage(msg, signSection + SIGN_HEAD)) {
+                snprintf(why, whySize, "cannot sign the save state");
+                free(packedThumb);
+                free(packedBody);
+                free(trailer);
+                free(section);
+                return 0;
+            }
+        }
         if (key != NULL) {
-            const uint8_t* parts[] = {head, packedThumb, section, macSection, packedBody, trailer};
-            size_t sizes[] = {HEADER_SIZE, tp, exactSize, MAC_SECTION, bp, trailerSize};
-            macOf(key, MAC_STATE, parts, sizes, 6, macSection + MAC_TAG_AT);
+            const uint8_t* parts[] = {head, packedThumb, section, signSection, macSection, packedBody, trailer};
+            size_t sizes[] = {HEADER_SIZE, tp, exactSize, signSize, MAC_SECTION, bp, trailerSize};
+            macOf(key, MAC_STATE, parts, sizes, 7, macSection + MAC_TAG_AT);
         }
         FILE* f = openTempWrite(tmp);
         ok = f != NULL && fwrite(head, 1, HEADER_SIZE, f) == HEADER_SIZE && fwrite(packedThumb, 1, tp, f) == tp &&
              (section == NULL || fwrite(section, 1, exactSize, f) == exactSize) &&
+             (signSize == 0 || fwrite(signSection, 1, signSize, f) == signSize) &&
              fwrite(macSection, 1, macSize, f) == macSize && fwrite(packedBody, 1, bp, f) == bp &&
              (trailer == NULL || fwrite(trailer, 1, trailerSize, f) == trailerSize);
         if (f != NULL && !flushClose(f)) {
@@ -1243,6 +1553,173 @@ int stateFileWriteExact(const char* path, const StateHeader* h, const uint8_t* t
     free(trailer);
     free(section);
     return ok;
+}
+
+int stateFileWriteShared(const char* path, const StateHeader* h, const uint8_t* thumb, const uint8_t* body,
+                         const StatePortable* portable, const uint8_t* packedSchema, size_t packedSchemaLen,
+                         char* why, size_t whySize) {
+    if (portable == NULL || isZero32(portable->schemaDigest) || packedSchema == NULL || packedSchemaLen == 0 ||
+        packedSchemaLen > STATE_SIGN_SCHEMA_MAX) {
+        snprintf(why, whySize, "missing schema for sharing");
+        return 0;
+    }
+    if (stateKey() == NULL || !mac.persistent || !mac.signAllowed || !mac.hasPublicKey) {
+        snprintf(why, whySize, "this installation has no device key");
+        return 0;
+    }
+    char tmp[1100 + sizeof ".tmp" - 1];
+    if (!pathWhole(snprintf(tmp, sizeof tmp, "%s.tmp", path), sizeof tmp)) {
+        snprintf(why, whySize, "the save path is too long");
+        return 0;
+    }
+
+    size_t thumbRaw = thumb != NULL ? (size_t)h->thumbW * h->thumbH * 3 : 0;
+    uint8_t* packedThumb = malloc(statePackBound(thumbRaw));
+    uint8_t* packedBody = malloc(statePackBound((size_t)h->bodySize));
+    size_t trailerSize = 0;
+    uint8_t* trailer = trailerPack(portable, &trailerSize);
+    int ok = 0;
+
+    if (packedThumb != NULL && packedBody != NULL && trailer != NULL) {
+        size_t tp = thumbRaw ? statePack(thumb, thumbRaw, packedThumb) : 0;
+        size_t bp = statePack(body, (size_t)h->bodySize, packedBody);
+        uint64_t signSize = (uint64_t)SIGN_FIXED + packedSchemaLen;
+        uint64_t tpTotal = (uint64_t)tp + signSize;
+        uint64_t totalSize = HEADER_SIZE + tpTotal + bp + trailerSize;
+        if (tpTotal > UINT32_MAX || totalSize > STATE_FILE_MAX) {
+            snprintf(why, whySize, "the shared save state is too large");
+            free(packedThumb);
+            free(packedBody);
+            free(trailer);
+            return 0;
+        }
+        StateHeader copy = *h;
+        if (thumb == NULL) {
+            copy.thumbW = copy.thumbH = 0;
+        }
+        copy.dumpFrames = 0;
+        copy.flags = (copy.flags & ~STATE_FLAG_EXACT) | STATE_FLAG_PORTABLE | STATE_FLAG_SIGNED;
+        uint8_t head[HEADER_SIZE];
+        headerPackImpl(&copy, (uint32_t)tpTotal, bp, 1, head);
+
+        uint8_t signHead[SIGN_HEAD];
+        memset(signHead, 0, sizeof signHead);
+        memcpy(signHead, SIGN_MAGIC, 8);
+        put32(signHead + 8, SIGN_VERSION);
+        put32(signHead + 12, stateDeviceKind());
+        memcpy(signHead + 16, mac.publicKey, STATE_PK_SIZE);
+        memcpy(signHead + 48, portable->schemaDigest, STATE_MAC_SIZE);
+        put64(signHead + 80, (uint64_t)packedSchemaLen);
+
+        uint8_t signTail[STATE_SIG_SIZE + SIGN_FOOT];
+        memset(signTail, 0, sizeof signTail);
+        put64(signTail + STATE_SIG_SIZE, signSize);
+
+        const uint8_t* parts[] = {head, packedThumb, signHead, packedSchema, signTail, packedBody, trailer};
+        size_t sizes[] = {HEADER_SIZE, tp, SIGN_HEAD, packedSchemaLen, sizeof signTail, bp, trailerSize};
+        uint8_t fileDigest[STATE_MAC_SIZE], msg[28 + STATE_MAC_SIZE];
+        digestParts(parts, sizes, 7, fileDigest);
+        signMessageFromDigest(fileDigest, msg);
+        if (!signStateMessage(msg, signTail)) {
+            snprintf(why, whySize, "cannot sign the save state");
+            free(packedThumb);
+            free(packedBody);
+            free(trailer);
+            return 0;
+        }
+
+        FILE* f = openTempWrite(tmp);
+        ok = f != NULL && fwrite(head, 1, HEADER_SIZE, f) == HEADER_SIZE && fwrite(packedThumb, 1, tp, f) == tp &&
+             fwrite(signHead, 1, SIGN_HEAD, f) == SIGN_HEAD &&
+             fwrite(packedSchema, 1, packedSchemaLen, f) == packedSchemaLen &&
+             fwrite(signTail, 1, sizeof signTail, f) == sizeof signTail &&
+             fwrite(packedBody, 1, bp, f) == bp && fwrite(trailer, 1, trailerSize, f) == trailerSize;
+        if (f != NULL && !flushClose(f)) {
+            ok = 0;
+        }
+        if (!ok) {
+            snprintf(why, whySize, "cannot write %s", tmp);
+        } else if (!SDL_RenamePath(tmp, path)) {
+            snprintf(why, whySize, "cannot replace %s: %s", path, SDL_GetError());
+            ok = 0;
+        } else {
+            stateFileSyncFolder(path);
+        }
+        if (!ok) {
+            SDL_RemovePath(tmp);
+        }
+    } else {
+        snprintf(why, whySize, "out of memory");
+    }
+    free(packedThumb);
+    free(packedBody);
+    free(trailer);
+    return ok;
+}
+
+static int tagIs(const StateChunk* c, const char* lit) {
+    size_t n = strlen(lit);
+    return (size_t)c->tagLen == n && memcmp(c->tag, lit, n) == 0;
+}
+
+static int tagModuleSection(const StateChunk* c, char out[96]) {
+    if (c->tagLen < 9 || memcmp(c->tag, "mem.", 4) != 0) return 0;
+    size_t secLen = (size_t)c->tagLen - 4;
+    if (secLen >= 96) return 0;
+    const char* s = (const char*)c->tag + 4;
+    if ((secLen > 5 && memcmp(s + secLen - 5, ".data", 5) == 0) ||
+        (secLen > 4 && memcmp(s + secLen - 4, ".bss", 4) == 0)) {
+        memcpy(out, s, secLen);
+        out[secLen] = '\0';
+        return 1;
+    }
+    return 0;
+}
+
+int stateFileScrubBody(const uint8_t* body, size_t bodySize,
+                       void (*scrubModule)(void* ctx, const char* secName, uint8_t* data, size_t len), void* ctx,
+                       uint8_t** outBody, size_t* outSize, char* why, size_t whySize) {
+    *outBody = NULL;
+    *outSize = 0;
+    uint8_t* out = malloc(bodySize ? bodySize : 1);
+    if (out == NULL) {
+        snprintf(why, whySize, "out of memory");
+        return 0;
+    }
+    StateChunkIter it;
+    stateChunkBegin(&it, body, bodySize);
+    StateChunk c;
+    size_t at = 0;
+    while (stateChunkNext(&it, &c)) {
+        size_t newSize = tagIs(&c, "mem.stack") ? 0 : c.size;
+        if (at + STATE_CHUNK_HEAD(c.tagLen) + newSize > bodySize) {
+            free(out);
+            snprintf(why, whySize, "the save state body is damaged");
+            return 0;
+        }
+        at += stateChunkHead(out + at, c.tag, c.tagLen, newSize);
+        if (tagIs(&c, "mem.stack")) {
+            /* Emptied: strips host paths/usernames and live stack frames. */
+        } else if (tagIs(&c, "mem.stack.sp") || tagIs(&c, "mem.stack.low") || tagIs(&c, "mem.guard") ||
+                   tagIs(&c, "cardimage.hash")) {
+            memset(out + at, 0, newSize);
+        } else if (newSize > 0) {
+            memcpy(out + at, c.data, newSize);
+            char secName[96];
+            if (scrubModule != NULL && tagModuleSection(&c, secName)) {
+                scrubModule(ctx, secName, out + at, newSize);
+            }
+        }
+        at += newSize;
+    }
+    if (it.pos != it.size) {
+        free(out);
+        snprintf(why, whySize, "the save state body is damaged");
+        return 0;
+    }
+    *outBody = out;
+    *outSize = at;
+    return 1;
 }
 
 /* ---- reading: a file on disk, or one read whole ------------------------------------- */
@@ -1275,52 +1752,121 @@ static uint64_t srcSize(const Src* s) {
 }
 
 /* A state file's parts: its header, and in what the header calls the packed thumbnail the
- * thumbnail itself, the exact moment's section and the MAC's, when there. */
+ * thumbnail itself, the exact moment's section, XGSIGN and XGMAC, when present. */
 typedef struct {
     StateHeader h;
     uint32_t tp;       /* the header's packed thumbnail size: the thumbnail and the sections */
     uint64_t bp;       /* the body's packed size */
     uint32_t thumbOwn; /* the thumbnail's own packed bytes */
     uint64_t macAt;    /* the MAC section's offset; 0: none */
+    int hasSign;       /* well-formed XGSIGN section present */
+    int signMalformed; /* STATE_FLAG_SIGNED set with missing/malformed XGSIGN, or malformed XGSIGN magic */
+    uint64_t signAt;
+    uint32_t signKind;
+    uint8_t signPk[STATE_PK_SIZE];
+    uint8_t schemaDigest[STATE_MAC_SIZE];
+    uint64_t signSchemaAt;
+    uint64_t signSchemaLen;
+    uint64_t signSigAt;
     int exact;         /* the moment of the save is there (exactH, its body's place) */
     StateHeader exactH;
     uint64_t exactBodyAt, exactBp;
 } Layout;
 
-/* 0 when it is no state file of this format. */
+/* 0 when it is no state file of this format. Parses sections backward in strict order:
+ * XGMAC -> XGSIGN -> XGEXACT using subtraction-only bounds checks. */
 static int layoutRead(const Src* s, Layout* L) {
-    uint8_t head[HEADER_SIZE], b[EXACT_HEAD];
+    uint8_t head[HEADER_SIZE], b[SIGN_HEAD];
     memset(L, 0, sizeof(*L));
     if (!srcAt(s, 0, head, HEADER_SIZE) || !headerUnpack(head, &L->h, &L->tp, &L->bp)) {
         return 0;
     }
+    uint64_t fileSize = srcSize(s);
     uint64_t end = HEADER_SIZE + (uint64_t)L->tp; /* the thumbnail region's end, then each section's start */
-    if (L->tp >= MAC_SECTION && srcAt(s, end - 8, b, 8) && get64(b) == MAC_SECTION &&
-        srcAt(s, end - MAC_SECTION, b, 16) && memcmp(b, MAC_MAGIC, 8) == 0 && get32(b + 8) == MAC_VERSION) {
-        L->macAt = end - MAC_SECTION;
-        end -= MAC_SECTION;
-    }
-    if ((L->h.flags & STATE_FLAG_EXACT) && end - HEADER_SIZE >= EXACT_HEAD + HEADER_SIZE + EXACT_FOOT &&
-        srcAt(s, end - EXACT_FOOT, b, EXACT_FOOT)) {
-        uint64_t n = get64(b);
-        uint8_t eh[HEADER_SIZE];
-        uint32_t tp2;
-        uint64_t bp2;
-        if (n >= EXACT_HEAD + HEADER_SIZE + EXACT_FOOT && n <= end - HEADER_SIZE && srcAt(s, end - n, b, EXACT_HEAD) &&
-            memcmp(b, EXACT_MAGIC, 8) == 0 && get32(b + 8) == EXACT_VERSION &&
-            get64(b + 16) == n - EXACT_HEAD - EXACT_FOOT && srcAt(s, end - n + EXACT_HEAD, eh, HEADER_SIZE) &&
-            headerUnpack(eh, &L->exactH, &tp2, &bp2)) {
-            uint64_t inner = n - EXACT_HEAD - HEADER_SIZE - EXACT_FOOT;
-            if ((uint64_t)tp2 <= inner && bp2 == inner - (uint64_t)tp2) {
-                L->exact = 1;
-                L->exactBodyAt = end - n + EXACT_HEAD + HEADER_SIZE + (uint64_t)tp2;
-                L->exactBp = bp2;
-                end -= n;
+    if (fileSize >= HEADER_SIZE && (uint64_t)L->tp <= fileSize - HEADER_SIZE) {
+        if (end - HEADER_SIZE >= MAC_SECTION && srcAt(s, end - 8, b, 8) && get64(b) == MAC_SECTION &&
+            srcAt(s, end - MAC_SECTION, b, 16) && memcmp(b, MAC_MAGIC, 8) == 0 && get32(b + 8) == MAC_VERSION &&
+            get32(b + 12) == 0) {
+            L->macAt = end - MAC_SECTION;
+            end -= MAC_SECTION;
+        }
+        if (end - HEADER_SIZE >= SIGN_FIXED && srcAt(s, end - SIGN_FOOT, b, SIGN_FOOT)) {
+            uint64_t secSize = get64(b);
+            if (secSize >= SIGN_FIXED && secSize <= end - HEADER_SIZE && srcAt(s, end - secSize, b, SIGN_HEAD) &&
+                memcmp(b, SIGN_MAGIC, 8) == 0) {
+                uint32_t ver = get32(b + 8);
+                uint32_t kind = get32(b + 12);
+                const uint8_t* pk = b + 16;
+                const uint8_t* digest = b + 48;
+                uint64_t n = get64(b + 80);
+                int digestOk = (L->h.flags & STATE_FLAG_PORTABLE) ? !isZero32(digest) : isZero32(digest);
+                int nOk = (L->h.flags & STATE_FLAG_PORTABLE) || n == 0;
+                if (ver == SIGN_VERSION && n == secSize - SIGN_FIXED && n <= STATE_SIGN_SCHEMA_MAX && digestOk && nOk &&
+                    stateEd25519PublicKeyValid(pk)) {
+                    L->hasSign = 1;
+                    L->signAt = end - secSize;
+                    L->signKind = kind < STATE_DEVICE_COUNT ? kind : STATE_DEVICE_OTHER;
+                    memcpy(L->signPk, pk, STATE_PK_SIZE);
+                    memcpy(L->schemaDigest, digest, STATE_MAC_SIZE);
+                    L->signSchemaAt = L->signAt + SIGN_HEAD;
+                    L->signSchemaLen = n;
+                    L->signSigAt = L->signAt + SIGN_HEAD + n;
+                    end -= secSize;
+                } else {
+                    L->signMalformed = 1;
+                }
+            }
+        }
+        if ((L->h.flags & STATE_FLAG_EXACT) && end - HEADER_SIZE >= EXACT_HEAD + HEADER_SIZE + EXACT_FOOT &&
+            srcAt(s, end - EXACT_FOOT, b, EXACT_FOOT)) {
+            uint64_t n = get64(b);
+            uint8_t eh[HEADER_SIZE];
+            uint32_t tp2;
+            uint64_t bp2;
+            if (n >= EXACT_HEAD + HEADER_SIZE + EXACT_FOOT && n <= end - HEADER_SIZE &&
+                srcAt(s, end - n, b, EXACT_HEAD) && memcmp(b, EXACT_MAGIC, 8) == 0 && get32(b + 8) == EXACT_VERSION &&
+                get32(b + 12) == 0 && get64(b + 16) == n - EXACT_HEAD - EXACT_FOOT &&
+                srcAt(s, end - n + EXACT_HEAD, eh, HEADER_SIZE) && headerUnpack(eh, &L->exactH, &tp2, &bp2)) {
+                uint64_t inner = n - EXACT_HEAD - HEADER_SIZE - EXACT_FOOT;
+                if ((uint64_t)tp2 <= inner && bp2 == inner - (uint64_t)tp2) {
+                    L->exact = 1;
+                    L->exactBodyAt = end - n + EXACT_HEAD + HEADER_SIZE + (uint64_t)tp2;
+                    L->exactBp = bp2;
+                    end -= n;
+                }
             }
         }
     }
+    if ((L->h.flags & STATE_FLAG_SIGNED) && !L->hasSign) {
+        L->signMalformed = 1; /* T-09: never silently downgrade a signed file to unsigned */
+    }
     L->thumbOwn = (uint32_t)(end - HEADER_SIZE);
     return 1;
+}
+
+/* Whether the bytes of a state file read whole carry a valid XGSIGN v1 Ed25519 signature. */
+static int signValid(const uint8_t* p, uint64_t n, const Layout* L) {
+    if (!L->hasSign || L->signMalformed || L->signSigAt + STATE_SIG_SIZE > n) {
+        return 0;
+    }
+    static const uint8_t zero64[STATE_SIG_SIZE];
+    uint8_t fileDigest[STATE_MAC_SIZE], msg[28 + STATE_MAC_SIZE];
+    if (L->macAt != 0 && L->macAt + MAC_SECTION <= n && L->signSigAt + STATE_SIG_SIZE <= L->macAt + MAC_TAG_AT) {
+        uint64_t sigEnd = L->signSigAt + STATE_SIG_SIZE;
+        uint64_t macTag = L->macAt + MAC_TAG_AT;
+        uint64_t macEnd = macTag + STATE_MAC_SIZE;
+        const uint8_t* parts[] = {p, zero64, p + sigEnd, zero64, p + macEnd};
+        size_t sizes[] = {(size_t)L->signSigAt, STATE_SIG_SIZE, (size_t)(macTag - sigEnd), STATE_MAC_SIZE,
+                          (size_t)(n - macEnd)};
+        digestParts(parts, sizes, 5, fileDigest);
+    } else {
+        uint64_t sigEnd = L->signSigAt + STATE_SIG_SIZE;
+        const uint8_t* parts[] = {p, zero64, p + sigEnd};
+        size_t sizes[] = {(size_t)L->signSigAt, STATE_SIG_SIZE, (size_t)(n - sigEnd)};
+        digestParts(parts, sizes, 3, fileDigest);
+    }
+    signMessageFromDigest(fileDigest, msg);
+    return stateEd25519Verify(p + L->signSigAt, L->signPk, msg, sizeof msg);
 }
 
 /* Whether the bytes of a state file read whole carry this installation's MAC. */
@@ -1402,16 +1948,31 @@ static FILE* openLayout(const char* path, Layout* L, char* why, size_t whySize) 
 int stateFileReadHeader(const char* path, StateHeader* h, uint8_t** thumb) {
     Layout L;
     char why[100];
+    if (thumb != NULL) {
+        *thumb = NULL;
+    }
     FILE* f = openLayout(path, &L, why, sizeof why);
     if (f == NULL) {
         return 0;
     }
     *h = L.h;
-    if (thumb != NULL) {
+    if (thumb != NULL && !L.signMalformed) {
+        if (L.hasSign || h->thumbW > STATE_THUMB_W || h->thumbH > STATE_THUMB_H) {
+            /* Signed files must verify XGSIGN before unpacking any thumbnail; oversized thumbnails
+             * (> 160x120) are allowed up to 320x240 only when authenticated by this installation's XGMAC.
+             * Update *h from the same StateFileImage so thumb dimensions always match *thumb. */
+            fclose(f);
+            StateFileImage img;
+            if (!stateFileImageRead(path, &img, why, sizeof why)) {
+                return 0;
+            }
+            *h = img.header;
+            stateFileImageThumb(&img, thumb);
+            stateFileImageFree(&img);
+            return 1;
+        }
         Src s = {f, NULL, 0};
-        size_t raw = h->thumbW <= STATE_THUMB_MAX_W && h->thumbH <= STATE_THUMB_MAX_H
-                         ? (size_t)h->thumbW * h->thumbH * 3
-                         : 0;
+        size_t raw = h->thumbW > 0 && h->thumbH > 0 ? (size_t)h->thumbW * h->thumbH * 3 : 0;
         /* (as readBody: the header's sizes are the file's word) */
         int there = raw > 0 && HEADER_SIZE + (uint64_t)L.thumbOwn <= srcSize(&s) &&
                     L.thumbOwn <= statePackBound(raw) && raw / STATE_PACK_RATIO <= L.thumbOwn;
@@ -1646,10 +2207,50 @@ struct StateFileImageParts {
     Layout L;
 };
 
-int stateFileImageRead(const char* path, StateFileImage* f, char* why, size_t whySize) {
+static int imageFromOwnedBytes(uint8_t* bytes, size_t size, StateFileImage* f, char* why, size_t whySize) {
+    f->parts = calloc(1, sizeof(*f->parts));
+    Src s = {NULL, bytes, (uint64_t)size};
+    if (f->parts == NULL || !layoutRead(&s, &f->parts->L)) {
+        snprintf(why, whySize, "%s", f->parts == NULL ? "out of memory" : "it is no save state of this format");
+        free(bytes);
+        free(f->parts);
+        f->parts = NULL;
+        return 0;
+    }
+    const Layout* L = &f->parts->L;
+    f->bytes = bytes;
+    f->size = size;
+    f->header = L->h;
+    f->hasExact = L->exact;
+    if (f->hasExact) {
+        f->exact = L->exactH;
+    }
+    f->hasMac = L->macAt != 0;
+    f->trusted = macValid(bytes, (uint64_t)size, L);
+    f->signMalformed = L->signMalformed;
+    stateDigest(bytes, size, f->rawDigest);
+    if (L->signMalformed) {
+        f->signStatus = STATE_SIGN_INVALID;
+    } else if (L->hasSign) {
+        if (signValid(bytes, (uint64_t)size, L)) {
+            f->signStatus = STATE_SIGN_VALID;
+            f->signKind = L->signKind;
+            memcpy(f->signPk, L->signPk, STATE_PK_SIZE);
+            memcpy(f->schemaDigest, L->schemaDigest, STATE_MAC_SIZE);
+            f->signSchemaLen = (size_t)L->signSchemaLen;
+        } else {
+            f->signStatus = STATE_SIGN_INVALID;
+        }
+    } else {
+        f->signStatus = STATE_SIGN_NONE;
+    }
+    return 1;
+}
+
+static int imageReadPath(const char* path, int allowSymlink, StateFileImage* f, char* why, size_t whySize) {
     memset(f, 0, sizeof(*f));
     int openError = 0;
-    FILE* in = openRegularRead(path, &openError);
+    FILE* in = openRegularReadEx(path, allowSymlink, &openError);
     if (in == NULL) {
         snprintf(why, whySize, "%s",
                  openError == ENOENT ? "there is no such file" : "the file cannot be read");
@@ -1689,30 +2290,179 @@ int stateFileImageRead(const char* path, StateFileImage* f, char* why, size_t wh
     size_t rem = (size_t)size - HEADER_SIZE;
     int ok = bytes != NULL && (memcpy(bytes, head, HEADER_SIZE), rem == 0 || fread(bytes + HEADER_SIZE, 1, rem, in) == rem);
     fclose(in);
-    f->parts = ok ? calloc(1, sizeof(*f->parts)) : NULL;
-    Src s = {NULL, bytes, ok ? (uint64_t)size : 0};
-    if (f->parts == NULL || !layoutRead(&s, &f->parts->L)) {
-        const char* what = "it is no save state of this format";
-        if (bytes != NULL && !ok) {
-            what = "the file cannot be read";
-        } else if (bytes == NULL || (ok && f->parts == NULL)) {
-            what = "out of memory";
-        }
-        snprintf(why, whySize, "%s", what);
+    if (!ok) {
+        snprintf(why, whySize, "%s", bytes == NULL ? "out of memory" : "the file cannot be read");
         free(bytes);
-        free(f->parts);
-        f->parts = NULL;
         return 0;
     }
-    f->bytes = bytes;
-    f->size = (size_t)size;
-    f->header = f->parts->L.h;
-    f->hasExact = f->parts->L.exact;
-    if (f->hasExact) {
-        f->exact = f->parts->L.exactH;
+    return imageFromOwnedBytes(bytes, (size_t)size, f, why, whySize);
+}
+
+int stateFileImageRead(const char* path, StateFileImage* f, char* why, size_t whySize) {
+    return imageReadPath(path, 0, f, why, whySize);
+}
+
+int stateFileImageReadFollow(const char* path, StateFileImage* f, char* why, size_t whySize) {
+    return imageReadPath(path, 1, f, why, whySize);
+}
+
+int stateFileImageReadMemory(const uint8_t* data, size_t size, StateFileImage* f, char* why, size_t whySize) {
+    memset(f, 0, sizeof(*f));
+    if (size > STATE_FILE_MAX) {
+        snprintf(why, whySize, "the file is too large");
+        return 0;
     }
-    f->trusted = macValid(bytes, (uint64_t)size, &f->parts->L);
+    if (size < HEADER_SIZE) {
+        snprintf(why, whySize, "it is no save state of this format");
+        return 0;
+    }
+    StateHeader h0;
+    uint32_t tp0;
+    uint64_t bp0;
+    if (!headerUnpack(data, &h0, &tp0, &bp0)) {
+        snprintf(why, whySize, "it is no save state of this format");
+        return 0;
+    }
+    uint8_t* bytes = malloc(size);
+    if (bytes == NULL) {
+        snprintf(why, whySize, "out of memory");
+        return 0;
+    }
+    memcpy(bytes, data, size);
+    return imageFromOwnedBytes(bytes, size, f, why, whySize);
+}
+
+int stateFileImageBoundsOk(const StateFileImage* f) {
+    if (f == NULL || f->parts == NULL) {
+        return 0;
+    }
+    const Layout* L = &f->parts->L;
+    if ((uint64_t)f->size < HEADER_SIZE || (uint64_t)L->tp > (uint64_t)f->size - HEADER_SIZE) {
+        return 0;
+    }
+    uint64_t bodyAt = HEADER_SIZE + (uint64_t)L->tp;
+    if (L->bp > (uint64_t)f->size - bodyAt) {
+        return 0;
+    }
+    if ((L->h.flags & STATE_FLAG_PORTABLE) && (uint64_t)f->size - (bodyAt + L->bp) < TRAILER_HEAD + 24u) {
+        return 0;
+    }
     return 1;
+}
+
+int stateFileImageThumb(const StateFileImage* f, uint8_t** thumb) {
+    *thumb = NULL;
+    if (f == NULL || f->parts == NULL || f->signMalformed || f->signStatus == STATE_SIGN_INVALID) {
+        return 0;
+    }
+    const Layout* L = &f->parts->L;
+    uint32_t maxW = f->trusted ? STATE_THUMB_MAX_W : STATE_THUMB_W;
+    uint32_t maxH = f->trusted ? STATE_THUMB_MAX_H : STATE_THUMB_H;
+    if (L->h.thumbW == 0 || L->h.thumbH == 0 || L->h.thumbW > maxW || L->h.thumbH > maxH) {
+        return 0;
+    }
+    size_t raw = (size_t)L->h.thumbW * L->h.thumbH * 3;
+    if (HEADER_SIZE + (uint64_t)L->thumbOwn > f->size || L->thumbOwn > statePackBound(raw) ||
+        raw / STATE_PACK_RATIO > L->thumbOwn) {
+        return 0;
+    }
+    uint8_t* out = malloc(raw);
+    if (out == NULL) {
+        return 0;
+    }
+    if (!stateUnpack(f->bytes + HEADER_SIZE, L->thumbOwn, out, raw)) {
+        free(out);
+        return 0;
+    }
+    *thumb = out;
+    return 1;
+}
+
+#define SCHEMA_MAGIC "XGSCHEMA"
+
+int stateFileImageEmbeddedSchema(const StateFileImage* f, uint8_t** json, size_t* n, const uint8_t** packedOut,
+                                 size_t* packedLenOut, char* why, size_t whySize) {
+    *json = NULL;
+    *n = 0;
+    if (packedOut != NULL) *packedOut = NULL;
+    if (packedLenOut != NULL) *packedLenOut = 0;
+    if (f == NULL || f->parts == NULL || f->signStatus != STATE_SIGN_VALID || f->signSchemaLen == 0) {
+        snprintf(why, whySize, "it has no embedded schema");
+        return 0;
+    }
+    const Layout* L = &f->parts->L;
+    if (L->signSchemaAt > f->size || L->signSchemaLen > f->size - L->signSchemaAt || L->signSchemaLen < 16) {
+        snprintf(why, whySize, "its embedded schema is damaged");
+        return 0;
+    }
+    const uint8_t* blob = f->bytes + L->signSchemaAt;
+    size_t blobLen = (size_t)L->signSchemaLen;
+    if (memcmp(blob, SCHEMA_MAGIC, 8) != 0) {
+        snprintf(why, whySize, "its embedded schema is damaged");
+        return 0;
+    }
+    uint64_t raw = get64(blob + 8);
+    if (raw > STATE_SCHEMA_MOST || raw / STATE_PACK_RATIO > (uint64_t)(blobLen - 16)) {
+        snprintf(why, whySize, "its embedded schema is damaged");
+        return 0;
+    }
+    uint8_t* text = malloc((size_t)raw + 1);
+    if (text == NULL) {
+        snprintf(why, whySize, "out of memory");
+        return 0;
+    }
+    if (!stateUnpack(blob + 16, blobLen - 16, text, (size_t)raw)) {
+        free(text);
+        snprintf(why, whySize, "its embedded schema is damaged");
+        return 0;
+    }
+    text[raw] = '\0';
+    uint8_t got[STATE_MAC_SIZE];
+    stateDigest(text, (size_t)raw, got);
+    if (crypto_verify32(got, f->schemaDigest) != 0) {
+        free(text);
+        snprintf(why, whySize, "its embedded schema does not match its signature");
+        return 0;
+    }
+    *json = text;
+    *n = (size_t)raw;
+    if (packedOut != NULL) *packedOut = blob;
+    if (packedLenOut != NULL) *packedLenOut = blobLen;
+    return 1;
+}
+
+static int allZero(const uint8_t* p, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        if (p[i] != 0) return 0;
+    }
+    return 1;
+}
+
+int stateFileIsCleanShared(const StateFileImage* f) {
+    if (f == NULL || f->signStatus != STATE_SIGN_VALID || f->signSchemaLen == 0 || f->hasExact || f->hasMac ||
+        !(f->header.flags & STATE_FLAG_PORTABLE)) {
+        return 0;
+    }
+    StateHeader h;
+    uint8_t* body = NULL;
+    char why[128];
+    if (!stateFileImageStored(f, &h, &body, why, sizeof why)) {
+        return 0;
+    }
+    StateChunkIter it;
+    stateChunkBegin(&it, body, (size_t)h.bodySize);
+    StateChunk c;
+    int clean = 1;
+    while (stateChunkNext(&it, &c)) {
+        if (tagIs(&c, "mem.stack")) {
+            if (c.size != 0) clean = 0;
+        } else if (tagIs(&c, "mem.stack.sp") || tagIs(&c, "mem.stack.low") || tagIs(&c, "mem.guard")) {
+            if (!allZero(c.data, c.size)) clean = 0;
+        }
+    }
+    if (it.pos != it.size) clean = 0;
+    free(body);
+    return clean;
 }
 
 int stateFileImageBody(const StateFileImage* f, int exact, StateHeader* h, uint8_t** body, char* why,
@@ -1828,8 +2578,6 @@ int stateSlotPath(int slot, char* out, size_t size) {
 
 /* ---- the schemas of portable slots ------------------------------------------------ */
 
-#define SCHEMA_MAGIC "XGSCHEMA"
-
 /* A filed schema's MAC, beside it (<hash>.xgschema.mac, so that older builds read the schema file
  * as it always was): "XGSMAC\0\0", u32 version (1), u32 0, the tag over the schema file's bytes. */
 #define SCHEMA_MAC_MAGIC "XGSMAC\0"
@@ -1871,7 +2619,7 @@ static int schemaMacValid(const char* path, const uint8_t* bytes, size_t n) {
     if (f != NULL) {
         fclose(f);
     }
-    if (!ok || memcmp(in, SCHEMA_MAC_MAGIC, 8) != 0 || get32(in + 8) != MAC_VERSION) {
+    if (!ok || memcmp(in, SCHEMA_MAC_MAGIC, 8) != 0 || get32(in + 8) != MAC_VERSION || get32(in + 12) != 0) {
         return 0;
     }
     const uint8_t* parts[] = {bytes};
@@ -1887,6 +2635,72 @@ int stateSchemaFilePath(uint64_t hash, char* out, size_t size) {
         return 0;
     }
     return pathWhole(snprintf(out, size, "%s/schemas/%016llx.xgschema", dir, (unsigned long long)hash), size);
+}
+
+int stateSchemaFilePathDigest(const uint8_t digest[STATE_MAC_SIZE], char* out, size_t size) {
+    const char* dir = stateDir();
+    if (dir == NULL) {
+        return 0;
+    }
+    char hex[2 * STATE_MAC_SIZE + 1];
+    for (int i = 0; i < STATE_MAC_SIZE; i++) {
+        snprintf(hex + 2 * i, 3, "%02x", digest[i]);
+    }
+    return pathWhole(snprintf(out, size, "%s/schemas/%s.xgschema", dir, hex), size);
+}
+
+int stateSchemaPack(const uint8_t* json, size_t n, uint8_t** out, size_t* outLen) {
+    *out = NULL;
+    *outLen = 0;
+    uint8_t* packed = malloc(16 + statePackBound(n));
+    if (packed == NULL) {
+        return 0;
+    }
+    memcpy(packed, SCHEMA_MAGIC, 8);
+    put64(packed + 8, n);
+    size_t size = 16 + statePack(json, n, packed + 16);
+    *out = packed;
+    *outLen = size;
+    return 1;
+}
+
+int stateSchemaFileWriteForeign(const char* path, const uint8_t* packed, size_t packedLen, char* why, size_t whySize) {
+    if (SDL_GetPathInfo(path, NULL)) {
+        return 1; /* never overwrite an existing file */
+    }
+    char dir[1100], tmp[sizeof dir + sizeof ".tmp" - 1];
+    if (!pathWhole(snprintf(tmp, sizeof tmp, "%s.tmp", path), sizeof tmp)) {
+        snprintf(why, whySize, "the schema's path is too long");
+        return 0;
+    }
+    snprintf(dir, sizeof dir, "%s", path);
+    char* slash = strrchr(dir, '/');
+    if (slash != NULL) {
+        *slash = 0;
+        SDL_CreateDirectory(dir);
+    }
+    FILE* f = openTempWrite(tmp);
+    int ok = f != NULL && fwrite(packed, 1, packedLen, f) == packedLen;
+    if (f != NULL && !flushClose(f)) {
+        ok = 0;
+    }
+    if (!ok) {
+        snprintf(why, whySize, "cannot write %s", tmp);
+    } else if (SDL_GetPathInfo(path, NULL)) {
+        /* Raced with another writer: keep the existing file. */
+        SDL_RemovePath(tmp);
+        return 1;
+    } else if (!SDL_RenamePath(tmp, path)) {
+        snprintf(why, whySize, "cannot replace %s: %s", path, SDL_GetError());
+        ok = 0;
+    }
+    if (!ok) {
+        SDL_RemovePath(tmp);
+    } else {
+        stateFileSyncFolder(path);
+    }
+    /* Never write a .mac for a foreign schema! */
+    return ok;
 }
 
 int stateSchemaFileWrite(const char* path, const uint8_t* json, size_t n, char* why, size_t whySize) {
@@ -1975,4 +2789,453 @@ int stateSchemaFileReadTrusted(const char* path, uint8_t** json, size_t* n, int*
     *json = text;
     *n = (size_t)raw;
     return 1;
+}
+
+/* ---- accepted devices store (<settings-dir>/devices, xg-htn.60.20.4) ------------------ */
+
+static int hexValLower(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+static int hexDecode32(const char* s, uint8_t out[32]) {
+    for (int i = 0; i < 32; i++) {
+        int hi = hexValLower(s[2 * i]);
+        int lo = hexValLower(s[2 * i + 1]);
+        if (hi < 0 || lo < 0) return 0;
+        out[i] = (uint8_t)((hi << 4) | lo);
+    }
+    return 1;
+}
+
+static void hexEncode32(const uint8_t in[32], char out[65]) {
+    for (int i = 0; i < 32; i++) {
+        snprintf(out + 2 * i, 3, "%02x", in[i]);
+    }
+}
+
+static int validIsoDate(const char* s, size_t n) {
+    if (n != 10 || s[4] != '-' || s[7] != '-') return 0;
+    for (size_t i = 0; i < 10; i++) {
+        if (i == 4 || i == 7) continue;
+        if (s[i] < '0' || s[i] > '9') return 0;
+    }
+    int m = (s[5] - '0') * 10 + (s[6] - '0');
+    int d = (s[8] - '0') * 10 + (s[9] - '0');
+    return m >= 1 && m <= 12 && d >= 1 && d <= 31;
+}
+
+static void utcDateToday(char out[12]) {
+    time_t now = time(NULL);
+    struct tm tmv;
+#ifdef _WIN32
+    int ok = gmtime_s(&tmv, &now) == 0;
+#else
+    int ok = gmtime_r(&now, &tmv) != NULL;
+#endif
+    if (!ok || strftime(out, 12, "%Y-%m-%d", &tmv) != 10) {
+        snprintf(out, 12, "1970-01-01");
+    }
+}
+
+static int parseDevicesBuffer(const uint8_t* data, size_t size, StateDeviceEntry* out, int max, int* countOut) {
+    static const char hdr[] = "XGDEVICES 1\n";
+    const size_t hdrLen = sizeof hdr - 1;
+    if (size < hdrLen + 69 || memcmp(data, hdr, hdrLen) != 0 || data[size - 1] != '\n') {
+        return 0;
+    }
+    /* No embedded NULs anywhere in the text file. */
+    if (memchr(data, 0, size) != NULL) {
+        return 0;
+    }
+    /* Last line must be "MAC <64-lowercase-hex>\n" (exactly 69 bytes). */
+    size_t macLineAt = size - 69;
+    if (macLineAt < hdrLen || memcmp(data + macLineAt, "MAC ", 4) != 0) {
+        return 0;
+    }
+    uint8_t fileTag[STATE_MAC_SIZE], wantTag[STATE_MAC_SIZE];
+    if (!hexDecode32((const char*)(data + macLineAt + 4), fileTag)) {
+        return 0;
+    }
+    if (stateKey() == NULL || !mac.persistent || !mac.signAllowed) {
+        return 0;
+    }
+    const uint8_t* parts[] = {data};
+    size_t sizes[] = {macLineAt};
+    macOf(mac.key, MAC_DEVICES, parts, sizes, 1, wantTag);
+    if (crypto_verify32(wantTag, fileTag) != 0) {
+        return 0;
+    }
+
+    StateDeviceEntry parsed[STATE_DEVICES_MAX];
+    int count = 0;
+    size_t pos = hdrLen;
+    while (pos < macLineAt) {
+        const uint8_t* nl = memchr(data + pos, '\n', macLineAt - pos);
+        if (nl == NULL) return 0;
+        size_t lineLen = (size_t)(nl - (data + pos));
+        const char* line = (const char*)(data + pos);
+        pos = (size_t)(nl - data) + 1;
+        if (count >= STATE_DEVICES_MAX) return 0;
+        /* Format: <64-hex-pk>\t<kind-0..7>\t<ver-or-->\t<YYYY-MM-DD> */
+        if (lineLen < 64 + 1 + 1 + 1 + 1 + 1 + 10 || line[64] != '\t' || line[66] != '\t') {
+            return 0;
+        }
+        StateDeviceEntry e;
+        memset(&e, 0, sizeof e);
+        if (!hexDecode32(line, e.pk) || !stateEd25519PublicKeyValid(e.pk)) {
+            return 0;
+        }
+        /* Reject duplicate public keys. */
+        for (int i = 0; i < count; i++) {
+            if (crypto_verify32(parsed[i].pk, e.pk) == 0) return 0;
+        }
+        if (line[65] < '0' || line[65] >= '0' + STATE_DEVICE_COUNT) {
+            return 0;
+        }
+        e.kind = (uint32_t)(line[65] - '0');
+        const char* verStart = line + 67;
+        const char* tab3 = memchr(verStart, '\t', (size_t)((line + lineLen) - verStart));
+        if (tab3 == NULL) return 0;
+        size_t verLen = (size_t)(tab3 - verStart);
+        if (verLen == 0 || verLen >= sizeof e.version) return 0;
+        if (verLen == 1 && verStart[0] == '-') {
+            e.version[0] = '\0';
+        } else {
+            memcpy(e.version, verStart, verLen);
+            e.version[verLen] = '\0';
+            if (!releaseVersionValid(e.version)) return 0;
+        }
+        const char* dateStart = tab3 + 1;
+        size_t dateLen = (size_t)((line + lineLen) - dateStart);
+        if (!validIsoDate(dateStart, dateLen)) return 0;
+        memcpy(e.acceptedAt, dateStart, 10);
+        e.acceptedAt[10] = '\0';
+        parsed[count++] = e;
+    }
+    int copy = count < max ? count : max;
+    if (copy < 0) copy = 0;
+    if (out != NULL && copy > 0) {
+        memcpy(out, parsed, (size_t)copy * sizeof(*out));
+    }
+    if (countOut != NULL) {
+        *countOut = out != NULL ? copy : count;
+    }
+    return 1;
+}
+
+static SDL_InitState devicesLockInit;
+static SDL_Mutex* devicesMutex;
+
+static SDL_Mutex* devicesLockGet(void) {
+    if (SDL_ShouldInit(&devicesLockInit)) {
+        devicesMutex = SDL_CreateMutex();
+        SDL_SetInitialized(&devicesLockInit, true);
+    }
+    return devicesMutex;
+}
+
+static int devicesLoadLocked(StateDeviceEntry* out, int max, int* countOut, int* corruptOut) {
+    if (countOut != NULL) *countOut = 0;
+    if (corruptOut != NULL) *corruptOut = 0;
+    char path[1100];
+    if (!privateFilePath(DEVICES_FILE, path, sizeof path)) {
+        return 1; /* no persistent trust store path (e.g. XG_SETTINGS=none without XG_STATE_KEY) */
+    }
+    int openError = 0;
+    FILE* f = openRegularRead(path, &openError);
+    if (f == NULL) {
+        if (openError == ENOENT) {
+            return 1; /* absent is normal: empty list */
+        }
+        fprintf(stderr, "state: accepted devices file (%s) cannot be opened: treating list as empty\n", path);
+        if (corruptOut != NULL) *corruptOut = 1;
+        return 0;
+    }
+    long size = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+    uint8_t* data = (size > 0 && (uint64_t)size <= STATE_DEVICES_FILE_MAX) ? malloc((size_t)size) : NULL;
+    int readOk = data != NULL && fseek(f, 0, SEEK_SET) == 0 && fread(data, 1, (size_t)size, f) == (size_t)size;
+    fclose(f);
+    int ok = readOk && parseDevicesBuffer(data, (size_t)size, out, max, countOut);
+    free(data);
+    if (!ok) {
+        fprintf(stderr, "state: accepted devices file (%s) failed verification: treating list as empty\n", path);
+        if (countOut != NULL) *countOut = 0;
+        if (corruptOut != NULL) *corruptOut = 1;
+        return 0;
+    }
+    return 1;
+}
+
+int stateDevicesLoad(StateDeviceEntry* out, int max, int* countOut, int* corruptOut) {
+    SDL_Mutex* mu = devicesLockGet();
+    if (mu != NULL) SDL_LockMutex(mu);
+    int ok = devicesLoadLocked(out, max, countOut, corruptOut);
+    if (mu != NULL) SDL_UnlockMutex(mu);
+    return ok;
+}
+
+static int devicesWrite(const StateDeviceEntry* list, int count) {
+    char path[1100], tmp[1100 + sizeof ".tmp" - 1];
+    if (count < 0 || count > STATE_DEVICES_MAX || stateKey() == NULL || !mac.persistent || !mac.signAllowed) {
+        return 0;
+    }
+    if (!privateFilePath(DEVICES_FILE, path, sizeof path) ||
+        !pathWhole(snprintf(tmp, sizeof tmp, "%s.tmp", path), sizeof tmp)) {
+        return 0;
+    }
+    char* buf = malloc(STATE_DEVICES_FILE_MAX + 1);
+    if (buf == NULL) return 0;
+    size_t at = (size_t)snprintf(buf, STATE_DEVICES_FILE_MAX, "XGDEVICES 1\n");
+    for (int i = 0; i < count; i++) {
+        char pkHex[65];
+        hexEncode32(list[i].pk, pkHex);
+        uint32_t k = list[i].kind < STATE_DEVICE_COUNT ? list[i].kind : STATE_DEVICE_OTHER;
+        const char* ver = list[i].version[0] != '\0' && releaseVersionValid(list[i].version) ? list[i].version : "-";
+        const char* date = validIsoDate(list[i].acceptedAt, strlen(list[i].acceptedAt)) ? list[i].acceptedAt : "1970-01-01";
+        int wrote = snprintf(buf + at, STATE_DEVICES_FILE_MAX - at, "%s\t%u\t%s\t%s\n", pkHex, (unsigned)k, ver, date);
+        if (wrote < 0 || at + (size_t)wrote + 69 > STATE_DEVICES_FILE_MAX) {
+            free(buf);
+            return 0;
+        }
+        at += (size_t)wrote;
+    }
+    uint8_t tag[STATE_MAC_SIZE];
+    const uint8_t* parts[] = {(const uint8_t*)buf};
+    size_t sizes[] = {at};
+    macOf(mac.key, MAC_DEVICES, parts, sizes, 1, tag);
+    char tagHex[65];
+    hexEncode32(tag, tagHex);
+    int tail = snprintf(buf + at, STATE_DEVICES_FILE_MAX - at + 1, "MAC %s\n", tagHex);
+    if (tail != 69 || at + 69 > STATE_DEVICES_FILE_MAX) {
+        free(buf);
+        return 0;
+    }
+    at += 69;
+
+    FILE* f = openTempWrite(tmp);
+    int ok = f != NULL && fwrite(buf, 1, at, f) == at;
+    if (f != NULL && !flushClose(f)) ok = 0;
+    if (ok && !SDL_RenamePath(tmp, path)) ok = 0;
+    if (!ok) SDL_RemovePath(tmp);
+    else stateFileSyncFolder(path);
+    free(buf);
+    return ok;
+}
+
+int stateDevicesHas(const uint8_t pk[STATE_PK_SIZE]) {
+    if (!stateEd25519PublicKeyValid(pk)) return 0;
+    SDL_Mutex* mu = devicesLockGet();
+    if (mu != NULL) SDL_LockMutex(mu);
+    StateDeviceEntry list[STATE_DEVICES_MAX];
+    int count = 0, corrupt = 0;
+    int found = 0;
+    if (devicesLoadLocked(list, STATE_DEVICES_MAX, &count, &corrupt) && !corrupt) {
+        for (int i = 0; i < count; i++) {
+            if (crypto_verify32(list[i].pk, pk) == 0) {
+                found = 1;
+                break;
+            }
+        }
+    }
+    if (mu != NULL) SDL_UnlockMutex(mu);
+    return found;
+}
+
+int stateDevicesAdd(const uint8_t pk[STATE_PK_SIZE], uint32_t kind, const char* version) {
+    if (!stateEd25519PublicKeyValid(pk)) return 0;
+    SDL_Mutex* mu = devicesLockGet();
+    if (mu != NULL) SDL_LockMutex(mu);
+    StateDeviceEntry list[STATE_DEVICES_MAX];
+    int count = 0, corrupt = 0;
+    if (!devicesLoadLocked(list, STATE_DEVICES_MAX, &count, &corrupt)) {
+        count = 0; /* corrupt store resets cleanly on explicit new user acceptance */
+    }
+    StateDeviceEntry entry;
+    memset(&entry, 0, sizeof entry);
+    memcpy(entry.pk, pk, STATE_PK_SIZE);
+    entry.kind = kind < STATE_DEVICE_COUNT ? kind : STATE_DEVICE_OTHER;
+    if (version != NULL && version[0] != '\0' && strlen(version) < sizeof entry.version && releaseVersionValid(version)) {
+        snprintf(entry.version, sizeof entry.version, "%s", version);
+    }
+    utcDateToday(entry.acceptedAt);
+    int ok = 0;
+    int updated = 0;
+    for (int i = 0; i < count; i++) {
+        if (crypto_verify32(list[i].pk, pk) == 0) {
+            list[i] = entry;
+            ok = devicesWrite(list, count);
+            updated = 1;
+            break;
+        }
+    }
+    if (!updated && count < STATE_DEVICES_MAX) {
+        list[count++] = entry;
+        ok = devicesWrite(list, count);
+    }
+    if (mu != NULL) SDL_UnlockMutex(mu);
+    return ok;
+}
+
+int stateDevicesRemove(const uint8_t pk[STATE_PK_SIZE]) {
+    SDL_Mutex* mu = devicesLockGet();
+    if (mu != NULL) SDL_LockMutex(mu);
+    StateDeviceEntry list[STATE_DEVICES_MAX];
+    int count = 0, corrupt = 0;
+    int ok = 0;
+    if (devicesLoadLocked(list, STATE_DEVICES_MAX, &count, &corrupt) && !corrupt) {
+        int found = 0;
+        for (int i = 0; i < count; i++) {
+            if (crypto_verify32(list[i].pk, pk) == 0) {
+                for (int j = i + 1; j < count; j++) list[j - 1] = list[j];
+                count--;
+                found = 1;
+                break;
+            }
+        }
+        if (found) {
+            ok = devicesWrite(list, count);
+        }
+    }
+    if (mu != NULL) SDL_UnlockMutex(mu);
+    return ok;
+}
+
+/* ---- engine-restart handoff (<settings-dir>/pending-load.bin, xg-htn.60.20.5) --------- */
+
+#define PENDING_MAGIC "XGPEND\0"
+#define PENDING_VERSION 1u
+#define PENDING_HEAD 68u
+#define PENDING_TTL_SEC 60
+
+int statePendingWrite(uint32_t targetEngine, uint32_t slot, const char* path,
+                      const uint8_t fileDigest[STATE_MAC_SIZE], char* why, size_t whySize) {
+    if (targetEngine > 1 || slot > 10 || path == NULL || fileDigest == NULL) {
+        snprintf(why, whySize, "invalid pending load request");
+        return 0;
+    }
+    size_t pathLen = strlen(path);
+    if (pathLen == 0 || pathLen >= 1100) {
+        snprintf(why, whySize, "the save path is too long");
+        return 0;
+    }
+    if (stateKey() == NULL || !mac.persistent || !mac.signAllowed) {
+        snprintf(why, whySize, "this installation has no device key");
+        return 0;
+    }
+    char pendingPath[1100], tmp[1100 + sizeof ".tmp" - 1];
+    if (!privateFilePath(PENDING_FILE, pendingPath, sizeof pendingPath) ||
+        !pathWhole(snprintf(tmp, sizeof tmp, "%s.tmp", pendingPath), sizeof tmp)) {
+        snprintf(why, whySize, "the pending load path is too long");
+        return 0;
+    }
+    size_t total = PENDING_HEAD + pathLen + STATE_MAC_SIZE;
+    if (total > STATE_PENDING_FILE_MAX) {
+        snprintf(why, whySize, "the pending load path is too long");
+        return 0;
+    }
+    uint8_t buf[STATE_PENDING_FILE_MAX];
+    memset(buf, 0, total);
+    memcpy(buf, PENDING_MAGIC, 8);
+    put32(buf + 8, PENDING_VERSION);
+    put32(buf + 12, targetEngine);
+    put32(buf + 16, slot);
+#ifdef _WIN32
+    put32(buf + 20, (uint32_t)GetCurrentProcessId());
+#else
+    put32(buf + 20, (uint32_t)getpid());
+#endif
+    put64(buf + 24, (uint64_t)(int64_t)time(NULL));
+    memcpy(buf + 32, fileDigest, STATE_MAC_SIZE);
+    put32(buf + 64, (uint32_t)pathLen);
+    memcpy(buf + PENDING_HEAD, path, pathLen);
+    const uint8_t* parts[] = {buf};
+    size_t sizes[] = {PENDING_HEAD + pathLen};
+    macOf(mac.key, MAC_PENDING, parts, sizes, 1, buf + PENDING_HEAD + pathLen);
+
+    FILE* f = openTempWrite(tmp);
+    int ok = f != NULL && fwrite(buf, 1, total, f) == total;
+    if (f != NULL && !flushClose(f)) ok = 0;
+    if (!ok) {
+        snprintf(why, whySize, "cannot write %s", tmp);
+    } else if (!SDL_RenamePath(tmp, pendingPath)) {
+        snprintf(why, whySize, "cannot replace %s: %s", pendingPath, SDL_GetError());
+        ok = 0;
+    } else {
+        stateFileSyncFolder(pendingPath);
+    }
+    if (!ok) SDL_RemovePath(tmp);
+    return ok;
+}
+
+int statePendingConsume(StatePendingLoad* out) {
+    memset(out, 0, sizeof(*out));
+    char pendingPath[1100];
+    if (!privateFilePath(PENDING_FILE, pendingPath, sizeof pendingPath)) {
+        return 0;
+    }
+    int openError = 0;
+    FILE* f = openRegularRead(pendingPath, &openError);
+    if (f == NULL) {
+        if (openError != ENOENT) {
+            SDL_RemovePath(pendingPath);
+        }
+        return 0;
+    }
+    uint8_t buf[STATE_PENDING_FILE_MAX + 1];
+    size_t got = fread(buf, 1, sizeof buf, f);
+    fclose(f);
+    /* Strictly single-use: unlink immediately BEFORE verification. */
+    SDL_RemovePath(pendingPath);
+
+    if (got < PENDING_HEAD + 1 + STATE_MAC_SIZE || got > STATE_PENDING_FILE_MAX) {
+        return 0;
+    }
+    if (stateKey() == NULL || !mac.persistent || !mac.signAllowed) {
+        return 0;
+    }
+    if (memcmp(buf, PENDING_MAGIC, 8) != 0 || get32(buf + 8) != PENDING_VERSION) {
+        return 0;
+    }
+    uint32_t targetEngine = get32(buf + 12);
+    uint32_t slot = get32(buf + 16);
+    uint32_t starterPid = get32(buf + 20);
+    int64_t createdAt = (int64_t)get64(buf + 24);
+    uint32_t pathLen = get32(buf + 64);
+    if (targetEngine > 1 || slot > 10 || pathLen == 0 || pathLen >= sizeof out->path ||
+        (size_t)PENDING_HEAD + pathLen + STATE_MAC_SIZE != got) {
+        return 0;
+    }
+    if (memchr(buf + PENDING_HEAD, 0, pathLen) != NULL) {
+        return 0;
+    }
+    uint8_t wantTag[STATE_MAC_SIZE];
+    const uint8_t* parts[] = {buf};
+    size_t sizes[] = {PENDING_HEAD + pathLen};
+    macOf(mac.key, MAC_PENDING, parts, sizes, 1, wantTag);
+    if (crypto_verify32(wantTag, buf + PENDING_HEAD + pathLen) != 0) {
+        return 0;
+    }
+    int64_t now = (int64_t)time(NULL);
+    if (now < createdAt - 5 || now > createdAt + PENDING_TTL_SEC) {
+        fprintf(stderr, "state: pending load expired or clock-skewed (age %lld s): ignored\n",
+                (long long)(now - createdAt));
+        return 0;
+    }
+    out->targetEngine = targetEngine;
+    out->slot = slot;
+    out->starterPid = starterPid;
+    out->createdAt = createdAt;
+    memcpy(out->fileDigest, buf + 32, STATE_MAC_SIZE);
+    memcpy(out->path, buf + PENDING_HEAD, pathLen);
+    out->path[pathLen] = '\0';
+    return 1;
+}
+
+void statePendingClear(void) {
+    char pendingPath[1100];
+    if (privateFilePath(PENDING_FILE, pendingPath, sizeof pendingPath)) {
+        SDL_RemovePath(pendingPath);
+    }
 }

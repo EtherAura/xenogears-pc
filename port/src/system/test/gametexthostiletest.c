@@ -45,6 +45,7 @@ void settingsSetInt(const char* key, int value) { (void)key, (void)value; }
 int settingsSave(void) { return 1; }
 void settingsDescribe(const char* key, const char* comment) { (void)key, (void)comment; }
 int gtNamesChosen(void) { return 0; }
+const char* gtPartyName(int member) { (void)member; return ""; }
 int gtNamesActive(void) { return 0; }
 void gtNamesForget(void) {}
 void gtNamesSetDisc(int release) { (void)release; }

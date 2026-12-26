@@ -192,6 +192,13 @@ static void fromV4(NetAddr* out, const struct in_addr* v4, int port) {
     memcpy(out->ip, V4_PREFIX, sizeof V4_PREFIX);
     memcpy(out->ip + 12, v4, 4);
     out->port = (uint16_t)port;
+    out->scope = 0;
+}
+
+static void fromV6(NetAddr* out, const struct sockaddr_in6* v6, int port) {
+    memcpy(out->ip, &v6->sin6_addr, sizeof out->ip);
+    out->port = (uint16_t)port;
+    out->scope = IN6_IS_ADDR_LINKLOCAL(&v6->sin6_addr) ? v6->sin6_scope_id : 0;
 }
 
 void netLoopback(NetAddr* out, int v6, int port) {
@@ -206,27 +213,38 @@ void netLoopback(NetAddr* out, int v6, int port) {
     }
 }
 
-int netResolve(const char* host, int port, NetAddr* out) {
+static int resolve(const char* host, int port, NetAddr* out, int limit) {
     struct addrinfo hints, *res = NULL;
+    int count = 0;
     memset(&hints, 0, sizeof hints);
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_DGRAM;
-    if (getaddrinfo(host, NULL, &hints, &res) != 0 || res == NULL) {
-        snprintf(lastError, sizeof lastError, "cannot resolve %.100s", host);
-        return 0;
+    if (getaddrinfo(host, NULL, &hints, &res) == 0 && res != NULL) {
+        for (const struct addrinfo* p = res; p != NULL && count < limit; p = p->ai_next) {
+            NetAddr a;
+            if (p->ai_addr == NULL) continue;
+            if (p->ai_family == AF_INET6 && p->ai_addrlen >= sizeof(struct sockaddr_in6)) {
+                fromV6(&a, (const struct sockaddr_in6*)p->ai_addr, port);
+            } else if (p->ai_family == AF_INET && p->ai_addrlen >= sizeof(struct sockaddr_in)) {
+                fromV4(&a, &((struct sockaddr_in*)p->ai_addr)->sin_addr, port);
+            } else {
+                continue;
+            }
+            int i = 0;
+            while (i < count && !netAddrEqual(&a, &out[i])) i++;
+            if (i == count) out[count++] = a;
+        }
+        freeaddrinfo(res);
     }
-    memset(out, 0, sizeof *out);
-    if (res->ai_family == AF_INET6) {
-        memcpy(out->ip, &((struct sockaddr_in6*)res->ai_addr)->sin6_addr, 16);
-        out->port = (uint16_t)port;
-    } else {
-        fromV4(out, &((struct sockaddr_in*)res->ai_addr)->sin_addr, port);
-    }
-    freeaddrinfo(res);
-    return 1;
+    if (count == 0) snprintf(lastError, sizeof lastError, "cannot resolve %.100s", host);
+    return count;
 }
 
-int netResolveHostPort(const char* text, NetAddr* out) {
+int netResolve(const char* host, int port, NetAddr* out) {
+    return resolve(host, port, out, 1);
+}
+
+static int resolveHostPort(const char* text, NetAddr* out, int limit) {
     const char* given = text; /* the errors quote the text as given, the [ too */
     char host[256];
     const char* end;
@@ -256,7 +274,15 @@ int netResolveHostPort(const char* text, NetAddr* out) {
     }
     memcpy(host, text, (size_t)(end - text));
     host[end - text] = '\0';
-    return netResolve(host, (int)port, out);
+    return resolve(host, (int)port, out, limit);
+}
+
+int netResolveHostPort(const char* text, NetAddr* out) {
+    return resolveHostPort(text, out, 1);
+}
+
+int netResolveHostPortAll(const char* text, NetAddr out[NET_ADDR_MAX]) {
+    return resolveHostPort(text, out, NET_ADDR_MAX);
 }
 
 int netSend(NetSocket* s, const NetAddr* to, const void* data, int size) {
@@ -266,6 +292,7 @@ int netSend(NetSocket* s, const NetAddr* to, const void* data, int size) {
         a.sin6_family = AF_INET6;
         memcpy(&a.sin6_addr, to->ip, 16);
         a.sin6_port = htons(to->port);
+        a.sin6_scope_id = to->scope;
         return sendto(s->h, (const char*)data, size, 0, (struct sockaddr*)&a, sizeof a) == size;
     }
     if (!netAddrIsV4(to)) {
@@ -292,8 +319,8 @@ int netRecv(NetSocket* s, NetAddr* from, void* data, int cap) {
     }
     memset(from, 0, sizeof *from);
     if (a.ss_family == AF_INET6) {
-        memcpy(from->ip, &((struct sockaddr_in6*)&a)->sin6_addr, 16);
-        from->port = ntohs(((struct sockaddr_in6*)&a)->sin6_port);
+        const struct sockaddr_in6* v6 = (const struct sockaddr_in6*)&a;
+        fromV6(from, v6, ntohs(v6->sin6_port));
     } else {
         fromV4(from, &((struct sockaddr_in*)&a)->sin_addr, ntohs(((struct sockaddr_in*)&a)->sin_port));
     }
@@ -311,7 +338,7 @@ int netWait(NetSocket* s, int ms) {
 }
 
 int netAddrEqual(const NetAddr* a, const NetAddr* b) {
-    return memcmp(a->ip, b->ip, 16) == 0 && a->port == b->port;
+    return memcmp(a->ip, b->ip, 16) == 0 && a->port == b->port && a->scope == b->scope;
 }
 
 void netAddrText(const NetAddr* a, char* out, int size) {
@@ -321,7 +348,11 @@ void netAddrText(const NetAddr* a, char* out, int size) {
         return;
     }
     inet_ntop(AF_INET6, a->ip, ip, sizeof ip);
-    snprintf(out, (size_t)size, "[%s]:%u", ip, a->port);
+    if (a->scope != 0) {
+        snprintf(out, (size_t)size, "[%s%%%u]:%u", ip, (unsigned)a->scope, a->port);
+    } else {
+        snprintf(out, (size_t)size, "[%s]:%u", ip, a->port);
+    }
 }
 
 int netSelfPath(char* out, int size) {

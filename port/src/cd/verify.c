@@ -1,5 +1,6 @@
 #include "verify.h"
 #include "cd_internal.h"
+#include "../../third_party/rcheevos/src/rhash/md5.h"
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_stdinc.h>
 #include <stdio.h>
@@ -42,49 +43,24 @@ static char* sheetToken(char** cursor) {
     *cursor = p;
     return tok;
 }
-static SDL_EnumerationResult SDLCALL sheetCase(void* user, const char* dirname, const char* fname) {
-    (void)dirname;
-    char* want = (char*)user; /* the name sought, then the one found: [0..1023] and [1024..2047] */
-    if (SDL_strcasecmp(fname, want) != 0) return SDL_ENUM_CONTINUE;
-    snprintf(want + 1024, 1024, "%s", fname);
-    return SDL_ENUM_SUCCESS;
-}
-/* A cue sheet the verifier refused: CD_REFUSED_COOKED when a FILE it names, found as parseCue finds it (beside
- * the sheet, or in another case there), is a cooked Xenogears image; else its own reason stands. */
+/* A cue sheet the verifier refused: CD_REFUSED_COOKED when a FILE it names, found as parseCue finds it,
+ * is a cooked Xenogears image; else its own reason stands. */
 static int sheetKind(const char* cuePath) {
-    char dir[1024], line[1024];
-    if (strlen(cuePath) >= sizeof dir) return CD_REFUSED_OTHER;
+    char line[1024];
+    if (strlen(cuePath) >= 1024) return CD_REFUSED_OTHER;
     FILE* fp = fopen(cuePath, "r");
     if (fp == NULL) return CD_REFUSED_OTHER;
-    snprintf(dir, sizeof dir, "%s", cuePath);
-    char* slash = strrchr(dir, '/');
-#ifdef _WIN32
-    char* bslash = strrchr(dir, '\\');
-    if (bslash != NULL && (slash == NULL || bslash > slash)) slash = bslash;
-#endif
-    if (slash != NULL) slash[1] = '\0';
-    else dir[0] = '\0';
     int kind = CD_REFUSED_OTHER;
+    int firstLine = 1;
     while (kind == CD_REFUSED_OTHER && fgets(line, sizeof line, fp) != NULL) {
         char* cursor = line;
+        if (firstLine && !strncmp(line, "\xEF\xBB\xBF", 3)) cursor += 3;
+        firstLine = 0;
         char* cmd = sheetToken(&cursor);
-        char* name = cmd && !strcmp(cmd, "FILE") ? sheetToken(&cursor) : NULL;
+        char* name = cmd && !SDL_strcasecmp(cmd, "FILE") ? sheetToken(&cursor) : NULL;
         if (name == NULL || !*name) continue;
         char path[2048];
-        int absolute = name[0] == '/';
-#ifdef _WIN32
-        absolute |= name[0] == '\\' || (SDL_isalpha((unsigned char)name[0]) && name[1] == ':');
-#endif
-        if (absolute) {
-            snprintf(path, sizeof path, "%s", name);
-        } else {
-            snprintf(path, sizeof path, "%s%s", dir, name);
-            char match[2048] = "";
-            snprintf(match, 1024, "%s", name);
-            if (!SDL_GetPathInfo(path, NULL) && strpbrk(name, "/\\") == NULL &&
-                SDL_EnumerateDirectory(dir[0] ? dir : ".", sheetCase, match) && match[1024])
-                snprintf(path, sizeof path, "%s%s", dir, match + 1024);
-        }
+        if (!cdResolveImagePath(cuePath, name, path, sizeof path)) continue;
         size_t n = strlen(path);
         if (!(n > 4 && !SDL_strcasecmp(path + n - 4, ".cue")) && imageKind(path) == CD_REFUSED_COOKED)
             kind = CD_REFUSED_COOKED;
@@ -669,13 +645,18 @@ static int findBeside(const char* image, const char* region, int disc, int relea
             if (k < 0) snprintf(where, sizeof where, "%s", roots[r]);
             else snprintf(where, sizeof where, "%s/%s", roots[r], sub.names[k]); /* (it fits: wantFolder) */
             Names list = namesIn(where, wantImage);
-            /* A folder without sheets: its images, .bin or .iso/.img (as the setup's search,
-             * setup.c imagesIn), raw, cooked or MODE2/2336 (disc.c); and in any folder each disc of a .chd
-             * or .pbp (container.c). */
+            /* As in setup.c imagesIn, a regular .cue file takes precedence over loose .bin, .iso and .img
+             * files in this folder. Search each disc of a .chd or .pbp either way (container.c). */
+            char file[4096 - 8];
             int cues = 0;
-            for (int f = 0; f < list.count; f++) cues += endsWith(list.names[f], ".cue");
+            for (int f = 0; f < list.count && !cues; f++) {
+                const char* name = list.names[f];
+                if (!endsWith(name, ".cue")) continue;
+                int len = snprintf(file, sizeof file, "%s/%s", where, name);
+                cues = len >= 0 && (size_t)len < sizeof file && pathIs(file, SDL_PATHTYPE_FILE);
+            }
             for (int f = 0; f < list.count; f++) {
-                char file[4096 - 8], path[4096], why[64];
+                char path[4096], why[64];
                 CdImageInfo info;
                 const char* name = list.names[f];
                 int container = isContainerName(name);
@@ -710,4 +691,194 @@ int cdFindImageBeside(const char* image, const char* region, int disc, char* out
 
 int cdFindReleaseBeside(const char* image, const char* region, int disc, char* out, size_t size) {
     return findBeside(image, region, disc, 1, out, size);
+}
+
+/* ---- PS1 disc MD5 fingerprint (cd.h cdDiscFingerprint, verify.h cdImageFingerprint) ---- */
+
+typedef struct {
+    int (*readRaw)(void* ctx, int lba, uint8_t out[CD_RAW_SECTOR]);
+    void* ctx;
+    int sectors;
+} RawSource;
+
+static int sourceUser(const RawSource* src, int lba, uint8_t out[2048]) {
+    uint8_t raw[CD_RAW_SECTOR];
+    if (lba < 0 || lba >= src->sectors || !src->readRaw(src->ctx, lba, raw)) return 0;
+    if (raw[15] == 2 && !(raw[18] & 0x20)) {
+        memcpy(out, raw + 24, 2048);
+        return 1;
+    }
+    if (raw[15] == 1) {
+        memcpy(out, raw + 16, 2048);
+        return 1;
+    }
+    return 0;
+}
+
+static int isoFindInDir(const RawSource* src, uint32_t dirLba, uint32_t dirBytes, const char* name, size_t nameLen,
+                        uint32_t* outLba, uint32_t* outSize) {
+    uint8_t dir[2048];
+    if (dirLba >= (uint32_t)src->sectors || dirBytes == 0 || dirBytes > 128u * 1024u || nameLen == 0) return 0;
+    for (uint32_t done = 0; done < dirBytes; done += 2048) {
+        if (!sourceUser(src, (int)(dirLba + done / 2048u), dir)) return 0;
+        unsigned limit = dirBytes - done < 2048u ? (unsigned)(dirBytes - done) : 2048u;
+        for (unsigned at = 0; at < limit && dir[at] != 0; at += dir[at]) {
+            unsigned n = dir[at];
+            if (n < 34 || n > limit - at || dir[at + 32] > n - 33) return 0;
+            unsigned idLen = dir[at + 32];
+            const char* id = (const char*)(dir + at + 33);
+            if (idLen < nameLen || SDL_strncasecmp(id, name, nameLen) != 0) continue;
+            if (idLen != nameLen && id[nameLen] != ';') continue;
+            uint32_t lba = u32(dir + at + 2);
+            if (lba >= (uint32_t)src->sectors) return 0;
+            *outLba = lba;
+            if (outSize != NULL) *outSize = u32(dir + at + 10);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int isoFindPath(const RawSource* src, const char* path, uint32_t* outLba, uint32_t* outSize) {
+    uint8_t pvd[2048];
+    if (!sourceUser(src, 16, pvd) || pvd[0] != 1 || memcmp(pvd + 1, "CD001", 5) != 0) return 0;
+    uint32_t dirLba = u32(pvd + 158);
+    uint32_t dirBytes = u32(pvd + 166);
+    while (*path == '\\' || *path == '/') path++;
+    if (*path == '\0') return 0;
+    while (*path != '\0') {
+        const char* sep = path;
+        while (*sep != '\0' && *sep != '\\' && *sep != '/') sep++;
+        size_t len = (size_t)(sep - path);
+        uint32_t entryLba = 0, entrySize = 0;
+        if (!isoFindInDir(src, dirLba, dirBytes, path, len, &entryLba, &entrySize)) return 0;
+        while (*sep == '\\' || *sep == '/') sep++;
+        if (*sep == '\0') {
+            *outLba = entryLba;
+            if (outSize != NULL) *outSize = entrySize;
+            return 1;
+        }
+        dirLba = entryLba;
+        dirBytes = entrySize;
+        path = sep;
+    }
+    return 0;
+}
+
+static int isCnfSpace(unsigned char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
+}
+
+/* Parse "BOOT = cdrom:\NAME;1" from SYSTEM.CNF: strips "cdrom:" and leading '\' or '/',
+ * stopping at the first whitespace or ';'. Returns 1 with name in out on success. */
+static int parseBootExe(const char* cnf, char out[64]) {
+    for (const char* p = cnf; *p != '\0';) {
+        while (*p == ' ' || *p == '\t') p++;
+        if (strncmp(p, "BOOT", 4) == 0 && (isCnfSpace((unsigned char)p[4]) || p[4] == '=')) {
+            p += 4;
+            while (isCnfSpace((unsigned char)*p)) p++;
+            if (*p == '=') {
+                p++;
+                while (isCnfSpace((unsigned char)*p)) p++;
+                if (SDL_strncasecmp(p, "cdrom:", 6) == 0) p += 6;
+                while (*p == '\\' || *p == '/') p++;
+                unsigned k = 0;
+                while (p[k] != '\0' && !isCnfSpace((unsigned char)p[k]) && p[k] != ';' && k < 63) {
+                    out[k] = p[k];
+                    k++;
+                }
+                out[k] = '\0';
+                return k > 0;
+            }
+        }
+        while (*p != '\0' && *p != '\n') p++;
+        if (*p == '\n') p++;
+    }
+    return 0;
+}
+
+int cdFingerprintSectors(int (*readRaw)(void* ctx, int lba, uint8_t out[CD_RAW_SECTOR]), void* ctx, int sectors,
+                         char out[33]) {
+    enum { MAX_EXE_BYTES = 64u * 1024u * 1024u };
+    if (out == NULL) return 0;
+    out[0] = '\0';
+    if (readRaw == NULL || sectors <= 16) return 0;
+
+    RawSource src = {readRaw, ctx, sectors};
+    char exeName[64] = "";
+    uint32_t exeLba = 0, exeSize = 0;
+    int found = 0;
+
+    uint32_t cnfLba = 0, cnfSize = 0;
+    if (isoFindPath(&src, "SYSTEM.CNF", &cnfLba, &cnfSize) && cnfSize > 0) {
+        uint8_t sec[2048];
+        if (sourceUser(&src, (int)cnfLba, sec)) {
+            char cnf[2049];
+            uint32_t take = cnfSize < 2048u ? cnfSize : 2048u;
+            memcpy(cnf, sec, take);
+            cnf[take] = '\0';
+            if (parseBootExe(cnf, exeName)) {
+                found = isoFindPath(&src, exeName, &exeLba, &exeSize);
+            }
+        }
+    }
+    if (!found) {
+        strcpy(exeName, "PSX.EXE");
+        found = isoFindPath(&src, exeName, &exeLba, &exeSize);
+    }
+    if (!found) return 0;
+
+    uint8_t sectorBuf[2048];
+    if (!sourceUser(&src, (int)exeLba, sectorBuf)) return 0;
+
+    uint32_t hashSize;
+    if (memcmp(sectorBuf, "PS-X EXE", 8) == 0) {
+        uint32_t bodyLen = u32(sectorBuf + 28);
+        if (bodyLen > MAX_EXE_BYTES - 2048u) bodyLen = MAX_EXE_BYTES - 2048u;
+        hashSize = bodyLen + 2048u;
+    } else {
+        hashSize = exeSize > MAX_EXE_BYTES ? MAX_EXE_BYTES : exeSize;
+    }
+    if (hashSize == 0) return 0;
+
+    md5_state_t md5;
+    md5_init(&md5);
+    md5_append(&md5, (const md5_byte_t*)exeName, (int)strlen(exeName));
+
+    uint32_t remaining = hashSize;
+    uint32_t firstChunk = remaining < 2048u ? remaining : 2048u;
+    md5_append(&md5, sectorBuf, (int)firstChunk);
+    remaining -= firstChunk;
+
+    for (uint32_t lba = exeLba + 1u; remaining > 0; lba++) {
+        if (!sourceUser(&src, (int)lba, sectorBuf)) return 0;
+        uint32_t chunk = remaining < 2048u ? remaining : 2048u;
+        md5_append(&md5, sectorBuf, (int)chunk);
+        remaining -= chunk;
+    }
+
+    md5_byte_t digest[16];
+    md5_finish(&md5, digest);
+    for (int i = 0; i < 16; i++) {
+        unsigned hi = (unsigned)(digest[i] >> 4);
+        unsigned lo = (unsigned)(digest[i] & 0x0F);
+        out[2 * i] = (char)(hi < 10u ? '0' + hi : 'a' + (hi - 10u));
+        out[2 * i + 1] = (char)(lo < 10u ? '0' + lo : 'a' + (lo - 10u));
+    }
+    out[32] = '\0';
+    return 1;
+}
+
+static int discReadAdapter(void* ctx, int lba, uint8_t out[CD_RAW_SECTOR]) {
+    return discRead((CdDisc*)ctx, lba, out);
+}
+
+int cdImageFingerprint(const char* path, char out[33]) {
+    if (out != NULL) out[0] = '\0';
+    if (path == NULL || path[0] == '\0' || out == NULL) return 0;
+    CdDisc* d = discOpen(path);
+    if (d == NULL) return 0;
+    int ok = cdFingerprintSectors(discReadAdapter, d, discSectorCount(d), out);
+    discClose(d);
+    return ok;
 }

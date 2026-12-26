@@ -1,3 +1,11 @@
+// Writing rules for menu texts (checked by tools/l10n.py check and ui_searchtest):
+// - Every row has a description of its own.
+// - The first sentence says what the player sees or hears; details and status lines come after.
+// - Name places by their row or category, never "above" or "below" (rows move; only non-place
+//   uses such as "above 1x" or those in PLACE_WORD_ALLOW pass).
+// - When a row can be greyed out, its text says why.
+// - One name for one thing across F1, the setup, presets, Search and status lines.
+//
 // The settings menu's rows (options.cpp): every section's settings as
 // groups of rows, and what the menu knows about each setting beside them.
 //
@@ -19,17 +27,18 @@
 // spaces): those the menu knows (the table in options.cpp: the getter and
 // setter of each, and its default) make the row's value purple when one
 // differs from its default, the description saying how to reset it (menu.cpp:
-// the PS1 Start button or Delete on the row the cursor is on). A line more
-// in the description: RESTART (applies at the next launch), ENHANCED (the
-// Enhanced engine only, said in the Original).
+// the PS1 Start button or Delete on the row the cursor is on). The flags
+// RESTART (applies at the next launch) and ENHANCED (the Enhanced engine
+// only, said in the Original) put that first in the description.
 //
-// The table is an option's one definition: its label, its badges, its values
-// and their names, its default and its description. A plain setting's row is
-// drawn from it whole (specRow: the label, a drop-down of its values, the
-// description); a row whose control is its own (a slider, a path, a list made
-// at run time) starts with settingRow, which takes the label and the badges
-// from it. The table also names what a row shows that is no setting to reset
-// (a file or folder chosen, a hotkey, the window's size): known, never marked.
+// The table is an option's one definition: its label, its flags (RESTART,
+// ENHANCED), its values and their names, its default and its description. A
+// plain setting's row is drawn from it whole (specRow: the label, a drop-down
+// of its values, the description); a row whose control is its own (a slider,
+// a path, a list made at run time) starts with settingRow, which takes the
+// label and flags from it. The table also names what a row shows that is no
+// setting to reset (a file or folder chosen, a hotkey, the window's size):
+// known, never marked.
 //
 //     opt::specRow("widefill");                       // the whole row
 //     if (opt::specRow("depth_of_field_focus", sceneDof() == 0)) hint(...);  // greyed, a status after
@@ -42,23 +51,34 @@
 // reset.
 //
 // The Search page draws every section's page with a filter: a row shows when
-// its label, its description (gathered from its hint() lines by an indexing
-// pass over the sections, drawn into an invisible window) or one of its keys
-// holds the words typed, and with "Only changed" when it differs from the
-// default. Choosing a result's heading, or Enter in the search box, opens the
+// its label, one of its keys, one of its values' names or of its hidden words
+// (Spec::searched, "vsync" for Display lock), or its description (gathered from
+// its hint() lines by an indexing pass over the sections, drawn into an
+// invisible window) has the words typed, and with "Only changed" when it
+// differs from the default. The rows with a word in their description alone
+// come last, under a heading: their pages are drawn a second time (rowsOnly).
+// Choosing a result's heading, or Enter in the search box, opens the
 // row's section at it (takeJump). The index is drawn, not read from the
 // table: a row's section, submenu and group, the rows of no setting, and the
 // lines a row of its own control writes are known only where a page draws them.
+// It is made as the page opens, a few sections a frame. While nothing is typed
+// the page lists common wishes ("Faster text"), each a setting's key: choosing
+// one opens that setting's row.
 //
-// Presets (System > Presets): one-click sets of values for the settings the
-// table knows, applied after a confirmation listing what changes; "Save my
-// current setup" keeps every known setting's value in settings.ini
-// (preset_mine) as one more preset.
+// Presets (F1's last section, the same page in Simple settings): one-click
+// sets of values for the settings the table knows, applied after a
+// confirmation listing what changes; "Save my current setup" keeps every known
+// setting's value in settings.ini (preset_mine) as one more preset, and the
+// last preset or reset of the run can be undone (undoLast).
 
 #ifndef PORT_UI_OPTIONS_H
 #define PORT_UI_OPTIONS_H
 
+#include <initializer_list>
 #include <string>
+#include <vector>
+
+#include "imgui.h"
 
 namespace menu {
 struct SectionPreview; // menu.h
@@ -75,15 +95,17 @@ extern const char* const aspectNames[7];
 extern const char* const aspectHints[7];
 
 enum RowFlags {
-    RESTART = 1,  // applies when the game starts again (its description says so)
-    ENHANCED = 2, // the Enhanced engine only (its description says so in the Original)
+    RESTART = 1,  // applies when the game starts again
+    ENHANCED = 2, // the Enhanced engine only
     SIMPLE = 4,   // shown in Simple settings too (a row of no setting, or a submenu; a setting's row
                   // takes it from the table's Spec::simple)
+    PAGE_ONLY = 8, // only where the page is read: not in Search or its index, nor among the settings its
+                   // category names (a category with nothing else in Simple settings stays off the list)
 };
 enum GroupFlags {
     COLLAPSED = 1, // closed until chosen (an "Advanced" group)
     STACKED = 2,   // one column: each label a line above its controls
-    SIMPLE_GROUP = 4, // Simple settings show its plain() blocks too (Button bindings' table)
+    SIMPLE_GROUP = 4, // Simple settings show its plain() blocks too (Button bindings' table, Presets)
     NO_MAIN = 8,      // no setting of it speaks for the others on the section list (mainRow below)
     COUNT_FILES = 16, // the files and folders chosen in it count as changed there (the packs' folders)
 };
@@ -95,21 +117,64 @@ void endPage();
 // end) belongs to it. A collapsed group's heading is a line the cursor can
 // choose to open and close it.
 void group(const char* heading, int flags = 0);
+// A part of the group: its name on a heading line above its first shown row, the rows after it its own
+// until the next part or group. For parts whose rows have the same names (Packs' libraries: each a
+// Folder, a Pack...): the Search page finds a row by its part's name too, and says which part it is in.
+void part(const char* heading);
 // A row of no setting, or of several under a label of its own (above): false when it is not shown
 // (skip its controls).
 bool row(const char* label, const char* keys = nullptr, int flags = 0);
 // For row and settingRow, clippedHint is an N_() hint format without arguments
 // for the search index when the row registers but its table cannot open.
 bool row(const char* label, const char* keys, int flags, const char* clippedHint);
-// A setting's row from the table (options.cpp): its label and badges, a drop-down of its values'
+// A setting's row from the table (options.cpp): its label and flags, a drop-down of its values'
 // names (Off and On for a yes/no one) set through the table's setter, then its description (and
 // the one of the value it has); the environment's override note at the row's end. disabled: the
 // drop-down greyed (a setting another one turns off). False when it is not shown; lines after it
 // (a status) belong to the row.
 // keyed false: the row names no setting (the setup wizard's: no changed marker, reset or override note).
 bool specRow(const char* key, bool disabled = false, bool keyed = true);
+// In place of a row's control: why there is nothing to choose (N_() text). Grey like a control that is off, but
+// the cursor can stand on it, so that the row's description can be read. noChoiceRow: a setting's row with it.
+void noChoice(const char* key, const char* why);
+bool noChoiceRow(const char* key, const char* why);
+// A plain read-only value (0.2 ms, 40 ms, SDL audio driver, saves summary): ends where drop-downs'
+// values end (not under their arrows), wrapping cleanly inside the column when wider than that.
+void plainValue(const char* text, bool disabled = false);
+// Keep this row's value column starting at its left edge on every line, even when single-line.
+void leftAlign();
+// Page-wide column widths for path lines (field, Browse..., Use/Insert/Import/Start, and an
+// optional third button such as Shaders' Off or Movies' Clear), so every field on a page ends
+// at one place and the buttons stand in aligned columns.
+struct PathCols {
+    float browse = 0.0f;
+    float use = 0.0f;
+    float extra = 0.0f;
+};
+PathCols pathCols(const char* browseLabel, std::initializer_list<const char*> useLabels,
+                  const char* extraLabel = nullptr);
+void setPathCols(PathCols cols);
+PathCols currentPathCols();
+struct PathLineResult {
+    bool enter = false, browse = false, use = false, extra = false;
+};
+PathLineResult pathLine(const char* inputId, char* buf, size_t size, ImGuiInputTextFlags inputFlags,
+                        const char* browseLabel, bool browseDisabled, const char* useLabel,
+                        const char* extraLabel = nullptr, bool wide = false, bool fieldStyle = false,
+                        const char* prefix = nullptr, float prefixW = 0.0f,
+                        bool (*customInput)(char*, size_t, void*) = nullptr, void* customCtx = nullptr);
+// A line of action buttons in a row's value column (labels already translated): the boxes share
+// the column equally, stack one under another where one name does not fit its share, and stack
+// the row under its label (fullWidth()) where one name alone exceeds the column width.
+struct Action {
+    const char* label;
+    bool disabled = false;
+};
+void stackIfTooWide(std::initializer_list<const char*> labels);
+bool actionButton(const char* label, float width);
+int actionRow(std::initializer_list<Action> actions);
 // A row whose control is the caller's own, for a setting the table knows: the table's label and
-// badges, the row naming the setting (and `more`, further keys it shows, separated by spaces).
+// flags, the row naming the setting (and `more`, further keys it shows, separated by spaces).
 bool settingRow(const char* key, const char* more = nullptr, bool keyed = true);
 bool settingRow(const char* key, const char* more, bool keyed, const char* clippedHint);
 // A setting's value names in the table (N_() text; *count of them), for a control of its own.
@@ -117,13 +182,14 @@ const char* const* namesOf(const char* key, int* count);
 // A drop-down of a setting's value names, `value` chosen: the value chosen (`value` when none).
 int valueChoice(const char* key, int value);
 // A drop-down (every setting's the same width) of names (N_() text), the entry `value` shown (-1:
-// "Custom"); a bit of `disabled` per entry greyed: the entry chosen, else `value`.
-int listChoice(const char* id, const char* const* names, int count, int value, unsigned disabled = 0);
+// "Custom"); a bit of `disabled` per entry greyed: the entry chosen, else `value`. width: its own (0: every
+// setting's), for one beside another control.
+int listChoice(const char* id, const char* const* names, int count, int value, unsigned disabled = 0,
+               float width = 0.0f);
 // The names' rows' labels and values (gametext.cpp nameRows): the spellings read off the discs (gametext.h
 // gtNameLabel, gtNameSpelling), written again when those are read again.
 void nameLabelsRefresh();
-// Width to leave on the right of a single-line control for the inline Reset button
-// when the current row differs from its default (0 when unchanged or stacked).
+// Always 0: rows have no inline Reset button (Start or Delete resets the cursor's row).
 float resetReserve();
 // Nested submenu inside a section: at the section's root, renders a single clickable
 // row (returning false); once entered (or during search/indexing), returns true so
@@ -139,6 +205,7 @@ void categories();
 bool categoryPage(int section);          // the section is a category page (as last drawn)
 bool inCategory(int section);            // a category of this category page is open
 bool stepCategory(int section, int step); // the category open: the next (1) or previous (-1) shown one
+bool categoryPosition(int section, int* index, int* count); // 1-based position and total of shown categories
 bool atRoot();                   // true when no submenu is active (or during search/indexing)
 bool inSubmenu(int section);     // true when section currently has a submenu open
 const char* submenuTitle(int section); // translated title of active submenu, or nullptr
@@ -158,12 +225,24 @@ bool plain();
 void fullWidth();
 // hint() lines (menu.cpp): while indexing, the words of the row they describe.
 void noteHint(const char* text);
+// While indexing, for a row with a list of its own (not specRow, valueChoice or listChoice, whose names are
+// known): a value it offers, by its name (N_() text), and what the help box says of that value.
+void offers(const char* name, const char* about = nullptr);
+// While indexing, attach hidden English search terms (comma-separated) or an Extras jump target to the row just
+// registered by row() / settingRow() (call even when row() returned false due to clipping).
+void searchWords(const char* words);
+void rowTarget(const char* target);
+// Request opening Extras directly at `target` (e.g. "jukebox", "gallery").
+void jumpToExtras(const char* target);
 // The page is being indexed for the Search page, or read for the section
 // list or for the full page of the help (invisibly): no popups, no side
 // effects beyond drawing.
 bool indexing();
 // The Search page shows this page's rows (filtered).
 bool filtering();
+// The page is drawn for its rows alone: indexed, or a second time in one frame for the results that match in
+// their descriptions. What a page does after its rows (its popups, a preview) is for the first time only.
+bool rowsOnly();
 
 // The section list shows what is in the section under its cursor (menu.h SectionPreview): a line
 // for each category its page lists, with the value of its main setting, in purple when a setting of
@@ -199,9 +278,9 @@ bool cursorRowChanged();
 // changed: it differs from its default, whose name is `standard` (empty: none): the help box says so while the cursor is on
 // it. True once after the reset key was pressed on it: the caller puts it back.
 bool ownBox(bool changed, const char* standard);
-// A search result chosen (or Enter in the box): the section to open; the
-// row is then scrolled to and its control given the cursor.
-bool takeJump(int* section);
+// A search result chosen (or Enter in the box): the section to open (and optional
+// Extras target when section == EXTRAS); the row is then scrolled to and its control given the cursor.
+bool takeJump(int* section, std::string* extrasTarget = nullptr);
 
 // The Search page (sections.cpp passes how to draw a section's page).
 void searchPage(void (*drawPage)(int section), int sections);
@@ -210,7 +289,7 @@ void invalidateSearchIndex();
 // The Search page's box takes the keyboard when it is opened from a key
 // (Ctrl+F, /): menu.cpp asks for it.
 void focusSearch();
-// The menu opened (the index is made again when a search needs it). keepSubmenus: each section's
+// The menu opened (the index is made again when Search opens). keepSubmenus: each section's
 // open submenu stays open (the menu opens where it was left).
 void opened(bool keepSubmenus = false);
 // Simple settings for the duration of a settings pane draw: only the rows the table marks simple
@@ -221,9 +300,12 @@ void filterSimple(bool simple);
 bool changed(const char* key);
 void reset(const char* key);
 
-// The wizard uses a single dropdown to choose a preset.
-void presetRows(bool compact = false, const char* startingImage = nullptr);
-// Reset all known changed settings back to their defaults (with confirmation).
+// The presets, My setup and the button that saves it. compact: the first setup's single drop-down.
+// startingImage: before the game starts, the image chosen to start it (empty: none yet), whose folder is
+// searched for the Japanese discs too; an engine a preset changes then starts with the game.
+// keepVoices: in the first setup, which asks for the voices and subtitles itself: a preset leaves those that are on.
+void presetRows(bool compact = false, const char* startingImage = nullptr, bool keepVoices = false);
+// Undo of the last preset or reset, and all known changed settings back to their defaults (with confirmation).
 void resetAllRow();
 // For the section list: how many settings "Reset all" would reset, and the name (N_()) of the preset
 // the settings are as (nullptr: none).
@@ -231,12 +313,19 @@ int resetAllCount();
 const char* activePreset();
 
 // What the presets' buttons do, for XG_UI_SCRIPT (menu.cpp "preset"): a preset by its English
-// name ("My setup": the saved one) applied as its confirmation's Apply does (false: none so
-// named, or it needs the Japanese discs and they are missing); "Save my current setup" (the
-// settings kept); "Reset all to defaults" (the settings reset).
+// name ("My setup": the saved one) applied as its confirmation's Apply does in the game (false: none
+// so named, or it needs the Japanese discs and they are missing); "Save my current setup" (the
+// settings kept); "Reset all to defaults" (the settings reset); "Undo" of the last preset or
+// reset (the settings put back: not those changed since; a key that was not set is not set again).
 bool applyPresetNamed(const char* name);
 int saveMySetup();
 int resetAllToDefaults();
+int undoLast();
+
+// What a bug report says of the settings: the built-in preset in use, by its English name ("" for none), and in `out`
+// the changed settings it does not set, "key=value" each. My setup is no preset here: a reader cannot know what it
+// holds. A path, a file, a key or a name the player typed is never among them ("(custom)" stands for one).
+const char* changedList(std::vector<std::string>& out);
 
 } // namespace opt
 } // namespace menu

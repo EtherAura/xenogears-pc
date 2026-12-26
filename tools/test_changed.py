@@ -148,6 +148,16 @@ class RuleTests(unittest.TestCase):
         chosen, _ = changed.gates(["port/src/ui/test/menutest.cpp"])
         self.assertEqual(set(chosen), {"envcheck", "port-tests", *changed.ALWAYS.split()})
 
+    def test_darwin_module_inputs_run_their_checks(self):
+        for path in ("port/src/game/field/partychange.c", "port/src/game/battle/new.c",
+                     "port/src/system/test/macos_modules/us-original/field.json"):
+            with self.subTest(path=path):
+                self.assertLessEqual({"darwin-plans", "darwin-link"}, set(changed.gates([path])[0]))
+        for path in ("port/src/system/memory.c", "port/src/system/savestate.h",
+                     "port/src/system/portmodules.h", "tools/darwin/sdk/libSystem.tbd"):
+            with self.subTest(path=path):
+                self.assertIn("darwin-link", changed.gates([path])[0])
+
     def test_a_tool_runs_its_gate_and_its_tests(self):
         chosen, _ = changed.gates(["tools/busywait.py"])
         self.assertLessEqual({"busywait", "tool-tests"}, set(chosen))

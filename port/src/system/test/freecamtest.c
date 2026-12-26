@@ -9,7 +9,7 @@
  *
  * The public setters used by F1 also save to a scratch INI and clear launch overrides.
  * freecam.c is included whole (its statics are checked directly).
- * `freecamtest settings|wrap|field|pitch|sweep|world|first-person` runs one part. */
+ * `freecamtest settings|wrap|field|pitch|sweep|world|first-person|hold` runs one part. */
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -40,9 +40,12 @@ static uint32_t vblank = 1;
 static float stickTurn, stickTilt;
 static int stickRecenter;
 static int wideMode = PC_WIDE_FIELD;
+static int drawing;
+int pcPhotoDrawing(void) { return drawing; }
 uint32_t hwVSyncCount(void) { return vblank; }
 void padCameraInput(float* turn, float* tilt, float* zoom, int* recenter) {
     *turn = stickTurn; *tilt = stickTilt; *zoom = 0; *recenter = stickRecenter;
+    stickRecenter = 0;
 }
 void padCameraMouse(float* dx, float* dy) { (void)dx; (void)dy; }
 int pcWideGetMode(void) { return wideMode; }
@@ -429,6 +432,55 @@ static void testFirstPerson(void) {
     wideMode = savedMode;
 }
 
+/* Run all three views at the same frozen vblank. Turning alone still
+ * lets the world camera recentre its tilt and zoom. */
+static void testHold(void) {
+    resetField("30,1.2,45");
+    fieldMapNumber = -1;
+    testSetEnv("XG_WORLDCAM", "10,1.25");
+    wc.start = 1;
+    pcFirstPersonEnd();
+    look.mode = PC_WIDE_WORLDMAP;
+    look.toggle = 1;
+    bufferFirstPersonMouse();
+    stickTurn = 0.5f;
+    stickRecenter = 1;
+    vblank++;
+
+    unsigned char field[sizeof fc], first[sizeof look], world[sizeof wc];
+    memcpy(field, &fc, sizeof fc);
+    memcpy(first, &look, sizeof look);
+    memcpy(world, &wc, sizeof wc);
+    int centre = stickRecenter;
+    freecamHold(0);
+    int view[8];
+    for (int i = 0; i <= 10; i++) {
+        pcFirstPersonEnd(); /* as on a pad load */
+        freecamHold(1);
+        stickRecenter = centre; /* stand in for padCameraHold */
+        CHECK(!memcmp(&fc, field, sizeof fc));
+        CHECK(!memcmp(&look, first, sizeof look));
+        CHECK(!memcmp(&wc, world, sizeof wc));
+
+        drawing = i < 10; /* last time through is the game going on */
+        pcWorldCameraFrame();
+        CHECK(!stickRecenter && wc.recentring && wc.turn > 0 && wc.zoom > 1 && wc.zoom < 1.25);
+        VECTOR eye = {1000 * 65536, -500 * 65536, 0, 0}, at = {0};
+        pcFieldCamera(&eye, &at);
+        CHECK(fc.turn > M_PI / 4 && eye.vz != 0);
+        pcFirstPersonWorldFrame(0, 768, 0, 0);
+        SVECTOR aim;
+        pcFirstPersonWorldAngles(&aim);
+        CHECK(look.active && aim.vy != 768 && aim.vx != 0 && !look.mouseX && !look.mouseY);
+        int now[] = {eye.vx, eye.vy, eye.vz, aim.vx, aim.vy,
+                     pcWorldCameraTurn(), pcWorldCameraPitch(300), pcWorldCameraDistance(1000)};
+        if (!i) memcpy(view, now, sizeof view);
+        else CHECK(!memcmp(view, now, sizeof view));
+    }
+    stickTurn = 0;
+    pcFirstPersonEnd();
+}
+
 int main(int argc, char** argv) {
     CHECK(testSetEnv("XG_SETTINGS", "none") == 0);
     if (failures) return 1;
@@ -441,6 +493,7 @@ int main(int argc, char** argv) {
     if (all || !strcmp(part, "pitch")) testPitch();
     if (all || !strcmp(part, "world")) testWorld();
     if (all || !strcmp(part, "first-person")) testFirstPerson();
+    if (all || !strcmp(part, "hold")) testHold();
     if (failures) {
         printf("free camera: %d of %d checks failed\n", failures, checks);
         return 1;

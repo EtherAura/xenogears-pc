@@ -9,7 +9,9 @@
 #include "common.h"
 #include "main/game_state.h"
 #include "pc_bestiary.h"
+#include "pc_photo.h"
 #include "system/gameid.h"
+#include "system/photo.h"
 #include "system/settings.h"
 
 static int failures;
@@ -27,6 +29,9 @@ static char carrySetting[16];
 static int settingsWrites;
 static int disc = 1;
 static int japanese;
+static int drawing, restoring;
+int pcPhotoDrawing(void) { return drawing; }
+int photoActive(void) { return drawing || restoring; }
 GameState gameState;
 
 const char* settingsPath(void) { return settingsFile; }
@@ -89,6 +94,12 @@ static void checkSharedRecord(const char* path, const char* staging) {
     CHECK(xgBestiaryState('U', 2, 0, 0) == XG_BESTIARY_DEFEATED);
     CHECK(xgBestiaryState('J', 1, 0, 0) == XG_BESTIARY_CAUGHT_UP);
 
+    drawing = 1;
+    pcBestiaryNote(8, 9, 1);
+    CHECK(pcBestiaryKnown(0, 0) == 0 && !pcBestiaryKnown(8, 9));
+    CHECK(xgBestiaryCount() == 4 && fileEquals(path, fixture));
+    drawing = 0;
+
     CHECK(xgBestiaryCatchUp('U', 1, 8, 9) == 1);
     CHECK(xgBestiaryState('U', 1, 8, 9) == XG_BESTIARY_CAUGHT_UP);
     CHECK(xgBestiaryCatchUp('U', 1, 8, 9) == 0);
@@ -149,6 +160,12 @@ static void checkFreshGames(const char* first, const char* next) {
     CHECK(xgBestiaryCount() == 0);
     pcBestiaryNote(5, 6, 1);
     CHECK(!SDL_GetPathInfo(first, NULL));
+    restoring = 1;
+    pcBestiaryGameChanged(0, 1, 0); /* gameIdStateIo puts back the same fresh game */
+    restoring = 0;
+    drawing = 1;
+    CHECK(pcBestiaryKnown(5, 6));
+    drawing = 0;
     pcBestiaryGameChanged(0xbeef, 1, 1);
     CHECK(!xgBestiaryGameFresh() && xgBestiaryGameId() == 0xbeef);
     CHECK(SDL_GetPathInfo(first, NULL));

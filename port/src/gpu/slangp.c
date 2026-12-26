@@ -7,7 +7,8 @@
  *
  * A preset is "key = value" lines (values may be quoted, # starts a comment);
  * #reference "other.slangp" reads another preset first, whose keys this
- * file's then override. Paths are relative to the file that names them.
+ * file's then override. Relative paths start in the directory of the file
+ * that names them and accept both / and \ as separators.
  * A shader is GLSL 4.50 with the format's own lines: #include "file" (expanded
  * here), #pragma stage vertex|fragment (the lines before the first stage go
  * to both), #pragma name, #pragma format and
@@ -19,6 +20,7 @@
 
 #include <SDL3/SDL.h>
 #include <ctype.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -103,15 +105,18 @@ static int absolutePath(const char* p) {
 
 /* dir + rel (rel alone when absolute), cut at cap. */
 static void joinPath(const char* dir, const char* rel, char* out, size_t cap) {
+    int relative = !absolutePath(rel);
     size_t n = 0;
-    if (!absolutePath(rel)) {
+    if (relative) {
         size_t d = strlen(dir);
         n = d < cap - 1 ? d : cap - 1;
         memcpy(out, dir, n);
     }
     size_t r = strlen(rel);
     r = r < cap - 1 - n ? r : cap - 1 - n;
-    memcpy(out + n, rel, r);
+    for (size_t i = 0; i < r; i++) {
+        out[n + i] = relative && rel[i] == '\\' ? '/' : rel[i];
+    }
     out[n + r] = '\0';
 }
 
@@ -310,8 +315,7 @@ static int expand(SlangPreset* p, const char* path, Buf* out, int depth) {
     int reopen = 0; /* and the comment's start went with the #include line above */
     char* s = text;
     while (*s != '\0' && ok) {
-        char* end = strchr(s, '\n');
-        size_t n = end != NULL ? (size_t)(end - s) : strlen(s);
+        size_t n = strcspn(s, "\r\n");
         lineNo++;
         char* t = s;
         while (t < s + n && (*t == ' ' || *t == '\t')) {
@@ -347,7 +351,14 @@ static int expand(SlangPreset* p, const char* path, Buf* out, int depth) {
             put(out, "\n", 1);
         }
         reopen = include && inside;
-        s = end != NULL ? end + 1 : s + n;
+        /* Consume one CR, LF or CRLF. The expanded text uses LF throughout. */
+        s += n;
+        if (*s == '\r') {
+            s++;
+        }
+        if (*s == '\n') {
+            s++;
+        }
     }
     free(text);
     return ok;
@@ -741,11 +752,23 @@ void slangApplyParams(SlangPreset* p, const char* text) {
 
 void slangParamsText(const SlangPreset* p, char* out, size_t cap) {
     size_t n = 0;
+    if (cap == 0) {
+        return;
+    }
     out[0] = '\0';
     for (int i = 0; i < p->params && n + 1 < cap; i++) {
         const SlangParam* e = &p->param[i];
         if (e->value != e->def) {
-            int w = snprintf(out + n, cap - n, "%s%s=%g", n ? ";" : "", e->name, (double)e->value);
+            /* Keep %g's six digits where both slangApplyParams and the menu
+             * get the same float back. Nine suffice even for fine steps. */
+            char value[32];
+            for (int digits = 6; digits <= 9; digits++) {
+                snprintf(value, sizeof(value), "%.*g", digits, (double)e->value);
+                if (!isfinite(e->value) || ((float)atof(value) == e->value && strtof(value, NULL) == e->value)) {
+                    break;
+                }
+            }
+            int w = snprintf(out + n, cap - n, "%s%s=%s", n ? ";" : "", e->name, value);
             if (w < 0 || (size_t)w >= cap - n) {
                 out[n] = '\0';
                 break;

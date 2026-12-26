@@ -111,6 +111,7 @@ int main(int argc,char** argv) {
     vblank=1; textureCelSetRoot(a);
     const char* status=textureCelStatus();
     CHECK(!strcmp(status,"3 cel sprite variants ready; unmatched graphics keep native pixels. 2 sprites.txt lines ignored"));
+    CHECK(textureCelCount(0)==3 && textureCelCount(2)==2 && textureCelCount(4)==1 && textureCelCount(8)==0);
     uint8_t texels[256*256]; TextureSample s;
     DecodedTexture d=texture(texels,26,0,0,4,4,1); /* x 2560, y 256 */
     CHECK(textureCelSample(&d,d.request,2,&s) && s.indices && s.scale==2 && s.keep);

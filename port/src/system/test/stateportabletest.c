@@ -319,6 +319,117 @@ static int checkConvertRefusal(const StateHeader* h, const char* path, char* why
     return ok;
 }
 
+/* Step 5 schema priority (embedded preferred over poisoned disk; foreign cache has no .mac;
+ * synced disk schema verified by schemaDigest without .mac) and statePortableExport rules. */
+static int checkSharingPortable(const char* dir, char* why, size_t size) {
+    static const char writerJson[] =
+        "{\"version\":\"" SCHEMA_VERSION "\",\"types\":{\"1\":{\"k\":\"int\",\"size\":4,\"signed\":true}},"
+        "\"sections\":{\"test.data\":[4096,4100]},"
+        "\"variables\":[{\"name\":\"safePointId\",\"addr\":4096,\"size\":4,\"module\":\"test\","
+        "\"section\":\"data\",\"retail\":null,\"tid\":\"1\"}]}";
+    static const char readerJson[] =
+        "{\"version\":\"" SCHEMA_VERSION "\",\"types\":{\"1\":{\"k\":\"int\",\"size\":4,\"signed\":true}},"
+        "\"sections\":{\"test.data\":[8192,8196]},"
+        "\"variables\":[{\"name\":\"safePointId\",\"addr\":8192,\"size\":4,\"module\":\"test\","
+        "\"section\":\"data\",\"retail\":null,\"tid\":\"1\"}]}";
+    uint64_t wHash = stateHash(writerJson, sizeof writerJson - 1, 0);
+    uint8_t wDigest[STATE_MAC_SIZE];
+    stateDigest((const uint8_t*)writerJson, sizeof writerJson - 1, wDigest);
+    uint8_t* packedW = NULL;
+    size_t packedWLen = 0;
+    if (!stateSchemaPack((const uint8_t*)writerJson, sizeof writerJson - 1, &packedW, &packedWLen)) {
+        snprintf(why, size, "stateSchemaPack failed");
+        return 0;
+    }
+
+    StatePortable trailer = {.schemaHash = wHash, .safePoint = 7};
+    memcpy(trailer.schemaDigest, wDigest, STATE_MAC_SIZE);
+    uint32_t point = SDL_Swap32LE(7);
+    uint8_t zero8[8] = {0};
+    uint8_t bodyBuf[128];
+    size_t bn = putChunk(bodyBuf, "mem.test.data", &point, sizeof point);
+    bn += putChunk(bodyBuf + bn, "mem.stack.sp", zero8, 8);
+    bn += putChunk(bodyBuf + bn, "mem.stack", NULL, 0);
+    StateHeader h = {0};
+#ifdef VERSION_JP
+    memcpy(h.region, "JP", 3);
+#else
+    memcpy(h.region, "US", 3);
+#endif
+    h.bodySize = bn;
+    h.bodyHash = stateHash(bodyBuf, bn, 0);
+
+    char sharedPath[1100], fwdPath[1100], poisonPath[1100], cachePath[1100], cacheMac[1120];
+    snprintf(sharedPath, sizeof sharedPath, "%s/shared-embed.xgs", dir);
+    snprintf(fwdPath, sizeof fwdPath, "%s/shared-fwd.xgs", dir);
+    int ok = stateFileWriteShared(sharedPath, &h, NULL, bodyBuf, &trailer, packedW, packedWLen, why, size);
+    free(packedW);
+    if (!ok) return 0;
+
+    /* Plant a poisoned schema at schemas/<wHash>.xgschema: embedded schema MUST win over it! */
+    if (!stateSchemaFilePath(wHash, poisonPath, sizeof poisonPath) ||
+        !stateSchemaFilePathDigest(wDigest, cachePath, sizeof cachePath)) {
+        SDL_RemovePath(sharedPath);
+        return 0;
+    }
+    snprintf(cacheMac, sizeof cacheMac, "%s.mac", cachePath);
+    SDL_SaveFile(poisonPath, "not-valid-schema", 16);
+    SDL_RemovePath(cachePath);
+    SDL_RemovePath(cacheMac);
+
+    StateSchema* rSchema = stateSchemaParseAt(readerJson, sizeof readerJson - 1, stateImageBias(), why, size);
+    if (rSchema == NULL) {
+        SDL_RemovePath(poisonPath);
+        SDL_RemovePath(sharedPath);
+        return 0;
+    }
+    SDL_InitState savedI = own.init;
+    StateSchema* savedS = own.schema;
+    uint64_t savedH = own.hash;
+    own.schema = rSchema;
+    own.hash = stateHash(readerJson, sizeof readerJson - 1, 0);
+    SDL_SetInitialized(&own.init, true);
+
+    StateFileImage img;
+    StateConvertResult res = {0};
+    ok = stateFileImageRead(sharedPath, &img, why, size) &&
+         statePortableCanLoad(&img.header, &img, sharedPath, why, size) == 1;
+    /* Load once (cacheEmbedded = 0): succeeds via embedded schema, does NOT write cachePath. */
+    if (ok) {
+        ok = statePortableConvertEx(&img.header, bodyBuf, &img, sharedPath, bodyBuf, bn, 0, &res, why, size) == 1 &&
+             !SDL_GetPathInfo(cachePath, NULL);
+        stateConvertResultFree(&res);
+    }
+    /* Always accept (cacheEmbedded = 1): succeeds and caches foreign schema WITHOUT .mac! */
+    if (ok) {
+        ok = statePortableConvertEx(&img.header, bodyBuf, &img, sharedPath, bodyBuf, bn, 1, &res, why, size) == 1 &&
+             SDL_GetPathInfo(cachePath, NULL) && !SDL_GetPathInfo(cacheMac, NULL);
+        stateConvertResultFree(&res);
+    }
+    /* Forwarding a clean shared foreign file succeeds verbatim. */
+    if (ok) {
+        ok = statePortableExport(&img, fwdPath, why, size) == 1;
+        size_t n1 = 0, n2 = 0;
+        void* d1 = SDL_LoadFile(sharedPath, &n1);
+        void* d2 = SDL_LoadFile(fwdPath, &n2);
+        ok = ok && d1 != NULL && d2 != NULL && n1 == n2 && memcmp(d1, d2, n1) == 0;
+        SDL_free(d1);
+        SDL_free(d2);
+    }
+    stateFileImageFree(&img);
+
+    own.init = savedI;
+    own.schema = savedS;
+    own.hash = savedH;
+    stateSchemaFree(rSchema);
+    SDL_RemovePath(poisonPath);
+    SDL_RemovePath(cachePath);
+    SDL_RemovePath(cacheMac);
+    SDL_RemovePath(sharedPath);
+    SDL_RemovePath(fwdPath);
+    return ok;
+}
+
 int main(void) {
     static const uint8_t other[] = "{\"regions\":[],\"other\":true}";
     char dir[64], key[80], hidden[80], schemas[80];
@@ -958,6 +1069,10 @@ int main(void) {
     if (ok) {
         stage = "make a trailer at safe point 7 and file its trusted schema";
         ok = checkMake(dir, 7, why, sizeof why);
+    }
+    if (ok) {
+        stage = "Step 5 embedded schema priority, no-.mac foreign cache, and verbatim shared forwarding";
+        ok = checkSharingPortable(dir, why, sizeof why);
     }
     if (!ok) {
         fprintf(stderr, "stateportabletest: %s: %s\n", stage, why[0] ? why : SDL_GetError());

@@ -287,6 +287,27 @@ class CrashSymbols(unittest.TestCase):
         text = report(calls, version=MAP_VERSION, system="Linux")
         self.check_report(exe, "Linux", text, text + "crash_symbols.py: the report has no build ID for the game\n")
 
+    def test_a_build_id_on_the_first_call_only(self):
+        exe = self.linux()
+        crash.keep("2026.12.24.0", self.names, {"linux": exe})
+        at = {name: pc for pc, _, name in crash.functions(exe)[1]}
+        # as the bug report form has a crash (port/src/ui/reportform.h)
+        about = ("SIGSEGV (a bad memory access) at address 0x0, on the game's thread\n"
+                 " 2026.12.24.0 (tarball), US, the Enhanced engine, Linux\n"
+                 " showing: field, field 14, vblank 900, 16 s after the start\n")
+        first, library, later = (f"#00 pc {at['crashHere'] + 2:x} xenogears", "#01 pc 99 libc.so.6",
+                                 f"#02 pc {at['main'] + 2:x} xenogears")
+        text = f"{about}{first} (BuildId: {BUILD_ID.upper()})\n{library}\n{later}\n"
+        self.assertEqual(crash.name_report(text, self.names, None),
+                         f"{about}{first} (crashHere+0x2) (BuildId: {BUILD_ID.upper()})\n{library}\n{later} (main+0x2)\n")
+        other = text.replace(BUILD_ID.upper(), "ab" * 20)
+        self.assertEqual(crash.name_report(other, self.names, None),
+                         other + f"crash_symbols.py: another build than the one with these names ({BUILD_ID})\n")
+        # a call named already has it for those after it too
+        kept = f"#00 pc {at['main'] + 1:x} xenogears (kept+0x7) (BuildId: {BUILD_ID})\n"
+        self.assertEqual(crash.name_report(f"{about}{kept}{later}\n", self.names, None),
+                         f"{about}{kept}{later} (main+0x2)\n")
+
     def test_linux_build_id_ignores_libraries_and_named_calls(self):
         exe = self.linux()
         at = next(at for at, _, name in crash.functions(exe)[1] if name == "crashHere")

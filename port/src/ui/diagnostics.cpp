@@ -15,15 +15,18 @@
 //                            settings.ini, and a summary at its end (also
 //                            shown in the menu), when the game quits too: the
 //                            file is perflog.h's
-//   the diagnostic ZIP       a local export of runtime counters and settings,
-//                            with recent samples when timing is active
+//   the diagnostic ZIP       a local export of what runs here (the system,
+//                            the disc, counters, the changed settings), with
+//                            recent samples when timing is active: the text
+//                            is a bug report's report.txt too (diagnostics.h)
 //   the audio meter          the output's queue, target and underruns
 //                            (port/src/spu/output.c)
-//   the packs page           every pack library (texture-packs, sprite-packs,
-//                            glyph-packs, portrait-packs, ui-packs, beside the
-//                            executable unless settings.ini names another
-//                            folder): its pack.ini, what it holds, on and
-//                            off (its settings key), reload
+//   the packs page           Packs > For pack makers: every pack library
+//                            (texture-packs, sprite-packs, glyph-packs,
+//                            portrait-packs, ui-packs, beside the executable
+//                            unless settings.ini names another folder): its
+//                            pack.ini, what it holds, on and off (its
+//                            settings key), reload
 //   the A/B comparison       every replacement withheld and shown again in
 //                            place (textureReplacementsShow): nothing is
 //                            unloaded, so the picture comes back exactly
@@ -53,6 +56,7 @@
 #include <vector>
 
 #include "imgui.h"
+#include "browse_path.h"
 #include "diagnostics.h"
 #include "hotkey.h"
 #include "l10n.h"
@@ -71,13 +75,14 @@ extern "C" {
 #include "spu/output.h"
 #include "system/backup.h"
 #include "system/cputime.h"
+#include "system/crashlog.h"
 #include "system/engine.h"
+#include "system/env.h"
+#include "system/gamedata.h"
 #include "system/hw.h"
 #include "system/release.h"
 #include "system/settings.h"
-// port/src/gpu/texture.h (the GPU layer's internal header): a library read again from its settings.
-void texturePackShutdown(void);
-void textureCelShutdown(void);
+#include "system/sysinfo.h"
 // What the game shows now; weak: none before the game's code runs.
 int gpuTextureField(void) __attribute__((weak));
 }
@@ -272,23 +277,50 @@ void writeLine(const Sample& x) {
     if (!s.log.row({x.f, x.gpuValid, x.gpu, framesMs(a.queued), framesMs(a.target), x.field, mode})) stopLog();
 }
 
-// Only these runtime values go into a shareable report. Raw logs, settings
-// files, pack names, local paths and player data can identify the player or
-// contain their own game data.
+// The report's lines on the port, the system and the disc.
+void reportPort(std::ostream& out) {
+    const char* version = releaseVersion();
+    const char* video = SDL_GetCurrentVideoDriver();
+    const char* sound = SDL_GetCurrentAudioDriver();
+    out << "release=" << (version[0] != '\0' ? version : "development")
+        << "\nrelease_kind=" << releaseKindName(releaseKind());
+    if (releasePlatform()[0] != '\0') out << "\nrelease_platform=" << releasePlatform();
+    out << "\nbuild_revision=" << XG_BUILD_REV << "\nengine=" << engineName(engineThis())
+        << "\nplatform=" << SDL_GetPlatform() << "\nos=" << sysinfoOs()
+        << "\nlogical_cpus=" << SDL_GetNumLogicalCPUCores() << "\nram_mib=" << SDL_GetSystemRAM()
+        << "\nvulkan=" << sysinfoGpu() << "\ngpu_driver=" << sysinfoDriver()
+        << "\nvideo_driver=" << (video != nullptr ? video : "none")
+        << "\naudio_driver=" << (sound != nullptr ? sound : "none")
+        << "\ndisc_region=" << (cdDiscSectorCount() == 0 ? "unknown" : cdDiscIsJapanese() ? "JP" : "US")
+        << "\ndisc_number=" << cdBootDiscNumber() << "\ndisc_cooked=" << cdDiscCooked();
+    const PortDataReport* disc = portDataReport();
+    out << "\ndisc_modified=" << (disc->changes > 0);
+    if (disc->changes > 0) {
+        char print[24];
+        snprintf(print, sizeof print, "%016llx", disc->fingerprint);
+        out << "\ndisc_fingerprint=" << print;
+    }
+#ifndef __ANDROID__ // (the app keeps its own there)
+    out << "\nlast_run_crashed=" << crashLogLastCrashed();
+#endif
+    out << '\n';
+}
+
+// A bug report's report.txt. Only these values go into it: numbers and words of the game's own, and of the settings
+// what options.h changedList gives. Logs, the settings file, pack names, local paths and player data can identify the
+// player or contain their own game data.
 std::string diagnosticReport() {
     int width = 0, height = 0;
     if (SDL_Window* win = window()) SDL_GetWindowSizeInPixels(win, &width, &height);
-    const char* version = releaseVersion();
+    std::vector<std::string> changed;
+    const char* preset = opt::changedList(changed);
     std::ostringstream out;
     out.imbue(std::locale::classic());
-    out << "Project Exodus diagnostic report v1\n"
-        << "release=" << (version[0] != '\0' ? version : "development") << "\nbuild_revision=" << XG_BUILD_REV
-        << "\nengine=" << engineName(engineThis())
-        << "\nplatform=" << SDL_GetPlatform() << "\nlogical_cpus=" << SDL_GetNumLogicalCPUCores()
-        << "\nram_mib=" << SDL_GetSystemRAM() << "\nvulkan=" << sectionsVulkanDevice()
-        << "\ndisc_region=" << (cdDiscSectorCount() == 0 ? "unknown" : cdDiscIsJapanese() ? "JP" : "US")
-        << "\ndisc_number=" << cdBootDiscNumber()
-        << "\nfield=" << currentField() << "\nmode=" << modeName(pcWideGetMode()) << "\nvblank=" << hwVSyncCount()
+    out << "Xenogears port diagnostic report v2\n";
+    reportPort(out);
+    out << "preset=" << (preset[0] != '\0' ? preset : "none") << "\nsettings_changed=";
+    for (size_t i = 0; i < changed.size(); i++) out << (i > 0 ? ";" : "") << changed[i];
+    out << "\nfield=" << currentField() << "\nmode=" << modeName(pcWideGetMode()) << "\nvblank=" << hwVSyncCount()
         << "\nwindow_pixels=" << width << 'x' << height << "\naspect=" << presentAspectText()
         << "\nrender_scale=" << hiresScaleNow() << "\nscene_scale=" << hiresSceneScaleNow()
         << "\nscene_msaa=" << hiresSceneMsaaNow() << "\nreplacements_shown=" << textureReplacementsShown() << '\n';
@@ -326,14 +358,25 @@ void SDLCALL reportSaved(void*) {
     presentNotice(N_("Diagnostic ZIP saved"));
 }
 
+// name: the file's in reports/, a std::string that is this call's to delete.
+void SDLCALL reportSavedInReports(void* name) {
+    presentNotice(N_("Saved: %s"), ("reports/" + *static_cast<std::string*>(name)).c_str());
+    delete static_cast<std::string*>(name);
+}
+
 void SDLCALL reportFailed(void*) {
     presentNotice(N_("Could not save diagnostic ZIP"));
 }
 
+// files: what the dialog gives, nullptr when none could be shown: the save folder then takes it.
 void SDLCALL reportChosen(void* data, const char* const* files, int) {
     std::unique_ptr<std::string> report(static_cast<std::string*>(data));
-    if (files == nullptr) SDL_RunOnMainThread(reportFailed, nullptr, false);
-    else if (files[0] != nullptr) {
+    if (files == nullptr) {
+        fprintf(stderr, "diagnostics: no save dialog: %s\n", SDL_GetError());
+        std::string path = diagnosticsSaveZip("xenogears-diagnostics", {{"report.txt", report->data(), report->size()}});
+        if (path.empty()) SDL_RunOnMainThread(reportFailed, nullptr, false);
+        else SDL_RunOnMainThread(reportSavedInReports, new std::string(path.substr(path.find_last_of("/\\") + 1)), false);
+    } else if (files[0] != nullptr) {
         bool ok = backupWriteReport(files[0], report->data(), report->size()) != 0;
         SDL_RunOnMainThread(ok ? reportSaved : reportFailed, nullptr, false);
     }
@@ -342,8 +385,14 @@ void SDLCALL reportChosen(void* data, const char* const* files, int) {
 
 void saveDiagnosticReport() {
     if (savingReport.exchange(true)) return;
+    std::string* report = new std::string(diagnosticReport());
+    if (envFlagOf(SDL_getenv("XG_HEADLESS"))) { // nobody is there to answer a dialog
+        SDL_SetError("XG_HEADLESS");
+        reportChosen(report, nullptr, 0);
+        return;
+    }
     static const SDL_DialogFileFilter filter[] = {{"ZIP", "zip"}};
-    SDL_ShowSaveFileDialog(reportChosen, new std::string(diagnosticReport()), window(), filter, 1, "xenogears-diagnostics.zip");
+    SDL_ShowSaveFileDialog(reportChosen, report, window(), filter, 1, "xenogears-diagnostics.zip");
 }
 
 void logFailed() {
@@ -412,36 +461,70 @@ void replacementsRow() {
 void audioRows() {
     SpuOutputLevels a;
     spuOutputLevels(&a);
+    char value[32];
     if (opt::row(N_("Audio queue"))) {
         if (!a.open) {
             hint("No sound output yet.");
         } else {
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("%.1f ms", framesMs(a.queued));
+            snprintf(value, sizeof value, "%.1f ms", framesMs(a.queued));
+            opt::plainValue(value);
             hint("%d frames now, %.1f ms on average%s; ceiling %.0f ms.", a.queued, framesMs(a.average),
                  a.prefilling ? " (filling its reserve)" : "", framesMs(a.max));
         }
     }
-    if (opt::row(N_("Audio target"), "audio_latency audio_latency_max") && a.open) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::Text("%.0f ms", framesMs(a.target));
-        int grown = a.target - a.base;
-        if (grown > 0)
-            hint("audio_latency %.0f ms, grown %.0f ms by underruns (shrinks again after half a minute without one), "
-                 "up to audio_latency_max %.0f ms.", framesMs(a.base), framesMs(grown), framesMs(a.max));
-        else
-            hint("audio_latency %.0f ms; underruns grow it up to audio_latency_max %.0f ms.", framesMs(a.base),
-                 framesMs(a.max));
+    if (opt::row(N_("Audio target"))) { // (measured, no setting: its reset would be Latency's)
+        if (!a.open) {
+            hint("No sound output yet.");
+        } else {
+            snprintf(value, sizeof value, "%.0f ms", framesMs(a.target));
+            opt::plainValue(value);
+            int grown = a.target - a.base;
+            if (grown > 0)
+                hint("audio_latency %.0f ms, grown %.0f ms by underruns (shrinks again after half a minute without one), "
+                     "up to audio_latency_max %.0f ms.", framesMs(a.base), framesMs(grown), framesMs(a.max));
+            else
+                hint("audio_latency %.0f ms; underruns grow it up to audio_latency_max %.0f ms.", framesMs(a.base),
+                     framesMs(a.max));
+        }
     }
     if (opt::row(N_("Underruns"))) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::Text("%d", spuOutputStarved());
+        snprintf(value, sizeof value, "%d", spuOutputStarved());
+        opt::plainValue(value);
         hint("Since the game started: the device found the queue empty (a gap). %d pushes found it dry, %d lossy cuts.",
              spuOutputDryPushes(), spuOutputCuts());
     }
 }
 
 } // namespace
+
+// ---- for a bug report (diagnostics.h) --------------------------------------------------------
+
+std::string diagnosticsReport() {
+    init();
+    return diagnosticReport();
+}
+
+std::string diagnosticsFolder() {
+    return logDir();
+}
+
+std::string diagnosticsSaveZip(const char* name, const std::vector<BackupReportFile>& files) {
+    if (settingsPath() == nullptr) {
+        SDL_SetError("no save folder in this run");
+        return "";
+    }
+    const char separator = WINDOWS_PATHS ? '\\' : '/';
+    const std::string folder = logDir() + separator + "reports";
+    SDL_Time now = 0;
+    SDL_DateTime at = {};
+    SDL_GetCurrentTime(&now);
+    SDL_TimeToDateTime(now, &at, true);
+    char stamp[80];
+    snprintf(stamp, sizeof stamp, "-%04d-%02d-%02d-%02d%02d%02d.zip", at.year, at.month, at.day, at.hour, at.minute, at.second);
+    const std::string path = folder + separator + name + stamp;
+    if (!SDL_CreateDirectory(folder.c_str()) || !backupWriteReportFiles(path.c_str(), files.data(), (int)files.size())) return "";
+    return path;
+}
 
 // ---- the C side ------------------------------------------------------------------------------
 
@@ -542,7 +625,8 @@ void diagnosticsPerfRows() {
     if (opt::settingRow("perf_log_key")) {
         char label[96];
         snprintf(label, sizeof(label), "%s###diag_log", s.log.isOpen() ? tr("Stop recording") : tr("Start recording"));
-        if (!opt::indexing() && ImGui::Button(label)) {
+        opt::stackIfTooWide({label, tr("Save diagnostic ZIP")});
+        if (!opt::indexing() && opt::actionRow({{label}}) == 0) {
             if (s.log.isOpen()) stopLog();
             else startLog();
         }
@@ -557,10 +641,16 @@ void diagnosticsPerfRows() {
         hint("Every vblank's timing, GPU time, audio queue, field and screen in perf-<date>.log beside settings.ini, "
              "with a summary when it stops. Hotkey: %s (perf_log_key).", hotkeyLabel(s.logKey).text);
     }
-    if (ImGui::Button(tr("Save diagnostic ZIP"))) saveDiagnosticReport();
-    hint("Shift+F2. Includes runtime settings and recent timings if the overlay or log is on. Saved locally.");
+    const char* const aboutZip =
+        N_("Shift+F2. Without logs: the version, your system, the graphics chip and its driver, the disc's release, the "
+           "settings you changed, where you are in the game, some numbers about this run, and recent timings if the "
+           "performance overlay or log is on. For a bug report: System > Report a problem.");
+    if (opt::row("Diagnostic ZIP", nullptr, 0, aboutZip)) {
+        opt::stackIfTooWide({s.log.isOpen() ? tr("Stop recording") : tr("Start recording"), tr("Save diagnostic ZIP")});
+        if (!opt::indexing() && opt::actionRow({{tr("Save diagnostic ZIP")}}) == 0) saveDiagnosticReport();
+        hint(aboutZip);
+    }
     audioRows();
-    replacementsRow();
 }
 
 // ---- the packs page --------------------------------------------------------------------------
@@ -615,11 +705,6 @@ std::string readText(const std::string& path, size_t limit) {
     return text;
 }
 
-bool isDir(const std::string& path) {
-    SDL_PathInfo info;
-    return !path.empty() && SDL_GetPathInfo(path.c_str(), &info) && info.type == SDL_PATHTYPE_DIRECTORY;
-}
-
 std::string fileDate(const std::string& path) {
     SDL_PathInfo info;
     if (!SDL_GetPathInfo(path.c_str(), &info)) return std::string();
@@ -652,14 +737,14 @@ long sumOf(const std::string& text, const char* key) {
 }
 
 struct Ini {
-    std::string name, author, version, path;
+    std::string name, author, version, date; // date: the file's ("" no file)
 };
 Ini readIni(const std::vector<std::string>& candidates) {
     Ini ini;
     for (const std::string& p : candidates) {
         std::string text = readText(p, 8192);
         if (text.empty()) continue;
-        ini.path = p;
+        ini.date = fileDate(p);
         size_t at = 0;
         while (at < text.size()) {
             size_t end = text.find('\n', at);
@@ -685,40 +770,38 @@ Ini readIni(const std::vector<std::string>& candidates) {
 enum Library { LIB_TEXTURES, LIB_SPRITES, LIB_GLYPHS, LIB_PORTRAITS, LIB_UI, LIBS };
 const char* const libTitles[LIBS] = {N_("Field textures"), N_("Field sprites"), N_("Lettering"), N_("Portraits"),
                                      N_("Cel HUD and icons")};
-const char* const libFolders[LIBS] = {"texture-packs", "sprite-packs", "glyph-packs", "portrait-packs", "ui-packs"};
 const char* const libKeys[LIBS] = {"texture_pack", "sprite_packs", "glyph_packs", "portrait_packs", "ui_packs"};
 
+// What a library's files hold, read when one of its rows first shows it (libraryFiles).
 struct PackInfo {
-    bool scanned = false;
-    bool on = false;
-    std::string root, defaultRoot, status;
+    int reloads = -1;         // packReloads() as they were read
+    int language = -1;        // the menu's as the facts were written
+    uint64_t portraitGen = 0; // PortraitPackStats.generation as LIB_PORTRAITS was read
+    std::string folder;
     Ini ini;
     std::vector<std::string> facts;
 };
 PackInfo libs[LIBS];
 
-std::string version() {
-    return texturePackVersion();
-}
-
-void scan(int lib) {
+void scan(int lib, const std::string& folder) {
     PackInfo& p = libs[lib];
     p = PackInfo();
-    p.scanned = true;
-    char def[4096];
-    enginePackDir(libFolders[lib], def, sizeof(def));
-    p.defaultRoot = def;
-    char line[512];
+    p.reloads = packReloads();
+    p.language = l10nLanguage();
+    p.folder = folder;
+    if (lib == LIB_PORTRAITS) {
+        PortraitPackStats st;
+        portraitPackStats(&st);
+        p.portraitGen = st.generation;
+    }
+    if (folder.empty()) return;
+    char line[512], path[4096];
+    const bool there = texturePackVersionDir(folder.c_str(), path, sizeof(path)) != 0;
+    const std::string dir = path; // its folder for this disc (or the other release's)
     switch (lib) {
     case LIB_TEXTURES: {
-        TexturePackStats ts;
-        texturePackStats(&ts);
-        p.root = texturePackRoot();
-        p.on = ts.enabled != 0;
-        p.status = ts.message;
-        std::string dir = p.root + "/" + version();
-        p.ini = readIni({dir + "/pack.ini", p.root + "/pack.ini"});
-        if (!isDir(dir)) break;
+        p.ini = readIni({dir + "/pack.ini", folder + "/pack.ini"});
+        if (!there) break;
         Counts c = countFiles(dir);
         std::string rooms = readText(dir + "/rooms.txt", 1u << 24);
         std::vector<int> fields;
@@ -732,18 +815,15 @@ void scan(int lib) {
             }
             at = end == std::string::npos ? rooms.size() : end + 1;
         }
-        snprintf(line, sizeof(line), "%ld PNG images; rooms.txt: %ld pages for %zu fields", c.png, pages, fields.size());
+        snprintf(line, sizeof(line), tr("%ld PNG images; rooms.txt: %ld pages for %zu fields"), c.png, pages, fields.size());
         p.facts.push_back(line);
         if (!rooms.empty()) p.facts.push_back("rooms.txt " + fileDate(dir + "/rooms.txt"));
         break;
     }
     case LIB_SPRITES: {
-        p.root = textureSpritePackRoot();
-        p.on = !p.root.empty();
-        p.status = p.on ? "Ready" : "Off, or no " + version() + " folder";
-        if (!p.on) break;
-        p.ini = readIni({p.root + "/pack.ini"});
-        std::string parts = readText(p.root + "/parts.tsv", 1u << 26);
+        p.ini = readIni({folder + "/pack.ini"});
+        if (!there) break;
+        std::string parts = readText(folder + "/parts.tsv", 1u << 26);
         long cels = 0, distinct = 0;
         std::string last;
         for (size_t at = 0; at < parts.size();) {
@@ -755,73 +835,58 @@ void scan(int lib) {
             cels++;
             if (part != last) distinct++, last = part;
         }
-        std::string dir = p.root + "/" + version();
         Counts c = countFiles(dir);
-        snprintf(line, sizeof(line), "parts.tsv: %ld parts, %ld cels; %ld cel maps, %ld poses", distinct, cels,
+        snprintf(line, sizeof(line), tr("parts.tsv: %ld parts, %ld cels; %ld cel maps, %ld poses"), distinct, cels,
                  c.png - c.pose, c.pose);
         p.facts.push_back(line);
-        std::string merge = readText(p.root + "/merge.json", 1u << 26);
+        std::string merge = readText(folder + "/merge.json", 1u << 26);
         if (!merge.empty()) {
-            snprintf(line, sizeof(line), "merge.json (%s): %ld merged sets, %ld poses, %ld cel maps",
-                     fileDate(p.root + "/merge.json").c_str(), countOf(merge, "\"pack\""), sumOf(merge, "\"poses\""),
+            snprintf(line, sizeof(line), tr("merge.json (%s): %ld merged sets, %ld poses, %ld cel maps"),
+                     fileDate(folder + "/merge.json").c_str(), countOf(merge, "\"pack\""), sumOf(merge, "\"poses\""),
                      sumOf(merge, "\"cel_maps\""));
             p.facts.push_back(line);
         }
-        std::string prov = readText(p.root + "/provenance.json", 1u << 26);
+        std::string prov = readText(folder + "/provenance.json", 1u << 26);
         if (!prov.empty()) {
-            snprintf(line, sizeof(line), "provenance.json (%s): %ld replacements", fileDate(p.root + "/provenance.json").c_str(),
-                     countOf(prov, "\"key\""));
+            snprintf(line, sizeof(line), tr("provenance.json (%s): %ld replacements"),
+                     fileDate(folder + "/provenance.json").c_str(), countOf(prov, "\"key\""));
             p.facts.push_back(line);
         }
         break;
     }
     case LIB_GLYPHS: {
-        std::string dir = textureGlyphPackDir();
-        p.on = !dir.empty();
-        const char* set = settingsGet("glyph_packs");
-        p.root = p.on ? dir.substr(0, dir.find_last_of("/\\")) : set != nullptr ? set : p.defaultRoot;
-        p.status = p.on ? (textureUseGlyphs(PC_TEX_TEXT) ? "Ready" : "Ready; Text's appearance is not Glyphs")
-                        : "Off, or no " + version() + " folder";
-        p.ini = readIni({p.root + "/pack.ini", dir + "/pack.ini"});
-        if (!p.on) break;
+        p.ini = readIni({folder + "/pack.ini", dir + "/pack.ini"});
+        if (!there) break;
         Counts c = countFiles(dir);
-        snprintf(line, sizeof(line), "%ld glyph maps", c.png);
+        snprintf(line, sizeof(line), tr("%ld glyph maps"), c.png);
         p.facts.push_back(line);
         static const char* const provenance[] = {"provenance.json", "provenance-sheets.json", "provenance-bios.json"};
         for (const char* f : provenance) {
-            std::string text = readText(p.root + "/" + f, 1u << 26);
+            std::string text = readText(folder + "/" + f, 1u << 26);
             if (text.empty()) continue;
-            snprintf(line, sizeof(line), "%s (%s): %ld glyphs", f, fileDate(p.root + "/" + f).c_str(), countOf(text, "\"key\""));
+            snprintf(line, sizeof(line), tr("%s (%s): %ld glyphs"), f, fileDate(folder + "/" + f).c_str(), countOf(text, "\"key\""));
             p.facts.push_back(line);
         }
         break;
     }
     case LIB_PORTRAITS: {
-        p.root = portraitPackRoot();
-        PortraitPackStats ps;
-        portraitPackStats(&ps);
-        p.on = ps.enabled || ps.menuEnabled || ps.battleEnabled;
-        p.status = ps.message;
         for (int i = 1; i < portraitPackCount(); i++) {
             const PortraitSet* set = portraitPackSet(i);
-            Counts c = countFiles(p.root + "/" + set->id + "/" + version());
-            snprintf(line, sizeof(line), "%s: %s%s%s, %ld pictures", set->id, set->name, set->author[0] ? " by " : "",
+            Counts c;
+            if (texturePackVersionDir((folder + "/" + set->id).c_str(), path, sizeof(path))) c = countFiles(path);
+            snprintf(line, sizeof(line), tr("%s: %s%s%s, %ld pictures"), set->id, set->name, set->author[0] ? tr(" by ") : "",
                      set->author, c.png);
             p.facts.push_back(line);
         }
         break;
     }
     case LIB_UI: {
-        p.root = textureCelRoot();
-        p.status = textureCelStatus();
-        p.ini = readIni({p.root + "/pack.ini"});
+        p.ini = readIni({folder + "/pack.ini"});
         static const int scales[] = {2, 4, 8};
         for (int sc : scales) {
-            char path[64];
-            snprintf(path, sizeof(path), "/cel-%dx/", sc);
-            std::string list = readText(p.root + path + version() + "/sprites.txt", 1u << 16);
+            snprintf(path, sizeof(path), "/cel-%dx/%s/sprites.txt", sc, texturePackVersion()); // (its own disc's alone)
+            std::string list = readText(folder + path, 1u << 16);
             if (list.empty()) continue;
-            p.on = true;
             long n = 0;
             for (size_t at = 0; at < list.size();) {
                 size_t end = list.find_first_of("\r\n", at);
@@ -830,7 +895,7 @@ void scan(int lib) {
                 size_t b = row.find_first_not_of(" \t");
                 if (b != std::string::npos && row[b] != '#') n++;
             }
-            snprintf(line, sizeof(line), "cel %dx: %ld sprites", sc, n);
+            snprintf(line, sizeof(line), tr("cel %dx: %ld sprites"), sc, n);
             p.facts.push_back(line);
         }
         break;
@@ -838,110 +903,72 @@ void scan(int lib) {
     }
 }
 
-// On: the library beside the executable (its key out of settings.ini); off: none.
-void setLibrary(int lib, bool on) {
-    switch (lib) {
-    case LIB_TEXTURES:
-        textureFreezeAppearances(); // every category keeps its look (as the Display section's pack folder does)
-        if (on) {
-            settingsUnset("texture_pack");
-            settingsSave();
-            texturePackShutdown(); // read again from its settings: the default library, not a chosen pack
-            texturePackReload();
-        } else {
-            texturePackSetRoot("");
-        }
-        break;
-    case LIB_SPRITES:
-    case LIB_GLYPHS:
-        if (on) settingsUnset(libKeys[lib]);
-        else settingsSet(libKeys[lib], "none");
-        settingsSave();
-        texturePackReload();
-        break;
-    case LIB_UI:
-        if (on) {
-            settingsUnset("ui_packs");
-            settingsSave();
-            textureCelShutdown();
-            textureCelReload();
-        } else {
-            textureCelSetRoot("none");
-        }
-        break;
-    default:
-        break;
-    }
-    for (PackInfo& p : libs) p.scanned = false; // one reload reads several libraries again
-}
-
-void reloadLibrary(int lib) {
-    if (lib == LIB_PORTRAITS) portraitPackReload();
-    else if (lib == LIB_UI) textureCelReload();
-    else texturePackReload();
-    for (PackInfo& p : libs) p.scanned = false;
-}
-
-void portraitChoice(const char* key, const char* id, const char* selected, int (*select)(const char*)) {
-    if (!opt::settingRow(key)) return;
-    std::vector<const char*> names;
-    int value = 0;
-    for (int i = 0; i < portraitPackCount(); i++) {
-        const PortraitSet* set = portraitPackSet(i);
-        if (!strcmp(set->id, selected)) value = i;
-        names.push_back(i == 0 ? N_("Original") : set->id);
-    }
-    /* the texture pack's pictures (a Beetle PSX HW pack's faces): portrait_set=texture-pack */
-    if (!strcmp(selected, PORTRAIT_TEXTURE_PACK)) value = (int)names.size();
-    names.push_back(N_("Texture pack"));
-    int c = dropdown(id, names.data(), (int)names.size(), value);
-    if (c != value) {
-        select(c == portraitPackCount() ? PORTRAIT_TEXTURE_PACK : portraitPackSet(c)->id);
-        libs[LIB_PORTRAITS].scanned = false;
-    }
-}
-
-void library(int lib) {
+// A library's files: read when a row first shows them, and again after a reload, in another folder or in another
+// language. Not for the Search page's index, which would read every library's at the first letter typed.
+const PackInfo& libraryFiles(int lib) {
     PackInfo& p = libs[lib];
-    if (!p.scanned) scan(lib);
-    opt::group(libTitles[lib]);
+    if (opt::indexing() && !opt::reading()) return p;
+    const std::string folder = packFolder(libKeys[lib]);
+    bool stale = p.reloads != packReloads() || p.folder != folder || p.language != l10nLanguage();
+    if (!stale && lib == LIB_PORTRAITS) {
+        PortraitPackStats st;
+        portraitPackStats(&st);
+        stale = p.portraitGen != st.generation;
+    }
+    if (stale) scan(lib, folder);
+    return p;
+}
+
+// A library, a part of its category (its rows have the same names in each: the Search page tells them apart by it).
+void library(int lib) {
+    const char* key = libKeys[lib];
+    opt::part(libTitles[lib]);
     if (opt::row(N_("Folder"))) {
-        ImGui::AlignTextToFramePadding();
-        textLines(p.root.empty() ? tr("none") : p.root.c_str());
-        if (p.root != p.defaultRoot) hint("Beside the executable: %s (%s in settings.ini names another).", p.defaultRoot.c_str(), libKeys[lib]);
+        const std::string folder = packFolder(key);
+        pathText(folder.empty() ? nullptr : folder.c_str(), "none");
+        hint("Beside the executable: %s (%s in settings.ini names another).", packDefaultFolder(key).c_str(), key);
     }
-    if (!p.ini.path.empty() && opt::row(N_("Pack"))) {
-        ImGui::AlignTextToFramePadding();
-        textLines(p.ini.name.empty() ? "-" : p.ini.name.c_str());
-        std::string by = p.ini.author;
-        if (!p.ini.version.empty()) by += (by.empty() ? "version " : ", version ") + p.ini.version;
-        if (!by.empty()) textLines(by.c_str());
-        hint("From its pack.ini (%s).", fileDate(p.ini.path).c_str());
+    if (lib != LIB_PORTRAITS && opt::row(N_("Pack"))) { // (each portrait set has a name of its own: Contents)
+        const Ini& ini = libraryFiles(lib).ini;
+        if (ini.author.empty()) {
+            opt::plainValue(ini.name.empty() ? "-" : (ini.name + (ini.version.empty() ? "" : " " + ini.version)).c_str());
+        } else {
+            opt::leftAlign();
+            ImGui::AlignTextToFramePadding();
+            textLines(ini.name.empty() ? "-" : (ini.name + (ini.version.empty() ? "" : " " + ini.version)).c_str());
+            textLines(ini.author.c_str());
+        }
+        if (!ini.date.empty()) hint("From its pack.ini (%s).", ini.date.c_str());
+        else hint("A pack.ini in its folder gives a pack its name, its author and its version.");
     }
-    if (!p.facts.empty() && opt::row(N_("Contents"))) {
-        ImGui::AlignTextToFramePadding();
-        for (const std::string& f : p.facts) textLines(f.c_str());
+    if (opt::row(N_("Contents"))) {
+        const std::vector<std::string>& facts = libraryFiles(lib).facts;
+        if (facts.empty()) {
+            opt::plainValue("-");
+        } else if (facts.size() == 1) {
+            opt::plainValue(facts[0].c_str());
+        } else {
+            opt::leftAlign();
+            ImGui::AlignTextToFramePadding();
+            for (const std::string& f : facts) textLines(f.c_str());
+        }
         hint("Counted from the pack's files when this page first showed, and after each reload.");
     }
-    if (lib == LIB_PORTRAITS) {
-        portraitChoice("portrait_set", "##diag_dialogue", portraitPackSelected(), portraitPackSelect);
-        portraitChoice("menu_portrait_set", "##diag_menu", portraitMenuPackSelected(), portraitMenuPackSelect);
-        portraitChoice("battle_portrait_set", "##diag_battle", portraitBattlePackSelected(), portraitBattlePackSelect);
-        if (!p.status.empty() && opt::plain()) hint("%s", p.status.c_str());
-    } else if (opt::settingRow(libKeys[lib])) {
-        static const char* const names[] = {N_("On"), N_("Off")};
-        int v = p.on ? 0 : 1;
+    if (opt::settingRow(key, nullptr, false)) { // (the setting's own row is in Pack folders)
+        static const char* const names[] = {N_("Off"), N_("On")};
+        int v = packFolder(key).empty() ? 0 : 1;
         char id[32];
         snprintf(id, sizeof(id), "##diag_use%d", lib);
         int c = dropdown(id, names, 2, v);
-        if (c != v) setLibrary(lib, c == 0);
-        overrideNote(libKeys[lib]);
-        if (!p.status.empty()) hint("%s", p.status.c_str());
+        if (c != v) packSwitch(key, c == 1);
+        packStatus(key);
+        overrideNote(key);
     }
     if (opt::row(N_("Reload"))) {
         char label[96];
         snprintf(label, sizeof(label), "%s##diag_reload%d", tr("Read the files again"), lib);
-        if (!opt::indexing() && ImGui::Button(label)) reloadLibrary(lib);
+        if (!opt::indexing() && opt::actionRow({{label}}) == 0) packReload(key);
+        packStatus(key);
         if (lib == LIB_TEXTURES || lib == LIB_SPRITES || lib == LIB_GLYPHS)
             hint("Field textures, sprites and lettering are read again together.");
     }
@@ -952,9 +979,6 @@ void library(int lib) {
 void diagnosticsPacksPage() {
     init();
     readKeys();
-    if (opt::plain())
-        textLines(tr("The replacement libraries this game finds (beside the executable unless settings.ini names "
-                     "another folder). Each draws only where its category's appearance uses it (Display)."));
     replacementsRow();
     for (int lib = 0; lib < LIBS; lib++) library(lib);
 }

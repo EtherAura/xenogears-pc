@@ -1,7 +1,7 @@
 # The settings menu's About section (port/src/ui): the build line, the port's
 # own licence (port/COPYING, GPL-3.0-or-later) and the licences of the
-# libraries in the executable (SDL3, Dear ImGui, the jukebox font, libchdr and its decoders). Run at each
-# build by the ui_buildinfo target (port/CMakeLists.txt). OUT is rewritten
+# libraries in the executable (SDL3, Dear ImGui, the jukebox font, libchdr and its decoders, the QR code
+# generator, rcheevos). Run at each build by the ui_buildinfo target (port/CMakeLists.txt). OUT is rewritten
 # only when its text changes, so an unchanged tree recompiles nothing.
 #
 #   cmake -DOUT=<header> -DROOT=<repository> -DVERSION=US|JP -DTYPE=<build type>
@@ -70,6 +70,12 @@ endif()
 # libchdr and the decoders it is built with (the .chd reader, port/third_party/libchdr), in every build.
 file(READ "${ROOT}/port/third_party/libchdr/LICENSES.txt" chd)
 string(APPEND text "static const char xgLicenseChd[] = R\"xglicence(${chd})xglicence\";\n")
+# The QR code of the menu's Report a problem (port/third_party/qrcodegen), in every build but Android's.
+file(READ "${ROOT}/port/third_party/qrcodegen/LICENSE.txt" qrcodegen)
+string(APPEND text "static const char xgLicenseQrcodegen[] = R\"xglicence(${qrcodegen})xglicence\";\n")
+# rcheevos (achievements runtime and MD5, port/third_party/rcheevos), in every build.
+file(READ "${ROOT}/port/third_party/rcheevos/LICENSE" rcheevos)
+string(APPEND text "static const char xgLicenseRcheevos[] = R\"xglicence(${rcheevos})xglicence\";\n")
 file(READ "${ROOT}/port/third_party/jukebox-font/LICENSE.txt" jukebox_font)
 file(READ "${ROOT}/port/COPYING" port_licence)
 string(APPEND text "static const char xgLicensePort[] = R\"xglicence(${port_licence})xglicence\";\n")

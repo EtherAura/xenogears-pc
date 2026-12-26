@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-typedef struct { char id[128], name[128], author[128]; } PortraitSet;
+typedef struct { char id[128], name[128], author[128]; int hasVersionDir; } PortraitSet;
 /* Lookups by picture: dialogue (64 px), menu (48 px), the menu's 24 px
  * faces (the Load screen's) and battle (24 px). */
 enum { PORTRAIT_DIALOGUE, PORTRAIT_MENU, PORTRAIT_MENU_THUMB, PORTRAIT_BATTLE, PORTRAIT_KINDS };

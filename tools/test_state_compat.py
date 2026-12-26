@@ -1771,7 +1771,7 @@ class PlatformGateTest(TestCase):
         with TemporaryDirectory() as t:
             root = Path(t)
             receipt = root / "result.json"
-            argv = [sp.__file__, self.CURRENT, "--work", str(root / "work"), "--archive", str(root / "archive"),
+            argv = [sp.__file__, self.CURRENT, "--full", "--work", str(root / "work"), "--archive", str(root / "archive"),
                     "--linux-corpora", str(root / "linux"), "--assets-from", str(root / "assets"),
                     "--runners", str(root / "runners.json"), "--draft-assets", str(root / "draft.json"),
                     "--discs", str(root / "discs"), "--result-file", str(receipt)]
@@ -2342,7 +2342,7 @@ assert sys.stdin.read() == ""
                 config = {target: {"backend": "command", "command": ["runner"]} for target in sp.TARGETS}
                 config["memory_cards"] = batch.fixtures
                 runners = put(root / "runners.json", json.dumps(config))
-                argv = [sp.__file__, self.CURRENT, "--work", str(root / "work"), "--archive", str(root / "archive"),
+                argv = [sp.__file__, self.CURRENT, "--full", "--work", str(root / "work"), "--archive", str(root / "archive"),
                         "--linux-corpora", str(root / "linux"), "--assets-from", str(root / "assets"),
                         "--runners", str(runners), "--discs", str(root / "discs")]
                 current = {"canonical": True, "gate": {"passed": True}, "configs": {}}

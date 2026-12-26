@@ -7,6 +7,7 @@
 #include "common.h"
 #include "pc_state.h"
 #include "pc_game.h"
+#include "partychange.h"
 
 extern u16 g_padButtonForField;
 void pcDiscardQueuedFieldStart(void);
@@ -38,6 +39,7 @@ static struct {
 } fieldWait;
 
 void pcFieldWaitSafePoint(s32 kind, s32 playTime, s32 firstFrame, s32 comboHeld) {
+    pcFieldPartyChangeWait();
     fieldWait.kind = kind;
     fieldWait.playTime = playTime;
     fieldWait.firstFrame = firstFrame;

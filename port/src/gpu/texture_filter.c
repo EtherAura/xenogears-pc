@@ -62,12 +62,9 @@ static int readFilter(const char* key) {
     return TEXTURE_FILTER_NEAREST;
 }
 
-static void load(void) {
-    if(loaded)return;
-    loaded=1;
-    textureGlyphPolicy(textUsesGlyphs);
+static void readSettings(void) {
     for(int k=0;k<PC_TEX_CLASSES;k++) {
-        appearance[k]=-1;
+        appearance[k]=-1;clearMix(k);
         if(!keys[k])continue;
         char about[400];
         snprintf(about,sizeof(about),"%s filter%s%s: nearest (default), linear (transparent edges) or edge (resolution-aware "
@@ -93,6 +90,15 @@ static void load(void) {
     settingsDescribe(interfaceKey, "In-game interface artwork filter: nearest (default), linear or edge");
     interfaceFilter = readFilter(interfaceKey);
 }
+
+static void load(void) {
+    if(loaded)return;
+    loaded=1;
+    textureGlyphPolicy(textUsesGlyphs);
+    readSettings();
+}
+
+void textureAppearanceReload(void) {load();readSettings();}
 
 int textureInterfaceFilter(void) { load(); return interfaceFilter; }
 

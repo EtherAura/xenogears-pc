@@ -93,8 +93,8 @@ enum {
     NP_END_NONE,
     NP_END_ERROR,          /* the socket (why says) */
     NP_END_NOBODY,         /* host: nobody joined in time */
-    NP_END_NO_ANSWER,      /* joiner: no WELCOME (the address, the port, a firewall, the code), or an IPv6 address
-                            * where the system has no IPv6 (at once) */
+    NP_END_NO_ANSWER,      /* joiner sent a HELLO without a complete answer (address, port, firewall, code),
+                            * or had only IPv6 addresses on a system without IPv6 (at once) */
     NP_END_REFUSED_BUILD,  /* joiner: the host runs another game (another compatibility id) */
     NP_END_REFUSED_REGION, /* ... another region */
     NP_END_BUSY,           /* ... the host is busy */
@@ -108,6 +108,7 @@ enum {
     NP_END_PEER_PARTY,     /* joiner: this side refused the host's party (partyReason, partyMember) */
     NP_END_REFUSED_MODE,   /* joiner: the host chose a mode other than the one asked for (Gear Battling, a
                             * minigame), or plays a minigame and this side asked for none */
+    NP_END_SEND_FAILED,    /* the joiner's system accepted no HELLO for any address by the deadline */
 };
 
 /* What happens, for the program's messages (NpSession.note). */
@@ -281,17 +282,21 @@ int npAssemblyTake(NpAssembly* a, const uint8_t* p, int* done);
 /* The handshake. Host: the first player with the right code, build and
  * region (and in party vs party a party that passes s->partyCheck), within
  * `waitNs` (refused ones get their answer and are noted); the terms are
- * s->terms. Joiner: HELLO (and its party's pages) to `host` until the
- * WELCOME (and the host's party's, which must pass s->partyCheck: else the
- * host is told, and the session ends), within `waitNs`; the terms land in
- * s->terms. A host with two addresses may answer from another one than
- * `host`: the joiner goes on with the one it answers from (s->peer). Either
- * side's party lands in the other's peerParty. An older build's HELLO gets
+ * s->terms. Joiner: npJoin for one address, npJoinAny for the resolver's
+ * list (1..NET_ADDR_MAX). One nonce and one wait for the whole list. Each
+ * HELLO and its party pages go to the next address in turn, skipping IPv6
+ * on an IPv4 socket.
+ * From the first WELCOME or SETTINGS with this nonce, even from an address
+ * not called, try only that address (s->peer) until the whole answer is in.
+ * The terms land in s->terms. The host's party must pass s->partyCheck:
+ * else the host is told, and the session ends. Either side's party lands
+ * in the other's peerParty. An older build's HELLO gets
  * "another build" in its own version, and the joiner's HELLO goes out in the
  * older versions too (marked as a newer build's, so a new host leaves them),
  * so an older host answers the same. 1 when connected; 0 with s->why. */
 int npHost(NpSession* s, uint64_t waitNs);
 int npJoin(NpSession* s, const NetAddr* host, uint64_t waitNs);
+int npJoinAny(NpSession* s, const NetAddr* hosts, int count, uint64_t waitNs);
 
 /* Lockstep, once per vblank n (counting on from any start, one by one):
  * `local` is this side's input now, `hash` the state's hash at n. Out come

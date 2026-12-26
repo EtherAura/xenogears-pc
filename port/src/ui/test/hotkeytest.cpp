@@ -60,7 +60,7 @@ void expectLabel(const menu::Hotkey& hotkey, const char* shown) {
     const menu::HotkeyLabel label = menu::hotkeyLabel(hotkey);
     const bool named = hotkey.key != SDL_SCANCODE_UNKNOWN;
     const bool asked = lookups == (named ? 1 : 0) && askedContext == (named ? "key" : "") &&
-                       askedText == (named ? SDL_GetScancodeName(hotkey.key) : "");
+                       askedText == (named ? padKeyDisplayName(hotkey.key) : "");
     if (asked && std::strcmp(label.text, shown) == 0) return;
     std::fprintf(stderr,
                  "ui_hotkeytest: hotkeyLabel(\"%s\") %s gave \"%s\", expected \"%s\" (%d lookups, the last \"%s\" in "

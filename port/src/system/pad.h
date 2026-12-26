@@ -18,8 +18,10 @@
 #define PAD_INPUT_LEFT_TRIGGER (-2)
 #define PAD_INPUT_RIGHT_TRIGGER (-3)
 
+void padPartyChangeSample(unsigned buttons, int cameraInUse); /* port 1 once a vblank, before Select filtering */
 void padCameraInput(float* turn, float* tilt, float* zoom, int* recenter); /* the free field camera's stick and keys (-1..1 times the speed below; recenter once) */
-/* The right-stick camera's settings (pad.c, settings.ini; F1 > Controls > Camera and vibration):
+void padCameraHold(int put); /* 0 keeps the sample, 1 puts it back, recenter included */
+/* The right-stick camera's settings (pad.c, settings.ini; F1 > Camera > Camera stick):
  * the free camera in fields, the world map's and first-person look. */
 int padCameraInvertX(void);                /* camera_invert_x: the right stick turns the other way */
 void padSetCameraInvertX(int on);

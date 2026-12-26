@@ -4,6 +4,7 @@
 #include "common.h"
 #include "main/game_state.h"
 #include "pc_arena.h"
+#include "pc_photo.h"
 #include "pc_wide.h"
 #include "psyq.h"
 #include "card/saves.h"
@@ -32,6 +33,8 @@ int pcWideView;
 u8 battlingEntryParams, battlingEntryMatchType, battlingEntryGear1, battlingEntryGear2;
 u8 battlingEntryWinsNeeded, battlingEntryComLevel;
 static int returns;
+static int drawing;
+int pcPhotoDrawing(void) { return drawing; }
 static int uploads, wideUploads;
 
 /* A local match can start, with no other session or start options. */
@@ -194,6 +197,11 @@ int main(void) {
 
     CHECK(pcArenaHoldBattleIntro());
     CHECK(pcArenaBattleIntroHidden());
+    drawing = 1;
+    pcArenaGlassShatterStarted();
+    pcArenaMatchLeave();
+    drawing = 0;
+    CHECK(!returns && pcArenaBattleIntroHidden());
     pcArenaGlassShatterStarted();
     CHECK(pcArenaBattleIntroHidden());
     pcArenaGlassShatterStarted();

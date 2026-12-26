@@ -770,9 +770,16 @@ def file_schema_mac(key_file: Path, schema: Path) -> Path:
     return key_file
 
 
+def write_devices_file(dir_path: Path, reader_key: bytes,
+                       entries: list[tuple[bytes, int, str, str]]) -> Path:
+    """Write a MAC-authenticated devices file beside state.key for cross-device compatibility checks."""
+    return sc.write_devices_file(dir_path, reader_key, entries)
+
+
 def check_load(reader: Build, corpus: Path, rec: dict, work: Path, discs: Path | None = None,
                tolerate: int = 0, logs: tuple = ("invariants", "sweep"), keep: bool = False,
-               same_install: bool = False, *, require_relocation: bool = False) -> Loaded:
+               same_install: bool = False, *, require_relocation: bool = False,
+               accept_devices: list[tuple[bytes, int, str, str]] | None = None) -> Loaded:
     """Load one corpus case in a reader and hold it to the writer's continuation. The definition of "the
     invariants hold for 600 vblanks" (docs/CANONICAL_STATES.md 9.3) used by the corpus' own verification
     and by the state-compat gate:
@@ -822,11 +829,32 @@ def check_load(reader: Build, corpus: Path, rec: dict, work: Path, discs: Path |
     for attempt in (1, 2):
         shutil.rmtree(work, ignore_errors=True)
         (states / "schemas").mkdir(parents=True)
-        shutil.copyfile(case_dir / "slot1.xgs", states / "slot1.xgs")
+        slot_dst = states / "slot1.xgs"
+        shutil.copyfile(case_dir / "slot1.xgs", slot_dst)
         if schema.is_file():
             shutil.copyfile(schema, states / "schemas" / schema.name)
-        if same_install:
-            env["XG_STATE_KEY"] = str(file_schema_mac(work / "state.key", states / "schemas" / schema.name))
+        if accept_devices is not None:
+            key_file = work / "state.key"
+            reader_key = sc.test_key(key_file)
+            write_devices_file(work, reader_key, accept_devices)
+            env["XG_STATE_KEY"] = str(key_file)
+        elif same_install:
+            key_file = file_schema_mac(work / "state.key", states / "schemas" / schema.name)
+            env["XG_STATE_KEY"] = str(key_file)
+            raw = slot_dst.read_bytes()
+            if raw[:8] == b"XGSTATE\0" and len(raw) >= sc.HEADER_SIZE and (
+                    sc.sign_section(raw) is None or sc.mac_section(raw) is not None):
+                slot_dst.write_bytes(sc.sign(raw, key_file.read_bytes()))
+        else:
+            raw = slot_dst.read_bytes()
+            if raw[:8] == b"XGSTATE\0" and len(raw) >= sc.HEADER_SIZE and (
+                    sc.sign_section(raw) is None or sc.mac_section(raw) is not None):
+                # Same-device upgrade from a published release: slot1.xgs carries this installation's
+                # XGMAC, while the writer's schema stays un-MAC'd so stateschemas_released.h is verified.
+                key_file = work / "state.key"
+                key = sc.test_key(key_file)
+                slot_dst.write_bytes(sc.sign(raw, key))
+                env["XG_STATE_KEY"] = str(key_file)
         t0 = time.monotonic()
         # Quit one vblank later: XG_QUIT_AT ends the run right after that vblank's handlers, before its park
         # writes the vblank's log lines.

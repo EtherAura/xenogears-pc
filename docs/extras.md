@@ -52,6 +52,7 @@ Battle effects: ability sprites, effects and Gear trails.
 
 Attack viewer: every move of every character, Gear and enemy in a battle
 arena, listed by kind, with step and pause.
+Moves can play at half or quarter speed and repeat.
 A move can be saved as a PNG picture or as an animated GIF.
 
 ![A field with its walkmesh, triggers and exits](img/extras-maps-walkmesh.png)

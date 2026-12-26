@@ -312,6 +312,18 @@ msgid "Fit"
 msgstr "Ajuster"
 
 #: port/src/extras/battle.cpp
+msgid "Slower than 1x plays without sound."
+msgstr "En dessous de 1x, la lecture se fait sans son."
+
+#: port/src/extras/battle.cpp
+msgid "Repeat"
+msgstr "Répéter"
+
+#: port/src/extras/battle.cpp
+msgid "Start the move again when it ends."
+msgstr "Relancer le mouvement dès qu'il se termine."
+
+#: port/src/extras/battle.cpp
 #, c-format
 msgid "Frame %d"
 msgstr "Image %d"
@@ -1873,15 +1885,6 @@ msgstr "Pas de remplacement dans cet ensemble ; l'original est affiché."
 #: port/src/extras/gallery.cpp
 msgid "Also applies in dialogue."
 msgstr "S'applique aussi aux dialogues."
-
-#: port/src/extras/gallery.cpp
-msgid ""
-"Add sets in F1, Display, Portrait packs. Dialogue replacements require "
-"enhanced resolution or subpixel geometry."
-msgstr ""
-"Ajoutez des ensembles dans F1, Affichage, Packs de portraits. Les "
-"remplacements en dialogue nécessitent une résolution augmentée ou la "
-"géométrie sous-pixel."
 
 #: port/src/extras/gallery.cpp
 msgctxt "portrait"
@@ -4218,6 +4221,11 @@ msgstr "Effacer"
 
 #: port/src/ui/sections.cpp
 msgctxt "key"
+msgid "Help"
+msgstr "Aide"
+
+#: port/src/ui/sections.cpp
+msgctxt "key"
 msgid "Stop"
 msgstr "Stop"
 
@@ -4237,6 +4245,10 @@ msgstr "Prévu pour une phase ultérieure."
 #: port/src/extras/shell.cpp
 msgid "Bookmarks"
 msgstr "Signets"
+
+#: port/src/extras/shell.cpp port/src/ui/sections.cpp
+msgid "Cannot save this folder name."
+msgstr "Impossible d'enregistrer ce nom de dossier."
 
 #: port/src/extras/shell.cpp port/src/extras/tablesview.cpp
 msgid "Export folder"
@@ -4305,9 +4317,8 @@ msgstr "Stick D : caméra"
 msgid "Tab"
 msgstr "Onglet"
 
-#: port/src/extras/shell.cpp
-msgid "H help"
-msgstr "H : aide"
+msgid "Help"
+msgstr "Aide"
 
 #: port/src/extras/shell.cpp
 msgid "Library"
@@ -4329,13 +4340,13 @@ msgstr ""
 "Entrée / confirmer : ouvrir la ressource en grand. Esc / annuler : retour à "
 "la liste, puis sortie. F1 : retour au menu du jeu."
 
-#: port/src/extras/shell.cpp
 msgid ""
 "Up/Down or L1/R1: character. Left/Right: animation. Square or Space: "
-"play/pause. Triangle: one frame. Start: Options."
+"play/pause. Triangle: one frame (or this help elsewhere). Start: Options."
 msgstr ""
 "Haut/Bas ou L1/R1 : personnage. Gauche/Droite : animation. Carré ou Espace "
-": lecture/pause. Triangle : une image. Start : Options."
+": lecture/pause. Triangle : une image (ou cette aide ailleurs). Start : "
+"Options."
 
 #: port/src/extras/shell.cpp
 msgid "Gallery, Map viewer, effects: L1/R1 change the tabs above the list."
@@ -4360,13 +4371,14 @@ msgstr ""
 "Stick droit : caméra. L2/R2 : zoom (arène dans la Visionneuse d'attaques). "
 "R3 : ajuster l'image."
 
-#: port/src/extras/shell.cpp
 msgid ""
-"Mouse: choose a row, drag to move the picture, wheel to zoom. Drag the red "
-"track to scroll a list."
+"Mouse and touch: tap or click a row or footer action, drag to move a "
+"picture or scroll a list, wheel to zoom. Drag the red track to scroll a "
+"list."
 msgstr ""
-"Souris : choisissez une ligne, glissez pour déplacer l'image, molette pour "
-"zoomer. Glissez la barre rouge pour faire défiler une liste."
+"Souris et tactile : appuyez ou cliquez sur une ligne ou une action du pied "
+"de page, glissez pour déplacer une image ou faire défiler une liste, "
+"molette pour zoomer. Glissez la barre rouge pour faire défiler une liste."
 
 #: port/src/extras/shell.cpp
 msgid "Zoom -"
@@ -4570,7 +4582,7 @@ msgstr "%s, disque %d, %02X/%03X"
 msgid "%d animations / %d frames / %.3f ticks/s"
 msgstr "%d animations / %d images / %.3f ticks/s"
 
-#: port/src/extras/sprites.cpp
+#: port/src/extras/battle.cpp port/src/extras/sprites.cpp
 msgid "Speed"
 msgstr "Vitesse"
 
@@ -5592,12 +5604,6 @@ msgstr "Joueur 1 sans équipe"
 #: port/src/ui/arena.cpp
 msgid "Player 2: enemies only"
 msgstr "Joueur 2 sans équipe"
-
-#: port/src/ui/arena.cpp
-msgid ""
-"This player brings no saved party: that side is the enemies added below, "
-"with the items chosen for it."
-msgstr "Ce joueur n'amène pas d'équipe sauvegardée : son camp se compose des ennemis ajoutés ci-dessous, avec les objets choisis pour lui."
 
 #: port/src/ui/arena.cpp
 msgid "Filter by enemy"
@@ -6681,6 +6687,23 @@ msgstr ""
 "Raccourci : %s (perf_log_key)."
 
 #: port/src/ui/diagnostics.cpp
+msgid ""
+"Shift+F2. Without logs: the version, your system, the graphics chip and its "
+"driver, the disc's release, the settings you changed, where you are in the "
+"game, some numbers about this run, and recent timings if the performance "
+"overlay or log is on. For a bug report: System > Report a problem."
+msgstr ""
+"Shift+F2. Sans journaux : la version, votre système, la puce graphique et "
+"son pilote, la version du disque, les paramètres que vous avez modifiés, "
+"l'endroit du jeu où vous êtes, quelques chiffres sur cette session et, si "
+"l'affichage ou le journal des performances est activé, les mesures "
+"récentes. Pour un rapport de bug : Système > Signaler un problème."
+
+#: port/src/ui/diagnostics.cpp
+msgid "Diagnostic ZIP"
+msgstr "ZIP de diagnostic"
+
+#: port/src/ui/diagnostics.cpp
 msgid "Field textures"
 msgstr "Textures de zone"
 
@@ -6798,24 +6821,6 @@ msgid "Disc (%s)"
 msgstr "Disque (%s)"
 
 #: port/src/ui/gametext.cpp
-msgid ""
-"Names change in the US release's text and in a retranslated disc's: this "
-"disc keeps its own."
-msgstr ""
-"Les noms changent dans le texte de la version américaine et dans celui d'un "
-"disque retraduit : ce disque garde les siens."
-
-#: port/src/ui/gametext.cpp
-msgid ""
-"Each name as the disc spells it, as the original English release or the "
-"Japanese release does (read from those discs), or as you spell it yourself. "
-"Start from a preset, then change single names below."
-msgstr ""
-"Chaque nom comme l'écrit le disque, comme la version anglaise d'origine ou "
-"la version japonaise (lus sur ces disques), ou comme vous l'écrivez. Partez "
-"d'un préréglage, puis changez des noms un par un ci-dessous."
-
-#: port/src/ui/gametext.cpp
 msgid "English names: with the original US discs in the disc folder."
 msgstr ""
 "Noms anglais : avec les disques américains d'origine dans le dossier des "
@@ -6825,8 +6830,17 @@ msgstr ""
 msgid "Japanese names: with your Japanese discs (Audio > Japanese audio)."
 msgstr "Noms japonais : avec vos disques japonais (Audio > Audio japonais)."
 
-#~ msgid "Menu"
-#~ msgstr "Menu"
+#: port/src/system/stateslots.c
+msgid "Menu"
+msgstr "Menu"
+
+#: port/src/system/stateslots.c
+msgid "Movie"
+msgstr "Cinématique"
+
+#: port/src/system/stateslots.c port/src/ui/states.cpp
+msgid "Unknown"
+msgstr "Inconnu"
 
 #: port/src/ui/diagnostics.cpp port/src/ui/gametext.cpp port/src/ui/sections.cpp port/src/ui/shaders.cpp
 msgid "Use"
@@ -6844,16 +6858,6 @@ msgstr "Relire les fichiers"
 msgid "Field textures, sprites and lettering are read again together."
 msgstr ""
 "Les textures de zone, les sprites et le lettrage sont relus ensemble."
-
-#: port/src/ui/diagnostics.cpp
-msgid ""
-"The replacement libraries this game finds (beside the executable unless "
-"settings.ini names another folder). Each draws only where its category's "
-"appearance uses it (Display)."
-msgstr ""
-"Les bibliothèques de remplacement que ce jeu trouve (à côté de "
-"l'exécutable, sauf si settings.ini désigne un autre dossier). Chacune ne "
-"dessine que là où l'apparence de sa catégorie l'utilise (Affichage)."
 
 #: port/src/ui/gametext.cpp
 msgid "Text image"
@@ -7014,30 +7018,12 @@ msgstr ""
 
 #: port/src/ui/gametext.cpp
 msgid ""
-"The game's own text from the other release's disc or a text pack, per kind: "
-"field and world map dialogue, battle names, the menu's words, item and "
-"ability names. A text that does not fit (a few fields' scripts differ "
-"between the releases) keeps the disc's. Applies to texts shown from now on."
-msgstr ""
-"Le texte du jeu, pris sur le disque de l'autre version ou dans un pack de "
-"texte, par type : dialogues des zones et de la carte du monde, noms en "
-"combat, mots du menu, noms des objets et des capacités. Un texte qui ne "
-"correspond pas (les scripts de quelques zones diffèrent entre les versions) "
-"garde celui du disque. S'applique aux textes affichés à partir de "
-"maintenant."
-
-#: port/src/ui/gametext.cpp
-msgid ""
 "The other release's discs: text_other_disc1 and 2 in settings.ini, the "
 "Japanese discs of Audio (US build), or images beside the game's."
 msgstr ""
 "Les disques de l'autre version : text_other_disc1 et 2 dans settings.ini, "
 "les disques japonais d'Audio (build US), ou des images disque placées à "
 "côté de celles du jeu."
-
-#: port/src/ui/gametext.cpp
-msgid "Pictures with text"
-msgstr "Images avec texte"
 
 #: port/src/ui/gametext.cpp
 msgid ""
@@ -7060,6 +7046,11 @@ msgstr "Images disque de texte"
 msgid "Disc %d"
 msgstr "Disque %d"
 
+#: port/src/ui/achievements.cpp
+#, c-format
+msgid "%d waiting to sync"
+msgstr "%d en attente d'envoi"
+
 #: port/src/ui/gametext.cpp
 msgid "Translation name"
 msgstr "Nom de la traduction"
@@ -7074,29 +7065,6 @@ msgid ""
 msgstr ""
 "Utilisez le même nom pour mettre à jour une paire enregistrée. Vous pouvez "
 "aussi n'enregistrer qu'un seul disque."
-
-#: port/src/ui/gametext.cpp
-msgid ""
-"A translation patch (PPF, xdelta...) applied to your own image: the game "
-"keeps running from your verified image; the patched one is only read for "
-"its text, window sizes and font, chosen above as Text image. A patch's own "
-"code (a variable-width font, other window sizes) does not apply. Texts and "
-"fields the patch changed beyond text keep the disc's."
-msgstr ""
-"Un patch de traduction (PPF, xdelta...) appliqué à votre propre image "
-"disque : le jeu continue de tourner depuis votre image vérifiée ; l'image "
-"patchée n'est lue que pour son texte, ses tailles de fenêtre et sa police, "
-"et se choisit plus haut comme Image disque de texte. Le code propre à un "
-"patch (une police à largeur variable, d'autres tailles de fenêtre) ne "
-"s'applique pas. Les textes et les zones où le patch a changé autre chose "
-"que du texte gardent ceux du disque."
-
-#: port/src/ui/gametext.cpp
-msgid ""
-"With Pictures with text too, the patched image's word pictures as well."
-msgstr ""
-"Si Images avec texte est aussi activé, les mots en image de l'image patchée "
-"sont repris eux aussi."
 
 #: port/src/ui/gametext.cpp
 msgid "Text packs"
@@ -7115,20 +7083,6 @@ msgid "Make a pack of the text image's text"
 msgstr "Créer un pack du texte de l'image disque de texte"
 
 #: port/src/ui/gametext.cpp
-#, c-format
-msgid ""
-"A pack is the game's text as UTF-8 files (field.txt, kernel.txt, menu.txt, "
-"battle.txt, world.txt) in %s, made from your own discs for your own use: "
-"edit it and choose it above. Tags such as <wait> and <name 0> stand for the "
-"game's codes; <g:N> for a glyph with no known character."
-msgstr ""
-"Un pack est le texte du jeu sous forme de fichiers UTF-8 (field.txt, "
-"kernel.txt, menu.txt, battle.txt, world.txt) dans %s, créé à partir de vos "
-"propres disques pour votre usage personnel : modifiez-le et choisissez-le "
-"plus haut. Les balises comme <wait> et <name 0> représentent les codes du "
-"jeu ; <g:N> un glyphe sans caractère connu."
-
-#: port/src/ui/gametext.cpp
 msgid "the save folder's packs folder"
 msgstr "le dossier packs du dossier de sauvegarde"
 
@@ -7144,17 +7098,6 @@ msgstr ""
 "glyphes ajoutés par le patch restent <g:N> tant que font.map ne leur donne "
 "pas de caractère. Le pack est à vous, modifiez-le à votre guise ; l'image "
 "disque n'est plus nécessaire."
-
-#: port/src/ui/gametext.cpp
-msgid ""
-"A pack of this release's text has its word pictures too (pictures/, a PNG "
-"for each in its own size and colours): draw over them in the same places, "
-"then choose Pictures with text too."
-msgstr ""
-"Un pack du texte de cette version contient aussi ses mots en image "
-"(pictures/, un PNG pour chacun, à sa taille et dans ses couleurs) : "
-"redessinez par-dessus aux mêmes endroits, puis choisissez aussi Images avec "
-"texte."
 
 #: port/src/ui/gauntlet.cpp
 msgid "Every boss, story order"
@@ -7200,13 +7143,41 @@ msgid "%s: %d fights in %s, %d retries, recovery %s, %s (%s)"
 msgstr "%s : %d combats en %s, %d nouveaux essais, récupération %s, %s (%s)"
 
 #: port/src/ui/gauntlet.cpp
+msgid "Show the timer"
+msgstr "Afficher le chronomètre"
+
+#: port/src/ui/gauntlet.cpp
+msgid ""
+"The time since this run began, in the corner of the screen, with your "
+"best time for the same fights, recovery and difficulty beside it."
+msgstr ""
+"Le temps écoulé depuis le début de cette tentative s'affiche dans un coin "
+"de l'écran, à côté de votre meilleur temps pour les mêmes combats, la "
+"même récupération et la même difficulté."
+
+#: port/src/ui/menu.cpp
+#, c-format
+msgid "Best %s"
+msgstr "Record %s"
+
+#: port/src/system/gauntlet.c
+#, c-format
+msgid "New best time: %s"
+msgstr "Nouveau record : %s"
+
+#: port/src/system/gauntlet.c
+#, c-format
+msgid "Cleared in %s"
+msgstr "Série réussie en %s"
+
+#: port/src/ui/gauntlet.cpp
 msgid "Best times"
 msgstr "Meilleurs temps"
 
 #: port/src/ui/gauntlet.cpp
 #, c-format
-msgid "%s: %d fights in %s, recovery %s, %s"
-msgstr "%s : %d combats en %s, récupération %s, %s"
+msgid "%s: %d fights in %s, %d retries, recovery %s, %s"
+msgstr "%s : %d combats en %s, %d nouveaux essais, récupération %s, %s"
 
 #: port/src/ui/gauntlet.cpp
 #, c-format
@@ -7462,10 +7433,6 @@ msgstr ""
 "Vitesse, 60 Hz, lissage du mouvement et corrections du jeu d'origine."
 
 #: port/src/ui/menu.cpp
-msgid "Difficulty, encounters, EXP and gold, and cheats."
-msgstr "Difficulté, rencontres aléatoires, EXP, or et triches."
-
-#: port/src/ui/menu.cpp
 msgid "Menu and game language, translations, text speed and subtitles."
 msgstr ""
 "Langue du menu et du jeu, traductions, vitesse du texte et sous-titres."
@@ -7477,14 +7444,6 @@ msgid ""
 msgstr ""
 "Dossiers pour remplacer textures, HUD, portraits, sprites, lettres et "
 "vidéos."
-
-#: port/src/ui/menu.cpp
-msgid ""
-"The game's own saves: two cards, their backups, and saves to import or "
-"export."
-msgstr ""
-"Les sauvegardes du jeu : deux cartes, leurs copies de secours, import et "
-"export."
 
 #: port/src/ui/menu.cpp
 msgid ""
@@ -7515,10 +7474,6 @@ msgstr ""
 "modifiés."
 
 #: port/src/ui/menu.cpp
-msgid "Ready-made setups that change many settings at once."
-msgstr "Réglages tout prêts qui modifient de nombreux paramètres à la fois."
-
-#: port/src/ui/menu.cpp
 msgid "Discs"
 msgstr "Disques"
 
@@ -7541,11 +7496,6 @@ msgstr "Quitter"
 #: port/src/ui/menu.cpp
 msgid "Back to start"
 msgstr "Retour au démarrage"
-
-#: port/src/ui/menu.cpp
-msgctxt "the game"
-msgid "Reset"
-msgstr "Redémarrer"
 
 #: port/src/ui/menu.cpp
 msgid "Galleries, music, battle modes, minigames and tools. Opens at once."
@@ -7584,23 +7534,6 @@ msgid ""
 msgstr ""
 "Choisissez Préréglages, Paramètres, Disques ou BIOS, puis Démarrer. Quitter "
 "ferme sans lancer le jeu."
-
-#: port/src/ui/menu.cpp
-#, c-format
-msgid ""
-"Up and Down select a setting. Left and Right adjust sliders. %s returns to "
-"the commands."
-msgstr ""
-"Haut et Bas sélectionnent un paramètre. Gauche et Droite règlent les "
-"curseurs de réglage. %s revient à la liste des commandes."
-
-#: port/src/ui/menu.cpp
-msgid ""
-"Reset the game now? It starts over from the beginning, and progress since "
-"your last save is lost."
-msgstr ""
-"Redémarrer le jeu maintenant ? Il recommence depuis le début, et la "
-"progression depuis votre dernière sauvegarde est perdue."
 
 #: port/src/ui/menu.cpp
 msgid "Quit the game now? Progress since your last save is lost."
@@ -7969,14 +7902,6 @@ msgid "Resolution"
 msgstr "Résolution"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Scene render scale"
-msgstr "Échelle de la scène"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Scene MSAA"
-msgstr "MSAA de la scène"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Anisotropic filtering"
 msgstr "Filtrage anisotrope"
 
@@ -8067,6 +7992,21 @@ msgstr "Éclairage"
 #: port/src/ui/options.cpp
 msgid "Firelight flicker"
 msgstr "Vacillement des feux"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Indoors, at night and in battles, fires, torches and lamps flicker: the "
+"light they throw on what is around them and their glow rise and fall, each "
+"fire in its own rhythm, and they keep their painted brightness under the "
+"lighting's shade. Windows, the sky and white or blue lights stay steady. On "
+"by default, with Lighting, Glow, Lamp halos or Lamp shadows."
+msgstr ""
+"En intérieur, de nuit et en combat, les feux, les torches et les lampes "
+"vacillent : la lumière qu'ils jettent sur ce qui les entoure et leur lueur "
+"montent et descendent, chaque feu à son propre rythme, et ils gardent leur "
+"luminosité peinte sous l'ombre de l'éclairage. Les fenêtres, le ciel et les "
+"lumières blanches ou bleues restent stables. Activé par défaut, avec "
+"Éclairage, Lueur, Halos des lampes ou Ombres des lampes."
 
 #: port/src/ui/options.cpp
 msgid "Light on characters"
@@ -8168,14 +8108,6 @@ msgstr "Flou de pause haute résolution"
 #: port/src/ui/options.cpp
 msgid "Half-resolution large surfaces"
 msgstr "Grandes surfaces en demi-résolution"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Subpixel geometry"
-msgstr "Géométrie sous-pixel"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Perspective textures"
-msgstr "Textures en perspective"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Restore thin surfaces"
@@ -8334,14 +8266,6 @@ msgstr "Telle que prononcée"
 msgid "Invented language"
 msgstr "Langue inventée"
 
-#: port/src/ui/options.cpp
-msgid "Japanese controls in the US version"
-msgstr "Commandes japonaises dans la version US"
-
-#: port/src/ui/options.cpp
-msgid "US controls in the Japanese version"
-msgstr "Commandes US dans la version japonaise"
-
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Auto-run"
 msgstr "Course automatique"
@@ -8409,10 +8333,6 @@ msgstr "Opacité de la manette tactile"
 #: port/src/ui/options.cpp
 msgid "Touch pad size"
 msgstr "Taille de la manette tactile"
-
-#: port/src/ui/options.cpp
-msgid "Free camera in fields"
-msgstr "Caméra libre dans les zones"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Wall transparency"
@@ -8560,22 +8480,6 @@ msgid "Random encounters"
 msgstr "Rencontres aléatoires"
 
 #: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Random EXP"
-msgstr "EXP des combats aléatoires"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Random gold"
-msgstr "Or des combats aléatoires"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Scripted EXP"
-msgstr "EXP des combats scénarisés"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
-msgid "Scripted gold"
-msgstr "Or des combats scénarisés"
-
-#: port/src/ui/options.cpp port/src/ui/sections.cpp
 msgid "Deathblow learning"
 msgstr "Apprentissage Deathblow"
 
@@ -8676,10 +8580,6 @@ msgid "Takes effect the next time the game starts."
 msgstr "Prend effet au prochain démarrage du jeu."
 
 #: port/src/ui/options.cpp
-msgid "Only the Enhanced engine has this (System > Engine)."
-msgstr "Seul le moteur Amélioré le propose (Système > Moteur)."
-
-#: port/src/ui/options.cpp
 #, c-format
 msgid "Choose to open %s at this setting."
 msgstr "Choisissez pour ouvrir %s à ce paramètre."
@@ -8751,12 +8651,6 @@ msgid ""
 msgstr ""
 "Modifiés seulement : les paramètres qui diffèrent de leur valeur par "
 "défaut, où qu'ils se trouvent. %s sur un paramètre le réinitialise."
-
-#: port/src/ui/options.cpp
-msgid "Type in the box (a keyboard), or choose Only changed."
-msgstr ""
-"Saisissez du texte dans le champ (au clavier), ou choisissez Modifiés "
-"seulement."
 
 #: port/src/ui/options.cpp
 msgid "Every setting is at its default."
@@ -8866,18 +8760,6 @@ msgid "Performance"
 msgstr "Performances"
 
 #: port/src/ui/options.cpp
-msgid ""
-"For integrated GPUs and handhelds: 2x resolution, the large surfaces at "
-"half of it, no high-resolution pause blur (a CPU effect), no shader, HD-2D "
-"effects off, motion shown at 60 Hz, and the game thread sleeping between "
-"frames."
-msgstr ""
-"Pour les GPU intégrés et les consoles portables : résolution 2x, les "
-"grandes surfaces à la moitié de celle-ci, pas de flou de pause haute "
-"résolution (un effet CPU), pas de shader, effets HD-2D désactivés, "
-"mouvement affiché à 60 Hz, et le thread du jeu en sommeil entre les images."
-
-#: port/src/ui/options.cpp
 msgid "Streaming"
 msgstr "Streaming"
 
@@ -8985,15 +8867,6 @@ msgstr "Préréglage %s appliqué."
 
 #: port/src/ui/options.cpp
 #, c-format
-msgid ""
-"%s applied: %d settings changed. The engine changes at the next launch "
-"(System > Engine can restart now)."
-msgstr ""
-"Préréglage %s appliqué. Paramètres modifiés : %d. Le moteur change au "
-"prochain lancement (Système > Moteur permet de redémarrer maintenant)."
-
-#: port/src/ui/options.cpp
-#, c-format
 msgid "%s applied: %d settings changed."
 msgstr "Préréglage %s appliqué. Paramètres modifiés : %d."
 
@@ -9032,6 +8905,181 @@ msgstr "Tout réinitialiser"
 #, c-format
 msgid "Reset %d setting%s to defaults."
 msgstr "Paramètres rétablis par défaut : %d%.0s."
+
+#: port/src/ui/report.cpp
+msgid ""
+"Shows the app's report, with Copy, Share and the report form. GitHub asks "
+"for a free account."
+msgstr ""
+"Affiche le rapport de l'application, avec Copier, Partager et le formulaire "
+"de rapport. GitHub demande un compte gratuit."
+
+#: port/src/ui/report.cpp
+msgid ""
+"The game saves a ZIP and opens the report form on GitHub in your browser. "
+"There you write what happened, add the ZIP and send the form."
+msgstr ""
+"Le jeu enregistre un ZIP et ouvre le formulaire de rapport sur GitHub dans "
+"votre navigateur. Vous y décrivez ce qui s'est passé, ajoutez le ZIP et "
+"envoyez le formulaire."
+
+#: port/src/ui/report.cpp
+msgid ""
+"In the ZIP: the version, your system, the graphics chip and its driver, the "
+"disc's release, the settings you changed, where you are in the game, some "
+"numbers about this run, and recent timings if the performance overlay or "
+"log is on. No saves and nothing from the disc."
+msgstr ""
+"Dans le ZIP : la version, votre système, la puce graphique et son pilote, "
+"la version du disque, les paramètres que vous avez modifiés, l'endroit du "
+"jeu où vous êtes, quelques chiffres sur cette session et, si l'affichage ou "
+"le journal des performances est activé, les mesures récentes. Aucune "
+"sauvegarde et rien qui vienne du disque."
+
+#: port/src/ui/report.cpp
+msgid "Add the game's log"
+msgstr "Ajouter le journal du jeu"
+
+#: port/src/ui/report.cpp
+msgid ""
+"The log can name the files you opened. Their folders show as *. Look "
+"through it before you send it."
+msgstr ""
+"Le journal peut nommer les fichiers que vous avez ouverts. Leurs dossiers y "
+"apparaissent sous la forme *. Relisez-le avant de l'envoyer."
+
+#: port/src/ui/report.cpp
+#, c-format
+msgid "This is about the crash of %s"
+msgstr "Il s'agit du plantage du %s"
+
+#: port/src/ui/report.cpp
+msgid ""
+"The form is public. A file is public as soon as you add it, before you send "
+"the form."
+msgstr ""
+"Le formulaire est public. Un fichier est public dès que vous l'ajoutez, "
+"avant même l'envoi du formulaire."
+
+#: port/src/ui/report.cpp
+msgid "Save and open the form"
+msgstr "Enregistrer et ouvrir le formulaire"
+
+#: port/src/ui/report.cpp
+msgid "Save only"
+msgstr "Enregistrer seulement"
+
+#: port/src/ui/report.cpp
+#, c-format
+msgid "Could not save the ZIP: %s"
+msgstr "Impossible d'enregistrer le ZIP : %s"
+
+#: port/src/ui/report.cpp
+msgid "If GitHub asks you to sign in, do that first. An account is free."
+msgstr ""
+"Si GitHub vous demande de vous connecter, faites-le d'abord. Créer un "
+"compte est gratuit."
+
+#: port/src/ui/report.cpp
+msgid "1. In the form, write what happened and what you did before it."
+msgstr ""
+"1. Dans le formulaire, décrivez ce qui s'est passé et ce que vous faisiez "
+"juste avant."
+
+#: port/src/ui/report.cpp
+msgid ""
+"1. In the form, add a title and write what happened and what you did before "
+"it."
+msgstr ""
+"1. Dans le formulaire, ajoutez un titre et décrivez ce qui s'est passé et "
+"ce que vous faisiez juste avant."
+
+#: port/src/ui/report.cpp
+msgid ""
+"2. Drag the ZIP from its folder into the form's Files box, or choose it "
+"there."
+msgstr ""
+"2. Faites glisser le ZIP de son dossier vers la zone Files du formulaire, "
+"ou choisissez-le depuis cette zone."
+
+#: port/src/ui/report.cpp
+msgid "3. Send the form."
+msgstr "3. Envoyez le formulaire."
+
+#: port/src/ui/report.cpp
+msgid "A report without the ZIP helps too."
+msgstr "Un rapport sans le ZIP est utile aussi."
+
+#: port/src/ui/report.cpp
+msgid "No form in sight? It may have opened behind the game (Alt+Tab)."
+msgstr ""
+"Pas de formulaire en vue ? Il s'est peut-être ouvert derrière le jeu "
+"(Alt+Tab)."
+
+#: port/src/ui/report.cpp
+msgid "Open the form"
+msgstr "Ouvrir le formulaire"
+
+#: port/src/ui/report.cpp
+msgid "No browser here?"
+msgstr "Pas de navigateur ici ?"
+
+#: port/src/ui/report.cpp
+msgid "No browser could be opened."
+msgstr "Aucun navigateur n'a pu être ouvert."
+
+#: port/src/ui/report.cpp
+msgid "Scan this with a phone, or type the address."
+msgstr "Scannez le code avec un téléphone, ou saisissez l'adresse."
+
+#: port/src/ui/report.cpp
+msgid "In the Steam Deck's game mode, add the ZIP from desktop mode."
+msgstr ""
+"En mode Jeu sur le Steam Deck, ajoutez le ZIP depuis le mode Bureau."
+
+#: port/src/ui/report.cpp
+msgid "Copied"
+msgstr "Copié"
+
+#: port/src/ui/report.cpp
+msgid "Copy the address"
+msgstr "Copier l'adresse"
+
+#: port/src/ui/report.cpp
+msgid ""
+"Saves a ZIP and opens the report form on GitHub in your browser. The "
+"version, the engine, your system, the graphics chip, the disc's release, "
+"the settings you changed and, after a crash, where it happened are filled "
+"in. You write what happened and send it yourself. GitHub asks for a free "
+"account."
+msgstr ""
+"Enregistre un ZIP et ouvre le formulaire de rapport sur GitHub dans votre "
+"navigateur. La version, le moteur, votre système, la puce graphique, la "
+"version du disque, les paramètres modifiés et, après un plantage, l'endroit "
+"où il s'est produit y sont déjà indiqués. Vous décrivez ce qui s'est passé "
+"et vous l'envoyez vous-même. GitHub demande un compte gratuit."
+
+#: port/src/ui/report.cpp
+msgid "Bug report"
+msgstr "Rapport de bug"
+
+#: port/src/ui/report.cpp
+msgid "Make a report"
+msgstr "Créer un rapport"
+
+#: port/src/ui/report.cpp
+msgid "The last run ended in a crash. Make a report?"
+msgstr ""
+"La dernière session s'est terminée par un plantage. Créer un rapport ?"
+
+#: port/src/ui/report.cpp
+#, c-format
+msgid "Version %s is out and may already fix it."
+msgstr "La version %s est sortie et corrige peut-être déjà le problème."
+
+#: port/src/ui/report.cpp
+msgid "See the reports so far"
+msgstr "Voir les rapports existants"
 
 #: port/src/ui/sections.cpp
 msgid "2x"
@@ -9158,19 +9206,11 @@ msgid "F11 or Alt+Enter too."
 msgstr "F11 ou Alt+Entrée également."
 
 #: port/src/ui/sections.cpp
-msgid "Render scale"
-msgstr "Échelle de rendu"
-
-#: port/src/ui/sections.cpp
 msgid ""
 "1x uses the PS1 resolution. Fit to display adapts to the window size."
 msgstr ""
 "1x utilise la résolution PS1. Adapter à l'écran ajuste la résolution à la "
 "taille de la fenêtre."
-
-#: port/src/ui/sections.cpp
-msgid "PS1 resolution, with subpixel geometry in the displayed picture."
-msgstr "Résolution PS1, avec la géométrie sous-pixel dans l'image affichée."
 
 #: port/src/ui/sections.cpp
 msgid "The PS1's picture pixel for pixel, as it always was."
@@ -9359,14 +9399,6 @@ msgid "Display copy %dx. Auto and its GPU budget still set its resolution."
 msgstr ""
 "Copie d'affichage %dx. Auto et son budget GPU fixent toujours sa résolution."
 
-#: port/src/ui/sections.cpp
-msgid "Scene MSAA is unavailable on this renderer."
-msgstr "Le MSAA de la scène n'est pas disponible avec ce moteur de rendu."
-
-#: port/src/ui/options.cpp
-msgid "Exact scene MSAA"
-msgstr "MSAA exact de la scène"
-
 #: port/src/ui/options.cpp
 msgid ""
 "GPUs that cannot order pixels themselves, such as every Radeon, smooth "
@@ -9379,14 +9411,6 @@ msgstr ""
 "multi-échantillonnage : bien plus rapide sur eux, légèrement différent sur "
 "les bords. Activé utilise le multi-échantillonnage sur eux aussi. Les "
 "autres GPU l'utilisent toujours."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"This GPU smooths scene edges from the geometry. Advanced has Exact scene "
-"MSAA."
-msgstr ""
-"Ce GPU lisse les bords de la scène à partir de la géométrie. Avancé propose "
-"MSAA exact de la scène."
 
 #: port/src/ui/sections.cpp
 msgid "Reduces shimmer on angled 3D textures, including texture packs."
@@ -9461,57 +9485,8 @@ msgid "Integer scale keeps it sharp (nearest)."
 msgstr "L'échelle Entier garde l'image nette (au plus proche)."
 
 #: port/src/ui/sections.cpp
-msgid ""
-"For the movies: the filter above, or one of their own (bicubic suits them)."
-msgstr ""
-"Pour les vidéos : le filtre ci-dessus, ou un filtre à elles (le bicubique "
-"leur convient)."
-
-#: port/src/ui/sections.cpp
 msgid "Textures and art"
 msgstr "Textures et graphismes"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Each category uses its selected filter, faithful native upscale or artwork "
-"pack. Text controls labels and numbers. Battle portraits also cover "
-"results; menu portraits reuse the dialogue artwork."
-msgstr ""
-"Chaque catégorie utilise le filtre, la mise à l'échelle native fidèle ou le "
-"pack de graphismes choisi pour elle. Texte régit les libellés et les "
-"nombres. Portraits de combat couvre aussi les résultats ; les portraits de "
-"menu reprennent les graphismes des dialogues."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Applies with upscaling or subpixel geometry. Missing pack images use the "
-"originals."
-msgstr ""
-"S'applique avec la mise à l'échelle ou la géométrie sous-pixel. Les images "
-"absentes d'un pack sont remplacées par celles d'origine."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Cel 2x/4x/8x uses faithful cel redraws of the original HUD and icons. "
-"Upscaled 2x/4x retains the original pixel artwork. Sprites -> Cel 8x uses "
-"the field sprite cel library (Packs > Sprite packs): redrawn sprites "
-"through the game's own palettes. 3D textures -> Cel 8x uses the field "
-"texture library (Packs > Texture pack): repainted scenery at 8x."
-msgstr ""
-"Cel 2x/4x/8x utilise des redessins cel fidèles du HUD et des icônes "
-"d'origine. Mise à l'échelle 2x/4x conserve le pixel art d'origine. Sprites "
-"-> Cel 8x utilise la bibliothèque cel des sprites de zone (Packs > Packs de "
-"sprites) : des sprites redessinés, colorés par les palettes du jeu. "
-"Textures 3D -> Cel 8x utilise la bibliothèque de textures de zone (Packs > "
-"Pack de textures) : des décors repeints en 8x."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Smoothing for textured artwork in the in-game menus. Applies with upscaling "
-"or subpixel geometry."
-msgstr ""
-"Lissage des graphismes texturés des menus du jeu. S'applique avec la mise à "
-"l'échelle ou la géométrie sous-pixel."
 
 #: port/src/ui/sections.cpp
 msgctxt "text edges"
@@ -9572,11 +9547,6 @@ msgid "Half resolution"
 msgstr "Demi-résolution"
 
 #: port/src/ui/sections.cpp
-msgid "Available when Scene render scale is set to Match Resolution."
-msgstr ""
-"Disponible quand Échelle de la scène est réglée sur Identique à Résolution."
-
-#: port/src/ui/sections.cpp
 msgid ""
 "Arenas, Gears and screen-covering layers drawn at half the upscale; text, "
 "the HUD and small things stay at full. Cheaper on handheld GPUs; 2x2 blocks "
@@ -9631,6 +9601,78 @@ msgstr ""
 "les lectures de tuiles accélérées, puis le calcul ordonné. Le repli ordonné "
 "utilise environ 24 Mio de mémoire GPU."
 
+
+msgid ""
+"A save over a slot keeps the state it replaces, until the next such save. "
+"This puts that state back in its slot."
+msgstr ""
+"Une sauvegarde par-dessus un emplacement conserve l'état qu'elle remplace, "
+"jusqu'à la prochaine sauvegarde de ce genre. Ceci remet cet état dans son "
+"emplacement."
+
+msgid ""
+"A save state saves the game at any moment; loading it goes right back there."
+msgstr ""
+"Une sauvegarde d'état enregistre le jeu à tout moment ; la charger ramène "
+"directement à cet instant."
+
+msgid "Back to the game as it was when a state was last loaded (%s, %s)."
+msgstr ""
+"Revient au jeu tel qu'il était quand un état a été chargé pour la dernière "
+"fois (%s, %s)."
+
+msgid ""
+"Choose a slot to load it, save to it or delete it. The framed slot is the "
+"selected one (turn on Save state buttons to save with Select+R1 and load "
+"with Select+L1); the gold corner marks the newest state."
+msgstr ""
+"Choisissez un emplacement pour le charger, y sauvegarder ou le supprimer. "
+"L'emplacement encadré est l'emplacement sélectionné (activez États à la "
+"manette pour sauvegarder avec Select+R1 et charger avec Select+L1) ; le "
+"coin doré marque l'état le plus récent."
+
+msgid ""
+"Choose a slot to load it, save to it or delete it. The framed slot is the "
+"selected one, which Select+R1 saves to and Select+L1 loads; the gold corner "
+"marks the newest state."
+msgstr ""
+"Choisissez un emplacement pour le charger, y sauvegarder ou le supprimer. "
+"L'emplacement encadré est l'emplacement sélectionné, dans lequel Select+R1 "
+"sauvegarde et que Select+L1 charge ; le coin doré marque l'état le plus "
+"récent."
+
+msgid ""
+"Loading a state keeps the game as it was just before; this goes back to it."
+msgstr ""
+"Charger un état conserve le jeu tel qu'il était juste avant ; ceci y "
+"revient."
+
+msgid "Movies and pictures"
+msgstr "Vidéos et images"
+
+msgid ""
+"Puts back the state that the last save over slot %d replaced (%s, %s). The "
+"same again brings the newer state back."
+msgstr ""
+"Remet l'état que la dernière sauvegarde par-dessus l'emplacement %d a "
+"remplacé (%s, %s). La même action, répétée, fait revenir l'état le plus "
+"récent."
+
+msgid "Select+R1 saves to the selected slot and Select+L1 loads it."
+msgstr ""
+"Select+R1 sauvegarde dans l'emplacement sélectionné et Select+L1 le charge."
+
+msgid "Settings not saved"
+msgstr "Paramètres non enregistrés"
+
+msgid ""
+"Turn on Save state buttons to save to the selected slot with Select+R1 and "
+"load it with Select+L1."
+msgstr ""
+"Activez États à la manette pour sauvegarder dans l'emplacement sélectionné "
+"avec Select+R1 et le charger avec Select+L1."
+
+
 #~ msgid "Sleep"
 #~ msgstr "Sommeil"
 
@@ -9648,21 +9690,6 @@ msgstr ""
 "maintient occupé à attendre : une fréquence CPU stable et des vblanks "
 "livrés à l'heure, avec un cœur toujours occupé et une consommation plus "
 "élevée."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"On: when the display refreshes within the tolerance below of the game's "
-"59.83 Hz, the game runs at the display's rate instead (at most 0.4%% faster "
-"or slower, its sound too) and each picture is shown exactly once, with no "
-"repeated or dropped frame. Adds the FIFO queue's latency. Off by default. "
-"Applies within a second."
-msgstr ""
-"Activé : quand la fréquence de rafraîchissement de l'écran est à moins de "
-"la tolérance ci-dessous des 59,83 Hz du jeu, le jeu tourne à la fréquence "
-"de l'écran (au plus 0,4 %% plus vite ou plus lentement, son compris) et "
-"chaque image est affichée exactement une fois, sans image répétée ni "
-"sautée. Ajoute la latence de la file FIFO. Désactivé par défaut. S'applique "
-"en moins d'une seconde."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -9691,22 +9718,6 @@ msgstr ""
 "Conserve le détail du rendu à travers le flou de pause de l'arène des Gears "
 "au-dessus de 1x. Utilise le rayon de flou et les paliers de couleur "
 "d'origine. Désactivé par défaut."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Smooths projected vertices as the camera moves. Enabled by default with "
-"upscaling."
-msgstr ""
-"Lisse les sommets projetés quand la caméra bouge. Activé par défaut avec la "
-"mise à l'échelle."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Corrects texture swim on 3D surfaces. Screen-space sprites and menus keep "
-"their original mapping."
-msgstr ""
-"Corrige l'ondulation des textures sur les surfaces 3D. Les sprites en "
-"espace écran et les menus gardent leur placage d'origine."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -9761,15 +9772,17 @@ msgstr "Tous les effets"
 #: port/src/ui/sections.cpp
 msgid ""
 "Sets every HD-2D effect together (depth of field, tilt-shift, lighting, "
-"glow, shadows, cloud shadows, light shafts, sun glare, fog, colour grade, "
-"vignette, keep contrast, bokeh, metal sheen, water glints and particles). "
-"Each effect has its own row below."
+"glow, lamp halos, shadows, lamp shadows, cloud shadows, leaf shadows, light "
+"shafts, sun glare, fog, colour grade, vignette, keep contrast, bokeh, metal "
+"sheen, water glints and particles). Each effect has its own row in the "
+"other categories."
 msgstr ""
 "Règle tous les effets HD-2D d'un coup (profondeur de champ, tilt-shift, "
-"éclairage, lueur, ombres, ombres des nuages, rayons de lumière, éclat du "
-"soleil, brouillard, étalonnage, vignettage, préserver le contraste, bokeh, "
-"reflets métalliques, scintillement de l'eau et particules). Chaque effet a "
-"sa propre ligne plus bas."
+"éclairage, lueur, halos des lampes, ombres, ombres des lampes, ombres des "
+"nuages, ombres des feuilles, rayons de lumière, éclat du soleil, "
+"brouillard, étalonnage, vignettage, préserver le contraste, bokeh, reflets "
+"métalliques, scintillement de l'eau et particules). Chaque effet a sa "
+"propre ligne dans les autres catégories."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -9842,21 +9855,6 @@ msgid "Firelight"
 msgstr "Vacillement des feux"
 
 #: port/src/ui/sections.cpp
-msgid ""
-"Indoors, at night and in battles, fires, torches and lamps flicker: the "
-"light they throw on what is around them and their glow rise and fall, each "
-"fire in its own rhythm, and they keep their painted brightness under the "
-"lighting's shade. Windows, the sky and white or blue lights stay steady. On "
-"by default, with Lighting or Glow."
-msgstr ""
-"En intérieur, de nuit et en combat, les feux, les torches et les lampes "
-"vacillent : la lumière qu'ils jettent sur ce qui les entoure et leur lueur "
-"montent et descendent, chaque feu à son propre rythme, et ils gardent leur "
-"luminosité peinte sous l'ombre de l'éclairage. Les fenêtres, le ciel et les "
-"lumières blanches ou bleues restent stables. Activé par défaut, avec "
-"Éclairage ou Lueur."
-
-#: port/src/ui/sections.cpp
 msgid "Character light"
 msgstr "Personnages éclairés"
 
@@ -9880,6 +9878,21 @@ msgstr ""
 "comme les lampes, les feux et les fenêtres diffusent une douce lueur. "
 "Désactivé par défaut."
 
+#: port/src/ui/options.cpp
+msgid "Lamp halos"
+msgstr "Halos des lampes"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Indoors, at night and in battles, a small soft halo hangs in the air round "
+"lamps, lit windows and fires, hidden behind what stands nearer. Dialogue, "
+"portraits and the HUD are not touched. Off by default."
+msgstr ""
+"En intérieur, la nuit et en combat, un petit halo doux flotte dans l'air "
+"autour des lampes, fenêtres éclairées et feux, masqué par ce qui se trouve "
+"plus près. Les dialogues, les portraits et le HUD ne sont pas touchés. "
+"Désactivé par défaut."
+
 #: port/src/ui/sections.cpp
 msgid ""
 "In fields, battles and on the world map, the scenery casts shadows from a "
@@ -9891,6 +9904,24 @@ msgstr ""
 "projettent aussi la leur. Les dialogues, les portraits et le HUD ne sont "
 "pas touchés. Désactivé par défaut."
 
+#: port/src/ui/options.cpp
+msgid "Lamp shadows"
+msgstr "Ombres des lampes"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Indoors, at night and in battles, a character near a lamp or a fire casts "
+"its shadow away from it instead of from the sun, flickering with the flame; "
+"where the ground is painted dark, the lamp lights a pool on it that the "
+"shadow cuts. Dialogue, portraits and the HUD are not touched. Off by "
+"default."
+msgstr ""
+"En intérieur, la nuit et en combat, un personnage proche d'une lampe ou "
+"d'un feu projette son ombre à l'opposé de cette lumière plutôt que du "
+"soleil, en vacillant avec la flamme ; là où le sol est peint sombre, la "
+"lampe y éclaire une flaque de lumière que l'ombre découpe. Les dialogues, "
+"les portraits et le HUD ne sont pas touchés. Désactivé par défaut."
+
 #: port/src/ui/sections.cpp
 msgid ""
 "On the world map and in fields outdoors, the soft shadows of clouds drift "
@@ -9900,6 +9931,20 @@ msgstr ""
 "Sur la carte du monde et dans les zones en extérieur, les ombres douces des "
 "nuages glissent lentement sur le sol. Les dialogues, les portraits et le "
 "HUD ne sont pas touchés. Désactivé par défaut."
+
+#: port/src/ui/options.cpp
+msgid "Leaf shadows"
+msgstr "Ombres des feuilles"
+
+#: port/src/ui/options.cpp
+msgid ""
+"In forests by day, the shadows of leaves sway and drift over the ground in "
+"place of the clouds' shadows. Dialogue, portraits and the HUD are not "
+"touched. Off by default."
+msgstr ""
+"Dans les forêts, de jour, les ombres des feuilles se balancent et glissent "
+"sur le sol à la place de celles des nuages. Les dialogues, les portraits et "
+"le HUD ne sont pas touchés. Désactivé par défaut."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -9977,21 +10022,6 @@ msgstr ""
 
 #: port/src/ui/sections.cpp
 msgid ""
-"With the effects above on, the picture can lose some of its range: haze "
-"lifts the darkest parts and shade lowers the brightest. This measures both "
-"ends of each picture and brings them back toward the game's own, part of "
-"the way or all of it (Strong), easing as the scene changes. It does nothing "
-"with every effect off. Off by default."
-msgstr ""
-"Quand les effets ci-dessus sont activés, l'image peut perdre une partie de "
-"son contraste : la brume éclaircit les parties les plus sombres et l'ombre "
-"assombrit les plus claires. Ce paramètre mesure les deux extrêmes de chaque "
-"image et les ramène vers ceux du jeu, en partie ou entièrement (Fort), en "
-"douceur quand la scène change. Il ne fait rien quand tous les effets sont "
-"désactivés. Désactivé par défaut."
-
-#: port/src/ui/sections.cpp
-msgid ""
 "A matte finish on the picture in fields, battles and on the world map, "
 "characters included: the deepest shadows lifted a little and cooled, the "
 "highlights rolled off softly, the middle as it is. Dialogue, portraits and "
@@ -10039,13 +10069,17 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid ""
 "The open sea round a ship and the pools in a room sparkle toward the room's "
-"sun: short glints that gather on the waves and twinkle. Dialogue, portraits "
-"and the HUD are not touched. Off by default."
+"sun: short glints that gather on the waves and twinkle. At Medium and "
+"Strong the water also throws a moving light on the walls beside it, on the "
+"bed of a pool and on whoever stands in it. Dialogue, portraits and the HUD "
+"are not touched. Off by default."
 msgstr ""
 "La pleine mer autour d'un navire et les plans d'eau d'une salle scintillent "
 "en direction du soleil de la salle : de brefs éclats qui se rassemblent sur "
-"les vagues et clignotent. Les dialogues, les portraits et le HUD ne sont "
-"pas touchés. Désactivé par défaut."
+"les vagues et clignotent. Sur Moyen et Fort, l'eau projette aussi une "
+"lumière mouvante sur les murs qui la bordent, sur le fond d'un bassin et "
+"sur quiconque s'y tient. Les dialogues, les portraits et le HUD ne sont pas "
+"touchés. Désactivé par défaut."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -10071,6 +10105,18 @@ msgstr ""
 "Les personnages soulèvent un peu de poussière en marchant sur le sable, la "
 "terre ou un sol poussiéreux, davantage en courant ; elle est un ton plus "
 "pâle que le sol et flotte un instant. Activé par défaut, avec Particules."
+
+#: port/src/ui/options.cpp
+msgid "Particles by place"
+msgstr "Particules selon le lieu"
+
+#: port/src/ui/options.cpp
+msgid ""
+"In some places the particles are the place's own instead of dust and "
+"embers: snow over snowfields, fireflies in forests at night, sand on the "
+"wind in the desert and spray round a ship at sea. Dialogue, portraits and "
+"the HUD are not touched. Off by default, with Particles."
+msgstr "À certains endroits, les particules s'adaptent au lieu au lieu de la poussière et des braises : neige sur les plaines enneigées, lucioles dans les forêts la nuit, sable poussé par le vent dans le désert et embruns autour d'un navire en mer. Les dialogues, les portraits et le HUD ne sont pas touchés. Désactivé par défaut, avec Particules."
 
 #: port/src/ui/sections.cpp
 msgid "None"
@@ -10131,19 +10177,19 @@ msgstr "Glyphes"
 msgid "Choose its folder"
 msgstr "Choisir son dossier"
 
-#: port/src/ui/sections.cpp
-#, c-format
 msgid ""
 "Copies the pack into %s: a texture pack's, sprite pack's or glyph pack's "
 "folder holds SLUS-00664 or SLPS-01160, HUD artwork's cel-2x, cel-4x or "
 "cel-8x, a portrait set's portrait.ini. A computer can put packs there over "
-"USB too. Packs copied in are used from the next start."
+"USB too. Use Reload (in Pack folders or For pack makers) or start the game "
+"again to load packs copied in."
 msgstr ""
 "Copie le pack dans %s : le dossier d'un pack de textures, de sprites ou de "
 "glyphes contient SLUS-00664 ou SLPS-01160, celui des graphismes du HUD "
 "cel-2x, cel-4x ou cel-8x, celui d'un ensemble de portraits portrait.ini. Un "
-"ordinateur peut aussi y déposer des packs par USB. Les packs copiés sont "
-"utilisés à partir du prochain démarrage."
+"ordinateur peut aussi y déposer des packs par USB. Utilisez Recharger (dans "
+"Dossiers des packs ou Pour les créateurs de packs) ou redémarrez le jeu "
+"pour charger les packs copiés."
 
 #: port/src/ui/sections.cpp
 msgid "Packs in the app"
@@ -10212,16 +10258,48 @@ msgstr ""
 "secours reste."
 
 #: port/src/ui/sections.cpp
+#, c-format
+msgid ""
+"This backup includes 1 save state from another device (reported as %s, "
+"version %s). Accept future states from this device?"
+msgstr "Cette sauvegarde contient 1 sauvegarde d'état d'un autre appareil (indiqué comme %s, version %s). Accepter les prochains états de cet appareil ?"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid ""
+"This backup includes %d save states from another device (reported as %s, "
+"version %s). Accept future states from this device?"
+msgstr "Cette sauvegarde contient %d sauvegardes d'état d'un autre appareil (indiqué comme %s, version %s). Accepter les prochains états de cet appareil ?"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid ""
+"This backup includes 1 save state from another device (reported as %s, "
+"unknown version). Accept future states from this device?"
+msgstr "Cette sauvegarde contient 1 sauvegarde d'état d'un autre appareil (indiqué comme %s, version inconnue). Accepter les prochains états de cet appareil ?"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid ""
+"This backup includes %d save states from another device (reported as %s, "
+"unknown version). Accept future states from this device?"
+msgstr "Cette sauvegarde contient %d sauvegardes d'état d'un autre appareil (indiqué comme %s, version inconnue). Accepter les prochains états de cet appareil ?"
+
+#: port/src/ui/sections.cpp
+msgid "Restore only"
+msgstr "Restaurer uniquement"
+
+#: port/src/ui/sections.cpp
+msgid "Restore and accept this device"
+msgstr "Restaurer et accepter cet appareil"
+
+#: port/src/ui/sections.cpp
 msgid "Pack folders"
 msgstr "Dossiers des packs"
 
 #: port/src/ui/sections.cpp
 msgid "Reload pack"
 msgstr "Recharger le pack"
-
-#: port/src/ui/sections.cpp
-msgid "Disable pack"
-msgstr "Désactiver le pack"
 
 #: port/src/ui/sections.cpp
 msgid " by "
@@ -10237,24 +10315,8 @@ msgstr ""
 "manquantes, %llu fichiers invalides ; %.1f Mio en cache"
 
 #: port/src/ui/sections.cpp
-#, c-format
-msgid ""
-"Choose the folder containing %s. Packs apply with upscaling or subpixel "
-"geometry. Reload after editing PNGs. Edge keeps authored detail above 1x. "
-"Display > Textures and art chooses where each kind of picture uses it."
-msgstr ""
-"Choisissez le dossier qui contient %s. Les packs s'appliquent avec la mise "
-"à l'échelle ou la géométrie sous-pixel. Rechargez après avoir modifié des "
-"PNG. Contours conserve le détail dessiné au-dessus de 1x. Affichage > "
-"Textures et graphismes choisit où chaque type d'image l'utilise."
-
-#: port/src/ui/sections.cpp
 msgid "Beetle PSX pack"
 msgstr "Pack Beetle PSX"
-
-#: port/src/ui/sections.cpp
-msgid "Disable"
-msgstr "Désactiver"
 
 #: port/src/ui/sections.cpp
 msgid "Our texture pack first"
@@ -10335,37 +10397,8 @@ msgid "Sprite packs"
 msgstr "Packs de sprites"
 
 #: port/src/ui/sections.cpp
-msgid "sprite-packs beside the executable"
-msgstr "sprite-packs à côté de l'exécutable"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"The field sprite cel library (Display > Textures and art > Sprites -> Cel "
-"8x): a folder holding a version folder (SLUS-00664 or SLPS-01160). None "
-"keeps the game's sprites. Read again at once."
-msgstr ""
-"La bibliothèque cel des sprites de zone (Affichage > Textures et graphismes "
-"> Sprites -> Cel 8x) : un dossier contenant un dossier de version "
-"(SLUS-00664 ou SLPS-01160). Aucun garde les sprites du jeu. Relue "
-"immédiatement."
-
-#: port/src/ui/sections.cpp
 msgid "Glyph packs"
 msgstr "Packs de glyphes"
-
-#: port/src/ui/sections.cpp
-msgid "glyph-packs beside the executable"
-msgstr "glyph-packs à côté de l'exécutable"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"The HD lettering library (Display > Textures and art > Text -> Enhanced "
-"text): a folder holding a version folder. None keeps the game's own "
-"letters. Read again at once."
-msgstr ""
-"La bibliothèque de lettrage HD (Affichage > Textures et graphismes > Texte "
-"-> Texte amélioré) : un dossier contenant un dossier de version. Aucun "
-"garde les lettres du jeu. Relue immédiatement."
 
 #: port/src/ui/sections.cpp
 msgid "At their first draw"
@@ -10437,10 +10470,6 @@ msgstr ""
 "active du jeu."
 
 #: port/src/ui/sections.cpp
-msgid "Diagnostics"
-msgstr "Diagnostics"
-
-#: port/src/ui/sections.cpp
 msgid ""
 "Needs your Japanese disc images: choose them under Japanese Disc 1 and 2."
 msgstr ""
@@ -10472,12 +10501,6 @@ msgstr ""
 "s'entend quand le jeu reprend."
 
 #: port/src/ui/sections.cpp
-msgid "Sliders: choose one, then ← and →; choose or back again when done."
-msgstr ""
-"Curseurs de réglage : choisissez-en un, puis ← et → ; choisir ou retour de "
-"nouveau pour terminer."
-
-#: port/src/ui/sections.cpp
 msgid "Binaural audio"
 msgstr "Audio binaural"
 
@@ -10501,13 +10524,6 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "Japanese audio"
 msgstr "Audio japonais"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Uses your Japanese discs. Restart the game after changing this option."
-msgstr ""
-"Utilise vos disques japonais. Redémarrez le jeu après avoir modifié cette "
-"option."
 
 #: port/src/ui/sections.cpp
 msgid "Saved for the next launch."
@@ -10862,30 +10878,6 @@ msgid "Controller"
 msgstr "Manette"
 
 #: port/src/ui/sections.cpp
-msgid "JP controls (US)"
-msgstr "Commandes JP (US)"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Circle confirms, Cross cancels; Triangle and Square follow the Japanese "
-"convention too."
-msgstr ""
-"Rond confirme, Croix annule ; Triangle et Carré suivent eux aussi la "
-"convention japonaise."
-
-#: port/src/ui/sections.cpp
-msgid "US controls (JP)"
-msgstr "Commandes US (JP)"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Cross confirms, Circle cancels. Your keyboard and controller bindings stay "
-"independent."
-msgstr ""
-"Croix confirme, Rond annule. Vos affectations du clavier et de la manette "
-"restent indépendantes."
-
-#: port/src/ui/sections.cpp
 msgid ""
 "The party runs in fields without a button held, on foot or in a Gear. Hold "
 "the run button (Cancel) to walk, and to make the shorter jump. Rooms where "
@@ -11044,13 +11036,6 @@ msgstr ""
 #~ msgstr "Commandes à la souris"
 
 #: port/src/ui/sections.cpp
-msgid ""
-"Use the mouse for menus, battle targets, camera rotation and the F1 menu."
-msgstr ""
-"Utilisez la souris pour les menus, les cibles en combat, la rotation de la "
-"caméra et le menu F1."
-
-#: port/src/ui/sections.cpp
 msgid "Mouse"
 msgstr "Souris"
 
@@ -11113,19 +11098,6 @@ msgstr ""
 msgctxt "camera"
 msgid "View"
 msgstr "Vue"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Enhanced engine. Turn and tilt the camera around the party with the right "
-"stick; hold L2 and move the stick up or down to zoom (keyboard: J/L turn, "
-"I/K tilt, U/O zoom). R3 or Home returns to the game's view. Scenes and "
-"rooms with a fixed camera keep the game's."
-msgstr ""
-"Moteur Amélioré. Faites pivoter et inclinez la caméra autour de l'équipe "
-"avec le stick droit ; maintenez L2 et poussez le stick vers le haut ou le "
-"bas pour zoomer (clavier : J/L pivoter, I/K incliner, U/O zoomer). R3 ou "
-"Origine revient à la vue du jeu. Les scènes et les salles à caméra fixe "
-"gardent celle du jeu."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -11234,44 +11206,8 @@ msgid "Menu controls"
 msgstr "Commandes du menu"
 
 #: port/src/ui/sections.cpp
-msgid "this menu (the game pauses)"
-msgstr "ce menu (le jeu se met en pause)"
-
-#: port/src/ui/sections.cpp
-msgid "Guide / both stick clicks"
-msgstr "Guide / clic des deux sticks"
-
-#: port/src/ui/sections.cpp
-msgid "this menu"
-msgstr "ce menu"
-
-#: port/src/ui/sections.cpp
-msgid "back; from the list, leave this menu"
-msgstr "retour ; depuis la liste, quitter ce menu"
-
-#: port/src/ui/sections.cpp
-msgid "← at an option's start"
-msgstr "← au début d'une option"
-
-#: port/src/ui/sections.cpp
-msgid "back to the section list"
-msgstr "retour à la liste des sections"
-
-#: port/src/ui/sections.cpp
-msgid "the whole description of what the cursor is on"
-msgstr "la description complète de ce qui est sous le curseur"
-
-#: port/src/ui/sections.cpp
-msgid "from the section list, leave this menu"
-msgstr "dans la liste des sections : quitter ce menu"
-
-#: port/src/ui/sections.cpp
 msgid "the previous and next section"
 msgstr "la section précédente et la suivante"
-
-#: port/src/ui/sections.cpp
-msgid "reset the setting the cursor is on (purple: changed)"
-msgstr "réinitialiser le paramètre sous le curseur (violet : modifié)"
 
 #: port/src/ui/sections.cpp
 msgid "search the settings"
@@ -11292,6 +11228,12 @@ msgstr "Raccourcis"
 #: port/src/ui/sections.cpp
 msgid "swap discs (when the game asks for one)"
 msgstr "changer de disque (quand le jeu en demande un)"
+
+#: port/src/ui/sections.cpp
+msgid "save a diagnostic ZIP: your system and settings, without logs"
+msgstr ""
+"enregistrer un ZIP de diagnostic : votre système et vos paramètres, sans "
+"journaux"
 
 #: port/src/ui/sections.cpp
 msgid "aspect: 4:3 TV, 4:3 fill, 1:1, 16:9, 16:10, 21:9, 32:9"
@@ -11348,21 +11290,6 @@ msgid "held: rewind (Save states > Rewind on)"
 msgstr "maintenu : rembobinage (Sauvegardes d'état > Rembobinage activé)"
 
 #: port/src/ui/sections.cpp
-msgid "performance overlay (perf_overlay_key)"
-msgstr "affichage des performances (perf_overlay_key)"
-
-#: port/src/ui/sections.cpp
-msgid "start or stop the performance log (perf_log_key)"
-msgstr "démarrer ou arrêter le journal des performances (perf_log_key)"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"replacements A/B: the original art shown in place (replacements_ab_key)"
-msgstr ""
-"remplacements A/B : les graphismes d'origine affichés sur place "
-"(replacements_ab_key)"
-
-#: port/src/ui/sections.cpp
 msgid "the game's own soft reset"
 msgstr "la réinitialisation logicielle du jeu"
 
@@ -11415,10 +11342,6 @@ msgstr "Emplacement 1"
 #: port/src/ui/sections.cpp
 msgid "Slot 2"
 msgstr "Emplacement 2"
-
-#: port/src/ui/sections.cpp
-msgid "The memory card slot the rows below show."
-msgstr "L'emplacement de carte mémoire que montrent les lignes ci-dessous."
 
 #: port/src/ui/sections.cpp
 msgid "Image"
@@ -11519,11 +11442,9 @@ msgstr "Blocs"
 msgid "Title"
 msgstr "Titre"
 
-#: port/src/ui/sections.cpp
-msgid "The saves on this card: choose one to export it below."
-msgstr ""
-"Les sauvegardes de cette carte : choisissez-en une pour l'exporter "
-"ci-dessous."
+#: port/src/system/stateslots.c
+msgid "Gear arena"
+msgstr "Arène des Gears"
 
 #: port/src/ui/sections.cpp
 msgid "Single save"
@@ -11540,14 +11461,6 @@ msgstr "Exporter vers ce fichier"
 #: port/src/ui/sections.cpp
 msgid "Export to..."
 msgstr "Exporter vers..."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Choose a save above to export it as an .mcs file; Import puts an .mcs save "
-"from the file on this card."
-msgstr ""
-"Choisissez une sauvegarde ci-dessus pour l'exporter en fichier .mcs ; "
-"Importer place sur cette carte une sauvegarde .mcs tirée du fichier."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -11614,22 +11527,6 @@ msgid "On: 60 frames per second"
 msgstr "Activé : 60 images par seconde"
 
 #: port/src/ui/sections.cpp
-msgid "Enhanced engine only (System > Engine)."
-msgstr "Moteur Amélioré uniquement (Système > Moteur)."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Reduces card/loading waits and field/battle stalls, and enables smooth "
-"field motion at 60 Hz by default. Gameplay, animation events, movies and "
-"audio stay at normal speed. Off keeps original timing and frame cadence."
-msgstr ""
-"Réduit les attentes de carte mémoire et de chargement ainsi que les "
-"blocages en zone et en combat, et active par défaut un mouvement fluide à "
-"60 Hz dans les zones. Le déroulement du jeu, les événements d'animation, "
-"les vidéos et l'audio restent à vitesse normale. Désactivé conserve le "
-"timing et la cadence d'images d'origine."
-
-#: port/src/ui/sections.cpp
 msgid ""
 "Character and Gear battles at 2x or 4x: the game runs that many of its own "
 "frames per picture, so turns, damage and every random roll come as at 1x, "
@@ -11646,27 +11543,6 @@ msgstr ""
 "chaque nom d'attaque restent en 1x. En combat, Tab (ou Select + R2 ensemble "
 "sur une manette) fait défiler 1x, 2x, 4x. Désactivé : la vitesse d'origine, "
 "et la commande ne fait rien."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"The field and the world map at 2x or 4x, their scenes and dialogue "
-"included: the game runs that many of its own frames per picture. Menus, "
-"movies and battles keep their own speed (Battle speed above is the "
-"battles'). On the field and the world map, Tab (or Select + R2 together on "
-"a gamepad) steps 1x, 2x, 4x; while this is on, Select there does its own "
-"job (the area map, the minimap) as you let it go, and nothing when pressed "
-"with L1, R1, L2, R2 or Square. Off and 1x: the original speed; off, the "
-"control does nothing."
-msgstr ""
-"Les zones et la carte du monde en 2x ou 4x, scènes et dialogues compris : "
-"le jeu exécute autant de ses propres images par image affichée. Les menus, "
-"les vidéos et les combats gardent leur propre vitesse (Vitesse des combats, "
-"ci-dessus, est celle des combats). Dans les zones et sur la carte du monde, "
-"Tab (ou Select + R2 ensemble sur une manette) fait défiler 1x, 2x, 4x ; "
-"tant que ce paramètre est activé, Select y remplit son rôle habituel (la "
-"carte du secteur, la mini-carte) au moment où vous le relâchez, et ne fait "
-"rien s'il est pressé avec L1, R1, L2, R2 ou Carré. Désactivé et 1x : la "
-"vitesse d'origine ; désactivé, la commande ne fait rien."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -11738,106 +11614,8 @@ msgid "Fixes"
 msgstr "Corrections"
 
 #: port/src/ui/sections.cpp
-msgid ""
-"Fields run their logic every vblank: input every vblank, the player, "
-"sprites and camera moving every frame at their authored speed, scripts, "
-"dialogue, random encounters and effects at their authored cadence. Fields "
-"authored at 20 or 15 frames per second keep that. Takes effect at once."
-msgstr ""
-"Les zones exécutent leur logique à chaque vblank : les entrées à chaque "
-"vblank, le joueur, les sprites et la caméra se déplaçant à chaque image à "
-"leur vitesse d'origine, les scripts, les dialogues, les rencontres "
-"aléatoires et les effets à leur cadence d'origine. Les zones conçues pour "
-"20 ou 15 images par seconde les conservent. Prend effet immédiatement."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"The Original engine runs fields as the PlayStation did, at 30 frames per "
-"second."
-msgstr ""
-"Le moteur Original fait tourner les zones comme la PlayStation, à 30 images "
-"par seconde."
-
-#: port/src/ui/sections.cpp
 msgid "Authored rate"
 msgstr "Cadence d'origine"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"The few rooms the game draws at 20 or 15 frames per second (with 60 Hz "
-"fields): at 60 Hz too, exact against the Original at every native frame "
-"(the default), or at their own rate, for a comparison."
-msgstr ""
-"Les quelques salles que le jeu dessine à 20 ou 15 images par seconde (avec "
-"Zones à 60 Hz) : à 60 Hz elles aussi, exactement conformes à l'Original à "
-"chaque image native (par défaut), ou à leur propre cadence, pour comparer."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"The world map draws every vblank: the party, vehicles, camera, clouds and "
-"dust move every frame, and the game itself (input, random encounters, the "
-"rest) runs at its authored cadence, exactly as on the PlayStation. Story "
-"scenes on the world map keep 30 frames per second. Takes effect at once."
-msgstr ""
-"La carte du monde est dessinée à chaque vblank : l'équipe, les véhicules, "
-"la caméra, les nuages et la poussière bougent à chaque image, et le jeu "
-"lui-même (entrées, rencontres aléatoires, le reste) tourne à sa cadence "
-"d'origine, exactement comme sur la PlayStation. Les scènes de l'histoire "
-"sur la carte du monde restent à 30 images par seconde. Prend effet "
-"immédiatement."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"The Original engine runs the world map as the PlayStation did, at 30 frames "
-"per second."
-msgstr ""
-"Le moteur Original fait tourner la carte du monde comme la PlayStation, à "
-"30 images par seconde."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Battles move every vblank: the Gears' animation, which the game steps every "
-"other frame, and what follows it, while the battle itself (turns, damage, "
-"random rolls) runs exactly as on the PlayStation. Takes effect at once."
-msgstr ""
-"Les combats s'animent à chaque vblank : l'animation des Gears, que le jeu "
-"fait avancer une image sur deux, et ce qui la suit, tandis que le combat "
-"lui-même (tours, dégâts, tirages aléatoires) se déroule exactement comme "
-"sur la PlayStation. Prend effet immédiatement."
-
-#: port/src/ui/sections.cpp
-msgid "The Original engine runs battles as the PlayStation did."
-msgstr "Le moteur Original fait tourner les combats comme la PlayStation."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Smooths fields and the world map: models, Gears, terrain, character "
-"placement, camera motion, particles, clouds and screen effects. Gameplay, "
-"animation events and audio keep their original timing."
-msgstr ""
-"Lisse les zones et la carte du monde : modèles, Gears, terrain, position "
-"des personnages, mouvements de caméra, particules, nuages et effets "
-"d'écran. Le déroulement du jeu, les événements d'animation et l'audio "
-"gardent leur timing d'origine."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Adds one game frame of display delay (usually 33 ms; up to 67 ms in slower "
-"scenes). Animation pictures, text and lighting retain their original timing."
-msgstr ""
-"Ajoute une image de jeu de retard d'affichage (33 ms en général ; jusqu'à "
-"67 ms dans les scènes plus lentes). Les images d'animation, le texte et "
-"l'éclairage conservent leur timing d'origine."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Available with Speedup. Supports wide/expanded framing, texture filters, "
-"packs and enhanced text. Scene cuts and unsafe state changes use the "
-"original picture."
-msgstr ""
-"Disponible avec Accélération. Compatible avec le cadrage large ou étendu, "
-"les filtres de texture, les packs et le texte amélioré. Les changements de "
-"plan et les changements d'état risqués utilisent l'image d'origine."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -11849,40 +11627,6 @@ msgstr ""
 "vblank ; à 60 Hz ou à la fréquence native, ce sont donc les images du jeu "
 "qui s'affichent, sans retard ajouté. Les fréquences du mouvement plus "
 "élevées ajoutent toujours des images intermédiaires."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Speedup defaults to 60 Hz in supported fields. Higher rates add display "
-"samples. Shader presets and unsupported scenes use native presentation. "
-"Speedup off keeps authentic frame cadence."
-msgstr ""
-"Accélération passe par défaut à 60 Hz dans les zones compatibles. Les "
-"fréquences plus élevées ajoutent des échantillons d'affichage. Les "
-"préréglages de shader et les scènes non compatibles utilisent l'affichage "
-"natif. Sans Accélération, la cadence d'images authentique est conservée."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Rates above your monitor's refresh can be discarded. VRR availability "
-"depends on your display and desktop; submission rate does not measure "
-"visible refreshes."
-msgstr ""
-"Les fréquences supérieures au rafraîchissement de votre écran peuvent être "
-"écartées. La disponibilité du VRR dépend de votre écran et de votre bureau "
-"; la fréquence d'envoi ne mesure pas les rafraîchissements visibles."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Hard usually uses 2x enemy HP and 1.5x attack and ether, with boss, story "
-"and support exceptions. Character starts and Gear equipment stay original. "
-"Battle changes apply when the next fight loads. See Enemy stats below "
-"for individual multipliers."
-msgstr ""
-"Difficile donne en général aux ennemis le double de leurs HP et 1,5 fois "
-"leur attaque et leur Ether, avec des exceptions pour les boss, les combats "
-"de l'histoire et les ennemis de soutien. L'état de départ des personnages "
-"et l'équipement des Gears restent d'origine. Les changements s'appliquent "
-"au chargement du prochain combat. Les multiplicateurs individuels figurent dans « Stats des ennemis » ci-dessous."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -12016,10 +11760,6 @@ msgstr ""
 "à l'origine."
 
 #: port/src/ui/sections.cpp
-msgid "More battles"
-msgstr "Combats (suite)"
-
-#: port/src/ui/sections.cpp
 msgid ""
 "Multipliers apply on top of Normal or Hard, in character and Gear battles. "
 "Stats stop at their native limits; agility stops at 16. Normal with every "
@@ -12037,23 +11777,6 @@ msgstr "Difficulté par défaut"
 #: port/src/ui/sections.cpp
 msgid "Normal, and every enemy multiplier at 100%%."
 msgstr "Normal, et tous les multiplicateurs des ennemis à 100 %%."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Random battles are the ones the encounter rate controls, while walking in "
-"fields and on the world map. Scripted battles are every other fight: "
-"bosses, story battles and enemies you walk into. 100%% is original, 0%% "
-"gives none. EXP includes ether EXP and reserve characters. To make up for "
-"fewer encounters, raise the random-battle rewards: try 200%% with 50%% "
-"encounters, or 400%% with 25%%."
-msgstr ""
-"Les combats aléatoires sont ceux que régit le taux de rencontres, en "
-"marchant dans les zones et sur la carte du monde. Les combats scénarisés "
-"sont tous les autres : boss, combats de l'histoire et ennemis que vous "
-"touchez en marchant. 100 %% est la valeur d'origine, 0 %% ne donne rien. "
-"L'EXP comprend l'EXP Ether et les personnages de réserve. Pour compenser "
-"des rencontres moins nombreuses, augmentez les récompenses des combats "
-"aléatoires : essayez 200 %% avec 50 %% de rencontres, ou 400 %% avec 25 %%."
 
 #: port/src/ui/sections.cpp
 msgid "Reset rewards"
@@ -12169,19 +11892,6 @@ msgstr ""
 "pressé avec Carré ou un bouton de tranche. Désactivé : rien n'est conservé."
 
 #: port/src/ui/sections.cpp
-msgid ""
-"Original: the game exactly as the PlayStation ran it, validated frame for "
-"frame. Enhanced: the port's own engine, which may change timing, pictures "
-"and loading on purpose. Saves on the memory cards are shared; save states "
-"and rewinds belong to the engine that made them."
-msgstr ""
-"Original : le jeu exactement tel que la PlayStation l'exécutait, validé "
-"image par image. Amélioré : le moteur propre au portage, qui peut modifier "
-"volontairement le timing, les images et les chargements. Les sauvegardes "
-"des cartes mémoire sont partagées ; les sauvegardes d'état et les "
-"rembobinages appartiennent au moteur qui les a créés."
-
-#: port/src/ui/sections.cpp
 #, c-format
 msgid "Running: the %s engine."
 msgstr "En cours d'exécution : le moteur %s."
@@ -12195,11 +11905,6 @@ msgstr "Le moteur %s ne fait pas partie de cette application."
 #, c-format
 msgid "The %s engine's executable was not found beside this one (%s)."
 msgstr "L'exécutable du moteur %s est introuvable à côté de celui-ci (%s)."
-
-#: port/src/ui/sections.cpp
-#, c-format
-msgid "Restart into the %s engine now"
-msgstr "Redémarrer maintenant avec le moteur %s"
 
 #: port/src/ui/sections.cpp
 #, c-format
@@ -12293,10 +11998,6 @@ msgid "Automatic follows your system language."
 msgstr "Automatique suit la langue de votre système."
 
 #: port/src/ui/sections.cpp
-msgid "Translations"
-msgstr "Traductions"
-
-#: port/src/ui/sections.cpp
 msgid ""
 "Your own translations: a gettext .po file in the save folder's lang folder "
 "(tools/l10n.py makes one). Reload reads them again after an edit."
@@ -12347,15 +12048,6 @@ msgstr "Les fenêtres de ce menu dans le gris semi-transparent du jeu."
 #: port/src/ui/sections.cpp
 msgid "Auto-scroll"
 msgstr "Défilement auto"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Long descriptions in the message box below scroll gently on their own after "
-"a brief pause. The right stick and mouse wheel scroll them at any time."
-msgstr ""
-"Les longues descriptions de la boîte de message ci-dessous défilent "
-"doucement d'elles-mêmes après une courte pause. Le stick droit et la "
-"molette de la souris les font défiler à tout moment."
 
 #: port/src/ui/sections.cpp
 msgid "Startup menu"
@@ -12610,6 +12302,10 @@ msgid "Gentoo package"
 msgstr "Paquet Gentoo"
 
 #: port/src/ui/sections.cpp
+msgid "FreeBSD package"
+msgstr "Paquet FreeBSD"
+
+#: port/src/ui/sections.cpp
 msgid "Not a release: a development build"
 msgstr "Pas une version publiée : un build de développement"
 
@@ -12642,6 +12338,11 @@ msgstr "SDL %d.%d.%d (compilé avec %d.%d.%d), vidéo %s, audio %s"
 #, c-format
 msgid "Vulkan: %s"
 msgstr "Vulkan : %s"
+
+#: port/src/ui/sections.cpp
+#, c-format
+msgid "Driver: %s"
+msgstr "Pilote : %s"
 
 #: port/src/ui/sections.cpp
 #, c-format
@@ -12740,19 +12441,6 @@ msgstr "Texte qui défile sur certaines scènes"
 #: port/src/ui/sections.cpp
 msgid "Show the pre-game menu on every launch."
 msgstr "Affiche le menu d'avant-jeu à chaque lancement."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"On: open the pre-game menu (Presets, Settings, Discs, BIOS, Start) on every "
-"launch. Off (default): boot straight into the game next time. Change this "
-"anytime in Settings (F1 > System > This menu > Startup menu), or pass "
-"--menu to open it once."
-msgstr ""
-"Activé : ouvre le menu d'avant-jeu (Préréglages, Paramètres, Disques, BIOS, "
-"Démarrer) à chaque lancement. Désactivé (par défaut) : lance directement le "
-"jeu la prochaine fois. Modifiable à tout moment dans Paramètres (F1 > "
-"Système > Ce menu > Menu au démarrage), ou passez --menu pour l'ouvrir une "
-"fois."
 
 #: port/src/ui/sections.cpp
 #, c-format
@@ -12866,14 +12554,6 @@ msgid "Save your setup and launch Xenogears."
 msgstr "Enregistre votre configuration et lance Xenogears."
 
 #: port/src/ui/sections.cpp
-msgid "Startup"
-msgstr "Démarrage"
-
-#: port/src/ui/sections.cpp
-msgid "Image folder"
-msgstr "Dossier des images"
-
-#: port/src/ui/sections.cpp
 msgctxt "button"
 msgid "Search"
 msgstr "Rechercher"
@@ -12901,16 +12581,8 @@ msgid " This build plays its own release's images only."
 msgstr " Ce build ne lit que les images de sa propre version."
 
 #: port/src/ui/sections.cpp
-msgid "Starting image"
-msgstr "Image de départ"
-
-#: port/src/ui/sections.cpp
 msgid "Verify"
 msgstr "Vérifier"
-
-#: port/src/ui/sections.cpp
-msgid "Other image"
-msgstr "Autre image"
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -13140,10 +12812,63 @@ msgstr "Emplacement %d"
 msgid "Disc %d  %s"
 msgstr "Disque %d  %s"
 
-#: port/src/ui/states.cpp
+#: port/src/ui/options.cpp port/src/ui/sections.cpp
+msgid "Second screen"
+msgstr "Deuxième écran"
+
+#: port/src/ui/options.cpp
+msgid "In a window"
+msgstr "Dans une fenêtre"
+
+#: port/src/ui/options.cpp
+msgid "Fills the other display"
+msgstr "Occupe tout l'autre écran"
+
+#: port/src/ui/options.cpp
+msgid "A second window with the play time and your money. It can fill another display."
+msgstr "Une deuxième fenêtre affiche le temps de jeu et votre argent. Elle peut s'afficher en plein écran sur un autre moniteur."
+
+#: port/src/ui/sections.cpp
+msgid "No other display is connected."
+msgstr "Aucun autre écran n'est connecté."
+
+#: port/src/ui/secondpanel.cpp
+#, c-format
+msgid "Money %d G"
+msgstr "Argent %d G"
+
+#: port/src/ui/secondpanel.cpp port/src/ui/states.cpp
 #, c-format
 msgid "Play time %u:%02u:%02u"
 msgstr "Temps de jeu %u:%02u:%02u"
+
+#: port/src/ui/states.cpp
+msgid "Play time unknown"
+msgstr "Temps de jeu inconnu"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "From an accepted device (reported as %s, version %s)"
+msgstr "D'un appareil accepté (indiqué comme %s, version %s)"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "From an accepted device (reported as %s, unknown version)"
+msgstr "D'un appareil accepté (indiqué comme %s, version inconnue)"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "From another device (reported as %s, version %s)"
+msgstr "D'un autre appareil (indiqué comme %s, version %s)"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "From another device (reported as %s, unknown version)"
+msgstr "D'un autre appareil (indiqué comme %s, version inconnue)"
+
+#: port/src/ui/states.cpp
+msgid "From another device (unsigned)"
+msgstr "D'un autre appareil (non signée)"
 
 #: port/src/ui/states.cpp
 #, c-format
@@ -13166,6 +12891,11 @@ msgstr "Cette session seulement"
 #, c-format
 msgid "Loads from %d s earlier"
 msgstr "Se charge %d s plus tôt"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "Saved with the %s engine (loading asks to restart)."
+msgstr "Enregistrée avec le moteur %s (le chargement propose de redémarrer)."
 
 #: port/src/ui/states.cpp
 #, c-format
@@ -13275,90 +13005,87 @@ msgstr ""
 "L'emplacement encadré est l'emplacement sélectionné, dans lequel F7 "
 "sauvegarde et que F8 charge ; le coin doré marque l'état le plus récent."
 
-#: port/src/ui/states.cpp
 msgid ""
-"A save state is the whole game at a moment: loading it goes back there "
-"exactly. Loading never changes the memory cards: saves made since stay on "
-"them, and the game reads the cards again. A slot saves at once, anywhere. A "
-"state this installation saved loads exactly as it was. One from anywhere "
-"else (another computer, another version, a download) is converted and "
-"resumes from the last point it can, a little earlier (in a movie or a long "
-"scene: from before it), or is refused if it cannot be converted: a state is "
-"as trusted as a program. A slot that cannot be loaded says why. Keep "
-"long-term progress on memory cards."
+"Loading never changes the memory cards: saves made since stay on them, and "
+"the game reads the cards again. A slot saves at once, anywhere. A state "
+"this installation saved loads exactly as it was. One from anywhere else "
+"(another computer, another version, a download) is converted and resumes "
+"from the last point it can, a little earlier (in a movie or a long scene: "
+"from before it), or is refused if it cannot be converted: a state is as "
+"trusted as a program. A slot that cannot be loaded says why. Keep long-term "
+"progress on memory cards."
 msgstr ""
-"Une sauvegarde d'état est le jeu entier à un instant donné : la charger y "
-"ramène exactement. Un chargement ne modifie jamais les cartes mémoire : les "
-"sauvegardes faites depuis y restent, et le jeu relit les cartes. Un "
-"emplacement se sauvegarde immédiatement, n'importe où. Un état sauvegardé "
-"par cette installation se charge à l'identique. Un état venu d'ailleurs (un "
-"autre ordinateur, une autre version, un téléchargement) est converti et "
+"Un chargement ne modifie jamais les cartes mémoire : les sauvegardes faites "
+"depuis y restent, et le jeu relit les cartes. Un emplacement se sauvegarde "
+"immédiatement, n'importe où. Un état sauvegardé par cette installation se "
+"charge à l'identique. Un état venu d'ailleurs (un autre ordinateur, une "
+"autre version, un téléchargement) est converti et reprend au dernier point "
+"possible, un peu plus tôt (dans une vidéo ou une longue scène : avant "
+"celle-ci), ou est refusé s'il ne peut pas être converti : charger un état, "
+"c'est lui faire confiance comme à un programme. Un emplacement qui ne peut "
+"pas être chargé indique pourquoi. Gardez votre progression à long terme sur "
+"les cartes mémoire."
+
+msgid ""
+"Loading never changes the memory cards: saves made since stay on them, and "
+"the game reads the cards again. A slot saves at once, anywhere. A state "
+"saved since the game was started loads exactly as it was. One saved before "
+"that, or anywhere else (another computer, another version, a download), is "
+"converted and resumes from the last point it can, a little earlier (in a "
+"movie or a long scene: from before it), or is refused if it cannot be "
+"converted: a state is as trusted as a program. A slot that cannot be loaded "
+"says why. Keep long-term progress on memory cards."
+msgstr ""
+"Un chargement ne modifie jamais les cartes mémoire : les sauvegardes faites "
+"depuis y restent, et le jeu relit les cartes. Un emplacement se sauvegarde "
+"immédiatement, n'importe où. Un état sauvegardé depuis le lancement du jeu "
+"se charge à l'identique. Un état sauvegardé avant, ou venu d'ailleurs (un "
+"autre ordinateur, une autre version, un téléchargement), est converti et "
 "reprend au dernier point possible, un peu plus tôt (dans une vidéo ou une "
 "longue scène : avant celle-ci), ou est refusé s'il ne peut pas être "
 "converti : charger un état, c'est lui faire confiance comme à un programme. "
 "Un emplacement qui ne peut pas être chargé indique pourquoi. Gardez votre "
 "progression à long terme sur les cartes mémoire."
 
-#: port/src/ui/states.cpp
 msgid ""
-"A save state is the whole game at a moment: loading it goes back there "
-"exactly. Loading never changes the memory cards: saves made since stay on "
-"them, and the game reads the cards again. A slot saves at once, anywhere. A "
-"state saved since the game was started loads exactly as it was. One saved "
-"before that, or anywhere else (another computer, another version, a "
-"download), is converted and resumes from the last point it can, a little "
-"earlier (in a movie or a long scene: from before it), or is refused if it "
-"cannot be converted: a state is as trusted as a program. A slot that cannot "
-"be loaded says why. Keep long-term progress on memory cards."
+"Loading never changes the memory cards: saves made since stay on them, and "
+"the game reads the cards again. States load only in the installation and "
+"build of the port that saved them: after the port is updated or rebuilt, "
+"older states are refused, and so is a state from another computer or a "
+"download (a state is as trusted as a program). Keep long-term progress on "
+"memory cards."
 msgstr ""
-"Une sauvegarde d'état est le jeu entier à un instant donné : la charger y "
-"ramène exactement. Un chargement ne modifie jamais les cartes mémoire : les "
-"sauvegardes faites depuis y restent, et le jeu relit les cartes. Un "
-"emplacement se sauvegarde immédiatement, n'importe où. Un état sauvegardé "
-"depuis le lancement du jeu se charge à l'identique. Un état sauvegardé "
-"avant, ou venu d'ailleurs (un autre ordinateur, une autre version, un "
-"téléchargement), est converti et reprend au dernier point possible, un peu "
-"plus tôt (dans une vidéo ou une longue scène : avant celle-ci), ou est "
-"refusé s'il ne peut pas être converti : charger un état, c'est lui faire "
-"confiance comme à un programme. Un emplacement qui ne peut pas être chargé "
-"indique pourquoi. Gardez votre progression à long terme sur les cartes "
-"mémoire."
-
-#: port/src/ui/states.cpp
-msgid ""
-"A save state is the whole game at a moment: loading it goes back there "
-"exactly. Loading never changes the memory cards: saves made since stay on "
-"them, and the game reads the cards again. States load only in the "
-"installation and build of the port that saved them: after the port is "
-"updated or rebuilt, older states are refused, and so is a state from "
-"another computer or a download (a state is as trusted as a program). Keep "
-"long-term progress on memory cards."
-msgstr ""
-"Une sauvegarde d'état est le jeu entier à un instant donné : la charger y "
-"ramène exactement. Un chargement ne modifie jamais les cartes mémoire : les "
-"sauvegardes faites depuis y restent, et le jeu relit les cartes. Les états "
-"ne se chargent que dans l'installation et le build du portage qui les ont "
-"créés : après une mise à jour ou une recompilation du portage, les états "
-"plus anciens sont refusés, tout comme un état venu d'un autre ordinateur ou "
-"d'un téléchargement (charger un état, c'est lui faire confiance comme à un "
+"Un chargement ne modifie jamais les cartes mémoire : les sauvegardes faites "
+"depuis y restent, et le jeu relit les cartes. Les états ne se chargent que "
+"dans l'installation et le build du portage qui les ont créés : après une "
+"mise à jour ou une recompilation du portage, les états plus anciens sont "
+"refusés, tout comme un état venu d'un autre ordinateur ou d'un "
+"téléchargement (charger un état, c'est lui faire confiance comme à un "
 "programme). Gardez votre progression à long terme sur les cartes mémoire."
 
 #: port/src/ui/states.cpp
 msgid ""
-"A save state is the whole game at a moment: loading it goes back there "
-"exactly. Loading never changes the memory cards: saves made since stay on "
-"them, and the game reads the cards again. States load only until the game "
-"is closed: after that they are refused, and so is a state from another "
-"computer or a download (a state is as trusted as a program). Keep long-term "
-"progress on memory cards."
+"Copies a shared save state file (.xgs) into an empty slot without loading "
+"it. You will be asked before it is loaded."
+msgstr "Copie un fichier de sauvegarde d'état partagé (.xgs) dans un emplacement vide sans le charger. Confirmation demandée avant le chargement."
+
+#: port/src/ui/states.cpp
+msgid "Bring in a save state..."
+msgstr "Importer une sauvegarde d'état..."
+
+msgid ""
+"Loading never changes the memory cards: saves made since stay on them, and "
+"the game reads the cards again. States load only until the game is closed: "
+"after that they are refused, and so is a state from another computer or a "
+"download (a state is as trusted as a program). Keep long-term progress on "
+"memory cards."
 msgstr ""
-"Une sauvegarde d'état est le jeu entier à un instant donné : la charger y "
-"ramène exactement. Un chargement ne modifie jamais les cartes mémoire : les "
-"sauvegardes faites depuis y restent, et le jeu relit les cartes. Les états "
-"ne se chargent que jusqu'à la fermeture du jeu : ensuite, ils sont refusés, "
-"tout comme un état venu d'un autre ordinateur ou d'un téléchargement "
-"(charger un état, c'est lui faire confiance comme à un programme). Gardez "
-"votre progression à long terme sur les cartes mémoire."
+"Un chargement ne modifie jamais les cartes mémoire : les sauvegardes faites "
+"depuis y restent, et le jeu relit les cartes. Les états ne se chargent que "
+"jusqu'à la fermeture du jeu : ensuite, ils sont refusés, tout comme un état "
+"venu d'un autre ordinateur ou d'un téléchargement (charger un état, c'est "
+"lui faire confiance comme à un programme). Gardez votre progression à long "
+"terme sur les cartes mémoire."
 
 #: port/src/ui/states.cpp
 msgid "Last load"
@@ -13459,8 +13186,69 @@ msgstr ""
 "de l'autre moteur, ou d'un disque absent, sont conservés."
 
 #: port/src/ui/states.cpp
+msgid "This device"
+msgstr "Cet appareil"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "This device: %s - ID %s"
+msgstr "Cet appareil : %s - ID %s"
+
+#: port/src/ui/states.cpp
+msgid "This device does not have a persistent sharing key in this run."
+msgstr "Cet appareil n'a pas de clé de partage persistante pour cette session."
+
+#: port/src/ui/states.cpp
+msgid ""
+"Share save states from a slot's menu. Other devices show this device's kind "
+"and version when they ask whether to accept it."
+msgstr "Partagez des sauvegardes d'état depuis le menu d'un emplacement. Les autres appareils affichent le type et la version de cet appareil lorsqu'ils demandent s'il faut l'accepter."
+
+#: port/src/ui/states.cpp
+msgid "Accepted devices"
+msgstr "Appareils acceptés"
+
+#: port/src/ui/states.cpp
+msgid ""
+"The accepted devices list could not be verified and has been cleared for "
+"safety."
+msgstr "La liste des appareils acceptés n'a pas pu être vérifiée et a été vidée par sécurité."
+
+#: port/src/ui/states.cpp
+msgid "No other devices accepted yet."
+msgstr "Aucun autre appareil accepté pour le moment."
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "%s - version %s - accepted %s - ID %s"
+msgstr "%s - version %s - accepté le %s - ID %s"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "%s - accepted %s - ID %s"
+msgstr "%s - accepté le %s - ID %s"
+
+#: port/src/ui/states.cpp
+msgid ""
+"Devices you chose Always accept this device for load without asking again. "
+"Removing a device makes its save states ask before loading next time."
+msgstr "Les appareils pour lesquels vous avez choisi Toujours accepter cet appareil se chargent sans redemander. Retirer un appareil fera réapparaître la confirmation la prochaine fois."
+
+#: port/src/ui/states.cpp
 msgid "Load"
 msgstr "Charger"
+
+#: port/src/ui/states.cpp
+msgid "Share"
+msgstr "Partager"
+
+#: port/src/ui/states.cpp
+msgid "Save as file"
+msgstr "Enregistrer en fichier"
+
+#: port/src/ui/states.cpp
+msgid "Share save state..."
+msgstr "Partager la sauvegarde d'état..."
 
 #: port/src/ui/states.cpp
 msgid "Save"
@@ -13478,6 +13266,56 @@ msgstr ""
 #, c-format
 msgid "Delete the state in slot %d?"
 msgstr "Supprimer l'état de l'emplacement %d ?"
+
+#: port/src/ui/states.cpp
+msgid "another device"
+msgstr "un autre appareil"
+
+#: port/src/ui/states.cpp
+msgid "Android phone"
+msgstr "téléphone Android"
+
+#: port/src/ui/states.cpp
+msgid "Android tablet"
+msgstr "tablette Android"
+
+#: port/src/ui/states.cpp
+msgid "Android TV"
+msgstr "Android TV"
+
+#: port/src/ui/states.cpp
+msgid "Windows PC"
+msgstr "PC Windows"
+
+#: port/src/ui/states.cpp
+msgid "Linux PC"
+msgstr "PC Linux"
+
+#: port/src/ui/states.cpp
+msgid "Steam Deck"
+msgstr "Steam Deck"
+
+#: port/src/ui/states.cpp
+msgid "FreeBSD PC"
+msgstr "PC FreeBSD"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "Field %s"
+msgstr "Zone %s"
+
+#: port/src/ui/states.cpp
+msgid "Could not prepare a file for sharing."
+msgstr "Impossible de préparer le fichier pour le partage."
+
+#: port/src/ui/states.cpp
+msgid "Another share is already in progress."
+msgstr "Un autre partage est déjà en cours."
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "Save state brought into slot %d."
+msgstr "Sauvegarde d'état importée dans l'emplacement %d."
 
 #: port/src/ui/states.cpp
 msgid "One state deleted."
@@ -13610,29 +13448,26 @@ msgid "Look for a new version of the port once a day?"
 msgstr "Rechercher une nouvelle version du portage une fois par jour ?"
 
 #: port/src/ui/updates.cpp
-msgid ""
-"The game would ask GitHub for the latest release's small signed file, or "
-"the project's site (exodus.agartha.digital) if GitHub does not answer; "
-"nothing about you is sent. A new version shows in a corner note and in F1, "
-"System, Updates, where this can be changed."
-msgstr ""
-"Le jeu demanderait à GitHub le petit fichier signé de la dernière version, "
-"ou au site du projet (exodus.agartha.digital) si GitHub ne répond pas ; "
-"rien qui vous concerne n'est envoyé. Une nouvelle version est signalée par "
-"une note dans un coin et dans F1, Système, Mises à jour, où ce choix peut "
-"être modifié."
-
-#: port/src/ui/updates.cpp
 msgid "Cancel: ask again at the next start."
 msgstr "Annuler : redemander au prochain démarrage."
 
 #: port/src/ui/updates.cpp
-msgid "Updates"
-msgstr "Mises à jour"
-
-#: port/src/ui/updates.cpp
 msgid "New version"
 msgstr "Nouvelle version"
+
+#: port/src/ui/options.cpp
+msgid "Casual"
+msgstr "Décontracté"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Earn this game's achievements on your RetroAchievements account "
+"(retroachievements.org) in its casual mode. Off: nothing is sent. Casual: "
+"the game sends your user name and sign-in key, which disc you play, what "
+"you earn and when, how long you play and roughly where you are in the "
+"story. RetroAchievements also sees your IP address, the port's version and "
+"your system."
+msgstr "Obtenez les succès de ce jeu sur votre compte RetroAchievements (retroachievements.org) en mode décontracté. Désactivé : rien n'est envoyé. Décontracté : le jeu envoie votre nom d'utilisateur et votre clé de connexion, le disque auquel vous jouez, ce que vous débloquez et quand, votre temps de jeu et votre avancée approximative dans l'histoire. RetroAchievements voit aussi votre adresse IP, la version du portage et votre système."
 
 #: port/src/ui/updates.cpp
 #, c-format
@@ -13837,14 +13672,6 @@ msgstr "Dossier de shaders"
 #~ msgid "Two-player Gear Battling on this device."
 #~ msgstr "Battling de Gears à deux joueurs sur cet appareil."
 
-#: port/src/ui/sections.cpp
-msgid ""
-"the next and the previous shader preset in the shader folder "
-"(present_shader_next_key, present_shader_prev_key)"
-msgstr ""
-"le préréglage de shader suivant et le précédent du dossier de shaders "
-"(present_shader_next_key, present_shader_prev_key)"
-
 #: port/src/ui/shaders.cpp
 msgid ""
 "A folder of .slangp presets, a shaders_slang collection or your own: Shader "
@@ -13972,6 +13799,14 @@ msgstr "Le jeu demande l'autre disque."
 #: port/src/ui/sections.cpp port/src/ui/sections.cpp
 msgid "Not now"
 msgstr "Pas maintenant"
+
+#: port/src/ui/report.cpp
+msgid ""
+"Not now: last-crash.log stays in the save folder, and F1, System, Report a "
+"problem makes the report later."
+msgstr ""
+"Pas maintenant : last-crash.log reste dans le dossier de sauvegarde, et F1, "
+"Système, Signaler un problème permet de créer le rapport plus tard."
 
 #: port/src/ui/sections.cpp
 #, c-format
@@ -14175,10 +14010,6 @@ msgstr ""
 #: port/src/ui/sections.cpp
 msgid "Television"
 msgstr "Téléviseur"
-
-#: port/src/ui/sections.cpp
-msgid "Sets the settings below at once (and turns TV colour on)."
-msgstr "Règle d'un coup les paramètres ci-dessous (et active Couleurs TV)."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -14439,10 +14270,6 @@ msgid "Export saved; manifest unavailable: %s"
 msgstr "Export enregistré ; manifeste indisponible : %s"
 
 #: port/src/gpu/hires.c
-msgid "Reduced scene scale requires GPU ordering."
-msgstr "Une échelle de la scène réduite nécessite l'Ordre GPU."
-
-#: port/src/gpu/hires.c
 msgid "MSAA is available above 1x Resolution."
 msgstr "Le MSAA est disponible quand la résolution dépasse 1x."
 
@@ -14493,6 +14320,98 @@ msgstr "Nécessite le jeu sur sa propre pile (pas dans ce build)"
 #: port/src/ui/states.cpp
 msgid "Not available on this platform yet"
 msgstr "Pas encore disponible sur cette plateforme"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"This save state was made with the %s engine. Switch to the %s engine, "
+"restart, and load it?"
+msgstr "Cette sauvegarde d'état a été créée avec le moteur %s. Passer au moteur %s, redémarrer et la charger ?"
+
+#: port/src/ui/states.cpp
+msgid "Restarting clears the undo state: Shift+F8 cannot undo this load."
+msgstr "Le redémarrage efface l'état d'annulation : Shift+F8 ne pourra pas annuler ce chargement."
+
+#: port/src/ui/states.cpp
+msgid "Restart and load"
+msgstr "Redémarrer et charger"
+
+#: port/src/ui/states.cpp
+msgid "Save state from another device"
+msgstr "Sauvegarde d'état d'un autre appareil"
+
+#: port/src/ui/states.cpp
+msgid "Unsigned save state"
+msgstr "Sauvegarde d'état non signée"
+
+#: port/src/ui/states.cpp
+msgid "unknown"
+msgstr "inconnu"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid "%s - Play time %s"
+msgstr "%s - Temps de jeu %s"
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"This save state is from another device (reported as %s, version %s)."
+msgstr "Cette sauvegarde d'état provient d'un autre appareil (indiqué comme %s, version %s)."
+
+#: port/src/ui/states.cpp
+#, c-format
+msgid ""
+"This save state is from another device (reported as %s, unknown version)."
+msgstr "Cette sauvegarde d'état provient d'un autre appareil (indiqué comme %s, version inconnue)."
+
+#: port/src/ui/states.cpp
+msgid ""
+"This save state is from another device and is not signed (made by an older "
+"version or changed by hand)."
+msgstr "Cette sauvegarde d'état provient d'un autre appareil et n'est pas signée (créée par une version plus ancienne ou modifiée à la main)."
+
+#: port/src/ui/states.cpp
+msgid ""
+"Load it only if it is yours or from someone you trust. A crafted save state "
+"can crash the game or harm your data."
+msgstr "Ne la chargez que si elle vient de vous ou d'une personne de confiance. Une sauvegarde d'état piégée peut faire planter le jeu ou nuire à vos données."
+
+#: port/src/ui/states.cpp
+msgid ""
+"Load it only if you made it yourself or got it from someone you trust. A "
+"crafted save state can crash the game or harm your data."
+msgstr "Ne la chargez que si vous l'avez créée vous-même ou reçue d'une personne de confiance. Une sauvegarde d'état piégée peut faire planter le jeu ou nuire à vos données."
+
+#: port/src/ui/states.cpp
+msgid ""
+"Load it only if it is yours or from someone you trust. A crafted save state "
+"can crash the game or harm your computer."
+msgstr "Ne la chargez que si elle vient de vous ou d'une personne de confiance. Une sauvegarde d'état piégée peut faire planter le jeu ou nuire à votre ordinateur."
+
+#: port/src/ui/states.cpp
+msgid ""
+"Load it only if you made it yourself or got it from someone you trust. A "
+"crafted save state can crash the game or harm your computer."
+msgstr "Ne la chargez que si vous l'avez créée vous-même ou reçue d'une personne de confiance. Une sauvegarde d'état piégée peut faire planter le jeu ou nuire à votre ordinateur."
+
+#: port/src/ui/states.cpp
+msgid ""
+"You can remove accepted devices later in F1 > Save states > Accepted "
+"devices."
+msgstr "Vous pourrez retirer les appareils acceptés plus tard dans F1 > Sauvegardes d'état > Appareils acceptés."
+
+#: port/src/ui/states.cpp
+msgid "Do not load"
+msgstr "Ne pas charger"
+
+#: port/src/ui/states.cpp
+msgid "Load once"
+msgstr "Charger une fois"
+
+#: port/src/ui/states.cpp
+msgid "Always accept this device"
+msgstr "Toujours accepter cet appareil"
 
 #: port/src/ui/states.cpp
 msgid "Save states are off during an online session"
@@ -14679,15 +14598,6 @@ msgid "This disc is %s. The game shows its text, with movie subtitles in its lan
 msgstr "Ce disque est %s. Le jeu affiche son texte, avec des sous-titres dans sa langue pour les vidéos qui n'en ont pas."
 
 #: port/src/ui/sections.cpp
-msgid ""
-"Japanese voices need your unpatched Japanese discs: put them in the disc "
-"folder above, or add them later under F1 > Audio > Japanese audio."
-msgstr ""
-"Les voix japonaises nécessitent vos disques japonais non patchés : "
-"placez-les dans le dossier des disques ci-dessus, ou ajoutez-les plus tard "
-"sous F1 > Audio > Audio japonais."
-
-#: port/src/ui/sections.cpp
 msgid "Control scheme"
 msgstr "Schéma des touches"
 
@@ -14708,14 +14618,6 @@ msgstr ""
 "Ce disque est livré avec les boutons japonais : Rond confirme, Croix annule. "
 "Les boutons US peuvent être choisis à la place ; les images de boutons dans "
 "le texte du disque peuvent encore montrer les japonais."
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Which button confirms and which cancels, with Triangle and Square to match. "
-"F1 > Controls changes it later."
-msgstr ""
-"Quelle touche confirme et laquelle annule, Triangle et Carré assortis. F1 > "
-"Commandes le change plus tard."
 
 #: port/src/ui/sections.cpp
 msgid ""
@@ -14749,20 +14651,8 @@ msgstr "Comme sur l'écran de statut, la boutique d'objets affiche pour l'attaqu
 msgid "page up/down"
 msgstr "page précédente/suivante"
 
-#: port/src/ui/menu.cpp
-msgid "previous/next group"
-msgstr "groupe précédent/suivant"
-
 msgid "Settings mode"
 msgstr "Mode des réglages"
-
-#: port/src/ui/sections.cpp
-msgid ""
-"Simple shows the settings most players need, Advanced every one. A setting "
-"not shown keeps its value."
-msgstr ""
-"Simple affiche les paramètres dont la plupart des joueurs ont besoin, "
-"Avancé les affiche tous. Un paramètre non affiché garde sa valeur."
 
 msgid "Simple"
 msgstr "Simple"
@@ -14840,6 +14730,10 @@ msgstr ""
 "Paramètres, cartes mémoire, sauvegardes d'état et caches. Un fichier nommé "
 "portable.txt à côté du jeu les place plutôt dans un dossier userdata à cet "
 "endroit, pour une copie portable."
+
+#: port/src/ui/sections.cpp
+msgid "Report a problem"
+msgstr "Signaler un problème"
 
 #: port/src/gpu/libgpu.c
 msgid "The Vulkan driver found no graphics device."
@@ -14924,6 +14818,14 @@ msgid ""
 msgstr ""
 "libchdr, Zstandard, miniz, LZMA SDK et dr_flac (BSD, MIT et domaine public "
 "; disques .chd)"
+
+#: port/src/ui/sections.cpp
+msgid "QR Code generator library (MIT licence)"
+msgstr "QR Code generator library (licence MIT)"
+
+#: port/src/ui/sections.cpp
+msgid "rcheevos (MIT licence)"
+msgstr "rcheevos (licence MIT)"
 
 #: port/src/cd/swap.c port/src/ui/sections.cpp
 #, c-format
@@ -15018,6 +14920,11 @@ msgstr "last-crash.log est dans le dossier de sauvegarde"
 msgid "The last run ended in a crash"
 msgstr "La dernière session s'est terminée par un plantage"
 
+#: port/src/system/achievements.c port/src/ui/achievements.cpp
+#, c-format
+msgid "%d of %d achievements (casual)"
+msgstr "%d succès sur %d (décontracté)"
+
 #: port/src/system/battlespeed.c
 msgid "This story battle only"
 msgstr "Pour ce combat de l'histoire uniquement"
@@ -15084,6 +14991,18 @@ msgstr "Rembobinage désactivé"
 msgid "Rewinding"
 msgstr "Rembobinage en cours"
 
+#: port/src/system/photo.c
+msgid "No photo here"
+msgstr "Impossible de prendre une photo ici"
+
+#: port/src/system/photo.c
+msgid "No photo in online play"
+msgstr "Impossible de prendre une photo en ligne"
+
+#: port/src/system/photo.c
+msgid "Not enough memory for a photo"
+msgstr "Mémoire insuffisante pour une photo"
+
 #: port/src/system/rewind.c
 msgid "Rewind reached its oldest moment"
 msgstr "Rembobinage : moment le plus ancien atteint"
@@ -15105,12 +15024,204 @@ msgid "Saved by the US version"
 msgstr "Sauvegardé par la version US"
 
 #: port/src/system/savestate.c
+msgid "From another device"
+msgstr "D'un autre appareil"
+
+#: port/src/system/savestate.c
 msgid "It needs the other disc"
 msgstr "Il faut l'autre disque"
 
 #: port/src/system/savestate.c
 msgid "Made on another disc image"
 msgstr "Créé avec une autre image disque"
+
+#: port/src/ui/achievements.cpp
+msgid "RetroAchievements did not accept this user name and password."
+msgstr "RetroAchievements n'a pas accepté ce nom d'utilisateur et ce mot de passe."
+
+#: port/src/ui/achievements.cpp
+msgid ""
+"Your sign-in has expired. Sign in again under F1, System, Achievements."
+msgstr "Votre connexion a expiré. Reconnectez-vous dans F1, Système, Succès."
+
+#: port/src/ui/achievements.cpp
+msgid "Access to this RetroAchievements account was denied."
+msgstr "L'accès à ce compte RetroAchievements a été refusé."
+
+#: port/src/ui/achievements.cpp
+msgid ""
+"No connection to RetroAchievements: achievements are off until the game "
+"connects."
+msgstr "Aucune connexion à RetroAchievements : les succès restent désactivés jusqu'à la reconnexion du jeu."
+
+#: port/src/ui/achievements.cpp
+msgid ""
+"RetroAchievements has no achievements for this disc. Start from the "
+"original US discs to earn them; you can keep your language under Language."
+msgstr "RetroAchievements n'a pas de succès pour ce disque. Démarrez depuis les disques américains d'origine pour les obtenir ; vous pouvez garder votre langue dans Langue."
+
+#: port/src/ui/achievements.cpp
+msgid "Could not sign in to RetroAchievements."
+msgstr "Impossible de se connecter à RetroAchievements."
+
+#: port/src/ui/achievements.cpp
+msgid "Achievement unlocked"
+msgstr "Succès débloqué"
+
+#: port/src/ui/achievements.cpp
+msgid "All achievements unlocked"
+msgstr "Tous les succès débloqués"
+
+#: port/src/ui/achievements.cpp
+#, c-format
+msgid "%d of %d unlocked (casual)"
+msgstr "%d sur %d débloqués (décontracté)"
+
+#: port/src/ui/achievements.cpp
+msgid "Sign in to RetroAchievements"
+msgstr "Se connecter à RetroAchievements"
+
+#: port/src/ui/achievements.cpp
+msgid "User name"
+msgstr "Nom d'utilisateur"
+
+#: port/src/ui/achievements.cpp
+msgid "Password"
+msgstr "Mot de passe"
+
+#: port/src/ui/achievements.cpp
+msgid ""
+"Your password goes to retroachievements.org once and is not kept. The game "
+"keeps a sign-in key on this device until you sign out."
+msgstr "Votre mot de passe est envoyé une seule fois à retroachievements.org et n'est pas conservé. Le jeu garde une clé de connexion sur cet appareil jusqu'à votre déconnexion."
+
+#: port/src/ui/achievements.cpp
+msgid "Sign in"
+msgstr "Se connecter"
+
+#: port/src/ui/achievements.cpp port/src/ui/options.cpp
+msgid "Achievements"
+msgstr "Succès"
+
+#: port/src/ui/achievements.cpp
+#, c-format
+msgid "%d / %d unlocked"
+msgstr "%d / %d débloqués"
+
+#: port/src/ui/achievements.cpp
+#, c-format
+msgid "%u / %u pts"
+msgstr "%u / %u pts"
+
+#: port/src/ui/achievements.cpp
+msgid "Not available in this build."
+msgstr "Non disponible dans ce build."
+
+#: port/src/ui/achievements.cpp
+msgid "Not available on this system."
+msgstr "Non disponible sur ce système."
+
+#: port/src/ui/achievements.cpp
+msgid "Achievements pause while you play an extra mode or online."
+msgstr "Les succès se mettent en pause pendant un mode extra ou une partie en ligne."
+
+#: port/src/ui/achievements.cpp
+msgid "No achievements in this set."
+msgstr "Aucun succès dans cet ensemble."
+
+#: port/src/ui/achievements.cpp
+#, c-format
+msgid "%u pts"
+msgstr "%u pts"
+
+#: port/src/ui/achievements.cpp
+msgid "Waiting to sync"
+msgstr "En attente d'envoi"
+
+#: port/src/ui/achievements.cpp
+msgid "Account"
+msgstr "Compte"
+
+#: port/src/ui/achievements.cpp
+msgid "A sign-in key is kept on this device until you sign out."
+msgstr "Une clé de connexion est conservée sur cet appareil jusqu'à votre déconnexion."
+
+#: port/src/ui/achievements.cpp
+msgid "Sign out"
+msgstr "Se déconnecter"
+
+#: port/src/ui/achievements.cpp
+msgid ""
+"Removes the sign-in key from this device. Your account and achievements "
+"stay."
+msgstr "Supprime la clé de connexion de cet appareil. Votre compte et vos succès sont conservés."
+
+#: port/src/ui/achievements.cpp
+msgid "Signing in..."
+msgstr "Connexion..."
+
+#: port/src/ui/achievements.cpp
+msgid "Loading achievements..."
+msgstr "Chargement des succès..."
+
+#: port/src/ui/achievements.cpp
+#, c-format
+msgid "Signed in as %s."
+msgstr "Connecté en tant que %s."
+
+#: port/src/ui/achievements.cpp
+msgid "View achievements"
+msgstr "Voir les succès"
+
+#: port/src/ui/achievements.cpp
+msgid "Casual mode"
+msgstr "Mode décontracté"
+
+#: port/src/ui/achievements.cpp
+msgid "Connection lost: achievements are kept and sent later."
+msgstr "Connexion perdue : les succès sont conservés et envoyés plus tard."
+
+#: port/src/ui/achievements.cpp
+msgid "Connected again: pending achievements sent."
+msgstr "Reconnecté : les succès en attente ont été envoyés."
+
+#: port/src/ui/achievements.cpp
+msgid "Could not sync an achievement with the server."
+msgstr "Impossible de synchroniser un succès avec le serveur."
+
+#: port/src/ui/achievements.cpp
+#, c-format
+msgid "%u pts (casual)"
+msgstr "%u pts (décontracté)"
+
+#: port/src/ui/achievements.cpp
+msgid "Unsynced"
+msgstr "Non synchronisés"
+
+#: port/src/ui/achievements.cpp
+msgid "In progress"
+msgstr "En cours"
+
+#: port/src/ui/achievements.cpp
+msgid "Unlocked"
+msgstr "Débloqués"
+
+#: port/src/ui/achievements.cpp
+msgid "Locked"
+msgstr "Verrouillés"
+
+#: port/src/ui/achievements.cpp
+msgid "Not supported"
+msgstr "Non pris en charge"
+
+#: port/src/ui/achievements.cpp
+msgid "Not available in this port yet"
+msgstr "Pas encore disponible dans ce portage"
+
+#: port/src/ui/achievements.cpp
+#, c-format
+msgid "Unlocked %s"
+msgstr "Débloqué le %s"
 
 #: port/src/system/savestate.c port/src/system/savestate.c port/src/system/savestate.c
 msgid "The game is changing mode"
@@ -15191,6 +15302,35 @@ msgstr "Emplacement %d chargé"
 #: port/src/system/savestate.c
 msgid "Load undone"
 msgstr "Chargement annulé"
+
+#: port/src/system/stateportable.c port/src/system/stateslots.c
+msgid "This file is not a valid save state for this version of the game."
+msgstr "Ce fichier n'est pas une sauvegarde d'état valide pour cette version du jeu."
+
+#: port/src/system/stateportable.c port/src/system/stateslots.c port/src/ui/states.cpp
+msgid ""
+"This save state is damaged or was changed after it was saved, and cannot be "
+"loaded."
+msgstr "Cette sauvegarde d'état est endommagée ou a été modifiée après son enregistrement et ne peut pas être chargée."
+
+#: port/src/system/stateportable.c port/src/ui/states.cpp
+msgid ""
+"This save state was saved on another device without sharing it. Share it "
+"from that device instead."
+msgstr "Cette sauvegarde d'état a été enregistrée sur un autre appareil sans être partagée. Partagez-la depuis cet appareil."
+
+#: port/src/system/stateportable.c port/src/ui/states.cpp
+msgid ""
+"This save state was made on another device and cannot be shared from here."
+msgstr "Cette sauvegarde d'état provient d'un autre appareil et ne peut pas être partagée depuis ici."
+
+#: port/src/system/stateportable.c port/src/ui/states.cpp
+msgid "This save state was made by an older version and cannot be shared."
+msgstr "Cette sauvegarde d'état provient d'une version plus ancienne et ne peut pas être partagée."
+
+#: port/src/system/stateportable.c port/src/system/stateslots.c
+msgid "This save state file is too large."
+msgstr "Ce fichier de sauvegarde d'état est trop volumineux."
 
 #: port/src/system/stateslots.c
 msgid "State not saved"
@@ -15355,15 +15495,6 @@ msgstr "Choisissez un dossier dans F1 > Affichage > Shaders"
 msgid "No .slangp presets in the shader folder"
 msgstr "Aucun préréglage .slangp dans le dossier de shaders"
 
-#: port/src/update/update_check.c
-#, c-format
-msgid ""
-"Version %s is out\n"
-"F1 > System > Updates"
-msgstr ""
-"La version %s est disponible\n"
-"F1 > Système > Mises à jour"
-
 #: port/src/update/update_install.c
 msgid ""
 "Android did not install the update\n"
@@ -15421,6 +15552,34 @@ msgstr ""
 msgctxt "save state"
 msgid "Slot %d: %s"
 msgstr "Emplacement %d : %s"
+
+#: port/src/system/stateslots.c
+msgid "Could not open Android's share sheet."
+msgstr "Impossible d'ouvrir le menu de partage Android."
+
+#: port/src/system/stateslots.c
+msgid "Could not open Android's file picker."
+msgstr "Impossible d'ouvrir le sélecteur de fichiers Android."
+
+#: port/src/system/stateslots.c
+msgid "Save state shared."
+msgstr "Sauvegarde d'état partagée."
+
+#: port/src/system/stateslots.c
+msgid "Could not share this save state."
+msgstr "Impossible de partager cette sauvegarde d'état."
+
+#: port/src/system/stateslots.c
+msgid "This save state is damaged or was changed after it was saved."
+msgstr "Cette sauvegarde d'état est endommagée ou a été modifiée après son enregistrement."
+
+#: port/src/system/stateslots.c
+msgid "All save state slots are full. Delete a slot first."
+msgstr "Tous les emplacements de sauvegarde d'état sont pleins. Supprimez d'abord un emplacement."
+
+#: port/src/system/stateslots.c
+msgid "No folder for save states."
+msgstr "Aucun dossier pour les sauvegardes d'état."
 
 #: port/src/ui/gametext.cpp
 msgid "Names"
@@ -15909,14 +16068,1359 @@ msgstr "Enregistrer un ZIP de diagnostic"
 msgid "Diagnostic ZIP saved"
 msgstr "ZIP de diagnostic enregistré"
 
+#: port/src/ui/diagnostics.cpp port/src/ui/report.cpp
+#, c-format
+msgid "Saved: %s"
+msgstr "Enregistré : %s"
+
 #: port/src/ui/diagnostics.cpp
 msgid "Could not save diagnostic ZIP"
 msgstr "Impossible d'enregistrer le ZIP de diagnostic"
 
+#: port/src/ui/gametext.cpp
+msgid "This disc uses its own names."
+msgstr "Ce disque utilise ses propres noms."
+
+#: port/src/ui/gametext.cpp
+msgid "Party members"
+msgstr "Membres de l'équipe"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Disc shows the name in your save. Changing the display here leaves your "
+"save untouched."
+msgstr ""
+"Disque affiche le nom de votre sauvegarde. Seul le nom affiché change, la "
+"sauvegarde reste intacte."
+
+#: port/src/ui/gametext.cpp port/src/ui/name_entry.cpp
+msgid "Up to 9 narrow or 6 wide characters."
+msgstr "Jusqu'à 9 caractères étroits ou 6 larges."
+
+#: port/src/ui/diagnostics.cpp
+msgid "%ld PNG images; rooms.txt: %ld pages for %zu fields"
+msgstr "%ld images PNG ; rooms.txt : %ld pages pour %zu zones"
+
+#: port/src/ui/diagnostics.cpp
+msgid "%ld glyph maps"
+msgstr "%ld planches de glyphes"
+
+#: port/src/ui/diagnostics.cpp
+msgid "%s (%s): %ld glyphs"
+msgstr "%s (%s) : %ld glyphes"
+
+#: port/src/ui/options.cpp
+msgid ""
+"%s applied: %d settings changed. The engine changes at the next launch "
+"(System > Engine and updates can restart now)."
+msgstr ""
+"Préréglage %s appliqué. Paramètres modifiés : %d. Le moteur change au "
+"prochain lancement (Système > Moteur et mises à jour permet de redémarrer "
+"maintenant)."
+
+#: port/src/ui/options.cpp
+msgid "%s undone: %d setting%s put back."
+msgstr "%s : annulé. Paramètres rétablis : %d%.0s."
+
+#: port/src/ui/diagnostics.cpp
+msgid "%s: %s%s%s, %ld pictures"
+msgstr "%s : %s%s%s, %ld images"
+
+#: port/src/ui/sections.cpp
+msgid "(no pack)"
+msgstr "(aucun pack)"
+
+#: port/src/ui/options.cpp
+msgid "3D scene resolution"
+msgstr "Résolution de scène 3D"
+
+#: port/src/gpu/hires.c
+msgid "3D scene resolution requires GPU ordering."
+msgstr "Résolution de scène 3D nécessite l'Ordre GPU."
+
+#: port/src/ui/options.cpp
+msgid ""
+"60 Hz by default with Speedup on. Shader presets and unsupported scenes "
+"keep the original rate. VRR depends on your display and desktop."
+msgstr ""
+"60 Hz par défaut quand Accélération est activé. Les préréglages de shader "
+"et les scènes non prises en charge conservent la cadence d'origine. Le VRR "
+"dépend de votre écran et de votre bureau."
+
+#: port/src/ui/options.cpp
+msgid ""
+"A few rooms in the original game run at 20 or 15 frames per second instead "
+"of 30. With 60 Hz fields on, 60 Hz smooths them to 60 as well (the "
+"default); Authored rate keeps their original 20 or 15."
+msgstr ""
+"Quelques salles du jeu d'origine tournent à 20 ou 15 images par seconde au "
+"lieu de 30. Avec Zones à 60 Hz activé, 60 Hz les lisse aussi à 60 (par "
+"défaut) ; Cadence d'origine conserve leurs 20 ou 15 d'origine."
+
+#: port/src/ui/options.cpp
+msgid ""
+"A lower resolution for the 3D scene alone, to go easier on a slow graphics "
+"card. Text, the HUD and people drawn as sprites stay at Resolution; Gears "
+"are part of the scene."
+msgstr ""
+"Une résolution plus basse pour la scène 3D seule, afin de ménager une carte "
+"graphique lente. Le texte, le HUD et les personnages dessinés en sprites "
+"restent à Résolution ; les Gears font partie de la scène."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"A pack is the game's text as UTF-8 files (field.txt, kernel.txt, menu.txt, "
+"battle.txt, world.txt) in %s, made from your own discs for your own use: "
+"edit it, then choose it in Language & text > Individual text settings. Tags "
+"such as <wait> and <name 0> stand for the game's codes; <g:N> for a glyph "
+"with no known character."
+msgstr ""
+"Un pack est le texte du jeu sous forme de fichiers UTF-8 (field.txt, "
+"kernel.txt, menu.txt, battle.txt, world.txt) dans %s, créé à partir de vos "
+"propres disques pour votre usage personnel : modifiez-le, puis "
+"choisissez-le dans Langue et texte > Paramètres de texte individuels. Les "
+"balises comme <wait> et <name 0> représentent les codes du jeu ; <g:N> un "
+"glyphe sans caractère connu."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"A pack of this release's text has its word pictures too (pictures/, a PNG "
+"for each in its own size and colours): draw over them in the same places, "
+"then turn on Battle pictures with text and Menu pictures with text."
+msgstr ""
+"Un pack du texte de cette version contient aussi ses mots en image "
+"(pictures/, un PNG pour chacun, à sa taille et dans ses couleurs) : "
+"redessinez par-dessus aux mêmes endroits, puis activez Images de combat "
+"avec texte et Images de menu avec texte."
+
 #: port/src/ui/diagnostics.cpp
 msgid ""
-"Shift+F2. Includes runtime settings and recent timings if the overlay or "
-"log is on. Saved locally."
+"A pack.ini in its folder gives a pack its name, its author and its version."
 msgstr ""
-"Shift+F2. Contient les paramètres en cours et, si l'affichage ou le journal "
-"des performances est activé, les mesures récentes. Enregistré localement."
+"Un fichier pack.ini dans son dossier donne à un pack son nom, son auteur et "
+"sa version."
+
+#: port/src/ui/options.cpp
+msgid "A sharper picture"
+msgstr "Une image plus nette"
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"A text that does not fit (a few fields' scripts differ between the "
+"releases) keeps the disc's. Applies to texts shown from now on."
+msgstr ""
+"Un texte qui ne correspond pas (les scripts de quelques zones diffèrent "
+"entre les versions) garde celui du disque. S'applique aux textes affichés à "
+"partir de maintenant."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"A translation patch (PPF, xdelta...) applied to your own image: the game "
+"keeps running from your verified image; the patched one is only read for "
+"its text, window sizes and font, chosen as Text image in Language & text > "
+"Individual text settings. A patch's own code (a variable-width font, other "
+"window sizes) does not apply. Texts and fields the patch changed beyond "
+"text keep the disc's."
+msgstr ""
+"Un patch de traduction (PPF, xdelta...) appliqué à votre propre image "
+"disque : le jeu continue de tourner depuis votre image vérifiée ; l'image "
+"patchée n'est lue que pour son texte, ses tailles de fenêtre et sa police, "
+"et se choisit comme Image disque de texte dans Langue et texte > Paramètres "
+"de texte individuels. Le code propre à un patch (une police à largeur "
+"variable, d'autres tailles de fenêtre) ne s'applique pas. Les textes et les "
+"zones où le patch a changé autre chose que du texte gardent ceux du disque."
+
+#: port/src/extras/gallery.cpp
+msgid ""
+"Add sets in F1 > Packs > Pack folders. Dialogue replacements require "
+"enhanced resolution or Steady 3D (subpixel)."
+msgstr ""
+"Ajoutez des ensembles dans F1 > Packs > Dossiers des packs. Les "
+"remplacements en dialogue nécessitent une résolution augmentée ou 3D stable "
+"(sous-pixel)."
+
+#: port/src/ui/options.cpp
+msgid "Advanced settings show more: %s."
+msgstr "Les paramètres Avancés en affichent plus : %s."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Advanced: every setting. The setup also asks about voices, subtitles and "
+"controls."
+msgstr ""
+"Avancé : tous les paramètres. La configuration demande aussi les voix, les "
+"sous-titres et les commandes."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"All effects together can take more work than the rest of the picture, and "
+"Subtle takes as much as Strong: on a weak graphics card, turn off those you "
+"can do without."
+msgstr ""
+"Tous les effets réunis peuvent demander plus de travail que le reste de "
+"l'image, et Subtil coûte autant que Fort : sur une carte graphique modeste, "
+"désactivez ceux dont vous pouvez vous passer."
+
+#: port/src/ui/sections.cpp
+msgid "Any shape 4:3 or wider, such as 32:9 (or 1:1). Type it, then choose Use."
+msgstr ""
+"Tout format 4:3 ou plus large, comme 32:9 (ou 1:1). Saisissez-le, puis "
+"choisissez Utiliser."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Applies with upscaling or Steady 3D (subpixel). Missing pack images use the "
+"originals."
+msgstr ""
+"S'applique avec la mise à l'échelle ou 3D stable (sous-pixel). Les images "
+"absentes d'un pack sont remplacées par celles d'origine."
+
+#: port/src/ui/sections.cpp
+msgid "Available when 3D scene resolution is set to Match Resolution."
+msgstr ""
+"Disponible quand Résolution de scène 3D est réglée sur Identique à "
+"Résolution."
+
+#: port/src/ui/options.cpp
+msgid "Battle pictures with text"
+msgstr "Images de combat avec texte"
+
+#: port/src/ui/options.cpp
+msgid "Bigger menu text"
+msgstr "Texte du menu plus grand"
+
+#: port/src/system/startnotes.c
+msgid "Both stick clicks: settings"
+msgstr "Clic des deux sticks : paramètres"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Brighter lights and effects on an HDR display. The display, the system and "
+"the graphics driver must support HDR."
+msgstr ""
+"Lumières et effets plus lumineux sur un écran HDR. L'écran, le système et "
+"le pilote graphique doivent prendre en charge le HDR."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Cel 2x/4x/8x uses faithful cel redraws of the original HUD and icons. "
+"Upscaled 2x/4x retains the original pixel artwork. Sprites -> Cel 8x uses "
+"the field sprite cel library (Packs > Pack folders > Sprite packs): redrawn "
+"sprites through the game's own palettes. 3D textures -> Cel 8x uses the "
+"field texture library (Packs > Pack folders > Texture pack): repainted "
+"scenery at 8x."
+msgstr ""
+"Cel 2x/4x/8x utilise des redessins cel fidèles du HUD et des icônes "
+"d'origine. Mise à l'échelle 2x/4x conserve le pixel art d'origine. Sprites "
+"-> Cel 8x utilise la bibliothèque cel des sprites de zone (Packs > Dossiers "
+"des packs > Packs de sprites) : des sprites redessinés, colorés par les "
+"palettes du jeu. Textures 3D -> Cel 8x utilise la bibliothèque de textures "
+"de zone (Packs > Dossiers des packs > Pack de textures) : des décors "
+"repeints en 8x."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Choose a folder holding cel-2x, cel-4x or cel-8x, each with a %s folder in "
+"it. Display > Textures and art chooses where each kind of picture uses it."
+msgstr ""
+"Choisissez un dossier contenant cel-2x, cel-4x ou cel-8x, chacun avec un "
+"dossier %s à l'intérieur. Affichage > Textures et graphismes choisit où "
+"chaque type d'image l'utilise."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Choose a save under Saves to export it as an .mcs file; Import puts an .mcs "
+"save from the file on this card."
+msgstr ""
+"Choisissez une sauvegarde dans Sauvegardes pour l'exporter en fichier .mcs "
+"; Importer place sur cette carte une sauvegarde .mcs tirée du fichier."
+
+#: port/src/ui/options.cpp
+msgid "Choose a wish, or type in the box."
+msgstr "Choisissez un souhait, ou saisissez du texte dans le champ."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Choose the folder that holds %s. Needs Resolution above 1x or Steady 3D "
+"(subpixel). Display > Textures and art chooses where each kind of picture "
+"uses it. Reload after editing PNGs. Edge keeps authored detail above 1x."
+msgstr ""
+"Choisissez le dossier qui contient %s. Nécessite une Résolution supérieure "
+"à 1x ou 3D stable (sous-pixel). Affichage > Textures et graphismes choisit "
+"où chaque type d'image l'utilise. Rechargez après avoir modifié des PNG. "
+"Contours conserve le détail dessiné au-dessus de 1x."
+
+#: port/src/ui/sections.cpp
+msgid "Choose the folder your disc images are in."
+msgstr "Choisissez le dossier où se trouvent vos images disque."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Click both sticks, or press Guide, to open the settings while you play: "
+"picture, speed, save states and more."
+msgstr ""
+"Cliquez sur les deux sticks, ou appuyez sur Guide, pour ouvrir les "
+"paramètres en jouant : image, vitesse, sauvegardes d'état et plus."
+
+#: port/src/ui/options.cpp
+msgid "Costs some speed at high resolutions."
+msgstr "Coûte un peu de performances à haute résolution."
+
+#: port/src/ui/sections.cpp
+msgid "Dialogue portraits: %s"
+msgstr "Portraits de dialogue : %s"
+
+#: port/src/ui/menu.cpp
+msgid "Difficulty, encounters, EXP and gold, help in battle, and cheats."
+msgstr "Difficulté, rencontres, EXP et or, aide en combat et triches."
+
+#: port/src/ui/options.cpp
+msgid "EXP from random battles"
+msgstr "EXP combats aléatoires"
+
+#: port/src/ui/options.cpp
+msgid "EXP from story battles"
+msgstr "EXP combats scénarisés"
+
+#: port/src/ui/sections.cpp
+msgid "EXP includes ether EXP and reserve characters."
+msgstr "L'EXP comprend l'EXP Ether et les personnages de réserve."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Each name as the disc spells it, as the original English release or the "
+"Japanese release does (read from those discs), or as you spell it yourself. "
+"Start from a preset, then change any name on its own row."
+msgstr ""
+"Chaque nom comme l'écrit le disque, comme la version anglaise d'origine ou "
+"la version japonaise (lus sur ces disques), ou comme vous l'écrivez. Partez "
+"d'un préréglage, puis changez n'importe quel nom sur sa propre ligne."
+
+#: port/src/ui/options.cpp
+msgid "Easier or harder battles"
+msgstr "Combats plus faciles ou plus difficiles"
+
+#: port/src/ui/sections.cpp
+msgid "Encounters and rewards"
+msgstr "Rencontres et récompenses"
+
+#: port/src/ui/sections.cpp
+msgid "Engine and updates"
+msgstr "Moteur et mises à jour"
+
+#: port/src/ui/sections.cpp
+msgid "Enhanced engine only"
+msgstr "Moteur Amélioré uniquement"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Enhanced may change timing, pictures and loading on purpose. Memory card "
+"saves are shared; save states and rewinds belong to the engine that made "
+"them."
+msgstr ""
+"Amélioré peut modifier volontairement le timing, les images et les "
+"chargements. Les sauvegardes des cartes mémoire sont partagées ; les "
+"sauvegardes d'état et les rembobinages appartiennent au moteur qui les a "
+"créés."
+
+#: port/src/ui/options.cpp
+msgid "Exact smooth edges (MSAA)"
+msgstr "Bords lisses exacts (MSAA)"
+
+#: port/src/ui/sections.cpp
+msgid "F1 > Controls changes it later."
+msgstr "F1 > Commandes le change plus tard."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"F1 opens the settings while you play: picture, speed, save states and more."
+msgstr ""
+"F1 ouvre les paramètres en jouant : image, vitesse, sauvegardes d'état et "
+"plus."
+
+#: port/src/system/startnotes.c
+msgid "F1: settings"
+msgstr "F1 : paramètres"
+
+#: port/src/ui/sections.cpp
+msgid "F1; Guide or both stick clicks"
+msgstr "F1 ; Guide ou clic des deux sticks"
+
+#: port/src/ui/options.cpp
+msgid "Faster battles and walking"
+msgstr "Combats et déplacements plus rapides"
+
+#: port/src/ui/options.cpp
+msgid "Faster text"
+msgstr "Texte plus rapide"
+
+#: port/src/ui/options.cpp
+msgid "Fewer random battles"
+msgstr "Moins de combats aléatoires"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Fields and the world map move smoothly, with pictures added between the "
+"game's own. Each comes a little later: usually 33 ms, up to 67 ms in slower "
+"scenes."
+msgstr ""
+"Les zones et la carte du monde s'animent avec fluidité grâce à des images "
+"ajoutées entre celles du jeu. Chacune arrive un peu plus tard : 33 ms en "
+"général, jusqu'à 67 ms dans les scènes plus lentes."
+
+#: port/src/ui/options.cpp
+msgid ""
+"For handhelds and integrated graphics: 2x resolution, Smooth edges (MSAA) "
+"and light and depth effects off."
+msgstr ""
+"Pour les consoles portables et les GPU intégrés : résolution 2x, Bords "
+"lisses (MSAA) et effets de lumière et de profondeur désactivés."
+
+#: port/src/ui/options.cpp
+msgid ""
+"For integrated GPUs and handhelds: 2x resolution, Smooth edges (MSAA) off, "
+"the large surfaces at half of it, no high-resolution pause blur (a CPU "
+"effect), no shader, HD-2D effects off, motion shown at 60 Hz, and the game "
+"thread sleeping between frames."
+msgstr ""
+"Pour les GPU intégrés et les consoles portables : résolution 2x, Bords "
+"lisses (MSAA) désactivé, les grandes surfaces à la moitié de celle-ci, pas "
+"de flou de pause haute résolution (un effet CPU), pas de shader, effets "
+"HD-2D désactivés, mouvement affiché à 60 Hz, et le thread du jeu en sommeil "
+"entre les images."
+
+#: port/src/ui/sections.cpp
+msgid "For pack makers"
+msgstr "Pour les créateurs de packs"
+
+#: port/src/ui/options.cpp
+msgid ""
+"For the movies: the filter in Display > Quality, or one of their own "
+"(bicubic suits them)."
+msgstr ""
+"Pour les vidéos : le filtre d'Affichage > Qualité, ou un filtre à elles (le "
+"bicubique leur convient)."
+
+#: port/src/ui/packs.cpp
+msgid "Found, not shown: Compare replacements hides it (hotkey: %s)."
+msgstr "Trouvé, non affiché : Remplacements A/B le masque (raccourci : %s)."
+
+#: port/src/ui/packs.cpp
+msgid "Found, not shown: Resolution is 1x. Set it higher in Display > Quality."
+msgstr ""
+"Trouvé, non affiché : Résolution est à 1x. Augmentez-la dans Affichage > "
+"Qualité."
+
+#: port/src/ui/packs.cpp
+msgid "Found, not shown: no picture uses it yet."
+msgstr "Trouvé, non affiché : aucune image ne l'utilise encore."
+
+#: port/src/ui/packs.cpp
+msgid "Found, used for: %s."
+msgstr "Trouvé, utilisé pour : %s."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Gears and what follows them move at 60 frames per second in battle. Turns, "
+"damage and luck stay exactly the PlayStation's. Takes effect at once."
+msgstr ""
+"Les Gears et ce qui les suit s'animent à 60 images par seconde en combat. "
+"Les tours, les dégâts et la chance restent exactement ceux de la "
+"PlayStation. Prend effet immédiatement."
+
+#: port/src/ui/options.cpp
+msgid "Gold from random battles"
+msgstr "Or combats aléatoires"
+
+#: port/src/ui/options.cpp
+msgid "Gold from story battles"
+msgstr "Or combats scénarisés"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Hard usually uses 2x enemy HP and 1.5x attack and ether, with boss, story "
+"and support exceptions. Character starts and Gear equipment stay original. "
+"Battle changes apply when the next fight loads. Advanced settings also set "
+"each enemy stat apart."
+msgstr ""
+"Difficile donne en général aux ennemis le double de leurs HP et 1,5 fois "
+"leur attaque et leur Ether, avec des exceptions pour les boss, les combats "
+"de l'histoire et les ennemis de soutien. L'état de départ des personnages "
+"et l'équipement des Gears restent d'origine. Les changements s'appliquent "
+"au chargement du prochain combat. Les paramètres Avancés permettent aussi "
+"de régler chaque stat d'ennemi séparément."
+
+#: port/src/ui/options.cpp
+msgid ""
+"How many pictures a second Motion smoothing shows. Choose your display's "
+"refresh rate: more than it can show is wasted work."
+msgstr ""
+"Nombre d'images par seconde affichées par Lissage du mouvement. Choisissez "
+"la fréquence de rafraîchissement de votre écran : au-delà de ce qu'il peut "
+"afficher, c'est du travail perdu."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"How much EXP bosses, story battles and enemies you walk into give: 100% is "
+"the original, 0% none."
+msgstr ""
+"Quantité d'EXP donnée par les boss, les combats de l'histoire et les "
+"ennemis que vous touchez en marchant : 100 % est la valeur d'origine, 0 % "
+"ne donne rien."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"How much EXP random battles give: 100% is the original, 200% double, 0% "
+"none."
+msgstr ""
+"Quantité d'EXP donnée par les combats aléatoires : 100 % est la valeur "
+"d'origine, 200 % le double, 0 % ne donne rien."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"How much gold bosses, story battles and enemies you walk into give: 100% is "
+"the original, 0% none."
+msgstr ""
+"Quantité d'or donnée par les boss, les combats de l'histoire et les ennemis "
+"que vous touchez en marchant : 100 % est la valeur d'origine, 0 % ne donne "
+"rien."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"How much gold random battles give: 100% is the original, 200% double, 0% "
+"none."
+msgstr ""
+"Quantité d'or donnée par les combats aléatoires : 100 % est la valeur "
+"d'origine, 200 % le double, 0 % ne donne rien."
+
+#: port/src/ui/sections.cpp
+msgid "In battle"
+msgstr "En combat"
+
+#: port/src/ui/options.cpp
+msgid "In descriptions"
+msgstr "Dans les descriptions"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Japanese voices need your unpatched Japanese discs: put them in Disc "
+"folder, or add them later under F1 > Audio > Japanese audio."
+msgstr ""
+"Les voix japonaises nécessitent vos disques japonais non patchés : "
+"placez-les dans Dossier des disques, ou ajoutez-les plus tard sous F1 > "
+"Audio > Audio japonais."
+
+#: port/src/ui/menu.cpp
+msgid "Keep it off"
+msgstr "Laisser désactivée"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Keeps floor and wall patterns from bending as the camera moves. Needs "
+"Steady 3D (subpixel)."
+msgstr ""
+"Empêche les motifs des sols et des murs de se déformer quand la caméra "
+"bouge. Nécessite 3D stable (sous-pixel)."
+
+#: port/src/ui/menu.cpp
+msgid "Later"
+msgstr "Plus tard"
+
+#: port/src/ui/sections.cpp
+msgid "Left and Right"
+msgstr "Gauche et Droite"
+
+#: port/src/ui/sections.cpp
+msgid "Locked at %.2f Hz."
+msgstr "Verrouillé à %.2f Hz."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Long descriptions in the message box scroll gently on their own after a "
+"brief pause. The right stick and mouse wheel scroll them at any time."
+msgstr ""
+"Les longues descriptions de la boîte de message défilent doucement "
+"d'elles-mêmes après une courte pause. Le stick droit et la molette de la "
+"souris les font défiler à tout moment."
+
+#: port/src/ui/sections.cpp
+msgid "Memory"
+msgstr "Mémoire"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Mends mistakes of the original game in its shops, menus, portraits, battles "
+"and field sounds. Off: exactly as on the PlayStation."
+msgstr ""
+"Corrige des erreurs du jeu d'origine dans les boutiques, les menus, les "
+"portraits, les combats et les sons de zone. Désactivé : exactement comme "
+"sur PlayStation."
+
+#: port/src/system/startnotes.c
+msgid "Menu button: settings"
+msgstr "Bouton menu : paramètres"
+
+#: port/src/ui/options.cpp
+msgid "Menu pictures with text"
+msgstr "Images de menu avec texte"
+
+#: port/src/ui/sections.cpp
+msgid "Menu translation files"
+msgstr "Fichiers de traduction"
+
+#: port/src/ui/options.cpp
+msgid "More EXP and gold"
+msgstr "Plus d'EXP et d'or"
+
+#: port/src/ui/options.cpp
+msgid "Movie filter"
+msgstr "Filtre des vidéos"
+
+#: port/src/ui/options.cpp
+msgid "No flashes in battle"
+msgstr "Pas de flashs en combat"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"No pack for this choice: the game's own pictures show. Packs > Pack folders "
+"says what is missing."
+msgstr ""
+"Aucun pack pour ce choix : les images du jeu s'affichent. Packs > Dossiers "
+"des packs indique ce qui manque."
+
+#: port/src/ui/packs.cpp
+msgid "No packs there: %s."
+msgstr "Aucun pack trouvé ici : %s."
+
+#: port/src/ui/packs.cpp
+msgid "Not found: no %s folder in %s."
+msgstr "Introuvable : aucun dossier %s dans %s."
+
+#: port/src/ui/sections.cpp
+msgid "Not locked during an online session."
+msgstr "Non verrouillé pendant une session en ligne."
+
+#: port/src/ui/sections.cpp
+msgid "Not locked."
+msgstr "Non verrouillé."
+
+#: port/src/ui/sections.cpp
+msgid "Not locked: display %.2f Hz, %.2f Hz away, too far to lock."
+msgstr ""
+"Non verrouillé : écran à %.2f Hz, écart de %.2f Hz, trop grand pour "
+"verrouiller."
+
+#: port/src/ui/sections.cpp
+msgid "Not locked: display %.2f Hz, %.2f Hz away. Set Lock tolerance to %.2f Hz."
+msgstr ""
+"Non verrouillé : écran à %.2f Hz, écart de %.2f Hz. Réglez Tolérance "
+"verrouillage sur %.2f Hz."
+
+#: port/src/ui/sections.cpp
+msgid "Not locked: stepped clock."
+msgstr "Non verrouillé : horloge pas à pas."
+
+#: port/src/ui/packs.cpp
+msgid "On: looks for packs in %s."
+msgstr "Activé : recherche les packs dans %s."
+
+#: port/src/ui/options.cpp
+msgid ""
+"On: when the display refreshes within Lock tolerance of the game's 59.83 "
+"Hz, the game runs at the display's rate instead (at most 0.4%% faster or "
+"slower, its sound too) and each picture is shown exactly once, with no "
+"repeated or dropped frame. Adds the FIFO queue's latency. Off by default. "
+"Applies within a second."
+msgstr ""
+"Activé : quand la fréquence de rafraîchissement de l'écran reste dans "
+"Tolérance verrouillage par rapport aux 59,83 Hz du jeu, le jeu tourne à la "
+"fréquence de l'écran (au plus 0,4 %% plus vite ou plus lentement, son "
+"compris) et chaque image est affichée exactement une fois, sans image "
+"répétée ni sautée. Ajoute la latence de la file FIFO. Désactivé par défaut. "
+"S'applique en moins d'une seconde."
+
+#: port/src/ui/options.cpp
+msgid "Only the Enhanced engine has this (System > Engine and updates)."
+msgstr "Seul le moteur Amélioré le propose (Système > Moteur et mises à jour)."
+
+#: port/src/ui/sections.cpp
+msgid "Original engine only"
+msgstr "Moteur Original uniquement"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Original plays as the PlayStation did. Enhanced moves at 60 frames per "
+"second and adds the Effects page and the free camera."
+msgstr ""
+"Original fonctionne comme sur PlayStation. Amélioré tourne à 60 images par "
+"seconde et ajoute la page Effets et la caméra libre."
+
+#: port/src/ui/sections.cpp
+msgid "PS1 resolution, with Steady 3D (subpixel) in the displayed picture."
+msgstr "Résolution PS1, avec 3D stable (sous-pixel) dans l'image affichée."
+
+#: port/src/system/startnotes.c
+msgid "Picture, speed, save states and more"
+msgstr "Image, vitesse, sauvegardes d'état et plus"
+
+#: port/src/ui/options.cpp
+msgid "Put your Japanese discs in the disc folder on the page before."
+msgstr ""
+"Placez vos disques japonais dans le dossier des disques de la page "
+"précédente."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Puts back %d setting%s it changed. A setting you changed since keeps your "
+"newer choice."
+msgstr ""
+"Rétablit les paramètres modifiés (%d%.0s). Un paramètre que vous avez "
+"modifié depuis conserve votre nouveau choix."
+
+#: port/src/ui/menu.cpp
+msgid ""
+"Ready-made setups that change many settings at once, with an undo and a "
+"reset of everything."
+msgstr ""
+"Réglages tout prêts qui modifient de nombreux paramètres à la fois, avec "
+"une annulation et une réinitialisation complète."
+
+#: port/src/ui/menu.cpp
+msgid "Restart game"
+msgstr "Redémarrer le jeu"
+
+#: port/src/ui/menu.cpp
+msgid "Restart into the %s engine now?"
+msgstr "Redémarrer maintenant avec le moteur %s ?"
+
+#: port/src/ui/menu.cpp
+#: port/src/ui/sections.cpp
+msgid "Restart now"
+msgstr "Redémarrer maintenant"
+
+#: port/src/ui/menu.cpp
+msgid ""
+"Restart the game now? It starts over from the beginning, and progress since "
+"your last save is lost."
+msgstr ""
+"Redémarrer le jeu maintenant ? Il recommence depuis le début, et la "
+"progression depuis votre dernière sauvegarde est perdue."
+
+#: port/src/ui/sections.cpp
+msgid "Run the setup again..."
+msgstr "Relancer la configuration..."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Runs the first setup once more: your discs, the BIOS, the languages and a "
+"preset. The game starts again."
+msgstr ""
+"Relance la configuration initiale : vos disques, le BIOS, les langues et un "
+"préréglage. Le jeu recommence."
+
+#: port/src/ui/options.cpp
+msgid "Save over My setup? %d setting%s changed since it was saved."
+msgstr ""
+"Écraser Mes réglages ? Paramètres modifiés depuis l'enregistrement : %d%.0s."
+
+#: port/src/ui/sections.cpp
+msgid "Sets the TV colour settings at once (and turns TV colour on)."
+msgstr "Règle d'un coup les paramètres de Couleurs TV (et active Couleurs TV)."
+
+#: port/src/ui/sections.cpp
+msgid "Setup"
+msgstr "Configuration"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Shorter waits, not a faster game: for that, Battle speed and Field speed. "
+"Reduces card and loading waits and stalls in fields and battles, and turns "
+"on Motion smoothing. Gameplay, movies and audio stay at normal speed. Off: "
+"the original timing."
+msgstr ""
+"Des temps d'attente plus courts, pas un jeu plus rapide : pour cela, "
+"utilisez Vitesse des combats et Vitesse des zones. Réduit les attentes de "
+"carte mémoire et de chargement ainsi que les blocages en zone et en combat, "
+"et active Lissage du mouvement. Le déroulement du jeu, les vidéos et "
+"l'audio restent à vitesse normale. Désactivé : le timing d'origine."
+
+#: port/src/ui/sections.cpp
+msgid "Shows a pack's redrawn textures in place of the game's."
+msgstr "Affiche les textures redessinées d'un pack à la place de celles du jeu."
+
+#: port/src/ui/sections.cpp
+msgid "Shows a pack's redrawn windows, gauges and icons."
+msgstr "Affiche les fenêtres, jauges et icônes redessinées d'un pack."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Simple shows the settings most players change, Advanced shows every one. "
+"What you have set stays either way."
+msgstr ""
+"Simple affiche les paramètres que la plupart des joueurs modifient, Avancé "
+"les affiche tous. Vos réglages restent conservés dans les deux cas."
+
+#: port/src/ui/sections.cpp
+msgid "Simple: the settings most players change, and a short setup."
+msgstr ""
+"Simple : les paramètres que la plupart des joueurs modifient, et une "
+"configuration courte."
+
+#: port/src/ui/sections.cpp
+msgid "Sliders: ← and → move them directly; choose one for finer steps."
+msgstr ""
+"Curseurs de réglage : ← et → les déplacent directement ; choisissez-en un "
+"pour des pas plus fins."
+
+#: port/src/ui/options.cpp
+msgid "Smooth edges (MSAA)"
+msgstr "Bords lisses (MSAA)"
+
+#: port/src/ui/sections.cpp
+msgid "Smooth edges (MSAA) is unavailable on this renderer."
+msgstr "Bords lisses (MSAA) n'est pas disponible avec ce moteur de rendu."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Smoothing for textured artwork in the in-game menus. Applies with upscaling "
+"or Steady 3D (subpixel)."
+msgstr ""
+"Lissage des graphismes texturés des menus du jeu. S'applique avec la mise à "
+"l'échelle ou 3D stable (sous-pixel)."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Smooths the jagged edges of scenery and 3D models; 4x more than 2x. Needs "
+"Resolution above 1x. Costs speed on a weak graphics card, 2x as much as 4x."
+msgstr ""
+"Lisse les bords crénelés des décors et des modèles 3D ; 4x plus que 2x. "
+"Nécessite une Résolution supérieure à 1x. Coûte des performances sur une "
+"carte graphique modeste, autant en 2x qu'en 4x."
+
+#: port/src/ui/sections.cpp
+msgid "Some of these keys can be changed in settings.ini: %s."
+msgstr "Certaines de ces touches peuvent être modifiées dans settings.ini : %s."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"Start the game again with the setup? Progress since your last save is lost. "
+"Your settings, memory cards and save states stay."
+msgstr ""
+"Relancer le jeu avec la configuration ? La progression depuis votre "
+"dernière sauvegarde est perdue. Vos paramètres, cartes mémoire et "
+"sauvegardes d'état sont conservés."
+
+#: port/src/ui/options.cpp
+msgid "Steady 3D (subpixel)"
+msgstr "3D stable (sous-pixel)"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Stops walls, floors and models wobbling as the camera moves. On by itself "
+"when Resolution is above 1x."
+msgstr ""
+"Empêche les murs, les sols et les modèles de trembler quand la caméra "
+"bouge. Activé automatiquement quand Résolution est supérieure à 1x."
+
+#: port/src/ui/options.cpp
+msgid "Straight textures (perspective)"
+msgstr "Textures droites (perspective)"
+
+#: port/src/ui/options.cpp
+msgid "Subtitles in the movies"
+msgstr "Sous-titres dans les vidéos"
+
+#: port/src/ui/sections.cpp
+msgid "Switch to Enhanced"
+msgstr "Passer à Amélioré"
+
+#: port/src/ui/sections.cpp
+msgid "Text speed and backlog"
+msgstr "Vitesse du texte et journal"
+
+#: port/src/ui/sections.cpp
+msgid "The Enhanced engine draws these effects; the Original engine is running."
+msgstr ""
+"Le moteur Amélioré dessine ces effets ; c'est le moteur Original qui tourne."
+
+#: port/src/ui/options.cpp
+msgid ""
+"The Enhanced look with harder battles: fewer of them, and three times the "
+"EXP and gold."
+msgstr ""
+"L'apparence d'Amélioré avec des combats plus difficiles : moins de combats, "
+"et le triple d'EXP et d'or."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The HD lettering library (Display > Textures and art > Text -> Enhanced "
+"text): a folder holding a version folder. Off keeps the game's own letters."
+msgstr ""
+"La bibliothèque de lettrage HD (Affichage > Textures et graphismes > Texte "
+"-> Texte amélioré) : un dossier contenant un dossier de version. Désactivé "
+"garde les lettres du jeu."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The Original engine is running: Free camera works on the world map only, "
+"and the other settings of this page need the Enhanced engine."
+msgstr ""
+"Le moteur Original est actif : Caméra libre ne fonctionne que sur la carte "
+"du monde, et les autres paramètres de cette page nécessitent le moteur "
+"Amélioré."
+
+#: port/src/ui/options.cpp
+msgid "The Original engine with every extra off."
+msgstr "Le moteur Original avec tous les ajouts désactivés."
+
+#: port/src/ui/options.cpp
+msgid "The PlayStation's picture, with a CRT television's colours."
+msgstr "L'image de la PlayStation, avec les couleurs d'un téléviseur cathodique."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The faces beside dialogue: the game's own, smoothed, or from a portrait "
+"pack."
+msgstr ""
+"Les visages à côté des dialogues : ceux du jeu, lissés ou tirés d'un pack "
+"de portraits."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The faces in battle and on the results: the game's own, smoothed, or from a "
+"portrait pack."
+msgstr ""
+"Les visages en combat et sur l'écran de résultats : ceux du jeu, lissés ou "
+"tirés d'un pack de portraits."
+
+#: port/src/ui/sections.cpp
+msgid "The faces in the menu: the game's own, smoothed, or from a portrait pack."
+msgstr ""
+"Les visages dans le menu : ceux du jeu, lissés ou tirés d'un pack de "
+"portraits."
+
+#: port/src/ui/options.cpp
+msgid ""
+"The field and the world map at 2x or 4x, their scenes and dialogue "
+"included: the game runs that many of its own frames per picture. Menus, "
+"movies and battles keep their own speed (Battle speed is the battles'). On "
+"the field and the world map, Tab (or Select + R2 together on a gamepad) "
+"steps 1x, 2x, 4x; while this is on, Select there does its own job (the area "
+"map, the minimap) as you let it go, and nothing when pressed with L1, R1, "
+"L2, R2 or Square. Off and 1x: the original speed; off, the control does "
+"nothing."
+msgstr ""
+"Les zones et la carte du monde en 2x ou 4x, scènes et dialogues compris : "
+"le jeu exécute autant de ses propres images par image affichée. Les menus, "
+"les vidéos et les combats gardent leur propre vitesse (Vitesse des combats "
+"est celle des combats). Dans les zones et sur la carte du monde, Tab (ou "
+"Select + R2 ensemble sur une manette) fait défiler 1x, 2x, 4x ; tant que ce "
+"paramètre est activé, Select y remplit son rôle habituel (la carte du "
+"secteur, la mini-carte) au moment où vous le relâchez, et ne fait rien s'il "
+"est pressé avec L1, R1, L2, R2 ou Carré. Désactivé et 1x : la vitesse "
+"d'origine ; désactivé, la commande ne fait rien."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The field sprite cel library (Display > Textures and art > Sprites -> Cel "
+"8x): a folder holding a version folder (SLUS-00664 or SLPS-01160). Off "
+"keeps the game's sprites."
+msgstr ""
+"La bibliothèque cel des sprites de zone (Affichage > Textures et graphismes "
+"> Sprites -> Cel 8x) : un dossier contenant un dossier de version "
+"(SLUS-00664 ou SLPS-01160). Désactivé garde les sprites du jeu."
+
+#: port/src/ui/menu.cpp
+msgid ""
+"The game starts again from the beginning. Progress since your last memory "
+"card save is lost. Save states work only in the engine that made them."
+msgstr ""
+"Le jeu recommence depuis le début. La progression depuis votre dernière "
+"sauvegarde sur carte mémoire est perdue. Les sauvegardes d'état ne "
+"fonctionnent que dans le moteur qui les a créées."
+
+#: port/src/ui/updates.cpp
+msgid ""
+"The game would ask GitHub for the latest release's small signed file, or "
+"the project's site (exodus.agartha.digital) if GitHub does not answer; "
+"nothing about you is sent. A new version shows in a corner note and in F1 > "
+"System > Engine and updates, where this can be changed."
+msgstr ""
+"Le jeu demanderait à GitHub le petit fichier signé de la dernière version, "
+"ou au site du projet (exodus.agartha.digital) si GitHub ne répond pas ; "
+"rien qui vous concerne n'est envoyé. Une nouvelle version est signalée par "
+"une note dans un coin et dans F1 > Système > Moteur et mises à jour, où ce "
+"choix peut être modifié."
+
+#: port/src/ui/menu.cpp
+msgid ""
+"The game's own saves: two cards, their backups, saves to import or export, "
+"and the save folder."
+msgstr ""
+"Les sauvegardes du jeu : deux cartes, leurs copies de secours, import et "
+"export, et le dossier de sauvegarde."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The higher, the more work for the graphics card: the first setting to lower "
+"when the game is slow."
+msgstr ""
+"Plus elle est élevée, plus la carte graphique travaille : c'est le premier "
+"paramètre à baisser si le jeu ralentit."
+
+#: port/src/ui/sections.cpp
+msgid "The look of the characters and other flat figures."
+msgstr "L'apparence des personnages et des autres figures plates."
+
+#: port/src/ui/sections.cpp
+msgid "The look of the game's letters and numbers."
+msgstr "L'apparence des lettres et des chiffres du jeu."
+
+#: port/src/ui/sections.cpp
+msgid "The look of the icons in battle."
+msgstr "L'apparence des icônes en combat."
+
+#: port/src/ui/sections.cpp
+msgid "The look of the on-screen display in battle."
+msgstr "L'apparence de l'affichage à l'écran en combat."
+
+#: port/src/ui/sections.cpp
+msgid "The look of the on-screen display outside battle."
+msgstr "L'apparence de l'affichage à l'écran hors combat."
+
+#: port/src/ui/sections.cpp
+msgid "The look of walls, floors and 3D models."
+msgstr "L'apparence des murs, des sols et des modèles 3D."
+
+#: port/src/ui/sections.cpp
+msgid "The memory card slot this page shows."
+msgstr "L'emplacement de carte mémoire qu'affiche cette page."
+
+#: port/src/ui/menu.cpp
+msgid "The mouse is off in this menu."
+msgstr "La souris est désactivée dans ce menu."
+
+#: port/src/ui/updates.cpp
+msgid "The page of this version, %s, lists what is new."
+msgstr "La page de cette version, %s, liste les nouveautés."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"The patched image's word pictures are used too while Battle pictures with "
+"text and Menu pictures with text are on."
+msgstr ""
+"Les mots en image de l'image patchée sont aussi utilisés tant que Images de "
+"combat avec texte et Images de menu avec texte sont activés."
+
+#: port/src/ui/sections.cpp
+msgid "The saves on this card: choose one to export it under Single save."
+msgstr ""
+"Les sauvegardes de cette carte : choisissez-en une pour l'exporter dans "
+"Sauvegarde unique."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"The touch pad's menu button (three bars) opens the settings while you play: "
+"picture, speed, save states and more."
+msgstr ""
+"Le bouton menu de la manette tactile (trois barres) ouvre les paramètres en "
+"jouant : image, vitesse, sauvegardes d'état et plus."
+
+#: port/src/ui/options.cpp
+msgid ""
+"The world map moves at 60 frames per second instead of 30. Speed and random "
+"encounters stay as on the PlayStation; its story scenes keep 30. Takes "
+"effect at once."
+msgstr ""
+"La carte du monde s'anime à 60 images par seconde au lieu de 30. La vitesse "
+"et les rencontres aléatoires restent comme sur PlayStation ; ses scènes "
+"d'histoire restent à 30. Prend effet immédiatement."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"This GPU smooths scene edges from the geometry. Display > Quality (in "
+"Advanced settings) also has Exact smooth edges (MSAA)."
+msgstr ""
+"Ce GPU lisse les bords de la scène à partir de la géométrie. Affichage > "
+"Qualité (en paramètres Avancés) propose aussi Bords lisses exacts (MSAA)."
+
+#: port/src/ui/arena.cpp
+msgid ""
+"This player brings no saved party: that side is the enemies added for it, "
+"with the items chosen for it."
+msgstr ""
+"Ce joueur n'amène pas d'équipe sauvegardée : son camp se compose des "
+"ennemis ajoutés pour lui, avec les objets choisis pour lui."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Turn and tilt the camera around the party with the right stick: on the "
+"world map with either engine, in fields only with the Enhanced engine. Hold "
+"L2 and move the stick up or down to zoom (keyboard: J/L turn, I/K tilt, U/O "
+"zoom). R3 or Home returns to the game's view. Scenes and rooms with a fixed "
+"camera keep the game's."
+msgstr ""
+"Faites pivoter et inclinez la caméra autour de l'équipe avec le stick droit "
+": sur la carte du monde avec les deux moteurs, dans les zones uniquement "
+"avec le moteur Amélioré. Maintenez L2 et poussez le stick vers le haut ou "
+"le bas pour zoomer (clavier : J/L pivoter, I/K incliner, U/O zoomer). R3 ou "
+"Origine revient à la vue du jeu. Les scènes et les salles à caméra fixe "
+"gardent celle du jeu."
+
+#: port/src/ui/options.cpp
+msgid "Undo: %s"
+msgstr "Annuler : %s"
+
+#: port/src/ui/menu.cpp
+msgid "Up and Down select a setting. Left and Right adjust sliders."
+msgstr ""
+"Haut et Bas sélectionnent un paramètre. Gauche et Droite règlent les "
+"curseurs de réglage."
+
+#: port/src/system/startnotes.c
+msgid "Updated to %s"
+msgstr "Mis à jour vers %s"
+
+#: port/src/ui/sections.cpp
+msgid "Use it for all pictures"
+msgstr "Utiliser pour toutes les images"
+
+#: port/src/ui/menu.cpp
+msgid "Use the mouse"
+msgstr "Utiliser la souris"
+
+#: port/src/ui/options.cpp
+msgid "Uses your Japanese discs."
+msgstr "Utilise vos disques japonais."
+
+#: port/src/update/update_check.c
+msgid ""
+"Version %s is out\n"
+"F1 > System > Engine and updates"
+msgstr ""
+"La version %s est disponible\n"
+"F1 > Système > Moteur et mises à jour"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Walking and the camera move at 60 frames per second in fields instead of "
+"30. Speed, scripts and random encounters stay as on the PlayStation. The "
+"few rooms made for 20 or 15 frames per second follow 20 and 15 fps rooms. "
+"Takes effect at once."
+msgstr ""
+"La marche et la caméra s'animent à 60 images par seconde au lieu de 30 dans "
+"les zones. La vitesse, les scripts et les rencontres aléatoires restent "
+"comme sur PlayStation. Les quelques salles conçues pour 20 ou 15 images par "
+"seconde suivent Salles à 20 et 15 ips. Prend effet immédiatement."
+
+#: port/src/ui/updates.cpp
+msgid "What changed"
+msgstr "Ce qui a changé"
+
+#: port/src/system/startnotes.c
+msgid "What changed: F1 > System > Engine and updates"
+msgstr "Ce qui a changé : F1 > Système > Moteur et mises à jour"
+
+#: port/src/ui/options.cpp
+#: port/src/ui/sections.cpp
+msgid ""
+"Which button confirms and which cancels, with Triangle and Square to match."
+msgstr "Quelle touche confirme et laquelle annule, Triangle et Carré assortis."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Which words battles use: this disc's, the other release's, a text image's "
+"or a pack's."
+msgstr ""
+"Quels mots utilisent les combats : ceux de ce disque, de l'autre version, "
+"d'une image disque de texte ou d'un pack."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Which words names, items and abilities use: this disc's, the other "
+"release's, a text image's or a pack's."
+msgstr ""
+"Quels mots utilisent les noms, les objets et les capacités : ceux de ce "
+"disque, de l'autre version, d'une image disque de texte ou d'un pack."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Which words the dialogue in fields and on the world map uses: this disc's, "
+"the other release's, a text image's or a pack's."
+msgstr ""
+"Quels mots utilisent les dialogues des zones et de la carte du monde : ceux "
+"de ce disque, de l'autre version, d'une image disque de texte ou d'un pack."
+
+#: port/src/ui/gametext.cpp
+msgid ""
+"Which words the game's menus use: this disc's, the other release's, a text "
+"image's or a pack's."
+msgstr ""
+"Quels mots utilisent les menus du jeu : ceux de ce disque, de l'autre "
+"version, d'une image disque de texte ou d'un pack."
+
+#: port/src/ui/options.cpp
+msgid "Widescreen"
+msgstr "Écran large"
+
+#: port/src/ui/options.cpp
+msgid ""
+"Widescreen, high resolution and 60 Hz, without the light and depth effects."
+msgstr ""
+"Écran large, haute résolution et 60 Hz, sans les effets de lumière et de "
+"profondeur."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Widescreen, high resolution, 60 Hz, light and depth effects, free camera. "
+"The original difficulty."
+msgstr ""
+"Écran large, haute résolution, 60 Hz, effets de lumière et de profondeur, "
+"caméra libre. La difficulté d'origine."
+
+#: port/src/ui/sections.cpp
+msgid ""
+"With fewer encounters raise it to keep up: 200%% with 50%% encounters, "
+"400%% with 25%%."
+msgstr ""
+"Avec moins de rencontres, augmentez ce réglage pour compenser : 200 %% avec "
+"50 %% de rencontres, 400 %% avec 25 %%."
+
+#: port/src/ui/options.cpp
+msgid ""
+"With other effects on, the picture can lose some of its range: haze lifts "
+"the darkest parts and shade lowers the brightest. This measures both ends "
+"of each picture and brings them back toward the game's own, part of the way "
+"or all of it (Strong), easing as the scene changes. It does nothing with "
+"every effect off. Off by default."
+msgstr ""
+"Quand d'autres effets sont activés, l'image peut perdre une partie de son "
+"contraste : la brume éclaircit les parties les plus sombres et l'ombre "
+"assombrit les plus claires. Ce paramètre mesure les deux extrêmes de chaque "
+"image et les ramène vers ceux du jeu, en partie ou entièrement (Fort), en "
+"douceur quand la scène change. Il ne fait rien quand tous les effets sont "
+"désactivés. Désactivé par défaut."
+
+#: port/src/ui/options.cpp
+msgid ""
+"Works with Speedup on. Gameplay, animation pictures, text, lighting and "
+"audio keep their original timing. Scene cuts use the original picture."
+msgstr ""
+"Fonctionne quand Accélération est activé. Le déroulement du jeu, les images "
+"d'animation, le texte, l'éclairage et l'audio gardent leur timing "
+"d'origine. Les changements de plan utilisent l'image d'origine."
+
+#: port/src/ui/sections.cpp
+msgid "You can switch at any time in System > This menu."
+msgstr "Vous pouvez changer à tout moment dans Système > Ce menu."
+
+#: port/src/ui/sections.cpp
+msgid "Your Japanese discs were found: the Undub presets play their voices."
+msgstr ""
+"Vos disques japonais ont été trouvés : les préréglages Undub jouent leurs "
+"voix."
+
+#: port/src/ui/options.cpp
+msgid "Your saved setup: restores the settings as you saved them."
+msgstr ""
+"Vos réglages enregistrés : rétablit les paramètres tels que vous les avez "
+"enregistrés."
+
+#: port/src/ui/sections.cpp
+msgid "a page up or down"
+msgstr "monter ou descendre d'une page"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"back one level; from the list of sections, close this menu (Start does that "
+"too, only there)"
+msgstr ""
+"revenir d'un niveau ; depuis la liste des sections, fermer ce menu (Start "
+"le fait aussi, uniquement là)"
+
+#: port/src/ui/menu.cpp
+msgid "category"
+msgstr "catégorie"
+
+#: port/src/ui/diagnostics.cpp
+msgid "cel %dx: %ld sprites"
+msgstr "cel %dx : %ld sprites"
+
+#: port/src/ui/menu.cpp
+msgid "close"
+msgstr "fermer"
+
+#: port/src/ui/sections.cpp
+msgid "first-person look (Camera > View > First-person look on)"
+msgstr "vue subjective (Caméra > Vue > Vue subjective activé)"
+
+#: port/src/ui/sections.cpp
+msgid ""
+"free camera: turn, tilt, zoom and return to the game's view (Camera > View "
+"> Free camera on)"
+msgstr ""
+"caméra libre : pivoter, incliner, zoomer et revenir à la vue du jeu (Caméra "
+"> Vue > Caméra libre activé)"
+
+#: port/src/ui/sections.cpp
+msgid "fullscreen"
+msgstr "plein écran"
+
+#: port/src/ui/diagnostics.cpp
+msgid "merge.json (%s): %ld merged sets, %ld poses, %ld cel maps"
+msgstr "merge.json (%s) : %ld ensembles fusionnés, %ld poses, %ld planches cel"
+
+#: port/src/ui/sections.cpp
+msgid "move a slider"
+msgstr "déplacer un curseur de réglage"
+
+#: port/src/ui/sections.cpp
+msgid "open or close this menu (the game pauses)"
+msgstr "ouvrir ou fermer ce menu (le jeu se met en pause)"
+
+#: port/src/ui/diagnostics.cpp
+msgid "parts.tsv: %ld parts, %ld cels; %ld cel maps, %ld poses"
+msgstr "parts.tsv : %ld parties, %ld cels ; %ld planches cel, %ld poses"
+
+#: port/src/ui/sections.cpp
+msgid "performance overlay"
+msgstr "affichage des performances"
+
+#: port/src/ui/diagnostics.cpp
+msgid "provenance.json (%s): %ld replacements"
+msgstr "provenance.json (%s) : %ld remplacements"
+
+#: port/src/ui/sections.cpp
+msgid "put the setting the cursor is on back to its default (purple: changed)"
+msgstr "remettre le paramètre sous le curseur par défaut (violet : modifié)"
+
+#: port/src/ui/sections.cpp
+msgid "replacements A/B: the original art shown in place"
+msgstr "remplacements A/B : les graphismes d'origine affichés sur place"
+
+#: port/src/ui/sections.cpp
+msgid "start or stop the performance log"
+msgstr "démarrer ou arrêter le journal des performances"
+
+#: port/src/ui/sections.cpp
+msgid "the next and the previous shader preset in the shader folder"
+msgstr "le préréglage de shader suivant et le précédent du dossier de shaders"
+
+#: port/src/ui/sections.cpp
+msgid "the previous and next category"
+msgstr "la catégorie précédente et la suivante"
+
+#: port/src/ui/sections.cpp
+msgid "the whole description of what the cursor is on, as a page"
+msgstr "la description complète de ce qui est sous le curseur, en pleine page"
+
+#: port/src/ui/sections.cpp
+msgid "toggle Battle speed and Field speed together"
+msgstr "activer ou désactiver Vitesse des combats et Vitesse des zones ensemble"
+
+#~ msgid ""
+#~ "Shift+F2. Includes runtime settings and recent timings if the overlay or "
+#~ "log is on. Saved locally."
+#~ msgstr ""
+#~ "Shift+F2. Contient les paramètres en cours et, si l'affichage ou le journal "
+#~ "des performances est activé, les mesures récentes. Enregistré localement."

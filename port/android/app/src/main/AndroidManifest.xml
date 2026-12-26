@@ -88,13 +88,21 @@
              crash, before SDL and the game, and ends its own process; this one runs in a process
              of its own and loads no native library. Its own task, kept in the recent apps while
              the player copies the report elsewhere and comes back. The launcher icon's shortcut
-             starts it too (CrashReport.publishShortcut): not exported, as a shortcut starts its
-             own app's activities as that app. -->
+             (CrashReport.publishShortcut) and the game's menu (XgActivity.reportProblem) start it
+             too: not exported, as a shortcut starts its own app's activities as that app. -->
         <activity android:name=".CrashReportActivity"
             android:process=":report"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
             android:taskAffinity="${applicationId}.report"
             android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|density|layoutDirection|colorMode|grammaticalGender|fontScale|fontWeightAdjustment|assetsPaths"
             android:exported="false" />
+
+        <!-- Private read-only ContentProvider for sharing scrubbed save states (ACTION_SEND).
+             No inbound file intent filters are declared on XgActivity. -->
+        <provider
+            android:name=".StateShareProvider"
+            android:authorities="${applicationId}.stateshare"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

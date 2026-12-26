@@ -25,24 +25,25 @@ setup searches that folder three levels down and lists each translation it
 finds by name under **Game text language**. For images kept elsewhere, choose
 **Another translation...** and enter their paths.
 
-To change it later, open **F1 → System → Language and text → Language**. Choose the disc
+To change it later, open **F1 → Language & text → Language**. Choose the disc
 language, the other region if its discs were found, a saved image pair, or
 an installed text pack. This applies to dialogue, battles, names, menus and
 their picture labels. The choice is saved immediately. Open a new dialogue,
 reopen the menu or start a new battle to see the change.
 
-To register patched images, open **Translation sources → Text images**, enter
-their paths and a translation name, then choose **Remember these images**.
-You can keep several named pairs. A single usable disc is labelled in the
-list. **Individual text settings** lets you mix sources and shows **Custom**
-in the selector. **Interface language** under **This menu** changes F1 and
-Extras.
+To register patched images, open **F1 → Language & text → Translation sources
+→ Text images**, enter their paths and a translation name, then choose
+**Remember these images**. You can keep several named pairs. A single usable
+disc is labelled in the list. **Individual text settings** lets you mix
+sources (with **Battle pictures with text** and **Menu pictures with text**
+switches for word pictures) and shows **Custom** in the selector. **Interface
+language** under **F1 → Language & text → Language** changes F1 and Extras.
 
 1. Apply the translation team's patch to **copies** of both US disc images.
    Keep your original pair, US or Japanese, selected in disc setup.
-2. Open **F1 → System → Language and text → Translation sources → Text
-   images**. Enter the patched Disc 1 and Disc 2 image paths and a
-   translation name, then choose **Remember these images**.
+2. Open **F1 → Language & text → Translation sources → Text images**. Enter
+   the patched Disc 1 and Disc 2 image paths and a translation name, then
+   choose **Remember these images**.
 3. Choose that name under **Language**. Reopen the game menu or enter a new
    battle to see the menu and battle labels.
 
@@ -123,9 +124,9 @@ tested this way:
   gate, Aveh Castle's waterway gate, the arena registration in Nortune,
   Shakhan's chamber in the first Gate Generator and Etrenank's waste
   shredder. So does one world map line that the US release does not have.
-- The names the game keeps in your save, the characters' and the Gears',
-  stay in Japanese: in the menus, and where a line names them. With US
-  discs they stay in English.
+- By default the game shows the names in your save for party members and
+  Gears. Changing the text language leaves those names alone. You can
+  [change how party names appear](#names) on an existing save.
 - One boss battle numbers its messages differently in the Japanese release;
   its messages stay in Japanese there.
 - Status labels that a translation left in English show in Japanese.
@@ -143,7 +144,7 @@ in disc setup as you would the original pair. The port then reads the game's
 data from them, so the translation's text, names and pictures come with it.
 Some patches also change the game's program code, a font routine for example.
 The port runs its own code, so at the start it says which of those changes do
-not apply, and **F1 → System → Current disc** says it too. Where a patch's
+not apply, and **F1 → System → Discs and BIOS → Current disc** says it too. Where a patch's
 code matters for its text, choosing it under **Language** while starting from
 the original discs usually looks better.
 
@@ -174,7 +175,7 @@ A disc patched with Perfect Works Build 0.11.4 or 0.12.1, made from your own
 copy with the team's patcher, plays with Perfect Works' features: its battle
 rules, its Basic arena, its menus, its encounter options, fast text, Japanese
 controls and its movie subtitles, written in the port's own code. **F1 →
-Gameplay → Perfect Works** turns them off; the disc's data then plays on the
+Gameplay → Fixes → Perfect Works** turns them off; the disc's data then plays on the
 original game's rules. **Perfect Works fixes** plays the few places where its
 program differs from its documents as the documents describe. Downloads up to
 v2026.12.07.2 refuse 0.12.1 discs made with an `all_*` preset at the start;
@@ -185,7 +186,7 @@ work. This port is not affiliated with it and includes none of its text or
 code.
 
 A Perfect Works disc with its Japanese controls (Circle confirms) starts with
-them. **F1 → Controls → JP controls (US)** switches to the US buttons, and the
+them. **F1 → Controls → Controller → Control scheme** switches to the US buttons, and the
 button pictures in text, menus and battles follow the buttons in use.
 **Original word pictures**, under Perfect Works, draws the words the menus and
 battles show as pictures as the original release has them, such as Skills
@@ -196,27 +197,32 @@ Both need a download newer than v2026.12.07.2.
 <a id="names"></a>
 ## Names
 
-**F1 → System → Language and text → Names** sets each of about 60 names
-(people, places, groups and Gears) in the US release's text or a retranslated
-disc's, each choice showing the spelling it gives. Every spelling is read from
-your own discs, so a choice shows only when its discs are there:
+Open **F1 → Language & text → Names**. Under **Party members**, choose a
+spelling for any of the nine playable characters. For example, if you started
+on a US disc and switched the text to Japanese, choose **Japanese (フェイ)** for
+Fei to see his name in Japanese. You can keep playing from the same save. The
+setting changes the displayed name and leaves the save intact.
 
-- **Disc**: as the disc spells it, the default (nothing changes).
-- **English**: as the original English release spells it, read from the
-  original US discs in the disc folder. Offered on a retranslated disc, where
-  it keeps the disc's script with the release's names.
-- **Japanese**: as the Japanese release spells it, in its own letters, read
-  from your Japanese discs (**Audio → Japanese audio**, or beside the game's
-  discs).
-- **Custom**: a spelling of your own, written on a name entry screen drawn as
-  the game's own. Pick the letters with a controller (confirm writes one,
-  cancel takes one back, Start finishes) or type them on a keyboard (Enter
-  finishes, Esc leaves the name as it was). A letter the game's font lacks
-  keeps the disc's spelling.
+The US and Japanese releases and retranslated discs also let you change
+names in the script, including people, places and groups. Choose a preset
+for all names or change them individually. The game reads the available
+spellings from your discs.
 
-Start from a preset (Disc, English names, Japanese names), then change single
-names. A dialogue window widens for a longer name. This needs a download newer
-than v2026.12.09.0.
+- **Disc** keeps the names in your save for party members and the disc's
+  spelling for other names. Choose it to undo a change.
+- **English** uses the original US discs in the disc folder when playing
+  the Japanese release or a retranslated disc.
+- **Japanese** uses your Japanese discs when playing the US release or a
+  retranslated disc. Put them beside your game discs or select them under
+  **Audio → Japanese audio**.
+- **Custom** opens the name entry screen. Pick letters with a controller
+  (confirm writes one, cancel takes one back, Start finishes) or type them
+  on a keyboard (Enter finishes, Esc cancels). Party names can fit up to
+  nine narrow or six wide characters, or a mix of both. If the game's font
+  lacks a letter, the original name stays.
+
+The Names menu first appeared in downloads newer than v2026.12.09.0.
+Early versions of the menu lack party names and Japanese release support.
 
 ## Translated movies
 
@@ -234,7 +240,7 @@ original discs. This needs a download newer than v2026.11.39.
 | Chinese · 737 J2C 1.21 | None: the movies are the discs' own. |
 | Russian · RGR Studio, Megera's edition | None: the movies are the discs' own. [RGdb's entry](https://rgdb.info/base/rus-01632) |
 
-**F1 → System → Language and text → Subtitles** lists every saved
+**F1 → Language & text → Subtitles** lists every saved
 translation whose movies have subtitles, marked **(in the picture)**. Choose
 one to watch its movies with another game text language, or **Off** for the
 original movies. A separate subtitle track plays over the original movies,
@@ -333,7 +339,7 @@ v2026.11.17. [v2026.11.28](https://github.com/EtherAura/xenogears-pc/releases/ta
 
 | Translation | Observed result |
 |---|---|
-| Italian · SadNES cITy 1.2.1 | Both discs showed Italian dialogue and equipment text. The battle showed **Attacco** and **Tempo**. Some status labels stayed in English. The patch's program also carries Perfect Works Build's battle fixes and Japanese controls; started from the patched discs, the port plays those as its own code (**F1 → Gameplay → Perfect Works** turns them off). [Patch and instructions](https://www.sadnescity.it/traduzioni/xeno/xeno.php) |
+| Italian · SadNES cITy 1.2.1 | Both discs showed Italian dialogue and equipment text. The battle showed **Attacco** and **Tempo**. Some status labels stayed in English. The patch's program also carries Perfect Works Build's battle fixes and Japanese controls; started from the patched discs, the port plays those as its own code (**F1 → Gameplay → Fixes → Perfect Works** turns them off). [Patch and instructions](https://www.sadnescity.it/traduzioni/xeno/xeno.php) |
 | Spanish · Romhack Hispano v1 | The text-and-graphics edition showed Spanish dialogue, menu labels and equipment names on both discs. The battle command read **Atacar**. Some status labels stayed in English. The edition without translated movies ("sin videos") showed the same text. [Patch and instructions](https://xenogears.romhackhispano.org/traduccion.html) |
 | German · Helsionium 1.03-final | Disc 1 (1.03-final-cd1fix) showed German dialogue, equipment names and the battle labels **Angriff** and **Zeit**. Disc 2 (1.03-final) showed German narration. Both discs were used directly as text images. [Patch and instructions](https://xenogears.helsionium.eu/deutsch/) |
 | Chinese · 737 J2C 1.21 | Patched Japanese images as text images in the US build. Both discs showed Chinese dialogue and narration. The battle command read **攻击**, and the status screen showed Chinese stat labels and equipment names. The battle gauges and the status menu's commands kept their US labels, as they also do with the Japanese discs' text. [Patch and description](https://www.romhack.ing/database/content/entry/PtNv5JQBNs8FWu0CuHnL/xenogears-chinese-translation) |
@@ -386,8 +392,9 @@ On the Disc 1 battle wheel, the French command **Attaque** and the **Temps** gau
 | ![Italian status screen](img/translations/status-it.png) | ![Spanish status screen](img/translations/status-es.png) |
 
 Older builds can clip Helsionium's status header. If this happens, set
-**Pictures with text** to **Off** under **Individual text settings → Game
-menus** and reopen the game menu to use the original US labels.
+**Menu pictures with text** to **Off** under **F1 → Language & text →
+Individual text settings** and reopen the game menu to use the original US
+labels.
 
 | French status screen | German status screen |
 |---|---|

@@ -16,7 +16,9 @@ extern char __stop_xgbss_battle[] __asm("section$end$__DATA$xgb16f5e2322d05");
 #include "../../../portmodules.h" /* PortModule */
 
 PortModule portModules[2] = {
-    {.name = "field", .dataStart = __start_xgdata_field, .dataEnd = __stop_xgdata_field, .bssStart = __start_xgbss_field, .bssEnd = __stop_xgbss_field},
-    {.name = "battle", .dataStart = __start_xgdata_battle, .dataEnd = __stop_xgdata_battle, .bssStart = __start_xgbss_battle, .bssEnd = __stop_xgbss_battle},
+    {.name = "field", .dataStart = __start_xgdata_field, .dataEnd = __stop_xgdata_field, .bssStart = __start_xgbss_field, .bssEnd = __stop_xgbss_field,
+     .retailStart = 0x00000000u, .retailData = 0x00000000u, .retailEnd = 0x00000000u},
+    {.name = "battle", .dataStart = __start_xgdata_battle, .dataEnd = __stop_xgdata_battle, .bssStart = __start_xgbss_battle, .bssEnd = __stop_xgbss_battle,
+     .retailStart = 0x00000000u, .retailData = 0x00000000u, .retailEnd = 0x00000000u},
 };
 const int portModuleCount = 2;

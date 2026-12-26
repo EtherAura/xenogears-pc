@@ -602,6 +602,12 @@ uint32_t interpFramesMotionKinds(const InterpFrame* a, const InterpFrame* b) {
 }
 int interpFramesMove(const InterpFrame* a, const InterpFrame* b) { return interpFramesMotionKinds(a, b) != 0; }
 
+/* The mark a vertex's depth carries (SCENE_Z_LIT, SCENE_Z_WET: factors far over the GTE's farthest depth); 0: none. */
+static int depthMark(float z) {
+    z = fabsf(z);
+    return z < SCENE_Z_LIT / 16 ? 0 : z < SCENE_Z_WET / 16 ? 1 : 2;
+}
+
 int interpFrameVertices(const InterpFrame* a, const InterpFrame* b, double alpha, HiVertex* out, size_t cap) {
     if (!a || !out || cap < a->vertexCount || !isfinite(alpha) || alpha < 0 || alpha > 1 || !interpFramesCompatible(a, b)) return 0;
     InterpGearMatrix gears[INTERP_GEAR_RIGS][INTERP_GEAR_BONES];
@@ -643,8 +649,9 @@ int interpFrameVertices(const InterpFrame* a, const InterpFrame* b, double alpha
             v->x += (float)(alpha * (next->x - v->x));
             v->y += (float)(alpha * (next->y - v->y));
             v->w += (float)(alpha * (next->w - v->w));
-            /* The scene's depth (HiVertex.z) moves with the vertex; markers stay. */
-            if (SCENE_Z_IS_DEPTH(v->z) && SCENE_Z_IS_DEPTH(next->z) && (v->z < 0) == (next->z < 0))
+            /* The scene's depth (HiVertex.z) moves with the vertex; markers stay, as does a depth whose mark changes. */
+            if (SCENE_Z_IS_DEPTH(v->z) && SCENE_Z_IS_DEPTH(next->z) && (v->z < 0) == (next->z < 0) &&
+                depthMark(v->z) == depthMark(next->z))
                 v->z += (float)(alpha * (next->z - v->z));
             if (x->kind == PC_INTERP_TRANSITION) {
                 v->r += (float)(alpha * (next->r - v->r));

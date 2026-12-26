@@ -291,19 +291,24 @@ int cdSetupLeftOut(const char* list, const char* region, const char* (*nameOf)(c
     return left;
 }
 
-/* The images of one folder (no deeper). A folder with cue sheets is taken by them alone (their tracks are raw
- * files beside them) and its .chd and .pbp files; each disc of a .pbp of several ("<file>#2" its second). An
+/* The images of one folder (no deeper). A regular .cue file hides the loose images beside it even if the sheet
+ * is invalid. Always take .chd and .pbp files, each disc of a .pbp of several ("<file>#2" its second). An
  * .iso/.img the game's own search left out in a folder without sheets is named, with why: its kind's text
  * (cdRefusedImageText), as for an image given on the command line, or the verifier's reason for a damaged Xenogears
  * image (CD_REFUSED_OTHER). So is a .chd or .pbp, with its reader's reason; a .bin is not (a BIOS is one). */
 static int imagesIn(const char* dir, Verify verify, CdSetupImage* out, int count, int max) {
     Listing l = list(dir, wantImage);
+    char file[4096 - 8];
     int cues = 0;
-    for (int i = 0; i < l.count; i++) cues += hasExtension(l.names[i], "cue");
+    for (int i = 0; i < l.count && !cues; i++) {
+        const char* name = l.names[i];
+        if (!hasExtension(name, "cue")) continue;
+        cues = joinPath(file, sizeof file, dir, name) && isFile(file, NULL);
+    }
     for (int i = 0; i < l.count && count < max; i++) {
         int container = isContainerName(l.names[i]);
         if (!container && (cues ? !hasExtension(l.names[i], "cue") : !isRawName(l.names[i]))) continue;
-        char file[4096 - 8], path[4096], why[1024]; /* (the disc reader's message whole: it names the path) */
+        char path[4096], why[1024]; /* (the disc reader's message whole: it names the path) */
         joinPath(file, sizeof file, dir, l.names[i]);
         if (!isFile(file, NULL)) continue;
         int discs = container ? cdImageDiscs(file) : 1;
@@ -625,28 +630,19 @@ int cdIsPlaylist(const char* path) {
     return hasExtension(path, "m3u") || hasExtension(path, "m3u8");
 }
 
-/* Keep the separator in the prefix so roots and UNC shares are preserved. */
-static int playlistPath(const char* playlist, const char* entry, char out[PLAYLIST_PATH_SIZE]) {
-    const char* dirEnd = playlist;
-    int absolute = entry[0] == '/';
-    for (const char* p = playlist; *p; p++) {
-        if (*p == '/'
+static int playlistPath(const char* playlist, const char* entry, const char* file, char out[PLAYLIST_PATH_SIZE]) {
 #ifdef _WIN32
-            || *p == '\\'
-#endif
-        ) dirEnd = p + 1;
-    }
-#ifdef _WIN32
-    if (dirEnd == playlist && playlist[1] == ':') dirEnd += 2;
-    int rooted = absolute || entry[0] == '\\';
+    int rooted = entry[0] == '/' || entry[0] == '\\';
     int drive = entry[0] && entry[1] == ':';
-    absolute = (rooted && (entry[1] == '/' || entry[1] == '\\')) ||
-               (drive && (entry[2] == '/' || entry[2] == '\\'));
+    int absolute = (rooted && (entry[1] == '/' || entry[1] == '\\')) ||
+                   (drive && (entry[2] == '/' || entry[2] == '\\'));
     /* Partially qualified paths depend on the process's current drive or directory. */
-    if (!absolute && (rooted || drive)) return 0;
+    if (rooted || drive) return absolute && SDL_strlcpy(out, entry, PLAYLIST_PATH_SIZE) < PLAYLIST_PATH_SIZE;
 #endif
-    int n = snprintf(out, PLAYLIST_PATH_SIZE, "%.*s%s", absolute ? 0 : (int)(dirEnd - playlist), playlist, entry);
-    return n >= 0 && n < PLAYLIST_PATH_SIZE;
+    /* Resolve the file without its disc selector, reserving room to put it back unchanged. */
+    const char* suffix = entry + strlen(file);
+    if (!cdResolveImagePath(playlist, file, out, PLAYLIST_PATH_SIZE - strlen(suffix))) return 0;
+    return SDL_strlcat(out, suffix, PLAYLIST_PATH_SIZE) < PLAYLIST_PATH_SIZE;
 }
 
 static const char* readPlaylist(FILE* file, const char* playlist, char paths[2][PLAYLIST_PATH_SIZE],
@@ -691,7 +687,7 @@ static const char* readPlaylist(FILE* file, const char* playlist, char paths[2][
         cdImagePathDisc(entry, file, sizeof file); /* "<file>#2": a .pbp's second disc */
         if (!hasExtension(entry, "cue") && !hasExtension(entry, "bin") && !isContainerName(file))
             return "unsupported playlist entry (expected .cue, raw .bin, .chd or .pbp)";
-        if (!playlistPath(playlist, entry, paths[count]))
+        if (!playlistPath(playlist, entry, file, paths[count]))
             return "cannot resolve playlist entry (ambiguous or overlong path)";
         count++;
     }

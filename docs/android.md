@@ -60,7 +60,7 @@ add `https://github.com/EtherAura/xenogears-pc` and take the `arm64-v8a` APK.
 
 To update, install the new APK over the old one. An APK signed with the same
 certificate keeps your saves, settings and save states; uninstalling deletes
-them. Saves > Backup in the menu writes the save folder to one `.zip` file
+them. Memory cards > Backup in the menu writes the save folder to one `.zip` file
 you choose, and restores it.
 
 ## When Android requires developer verification
@@ -99,7 +99,7 @@ controller or a keyboard. Controls > Touch pad sets its size and opacity (the
 pad shows over the menu while you change them) and its layout: Buttons, or
 Buttons and sticks, which adds a left stick that moves as the D-pad does and,
 with the Enhanced engine's Free camera or First-person look turned on
-(Controls > Camera and vibration), a right stick for the camera, a button that
+(Camera > View), a right stick for the camera, a button that
 puts the camera back and one that enters and leaves the first-person view.
 
 The pad stays over the settings menu too, and works there as a controller
@@ -109,14 +109,14 @@ description and Start puts it back to its default. The menu button closes the
 menu, and so does Start on the list of sections.
 A touch anywhere else taps or drags the menu.
 
-System > Engine chooses the Original engine, the game as the PlayStation ran
+System > Engine and updates > Engine chooses the Original engine, the game as the PlayStation ran
 it (the default), or the Enhanced one, the port's own. On Android the app
 starts again to switch.
 
 ## Packs
 
 Packs live in the app's own folder (`Android/data/io.github.etheraura.xgport/files`).
-Copy one in from the menu (Packs > Copy in a pack, from a folder you pick) or
+Copy one in from the menu (Packs > Pack folders > Copy in a pack, from a folder you pick) or
 over USB from a computer. See [Packs](packs.md) for what they are.
 
 ## If the app closes unexpectedly

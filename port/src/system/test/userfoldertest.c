@@ -1,6 +1,9 @@
 /*
  * The save folder (system/settings.h userFolder): XG_DATA_DIR, a portable copy's portable.txt,
  * SDL's folder otherwise, and a portable.txt or a portable folder that cannot be used.
+ * With an unusable XG_DATA_DIR and no XG_SETTINGS, settings last just for the run.
+ * A portable.txt in UTF-16 (both byte orders), or with a NUL in the name or after its line,
+ * stays as it was and makes no folder beside it.
  *
  * settings.c is compiled into this file, so each case starts from nothing (the choice is made once
  * a run) and reads portable.txt from a scratch folder: never beside this executable, which the other
@@ -8,10 +11,26 @@
  */
 #define _POSIX_C_SOURCE 200809L
 
-#ifndef _WIN32
+#ifdef _WIN32
+#include <direct.h>
+#define chdir _chdir
+#else
 #include <sys/stat.h>
 #include <unistd.h>
 #define dup posixDup /* settings.c has a dup of its own */
+#endif
+
+#if defined(_WIN32) || defined(__APPLE__)
+#include <SDL3/SDL.h>
+/* SDL ignores XDG_DATA_HOME here. Give the NUL cases a folder in the scratch too. */
+static const char* scratchPref;
+
+static char* testPrefPath(const char* org, const char* app) {
+    if (scratchPref == NULL) return SDL_GetPrefPath(org, app);
+    if (org != NULL || SDL_strcmp(app, "xenogears") != 0) return NULL;
+    return SDL_strdup(scratchPref);
+}
+#define SDL_GetPrefPath testPrefPath
 #endif
 
 #include "system/settings.c"
@@ -21,7 +40,23 @@ static int failures;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
 
 static void forget(void) {
+    for (int i = 0; i < st.live.count; i++) freeLine(&st.live.lines[i]);
+    free(st.live.lines);
+    free(st.path);
+    discardKeys(&st.dropped, NULL);
+    discardKeys(&st.dirty, NULL);
+    memset(&st, 0, sizeof st);
     memset(&uf, 0, sizeof uf);
+}
+
+static char* saveEnv(const char* name) {
+    const char* value = SDL_getenv(name);
+    return value != NULL ? copyText(value) : NULL;
+}
+
+static void restoreEnv(const char* name, char* value) {
+    CHECK((value != NULL ? SDL_setenv_unsafe(name, value, 1) : SDL_unsetenv_unsafe(name)) == 0);
+    free(value);
 }
 
 static void put(const char* path, const char* text) {
@@ -67,7 +102,7 @@ static Copy newCopy(const char* base, const char* name, const char* text) {
     snprintf(c.dir, sizeof c.dir, "%s%s%c", base, name, FOLDER_SEP);
     snprintf(c.file, sizeof c.file, "%sportable.txt", c.dir);
     CHECK(SDL_CreateDirectory(c.dir));
-    put(c.file, text);
+    if (text != NULL) put(c.file, text);
     return c;
 }
 
@@ -91,6 +126,20 @@ static void checkRefused(const Copy* c, char* why, size_t whySize) {
     if (failures != before) printf("  in %s: %s\n", c->dir, why);
 }
 
+static void checkNul(const char* base, const char* name, const void* data, size_t length) {
+    Copy c = newCopy(base, name, NULL);
+    CHECK(SDL_SaveFile(c.file, data, length));
+    char why[2600], out[2048];
+    CHECK(portableFolder(c.dir, out, sizeof out) == -1);
+    checkRefused(&c, why, sizeof why);
+    CHECK(strncmp(uf.path, base, strlen(base)) == 0);
+    CHECK(strstr(why, "portable.txt") == why && strstr(why, "NUL") != NULL);
+    size_t bytes = 0;
+    void* readBack = SDL_LoadFile(c.file, &bytes);
+    CHECK(readBack != NULL && bytes == length && memcmp(readBack, data, length) == 0);
+    SDL_free(readBack);
+}
+
 /* c's portable.txt names folder (relative): made and used. */
 static void checkTaken(const Copy* c, const char* folder) {
     int before = failures;
@@ -107,10 +156,11 @@ static void checkTaken(const Copy* c, const char* folder) {
 
 static SDL_EnumerationResult SDLCALL removeTree(void* user, const char* dir, const char* name) {
     (void)user;
+    CHECK(strcmp(name, "settings.ini") != 0); /* nowhere in the scratch tree */
     char path[2048];
     snprintf(path, sizeof path, "%s%s", dir, name);
     if (isDir(path)) {
-        SDL_EnumerateDirectory(path, removeTree, NULL);
+        CHECK(SDL_EnumerateDirectory(path, removeTree, NULL));
     }
     SDL_RemovePath(path);
     return SDL_ENUM_CONTINUE;
@@ -118,10 +168,10 @@ static SDL_EnumerationResult SDLCALL removeTree(void* user, const char* dir, con
 
 int main(int argc, char** argv) {
     char* cwd = SDL_GetCurrentDirectory();
+    char* oldData = saveEnv("XG_DATA_DIR");
     char base[1024], dir[1200], want[1300], file[1300], copy[1300], why[2600];
     snprintf(base, sizeof base, "%s%sxg-userfoldertest-%u%c", argc > 1 ? argv[1] : (cwd != NULL ? cwd : "./"),
              argc > 1 ? "/" : "", (unsigned)SDL_GetTicksNS(), FOLDER_SEP);
-    SDL_free(cwd);
     CHECK(SDL_CreateDirectory(base));
     snprintf(file, sizeof file, "%sa-file", base);
     put(file, "x");
@@ -153,6 +203,23 @@ int main(int argc, char** argv) {
     got = userFolder();
     CHECK(got == NULL && strstr(SDL_GetError(), "XG_DATA_DIR") != NULL);
     SDL_free(got);
+
+    /* Even the working directory is disposable if settings fall back to it. */
+    char* oldSettings = saveEnv("XG_SETTINGS");
+    CHECK(SDL_unsetenv_unsafe("XG_SETTINGS") == 0 && SDL_getenv("XG_SETTINGS") == NULL);
+    int entered = cwd != NULL && chdir(base) == 0;
+    CHECK(entered);
+    if (entered) {
+        CHECK(settingsPath() == NULL);
+        settingsSet("volume", "37");
+        CHECK(!settingsSave());
+        CHECK(settingsInt("volume", 0) == 37);
+        CHECK(!exists("settings.ini") && !exists("settings.ini.tmp"));
+        CHECK(chdir(cwd) == 0);
+    }
+    SDL_free(cwd);
+    forget();
+    restoreEnv("XG_SETTINGS", oldSettings);
     SDL_unsetenv_unsafe("XG_DATA_DIR");
 
     /* portable.txt: none there, an empty one (userdata), comments, blank lines, Notepad's byte order mark,
@@ -197,8 +264,9 @@ int main(int argc, char** argv) {
     snprintf(want, sizeof want, "%sa-file%cbelow", base, FOLDER_SEP);
     put(file, want);
 #if !defined(_WIN32) && !defined(__APPLE__)
+    char* oldXdg = saveEnv("XDG_DATA_HOME");
     snprintf(dir, sizeof dir, "%sxdg", base);
-    SDL_setenv_unsafe("XDG_DATA_HOME", dir, 1); /* SDL's folder: in the scratch, not the player's */
+    CHECK(SDL_setenv_unsafe("XDG_DATA_HOME", dir, 1) == 0); /* SDL's folder: in the scratch, not the player's */
 #endif
     forget();
     userFolderResolveIn(copy);
@@ -230,6 +298,25 @@ int main(int argc, char** argv) {
         CHECK(chmod(unreadable.file, 0) == 0);
         checkRefused(&unreadable, why, sizeof why);
     }
+#endif
+
+    static const unsigned char utf16le[] = {0xFF, 0xFE, 's', 0, 'a', 0, 'v', 0, 'e', 0, 's', 0, '\n', 0,
+                                            '#', 0, 'x', 0, '\n', 0, 'k', 0, '=', 0, '1', 0, '\n', 0};
+    static const unsigned char utf16be[] = {0xFE, 0xFF, 0, 's', 0, 'a', 0, 'v', 0, 'e', 0, 's', 0, '\n',
+                                            0, '#', 0, 'x', 0, '\n', 0, 'k', 0, '=', 0, '1', 0, '\n'};
+    static const char inName[] = "saves\0old";
+    static const char afterName[] = "saves\n# note\0";
+#if defined(_WIN32) || defined(__APPLE__)
+    snprintf(dir, sizeof dir, "%spref%c", base, FOLDER_SEP);
+    CHECK(SDL_CreateDirectory(dir));
+    scratchPref = dir;
+#endif
+    checkNul(base, "utf16-le", utf16le, sizeof utf16le);
+    checkNul(base, "utf16-be", utf16be, sizeof utf16be);
+    checkNul(base, "nul-name", inName, sizeof inName - 1);
+    checkNul(base, "nul-after", afterName, sizeof afterName - 1);
+#if defined(_WIN32) || defined(__APPLE__)
+    scratchPref = NULL;
 #endif
 
     /* A name too long: neither cut nor passed over for the next line; the reason shows its start only. */
@@ -276,7 +363,11 @@ int main(int argc, char** argv) {
     userFolderResolveIn(copy);
     CHECK(userFolderMode(NULL, 0) == USER_FOLDER_DEFAULT);
 
-    SDL_EnumerateDirectory(base, removeTree, NULL);
+#if !defined(_WIN32) && !defined(__APPLE__)
+    restoreEnv("XDG_DATA_HOME", oldXdg);
+#endif
+    restoreEnv("XG_DATA_DIR", oldData);
+    CHECK(SDL_EnumerateDirectory(base, removeTree, NULL));
     SDL_RemovePath(base);
     printf(failures ? "userfoldertest: %d failures\n" : "userfoldertest: ok\n", failures);
     return failures != 0;
